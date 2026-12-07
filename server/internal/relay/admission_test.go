@@ -20,7 +20,7 @@ func TestAdmissionCIDR(t *testing.T) {
 		t.Fatalf("inside allow_cidrs: %q", r)
 	}
 	release()
-	release() // 重复释放是安全的
+	release()
 	if a.total != 0 {
 		t.Fatalf("total %d", a.total)
 	}
@@ -40,13 +40,11 @@ func TestAdmissionPerIPRate(t *testing.T) {
 	if _, r := a.admit(ip, now); r != resultRateLimited {
 		t.Fatalf("over burst: %q", r)
 	}
-	// 其他来源不受影响。
 	if release, r := a.admit(netip.MustParseAddr("198.51.100.2"), now); r != "" {
 		t.Fatalf("other source: %q", r)
 	} else {
 		release()
 	}
-	// 令牌按速率回补：10/s，100ms 后可再建一条。
 	if release, r := a.admit(ip, now.Add(110*time.Millisecond)); r != "" {
 		t.Fatalf("after refill: %q", r)
 	} else {
@@ -90,7 +88,6 @@ func TestAdmissionIPv6GroupsBy64AndSweeps(t *testing.T) {
 	} else {
 		rel()
 	}
-	// IPv4 映射地址按 IPv4 计。
 	if sourceKey(netip.MustParseAddr("::ffff:198.51.100.1")) != netip.MustParseAddr("198.51.100.1") {
 		t.Fatal("IPv4-mapped addresses must count as IPv4")
 	}

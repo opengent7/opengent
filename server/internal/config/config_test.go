@@ -35,7 +35,6 @@ func TestLoadServerFromEnv(t *testing.T) {
 	}
 }
 
-// TestSandboxSessionRestartConfig 覆盖 M7-5 计划内重启参数的默认值与校验。
 func TestSandboxSessionRestartConfig(t *testing.T) {
 	t.Setenv("OPENGENT_MODE", "development")
 	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
@@ -455,8 +454,6 @@ func TestGatewayModelKeyEntryConfig(t *testing.T) {
 	}
 }
 
-// TestPluginDigestMismatchPolicy: model_gateway.plugin_digest_mismatch defaults to fail on both processes, accepts
-// disable_plugin and rejects anything else (D-083 item 92).
 func TestPluginDigestMismatchPolicy(t *testing.T) {
 	t.Setenv("OPENGENT_MODE", "development")
 	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
@@ -486,8 +483,6 @@ func TestPluginDigestMismatchPolicy(t *testing.T) {
 	}
 }
 
-// TestManagementLockoutRecovery（第 172 项）：model_gateway.management_lockout_recovery 默认 restart（暂停直到重启，解除时间 0），
-// cooldown 时 30 分钟后自动解除，其他取值拒绝启动。
 func TestManagementLockoutRecovery(t *testing.T) {
 	t.Setenv("OPENGENT_MODE", "development")
 	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
@@ -507,8 +502,6 @@ func TestManagementLockoutRecovery(t *testing.T) {
 	}
 }
 
-// TestBackendCostSyncInterval（第 202 项）：model_gateway.backend_cost_sync_interval 默认 0（不做周期同步），可以设为 1h–24h，其他取值
-// 拒绝启动；Gateway 忽略这一项。
 func TestBackendCostSyncInterval(t *testing.T) {
 	t.Setenv("OPENGENT_MODE", "development")
 	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
@@ -533,7 +526,6 @@ func TestBackendCostSyncInterval(t *testing.T) {
 	}
 }
 
-// 第 263、264 项：agents.artifact_presign_ttl（0 沿用 objectstore.presign_ttl）与 agents.npm_tarball_hosts（为空不限制）。
 func TestLoadServerAgentArtifactSettings(t *testing.T) {
 	t.Setenv("OPENGENT_MODE", "development")
 	t.Setenv("OPENGENT_DATABASE__URL", "postgres://x")

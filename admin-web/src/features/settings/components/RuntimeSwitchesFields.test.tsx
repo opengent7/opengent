@@ -23,7 +23,6 @@ const TENANT = {
   quota_overrides: {},
   quotas: {},
   branding: {},
-  // 旧版服务端不返回开关：按默认值显示。
   security_policy: { min_sandbox_level: "standard", allow_member_capabilities: true },
   created_at: "2026-10-24T08:00:00Z",
 } as components["schemas"]["Tenant"];
@@ -84,7 +83,6 @@ it("saves the instance and runtime switches with the security policy", async () 
 
   await user.click(screen.getByRole("combobox", { name: "IDE 扩展市场" }));
   await user.click(await screen.findByRole("option", { name: "自定义市场" }));
-  // 自定义市场需要合法的 https 地址才能保存。
   const url = screen.getByLabelText("市场地址");
   expect(screen.getByText("请输入不带查询参数与片段的 https 地址。")).toBeVisible();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();

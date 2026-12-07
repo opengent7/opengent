@@ -51,11 +51,6 @@ import { cn } from "~/lib/utils";
 
 type RouteGroupsPageProps = { tenant: string; cursor?: string };
 
-/**
- * 模型路由组列表（Magpie 卡片式布局，D-124）：
- * 支持行内启停开关、11 种路由模式一键切换发布（带未发布草稿保护）、手动模式下点击成员胶囊直切，
- * 以及打开一体化 Magpie 路由组编辑器抽屉。
- */
 export function RouteGroupsPage({ tenant, cursor }: RouteGroupsPageProps) {
   const { t } = useTranslation("nav");
   return (
@@ -293,7 +288,6 @@ function RouteGroupCard({ tenant, group: g, providerNames, onEdit }: RouteGroupC
         disabled && "opacity-75",
       )}
     >
-      {/* Top row: Name + slug + status + dirty badge + edit & enable switch */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -339,7 +333,6 @@ function RouteGroupCard({ tenant, group: g, providerNames, onEdit }: RouteGroupC
         </div>
       </div>
 
-      {/* Middle row: Member pills (clickable 1-click switch in manual mode) */}
       <div className="flex flex-wrap items-center gap-1.5">
         {g.members.length === 0 ? (
           <span className="text-xs text-muted-foreground">{t("modelGateway:members.empty")}</span>
@@ -414,7 +407,6 @@ function RouteGroupCard({ tenant, group: g, providerNames, onEdit }: RouteGroupC
         )}
       </div>
 
-      {/* Bottom row: Inline 11-strategy routing switcher + policy summary tags */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <Popover open={strategyOpen} onOpenChange={setStrategyOpen}>

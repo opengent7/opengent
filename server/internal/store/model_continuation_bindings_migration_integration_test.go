@@ -19,10 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// continuation 绑定的迁移（20261025050000，plan-model-gateway-plugins.md §5.2）：已有尝试的 continuation 为 false；绑定表 FORCE RLS——
-// 租户作用域只看到自己的行、写不进其他租户、没有作用域时什么也看不到；只能存 64 位十六进制的哈希（响应 ID 原文写不进去）；同一响应哈希
-// 只登记一次；按调用方（项目、成员、实例 / 虚拟 Key）与有效期读取；应用角色不能修改；被绑定引用的发布版本不能单独删除，删除路由组时级联
-// 删除绑定；清理只删过期的行；回退删除表与列，并能再次前进。
 func TestModelContinuationBindingsMigration(t *testing.T) {
 	const previousVersion, version = int64(20261025040000), int64(20261025050000)
 	ctx := context.Background()
@@ -131,7 +127,6 @@ func TestModelContinuationBindingsMigration(t *testing.T) {
 			t.Fatalf("%s: %v, want a database error", name, err)
 		}
 	}
-	// a virtual key binding (the key bound to an instance is still scoped by the key)
 	keyHash := strings.Repeat("12", 32)
 	if n, err := create(Scope{TenantID: tenantA}, tenantA, keyHash, "virtual_key", "ins_1", "mvk_1", now.Add(time.Hour)); err != nil || n != 1 {
 		t.Fatalf("create virtual key binding: %d %v", n, err)
@@ -169,7 +164,6 @@ func TestModelContinuationBindingsMigration(t *testing.T) {
 			t.Fatalf("%s: %v, want no rows", name, err)
 		}
 	}
-	// RLS: tenant B and no scope see nothing; the application role cannot change a binding
 	if err := get(Scope{TenantID: tenantB}, mine); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("tenant B reads tenant A's binding: %v", err)
 	}
@@ -189,14 +183,12 @@ func TestModelContinuationBindingsMigration(t *testing.T) {
 	}); !isDBError(err) {
 		t.Fatalf("update: %v, want permission denied", err)
 	}
-	// a revision referenced by a binding cannot be deleted on its own
 	if err := s.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM model_route_revisions WHERE id = $1`, rev)
 		return err
 	}); !isDBError(err) {
 		t.Fatalf("deleting a bound revision: %v, want a foreign key error", err)
 	}
-	// prune: only the expired binding goes
 	must(s.WithScope(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries) error {
 		n, err := q.PruneModelContinuationBindings(ctx, sqlc.PruneModelContinuationBindingsParams{TenantID: tenantA, Before: ts(now)})
 		if err == nil && n != 1 {
@@ -204,7 +196,6 @@ func TestModelContinuationBindingsMigration(t *testing.T) {
 		}
 		return err
 	}))
-	// deleting the route group (with its revisions) removes its bindings
 	must(s.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM model_route_groups WHERE id = $1`, group)
 		return err

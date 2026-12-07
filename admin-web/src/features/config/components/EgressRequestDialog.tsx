@@ -22,7 +22,6 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type EgressRequestDialogProps = { tenant: string; projectId: string; onClose: () => void };
 
-/** 项目管理员申请租户白名单之外的放行（需求文档 §8.6.7）：理由必填，可以是临时规则。审批前不生效。 */
 export function EgressRequestDialog({ tenant, projectId, onClose }: EgressRequestDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const [target, setTarget] = useState("");

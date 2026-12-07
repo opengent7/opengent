@@ -12,7 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// GetTenant 返回租户详情。租户由租户中间件按路径参数解析，handler 不再读取 req.Tenant。
 func (a *API) GetTenant(ctx context.Context, _ gen.GetTenantRequestObject) (gen.GetTenantResponseObject, error) {
 	v, err := a.Tenants.Get(ctx)
 	if err != nil {
@@ -21,7 +20,6 @@ func (a *API) GetTenant(ctx context.Context, _ gen.GetTenantRequestObject) (gen.
 	return gen.GetTenant200JSONResponse(tenantDTO(v)), nil
 }
 
-// UpdateTenant 修改租户。
 func (a *API) UpdateTenant(ctx context.Context, req gen.UpdateTenantRequestObject) (gen.UpdateTenantResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -42,7 +40,6 @@ func (a *API) UpdateTenant(ctx context.Context, req gen.UpdateTenantRequestObjec
 	return gen.UpdateTenant200JSONResponse(tenantDTO(v)), nil
 }
 
-// ListTenants 跨租户列出租户（超级管理员）。
 func (a *API) ListTenants(ctx context.Context, req gen.ListTenantsRequestObject) (gen.ListTenantsResponseObject, error) {
 	ids := deref(req.Params.Id)
 	if len(ids) > 200 {
@@ -72,7 +69,6 @@ func (a *API) ListTenants(ctx context.Context, req gen.ListTenantsRequestObject)
 	return resp, nil
 }
 
-// CreateTenant 创建租户（超级管理员）。
 func (a *API) CreateTenant(ctx context.Context, req gen.CreateTenantRequestObject) (gen.CreateTenantResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -97,7 +93,6 @@ func (a *API) CreateTenant(ctx context.Context, req gen.CreateTenantRequestObjec
 	return resp, nil
 }
 
-// SuspendTenant 停用租户（超级管理员）。
 func (a *API) SuspendTenant(ctx context.Context, req gen.SuspendTenantRequestObject) (gen.SuspendTenantResponseObject, error) {
 	v, err := a.Tenants.ChangeStatus(ctx, "suspend", statusReason(req.Body))
 	if err != nil {
@@ -106,7 +101,6 @@ func (a *API) SuspendTenant(ctx context.Context, req gen.SuspendTenantRequestObj
 	return gen.SuspendTenant200JSONResponse(tenantDTO(v)), nil
 }
 
-// ResumeTenant 恢复租户（超级管理员）。
 func (a *API) ResumeTenant(ctx context.Context, req gen.ResumeTenantRequestObject) (gen.ResumeTenantResponseObject, error) {
 	v, err := a.Tenants.ChangeStatus(ctx, "resume", statusReason(req.Body))
 	if err != nil {
@@ -115,7 +109,6 @@ func (a *API) ResumeTenant(ctx context.Context, req gen.ResumeTenantRequestObjec
 	return gen.ResumeTenant200JSONResponse(tenantDTO(v)), nil
 }
 
-// SetTenantPlan 绑定套餐与配额覆盖（超级管理员）。
 func (a *API) SetTenantPlan(ctx context.Context, req gen.SetTenantPlanRequestObject) (gen.SetTenantPlanResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -127,7 +120,6 @@ func (a *API) SetTenantPlan(ctx context.Context, req gen.SetTenantPlanRequestObj
 	return gen.SetTenantPlan200JSONResponse(tenantDTO(v)), nil
 }
 
-// ListPlans 返回套餐（超级管理员）。
 func (a *API) ListPlans(ctx context.Context, _ gen.ListPlansRequestObject) (gen.ListPlansResponseObject, error) {
 	plans, err := a.Tenants.ListPlans(ctx)
 	if err != nil {
@@ -187,13 +179,11 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 	}
 }
 
-// TenantDeletionService 是租户删除（M5 T1）。
 type TenantDeletionService interface {
 	RequestDeletion(ctx context.Context, confirmSlug, reason string) (*service.TenantView, error)
 	Restore(ctx context.Context) (*service.TenantView, error)
 }
 
-// DeleteTenant 让租户进入删除宽限期。
 func (a *API) DeleteTenant(ctx context.Context, req gen.DeleteTenantRequestObject) (gen.DeleteTenantResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -205,7 +195,6 @@ func (a *API) DeleteTenant(ctx context.Context, req gen.DeleteTenantRequestObjec
 	return gen.DeleteTenant200JSONResponse(tenantDTO(v)), nil
 }
 
-// RestoreTenant 取消删除租户（租户管理员或超级管理员，宽限期内）。
 func (a *API) RestoreTenant(ctx context.Context, _ gen.RestoreTenantRequestObject) (gen.RestoreTenantResponseObject, error) {
 	v, err := a.TenantDeletion.Restore(ctx)
 	if err != nil {
@@ -232,7 +221,6 @@ func quotasFromDTO(q gen.Quotas) domain.Quotas {
 	}
 }
 
-// deref 返回指针指向的值；nil 时返回零值。
 func deref[T any](p *T) T {
 	var zero T
 	if p == nil {
@@ -241,12 +229,10 @@ func deref[T any](p *T) T {
 	return *p
 }
 
-// TenantExportService 是租户数据导出（M5 T2）。
 type TenantExportService interface {
 	Export(ctx context.Context, in service.TenantExportInput, w io.Writer) (*service.ExportManifest, error)
 }
 
-// ExportTenantData 以 ZIP 导出租户数据。
 func (a *API) ExportTenantData(ctx context.Context, req gen.ExportTenantDataRequestObject) (gen.ExportTenantDataResponseObject, error) {
 	in := service.TenantExportInput{From: deref(req.Params.From), To: deref(req.Params.To)}
 	var buf bytes.Buffer

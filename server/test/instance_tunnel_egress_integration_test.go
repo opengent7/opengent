@@ -32,16 +32,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// TestInstanceTunnelEgress 覆盖实例主动隧道的出站（M2 U4，D-061）：实例内的出站入口把连接经隧道交给 Gateway，Gateway
-// 按控制面下发的规则判定并连接目标。按 M1b 出站负向验收的条目：白名单内的域名可达；白名单外的域名、直连 IP、云元数据
-// 地址与伪造的 SNI 被拦截并记录；规则删除后不再放行。目标的解析与连接在测试中替换为本地服务（其余逻辑与生产相同）。
 func TestInstanceTunnelEgress(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	ctx := context.Background()
 	h := tenantHeader(w.slugA)
 
-	// 目标：一个"公网"地址，连接被替换为本地 TLS 服务。
 	target := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(rw, "reached") }))
 	t.Cleanup(target.Close)
 	public := netip.MustParseAddr("93.184.216.34")
@@ -70,7 +66,6 @@ func TestInstanceTunnelEgress(t *testing.T) {
 	t.Cleanup(func() { stopEgress(); <-egressDone })
 	lp.hub.SetEgress(tunnelEgress)
 
-	// 没有节点的运行中实例，以真实的隧道客户端与出站入口连入。
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	instID := ids.New(ids.Instance)
 	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
@@ -121,12 +116,10 @@ func TestInstanceTunnelEgress(t *testing.T) {
 	t.Cleanup(func() { stopTunnel(); <-tunnelDone })
 	eventually(t, "instance tunnel connected", func() bool { return lp.hub.Connected(instID) })
 
-	// 租户放行 allowed.example.com（规则变更即触发策略下发）。
 	r := c.do(http.MethodPost, "/egress-rules", map[string]any{"domain": "allowed.example.com", "action": "allow"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	ruleID := r.str("id")
 
-	// 透明入口：按 SNI 判定。
 	viaSNI := func(name string) error {
 		conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(https), 5*time.Second)
 		if err != nil {
@@ -150,7 +143,6 @@ func TestInstanceTunnelEgress(t *testing.T) {
 		}
 		return nil
 	}
-	// CONNECT 入口：返回代理的状态行。
 	viaConnect := func(target string) string {
 		conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(connect), 5*time.Second)
 		if err != nil {
@@ -183,7 +175,6 @@ func TestInstanceTunnelEgress(t *testing.T) {
 		t.Fatal("a blocked connection reached the target")
 	}
 
-	// 拦截记录写入 egress_blocks，成员只看到自己的实例。
 	eventually2 := func(what string, cond func() bool) {
 		t.Helper()
 		deadline := time.Now().Add(30 * time.Second)
@@ -201,7 +192,7 @@ func TestInstanceTunnelEgress(t *testing.T) {
 		for _, it := range items {
 			m := it.(map[string]any)
 			if m["instance_id"] == instID {
-				target, _ := m["host"].(string) // 直连地址的记录中 host 也是该地址
+				target, _ := m["host"].(string)
 				if target == "" {
 					target, _ = m["addr"].(string)
 				}
@@ -222,7 +213,6 @@ func TestInstanceTunnelEgress(t *testing.T) {
 		return got["domain_not_allowed blocked.example.com"] && got["address_not_allowed "+public.String()] && got["address_not_allowed 169.254.169.254"]
 	})
 
-	// 删除规则后不再放行。
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+ruleID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	eventually2("the removed rule stops applying", func() bool { return viaSNI("allowed.example.com") != nil })
 }

@@ -1,8 +1,3 @@
-// Command apicompat 检查对外契约的兼容性（AGENTS.md §3.3"已发布的 operationId 不改名"）：基线 spec（通常是最近发布的
-// 版本）中的每个 operationId 在当前 spec 中仍然存在，且方法与路径不变。三种 SDK 的方法名都来自 operationId，删除、改名或
-// 移动都会让已发布的 SDK 失效。新增接口不受限制。
-//
-// 用法：go run ./internal/tools/apicompat <基线 spec> <当前 spec>（make api-compat）
 package main
 
 import (
@@ -41,10 +36,8 @@ func run(baseFile, curFile string) error {
 	return nil
 }
 
-// methods 是 OpenAPI 路径项中表示操作的键。
 var methods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
-// load 读取 spec，返回 operationId → "METHOD path"。
 func load(name string) (map[string]string, error) {
 	raw, err := os.ReadFile(name) //nolint:gosec // 构建工具，路径参数来自 Makefile
 	if err != nil {
@@ -77,7 +70,6 @@ func load(name string) (map[string]string, error) {
 	return ops, nil
 }
 
-// compare 返回基线中被删除或改变了方法 / 路径的 operationId（按名称排序）。
 func compare(base, cur map[string]string) []string {
 	var problems []string
 	for id, was := range base {

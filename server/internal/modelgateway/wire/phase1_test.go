@@ -36,7 +36,6 @@ func TestReadRequestBodySanitizesInvalidUTF8AndLoneSurrogates(t *testing.T) {
 	if err != nil || status != 0 {
 		t.Fatalf("ReadRequestBody status=%d err=%v", status, err)
 	}
-	// Valid surrogate pair \ud83d\ude00 kept; invalid UTF-8 bytes and lone surrogates become U+FFFD / \ufffd.
 	want := `{"text":"ok ` + "\uFFFD\uFFFD" + ` \ufffd \ufffd \ud83d\ude00"}`
 	if string(got) != want {
 		t.Fatalf("got %q want %q", string(got), want)

@@ -31,10 +31,6 @@ type RouteGroupDialogProps = {
   onSaved?: (group: RouteGroup) => void;
 };
 
-/**
- * 新建路由组草稿，或修改名称、对外模型名与说明（修改时带 expected_version，并发修改返回 CONFLICT）。已发布的路由组改对外模型名立即
- * 生效、旧名不再可用（第 238 项），改名时提示正在使用旧名的会话需要重新选择模型。
- */
 export function RouteGroupDialog({ tenant, initial, onClose, onSaved }: RouteGroupDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);

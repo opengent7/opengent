@@ -103,7 +103,6 @@ it("shows first-party and external plugins with digest, locked versions, known i
   setup([plugin({ plugin_key: "cliproxyapi" }), plugin({ plugin_key: "opengent" })]);
   const native = await screen.findByTestId("plugin-opengent");
   const cpa = screen.getByTestId("plugin-cliproxyapi");
-  // 一方内置排在前面
   expect(native.compareDocumentPosition(cpa) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(native).getByText("一方内置")).toBeInTheDocument();
   expect(within(native).getByText("已启用")).toBeInTheDocument();

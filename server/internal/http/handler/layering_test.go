@@ -10,14 +10,11 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// storeTypePkgs 是 handler 不应接触的包：store 的行类型与 pgx 的可空类型只在 service 与 store 内部使用（AGENTS.md §3.2）。
 var storeTypePkgs = map[string]bool{
 	"github.com/opengent7/opengent/server/internal/store/sqlc": true,
 	"github.com/jackc/pgx/v5/pgtype":                           true,
 }
 
-// TestHandlerDoesNotUseStoreTypes 要求 handler 只经 service 自有的类型取数据。depguard 只检查 import，
-// 这里还能发现经 service 类型间接用到的行类型（嵌入的行、类型为行或 pgtype 的字段）。
 func TestHandlerDoesNotUseStoreTypes(t *testing.T) {
 	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo}
 	pkgs, err := packages.Load(cfg, ".")
@@ -27,7 +24,7 @@ func TestHandlerDoesNotUseStoreTypes(t *testing.T) {
 	if packages.PrintErrors(pkgs) > 0 {
 		t.Fatal("handler package has load errors")
 	}
-	uses := map[string]map[string]bool{} // file -> 涉及的类型或字段
+	uses := map[string]map[string]bool{}
 	for _, pkg := range pkgs {
 		record := func(pos token.Pos, what string) {
 			file := filepath.Base(pkg.Fset.Position(pos).Filename)
@@ -73,8 +70,6 @@ func TestHandlerDoesNotUseStoreTypes(t *testing.T) {
 	}
 }
 
-// storeTypeIn 返回 t 中出现的第一个 store 类型名（只看类型本身、指针、切片、映射与 service 结构体的字段，
-// 不展开 store 包以外的命名类型的方法）；没有时返回空。
 func storeTypeIn(t types.Type, seen map[types.Type]bool) string {
 	if seen[t] {
 		return ""

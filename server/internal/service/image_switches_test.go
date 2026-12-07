@@ -12,9 +12,9 @@ func TestSuperAdminViewer(t *testing.T) {
 		p    authz.Principal
 		want bool
 	}{
-		{authz.Principal{SuperAdmin: true}, true},                                 // 进入租户视图的超级管理员
-		{authz.Principal{SuperAdmin: true, TenantRole: authz.Member}, true},       // 只是普通成员时同样按超级管理员身份写
-		{authz.Principal{SuperAdmin: true, TenantRole: authz.TenantAdmin}, false}, // 本身是租户管理员：不受只读限制
+		{authz.Principal{SuperAdmin: true}, true},
+		{authz.Principal{SuperAdmin: true, TenantRole: authz.Member}, true},
+		{authz.Principal{SuperAdmin: true, TenantRole: authz.TenantAdmin}, false},
 		{authz.Principal{TenantRole: authz.TenantAdmin}, false},
 		{authz.Principal{TenantRole: authz.Member}, false},
 	} {
@@ -41,7 +41,6 @@ func TestNodeSettingsMessage(t *testing.T) {
 	if _, v2, _ := nodeSettingsMessage(s); v2 == v1 {
 		t.Fatal("version must change with the content")
 	}
-	// 与节点设置无关的平台设置不改变摘要（不重复下发）。
 	s = domain.DefaultImageBuildSettings()
 	s.AuditRegistryTokens, s.LogMiB = true, 99
 	if _, v3, _ := nodeSettingsMessage(s); v3 != v1 {

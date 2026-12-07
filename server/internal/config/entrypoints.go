@@ -54,15 +54,11 @@ type NodeEntrypoint struct {
 	AgentPackageReverify bool
 }
 
-// Agent 制品下载的默认连接与响应头超时（第 272 项）。
 const (
-	// DefaultAgentPackageConnectTimeout 限制制品下载建立连接与 TLS 握手的默认等待时间。
 	DefaultAgentPackageConnectTimeout = 10 * time.Second
-	// DefaultAgentPackageHeaderTimeout 限制制品下载等待响应头的默认时间。
-	DefaultAgentPackageHeaderTimeout = 30 * time.Second
+	DefaultAgentPackageHeaderTimeout  = 30 * time.Second
 )
 
-// LoadNodeEnv 读取 Node Agent 环境配置。defaultEgressImage 随构建版本变化，由入口传入。
 func LoadNodeEnv(defaultEgressImage string) (NodeEntrypoint, error) {
 	connect, err := envDuration("OPENGENT_NODE_AGENT_PACKAGE_CONNECT_TIMEOUT", DefaultAgentPackageConnectTimeout)
 	if err != nil {
@@ -150,17 +146,13 @@ type OperatorEntrypoint struct {
 type OperatorBuilds string
 
 const (
-	// OperatorBuildsAuto 即未设置：集群具备 ImageBuild CRD、构建命名空间及其中的权限时调和构建。用于模式 B 的隧道组件
-	// （权限随 RBAC 清单下发）与不设置该变量的旧版 Chart。
+	// 未设置时：具备 CRD 与构建命名空间权限即调和（兼容模式 B 与旧版 Chart）。
 	OperatorBuildsAuto OperatorBuilds = ""
-	// OperatorBuildsOn 对应 Chart builds.enabled=true。条件未满足时记录告警并定期重新检查，不影响实例调和。
-	OperatorBuildsOn OperatorBuilds = "on"
-	// OperatorBuildsOff 对应 Chart 默认（builds.enabled=false）。不调和、不受理构建：没有构建命名空间与其中的权限，
-	// 即使集群装有 ImageBuild CRD 也不能监视它。
+	OperatorBuildsOn   OperatorBuilds = "on"
+	// builds.enabled=false：无构建命名空间权限，即使存在 ImageBuild CRD 也不得 watch。
 	OperatorBuildsOff OperatorBuilds = "off"
 )
 
-// ParseOperatorBuilds 解析 OPENGENT_OPERATOR_BUILDS_ENABLED：1 / true / on 开启，0 / false / off 关闭，其他（含未设置）自动。
 func ParseOperatorBuilds(v string) OperatorBuilds {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "true", "yes", "on":
@@ -172,10 +164,8 @@ func ParseOperatorBuilds(v string) OperatorBuilds {
 	}
 }
 
-// DefaultOperatorScheduleTimeout 是 Operator 等待实例 Pod 调度的默认时间，与控制面 lifecycle.schedule_timeout 的默认值相同。
 const DefaultOperatorScheduleTimeout = 10 * time.Minute
 
-// LoadOperatorEnv 读取 Operator 的环境配置。
 func LoadOperatorEnv() (OperatorEntrypoint, error) {
 	scheduleTimeout, err := envDuration("OPENGENT_OPERATOR_SCHEDULE_TIMEOUT", DefaultOperatorScheduleTimeout)
 	if err != nil {
@@ -228,7 +218,6 @@ type EgressEntrypoint struct {
 	ReloadInterval time.Duration
 }
 
-// LoadEgressEnv 读取出站代理环境配置。端口不是 0–65535 的整数时返回错误，不静默回退到默认值。
 func LoadEgressEnv() (EgressEntrypoint, error) {
 	connectPort, connectErr := envPort("OPENGENT_EGRESS_CONNECT_PORT", 3128)
 	dnsPort, dnsErr := envPort("OPENGENT_EGRESS_DNS_PORT", 53)
@@ -284,7 +273,6 @@ type RuntimeAgentEntrypoint struct {
 	TunnelToken         string
 }
 
-// LoadRuntimeAgentEnv 读取 Runtime Agent 环境配置。UID 不是非负整数时返回错误。
 func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
 	uid, err := envUID("OPENGENT_AGENT_UID", 10001)
 	return RuntimeAgentEntrypoint{
@@ -328,7 +316,6 @@ type OGInitEntrypoint struct {
 	IDEPort       int
 }
 
-// LoadOGInitEnv 读取 og-init 环境配置。
 func LoadOGInitEnv() (OGInitEntrypoint, error) {
 	c := OGInitEntrypoint{
 		LogLevel:        envValue("OPENGENT_LOG_LEVEL", "info"),
@@ -369,7 +356,6 @@ type BuildStepEntrypoint struct {
 	Proxy string
 }
 
-// LoadBuildStepEnv 读取构建步骤的环境配置。
 func LoadBuildStepEnv() BuildStepEntrypoint {
 	return BuildStepEntrypoint{Proxy: envValue("OPENGENT_BUILD_PROXY", "")}
 }
@@ -388,7 +374,6 @@ type OGCTLEntrypoint struct {
 	Tenant string
 }
 
-// LoadOGCTLEnv 读取 ogctl 环境配置。
 func LoadOGCTLEnv() OGCTLEntrypoint {
 	return OGCTLEntrypoint{
 		BaseURL:       envValue("OPENGENT_BASE_URL", "http://localhost:8080"),
@@ -406,7 +391,6 @@ func envValue(key, fallback string) string {
 	return fallback
 }
 
-// envDuration 读取正的时长（Go 时长格式，例如 10s、1m）。
 func envDuration(key string, fallback time.Duration) (time.Duration, error) {
 	raw := os.Getenv(key)
 	if raw == "" {

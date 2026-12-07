@@ -20,17 +20,12 @@ import { blockingBuildId, imageErrorMessage } from "~/features/custom-images/err
 import { REVISION_ROLLOUTS, type RevisionRollout } from "~/features/custom-images/switches";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-/** 能否发布该修订（与服务端 RevisionPublishable 一致）：不需要审批或已被批准。 */
 export function revisionPublishable(r: Pick<CustomImageRevision, "approval_status">): boolean {
   return r.approval_status === "not_required" || r.approval_status === "approved";
 }
 
 type PublishErrorProps = { tenant: string; error: unknown };
 
-/**
- * 发布失败的说明：IMAGE_SCAN_BLOCKED 链接到被阻断构建的漏洞标签页（可豁免或重新扫描），IMAGE_NOT_READY 有最近一次构建
- * 时链接到该构建。
- */
 function PublishError({ tenant, error }: PublishErrorProps) {
   const { t } = useTranslation("customImages");
   const buildId = blockingBuildId(error);
@@ -58,11 +53,6 @@ type PublishRevisionDialogProps = {
   onClose: () => void;
 };
 
-/**
- * 发布修订（plan-custom-images.md 3.2）：成为成员可选、实例解析使用的修订；弃用的镜像同时恢复可用。服务端要求修订已批准
- * （或不需要审批）且在已发布的 Runtime 版本上有成功的构建（通过扫描或已豁免、验证通过或不需要验证）。使用该镜像的实例
- * 换到新修订的方式（第 78 项）默认取租户镜像策略；策略读不到时不提交，由服务端按租户策略处理。
- */
 export function PublishRevisionDialog({
   tenant,
   image,
@@ -147,7 +137,6 @@ export function PublishRevisionDialog({
 
 type DeprecateImageButtonProps = { tenant: string; image: CustomImage };
 
-/** 弃用镜像：停止新选择，已使用的实例继续使用；再次发布修订恢复可用。只对可用且已发布的镜像显示。 */
 export function DeprecateImageButton({ tenant, image }: DeprecateImageButtonProps) {
   const { t } = useTranslation("customImages");
   const [open, setOpen] = useState(false);

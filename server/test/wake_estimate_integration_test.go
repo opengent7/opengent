@@ -15,8 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestWakeEstimate（客户端融合方案 6.13 W2）：成功的唤醒记录目标与唤醒方式（节点型目标为 cold）；样本满 3 条后休眠实例
-// 返回 wake_estimate_seconds；无权与跨租户读取实例仍为 404。
 func TestWakeEstimate(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -54,7 +52,6 @@ func TestWakeEstimate(t *testing.T) {
 		t.Fatalf("three samples must give an estimate: %v", got.body)
 	}
 
-	// 样本记录了目标与 cold。
 	ctx := context.Background()
 	var targetID string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -78,7 +75,6 @@ func TestWakeEstimate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 等待过容量的唤醒不作为样本：capacity_waited 在清除等待与结束操作后保留。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var projectID string
 		if err := tx.QueryRow(ctx, `SELECT project_id FROM agent_instances WHERE id = $1`, id).Scan(&projectID); err != nil {
@@ -122,7 +118,6 @@ func TestWakeEstimate(t *testing.T) {
 		if len(rows) != 3 {
 			t.Fatalf("capacity-waited wake must be excluded: %+v", rows)
 		}
-		// 旧版本创建的唤醒（创建时没有 target_id）完成时不记录样本。
 		legacyID := ids.New(ids.Operation)
 		if _, err := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type)
 			VALUES ($1, $2, $3, $4, 'wake', 'running', '', 'system')`, legacyID, w.tenantA, projectID, id); err != nil {
@@ -141,7 +136,6 @@ func TestWakeEstimate(t *testing.T) {
 		if legacyKind != nil {
 			t.Fatalf("legacy wake must not become a sample: %v", *legacyKind)
 		}
-		// 其他租户查不到这些样本。
 		other, err := q.ListWakeSamples(ctx, sqlc.ListWakeSamplesParams{TenantID: w.tenantB, TargetIds: []string{targetID}})
 		if err != nil {
 			return err
@@ -154,13 +148,10 @@ func TestWakeEstimate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 无权（同租户其他成员）与跨租户读取实例均为 404。
 	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 }
 
-// TestWakeEstimateSandboxDriverUnregistered（6.13 W2）：沙箱目标上有 3 条 warm 样本时，驱动已注册则给出估计；驱动未注册后
-// sandbox.wake 仍按既有规则展示，但不再给出 wake_estimate_seconds。
 func TestWakeEstimateSandboxDriverUnregistered(t *testing.T) {
 	c, built := newNodeClientWith(t, nil)
 	built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": fakeSandboxDriver{}})

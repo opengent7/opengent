@@ -26,23 +26,16 @@ import {
 import { conflictingBuildId, imageErrorMessage } from "~/features/custom-images/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-/** 缺省值：服务端按"已发布修订，没有时为最新修订"与"平台默认 Runtime 版本"解析。 */
 const DEFAULT = "__default__";
 
 type BuildImageDialogProps = {
   tenant: string;
   image: CustomImage;
-  /** 预选的修订（从修订列表触发）。 */
   revision?: number;
   onClose: () => void;
   onQueued?: (build: CustomImageBuild) => void;
 };
 
-/**
- * 手动构建（`buildCustomImage`，返回 202 与排队中的构建）：选择修订与 Runtime 版本。构建服务未开启（503
- * BUILD_SERVICE_UNAVAILABLE）、本月构建分钟用尽（422 QUOTA_EXCEEDED）、已有进行中的同一构建（409，附链接）时
- * 在对话框内说明原因。
- */
 export function BuildImageDialog({
   tenant,
   image,

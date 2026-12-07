@@ -134,7 +134,6 @@ func TestSystemStatusAndListOperationsHTTP(t *testing.T) {
 
 	for _, endpoint := range []string{"/api/v1/system-status", "/api/v1/operations?status=succeeded&actor_type=user"} {
 		t.Run(endpoint, func(t *testing.T) {
-			// 1. 未认证 -> 401
 			h := makeServer(authz.TenantAdmin, false)
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, endpoint, nil)
@@ -144,7 +143,6 @@ func TestSystemStatusAndListOperationsHTTP(t *testing.T) {
 				t.Fatalf("unauthenticated status = %d, want 401", rec.Code)
 			}
 
-			// 2. 跨租户 -> 404（不泄露其他租户是否存在）
 			rec = httptest.NewRecorder()
 			req = httptest.NewRequest(http.MethodGet, endpoint, nil)
 			req.Header.Set("Authorization", "Bearer good")
@@ -154,7 +152,6 @@ func TestSystemStatusAndListOperationsHTTP(t *testing.T) {
 				t.Fatalf("cross-tenant status = %d, want 404", rec.Code)
 			}
 
-			// 3. 同租户无权限角色 -> 403
 			hForbidden := makeServer(authz.Auditor, false)
 			rec = httptest.NewRecorder()
 			req = httptest.NewRequest(http.MethodGet, endpoint, nil)
@@ -165,7 +162,6 @@ func TestSystemStatusAndListOperationsHTTP(t *testing.T) {
 				t.Fatalf("forbidden role status = %d, want 403 (%s)", rec.Code, rec.Body.String())
 			}
 
-			// 4. 租户管理员成功 -> 200
 			rec = httptest.NewRecorder()
 			req = httptest.NewRequest(http.MethodGet, endpoint, nil)
 			req.Header.Set("Authorization", "Bearer good")
@@ -177,7 +173,6 @@ func TestSystemStatusAndListOperationsHTTP(t *testing.T) {
 		})
 	}
 
-	// 校验 listOperations 响应字段与查询参数绑定。
 	h := makeServer(authz.TenantAdmin, false)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/operations?status=succeeded&actor_type=user&project_id=prj_web", nil)
@@ -199,7 +194,6 @@ func TestSystemStatusAndListOperationsHTTP(t *testing.T) {
 		t.Fatalf("unexpected operations payload: %s", rec.Body.String())
 	}
 
-	// 非法枚举参数 -> 400 INVALID_ARGUMENT
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/operations?actor_type=invalid", nil)
 	req.Header.Set("Authorization", "Bearer good")
@@ -209,7 +203,6 @@ func TestSystemStatusAndListOperationsHTTP(t *testing.T) {
 		t.Fatalf("invalid enum status = %d, want 400", rec.Code)
 	}
 
-	// 平台概览：未认证 -> 401，普通租户管理员 -> 403，超级管理员 -> 200。
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/platform/overview?days=30&tz=Asia/Shanghai", nil)
 	h.ServeHTTP(rec, req)

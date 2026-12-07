@@ -14,7 +14,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type RouteGroupProjectsCardProps = { tenant: string; group: RouteGroup };
 
-/** 路由组的可用项目（空为全部项目）。发布时校验每个成员的连接都覆盖这些项目。 */
 export function RouteGroupProjectsCard({ tenant, group: g }: RouteGroupProjectsCardProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();

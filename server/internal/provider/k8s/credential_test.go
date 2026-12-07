@@ -218,7 +218,6 @@ func TestCheckListsMissingPermissions(t *testing.T) {
 	if len(res.StorageClasses) != 1 || res.RuntimeClasses[0] != "gvisor" {
 		t.Fatalf("classes: %+v", res)
 	}
-	// 不可达的集群：结果带错误，不返回 Go 错误。
 	bad, _ := Parse(Credential{Kind: CredentialToken, APIServer: "https://127.0.0.1:1", Token: "t", CAPEM: string(caPEM)}, false)
 	bad.Config.Timeout = 2 * time.Second
 	if res := Check(context.Background(), bad.Config, time.Now()); res.Reachable || res.Error == "" {
@@ -226,8 +225,6 @@ func TestCheckListsMissingPermissions(t *testing.T) {
 	}
 }
 
-// TestRBACManifestLetsTheTunnelStopInstances：模式 B 中停止实例由隧道组件按宽限时间删除实例 Pod（与 Operator Chart
-// 相同），它的 ClusterRole 必须能删除 Pod。
 func TestRBACManifestLetsTheTunnelStopInstances(t *testing.T) {
 	for _, doc := range strings.Split(RBACManifest(), "\n---\n") {
 		var obj struct {
@@ -257,8 +254,6 @@ func TestRBACManifestLetsTheTunnelStopInstances(t *testing.T) {
 	t.Fatal("no tunnel ClusterRole in the manifest")
 }
 
-// TestRBACManifestGrantsBuildPermissions：构建机（CI7a）在构建命名空间中的权限随清单授予平台与隧道组件，但不计入凭据健康
-// 检查（没有这些权限的已有集群照常运行实例）。
 func TestRBACManifestGrantsBuildPermissions(t *testing.T) {
 	type key struct{ sa, group, resource, verb string }
 	granted := map[key]bool{}
@@ -321,7 +316,6 @@ func TestRBACManifestGrantsBuildPermissions(t *testing.T) {
 	}
 }
 
-// manifestRules 解析 RBAC 清单中指定种类与名称的规则（含 resourceNames）。
 type manifestRule struct {
 	APIGroups     []string `json:"apiGroups"`
 	Resources     []string `json:"resources"`
@@ -350,9 +344,6 @@ func manifestRules(t *testing.T, kind, name string) []manifestRule {
 	return out
 }
 
-// TestRBACManifestLetsTheTunnelWriteOnlyTheRegistrySecret：模式 B 中 og-registry 拉取 Secret 由隧道组件写入（自定义镜像
-// CI2）。它的 ClusterRole 只对这个名字授予 server-side apply 需要的 create 与 patch，不能读取、列举或删除任何 Secret；平台
-// 账号得到核对该权限用的 SubjectAccessReview，二者都不计入凭据健康检查。
 func TestRBACManifestLetsTheTunnelWriteOnlyTheRegistrySecret(t *testing.T) {
 	var secretRules []manifestRule
 	for _, r := range manifestRules(t, "ClusterRole", TunnelServiceAccount) {
@@ -384,12 +375,9 @@ func TestRBACManifestLetsTheTunnelWriteOnlyTheRegistrySecret(t *testing.T) {
 	}
 }
 
-// TestCheckWarnsWhenTheTunnelCannotWriteTheRegistrySecret：凭据健康检查以 SubjectAccessReview 核对隧道组件的 og-registry
-// 权限。缺少时（含平台没有 SubjectAccessReview 权限的旧清单）只给出告警，凭据仍然健康（集群照常 Ready）。
 func TestCheckWarnsWhenTheTunnelCannotWriteTheRegistrySecret(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		// sar 返回 SubjectAccessReview 的 HTTP 状态与结果。
+		name    string
 		status  int
 		allowed func(verb string) bool
 		warn    bool

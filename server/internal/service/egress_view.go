@@ -7,8 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// EgressRuleView 是 EgressService 返回给 HTTP 层的出站规则。时间为 UTC；ProjectID 为空表示租户级规则；
-// Ports 不为 nil（没有端口限制时为空切片）。
 type EgressRuleView struct {
 	ID          string
 	ProjectID   string
@@ -18,14 +16,12 @@ type EgressRuleView struct {
 	Action      string
 	Description string
 	Source      string
-	// Private 表示规则指向私有地址段（需求文档 §8.6.7）。
-	Private   bool
-	CreatedBy string
-	ExpiresAt *time.Time
-	CreatedAt time.Time
+	Private     bool
+	CreatedBy   string
+	ExpiresAt   *time.Time
+	CreatedAt   time.Time
 }
 
-// EgressRuleRequestView 是 EgressService 返回给 HTTP 层的出站放行申请。可空的 ID 以空字符串表示没有。
 type EgressRuleRequestView struct {
 	ID             string
 	ProjectID      string
@@ -44,7 +40,6 @@ type EgressRuleRequestView struct {
 	CreatedAt      time.Time
 }
 
-// EgressBlockView 是一条出站拦截记录。
 type EgressBlockView struct {
 	ID          string
 	InstanceID  string

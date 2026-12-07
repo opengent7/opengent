@@ -10,10 +10,7 @@ function accept(t: TokenResponse): void {
   api.setTokens({ accessToken: t.access_token });
 }
 
-/**
- * 确保有可用的 Access Token：内存中没有时用 Refresh Token Cookie 换取（页面刷新、OIDC 登录返回后）。
- * 并发调用共用一次刷新。返回是否已登录。
- */
+/** 内存无 Access Token 时用 Refresh Cookie 换取；并发调用共用一次刷新。 */
 export function restoreSession(): Promise<boolean> {
   if (api.session.accessToken) return Promise.resolve(true);
   restoring ??= api.auth
@@ -45,7 +42,6 @@ export async function signIn(
   return { mustChangePassword: t.must_change_password };
 }
 
-/** 使用邮件中的一次性令牌确认首次 OIDC 身份绑定；只由用户点击验证页按钮触发。 */
 export async function verifyOIDCEmail(
   token: string,
 ): Promise<{ mustChangePassword: boolean; returnTo: string }> {
@@ -73,7 +69,6 @@ export function ssoLoginURL(tenantSlug: string, returnTo: string): string {
   return `/api/v1/auth/oidc/${encodeURIComponent(tenantSlug)}/authorize?${q.toString()}`;
 }
 
-/** 兑换注册验证令牌；approved 时服务端以 Cookie 下发 Refresh Token，与密码登录相同。 */
 export async function verifySignup(token: string) {
   const result = await api.auth.verifySignup({ body: { token } });
   if (result.status === "approved") {

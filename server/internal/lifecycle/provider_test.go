@@ -18,7 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// recordingProvider 记录控制器经 Provider 接口发出的调用。
 type recordingProvider struct {
 	ensures []provider.EnsureRequest
 	stops   []provider.StopRequest
@@ -72,7 +71,6 @@ func TestControllerDispatchesThroughTheInstancesProvider(t *testing.T) {
 	if len(st.phases) != 1 || st.phases[0] != phaseAwaitDelete {
 		t.Fatalf("phases = %v, want [%s]", st.phases, phaseAwaitDelete)
 	}
-	// Runtime Agent 的控制端口同样经 Provider 打开。
 	if _, err := c.drainBeforeStop(context.Background(), sqlc.Operation{ID: "op_test", TenantID: "tnt_test", Phase: phaseDrainBeforeStop}, inst); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +100,6 @@ func TestEnsureCarriesInstanceIdentityBootstrapForAllTargets(t *testing.T) {
 	inst := sqlc.AgentInstance{ID: "ins_test", TenantID: "tnt_test", Image: "img@sha256:1"}
 	op := sqlc.Operation{ID: "op_test", TenantID: "tnt_test", Type: OpStart}
 
-	// 节点型目标也拿到引导令牌（实例证书用于模型凭据代换，M2 V1），但不建立实例主动隧道。
 	nodeTarget := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessNodeTunnel}}
 	c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return nodeTarget }
 	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
@@ -111,7 +108,6 @@ func TestEnsureCarriesInstanceIdentityBootstrapForAllTargets(t *testing.T) {
 	if env := nodeTarget.ensures[0].Env; env["OPENGENT_TUNNEL_TOKEN"] != "ogi_ins_test" || env["OPENGENT_INSTANCE_TUNNEL"] != "" || issued != 1 {
 		t.Fatalf("node target env = %v", env)
 	}
-	// 平台没有配置注册地址时节点型目标照常启动，只是没有实例证书。
 	unconfigured = true
 	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
 		t.Fatal(err)
@@ -133,7 +129,6 @@ func TestEnsureCarriesInstanceIdentityBootstrapForAllTargets(t *testing.T) {
 		t.Fatalf("instance tunnel env = %v, tokens issued %d (one per attempt)", env, issued)
 	}
 
-	// 没有节点的目标必须有令牌：未配置时下发失败，按重试规则处理，不会以缺少令牌的配置启动实例。
 	for _, bootstrap := range []bool{true, false} {
 		unconfigured = bootstrap
 		if !bootstrap {
@@ -165,7 +160,6 @@ func TestWithdrawForCancelAdvancesCommandSequenceAndSkipsLiveRevoke(t *testing.T
 	if len(rec.ensures) != 1 || rec.ensures[0].AttemptID != "op_test.1" {
 		t.Fatalf("ensures = %+v, want op_test.1", rec.ensures)
 	}
-	// 模拟撤回（Attempts 单调递增保留为 1，PhaseAttempts 重置为 0，WithdrawReason 标记为 cancel）。
 	st.withdraw = WithdrawCancel
 	st.phaseAttempts = 0
 	withdrawingOp := sqlc.Operation{
@@ -209,7 +203,6 @@ func TestUnschedulableWithdrawPersistenceAndLegacyTruncation(t *testing.T) {
 		ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true},
 		Image: "img@sha256:1", State: "starting", DesiredState: "running",
 	}
-	// 1. 旧版 Operator 返回超过 500 字符的调度诊断（尾部 ; withdraw: ... 已被截断）：无 [withdrawn] 前缀，必须转入停止阶段确认撤回。
 	longDiag := "UNSCHEDULABLE: " + strings.Repeat("0/50 nodes are available: Insufficient memory. ", 12)
 	if len(longDiag) > 500 {
 		longDiag = longDiag[:500]
@@ -225,7 +218,6 @@ func TestUnschedulableWithdrawPersistenceAndLegacyTruncation(t *testing.T) {
 		t.Fatalf("legacy unschedulable must enter phaseStop with WithdrawUnschedulable: withdraw=%q phases=%v", st.withdraw, st.phases)
 	}
 
-	// 2. 新版 Operator 回报 UNSCHEDULABLE_WITHDRAW_FAILED 后，即使连续超过 MaxAttempts 次 Stop 失败也不放弃、不重发 Ensure。
 	st.phases = nil
 	st.withdraw = ""
 	op2 := sqlc.Operation{
@@ -438,7 +430,6 @@ func TestWaitingUnschedulableEnsureTimeoutEntersWithdrawAndPendingRevokeStopKeep
 		t.Fatalf("expected WithdrawUnschedulable -> phaseStop, got withdraw=%q phases=%v", st.withdraw, st.phases)
 	}
 
-	// 旧版在途取消撤回若处在 await_stop_with_pending_session_revoke，超过 MaxAttempts 仍继续重试 Stop 直到确认停止。
 	legacyRevokeStop := sqlc.Operation{
 		ID: "op_legacy_rev", TenantID: "tnt_test", InstanceID: "ins_k8s_to", Type: OpWake,
 		Status: OpStatusRunning, Phase: phaseAwaitStopPendingRevoke, Attempts: 5, PhaseAttempts: 5,
@@ -502,7 +493,6 @@ func TestReconnectUnschedulableFailedDoesNotClearWaitingOrRedispatchEnsure(t *te
 			WaitingMessage: "0/3 nodes are available",
 			PhaseStartedAt: pgtype.Timestamptz{Time: timeNow(), Valid: true},
 		}
-		// 第一次轮询（尚未到达 EnsureTimeout）：不得清空 WaitingUnschedulable。
 		n, err := c.awaitNode(context.Background(), op, inst, c.o.EnsureTimeout, phaseEnsure, c.ensured)
 		if err != nil || n.done {
 			t.Fatalf("poll before timeout: next=%+v err=%v", n, err)
@@ -513,7 +503,6 @@ func TestReconnectUnschedulableFailedDoesNotClearWaitingOrRedispatchEnsure(t *te
 			}
 		}
 
-		// 超时轮询：进入持久撤回（绝不回到 phaseEnsure）。
 		op.PhaseStartedAt = pgtype.Timestamptz{Time: timeNow().Add(-20 * time.Minute), Valid: true}
 		n, err = c.awaitNode(context.Background(), op, inst, c.o.EnsureTimeout, phaseEnsure, c.ensured)
 		if err != nil || n.done {

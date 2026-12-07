@@ -22,13 +22,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// GatewayTicketTTL 是 Gateway 一次性票据的有效期（需求文档 §7.3）。
 const GatewayTicketTTL = 60 * time.Second
 
-// GatewayTicketPrefix 是 Gateway 票据的前缀。
 const GatewayTicketPrefix = "ogt_"
 
-// ConnectResult 是 :connect 的结果：实例地址与一次性配对凭据（只在响应中出现，不写日志与审计）。
+// 一次性配对凭据仅在响应中返回，严禁写入日志或审计。
 type ConnectResult struct {
 	EnvironmentURL string
 	PairingURL     string
@@ -36,14 +34,12 @@ type ConnectResult struct {
 	ExpiresAt      string
 }
 
-// GatewayTicket 是签发的一次性票据。
 type GatewayTicket struct {
 	Ticket    string
 	ExpiresAt time.Time
 }
 
-// ownedInstance 加载实例并要求调用者是所有者（需求文档 §3.2 成员私有）：看不到实例时 NOT_FOUND，
-// 管理员能看到但不是所有者时 PERMISSION_DENIED（进入他人实例需要 Break-glass，P1）。
+// 仅允许实例所有者：不可见返回 NOT_FOUND，管理员非所有者返回 PERMISSION_DENIED（须走 Break-glass）。
 func ownedInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string, p authz.Principal) (sqlc.AgentInstance, error) {
 	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: instanceID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -61,7 +57,6 @@ func ownedInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID st
 	return inst, nil
 }
 
-// Connect 为实例所有者签发一次性配对凭据并返回实例地址（需求文档 §7.3"平台代签"）。
 func (s *InstanceService) Connect(ctx context.Context, instanceID string) (*ConnectResult, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -83,11 +78,10 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string) (*Conn
 	if err != nil {
 		return nil, fmt.Errorf("connect %s: %w", instanceID, err)
 	}
-	// 需求文档 §5.2.1：对休眠的实例 :connect 触发唤醒并返回 INSTANCE_WAKING。
 	if inst.State == string(domain.StateHibernated) {
 		return nil, s.WakeForAccess(ctx, sc.TenantID, instanceID, p.UserID)
 	}
-	// 沙箱平台可能在后台续期间隔内自动暂停沙箱（例如到达平台单次运行上限）：进入时先核验，已暂停则立即同步为休眠并唤醒。
+	// 沙箱可能在续期间隔内被平台自动暂停，进入时先核验并按需同步休眠后唤醒。
 	if inst.State == string(domain.StateRunning) && s.conn.SandboxRenew != nil && inst.TargetID.Valid && !inst.NodeID.Valid {
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		perr := s.conn.SandboxRenew(pctx, provider.Instance{ID: inst.ID, TenantID: inst.TenantID, TargetID: inst.TargetID.String})
@@ -121,7 +115,6 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string) (*Conn
 	return &ConnectResult{EnvironmentURL: env, PairingURL: pair.String(), Credential: pairing.Credential, ExpiresAt: pairing.ExpiresAt}, nil
 }
 
-// connectStateErr 按 §5.2.1 的 :connect 列判断实例能否连接。
 func connectStateErr(inst sqlc.AgentInstance) error {
 	err := domain.CheckAction(domain.InstanceState(inst.State), domain.ActionConnect, false)
 	details := map[string]any{"instance_id": inst.ID, "state": inst.State}
@@ -144,7 +137,6 @@ func (s *InstanceService) environmentURL(instanceID string) string {
 	return s.conn.EnvScheme + "://" + host
 }
 
-// IssueGatewayTicket 为实例所有者签发 WebSocket 升级用的一次性票据（60 秒，只能使用一次，绑定实例与当前登录会话）。
 func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID string) (*GatewayTicket, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -164,7 +156,6 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 		inst, err := ownedInstance(ctx, q, sc.TenantID, instanceID, p)
 		var denied *errs.Error
 		if errors.As(err, &denied) && denied.Code == errs.CodePermissionDenied {
-			// 持有生效中受控访问授权的申请人也可以取票（Gateway 按授权放行，M5 B1）。
 			if _, gerr := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
 				TenantID: sc.TenantID, InstanceID: instanceID, RequesterID: p.UserID, Now: ts(now),
 			}); gerr == nil {

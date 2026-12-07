@@ -154,7 +154,6 @@ describe("RouteGroupHealthPanel", () => {
     expect(within(panel).getAllByText(/410 ms/).length).toBeGreaterThanOrEqual(1);
     expect(within(panel).getAllByText(/64\.2 tok\/s/).length).toBeGreaterThanOrEqual(1);
 
-    // Per-account reset sends exact expected_revision_id + member_id + provider_id + backend_model + protocol + account_id (P1-3)
     const alphaRow = within(panel).getByText("key-alpha").closest("tr")!;
     await user.click(within(alphaRow).getByRole("button", { name: "重置冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
@@ -171,7 +170,6 @@ describe("RouteGroupHealthPanel", () => {
       },
     });
 
-    // Per-member reset sends exact expected_revision_id + expected_gateway_instance_id + member_id + provider_id + backend_model + protocol (P1-3)
     await user.click(within(panel).getByRole("button", { name: "重置成员冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
     expect(resetCooldown).toHaveBeenLastCalledWith({
@@ -186,7 +184,6 @@ describe("RouteGroupHealthPanel", () => {
       },
     });
 
-    // Group-wide reset sends displayed expected_revision_id + expected_gateway_instance_id preconditions
     await user.click(within(panel).getByRole("button", { name: "重置全部冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(3));
     expect(resetCooldown).toHaveBeenLastCalledWith({
@@ -197,7 +194,6 @@ describe("RouteGroupHealthPanel", () => {
       },
     });
 
-    // Drain cursor reset sends expected_revision_id + expected_gateway_instance_id + reset_drain: true + drain_only: true so cooldowns stay intact (P1-2)
     await user.click(within(panel).getByRole("button", { name: "重置 Drain 游标" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(4));
     expect(resetCooldown).toHaveBeenLastCalledWith({
@@ -232,8 +228,6 @@ describe("RouteGroupHealthPanel", () => {
   });
 
   it("renders degraded partial-protocol account, unmetered RPM, and clock-skew-immune countdown (P2-10/P2-13/P2-14)", async () => {
-    // Simulate severe browser clock skew: browser clock is 5 minutes ahead of server `until`,
-    // yet `remaining_seconds: 60` must still display "1m" (not "即将恢复").
     const skewedUntil = new Date(Date.now() - 240_000).toISOString();
     renderPanel({
       ...LIVE_HEALTH,
@@ -438,12 +432,10 @@ describe("RouteGroupHealthPanel", () => {
     });
 
     const panel = await screen.findByTestId("route-group-health-panel");
-    // Health rows and live cooldown remain visible read-only
     expect(within(panel).getByText("Gateway 在线")).toBeInTheDocument();
     expect(within(panel).getByText("触发限流")).toBeInTheDocument();
     expect(within(panel).getByText("限流沉底")).toBeInTheDocument();
 
-    // Legacy-replica banner is shown and every reset action is disabled/omitted
     expect(screen.getByRole("alert")).toHaveTextContent("未上报实例标识");
     expect(within(panel).getByRole("button", { name: "重置全部冷却" })).toBeDisabled();
     expect(within(panel).getByRole("button", { name: "重置 Drain 游标" })).toBeDisabled();
@@ -545,7 +537,6 @@ describe("RouteGroupHealthPanel", () => {
     const panel = await screen.findByTestId("route-group-health-panel");
     expect(getHealth).toHaveBeenCalledTimes(1);
 
-    // Fail the next manual refresh
     getHealth.mockRejectedValueOnce(new Error("transient gateway blip"));
     await user.click(within(panel).getByRole("button", { name: "刷新" }));
 
@@ -554,7 +545,6 @@ describe("RouteGroupHealthPanel", () => {
     expect(within(panel).getByRole("button", { name: "刷新" })).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "重置全部冷却" })).toBeDisabled();
 
-    // Retry succeeds and clears the error banner
     getHealth.mockResolvedValueOnce(LIVE_HEALTH);
     await user.click(retryBtn);
     await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(3));
@@ -590,7 +580,6 @@ describe("RouteGroupHealthPanel", () => {
 
     expect(await screen.findByText("尚未发布，暂无运行态健康数据")).toBeInTheDocument();
 
-    // Simulate a publish-triggered query invalidation whose refetch fails
     await qc.invalidateQueries({
       queryKey: modelGatewayKeys.routeGroupHealth("acme", BASE_GROUP.id),
     });
@@ -598,7 +587,6 @@ describe("RouteGroupHealthPanel", () => {
     const retryBtn = await screen.findByRole("button", { name: "重试" });
     expect(screen.getByRole("alert")).toBeInTheDocument();
 
-    // Clicking Retry recovers directly into the live published health panel
     await user.click(retryBtn);
     expect(await screen.findByTestId("route-group-health-panel")).toBeInTheDocument();
     expect(getHealth).toHaveBeenCalledTimes(3);

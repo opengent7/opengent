@@ -30,7 +30,6 @@ type Role = (typeof PROJECT_ROLES)[number];
 
 type ProjectMembersTabProps = { tenant: string; project: Project };
 
-/** 项目成员：从租户成员中添加、设置项目内角色、移出（被移出成员在本项目的实例会被停止）。 */
 export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["projects", "common", "shell"]);

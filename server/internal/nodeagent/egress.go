@@ -13,29 +13,22 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// AddrResolver 返回实例容器在租户网络中的地址（*docker.Provider 满足）。
 type AddrResolver interface {
 	InstanceAddr(ctx context.Context, instanceID, tenantID string) (netip.Addr, error)
 }
 
-// EgressWriter 把控制面下发的出站策略写成出站代理的策略文件（需求文档 §8.6.7；M1b N2）：实例 ID 换成容器地址。
-// 代理每 5 秒检查文件变化，规则 60 秒内生效。
 type EgressWriter struct {
-	Dir  string
-	Addr AddrResolver
-	// Firewall 非空时随策略文件一起更新宿主机 nftables 规则（实例与其代理地址）。
+	Dir      string
+	Addr     AddrResolver
 	Firewall *HostFirewall
 }
 
-// policyFile 是策略文件的路径。
 func (w *EgressWriter) policyFile() string { return filepath.Join(w.Dir, "policy.json") }
 
-// Render 生成并原子地写入策略文件；还没有容器（或容器没有地址）的实例跳过，容器创建后再次生成时补上。
 func (w *EgressWriter) Render(ctx context.Context, p *tunnelv1.EgressPolicy) (int, error) {
 	return w.RenderWith(ctx, p, nil)
 }
 
-// RenderWith 与 Render 相同，static 给出已知地址的客户端（自定义镜像构建容器在启动前就固定了地址，CI3）。
 func (w *EgressWriter) RenderWith(ctx context.Context, p *tunnelv1.EgressPolicy, static map[string]netip.Addr) (int, error) {
 	file, err := egress.BuildPolicyFile(p, func(in *tunnelv1.EgressInstance) (netip.Addr, bool, error) {
 		if addr, ok := static[in.GetInstanceId()]; ok {

@@ -10,10 +10,6 @@ import { useKnownIssueText } from "~/features/model-gateway/knownIssues";
 
 type ConnectorCompatNoticeProps = { tenant: string; pluginKey: PluginKey };
 
-/**
- * 外部连接的兼容版本、已知情况与部署条件（插件目录的兼容性记录，租户插件视图 `GET /model-gateway/plugins`）和管理能力说明；
- * 自有内核不显示。目录读不到时只显示静态的锁定版本。
- */
 export function ConnectorCompatNotice({ tenant, pluginKey }: ConnectorCompatNoticeProps) {
   const { t } = useTranslation("modelGateway");
   const external = pluginKey !== "opengent";

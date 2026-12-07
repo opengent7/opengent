@@ -6,8 +6,7 @@ import type { TooltipValueType } from "recharts";
 const INITIAL_DIMENSION = { width: 320, height: 200 } as const;
 type TooltipNameType = number | string;
 
-// OpenGent：平台 CSP 不允许内联 <style>，颜色以 CSS 变量写在容器的 style 上（经 CSSOM 设置，不受 CSP 限制）。
-// 因此不支持按明暗主题分别配置颜色；需要随主题变化时使用主题令牌（如 var(--chart-1)）。
+// 平台 CSP 禁内联 <style>，颜色改经 CSSOM style 属性写入；随明暗变化时请传主题令牌（如 var(--chart-1)）。
 export type ChartConfig = Record<
   string,
   {

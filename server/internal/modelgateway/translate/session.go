@@ -1,7 +1,5 @@
 // 来源：yetone/magpie internal/gateway/gateway.go 的 conversationID@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动（D-078 第 2 条）：只返回会话前缀（第一条用户消息）的 SHA-256 摘要，供 route 做会话粘连；会话请求头由
-// route.SessionKey 处理；解析失败时返回空串（不粘连），不像上游那样对整个正文求哈希；去掉 Gemini contents。摘要之外的任何
-// 内容都不返回、不保存。
+// 仅在内存中提取前缀摘要与回合标志（解析失败返回空串，不对整段正文求哈希），不保存或返回任何正文。
 
 package translate
 
@@ -14,9 +12,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// PrefixHash 返回请求所属会话的前缀摘要：第一条 role 为 user 的消息（Anthropic / Chat 的 messages，Responses 的 input 数组；
-// input 为字符串时取该字符串）原样字节的 SHA-256。之后每一轮请求都会重复这条消息，所以同一会话的摘要不变。没有可用的前缀时
-// 返回空串。
+// 对首条 user 消息原样字节做 SHA-256 作为会话粘连前缀摘要（后续轮次不变）；无可用前缀返空串。
 func PrefixHash(p wire.Protocol, body []byte) string {
 	var m struct {
 		Messages []json.RawMessage `json:"messages"`
@@ -54,10 +50,6 @@ func PrefixHash(p wire.Protocol, body []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// IsNewUserTurn 纯内存判断当前请求是否是一个新的用户回合（D-124，用于 turn 粘连与 rotate 轮询）：
-// 当最后一条消息/输入项是工具执行结果（Chat 的 role=tool，Anthropic 的 tool_result，Responses 的
-// function_call_output / custom_tool_call_output）时返回 false（仍处于同一回合内）；否则返回 true。
-// 不返回、不记录任何正文内容。
 func IsNewUserTurn(p wire.Protocol, body []byte) bool {
 	var m struct {
 		Messages []json.RawMessage `json:"messages"`
@@ -110,7 +102,7 @@ func IsNewUserTurn(p wire.Protocol, body []byte) bool {
 			return msg.Role != "tool" && msg.Role != "function"
 		}
 		return true
-	default: // Anthropic
+	default:
 		if len(m.Messages) == 0 {
 			return true
 		}
@@ -138,8 +130,7 @@ func IsNewUserTurn(p wire.Protocol, body []byte) bool {
 			if json.Unmarshal(c, &blocks) != nil || len(blocks) == 0 {
 				return true
 			}
-			// Matching Magpie's turnBegun: ANY tool_result block in the trailing user message
-			// (even accompanied by text system-reminders as Claude Code appends) is within the same tool loop.
+			// 末条 user 消息只要含任意 tool_result（即使附带 Claude Code 追加的文本提醒）即属同一工具循环。
 			for _, b := range blocks {
 				if b.Type == "tool_result" {
 					return false

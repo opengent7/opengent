@@ -18,8 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// TestAgentPackageMountsOnDocker 检查制品只读挂载到 /opt/opengent/agents/{agent}/{version}，规格摘要随制品变化而重建容器，
-// 容器标签记录使用的制品（PRD §9.7）。
 func TestAgentPackageMountsOnDocker(t *testing.T) {
 	ctx := context.Background()
 	cache := t.TempDir()
@@ -76,7 +74,6 @@ func TestAgentPackageMountsOnDocker(t *testing.T) {
 	}
 	first := insp.Container.ID
 
-	// 不再使用制品：重建容器（卷保留），标签中不再记录。
 	spec.AgentPackages = nil
 	if err := p.Ensure(ctx, spec); err != nil {
 		t.Fatal(err)

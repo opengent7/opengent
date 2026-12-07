@@ -29,7 +29,7 @@ func TestBlockCollector(t *testing.T) {
 	logs := line(0, `"reason":"dns_not_allowed","instance_id":"ins_1","tenant_id":"tnt_1","host":"example.org","port":0`) +
 		line(time.Millisecond, `"reason":"dns_not_allowed","instance_id":"ins_1","tenant_id":"tnt_1","host":"example.org","port":0`) +
 		line(2*time.Millisecond, `"reason":"address_not_allowed","instance_id":"ins_1","tenant_id":"tnt_1","host":"","addr":"10.0.0.1","port":5432`) +
-		line(3*time.Millisecond, `"reason":"unknown_client","client_ip":"172.30.0.9"`) + // 没有实例：不上报
+		line(3*time.Millisecond, `"reason":"unknown_client","client_ip":"172.30.0.9"`) +
 		`{"time":"` + now.Add(4*time.Millisecond).Format(time.RFC3339Nano) + `","msg":"egress policy loaded"}` + "\n" +
 		"not json\n"
 	var (
@@ -42,7 +42,7 @@ func TestBlockCollector(t *testing.T) {
 		Send: func(_ context.Context, msg *tunnelv1.AgentMessage) error {
 			mu.Lock()
 			defer mu.Unlock()
-			if fails > 0 { // 第一次发送失败：记录保留到下次
+			if fails > 0 {
 				fails--
 				return errors.New("not connected")
 			}

@@ -9,7 +9,6 @@ export type ModelGatewayRestartChanges = NonNullable<
   components["schemas"]["TenantSecurityPolicy"]["model_gateway_restart_changes"]
 >;
 
-/** 缺省（旧版服务端不返回）时的取值，与服务端默认值一致。 */
 export const MODEL_RESTART_CHANGES_DEFAULT: ModelGatewayRestartChanges = "on_next_start";
 
 const VALUES: readonly ModelGatewayRestartChanges[] = ["on_next_start", "warn", "idle_restart"];
@@ -19,9 +18,6 @@ type ModelRestartChangesFieldProps = {
   onChange: (next: ModelGatewayRestartChanges) => void;
 };
 
-/**
- * 运行中实例的模型变更需要重启才能生效时（第 219、220、239 项）：下次启动时生效（默认）、提醒成员重启，或空闲时由平台重启。
- */
 export function ModelRestartChangesField({ value, onChange }: ModelRestartChangesFieldProps) {
   const { t } = useTranslation("gatewaySwitches");
   return (

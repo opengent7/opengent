@@ -13,12 +13,11 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// stuckStream 模拟流控阻塞：Send 一直阻塞，Recv 在没有数据时阻塞，直到流被中止（context 取消）。
 type stuckStream struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	recv   chan *tunnelv1.DataFrame
-	sends  chan *tunnelv1.DataFrame // 非 nil 时 Send 写入这里而不是阻塞
+	sends  chan *tunnelv1.DataFrame
 }
 
 func newStuck() *stuckStream {
@@ -71,7 +70,7 @@ func TestCloseIsBoundedWhileWriteIsBlocked(t *testing.T) {
 		_, err := c.Write([]byte("blocked by flow control"))
 		writeErr <- err
 	}()
-	time.Sleep(50 * time.Millisecond) // 让 Write 先阻塞在 Send 上
+	time.Sleep(50 * time.Millisecond)
 
 	within(t, finTimeout+time.Second, "Close", func() { _ = c.Close() })
 	select {
@@ -90,7 +89,7 @@ func TestCloseIsBoundedWhileWriteIsBlocked(t *testing.T) {
 	if _, err := c.Write([]byte("x")); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("Write after Close: %v", err)
 	}
-	_ = c.Close() // 重复关闭是安全的
+	_ = c.Close()
 }
 
 func TestCloseIsBoundedWhileFinIsBlocked(t *testing.T) {
@@ -98,7 +97,6 @@ func TestCloseIsBoundedWhileFinIsBlocked(t *testing.T) {
 		s := newStuck()
 		defer s.cancel()
 		aborted := make(chan struct{})
-		// 服务端的 abort 只通知 RPC 处理函数退出；Close 返回后，gRPC 才取消流。
 		c := NewConn("blocked-fin", s, func() { close(aborted) }, nil)
 		start := time.Now()
 		within(t, drainGrace+time.Second, "Close with a blocked fin", func() { _ = c.Close() })
@@ -136,7 +134,6 @@ func TestCloseWaitsForSlowFinAfterWrite(t *testing.T) {
 		closeDone := make(chan struct{})
 		go func() { _ = c.Close(); close(closeDone) }()
 		synctest.Wait()
-		// 先等待持锁的 Write；它完成后，FIN 应获得独立的发送预算。
 		time.Sleep(finTimeout / 2)
 		if f := <-s.sends; string(f.GetData()) != "first" {
 			t.Fatalf("first frame: %v", f)

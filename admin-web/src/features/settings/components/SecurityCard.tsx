@@ -53,11 +53,6 @@ type Policy = components["schemas"]["TenantSecurityPolicy"];
 type SecurityCardProps = { tenant: Tenant };
 const LEVELS = ["standard", "gvisor", "kata"] as const;
 
-/**
- * 安全策略（需求文档 §6.8.5）：最低沙箱等级、是否允许成员自行添加 Skill / MCP、是否允许直接注入模型 Key（D-057）、
- * 受控访问审批方式、是否允许把实例作为 MCP 端点（M6 M，D-073）、实例是否经模型网关使用已发布路由组（M6 L）、
- * 是否允许签发模型网关虚拟 Key 及其有效期上限（P1）；实例与 Runtime 的可选行为见 RuntimeSwitchesFields。
- */
 export function SecurityCard({ tenant }: SecurityCardProps) {
   const { t } = useTranslation(["settings", "common"]);
   const { t: tSwitch } = useTranslation("gatewaySwitches");

@@ -48,12 +48,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// TestMCPGatewayProxyEndToEnd 验证 Phase 3（D-126）全链路：
-//   - delivery_mode=gateway 零密钥下发至实例、不产生未放行出站域名，与 stdio MCP 共存；
-//   - Gateway mTLS 代理按次鉴权、内存注入真实密钥并转发 Streamable HTTP 与 SSE（含同源 event: endpoint 改写与跨源阻断）；
-//   - 停用 MCP、实例开关关闭、收窄密钥项目范围立即截断代理访问（403）；
-//   - POST /mcp-servers/{id}:test 连通性测试 + 审计 + RBAC；
-//   - mcp_proxy_requests 元数据审计账本 + 游标分页 + FORCE RLS 跨租户 404 + RBAC（tenant_admin / auditor / project_admin / member）。
 func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	const (
@@ -63,7 +57,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		toolRespText = "PRIVATE_TOOL_RESPONSE_NEVER_PERSIST"
 	)
 
-	// 1. 启动模拟公网 HTTPS MCP 上游（提供 Streamable HTTP /mcp 与 SSE /sse + /messages）。
 	var (
 		upMu       sync.Mutex
 		upAuthSeen []string
@@ -95,7 +88,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	// 2. 启动控制面 + 真实 mTLS Gateway CredentialProxy（使用与生产一致的 NewCredentialProxy，并将测试传输定向至本地 TLS 上游）。
 	credLis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +113,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 仅在测试中将域名 mcp.example.com:443 定向到本测试的 TLS 上游，数据库仍保存合规的公网 HTTPS 地址。
 	testTr := upstream.Client().Transport.(*http.Transport).Clone()
 	testTr.TLSClientConfig.InsecureSkipVerify = true
 	testTr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -151,7 +142,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	go func() { _ = gwSrv.ServeTLS(lis, "", "") }()
 	t.Cleanup(func() { _ = gwSrv.Close() })
 
-	// 3. 创建密钥、Gateway 代理型远程 MCP（HTTP + SSE）、项目自用 Gateway MCP 以及本地 stdio MCP。
 	secResp := c.do(http.MethodPost, "/secrets", map[string]any{
 		"scope": "tenant", "name": "mcp-auth", "type": "env", "env_name": "MCP_AUTH", "value": mcpSecretVal,
 	}, bearer(w.adminA), hA)
@@ -170,7 +160,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if httpMcpResp.str("delivery_mode") != "gateway" {
 		t.Fatalf("expected delivery_mode=gateway, got %v", httpMcpResp.body)
 	}
-	// 非法 delivery_mode 与通过旧 /mcp-servers POST/PATCH 提交 gateway 均被拒绝（防止滚动升级旧副本误存为直连）。
 	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "reject-legacy-create-gw", "kind": "remote", "delivery_mode": "gateway",
 		"remote": map[string]any{
@@ -202,7 +191,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		"scope": "tenant", "name": "reject-legacy-create-nested", "kind": "remote",
 		"remote": map[string]any{"url": "https://mcp.example.com/mcp", "transport": "streamable_http", "delivery_mode": "gateway"},
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 确认被拒绝的 POST /mcp-servers 请求未持久化任何记录。
 	listAfterReject := c.do(http.MethodGet, "/mcp-servers", nil, bearer(w.adminA), hA)
 	expect(t, listAfterReject, http.StatusOK, "")
 	for _, raw := range listAfterReject.body["items"].([]any) {
@@ -230,10 +218,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if uncovered, _ := httpMcpResp.body["uncovered_domains"].([]any); len(uncovered) != 0 {
 		t.Fatalf("gateway MCP must not require instance egress rules, got %v", uncovered)
 	}
-	// 兼容性保护：
-	// 1) 旧版客户端调用 PATCH /mcp-servers/{id} 提交省略 delivery_mode 的完整 remote 时，新版服务端保留 gateway 模式；
-	// 2) 滚动升级期间旧版控制面直接执行 UPDATE mcp_servers SET config = <直连格式>（不设事务标志）时，数据库触发器直接拒绝；
-	// 3) 显式提交顶层 delivery_mode=direct 时通过事务内 AllowMcpGatewayDowngrade 放行切回直连，再切回 gateway。
 	legacyPatch := c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
 		"description": "edited-by-old-client",
 		"remote": map[string]any{
@@ -245,7 +229,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if legacyPatch.str("delivery_mode") != "gateway" {
 		t.Fatalf("legacy PATCH omitting delivery_mode downgraded gateway MCP: %v", legacyPatch.body)
 	}
-	// 模拟旧控制面副本绕过新逻辑直接以直连 JSON 或缺失 remote 键的 {} 覆写 gateway_v1 行：数据库触发器均必须阻止！
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, uerr := tx.Exec(ctx, `UPDATE mcp_servers SET config = '{"remote":{"url":"https://mcp.example.com/mcp","transport":"streamable_http"}}'::jsonb WHERE tenant_id = $1 AND id = $2`, w.tenantA, httpMcpID)
 		return uerr
@@ -258,12 +241,10 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	}); err == nil {
 		t.Fatalf("database trigger MUST block unauthorized overwrite of gateway_v1 config to empty {}")
 	}
-	// 含 fragment 的远程 URL 在控制面写入入口即被拒绝，避免保存 Gateway 必定拒绝的条目。
 	expect(t, c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "tenant", "name": "bad-fragment",
 		"remote": map[string]any{"url": "https://example.org/mcp#docs", "transport": "streamable_http"},
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 显式传顶层 delivery_mode=direct 允许切回直连，再通过专用 /mcp-proxy/servers/{id} 切回 gateway。
 	downgraded := c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{
 		"delivery_mode": "direct",
 		"remote": map[string]any{
@@ -296,7 +277,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, sseMcpResp, http.StatusCreated, "")
 	sseMcpID := sseMcpResp.str("id")
 
-	// 项目自用 Gateway MCP（p1 与 p2：memberA 是 p1 成员、p2 项目管理员，便于完整覆盖 RBAC）
 	projSecResp := c.do(http.MethodPost, "/secrets", map[string]any{
 		"scope": "project", "project_id": w.p1, "name": "proj-mcp-auth", "type": "env", "env_name": "PROJ_MCP_AUTH", "value": mcpSecretVal,
 	}, bearer(w.adminA), hA)
@@ -320,7 +300,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, p2McpResp, http.StatusCreated, "")
 	p2McpID := p2McpResp.str("id")
 
-	// 本地 stdio MCP（验证与 Gateway MCP 无缝共存）
 	stdioResp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "local-stdio", "kind": "stdio",
 		"stdio": map[string]any{"command": "npx", "args": []string{"-y", "@acme/local"}},
@@ -328,7 +307,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, stdioResp, http.StatusCreated, "")
 	stdioID := stdioResp.str("id")
 
-	// 4. 创建并启动实例：验证零密钥下发至实例与 stdio 共存。
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	f, _, _ := lp.setupFakeNode(t)
 	f.rt.credentialProxy.Store(runtimeagent.CredentialProxyReady)
@@ -363,7 +341,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		t.Fatalf("expected 3 gateway + 1 stdio, got gw=%d stdio=%d", foundGW, foundStdio)
 	}
 
-	// 5. 为该实例签发真实实例证书并登记 serial，直接通过 mTLS 访问 Gateway /mcp/ 代理。
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -394,7 +371,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		},
 	}
 
-	// 5a. Streamable HTTP 代理转发 + 密钥注入
 	r1, err := instClient.Post("https://"+credAddr+"/mcp/"+httpMcpID, "application/json", strings.NewReader(`{"arg":"`+toolArgText+`"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -405,7 +381,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		t.Fatalf("streamable_http proxy: status=%d body=%s", r1.StatusCode, string(b1))
 	}
 
-	// 5b. SSE 握手 + 同源 endpoint 改写 + 后续 POST 沿改写地址回流
 	rSSE, err := instClient.Get("https://" + credAddr + "/mcp/" + sseMcpID)
 	if err != nil {
 		t.Fatal(err)
@@ -433,7 +408,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		t.Fatalf("sse follow-up POST status=%d, want 202", rPost.StatusCode)
 	}
 
-	// 5c. 项目自用 MCP 代理转发
 	rProj, err := instClient.Post("https://"+credAddr+"/mcp/"+projMcpID, "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -443,7 +417,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		t.Fatalf("project MCP proxy status=%d", rProj.StatusCode)
 	}
 
-	// 5d. 即时切断：停用 MCP 后下一次请求立刻 403；恢复后重新生效；成员在实例上关闭该 MCP 后立刻 403。
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{"status": "disabled"}, bearer(w.adminA), hA), http.StatusOK, "")
 	rDisabled, err := instClient.Post("https://"+credAddr+"/mcp/"+httpMcpID, "application/json", strings.NewReader(`{}`))
 	if err != nil {
@@ -466,7 +439,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		t.Fatalf("instance-disabled MCP should immediately return 403, got %d", rOff.StatusCode)
 	}
 
-	// 6. 连通性测试 API（POST /mcp-servers/{id}:test）：支持 HTTP 与 SSE，拒绝 stdio，校验 RBAC 与跨租户 404。
 	tHTTP := c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.adminA), hA)
 	expect(t, tHTTP, http.StatusOK, "")
 	if tHTTP.body["ok"] != true || tHTTP.str("transport") != "streamable_http" || tHTTP.body["status_code"] != float64(200) {
@@ -481,7 +453,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.super), hB), http.StatusNotFound, "NOT_FOUND")
 
-	// 7. 元数据审计账本（GET /mcp-servers/{id}/requests 与 GET /mcp-proxy/requests）+ 游标分页 + 跨租户 RLS 隔离 + RBAC。
 	reqList := c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests?page_size=2", nil, bearer(w.adminA), hA)
 	expect(t, reqList, http.StatusOK, "")
 	items1 := reqList.body["items"].([]any)
@@ -493,20 +464,16 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if len(reqPage2.body["items"].([]any)) != 1 {
 		t.Fatalf("expected 1 item on page 2, got %s", reqPage2.raw())
 	}
-	// 状态筛选（status=denied）
 	deniedList := c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests?status=denied", nil, bearer(w.adminA), hA)
 	expect(t, deniedList, http.StatusOK, "")
 	if len(deniedList.body["items"].([]any)) != 2 {
 		t.Fatalf("expected 2 denied records, got %s", deniedList.raw())
 	}
-	// 租户范围查询
 	allReqs := c.do(http.MethodGet, "/mcp-proxy/requests?project_id="+w.p1, nil, bearer(w.adminA), hA)
 	expect(t, allReqs, http.StatusOK, "")
 	if len(allReqs.body["items"].([]any)) < 6 {
 		t.Fatalf("expected >= 6 tenant proxy requests, got %s", allReqs.raw())
 	}
-	// 跨项目拒绝隔离：p1 实例尝试访问 p2 自用 MCP 会记下 project_id=p1 的 denied 审计行；
-	// 租户管理员与审计员可见，但 p2 的项目管理员查询 p2 自用 MCP 审计时必须按 project_id=p2 过滤、不得看到 p1 的拒绝行。
 	rCrossProj, err := instClient.Post("https://"+credAddr+"/mcp/"+p2McpID, "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -525,7 +492,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if len(p2ReqsAuditor.body["items"].([]any)) != 1 {
 		t.Fatalf("tenant auditor should see p1 denied record on p2 MCP, got %s", p2ReqsAuditor.raw())
 	}
-	// 权限与跨租户隔离：auditor 可只读审计（不能管理/测试 MCP，非项目成员按可见范围返回 404），memberA 作为 p1 普通成员读 p1/租户均 403、作为 p2 项目管理员读 p2 审计仅返回 p2 自身记录（不含 p1 拒绝行）。
 	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.auditorA), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.auditorA), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.auditorA), hA), http.StatusNotFound, "NOT_FOUND")
@@ -538,14 +504,11 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		t.Fatalf("project admin for p2 must not see cross-project p1 denied record: %s", p2ReqsProjAdmin.raw())
 	}
 	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.super), hB), http.StatusNotFound, "NOT_FOUND")
-	// 另一租户查询 /mcp-proxy/requests 受 RLS 隔离返回空
 	otherReqs := c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.super), hB)
 	expect(t, otherReqs, http.StatusOK, "")
 	if len(otherReqs.body["items"].([]any)) != 0 {
 		t.Fatalf("cross-tenant mcp_proxy_requests leaked: %s", otherReqs.raw())
 	}
-	// 超级管理员读取租户 A 的 MCP 代理请求明细必须写入租户 A 的 audit_logs，方便租户核对访问记录；
-	// 并且非合法 ULID 的自由筛选文本绝不得原文落入 audit_logs.params_digest（防误粘贴令牌/URL 持久化）。
 	const arbitraryFilter = "sample-filter-secret-token-xyz"
 	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.super), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests?mcp_server_id="+arbitraryFilter+"&project_id="+arbitraryFilter, nil, bearer(w.super), hA), http.StatusOK, "")
@@ -555,7 +518,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if auditCount(t, "listMcpProxyRequests", w.tenantA, "success") < 1 {
 		t.Fatalf("super_admin read of /mcp-proxy/requests missing tenant audit log")
 	}
-	// Gateway 专用创建/更新写接口成功时必须使用各自真实的 operationId 记审计，与失败审计保持同一 action 名称。
 	if auditCount(t, "createGatewayMcpServer", httpMcpID, "success") < 1 {
 		t.Fatalf("expected createGatewayMcpServer success audit log for %s", httpMcpID)
 	}
@@ -573,7 +535,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if auditCount(t, "updateGatewayMcpServer", httpMcpID, "success") < 1 {
 		t.Fatalf("expected updateGatewayMcpServer success audit log for %s", httpMcpID)
 	}
-	// 乐观并发保护：管理员 A 已移除认证头并将 config_version 推进至 curVer+1；管理员 B 携旧版本 curVer 通过版本化 /config 端点、旧端点或 /mcp-proxy 端点提交修改均必须返回 409 CONFLICT。
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID+"/config", map[string]any{
 		"expected_config_version": curVer,
 		"remote": map[string]any{
@@ -598,7 +559,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), hA), http.StatusConflict, "CONFLICT")
-	// 携最新版本号 curVer+1 经版本化 /config 端点更新成功并记审计 updateMcpServerConfig。
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID+"/config", map[string]any{
 		"expected_config_version": curVer + 1,
 		"remote": map[string]any{
@@ -618,8 +578,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if headers, ok := gotAfterConflict.body["remote"].(map[string]any)["headers"].([]any); ok && len(headers) != 0 {
 		t.Fatalf("stale write restored removed header: %s", gotAfterConflict.raw())
 	}
-	// 405 Allow 不得向同租户其他项目实例披露不可见 SSE MCP 的传输元数据：
-	// p1 实例对可见 SSE MCP（sseMcpID）发 HEAD 返回 Allow: GET；对不可见的 p2 自用 SSE MCP 发 HEAD 必须返回通用 Allow: GET, POST, DELETE。
 	p2SseResp := c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "project", "project_id": w.p2, "name": "p2-only-sse", "mode": "default",
 		"remote": map[string]any{"url": "https://mcp.example.com/sse", "transport": "sse"},
@@ -660,7 +618,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		t.Fatalf("unvalidated filter text %q persisted into audit_logs (%d rows)", arbitraryFilter, leakedFilterCount)
 	}
 
-	// 8. 隐私红线：API 响应与 Gateway 日志均不含密钥、工具参数与响应正文。
 	combined := reqList.raw() + allReqs.raw() + tHTTP.raw() + logs.String()
 	for _, secret := range []string{mcpSecretVal, toolArgText, toolRespText} {
 		if strings.Contains(combined, secret) {
@@ -683,7 +640,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	f, _, _ := lp.setupFakeNode(t)
 	f.rt.credentialProxy.Store(runtimeagent.CredentialProxyReady)
 	f.rt.mcpGateway.Store(true)
-	// 先模拟实例正在执行回合（忙碌状态），验证不会中断回合而是标记 capability_restart_required_at + 发出告警与所有者站内通知。
 	busy := runtimeagent.Activity{Known: true, ActiveRuns: 1}
 	f.rt.activity.Store(&busy)
 
@@ -693,7 +649,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	expect(t, sec, http.StatusCreated, "")
 	secID := sec.str("id")
 
-	// 1. 先创建直连型远程 MCP 并启动运行中实例。
 	mcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "switchable-mcp", "kind": "remote", "mode": "default",
 		"remote": map[string]any{
@@ -742,7 +697,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		return n
 	}
 
-	// 2. 忙碌实例从直连切换为 Gateway 代理（经专用 /mcp-proxy/servers/{id} 端点）：持久化标记、在实例 API 暴露 capability_restart_required_at，并发出告警与所有者站内通知。
 	f.rt.capsRestart.Store(true)
 	beforePushes := f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+mcpID, map[string]any{
@@ -764,7 +718,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		t.Fatalf("GET /instances/{id} missing capability_restart_required_at: %s", instView.raw())
 	}
 
-	// 3. 实例仍忙碌时再次触发推送不重复刷屏告警。
 	before2 := f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+mcpID, map[string]any{"description": "retrigger"}, bearer(w.adminA), h), http.StatusOK, "")
 	eventually(t, "second capability push", func() bool { return f.rt.pushes.Load() > before2 })
@@ -772,7 +725,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		t.Fatalf("expected exactly 1 capability_restart_required warning, got %d", warnings(instID, "capability_restart_required"))
 	}
 
-	// 4. 实例变为空闲后，下一次能力同步自动触发 OpRestart 彻底清除旧进程环境凭据并清空标记。
 	idle := runtimeagent.Activity{Known: true}
 	f.rt.activity.Store(&idle)
 	beforeConfigs := f.rt.configs.Load()
@@ -785,9 +737,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	lp.waitState(t, instID, "running")
 	eventually(t, "capability_restart_required_at cleared after auto-restart", func() bool { return !marker() })
 
-	// 5. 混合版本部署（干净旧版 Runtime）：mcp_gateway=false 且从未下发过直连凭据的实例启动时跳过 Gateway MCP，
-	// 仅发出一次 mcp_gateway_unsupported 实例警告与站内通知；后续元数据热同步（即便 25 小时后）绝不误触发重启，
-	// 也不误标 capability_restart_required_at 或重复刷屏通知。
 	waitCapabilitySyncSettled := func(beforePushes int32) {
 		t.Helper()
 		eventually(t, "capability_sync job settled", func() bool {
@@ -828,7 +777,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	if markerFor(oldInstID) {
 		t.Fatalf("clean legacy instance must not set capability_restart_required_at")
 	}
-	// 再模拟 25 小时后再次触发热同步，确认干净旧版实例依然 0 重启、0 误标、不重复发通知。
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET capability_platform_restarted_at = now() - interval '25 hours' WHERE id = $1`, oldInstID)
 		return err
@@ -851,9 +799,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		t.Fatalf("clean legacy instance must not spam mcp_gateway_unsupported notifications, got %d", got)
 	}
 
-	// 6. 混合版本部署（曾下发过直连凭据的旧版 Runtime）：即便旧版 Runtime 不会主动上报 restart_required=true，
-	// 控制面仍依据持久化的 delivered_direct_mcp_ids 检测到该实例残留旧直连密钥，在空闲时自动重启清理一次；
-	// 重启完成后 delivered_direct_mcp_ids 清空，25 小时后再热同步不再重复重启。
 	expect(t, c.do(http.MethodPost, "/instances/"+oldInstID+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, oldInstID, "stopped")
 
@@ -895,7 +840,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	})
 	lp.waitState(t, legacyDirectInstID, "running")
 	eventually(t, "legacy direct instance restart marker cleared after reboot", func() bool { return !markerFor(legacyDirectInstID) })
-	// 自动重启清理完成后，本次直连切代理只应新增 1 条实例警告与 1 条站内通知（重启后的 configure 复用同一跳过集合，不得重复发送）。
 	if got := warnings(legacyDirectInstID, "mcp_gateway_unsupported") - beforeLegacyUnsupportedWarnings; got != 1 {
 		t.Fatalf("legacy direct->gateway auto-restart must emit exactly 1 new mcp_gateway_unsupported warning, got %d", got)
 	}
@@ -903,7 +847,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		t.Fatalf("legacy direct->gateway auto-restart must emit exactly 1 new owner notification, got %d", got)
 	}
 
-	// 重启后 delivered_direct_mcp_env_keys 已清空且 delivered_direct_mcp_tracked=true：25 小时后再次更新元数据不得再次重启。
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET capability_platform_restarted_at = now() - interval '25 hours' WHERE id = $1`, legacyDirectInstID)
 		return err
@@ -920,8 +863,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		t.Fatalf("legacy instance after cleanup must not set capability_restart_required_at")
 	}
 
-	// 7. 升级前已运行或回滚期间被旧控制面重启的忙碌旧版实例（delivered_direct_mcp_run_op_id 与当前 environment_id_run_op_id 不一致）：
-	// 即使未触发新跳过集合也必须标记 capability_restart_required_at，待空闲后完成一次性清理重启并绑定到新启动轮次，此后不再重复重启。
 	f.rt.activity.Store(&busy)
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET delivered_direct_mcp_run_op_id = 'op_stale_pre_rollback', delivered_direct_mcp_env_keys = '{}', capability_platform_restarted_at = NULL WHERE id = $1`, legacyDirectInstID)
@@ -945,14 +886,12 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	lp.waitState(t, legacyDirectInstID, "running")
 	eventually(t, "pre-upgrade marker cleared after one-time restart", func() bool { return !markerFor(legacyDirectInstID) })
 
-	// 乱序旧同步版本不得把 mcp_gateway_unsupported_servers 回写为旧子集（含 configure 与热同步空集合两条路径）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var curRev int64
 		var curServers []string
 		if err := tx.QueryRow(ctx, `SELECT capability_sync_revision, mcp_gateway_unsupported_servers FROM agent_instances WHERE id = $1`, legacyDirectInstID).Scan(&curRev, &curServers); err != nil {
 			return err
 		}
-		// 1) configure SQL 以更低 revision 写入时，告警集合与 revision 必须保持原高版本值不变。
 		if err := q.SetInstanceDeliveredDirectMCPEnvKeys(ctx, sqlc.SetInstanceDeliveredDirectMCPEnvKeysParams{
 			TenantID:                     w.tenantA,
 			ID:                           legacyDirectInstID,
@@ -971,7 +910,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		if afterRev != curRev || strings.Join(afterServers, ",") != strings.Join(curServers, ",") {
 			t.Fatalf("lower-revision configure SQL corrupted unsupported set: got rev=%d servers=%v, want rev=%d servers=%v", afterRev, afterServers, curRev, curServers)
 		}
-		// 2) 热同步 SQL 即使推进到空集合也会推进 revision，后续迟到的低版本非空结果返回 0 行。
 		rowsEmpty, err := q.AdvanceInstanceCapabilitySync(ctx, sqlc.AdvanceInstanceCapabilitySyncParams{
 			TenantID: w.tenantA, ID: legacyDirectInstID, McpGatewayUnsupportedServers: []string{}, Revision: curRev + 10,
 		})
@@ -984,15 +922,12 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		if err != nil || rowsStale != 0 {
 			t.Fatalf("stale non-empty sync after empty advance must affect 0 rows: rows=%d err=%v", rowsStale, err)
 		}
-		// 恢复实际 revision 供后续步骤继续。
 		_, err = tx.Exec(ctx, `UPDATE agent_instances SET capability_sync_revision = $1, mcp_gateway_unsupported_servers = $2 WHERE id = $3`, curRev, curServers, legacyDirectInstID)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// 8. 数据库触发器驱动 secrets.value_version（仅在 value_enc 变化时递增，兼容混部旧副本轮换）；
-	// 只改密钥描述不递增 value_version、不触发误重启；真正移除同一 MCP 的两个密钥请求头之一才标记 capability_restart_required_at。
 	expect(t, c.do(http.MethodPost, "/instances/"+legacyDirectInstID+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, legacyDirectInstID, "stopped")
 
@@ -1020,7 +955,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	lp.waitState(t, legacyDirectInstID, "running")
 	dualInstID := legacyDirectInstID
 
-	// 只修改密钥描述并触发一次同步：value_version 保持不变，绝不得误标 capability_restart_required_at。
 	expect(t, c.do(http.MethodPatch, "/secrets/"+sec2ID, map[string]any{"description": "metadata-only-edit"}, bearer(w.adminA), h), http.StatusOK, "")
 	beforeDescPush := f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+dualMcpID, map[string]any{"description": "sync-after-secret-desc"}, bearer(w.adminA), h), http.StatusOK, "")
@@ -1028,8 +962,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	if markerFor(dualInstID) {
 		t.Fatalf("updating only a secret's description must NOT mark capability_restart_required_at")
 	}
-	// 在保存点内模拟混部旧版控制面直接 UPDATE secrets SET value_enc = ...（不显式改 value_version）：
-	// 触发器必须自动递增 value_version；随后回滚保存点并断言 value_version 精确恢复为基线，再独立验证移除单个请求头触发重启。
 	var vBefore, vAfter, vRestored int64
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT value_version FROM secrets WHERE tenant_id = $1 AND id = $2`, w.tenantA, sec2ID).Scan(&vBefore); err != nil {
@@ -1145,8 +1077,6 @@ func TestMCPCapabilitySyncOnNodelessSandbox(t *testing.T) {
 		t.Fatal("nodeless sandbox instance must be connected over instance tunnel")
 	}
 
-	// 1) 非代次隔离的无节点沙箱（StopGenerationFenced=false，模拟 OpenSandbox / E2B / Daytona）：
-	// 收到能力热同步并立即移除活跃配置中的直连条目，但绝不自动排空/重启，而是标记 capability_restart_required_at。
 	rt.capsRestart.Store(true)
 	beforePushes := rt.pushes.Load()
 	beforeConfigs := rt.configs.Load()
@@ -1168,8 +1098,6 @@ func TestMCPCapabilitySyncOnNodelessSandbox(t *testing.T) {
 			auditCount(t, "restartInstanceForCapabilityChange", instID, "success"), beforeConfigs, rt.configs.Load())
 	}
 
-	// 2) 具备服务端代次隔离的无节点沙箱（StopGenerationFenced=true，模拟 Vercel sessionID 停机）：
-	// 下一次能力同步触发一次自动重启清理旧进程环境凭据并清空标记。
 	platform.mu.Lock()
 	platform.stopGenerationFenced = true
 	platform.mu.Unlock()
@@ -1254,8 +1182,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		})
 	}
 
-	// 1) 竞态复现：首次活跃度采样为空闲，但在条件排空门闸关闭前有新回合开始（POST /v1/drain 期间 activity 变为 ActiveRuns=1）。
-	// 控制器必须在最终复核时识别忙碌、调用 DELETE /v1/drain 释放门闸、绝不停止实例，并保留 capability_restart_required_at。
 	f.rt.capsRestart.Store(true)
 	f.rt.mu.Lock()
 	f.rt.onDrain = func(string) { f.rt.activity.Store(&busy) }
@@ -1283,7 +1209,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		t.Fatalf("capability_restart_required_at must be retained after deferred restart")
 	}
 
-	// 2) 条件排空本身失败（POST /v1/drain 返回 502）：同样释放门闸、不停止实例并保留重启标记。
 	f.rt.mu.Lock()
 	f.rt.onDrain = nil
 	f.rt.mu.Unlock()
@@ -1300,7 +1225,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		t.Fatalf("drain failure must defer auto-restart and retain marker")
 	}
 
-	// 3) 不支持 DELETE /v1/drain 的旧版 Runtime Agent（Status.Undrain=false）：不触发排空、不自动重启，保留重启标记。
 	f.rt.drainFails.Store(false)
 	f.rt.noUndrain.Store(true)
 	beforePush3 := f.rt.pushes.Load()
@@ -1316,8 +1240,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		t.Fatalf("runtime without undrain capability must defer auto-restart and retain marker")
 	}
 
-	// 4) 重启事务在 COMMIT 阶段因延迟约束失败而明确回滚：控制器不得把未提交的操作当成已重启，
-	// 必须确认操作未落库后释放本任务的排空门闸，实例保持 running 且 draining=false。
 	f.rt.noUndrain.Store(false)
 	f.rt.activity.Store(&idle)
 	ddlConn, err := pgx.Connect(ctx, dbURL)
@@ -1382,9 +1304,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		t.Fatalf("after commit rollback restart audit count = %d, want 0", auditCount())
 	}
 
-	// 4b) 首次 scoped undrain 投递返回 503 时，控制器必须保留原启动轮次与 holder 并交给可重试任务
-	// capability_drain_release；用屏障把第 2 次 DELETE 锁定在配置回退（marker=false）之后，
-	// 先断言 marker=false 且 draining=true，再放行重试并验证对应 River job 精确到达 completed、原 holder 释放且零重启。
 	f.rt.activity.Store(&idle)
 	f.rt.capsRestart.Store(true)
 	f.rt.undrainFailures.Store(1)
@@ -1423,7 +1342,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		}
 		return false
 	})
-	// 立刻恢复配置回直连模式（使实例不再需要重启，marker=false），此时第 2 次 DELETE 仍被屏障阻塞。
 	f.rt.mu.Lock()
 	f.rt.onDrain = nil
 	f.rt.mu.Unlock()
@@ -1436,7 +1354,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), h), http.StatusOK, "")
-	// 验证回退后的 marker 已在 DB 清空且在放行第 2 次 DELETE 之前门闸仍处于关闭状态（draining=true）。
 	eventually(t, "marker cleared to false while retry DELETE is still held at barrier", func() bool {
 		return !markerFor()
 	})
@@ -1446,7 +1363,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	if auditCount() != 0 {
 		t.Fatalf("expected 0 restart audits while retry DELETE is blocked, got %d", auditCount())
 	}
-	// 放行第 2 次 DELETE，验证原 holder 被释放、capability_drain_release 精确到达 completed 且预写表清空。
 	allowSecondDeleteOnce.Do(func() { close(allowSecondDelete) })
 	f.rt.mu.Lock()
 	f.rt.onUndrainEntry = nil
@@ -1482,9 +1398,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 			failedHolder, releasedHolder, f.rt.drainTraceSnapshot()[traceStart503:])
 	}
 
-	// 4b-2) P2 回归：首次 DELETE 返回 503 且 River 补偿任务入队也被数据库拒绝（release_jobs=0）：
-	// 预写表 capability_drain_holders 仍保留原 (run_op_id, holder) 与 release_requested_at；
-	// 恢复队列并回退配置至无需重启（marker=false）后，后续能力同步必须复用原 holder 释放门闸并清空预写表。
 	if _, err := ddlConn.Exec(ctx, `
 		CREATE OR REPLACE FUNCTION og_test_reject_drain_release_job() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
@@ -1575,7 +1488,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	f.rt.mu.Lock()
 	f.rt.onDrain = nil
 	f.rt.mu.Unlock()
-	// 保持 PUT /v1/capabilities 持续返回 503（同时 DELETE /v1/drain 正常），验证持久化 holder 的恢复不依赖另一次能力推送成功（P2 回归）。
 	f.rt.failCapabilities.Store(true)
 	t.Cleanup(func() { f.rt.failCapabilities.Store(false) })
 	beforeFailCapsPushes := f.rt.pushes.Load()
@@ -1605,7 +1517,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	if !foundPersistedRelease {
 		t.Fatalf("expected recovery to release exact persisted holder %q, trace=%v", persistedHolder, f.rt.drainTraceSnapshot()[traceStartDualFail:])
 	}
-	// 恢复 PUT /v1/capabilities 并切回直连，清除重启标记供后续步骤使用。
 	f.rt.failCapabilities.Store(false)
 	f.rt.capsRestart.Store(false)
 	beforeDualFailRecoverPush := f.rt.pushes.Load()
@@ -1621,8 +1532,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		return !markerFor() && !f.rt.draining.Load()
 	})
 
-	// 4c) 在途 COMMIT / ROLLBACK 行锁对账（P1 + P3 回归）：
-	// 分别验证在途事务提交与回滚两种结果，且要求对应的 capability_drain_release River job 精确到达 completed。
 	var runOpID string
 	if err := lp.built.DB.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		row, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: w.tenantA, ID: instID})
@@ -1634,7 +1543,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 子用例 A：原事务持实例行锁 400ms 后提交 -> capability_drain_release 到达 completed，且不释放 Runtime 门闸。
 	inFlightCommitHolder := "cap:" + runOpID + ":" + ids.New(ids.Operation)
 	inFlightCommitOpID := ids.New(ids.Operation)
 	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -1701,8 +1609,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	f.rt.draining.Store(false)
 	f.rt.mu.Unlock()
 
-	// 子用例 B：原事务持实例行锁 400ms 后回滚（该 RestartOpID 未落库）-> capability_drain_release 到达 completed，
-	// 并通过 DELETE /v1/drain?holder=... 释放门闸且清除预写表。
 	inFlightRollbackHolder := "cap:" + runOpID + ":" + ids.New(ids.Operation)
 	inFlightRollbackOpID := ids.New(ids.Operation)
 	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -1748,8 +1654,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		return completed == 1 && !f.rt.draining.Load() && f.rt.undrains.Load() > beforeRbUndrains
 	})
 
-	// 5) 双能力同步任务并发交错（drain(h1) → drain(h2) → 提交 OpRestart → 落败 worker 进入 DELETE 修改 holder 前即为 restarting → undrain_held → node_stop → config）：
-	// 落败任务只能释放自身 holder，绝不得解除已提交重启的排空门闸，且 node_stop 时 draining 必须为 true。
 	f.rt.capsRestart.Store(true)
 	var enteredDrain atomic.Int32
 	barrier := make(chan struct{})
@@ -1767,7 +1671,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		}
 		seenDrainMu.Unlock()
 		if holder == "" || repeated {
-			// 让 OpRestart 的停机前复核排空等待落败 worker 完成 scoped undrain_held，稳定复现最差交错顺序。
 			select {
 			case <-undrainHeldDone:
 			case <-time.After(5 * time.Second):
@@ -1797,7 +1700,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	f.rt.drainingAtStop.Store(false)
 	var restartCommittedBeforeUndrainEntry atomic.Bool
 	f.rt.mu.Lock()
-	// 在 DELETE /v1/drain 入口、修改 drainHolders 之前即通过独立事务采样实例状态，严格证明提交点早于落败 worker 释放。
 	f.rt.onUndrainEntry = func(holder string) {
 		if holder == "" {
 			return
@@ -1838,9 +1740,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	f.rt.capsRestart.Store(false)
 	lp.waitState(t, instID, "running")
 	eventually(t, "restart marker cleared after concurrent auto-restart", func() bool { return !markerFor() })
-	// 断言完整顺序与两个不同 holder：两个不同 scoped holder 均在 node_stop 前完成排空，
-	// 落败 worker 进入 DELETE 之前实例已提交进入 restarting，其 undrain_held 发生在 node_stop 之前且持有者属于这两个 holder 之一，
-	// 从首个 drain 到 config 之间绝不出现真实 undrain，且 node_stop 时门闸保持关闭。
 	trace := f.rt.drainTraceSnapshot()[traceStartDual:]
 	scopedDrains := map[string]int{}
 	undrainHeldIdx := -1
@@ -1897,9 +1796,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		t.Fatalf("expected winning restart commit (state=restarting) BEFORE losing worker DELETE mutated holders: trace=%v", trace)
 	}
 
-	// 6) 旧启动轮次同步不能排空刚重启的新实例（P2 回归）：
-	// 在旧同步完成 PUT /v1/capabilities 后暂停它，执行一次正常实例重启进入新 run_op_id，再恢复旧同步；
-	// Runtime 必须按 run_op_id 原子拒绝旧排空请求（409），新实例保持 draining=false（可继续接收新回合），且不残留 holder/release 任务。
 	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, w.tenantA, instID)
 		return err
@@ -1946,7 +1842,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("stale capability sync did not reach post-PUT pause hook")
 	}
-	// 清掉 hook 并完成一次正常实例重启，使实例进入全新的 run_op_id。
 	f.rt.mu.Lock()
 	f.rt.onAfterCapsPush = nil
 	f.rt.mu.Unlock()
@@ -1973,7 +1868,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		}
 		return false
 	})
-	// 恢复旧同步，让它携带旧 run_op_id 向新实例发出条件排空请求。
 	resumeOnce.Do(func() { close(resumeStaleSync) })
 	eventually(t, "stale round drain rejected by Runtime run_op_id fence and holder cleaned", func() bool {
 		seenStale := false
@@ -2007,10 +1901,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		t.Fatalf("stale round drain refused by Runtime must not leave/enqueue release jobs for %s, got %d", oldRunOpID, staleReleaseJobs)
 	}
 
-	// 7) 完成 environment_id_rollout（将 environment_id_run_op_id 从 op_* 改为 erun_*，不重启 T3）绝不能
-	// 误删存活的排空持有者或令新条件排空向 Runtime 发送 erun_* 收到 409（P2 回归）。
-	// 设置 undrainFailures=2：第 1 次 503 入队，第 2 次 503 在完成 rollout 后放行，确保 River 第 2 次重试
-	// 在 environment_id_run_op_id 已经是 erun_* 时重新执行 reconcileCapabilityDrainRelease 的 DB 校验并释放门闸。
 	f.rt.activity.Store(&idle)
 	f.rt.capsRestart.Store(true)
 	f.rt.undrainFailures.Store(2)
@@ -2052,8 +1942,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		}
 		return false
 	})
-	// 在排空门闸仍在途且持有者等待释放期间，执行真实 SetEnvironmentIDRollout("complete")，
-	// 将 environment_id_run_op_id 替换为 erun_*，而 T3 进程与 delivered_direct_mcp_run_op_id 保持为 newRunOpID（op_*）。
 	rolloutRes, err := service.SetEnvironmentIDRollout(ctx, lp.built.DB, audit.NewRecorder(clock.Real{}), domain.EnvironmentIDRolloutComplete, "test-rollout")
 	if err != nil {
 		t.Fatalf("SetEnvironmentIDRollout(complete): %v", err)
@@ -2077,8 +1965,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		t.Fatalf("expected rollout to set erun_* while preserving delivered_direct_mcp_run_op_id=%q, got env=%q delivered=%q",
 			newRunOpID, envRunAfterRollout, deliveredRunAfterRollout)
 	}
-	// 放行第 2 次 DELETE（返回 503），触发 River 在 environment_id_run_op_id=erun_* 状态下启动第 2 次重试：
-	// 必须继续使用 op_* 真正释放 Runtime 门闸（第 3 次 DELETE 到达 Runtime），而非因 erun_* 提前删除记录。
 	allowRolloutRetryOnce.Do(func() { close(allowRolloutRetry) })
 	eventually(t, "rollout does not strand live drain holder: post-rollout retry opens gate and completes", func() bool {
 		var remaining, completed int
@@ -2103,7 +1989,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		t.Fatalf("expected DELETE /v1/drain to reach Runtime for %q after rollout, trace=%v", rolloutHolder, f.rt.drainTraceSnapshot()[traceStartRollout:])
 	}
 
-	// 7b) 在 environment_id_run_op_id 保持为 erun_* 时发起全新条件排空：必须继续向 Runtime 发送 op_*（绝不发 erun_* 收到 409）。
 	f.rt.activity.Store(&idle)
 	f.rt.mu.Lock()
 	f.rt.onDrain = func(string) { f.rt.activity.Store(&busy) }
@@ -2128,7 +2013,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 		}
 	}
 
-	// 7c) 验证数据库触发器在旧版控制面推进 environment_id_run_op_id 至新 op_* 时，同步把 runtime_run_op_id 推进到新 op_* 并清空 delivered_direct_mcp_run_op_id。
 	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET environment_id_run_op_id = 'op_legacy_cp_restart_1' WHERE tenant_id = $1 AND id = $2`, w.tenantA, instID)
 		return err
@@ -2195,7 +2079,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatalf("migrate fresh temp db up to 20261206120000: %v", err)
 	}
 
-	// 插入租户与一条 gateway_v1 MCP + 一条 direct MCP。
 	planID := ids.New(ids.Plan)
 	tntID := ids.New(ids.Tenant)
 	gwID := ids.New(ids.MCPServer)
@@ -2215,7 +2098,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1) 存在 gateway_v1 行时，goose Down 必须原子失败，且表与降级保护触发器保持完好。
 	if _, err := provider.Down(ctx); err == nil || !strings.Contains(err.Error(), "gateway-proxied mcp_servers") {
 		t.Fatalf("goose down must refuse rollback while gateway_v1 rows exist, got err=%v", err)
 	}
@@ -2227,7 +2109,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatalf("failed goose down must preserve mcp_proxy_requests table: %v", err)
 	}
 
-	// 2) 在新版中显式切回直连，但仍有待释放的 capability_drain_holders 记录时，goose Down 仍必须拒绝回滚并保留该表与记录（P2 回归）。
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -2275,9 +2156,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatalf("failed goose down must preserve capability_drain_holders record: count=%d err=%v", keptHolders, err)
 	}
 
-	// 3) 清理待释放记录前，模拟升级前节点已在 WAL 持久化来自 agent_instances.revision 的围栏高水位，
-	//    同时模拟回滚前墙钟快 10 秒、回滚后再升级时墙钟倒退 10 秒（v35 P1-4 + v36 P2-6），
-	//    验证 goose Down -> Up 不丢失或回退 revision 水位，保留原 WAL 的真实 Node Agent 立即接受再升级后的第一条合法 Ensure。
 	instRealSeqID := ids.New(ids.Instance)
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, updated_at)
@@ -2302,7 +2180,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE operations SET status = 'succeeded' WHERE id = $1`, opPreReal); err != nil {
 		t.Fatal(err)
 	}
-	// 同时为 instID 也走一次真实的触发器推进并记录其 revision 高水位。
 	opPreInst1 := ids.New(ids.Operation)
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, attempts, actor_type)
@@ -2317,7 +2194,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE operations SET status = 'succeeded' WHERE id = $1`, opPreInst1); err != nil {
 		t.Fatal(err)
 	}
-	// 在真实 Node Agent 磁盘 WAL 中写入两个实例的回滚前围栏高水位。
 	walDir := t.TempDir()
 	fakeDocker := &migNodeFakeDocker{instances: map[string]string{}}
 	agentBefore := nodeagent.New(fakeDocker, "test", discard)
@@ -2334,7 +2210,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	}}})
 	agentBefore.Wait()
 
-	// 清理待释放记录后，goose Down 必须成功，且所有存量行均可被旧版解码器解析为对象型 remote。
 	if _, err := sqlDB.ExecContext(ctx, `DELETE FROM capability_drain_holders WHERE holder = $1`, holderID); err != nil {
 		t.Fatal(err)
 	}
@@ -2352,7 +2227,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		if err := rows.Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
-		// 严格按 f9d5b303 旧版结构体解码，验证不会再导致旧版列表接口 500。
 		var legacy struct {
 			Remote *struct {
 				URL       string `json:"url"`
@@ -2367,8 +2241,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if decoded != 2 {
 		t.Fatalf("expected 2 legacy-decodable mcp_servers rows after down, got %d", decoded)
 	}
-	// 4) 使用真实的 NOSUPERUSER NOBYPASSRLS 表所有者角色执行 goose Up，验证在 FORCE ROW LEVEL SECURITY 下
-	// 对存量运行实例（environment_id_run_op_id = 'op_pre_mig_owner_1'）正确回填 runtime_run_op_id（P2 回归）。
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE agent_instances SET environment_id_run_op_id = 'op_pre_mig_owner_1' WHERE id = $1`, instID); err != nil {
 		t.Fatal(err)
 	}
@@ -2426,9 +2298,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if !backfilledRunOp.Valid || backfilledRunOp.String != "op_pre_mig_owner_1" {
 		t.Fatalf("NOSUPERUSER NOBYPASSRLS migration backfill under FORCE RLS failed: got %+v, want op_pre_mig_owner_1", backfilledRunOp)
 	}
-	// 4b) v35 P1-4 + v36 P2-6 回归：模拟回滚期间墙钟倒退 10 秒后执行 goose Up 再升级，
-	// 两个存量实例的第一条合法 Ensure 基于跨回滚存续且与墙钟无关的 agent_instances.revision 严格高于原 WAL 水位，
-	// 保留原磁盘 WAL 的真实 Node Agent 必须立即接受这两条 Ensure（Ok=true），同时继续拦截回滚前旧序号重放。
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE agent_instances SET updated_at = now() - interval '10 seconds' WHERE id = $1`, instRealSeqID); err != nil {
 		t.Fatal(err)
 	}
@@ -2479,7 +2348,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 			t.Fatalf("%s: node holding preserved WAL rejected first post-reupgrade Ensure(seq=%d > %d): %+v",
 				tc.name, postSeq, tc.oldSeq, gotRes)
 		}
-		// 回滚前旧序号重放仍被拒绝！
 		for len(chAfter) > 0 {
 			<-chAfter
 		}
@@ -2500,10 +2368,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		}
 	}
 
-	// 5) v26/v27 P2 回归（两步无死锁冻结 + SHARE 表锁排空在途 Gateway MCP 写入）：
-	// 连接 1 先开启一个尚未提交的 gateway_v1 写入事务；连接 2 执行回滚手册 Step 1（先提交 mcp_gateway_writes_frozen=true，
-	// 再在独立事务获取 LOCK TABLE mcp_servers IN SHARE MODE 后计数），必须等待连接 1 提交并准确观测到 count=1（绝不误报 0）；
-	// 随后冻结生效期间拒绝新的 gateway_v1 INSERT/UPDATE，同时放行显式 delivery_mode=direct 降级，归零后保持冻结至切流。
 	inflightID := ids.New(ids.MCPServer)
 	inflightTx, err := sqlDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -2523,12 +2387,10 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	}
 	freezeCh := make(chan freezeResult, 1)
 	go func() {
-		// 第一步：独立提交数据库级冻结，避免和在途触发器在 platform_settings FOR SHARE 上互锁死锁。
 		if _, ferr := sqlDB.ExecContext(ctx, `UPDATE platform_settings SET mcp_gateway_writes_frozen = true WHERE id = 'default'`); ferr != nil {
 			freezeCh <- freezeResult{err: ferr}
 			return
 		}
-		// 第二步：独立事务获取 SHARE 表锁排空冻结前已开始写 mcp_servers 的在途事务并做跨租户计数。
 		fTx, ferr := sqlDB.BeginTx(ctx, nil)
 		if ferr != nil {
 			freezeCh <- freezeResult{err: ferr}
@@ -2559,7 +2421,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		freezeCh <- freezeResult{count: cnt}
 	}()
 
-	// 确认连接 2 正在 SHARE 表锁上等待连接 1，不会在连接 1 提交前误返回 0。
 	select {
 	case res := <-freezeCh:
 		_ = inflightTx.Rollback()
@@ -2578,7 +2439,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatal("timed out waiting for freeze+SHARE count after in-flight commit")
 	}
 
-	// 冻结期间任何新的 gateway_v1 INSERT 或 direct->gateway UPDATE 必须被触发器拒绝。
 	if _, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, kind, config)
 		VALUES ($1, $2, 'tenant', '', 'blocked-gw-mcp', 'remote', '{"remote":"gateway_v1","remote_gateway":{"url":"https://blocked.example.com/mcp","transport":"streamable_http","delivery_mode":"gateway"}}'::jsonb)
@@ -2593,7 +2453,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatalf("frozen rollback gate must reject direct->gateway UPDATE, got err=%v", err)
 	}
 
-	// 冻结期间允许显式降级回 direct 或删除；清理后再次计数归零。
 	downgradeTx, err := sqlDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -2612,9 +2471,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 		t.Fatalf("expected 0 gateway_v1 rows after downgrade under freeze: count=%d err=%v", finalGatewayCount, err)
 	}
 
-	// 6) v27 P2-4 回归（opengent_app 的 REPEATABLE READ 旧快照写事务绝不可绕过回滚冻结）：
-	// 在冻结前先开启 REPEATABLE READ 事务并取得旧快照（frozen=false），随后另一连接提交冻结与 SHARE 计数归零，
-	// 持旧快照的 opengent_app 事务再更新 mcp_servers 为 gateway_v1 时，触发器的 platform_settings FOR SHARE 必须以 40001 中止它。
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE platform_settings SET mcp_gateway_writes_frozen = false WHERE id = 'default'`); err != nil {
 		t.Fatal(err)
 	}
@@ -2636,7 +2492,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if err := rrTx.QueryRowContext(ctx, `SELECT count(*) FROM mcp_servers`).Scan(&rrSnapCount); err != nil {
 		t.Fatal(err)
 	}
-	// 另一连接提交回滚冻结并确认归零。
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE platform_settings SET mcp_gateway_writes_frozen = true WHERE id = 'default'`); err != nil {
 		t.Fatal(err)
 	}
@@ -2644,7 +2499,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if err := sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM mcp_servers WHERE config->'remote' IS NOT DISTINCT FROM to_jsonb('gateway_v1'::text) OR config ? 'remote_gateway'`).Scan(&zeroBeforeRR); err != nil || zeroBeforeRR != 0 {
 		t.Fatalf("expected 0 gateway_v1 rows before stale REPEATABLE READ write: count=%d err=%v", zeroBeforeRR, err)
 	}
-	// 持旧快照的 opengent_app 尝试写入 gateway_v1 -> 触发器 FOR SHARE 检测到 platform_settings 并发更新并立即以 40001 中止。
 	_, rrWriteErr := rrTx.ExecContext(ctx, `
 		UPDATE mcp_servers
 		SET config = '{"remote":"gateway_v1","remote_gateway":{"url":"https://stale-rr.example.com/mcp","transport":"streamable_http","delivery_mode":"gateway"}}'::jsonb

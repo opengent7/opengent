@@ -59,7 +59,6 @@ export function useDeleteTenant(tenant: Tenant, onSuccess: () => Promise<void>) 
   return useApiMutation({
     mutationFn: (body: components["schemas"]["DeleteTenantRequest"]) =>
       api.tenants.delete({ path: { tenant: tenant.slug }, body }),
-    // The caller removes inaccessible tenant caches before navigating to the landing route.
     onSuccess,
   });
 }

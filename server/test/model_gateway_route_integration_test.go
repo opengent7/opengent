@@ -1,9 +1,5 @@
 //go:build integration
 
-// 模型网关的路由与 `/m/` 接线（M6 L 阶段 1 第 5 步，plan-model-gateway-plugins.md §4.1）：实例以实例证书经代换监听访问
-// `/m/{protocol}/…`，请求体中的 model 解析到租户已发布的路由组版本，路由选择账户，Gateway 在内存中解密账户的上游 Key 并调用
-// 假上游（httptest）。覆盖同协议与跨协议调用成功并写入 Token、首字节之前切换账户、项目不在允许范围 404、跨租户不可见、
-// 开关关闭 404，以及正文与 Key 不进入日志、账本与错误。
 package test
 
 import (
@@ -71,7 +67,6 @@ func TestModelGatewayRouting(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	// 租户管理员经管理接口配置：自有供应商（只允许 p1）、两个 API Key 账户、目录条目与路由组（只允许 p1），发布版本 1。
 	r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "anthropic-route", "upstream_provider": "anthropic",
 		"upstream_base_url": "https://upstream.example.com", "allowed_project_ids": []string{w.p1},
@@ -85,7 +80,6 @@ func TestModelGatewayRouting(t *testing.T) {
 		expect(t, r, http.StatusCreated, "")
 		accounts = append(accounts, r.str("id"))
 	}
-	// 目录条目带价格（阶段 3）：每个请求按请求时的价格快照估算费用。
 	r = c.do(http.MethodPost, "/model-gateway/providers/"+providerID+"/models", map[string]any{
 		"backend_model": "claude-backend-5", "model_slug": "claude-slug", "protocols": []string{"anthropic"},
 		"price": map[string]any{
@@ -106,7 +100,6 @@ func TestModelGatewayRouting(t *testing.T) {
 	r = c.do(http.MethodPost, "/model-route-groups/"+groupID+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	revisionID := r.body["revision"].(map[string]any)["id"].(string)
-	// 管理接口拒绝回环地址；测试把连接地址指向本机的假上游。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
 			w.tenantA, upstream.URL, providerID)
@@ -222,17 +215,14 @@ func TestModelGatewayRouting(t *testing.T) {
 		return seen{}
 	}
 
-	// 1. 同协议：上游收到第一个账户的 Key 与后端模型名（不收到占位凭据）。
 	expectCall(identity, "/m/anthropic/v1/messages", anthropicBody, http.StatusOK, "message_stop")
 	if s := nextSeen(); s.key != keyA || s.path != "/v1/messages" || s.model != "claude-backend-5" {
 		t.Fatalf("upstream saw %+v", s)
 	}
-	// 2. 跨协议：OpenAI Chat 客户端，Anthropic 上游。
 	expectCall(identity, "/m/chat/v1/chat/completions", chatBody, http.StatusOK, "[DONE]")
 	if s := nextSeen(); s.key != keyA || s.path != "/v1/messages" {
 		t.Fatalf("translated upstream call %+v", s)
 	}
-	// 3. 首字节之前切换：账户 A 429，换到账户 B；A 冷却，下一个请求直接用 B。
 	failA.Store(true)
 	expectCall(identity, "/m/anthropic/v1/messages", anthropicBody, http.StatusOK, "message_stop")
 	if a, b := nextSeen(), nextSeen(); a.key != keyA || b.key != keyB {
@@ -243,23 +233,19 @@ func TestModelGatewayRouting(t *testing.T) {
 		t.Fatalf("the resting account was tried first: %+v", s)
 	}
 	failA.Store(false)
-	// 4. 项目不在路由组允许范围：404（与不存在的模型相同）。
 	expectCall(identityP2, "/m/anthropic/v1/messages", anthropicBody, http.StatusNotFound, "NOT_FOUND")
 	expectCall(identity, "/m/anthropic/v1/messages", strings.Replace(anthropicBody, "claude-slug", "nope", 1), http.StatusNotFound, "NOT_FOUND")
-	// 5. 跨租户：租户 B 的实例看不到租户 A 的路由组。
 	expectCall(identityB, "/m/anthropic/v1/messages", anthropicBody, http.StatusNotFound, "NOT_FOUND")
 	select {
 	case s := <-upSeen:
 		t.Fatalf("a refused request reached the upstream: %+v", s)
 	default:
 	}
-	// 6. 开关关闭：`/m/` 与未知路径一样 404，不鉴权、不记账。
 	off := serve(false, 0)
 	if s, raw := call(identity, off, "/m/anthropic/v1/messages", anthropicBody); s != http.StatusNotFound || raw != "404 page not found\n" {
 		t.Fatalf("disabled model gateway: %d %q", s, raw)
 	}
 
-	// 账本：每个请求一条终态事件，带路由组、版本、最终尝试的连接与账户、模型与 Token；拒绝的请求没有连接与 Token。
 	ledger := func(instanceID string) []string {
 		t.Helper()
 		var out []string
@@ -297,7 +283,6 @@ func TestModelGatewayRouting(t *testing.T) {
 		t.Fatalf("project-scoped denial: %s", got)
 	}
 
-	// 小时汇总带 Token 合计与报告了用量的请求数。
 	svc := service.NewLLMUsageService(db, discard)
 	for _, hour := range []time.Time{began.Truncate(time.Hour), time.Now().UTC().Truncate(time.Hour)} {
 		if _, err := svc.RollupPeriod(ctx, w.tenantA, hour); err != nil {
@@ -315,7 +300,6 @@ func TestModelGatewayRouting(t *testing.T) {
 	if hourly != "4|4|4812|348|16384|2048" {
 		t.Fatalf("hourly tokens %s", hourly)
 	}
-	// 费用：1203×3 + 87×15 + 4096×0.3 + 512×3.75 = 8062.8 / 1e6 = 0.0080628 美元 / 请求；被拒绝的请求（没有路由组）不计费。
 	var costs []string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT concat_ws('|', coalesce(cost_status, '-'), coalesce(cost_amount::text, '-'),
@@ -344,7 +328,6 @@ func TestModelGatewayRouting(t *testing.T) {
 		t.Fatalf("hourly cost %s", hourly)
 	}
 
-	// 正文与 Key 不进入日志、账本与错误；答复内容只到达客户端。
 	var dump string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT coalesce(string_agg(e::text, E'\n'), '') FROM llm_usage_events e WHERE tenant_id = ANY($1)`,
@@ -367,7 +350,6 @@ func TestModelGatewayRouting(t *testing.T) {
 		t.Fatal("the reply must reach the instance")
 	}
 
-	// 以下两组用新的连接、账户与路由组（与上面的冷却、粘连互不影响）。
 	pointAt := func(id string) {
 		t.Helper()
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -417,7 +399,6 @@ func TestModelGatewayRouting(t *testing.T) {
 		<-upSeen
 	}
 
-	// 7. weighted 路由组：权重 3 与 1 的两个成员，8 个请求按 6 : 2 分配（平滑加权轮转）。
 	const keyW = "sk-ant-ROUTE-SECRET-WWWW"
 	wp := newProvider("weighted-route", "w-heavy", "w-light")
 	newAccount(wp, "w", keyW, nil)
@@ -442,8 +423,6 @@ func TestModelGatewayRouting(t *testing.T) {
 		t.Fatalf("weighted distribution %v, want w-heavy 6 / w-light 2", got)
 	}
 
-	// 8. 账户限额：Gateway 配置的默认每分钟请求数为 1；第一个账户未设置（用默认值），第二个账户设置为 0（不限）。
-	//    第一个账户用满后请求换到第二个账户；把第一个账户改为 5 之后立即生效。
 	const (
 		keyL1 = "sk-ant-ROUTE-SECRET-LIM1"
 		keyL2 = "sk-ant-ROUTE-SECRET-LIM2"
@@ -467,8 +446,8 @@ func TestModelGatewayRouting(t *testing.T) {
 		}
 	}
 	callLimited(0, keyL1)
-	callLimited(1, keyL2) // keyL1 sent its 1 request this minute (config default)
-	callLimited(2, keyL2) // keyL2 is unlimited
+	callLimited(1, keyL2)
+	callLimited(2, keyL2)
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+lp2+"/accounts/"+lim1, map[string]any{"limits": map[string]any{"max_rpm": 5}},
 		bearer(w.adminA), h), http.StatusOK, "")
 	callLimited(3, keyL1)

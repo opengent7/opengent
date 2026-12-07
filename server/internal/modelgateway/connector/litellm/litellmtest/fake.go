@@ -1,4 +1,3 @@
-// Package litellmtest 提供 LiteLLM Proxy 的内存测试替身，用于验证推理、追踪头与只读管理端点。
 package litellmtest
 
 import (
@@ -11,7 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/litellm"
 )
 
-// Server 是 LiteLLM Proxy 的最小 HTTP 替身。
 type Server struct {
 	*httptest.Server
 	mu         sync.Mutex
@@ -25,13 +23,11 @@ type Server struct {
 	failStatus map[string]int
 }
 
-// Call 记录收到的每次请求（仅方法、路径与追踪用非敏感元数据）。
 type Call struct {
 	Method string
 	Path   string
 }
 
-// New 启动内存 LiteLLM Proxy 替身服务器。
 func New(apiKey string) *Server {
 	s := &Server{
 		apiKey:     apiKey,
@@ -81,28 +77,24 @@ func New(apiKey string) *Server {
 	return s
 }
 
-// SetVersion 设置响应头 X-LiteLLM-Version。
 func (s *Server) SetVersion(v string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.version = v
 }
 
-// SetKeyInfo 替换 GET /key/info 返回体。
 func (s *Server) SetKeyInfo(v any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.keyInfo = v
 }
 
-// SetModelInfo 替换 GET /model/info 返回体。
 func (s *Server) SetModelInfo(v any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.modelInfo = v
 }
 
-// SetFailStatus 让指定路径返回给定 HTTP 状态码。
 func (s *Server) SetFailStatus(path string, status int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -113,7 +105,6 @@ func (s *Server) SetFailStatus(path string, status int) {
 	s.failStatus[path] = status
 }
 
-// Calls 返回已记录的请求列表副本。
 func (s *Server) Calls() []Call {
 	s.mu.Lock()
 	defer s.mu.Unlock()

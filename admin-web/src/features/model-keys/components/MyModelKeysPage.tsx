@@ -24,10 +24,6 @@ import { useMe } from "~/features/shell/context";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 
-/**
- * 我的模型 API Key（虚拟 Key，P1）：在实例之外（本地客户端、脚本、CI）经模型网关调用所选租户已发布的路由组。按租户
- * 签发、只显示一次，可轮换（旧 Key 立即失效）与吊销。
- */
 type MyModelKeysPageProps = { tenant?: string; cursor?: string };
 
 export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPageProps) {

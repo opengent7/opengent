@@ -120,7 +120,6 @@ func TestMCPProxyHelpers(t *testing.T) {
 }
 
 func TestMCPConfigGatewayWireFormatFailsClosedOnLegacyDecoder(t *testing.T) {
-	// 复刻升级前（f9d5b303）控制面使用的旧版解码器结构（不含 delivery_mode 字段）。
 	type legacyMCPRemote struct {
 		URL       string     `json:"url"`
 		Transport string     `json:"transport"`
@@ -155,7 +154,6 @@ func TestMCPConfigGatewayWireFormatFailsClosedOnLegacyDecoder(t *testing.T) {
 		t.Fatalf("gateway MCPConfig round-trip mismatch: %+v", decoded.Remote)
 	}
 
-	// 直连远程 MCP 必须保持旧版 wire 兼容，滚动升级期间不受影响。
 	directCfg := MCPConfig{
 		Remote: &MCPRemote{
 			URL:          "https://direct.example.com/mcp",

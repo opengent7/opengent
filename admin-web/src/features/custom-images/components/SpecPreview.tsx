@@ -13,10 +13,6 @@ import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
 type SpecPreviewProps = { tenant: string; spec: CustomImageSpec };
 
-/**
- * 只读的渲染预览（`renderCustomImageSpec`，不保存）：输入停顿后校验规范并显示平台渲染的 Dockerfile 与环境变量脚本；
- * 规范有违规时按位置列出（违规说明由服务端给出）。
- */
 export function SpecPreview({ tenant, spec }: SpecPreviewProps) {
   const { t } = useTranslation("customImages");
   // 按内容去抖：表单每次渲染都会产生新对象，用 JSON 比较内容是否变化。

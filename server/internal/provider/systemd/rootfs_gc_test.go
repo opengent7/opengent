@@ -12,8 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 )
 
-// 展平 rootfs 的引用计数回收：被实例单元（含保留卷的实例）引用的目录永不删除；不再被引用的目录满 24 小时后删除；中断的
-// 拉取留下的临时目录直接删除。
 func TestPruneRootfs(t *testing.T) {
 	base := t.TempDir()
 	data := filepath.Join(base, "data")
@@ -29,7 +27,6 @@ func TestPruneRootfs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// 镜像中的只读目录：回收仍能删除。
 		ro := filepath.Join(rootfs, "usr", "share")
 		if err := os.MkdirAll(ro, 0o750); err != nil {
 			t.Fatal(err)
@@ -69,7 +66,6 @@ func TestPruneRootfs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 一个实例换到新镜像，另一个实例删除计算资源但保留卷（仍引用旧 rootfs）。
 	upgraded.Image = "new"
 	if err := p.Ensure(ctx, upgraded); err != nil {
 		t.Fatal(err)
@@ -85,7 +81,6 @@ func TestPruneRootfs(t *testing.T) {
 	if !slices.Equal(removed, []string{".pull-123"}) {
 		t.Fatalf("first pass removed %v", removed)
 	}
-	// 未满 24 小时不删除。
 	if removed, _ = p.PruneImages(ctx, now.Add(RootfsUnreferencedTTL-time.Minute)); len(removed) != 0 {
 		t.Fatalf("removed before the TTL: %v", removed)
 	}
@@ -101,7 +96,6 @@ func TestPruneRootfs(t *testing.T) {
 			t.Fatalf("referenced rootfs removed: %s", dir)
 		}
 	}
-	// 保留卷的实例被彻底删除后，旧 rootfs 不再被引用：重新计时，满 24 小时后删除。
 	if err := p.Delete(ctx, kept.InstanceID, false); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +110,6 @@ func TestPruneRootfs(t *testing.T) {
 	if !slices.Equal(removed, []string{"sha256-old"}) {
 		t.Fatalf("unreferenced old rootfs: removed %v", removed)
 	}
-	// 控制面下发的保留时间（第 78 项）：改为 2 小时后，新出现的未引用目录满 2 小时即删除；不大于 0 时恢复默认值。
 	p.SetRootfsUnreferencedTTL(2 * time.Hour)
 	if err := os.MkdirAll(filepath.Join(p.runtimesDir(), "sha256-short", "rootfs"), 0o750); err != nil {
 		t.Fatal(err)

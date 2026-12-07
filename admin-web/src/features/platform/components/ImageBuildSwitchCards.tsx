@@ -23,10 +23,6 @@ type ImageBuildSwitchCardsProps = {
   onChange: (next: ImageBuildSettingsForm) => void;
 };
 
-/**
- * 镜像构建设置中的镜像开关（2026-10-24）：租户开关的平台限制（在线验证频率下限、是否允许拉黑时保留原版本与等待上限）、
- * 超级管理员在租户视图中的权限与审计、节点侧镜像回收阈值。与限额一起由 ImageBuildSettings 保存。
- */
 export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuildSwitchCardsProps) {
   const { t } = useTranslation(["platform", "customImages"]);
   const graceError = errors.blocked_runtime_max_grace_hours;

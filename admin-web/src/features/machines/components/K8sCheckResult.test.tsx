@@ -43,7 +43,6 @@ describe("K8sCheckResult", () => {
     expect(screen.getByText("自定义镜像的实例无法在该集群启动")).toBeVisible();
     expect(screen.getByText(/重新获取 RBAC 清单并在集群中执行/)).toBeVisible();
     expect(screen.getByText("the tunnel component may not create og-registry")).toBeVisible();
-    // 已知代码使用界面语言的文案，不显示服务端说明。
     expect(screen.queryByText("server text")).toBeNull();
   });
 
@@ -55,7 +54,6 @@ describe("K8sCheckResult", () => {
     );
     expect(screen.getByText("集群告警")).toBeVisible();
     expect(screen.getByText("服务端说明")).toBeVisible();
-    // 在线轮换被拒绝时错误详情中的校验结果可能没有 warnings。
     const { warnings: _, ...legacy } = check({});
     render(<K8sCheckResult check={legacy as Check} />);
     expect(screen.getAllByText("校验通过（v1.31.2）")).toHaveLength(2);

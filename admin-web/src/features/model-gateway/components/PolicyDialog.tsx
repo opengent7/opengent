@@ -90,7 +90,6 @@ function hasControlChars(s: string): boolean {
   return false;
 }
 
-/** 租户级声明式模型网关策略编辑器对话框（D-127）。 */
 export function PolicyDialog({
   tenant,
   policy,
@@ -110,7 +109,6 @@ export function PolicyDialog({
   const [mode, setMode] = useState<GatewayPolicyMode>(policy?.mode ?? "enforce");
   const [enabled, setEnabled] = useState(policy?.enabled ?? true);
 
-  // Conditions
   const [callerKinds, setCallerKinds] = useState<GatewayPolicyCallerKind[]>(
     policy?.conditions.caller_kinds ?? [],
   );
@@ -147,7 +145,6 @@ export function PolicyDialog({
       : "",
   );
 
-  // Actions
   const [actionKind, setActionKind] = useState<"guardrail" | "deny">(
     policy?.actions.deny ? "deny" : "guardrail",
   );

@@ -20,10 +20,6 @@ type UpstreamModelPickerProps = {
   onPick: (model: UpstreamModel) => void;
 };
 
-/**
- * "从上游获取"（`…/upstream-models`）：经 Gateway 读取连接的上游模型目录，列出模型 ID 供选择填入后端模型。结果只有模型的
- * 公开元数据；读取失败也是正常响应，按分类显示原因（文案与连接测试相同）。每次点击都重新读取（写审计），不缓存。
- */
 export function UpstreamModelPicker({ provider, onPick }: UpstreamModelPickerProps) {
   const { t } = useTranslation("modelGateway");
   const [result, setResult] = useState<UpstreamModelList | null>(null);

@@ -13,9 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// TestWithLifecycleTimesSandbox 覆盖实例响应中沙箱目标的提示：sandbox.wake 与 sandbox.upgrade_apply 只对沙箱目标上的实例
-// 给出（没有待生效变更时也给出 upgrade_apply，upgrade_pending 省略），forced_restart_at 与 session_deadline /
-// planned_restart_at 一起给出；其他实例不带这些字段。
 func TestWithLifecycleTimesSandbox(t *testing.T) {
 	deadline := time.Date(2026, 10, 25, 8, 0, 0, 0, time.UTC)
 	planned, forced := deadline.Add(-30*time.Minute), deadline.Add(-5*time.Minute)
@@ -64,8 +61,6 @@ func TestWithLifecycleTimesSandbox(t *testing.T) {
 	}
 }
 
-// TestInstanceDTORebuildWarning 覆盖 t3code#57：实例上保存的重建保护结果出现在实例响应的 rebuild_warning 中（快照字段可选），
-// 没有时省略（从 JSON 列解析见 service.TestNewInstanceViewParsesStoredJSON）。
 func TestInstanceDTORebuildWarning(t *testing.T) {
 	at := time.Date(2026, 10, 24, 9, 0, 0, 0, time.UTC)
 	snapAt := at.Add(-2 * time.Hour)

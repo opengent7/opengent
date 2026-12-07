@@ -28,7 +28,6 @@ import type usage from "./locales/zh-CN/usage.json";
 import type users from "./locales/zh-CN/users.json";
 import type visibilitySwitches from "./locales/zh-CN/visibilitySwitches.json";
 
-// 文案键的类型取自 zh-CN（默认语言）。新增命名空间时在这里登记：未登记的命名空间在 useTranslation / t 中类型检查失败。
 declare module "i18next" {
   interface CustomTypeOptions {
     defaultNS: "common";

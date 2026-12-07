@@ -68,7 +68,6 @@ it("lists accounts with their project scope, permissions and usage", async () =>
       id: "sa_proj",
       name: "deploy-bot",
       role: "project_member",
-      // 项目已被删除或不可见时显示它的 ID，而不是留空。
       project_ids: ["prj_web", "prj_gone"],
       created_by: "alice@example.com",
       status: "disabled",
@@ -134,7 +133,6 @@ it("keeps the confirmation open when disabling fails", async () => {
   const dialog = await screen.findByRole("alertdialog");
   await user.click(within(dialog).getByRole("button", { name: "停用" }));
   await waitFor(() => expect(update).toHaveBeenCalledOnce());
-  // 失败由 toast 提示；对话框留在原处，可以直接重试。
   await waitFor(() => expect(within(dialog).getByRole("button", { name: "停用" })).toBeEnabled());
   expect(screen.getByRole("alertdialog")).toBeVisible();
 });

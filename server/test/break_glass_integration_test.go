@@ -1,7 +1,5 @@
 //go:build integration
 
-// 受控访问（Break-glass，M5 B1，需求文档 §3.2、§7.3）：管理员填写原因后限时只读进入他人实例。仅通知 / 需所有者审批两种
-// 方式；只有申请人能用授权；到期、吊销与审批超时后 Gateway 拒绝；只读凭据；修改审批方式时通知全体成员；跨租户 404。
 package test
 
 import (
@@ -40,7 +38,6 @@ func TestBreakGlass(t *testing.T) {
 	}
 	reason := map[string]any{"reason": "investigate a stuck turn reported in OPS-123", "duration_minutes": 30}
 
-	// 申请：原因必填；所有者不需要；审计员看不到实例；其他租户 404。
 	expect(t, grantOf(w.adminA, map[string]any{"reason": "short"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, grantOf(w.adminA, map[string]any{"reason": "investigate a stuck turn", "duration_minutes": 300}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, grantOf(w.memberA, reason), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -50,7 +47,6 @@ func TestBreakGlass(t *testing.T) {
 		t.Fatal("an admin without a grant must not reach the instance")
 	}
 
-	// 仅通知（默认）：立即生效，通知所有者；同一实例不能重复申请。
 	r = grantOf(w.adminA, reason)
 	expect(t, r, http.StatusCreated, "")
 	g1 := r.str("id")
@@ -62,7 +58,6 @@ func TestBreakGlass(t *testing.T) {
 		t.Fatal("the owner must be notified of break-glass access")
 	}
 
-	// 只有申请人能用授权：Gateway 放行申请人，其他管理员仍然 404；连接签发只读凭据（带授权标签）。
 	if gateway(w.adminA) != http.StatusOK || gateway(w.super) != http.StatusNotFound {
 		t.Fatal("only the requester holding an active grant may reach the instance")
 	}
@@ -83,7 +78,6 @@ func TestBreakGlass(t *testing.T) {
 		t.Fatal("break-glass connect must be audited without the credential")
 	}
 
-	// 可见范围：申请人、所有者与租户管理员能看到；其他租户 404。
 	for _, tok := range []string{w.adminA, w.memberA} {
 		if l := c.do(http.MethodGet, "/break-glass-grants?instance_id="+inst, nil, bearer(tok), h); len(l.body["items"].([]any)) != 1 {
 			t.Fatalf("list as %s: %v", tok[:8], l.body)
@@ -91,7 +85,6 @@ func TestBreakGlass(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/break-glass-grants/"+g1, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 所有者吊销：Gateway 立即拒绝，实例内按标签吊销会话，申请人不能再连接。
 	r = post(w.memberA, "/break-glass-grants/"+g1+":revoke", nil)
 	expect(t, r, http.StatusOK, "")
 	if r.str("status") != "revoked" || gateway(w.adminA) != http.StatusNotFound {
@@ -105,7 +98,6 @@ func TestBreakGlass(t *testing.T) {
 	expect(t, post(w.adminA, "/break-glass-grants/"+g1+":connect", nil), http.StatusConflict, "INVALID_STATE")
 	expect(t, post(w.adminA, "/break-glass-grants/"+g1+":revoke", nil), http.StatusConflict, "INVALID_STATE")
 
-	// 修改审批方式：省略时保持不变；修改后通知全体成员。
 	policy := func(mode string) response {
 		body := map[string]any{"min_sandbox_level": "standard", "allow_member_capabilities": true}
 		if mode != "" {
@@ -126,7 +118,6 @@ func TestBreakGlass(t *testing.T) {
 		t.Fatalf("omitting break_glass_approval must keep it: %v", r.body)
 	}
 
-	// 需所有者审批：等待审批时 Gateway 拒绝；只有所有者能批准；批准后生效，到期后拒绝并吊销会话。
 	r = grantOf(w.adminA, map[string]any{"reason": "check the workspace after the failed deploy", "include_filesystem": true})
 	expect(t, r, http.StatusCreated, "")
 	g2 := r.str("id")
@@ -158,7 +149,6 @@ func TestBreakGlass(t *testing.T) {
 		t.Fatal("expiry must revoke the grant's sessions and notify the requester")
 	}
 
-	// 审批超时：自动拒绝（没有处理人）。
 	r = grantOf(w.adminA, reason)
 	expect(t, r, http.StatusCreated, "")
 	g3 := r.str("id")
@@ -170,7 +160,6 @@ func TestBreakGlass(t *testing.T) {
 	}
 	expect(t, post(w.memberA, "/break-glass-grants/"+g3+":approve", nil), http.StatusConflict, "INVALID_STATE")
 
-	// 项目管理员可以申请所管理项目中他人的实例；旧版 Runtime 忽略只读范围时不交出凭据。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "admins", "project_id": w.p2}, bearer(w.adminA), h)
 	expect(t, r, http.StatusAccepted, "")
 	other := instOf(r)["id"].(string)

@@ -7,14 +7,12 @@ import (
 	"testing"
 )
 
-// platformTables 是带 tenant_id 但有意不按租户启用 RLS 的平台级表，只经平台作用域的代码访问；新增条目须写明原因。
+// 有意不启用租户 RLS 的平台表白名单（仅经平台作用域访问）；新增须注明原因并同步 query_scope_test.go。
 var platformTables = map[string]string{
 	"signup_requests":       "自助注册申请：租户在批准后才创建，tenant_id 只回填结果（20261020000000_signup.sql）",
 	"runtime_verifications": "Runtime 版本的平台验证记录，tenant_id 只是验证所用的租户（20261020030000_runtime_verifications.sql）",
 }
 
-// TestTenantTablesHaveRLS 检查 AGENTS.md §3.5 的两条约定覆盖整个库：带 tenant_id 的表开启并强制 RLS 且至少有一条策略；
-// 带 project_id 的表同时带 tenant_id。新表遗漏时这里失败，不必为每张表单独写测试。
 func TestTenantTablesHaveRLS(t *testing.T) {
 	s, _ := startPostgres(t)
 	rows, err := s.Pool().Query(context.Background(), `

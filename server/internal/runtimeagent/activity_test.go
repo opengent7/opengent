@@ -14,7 +14,6 @@ import (
 	"time"
 )
 
-// fakeT3 模拟 T3 的 /api/orchestration/shell：校验只读会话与协议头；第一个令牌被视为已吊销。
 func fakeT3(t *testing.T, snapshot string) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var calls atomic.Int32
@@ -48,7 +47,6 @@ func TestActivityFromOrchestrationState(t *testing.T) {
 	if !a.Known || a.ActiveRuns != 1 || a.PendingApprovalSince == nil || !a.PendingApprovalSince.Equal(want) {
 		t.Fatalf("activity: %+v", a)
 	}
-	// 第一个令牌被拒绝后重新签发一次；之后复用令牌。
 	if init.tokens != 2 || calls.Load() != 2 {
 		t.Fatalf("token renewal: tokens %d, calls %d", init.tokens, calls.Load())
 	}
@@ -69,7 +67,6 @@ func TestActivityUnknownWhenRuntimeUnreadable(t *testing.T) {
 	}
 }
 
-// writeProc 写入一个假的 /proc/<pid>：stat 与 status。
 func writeProc(t *testing.T, root string, pid, comm string, uid, pgrp, tty, tpgid int) {
 	t.Helper()
 	dir := filepath.Join(root, pid)
@@ -90,16 +87,16 @@ func itoa(i int) string { b, _ := json.Marshal(i); return string(b) }
 
 func TestTerminalForegroundProcesses(t *testing.T) {
 	root := t.TempDir()
-	const pts = 34816                                                       // /dev/pts/0
-	writeProc(t, root, "100", "bash", 10001, 100, pts, 100)                 // 空闲的交互式 shell：不计
-	writeProc(t, root, "200", "bash", 10001, 200, pts+1, 210)               // 前台不是它
-	writeProc(t, root, "210", "npm test", 10001, 210, pts+1, 210)           // 前台命令：计入
-	writeProc(t, root, "211", "node", 10001, 210, pts+1, 210)               // 同一前台进程组：计入
-	writeProc(t, root, "300", "sleep", 10001, 300, pts+2, 310)              // 后台作业：不计
-	writeProc(t, root, "400", "t3", 10001, 400, 0, -1)                      // 没有终端：不计
-	writeProc(t, root, "500", "make", 0, 500, pts+3, 500)                   // 其他用户：不计
-	writeProc(t, root, "600", "python (x) y", 10001, 600, pts+4, 600)       // comm 含括号
-	if err := os.MkdirAll(filepath.Join(root, "self"), 0o750); err != nil { // 非数字目录忽略
+	const pts = 34816
+	writeProc(t, root, "100", "bash", 10001, 100, pts, 100)
+	writeProc(t, root, "200", "bash", 10001, 200, pts+1, 210)
+	writeProc(t, root, "210", "npm test", 10001, 210, pts+1, 210)
+	writeProc(t, root, "211", "node", 10001, 210, pts+1, 210)
+	writeProc(t, root, "300", "sleep", 10001, 300, pts+2, 310)
+	writeProc(t, root, "400", "t3", 10001, 400, 0, -1)
+	writeProc(t, root, "500", "make", 0, 500, pts+3, 500)
+	writeProc(t, root, "600", "python (x) y", 10001, 600, pts+4, 600)
+	if err := os.MkdirAll(filepath.Join(root, "self"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	r := &activityReader{procRoot: root, agentUID: 10001}
@@ -142,7 +139,6 @@ func TestActivityEndpointIsPlatformOnly(t *testing.T) {
 	var a Activity
 	_ = json.NewDecoder(resp.Body).Decode(&a)
 	_ = resp.Body.Close()
-	// 测试中的 T3 替身不是 HTTP 服务，编排状态读不到：返回 known=false，由控制面按活跃处理。
 	if resp.StatusCode != http.StatusOK || a.Known {
 		t.Fatalf("activity: %d %+v", resp.StatusCode, a)
 	}

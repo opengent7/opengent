@@ -1,9 +1,5 @@
 //go:build integration
 
-// 外部后端上报的实际费用（`用户待确认下.md` 第 202 项，D-083 / D-084：默认不入账）：租户安全策略 record_backend_cost 关闭时同步
-// INVALID_STATE；开启后租户管理员同步 New API self 连接的后端记录，按后端请求 ID 对上本连接的尝试写成单独的费用口径（原始单位、换算后的
-// 美元、被冲销的目录估算），重复同步不重复计算；账本（尝试、事件）与成员可见的用量不变；报表只对租户管理员（项目管理员、审计员 403，
-// 其他租户 404），RLS 隔离租户；审计只有计数；周期同步默认不做，配置间隔后只同步开启了开关的租户。
 package test
 
 import (
@@ -108,7 +104,6 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 		t.Fatalf("probe %s", r.raw())
 	}
 
-	// the ledger: a priced attempt and an unpriced one on this connection, one on another connection that the backend logged
 	insertAttempt := func(attemptID, provider, trace string, started time.Time, priced bool) {
 		t.Helper()
 		requestID := "lrq_" + attemptID
@@ -165,7 +160,6 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 	syncBody := map[string]any{"from": at.Format(time.DateOnly), "to": day}
 	listPath := "/usage/llm/backend-costs?from=" + at.Format(time.DateOnly) + "&to=" + day
 
-	// 1. the default: off — no sync, nothing recorded, nothing read from the backend
 	calls := len(napi.Requests())
 	r = keep(c.do(http.MethodPost, syncPath, syncBody, bearer(w.adminA), hA))
 	expect(t, r, http.StatusConflict, "INVALID_STATE")
@@ -180,7 +174,6 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 		t.Fatalf("default policy: %s", r.raw())
 	}
 
-	// 2. the switch: tenant admin only, audited
 	setPolicy := func(token, slug string, on bool) response {
 		return c.do(http.MethodPut, "/tenants/"+slug+"/security-policy", map[string]any{
 			"min_sandbox_level": "standard", "allow_member_capabilities": true, "record_backend_cost": on,
@@ -197,14 +190,12 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 		t.Fatal("the switch change must be audited")
 	}
 
-	// 3. sync: two of this connection's attempts matched (quota points with the converted dollars), the backend's extra
-	// record and the other connection's request are not recorded
 	expect(t, keep(c.do(http.MethodPost, syncPath, syncBody, bearer(w.memberA), hA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, keep(c.do(http.MethodPost, syncPath, syncBody, bearer(w.memberB), hA)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, keep(c.do(http.MethodPost, syncPath, syncBody, bearer(w.adminA), hB)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, keep(c.do(http.MethodPost, syncPath, map[string]any{"from": now.AddDate(0, 0, -40).Format(time.DateOnly)}, bearer(w.adminA), hA)),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
-	for range 2 { // again: the same rows are updated, not added
+	for range 2 {
 		r = keep(c.do(http.MethodPost, syncPath, syncBody, bearer(w.adminA), hA))
 		expect(t, r, http.StatusOK, "")
 		if r.body["ok"] != true || r.str("unit") != "quota_points" || r.body["backend_records"] != 4.0 || r.body["recorded"] != 2.0 ||
@@ -235,7 +226,6 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 		t.Fatalf("without a scope the rows must be invisible: %d %v", unscoped, err)
 	}
 
-	// 4. the ledger and what members and project admins see do not change
 	if ledgerSnapshot() != snapshot {
 		t.Fatal("the backend cost sync changed the ledger")
 	}
@@ -248,7 +238,6 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 		}
 	}
 
-	// 5. the report: tenant admins only
 	r = keep(c.do(http.MethodGet, listPath, nil, bearer(w.adminA), hA))
 	expect(t, r, http.StatusOK, "")
 	totals := r.body["totals"].([]any)
@@ -296,7 +285,6 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 	if len(r.body["items"].([]any)) != 0 || len(r.body["totals"].([]any)) != 0 {
 		t.Fatalf("provider filter %s", r.raw())
 	}
-	// memberA is the project admin of p2 (and a member of p1); the auditor reads usage tenant-wide — neither sees backend costs
 	expect(t, c.do(http.MethodGet, listPath, nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, listPath, nil, bearer(w.auditorA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, listPath, nil, bearer(w.memberB), hA), http.StatusNotFound, "NOT_FOUND")
@@ -304,7 +292,6 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/usage/llm/backend-costs?from="+now.AddDate(0, 0, -40).Format(time.DateOnly), nil, bearer(w.adminA), hA),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 6. audit: counts only; nothing sensitive anywhere
 	var params string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT params_digest::text FROM audit_logs WHERE tenant_id = $1 AND action = 'syncModelGatewayProviderBackendCosts'
@@ -329,7 +316,6 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 		}
 	}
 
-	// 7. the periodic sync: off by default; with an interval only the switched-on tenant's due connections
 	systemAudits := func() int {
 		t.Helper()
 		var n int
@@ -362,7 +348,6 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 		t.Fatalf("periodic sync: %d system audits, %d rows", systemAudits(), rows(w.tenantA))
 	}
 
-	// 8. switched off: no more syncs (manual or periodic); recorded rows stay readable until the 30-day cleanup
 	expect(t, setPolicy(w.adminA, w.slugA, false), http.StatusOK, "")
 	expect(t, keep(c.do(http.MethodPost, syncPath, syncBody, bearer(w.adminA), hA)), http.StatusConflict, "INVALID_STATE")
 	if err := built.ModelSync.SweepBackendCosts(ctx, now.Add(10*time.Hour)); err != nil {

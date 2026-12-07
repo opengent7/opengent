@@ -15,7 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-// preImageQuotas 是早于 20261023150000_custom_images 的 server 解析套餐配额的方式（domain.Quotas 当时的字段，拒绝未知键）。
+// 早于 20261023150000 迁移时的旧版配额结构（拒绝未知键）。
 type preImageQuotas struct {
 	Instances              *int64 `json:"instances,omitempty"`
 	RunningInstances       *int64 `json:"running_instances,omitempty"`
@@ -26,8 +26,6 @@ type preImageQuotas struct {
 	MemberRunningInstances *int64 `json:"member_running_instances,omitempty"`
 }
 
-// 20261024020000_plan_image_quotas 把套餐的三项镜像配额原样移到 image_quotas：default_quotas 恢复为早于自定义镜像的版本
-// 能严格解析的形态，两列合并后的生效配额与迁移前相同（含超级管理员修改过的值）；down 合并回 default_quotas（待确认第 94 项）。
 func TestPlanImageQuotasMigrationDownUp(t *testing.T) {
 	const previousVersion, version = int64(20261024010000), int64(20261024020000)
 	ctx := context.Background()
@@ -45,7 +43,6 @@ func TestPlanImageQuotasMigrationDownUp(t *testing.T) {
 	if _, err := migrator.UpTo(ctx, previousVersion); err != nil {
 		t.Fatal(err)
 	}
-	// 默认套餐的镜像数被超级管理员改为 25（其余两项仍是迁移写入的默认值）；另有不限镜像的套餐与只设构建分钟的套餐。
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, q, args...); err != nil {
@@ -88,7 +85,6 @@ func TestPlanImageQuotasMigrationDownUp(t *testing.T) {
 	}
 	for _, id := range plans {
 		defaults, images := column("default_quotas", id), column("image_quotas", id)
-		// 早于自定义镜像的 server 能严格解析 default_quotas。
 		dec := json.NewDecoder(bytes.NewReader(defaults))
 		dec.DisallowUnknownFields()
 		var old preImageQuotas

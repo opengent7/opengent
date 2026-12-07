@@ -18,21 +18,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 个人 API Token（需求文档 §6.2，P1；M5 A1）。
 const (
-	// APITokenPrefix 区分个人 API Token 与登录令牌。
 	APITokenPrefix      = "ogt_"
 	maxAPITokensPerUser = 50
 	maxAPITokenDays     = 365
-	// apiTokenTouchEvery 限制 last_used_at 的写入频率。
-	apiTokenTouchEvery = time.Minute
+	apiTokenTouchEvery  = time.Minute
 )
 
-// API Token 的权限范围。
 const (
-	// ScopeRead 允许 API Token 访问只读接口。
-	ScopeRead = "read"
-	// ScopeWrite 允许 API Token 访问写入接口，仍受用户自身权限限制。
+	ScopeRead  = "read"
 	ScopeWrite = "write"
 )
 
@@ -59,14 +53,13 @@ func (s *AuthService) authenticateAPIToken(ctx context.Context, token string) (a
 	}, nil
 }
 
-// CreateAPITokenInput 是 CreateAPIToken 的参数。
 type CreateAPITokenInput struct {
 	Name          string
 	Scopes        []string
 	ExpiresInDays int
 }
 
-// CreateAPIToken 为当前用户创建个人 API Token，返回记录与令牌（只在这里出现一次）。以 API Token 调用时拒绝。
+// 禁止用 API Token 调用（防止令牌自我派生）；明文仅返回一次。
 func (s *AuthService) CreateAPIToken(ctx context.Context, id auth.Identity, in CreateAPITokenInput) (APITokenView, string, error) {
 	if id.TokenID != "" {
 		return APITokenView{}, "", errTokenNotAllowed
@@ -123,7 +116,6 @@ func (s *AuthService) CreateAPIToken(ctx context.Context, id auth.Identity, in C
 	return newAPITokenView(rec), token, nil
 }
 
-// ListAPITokens 返回当前用户有效的 API Token。
 func (s *AuthService) ListAPITokens(ctx context.Context, id auth.Identity) ([]APITokenView, error) {
 	rows, err := s.store.Queries().ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: id.UserID, Now: ts(s.clock.Now())})
 	if err != nil {
@@ -132,7 +124,6 @@ func (s *AuthService) ListAPITokens(ctx context.Context, id auth.Identity) ([]AP
 	return newAPITokenViews(rows), nil
 }
 
-// RevokeAPIToken 吊销当前用户的一个 API Token；不属于该用户时 NOT_FOUND。以 API Token 调用时拒绝。
 func (s *AuthService) RevokeAPIToken(ctx context.Context, id auth.Identity, tokenID string) error {
 	if id.TokenID != "" {
 		return errTokenNotAllowed

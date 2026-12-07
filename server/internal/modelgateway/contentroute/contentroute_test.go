@@ -41,7 +41,6 @@ func TestPromoteMember(t *testing.T) {
 		{Member: 1, ProviderID: "p1", AccountID: "a1"},
 		{Member: 1, ProviderID: "p1", AccountID: "a2"},
 	}
-	// Snapshot indexes: filtered member 0 -> snapshot 0, filtered member 1 -> snapshot 2.
 	promoted := PromoteMember(cands, []int{0, 2}, 2)
 	if len(promoted) != 3 || promoted[0].AccountID != "a1" || promoted[1].AccountID != "a2" || promoted[2].AccountID != "a0" {
 		t.Fatalf("unexpected promoted order: %+v", promoted)
@@ -58,13 +57,11 @@ func TestDecisionPromptParseAndEffortRewrite(t *testing.T) {
 	if !ok || dec.MemberIndex != 1 || dec.ReasoningEffort != "high" {
 		t.Fatalf("parse decision: %+v ok=%v", dec, ok)
 	}
-	// Out-of-range member index rejected safely.
 	bad := []byte(`{"id":"msg_d","content":[{"type":"text","text":"{\"member_index\":5}"}]}`)
 	if _, ok := ParseDecisionReply(wire.Anthropic, bad, 2); ok {
 		t.Fatalf("out-of-range member index must be rejected")
 	}
 
-	// Effort rewrite across protocols.
 	for _, tc := range []struct {
 		proto wire.Protocol
 		in    string
@@ -98,8 +95,6 @@ func TestDecisionPromptParseAndEffortRewrite(t *testing.T) {
 }
 
 func TestApplyReasoningEffortStripsFoldedAliases(t *testing.T) {
-	// Regression (R3 P1-4): ApplyReasoningEffort must delete EqualFold aliases (ASCII case and Unicode '\u017f'/'\u212a')
-	// so non-canonical reasoning/thinking keys cannot leak to case-insensitive or folded parsers.
 	cases := []struct {
 		name    string
 		proto   wire.Protocol

@@ -25,63 +25,40 @@ import (
 	"github.com/opengent7/opengent/server/internal/pki"
 )
 
-// ConnectionTestPath 是控制面测试模型网关连接（`POST /model-gateway/providers/{id}:test`）时调用的 Gateway 内部端点。它在
-// 模型凭据代换监听上（与 `/m/` 同一个 mTLS 监听、同一组插件与凭据解析），只接受控制面的平台组件证书。控制面没有到外部
-// 后端的出站路径，也不持有上游凭据；凭据只在 Gateway 的内存中解密使用。
+// 控制面内部 mTLS 探测端点，凭据仅在 Gateway 内存解密。
 const ConnectionTestPath = "/internal/model-gateway/test"
 
-// ModelDiscoveryPath 是控制面读取连接的上游模型目录（`GET /model-gateway/providers/{id}/upstream-models`）时调用的 Gateway
-// 内部端点：与 ConnectionTestPath 同一个监听、同样只接受控制面证书，凭据同样只在 Gateway 内存中使用。
 const ModelDiscoveryPath = "/internal/model-gateway/models"
 
-// DetectProtocolsPath 是控制面在保存前后探测自有供应商各协议端点与模型兼容矩阵（`POST /model-gateway/providers:detect-protocols`，
-// D-124）时调用的 Gateway 内部端点。
 const DetectProtocolsPath = "/internal/model-gateway/detect-protocols"
 
-// FetchModelsPath 是控制面在保存前后拉取自有供应商上游模型列表（`POST /model-gateway/providers:fetch-models`，D-124）时调用的
-// Gateway 内部端点。
 const FetchModelsPath = "/internal/model-gateway/fetch-models"
 
-// ControlPlaneComponent 是控制面平台组件证书的名称（pki.PlatformURI）。
 const ControlPlaneComponent = "control-plane"
 
-// DefaultConnectionTestTimeout 是一次连接测试（ValidateConnection + Health）的上限。
 const DefaultConnectionTestTimeout = 10 * time.Second
 
-// DefaultProtocolDetectTimeout 是一次协议探测或逐模型矩阵探测的总耗时上限（D-124）。
 const DefaultProtocolDetectTimeout = 20 * time.Second
 
-// MaxProbeModels 是逐模型矩阵探测允许的最大模型数（D-124）。
 const MaxProbeModels = 12
 
-// ErrModelConnectionNotFound 表示租户内没有这个连接（含其他租户的连接）。
 var ErrModelConnectionNotFound = errors.New("model gateway connection not found")
 
-// ModelConnectionResolver 为连接测试读取连接（service 层实现），在 tenantID 的作用域内查询。
 type ModelConnectionResolver interface {
-	// ModelConnectionProbe 返回连接的插件、推理地址、探测协议与要用的账户（自有供应商为第一个启用且有凭据的账户，外部连接为
-	// 空：凭据在连接上）。不含凭据。不存在时返回 ErrModelConnectionNotFound。
 	ModelConnectionProbe(ctx context.Context, tenantID, providerID string) (ModelConnectionProbe, error)
 }
 
-// ModelAtomicProbeResolver 在单条 SQL 快照内按供应商配置版本（updated_at）加载并解密凭据，防止并发改址与换钥之间将新凭据发往旧地址（D-124）。
+// 单条 SQL 按 updated_at 原子校验并解密凭据，防并发改址与换钥将新密钥发往旧地址。
 type ModelAtomicProbeResolver interface {
 	ModelCredentialAtVersion(ctx context.Context, tenantID, providerID, accountID string, expectedUpdatedAt time.Time) (modelgateway.Credential, error)
 }
 
-// ModelConnectionProbe 是测试一个连接所需的配置（不含凭据）。
 type ModelConnectionProbe struct {
-	PluginKey string
-	// External 为 true 时凭据在连接上（推理凭据），否则在账户上。
-	External bool
-	// Active 为 false 表示连接已停用（不测试）。
-	Active bool
-	// ProviderUpdatedAt 记录读取本探测配置时供应商行的 updated_at，供原子凭据加载防 TOCTOU（D-124）。
-	ProviderUpdatedAt time.Time
-	// BaseURL 是推理地址；没有可用地址时为 nil。
-	BaseURL *url.URL
-	// PathStyle / AuthHeader / ModelsURL / UpstreamProvider / FetchModelsDisabled 是自有供应商的独立路径风格、认证头模式、
-	// 模型列表覆盖地址与拉取策略（D-124）。
+	PluginKey           string
+	External            bool
+	Active              bool
+	ProviderUpdatedAt   time.Time
+	BaseURL             *url.URL
 	PathStyle           string
 	AuthHeader          string
 	ModelsURL           string
@@ -91,24 +68,19 @@ type ModelConnectionProbe struct {
 	ResponsesBaseURL    string
 	AnthropicBaseURL    string
 	FetchModelsDisabled bool
-	// Protocol 是探测使用的协议；外部连接为空时由 connector 使用后端的第一个协议。
-	Protocol wire.Protocol
-	// AccountID 是自有供应商用于测试的账户；没有可用账户时为空。
-	AccountID string
-	// ManagementScope 是连接已确认的管理级别（self / dedicated，plan §6.1.1：申请了该级别且最近一次级别探测通过，
-	// domain.ConfirmedManagementScope）；为空时只有 inference 级别的管理读取可以执行。
-	ManagementScope string
-	// RequestedManagementScope 是连接申请的管理级别（management_scope，未经探测确认；none 为空）：只有级别探测使用它。
+	Protocol            wire.Protocol
+	AccountID           string
+	ManagementScope     string
+	// 未经探测确认的申请管理级别，仅 scope.probe 可用。
 	RequestedManagementScope string
 }
 
-// ConnectionTestRequest 是内部端点（连接测试与模型发现）的请求体：租户与连接 ID（控制面已校验调用者是该租户的管理员）。
 type ConnectionTestRequest struct {
 	TenantID   string `json:"tenant_id"`
 	ProviderID string `json:"provider_id"`
 }
 
-// ConnectionTestResult 是一次连接测试的结果：只有结果分类与耗时，不含上游正文、地址与凭据。ErrorClass 取 domain.GatewayTest*。
+// 仅含分类与耗时，严禁包含上游正文、地址与凭据。
 type ConnectionTestResult struct {
 	OK         bool      `json:"ok"`
 	ErrorClass string    `json:"error_class,omitempty"`
@@ -116,19 +88,14 @@ type ConnectionTestResult struct {
 	CheckedAt  time.Time `json:"checked_at"`
 }
 
-// ModelDiscoveryResult 是一次模型发现（ModelDiscoveryPath）的结果：上游模型目录中的公开元数据（ID、显示名、上下文长度），
-// 最多 modelgateway.MaxUpstreamModels 条，不回显上游原始响应、地址与凭据。失败时 Models 为空、ErrorClass 取与连接测试相同的
-// domain.GatewayTest*。
 type ModelDiscoveryResult struct {
-	Models []modelgateway.UpstreamModel `json:"models"`
-	// Truncated 表示上游的模型多于 MaxUpstreamModels，只返回了前面的部分。
-	Truncated      bool      `json:"truncated,omitempty"`
-	ErrorClass     string    `json:"error_class,omitempty"`
-	ContactedHosts []string  `json:"contacted_hosts,omitempty"`
-	CheckedAt      time.Time `json:"checked_at"`
+	Models         []modelgateway.UpstreamModel `json:"models"`
+	Truncated      bool                         `json:"truncated,omitempty"`
+	ErrorClass     string                       `json:"error_class,omitempty"`
+	ContactedHosts []string                     `json:"contacted_hosts,omitempty"`
+	CheckedAt      time.Time                    `json:"checked_at"`
 }
 
-// ProtocolDetectRequest 是控制面向 Gateway 发起瞬态或已保存供应商协议探测的内部请求体（D-124）。
 type ProtocolDetectRequest struct {
 	TenantID                string   `json:"tenant_id"`
 	ProviderID              string   `json:"provider_id,omitempty"`
@@ -151,7 +118,6 @@ type ProtocolDetectRequest struct {
 	FetchModelsDisabled     bool     `json:"fetch_models_disabled,omitempty"`
 }
 
-// ProtocolProbeItem 是单个协议端点的脱敏探测结果（LatencyMS 仅在 OK 为 true 时返回；不含上游错误正文）。
 type ProtocolProbeItem struct {
 	Protocol         string `json:"protocol"`
 	BaseURL          string `json:"base_url"`
@@ -163,13 +129,11 @@ type ProtocolProbeItem struct {
 	Model            string `json:"model,omitempty"`
 }
 
-// ModelProtocolProbeRow 是逐模型检测中单个模型对各协议的兼容结果。
 type ModelProtocolProbeRow struct {
 	Model   string              `json:"model"`
 	Results []ProtocolProbeItem `json:"results"`
 }
 
-// ProtocolDetectResult 是 DetectProtocolsPath 的响应。
 type ProtocolDetectResult struct {
 	Results        []ProtocolProbeItem     `json:"results"`
 	ModelMatrix    []ModelProtocolProbeRow `json:"model_matrix,omitempty"`
@@ -177,7 +141,6 @@ type ProtocolDetectResult struct {
 	CheckedAt      time.Time               `json:"checked_at"`
 }
 
-// FetchModelsRequest 是控制面向 Gateway 发起瞬态或已保存供应商模型列表拉取的内部请求体（D-124）。
 type FetchModelsRequest struct {
 	TenantID                string `json:"tenant_id"`
 	ProviderID              string `json:"provider_id,omitempty"`
@@ -196,17 +159,14 @@ type FetchModelsRequest struct {
 	AuthHeader              string `json:"auth_header,omitempty"`
 }
 
-// connectionNotFoundBody 是内部端点在连接不存在时的 404 正文，用来与"Gateway 没有开启模型网关"（普通 404）区分。
+// 用于区分“连接不存在”与“Gateway 未开启模型网关”的普通 404。
 const connectionNotFoundBody = `{"error":"connection_not_found"}`
 
-// isControlPlane 判断已通过链校验的证书是否是控制面的平台组件证书。
 func isControlPlane(leaf *x509.Certificate) bool {
 	name, err := pki.PlatformNameFromCertificate(leaf)
 	return err == nil && name == ControlPlaneComponent
 }
 
-// serveConnectionTest 处理 ConnectionTestPath：在请求的租户作用域内读取连接（不存在为 404），解密凭据（与 `/m/` 相同的查询与
-// Secret Box 用途校验），以超时调用插件的 ValidateConnection 与 Health，返回分类结果。
 func (p *CredentialProxy) serveConnectionTest(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
 	p.serveInternal(w, r, leaf, func(ctx context.Context, g *ModelGateway, mreq ManagementRequest, probe ModelConnectionProbe) any {
 		req := mreq.ConnectionTestRequest
@@ -217,8 +177,6 @@ func (p *CredentialProxy) serveConnectionTest(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// serveModelDiscovery 处理 ModelDiscoveryPath：与连接测试相同的连接与凭据解析，以超时调用插件的 ListModels（插件声明了 models
-// 能力时），只返回模型的公开元数据。日志只有数量与分类。
 func (p *CredentialProxy) serveModelDiscovery(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
 	p.serveInternal(w, r, leaf, func(ctx context.Context, g *ModelGateway, mreq ManagementRequest, probe ModelConnectionProbe) any {
 		req := mreq.ConnectionTestRequest
@@ -229,9 +187,6 @@ func (p *CredentialProxy) serveModelDiscovery(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// serveInternal 是控制面内部端点的公共部分：模型网关关闭时 404（与未知路径相同）；只接受控制面证书（否则 403）与 POST；
-// 请求体是租户与连接 ID（管理端点另有操作与参数，valid 校验它们）；在该租户的作用域内读取连接，不存在（含其他租户的连接）时为
-// connectionNotFoundBody 的 404；然后以 run 的结果作为 JSON 响应。
 func (p *CredentialProxy) serveInternal(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate,
 	run func(ctx context.Context, g *ModelGateway, req ManagementRequest, probe ModelConnectionProbe) any,
 	valid ...func(ManagementRequest) bool,
@@ -279,8 +234,6 @@ func (p *CredentialProxy) serveInternal(w http.ResponseWriter, r *http.Request, 
 	_ = json.NewEncoder(w).Encode(res)
 }
 
-// discoverModels 读取一个连接的上游模型目录：停用、插件未注册、没有地址或凭据时不发请求；插件没有声明 models 能力时为
-// unsupported；否则在超时内调用 ListModels，截断到 MaxUpstreamModels 条。
 func (g *ModelGateway) discoverModels(ctx context.Context, p *CredentialProxy, req ConnectionTestRequest, probe ModelConnectionProbe) ModelDiscoveryResult {
 	done := func(class string) ModelDiscoveryResult {
 		return ModelDiscoveryResult{Models: []modelgateway.UpstreamModel{}, ErrorClass: class, CheckedAt: p.now().UTC()}
@@ -347,8 +300,6 @@ func (g *ModelGateway) testTimeout() time.Duration {
 	return g.TestTimeout
 }
 
-// testConnection 测试一个连接：停用、插件未注册、没有地址或凭据时不发请求；否则在超时内先 ValidateConnection（凭据与地址
-// 可用），通过后再 Health（2xx 才算健康）。
 func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, req ConnectionTestRequest, probe ModelConnectionProbe) ConnectionTestResult {
 	start := p.now()
 	done := func(class string) ConnectionTestResult {
@@ -408,8 +359,6 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 	return done("")
 }
 
-// testErrorClass maps a plugin error to the test's class: the probe's own deadline is a timeout, the
-// plugin's classes keep their names.
 func testErrorClass(ctx context.Context, err error) string {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return domain.GatewayTestTimeout
@@ -433,12 +382,10 @@ func testErrorClass(ctx context.Context, err error) string {
 	return domain.GatewayTestInternal
 }
 
-// isProbeLoopback 复用 egress/policy 的统一回环判定（涵盖 IPv4-mapped、知名与本地 NAT64、6to4 与 v4-compatible）。
 func isProbeLoopback(a netip.Addr) bool {
 	return policy.IsLoopbackAddr(a)
 }
 
-// newProbeHTTPClient 返回禁用环境代理、在拨号阶段同时阻止红线地址与所有回环地址且不跟随重定向的直连客户端。
 func newProbeHTTPClient(lookup egress.Lookup) *http.Client {
 	return egress.NewDirectNoLoopbackClient(lookup)
 }
@@ -453,8 +400,7 @@ func (g *ModelGateway) probeHTTPClient() *http.Client {
 	return g.defaultProbeClient
 }
 
-// savedNativeProbeClient 返回已保存自有供应商连接测试与模型发现专用的直连客户端：禁用环境代理、阻止云元数据/链路本地
-// 并阻断非字面量主机名经 DNS 解析到回环地址（同时允许集成测试或运维显式配置的字面量回环地址）。
+// 禁代理、禁云元数据，且阻断非字面量域名 DNS 解析到回环（保留运维/测试显式字面量回环）。
 func (g *ModelGateway) savedNativeProbeClient() *http.Client {
 	if g.SavedNativeProbeClient != nil {
 		return g.SavedNativeProbeClient
@@ -498,8 +444,7 @@ func (r *contactRecorder) list() []string {
 	return out
 }
 
-// contactRecordingTransport 仅在传输层实际获得网络连接（GotConn）或收到响应时记录主机名；
-// DNS 失败或拨号守卫拦截的连接永远不会记入 ContactedHosts。
+// 仅在真正建立连接（GotConn）或收到响应时记录主机，DNS 失败/拨号拦截绝不计入 ContactedHosts。
 type contactRecordingTransport struct {
 	base     http.RoundTripper
 	recorder *contactRecorder
@@ -560,9 +505,6 @@ func (g *ModelGateway) probeTimeout() time.Duration {
 	return DefaultProtocolDetectTimeout
 }
 
-// serveDetectProtocols handles DetectProtocolsPath: probes Chat / Responses / Anthropic endpoints
-// (and optional per-model compatibility matrix) using either saved provider credentials or a
-// transient unsaved API key in memory (D-124). Never logs keys or raw upstream bodies.
 func (p *CredentialProxy) serveDetectProtocols(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
 	g := p.ModelGateway
 	if g == nil || g.Routes == nil {
@@ -583,7 +525,6 @@ func (p *CredentialProxy) serveDetectProtocols(w http.ResponseWriter, r *http.Re
 		http.Error(w, "tenant_id is required", http.StatusBadRequest)
 		return
 	}
-	// Clear transient secret copy on return.
 	transientKey := []byte(req.APIKey)
 	req.APIKey = ""
 	defer clear(transientKey)
@@ -623,8 +564,6 @@ func (p *CredentialProxy) serveDetectProtocols(w http.ResponseWriter, r *http.Re
 	_ = json.NewEncoder(w).Encode(res)
 }
 
-// serveFetchModels handles FetchModelsPath: fetches upstream models for a saved or unsaved native
-// provider config using the loopback-guarded probe HTTP client (D-124).
 func (p *CredentialProxy) serveFetchModels(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
 	g := p.ModelGateway
 	if g == nil || g.Routes == nil {
@@ -685,9 +624,7 @@ func (g *ModelGateway) loadProbeCredential(ctx context.Context, tenantID, provid
 	return g.Routes.ModelCredential(ctx, tenantID, providerID, accountID)
 }
 
-// effectiveProbePathStyleForURL returns GatewayPathStyleLegacy only when saved is a legacy
-// upstream_base_url-only provider AND the specific target URL selected for this probe matches
-// saved.BaseURL (ignoring unrelated overrides in unselected fields).
+// 仅旧版单 base_url 供应商且本次探测 URL 命中 saved.BaseURL 时返回 Legacy 路径风格。
 func effectiveProbePathStyleForURL(saved *ModelConnectionProbe, target *url.URL) string {
 	if saved == nil || saved.PathStyle != domain.GatewayPathStyleLegacy || saved.BaseURL == nil || target == nil ||
 		strings.TrimSpace(saved.ChatBaseURL) != "" || strings.TrimSpace(saved.ResponsesBaseURL) != "" || strings.TrimSpace(saved.AnthropicBaseURL) != "" {
@@ -748,8 +685,7 @@ func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL stri
 	if anthropicURL == "" && !cleared.anthropic {
 		anthropicURL = saved.AnthropicBaseURL
 	}
-	// 任一协议槽位或 base_url 被显式清空时，禁止再把已保存的 saved.BaseURL 回填为通用推导基址，
-	// 防止 DeriveProbeBaseURLs 将已清空的协议重新推导回旧地址（D-125）。
+	// 任一协议槽位或 base_url 被显式清空时，禁止回填 saved.BaseURL，防止已清空协议被重新推导出旧地址。
 	anyProtoCleared := cleared.chat || cleared.responses || cleared.anthropic
 	if baseURL == "" && !cleared.base && !anyProtoCleared && saved.BaseURL != nil {
 		baseURL = saved.BaseURL.String()
@@ -763,7 +699,6 @@ func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL stri
 	return baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader
 }
 
-// deriveProbeURLs 推导各协议的探测地址，并剔除调用方显式清空的协议槽位，避免从其他存活协议或 base_url 复活已删除端点。
 func deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL string, cleared probeClearedURLs) map[wire.Protocol]string {
 	derived := native.DeriveProbeBaseURLs(baseURL, chatURL, responsesURL, anthropicURL)
 	if cleared.chat && chatURL == "" {
@@ -783,7 +718,6 @@ func (g *ModelGateway) validateProbeURL(raw string) (*url.URL, bool) {
 	if raw == "" {
 		return nil, false
 	}
-	// 始终执行 domain.NormalizeGatewayURL（拒绝云元数据、链路本地、回环等），仅单元测试显式设置 AllowLoopbackProbe 时放行 httptest 地址。
 	if !g.AllowLoopbackProbe {
 		norm, err := domain.NormalizeGatewayURL(raw)
 		if err != nil || norm == "" {
@@ -805,7 +739,7 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	ctx, cancel := context.WithTimeout(ctx, g.testTimeout())
 	defer cancel()
 
-	// 在加载或解密任何已保存凭据之前，先校验停用状态、fetch_models 策略与目标地址绑定，杜绝凭据外发到第三方主机。
+	// 解密已保存凭据前须先校验启用态与目标地址绑定，防凭据外发到第三方主机。
 	if saved != nil && len(transientKey) == 0 {
 		if !saved.Active || saved.FetchModelsDisabled {
 			return done(domain.GatewayTestDisabled)
@@ -929,7 +863,6 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		return out
 	}
 
-	// 复用已保存凭据时，加载凭据前严格校验供应商启用状态与覆盖地址绑定。
 	var savedPrimary string
 	var hasSavedPrimary bool
 	if saved != nil && len(transientKey) == 0 {
@@ -978,7 +911,6 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 	recorder := newContactRecorder()
 	probePlugin := native.New(native.Options{Client: wrapClientWithContactRecorder(g.probeHTTPClient(), recorder), Clock: p.Clock})
 
-	// Pick probe model: explicit model > first selected model > discovered cheapest/chat model (unless fetch_models=false) > protocol fallback.
 	probeModel := strings.TrimSpace(req.Model)
 	if probeModel == "" && len(req.Models) > 0 {
 		probeModel = strings.TrimSpace(req.Models[0])
@@ -1083,7 +1015,6 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		return item
 	}
 
-	// Probe the 3 wire protocols in parallel.
 	results := make([]ProtocolProbeItem, len(order))
 	var eg errgroup.Group
 	eg.SetLimit(3)
@@ -1096,13 +1027,11 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 	_ = eg.Wait()
 	out.Results = results
 
-	// Optional per-model compatibility matrix (capped at MaxProbeModels = 12).
 	if req.PerModel && len(req.Models) > 0 {
 		models := req.Models
 		if len(models) > MaxProbeModels {
 			models = models[:MaxProbeModels]
 		}
-		// Use suggested working base URLs where available.
 		effectiveBase := map[wire.Protocol]string{}
 		for _, r := range results {
 			proto := wire.Protocol(r.Protocol)
@@ -1137,8 +1066,6 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 	return out
 }
 
-// pickProbeModel chooses a fast/lightweight chat-capable model from a discovered model list,
-// avoiding embedding/audio/image/rerank/moderation endpoints (matching Magpie's heuristic).
 func pickProbeModel(models []modelgateway.UpstreamModel) string {
 	skip := []string{"embed", "whisper", "tts", "dall-e", "moderation", "rerank", "audio", "speech", "image", "video", "transcribe"}
 	prefer := []string{"mini", "flash", "haiku", "nano", "lite", "fast", "small"}

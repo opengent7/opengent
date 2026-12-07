@@ -37,10 +37,6 @@ import {
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
-/**
- * 系统设置中的公网中继（D-080；确认事项 34/53、49）：谁可以为沙箱目标选择平台入口、中继证书续期是否需要批准；人工确认模式下
- * 列出续期申请并批准 / 驳回。中继的连接状态只有 Prometheus 指标（Gateway 内存中），这里不显示。
- */
 export function RelaySettingsSection() {
   const query = useQuery(relaySettingsQuery());
   if (query.isPending) return <Skeleton className="h-48" />;
@@ -122,7 +118,6 @@ export function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
 
 type RelayRenewalsCardProps = { manual: boolean };
 
-/** 中继证书续期申请（人工确认模式）：剩余不到 14 天的申请突出显示。 */
 export function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
   const { t } = useTranslation(["platform", "common"]);
   const { formatDateTime } = useTimeZoneFormats();

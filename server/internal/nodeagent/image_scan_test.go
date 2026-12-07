@@ -33,7 +33,6 @@ type dialTimeout struct{}
 func (dialTimeout) Error() string { return "i/o timeout" }
 func (dialTimeout) Timeout() bool { return true }
 
-// unreachableTransport 让 unreachable 主机的连接超时，其余请求照常转发。
 type unreachableTransport struct{ host string }
 
 func (u unreachableTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -90,12 +89,10 @@ func TestEnsureScanDBRecordsFallbackReason(t *testing.T) {
 	if err != nil || dir != filepath.Join(r.opts.WorkDir, "trivy", "db") || meta.UpdatedAt.IsZero() {
 		t.Fatalf("ensureScanDB: dir=%q meta=%+v err=%v", dir, meta, err)
 	}
-	// 构建日志说明第一个来源为什么失败、接着用哪个来源。
 	want := "[scan] could not download the db vulnerability database from " + mirror + " (timeout): "
 	if out := buildLog.String(); !strings.Contains(out, want) || !strings.Contains(out, "; trying "+good+"\n") {
 		t.Fatalf("build log lacks the fallback reason:\n%s", out)
 	}
-	// Node Agent 记录结构化 Warn；令牌不出现在任何日志中。
 	got := logs.String()
 	for _, w := range []string{"level=WARN", `msg="vulnerability database source unavailable"`, "build_id=cib_fb", "kind=db", "repo=" + mirror, "reason=timeout", "next=" + good} {
 		if !strings.Contains(got, w) {

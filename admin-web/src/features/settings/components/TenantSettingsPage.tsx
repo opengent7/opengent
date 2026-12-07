@@ -28,7 +28,6 @@ import { SETTINGS_TABS, type SettingsTab } from "~/features/settings/search";
 type TenantSettingsPageProps = { tenant: string; tab: SettingsTab };
 type PlanCardProps = { tenant: string; tenantId: string; planId: string };
 
-/** 租户设置（需求文档 §10.2.13）。 */
 export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
   const { t } = useTranslation(["settings", "nav"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/settings" });
@@ -71,7 +70,6 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
           <TabsContent value="security" className="pt-4">
             <SecurityCard tenant={query.data} />
           </TabsContent>
-          {/* 自定义镜像（plan-custom-images.md 3.1、3.2、6.1）：租户默认镜像与镜像策略。 */}
           <TabsContent value="images" className="flex flex-col gap-6 pt-4">
             <TenantDefaultImageCard tenant={query.data} />
             <ImagePolicyCard tenant={tenant} />

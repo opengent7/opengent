@@ -17,32 +17,23 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// RuntimeLogReader 经 Runtime Agent 读取运行中实例的系统日志缓冲（*lifecycle.Controller 满足）。
 type RuntimeLogReader interface {
-	// RuntimeLogs 返回最多 tail 行系统日志，不包含会话正文。
 	RuntimeLogs(ctx context.Context, inst sqlc.AgentInstance, tail int) (runtimeagent.LogTail, error)
 }
 
 const (
-	// DefaultInstanceLogTail 是未指定 tail 时读取的系统日志行数。
 	DefaultInstanceLogTail = 200
-	// MaxInstanceLogTail 限制单次日志响应的行数。
-	MaxInstanceLogTail = 1000
+	MaxInstanceLogTail     = 1000
 )
 
-// InstanceLogs 是实例最近的系统日志。
 type InstanceLogs struct {
 	Lines       []string
 	Truncated   bool
 	CollectedAt time.Time
-	// Redactions 是替换掉的 Key / 令牌个数；平台设置 redact_secrets 关闭时为 nil（第 228 项）。
-	Redactions *int
+	Redactions  *int
 }
 
-// Logs 返回运行中实例的 Runtime 系统日志（需求文档 §10.2.3）：只有项目管理员与租户管理员（Admin Web 的实例详情），
-// 所有者 PERMISSION_DENIED，看不到实例的调用者 NOT_FOUND。日志是实例内 og-init、Runtime Agent 与 T3 写到标准输出的
-// 系统日志（R12，不含会话内容），平台只转发、不保存；读取写审计 getInstanceLogs（参数只有行数）。
-// requested 为 nil 时读取 DefaultInstanceLogTail 行。平台设置 redact_secrets 开启时返回前替换格式已知的 Key 与令牌（第 228 项）。
+// 仅项目/租户管理员可读（所有者 403，不可见 404）；不落库，按配置返回前脱敏。
 func (s *InstanceService) Logs(ctx context.Context, instanceID string, requested *int) (*InstanceLogs, error) {
 	tail := DefaultInstanceLogTail
 	if requested != nil {

@@ -1,7 +1,5 @@
 //go:build integration
 
-// 跨租户构建队列（CI6c，listPlatformImageBuilds）：超级管理员看到所有租户的构建，按状态（可重复）、租户与构建机筛选，
-// 新的在前、游标分页；只含元数据；租户管理员 403；每次查询写审计。构建记录用 SQL 写入（流水线见 CI3 / CI4 的测试）。
 package test
 
 import (
@@ -43,7 +41,6 @@ func TestCustomImagePlatformBuildQueue(t *testing.T) {
 		}))
 	}
 
-	// Runtime 版本（只发布，不设为默认）与资源池中的构建机。
 	version := "test-" + ids.New(ids.RuntimeVersion)[4:]
 	r := c.do(http.MethodPost, "/runtimes", map[string]any{"version": version, "image": fakeDigestImage(), "t3_version": "test"}, bearer(w.super))
 	expect(t, r, http.StatusCreated, "")
@@ -60,8 +57,6 @@ func TestCustomImagePlatformBuildQueue(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	imgB := r.str("id")
 
-	// A：一个排队、一个构建中（派发到构建机，arm64：进行中的构建按"修订 × Runtime × 架构"唯一）、一个失败；B：一个成功。
-	// 创建时间依次递增。
 	base := time.Now().UTC().Add(-time.Hour)
 	seed := func(tenant, image, status, errorCode, target string, offset time.Duration) string {
 		platform := "linux/amd64"
@@ -108,7 +103,6 @@ func TestCustomImagePlatformBuildQueue(t *testing.T) {
 		return out
 	}
 
-	// 两个租户、新的在前；元数据带租户、镜像、Runtime 版本与构建机名称，不含失败说明正文与产物。
 	items, _ := list("?page_size=200&tenant_id=" + w.tenantA)
 	require.Equal(t, []string{failed, building, queued}, idsOf(items))
 	f := items[0]
@@ -125,7 +119,6 @@ func TestCustomImagePlatformBuildQueue(t *testing.T) {
 	items, _ = list("?page_size=200&tenant_id=" + w.tenantB)
 	require.Equal(t, []string{succeeded}, idsOf(items))
 
-	// 状态可重复；构建机筛选；状态与租户组合。
 	items, _ = list("?page_size=200&status=queued&status=building&tenant_id=" + w.tenantA)
 	require.Equal(t, []string{building, queued}, idsOf(items))
 	items, _ = list("?page_size=200&builder_target_id=" + builder)
@@ -133,7 +126,6 @@ func TestCustomImagePlatformBuildQueue(t *testing.T) {
 	items, _ = list("?page_size=200&status=succeeded&tenant_id=" + w.tenantA)
 	require.Empty(t, items)
 
-	// 游标分页。
 	page1, next := list("?page_size=2&tenant_id=" + w.tenantA)
 	require.Equal(t, []string{failed, building}, idsOf(page1))
 	require.NotEmpty(t, next)
@@ -141,7 +133,6 @@ func TestCustomImagePlatformBuildQueue(t *testing.T) {
 	require.Equal(t, []string{queued}, idsOf(page2))
 	require.Empty(t, next)
 
-	// 参数错误与权限：未知状态 400；租户管理员、成员 403（平台接口不带租户，不存在跨租户 404）。
 	expect(t, c.do(http.MethodGet, "/platform/image-builds?status=running", nil, bearer(w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodGet, "/platform/image-builds?page_token=bogus", nil, bearer(w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodGet, "/platform/image-builds", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
@@ -381,7 +372,6 @@ func TestCustomImageSweepPurgesLogsUnderSlowTaggingAndKeepsLatestRevisionDigest(
 		return id
 	}
 
-	// 1a) Two untagged succeeded builds of revision 1 in the same sweep: newer digest wins, older stays untagged.
 	now := time.Now().UTC()
 	olderBuildID := seedFinished(1, olderDigest, now.Add(20*time.Minute))
 	newerBuildID := seedFinished(1, newerDigest, now.Add(21*time.Minute))
@@ -395,7 +385,6 @@ func TestCustomImageSweepPurgesLogsUnderSlowTaggingAndKeepsLatestRevisionDigest(
 	tagMu.Unlock()
 	require.Equal(t, `{"digest":"newer"}`, gotManifestR1)
 
-	// 1b) Sequential rebuild of revision 2: older build tags first, then newer build supersedes it and clears older image_tag.
 	wantTagR2 := domain.ImageTag(2, version, "linux/amd64")
 	olderR2 := seedFinished(2, olderDigest, now.Add(22*time.Minute))
 	require.NoError(t, buildSvc.SweepImageBuilds(ctx, now))
@@ -410,8 +399,6 @@ func TestCustomImageSweepPurgesLogsUnderSlowTaggingAndKeepsLatestRevisionDigest(
 	tagMu.Unlock()
 	require.Equal(t, `{"digest":"newer"}`, gotManifestR2)
 
-	// 2) 90-day-old build log + 200 slow (25ms) failing builds under a 3s sweep deadline:
-	//    expired logs must be purged on the very first sweep without context deadline exceeded.
 	expiredBuildID := seedFinished(1, fmt.Sprintf("sha256:%064x", 999), now.Add(-90*24*time.Hour))
 	exec(`INSERT INTO custom_image_build_logs (tenant_id, build_id, seq, chunk, created_at) VALUES ($1, $2, 1, $3, $4)`,
 		w.tenantA, expiredBuildID, []byte("expired log line\n"), now.Add(-90*24*time.Hour))
@@ -555,9 +542,6 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 
 	now := time.Now().UTC()
 
-	// 1) Pre-upgrade duplicate image_tag on rev 1 with distinct digests:
-	//    first run a sweep with CanTag() == false (registry client nil) to ensure DB duplicate marker is NOT cleared early,
-	//    then run with CanTag() == true and verify registry tag repairs to newer and older DB claim is cleared.
 	sharedTagR1 := domain.ImageTag(1, verPlus, "linux/amd64")
 	tagMu.Lock()
 	putBodies["/v2/"+repo+"/manifests/"+sharedTagR1] = `{"digest":"older"}`
@@ -582,8 +566,6 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 	require.Equal(t, `{"digest":"newer"}`, putBodies["/v2/"+repo+"/manifests/"+sharedTagR1])
 	tagMu.Unlock()
 
-	// 2) Two distinct Runtime versions (1.0.0-...+build and 1.0.0-...-build) rendering to the same OCI tag on rev 2:
-	//    only the newer build gets image_tag, and the registry tag points to the newer digest.
 	sharedTagR2 := domain.ImageTag(2, verPlus, "linux/amd64")
 	require.Equal(t, sharedTagR2, domain.ImageTag(2, verMinus, "linux/amd64"))
 	plusBuild := seedRow(2, rtPlus, olderDigest, "", now.Add(42*time.Minute))
@@ -595,8 +577,6 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 	require.Equal(t, `{"digest":"newer"}`, putBodies["/v2/"+repo+"/manifests/"+sharedTagR2])
 	tagMu.Unlock()
 
-	// 3) Row locked FOR UPDATE in PostgreSQL when outer sweep deadline is 1s:
-	//    DB write-back uses tagCtx budget so outerCtx does NOT hit deadline exceeded.
 	lockedBuild := seedRow(3, rtPlus, fastValidDigest, "", now.Add(44*time.Minute))
 	lockDone := make(chan struct{})
 	lockReady := make(chan error, 1)
@@ -633,12 +613,9 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 	require.NoError(t, lockSweepCtx.Err())
 	lockSweepCancel()
 	releaseLock()
-	// Subsequent sweep after lock release tags lockedBuild cleanly.
 	require.NoError(t, buildSvc.SweepImageBuilds(ctx, now))
 	require.Equal(t, domain.ImageTag(3, verPlus, "linux/amd64"), readTag(lockedBuild))
 
-	// 4) Continuous new slow arrivals (one new slow build before EVERY 200ms sweep for 8 sweeps):
-	//    fair head/tail alternation ensures the older fast build for a different tag is tagged without starvation.
 	olderFastR4 := seedRow(4, rtPlus, fastValidDigest, "", now.Add(50*time.Minute))
 	for i := 1; i <= 8; i++ {
 		_ = seedRow(5, rtPlus, fmt.Sprintf("%s%060x", slowDigestPrefix, i), "", now.Add(time.Duration(50+i)*time.Minute))
@@ -649,8 +626,6 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 	}
 	require.Equal(t, domain.ImageTag(4, verPlus, "linux/amd64"), readTag(olderFastR4))
 
-	// 5) Locking a superseded duplicate row FOR UPDATE must only consume dupCtx (half budget),
-	//    leaving tagCtx budget for an independent untagged build in 200ms sweeps.
 	sharedTagR6 := domain.ImageTag(6, verPlus, "linux/amd64")
 	dupLockOld := seedRow(6, rtPlus, olderDigest, sharedTagR6, now.Add(60*time.Minute))
 	dupLockNew := seedRow(6, rtPlus, newerDigest, sharedTagR6, now.Add(61*time.Minute))
@@ -699,27 +674,21 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 	require.Empty(t, readTag(dupLockOld))
 	require.Equal(t, sharedTagR6, readTag(dupLockNew))
 
-	// 6) Inserting a slow build strictly between the LIMIT 1 head probe and the before==nil batch read:
-	//    the batch read elevates cycleTop so that slow build is attempted ONLY ONCE before older builds are tagged.
 	hs := &probeHookStore{Store: db}
 	probeSvc := service.NewImageBuildService(hs, audit.NewRecorder(nil), clock.Real{}, service.ImageBuildConfig{}, nil, regSvc, nil, nil)
 	olderFastR8 := seedRow(8, rtPlus, fastValidDigest, "", now.Add(70*time.Minute))
 	_ = seedRow(9, rtPlus, fmt.Sprintf("%s%060x", slowDigestPrefix, 101), "", now.Add(71*time.Minute))
 	_ = seedRow(9, rtPlus, fmt.Sprintf("%s%060x", slowDigestPrefix, 102), "", now.Add(72*time.Minute))
 
-	// Sweep A: attempts 72m slow build -> spans=[{72m..nil}], cycleTop=72m, preferTail=true.
 	saCtx, saCancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	require.NoError(t, probeSvc.SweepImageBuilds(saCtx, now))
 	saCancel()
 
-	// Seed fastHeadR10 (73m) so Sweep B splits into [{nil..72m}, {72m..nil}] and services tail (71m slow), flipping preferTail=false.
 	fastHeadR10 := seedRow(10, rtPlus, fastValidDigest, "", now.Add(73*time.Minute))
 	sbCtx, sbCancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	require.NoError(t, probeSvc.SweepImageBuilds(sbCtx, now))
 	sbCancel()
 
-	// Sweep C: preferTail==false will run head probe (LIMIT 1 -> sees 73m) and then before==nil batch read.
-	// Inject slowBetween (74m) right after the LIMIT 1 head probe returns!
 	probeInserted := false
 	scCtx, scCancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	hs.arm(scCtx, func() {
@@ -732,9 +701,6 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 	require.True(t, probeInserted)
 	require.Equal(t, int32(1), slowBetweenGets.Load())
 
-	// Sweeps D & E: cycleTop was elevated to 74m, so slowBetween is NOT re-probed as a new arrival;
-	// Sweep D services the tail span (tagging olderFastR8) and Sweep E services the head span
-	// (tagging fastHeadR10) while slowBetweenGets remains 1.
 	for range 2 {
 		sdCtx, sdCancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		require.NoError(t, probeSvc.SweepImageBuilds(sdCtx, now))

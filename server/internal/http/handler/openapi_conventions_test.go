@@ -15,9 +15,6 @@ var (
 	openAPISnakeCaseRE = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
-// TestOpenAPIConventions enforces structural REST contract rules on server/api/openapi.yaml:
-// camelCase operationId, non-empty tags, cursor pagination (no offset), snake_case schema properties,
-// tenant header scoping (no {tenant} outside /tenants/{tenant} and no tenant_id in tenant-scoped bodies).
 func TestOpenAPIConventions(t *testing.T) {
 	raw, err := os.ReadFile("../../../api/openapi.yaml")
 	if err != nil {

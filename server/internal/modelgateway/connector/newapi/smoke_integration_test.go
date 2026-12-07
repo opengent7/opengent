@@ -27,18 +27,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// TestRealNewAPISmoke 是对真实 New API 进程的冒烟（默认跳过）：测试经 New API 的控制台接口（root 账号）建两个渠道（Anthropic、
-// OpenAI，上游是本测试进程里的假服务 newapitest，只有假 Key）与一个推理令牌，再由 connector 经 New API v1.0.0-rc.44 的推理 API
-// 调用三种协议。启动方式（全新的数据目录，按 plan §2.4 的部署前提：DEBUG 与 ERROR_LOG_ENABLED 默认关闭，`--log-dir=` 不写文件）：
-//
-//	docker run -d --name og-napi-smoke -p 13000:3000 -v /tmp/og-napi-data:/data \
-//	  calciumion/new-api:v1.0.0-rc.44@sha256:67bf271602177ff31bbb4b34f20d5f33003d3108514bd23412cff66498c05a84 --log-dir=
-//	OPENGENT_NEWAPI_SMOKE_URL=http://127.0.0.1:13000 OPENGENT_NEWAPI_SMOKE_CONTAINER=og-napi-smoke \
-//	  go test -tags=integration -run RealNewAPI -v ./internal/modelgateway/connector/newapi/
-//
-// 容器经 host.docker.internal:18432 访问假上游（OPENGENT_NEWAPI_SMOKE_UPSTREAM 改监听地址，OPENGENT_NEWAPI_SMOKE_UPSTREAM_URL
-// 改容器看到的地址）。设置了 OPENGENT_NEWAPI_SMOKE_CONTAINER 时，最后读取容器日志与 New API 的日志表，报告其中出现的正文标记
-// （§2.4 的正文日志检查；结论写在 plan §2.4）。
+// 真实 New API v1.0.0-rc.44 冒烟（默认跳过）：关闭 DEBUG/ERROR_LOG_ENABLED 且 --log-dir=，设
+// OPENGENT_NEWAPI_SMOKE_URL 与 OPENGENT_NEWAPI_SMOKE_CONTAINER，运行 go test -tags=integration -run RealNewAPI。
 func TestRealNewAPISmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_NEWAPI_SMOKE_URL")
 	if raw == "" {
@@ -128,7 +118,6 @@ func TestRealNewAPISmoke(t *testing.T) {
 					t.Fatal("New API did not call its channel upstream")
 				}
 				for _, r := range reqs {
-					// New API uses the channel's key; OpenGent's token stays between OpenGent and New API
 					if strings.Contains(r.Authorization+r.XAPIKey, revealed.Data.Key) || !strings.Contains(r.Authorization+r.XAPIKey, upstreamKey) ||
 						r.RequestID != "" || r.AttemptID != "" {
 						t.Fatalf("upstream saw %+v", r)
@@ -139,12 +128,10 @@ func TestRealNewAPISmoke(t *testing.T) {
 		}
 	}
 
-	// unknown model: no available channel (503) → upstream_http, retryable
 	_, res, err := call(wire.Anthropic, "not-a-channel-model", true)
 	if c := modelgateway.Classify(err); res.Wrote || c != modelgateway.ErrorUpstreamHTTP || res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("unknown model: %s %+v %v", c, res, err)
 	}
-	// the channel upstream rate-limits: passed through as 429 → rate_limited, retryable
 	upstream.Fail("*", newapitest.UpstreamRateLimited("7"))
 	for _, tc := range cases {
 		_, res, err = call(tc.proto, tc.model, true)
@@ -155,7 +142,6 @@ func TestRealNewAPISmoke(t *testing.T) {
 		_ = errors.As(err, &me)
 		t.Logf("%s upstream 429 (Retry-After 7) through New API → %v, Retry-After seen %s", tc.proto, err, me.RetryAfter)
 	}
-	// error-path probes for §2.4: a non-JSON upstream error body, and an upstream stream cut after the first event
 	upstream.Fail("*", newapitest.Failure{Status: http.StatusBadRequest, Body: "SECRET_UPSTREAM_BODY_PROBE plain text"})
 	for _, tc := range cases {
 		_, res, err = call(tc.proto, tc.model, false)
@@ -169,7 +155,6 @@ func TestRealNewAPISmoke(t *testing.T) {
 	}
 	upstream.Recover()
 
-	// §2.4: where did content markers end up?
 	logs := admin.do(ctx, t, http.MethodGet, "/api/log/?p=1&page_size=100", nil)
 	t.Logf("New API log table: SECRET_ markers %v, OpenGent request IDs %v", markers(string(logs)), strings.Contains(string(logs), "lrq_SMOKE"))
 	if name := os.Getenv("OPENGENT_NEWAPI_SMOKE_CONTAINER"); name != "" {
@@ -196,7 +181,6 @@ type newAPIConsole struct {
 	userID      int
 }
 
-// newAPIAdmin initializes a fresh New API (root user, self-use mode so that unpriced models are usable) or logs in.
 func newAPIAdmin(ctx context.Context, t *testing.T, base string) *newAPIConsole {
 	t.Helper()
 	user := envOr("OPENGENT_NEWAPI_SMOKE_ADMIN", "ogsmokeroot")
@@ -216,10 +200,8 @@ func newAPIAdmin(ctx context.Context, t *testing.T, base string) *newAPIConsole 
 	return newAPILogin(ctx, t, base, user, pass)
 }
 
-// newAPIAdminPassword is the smoke root password.
 func newAPIAdminPassword() string { return envOr("OPENGENT_NEWAPI_SMOKE_PASSWORD", "OgSmokeFake123!") }
 
-// newAPILogin signs in to the console (a dashboard session).
 func newAPILogin(ctx context.Context, t *testing.T, base, user, pass string) *newAPIConsole {
 	t.Helper()
 	c := &newAPIConsole{base: base}
@@ -239,8 +221,6 @@ func newAPILogin(ctx context.Context, t *testing.T, base, user, pass string) *ne
 	return c
 }
 
-// createPAT creates a personal access token (nap_…) the way the console does: a password security proof for
-// access_token.generate bound to the scopes, then POST /api/user/access_tokens with X-Security-Proof.
 func (c *newAPIConsole) createPAT(ctx context.Context, t *testing.T, pass, name string, scopes []string) string {
 	t.Helper()
 	var proof struct {
@@ -273,7 +253,6 @@ func (c *newAPIConsole) do(ctx context.Context, t *testing.T, method, p string, 
 	return c.doH(ctx, t, method, p, in, nil)
 }
 
-// doH is do with extra request headers (X-Security-Proof).
 func (c *newAPIConsole) doH(ctx context.Context, t *testing.T, method, p string, in any, h http.Header) []byte {
 	t.Helper()
 	var rd io.Reader

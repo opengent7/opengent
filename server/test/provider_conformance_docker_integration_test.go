@@ -24,7 +24,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// dockerHarness 让节点型 Provider 经真实的 Tunnel Hub 驱动一个真实的 Node Agent（Docker），从 Docker 侧观察结果（M2 U2）。
 type dockerHarness struct {
 	p        lifecycle.Provider
 	cli      *dockerclient.Client
@@ -108,7 +107,6 @@ func TestProviderConformanceDockerNode(t *testing.T) {
 	buildRuntimeTestImage(t, cli, goarch)
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
-	// 真实的注册与隧道：Node Agent 只按收到的指令行事，实例不需要存在于数据库中（对账只更新已知实例）。
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)

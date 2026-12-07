@@ -1,8 +1,5 @@
 //go:build integration
 
-// 真实 Runtime 镜像上的 MCP 端点（M6 M，D-073）：启动配置带受信签发方与 T3CODE_MCP_ENDPOINT 时，T3 注册 /mcp 与断言
-// 兑换端点；平台签发的 MCP 连接断言换成 mcp-client 会话后，MCP 客户端完成 initialize 与 tools/list；同一断言不能兑换两次，
-// 连接断言不能当作 MCP 断言。与 TestRealRuntimeImage 一样需要 OPENGENT_TEST_RUNTIME_IMAGE。
 package test
 
 import (
@@ -90,7 +87,6 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 	api, t3 := client(7444), client(7443)
 	eventually(t, "runtime agent answering", func() bool { return statusOK(api) })
 
-	// 控制面在启动配置中下发的环境变量（service.TrustedIssuer.Env 与 MCPEndpointService.Env）。
 	signer, err := auth.NewAssertionSigner(bytes.Repeat([]byte{7}, 32), "https://opengent.test", clock.Real{})
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +126,6 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&out)
 		return r.StatusCode, out
 	}
-	// 连接断言（opengent-connect+jwt）不能兑换 MCP 会话。
 	connect, err := signer.SignConnect(spec.InstanceID, "opengent:usr_test", []string{"orchestration:read"}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +146,6 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 		t.Fatalf("an MCP assertion must be exchanged only once: %d", code)
 	}
 
-	// MCP 客户端：initialize → notifications/initialized → tools/list（Streamable HTTP，响应可能是 JSON 或 SSE）。
 	session := ""
 	call := func(id int, method string, params any) (int, string) {
 		msg := map[string]any{"jsonrpc": "2.0", "method": method}
@@ -204,7 +198,6 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 	}
 	t.Logf("tools/list returned %d tools (first: %s)", len(list.Result.Tools), list.Result.Tools[0].Name)
 
-	// 没有 mcp-client 会话（或会话无效）时被拒绝。
 	token = "invalid"
 	if code, body := call(3, "tools/list", map[string]any{}); code != http.StatusUnauthorized {
 		t.Fatalf("/mcp without a valid MCP session: %d %s", code, body)
@@ -215,7 +208,6 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 	}
 }
 
-// sseData 把 SSE 响应还原为最后一个 data 事件的 JSON；普通 JSON 响应原样返回。
 func sseData(raw []byte) string {
 	if !bytes.Contains(raw, []byte("data:")) {
 		return string(raw)

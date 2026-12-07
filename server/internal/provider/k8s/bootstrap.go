@@ -21,12 +21,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// 实例的启动引导变量（平台 CA、实例 ID、实例证书的一次性引导令牌等）只写进引导 Secret，不写进 AgentInstance（待确认第
-// 199 项）：能读取 agentinstances、不能读取 Secret 的集群用户不能在 Pod 启动前抢先兑换令牌。写入方在写入 AgentInstance
-// 之前写入 Secret——模式 A 是 Operator（Cluster.Ensure），模式 B 是控制面（APIBootstrap，隧道组件没有写入任意 Secret 的
-// 权限，令牌也不经过它）；调和器只按名字引用 Secret 并补上属主引用。
+// 引导令牌仅写入引导 Secret（先于 AgentInstance 写入），防止只读 CR 的集群用户抢先兑换。
 
-// ClientScheme 返回同时注册了 Kubernetes 核心类型与 OpenGent v1alpha1 自定义资源的 Scheme，供模式 B 控制面客户端使用。
 func ClientScheme() (*runtime.Scheme, error) {
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
@@ -38,19 +34,15 @@ func ClientScheme() (*runtime.Scheme, error) {
 	return scheme, nil
 }
 
-// WriteBootstrapSecret 确保命名空间存在并写入实例的引导 Secret（模式 B 的控制面使用；模式 A 由 Cluster.Ensure 写入）。
 func WriteBootstrapSecret(ctx context.Context, c client.Client, tenantID, projectID, instanceID string, env map[string]string) error {
 	return WriteBootstrapSecretForAttempt(ctx, c, tenantID, projectID, instanceID, "", env)
 }
 
-// WriteBootstrapSecretForAttempt 确保命名空间存在并按尝试序号受保护地写入实例引导 Secret：
-// 若已被更新的操作尝试接管，返回 ErrAttemptSuperseded 且不改动现有凭据；
-// 若实时 AgentInstance 仍残留上一轮旧写法的 spec.bootstrapEnv，先以乐观锁将其清空，阻断滞后调和器回写旧凭据。
+// 按尝试序号受保护写入引导 Secret；若 CR 残留旧 spec.bootstrapEnv 先乐观锁清空，阻断滞后调和器回写旧凭据。
 func WriteBootstrapSecretForAttempt(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, env map[string]string) error {
 	return WriteBootstrapSecretForAttemptWithFence(ctx, c, tenantID, projectID, instanceID, attemptID, 0, env)
 }
 
-// WriteBootstrapSecretForAttemptWithFence 与 WriteBootstrapSecretForAttempt 相同，并携带数据库单调围栏序号 fenceSeq 以容忍多副本时钟偏差（D-126）。
 func WriteBootstrapSecretForAttemptWithFence(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64, env map[string]string) error {
 	ns, err := RenderNamespace(tenantID, projectID, NamespaceQuota{})
 	if err != nil {
@@ -128,10 +120,8 @@ func applyBootstrapSecretForAttemptWithFence(ctx context.Context, c client.Clien
 	return applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, c, r, tenantID, projectID, instanceID, attemptID, fenceSeq, env, nil, nil)
 }
 
-// applyBootstrapSecretForAttemptWithOwner 在仅依赖 secrets [create, patch] 与 agentinstances [get] 权限的前提下原子保护引导 Secret：
-//   - 首次创建使用严格 Create，并发已被其他尝试抢先创建时收到 AlreadyExists 进入乐观锁更新分支；
-//   - 已存在时先以空 MergePatch 取得实时 ResourceVersion 与 opengent.io/attempt-id 注解，同时核对实时 AgentInstance 与可选前置条件 guard，
-//     确认未被更新尝试接管后再携带 ResourceVersion 乐观锁更新 Secret，遇冲突重新核对。
+// 仅依赖 secrets [create,patch]（无 get）：首次严格 Create，已存在时以空 MergePatch 取实时 RV 与注解，
+// 核对实时 AgentInstance 与 guard 未被接管后再带 RV 乐观锁更新。
 func applyBootstrapSecretForAttemptWithOwner(
 	ctx context.Context,
 	c client.Client,
@@ -252,10 +242,8 @@ func applyBootstrapSecretForAttemptWithOwnerAndFence(
 	}
 }
 
-// bootstrapWriteTimeout 限制控制面写入引导 Secret（命名空间 + Secret 写入）的时间。
 const bootstrapWriteTimeout = 30 * time.Second
 
-// NodeProvider 是 APIBootstrap 包装的节点型 Provider（与 lifecycle.Provider 的方法相同）。
 type NodeProvider interface {
 	Ensure(ctx context.Context, r provider.EnsureRequest) error
 	Stop(ctx context.Context, r provider.StopRequest) error
@@ -264,15 +252,12 @@ type NodeProvider interface {
 	Capabilities() provider.Capabilities
 }
 
-// APIBootstrap 包装节点型 Provider：实例在模式 B（API 直连）的集群上时，控制面先以平台凭据写入引导 Secret，再经隧道下发
-// 不带引导变量的 Ensure；其他目标原样转发。
+// 模式 B 集群在经隧道下发 Ensure 前先由控制面直写引导 Secret 并剥离 Env；其余目标透传。
 type APIBootstrap struct {
 	NodeProvider
-	// Client 返回实例所在目标的 API 客户端；目标不是模式 B 的 K8s 目标时返回 nil。
 	Client func(ctx context.Context, tenantID, targetID string) (client.Client, error)
 }
 
-// Ensure 实现 lifecycle.Provider。
 func (p *APIBootstrap) Ensure(ctx context.Context, r provider.EnsureRequest) error {
 	if p.Client != nil && r.Instance.TargetID != "" {
 		c, err := p.Client(ctx, r.Instance.TenantID, r.Instance.TargetID)

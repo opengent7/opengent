@@ -7,12 +7,10 @@ import { Switch } from "~/components/ui/switch";
 
 type Policy = components["schemas"]["TenantSecurityPolicy"];
 
-/** 可见范围的开关（第 197、198 项）。 */
 export type VisibilitySwitches = Required<
   Pick<Policy, "hide_tenant_egress_rules" | "targets_require_project_membership">
 >;
 
-/** 缺省（旧版服务端不返回）时取默认值 false，与服务端一致。 */
 export function visibilitySwitchesFrom(p: Policy): VisibilitySwitches {
   return {
     hide_tenant_egress_rules: p.hide_tenant_egress_rules ?? false,
@@ -33,10 +31,6 @@ type VisibilitySwitchesFieldsProps = {
   onChange: (next: VisibilitySwitches) => void;
 };
 
-/**
- * 出站规则与机器的可见范围（第 197、198 项）：默认成员能看到租户级出站规则与全租户可见的机器；开启后分别对不能管理
- * 租户级规则的调用者隐藏租户级规则、对不属于任何项目的成员隐藏机器与节点。
- */
 export function VisibilitySwitchesFields({ value, onChange }: VisibilitySwitchesFieldsProps) {
   const { t } = useTranslation("visibilitySwitches");
   const items = [

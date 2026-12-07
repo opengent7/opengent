@@ -71,7 +71,6 @@ func TestInstanceRenewalRebuildsTLSAndClosesOldStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	// The recorder rejects every certificate except the newly registered serial.
 	waitFor(t, connected, "connection using renewed TLS identity")
 	if _, err := old.Read(make([]byte, 1)); err == nil {
 		t.Fatal("old authenticated egress stream survived certificate rotation")

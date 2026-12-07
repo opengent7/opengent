@@ -1,4 +1,3 @@
-// Command gateway：平台 HTTP 入口、实例代理与 Tunnel Hub；按配置启用模型凭据代换和公网中继连接器。
 package main
 
 import (

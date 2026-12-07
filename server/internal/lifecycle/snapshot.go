@@ -19,15 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 快照与重建的阶段（需求文档 §5.3.7；M2 S4）。
-//
-// :snapshot —— 运行中：drain_before_snapshot → snapshot_upload → await_snapshot → snapshot_resume → configure → await_ready；
-// 其他状态：snapshot_ensure（只启动容器，不启动 T3）→ … → snapshot_resume → stop → await_stop。快照失败同样经
-// snapshot_resume 回到原状态，操作结果取自快照记录。
-//
-// :rebuild —— [重建前快照：同上直到 await_snapshot] → rebuild_delete（删除计算资源与卷）→ schedule → ensure →
-// restore → await_restore → configure → await_ready。重建前快照失败且当前数据无法保全时见 rebuild_protection.go（D-079）：
-// 从已有快照恢复时以 rebuild_keep_delete 只删除计算资源、换用新卷，或以 DATA_NOT_PROTECTED 拒绝。
 const (
 	phaseDrainBeforeSnapshot  = "drain_before_snapshot"
 	phaseSnapshotEnsure       = "snapshot_ensure"
@@ -46,38 +37,28 @@ const (
 	snapshotStatusCallTimeout = 15 * time.Second
 )
 
-// 快照与恢复失败的原因码。
 const (
-	// ReasonSnapshotFailed 表示快照未能完成，不能把它用于恢复。
 	ReasonSnapshotFailed = "SNAPSHOT_FAILED"
-	// ReasonRestoreFailed 表示数据恢复未能完成，实例不能继续启动。
-	ReasonRestoreFailed = "RESTORE_FAILED"
+	ReasonRestoreFailed  = "RESTORE_FAILED"
 )
 
-// snapshotTimeout 是等待实例完成一次快照或恢复的上限：Runtime Agent 的任务上限加上往返余量。
 const snapshotTimeout = runtimeagent.SnapshotJobTimeout + 10*time.Minute
 
-// presignTTL 覆盖整个任务：后面的段可能在任务开始很久之后才上传或下载。
 const presignTTL = runtimeagent.SnapshotJobTimeout + 30*time.Minute
 
-// SnapshotStorage 为快照签发对象存储的预签名地址并封装数据密钥（由 service 层以对象存储与租户主密钥实现）。
-// 地址带签名、密钥是明文，都不能写日志。
+// 预签名地址与明文数据密钥严禁写日志。
 type SnapshotStorage interface {
-	// UploadURLs / DownloadURLs 返回 objectKey 下第 0..count-1 段的预签名 PUT / GET 地址（格式 v1）。
 	UploadURLs(ctx context.Context, tenantID, objectKey string, count int, ttl time.Duration) ([]string, error)
 	DownloadURLs(ctx context.Context, tenantID, objectKey string, count int, ttl time.Duration) ([]string, error)
-	// PresignKeys 返回各对象键的预签名地址（put 为 true 时为 PUT，否则为 GET；格式 v2 的 pack 与索引）。
 	PresignKeys(ctx context.Context, tenantID string, keys []string, put bool, ttl time.Duration) ([]string, error)
-	// DeleteKeys 删除对象（不存在时不报错）；ListKeys 列出 prefix 目录下的对象键。
 	DeleteKeys(ctx context.Context, tenantID string, keys []string) error
 	ListKeys(ctx context.Context, tenantID, prefix string) ([]string, error)
-	// WrapKey / UnwrapKey 封装数据密钥；id 是绑定的对象（v1 为快照 ID，v2 为 "instance:<实例 ID>"）。
+	// AAD 绑定对象 ID（v1 为快照 ID，v2 为 "instance:<实例 ID>"）。
 	WrapKey(tenantID, id string, key []byte) ([]byte, error)
 	UnwrapKey(tenantID, id string, wrapped []byte) ([]byte, error)
 }
 
-// SegmentPlan 按实例磁盘规格决定段大小与预签发的上传地址数量：压缩后的归档不会明显超过已用空间，按磁盘规格的 1.25 倍
-// （至少 1 GiB）留足余量；地址数量限制在约 4000 个以内（请求体大小），磁盘更大时增大段。
+// 按磁盘 1.25 倍留余量并将预签名地址数控制在 ~4000 以内，防请求体超限。
 func SegmentPlan(diskBytes int64) (segmentSize, count int) {
 	budget := max(diskBytes+diskBytes/4, 1<<30)
 	size := int64(snapshot.DefaultSegmentSize)
@@ -87,8 +68,6 @@ func SegmentPlan(diskBytes int64) (segmentSize, count int) {
 	return int(size), int(budget/size) + 2 //nolint:gosec // 已限制在约 4000 以内
 }
 
-// snapshotResumeState 返回快照完成后实例应处的状态（释放计算资源的情形）。快照前运行中的实例只有在期间收到停止 /
-// 休眠要求时才会走到这里。
 func snapshotResumeState(op sqlc.Operation, inst sqlc.AgentInstance) domain.InstanceState {
 	switch op.ResumeState {
 	case string(domain.StateHibernated):
@@ -101,7 +80,6 @@ func snapshotResumeState(op sqlc.Operation, inst sqlc.AgentInstance) domain.Inst
 	return domain.StateStopped
 }
 
-// snapshotCapturePhase 报告阶段是否属于打包上传（尚未开始恢复原状态）。
 func snapshotCapturePhase(phase string) bool {
 	switch phase {
 	case phaseDrainBeforeSnapshot, phaseSnapshotEnsure, phaseAwaitSnapshotEnsure, phaseSnapshotUpload, phaseAwaitSnapshot:
@@ -110,7 +88,6 @@ func snapshotCapturePhase(phase string) bool {
 	return false
 }
 
-// beginSnapshotCapture 选择打包前的第一个阶段：运行中的实例先排空，其他实例先启动容器。
 func (c *Controller) beginSnapshotCapture(ctx context.Context, op sqlc.Operation) (next, error) {
 	if op.ResumeState == string(domain.StateRunning) {
 		return c.setPhase(ctx, op, phaseDrainBeforeSnapshot, 0)
@@ -140,8 +117,6 @@ func (c *Controller) loadSnapshot(ctx context.Context, tenantID, id string) (sql
 	return snap, err
 }
 
-// startSnapshotUpload 生成（或沿用）数据密钥，签发上传地址并让 Runtime Agent 开始打包上传。容器刚启动时 Runtime Agent
-// 可能尚未监听，在就绪时限内重试。重复执行是安全的：同一快照的请求沿用已有任务。
 func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	if c.o.Snapshots == nil {
 		return c.snapshotFailed(ctx, op, inst, "object storage is not configured")
@@ -156,7 +131,6 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 	if err != nil {
 		return next{}, fmt.Errorf("load snapshot %s: %w", op.SnapshotID.String, err)
 	}
-	// 格式：Runtime Agent 支持时用 v2（D-058）；已按 v2 开始的快照重试时保持 v2。
 	format := int(snap.FormatVersion)
 	if format != snapshot.FormatV2 {
 		if format, err = c.snapshotFormat(ctx, inst); err != nil {
@@ -232,7 +206,6 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 	return c.setPhase(ctx, op, phaseAwaitSnapshot, op.PhaseAttempts)
 }
 
-// retryAgentCall 在就绪时限内稍后重试当前阶段，超时后按快照或恢复失败处理。
 func (c *Controller) retryAgentCall(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, msg string) (next, error) {
 	if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
 		if op.Phase == phaseRestore {
@@ -243,14 +216,11 @@ func (c *Controller) retryAgentCall(ctx context.Context, op sqlc.Operation, inst
 	return waitFor(2 * c.o.PollInterval), nil
 }
 
-// permanentAgentError 区分请求本身无效（400）或实例不支持（501），重试无益。
 func permanentAgentError(err error) bool {
 	var se *runtimeagent.StatusError
 	return errors.As(err, &se) && (se.Code == http.StatusBadRequest || se.Code == http.StatusNotImplemented)
 }
 
-// jobLost 处理 Runtime Agent 没有本次任务的情形（容器重启后内存中的任务丢失，或正在运行其他快照的任务）：重新发起，
-// 次数用完后失败。
 func (c *Controller) jobLost(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, startPhase, msg string) (next, error) {
 	if int(op.PhaseAttempts)+1 >= c.o.MaxAttempts {
 		if startPhase == phaseRestore {
@@ -318,7 +288,7 @@ func (c *Controller) awaitSnapshot(ctx context.Context, op sqlc.Operation, inst 
 		return err
 	})
 	if errors.Is(err, errSnapshotResult) || errors.Is(err, domain.ErrInvalidState) {
-		// 升级前已开始的重试可能仍在给部分恢复卷打快照；原来源冲突是业务终态，不应交给 River 无限重试。
+		// 恢复来源冲突是业务终态，避免交给 River 无限重试。
 		return c.snapshotFailed(ctx, op, inst, err.Error())
 	}
 	if err != nil {
@@ -329,7 +299,6 @@ func (c *Controller) awaitSnapshot(ctx context.Context, op sqlc.Operation, inst 
 	return proceed, nil
 }
 
-// snapshotFailed 记录快照失败。手动快照回到快照前的状态（操作结果为失败）；重建在销毁任何数据之前失败，实例转 Failed。
 func (c *Controller) snapshotFailed(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, msg string) (next, error) {
 	if msg == "" {
 		msg = "the snapshot failed"
@@ -341,7 +310,6 @@ func (c *Controller) snapshotFailed(ctx context.Context, op sqlc.Operation, inst
 			c.cleanupSnapshotObjects(ctx, inst, snap)
 		}
 	}
-	// 回收的快照失败时与手动快照相同：回到快照前的状态，不删除任何数据。
 	if op.Type != OpSnapshot && op.Type != OpReclaim {
 		return c.fail(ctx, op, inst, ReasonSnapshotFailed, msg)
 	}
@@ -360,7 +328,6 @@ func (c *Controller) snapshotFailed(ctx context.Context, op sqlc.Operation, inst
 	return proceed, nil
 }
 
-// resumeAfterSnapshot 让实例回到快照前的状态：运行中的重新下发配置启动 T3，其他的释放计算资源。
 func (c *Controller) resumeAfterSnapshot(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	switch {
 	case !c.placed(ctx, inst):
@@ -371,12 +338,10 @@ func (c *Controller) resumeAfterSnapshot(ctx context.Context, op sqlc.Operation,
 	return c.setPhase(ctx, op, phaseStop, 0)
 }
 
-// snapshotOutcome 返回快照操作的最终结果：快照可用为成功，否则为失败并带上快照记录的原因。
 func snapshotOutcome(ctx context.Context, q *sqlc.Queries, op sqlc.Operation) (status, code, msg string, err error) {
 	switch op.Type {
 	case OpSnapshot:
 	case OpReclaim:
-		// 回收只有在快照失败、回到原状态时才经过这里。
 		msg := "the reclaim did not complete"
 		if op.SnapshotID.Valid {
 			if snap, err := q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{TenantID: op.TenantID, ID: op.SnapshotID.String}); err == nil && snap.Error != "" {
@@ -401,7 +366,6 @@ func snapshotOutcome(ctx context.Context, q *sqlc.Queries, op sqlc.Operation) (s
 		return OpStatusSucceeded, "", "", nil
 	}
 	if snap.Status == "pending" || snap.Status == "uploading" {
-		// 不应发生（失败路径已标记）；保守地标记失败，不让记录一直停在进行中。
 		if err := q.FailSnapshot(ctx, sqlc.FailSnapshotParams{TenantID: op.TenantID, ID: snap.ID, Error: "the snapshot did not complete"}); err != nil {
 			return "", "", "", err
 		}
@@ -418,7 +382,6 @@ func (c *Controller) sendRebuildDelete(ctx context.Context, op sqlc.Operation, i
 		}
 		return next{}, fmt.Errorf("protect rebuild source: %w", err)
 	}
-	// 节点失联或已移除时无法删除旧的计算资源与卷，直接重建到其他节点（需求文档 §5.3.7）。
 	if !c.placed(ctx, inst) || op.ResumeState == string(domain.StateUnavailable) {
 		c.o.Logger.WarnContext(ctx, "rebuilding without deleting the old instance resources", "instance_id", inst.ID,
 			"operation_id", op.ID, "node_id", inst.NodeID.String)
@@ -437,7 +400,6 @@ func (c *Controller) sendRebuildDelete(ctx context.Context, op sqlc.Operation, i
 	})
 }
 
-// rebuildDeleted 清除旧的放置，重新调度（可换到指定的执行目标）。
 func (c *Controller) rebuildDeleted(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if err := q.ClearInstancePlacement(ctx, sqlc.ClearInstancePlacementParams{
@@ -454,8 +416,6 @@ func (c *Controller) rebuildDeleted(ctx context.Context, op sqlc.Operation, inst
 	return proceed, nil
 }
 
-// beginReclaim 选择回收的第一个阶段：要快照的先打包（实例先启动容器），否则直接删除计算资源与卷。实例不在任何节点上
-// 时无法快照，回到原状态；不快照时直接完成回收。
 func (c *Controller) beginReclaim(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	placed := c.placed(ctx, inst)
 	switch {
@@ -478,7 +438,6 @@ func (c *Controller) sendReclaimDelete(ctx context.Context, op sqlc.Operation, i
 	})
 }
 
-// reclaimDeleted 在计算资源与卷删除后完成回收：有回收快照时归档（保留期内可以恢复），否则清除。
 func (c *Controller) reclaimDeleted(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	if !op.SnapshotID.Valid {
 		return c.purged(ctx, op, inst)
@@ -497,7 +456,6 @@ func (c *Controller) reclaimDeleted(ctx context.Context, op sqlc.Operation, inst
 	return finished, nil
 }
 
-// restoreSnapshotID 是重建后恢复的快照：显式指定的，否则是重建前快照。
 func restoreSnapshotID(op sqlc.Operation) string {
 	if op.RestoreSnapshotID.Valid {
 		return op.RestoreSnapshotID.String
@@ -583,7 +541,7 @@ func (c *Controller) awaitRestore(ctx context.Context, op sqlc.Operation, inst s
 	return c.restored(ctx, op, inst)
 }
 
-// restored 在数据恢复后进入启动：实例转 Starting（它同时标记恢复已完成，之后回到 ensure 不会再次恢复），然后下发配置。
+// 转 Starting 同时标记恢复完成，防后续回到 ensure 重复恢复。
 func (c *Controller) restored(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
@@ -616,10 +574,8 @@ func (c *Controller) restored(ctx context.Context, op sqlc.Operation, inst sqlc.
 	return proceed, nil
 }
 
-// instanceKeyPurposeID 是实例快照密钥（格式 v2）的封装绑定对象。
 func instanceKeyPurposeID(instanceID string) string { return "instance:" + instanceID }
 
-// snapshotFormat 询问 Runtime Agent 支持的快照格式：支持 v2 时使用 v2（D-058），否则（旧版 Runtime）使用 v1。
 func (c *Controller) snapshotFormat(ctx context.Context, inst sqlc.AgentInstance) (int, error) {
 	sctx, cancel := context.WithTimeout(ctx, snapshotStatusCallTimeout)
 	defer cancel()
@@ -633,7 +589,6 @@ func (c *Controller) snapshotFormat(ctx context.Context, inst sqlc.AgentInstance
 	return snapshot.FormatV1, nil
 }
 
-// instanceSnapshotKey 返回实例的快照密钥（格式 v2）：第一次使用时生成并封装保存，之后的快照沿用。
 func (c *Controller) instanceSnapshotKey(ctx context.Context, inst sqlc.AgentInstance) ([]byte, error) {
 	wrapped := inst.SnapshotKey
 	if wrapped == nil {
@@ -656,7 +611,6 @@ func (c *Controller) instanceSnapshotKey(ctx context.Context, inst sqlc.AgentIns
 	return c.o.Snapshots.UnwrapKey(inst.TenantID, instanceKeyPurposeID(inst.ID), wrapped)
 }
 
-// packsPrefix 是实例 pack 的对象键前缀（tenants/<租户>/instances/<实例>/packs）。
 func packsPrefix(tenantID, instanceID string) (string, error) {
 	scope, err := objectstore.TenantScope(tenantID)
 	if err != nil {
@@ -665,13 +619,11 @@ func packsPrefix(tenantID, instanceID string) (string, error) {
 	return scope.Key("instances", instanceID, "packs")
 }
 
-// PackPlan 按实例磁盘规格决定 pack 名额（全部块都是新的情况下也够用）。
 func PackPlan(diskBytes int64) int {
 	budget := max(diskBytes+diskBytes/4, 1<<30)
 	return int(budget/snapshot.DefaultPackSize) + 2 //nolint:gosec // 磁盘规格有上限
 }
 
-// startSnapshotUploadV2 签发 pack 与索引的上传地址、前一份 v2 快照索引的下载地址，让 Runtime Agent 开始切块上传。
 func (c *Controller) startSnapshotUploadV2(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, snap sqlc.Snapshot) (next, error) {
 	key, err := c.instanceSnapshotKey(ctx, inst)
 	if err != nil {
@@ -733,7 +685,6 @@ func (c *Controller) startSnapshotUploadV2(ctx context.Context, op sqlc.Operatio
 	return c.setPhase(ctx, op, phaseAwaitSnapshot, op.PhaseAttempts)
 }
 
-// completeSnapshotV2 登记新 pack 与引用并完成快照：快照引用的 pack 必须是本快照新写入的或实例已有的。
 func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, snap sqlc.Snapshot, st runtimeagent.JobStatus) error {
 	// 与删除/GC 使用相同锁顺序，完成引用登记与 available 状态必须在同一事务中。
 	if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
@@ -799,11 +750,8 @@ func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 	return err
 }
 
-// errSnapshotResult 表示 Runtime Agent 回报的快照结果不可信（引用了不存在的 pack 等）。
 var errSnapshotResult = errors.New("invalid snapshot result")
 
-// cleanupSnapshotObjects 尽力删除未完成的 v2 快照写入的对象（本快照新建的 pack 与索引；它们还没有登记，不会被其他快照
-// 引用）。失败只记录日志：快照删除时会再次清理。
 func (c *Controller) cleanupSnapshotObjects(ctx context.Context, inst sqlc.AgentInstance, snap sqlc.Snapshot) {
 	if c.o.Snapshots == nil || snap.FormatVersion != snapshot.FormatV2 {
 		return
@@ -813,8 +761,7 @@ func (c *Controller) cleanupSnapshotObjects(ctx context.Context, inst sqlc.Agent
 	}
 }
 
-// DeleteUnregisteredSnapshotObjects 删除快照的索引与以快照 ID 命名、尚未登记的 pack（快照失败或删除时使用）。registered 是
-// 已登记的 pack（可能被其他快照引用，不在这里删除，由引用回收处理）。
+// 仅删索引及未登记 pack，已登记 pack 交由引用计数 GC 回收。
 func DeleteUnregisteredSnapshotObjects(ctx context.Context, st SnapshotStorage, tenantID, instanceID string, snap sqlc.Snapshot, registered map[string]bool) error {
 	prefix, err := packsPrefix(tenantID, instanceID)
 	if err != nil {
@@ -834,7 +781,6 @@ func DeleteUnregisteredSnapshotObjects(ctx context.Context, st SnapshotStorage, 
 	return st.DeleteKeys(ctx, tenantID, keys)
 }
 
-// startRestoreV2 签发索引与其引用的全部 pack 的下载地址，让 Runtime Agent 按索引恢复。
 func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, snap sqlc.Snapshot) (next, error) {
 	if inst.SnapshotKey == nil {
 		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the instance has no snapshot key")

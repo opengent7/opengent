@@ -16,7 +16,6 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// scriptConn 是只在内存中读写的连接：读取来自 r（实例发来的字节），写入交给 w（nil 时丢弃）。
 type scriptConn struct {
 	r io.Reader
 	w io.Writer
@@ -37,7 +36,6 @@ func (scriptConn) SetDeadline(time.Time) error      { return nil }
 func (scriptConn) SetReadDeadline(time.Time) error  { return nil }
 func (scriptConn) SetWriteDeadline(time.Time) error { return nil }
 
-// clientHello 返回 crypto/tls 客户端为 serverName 发出的 ClientHello 记录，作为种子语料。
 func clientHello(tb testing.TB, serverName string) []byte {
 	tb.Helper()
 	var rec bytes.Buffer
@@ -49,8 +47,6 @@ func clientHello(tb testing.TB, serverName string) []byte {
 	return rec.Bytes()
 }
 
-// FuzzSniffHost：连接开头的字节完全由实例控制。无论内容如何，补发给目标的前缀必须是实例发来的原始字节（不多、不改），
-// 读取量不超过 maxSniffBytes；TLS 记录给出的域名必须明文出现在 ClientHello 中。
 func FuzzSniffHost(f *testing.F) {
 	hello := clientHello(f, "github.com")
 	f.Add(hello)
@@ -81,7 +77,6 @@ func FuzzSniffHost(f *testing.F) {
 	})
 }
 
-// fuzzProxy 返回一个不联网的代理：域名一律解析到 resolved，Dial 只记录目标后失败。
 func fuzzProxy(tb testing.TB, resolved []netip.Addr, dialed *[]netip.AddrPort) *Proxy {
 	tb.Helper()
 	var mu sync.Mutex
@@ -109,9 +104,6 @@ func fuzzProxy(tb testing.TB, resolved []netip.Addr, dialed *[]netip.AddrPort) *
 	}
 }
 
-// FuzzProxyDialTargets：实例控制连接开头的全部字节（ClientHello、HTTP 请求或 CONNECT 请求），域名解析结果也可能被
-// 目标域名的所有者控制（DNS rebinding）。无论两者如何组合，代理都不能连到出站红线（需求文档 §8.6.7）之外的地方：
-// 云元数据、链路本地等保留地址永不连接；私有地址只在规则显式放行时连接；拒绝规则优先。
 func FuzzProxyDialTargets(f *testing.F) {
 	hello := clientHello(f, "github.com")
 	f.Add(hello, []byte{140, 82, 112, 3}, uint16(443), false)
@@ -164,7 +156,6 @@ func FuzzProxyDialTargets(f *testing.F) {
 			case !IsPrivate(a):
 			case allowedPrivate.Contains(a) && ap.Port() == 22:
 			case ap.Port() == 8443 && !a.IsLoopback():
-				// 平台端点规则（enroll.corp.test:8443）放行的内网地址。
 			default:
 				t.Fatalf("dialed %s: a private address no rule allows", ap)
 			}
@@ -172,8 +163,6 @@ func FuzzProxyDialTargets(f *testing.F) {
 	})
 }
 
-// FuzzDNSAnswer：DNS 请求由实例构造。能应答的请求必须得到与请求同 ID 的合法应答；只有规则放行的域名才得到 A 记录，
-// 且只能指向代理自己；未知来源一律拒绝。
 func FuzzDNSAnswer(f *testing.F) {
 	for _, name := range []string{"github.com.", "raw.githubusercontent.com.", "evil.example.com.", "metadata.google.internal.", "."} {
 		for _, typ := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA, dnsmessage.TypeTXT} {

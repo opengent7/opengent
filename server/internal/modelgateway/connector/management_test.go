@@ -50,8 +50,6 @@ func testClient(t *testing.T, h http.HandlerFunc, allow ...Endpoint) (*Managemen
 	return c.mgmt, base, rec
 }
 
-// TestManagementClientAllowlist 覆盖允许列表：列表之外的方法或路径不发请求（internal，包装 ErrEndpointNotAllowed）；列表中的请求
-// 只带调用方给的认证头与客户端自己的 Accept / User-Agent。
 func TestManagementClientAllowlist(t *testing.T) {
 	var gotHeader http.Header
 	c, base, rec := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +77,6 @@ func TestManagementClientAllowlist(t *testing.T) {
 	if err != nil || res.Status != http.StatusOK {
 		t.Fatalf("allowed request: %+v %v", res, err)
 	}
-	// a base ending in /v1 (an inference address) drops it: management APIs live at the backend's root
 	if calls := rec.all(); len(calls) != 1 || calls[0] != "GET /api/usage/token/" {
 		t.Fatalf("calls %v", calls)
 	}
@@ -89,8 +86,6 @@ func TestManagementClientAllowlist(t *testing.T) {
 	}
 }
 
-// TestManagementClientLimits 覆盖上限与分类：不跟随重定向（3xx 为 upstream_http，重定向目标没有被请求）、正文超过 8 MiB 为
-// upstream_http、状态码分类；错误文本不含后端地址与错误正文。
 func TestManagementClientLimits(t *testing.T) {
 	status := 0
 	big := false
@@ -135,7 +130,6 @@ func TestManagementClientLimits(t *testing.T) {
 	}
 }
 
-// TestManagementClientTimeout 覆盖 10 秒上限之内的期限：后端不回应时以 upstream_unreachable 结束（调用方的 ctx 更短时以它为准）。
 func TestManagementClientTimeout(t *testing.T) {
 	c, base, _ := testClient(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, Endpoint{Method: http.MethodGet, Path: "/x"})
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -170,7 +164,6 @@ func TestManagementURL(t *testing.T) {
 	}
 }
 
-// TestVersionGate 覆盖版本门（D7）：读结果在版本不同或读不到时带 version_mismatch 警告；写操作只在锁定版本上允许。
 func TestVersionGate(t *testing.T) {
 	c, _, _ := testClient(t, func(http.ResponseWriter, *http.Request) {})
 	for _, tc := range []struct {
@@ -192,8 +185,6 @@ func TestVersionGate(t *testing.T) {
 	}
 }
 
-// TestConnectorManagementTier 覆盖 connector 对 Host 给出的目标的校验：后端不提供的能力、级别与 manifest 不同的目标为
-// unsupported，没有凭据为 management_not_configured；不发任何请求。
 func TestConnectorManagementTier(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls++ }))
@@ -235,7 +226,6 @@ func TestConnectorManagementTier(t *testing.T) {
 	}
 }
 
-// TestEndpointIDSegment 覆盖允许列表中的 {id} 段：只匹配 1–19 位十进制数字，不匹配其他文本、空段、多段或 . / ..。
 func TestEndpointIDSegment(t *testing.T) {
 	c, _, _ := testClient(t, func(http.ResponseWriter, *http.Request) {}, Endpoint{Method: http.MethodGet, Path: "/api/v1/admin/groups/" + IDSegment})
 	for path, want := range map[string]bool{
@@ -253,14 +243,9 @@ func TestEndpointIDSegment(t *testing.T) {
 	}
 }
 
-// TestAuthFailureLimitConcurrent 覆盖认证失败保护在并发请求下的名额预留：失败次数连同在途请求一起计数，同一地址最多 Limit 个被拒
-// 请求到达后端，其余等待在途请求结束后在本地拒绝；等待随 ctx 取消；被接受过的凭据随后失效也不例外；收到状态码即记账，慢正文的成功不清掉
-// 其间的失败；名额用满时请求等待而不失败。
 func TestAuthFailureLimitConcurrent(t *testing.T) {
 	ep := Endpoint{Method: http.MethodGet, Path: "/api/x"}
 	ctx := context.Background()
-	// server answers 401 unless the credential is "good" (and not revoked); a request with ?hold=1 waits for the
-	// gate before its answer, ?slow=1 sends 200 and waits for the gate before finishing its body
 	type server struct {
 		c       *ManagementClient
 		base    *url.URL
@@ -311,7 +296,7 @@ func TestAuthFailureLimitConcurrent(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		time.Sleep(50 * time.Millisecond) // no more than n
+		time.Sleep(50 * time.Millisecond)
 		if got := arrivals(sv); got != n {
 			t.Fatalf("%d requests arrived, want %d", got, n)
 		}
@@ -338,7 +323,6 @@ func TestAuthFailureLimitConcurrent(t *testing.T) {
 		return paused
 	}
 
-	// ten different wrong keys at once: four reach the backend, a canceled waiter gives up, the rest are refused
 	sv := newServer()
 	errs := make(chan error, 10)
 	for i := range 10 {
@@ -357,7 +341,6 @@ func TestAuthFailureLimitConcurrent(t *testing.T) {
 		t.Fatalf("%d paused, %d arrived", paused, arrivals(sv))
 	}
 
-	// a credential accepted before and revoked since: concurrent requests are bounded the same way
 	sv = newServer()
 	if err := do(ctx, sv, "good", ""); err != nil {
 		t.Fatal(err)
@@ -374,7 +357,6 @@ func TestAuthFailureLimitConcurrent(t *testing.T) {
 		t.Fatalf("revoked credential: %d paused, %d arrived", paused, arrivals(sv))
 	}
 
-	// a slow accepted body: failures counted while it is read are kept (three here, then one new key, then paused)
 	sv = newServer()
 	slow := make(chan error, 1)
 	go func() { slow <- do(ctx, sv, "good", "slow") }()
@@ -395,7 +377,6 @@ func TestAuthFailureLimitConcurrent(t *testing.T) {
 		t.Fatalf("after the slow body: %v (%d arrived)", err, arrivals(sv))
 	}
 
-	// more concurrent requests than slots with an accepted credential: they wait, none fails
 	sv = newServer()
 	done := make(chan error, 8)
 	for range 8 {
@@ -410,8 +391,6 @@ func TestAuthFailureLimitConcurrent(t *testing.T) {
 	}
 }
 
-// TestAuthFailureLimitCooldown（第 172 项）：默认（Cooldown 为 0）连续被拒达到上限后一直暂停，直到 Gateway 重启；Cooldown 大于 0 时
-// 距最后一次被拒满 Cooldown 后自动解除、计数清零，之后又能有 Limit 个被拒请求到达后端；未满时仍暂停。
 func TestAuthFailureLimitCooldown(t *testing.T) {
 	ep := Endpoint{Method: http.MethodGet, Path: "/api/x"}
 	ctx := context.Background()

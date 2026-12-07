@@ -20,17 +20,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SetNotifier 启用凭据失效 / 恢复的站内信与邮件（应用组装时注入）。
 func (s *TargetService) SetNotifier(n *notify.Notifier, logger *slog.Logger) {
 	s.notifier, s.logger = n, logger
 }
 
-// SetCustomImagesEnabled 设置平台是否开启了自定义镜像构建服务（image_build.enabled 且启用平台仓库）。关闭时凭据告警
-// custom_image_pull_secret 不通知租户管理员（只影响自定义镜像，第 86 项），仍写审计并在凭据接口中返回。
 func (s *TargetService) SetCustomImagesEnabled(enabled bool) { s.customImages = enabled }
 
-// RecheckK8sCredential 定期重新校验模式 B 的凭据（M2 B3），返回凭据是否健康。健康状态翻转时写审计并通知租户管理员；
-// 多个控制面副本同时校验时只有翻转的那一次通知。校验期间凭据被更换时沿用记录中的状态。
+// 多副本并发校验仅在健康状态发生翻转的那一次写审计并通知；校验期间若凭据被并发更换则放弃覆写并沿用库中状态。
 func (s *TargetService) RecheckK8sCredential(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) (bool, error) {
 	res := s.checkK8s(ctx, p)
 	check, err := json.Marshal(res)
@@ -84,7 +80,6 @@ func (s *TargetService) RecheckK8sCredential(ctx context.Context, row sqlc.ListK
 	return healthy, nil
 }
 
-// k8sCheckReason 是给管理员看的失败原因（错误或缺少的权限，不含凭据）。
 func k8sCheckReason(res k8s.CheckResult) string {
 	switch {
 	case res.OK():
@@ -97,9 +92,6 @@ func k8sCheckReason(res k8s.CheckResult) string {
 	return "unreachable"
 }
 
-// recordK8sWarnings 在告警（不影响健康的问题，例如隧道组件缺少 og-registry Secret 的权限）变化时写审计；凭据健康而出现
-// 新的告警时通知租户管理员（每次出现一次，消除后再出现会再通知；custom_image_pull_secret 只在开启构建服务时通知）。凭据不健康时已有失效通知，不再叠加告警通知；恢复健康时
-// 仍存在的告警视为新出现。prev 是写入前的校验结果。
 func (s *TargetService) recordK8sWarnings(ctx context.Context, q *sqlc.Queries, row sqlc.ListK8sAPITargetsRow, prev []byte, res k8s.CheckResult,
 ) ([]pendingMail, error) {
 	var before k8s.CheckResult
@@ -131,7 +123,6 @@ func (s *TargetService) recordK8sWarnings(ctx context.Context, q *sqlc.Queries, 
 	return mails, nil
 }
 
-// notifyK8sCredential 为每位租户管理员写站内信（同一事务），返回提交后要发送的邮件。key 是通知模板。
 func (s *TargetService) notifyK8sCredential(ctx context.Context, q *sqlc.Queries, row sqlc.ListK8sAPITargetsRow, key, reason string) ([]pendingMail, error) {
 	if s.notifier == nil {
 		return nil, nil
@@ -163,8 +154,6 @@ func (s *TargetService) notifyK8sCredential(ctx context.Context, q *sqlc.Queries
 	return mails, nil
 }
 
-// newK8sWarnings 返回需要通知的告警：凭据健康时，上一次（健康的）校验没有的告警。凭据不健康时已有失效通知，不叠加；
-// 上一次不健康（或没有记录）时，恢复健康后仍存在的告警都需要通知。
 func newK8sWarnings(before, res k8s.CheckResult) []k8s.CheckWarning {
 	if !res.OK() {
 		return nil

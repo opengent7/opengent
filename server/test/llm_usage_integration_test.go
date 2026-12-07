@@ -1,7 +1,5 @@
 //go:build integration
 
-// 模型请求账本（M6 L 阶段 0，plan-model-gateway-plugins.md §9 PR 2）：跨租户读写被 RLS 拒绝、小时汇总幂等、
-// 保留期清理边界（原始事件 30 天、小时汇总 13 个月，时间由调用方注入）。
 package test
 
 import (
@@ -24,7 +22,6 @@ import (
 
 var llmTenantSeq int
 
-// llmTenants 创建 n 个只有租户行的租户（账本表除租户外没有外键）。
 func llmTenants(t *testing.T, n int) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -126,7 +123,6 @@ func TestLLMUsageLedgerRLS(t *testing.T) {
 			t.Fatalf("%s: no scope must read nothing", table)
 		}
 	}
-	// 跨租户写入：在租户 B 的作用域写租户 A 的行。
 	writes := map[string]string{
 		"llm_usage_events": `INSERT INTO llm_usage_events (event_id, event_kind, request_id, tenant_id, project_id, user_id, instance_id,
 			caller_kind, target_scope, usage_status, status, error_class, method, protocol_path, status_code, latency_ms, bytes_in,
@@ -171,9 +167,9 @@ func TestLLMUsageRollupIsIdempotent(t *testing.T) {
 		llmEvent(a, "mdp_a", "succeeded", "none", h1.Add(time.Minute)),
 		llmEvent(a, "mdp_a", "failed", "upstream_http", h1.Add(2*time.Minute)),
 		llmEvent(a, "mdp_a", "aborted", "client_aborted", h1.Add(3*time.Minute)),
-		llmEvent(a, "", "denied", "denied", h1.Add(4*time.Minute)), // 未找到供应商的拒绝：provider_id 为空
+		llmEvent(a, "", "denied", "denied", h1.Add(4*time.Minute)),
 		llmEvent(a, "mdp_a", "succeeded", "none", h2.Add(59*time.Minute)),
-		llmEvent(a, "mdp_a", "succeeded", "none", now.Add(-time.Minute)), // 当前小时未结束，不汇总
+		llmEvent(a, "mdp_a", "succeeded", "none", now.Add(-time.Minute)),
 		llmEvent(b, "mdp_b", "succeeded", "none", h1.Add(time.Minute)),
 	} {
 		if err := svc.RecordModelRequest(ctx, e); err != nil {
@@ -201,7 +197,6 @@ func TestLLMUsageRollupIsIdempotent(t *testing.T) {
 	if rows := llmHourlyRows(t, b); len(rows) != 1 || rows[0].requests != 1 || rows[0].provider != "mdp_b" {
 		t.Fatalf("tenant B hourly rows: %v", rows)
 	}
-	// 整点附近才写入的事件：下一次汇总重算最近已汇总的小时，覆盖而不累加。
 	if err := svc.RecordModelRequest(ctx, llmEvent(a, "mdp_a", "failed", "upstream_unreachable", h2.Add(59*time.Minute+30*time.Second))); err != nil {
 		t.Fatal(err)
 	}
@@ -212,13 +207,11 @@ func TestLLMUsageRollupIsIdempotent(t *testing.T) {
 		}
 	}
 	check("late event", want)
-	// 下一小时：上一小时（当前小时）的事件进入汇总。
 	if err := svc.RollupUsage(ctx, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	want = append(want, llmHourly{period: now.Truncate(time.Hour), provider: "mdp_a", requests: 1, latencyMS: 100})
 	check("next hour", want)
-	// 同一请求的终态只记一次。
 	dup := llmEvent(a, "mdp_a", "succeeded", "none", now.Add(10*time.Minute))
 	for range 2 {
 		if err := svc.RecordModelRequest(ctx, dup); err != nil {
@@ -260,12 +253,10 @@ func TestLLMUsagePruneBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 早于保留期起点的删除，恰好在起点及之后的保留。
 	if n < 2 || llmCount(t, store.Scope{TenantID: a}, "llm_usage_events", a) != 2 || llmCount(t, store.Scope{TenantID: a}, "llm_usage_hourly", a) != 2 {
 		t.Fatalf("prune: removed %d, events %d, hourly %d", n,
 			llmCount(t, store.Scope{TenantID: a}, "llm_usage_events", a), llmCount(t, store.Scope{TenantID: a}, "llm_usage_hourly", a))
 	}
-	// 汇总不会重算保留期起点所在、事件已部分清理的小时。
 	if err := svc.RollupUsage(ctx, now); err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +265,6 @@ func TestLLMUsagePruneBoundaries(t *testing.T) {
 			t.Fatalf("a partially pruned hour was recomputed: %v", h)
 		}
 	}
-	// 再次清理是幂等的。
 	if _, err := svc.PruneUsage(ctx, now); err != nil {
 		t.Fatal(err)
 	}

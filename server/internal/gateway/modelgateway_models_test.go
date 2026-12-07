@@ -27,9 +27,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// modelsUpstream is a fake provider whose GET /v1/models answers body for key (in x-api-key for an Anthropic
-// upstream, as a Bearer token otherwise) and 401 with a secret-looking error otherwise; delay holds every
-// answer. It records the queries it saw.
 type modelsUpstream struct {
 	URL     *url.URL
 	mu      sync.Mutex
@@ -69,7 +66,6 @@ func newModelsUpstream(t *testing.T, anthropic bool, key, body string, delay tim
 	return m
 }
 
-// noModelsPlugin is a registered plugin without the models capability.
 type noModelsPlugin struct{ modelgateway.Plugin }
 
 func (noModelsPlugin) Manifest() modelgateway.Manifest {
@@ -91,8 +87,6 @@ func (e *probeEnv) postModels(t *testing.T, name, body string) (int, string) {
 	return resp.StatusCode, string(raw)
 }
 
-// TestModelDiscoveryRequiresControlPlaneCertificate：模型发现端点与连接测试一样只接受控制面的平台组件证书——实例证书与 Gateway
-// 自己的证书都是 403，不调用上游；只允许 POST 与完整的请求体；模型网关关闭时 404（客户端视为 UNAVAILABLE）。
 func TestModelDiscoveryRequiresControlPlaneCertificate(t *testing.T) {
 	e := newProbeEnv(t)
 	up := newModelsUpstream(t, true, probeNativeKey, `{"data":[{"id":"claude-sonnet-5"}]}`, 0)
@@ -139,7 +133,6 @@ func TestModelDiscoveryRequiresControlPlaneCertificate(t *testing.T) {
 	}
 }
 
-// TestModelDiscoveryScopesTenant：其他租户的连接与不存在的连接一样是 connection_not_found，不调用上游。
 func TestModelDiscoveryScopesTenant(t *testing.T) {
 	e := newProbeEnv(t)
 	up := newModelsUpstream(t, true, probeNativeKey, `{"data":[]}`, 0)
@@ -156,10 +149,6 @@ func TestModelDiscoveryScopesTenant(t *testing.T) {
 	}
 }
 
-// TestModelDiscoveryPlugins 覆盖四个插件的假后端：自有供应商的 Anthropic 上游（x-api-key，limit=1000）与 OpenAI 兼容上游
-// （Bearer）只取 id / 显示名 / 上下文长度、去重并丢弃无效 ID；CLIProxyAPI / New API / Sub2API 以推理 Key 读 /v1/models；错误凭据为
-// auth；不发请求的情形（停用、未注册插件、插件没有 models 能力、没有地址、没有账户、凭据不可用）；超过上限为 timeout；多于 500
-// 条时截断。结果与日志不含凭据、上游错误正文、上游的其他字段与地址。
 func TestModelDiscoveryPlugins(t *testing.T) {
 	e := newProbeEnv(t)
 	e.proxy.ModelGateway.TestTimeout = 300 * time.Millisecond

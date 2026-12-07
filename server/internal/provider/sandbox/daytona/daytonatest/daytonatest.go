@@ -1,8 +1,3 @@
-// Package daytonatest 是 Daytona REST API 与 Toolbox API 的替身（M7-3）：按 Daytona 公开的 OpenAPI 规范
-// （docs/openapi.json、docs/toolbox-openapi.json，2026-10-24）与已归档开源实现 v0.190.0 的行为实现驱动用到的部分——
-// API Key、组织与区域、snapshot 的创建 / 激活 / 删除与状态推进、沙箱的创建 / 读取 / 启动 / 停止 / 恢复 / 删除与状态推进、
-// 网络设置、自动停止，以及 Toolbox 的 /process/execute。沙箱内的效果（og-init 是否在运行、/etc/hosts 固定解析、投递的引导
-// 令牌、tmpfs 在停止时清空）由替身按驱动的脚本模拟，测试经钩子接上真实的实例注册与隧道。
 package daytonatest
 
 import (
@@ -21,17 +16,13 @@ import (
 	"time"
 )
 
-// Key 是替身接受的 API Key。
 const Key = "dtn_test_key"
 
-// AgentScriptEnv 是测试以 agent 身份执行脚本时传入脚本的环境变量（AgentCommand）。
 const AgentScriptEnv = "OG_AGENT_SCRIPT"
 
-// AgentCommand 是经 Toolbox（root）以 agent 身份执行 AgentScriptEnv 中脚本的命令（Runtime 镜像有 runuser，没有时用 su）。
 const AgentCommand = `if command -v runuser >/dev/null 2>&1; then exec runuser -u agent -- /bin/sh -c "$` + AgentScriptEnv + `"; fi
 exec su -s /bin/sh agent -c "$` + AgentScriptEnv + `"`
 
-// Sandbox 是替身中的沙箱。
 type Sandbox struct {
 	ID, Name, Snapshot, Target, State, ErrorReason string
 	Recoverable                                    bool
@@ -43,21 +34,16 @@ type Sandbox struct {
 	AutoDeleteInterval                             int
 	AutoDestroyAt                                  string
 	Public                                         bool
-	// ToolboxOverride 替换应答中的 toolboxProxyUrl（测试驱动拒绝非 https 的 Toolbox）。
-	ToolboxOverride string
-	// Pending 是正在进行的过渡：剩余的查询次数后进入 Next。
-	Pending int
-	Next    string
-	// InitRunning 表示沙箱内的 og-init 在运行（停止时清除）；Hosts 是 /etc/hosts 中带标记的行；Token 是投递的引导令牌
-	// （tmpfs，停止时清除）；Files 是 agent 写入的持久文件（停止后保留）。
-	InitRunning bool
-	InitStarts  int
-	Hosts       []string
-	Token       string
-	Files       map[string]string
+	ToolboxOverride                                string
+	Pending                                        int
+	Next                                           string
+	InitRunning                                    bool
+	InitStarts                                     int
+	Hosts                                          []string
+	Token                                          string
+	Files                                          map[string]string
 }
 
-// Snapshot 是替身中的 snapshot。
 type Snapshot struct {
 	ID, Name, ImageName, State, ErrorReason, RegionID string
 	Entrypoint                                        []string
@@ -66,38 +52,30 @@ type Snapshot struct {
 	pullDenied                                        bool
 }
 
-// Registry 是组织中登记的镜像仓库（M7-8；密码只保存在替身中，接口不返回）。
 type Registry struct {
 	ID, Name, URL, Username, Password string
 }
 
-// Exec 是一次 Toolbox 执行请求。
 type Exec struct {
 	Sandbox, Command string
 	Env              map[string]string
 }
 
-// Server 是 Daytona 替身。字段在 Mu 保护下读写。
 type Server struct {
 	Mu sync.Mutex
 	*httptest.Server
 
-	Sandboxes map[string]*Sandbox // 按 ID
-	Snapshots map[string]*Snapshot
-	// Registries 是组织中登记的镜像仓库（M7-8，POST / PATCH / GET /docker-registry）。
-	Registries []*Registry
-	// PrivatePrefix 非空时，以它开头的镜像是私有的：构建 snapshot 时按 Daytona 的规则（仓库 URL 去掉协议后是镜像名的前缀，
-	// 且后接 / 或 :）找登记的仓库，用其凭据经 PullAuth 判断能否拉取，不能时 snapshot 构建失败（模拟 runner 拉取被拒绝）。
-	PrivatePrefix string
-	// PullAuth 判断一组凭据能否拉取镜像（为空时不能拉取任何私有镜像）。
+	Sandboxes       map[string]*Sandbox
+	Snapshots       map[string]*Snapshot
+	Registries      []*Registry
+	PrivatePrefix   string
 	PullAuth        func(image, username, password string) bool
 	Creates         []map[string]any
 	SnapshotCreates []map[string]any
 	Execs           []Exec
-	Calls           []string // "METHOD path"
+	Calls           []string
 	seq             int
 
-	// 组织与 Key。
 	OrgID                   string
 	Permissions             []string
 	KeyExpiresAt            *time.Time
@@ -107,24 +85,21 @@ type Server struct {
 	MaxCPU, MaxMem, MaxDisk float64
 	Regions                 []string
 
-	// 行为开关。
-	TransitionPolls    int    // 过渡状态持续的查询次数（默认 1）
-	SnapshotFails      string // 非空时 snapshot 构建以此原因失败一次
-	IgnoreNetwork      bool   // 创建时不保存网络设置（模拟平台忽略）
-	ForceTTLMinutes    int    // 组织强制的最长存活时间
-	ExecExitCode       int    // Toolbox 执行的退出码
-	ToolboxUnavailable int    // 前 N 次 Toolbox 请求返回 502
-	CreateConflictOnce bool   // 下一次创建被接受但应答 409（模拟上一次尝试的应答丢失后重试）
+	TransitionPolls    int
+	SnapshotFails      string
+	IgnoreNetwork      bool
+	ForceTTLMinutes    int
+	ExecExitCode       int
+	ToolboxUnavailable int
+	CreateConflictOnce bool
 
-	// OnInitStart 在 og-init 从未运行变为运行时调用（测试接上真实的注册与隧道）；OnStop 在沙箱停止或删除时调用。两者在
-	// 持有 Mu 时调用，不能回调替身（需要时另起 goroutine）。
+	// OnInitStart/OnStop 在持有 Mu 时调用，回调中禁止重入 Server（需另起 goroutine）。
 	OnInitStart func(sb *Sandbox, env map[string]string)
 	OnStop      func(sb *Sandbox)
-	// IdentityDir 返回沙箱的 og-runtime 私有目录（模拟 tmpfs）；非空时投递的令牌写入其中的 bootstrap-token，停止时清空。
 	IdentityDir func(sb *Sandbox) string
 }
 
-// New 启动替身（TLS：驱动只把 API Key 发往 https 的 Toolbox）。
+// 使用 TLS：驱动仅向 https 的 Toolbox 发 API Key。
 func New() *Server {
 	f := &Server{
 		Sandboxes: map[string]*Sandbox{}, Snapshots: map[string]*Snapshot{}, OrgID: "org-1",
@@ -138,17 +113,14 @@ func New() *Server {
 
 func ptr[T any](v T) *T { return &v }
 
-// Endpoint 是 API 地址（目标的 Endpoint）。
 func (f *Server) Endpoint() string { return f.URL + "/api" }
 
-// ByName 返回名称对应的沙箱（没有时为 nil）。
 func (f *Server) ByName(name string) *Sandbox {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	return f.byName(name)
 }
 
-// ByNameLocked 与 ByName 相同，供已持有 Mu 的调用方使用。
 func (f *Server) ByNameLocked(name string) *Sandbox { return f.byName(name) }
 
 func (f *Server) byName(name string) *Sandbox {
@@ -173,14 +145,12 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// fail 写 NestJS 格式的错误。
 func fail(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]any{"statusCode": code, "message": msg, "error": http.StatusText(code)})
 }
 
 var imageNameRE = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*:[A-Za-z0-9._-]+$`)
 
-// ServeHTTP 在互斥锁保护下模拟平台 API，并记录请求供测试断言。
 func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
@@ -362,7 +332,6 @@ func (f *Server) advanceSnapshot(s *Snapshot) {
 	s.State = "active"
 }
 
-// canPull 按 Daytona 的匹配规则找登记的仓库并核对凭据（docker-registry.service.ts findRegistryByUrlMatch）。
 func (f *Server) canPull(image string) bool {
 	for _, reg := range f.Registries {
 		u := strings.TrimPrefix(strings.TrimPrefix(reg.URL, "https://"), "http://")
@@ -431,7 +400,6 @@ func (f *Server) serveRegistries(w http.ResponseWriter, r *http.Request, parts [
 	}
 }
 
-// listSandboxes 是 GET /sandbox（按 snapshots 筛选；一页返回全部，nextCursor 为 null；不含已销毁的沙箱）。
 func (f *Server) listSandboxes(w http.ResponseWriter, r *http.Request) {
 	snaps := r.URL.Query()["snapshots"]
 	items := []map[string]any{}
@@ -463,7 +431,6 @@ func anyList(v any) []any {
 	return l
 }
 
-// validAllowList 按 Daytona 的规则校验 networkAllowList：IPv4 CIDR、带前缀长度、最多 10 条。
 func validAllowList(list string) error {
 	items := strings.Split(list, ",")
 	if len(items) > 10 {
@@ -503,7 +470,6 @@ func (f *Server) dto(s *Sandbox) map[string]any {
 	return out
 }
 
-// advance 推进沙箱的过渡状态（每次读取算一次查询）。
 func (f *Server) advance(s *Sandbox) {
 	if s.Next == "" {
 		return
@@ -522,7 +488,6 @@ func (f *Server) advance(s *Sandbox) {
 	}
 }
 
-// stopped 模拟容器停止：进程结束、tmpfs 清空，文件系统保留。
 func (f *Server) stopped(s *Sandbox) {
 	s.InitRunning, s.Token = false, ""
 	if f.IdentityDir != nil {
@@ -706,7 +671,6 @@ func mapOf(v any) map[string]any {
 	return m
 }
 
-// networkSettings 模拟 POST /sandbox/{id}/network-settings 的语义（Daytona 文档"Update network settings"）。
 func (f *Server) networkSettings(w http.ResponseWriter, s *Sandbox, body map[string]any) {
 	if f.LimitedEgress != nil && *f.LimitedEgress {
 		fail(w, http.StatusForbidden, "Network settings can only be updated on Tier 3 and above")
@@ -734,8 +698,6 @@ func (f *Server) networkSettings(w http.ResponseWriter, s *Sandbox, body map[str
 
 var hostsLineRE = regexp.MustCompile(`'([0-9.]+ [A-Za-z0-9.-]+)'`)
 
-// serveToolbox 模拟 {toolboxProxyUrl}/{sandboxId}/process/execute：识别驱动的启动脚本与令牌脚本，其余命令按 agent 的读写
-// 文件模拟（printf %s '<内容>' > <路径>、cat <路径>）。
 func (f *Server) serveToolbox(w http.ResponseWriter, parts []string, body map[string]any) {
 	if f.ToolboxUnavailable > 0 {
 		f.ToolboxUnavailable--

@@ -20,10 +20,8 @@ type ResourceShape = NonNullable<Settings["resource_shape"]>;
 
 export const RESOURCE_SHAPES = ["round_up", "reject"] as const satisfies readonly ResourceShape[];
 
-/** 有"无法确认账号条件"提示、严格校验才有意义的驱动（第 121、130、143 项）。 */
 const STRICT_DRIVERS = new Set(["daytona", "vercel"]);
 
-/** 严格账号校验失败时以提示代码开头的原因（与服务端 sandbox.StrictCheck 一致）。 */
 export const STRICT_CHECK_REASONS = [
   "daytona_network_tier_unknown",
   "daytona_registry_permission",
@@ -37,7 +35,6 @@ export function strictCheckReason(
   return STRICT_CHECK_REASONS.find((r) => error.startsWith(`${r}:`)) ?? null;
 }
 
-/** 整数输入是否在范围内（空串视为无效）。 */
 function intInRange(v: string, lo: number, hi: number): boolean {
   if (!/^\d+$/.test(v)) return false;
   const n = Number(v);
@@ -49,14 +46,9 @@ type SandboxTargetSettingsEditorProps = {
   targetId: string;
   driver: string;
   settings: Settings;
-  /** 驱动本身能否运行自定义镜像（关闭设置之前的能力）。 */
   driverCustomImage: boolean;
 };
 
-/**
- * 沙箱目标创建后可以修改的设置（D-083，租户管理员）：严格账号校验、是否运行自定义镜像；Vercel 另有快照保留份数、快照过期天数与
- * 资源配比的处理。默认值都是确认时的行为。
- */
 export function SandboxTargetSettingsEditor({
   tenant,
   targetId,
@@ -224,7 +216,6 @@ export function SandboxTargetSettingsEditor({
 
 type DriverNotOfferedAlertProps = { driver: string };
 
-/** 平台已不再提供该驱动（第 119、126 项）：不能再用它新建目标，这个目标照常工作。 */
 export function DriverNotOfferedAlert({ driver }: DriverNotOfferedAlertProps) {
   const { t } = useTranslation("machines");
   return (

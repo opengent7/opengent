@@ -23,18 +23,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// TestRealNewAPIManagementSmoke 是管理读取对真实 New API v1.0.0-rc.44 的冒烟（inference、self 与 dedicated 三个级别）（默认跳过，启动方式同 TestRealNewAPISmoke，
-// OPENGENT_NEWAPI_SMOKE_URL；self 级别另用 OPENGENT_NEWAPI_SMOKE_UPSTREAM / _UPSTREAM_URL 的假渠道上游）。
-//
-// inference 级别：测试经控制台接口建两个推理令牌——额度 5000 点、名称带 SECRET_ 标记的有限令牌与无限令牌——再由 connector 只用推理令牌读
-// GET /api/usage/token/。核对：额度数字、无限额度、过期时间、X-New-Api-Version 报告的版本与锁定版本一致（没有警告）、令牌名称不在结果中；
-// 被删除的令牌 401 → management_forbidden。
-//
-// self 级别（PR E.4，按方案的做法）：root 建一个渠道（上游是测试进程里的假服务）与一个普通用户并给它额度；该用户登录控制台（会话），
-// 建自己的推理令牌并经 connector 调用一次（采集 X-Oneapi-Request-Id），再以密码做 POST /api/verify 安全验证、带 X-Security-Proof 创建
-// 只有个人 scope（profile、usage、api_key、wallet）的 PAT；root 同样创建一个 PAT。核对：级别探测读到普通用户的 ID 与用户名、root 的 PAT 为
-// 特权；钱包额度；用量中有这次调用（按 request_id 筛选到同一条，即 backend_trace_id）；分组与模型；价格（定价页关闭时 unsupported）；
-// 结果中没有日志正文、IP、用户名与 SECRET_ 标记；错误的 PAT → management_forbidden。
+// 手动冒烟（默认跳过）：启动同 TestRealNewAPISmoke，设 OPENGENT_NEWAPI_SMOKE_URL（self 另需 _UPSTREAM）。
 func TestRealNewAPIManagementSmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_NEWAPI_SMOKE_URL")
 	if raw == "" {
@@ -114,7 +103,6 @@ func TestRealNewAPIManagementSmoke(t *testing.T) {
 	t.Run("self tier", func(t *testing.T) { newAPISelfTierSmoke(ctx, t, raw, base, admin, suffix) })
 }
 
-// newAPISelfTierSmoke is the self-tier part of TestRealNewAPIManagementSmoke.
 func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *url.URL, admin *newAPIConsole, suffix string) {
 	const upstreamKey, model = "sk-upstreamSELFFAKE", "og-mgmt-gpt"
 	newapitest.New(t, newapitest.Options{
@@ -124,13 +112,11 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 		"type": 1, "name": "og-mgmt-gpt-" + suffix, "key": upstreamKey, "models": model, "group": "default",
 		"base_url": envOr("OPENGENT_NEWAPI_SMOKE_UPSTREAM_URL", "http://host.docker.internal:18432"),
 	}})
-	// a common user dedicated to this connection, with a wallet
 	username, password := "ogself"+suffix[len(suffix)-8:], "OgSelfFake123!"
 	admin.do(ctx, t, http.MethodPost, "/api/user/", map[string]any{"username": username, "password": password, "display_name": "SECRET_DISPLAY"})
 	user := newAPILogin(ctx, t, raw, username, password)
 	admin.do(ctx, t, http.MethodPost, "/api/user/manage", map[string]any{"id": user.userID, "action": "add_quota", "mode": "add", "value": 5000000})
 
-	// the user's inference token and one call through the connector: New API's request ID is the trace ID
 	tokenName := "og-self-" + suffix[len(suffix)-6:]
 	user.do(ctx, t, http.MethodPost, "/api/token/", map[string]any{"name": tokenName, "unlimited_quota": true, "expired_time": -1})
 	var list struct {
@@ -173,7 +159,6 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 	}
 	t.Logf("inference call: backend trace ID %s, usage %+v", res.BackendTraceID, res.Usage)
 
-	// personal access tokens created the way the console does
 	personal := []string{"api_key:read", "profile:read", "usage:read", "wallet:read"}
 	selfPAT := user.createPAT(ctx, t, password, "og-self-pat", personal)
 	rootPAT := admin.createPAT(ctx, t, newAPIAdminPassword(), "og-root-pat", []string{"profile:read"})
@@ -225,8 +210,7 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 		return conn.ReadReconciliation(ctx, self, rr)
 	}, res.BackendTraceID, false)
 
-	// New API writes the hourly aggregates (/api/data/self) every DataExportInterval minutes (default 5): with
-	// OPENGENT_NEWAPI_SMOKE_DATA_WAIT (a duration) the smoke waits for the call to show up in them
+	// New API 按 DataExportInterval（默认 5m）异步汇总 /api/data/self，可设 OPENGENT_NEWAPI_SMOKE_DATA_WAIT 等待。
 	if wait, _ := time.ParseDuration(os.Getenv("OPENGENT_NEWAPI_SMOKE_DATA_WAIT")); wait > 0 {
 		r.RequestID = ""
 		deadline := time.Now().Add(wait)
@@ -266,7 +250,6 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 		results = append(results, pricing)
 	}
 
-	// a PAT lacking usage:read: the usage read is refused (403), the routes read works
 	narrow := user.createPAT(ctx, t, password, "og-self-narrow", []string{"profile:read"})
 	narrowTarget := self
 	narrowTarget.Credential.Value = narrow
@@ -288,11 +271,6 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 	})
 }
 
-// newAPIDedicatedTierSmoke is the dedicated-tier part of TestRealNewAPIManagementSmoke (PR E.5 against the real
-// backend): root's PAT with the administrator scopes the connector needs reads every channel (masked), every group
-// and enabled model, every user's usage and logs, and the reconciliation records, where the self-tier call shows up;
-// the common user's PAT is refused on the admin endpoints. Nothing identifying (user names, token names, PATs, the
-// channel name) reaches the results.
 func newAPIDedicatedTierSmoke(ctx context.Context, t *testing.T, base *url.URL, admin *newAPIConsole, userPAT, trace, model string, leaks []string) {
 	conn := newapi.New(connector.Options{})
 	pat := admin.createPAT(ctx, t, newAPIAdminPassword(), "og-dedicated-pat", []string{"profile:read", "channel:read", "group:read", "log:read"})
@@ -334,7 +312,6 @@ func newAPIDedicatedTierSmoke(ctx context.Context, t *testing.T, base *url.URL, 
 		return conn.ReadReconciliation(ctx, ded, rr)
 	}, trace, false)
 
-	// the common user's PAT on the admin endpoints
 	common := ded
 	common.Credential.Value = userPAT
 	if _, err := conn.ListAccounts(ctx, common); modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden {

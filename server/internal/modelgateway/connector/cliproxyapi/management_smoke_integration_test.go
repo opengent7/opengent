@@ -22,20 +22,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// TestRealCLIProxyAPIManagementSmoke 是 dedicated 级别管理读取对真实 CLIProxyAPI v8.0.36 的冒烟（默认跳过）。容器同
-// TestRealCLIProxyAPISmoke，另以环境变量 MANAGEMENT_PASSWORD 开启管理接口（它同时允许远程管理）：
-//
-//	docker run -d --name og-cpa-smoke -p 18317:8317 -e MANAGEMENT_PASSWORD=<key> \
-//	  -v $PWD/internal/modelgateway/connector/cliproxyapi/testdata/smoke-config.yaml:/CLIProxyAPI/config.yaml:ro \
-//	  -v $PWD/internal/modelgateway/connector/cliproxyapi/testdata/smoke-auth:/root/.cli-proxy-api \
-//	  eceasy/cli-proxy-api:v8.0.36@sha256:bc25ea627f675e4e3714f48d3b1dd22643e45464dcc1c3c7c5688f51bc6b49fb
-//	OPENGENT_CLIPROXYAPI_SMOKE_URL=http://127.0.0.1:18317 OPENGENT_CLIPROXYAPI_SMOKE_MANAGEMENT_KEY=<key> \
-//	  go test -tags=integration -run RealCLIProxyAPIManagement ./internal/modelgateway/connector/cliproxyapi/
-//
-// testdata/smoke-auth 是两个假 OAuth 凭据文件（Claude、Codex，令牌是假的、远未过期，不刷新）：凭据列表只列凭据文件，配置中的上游 Key
-// 账户不在其中。经推理 Key 调用一次 Messages 后，connector 只用管理密钥读 GET /v8/management/credentials：级别探测、账户（两个凭据
-// 文件，标签脱敏，邮箱、文件名、令牌与 id_token 声明不在结果中）、额度水位与请求数；版本取自 X-CPA-VERSION。错误的管理密钥：同一
-// connector 连续被拒后在本地暂停，后端从未封禁（新的 connector 用正确的密钥照常读取）。
+// 手动冒烟（默认跳过）：启动 CLIProxyAPI v8.0.36 容器（smoke-config.yaml + MANAGEMENT_PASSWORD），设
+// OPENGENT_CLIPROXYAPI_SMOKE_URL 与 OPENGENT_CLIPROXYAPI_SMOKE_MANAGEMENT_KEY，运行 go test -tags=integration。
 func TestRealCLIProxyAPIManagementSmoke(t *testing.T) {
 	raw, mgmt := os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_URL"), os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_MANAGEMENT_KEY")
 	if raw == "" || mgmt == "" {
@@ -98,7 +86,6 @@ func TestRealCLIProxyAPIManagementSmoke(t *testing.T) {
 		}
 	}
 
-	// wrong keys: the connector stops before CLIProxyAPI's fifth failure; a fresh connector still reads
 	wrongConn := cliproxyapi.New(connector.Options{})
 	var paused bool
 	for i := range 8 {

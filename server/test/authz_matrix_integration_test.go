@@ -1,16 +1,5 @@
 //go:build integration
 
-// 全接口授权矩阵（AGENTS.md §3.5、§3.7"每个接口至少覆盖成功、无权限、跨租户三类用例"）：从内嵌的 openapi.yaml
-// 枚举全部接口，在租户 A 中准备每类资源，然后按调用者逐一探测——
-//
-//   - 未认证：除 `security: []` 的公开接口外一律 401 UNAUTHENTICATED；
-//   - 其他租户：租户 B 的租户管理员以租户 A 的租户头或路径访问一律 404；以租户 B 的租户头带着租户 A 的资源 ID 访问时，
-//     响应必须与带着同类型的随机 ID 完全一致（状态码、错误码与 details），即不泄露资源是否存在；
-//   - 平台接口：租户管理员（非超级管理员）一律 403；
-//   - 同租户低权限：不属于任何项目的成员访问租户管理接口 403、访问项目资源 404；同项目的其他成员访问他人实例 404；
-//   - 其他用户：/me 下的会话、API Token、模型 Key、通知按用户隔离，访问他人的 ID 与随机 ID 响应一致（404）。
-//
-// 新增接口自动纳入上述探测；路径参数没有夹具时测试失败并提示补充夹具，成功语义不同的接口在下面的分类表中登记。
 package test
 
 import (
@@ -39,15 +28,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// matrixOp 是从契约读出的一个接口。
 type matrixOp struct {
-	id, method, path string
-	public           bool
-	// header 表示用 X-OpenGent-Tenant 指定租户；tenantPath 表示路径中有 {tenant}。
+	id, method, path   string
+	public             bool
 	header, tenantPath bool
 	hasBody            bool
-	// example 是契约中的请求示例，作为探测的请求体（使参数校验通过，探测落到授权与资源查找上）。
-	example any
+	example            any
 }
 
 func matrixOps(t *testing.T) []matrixOp {
@@ -91,26 +77,18 @@ func matrixOps(t *testing.T) []matrixOp {
 	return out
 }
 
-// matrixFixture 是租户 A 中的资源与各类调用者。
 type matrixFixture struct {
-	w world
-	// adminB 是租户 B 的租户管理员；peer 是租户 A 中 p1 的项目成员（与实例所有者 memberA 同项目）；
-	// outsider 是租户 A 中不属于任何项目的成员。
+	w                      world
 	adminB, peer, outsider string
 	peerID, outsiderID     string
-	// targetB、instanceB 是租户 B 自己的机器与实例（memberB 所有），用于请求体引用租户 A 资源的探测。
-	targetB, instanceB string
-	// real 按占位键给出租户 A 中真实存在的资源 ID。
-	real map[string]string
-	// tokens 是创建时返回一次的令牌明文（服务账号 Key、API Token），按资源键索引。
-	tokens map[string]string
-	// plaintexts 是写入过的密钥明文与只在创建时返回一次的令牌，任何后续响应中都不能出现。
-	plaintexts []string
+	targetB, instanceB     string
+	real                   map[string]string
+	tokens                 map[string]string
+	plaintexts             []string
 }
 
 var pathParam = regexp.MustCompile(`\{(\w+)\}`)
 
-// paramKey 把路径参数映射为资源键：同名参数在不同资源下含义不同（provider、plugin、key、operation、version、revision）。
 func paramKey(path, name string) string {
 	switch name {
 	case "provider":
@@ -150,7 +128,6 @@ func paramKey(path, name string) string {
 	return name
 }
 
-// randomLike 返回与 existing 同类型、不存在的 ID：带前缀的 ID 换成新的 ULID，其余换成不存在的键。
 func randomLike(key, existing string) string {
 	switch key {
 	case "image_revision":
@@ -164,7 +141,6 @@ func randomLike(key, existing string) string {
 	return "no-such-" + strings.ReplaceAll(key, "_", "-")
 }
 
-// fill 把契约路径替换为具体路径；random 为 true 时资源 ID 换成同类型的随机 ID（{tenant} 与 {level} 不变）。
 func (f *matrixFixture) fill(t *testing.T, o matrixOp, random bool) string {
 	t.Helper()
 	return pathParam.ReplaceAllStringFunc(o.path, func(m string) string {
@@ -190,7 +166,6 @@ func (o matrixOp) hasIDParam() bool {
 	return false
 }
 
-// body 返回探测的请求体：个别接口用夹具中的真实引用覆盖，其余用契约示例。
 func (f *matrixFixture) body(o matrixOp) any {
 	if !o.hasBody {
 		return nil
@@ -218,13 +193,12 @@ func (f *matrixFixture) body(o matrixOp) any {
 	return map[string]any{}
 }
 
-// matrixResponse 是探测的响应：非 JSON 的正文（事件流、导出的 CSV）只保留原文。
 type matrixResponse struct {
 	response
 	raw string
 }
 
-// matrixDo 同 client.do，但每次请求都有超时（事件流在认证通过后不会自行结束），且接受非 JSON 的响应正文。
+// 附带单请求超时，防止认证通过后的事件流阻塞探测。
 func matrixDo(c *client, method, path string, body any, opts ...opt) matrixResponse {
 	c.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -251,7 +225,6 @@ func matrixDo(c *client, method, path string, body any, opts ...opt) matrixRespo
 	return out
 }
 
-// outcome 是用于比较的响应摘要：状态码、错误码与 details（message 会本地化，request_id 每次不同）。
 type outcome struct {
 	status  int
 	code    string
@@ -285,7 +258,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 	ctx := context.Background()
 	hA := tenantHeader(w.slugA)
 
-	// 额外的调用者：租户 B 的租户管理员、p1 的另一名成员、不属于任何项目的成员。
 	const pw = "authz-password-1"
 	mail := func(name string) string { return name + "-matrix-" + w.slugA + "@example.com" }
 	adminB, peer, outsider := createUser(t, mail("adminb"), pw), createUser(t, mail("peer"), pw), createUser(t, mail("outsider"), pw)
@@ -338,7 +310,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 	}
 
 	f.plaintexts = append(f.plaintexts, "s3cr3t-value", "sk-matrix-0001", "sk-ant-matrix", "matrix-oidc-secret-5678")
-	// 租户 SSO 配置（只写的 client secret 也不能出现在任何响应中）。
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/sso", map[string]any{ //nolint:gosec // test fixture value
 		"issuer": "https://login.matrix.example", "client_id": "opengent", "client_secret": "matrix-oidc-secret-5678",
 		"role_mappings": []any{}, "enabled": false,
@@ -349,7 +320,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 	f.real["level"] = "project"
 	f.real["scope_id"] = w.p1
 
-	// 平台级资源（不属于任何租户），只用于未认证与非超级管理员的探测。
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	f.real["runtime_version"] = rv
 	f.real["agent"] = "claude-code"
@@ -366,7 +336,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 	f.real["preset"] = "agent-artifacts"
 	f.real["tenant_slug"] = w.slugA
 
-	// 机器、节点与 SSH 安装记录。
 	target := createTargetOfType(t, w.tenantA, "docker")
 	f.real["target"] = target
 	node, install := ids.New(ids.Node), ids.New(ids.SSHInstall)
@@ -386,7 +355,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 		t.Fatalf("seed target: %v", err)
 	}
 
-	// memberA 在 p1 中运行的实例，及其操作、快照与 Break-glass 申请。
 	inst := ids.New(ids.Instance)
 	f.real["instance"] = inst
 	op, snap, grant := ids.New(ids.Operation), ids.New(ids.Snapshot), ids.New(ids.BreakGlassGrant)
@@ -424,7 +392,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 		t.Fatalf("seed instance: %v", err)
 	}
 
-	// 密钥、模型供应商、实例规格、出站规则与申请、服务账号、Skill / MCP / 插件、租户域名、邀请。
 	create("secret", "/secrets", map[string]any{"scope": "tenant", "name": "matrix", "type": "env", "env_name": "MATRIX_TOKEN", "value": "s3cr3t-value"}, w.adminA, hA)
 	create("model_provider", "/model-providers", map[string]any{
 		"type": "openai", "name": "matrix", "api_key": "sk-matrix-0001", "base_url": "https://llm.example.com/v1",
@@ -447,7 +414,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 	create("id", "/tenant-domains", map[string]any{"domain": "matrix-" + w.slugA + ".example.com"}, w.adminA, hA)
 	create("invitation", "/tenants/"+w.slugA+"/members", map[string]any{"email": "invitee-" + w.slugA + "@example.com", "role": "member"}, w.adminA)
 
-	// 模型网关：自有供应商、账户、模型目录、路由组（发布一次得到修订）与操作记录。
 	gw := create("gw_provider", "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "matrix-native", "upstream_provider": "anthropic", "upstream_base_url": "https://upstream.example.com",
 	}, w.adminA, hA)
@@ -455,7 +421,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 	create("model", "/model-gateway/providers/"+gw+"/models", map[string]any{
 		"backend_model": "claude-matrix", "model_slug": "matrix-slug", "protocols": []string{"anthropic"},
 	}, w.adminA, hA)
-	// 不被路由组引用的模型目录条目，用于删除的成功用例。
 	create("model_unused", "/model-gateway/providers/"+gw+"/models", map[string]any{
 		"backend_model": "claude-unused", "model_slug": "unused-slug", "protocols": []string{"anthropic"},
 	}, w.adminA, hA)
@@ -488,7 +453,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 		t.Fatalf("seed gateway operation: %v", err)
 	}
 
-	// 自定义镜像、修订与构建记录。
 	img := create("custom_image", "/custom-images", map[string]any{
 		"key": "matrix", "name": "Matrix", "spec": map[string]any{"version": 1, "apt": []string{"jq"}},
 	}, w.adminA, hA)
@@ -505,7 +469,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 		t.Fatalf("seed build: %v", err)
 	}
 
-	// memberA 自己的会话、API Token、模型 Key 与通知（按用户隔离）。
 	f.real["session"] = sessionIDOf(t, w.memberA, memberA)
 	create("token", "/me/api-tokens", map[string]any{"name": "matrix", "scopes": []string{"read"}, "expires_in_days": 1}, w.memberA)
 	create("token_rw", "/me/api-tokens", map[string]any{"name": "matrix-rw", "scopes": []string{"read", "write"}, "expires_in_days": 1}, w.memberA)
@@ -525,7 +488,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 		t.Fatalf("seed notification: %v", err)
 	}
 
-	// 租户 B 自己的机器与 memberB 在 pB 中的实例。
 	f.targetB = createTargetOfType(t, w.tenantB, "docker")
 	f.instanceB = ids.New(ids.Instance)
 	memberB := mustUserID(t, c, w.memberB)
@@ -545,79 +507,62 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 	return c, f
 }
 
-// 下面几张表是矩阵的期望。分类依据：internal/authz 的规则表与需求文档 §3.2 的角色矩阵。
-
-// userScopedOps 是租户之外、所有已登录用户都可以调用的接口：Agent 目录与 Runtime 版本的读取（openapi.yaml 中注明
-// "所有已登录用户可读"），以及为自己签发桌面端授权码。
 var userScopedOps = map[string]bool{
 	"getAgent": true, "listAgents": true, "listAgentVersions": true, "listRuntimes": true,
 	"createNativeAuthorization": true,
 }
 
-// platformKeyed 是路径参数为平台目录键（而不是租户资源 ID）的租户接口：租户 B 对同一个键得到成功是正常的。
+// 路径参数为平台目录键而非租户资源 ID，租户 B 访问同键成功属预期。
 var platformKeyed = map[string]bool{
 	"enableModelGatewayPlugin": true, "disableModelGatewayPlugin": true, "updateTenantAgent": true, "setEgressPreset": true,
 }
 
-// memberReadable 是租户成员（不论是否属于项目）可以成功调用的租户接口：列表按调用者的可见范围过滤，
-// 由 TestAuthzMatrix 的泄露检查保证其中没有他人的私有资源。
 var memberReadable = map[string]bool{
 	"getTenant": true, "listProjects": true, "listTenantMembers": true, "listInstances": true, "listTargets": true,
 	"listSecrets": true, "listSkills": true, "listMcpServers": true, "listAgentPlugins": true, "listCustomImages": true,
 	"listEgressBlocks": true, "listEgressPresets": true, "listBreakGlassGrants": true, "listMyModelKeys": true,
 	"getMyLlmUsage": true, "listMyLlmUsageRequests": true, "streamEvents": true,
-	// 机器的可见范围为 tenant 时对租户内全部成员可见（需求文档 §3.5"机器可见范围"），成员可以查看节点状态。
 	"getTarget": true, "listTargetNodes": true,
 }
 
-// projectMemberReadable 是 p1 的项目成员（peer）对 p1 及其可见条目另外可以成功调用的接口。
 var projectMemberReadable = map[string]bool{
 	"getProject": true, "listProjectMembers": true, "listProjectImages": true, "getProjectQuota": true, "getLifecyclePolicy": true,
 	"getSecret": true, "getSkill": true, "listSkillVersions": true, "getMcpServer": true,
 }
 
-// auditorReadable 是审计员另外可以成功调用的接口：租户审计日志、全租户 LLM 用量、远程 MCP 代理元数据审计与模型网关策略只读/模拟（需求文档 §3.2、D-126、D-127）。
 var auditorReadable = map[string]bool{
 	"listAuditLogs": true, "getLlmUsageOverview": true, "getLlmUsageReport": true, "exportLlmUsageReport": true, "listLlmUsageRequests": true,
 	"listMcpProxyRequests": true, "listMcpServerRequests": true,
 	"listModelGatewayPolicies": true, "getModelGatewayPolicy": true, "evaluateModelGatewayPolicies": true,
 }
 
-// capabilityEntryOps 是维护 Skill / MCP 条目或访问可见条目的受限操作接口：能看到条目（p1 的成员，条目默认下发）但无权限时 403；
-// 看不到条目的调用者（不在任何项目中的成员、审计员）与随机 ID 一样得到 404（回归：曾返回 403，泄露条目存在）。
+// 可见条目无维护权返 403，不可见调用者须同随机 ID 返 404（防泄露存在性）。
 var capabilityEntryOps = map[string]bool{
 	"updateSkill": true, "deleteSkill": true, "createSkillVersion": true,
 	"updateMcpServer": true, "updateMcpServerConfig": true, "updateGatewayMcpServer": true, "deleteMcpServer": true,
 	"getMcpServerEgress": true, "allowMcpServerEgress": true, "testMcpServer": true, "listMcpServerRequests": true,
 }
 
-// tenantScoped403 是成员可见其存在的租户资源：成员缺少维护权限时，真实 ID 返回 403、随机 ID 返回 404，
-// 符合"同租户内权限不足返回 403"。机器在可见范围内时读取成功、随机 ID 404。
-// deleteEgressRule 见用户待确认事项（租户级出站规则对成员不可列出，删除时却返回 403）。
+// 成员可见资源缺权限返 403（随机 ID 返 404）；deleteEgressRule 不可列但删仍返 403。
 var tenantScoped403 = map[string]bool{
 	"deleteEgressRule": true, "getTarget": true, "listTargetNodes": true,
-	// p1 的项目成员能看到项目与租户密钥，维护需要项目管理员 / 租户管理员。
 	"updateProject": true, "archiveProject": true, "unarchiveProject": true, "deleteProject": true, "removeProjectMember": true,
 	"addProjectMember": true, "updateProjectMember": true, "setLifecyclePolicy": true, "deleteLifecyclePolicy": true,
 	"updateSecret": true, "deleteSecret": true, "setProjectQuota": true,
 }
 
-// platformKeys 是夹具中的平台级资源（不属于任何租户），不计入租户 A 的资源。
 var platformKeys = []string{"runtime_version", "agent_version", "gw_plugin", "rollout", "signup_request", "pool_grant", "renewal", "asset", "plan"}
 
-// configBeforeLookup 是先检查部署配置（端口预览、节点接入、模型网关连接测试）再查找资源的接口：测试配置未启用这些能力时
-// 真实 ID 与随机 ID 同样返回 503，不泄露资源是否存在；启用后的跨租户行为由各自的集成测试覆盖。
+// 未启用能力时先返 503，真/随机 ID 响应一致不泄露存在性。
 var configBeforeLookup = map[string]bool{
 	"createRegistrationToken": true, "createSSHInstall": true, "openInstanceIde": true, "openInstancePreview": true,
 	"listModelGatewayProviderUpstreamModels": true, "syncModelGatewayProviderModels": true, "testModelGatewayProvider": true,
 }
 
-// adminEntry 是进入实例的接口：成员私有，租户管理员也不能进入他人的实例（Break-glass 除外，需求文档 §3.2）。
 var adminEntry = []string{"connectInstance", "openInstanceIde", "createGatewayTicket", "openInstancePreview", "createMcpConnection"}
 
 func is2xx(status int) bool { return status >= 200 && status < 300 }
 
-// prefixedIDs 返回 m 中带类型前缀的 ID（用于在响应中查找泄露）。
 func prefixedIDs(m map[string]string, keys ...string) map[string]string {
 	out := map[string]string{}
 	for k, v := range m {
@@ -637,7 +582,6 @@ func prefixedIDs(m map[string]string, keys ...string) map[string]string {
 	return out
 }
 
-// leaked 返回响应中出现、但请求中没有带出的 ID（响应回显请求里的 ID 不算泄露）。
 func leaked(raw, path string, body any, idsByKey map[string]string) []string {
 	b, _ := json.Marshal(body)
 	req := path + string(b)
@@ -659,13 +603,12 @@ func TestAuthzMatrix(t *testing.T) {
 	for _, k := range platformKeys {
 		delete(tenantAIDs, k)
 	}
-	// 成员之间私有的资源：他人的实例及其操作、快照、Break-glass，用户自己的会话、令牌、模型 Key 与通知。
 	private := prefixedIDs(f.real, "instance", "operation", "snapshot", "grant", "session", "token", "token_rw", "my_model_key", "notification", "sa_key", "install")
 	var violations []string
 	fail := func(format string, args ...any) { violations = append(violations, fmt.Sprintf(format, args...)) }
 	type call struct {
 		token  string
-		tenant string // 租户头；空表示不带
+		tenant string
 	}
 	do := func(o matrixOp, cl call, random bool) (string, any, matrixResponse) {
 		t.Helper()
@@ -695,8 +638,7 @@ func TestAuthzMatrix(t *testing.T) {
 	}
 	counts := map[string]int{}
 
-	// 其他租户的管理员调用列表等无 ID 接口：响应中不能出现租户 A 的资源。放在带 ID 的探测之前：那些探测的失败审计
-	// 记在租户 B 中、带着租户 B 自己请求过的 ID，之后的审计日志列表会合法地包含它们。
+	// 必须在带 ID 探测之前执行：后续跨租户探测的失败审计会合法记录请求过的 ID，导致审计列表误报泄露。
 	for _, o := range ops {
 		if o.public || !o.header || o.hasIDParam() {
 			continue
@@ -711,7 +653,6 @@ func TestAuthzMatrix(t *testing.T) {
 		if o.public {
 			continue
 		}
-		// 未认证：401。
 		if _, _, r := do(o, call{tenant: w.slugA}, false); r.status != http.StatusUnauthorized || r.code() != "UNAUTHENTICATED" {
 			fail("%s unauthenticated: %s", o.id, outcomeOf(r.response))
 		}
@@ -719,9 +660,8 @@ func TestAuthzMatrix(t *testing.T) {
 
 		if !o.header && !o.tenantPath {
 			if strings.HasPrefix(o.path, "/me") || userScopedOps[o.id] {
-				continue // 用户自己的接口，见下面的跨用户探测
+				continue
 			}
-			// 平台接口：租户管理员 403。
 			if _, _, r := do(o, call{token: w.adminA}, false); r.status != http.StatusForbidden || r.code() != "PERMISSION_DENIED" {
 				fail("%s as tenant admin (platform only): %s", o.id, outcomeOf(r.response))
 			}
@@ -729,7 +669,6 @@ func TestAuthzMatrix(t *testing.T) {
 			continue
 		}
 
-		// 其他租户的管理员以租户 A 的租户头 / 路径访问：404。
 		if path, body, r := do(o, call{token: f.adminB, tenant: w.slugA}, false); r.status != http.StatusNotFound || r.code() != "NOT_FOUND" {
 			fail("%s as tenant B admin in tenant A: %s", o.id, outcomeOf(r.response))
 		} else if l := leaked(r.raw, path, body, tenantAIDs); len(l) > 0 {
@@ -737,7 +676,6 @@ func TestAuthzMatrix(t *testing.T) {
 		}
 		counts["crossTenantRef404"]++
 
-		// 其他租户的管理员在自己的租户中带着租户 A 的资源 ID：与随机 ID 的响应一致且不成功。
 		if o.header && o.hasIDParam() && !platformKeyed[o.id] {
 			path, body, got := do(o, call{token: f.adminB, tenant: w.slugB}, false)
 			_, _, random := do(o, call{token: f.adminB, tenant: w.slugB}, true)
@@ -755,7 +693,6 @@ func TestAuthzMatrix(t *testing.T) {
 			counts["crossTenantID404"]++
 		}
 
-		// 同租户低权限：不属于任何项目的成员、p1 的另一名成员。
 		for _, who := range []struct {
 			name, token string
 			readable    map[string]bool
@@ -764,11 +701,9 @@ func TestAuthzMatrix(t *testing.T) {
 			{"outsider", f.outsider, memberReadable, false},
 			{"peer", f.peer, mergeSets(memberReadable, projectMemberReadable), true},
 			{"auditor", w.auditorA, mergeSets(memberReadable, auditorReadable), false},
-			// p1 的项目成员身份的服务账号（读写 scope）：与 peer 同样不能访问 memberA 的实例。
 			{"service account", f.tokens["sa_key"], mergeSets(memberReadable, projectMemberReadable), true},
 		} {
 			path, body, got := do(o, call{token: who.token, tenant: w.slugA}, false)
-			// 审计日志与用量报表按设计列出租户内的实例等资源 ID（审计员只读，需求文档 §3.2），不算泄露。
 			if l := leaked(got.raw, path, body, private); len(l) > 0 && (who.name != "auditor" || !auditorReadable[o.id]) {
 				fail("%s as %s leaks private resources %v", o.id, who.name, l)
 			}
@@ -789,7 +724,6 @@ func TestAuthzMatrix(t *testing.T) {
 		}
 	}
 
-	// 只读 API Token：一切写接口 403（scope 检查在认证中间件中，先于业务授权）。
 	for _, o := range ops {
 		if o.public || o.method == http.MethodGet {
 			continue
@@ -800,7 +734,6 @@ func TestAuthzMatrix(t *testing.T) {
 		counts["readOnlyToken403"]++
 	}
 
-	// /me 下按用户隔离的资源：其他用户（同租户的 peer、其他租户的 memberB）访问 memberA 的 ID 与随机 ID 一致且为 404。
 	for _, o := range ops {
 		if !strings.HasPrefix(o.path, "/me/") || !o.hasIDParam() {
 			continue
@@ -815,7 +748,6 @@ func TestAuthzMatrix(t *testing.T) {
 		counts["crossUser404"]++
 	}
 
-	// 租户管理员不能进入成员的实例（只能经 Break-glass）。
 	for _, id := range adminEntry {
 		o := byID[id]
 		if _, _, r := do(o, call{token: w.adminA, tenant: w.slugA}, false); is2xx(r.status) {
@@ -826,8 +758,6 @@ func TestAuthzMatrix(t *testing.T) {
 		counts["adminEntry"]++
 	}
 
-	// 实例所有者的读写 API Token 也不能进入实例：进入实例的接口只接受登录会话，一律 403（回归：签发 Gateway 票据与
-	// 端口预览曾对 Token 返回 401 UNAUTHENTICATED，客户端会误判为登录失效）。
 	for _, id := range adminEntry {
 		if _, _, r := do(byID[id], call{token: f.tokens["token_rw"], tenant: w.slugA}, false); r.status != http.StatusForbidden || r.code() != "PERMISSION_DENIED" {
 			fail("%s with the owner's API token: %s, want 403 PERMISSION_DENIED", id, outcomeOf(r.response))
@@ -835,7 +765,6 @@ func TestAuthzMatrix(t *testing.T) {
 		counts["tokenEntry403"]++
 	}
 
-	// 请求体或查询参数引用租户 A 的资源：租户 B 的调用者得到的响应与引用随机 ID 一致，且不成功。
 	hB := tenantHeader(w.slugB)
 	type refProbe struct {
 		name, method string
@@ -843,7 +772,7 @@ func TestAuthzMatrix(t *testing.T) {
 		body         func(id string) any
 		token        string
 		key          string
-		allow2xx     bool // 列表类：允许成功，但不能带出租户 A 的资源
+		allow2xx     bool
 	}
 	same := func(p string) func(string) string { return func(string) string { return p } }
 	probes := []refProbe{
@@ -997,7 +926,6 @@ func TestAuthzMatrix(t *testing.T) {
 		counts["bodyReference"]++
 	}
 
-	// 所有探测之后，租户 A 的资源与 memberA 的会话都没有被改动。
 	for _, check := range []struct{ path, token string }{
 		{"/instances/" + f.real["instance"], w.adminA},
 		{"/secrets/" + f.real["secret"], w.adminA},
@@ -1031,7 +959,7 @@ func TestAuthzMatrix(t *testing.T) {
 		fail("memberA's session was revoked by another user: %s", outcomeOf(r.response))
 	}
 
-	// 成功用例：其他集成测试没有以成功结束的接口（调用者为有权限的角色）。删除放在最后。
+	// 删除类放最后，避免破坏前面接口复用的夹具。
 	hA := tenantHeader(w.slugA)
 	for _, sc := range []struct {
 		method, path, token string
@@ -1045,7 +973,6 @@ func TestAuthzMatrix(t *testing.T) {
 		{http.MethodGet, "/model-gateway/providers/" + f.real["gw_provider"] + "/accounts/" + f.real["account"], w.adminA, nil, http.StatusOK},
 		{http.MethodGet, "/agent-plugins/" + f.real["agent_plugin"] + "/versions", w.adminA, nil, http.StatusOK},
 		{http.MethodGet, "/tenants/" + w.slugA + "/sso", w.adminA, nil, http.StatusOK},
-		// 所有者拒绝待审批的 Break-glass 申请。
 		{http.MethodPost, "/break-glass-grants/" + f.real["grant"] + ":deny", w.memberA, nil, http.StatusOK},
 		{http.MethodDelete, "/model-gateway/providers/" + f.real["gw_provider"] + "/models/" + f.real["model_unused"], w.adminA, nil, http.StatusNoContent},
 		{http.MethodDelete, "/mcp-servers/" + f.real["mcp_server"], w.adminA, nil, http.StatusNoContent},

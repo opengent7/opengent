@@ -50,17 +50,14 @@ import { TARGET_TABS, type TargetTab } from "~/features/machines/search";
 
 type Target = components["schemas"]["Target"];
 
-/** 租户 Docker / K8s 目标可选的最低沙箱等级（资源池机器为 POOL_SANDBOX_LEVELS，至少 gVisor）。 */
 const SANDBOX_LEVELS: readonly Target["min_sandbox_level"][] = ["standard", "gvisor", "kata"];
 
-/** 资源池租户下没有可见范围（由分配取代），只有节点与设置两个标签页。 */
 const POOL_TARGET_TABS: readonly TargetTab[] = ["nodes", "settings"];
 
 type TargetDetailPageProps = {
   tenant: string;
   targetId: string;
   tab: TargetTab;
-  /** 切换标签页：由所在路由写入 search params（租户区与平台资源池两个路由共用本页）。 */
   onTabChange: (tab: TargetTab) => void;
 };
 type AccessCardProps = { tenant: string; target: Target };
@@ -68,21 +65,15 @@ type SettingsCardProps = {
   tenant: string;
   target: Target;
   hasNodes: boolean;
-  /** 资源池机器（平台区管理）：可修改最低沙箱等级（至少 gVisor）。 */
   pool: boolean;
   onDeleted: () => void;
 };
 
-/**
- * 机器详情（需求文档 §10.2.2）：节点、可见范围、设置与删除。tenant 为 POOL_TENANT 时是平台区的资源池机器管理
- * （没有可见范围，删除后回到资源池页）；其他租户看到的资源池机器只读（需求文档 §6.8.7）。
- */
 export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetDetailPageProps) {
   const { t } = useTranslation(["machines", "nav"]);
   const navigate = useNavigate();
   const managePool = isPoolTenant(tenant);
   const query = useQuery(targetQuery(tenant, targetId));
-  // 资源池机器在其他租户中只读：不读取节点（租户看不到节点地址），也不提供节点、可见范围与设置管理。
   const readOnly = query.data ? isReadOnlyPool(query.data, tenant) : false;
   const nodes = useQuery({
     ...nodesQuery(tenant, targetId),
@@ -146,15 +137,13 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
             ))}
           </TabsList>
           <TabsContent value="nodes" className="flex flex-col gap-3 pt-4">
-            {/* K8s / K3s 机器以整个集群为一个节点（Operator）：接入后不再添加节点，只在尚未接入时生成安装命令。 */}
             {query.data.access_mode === "api" ? (
               <K8sCredentialCard tenant={tenant} targetId={targetId} />
             ) : null}
-            {/* 沙箱平台没有节点：只显示平台配置与凭据。 */}
             {query.data.type === "sandbox" ? (
               <SandboxTargetCard tenant={tenant} target={query.data} />
             ) : null}
-            {/* 对已有沙箱重新下发 tunnel 方式的出站规则（确认事项 106）；仅 E2B 云（SaaS）支持，platform 方式由同步任务调和。 */}
+            {/* 仅 E2B SaaS + tunnel 方式需要手动重发；platform 方式由同步任务调和。 */}
             {query.data.type === "sandbox" &&
             query.data.sandbox?.driver === "e2b" &&
             query.data.sandbox?.hosting === "saas" &&
@@ -225,7 +214,6 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
 
 type PoolTargetCardProps = { target: Target };
 
-/** 资源池机器的只读概况：只有名称、类型、状态与沙箱等级，不显示节点、标签与凭据。 */
 function PoolTargetCard({ target }: PoolTargetCardProps) {
   const { t } = useTranslation("machines");
   const rows = [
@@ -302,7 +290,6 @@ function AccessCard({ tenant, target }: AccessCardProps) {
 
 function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCardProps) {
   const { t } = useTranslation(["machines", "common"]);
-  // 构建机设置只对超级管理员在 Docker 与 Kubernetes 目标上显示；平台区（资源池）只有超级管理员能进入，租户区按访问上下文判断。
   const access = useCurrentAccess();
   const superAdmin = pool || access?.isSuperAdmin === true;
   const [name, setName] = useState(target.name);

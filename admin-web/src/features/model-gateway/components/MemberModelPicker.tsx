@@ -34,10 +34,6 @@ type PickerOption = {
   alreadyAdded: boolean;
 };
 
-/**
- * Searchable cross-provider model picker (Magpie style): lets an admin pick any
- * (provider, model, protocol) from enabled catalog entries in 1 click without multi-step dialogs.
- */
 export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberModelPickerProps) {
   const { t } = useTranslation("modelGateway");
   const [open, setOpen] = useState(false);

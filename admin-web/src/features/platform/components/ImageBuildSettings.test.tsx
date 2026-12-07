@@ -155,7 +155,6 @@ it("fills defaults for switches missing from older settings", async () => {
     .mockImplementation(async ({ body }) => body);
   setup();
   expect(await screen.findByLabelText("Docker：最近使用后至少保留（分钟）")).toHaveValue(60);
-  // 只补齐默认值不算修改。
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.click(screen.getByRole("switch", { name: "逐次审计仓库令牌的签发" }));
   await user.click(screen.getByRole("button", { name: "保存" }));

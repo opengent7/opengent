@@ -12,15 +12,12 @@ type failingRandReader struct{ err error }
 
 func (f failingRandReader) Read([]byte) (int, error) { return 0, f.err }
 
-// TestStartRuntimeFailsClosedOnBootEntropyError 验证旧控制面省略 run_op_id 启动时，
-// 若系统随机源失败则必须在改动任何运行/排空/修订状态前 fail closed，绝不生成全零 boot:* ID（D-126 P3 回归）。
 func TestStartRuntimeFailsClosedOnBootEntropyError(t *testing.T) {
 	ctx := context.Background()
 	rt := &fakeRuntime{}
 	ag := &fakeAgent{}
 	srv := &Server{Runtime: rt, Agent: ag, Logger: quiet}
 
-	// 1) 先以正常控制面启动并登记排空持有者与基线。
 	origBaseline := json.RawMessage(`{"nonce":"keep"}`)
 	r1 := srv.Handle(ctx, Request{
 		Op:                 OpStartRuntime,
@@ -39,8 +36,6 @@ func TestStartRuntimeFailsClosedOnBootEntropyError(t *testing.T) {
 		t.Fatalf("acquire existing holder failed: %+v", acq)
 	}
 
-	// 2) 注入随机源故障，模拟旧控制面省略 run_op_id 发起 OpStartRuntime：
-	// 必须立即返回错误，既不启动新 Runtime、不写入文件、不推进修订号，也完整保留既有 run_op_id、holder 与基线。
 	origRand := bootRandReader
 	bootRandReader = failingRandReader{err: errors.New("entropy exhausted")}
 	t.Cleanup(func() { bootRandReader = origRand })
@@ -67,7 +62,6 @@ func TestStartRuntimeFailsClosedOnBootEntropyError(t *testing.T) {
 	if !baseResp.OK || string(baseResp.CapabilityBaseline) != string(origBaseline) {
 		t.Fatalf("failed start must preserve existing capability baseline: %s", string(baseResp.CapabilityBaseline))
 	}
-	// 既有排空持有者 h_keep 仍有效：加入并释放另一持有者后仍为 still_held=true。
 	acq2 := srv.Handle(ctx, Request{
 		Op:    OpDrainState,
 		Drain: &DrainCommand{Action: DrainAcquire, Holder: "h_other", RunOpID: "op_existing_1"},

@@ -32,10 +32,8 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// secretMarker 出现在沙箱与平台之间的应用数据中；中继看到的字节里不能出现它。
 const secretMarker = "ogi_SECRET-bootstrap-token-and-prompt"
 
-// tap 记录一条连接两个方向上的原始字节。
 type tap struct {
 	mu        sync.Mutex
 	read, wrt bytes.Buffer
@@ -68,7 +66,6 @@ func (c *tappedConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// tapListener 记录经它接受的每条连接的原始字节。
 type tapListener struct {
 	net.Listener
 	mu   sync.Mutex
@@ -98,16 +95,14 @@ type harness struct {
 	ca     *pki.CA
 	relay  *Server
 	certs  *CertStore
-	conn   string // 连接器端口
+	conn   string
 	ports  map[relayv1.Service]string
-	taps   map[relayv1.Service]*tapListener // 中继面向沙箱的一侧
-	ups    map[relayv1.Service]*upstream    // 平台侧假服务
+	taps   map[relayv1.Service]*tapListener
+	ups    map[relayv1.Service]*upstream
 	ctx    context.Context
 	cancel context.CancelFunc
 }
 
-// upstream 是平台侧假服务：以平台 CA 签发、带 server_name 的证书终止 TLS，回显带服务名前缀的数据；
-// 记录 TLS 之下的原始字节（与中继看到的比对）与解密后的明文。
 type upstream struct {
 	addr      string
 	raw       *tapListener
@@ -150,7 +145,6 @@ func newHarness(t *testing.T, opts harnessOpts) *harness {
 	dir := t.TempDir()
 	caFile := filepath.Join(dir, "platform-ca.pem")
 	writeFile(t, caFile, caPEM)
-	// 中继侧：init 生成私钥与 CSR，控制面签发证书。
 	key, keyPEM, err := pki.NewKey()
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +223,6 @@ func (h *harness) startUpstream(svc relayv1.Service) *upstream {
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{serverCert}, NextProtos: []string{"h2", "http/1.1"}}
 	if svc != relayv1.Service_SERVICE_ENROLL {
-		// Hub 与代换端点要求实例证书（mTLS 照样端到端）。
 		cfg.ClientAuth, cfg.ClientCAs = tls.RequireAndVerifyClientCert, h.ca.Pool()
 	}
 	ln := listen(t)
@@ -271,8 +264,6 @@ func (h *harness) startUpstream(svc relayv1.Service) *upstream {
 	return u
 }
 
-// connector 是平台侧假连接器（PR2 的 Gateway 连接器的最小替身）：以 relay-connector 证书连接中继，固定中继名称与
-// SPKI，收到 Open 后回连 OpenData 并接到对应的假上游。
 type connector struct {
 	h       *harness
 	conn    *grpc.ClientConn
@@ -281,8 +272,8 @@ type connector struct {
 	hello   *relayv1.RelayHello
 	mu      sync.Mutex
 	opens   []*relayv1.Open
-	ignore  bool   // 收到 Open 后不回连（模拟 open_timeout）
-	reject  string // 非空时以 error 帧拒绝
+	ignore  bool
+	reject  string
 	renewed chan *x509.Certificate
 }
 
@@ -294,7 +285,6 @@ func (h *harness) connectorTLS(cert tls.Certificate) *tls.Config {
 	}
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: certs,
-		// 中继证书没有 DNS SAN：链、名称与 SPKI 在 VerifyConnection 中校验（PR2 连接器的做法）。
 		InsecureSkipVerify: true, //nolint:gosec // 见 VerifyConnection
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			leaf := cs.PeerCertificates[0]
@@ -434,7 +424,6 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 }
 
-// sandboxTLS 是沙箱侧 TLS：与实例一样按平台 CA 与 server_name 校验服务端证书（中继若终止 TLS，这里必然失败）。
 func (h *harness) sandboxTLS(serverName string, svc relayv1.Service) *tls.Config {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: h.ca.Pool(), ServerName: serverName, NextProtos: []string{"h2"}}
 	if svc == relayv1.Service_SERVICE_CREDENTIAL {
@@ -483,8 +472,6 @@ func (h *harness) waitResult(svc relayv1.Service, result string, n float64) {
 	waitFor(h.t, func() bool { return h.result(svc, result) >= n })
 }
 
-// waitIdle 等该服务没有正在转发的连接。active 在 forward 开始时加一、在 stream.Pipe 两个方向都退出后才减一，
-// 所以归零即表示连接已完全关闭、字节指标已定型。
 func (h *harness) waitIdle(svc relayv1.Service) {
 	h.t.Helper()
 	waitFor(h.t, func() bool {
@@ -492,7 +479,6 @@ func (h *harness) waitIdle(svc relayv1.Service) {
 	})
 }
 
-// expectClosed 断言中继关闭了连接（读到 EOF 或连接错误，且没有收到任何字节）。
 func expectClosed(t *testing.T, c net.Conn) {
 	t.Helper()
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -516,7 +502,6 @@ func TestRelayPassthroughEndToEnd(t *testing.T) {
 			if err != nil {
 				t.Fatalf("TLS handshake through the relay must succeed with the platform's own certificate: %v", err)
 			}
-			// 校验通过的证书来自平台上游（带 server_name），不是中继证书。
 			if leaf := tc.ConnectionState().PeerCertificates[0]; len(leaf.DNSNames) == 0 || leaf.DNSNames[0] != testServerName {
 				t.Fatalf("peer certificate must be the platform's: %v", leaf.DNSNames)
 			}
@@ -532,18 +517,15 @@ func TestRelayPassthroughEndToEnd(t *testing.T) {
 			}
 			_ = tc.Close()
 
-			// 按端口路由：只有对应服务的上游收到连接。
 			if h.ups[svc].count() != 1 {
 				t.Fatalf("upstream %s connections: %d", serviceLabel(svc), h.ups[svc].count())
 			}
 			h.waitResult(svc, resultForwarded, 1)
-			// Close 会异步发出 close_notify（TLS 1.3 下 24 字节），中继随后才读到并转发。等中继的转发结束
-			// （两个复制方向都已退出，字节指标不再变化），之后的比对才是最终值，不会与 close_notify 赛跑。
+			// 等待中继完成转发（含异步 TLS 1.3 close_notify 24B），避免与字节计数指标竞态。
 			h.waitIdle(svc)
 		})
 	}
 
-	// 中继两侧的字节完全一致（TLS 记录原样转发），且中继看到的字节中没有明文。
 	for _, svc := range publicServices {
 		relaySide := h.taps[svc].all()
 		upSide := h.ups[svc].raw.all()
@@ -575,7 +557,6 @@ func TestRelayPassthroughEndToEnd(t *testing.T) {
 		}
 	}
 
-	// 指标与健康检查。
 	rec := httpGet(t, h.relay.HTTPHandler(), "/healthz")
 	if rec != http.StatusOK {
 		t.Fatalf("healthz with a connector session: %d", rec)
@@ -611,13 +592,11 @@ func TestRelayRejectsBadHellos(t *testing.T) {
 	c := h.startConnector("gw-0", nil)
 	hub := relayv1.Service_SERVICE_HUB
 
-	// SNI 不符：握手失败，没有占用连接器的流。
 	if _, err := h.dialSandbox(hub, "evil.example.com"); err == nil {
 		t.Fatal("SNI mismatch must be rejected")
 	}
 	h.waitResult(hub, resultSNIMismatch, 1)
 
-	// Hub 端口缺 h2。
 	raw, err := net.Dial("tcp", h.ports[hub])
 	if err != nil {
 		t.Fatal(err)
@@ -629,7 +608,6 @@ func TestRelayRejectsBadHellos(t *testing.T) {
 	}
 	h.waitResult(hub, resultBadHello, 1)
 
-	// 非 TLS。
 	plain, err := net.Dial("tcp", h.ports[relayv1.Service_SERVICE_ENROLL])
 	if err != nil {
 		t.Fatal(err)
@@ -638,7 +616,6 @@ func TestRelayRejectsBadHellos(t *testing.T) {
 	expectClosed(t, plain)
 	h.waitResult(relayv1.Service_SERVICE_ENROLL, resultBadHello, 1)
 
-	// 只连不发：hello_timeout 后关闭。
 	idle, err := net.Dial("tcp", h.ports[relayv1.Service_SERVICE_CREDENTIAL])
 	if err != nil {
 		t.Fatal(err)
@@ -712,7 +689,6 @@ func TestRelayConnectorAuthentication(t *testing.T) {
 		t.Fatalf("healthz without a connector: %d", code)
 	}
 
-	// 连接器侧固定 SPKI：同一 CA 签发、同名但换了私钥的中继证书被连接器拒绝（PR2 行为的替身校验）。
 	key, _, _ := pki.NewKey()
 	csr, _ := pki.NewCSR(key, "relay")
 	impostor, _ := h.ca.SignRelay(csr, "hk-1", time.Hour)
@@ -724,7 +700,6 @@ func TestRelayConnectorAuthentication(t *testing.T) {
 
 func TestRelayUnknownStreamAndNoConnector(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
-	// 没有连接器会话：立即关闭，不排队。
 	raw, err := net.Dial("tcp", h.ports[relayv1.Service_SERVICE_ENROLL])
 	if err != nil {
 		t.Fatal(err)
@@ -733,7 +708,6 @@ func TestRelayUnknownStreamAndNoConnector(t *testing.T) {
 	h.waitResult(relayv1.Service_SERVICE_ENROLL, resultNoConnector, 1)
 	_ = raw.Close()
 
-	// 连接器不能领取不存在的流。
 	_, client := h.dialConnector(h.connectorCert())
 	ds, err := client.OpenData(h.ctx)
 	if err != nil {
@@ -782,7 +756,6 @@ func TestRelaySessionSelectionAndDrain(t *testing.T) {
 	b := h.startConnector("gw-b", nil)
 	waitFor(t, func() bool { return h.relay.sessionCount() == 2 })
 
-	// 两条长连接分别落到两条会话上（活跃流最少优先）。
 	var conns []net.Conn
 	for range 2 {
 		tc, err := h.dialSandbox(relayv1.Service_SERVICE_HUB, testServerName)
@@ -795,7 +768,6 @@ func TestRelaySessionSelectionAndDrain(t *testing.T) {
 		t.Fatalf("least-loaded selection: a=%d b=%d", a.openCount(), b.openCount())
 	}
 
-	// a 排空后，新连接只给 b；已有连接不受影响。
 	if err := a.ctrl.Send(&relayv1.ConnectorMessage{Payload: &relayv1.ConnectorMessage_Drain{Drain: &relayv1.Drain{}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -832,7 +804,6 @@ func TestRelaySessionSelectionAndDrain(t *testing.T) {
 	}
 	waitFor(t, func() bool { return h.relay.activeStreams() == 0 })
 
-	// 达到 max_streams 的会话不再分配。
 	h.relay.mu.Lock()
 	for s := range h.relay.sessions {
 		s.active = s.maxStreams
@@ -863,7 +834,6 @@ func TestRelayLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 同一来源的第二条并发连接被拒绝。
 	second, err := net.Dial("tcp", h.ports[relayv1.Service_SERVICE_CREDENTIAL])
 	if err != nil {
 		t.Fatal(err)
@@ -871,7 +841,6 @@ func TestRelayLimits(t *testing.T) {
 	expectClosed(t, second)
 	h.waitResult(relayv1.Service_SERVICE_CREDENTIAL, resultRateLimited, 1)
 
-	// 空闲超时关闭已转发的连接，名额随之释放。
 	_ = first.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := first.Read(make([]byte, 1)); err == nil {
 		t.Fatal("idle connection must be closed")
@@ -898,7 +867,7 @@ func TestRelayAllowCIDRs(t *testing.T) {
 }
 
 func TestRelayCertificateRenewal(t *testing.T) {
-	// 签发时 NotBefore 回拨 5 分钟：有效期 2 分钟的证书剩余不到总有效期（7 分钟）的三分之一，新会话建立时即续期。
+	// NotBefore 回拨 5m，2m 有效期剩余不足总时长 7m 的 1/3，建连即触发续期。
 	h := newHarness(t, harnessOpts{certTTL: 2 * time.Minute})
 	before := h.certs.Leaf()
 	if !h.certs.NeedsRenewal(time.Now()) {
@@ -925,7 +894,6 @@ func TestRelayCertificateRenewal(t *testing.T) {
 		t.Fatal("renewed certificate must be saved to cert_file")
 	}
 
-	// 拒绝换了私钥或换了名称的证书。
 	key, _, _ := pki.NewKey()
 	csr, _ := pki.NewCSR(key, "x")
 	otherKey, _ := h.ca.SignRelay(csr, "hk-1", 100*24*time.Hour)

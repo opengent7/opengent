@@ -14,8 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// delayedRequestTransport models a transport that receives response headers before
-// consuming the request body; RoundTripper permits this ordering.
 type delayedRequestTransport struct {
 	body []byte
 	err  error

@@ -43,7 +43,7 @@ func TestHealthUnavailable(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable || body.Error.Code != errs.CodeUnavailable {
 		t.Fatalf("status %d, body %+v", rec.Code, body)
 	}
-	if body.Error.Message != "服务暂时不可用" || body.Error.RequestID == "" { // 默认 zh-CN 文案，不暴露内部原因
+	if body.Error.Message != "服务暂时不可用" || body.Error.RequestID == "" {
 		t.Fatalf("unexpected body %+v", body)
 	}
 }

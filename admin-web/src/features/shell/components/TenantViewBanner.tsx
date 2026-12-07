@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { Button } from "~/components/ui/button";
 import { useCurrentAccess } from "~/features/shell/context";
 
-/** 超级管理员以租户视图管理租户时常驻的提示条（需求文档 §10.2.14）。 */
 export function TenantViewBanner() {
   const { t } = useTranslation("shell");
   const access = useCurrentAccess();

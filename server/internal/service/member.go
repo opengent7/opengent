@@ -28,17 +28,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// Notifier 发送邀请与加入通知（*notify.Notifier 满足该接口）。
 type Notifier interface {
 	// SendInvitation 发送包含一次性邀请令牌的邮件；调用方不会把令牌写入队列。
 	SendInvitation(ctx context.Context, inv notify.Invitation) error
-	// SendJoined 通知已注册用户被加入租户；失败不回滚已提交的成员关系。
 	SendJoined(ctx context.Context, j notify.Joined) error
-	// JoinedText 按接收者语言渲染站内通知，供成员关系事务同时保存。
 	JoinedText(j notify.Joined) (title, body string, err error)
 }
 
-// MemberService 管理租户成员与邀请（需求文档 §6.8.3）。
 type MemberService struct {
 	store    Store
 	audit    *audit.Recorder
@@ -50,14 +46,12 @@ type MemberService struct {
 	logger   *slog.Logger
 }
 
-// NewMemberService 创建 MemberService。limiter 按来源 IP 限制公开的接受邀请请求。
 func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Clock, n Notifier, stops InstanceStopper,
 	limiter SignupLimiter, logger *slog.Logger,
 ) *MemberService {
 	return &MemberService{store: s, audit: rec, hasher: h, clock: c, notifier: n, stops: stops, limiter: limiter, logger: logger}
 }
 
-// TenantMember 是租户成员。
 type TenantMember struct {
 	UserID      string
 	Email       string
@@ -68,13 +62,11 @@ type TenantMember struct {
 	LastLoginAt *time.Time
 }
 
-// MemberPage 是一页租户成员。
 type MemberPage struct {
 	Items         []TenantMember
 	NextPageToken string
 }
 
-// List 返回当前租户的成员目录；query 非空时按邮箱或姓名搜索，userIDs 非空时只返回这些成员。
 func (s *MemberService) List(ctx context.Context, query string, userIDs []string, pageSize int, pageToken string) (*MemberPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -121,15 +113,12 @@ func (s *MemberService) List(ctx context.Context, query string, userIDs []string
 	return page, nil
 }
 
-// InviteInput 是邀请参数。
 type InviteInput struct {
 	Email      string
 	Role       string
 	ProjectIDs []string
 }
 
-// InviteResult 是邀请结果：邮箱已注册时 Joined 为 true；否则返回邀请记录，令牌仅供服务内部发邮件。
-// EmailSent 表示通知邮件是否已发出（未配置 SMTP 或发送失败时为 false，管理员可重新邀请）。
 type InviteResult struct {
 	Joined     bool
 	UserID     string
@@ -138,16 +127,12 @@ type InviteResult struct {
 	EmailSent  bool
 }
 
-// inviteContext 是发送通知所需的信息，在事务中读取、提交后使用。
 type inviteContext struct {
-	tenant      sqlc.Tenant
-	inviterName string
-	// recipientLocale 是已注册用户自己的语言设置。
+	tenant          sqlc.Tenant
+	inviterName     string
 	recipientLocale string
 }
 
-// Invite 邀请成员（租户管理员）。按已确认的口径（需求文档 §6.8.3）：邮箱已注册时直接加入租户与指定项目；
-// 未注册时创建 7 天有效、只能使用一次的邀请，并吊销同一邮箱此前的待接受邀请。
 func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResult, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -192,8 +177,7 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 		user, err := q.GetUserByEmail(ctx, email)
 		switch {
 		case err == nil:
-			// Service accounts belong to their creating tenant and are managed
-			// through the service-account API, never through member invitations.
+			// Service accounts are bound to their creating tenant and cannot join via member invitations.
 			if user.Kind != "human" {
 				return errs.NotFound("user")
 			}
@@ -231,7 +215,7 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 	if err != nil {
 		return nil, fmt.Errorf("invite %s to %s: %w", email, sc.TenantID, err)
 	}
-	// 邮件在事务提交后同步发送：邀请令牌只在内存中出现，不写入任何队列表。发送失败不回滚邀请。
+	// 邀请令牌仅存内存不入队列表，故提交后同步发信（失败不回滚）。
 	var mailErr error
 	if res.Joined {
 		mailErr = s.notifier.SendJoined(ctx, notify.Joined{
@@ -252,7 +236,6 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 	return res, nil
 }
 
-// notifyJoinedInApp 在同一事务中为被加入的用户写一条站内通知（按其语言渲染）。
 func (s *MemberService) notifyJoinedInApp(ctx context.Context, q *sqlc.Queries, ic inviteContext, user sqlc.User, role string) error {
 	title, body, err := s.notifier.JoinedText(notify.Joined{
 		Locale: i18n.Resolve(user.Locale.String, ic.tenant.DefaultLocale), TenantName: ic.tenant.Name,
@@ -271,12 +254,10 @@ func (s *MemberService) notifyJoinedInApp(ctx context.Context, q *sqlc.Queries, 
 	})
 }
 
-// joinExisting 让已注册用户直接成为租户成员并加入指定项目。
 func (s *MemberService) joinExisting(ctx context.Context, q *sqlc.Queries, tenantID, userID, role string,
 	projectIDs []string, res *InviteResult,
 ) error {
 	if _, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: tenantID, UserID: userID}); err == nil {
-		// 已停用的成员也算已存在：恢复请用 PATCH /members/{user}。
 		return errs.New(errs.CodeConflict, "user is already a member of the tenant")
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -291,7 +272,6 @@ func (s *MemberService) joinExisting(ctx context.Context, q *sqlc.Queries, tenan
 	})
 }
 
-// addMemberships 写入租户成员关系与项目成员关系（项目成员角色）。
 func addMemberships(ctx context.Context, q *sqlc.Queries, tenantID, userID, role string, projectIDs []string, addedBy string) error {
 	if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{TenantID: tenantID, UserID: userID, Role: role}); err != nil {
 		return err
@@ -307,13 +287,11 @@ func addMemberships(ctx context.Context, q *sqlc.Queries, tenantID, userID, role
 	return nil
 }
 
-// MemberUpdate 是成员的可修改字段；nil 表示不修改。
 type MemberUpdate struct {
 	Role   *string
 	Status *string
 }
 
-// Update 修改成员角色或状态（租户管理员），保证租户至少保留一个有效的租户管理员。
 func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpdate) (*TenantMember, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -363,14 +341,12 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 			return err
 		}
 		out = &TenantMember{UserID: userID, Email: m.Email, Name: m.Name, Role: role, Status: status, JoinedAt: m.CreatedAt.Time}
-		// 停用成员时其实例转 Stopped，由管理员决定后续处理（需求文档 §5.3.5）。
 		stopped, keys := 0, 0
 		if status == "disabled" && m.Status != "disabled" {
 			if stopped, err = s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: sc.TenantID, OwnerID: userID},
 				lifecycle.Actor{UserID: p.UserID}); err != nil {
 				return err
 			}
-			// 停用的成员在本租户的模型网关虚拟 Key 全部吊销（重新启用不恢复）。
 			if keys, err = RevokeModelVirtualKeysFor(ctx, q, sc.TenantID, "", userID, domain.VirtualKeyRevokedMemberDisabled, p.UserID); err != nil {
 				return err
 			}
@@ -391,7 +367,6 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 
 type memberActionKey struct{}
 
-// WithDisableAction 标记本次 Update 来自 disableTenantMember，使审计动作名与接口一致。
 func WithDisableAction(ctx context.Context) context.Context {
 	return context.WithValue(ctx, memberActionKey{}, "disableTenantMember")
 }
@@ -403,7 +378,6 @@ func actionForMemberUpdate(ctx context.Context) string {
 	return "updateTenantMember"
 }
 
-// ListInvitations 返回当前租户待接受的邀请（租户管理员）。
 func (s *MemberService) ListInvitations(ctx context.Context) ([]InvitationView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -430,7 +404,6 @@ func (s *MemberService) ListInvitations(ctx context.Context) ([]InvitationView, 
 	return out, nil
 }
 
-// RevokeInvitation 吊销待接受的邀请（租户管理员）。
 func (s *MemberService) RevokeInvitation(ctx context.Context, invitationID string) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -451,7 +424,6 @@ func (s *MemberService) RevokeInvitation(ctx context.Context, invitationID strin
 	})
 }
 
-// InvitationPreview 是接受邀请前展示的信息。
 type InvitationPreview struct {
 	TenantName string
 	TenantSlug string
@@ -460,7 +432,6 @@ type InvitationPreview struct {
 	ExpiresAt  time.Time
 }
 
-// Preview 凭令牌查看邀请（公开）。
 func (s *MemberService) Preview(ctx context.Context, token string) (*InvitationPreview, error) {
 	var out *InvitationPreview
 	err := s.withInvitation(ctx, token, func(_ *sqlc.Queries, inv sqlc.GetInvitationByTokenHashRow) error {
@@ -472,14 +443,12 @@ func (s *MemberService) Preview(ctx context.Context, token string) (*InvitationP
 	return out, err
 }
 
-// AcceptInput 是接受邀请的参数。
 type AcceptInput struct {
 	Token    string
 	Name     string
 	Password string
 }
 
-// AcceptResult 是接受邀请的结果。
 type AcceptResult struct {
 	UserID         string
 	TenantID       string
@@ -487,9 +456,7 @@ type AcceptResult struct {
 	AccountCreated bool
 }
 
-// Accept 接受邀请（公开）：为邀请邮箱创建本地账号并加入租户与指定项目。
-// 邀请之后该邮箱已注册时直接加入，不修改其密码（持有邀请令牌即证明能收到该邮箱的邮件）。
-// 接口公开且 Argon2id 代价高：先按 IP 限流，并且只在令牌有效、确实要创建账号时才计算密码哈希。
+// 公开接口先按 IP 限流并校验令牌，仅确需建号时执行 Argon2id 哈希；已注册邮箱不改写密码。
 func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResult, error) {
 	if ok, retry := s.limiter.Allow("accept-invitation:" + clientinfo.From(ctx).IP); !ok {
 		return nil, errs.New(errs.CodeRateLimited, "too many invitation requests").
@@ -522,8 +489,7 @@ func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResu
 		case err != nil:
 			return err
 		}
-		// Also protect invitations issued before this address belonged to a
-		// service account, or persisted by an older server.
+		// Guard against invitations created before this address became a service account or by an older server.
 		if user.Kind != "human" {
 			return errs.New(errs.CodeInvitationInvalid, "invitation is invalid")
 		}
@@ -548,7 +514,6 @@ func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResu
 	return res, err
 }
 
-// withInvitation 在平台作用域（接受邀请时尚不知道租户）中加载并锁定可用的邀请后执行 fn。
 func (s *MemberService) withInvitation(ctx context.Context, token string,
 	fn func(q *sqlc.Queries, inv sqlc.GetInvitationByTokenHashRow) error,
 ) error {

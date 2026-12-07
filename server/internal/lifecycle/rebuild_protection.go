@@ -14,32 +14,21 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 重建的数据保护（D-079）：当前数据未保全时，重建只能删除计算资源、保留原卷，并恢复到新的一组卷。
-//
-// rebuild_keep_delete → await_rebuild_keep_delete：Delete 带 KeepData。Provider 只删除计算资源（卷独立保留），做不到时
-// 回报 DATA_NOT_PROTECTED 且不做任何改动；成功后实例换用下一组卷（data_generation + 1）再调度、恢复。
+// 数据未保全时 rebuild 仅删计算资源保留原卷并推进 data_generation；无法保卷则回报 DATA_NOT_PROTECTED。
 const (
 	phaseRebuildKeepDelete      = "rebuild_keep_delete"
 	phaseAwaitRebuildKeepDelete = "await_rebuild_keep_delete"
 )
 
-// ReasonDataNotProtected 表示重建会删除未保全的数据而被拒绝：没有删除任何数据，原资源与卷保持不动。
 const ReasonDataNotProtected = "DATA_NOT_PROTECTED"
 
-// ReasonSnapshotFallbackNotConfirmed 表示做不出重建前快照、可以从历史快照恢复，但租户要求确认（rebuild_snapshot_fallback=
-// require_confirmation，待确认第 30 项）而这次重建没有确认：没有删除任何数据，再次发起并带 confirm_snapshot_fallback 后回退。
 const ReasonSnapshotFallbackNotConfirmed = "SNAPSHOT_FALLBACK_NOT_CONFIRMED"
 
-// 重建数据保护的实例警告代码（instance.warning 的 data.code）。
 const (
-	// WarningRebuildDataNotProtected：重建被拒绝，原沙箱与卷保持不动；需要管理员人工导出或修复（data.reason、data.message）。
-	WarningRebuildDataNotProtected = "rebuild_data_not_protected"
-	// WarningRebuildFromEarlierSnapshot：无法读取当前数据，重建从更早的快照（data.snapshot_id、data.snapshot_completed_at）
-	// 恢复到新的一组卷（data.data_generation）；快照之后的写入保留在原卷（data.previous_data_generation）中，可人工找回。
+	WarningRebuildDataNotProtected    = "rebuild_data_not_protected"
 	WarningRebuildFromEarlierSnapshot = "rebuild_from_earlier_snapshot"
 )
 
-// dataKeeper 由能在删除计算资源时保留持久卷的 Provider 实现（sandbox.Router 按目标的驱动回答）。
 type dataKeeper interface {
 	KeepsData(ctx context.Context, inst provider.Instance) bool
 }
@@ -49,8 +38,6 @@ func (c *Controller) keepsData(ctx context.Context, inst sqlc.AgentInstance) boo
 	return ok && k.KeepsData(ctx, instanceRef(inst))
 }
 
-// rebuildMustKeepData 报告这次删除是否必须保留原卷：本次没有重建前快照，受保护的恢复也没有备份当前卷的数据（来源是
-// 更早的快照）。只对能保留卷的 Provider 生效；其他 Provider 在这种情况下本来就不会走到删除（重建前快照失败即结束）。
 func (c *Controller) rebuildMustKeepData(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, error) {
 	if op.SnapshotID.Valid || !c.keepsData(ctx, inst) {
 		return false, nil
@@ -74,7 +61,6 @@ func (c *Controller) rebuildMustKeepData(ctx context.Context, op sqlc.Operation,
 	return keep, nil
 }
 
-// rebuildCaptureFailed 处理重建前快照未完成（打包、上传、启动或 Runtime Agent 不可达）。此时没有删除任何数据。
 func (c *Controller) rebuildCaptureFailed(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, code, msg string) (next, error) {
 	in := domain.RebuildCaptureInput{From: domain.InstanceState(op.ResumeState), RequireConfirmation: !op.RebuildFallbackAllowed}
 	var fallback sqlc.Snapshot
@@ -149,8 +135,6 @@ func (c *Controller) rebuildCaptureFailed(ctx context.Context, op sqlc.Operation
 	return proceed, nil
 }
 
-// awaitRebuildKeepDelete 等待只删除计算资源的结果。Provider 拒绝（DATA_NOT_PROTECTED）时什么也没有改动：解除本次固定的
-// 恢复来源（它没有保护任何已删除的数据），操作失败，原沙箱与卷保持不动。
 func (c *Controller) awaitRebuildKeepDelete(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	if op.NodeResult != "error" || nodeErrorCode(op.NodeError) != provider.CodeDataNotProtected {
 		return c.awaitNode(ctx, op, inst, c.o.StopTimeout, phaseRebuildKeepDelete, c.rebuildKeptDeleted)
@@ -160,7 +144,7 @@ func (c *Controller) awaitRebuildKeepDelete(ctx context.Context, op sqlc.Operati
 	return c.failWith(ctx, op, inst, ReasonDataNotProtected,
 		"deleting the sandbox would also delete data that was not backed up; the sandbox and its volumes were left untouched ("+op.NodeError+")",
 		func(q *sqlc.Queries) error {
-			// 拒绝意味着原沙箱仍在、Provider 从未删除它（只删计算资源的路径不会删除这类沙箱），也就没有开始恢复。
+			// Provider 未删除原沙箱，可安全解除本次恢复保护。
 			if _, err := q.CompleteInstanceRecovery(ctx, sqlc.CompleteInstanceRecoveryParams{
 				TenantID: inst.TenantID, InstanceID: inst.ID, SnapshotID: text(restoreSnapshotID(op)),
 			}); err != nil {
@@ -170,8 +154,6 @@ func (c *Controller) awaitRebuildKeepDelete(ctx context.Context, op sqlc.Operati
 		})
 }
 
-// warnRebuildNotProtected 在重建被拒绝的同一事务中发出 rebuild_data_not_protected 警告，并保存在实例的 rebuild_warning 上
-// （t3code#57）：离线的客户端也能拿到可恢复的快照（snap，没有时为零值）与原因。发起新的重建或重建成功时清除。
 func warnRebuildNotProtected(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, op sqlc.Operation, reason, message string,
 	snap sqlc.Snapshot,
 ) error {
@@ -197,8 +179,7 @@ func warnRebuildNotProtected(ctx context.Context, q *sqlc.Queries, inst sqlc.Age
 	return nil
 }
 
-// rebuildKeptDeleted 在计算资源删除、原卷保留后换用下一组卷，再重新调度。与进入调度阶段在同一事务中提交，重试不会重复
-// 递增。
+// 递增 data_generation 与切阶段同事务提交，防重试重复递增。
 func (c *Controller) rebuildKeptDeleted(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	var snapAt time.Time
 	if snap, err := c.loadSnapshot(ctx, op.TenantID, restoreSnapshotID(op)); err == nil && snap.CompletedAt.Valid {

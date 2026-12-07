@@ -42,7 +42,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// openSandboxImage 是测试用的 OpenSandbox 服务端（Docker 后端，release-1.1.1）；execd 与出站 sidecar 镜像在配置中。
 const (
 	openSandboxImage  = "opensandbox/server:release-1.1.1"
 	openSandboxAPIKey = "osb-conformance-key"
@@ -81,15 +80,13 @@ type openSandboxHarness struct {
 	tenantID        string
 	newEnv          func(t *testing.T, instanceID string) map[string]string
 	operationErrors <-chan error
-	// allowed 是实例必须能连上的平台地址（Tunnel Hub），出站隔离检查的正向对照。
-	allowed string
+	allowed         string
 }
 
 var _ providertest.EgressHarness = (*openSandboxHarness)(nil)
 
 func (h *openSandboxHarness) AllowedAddr() string { return h.allowed }
 
-// ExecAsAgent 实现 providertest.EgressHarness：以 agent（10001）在沙箱容器内执行；测试镜像带 og-egress-probe（M7-1）。
 func (h *openSandboxHarness) ExecAsAgent(ctx context.Context, inst provider.Instance, script string) (string, error) {
 	return h.exec(ctx, inst, "sh", "-c", script)
 }
@@ -111,7 +108,6 @@ func (h *openSandboxHarness) NewInstance(t *testing.T) provider.EnsureRequest {
 	}
 }
 
-// sandboxOf 按元数据找到实例当前的沙箱（经平台 API，不经 Provider）。
 func (h *openSandboxHarness) sandboxOf(ctx context.Context, inst provider.Instance) (id, state string, err error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.target.Endpoint+"/v1/sandboxes?"+url.Values{"metadata": {"opengent.instance=" + inst.ID}}.Encode(), nil)
 	req.Header.Set("OPEN-SANDBOX-API-KEY", h.target.APIKey)
@@ -182,8 +178,7 @@ func openSandboxVolumes(inst provider.Instance) []string {
 	return []string{prefix + "-home", prefix + "-workspace"}
 }
 
-// openSandboxPlatformAddress supports Docker VM hosts whose bridge gateway does
-// not route back to the Go test process (for example Docker Desktop and OrbStack).
+// Handles Docker Desktop / OrbStack where the bridge gateway cannot route back to the host Go test process.
 func openSandboxPlatformAddress(t *testing.T) (listen, public string) {
 	t.Helper()
 	listen, public = reachableFromContainers(t)
@@ -218,8 +213,7 @@ func (h *openSandboxHarness) deleteCompute(ctx context.Context, inst provider.In
 	return nil
 }
 
-// cleanup only deletes exact names derived from this test's newly allocated ID.
-// Production purge intentionally remains incomplete until upstream supports volumes.
+// Deletes only exact test-ID volumes because production purge does not yet clean upstream volumes.
 func (h *openSandboxHarness) cleanup(t *testing.T, inst provider.Instance) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -265,16 +259,12 @@ func (h *openSandboxHarness) VerifyRetainedDelete(ctx context.Context, inst prov
 	return nil
 }
 
-// TestOpenSandboxConformance 对本机 Docker 后端的 OpenSandbox 运行 Provider 一致性测试（M2 U6）：以测试用 Runtime 镜像
-// 创建沙箱，实例中的 Runtime Agent 以实例证书经实例主动隧道连入，Dial 经隧道到达其控制端口；暂停后数据保留、恢复后
-// 家目录与 Workspace 完整；实例内直连元数据、私有地址、未放行的地址与外部 DNS 都被拦截（M7-1 EgressHarness）；不支持的
-// 最终清理明确报错并保留命名卷。需要拉取 OpenSandbox 镜像，设置 OPENGENT_TEST_OPENSANDBOX=1 时运行。
+// 本机 Docker 后端 OpenSandbox 一致性与出站隔离测试：设 OPENGENT_TEST_OPENSANDBOX=1。
 func TestOpenSandboxConformance(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_OPENSANDBOX") != "1" {
 		t.Skip("set OPENGENT_TEST_OPENSANDBOX=1 to run against a local OpenSandbox (Docker backend)")
 	}
 	ctx := context.Background()
-	// 服务端经宿主机在默认网桥上的地址访问沙箱发布的端口（出站 sidecar 的就绪检查等）。
 	_, bridge := reachableFromContainers(t)
 	bridgeIP, _, _ := net.SplitHostPort(bridge)
 	osb, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
@@ -307,7 +297,6 @@ func TestOpenSandboxConformance(t *testing.T) {
 	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
-	// 沙箱只能访问 Gateway：注册服务与 Hub 监听所有地址，以 Docker 默认网桥上的宿主机地址公布。
 	enrollListen, enrollPublic := openSandboxPlatformAddress(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.EnrollListenAddr = enrollListen })
 	hubListen, hubPublic := openSandboxPlatformAddress(t)
@@ -323,7 +312,6 @@ func TestOpenSandboxConformance(t *testing.T) {
 	memberID := mustUserID(t, lp.c, w.memberA)
 	newEnv := func(t *testing.T, instanceID string) map[string]string {
 		t.Helper()
-		// 引导令牌属于一个已存在的实例。
 		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
 				ID: instanceID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "conformance-" + instanceID, InstanceClass: "standard-2c4g",
@@ -446,7 +434,6 @@ func TestOpenSandboxConformance(t *testing.T) {
 				t.Fatalf("round %d recreated missing volume", round)
 			}
 		}
-		// The unaffected original home must survive every failed recovery too.
 		volume := openSandboxVolumes(req.Instance)[0]
 		out, err := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--entrypoint", "cat",
 			"--mount", "type=volume,src="+volume+",dst=/data,readonly", image, "/data/.og-conformance").CombinedOutput()
@@ -456,8 +443,7 @@ func TestOpenSandboxConformance(t *testing.T) {
 	})
 }
 
-// testServerNames 是测试平台注册服务与 Hub 证书中的主机名：localhost，另加 OPENGENT_TEST_TUNNEL_SERVER_NAME（真实沙箱平台
-// 按 SNI 放行平台地址、且核对 SNI 解析到的地址时，实例须以能解析到平台的公网主机名作为 tunnel.server_name，例如 Vercel）。
+// 除 localhost 外附带 OPENGENT_TEST_TUNNEL_SERVER_NAME，兼容按 SNI 解析校验的沙箱平台（如 Vercel）。
 func testServerNames() []string {
 	if n := os.Getenv("OPENGENT_TEST_TUNNEL_SERVER_NAME"); n != "" {
 		return []string{"localhost", n}
@@ -465,7 +451,6 @@ func testServerNames() []string {
 	return []string{"localhost"}
 }
 
-// serveHubOn 让同一个 Hub 再监听一个容器可达的地址（测试平台默认只监听回环）。
 func serveHubOn(t *testing.T, lp *lifecyclePlatform, addr string) {
 	t.Helper()
 	cert, err := lp.built.CA.IssueServer(testServerNames(), time.Hour)

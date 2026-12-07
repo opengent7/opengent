@@ -33,10 +33,6 @@ import {
 
 import type { Action } from "~/features/access/permissions";
 
-/**
- * 侧边栏与命令面板共用的导航定义（需求文档 §10.1）。`path` 是相对租户（/t/$tenantSlug）或平台区（/platform）的路径；
- * 文案键在 nav 命名空间中。
- */
 export type TenantRoute =
   | "/t/$tenantSlug"
   | "/t/$tenantSlug/projects"
@@ -81,15 +77,10 @@ export type NavItem<To extends string = TenantRoute | PlatformRoute> = {
   to: To;
   icon: LucideIcon;
   action?: Action;
-  /**
-   * 合并入口的子页面：侧边栏只显示一项，链接到第一个有权限的子页面，子页面顶部显示同组页签；命令面板仍逐个列出子页面。
-   * 有 children 时 to 与 action 只是占位，可见性与链接由子页面决定。
-   */
   children?: NavItem<To>[];
 };
 export type NavGroup<To extends string = TenantRoute | PlatformRoute> = {
   key: string;
-  /** 不显示分组标题：首组只放概览，标题与侧边栏顶部的区域名重复。 */
   hideLabel?: boolean;
   items: NavItem<To>[];
 };
@@ -254,14 +245,10 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
   },
 ];
 
-/** 所有可以直接打开的页面（合并入口展开为子页面），供命令面板与切换租户时匹配页面类型。 */
 export function navLeaves<To extends string>(groups: NavGroup<To>[]): NavItem<To>[] {
   return groups.flatMap((g) => g.items.flatMap((i) => i.children ?? [i]));
 }
 
-/**
- * 按权限过滤导航：普通项看 action；合并入口只保留有权限的子页面，一个都没有时隐藏，链接改为第一个可见的子页面。
- */
 export function visibleNav<To extends string>(
   groups: NavGroup<To>[],
   allowed: (action: Action | undefined) => boolean,
@@ -278,7 +265,6 @@ export function visibleNav<To extends string>(
     .filter((g) => g.items.length > 0);
 }
 
-/** 合并入口在其任一子页面（含详情页）时高亮；普通项同 isNavActive。 */
 export function isNavItemActive(
   item: NavItem,
   params: { tenantSlug?: string },
@@ -289,9 +275,6 @@ export function isNavItemActive(
     : isNavActive(item.to, params, pathname);
 }
 
-/**
- * 当前列表页所属合并入口的同组页签（已按权限过滤，至少两个才显示）。只在子页面本身显示，详情页不显示。
- */
 export function sectionTabs<To extends string>(
   groups: NavGroup<To>[],
   params: { tenantSlug?: string },
@@ -352,7 +335,6 @@ export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
   },
 ];
 
-/** 当前路径对应的租户区页面（/t/acme/projects/prj_1 → /t/$tenantSlug/projects），用于切换租户时保留页面类型。 */
 export function tenantSection(pathname: string): TenantRoute {
   const m = /^\/t\/[^/]+(\/.*)?$/.exec(pathname);
   const rest = m?.[1] ?? "";
@@ -365,7 +347,6 @@ export function tenantSection(pathname: string): TenantRoute {
   return item?.to ?? "/t/$tenantSlug";
 }
 
-/** 导航项是否是当前页面：概览与平台概览精确匹配，其余按前缀匹配。 */
 export function isNavActive(
   to: string,
   params: { tenantSlug?: string },

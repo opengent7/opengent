@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-// 租户数据的 query key 必须以 tenantKeys.all(tenant) 开头，切换或删除租户时按这个前缀清理缓存；
-// 只有 features/tenants/api.ts 可以直接使用裸字面量 "tenant" 根，其余模块必须通过 ...tenantKeys.* 展开。
-// 非租户数据以固定的根开头，不能是裸的租户 ID 等变量。
+// 租户 query key 须经 tenantKeys.* 展开，保证切换或删除租户时按前缀清空缓存。
 const ROOTS = new Set(["platform", "me", "public", "catalog"]);
 const TENANT_ROOT_OWNER = "../features/tenants/api.ts";
 

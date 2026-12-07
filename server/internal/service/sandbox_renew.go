@@ -15,23 +15,19 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SandboxRenewer 定期为运行中的沙箱实例续期（M2 U7）：E2B 等平台的单次运行有时长上限，到期未续时平台自动暂停沙箱。
-// 只处理需要续期的驱动上的实例；若平台侧沙箱已暂停（sandbox.ErrSandboxPaused），把实例同步为休眠以便下次进入时自动唤醒。
 type SandboxRenewer struct {
 	store   Store
 	drivers []string
 	renew   func(ctx context.Context, inst provider.Instance) error
-	// Interval 是续期间隔，默认 5 分钟（须明显短于驱动的 TTL）。
+	// 默认 5 分钟，须明显短于驱动 TTL。
 	Interval time.Duration
 	logger   *slog.Logger
 }
 
-// NewSandboxRenewer 创建续期器；drivers 是需要续期的驱动名，renew 为单个实例续期（sandbox.Router.Renew）。
 func NewSandboxRenewer(s Store, drivers []string, renew func(context.Context, provider.Instance) error, logger *slog.Logger) *SandboxRenewer {
 	return &SandboxRenewer{store: s, drivers: drivers, renew: renew, logger: logger}
 }
 
-// Run 按间隔续期，直到 ctx 结束。
 func (r *SandboxRenewer) Run(ctx context.Context) {
 	if len(r.drivers) == 0 {
 		return
@@ -54,7 +50,6 @@ func (r *SandboxRenewer) Run(ctx context.Context) {
 	}
 }
 
-// RenewOnce 为当前所有运行中的沙箱实例续期一次（跨租户读取，只取实例与目标 ID）。
 func (r *SandboxRenewer) RenewOnce(ctx context.Context) error {
 	var rows []sqlc.ListRenewableSandboxInstancesRow
 	err := r.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -88,8 +83,6 @@ func (r *SandboxRenewer) RenewOnce(ctx context.Context) error {
 	return nil
 }
 
-// markSandboxHibernated 在平台确认沙箱已暂停且实例仍处于 running 且无进行中操作时，把实例同步为 hibernated，
-// 避免控制面状态滞后导致客户端反复尝试连接已断开的隧道而无法触发唤醒。返回值包含是否发生变更及锁定后的当前状态。
 func markSandboxHibernated(ctx context.Context, s Store, tenantID, instanceID string) (bool, string, error) {
 	var changed bool
 	var curState string

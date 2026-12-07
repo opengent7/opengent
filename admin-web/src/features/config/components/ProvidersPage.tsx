@@ -31,7 +31,6 @@ export type ProvidersTab = "providers" | "secrets";
 type ProvidersPageProps = { tenant: string; tab: ProvidersTab };
 type ProvidersTableProps = { tenant: string };
 
-/** 模型供应商与租户级密钥（需求文档 §10.2.9）。 */
 export function ProvidersPage({ tenant, tab }: ProvidersPageProps) {
   const { t } = useTranslation(["config", "nav"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/config/model-providers" });

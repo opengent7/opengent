@@ -10,7 +10,6 @@ import (
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 )
 
-// redisImage 与 Helm Chart 自带的 Valkey（BSD 许可的 Redis 分支，协议兼容）一致。
 const redisImage = "docker.io/valkey/valkey:8.1-alpine@sha256:081c2f5cb575efc901aa80ff9cdbd1ec6a301682fd35e1ebb4b0990a4a4a8507"
 
 func TestRedis(t *testing.T) {

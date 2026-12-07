@@ -1,31 +1,3 @@
-// Package newapitest 是 New API v1.0.0-rc.44（633b4c5b190d）推理 API 的 httptest 假后端（阶段 2 第 2 步的外部 fixture），
-// 供 connector 单元测试、Gateway 测试与集成测试共用；真实冒烟也用它充当 New API 渠道的上游。它按固定版本的源码模拟
-// connector 用到的接口面，不含真实凭据：
-//
-//   - 推理：POST /v1/chat/completions、/v1/responses、/v1/messages（流式 SSE 与非流式 JSON），GET /v1/models
-//     （router/relay-router.go；/v1/responses 由 router/task-plugin-protocol-router.go 注册，没有插件接管时回落到 Relay）。
-//   - 推理鉴权（middleware/auth.go 的 TokenAuth）：/v1/messages 与 /v1/models 上 x-api-key 会覆盖 Authorization；
-//     取 Authorization 去掉 Bearer 与 `sk-` 前缀，再按 `-` 截取第一段（其余段是管理员令牌指定渠道用的）。令牌不存在或不可用
-//     时 401 `{"error":{"code":"","message":"Invalid token (request id: …)","type":"new_api_error"}}`——这类中间件错误在所有
-//     路径上都是 OpenAI 错误格式（middleware/utils.go 的 abortWithOpenAiMessage）。
-//   - 分发（middleware/distributor.go、service/channel_select.go）：没有渠道提供该模型时 503 `model_not_found`
-//     （OpenAI 错误格式，不是 404）。
-//   - Relay 阶段的错误（controller/relay.go）：/v1/messages 上是 Claude 格式 `{"type":"error","error":{"type","message"}}`
-//     （错误码不出现），其余路径是 OpenAI 格式 `{"error":{"message","type","param","code"}}`；渠道上游的错误按上游状态码透传，
-//     额度不足为 403 `insufficient_user_quota`。
-//   - GET /api/usage/token/（router/api-router.go 的 usageRoute：TokenAuthReadOnly + controller/token.go 的 GetTokenUsage）：推理
-//     令牌读自己的额度。中间件按 TokenAuth 的方式截取令牌（去掉 Bearer 与 `sk-`，按 `-` 截取第一段），不存在或被停用 401
-//     `{"success":false,"message"}`；controller 再按 `Bearer <key>` 只去掉 `sk-` 查令牌（不按 `-` 截取），带渠道后缀的令牌在这里
-//     查不到，回 200 `{"success":false,"message"}`。回复中的令牌名称与模型限制带 SECRET_ 标记（connector 必须丢弃）。
-//   - self 级别（PR E.3 / E.4）：GET /api/user/self、/api/data/self、/api/log/self、/api/user/self/groups、/api/user/models 与
-//     /api/pricing 按 middleware/auth.go 的 PAT 规则鉴权（Authorization: Bearer nap_…，无效 / 过期 PAT 与停用用户 401，缺少路由的 scope
-//     403 ACCESS_TOKEN_SCOPE_DENIED，scope 取自 middleware/access_token_routes.go），按 PAT 所属用户过滤；回复带上 handler 的全部字段
-//     （邮箱、日志 content / other / ip、分组描述、模型描述等带 SECRET_ 标记，connector 必须丢弃）。
-//   - 其余 /api/*（管理面，PAT 或控制台会话 + New-Api-User）：只接受 Options.ManagementKey；用来断言 connector 从不调用它们。
-//   - 每个回复都带 X-New-Api-Version（Options.Version，默认 v1.0.0-rc.44）。
-//   - 错误与流内失败用 Fail 按模型注入（Failure 构造函数），或首字节后中断 / 停住。
-//
-// 答复正文带 SECRET_ 标记，用来断言正文只到达客户端，不进入日志、事件与错误。
 package newapitest
 
 import (
@@ -48,36 +20,24 @@ import (
 //go:embed testdata/*.sse
 var fixtures embed.FS
 
-// Failure 是注入到某个模型上的失败。
 type Failure struct {
-	// Status 与 Body 是错误回复（首字节之前）；Status 为 0 时不回错误。ClaudeBody 非空时用于 /v1/messages
-	// （New API 在 Relay 阶段按客户端协议渲染错误）。
-	Status     int
-	Body       string
-	ClaudeBody string
-	RetryAfter string
-	// CutAfterFirstEvent 表示回 200、写出第一个 SSE 事件后失败：New API 在已写出的流后面直接追加错误 JSON（gin 的 c.JSON，
-	// 没有 SSE 帧）后结束。
-	CutAfterFirstEvent bool
-	// DropAfterFirstEvent 表示写出第一个 SSE 事件后连接直接断开（分块传输没有结束块）。
-	DropAfterFirstEvent bool
-	// EndWithoutTerminal 表示上游在回答中途结束：写出终止事件（message_stop、response.completed、Chat 的 [DONE]）之前的
-	// 全部事件后正常结束——不追加错误、不断开连接（New API connector 真实冒烟中上游流中途断开时的形态）。
-	EndWithoutTerminal bool
-	// StallAfterFirstEvent 表示写出第一个 SSE 事件后停住，直到客户端断开（取消测试）。
+	Status               int
+	Body                 string
+	ClaudeBody           string
+	RetryAfter           string
+	CutAfterFirstEvent   bool
+	DropAfterFirstEvent  bool
+	EndWithoutTerminal   bool
 	StallAfterFirstEvent bool
-	// StallBeforeHeaders 表示不回任何字节，直到客户端断开（期限测试）。
-	StallBeforeHeaders bool
+	StallBeforeHeaders   bool
 }
 
 const requestIDSuffix = " (request id: 20261022000000000000000FAKE)"
 
-// InvalidToken 是令牌不存在、已禁用、已过期或额度用尽时 TokenAuth 的回复。
 func InvalidToken() Failure {
 	return Failure{Status: http.StatusUnauthorized, Body: `{"error":{"code":"","message":"Invalid token` + requestIDSuffix + `","type":"new_api_error"}}`}
 }
 
-// TokenModelForbidden 是令牌开启了模型限制且不含该模型时分发器的 403（OpenAI 格式）。
 func TokenModelForbidden() Failure {
 	return Failure{
 		Status: http.StatusForbidden,
@@ -85,7 +45,6 @@ func TokenModelForbidden() Failure {
 	}
 }
 
-// NoAvailableChannel 是分组下没有可用渠道时分发器的 503 model_not_found（OpenAI 格式，所有路径相同）。
 func NoAvailableChannel() Failure {
 	return Failure{
 		Status: http.StatusServiceUnavailable,
@@ -94,7 +53,6 @@ func NoAvailableChannel() Failure {
 	}
 }
 
-// InsufficientQuota 是用户额度不足时计费会话的 403（service/billing_session.go）。
 func InsufficientQuota() Failure {
 	return Failure{
 		Status: http.StatusForbidden,
@@ -104,8 +62,6 @@ func InsufficientQuota() Failure {
 	}
 }
 
-// UpstreamRateLimited 是渠道上游 429 透传（上游错误对象的 type 保留，消息里是上游原文）。New API 不转发上游的
-// Retry-After；retryAfter 为空时不带。
 func UpstreamRateLimited(retryAfter string) Failure {
 	return Failure{
 		Status: http.StatusTooManyRequests, RetryAfter: retryAfter,
@@ -115,7 +71,6 @@ func UpstreamRateLimited(retryAfter string) Failure {
 	}
 }
 
-// UpstreamRequestFailed 是 New API 连不上渠道上游时的 500（do_request_failed）。
 func UpstreamRequestFailed() Failure {
 	return Failure{
 		Status: http.StatusInternalServerError,
@@ -125,64 +80,42 @@ func UpstreamRequestFailed() Failure {
 	}
 }
 
-// Request 是假后端收到的一个请求（只有测试需要断言的元数据）。
 type Request struct {
-	Method, Path, Query string
-	// Authorization、XAPIKey 是收到的认证头原值。
+	Method, Path, Query    string
 	Authorization, XAPIKey string
 	NewAPIUser             string
 	RequestID, AttemptID   string
 	UserAgent              string
 	Model                  string
 	Stream                 bool
-	// Body 是收到的正文（只用于断言 connector 没有改写正文之外的内容）。
-	Body []byte
+	Body                   []byte
 }
 
-// Options 配置假后端。
 type Options struct {
-	// Tokens 是可用的推理令牌（与 New API 一样不含 `sk-` 前缀；请求里带不带前缀都接受）。
-	Tokens []string
-	// ManagementKey 是管理面的 PAT（为空时 /api/* 一律 401）。
-	ManagementKey string
-	// Models 是有渠道提供的模型；为空时接受任何模型。
-	Models []string
-	// Addr 是监听地址；为空时监听回环的随机端口（冒烟测试用它让容器里的真实 New API 把它当作渠道上游）。
-	Addr string
-	// TokenUsage 是 GET /api/usage/token/ 按令牌（与 Tokens 相同的写法）报告的额度；没有登记的令牌报告无限额度、未使用。
-	TokenUsage map[string]TokenUsage
-	// DisabledTokens 是被停用的令牌：推理与额度读取都 401（TokenAuthReadOnly 只拒绝停用的令牌）。
-	DisabledTokens []string
-	// Version 是 X-New-Api-Version 报告的版本；为空时为 v1.0.0-rc.44。
-	Version string
-	// Users 是后端用户（按 ID），PATs 是个人访问令牌（nap_…，按令牌原值）：self 级别的端点只接受 PATs 中的令牌。
-	Users map[int]User
-	PATs  map[string]PAT
-	// Logs 是日志表（GET /api/log/self 按 PAT 所属用户过滤），QuotaData 是按小时的聚合（GET /api/data/self）。
-	Logs      []LogEntry
-	QuotaData []QuotaRow
-	// Groups 是普通用户可用的分组与倍率（GET /api/user/self/groups），GroupModels 是这些分组中启用的模型（GET /api/user/models）。
-	Groups      map[string]GroupRatio
-	GroupModels []string
-	// Pricing 是 GET /api/pricing 的模型；PricingDisabled 时定价模块关闭（非 root 403）。
+	Tokens          []string
+	ManagementKey   string
+	Models          []string
+	Addr            string
+	TokenUsage      map[string]TokenUsage
+	DisabledTokens  []string
+	Version         string
+	Users           map[int]User
+	PATs            map[string]PAT
+	Logs            []LogEntry
+	QuotaData       []QuotaRow
+	Groups          map[string]GroupRatio
+	GroupModels     []string
 	Pricing         []PricedModel
 	PricingDisabled bool
-	// dedicated 级别（管理员 PAT，AdminAuth + scope）：Channels 是渠道（GET /api/channel/），AllGroups 是全部分组名（GET /api/group/），
-	// EnabledModels 是启用渠道中的模型（GET /api/channel/models_enabled）；GET /api/data/ 与 GET /api/log/ 读全部用户的 QuotaData 与
-	// Logs。ServerAddress 是 GET /api/status（无需认证）的 server_address，为空时为默认的 http://localhost:3000。
-	Channels      []Channel
-	AllGroups     []string
-	EnabledModels []string
-	ServerAddress string
-	// TokenRecords 是带归属与名称的推理令牌（托管轮换的令牌端点，tokens.go）；它们与 Tokens 一样可用于推理。MaxUserTokens 是每个用户的
-	// 令牌数上限（0 不限）。
-	TokenRecords  []TokenRecord
-	MaxUserTokens int
-	// QuotaPerUnit 是 GET /api/status 报告的 quota_per_unit（每美元的额度点数）；为空时为 New API 的默认 500000，"omit" 时不报告。
-	QuotaPerUnit string
+	Channels        []Channel
+	AllGroups       []string
+	EnabledModels   []string
+	ServerAddress   string
+	TokenRecords    []TokenRecord
+	MaxUserTokens   int
+	QuotaPerUnit    string
 }
 
-// Channel 是一个渠道（model.Channel）。名称之外的敏感字段（base_url、other、remark、channel_info 的停用原因等）在回复中带 SECRET_ 标记。
 type Channel struct {
 	ID     int
 	Type   int
@@ -191,8 +124,6 @@ type Channel struct {
 	Group  string
 }
 
-// adminRoutes 是 dedicated 级别端点需要的 PAT scope（middleware/access_token_routes.go 与 router/channel-router.go 的权限），
-// 这些路由另需管理员角色（AdminAuth：role < 10 为 403 AUTH_INSUFFICIENT_PRIVILEGE）。
 var adminRoutes = map[string]string{
 	"GET " + ChannelsPath:      "channel:read",
 	"GET " + EnabledModelsPath: "channel:read",
@@ -201,23 +132,15 @@ var adminRoutes = map[string]string{
 	"GET " + LogAllPath:        "log:read",
 }
 
-// dedicated 级别的端点与无需认证的状态端点。
 const (
-	// ChannelsPath 是模拟管理员渠道分页读取的端点。
-	ChannelsPath = "/api/channel/"
-	// EnabledModelsPath 是模拟启用渠道模型列表的端点。
+	ChannelsPath      = "/api/channel/"
 	EnabledModelsPath = "/api/channel/models_enabled"
-	// AllGroupsPath 是模拟管理员读取全部分组名的端点。
-	AllGroupsPath = "/api/group/"
-	// DataAllPath 是模拟管理员读取全部用户用量聚合的端点。
-	DataAllPath = "/api/data/"
-	// LogAllPath 是模拟管理员读取全部用户消费日志的端点。
-	LogAllPath = "/api/log/"
-	// StatusPath 是模拟无需认证的后端状态读取的端点。
-	StatusPath = "/api/status"
+	AllGroupsPath     = "/api/group/"
+	DataAllPath       = "/api/data/"
+	LogAllPath        = "/api/log/"
+	StatusPath        = "/api/status"
 )
 
-// LogEntry 是日志表的一行（model.Log）。Type 2 为消费日志。
 type LogEntry struct {
 	UserID                                                  int
 	RequestID                                               string
@@ -228,7 +151,6 @@ type LogEntry struct {
 	Stream                                                  bool
 }
 
-// QuotaRow 是 quota_data 的一行（按小时、按模型）。
 type QuotaRow struct {
 	UserID                  int
 	Model                   string
@@ -236,13 +158,11 @@ type QuotaRow struct {
 	Count, Quota, TokenUsed int64
 }
 
-// GroupRatio 是一个分组对用户的倍率；Auto 为自动分组（ratio 为 "auto"）。
 type GroupRatio struct {
 	Ratio float64
 	Auto  bool
 }
 
-// PricedModel 是定价页的一个模型（model.Pricing）。QuotaType 0 按 Token 倍率，1 按次价格。
 type PricedModel struct {
 	Model                                   string
 	QuotaType                               int
@@ -251,29 +171,23 @@ type PricedModel struct {
 	Groups                                  []string
 }
 
-// User 是后端用户。Email、AffCode、DisplayName 带 SECRET_ 标记时用来断言 connector 丢弃它们。
 type User struct {
-	Username    string
-	DisplayName string
-	Email       string
-	AffCode     string
-	// Role 是 common.Role*：1 普通用户、10 管理员、100 root。
-	Role  int
-	Group string
-	// Quota 是钱包余额（额度点数），UsedQuota 是已用额度。
+	Username                       string
+	DisplayName                    string
+	Email                          string
+	AffCode                        string
+	Role                           int
+	Group                          string
 	Quota, UsedQuota, RequestCount int64
-	// Disabled 的用户的 PAT 一律 401（AUTH_USER_DISABLED）。
-	Disabled bool
+	Disabled                       bool
 }
 
-// PAT 是一个个人访问令牌：所属用户与 scope（如 profile:read、usage:read）。
 type PAT struct {
 	UserID  int
 	Scopes  []string
 	Expired bool
 }
 
-// patRoutes 是 self 级别端点需要的 PAT scope（middleware/access_token_routes.go；空串为任何有效 PAT，accessTokenAnyRule）。
 var patRoutes = map[string]string{
 	"GET " + SelfPath:       "profile:read",
 	"GET " + DataSelfPath:   "usage:read",
@@ -283,58 +197,43 @@ var patRoutes = map[string]string{
 	"GET " + PricingPath:    "",
 }
 
-// self 级别的其他端点。
 const (
-	// DataSelfPath 是模拟 PAT 所属用户用量聚合的端点。
-	DataSelfPath = "/api/data/self"
-	// LogSelfPath 是模拟 PAT 所属用户消费日志的端点。
-	LogSelfPath = "/api/log/self"
-	// GroupsPath 是模拟 PAT 所属用户可用分组及倍率的端点。
-	GroupsPath = "/api/user/self/groups"
-	// UserModelsPath 是模拟 PAT 所属用户可用模型的端点。
+	DataSelfPath   = "/api/data/self"
+	LogSelfPath    = "/api/log/self"
+	GroupsPath     = "/api/user/self/groups"
 	UserModelsPath = "/api/user/models"
-	// PricingPath 是模拟按用户分组过滤模型定价的端点。
-	PricingPath = "/api/pricing"
+	PricingPath    = "/api/pricing"
 )
 
-// SelfPath 是 PAT 所属用户的资料端点。
 const SelfPath = "/api/user/self"
 
-// TokenUsage 是一个令牌的额度（额度点数）：Granted = Remain + Used，Unlimited 时 New API 仍报告两个数。
 type TokenUsage struct {
 	Remain, Used int64
 	Unlimited    bool
-	// ExpiresAt 是 Unix 秒；0 为永不过期（New API 把 -1 报告为 0）。
-	ExpiresAt int64
+	ExpiresAt    int64
 }
 
-// TokenUsagePath 是推理令牌读取自身额度的端点。
 const TokenUsagePath = "/api/usage/token/" //nolint:gosec // G101: an endpoint path, not a credential
 
-// Server 是假 New API。
 type Server struct {
 	*httptest.Server
-	opt      Options
-	mu       sync.Mutex
-	fail     map[string]Failure
-	mfail    map[string]int
-	requests []Request
-	// records are the owned tokens (tokens.go); tokenFail injects one failure per token route.
+	opt         Options
+	mu          sync.Mutex
+	fail        map[string]Failure
+	mfail       map[string]int
+	requests    []Request
 	records     []TokenRecord
 	nextTokenID int
 	tokenFail   map[string]int
-	// version overrides Options.Version (SetVersion).
-	version string
+	version     string
 }
 
-// SetVersion 改变 X-New-Api-Version 报告的版本（模拟后端升级，测试版本门）；为空时恢复 Options.Version。
 func (s *Server) SetVersion(v string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.version = v
 }
 
-// New 启动假后端；测试结束时关闭。
 func New(t testing.TB, opt Options) *Server {
 	t.Helper()
 	s := &Server{opt: opt, fail: map[string]Failure{}, mfail: map[string]int{}, tokenFail: map[string]int{}}
@@ -356,21 +255,18 @@ func New(t testing.TB, opt Options) *Server {
 	return s
 }
 
-// Fail 让请求 model 的推理调用按 f 失败；model 为 "*" 时对所有模型生效。
 func (s *Server) Fail(model string, f Failure) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fail[model] = f
 }
 
-// FailManagement 让管理端点 path（如 TokenUsagePath）以 status 失败（错误体带 SECRET_ 标记）。
 func (s *Server) FailManagement(path string, status int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.mfail[path] = status
 }
 
-// Recover 清除所有注入的失败。
 func (s *Server) Recover() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -378,7 +274,6 @@ func (s *Server) Recover() {
 	clear(s.mfail)
 }
 
-// ManagementRequests 返回收到的 /api/* 请求（管理面），供测试断言 connector 只调用它允许列表中的端点。
 func (s *Server) ManagementRequests() []Request {
 	var out []Request
 	for _, r := range s.Requests() {
@@ -389,24 +284,20 @@ func (s *Server) ManagementRequests() []Request {
 	return out
 }
 
-// Requests 返回收到的请求（按到达顺序）。
 func (s *Server) Requests() []Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]Request(nil), s.requests...)
 }
 
-// Reset 清空已记录的请求。
 func (s *Server) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.requests = nil
 }
 
-// RequestIDHeader 是 New API 在每个回复上报告请求 ID 的响应头（middleware/request-id.go，与日志表的 request_id 相同）。
 const RequestIDHeader = "X-Oneapi-Request-Id"
 
-// RequestID 是假后端第 n 个请求（从 1 开始）的请求 ID（New API 的形态：时间戳与随机串）。
 func RequestID(n int) string { return fmt.Sprintf("20261025000000%012dFAKE", n) }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
@@ -459,8 +350,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// authenticate follows TokenAuth: on /v1/messages and /v1/models x-api-key replaces Authorization; the key is
-// Authorization without "Bearer " and "sk-", up to the first "-".
 func (s *Server) authenticate(r *http.Request) bool {
 	key := r.Header.Get("Authorization")
 	if strings.Contains(r.URL.Path, "/v1/messages") || strings.Contains(r.URL.Path, "/v1/models") {
@@ -477,7 +366,6 @@ func (s *Server) authenticate(r *http.Request) bool {
 	return ok && !slices.ContainsFunc(s.opt.DisabledTokens, func(t string) bool { return strings.TrimPrefix(t, "sk-") == token })
 }
 
-// tokenUsage follows TokenAuthReadOnly + GetTokenUsage.
 func (s *Server) tokenUsage(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	failStatus := s.mfail[TokenUsagePath]
@@ -502,7 +390,6 @@ func (s *Server) tokenUsage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, `{"success":false,"message":"无效的令牌"}`)
 		return
 	}
-	// the controller looks the token up again from "Bearer <key>" with only "sk-" removed (no "-" cut)
 	parts := strings.Split(auth, " ")
 	if len(parts) != 2 || strings.ToLower(parts[0]) != "bearer" || strings.TrimPrefix(parts[1], "sk-") != token {
 		writeJSON(w, http.StatusOK, `{"success":false,"message":"获取令牌信息失败"}`)
@@ -523,7 +410,6 @@ func (s *Server) tokenUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, string(b))
 }
 
-// token is the registered token (without "sk-") matching key: one of Options.Tokens or an owned record.
 func (s *Server) token(key string) (string, bool) {
 	if key == "" {
 		return "", false
@@ -539,9 +425,6 @@ func (s *Server) token(key string) (string, bool) {
 	return "", false
 }
 
-// patUser follows UserAuth for a PAT (Authorization: Bearer nap_…, no New-Api-User needed): an unknown or
-// expired token or a disabled user is 401, a token without the route's scope 403 (ACCESS_TOKEN_SCOPE_DENIED).
-// ok is false when the reply has been written.
 func (s *Server) patUser(w http.ResponseWriter, r *http.Request) (int, User, bool) {
 	return s.patUserScope(w, r, patRoutes[r.Method+" "+r.URL.Path])
 }
@@ -568,7 +451,6 @@ func (s *Server) patUserScope(w http.ResponseWriter, r *http.Request, scope stri
 	return pat.UserID, user, true
 }
 
-// self follows GetSelf (buildSelfUserData): the whole dashboard DTO, sensitive fields included.
 func (s *Server) self(w http.ResponseWriter, id int, u User) {
 	b, _ := json.Marshal(map[string]any{
 		"success": true, "message": "",
@@ -762,7 +644,6 @@ func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model strin
 	}
 }
 
-// whole is the non-streaming reply of each protocol.
 var whole = map[string]string{
 	"chat": `{"id":"chatcmpl-NAPIFAKE","object":"chat.completion","created":1761000000,"model":"{{MODEL}}","choices":[{"index":0,` +
 		`"message":{"role":"assistant","content":"SECRET_ANSWER_TEXT"},"finish_reason":"stop"}],` +
@@ -774,7 +655,6 @@ var whole = map[string]string{
 		`"text":"SECRET_ANSWER_TEXT"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":13,"output_tokens":5}}`,
 }
 
-// terminal reports whether ev is the event that ends a fixture stream (EndWithoutTerminal leaves it out).
 func terminal(ev string) bool {
 	return strings.Contains(ev, "event: message_stop") || strings.Contains(ev, "event: response.completed") ||
 		strings.Contains(ev, "data: [DONE]")
@@ -786,7 +666,6 @@ func writeJSON(w http.ResponseWriter, status int, body string) {
 	_, _ = io.WriteString(w, body)
 }
 
-// writeData writes `{"success":true,"message":"","data":…}` (common.ApiSuccess).
 func writeData(w http.ResponseWriter, data any) {
 	if data == nil {
 		data = []any{}
@@ -800,8 +679,6 @@ func queryInt(r *http.Request, k string) int64 {
 	return v
 }
 
-// dataSelf follows GetUserQuotaDates (GetQuotaDataByUserId): the user's rows in [start, end] grouped by model
-// and hour, with the username.
 func (s *Server) dataSelf(w http.ResponseWriter, r *http.Request, id int, u User) {
 	start, end := queryInt(r, "start_timestamp"), queryInt(r, "end_timestamp")
 	out := []map[string]any{}
@@ -821,9 +698,6 @@ func (s *Server) dataSelf(w http.ResponseWriter, r *http.Request, id int, u User
 	writeData(w, out)
 }
 
-// logSelf follows GetUserLogs: the user's logs filtered by type, time range, request_id and token_name, newest
-// first, paginated (page_size at most 100), with display IDs and every column a log row has (content, other, ip,
-// username… carry SECRET_ markers).
 func (s *Server) logSelf(w http.ResponseWriter, r *http.Request, id int, u User) {
 	q := r.URL.Query()
 	typ, start, end := queryInt(r, "type"), queryInt(r, "start_timestamp"), queryInt(r, "end_timestamp")
@@ -857,7 +731,6 @@ func (s *Server) logSelf(w http.ResponseWriter, r *http.Request, id int, u User)
 	writeData(w, map[string]any{"page": page, "page_size": size, "total": len(match), "items": items})
 }
 
-// groups follows GetUserGroups: usable groups with the user's ratio (a number, or "auto") and a description.
 func (s *Server) groups(w http.ResponseWriter) {
 	out := map[string]any{}
 	for name, g := range s.opt.Groups {
@@ -870,8 +743,6 @@ func (s *Server) groups(w http.ResponseWriter) {
 	writeData(w, out)
 }
 
-// pricing follows GetPricing (HeaderNavModuleAuth("pricing")): with the module off a non-root caller gets 403;
-// otherwise the models with their ratios or prices, vendors, group ratios and usable groups.
 func (s *Server) pricing(w http.ResponseWriter, u User) {
 	if s.opt.PricingDisabled && u.Role < 100 {
 		writeJSON(w, http.StatusForbidden, `{"success":false,"message":"pricing is disabled"}`)
@@ -905,7 +776,6 @@ func (s *Server) pricing(w http.ResponseWriter, u User) {
 	writeJSON(w, http.StatusOK, string(b))
 }
 
-// status follows GetStatus: public, the configured server address among many other settings.
 func (s *Server) status(w http.ResponseWriter) {
 	addr := s.opt.ServerAddress
 	if addr == "" {
@@ -921,8 +791,6 @@ func (s *Server) status(w http.ResponseWriter) {
 	writeData(w, data)
 }
 
-// channels follows GetAllChannels: paginated (p, page_size), the key omitted (Omit("key") + clearChannelInfo), every
-// other column present (base_url, other, remark… carry SECRET_ markers).
 func (s *Server) channels(w http.ResponseWriter, r *http.Request) {
 	page, size := max(queryInt(r, "p"), 1), queryInt(r, "page_size")
 	if size <= 0 {

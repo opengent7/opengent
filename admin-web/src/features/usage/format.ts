@@ -1,11 +1,9 @@
 import type { components } from "@opengent/sdk";
 
-/** 秒转换为小时；保持精度，由界面的本地化数字格式统一舍入。 */
 export function secondsToHours(seconds: number): number {
   return seconds / 3600;
 }
 
-/** 存储、快照与镜像存储已经是 GiB-hours；运行、vCPU 与内存的秒换算为小时，镜像构建的秒换算为分钟（与构建分钟配额一致）。 */
 export function usageDisplayMetrics(metrics: components["schemas"]["UsageMetrics"]) {
   return {
     running: secondsToHours(metrics.instance_running_seconds),
@@ -19,7 +17,6 @@ export function usageDisplayMetrics(metrics: components["schemas"]["UsageMetrics
   };
 }
 
-/** 金额是十进制字符串，统一按美元格式化。 */
 export function formatCurrency(amount: string, locale: string): string {
   const value = Number(amount);
   if (!Number.isFinite(value)) return `USD ${amount}`;
@@ -34,7 +31,6 @@ export function formatCurrency(amount: string, locale: string): string {
   }
 }
 
-/** 毫秒耗时：1 秒以内显示毫秒，否则显示秒（最多两位小数）。 */
 export function formatDuration(ms: number, locale: string): string {
   if (ms < 1000) {
     return new Intl.NumberFormat(locale, {
@@ -52,12 +48,10 @@ export function formatDuration(ms: number, locale: string): string {
   }).format(ms / 1000);
 }
 
-/** 输出速度（tokens/s），保留一位小数。 */
 export function formatSpeed(tokensPerSecond: number, locale: string): string {
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(tokensPerSecond)} tokens/s`;
 }
 
-/** 请求时间：按统计时区显示到秒（24 小时制）。 */
 export function formatRequestTime(iso: string, locale: string, timeZone: string): string {
   return new Intl.DateTimeFormat(locale, {
     year: "numeric",

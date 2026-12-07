@@ -14,45 +14,33 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// 模式 B（K8s API 直连，需求文档 §8.3.1；M2 B2）中由平台经 API 部署的集群内组件：隧道组件（Operator 以隧道模式运行，
-// 主动连接平台、回报结果、连到实例 Pod、维护出站策略）与出站代理（DaemonSet + Service，与 Operator Chart 的 egress.yaml
-// 一致）。组件的 ServiceAccount 与权限随 RBAC 清单由管理员执行（平台不能创建 RBAC）。
 const (
-	// TunnelDeployment 是模式 B 集群中隧道 Deployment 的名称。
-	TunnelDeployment = "opengent-tunnel"
-	// TunnelIdentity 是隧道组件保存注册身份的 Secret 名称。
-	TunnelIdentity = "opengent-tunnel-identity"
-	// TunnelRegistration 是隧道组件读取一次性注册令牌的 Secret 名称。
+	TunnelDeployment    = "opengent-tunnel"
+	TunnelIdentity      = "opengent-tunnel-identity"
 	TunnelRegistration  = "opengent-tunnel-registration"
 	tunnelTokenMountDir = "/etc/opengent-operator/registration" //nolint:gosec // 挂载路径，不是凭据
 )
 
-// ComponentSpec 是集群内组件的参数。
 type ComponentSpec struct {
-	// OperatorImage / EgressImage 是与平台同版本的镜像（组件随平台升级）。
-	OperatorImage string
-	EgressImage   string
-	// 隧道组件注册与连接平台的地址（与模式 A 的安装命令相同）。
-	EnrollAddr    string
-	HubAddr       string
-	ServerName    string
-	CAFingerprint string
-	ClusterName   string
-	// ScheduleTimeout 不为 0 时传给隧道组件以对齐实例操作上限。
-	ScheduleTimeout time.Duration
-	// RegistrationToken 不为空时写入注册 Secret（隧道组件尚未注册时），IssuedAt 记在 Secret 的注解中。
+	OperatorImage     string
+	EgressImage       string
+	EnrollAddr        string
+	HubAddr           string
+	ServerName        string
+	CAFingerprint     string
+	ClusterName       string
+	ScheduleTimeout   time.Duration
 	RegistrationToken string
 	IssuedAt          time.Time
 }
 
-// annotationIssuedAt 记录注册令牌的签发时间（Secret 被 apply 更新时创建时间不变，不能用它判断令牌是否过期）。
+// Secret 被 apply 更新时 CreationTimestamp 不变，须用此注解记录令牌签发时间。
 const annotationIssuedAt = "opengent.io/issued-at"
 
 func componentLabels(name string) map[string]string {
 	return map[string]string{"app.kubernetes.io/name": name, LabelManagedBy: ManagedBy}
 }
 
-// RenderComponents 渲染集群内组件（server-side apply 的完整期望状态）。
 func RenderComponents(s ComponentSpec) []client.Object {
 	f, t := false, true
 	uid := int64(65532)
@@ -81,7 +69,6 @@ func RenderComponents(s ComponentSpec) []client.Object {
 		env("OPENGENT_OPERATOR_CA_FINGERPRINT", s.CAFingerprint),
 		env("OPENGENT_OPERATOR_TOKEN_FILE", tunnelTokenMountDir+"/token"),
 		env("OPENGENT_OPERATOR_LEADER_ELECTION", "1"),
-		// 构建 Pod 的受信步骤使用同一镜像（自定义镜像 CI7a）。
 		env("OPENGENT_OPERATOR_IMAGE", s.OperatorImage),
 	}
 	if s.ScheduleTimeout > 0 {
@@ -113,7 +100,6 @@ func RenderComponents(s ComponentSpec) []client.Object {
 						SecurityContext: containerSecurity,
 						VolumeMounts:    []corev1.VolumeMount{{Name: "registration", MountPath: tunnelTokenMountDir, ReadOnly: true}},
 					}},
-					// 注册后不再需要令牌；Secret 不存在时卷为空。
 					Volumes: []corev1.Volume{{Name: "registration", VolumeSource: corev1.VolumeSource{
 						Secret: &corev1.SecretVolumeSource{SecretName: TunnelRegistration, Optional: &t},
 					}}},
@@ -153,7 +139,7 @@ func RenderComponents(s ComponentSpec) []client.Object {
 					SecurityContext:    podSecurity,
 					Containers: []corev1.Container{{
 						Name: "egress", Image: s.EgressImage,
-						// 不带文件能力的副本：容器 drop ALL 且禁止提权，监听非特权端口。
+						// 无 filecap 副本，配合 drop ALL 与禁止提权监听非特权端口。
 						Command: []string{"/usr/local/bin/opengent-egress-unprivileged"},
 						Args: []string{
 							"run", "--proxy-ip=service:" + SystemNamespace + "/" + EgressService,
@@ -192,7 +178,6 @@ func RenderComponents(s ComponentSpec) []client.Object {
 	return objs
 }
 
-// DeployComponents 以 server-side apply 部署（或升级）集群内组件。
 func DeployComponents(ctx context.Context, c client.Client, s ComponentSpec) error {
 	for _, o := range RenderComponents(s) {
 		if err := Apply(ctx, c, o); err != nil {
@@ -202,7 +187,6 @@ func DeployComponents(ctx context.Context, c client.Client, s ComponentSpec) err
 	return nil
 }
 
-// TunnelRegistered 报告隧道组件是否已注册（身份 Secret 存在）；未注册时平台为它签发注册令牌。
 func TunnelRegistered(ctx context.Context, c client.Client) (bool, error) {
 	sec := &corev1.Secret{}
 	err := c.Get(ctx, client.ObjectKey{Namespace: SystemNamespace, Name: TunnelIdentity}, sec)
@@ -212,7 +196,6 @@ func TunnelRegistered(ctx context.Context, c client.Client) (bool, error) {
 	return err == nil, err
 }
 
-// RegistrationIssuedAt 返回注册令牌的签发时间；旧 Secret 没有有效注解时回退到创建时间，不存在时 pending 为 false。
 func RegistrationIssuedAt(ctx context.Context, c client.Client) (since time.Time, pending bool, err error) {
 	sec := &corev1.Secret{}
 	err = c.Get(ctx, client.ObjectKey{Namespace: SystemNamespace, Name: TunnelRegistration}, sec)

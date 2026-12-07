@@ -1,7 +1,5 @@
 //go:build integration
 
-// 两层鉴权（M1a 任务 C3）：:connect 只对所有者签发配对凭据；一次性票据（WebSocket 升级、建立 og_gw）；og_gw Cookie
-// 绑定实例；只有 Cookie 时状态变更请求只接受来自实例自身来源的请求（D-023）；会话吊销后 Cookie 立即失效。
 package test
 
 import (
@@ -32,7 +30,6 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 	gw := startGatewayWithReauthorizeInterval(t, lp, 100*time.Millisecond)
 	host := id + "." + envDomain
 
-	// :connect：只有所有者；返回实例地址与 T3 配对链接；凭据不进入审计。
 	r := c.do(http.MethodPost, "/instances/"+id+":connect", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusOK, "")
 	cred := r.str("pairing_credential")
@@ -57,7 +54,6 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, bearer(w.adminA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// WebSocket 升级：og_ticket 一次有效，不能重放，不能用于其他实例。
 	upgrade := func(host, query string) string {
 		t.Helper()
 		conn, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
@@ -85,12 +81,10 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 	if line := upgrade(host, "?og_ticket="+crossInstanceTicket); !strings.Contains(line, "101") {
 		t.Fatalf("cross-instance rejection must not burn the ticket: %q", line)
 	}
-	// 票据不能代替请求头用于普通请求。
 	if resp, _ := gwRequest(t, gw, http.MethodGet, host, "/api?og_ticket="+ticket(id), nil); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("ticket on a plain request: %d", resp.StatusCode)
 	}
 
-	// /_og/session：用票据建立 og_gw（host-only，HttpOnly，Secure，SameSite=None），并跳转到站内路径。
 	resp, _ := gwRequest(t, gw, http.MethodGet, host, "/_og/session?og_ticket="+ticket(id)+"&return_to=%2Fpair%23token%3Dabc", nil)
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/pair#token=abc" {
 		t.Fatalf("session endpoint: %d %v", resp.StatusCode, resp.Header)
@@ -114,7 +108,6 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 	if resp, body := gwRequest(t, gw, http.MethodGet, host, "/asset.png", withCookie(nil)); resp.StatusCode != http.StatusOK || len(body["cookies"].([]any)) != 0 {
 		t.Fatalf("cookie read must pass and the cookie must not reach the runtime: %d %v", resp.StatusCode, body)
 	}
-	// 状态变更：只有 Cookie 时一律拒绝，包括实例自身来源（D-038）。
 	for origin, want := range map[string]int{
 		"https://" + host:                    http.StatusForbidden,
 		"https://" + other + "." + envDomain: http.StatusForbidden,
@@ -129,27 +122,22 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 			t.Fatalf("cookie-only POST from %q: got %d %v, want %d", origin, resp.StatusCode, body, want)
 		}
 	}
-	// WebSocket 升级：只有 Cookie 时拒绝，必须用票据。
 	if resp, body := gwRequest(t, gw, http.MethodGet, host, "/ws", withCookie(map[string]string{
 		"Connection": "Upgrade", "Upgrade": "websocket", "Origin": "https://" + host,
 	})); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("cookie-only websocket upgrade: got %d %v, want 403", resp.StatusCode, body)
 	}
-	// Cookie 绑定实例：在其他实例上无效。
 	if resp, _ := gwRequest(t, gw, http.MethodGet, other+"."+envDomain, "/", withCookie(nil)); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("cookie on another instance: %d", resp.StatusCode)
 	}
-	// 篡改的 Cookie。
 	if resp, _ := gwRequest(t, gw, http.MethodGet, host, "/", map[string]string{"Cookie": "og_gw=" + session.Value + "x"}); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("tampered cookie: %d", resp.StatusCode)
 	}
 
-	// 实例停止后不能连接。
 	expect(t, c.do(http.MethodPost, "/instances/"+other+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, other, "stopped")
 	expect(t, c.do(http.MethodPost, "/instances/"+other+":connect", nil, bearer(w.memberA), h), http.StatusConflict, "INSTANCE_STOPPED")
 
-	// 登录会话被吊销后 Cookie 立即失效（不等 15 分钟过期）。
 	ws, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +156,7 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 			break
 		}
 	}
-	// 至少经过一次重验，正常授权的连接仍应保持双向可用。
+	// 等待至少一次周期重验完成。
 	time.Sleep(250 * time.Millisecond)
 	_ = ws.SetDeadline(time.Now().Add(2 * time.Second))
 	_, _ = io.WriteString(ws, "still-authorized")
@@ -186,8 +174,6 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 	}
 }
 
-// 撤权事务会立即排队停止实例。即使后端先于 Gateway 的下一次周期重验断流，控制器也必须先经 Runtime Agent
-// 清理持久化的 T3 会话，再向 Node 下发 Stop。
 func TestProjectMemberRemovalRevokesRuntimeSessionsBeforeBackendStops(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -201,7 +187,7 @@ func TestProjectMemberRemovalRevokesRuntimeSessionsBeforeBackendStops(t *testing
 	id := instOf(r)["id"].(string)
 	lp.waitState(t, id, "running")
 
-	// 一小时重验间隔保证下面的断开来自 Node Stop 关闭后端，而不是 Gateway 周期检查抢先执行。
+	// 长间隔保证断开来自 Node Stop 而非 Gateway 周期重验。
 	gw := startGatewayWithReauthorizeInterval(t, lp, time.Hour)
 	ticket := c.do(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, bearer(w.memberA), h).str("ticket")
 	ws, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))

@@ -14,34 +14,21 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 修改沙箱目标的平台入口后已有实例的处理（D-080；产品负责人 2026-10-24，确认事项 54）：目标的 platform_entry_migration 为
-// rebuild_on_next_wake 时，沙箱记录了另一个入口的实例在下一次启动或唤醒时改为重建——先做重建前快照，再删除沙箱、按目标当前的
-// 入口新建并从快照恢复（与手动 :rebuild 相同，D-079 的数据保护同样适用）。默认 keep_until_rebuild 不做任何事。
-
-// WarningPlatformEntryRebuildSkipped 是"应当重建到新入口、但本次按原入口启动"的实例警告代码（data.reason 见下）。
 const WarningPlatformEntryRebuildSkipped = "platform_entry_rebuild_skipped"
 
-// 跳过自动重建的原因。
 const (
 	entryRebuildNoSnapshots = "snapshots_unavailable"
 	entryRebuildRecovery    = "unfinished_recovery"
 	entryRebuildQuota       = "snapshot_quota_exceeded"
 )
 
-// autoRebuild 是一次启动 / 唤醒改为受保护重建的原因：目标的平台入口已改（确认事项 54）或沙箱运行的镜像落后于实例记录
-// （第 145 项，租户策略 sandbox_upgrade_apply=auto_rebuild）。两者同时成立时一次重建一并处理。
 type autoRebuild struct {
-	// reason 是审计参数 reason（platform_entry_changed / sandbox_image_changed）。
-	reason string
-	// warning 是不能安全重建、按原样启动时的实例警告代码；warningData 是警告的其他字段。
+	reason      string
 	warning     string
 	warningData map[string]any
-	// params 是写入审计的其他参数。
-	params map[string]any
+	params      map[string]any
 }
 
-// autoRebuildDue 返回这次启动是否应改为重建（nil 表示不需要）。entry 为 false 时不检查平台入口（入口迁移只在启动与唤醒时
-// 生效，确认事项 54）。
 func (s *InstanceService) autoRebuildDue(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, entry bool) (*autoRebuild, error) {
 	if !inst.TargetID.Valid {
 		return nil, nil
@@ -81,10 +68,7 @@ func (s *InstanceService) autoRebuildDue(ctx context.Context, q *sqlc.Queries, i
 	}, nil
 }
 
-// beginAutoRebuild 在启动 / 唤醒（entry 为 true）或重启的事务中检查是否应改为受保护的重建；应当且可以时开始重建并返回
-// ok=true。不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时记实例警告，返回 ok=false，调用方照常启动。
-// 重建前快照、数据保护与手动 :rebuild 相同（D-079）；租户要求确认后才从历史快照恢复（rebuild_snapshot_fallback）时，
-// 自动发起的重建同样不自动回退。
+// 无法安全做重建前快照时发警告并照常启动（ok=false），严守 rebuild_snapshot_fallback 不自动回退历史快照。
 func (s *InstanceService) beginAutoRebuild(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, project sqlc.Project,
 	actor lifecycle.Actor, idempotencyKey string, entry bool,
 ) (sqlc.Operation, sqlc.AgentInstance, bool, error) {

@@ -31,7 +31,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// applyRecorder 记录 Cluster.Ensure 以 server-side apply 写入的对象种类；forbid 中的种类返回 403（模拟 RBAC 拒绝）。
 type applyRecorder struct {
 	kinds  []string
 	forbid map[string]bool
@@ -86,8 +85,6 @@ func ensureSpec(arch string, registry bool) EnsureSpec {
 	return s
 }
 
-// TestEnsureSelectsTheImageArchitecture：使用按单一架构构建的自定义镜像时，AgentInstance 带 kubernetes.io/arch 选择器，
-// 共用的渲染把它写入 Pod（模式 A / B 相同）；标准镜像不限制架构。
 func TestEnsureSelectsTheImageArchitecture(t *testing.T) {
 	ctx := context.Background()
 	rec := &applyRecorder{}
@@ -126,8 +123,6 @@ func TestEnsureSelectsTheImageArchitecture(t *testing.T) {
 	}
 }
 
-// TestEnsureReportsAForbiddenRegistrySecret：集群内组件不能写入 og-registry（RBAC 清单未更新）时返回可判定的错误，且不写入
-// AgentInstance（Pod 不会以缺失的拉取凭据反复拉取失败）。
 func TestEnsureReportsAForbiddenRegistrySecret(t *testing.T) {
 	rec := &applyRecorder{forbid: map[string]bool{"Secret": true}}
 	_, err := NewCluster(rec.client(t)).Ensure(context.Background(), ensureSpec("amd64", true))
@@ -139,7 +134,6 @@ func TestEnsureReportsAForbiddenRegistrySecret(t *testing.T) {
 			t.Fatal("the agent instance must not be applied without its pull secret")
 		}
 	}
-	// 其他错误不归为权限问题。
 	if errors.Is(errors.New("apply registry secret: timeout"), ErrRegistrySecretForbidden) {
 		t.Fatal("unexpected match")
 	}
@@ -156,7 +150,6 @@ func TestWaitStoppedConfirmsDisappearingResourceWhileWaitResultKeepsWaiting(t *t
 	fc := fake.NewClientBuilder().WithScheme(s).Build()
 	cl := NewCluster(fc)
 
-	// 1. Stop 等待期间资源已不存在：WaitStopped 立即返回 PhaseStopped，不吞掉 ErrNotFound 空等超时。
 	stopCtx, stopCancel := context.WithCancel(context.Background())
 	defer stopCancel()
 	res, err := cl.WaitStopped(stopCtx, instance, "op_stop.1")
@@ -164,14 +157,12 @@ func TestWaitStoppedConfirmsDisappearingResourceWhileWaitResultKeepsWaiting(t *t
 		t.Fatalf("WaitStopped on absent CR = (%+v, %v), want PhaseStopped", res, err)
 	}
 
-	// 2. Ensure 等待期间资源尚未创建：WaitResult 保留等待新建资源出现的语义，直到 ctx 取消。
 	ensureCtx, ensureCancel := context.WithCancel(context.Background())
 	ensureCancel()
 	if _, err := cl.WaitResult(ensureCtx, instance, "op_ensure.1", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("WaitResult on absent CR with canceled ctx = %v, want context.Canceled", err)
 	}
 
-	// 3. WithdrawAttempt 核对期望尝试与乐观并发版本：仅撤回匹配的尝试，绝不覆盖更新的 op_new.1。
 	oldSpec := ensureSpec("", false)
 	oldSpec.AttemptID = "op_old.1"
 	oldAI, err := cl.Ensure(context.Background(), oldSpec)
@@ -194,7 +185,6 @@ func TestWaitStoppedConfirmsDisappearingResourceWhileWaitResultKeepsWaiting(t *t
 }
 
 func TestReconcilerLatchesUnschedulableFailedStatusForSameAttempt(t *testing.T) {
-	// forbidSecrets=true 模拟模式 B 引导 Secret 403：一旦已锁存 Failed: unschedulable，后续调和不得被 applyResources 的 403 覆盖终态原因。
 	fc := fakeCluster(t, true)
 	cl := NewCluster(fc)
 
@@ -237,7 +227,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatal(err)
 	}
 
-	// live 代表真实 apiserver；staleCache 模拟滞后停留在 op_1.1-withdraw 的 informer 缓存。
 	live := fake.NewClientBuilder().WithScheme(s).WithStatusSubresource(&v1alpha1.AgentInstance{}).Build()
 	staleCache := fake.NewClientBuilder().WithScheme(s).WithStatusSubresource(&v1alpha1.AgentInstance{}).Build()
 
@@ -254,7 +243,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatal(err)
 	}
 
-	// 真实 apiserver 已推进到 Running=true, AttemptID=op_2.1，且已创建新 Pod（uid-op2）；滞后缓存里仍是旧 Pod（uid-op1）。
 	spec2 := ensureSpec("", false)
 	spec2.AttemptID = "op_2.1"
 	liveAI, err := liveCluster.Ensure(context.Background(), spec2)
@@ -270,7 +258,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatal(err)
 	}
 
-	// Client 读走滞后缓存、写操作落到 live，但通过 WithAPIReader(live) 直连确认真实状态。
 	laggingClient := &splitReadWriteClient{Client: live, reader: staleCache}
 	cl := NewCluster(laggingClient).WithAPIReader(live)
 
@@ -286,7 +273,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatalf("pod UID = %q, want uid-op2", gotPod.UID)
 	}
 
-	// 再测 UID 前置条件保护：即使读取旧 Pod（uid-op1）后、Delete 送达前新尝试替换成了 uid-op2，Preconditions{UID} 也必须拒绝删除 uid-op2。
 	spec3 := ensureSpec("", false)
 	spec3.AttemptID = "op_3.1"
 	ai3, err := liveCluster.Ensure(context.Background(), spec3)
@@ -320,7 +306,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatalf("surviving pod UID = %q, want uid-op4", gotPod4.UID)
 	}
 
-	// 滞后缓存查不到 CR（NotFound），但真实 apiserver 仍有 Pending 状态的撤回中 CR 时，WaitStopped 绝不误判 Stopped。
 	emptyCache := fake.NewClientBuilder().WithScheme(s).Build()
 	spec5 := ensureSpec("", false)
 	spec5.AttemptID = "op_5.1"
@@ -343,7 +328,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatalf("WaitStopped with empty cache while live CR is Pending = (%+v, %v), want DeadlineExceeded", got, err)
 	}
 
-	// 对已撤回的同一尝试重放 Ensure(op_5.1) 必须保持 Running=false, AttemptID=op_5.1-withdraw；真正的新尝试 op_5.2 才能重新启动。
 	replayed, err := liveCluster.Ensure(context.Background(), spec5)
 	if err != nil {
 		t.Fatalf("replay Ensure(op_5.1) returned error: %v", err)
@@ -359,7 +343,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatalf("live CR after replay Ensure(op_5.1) = %+v, want Running=false op_5.1-withdraw", liveAfterReplay.Spec)
 	}
 
-	// 并发窗口：Ensure(op_6.1) 读取旧版本后、Apply 送达前并发发生 WithdrawAttempt(op_6.1)，ResourceVersion 冲突重试后仍保持停止。
 	spec6 := ensureSpec("", false)
 	spec6.AttemptID = "op_6.1"
 	ai6, err := liveCluster.Ensure(context.Background(), spec6)
@@ -401,7 +384,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatalf("Ensure overwrote concurrent withdrawal: %+v", racedAI.Spec)
 	}
 
-	// 真正的新尝试编号 op_5.2 可以正常将已撤回实例重新启动。
 	specNext := ensureSpec("", false)
 	specNext.AttemptID = "op_5.2"
 	specNext.Env = map[string]string{"BOOTSTRAP_TOKEN": "tok-op5-2"}
@@ -413,7 +395,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatalf("Ensure(op_5.2) = %+v, want Running=true AttemptID=op_5.2", startedNext.Spec)
 	}
 
-	// 更高命令序号 op_5.2 正在运行时重放旧的 Ensure(op_5.1)，必须返回 ErrAttemptSuperseded 且不改动 CR 或引导 Secret。
 	staleReplay := ensureSpec("", false)
 	staleReplay.AttemptID = "op_5.1"
 	staleReplay.Env = map[string]string{"BOOTSTRAP_TOKEN": "tok-stale-5-1"}
@@ -429,7 +410,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatalf("stale Ensure(op_5.1) overwrote op_5.2 bootstrap secret: %q", string(bootSec.Data["BOOTSTRAP_TOKEN"]))
 	}
 
-	// 撤回 op_5.2（CR 为 op_5.2-withdraw / Running=false）后再重放旧的 Ensure(op_5.1)，同样必须拒绝且保持停止。
 	if _, _, err := liveCluster.WithdrawAttempt(context.Background(), instance, "op_5.2", startedNext.ResourceVersion, "op_5.2-withdraw"); err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +424,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 		t.Fatalf("stale Ensure(op_5.1) resurrected op_5.2-withdraw: %+v", afterStale.Spec)
 	}
 
-	// informer 缓存为空（未命中）而实时 apiserver 中实例仍在运行时，Cluster.Stop 必须经直连 API 停止真实 CR。
 	specRun := ensureSpec("", false)
 	specRun.AttemptID = "op_7.1"
 	if _, err := liveCluster.Ensure(context.Background(), specRun); err != nil {
@@ -464,10 +443,6 @@ func TestWithdrawAttemptNeverDeletesReplacementPodWhenCacheLagsOrAttemptRaces(t 
 }
 
 func TestEnsureFirstCreateAlreadyExistsRaceOnRealRESTWireServer(t *testing.T) {
-	// 通过真实 HTTP REST 客户端模拟真实 kube-apiserver 行为：
-	//   - PATCH 若对已存在对象携带 resourceVersion="0" 立即返回 422 Invalid；
-	//   - POST Create 在首次 GET 返回 404 后遇到并发已创建并撤回的对象时返回 409 AlreadyExists，
-	//     Cluster.Ensure 直连重读后识别 op_race.1-withdraw 并保持停止，不报错。
 	var mu sync.Mutex
 	var stored *v1alpha1.AgentInstance
 	getCount := 0
@@ -490,7 +465,6 @@ func TestEnsureFirstCreateAlreadyExistsRaceOnRealRESTWireServer(t *testing.T) {
 			getCount++
 			if getCount <= 2 && stored == nil {
 				if getCount == 2 {
-					// 模拟在第二次创建循环首次 GET 返回 404 后、POST Create 送达前，另一并发请求已创建并撤回了同一尝试。
 					stored = &v1alpha1.AgentInstance{
 						TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentInstance"},
 						ObjectMeta: metav1.ObjectMeta{Name: instName, Namespace: nsName, ResourceVersion: "5", Labels: map[string]string{LabelInstance: instance}},
@@ -597,7 +571,7 @@ func (c *swapPodBeforeDeleteClient) Delete(ctx context.Context, obj client.Objec
 		c.once = true
 		c.onDeletePod(ctx)
 	}
-	// controller-runtime fakeClient 只实现了 Preconditions.ResourceVersion 且 Create 固定从 "1" 起算，这里补齐真实 apiserver 的 Preconditions.UID 语义校验。
+	// fakeClient 不校验 Preconditions.UID，此处补齐。
 	delOpts := &client.DeleteOptions{}
 	delOpts.ApplyOptions(opts)
 	if pod, ok := obj.(*corev1.Pod); ok && delOpts.Preconditions != nil && delOpts.Preconditions.UID != nil {
@@ -614,9 +588,6 @@ func clientObjectKeyRequest(ai *v1alpha1.AgentInstance) reconcile.Request {
 }
 
 func TestEnsureClearsOptionalFieldsWhenSwitchingCustomArchToStandardImage(t *testing.T) {
-	// 同一实例首次 Create 带单架构自定义镜像（nodeSelector=arm64、imagePullSecret=og-registry、egressProxy），
-	// 下一次 Ensure 切换为无架构限制的标准镜像并关闭可选字段时，开启真实 managedFields 跟踪的 CR 与调和出的 StatefulSet
-	// 均必须清除旧选择器与拉取凭据，同时保留集群原有的 storageClassName。
 	ctx := context.Background()
 	s := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(s); err != nil {
@@ -640,7 +611,6 @@ func TestEnsureClearsOptionalFieldsWhenSwitchingCustomArchToStandardImage(t *tes
 	if _, err := k.Ensure(ctx, s1); err != nil {
 		t.Fatalf("first Ensure(arm64): %v", err)
 	}
-	// 模拟集群准入或管理员在 CR 上保留了 storageClassName。
 	ai1 := getInstance(t, c)
 	if ai1.Spec.NodeSelector[LabelArch] != "arm64" || ai1.Spec.ImagePullSecret != RegistrySecretName || ai1.Spec.EgressProxy != "10.96.0.53" {
 		t.Fatalf("after first Ensure spec = %+v", ai1.Spec)
@@ -691,9 +661,6 @@ func TestEnsureClearsOptionalFieldsWhenSwitchingCustomArchToStandardImage(t *tes
 }
 
 func TestDeleteRejectsSupersededRebuildAttemptAndRechecksOnPreconditionConflict(t *testing.T) {
-	// 重建已进入 op_rebuild.3 后重放旧的 Delete(op_rebuild.2)，必须返回 ErrAttemptSuperseded 且绝不删除新一代 CR；
-	// 若 Delete(op_rebuild.2) 直读时尚为 op_rebuild.2，但在发送 Delete 前已被并发替换为新一代 op_rebuild.3（UID/RV 变化），
-	// Preconditions 触发 409 Conflict 后重读同样必须拒绝删除新一代 CR。
 	ctx := context.Background()
 	c := fakeCluster(t, false)
 	k := NewCluster(c)
@@ -712,7 +679,6 @@ func TestDeleteRejectsSupersededRebuildAttemptAndRechecksOnPreconditionConflict(
 		t.Fatalf("FindDirect after stale Delete = (%+v, %v), want op_rebuild.3 intact", stillThere, findErr)
 	}
 
-	// 进一步验证直读通过后、Delete 送达前发生世代替换时的 UID/ResourceVersion 前置条件冲突重判。
 	cRace := fakeCluster(t, false)
 	s1 := ensureSpec("", false)
 	s1.AttemptID = "op_rebuild_race.1"
@@ -742,7 +708,6 @@ func TestDeleteRejectsSupersededRebuildAttemptAndRechecksOnPreconditionConflict(
 				if err := cli.Patch(ctx, newAI, uidPatch3); err != nil {
 					return err
 				}
-				// 模拟真实 apiserver 语义校验 Preconditions.UID 与全局递增 ResourceVersion。
 				delOpts := &client.DeleteOptions{}
 				delOpts.ApplyOptions(opts)
 				if delOpts.Preconditions != nil && delOpts.Preconditions.UID != nil && *delOpts.Preconditions.UID != newAI.UID {
@@ -762,10 +727,6 @@ func TestDeleteRejectsSupersededRebuildAttemptAndRechecksOnPreconditionConflict(
 	}
 }
 
-// TestWithdrawAttemptPreservesBoundFenceSeq 覆盖 v37 P2-4：
-// WithdrawAttempt 将 Spec.AttemptID 改为 <op>.<n>-withdraw 时必须在同一乐观锁 Patch 中将已核验的数据库 fence_seq
-// 重新绑定到 withdrawAttemptID，确保后续携带更高 fence_seq=13 但 ULID 早 1ms 的合法 Ensure 不会被误判 ATTEMPT_SUPERSEDED，
-// 同时携带更旧 fence_seq=11 但 ULID 晚 5ms 的过期 Ensure 仍被拒收。
 func TestWithdrawAttemptPreservesBoundFenceSeq(t *testing.T) {
 	ctx := context.Background()
 	makeOpAt := func(ms uint64, fill byte) string {
@@ -778,8 +739,8 @@ func TestWithdrawAttemptPreservesBoundFenceSeq(t *testing.T) {
 	}
 	nowMS := uint64(time.Now().UTC().UnixMilli()) //nolint:gosec // 当前时间戳必为正数
 	opInitial := makeOpAt(nowMS, 0x22)
-	opLaterSkewed := makeOpAt(nowMS-1, 0x11) // 合法新操作，但签发副本时钟早 1ms
-	opStaleFuture := makeOpAt(nowMS+5, 0x33) // 过期操作，但 ULID 时间戳晚 5ms
+	opLaterSkewed := makeOpAt(nowMS-1, 0x11)
+	opStaleFuture := makeOpAt(nowMS+5, 0x33)
 
 	c := fakeCluster(t, false)
 	cl := NewCluster(c).WithAPIReader(c)
@@ -803,7 +764,6 @@ func TestWithdrawAttemptPreservesBoundFenceSeq(t *testing.T) {
 		t.Fatalf("readable fence_seq after WithdrawAttempt = %d (ann=%q), want 12", seq, got.Annotations[AnnotationFenceSeq])
 	}
 
-	// 1) 过期 Ensure（fence_seq=11 < 12，尽管 ULID 晚 5ms）必须被拒绝。
 	sStale := ensureSpec("", false)
 	sStale.AttemptID = opStaleFuture + ".1"
 	sStale.FenceSeq = 11
@@ -811,7 +771,6 @@ func TestWithdrawAttemptPreservesBoundFenceSeq(t *testing.T) {
 		t.Fatalf("stale Ensure(fence_seq=11) after WithdrawAttempt err = %v, want ErrAttemptSuperseded", err)
 	}
 
-	// 2) 合法新 Ensure（fence_seq=13 > 12，尽管签发副本 ULID 早 1ms）必须成功并绑定 13@opLaterSkewed.1。
 	sNext := ensureSpec("", false)
 	sNext.AttemptID = opLaterSkewed + ".1"
 	sNext.FenceSeq = 13

@@ -16,16 +16,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// platformEgressDriver 是支持原生出站策略的假沙箱驱动（M7-6）：在 fakeSandboxPlatform（真实的实例主动隧道）之上记录 Ensure
-// 带来的策略与 ApplyEgress 的调用，可以让完整策略或全部下发失败。
 type platformEgressDriver struct {
 	*fakeSandboxPlatform
 	emu      sync.Mutex
 	spec     provider.EgressSpec
 	ensured  []*provider.NativeEgress
 	applied  []provider.NativeEgress
-	failFull bool // 非最小策略下发失败
-	failAll  bool // 全部下发失败
+	failFull bool
+	failAll  bool
 }
 
 var (
@@ -113,8 +111,6 @@ func (d *platformEgressDriver) lastEnsured() (*provider.NativeEgress, int) {
 	return d.ensured[len(d.ensured)-1], len(d.ensured)
 }
 
-// TestSandboxEgressModeAPI 覆盖 M7-6 的接口：驱动与目标列出支持的出站方式；翻译预览（租户级 + 项目级规则、损失、红线）；
-// 改为 platform 需要确认损失、只对支持的驱动开放、租户规则不能翻译时拒绝；权限、跨租户 404 与审计。
 func TestSandboxEgressModeAPI(t *testing.T) {
 	c, built := newNodeClientWith(t, nil)
 	w := setupWorld(t, c)
@@ -147,7 +143,6 @@ func TestSandboxEgressModeAPI(t *testing.T) {
 	}
 	e2bTarget, osbTarget := create("e2b", "e2b"), create("osb", "opensandbox")
 
-	// 规则：租户级放行 SSH 端口（平台按域名只认 80 / 443，丢弃）、项目级放行一个域名。
 	expect(t, c.do(http.MethodPost, "/egress-rules", map[string]any{"domain": "git.example.com", "ports": []int{22}, "action": "allow"}, bearer(w.adminA), h), http.StatusCreated, "")
 	expect(t, c.do(http.MethodPost, "/egress-rules", map[string]any{"project_id": w.p1, "domain": "api.p1.example.com", "action": "allow"}, bearer(w.adminA), h), http.StatusCreated, "")
 
@@ -227,7 +222,6 @@ func TestSandboxEgressModeAPI(t *testing.T) {
 	}
 	expect(t, patch(e2bTarget, map[string]any{"egress_mode": "tunnel"}, w.adminA, h), http.StatusOK, "")
 
-	// 租户规则超过平台上限：不能切换，预览给出原因。
 	egressDriver.set(func(d *platformEgressDriver) { d.spec.MaxRules = 3 })
 	r = preview(e2bTarget, "", w.adminA, h)
 	expect(t, r, http.StatusOK, "")
@@ -239,7 +233,6 @@ func TestSandboxEgressModeAPI(t *testing.T) {
 	if r.body["error"].(map[string]any)["details"].(map[string]any)["reason"] != "egress_policy_too_large" {
 		t.Fatalf("too large switch: %v", r.body)
 	}
-	// 平台不能保证红线：同样拒绝。
 	egressDriver.set(func(d *platformEgressDriver) { d.spec = provider.EgressSpec{Domains: true, DenyCIDRs: true} })
 	r = patch(e2bTarget, map[string]any{"egress_mode": "platform", "acknowledge_egress_losses": true}, w.adminA, h)
 	expect(t, r, http.StatusConflict, "INVALID_STATE")
@@ -248,15 +241,11 @@ func TestSandboxEgressModeAPI(t *testing.T) {
 	}
 }
 
-// TestSandboxPlatformEgressSync 覆盖 M7-6 的下发与失败收紧：tunnel 实例切到 platform 后由同步任务下发；规则变更后摘要不同才
-// 重新下发（幂等）；收紧失败 60 秒内重试，到期后回退到只放行平台地址（实例警告、审计、通知），恢复后重新下发；最小策略也
-// 失败则停止实例；再次启动时策略随 Ensure 下发并注入 OPENGENT_EGRESS_MODE；改回 tunnel 后收回并删除记录。
 func TestSandboxPlatformEgressSync(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	ctx := context.Background()
-	// 由测试直接驱动同步（控制时间）；后台的周期任务不运行。
 	lp.built.Lifecycle.Controller.SetEgressSyncer(noopEgressSyncer{})
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	runtimeAddr, _ := startFakeRuntimeAgent(t, lp.nodePlatform)
@@ -303,7 +292,6 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 		return retry
 	}
 	now := time.Now()
-	// tunnel 目标上没有记录的实例不同步。
 	sync(now)
 	if _, n := d.lastApplied(); n != 0 {
 		t.Fatalf("tunnel instances must not get native policies: %d", n)
@@ -320,7 +308,6 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 		t.Fatalf("an unchanged policy must not be applied again: %d", n)
 	}
 
-	// 放宽：新增规则后下发。
 	r = c.do(http.MethodPost, "/egress-rules", map[string]any{"project_id": w.p1, "domain": "api.p1.example.com", "action": "allow"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	rule := r.str("id")
@@ -329,7 +316,6 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 		t.Fatalf("widened policy: %+v (%d)", pol, n)
 	}
 
-	// 收紧失败：60 秒内要求 10 秒后重试，到期后回退到最小策略。
 	d.set(func(d *platformEgressDriver) { d.failFull = true })
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+rule, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	t0 := time.Now()
@@ -352,7 +338,6 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 	assertCount(t, `SELECT count(*) FROM audit_logs WHERE action = 'fallbackPlatformEgress' AND resource_id = $1`, id, 1)
 	admins := countRows(t, `SELECT count(*) FROM memberships WHERE tenant_id = $1 AND role = 'tenant_admin' AND status = 'active'`, w.tenantA)
 	assertCount(t, `SELECT count(*) FROM notifications WHERE type = 'instance.egress_policy_fallback' AND data->>'instance_id' = $1`, id, admins)
-	// 警告保存在实例上（确认事项 117），所有者与管理员都能读到；跨租户 404。
 	egressWarning := func(token string) map[string]any {
 		t.Helper()
 		g := lp.instance(token, id)
@@ -369,7 +354,6 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 平台恢复：目标策略（已不含删除的规则）重新下发。
 	d.set(func(d *platformEgressDriver) { d.failFull = false })
 	sync(t0.Add(70 * time.Second))
 	if pol, n = d.lastApplied(); n != 4 || pol.Minimal || slices.Contains(pol.AllowDomains, "api.p1.example.com") {
@@ -379,7 +363,6 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 		t.Fatalf("the warning is cleared once the policy applies: %v", ew)
 	}
 
-	// 最小策略也失败：停止实例。
 	d.set(func(d *platformEgressDriver) { d.failAll = true })
 	expect(t, c.do(http.MethodPut, "/egress-presets/git_hosting", map[string]any{"enabled": false}, bearer(w.adminA), h), http.StatusOK, "")
 	t1 := time.Now().Add(2 * time.Minute)
@@ -395,7 +378,6 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 		t.Fatalf("egress warning after the stop: %v", ew)
 	}
 
-	// 再次启动：策略随 Ensure 下发（不含停用的预设），实例环境带 OPENGENT_EGRESS_MODE=platform，并记录为已下发。
 	d.set(func(d *platformEgressDriver) { d.failAll = false })
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
@@ -417,7 +399,6 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 		t.Fatalf("the policy applied at start is recorded; sync must not apply it again (%d → %d)", before, n)
 	}
 
-	// 改回 tunnel：收回为只放行平台地址并删除记录。
 	expect(t, c.do(http.MethodPatch, "/targets/"+target, map[string]any{"egress_mode": "tunnel"}, bearer(w.adminA), h), http.StatusOK, "")
 	sync(time.Now())
 	if pol, n = d.lastApplied(); n != before+1 || !pol.Minimal {

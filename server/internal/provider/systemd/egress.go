@@ -17,21 +17,18 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/netns"
 )
 
-// 实例网络命名空间中的出站入口（与实例主动隧道的出站入口相同的约定，D-061）：DNS 对放行的域名应答 entryIP，实例连到
-// entryIP 的 80 / 443 后按 SNI / Host 转发；显式使用代理的工具（Runtime Agent 注册、对象存储）经 127.0.0.1:3128 的
-// CONNECT。入口套接字由 Node Agent 在实例的命名空间中创建，连接在 Node Agent 所在的主机命名空间中发起。
+// 监听套接字建于实例 netns 内（DNS/80/443/3128），对外连接在宿主机 netns 发起。
 var (
 	entryDNS     = netip.MustParseAddrPort("127.0.0.53:53")
 	entryIP      = netip.MustParseAddr("127.0.0.2")
 	entryConnect = netip.MustParseAddrPort("127.0.0.1:3128")
 )
 
-// clientKey 是实例在出站策略中的标识地址（不是真实地址：实例在自己的命名空间中，代理按入口归属识别实例）。
+// 实例在出站策略中的虚拟标识地址（非真实网卡 IP），代理按入口归属识别实例。
 func clientKey(slot int) netip.Addr {
 	return netip.AddrFrom4([4]byte{127, 77, byte(slot >> 8), byte(slot)}) //nolint:gosec // 槽位小于 65536
 }
 
-// HostEgress 为 SSH 目标的实例提供出站入口，规则来自 Node Agent 写入的策略文件（键为 clientKey）。
 type HostEgress struct {
 	Tables *egress.Tables
 	Proxy  *egress.Proxy
@@ -48,7 +45,6 @@ type entrySet struct {
 	listeners []io.Closer
 }
 
-// NewHostEgress 创建出站入口：拦截记录写入内存中的日志（EgressLogs，供 BlockCollector 上报控制面）并同时写入 logger。
 func NewHostEgress(logger *slog.Logger) *HostEgress {
 	logs := &blockLog{}
 	tables := &egress.Tables{}
@@ -69,12 +65,10 @@ func NewHostEgress(logger *slog.Logger) *HostEgress {
 	}
 }
 
-// Watch 热加载策略文件，直到 ctx 结束。
 func (h *HostEgress) Watch(ctx context.Context, policyFile string) {
 	h.Tables.Watch(ctx, policyFile, 2*time.Second, h.Logger)
 }
 
-// Start 在实例的命名空间中创建出站入口并开始服务（已在服务时什么也不做）。
 func (h *HostEgress) Start(instanceID, ns string, key netip.Addr) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -147,7 +141,6 @@ func (h *HostEgress) Start(instanceID, ns string, key netip.Addr) error {
 	return nil
 }
 
-// Stop 关闭实例的出站入口。
 func (h *HostEgress) Stop(instanceID string) {
 	h.mu.Lock()
 	e := h.entries[instanceID]
@@ -214,12 +207,10 @@ func (h *HostEgress) serveDNSStream(conn net.Conn, key netip.Addr) {
 	}
 }
 
-// EgressLogs 返回 since 之后的拦截记录（JSON 行，与出站代理容器的日志格式相同），实现 nodeagent.EgressLogSource。
 func (h *HostEgress) EgressLogs(_ context.Context, since time.Time) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(h.logs.since(since))), nil
 }
 
-// blockLog 在内存中保留最近的拦截记录（最多约 1 MiB），按写入时间筛选。
 type blockLog struct {
 	mu    sync.Mutex
 	lines []timedLine
@@ -233,7 +224,6 @@ type timedLine struct {
 
 const blockLogLimit = 1 << 20
 
-// Write 保留最近的日志行，并在超过上限时淘汰最旧的记录。
 func (b *blockLog) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -264,10 +254,8 @@ func (b *blockLog) since(t time.Time) []byte {
 	return out.Bytes()
 }
 
-// logWriter 把拦截记录同时写入 Node Agent 的日志（Debug 级别）。
 type logWriter struct{ logger *slog.Logger }
 
-// Write 将单条拦截记录转交给 Node Agent 的 Debug 日志。
 func (w logWriter) Write(p []byte) (int, error) {
 	w.logger.Debug("egress", "line", strings.TrimSpace(string(p)))
 	return len(p), nil

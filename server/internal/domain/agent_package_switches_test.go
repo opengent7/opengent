@@ -14,12 +14,10 @@ func TestAgentPackageSettingsDefaultsAndUpdate(t *testing.T) {
 	if s != want {
 		t.Fatalf("defaults: %+v", s)
 	}
-	// 旧的设置（只有 cli_source 与 auto_fetch_on_publish）解析出默认的开关。
 	s, err = ParseAgentPackageSettings([]byte(`{"cli_source":"package","auto_fetch_on_publish":true}`))
 	if err != nil || s.StartWait != AgentPackageStartWaitBounded || s.StartWaitSeconds != 180 || s.AllowTenantOverride || s.GCUnreferencedObjects {
 		t.Fatalf("legacy: %+v %v", s, err)
 	}
-	// 修改：省略的开关保持当前值。
 	on, never, secs := true, AgentPackageStartWaitNever, 60
 	next := AgentPackageSettingsUpdate{CLISource: AgentCLISourceImage, AllowTenantOverride: &on}.Apply(AgentPackageSettings{
 		CLISource: AgentCLISourcePackage, StartWait: AgentPackageStartWaitAlways, StartWaitSeconds: 300, FetchVerifiedOnly: true,
@@ -95,7 +93,6 @@ func TestTenantAgentPackagePolicy(t *testing.T) {
 	if err := toPkg.CheckChange(inherit, allow, true); err != nil {
 		t.Fatalf("allowed: %v", err)
 	}
-	// 平台收回覆盖权后：保持原值与改回 inherit 都允许。
 	if err := toPkg.CheckChange(toPkg, image, false); err != nil {
 		t.Fatalf("unchanged: %v", err)
 	}
@@ -148,7 +145,6 @@ func TestMemberAgentVersions(t *testing.T) {
 		}
 	}
 
-	// 第 250 项：回退到通道中兼容的最新发布版本（beta 没有兼容的版本时取 stable；弃用的不选）。
 	below := func(limit string) func(AgentVersionRef) bool {
 		return func(v AgentVersionRef) bool { return v.Version < limit }
 	}

@@ -59,11 +59,9 @@ func TestIdentityRenewsThroughTheCredentialEndpoint(t *testing.T) {
 	if presented != leaf.SerialNumber.Text(16) || renewed.Leaf.SerialNumber.Cmp(leaf.SerialNumber) == 0 {
 		t.Fatalf("renewal presented %s, got serial %s", presented, renewed.Leaf.SerialNumber.Text(16))
 	}
-	// 新证书写入目录，Runtime Agent 重启后读到的是续期后的证书。
 	if loaded, err := loadIdentity(id.dir, instanceID); err != nil || loaded.crt.Leaf.SerialNumber.Cmp(renewed.Leaf.SerialNumber) != 0 {
 		t.Fatalf("reload after renewal: %v", err)
 	}
-	// 续期后的客户端自动使用新证书。
 	if err := id.renew(context.Background(), client, strings.TrimPrefix(srv.URL, "https://")); err != nil || presented != renewed.Leaf.SerialNumber.Text(16) {
 		t.Fatalf("second renewal presented %s: %v", presented, err)
 	}

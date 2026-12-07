@@ -19,10 +19,6 @@ type Project = components["schemas"]["Project"];
 type Issuers = NonNullable<Project["model_key_issuers"]>;
 const ISSUERS = ["inherit", "all_members", "project_admins"] as const satisfies readonly Issuers[];
 
-/**
- * 项目中谁能签发模型 API Key（D-084 第 151 项）：默认跟随租户策略；项目管理员可以收紧为只限项目管理员，租户策略只限项目管理员时
- * 放开给所有成员需要租户管理员，租户开启 model_virtual_key_project_admins_loosen 后项目管理员也可以（第 157 项，服务端校验）。
- */
 export function ProjectModelKeysCard({ tenant, project }: { tenant: string; project: Project }) {
   const { t } = useTranslation(["gatewaySwitches", "common", "projects"]);
   const canEdit = useCan("project.manage", { projectId: project.id });

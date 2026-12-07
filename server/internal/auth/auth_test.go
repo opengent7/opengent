@@ -12,7 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 )
 
-// testParams 降低 Argon2 开销，只用于测试。
 var testParams = Argon2Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
 
 func TestHasherRoundTrip(t *testing.T) {
@@ -135,7 +134,6 @@ func TestTokenRejectsForeignAndTampered(t *testing.T) {
 		t.Fatalf("token signed by another key must be rejected, got %v", err)
 	}
 
-	// alg=none 与 HS256（以公钥作为 HMAC 密钥）都必须拒绝。
 	claims := Claims{SessionID: "ses_1", RegisteredClaims: jwt.RegisteredClaims{
 		Issuer: Issuer, Subject: "usr_1", Audience: jwt.ClaimStrings{Audience},
 		ExpiresAt: jwt.NewNumericDate(c.Now().Add(time.Hour)),
@@ -148,7 +146,6 @@ func TestTokenRejectsForeignAndTampered(t *testing.T) {
 		}
 	}
 
-	// 缺少 sid 的令牌无法关联登录会话，必须拒绝。
 	claims.SessionID = ""
 	noSID, _ := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims).SignedString(ed25519.NewKeyFromSeed(make([]byte, 32)))
 	if _, err := s.Verify(noSID); !errors.Is(err, ErrInvalidToken) {

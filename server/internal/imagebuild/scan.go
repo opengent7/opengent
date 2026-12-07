@@ -21,37 +21,26 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 漏洞扫描与冒烟（CI4，plan-custom-images.md 2.3 第 6 点、6.1）中与执行位置无关的部分：Trivy 命令、报告解析、冒烟脚本与
-// 漏洞库（OCI 制品）的下载与解包。Docker 构建机（Node Agent）与 K8s 构建机（构建 Pod）共用。
-
-// DefaultTrivyImage 是扫描使用的 Trivy 镜像（v0.76.1，index digest 固定）。
 const DefaultTrivyImage = "aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c"
 
-// MaxReportedVulns 是上报的漏洞条数上限。
 const MaxReportedVulns = 3000
 
-// maxScanDBBytes 是漏洞库解包后的大小上限。
 const maxScanDBBytes = 16 << 30
 
-// ScanDBKind 是一种漏洞库：Kind 是 Trivy 缓存目录中的子目录名，File 是库文件名。
 type ScanDBKind struct {
 	Kind, File string
 }
 
 var (
-	// VulnDB 描述 Trivy 的漏洞数据库缓存。
 	VulnDB = ScanDBKind{Kind: "db", File: "trivy.db"}
-	// JavaDB 描述 Trivy 的 Java 归档索引缓存。
 	JavaDB = ScanDBKind{Kind: "java-db", File: "trivy-java.db"}
 )
 
-// ScanDBMeta 是漏洞库的 metadata.json。
 type ScanDBMeta struct {
 	NextUpdate time.Time `json:"NextUpdate"`
 	UpdatedAt  time.Time `json:"UpdatedAt"`
 }
 
-// ReadScanDBMeta 读取 dir 中的漏洞库元数据；库文件或元数据不存在时返回 false。
 func ReadScanDBMeta(dir string, k ScanDBKind) (ScanDBMeta, bool) {
 	var m ScanDBMeta
 	raw, err := os.ReadFile(filepath.Join(dir, "metadata.json")) //nolint:gosec // 构建机的漏洞库目录
@@ -64,7 +53,6 @@ func ReadScanDBMeta(dir string, k ScanDBKind) (ScanDBMeta, bool) {
 	return m, true
 }
 
-// DownloadScanDB 从 repo（OCI 制品，单层）下载漏洞库，原子地替换 dir（临时目录建在 root 下）。
 func DownloadScanDB(ctx context.Context, k ScanDBKind, repo string, reg Registry, root, dir string) error {
 	ref, err := name.ParseReference(repo)
 	if err != nil {
@@ -114,7 +102,6 @@ func DownloadScanDB(ctx context.Context, k ScanDBKind, repo string, reg Registry
 	return nil
 }
 
-// RegistryHost 返回仓库引用的主机（host[:port]）。
 func RegistryHost(repo string) string {
 	ref, err := name.ParseReference(repo)
 	if err != nil {
@@ -123,7 +110,6 @@ func RegistryHost(repo string) string {
 	return ref.Context().RegistryStr()
 }
 
-// ExtractScanDB 只解出库文件与 metadata.json（普通文件，名称固定）。
 func ExtractScanDB(r io.Reader, dir, file string) error {
 	tr := tar.NewReader(r)
 	var total int64
@@ -157,8 +143,6 @@ func ExtractScanDB(r io.Reader, dir, file string) error {
 	}
 }
 
-// TrivyArgs 返回扫描命令（离线：不更新漏洞库、不访问网络；只扫描漏洞，不列出全部包）。input 是 docker-archive 格式的产物，
-// output 是 JSON 报告，cacheDir 下的 db / java-db 是漏洞库（其余为分析缓存，需可写）。
 func TrivyArgs(input, output, cacheDir string, timeout time.Duration, javaDB bool) []string {
 	args := []string{
 		"image", "--input", input, "--cache-dir", cacheDir,
@@ -167,7 +151,7 @@ func TrivyArgs(input, output, cacheDir string, timeout time.Duration, javaDB boo
 		"--timeout", timeout.String(),
 	}
 	if !javaDB {
-		// 没有 Java 索引库时 Trivy 遇到 jar 会失败；跳过 Java 归档（报告中注明 java_db = false）。
+		// 无 Java 索引库时 Trivy 遇到 jar 会失败，须跳过并在报告注明 java_db=false。
 		for _, g := range []string{"**/*.jar", "**/*.war", "**/*.ear", "**/*.par"} {
 			args = append(args, "--skip-files", g)
 		}
@@ -201,8 +185,6 @@ func clip(s string, n int) string {
 	return strings.ToValidUTF8(s, "")
 }
 
-// ParseTrivyReport 把 Trivy JSON 报告转为固定字段：所在层不属于基础层（或未知）时记为新增层；新增层与严重级别高的在前，
-// 最多 MaxReportedVulns 条。
 func ParseTrivyReport(raw []byte, baseDiffIDs []string) (*tunnelv1.ImageScanResult, error) {
 	var rep trivyReport
 	if err := json.Unmarshal(raw, &rep); err != nil {
@@ -240,7 +222,6 @@ func ParseTrivyReport(raw []byte, baseDiffIDs []string) (*tunnelv1.ImageScanResu
 	return out, nil
 }
 
-// DiffIDs 返回镜像的层 diff ID。
 func DiffIDs(img v1.Image) ([]string, error) {
 	cfg, err := img.ConfigFile()
 	if err != nil {
@@ -253,9 +234,7 @@ func DiffIDs(img v1.Image) ([]string, error) {
 	return out, nil
 }
 
-// SmokeScript 生成冒烟检查（plan 2.3 第 6 点）：平台组件存在且可执行（og-init 以 selfcheck 子命令实际运行）、T3 / Node /
-// Agent CLI 的版本命令、登录 shell 中能找到 t3，以及规范中声明的环境变量在登录 shell 中可见。名称都经过规范校验，可以直接
-// 拼进脚本。检查在 agent 用户、无网络的环境中运行，不是安全边界（产物可以伪造输出），只用于发现损坏的镜像。
+// 非安全边界，仅用于在 agent 用户无网络环境下发现损坏镜像。
 func SmokeScript(envNames []string) string {
 	var b strings.Builder
 	b.WriteString(`fail=0
@@ -286,7 +265,6 @@ run login-shell-path bash -lc 'command -v t3'
 	return b.String()
 }
 
-// SpecEnvNames 返回规范中声明的环境变量名（冒烟检查它们在登录 shell 中可见）。
 func SpecEnvNames(spec []byte) []string {
 	s, err := domain.ParseCustomImageSpec(spec)
 	if err != nil {
@@ -300,7 +278,7 @@ func SpecEnvNames(spec []byte) []string {
 	return out
 }
 
-// ImageLayers 返回产物的层（基础层标记）、新增层（压缩后）合计大小与新增层的起始下标；产物必须以基础镜像的层开头。
+// 产物必须以基础镜像的全部层开头。
 func ImageLayers(img v1.Image, baseLayers []string) ([]Layer, int64, int, error) {
 	mf, err := img.Manifest()
 	if err != nil {
@@ -328,7 +306,6 @@ func ImageLayers(img v1.Image, baseLayers []string) ([]Layer, int64, int, error)
 	return out, added, first, nil
 }
 
-// StorageNewBytes 返回新增层中租户尚未存放的部分（不在 stored 中，按 digest 去重）的大小（plan 5.3 的存储配额）。
 func StorageNewBytes(layers []Layer, stored []string) int64 {
 	var n int64
 	seen := map[string]bool{}

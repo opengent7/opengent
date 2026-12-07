@@ -1,8 +1,5 @@
 //go:build integration
 
-// 公网中继的管理员开关（产品负责人 2026-10-24，确认事项 34/53、49、54）：谁可以选择沙箱目标的平台入口（tenant_admin 默认 /
-// super_admin_only / by_plan）、中继证书续期是否需要超级管理员批准（auto 默认 / manual）、修改入口后已有实例的处理
-// （keep_until_rebuild 默认 / rebuild_on_next_wake）。
 package test
 
 import (
@@ -28,7 +25,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// putRelaySettings 以超级管理员修改中继设置，测试结束时恢复默认（平台单例，其他测试依赖默认值）。
+// 修改平台单例中继设置并在测试结束恢复默认，避免污染其他测试。
 func putRelaySettings(t *testing.T, c *client, super, chooser, renewal string) response {
 	t.Helper()
 	r := c.do(http.MethodPut, "/platform/relay-settings", map[string]any{"platform_entry_chooser": chooser, "cert_renewal": renewal}, bearer(super))
@@ -41,9 +38,6 @@ func putRelaySettings(t *testing.T, c *client, super, chooser, renewal string) r
 	return r
 }
 
-// TestRelaySettingsPlatformEntryChooser 覆盖确认事项 34/53：中继设置只有超级管理员能读写（写审计、校验取值）；三种取值下创建与
-// 修改沙箱目标入口的权限（租户管理员、超级管理员、套餐 allow_relay），界面所需的 platform_entry_editable / relay_selectable，
-// 以及成员 403、跨租户 404。
 func TestRelaySettingsPlatformEntryChooser(t *testing.T) {
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
@@ -58,7 +52,6 @@ func TestRelaySettingsPlatformEntryChooser(t *testing.T) {
 		}
 	})
 
-	// 设置：默认值、只有超级管理员、取值校验、审计。
 	r := c.do(http.MethodGet, "/platform/relay-settings", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if r.str("platform_entry_chooser") != "tenant_admin" || r.str("cert_renewal") != "auto" || r.body["relay_available"] != true {
@@ -82,7 +75,6 @@ func TestRelaySettingsPlatformEntryChooser(t *testing.T) {
 		return r.body
 	}
 
-	// tenant_admin（默认）：租户管理员可以选中继。
 	r = c.do(http.MethodPost, "/targets", osb("relay-default", "relay"), bearer(w.adminA), hA)
 	expect(t, r, http.StatusCreated, "")
 	if sb := sandboxOf(r); sb["platform_entry_editable"] != true || sb["relay_selectable"] != true || sb["platform_entry_migration"] != "keep_until_rebuild" {
@@ -92,7 +84,6 @@ func TestRelaySettingsPlatformEntryChooser(t *testing.T) {
 		t.Fatalf("drivers under tenant_admin: %v", d)
 	}
 
-	// super_admin_only：租户管理员不能选中继、也不能改入口（两个方向）；直连新建不受影响；超级管理员可以。
 	r = putRelaySettings(t, c, w.super, "super_admin_only", "auto")
 	if r.str("platform_entry_chooser") != "super_admin_only" {
 		t.Fatalf("saved: %v", r.body)
@@ -116,7 +107,6 @@ func TestRelaySettingsPlatformEntryChooser(t *testing.T) {
 	}
 	r = c.do(http.MethodPatch, "/targets/"+direct, map[string]any{"platform_entry": "relay"}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusForbidden, "PERMISSION_DENIED")
-	// 入口不变的修改（只改其他字段或同值）仍然允许。
 	expect(t, c.do(http.MethodPatch, "/targets/"+direct, map[string]any{"platform_entry": "direct", "name": "direct-renamed"}, bearer(w.adminA), hA),
 		http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/targets/"+direct, map[string]any{"platform_entry": "relay"}, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
@@ -129,7 +119,6 @@ func TestRelaySettingsPlatformEntryChooser(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPatch, "/targets/"+direct, map[string]any{"platform_entry": "direct"}, bearer(w.adminA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// by_plan：套餐未开放时不能改为中继（改回直连始终允许）；套餐开放后可以。
 	putRelaySettings(t, c, w.super, "by_plan", "auto")
 	if d := drivers(w.adminA); d["relay_selectable"] != false {
 		t.Fatalf("drivers under by_plan without the plan flag: %v", d)
@@ -146,7 +135,6 @@ func TestRelaySettingsPlatformEntryChooser(t *testing.T) {
 	}
 	r = c.do(http.MethodPost, "/targets", osb("relay-plan", "relay"), bearer(w.adminA), hA)
 	expect(t, r, http.StatusForbidden, "PERMISSION_DENIED")
-	// 套餐开关：只有超级管理员，写审计。
 	expect(t, c.do(http.MethodPatch, "/plans/pln_default", map[string]any{"allow_relay": true}, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	r = c.do(http.MethodPatch, "/plans/pln_default", map[string]any{"allow_relay": true}, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
@@ -164,14 +152,12 @@ func TestRelaySettingsPlatformEntryChooser(t *testing.T) {
 	if a := latestAudit(t, "updateTarget", direct, "success"); !strings.Contains(a.params, "relay") {
 		t.Fatalf("target audit: %+v", a)
 	}
-	// 收回套餐开关不影响已选择中继的目标，改回直连仍然允许。
 	expect(t, c.do(http.MethodPatch, "/plans/pln_default", map[string]any{"allow_relay": false}, bearer(w.super)), http.StatusOK, "")
 	if sb := sandboxOf(c.do(http.MethodGet, "/targets/"+direct, nil, bearer(w.adminA), hA)); sb["platform_entry"] != "relay" {
 		t.Fatalf("existing relay target: %v", sb)
 	}
 	expect(t, c.do(http.MethodPatch, "/targets/"+direct, map[string]any{"platform_entry": "direct"}, bearer(w.adminA), hA), http.StatusOK, "")
 
-	// 修改入口后已有实例的处理：只用于沙箱目标，校验取值，写审计。
 	r = c.do(http.MethodPatch, "/targets/"+direct, map[string]any{"platform_entry_migration": "rebuild_on_next_wake"}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
 	if sb := sandboxOf(r); sb["platform_entry_migration"] != "rebuild_on_next_wake" {
@@ -197,8 +183,6 @@ func TestRelaySettingsPlatformEntryChooser(t *testing.T) {
 	}
 }
 
-// TestRelayCertRenewalApproval 覆盖确认事项 49：cert_renewal=auto 时 Gateway 直接放行；manual 时登记申请（重复请求只累计次数、
-// 写一条审计），超级管理员批准后放行，签发后申请结束；中继换私钥时批准作废；驳回；接口只有超级管理员。
 func TestRelayCertRenewalApproval(t *testing.T) {
 	ctx := context.Background()
 	c := newClient(t, nil)
@@ -220,7 +204,6 @@ func TestRelayCertRenewalApproval(t *testing.T) {
 		return out
 	}
 
-	// auto（默认）：直接放行，不登记。
 	if err := gate.Authorize(ctx, req); err != nil {
 		t.Fatalf("auto renewal: %v", err)
 	}
@@ -228,7 +211,6 @@ func TestRelayCertRenewalApproval(t *testing.T) {
 		t.Fatalf("auto renewal must not create requests: %v", got)
 	}
 
-	// manual：登记待批准的申请，重复请求累计次数。
 	putRelaySettings(t, c, w.super, "tenant_admin", "manual")
 	for range 2 {
 		if err := gate.Authorize(ctx, req); !errors.Is(err, relay.ErrRenewalAwaitingApproval) {
@@ -249,7 +231,6 @@ func TestRelayCertRenewalApproval(t *testing.T) {
 		t.Fatalf("request audit: %+v", a)
 	}
 
-	// 只有超级管理员能查看与批准；不存在 404；批准后放行，重复批准 409。
 	expect(t, c.do(http.MethodGet, "/platform/relay-cert-renewals", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/platform/relay-cert-renewals/"+id+":approve", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/platform/relay-cert-renewals/rcr_missing:approve", nil, bearer(w.super)), http.StatusNotFound, "NOT_FOUND")
@@ -265,7 +246,6 @@ func TestRelayCertRenewalApproval(t *testing.T) {
 	if err := gate.Authorize(ctx, req); err != nil {
 		t.Fatalf("approved renewal: %v", err)
 	}
-	// 签发（连接器的 OnRenewed / relay sign 结束未结束的申请）。
 	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
 		_, err := q.CloseRelayCertRenewals(ctx, sqlc.CloseRelayCertRenewalsParams{
 			RelayName: name, IssuedSerial: "abc123", IssuedNotAfter: pgtype.Timestamptz{Time: notAfter.Add(90 * 24 * time.Hour), Valid: true},
@@ -289,7 +269,6 @@ func TestRelayCertRenewalApproval(t *testing.T) {
 		t.Fatalf("issued request: %v", r.body)
 	}
 
-	// 中继换了私钥：已有的批准作废，回到待批准。
 	if err := gate.Authorize(ctx, req); !errors.Is(err, relay.ErrRenewalAwaitingApproval) {
 		t.Fatalf("a new renewal needs a new approval: %v", err)
 	}
@@ -308,7 +287,6 @@ func TestRelayCertRenewalApproval(t *testing.T) {
 		t.Fatalf("rekeyed request audit: %+v", a)
 	}
 
-	// 驳回：申请结束，中继下一次请求登记新的申请。
 	r = c.do(http.MethodPost, "/platform/relay-cert-renewals/"+id2+":reject", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if r.str("status") != "rejected" {
@@ -325,14 +303,12 @@ func TestRelayCertRenewalApproval(t *testing.T) {
 		t.Fatalf("a new request after rejection: %v", got)
 	}
 
-	// 改回 auto：直接放行。
 	putRelaySettings(t, c, w.super, "tenant_admin", "auto")
 	if err := gate.Authorize(ctx, rekeyed); err != nil {
 		t.Fatalf("auto again: %v", err)
 	}
 }
 
-// entryRecordingPlatform 是记录每次 Ensure 注入地址的假沙箱平台（保留卷，可以从快照重建）。
 type entryRecordingPlatform struct {
 	*fakeSandboxPlatform
 	mu      sync.Mutex
@@ -348,8 +324,6 @@ func (k *entryRecordingPlatform) Ensure(ctx context.Context, tgt sandbox.Target,
 	return k.fakeSandboxPlatform.Ensure(ctx, tgt, r)
 }
 
-// TestSandboxPlatformEntryRebuildOnNextWake 覆盖确认事项 54：keep_until_rebuild（默认）时唤醒沿用原入口；改为
-// rebuild_on_next_wake 后，使用另一个入口的实例下一次唤醒时改为重建（先做重建前快照，写审计），新沙箱使用目标当前的入口。
 func TestSandboxPlatformEntryRebuildOnNextWake(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.Tunnel.RelayEntry = relayEntry
@@ -419,7 +393,6 @@ func TestSandboxPlatformEntryRebuildOnNextWake(t *testing.T) {
 		t.Fatalf("created on the direct entry: %v", got)
 	}
 
-	// keep_until_rebuild（默认）：改为中继后，唤醒仍用直连。
 	expect(t, c.do(http.MethodPatch, "/targets/"+target, map[string]any{"platform_entry": "relay"}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/instances/"+keep+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, keep, "hibernated")
@@ -433,7 +406,6 @@ func TestSandboxPlatformEntryRebuildOnNextWake(t *testing.T) {
 		t.Fatalf("kept entry after wake: %v", got)
 	}
 
-	// rebuild_on_next_wake：下一次唤醒改为重建（重建前快照），新沙箱使用中继。
 	expect(t, c.do(http.MethodPatch, "/targets/"+target, map[string]any{"platform_entry_migration": "rebuild_on_next_wake"}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/instances/"+move+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, move, "hibernated")
@@ -460,7 +432,6 @@ func TestSandboxPlatformEntryRebuildOnNextWake(t *testing.T) {
 	if snaps != 1 {
 		t.Fatalf("pre-rebuild snapshots: %d", snaps)
 	}
-	// 已在新入口上：再次休眠与唤醒是普通唤醒。
 	expect(t, c.do(http.MethodPost, "/instances/"+move+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, move, "hibernated")
 	r = c.do(http.MethodPost, "/instances/"+move+":wake", nil, bearer(w.memberA), h)

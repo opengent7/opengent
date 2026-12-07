@@ -34,10 +34,6 @@ type InstanceActivityCardProps = {
 
 type ActivityTab = "operations" | "events";
 
-/**
- * 实例详情的操作记录与事件时间线（需求文档 §10.2.3）：操作记录是全部生命周期操作（用户与系统发起），事件是保留 24 小时的
- * 状态变化与警告。两者都只含状态与平台生成的说明，不含会话内容。
- */
 export function InstanceActivityCard({ tenant, instance }: InstanceActivityCardProps) {
   const { t } = useTranslation(["instances", "common"]);
   const [tab, setTab] = useState<ActivityTab>("operations");

@@ -31,8 +31,6 @@ func manageReq(op, provider string) ManagementRequest {
 	return ManagementRequest{ConnectionTestRequest: ConnectionTestRequest{TenantID: "tnt_x", ProviderID: provider}, Op: op}
 }
 
-// TestManagementRequiresControlPlaneCertificate：管理端点与连接测试一样只接受控制面证书；操作必须是已开放的读取，usage.read 要有
-// 合法的日期范围（否则 400，不读取连接、不调用后端）。
 func TestManagementRequiresControlPlaneCertificate(t *testing.T) {
 	e := newProbeEnv(t)
 	s2a := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{probeSub2Key}})
@@ -62,7 +60,6 @@ func TestManagementRequiresControlPlaneCertificate(t *testing.T) {
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"routes.write"}`,
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"usage.read"}`,
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"usage.read","from":"2026-10-10","to":"2026-10-01"}`,
-		// the connection options belong to their own op only
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"quota.read","reconcile_scope":"current_token"}`,
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"quota.read","reconcile_quota_per_unit":true}`,
 		`{"tenant_id":"tnt_x","provider_id":"mgw_s2a","op":"tokens.cleanup","keep_original_key":true}`,
@@ -82,9 +79,6 @@ func TestManagementRequiresControlPlaneCertificate(t *testing.T) {
 	}
 }
 
-// TestManagementReads 覆盖 inference 级别的读取经三个 connector 的假后端：New API 令牌额度、Sub2API 额度 / 用量 / 倍率；CLIProxyAPI
-// 与自有内核没有这些读取（unsupported），New API 的用量是 self 级别（unsupported）；停用与未注册插件不发请求。结果、日志中没有
-// 凭据与后端的敏感字段；后端只收到允许列表中的请求。
 func TestManagementReads(t *testing.T) {
 	e := newProbeEnv(t)
 	napi := newapitest.New(t, newapitest.Options{
@@ -138,10 +132,8 @@ func TestManagementReads(t *testing.T) {
 		req  ManagementRequest
 		want string
 	}{
-		// CLIProxyAPI quota is dedicated-tier: the connection has no confirmed scope
 		{manageReq(domain.GatewayManageQuotaRead, "mgw_cpa"), domain.GatewayIsolationRequired},
 		{manageReq(domain.GatewayManageQuotaRead, "mgw_native"), domain.GatewayTestUnsupported},
-		// New API pricing is self-tier: the connection has no confirmed scope
 		{manageReq(domain.GatewayManagePricingRead, "mgw_napi"), domain.GatewayIsolationRequired},
 		{manageReq(domain.GatewayManageQuotaRead, "mgw_off"), domain.GatewayTestDisabled},
 		{manageReq(domain.GatewayManageQuotaRead, "mgw_unknown"), domain.GatewayTestPluginUnavailable},
@@ -175,8 +167,6 @@ func TestManagementReads(t *testing.T) {
 	}
 }
 
-// TestManagementBreaker：后端以 401 拒绝凭据后，同一连接的同一凭据不再调用（management_forbidden，后端收不到请求），直到凭据被
-// 更新（新凭据照常读取）。
 func TestManagementBreaker(t *testing.T) {
 	e := newProbeEnv(t)
 	s2a := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{probeSub2Key, probeSub2Key + "-ROTATED"}})
@@ -207,7 +197,6 @@ func TestManagementBreaker(t *testing.T) {
 	}
 }
 
-// dedicatedPlugin offers quota.read at the dedicated tier and records the target it is called with.
 type dedicatedPlugin struct {
 	modelgateway.Plugin
 	mu      sync.Mutex
@@ -237,7 +226,6 @@ func (p *dedicatedPlugin) ReadPricing(context.Context, modelgateway.ManagementTa
 	return modelgateway.BackendPricing{}, modelgateway.ErrUnsupported
 }
 
-// countingManagement counts management credential resolutions (the /m/ path must never make one).
 type countingManagement struct {
 	mu    sync.Mutex
 	calls int
@@ -261,9 +249,6 @@ func (m *countingManagement) count() int {
 	return m.calls
 }
 
-// TestManagementCredentialResolver：self / dedicated 级别的读取只有在连接确认了对应的管理级别后才解密管理凭据（本版本连接没有记录
-// 级别：isolation_required，不解密）；没有管理凭据为 management_not_configured；推理路径（ModelRouteResolver）的接口不含管理凭据的
-// 方法，`/m/` 请求从不解析管理凭据。
 func TestManagementCredentialResolver(t *testing.T) {
 	if _, ok := reflect.TypeFor[ModelRouteResolver]().MethodByName("ModelManagementCredential"); ok {
 		t.Fatal("the /m/ resolver can reach the management credential")
@@ -283,7 +268,6 @@ func TestManagementCredentialResolver(t *testing.T) {
 		t.Fatalf("no management scope: %+v %v (%d resolutions)", res, err, mgmt.count())
 	}
 	e.fake.conns["mgw_d"] = ModelConnectionProbe{PluginKey: "dedicated-test", External: true, Active: true, BaseURL: inference, ManagementScope: "dedicated"}
-	// the control plane did not confirm the isolation for this call: the global credential is not decrypted
 	res, err = c.ManageModelConnection(ctx, manageReq(domain.GatewayManageQuotaRead, "mgw_d"))
 	if err != nil || res.ErrorClass != domain.GatewayIsolationRequired || mgmt.count() != 0 {
 		t.Fatalf("dedicated without the control plane's confirmation: %+v %v (%d resolutions)", res, err, mgmt.count())
@@ -309,7 +293,6 @@ func TestManagementCredentialResolver(t *testing.T) {
 		t.Fatal("a credential reached the logs")
 	}
 
-	// /m/ through a mixed group (native + CLIProxyAPI) never resolves a management credential
 	me, _, _, _, _ := newMixedEnv(t, wire.Anthropic, false, true)
 	counting := &countingManagement{}
 	me.proxy.ModelGateway.Management = counting
@@ -321,7 +304,6 @@ func TestManagementCredentialResolver(t *testing.T) {
 	}
 }
 
-// mapManagement resolves management credentials from a map (provider → base and key).
 type mapManagement struct {
 	mu    sync.Mutex
 	base  *url.URL
@@ -340,9 +322,6 @@ func (m *mapManagement) ModelManagementCredential(_ context.Context, tenantID, p
 	return ManagementCredential{BaseURL: m.base, Credential: modelgateway.Credential{Value: key}, ScopeRef: "42"}, nil
 }
 
-// TestManagementScopeProbe 覆盖级别探测（scope.probe）：连接申请了 self（尚未确认）时用管理凭据读后端身份——普通用户的 PAT 返回
-// 用户 ID 与用户名、管理员的 PAT 标为特权；没有申请级别、插件不提供 self 级别（Sub2API）、没有管理凭据或解析方时不调用后端；PAT
-// 被拒为 management_forbidden。结果与日志中没有 PAT 与用户的敏感字段；后端只收到 GET /api/user/self。
 func TestManagementScopeProbe(t *testing.T) {
 	e := newProbeEnv(t)
 	napi := newapitest.New(t, newapitest.Options{
@@ -406,7 +385,6 @@ func TestManagementScopeProbe(t *testing.T) {
 	if res := probe("mgw_self"); res.ErrorClass != domain.GatewayManagementNotConfigured {
 		t.Fatalf("no resolver: %+v", res)
 	}
-	// the probe reads the identity and checks api_key:reveal with token ID 0 (never a real token)
 	for _, r := range napi.ManagementRequests() {
 		if (r.Method != http.MethodGet || r.Path != newapitest.SelfPath) && (r.Method != http.MethodPost || r.Path != "/api/token/0/key") {
 			t.Errorf("New API saw %s %s", r.Method, r.Path)
@@ -420,7 +398,6 @@ func TestManagementScopeProbe(t *testing.T) {
 	}
 }
 
-// TestManagementBreakerScope：401 熔断凭据的全部操作；403（凭据有效但不允许这个操作）只熔断这一项；级别探测确认凭据后解除。
 func TestManagementBreakerScope(t *testing.T) {
 	var b managementBreaker
 	key := breakerKey("tnt_x", "mgw_a", modelgateway.TierSelf, modelgateway.Credential{Value: "nap_X"})
@@ -442,8 +419,6 @@ func TestManagementBreakerScope(t *testing.T) {
 	}
 }
 
-// TestManagementBreakerTenantBound（多租户发布门）：熔断的条目上限按租户计。一个租户的大量被拒凭据（连接 × 级别 × 凭据）只会挤掉
-// 自己的熔断，另一个租户已熔断的凭据保持熔断（否则它会再次用被拒的凭据请求后端，CLIProxyAPI 对同一 IP 连续失败会封禁 Gateway）。
 func TestManagementBreakerTenantBound(t *testing.T) {
 	var b managementBreaker
 	rejected := modelgateway.NewError(modelgateway.ErrorManagementForbidden, http.StatusUnauthorized, nil)
@@ -455,7 +430,6 @@ func TestManagementBreakerTenantBound(t *testing.T) {
 	if !b.tripped(victim, "accounts.read") {
 		t.Fatal("tenant A's rejected credentials must not reset tenant B's breaker")
 	}
-	// the bound still holds per tenant: tenant A's oldest entries gave way
 	if b.tripped(breakerKey("tnt_a", "mgw_a", modelgateway.TierSelf, modelgateway.Credential{Value: "nap_0"}), "quota.read") {
 		t.Fatal("tenant A's entries are bounded")
 	}
@@ -468,9 +442,6 @@ func TestManagementBreakerTenantBound(t *testing.T) {
 	}
 }
 
-// TestManagementSelfReads 覆盖 New API 的 self 级别读取经 Gateway：连接确认了 self 级别时用管理 PAT 读用量与请求明细（筛选原样转给
-// 后端）、价格、分组与模型，额度另带用户钱包；没有确认级别时这些读取 isolation_required、额度没有钱包部分、不解密管理凭据。PAT 缺少
-// usage:read（403）只熔断用量读取，分组读取照常；401 熔断全部。结果与日志里没有 PAT、用户名与日志正文。
 func TestManagementSelfReads(t *testing.T) {
 	e := newProbeEnv(t)
 	day := time.Now().UTC().Truncate(24 * time.Hour)
@@ -533,7 +504,6 @@ func TestManagementSelfReads(t *testing.T) {
 	if r := read(manageReq(domain.GatewayManageRoutesRead, "mgw_self")); !r.OK || r.Routes == nil || len(r.Routes.Groups) != 1 || r.Routes.Models[0] != "gpt-5" {
 		t.Fatalf("routes %+v", r)
 	}
-	// without a confirmed scope: no management credential is resolved
 	calls := mgmt.calls
 	for _, req := range []ManagementRequest{usage("mgw_none"), manageReq(domain.GatewayManageRoutesRead, "mgw_none"), manageReq(domain.GatewayManagePricingRead, "mgw_none")} {
 		if res := read(req); res.ErrorClass != domain.GatewayIsolationRequired {
@@ -546,7 +516,6 @@ func TestManagementSelfReads(t *testing.T) {
 	if mgmt.calls != calls {
 		t.Fatal("a management credential was resolved without the self tier")
 	}
-	// a PAT without usage:read: the usage read is refused (403) and only that read trips
 	if res := read(usage("mgw_profile")); res.ErrorClass != domain.GatewayManagementForbidden {
 		t.Fatalf("usage without usage:read: %+v", res)
 	}
@@ -557,7 +526,6 @@ func TestManagementSelfReads(t *testing.T) {
 	if res := read(manageReq(domain.GatewayManageRoutesRead, "mgw_profile")); !res.OK {
 		t.Fatalf("routes after a 403 on usage: %+v", res)
 	}
-	// a rejected PAT (401) trips every self read of the credential
 	napi.FailManagement(newapitest.GroupsPath, http.StatusUnauthorized)
 	if res := read(manageReq(domain.GatewayManageRoutesRead, "mgw_self")); res.ErrorClass != domain.GatewayManagementForbidden {
 		t.Fatalf("rejected PAT: %+v", res)
@@ -570,7 +538,6 @@ func TestManagementSelfReads(t *testing.T) {
 	if q := read(manageReq(domain.GatewayManageQuotaRead, "mgw_self")); !q.OK || q.UserQuota != nil || q.UserQuotaErrorClass != domain.GatewayManagementForbidden {
 		t.Fatalf("quota after a 401: %+v", q)
 	}
-	// the token quota is the inference credential's: one request, the PAT endpoints none
 	for _, r := range napi.ManagementRequests()[n:] {
 		if r.Path != newapitest.TokenUsagePath {
 			t.Fatalf("a tripped PAT reached %s", r.Path)
@@ -590,9 +557,6 @@ func TestManagementSelfReads(t *testing.T) {
 	}
 }
 
-// TestManagementReconcile 覆盖对账报告的后端读取（op usage.reconcile，PR E.6）：请求必须带 [since, until)（不超过 MaxReconcileSpan，其他 op
-// 不能带），否则 400 且不调用后端；New API 在确认了 self 级别时以 PAT 读范围内的消费日志；没有级别时 isolation_required 且不解密管理凭据；
-// Sub2API 的对账是 dedicated，控制面没有确认隔离时 isolation_required。结果与日志中没有凭据与后端的敏感字段。
 func TestManagementReconcile(t *testing.T) {
 	e := newProbeEnv(t)
 	day := time.Now().UTC().Truncate(24 * time.Hour)
@@ -623,7 +587,6 @@ func TestManagementReconcile(t *testing.T) {
 		r.Since, r.Until = since, until
 		return r
 	}
-	// invalid requests: 400, nothing read
 	long := since.Add(MaxReconcileSpan + time.Second)
 	usageWithSince := manageReq(domain.GatewayManageUsageRead, "mgw_self")
 	usageWithSince.From, usageWithSince.To, usageWithSince.Since = since.Format(time.DateOnly), since.Format(time.DateOnly), &since

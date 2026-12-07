@@ -68,7 +68,6 @@ func TestNormalizeAgentPackagesTrims(t *testing.T) {
 }
 
 func TestEffectiveAgentVersion(t *testing.T) {
-	// 按创建时间倒序。
 	vs := []AgentVersionRef{
 		{ID: "v4", Version: "0.4.0", Status: AgentVersionVerified},
 		{ID: "v3", Version: "0.3.0", Status: AgentVersionPublished, Channel: "beta"},
@@ -122,7 +121,6 @@ func TestNormalizeRuntimeFeaturesACP(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0] != "acp:qwen-code" {
 		t.Fatalf("got %v err %v", got, err)
 	}
-	// Gemini 的适配器在 A4 才加入；未知的 ACP 能力拒绝。
 	for _, f := range []string{"acp:gemini", "acp:", "acp:anything"} {
 		if _, err := NormalizeRuntimeFeatures([]string{f}); !errors.Is(err, ErrUnknownRuntimeFeature) {
 			t.Errorf("%q: err = %v", f, err)

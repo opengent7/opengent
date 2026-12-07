@@ -16,9 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 专属后端级别的迁移（PR E.5，20261025030000）：已有连接升级后没有确认、平台开关默认关闭，生成列给出推理 / 管理地址的主机比较键；
-// SQL 函数 og_backend_host_key 与 Go 的 domain.BackendHostKey 对同一组用例逐字相同；确认人与时间必须同时有或同时没有；跨租户唯一性
-// 查询只在平台作用域内看到其他租户（租户作用域内什么也看不到）；回退删除列与函数，并能再次前进。
 func TestModelGatewayDedicatedMigration(t *testing.T) {
 	const previousVersion, version = int64(20261025020000), int64(20261025030000)
 	ctx := context.Background()
@@ -66,15 +63,12 @@ func TestModelGatewayDedicatedMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	insert(tenantB, cpaB, "http://cpa-b.example.com:8317")
-	// tenant B's backend reported the address tenant A uses (a DNS alias of the same backend)
 	must(s.WithScopeTx(ctx, Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET management_backend_key = 'cpa.example.com:443' WHERE id = $1`, cpaB)
 		return err
 	}))
 
-	// the existing connection: no attestation, keys generated; the switch is off for every plugin
 	must(s.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		// raw SQL: the generated row type follows the newest schema (later migrations add columns)
 		var attestedAt pgtype.Timestamptz
 		var attestedBy, inferenceKey, managementKey pgtype.Text
 		var backendKey string
@@ -95,7 +89,6 @@ func TestModelGatewayDedicatedMigration(t *testing.T) {
 		return err
 	}))
 
-	// SQL and Go agree on the comparison key
 	for _, in := range []string{
 		"https://API.Example.com/v1", "https://api.example.com.:8443/x", "http://api.example.com", "HTTPS://user:pw@api.example.com/",
 		"https://[2001:db8::1]:9000/v1", "http://10.0.0.5:", "https://api.example.com?x=1", "https://api.example.com#frag", "",
@@ -109,7 +102,6 @@ func TestModelGatewayDedicatedMigration(t *testing.T) {
 		}
 	}
 
-	// attestation: both or neither
 	err = s.WithScope(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries) error {
 		_, err := q.SetModelGatewayProviderDedicatedAttestation(ctx, sqlc.SetModelGatewayProviderDedicatedAttestationParams{
 			TenantID: tenantA, ID: cpaA, DedicatedAttestedBy: pgtype.Text{String: user, Valid: true},
@@ -120,7 +112,6 @@ func TestModelGatewayDedicatedMigration(t *testing.T) {
 		t.Fatal("an attestation without a time must be rejected")
 	}
 
-	// the uniqueness check: only the platform scope sees other tenants; it is a boolean
 	shared := func(scope Scope, tenant string, keys ...string) bool {
 		var out bool
 		must(s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
@@ -139,7 +130,6 @@ func TestModelGatewayDedicatedMigration(t *testing.T) {
 		t.Fatal("a tenant scope sees other tenants' connections")
 	}
 
-	// down and up again
 	if _, err := migrator.DownTo(ctx, previousVersion); err != nil {
 		t.Fatal(err)
 	}

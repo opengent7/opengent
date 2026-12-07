@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 受信签发方（M5 R9）：Runtime 声明 trusted_issuer 时，实例启动配置带上平台公钥，:connect 返回平台签发的连接断言。
 func TestConnectIssuesAssertionForTrustedIssuerRuntime(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -74,7 +73,6 @@ func TestConnectIssuesAssertionForTrustedIssuerRuntime(t *testing.T) {
 		t.Fatal("connect must be audited without the assertion")
 	}
 
-	// 未声明能力的 Runtime 照常经 og-init 签发配对凭据。
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	cr = c.do(http.MethodPost, "/instances", map[string]any{"name": "legacy", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, cr, http.StatusAccepted, "")

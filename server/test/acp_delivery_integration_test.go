@@ -1,8 +1,5 @@
 //go:build integration
 
-// 经审核的 ACP Agent 下发到实例（M6 A2，D-074）：租户启用、Runtime 声明 acp:qwen-code、项目有 openai 供应商时，实例
-// 启动配置带上 Qwen Code（固定版本的 npm 制品与 integrity）；Runtime 不支持、未启用、缺少供应商时不下发，已启用但缺少
-// 供应商或可用版本、实例内安装失败时发出 instance.warning；"Agent 制品"预设按启用的 Agent 放行 npm 源。
 package test
 
 import (
@@ -30,7 +27,6 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 	h := tenantHeader(w.slugA)
 	ctx := context.Background()
 
-	// Runtime 声明 acp:qwen-code；另一个 Runtime 没有声明。
 	newRuntime := func(features []string) string {
 		r := c.do(http.MethodPost, "/runtimes", map[string]any{
 			"version": "test-" + ids.New(ids.RuntimeVersion)[4:16], "image": fakeDigestImage(), "t3_version": "test", "features": features,
@@ -47,7 +43,6 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 	rvOld := newRuntime(nil)
 	expect(t, c.do(http.MethodPost, "/runtimes/"+rvACP+":set-default", runtimeTestOverride(), bearer(w.super)), http.StatusOK, "")
 
-	// 平台登记并发布固定版本；租户 A 启用并固定到该版本，配置 openai 供应商。
 	ver := strings.ReplaceAll(uniqueSlug("0.25"), "-", ".")
 	integrity := "sha512-" + strings.Repeat("Z", 86) + "=="
 	base := "/agents/qwen-code/versions"
@@ -65,7 +60,6 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 		"models": []map[string]any{{"slug": "qwen3-coder-plus"}},
 	}, bearer(w.adminA), h), http.StatusCreated, "")
 
-	// "Agent 制品"预设按启用的 Agent 放行默认 npm 源。
 	presetDomains := func() []string {
 		r := c.do(http.MethodGet, "/egress-presets", nil, bearer(w.adminA), h)
 		expect(t, r, http.StatusOK, "")
@@ -84,9 +78,7 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 	}
 	require.Equal(t, []string{"registry.npmjs.org"}, presetDomains())
 
-	// 完整链路：实例启动配置带上 Qwen Code。
 	f, _, _ := lp.setupFakeNode(t)
-	// 实例内安装失败不阻止启动，控制面发出 acp_install_failed 警告。
 	f.rt.acpInstallFails.Store(true)
 	cr := c.do(http.MethodPost, "/instances", map[string]any{"name": "qwen", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, cr, http.StatusAccepted, "")
@@ -144,7 +136,6 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 	require.Equal(t, ver, ws[0]["version"])
 	require.Equal(t, "integrity mismatch", ws[0]["message"])
 
-	// 排除条件（直接调用下发服务，与生产组装相同的查询）。
 	svc := service.NewACPDelivery(db, "", discard)
 	old := inst
 	old.RuntimeVersionID = rvOld
@@ -178,8 +169,6 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 		})
 	}
 
-	// 网关专用模式（租户策略 instance_model_gateway，2026-10-22）：Qwen Code 只能用 chat 网关条目；只有 responses 条目、
-	// 只有模型供应商或部署 / Runtime 不能经网关时不下发，并提示 no_model_route（不含 Key）。
 	gwChat := adapter.ModelProvider{Gateway: adapter.GatewayChat, Type: "openai", Models: []adapter.Model{{Slug: "chat-route"}}}
 	gwResponses := adapter.ModelProvider{Gateway: adapter.GatewayResponses, Type: "openai", Models: []adapter.Model{{Slug: "codex-route"}}}
 	legacyOpenAI := adapter.ModelProvider{ID: "mdp_x", Substitute: true, Type: "openai"}
@@ -215,14 +204,12 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 		})
 	}
 
-	// 其他租户没有启用：不下发（租户 B 的实例形状，同一 Runtime）。
 	other := inst
 	other.TenantID, other.ProjectID, other.ID = w.tenantB, "prj_other", ids.New(ids.Instance)
 	got, err := svc.InstanceAgents(ctx, other, []string{"openai"})
 	require.NoError(t, err)
 	require.Empty(t, got)
 
-	// 停用后不下发，也不提示；预设不再包含 npm 源。
 	expect(t, c.do(http.MethodPatch, "/tenant-agents/qwen-code", map[string]any{"enabled": false}, bearer(w.adminA), h), http.StatusOK, "")
 	before := len(warnings())
 	got, err = svc.InstanceAgents(ctx, inst, []string{"openai"})
@@ -231,7 +218,6 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 	require.Len(t, warnings(), before)
 	require.Empty(t, presetDomains())
 
-	// 固定的版本被拉黑：已启用但没有可用版本，提示 no_version。
 	expect(t, c.do(http.MethodPatch, "/tenant-agents/qwen-code", map[string]any{"enabled": true}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, base+"/"+ver+":block", map[string]any{"reason": "test"}, bearer(w.super)), http.StatusOK, "")
 	got, err = svc.InstanceAgents(ctx, inst, []string{"openai"})

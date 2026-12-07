@@ -1,8 +1,5 @@
 //go:build integration
 
-// 可见范围的管理员开关（产品负责人 2026-10-25，第 197、198 项）：默认值保持原行为；租户安全策略 hide_tenant_egress_rules
-// 让不能管理租户级出站规则的调用者删除租户级规则得到 404、按项目列出时看不到租户级规则；targets_require_project_membership
-// 让不属于任何项目的成员看不到机器与节点。只有租户管理员能修改，修改写审计，其他租户 404。
 package test
 
 import (
@@ -16,7 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// setVisibilityPolicy 以 token 修改租户 A 的两个可见范围开关（其他项保持默认）。
 func setVisibilityPolicy(c *client, w world, token string, hideEgress, targetsNeedProject bool) response {
 	return c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level": "standard", "allow_member_capabilities": true,
@@ -32,7 +28,6 @@ func TestHideTenantEgressRulesSwitch(t *testing.T) {
 	r := c.do(http.MethodPost, "/egress-rules", map[string]any{"domain": "tenant.example.com", "action": "allow"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	tenantRule := r.str("id")
-	// memberA 是 p2 的项目管理员。
 	r = c.do(http.MethodPost, "/egress-rules", map[string]any{"project_id": w.p2, "domain": "evil.example.com", "action": "deny"}, bearer(w.memberA), h)
 	expect(t, r, http.StatusCreated, "")
 	projectRule := r.str("id")
@@ -47,7 +42,6 @@ func TestHideTenantEgressRulesSwitch(t *testing.T) {
 		return out
 	}
 
-	// 默认：租户级规则对成员 403（存在）与 404（不存在）可以区分；按项目列出包含租户级规则。
 	if r = c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.adminA)); r.body["security_policy"].(map[string]any)["hide_tenant_egress_rules"] != false {
 		t.Fatalf("default policy: %v", r.body["security_policy"])
 	}
@@ -57,7 +51,6 @@ func TestHideTenantEgressRulesSwitch(t *testing.T) {
 		t.Fatalf("default p2 list: %v", got)
 	}
 
-	// 只有租户管理员能修改；其他租户 404。
 	expect(t, setVisibilityPolicy(c, w, w.memberA, true, false), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level": "standard", "allow_member_capabilities": true, "hide_tenant_egress_rules": true,
@@ -72,7 +65,6 @@ func TestHideTenantEgressRulesSwitch(t *testing.T) {
 		t.Fatalf("the change must be audited with the new value (%d entries)", n)
 	}
 
-	// 开启后：租户级规则与不存在的规则对成员响应一致；本项目规则照常；列表不含租户级规则；租户管理员不受影响。
 	missing := c.do(http.MethodDelete, "/egress-rules/"+ids.New(ids.EgressRule), nil, bearer(w.memberA), h)
 	hidden := c.do(http.MethodDelete, "/egress-rules/"+tenantRule, nil, bearer(w.memberA), h)
 	expect(t, hidden, http.StatusNotFound, "NOT_FOUND")
@@ -85,10 +77,8 @@ func TestHideTenantEgressRulesSwitch(t *testing.T) {
 	if got := listP2(w.adminA); !got[tenantRule] || !got[projectRule] {
 		t.Fatalf("tenant admin p2 list: %v", got)
 	}
-	// 其他租户仍然 404。
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+tenantRule, nil, bearer(w.super), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 第 332 项：申请已被租户白名单覆盖的域名时，成员得到与新申请相同的响应（201 pending），而不是 409 covered；租户管理员照常 409。
 	submit := func(token, domain string) response {
 		return c.do(http.MethodPost, "/egress-rule-requests", map[string]any{"project_id": w.p2, "domain": domain, "reason": "probe"}, bearer(token), h)
 	}
@@ -99,7 +89,6 @@ func TestHideTenantEgressRulesSwitch(t *testing.T) {
 		t.Fatalf("a covered request must look like a fresh one: %v vs %v", covered.body, fresh.body)
 	}
 	expect(t, submit(w.adminA, "tenant.example.com"), http.StatusConflict, "CONFLICT")
-	// 批准为租户级规则后，成员在申请列表中看不到规则 ID；批准为项目级规则的照常返回；租户管理员看到全部。
 	r = c.do(http.MethodPost, "/egress-rule-requests/"+fresh.str("id")+":approve", map[string]any{"to_tenant": true}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	tenantRuleFromRequest := r.str("rule_id")
@@ -134,7 +123,6 @@ func TestTargetsRequireProjectMembershipSwitch(t *testing.T) {
 	h := tenantHeader(w.slugA)
 	ctx := context.Background()
 
-	// loner 是租户 A 的普通成员，不属于任何项目。
 	const pw = "authz-password-1"
 	email := "loner-" + w.slugA + "@example.com"
 	loner := createUser(t, email, pw)
@@ -162,7 +150,6 @@ func TestTargetsRequireProjectMembershipSwitch(t *testing.T) {
 			c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(token), h).status
 	}
 
-	// 默认：全租户可见的机器对不属于任何项目的成员也可见。
 	if l, d, n := sees(lonerTok); !l || d != http.StatusOK || n != http.StatusOK {
 		t.Fatalf("default loner: %v %d %d", l, d, n)
 	}
@@ -174,7 +161,6 @@ func TestTargetsRequireProjectMembershipSwitch(t *testing.T) {
 		t.Fatalf("policy: %v", r.body["security_policy"])
 	}
 
-	// 开启后：loner 列表为空、详情与节点 404（与不存在的机器相同）；项目成员与租户管理员照常。
 	if l, d, n := sees(lonerTok); l || d != http.StatusNotFound || n != http.StatusNotFound {
 		t.Fatalf("switched loner: %v %d %d", l, d, n)
 	}
@@ -188,10 +174,8 @@ func TestTargetsRequireProjectMembershipSwitch(t *testing.T) {
 			t.Fatalf("project member / admin: %v %d %d", l, d, n)
 		}
 	}
-	// 其他租户仍然 404。
 	expect(t, c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 加入项目后又能看到；关闭开关恢复默认。
 	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
 		_, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{ProjectID: w.p3, TenantID: w.tenantA, UserID: loner, Role: "project_member"})
 		return err
@@ -203,14 +187,11 @@ func TestTargetsRequireProjectMembershipSwitch(t *testing.T) {
 	}
 }
 
-// errorSignature 返回错误响应的错误码与 details（用于比较"隐藏"与"不存在"的响应是否一致）。
 func errorSignature(r response) string {
 	raw, _ := json.Marshal(errDetails(r.body))
 	return r.code() + " " + string(raw)
 }
 
-// TestSecurityPolicyConcurrentUpdates（第 330 项）：两位租户管理员同时修改安全策略中不同的可选开关（省略的开关保持当前值），两处修改
-// 都保留——策略在行锁下读取、合并、写回，后提交的一方不会用它读到的旧值覆盖先提交的一方。
 func TestSecurityPolicyConcurrentUpdates(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -246,7 +227,6 @@ func TestSecurityPolicyConcurrentUpdates(t *testing.T) {
 		}
 	}
 
-	// 模型网关的平台设置（超级管理员）同样是部分更新。
 	settings := "/platform/model-gateway-settings"
 	reset := map[string]any{"personal_tokens_manage_model_keys": false, "audit_virtual_key_requests": false}
 	t.Cleanup(func() { c.do(http.MethodPatch, settings, reset, bearer(w.super)) })

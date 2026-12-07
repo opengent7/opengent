@@ -22,7 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// echoCmd 在 7443 端口回显，模拟 Runtime Agent 的转发端口。
 var echoCmd = []string{"sh", "-c", "while true; do nc -l -p 7443 -e cat; done"}
 
 func newProvider(t *testing.T) *Provider {
@@ -59,7 +58,6 @@ func TestInstanceLifecycle(t *testing.T) {
 	if !c.State.Running || c.Config.Labels[LabelInstance] != spec.InstanceID || c.Config.Labels[LabelTenant] != spec.TenantID {
 		t.Fatalf("container: running=%v labels=%v", c.State.Running, c.Config.Labels)
 	}
-	// 安全设置（需求文档 §8.4.2）。
 	h := c.HostConfig
 	if !h.ReadonlyRootfs || len(h.CapDrop) != 1 || h.CapDrop[0] != "ALL" || h.NanoCPUs != 500_000_000 || h.Memory != 128<<20 ||
 		len(h.SecurityOpt) != 1 || h.RestartPolicy.Name != "unless-stopped" || len(h.PortBindings) != 0 {
@@ -67,7 +65,6 @@ func TestInstanceLifecycle(t *testing.T) {
 	}
 	firstID := c.ID
 
-	// 幂等：规格不变时不重建。
 	if err := p.Ensure(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -76,10 +73,8 @@ func TestInstanceLifecycle(t *testing.T) {
 		t.Fatal("unchanged spec must not recreate the container")
 	}
 
-	// 经租户网络访问实例端口。
 	echo(t, p, spec.InstanceID)
 
-	// 停止 / 启动。
 	if err := p.Stop(ctx, spec.InstanceID, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +84,6 @@ func TestInstanceLifecycle(t *testing.T) {
 	if _, err := p.Dial(ctx, spec.InstanceID, 7443); err == nil {
 		t.Fatal("dialing a stopped instance must fail")
 	}
-	// Ensure 会把已停止的实例重新启动。
 	if err := p.Ensure(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +91,6 @@ func TestInstanceLifecycle(t *testing.T) {
 		t.Fatalf("after ensure: %+v", st)
 	}
 
-	// 规格变化：重建容器，卷保留。
 	spec.CPUMillis = 1000
 	if err := p.Ensure(ctx, spec); err != nil {
 		t.Fatal(err)
@@ -107,7 +100,6 @@ func TestInstanceLifecycle(t *testing.T) {
 		t.Fatal("changed spec must recreate the container")
 	}
 
-	// 模拟 Node Agent 重启：新的 Provider 对账时仍看到运行中的实例。
 	p2 := newProvider(t)
 	list, err := p2.List(ctx)
 	if err != nil {
@@ -124,7 +116,6 @@ func TestInstanceLifecycle(t *testing.T) {
 	}
 	echo(t, p2, spec.InstanceID)
 
-	// 删除容器但保留卷；再删除卷。
 	if err := p.Delete(ctx, spec.InstanceID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -140,14 +131,12 @@ func TestInstanceLifecycle(t *testing.T) {
 	if _, err := p.cli.VolumeInspect(ctx, homeVolume(spec.InstanceID), client.VolumeInspectOptions{}); !errdefs.IsNotFound(err) {
 		t.Fatalf("volume must be removed: %v", err)
 	}
-	// 删除是幂等的。
 	if err := p.Delete(ctx, spec.InstanceID, false); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// echo 经实例端口验证回显。新建网络后宿主机到该网段的路由可能稍后才生效，被丢弃的 SYN 会让单次连接
-// 一直挂起，因此每次尝试使用短超时并在总时限内反复重试。
+// 新建网络后宿主机路由可能稍晚生效、丢包 SYN 会挂起，须短超时重试。
 func echo(t *testing.T, p *Provider, instanceID string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -322,7 +311,6 @@ func TestRoutedBridgeWithoutMasqueradePreservesLocalConnectivity(t *testing.T) {
 
 func TestEgressGatewayPriorityPreservesProxyInternetAccess(t *testing.T) {
 	ctx := context.Background()
-	// 固定为首次提供 GwPriority 的 API 1.48，验证最低受支持边界，而不依赖测试宿主机协商出的较新 API。
 	cli, err := client.New(client.FromEnv, client.WithAPIVersion(gatewayPriorityAPIVersion))
 	if err != nil {
 		t.Fatal(err)
@@ -541,8 +529,6 @@ func TestEgressImageUpgradeReconnectsAllInstanceNetworks(t *testing.T) {
 	}
 }
 
-// buildEgressFixtureImage 构建一个接受 Provider 固定 `run ...` 参数、并在 3128 端口回显的测试代理镜像。
-// 两个 tag 指向同一测试镜像即可触发按镜像引用执行的替换路径。
 func buildEgressFixtureImage(t *testing.T, p *Provider, beforeImage, afterImage string) {
 	t.Helper()
 	var buf bytes.Buffer

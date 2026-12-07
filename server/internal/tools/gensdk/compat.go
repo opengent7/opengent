@@ -15,9 +15,7 @@ import (
 	"strings"
 )
 
-// extendedOperationPrefixes 是为保持已发布的 gen.ClientInterface 与 gen.ClientWithResponsesInterface
-// 方法集向后兼容而拆分到扩展接口的新增操作前缀（基线 f9d5b303 之后新增的操作，D-126）。
-// 新增外部可见操作时按需追加到此处，即可在不破坏既有接口实现的前提下向具体客户端与扩展接口暴露新方法。
+// 将基线 f9d5b303 后新增操作拆至扩展接口，保持已发布 gen.ClientInterface 向后兼容。
 var extendedOperationPrefixes = []string{
 	"CreateGatewayMcpServer",
 	"UpdateGatewayMcpServer",
@@ -61,10 +59,6 @@ type methodSig struct {
 	ft   *ast.FuncType
 }
 
-// splitExtendedClientInterfaces 将 extendedOperationPrefixes 对应的方法从 client.gen.go 的
-// ClientInterface 与 ClientWithResponsesInterface 中移除，并在 client_extended.gen.go 中生成
-// ClientInterfaceExtended、ClientWithResponsesInterfaceExtended 与 *ClientWithResponses 转发方法。
-// 该过程完全幂等：即使连续执行多次（无需重跑 oapi-codegen）也会产出完全一致的文件。
 func splitExtendedClientInterfaces(genDir string) error {
 	clientPath := filepath.Join(genDir, "client.gen.go")
 	src, err := os.ReadFile(clientPath) //nolint:gosec // 构建工具，路径来自 Makefile
@@ -160,7 +154,6 @@ func fieldLineSpan(fset *token.FileSet, src []byte, field *ast.Field) byteSpan {
 		start--
 	}
 	if start > 0 && src[start-1] == '\n' {
-		// 若方法块前多出一行空行，一并裁掉，避免在接口内留下连续空行。
 		if start >= 2 && src[start-2] == '\n' {
 			start--
 		}

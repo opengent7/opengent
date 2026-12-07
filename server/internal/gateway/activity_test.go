@@ -41,14 +41,14 @@ func TestTouchIsThrottledPerInstance(t *testing.T) {
 		}
 	}
 	p.touch(a, false)
-	p.touch(a, false) // 节流：同一实例 30 秒内只记录一次
+	p.touch(a, false)
 	p.touch(Route{InstanceID: "ins_b", TenantID: "tnt_1"}, false)
 	wait(2)
 	now = now.Add(activityInterval)
 	p.touch(a, false)
-	p.touch(a, true) // WebSocket 期间与断开时强制记录
+	p.touch(a, true)
 	wait(2)
-	p.touch(Route{InstanceID: "ins_c"}, true) // 没有租户的路由不记录
+	p.touch(Route{InstanceID: "ins_c"}, true)
 	select {
 	case <-rec.done:
 		t.Fatal("route without tenant must not be recorded")

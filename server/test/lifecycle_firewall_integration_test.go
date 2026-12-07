@@ -42,8 +42,6 @@ func TestLifecyclePausesStartupUntilHostFirewallRecovers(t *testing.T) {
 		t.Fatalf("paused operation = phase %q attempts %d status %q, want ensure/0/running", phase, attempts, status)
 	}
 
-	// A tenant or policy stop that arrives while startup is paused wins over
-	// firewall recovery: the controller must not start and then stop the instance.
 	setInstanceDesiredState(t, w.tenantA, id, "stopped")
 	lp.waitState(t, id, "stopped")
 	_, _, status = operationProgress(t, w.tenantA, opID)
@@ -59,12 +57,9 @@ func TestLifecyclePausesStartupUntilHostFirewallRecovers(t *testing.T) {
 		t.Fatalf("desired stopped instance state after firewall recovery = %q", got)
 	}
 
-	// A later explicit start sets desired_state back to running and may proceed.
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
 
-	// A restart may still release compute during an incident, but its startup
-	// half must wait until host firewall enforcement is healthy again.
 	baseline = f.count(f.ensures, id)
 	setNodeFirewallHealthy(t, nodeID, false)
 	r = c.do(http.MethodPost, "/instances/"+id+":restart", nil, bearer(w.memberA), h)
@@ -75,7 +70,6 @@ func TestLifecyclePausesStartupUntilHostFirewallRecovers(t *testing.T) {
 		defer f.mu.Unlock()
 		return f.state[id] == "stopped"
 	})
-	// 等控制器把操作推进到启动阶段（负载高时轮询会晚于固定的等待时间），再确认启动在防火墙恢复前一直暂停。
 	eventually(t, "restart reaches its paused startup phase", func() bool {
 		phase, attempts, status = operationProgress(t, w.tenantA, opID)
 		return phase == "ensure" && attempts == 0 && status == "running"

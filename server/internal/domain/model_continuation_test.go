@@ -27,7 +27,7 @@ func TestValidResponseID(t *testing.T) {
 		{"resp_68af0a1b2c3d", true},
 		{"", false},
 		{strings.Repeat("r", 256), true},
-		{"resp_" + strings.Repeat("A", 420), true}, // a relay's 425-character ID
+		{"resp_" + strings.Repeat("A", 420), true},
 		{strings.Repeat("r", MaxResponseIDLen), true},
 		{strings.Repeat("r", MaxResponseIDLen+1), false},
 		{"resp 1", false},

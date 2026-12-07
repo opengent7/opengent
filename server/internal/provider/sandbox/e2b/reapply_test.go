@@ -11,9 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// TestReapplyTunnelEgress 覆盖确认事项 106：E2B 云上运行中的沙箱先把平台主机名固定到 /etc/hosts，再整体替换为只按 IP 放行平台
-// 地址的规则（不列域名）；暂停或不存在时 ErrNoRunningSandbox；自托管（E2B Embed、CubeSandbox）不支持，需要重建；主机名解析
-// 不出 IPv4 时不改规则。
 func TestReapplyTunnelEgress(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()

@@ -19,10 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi/cliproxyapitest"
 )
 
-// TestTokenIssue 覆盖托管轮换推理 Key（tokens.issue，dedicated，PR E.7）在 CLIProxyAPI 上的三步：CurrentToken 在 access.api-keys 中找到
-// 连接当前的 Key（只读，版本不同时拒绝）；IssueToken 先交出新 Key 的摘要再带 If-Match 追加（412 时重新读取，最多 3 次；其他 Key 原样
-// 保留、顺序不变；新 Key 在异步重新加载后才可用于推理）；RevokeToken 只删摘要相同的项（已不在为成功；从不写空列表）。只调用允许列表，
-// Key 不进入错误与日志。
 func TestTokenIssue(t *testing.T) {
 	const mgmt, current = "SECRET-CPA-MGMT", "sk-current-SECRET-KEY" //nolint:gosec // G101: fake test keys
 	others := []string{"sk-other-one", "sk-other-two"}
@@ -43,7 +39,6 @@ func TestTokenIssue(t *testing.T) {
 		t.Fatalf("unknown key: %v", err)
 	}
 
-	// issue: the hash is recorded before the write
 	var recorded []modelgateway.BackendTokenRef
 	puts := func() int {
 		n := 0
@@ -74,7 +69,6 @@ func TestTokenIssue(t *testing.T) {
 			t.Fatalf("put %+v", r.Path)
 		}
 	}
-	// the new key works for inference once CLIProxyAPI reloaded its configuration
 	up := modelgateway.Upstream{BaseURL: base, Credential: cred}
 	deadline := time.Now().Add(3 * time.Second)
 	for conn.ValidateConnection(ctx, up) != nil {
@@ -84,7 +78,6 @@ func TestTokenIssue(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// revoke the old key: only its entry goes, the others stay in order; a second revoke writes nothing
 	if err := conn.RevokeToken(ctx, target, cur); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +89,6 @@ func TestTokenIssue(t *testing.T) {
 		t.Fatalf("idempotent revoke: %v (%d puts)", err, puts()-n)
 	}
 
-	// 412: another writer saved in between; two drifts are retried, three fail without a change
 	fake.ConflictWrites(2)
 	ref2, cred2, err := conn.IssueToken(ctx, target, "opengent-mgw_cpa-3", cur, func(modelgateway.BackendTokenRef) error { return nil })
 	if err != nil || !slices.Contains(fake.APIKeys(), cred2.Value) {
@@ -111,7 +103,6 @@ func TestTokenIssue(t *testing.T) {
 		t.Fatal("a failed issue changed the key list")
 	}
 	fake.ConflictWrites(0)
-	// a failing write, a failing record
 	fake.FailConfigWrite(http.StatusInternalServerError)
 	if _, _, err := conn.IssueToken(ctx, target, "opengent-mgw_cpa-5", cur, func(modelgateway.BackendTokenRef) error { return nil }); modelgateway.Classify(err) != modelgateway.ErrorUpstreamHTTP {
 		t.Fatalf("write failure: %v", err)
@@ -125,13 +116,11 @@ func TestTokenIssue(t *testing.T) {
 		t.Fatalf("revoke the second key: %v", err)
 	}
 
-	// never an empty list
 	fake.SetAPIKeys([]string{current})
 	if err := conn.RevokeToken(ctx, target, cur); modelgateway.Classify(err) != modelgateway.ErrorBackendPrecondition || len(fake.APIKeys()) != 1 {
 		t.Fatalf("empty list: %v", err)
 	}
 
-	// refused before any request: other tiers, no salt
 	fake.Reset()
 	for _, tg := range []modelgateway.ManagementTarget{
 		{BaseURL: base, Tier: modelgateway.TierInference, Credential: modelgateway.Credential{Value: mgmt}, KeySalt: "x"},
@@ -145,7 +134,6 @@ func TestTokenIssue(t *testing.T) {
 		t.Fatal("a refused target reached the backend")
 	}
 
-	// a version other than the locked one: no write at all
 	other := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{current}, ManagementKey: mgmt, Version: "v8.0.37"})
 	ob, _ := url.Parse(other.URL)
 	ot := target

@@ -38,11 +38,6 @@ type ImageBuildQueueProps = {
 const POLL_MS = 5000;
 const ACTIVE: ReadonlySet<string> = new Set(BUILD_STATUS_GROUPS.active);
 
-/**
- * 跨租户构建队列（plan-custom-images.md 第九节平台区，`listPlatformImageBuilds`）：新的在前，按状态、租户与构建机筛选
- * （同步到 URL）；只含元数据，失败只显示错误码。有进行中的构建时定时刷新；每次查询都写审计。构建 ID 链接到该租户视图中的
- * 构建详情。
- */
 export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps) {
   const { t } = useTranslation(["platform", "customImages", "status"]);
   const { formatDateTime } = useTimeZoneFormats();

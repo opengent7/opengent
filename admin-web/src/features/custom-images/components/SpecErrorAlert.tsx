@@ -11,7 +11,6 @@ import {
 
 type SpecErrorAlertProps = { error: unknown; context: ImageErrorContext };
 
-/** 保存规范失败：按错误码显示文案；IMAGE_SPEC_INVALID 时逐项列出违规的位置与说明。 */
 export function SpecErrorAlert({ error, context }: SpecErrorAlertProps) {
   const { t } = useTranslation();
   const violations = specViolations(error);

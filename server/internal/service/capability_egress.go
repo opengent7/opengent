@@ -15,17 +15,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// EgressAllower 查询与放行条目需要的远程域名（*EgressService 满足；M1b S3）。
 type EgressAllower interface {
 	CapabilityEgress(ctx context.Context, projectID string, targets []domain.EgressTarget) ([]CapabilityEgress, error)
 	AllowCapabilityEgress(ctx context.Context, in AllowEgressInput) ([]CapabilityEgress, error)
 	AllowCapabilityEgressTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID, userID string, in AllowEgressInput) error
 }
 
-// SetEgress 设置出站白名单的查询与放行（应用组装时注入；为 nil 时不计算未放行的域名）。
 func (s *CapabilityService) SetEgress(e EgressAllower) { s.egress = e }
 
-// mcpTargets 返回远程 MCP 需要访问的目标（stdio 型的安装来源由包管理器预设覆盖，不在这里）。
 func mcpTargets(r sqlc.McpServer) []domain.EgressTarget {
 	if r.Kind != "remote" {
 		return nil
@@ -40,7 +37,6 @@ func mcpTargets(r sqlc.McpServer) []domain.EgressTarget {
 	return nil
 }
 
-// manifestTargets 返回插件审查摘要中的远程域名（HTTPS）。
 func manifestTargets(m capability.Manifest) []domain.EgressTarget {
 	out := make([]domain.EgressTarget, 0, len(m.Domains))
 	for _, d := range m.Domains {
@@ -49,7 +45,6 @@ func manifestTargets(m capability.Manifest) []domain.EgressTarget {
 	return out
 }
 
-// uncovered 返回尚未放行的域名（待审批与被拒绝规则拦截的也算未放行）。
 func (s *CapabilityService) uncovered(ctx context.Context, projectID string, targets []domain.EgressTarget) []string {
 	out := []string{}
 	if s.egress == nil || len(targets) == 0 {
@@ -70,7 +65,6 @@ func (s *CapabilityService) uncovered(ctx context.Context, projectID string, tar
 	return out
 }
 
-// selectTargets 选出要确认的目标：domains 为空表示全部；只能是条目需要的域名。
 func selectTargets(targets []domain.EgressTarget, domains []string) ([]domain.EgressTarget, error) {
 	if len(domains) == 0 {
 		return targets, nil
@@ -93,7 +87,6 @@ func (s *CapabilityService) egressReady() error {
 	return nil
 }
 
-// McpEgress 返回远程 MCP 需要的域名及其状态（能维护该条目的人）。
 func (s *CapabilityService) McpEgress(ctx context.Context, id string) ([]CapabilityEgress, error) {
 	if err := s.egressReady(); err != nil {
 		return nil, err
@@ -109,7 +102,6 @@ func (s *CapabilityService) McpEgress(ctx context.Context, id string) ([]Capabil
 	return s.egress.CapabilityEgress(ctx, r.ProjectID, mcpTargets(r))
 }
 
-// AllowMcpEgress 确认并放行远程 MCP 需要的域名。
 func (s *CapabilityService) AllowMcpEgress(ctx context.Context, id string, domains []string) ([]CapabilityEgress, error) {
 	if err := s.egressReady(); err != nil {
 		return nil, err
@@ -132,7 +124,6 @@ func (s *CapabilityService) AllowMcpEgress(ctx context.Context, id string, domai
 	})
 }
 
-// pluginVersionManifest 读取插件某个版本（空为当前发布的版本）的审查摘要。
 func pluginVersionManifest(ctx context.Context, q *sqlc.Queries, p sqlc.AgentPlugin, versionID string) (capability.Manifest, error) {
 	var m capability.Manifest
 	if versionID == "" {
@@ -151,7 +142,6 @@ func pluginVersionManifest(ctx context.Context, q *sqlc.Queries, p sqlc.AgentPlu
 	return m, json.Unmarshal(row.Manifest, &m)
 }
 
-// PluginEgress 返回插件（某个版本）需要的域名及其状态（租户管理员）。
 func (s *CapabilityService) PluginEgress(ctx context.Context, id, versionID string) ([]CapabilityEgress, error) {
 	if err := s.egressReady(); err != nil {
 		return nil, err
@@ -170,7 +160,6 @@ func (s *CapabilityService) PluginEgress(ctx context.Context, id, versionID stri
 	return s.egress.CapabilityEgress(ctx, "", manifestTargets(m))
 }
 
-// AllowPluginEgress 确认并放行插件（某个版本）需要的域名，加入租户级白名单（租户管理员）。
 func (s *CapabilityService) AllowPluginEgress(ctx context.Context, id, versionID string, domains []string) ([]CapabilityEgress, error) {
 	if err := s.egressReady(); err != nil {
 		return nil, err

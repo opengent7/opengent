@@ -14,7 +14,6 @@ import { notificationsQuery } from "~/features/notifications/api";
 import { cn } from "~/lib/utils";
 import { formatRelative } from "~/lib/format";
 
-/** 顶栏通知：未读数角标、最近 20 条、点击标为已读、全部标为已读。 */
 export function NotificationsMenu() {
   const { t } = useTranslation("shell");
   const queryClient = useQueryClient();

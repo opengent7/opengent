@@ -1,13 +1,4 @@
-// Package pii implements tenant opt-in, purely in-memory, rules-only PII masking and
-// lossless response restoration for the model gateway (D-122).
-//
-// Redline invariants (D-078 / D-122):
-//   - Rules only: deterministic regex + checksum validators (no ML/ONNX models, no external services).
-//   - Stable cache-friendly placeholders: HMAC-SHA256 keyed by a per-tenant ephemeral in-memory
-//     secret (Host-injected Registry, bounded capacity, never persisted to disk or database).
-//   - Skips historical thinking / reasoning blocks when masking requests.
-//   - Request-scoped restoration table is bounded and wiped on request completion.
-//   - Masking counts and original PII values never enter logs, errors, audit, or ledger.
+// Privacy invariant: per-tenant HMAC keys and request maps stay in bounded memory only; never log, persist, or audit original PII or masking counts.
 package pii
 
 import (
@@ -19,13 +10,10 @@ import (
 )
 
 const (
-	// DefaultMaxTenants bounds how many tenant HMAC keys a Registry retains in memory.
 	DefaultMaxTenants = 4096
-	// maxSessionEntries bounds distinct PII replacements tracked within a single request.
 	maxSessionEntries = 1024
 )
 
-// Registry holds per-tenant ephemeral HMAC-SHA256 keys strictly in memory (Host-injected).
 type Registry struct {
 	mu         sync.Mutex
 	maxTenants int
@@ -37,7 +25,6 @@ type tenantKey struct {
 	secret [32]byte
 }
 
-// NewRegistry returns a bounded in-memory Registry. maxTenants <= 0 uses DefaultMaxTenants.
 func NewRegistry(maxTenants int) *Registry {
 	if maxTenants <= 0 {
 		maxTenants = DefaultMaxTenants
@@ -48,7 +35,6 @@ func NewRegistry(maxTenants int) *Registry {
 	}
 }
 
-// Key returns the tenant's ephemeral 32-byte HMAC secret, creating one if absent.
 func (r *Registry) Key(tenantID string) [32]byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -67,24 +53,20 @@ func (r *Registry) Key(tenantID string) [32]byte {
 	return k.secret
 }
 
-// NewSession starts a request-scoped PII masking/restoration session for tenantID.
 func (r *Registry) NewSession(tenantID string) *Session {
 	return &Session{key: r.Key(tenantID)}
 }
 
-// Session holds the per-request placeholder -> original mapping in memory.
-// Callers must defer Session.Clear() to release all original values after the request.
+// Callers must defer Session.Clear() to wipe plaintext PII from memory.
 type Session struct {
 	key  [32]byte
 	orig map[string]string
 }
 
-// HasReplacements reports whether at least one PII item was masked in this request.
 func (s *Session) HasReplacements() bool {
 	return s != nil && len(s.orig) > 0
 }
 
-// Clear wipes the session key and all original PII references from memory.
 func (s *Session) Clear() {
 	if s == nil {
 		return
@@ -94,8 +76,6 @@ func (s *Session) Clear() {
 	s.orig = nil
 }
 
-// placeholder computes a deterministic ASCII placeholder for (kind, value) under the
-// tenant's in-memory HMAC key and records the reverse mapping for this request.
 func (s *Session) placeholder(kind, value string) string {
 	mac := hmac.New(sha256.New, s.key[:])
 	_, _ = mac.Write([]byte(kind))
@@ -108,7 +88,6 @@ func (s *Session) placeholder(kind, value string) string {
 	}
 	if _, exists := s.orig[token]; !exists {
 		if len(s.orig) >= maxSessionEntries {
-			// Cap memory per request: leave excess distinct items untouched.
 			return value
 		}
 		s.orig[token] = value

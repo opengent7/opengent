@@ -12,10 +12,7 @@ export type ModelGatewayEndpoints = components["schemas"]["ModelGatewayEndpoints
 
 const PAGE_SIZE = 50;
 
-/**
- * 模型网关虚拟 Key（P1）。本人的 Key 属于登录用户与所选租户（键以 me + 用户开头，再带租户）；租户管理员的列表属于租户
- * （以 tenantKeys 开头，切换租户后不串用缓存）。
- */
+/** 本人 Key 归属 me+用户+租户；租户列表归属 tenantKeys，切换租户不串缓存。 */
 export const modelKeyKeys = {
   mineAll: (user: string, tenant: string) => [...meKeys.all, user, "model-keys", tenant] as const,
   mine: (user: string, tenant: string, cursor?: string) =>

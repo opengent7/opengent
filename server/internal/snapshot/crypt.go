@@ -1,6 +1,3 @@
-// Package snapshot 是实例快照的打包与加密（需求文档 §5.3.7；M2 S3，格式见 D-047）：实例持久卷（/home/agent 与
-// /workspace）以 tar 打包、zstd 压缩，再以每份快照独立的数据密钥分块 AES-256-GCM 加密，切成固定大小的段直接上传到对象
-// 存储。打包与解包在实例内以 agent 身份进行，加解密由 Runtime Agent 完成；控制面与对象存储只接触密文。
 package snapshot
 
 import (
@@ -14,34 +11,22 @@ import (
 	"io"
 )
 
-// 加密流的格式（版本 1）：
-//
-//	magic "OGSNAP1\n" | 4 字节随机 nonce 前缀 | 若干块：4 字节大端密文长度 + 密文
-//
-// 每块明文不超过 ChunkSize。第 i 块的 nonce = 前缀 ‖ 8 字节大端 i；附加数据 = "opengent-snapshot-v1" ‖ 快照 ID ‖ 结束标记
-// （最后一块为 1，其余为 0）。最后一块可以为空。读取方要求最后一块带结束标记且其后没有数据，因此截断、重排、替换或
-// 拼接其他快照的块都会被发现。每份快照一个随机数据密钥，nonce 不会重复。
+// v1 格式：magic "OGSNAP1\n" | 4B 随机 nonce 前缀 | 若干块(4B 大端长度 + AES-GCM 密文)。
+// nonce = 前缀‖8B 块号，AAD = "opengent-snapshot-v1"‖snapshotID‖final(0/1)；终块须带 final=1 且无后续字节，防截断/重排/跨快照拼接。
 const (
-	magic = "OGSNAP1\n"
-	// ChunkSize 是 v1 加密流中每块明文的大小上限。
+	magic     = "OGSNAP1\n"
 	ChunkSize = 1 << 20
-	// KeySize 是 AES-256 数据密钥的字节数。
 	KeySize   = 32
 	aadPrefix = "opengent-snapshot-v1"
 	tagSize   = 16
 )
 
-// 解密错误。
 var (
-	// ErrNotSnapshot 表示输入缺少有效的 v1 加密流头。
 	ErrNotSnapshot = errors.New("snapshot: not an encrypted snapshot stream")
-	// ErrTruncated 表示加密流在认证的结束块之前被截断。
-	ErrTruncated = errors.New("snapshot: stream is truncated")
-	// ErrCorrupt 表示块认证失败、块长度非法或结束块后仍有数据。
-	ErrCorrupt = errors.New("snapshot: stream is corrupt or was tampered with")
+	ErrTruncated   = errors.New("snapshot: stream is truncated")
+	ErrCorrupt     = errors.New("snapshot: stream is corrupt or was tampered with")
 )
 
-// NewKey 生成一个数据密钥。
 func NewKey() ([]byte, error) {
 	k := make([]byte, KeySize)
 	if _, err := rand.Read(k); err != nil {
@@ -80,7 +65,7 @@ func aad(snapshotID string, final bool) []byte {
 	return b.Bytes()
 }
 
-// Encrypter 把明文分块加密写入下游。Close 写入带结束标记的最后一块，不关闭下游。
+// Close 写入带结束标记的终块，不关闭下游。
 type Encrypter struct {
 	w          io.Writer
 	aead       cipher.AEAD
@@ -91,7 +76,6 @@ type Encrypter struct {
 	closed     bool
 }
 
-// NewEncrypter 写入格式头并返回加密写入器。
 func NewEncrypter(w io.Writer, key []byte, snapshotID string) (*Encrypter, error) {
 	a, err := newAEAD(key)
 	if err != nil {
@@ -110,14 +94,13 @@ func NewEncrypter(w io.Writer, key []byte, snapshotID string) (*Encrypter, error
 	return &Encrypter{w: w, aead: a, prefix: prefix, snapshotID: snapshotID, buf: make([]byte, 0, ChunkSize)}, nil
 }
 
-// Write 实现 io.Writer。
 func (e *Encrypter) Write(p []byte) (int, error) {
 	if e.closed {
 		return 0, errors.New("snapshot: write after close")
 	}
 	written := 0
 	for len(p) > 0 {
-		// 缓冲区满了才发出非最后一块：最后一块必须留到 Close，才能带上结束标记。
+		// 满块才写出非终块，确保终块留到 Close 带上结束标记。
 		if len(e.buf) == ChunkSize {
 			if err := e.seal(false); err != nil {
 				return written, err
@@ -145,7 +128,6 @@ func (e *Encrypter) seal(final bool) error {
 	return nil
 }
 
-// Close 写入最后一块。
 func (e *Encrypter) Close() error {
 	if e.closed {
 		return nil
@@ -154,7 +136,6 @@ func (e *Encrypter) Close() error {
 	return e.seal(true)
 }
 
-// Decrypter 读取并校验加密流，输出明文。流在结束标记之前结束返回 ErrTruncated，任何认证失败返回 ErrCorrupt。
 type Decrypter struct {
 	r          io.Reader
 	aead       cipher.AEAD
@@ -166,7 +147,6 @@ type Decrypter struct {
 	err        error
 }
 
-// NewDecrypter 校验格式头并返回解密读取器。
 func NewDecrypter(r io.Reader, key []byte, snapshotID string) (*Decrypter, error) {
 	a, err := newAEAD(key)
 	if err != nil {
@@ -182,15 +162,13 @@ func NewDecrypter(r io.Reader, key []byte, snapshotID string) (*Decrypter, error
 	return &Decrypter{r: r, aead: a, prefix: hdr[len(magic):], snapshotID: snapshotID}, nil
 }
 
-// Read 实现 io.Reader。
 func (d *Decrypter) Read(p []byte) (int, error) {
 	for len(d.plain) == 0 {
 		if d.err != nil {
 			return 0, d.err
 		}
 		if d.done {
-			// 结束标记之后不能再有数据（防止在合法流后拼接内容）。
-			// 必须确认源已结束；短暂的空读取或源错误都不能当成 EOF。
+			// 终块后禁止任何附加字节；须确认源已真正 EOF，短暂空读或源错不可当 EOF。
 			var one [1]byte
 			if n, err := io.ReadFull(d.r, one[:]); n > 0 {
 				d.err = ErrCorrupt
@@ -227,7 +205,7 @@ func (d *Decrypter) next() error {
 		}
 		return err
 	}
-	// 先按非最后一块解密，失败再按最后一块：附加数据中的结束标记是认证的一部分。
+	// 结束标记参与 AAD 认证，依次按非终块、终块尝试解密。
 	for _, final := range []bool{false, true} {
 		if plain, err := d.aead.Open(nil, nonce(d.prefix, d.n), ct, aad(d.snapshotID, final)); err == nil {
 			d.plain, d.done = plain, final

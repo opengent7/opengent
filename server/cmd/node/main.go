@@ -1,8 +1,3 @@
-// Command node：Node Agent，支持 Docker 容器与 SSH 主机上的 systemd 实例（需求文档 §8.4；D-065）。
-//
-//	opengent-node register --enroll HOST:PORT --hub HOST:PORT --server-name NAME --ca-fingerprint HEX --token-stdin
-//	opengent-node run
-//	opengent-node version
 package main
 
 import (

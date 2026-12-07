@@ -17,20 +17,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// Vercel REST API 的调用（https://vercel.com/openapi.json 与 @vercel/sandbox 3.9.0 的 api-client，2026-10-24）：认证为
-// `Authorization: Bearer <Access Token>`，每个请求带 `?teamId=`；项目在创建时放在请求体（projectId），按名称读取 / 修改 /
-// 删除时放在 `?projectId=`，列表放在 `?project=`。沙箱级调用按名称（项目内唯一），会话级调用（命令、停止、续期、网络策略）
-// 按当前会话 ID。服务端从不自动恢复已停止的沙箱：只有 `GET /v2/sandboxes/{name}?resume=true` 会恢复（"任何调用都会恢复"
-// 是 SDK 的逻辑），因此观察与校验只用不带 resume 的 GET。
+// Vercel 参数差异：创建体 projectId、按名 ?projectId=、列表 ?project=；
+// 仅 ?resume=true 会恢复沙箱，只读观察严禁带 resume。
 
 const (
-	// callTimeout 是单次平台调用的上限（镜像同步与等待另有总上限：调用方 ctx）。
-	callTimeout = 60 * time.Second
-	// maxRetryAfter 是遵守 429 Retry-After 的最长等待（与 SDK 相同：超过 20 秒不重试）。
+	callTimeout   = 60 * time.Second
 	maxRetryAfter = 20 * time.Second
 )
 
-// apiError 是平台返回的错误：`{"error":{"code","message"}}`。
 type apiError struct {
 	Status     int
 	Code       string
@@ -38,12 +32,10 @@ type apiError struct {
 	RetryAfter time.Duration
 }
 
-// Error 返回平台状态码及已脱敏的错误说明。
 func (e *apiError) Error() string {
 	return fmt.Sprintf("vercel: HTTP %d %s", e.Status, strings.TrimSpace(e.Code+" "+e.Message))
 }
 
-// 错误码（已核实的来自 SDK 与文档；fixture 中出现的标为未核实，见 plan-m7-sandbox-drivers.md "M7-4 实施记录"）。
 const (
 	codeNotFound         = "not_found"
 	codeSandboxStopping  = "sandbox_stopping"
@@ -64,13 +56,12 @@ func isNotFound(err error) bool {
 	return ok && (e.Status == http.StatusNotFound || e.Code == codeNotFound)
 }
 
-// isBusy 报告沙箱正在停止或快照（SDK 在 422 sandbox_stopping / sandbox_snapshotting 时等待后重试）。
 func isBusy(err error) bool {
 	e, ok := asAPI(err)
 	return ok && (e.Code == codeSandboxStopping || e.Code == codeSnapshotting)
 }
 
-// isGone 报告会话已结束（410；SDK 视为沙箱已停止）。快照丢失（snapshot_not_found）不在其中：那表示数据已不可恢复。
+// 410 会话结束视为已停；排除 snapshot_not_found（数据已丢失，不可吞掉）。
 func isGone(err error) bool {
 	e, ok := asAPI(err)
 	return ok && e.Status == http.StatusGone && e.Code != codeSnapshotNotFound
@@ -86,8 +77,7 @@ func isImageNotReady(err error) bool {
 	return ok && e.Code == codeImageNotReady
 }
 
-// isNameTaken 报告创建时名称已存在：OpenAPI 列出 409，SDK 的测试 fixture 返回 400 bad_request "already exists"（两者都按
-// 已存在处理）。
+// 兼容 409 与 400 bad_request "already exists"（OpenAPI 与实际 SDK fixture 差异）。
 func isNameTaken(err error) bool {
 	e, ok := asAPI(err)
 	return ok && (e.Status == http.StatusConflict ||
@@ -111,7 +101,6 @@ func (d *Driver) client() *http.Client {
 	return http.DefaultClient
 }
 
-// endpointURL 组装请求地址：每个请求都带 teamId。
 func endpointURL(t sandbox.Target, path string, q url.Values) string {
 	if q == nil {
 		q = url.Values{}
@@ -120,8 +109,7 @@ func endpointURL(t sandbox.Target, path string, q url.Values) string {
 	return strings.TrimRight(t.Endpoint, "/") + path + "?" + q.Encode()
 }
 
-// do 发送 JSON 请求。429 按 Retry-After（不超过 20 秒）重试，5xx 只对 GET / DELETE 重试两次（400 / 800 毫秒退避，与 SDK
-// 相同）；POST 不在 5xx 时重试（创建、命令不是幂等的，由上层按名称与状态调和）。
+// 429 按 Retry-After 重试；5xx 仅重试 GET/DELETE，POST 非幂等绝不自动重试。
 func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, q url.Values, body, out any) error {
 	var raw []byte
 	if body != nil {
@@ -168,7 +156,6 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 	}
 }
 
-// send 发出一次请求（调用方关闭 Body）。令牌只出现在请求头中，不进入错误与日志。
 func (d *Driver) send(ctx context.Context, t sandbox.Target, method, path string, q url.Values, body []byte, contentType string) (*http.Response, error) {
 	cctx, cancel := context.WithTimeout(ctx, callTimeout)
 	var rd io.Reader
@@ -190,7 +177,7 @@ func (d *Driver) send(ctx context.Context, t sandbox.Target, method, path string
 		cancel()
 		var ue *url.Error
 		if errors.As(err, &ue) {
-			err = ue.Err // 不重复输出带查询参数的地址
+			err = ue.Err
 		}
 		return nil, fmt.Errorf("vercel: %s %s: %w", method, path, err)
 	}
@@ -203,14 +190,12 @@ type cancelBody struct {
 	cancel context.CancelFunc
 }
 
-// Close 关闭响应流并释放单次请求的超时计时器。
 func (b *cancelBody) Close() error {
 	err := b.ReadCloser.Close()
 	b.cancel()
 	return err
 }
 
-// decodeError 解码错误应答；平台在错误信息中回显的 Access Token 被替换掉（AGENTS.md §3.6）。
 func decodeError(resp *http.Response, data []byte, token string) *apiError {
 	e := &apiError{Status: resp.StatusCode}
 	var body struct {
@@ -228,7 +213,7 @@ func decodeError(resp *http.Response, data []byte, token string) *apiError {
 	return e
 }
 
-// apiSandbox 是沙箱（只取用到的字段；时间为 epoch 毫秒）。
+// 时间字段均为 epoch 毫秒。
 type apiSandbox struct {
 	Name               string         `json:"name"`
 	Status             string         `json:"status"` // running | stopping | stopped
@@ -249,7 +234,6 @@ type keepLast struct {
 	DeleteEvicted *bool  `json:"deleteEvicted,omitempty"`
 }
 
-// apiSession 是一次运行（会话 ID 为 sbx_…）。
 type apiSession struct {
 	ID            string      `json:"id"`
 	Status        string      `json:"status"` // pending | running | stopping | stopped | failed | aborted | snapshotting
@@ -259,14 +243,13 @@ type apiSession struct {
 	NetworkPolicy *policyView `json:"networkPolicy"`
 }
 
-// sandboxResponse 是创建、读取与恢复的应答。
 type sandboxResponse struct {
 	Sandbox apiSandbox  `json:"sandbox"`
 	Session *apiSession `json:"session"`
 	Resumed bool        `json:"resumed"`
 }
 
-// policyView 是应答中的网络策略：应答总是旧格式（mode、allowedDomains、allowedCIDRs、deniedCIDRs）。
+// 应答始终返回旧版字段格式，与下发的 networkPolicy 结构不同。
 type policyView struct {
 	Mode           string   `json:"mode"`
 	AllowedDomains []string `json:"allowedDomains"`
@@ -274,8 +257,7 @@ type policyView struct {
 	DeniedCIDRs    []string `json:"deniedCIDRs"`
 }
 
-// networkPolicy 是下发的网络策略（SDK 的格式）：默认拒绝，只按 SNI 放行 Allow 中的域名，Subnets.Deny 优先于所有放行。
-// 从不使用 subnets.allow（会放开全部 DNS 解析，形成 DNS 外传通道；CIDR 放行也绕过 SNI 判定）与 TLS 终止的注入规则。
+// 严禁使用 subnets.allow（放开全部 DNS 形成外传通道且绕过 SNI）与 TLS 终止注入规则。
 type networkPolicy struct {
 	Allow   []string `json:"allow"`
 	Subnets *subnets `json:"subnets,omitempty"`
@@ -285,7 +267,6 @@ type subnets struct {
 	Deny []string `json:"deny,omitempty"`
 }
 
-// matches 报告平台上保存的策略与期望的一致（顺序无关）。读不到策略时视为不一致（宁可多下发一次）。
 func (p networkPolicy) matches(v *policyView) bool {
 	if v == nil || v.Mode != "custom" || len(v.AllowedCIDRs) > 0 {
 		return false
@@ -313,22 +294,18 @@ func sameSet(a, b []string) bool {
 	return true
 }
 
-// commandRecord 是一条命令。ExitCode 为 nil 表示仍在运行。
 type commandRecord struct {
 	ID       string `json:"id"`
 	ExitCode *int   `json:"exitCode"`
 }
 
-// commandResult 是带 wait 执行的命令的结果。
 type commandResult struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
 }
 
-// runWait 在会话中执行命令并等待结束。`wait: true` 的应答是 JSON 行流：先 {command}，最后带退出码的 {command}；出错时
-// {stream:"error", data:{code, message}}。真实 Vercel 的流中没有输出（与 @vercel/sandbox 相同，输出只能经
-// GET …/cmd/{id}/logs 读取，2026-10-26 实测），命令结束后再读一次日志。输出只保留前 64 KiB。
+// 真实 Vercel wait 流不含输出，结束后须再读 /cmd/{id}/logs（上限 64 KiB）。
 func (d *Driver) runWait(ctx context.Context, t sandbox.Target, sessionID string, cmd map[string]any) (commandResult, error) {
 	cmd["wait"] = true
 	raw, err := json.Marshal(cmd)
@@ -366,14 +343,12 @@ func (d *Driver) runWait(ctx context.Context, t sandbox.Target, sessionID string
 	return res, errors.New("vercel: the command stream ended before the command exited")
 }
 
-// commandEvent 是命令流或日志流中的一行。
 type commandEvent struct {
 	Command *commandRecord  `json:"command"`
 	Stream  string          `json:"stream"`
 	Data    json.RawMessage `json:"data"`
 }
 
-// decodeCommandEvent 解析一行；空行返回 nil，{stream:"error"} 返回错误。
 func decodeCommandEvent(line []byte) (*commandEvent, error) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
@@ -394,7 +369,6 @@ func decodeCommandEvent(line []byte) (*commandEvent, error) {
 	return &ev, nil
 }
 
-// commandLogs 读取已结束命令的输出（JSON 行流 {stream, data}）。
 func (d *Driver) commandLogs(ctx context.Context, t sandbox.Target, path string) (stdout, stderr string, err error) {
 	resp, err := d.send(ctx, t, http.MethodGet, path, nil, nil, "")
 	if err != nil {

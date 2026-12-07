@@ -59,31 +59,23 @@ type ProviderDialogProps = {
   tenant: string;
   initial: GatewayProvider | null;
   onClose: () => void;
-  /** 保存成功后（新建时可跳转到详情继续添加账户与模型）。 */
   onSaved?: (provider: GatewayProvider) => void;
 };
 
-/** Sub2API 的 dedicated 级别需要连接分组的数字 ID（external_scope_ref）。 */
 const GROUP_ID_RE = /^[1-9][0-9]{0,18}$/;
 const MANAGEMENT_SCOPES = ["none", "self", "dedicated"] as const;
 
-/**
- * 新建 / 修改自有供应商配置（plugin_key=opengent）或外部模型网关连接（CLIProxyAPI / New API / Sub2API）。种类与上游
- * 供应商创建后不能修改。凭据只写不读：输入框不回显，修改时留空表示保持不变，保存后只显示末 4 位。
- */
 export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);
   const editing = initial !== null;
   const hadManagement = Boolean(initial?.management_base_url);
   const wasDedicated = initial?.management_scope === "dedicated";
-  // 平台是否为插件打开了"允许专属管理"（租户插件视图）；读不到时按未允许处理。
   const plugins = useQuery(gatewayPluginsQuery(tenant));
   const dedicatedAllowed = (key: string) =>
     plugins.data?.items.some(
       (p) => p.plugin_key === key && p.allow_dedicated_management === true,
     ) ?? false;
-  // 新申请 dedicated，或 dedicated 连接改了推理 / 管理地址时，租户管理员要重新输入连接名确认（PR E.5）。
   const attestationNeeded = (v: {
     management_scope: string;
     inference_base_url: string;
@@ -223,10 +215,7 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
   const watchedManagement = useWatch({ control: form.control, name: "management_base_url" });
   const attestation = useWatch({ control: form.control, name: "dedicated_attestation" });
   const native = pluginKey === "opengent";
-  // 第 195 项：只有 New API 与 Sub2API 的连接能确认"后端只有一个上游账户"
   const singleAccountOffered = SINGLE_ACCOUNT_PLUGINS.includes(pluginKey);
-  // self 级别只对提供它的插件（New API）可选；dedicated（全局管理凭据）对三个 connector 提供，但要平台为该插件打开"允许专属管理"
-  // 才能新选（plan §6.1.1）。
   const selfTier = connectorCompat(pluginKey)?.selfTier ?? false;
   const dedicatedTier = connectorCompat(pluginKey)?.dedicatedTier ?? false;
   const canDedicate = dedicatedTier && dedicatedAllowed(pluginKey);
@@ -243,7 +232,6 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       inference_base_url: watchedInference.trim(),
       management_base_url: watchedManagement.trim(),
     });
-  // 确认连接名之前不能提交（输入与名称逐字相同）。
   const attested = !mustAttest || attestation.trim() === watchedName.trim();
   const { errors } = form.formState;
 
@@ -269,7 +257,6 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
             allowed_project_ids: v.allowed_project_ids,
             model_sync: v.model_sync ? "on" : "off",
             auto_disable_missing: v.auto_disable_missing,
-            // 两个细节开关只在自动停用开启时有意义（服务端在关闭时一并关闭）。
             disable_on_empty_list: v.auto_disable_missing && v.disable_on_empty_list,
             notify_email: v.auto_disable_missing && v.notify_email,
             effort_rounding:
@@ -306,7 +293,6 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
       return api.modelGateway.createProvider({
         body: {
           plugin_key: v.plugin_key,
-          // 自有内核只能由 OpenGent 转换（切换类型后不带上外部连接的选择）
           conversion: native ? "opengent" : v.conversion,
           name: v.name,
           status: v.status,
@@ -603,7 +589,6 @@ export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDi
                                 ).map((k) => ({
                                   value: k,
                                   label: t(`modelGateway:managementScope.scopes.${k}`),
-                                  // 平台未允许时不能新选 dedicated（已是 dedicated 的连接保留显示）。
                                   disabled: k === "dedicated" && !canDedicate,
                                 }))}
                                 onChange={(k) => field.onChange(k)}

@@ -19,9 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 )
 
-// TestReadReconciliation 覆盖对账报告的后端记录（usage.reconcile，PR E.6）：self 级别以 PAT 分页读 GET /api/log/self（type=2、时间范围、
-// 每页 100 条），只保留范围内的消费日志与白名单字段；超过 1000 条时只读最近的 1000 条并标注截断；dedicated 改读 GET /api/log/（全部用户）；
-// inference 级别与空范围在发出请求前拒绝；后端拒绝为 management_forbidden。结果与日志中没有日志正文、IP、用户名与 PAT；只调用允许列表。
 func TestReadReconciliation(t *testing.T) {
 	since := time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC)
 	until := since.Add(24 * time.Hour)
@@ -34,7 +31,6 @@ func TestReadReconciliation(t *testing.T) {
 		})
 	}
 	logs = append(logs,
-		// outside the range, another user, a top-up log, a log without a request ID
 		newapitest.LogEntry{UserID: 42, RequestID: "req-before", CreatedAt: since.Add(-time.Second).Unix(), Type: 2},
 		newapitest.LogEntry{UserID: 42, RequestID: "req-at-until", CreatedAt: until.Unix(), Type: 2},
 		newapitest.LogEntry{UserID: 7, RequestID: "req-other-user", CreatedAt: since.Add(time.Hour).Unix(), Type: 2},
@@ -84,7 +80,6 @@ func TestReadReconciliation(t *testing.T) {
 	}
 	assertAllowlisted(t, fake, conn)
 
-	// the administrator's PAT on a dedicated connection reads every user's logs
 	fake.Reset()
 	br, err = conn.ReadReconciliation(ctx, target("nap_ADMIN", modelgateway.TierDedicated), rr)
 	if err != nil || len(br.Requests) != 251 {
@@ -93,14 +88,12 @@ func TestReadReconciliation(t *testing.T) {
 	if reqs := fake.ManagementRequests(); reqs[0].Path != newapi.LogAllPath {
 		t.Fatalf("dedicated path %s", reqs[0].Path)
 	}
-	// a narrow range reads one page
 	fake.Reset()
 	br, err = conn.ReadReconciliation(ctx, target("nap_SELF42", modelgateway.TierSelf), modelgateway.ReconcileRange{Since: since, Until: since.Add(10 * time.Minute)})
 	if err != nil || len(br.Requests) != 10 || len(fake.ManagementRequests()) != 1 {
 		t.Fatalf("narrow: %d %v", len(br.Requests), err)
 	}
 
-	// more than MaxReconcileRequests: the newest 1000 and truncated
 	var many []newapitest.LogEntry
 	for i := range modelgateway.MaxReconcileRequests + 5 {
 		many = append(many, newapitest.LogEntry{UserID: 42, RequestID: fmt.Sprintf("m-%05d", i), CreatedAt: since.Add(time.Duration(i) * time.Second).Unix(), Type: 2})
@@ -116,7 +109,6 @@ func TestReadReconciliation(t *testing.T) {
 		t.Fatalf("truncated: %v %d %d %v", br.Truncated, len(br.Requests), len(big.ManagementRequests()), err)
 	}
 
-	// refused before any request: the inference tier, an empty range, no credential
 	fake.Reset()
 	if _, err := conn.ReadReconciliation(ctx, target("sk-token", modelgateway.TierInference), rr); !errors.Is(err, modelgateway.ErrUnsupported) {
 		t.Fatalf("inference tier: %v", err)
@@ -130,7 +122,6 @@ func TestReadReconciliation(t *testing.T) {
 	if n := len(fake.ManagementRequests()); n != 0 {
 		t.Fatalf("%d refused reads reached the backend", n)
 	}
-	// a PAT without usage:read: 403 → management_forbidden; a failing page fails the read
 	if _, err := conn.ReadReconciliation(ctx, target("nap_NOUSAGE", modelgateway.TierSelf), rr); modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden {
 		t.Fatalf("no usage scope: %v", err)
 	}
@@ -149,9 +140,6 @@ func TestReadReconciliation(t *testing.T) {
 	}
 }
 
-// TestReadReconciliationOptions 覆盖连接的对账选项（第 179、180 项）：默认读整个后端用户的日志、不读 QuotaPerUnit；current_token 先用推理
-// 令牌读它自己的名称，再只读该名称的日志（TokenScoped）；QuotaPerUnit 读 GET /api/status 的 quota_per_unit，没有报告或不是正数时为空；
-// 推理令牌被停用时对账失败。令牌名称与 Key 不进入结果。
 func TestReadReconciliationOptions(t *testing.T) {
 	since := time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC)
 	until := since.Add(24 * time.Hour)
@@ -179,7 +167,6 @@ func TestReadReconciliationOptions(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 
-	// default: the whole backend user, no QuotaPerUnit, no status read
 	br, err := conn.ReadReconciliation(ctx, target, modelgateway.ReconcileRange{Since: since, Until: until})
 	if err != nil || ids(br) != "req-other,req-conn" || br.TokenScoped || br.QuotaPerUnit != "" {
 		t.Fatalf("default: %v %s %+v", err, ids(br), br)
@@ -190,7 +177,6 @@ func TestReadReconciliationOptions(t *testing.T) {
 		}
 	}
 
-	// current token + QuotaPerUnit
 	fake.Reset()
 	cred := modelgateway.Credential{Value: "sk-" + connKey}
 	br, err = conn.ReadReconciliation(ctx, target, modelgateway.ReconcileRange{Since: since, Until: until, CurrentToken: &cred, QuotaPerUnit: true})
@@ -218,7 +204,6 @@ func TestReadReconciliationOptions(t *testing.T) {
 		t.Fatalf("leak in %s", raw)
 	}
 
-	// QuotaPerUnit not reported, or not positive: empty
 	for _, v := range []string{"omit", "0", "-5"} {
 		o := opts
 		o.QuotaPerUnit = v
@@ -232,7 +217,6 @@ func TestReadReconciliationOptions(t *testing.T) {
 		}
 	}
 
-	// a disabled inference token: the token-scoped reconciliation fails (no log read)
 	o := opts
 	o.DisabledTokens = []string{connKey}
 	f := newapitest.New(t, o)

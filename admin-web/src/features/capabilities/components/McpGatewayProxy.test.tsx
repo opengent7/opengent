@@ -317,7 +317,6 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     const updateConfigSpy = vi.spyOn(api.mcpServers, "updateConfig").mockResolvedValue(directMcp);
 
     wrap(<McpDialog tenant="acme" initial={directMcp} onClose={vi.fn()} />);
-    // Wait for Base UI Dialog's initial focus management to settle on the first enabled input.
     await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
     const urlInput = screen.getByLabelText(/地址|URL/);
     await user.clear(urlInput);
@@ -477,12 +476,10 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
 
     wrap(<McpProxyAuditSheet tenant="acme" mcp={GATEWAY_MCP} onClose={vi.fn()} />);
 
-    // 先出现错误态与重试按钮
     await user.click(await screen.findByRole("button", { name: /重试|Retry/ }));
     await screen.findByText("ins_alpha");
     expect(screen.getByText("77 ms")).toBeInTheDocument();
 
-    // 下一页游标分页
     await user.click(screen.getByRole("button", { name: /下一页|Next/ }));
     await screen.findByText("ins_beta");
     expect(listSpy).toHaveBeenLastCalledWith({

@@ -174,7 +174,6 @@ it("requires a reason to reject", async () => {
     }),
   );
   expect(await screen.findByText("原因：uses curl | sh")).toBeVisible();
-  // 被驳回的修订不能构建。
   expect(within(row(2)).queryByRole("button", { name: "构建" })).not.toBeInTheDocument();
 });
 
@@ -337,10 +336,8 @@ describe("publishing", () => {
     expect(rows.map((r) => r.textContent)).toEqual([
       expect.stringMatching(/^rt-1\.4\.0默认linux\/amd64.*未通过检查.*被阻断cib_2$/),
       expect.stringMatching(/^rt-1\.4\.0默认linux\/arm64.*成功cib_1$/),
-      // r2 在 rt-1.5.0 上的构建不属于已发布修订。
       "rt-1.5.0—未构建—",
     ]);
-    // 已发布修订不再显示发布按钮。
     expect(within(row(1)).queryByRole("button", { name: "发布" })).not.toBeInTheDocument();
   });
 

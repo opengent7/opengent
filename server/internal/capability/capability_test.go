@@ -153,7 +153,6 @@ func TestParseCodexPluginWithManifestPaths(t *testing.T) {
 	}
 }
 
-// testRepo 在临时目录中创建 Git 仓库：main 分支两个提交，标签 v1 指向第一个提交，带插件市场清单。
 func testRepo(t *testing.T) (dir, first, second string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -241,7 +240,6 @@ func TestGitURLAndAddressChecks(t *testing.T) {
 	if _, err := ValidateGitURL("https://github.com/o/r.git"); err != nil {
 		t.Fatal(err)
 	}
-	// 连接时的地址检查（覆盖 DNS 解析到内网的情况）。
 	dial := publicDialer()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

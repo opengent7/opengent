@@ -14,13 +14,11 @@ import (
 	"time"
 )
 
-// connectOnlyProxy 与出站代理一样只接受 HTTP CONNECT：其他请求回 405 并关闭连接。
 type connectOnlyProxy struct {
 	mu       sync.Mutex
 	connects []string
 	others   int
-	// refuse 是先拒绝的 CONNECT 次数（403，模拟出站策略尚未下发）；小于 0 表示一直拒绝。
-	refuse int
+	refuse   int
 }
 
 func (p *connectOnlyProxy) serve(t *testing.T) string {
@@ -78,8 +76,6 @@ func (p *connectOnlyProxy) handle(c net.Conn) {
 	_, _ = io.Copy(c, up)
 }
 
-// TestPutSegmentTunnelsHTTPObjectStoreThroughConnect：http:// 的对象存储（例如本地 Silo / MinIO）也经出站代理的
-// CONNECT 隧道上传；按转发代理发送绝对 URI 会被出站代理拒绝。
 func TestPutSegmentTunnelsHTTPObjectStoreThroughConnect(t *testing.T) {
 	var got int
 	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,8 +104,6 @@ func TestPutSegmentTunnelsHTTPObjectStoreThroughConnect(t *testing.T) {
 	}
 }
 
-// TestPutSegmentRetriesWhileEgressPolicyIsPending：实例刚连上隧道时出站策略还没下发，代理先拒绝 CONNECT；
-// 上传按退避重试直到放行。一直被拒绝时在重试窗口结束后失败。
 func TestPutSegmentRetriesWhileEgressPolicyIsPending(t *testing.T) {
 	store := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }))
 	defer store.Close()

@@ -1,8 +1,5 @@
 //go:build integration
 
-// 管理员配置的出站地址的红线（AGENTS.md §3.6：云元数据地址在任何规则下都不能放行）：保存时拒绝云元数据、链路本地等地址的各种
-// 写法（ADDRESS_NOT_ALLOWED，带字段），凭据代换路径 `/p/` 在转发时拒绝此前保存的此类地址，并在连接前拒绝解析到这些地址的域名
-// （DNS 重绑定）。回环与内网地址按各接口原有规则允许（私有化部署）。
 package test
 
 import (
@@ -35,7 +32,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// forbiddenURLs 是云元数据 / 链路本地地址的各种写法。
 var forbiddenURLs = []string{
 	"http://169.254.169.254/latest",
 	"http://[::ffff:169.254.169.254]/v1",
@@ -72,7 +68,6 @@ func TestOutboundAddressRedLine(t *testing.T) {
 	defer upstream.Close()
 	port := upstream.URL[strings.LastIndex(upstream.URL, ":")+1:]
 
-	// 1. 保存时拒绝
 	models := []map[string]any{{"slug": "gpt-test"}}
 	for _, u := range forbiddenURLs {
 		expectAddressNotAllowed(t, "create provider "+u, c.do(http.MethodPost, "/model-providers", map[string]any{
@@ -83,45 +78,38 @@ func TestOutboundAddressRedLine(t *testing.T) {
 		"type": "openai", "name": "redline", "base_url": upstream.URL + "/v1", "api_key": "sk-REDLINE-PROVIDER-KEY",
 		"models": models, "allowed_project_ids": []string{w.p1},
 	}, bearer(w.adminA), h)
-	expect(t, r, http.StatusCreated, "") // 回环（私有化部署的内网供应商）允许
+	expect(t, r, http.StatusCreated, "")
 	providerID := r.str("id")
 	for _, u := range forbiddenURLs {
 		expectAddressNotAllowed(t, "update provider "+u, c.do(http.MethodPatch, "/model-providers/"+providerID, map[string]any{"base_url": u}, bearer(w.adminA), h), "base_url")
 	}
-	// 修改仍然只限本租户的租户管理员：成员 403，其他租户 404。
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+providerID, map[string]any{"base_url": upstream.URL}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+providerID, map[string]any{"base_url": upstream.URL}, bearer(w.adminA), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 模型网关连接（自有类型的上游地址与外部连接的推理地址）
 	expectAddressNotAllowed(t, "gateway upstream", c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "gw-bad", "upstream_provider": "anthropic", "upstream_base_url": "http://[::ffff:a9fe:a9fe]/",
 	}, bearer(w.adminA), h), "upstream_base_url")
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "gw-loop", "upstream_provider": "anthropic", "upstream_base_url": "http://127.0.0.1:9/",
-	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT") // 回环：模型网关自己的规则
+	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 沙箱平台地址
 	r = c.do(http.MethodPost, "/targets", map[string]any{"name": "osb-bad", "type": "sandbox", "sandbox": map[string]any{
 		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://169.254.169.254:8090", "max_concurrency": 2,
 	}}, bearer(w.adminA), h)
 	expectAddressNotAllowed(t, "sandbox endpoint", r, "sandbox.endpoint")
-	// K8s API Server
 	k8sTarget := c.do(http.MethodPost, "/targets", map[string]any{"name": "api-bad", "type": "kubernetes", "access_mode": "api"}, bearer(w.adminA), h).str("id")
 	expectAddressNotAllowed(t, "k8s api server", c.do(http.MethodPut, "/targets/"+k8sTarget+"/k8s-credential", map[string]any{
 		"kind": "token", "api_server": "https://169.254.169.254:6443", "ca_pem": "x", "token": "t",
 	}, bearer(w.adminA), h), "api_server")
-	// SSH 安装主机
 	r = c.do(http.MethodPost, "/targets", map[string]any{"name": "ssh-bad", "type": "ssh"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	expectAddressNotAllowed(t, "ssh host", c.do(http.MethodPost, "/targets/"+r.str("id")+"/ssh-installs", map[string]any{
 		"host": "169.254.169.254", "username": "root", "password": "pw",
 	}, bearer(w.adminA), h), "host")
-	// OIDC issuer
 	expectAddressNotAllowed(t, "oidc issuer", c.do(http.MethodPut, "/tenants/"+w.slugA+"/sso", map[string]any{
 		"issuer": "https://metadata.google.internal", "client_id": "opengent", "client_secret": "s", "role_mappings": []any{}, "enabled": false,
 	}, bearer(w.adminA)), "issuer")
 
-	// 2. 转发时拒绝：真实组装的代换端点
 	proxy, err := app.NewCredentialProxy(&config.Gateway{
 		Tunnel:  config.Tunnel{ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
@@ -129,7 +117,6 @@ func TestOutboundAddressRedLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 组装的 Transport 是红线 Transport。
 	req, _ := http.NewRequest(http.MethodGet, "http://metadata.google.internal/computeMetadata/v1/", nil)
 	if _, err := proxy.Transport.RoundTrip(req); !errors.Is(err, egress.ErrForbiddenDestination) {
 		t.Fatalf("the assembled transport must refuse metadata hosts: %v", err)
@@ -196,7 +183,6 @@ func TestOutboundAddressRedLine(t *testing.T) {
 	if code, _ := call(); code != http.StatusOK || hits.Load() != 1 {
 		t.Fatalf("loopback provider: %d, upstream hits %d", code, hits.Load())
 	}
-	// 此前保存的红线地址：403，不连接。
 	for _, u := range forbiddenURLs {
 		setBaseURL(u)
 		if code, body := call(); code != http.StatusForbidden || !strings.Contains(body, "model provider address is not allowed") {
@@ -204,7 +190,6 @@ func TestOutboundAddressRedLine(t *testing.T) {
 		}
 	}
 
-	// 3. DNS 重绑定：域名在连接时解析到云元数据地址
 	direct := http.DefaultTransport.(*http.Transport).Clone()
 	direct.Proxy = nil
 	proxy.Transport = egress.GuardTransport(direct, func(_ context.Context, host string) ([]netip.Addr, error) {
@@ -218,7 +203,6 @@ func TestOutboundAddressRedLine(t *testing.T) {
 		}
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	})
-	// 域名本身不是红线地址：保存通过，转发时在连接前拒绝。
 	for _, host := range []string{"rebind.test", "mixed.test"} {
 		expect(t, c.do(http.MethodPatch, "/model-providers/"+providerID, map[string]any{"base_url": "http://" + host + ":" + port + "/v1"}, bearer(w.adminA), h), http.StatusOK, "")
 		if code, body := call(); code != http.StatusForbidden || !strings.Contains(body, "model provider address is not allowed") {
@@ -233,7 +217,6 @@ func TestOutboundAddressRedLine(t *testing.T) {
 		t.Fatalf("name resolving to loopback: %d, upstream hits %d", code, hits.Load())
 	}
 
-	// 被拒绝的请求记为 denied（只有元数据）。
 	time.Sleep(300 * time.Millisecond)
 	var denied int
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {

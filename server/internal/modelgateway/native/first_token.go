@@ -12,9 +12,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// maxPreambleBytes caps how much SSE preamble (events before the first content delta)
-// is held back while FirstTokenTimeout is armed (D-124). Once exceeded, we release the
-// stream rather than buffering unbounded memory.
+// Exceeding cap releases the stream instead of buffering unbounded memory.
 const maxPreambleBytes = 64 << 10
 
 const (
@@ -23,10 +21,7 @@ const (
 	gateTimedOut int32 = 2
 )
 
-// firstTokenGate arms a timer before an upstream streaming request starts and disarms it
-// once the first content delta (text, reasoning, or tool call) arrives (D-124).
-// A single atomic state guarantees that timeout cancellation and preamble release have
-// strictly one winner — a released stream can never be canceled later by the timer.
+// Single atomic state guarantees timeout cancel and preamble release have one winner — a released stream is never canceled.
 type firstTokenGate struct {
 	timer *time.Timer
 	state atomic.Int32
@@ -52,8 +47,7 @@ func (g *firstTokenGate) stop() {
 	}
 }
 
-// disarm transitions the gate from open to released and reports true if the timer had ALREADY
-// won and canceled the upstream request — in which case we must NOT flush a truncated stream.
+// Returns true if the timer already won and canceled upstream — caller must NOT flush a truncated stream.
 func (g *firstTokenGate) disarm() bool {
 	if g == nil || g.timer == nil {
 		return false
@@ -69,18 +63,12 @@ func (g *firstTokenGate) expired() bool {
 	return g != nil && g.state.Load() == gateTimedOut
 }
 
-// slowStartError builds the retryable SlowStart error returned when FirstTokenTimeout
-// expires before any content delta is emitted (Wrote stays false so Dispatch fails over).
 func slowStartError(status int) *modelgateway.Error {
 	e := modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, status, context.DeadlineExceeded)
 	e.SlowStart = true
 	return e
 }
 
-// holdUntilFirstContent buffers SSE preamble events (such as message_start / response.created)
-// until the first content delta arrives, the stream ends, maxPreambleBytes is reached, or the
-// first-token timer expires (D-124). Returns the buffered bytes to replay to the client and the
-// timestamp when content was first observed.
 func holdUntilFirstContent(
 	parentCtx context.Context,
 	gate *firstTokenGate,
@@ -135,8 +123,7 @@ func holdUntilFirstContent(
 				clear(preamble.Bytes())
 				return nil, time.Time{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, status, nil)
 			}
-			// EOF after preamble alone (no content and no terminal completion event) is an empty/aborted
-			// pre-first-byte response; return a retryable upstream error so Dispatch fails over cleanly.
+			// Preamble-only EOF (no content, no terminal event) fails over as retryable before writing bytes.
 			if !probe.HasContent() && !probe.Whole() {
 				clear(preamble.Bytes())
 				return nil, time.Time{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, status, nil)

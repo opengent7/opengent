@@ -164,7 +164,6 @@ func TestBlockBatcherFailedFlushRemainsBounded(t *testing.T) {
 		close(done)
 	}()
 	<-entered
-	// 同键增量必须保留；不同的新键不能越过仍由 in-flight 占位占用的 2000 键上限。
 	for i := range MaxBlockKeys {
 		c.Add(line(fmt.Sprintf("existing-%04d.example", i)))
 		c.Add(line(fmt.Sprintf("new-%04d.example", i)))

@@ -1,17 +1,5 @@
-// Package native 是模型网关的自有内核插件（plugin_key=opengent，plugin_kind=native，D-077）：按 Host 解析出的
-// Upstream（BaseURL、协议、上游模型、本次授权的凭据）发起上游请求。客户端协议与上游协议相同时同协议直通（只改写
-// model 与认证头），不同时经 modelgateway/translate 在内存中做协议转换（D-078）；流式与非流式都支持，用量由
-// modelgateway/meter 从上游原始字节提取（D-076 白名单）。
-//
-// 外部 connector（modelgateway/connector）复用同一数据通道：经 Options.UserAgent 与 Options.RequestHeaders 设置自己的
-// User-Agent 与关联头，认证头由 connector 固定（Credential.Header）。
-//
-// 正文红线：请求与响应正文只在内存中读取与改写，不进入 CallResult、日志与错误；上游的错误正文只在内存中按错误类型
-// 分类，不回显给客户端（由 Host 用 WriteError 写 OpenGent 的固定文案）。
-//
 // 来源：同协议直通重写自 yetone/magpie internal/gateway/gateway.go 的 passthrough / forwardOnce / forward
-// @588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），只保留设认证头、anthropic-version / anthropic-beta
-// 透传、按路由改写 model、首字节前伪 200 判定、单请求自适应 thinking 兼容重试（be55c4542）与流式复制；认证头选择来自上游 f8214ec9（auth.go）。
+// @588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）；认证头选择源自 f8214ec9（auth.go）。
 package native
 
 import (
@@ -36,40 +24,27 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// PluginKey 是自有内核在插件注册中的稳定 key。
 const PluginKey = "opengent"
 
-// Version 是自有内核的派生版本（契约 og-model-gateway-plugin-v1）。
 const Version = "1.0.0-magpie.588ad98b8aa4"
 
-// defaultAnthropicVersion 是客户端没有给出 anthropic-version 时发给 Anthropic 上游的版本。
 const defaultAnthropicVersion = "2023-06-01"
 
-// copyChunk 是流式复制的缓冲大小。
 const copyChunk = 32 << 10
 
-// Options 配置插件。
 type Options struct {
-	// Client 是访问上游的 HTTP 客户端（Host 注入，出站策略在其 Transport 上）；nil 时用不跟随重定向的默认客户端。
-	// 不设 Client.Timeout：流式回复可以很长，期限由调用方的 ctx 决定。
+	// 不应设 Timeout（流式回复靠 ctx 控制）；nil 时使用不跟随重定向的默认客户端。
 	Client *http.Client
-	// Clock 用于 Retry-After、健康检查时间与转换后回复的时间；nil 时用系统时钟。
-	Clock clock.Clock
-	// Logger 只记录协议、状态码、错误分类与耗时；nil 时不记录。
-	Logger *slog.Logger
-	// ProbeTimeout 是 ValidateConnection / Health 的上限；0 时为 10 秒。
+	Clock  clock.Clock
+	// 仅记录协议、状态码、错误分类与耗时，严禁记录正文或凭据。
+	Logger       *slog.Logger
 	ProbeTimeout time.Duration
-	// UserAgent 是发往上游的 User-Agent；为空时为 opengent-model-gateway/<Version>。
-	UserAgent string
-	// RequestHeaders 返回本次调用要追加到上游请求上的头（外部 connector 用它发请求 / 尝试的关联 ID）；nil 时不追加。
-	// 只能是不透明的元数据：不得包含正文派生的内容与凭据（认证头由 setAuth 写入，这里写的同名头会被覆盖）。
+	UserAgent    string
+	// 仅追加不透明关联头（不含正文或凭据，认证头会被 setAuth 覆盖）。
 	RequestHeaders func(req modelgateway.CallRequest) http.Header
-	// TraceHeader 是上游在响应头报告自己请求 ID 的头（外部 connector 声明，如 New API 的 X-Oneapi-Request-Id）；非空时优先读取它，
-	// 缺失或未声明时按 D-076 / D-122 白名单回退读取 `request-id` 与 `x-request-id`（均经 CleanTraceID 清理后放进 CallResult.BackendTraceID）。
-	TraceHeader string
+	TraceHeader    string
 }
 
-// Plugin 是自有内核。它不保存任何请求之间的状态（路由、账户与粘连状态由 Host 按租户持有）。
 type Plugin struct {
 	client  *http.Client
 	clock   clock.Clock
@@ -82,7 +57,6 @@ type Plugin struct {
 
 var _ modelgateway.Plugin = (*Plugin)(nil)
 
-// New 创建自有内核插件。
 func New(opt Options) *Plugin {
 	p := &Plugin{client: opt.Client, clock: opt.Clock, logger: opt.Logger, probe: opt.ProbeTimeout, agent: opt.UserAgent, headers: opt.RequestHeaders, trace: opt.TraceHeader}
 	if p.agent == "" {
@@ -103,7 +77,6 @@ func New(opt Options) *Plugin {
 	return p
 }
 
-// Manifest 返回自有内核的注册信息（plan §6.1）。
 func (p *Plugin) Manifest() modelgateway.Manifest {
 	return modelgateway.Manifest{
 		PluginKey: PluginKey, Version: Version, Kind: modelgateway.KindNative,
@@ -115,11 +88,8 @@ func (p *Plugin) Manifest() modelgateway.Manifest {
 	}
 }
 
-// CompatibilityRef 是自有内核在插件目录（modelgateway/catalog）中的兼容性记录：Magpie 上游提交与已验证能力。
 const CompatibilityRef = "compatibility/opengent.json"
 
-// 模型发现（ListModels）的上限：上游模型目录最多读取的字节数，模型 ID 与显示名的最大长度（与模型目录条目的
-// backend_model / display_name 一致）。
 const (
 	maxModelsBody     = 8 << 20
 	maxModelIDLen     = 256
@@ -129,8 +99,6 @@ const (
 
 var _ modelgateway.ModelsPlugin = (*Plugin)(nil)
 
-// ListModels 见 modelgateway.ModelsPlugin：GET v1/models（或自定义 up.ModelsURL / versioned 基址下的 /models；Anthropic
-// 上游带 limit=1000），只取每项的 id、显示名与上下文长度。非 2xx 按状态分类；上游正文不进入错误与日志。
 func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]modelgateway.UpstreamModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.probe)
 	defer cancel()
@@ -194,8 +162,6 @@ func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]mo
 	return models, nil
 }
 
-// modelText reports whether s is non-empty printable text of at most limit bytes (a model ID or name that can
-// go into the catalog as is).
 func modelText(s string, limit int) bool {
 	if s == "" || len(s) > limit || !utf8.ValidString(s) {
 		return false
@@ -208,7 +174,6 @@ func modelText(s string, limit int) bool {
 	return true
 }
 
-// Call 见 modelgateway.Plugin。
 func (p *Plugin) Call(ctx context.Context, req modelgateway.CallRequest, w http.ResponseWriter) (modelgateway.CallResult, error) {
 	start := p.clock.Now()
 	client := req.Protocol
@@ -231,9 +196,6 @@ func (p *Plugin) Call(ctx context.Context, req modelgateway.CallRequest, w http.
 	return res, err
 }
 
-// passthrough sends the client's request on the same protocol: the route's model, one credential header,
-// anthropic-version / anthropic-beta as the client sent them; the reply is copied to the client byte for byte
-// as it streams, its usage read on the way (meter).
 func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, w http.ResponseWriter) (result modelgateway.CallResult, rerr error) {
 	up := req.Upstream
 	method := req.Method
@@ -246,7 +208,7 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 	}
 	parentCtx := ctx
 	ctx, cancel := context.WithCancel(parentCtx)
-	defer cancel() // whatever ends the call ends the upstream's request with it
+	defer cancel()
 	var gate *firstTokenGate
 	if req.Meta.Stream && req.FirstTokenTimeout > 0 {
 		gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
@@ -308,7 +270,6 @@ handleOK:
 			if parentCtx.Err() != nil {
 				return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
 			}
-			// Zero bytes have been written to the client; classify early SSE read failure as retryable so Dispatch fails over cleanly.
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(perr))
 		}
 		if errPayload != nil {
@@ -337,7 +298,6 @@ handleOK:
 			if parentCtx.Err() != nil {
 				return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
 			}
-			// Zero bytes have been written to the client; classify early response read failure as retryable so Dispatch fails over cleanly.
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(perr))
 		}
 		if pe := pseudo200JSONError(peeked, res.Header.Get("Retry-After"), p.clock); pe != nil {
@@ -385,9 +345,7 @@ handleOK:
 		return out, modelgateway.NewError(modelgateway.ErrorLoopDetected, res.StatusCode, nil)
 	}
 	if cerr != nil && delivered && !out.StreamFailed {
-		// the reply's end and its usage had already reached the client when the copy failed: the client
-		// closed the stream as soon as it had the last event (Codex does, after response.completed), before
-		// the upstream's own end ([DONE], EOF) was read. The reply was served whole, not aborted.
+		// Full reply + usage already flushed before client closed (e.g. Codex after response.completed); treat as complete, not abort.
 		cerr = nil
 		out.Complete = true
 	} else {
@@ -399,21 +357,15 @@ handleOK:
 	case cerr != nil:
 		return out, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
 	case out.StreamFailed, sniff.Truncated():
-		// an error event, or an Anthropic / Responses stream that closed before its terminal event: the
-		// answer was cut mid-way, a stream failure like a lost connection (the tokens read stay partial)
 		return out, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
 	}
 	return out, nil
 }
 
-// translated serves a client of protocol client from an upstream of another protocol: the request is parsed
-// and built again in memory (translate), the upstream always asked to stream, and its reply translated back
-// as a stream or collected whole for a non-streaming client.
 func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req modelgateway.CallRequest, w http.ResponseWriter) (result modelgateway.CallResult, rerr error) {
 	up := req.Upstream
 	if !translate.Supported(client, up.Protocol) || (req.Method != "" && req.Method != http.MethodPost) ||
 		strings.Trim(req.Path, "/") != translate.Path(client) {
-		// only the inference endpoint is translated (count_tokens, model lists… are not)
 		return modelgateway.CallResult{}, modelgateway.ErrUnsupported
 	}
 	ir, err := translate.ParseRequest(client, req.Body)
@@ -446,8 +398,7 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 	}
 	// the client's own anthropic-* headers are for its protocol, not the upstream's
 	res, err := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, p.extra(req), body, true)
-	// RoundTripper may still read the request body after returning response headers.
-	// Keep its backing bytes immutable until the transport releases them, including GetBody replays.
+	// Do not clear(body): RoundTripper may still read body/GetBody after returning headers.
 	if err != nil {
 		if gate.expired() {
 			return modelgateway.CallResult{}, slowStartError(0)
@@ -491,8 +442,7 @@ handleTranslatedOK:
 	defer p.traceInto(&result, res.Header)
 	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
 		gate.stop()
-		// Upstream ignored stream:true: check for a pseudo-200 JSON error body so
-		// route.Dispatch can fail over on rate-limit/auth/overload errors (D-122).
+		// Upstream ignored stream:true; check pseudo-200 JSON error before writing bytes.
 		peeked, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
 		if pe := pseudo200JSONError(peeked, res.Header.Get("Retry-After"), p.clock); pe != nil {
 			clear(peeked)
@@ -510,7 +460,6 @@ handleTranslatedOK:
 		if parentCtx.Err() != nil {
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
 		}
-		// Zero bytes have been written to the client; classify early SSE read failure as retryable so Dispatch fails over cleanly.
 		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(perr))
 	}
 	if errPayload != nil {
@@ -625,7 +574,6 @@ handleTranslatedOK:
 		return out, p.streamError(ctx, terr)
 	}
 	if !trOut.Said {
-		// Pre-first-byte empty translated reply (no text or tool call): retryable before writing to client (D-122).
 		out.StatusCode = res.StatusCode
 		out.Complete = false
 		return out, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
@@ -637,8 +585,6 @@ handleTranslatedOK:
 	return out, p.streamError(ctx, werr)
 }
 
-// streamError is the class of a translated reply's failure: the client gone, or the upstream's stream failed
-// or cut short.
 func (p *Plugin) streamError(ctx context.Context, err error) error {
 	switch {
 	case err == nil:
@@ -649,9 +595,6 @@ func (p *Plugin) streamError(ctx context.Context, err error) error {
 	return modelgateway.NewError(modelgateway.ErrorUpstreamStream, http.StatusOK, nil)
 }
 
-// traceInto sets the call's backend trace ID from the upstream's reply headers (Options.TraceHeader,
-// falling back to standard request-id / x-request-id per D-076 / D-122), on a success and an error
-// reply alike; it runs as the call returns.
 func (p *Plugin) traceInto(out *modelgateway.CallResult, h http.Header) {
 	if p.trace != "" {
 		if id := modelgateway.CleanTraceID(h.Get(p.trace)); id != "" {
@@ -667,7 +610,6 @@ func (p *Plugin) traceInto(out *modelgateway.CallResult, h http.Header) {
 	}
 }
 
-// extra is the headers Options.RequestHeaders adds to this call's upstream request (none by default).
 func (p *Plugin) extra(req modelgateway.CallRequest) http.Header {
 	if p.headers == nil {
 		return nil
@@ -675,10 +617,7 @@ func (p *Plugin) extra(req modelgateway.CallRequest) http.Header {
 	return p.headers(req)
 }
 
-// send makes the upstream request: rest joined under the upstream's base, the one credential header, the
-// client's anthropic-version / anthropic-beta to an Anthropic upstream, the plugin's own extra headers; no
-// other client header goes on (its placeholder credential, cookies and client fingerprints stay behind).
-// Errors carry no address or body.
+// Security invariant: forwards only upstream credential, anthropic-version/beta, and plugin extra headers; never client auth/cookies/fingerprints.
 func (p *Plugin) send(ctx context.Context, method string, up modelgateway.Upstream, rest, query string,
 	in, extra http.Header, body []byte, stream bool,
 ) (*http.Response, error) {
@@ -748,7 +687,6 @@ func (p *Plugin) sendDirect(ctx context.Context, method string, up modelgateway.
 	return res, nil
 }
 
-// unreachable keeps only whether err was a deadline, for errors.Is, without its text.
 func unreachable(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return context.DeadlineExceeded
@@ -756,13 +694,7 @@ func unreachable(err error) error {
 	return nil
 }
 
-// joinEndpoint joins rest under base using either Magpie's versioned rule (D-124) or legacy joinUnder.
-// Under PathStyle=="versioned":
-//   - chat / responses bases that already carry a path prefix (e.g. /v1, /api/paas/v4, /api/v3, /v1beta/openai)
-//     have a leading "v1/" stripped from rest so /chat/completions, /responses, and /models append directly
-//     under the vendor's version segment without mis-inserting /v1.
-//   - chat / responses bases with an empty root path append rest verbatim (v1/chat/completions, etc.).
-//   - anthropic bases are root URLs (or /v1) and append v1/messages without doubling /v1.
+// "versioned" preserves vendor path prefixes (/api/paas/v4, /v1beta/openai) by stripping leading "v1/" on chat/responses when base has a path.
 func joinEndpoint(base *url.URL, proto wire.Protocol, pathStyle, rest, query string) (*url.URL, bool) {
 	if pathStyle != "versioned" {
 		return joinUnder(base, rest, query)
@@ -783,7 +715,7 @@ func joinEndpoint(base *url.URL, proto wire.Protocol, pathStyle, rest, query str
 		if prefix != "" && strings.HasPrefix(rest, "v1/") {
 			rest = strings.TrimPrefix(rest, "v1/")
 		}
-	default: // Anthropic
+	default:
 		if strings.HasSuffix(prefix, "/v1") && (rest == "v1" || strings.HasPrefix(rest, "v1/")) {
 			prefix = strings.TrimSuffix(prefix, "/v1")
 		}
@@ -793,9 +725,6 @@ func joinEndpoint(base *url.URL, proto wire.Protocol, pathStyle, rest, query str
 	return &u, true
 }
 
-// joinUnder joins rest (a path relative to the base, without "." or ".." segments) and query under base.
-// Inference paths carry their own v1/ (v1/messages, v1/responses…); a base that already ends in /v1 — the
-// form OpenAI-compatible endpoints and model providers are usually configured with — is not doubled.
 func joinUnder(base *url.URL, rest, query string) (*url.URL, bool) {
 	rest = strings.TrimPrefix(rest, "/")
 	for _, seg := range strings.Split(rest, "/") {
@@ -816,11 +745,7 @@ func joinUnder(base *url.URL, rest, query string) (*url.URL, bool) {
 	return &u, true
 }
 
-// copyFlush copies the reply to the client, flushing each chunk as it comes so a stream reaches the client as
-// it streams. A write that fails (the client gone) ends it. delivered reports whether settled (nil: never)
-// said the reply's end was in what had been written and flushed to a client still there — its request
-// (ctx) not yet ended when the chunk was written — before the copy failed: a client that went away after
-// that had the whole reply.
+// delivered is true only when settled became true on a chunk flushed while ctx was still active.
 func copyFlush(ctx context.Context, w http.ResponseWriter, r io.Reader, settled func() bool, guard *loopguard.Guard) (delivered, looped bool, err error) {
 	rc := http.NewResponseController(w)
 	buf := make([]byte, copyChunk)
@@ -853,8 +778,6 @@ func copyFlush(ctx context.Context, w http.ResponseWriter, r io.Reader, settled 
 
 const loopDetectedMessage = "the model reply entered a repetition loop and was stopped by the gateway"
 
-// writeLoopErrorEvent appends a protocol-native SSE error event with OpenGent's fixed message
-// when loop_guard aborts a passthrough stream mid-reply (D-122).
 func writeLoopErrorEvent(w http.ResponseWriter, proto wire.Protocol) {
 	rc := http.NewResponseController(w)
 	var payload string
@@ -870,7 +793,6 @@ func writeLoopErrorEvent(w http.ResponseWriter, proto wire.Protocol) {
 	_ = rc.Flush()
 }
 
-// ValidateConnection 用上游的模型列表（GET v1/models）校验地址与凭据。
 func (p *Plugin) ValidateConnection(ctx context.Context, up modelgateway.Upstream) error {
 	status, err := p.probeModels(ctx, up)
 	if err != nil {
@@ -882,7 +804,6 @@ func (p *Plugin) ValidateConnection(ctx context.Context, up modelgateway.Upstrea
 	return nil
 }
 
-// Health 用同样的探测判断上游健康：2xx 正常；凭据被拒、限流与其他 4xx 为降级；5xx 与不可达为不可用。
 func (p *Plugin) Health(ctx context.Context, up modelgateway.Upstream) (modelgateway.Health, error) {
 	status, err := p.probeModels(ctx, up)
 	h := modelgateway.Health{CheckedAt: p.clock.Now()}

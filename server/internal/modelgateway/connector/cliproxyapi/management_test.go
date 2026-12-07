@@ -50,10 +50,6 @@ func dedicated(base *url.URL, key string) modelgateway.ManagementTarget {
 	return modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierDedicated, Credential: modelgateway.Credential{Value: key}}
 }
 
-// TestDedicatedReads 覆盖 dedicated 级别的三项读取（PR E.5）：级别探测确认管理密钥（全局凭据）；accounts.read 分页读凭据列表，只保留
-// 摘要 ID、脱敏标签、供应商、类型、状态、时间与次数；quota.read 只保留格式固定的水位信号；usage.read 只有进程启动以来的请求数；版本取自
-// X-CPA-VERSION。邮箱、id_token 声明、account（API Key 原文）、project_id、path、status_message、note 不出现在结果与日志中。
-// 管理密钥以 bcrypt 摘要（secret-key）或明文环境变量（MANAGEMENT_PASSWORD）配置都可用。只调用允许列表；永远不可达的端点不在其中。
 func TestDedicatedReads(t *testing.T) {
 	for name, opt := range map[string]cliproxyapitest.Options{
 		"bcrypt secret-key":   {ManagementKeyHash: cliproxyapitest.HashKey(t, mgmtKey), Credentials: credentials(230)},
@@ -125,8 +121,6 @@ func TestDedicatedReads(t *testing.T) {
 	}
 }
 
-// TestDedicatedFailures 覆盖失败：只有 dedicated 目标能读（inference / self 目标为 unsupported，不发请求）；远程管理关闭 403 →
-// management_forbidden（不计失败）；版本不同带警告。
 func TestDedicatedFailures(t *testing.T) {
 	ctx := context.Background()
 	fake := cliproxyapitest.New(t, cliproxyapitest.Options{ManagementKey: mgmtKey, RemoteManagementDisabled: true, Credentials: credentials(1)})
@@ -154,9 +148,6 @@ func TestDedicatedFailures(t *testing.T) {
 	}
 }
 
-// TestIPBanNeverReached 覆盖 CLIProxyAPI 的 IP 封禁（同一客户端连续 5 次密钥错误封禁 30 分钟）：connector 对同一地址最多发出 4 次连续
-// 被拒的请求——前 3 次任意凭据，第 4 次只允许此前没有失败过的凭据——之后在本地拒绝（management_forbidden），后端从不封禁；正确的
-// 凭据在计数达到上限之前成功会清零计数。
 func TestIPBanNeverReached(t *testing.T) {
 	ctx := context.Background()
 	fake := cliproxyapitest.New(t, cliproxyapitest.Options{ManagementKeyHash: cliproxyapitest.HashKey(t, mgmtKey), Credentials: credentials(1)})
@@ -164,7 +155,6 @@ func TestIPBanNeverReached(t *testing.T) {
 	base, _ := url.Parse(fake.URL)
 	sent := func() int { return len(fake.ManagementRequests()) }
 
-	// two failures, then the right key clears the count
 	for range 2 {
 		if _, err := conn.ListAccounts(ctx, dedicated(base, "wrong-1")); modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden {
 			t.Fatal(err)
@@ -173,7 +163,6 @@ func TestIPBanNeverReached(t *testing.T) {
 	if _, err := conn.ListAccounts(ctx, dedicated(base, mgmtKey)); err != nil {
 		t.Fatal(err)
 	}
-	// the same wrong key: three attempts reach the backend, the fourth is refused locally
 	for range 6 {
 		if _, err := conn.ProbeScope(ctx, dedicated(base, "wrong-2")); modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden {
 			t.Fatal(err)
@@ -182,7 +171,6 @@ func TestIPBanNeverReached(t *testing.T) {
 	if got := sent(); got != 3+3 {
 		t.Fatalf("%d requests reached the backend", got)
 	}
-	// a new key gets one more try (the fourth failure), then the address is paused even for the right key
 	if _, err := conn.ProbeScope(ctx, dedicated(base, "wrong-3")); modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden {
 		t.Fatal(err)
 	}

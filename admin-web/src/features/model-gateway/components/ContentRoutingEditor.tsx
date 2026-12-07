@@ -29,11 +29,6 @@ type ContentRoutingEditorProps = {
   onChange: (next: RouteContentRouting | undefined) => void;
 };
 
-/**
- * Magpie-style visual sentence-pill Content Routing Rules & optional native Decision Model editor.
- * Preserves stable `target_member_ref` (member ID) whenever available so reordering or disabling
- * members does not silently retarget rules (D-124).
- */
 let ruleKeySeq = 0;
 function nextRuleKey(): string {
   ruleKeySeq += 1;
@@ -52,7 +47,6 @@ export function ContentRoutingEditor({
   const decisionModel = value?.decision_model;
   const [ruleIds, setRuleIds] = useState<string[]>(() => rules.map(() => nextRuleKey()));
   const [rawKeywords, setRawKeywords] = useState<Record<string, string>>({});
-  // Ensure every rendered rule has a stable key even when value changes externally.
   const stableKeys = ruleIds.slice(0, rules.length);
   while (stableKeys.length < rules.length) {
     stableKeys.push(`cr_ext_${stableKeys.length}`);
@@ -134,7 +128,6 @@ export function ContentRoutingEditor({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Rules list */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <Label className="text-xs font-medium">{t("modelGateway:routeEditor.rulesTitle")}</Label>
@@ -186,7 +179,6 @@ export function ContentRoutingEditor({
                     </Button>
                   </div>
 
-                  {/* Condition pills row */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
@@ -303,7 +295,6 @@ export function ContentRoutingEditor({
                     </div>
                   </div>
 
-                  {/* Action row: -> target member + reasoning effort */}
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     <ArrowRightIcon className="size-3.5 text-muted-foreground" />
                     <span className="text-xs text-muted-foreground">
@@ -354,7 +345,6 @@ export function ContentRoutingEditor({
         )}
       </div>
 
-      {/* Optional native-only Decision Model */}
       <div className="flex flex-col gap-2 border-t pt-3">
         <div className="flex flex-col gap-0.5">
           <Label className="text-xs font-medium">

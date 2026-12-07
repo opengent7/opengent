@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// TestSandboxUpgradeApplyPolicy 覆盖第 145 项的租户策略：缺省与未知取值读成 on_rebuild（不会自动发起重建），两个取值都能保存
-// 与读回，API 输入只接受已知取值。
 func TestSandboxUpgradeApplyPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		raw, want string
@@ -45,8 +43,6 @@ func TestSandboxUpgradeApplyPolicy(t *testing.T) {
 	}
 }
 
-// TestSandboxImageUpgradePending 覆盖"待重建后生效"的判定：还没有沙箱时不算；沙箱运行的镜像或 Runtime 版本与实例记录不同、
-// 或已有沙箱而还有待生效的变更时算。
 func TestSandboxImageUpgradePending(t *testing.T) {
 	cur := SandboxImage{Image: "img@2", RuntimeVersionID: "rtv_2", SandboxImage: "img@2", SandboxRuntimeVersionID: "rtv_2"}
 	for _, tc := range []struct {
@@ -70,7 +66,6 @@ func TestSandboxImageUpgradePending(t *testing.T) {
 	}
 }
 
-// TestEgressWarningRoundTrip 覆盖第 117 项：保存的警告可以读回，空值与没有代码的值读成 nil，未知键被忽略。
 func TestEgressWarningRoundTrip(t *testing.T) {
 	at := time.Date(2026, 10, 24, 8, 0, 0, 0, time.FixedZone("CST", 8*3600))
 	w, err := ParseEgressWarning(MarshalEgressWarning(InstanceEgressWarning{
@@ -93,8 +88,6 @@ func TestEgressWarningRoundTrip(t *testing.T) {
 	}
 }
 
-// TestSandboxInstanceSettings 覆盖第 106、137 项的平台设置：默认全部关闭；读取忽略未知键、超出范围的提醒时间按不提醒；API
-// 输入校验范围；提醒窗口的边界。
 func TestSandboxInstanceSettings(t *testing.T) {
 	for _, raw := range []string{"", "{}"} {
 		s, err := ParseSandboxInstanceSettings([]byte(raw))

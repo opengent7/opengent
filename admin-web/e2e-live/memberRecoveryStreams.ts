@@ -3,8 +3,7 @@ import { createHash } from "node:crypto";
 import { expect } from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 
-// T3 downloads its headless Chrome (about 100 MB) on the first browser tab of an instance and answers the
-// preview stream with 503 until the install finishes; on a slow link that takes minutes, not seconds.
+// T3 downloads ~100 MB headless Chrome on first browser tab and returns 503 until installed.
 const PREVIEW_START_TIMEOUT_MS = Number(process.env.E2E_PREVIEW_START_TIMEOUT_MS ?? 15 * 60_000);
 
 /* eslint-disable no-await-in-loop -- Stream samples must be sent and observed in order. */
@@ -64,8 +63,6 @@ function terminalPayloadText(payload: string | Buffer): string {
     }
     return stringsIn(parsed).join("");
   } catch {
-    // The terminal transport may use a small binary envelope around UTF-8 data.
-    // Keeping the decoded bytes in memory still lets unique markers span frames.
     return raw;
   }
 }
@@ -82,7 +79,6 @@ function isInstanceSocket(socketURL: string): boolean {
   }
 }
 
-/** Arm terminal frame observation before entering or reopening an instance. */
 export function armTerminal(page: Page): void {
   terminalsOpened.delete(page);
   const existing = terminalRecorders.get(page);
@@ -160,8 +156,7 @@ const terminalFocused = (page: Page) =>
 
 async function focusSurface(page: Page, surface: Locator) {
   await surface.evaluate((element) => element.setAttribute("data-e2e-terminal-surface", ""));
-  // A new thread draft focuses its composer shortly after it renders, which can take the focus
-  // back after the click. Require the terminal to keep focus for a moment, re-clicking if needed.
+  // New draft auto-focuses composer after render; re-click until terminal holds focus.
   for (let attempt = 0; attempt < 5; attempt++) {
     await surface.click();
     await page.waitForTimeout(750);
@@ -172,16 +167,11 @@ async function focusSurface(page: Page, surface: Locator) {
 
 async function ensureTerminalOpen(page: Page): Promise<Locator> {
   let surface = await terminalSurface(page, terminalsOpened.has(page));
-  // A matching element can be visible before the drawer is open; only a focused terminal counts.
-  // Otherwise keystrokes fall through to the chat composer and send the command as a message.
   if (surface && (await focusSurface(page, surface))) return surface;
   const toggle = page.getByRole("button", { name: "Toggle terminal drawer" });
   await toggle.click();
   terminalsOpened.add(page);
-  // Over a slow link the terminal renders after other canvases: prefer its own surface.
-  // T3 ignores the toggle until the environment session (terminal scopes) has loaded. A thread
-  // shown from cache, for example right after a rebuild, can render before that, so press the
-  // toggle again while it still reports the drawer as closed.
+  // T3 ignores the drawer toggle until session scopes load (e.g., cached thread after rebuild); retry while closed.
   await expect
     .poll(
       async () => {
@@ -256,11 +246,9 @@ function metric(samples: number[]): string {
 function annotateLatency(testInfo: TestInfo, type: string, samples: number[]): void {
   const description = metric(samples);
   testInfo.annotations.push({ type, description });
-  // The line reporter does not render annotations; print only aggregate timings.
   console.info(`${type}: ${description}`);
 }
 
-/** Run a terminal command and wait for a marker emitted only after the command succeeds. */
 export async function runTerminalCommand(
   page: Page,
   command: string,
@@ -273,9 +261,7 @@ export async function runTerminalCommand(
 
   const [first, second] = splitMarker(marker);
   const line = `{ ${command}; } && printf '%s%s\\n' ${shellQuote(first)} ${shellQuote(second)}`;
-  // Confirm the terminal received the text before pressing Enter: focus can sit on a non-input
-  // element of the drawer (or move to the composer), and typing would then go nowhere or become a
-  // chat message. Re-focus and retype until the line is seen in a terminal.write frame.
+  // Confirm text arrives in a terminal.write frame before pressing Enter in case focus slipped to composer.
   let startIndex = recorder.events.length;
   for (let attempt = 0; ; attempt++) {
     startIndex = recorder.events.length;
@@ -293,7 +279,6 @@ export async function runTerminalCommand(
   await waitForMarker(recorder, marker, "in", startIndex, undefined, 60_000);
 }
 
-/** Check terminal CSP behavior, command output, and terminal input-to-echo latency. */
 export async function checkTerminal(page: Page, testInfo: TestInfo): Promise<void> {
   const recorder = terminalRecorder(page);
   const commandMarker = `OGTERM${Date.now().toString(36)}OK`;
@@ -515,7 +500,6 @@ async function waitForExpectedFrame(
   return matched!;
 }
 
-/** Check the in-instance browser stream and annotate remote key-to-frame latency. */
 export async function checkBrowserPreview(page: Page, testInfo: TestInfo): Promise<void> {
   terminalRecorder(page);
   const unique = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -595,14 +579,12 @@ export async function checkBrowserPreview(page: Page, testInfo: TestInfo): Promi
     const url = page.locator("[data-preview-url-input]");
     await expect(url).toBeVisible({ timeout: 30_000 });
     const takeControl = page.getByRole("button", { name: "Take control", exact: true });
-    // The address bar is enabled only once the browser client can send navigation.
     let requestedControl = false;
     try {
       await expect
         .poll(
           async () => {
-            // The client gives up after a few 503s while T3 installs its browser and offers Reconnect, as a user
-            // would click it.
+            // Client stops retrying after a few 503s during browser install and shows Reconnect.
             const reconnect = page.getByRole("button", { name: "Reconnect", exact: true });
             if (!(await url.isEnabled()) && (await reconnect.isVisible().catch(() => false))) {
               await reconnect.click().catch(() => {});
@@ -632,8 +614,7 @@ export async function checkBrowserPreview(page: Page, testInfo: TestInfo): Promi
     await url.press("Enter");
     await expect(url).toHaveValue(servedURL);
     await expect.poll(() => received.length, { timeout: 60_000 }).toBeGreaterThan(0);
-    // The blank tab keeps its stream connected underneath an empty-state overlay.
-    // Its canvas is deliberately invisible until the first URL is navigated.
+    // Blank tab keeps its canvas hidden under an empty-state overlay until first navigation.
     const surface = await browserPreviewSurface(page);
     await expect
       .poll(() => received.some((frame) => !framesBeforeNavigation.has(frame.fingerprint)), {
@@ -653,7 +634,6 @@ export async function checkBrowserPreview(page: Page, testInfo: TestInfo): Promi
 
     const samples: number[] = [];
     for (const [index, key] of ["F2", "F3", "F4", "F5", "F9", "F10"].entries()) {
-      // Each sample retains only frames that could have resulted from this key.
       received.length = 0;
       const sentStart = sent.length;
       await page.keyboard.press(key);
@@ -666,7 +646,6 @@ export async function checkBrowserPreview(page: Page, testInfo: TestInfo): Promi
       expect(input).toBeTruthy();
       const expected = hslToRGB(((index + 1) * 47) % 360, 0.9, 0.42);
       const changed = await waitForExpectedFrame(page, received, input!.at, expected);
-      // The exact JPEG establishes frame arrival; the live canvas separately proves paint.
       await expect
         .poll(async () => hasExpectedColor(await surfacePixels(surface), expected), {
           timeout: 5_000,

@@ -35,7 +35,6 @@ func TestUsageReporter(t *testing.T) {
 		u.GetInstances()[0].GetTenantId() != "tnt_a" {
 		t.Fatalf("unexpected message: %v", u)
 	}
-	// 没有实例卷时不发送。
 	r.Source = fakeUsage{}
 	if err := r.Report(context.Background()); err != nil || len(sent) != 1 {
 		t.Fatalf("empty usage: err=%v sent=%d", err, len(sent))

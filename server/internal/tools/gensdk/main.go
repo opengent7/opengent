@@ -1,10 +1,3 @@
-// Command gensdk 生成 Go SDK（sdk/go）的资源命名空间、操作表与错误码常量（AGENTS.md §7）。
-//
-// 命名规则与 TypeScript SDK（sdk/typescript/scripts/gen-operations.mjs）一致：命名空间取 tag，方法名取 operationId 去掉
-// 资源名词后的部分（createInstance → Instances.Create），去掉后为空或同名冲突时保留 operationId。只收录 JSON 响应的接口；
-// 事件流与二进制响应由手写封装提供。方法签名取自 oapi-codegen 生成的 ClientWithResponses，返回成功响应体。
-//
-// 用法：go run ./internal/tools/gensdk <openapi.yaml> <sdk/go 目录>
 package main
 
 import (
@@ -38,7 +31,7 @@ func main() {
 
 type spec struct {
 	Paths map[string]map[string]yaml.Node `yaml:"paths"`
-	// order 是 paths 在文件中的顺序（同名冲突的处理与 TypeScript SDK 一致，依赖文件顺序）。
+	// 保留 paths 文件顺序，使同名冲突处理与 TypeScript SDK 一致。
 	order      []string
 	Components struct {
 		Schemas struct {
@@ -49,7 +42,6 @@ type spec struct {
 	} `yaml:"components"`
 }
 
-// op 解码路径下某个方法的操作（路径项中还有 parameters 等非操作字段）。
 func (s spec) op(path, method string) (specOp, bool) {
 	n, ok := s.Paths[path][method]
 	if !ok {
@@ -75,7 +67,6 @@ type specParam struct {
 
 const idempotencyKeyRef = "#/components/parameters/IdempotencyKey"
 
-// idempotent 报告操作是否声明了 Idempotency-Key（操作级或路径级参数）：服务端只对这些请求提供幂等重放。
 func (s spec) idempotent(path string, op specOp) bool {
 	params := op.Parameters
 	if n, ok := s.Paths[path]["parameters"]; ok {
@@ -124,7 +115,6 @@ func singular(w string) string {
 	return strings.TrimSuffix(w, "s")
 }
 
-// operations 按 TypeScript SDK 的规则计算命名空间与方法名（方法名为 PascalCase）。
 func operations(s spec) []operation {
 	paths := s.order
 	byNS := map[string]map[string]operation{}
@@ -192,7 +182,7 @@ func jsonSuccess(op specOp) bool {
 		}
 		r := op.Responses[c]
 		if r.Content == nil {
-			return true // 无响应体（204）或引用的通用响应
+			return true
 		}
 		_, ok := r.Content["application/json"]
 		return ok
@@ -200,11 +190,10 @@ func jsonSuccess(op specOp) bool {
 	return false
 }
 
-// genClient 是从 client.gen.go 读出的信息。
 type genClient struct {
 	fset    *token.FileSet
 	types   map[string]bool
-	imports map[string]string // 包名 → 导入路径
+	imports map[string]string
 	methods map[string]*ast.FuncType
 	structs map[string]*ast.StructType
 }
@@ -249,7 +238,6 @@ func loadClient(path string) (*genClient, error) {
 	return g, nil
 }
 
-// qualify 把类型表达式中 gen 包的类型改为 gen.X，并记录用到的其他包。
 func (g *genClient) qualify(e ast.Expr, used map[string]bool) ast.Expr {
 	switch t := e.(type) {
 	case *ast.Ident:
@@ -281,7 +269,6 @@ func (g *genClient) qualify(e ast.Expr, used map[string]bool) ast.Expr {
 	return e
 }
 
-// headerOnly 报告参数结构是否只有客户端统一注入的请求头。
 func (g *genClient) headerOnly(name string) bool {
 	st := g.structs[name]
 	if st == nil {
@@ -416,7 +403,6 @@ func (g *genClient) writeMethod(w *bytes.Buffer, o operation, used map[string]bo
 	base := pascal(o.operationID)
 	ft, ok := g.methods[base+"WithResponse"]
 	if !ok {
-		// 只有非 JSON 请求体的接口（WithBody 变体）不收录。
 		if _, ok := g.methods[base+"WithBodyWithResponse"]; ok {
 			return nil
 		}
@@ -424,7 +410,6 @@ func (g *genClient) writeMethod(w *bytes.Buffer, o operation, used map[string]bo
 	}
 	var params, args []string
 	for _, f := range ft.Params.List {
-		// 只含租户头与 Idempotency-Key 的参数结构由客户端统一处理，不出现在方法签名中。
 		if star, ok := f.Type.(*ast.StarExpr); ok && len(f.Names) == 1 && f.Names[0].Name == "params" {
 			if id, ok := star.X.(*ast.Ident); ok && g.headerOnly(id.Name) {
 				args = append(args, "nil")
@@ -441,7 +426,6 @@ func (g *genClient) writeMethod(w *bytes.Buffer, o operation, used map[string]bo
 			}
 		}
 	}
-	// 成功响应体：XxxResp 中的 JSON2xx 字段（同时声明 200 与 202 且结构相同时，依次取非 nil 的字段）。
 	st := g.structs[base+"Resp"]
 	if st == nil {
 		return fmt.Errorf("response type %sResp not found", base)

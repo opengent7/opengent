@@ -19,10 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestDaytonaSandboxTarget 覆盖 Daytona 驱动的接入与实例生命周期（M7-3，替身 daytonatest）：驱动列表带 stop 能力与单沙箱上限；
-// 只能以 SaaS 创建（套餐开放后），Endpoint 必须 https；凭据校验报告组织上限与提示、Tier 1 / 2 组织 not_ready；默认规格
-// 磁盘 20 GiB 超出上限时 NO_CAPACITY；小规格实例经 snapshot 创建、经实例主动隧道就绪；休眠为停止、唤醒以新令牌冷启动；
-// 清除删除沙箱。
 func TestDaytonaSandboxTarget(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -37,7 +33,6 @@ func TestDaytonaSandboxTarget(t *testing.T) {
 	lp.built.Lifecycle.Sandboxes.Drivers["daytona"] = driver
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"daytona": driver})
 
-	// 驱动列表：SaaS 未开放时没有可用的托管方式；能力为停止 / 持久盘，上限 4 vCPU / 8 GiB / 10 GiB。
 	r := c.do(http.MethodGet, "/sandbox-drivers", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	items := r.body["items"].([]any)
@@ -72,7 +67,6 @@ func TestDaytonaSandboxTarget(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	target := r.str("id")
 
-	// Tier 1 / 2：校验不通过，目标 not_ready，原因写明网络分级。
 	limited := true
 	f.Mu.Lock()
 	f.LimitedEgress = &limited
@@ -85,7 +79,6 @@ func TestDaytonaSandboxTarget(t *testing.T) {
 	if got := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).str("status"); got != "not_ready" {
 		t.Fatalf("target status with a tier 1 organization: %s", got)
 	}
-	// Tier 3：通过；组织的单沙箱上限（2 vCPU）比驱动声明的更严。
 	limited = false
 	f.Mu.Lock()
 	f.LimitedEgress, f.MaxCPU = &limited, 2
@@ -108,7 +101,6 @@ func TestDaytonaSandboxTarget(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 默认规格（2 vCPU / 4 GiB / 20 GiB）超出 Daytona 的磁盘上限：不调度。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "too-big", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	if got := lp.waitState(t, instOf(r)["id"].(string), "failed"); got.str("status_reason") != "NO_CAPACITY" || !strings.Contains(got.str("status_message"), "disk") {
@@ -138,7 +130,6 @@ func TestDaytonaSandboxTarget(t *testing.T) {
 		t.Fatalf("snapshot records: %v", tpls)
 	}
 
-	// 休眠为停止：隧道断开，tmpfs 清空；唤醒以新令牌冷启动、重新注册。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "hibernated")
 	eventually(t, "tunnel closed after stop", func() bool { return !lp.hub.Connected(id) })
@@ -155,7 +146,6 @@ func TestDaytonaSandboxTarget(t *testing.T) {
 		t.Fatalf("wake: token re-delivered %v, og-init starts %d, enrollments %d, creates %d", secondToken != firstToken, starts, rt.enrollments(id), creates)
 	}
 
-	// 清除：删除 Daytona 沙箱。
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })
 	if f.ByName(daytona.SandboxName(id)) != nil {

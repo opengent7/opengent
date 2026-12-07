@@ -30,7 +30,6 @@ import { useShellStore } from "~/features/shell/store";
 import { chooseLocale, LOCALES } from "~/i18n";
 import { useThemeStore } from "~/stores/theme";
 
-/** ⌘K / Ctrl+K 命令面板：跳转到当前区域可见的页面、切换租户、切换主题与语言、账号操作。 */
 export function CommandMenu() {
   const { t, i18n } = useTranslation(["shell", "nav", "common"]);
   const open = useShellStore((s) => s.commandOpen);

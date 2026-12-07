@@ -61,11 +61,6 @@ func TestTokenIssuePreservesIntegerSettings(t *testing.T) {
 	}
 }
 
-// TestTokenIssue 覆盖托管轮换推理令牌（tokens.issue，self 级别，PR E.7）在 New API 上的三步与 api_key:reveal 的确认：级别探测以令牌
-// ID 0 确认 PAT 有 api_key:reveal（产品决定 159，没有时没有 grant）；CurrentToken 由推理令牌自己的额度读取得到名称，再按名称与脱敏 Key
-// 找到它（只读）；IssueToken 沿用当前令牌的分组、额度、有效期与限制建新令牌，按名称找到 ID 先交给 Host 登记，再读出 Key；同名的新令牌已
-// 存在时沿用；缺少 reveal 时新令牌已建好、ID 已登记（Host 据此清理）；RevokeToken 只删名称与 ID 都一致的令牌（已不在为成功；没有 ID 时删
-// 同名的全部）。版本不同时只读不写。只调用允许列表；Key 与 PAT 不进入错误与日志。
 func TestTokenIssue(t *testing.T) {
 	const currentKey = "abcd1234efgh5678ijkl9012mnop3456qrst7890uvwxSECR" //nolint:gosec // G101: a fake test token
 	full := []string{"profile:read", "api_key:read", "api_key:write", "api_key:reveal"}
@@ -89,14 +84,12 @@ func TestTokenIssue(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// the reveal grant
 	if id, err := conn.ProbeScope(ctx, target("nap_FULL")); err != nil || !slices.Equal(id.Grants, []string{modelgateway.GrantTokenIssue}) {
 		t.Fatalf("full PAT: %+v %v", id, err)
 	}
 	if id, err := conn.ProbeScope(ctx, target("nap_NOREVEAL")); err != nil || len(id.Grants) != 0 {
 		t.Fatalf("PAT without reveal: %+v %v", id, err)
 	}
-	// a transient failure of the reveal check fails the probe instead of recording no grant
 	for status, class := range map[int]modelgateway.ErrorClass{http.StatusTooManyRequests: modelgateway.ErrorRateLimited, http.StatusBadGateway: modelgateway.ErrorUpstreamHTTP} {
 		fake.FailTokenOp("reveal", status)
 		if id, err := conn.ProbeScope(ctx, target("nap_FULL")); modelgateway.Classify(err) != class || len(id.Grants) != 0 {
@@ -109,7 +102,6 @@ func TestTokenIssue(t *testing.T) {
 		!bytes.Contains(cur.Template, []byte(`"group":"vip"`)) || !bytes.Contains(cur.Template, []byte(`"remain_quota":777`)) {
 		t.Fatalf("current %+v %v", cur, err)
 	}
-	// another user's PAT does not see the token (same name, different user); an unknown key is not found
 	if _, err := conn.CurrentToken(ctx, target("nap_OTHER"), modelgateway.Credential{Value: "sk-" + currentKey}); !errors.Is(err, modelgateway.ErrBackendTokenNotFound) {
 		t.Fatalf("other user's PAT: %v", err)
 	}
@@ -136,18 +128,15 @@ func TestTokenIssue(t *testing.T) {
 		created.ModelLimits != "gpt-5" || "sk-"+created.Key != cred.Value {
 		t.Fatalf("created %+v", created)
 	}
-	// the new token works for inference
 	if err := conn.ValidateConnection(ctx, modelgateway.Upstream{BaseURL: base, Credential: cred}); err != nil {
 		t.Fatalf("new token: %v", err)
 	}
-	// the same name again (an interrupted creation of the same ref) is used, not duplicated
 	n := len(fake.TokenRecords())
 	again, cred2, err := conn.IssueToken(ctx, target("nap_FULL"), "opengent-mgw_napi-2", cur, func(modelgateway.BackendTokenRef) error { return nil })
 	if err != nil || again.ExternalID != ref.ExternalID || cred2.Value != cred.Value || len(fake.TokenRecords()) != n {
 		t.Fatalf("same name: %+v %v (%d tokens)", again, err, len(fake.TokenRecords()))
 	}
 
-	// without api_key:reveal the token is created and recorded, then the reveal is refused
 	recorded = nil
 	half, _, err := conn.IssueToken(ctx, target("nap_NOREVEAL"), "opengent-mgw_napi-3", cur, func(r modelgateway.BackendTokenRef) error {
 		recorded = append(recorded, r)
@@ -156,18 +145,15 @@ func TestTokenIssue(t *testing.T) {
 	if modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden || len(recorded) != 1 || half.ExternalID == "" {
 		t.Fatalf("no reveal: %+v %v", half, err)
 	}
-	// so the Host cleans it up
 	if err := conn.RevokeToken(ctx, target("nap_FULL"), half); err != nil {
 		t.Fatal(err)
 	}
-	// an interrupted creation (no ID recorded) is cleaned up by its reserved name
 	if _, _, err := conn.IssueToken(ctx, target("nap_NOREVEAL"), "opengent-mgw_napi-4", cur, func(modelgateway.BackendTokenRef) error { return nil }); err == nil {
 		t.Fatal("issue without reveal succeeded")
 	}
 	if err := conn.RevokeToken(ctx, target("nap_FULL"), modelgateway.BackendTokenRef{Name: "opengent-mgw_napi-4"}); err != nil {
 		t.Fatal(err)
 	}
-	// revoke the old token; a second revoke writes nothing; a token renamed since is not touched
 	if err := conn.RevokeToken(ctx, target("nap_FULL"), cur); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +170,6 @@ func TestTokenIssue(t *testing.T) {
 	if err := conn.RevokeToken(ctx, target("nap_FULL"), cur); err != nil || deletes() != d {
 		t.Fatalf("idempotent revoke: %v", err)
 	}
-	// a recorded ID under another name whose key is not the recorded one is not touched (and not reported revoked)
 	if err := conn.RevokeToken(ctx, target("nap_FULL"), modelgateway.BackendTokenRef{ExternalID: ref.ExternalID, Name: "renamed"}); !errors.Is(err, newapi.ErrTokenRenamed) ||
 		modelgateway.Classify(err) != modelgateway.ErrorBackendPrecondition || deletes() != d {
 		t.Fatalf("renamed token: %v", err)
@@ -199,7 +184,6 @@ func TestTokenIssue(t *testing.T) {
 	if !slices.Equal(names, []string{"7/og-conn", "42/opengent-mgw_napi-2"}) {
 		t.Fatalf("tokens left %v", names)
 	}
-	// renamed on the backend with the recorded key: deleted by ID (a failed read by ID is not taken as gone)
 	id2, _ := strconv.Atoi(ref.ExternalID)
 	fake.RenameToken(id2, "renamed-by-admin")
 	fake.FailTokenOp("reveal", http.StatusOK)
@@ -213,7 +197,6 @@ func TestTokenIssue(t *testing.T) {
 		t.Fatalf("%d tokens left", n)
 	}
 
-	// failures: a creation the backend refuses (200 success:false), a failing search
 	limited := newapitest.New(t, newapitest.Options{
 		Users: map[int]newapitest.User{42: {Username: "og-acme", Role: 1}}, PATs: map[string]newapitest.PAT{"nap_FULL": {UserID: 42, Scopes: full}},
 		TokenRecords:  []newapitest.TokenRecord{{ID: 1, UserID: 42, Name: "og-conn", Key: currentKey}},
@@ -229,7 +212,6 @@ func TestTokenIssue(t *testing.T) {
 	if _, err := conn.CurrentToken(ctx, lt, modelgateway.Credential{Value: "sk-" + currentKey}); modelgateway.Classify(err) != modelgateway.ErrorUpstreamHTTP {
 		t.Fatalf("search failure: %v", err)
 	}
-	// a version other than the locked one: reads only
 	other := newapitest.New(t, newapitest.Options{
 		Version: "v1.0.0-rc.45", Users: map[int]newapitest.User{42: {Username: "og-acme", Role: 1}},
 		PATs: map[string]newapitest.PAT{"nap_FULL": {UserID: 42, Scopes: full}}, TokenRecords: []newapitest.TokenRecord{{ID: 1, UserID: 42, Name: "og-conn", Key: currentKey}},

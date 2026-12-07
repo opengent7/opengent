@@ -91,7 +91,6 @@ func TestPeriodicCapabilitySyncDeduplicatesOnlyActiveJobs(t *testing.T) {
 	}
 }
 
-// fakeEgressSyncer 记录出站同步次数；block 非空时每次同步先等待它（模拟同步执行期间发生的变更）。
 type fakeEgressSyncer struct {
 	calls   atomic.Int32
 	started chan struct{}
@@ -120,7 +119,6 @@ func (f *fakeEgressSyncer) NotifyEgressExpiry(context.Context, string, string, t
 	return nil
 }
 
-// 出站同步执行期间放入的同步不能被当作重复丢弃（否则变更要等下一个 30 秒周期才下发，TestEgressRules 曾因此超时）。
 func TestEgressSyncDuringARunningSyncRunsAgain(t *testing.T) {
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
@@ -148,7 +146,6 @@ func TestEgressSyncDuringARunningSyncRunsAgain(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the first egress sync did not start")
 	}
-	// 第一次同步仍在执行（已读过旧状态）时发生变更：必须再执行一次。
 	if err := queue.EnqueueEgressSyncNow(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +159,6 @@ func TestEgressSyncDuringARunningSyncRunsAgain(t *testing.T) {
 	}
 }
 
-// 出站同步串行执行（并发时较旧的策略可能后发并覆盖版本摘要），并合并等待中的同步。
 func TestEgressSyncIsSerializedAndCoalesced(t *testing.T) {
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
@@ -198,7 +194,6 @@ func TestEgressSyncIsSerializedAndCoalesced(t *testing.T) {
 		return n
 	}
 
-	// 另一个同步持有锁：本任务稍后再试，不执行同步，也不删除其他任务。
 	other, err := db.Pool().Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +210,6 @@ func TestEgressSyncIsSerializedAndCoalesced(t *testing.T) {
 	}
 	other.Release()
 
-	// 拿到锁：删除等待中的同步（它们的变更已提交，本次读取包含）后执行一次，并释放锁。
 	if err := w.Work(ctx, job); err != nil || syncer.calls.Load() != 1 {
 		t.Fatalf("sync: %v, %d syncs", err, syncer.calls.Load())
 	}
@@ -245,7 +239,6 @@ func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 
-	// 植入租户、项目、用户与实例供操作记录引用。
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO users (id, email, name) VALUES ('usr_qh', 'qh@example.com', 'QH');
@@ -268,7 +261,6 @@ func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. New -> Old 隔离：启动仅消费 river.QueueDefault 的模拟 N-1 worker，确认新版 EnqueueOperation 写入的 QueueOperationV2 任务绝不会被旧版领取。
 	legacyProbe := &legacyProbeWorker{}
 	legacyWorkers := river.NewWorkers()
 	river.AddWorker(legacyWorkers, legacyProbe)
@@ -301,7 +293,6 @@ func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
 	}
 	_ = legacyClient.Stop(ctx)
 
-	// 2. Old -> New 交接：模拟旧版在默认队列上有运行中任务，且刚刚在 restart 的 stopped() 中将 attempts 从 1 重置回 0。
 	var defaultJobID int64
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: "tnt_qh"}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM operations WHERE id = 'op_v2_only'`); err != nil {
@@ -312,7 +303,6 @@ func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
 			VALUES ('op_handoff', 'tnt_qh', 'prj_qh', 'ins_qh', 'restart', 'running', 'await_stop', 1, 1, 'user')`); err != nil {
 			return err
 		}
-		// 模拟 N-1 SetOperationPhase：把 attempts 重置回 0（触发器保留 max_dispatched_attempt = 1）。
 		if _, err := tx.Exec(ctx, `UPDATE operations SET phase = 'ensure', attempts = 0 WHERE id = 'op_handoff'`); err != nil {
 			return err
 		}
@@ -342,7 +332,6 @@ func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
 		t.Fatalf("handoff from default queue failed: %v", err)
 	}
 
-	// 验证交接事务提交当下（无需等待 River 进程异步写完成状态），原 default 任务已经在同一事务内完成，即使此时 worker 立即崩溃也不会被救援回 N-1。
 	var defaultState string
 	if err := db.Pool().QueryRow(ctx, `SELECT state FROM river_job WHERE id = $1`, defaultJobID).Scan(&defaultState); err != nil {
 		t.Fatal(err)
@@ -359,7 +348,6 @@ func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
 		t.Fatalf("expected handed-off job in %s, got %d", QueueOperationV2, v2Count)
 	}
 
-	// 新版 BeginOperationCommand 必须发出 op.2（绝不复用旧阶段发过的 op.1）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: "tnt_qh"}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		updated, err := q.BeginOperationCommand(ctx, sqlc.BeginOperationCommandParams{
 			TenantID: "tnt_qh", ID: "op_handoff", Phase: phaseAwaitEnsure,
@@ -376,8 +364,6 @@ func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 3. 回滚排空核验：FORCE RLS 下未开启 app.platform_scope 时查询 operations 返回 0；
-	// 开启 app.platform_scope 的事务查询准确反映活动 v2 操作数，且 DrainV2Only 模式不注册周期清扫也不消费 default 队列。
 	var unscopedOps int
 	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM operations WHERE worker_version >= 2 AND status IN ('pending', 'running')`).Scan(&unscopedOps); err != nil {
 		t.Fatal(err)

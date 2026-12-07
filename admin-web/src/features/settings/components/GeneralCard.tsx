@@ -21,7 +21,6 @@ import { TIME_ZONES } from "~/lib/timezones";
 type Tenant = components["schemas"]["Tenant"];
 type GeneralCardProps = { tenant: Tenant };
 
-/** 基本信息：名称、默认语言与时区（需求文档 §10.2.13）。slug 用于 URL，本版本不可修改。 */
 export function GeneralCard({ tenant }: GeneralCardProps) {
   const { t } = useTranslation(["settings", "common"]);
   const me = useMe();

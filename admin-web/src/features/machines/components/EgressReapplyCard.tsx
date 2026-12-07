@@ -32,10 +32,6 @@ const STATUS_VARIANT: Record<Status, "default" | "secondary" | "outline" | "dest
 
 type EgressReapplyCardProps = { tenant: string; targetId: string };
 
-/**
- * 对沙箱目标上已有的沙箱重新下发出站规则（D-084，确认事项 106）：tunnel 方式的规则在沙箱创建时确定，修复前创建的 E2B 沙箱
- * 仍放开公共 DNS。同步执行，逐个实例显示结果；不支持的平台提示需要重建。
- */
 export function EgressReapplyCard({ tenant, targetId }: EgressReapplyCardProps) {
   const { t } = useTranslation("sandboxSwitches");
   const run = useMutation({

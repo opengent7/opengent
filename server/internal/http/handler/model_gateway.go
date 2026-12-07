@@ -14,7 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ModelGatewayService 是模型网关供应商配置、外部连接、账户与模型目录接口依赖的用例（M6 L 阶段 1）。
 type ModelGatewayService interface {
 	ListPresets(ctx context.Context) ([]domain.GatewayPreset, error)
 	ListProviders(ctx context.Context, pageSize int, pageToken string) (*service.Page[*service.GatewayProvider], error)
@@ -35,7 +34,6 @@ type ModelGatewayService interface {
 	ExternalRoutes(ctx context.Context, id string) (gateway.ManagementResult, error)
 	ExternalAccounts(ctx context.Context, id string) (gateway.ManagementResult, error)
 	Reconciliation(ctx context.Context, id string, from, to *time.Time) (*service.ProviderReconciliation, error)
-	// 外部后端上报的实际费用（第 202 项）。
 	SyncBackendCosts(ctx context.Context, id string, from, to *time.Time) (*service.BackendCostSync, error)
 	ListBackendCosts(ctx context.Context, from, to *time.Time, providerID string, pageSize int, pageToken string) (*service.BackendCostList, error)
 	RotateInferenceKey(ctx context.Context, id string) (service.GatewayOperationView, error)
@@ -77,7 +75,6 @@ func pageToken(p *string) *string {
 	return p
 }
 
-// ListModelGatewayPresets 返回内置的自有模型供应商与中转站预设模板列表（D-125）。
 func (a *API) ListModelGatewayPresets(ctx context.Context, _ gen.ListModelGatewayPresetsRequestObject) (gen.ListModelGatewayPresetsResponseObject, error) {
 	presets, err := a.ModelGateway.ListPresets(ctx)
 	if err != nil {
@@ -144,7 +141,6 @@ func (a *API) ListModelGatewayPresets(ctx context.Context, _ gen.ListModelGatewa
 	return gen.ListModelGatewayPresets200JSONResponse{Items: items}, nil
 }
 
-// ListModelGatewayProviders 返回供应商配置与外部连接。
 func (a *API) ListModelGatewayProviders(ctx context.Context, req gen.ListModelGatewayProvidersRequestObject) (gen.ListModelGatewayProvidersResponseObject, error) {
 	page, err := a.ModelGateway.ListProviders(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -157,7 +153,6 @@ func (a *API) ListModelGatewayProviders(ctx context.Context, req gen.ListModelGa
 	return out, nil
 }
 
-// CreateModelGatewayProvider 新建供应商配置或外部连接。
 func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateModelGatewayProviderRequestObject) (gen.CreateModelGatewayProviderResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -207,7 +202,6 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 	return gen.CreateModelGatewayProvider201JSONResponse(gatewayProviderDTO(p)), nil
 }
 
-// GetModelGatewayProvider 返回供应商配置或外部连接。
 func (a *API) GetModelGatewayProvider(ctx context.Context, req gen.GetModelGatewayProviderRequestObject) (gen.GetModelGatewayProviderResponseObject, error) {
 	p, err := a.ModelGateway.GetProvider(ctx, req.Provider)
 	if err != nil {
@@ -216,7 +210,6 @@ func (a *API) GetModelGatewayProvider(ctx context.Context, req gen.GetModelGatew
 	return gen.GetModelGatewayProvider200JSONResponse(gatewayProviderDTO(p)), nil
 }
 
-// UpdateModelGatewayProvider 修改供应商配置或外部连接。
 func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateModelGatewayProviderRequestObject) (gen.UpdateModelGatewayProviderResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -241,7 +234,6 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 	return gen.UpdateModelGatewayProvider200JSONResponse(gatewayProviderDTO(p)), nil
 }
 
-// DeleteModelGatewayProvider 删除供应商配置或外部连接。
 func (a *API) DeleteModelGatewayProvider(ctx context.Context, req gen.DeleteModelGatewayProviderRequestObject) (gen.DeleteModelGatewayProviderResponseObject, error) {
 	del, err := a.ModelGateway.DeleteProvider(ctx, req.Provider, deref(req.Params.DeleteManagedKeys))
 	if err != nil {
@@ -255,7 +247,6 @@ func (a *API) DeleteModelGatewayProvider(ctx context.Context, req gen.DeleteMode
 	return out, nil
 }
 
-// TestModelGatewayProvider 经 Gateway 测试连接，只返回结果分类与耗时。
 func (a *API) TestModelGatewayProvider(ctx context.Context, req gen.TestModelGatewayProviderRequestObject) (gen.TestModelGatewayProviderResponseObject, error) {
 	res, err := a.ModelGateway.TestProvider(ctx, req.Provider)
 	if err != nil {
@@ -276,7 +267,6 @@ func connectionTestDTO(r gateway.ConnectionTestResult) gen.ModelGatewayConnectio
 	return out
 }
 
-// ListModelGatewayProviderUpstreamModels 经 Gateway 读取连接的上游模型目录，只返回模型的公开元数据与失败分类。
 func (a *API) ListModelGatewayProviderUpstreamModels(ctx context.Context, req gen.ListModelGatewayProviderUpstreamModelsRequestObject) (gen.ListModelGatewayProviderUpstreamModelsResponseObject, error) {
 	res, err := a.ModelGateway.ListUpstreamModels(ctx, req.Provider)
 	if err != nil {
@@ -293,7 +283,6 @@ func trimmedOptStr(p *string) (string, bool) {
 	return s, s == ""
 }
 
-// DetectModelGatewayProtocols 经 Gateway 探测自有供应商各协议端点与可选逐模型矩阵（D-124）。
 func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectModelGatewayProtocolsRequestObject) (gen.DetectModelGatewayProtocolsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -365,7 +354,6 @@ func protocolProbeItemsDTO(items []gateway.ProtocolProbeItem) []gen.ProtocolProb
 	return out
 }
 
-// FetchModelGatewayUpstreamModels 经 Gateway 拉取未保存或已保存自有供应商的上游模型列表（D-124）。
 func (a *API) FetchModelGatewayUpstreamModels(ctx context.Context, req gen.FetchModelGatewayUpstreamModelsRequestObject) (gen.FetchModelGatewayUpstreamModelsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -419,7 +407,6 @@ func upstreamModelsDTO(r gateway.ModelDiscoveryResult) gen.ModelGatewayUpstreamM
 	return out
 }
 
-// SyncModelGatewayProviderModels 立即同步连接的上游模型列表，返回本次结果。
 func (a *API) SyncModelGatewayProviderModels(ctx context.Context, req gen.SyncModelGatewayProviderModelsRequestObject) (gen.SyncModelGatewayProviderModelsResponseObject, error) {
 	v, err := a.ModelGateway.SyncModels(ctx, req.Provider)
 	if err != nil {
@@ -428,7 +415,6 @@ func (a *API) SyncModelGatewayProviderModels(ctx context.Context, req gen.SyncMo
 	return gen.SyncModelGatewayProviderModels200JSONResponse(modelSyncDTO(v)), nil
 }
 
-// GetModelGatewayProviderModelSync 返回连接的模型同步状态。
 func (a *API) GetModelGatewayProviderModelSync(ctx context.Context, req gen.GetModelGatewayProviderModelSyncRequestObject) (gen.GetModelGatewayProviderModelSyncResponseObject, error) {
 	v, err := a.ModelGateway.GetModelSync(ctx, req.Provider)
 	if err != nil {
@@ -437,7 +423,6 @@ func (a *API) GetModelGatewayProviderModelSync(ctx context.Context, req gen.GetM
 	return gen.GetModelGatewayProviderModelSync200JSONResponse(modelSyncDTO(v)), nil
 }
 
-// syncResult maps a stored sync result; "" (never synced) is nil.
 func syncResult(r string) *gen.ModelGatewaySyncResult {
 	if r == "" {
 		return nil
@@ -470,7 +455,6 @@ func modelSyncDTO(v *service.ModelSyncView) gen.ModelGatewayModelSync {
 	return out
 }
 
-// ListModelGatewayAccounts 返回账户。
 func (a *API) ListModelGatewayAccounts(ctx context.Context, req gen.ListModelGatewayAccountsRequestObject) (gen.ListModelGatewayAccountsResponseObject, error) {
 	page, err := a.ModelGateway.ListAccounts(ctx, req.Provider, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -483,7 +467,6 @@ func (a *API) ListModelGatewayAccounts(ctx context.Context, req gen.ListModelGat
 	return out, nil
 }
 
-// CreateModelGatewayAccount 新建账户。
 func (a *API) CreateModelGatewayAccount(ctx context.Context, req gen.CreateModelGatewayAccountRequestObject) (gen.CreateModelGatewayAccountResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -499,7 +482,6 @@ func (a *API) CreateModelGatewayAccount(ctx context.Context, req gen.CreateModel
 	return gen.CreateModelGatewayAccount201JSONResponse(gatewayAccountDTO(v)), nil
 }
 
-// GetModelGatewayAccount 返回账户。
 func (a *API) GetModelGatewayAccount(ctx context.Context, req gen.GetModelGatewayAccountRequestObject) (gen.GetModelGatewayAccountResponseObject, error) {
 	v, err := a.ModelGateway.GetAccount(ctx, req.Provider, req.Account)
 	if err != nil {
@@ -508,7 +490,6 @@ func (a *API) GetModelGatewayAccount(ctx context.Context, req gen.GetModelGatewa
 	return gen.GetModelGatewayAccount200JSONResponse(gatewayAccountDTO(v)), nil
 }
 
-// UpdateModelGatewayAccount 修改账户。
 func (a *API) UpdateModelGatewayAccount(ctx context.Context, req gen.UpdateModelGatewayAccountRequestObject) (gen.UpdateModelGatewayAccountResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -523,7 +504,6 @@ func (a *API) UpdateModelGatewayAccount(ctx context.Context, req gen.UpdateModel
 	return gen.UpdateModelGatewayAccount200JSONResponse(gatewayAccountDTO(v)), nil
 }
 
-// DeleteModelGatewayAccount 删除账户。
 func (a *API) DeleteModelGatewayAccount(ctx context.Context, req gen.DeleteModelGatewayAccountRequestObject) (gen.DeleteModelGatewayAccountResponseObject, error) {
 	if err := a.ModelGateway.DeleteAccount(ctx, req.Provider, req.Account); err != nil {
 		return nil, err
@@ -531,7 +511,6 @@ func (a *API) DeleteModelGatewayAccount(ctx context.Context, req gen.DeleteModel
 	return gen.DeleteModelGatewayAccount204Response{}, nil
 }
 
-// ListModelCatalogEntries 返回模型目录。
 func (a *API) ListModelCatalogEntries(ctx context.Context, req gen.ListModelCatalogEntriesRequestObject) (gen.ListModelCatalogEntriesResponseObject, error) {
 	page, err := a.ModelGateway.ListCatalogEntries(ctx, req.Provider, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -544,7 +523,6 @@ func (a *API) ListModelCatalogEntries(ctx context.Context, req gen.ListModelCata
 	return out, nil
 }
 
-// CreateModelCatalogEntry 发布后端模型到模型目录。
 func (a *API) CreateModelCatalogEntry(ctx context.Context, req gen.CreateModelCatalogEntryRequestObject) (gen.CreateModelCatalogEntryResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -561,7 +539,6 @@ func (a *API) CreateModelCatalogEntry(ctx context.Context, req gen.CreateModelCa
 	return gen.CreateModelCatalogEntry201JSONResponse(catalogEntryDTO(e)), nil
 }
 
-// GetModelCatalogEntry 返回模型目录条目。
 func (a *API) GetModelCatalogEntry(ctx context.Context, req gen.GetModelCatalogEntryRequestObject) (gen.GetModelCatalogEntryResponseObject, error) {
 	e, err := a.ModelGateway.GetCatalogEntry(ctx, req.Provider, req.Model)
 	if err != nil {
@@ -570,7 +547,6 @@ func (a *API) GetModelCatalogEntry(ctx context.Context, req gen.GetModelCatalogE
 	return gen.GetModelCatalogEntry200JSONResponse(catalogEntryDTO(e)), nil
 }
 
-// UpdateModelCatalogEntry 修改模型目录条目。
 func (a *API) UpdateModelCatalogEntry(ctx context.Context, req gen.UpdateModelCatalogEntryRequestObject) (gen.UpdateModelCatalogEntryResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -591,7 +567,6 @@ func (a *API) UpdateModelCatalogEntry(ctx context.Context, req gen.UpdateModelCa
 	return gen.UpdateModelCatalogEntry200JSONResponse(catalogEntryDTO(e)), nil
 }
 
-// DeleteModelCatalogEntry 删除模型目录条目。
 func (a *API) DeleteModelCatalogEntry(ctx context.Context, req gen.DeleteModelCatalogEntryRequestObject) (gen.DeleteModelCatalogEntryResponseObject, error) {
 	if err := a.ModelGateway.DeleteCatalogEntry(ctx, req.Provider, req.Model); err != nil {
 		return nil, err
@@ -628,7 +603,6 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 	}
 }
 
-// probeResult maps a stored scope-probe result to the API enum (an unknown class is internal).
 func probeResult(r string) gen.ModelGatewayManagementProbeResult {
 	v := gen.ModelGatewayManagementProbeResult(r)
 	if !v.Valid() {
@@ -637,7 +611,6 @@ func probeResult(r string) gen.ModelGatewayManagementProbeResult {
 	return v
 }
 
-// CheckModelGatewayProviderManagement 重新探测连接的管理级别。
 func (a *API) CheckModelGatewayProviderManagement(ctx context.Context, req gen.CheckModelGatewayProviderManagementRequestObject) (gen.CheckModelGatewayProviderManagementResponseObject, error) {
 	p, err := a.ModelGateway.CheckManagement(ctx, req.Provider)
 	if err != nil {
@@ -692,7 +665,6 @@ func modelPriceIn(p *gen.ModelPrice) *domain.ModelPrice {
 	}
 }
 
-// optStr is nil for an empty string.
 func optStr(s string) *string {
 	if s == "" {
 		return nil
@@ -700,7 +672,6 @@ func optStr(s string) *string {
 	return &s
 }
 
-// GetModelGatewayProviderCapabilities 返回连接的有效能力（只读控制面数据）。
 func (a *API) GetModelGatewayProviderCapabilities(ctx context.Context, req gen.GetModelGatewayProviderCapabilitiesRequestObject) (gen.GetModelGatewayProviderCapabilitiesResponseObject, error) {
 	c, err := a.ModelGateway.ProviderCapabilities(ctx, req.Provider)
 	if err != nil {
@@ -729,7 +700,6 @@ func (a *API) GetModelGatewayProviderCapabilities(ctx context.Context, req gen.G
 	return gen.GetModelGatewayProviderCapabilities200JSONResponse(out), nil
 }
 
-// managementErrorClass maps a management read's class to the API enum (unknown classes are internal).
 func managementErrorClass(class string) *gen.ModelGatewayManagementErrorClass {
 	if class == "" {
 		return nil
@@ -741,8 +711,6 @@ func managementErrorClass(class string) *gen.ModelGatewayManagementErrorClass {
 	return &c
 }
 
-// remarshal converts a projected management result (white-listed fields only) to its API type; both share the
-// JSON field names.
 func remarshal[T any](in any) (*T, error) {
 	raw, err := json.Marshal(in)
 	if err != nil {
@@ -755,7 +723,6 @@ func remarshal[T any](in any) (*T, error) {
 	return &out, nil
 }
 
-// GetModelGatewayProviderExternalQuota 经 Gateway 读取后端上报的额度。
 func (a *API) GetModelGatewayProviderExternalQuota(ctx context.Context, req gen.GetModelGatewayProviderExternalQuotaRequestObject) (gen.GetModelGatewayProviderExternalQuotaResponseObject, error) {
 	res, err := a.ModelGateway.ExternalQuota(ctx, req.Provider)
 	if err != nil {
@@ -778,7 +745,6 @@ func (a *API) GetModelGatewayProviderExternalQuota(ctx context.Context, req gen.
 	return gen.GetModelGatewayProviderExternalQuota200JSONResponse(out), nil
 }
 
-// GetModelGatewayProviderExternalUsage 经 Gateway 读取后端上报的用量。
 func (a *API) GetModelGatewayProviderExternalUsage(ctx context.Context, req gen.GetModelGatewayProviderExternalUsageRequestObject) (gen.GetModelGatewayProviderExternalUsageResponseObject, error) {
 	var from, to *time.Time
 	if req.Params.From != nil {
@@ -805,7 +771,6 @@ func (a *API) GetModelGatewayProviderExternalUsage(ctx context.Context, req gen.
 	return gen.GetModelGatewayProviderExternalUsage200JSONResponse(out), nil
 }
 
-// GetModelGatewayProviderExternalPricing 经 Gateway 读取后端上报的价格与倍率。
 func (a *API) GetModelGatewayProviderExternalPricing(ctx context.Context, req gen.GetModelGatewayProviderExternalPricingRequestObject) (gen.GetModelGatewayProviderExternalPricingResponseObject, error) {
 	res, err := a.ModelGateway.ExternalPricing(ctx, req.Provider)
 	if err != nil {
@@ -820,7 +785,6 @@ func (a *API) GetModelGatewayProviderExternalPricing(ctx context.Context, req ge
 	return gen.GetModelGatewayProviderExternalPricing200JSONResponse(out), nil
 }
 
-// GetModelGatewayProviderExternalRoutes 经 Gateway 读取后端的分组与可用模型。
 func (a *API) GetModelGatewayProviderExternalRoutes(ctx context.Context, req gen.GetModelGatewayProviderExternalRoutesRequestObject) (gen.GetModelGatewayProviderExternalRoutesResponseObject, error) {
 	res, err := a.ModelGateway.ExternalRoutes(ctx, req.Provider)
 	if err != nil {
@@ -835,7 +799,6 @@ func (a *API) GetModelGatewayProviderExternalRoutes(ctx context.Context, req gen
 	return gen.GetModelGatewayProviderExternalRoutes200JSONResponse(out), nil
 }
 
-// GetModelGatewayProviderExternalAccounts 经 Gateway 读取后端的上游账户（dedicated）。
 func (a *API) GetModelGatewayProviderExternalAccounts(ctx context.Context, req gen.GetModelGatewayProviderExternalAccountsRequestObject) (gen.GetModelGatewayProviderExternalAccountsResponseObject, error) {
 	res, err := a.ModelGateway.ExternalAccounts(ctx, req.Provider)
 	if err != nil {
@@ -850,7 +813,6 @@ func (a *API) GetModelGatewayProviderExternalAccounts(ctx context.Context, req g
 	return gen.GetModelGatewayProviderExternalAccounts200JSONResponse(out), nil
 }
 
-// GetModelGatewayProviderReconciliation 生成连接的对账报告（后端记录与 OpenGent 账本逐条比对，只读）。
 func (a *API) GetModelGatewayProviderReconciliation(ctx context.Context, req gen.GetModelGatewayProviderReconciliationRequestObject) (gen.GetModelGatewayProviderReconciliationResponseObject, error) {
 	var from, to *time.Time
 	if req.Params.From != nil {
@@ -938,7 +900,6 @@ func gatewayOperationView(op service.GatewayOperationView) gen.ModelGatewayOpera
 	return out
 }
 
-// RotateModelGatewayProviderInferenceKey 请求托管轮换外部连接的推理 Key（202 + 操作）。
 func (a *API) RotateModelGatewayProviderInferenceKey(ctx context.Context, req gen.RotateModelGatewayProviderInferenceKeyRequestObject) (gen.RotateModelGatewayProviderInferenceKeyResponseObject, error) {
 	op, err := a.ModelGateway.RotateInferenceKey(ctx, req.Provider)
 	if err != nil {
@@ -947,7 +908,6 @@ func (a *API) RotateModelGatewayProviderInferenceKey(ctx context.Context, req ge
 	return gen.RotateModelGatewayProviderInferenceKey202JSONResponse(gatewayOperationView(op)), nil
 }
 
-// GetModelGatewayOperation 读取模型网关的异步操作。
 func (a *API) GetModelGatewayOperation(ctx context.Context, req gen.GetModelGatewayOperationRequestObject) (gen.GetModelGatewayOperationResponseObject, error) {
 	op, err := a.ModelGateway.GetOperation(ctx, req.Operation)
 	if err != nil {
@@ -956,7 +916,6 @@ func (a *API) GetModelGatewayOperation(ctx context.Context, req gen.GetModelGate
 	return gen.GetModelGatewayOperation200JSONResponse(gatewayOperationView(op)), nil
 }
 
-// ListModelGatewayProviderOperations 列出连接的异步操作。
 func (a *API) ListModelGatewayProviderOperations(ctx context.Context, req gen.ListModelGatewayProviderOperationsRequestObject) (gen.ListModelGatewayProviderOperationsResponseObject, error) {
 	page, err := a.ModelGateway.ListProviderOperations(ctx, req.Provider, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {

@@ -15,13 +15,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 )
 
-// 国内身份提供方登录（M5 T5）：用本地假的开放平台走完飞书与钉钉的登录，绑定流程与 OIDC 相同。
-
-// fakeOpenPlatform 模拟飞书与钉钉的接口。users 按授权码返回用户。
 type fakeOpenPlatform struct {
-	mu    sync.Mutex
-	users map[string]map[string]string // code → {open_id, email, tenant_key, name}
-	// verifiers 记录飞书令牌请求中的 PKCE verifier。
+	mu        sync.Mutex
+	users     map[string]map[string]string
 	verifiers []string
 }
 
@@ -85,7 +81,6 @@ func domesticSSOClient(t *testing.T) (*client, *mailpit, *fakeOpenPlatform) {
 	return c, mp, fake
 }
 
-// startDomesticLogin 调用 authorize，返回跳转地址中的 state。
 func startDomesticLogin(t *testing.T, b *browser, slug, wantPath string) (state string, authURL *url.URL) {
 	t.Helper()
 	auth := b.get("/api/v1/auth/oidc/" + slug + "/authorize?return_to=" + url.QueryEscape("/projects"))
@@ -113,10 +108,9 @@ func TestFeishuLoginEndToEnd(t *testing.T) {
 	fake.users["code-other-org"] = map[string]string{"open_id": "ou_x", "name": "X", "email": "x-" + email, "tenant_key": "tk_other"}
 
 	base := map[string]any{"protocol": "feishu", "client_id": "cli_a1", "client_secret": "feishu-secret", "role_mappings": []any{}, "enabled": true}
-	// 国内协议没有组声明，必须设置默认角色。
 	expect(t, c.do(http.MethodPut, path, base, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT")
 	wecom := map[string]any{"protocol": "wecom", "client_id": "ww_corp", "client_secret": "s", "role_mappings": []any{}, "enabled": true, "default_role": "member"}
-	expect(t, c.do(http.MethodPut, path, wecom, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT") // 缺 agent_id
+	expect(t, c.do(http.MethodPut, path, wecom, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT")
 	unknown := map[string]any{"protocol": "okta", "client_id": "x", "client_secret": "s", "role_mappings": []any{}, "enabled": true, "default_role": "member"}
 	expect(t, c.do(http.MethodPut, path, unknown, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT")
 
@@ -130,7 +124,6 @@ func TestFeishuLoginEndToEnd(t *testing.T) {
 		t.Fatalf("credential check: %v", test.body)
 	}
 
-	// 首次登录：需要邮箱验证，回调不下发 Cookie。
 	state, authURL := startDomesticLogin(t, b, w.slugA, "/open-apis/authen/v1/authorize")
 	if authURL.Query().Get("code_challenge_method") != "S256" || authURL.Query().Get("client_id") != "cli_a1" {
 		t.Fatalf("feishu authorize: %s", authURL)
@@ -144,7 +137,6 @@ func TestFeishuLoginEndToEnd(t *testing.T) {
 	if verified.str("access_token") == "" {
 		t.Fatalf("verify: %v", verified.body)
 	}
-	// 再次登录直接成功，state 只能使用一次。
 	state, _ = startDomesticLogin(t, b, w.slugA, "/open-apis/authen/v1/authorize")
 	cb = b.get("/api/v1/auth/oidc/" + w.slugA + "/callback?code=code-2&state=" + url.QueryEscape(state))
 	if cb.Header().Get("Location") != ssoPublicURL+"/projects" || !strings.Contains(cb.Header().Get("Set-Cookie"), "__Host-og_refresh=") {
@@ -157,7 +149,6 @@ func TestFeishuLoginEndToEnd(t *testing.T) {
 	if len(fake.verifiers) < 2 || fake.verifiers[0] == "" || fake.verifiers[0] == fake.verifiers[1] {
 		t.Fatalf("each login must send its own PKCE verifier: %v", fake.verifiers)
 	}
-	// 其他组织的用户被拒绝；授权码无效时显示兑换失败。
 	state, _ = startDomesticLogin(t, b, w.slugA, "/open-apis/authen/v1/authorize")
 	cb = b.get("/api/v1/auth/oidc/" + w.slugA + "/callback?code=code-other-org&state=" + url.QueryEscape(state))
 	if !strings.HasSuffix(cb.Header().Get("Location"), "sso_error=org_mismatch") {
@@ -189,7 +180,6 @@ func TestDingTalkLoginUsesAuthCode(t *testing.T) {
 	if authURL.Query().Get("scope") != "openid corpid" {
 		t.Fatalf("dingtalk authorize: %s", authURL)
 	}
-	// 钉钉回调参数名为 authCode。
 	cb := b.get("/api/v1/auth/oidc/" + w.slugA + "/callback?authCode=ding-1&state=" + url.QueryEscape(state))
 	if cb.Header().Get("Location") != ssoPublicURL+"/admin/login?sso_error=verification_required" {
 		t.Fatalf("dingtalk callback: %v", cb.Header())

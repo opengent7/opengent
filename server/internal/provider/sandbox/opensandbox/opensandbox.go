@@ -1,6 +1,3 @@
-// Package opensandbox 是 OpenSandbox 生命周期 API 的沙箱驱动（需求文档 §8.8.2；M2 U6，协议见 OpenSandbox 的
-// specs/sandbox-lifecycle.yml）。以 OpenGent Runtime 镜像创建沙箱，家目录与 Workspace 是独立保留的命名卷，
-// 休眠映射为平台暂停，出站只放行 Gateway（实例经实例主动隧道访问与出站）。
 package opensandbox
 
 import (
@@ -23,37 +20,26 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// apiKeyHeader 是 OpenSandbox 的认证头。
 const apiKeyHeader = "OPEN-SANDBOX-API-KEY"
 
-// metaInstance 是标记沙箱所属实例的元数据键。
 const (
 	metaInstance    = "opengent.instance"
 	metaStorage     = "opengent.storage"
 	retainedStorage = "retained-v1"
 )
 
-// ErrDataCleanupRequired means compute deletion cannot prove deletion of independent data
-// volumes. OpenSandbox 1.1.1 has no public volume deletion API; never report a false purge.
+// OpenSandbox 1.1.1 无公开删卷接口，严禁在持久卷仍残留时误报彻底清除。
 var ErrDataCleanupRequired = errors.New("opensandbox: DATA_CLEANUP_REQUIRED: persistent volumes are retained; verified backend volume cleanup is required")
 
-// defaultEntrypoint 与 Runtime 镜像的 ENTRYPOINT 相同（OpenSandbox 创建时必须给出入口，以便在其前注入 execd）。
+// OpenSandbox 创建时必须显式提供入口以便前置注入 execd。
 var defaultEntrypoint = []string{"tini", "--", "/opt/opengent/runtime/og-init"}
 
-// Driver 实现 sandbox.Driver。
 type Driver struct {
-	// Allow 是实例可以访问的平台地址（host:port：注册服务、Tunnel Hub、凭据代换端点）；其余出站一律拒绝。只在启动环境中
-	// 没有平台地址时使用：正常情况下放行本次注入实例的地址（按目标的平台入口选择，D-080；sandbox.PlatformAddrs）。
-	Allow []string
-	// HTTP 为空时使用默认客户端。创建沙箱是同步的（含拉取镜像与启动出站 sidecar），只受调用方 ctx 约束；其余调用各有
-	// 30 秒上限。
-	HTTP *http.Client
-	// PollInterval 是等待状态变化的轮询间隔，默认 1 秒。
+	Allow        []string
+	HTTP         *http.Client
 	PollInterval time.Duration
-	// Entrypoint 为空时使用 Runtime 镜像的入口（tini + og-init）。
-	Entrypoint []string
-	// ExecdPort 是沙箱内 execd 的端口，默认 44772（恢复后经服务端代理写入引导令牌）。
-	ExecdPort int
+	Entrypoint   []string
+	ExecdPort    int
 
 	stopGate sandbox.AttemptGate
 }
@@ -63,21 +49,16 @@ var (
 	_ sandbox.DataKeeper = (*Driver)(nil)
 )
 
-// KeepsData 实现 sandbox.DataKeeper：新卷以 deleteOnSandboxTermination=false 创建，独立于计算资源保留。
 func (d *Driver) KeepsData() bool { return true }
 
-// Capabilities 实现 sandbox.Driver。
 func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistenceDisk, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSelfHosted,
-		// 自定义镜像（M7-8）：创建请求的 image.auth 带平台仓库的机器人凭据（OpenSandbox 规范 ImageSpec.auth，release-1.1.1
-		// 起；Docker 后端用于 docker pull，Kubernetes 后端写成随沙箱删除的 imagePullSecret）。
 		UserIsolation: true, CustomImage: true,
 	}
 }
 
-// sandboxInfo 是生命周期 API 返回的沙箱（只取用到的字段）。
 type sandboxInfo struct {
 	ID       string            `json:"id"`
 	Metadata map[string]string `json:"metadata"`
@@ -88,14 +69,12 @@ type sandboxInfo struct {
 	} `json:"status"`
 }
 
-// apiError 是平台返回的错误。
 type apiError struct {
 	Status  int
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }
 
-// Error 返回平台状态码及已脱敏的错误说明。
 func (e *apiError) Error() string {
 	return fmt.Sprintf("opensandbox: HTTP %d %s %s", e.Status, e.Code, e.Message)
 }
@@ -107,7 +86,6 @@ func (d *Driver) client() *http.Client {
 	return http.DefaultClient
 }
 
-// callTimeout 是创建以外的平台调用的上限。
 const callTimeout = 30 * time.Second
 
 func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, body, out any) error {
@@ -144,7 +122,6 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 	if resp.StatusCode >= 300 {
 		e := &apiError{Status: resp.StatusCode}
 		_ = json.Unmarshal(raw, e)
-		// 错误信息中回显的 API Key 被替换掉（AGENTS.md §3.6）。
 		e.Message, e.Code = sandbox.Redact(e.Message, t.APIKey), sandbox.Redact(e.Code, t.APIKey)
 		return e
 	}
@@ -159,7 +136,6 @@ func notFound(err error) bool {
 	return errors.As(err, &e) && e.Status == http.StatusNotFound
 }
 
-// Check 实现 sandbox.Driver：列出沙箱以校验 Endpoint 与 API Key（自托管平台的资源上限由部署决定，不报告）。
 func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
 	err := d.do(ctx, t, http.MethodGet, "/sandboxes?pageSize=1", nil, nil)
 	var e *apiError
@@ -174,8 +150,7 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 	return provider.SandboxCheck{Error: err.Error()}
 }
 
-// find includes stopping sandboxes: they may still own volumes and must not be mistaken for
-// missing compute. A duplicate active sandbox is ambiguous, so no mutation is safe.
+// 须包含 Stopping 态沙箱（仍持有卷，不可误判缺失）；发现重复活跃沙箱时拒绝任何变更。
 func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) (*sandboxInfo, error) {
 	var found *sandboxInfo
 	for number := 1; number <= 1000; number++ {
@@ -207,8 +182,7 @@ func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) 
 	return nil, errors.New("opensandbox: sandbox listing exceeded the safe pagination limit")
 }
 
-// wait 轮询沙箱直到进入 want；进入 Failed 或消失时返回错误。等待暂停时，经过 Pausing 后又回到 Running 表示暂停失败
-// （Kubernetes 后端提交镜像失败时恢复运行，状态里没有失败原因），立即返回错误，不等到操作超时。
+// 等暂停时若 Pausing 后回落 Running 即判失败（K8s 后端镜像提交失败无原因字段，立即中止）。
 func (d *Driver) wait(ctx context.Context, t sandbox.Target, id, want string) error {
 	interval := d.PollInterval
 	if interval <= 0 {
@@ -240,8 +214,7 @@ func (d *Driver) wait(ctx context.Context, t sandbox.Target, id, want string) er
 	}
 }
 
-// Ensure replaces failed compute only when its volumes were created with independent retention.
-// Snapshot preparation and ordinary recovery must never create missing volumes.
+// 仅独立保留卷的失败计算可替换；普通恢复缺失卷时绝不新建。
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {
@@ -287,9 +260,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	return d.wait(ctx, t, created.ID, "Running")
 }
 
-// deliverToken 经服务端代理调用沙箱内的 execd（root），把这次启动签发的引导令牌写入 og-runtime 的私有目录：Kubernetes
-// 后端恢复时重新创建容器，实例证书与创建时的令牌都不可用（sandbox.TokenFile）。Docker 后端恢复后进程仍在、证书仍有效，
-// 文件不会被使用，Runtime Agent 下次启动时删除它。
+// 经 execd 写入 TokenFile，供 K8s 后端重建容器恢复时重注册（Docker 后端不读，下次启动清除）。
 func (d *Driver) deliverToken(ctx context.Context, t sandbox.Target, id, token string) error {
 	if token == "" {
 		return nil
@@ -320,7 +291,6 @@ func (d *Driver) deliverToken(ctx context.Context, t sandbox.Target, id, token s
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	u := fmt.Sprintf("%s/v1/sandboxes/%s/proxy/%d/files/upload", strings.TrimRight(t.Endpoint, "/"), url.PathEscape(id), port)
-	// execd 刚随容器启动时代理可能暂时不通：短暂重试。
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body.Bytes()))
 		if err != nil {
@@ -348,8 +318,6 @@ func (d *Driver) deliverToken(ctx context.Context, t sandbox.Target, id, token s
 	}
 }
 
-// VolumeName 是实例第 generation 组持久卷中 name（home / workspace）的卷名：第 0 组为 og-<ULID>-<name>（与旧版本相同），
-// 之后为 og-<ULID>-g<N>-<name>。无法备份当前数据的重建换用下一组卷，旧卷保持不动，供管理员人工找回（D-079）。
 func VolumeName(instanceID string, generation int32, name string) string {
 	vol := strings.ToLower(strings.TrimPrefix(instanceID, "ins_"))
 	if generation > 0 {
@@ -358,8 +326,7 @@ func VolumeName(instanceID string, generation int32, name string) string {
 	return "og-" + vol + "-" + name
 }
 
-// createRequest 组装创建请求：Runtime 镜像、引导环境、资源上限、两个命名卷与只放行 Gateway 的出站策略（目标选择由集群
-// 限制出站时不下发：OpenSandbox 的 gVisor 运行时拒绝网络策略）。
+// ClusterEgress 时不下发网络策略：OpenSandbox 的 gVisor 运行时拒绝网络策略。
 func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[string]any {
 	volume := func(name, path string) map[string]any {
 		return map[string]any{
@@ -382,7 +349,6 @@ func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[s
 	}
 	image := map[string]any{"uri": r.Image}
 	if r.RegistryAuth.Robot() {
-		// 只有机器人凭据（用户名 + 密码）能经仓库的 token 接口换取拉取令牌；短期令牌只给节点使用。
 		image["auth"] = map[string]any{"username": r.RegistryAuth.Username, "password": r.RegistryAuth.Password}
 	}
 	req := map[string]any{
@@ -401,7 +367,6 @@ func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[s
 	return req
 }
 
-// Stop 实现 sandbox.Driver：暂停沙箱（进程与数据保留）。没有沙箱时视为已停止。非空 AttemptID 经 stopGate 抑制重复下发（D-126）。
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	key := ""
 	if r.AttemptID != "" {
@@ -412,7 +377,7 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	})
 }
 
-// ErrSandboxMissing 表示实例沙箱在重启 Stop 路径中未查到（例如瞬态空列表）：AllowAbsent=false 时绝不按已停止返回 nil（D-126）。
+// AllowAbsent=false 时未查到沙箱绝不返 nil（防瞬态空列表误报停机）。
 var ErrSandboxMissing = errors.New("opensandbox: the instance's sandbox was not found")
 
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
@@ -430,7 +395,7 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 	case "Paused":
 		return nil
 	case "Pausing":
-		// 仅执行只读等待、本次未发送 POST /pause；若等待失败则标记 ErrStopNotDispatched 同时保留底层错误（D-126）。
+		// 本次未发 POST /pause，只读等待失败须标 ErrStopNotDispatched 并保留底层错误。
 		if err := d.wait(ctx, t, s.ID, "Paused"); err != nil {
 			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
 		}
@@ -455,8 +420,6 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 	return d.wait(ctx, t, s.ID, "Paused")
 }
 
-// IsStopped 实现 sandbox.StopStateInspector：仅当明确读到原沙箱处于 Paused 终态时返回 stopped=true, known=true，
-// Running 返回 stopped=false, known=true；列表中暂时缺失（s == nil）或处于 Pending/Pausing/Resuming 等过渡态时一律返回 known=false（D-126）。
 func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
 	s, err := d.find(ctx, t, inst.ID)
 	if err != nil {
@@ -475,7 +438,7 @@ func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.
 	}
 }
 
-// deleteCompute waits for termination before another sandbox can attach the retained volumes.
+// 须等旧计算彻底终止后，新沙箱才能挂载保留卷。
 func (d *Driver) deleteCompute(ctx context.Context, t sandbox.Target, id string) error {
 	if err := d.do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(id), nil, nil); err != nil && !notFound(err) {
 		return err
@@ -501,10 +464,8 @@ func (d *Driver) deleteCompute(ctx context.Context, t sandbox.Target, id string)
 	}
 }
 
-// Delete replaces compute for a snapshot-backed rebuild. Final purge reports retained data
-// rather than releasing the instance record while unmanaged volumes still hold user data.
-// KeepData (the current data was not captured) only deletes compute whose volumes are retained
-// independently; a legacy sandbox would take its volumes with it, so it is left untouched.
+// 重建仅删计算资源；彻底销毁因无法删卷返 ErrDataCleanupRequired。
+// KeepData 仅删独立保留卷的计算，旧式非独立卷沙箱原样保留并拒删。
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {

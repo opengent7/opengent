@@ -4,7 +4,6 @@ import { z } from "zod";
 import { NativeLoginPage } from "~/features/auth/components/NativeLoginPage";
 import { restoreSession } from "~/features/auth/session";
 
-// 桌面端在系统浏览器中打开本页；参数原样转发给平台，格式由平台校验。
 export const Route = createFileRoute("/native-login")({
   validateSearch: z.object({
     code_challenge: z.string().catch(""),

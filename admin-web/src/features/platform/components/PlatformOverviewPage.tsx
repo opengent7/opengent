@@ -66,10 +66,6 @@ type MetricProps = {
 
 const TREND_DAYS: readonly PlatformTrendDays[] = [7, 30];
 
-/**
- * 超级管理员平台概览（PRD §10.2.14）：跨全部租户展示全平台租户、项目与用户、实例状态与计算占用、
- * 近 7/30 天跨租户运行趋势与唤醒成功率、各租户实例与资源排行、平台底层组件明细状态及治理待办。
- */
 export function PlatformOverviewPage() {
   const { t, i18n } = useTranslation(["platform", "nav"]);
   const [days, setDays] = useState<PlatformTrendDays>(7);

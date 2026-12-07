@@ -9,10 +9,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 平台（超级管理员）列表、中继证书续期、桌面端版本与资源池分配返回给 HTTP 层的视图（AGENTS.md §3.2）。
-// 时间为 UTC；可空的 ID 以空字符串表示没有，可空的时间为 nil。
-
-// PlatformProjectView 是跨租户项目列表中的一项。
 type PlatformProjectView struct {
 	ID            string
 	TenantID      string
@@ -33,7 +29,6 @@ func newPlatformProjectView(r sqlc.ListPlatformProjectsRow) PlatformProjectView 
 	}
 }
 
-// newPlatformUser 解析用户所属租户的 JSON 列。
 func newPlatformUser(r sqlc.ListPlatformUsersRow) (PlatformUser, error) {
 	u := PlatformUser{
 		ID: r.ID, Email: r.Email, Name: r.Name, Status: r.Status, IsSuperAdmin: r.IsSuperAdmin,
@@ -45,7 +40,6 @@ func newPlatformUser(r sqlc.ListPlatformUsersRow) (PlatformUser, error) {
 	return u, nil
 }
 
-// PlatformImageBuildView 是跨租户构建队列中的一项（只含元数据）。
 type PlatformImageBuildView struct {
 	ID                 string
 	TenantID           string
@@ -87,7 +81,6 @@ func newPlatformImageBuildView(r sqlc.ListPlatformImageBuildsRow) PlatformImageB
 	}
 }
 
-// RelayCertRenewalView 是一条中继证书续期申请。
 type RelayCertRenewalView struct {
 	ID              string
 	RelayName       string
@@ -115,7 +108,6 @@ func newRelayCertRenewalView(r sqlc.RelayCertRenewal) RelayCertRenewalView {
 	}
 }
 
-// DesktopReleaseView 是一个已登记的桌面端版本；Files 已从 JSON 列解析。
 type DesktopReleaseView struct {
 	ID                string
 	Version           string
@@ -142,7 +134,6 @@ func newDesktopReleaseView(r sqlc.DesktopRelease) (DesktopReleaseView, error) {
 	}, nil
 }
 
-// PoolGrant 是平台资源池机器的一条分配（M6 R）。TenantID 与 PlanID 只有一个非空，对应的名称随之给出。
 type PoolGrant struct {
 	ID         string
 	TargetID   string

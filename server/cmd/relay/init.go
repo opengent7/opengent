@@ -18,7 +18,6 @@ type initResult struct {
 	reused bool
 }
 
-// initRelay 读取已有私钥，不存在时生成 ECDSA P-256 私钥（0600，目录 0700），并生成 CSR。
 func initRelay(name, keyFile string) (initResult, error) {
 	if !pki.ValidRelayName(name) {
 		return initResult{}, fmt.Errorf("invalid relay name %q: use lowercase letters, digits and '-' (at most 63)", name)

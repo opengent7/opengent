@@ -66,7 +66,6 @@ it("disables choices looser than the platform floor", async () => {
   expect(screen.getByRole("button", { name: "低危及以上" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "仅严重" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "不阻断" })).toBeDisabled();
-  // Base UI 的开关以 aria-disabled 表示禁用。
   for (const name of ["没有修复版本的漏洞也阻断", "允许豁免"]) {
     expect(screen.getByRole("switch", { name })).toHaveAttribute("aria-disabled", "true");
   }
@@ -103,7 +102,6 @@ it("saves a stricter policy", async () => {
 
 it("starts from the floor when the floor was raised after the tenant saved its policy", async () => {
   const user = userEvent.setup();
-  // 租户之前设置了"不阻断、允许豁免"，平台之后把下限提高到 HIGH 并禁止豁免。
   vi.spyOn(api.tenants, "getImagePolicy").mockResolvedValue(
     view({ scan_block_severity: "NONE", scan_block_unfixed: false, allow_scan_waiver: true }),
   );
@@ -207,7 +205,6 @@ it("tightens switches to the platform limits raised after the tenant saved them"
   );
   expect(within(region).getByLabelText("回退前等待（小时）")).toHaveValue(12);
   expect(within(region).getByText(/平台不允许保留原版本/)).toBeVisible();
-  // 收紧后的值与保存的不同，可以直接保存。
   expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
 });
 

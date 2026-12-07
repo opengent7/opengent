@@ -61,7 +61,6 @@ func TestNewCatalogEntryView(t *testing.T) {
 	v := newCatalogEntryView(row)
 	assert.Nil(t, v.ContextTokens)
 	assert.Nil(t, v.Price)
-	// 已重新启用的条目不再给出停用原因。
 	assert.Empty(t, v.DisabledReason)
 	assert.Nil(t, v.DisabledAt)
 
@@ -119,7 +118,6 @@ func TestNewModelProviderLastTest(t *testing.T) {
 func TestNewRouteGroupPublished(t *testing.T) {
 	row := sqlc.ModelRouteGroup{ID: "mrg_1", CreatedAt: gatewayViewTS(gatewayViewTime), PublishedAt: gatewayViewTS(gatewayViewTime)}
 	v := newRouteGroup(row, nil)
-	// 没有发布版本时不给出发布时间。
 	assert.Empty(t, v.PublishedRevisionID)
 	assert.Nil(t, v.PublishedAt)
 

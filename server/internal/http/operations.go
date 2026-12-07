@@ -10,10 +10,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/gen"
 )
 
-// TenantHeader 是租户内资源指定当前租户的请求头（AGENTS.md §3.3）。
 const TenantHeader = "X-OpenGent-Tenant"
 
-// tenantSource 表示接口从哪里取当前租户。
 type tenantSource int
 
 const (
@@ -22,23 +20,16 @@ const (
 	tenantFromPath
 )
 
-// operation 是从 openapi.yaml 中读出的接口元数据，使认证、租户解析与审计规则只在契约中定义一次。
 type operation struct {
-	// id 是 operationId（camelCase），也是审计动作名。
-	id    string
-	route string
-	// public 表示声明了 `security: []`。
-	public bool
-	tenant tenantSource
-	// write 表示会修改状态（非 GET / HEAD）。
-	write bool
-	// resourceType 按操作语义确定，普通资源默认取 tag 单数，与 service 成功审计一致。
-	resourceType string
-	// resourceParam 是路径中最后一个参数名，其值作为审计的资源 ID。
+	id            string
+	route         string
+	public        bool
+	tenant        tenantSource
+	write         bool
+	resourceType  string
 	resourceParam string
 }
 
-// loadOperations 读取内嵌 OpenAPI 文档。键为生成代码使用的操作名（operationId 首字母大写）。
 func loadOperations() (map[string]operation, error) {
 	spec, err := gen.GetSpec()
 	if err != nil {
@@ -75,8 +66,6 @@ func loadOperations() (map[string]operation, error) {
 	return ops, nil
 }
 
-// bodyLimits 读取接口在契约中声明的请求体上限（扩展字段 x-max-body-bytes，例如上传 Skill 与插件包）。
-// 键为 "方法 Gin 路由"（与 c.FullPath() 一致）。
 func bodyLimits() (map[string]int64, error) {
 	spec, err := gen.GetSpec()
 	if err != nil {
@@ -99,7 +88,6 @@ func bodyLimits() (map[string]int64, error) {
 	return out, nil
 }
 
-// ginPath 把契约路径参数 {name} 改写为 Gin 的 :name。
 func ginPath(p string) string {
 	var b strings.Builder
 	for {

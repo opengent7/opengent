@@ -12,8 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 )
 
-// TestAgentPackageBinds 检查 SSH 实例把节点缓存中的制品只读挂到 /opt/opengent/agents/{agent}/{version}（PRD §9.7）：挂载点
-// 在 rootfs 中预先创建，单元带上 BindReadOnlyPaths，记录中保存使用的制品供缓存回收跳过。
 func TestAgentPackageBinds(t *testing.T) {
 	base := t.TempDir()
 	rootfs := filepath.Join(base, "rootfs")
@@ -60,7 +58,6 @@ func TestAgentPackageBinds(t *testing.T) {
 	if err != nil || len(inUse) != 1 || !inUse[sha] {
 		t.Fatalf("in use: %v %v", inUse, err)
 	}
-	// 不再使用制品：单元中没有挂载，记录清空。
 	spec.AgentPackages = nil
 	if err := p.Stop(context.Background(), spec.InstanceID, 0); err != nil {
 		t.Fatal(err)
@@ -77,8 +74,6 @@ func TestAgentPackageBinds(t *testing.T) {
 	}
 }
 
-// TestAgentPackageBindsStayInRootfs 检查挂载点只在 rootfs 内创建：镜像中的 /opt 是指向宿主机目录的绝对符号链接时，Node Agent
-// （root）不能沿链接在宿主机上创建目录；该制品不挂载，实例使用镜像中的 CLI。
 func TestAgentPackageBindsStayInRootfs(t *testing.T) {
 	base := t.TempDir()
 	rootfs := filepath.Join(base, "rootfs")
@@ -105,14 +100,12 @@ func TestAgentPackageBindsStayInRootfs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outside, "opengent")); !os.IsNotExist(err) {
 		t.Fatalf("mount point created outside the rootfs: %v", err)
 	}
-	// 第 262 项：平台开关 fail_on_noncompliant_image 打开时启动失败，同样不在 rootfs 之外创建目录。
 	if _, err := p.agentPackageBinds(rootfs, mounts, true); !errors.Is(err, ErrNoncompliantImage) {
 		t.Fatalf("strict mode: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "opengent")); !os.IsNotExist(err) {
 		t.Fatalf("mount point created outside the rootfs in strict mode: %v", err)
 	}
-	// 合规的镜像在 strict 时照常挂载。
 	good := filepath.Join(base, "good-rootfs")
 	if err := os.MkdirAll(good, 0o700); err != nil {
 		t.Fatal(err)

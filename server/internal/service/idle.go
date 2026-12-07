@@ -18,16 +18,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// ActivityReader 查询实例内的活跃度（*lifecycle.Controller 满足）。
 type ActivityReader interface {
-	// Activity 返回实例内的活跃信号；读取失败时调用方按仍在使用处理。
 	Activity(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Activity, error)
 }
 
-// idleBatch 是候选分页大小；每轮继续读取后续页，避免不休眠的实例占满第一页。
+// 须续读后续页，防不休眠实例占满第一页导致饿死。
 const idleBatch = 500
 
-// IdleService 检查空闲的运行中实例并发起休眠（需求文档 §5.3.1、§5.3.2；M1b L3）。
 type IdleService struct {
 	store    Store
 	queue    *lifecycle.Queue
@@ -37,12 +34,10 @@ type IdleService struct {
 	waker    ScheduledWaker
 }
 
-// NewIdleService 创建 IdleService。
 func NewIdleService(s Store, q *lifecycle.Queue, a ActivityReader, rec *audit.Recorder, logger *slog.Logger) *IdleService {
 	return &IdleService{store: s, queue: q, activity: a, audit: rec, logger: logger}
 }
 
-// idleSince 返回实例开始空闲的时刻：最近一次访问、转为运行、保持唤醒截止中最晚者。
 func idleSince(inst sqlc.AgentInstance) time.Time {
 	t := inst.StateChangedAt.Time
 	for _, v := range []pgtype.Timestamptz{inst.LastActiveAt, inst.KeepAwakeUntil} {
@@ -53,7 +48,6 @@ func idleSince(inst sqlc.AgentInstance) time.Time {
 	return t.UTC()
 }
 
-// HibernateAt 返回按生效策略预计的休眠时间；不自动休眠或实例不在运行时返回 nil。实例内的活跃会推迟休眠。
 func HibernateAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
 	if inst.State != string(domain.StateRunning) || policy.IdleTimeoutMinutes == domain.NeverHibernate {
 		return nil
@@ -62,22 +56,18 @@ func HibernateAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
 	return &at
 }
 
-// 定时任务（M6 J）：下次运行在 scheduledRunHold 之内时不休眠；休眠的实例在运行前 scheduledWakeLead 唤醒。
 const (
 	scheduledRunHold  = 15 * time.Minute
 	scheduledWakeLead = 3 * time.Minute
 )
 
-// ScheduledWaker 在定时任务到期前唤醒休眠的实例（*InstanceService 满足）。
 type ScheduledWaker interface {
-	// WakeForSchedule 唤醒到期任务所属实例，并清除本次已处理的计划唤醒时间。
 	WakeForSchedule(ctx context.Context, tenantID, instanceID string) error
 }
 
-// SetScheduledWaker 设置定时任务唤醒（应用组装时注入）。
 func (s *IdleService) SetScheduledWaker(w ScheduledWaker) { s.waker = w }
 
-// busy 按活跃度与策略判断实例是否仍在使用：读取失败或状态未知按活跃处理（D-030）。
+// 读取失败或状态未知按活跃处理，避免误休眠。
 func busy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.Time) (bool, string) {
 	switch {
 	case err != nil || !a.Known:
@@ -87,7 +77,7 @@ func busy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.
 	case a.TerminalProcesses > 0:
 		return true, "terminal_process"
 	case a.IDEConnections > 0:
-		// 浏览器中打开的 IDE（M6 C17）经端口预览访问，Gateway 不为预览前移访问时间；与打开的 T3 标签页一样视为在使用。
+		// IDE 经端口预览访问且 Gateway 不为预览更新访问时间，需按活跃连接保活。
 		return true, "ide_connection"
 	case a.PendingApprovalSince != nil && policy.PendingApprovalHoldMinutes > 0 &&
 		now.Sub(*a.PendingApprovalSince) < time.Duration(policy.PendingApprovalHoldMinutes)*time.Minute:
@@ -98,15 +88,12 @@ func busy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.
 	return false, ""
 }
 
-// SweepIdle 检查一次：对超过生效存活时间的运行中实例查询实例内活跃度，仍在使用的记为活跃，否则发起休眠。
-// 单个实例的失败只记录日志，不影响其他实例。
 func (s *IdleService) SweepIdle(ctx context.Context, now time.Time) error {
 	arg := sqlc.ListIdleCandidatesParams{
 		Cutoff: ts(now.Add(-domain.MinIdleTimeoutMinutes * time.Minute)), MaxRows: idleBatch,
 	}
 	for {
 		var candidates []sqlc.AgentInstance
-		// 候选跨租户读取；判定与写入仍在各租户作用域内。
 		err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 			var err error
 			candidates, err = q.ListIdleCandidates(ctx, arg)
@@ -161,7 +148,6 @@ func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now ti
 		if err != nil {
 			return err
 		}
-		// 期间有新的访问或状态变化：本次不休眠。
 		if cur.State != string(domain.StateRunning) || idleSince(cur).After(idleSince(inst)) {
 			return nil
 		}
@@ -186,7 +172,6 @@ func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now ti
 	})
 }
 
-// wakeScheduled 唤醒定时任务即将到期的休眠实例；单个实例的失败（例如配额不足）只记录日志。
 func (s *IdleService) wakeScheduled(ctx context.Context, now time.Time) error {
 	if s.waker == nil {
 		return nil

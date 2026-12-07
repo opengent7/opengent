@@ -74,13 +74,11 @@ func TestClusterScheduleFilterMixedArch(t *testing.T) {
 		{"name":"amd-second","arch":"amd64","ready":true,"allocatable":{"cpu_millis":4000,"memory_bytes":8000},"requested":{"cpu_millis":1000,"memory_bytes":2000}}
 	]}`)
 
-	// 即使旧版 Operator 把首个成员 arm64 填在节点列 arch 上，amd64 自定义镜像仍匹配集群中的 amd64 就绪成员并按其剩余容量估算。
 	members, ok := clusterScheduleFilter("arm64", mixedCluster, "amd64")
 	if !ok || !reflect.DeepEqual(members, []domain.Resources{{CPUMillis: 3000, MemoryBytes: 6000}}) {
 		t.Fatalf("mixed cluster filter for amd64 = (%+v, %v), want ([{3000 6000}], true)", members, ok)
 	}
 
-	// 纯 arm64 集群不能运行 amd64 自定义镜像。
 	armOnly := []byte(`{"nodes":[{"name":"arm-only","arch":"arm64","ready":true,"allocatable":{"cpu_millis":8000,"memory_bytes":16000}}]}`)
 	if _, ok := clusterScheduleFilter("arm64", armOnly, "amd64"); ok {
 		t.Fatal("arm64-only cluster must reject amd64 image")

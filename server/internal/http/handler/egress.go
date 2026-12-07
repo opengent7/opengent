@@ -9,7 +9,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// EgressService 是出站网络接口依赖的用例。
 type EgressService interface {
 	ListRules(ctx context.Context, projectID string) ([]service.EgressRuleView, error)
 	CreateRule(ctx context.Context, in service.EgressRuleInput) (service.EgressRuleView, error)
@@ -18,7 +17,6 @@ type EgressService interface {
 	SetPreset(ctx context.Context, key string, enabled bool) ([]service.EgressPresetView, error)
 }
 
-// ListEgressRules 返回出站规则。
 func (a *API) ListEgressRules(ctx context.Context, req gen.ListEgressRulesRequestObject) (gen.ListEgressRulesResponseObject, error) {
 	rows, err := a.Egress.ListRules(ctx, deref(req.Params.ProjectId))
 	if err != nil {
@@ -31,7 +29,6 @@ func (a *API) ListEgressRules(ctx context.Context, req gen.ListEgressRulesReques
 	return resp, nil
 }
 
-// CreateEgressRule 新增出站规则。
 func (a *API) CreateEgressRule(ctx context.Context, req gen.CreateEgressRuleRequestObject) (gen.CreateEgressRuleResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -48,7 +45,6 @@ func (a *API) CreateEgressRule(ctx context.Context, req gen.CreateEgressRuleRequ
 	return gen.CreateEgressRule201JSONResponse(egressRuleDTO(r)), nil
 }
 
-// DeleteEgressRule 删除出站规则。
 func (a *API) DeleteEgressRule(ctx context.Context, req gen.DeleteEgressRuleRequestObject) (gen.DeleteEgressRuleResponseObject, error) {
 	if err := a.Egress.DeleteRule(ctx, req.Rule); err != nil {
 		return nil, err
@@ -56,7 +52,6 @@ func (a *API) DeleteEgressRule(ctx context.Context, req gen.DeleteEgressRuleRequ
 	return gen.DeleteEgressRule204Response{}, nil
 }
 
-// ListEgressPresets 返回内置预设。
 func (a *API) ListEgressPresets(ctx context.Context, _ gen.ListEgressPresetsRequestObject) (gen.ListEgressPresetsResponseObject, error) {
 	views, err := a.Egress.ListPresets(ctx)
 	if err != nil {
@@ -65,7 +60,6 @@ func (a *API) ListEgressPresets(ctx context.Context, _ gen.ListEgressPresetsRequ
 	return gen.ListEgressPresets200JSONResponse(egressPresetsDTO(views)), nil
 }
 
-// SetEgressPreset 启用或停用内置预设。
 func (a *API) SetEgressPreset(ctx context.Context, req gen.SetEgressPresetRequestObject) (gen.SetEgressPresetResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -97,7 +91,6 @@ func egressPresetsDTO(views []service.EgressPresetView) gen.EgressPresetList {
 	return out
 }
 
-// EgressRequestService 是出站放行申请接口依赖的用例。
 type EgressRequestService interface {
 	CreateRequest(ctx context.Context, in service.EgressRequestInput) (service.EgressRuleRequestView, error)
 	ListRequests(ctx context.Context, in service.EgressRequestListInput) (*service.EgressRequestPage, error)
@@ -105,7 +98,6 @@ type EgressRequestService interface {
 	Reject(ctx context.Context, requestID, reason string) (service.EgressRuleRequestView, error)
 }
 
-// ListEgressRuleRequests 返回出站放行申请。
 func (a *API) ListEgressRuleRequests(ctx context.Context, req gen.ListEgressRuleRequestsRequestObject) (gen.ListEgressRuleRequestsResponseObject, error) {
 	status := ""
 	if st := req.Params.Status; st != nil {
@@ -132,7 +124,6 @@ func (a *API) ListEgressRuleRequests(ctx context.Context, req gen.ListEgressRule
 	return resp, nil
 }
 
-// CreateEgressRuleRequest 提交出站放行申请。
 func (a *API) CreateEgressRuleRequest(ctx context.Context, req gen.CreateEgressRuleRequestRequestObject) (gen.CreateEgressRuleRequestResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -149,7 +140,6 @@ func (a *API) CreateEgressRuleRequest(ctx context.Context, req gen.CreateEgressR
 	return gen.CreateEgressRuleRequest201JSONResponse(egressRequestDTO(r)), nil
 }
 
-// ApproveEgressRuleRequest 批准申请。
 func (a *API) ApproveEgressRuleRequest(ctx context.Context, req gen.ApproveEgressRuleRequestRequestObject) (gen.ApproveEgressRuleRequestResponseObject, error) {
 	var d service.EgressDecision
 	if b := req.Body; b != nil {
@@ -169,7 +159,6 @@ func (a *API) ApproveEgressRuleRequest(ctx context.Context, req gen.ApproveEgres
 	return gen.ApproveEgressRuleRequest200JSONResponse(egressRequestDTO(r)), nil
 }
 
-// RejectEgressRuleRequest 拒绝申请。
 func (a *API) RejectEgressRuleRequest(ctx context.Context, req gen.RejectEgressRuleRequestRequestObject) (gen.RejectEgressRuleRequestResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -190,12 +179,10 @@ func egressRequestDTO(r service.EgressRuleRequestView) gen.EgressRuleRequest {
 	}
 }
 
-// EgressBlockService 是拦截记录接口依赖的用例。
 type EgressBlockService interface {
 	ListBlocks(ctx context.Context, f service.EgressBlockFilter, pageSize int, pageToken string) (*service.EgressBlockPage, error)
 }
 
-// ListEgressBlocks 返回出站拦截记录。
 func (a *API) ListEgressBlocks(ctx context.Context, req gen.ListEgressBlocksRequestObject) (gen.ListEgressBlocksResponseObject, error) {
 	p := req.Params
 	page, err := a.EgressBlocks.ListBlocks(ctx, service.EgressBlockFilter{

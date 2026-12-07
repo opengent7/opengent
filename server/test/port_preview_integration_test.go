@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 端口预览（M6 P）：所有者经独立预览域名访问实例内端口；Gateway 以 ALPN / SNI 告诉 Runtime Agent 目标端口。
 func TestPortPreview(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -48,7 +47,6 @@ func TestPortPreview(t *testing.T) {
 		t.Fatal("previews must be audited without the ticket")
 	}
 
-	// 兑换票据：建立 host-only 的 og_pv Cookie 并跳回首页；票据不能重放。
 	resp, _ := gwRequest(t, gw, http.MethodGet, previewHost, u.RequestURI(), nil)
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/" {
 		t.Fatalf("preview session: %d %v", resp.StatusCode, resp.Header)
@@ -67,7 +65,6 @@ func TestPortPreview(t *testing.T) {
 	}
 	cookie := map[string]string{"Cookie": "og_pv=" + pv.Value + "; app=1"}
 
-	// 预览请求：转到实例内 5173 端口（SNI + ALPN），Host 改为 localhost，og_pv 不转发；Cookie 允许状态变更请求。
 	resp, body := gwRequest(t, gw, http.MethodGet, previewHost, "/src/main.ts?v=1", cookie)
 	if resp.StatusCode != http.StatusOK || body["alpn"] != "opengent-preview" || body["sni"] != "port-5173.preview.opengent" ||
 		body["host"] != "localhost:5173" || body["forwarded_host"] != previewHost || body["path"] != "/src/main.ts" {
@@ -76,7 +73,6 @@ func TestPortPreview(t *testing.T) {
 	if cs, _ := body["cookies"].([]any); len(cs) != 1 || cs[0] != "app=1" {
 		t.Fatalf("og_pv must be stripped: %v", body["cookies"])
 	}
-	// 预览会话路径之外带上的 og_ticket 不兑换，也不转发给实例内的服务（§7.6）；其他查询参数保留。
 	stray := open(w.memberA, 5173)
 	expect(t, stray, http.StatusCreated, "")
 	strayURL, _ := url.Parse(stray.str("url"))
@@ -87,7 +83,6 @@ func TestPortPreview(t *testing.T) {
 	if resp, _ := gwRequest(t, gw, http.MethodPost, previewHost, "/api/save", cookie); resp.StatusCode != http.StatusOK {
 		t.Fatalf("preview POST with cookie: %d", resp.StatusCode)
 	}
-	// 其他实例的预览子域与本预览同站，SameSite=Lax 挡不住：凭 Cookie 的跨源状态变更请求与 WebSocket 升级被拒绝。
 	sibling := map[string]string{"Cookie": cookie["Cookie"], "Origin": "https://5173-" + ids.New(ids.Instance) + "." + previewDomain}
 	if resp, _ := gwRequest(t, gw, http.MethodPost, previewHost, "/api/save", sibling); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-origin preview POST with cookie: %d", resp.StatusCode)
@@ -100,7 +95,6 @@ func TestPortPreview(t *testing.T) {
 	if resp, _ := gwRequest(t, gw, http.MethodPost, previewHost, "/api/save", sameOrigin); resp.StatusCode != http.StatusOK {
 		t.Fatalf("same-origin preview POST with cookie: %d", resp.StatusCode)
 	}
-	// Cookie 绑定端口：换一个端口无效；没有凭据时 401；平台请求头也可以（被剥离）。
 	other := "5174-" + inst + "." + previewDomain
 	if resp, _ := gwRequest(t, gw, http.MethodGet, other, "/", cookie); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("cookie for another port: %d", resp.StatusCode)
@@ -112,11 +106,9 @@ func TestPortPreview(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || body["platform_auth"] != "" || body["sni"] != "port-5174.preview.opengent" {
 		t.Fatalf("preview with the platform header: %d %v", resp.StatusCode, body)
 	}
-	// 非法端口与非实例主机名：404。
 	if resp, _ := gwRequest(t, gw, http.MethodGet, "80-"+inst+"."+previewDomain, "/", map[string]string{"X-OpenGent-Authorization": "Bearer " + w.memberA}); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("privileged port: %d", resp.StatusCode)
 	}
-	// 受控访问持有人能进入实例（只读），但不能打开预览。
 	r = c.do(http.MethodPost, "/instances/"+inst+"/break-glass-grants",
 		map[string]any{"reason": "investigate a stuck turn reported in OPS-9", "duration_minutes": 30}, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
@@ -126,13 +118,11 @@ func TestPortPreview(t *testing.T) {
 	if resp, _ := gwRequest(t, gw, http.MethodGet, previewHost, "/", map[string]string{"X-OpenGent-Authorization": "Bearer " + w.adminA}); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("break-glass holders must not open previews: %d", resp.StatusCode)
 	}
-	// 实例域名上的普通请求不协商预览协议。
 	if _, body := gwRequest(t, gw, http.MethodGet, inst+"."+envDomain, "/api", map[string]string{"X-OpenGent-Authorization": "Bearer " + w.memberA}); body["alpn"] != "" || strings.HasPrefix(body["sni"].(string), "port-") {
 		t.Fatalf("instance requests must not use the preview protocol: %v", body)
 	}
 }
 
-// 已建立的预览 WebSocket 与实例 WebSocket 一样定期重验：平台会话吊销后连接被关闭。
 func TestPortPreviewWebSocketReauthorization(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -165,7 +155,7 @@ func TestPortPreviewWebSocketReauthorization(t *testing.T) {
 			break
 		}
 	}
-	// 至少经过一次重验，正常授权的连接保持可用。
+	// 等待至少一次周期重验完成。
 	time.Sleep(250 * time.Millisecond)
 	_ = ws.SetDeadline(time.Now().Add(2 * time.Second))
 	_, _ = io.WriteString(ws, "still-authorized")

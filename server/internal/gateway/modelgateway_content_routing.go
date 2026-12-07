@@ -19,8 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// DecisionTarget is a pre-validated, tenant-owned native connection authorized for the
-// caller's project to run the optional per-turn decision model (D-122 §1 & §3④).
 type DecisionTarget struct {
 	ProviderID   string
 	BaseURL      *url.URL
@@ -34,19 +32,14 @@ type DecisionTarget struct {
 	Price        *ModelPriceSnapshot
 }
 
-// piiSession returns a per-request PII session backed by the Host-injected PIIRegistry.
 func (p *CredentialProxy) piiSession(tenantID string) *pii.Session {
 	if p.ModelGateway.PIIRegistry == nil {
-		// Lazily fall back to an ephemeral single-request registry in tests that omit injection.
 		return pii.NewRegistry(1).NewSession(tenantID)
 	}
 	return p.ModelGateway.PIIRegistry.NewSession(tenantID)
 }
 
-// applyContentRouting evaluates rule-based intent routing and, if no rule matches and a
-// native DecisionTarget is authorized, invokes the decision model (independently billed).
-// Returns (reorderedCands, rewrittenBody, matchedDecision). Never writes turn decisions to
-// DB or logs (D-122 §3④).
+// 严禁将轮次路由决策或提示摘录落库或记日志。
 func (g *ModelGateway) applyContentRouting(
 	ctx context.Context,
 	p *CredentialProxy,
@@ -88,9 +81,6 @@ func (g *ModelGateway) applyContentRouting(
 	return nextOrdered, nextBody, true, appliedEffort
 }
 
-// runDecisionModel invokes the tenant-authorized native decision model with a strict timeout
-// and independently bills its token usage via p.Usage.RecordModelRequest (D-122 §1).
-// Never persists turn decisions or prompt excerpts; on any error falls back to (Decision{}, false).
 func (g *ModelGateway) runDecisionModel(
 	ctx context.Context,
 	p *CredentialProxy,
@@ -107,7 +97,6 @@ func (g *ModelGateway) runDecisionModel(
 	if !ok {
 		return contentroute.Decision{}, false
 	}
-	// Total member count in snapshot for bounds checking.
 	memberCount := len(rt.Members)
 	for _, idx := range rt.MemberIndexes {
 		if idx+1 > memberCount {
@@ -149,7 +138,6 @@ func (g *ModelGateway) runDecisionModel(
 		RequestID: reqID,
 	}, rec)
 
-	// Independent billing for the decision model call (D-122 §1).
 	outcome, errClass := llmOutcome(callErr)
 	statusCode := res.StatusCode
 	if statusCode < 100 || statusCode > 599 {

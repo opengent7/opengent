@@ -15,11 +15,9 @@ type ValueRowsProps = {
   onChange: (rows: ValueRef[]) => void;
   secrets: { id: string; name: string }[];
   namePlaceholder: string;
-  /** 请求头可以给密钥加前缀（例如 "Bearer "）。 */
   withPrefix?: boolean;
 };
 
-/** 环境变量或请求头：每行一个名称，值为字面值或平台密钥引用（配置中只出现环境变量引用，§3.6）。 */
 export function ValueRows({
   label,
   rows,

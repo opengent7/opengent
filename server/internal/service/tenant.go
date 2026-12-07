@@ -27,12 +27,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-// PasswordHasher 生成密码哈希（*auth.Hasher 满足该接口）。
 type PasswordHasher interface {
 	Hash(password string) (string, error)
 }
 
-// TenantService 解析请求的租户并提供租户管理（需求文档 §6.8.2、§6.8.4）。
 type TenantService struct {
 	store    Store
 	audit    *audit.Recorder
@@ -43,25 +41,20 @@ type TenantService struct {
 	logger   *slog.Logger
 }
 
-// SetCapabilitySyncer 设置安全策略变更后的实例能力推送（应用组装时注入）。
 func (s *TenantService) SetCapabilitySyncer(syncer CapabilitySyncer) { s.capSync = syncer }
 
-// SetNotifier 设置通知（修改受控访问审批方式时通知全体成员）；不设置时只写审计。
 func (s *TenantService) SetNotifier(n *notify.Notifier, logger *slog.Logger) {
 	s.notifier, s.logger = n, logger
 }
 
-// InstanceStopper 在调用方的事务中停止匹配的实例（*lifecycle.Queue 满足该接口）。
 type InstanceStopper interface {
 	RequestStop(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, f lifecycle.StopFilter, actor lifecycle.Actor) (int, error)
 }
 
-// NewTenantService 创建 TenantService。
 func NewTenantService(s Store, rec *audit.Recorder, h PasswordHasher, stops InstanceStopper) *TenantService {
 	return &TenantService{store: s, audit: rec, hasher: h, stops: stops}
 }
 
-// loadView 在查询对象上读取租户与其套餐。
 func loadView(ctx context.Context, q *sqlc.Queries, tenantID string) (*TenantView, error) {
 	t, err := q.GetTenant(ctx, tenantID)
 	if err != nil {
@@ -74,10 +67,8 @@ func loadView(ctx context.Context, q *sqlc.Queries, tenantID string) (*TenantVie
 	return newTenantView(t, plan)
 }
 
-// Resolve 按 ID 或 slug 解析租户并校验调用者的成员关系（租户中间件调用）。
-// 不是有效成员（且不是超级管理员）时返回 NOT_FOUND；租户停用后只有超级管理员能进入，删除待定期间仅租户管理员可进入撤销删除。
+// 非有效成员（且非超管）返回 NOT_FOUND；停用后仅超管可进，删除宽限期内仅租户管理员可进以撤销删除。
 func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref string) (tenant.Scope, error) {
-	// 普通用户在用户作用域内查询，RLS 只放行其所属租户；超级管理员可进入任一租户。
 	scope := store.Scope{UserID: id.UserID}
 	if id.IsSuperAdmin {
 		scope = store.Scope{Platform: true}
@@ -118,8 +109,7 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 		return tenant.Scope{}, errs.NotFound("tenant")
 	}
 	if id.IsServiceAccount() {
-		// Old invitations may have left a membership in another tenant. Such a
-		// membership must not expand the account's immutable owning tenant.
+		// Stale memberships from old invitations must not expand a service account's immutable owning tenant.
 		err := s.store.WithScope(ctx, store.Scope{TenantID: t.ID, UserID: id.UserID}, func(q *sqlc.Queries) error {
 			_, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: t.ID, ID: id.UserID})
 			return err
@@ -137,7 +127,6 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 	return tenant.Scope{TenantID: t.ID, Slug: t.Slug, Status: t.Status, Role: role, SuperAdmin: id.IsSuperAdmin}, nil
 }
 
-// Get 返回当前租户。
 func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -157,17 +146,14 @@ func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {
 	return v, nil
 }
 
-// TenantUpdate 是租户的可修改字段；nil 表示不修改。
 type TenantUpdate struct {
-	Name              *string
-	DefaultLocale     *string
-	DefaultTimezone   *string
-	MaintenanceWindow []byte
-	// DefaultCustomImageID 是租户默认镜像（自定义镜像 CI5，只能是已发布的租户公用镜像）：nil 不修改，指向空串表示清除。
+	Name                 *string
+	DefaultLocale        *string
+	DefaultTimezone      *string
+	MaintenanceWindow    []byte
 	DefaultCustomImageID *string
 }
 
-// Update 修改当前租户（租户管理员）。
 func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -244,9 +230,6 @@ func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (*TenantVie
 	return v, nil
 }
 
-// ChangeStatus 停用（op = "suspend"）或恢复（op = "resume"）当前租户，只允许超级管理员。
-// 停用时租户内实例全部转为 Stopped（需求文档 §6.8.2）；恢复时实例保持 Stopped，由成员手动启动。
-// 回收计时（P1）随回收功能实现。
 func (s *TenantService) ChangeStatus(ctx context.Context, op, reason string) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -293,7 +276,6 @@ func (s *TenantService) ChangeStatus(ctx context.Context, op, reason string) (*T
 	return v, nil
 }
 
-// SetPlan 为当前租户绑定套餐并整体替换配额覆盖，只允许超级管理员。
 func (s *TenantService) SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -332,7 +314,6 @@ func (s *TenantService) SetPlan(ctx context.Context, planID string, overrides do
 	return v, nil
 }
 
-// ListPlans 返回全部套餐（超级管理员）。
 func (s *TenantService) ListPlans(ctx context.Context) ([]PlanView, error) {
 	if err := s.platform(ctx, authz.PlatformListPlans); err != nil {
 		return nil, err
@@ -344,15 +325,12 @@ func (s *TenantService) ListPlans(ctx context.Context) ([]PlanView, error) {
 	return newPlanViews(plans)
 }
 
-// TenantPage 是一页租户。
 type TenantPage struct {
 	Items         []*TenantView
 	NextPageToken string
-	// Total 是符合筛选条件的租户总数，只在 TenantListInput.IncludeTotal 时填写。
-	Total *int64
+	Total         *int64
 }
 
-// TenantListInput 是租户列表的筛选与分页参数。
 type TenantListInput struct {
 	Query        string
 	Status       string
@@ -362,7 +340,6 @@ type TenantListInput struct {
 	PageToken    string
 }
 
-// List 跨租户列出全部租户（超级管理员）；query 非空时按名称或 slug 搜索。
 func (s *TenantService) List(ctx context.Context, in TenantListInput) (*TenantPage, error) {
 	if err := s.platform(ctx, authz.PlatformListTenants); err != nil {
 		return nil, err
@@ -422,7 +399,6 @@ func (s *TenantService) List(ctx context.Context, in TenantListInput) (*TenantPa
 	return page, nil
 }
 
-// CreateTenantInput 是创建租户的参数。
 type CreateTenantInput struct {
 	Name            string
 	Slug            string
@@ -433,7 +409,6 @@ type CreateTenantInput struct {
 	AdminName       string
 }
 
-// CreateTenantResult 是创建租户的结果。AdminInitialPassword 只在新建了管理员账号时非空。
 type CreateTenantResult struct {
 	Tenant               *TenantView
 	AdminUserID          string
@@ -443,8 +418,6 @@ type CreateTenantResult struct {
 	DefaultProjectID     string
 }
 
-// Create 创建租户，并在同一事务中指定首个租户管理员、创建 default 项目（需求文档 §6.8.2、§6.8.6）。
-// 管理员邮箱尚未注册时新建本地账号，生成一次性初始密码（首次登录后必须修改）。
 func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*CreateTenantResult, error) {
 	if err := s.platform(ctx, authz.PlatformCreateTenant); err != nil {
 		return nil, err
@@ -546,9 +519,6 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 	return res, nil
 }
 
-// insertTenant 写入租户记录；slug 已被占用时返回 CONFLICT。新租户的安全策略按平台设置
-// new_tenant_allow_model_virtual_keys 写入 allow_model_virtual_keys 的初值（D-084 第 148 项，默认关闭时不写，保持 '{}'），
-// 返回该初值供审计。只影响此后创建的租户。
 func insertTenant(ctx context.Context, q *sqlc.Queries, id, name, slug, planID, locale, timezone string) (bool, error) {
 	if _, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
 		ID: id, Name: name, Slug: slug, PlanID: planID, DefaultLocale: locale, DefaultTimezone: timezone,
@@ -562,7 +532,6 @@ func insertTenant(ctx context.Context, q *sqlc.Queries, id, name, slug, planID, 
 	if err != nil || !settings.NewTenantAllowModelVirtualKeys {
 		return false, err
 	}
-	// only the one key: the rest of the policy keeps reading its defaults (ParseSecurityPolicy)
 	if err := q.SetTenantSecurityPolicy(ctx, sqlc.SetTenantSecurityPolicyParams{
 		ID: id, SecurityPolicy: []byte(`{"allow_model_virtual_keys":true}`),
 	}); err != nil {
@@ -571,7 +540,6 @@ func insertTenant(ctx context.Context, q *sqlc.Queries, id, name, slug, planID, 
 	return true, nil
 }
 
-// setupTenant 为新租户写入首个租户管理员、默认实例规格与默认项目，返回默认项目 ID。
 func setupTenant(ctx context.Context, q *sqlc.Queries, tenantID, adminUserID, actorUserID string) (string, error) {
 	if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{
 		TenantID: tenantID, UserID: adminUserID, Role: authz.TenantAdmin,
@@ -596,7 +564,6 @@ func setupTenant(ctx context.Context, q *sqlc.Queries, tenantID, adminUserID, ac
 	return projectID, nil
 }
 
-// platform 判定平台级动作。
 func (s *TenantService) platform(ctx context.Context, a authz.PlatformAction) error {
 	id, ok := auth.FromContext(ctx)
 	if !ok {
@@ -605,7 +572,6 @@ func (s *TenantService) platform(ctx context.Context, a authz.PlatformAction) er
 	return authz.CanPlatform(authz.Principal{UserID: id.UserID, SuperAdmin: id.IsSuperAdmin}, a)
 }
 
-// scopeAndPrincipal 取出租户中间件写入的作用域与授权主体。缺失属于路由配置错误。
 func scopeAndPrincipal(ctx context.Context) (tenant.Scope, authz.Principal, error) {
 	sc, ok := tenant.FromContext(ctx)
 	p, ok2 := tenant.Principal(ctx)
@@ -615,7 +581,6 @@ func scopeAndPrincipal(ctx context.Context) (tenant.Scope, authz.Principal, erro
 	return sc, p, nil
 }
 
-// validEmail 做最基本的格式检查：恰好一个 @，两侧非空，域名含点，总长不超过 254。
 func validEmail(email string) bool {
 	local, domainPart, ok := strings.Cut(email, "@")
 	return ok && local != "" && strings.Contains(domainPart, ".") && !strings.ContainsAny(domainPart, "@ ") &&
@@ -627,8 +592,6 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-// invalidArgument 把字段的校验错误映射为 INVALID_ARGUMENT；地址指向红线目标（egress.ErrForbiddenDestination：云元数据、
-// 链路本地等）时为 ADDRESS_NOT_ALLOWED，同样带字段。
 func invalidArgument(field string, err error) error {
 	if errors.Is(err, egress.ErrForbiddenDestination) {
 		return errs.Wrap(errs.CodeAddressNotAllowed, err.Error(), err).WithDetails(map[string]any{"field": field})

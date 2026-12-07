@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// NotificationView 是 NotificationService 返回给 HTTP 层的一条站内通知。时间为 UTC；TenantID 为空表示平台级通知。
 type NotificationView struct {
 	ID        string
 	TenantID  string

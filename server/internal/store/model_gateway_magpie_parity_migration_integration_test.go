@@ -19,13 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestModelGatewayMagpieParityMigration 验证 20261205120000_model_gateway_magpie_parity.sql 在已有租户数据且表强制
-// FORCE ROW LEVEL SECURITY 下的 Up / 约束 / RLS / Down / 再 Up 全链路（D-124）：
-//   - 已发布且草稿与发布快照一致的路由组回填 published_draft_version = draft_version；
-//   - 已发布但草稿已有未发布改动的路由组保持 published_draft_version IS NULL（不误判为干净）；
-//   - 新策略与校验约束生效；
-//   - model_gateway_probe_buckets 开启 FORCE RLS，跨租户读写被隔离；
-//   - Down 在强制 RLS 下将非 order/weighted 策略安全降级为 order 并删除新增列与表，且可再次 Up。
 func TestModelGatewayMagpieParityMigration(t *testing.T) {
 	const previousVersion, version = int64(20261204180000), int64(20261205120000)
 	ctx := context.Background()
@@ -86,7 +79,6 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 	must(exec(`INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, provider_kind, name, upstream_provider)
 		VALUES ($1, $2, 'opengent', 'native', 'p-mig', 'openai')`, provider, tenantA))
 
-	// 1) Clean published group: draft strategy & members match published revision snapshot.
 	must(exec(`INSERT INTO model_route_groups (id, tenant_id, name, model_slug, status, strategy, draft_version)
 		VALUES ($1, $2, 'clean', 'clean-slug', 'draft', 'order', 3)`, cleanGroup, tenantA))
 	must(exec(`INSERT INTO model_route_members (id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol, priority, weight)
@@ -97,7 +89,6 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		`[{"provider_id":"`+provider+`","backend_model":"gpt-5","backend_route_ref":"","protocol":"responses","priority":0,"weight":1}]`))
 	must(exec(`UPDATE model_route_groups SET status = 'published', published_revision_id = $1, published_at = now() WHERE id = $2`, cleanRev, cleanGroup))
 
-	// 2) Dirty published group: draft member weight changed after revision #1 was published.
 	must(exec(`INSERT INTO model_route_groups (id, tenant_id, name, model_slug, status, strategy, draft_version)
 		VALUES ($1, $2, 'dirty', 'dirty-slug', 'draft', 'weighted', 5)`, dirtyGroup, tenantA))
 	must(exec(`INSERT INTO model_route_members (id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol, priority, weight)
@@ -108,12 +99,10 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		`[{"provider_id":"`+provider+`","backend_model":"gpt-5","backend_route_ref":"","protocol":"responses","priority":0,"weight":10}]`))
 	must(exec(`UPDATE model_route_groups SET status = 'published', published_revision_id = $1, published_at = now() WHERE id = $2`, dirtyRev, dirtyGroup))
 
-	// 3) Draft-only group.
 	must(exec(`INSERT INTO model_route_groups (id, tenant_id, name, model_slug, status, strategy, draft_version)
 		VALUES ($1, $2, 'draft', 'draft-slug', 'draft', 'order', 1)`, draftGroup, tenantA))
 
-	// Run Up and Down as a NOSUPERUSER NOBYPASSRLS table owner so PostgreSQL ACTUALLY enforces
-	// FORCE ROW LEVEL SECURITY during the migration (removing set_config('app.platform_scope','on',true) will fail!).
+	// 降权为 NOSUPERUSER NOBYPASSRLS 以使 PG 真正对表所有者强制执行 FORCE RLS。
 	must(exec(`CREATE ROLE opengent_migrator LOGIN PASSWORD 'migpass' NOSUPERUSER NOBYPASSRLS`))
 	must(exec(`GRANT USAGE, CREATE ON SCHEMA public TO opengent_migrator`))
 	for _, tbl := range []string{
@@ -137,7 +126,6 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Run Up on populated forced-RLS tables as non-superuser owner.
 	if _, err := nonSuperMigrator.UpTo(ctx, version); err != nil {
 		t.Fatalf("UpTo parity migration failed under non-superuser forced RLS: %v", err)
 	}
@@ -163,7 +151,6 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		t.Fatalf("unpublished draft group must keep published_draft_version NULL, got %+v", v)
 	}
 
-	// Verify new columns & CHECK constraints.
 	must(exec(`UPDATE model_gateway_providers
 		SET base_api = 'anthropic', chat_base_url = 'https://a.example/v1',
 		    responses_base_url = 'https://a.example/v1', anthropic_base_url = 'https://a.example',
@@ -193,7 +180,6 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		t.Fatal("expected CHECK violation for invalid reasoning_effort")
 	}
 
-	// Verify model_gateway_probe_buckets enforces tenant RLS isolation via opengent_app.
 	now := time.Now().UTC().Truncate(time.Second)
 	must(s.WithTenant(ctx, tenantA, "", func(q *sqlc.Queries) error {
 		return q.UpsertModelGatewayProbeBucket(ctx, sqlc.UpsertModelGatewayProbeBucketParams{
@@ -223,8 +209,6 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		t.Fatalf("cross-tenant probe bucket read err = %v, want pgx.ErrNoRows", errCross)
 	}
 
-	// Verify concurrent first-ever requests on a brand-new tenant serialize cleanly via
-	// EnsureModelGatewayProbeBucket + GetModelGatewayProbeBucketForUpdate (exact cap = 10 of 16 goroutines).
 	const workers, capLimit = 16, 10
 	var allowedCount atomic.Int32
 	var wg sync.WaitGroup
@@ -282,7 +266,6 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		t.Fatalf("concurrent probe bucket allowed %d requests, want exactly %d", got, capLimit)
 	}
 
-	// Run Down on populated forced-RLS tables as non-superuser owner with a non-order/weighted strategy row ('rotate').
 	if _, err := nonSuperMigrator.DownTo(ctx, previousVersion); err != nil {
 		t.Fatalf("DownTo failed on populated forced-RLS DB as non-superuser: %v", err)
 	}
@@ -297,7 +280,6 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		t.Fatalf("down must turn rotate back to order, got %s", downgraded)
 	}
 
-	// Re-apply Up cleanly to the tested migration version as non-superuser owner.
 	if _, err := nonSuperMigrator.UpTo(ctx, version); err != nil {
 		t.Fatalf("re-UpTo(%d) failed as non-superuser: %v", version, err)
 	}

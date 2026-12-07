@@ -1,6 +1,5 @@
 //go:build integration
 
-// 成员离职处理（M4 O1、O2，需求文档 §5.3.5）：管理员归档（立即回收，总是快照）与转移所有权。模拟节点与模拟 Runtime Agent。
 package test
 
 import (
@@ -31,7 +30,6 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	lp.setupFakeNode(t)
 
-	// 项目 p1 的第二位成员（新所有者）。
 	const pw = "offboarding-password-1"
 	heir := createUser(t, "heir-"+w.slugA+"@example.com", pw)
 	if err := db.WithPlatformScope(context.Background(), func(q *sqlc.Queries) error {
@@ -55,7 +53,6 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 		return c.do(http.MethodPost, "/instances/"+id+":"+action, body, bearer(token), hdr)
 	}
 
-	// 归档：运行中不允许；成员 403；缺少原因 400；其他租户 404。
 	expect(t, post(w.adminA, "archive", map[string]any{"reason": "left"}, h), http.StatusConflict, "INVALID_STATE")
 	expect(t, post(w.memberA, "stop", nil, h), http.StatusAccepted, "")
 	lp.waitState(t, id, "stopped")
@@ -72,8 +69,6 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 		t.Fatal("archiveInstance must be audited")
 	}
 
-	// Two v2 indexes share one pack; an orphan already claimed by GC still counts
-	// until its object deletion succeeds. Transfer must move all of this usage.
 	ctx := context.Background()
 	scope := store.Scope{TenantID: w.tenantA}
 	oldOwner := memberIDOf(t, c, w)
@@ -127,7 +122,6 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 		t.Fatalf("unexpected initial usage: old=%+v new=%+v", before, usage(heir))
 	}
 
-	// 转移：成员 403；新所有者不是项目成员 404；其他租户 404；转给项目成员后原所有者 404、新所有者可以访问与恢复。
 	expect(t, post(w.memberA, "transfer", map[string]any{"owner_id": heir}, h), http.StatusForbidden, "PERMISSION_DENIED")
 	outsider := createUser(t, "outsider-"+w.slugA+"@example.com", pw)
 	expect(t, post(w.adminA, "transfer", map[string]any{"owner_id": outsider}, h), http.StatusNotFound, "NOT_FOUND")
@@ -150,7 +144,6 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 			t.Fatal("migration has no Down boundary")
 		}
 		if err := db.WithScopeTx(ctx, scope, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			// Reproduce the pre-fix state: instance/index ownership moved but packs did not.
 			if _, err := tx.Exec(ctx, "UPDATE snapshot_packs SET owner_id = $1 WHERE tenant_id = $2 AND instance_id = $3", oldOwner, w.tenantA, id); err != nil {
 				return err
 			}
@@ -172,10 +165,8 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 	}
 	expect(t, post(heirToken, "restore", nil, h), http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
-	// 运行中的实例不能转移（实例中可能有在线会话）。
 	expect(t, post(w.adminA, "transfer", map[string]any{"owner_id": heir}, h), http.StatusConflict, "INVALID_STATE")
 
-	// 同名冲突：原所有者在项目中已有同名实例时 409。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "leaver", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	other := instOf(r)["id"].(string)
@@ -185,7 +176,6 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 	expect(t, post(w.adminA, "transfer", map[string]any{"owner_id": memberIDOf(t, c, w)}, h), http.StatusConflict, "CONFLICT")
 }
 
-// memberIDOf 返回 memberA 的用户 ID。
 func memberIDOf(t *testing.T, c *client, w world) string {
 	t.Helper()
 	r := c.do(http.MethodGet, "/me", nil, bearer(w.memberA))

@@ -1,7 +1,6 @@
 //go:build agentcli
 
-// 用真实的 codex 命令验证插件安装与 config.toml 合并（需要本机安装 Codex；go test -tags=agentcli）。
-// HOME 与 CODEX_HOME 指向临时目录，不影响本机配置。
+// 手动集成测试：go test -tags=agentcli（需本机 codex，隔离 HOME/CODEX_HOME）。
 package codex
 
 import (

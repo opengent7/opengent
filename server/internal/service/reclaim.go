@@ -21,17 +21,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SnapshotReclaim 是回收前快照的类型（需求文档 §5.3.4）。
 const SnapshotReclaim = "reclaim"
 
-// reclaimBatch 是候选分页大小。
 const reclaimBatch = 500
 
-// minReclaimRecent：最近这段时间内活跃过的实例不可能到达提醒或回收时间，预筛时跳过（只是为了少读行）。
 const minReclaimRecent = time.Hour
 
-// ReclaimService 对长期未用的实例发提醒并发起回收（需求文档 §5.3.4；M4 R1）。回收本身（快照、删除、归档）由生命周期
-// 控制器执行。
 type ReclaimService struct {
 	store     Store
 	queue     *lifecycle.Queue
@@ -42,22 +37,17 @@ type ReclaimService struct {
 	snapshot  *SnapshotService
 }
 
-// NewReclaimService 创建 ReclaimService。notifier 为 nil 时不发提醒（到期仍回收，见 PlanReclaim 的提醒规则）。
 func NewReclaimService(s Store, q *lifecycle.Queue, n *notify.Notifier, rec *audit.Recorder, logger *slog.Logger) *ReclaimService {
 	return &ReclaimService{store: s, queue: q, notifier: n, audit: rec, logger: logger}
 }
 
-// EnableSnapshots 表示平台配置了对象存储与主密钥，可以做回收前快照；snap 用于在归档到期、实例清除后删除回收快照。
 func (s *ReclaimService) EnableSnapshots(snap *SnapshotService) { s.snapshots, s.snapshot = true, snap }
 
-// SweepReclaim 检查一次：先清除保留期已过的归档，再对休眠或停止、未钉住的实例按生效策略发提醒或开始回收。单个实例的
-// 失败只记录日志。
 func (s *ReclaimService) SweepReclaim(ctx context.Context, now time.Time) error {
 	if err := s.expireArchives(ctx, now); err != nil {
 		s.logger.WarnContext(ctx, "expire archived instances", "error", err)
 	}
-	// 提醒在到期前 reclaim_notice_days 天发出，可能早于 reclaim_after 的下限：预筛只排除最近一小时内活跃过的实例
-	// （提醒天数不会超过回收天数），其余由策略判定。
+	// 提醒早于 reclaim_after 下限，故预筛仅排除近 1h 活跃实例，具体由策略判定。
 	arg := sqlc.ListReclaimCandidatesParams{Cutoff: ts(now.Add(-minReclaimRecent)), MaxRows: reclaimBatch}
 	for {
 		var candidates []sqlc.AgentInstance
@@ -102,8 +92,7 @@ func reclaimNotice(inst sqlc.AgentInstance) domain.ReclaimNotice {
 	}
 }
 
-// ReclaimAt 返回按生效策略计算的基础回收时间（实例不在休眠或停止、或被钉住时返回 nil）。
-// 此值不包含提醒宽限期；实际回收由 PlanReclaim 判定，提醒晚发时可能晚于此时间。
+// 不含提醒宽限期；实际回收由 PlanReclaim 判定，提醒晚发时可能延后。
 func ReclaimAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
 	if inst.Pinned || (inst.State != string(domain.StateHibernated) && inst.State != string(domain.StateStopped)) {
 		return nil
@@ -154,7 +143,6 @@ func (s *ReclaimService) check(ctx context.Context, inst sqlc.AgentInstance, now
 	return err
 }
 
-// notify 给所有者写站内信，返回提交后要发送的邮件。
 func (s *ReclaimService) notify(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, policy domain.Lifecycle,
 	since time.Time, day int64, now time.Time,
 ) (*pendingMail, error) {
@@ -165,7 +153,6 @@ func (s *ReclaimService) notify(ctx context.Context, q *sqlc.Queries, inst sqlc.
 	if err != nil {
 		return nil, err
 	}
-	// 回收不早于到期时间，也不早于本次提醒后 day 天（PlanReclaim 的提醒规则）。
 	at := since.Add(time.Duration(policy.ReclaimAfterDays) * 24 * time.Hour)
 	if earliest := now.Add(time.Duration(day) * 24 * time.Hour); earliest.After(at) {
 		at = earliest
@@ -192,7 +179,7 @@ func (s *ReclaimService) notify(ctx context.Context, q *sqlc.Queries, inst sqlc.
 	return &pendingMail{to: owner.Email, locale: locale, key: "instance_reclaim_notice", data: data}, nil
 }
 
-// begin 在同一事务中开始回收操作：策略要求快照时登记回收快照（平台没有对象存储时不回收，避免在没有快照的情况下删除数据）。
+// 策略要求快照但平台未配置对象存储时放弃回收，避免无快照删数据。
 func (s *ReclaimService) begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, policy domain.Lifecycle, now time.Time) error {
 	if policy.SnapshotOnReclaim && !s.snapshots {
 		s.logger.WarnContext(ctx, "reclaim skipped: the policy requires a snapshot but object storage is not configured", "instance_id", inst.ID)
@@ -218,8 +205,6 @@ func (s *ReclaimService) begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, 
 	})
 }
 
-// expireArchives 清除保留期已过的归档实例，并删除已清除实例留下的回收快照（M4 R4）。对象存储暂时不可用时快照保留为
-// deleting，下次检查重试。
 func (s *ReclaimService) expireArchives(ctx context.Context, now time.Time) error {
 	var rows []sqlc.AgentInstance
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -283,8 +268,6 @@ func (s *ReclaimService) purgeArchive(ctx context.Context, inst sqlc.AgentInstan
 	return purged && err == nil, err
 }
 
-// startReclaim 在调用方的事务中开始回收操作（自动回收与管理员归档共用）：snapshot 为 true 时登记回收快照并按保留天数
-// 写入归档截止时间。
 func startReclaim(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *lifecycle.Queue, inst sqlc.AgentInstance, snapshot bool,
 	retentionDays int64, actor lifecycle.Actor, userID string, now time.Time,
 ) (sqlc.Operation, sqlc.AgentInstance, string, error) {
@@ -301,7 +284,6 @@ func startReclaim(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *lifecy
 			return op, inst, "", err
 		}
 		snapID = snap.ID
-		// 保留期从回收开始起算（回收本身只需几分钟）；不快照时没有归档。
 		expires = ts(now.Add(time.Duration(retentionDays) * 24 * time.Hour))
 	}
 	if err := q.SetArchiveExpiry(ctx, sqlc.SetArchiveExpiryParams{TenantID: inst.TenantID, ID: inst.ID, ExpiresAt: expires}); err != nil {

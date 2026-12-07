@@ -14,9 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// TestDefaultInstanceModelGatewayMigration 覆盖 D-123 升级保护迁移（20261204180000）：
-//   - 已有单连接模型供应商且未发布路由组、未显式设置 instance_model_gateway 的旧租户写入 false；
-//   - 已发布路由组的租户、未配置单连接供应商的租户、以及已显式设置 true 的租户均不改写，自动使用默认 true。
 func TestDefaultInstanceModelGatewayMigration(t *testing.T) {
 	const previousVersion, version = int64(20261202120000), int64(20261204180000)
 	ctx := context.Background()

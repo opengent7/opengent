@@ -15,22 +15,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 )
 
-// DrainTimeout 是 T3 排空的等待上限：超过后 T3 仍保持排空，Runtime Agent 返回 settled=false，平台照常停止。
 const DrainTimeout = 20 * time.Second
 
-// DrainResult 是 POST /v1/drain 的响应（M3 R6）。
 type DrainResult struct {
-	// Settled 表示 T3 已拒绝新的 run，且 outbox 中没有正在执行或已到期的副作用；T3 未运行时也为 true。
-	Settled bool `json:"settled"`
-	// RuntimeRunning 为 false 表示 T3 没有运行，无需排空。
+	// true 表示已拒新 run 且无在途/到期 outbox 副作用（T3 未运行时也为 true）。
+	Settled        bool `json:"settled"`
 	RuntimeRunning bool `json:"runtime_running"`
 	RunningEffects int  `json:"running_effects"`
 	EffectsDue     bool `json:"effects_due"`
 }
 
-// drainer 调用 T3 的 /api/opengent/drain。会话由 og-init 以 agent 身份签发（只有 oginit.DrainScopes），失效时重新签发。
-// 当前启动轮次（run_op_id）与排空持有者集合由 og-init 跨 runtime-agent 重启保存（OpDrainState），
-// 既防止并发能力同步任务互相解除仍在等待重启的排空门闸，也防止 runtime-agent 单独重启后丢失活跃持有者或伪造 204（D-126）。
 type drainer struct {
 	init        InitClient
 	runtimeAddr string
@@ -71,7 +65,6 @@ func (d *drainer) drainState(ctx context.Context, cmd oginit.DrainCommand) (*ogi
 	return resp, nil
 }
 
-// t3DrainStatus 是 T3 排空接口响应中用到的字段。
 type t3DrainStatus struct {
 	Settled        bool `json:"settled"`
 	RunningEffects int  `json:"runningEffects"`
@@ -100,8 +93,7 @@ func (d *drainer) drain(ctx context.Context, holder, expectedRunOpID string) (Dr
 	}
 
 	rollbackHolder := func() {
-		// 仅撤销本次新登记的持有者；若调用方在此前已持有该轮次排空权（AlreadyHeld），
-		// 复核遇到 503 等错误绝不可删除原有持有记录，避免其他持有者释放后提前打开 T3 门闸（D-126）。
+		// AlreadyHeld 时复核失败绝不回滚既有持有权，防其他持有者释放后提前开闸。
 		if holder == "" || stateResp.Drain.AlreadyHeld {
 			return
 		}
@@ -135,7 +127,7 @@ func (d *drainer) drain(ctx context.Context, holder, expectedRunOpID string) (Dr
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			continue // 会话过期或被吊销（例如成员撤销了全部会话），重新签发一次
+			continue // 会话过期或被吊销，重新签发一次
 		}
 		if err != nil || resp.StatusCode != http.StatusOK {
 			rollbackHolder()
@@ -173,7 +165,6 @@ func (d *drainer) undrain(ctx context.Context, holder, expectedRunOpID string) (
 		return true, nil
 	}
 	if stateResp.Drain.StillHeld {
-		// 仍有其他条件排空持有者或无条件停止排空在途：og-init 已移除本 holder，保持 T3 处于排空门闸状态。
 		return false, nil
 	}
 	url := "http://" + d.runtimeAddr + "/api/opengent/drain"
@@ -231,9 +222,6 @@ func (d *drainer) sessionToken(ctx context.Context, renew bool) (string, error) 
 	return d.token, nil
 }
 
-// drainRuntime 让 T3 进入排空（拒绝新的 run），等待在途副作用提交后返回（需求文档 §5.3.2 第 2 步，M3 R6）。
-// 控制面在休眠 / 停止前调用（不带 holder 表示无条件排空），能力变更自动重启则携带唯一 holder 与 run_op_id 参数：
-// Runtime 在排空互斥锁内原子校验 run_op_id，拒绝旧启动轮次的迟到请求，防止其排空刚重启的新实例（D-126）。
 func (a *Agent) drainRuntime(w http.ResponseWriter, r *http.Request) {
 	holder := strings.TrimSpace(r.URL.Query().Get("holder"))
 	runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
@@ -255,8 +243,6 @@ func (a *Agent) drainRuntime(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// undrainRuntime 解除 T3 的排空状态，恢复接收新回合（用于自动能力重启条件排空复核不通过时释放门闸，D-126）。
-// 携带 holder / run_op_id 时仅针对匹配启动轮次的该持有者生效；若启动轮次已变化或仍有其他持有者 / 无条件停止排空，保持 T3 状态并返回 204。
 func (a *Agent) undrainRuntime(w http.ResponseWriter, r *http.Request) {
 	holder := strings.TrimSpace(r.URL.Query().Get("holder"))
 	runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))

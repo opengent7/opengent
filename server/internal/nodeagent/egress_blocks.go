@@ -16,27 +16,22 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// EgressLogSource 跟随出站代理的日志（*docker.Provider 满足）。
 type EgressLogSource interface {
 	EgressLogs(ctx context.Context, since time.Time) (io.ReadCloser, error)
 }
 
-// blockLine 是出站代理日志中拦截记录的字段（与 egress.BlockLine 相同；宿主机防火墙的计数也转换为它）。
 type blockLine = egress.BlockLine
 
-// BlockCollector 从出站代理的日志中收集拦截记录，合并相同的记录后定期经隧道上报（需求文档 §8.6.7；M1b N5）。
-// 不属于任何实例的记录（未知来源）不上报。
 type BlockCollector struct {
 	Source   EgressLogSource
 	Firewall *HostFirewall
 	Send     func(ctx context.Context, msg *tunnelv1.AgentMessage) error
 	Interval time.Duration
 	Logger   *slog.Logger
-	// OnFirewallFailure 隔离仍在路由网络中运行的实例。返回错误时下一轮健康检查会重试隔离。
-	OnFirewallFailure func(ctx context.Context, cause error) error
-	// OnFirewallRecovered 在同一故障事件恢复后调用一次。
+	// 返回错误时下轮健康检查重试隔离。
+	OnFirewallFailure   func(ctx context.Context, cause error) error
 	OnFirewallRecovered func(ctx context.Context)
-	// OnFirewallHealth 立即上报健康状态；发送失败的状态按发生顺序保留并在下次检查重试。
+	// 发送失败的状态按序保留并在下次检查重试。
 	OnFirewallHealth func(ctx context.Context, health FirewallHealth) error
 
 	batchOnce sync.Once
@@ -50,15 +45,13 @@ type BlockCollector struct {
 	sequence  int64
 }
 
-// FirewallHealth 是宿主机防火墙的最近健康状态。IncidentID 在一次故障及其恢复期间保持不变，
-// 下一次故障会生成新值，供控制面去重告警。
+// IncidentID 在同一次故障及恢复期间保持不变，供控制面去重告警。
 type FirewallHealth struct {
 	Healthy            bool
 	IncidentID         string
 	TransitionSequence int64
 }
 
-// FirewallHealth 返回最近一次检查结果；第一次检查前视为健康（启动时 Apply 已成功）。
 func (c *BlockCollector) FirewallHealth() FirewallHealth {
 	c.healthMu.Lock()
 	defer c.healthMu.Unlock()
@@ -148,7 +141,7 @@ func newFirewallIncidentID() string {
 	return fmt.Sprintf("local-%d", time.Now().UTC().UnixNano())
 }
 
-// batcher 返回合并与上报拦截记录的 egress.BlockBatcher（Send 在 Run 之前设置，因此延迟创建）。
+// Send 在 Run 前设置，故延迟创建。
 func (c *BlockCollector) batcher() *egress.BlockBatcher {
 	c.batchOnce.Do(func() {
 		c.batch = &egress.BlockBatcher{
@@ -197,7 +190,6 @@ func (c *BlockCollector) collectFirewall(ctx context.Context) {
 	}
 }
 
-// Run 持续读取日志并定期上报，直到 ctx 结束。日志流中断（代理重建、尚未创建）时 5 秒后从中断处继续。
 func (c *BlockCollector) Run(ctx context.Context) {
 	if c.Interval <= 0 {
 		c.Interval = 10 * time.Second

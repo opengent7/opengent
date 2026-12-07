@@ -18,7 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// limitedSandboxPlatform 是声明单实例资源上限（sandbox.Limits）、并在凭据校验时报告账号上限的假平台（M7-1）。
 type limitedSandboxPlatform struct {
 	*fakeSandboxPlatform
 	mu      sync.Mutex
@@ -55,8 +54,6 @@ func (l *limitedSandboxPlatform) set(limits provider.ResourceLimits, checked *pr
 	l.limits, l.checked = limits, checked
 }
 
-// TestSandboxSchedulingLimits 覆盖 M7-1 的调度过滤：驱动声明的单实例上限与凭据校验读到的账号上限（取较严者）超出时，实例
-// 不调度到该沙箱目标，失败原因 NO_CAPACITY 并写明超出的项；机器详情返回目标的能力与上限；上限放宽后正常调度。
 func TestSandboxSchedulingLimits(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -112,13 +109,11 @@ func TestSandboxSchedulingLimits(t *testing.T) {
 		}
 	}
 
-	// 驱动声明 1 vCPU，默认规格 2 vCPU：不调度。
 	failedWith(create("over-cpu"), "cpu")
 	if platform.count("ensure") != 0 {
 		t.Fatalf("nothing may be created on the target: %d", platform.count("ensure"))
 	}
 
-	// 账号上限（凭据校验读到）比驱动声明更严时取账号上限。
 	platform.set(provider.ResourceLimits{}, &provider.ResourceLimits{MaxMemoryBytes: 1 << 30})
 	r = c.do(http.MethodPost, "/targets/"+target+"/sandbox-credential:verify", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
@@ -130,7 +125,6 @@ func TestSandboxSchedulingLimits(t *testing.T) {
 	}
 	failedWith(create("over-memory"), "memory")
 
-	// 放宽后正常调度。
 	platform.set(provider.ResourceLimits{MaxCPUMillis: 4000, MaxMemoryBytes: 16 << 30}, nil)
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/sandbox-credential:verify", nil, bearer(w.adminA), h), http.StatusOK, "")
 	id := create("within")
@@ -142,8 +136,6 @@ func TestSandboxSchedulingLimits(t *testing.T) {
 	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })
 }
 
-// TestSandboxDriverOptionsAPI 覆盖 M7-1 的接口：驱动列表带默认能力与上限；options 按驱动校验（e2b 没有选项，未注册的
-// vercel / daytona 不能创建）；目标视图返回 options、能力与上限。
 func TestSandboxDriverOptionsAPI(t *testing.T) {
 	c, built := newNodeClientWith(t, nil)
 	w := setupWorld(t, c)

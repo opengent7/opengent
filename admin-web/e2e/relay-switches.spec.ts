@@ -2,8 +2,6 @@ import { expect, test } from "@playwright/test";
 
 import { mockApi } from "./mockApi";
 
-// 公网中继的管理员开关（确认事项 34/53、49、54）：系统设置中的中继设置与续期申请、套餐的“允许公网中继”、机器详情中的平台入口
-// 权限与修改入口后已有实例的处理。
 test.describe("relay switches", () => {
   test("super admin changes the relay settings and approves a certificate renewal", async ({
     page,
@@ -38,7 +36,6 @@ test.describe("relay switches", () => {
       .poll(() => state.writes.find((w) => w.key === "PUT /platform/relay-settings")?.body)
       .toEqual({ platform_entry_chooser: "super_admin_only", cert_renewal: "manual" });
 
-    // 续期申请：剩余不到 14 天时突出显示；批准需要确认。
     const row = page.getByRole("row", { name: /relay-hk/ });
     await expect(row.getByText("待批准")).toBeVisible();
     await expect(row.getByText("即将到期")).toBeVisible();
@@ -107,7 +104,6 @@ test.describe("relay switches", () => {
       )
       .toEqual({ platform_entry_migration: "rebuild_on_next_wake" });
 
-    // 只有超级管理员可以修改入口：入口只读并说明原因。
     const target = state.targets.find((x) => x.id === "tgt_osb")!;
     target.sandbox!.platform_entry_editable = false;
     target.sandbox!.relay_selectable = false;

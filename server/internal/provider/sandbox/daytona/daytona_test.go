@@ -41,7 +41,6 @@ func (r *recorder) last() sandbox.Template {
 	return r.recs[len(r.recs)-1]
 }
 
-// fakeResolve：platform.example.com 解析到 203.0.113.7（另有 IPv6），其余主机名解析失败。
 func fakeResolve(_ context.Context, host string) ([]netip.Addr, error) {
 	switch host {
 	case "platform.example.com":
@@ -131,7 +130,6 @@ func TestEnsureCreatesSnapshotAndSandboxAndStartsInit(t *testing.T) {
 	assert.Contains(t, init.Command, "setsid")
 	assert.Contains(t, init.Command, "mount -t tmpfs", "the instance identity stays off the archived filesystem")
 
-	// 同一镜像与规格的第二个实例复用 snapshot。
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_02DEF")))
 	assert.Len(t, f.SnapshotCreates, 1)
 	assert.Len(t, f.Creates, 2)
@@ -148,8 +146,6 @@ func TestEnsureIsIdempotent(t *testing.T) {
 	assert.Equal(t, 1, sb.InitStarts, "a running og-init is not started twice")
 }
 
-// TestHibernateStopRedeliversTokenThroughRouter 覆盖 Hibernate=stop 的唤醒路径：Router 在每次 Ensure 成功后投递这次启动的
-// 引导令牌；停止清空 tmpfs 与进程，再次 Ensure 时 og-init 以新令牌重新启动。
 func TestHibernateStopRedeliversTokenThroughRouter(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	results := make(chan error, 4)
@@ -281,8 +277,6 @@ func TestCreateRefusesEnforcedLifespan(t *testing.T) {
 	assert.True(t, deleted(f, "og-01abc"))
 }
 
-// TestCreateConflictContinuesWithExistingSandbox：创建被平台接受而应答是 409（同名沙箱已存在，例如并发的重复下发）时，按已有
-// 沙箱继续，不报错。
 func TestCreateConflictContinuesWithExistingSandbox(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	f.CreateConflictOnce = true
@@ -377,7 +371,6 @@ func TestPrepareRejectsUnsupportedImagesAndSizes(t *testing.T) {
 		assert.Error(t, d.Prepare(ctx, tgt, img, provider.Resources{CPUMillis: 1000}), img)
 	}
 	require.NoError(t, d.Prepare(ctx, tgt, "registry.example.com:5000/opengent/runtime@sha256:"+strings.Repeat("a", 64), provider.Resources{CPUMillis: 1000}))
-	// 超出单沙箱上限的规格不会调度到 Daytona：准备时跳过，启动时报错。
 	n := len(f.SnapshotCreates)
 	require.NoError(t, d.Prepare(ctx, tgt, image, provider.Resources{CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30}))
 	assert.Len(t, f.SnapshotCreates, n)
@@ -509,7 +502,6 @@ func TestToolboxURLMustBeHTTPS(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_01ABC")))
-	// 平台返回的 Toolbox 地址不是 https 时，API Key 不发往那里。
 	f.Mu.Lock()
 	f.ByNameLocked("og-01abc").ToolboxOverride = "http://toolbox.evil.example"
 	f.Mu.Unlock()
@@ -545,14 +537,11 @@ func TestInitCommandQuotesPins(t *testing.T) {
 
 func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
-// deleted 报告沙箱已删除或正在删除。
 func deleted(f *daytonatest.Server, name string) bool {
 	sb := f.ByName(name)
 	return sb == nil || sb.State == "destroying"
 }
 
-// TestStrictAccountChecks 覆盖第 121、143 项的开关：读不到网络分级、API Key 缺少 write:registries 默认只提示（目标可用）；
-// 目标开启严格账号校验时按校验失败处理，原因代码就是提示代码。
 func TestStrictAccountChecks(t *testing.T) {
 	ctx := context.Background()
 	strict := sandbox.Settings{StrictAccountChecks: true}
@@ -587,9 +576,6 @@ func TestStrictAccountChecks(t *testing.T) {
 	})
 }
 
-// TestStopPostAcceptedThenGet404RespectsAllowAbsent 覆盖 v30 P1-8：
-// POST /stop 被受理后，确认读取 GET 返回 404 时，AllowAbsent=false 必须返回 ErrSandboxMissing（且不附带 ErrStopNotDispatched），
-// 绝不可把消失误判为已停止成功；AllowAbsent=true 返回 nil。
 func TestStopPostAcceptedThenGet404RespectsAllowAbsent(t *testing.T) {
 	var (
 		mu       sync.Mutex

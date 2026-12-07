@@ -1,8 +1,5 @@
 //go:build integration
 
-// 实例与生命周期（M1a 任务 B5）的集成测试：真实的控制面、River 任务队列、Gateway 的 NodeControlService 与
-// Tunnel Hub，节点与实例内的 Runtime Agent 用替身模拟（不依赖 Docker）。真实 Docker 节点上的端到端流程见
-// instance_docker_integration_test.go。
 package test
 
 import (
@@ -36,14 +33,12 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// lifecyclePlatform 是控制面 + Gateway（Hub 与 NodeControlService）+ 运行中的生命周期控制器。
 type lifecyclePlatform struct {
 	*nodePlatform
 	c *client
 	w world
 }
 
-// startLifecyclePlatform 组装与生产一致的链路：控制面经 tunnel.control_addr 访问 Gateway 的 NodeControlService。
 func startLifecyclePlatform(t *testing.T, mutate ...func(*config.Server)) *lifecyclePlatform {
 	t.Helper()
 	controlLis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -93,7 +88,6 @@ func startLifecycleWorkers(t *testing.T, built *app.Server) {
 	})
 }
 
-// useDefaultRuntime 登记并设为默认的 Runtime 版本（平台级，超级管理员）。
 func useDefaultRuntime(t *testing.T, c *client, super, image string) string {
 	t.Helper()
 	version := "test-" + ids.New(ids.RuntimeVersion)[4:16]
@@ -111,28 +105,23 @@ func fakeDigestImage() string {
 	return "registry.test/opengent/runtime@sha256:" + hex.EncodeToString(b)
 }
 
-// fakeNode 模拟 Node Agent：按指令改变"容器"状态并回报结果；7444 端口连到模拟的 Runtime Agent。
 type fakeNode struct {
-	agent   *tunnel.Agent
-	runtime string
-	rt      *fakeRuntime
-	// forward 是模拟的 Runtime Agent 转发端口（7443）地址；为空表示不提供。
+	agent        *tunnel.Agent
+	runtime      string
+	rt           *fakeRuntime
 	forward      string
 	closeForward func()
 	failEnsure   atomic.Bool
-	// ensureErrorCode overrides the fake provider failure code. Access under mu.
+	// Access under mu.
 	ensureErrorCode string
 	stopGrace       atomic.Int32
-	// egress 是最近收到的出站策略。
-	egress atomic.Pointer[tunnelv1.EgressPolicy]
-	// nodeSettings 是最近收到的节点设置（镜像回收阈值，自定义镜像开关第 78 项）。
-	nodeSettings atomic.Pointer[tunnelv1.NodeSettings]
-	mu           sync.Mutex
-	state        map[string]string
-	ensures      map[string]int
-	deletes      map[string]int
-	lastEnsure   *tunnelv1.EnsureInstance
-	// sandboxRuntimes 非空时覆盖节点上报的沙箱运行时（默认只有 runc）。
+	egress          atomic.Pointer[tunnelv1.EgressPolicy]
+	nodeSettings    atomic.Pointer[tunnelv1.NodeSettings]
+	mu              sync.Mutex
+	state           map[string]string
+	ensures         map[string]int
+	deletes         map[string]int
+	lastEnsure      *tunnelv1.EnsureInstance
 	sandboxRuntimes []string
 }
 
@@ -202,75 +191,58 @@ func (f *fakeNode) count(m map[string]int, id string) int {
 	return m[id]
 }
 
-// startFakeRuntimeAgent 模拟实例内 Runtime Agent 的控制 API：只接受平台 CA 签发的客户端证书。
-// fakeRuntime 记录下发的配置。
 type fakeRuntime struct {
-	selfcheckFails atomic.Bool
-	configs        atomic.Int32
-	mu             sync.Mutex
-	last           runtimeagent.ConfigRequest
-	// activity 是 GET /v1/activity 的响应；为 nil 时为"已知且空闲"。
-	activity atomic.Pointer[runtimeagent.Activity]
-	// pushes 是 PUT /v1/capabilities 收到的推送次数；lastCaps 为最近一次。
-	pushes           atomic.Int32
-	failCapabilities atomic.Bool
-	capsRestart      atomic.Bool
-	lastCaps         runtimeagent.Capabilities
-	// unmanagedCapabilities is consumed once by the next managed-only config or capability push.
-	unmanagedCapabilities []string
-	revokeCalls           atomic.Int32
-	revokeFailures        atomic.Int32
-	// pairingLabels / revokeLabels 记录受控访问（M5 B1）配对与按标签吊销的标签；legacyPairing 模拟忽略请求范围的旧版
-	// Runtime Agent（总是签发成员凭据）。
-	pairingLabels []string
-	revokeLabels  []string
-	legacyPairing atomic.Bool
-	events        []string
-	// drainFails 让 POST /v1/drain 返回 502（排空失败时停止仍要继续；能力条件排空则放弃重启并解除排空）。
-	drainFails         atomic.Bool
-	drainUnsettled     atomic.Bool
-	noUndrain          atomic.Bool
-	draining           atomic.Bool
-	drainingAtStop     atomic.Bool
-	undrains           atomic.Int32
-	undrainFailures    atomic.Int32
-	drainHolders       map[string]struct{}
-	drainUnconditional bool
-	runOpID            string
-	drainTrace         []string
-	onAfterCapsPush    func()
-	onDrain            func(holder string)
-	onUndrainEntry     func(holder string)
-	onUndrainHeld      func(holder string)
-	// snapshotFails 让快照任务失败；jobs 记录最近的快照 / 恢复任务（"snapshot" / "restore" → 快照 ID），lastSnapshot
-	// 是最近一次快照请求。
+	selfcheckFails          atomic.Bool
+	configs                 atomic.Int32
+	mu                      sync.Mutex
+	last                    runtimeagent.ConfigRequest
+	activity                atomic.Pointer[runtimeagent.Activity]
+	pushes                  atomic.Int32
+	failCapabilities        atomic.Bool
+	capsRestart             atomic.Bool
+	lastCaps                runtimeagent.Capabilities
+	unmanagedCapabilities   []string
+	revokeCalls             atomic.Int32
+	revokeFailures          atomic.Int32
+	pairingLabels           []string
+	revokeLabels            []string
+	legacyPairing           atomic.Bool
+	events                  []string
+	drainFails              atomic.Bool
+	drainUnsettled          atomic.Bool
+	noUndrain               atomic.Bool
+	draining                atomic.Bool
+	drainingAtStop          atomic.Bool
+	undrains                atomic.Int32
+	undrainFailures         atomic.Int32
+	drainHolders            map[string]struct{}
+	drainUnconditional      bool
+	runOpID                 string
+	drainTrace              []string
+	onAfterCapsPush         func()
+	onDrain                 func(holder string)
+	onUndrainEntry          func(holder string)
+	onUndrainHeld           func(holder string)
 	snapshotFails           atomic.Bool
 	restoreFails            atomic.Bool
 	restoreUnknown          atomic.Bool
 	legacyRestoreCapability atomic.Bool
 	legacyRestoreCompletion atomic.Bool
-	// credentialProxy 是 GET /v1/status 报告的模型凭据代换状态（ready / pending；空表示旧版 Runtime，D-057）。
-	credentialProxy atomic.Value
-	// acpInstallFails 让 PUT /v1/config 报告下发的 ACP Agent 安装失败（M6 A2）。
-	acpInstallFails atomic.Bool
-	// agentPackagesMissing 让 PUT /v1/config 报告期望的 Agent 制品没有挂载（PRD §9.7）。
-	agentPackagesMissing atomic.Bool
-	jobs                 map[string]string
-	lastSnapshot         runtimeagent.SnapshotRequest
-	// ideStarts 是 POST /v1/ide 的次数（M6 C17）；ideFails 让启动失败。
-	ideStarts atomic.Int32
-	ideFails  atomic.Bool
-	// ideOptions 让 GET /v1/status 报告支持租户的 IDE 设置；lastIDE 是最近一次 POST /v1/ide 的请求体。
-	ideOptions atomic.Bool
-	lastIDE    runtimeagent.IDEOptions
-	// noLogs 模拟没有 GET /v1/logs 的旧版 Runtime Agent；lastLogTail 是最近一次请求的行数。
-	noLogs      atomic.Bool
-	lastLogTail atomic.Int32
-	// modelGateway / mcpGateway 让 GET /v1/status 报告模型网关与远程 MCP Gateway 代理能力；modelsRestart 让 PUT /v1/models 返回 restart_required。
-	modelGateway  atomic.Bool
-	mcpGateway    atomic.Bool
-	modelsRestart atomic.Bool
-	models        []runtimeagent.ModelsRequest
+	credentialProxy         atomic.Value
+	acpInstallFails         atomic.Bool
+	agentPackagesMissing    atomic.Bool
+	jobs                    map[string]string
+	lastSnapshot            runtimeagent.SnapshotRequest
+	ideStarts               atomic.Int32
+	ideFails                atomic.Bool
+	ideOptions              atomic.Bool
+	lastIDE                 runtimeagent.IDEOptions
+	noLogs                  atomic.Bool
+	lastLogTail             atomic.Int32
+	modelGateway            atomic.Bool
+	mcpGateway              atomic.Bool
+	modelsRestart           atomic.Bool
+	models                  []runtimeagent.ModelsRequest
 }
 
 func (r *fakeRuntime) modelPushes() []runtimeagent.ModelsRequest {
@@ -483,7 +455,6 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		_ = json.NewEncoder(w).Encode(runtimeagent.LogTail{
 			Lines: []string{
 				`{"level":"INFO","msg":"process started","component":"og-init"}`, `{"level":"INFO","msg":"runtime ready"}`,
-				// 第 228 项：格式已知的令牌，平台设置 redact_secrets 开启时被替换。
 				`{"level":"WARN","msg":"retry","authorization":"Bearer ` + fakeLogToken + `"}`,
 			},
 		})
@@ -599,7 +570,6 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		_ = json.NewEncoder(w).Encode(map[string]int{"revoked": 1})
 	})
-	// 快照与恢复（M2 S4）：任务立即完成。
 	for _, kind := range []string{"snapshot", "restore"} {
 		mux.HandleFunc("POST /v1/"+kind, func(w http.ResponseWriter, r *http.Request) {
 			var req runtimeagent.SnapshotRequest
@@ -650,7 +620,6 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 	return srv.Listener.Addr().String(), rt
 }
 
-// runFakeNode 注册并运行一个模拟节点（8 核 16 GiB）。
 func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
 	np.t.Helper()
 	info := &tunnelv1.NodeInfo{
@@ -695,7 +664,6 @@ func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
 	return e.NodeID
 }
 
-// setupFakeNode 接入一台机器并运行模拟节点，等待节点 Ready。
 func (lp *lifecyclePlatform) setupFakeNode(t *testing.T) (*fakeNode, string, string) {
 	t.Helper()
 	h := tenantHeader(lp.w.slugA)
@@ -704,7 +672,6 @@ func (lp *lifecyclePlatform) setupFakeNode(t *testing.T) (*fakeNode, string, str
 	return f, target, nodeID
 }
 
-// setupFakeNodeForTarget 在已有目标中再接入一台机器并等待 Ready。
 func (lp *lifecyclePlatform) setupFakeNodeForTarget(t *testing.T, target string) (*fakeNode, string) {
 	t.Helper()
 	h := tenantHeader(lp.w.slugA)
@@ -726,7 +693,6 @@ func (lp *lifecyclePlatform) instance(token, id string) response {
 	return lp.c.do(http.MethodGet, "/instances/"+id, nil, bearer(token), tenantHeader(lp.w.slugA))
 }
 
-// waitState 等待实例进入指定状态（长于控制器的轮询间隔与重试退避）。
 func (lp *lifecyclePlatform) waitState(t *testing.T, id, state string) response {
 	t.Helper()
 	var last response
@@ -742,7 +708,6 @@ func (lp *lifecyclePlatform) waitState(t *testing.T, id, state string) response 
 	return last
 }
 
-// instanceCertSerial 返回控制面登记的实例证书序列号（M2 V1）。
 func (lp *lifecyclePlatform) instanceCertSerial(t *testing.T, id string) string {
 	t.Helper()
 	var serial string
@@ -772,7 +737,6 @@ func TestInstanceLifecycle(t *testing.T) {
 	runtimeID := useDefaultRuntime(t, c, w.super, image)
 	f, target, nodeID := lp.setupFakeNode(t)
 
-	// 创建：202，状态 pending，操作 pending；控制器调度到唯一节点并推进到 running。
 	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "dev", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	inst := instOf(r)
@@ -791,7 +755,6 @@ func TestInstanceLifecycle(t *testing.T) {
 	if op.str("status") != "succeeded" || op.str("finished_at") == "" {
 		t.Fatalf("create operation: %v", op.body)
 	}
-	// 下发给节点的规格：镜像固定 digest、规格资源、注入平台 CA。
 	f.mu.Lock()
 	e := f.lastEnsure
 	f.mu.Unlock()
@@ -802,7 +765,6 @@ func TestInstanceLifecycle(t *testing.T) {
 		t.Fatal("createInstance must be audited")
 	}
 
-	// 可见性：所有者、项目管理员视角的租户管理员可见；同租户非项目成员与其他租户 404。
 	expect(t, lp.instance(w.memberA, id), http.StatusOK, "")
 	expect(t, lp.instance(w.auditorA, id), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
@@ -822,7 +784,6 @@ func TestInstanceLifecycle(t *testing.T) {
 	if items := c.do(http.MethodGet, "/instances?scope=tenant", nil, bearer(w.memberB), tenantHeader(w.slugB)).body["items"].([]any); len(items) != 0 {
 		t.Fatalf("cross-tenant listing must be empty: %v", items)
 	}
-	// 筛选：状态（可重复）、所有者、机器、名称搜索（% 与 _ 按字面匹配）。
 	count := func(query string) int {
 		r := c.do(http.MethodGet, "/instances?scope=tenant&"+query, nil, bearer(w.adminA), h)
 		expect(t, r, http.StatusOK, "")
@@ -846,7 +807,6 @@ func TestInstanceLifecycle(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/instances?scope=tenant&state=bogus", nil, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 状态矩阵：运行中不能 start；操作进行中不能再变更。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusConflict, "INVALID_STATE")
 	r = c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -860,7 +820,6 @@ func TestInstanceLifecycle(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusConflict, "INVALID_STATE")
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.auditorA), h), http.StatusNotFound, "NOT_FOUND")
 
-	// 启动：再次 Ensure 与下发配置。
 	r = c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
@@ -868,7 +827,6 @@ func TestInstanceLifecycle(t *testing.T) {
 		t.Fatalf("start must ensure the container again, got %d", f.count(f.ensures, id))
 	}
 
-	// 删除：释放计算资源进入宽限期，可撤销。成员不能立即删除。
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	r = c.do(http.MethodDelete, "/instances/"+id, nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -895,7 +853,6 @@ func TestInstanceLifecycle(t *testing.T) {
 		t.Fatal("undeleted instance must not be purged")
 	}
 
-	// 管理员立即删除：释放后立即清除容器与卷，实例不再可见。
 	r = c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusAccepted, "")
 	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })
@@ -923,7 +880,6 @@ func TestInstanceCreateRules(t *testing.T) {
 		return c.do(http.MethodPost, "/instances", map[string]any{"name": name, "project_id": project}, append([]opt{bearer(token), h}, opts...)...)
 	}
 
-	// 没有默认 Runtime 版本时无法创建。
 	if _, err := db.DB().ExecContext(context.Background(), `UPDATE runtime_versions SET is_default = false`); err != nil {
 		t.Fatal(err)
 	}
@@ -931,18 +887,15 @@ func TestInstanceCreateRules(t *testing.T) {
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	_, target, _ := lp.setupFakeNode(t)
 
-	// 项目不可见（不是成员、其他租户的项目）：404；非项目成员 404；未知规格 400。
 	expect(t, create(w.memberA, w.p3, "x"), http.StatusNotFound, "NOT_FOUND")
 	expect(t, create(w.memberA, w.pB, "x"), http.StatusNotFound, "NOT_FOUND")
 	expect(t, create(w.auditorA, w.p1, "x"), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/instances", map[string]any{"name": "x", "project_id": w.p1}, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/instances", map[string]any{"name": "x", "project_id": w.p1, "instance_class": "huge"}, bearer(w.memberA), h),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 指定不可用的机器：404。
 	expect(t, c.do(http.MethodPost, "/instances", map[string]any{"name": "x", "project_id": w.p1, "target_id": ids.New(ids.Target)}, bearer(w.memberA), h),
 		http.StatusNotFound, "NOT_FOUND")
 
-	// Idempotency-Key：重复请求返回同一操作，不重复创建。
 	key := func(k string) opt { return func(r *http.Request) { r.Header.Set("Idempotency-Key", k) } }
 	responses := make(chan response, 2)
 	for range 2 {
@@ -955,10 +908,8 @@ func TestInstanceCreateRules(t *testing.T) {
 		t.Fatalf("idempotent create must return the same operation: %v vs %v", first.body, again.body)
 	}
 	expect(t, create(w.memberA, w.p1, "different", key("create-one")), http.StatusConflict, "CONFLICT")
-	// 同名实例冲突。
 	expect(t, create(w.memberA, w.p1, "one"), http.StatusConflict, "CONFLICT")
 
-	// 成员配额：默认最多 2 个同时运行（需求文档 §6.6）。
 	expect(t, c.do(http.MethodPost, "/instances", map[string]any{"name": "two", "project_id": w.p1, "target_id": target}, bearer(w.memberA), h),
 		http.StatusAccepted, "")
 	r := create(w.memberA, w.p2, "three")
@@ -968,14 +919,12 @@ func TestInstanceCreateRules(t *testing.T) {
 		t.Fatalf("quota details: %v", r.body)
 	}
 
-	// 项目归档：已有实例转 Stopped，不能再创建或启动。
 	one := instOf(first)["id"].(string)
 	lp.waitState(t, one, "running")
 	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+":archive", nil, bearer(w.adminA), h), http.StatusOK, "")
 	lp.waitState(t, one, "stopped")
 	expect(t, create(w.memberA, w.p1, "four"), http.StatusConflict, "INVALID_STATE")
 	expect(t, c.do(http.MethodPost, "/instances/"+one+":start", nil, bearer(w.memberA), h), http.StatusConflict, "INVALID_STATE")
-	// 项目内仍有实例时不能删除项目。
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1, nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 }
 
@@ -986,7 +935,6 @@ func TestInstanceFailureAndRetry(t *testing.T) {
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	f, target, nodeID := lp.setupFakeNode(t)
 
-	// 节点创建失败：重发 3 次后实例 Failed，记录原因。
 	f.failEnsure.Store(true)
 	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "flaky", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -1000,7 +948,6 @@ func TestInstanceFailureAndRetry(t *testing.T) {
 		t.Fatalf("failed operation: %v", op.body)
 	}
 
-	// 原节点不可用时，重试不能迁移到同一目标中的另一台机器（本地卷仍在原节点）。
 	f.failEnsure.Store(false)
 	other, otherNodeID := lp.setupFakeNodeForTarget(t, target)
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":cordon", nil, bearer(w.adminA), h), http.StatusOK, "")
@@ -1012,14 +959,12 @@ func TestInstanceFailureAndRetry(t *testing.T) {
 		t.Fatalf("retry was sent to replacement node %s", otherNodeID)
 	}
 
-	// 原节点恢复后，重试回到原节点并运行。
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":uncordon", nil, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":retry", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	if got := lp.waitState(t, id, "running"); got.str("node_id") != nodeID || got.str("status_reason") != "" {
 		t.Fatalf("retry after node recovery: %v", got.body)
 	}
 
-	// 创建卷后即使节点没有回报实际状态，调度历史也要阻止 node_id 丢失后的误迁移。
 	ctx := context.Background()
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
@@ -1039,7 +984,6 @@ func TestInstanceFailureAndRetry(t *testing.T) {
 		t.Fatal("instance with placement history migrated to replacement node")
 	}
 
-	// 没有可用节点：封锁唯一节点后新建的实例 Failed（NO_CAPACITY）。
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":cordon", nil, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+otherNodeID+":cordon", nil, bearer(w.adminA), h), http.StatusOK, "")
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "nowhere", "project_id": w.p2}, bearer(w.adminA), h)
@@ -1048,7 +992,6 @@ func TestInstanceFailureAndRetry(t *testing.T) {
 		t.Fatalf("no capacity: %v", got.body)
 	}
 
-	// 完全未放置的实例可在机器接入后重新调度。
 	emptyTarget := c.do(http.MethodPost, "/targets", map[string]any{"name": "empty", "type": "docker"}, bearer(w.adminA), h).str("id")
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "late-node", "project_id": w.p2, "target_id": emptyTarget}, bearer(w.adminA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -1070,9 +1013,6 @@ func TestInstanceClassAllowedTargetTypesConstrainSchedulingAndRetry(t *testing.T
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	_, targetID, _ := lp.setupFakeNode(t)
 
-	// Seed the built-in classes, then emulate a future class that only permits
-	// SSH targets. The current release cannot create SSH targets through the API,
-	// but scheduling must still enforce the persisted class contract.
 	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
 	setAllowedTargetType := func(targetType string) {
 		t.Helper()
@@ -1095,14 +1035,10 @@ func TestInstanceClassAllowedTargetTypesConstrainSchedulingAndRetry(t *testing.T
 	}
 	setAllowedTargetType("ssh")
 
-	// A caller-selected target is rejected synchronously, before an instance or
-	// lifecycle operation is created.
 	expect(t, c.do(http.MethodPost, "/instances", map[string]any{
 		"name": "explicit-wrong-type", "project_id": w.p1, "target_id": targetID,
 	}, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// Automatic placement and retries use the same rule. Restoring compatibility
-	// lets the same unplaced instance retry successfully.
 	r := c.do(http.MethodPost, "/instances", map[string]any{
 		"name": "scheduled-by-type", "project_id": w.p1,
 	}, bearer(w.memberA), h)
@@ -1122,8 +1058,6 @@ func TestInstanceClassAllowedTargetTypesConstrainSchedulingAndRetry(t *testing.T
 		t.Fatalf("compatible target was not scheduled after retry: %v", got.body)
 	}
 
-	// After a class is deleted, an unplaced instance fails with an explicit
-	// reason, while a placed instance can still retry on its original node.
 	ctx := context.Background()
 	scoped := func(sql string, args ...any) {
 		t.Helper()
@@ -1180,7 +1114,6 @@ func TestPolicyStopsInstances(t *testing.T) {
 	lp.waitState(t, inP1, "running")
 	lp.waitState(t, inP2, "running")
 
-	// 移出项目：该成员在该项目中的实例转 Stopped，其他项目不受影响。
 	memberID := mustUserID(t, c, w.memberA)
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	if got := lp.waitState(t, inP1, "stopped"); got.str("desired_state") != "stopped" {
@@ -1189,10 +1122,8 @@ func TestPolicyStopsInstances(t *testing.T) {
 	if lp.instance(w.adminA, inP2).str("state") != "running" {
 		t.Fatal("instances in other projects keep running")
 	}
-	// 被移出的所有者不能再操作该实例（管理员仍可以）。
 	expect(t, c.do(http.MethodPost, "/instances/"+inP1+":start", nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
 
-	// 停用租户：全部实例转 Stopped（停用期间租户 API 不可访问，直接查库）；恢复后保持 Stopped。
 	expect(t, c.do(http.MethodPost, "/tenants/"+w.slugA+":suspend", map[string]any{"reason": "test"}, bearer(w.super)), http.StatusOK, "")
 	eventually(t, "instances stopped after suspension", func() bool { return instanceStateInDB(t, inP2) == "stopped" })
 	expect(t, c.do(http.MethodPost, "/tenants/"+w.slugA+":resume", map[string]any{}, bearer(w.super)), http.StatusOK, "")
@@ -1213,7 +1144,6 @@ func TestStoppedInstanceConsumesPendingSessionRevocationBeforeRestart(t *testing
 	id := instOf(r)["id"].(string)
 	lp.waitState(t, id, "running")
 
-	// 普通停止不撤销会话；随后移出项目时实例已经离线，只持久化待撤销版本。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "stopped")
 	if f.rt.revokeCalls.Load() != 0 {
@@ -1252,7 +1182,6 @@ func TestAuthorizationDrivenStopKeepsPendingRevocationWhenRuntimeUnavailable(t *
 	id := instOf(r)["id"].(string)
 	lp.waitState(t, id, "running")
 
-	// Runtime 撤销连续失败时停止仍要有界完成，同时保留版本供下一次启动清理。
 	f.rt.revokeFailures.Store(3)
 	memberID := mustUserID(t, c, w.memberA)
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
@@ -1265,7 +1194,6 @@ func TestAuthorizationDrivenStopKeepsPendingRevocationWhenRuntimeUnavailable(t *
 	}
 	baseline := len(f.rt.eventSnapshot())
 
-	// 权限恢复后重启不能直接复用旧会话：先成功撤销，再配置并暴露 T3。
 	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{
 		"user_id": memberID, "role": "project_member",
 	}, bearer(w.adminA), h), http.StatusCreated, "")
@@ -1308,7 +1236,6 @@ func TestSessionRevocationVersionCASPreservesConcurrentMark(t *testing.T) {
 	}
 }
 
-// instanceStateInDB 在平台作用域中直接读取实例状态。
 func instanceStateInDB(t *testing.T, id string) string {
 	t.Helper()
 	ctx := context.Background()
@@ -1390,7 +1317,6 @@ func TestInstanceRename(t *testing.T) {
 	}
 	one, two := create("one"), create("two")
 
-	// 所有者可以重命名；结果与之后的读取一致。
 	r := rename(w.memberA, one, "payments-api")
 	expect(t, r, http.StatusOK, "")
 	if r.body["name"] != "payments-api" || r.body["id"] != one {
@@ -1399,18 +1325,15 @@ func TestInstanceRename(t *testing.T) {
 	if got := c.do(http.MethodGet, "/instances/"+one, nil, bearer(w.memberA), h); got.body["name"] != "payments-api" {
 		t.Fatalf("get after rename: %v", got.body)
 	}
-	// 同名冲突；非法名称。
 	expect(t, rename(w.memberA, two, "payments-api"), http.StatusConflict, "CONFLICT")
 	expect(t, rename(w.memberA, two, ""), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, rename(w.memberA, two, strings.Repeat("x", 200)), http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 租户管理员可以修改；其他成员与其他租户 404（成员私有）。
 	expect(t, rename(w.adminA, two, "renamed-by-admin"), http.StatusOK, "")
 	expect(t, rename(w.auditorA, one, "x"), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPatch, "/instances/"+one, map[string]any{"name": "x"}, bearer(w.memberB), tenantHeader(w.slugB)),
 		http.StatusNotFound, "NOT_FOUND")
 }
 
-// TestStopAndHibernateDrainRuntimeFirst 验证休眠 / 停止前先让 Runtime 排空，再让节点停止容器；排空失败时照常停止（M3 R6）。
 func TestStopAndHibernateDrainRuntimeFirst(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w

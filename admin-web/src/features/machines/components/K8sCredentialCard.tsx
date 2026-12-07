@@ -19,7 +19,6 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type K8sCredentialCardProps = { tenant: string; targetId: string };
 
-/** API 直连机器的集群凭据（需求文档 §8.3.1 模式 B）：地址、Token 末 4 位与最近一次校验结果；可以重新校验或更换。 */
 export function K8sCredentialCard({ tenant, targetId }: K8sCredentialCardProps) {
   const { t } = useTranslation(["machines", "common"]);
   const { formatDateTime } = useTimeZoneFormats();

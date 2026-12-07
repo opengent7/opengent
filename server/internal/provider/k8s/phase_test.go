@@ -79,7 +79,6 @@ func TestObservePhase(t *testing.T) {
 	}
 }
 
-// TestObservePhaseUnschedulableMessages：等待期间与超时后的消息带调度器给出的原因，前缀供控制面与隧道组件识别。
 func TestObservePhaseUnschedulableMessages(t *testing.T) {
 	now := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
 	sts := &appsv1.StatefulSet{

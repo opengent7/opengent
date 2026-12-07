@@ -16,21 +16,16 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// EgressBlocks 从各出站代理 Pod 的日志中收集拦截记录，经隧道上报（需求文档 §8.6.7"可观测"；M2 N1）。代理 DaemonSet 每个
-// 节点一个 Pod，按标签定期刷新要跟随的 Pod。合并与分批上报与 Docker 节点共用 egress.BlockBatcher。
 type EgressBlocks struct {
-	Client    kubernetes.Interface
-	Namespace string
-	Send      func(ctx context.Context, msg *tunnelv1.AgentMessage) error
-	Logger    *slog.Logger
-	// Refresh 是刷新代理 Pod 列表的间隔，Flush 是上报间隔。
+	Client         kubernetes.Interface
+	Namespace      string
+	Send           func(ctx context.Context, msg *tunnelv1.AgentMessage) error
+	Logger         *slog.Logger
 	Refresh, Flush time.Duration
 }
 
-// egressSelector 选择出站代理的 Pod（与实例 NetworkPolicy 放行的标签一致）。
 const egressSelector = "app.kubernetes.io/name=" + k8s.EgressProxyApp
 
-// Run 跟随代理日志直到 ctx 结束。
 func (e *EgressBlocks) Run(ctx context.Context) {
 	if e.Refresh <= 0 {
 		e.Refresh = 30 * time.Second
@@ -41,7 +36,7 @@ func (e *EgressBlocks) Run(ctx context.Context) {
 	batch := &egress.BlockBatcher{Send: e.Send, Logger: e.Logger}
 	var (
 		mu        sync.Mutex
-		following = map[string]context.CancelFunc{} // Pod UID → 停止跟随
+		following = map[string]context.CancelFunc{}
 		wg        sync.WaitGroup
 	)
 	defer func() {
@@ -100,7 +95,6 @@ func (e *EgressBlocks) Run(ctx context.Context) {
 	}
 }
 
-// follow 跟随一个代理 Pod 的日志；连接中断后从最后一条记录的时间继续（跳过已处理的行）。
 func (e *EgressBlocks) follow(ctx context.Context, pod string, batch *egress.BlockBatcher) {
 	since := time.Now()
 	for ctx.Err() == nil {

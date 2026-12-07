@@ -17,8 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pki"
 )
 
-// LoadPlatformCA 读取平台 CA 证书（PEM）并核对指纹（证书 DER 的 SHA-256，与安装命令中的指纹相同）。
-// 中继只持有 CA 证书，用于校验连接器证书与自己的证书链；CA 私钥从不离开控制面。
 func LoadPlatformCA(file, fingerprint string) (*x509.Certificate, error) {
 	data, err := os.ReadFile(file) //nolint:gosec // 路径来自运维配置
 	if err != nil {
@@ -56,8 +54,6 @@ func normalizeFingerprint(s string) string {
 	return string(out)
 }
 
-// CertStore 保存中继自己的证书与私钥。私钥只在本机生成与保存；证书由控制面签发，续期时私钥不变（SPKI 指纹不变），
-// 新证书原地写回 cert_file 并立即生效。
 type CertStore struct {
 	certFile string
 	ca       *x509.Certificate
@@ -68,8 +64,6 @@ type CertStore struct {
 	name string
 }
 
-// LoadCertStore 读取中继证书与私钥，并校验：证书由平台 CA 签发且可用于 ServerAuth、只有 opengent://relay/<名称>
-// 身份、公钥与私钥一致。now 用于链校验。
 func LoadCertStore(certFile, keyFile string, ca *x509.Certificate, now time.Time) (*CertStore, error) {
 	keyPEM, err := os.ReadFile(keyFile) //nolint:gosec // 路径来自运维配置
 	if err != nil {
@@ -96,7 +90,6 @@ func LoadCertStore(certFile, keyFile string, ca *x509.Certificate, now time.Time
 	return s, nil
 }
 
-// verify 校验证书 DER 并返回可用于 TLS 的证书与中继名称。
 func (s *CertStore) verify(der []byte, now time.Time) (*tls.Certificate, string, error) {
 	leaf, err := x509.ParseCertificate(der)
 	if err != nil {
@@ -120,40 +113,35 @@ func (s *CertStore) verify(der []byte, now time.Time) (*tls.Certificate, string,
 	return &tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: s.key, Leaf: leaf}, name, nil
 }
 
-// GetCertificate 返回当前证书（tls.Config.GetCertificate）。
 func (s *CertStore) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.cert, nil
 }
 
-// Name 返回证书中的中继名称。
 func (s *CertStore) Name() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.name
 }
 
-// Leaf 返回当前证书。
 func (s *CertStore) Leaf() *x509.Certificate {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.cert.Leaf
 }
 
-// NeedsRenewal 在剩余有效期不到总有效期三分之一时返回真。
 func (s *CertStore) NeedsRenewal(now time.Time) bool {
 	leaf := s.Leaf()
 	life := leaf.NotAfter.Sub(leaf.NotBefore)
 	return leaf.NotAfter.Sub(now) < life/3
 }
 
-// CSR 用当前私钥生成续期用的 CSR。
 func (s *CertStore) CSR() ([]byte, error) {
 	return pki.NewCSR(s.key, "opengent relay "+s.Name())
 }
 
-// Install 校验并安装续期得到的证书：名称与公钥都必须与当前证书相同，且到期时间更晚。先原子写回 cert_file，再切换。
+// 要求名称与公钥（SPKI）不变且到期更晚；先原子写回 cert_file 再内存切换。
 func (s *CertStore) Install(der []byte, now time.Time) error {
 	cert, name, err := s.verify(der, now)
 	if err != nil {
@@ -175,7 +163,6 @@ func (s *CertStore) Install(der []byte, now time.Time) error {
 	return nil
 }
 
-// writeFileAtomic 先写临时文件再改名，进程中途退出也不会留下半个证书。
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
@@ -196,8 +183,7 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// ConnectorTLSConfig 返回连接器端口的 TLS 配置：TLS 1.3；只接受平台 CA 签发、名称为 relay-connector 的平台组件证书
-// （在握手阶段拒绝，其他证书连 gRPC 都建立不了）。
+// 仅接受 TLS 1.3 且握手期即限制为平台 CA 签发的 relay-connector 证书。
 func ConnectorTLSConfig(certs *CertStore, ca *x509.Certificate) *tls.Config {
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
@@ -215,7 +201,6 @@ func ConnectorTLSConfig(certs *CertStore, ca *x509.Certificate) *tls.Config {
 	}
 }
 
-// errNotConnector 表示客户端证书不是中继连接器证书。
 var errNotConnector = errors.New("client certificate is not a relay connector certificate")
 
 func verifyConnector(leaf *x509.Certificate) error {
@@ -226,7 +211,6 @@ func verifyConnector(leaf *x509.Certificate) error {
 	return nil
 }
 
-// certFingerprint 返回证书 DER 的 SHA-256（小写十六进制），与 tunnel.CertificateFingerprint 相同。
 func certFingerprint(c *x509.Certificate) string {
 	sum := sha256.Sum256(c.Raw)
 	return hex.EncodeToString(sum[:])

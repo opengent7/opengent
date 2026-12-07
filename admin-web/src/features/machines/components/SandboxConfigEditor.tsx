@@ -90,7 +90,6 @@ function buildUpdateBody(value: SandboxInput, current: SandboxConfig): UpdateSan
   };
 }
 
-/** 沙箱平台目标配置的编辑表单：修改驱动、托管方式、API 地址、流量地址、并发限额、SaaS 信息与驱动选项。 */
 export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEditorProps) {
   const { t } = useTranslation(["machines", "common"]);
   const sb = target.sandbox!;

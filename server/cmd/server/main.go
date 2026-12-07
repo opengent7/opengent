@@ -1,8 +1,3 @@
-// Command server：控制面 API 与生命周期控制器。
-//
-//	opengent-server [--config FILE]                          运行控制面
-//	opengent-server relay sign --name NAME [--csr-file FILE] 为公网中继签发证书（D-080，需要平台 CA 私钥）
-//	opengent-server rollout environment-id complete|pending  切换环境 ID 发布闸门（幂等，写审计）
 package main
 
 import (

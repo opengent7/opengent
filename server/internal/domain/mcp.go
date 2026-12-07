@@ -11,9 +11,6 @@ import (
 	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
-// MCP Server 的配置（需求文档 §9.8"管理对象"）。环境变量与请求头的值引用平台密钥（SecretID）或为非敏感的字面值（Value）。
-
-// MCPValue 是一个环境变量或请求头。
 type MCPValue struct {
 	Name     string `json:"name"`
 	SecretID string `json:"secret_id,omitempty"`
@@ -21,14 +18,12 @@ type MCPValue struct {
 	Prefix   string `json:"prefix,omitempty"`
 }
 
-// MCPInstall 是 stdio 型 MCP 的安装来源，版本必须固定。
 type MCPInstall struct {
 	Type    string `json:"type"`
 	Package string `json:"package"`
 	Version string `json:"version"`
 }
 
-// MCPStdio 是在实例内启动的 MCP Server。
 type MCPStdio struct {
 	Command string      `json:"command"`
 	Args    []string    `json:"args,omitempty"`
@@ -36,15 +31,11 @@ type MCPStdio struct {
 	Install *MCPInstall `json:"install,omitempty"`
 }
 
-// 远程 MCP Server 的连接方式（D-126）：direct 由实例直连（兼容存量），gateway 经平台 Gateway mTLS 代理转发。
 const (
-	// MCPDeliveryDirect 由实例直接连接远程 MCP 地址（凭据经进程环境进入实例，需配置实例出站白名单）。
-	MCPDeliveryDirect = "direct"
-	// MCPDeliveryGateway 经 Gateway 远程 MCP 代理按次鉴权并在 Gateway 内存中注入凭据（零密钥入沙箱，无需实例出站白名单）。
+	MCPDeliveryDirect  = "direct"
 	MCPDeliveryGateway = "gateway"
 )
 
-// 远程 MCP Gateway 代理请求审计记录的终态状态与错误分类（D-126）。
 const (
 	MCPProxyStatusOK            = "ok"
 	MCPProxyStatusDenied        = "denied"
@@ -65,7 +56,6 @@ const (
 	MCPProxyErrorInternal            = "internal"
 )
 
-// MCPRemote 是远程 MCP Server。
 type MCPRemote struct {
 	URL          string     `json:"url"`
 	Transport    string     `json:"transport"`
@@ -73,7 +63,6 @@ type MCPRemote struct {
 	Headers      []MCPValue `json:"headers,omitempty"`
 }
 
-// EffectiveDeliveryMode 返回生效的连接方式（缺省为 direct，兼容存量配置）。
 func (r *MCPRemote) EffectiveDeliveryMode() string {
 	if r != nil && r.DeliveryMode == MCPDeliveryGateway {
 		return MCPDeliveryGateway
@@ -81,12 +70,10 @@ func (r *MCPRemote) EffectiveDeliveryMode() string {
 	return MCPDeliveryDirect
 }
 
-// IsGatewayProxied 报告远程 MCP Server 是否经 Gateway mTLS 代理转发。
 func (r *MCPRemote) IsGatewayProxied() bool {
 	return r != nil && r.EffectiveDeliveryMode() == MCPDeliveryGateway
 }
 
-// MCPConfig 是保存在 mcp_servers.config 中的配置（两者恰有一个）。
 type MCPConfig struct {
 	Stdio  *MCPStdio  `json:"stdio,omitempty"`
 	Remote *MCPRemote `json:"remote,omitempty"`
@@ -94,10 +81,8 @@ type MCPConfig struct {
 
 const mcpGatewayConfigSentinel = "gateway_v1"
 
-// MarshalJSON 对 Gateway 代理型远程 MCP 使用旧版控制面解码器必然拒绝的存储格式
-// （{"remote":"gateway_v1","remote_gateway":{...}}），防止滚动升级混部或回滚时旧控制面 worker
-// 静默忽略未知的 delivery_mode 字段并将密钥按直连模式明文下发到实例（fail closed，D-126）。
-// Stdio 与直连远程 MCP 保持原有 JSON 结构，完全向后兼容。
+// Gateway 代理型远程 MCP 故意使用旧版解码器必拒的格式，防止混部/回滚时旧 worker 忽略 delivery_mode 并将密钥按直连明文下发实例（fail closed）。
+// Stdio 与直连远程 MCP 保持原结构向后兼容。
 func (c MCPConfig) MarshalJSON() ([]byte, error) {
 	if c.Remote != nil && c.Remote.IsGatewayProxied() {
 		return json.Marshal(struct {
@@ -114,7 +99,6 @@ func (c MCPConfig) MarshalJSON() ([]byte, error) {
 	return json.Marshal(plain(c))
 }
 
-// UnmarshalJSON 解码 mcp_servers.config：同时兼容直连/stdio 格式与 fail-closed 的 gateway_v1 存储格式。
 func (c *MCPConfig) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Stdio         *MCPStdio       `json:"stdio,omitempty"`
@@ -153,7 +137,6 @@ var (
 	controlCharPattern = regexp.MustCompile(`[\x00-\x1f\x7f]`)
 )
 
-// Kind 返回 stdio 或 remote。
 func (c MCPConfig) Kind() string {
 	if c.Remote != nil {
 		return "remote"
@@ -161,7 +144,6 @@ func (c MCPConfig) Kind() string {
 	return "stdio"
 }
 
-// SecretIDs 返回配置引用的密钥（去重）。
 func (c MCPConfig) SecretIDs() []string {
 	var vals []MCPValue
 	if c.Stdio != nil {
@@ -181,7 +163,6 @@ func (c MCPConfig) SecretIDs() []string {
 	return out
 }
 
-// Validate 校验配置，kind 为 stdio 或 remote。
 func (c MCPConfig) Validate(kind string) error {
 	switch {
 	case kind == "stdio" && (c.Stdio == nil || c.Remote != nil):
@@ -259,8 +240,6 @@ func validValues(field string, vals []MCPValue, validName func(string) bool) err
 	return nil
 }
 
-// IsForbiddenMCPHeader 报告请求头名是否属于协议升级、逐跳或帧边界保留头，
-// 不允许通过远程 MCP 配置注入到上游请求中（D-126）。
 func IsForbiddenMCPHeader(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "connection", "upgrade", "proxy-connection", "keep-alive",
@@ -286,25 +265,20 @@ func validRemoteURL(raw string) error {
 	return nil
 }
 
-// MCPFieldError 是 MCP 配置某个字段的校验错误。
 type MCPFieldError struct{ Field, Msg string }
 
-// Error 描述不合法的 MCP 配置字段，不包含密钥值。
 func (e *MCPFieldError) Error() string { return e.Field + " " + e.Msg }
 
-// Unwrap 使 errors.Is(err, ErrInvalidCapability) 成立。
 func (e *MCPFieldError) Unwrap() error { return ErrInvalidCapability }
 
 func mcpErr(field, msg string) error { return &MCPFieldError{Field: field, Msg: msg} }
 
-// IsMCPFieldError 取出字段错误。
 func IsMCPFieldError(err error) (*MCPFieldError, bool) {
 	var fe *MCPFieldError
 	ok := errors.As(err, &fe)
 	return fe, ok
 }
 
-// MCPProxyMethod 把 HTTP 方法归一为审计表允许的枚举值。
 func MCPProxyMethod(method string) string {
 	switch strings.ToUpper(strings.TrimSpace(method)) {
 	case "GET":
@@ -318,9 +292,6 @@ func MCPProxyMethod(method string) string {
 	}
 }
 
-// MCPProxyMethodAllowed 判断远程 MCP 代理在指定传输方式与路径形态下是否允许该 HTTP 方法，返回是否允许与标准 Allow 响应头值（D-126）。
-// - streamable_http：按 MCP Streamable HTTP 规范仅允许 GET、POST、DELETE；
-// - sse：根路径仅允许 GET（建立 SSE 流），带签名 __ep 端点仅允许 POST（提交 JSON-RPC 消息）。
 func MCPProxyMethodAllowed(transport string, isSSEEndpoint bool, method string) (allowed bool, allowHeader string) {
 	m := strings.ToUpper(strings.TrimSpace(method))
 	switch transport {
@@ -341,7 +312,6 @@ func MCPProxyMethodAllowed(transport string, isSSEEndpoint bool, method string) 
 	}
 }
 
-// ValidMCPProxyStatus 报告 s 是否为合法的远程 MCP 代理请求终态状态。
 func ValidMCPProxyStatus(s string) bool {
 	switch s {
 	case MCPProxyStatusOK, MCPProxyStatusDenied, MCPProxyStatusUpstreamError, MCPProxyStatusFailed, MCPProxyStatusAborted:
@@ -351,8 +321,7 @@ func ValidMCPProxyStatus(s string) bool {
 	}
 }
 
-// MCPProxyOutcome 根据响应状态与代理异常归类远程 MCP 代理请求的终态与错误分类。
-// 明确区分下游客户端取消（clientGone / 下游写入中断）与上游正文读取断流（upstreamStreamErr），避免将上游故障误记为客户端中止。
+// 显式区分下游取消（clientGone）与上游断流（upstreamStreamErr），避免误将上游故障记为客户端中止。
 func MCPProxyOutcome(statusCode int, proxyFailed, upstreamStreamErr, panicked, clientGone bool) (status, errClass string) {
 	switch {
 	case clientGone:

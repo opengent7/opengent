@@ -12,7 +12,6 @@ test("tenant admin sees hours and totals, changes filters, and downloads the sam
   await page.goto("./t/acme/usage?from=2026-09-20&to=2026-10-19&tz=Asia%2FShanghai");
   await expect(page.getByRole("heading", { name: "用量", exact: true })).toBeVisible();
   const web = page.getByRole("row", { name: /Web prj_web/ });
-  // 镜像构建按分钟、镜像存储按 GiB·小时显示（第 82 项）。
   await expect(web.getByRole("cell")).toHaveText([
     "Webprj_web",
     "1.5",
@@ -64,7 +63,6 @@ test("tenant admin sees hours and totals, changes filters, and downloads the sam
   );
   const lastReport = state.usageRequests.findLast((r) => r.path === "/usage/report")!;
   const exported = state.usageRequests.at(-1)!;
-  // 导出与当前报表的筛选条件相同，但不分页（全量）。
   const { page_size: _pageSize, ...reportFilters } = lastReport.params;
   expect(exported.params).toEqual(reportFilters);
   expect(exported).toMatchObject({
@@ -109,7 +107,6 @@ test("pages the report with the cursor in the URL while totals cover the whole r
   await expect(page).not.toHaveURL(/cursor=/);
   await expect(body.getByRole("row").first()).toHaveText(first);
 
-  // 改变筛选条件回到第一页。
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page).toHaveURL(/cursor=off_1/);
   await page.getByRole("combobox", { name: "分组方式" }).click();

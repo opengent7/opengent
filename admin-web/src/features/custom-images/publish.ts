@@ -1,23 +1,15 @@
 import type { CustomImageBuild, RuntimeVersion } from "~/features/custom-images/api";
 
-/** 一个修订在某个 Runtime 版本与架构上的构建情况。 */
 export type RevisionTarget = {
   runtimeVersionId: string;
   runtime: string;
   isDefault: boolean;
-  /** 没有任何构建时为空。 */
   platform?: CustomImageBuild["platform"];
-  /** 最近一次构建（新的在前的第一条）。 */
   latest?: CustomImageBuild;
-  /** 最近一次成功的构建（可用于发布与实例）。 */
   succeeded?: CustomImageBuild;
 };
 
-/**
- * 修订在各个已发布 Runtime 版本 / 架构上的构建（plan-custom-images.md 第九节"各 Runtime 版本上的构建状态"）。`builds` 是
- * 新的在前的最近构建；`runtimes` 是已发布的 Runtime 版本（发布只认这些版本上的构建，其余版本上的构建不列出）。默认版本在前；没有构建的 Runtime 版本也列出一行（未构建）。
- * 重新扫描的构建与源构建产物相同，同样算作该组合上的构建。
- */
+/** 按已发布 Runtime × 架构汇总修订构建（假设 builds 按新到旧排序）；无构建的 Runtime 仍保留占位行。 */
 export function revisionTargets(
   builds: readonly CustomImageBuild[],
   revision: number,

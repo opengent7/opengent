@@ -104,7 +104,7 @@ func TestEnsureMountPoints(t *testing.T) {
 	if err := os.Symlink("../run/resolv.conf", filepath.Join(root, "etc", "resolv.conf")); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ { // 幂等
+	for i := 0; i < 2; i++ {
 		if err := ensureMountPoints(root); err != nil {
 			t.Fatal(err)
 		}

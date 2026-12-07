@@ -22,8 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// Tenant expiry must not bypass the recovery pin when force-deleting instances
-// or subsequently removing snapshots and all remaining tenant objects.
 func TestTenantDeletionPreservesUnfinishedRecovery(t *testing.T) {
 	ctx := context.Background()
 	var objectDeletes atomic.Int32
@@ -82,8 +80,6 @@ func TestTenantDeletionPreservesUnfinishedRecovery(t *testing.T) {
 	}
 	waitOp(opOf(r)["id"].(string), "failed")
 	lp.waitState(t, id, "failed")
-	// The fake Runtime does not upload; seed encrypted-object stand-ins so
-	// snapshot cleanup and tenant-wide object deletion have observable effects.
 	wantObjects := map[string]string{}
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		for _, snapshotID := range []string{source, backup} {

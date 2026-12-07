@@ -26,8 +26,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// ModelRouteGroupService 管理模型网关路由组（M6 L 阶段 1，plan-model-gateway-plugins.md §5.2、§8）：可编辑的草稿（策略、
-// 有序成员、项目范围）与写时复制的发布——校验草稿后在同一事务内插入不可变版本并切换发布指针，并发发布按预期版本返回 409。
 type ModelRouteGroupService struct {
 	store          Store
 	audit          *audit.Recorder
@@ -38,12 +36,10 @@ type ModelRouteGroupService struct {
 	failedPlugins  []string
 }
 
-// NewModelRouteGroupService 创建 ModelRouteGroupService。
 func NewModelRouteGroupService(s Store, rec *audit.Recorder, c clock.Clock) *ModelRouteGroupService {
 	return &ModelRouteGroupService{store: s, audit: rec, clock: c}
 }
 
-// withActiveContinuations 为发布版本填入仍有效的 continuation 绑定数（第 189 项，只有计数：不含响应 ID、成员或实例）。
 func withActiveContinuations(ctx context.Context, q *sqlc.Queries, tenantID, groupID string, now time.Time, revs []*RouteRevision) error {
 	if len(revs) == 0 {
 		return nil
@@ -69,19 +65,16 @@ func withActiveContinuations(ctx context.Context, q *sqlc.Queries, tenantID, gro
 	return nil
 }
 
-// RouteGroupInput 是新建或修改路由组的参数；修改时 nil 表示不修改。Members 不为 nil 时整体替换草稿成员（顺序即优先级）。
-// ExpectedVersion 不为 nil 时要求等于当前 draft_version，否则 CONFLICT。Publish 为 true 时在同一事务内校验并立即发布（D-124）。
 type RouteGroupInput struct {
 	Name, ModelSlug, Description, Strategy, Status *string
 	AffinityMode, SinkMode, ManualMemberRef        *string
 	FirstTokenTimeoutSec, PatienceSec              *int32
 	Members                                        *[]domain.RouteMember
 	AllowedProjectIDs                              *[]string
-	// ContentRoutingSet 为 true 时用 ContentRouting（nil 表示清除）替换草稿的内容路由策略。
-	ContentRoutingSet bool
-	ContentRouting    *domain.ContentRoutingPolicy
-	ExpectedVersion   *int64
-	Publish           bool
+	ContentRoutingSet                              bool
+	ContentRouting                                 *domain.ContentRoutingPolicy
+	ExpectedVersion                                *int64
+	Publish                                        bool
 }
 
 func (s *ModelRouteGroupService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
@@ -91,7 +84,6 @@ func (s *ModelRouteGroupService) manage(ctx context.Context, fn func(q *sqlc.Que
 	return nil
 }
 
-// change 是会改变实例可用模型的写操作（修改、删除与发布）：同 manage，并推送到运行中的实例（withGatewayChange）。
 func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
 	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.RouteGroupManage, fn); err != nil {
 		if isLockNotAvailable(err) {
@@ -102,7 +94,7 @@ func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Que
 	return nil
 }
 
-// changeConditional 在同一事务内执行 fn，仅当 fn 返回 needsSync=true 时推送实例模型列表同步（避免纯策略/权重/手动切换抖动所有沙箱）。
+// 仅 fn 返回 needsSync=true 时推送实例同步，避免纯策略/权重调整抖动全部沙箱。
 func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) (bool, error)) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -129,10 +121,9 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 	return nil
 }
 
-// SetInstanceSyncer 设置运行中实例的模型列表推送（应用组装时注入；为 nil 时只在实例启动时生效）。
 func (s *ModelRouteGroupService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
 
-// routeGroupLockKey 与 sqlc 查询 LockModelRouteGroup 使用同一锁键，串行化同一路由组的修改、删除、发布与冷却重置。
+// 须与 sqlc LockModelRouteGroup 锁键一致，串行化同一路由组的修改/删除/发布与冷却重置。
 func routeGroupLockKey(tenantID, id string) string {
 	return "opengent.model_route_group:" + tenantID + ":" + id
 }
@@ -159,8 +150,7 @@ func (s *ModelRouteGroupService) lockTimeoutMS(ctx context.Context) int32 {
 	return int32(ms) //nolint:gosec // bounded to [1, 300000]
 }
 
-// loadRouteGroupForUpdate 在事务内读取并保留已有的 PostgreSQL lock_timeout（若原值更短则遵循原值），
-// 按固定锁序先取 advisory lock 再取 FOR UPDATE 行锁，取锁完成后精确恢复原有 lock_timeout，锁等待超时（55P03）映射为 503 UNAVAILABLE（D-125）。
+// 保留更短的原 lock_timeout，按固定锁序先取 advisory lock 再取 FOR UPDATE，取锁后精确恢复 lock_timeout；超时（55P03）映射为 503。
 func (s *ModelRouteGroupService) loadRouteGroupForUpdate(ctx context.Context, q *sqlc.Queries, tenantID, id string) (sqlc.ModelRouteGroup, error) {
 	var g sqlc.ModelRouteGroup
 	prevSetting, err := q.GetLocalLockTimeout(ctx)
@@ -251,7 +241,7 @@ func revisionView(r sqlc.ModelRouteRevision) (*RouteRevision, error) {
 	return newRouteRevision(r, strategy, members), nil
 }
 
-// lookupCatalog 查找成员引用的连接与目录条目；不存在的连接视为无效参数（不区分其他租户的连接）。
+// 缺失或跨租户连接统一按 INVALID_ARGUMENT 处理，不泄露跨租户存在性。
 func lookupCatalog(ctx context.Context, q *sqlc.Queries, tenantID string, m domain.RouteMember) (sqlc.ModelGatewayProvider, *sqlc.ModelCatalogEntry, error) {
 	p, err := q.GetModelGatewayProvider(ctx, sqlc.GetModelGatewayProviderParams{TenantID: tenantID, ID: m.ProviderID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -272,8 +262,6 @@ func lookupCatalog(ctx context.Context, q *sqlc.Queries, tenantID string, m doma
 	return p, &e, nil
 }
 
-// replaceMembers 校验成员引用后整体替换草稿成员：连接必须属于本租户，(后端模型, 后端路由) 必须在该连接的模型目录中
-// 且支持所选协议；保留传入且原本属于该路由组的成员 ID，并返回 clientID → persistedID 映射供 manual_member_ref 与规则重映射（D-124）。
 func replaceMembers(ctx context.Context, q *sqlc.Queries, tenantID, groupID string, members []domain.RouteMember) ([]domain.RouteMember, map[string]string, error) {
 	existingRows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: groupID})
 	if err != nil {
@@ -421,7 +409,6 @@ func routeGroupConflict(err error) error {
 	return err
 }
 
-// List 返回租户的路由组（含草稿成员）。
 func (s *ModelRouteGroupService) List(ctx context.Context, pageSize int, pageToken string) (*Page[*RouteGroup], error) {
 	at, after, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
@@ -449,7 +436,6 @@ func (s *ModelRouteGroupService) List(ctx context.Context, pageSize int, pageTok
 	return out, err
 }
 
-// Get 返回路由组。
 func (s *ModelRouteGroupService) Get(ctx context.Context, id string) (*RouteGroup, error) {
 	var out *RouteGroup
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -463,7 +449,6 @@ func (s *ModelRouteGroupService) Get(ctx context.Context, id string) (*RouteGrou
 	return out, err
 }
 
-// Create 新建路由组草稿（租户管理员）；Publish 为 true 时在同一事务内校验并立即发布（D-124）。
 func (s *ModelRouteGroupService) Create(ctx context.Context, in RouteGroupInput) (*RouteGroup, error) {
 	if in.Name == nil || in.ModelSlug == nil {
 		return nil, invalidArgument("name", errors.New("name and model_slug are required"))
@@ -551,7 +536,6 @@ func (s *ModelRouteGroupService) Create(ctx context.Context, in RouteGroupInput)
 	return out, err
 }
 
-// membersParam 是审计参数中的成员摘要（只有引用，不含凭据）。
 func membersParam(members []domain.RouteMember) []string {
 	out := make([]string, 0, len(members))
 	for _, m := range members {
@@ -560,8 +544,6 @@ func membersParam(members []domain.RouteMember) []string {
 	return out
 }
 
-// Update 修改路由组草稿、项目范围或状态（停用 / 启用）；Publish 为 true 时在同一事务内校验并立即发布（D-124）。
-// 仅当实例可见模型面变化（名称、模型 slug、状态、项目范围、首次发布或已启用成员协议集变化）时才触发实例能力同步。
 func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in RouteGroupInput) (*RouteGroup, error) {
 	n, err := normalizeRouteGroup(in)
 	if err != nil {
@@ -677,7 +659,6 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 			}
 		}
 
-		// 若同时修改了成员，先比对是否与当前草稿成员一致（避免仅改名/改项目范围时误标为有未发布改动），再落库并获取 ID 映射。
 		var effectiveMembers []domain.RouteMember
 		var idMap map[string]string
 		if in.Members != nil {
@@ -787,7 +768,6 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 			return needsSync, nil
 		}
 		out, err = routeGroupView(ctx, q, g)
-		// 无论是由 published 变 disabled，还是由 disabled 重新启用回 published，只要可见面变化就必须同步实例模型列表。
 		return surfaceChanged && (cur.Status == domain.RouteGroupPublished || newStatus == domain.RouteGroupPublished), err
 	})
 	return out, err
@@ -798,7 +778,6 @@ func versionConflict(current int64) error {
 		WithDetails(map[string]any{"field": "expected_version", "draft_version": current})
 }
 
-// Delete 删除路由组及其版本；已发布的路由组要先停用。
 func (s *ModelRouteGroupService) Delete(ctx context.Context, id string) error {
 	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := s.loadRouteGroupForUpdate(ctx, q, tenantID, id)
@@ -818,8 +797,7 @@ func (s *ModelRouteGroupService) Delete(ctx context.Context, id string) error {
 	})
 }
 
-// Publish 发布草稿（§5.2 写时复制）：锁定路由组并校验预期版本，校验成员引用的连接与目录条目当前可用，在同一事务内插入完整的
-// 策略 / 成员快照（不含凭据）并切换发布指针。已发布的版本不可修改，新请求读取新指针，已绑定旧版本的请求不受影响。
+// 写时复制发布：同事务写入不可变快照（不含凭据）并切换发布指针，不影响已绑定旧版本的 continuation 请求。
 func (s *ModelRouteGroupService) Publish(ctx context.Context, id string, expectedVersion int64) (*RouteGroup, *RouteRevision, error) {
 	var out *RouteGroup
 	var rev *RouteRevision
@@ -962,8 +940,7 @@ func snapshotSurfaceSignature(raw []byte) []string {
 	return memberSurfaceSignature(members)
 }
 
-// memberSurfaceSignature 捕捉影响实例可用模型可见性的成员集合（连接、模型与协议），
-// 保证替换成员供应商（即便协议不变）时也会推送最新的实例模型列表。
+// 包含连接与模型以确保仅替换成员供应商（协议不变）时也触发实例同步。
 func memberSurfaceSignature(members []domain.RouteMember) []string {
 	out := make([]string, 0, len(members))
 	for _, m := range members {
@@ -1010,7 +987,6 @@ func sameDraftMembers(a, b []domain.RouteMember) bool {
 	return true
 }
 
-// ListRevisions 返回路由组的发布版本（从新到旧）。
 func (s *ModelRouteGroupService) ListRevisions(ctx context.Context, id string, pageSize int, pageToken string) (*Page[*RouteRevision], error) {
 	cur, err := pagination.Decode(pageToken)
 	if err != nil {
@@ -1054,7 +1030,6 @@ func (s *ModelRouteGroupService) ListRevisions(ctx context.Context, id string, p
 	return out, err
 }
 
-// GetRevision 返回路由组的一个发布版本。
 func (s *ModelRouteGroupService) GetRevision(ctx context.Context, id, revisionID string) (*RouteRevision, error) {
 	var out *RouteRevision
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -1073,7 +1048,6 @@ func (s *ModelRouteGroupService) GetRevision(ctx context.Context, id, revisionID
 	return out, err
 }
 
-// validateDecisionModelDraft 校验草稿中的决策模型引用（D-122 §3④：必须为本租户自有原生连接，排除外部后端）。
 func validateDecisionModelDraft(ctx context.Context, q *sqlc.Queries, tenantID string, cr *domain.ContentRoutingPolicy) error {
 	if cr == nil || cr.DecisionModel == nil {
 		return nil
@@ -1100,7 +1074,6 @@ func validateDecisionModelDraft(ctx context.Context, q *sqlc.Queries, tenantID s
 	return nil
 }
 
-// validateDecisionModelPublish 发布时校验决策模型连接与目录条目当前启用（且非外部后端）。
 func validateDecisionModelPublish(ctx context.Context, q *sqlc.Queries, tenantID string, cr *domain.ContentRoutingPolicy) error {
 	if cr == nil || cr.DecisionModel == nil {
 		return nil

@@ -10,11 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 本文件是 Agent 目录、Runtime 版本、Runtime 验证与发布计划返回给 HTTP 层的视图（AGENTS.md §3.2：handler 不依赖 store 的行类型）。
-// 时间为 UTC；可空的文本以空字符串表示没有；JSON 列已解析为领域类型。
-
-// AgentView 是 Agent 定义。ACP 是 acp 列的解析结果，只在 kind=acp 时给出；acp 列由迁移预置，解析失败时按没有处理
-// （只影响展示，不让整个目录接口失败）。
 type AgentView struct {
 	ID               string
 	Key              string
@@ -47,7 +42,6 @@ func newAgentViews(rows []sqlc.AgentDefinition) []AgentView {
 	return out
 }
 
-// AgentVersionView 是 Agent 版本及其所属 Agent 的 key 与制品（PRD §9.3）。Channel 为空表示还没有发布到通道。
 type AgentVersionView struct {
 	ID                string
 	AgentKey          string
@@ -62,7 +56,6 @@ type AgentVersionView struct {
 	Artifacts         []AgentArtifactView
 }
 
-// AgentArtifactView 是某个平台的制品。不包含对象存储中的入口路径与拉取租约。
 type AgentArtifactView struct {
 	Platform  string
 	Status    string
@@ -74,7 +67,6 @@ type AgentArtifactView struct {
 	UpdatedAt time.Time
 }
 
-// newAgentVersionView 解析 packages 列；无法解析时返回错误（与接口此前的行为一致）。
 func newAgentVersionView(v sqlc.AgentVersion, agentKey string, artifacts []sqlc.AgentArtifact) (*AgentVersionView, error) {
 	pkgs, err := PackagesOf(v)
 	if err != nil {
@@ -101,7 +93,6 @@ func newAgentArtifactView(a sqlc.AgentArtifact) AgentArtifactView {
 	}
 }
 
-// RuntimeVersionView 是 Runtime 版本及其最近一次自动验证。
 type RuntimeVersionView struct {
 	ID                  string
 	Version             string
@@ -115,18 +106,15 @@ type RuntimeVersionView struct {
 	BlockedReason       string
 	Features            []string
 	CreatedAt           time.Time
-	// LatestVerification 为 nil 表示还没有验证。
-	LatestVerification *RuntimeVerificationSummary
+	LatestVerification  *RuntimeVerificationSummary
 }
 
-// RuntimeVerificationSummary 是 Runtime 版本列表中的最近一次验证。
 type RuntimeVerificationSummary struct {
 	ID         string
 	Status     string
 	FinishedAt *time.Time
 }
 
-// newRuntimeVersionView 解析 agent_constraints 列；无法解析时返回错误（与接口此前的行为一致）。
 func newRuntimeVersionView(rv sqlc.RuntimeVersion, latest *sqlc.RuntimeVerification) (RuntimeVersionView, error) {
 	constraints := map[string]string{}
 	if err := json.Unmarshal(rv.AgentConstraints, &constraints); err != nil {
@@ -144,7 +132,6 @@ func newRuntimeVersionView(rv sqlc.RuntimeVersion, latest *sqlc.RuntimeVerificat
 	return out, nil
 }
 
-// RuntimeVerificationView 是一次 Runtime 自动验证。Report 不包含创建时快照的验证设置。
 type RuntimeVerificationView struct {
 	ID               string
 	RuntimeVersionID string
@@ -159,14 +146,12 @@ type RuntimeVerificationView struct {
 	FinishedAt       *time.Time
 }
 
-// RuntimeVerificationReportView 是验证报告中对外的部分。DurationMS 为 nil 表示报告中没有该字段。
 type RuntimeVerificationReportView struct {
 	Checks     []runtimeagent.Check
 	StartedAt  *time.Time
 	DurationMS *int64
 }
 
-// newRuntimeVerificationView 解析 report 列；无法解析时返回错误（与接口此前的行为一致）。
 func newRuntimeVerificationView(v sqlc.RuntimeVerification) (RuntimeVerificationView, error) {
 	var report struct {
 		Checks     []runtimeagent.Check `json:"checks"`
@@ -184,7 +169,6 @@ func newRuntimeVerificationView(v sqlc.RuntimeVerification) (RuntimeVerification
 	}, nil
 }
 
-// RuntimeRolloutView 是平台发布计划及其进度与当前符合条件的实例数。
 type RuntimeRolloutView struct {
 	ID                      string
 	RuntimeVersionID        string
@@ -200,7 +184,6 @@ type RuntimeRolloutView struct {
 	RemainingEligible       int64
 }
 
-// RuntimeRolloutProgress 是发布计划各状态的实例数。
 type RuntimeRolloutProgress struct {
 	Pending      int64
 	WaitingImage int64

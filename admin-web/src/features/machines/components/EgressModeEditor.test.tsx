@@ -21,7 +21,6 @@ function wrap(node: ReactNode) {
 
 afterEach(() => vi.restoreAllMocks());
 
-// 动态拼接的键不在 i18next 的键类型中：按普通字符串调用。
 const translate = i18n.t as unknown as (key: string, opts?: Record<string, unknown>) => string;
 const k = (key: string, opts?: Record<string, unknown>) =>
   translate(`machines:sandbox.egressMode.${key}`, opts);

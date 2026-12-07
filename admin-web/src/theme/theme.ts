@@ -40,7 +40,6 @@ export function resolveDark(mode: ThemeMode, prefersDark: boolean): boolean {
   return mode === "dark" || (mode === "system" && prefersDark);
 }
 
-/** 把偏好应用到 <html>：class="dark" 与 data-theme。zinc 是默认主题，不设置 data-theme。 */
 export function applyTheme(root: HTMLElement, pref: ThemePreference, prefersDark: boolean): void {
   root.classList.toggle("dark", resolveDark(pref.mode, prefersDark));
   if (pref.color === DEFAULT_COLOR_THEME) delete root.dataset.theme;

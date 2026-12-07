@@ -15,21 +15,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 国内身份提供方（M5 T5）：飞书、钉钉、企业微信。它们没有 ID Token，按各自的 OAuth 接口取得用户身份后，
-// 进入与 OIDC 相同的账号绑定流程（首次绑定邮箱验证、域名自动加入、角色同步）。
-
 const ssoProtocolOIDC = "oidc"
 
 var wecomAgentID = regexp.MustCompile(`^[0-9]{1,16}$`)
 
-// ssoIdentity 是登录回调得到的用户身份，与协议无关。
 type ssoIdentity struct {
 	subject, email, name string
 	groups               []string
 }
 
-// normalizeSSOProtocol 校验协议相关的字段。国内协议的 issuer 由协议与应用 ID 生成，作为身份绑定的签发方；
-// 它们没有组声明，因此必须设置默认角色。
 func normalizeSSOProtocol(in *SSOConfigInput, development bool) error {
 	if in.Protocol == "" {
 		in.Protocol = ssoProtocolOIDC
@@ -67,7 +61,6 @@ func normalizeSSOProtocol(in *SSOConfigInput, development bool) error {
 	return nil
 }
 
-// SetIDPEndpoints 设置国内身份提供方的地址（Lark 国际版、私有部署或测试）。
 func (s *SSOService) SetIDPEndpoints(ep idp.Endpoints) { s.idpEndpoints = ep }
 
 func (s *SSOService) domesticProvider(prov sqlc.TenantSsoProvider, slug string) (idp.Provider, error) {
@@ -80,8 +73,6 @@ func (s *SSOService) domesticProvider(prov sqlc.TenantSsoProvider, slug string) 
 	}, s.client, s.idpEndpoints)
 }
 
-// domesticAuthURL 选择国内身份提供方的登录入口：登录页在其客户端内打开（按 User-Agent 判断）且平台支持客户端内
-// 网页授权时用网页授权，否则用扫码登录。inApp 随登录状态保存，回调据此区分失败提示。
 func domesticAuthURL(p idp.Provider, userAgent, state, challenge string) (target string, inApp bool) {
 	if ia, ok := p.(idp.InAppAuthenticator); ok && ia.InAppClient(userAgent) {
 		return ia.InAppAuthURL(state), true
@@ -89,8 +80,7 @@ func domesticAuthURL(p idp.Provider, userAgent, state, challenge string) (target
 	return p.AuthURL(state, challenge), false
 }
 
-// noEmailReason 是取不到邮箱时的失败原因。支持客户端内网页授权的平台（企业微信）在扫码登录取不到邮箱时，
-// 提示成员改在客户端内打开登录页完成授权（wecom_open_in_app）；客户端内授权仍取不到时为 email_missing（联系管理员）。
+// 企业微信扫码拿不到邮箱时提示客户端内打开（wecom_open_in_app），客户端内仍无邮箱则报 email_missing。
 func noEmailReason(p idp.Provider, inApp bool) string {
 	if _, ok := p.(idp.InAppAuthenticator); ok && !inApp {
 		return "wecom_open_in_app"
@@ -98,7 +88,6 @@ func noEmailReason(p idp.Provider, inApp bool) string {
 	return "email_missing"
 }
 
-// oidcIdentity 用 PKCE verifier 兑换授权码，校验 ID Token 与 nonce。
 func (s *SSOService) oidcIdentity(ctx context.Context, slug string, prov sqlc.TenantSsoProvider, st sqlc.OidcLoginState, code string) (ssoIdentity, error) {
 	provider, cfg, err := s.oauthConfig(ctx, slug, prov)
 	if err != nil {
@@ -130,8 +119,7 @@ func (s *SSOService) oidcIdentity(ctx context.Context, slug string, prov sqlc.Te
 	return who, nil
 }
 
-// domesticIdentity 通过国内身份提供方的接口取得用户身份。这些平台的邮箱来自企业通讯录，视同 IdP 声明；
-// 与 OIDC 一样，首次绑定仍须邮箱持有人确认（D-039）。
+// 企业通讯录邮箱视同 IdP 声明，首次绑定仍须独立邮箱验证。
 func (s *SSOService) domesticIdentity(ctx context.Context, slug string, prov sqlc.TenantSsoProvider, st sqlc.OidcLoginState, code string) (ssoIdentity, error) {
 	p, err := s.domesticProvider(prov, slug)
 	if err != nil {

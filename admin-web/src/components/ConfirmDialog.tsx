@@ -20,19 +20,14 @@ type ConfirmDialogProps = {
   onOpenChange: (open: boolean) => void;
   title: string;
   description: ReactNode;
-  /** Inline feedback outside the description's paragraph, for retryable failures. */
   error?: ReactNode;
-  /** 确认前的附加选项（放在描述之后）。 */
   children?: ReactNode;
   confirmLabel: string;
-  /** 破坏性操作用 destructive。 */
   destructive?: boolean;
-  /** 高危操作要求输入资源名（需求文档 §10.3）。 */
   typeToConfirm?: string;
   onConfirm: () => Promise<unknown>;
 };
 
-/** 二次确认对话框：确认后执行 onConfirm，执行期间按钮禁用；失败时保持打开（错误由调用方提示）。 */
 export function ConfirmDialog({
   open,
   onOpenChange,

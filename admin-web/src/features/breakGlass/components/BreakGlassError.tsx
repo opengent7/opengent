@@ -5,7 +5,6 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 
 type BreakGlassErrorProps = { error: unknown };
 
-/** Explain recoverable connection and stale grant errors without parsing server messages. */
 export function BreakGlassError({ error }: BreakGlassErrorProps) {
   const { t } = useTranslation("breakGlass");
   const messages = {

@@ -30,7 +30,6 @@ func TestPreviewServerName(t *testing.T) {
 
 func TestForwardPreview(t *testing.T) {
 	h := start(t)
-	// 假开发服务器：回复带前缀，区别于回显的假 T3。
 	dev, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +71,6 @@ func TestForwardPreview(t *testing.T) {
 	if proto, out := preview(pc, devPort); proto != PreviewALPN || out != "dev:hello" {
 		t.Fatalf("preview: %q %q", proto, out)
 	}
-	// 节点证书、T3 端口与 Runtime Agent 自己的端口都不能预览：连接被关闭，没有数据。
 	if _, out := preview(h.nodeCert(t), devPort); out != "" {
 		t.Fatalf("node certificates must not open previews: %q", out)
 	}
@@ -82,7 +80,6 @@ func TestForwardPreview(t *testing.T) {
 			t.Fatalf("reserved port %d must not be previewed: %q", port, out)
 		}
 	}
-	// 不声明预览的连接照常到达 T3。
 	c, err := tls.Dial("tcp", h.fwd, clientTLS(pc))
 	if err != nil {
 		t.Fatal(err)

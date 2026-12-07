@@ -2,8 +2,6 @@ import { expect, test } from "@playwright/test";
 
 import { mockApi } from "./mockApi";
 
-// 沙箱目标的管理员开关（D-083；用户待确认第 99、119 / 126、121 / 130 / 143、129、140 项）：系统设置中平台提供的驱动，机器详情中
-// 目标创建后可以修改的设置。
 test.describe("sandbox target switches", () => {
   test("super admin stops offering a sandbox driver", async ({ page }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
@@ -37,12 +35,10 @@ test.describe("sandbox target switches", () => {
     await dialog.getByRole("button", { name: "保存并校验" }).click();
     await dialog.getByRole("button", { name: "查看机器" }).click();
     await expect(page).toHaveURL(/targets\/tgt_osb/);
-    // OpenSandbox 没有账号提示，不显示严格校验；驱动不支持自定义镜像时不显示开关。
     await expect(page.getByText("目标设置", { exact: true })).toBeVisible();
     await expect(page.getByRole("switch", { name: "严格账号校验" })).toHaveCount(0);
     await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toHaveCount(0);
 
-    // 模拟一台 Vercel 目标：驱动已不再提供、支持自定义镜像。
     const target = state.targets.find((x) => x.id === "tgt_osb")!;
     const sb = target.sandbox!;
     sb.driver = "vercel";

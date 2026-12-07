@@ -15,12 +15,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// CreatePoolGrantInput 是分配参数：TenantID 与 PlanID 二选一。
 type CreatePoolGrantInput struct {
 	TargetID, TenantID, PlanID string
 }
 
-// ListPoolGrants 列出资源池分配（超级管理员）；targetID 非空时只列这台机器的。
 func (s *PlatformService) ListPoolGrants(ctx context.Context, targetID string) ([]PoolGrant, error) {
 	var rows []sqlc.ListPoolGrantsRow
 	err := s.platform(ctx, authz.PlatformManagePool, func(q *sqlc.Queries, _ string) error {
@@ -42,7 +40,6 @@ func (s *PlatformService) ListPoolGrants(ctx context.Context, targetID string) (
 	return out, nil
 }
 
-// CreatePoolGrant 把资源池机器分配给租户或套餐（超级管理员）。
 func (s *PlatformService) CreatePoolGrant(ctx context.Context, in CreatePoolGrantInput) (*PoolGrant, error) {
 	if (in.TenantID == "") == (in.PlanID == "") {
 		return nil, invalidArgument("tenant_id", errors.New("exactly one of tenant_id and plan_id is required"))
@@ -106,7 +103,6 @@ func (s *PlatformService) CreatePoolGrant(ctx context.Context, in CreatePoolGran
 	return out, nil
 }
 
-// DeletePoolGrant 撤销资源池分配（超级管理员）。已放置在这台机器上的实例继续运行，但不能再调度到这里（§6.8.7）。
 func (s *PlatformService) DeletePoolGrant(ctx context.Context, grantID string) error {
 	err := s.platform(ctx, authz.PlatformManagePool, func(q *sqlc.Queries, _ string) error {
 		g, err := q.DeletePoolGrant(ctx, grantID)

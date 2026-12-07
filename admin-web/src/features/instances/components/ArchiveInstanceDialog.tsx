@@ -22,7 +22,6 @@ type ArchiveInstanceDialogProps = {
   onConfirm: (reason: string) => Promise<void>;
 };
 
-/** 归档前说明快照与保留期，并收集审计所需的原因。 */
 export function ArchiveInstanceDialog({ name, onClose, onConfirm }: ArchiveInstanceDialogProps) {
   const { t } = useTranslation(["instances", "common"]);
   const schema = z.object({

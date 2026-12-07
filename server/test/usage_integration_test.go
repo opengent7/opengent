@@ -1,7 +1,5 @@
 //go:build integration
 
-// 用量计量（M1b 任务 G7，需求文档 §6.9）：运行区间与唤醒由触发器记录、卷用量由节点上报，按小时汇总；
-// 与实例运行时长对账误差 < 1 分钟。
 package test
 
 import (
@@ -41,7 +39,6 @@ func TestUsageMetering(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":wake", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
 
-	// 原始事件：一段已结束的运行区间、一段进行中的运行区间、一次唤醒。
 	type segment struct {
 		kind             string
 		started, ended   time.Time
@@ -79,7 +76,6 @@ func TestUsageMetering(t *testing.T) {
 		t.Fatalf("first running segment too short: %s", ran)
 	}
 
-	// 卷用量：只接受上报节点上的实例。
 	report := func(node string, bytes int64) {
 		t.Helper()
 		if err := lp.built.Nodes.NodeMessage(ctx, node, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_VolumeUsage{
@@ -90,9 +86,8 @@ func TestUsageMetering(t *testing.T) {
 	}
 	report(nodeID, 2<<30)
 	report(nodeID, 4<<30)
-	report("nod_01aaaaaaaaaaaaaaaaaaaaaaaa", 100<<30) // 其他节点伪造的用量被忽略
+	report("nod_01aaaaaaaaaaaaaaaaaaaaaaaa", 100<<30)
 
-	// 汇总当前小时（含仍在运行的区间，计到小时结束）。
 	hour := time.Now().UTC().Truncate(time.Hour)
 	if segs[0].started.Before(hour) {
 		hour = segs[0].started.UTC().Truncate(time.Hour) // 测试跨整点时汇总区间开始的小时
@@ -102,7 +97,6 @@ func TestUsageMetering(t *testing.T) {
 	}
 	got := usageRecords(t, w.tenantA, id, hour)
 
-	// 每日用量接口：租户管理员按天合计；其他角色 403；参数校验。
 	daily := c.do(http.MethodGet, "/usage/daily?days=2&tz=Asia/Shanghai", nil, bearer(w.adminA), h)
 	expect(t, daily, http.StatusOK, "")
 	items := daily.body["items"].([]any)
@@ -134,7 +128,6 @@ func TestUsageMetering(t *testing.T) {
 	if segs[1].started.Before(hour) || segs[1].started.After(end) {
 		t.Skip("the test crossed an hour boundary; the cross-hour case is covered below")
 	}
-	// 对账：误差 < 1 分钟（这里是同一组时间戳，应几乎相等）。
 	if d := math.Abs(got["instance_running_seconds"] - wantRunning); d > 1 {
 		t.Fatalf("running seconds %v, want %v", got["instance_running_seconds"], wantRunning)
 	}
@@ -147,7 +140,6 @@ func TestUsageMetering(t *testing.T) {
 	if got["wake_count"] != 1 || got["storage_gib_hours"] != 3 {
 		t.Fatalf("wake count / storage: %v", got)
 	}
-	// 重复汇总是幂等的。
 	if _, err := usage.RollupPeriod(ctx, hour); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +147,6 @@ func TestUsageMetering(t *testing.T) {
 		t.Fatalf("re-rollup changed the records: %v vs %v", again, got)
 	}
 
-	// 跨租户：租户 B 的作用域读不到。
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantB}, func(q *sqlc.Queries) error {
 		recs, err := q.ListInstanceUsage(ctx, sqlc.ListInstanceUsageParams{TenantID: w.tenantA, InstanceID: id, Since: pgts(hour)})
 		if err == nil && len(recs) > 0 {
@@ -167,7 +158,6 @@ func TestUsageMetering(t *testing.T) {
 	}
 }
 
-// TestUsageRollupAcrossHours 用构造的运行区间验证跨小时拆分与补算进度。
 func TestUsageRollupAcrossHours(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -184,7 +174,6 @@ func TestUsageRollupAcrossHours(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 进度停在区间开始前：一次汇总补齐 10:00、11:00 两个小时（其余小时没有用量）。
 	if err := db.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		return q.SetUsageRollupState(ctx, pgts(base.Add(-time.Hour)))
 	}); err != nil {
@@ -213,7 +202,6 @@ func TestUsageRollupAcrossHours(t *testing.T) {
 
 func pgts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
 
-// usageRecords 返回实例在某个小时的各项用量（租户作用域读取）。
 func usageRecords(t *testing.T, tenantID, instanceID string, hour time.Time) map[string]float64 {
 	t.Helper()
 	out := map[string]float64{}

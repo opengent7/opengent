@@ -36,9 +36,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// TestCapacityWaitAndCancel（D-115）：没有节点放得下时创建保持等待（操作带 waiting_reason=NO_CAPACITY、可取消），取消后实例
-// Failed（CANCELLED）；等待期间其他实例休眠释放容量后自动放置；唤醒时原节点已满同样等待，取消后回到 Hibernated；等待超过
-// lifecycle.schedule_timeout 后以 NO_CAPACITY 失败。
 func TestCapacityWaitAndCancel(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Lifecycle.ScheduleTimeout = 20 * time.Second })
 	c, w := lp.c, lp.w
@@ -46,7 +43,6 @@ func TestCapacityWaitAndCancel(t *testing.T) {
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	_, _, nodeID := lp.setupFakeNode(t)
 
-	// 模拟节点 8 核 16 GiB：一个 6 核 12 GiB 的实例之后放不下第二个。
 	ctx := context.Background()
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
@@ -80,7 +76,6 @@ func TestCapacityWaitAndCancel(t *testing.T) {
 		t.Fatalf("first: %v", got.body)
 	}
 
-	// 第二个放不下：保持 pending，操作显示等待原因；成员看不到别人的实例，取消也是 404。
 	second, secondOp := create("second")
 	op := waitOp(secondOp, waiting)
 	if op.str("status") != "running" || op.str("waiting_since") == "" || !strings.Contains(op.str("waiting_message"), "free capacity") {
@@ -95,7 +90,6 @@ func TestCapacityWaitAndCancel(t *testing.T) {
 	if r.str("cancel_requested_at") == "" || r.body["cancellable"] == true {
 		t.Fatalf("cancel response: %v", r.body)
 	}
-	// 重复取消返回同一操作。
 	expect(t, c.do(http.MethodPost, "/operations/"+secondOp+":cancel", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	failed := lp.waitState(t, second, "failed")
 	if failed.str("status_reason") != "CANCELLED" {
@@ -108,7 +102,6 @@ func TestCapacityWaitAndCancel(t *testing.T) {
 		t.Fatalf("cancelOperation audit = %+v, want resourceType=operation with instance_id=%s", a, second)
 	}
 
-	// 第三个等待期间第一个休眠：容量释放后自动放置并运行。
 	third, thirdOp := create("third")
 	waitOp(thirdOp, waiting)
 	expect(t, c.do(http.MethodPost, "/instances/"+first+":hibernate", nil, bearer(w.adminA), h), http.StatusAccepted, "")
@@ -119,10 +112,8 @@ func TestCapacityWaitAndCancel(t *testing.T) {
 	if op := operation(thirdOp); op.str("status") != "succeeded" || op.str("waiting_reason") != "" {
 		t.Fatalf("third operation: %v", op.body)
 	}
-	// 已结束的操作不能取消。
 	expect(t, c.do(http.MethodPost, "/operations/"+thirdOp+":cancel", nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 
-	// 唤醒第一个：原节点已满，等待；取消后回到 Hibernated。
 	r = c.do(http.MethodPost, "/instances/"+first+":wake", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusAccepted, "")
 	wakeOp := opOf(r)["id"].(string)
@@ -138,21 +129,16 @@ func TestCapacityWaitAndCancel(t *testing.T) {
 		t.Fatalf("cancelled wake operation: %v", op.body)
 	}
 
-	// 不取消时等待超过 schedule_timeout 后 NO_CAPACITY。
 	r = c.do(http.MethodPost, "/instances/"+first+":wake", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusAccepted, "")
 	if got := lp.waitState(t, first, "failed"); got.str("status_reason") != "NO_CAPACITY" || !strings.Contains(got.str("status_message"), "waited") {
 		t.Fatalf("wake timeout: %v", got.body)
 	}
-	// 没有在等待容量的操作（停止）不能取消。
 	r = c.do(http.MethodPost, "/instances/"+third+":stop", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusAccepted, "")
 	expect(t, c.do(http.MethodPost, "/operations/"+opOf(r)["id"].(string)+":cancel", nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 }
 
-// TestCapacityWaitTwoPlacedWakersAndDesiredStopped 验证：
-// 1. 同一节点上两个已放置的休眠实例在容量不足时同时进入 waking，节点空出一个槽位后不会互相把对方算作已占容量而死锁，其中一个成功运行；
-// 2. 等待容量的唤醒在期望状态已被策略改为 stopped 时取消，直接收敛到 stopped 而不覆盖回 hibernated。
 func TestCapacityWaitTwoPlacedWakersAndDesiredStopped(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Lifecycle.ScheduleTimeout = 30 * time.Second })
 	c, w := lp.c, lp.w
@@ -199,7 +185,6 @@ func TestCapacityWaitTwoPlacedWakersAndDesiredStopped(t *testing.T) {
 	blocker := instOf(blockerResp)["id"].(string)
 	lp.waitState(t, blocker, "running")
 
-	// 两个已放置实例同时唤醒并进入容量等待。
 	wakeAResp := c.do(http.MethodPost, "/instances/"+wakerA+":wake", nil, bearer(w.adminA), h)
 	expect(t, wakeAResp, http.StatusAccepted, "")
 	wakeOpA := opOf(wakeAResp)["id"].(string)
@@ -209,7 +194,6 @@ func TestCapacityWaitTwoPlacedWakersAndDesiredStopped(t *testing.T) {
 	waitWaiting(wakeOpA)
 	waitWaiting(wakeOpB)
 
-	// 释放节点槽位：两个 waking 中必须有一个取得容量进入 running，另一个继续等待。
 	expect(t, c.do(http.MethodPost, "/instances/"+blocker+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, blocker, "stopped")
 
@@ -229,7 +213,6 @@ func TestCapacityWaitTwoPlacedWakersAndDesiredStopped(t *testing.T) {
 	})
 	_ = winner
 
-	// 模拟策略将仍在等待容量的唤醒实例期望状态改为 stopped，取消后直接收敛到 stopped。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET desired_state = 'stopped' WHERE id = $1`, loser)
 		return err
@@ -242,7 +225,6 @@ func TestCapacityWaitTwoPlacedWakersAndDesiredStopped(t *testing.T) {
 		t.Fatalf("cancelled wake with desired_state=stopped: %v", stopped.body)
 	}
 
-	// 即使后续将规格 allowed_target_types 改为 kubernetes 且将机器改为对当前项目不可见，唤醒已放置在原 Docker 节点上的休眠实例仍须检查原节点剩余容量，不得超卖。
 	expect(t, c.do(http.MethodPost, "/instances/"+winner+":hibernate", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, winner, "hibernated")
 	expect(t, c.do(http.MethodPost, "/instances/"+blocker+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
@@ -283,14 +265,12 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. 租户节点：运行中实例已提交 restart（state=restarting，新操作 phase='' 尚未开始执行）时，节点容量仍被该实例持有，另一实例不得抢占。
 	r1 := c.do(http.MethodPost, "/instances", map[string]any{"name": "tenant-restarting", "project_id": w.p1, "instance_class": "slot-6c12g", "target_id": tenantTargetID}, bearer(w.adminA), h)
 	expect(t, r1, http.StatusAccepted, "")
 	instTenant := instOf(r1)["id"].(string)
 	initialOpID := opOf(r1)["id"].(string)
 	lp.waitState(t, instTenant, "running")
 
-	// 2. 取消失败审计（R10）：有权限但操作已完成（409 INVALID_STATE）记录 instance_id；跨租户（404 NOT_FOUND）不泄露 instance_id。
 	expect(t, c.do(http.MethodPost, "/operations/"+initialOpID+":cancel", nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 	var ownFailParams []byte
 	if err := platformRow(`SELECT params_digest FROM audit_logs WHERE action = 'cancelOperation' AND resource_type = 'operation' AND resource_id = $1 AND result = 'failure' ORDER BY created_at DESC LIMIT 1`, initialOpID).Scan(&ownFailParams); err != nil {
@@ -313,7 +293,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 		t.Fatalf("cross-tenant cancel failure audit must not leak instance_id: %v", crossDigest)
 	}
 
-	// 在事务中模拟“restart 已提交（state=restarting, op.phase=''）、worker 尚未运行、另一实例同时查询节点已占容量”。
 	runningStates := make([]string, len(domain.RunningStates()))
 	for i, s := range domain.RunningStates() {
 		runningStates[i] = string(s)
@@ -346,7 +325,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 3. 共享资源池节点：同样验证 restart 已提交（phase=''）时 app_pool_node_claimed 不丢失原实例占用。
 	poolTargetResp := c.do(http.MethodPost, "/targets", map[string]any{"name": "pool-restart-" + ids.New(ids.Target)[4:], "type": "docker"}, bearer(w.super), ph)
 	expect(t, poolTargetResp, http.StatusCreated, "")
 	poolTargetID := poolTargetResp.str("id")
@@ -392,8 +370,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 4. 新旧版本交叉收发（B1）与旧版本在途取消撤回接管（B2）：
-	// 停止租户实例后人工构造“旧 worker 已发出 Ensure op.1、随后旧 worker 因取消进入 stop（withdraw_reason=''）”的行形态。
 	expect(t, c.do(http.MethodPost, "/instances/"+instTenant+":hibernate", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, instTenant, "hibernated")
 
@@ -402,7 +378,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'waking', desired_state = 'running' WHERE id = $1`, instTenant); err != nil {
 			return err
 		}
-		// 模拟旧 worker：已发过 Ensure op.1（attempts=1），收到取消后进入 await_stop，新列 withdraw_reason 仍为空默认值 ''。
 		_, err := tx.Exec(ctx, `
 			INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, attempts, phase_attempts, withdraw_reason, cancel_requested_at, actor_type, started_at, phase_started_at)
 			VALUES ($1, $2, $3, $4, 'wake', 'running', 'stop', 1, 0, '', now(), 'user', now(), now())`,
@@ -411,8 +386,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 新 worker 推进 stop 阶段：应递增 attempts 为 2（发送 op.2）；此时迟到的 Ensure op.1 回报无论落在新副本还是旧副本 SQL 上都必须被丢弃，
-	// 而 Stop op.2 回报落入旧副本 SQL（WHERE o.attempts = $2）也必须被接收，随后新 worker 完成接管将实例收敛回 hibernated（CANCELLED）。
 	var nextAttempts int32
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		updated, err := q.BeginOperationCommand(ctx, sqlc.BeginOperationCommandParams{
@@ -430,7 +403,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 		t.Fatalf("new worker stop command after old worker op.1: attempts = %d, want 2", nextAttempts)
 	}
 	if err := db.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		// 迟到的 Ensure op.1 到达新副本：拒绝（rows=0）。
 		rowsNew, err := q.RecordOperationNodeResult(ctx, sqlc.RecordOperationNodeResultParams{
 			ID: legacyOpID, Attempts: 1, NodeID: pgtype.Text{String: tenantNodeID, Valid: true}, NodeResult: "ok",
 		})
@@ -441,7 +413,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 迟到的 Ensure op.1 到达旧副本 SQL：同样拒绝；而新 worker 发出的 Stop op.2 到达旧副本 SQL：成功写入！
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		tagLate, err := tx.Exec(ctx, `
 			UPDATE operations o SET node_result = 'ok', node_error = ''
@@ -475,8 +446,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 		t.Fatalf("legacy cancel withdrawal op = %v, want failed/CANCELLED", gotLegacyOp.body)
 	}
 
-	// 5. N-1 的两条 attempts 重置路径（restart 的 stopped() 与防火墙恢复 HOST_FIREWALL_UNHEALTHY）：
-	// 即便旧副本用基线 SQL 把 attempts 重置回 0，触发器保留 max_dispatched_attempt，新版接手后发出 op.2，迟到的 op.1 被新旧副本一致拒绝。
 	for _, resetCase := range []struct {
 		name   string
 		opType string
@@ -496,7 +465,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 				resetOpID, w.tenantA, w.p1, instTenant, resetCase.opType); err != nil {
 				return err
 			}
-			// 基线 N-1 的真实 SetOperationPhase SQL：把 attempts 写回 0。
 			_, err := tx.Exec(ctx, `
 				UPDATE operations
 				SET phase = 'ensure', status = 'running', attempts = 0, node_result = '', node_error = '',
@@ -546,8 +514,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. 已停止实例的手动快照进入 unschedulable_snapshot 撤回：
-	// Stop 成功回报后在同一事务内消费撤回标记并恢复原状态，绝不循环发送 Stop，最终收敛到 failed 且实例回到 stopped。
 	snapID := ids.New(ids.Snapshot)
 	snapOpID := ids.New(ids.Operation)
 	ownerID := userIDOf(t, c, w.adminA)
@@ -592,9 +558,6 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 	}
 }
 
-// TestMixedArchKubernetesClusterSchedulesMatchingCustomImage 验证混合架构集群与跨架构自有/资源池的构建与实例调度。
-// 混合架构 Kubernetes 集群的首个成员是 arm64，另一个就绪的 amd64 成员有 4 核、8 GiB 空闲；
-// 创建使用已发布 linux/amd64 自定义镜像的实例（无论新 Operator 上报 amd64,arm64 还是旧 Operator 上报首个成员 arm64）都正常调度并运行。
 func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	regEnv := newRegistryEnv(t, "internal-registry.test", "")
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
@@ -686,7 +649,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	img.seedBuild(imgID, 1, rtID)
 	img.publish(imgID, 1)
 
-	// 1) 新版 Operator 上报 arch="amd64,arm64"：自动调度与显式指定 target_id 均成功。
 	r1 := img.create(w.adminA, w.p1, map[string]any{"custom_image_id": imgID, "instance_class": "k8s-2c4g"})
 	expect(t, r1, http.StatusAccepted, "")
 	inst1 := instOf(r1)["id"].(string)
@@ -699,7 +661,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+inst1+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, inst1, "stopped")
 
-	// 2) 模拟滚动升级期间旧版 Operator 在节点列保留首个成员 arch="arm64"：仍按 cluster.nodes 中的 amd64 就绪成员正常调度。
 	img.exec(`UPDATE target_nodes SET arch = 'arm64' WHERE id = $1`, enrolled.NodeID)
 	r2 := img.create(w.adminA, w.p1, map[string]any{"custom_image_id": imgID, "target_id": targetID, "instance_class": "k8s-2c4g"})
 	expect(t, r2, http.StatusAccepted, "")
@@ -711,7 +672,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 		t.Fatalf("operation waiting_reason = %q, want empty", op.str("waiting_reason"))
 	}
 
-	// 3) 构建机列表查询同样返回 cluster 与按平台活跃构建数：混合架构 K8s 构建机在执行一个 linux/amd64 构建时仍可并行调度 linux/arm64 构建。
 	expect(t, c.do(http.MethodPost, "/instances/"+inst2+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, inst2, "stopped")
 	img.exec(`UPDATE execution_targets SET build_enabled = true WHERE id = $1`, targetID)
@@ -758,7 +718,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 队头有超过 50 个被槽位阻塞的 linux/amd64 构建时，第 56 行的 linux/arm64 构建在单次 SweepImageBuilds 中仍须被立即派发到空闲的 arm64 槽位。
 	var savedBuildSettings []byte
 	if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if err := tx.QueryRow(context.Background(), `SELECT image_build FROM platform_settings WHERE id = 'default'`).Scan(&savedBuildSettings); err != nil {
@@ -819,7 +778,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	img.exec(`DELETE FROM custom_image_builds WHERE custom_image_id = $1 AND status <> 'succeeded'`, imgID)
 	img.exec(`DELETE FROM custom_image_revisions WHERE custom_image_id = $1 AND revision > 1`, imgID)
 
-	// 4) 显式指定已授权的资源池 arm64 机器创建自定义镜像实例（平台默认构建为 linux/amd64，该镜像仅有 linux/arm64 成功构建）。
 	ph := tenantHeader("platform-pool")
 	poolTarget := c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "pool-arm64-" + ids.New(ids.Target)[4:], "type": "docker",
@@ -858,8 +816,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+instPool+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, instPool, "stopped")
 
-	// 5) 同一镜像具备 AMD64 与 ARM64 成功构建，混合架构 K8s 集群的 AMD64 节点已满而 ARM64 节点空闲：
-	//    显式指定该集群应切换到 ARM64 构建；同时存在可用的 AMD64 资源池节点时，省略 target_id 也须优先使用租户自有集群的空闲 ARM64 节点。
 	dualArmBuildID := ids.New(ids.CustomImageBuild)
 	dualArmRef := fmt.Sprintf("registry.test/opengent/t-%s/mixed-arm@sha256:%064x", w.tenantA[4:], time.Now().UnixNano())
 	img.exec(`INSERT INTO custom_image_builds (id, tenant_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger,
@@ -886,7 +842,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+instExplicit+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, instExplicit, "stopped")
 
-	// 让实例规格同时允许 docker 与 kubernetes，验证省略 target_id 时优先放入租户自有集群的空闲 ARM64 节点，而不是 AMD64 资源池节点。
 	img.exec(`UPDATE instance_classes SET allowed_target_types = '{docker,kubernetes}' WHERE tenant_id = $1 AND key = 'k8s-2c4g'`, w.tenantA)
 	rAuto := img.create(w.adminA, w.p1, map[string]any{"custom_image_id": imgID, "instance_class": "k8s-2c4g"})
 	expect(t, rAuto, http.StatusAccepted, "")
@@ -899,8 +854,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+instAuto+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, instAuto, "stopped")
 
-	// 6) 501 节点截断集群与旧版 Operator（仅在节点 Arch 填首个成员 arm64，前 500 个为 arm64、第 501 个为就绪 amd64）：
-	//    GET /targets/{id}/nodes 必须保留 nodes_truncated=true 与真实节点数 501，且显式指定该目标创建仅含 amd64 构建的镜像实例正常成功。
 	bigTargetResp := c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "k8s-501-" + ids.New(ids.Target)[4:], "type": "kubernetes",
 	}, bearer(w.adminA), h)
@@ -991,7 +944,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+instBig+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, instBig, "stopped")
 
-	// 兼容控制面升级前已落库的 500 节点无元数据旧快照：GET 仍补出 nodes_truncated=true，且创建 amd64 镜像实例不会报 IMAGE_NOT_READY。
 	img.exec(`UPDATE target_nodes
 	          SET arch = 'arm64',
 	              cluster = cluster - 'nodes_truncated' - 'node_count' - 'ready_node_count' - 'ready_arches'
@@ -1011,9 +963,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+instLegacy+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, instLegacy, "stopped")
 
-	// 7) 同一 500 节点无元数据旧快照（前 500 个全为 arm64，平台构建配置仅有 linux/amd64）下：
-	//    a) 显式指定该集群创建仅有 linux/arm64 构建的镜像实例仍须成功（不能丢失前 500 个成员已确认的 arm64 架构）；
-	//    b) 将该集群设为唯一可用构建机时，排队中的 linux/amd64 构建在单次 SweepImageBuilds 中正常进入 preparing（承接第 501 个 amd64 成员）。
 	rLegacyArm := img.create(w.adminA, w.p1, map[string]any{"custom_image_id": armImgID, "target_id": bigTargetID, "instance_class": "k8s-2c4g"})
 	expect(t, rLegacyArm, http.StatusAccepted, "")
 	instLegacyArm := instOf(rLegacyArm)["id"].(string)
@@ -1050,8 +999,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 		t.Fatalf("legacy 500-node amd64 build = (%q, %q), want (preparing, %q)", legacyBuildStatus, legacyBuildNode, bigEnrolled.NodeID)
 	}
 
-	// 8) 截断集群带有完整 ready_arches=["arm64"]（第 501 个 amd64 成员不可调度）时，
-	//    已放置在该集群上的 amd64 实例调用 :start 必须进入 NO_CAPACITY 等待，不得向集群下发 Ensure。
 	img.exec(`UPDATE target_nodes
 	          SET arch = 'arm64',
 	              cluster = jsonb_set(cluster, '{ready_arches}', '["arm64"]'::jsonb, true)
@@ -1070,8 +1017,6 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/operations/"+startOpID+":cancel", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, instBig, "stopped")
 
-	// 9) 仍在同一仅具 arm64 就绪成员的集群上，对已停止的 amd64 自定义镜像实例执行 :upgrade {"custom_image_id": null} 换回标准镜像后，
-	//    调用 :start 必须按即将生效的标准镜像放行并进入 running，不得继续按淘汰前的 amd64 自定义镜像卡在 NO_CAPACITY。
 	expect(t, c.do(http.MethodPost, "/instances/"+instBig+":upgrade", map[string]any{"custom_image_id": nil}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/instances/"+instBig+":start", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	gotStd := lp.waitState(t, instBig, "running")

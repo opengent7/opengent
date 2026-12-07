@@ -170,7 +170,6 @@ describe("InstanceImageAlert", () => {
     );
     expect(screen.getByText("自定义镜像不可用，将回退到平台标准镜像")).toBeVisible();
     expect(screen.getByText(/重建失败/)).toBeVisible();
-    // 原因来自实例本身，不再读取审计日志（项目管理员与成员也能看到）。
     expect(audit).not.toHaveBeenCalled();
   });
 

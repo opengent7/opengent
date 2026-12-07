@@ -55,20 +55,8 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// TestCustomImageBuildOnKubernetesRealBuildKit 在真实集群上执行一次 K8s 构建机的构建（自定义镜像 CI7a，模式 B 的拓扑）：
-// 控制面的 RunPlatformReconciler 创建构建 Pod，隧道侧（operator.Agent + 出站策略控制器）写入 ImageBuild 与构建 Secret、
-// 跟随日志；Pod 中真实的受信步骤（Operator 镜像的 build-step）经集群内真实的出站代理（CONNECT）访问仓库，rootless
-// BuildKit 在命名空间 NetworkPolicy 之下构建，产物推送到集群内的 registry:2。
-//
-// 需要：OPENGENT_TEST_K8S_BUILDKIT=1、OPENGENT_TEST_KUBECONTEXT（一次性集群，节点运行时与本机 Docker 共用镜像，例如
-// OrbStack），以及两个本地镜像（与本机 Docker 同架构）：
-//
-//	OPENGENT_TEST_STEP_IMAGE：含 /usr/local/bin/opengent-operator 的镜像（例如 FROM moby/buildkit:v0.25.1-rootless 加上
-//	  GOOS=linux CGO_ENABLED=0 go build ./cmd/operator 的产物）；
-//	OPENGENT_TEST_EGRESS_IMAGE：含 /usr/local/bin/opengent-egress-unprivileged 的镜像（例如 FROM alpine:3 加上 ./cmd/egress）。
-//
-// 本机还需要 debian:trixie-slim、registry:2 与 moby/buildkit:v0.25.1-rootless（或能拉取）。构建 Pod 以集群默认运行时运行
-// （本机通常没有 gVisor）。
+// 真实 K8s 模式 B 构建端到端测试：设 OPENGENT_TEST_K8S_BUILDKIT=1、OPENGENT_TEST_KUBECONTEXT（与本机 Docker 共用镜像，如 OrbStack）、
+// OPENGENT_TEST_STEP_IMAGE、OPENGENT_TEST_EGRESS_IMAGE；本机另需 debian:trixie-slim、registry:2 与 moby/buildkit:v0.25.1-rootless。
 func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_K8S_BUILDKIT") != "1" {
 		t.Skip("set OPENGENT_TEST_K8S_BUILDKIT=1 (with OPENGENT_TEST_KUBECONTEXT and the test images) to run a real K8s build")
@@ -93,11 +81,9 @@ func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 		})
 	}
 
-	// 出站代理：与模式 B 部署的组件相同（DaemonSet + Service），ServiceAccount 只能读取策略 ConfigMap 与 Service。
 	deployEgressProxy(t, kube, restCfg, egressImage)
 	t.Cleanup(func() { deleteNamespaceAndWait(t, kube, k8s.BuildNamespace) })
 
-	// 仓库：集群内的 registry:2（Pod 地址对本机与 Pod 都可达，私有地址按 http 访问）。
 	regHost := deployTestRegistry(t, kube)
 	direct := remote.WithTransport(&http.Transport{Proxy: nil})
 	cli, err := dockerclient.New(dockerclient.FromEnv)
@@ -105,12 +91,10 @@ func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cli.Close() }()
-	// 模拟 Runtime 镜像：Debian 加上平台组件的替身（冒烟检查实际执行它们），与 Docker 构建机的真实测试相同。
 	baseImg, err := withRuntimeStubs(savedDockerImage(t, cli, buildkitBase))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 漏洞库：OPENGENT_TEST_TRIVY_CACHE（Trivy 缓存目录，含 db/）存在时打包为 OCI 制品推送到集群内仓库，构建 Pod 每次下载。
 	var dbRepos []string
 	trivyCache := os.Getenv("OPENGENT_TEST_TRIVY_CACHE")
 	if trivyCache != "" {
@@ -123,7 +107,6 @@ func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 	baseDigest, _ := baseImg.Digest()
 	baseManifest, _ := baseImg.Manifest()
 
-	// 模式 B 的调和器（控制面）与隧道侧（构建受理、出站策略）。
 	runCtx, stop := context.WithCancel(ctx)
 	reconciled := make(chan struct{})
 	go func() {
@@ -153,7 +136,6 @@ func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 		Version: 1, Env: map[string]string{"JAVA_OPTS": "-Xmx1g"}, Files: []domain.CustomImageFile{{Path: "/etc/og-test/config", Content: "x=1\n"}},
 		Run: []string{
 			"echo built-on-k8s > /etc/og-test/run && test -f /etc/og-test/config",
-			// 隔离：绕过出站代理直连仓库被 NetworkPolicy 拒绝；不在规则中的域名解析失败（DNS 指向代理）。
 			"if timeout 5 bash -c 'exec 3<>/dev/tcp/" + strings.ReplaceAll(regHost, ":", "/") + "'; then echo DIRECT-CONNECT-OPEN; exit 1; fi; echo direct-connect-blocked",
 			"if getent hosts example.com; then echo DNS-OPEN; exit 1; fi; echo dns-blocked",
 		},
@@ -199,7 +181,6 @@ func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 	if strings.Join(phases, ",") != "building,scanning,publishing,built" {
 		t.Errorf("phases: %v", phases)
 	}
-	// 冒烟在真实的 BuildKit（agent 用户、--network=none）中执行；有漏洞库时扫描由真实的 Trivy 完成，否则扫描结果为失败。
 	if final.GetScan() == nil || final.GetScan().GetOk() != (trivyCache != "") {
 		t.Fatalf("scan result %+v (trivy cache %q)", final.GetScan(), trivyCache)
 	}
@@ -215,7 +196,6 @@ func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 			t.Errorf("log lacks %q", want)
 		}
 	}
-	// 产物：基础层原样保留，新增层包含 run 写入的文件与环境变量脚本；入口不变。
 	ref, _ := name.NewDigest(repo + "@" + final.GetImageDigest())
 	img, err := remote.Image(ref, direct)
 	if err != nil {
@@ -261,7 +241,6 @@ func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 	if strings.Join(cfg.Config.Entrypoint, " ") != "tini -- /opt/opengent/runtime/og-init" {
 		t.Fatalf("entrypoint: %v", cfg.Config.Entrypoint)
 	}
-	// 清理：ImageBuild 被删除，属主引用级联删除 Pod 与构建 Secret；出站策略中不再有该构建。
 	eventually(t, "build objects removed", func() bool {
 		pods, _ := kube.CoreV1().Pods(k8s.BuildNamespace).List(ctx, metav1.ListOptions{LabelSelector: k8s.LabelBuild + "=" + buildID})
 		secs, _ := kube.CoreV1().Secrets(k8s.BuildNamespace).List(ctx, metav1.ListOptions{LabelSelector: k8s.LabelBuild + "=" + buildID})
@@ -273,7 +252,6 @@ func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 	}
 }
 
-// installCRDFile 安装 path 中的 CRD 并等待生效；返回是否由本次创建。
 func installCRDFile(t *testing.T, cfg *rest.Config, path string) bool {
 	t.Helper()
 	ctx := context.Background()
@@ -309,7 +287,6 @@ func installCRDFile(t *testing.T, cfg *rest.Config, path string) bool {
 	return created
 }
 
-// deployEgressProxy 部署出站代理（RenderComponents 中的 DaemonSet 与 Service）及其最小权限，结束时删除。
 func deployEgressProxy(t *testing.T, kube kubernetes.Interface, cfg *rest.Config, image string) {
 	t.Helper()
 	ctx := context.Background()
@@ -380,7 +357,6 @@ func deployEgressProxy(t *testing.T, kube kubernetes.Interface, cfg *rest.Config
 	})
 }
 
-// deployTestRegistry 在一次性命名空间中运行 registry:2，返回 Pod 地址 host:port。
 func deployTestRegistry(t *testing.T, kube kubernetes.Interface) string {
 	t.Helper()
 	ctx := context.Background()
@@ -415,7 +391,6 @@ func deployTestRegistry(t *testing.T, kube kubernetes.Interface) string {
 	return ip + ":5000"
 }
 
-// tunnelSideManager 返回隧道侧的 manager（与 Operator 相同的缓存设置）与出站策略控制器。
 func tunnelSideManager(t *testing.T, cfg *rest.Config) (ctrl.Manager, *operator.Egress) {
 	t.Helper()
 	scheme := kruntime.NewScheme()
@@ -443,7 +418,6 @@ func tunnelSideManager(t *testing.T, cfg *rest.Config) (ctrl.Manager, *operator.
 
 func ptrTo[T any](v T) *T { return &v }
 
-// pushTrivyCache 把 Trivy 缓存中的漏洞库（trivy.db 与 metadata.json）打包为单层 OCI 制品推送到 ref，返回 ref。
 func pushTrivyCache(t *testing.T, dir, ref string, opts ...remote.Option) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "db.tar.gz")
@@ -483,7 +457,6 @@ func pushTrivyCache(t *testing.T, dir, ref string, opts ...remote.Option) string
 	return ref
 }
 
-// deleteNamespaceAndWait 删除命名空间并等待它消失（之后的测试可能在同名命名空间中创建资源）。
 func deleteNamespaceAndWait(t *testing.T, kube kubernetes.Interface, ns string) {
 	t.Helper()
 	ctx := context.Background()
@@ -500,7 +473,6 @@ func deleteNamespaceAndWait(t *testing.T, kube kubernetes.Interface, ns string) 
 	t.Logf("namespace %s is still terminating", ns)
 }
 
-// savedDockerImage 读取本机 Docker 中的镜像（不存在时拉取）。
 func savedDockerImage(t *testing.T, cli *dockerclient.Client, ref string) v1.Image {
 	t.Helper()
 	ctx := context.Background()

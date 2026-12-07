@@ -24,17 +24,12 @@ import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderK
 
 type RouteMemberTableProps = {
   tenant: string;
-  /** 顺序即优先级：第一个最先尝试。 */
   members: readonly (RouteMember | RouteMemberInput)[];
-  /** 每一行末尾的操作（编辑草稿时的上移、下移、移除）；不传时只读。 */
   actions?: (index: number) => ReactNode;
-  /** 策略为 weighted 时显示权重列。 */
   strategy?: RouteStrategy;
-  /** 编辑草稿时修改权重；不传时权重只读。 */
   onWeightChange?: (index: number, weight: number) => void;
 };
 
-/** 路由组成员（草稿或发布版本）：优先级、连接、后端模型、协议，weighted 策略下还有权重。 */
 export function RouteMemberTable({
   tenant,
   members,
@@ -128,7 +123,6 @@ export function RouteMemberTable({
 
 type WeightInputProps = { label: string; value: number; onChange: (weight: number) => void };
 
-/** 权重输入：1–100 的整数；清空或超出范围时标记为无效（草稿不能保存）。 */
 function WeightInput({ label, value, onChange }: WeightInputProps) {
   return (
     <Input

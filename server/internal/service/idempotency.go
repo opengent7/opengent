@@ -22,14 +22,12 @@ import (
 
 const httpIdempotencyWindow = 24 * time.Hour
 
-// CachedHTTPResponse 是通用写接口可安全重放的完整响应。
 type CachedHTTPResponse struct {
 	Status int         `json:"status"`
 	Header http.Header `json:"header"`
 	Body   []byte      `json:"body"`
 }
 
-// HTTPIdempotencyService 持久化通用写接口的幂等预约与加密响应。
 type HTTPIdempotencyService struct {
 	store Store
 	box   *secret.Box
@@ -37,12 +35,10 @@ type HTTPIdempotencyService struct {
 	audit *audit.Recorder
 }
 
-// NewHTTPIdempotencyService 创建通用 HTTP 幂等服务。
 func NewHTTPIdempotencyService(s Store, box *secret.Box, c clock.Clock, rec *audit.Recorder) *HTTPIdempotencyService {
 	return &HTTPIdempotencyService{store: s, box: box, clock: c, audit: rec}
 }
 
-// Reserve 新建预约；已有完成记录时返回其响应，正在执行或请求内容不一致时返回 CONFLICT。
 func (s *HTTPIdempotencyService) Reserve(ctx context.Context, tenantID, userID, key, fingerprint string) (*CachedHTTPResponse, error) {
 	if s.box == nil || !s.box.Configured() {
 		return nil, errs.New(errs.CodeUnavailable, "idempotency response encryption is not configured")
@@ -129,7 +125,7 @@ func currentAuthorizationFingerprint(ctx context.Context, q *sqlc.Queries, tenan
 	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
 }
 
-// Complete 加密并保存首次请求的响应。失败时预约保持 pending，避免客户端误判可以安全重试。
+// 保存失败时预约保持 pending，防客户端误判可安全重试造成重复副作用。
 func (s *HTTPIdempotencyService) Complete(ctx context.Context, tenantID, userID, key, fingerprint string, response CachedHTTPResponse) error {
 	raw, err := json.Marshal(response)
 	if err != nil {
@@ -154,7 +150,6 @@ func (s *HTTPIdempotencyService) Complete(ctx context.Context, tenantID, userID,
 	})
 }
 
-// RecordReplay 为重放请求写审计，避免把重放误报为未审计写操作。
 func (s *HTTPIdempotencyService) RecordReplay(ctx context.Context, tenantID, userID string, entry audit.Entry) error {
 	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries) error {
 		entry.Params = map[string]any{"idempotent_replay": true}

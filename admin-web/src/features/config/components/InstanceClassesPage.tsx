@@ -27,7 +27,6 @@ import { formatBytes, formatNumber } from "~/lib/format";
 type InstanceClass = components["schemas"]["InstanceClass"];
 type InstanceClassesPageProps = { tenant: string };
 
-/** 实例规格（需求文档 §10.2.6）。 */
 export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
   const { t } = useTranslation(["config", "nav", "common", "machines"]);
   const query = useQuery(instanceClassesQuery(tenant));
@@ -47,7 +46,6 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
           disk_bytes: c.disk_bytes,
           sandbox_level: c.sandbox_level,
           allowed_target_types: c.allowed_target_types as ("docker" | "kubernetes" | "ssh")[],
-          // 默认规格必须对全部项目可用。
           allowed_project_ids: [],
           default: true,
         },

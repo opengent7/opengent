@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// QuotaService 是配额接口依赖的用例。
 type QuotaService interface {
 	Tenant(ctx context.Context) (*service.TenantQuota, error)
 	SetMemberDefaults(ctx context.Context, l domain.Limits) (*service.TenantQuota, error)
@@ -18,7 +17,6 @@ type QuotaService interface {
 	SetMember(ctx context.Context, userID string, l domain.Limits) (*service.MemberQuota, error)
 }
 
-// GetTenantQuota 返回租户配额概览。
 func (a *API) GetTenantQuota(ctx context.Context, _ gen.GetTenantQuotaRequestObject) (gen.GetTenantQuotaResponseObject, error) {
 	q, err := a.Quotas.Tenant(ctx)
 	if err != nil {
@@ -27,7 +25,6 @@ func (a *API) GetTenantQuota(ctx context.Context, _ gen.GetTenantQuotaRequestObj
 	return gen.GetTenantQuota200JSONResponse(tenantQuotaDTO(q)), nil
 }
 
-// SetMemberQuotaDefaults 设置成员默认配额。
 func (a *API) SetMemberQuotaDefaults(ctx context.Context, req gen.SetMemberQuotaDefaultsRequestObject) (gen.SetMemberQuotaDefaultsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -39,7 +36,6 @@ func (a *API) SetMemberQuotaDefaults(ctx context.Context, req gen.SetMemberQuota
 	return gen.SetMemberQuotaDefaults200JSONResponse(tenantQuotaDTO(q)), nil
 }
 
-// GetProjectQuota 返回项目配额。
 func (a *API) GetProjectQuota(ctx context.Context, req gen.GetProjectQuotaRequestObject) (gen.GetProjectQuotaResponseObject, error) {
 	q, err := a.Quotas.Project(ctx, req.Project)
 	if err != nil {
@@ -48,7 +44,6 @@ func (a *API) GetProjectQuota(ctx context.Context, req gen.GetProjectQuotaReques
 	return gen.GetProjectQuota200JSONResponse(scopeQuotaDTO(*q)), nil
 }
 
-// SetProjectQuota 设置项目配额。
 func (a *API) SetProjectQuota(ctx context.Context, req gen.SetProjectQuotaRequestObject) (gen.SetProjectQuotaResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -60,7 +55,6 @@ func (a *API) SetProjectQuota(ctx context.Context, req gen.SetProjectQuotaReques
 	return gen.SetProjectQuota200JSONResponse(scopeQuotaDTO(*q)), nil
 }
 
-// GetMemberQuota 返回成员配额。
 func (a *API) GetMemberQuota(ctx context.Context, req gen.GetMemberQuotaRequestObject) (gen.GetMemberQuotaResponseObject, error) {
 	q, err := a.Quotas.Member(ctx, req.User)
 	if err != nil {
@@ -69,7 +63,6 @@ func (a *API) GetMemberQuota(ctx context.Context, req gen.GetMemberQuotaRequestO
 	return gen.GetMemberQuota200JSONResponse(memberQuotaDTO(q)), nil
 }
 
-// SetMemberQuota 设置成员配额。
 func (a *API) SetMemberQuota(ctx context.Context, req gen.SetMemberQuotaRequestObject) (gen.SetMemberQuotaResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -99,7 +92,6 @@ func usageDTO(u domain.ScopeUsage) gen.QuotaUsage {
 	return gen.QuotaUsage{Instances: u.Instances, RunningInstances: u.Running, CpuMillis: u.CPUMillis, MemoryBytes: u.MemoryBytes, DiskBytes: u.DiskBytes}
 }
 
-// scopeQuotaDTO 是租户或项目一级的配额与用量（含镜像数）。
 func scopeQuotaDTO(q service.ScopeQuota) gen.ScopeQuota {
 	usage := usageDTO(q.Usage)
 	usage.CustomImages = &q.CustomImages

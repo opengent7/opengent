@@ -22,20 +22,17 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SecretService 管理三作用域密钥与实例绑定（需求文档 §6.5；M1b G4，D-032）。值信封加密，只写不读：
-// 接口只返回元数据与末 4 位；明文只在下发实例配置时解密（instanceSecrets），并写审计。
 type SecretService struct {
 	store Store
 	audit *audit.Recorder
 	box   *secret.Box
 }
 
-// NewSecretService 创建 SecretService。
 func NewSecretService(s Store, rec *audit.Recorder, box *secret.Box) *SecretService {
 	return &SecretService{store: s, audit: rec, box: box}
 }
 
-// secretPurpose 是信封加密的用途绑定：密文只能以同一租户、同一密钥 ID 解开。
+// 信封加密用途绑定：密文仅能以同一租户与密钥 ID 解开。
 func secretPurpose(tenantID, id string) string { return "secret:" + tenantID + ":" + id }
 
 func sealSecret(box *secret.Box, tenantID, id, value string) ([]byte, error) {
@@ -46,7 +43,6 @@ func sealSecret(box *secret.Box, tenantID, id, value string) ([]byte, error) {
 	return enc, err
 }
 
-// SecretInput 是新建或修改密钥的参数；修改时 nil 表示不修改，作用域、项目与类型只在新建时使用。
 type SecretInput struct {
 	Scope, ProjectID, Type string
 	Name, EnvName          *string
@@ -55,12 +51,11 @@ type SecretInput struct {
 	AllowedProjectIDs      *[]string
 }
 
-// secretAccess 是调用者对租户内密钥的可见与可写范围。
 type secretAccess struct {
 	tenantID    string
 	p           authz.Principal
 	tenantAdmin bool
-	roles       map[string]string // 项目 ID → 调用者在项目中的角色
+	roles       map[string]string
 }
 
 func (s *SecretService) access(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (secretAccess, error) {
@@ -75,11 +70,9 @@ func (s *SecretService) access(ctx context.Context, q *sqlc.Queries, tenantID st
 	return a, nil
 }
 
-// visible 判定调用者能否看到密钥的元数据：成员级只有本人；租户管理员看到租户级与项目级；其他人看到自己所在项目
-// 可用的租户级密钥（api_key 除外）与这些项目的项目级密钥。
 func (a secretAccess) visible(s sqlc.Secret) bool {
 	if !domain.SecretSelectable(s.Purpose) {
-		// 模型网关用途的密钥只经模型网关接口维护（plan-model-gateway-plugins.md §5.1）。
+		// 模型网关用途密钥仅由模型网关接口维护，普通密钥接口一律隐藏。
 		return false
 	}
 	switch s.Scope {
@@ -103,7 +96,6 @@ func (a secretAccess) visible(s sqlc.Secret) bool {
 	return false
 }
 
-// canWrite 判定调用者能否新建、修改或撤销某个作用域的密钥。
 func (a secretAccess) canWrite(scope, projectID, ownerID string) error {
 	switch scope {
 	case domain.SecretScopeTenant:
@@ -119,7 +111,6 @@ func (a secretAccess) canWrite(scope, projectID, ownerID string) error {
 	return invalidArgument("scope", errors.New("must be tenant, project or user"))
 }
 
-// withAccess 在租户作用域的事务中计算调用者的访问范围后执行 fn。
 func (s *SecretService) withAccess(ctx context.Context, fn func(q *sqlc.Queries, a secretAccess) error) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -137,7 +128,6 @@ func (s *SecretService) withAccess(ctx context.Context, fn func(q *sqlc.Queries,
 	})
 }
 
-// List 返回调用者可见的密钥，可按作用域与项目（该项目可用的密钥）筛选。
 func (s *SecretService) List(ctx context.Context, scope, projectID string) ([]SecretView, error) {
 	if scope != "" && scope != domain.SecretScopeTenant && scope != domain.SecretScopeProject && scope != domain.SecretScopeUser {
 		return nil, invalidArgument("scope", errors.New("must be tenant, project or user"))
@@ -170,7 +160,6 @@ func (s *SecretService) List(ctx context.Context, scope, projectID string) ([]Se
 	return out, nil
 }
 
-// availableInProject 判定密钥在项目中是否可用（不考虑成员级密钥的所有者，所有者已在可见性中判定）。
 func availableInProject(s sqlc.Secret, projectID string) bool {
 	switch s.Scope {
 	case domain.SecretScopeTenant:
@@ -181,7 +170,6 @@ func availableInProject(s sqlc.Secret, projectID string) bool {
 	return true
 }
 
-// Get 返回调用者可见的密钥元数据。
 func (s *SecretService) Get(ctx context.Context, id string) (SecretView, error) {
 	var out SecretView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
@@ -215,7 +203,6 @@ func validDescription(d *string) (string, error) {
 	return *d, nil
 }
 
-// checkAllowedProjects 校验租户级密钥（或模型供应商）限定的项目都存在于本租户，并去重排序。
 func checkAllowedProjects(ctx context.Context, q *sqlc.Queries, tenantID string, projects []string) ([]string, error) {
 	out := slices.Clone(projects)
 	slices.Sort(out)
@@ -251,7 +238,6 @@ func deref(p *string) string {
 	return *p
 }
 
-// Create 新建密钥。
 func (s *SecretService) Create(ctx context.Context, in SecretInput) (SecretView, error) {
 	allowedT3, err := s.bindableT3Env(ctx, deref(in.EnvName))
 	if err != nil {
@@ -317,7 +303,6 @@ func (s *SecretService) Create(ctx context.Context, in SecretInput) (SecretView,
 	return out, nil
 }
 
-// bindableT3Env 返回平台放行给 env 密钥的 T3CODE_ 变量名（待确认第 46 项）；变量名不使用该前缀时不读取。
 func (s *SecretService) bindableT3Env(ctx context.Context, envName string) ([]string, error) {
 	if !strings.HasPrefix(envName, "T3CODE_") {
 		return nil, nil
@@ -338,7 +323,6 @@ func (s *SecretService) bindableT3Env(ctx context.Context, envName string) ([]st
 	return out, nil
 }
 
-// createSecretRow 加密并写入密钥（模型供应商自动创建 api_key 密钥时也使用）。
 func createSecretRow(ctx context.Context, q *sqlc.Queries, box *secret.Box, tenantID string, spec domain.SecretSpec,
 	projectID, ownerID, desc, value string, allowed []string, createdBy string,
 ) (sqlc.Secret, error) {
@@ -373,7 +357,6 @@ func secretParams(r sqlc.Secret) map[string]any {
 	return m
 }
 
-// Update 修改或轮换密钥（提供 value 即轮换）。
 func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (SecretView, error) {
 	if in.Value != nil {
 		if err := validValue(*in.Value); err != nil {
@@ -484,7 +467,6 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 	return out, nil
 }
 
-// Delete 撤销密钥；实例上的绑定随之解除。被模型供应商引用的密钥不能撤销。
 func (s *SecretService) Delete(ctx context.Context, id string) error {
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
 		cur, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: a.tenantID, ID: id})
@@ -518,13 +500,12 @@ func (s *SecretService) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// SecretBinding 是实例绑定的一个密钥。
 type SecretBinding struct {
 	Secret SecretView
 	Usable bool
 }
 
-// ownerOfInstance 加载实例并要求调用者是所有者：管理员看得到实例但不能管理其密钥（403），其他人 404。
+// 仅实例所有者可管理密钥：管理员非所有者返回 403，其他不可见返回 404。
 func ownerOfInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string, p authz.Principal) (sqlc.AgentInstance, error) {
 	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: instanceID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -548,7 +529,6 @@ func ownerOfInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID 
 	return inst, nil
 }
 
-// usableFor 判定密钥能否注入实例（含所有者仍是项目成员的检查）。
 func usableFor(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, s sqlc.Secret) (bool, error) {
 	role, err := projectRole(ctx, q, inst.TenantID, inst.ProjectID, inst.OwnerID)
 	if err != nil {
@@ -560,7 +540,6 @@ func usableFor(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, s 
 	}), nil
 }
 
-// ListBindings 返回实例绑定的密钥（实例所有者）。
 func (s *SecretService) ListBindings(ctx context.Context, instanceID string) ([]SecretBinding, error) {
 	var out []SecretBinding
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
@@ -593,7 +572,6 @@ func instanceBindings(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInsta
 	return out, nil
 }
 
-// SetBindings 整体替换实例绑定的密钥（实例所有者），重启后生效。
 func (s *SecretService) SetBindings(ctx context.Context, instanceID string, secretIDs []string) ([]SecretBinding, error) {
 	var out []SecretBinding
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
@@ -618,11 +596,7 @@ func (s *SecretService) SetBindings(ctx context.Context, instanceID string, secr
 	return out, nil
 }
 
-// bindInstanceSecrets 校验并整体替换实例的密钥绑定（新建实例时也使用）。不可用或不存在的密钥一律 INVALID_ARGUMENT，
-// 不区分"不存在"与"无权使用"；同一环境变量名或文件名不能重复。
-// allowPersonal 为假时不能绑定成员个人密钥：服务账号代成员创建实例时不能动用成员的个人密钥（M5 A2）。
-// 平台托管实例的模型时（凭据代换或模型网关），模型地址、认证与默认模型变量的 env 密钥不能绑定（domain.ValidBindingEnvName，
-// INVALID_ARGUMENT，details.field=secret_ids、details.reason=managed_model_env）。
+// 不可用/不存在统一 INVALID_ARGUMENT 防泄露；allowPersonal=false 防服务账号越权绑定成员个人密钥；托管模型禁绑受保护环境变量。
 func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, secretIDs []string, allowPersonal bool) error {
 	ids := slices.Clone(secretIDs)
 	slices.Sort(ids)
@@ -660,7 +634,6 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 		}
 		if r.Type == domain.SecretTypeEnv {
 			if domain.ReservedT3EnvName(r.EnvName, allowedT3) {
-				// 平台撤销了放行（待确认第 46 项）：已有的密钥不能再绑定。
 				return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("secret %s sets %s, which the platform does not allow members to set", id, r.EnvName)).
 					WithDetails(map[string]any{"field": "secret_ids", "reason": "reserved_env_name", "env_name": r.EnvName})
 			}
@@ -685,7 +658,6 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 	return nil
 }
 
-// instanceSecrets 解密实例绑定且仍然可用的密钥（下发实例配置时使用）。返回注入的密钥与跳过的密钥 ID。
 func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst sqlc.AgentInstance) (out []runtimeagent.Secret, used, skipped []string, err error) {
 	rows, err := q.ListInstanceSecretBindings(ctx, sqlc.ListInstanceSecretBindingsParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 	if err != nil {
@@ -704,7 +676,7 @@ func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		// 平台撤销了 T3CODE_ 变量名的放行（待确认第 46 项）：跳过，不注入也不写密钥文件。
+		// 平台撤销 T3CODE_ 放行后直接跳过，既不注入环境变量也不写密钥文件。
 		if !ok || (r.Type == domain.SecretTypeEnv && domain.ReservedT3EnvName(r.EnvName, allowedT3)) {
 			skipped = append(skipped, r.ID)
 			continue

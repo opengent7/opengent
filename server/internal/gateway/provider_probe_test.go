@@ -15,12 +15,11 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// 红线地址不测试（不发请求）；回环与私有地址与代换路径一致，照常发请求。
 func TestProviderProbeAddress(t *testing.T) {
 	for raw, allowed := range map[string]bool{
 		"https://api.openai.com/v1":            true,
-		"http://10.0.0.8:8080":                 true, // 内网供应商（私有化部署）
-		"http://127.0.0.1:3000":                true, // 与代换路径一致
+		"http://10.0.0.8:8080":                 true,
+		"http://127.0.0.1:3000":                true,
 		"http://169.254.169.254/latest":        false,
 		"http://[fd00:ec2::254]/":              false,
 		"http://metadata.google.internal/v1":   false,

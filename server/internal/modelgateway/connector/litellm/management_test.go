@@ -71,7 +71,6 @@ func TestLiteLLMReadQuotaAndPricing(t *testing.T) {
 	if len(quota.Windows) != 1 || quota.Windows[0].Window != "30d" || quota.Windows[0].ResetAt == nil {
 		t.Fatalf("unexpected windows: %+v", quota.Windows)
 	}
-	// Verify zero secret / metadata leakage in serialized result.
 	rawQuota, _ := json.Marshal(quota)
 	if strings.Contains(string(rawQuota), "secret") || strings.Contains(string(rawQuota), "must-drop") {
 		t.Fatalf("quota leaked forbidden field: %s", rawQuota)
@@ -84,7 +83,6 @@ func TestLiteLLMReadQuotaAndPricing(t *testing.T) {
 	if pricing.BillingScope != "usd_per_million_tokens" || len(pricing.Models) != 2 {
 		t.Fatalf("unexpected pricing: %+v", pricing)
 	}
-	// Sorted alphabetically: claude-sonnet-4-5, gpt-4o
 	if pricing.Models[0].Model != "claude-sonnet-4-5" || pricing.Models[0].ModelRatio != "3" || pricing.Models[0].CompletionRatio != "5" {
 		t.Fatalf("unexpected claude pricing: %+v", pricing.Models[0])
 	}
@@ -97,7 +95,6 @@ func TestLiteLLMReadQuotaAndPricing(t *testing.T) {
 		t.Fatalf("pricing leaked litellm_params: %s", rawPricing)
 	}
 
-	// Higher tiers must be rejected as unsupported because LiteLLM only declares TierInference.
 	_, err = c.ReadQuota(context.Background(), modelgateway.ManagementTarget{
 		BaseURL: base, Tier: modelgateway.TierDedicated, Credential: target.Credential,
 	})
@@ -105,7 +102,6 @@ func TestLiteLLMReadQuotaAndPricing(t *testing.T) {
 		t.Fatalf("dedicated tier ReadQuota got %v, want ErrUnsupported", err)
 	}
 
-	// Version mismatch produces WarningVersionMismatch without failing read.
 	srv.SetVersion("v1.99.0")
 	q2, err := c.ReadQuota(context.Background(), target)
 	if err != nil {
@@ -207,7 +203,6 @@ func TestLiteLLMQuotaEdgeStates(t *testing.T) {
 	})
 
 	t.Run("pricing_bounds_truncation_and_negative_rejection", func(t *testing.T) {
-		// Huge exponent in pricing is rejected.
 		srv.SetModelInfo(map[string]any{
 			"data": []map[string]any{{
 				"model_name": "evil",
@@ -221,7 +216,6 @@ func TestLiteLLMQuotaEdgeStates(t *testing.T) {
 			t.Fatal("expected error for extreme exponent pricing")
 		}
 
-		// Negative cost is rejected.
 		srv.SetModelInfo(map[string]any{
 			"data": []map[string]any{{
 				"model_name": "neg",
@@ -235,8 +229,6 @@ func TestLiteLLMQuotaEdgeStates(t *testing.T) {
 			t.Fatal("expected error for negative cost")
 		}
 
-		// Zero-input + positive-output, omitted-input + output=0 (must not nil-panic), and zero-input + paid-cache
-		// models are skipped rather than crashing or falsely reporting as free ($0).
 		srv.SetModelInfo(map[string]any{
 			"data": []map[string]any{
 				{
@@ -292,7 +284,6 @@ func TestLiteLLMQuotaEdgeStates(t *testing.T) {
 			t.Fatalf("expected only truly-free model, got %+v", pr.Models)
 		}
 
-		// >MaxPricedModels truncates early and sets ModelsTruncated=true.
 		many := make([]map[string]any, 0, modelgateway.MaxPricedModels+25)
 		for i := range modelgateway.MaxPricedModels + 25 {
 			many = append(many, map[string]any{

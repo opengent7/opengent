@@ -24,8 +24,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// harness 管理一套平台进程（控制面 + Gateway，各一个），二进制来自 binDir/{old,mid,new}，共用同一个数据库、CA 与端口，
-// 以便切换版本时实例证书、配置与地址保持不变（与原地升级的部署一致）。
 type harness struct {
 	t      *testing.T
 	binDir string
@@ -55,7 +53,6 @@ func freeAddr(t *testing.T) string {
 
 func newHarness(t *testing.T, binDir, dbURL string) *harness {
 	work := t.TempDir()
-	// OPENGENT_TEST_MG_UPGRADE_WORK 指定时日志、CA 与实例证书留在该目录，便于事后核对。
 	if keep := os.Getenv("OPENGENT_TEST_MG_UPGRADE_WORK"); keep != "" {
 		work = filepath.Join(keep, time.Now().UTC().Format("20060102T150405"))
 		if err := os.MkdirAll(work, 0o700); err != nil { //nolint:gosec // 调用方指定的测试目录
@@ -91,7 +88,7 @@ func (h *harness) baseEnv() []string {
 	return env
 }
 
-// startServer 启动 version 的控制面（启动时执行内嵌迁移）。modelGateway 为 nil 时不设置该变量（旧版本不认识它）。
+// modelGateway 为 nil 时不设置该环境变量（旧版本不认识）。
 func (h *harness) startServer(version string, modelGateway *bool) {
 	h.t.Helper()
 	env := append(h.baseEnv(),
@@ -107,7 +104,6 @@ func (h *harness) startServer(version string, modelGateway *bool) {
 	h.server = h.start(version+"-server", filepath.Join(h.binDir, version, "server"), env, "http://"+h.ports.serverHTTP+"/api/v1/healthz")
 }
 
-// startGateway 启动 version 的 Gateway（凭据代换监听 = 实例的模型端点）。
 func (h *harness) startGateway(version string, modelGateway *bool) {
 	h.t.Helper()
 	env := append(h.baseEnv(),
@@ -210,8 +206,6 @@ func (h *harness) caFingerprintCert() *x509.Certificate {
 	return c
 }
 
-// 平台 API
-
 var plainClient = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil}}
 
 type api struct {
@@ -270,7 +264,6 @@ func (a api) must(want int, method, path string, body any, token, tenant string)
 	return r
 }
 
-// firstLogin 登录；需要修改初始密码时改为 newPass 后重新登录，返回 Access Token。
 func (a api) firstLogin(email, pass, newPass string) string {
 	a.t.Helper()
 	r := a.must(http.StatusOK, http.MethodPost, "/auth/login", map[string]any{"email": email, "password": pass}, "", "")
@@ -286,8 +279,6 @@ func (a api) login(email, pass string) string {
 	a.t.Helper()
 	return a.must(http.StatusOK, http.MethodPost, "/auth/login", map[string]any{"email": email, "password": pass}, "", "").str("access_token")
 }
-
-// 数据库（表所有者 / 超级用户连接，绕过 RLS，只用于准备与核对）
 
 type sqlDB struct {
 	t   *testing.T
@@ -314,7 +305,6 @@ func (d sqlDB) exec(q string, args ...any) {
 	}
 }
 
-// scalar 返回单个值的文本形式（NULL 为 "<nil>"）。
 func (d sqlDB) scalar(q string, args ...any) string {
 	d.t.Helper()
 	c := d.conn()
@@ -342,8 +332,6 @@ func (d sqlDB) columnExists(table, column string) bool {
 		table, column) == "1"
 }
 
-// gooseDownTo 以表所有者身份执行发布检查中的回退命令（当前版本的迁移文件）：
-// go tool goose -dir internal/store/migrations postgres "$DATABASE_URL" down-to <version>。
 func gooseDownTo(t *testing.T, serverDir, dbURL, version string) string {
 	t.Helper()
 	cmd := exec.Command("go", "tool", "goose", "-dir", "internal/store/migrations", "postgres", dbURL, "down-to", version) //nolint:gosec // 测试参数

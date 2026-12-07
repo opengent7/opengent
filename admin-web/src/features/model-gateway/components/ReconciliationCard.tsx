@@ -38,7 +38,6 @@ import {
 } from "~/features/model-gateway/api";
 import { formatDateTime, formatNumber } from "~/lib/format";
 
-/** 与服务端 domain.MaxReconcileDays / ReconcileRetentionDays 一致：范围最多 7 天，起始日期不早于今天之前 29 天。 */
 const MAX_DAYS = 7;
 const RETENTION_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -71,7 +70,6 @@ type RangeError = {
   reason: "required" | "future" | "order" | "tooOld" | "tooLong";
 };
 
-/** 接口按 UTC 自然日计算。 */
 function todayUTC(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -80,7 +78,6 @@ function addDays(date: string, days: number): string {
   return new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
-/** 与服务端 domain.ReconcileDayRange 相同的规则与字段，先在本地提示。 */
 function rangeError({ from, to }: Range, today: string): RangeError | null {
   if (!DATE_RE.test(from) || Number.isNaN(Date.parse(from))) {
     return { field: "from", reason: "required" };
@@ -97,11 +94,6 @@ function rangeError({ from, to }: Range, today: string): RangeError | null {
 
 type ReconciliationCardProps = { tenant: string; provider: GatewayProvider };
 
-/**
- * 外部连接的对账报告（usage.reconcile，plan §6.1.1 PR E.6）：按后端请求 ID 逐条比对后端记录与 OpenGent 账本。只在管理员点击"生成报告"
- * 时实时读取（产品决定 166：不轮询、不在聚焦时重读、失败不重试）；报告只读，从不更正账本，后端数字不用于结算。能力不可用时说明原因、
- * 不调用后端。差异只有请求 ID、时间、模型与两边的数字，没有成员、项目与实例。
- */
 export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps) {
   const { t } = useTranslation("modelGateway");
   const qc = useQueryClient();
@@ -111,14 +103,12 @@ export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps
   const today = todayUTC();
   const [range, setRange] = useState<Range>({ from: today, to: today });
   const [requested, setRequested] = useState<Range | null>(null);
-  // 始终停用：只由"生成报告"读取（fetchQuery），失效连接的缓存（例如同步模型、保存连接）不会重新读取后端。
   const report = useQuery({
     ...reconciliationQuery(tenant, provider.id, requested?.from ?? "", requested?.to ?? ""),
     enabled: false,
   });
   const local = rangeError(range, today);
   const sameAsRequested = requested?.from === range.from && requested?.to === range.to;
-  // 服务端按 details.field 指出不合法的日期（例如本地与服务端的 UTC 日期不同）；修改日期后不再显示。
   const serverField =
     isApiError(report.error, "INVALID_ARGUMENT") &&
     (report.error.details.field === "from" || report.error.details.field === "to")
@@ -138,7 +128,6 @@ export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps
     if (local || !supported) return;
     const next = { ...range };
     setRequested(next);
-    // staleTime 0：再次点击同一范围也重新读取；结果与错误由上面的 useQuery 显示。
     qc.fetchQuery({
       ...reconciliationQuery(tenant, provider.id, next.from, next.to),
       staleTime: 0,
@@ -390,11 +379,9 @@ type FiguresProps = {
   figures?: ReconciliationFigures;
   side: "ledger" | "backend";
   unit: string;
-  /** 后端的费用是按 QuotaPerUnit 由额度点数换算的美元（第 179 项），不是后端的标准费用。 */
   converted?: boolean;
 };
 
-/** 一边的数字：Token、缓存 Token 与费用（OpenGent 的目录估算，或后端的标准费用与实际扣除）；未知的显示"—"。 */
 function Figures({ figures: f, side, unit, converted }: FiguresProps) {
   const { t } = useTranslation("modelGateway");
   if (!f || Object.values(f).every((v) => v === undefined || v === null)) return <>—</>;

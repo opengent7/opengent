@@ -121,12 +121,10 @@ func TestServeDetectProtocolsAndFetchModels(t *testing.T) {
 		return rec
 	}
 
-	// Non-control-plane cert must be rejected 403.
 	if rec := doPost(DetectProtocolsPath, instLeaf, ProtocolDetectRequest{TenantID: "tnt_1"}); rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-control-plane cert, got %d", rec.Code)
 	}
 
-	// Transient fetch-models returns discovered models.
 	fRec := doPost(FetchModelsPath, cpLeaf, FetchModelsRequest{
 		TenantID: "tnt_1", BaseURL: upstream.URL + "/v1", APIKey: "sk-live-secret",
 	})
@@ -138,7 +136,6 @@ func TestServeDetectProtocolsAndFetchModels(t *testing.T) {
 		t.Fatalf("unexpected fetched models: %+v err=%v", fetched, err)
 	}
 
-	// Detect protocols + per_model matrix (capped at MaxProbeModels = 12).
 	manyModels := make([]string, 15)
 	for i := range manyModels {
 		manyModels[i] = "gpt-4o-mini"
@@ -167,7 +164,6 @@ func TestServeDetectProtocolsAndFetchModels(t *testing.T) {
 		t.Fatalf("expected matrix capped at %d, got %d", MaxProbeModels, len(det.ModelMatrix))
 	}
 
-	// Production probe client (ProbeClient == nil) rejects loopback URLs cleanly without dialing.
 	prodProxy := &CredentialProxy{
 		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ModelGateway: &ModelGateway{Routes: probeTestRouteResolver{}},
@@ -185,7 +181,6 @@ func TestServeDetectProtocolsAndFetchModels(t *testing.T) {
 		}
 	}
 
-	// P2-6: FetchModelsDisabled=true on an unsaved provider must NOT call /models even when Model is empty.
 	var modelsHits atomic.Int32
 	noListUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/models") {
@@ -243,8 +238,6 @@ func (m *savedProbeMock) ModelCredentialAtVersion(_ context.Context, _, _, _ str
 	return modelgateway.Credential{Value: m.credValue}, nil
 }
 
-// TestSavedCredentialDestinationBinding verifies P0-1: probing a saved provider with a foreign
-// override URL and no transient api_key MUST send ZERO credential loads and ZERO outbound requests.
 func TestSavedCredentialDestinationBinding(t *testing.T) {
 	outboundHits := 0
 	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -290,7 +283,6 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		return rec
 	}
 
-	// 1. Foreign models_url on fetch-models without api_key -> ZERO cred loads, ZERO outbound requests.
 	r1 := post(FetchModelsPath, FetchModelsRequest{
 		TenantID:   "tnt_1",
 		ProviderID: "mgw_saved",
@@ -305,7 +297,6 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		t.Fatalf("expected bad_request error_class, got %+v", fRes)
 	}
 
-	// 2. Foreign chat_base_url on detect-protocols without api_key -> ZERO cred loads, ZERO outbound requests.
 	r2 := post(DetectProtocolsPath, ProtocolDetectRequest{
 		TenantID:    "tnt_1",
 		ProviderID:  "mgw_saved",
@@ -322,12 +313,10 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		}
 	}
 
-	// 3. Cross-tenant provider_id -> 404.
 	if r3 := post(FetchModelsPath, FetchModelsRequest{TenantID: "tnt_other", ProviderID: "mgw_saved"}); r3.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for cross-tenant provider_id, got %d", r3.Code)
 	}
 
-	// 4. FetchModelsDisabled -> blocks BOTH transient fetch-models, saved ModelDiscoveryPath, AND saved ConnectionTestPath BEFORE cred lookup.
 	mock.probe.FetchModelsDisabled = true
 	r4 := post(FetchModelsPath, FetchModelsRequest{TenantID: "tnt_1", ProviderID: "mgw_saved"})
 	var fDisabled ModelDiscoveryResult
@@ -352,7 +341,6 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		t.Fatalf("SECURITY VIOLATION: credLoads=%d outboundHits=%d, want 0/0", mock.credLoads, outboundHits)
 	}
 
-	// 5. ProbeClient set WITHOUT AllowLoopbackProbe MUST still reject loopback URLs.
 	strictProxy := &CredentialProxy{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ModelGateway: &ModelGateway{
@@ -369,7 +357,6 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		t.Fatalf("ProbeClient without AllowLoopbackProbe dialed loopback: hits=%d", outboundHits)
 	}
 
-	// 6. Dial-rejected transient probe MUST report empty ContactedHosts (recorded only at GotConn/response).
 	rebindLookup := func(_ context.Context, host string) ([]netip.Addr, error) {
 		if host == "rebind.example" {
 			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
@@ -394,7 +381,6 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		t.Fatalf("dial-rejected probe must not audit uncontacted hosts, got %v", rebindRes.ContactedHosts)
 	}
 
-	// 7. Saved native discoverModels AND testConnection MUST block DNS-to-loopback via SavedNativeProbeClient.
 	var rebindHits int
 	rebindSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		rebindHits++
@@ -439,8 +425,6 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		t.Fatalf("saved native probe dialed DNS-to-loopback target: hits=%d", rebindHits)
 	}
 
-	// 8. Legacy upstream_base_url with custom prefix (/custom) MUST hit /custom/v1/models on FetchModelsPath
-	// (matching saved ModelDiscoveryPath's joinUnder rules rather than versioned /custom/models).
 	var seenLegacyPaths []string
 	legacySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenLegacyPaths = append(seenLegacyPaths, r.URL.Path)
@@ -475,7 +459,6 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 	for _, body := range []string{
 		`{"tenant_id":"tnt_1","provider_id":"mgw_saved"}`,
 		`{"tenant_id":"tnt_1","provider_id":"mgw_saved","chat_base_url":"` + legacySrv.URL + `/custom"}`,
-		// Unselected same-origin base_url MUST NOT alter the path style of the selected saved chat_base_url.
 		`{"tenant_id":"tnt_1","provider_id":"mgw_saved","base_api":"chat","chat_base_url":"` + legacySrv.URL + `/custom","base_url":"` + legacySrv.URL + `/custom/v1"}`,
 	} {
 		seenLegacyPaths = nil
@@ -487,8 +470,6 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 			t.Fatalf("legacy FetchModelsPath(%s) hit %v, want [/custom/v1/models]", body, seenLegacyPaths)
 		}
 	}
-	// Transient key + new base_url alongside a saved legacy provider MUST use versioned style (/api/v4/models),
-	// NOT inherit the saved legacy provider's /v1 prefix (/api/v4/v1/models).
 	seenLegacyPaths = nil
 	rNewBase := httptest.NewRequest(http.MethodPost, FetchModelsPath, strings.NewReader(
 		`{"tenant_id":"tnt_1","provider_id":"mgw_saved","api_key":"sk-transient-new","base_url":"`+legacySrv.URL+`/api/v4"}`,
@@ -500,8 +481,6 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		t.Fatalf("transient base_url with saved legacy provider hit %v, want [/api/v4/models]", seenLegacyPaths)
 	}
 
-	// 9. Concurrent config/key version drift between ModelConnectionProbe and ModelCredentialAtVersion
-	// MUST abort saved probes with ZERO outbound HTTP calls.
 	legacyMock.versionDrift = true
 	seenLegacyPaths = nil
 	for _, ep := range []string{ModelDiscoveryPath, ConnectionTestPath} {
@@ -534,7 +513,6 @@ func TestContentRoutingPreservesRoomyPartition(t *testing.T) {
 	small := route.Candidate{Member: 0, ProviderID: "p_small", AccountID: "a1", BackendModel: "m-8k", ContextTokens: 8_000}
 	large := route.Candidate{Member: 1, ProviderID: "p_large", AccountID: "a2", BackendModel: "m-200k", ContextTokens: 200_000}
 	body := []byte(`{"model":"auto","messages":[{"role":"user","content":"urgent request"}]}`)
-	// Ordered already placed large ahead of small via OrderWithPolicy; reqTokens=50000 exceeds small's 8k context.
 	got, _, matched, _ := g.applyContentRouting(context.Background(), p, httptest.NewRequest(http.MethodPost, "/m/chat/v1/chat/completions", nil),
 		wire.Chat, ModelCaller{Upstream: Upstream{TenantID: "tnt_1"}}, rt, []route.Candidate{large, small}, body, 50_000)
 	if !matched {
@@ -543,7 +521,6 @@ func TestContentRoutingPreservesRoomyPartition(t *testing.T) {
 	if got[0].ProviderID != "p_large" || got[1].ProviderID != "p_small" {
 		t.Fatalf("content routing must NOT promote too-small member ahead of fitting member, got %+v", got)
 	}
-	// When reqTokens=1000 fits both, content routing DOES promote member 0 ahead of member 1.
 	gotSmallReq, _, matched, _ := g.applyContentRouting(context.Background(), p, httptest.NewRequest(http.MethodPost, "/m/chat/v1/chat/completions", nil),
 		wire.Chat, ModelCaller{Upstream: Upstream{TenantID: "tnt_1"}}, rt, []route.Candidate{large, small}, body, 1_000)
 	if !matched || gotSmallReq[0].ProviderID != "p_small" {

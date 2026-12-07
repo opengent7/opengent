@@ -14,7 +14,6 @@ import (
 	"time"
 )
 
-// m1bEnv 是 M1b 检查共用的上下文：e2e 状态、各角色的令牌与运行中的实例（由 verify 创建，检查完成后由 verify 删除）。
 type m1bEnv struct {
 	c                          *client
 	s                          *e2eState
@@ -26,8 +25,7 @@ type m1bEnv struct {
 	memberUserID, otherProject string
 }
 
-// verifyM1b 是 make e2e-m1b 在 M1a 流程之上增加的检查（M1b 任务 E1；计划第一节的负向验收）。顺序有依赖：
-// 出站检查需要运行中的实例，休眠唤醒放在最后。
+// 执行顺序有依赖：出站检查依赖运行中实例，休眠唤醒须放在最后。
 func verifyM1b(e *m1bEnv) error {
 	r := e.c.call(http.MethodGet, "/me", nil, as(e.member, ""))
 	if err := expect("member profile", r, http.StatusOK, ""); err != nil {
@@ -59,8 +57,6 @@ func verifyM1b(e *m1bEnv) error {
 	return nil
 }
 
-// verifyAdminWeb 检查 Gateway 提供的 Admin Web（计划第二节"Admin Web 入口"）：首页跳转到 /admin/，前端路由回退到
-// index.html，带平台 CSP。页面行为由 admin-web/e2e-live 的 Playwright 用例在同一环境中检查。
 func verifyAdminWeb(e *m1bEnv) error {
 	step("admin web: served by the gateway under /admin/")
 	r := e.c.do(http.MethodGet, "/", nil)
@@ -83,7 +79,6 @@ func verifyAdminWeb(e *m1bEnv) error {
 	return nil
 }
 
-// verifyProjectIsolation：成员成为项目 A 的项目管理员后，仍然不能管理项目 B（界面隐藏，接口 403 / 404）。
 func verifyProjectIsolation(e *m1bEnv) error {
 	step("projects: a project admin cannot manage other projects")
 	r := e.c.call(http.MethodPatch, "/projects/"+e.s.Project+"/members/"+e.memberUserID, map[string]any{"role": "project_admin"}, as(e.admin, e.s.Tenant))
@@ -108,7 +103,6 @@ func verifyProjectIsolation(e *m1bEnv) error {
 		}
 		step("  ok: cannot %s (HTTP %d)", ck.what, ck.r.status)
 	}
-	// 租户级模块（机器）对项目管理员不可用。
 	if err := expect("project admin creates a machine", e.c.call(http.MethodPost, "/targets", map[string]any{"name": "x", "type": "docker"}, as(e.member, e.s.Tenant)),
 		http.StatusForbidden, "PERMISSION_DENIED"); err != nil {
 		return err
@@ -117,7 +111,6 @@ func verifyProjectIsolation(e *m1bEnv) error {
 	return nil
 }
 
-// verifySecretScopes：其他项目的项目级密钥不能绑定到本项目的实例；成员级密钥对管理员不可见，任何接口都不返回明文。
 func verifySecretScopes(e *m1bEnv) error {
 	step("secrets: project and member scopes")
 	value := "e2e-project-" + randHex(8)
@@ -173,7 +166,6 @@ func verifySecretScopes(e *m1bEnv) error {
 	return nil
 }
 
-// verifyTenantView：超级管理员进入租户视图写审计；进入后仍不能连接成员的实例（M1a 安全矩阵已检查 :connect）。
 func verifyTenantView(e *m1bEnv) error {
 	step("super admin: entering a tenant view is audited")
 	if err := expect("enter tenant view", e.c.call(http.MethodPost, "/tenants/"+e.s.Tenant+":enter-view", nil, as(e.super, "")), http.StatusNoContent, ""); err != nil {
@@ -190,13 +182,11 @@ func verifyTenantView(e *m1bEnv) error {
 	return nil
 }
 
-// resolvesToProxy 报告域名在实例内是否解析到出站代理（说明策略已放行）。
 func (e *m1bEnv) resolvesToProxy(domain string) bool {
 	out, err := osexec.Command("docker", "exec", "og-"+e.instanceID, "nslookup", domain).CombinedOutput() //nolint:gosec // 测试工具
 	return err == nil && strings.Contains(string(out), e.proxy)
 }
 
-// verifyEgressRules：租户管理员添加的规则 60 秒内生效，删除后同样撤回；元数据地址的规则不被接受（计划第一节；N3）。
 func verifyEgressRules(e *m1bEnv) error {
 	step("egress: a tenant rule takes effect within 60 seconds and is withdrawn on delete")
 	domain := "rule-" + randHex(3) + ".e2e.example.net"
@@ -230,7 +220,6 @@ func verifyEgressRules(e *m1bEnv) error {
 	return nil
 }
 
-// verifyEgressRequest：项目管理员超出租户白名单的规则需要申请；审批前不生效，批准后 60 秒内生效（N4）。
 func verifyEgressRequest(e *m1bEnv) error {
 	step("egress: a project admin's request is not effective until approved")
 	domain := "request-" + randHex(3) + ".e2e.example.net"
@@ -270,9 +259,6 @@ func verifyEgressRequest(e *m1bEnv) error {
 	return nil
 }
 
-// verifyForgedNames：绕过 DNS、直接连到代理并使用白名单外的 TLS SNI 或 HTTP Host 的请求被拦截并记录（N1、N5）。
-// 实例的根文件系统只读、镜像中只有 busybox，因此在本机生成原始字节（真实的 TLS ClientHello、手写的 HTTP 请求），
-// 经实例内的 nc 发给代理。
 func verifyForgedNames(e *m1bEnv) error {
 	step("egress: forged SNI and Host headers are blocked")
 	sni := "sni-" + randHex(3) + ".e2e.example.org"
@@ -307,7 +293,6 @@ func verifyForgedNames(e *m1bEnv) error {
 	return nil
 }
 
-// clientHello 返回带指定 SNI 的 TLS ClientHello 记录（由 crypto/tls 生成，经内存管道截取）。
 func clientHello(serverName string) ([]byte, error) {
 	client, server := net.Pipe()
 	defer func() { _ = server.Close() }()
@@ -327,8 +312,6 @@ func clientHello(serverName string) ([]byte, error) {
 	return append(header, body...), nil
 }
 
-// verifyHibernateWake：:hibernate 与 :wake；访问休眠实例时，未鉴权的请求不唤醒，所有者的并发访问只唤醒一次并返回
-// INSTANCE_WAKING（L1、L4）。
 func verifyHibernateWake(e *m1bEnv) error {
 	step("lifecycle: hibernate, wake on access (once), :wake")
 	state := func() string {

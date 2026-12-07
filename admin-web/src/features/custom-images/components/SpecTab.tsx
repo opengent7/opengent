@@ -29,10 +29,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type SpecTabProps = { tenant: string; image: CustomImage; canManage: boolean };
 
-/**
- * 规范标签页：显示最新修订的规范与平台渲染的 Dockerfile；能管理该镜像的角色可以以最新修订为起点编辑，保存为新修订
- * （修订不可变；项目自用镜像的新修订需要租户管理员审批）。
- */
 export function SpecTab({ tenant, image, canManage }: SpecTabProps) {
   const { t } = useTranslation("customImages");
   const revisions = useQuery(revisionsQuery(tenant, image.id));

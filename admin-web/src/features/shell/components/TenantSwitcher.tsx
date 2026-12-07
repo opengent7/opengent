@@ -27,10 +27,6 @@ function matches(query: string, ...fields: string[]): boolean {
   return q === "" || fields.some((f) => f.toLowerCase().includes(q));
 }
 
-/**
- * 租户切换：切换时保留当前页面类型（AGENTS.md §4.5）。没有管理功能的租户（只是项目成员）标为“仅客户端”且不可选；
- * 超级管理员还可以进入平台区，并按名称或标识在服务端搜索其他租户。
- */
 export function TenantSwitcher() {
   const { t } = useTranslation("shell");
   const me = useMe();

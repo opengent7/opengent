@@ -20,7 +20,6 @@ type Report = components["schemas"]["LlmUsageReport"];
 type Metrics = components["schemas"]["LlmUsageMetrics"];
 
 beforeAll(() => {
-  // Recharts 的 ResponsiveContainer 依赖 ResizeObserver，jsdom 没有。
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -162,10 +161,8 @@ it.each(["tenantAdmin", "superAdmin"])("shows the USD estimated cost to %s", asy
   expect(totals.getAllByText("内部估算")).toHaveLength(1);
   expect(totals.getByText("未计价请求")).toBeVisible();
   expect(screen.getByText(/内部估算，不用于结算/)).toBeVisible();
-  // 表格只有美元列。
   expect(await screen.findByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
   expect(screen.queryByRole("columnheader", { name: "估算费用（EUR）" })).toBeNull();
-  // 上游尝试数单独一列（失败切换的尝试不增加请求数）。
   expect(screen.getByRole("columnheader", { name: "上游尝试数" })).toBeVisible();
   expect(screen.getByRole("tablist", { name: "用量类型" })).toBeVisible();
 });
@@ -182,7 +179,6 @@ it.each(["auditor", "projectAdmin"])("shows cost to %s", async (role) => {
 });
 
 it("shows only model usage to an auditor, without the resource tab", async () => {
-  // 即使 URL 是资源用量，审计员也只能看到模型用量。
   const { getOverview } = setup(ROLES.auditor!, true, { ...SEARCH, view: "resources" });
   expect(await screen.findByRole("heading", { name: "模型用量" })).toBeVisible();
   expect(screen.queryByRole("tablist", { name: "用量类型" })).toBeNull();
@@ -203,11 +199,9 @@ it("pages the model report with the cursor kept in the URL", async () => {
       }),
     ),
   );
-  // 总览（合计与费用卡片）不随分页变化。
   expect(getOverview.mock.calls[0]![0]!.query).not.toHaveProperty("page_token");
   await userEvent.click(await screen.findByRole("button", { name: "下一页" }));
   expect(onSearch).toHaveBeenLastCalledWith(expect.objectContaining({ llm_cursor: "cursor-2" }));
-  // 筛选条件变化时回到第一页。
   fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-10-03" } });
   expect(onSearch).toHaveBeenLastCalledWith(
     expect.objectContaining({ to: "2026-10-03", llm_cursor: undefined }),
@@ -242,7 +236,6 @@ it("syncs filters to the URL and exports with the current filters", async () => 
     }),
   );
 
-  // 受控的日期输入由 URL 回写，直接触发 change。
   fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-09-15" } });
   expect(onSearch).toHaveBeenLastCalledWith(
     expect.objectContaining({ view: "llm", from: "2026-09-15", llm_group_by: "model" }),

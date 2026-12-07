@@ -24,47 +24,33 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// 实例操作的错误。
 var (
-	// ErrNotFound 表示集群中找不到对应实例 ID 的 AgentInstance。
-	ErrNotFound = errors.New("agent instance not found")
-	// ErrNoRuntimeClass 表示集群没有 handler 匹配的 RuntimeClass（例如未安装 gVisor）。
-	ErrNoRuntimeClass = errors.New("no runtime class for the requested sandbox runtime")
-	// ErrRegistrySecretForbidden 表示集群内组件的 ServiceAccount 不能写入实例命名空间的 og-registry Secret（模式 B 的 RBAC
-	// 清单早于自定义镜像 CI2 的修正，或模式 A 的 Chart 权限被改动）。只影响使用平台仓库镜像的实例。
+	ErrNotFound                = errors.New("agent instance not found")
+	ErrNoRuntimeClass          = errors.New("no runtime class for the requested sandbox runtime")
 	ErrRegistrySecretForbidden = errors.New("the in-cluster component is not allowed to write the " + RegistrySecretName +
 		" image pull secret; re-apply the RBAC manifest of this cluster (API mode) or upgrade the operator chart")
-	// ErrAttemptSuperseded 表示同一操作的更高命令序号已写入集群，迟到的旧尝试不得修改凭据或实例资源。
 	ErrAttemptSuperseded = errors.New("instance operation attempt superseded by a newer command")
 )
 
-// LabelArch 是节点架构标签（kubelet 设置）。实例使用按单一架构构建的自定义镜像时，Pod 以它选择节点。
 const LabelArch = corev1.LabelArchStable
 
-// DefaultStopGrace 是 Pod 模板的 terminationGracePeriodSeconds。停止时按请求的宽限时间删除 Pod（只能缩短不能延长），
-// 因此模板取各停止请求宽限时间的上限。
+// K8s 删除 Pod 时宽限只能缩短不能延长，模板取各停止宽限的上限。
 const DefaultStopGrace = 120
 
-// WithdrawSuffix 是调度等待超时后撤回启动写回 AgentInstance.Spec.AttemptID 的后缀（<原尝试编号>-withdraw）。
 const WithdrawSuffix = "-withdraw"
 
-// pollInterval 是等待操作结果时读取 AgentInstance 状态的间隔（读取走 informer 缓存）。
 const pollInterval = time.Second
 
-// Cluster 在一个集群上执行实例操作：把期望状态写入 AgentInstance，由 Reconciler 调和为资源，再按尝试编号等待结果。
-// Operator（模式 A）与控制面（模式 B）共用。
 type Cluster struct {
 	c         client.Client
 	apiReader client.Reader
 	logger    *slog.Logger
 }
 
-// NewCluster 创建 Cluster。c 的读取可以走缓存；需要强一致直连确认（如撤回旧尝试与按 UID 清理旧 Pod）时通过 WithAPIReader 注入直连读取器。
 func NewCluster(c client.Client) *Cluster {
 	return &Cluster{c: c, logger: slog.New(slog.DiscardHandler)}
 }
 
-// WithAPIReader 设置绕过 informer 缓存的直连 API 读取器（生产 Operator 传入 mgr.GetAPIReader()）。
 func (k *Cluster) WithAPIReader(r client.Reader) *Cluster {
 	k.apiReader = r
 	return k
@@ -77,13 +63,11 @@ func (k *Cluster) reader() client.Reader {
 	return k.c
 }
 
-// WithLogger 设置日志（兼容路径的告警）。
 func (k *Cluster) WithLogger(l *slog.Logger) *Cluster {
 	k.logger = l
 	return k
 }
 
-// EnsureSpec 是让实例运行所需的期望状态。
 type EnsureSpec struct {
 	AttemptID      string
 	FenceSeq       uint64
@@ -93,37 +77,27 @@ type EnsureSpec struct {
 	Image          string
 	Resources      v1alpha1.InstanceResources
 	SandboxRuntime string
-	// Env 是启动引导变量（含一次性引导令牌）：非空时写入实例的引导 Secret（模式 A）；为空表示控制面已经直接写入（模式 B，
-	// WriteBootstrapSecret）。它不写进 AgentInstance。
-	Env map[string]string
-	// EgressProxy 是出站代理 Service 的地址（实例 Pod 的 DNS 指向它）；为空时实例没有出站。
+	// 非空时写入引导 Secret（模式 A），为空表示模式 B 已由控制面直写；绝不写入 AgentInstance。
+	Env         map[string]string
 	EgressProxy string
-	// Registry 是镜像在平台仓库时的机器人凭据（自定义镜像 CI2）：写入命名空间的 og-registry Secret，Pod 以它拉取。
-	Registry *RegistryCredential
-	// Arch 是镜像的架构（amd64、arm64）：自定义镜像按单一架构构建，Pod 只能调度到该架构的节点（nodeSelector
-	// kubernetes.io/arch）。为空时不限制（标准镜像是多架构的）。
-	Arch string
+	Registry    *RegistryCredential
+	Arch        string
 }
 
-// RegistryCredential 是平台仓库的机器人凭据。
 type RegistryCredential struct {
 	Server   string
 	Username string
 	Password string
 }
 
-// Result 是一次尝试的结果。
 type Result struct {
 	Phase   string
 	Message string
 }
 
-// OK 表示尝试成功。
 func (r Result) OK() bool { return r.Phase != v1alpha1.PhaseFailed }
 
-// Ensure 确保命名空间存在并写入运行中的 AgentInstance：
-//   - 在修改任何凭据 Secret 或 CR 之前先经直连 API 检查：若同一操作已被更高命令序号接管（ErrAttemptSuperseded）或同一尝试已撤回/锁存失败，立即返回不改写；
-//   - 首次创建使用严格仅创建语义（Create），遇 AlreadyExists 直连重读复核；更新已有对象时携带实时 ResourceVersion 乐观锁，遇冲突直连重读复核。
+// 改写 Secret/CR 前直连 API 复核未被接管或已撤回/锁存失败；首建用严格 Create，更新带实时 RV 乐观锁。
 func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInstance, error) {
 	ns, err := RenderNamespace(s.TenantID, s.ProjectID, NamespaceQuota{})
 	if err != nil {
@@ -183,8 +157,7 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 			if !apierrors.IsForbidden(err) {
 				return nil, err
 			}
-			// 兼容一个版本：模式 B 的旧控制面仍把引导变量随 Ensure 下发，而隧道组件没有写入引导 Secret 的权限（只有控制面
-			// 有）。此时退回旧做法写进 spec.bootstrapEnv，由调和器移入 Secret 并从资源中清除。下一个版本删除。
+			// N-1 兼容：旧模式 B 控制面仍下发 Env 且隧道无 Secret 写权限时，退回写 spec.bootstrapEnv 由调和器迁移清除。
 			k.logger.WarnContext(ctx, "not allowed to write the bootstrap secret; falling back to spec.bootstrapEnv "+
 				"(upgrade the control plane so that it writes the secret itself)", "instance_id", s.InstanceID, "error", err)
 			spec.BootstrapEnv = s.Env
@@ -262,10 +235,7 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 	return err
 }
 
-// patchExistingAgentInstance 使用携带实时 ResourceVersion 乐观锁的 JSON Merge Patch 更新已有 AgentInstance：
-//   - 与首次 Create 同属 Update 字段管理操作，任何退出期望规格的平台可选字段（如从单架构自定义镜像切回标准多架构镜像时清空的
-//     nodeSelector、imagePullSecret、runtimeClassName、egressProxy、bootstrapEnv）都会由 MergeFrom 生成显式 null 清除；
-//   - 保留集群侧原有的 spec.storageClassName。
+// 携实时 RV 的 JSON Merge Patch：MergeFrom 对清空的可选字段发显式 null，同时保留集群侧原有 spec.storageClassName。
 func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1alpha1.AgentInstance, desiredSpec v1alpha1.AgentInstanceSpec, instanceID string, fenceSeq uint64) (*v1alpha1.AgentInstance, error) {
 	buildTarget := func(spec v1alpha1.AgentInstanceSpec) (*v1alpha1.AgentInstance, client.Patch) {
 		if spec.StorageClassName == "" {
@@ -313,8 +283,7 @@ func isAlreadyWithdrawnOrLatchedSameAttempt(existing *v1alpha1.AgentInstance, at
 		strings.HasPrefix(existing.Status.Message, MessageUnschedulable)
 }
 
-// FormatFenceSeqAnnotation 将数据库单调围栏序号与写入它的完整 attempt_id 绑定为 "<seq>@<attempt_id>"，
-// 防止混部旧版控制面更新 Spec.AttemptID 后遗留的旧注解序号被误当作新一代实例的序号（D-126）。
+// 绑定为 "<seq>@<attempt_id>"，防混部旧版改写 AttemptID 后遗留的旧注解序号被误认。
 func FormatFenceSeqAnnotation(fenceSeq uint64, attemptID string) string {
 	if fenceSeq == 0 || attemptID == "" {
 		return ""
@@ -322,8 +291,6 @@ func FormatFenceSeqAnnotation(fenceSeq uint64, attemptID string) string {
 	return strconv.FormatUint(fenceSeq, 10) + "@" + attemptID
 }
 
-// FenceSeqForAttempt 仅当 AnnotationFenceSeq 明确绑定于当前对象上的 currentAttemptID 时才返回其序号；
-// 旧版覆盖 AttemptID 留下的陈旧或不匹配注解一律返回 0 退回兼容判定（D-126）。
 func FenceSeqForAttempt(ann map[string]string, currentAttemptID string) uint64 {
 	return fenceSeqForAttempt(ann, currentAttemptID)
 }
@@ -347,15 +314,14 @@ func fenceSeqForAttempt(ann map[string]string, currentAttemptID string) uint64 {
 	return v
 }
 
-// IsOlderSameOperation 报告 incomingAttempt 与 existingAttempt 是否属于同一操作且序号严格更小（始终拒绝，不受围栏序号覆盖）。
+// 同操作更小序号始终拒绝，不受围栏序号覆盖。
 func IsOlderSameOperation(incomingAttempt, existingAttempt string) bool {
 	inOp, inSeq, inOK := parseAttemptSeq(incomingAttempt)
 	curOp, curSeq, curOK := parseAttemptSeq(existingAttempt)
 	return inOK && curOK && inOp == curOp && inSeq < curSeq
 }
 
-// IsSupersededAttempt 始终先拒绝同一操作内更小的尝试编号，再优先按绑定于当前 attempt_id 的数据库单调围栏序号 fenceSeq 判定跨操作因果先后
-// （容忍跨副本时钟偏差），仅在任一方缺少绑定 fenceSeq（如 N-1 混部或历史 CR）时回退到 IsSupersededSameOperation（D-126）。
+// 先拒同操作更小序号，再按绑定 fenceSeq 判跨操作先后（容忍时钟偏差），缺失时回退 ULID 比较。
 func IsSupersededAttempt(incomingAttempt string, incomingFenceSeq uint64, existingAttempt string, existingFenceSeq uint64) bool {
 	if IsOlderSameOperation(incomingAttempt, existingAttempt) {
 		return true
@@ -372,7 +338,6 @@ func IsSupersededAttempt(incomingAttempt string, incomingFenceSeq uint64, existi
 	return IsSupersededSameOperation(incomingAttempt, existingAttempt)
 }
 
-// IsSupersededSameOperation 判断 incomingAttempt 是否已被同一操作的更高命令序号（含对应 -withdraw 后缀）或时间戳更晚的生产操作接管。
 func IsSupersededSameOperation(incomingAttempt, existingAttempt string) bool {
 	inOp, inSeq, inOK := parseAttemptSeq(incomingAttempt)
 	curOp, curSeq, curOK := parseAttemptSeq(existingAttempt)
@@ -382,7 +347,7 @@ func IsSupersededSameOperation(incomingAttempt, existingAttempt string) bool {
 	if inOp == curOp {
 		return inSeq < curSeq
 	}
-	// 生产操作 ID 为 op_<26 位小写 ULID>，前 10 位 Crockford Base32 编码 48 位毫秒时间戳：严格更早的操作不得覆盖后续新操作。
+	// op_ + 前 10 位 ULID 为 48 位毫秒时间戳，更早操作不得覆盖新操作。
 	return ids.Valid(ids.Operation, inOp) && ids.Valid(ids.Operation, curOp) && inOp[:13] < curOp[:13]
 }
 
@@ -399,8 +364,6 @@ func parseAttemptSeq(attemptID string) (string, int64, bool) {
 	return base[:dot], seq, true
 }
 
-// unknownSpecField 判断因 CRD 未声明 spec.<field> 而被 API Server 拒绝（含 server-side apply 的 field not declared in schema
-// 与严格字段校验下 Create / Merge Patch 的 strict decoding error: unknown field "spec.<field>"）。
 func unknownSpecField(err error, field string) bool {
 	if err == nil {
 		return false
@@ -410,13 +373,10 @@ func unknownSpecField(err error, field string) bool {
 		strings.Contains(msg, `unknown field "spec.`+field+`"`)
 }
 
-// runtimeClassFor 把沙箱运行时（CRI handler，例如 runsc）映射为集群中的 RuntimeClass；空值与 runc 使用集群默认。
 func (k *Cluster) runtimeClassFor(ctx context.Context, handler string) (string, error) {
 	return RuntimeClassFor(ctx, k.c, handler)
 }
 
-// RuntimeClassFor 把沙箱运行时（CRI handler，例如 runsc）映射为集群中的 RuntimeClass；空值与 runc 使用集群默认
-// （实例与构建 Pod 共用）。
 func RuntimeClassFor(ctx context.Context, c client.Reader, handler string) (string, error) {
 	if handler == "" || handler == "runc" {
 		return "", nil
@@ -432,7 +392,7 @@ func RuntimeClassFor(ctx context.Context, c client.Reader, handler string) (stri
 		}
 		handlers = append(handlers, rc.Handler)
 	}
-	// kata-runtime 是 kata 沙箱等级的统一名字；kata-deploy 安装的集群用 kata-qemu、kata-clh 等 handler。
+	// kata-deploy 使用 kata-qemu、kata-clh 等 handler 名，需按前缀兼容。
 	if handler == domain.SandboxRuntimeFor("kata") {
 		if h := domain.PreferredKataHandler(handlers); h != "" {
 			for _, rc := range list.Items {
@@ -445,20 +405,15 @@ func RuntimeClassFor(ctx context.Context, c client.Reader, handler string) (stri
 	return "", fmt.Errorf("%w %q", ErrNoRuntimeClass, handler)
 }
 
-// Stop 经直连 API 查找实例并将期望状态改为停止（StatefulSet 缩到 0，卷保留），再按 grace 安全删除属于本次停止的旧 Pod。
 func (k *Cluster) Stop(ctx context.Context, instanceID, attemptID string, grace time.Duration) (*v1alpha1.AgentInstance, error) {
 	return k.StopWithFence(ctx, instanceID, attemptID, "", 0, grace)
 }
 
-// StopWithExpectedRun 与 Stop 相同，但在乐观锁冲突重试循环的每一次读取后都对当前要 Patch 的同一份 CR 复核 expectedRunOpID，
-// 防止第一次 Patch 冲突后新一代 Ensure 已推进 CR 时误把新一代 CR 改为 Running=false（D-126）。
 func (k *Cluster) StopWithExpectedRun(ctx context.Context, instanceID, attemptID, expectedRunOpID string, grace time.Duration) (*v1alpha1.AgentInstance, error) {
 	return k.StopWithFence(ctx, instanceID, attemptID, expectedRunOpID, 0, grace)
 }
 
-// StopWithFence 在乐观锁冲突重试循环的每一次读取后先校验 expectedRunOpID，再按数据库单调 fenceSeq（兼容回退 ULID）判定先后：
-//   - 若实时 CR 已切换到不同运行代次，优先返回 provider.ErrStaleStop（使控制器清除本次未决标记）；
-//   - 若 Stop 携带权威 fenceSeq 或精确命中当前运行代次，绝不因控制面多副本毫秒级时钟偏差被误判过期（D-126）。
+// 每次 409 重试均重检 expectedRunOpID（已切代次返 ErrStaleStop）再按 fenceSeq 判先后，防误停新一代 CR。
 func (k *Cluster) StopWithFence(ctx context.Context, instanceID, attemptID, expectedRunOpID string, fenceSeq uint64, grace time.Duration) (*v1alpha1.AgentInstance, error) {
 	for {
 		ai, err := k.findDirect(ctx, instanceID)
@@ -474,7 +429,6 @@ func (k *Cluster) StopWithFence(ctx context.Context, instanceID, attemptID, expe
 				liveBase = b
 			}
 		}
-		// 优先校验期望运行代次：在 409 乐观锁冲突后重读到新一代运行 CR 时，无论生产 ULID 顺序如何都必须明确回报 STALE_STOP（D-126）。
 		if expectedRunOpID != "" && ai.Spec.Running && liveBase != "" && liveBase != expectedRunOpID {
 			return ai, fmt.Errorf("%w: instance %s is running %s (expected %s)", provider.ErrStaleStop, instanceID, liveBase, expectedRunOpID)
 		}
@@ -487,7 +441,7 @@ func (k *Cluster) StopWithFence(ctx context.Context, instanceID, attemptID, expe
 		case fenceSeq > 0 && existingSeq > 0:
 			superseded = fenceSeq < existingSeq
 		case targetsLiveRun:
-			// Stop 精确瞄准当前正在运行的代次且不是同操作的更旧尝试：绝不因另一副本时钟早 1ms 拒绝合法 Stop（D-126）。
+			// 精确命中当前运行代次且非同操作旧尝试，不因多副本时钟偏差误拒合法 Stop。
 			superseded = false
 		default:
 			superseded = IsSupersededSameOperation(attemptID, ai.Spec.AttemptID)
@@ -533,9 +487,7 @@ func (k *Cluster) StopWithFence(ctx context.Context, instanceID, attemptID, expe
 	}
 }
 
-// WithdrawAttempt 通过直连 API 读取核对期望尝试编号、运行意图与乐观锁资源版本，撤回未调度的启动（StatefulSet 缩到 0，卷保留）：
-//   - 若实时 API 中当前资源已停止或已被更新的尝试（如新一次 Ensure）接替，即使本地 informer 缓存滞后也绝不覆盖新启动或误删新 Pod；
-//   - 显式删除旧 Pod 前先从直连 API 读取当前 Pod UID，再复核实时 CR 仍处于本次 withdrawAttemptID 且未恢复运行，并以 UID 前置条件约束 Delete。
+// 直连 API 按 RV 撤回未调度启动；删旧 Pod 前取 UID 并复核实时 CR 仍在 withdrawAttemptID，防误删新 Pod。
 func (k *Cluster) WithdrawAttempt(ctx context.Context, instanceID, expectedAttemptID, resourceVersion, withdrawAttemptID string) (*v1alpha1.AgentInstance, bool, error) {
 	for {
 		ai, err := k.findDirect(ctx, instanceID)
@@ -562,8 +514,7 @@ func (k *Cluster) WithdrawAttempt(ctx context.Context, instanceID, expectedAttem
 			if ai.Annotations == nil {
 				ai.Annotations = map[string]string{}
 			}
-			// 在同一乐观锁 Patch 中将已核验的数据库围栏序号重新绑定到 withdrawAttemptID，
-			// 避免后续更高 fence_seq 但 ULID 早 1ms 的合法 Ensure 退回时间戳比较被误拒（D-126）。
+			// 重绑定围栏序号至 withdrawAttemptID，防止后续高 fence_seq 但时钟早的合法 Ensure 退回 ULID 比较被误拒。
 			ai.Annotations[AnnotationFenceSeq] = FormatFenceSeqAnnotation(existingFenceSeq, withdrawAttemptID)
 		} else {
 			delete(ai.Annotations, AnnotationFenceSeq)
@@ -611,13 +562,11 @@ func (k *Cluster) deleteStoppedPod(ctx context.Context, instanceID, namespace, n
 			initialUID = pod.UID
 			pinned = true
 		} else if pod.UID != initialUID {
-			// 原目标 Pod 已消失并被同名新 Pod 替代：绝不触碰替代 Pod。
 			return nil
 		}
 
-		// 先取得待删 Pod 的 UID 与 ResourceVersion，再通过直连 API 确认 AgentInstance 仍停留在本次 expectedStoppedAttemptID（Running=false）：
-		// 根据线性一致性，任何属于后续新尝试（如 op.2）的替代 Pod 只能在 AgentInstance 离开 expectedStoppedAttemptID 之后创建，
-		// 同时叠加 UID + ResourceVersion 前置条件，确保真实 apiserver 与测试客户端都不会误删替代 Pod。
+		// 线性一致性顺序：先读 Pod UID/RV，再直连确认 CR 仍在 expectedStoppedAttemptID（Running=false），
+		// 后续新尝试的替代 Pod 只能在此后创建；叠加 UID+RV 前置条件防误删。
 		liveAI, err := k.findDirect(ctx, instanceID)
 		if errors.Is(err, ErrNotFound) {
 			return nil
@@ -653,16 +602,11 @@ func (k *Cluster) deleteStoppedPod(ctx context.Context, instanceID, namespace, n
 	}
 }
 
-// Delete 经直连 API 查找并按尝试序号保护地删除 AgentInstance：
-//   - 若实时 CR 已属于同一操作的更高命令序号（例如重建已进入新一轮 Ensure），返回 ErrAttemptSuperseded 保护新一代 CR 与 PVC；
-//   - 删除请求携带已核对的 UID 与 ResourceVersion 前置条件（前台级联删除保证 StatefulSet、Pod 与 PVC 都删除后才消失），发生冲突时重新读取判断。
-//
-// 已不存在时返回 nil。
+// 直连 API 按尝试序号保护执行前台级联删除（带 UID+RV 前置条件）；已被更高尝试接管返 ErrAttemptSuperseded。
 func (k *Cluster) Delete(ctx context.Context, instanceID, attemptID string) error {
 	return k.DeleteWithFence(ctx, instanceID, attemptID, 0)
 }
 
-// DeleteWithFence 与 Delete 相同，优先按数据库单调围栏序号 fenceSeq 判定删除是否已被更新指令覆盖（D-126）。
 func (k *Cluster) DeleteWithFence(ctx context.Context, instanceID, attemptID string, fenceSeq uint64) error {
 	for {
 		ai, err := k.findDirect(ctx, instanceID)
@@ -698,8 +642,6 @@ func (k *Cluster) DeleteWithFence(ctx context.Context, instanceID, attemptID str
 	}
 }
 
-// WaitResult 等待 AgentInstance 回报 attemptID 的结果，直到 ctx 结束。progress 非空时，期望状态仍是这次尝试、结果未定时
-// 以当前阶段与消息调用它（每次轮询一次）。
 func (k *Cluster) WaitResult(ctx context.Context, instanceID, attemptID string, progress func(*v1alpha1.AgentInstance)) (Result, error) {
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
@@ -722,8 +664,7 @@ func (k *Cluster) WaitResult(ctx context.Context, instanceID, attemptID string, 
 	}
 }
 
-// WaitStopped 经直连 API 等待 Stop 或撤回指令对应的尝试结算，或确认 AgentInstance 在真实 apiserver 中确已消失
-// （绕过滞后或尚未同步的 informer 缓存，防止缓存未命中时误报 Stopped，并同时要求 Spec.AttemptID 匹配）。
+// 须经直连 API 绕过 informer 缓存，防缓存滞后/未命中时误报 Stopped，且要求 Spec.AttemptID 匹配。
 func (k *Cluster) WaitStopped(ctx context.Context, instanceID, attemptID string) (Result, error) {
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
@@ -746,7 +687,6 @@ func (k *Cluster) WaitStopped(ctx context.Context, instanceID, attemptID string)
 	}
 }
 
-// WaitGone 经直连 API 等待 AgentInstance 被删除。
 func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
@@ -764,12 +704,10 @@ func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 	}
 }
 
-// Find 按实例 ID 标签查找 AgentInstance（Stop / Delete 消息不带租户与项目，因此跨命名空间查找）。
 func (k *Cluster) Find(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {
 	return findByLabel(ctx, k.c, instanceID)
 }
 
-// FindDirect 绕过 informer 缓存直连 apiserver 按实例 ID 标签查找 AgentInstance。
 func (k *Cluster) FindDirect(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {
 	return k.findDirect(ctx, instanceID)
 }
@@ -789,7 +727,6 @@ func findByLabel(ctx context.Context, r client.Reader, instanceID string) (*v1al
 	return &list.Items[0], nil
 }
 
-// List 返回集群中全部由 OpenGent 管理的实例。
 func (k *Cluster) List(ctx context.Context) ([]v1alpha1.AgentInstance, error) {
 	list := &v1alpha1.AgentInstanceList{}
 	if err := k.c.List(ctx, list, client.MatchingLabels{LabelManagedBy: ManagedBy}); err != nil {
@@ -798,7 +735,6 @@ func (k *Cluster) List(ctx context.Context) ([]v1alpha1.AgentInstance, error) {
 	return list.Items, nil
 }
 
-// Dial 连到实例 Pod 的端口（Runtime Agent 的 mTLS 端口）。调用方需能直达 Pod 网络（Operator 在集群内运行）。
 func (k *Cluster) Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
 	ai, err := k.Find(ctx, instanceID)
 	if err != nil {

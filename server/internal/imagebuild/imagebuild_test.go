@@ -37,7 +37,6 @@ const (
 	pushToken = "push-token-0123456789abcdef"
 )
 
-// testRegistry 是记录 Authorization 头的内存仓库。
 type testRegistry struct {
 	host string
 	auth sync.Map
@@ -58,7 +57,6 @@ func newTestRegistry(t *testing.T) *testRegistry {
 	return r
 }
 
-// pushBase 推送一个两层的基础镜像（linux/amd64），返回按 digest 的引用。
 func (r *testRegistry) pushBase(t *testing.T) (string, v1.Image) {
 	t.Helper()
 	img, err := random.Image(1024, 2)
@@ -130,7 +128,6 @@ func TestExtractOCILayoutRejectsUnexpectedEntries(t *testing.T) {
 	}
 }
 
-// connectProxy 是只支持 CONNECT 的测试代理（与出站代理相同），记录请求的目标。
 func connectProxy(t *testing.T, deny string) (string, *atomic.Int32) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")

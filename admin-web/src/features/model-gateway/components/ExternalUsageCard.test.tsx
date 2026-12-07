@@ -159,7 +159,6 @@ it("reads the supported backend figures and labels them as backend reported", as
   const usage = await screen.findByTestId("external-usage");
   expect(within(usage).getByText(/标准费用 0\.75 美元 · 实际扣除 0\.375 美元/)).toBeInTheDocument();
   expect(within(usage).getByText(/后端版本与锁定版本不同/)).toBeInTheDocument();
-  // a failed read shows its class, not an error page
   expect(await screen.findByText("后端拒绝了凭据；更新凭据前不再读取")).toBeInTheDocument();
   expect(spies.quota).toHaveBeenCalledWith({ path: { provider: "mgw_s2a" } });
   const badges = screen.getByRole("list", { name: "管理能力" });

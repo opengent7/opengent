@@ -25,10 +25,6 @@ type ImageVerificationCardProps = { tenant: string; image: CustomImage };
 
 const DEFAULT_CLASS = "__default__";
 
-/**
- * 在线验证设置（plan-custom-images.md 6.3）：验证实例所在的项目、所有者（该项目的成员）与规格（缺省为项目默认规格）。
- * 项目与所有者同时设置或同时为空；未设置时项目自用镜像用该项目与构建发起人验证，租户公用镜像跳过在线验证。
- */
 export function ImageVerificationCard({ tenant, image }: ImageVerificationCardProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const initial: Required<ImageVerification> = {
@@ -66,7 +62,6 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
           ...(value.instance_class ? { instance_class: value.instance_class } : {}),
         };
   const dirty = JSON.stringify(value) !== JSON.stringify(initial);
-  // 项目与所有者同时设置或同时为空（规格依赖两者）。
   const valid =
     (value.owner_id === "" && (fixedProject !== undefined || value.project_id === "")) ||
     (projectId !== "" && value.owner_id !== "");

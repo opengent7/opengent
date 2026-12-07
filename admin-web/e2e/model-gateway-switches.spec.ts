@@ -3,7 +3,6 @@ import { expect, test } from "@playwright/test";
 import { mockApi } from "./mockApi";
 import { mockModelGateway } from "./mockModelGateway";
 
-// 模型网关已确认默认做法的管理员开关（D-084 第 90、91、92、148、150、151、152、155 项）。
 test.describe("model gateway switches", () => {
   test("super admin changes the model gateway platform settings", async ({ page }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
@@ -113,7 +112,6 @@ test.describe("model gateway switches", () => {
     await page.getByRole("option", { name: "自定义镜像", exact: true }).click();
     await expect(page).toHaveURL(/group_by=custom_image/);
     const row = page.getByRole("row", { name: /Web toolchain cim_web/ });
-    // 只有镜像构建（分钟）与镜像存储两列
     await expect(row.getByRole("cell")).toHaveText(["Web toolchaincim_web", "30", "4"]);
     await expect(page.getByText(/按自定义镜像分组时只统计镜像构建与镜像存储/)).toBeVisible();
     await expect.poll(() => state.usageRequests.at(-1)?.params.group_by).toBe("custom_image");

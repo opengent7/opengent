@@ -8,22 +8,18 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// DefaultImageGCInterval 是节点侧镜像回收的间隔。
 const DefaultImageGCInterval = time.Hour
 
-// ImagePruner 回收节点上不再使用的实例镜像（*docker.Provider：租户镜像 LRU；*systemd.Provider：展平 rootfs 引用计数）。
 type ImagePruner interface {
 	PruneImages(ctx context.Context, now time.Time) ([]string, error)
 }
 
-// ImageReclaimer 定期回收节点上的实例镜像（自定义镜像 CI5，plan-custom-images.md 5.3"节点侧"）。
 type ImageReclaimer struct {
 	Source   ImagePruner
 	Interval time.Duration
 	Logger   *slog.Logger
 }
 
-// Run 启动 10 分钟后回收一次，之后按间隔回收，直到 ctx 结束。
 func (r *ImageReclaimer) Run(ctx context.Context) {
 	interval := r.Interval
 	if interval <= 0 {
@@ -42,7 +38,6 @@ func (r *ImageReclaimer) Run(ctx context.Context) {
 	}
 }
 
-// Once 回收一次；失败只记日志，下一轮重试。
 func (r *ImageReclaimer) Once(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -55,16 +50,12 @@ func (r *ImageReclaimer) Once(ctx context.Context) {
 	}
 }
 
-// ImageGCPolicy 是控制面下发的节点镜像回收阈值（平台设置 image_build.node_image_gc，第 78 项）。零值字段表示使用默认值。
 type ImageGCPolicy struct {
-	// Docker 节点：最近使用后至少保留的时间、未使用超过该时间即删除、未使用镜像的合计上限。
 	MinIdle, MaxIdle time.Duration
 	MaxCacheBytes    int64
-	// SSH 节点：展平 rootfs 不再被引用后保留的时间。
-	RootfsTTL time.Duration
+	RootfsTTL        time.Duration
 }
 
-// ImageGCPolicyFromProto 转换节点设置中的回收阈值；负值按 0（默认值）处理。
 func ImageGCPolicyFromProto(m *tunnelv1.NodeImageGC) ImageGCPolicy {
 	sec := func(v int64) time.Duration { return time.Duration(max(v, 0)) * time.Second }
 	return ImageGCPolicy{
@@ -73,10 +64,8 @@ func ImageGCPolicyFromProto(m *tunnelv1.NodeImageGC) ImageGCPolicy {
 	}
 }
 
-// SetImageGC 设置应用回收阈值的函数（Docker：租户镜像 LRU；SSH：rootfs 保留时间）。
 func (a *Agent) SetImageGC(apply func(ImageGCPolicy)) { a.imageGC = apply }
 
-// applyNodeSettings 应用控制面下发的节点设置。设置只保存在内存中：重连后控制面按摘要重新下发。
 func (a *Agent) applyNodeSettings(m *tunnelv1.NodeSettings) {
 	if a.imageGC == nil || m.GetImageGc() == nil {
 		return

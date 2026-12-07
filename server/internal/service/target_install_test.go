@@ -11,7 +11,6 @@ import (
 //nolint:gosec // Synthetic token and executable mocks confined to t.TempDir verify the generated shell command.
 func TestInstallCommandKeepsTokenOutOfArguments(t *testing.T) {
 	dir := t.TempDir()
-	// The fake installer verifies both the file permissions and contents; argv is saved separately.
 	script := `#!/bin/sh
 printf '%s\n' "$@" > "$INSTALL_TEST_DIR/args"
 while [ "$#" -gt 0 ]; do
@@ -63,14 +62,12 @@ done
 
 //nolint:gosec // Synthetic token and executable mock confined to t.TempDir verify the generated shell command.
 func TestKubernetesInstallCommandRunsHelmWithTokenFile(t *testing.T) {
-	// The fake helm saves argv and the contents of the --set-file source.
 	script := `#!/bin/sh
 printf '%s\n' "$@" > "$INSTALL_TEST_DIR/args"
 for a in "$@"; do
  case "$a" in registration.token=*) f="${a#registration.token=}"; cat "$f" > "$INSTALL_TEST_DIR/token";; esac
 done
 `
-	// The fake curl records its arguments and writes a chart to the -o target.
 	curl := `#!/bin/sh
 printf '%s\n' "$@" > "$INSTALL_TEST_DIR/curl-args"
 while [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then printf chart > "$2"; fi; shift; done
@@ -87,9 +84,7 @@ while [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then printf chart > "$2"; fi; shift; 
 		install InstallInfo
 		chart   string
 	}{
-		// 默认：Gateway 随镜像提供的同版本 Chart，不需要 --version。
 		{"gateway chart", base, "/opengent-operator.tgz\n--namespace"},
-		// 覆盖为其他 Chart 地址时固定为控制面的版本。
 		{"configured chart", mirror, "opengent-operator\noci://registry.example/charts/opengent-operator\n--version\n0.2.0\n--namespace"},
 	}
 	for _, c := range cases {

@@ -103,21 +103,17 @@ describe("RouteGroupEditorSheet", () => {
     const user = userEvent.setup();
     const { update } = setup();
 
-    // Expand advanced section to observe sink control
     await user.click(screen.getByRole("button", { name: /高级选项/ }));
     expect(screen.getByText("限流后顺序")).toBeVisible();
 
-    // Switch to fastest -> live hint updates, sink stays visible
     await user.click(screen.getByRole("button", { name: "速度优先" }));
     expect(screen.getByText(/首内容延迟（TTFT）与输出速度（TPS）/)).toBeVisible();
     expect(screen.getByText("限流后顺序")).toBeVisible();
 
-    // Switch to manual -> sink hidden, rules paused notice shown
     await user.click(screen.getByRole("button", { name: "手动指定" }));
     expect(screen.queryByText("限流后顺序")).not.toBeInTheDocument();
     expect(screen.getByText(/手动指定模式下直接发往所选成员/)).toBeVisible();
 
-    // Pick second member as manual active and Save & Publish
     await user.click(screen.getByRole("button", { name: "设为当前" }));
     await user.click(screen.getByRole("button", { name: "保存并发布" }));
 
@@ -150,7 +146,6 @@ describe("RouteGroupEditorSheet", () => {
       </QueryClientProvider>,
     );
 
-    // Simulate background refetch advancing draft_version from 2 to 5 while sheet stays open.
     rerender(
       <QueryClientProvider client={client}>
         <RouteGroupEditorSheet

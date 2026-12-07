@@ -12,7 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ListTargets 返回调用者可见的机器。
 func (a *API) ListTargets(ctx context.Context, req gen.ListTargetsRequestObject) (gen.ListTargetsResponseObject, error) {
 	vs, err := a.Targets.List(ctx, deref(req.Params.ProjectId))
 	if err != nil {
@@ -29,7 +28,6 @@ func (a *API) ListTargets(ctx context.Context, req gen.ListTargetsRequestObject)
 	return resp, nil
 }
 
-// CreateTarget 接入机器。
 func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObject) (gen.CreateTargetResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -71,7 +69,6 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 	return gen.CreateTarget201JSONResponse(dto), nil
 }
 
-// GetTarget 返回机器详情。
 func (a *API) GetTarget(ctx context.Context, req gen.GetTargetRequestObject) (gen.GetTargetResponseObject, error) {
 	v, err := a.Targets.Get(ctx, req.Target)
 	if err != nil {
@@ -84,7 +81,6 @@ func (a *API) GetTarget(ctx context.Context, req gen.GetTargetRequestObject) (ge
 	return gen.GetTarget200JSONResponse(dto), nil
 }
 
-// UpdateTarget 修改机器。
 func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObject) (gen.UpdateTargetResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -159,7 +155,6 @@ func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObjec
 	return gen.UpdateTarget200JSONResponse(dto), nil
 }
 
-// DeleteTarget 删除机器。
 func (a *API) DeleteTarget(ctx context.Context, req gen.DeleteTargetRequestObject) (gen.DeleteTargetResponseObject, error) {
 	if err := a.Targets.Delete(ctx, req.Target); err != nil {
 		return nil, err
@@ -167,7 +162,6 @@ func (a *API) DeleteTarget(ctx context.Context, req gen.DeleteTargetRequestObjec
 	return gen.DeleteTarget204Response{}, nil
 }
 
-// SetTargetVisibility 设置可见范围。
 func (a *API) SetTargetVisibility(ctx context.Context, req gen.SetTargetVisibilityRequestObject) (gen.SetTargetVisibilityResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -183,7 +177,6 @@ func (a *API) SetTargetVisibility(ctx context.Context, req gen.SetTargetVisibili
 	return gen.SetTargetVisibility200JSONResponse(dto), nil
 }
 
-// CreateSSHInstall 经 SSH 代为安装 Node Agent（202）。
 func (a *API) CreateSSHInstall(ctx context.Context, req gen.CreateSSHInstallRequestObject) (gen.CreateSSHInstallResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -203,7 +196,6 @@ func (a *API) CreateSSHInstall(ctx context.Context, req gen.CreateSSHInstallRequ
 	return gen.CreateSSHInstall202JSONResponse(sshInstallDTO(rec)), nil
 }
 
-// GetSSHInstall 返回经 SSH 安装的进度。
 func (a *API) GetSSHInstall(ctx context.Context, req gen.GetSSHInstallRequestObject) (gen.GetSSHInstallResponseObject, error) {
 	rec, err := a.Targets.GetSSHInstall(ctx, req.Target, req.Install)
 	if err != nil {
@@ -221,7 +213,6 @@ func sshInstallDTO(r service.SSHInstallView) gen.SSHInstall {
 	}
 }
 
-// CreateRegistrationToken 生成注册令牌与安装命令。
 func (a *API) CreateRegistrationToken(ctx context.Context, req gen.CreateRegistrationTokenRequestObject) (gen.CreateRegistrationTokenResponseObject, error) {
 	t, err := a.Targets.CreateRegistrationToken(ctx, req.Target)
 	if err != nil {
@@ -230,7 +221,6 @@ func (a *API) CreateRegistrationToken(ctx context.Context, req gen.CreateRegistr
 	return gen.CreateRegistrationToken201JSONResponse{Token: t.Token, ExpiresAt: t.ExpiresAt, InstallCommand: t.InstallCommand}, nil
 }
 
-// ListTargetNodes 返回节点。
 func (a *API) ListTargetNodes(ctx context.Context, req gen.ListTargetNodesRequestObject) (gen.ListTargetNodesResponseObject, error) {
 	nodes, err := a.Targets.ListNodes(ctx, req.Target)
 	if err != nil {
@@ -247,7 +237,6 @@ func (a *API) ListTargetNodes(ctx context.Context, req gen.ListTargetNodesReques
 	return resp, nil
 }
 
-// DeleteTargetNode 移除节点。
 func (a *API) DeleteTargetNode(ctx context.Context, req gen.DeleteTargetNodeRequestObject) (gen.DeleteTargetNodeResponseObject, error) {
 	if err := a.Targets.DeleteNode(ctx, req.Target, req.Node); err != nil {
 		return nil, err
@@ -255,7 +244,6 @@ func (a *API) DeleteTargetNode(ctx context.Context, req gen.DeleteTargetNodeRequ
 	return gen.DeleteTargetNode204Response{}, nil
 }
 
-// CordonNode 封锁节点。
 func (a *API) CordonNode(ctx context.Context, req gen.CordonNodeRequestObject) (gen.CordonNodeResponseObject, error) {
 	dto, err := a.nodeOp(ctx, req.Target, req.Node, "cordon")
 	if err != nil {
@@ -264,7 +252,6 @@ func (a *API) CordonNode(ctx context.Context, req gen.CordonNodeRequestObject) (
 	return gen.CordonNode200JSONResponse(dto), nil
 }
 
-// UncordonNode 解除封锁。
 func (a *API) UncordonNode(ctx context.Context, req gen.UncordonNodeRequestObject) (gen.UncordonNodeResponseObject, error) {
 	dto, err := a.nodeOp(ctx, req.Target, req.Node, "uncordon")
 	if err != nil {
@@ -273,7 +260,6 @@ func (a *API) UncordonNode(ctx context.Context, req gen.UncordonNodeRequestObjec
 	return gen.UncordonNode200JSONResponse(dto), nil
 }
 
-// DrainNode 排空节点。
 func (a *API) DrainNode(ctx context.Context, req gen.DrainNodeRequestObject) (gen.DrainNodeResponseObject, error) {
 	dto, err := a.nodeOp(ctx, req.Target, req.Node, "drain")
 	if err != nil {
@@ -358,7 +344,6 @@ func sandboxCheckDTO(c provider.SandboxCheck) gen.SandboxCheck {
 	return out
 }
 
-// sandboxOptionsIn 把请求中的驱动选项转为键值（空值不保存）；按驱动的校验在 domain。
 func sandboxOptionsIn(o *gen.SandboxTargetOptions) map[string]string {
 	out := map[string]string{}
 	if o == nil {
@@ -398,7 +383,6 @@ func sandboxCredentialDTO(v *service.SandboxCredentialView) gen.SandboxCredentia
 	return gen.SandboxCredential{KeyLast4: v.KeyLast4, Check: sandboxCheckDTO(v.Check), UpdatedAt: v.UpdatedAt}
 }
 
-// ListSandboxDrivers 返回可用的沙箱平台驱动。
 func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRequestObject) (gen.ListSandboxDriversResponseObject, error) {
 	drivers, err := a.Targets.ListSandboxDrivers(ctx)
 	if err != nil {
@@ -430,7 +414,6 @@ func egressModesDTO(modes []string) []gen.SandboxEgressMode {
 	return out
 }
 
-// GetTargetEgressTranslation 返回沙箱目标的原生出站策略预览（M7-6）。
 func (a *API) GetTargetEgressTranslation(ctx context.Context, req gen.GetTargetEgressTranslationRequestObject) (gen.GetTargetEgressTranslationResponseObject, error) {
 	v, err := a.Targets.EgressTranslation(ctx, req.Target, deref(req.Params.ProjectId))
 	if err != nil {
@@ -457,7 +440,6 @@ func (a *API) GetTargetEgressTranslation(ctx context.Context, req gen.GetTargetE
 	return gen.GetTargetEgressTranslation200JSONResponse(out), nil
 }
 
-// SetTargetSandboxCredential 填写或更换沙箱平台的 API Key。
 func (a *API) SetTargetSandboxCredential(ctx context.Context, req gen.SetTargetSandboxCredentialRequestObject) (gen.SetTargetSandboxCredentialResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -469,7 +451,6 @@ func (a *API) SetTargetSandboxCredential(ctx context.Context, req gen.SetTargetS
 	return gen.SetTargetSandboxCredential200JSONResponse(sandboxCredentialDTO(v)), nil
 }
 
-// GetTargetSandboxCredential 返回沙箱平台凭据摘要。
 func (a *API) GetTargetSandboxCredential(ctx context.Context, req gen.GetTargetSandboxCredentialRequestObject) (gen.GetTargetSandboxCredentialResponseObject, error) {
 	v, err := a.Targets.GetSandboxCredential(ctx, req.Target)
 	if err != nil {
@@ -478,7 +459,6 @@ func (a *API) GetTargetSandboxCredential(ctx context.Context, req gen.GetTargetS
 	return gen.GetTargetSandboxCredential200JSONResponse(sandboxCredentialDTO(v)), nil
 }
 
-// VerifyTargetSandboxCredential 重新校验沙箱平台凭据。
 func (a *API) VerifyTargetSandboxCredential(ctx context.Context, req gen.VerifyTargetSandboxCredentialRequestObject) (gen.VerifyTargetSandboxCredentialResponseObject, error) {
 	v, err := a.Targets.VerifySandboxCredential(ctx, req.Target)
 	if err != nil {
@@ -539,7 +519,6 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 	return out, nil
 }
 
-// SetTargetK8sCredential 填写或更换 K8s API 直连凭据。
 func (a *API) SetTargetK8sCredential(ctx context.Context, req gen.SetTargetK8sCredentialRequestObject) (gen.SetTargetK8sCredentialResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -555,7 +534,6 @@ func (a *API) SetTargetK8sCredential(ctx context.Context, req gen.SetTargetK8sCr
 	return gen.SetTargetK8sCredential200JSONResponse(a.k8sCredentialDTO(ctx, v)), nil
 }
 
-// GetTargetK8sCredential 返回 K8s API 直连凭据摘要。
 func (a *API) GetTargetK8sCredential(ctx context.Context, req gen.GetTargetK8sCredentialRequestObject) (gen.GetTargetK8sCredentialResponseObject, error) {
 	v, err := a.Targets.GetK8sCredential(ctx, req.Target)
 	if err != nil {
@@ -564,7 +542,6 @@ func (a *API) GetTargetK8sCredential(ctx context.Context, req gen.GetTargetK8sCr
 	return gen.GetTargetK8sCredential200JSONResponse(a.k8sCredentialDTO(ctx, v)), nil
 }
 
-// VerifyTargetK8sCredential 重新校验 K8s API 直连凭据。
 func (a *API) VerifyTargetK8sCredential(ctx context.Context, req gen.VerifyTargetK8sCredentialRequestObject) (gen.VerifyTargetK8sCredentialResponseObject, error) {
 	v, err := a.Targets.VerifyK8sCredential(ctx, req.Target)
 	if err != nil {
@@ -573,7 +550,6 @@ func (a *API) VerifyTargetK8sCredential(ctx context.Context, req gen.VerifyTarge
 	return gen.VerifyTargetK8sCredential200JSONResponse(a.k8sCredentialDTO(ctx, v)), nil
 }
 
-// GetTargetK8sRbac 返回 K8s API 直连的最小权限 RBAC 清单。
 func (a *API) GetTargetK8sRbac(ctx context.Context, req gen.GetTargetK8sRbacRequestObject) (gen.GetTargetK8sRbacResponseObject, error) {
 	m, err := a.Targets.K8sRBACManifest(ctx, req.Target)
 	if err != nil {
@@ -600,7 +576,6 @@ func (a *API) k8sCredentialDTO(ctx context.Context, v *service.K8sCredentialView
 	}
 }
 
-// k8sWarnings 返回凭据校验的告警：message 按 Accept-Language 本地化（未登记文案的代码沿用校验时的原文），原文放在 detail。
 func (a *API) k8sWarnings(ctx context.Context, ws []service.K8sCheckWarning) []gen.K8sCredentialWarning {
 	out := make([]gen.K8sCredentialWarning, 0, len(ws))
 	for _, w := range ws {

@@ -1,7 +1,3 @@
-// Command specrewrite 把 openapi.yaml 中的 ":action" 路径改写为内部路由路径，
-// 生成只供 oapi-codegen 使用的中间文件。对外契约保持不变（见 internal/http/actionpath）。
-//
-// 用法：go run ./internal/tools/specrewrite <输入> <输出>
 package main
 
 import (
@@ -52,7 +48,6 @@ func run(in, out string) error {
 	return os.WriteFile(out, data, 0o600) //nolint:gosec // 同上
 }
 
-// mapValue 返回映射节点中指定键对应的值节点。
 func mapValue(m *yaml.Node, key string) *yaml.Node {
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {

@@ -29,7 +29,6 @@ type Project = components["schemas"]["Project"];
 
 type ProjectOverviewTabProps = { tenant: string; project: Project };
 
-/** 项目概要：名称与描述（项目管理员可改）；归档 / 恢复 / 删除（租户管理员）。 */
 export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["projects", "common"]);

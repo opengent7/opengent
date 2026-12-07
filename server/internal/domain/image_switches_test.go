@@ -9,7 +9,6 @@ import (
 )
 
 func TestImagePolicySwitchDefaults(t *testing.T) {
-	// 旧数据（没有开关键）与空输入都取已确认的默认值，已有部署的行为不变。
 	for _, raw := range []string{"", "{}", `{"require_project_approval":false,"scan_block_severity":"HIGH"}`} {
 		p, err := ParseImagePolicy([]byte(raw))
 		if err != nil {
@@ -25,7 +24,6 @@ func TestImagePolicySwitchDefaults(t *testing.T) {
 }
 
 func TestImagePolicySwitchParseLenient(t *testing.T) {
-	// 未知键忽略；已知开关的未知取值（较新版本增加的取值）与超出范围的等待时长取默认值，不让读取失败。
 	raw := `{"build_before_approval":false,"secret_scan_scope":"files_only","verification_mode":"sampled",
 		"require_tenant_image_verification":true,"blocked_runtime_action":"pause","blocked_runtime_grace_hours":99999,
 		"upgrade_when_image_not_ready":"wait","revision_rollout":"canary","future_switch":{"x":1}}`
@@ -41,7 +39,6 @@ func TestImagePolicySwitchParseLenient(t *testing.T) {
 		p.BlockedRuntimeGraceHours != 24 || p.RevisionRollout != RevisionRolloutOnNextStart {
 		t.Fatalf("unknown values not defaulted: %+v", p)
 	}
-	// 往返：保存的 JSON 再读出相同。
 	b, _ := json.Marshal(p)
 	q, err := ParseImagePolicy(b)
 	if err != nil || q != p {
@@ -98,7 +95,6 @@ func TestImageSwitchFloorAndEffective(t *testing.T) {
 		}
 		return out
 	}
-	// 默认平台下限：不允许 never、不允许 stay、等待不超过 24 小时；更严格的取值都允许。
 	loose := tenant
 	loose.VerificationMode, loose.BlockedRuntimeAction, loose.BlockedRuntimeGraceHours = VerificationModeNever, BlockedRuntimeStay, 48
 	if got := fields(CheckImagePolicyFloor(platform, loose)); !slices.Equal(got, []string{"verification_mode", "blocked_runtime_action", "blocked_runtime_grace_hours"}) {
@@ -112,7 +108,6 @@ func TestImageSwitchFloorAndEffective(t *testing.T) {
 	if e := EffectiveImageSwitches(platform, strict); e.VerificationMode != VerificationModeEveryBuild || e.BlockedRuntimeGraceHours != 2 {
 		t.Fatalf("strict effective: %+v", e)
 	}
-	// 平台放宽后允许；平台之后再收紧时，已保存的宽松值在执行时按下限处理。
 	open := platform
 	open.VerificationMinMode, open.AllowBlockedRuntimeStay, open.BlockedRuntimeMaxGraceHours = VerificationModeNever, true, 168
 	if v := CheckImagePolicyFloor(open, loose); len(v) != 0 {
@@ -151,7 +146,6 @@ func TestImageBuildSettingsSwitches(t *testing.T) {
 	if gc.MinIdle() != time.Hour || gc.MaxIdle() != 7*24*time.Hour || gc.MaxCacheBytes() != 20<<30 || gc.RootfsTTL() != 24*time.Hour {
 		t.Fatalf("gc durations: %v %v %v %v", gc.MinIdle(), gc.MaxIdle(), gc.MaxCacheBytes(), gc.RootfsTTL())
 	}
-	// 部分保存的回收阈值与未知键：缺少的项取默认值，未知取值的枚举取默认值。
 	s, err = ParseImageBuildSettings([]byte(`{"node_image_gc":{"max_cache_gib":50},"super_admin_tenant_image_access":"deny_all",
 		"verification_min_mode":"sometimes","audit_registry_tokens":true,"unknown":1}`))
 	if err != nil {
@@ -192,11 +186,11 @@ func TestRevisionBuildBlockedByApproval(t *testing.T) {
 		before   bool
 		want     bool
 	}{
-		{ApprovalPending, true, false}, // 默认：审批前可构建（第 50 项）
+		{ApprovalPending, true, false},
 		{ApprovalPending, false, true},
 		{ApprovalApproved, false, false},
 		{ApprovalNotRequired, false, false},
-		{ApprovalRejected, true, false}, // 由 RevisionBuildable 拒绝
+		{ApprovalRejected, true, false},
 	} {
 		if got := RevisionBuildBlockedByApproval(c.approval, c.before); got != c.want {
 			t.Errorf("%s/%v = %v", c.approval, c.before, got)
@@ -218,7 +212,6 @@ func TestSpecSecretScanScope(t *testing.T) {
 	if v := spec.ValidateScope(SecretScanFilesOnly); len(v) != 0 {
 		t.Fatalf("files_only must accept env/run: %+v", v)
 	}
-	// 文件内容在两种范围下都检测。
 	spec.Files = []CustomImageFile{{Path: "/etc/npmrc", Content: "//registry.npmjs.org/:_authToken=abc"}}
 	if v := spec.ValidateScope(SecretScanFilesOnly); len(v) != 1 || v[0].Field != "files[0].content" {
 		t.Fatalf("files_only must still check files: %+v", v)
@@ -234,7 +227,6 @@ func TestSpecSecretScanScope(t *testing.T) {
 	if _, _, err := RenderCustomImage(spec); !errors.Is(err, ErrSpecViolations) {
 		t.Fatalf("default render must reject env/run secrets: %v", err)
 	}
-	// 渲染结果与检测范围无关（构建机按 files_only 重新渲染得到相同的 Dockerfile）。
 	r2, _, _ := RenderCustomImageWith(spec, SecretScanFilesOnly)
 	if r1.Dockerfile != r2.Dockerfile || r1.Dockerfile == "" {
 		t.Fatal("render not deterministic")

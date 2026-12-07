@@ -17,10 +17,6 @@ type InstanceLogsCardProps = { tenant: string; instance: Instance };
 
 const TAIL = 200;
 
-/**
- * 实例的 Runtime 运行日志（需求文档 §10.2.3）：实例内 og-init、Runtime Agent 与 T3 的最近系统日志，不含会话内容。
- * 读取会写审计，因此只在点击"查看日志"后加载；只有运行中的实例可以查看。
- */
 export function InstanceLogsCard({ tenant, instance }: InstanceLogsCardProps) {
   const { t } = useTranslation(["instances", "visibilitySwitches"]);
   const { formatDateTime } = useTimeZoneFormats();

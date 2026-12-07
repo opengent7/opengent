@@ -2,20 +2,14 @@ package domain
 
 import "slices"
 
-// 预设模板分类与地区/套餐切换标签（D-125）。
 const (
-	// PresetCategoryVendor 表示模型原厂官方 API 预设。
 	PresetCategoryVendor = "vendor"
-	// PresetCategoryRelay 表示多厂商聚合或中转站 API 预设。
-	PresetCategoryRelay = "relay"
+	PresetCategoryRelay  = "relay"
 
-	// PresetRegionLabelRegion 表示按地域（如 China / Global）切换端点。
 	PresetRegionLabelRegion = "region"
-	// PresetRegionLabelPlan 表示按套餐或计费方式（如 Coding Plan / Pay as you go）切换端点。
-	PresetRegionLabelPlan = "plan"
+	PresetRegionLabelPlan   = "plan"
 )
 
-// GatewayPresetRegion 是预设模板的一个地区或套餐端点选项（D-125）。
 type GatewayPresetRegion struct {
 	ID                string
 	Name              string
@@ -30,9 +24,7 @@ type GatewayPresetRegion struct {
 	RecommendedModels []string
 }
 
-// GatewayPreset 是内置的自有模型供应商或聚合中转站预设模板（D-125）。
-// 全部预设均为面向多租户 API Key 的公网 HTTPS 端点，刻意排除本地回环服务（Ollama / LM Studio 等）、
-// 个人订阅 OAuth 登录与推广追踪参数。
+// 仅收录多租户 API Key 公网 HTTPS 端点，严禁收录回环服务、个人订阅 OAuth 或推广参数。
 type GatewayPreset struct {
 	ID                string
 	Name              string
@@ -115,7 +107,6 @@ var (
 )
 
 var builtinGatewayPresets = []GatewayPreset{
-	// ── Official Vendors ───────────────────────────────────────────────────
 	{
 		ID:               "anthropic",
 		Name:             "Anthropic",
@@ -653,7 +644,6 @@ var builtinGatewayPresets = []GatewayPreset{
 		KeysURL:          "https://console.groq.com/keys",
 	},
 
-	// ── Aggregators & Relays ───────────────────────────────────────────────
 	{
 		ID:               "openrouter",
 		Name:             "OpenRouter",
@@ -762,7 +752,6 @@ var builtinGatewayPresets = []GatewayPreset{
 	},
 }
 
-// GatewayPresets 返回内置模型供应商与中转站预设模板的深拷贝列表（D-125）。
 func GatewayPresets() []GatewayPreset {
 	out := make([]GatewayPreset, len(builtinGatewayPresets))
 	for i, p := range builtinGatewayPresets {

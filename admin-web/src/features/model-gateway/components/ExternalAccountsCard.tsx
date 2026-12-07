@@ -32,10 +32,6 @@ import { formatDateTime } from "~/lib/format";
 
 type ExternalAccountsCardProps = { tenant: string; provider: GatewayProvider };
 
-/**
- * 外部连接的"外部账号"（accounts.read，dedicated 级别，plan §6.1.1 PR E.5）：后端的上游账户 / 渠道，经 Gateway 实时读取。按产品决定
- * 161 只显示脱敏后的名称、供应商与状态（服务端只返回白名单字段，这里也不显示其余字段）。能力不可用时说明原因、不调用后端。
- */
 export function ExternalAccountsCard({ tenant, provider }: ExternalAccountsCardProps) {
   const { t } = useTranslation("modelGateway");
   const qc = useQueryClient();

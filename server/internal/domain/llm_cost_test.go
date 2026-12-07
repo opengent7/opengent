@@ -11,7 +11,7 @@ func TestModelPriceNormalize(t *testing.T) {
 		name    string
 		in      ModelPrice
 		want    ModelPrice
-		wantErr string // 出错的字段
+		wantErr string
 	}{
 		{
 			name: "defaults currency and canonicalizes amounts",
@@ -73,19 +73,15 @@ func TestEstimateLLMCost(t *testing.T) {
 		{
 			name: "cache read and write", price: sonnet, usage: LLMUsageComplete,
 			tokens: LLMTokens{Input: 100, Output: 200, CacheRead: 10_000, CacheWrite: 2000},
-			// 100×3 + 200×15 + 10000×0.3 + 2000×3.75 = 300 + 3000 + 3000 + 7500 = 13800 / 1e6
-			want: estimated("USD", "0.0138"),
+			want:   estimated("USD", "0.0138"),
 		},
 		{name: "partial usage is estimated from the reported tokens", price: sonnet, usage: LLMUsagePartial, tokens: LLMTokens{Output: 1}, want: estimated("USD", "0.000015")},
 		{name: "cache tokens without a cache price are unpriced", price: noCache, usage: LLMUsageComplete, tokens: LLMTokens{Input: 10, CacheRead: 1}, want: unpriced},
 		{name: "cache write without a price is unpriced", price: noCache, usage: LLMUsageComplete, tokens: LLMTokens{CacheWrite: 5}, want: unpriced},
 		{name: "no cache tokens need no cache price", price: noCache, usage: LLMUsageComplete, tokens: LLMTokens{Input: 1_000_000, Output: 1_000_000}, want: estimated("USD", "12.5")},
 		{name: "zero tokens cost zero", price: sonnet, usage: LLMUsageComplete, want: estimated("USD", "0")},
-		// 1 × 0.0000000005 / 1e6 = 5e-16 → 12 位小数四舍五入为 0；3 × 0.0000000015 / 1e6 = 4.5e-15 → 0
 		{name: "rounds below the scale to zero", price: tiny, usage: LLMUsageComplete, tokens: LLMTokens{Input: 1, Output: 3}, want: estimated("USD", "0")},
-		// 1000 × 0.0000000005 + 1000 × 0.0000000015 = 0.000002 / 1e6 = 2e-12
 		{name: "keeps twelve fractional digits", price: tiny, usage: LLMUsageComplete, tokens: LLMTokens{Input: 1000, Output: 1000}, want: estimated("USD", "0.000000000002")},
-		// 2500 × 0.0000000002 = 0.0000005 / 1e6 = 5e-13 → 半数远离零，进为 1e-12
 		{
 			name: "half rounds away from zero", price: &ModelPrice{Currency: "USD", InputPerMTok: "0.0000000002", OutputPerMTok: "0"},
 			usage: LLMUsageComplete, tokens: LLMTokens{Input: 2500}, want: estimated("USD", "0.000000000001"),

@@ -89,13 +89,11 @@ func TestReconcileBatchedDrainActive(t *testing.T) {
 		{DrainActive: false},
 	}
 
-	// Exact activeKey match wins and clears any spurious per-chunk fallback flags.
 	reconcileBatchedDrainActive(q, snaps, "1|mgw_b/acct_b")
 	if snaps[0].DrainActive || !snaps[1].DrainActive || snaps[2].DrainActive {
 		t.Fatalf("exact match failed: %+v", snaps)
 	}
 
-	// Missing/unmatched activeKey falls back to lowest-priority usable candidate (index 2, priority 5), skipping unusable index 0.
 	reconcileBatchedDrainActive(q, snaps, "0|mgw_a/acct_a")
 	if snaps[0].DrainActive || snaps[1].DrainActive || !snaps[2].DrainActive {
 		t.Fatalf("fallback priority selection failed: %+v", snaps)
@@ -136,7 +134,6 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 	client := &fakeHealthBatchClient{}
 	s := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).WithHealthClient(client)
 
-	// 20 members x 100 accounts = 2,000 candidates with max-length 256-rune multibyte model IDs (~2.3+ MB if unsplit).
 	longModel := strings.Repeat("模", 256)
 	cands := make([]gateway.RouteHealthCandidateQuery, 2000)
 	targets := make([]gateway.RouteResetCooldownTarget, 2000)
@@ -196,7 +193,6 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 		}
 	}
 
-	// End-to-end verification through the REAL Gateway mTLS HTTP decoder (2 MiB MaxBytesReader) with 2,000 multibyte 256-rune model IDs.
 	ca, _, _, err := pki.GenerateCA("opengent-test", clock.Real{})
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +287,6 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 		}
 	}
 
-	// P2-2: multi-batch health must degrade on distinct IDs AND on mixed [legacy(""), current] / [current, legacy("")].
 	for _, tc := range []struct {
 		name string
 		ids  []string
@@ -311,7 +306,6 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 		})
 	}
 
-	// Single-batch legacy read (empty gateway_instance_id) remains compatible.
 	singleSvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
 		WithHealthClient(&sequenceHealthClient{healthIDs: []string{""}})
 	snaps, _, instID, _, batches, ok := singleSvc.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "order", cands[:1])
@@ -319,7 +313,6 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 		t.Fatalf("single-batch legacy read should remain compatible: ok=%v len=%d batches=%d inst=%q", ok, len(snaps), batches, instID)
 	}
 
-	// Multi-batch reset: batch 0 succeeds on gw-pod-a, batch 1 pins ExpectedGatewayInstanceID=gw-pod-a and is rejected by gw-pod-b BEFORE mutating pod-b.
 	s := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
 		WithHealthClient(&sequenceHealthClient{resetIDs: []string{"gw-pod-a", "gw-pod-b"}})
 	res, err := s.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "", "usr_1", "aud_1", targets, true)
@@ -333,7 +326,6 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 		t.Fatal("replica mismatch after partial batch 0 must be recorded with outcome_unknown=true")
 	}
 
-	// Single-batch reset with explicit expected_gateway_instance_id hitting wrong pod rejects cleanly with ErrGatewayInstanceConflict (409, outcome_unknown=false).
 	s2 := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
 		WithHealthClient(&sequenceHealthClient{resetIDs: []string{"gw-pod-b"}})
 	res2, err2 := s2.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "gw-pod-a", "usr_1", "aud_1", targets[:1], false)
@@ -347,8 +339,6 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 		t.Fatal("batch-0 gateway instance conflict must have outcome_unknown=false")
 	}
 
-	// P2-2: batch 0 succeeded on current pod, batch 1 hit a pre-v3 legacy replica returning 403 ->
-	// must be classified as ErrGatewayReplicaMismatch (503 UNAVAILABLE) with outcome_unknown=true and partial count preserved!
 	legacy403Client := &sequenceResetErrClient{
 		batch1Err: fmt.Errorf("%w: gateway status 403", gateway.ErrModelGatewayUnavailable),
 	}
@@ -372,7 +362,6 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 		t.Fatalf("batch-1 partial failure error details = %+v, want reason=outcome_unknown outcome_unknown=true cleared_cooldowns=1", e3.Details)
 	}
 
-	// P2-1: drain-only mismatch post-check + pre-v3 Gateway handler rejecting v3 path with 403 on BOTH ordinary and drain-only resets.
 	drainMismatchSvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
 		WithHealthClient(&sequenceHealthClient{resetIDs: []string{"gw-pod-b"}})
 	if _, err := drainMismatchSvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "gw-pod-a", "usr_1", "aud_1", nil, true); !errors.Is(err, gateway.ErrGatewayInstanceConflict) {
@@ -385,7 +374,6 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 		t.Fatalf("drain-only silent wrong pod err = %v, want ErrGatewayReplicaMismatch", err)
 	}
 
-	// Real mTLS pre-v3 handler (only accepts v2 path; rejects v3 with 403 before mutating) for both ordinary & drain-only resets.
 	ca, _, _, err := pki.GenerateCA("opengent-test", clock.Real{})
 	if err != nil {
 		t.Fatal(err)

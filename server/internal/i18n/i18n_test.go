@@ -67,7 +67,6 @@ func TestTranslate(t *testing.T) {
 	if s, _ := tr.T("mail.invitation.subject", data, "zh-CN"); s != "Acme 邀请你加入 OpenGent" {
 		t.Fatalf("zh: %q", s)
 	}
-	// 不支持的语言回退到 zh-CN；Accept-Language 头可直接作为候选。
 	if s, _ := tr.T("error.NOT_FOUND", nil, "fr-FR"); s != "资源不存在" {
 		t.Fatalf("fallback: %q", s)
 	}

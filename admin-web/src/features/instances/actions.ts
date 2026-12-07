@@ -30,10 +30,6 @@ const ALL_STABLE: InstanceState[] = [
   "unavailable",
 ];
 
-/**
- * 按钮可用性：与后端 domain.CheckAction 的状态 × 操作矩阵一致（需求文档 §5.2.1）。只用于界面上启用按钮，
- * 以服务端结果为准；admin 表示调用者是该实例项目的项目管理员或租户管理员，tenantAdmin 还包含超级管理员。
- */
 const RULES: Record<
   InstanceAction,
   { allowed: InstanceState[]; adminOnly?: InstanceState[]; tenantAdminOnly?: InstanceState[] }
@@ -64,7 +60,6 @@ const RULES: Record<
   unpin: { allowed: ALL_STABLE },
 };
 
-/** 不能执行变更类操作的过渡状态（:pin / :unpin 除外）。 */
 const TRANSITIONAL = new Set<InstanceState>([
   "pending",
   "provisioning",

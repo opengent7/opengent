@@ -18,9 +18,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// AuditLogFilter 是审计查询的筛选条件；零值字段表示不过滤。
 type AuditLogFilter struct {
-	TenantID     string // 只用于跨租户查询
+	TenantID     string
 	Since, Until time.Time
 	ActorID      string
 	Action       string
@@ -29,7 +28,6 @@ type AuditLogFilter struct {
 	Result       string
 }
 
-// params 返回写入审计的筛选摘要（只含非空项）。
 func (f AuditLogFilter) params() map[string]any {
 	m := map[string]any{}
 	for k, v := range map[string]string{
@@ -49,24 +47,20 @@ func (f AuditLogFilter) params() map[string]any {
 	return m
 }
 
-// AuditLogPage 是一页审计日志（按时间倒序）。
 type AuditLogPage struct {
 	Items         []AuditLogView
 	NextPageToken string
 }
 
-// AuditLogService 查询审计日志（需求文档 §6.7、§10.2.11）。
 type AuditLogService struct {
 	store *store.Store
 	audit *audit.Recorder
 }
 
-// NewAuditLogService 创建 AuditLogService。
 func NewAuditLogService(s *store.Store, rec *audit.Recorder) *AuditLogService {
 	return &AuditLogService{store: s, audit: rec}
 }
 
-// List 返回当前租户的审计日志（租户管理员、审计员）。超级管理员的查询始终写入审计。
 func (s *AuditLogService) List(ctx context.Context, f AuditLogFilter, pageSize int, pageToken string) (*AuditLogPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -107,8 +101,7 @@ func (s *AuditLogService) List(ctx context.Context, f AuditLogFilter, pageSize i
 	return auditPage(rows, size), nil
 }
 
-// ListPlatform 跨租户查询审计日志（超级管理员）。每次查询都写入审计；指定租户时记在该租户下，
-// 使该租户的管理员也能看到。
+// 指定租户时将查询审计记在该租户下，使租户管理员可见。
 func (s *AuditLogService) ListPlatform(ctx context.Context, f AuditLogFilter, pageSize int, pageToken string) (*AuditLogPage, error) {
 	id, ok := auth.FromContext(ctx)
 	if !ok {
@@ -161,7 +154,7 @@ type auditBefore struct {
 	id pgtype.Text
 }
 
-// validate 校验筛选条件中的枚举值（生成的服务端不校验查询参数的枚举）。
+// 生成的服务端不校验查询参数枚举，须手动校验。
 func (f AuditLogFilter) validate() error {
 	switch f.Result {
 	case "", audit.ResultSuccess, audit.ResultFailure:

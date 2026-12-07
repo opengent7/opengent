@@ -25,19 +25,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// DefaultModelSyncInterval 是定期同步的默认间隔（配置 model_gateway.model_sync_interval）。
 const DefaultModelSyncInterval = 6 * time.Hour
 
-// modelSyncBatch 是一次周期任务最多同步的连接数；没处理到的在下一个周期继续（按上次尝试时间排序）。
 const modelSyncBatch = 50
 
-// modelSyncActor 是同步写审计时的系统主体。
 const modelSyncActor = "model-sync"
 
-// maxNotifiedModels 是站内通知中最多列出的模型数。
 const maxNotifiedModels = 10
 
-// WithModelSync 设置模型目录定期同步的间隔、站内通知与时钟（应用组装时注入）。interval 不大于 0 时使用默认值。
 func (s *ModelGatewayService) WithModelSync(notifier *notify.Notifier, clk clock.Clock, interval time.Duration, logger *slog.Logger) *ModelGatewayService {
 	if interval <= 0 {
 		interval = DefaultModelSyncInterval
@@ -60,28 +55,22 @@ func (s *ModelGatewayService) log() *slog.Logger {
 	return s.logger
 }
 
-// ModelSyncView 是连接的模型同步状态，或一次同步的结果（Disabled 与 Skipped 只在同步结果中）。
 type ModelSyncView struct {
 	ModelSync          string
 	AutoDisableMissing bool
-	// DisableOnEmptyList 与 NotifyEmail 是连接的同步细节开关（确认事项 47）。
 	DisableOnEmptyList bool
 	NotifyEmail        bool
 	LastSyncedAt       *time.Time
-	// Result 为空表示从未同步。
-	Result          string
-	ModelsCheckedAt *time.Time
-	Truncated       bool
-	// Addable 是上游有、目录中没有对应 backend_model 的模型（按上游顺序）。
-	Addable  []modelgateway.UpstreamModel
-	Disabled []SyncDisabledEntry
-	Skipped  string
+	Result             string
+	ModelsCheckedAt    *time.Time
+	Truncated          bool
+	Addable            []modelgateway.UpstreamModel
+	Disabled           []SyncDisabledEntry
+	Skipped            string
 }
 
-// SyncDisabledEntry 是一次同步中自动停用的目录条目。
 type SyncDisabledEntry struct{ ID, BackendModel, ModelSlug string }
 
-// syncModels decodes the last successful upstream listing stored on the connection.
 func syncModels(p sqlc.ModelGatewayProvider) []modelgateway.UpstreamModel {
 	var out []modelgateway.UpstreamModel
 	if len(p.LastSyncModels) > 0 {
@@ -90,7 +79,6 @@ func syncModels(p sqlc.ModelGatewayProvider) []modelgateway.UpstreamModel {
 	return out
 }
 
-// modelSyncView builds the view from the connection row and the catalog's backend models.
 func modelSyncView(p sqlc.ModelGatewayProvider, catalog []string) *ModelSyncView {
 	upstream := syncModels(p)
 	byID := make(map[string]modelgateway.UpstreamModel, len(upstream))
@@ -111,7 +99,6 @@ func modelSyncView(p sqlc.ModelGatewayProvider, catalog []string) *ModelSyncView
 	return v
 }
 
-// GetModelSync 返回连接的模型同步状态（租户管理员）："上游有、目录没有"按上次成功读取的上游列表与当前目录实时计算，不调用 Gateway。
 func (s *ModelGatewayService) GetModelSync(ctx context.Context, id string) (*ModelSyncView, error) {
 	var out *ModelSyncView
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -129,8 +116,6 @@ func (s *ModelGatewayService) GetModelSync(ctx context.Context, id string) (*Mod
 	return out, err
 }
 
-// SyncModels 立即同步连接的上游模型列表（租户管理员，`:sync-models`），不要求连接开启定期同步。读取失败不是错误（结果在
-// Result 中）；部署未开启模型网关为 UNAVAILABLE，Gateway 不可达时记录 gateway_unavailable 后返回 UNAVAILABLE。
 func (s *ModelGatewayService) SyncModels(ctx context.Context, id string) (*ModelSyncView, error) {
 	tenantID, scope, prov, err := s.beforeGatewayCall(ctx, id)
 	if err != nil {
@@ -146,8 +131,6 @@ func (s *ModelGatewayService) SyncModels(ctx context.Context, id string) (*Model
 	return out, nil
 }
 
-// SweepModelSync 同步到期的连接（River 周期任务）：开启了定期同步、连接启用、距上次尝试已满间隔。部署没有开启模型网关时
-// 什么也不做。单个连接失败只记录日志，不影响其他连接。
 func (s *ModelGatewayService) SweepModelSync(ctx context.Context, now time.Time) error {
 	if s.tester == nil {
 		return nil
@@ -183,9 +166,7 @@ func (s *ModelGatewayService) SweepModelSync(ctx context.Context, now time.Time)
 	return nil
 }
 
-// syncProvider reads the upstream models through the Gateway (outside any transaction), then in one transaction
-// locks the connection, records the attempt, auto-disables missing entries when enabled, writes the audit
-// entries and notifies the tenant admins. A failed read changes no catalog entry.
+// Gateway 网络请求在事务外执行，避免持锁等待 I/O；读取失败不改动任何目录条目。
 func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id string, scope store.Scope, system bool) (*ModelSyncView, error) {
 	res, callErr := s.tester.ListUpstreamModels(ctx, tenantID, id)
 	switch {
@@ -303,15 +284,12 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 	return out, nil
 }
 
-// setModelSyncOptions 保存连接的同步细节开关（已由 domain.ResolveModelSyncOptions 校验）。
 func setModelSyncOptions(ctx context.Context, q *sqlc.Queries, tenantID, id string, o domain.ModelSyncOptions) (sqlc.ModelGatewayProvider, error) {
 	return q.SetModelGatewayProviderSyncOptions(ctx, sqlc.SetModelGatewayProviderSyncOptionsParams{
 		TenantID: tenantID, ID: id, DisableOnEmptyList: o.DisableOnEmptyList, NotifyEmail: o.NotifyEmail,
 	})
 }
 
-// notifyAutoDisabled 给租户管理员发站内通知（同一事务）：哪个连接的哪些目录条目因上游已没有该模型被自动停用。连接开启
-// notify_email 时返回事务提交后要发送的邮件（同样的内容）。
 func (s *ModelGatewayService) notifyAutoDisabled(ctx context.Context, q *sqlc.Queries, tenantID string, p sqlc.ModelGatewayProvider,
 	disabled []SyncDisabledEntry, now time.Time,
 ) ([]pendingMail, error) {

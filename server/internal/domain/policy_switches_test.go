@@ -7,7 +7,6 @@ import (
 )
 
 func TestRuntimeSwitchesDefaultsAndLenientRead(t *testing.T) {
-	// 旧版本保存的策略没有这些键：取默认值（与开关出现之前的行为相同）。
 	p, err := ParseSecurityPolicy([]byte(`{"min_sandbox_level":"standard","allow_member_capabilities":true}`))
 	if err != nil || p.RuntimeSwitches != DefaultRuntimeSwitches() {
 		t.Fatalf("defaults: %+v %v", p.RuntimeSwitches, err)
@@ -28,7 +27,6 @@ func TestRuntimeSwitchesDefaultsAndLenientRead(t *testing.T) {
 			"known values", `{"ide_terminal_env":"inherit_t3","ide_extension_marketplace":"custom","ide_extension_gallery_url":"https://vsx.example.com","rebuild_snapshot_fallback":"require_confirmation","model_gateway_unrouted_keys":"block_all"}`,
 			RuntimeSwitches{IDETerminalInheritT3, IDEMarketplaceCustom, "https://vsx.example.com", RebuildFallbackConfirm, UnroutedBlockAll},
 		},
-		// 较新版本写入的未知取值（滚动升级或回退）：不报错，取最保守的选项。
 		{
 			"unknown values are conservative", `{"ide_terminal_env":"x","ide_extension_marketplace":"x","rebuild_snapshot_fallback":"x","model_gateway_unrouted_keys":"x","future_key":{"a":1}}`,
 			RuntimeSwitches{IDETerminalProxyOnly, IDEMarketplaceDisabled, "", RebuildFallbackConfirm, UnroutedBlockAll},
@@ -100,7 +98,6 @@ func TestRuntimeSwitchesDecisions(t *testing.T) {
 		{RuntimeSwitches{IDETerminalEnv: IDETerminalInheritT3}, false, true, false, false, true},
 		{RuntimeSwitches{IDEExtensionMarketplace: IDEMarketplaceDisabled}, false, true, false, false, true},
 		{RuntimeSwitches{ModelGatewayUnroutedKeys: UnroutedBlockAll}, false, true, true, true, true},
-		// 只走模型网关关闭时 block_all 不生效。
 		{RuntimeSwitches{ModelGatewayUnroutedKeys: UnroutedBlockAll}, false, true, true, false, false},
 	} {
 		p := SecurityPolicy{InstanceModelGateway: tc.gateway, RuntimeSwitches: tc.r}
@@ -115,7 +112,6 @@ func TestSecretEnvSettings(t *testing.T) {
 	if err != nil || s.BindableT3CodeEnvNames == nil || len(s.BindableT3CodeEnvNames) != 0 {
 		t.Fatalf("default: %+v %v", s, err)
 	}
-	// 已保存的设置：忽略未知键与不在候选列表中的名字（不放行不认识的变量）。
 	s, err = ParseSecretEnvSettings([]byte(`{"bindable_t3code_env_names":["T3CODE_DEV_AUTH_TOKEN","T3CODE_CODEX_LAUNCH_ARGS","T3CODE_CODEX_LAUNCH_ARGS"],"future":1}`))
 	if err != nil || !slices.Equal(s.BindableT3CodeEnvNames, []string{"T3CODE_CODEX_LAUNCH_ARGS"}) {
 		t.Fatalf("lenient: %+v %v", s, err)
@@ -139,14 +135,12 @@ func TestSecretEnvSettings(t *testing.T) {
 
 func TestValidEnvNameAllowingT3(t *testing.T) {
 	allowed := []string{"T3CODE_CODEX_LAUNCH_ARGS"}
-	// 默认（未放行）：T3CODE_ 前缀一律保留。
 	if err := ValidEnvName("T3CODE_CODEX_LAUNCH_ARGS"); err == nil {
 		t.Fatal("T3CODE_ names are reserved by default")
 	}
 	if err := ValidEnvNameAllowing("T3CODE_CODEX_LAUNCH_ARGS", allowed); err != nil {
 		t.Fatalf("allowed name: %v", err)
 	}
-	// 放行列表之外、或候选列表之外（即使出现在放行列表里）的名字仍然保留；其他保留规则不受影响。
 	for _, name := range []string{"T3CODE_HOME", "T3CODE_DEV_AUTH_TOKEN", "OPENGENT_X", "OG_X", "PATH"} {
 		if err := ValidEnvNameAllowing(name, append(slices.Clone(allowed), name)); err == nil {
 			t.Errorf("%s must stay reserved", name)

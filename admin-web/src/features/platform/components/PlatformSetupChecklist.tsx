@@ -23,7 +23,6 @@ type CheckItem = {
   to: "/platform/runtimes" | "/platform/settings";
 };
 
-/** 平台冷启动就绪度检查：存在未完成的前置配置时展示并直达对应页面，全部就绪后自动隐藏。 */
 export function PlatformSetupChecklist({ runtimes, settings }: PlatformSetupChecklistProps) {
   const { t } = useTranslation("platform");
   if (!runtimes || !settings) return null;

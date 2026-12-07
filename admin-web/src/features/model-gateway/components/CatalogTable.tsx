@@ -25,7 +25,6 @@ import { formatDateTime, formatNumber } from "~/lib/format";
 
 type CatalogTableProps = { tenant: string; provider: GatewayProvider };
 
-/** 供应商配置的模型目录：管理员发布的后端模型（对外模型名、协议、上下文长度）。 */
 export function CatalogTable({ tenant, provider }: CatalogTableProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const [cursor, setCursor] = useState<string | undefined>();

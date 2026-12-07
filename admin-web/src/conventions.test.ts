@@ -25,10 +25,6 @@ const FORBIDDEN_PACKAGES = [
   "axios",
 ];
 
-/**
- * Strip JS/TS line and block comments while preserving string literals (so globs like "**\/*"
- * inside quotes are never treated as comment starts). Fast static guardrail complementing Oxlint.
- */
 function stripComments(source: string): string {
   let out = "";
   let i = 0;

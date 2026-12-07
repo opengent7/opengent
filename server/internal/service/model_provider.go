@@ -24,38 +24,26 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// ModelProviderService 管理租户的模型供应商（需求文档 §6.5、§10.2.9；M1a 任务 B6），并在实例启动时生成
-// 下发给 Runtime Agent 的配置（本项目可用的供应商与实例绑定的密钥）。API Key 保存为租户级 api_key 密钥
-// （G4，信封加密，只写不读），供应商引用它；接口只返回末 4 位。
 type ModelProviderService struct {
-	store Store
-	audit *audit.Recorder
-	box   *secret.Box
-	// gatewayEnabled 是部署的模型网关开关（config.ServerModelGateway，M6 L）：关闭时实例配置不下发模型网关条目。
+	store          Store
+	audit          *audit.Recorder
+	box            *secret.Box
 	gatewayEnabled bool
-	// tester 经 Gateway 测试供应商的连通性（`:test`）；为 nil 时 UNAVAILABLE。
-	tester ModelProviderTester
-	// testInterval 是开启 model_provider_auto_test 的租户自动测试的间隔（第 233 项），见 model_provider_tests.go。
-	testInterval time.Duration
-	logger       *slog.Logger
+	tester         ModelProviderTester
+	testInterval   time.Duration
+	logger         *slog.Logger
 }
 
-// ModelProviderTester 经 Gateway 测试模型供应商（*gateway.ConnectionTestClient 满足）：测试由 Gateway 发起，
-// 控制面只传供应商标识并接收分类结果，测试接口不传递真实 Key。
+// 控制面仅传供应商 ID，真实 Key 仅在 Gateway 侧使用，不跨进程传递。
 type ModelProviderTester interface {
-	// TestModelProvider 返回连通性分类结果；供应商不存在或 Gateway 调用失败时返回错误。
 	TestModelProvider(ctx context.Context, tenantID, providerID string) (gateway.ConnectionTestResult, error)
 }
 
-// WithTester 设置连通性测试的执行方（配置了 tunnel.credential_addr 与平台 CA 时由 app 注入）。
 func (s *ModelProviderService) WithTester(t ModelProviderTester) *ModelProviderService {
 	s.tester = t
 	return s
 }
 
-// Test 测试供应商的连通性（租户管理员，`:test`，需求文档 §10.2.9）：确认供应商属于当前租户（否则 404）后经 Gateway 以真实 Key
-// 请求一次模型列表；测试失败（凭据被拒、不可达等）不是错误，结果在 ConnectionTestResult 中。写审计 testModelProvider（参数只有
-// 结果分类与耗时）。租户开启 model_provider_auto_test 时同时保存结果（第 233 项）。没有配置 Gateway 或 Gateway 不可达时返回 UNAVAILABLE。
 func (s *ModelProviderService) Test(ctx context.Context, id string) (gateway.ConnectionTestResult, error) {
 	var out gateway.ConnectionTestResult
 	var tenantID string
@@ -95,12 +83,10 @@ func (s *ModelProviderService) Test(ctx context.Context, id string) (gateway.Con
 	return out, nil
 }
 
-// NewModelProviderService 创建 ModelProviderService。
 func NewModelProviderService(s Store, rec *audit.Recorder, box *secret.Box) *ModelProviderService {
 	return &ModelProviderService{store: s, audit: rec, box: box}
 }
 
-// WithModelGateway 设置部署是否开启了模型网关插件（与 Gateway 的 model_gateway.enabled 一致，M6 L）。
 func (s *ModelProviderService) WithModelGateway(enabled bool) *ModelProviderService {
 	s.gatewayEnabled = enabled
 	return s
@@ -122,7 +108,7 @@ func providerView(ctx context.Context, q *sqlc.Queries, p sqlc.ModelProvider) (*
 	return newModelProvider(p, models, keyLast4), nil
 }
 
-// legacyKeyPurpose 是 G4 之前供应商自己保存 API Key 时的加密用途（只用于迁移旧数据）。
+// 旧版供应商自存 API Key 时的加密用途（仅用于迁移历史数据，不可修改）。
 func legacyKeyPurpose(tenantID, providerID string) string {
 	return "model_provider:" + tenantID + ":" + providerID
 }
@@ -156,7 +142,6 @@ func syncLegacyProviderKeys(ctx context.Context, q *sqlc.Queries, box *secret.Bo
 	return nil
 }
 
-// manage 校验 ModelProviderManage 后在租户作用域的事务中执行 fn。
 func (s *ModelProviderService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -173,7 +158,6 @@ func (s *ModelProviderService) manage(ctx context.Context, fn func(q *sqlc.Queri
 	return nil
 }
 
-// List 返回租户的模型供应商。
 func (s *ModelProviderService) List(ctx context.Context) ([]*ModelProvider, error) {
 	var out []*ModelProvider
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -194,7 +178,6 @@ func (s *ModelProviderService) List(ctx context.Context) ([]*ModelProvider, erro
 	return out, err
 }
 
-// Get 返回供应商。
 func (s *ModelProviderService) Get(ctx context.Context, id string) (*ModelProvider, error) {
 	var out *ModelProvider
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -211,7 +194,6 @@ func (s *ModelProviderService) Get(ctx context.Context, id string) (*ModelProvid
 	return out, err
 }
 
-// ModelProviderInput 是新建或修改供应商的参数；修改时 nil 表示不修改。APIKey 与 SecretID 二选一。
 type ModelProviderInput struct {
 	Type              string
 	Name              *string
@@ -220,11 +202,9 @@ type ModelProviderInput struct {
 	SecretID          *string
 	AllowedProjectIDs *[]string
 	Models            []domain.ProviderModel
-	// CredentialMode 为 substitute（默认）或 direct（D-057）。
-	CredentialMode *string
+	CredentialMode    *string
 }
 
-// checkCredentialMode 校验凭据使用方式；direct 要求租户安全策略允许直接注入。
 func checkCredentialMode(ctx context.Context, q *sqlc.Queries, tenantID, mode string) error {
 	if err := domain.ValidateCredentialMode(mode); err != nil {
 		return invalidArgument("credential_mode", err)
@@ -288,10 +268,8 @@ func normalizeProvider(in ModelProviderInput, creating bool) (normalizedProvider
 	return out, nil
 }
 
-// providerKeyName 是供应商自动创建的 api_key 密钥的名称。
 func providerKeyName(providerType string) string { return "model-provider-" + providerType }
 
-// apiKeySecret 加载并校验 secretID 是租户级 api_key 密钥。
 func apiKeySecret(ctx context.Context, q *sqlc.Queries, tenantID, secretID string) (sqlc.Secret, error) {
 	sec, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: tenantID, ID: secretID})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (sec.Type != domain.SecretTypeAPIKey || !domain.SecretSelectable(sec.Purpose))) {
@@ -300,8 +278,7 @@ func apiKeySecret(ctx context.Context, q *sqlc.Queries, tenantID, secretID strin
 	return sec, err
 }
 
-// newProviderKey 为供应商新建 api_key 密钥；同名密钥已存在时（例如删除供应商后重建）轮换它。
-// 先查后写：事务中的唯一约束冲突会让整个事务失效，不能用插入失败来判断。
+// 先查后写而非依赖唯一约束报错：PG 事务内约束冲突会中止整笔事务。
 func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queries, tenantID, userID, providerType, value string) (string, error) {
 	spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: providerKeyName(providerType)}
 	rows, err := q.ListTenantSecrets(ctx, sqlc.ListTenantSecretsParams{TenantID: tenantID, UserID: userID})
@@ -324,7 +301,6 @@ func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queri
 	return sec.ID, s.audit.Record(ctx, q, audit.Entry{Action: "createSecret", ResourceType: "secret", ResourceID: sec.ID, Params: secretParams(sec)})
 }
 
-// rotateKey 轮换供应商引用的密钥。
 func (s *ModelProviderService) rotateKey(ctx context.Context, q *sqlc.Queries, tenantID, secretID, value string) error {
 	enc, err := sealSecret(s.box, tenantID, secretID, value)
 	if err != nil {
@@ -344,7 +320,6 @@ func (s *ModelProviderService) rotateKey(ctx context.Context, q *sqlc.Queries, t
 	})
 }
 
-// Create 新建供应商（租户管理员）。每种类型最多一个。
 func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput) (*ModelProvider, error) {
 	if err := domain.ValidateModelProviderType(in.Type); err != nil {
 		return nil, invalidArgument("type", err)
@@ -431,7 +406,6 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 	return out, err
 }
 
-// Update 修改供应商（租户管理员）。运行中的实例在下次启动时使用新配置（需求文档 §6.5：P0 要求重启生效）。
 func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelProviderInput) (*ModelProvider, error) {
 	n, err := normalizeProvider(in, false)
 	if err != nil {
@@ -518,7 +492,7 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 	return out, err
 }
 
-// Delete 删除供应商（租户管理员）。引用的密钥保留（可在密钥列表中撤销）。
+// 删除供应商时保留其引用的密钥，由管理员按需在密钥列表中撤销。
 func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
 	return s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		n, err := q.DeleteModelProvider(ctx, sqlc.DeleteModelProviderParams{TenantID: tenantID, ID: id})
@@ -532,8 +506,7 @@ func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
 	})
 }
 
-// MigrateLegacyKeys 把 G4 之前供应商自己保存的 API Key 迁移为租户级 api_key 密钥（控制面启动时执行，幂等）。
-// 需要应用的主密钥重新加密，因此不能在 SQL 迁移中完成。
+// 幂等迁移旧版自存 Key 为租户级密钥：需应用主密钥重加密，无法在 SQL 迁移完成。
 func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, error) {
 	if !s.box.Configured() {
 		return 0, nil
@@ -599,15 +572,7 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 	return n, nil
 }
 
-// InstanceConfig 生成实例启动时下发给 Runtime Agent 的配置（lifecycle.ConfigSource）：解密实例所在项目可用的模型供应商
-// 与实例绑定且仍可用的密钥。每次下发都写审计（需求文档 §6.7"密钥使用（实例拉取）"），明文只出现在返回值中。
-//
-// 每个供应商按 modelProviderDelivery 决定代换（不带 Key 下发，也不解密；实例经 Gateway 的代换端点使用）、直接注入或
-// 不下发（D-057）。
-//
-// 模型网关（M6 L）：租户策略 instance_model_gateway 开启后，实例只接收项目可用的已发布路由组网关条目；没有路由组的协议
-// 不下发任何模型，也不读取或解密模型供应商。部署开关或 Runtime 能力不满足时同样不下发模型，并写 instance.warning。策略
-// 关闭时保持模型供应商的原有行为。有网关条目时 Env 带 EnvModelGateway=1（T3 报告模型网关能力）。
+// 仅返回值含明文并写拉取审计；开启 instance_model_gateway 时不读取/解密模型供应商。
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
@@ -646,7 +611,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			if err != nil {
 				return err
 			}
-			// 平台资源池的机器由多个租户共享：真实 Key 不进入实例，租户策略中的"直接注入"不生效（M6 R）。
+			// 平台共享资源池禁止真实 Key 进入实例，覆盖租户策略中的直接注入设置。
 			directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation && !onPool
 			used = make([]string, 0, len(rows))
 			for _, r := range rows {

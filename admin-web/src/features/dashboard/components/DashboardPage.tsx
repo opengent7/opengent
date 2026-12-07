@@ -70,7 +70,6 @@ type MetricProps = {
 
 const TREND_DAYS: readonly TrendDays[] = [7, 30];
 
-/** 概览（需求文档 §10.2.1）：指标条、7/30 天运行趋势与唤醒成功率、告警、实例状态分布、各机器容量、系统状态与底部动态三栏。 */
 export function DashboardPage({ tenant }: DashboardPageProps) {
   const { t, i18n } = useTranslation(["dashboard", "nav"]);
   const [days, setDays] = useState<TrendDays>(7);

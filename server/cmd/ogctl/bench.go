@@ -14,21 +14,16 @@ import (
 	"time"
 )
 
-// benchSample 是一次"休眠 → 唤醒"的耗时（秒）。客户端耗时用本机时钟，阶段拆分只用服务端时间戳相减（避免时钟偏差）。
+// 客户端总耗时用本机时钟，阶段拆分仅用服务端时间戳相减以避免时钟偏差。
 type benchSample struct {
-	Trigger string `json:"trigger"` // access：经 Gateway 访问触发唤醒；api：调用 :wake
-	// Hibernate 是 :hibernate 请求到实例状态为 hibernated。
+	Trigger   string  `json:"trigger"`
 	Hibernate float64 `json:"hibernate_s"`
-	// Wake 是触发唤醒到第一次经 Gateway 得到 Runtime 的 200 响应（成员感知的唤醒耗时）。
-	Wake float64 `json:"wake_s"`
-	// 以下只在 api 模式下有：操作排队（created → started）、启动到就绪（started → finished）、
-	// Runtime 首个响应（Wake 减去操作总耗时）。
-	Queue   float64 `json:"queue_s,omitempty"`
-	Start   float64 `json:"start_s,omitempty"`
-	FirstOK float64 `json:"first_response_s,omitempty"`
+	Wake      float64 `json:"wake_s"`
+	Queue     float64 `json:"queue_s,omitempty"`
+	Start     float64 `json:"start_s,omitempty"`
+	FirstOK   float64 `json:"first_response_s,omitempty"`
 }
 
-// benchWake 在已运行的实例上反复"休眠 → 唤醒"，统计 P50 / P95（需求文档 G5；M1b L5）。
 func benchWake(c *client, defaultTenant string, args []string) error {
 	fs := flag.NewFlagSet("bench-wake", flag.ExitOnError)
 	email := fs.String("email", "", "instance owner email (password from stdin)")
@@ -50,7 +45,6 @@ func benchWake(c *client, defaultTenant string, args []string) error {
 	return runBench(b, *samples, *trigger, *out)
 }
 
-// runBench 建立 Gateway 会话后按触发方式各采样 samples 次，输出统计表（可选写入 JSON）。
 func runBench(b *bencher, samples int, trigger, out string) error {
 	if err := b.connect(); err != nil {
 		return err
@@ -102,7 +96,6 @@ type bencher struct {
 	tokenAt                time.Time
 }
 
-// auth 返回成员的 Access Token，每 5 分钟重新登录一次（压测时间比令牌有效期长）。
 func (b *bencher) auth() (opt, error) {
 	if b.token == "" || time.Since(b.tokenAt) > 5*time.Minute {
 		t, err := b.c.login(b.email, b.password)
@@ -114,7 +107,6 @@ func (b *bencher) auth() (opt, error) {
 	return as(b.token, b.tenant), nil
 }
 
-// connect 取得实例域名并建立 og_gw Cookie。
 func (b *bencher) connect() error {
 	a, err := b.auth()
 	if err != nil {
@@ -148,7 +140,6 @@ func (b *bencher) connect() error {
 	return b.untilReady(time.Now(), 2*time.Minute)
 }
 
-// untilReady 每 200 毫秒经 Gateway 请求一次，直到得到 2xx；返回从 since 起的耗时。
 func (b *bencher) untilReady(since time.Time, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	last := ""
@@ -217,7 +208,6 @@ func (b *bencher) sample(trigger string) (benchSample, error) {
 		op, _ := r.body["operation"].(map[string]any)
 		opID, _ = op["id"].(string)
 	}
-	// access 模式下第一次请求就会触发唤醒（503 INSTANCE_WAKING），之后轮询直到 Runtime 响应。
 	if err := b.untilReady(t1, 3*time.Minute); err != nil {
 		return s, err
 	}
@@ -241,7 +231,6 @@ func (b *bencher) sample(trigger string) (benchSample, error) {
 	return s, nil
 }
 
-// benchStats 是一组耗时的统计（秒）。
 type benchStats struct {
 	N                   int
 	P50, P95, Max, Mean float64
@@ -257,7 +246,6 @@ func stats(v []float64) benchStats {
 	for _, x := range v {
 		sum += x
 	}
-	// 最近秩法：P = 第 ceil(p·n) 个。
 	rank := func(p float64) float64 { return v[int(math.Ceil(p*float64(len(v))))-1] }
 	return benchStats{N: len(v), P50: rank(0.5), P95: rank(0.95), Max: v[len(v)-1], Mean: sum / float64(len(v))}
 }

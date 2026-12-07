@@ -1,9 +1,5 @@
 //go:build integration
 
-// 模型网关的 New API connector（M6 L 阶段 2 第 2 步，plan-model-gateway-plugins.md §6.4）：租户管理员登记 New API 外部连接
-// （推理令牌与管理 PAT 两套凭据）与自有供应商，把两者放进同一个路由组。实例经 `/m/` 调用时，New API 成员以连接的推理令牌调用
-// 假 New API（newapitest），New API 没有可用渠道时在首字节之前切换到自有成员，反之亦然；尝试与账本记录外部连接（没有账户）。
-// 管理 PAT 从不用于推理，正文、令牌与 New API 的错误原文不进入日志、账本与错误。
 package test
 
 import (
@@ -68,7 +64,6 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 	defer upstream.Close()
 	nap := newapitest.New(t, newapitest.Options{Tokens: []string{inferenceKey}, ManagementKey: managementKey, Models: []string{napModel}})
 
-	// 租户管理员：自有供应商 + 账户 + 目录；New API 外部连接（推理令牌 + 管理 PAT）+ 目录；路由组 [New API, 自有]。
 	r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "native-nap", "upstream_provider": "anthropic", "upstream_base_url": "https://upstream.example.com",
 	}, bearer(w.adminA), h)
@@ -81,7 +76,6 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nativeID+"/models", map[string]any{
 		"backend_model": "claude-backend-5", "model_slug": "nap-slug", "protocols": []string{"anthropic"},
 	}, bearer(w.adminA), h), http.StatusCreated, "")
-	// 外部 connector 默认不对租户启用（插件目录），先由租户管理员启用。
 	enableGatewayPlugin(t, c, w.adminA, h, "new-api")
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "new-api", "name": "nap", "backend_version": "v1.0.0-rc.44", "inference_base_url": "https://newapi.example.com",
@@ -101,7 +95,6 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	groupID := r.str("id")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+groupID+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h), http.StatusOK, "")
-	// 管理接口拒绝回环地址；测试把连接地址指向本机的假服务（管理地址也指向假 New API，用来断言 /api/* 从不被调用）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
 			w.tenantA, upstream.URL, nativeID); err != nil {
@@ -114,7 +107,6 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 实例与 Gateway（代换监听 + 模型网关）。
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	inst := ids.New(ids.Instance)
 	memberID := mustUserID(t, c, w.memberA)
@@ -189,18 +181,14 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 	}
 	const anthropicBody = `{"model":"nap-slug","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
 
-	// 1. New API 在前：以连接的推理令牌（Bearer）调用，带请求与尝试的关联头。
 	call("/m/anthropic/v1/messages", anthropicBody, "message_stop")
-	// 2. Chat 客户端：成员协议为 Anthropic，经 translate 转换后仍由 New API 回答。
 	call("/m/chat/v1/chat/completions", `{"model":"nap-slug","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`, "[DONE]")
-	// 3. New API 没有可用渠道（503 model_not_found）：首字节之前切换到自有成员。
 	nap.Fail(napModel, newapitest.NoAvailableChannel())
 	call("/m/anthropic/v1/messages", anthropicBody, "message_stop")
 	if nativeCalls.Load() != 1 {
 		t.Fatalf("native calls %d", nativeCalls.Load())
 	}
 	nap.Recover()
-	// 4. New API 冷却中先试自有成员；自有成员 503 时切换回 New API。
 	failNative.Store(true)
 	call("/m/anthropic/v1/messages", anthropicBody, "message_stop")
 
@@ -215,7 +203,6 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 		}
 	}
 
-	// 账本与尝试：外部连接的尝试没有账户（账本 account_id 为空），Token 来自 New API 的回复。
 	var ledger, attempts []string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT concat_ws('|', status, error_class, coalesce(provider_id, '-'), coalesce(account_id, '-'),
@@ -244,7 +231,6 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 		"succeeded|none|" + nativeID + "|" + nativeAccount + "|claude-sonnet-4-5-20250929|complete|1203|87",
 		"succeeded|none|" + napID + "|-|" + napModel + "|complete|31|9",
 	}
-	// New API attempts keep its request ID (X-Oneapi-Request-Id, PR E.3) for reconciliation; native attempts have none
 	wantAttempts := []string{
 		"1|" + napID + "||succeeded|none|200|" + newapitest.RequestID(1),
 		"1|" + napID + "||succeeded|none|200|" + newapitest.RequestID(2),
@@ -258,7 +244,6 @@ func TestModelGatewayNewAPIConnector(t *testing.T) {
 			strings.Join(attempts, "\n"), strings.Join(wantAttempts, "\n"))
 	}
 
-	// 正文、推理令牌与管理 PAT 不进入日志与账本；答复只到达实例。
 	var dump string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT coalesce(string_agg(e::text, E'\n'), '') || coalesce((SELECT string_agg(a::text, E'\n')

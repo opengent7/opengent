@@ -19,23 +19,19 @@ func TestNextBuildStatus(t *testing.T) {
 		{BuildBuilding, BuildFailed, BuildFailed, true},
 		{BuildPreparing, BuildCancelled, BuildCancelled, true},
 		{BuildPublishing, BuildRejected, BuildRejected, true},
-		// CI4：scanning 在 building 与 publishing 之间；重新扫描从 preparing 直接到 scanning 再到 built。
 		{BuildBuilding, BuildScanning, BuildScanning, true},
 		{BuildScanning, BuildPublishing, BuildPublishing, true},
 		{BuildPreparing, BuildScanning, BuildScanning, true},
 		{BuildScanning, BuildBuilt, BuildBuilt, true},
 		{BuildPublishing, BuildScanning, BuildPublishing, false},
-		// 不能倒退或重复。
 		{BuildBuilding, BuildPreparing, BuildBuilding, false},
 		{BuildPublishing, BuildBuilding, BuildPublishing, false},
 		{BuildBuilding, BuildBuilding, BuildBuilding, false},
-		// 排队中与已结束的构建不接受构建机回报。
 		{BuildQueued, BuildBuilding, BuildQueued, false},
 		{BuildQueued, BuildBuilt, BuildQueued, false},
 		{BuildBuilt, BuildFailed, BuildBuilt, false},
 		{BuildFailed, BuildBuilt, BuildFailed, false},
 		{BuildCancelled, BuildBuilding, BuildCancelled, false},
-		// 未知阶段与控制面专属的状态。
 		{BuildBuilding, BuildSucceeded, BuildBuilding, false},
 		{BuildBuilding, "bogus", BuildBuilding, false},
 	}
@@ -59,7 +55,6 @@ func TestBuildStatusClasses(t *testing.T) {
 	if BuildDispatched(BuildQueued) || !BuildInProgress(BuildQueued) {
 		t.Error("queued is in progress but not dispatched")
 	}
-	// built 不占用进行中的唯一索引：扫描与验证（CI4）之前同一修订可以再次构建。
 	if BuildInProgress(BuildBuilt) || !BuildFinished(BuildBuilt) {
 		t.Error("built is a finished build-machine phase")
 	}
@@ -81,7 +76,6 @@ func TestBuilderSandboxRuntime(t *testing.T) {
 		{"kubernetes", []string{"runc"}, false, "", true},
 		{"docker", []string{"runc", "runsc"}, true, "runsc", true},
 		{"docker", []string{"runc", "kata", "runsc"}, true, "runsc", true},
-		// Docker 构建机不用 Kata：卷与根文件系统经 virtio-fs 共享，rootless BuildKit 读不了子 UID 所有的文件（2026-10-26 验收）。
 		{"docker", []string{"runc", "kata"}, true, "", false},
 		{"docker", []string{"io.containerd.kata.v2", "kata-runtime"}, true, "", false},
 		{"docker", []string{"runc", "kata"}, false, "", true},
@@ -266,7 +260,6 @@ func TestSelectBuilder(t *testing.T) {
 		t.Fatal("expected idle linux/arm64 platform to report free slot")
 	}
 
-	// 两台混合架构集群均有空闲的 linux/amd64 槽位时，按总进行中构建最少者优先（与文档约定一致）。
 	clusterA := BuilderNode{
 		ID: "cluster-a", TenantID: "tnt_pool", TargetType: "kubernetes", Arch: "amd64,arm64",
 		SandboxRuntimes: []string{"runsc"}, CPUMillis: 32000, MemoryBytes: 64 << 30,

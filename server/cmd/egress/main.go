@@ -1,11 +1,3 @@
-// Command egress：出站代理 opengent-egress（需求文档 §8.6.7；M1b 任务 N1）。
-//
-//	opengent-egress run --proxy-ip 172.30.0.2 --policy-file /etc/opengent-egress/policy.json
-//	opengent-egress run --proxy-ip service:opengent-system/opengent-egress --policy-configmap opengent-system/opengent-egress-policy \
-//	    --ports 80=8080,443=8443 --dns-port 5353                  （K8s：Operator Chart 的 DaemonSet，M2 N1）
-//	opengent-egress version
-//
-// 参数也可以用环境变量 OPENGENT_EGRESS_<参数名大写，横线换成下划线> 提供。
 package main
 
 import (
@@ -50,7 +42,7 @@ func main() {
 		reload := fs.Duration("reload-interval", env.ReloadInterval, "policy file check interval")
 		_ = fs.Parse(os.Args[2:])
 		if *policyConfigMap != "" {
-			*policy = "" // ConfigMap 代替策略文件
+			*policy = ""
 		}
 		cfg, err := buildConfig(*policy, *policyConfigMap, *listen, *proxyIP, *ports, *connect, *dnsPort, *upstream, *reload)
 		if err != nil {

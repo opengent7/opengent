@@ -10,8 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestNewInstanceViewParsesStoredJSON：实例行上的 JSON 列解析为领域类型，没有或无法解析时为 nil（响应中省略该字段）；
-// 归档到期与删除截止时间只在对应状态下给出；时间转为 UTC，可空的 ID 以空字符串表示没有。
 func TestNewInstanceViewParsesStoredJSON(t *testing.T) {
 	at := time.Date(2026, 10, 24, 9, 0, 0, 0, time.FixedZone("CST", 8*3600))
 	warning := domain.MarshalRebuildWarning(domain.InstanceRebuildWarning{
@@ -41,7 +39,6 @@ func TestNewInstanceViewParsesStoredJSON(t *testing.T) {
 		t.Fatalf("delete-pending instance times: archive %v, delete %v", v.ArchiveExpiresAt, v.DeleteAfter)
 	}
 
-	// 警告缺少必需字段（code）时也按没有处理；待生效镜像只有无法解析时才没有。
 	for _, raw := range []string{"", "null", "{", `{"reason":"no_snapshot"}`} {
 		row.RebuildWarning, row.EgressWarning, row.ImageWarning = []byte(raw), []byte(raw), []byte(raw)
 		v := newInstanceView(row)

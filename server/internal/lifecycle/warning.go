@@ -12,45 +12,27 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// EventInstanceWarning 是"实例照常启动但有需要注意的情况"的实例事件类型（GET /events/stream）。
 const EventInstanceWarning = "instance.warning"
 
-// 实例警告的代码（instance.warning 的 data.code）。
 const (
-	// WarningACPAgentUnavailable：租户启用的 ACP Agent 没有下发到实例（data.reason 见 domain.ACPSkip*）。
-	WarningACPAgentUnavailable = "acp_agent_unavailable"
-	// WarningACPInstallFailed：ACP Agent 在实例内安装失败，本次没有出现在 T3 中（data.message 为简短原因）。
-	WarningACPInstallFailed = "acp_install_failed"
-	// WarningNoModelRoute：实例经模型网关时，Agent 没有可用的已发布路由组。
-	WarningNoModelRoute = "no_model_route"
-	// WarningAgentPackageUnavailable：平台开启了 Agent 制品，但这个内置 Agent 没有改用制品，使用镜像中的 CLI
-	// （data.reason 见 domain.AgentPackage*，data.version 为解析出的版本，可能为空）。
-	WarningAgentPackageUnavailable = "agent_package_unavailable"
-	// WarningModelRestartRequired：组织的模型变更需要重启实例才能生效（租户策略 model_gateway_restart_changes=warn，第 219、220 项）；
-	// 在下一次启动类操作之前只发一次。
-	WarningModelRestartRequired = "model_restart_required"
-	// WarningCapabilityRestartRequired：组织的 MCP / Skill / 插件凭据或代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据（D-126）；
-	// 在下一次启动类操作之前只发一次。
+	WarningACPAgentUnavailable       = "acp_agent_unavailable"
+	WarningACPInstallFailed          = "acp_install_failed"
+	WarningNoModelRoute              = "no_model_route"
+	WarningAgentPackageUnavailable   = "agent_package_unavailable"
+	WarningModelRestartRequired      = "model_restart_required"
 	WarningCapabilityRestartRequired = "capability_restart_required"
-	// WarningMCPGatewayUnsupported：实例运行在不支持 mcp_gateway 的旧版 Runtime 上，Gateway 代理型远程 MCP 已被安全跳过，
-	// 需要升级实例 Runtime 后启用（D-126）。
-	WarningMCPGatewayUnsupported = "mcp_gateway_unsupported"
+	WarningMCPGatewayUnsupported     = "mcp_gateway_unsupported"
 )
 
-// ModelRestartRequiredMessage 是 model_restart_required 事件中提示成员重启实例的稳定文案。
 const ModelRestartRequiredMessage = "Your organization changed the available models; restart the instance to apply the change."
 
-// CapabilityRestartRequiredMessage 是 capability_restart_required 事件中提示成员重启实例的稳定文案（不含任何密钥或配置细节）。
 const CapabilityRestartRequiredMessage = "Your organization updated MCP, Skill, or plugin environment configuration; restart the instance to apply the updated process environment and clear any stale credentials."
 
-// MCPGatewayUnsupportedMessage 是 mcp_gateway_unsupported 事件中提示升级实例 Runtime 的稳定文案。
 const MCPGatewayUnsupportedMessage = "This instance is running an older Runtime that does not support Gateway-proxied MCP servers; upgrade the instance Runtime to enable them."
 
-// NoModelRouteMessage 是 no_model_route 事件中提示管理员发布路由组的稳定文案。
 const NoModelRouteMessage = "No published model route group is available for this Agent; ask a tenant administrator to publish a route group."
 
-// EmitInstanceWarning 在 q 的事务中发出实例警告事件（实例所有者与可见该实例的管理员收到）。data 不得含密钥。
-// data.instance_id 总是设为该实例（客户端据此定位警告所属的实例；其余字段保持不变，向后兼容）。
+// data 严禁包含密钥。
 func EmitInstanceWarning(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, data map[string]any) error {
 	payload := make(map[string]any, len(data)+1)
 	for k, v := range data {
@@ -70,7 +52,6 @@ func EmitInstanceWarning(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 	return nil
 }
 
-// reportACPAgents 记录 Runtime Agent 报告的 ACP Agent 安装失败：日志 + 实例警告事件。只记录失败，不影响启动。
 func (c *Controller) reportACPAgents(ctx context.Context, inst sqlc.AgentInstance, statuses []runtimeagent.ACPAgentStatus) {
 	var failed []runtimeagent.ACPAgentStatus
 	for _, s := range statuses {
@@ -101,8 +82,6 @@ func (c *Controller) reportACPAgents(ctx context.Context, inst sqlc.AgentInstanc
 	}
 }
 
-// reportAgentPackages 记录没有改用制品的内置 Agent：控制面解析时的原因（没有版本、不兼容、未拉取）与 Runtime Agent 报告的
-// 缺失（节点没有挂载或核对失败）。日志 + 实例警告事件，不影响启动（plan-execution-runtime.md 6.1"失败行为"）。
 func (c *Controller) reportAgentPackages(ctx context.Context, inst sqlc.AgentInstance, skips []runtimeagent.AgentPackageSkip, statuses []runtimeagent.AgentPackageStatus) {
 	type warning struct{ agent, version, reason, message string }
 	var ws []warning

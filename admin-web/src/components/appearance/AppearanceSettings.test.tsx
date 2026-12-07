@@ -40,7 +40,6 @@ describe("AppearanceSettings", () => {
     const root = document.documentElement;
     act(() => useThemeStore.getState().setBrandColor("#7c3aed"));
     expect(root.style.getPropertyValue("--primary")).toBe("#7c3aed");
-    // 浅黄在浅色背景上对比度不足，回退到主题默认色。
     act(() => useThemeStore.getState().setBrandColor("#fde047"));
     expect(root.style.getPropertyValue("--primary")).toBe("");
   });

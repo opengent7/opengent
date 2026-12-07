@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// RuntimeRolloutService is the platform release API consumed by the handlers.
 type RuntimeRolloutService interface {
 	Create(context.Context, service.CreateRuntimeRolloutInput) (service.RuntimeRolloutView, error)
 	Get(context.Context, string) (service.RuntimeRolloutView, error)
@@ -15,7 +14,6 @@ type RuntimeRolloutService interface {
 	Change(context.Context, string, string, int) (service.RuntimeRolloutView, error)
 }
 
-// CreateRuntimeRollout creates a platform release and switches the default version.
 func (a *API) CreateRuntimeRollout(ctx context.Context, req gen.CreateRuntimeRolloutRequestObject) (gen.CreateRuntimeRolloutResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -28,7 +26,6 @@ func (a *API) CreateRuntimeRollout(ctx context.Context, req gen.CreateRuntimeRol
 	return gen.CreateRuntimeRollout201JSONResponse(runtimeRolloutDTO(v)), nil
 }
 
-// ListRuntimeRollouts returns a page of platform releases.
 func (a *API) ListRuntimeRollouts(ctx context.Context, req gen.ListRuntimeRolloutsRequestObject) (gen.ListRuntimeRolloutsResponseObject, error) {
 	page, err := a.RuntimeRollouts.List(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -44,7 +41,6 @@ func (a *API) ListRuntimeRollouts(ctx context.Context, req gen.ListRuntimeRollou
 	return gen.ListRuntimeRollouts200JSONResponse(out), nil
 }
 
-// GetRuntimeRollout returns progress for a platform release.
 func (a *API) GetRuntimeRollout(ctx context.Context, req gen.GetRuntimeRolloutRequestObject) (gen.GetRuntimeRolloutResponseObject, error) {
 	v, err := a.RuntimeRollouts.Get(ctx, req.Rollout)
 	if err != nil {
@@ -53,7 +49,6 @@ func (a *API) GetRuntimeRollout(ctx context.Context, req gen.GetRuntimeRolloutRe
 	return gen.GetRuntimeRollout200JSONResponse(runtimeRolloutDTO(v)), nil
 }
 
-// PauseRuntimeRollout stops scheduling additional instances.
 func (a *API) PauseRuntimeRollout(ctx context.Context, req gen.PauseRuntimeRolloutRequestObject) (gen.PauseRuntimeRolloutResponseObject, error) {
 	v, err := a.RuntimeRollouts.Change(ctx, req.Rollout, "pause", 0)
 	if err != nil {
@@ -62,7 +57,6 @@ func (a *API) PauseRuntimeRollout(ctx context.Context, req gen.PauseRuntimeRollo
 	return gen.PauseRuntimeRollout200JSONResponse(runtimeRolloutDTO(v)), nil
 }
 
-// ResumeRuntimeRollout resumes a paused release.
 func (a *API) ResumeRuntimeRollout(ctx context.Context, req gen.ResumeRuntimeRolloutRequestObject) (gen.ResumeRuntimeRolloutResponseObject, error) {
 	v, err := a.RuntimeRollouts.Change(ctx, req.Rollout, "resume", 0)
 	if err != nil {
@@ -71,7 +65,6 @@ func (a *API) ResumeRuntimeRollout(ctx context.Context, req gen.ResumeRuntimeRol
 	return gen.ResumeRuntimeRollout200JSONResponse(runtimeRolloutDTO(v)), nil
 }
 
-// CancelRuntimeRollout ends a release without reverting previously assigned versions.
 func (a *API) CancelRuntimeRollout(ctx context.Context, req gen.CancelRuntimeRolloutRequestObject) (gen.CancelRuntimeRolloutResponseObject, error) {
 	v, err := a.RuntimeRollouts.Change(ctx, req.Rollout, "cancel", 0)
 	if err != nil {
@@ -80,7 +73,6 @@ func (a *API) CancelRuntimeRollout(ctx context.Context, req gen.CancelRuntimeRol
 	return gen.CancelRuntimeRollout200JSONResponse(runtimeRolloutDTO(v)), nil
 }
 
-// PromoteRuntimeRollout increases the stable canary population.
 func (a *API) PromoteRuntimeRollout(ctx context.Context, req gen.PromoteRuntimeRolloutRequestObject) (gen.PromoteRuntimeRolloutResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

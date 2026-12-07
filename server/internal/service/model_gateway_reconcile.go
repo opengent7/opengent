@@ -14,31 +14,21 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 对账报告（plan-model-gateway-plugins.md §6.1.1，PR E.6）：经 Gateway 实时读取外部后端在范围内的逐条请求记录（usage.reconcile），与本租户
-// 账本中该连接的尝试记录按后端请求 ID（llm_attempts.backend_trace_id）逐条比对。只给出差异报告：从不更正账本、不写入后端、不缓存、不
-// 轮询（产品决定 166）；只对租户管理员，写审计（只有计数与分类）。
+// 实时只读比对外部后端与账本：不改账本、不写回后端、不缓存。
 
-// ProviderReconciliation 是一次对账的结果：Result 是 Gateway 读取的结果（失败时只有分类），读取成功时 Report 是比对结果。
 type ProviderReconciliation struct {
-	Result gateway.ManagementResult
-	// From / To 是对账的 UTC 日期（含两端）。
-	From, To string
-	// Unit 是后端金额的单位（New API quota_points、Sub2API usd）；Meta 是后端读取的公共字段（来源、读取时间、版本与警告）。
+	Result           gateway.ManagementResult
+	From, To         string
 	Unit             string
 	Meta             modelgateway.ReportMeta
 	LedgerTruncated  bool
 	BackendTruncated bool
 	Report           *domain.ReconcileReport
-	// Scope 是读取的后端记录范围（New API 连接的 reconcile_scope，其他后端为空）；QuotaPerUnit 是换算费用所用的后端 QuotaPerUnit
-	// （没有换算时为空）；Notes 是报告的说明（domain.ReconcileNote*）。
-	Scope        string
-	QuotaPerUnit string
-	Notes        []string
+	Scope            string
+	QuotaPerUnit     string
+	Notes            []string
 }
 
-// Reconciliation 生成连接在日期范围内的对账报告（`GET …/reconciliation`）：日期按 domain.ReconcileDayRange 校验与补全；能力
-// usage.reconcile 对连接不可用时不调用 Gateway，结果只有分类；否则读取后端记录（范围末尾另读 ReconcileGrace），在租户作用域内读取账本
-// （只读），按 domain.Reconcile 比对。
 func (s *ModelGatewayService) Reconciliation(ctx context.Context, id string, from, to *time.Time) (*ProviderReconciliation, error) {
 	// the caller's role first: a member gets 403 / an outsider 404 whatever the range
 	if _, pr, err := scopeAndPrincipal(ctx); err != nil {
@@ -52,7 +42,6 @@ func (s *ModelGatewayService) Reconciliation(ctx context.Context, id string, fro
 		return nil, gatewayFieldErr(err)
 	}
 	since, until, backendUntil := reconcileWindow(start, end, now)
-	// the connection's reconciliation options (items 179, 180; New API only, validated on save)
 	opts, err := s.reconcileOptions(ctx, id)
 	if err != nil {
 		return nil, err
@@ -134,8 +123,6 @@ func (s *ModelGatewayService) Reconciliation(ctx context.Context, id string, fro
 	return out, nil
 }
 
-// reconcileWindow returns the ledger range [since, until) of the UTC days start..end and the end of the backend read:
-// ReconcileGrace after the range, not later than now (and after since).
 func reconcileWindow(start, end, now time.Time) (since, until, backendUntil time.Time) {
 	since, until = start, end.AddDate(0, 0, 1)
 	backendUntil = until.Add(domain.ReconcileGrace)
@@ -148,8 +135,6 @@ func reconcileWindow(start, end, now time.Time) (since, until, backendUntil time
 	return since, until, backendUntil
 }
 
-// reconcileOptions reads the connection's reconciliation options (a member gets the same 403 / outsider 404 as the
-// read itself; externalCall checks again).
 func (s *ModelGatewayService) reconcileOptions(ctx context.Context, id string) (domain.ConnectionManagementOptions, error) {
 	var out domain.ConnectionManagementOptions
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -163,11 +148,6 @@ func (s *ModelGatewayService) reconcileOptions(ctx context.Context, id string) (
 	return out, err
 }
 
-// reconcileInput reads the connection's attempts in [since, until) (at most MaxReconcileLedger, newest first) and
-// which unmatched backend request IDs the tenant's ledger knows elsewhere, and assembles the comparison input.
-//
-// quotaPerUnit (item 179: a New API connection that compares costs, and the backend reported a usable value) turns
-// each record's quota points into US dollars as its standard cost, so the costs are compared like Sub2API's.
 func reconcileInput(ctx context.Context, q *sqlc.Queries, tenantID, providerID string, since, until, now time.Time, br *modelgateway.BackendRequests, quotaPerUnit string) (domain.ReconcileInput, error) {
 	in := domain.ReconcileInput{
 		Since: since, Until: until, Now: now, BackendTruncated: br.Truncated,

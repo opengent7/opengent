@@ -27,7 +27,6 @@ type RuntimeSwitchesFieldsProps = {
   onChange: (next: Switches) => void;
 };
 
-/** 开关缺省（旧版服务端不返回）时的取值，与服务端默认值一致。 */
 export const RUNTIME_SWITCH_DEFAULTS = {
   ide_terminal_env: "proxy_only",
   ide_extension_marketplace: "default",
@@ -36,7 +35,6 @@ export const RUNTIME_SWITCH_DEFAULTS = {
   model_gateway_unrouted_keys: "allow_member_keys",
 } as const satisfies Required<Switches>;
 
-/** 补齐缺省的开关。 */
 export function withSwitchDefaults(p: Switches): Required<Switches> {
   return {
     ide_terminal_env: p.ide_terminal_env ?? RUNTIME_SWITCH_DEFAULTS.ide_terminal_env,
@@ -51,14 +49,12 @@ export function withSwitchDefaults(p: Switches): Required<Switches> {
   };
 }
 
-/** 开关是否与服务端的当前值不同。 */
 export function switchesDirty(a: Switches, b: Switches): boolean {
   const x = withSwitchDefaults(a);
   const y = withSwitchDefaults(b);
   return (Object.keys(x) as (keyof Switches)[]).some((k) => x[k] !== y[k]);
 }
 
-/** 自定义扩展市场地址的前端校验（服务端另有完整校验）：https，不带查询参数与片段。 */
 export function galleryURLValid(p: Switches): boolean {
   const s = withSwitchDefaults(p);
   if (s.ide_extension_marketplace !== "custom" && s.ide_extension_gallery_url === "") return true;
@@ -72,10 +68,6 @@ export function galleryURLValid(p: Switches): boolean {
   }
 }
 
-/**
- * 实例与 Runtime 的可选行为（产品负责人 2026-10-24：已确认的默认做法改为管理员开关，默认值保持原行为）：IDE 终端环境与
- * 扩展市场（待确认第 29 项）、沙箱重建回退到历史快照（第 30 项）、只走模型网关时没有路由组的协议（第 31 项）。
- */
 export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFieldsProps) {
   const { t } = useTranslation("settings");
   const v = withSwitchDefaults(value);

@@ -30,10 +30,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestInstanceSnapshotAndRebuildOnOpenSandbox 覆盖沙箱平台目标上的快照与重建（M2 完成标准第 5 项）：真实控制面把实例调度到
-// 本机 Docker 后端的 OpenSandbox，实例经实例主动隧道连入；Runtime Agent 经本地 CONNECT 入口与隧道出站把快照写入对象
-// 存储（沙箱的网络策略只放行 Gateway）；重建只替换计算沙箱、保留命名卷，并恢复受保护的快照，数据完整。设置
-// OPENGENT_TEST_OPENSANDBOX=1 时运行。
+// OpenSandbox（Docker 后端）上的快照与重建端到端测试，设置 OPENGENT_TEST_OPENSANDBOX=1 时运行。
 func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_OPENSANDBOX") != "1" {
 		t.Skip("set OPENGENT_TEST_OPENSANDBOX=1 to run against a local OpenSandbox (Docker backend)")
@@ -71,7 +68,6 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
-	// 对象存储：控制面签发的预签名地址经 Gateway 的隧道出站访问（测试进程在宿主机网络中）。
 	const bucket = "opengent-snapshots"
 	s3, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
@@ -102,7 +98,6 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 沙箱只能访问 Gateway：注册服务与 Hub 监听所有地址，以 Docker 默认网桥上的宿主机地址公布。
 	enrollListen, enrollPublic := openSandboxPlatformAddress(t)
 	hubListen, hubPublic := openSandboxPlatformAddress(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
@@ -121,7 +116,6 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	go func() { tunnelEgress.Run(ectx); close(egressDone) }()
 	t.Cleanup(func() { stopEgress(); <-egressDone })
 	lp.hub.SetEgress(tunnelEgress)
-	// 与 Gateway 相同：实例隧道连上时下发出站策略（D-061）。
 	lp.built.InstanceTunnels.SetEgressSync(lp.built.Lifecycle.Queue.EnqueueEgressSyncNow)
 
 	// 测试用 Runtime 镜像没有 tini，直接以 og-init 为入口。
@@ -138,7 +132,6 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	target := r.str("id")
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": openSandboxAPIKey}, bearer(w.adminA), h), http.StatusOK, "")
-	// 只允许沙箱目标的规格（先读取一次以补齐默认规格）。
 	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA)
@@ -188,7 +181,6 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 		return nil
 	}
 
-	// 运行中的沙箱实例：快照后回到 running。
 	run("mkdir -p /workspace/proj /home/agent/.t3 && printf v1 > /workspace/proj/data.txt && printf v1 > /home/agent/.t3/state")
 	run("ln -s data.txt /workspace/proj/link && ln -s state /home/agent/.t3/link")
 	r = c.do(http.MethodPost, "/instances/"+id+":snapshot", nil, bearer(w.memberA), h)
@@ -203,7 +195,6 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	lp.waitState(t, id, "running")
 	oldSandbox, _, _ := harness.sandboxOf(ctx, inst)
 
-	// 重建：重建前快照 → 替换计算沙箱（命名卷保留）→ 恢复，数据完整。
 	run("printf v2 > /workspace/proj/data.txt && printf v2 > /home/agent/.t3/state")
 	r = c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -222,9 +213,6 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 		t.Fatalf("symlinks after rebuild = %q", got)
 	}
 
-	// Selecting an older snapshot must replace retained trees exactly. Files
-	// created after that snapshot cannot leak into restored data, and existing
-	// symlinks must not make a second extraction fail with EEXIST.
 	run("printf newer > /workspace/proj/newer && printf newer > /home/agent/.t3/newer")
 	r = c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{"snapshot_id": snapshotV1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")

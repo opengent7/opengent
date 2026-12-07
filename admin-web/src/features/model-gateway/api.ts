@@ -86,7 +86,6 @@ export type EvaluatePoliciesResponse =
   components["schemas"]["EvaluateModelGatewayPoliciesResponse"];
 export type PolicyMatch = components["schemas"]["ModelGatewayPolicyMatch"];
 
-/** 对账读取的后端记录范围（第 180 项，New API）；第一个是默认值。 */
 export const RECONCILE_SCOPES = [
   "backend_user",
   "current_token",
@@ -137,32 +136,22 @@ export const REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as co
 export const FIRST_TOKEN_PRESETS = [0, 30, 60, 120] as const;
 export const PATIENCE_PRESETS = [0, 60, 120, 240] as const;
 
-/** 与服务端 domain.MaxRouteWeight 一致：成员权重为 1–100 的整数。 */
 export const MAX_ROUTE_WEIGHT = 100;
-/** 与服务端 domain.MaxFirstTokenTimeoutSec / MaxPatienceSec / DecisionTimeout 一致。 */
 export const MAX_FIRST_TOKEN_SEC = 600;
 export const MAX_PATIENCE_SEC = 240;
 export const MIN_DECISION_TIMEOUT_MS = 500;
 export const MAX_DECISION_TIMEOUT_MS = 10000;
-/** 与服务端 domain.MaxAccountConcurrency / MaxAccountRPM 一致。 */
 export const MAX_ACCOUNT_CONCURRENCY = 1000;
 export const MAX_ACCOUNT_RPM = 10000;
 
-/** 成员权重是否有效（weighted 策略发布前要求）。 */
 export function validWeight(w: number | undefined): boolean {
   const v = w ?? 1;
   return Number.isInteger(v) && v >= 1 && v <= MAX_ROUTE_WEIGHT;
 }
 
-/** 与服务端 domain.NormalizeModelSlug 一致：字母或数字开头，1–128 个字母、数字或 . _ : / @ + -。 */
 export const MODEL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
-/** 与服务端一致：1–256 个非空白字符，不含引号与反斜杠。 */
 export const BACKEND_MODEL_RE = /^[^\s"\\]{1,256}$/;
 
-/**
- * 与服务端 domain.NormalizeBaseURL 一致：http(s)、有主机，不带查询串、片段与用户信息，最长 512 个字符。回环、链路本地与
- * 云元数据地址由服务端拒绝。
- */
 export function validGatewayURL(raw: string): boolean {
   if (raw.length > 512 || !/^https?:\/\/\S+$/.test(raw) || /[?#]/.test(raw)) return false;
   try {
@@ -173,16 +162,11 @@ export function validGatewayURL(raw: string): boolean {
   }
 }
 
-/** 与服务端 domain.ValidateAPIKey 一致：1–4096 个字符，不含空白与控制字符（会进入环境变量与请求头）。 */
 // oxlint-disable-next-line no-control-regex -- 与后端一致，拒绝空白与控制字符。
 export const API_KEY_RE = /^[^\x00-\x20\x7f]{1,4096}$/;
 
 const PAGE_SIZE = 50;
 
-/**
- * 模型网关（plan-model-gateway-plugins.md §8）的 query key。全部以租户开头（AGENTS.md §4.5）；详情、版本与子资源各自
- * 独立前缀，写操作只失效受影响的 key。
- */
 export const modelGatewayKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "model-gateway"] as const,
   presets: (tenant: string) => [...modelGatewayKeys.all(tenant), "presets"] as const,
@@ -203,27 +187,21 @@ export const modelGatewayKeys = {
     [...modelGatewayKeys.routeGroup(tenant, id), "health"] as const,
   revisions: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "revisions", id] as const,
-  /** 连接的有效能力（plan §6.1.1）。 */
   capabilities: (tenant: string, id: string) =>
     [...modelGatewayKeys.provider(tenant, id), "capabilities"] as const,
-  /** 后端上报的额度 / 用量 / 倍率（实时读取，不缓存在服务端）。 */
   external: (
     tenant: string,
     id: string,
     kind: "quota" | "usage" | "pricing" | "routes" | "accounts" | "reconciliation",
   ) => [...modelGatewayKeys.provider(tenant, id), "external", kind] as const,
-  /** 连接的异步操作（推理 Key 轮换，新的在前）。 */
   operations: (tenant: string, id: string) =>
     [...modelGatewayKeys.provider(tenant, id), "operations"] as const,
   operation: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "operation", id] as const,
-  /** 插件目录（平台允许 / 禁止与本租户的启用状态）。 */
   plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
-  /** 租户级声明式模型网关策略规则（D-127）。 */
   policies: (tenant: string) => [...modelGatewayKeys.all(tenant), "policies"] as const,
 };
 
-/** 内置模型供应商与聚合中转站预设模板（静态列表，D-125）。 */
 export const gatewayPresetsQuery = (tenant: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.presets(tenant),
@@ -232,7 +210,6 @@ export const gatewayPresetsQuery = (tenant: string) =>
     retry: false,
   });
 
-/** 本租户的模型网关插件目录（很小，不分页）。 */
 export const gatewayPluginsQuery = (tenant: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.plugins(tenant),
@@ -246,7 +223,6 @@ export const gatewayProvidersPageQuery = (tenant: string, cursor?: string) =>
       api.modelGateway.listProviders({ query: { page_size: PAGE_SIZE, page_token: cursor } }),
   });
 
-/** 全部供应商配置与连接（路由组成员选择、名称显示）。 */
 export const allGatewayProvidersQuery = (tenant: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.providers(tenant), "all"],
@@ -262,21 +238,18 @@ export const gatewayProviderQuery = (tenant: string, id: string) =>
     queryFn: () => api.modelGateway.getProvider({ path: { provider: id } }),
   });
 
-/** 连接的有效能力（只读控制面数据，不调用后端）。 */
 export const providerCapabilitiesQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.capabilities(tenant, id),
     queryFn: () => api.modelGateway.getProviderCapabilities({ path: { provider: id } }),
   });
 
-/** 操作还没有结束（pending / running）。 */
 export function operationInProgress(status: GatewayOperation["status"]): boolean {
   return status === "pending" || status === "running";
 }
 
 const OPERATION_POLL_MS = 2_000;
 
-/** 连接最近的操作（只取第一页的前几条，新的在前）。 */
 export const providerOperationsQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.operations(tenant, id),
@@ -284,7 +257,6 @@ export const providerOperationsQuery = (tenant: string, id: string) =>
       api.modelGateway.listProviderOperations({ path: { provider: id }, query: { page_size: 5 } }),
   });
 
-/** 单个操作；进行中时每 2 秒轮询，结束后停止（卸载时 TanStack Query 自动停止）。 */
 export const gatewayOperationQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.operation(tenant, id),
@@ -293,7 +265,7 @@ export const gatewayOperationQuery = (tenant: string, id: string) =>
       q.state.data && operationInProgress(q.state.data.status) ? OPERATION_POLL_MS : false,
   });
 
-// 后端上报的读取每次都访问外部后端（D9：不轮询，只在管理员打开页面或点击刷新时读取），因此不在窗口聚焦时重新读取、失败不重试。
+// 每次读取都会访问外部后端，故禁用聚焦重读与失败重试。
 const externalReadOptions = {
   refetchOnWindowFocus: false,
   retry: false,
@@ -307,7 +279,7 @@ export const externalQuotaQuery = (tenant: string, id: string) =>
     ...externalReadOptions,
   });
 
-/** 后端用量；requestId 筛选请求明细（New API 的 request_id，即尝试记录的 backend_trace_id）。 */
+/** requestId 对应 New API 的 request_id（即尝试记录的 backend_trace_id）。 */
 export const externalUsageQuery = (tenant: string, id: string, requestId = "") =>
   queryOptions({
     queryKey: [...modelGatewayKeys.external(tenant, id, "usage"), requestId],
@@ -326,7 +298,6 @@ export const externalRoutesQuery = (tenant: string, id: string) =>
     ...externalReadOptions,
   });
 
-/** 后端的上游账户（accounts.read，dedicated 级别）：只有脱敏标签、供应商与状态等白名单字段。 */
 export const externalAccountsQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.external(tenant, id, "accounts"),
@@ -334,10 +305,7 @@ export const externalAccountsQuery = (tenant: string, id: string) =>
     ...externalReadOptions,
   });
 
-/**
- * 对账报告（usage.reconcile，PR E.6）：按 UTC 日期范围实时比对后端记录与 OpenGent 账本。只在管理员点击"生成报告"时读取
- * （调用方停用 useQuery 的自动读取、用 fetchQuery 读取，失效缓存不会重读；产品决定 166）；离开后不保留（gcTime 0），回到同一范围时重新读取。
- */
+/** 调用方禁用自动读取、仅在点击生成时通过 fetchQuery 触发；gcTime: 0 确保离开页面不保留旧对账结果。 */
 export const reconciliationQuery = (tenant: string, id: string, from: string, to: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.external(tenant, id, "reconciliation"), from, to],
@@ -364,7 +332,6 @@ export const gatewayAccountsQuery = (tenant: string, provider: string, cursor?: 
       }),
   });
 
-/** 一个供应商配置的全部账户（编辑器内联密钥列表使用，突破单页 50 条限制）。 */
 export const allGatewayAccountsQuery = (tenant: string, provider: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.accounts(tenant, provider), "all"],
@@ -387,7 +354,6 @@ export const catalogEntriesQuery = (tenant: string, provider: string, cursor?: s
       }),
   });
 
-/** 一个供应商配置的全部模型目录条目（路由组成员选择）。 */
 export const allCatalogEntriesQuery = (tenant: string, provider: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.models(tenant, provider), "all"],
@@ -400,7 +366,6 @@ export const allCatalogEntriesQuery = (tenant: string, provider: string) =>
       ),
   });
 
-/** 连接的模型同步状态（上次同步与"上游有、目录没有"，服务端实时计算，不调用上游）。 */
 export const modelSyncQuery = (tenant: string, provider: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.modelSync(tenant, provider),
@@ -414,7 +379,6 @@ export const routeGroupsPageQuery = (tenant: string, cursor?: string) =>
       api.modelRouteGroups.list({ query: { page_size: PAGE_SIZE, page_token: cursor } }),
   });
 
-/** 租户下的全部模型路由组（供策略规则编辑器与干跑模拟器选择，避免单页 50 条截断）。 */
 export const allRouteGroupsQuery = (tenant: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.routeGroups(tenant), "all"],
@@ -428,7 +392,6 @@ export const routeGroupQuery = (tenant: string, id: string) =>
     queryFn: () => api.modelRouteGroups.get({ path: { route_group: id } }),
   });
 
-/** 路由组已发布版本的成员与账户实时运行态（冷却、测速、并发与 RPM，D-125）。 */
 export const routeGroupHealthQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.routeGroupHealth(tenant, id),
@@ -454,7 +417,6 @@ export const routeRevisionQuery = (tenant: string, id: string, revision: string)
     staleTime: Infinity, // 发布版本不可变。
   });
 
-/** 租户级声明式模型网关策略规则列表（按 priority ASC 游标分页，D-127）。 */
 export const gatewayPoliciesQuery = (tenant: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.policies(tenant), "page", cursor ?? ""],
@@ -470,7 +432,6 @@ export function nextDraftMemberId(): string {
   return `draft_${draftMemberIdSeq}`;
 }
 
-/** 草稿成员 → 修改请求的成员（顺序即优先级；保留稳定 id、enabled 与 reasoning_effort）。 */
 export function toMemberInput(m: RouteMember | RouteMemberInput): RouteMemberInput {
   return {
     ...(m.id ? { id: m.id } : {}),
@@ -484,7 +445,6 @@ export function toMemberInput(m: RouteMember | RouteMemberInput): RouteMemberInp
   };
 }
 
-/** 两组成员是否相同（顺序、启用状态与推理强度敏感），用于判断草稿是否有未发布或未保存的修改。 */
 export function sameMembers(
   a: readonly (RouteMember | RouteMemberInput)[],
   b: readonly (RouteMember | RouteMemberInput)[],

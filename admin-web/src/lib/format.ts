@@ -57,10 +57,7 @@ function offsetAt(epoch: number, timeZone: string): number {
   );
 }
 
-/**
- * 把 datetime-local 的墙上时间按当前界面时区转换为 API 使用的 UTC 时间。
- * DST 跳过的不存在时间返回 undefined；DST 回拨产生的重复时间固定选择较早的瞬间。
- */
+/** DST 跳过的无效时间返回 undefined；DST 回拨的重复时间固定取较早瞬间。 */
 export function localDateTimeToRFC3339(
   value?: string,
   timeZone = getCurrentTimeZone(),

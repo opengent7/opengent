@@ -43,11 +43,9 @@ type SwitchKey =
   | "fail_on_noncompliant_image";
 type AgentPackageSettingsFormProps = { settings: Settings };
 
-/** 有限等待的范围（秒），与服务端校验一致。 */
 const MIN_WAIT_SECONDS = 10;
 const MAX_WAIT_SECONDS = 1800;
 
-/** 开关的显示顺序与 i18n key（platform:agentPackages.switches.<key>）。 */
 const SWITCHES: {
   key: SwitchKey;
   i18n:
@@ -66,7 +64,6 @@ const SWITCHES: {
   { key: "gc_unreferenced_objects", i18n: "gcUnreferencedObjects" },
 ];
 
-/** 响应中省略的开关取默认值（默认值即已确认的行为）。 */
 function toBody(s: Settings): SettingsBody {
   return {
     cli_source: s.cli_source,
@@ -90,12 +87,6 @@ export const agentPackageSettingsQuery = () =>
     queryFn: () => api.platform.getAgentPackageSettings(),
   });
 
-/**
- * Agent CLI 来源（需求文档 §9.7，plan-execution-runtime.md 6.1，待确认第 243、252 项）：image（默认）使用 Runtime 镜像预装的
- * CLI；package 在实例启动、唤醒、重启时挂载按版本解析出的制品，失败时退回镜像 CLI。部署没有对象存储时不能改为 package
- * （OBJECT_STORAGE_NOT_CONFIGURED），已经是 package 的设置标明不生效（effective=false，待确认第 276 项）。
- * 其余开关（第 243、248、250–252、262 项）的默认值保持已确认的行为。
- */
 export function AgentPackageSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(agentPackageSettingsQuery());

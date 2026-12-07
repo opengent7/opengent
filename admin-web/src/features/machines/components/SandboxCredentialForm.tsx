@@ -24,7 +24,6 @@ type SandboxCredentialFormProps = {
   onSaved?: (c: Credential) => void;
 };
 
-/** 沙箱平台账号的 API Key（需求文档 §8.8.3）：保存后立即校验连通性与授权；只写不读。 */
 export function SandboxCredentialForm({ tenant, targetId, onSaved }: SandboxCredentialFormProps) {
   const { t } = useTranslation(["machines", "common"]);
   const [apiKey, setApiKey] = useState("");
@@ -84,7 +83,6 @@ export function SandboxCredentialForm({ tenant, targetId, onSaved }: SandboxCred
   );
 }
 
-/** 更换健康的 Key 被拒绝时，错误详情中带有新 Key 的校验结果。 */
 function rejectedCheck(err: unknown): Check | null {
   if (!isApiError(err, "INVALID_ARGUMENT")) return null;
   const details = err.details as { field?: string; check?: Check } | undefined;
@@ -93,7 +91,6 @@ function rejectedCheck(err: unknown): Check | null {
 
 type SandboxCheckResultProps = { check: Check };
 
-/** 凭据校验结果：连通性与授权。 */
 export function SandboxCheckResult({ check }: SandboxCheckResultProps) {
   const { t } = useTranslation("machines");
   if (check.ok) {
@@ -136,7 +133,6 @@ export function SandboxCheckResult({ check }: SandboxCheckResultProps) {
   );
 }
 
-/** 驱动在校验错误开头写明的原因代码（Daytona，M7-3）；界面按代码显示说明，原文照常展示。 */
 const checkReasons = [
   "daytona_network_tier",
   "daytona_api_key_permissions",

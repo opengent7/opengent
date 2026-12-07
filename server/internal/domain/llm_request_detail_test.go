@@ -10,15 +10,12 @@ func TestLLMRequestApp(t *testing.T) {
 		{client: LLMClientAnthropic, path: LLMPathModelGateway, protocol: LLMClientAnthropic, app: LLMAppClaudeCode},
 		{client: LLMClientResponses, path: LLMPathModelGateway, protocol: LLMClientResponses, app: LLMAppCodex},
 		{client: LLMClientChat, path: LLMPathModelGateway, protocol: LLMClientChat, app: LLMAppQwenCode},
-		// 旧事件没有 client_protocol：代换路径按协议路径推断
 		{path: LLMPathMessages, protocol: LLMClientAnthropic, app: LLMAppClaudeCode},
 		{path: LLMPathResponses, protocol: LLMClientResponses, app: LLMAppCodex},
 		{path: LLMPathChatCompletions, protocol: LLMClientChat, app: LLMAppQwenCode},
-		// 协议无法判断：anthropic 供应商只有 Claude Code 使用；openai 供应商无法区分 Codex 与 Qwen Code
 		{path: LLMPathModels, providerType: "anthropic", app: LLMAppClaudeCode},
 		{path: LLMPathModels, providerType: "openai"},
 		{path: LLMPathOther},
-		// 模型网关的旧事件（没有记录协议）
 		{path: LLMPathModelGateway},
 	}
 	for _, c := range cases {

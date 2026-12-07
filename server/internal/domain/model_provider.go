@@ -10,36 +10,26 @@ import (
 	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
-// 模型供应商类型（需求文档 §6.5）：M1a 支持 Anthropic 兼容接口（Claude Code）与 OpenAI 兼容接口（Codex）。
 const (
-	// ModelProviderAnthropic 标记使用 Anthropic 协议的模型供应商。
 	ModelProviderAnthropic = "anthropic"
-	// ModelProviderOpenAI 标记使用 OpenAI 协议的模型供应商。
-	ModelProviderOpenAI = "openai"
+	ModelProviderOpenAI    = "openai"
 )
 
-// MaxProviderModels 是一个供应商最多登记的模型数。
 const MaxProviderModels = 50
 
-// ProviderModel 是供应商提供的模型；列表中的第一个为默认模型。
+// 列表第一项为默认模型。
 type ProviderModel struct {
 	Slug string `json:"slug"`
 	Name string `json:"name,omitempty"`
 }
 
-// 模型供应商规则错误。
 var (
-	// ErrInvalidProviderType 表示模型供应商协议类型不受支持。
-	ErrInvalidProviderType = errors.New("type must be anthropic or openai")
-	// ErrInvalidBaseURL 表示供应商基地址不是无查询参数与片段的绝对 HTTP(S) URL。
-	ErrInvalidBaseURL = errors.New("base_url must be an absolute http(s) URL without query or fragment")
-	// ErrInvalidProviderModel 表示供应商模型列表不合法。
+	ErrInvalidProviderType  = errors.New("type must be anthropic or openai")
+	ErrInvalidBaseURL       = errors.New("base_url must be an absolute http(s) URL without query or fragment")
 	ErrInvalidProviderModel = errors.New("invalid model list")
-	// ErrInvalidAPIKey 表示供应商 API Key 的长度或字符集不合法。
-	ErrInvalidAPIKey = errors.New("api_key must be 1-4096 printable characters")
+	ErrInvalidAPIKey        = errors.New("api_key must be 1-4096 printable characters")
 )
 
-// ValidateModelProviderType 校验供应商类型。
 func ValidateModelProviderType(t string) error {
 	if t != ModelProviderAnthropic && t != ModelProviderOpenAI {
 		return ErrInvalidProviderType
@@ -47,12 +37,10 @@ func ValidateModelProviderType(t string) error {
 	return nil
 }
 
-// ErrForbiddenBaseURL 表示 Base URL 指向红线地址（云元数据地址与主机名、链路本地、未指定与组播，含十进制 / 八进制等数字写法与
-// IPv4 映射的 IPv6；AGENTS.md §3.6）。它包装 egress.ErrForbiddenDestination。回环与私有地址保留给私有化部署的内网供应商。
+// 拒绝云元数据/链路本地/保留地址；回环与私有地址刻意放行给内网供应商。
 var ErrForbiddenBaseURL = fmt.Errorf("base_url must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
 
-// NormalizeBaseURL 校验并规范化 Base URL（去掉结尾斜杠）；空串表示使用官方地址。主机是红线地址时返回 ErrForbiddenBaseURL；
-// 域名解析后的地址由 Gateway 在连接时再检查。
+// 此处仅检查字面量红线地址，域名解析后的 IP 由 Gateway 在建连时复检。
 func NormalizeBaseURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -69,7 +57,6 @@ func NormalizeBaseURL(raw string) (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
-// ValidateAPIKey 校验 API Key：非空、不超过 4096 字节、不含空白与控制字符（会进入环境变量与请求头）。
 func ValidateAPIKey(k string) error {
 	if k == "" || len(k) > 4096 {
 		return ErrInvalidAPIKey
@@ -82,7 +69,6 @@ func ValidateAPIKey(k string) error {
 	return nil
 }
 
-// NormalizeProviderModels 校验模型列表：1–50 个，slug 非空、不超过 128 个字符、不含空白且不重复，名称不超过 128 个字符。
 func NormalizeProviderModels(models []ProviderModel) ([]ProviderModel, error) {
 	if len(models) == 0 || len(models) > MaxProviderModels {
 		return nil, fmt.Errorf("%w: between 1 and %d models are required", ErrInvalidProviderModel, MaxProviderModels)

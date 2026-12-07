@@ -40,10 +40,6 @@ type BuildDetailPageProps = {
   onSearchChange: (next: BuildSearch) => void;
 };
 
-/**
- * 构建详情（plan-custom-images.md 4.6、4.8、第六节）：概览（状态、修订与 Runtime、产物与失败原因、在线验证、去除的 setuid
- * 文件、实时日志；进行中可以取消）与漏洞（扫描报告、豁免、重新扫描）两个标签页。
- */
 export function BuildDetailPage({ tenant, buildId, search, onSearchChange }: BuildDetailPageProps) {
   const { t } = useTranslation(["customImages", "nav"]);
   const query = useQuery(buildQuery(tenant, buildId));
@@ -91,7 +87,6 @@ export function BuildDetailPage({ tenant, buildId, search, onSearchChange }: Bui
   );
 }
 
-/** 由扫描判定的失败：在错误提示中给出到漏洞标签页的入口。 */
 const SCAN_ERRORS: ReadonlySet<string> = new Set(["IMAGE_SCAN_BLOCKED", "IMAGE_SCAN_FAILED"]);
 
 type BuildViewProps = Omit<BuildDetailPageProps, "buildId"> & { build: CustomImageBuild };
@@ -278,10 +273,6 @@ function findingFilters({ tab: _tab, ...rest }: BuildSearch): FindingSearch {
   return rest;
 }
 
-/**
- * 在线验证（plan-custom-images.md 6.3，D-070 泛化）：用产物建验证实例、自检、清理。skipped 表示不需要（自动重建、修订已
- * 验证过，或租户公用镜像没有设置验证项目）。
- */
 function VerificationCard({ build: b }: { build: CustomImageBuild }) {
   const { t } = useTranslation("customImages");
   return (
@@ -303,7 +294,6 @@ function VerificationCard({ build: b }: { build: CustomImageBuild }) {
   );
 }
 
-/** 规范化时去掉 setuid / setgid 位或文件能力的文件（plan-custom-images.md 2.3）。 */
 function StrippedFilesCard({ files }: { files: string[] }) {
   const { t } = useTranslation("customImages");
   return (

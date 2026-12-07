@@ -33,14 +33,9 @@ type VersionDialogProps = {
   name: string;
   invalidate: QueryKey[];
   onClose: () => void;
-  /** 上传成功后（插件进入审查）。 */
   onCreated?: (version: unknown) => void;
 };
 
-/**
- * 上传新版本（需求文档 §9.8）：zip（≤ 10 MB）或 Git 来源（HTTPS，分支 / 标签或固定提交、子目录，私有仓库用平台密钥）。
- * 平台登记时拉取并计算 SHA-256；Skill 新版本立即生效，插件需要审查确认。
- */
 export function VersionDialog({
   tenant,
   kind,

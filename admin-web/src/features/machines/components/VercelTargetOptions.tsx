@@ -4,20 +4,16 @@ import { HelpTip } from "~/components/HelpTip";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 
-/** Vercel REST API 的默认地址（目标的 Endpoint）。 */
 export const vercelDefaultEndpoint = "https://api.vercel.com";
 
-/** 驱动选项值允许的字符（与服务端一致：1–100 个字母、数字、_ . -）。 */
 const optionPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 
-/** Vercel 驱动的非机密选项（M7-4）：team、project 必填；区域可选（为空时使用 Vercel 的默认区域 iad1）。 */
 export type VercelOptionsInput = {
   teamId: string;
   projectId: string;
   platformRegion: string;
 };
 
-/** Vercel 选项是否可以提交（与服务端 domain.ValidateSandboxOptions 一致）。 */
 export function vercelOptionsValid(v: VercelOptionsInput): boolean {
   return (
     optionPattern.test(v.teamId) &&
@@ -26,7 +22,6 @@ export function vercelOptionsValid(v: VercelOptionsInput): boolean {
   );
 }
 
-/** 创建请求中的 Vercel 选项。 */
 export function vercelOptions(v: VercelOptionsInput): Record<string, string> {
   return {
     team_id: v.teamId,
@@ -41,7 +36,6 @@ type VercelTargetOptionsProps = {
   disabled?: boolean;
 };
 
-/** 接入向导中 Vercel Sandbox 目标的选项：team、project、区域，以及接入要求（Pro / Enterprise、独立 team 与 project）。 */
 export function VercelTargetOptions({ value, onChange, disabled }: VercelTargetOptionsProps) {
   const { t } = useTranslation("machines");
   return (

@@ -108,7 +108,7 @@ func (failingBody) Close() error { return nil }
 func TestBenchStats(t *testing.T) {
 	v := make([]float64, 20)
 	for i := range v {
-		v[i] = float64(20 - i) // 20..1
+		v[i] = float64(20 - i)
 	}
 	s := stats(v)
 	if s.N != 20 || s.P50 != 10 || s.P95 != 19 || s.Max != 20 || s.Mean != 10.5 {

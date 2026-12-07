@@ -37,7 +37,6 @@ type InstanceActionsMenuProps = {
   onAction: (action: InstanceAction, inst: Instance) => void;
 };
 
-/** 实例行的操作菜单：只列出当前状态允许的操作；管理员界面没有"进入实例"（需求文档 §10.2.3）。 */
 export function InstanceActionsMenu({ instance, onAction }: InstanceActionsMenuProps) {
   const { t } = useTranslation("instances");
   const access = useCurrentAccess();

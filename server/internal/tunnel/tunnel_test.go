@@ -27,7 +27,6 @@ import (
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-// recorder 是记录节点事件的 NodeHandler。
 type recorder struct {
 	mu        sync.Mutex
 	reject    map[string]bool
@@ -68,7 +67,6 @@ func (r *recorder) count(nodeID string) int {
 	return r.connects[nodeID]
 }
 
-// redeemer 是一次性令牌的内存实现。
 type redeemer struct {
 	mu     sync.Mutex
 	tokens map[string]string
@@ -85,7 +83,6 @@ func (f *redeemer) Redeem(_ context.Context, token string, _ *tunnelv1.NodeInfo)
 	return ids.New(ids.Node), target, nil
 }
 
-// platform 是测试用的 Tunnel Hub 与注册服务。
 type platform struct {
 	t          *testing.T
 	ca         *pki.CA
@@ -133,7 +130,6 @@ func startPlatform(t *testing.T) *platform {
 	return p
 }
 
-// serveHub 在 addr 上启动 Hub 的 gRPC 服务器（用于首次启动与模拟重启）。
 func (p *platform) serveHub(addr string) {
 	p.t.Helper()
 	cert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
@@ -162,7 +158,6 @@ func (p *platform) enroll(token string) (*Enrollment, error) {
 	return Enroll(ctx, p.enrollAddr, "localhost", p.fp, token, &tunnelv1.NodeInfo{Hostname: "node-1", AgentVersion: "test"})
 }
 
-// controls 收集节点收到的控制消息。
 type controls chan *tunnelv1.ControlMessage
 
 func (c controls) HandleControl(_ context.Context, msg *tunnelv1.ControlMessage) { c <- msg }
@@ -208,10 +203,9 @@ func TestEnrollment(t *testing.T) {
 	if _, err := p.enroll("bad-token"); status.Code(errors.Unwrap(err)) != codes.PermissionDenied {
 		t.Fatalf("bad token: %v", err)
 	}
-	// 指纹不符：拒绝与注册服务通信，令牌不被消耗。
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	// 改动第一个十六进制字符，保证与真实指纹不同（原先固定替换为 "00"，真实指纹以 00 开头时会误判）。
+	// 改动首字符避免与真实指纹偶合（1/256 概率）。
 	wrong := map[byte]string{'0': "1"}[p.fp[0]]
 	if wrong == "" {
 		wrong = "0"
@@ -268,7 +262,6 @@ func TestEnrollmentRejectsInvalidCSRSignatureBeforeRedeemingToken(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// DER 仍可解析，但最后的签名字节已损坏。
 	csr[len(csr)-1] ^= 1
 	s := &EnrollmentServer{CA: p.ca, Redeemer: p.redeemer, CertTTL: time.Hour, Logger: quiet}
 	_, err = s.Register(context.Background(), &tunnelv1.RegisterRequest{
@@ -292,7 +285,6 @@ func TestControlChannel(t *testing.T) {
 	if got := waitFor(t, p.rec.connected, "connect"); got != e.NodeID {
 		t.Fatalf("connected node %q, want %q", got, e.NodeID)
 	}
-	// NodeConnected 在登记会话之前调用（以便拒绝节点），因此稍等会话登记完成。
 	for i := 0; !p.hub.Connected(e.NodeID); i++ {
 		if i > 100 {
 			t.Fatal("hub must report the node as connected")
@@ -300,7 +292,6 @@ func TestControlChannel(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// 连接及每个周期都先发送包含防火墙健康状态的心跳，再发送全量对账。
 	if m := waitFor(t, p.rec.messages, "initial heartbeat"); m.GetHeartbeat() == nil {
 		t.Fatalf("first node message must be a heartbeat, got %T", m.GetPayload())
 	}
@@ -335,7 +326,6 @@ func TestControlChannel(t *testing.T) {
 
 periodicReconcileReceived:
 
-	// 平台 → 节点。
 	ctx := context.Background()
 	if err := p.hub.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{
 		Ensure: &tunnelv1.EnsureInstance{OperationId: "op_1", InstanceId: "ins_1", Image: "runtime:test"},
@@ -345,7 +335,6 @@ periodicReconcileReceived:
 	if m := waitFor(t, ctl, "ensure"); m.GetEnsure().GetOperationId() != "op_1" {
 		t.Fatalf("control message: %v", m)
 	}
-	// 节点 → 平台。
 	if err := a.Send(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{
 		Result: &tunnelv1.OperationResult{OperationId: "op_1", Ok: true},
 	}}); err != nil {
@@ -421,7 +410,7 @@ func TestOpenStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := make([]byte, 1<<20) // 1 MiB，跨越多个数据帧
+	payload := make([]byte, 1<<20)
 	_, _ = rand.Read(payload)
 	go func() { _, _ = conn.Write(payload) }()
 	got := make([]byte, len(payload))
@@ -435,7 +424,6 @@ func TestOpenStream(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 多条数据流并发。
 	var wg sync.WaitGroup
 	for i := range byte(8) {
 		wg.Add(1)
@@ -468,11 +456,10 @@ func TestReconnectAfterHubRestart(t *testing.T) {
 	p.startAgent(e, nil, nil)
 	waitFor(t, p.rec.connected, "first connect")
 
-	// 模拟 Hub 重启：停止服务器，节点检测到断开；在同一地址重新启动后节点自动重连。
 	addr := p.hubAddr
 	p.hubSrv.Stop()
 	waitFor(t, p.rec.gone, "disconnect")
-	time.Sleep(200 * time.Millisecond) // 停机期间节点会重试失败若干次
+	time.Sleep(200 * time.Millisecond)
 	start := time.Now()
 	p.serveHub(addr)
 	waitFor(t, p.rec.connected, "reconnect")
@@ -487,13 +474,11 @@ func TestReconnectAfterHubRestart(t *testing.T) {
 func TestRejectsUntrustedNodes(t *testing.T) {
 	p := startPlatform(t)
 
-	// 由其他 CA 签发的证书无法建立连接。
 	other := startPlatform(t)
 	foreign, _ := other.enroll("good-token")
 	foreign.CA = p.ca.Certificate()
 	p.startAgent(foreign, nil, nil)
 
-	// 平台拒绝的节点（例如已删除）：连接被拒绝，节点按退避重试但始终不上线。
 	e, _ := p.enroll("good-token")
 	p.rec.mu.Lock()
 	p.rec.reject[e.NodeID] = true
@@ -546,7 +531,6 @@ func TestNewSessionReplacesOld(t *testing.T) {
 	if !p.hub.Connected(e.NodeID) {
 		t.Fatal("the new session must stay registered")
 	}
-	// 被取代的会话结束时不能记录断开：新会话已记录连接，节点仍在线。
 	select {
 	case id := <-p.rec.gone:
 		t.Fatalf("replaced session reported %s as disconnected", id)
@@ -557,7 +541,6 @@ func TestNewSessionReplacesOld(t *testing.T) {
 func TestCertificateRenewal(t *testing.T) {
 	p := startPlatform(t)
 	e, _ := p.enroll("good-token")
-	// 换成剩余有效期不足三分之一的证书，连接后应自动轮换为 30 天证书。
 	key, csr, _ := pki.NewKeyAndCSR("node-1")
 	short, err := p.ca.SignNode(csr, e.NodeID, 2*time.Minute)
 	if err != nil {
@@ -580,17 +563,14 @@ func TestCertificateRenewal(t *testing.T) {
 	t.Fatal("certificate was not renewed")
 }
 
-// TestSendAfterDisconnectFailsFast 断线后 Send 立即返回 ErrNotConnected，不阻塞到调用方超时，也不静默丢弃。
 func TestSendAfterDisconnectFailsFast(t *testing.T) {
 	p := startPlatform(t)
 	e, _ := p.enroll("good-token")
 	a, _, _ := p.startAgent(e, nil, func(c *AgentConfig) {
-		// 拉长重连间隔，保证断线期间确实处于未连接状态。
 		c.Backoff = Backoff{Initial: 5 * time.Second, Max: 5 * time.Second}
 	})
 	waitFor(t, p.rec.connected, "connect")
 	ctx := context.Background()
-	// Hub 侧先登记连接，Agent 收到 HelloAck 后才建立会话：等到发送成功再继续。
 	sent := false
 	for range 100 {
 		if err := a.Send(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}}}); err == nil {
@@ -619,14 +599,11 @@ func TestSendAfterDisconnectFailsFast(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		// 客户端可能尚未察觉断开：消息写进了即将关闭的连接，稍后再试。
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("Send never reported ErrNotConnected after the hub went away")
 }
 
-// TestNodeInfoRefresh：能力（沙箱运行时、集群 RuntimeClass 等）在连接期间变化时，Agent 不重连，按周期发送一次 NodeInfo；
-// 没有变化时不发送。
 func TestNodeInfoRefresh(t *testing.T) {
 	p := startPlatform(t)
 	e, err := p.enroll("good-token")

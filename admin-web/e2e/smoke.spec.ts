@@ -82,7 +82,6 @@ test("theme and language preferences survive a reload without a flash", async ({
   await page.getByRole("menuitemradio", { name: "English" }).click();
   await expect(page.getByText("Sign in to the OpenGent admin console")).toBeVisible();
 
-  // 首屏脚本在任何应用代码之前设置主题：在 DOMContentLoaded 时检查。
   await page.reload({ waitUntil: "domcontentloaded" });
   const html = page.locator("html");
   await expect(html).toHaveClass(/dark/);
@@ -105,15 +104,13 @@ test("pages run under the platform CSP without violations", async ({ page }) => 
     )
       violations.push(m.text());
   });
-  // Chromium may log only a fallback note for eval probes; use the actual event
-  // so caught EvalErrors cannot make a CSP violation invisible to this check.
+  // Listen to securitypolicyviolation directly: caught EvalErrors can hide CSP failures in Chromium logs.
   await page.addInitScript(() => {
     document.addEventListener("securitypolicyviolation", (event) => {
       console.error(`CSP violation: ${event.effectiveDirective} ${event.blockedURI}`);
     });
   });
   await mockApi(page, { persona: "tenantAdmin" });
-  // 概览含图表（颜色变量）；品牌设置含 Logo 预览。
   await page.goto("./t/acme");
   await expect(page.getByText("今天已唤醒 4 次")).toBeVisible();
   await expect(page.locator("[data-slot=chart]").first()).toBeVisible();

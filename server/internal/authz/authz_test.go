@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
-// outcome 是判定结果：允许、403、404。
 type outcome string
 
 const (
@@ -59,8 +58,6 @@ func TestCanTenantMatrix(t *testing.T) {
 		InstanceClassManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		ModelProviderManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		AgentManage:           {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
-		// 模型网关（plan-model-gateway-plugins.md §5.5、§11 第 5、7 项）：审计员不能管理凭据，只读全租户 LLM 用量聚合；
-		// 估算费用随可见范围返回（产品负责人 2026-10-22），不再单独授权。
 		ModelGatewayManage:    {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		RouteGroupManage:      {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		ModelVirtualKeyManage: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
@@ -169,7 +166,7 @@ func TestCanChooseStandardImage(t *testing.T) {
 		want                    outcome
 	}{
 		{"member", ProjectMember, true, true, allow},
-		{"member", ProjectMember, true, false, forbid}, // 默认：成员不能显式选择标准镜像（第 77 项）
+		{"member", ProjectMember, true, false, forbid},
 		{"member", ProjectMember, false, true, forbid},
 		{"member", ProjectMember, false, false, forbid},
 		{"member", ProjectAdmin, false, false, allow},

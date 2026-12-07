@@ -13,8 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 租户自助注册与自助套餐（M5 T4，需求文档 §6.8.2、§6.8.4）。
-
 var signupSeq int
 
 func signupBody(slug, email string) map[string]any {
@@ -53,7 +51,6 @@ func TestSignupOpenEndToEnd(t *testing.T) {
 	}
 	slug := nextSignupSlug()
 	email := slug + "@example.com"
-	// 校验：弱密码、已被占用的 slug。
 	weak := signupBody(slug, email)
 	weak["password"] = "short"
 	expect(t, c.do(http.MethodPost, "/auth/signup", weak), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -63,12 +60,10 @@ func TestSignupOpenEndToEnd(t *testing.T) {
 	token := mp.token(t, email, "/admin/signup/verify")
 	r := c.do(http.MethodPost, "/auth/signup:verify", map[string]any{"token": token})
 	expect(t, r, http.StatusOK, "")
-	// 与登录相同，Web 端默认以 HttpOnly Cookie 下发 Refresh Token，不出现在响应体中。
 	if r.str("status") != "approved" || r.str("tenant_slug") != slug || r.str("access_token") == "" ||
 		r.body["refresh_token"] != nil || r.refreshCookie() == "" {
 		t.Fatalf("verify: %v", r.body)
 	}
-	// 新用户是新租户的租户管理员，默认项目已创建。
 	access := r.str("access_token")
 	tr := c.do(http.MethodGet, "/tenants/"+slug, nil, bearer(access))
 	expect(t, tr, http.StatusOK, "")
@@ -78,14 +73,12 @@ func TestSignupOpenEndToEnd(t *testing.T) {
 		t.Fatalf("default project: %v", projects.body)
 	}
 	expect(t, c.login(email, "signup-password-1"), http.StatusOK, "")
-	// 令牌只能使用一次；租户之间互不可见。
 	expect(t, c.do(http.MethodPost, "/auth/signup:verify", map[string]any{"token": token}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(access)), http.StatusNotFound, "NOT_FOUND")
 	if n := auditCount(t, "signupTenant", tr.str("id"), "success"); n == 0 {
 		t.Fatal("signupTenant must be audited")
 	}
 
-	// 已注册的邮箱：同样返回 202，只收到"已有账号"的邮件。
 	existing := "admin-" + w.slugA + "@example.com"
 	expect(t, c.do(http.MethodPost, "/auth/signup", signupBody(nextSignupSlug(), existing)), http.StatusAccepted, "")
 	if mail := mp.waitForMail(t, existing); mail.Subject != "你已经有账号了" {
@@ -112,7 +105,6 @@ func TestSignupApprovalFlow(t *testing.T) {
 	}
 	okEmail, okSlug := submit(nextSignupSlug())
 	badEmail, badSlug := submit(nextSignupSlug())
-	// 待审批前不能登录。
 	expect(t, c.login(okEmail, "signup-password-1"), http.StatusUnauthorized, "INVALID_CREDENTIALS")
 
 	list := c.do(http.MethodGet, "/signup-requests?status=pending_approval&page_size=100", nil, bearer(w.super))
@@ -126,7 +118,6 @@ func TestSignupApprovalFlow(t *testing.T) {
 	if okID == "" || badID == "" {
 		t.Fatalf("pending requests: %v", list.body)
 	}
-	// 超级管理员收到站内通知。
 	notes := c.do(http.MethodGet, "/me/notifications", nil, bearer(w.super))
 	expect(t, notes, http.StatusOK, "")
 	found := false
@@ -138,7 +129,6 @@ func TestSignupApprovalFlow(t *testing.T) {
 	if !found {
 		t.Fatalf("super admin must be notified: %v", notes.body)
 	}
-	// 非超级管理员不能列出或审批。
 	expect(t, c.do(http.MethodGet, "/signup-requests", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/signup-requests/"+okID+":approve", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/signup-requests/sgr_missing:approve", nil, bearer(w.super)), http.StatusNotFound, "NOT_FOUND")

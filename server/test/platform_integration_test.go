@@ -1,6 +1,5 @@
 //go:build integration
 
-// 平台管理（M1b 任务 G6）：系统设置与平台品牌、套餐、跨租户的项目与用户列表、进入租户视图的审计标记。
 package test
 
 import (
@@ -24,7 +23,6 @@ func TestSystemSettingsAndPublicBranding(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/settings", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 平台素材：只允许超级管理员；租户素材不能用作平台 Logo。
 	png := map[string]any{"content_type": "image/png", "data": tinyPNGBase64}
 	r = c.do(http.MethodPost, "/platform/brand-assets", png, bearer(w.super))
 	expect(t, r, http.StatusCreated, "")
@@ -49,7 +47,6 @@ func TestSystemSettingsAndPublicBranding(t *testing.T) {
 	bad = map[string]any{"branding": map[string]any{}, "default_locale": "en-US", "default_timezone": "Nowhere/City"}
 	expect(t, c.do(http.MethodPut, "/settings", bad, bearer(w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 公开品牌：无需认证。
 	r = c.do(http.MethodGet, "/branding", nil)
 	expect(t, r, http.StatusOK, "")
 	if b := r.body["branding"].(map[string]any); b["display_name"] != "Example Cloud" || b["logo_light_asset_id"] != platformAsset || r.body["default_locale"] != "en-US" {
@@ -92,7 +89,6 @@ func TestPlatformListsAndTenantView(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
 
-	// 跨租户项目：能看到两个租户的项目；按租户筛选；搜索词中的通配符按字面匹配。
 	list := func(path string) []map[string]any {
 		t.Helper()
 		r := c.do(http.MethodGet, path, nil, bearer(w.super))
@@ -116,7 +112,6 @@ func TestPlatformListsAndTenantView(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/platform/projects", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 跨租户用户：按邮箱搜索，带所属租户。
 	users := list("/platform/users?q=member-" + w.slugA + "%40")
 	if len(users) != 1 {
 		t.Fatalf("search users: %v", users)
@@ -130,7 +125,6 @@ func TestPlatformListsAndTenantView(t *testing.T) {
 		t.Fatal("platform lists must be audited")
 	}
 
-	// 进入租户视图：只允许超级管理员；写入该租户的审计。
 	expect(t, c.do(http.MethodPost, "/tenants/"+w.slugB+":enter-view", nil, bearer(w.super)), http.StatusNoContent, "")
 	expect(t, c.do(http.MethodPost, "/tenants/"+w.slugA+":enter-view", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/tenants/"+w.slugB+":enter-view", nil, bearer(w.adminA)), http.StatusNotFound, "NOT_FOUND")

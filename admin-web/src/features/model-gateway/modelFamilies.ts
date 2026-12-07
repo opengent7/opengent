@@ -1,9 +1,6 @@
 import type { Protocol, RouteStrategy } from "~/features/model-gateway/api";
 
-/**
- * Respells a single typed Base URL when switching protocol tabs in the Magpie-style provider
- * editor: OpenAI Chat / Responses prefer `/v1`, Anthropic prefers the root without `/v1`.
- */
+/** OpenAI Chat/Responses prefer /v1; Anthropic prefers the root without /v1. */
 export function respellBaseUrl(raw: string, fromApi: Protocol, toApi: Protocol): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed || fromApi === toApi) return raw;
@@ -31,13 +28,7 @@ export function respellBaseUrl(raw: string, fromApi: Protocol, toApi: Protocol):
   }
 }
 
-/**
- * Converts a legacy `upstream_base_url` (which routed via `joinUnder` by appending `v1/...`
- * unless the path already ended with `/v1`) into an equivalent per-protocol versioned base URL
- * (`joinEndpoint`) so duplicating a legacy provider preserves exact wire paths (e.g. `/api` ->
- * `/api/v1` for Chat/Responses so requests still target `/api/v1/responses`, while Anthropic stays
- * `/api` so requests still target `/api/v1/messages`).
- */
+/** Maps legacy upstream_base_url (joinUnder) to per-protocol versioned URLs: /api -> /api/v1 for OpenAI, /api for Anthropic. */
 export function legacyBaseToVersionedUrl(raw: string, proto: Protocol): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
@@ -61,7 +52,6 @@ export function legacyBaseToVersionedUrl(raw: string, proto: Protocol): string {
   }
 }
 
-/** Extract clean host label for the editor header link (e.g. `tokenrhythm.studio`). */
 export function displayHost(raw: string | undefined): string {
   if (!raw?.trim()) return "";
   try {
@@ -71,7 +61,6 @@ export function displayHost(raw: string | undefined): string {
   }
 }
 
-/** Format context window size like Magpie chips: `1M`, `200K`, `128K`. */
 export function formatContextTokens(tokens: number | undefined | null): string {
   if (!tokens || tokens <= 0) return "";
   if (tokens >= 1_000_000) {
@@ -110,7 +99,6 @@ const FAMILY_RULES: readonly [RegExp, ModelFamily][] = [
   [/mistral|mixtral|codestral|pixtral/i, "Mistral"],
 ];
 
-/** Classify a model ID into a Magpie-style display family group. */
 export function classifyModelFamily(modelId: string): ModelFamily {
   for (const [re, family] of FAMILY_RULES) {
     if (re.test(modelId)) return family;
@@ -137,7 +125,6 @@ const FAMILY_ORDER: readonly ModelFamily[] = [
   "other",
 ];
 
-/** Group items into Magpie-style model family buckets, preserving stable order. */
 export function groupByModelFamily<T>(
   items: readonly T[],
   getId: (item: T) => string,
@@ -157,10 +144,6 @@ export function groupByModelFamily<T>(
   return out;
 }
 
-/**
- * Heuristic for Magpie's "每系最新" (Latest per family) filter: keeps up to the top 3
- * highest-versioned / newest-looking models in each family bucket.
- */
 export function latestPerFamily<T>(items: readonly T[], getId: (item: T) => string): T[] {
   const score = (id: string) => {
     const nums = [...id.matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number.parseFloat(m[0]));
@@ -178,7 +161,6 @@ export function latestPerFamily<T>(items: readonly T[], getId: (item: T) => stri
   return out;
 }
 
-/** Split single or pasted multi-key text (newlines or commas) into trimmed unique non-empty keys. */
 export function parseBulkApiKeys(raw: string): string[] {
   const parts = raw
     .split(/[\r\n,;]+/)
@@ -187,7 +169,6 @@ export function parseBulkApiKeys(raw: string): string[] {
   return [...new Set(parts)];
 }
 
-/** Matches backend `domain.SinkableStrategy` / Magpie `sinkable`. */
 export function isSinkableStrategy(strategy: RouteStrategy): boolean {
   return strategy !== "rotate" && strategy !== "weighted" && strategy !== "manual";
 }

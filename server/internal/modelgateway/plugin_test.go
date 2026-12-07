@@ -17,7 +17,6 @@ import (
 
 const fakeKey = "sk-ant-FAKE-not-a-real-key"
 
-// stubPlugin 只用于确认契约可以实现。
 type stubPlugin struct{}
 
 func (stubPlugin) Manifest() Manifest {

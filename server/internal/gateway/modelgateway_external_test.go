@@ -21,15 +21,11 @@ const (
 	cpaModel = "cpa-claude"
 )
 
-// mixedRoutes is a published group of a native connection (mgw_1, accounts a and b) and a CLIProxyAPI
-// connection (mgw_cpa, credential on the connection), plus a New API connection whose connector is not
-// registered; cpaFirst puts the CLIProxyAPI member first.
 type mixedRoutes struct {
 	native, cpa *url.URL
 	cpaProtocol wire.Protocol
 	cpaFirst    bool
-	// conversion is the CLIProxyAPI connection's conversion location (empty: opengent).
-	conversion string
+	conversion  string
 }
 
 func (f *mixedRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model string) (ModelRoute, error) {
@@ -83,9 +79,6 @@ func newMixedEnv(t *testing.T, cpaProtocol wire.Protocol, cpaFirst bool, failNat
 	return e, fake, seen, attempts, sink
 }
 
-// TestModelGatewayMixedGroupFailsOverToCLIProxyAPI：自有成员（账户 a）429 时在首字节之前切换到 CLIProxyAPI 成员；CLIProxyAPI
-// 只收到连接的推理 Key（Bearer）、后端模型名与本次请求 / 尝试的关联头；账本事件记录 CLIProxyAPI 连接（没有账户）与它报告的
-// Token。未注册 connector 的 New API 成员不参与路由。
 func TestModelGatewayMixedGroupFailsOverToCLIProxyAPI(t *testing.T) {
 	e, fake, seen, attempts, sink := newMixedEnv(t, wire.Anthropic, false, true)
 	status, raw := mgPost(t, e, "/m/anthropic/v1/messages", mgPrompt)
@@ -120,9 +113,6 @@ func TestModelGatewayMixedGroupFailsOverToCLIProxyAPI(t *testing.T) {
 	}
 }
 
-// TestModelGatewayMixedGroupFailsOverFromCLIProxyAPI：CLIProxyAPI 成员在前且没有可用账户（500 auth_not_found）或推理 Key
-// 被拒（401）时切换到自有成员；CLIProxyAPI 的错误正文不回显、不进入日志与事件。成员协议与客户端不同时（Chat 客户端、
-// CLIProxyAPI 成员为 Anthropic）由 translate 转换。
 func TestModelGatewayMixedGroupFailsOverFromCLIProxyAPI(t *testing.T) {
 	for _, f := range []cliproxyapitest.Failure{cliproxyapitest.NoAuthAvailable(), cliproxyapitest.InvalidKey(), cliproxyapitest.RateLimited("5")} {
 		e, fake, seen, _, sink := newMixedEnv(t, wire.Anthropic, true, false)
@@ -143,7 +133,6 @@ func TestModelGatewayMixedGroupFailsOverFromCLIProxyAPI(t *testing.T) {
 		assertNoLeak(t, e)
 	}
 
-	// the CLIProxyAPI member speaks Anthropic to a Chat client: translated, then served by CLIProxyAPI
 	e, fake, _, _, sink := newMixedEnv(t, wire.Anthropic, true, false)
 	status, raw := mgPost(t, e, "/m/chat/v1/chat/completions",
 		`{"model":"claude-slug","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`)
@@ -159,8 +148,6 @@ func TestModelGatewayMixedGroupFailsOverFromCLIProxyAPI(t *testing.T) {
 	assertNoLeak(t, e)
 }
 
-// TestModelGatewayMixedGroupStreamFailureDoesNotSwitch：CLIProxyAPI 的流在首字节之后中断时不再切换到自有成员（不重放），
-// 请求以 upstream_stream 结束。
 func TestModelGatewayMixedGroupStreamFailureDoesNotSwitch(t *testing.T) {
 	e, fake, seen, _, sink := newMixedEnv(t, wire.Anthropic, true, false)
 	fake.Fail(cpaModel, cliproxyapitest.Failure{CutAfterFirstEvent: true})

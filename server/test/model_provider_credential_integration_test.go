@@ -11,9 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
-// TestModelProviderCredentialMode 覆盖供应商的凭据使用方式与租户策略（M2 V4，D-057）：默认代换；直接注入要求租户允许；
-// 关闭"允许直接注入"前不能存在直接注入的供应商；代换方式的供应商不进入"模型供应商"出站预设；实例不能代换且不允许直接
-// 注入时不下发该供应商。
 func TestModelProviderCredentialMode(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.Tunnel.CredentialPublicAddr = "credentials.opengent.test:8446"
@@ -37,7 +34,6 @@ func TestModelProviderCredentialMode(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	openai := r.str("id")
 
-	// 出站预设：直接注入的供应商地址在预设中，代换方式的（Anthropic 官方地址）不在。
 	presets := c.do(http.MethodGet, "/egress-presets", nil, bearer(w.adminA), h)
 	var domains []any
 	for _, p := range presets.body["items"].([]any) {
@@ -49,8 +45,6 @@ func TestModelProviderCredentialMode(t *testing.T) {
 		t.Fatalf("model provider preset domains: %v", domains)
 	}
 
-	// 关闭"允许直接注入"：存在直接注入的供应商时拒绝，改为代换后可以关闭；之后不能再选直接注入。
-	// 本用例验证单连接模型供应商的代换 / 直接注入下发，因此关闭模型网关开关。
 	policy := func(allowDirect bool) response {
 		return c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 			"min_sandbox_level": "standard", "allow_member_capabilities": true, "allow_direct_model_keys": allowDirect, "instance_model_gateway": false,
@@ -70,7 +64,6 @@ func TestModelProviderCredentialMode(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+openai, map[string]any{"credential_mode": "direct"}, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+openai, map[string]any{"credential_mode": "direct"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+openai, map[string]any{"credential_mode": "direct"}, bearer(w.adminA), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
-	// 省略该字段的旧客户端不会关闭直接注入。
 	r = c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{"min_sandbox_level": "standard", "allow_member_capabilities": true}, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	if r.body["security_policy"].(map[string]any)["allow_direct_model_keys"] != true {
@@ -78,7 +71,6 @@ func TestModelProviderCredentialMode(t *testing.T) {
 	}
 	expect(t, policy(false), http.StatusOK, "")
 
-	// 下发：旧版 Runtime（不能代换）且不允许直接注入 → 不下发；Runtime 报告就绪 → 两个都代换。
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	f, _, _ := lp.setupFakeNode(t)
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "legacy", "project_id": w.p1}, bearer(w.memberA), h)

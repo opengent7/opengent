@@ -20,7 +20,7 @@ func TestRegistryTenantRepository(t *testing.T) {
 		t.Fatalf("repo = %q, %v", repo, err)
 	}
 	for _, bad := range []struct{ tenant, key string }{
-		{"tnt_01JABCDEFGHJKMNPQRSTVWXYZ0", "java"}, // 大写 ULID
+		{"tnt_01JABCDEFGHJKMNPQRSTVWXYZ0", "java"},
 		{"prj_01jabcdefghjkmnpqrstvwxyz0", "java"},
 		{"tnt_short", "java"},
 		{tenantA, "Java"},
@@ -58,7 +58,6 @@ func TestParseRegistryScopes(t *testing.T) {
 	}
 }
 
-// 租户 A 的机器人凭据：本租户仓库与平台仓库只得到 pull；租户 B 的仓库、push、delete、目录与命名空间之外的仓库一律没有。
 func TestGrantRegistryPull(t *testing.T) {
 	repoA, _ := RegistryTenantRepository(regNS, tenantA, "java-21")
 	repoB, _ := RegistryTenantRepository(regNS, tenantB, "java-21")
@@ -93,18 +92,15 @@ func TestGrantRegistryPull(t *testing.T) {
 			}
 		})
 	}
-	// 多项请求只保留授予的部分，同一仓库只出现一次。
 	req, _ := ParseRegistryScopes([]string{"repository:" + repoA + ":pull repository:" + repoB + ":pull repository:" + repoA + ":pull"})
 	if got := GrantRegistryPull(regNS, tenantA, req); len(got) != 1 || got[0].Name != repoA {
 		t.Fatalf("multi: %+v", got)
 	}
-	// 主体本身无效时不授予任何权限。
 	if got := GrantRegistryPull(regNS, "tnt_bad", req); got != nil {
 		t.Fatalf("invalid tenant: %+v", got)
 	}
 }
 
-// 推送权限只针对一个租户的一个仓库，并且不能经 GrantRegistryPull 得到。
 func TestRegistryPushAndDeleteAccess(t *testing.T) {
 	a, err := RegistryPushAccess(regNS, tenantA, "tools")
 	if err != nil || a.Name != "opengent/t-01jabcdefghjkmnpqrstvwxyz0/tools" || !reflect.DeepEqual(a.Actions, []string{"pull", "push"}) {

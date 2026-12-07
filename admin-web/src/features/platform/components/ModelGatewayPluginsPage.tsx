@@ -32,10 +32,6 @@ import {
 } from "~/features/platform/components/PluginSwitches";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-/**
- * 平台区"模型网关插件"（超级管理员，plan-model-gateway-plugins.md §8）：插件目录、构建期摘要、锁定版本与已知情况，以及平台
- * 允许 / 禁止。禁止影响所有租户，要求输入插件标识确认（需求文档 §10.3）。
- */
 export function ModelGatewayPluginsPage() {
   const { t } = useTranslation(["nav", "modelGateway"]);
   const query = useQuery(platformGatewayPluginsQuery());

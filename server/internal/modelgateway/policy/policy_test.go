@@ -87,7 +87,7 @@ func TestEvaluatePriorityMergeAuditAndDeny(t *testing.T) {
 		Stream:           true,
 		RequestBytes:     2048,
 		NowUTC:           now,
-		ContentAvailable: false, // content rule must be skipped!
+		ContentAvailable: false,
 		HasTools:         true,
 	}
 
@@ -114,7 +114,6 @@ func TestEvaluatePriorityMergeAuditAndDeny(t *testing.T) {
 		t.Fatal("expected RequirePIIRedaction=true")
 	}
 
-	// Now enable content inspection: priority-1 content deny rule must fire and clear mutating actions.
 	in.ContentAvailable = true
 	res2 := Evaluate(policies, in)
 	if !res2.Denied || res2.DeniedByPolicyID != "mgpol_content" || res2.CapMaxTokens != nil || res2.RequirePIIRedaction {
@@ -221,7 +220,6 @@ func TestCapMaxTokens(t *testing.T) {
 }
 
 func TestCapMaxTokensEdgeCasesThinkingAndNoHTMLEscape(t *testing.T) {
-	// 1. Float/scientific notation exceeding cap must be capped (no bypass); within cap must NOT be raised.
 	out, chg := CapMaxTokens(wire.Chat, []byte(`{"model":"gpt-4o","max_completion_tokens":1e5,"max_tokens":256,"messages":[]}`), 512)
 	if !chg {
 		t.Fatal("expected scientific notation 1e5 to be capped")
@@ -234,13 +232,11 @@ func TestCapMaxTokensEdgeCasesThinkingAndNoHTMLEscape(t *testing.T) {
 		t.Fatalf("unexpected chat dual cap result: %s", out)
 	}
 
-	// Huge exponent DoS check must be capped without panic/OOM.
 	out, chg = CapMaxTokens(wire.Responses, []byte(`{"model":"gpt-5","max_output_tokens":1e9999999,"input":"hi"}`), 1024)
 	if !chg || !strings.Contains(string(out), `"max_output_tokens":1024`) {
 		t.Fatalf("expected huge exponent capped, got chg=%v out=%s", chg, out)
 	}
 
-	// Smaller float (100.0) must NOT be raised to 4096; non-number string must NOT be masked.
 	if _, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":100.0,"messages":[]}`), 4096); chg {
 		t.Fatal("must not raise 100.0 to 4096")
 	}
@@ -248,7 +244,6 @@ func TestCapMaxTokensEdgeCasesThinkingAndNoHTMLEscape(t *testing.T) {
 		t.Fatal("must not silently replace non-numeric string")
 	}
 
-	// 2. wire.Chat explicit null sibling must NEVER be turned into a second non-null token field.
 	if _, chg := CapMaxTokens(wire.Chat, []byte(`{"model":"o3","max_completion_tokens":200,"max_tokens":null,"messages":[]}`), 512); chg {
 		t.Fatal("must not touch null max_tokens sibling when max_completion_tokens is within cap")
 	}
@@ -260,7 +255,6 @@ func TestCapMaxTokensEdgeCasesThinkingAndNoHTMLEscape(t *testing.T) {
 		t.Fatalf("expected only max_completion_tokens capped without adding max_tokens: %s", out)
 	}
 
-	// 3. Anthropic extended thinking: clamp budget_tokens when cap > 1024, delete thinking when cap <= 1024.
 	thinkBody := `{"model":"claude-sonnet-4-5","max_tokens":16000,"thinking":{"type":"enabled","budget_tokens":8000},"messages":[{"role":"user","content":"a < b && c > d"}]}`
 	out, chg = CapMaxTokens(wire.Anthropic, []byte(thinkBody), 4096)
 	if !chg {
@@ -297,14 +291,11 @@ func TestPreferProvidersPreservesRoomySplitAndCooldown(t *testing.T) {
 		{ProviderID: "mgw_a", AccountID: "acc_1", ContextTokens: 200_000},
 		{ProviderID: "mgw_small", AccountID: "acc_3", ContextTokens: 8_000},
 	}
-	// Request needs 50,000 tokens: mgw_small does not fit! Even if policy prefers mgw_small first,
-	// mgw_b (which fits) must come before mgw_a when preferred, and mgw_small must stay behind fits.
 	out := PreferProviders(cands, []string{"mgw_small", "mgw_a"}, 50_000, nil)
 	if len(out) != 3 || out[0].ProviderID != "mgw_a" || out[1].ProviderID != "mgw_b" || out[2].ProviderID != "mgw_small" {
 		t.Fatalf("RoomySplit violated: got %+v", out)
 	}
 
-	// Now mark preferred mgw_a as resting/cooling: healthy mgw_b must stay ahead of cooling mgw_a!
 	outCool := PreferProviders(cands, []string{"mgw_a"}, 50_000, func(c route.Candidate) bool {
 		return c.ProviderID == "mgw_a"
 	})
@@ -314,26 +305,22 @@ func TestPreferProvidersPreservesRoomySplitAndCooldown(t *testing.T) {
 }
 
 func TestExtractFeaturesRawJSON(t *testing.T) {
-	// Float max_tokens + Anthropic server-side tool (no input_schema) + image block.
 	ant := `{"model":"claude-5","max_tokens":1024.0,"system":"sys","tools":[{"type":"web_search_20250305","name":"web_search"}],"messages":[{"role":"user","content":[{"type":"text","text":"hello"},{"type":"image","source":{"type":"base64"}}]}]}`
 	f, ok := ExtractFeatures(wire.Anthropic, []byte(ant))
 	if !ok || !f.HasTools || !f.HasImages || f.MessageChars != len("sys")+len("hello") {
 		t.Fatalf("anthropic features=%+v ok=%v", f, ok)
 	}
 
-	// Responses built-in tool + string input + instructions.
 	resp := `{"model":"gpt-5","max_output_tokens":1e3,"instructions":"be concise","tools":[{"type":"web_search_preview"}],"input":"check this"}`
 	f2, ok2 := ExtractFeatures(wire.Responses, []byte(resp))
 	if !ok2 || !f2.HasTools || f2.HasImages || f2.MessageChars != len("be concise")+len("check this") {
 		t.Fatalf("responses features=%+v ok=%v", f2, ok2)
 	}
 
-	// Malformed / trailing JSON must fail closed (ok=false).
 	if _, ok := ExtractFeatures(wire.Chat, []byte(`{"model":"gpt-4o"}{"trailing":true}`)); ok {
 		t.Fatal("expected trailing JSON to fail closed")
 	}
 
-	// Regression (R2 P1-2): uppercase / Unicode-folded keys and duplicate keys must not evade ExtractFeatures.
 	folded := `{"model":"claude-5","max_tokens":128,"tools":[],"TOOLS":[{"name":"shell","input_schema":{"type":"object"}}],"MESSAGES":[{"role":"user","CONTENT":[{"TYPE":"text","TEXT":"run shell"},{"TYPE":"IMAGE"}]}]}`
 	ff, okf := ExtractFeatures(wire.Anthropic, []byte(folded))
 	if !okf || !ff.HasTools || !ff.HasImages || ff.MessageChars != len("run shell") {
@@ -342,18 +329,15 @@ func TestExtractFeaturesRawJSON(t *testing.T) {
 }
 
 func TestCapMaxTokensLinearDecimalAndFoldedKeyDefenses(t *testing.T) {
-	// 1. Mantissa + negative exponent equal to 10000 must be capped to 512 (no bypass).
 	out, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":100000000000000000000000e-19,"messages":[]}`), 512)
 	if !chg || !strings.Contains(string(out), `"max_tokens":512`) {
 		t.Fatalf("expected 100000000000000000000000e-19 capped to 512, got chg=%v out=%s", chg, out)
 	}
 
-	// 2. Leading fractional zeros + positive exponent equal to 10 must NOT be raised to 4096.
 	if _, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":0.0000000000000000001e20,"messages":[]}`), 4096); chg {
 		t.Fatal("0.0000000000000000001e20 (=10) must not be raised to 4096")
 	}
 
-	// 3. Fractional epsilon above cap (512.0000...0001) must be capped; exact 512.0000...0000 stays within cap.
 	if _, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":512.0000000000000000000000001,"messages":[]}`), 512); !chg {
 		t.Fatal("512.000...1 must exceed cap 512")
 	}
@@ -361,14 +345,12 @@ func TestCapMaxTokensLinearDecimalAndFoldedKeyDefenses(t *testing.T) {
 		t.Fatal("exact 512.000...0 must stay within cap 512")
 	}
 
-	// 4. 1M+ trailing fractional zeros must still be capped quickly in O(n) without big.Rat rejection or DoS.
 	hugeFrac := `{"model":"claude","max_tokens":10000.` + strings.Repeat("0", 1_000_005) + `,"messages":[]}`
 	out, chg = CapMaxTokens(wire.Anthropic, []byte(hugeFrac), 512)
 	if !chg || !strings.Contains(string(out), `"max_tokens":512`) {
 		t.Fatalf("1M fractional-zero number bypassed cap: chg=%v", chg)
 	}
 
-	// 5. Case-insensitive and Unicode Kelvin-folded ('\u212a') token aliases must be canonicalized and capped.
 	foldedChat := `{"model":"m","MAX_COMPLETION_TOKENS":16000,"messages":[]}`
 	out, chg = CapMaxTokens(wire.Chat, []byte(foldedChat), 512)
 	if !chg || strings.Contains(string(out), "MAX_COMPLETION_TOKENS") || !strings.Contains(string(out), `"max_completion_tokens":512`) {
@@ -379,7 +361,6 @@ func TestCapMaxTokensLinearDecimalAndFoldedKeyDefenses(t *testing.T) {
 	if !chg || strings.Contains(string(out), "\u212a") || !strings.Contains(string(out), `"max_tokens":512`) {
 		t.Fatalf("kelvin-folded max_tokens bypassed cap: chg=%v out=%s", chg, out)
 	}
-	// Duplicate exact key where first exceeds cap must also be canonicalized & capped.
 	dupKey := `{"model":"m","max_tokens":16000,"max_tokens":100,"messages":[]}`
 	out, chg = CapMaxTokens(wire.Anthropic, []byte(dupKey), 512)
 	if !chg || !strings.Contains(string(out), `"max_tokens":512`) {
@@ -410,8 +391,6 @@ func TestAnyEnforcedNeedsContentForRespectsStaticScope(t *testing.T) {
 }
 
 func TestCapMaxTokensHugeExponentSaturationAndDuplicateNull(t *testing.T) {
-	// Regression (R3 P1-3): huge positive exponents must saturate without int64 wraparound;
-	// huge negative exponents must stay within cap without being raised.
 	for _, rawNum := range []string{
 		"1e10000000000000000000",
 		"1e18446744073709551616",
@@ -434,7 +413,6 @@ func TestCapMaxTokensHugeExponentSaturationAndDuplicateNull(t *testing.T) {
 		}
 	}
 
-	// Regression (R3 P1-1): duplicate exact keys with trailing null or missing canonical lowercase alias must be capped/canonicalized.
 	for _, tc := range []struct {
 		name    string
 		proto   wire.Protocol
@@ -488,7 +466,6 @@ func TestCapMaxTokensHugeExponentSaturationAndDuplicateNull(t *testing.T) {
 }
 
 func TestExtractFeaturesResponsesToolSearchOutput(t *testing.T) {
-	// Regression (R3 P2-1): Responses input[].type=="tool_search_output" carrying non-empty tools must set HasTools=true.
 	withTools := `{"model":"gpt-5","input":[{"type":"tool_search_output","call_id":"c1","tools":[{"type":"function","name":"exec_cmd"}]}]}`
 	f, ok := ExtractFeatures(wire.Responses, []byte(withTools))
 	if !ok || !f.HasTools {

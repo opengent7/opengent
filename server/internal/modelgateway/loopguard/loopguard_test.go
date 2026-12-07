@@ -25,7 +25,6 @@ func TestLoopGuardDetectsLoops(t *testing.T) {
 		if !tripped || !g.Tripped() {
 			t.Fatalf("expected low-diversity reasoning loop to trip")
 		}
-		// Privacy redline: no retained text in Guard struct after tripping.
 		if dump := fmt.Sprintf("%+v", g); strings.Contains(dump, "SECRET_") {
 			t.Fatalf("guard retained secret text: %s", dump)
 		}
@@ -74,7 +73,6 @@ func TestLoopGuardDetectsLoops(t *testing.T) {
 
 	t.Run("exact multi-sentence cycle exceeding loopDistinct", func(t *testing.T) {
 		g := New()
-		// 30 distinct sentences (> loopDistinct = 24), repeated 6 times (180 units >= 4*30 = 120, >= 128).
 		var block strings.Builder
 		for i := 0; i < 30; i++ {
 			fmt.Fprintf(&block, "Sentence number %d explains step %c clearly.\n", i, rune('A'+(i%26)))
@@ -154,8 +152,6 @@ func TestLoopGuardSSEProtocols(t *testing.T) {
 	}
 }
 
-// TestLoopGuardZeroFalsePositives verifies realistic large code files, Markdown tables,
-// structured logs, numeric/hex dumps, and long single-line JSON/base64 payloads do NOT trip.
 func TestLoopGuardZeroFalsePositives(t *testing.T) {
 	t.Run("large Go source code with repeated idioms", func(t *testing.T) {
 		g := New()

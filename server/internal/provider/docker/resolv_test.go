@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// gVisor 实例看不到 Docker 内嵌 DNS 的转发规则：挂载直接指向出站代理的 resolv.conf；runc 实例不挂载。
 func TestResolvConfForGVisorInstances(t *testing.T) {
 	dir := t.TempDir()
 	proxy := netip.MustParseAddr("10.213.0.2")
@@ -39,7 +38,6 @@ func TestResolvConfForGVisorInstances(t *testing.T) {
 	}
 }
 
-// X-Registry-Auth 是 base64url 编码的 {"registrytoken": …}：Docker 以 Bearer 直接发送该令牌。
 func TestRegistryAuthHeader(t *testing.T) {
 	h, err := RegistryAuthHeader("tok-123")
 	if err != nil {

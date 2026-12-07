@@ -10,7 +10,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
-// nullableID 解析"省略不修改、null 清除"的 ID 字段（x-go-type: json.RawMessage）：省略时返回 nil，null 时返回指向空串的指针。
+// 省略返回 nil（不修改），显式 null 返回指向空串的指针（清除）。
 func nullableID(raw json.RawMessage, field string) (*string, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
@@ -29,7 +29,6 @@ func nullableID(raw json.RawMessage, field string) (*string, error) {
 	return &out, nil
 }
 
-// ListProjectImages 返回项目中可选的镜像与默认镜像（自定义镜像 CI5）。
 func (a *API) ListProjectImages(ctx context.Context, req gen.ListProjectImagesRequestObject) (gen.ListProjectImagesResponseObject, error) {
 	v, err := a.CustomImages.ListProjectImages(ctx, req.Project)
 	if err != nil {

@@ -1,13 +1,5 @@
 //go:build integration
 
-// 真实 Runtime 镜像中的 IDE（M6 C17）。与 TestRealRuntimeImage 一样默认跳过，构建镜像后运行：
-//
-//	make runtime-image RUNTIME_IMAGE=opengent/runtime:dev
-//	OPENGENT_TEST_RUNTIME_IMAGE=opengent/runtime:dev go test -tags=integration -run TestRealRuntimeIDE ./test/
-//
-// 验证：按生产加固参数（只读根文件系统、runc）启动；经 Runtime Agent 的 POST /v1/ide 让 og-init 以 agent 身份启动镜像中的
-// code-server，重复调用幂等；code-server 只监听回环，经转发端口的预览 ALPN（与 Gateway 端口预览相同）访问首页返回 200；
-// 用户数据写在家目录的持久卷上。
 package test
 
 import (
@@ -122,12 +114,10 @@ func TestRealRuntimeIDE(t *testing.T) {
 		t.Fatalf("second start must be idempotent: %+v", st)
 	}
 
-	// code-server 只监听回环：宿主侧直连失败。
 	if c, err := prov.Dial(ctx, spec.InstanceID, oginit.IDEPort); err == nil {
 		_ = c.Close()
 		t.Fatal("code-server must listen on loopback only")
 	}
-	// 经转发端口的预览 ALPN 访问（Gateway 端口预览的同一路径）：Host 为 localhost:{port}，原始主机在 X-Forwarded-Host。
 	get := func(path string) (string, string) {
 		t.Helper()
 		c, err := dial(ctx, 7443, &tls.Config{ //nolint:gosec // 见 dial
@@ -152,7 +142,6 @@ func TestRealRuntimeIDE(t *testing.T) {
 		_, _ = b.ReadFrom(r.Body)
 		return r.Status + " " + r.Header.Get("Location"), b.String()
 	}
-	// 首页跳转到打开工作区的地址（相对地址，经预览域名同样有效），后者返回 200。
 	if status, _ := get("/"); status != "302 Found ./?folder=/workspace" {
 		t.Fatalf("code-server must open the workspace: %s", status)
 	}
@@ -162,7 +151,6 @@ func TestRealRuntimeIDE(t *testing.T) {
 	}
 	t.Logf("code-server home: %s (%d bytes)", status, len(body))
 
-	// 以 agent 身份运行，用户数据在家目录的持久卷上；遥测与更新检查关闭。
 	ps, _ := dockerOutput("exec", name, "ps", "-eo", "user:12=,args=")
 	found := false
 	for _, line := range strings.Split(string(ps), "\n") {

@@ -23,7 +23,6 @@ func TestPhase1ModelScopedCooldownAndIsolation(t *testing.T) {
 	errModel := modelgateway.NewError(modelgateway.ErrorRateLimited, 429, nil)
 	errModel.ModelScoped = true
 
-	// Dispatch on modelA fails over to cBackup and rests only (mga_1 × claude-opus-5).
 	out := sA.Dispatch(context.Background(), []Candidate{cModelA, cBackup}, 2, func(_ context.Context, c Candidate) (bool, error) {
 		if c.AccountID == "mga_1" {
 			return false, errModel
@@ -38,20 +37,16 @@ func TestPhase1ModelScopedCooldownAndIsolation(t *testing.T) {
 	if !resting || r.Model != "claude-opus-5" {
 		t.Fatalf("expected model-scoped rest for claude-opus-5, got %+v resting=%v", r, resting)
 	}
-	// Same account on a different model must NOT be resting.
 	if _, resting := sA.RestOf(cModelB); resting {
 		t.Fatal("different model on same account must not be rested by model-scoped failure")
 	}
-	// Different tenant must NOT see tenant A's rest.
 	if _, resting := sB.RestOf(cModelA); resting {
 		t.Fatal("tenant B must not see tenant A's model-scoped rest")
 	}
-	// Serving modelB must NOT clear modelA's rest.
 	sA.Served(cModelB)
 	if _, resting := sA.RestOf(cModelA); !resting {
 		t.Fatal("serving modelB cleared modelA's model-scoped rest")
 	}
-	// Serving modelA clears modelA's rest.
 	sA.Served(cModelA)
 	if _, resting := sA.RestOf(cModelA); resting {
 		t.Fatal("serving modelA did not clear modelA's rest")
@@ -73,7 +68,6 @@ func TestPhase1BoundedMaxRestsEviction(t *testing.T) {
 	if gotLen != 3 {
 		t.Fatalf("rests len = %d, want 3 (bounded by MaxRests)", gotLen)
 	}
-	// Earliest-expiring model-0 and model-1 should have been evicted; model-2..4 retained.
 	if _, ok := s.RestOf(Candidate{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "model-0"}); ok {
 		t.Fatal("model-0 should have been evicted")
 	}

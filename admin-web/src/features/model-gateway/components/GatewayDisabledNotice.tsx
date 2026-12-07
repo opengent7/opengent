@@ -9,10 +9,6 @@ import { tenantQuery } from "~/features/tenants/api";
 
 type GatewayDisabledNoticeProps = { tenant: string };
 
-/**
- * 租户安全策略 instance_model_gateway 被显式关闭时（如从旧版升级保留的单连接供应商租户），
- * 在模型网关与路由组页面提醒管理员：此处的配置在开启策略后才下发到实例。
- */
 export function GatewayDisabledNotice({ tenant }: GatewayDisabledNoticeProps) {
   const { t } = useTranslation("modelGateway");
   const detail = useQuery(tenantQuery(tenant));

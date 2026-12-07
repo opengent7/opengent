@@ -24,25 +24,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// TestRealSub2APISmoke 是对真实 Sub2API 进程的冒烟（默认跳过）：测试先以管理员身份在 Sub2API 中建一个 anthropic 平台的
-// group、一个 apikey 账户（上游是本测试进程里的假服务 sub2apitest，只有假 Key）与一个绑定该 group 的推理 Key，然后
-// connector 经 Sub2API 0.2.16 的推理 API 调用三种协议（Chat / Responses 由 Sub2API 转换为上游的 Messages）。管理接口只在
-// 测试的准备步骤中使用，connector 本身只用推理 Key。
-//
-// 前提：Sub2API 0.2.16 的管理接口要求管理员先完成"部署与运营合规承诺"的电子确认（ADMIN_COMPLIANCE_ACK_REQUIRED，423），
-// 这是运营方自己的确认，测试不代为确认。用平台 Compose 的 sub2api profile 启动（只有假凭据，见
-// docs/runtime/ops-deploy-compose.md"Sub2API（可选）"）：
-//
-//	docker compose --profile sub2api up -d sub2api   # OPENGENT_SUB2API_* 写在 deploy/compose/.env 中
-//	（运营方在 http://127.0.0.1:18080 的控制台完成合规确认，或以管理员令牌 POST /api/v1/admin/compliance/accept）
-//	OPENGENT_SUB2API_SMOKE_URL=http://127.0.0.1:18080 OPENGENT_SUB2API_SMOKE_ADMIN_EMAIL=<OPENGENT_SUB2API_ADMIN_EMAIL> \
-//	  OPENGENT_SUB2API_SMOKE_ADMIN_PASSWORD=<OPENGENT_SUB2API_ADMIN_PASSWORD> \
-//	  go test -tags=integration -run RealSub2API -v ./internal/modelgateway/connector/sub2api/
-//
-// 推理 Key 按管理员自己的余额计费（余额为 0 时 403 INSUFFICIENT_BALANCE），准备步骤会给管理员加 100 的测试额度。
-// 容器经 host.docker.internal:18432 访问假上游（OPENGENT_SUB2API_SMOKE_UPSTREAM 改监听地址，
-// OPENGENT_SUB2API_SMOKE_UPSTREAM_URL 改容器看到的地址；Linux 上 Compose 容器没有 host.docker.internal，改用 Compose
-// 网络的网关地址，例如 http://172.30.42.1:18432）。
+// 真实 Sub2API 0.2.16 冒烟（默认跳过）：需先完成管理员合规确认（否则 /api/v1/admin/* 返 423），设
+// OPENGENT_SUB2API_SMOKE_URL / _ADMIN_EMAIL / _ADMIN_PASSWORD，运行 go test -tags=integration -run RealSub2API。
 func TestRealSub2APISmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_SUB2API_SMOKE_URL")
 	if raw == "" {
@@ -91,7 +74,6 @@ func TestRealSub2APISmoke(t *testing.T) {
 					t.Fatal("Sub2API did not call its upstream")
 				}
 				for _, r := range reqs {
-					// Sub2API uses its account's key; OpenGent's inference key and correlation headers stay in Sub2API
 					if strings.Contains(r.Authorization+r.XAPIKey, key) || !strings.Contains(r.Authorization+r.XAPIKey, upstreamKey) ||
 						r.RequestID != "" || r.AttemptID != "" {
 						t.Fatalf("upstream saw %+v", r)
@@ -101,14 +83,12 @@ func TestRealSub2APISmoke(t *testing.T) {
 			})
 		}
 	}
-	// the upstream rejects the request (400): Sub2API's error reaches the connector before the first byte
 	upstream.Fail("*", sub2apitest.Failure{Status: http.StatusBadRequest, Type: "invalid_request_error"})
 	_, res, err := call(wire.Anthropic, true)
 	t.Logf("upstream 400 through Sub2API → %v (wrote %v)", err, res.Wrote)
 	if err == nil || res.Wrote || strings.Contains(err.Error(), "SECRET_") {
 		t.Fatalf("upstream 400 through Sub2API: %+v %v", res, err)
 	}
-	// the upstream rate-limits: retryable before the first byte
 	upstream.Fail("*", sub2apitest.UpstreamRateLimited("7"))
 	_, res, err = call(wire.Anthropic, true)
 	t.Logf("upstream 429 through Sub2API → %v (wrote %v)", err, res.Wrote)
@@ -124,26 +104,21 @@ func envOr(name, def string) string {
 	return def
 }
 
-// smokeSetup logs in as the Sub2API admin, tops up the admin's balance and creates an anthropic group, an apikey account on the fake upstream
-// and an inference key bound to the group (test preparation only: the connector never uses the admin API).
 func smokeSetup(ctx context.Context, t *testing.T, base, upstreamURL, upstreamKey string) string {
 	t.Helper()
 	return smokeSetupFull(ctx, t, base, upstreamURL, upstreamKey).key
 }
 
-// smokeEnv is what the smoke setup created: the inference key, its group, and the admin's session token.
 type smokeEnv struct {
 	key, group, token string
 }
 
-// smokeSetupFull is smokeSetup returning the group and the admin's session token as well.
 func smokeSetupFull(ctx context.Context, t *testing.T, base, upstreamURL, upstreamKey string) smokeEnv {
 	t.Helper()
 	var token string
 	api := func(method, p string, in any) map[string]any {
 		t.Helper()
 		b, _ := json.Marshal(in)
-		// the smoke URL comes from the operator's environment (test-only)
 		req, _ := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+p, bytes.NewReader(b)) //nolint:gosec
 		req.Header.Set("Content-Type", "application/json")
 		if token != "" {
@@ -168,7 +143,7 @@ func smokeSetupFull(ctx context.Context, t *testing.T, base, upstreamURL, upstre
 		"email": os.Getenv("OPENGENT_SUB2API_SMOKE_ADMIN_EMAIL"), "password": os.Getenv("OPENGENT_SUB2API_SMOKE_ADMIN_PASSWORD"),
 	})
 	token, _ = login["access_token"].(string)
-	// the inference key bills the admin's own balance (403 INSUFFICIENT_BALANCE at 0): top it up with test credit
+	// 推理 Key 扣管理员余额（0 余额返 403），须先充值测试额度。
 	user, _ := login["user"].(map[string]any)
 	api(http.MethodPost, fmt.Sprintf("/api/v1/admin/users/%v/balance", user["id"]), map[string]any{
 		"balance": 100, "operation": "add", "notes": "opengent smoke",

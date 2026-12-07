@@ -44,7 +44,6 @@ function AppShellPending() {
   );
 }
 
-/** 已登录区域：恢复会话、加载当前用户；需要修改初始密码时先去改密码（需求文档 §6.2）。 */
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context, location }) => {
     if (!(await restoreSession())) {
@@ -52,8 +51,7 @@ export const Route = createFileRoute("/_app")({
     }
     const me = await context.queryClient.ensureQueryData(meQuery());
     if (me.user.must_change_password) throw redirect({ to: "/change-password" });
-    // 时区由子路由在知道租户默认值后设置；这里先按用户设置回退到浏览器，会在租户页每次导航时
-    // 把已显示的时间切到浏览器时区再切回租户时区，造成闪烁。
+    // 勿在此回退到浏览器时区，交由子路由拿到租户默认值后再设，避免租户页导航时区闪烁。
     return { me };
   },
   pendingMs: 150,

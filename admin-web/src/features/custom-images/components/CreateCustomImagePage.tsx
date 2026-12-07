@@ -45,10 +45,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type CreateCustomImagePageProps = { tenant: string; project?: string };
 
-/**
- * 新建自定义镜像（plan-custom-images.md 第九节）：基本信息、范围与结构化规范，右侧实时显示平台渲染的 Dockerfile。
- * 创建时同时生成修订 1；项目管理员创建的项目自用镜像的修订需要租户管理员审批后才能发布。
- */
 export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePageProps) {
   const { t } = useTranslation(["customImages", "nav", "common"]);
   const navigate = useNavigate();

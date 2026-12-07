@@ -9,34 +9,27 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// CooldownScope 标明冷却作用范围：整个账户、单个后端模型或单个协议（D-125）。
 const (
 	CooldownScopeAccount  = "account"
 	CooldownScopeModel    = "model"
 	CooldownScopeProtocol = "protocol"
 )
 
-// CandidateHealthSpec 描述健康面板查询的一个运行态候选（不含凭据与 URL）。
 type CandidateHealthSpec struct {
-	// SnapshotIndex 是成员在发布版本 members_snapshot 中的 0-based 稳定序号（与 Candidate.key() 的成员段对齐）。
 	SnapshotIndex int
-	// Priority 是成员在发布快照中的优先级，用于在 drain 游标为空或未命中时按真实路由优先级选择默认活动候选。
-	Priority int32
-	// Usable 表示该成员与账户当前均处于可参与实际路由的状态；为 false 时不匹配也不回退为 DrainActive。
+	Priority      int32
+	// false 时不匹配也不回退为 DrainActive。
 	Usable            bool
 	ProviderID        string
 	AccountID         string
 	BackendModel      string
 	Protocol          wire.Protocol
 	ExternalConnector bool
-	// Conversion 为 "backend" 且 ExternalConnector 为 true 时检查全部三种协议的 403 协议级冷却。
-	Conversion string
+	Conversion        string
 }
 
-// Who 返回该候选在冷却、沉底、并发与 RPM 映射中的键，与 Candidate.Who 一致。
 func (c CandidateHealthSpec) Who() string { return c.ProviderID + "/" + c.AccountID }
 
-// drainCandidateKey 返回 drain 游标使用的候选键（不可用或 SnapshotIndex < 0 时为空）。
 func (c CandidateHealthSpec) drainCandidateKey() string {
 	if !c.Usable || c.SnapshotIndex < 0 {
 		return ""
@@ -44,7 +37,6 @@ func (c CandidateHealthSpec) drainCandidateKey() string {
 	return strconv.Itoa(c.SnapshotIndex) + "|" + c.Who()
 }
 
-// CooldownSnapshot 是脱敏后的内存冷却快照（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125）。
 type CooldownSnapshot struct {
 	Scope            string
 	Reason           modelgateway.ErrorClass
@@ -55,7 +47,6 @@ type CooldownSnapshot struct {
 	Failures         int
 }
 
-// CandidateHealthSnapshot 是单个候选在 Gateway 内存中的实时运行态快照（D-125）。
 type CandidateHealthSnapshot struct {
 	Inflight        int
 	Queued          int
@@ -70,7 +61,6 @@ type CandidateHealthSnapshot struct {
 	PartialCooldown bool
 }
 
-// ResetTarget 指定要清除冷却的单个候选范围。
 type ResetTarget struct {
 	ProviderID        string
 	AccountID         string
@@ -78,15 +68,12 @@ type ResetTarget struct {
 	Protocol          wire.Protocol
 	ExternalConnector bool
 	Conversion        string
-	// ProtocolExplicit 为 true 表示调用方显式按 protocol 筛选；对 conversion=backend 外部连接仅清理该单一协议的协议级冷却，
-	// 绝不展开清除同连接其他协议的 403 冷却，也不误清整账户冷却或沉底状态（D-125）。
+	// 为 true 时仅清指定协议的 403 冷却，不展开清其他协议、整账户冷却或沉底。
 	ProtocolExplicit bool
 }
 
-// Who 返回该重置目标在路由状态中的账户键。
 func (t ResetTarget) Who() string { return t.ProviderID + "/" + t.AccountID }
 
-// ResetResult 报告一次冷却重置清理的内存条目计数。
 type ResetResult struct {
 	ClearedCooldowns  int
 	ClearedSunk       int
@@ -94,7 +81,7 @@ type ResetResult struct {
 	DrainReset        bool
 }
 
-// PeekTenant 只读查找租户的路由状态：租户尚无运行态时返回 nil，不分配新条目（防止健康轮询导致空闲租户内存增长，D-125）。
+// 只读查找且不分配条目，防止健康轮询导致空闲租户内存增长。
 func (r *Registry) PeekTenant(tenantID string) *State {
 	if r == nil || tenantID == "" {
 		return nil
@@ -104,7 +91,6 @@ func (r *Registry) PeekTenant(tenantID string) *State {
 	return r.tenants[tenantID]
 }
 
-// DrainActiveKey 只读返回当前路由组版本的 drain 游标键；未设置或 s 为 nil 时返回空字符串。
 func (s *State) DrainActiveKey(group string) string {
 	if s == nil || group == "" {
 		return ""
@@ -112,8 +98,7 @@ func (s *State) DrainActiveKey(group string) string {
 	return s.drainKey(group)
 }
 
-// SnapshotCandidates 读取一组候选在当前租户 State 中的实时运行态。每个子系统独立加锁、绝不嵌套持锁，保证无死锁且不修改热路径状态。
-// s 为 nil（租户尚未发生流量）时全部返回零值健康快照（drain 策略下仍按优先级最高的首个可用候选标注 DrainActive）。
+// 各子系统独立加锁不嵌套（防死锁），且不修改热路径状态；s==nil 时返回零值快照。
 func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHealthSpec) []CandidateHealthSnapshot {
 	out := make([]CandidateHealthSnapshot, len(specs))
 	if len(specs) == 0 {
@@ -130,7 +115,6 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 
 	now := s.now()
 
-	// 1. 冷却状态（rests）
 	s.rests.mu.Lock()
 	if s.rests.m != nil {
 		for i, sp := range specs {
@@ -142,7 +126,6 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.rests.mu.Unlock()
 
-	// 2. 在途并发与排队（lanes）
 	s.lanes.mu.Lock()
 	if s.lanes.m != nil {
 		for i, sp := range specs {
@@ -154,7 +137,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.lanes.mu.Unlock()
 
-	// 3. 近 60 秒（精确 rpmWindow）已发往上游的 RPM 计数（只读统计，不含未来预约时间戳 at > now，不修改切片）
+	// 排除未来预约时间戳（at > now）且不修改底层切片。
 	cutoff := now.Add(-rpmWindow)
 	s.rpms.mu.Lock()
 	if s.rpms.m != nil {
@@ -171,7 +154,6 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.rpms.mu.Unlock()
 
-	// 4. 衰减 Token 用量（least_used）
 	s.usage.mu.Lock()
 	if s.usage.m != nil {
 		for i, sp := range specs {
@@ -184,7 +166,6 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.usage.mu.Unlock()
 
-	// 5. 近期首内容耗时与吞吐（fastest）
 	s.speeds.mu.Lock()
 	if s.speeds.m != nil {
 		for i, sp := range specs {
@@ -202,7 +183,6 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.speeds.mu.Unlock()
 
-	// 6. 限流沉底（sunk）
 	s.sunk.mu.Lock()
 	if s.sunk.m != nil {
 		for i, sp := range specs {
@@ -213,7 +193,6 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.sunk.mu.Unlock()
 
-	// 7. 连续慢启动计数（slowRuns）
 	s.slowRuns.mu.Lock()
 	if s.slowRuns.m != nil {
 		for i, sp := range specs {
@@ -222,7 +201,6 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.slowRuns.mu.Unlock()
 
-	// 8. drain 策略游标（drains）
 	if strategy == StrategyDrain && group != "" {
 		activeKey := s.drainKey(group)
 		matched := false
@@ -320,9 +298,7 @@ func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, now time.Ti
 	return best, partial
 }
 
-// ResetCooldowns 清除给定目标集合在租户 State 中的冷却（账户级、对应模型级与外部连接协议级）、沉底记录与慢启动计数；
-// resetDrain 为 true 且 group 非空时同时清除该发布版本的 drain 游标。
-// 遵循 rests.mu → sunk.mu / slowRuns.mu 固定锁序保持原子性，避免与并发 429 或第二次慢启动升级交错留下残留冷却或缺失沉底（D-125）。
+// 锁序 rests.mu → sunk.mu / slowRuns.mu，防与并发 429 或慢启动升级交错产生残留冷却/缺失沉底。
 func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain bool) ResetResult {
 	var res ResetResult
 	if s == nil {
@@ -330,7 +306,6 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 	}
 	now := s.now()
 
-	// 1, 2 & 3. 原子清除冷却、连续失败计数、限流沉底与连续慢启动计数（遵循 rests.mu → sunk.mu / slowRuns.mu 锁序）
 	if len(targets) > 0 {
 		s.rests.mu.Lock()
 		if s.rests.m != nil {
@@ -345,7 +320,6 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 			}
 			for _, t := range targets {
 				who := t.Who()
-				// 对 conversion=backend 外部连接按协议显式重置时，只清除所选单一协议的协议级冷却。
 				if t.ExternalConnector && t.Conversion == "backend" && t.ProtocolExplicit {
 					if t.Protocol != "" {
 						deleteKey(scopedKey(who, t.Protocol))
@@ -405,7 +379,6 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 		s.rests.mu.Unlock()
 	}
 
-	// 4. 可选重置 drain 游标
 	if resetDrain && group != "" {
 		s.drains.mu.Lock()
 		if s.drains.m != nil {

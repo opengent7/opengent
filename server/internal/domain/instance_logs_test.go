@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// 测试用的假密钥在运行时拼接，避免仓库中出现看起来像真实密钥的字面量。
+// 运行时拼接假密钥，避免触发仓库密钥扫描。
 func fake(prefix string, n int) string { return prefix + strings.Repeat("A1b2", n/4+1)[:n] }
 
 func TestRedactSecrets(t *testing.T) {
@@ -36,7 +36,6 @@ func TestRedactSecrets(t *testing.T) {
 		{"npmrc auth token", "//registry.npmjs.org/:_authToken=" + fake("", 20), "//registry.npmjs.org/:_authToken=" + RedactedMarker, 1},
 		{"two secrets", fake("ghp_", 36) + " " + fake("ogt_", 32), RedactedMarker + " " + RedactedMarker, 2},
 		{"og-ph placeholder is not a secret", "ANTHROPIC_API_KEY=og-ph-anthropic", "", 0},
-		// 第 333 项
 		{"url-encoded key", "GET /x?key%3D" + fake("sk-ant-api03-", 40) + "&y=1", "GET /x?key%3D" + RedactedMarker + "&y=1", 1},
 		{"url-encoded github token", "u=a%2F" + fake("ghp_", 36), "u=a%2F" + RedactedMarker, 1},
 		{"authorization token scheme", "Authorization: Token " + fake("", 32), "Authorization: Token " + RedactedMarker, 1},
@@ -103,8 +102,6 @@ func TestRedactLinesPEMBlock(t *testing.T) {
 	}
 }
 
-// largeRedactInputs are inputs built to hurt backtracking engines (long runs of almost-matching prefixes, unterminated PEM
-// blocks, long assignment values), with the expected output and replacement count.
 func largeRedactInputs() []struct {
 	name, in, want string
 	n              int
@@ -124,7 +121,6 @@ func largeRedactInputs() []struct {
 	}
 }
 
-// manyRedactLines are 2000 log lines of 2 KiB, each with 128 assignments to redact and 128 near-miss sk- prefixes.
 func manyRedactLines() []string {
 	lines := make([]string, 2000)
 	for i := range lines {
@@ -133,9 +129,7 @@ func manyRedactLines() []string {
 	return lines
 }
 
-// TestRedactSecretsLargeInput: the patterns are RE2 (linear time) and only run on the parts of a line that can match, so
-// adversarial inputs stay correct and fast. The time bound is deliberately generous (a loaded CI host must not fail it);
-// BenchmarkRedactSecrets measures throughput.
+// Generous time bound avoids CI flakes; use BenchmarkRedactSecrets for throughput.
 func TestRedactSecretsLargeInput(t *testing.T) {
 	start := time.Now()
 	for _, c := range largeRedactInputs() {
@@ -160,8 +154,6 @@ func TestRedactSecretsLargeInput(t *testing.T) {
 	}
 }
 
-// BenchmarkRedactSecrets reports throughput (MB/s) for the adversarial inputs, many lines full of matches, and typical runtime
-// log lines (mostly without secrets).
 func BenchmarkRedactSecrets(b *testing.B) {
 	for _, c := range largeRedactInputs() {
 		b.Run(strings.ReplaceAll(c.name, " ", "-"), func(b *testing.B) {
@@ -234,9 +226,6 @@ func TestVisibilitySwitchesInSecurityPolicy(t *testing.T) {
 	}
 }
 
-// referenceRedactSecrets is the plain algorithm: every pattern runs over the whole line. RedactSecrets must give the same
-// result; anchors, stop bytes and segments only skip work.
-// hits (if not nil) counts the replacements per pattern.
 func referenceRedactSecrets(line string, hits []int) (string, int) {
 	n := 0
 	for i, p := range logSecretPatterns {
@@ -268,8 +257,6 @@ func referenceRedactSecrets(line string, hits []int) (string, int) {
 	return line, n
 }
 
-// redactFragments build random lines around every pattern's anchors, separators and the characters the fast path treats
-// specially (stop bytes, quotes around "=", ſ / K that fold to ASCII letters, non-ASCII, markers and placeholders).
 var redactFragments = []string{
 	"password", "PassWord", "passwd", "passphrase", "secret", "client_secret", "SECRET", "secret_access_key", "secret-access-key",
 	"AWS_SECRET_ACCESS_KEY", "aws_secretaccesskey", "SecretAccessKey", "api_key", "api-key", "apikey", "API_KEY", "x.api", "access_token",
@@ -295,7 +282,7 @@ func randomRedactLine(r *rand.Rand) string {
 	}
 	for range 1 + r.IntN(14) {
 		switch r.IntN(5) {
-		case 4: // fixed-shape secrets (sometimes one character short or long)
+		case 4:
 			d := r.IntN(3) - 1
 			shapes := []string{
 				"AKIA" + word(alphabet[:26]+alphabet[52:], 16+d),
@@ -336,7 +323,6 @@ func TestRedactSecretsMatchesReference(t *testing.T) {
 			matched++
 		}
 	}
-	// The generator must actually exercise the patterns.
 	if matched < iterations/10 {
 		t.Fatalf("only %d of %d random lines had a secret", matched, iterations)
 	}

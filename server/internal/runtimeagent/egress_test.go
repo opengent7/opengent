@@ -27,7 +27,6 @@ func freePort(t *testing.T) uint16 {
 }
 
 func TestEgressEntryForwardsEverythingThroughTheTunnel(t *testing.T) {
-	// 假隧道：回显出站方式，然后回显数据。
 	modes := make(chan string, 4)
 	open := func(_ context.Context, mode string) (net.Conn, error) {
 		a, b := net.Pipe()
@@ -75,7 +74,6 @@ func TestEgressEntryForwardsEverythingThroughTheTunnel(t *testing.T) {
 		}
 	}
 
-	// DNS：A 记录应答入口地址，AAAA 为空。
 	query := func(typ dnsmessage.Type) dnsmessage.Message {
 		t.Helper()
 		b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 7, RecursionDesired: true})
@@ -109,8 +107,6 @@ func TestEgressEntryForwardsEverythingThroughTheTunnel(t *testing.T) {
 	}
 }
 
-// TestEgressEntryConnectOnly：egress=platform（M7-6）只运行 CONNECT 入口（Runtime Agent 经隧道访问对象存储），不监听回环
-// DNS 与透明入口（Agent 进程直连，由沙箱平台的原生策略判定）。
 func TestEgressEntryConnectOnly(t *testing.T) {
 	open := func(_ context.Context, mode string) (net.Conn, error) {
 		a, b := net.Pipe()
@@ -204,7 +200,6 @@ func TestDNSStreamCancellationClosesIdleConnection(t *testing.T) {
 	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	// 完成一轮请求，确保取消发生在连接被接受之后。
 	query, err := (&dnsmessage.Message{
 		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("example.com."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
 	}).Pack()

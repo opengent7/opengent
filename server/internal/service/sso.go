@@ -38,24 +38,21 @@ const (
 	ssoAuditTTL   = 5 * time.Second
 )
 
-// SSOService 管理租户级 SSO 配置，实现 OIDC 与国内身份提供方的登录和首次账号绑定。
 type SSOService struct {
-	store       Store
-	audit       *audit.Recorder
-	box         *secret.Box
-	auth        *AuthService
-	limiter     Limiter
-	clock       clock.Clock
-	publicURL   string
-	client      *http.Client
-	logger      *slog.Logger
-	notifier    *notify.Notifier
-	development bool
-	// idpEndpoints 是国内身份提供方的地址（测试中替换）。
+	store        Store
+	audit        *audit.Recorder
+	box          *secret.Box
+	auth         *AuthService
+	limiter      Limiter
+	clock        clock.Clock
+	publicURL    string
+	client       *http.Client
+	logger       *slog.Logger
+	notifier     *notify.Notifier
+	development  bool
 	idpEndpoints idp.Endpoints
 }
 
-// NewSSOService 创建 SSOService。publicURL 用于拼接回调地址（Gateway 把 /api/v1 代理到控制面）。
 func NewSSOService(s Store, rec *audit.Recorder, box *secret.Box, a *AuthService, limiter Limiter,
 	c clock.Clock, publicURL string, logger *slog.Logger, notifier *notify.Notifier, development bool,
 ) *SSOService {
@@ -66,9 +63,7 @@ func NewSSOService(s Store, rec *audit.Recorder, box *secret.Box, a *AuthService
 	}
 }
 
-// SSOConfig 是对外展示的 SSO 配置（不含 Client Secret）。
 type SSOConfig struct {
-	// Protocol 是 oidc、feishu、dingtalk 或 wecom。
 	Protocol          string
 	OrgID             string
 	AgentID           string
@@ -99,7 +94,6 @@ func (s *SSOService) callbackURL(slug string) string {
 	return s.publicURL + "/api/v1/auth/oidc/" + slug + "/callback"
 }
 
-// Get 返回当前租户的 SSO 配置（租户管理员）；未配置时返回 NOT_FOUND。
 func (s *SSOService) Get(ctx context.Context) (*SSOConfig, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -126,9 +120,7 @@ func (s *SSOService) Get(ctx context.Context) (*SSOConfig, error) {
 	return out, nil
 }
 
-// SSOConfigInput 是 SSO 配置。ClientSecret 为 nil 表示沿用已保存的值（首次配置时必填）。
 type SSOConfigInput struct {
-	// Protocol 为空时是 oidc。
 	Protocol     string
 	OrgID        string
 	AgentID      string
@@ -141,7 +133,6 @@ type SSOConfigInput struct {
 	Enabled      bool
 }
 
-// Put 保存当前租户的 SSO 配置（租户管理员）。Client Secret 信封加密存储，审计中不出现。
 func (s *SSOService) Put(ctx context.Context, in SSOConfigInput) (*SSOConfig, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -231,14 +222,13 @@ func (s *SSOService) Put(ctx context.Context, in SSOConfigInput) (*SSOConfig, er
 	return out, nil
 }
 
-// SSOTestResult 是连接测试的结果。
 type SSOTestResult struct {
 	OK                    bool
 	AuthorizationEndpoint string
 	Error                 string
 }
 
-// Test 检查 OIDC 发现或国内身份提供方的应用凭据（租户管理员）。连接失败通过结果返回概括说明，不暴露上游响应。
+// 连通失败在结果中返回概括说明，不暴露上游原始响应。
 func (s *SSOService) Test(ctx context.Context) (*SSOTestResult, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -279,21 +269,19 @@ func (s *SSOService) Test(ctx context.Context) (*SSOTestResult, error) {
 	return &SSOTestResult{OK: true, AuthorizationEndpoint: provider.Endpoint().AuthURL}, nil
 }
 
-// SSOError 是 SSO 登录失败的原因，回调页面据此展示提示（不暴露内部细节）。
 type SSOError struct {
 	Reason string
 	cause  error
 }
 
-// Error 返回可记录的失败原因；上游错误可能包含令牌、授权码或响应正文，不能拼入错误文本。
+// 严禁拼入上游错误文本（可能含令牌、授权码或响应正文）。
 func (e *SSOError) Error() string { return "sso login failed: " + e.Reason }
 
-// Unwrap 保留底层错误供 errors.Is / As 判断，调用方不能直接记录其文本。
+// 仅限 errors.Is/As 判断，调用方严禁记录底层错误文本。
 func (e *SSOError) Unwrap() error { return e.cause }
 
 func ssoErr(reason string, cause error) error { return &SSOError{Reason: reason, cause: cause} }
 
-// loadEnabled 在平台作用域按 slug 读取启用中的租户 SSO 配置（登录时调用方尚未认证）。
 func (s *SSOService) loadEnabled(ctx context.Context, slug string) (sqlc.Tenant, sqlc.TenantSsoProvider, error) {
 	var (
 		t    sqlc.Tenant
@@ -331,8 +319,6 @@ func (s *SSOService) oauthConfig(ctx context.Context, slug string, prov sqlc.Ten
 	}, nil
 }
 
-// Authorize 开始 SSO 登录，返回跳转到身份提供方的地址。state、nonce 与 PKCE verifier 一次性保存 10 分钟。
-// userAgent 是浏览器的 User-Agent：在身份提供方的客户端内打开时（企业微信），改用客户端内的网页授权（D-075）。
 func (s *SSOService) Authorize(ctx context.Context, slug, returnTo, userAgent string) (string, error) {
 	if ok, _ := s.limiter.Allow("sso:ip:" + clientinfo.From(ctx).IP); !ok {
 		return "", ssoErr("rate_limited", nil)
@@ -377,14 +363,11 @@ func (s *SSOService) Authorize(ctx context.Context, slug, returnTo, userAgent st
 	return target, nil
 }
 
-// CallbackResult 是 SSO 登录成功的结果。
 type CallbackResult struct {
 	Tokens   *Tokens
 	ReturnTo string
 }
 
-// Callback 完成 SSO 登录：校验 state、用 PKCE verifier 兑换授权码、校验 ID Token 与 nonce，
-// 按组声明映射租户角色，关联或创建用户与成员关系，然后开始登录会话。
 func (s *SSOService) Callback(ctx context.Context, slug, code, state, idpError string) (*CallbackResult, error) {
 	res, tenantID, email, err := s.callback(ctx, slug, code, state, idpError)
 	if err != nil {
@@ -393,8 +376,7 @@ func (s *SSOService) Callback(ctx context.Context, slug, code, state, idpError s
 		if errors.As(err, &se) {
 			reason = se.Reason
 		}
-		// verification_required is the successful first half of a first-time SSO login.
-		// The actual login is audited when the mailbox proof creates the session.
+		// verification_required is not a failure; login is audited once mailbox proof creates the session.
 		if reason != "verification_required" {
 			s.recordSSOFailure(ctx, audit.Entry{
 				TenantID: tenantID, ActorType: audit.ActorUser, ActorID: "anonymous",
@@ -487,7 +469,7 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError s
 	return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo}, t.ID, email, nil
 }
 
-// syncMembership 只同步已经绑定且仍有效的身份；租户 IdP 不能提升到平台身份。
+// 仅同步已绑定且有效身份；租户 IdP 严禁提升平台权限。
 func (s *SSOService) syncMembership(ctx context.Context, t sqlc.Tenant, user sqlc.User, role string) error {
 	if user.Status != "active" || user.IsSuperAdmin {
 		return ssoErr("account_disabled", nil)
@@ -507,8 +489,7 @@ func (s *SSOService) syncMembershipWithQueries(
 	if user.Status != "active" || user.IsSuperAdmin {
 		return ssoErr("account_disabled", nil)
 	}
-	// 与后台成员更新使用同一租户级锁；必须在读取成员前加锁，
-	// 否则等待锁期间成员可能已被并发更新，后续检查会基于旧角色放行。
+	// 须在读取成员前取与后台成员更新共用的租户锁，防等待锁期间角色变更导致基于旧值放行。
 	if err := q.LockTenantAdmins(ctx, t.ID); err != nil {
 		return err
 	}

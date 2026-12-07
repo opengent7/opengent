@@ -10,7 +10,6 @@ import (
 	"testing"
 )
 
-// 测试用小参数：最小 1 KiB、平均 4 KiB、最大 16 KiB。
 func smallChunker(r io.Reader) *Chunker { return NewChunkerSizes(r, 1<<10, 4<<10, 16<<10) }
 
 func chunksOf(t *testing.T, data []byte) [][]byte {
@@ -52,7 +51,6 @@ func TestChunkerIsContentDefined(t *testing.T) {
 	if avg := len(data) / len(a); avg < 2<<10 || avg > 8<<10 {
 		t.Fatalf("average chunk %d bytes, want about 4 KiB", avg)
 	}
-	// 在中间插入几个字节：只有附近的块变化，其余块原样出现。
 	mid := len(data) / 2
 	changed := append(append(append([]byte(nil), data[:mid]...), []byte("inserted")...), data[mid:]...)
 	b := chunksOf(t, changed)
@@ -115,7 +113,6 @@ func TestBackupDeduplicatesAndRestores(t *testing.T) {
 	if first.LogicalBytes != int64(len(v1)) || len(first.NewPacks) < 2 || first.NewBytes == 0 {
 		t.Fatalf("first backup: %+v", first)
 	}
-	// 索引经加密往返；块 ID 与内容不出现在 pack 名中。
 	sealed, err := keys.SealIndex(first.Index, "snp_a")
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +129,6 @@ func TestBackupDeduplicatesAndRestores(t *testing.T) {
 		t.Fatalf("restore: %v", err)
 	}
 
-	// 第二次快照：修改中间的少量字节，只上传变化的块。
 	v2 := append([]byte(nil), v1...)
 	copy(v2[300<<10:], []byte("a small change in the middle"))
 	second := backup(t, keys, packs, "snp_b", idx, v2)
@@ -153,7 +149,6 @@ func TestBackupDeduplicatesAndRestores(t *testing.T) {
 		t.Fatalf("restore second: %v", err)
 	}
 
-	// 没有变化：不写任何 pack。
 	third := backup(t, keys, packs, "snp_c", second.Index, v2)
 	if len(third.NewPacks) != 0 || third.NewBytes != 0 {
 		t.Fatalf("unchanged data uploaded %+v", third.NewPacks)
@@ -167,13 +162,11 @@ func TestRestoreDetectsTampering(t *testing.T) {
 	data := pseudoRandom(200<<10, 3)
 	res := backup(t, keys, packs, "snp_t", nil, data)
 
-	// 错误的密钥。
 	other, _ := NewKey()
 	otherKeys, _ := DeriveKeys(other)
 	if err := Restore(io.Discard, res.Index, otherKeys, packs.fetch); !errors.Is(err, ErrChunkCorrupt) {
 		t.Fatalf("wrong key: %v", err)
 	}
-	// 篡改 pack 中的一个字节。
 	p := res.Index.Entries[1].Pack
 	orig := append([]byte(nil), packs.data[p]...)
 	packs.data[p][res.Index.Entries[1].Offset+20] ^= 0xff
@@ -181,24 +174,20 @@ func TestRestoreDetectsTampering(t *testing.T) {
 		t.Fatalf("tampered chunk: %v", err)
 	}
 	packs.data[p] = orig
-	// 交换两个块的位置（块 ID 作为附加数据，换位无法通过校验）。
 	x := &Index{Entries: append([]IndexEntry(nil), res.Index.Entries...)}
 	x.Entries[0].ID, x.Entries[1].ID = x.Entries[1].ID, x.Entries[0].ID
 	if err := Restore(io.Discard, x, keys, packs.fetch); !errors.Is(err, ErrChunkCorrupt) {
 		t.Fatalf("swapped chunks: %v", err)
 	}
-	// 缺失的 pack。
 	delete(packs.data, p)
 	if err := Restore(io.Discard, res.Index, keys, packs.fetch); err == nil {
 		t.Fatal("a missing pack must fail the restore")
 	}
-	// 篡改索引密文。
 	sealed, _ := keys.SealIndex(res.Index, "snp_t")
 	sealed[len(sealed)-1] ^= 1
 	if _, err := keys.OpenIndex(sealed, "snp_t"); !errors.Is(err, ErrIndexCorrupt) {
 		t.Fatalf("tampered index: %v", err)
 	}
-	// pack 名额用完。
 	_, err := Backup(bytes.NewReader(pseudoRandom(300<<10, 4)), BackupOptions{
 		Keys: keys, SnapshotID: "snp_x", Packs: []string{"one"}, PutPack: func(int, []byte) error { return nil },
 		PackSize: 32 << 10, Chunker: smallChunker,
@@ -206,7 +195,6 @@ func TestRestoreDetectsTampering(t *testing.T) {
 	if !errors.Is(err, ErrPackExhausted) {
 		t.Fatalf("pack slots: %v", err)
 	}
-	// 块 ID 不同于明文的 SHA-256（存储方不能用已知文件的哈希确认存在性）。
 	if id := keys.ChunkID([]byte("x")); bytes.Equal(id[:], make([]byte, 32)) {
 		t.Fatal("chunk id")
 	}

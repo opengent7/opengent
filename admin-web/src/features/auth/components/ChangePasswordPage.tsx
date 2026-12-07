@@ -25,12 +25,10 @@ import { meQuery } from "~/features/auth/api";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { signOut } from "~/features/auth/session";
 
-/** 与后端 domain.MinPasswordLength 一致。 */
 export const MIN_PASSWORD_LENGTH = 12;
 
 type ChangePasswordPageProps = { forced: boolean };
 
-/** 修改密码；首次登录时强制（需求文档 §6.2），此时只能修改或退出登录。 */
 export function ChangePasswordPage({ forced }: ChangePasswordPageProps) {
   const { t } = useTranslation(["auth", "common"]);
   const navigate = useNavigate();

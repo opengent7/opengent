@@ -43,10 +43,6 @@ type PolicySimulatorSheetProps = {
   onClose: () => void;
 };
 
-/**
- * 租户级声明式模型网关策略干跑模拟器抽屉（D-127）：
- * 仅提交合成请求元数据与可选结构指标，在服务端纯内存中评估当前启用的策略并返回命中轨迹。
- */
 export function PolicySimulatorSheet({
   canManage,
   projects,

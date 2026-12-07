@@ -5,7 +5,6 @@ import { api } from "~/api/client";
 
 export type LogChunk = { seq: number; text: string };
 
-/** loading：读取已有日志；live：实时跟随；reconnecting：连接断开，正在重连；ended：构建结束且日志读完；error：无法读取。 */
 export type LogPhase = "loading" | "live" | "reconnecting" | "ended" | "error";
 
 export type BuildLogState = {
@@ -29,7 +28,6 @@ function reducer(state: BuildLogState, action: Action): BuildLogState {
   switch (action.type) {
     case "append": {
       const last = state.chunks.at(-1)?.seq ?? -1;
-      // 续传与重连可能重复送达同一个分块：按 seq 去重，只追加更大的序号。
       const fresh = action.chunks.filter((c) => c.seq > last).toSorted((a, b) => a.seq - b.seq);
       return fresh.length > 0 ? { ...state, chunks: [...state.chunks, ...fresh] } : state;
     }
@@ -60,17 +58,12 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** 认证与权限等 4xx（429 除外）不会因重试而成功。 */
 function permanent(err: unknown): boolean {
   return (
     err instanceof OpenGentApiError && err.status >= 400 && err.status < 500 && err.status !== 429
   );
 }
 
-/**
- * 构建日志（`getCustomImageBuildLogs`）：先按页读取已有的分块，构建仍在进行时改用 `follow=true` 的 SSE 实时跟随，
- * 断线后以最后一个 seq 续传并指数退避重连；收到 `end` 事件（构建结束且日志读完）后停止。
- */
 export function useBuildLog(tenant: string, buildId: string): BuildLogState {
   const [state, dispatch] = useReducer(reducer, INITIAL);
 
@@ -88,7 +81,6 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
     // 分页读取、SSE 与断线重连都必须按顺序进行。
     /* oxlint-disable no-await-in-loop */
     const run = async () => {
-      // 1. 已有日志：按页读取，直到构建结束或没有更多分块。
       for (;;) {
         const page = await api.customImages.getBuildLogs({
           path: { build: buildId },
@@ -103,7 +95,6 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
         if (page.items.length < PAGE_LIMIT) break;
       }
 
-      // 2. 实时跟随：SSE，断线后从 after 续传。
       let delay = MIN_RETRY_MS;
       while (!signal.aborted) {
         try {
@@ -136,7 +127,6 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
           if (signal.aborted) return;
           if (permanent(err)) throw err;
         }
-        // 连接结束但没有收到 end：重连。
         if (signal.aborted) return;
         dispatch({ type: "phase", phase: "reconnecting" });
         await pause(delay, signal);

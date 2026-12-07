@@ -1,16 +1,3 @@
-// Command og-init：实例容器内 tini 之后的 init 进程（需求文档 §7.3；D-010）。
-//
-// 以 root 运行，容器只保留 CAP_SETUID / CAP_SETGID：
-//   - 以 og-runtime 身份启动 Runtime Agent；
-//   - 经 /run/opengent/init.sock 只向 Runtime Agent（按对端 uid 校验）开放 start_runtime / issue_pairing /
-//     revoke_sessions / status / start_ide 等固定的操作；
-//   - 收到 start_runtime 后以 agent 身份写入家目录配置并启动 T3 Runtime（只监听 127.0.0.1:3773）。
-//
-// `og-init write-files` 是内部子命令：由 og-init 以 agent 身份执行，把配置文件写入 agent 家目录；
-// `og-init write-secrets` 同样以 agent 身份执行，把密钥文件写入 tmpfs（oginit.SecretsDir）；
-// `og-init write-capabilities` 以 agent 身份把 Skill、MCP 与插件写入各 Agent 的目录与配置；
-// `og-init install-acp` 以 agent 身份把 ACP Agent 的固定制品安装到 ~/.opengent/acp（M6 A2）；
-// `og-init snapshot-pack` / `snapshot-unpack` 以 agent 身份把家目录与工作区打包到标准输出或从标准输入恢复（快照，M2 S3）。
 package main
 
 import (
@@ -39,8 +26,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/version"
 )
 
-// 路径与 Runtime 镜像一致（runtime/Dockerfile）；agent 与 og-runtime 的 UID 来自配置（默认与镜像中的用户一致，SSH 目标
-// 每个实例不同，D-065）。
+// 路径需与 runtime/Dockerfile 一致；UID 由配置提供（SSH 目标按实例分配）。
 const (
 	agentHome    = "/home/agent"
 	workspaceDir = "/workspace"
@@ -74,7 +60,6 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "write-capabilities" {
-		// 内部子命令：以 agent 身份执行 Skill、MCP 与插件的同步计划（标准输入），在标准输出打印警告。
 		var plan capsync.Plan
 		if err := json.NewDecoder(io.LimitReader(os.Stdin, oginit.MaxRequestBytes)).Decode(&plan); err != nil {
 			_, _ = os.Stderr.WriteString("decode plan: " + err.Error() + "\n")
@@ -85,10 +70,9 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "snapshot-pack" || os.Args[1] == "snapshot-unpack") {
-		// 内部子命令：以 agent 身份运行（由 og-init 启动），只有 agent 能读写 0700 的家目录。
+		// 以 agent 身份执行，因为 0700 家目录仅对 agent 可读写。
 		roots := snapshot.Roots{"home": agentHome, "workspace": workspaceDir}
 		var err error
-		// --raw：未压缩的 tar 流（格式 v2，由 Runtime Agent 逐块压缩）。
 		raw := slices.Contains(os.Args[2:], "--raw")
 		var input io.Reader = os.Stdin
 		if slices.Contains(os.Args[2:], "--framed") {
@@ -118,7 +102,6 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "scrub-subscriptions" {
-		// 以 agent 身份运行（由 og-init 启动），删除订阅凭据文件（R8）。
 		if err := oginit.ScrubSubscriptionsCommand(agentHome, len(os.Args) > 2 && os.Args[2] == oginit.ScrubDryRunFlag); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
@@ -126,7 +109,6 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "install-acp" {
-		// 以 agent 身份运行（由 og-init 启动），把 ACP Agent 的固定制品安装到持久卷（M6 A2）。
 		if err := oginit.InstallACPFromStdin(context.Background(), agentHome); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
@@ -141,7 +123,6 @@ func main() {
 		return
 	}
 	cfg, cfgErr := config.LoadOGInitEnv()
-	// og-init、Runtime Agent 与 T3 的系统日志同时进入内存缓冲，供管理员在实例详情查看（code-server 的输出不进入）。
 	logs := oginit.NewLogRing(oginit.LogRingLines, oginit.LogLineMax)
 	out := oginit.Tee(oginit.Stdout, logs)
 	logger := logx.New(out, "json", cfg.LogLevel).With("component", "og-init")
@@ -183,7 +164,6 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 	if err := os.Chmod(socketPath, 0o666); err != nil { //nolint:gosec // 见上：按对端 uid 授权
 		return err
 	}
-	// code-server（M6 C17）：按需启动，空闲后退出；镜像不含 code-server 时 start_ide 报错。
 	ideProc := oginit.NewProc("code-server", oginit.Stdout, logger)
 	ideProc.Signal = oginit.SignalAs(self)
 	ide := &oginit.CodeServer{
@@ -216,8 +196,6 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 	return nil
 }
 
-// runtimeAgentEnv 只把平台引导变量（OPENGENT_*）与基础变量传给 Runtime Agent。这里读取完整环境是为了给
-// 子进程透传白名单变量，不负责解释业务配置；配置解析集中在 internal/config。
 func runtimeAgentEnv() []string {
 	env := []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/nonexistent", "LANG=C.UTF-8"}
 	for _, kv := range os.Environ() {
@@ -228,7 +206,7 @@ func runtimeAgentEnv() []string {
 	return env
 }
 
-// scrubSubscriptions 定期删除实例内出现的个人订阅凭据（R8）：平台模式的模型凭据由平台下发。只记录文件名。
+// 定期清除实例内个人订阅凭据（平台模式禁用个人订阅）；日志仅记录文件名。
 func scrubSubscriptions(ctx context.Context, agent *oginit.AgentExec, logger *slog.Logger) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -248,9 +226,7 @@ func scrubSubscriptions(ctx context.Context, agent *oginit.AgentExec, logger *sl
 	}
 }
 
-// runtimeStateDir 是 og-runtime 的私有目录（实例证书等）。Docker 与 K8s 目标挂载为 og-runtime 所有的 tmpfs；沙箱平台
-// （M2 U6）没有这个挂载，og-init 在启动时创建并交给 og-runtime（尽力而为：没有 CAP_CHOWN 时只记录，Runtime Agent 会报告
-// 无法保存证书）。
+// Docker/K8s 已挂载为 og-runtime 所有的 tmpfs；沙箱平台无此挂载，由 og-init 启动时尽力创建并 chown。
 const runtimeStateDir = "/var/lib/opengent-runtime"
 
 func prepareRuntimeState(logger *slog.Logger, runtimeUID, runtimeGID int) {
@@ -269,7 +245,7 @@ func prepareRuntimeState(logger *slog.Logger, runtimeUID, runtimeGID int) {
 		return
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) == runtimeUID {
-		return // 执行目标已挂载为 og-runtime 所有（Docker、K8s 的 tmpfs）
+		return
 	}
 	if err := os.Chown(runtimeStateDir, runtimeUID, runtimeGID); err != nil {
 		logger.Warn("hand the runtime state directory to og-runtime", "dir", runtimeStateDir, "error", err)

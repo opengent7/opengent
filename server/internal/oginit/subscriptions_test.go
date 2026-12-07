@@ -85,10 +85,6 @@ func TestScrubSubscriptions(t *testing.T) {
 	}
 }
 
-// TestScrubCodexManagedState 覆盖 Codex managed → platform existing 的迁移（plan-model-gateway-plugins §7.1）：T3 自有的
-// ChatGPT 凭据（默认 codex 实例与设置中仍在的其他 codex 实例）、shadow home 中的 ChatGPT auth.json 被删除；会话、SQLite、
-// worktree、设置、CODEX_HOME 的配置与其他 T3 密钥保留；dry-run 只列出；重复应用为空操作。
-//
 //nolint:gosec // 测试用的假凭据路径与内容
 func TestScrubCodexManagedState(t *testing.T) {
 	home := t.TempDir()
@@ -102,7 +98,6 @@ func TestScrubCodexManagedState(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 与 T3 ProviderCredentialStore 的文件名一致：sha256("13:codex-chatgptcodex")。
 	const defaultCred = ".t3/userdata/secrets/provider-auth-1ae133fe3c42cd53ea78c5b72c17fdb6d15d8592a0da0e9c358abfc11ebf5da7.bin"
 	if got := t3CodexCredentialFile("codex"); got != defaultCred {
 		t.Fatalf("credential file %s", got)
@@ -157,7 +152,6 @@ func TestScrubCodexManagedState(t *testing.T) {
 			t.Errorf("%s: removed=%v", rel, gone)
 		}
 	}
-	// 重复应用（重启、唤醒、再次下发配置）：没有残留。
 	for range 2 {
 		if again, err := ScrubSubscriptions(home); err != nil || len(again) != 0 {
 			t.Fatalf("repeated scrub: %v %v", again, err)

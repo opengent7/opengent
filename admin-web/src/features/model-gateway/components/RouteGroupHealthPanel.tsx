@@ -117,11 +117,6 @@ function accountHasResettableState(ac: RouteAccountHealth): boolean {
   return Boolean(ac.cooldown || ac.sunk || ac.slow_starts > 0);
 }
 
-/**
- * Live route group member & account health panel (D-125):
- * reads in-memory Gateway runtime state (cooldowns, TTFT/TPS, concurrency, RPM, sunk, drain)
- * and lets tenant admins clear cooldowns per account, per member, or across the whole published revision.
- */
 export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
@@ -138,7 +133,6 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
     m.accounts.some((a) => Boolean(a.cooldown)),
   );
 
-  // Lightweight 1-second local countdown tick ONLY while at least one cooldown is active.
   useEffect(() => {
     if (!hasActiveCooldown) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 1_000);
@@ -211,7 +205,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   }
 
   const data = query.data!;
-  // Clock-skew-immune elapsed seconds since the browser received this sample (D-125).
+  // Clock-skew-immune elapsed seconds since the browser received this sample.
   const elapsedSec =
     query.dataUpdatedAt > 0 ? Math.max(0, Math.floor((nowMs - query.dataUpdatedAt) / 1_000)) : 0;
   if (!data.published) {
@@ -297,7 +291,6 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
 
   return (
     <div className="flex flex-col gap-4" data-testid="route-group-health-panel">
-      {/* Summary & controls toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
         <div className="flex flex-wrap items-center gap-2.5 text-xs">
           {data.revision_no !== undefined ? (
@@ -433,7 +426,6 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
         <ErrorAlert error={resetError} message={gatewayErrorMessage(resetError, "routeHealth")} />
       ) : null}
 
-      {/* Per-member cards */}
       <div className="flex flex-col gap-3">
         {data.members.map((member) => {
           const memberResettable = member.accounts.some(accountHasResettableState);
@@ -501,9 +493,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                             : { member_index: member.member_index }),
                           provider_id: member.provider_id,
                           backend_model: member.backend_model,
-                          // For external connectors, always omit `protocol` on whole-member reset so
-                          // conversion=backend clears account-wide and all protocol-level cooldowns;
-                          // legacy snapshots without `member_id` identify the exact member via `member_index`.
+                          // Omit protocol for external connectors to clear all cooldowns; fall back to member_index on legacy snapshots without member_id.
                           ...(member.provider_kind !== "external_connector"
                             ? { protocol: member.protocol }
                             : {}),

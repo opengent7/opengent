@@ -12,15 +12,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestPlatformPool 覆盖平台资源池（M6 R）：超级管理员在系统租户中接入机器并分配给租户；分配后的租户只读可见、调度时
-// 强制 gVisor、模型凭据只允许代换；其他租户不可见；资源池租户的排空与移除节点看到使用者租户的实例。
 func TestPlatformPool(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	h, hb, ph := tenantHeader(w.slugA), tenantHeader(w.slugB), tenantHeader("platform-pool")
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 
-	// 系统租户只允许超级管理员进入，且只开放机器与节点接口；不出现在租户列表中。
 	expect(t, c.do(http.MethodGet, "/targets", nil, bearer(w.adminA), ph), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/projects", nil, bearer(w.super), ph), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/projects", map[string]any{"name": "x", "slug": "x"}, bearer(w.super), ph), http.StatusNotFound, "NOT_FOUND")
@@ -32,7 +29,6 @@ func TestPlatformPool(t *testing.T) {
 		}
 	}
 
-	// 接入：只允许 Docker / K8s（Agent 模式），最低沙箱等级至少 gVisor。
 	expect(t, c.do(http.MethodPost, "/targets", map[string]any{"name": "pool-ssh", "type": "ssh"}, bearer(w.super), ph), http.StatusBadRequest, "INVALID_ARGUMENT")
 	name := "pool-" + ids.New(ids.Target)[4:12]
 	r := c.do(http.MethodPost, "/targets", map[string]any{"name": name, "type": "docker"}, bearer(w.super), ph)
@@ -51,7 +47,6 @@ func TestPlatformPool(t *testing.T) {
 		return len(items) == 1 && items[0].(map[string]any)["status"] == "ready"
 	})
 
-	// 分配前：租户 A 看不到这台机器，实例因没有可用机器而失败。
 	visible := func(token string, hdr opt) []string {
 		return targetIDs(c.do(http.MethodGet, "/targets", nil, bearer(token), hdr))
 	}
@@ -59,7 +54,6 @@ func TestPlatformPool(t *testing.T) {
 		t.Fatal("an ungranted pool target must not be visible")
 	}
 
-	// 分配：只有超级管理员；tenant_id 与 plan_id 二选一；系统租户不能作为被分配方。
 	grant := map[string]any{"target_id": target, "tenant_id": w.tenantA}
 	expect(t, c.do(http.MethodPost, "/pool-grants", grant, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/pool-grants", map[string]any{"target_id": target}, bearer(w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -75,7 +69,6 @@ func TestPlatformPool(t *testing.T) {
 		t.Fatal("createPoolGrant must be audited")
 	}
 
-	// 分配后：租户 A 的管理员与项目成员只读可见（不显示节点与标签），不能修改；租户 B 不可见。
 	if !slices.Contains(visible(w.adminA, h), target) || !slices.Contains(visible(w.memberA, h), target) {
 		t.Fatal("a granted pool target must be visible to the tenant")
 	}
@@ -94,7 +87,6 @@ func TestPlatformPool(t *testing.T) {
 	expect(t, c.do(http.MethodDelete, "/targets/"+target, nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.memberB), hb), http.StatusNotFound, "NOT_FOUND")
 
-	// 调度：租户 A 没有自有机器，实例放到资源池节点，运行时强制 runsc。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "pooled", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
@@ -117,7 +109,6 @@ func TestPlatformPool(t *testing.T) {
 		t.Fatalf("instance must be recognised as a pool instance (credential substitution only): %v %v", onPool, err)
 	}
 
-	// 容量跨租户汇总：租户 B 获得分配后，调度看到的已分配资源包括租户 A 的实例（B 的 RLS 看不到 A 的实例本身）。
 	gb := c.do(http.MethodPost, "/pool-grants", map[string]any{"target_id": target, "tenant_id": w.tenantB}, bearer(w.super))
 	expect(t, gb, http.StatusCreated, "")
 	var poolNodes []sqlc.ListSchedulablePoolNodesRow
@@ -136,13 +127,11 @@ func TestPlatformPool(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), hb), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodDelete, "/pool-grants/"+gb.str("id"), nil, bearer(w.super)), http.StatusNoContent, "")
 
-	// 资源池租户移除节点时看到使用者租户的实例：仍有实例时拒绝；排空让实例休眠。
 	expect(t, c.do(http.MethodDelete, "/targets/"+target+"/nodes/"+nodeID, nil, bearer(w.super), ph), http.StatusConflict, "INVALID_STATE")
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":drain", nil, bearer(w.super), ph), http.StatusOK, "")
 	lp.waitState(t, id, "hibernated")
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":uncordon", nil, bearer(w.super), ph), http.StatusOK, "")
 
-	// 撤销分配：租户 A 不再在机器列表中看到它，休眠的实例不能再唤醒到这台机器。
 	expect(t, c.do(http.MethodDelete, "/pool-grants/"+grantID, nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodDelete, "/pool-grants/"+grantID, nil, bearer(w.super)), http.StatusNoContent, "")
 	if slices.Contains(visible(w.adminA, h), target) {
@@ -158,7 +147,6 @@ func TestPlatformPool(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":connect", map[string]any{}, bearer(w.memberA), h), http.StatusConflict, "INSTANCE_WAKE_FAILED")
 
-	// 分配给套餐：套餐下的租户（A 与 B 都是默认套餐）都可用，休眠实例恢复可唤醒。
 	r = c.do(http.MethodPost, "/pool-grants", map[string]any{"target_id": target, "plan_id": "pln_default"}, bearer(w.super))
 	expect(t, r, http.StatusCreated, "")
 	if !slices.Contains(visible(w.memberB, hb), target) || !slices.Contains(visible(w.adminA, h), target) {

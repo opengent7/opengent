@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// 这些上限与 openapi.yaml 中的 maxItems / maxLength 一致；长度按字符计，多字节字符算一个字符。
-
 func TestValidateInvitationProjects(t *testing.T) {
 	ids := func(n int) []string { return make([]string, n) }
 	for _, tc := range []struct {
@@ -34,7 +32,6 @@ func TestValidateEgressRuleDescription(t *testing.T) {
 		{"empty", "", true},
 		{"ascii at limit", strings.Repeat("a", 500), true},
 		{"ascii over limit", strings.Repeat("a", 501), false},
-		// 500 个汉字是 1500 字节，按字符计仍在上限内。
 		{"multibyte at limit", strings.Repeat("规", 500), true},
 		{"multibyte over limit", strings.Repeat("规", 501), false},
 	} {
@@ -58,17 +55,15 @@ func TestEgressRuleNormalizeLimits(t *testing.T) {
 		}
 		return out
 	}
-	// 253 个字符的合法域名：三个 63 字符的标签 + 一个 61 字符的标签。
 	label := func(c string, n int) string { return strings.Repeat(c, n) }
 	domain253 := label("a", 63) + "." + label("b", 63) + "." + label("c", 63) + "." + label("d", 61)
 	for _, tc := range []struct {
 		name  string
 		in    EgressRule
-		field string // 为空表示通过
+		field string
 	}{
 		{"ports at limit", EgressRule{Domain: "example.com", Action: "allow", Ports: ports(MaxEgressRulePorts)}, ""},
 		{"ports over limit", EgressRule{Domain: "example.com", Action: "allow", Ports: ports(MaxEgressRulePorts + 1)}, "ports"},
-		// 上限按请求中的条目计，即使去重后不超过。
 		{"duplicate ports over limit", EgressRule{Domain: "example.com", Action: "allow", Ports: make([]int32, MaxEgressRulePorts+1)}, "ports"},
 		{"domain at limit", EgressRule{Domain: domain253, Action: "allow"}, ""},
 		{"wildcard over limit", EgressRule{Domain: "*." + domain253, Action: "allow"}, "domain"},

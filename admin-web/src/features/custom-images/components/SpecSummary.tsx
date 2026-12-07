@@ -5,7 +5,6 @@ import type { CustomImageSpec } from "~/features/custom-images/api";
 
 type SpecSummaryProps = { spec: CustomImageSpec };
 
-/** 只读的规范内容：包清单、PATH、环境变量、文件与构建命令。 */
 export function SpecSummary({ spec }: SpecSummaryProps) {
   const { t } = useTranslation("customImages");
   const lists = [

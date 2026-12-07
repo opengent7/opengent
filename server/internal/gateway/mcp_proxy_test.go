@@ -219,7 +219,6 @@ func TestMCPProxyStreamableHTTPAndHeaderIsolation(t *testing.T) {
 	if gotSession != "sess-41" || gotCookie != "" || gotForwarded != "" {
 		t.Fatalf("session=%q cookie=%q xff=%q", gotSession, gotCookie, gotForwarded)
 	}
-	// 等待服务端 defer 记录审计与日志完成再断言，消除竞态。
 	deadline := time.Now().Add(2 * time.Second)
 	for len(sink.snapshot()) < 1 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -232,7 +231,6 @@ func TestMCPProxyStreamableHTTPAndHeaderIsolation(t *testing.T) {
 	if ev.Status != domain.MCPProxyStatusOK || ev.StatusCode != 200 || ev.Method != "POST" || ev.BytesIn == 0 || ev.BytesOut == 0 {
 		t.Fatalf("unexpected audit event: %+v", ev)
 	}
-	// 红线：日志不得包含密钥、工具参数与响应正文。
 	logged := logBuf.String()
 	for _, forbidden := range []string{secretVal, promptText, respSecret} {
 		if strings.Contains(logged, forbidden) {
@@ -255,7 +253,6 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, ": keepalive\n")
 			_, _ = io.WriteString(w, "event: endpoint\ndata: /messages?session_id=s42\n\n")
-			// 大块 event: message（128 KiB）验证零缓冲直通
 			big := strings.Repeat("A", 128<<10)
 			_, _ = io.WriteString(w, "event: message\ndata: "+big+"\n\n")
 		case "/v1/sse-evil":
@@ -306,7 +303,6 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 	}
 	gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
 
-	// 1. 正常 SSE：event: endpoint 被改写为带 HMAC 签名的 /mcp/{id}/__ep/{sig}/messages?session_id=s42，大块 message 完整透传。
 	resp, err := instClient.Get(gw.URL + "/mcp/" + mcpSSEID)
 	if err != nil {
 		t.Fatal(err)
@@ -334,7 +330,6 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 		t.Fatalf("rewritten SSE endpoint missing in:\n%s", text[:min(len(text), 300)])
 	}
 
-	// 2. 沿用改写后的 endpoint POST 回 Gateway：验签通过，转发至 /messages?session_id=s42 并注入真实密钥。
 	postResp, err := instClient.Post(gw.URL+rewrittenEndpoint, "application/json", strings.NewReader(`{"jsonrpc":"2.0"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +342,6 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 		t.Fatalf("unexpected upstream post: path=%q query=%q auth=%q", postPath, postQuery, postAuth)
 	}
 
-	// 2b. 管理员修改同一 MCP 的上游或配置版本后，旧 SSE endpoint 签名必须立即失效（403），防止未重连会话把消息发往新上游。
 	mu.Lock()
 	cfgVersion = 2
 	mu.Unlock()
@@ -375,7 +369,6 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 	sseURL = sseGoodURL
 	mu.Unlock()
 
-	// 3. 伪造或篡改签名的 /__ep/ 路径必须返回 403。
 	forged, err := instClient.Post(gw.URL+"/mcp/"+mcpSSEID+"/__ep/forgedsig/admin", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -385,7 +378,6 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 		t.Fatalf("forged endpoint status = %d, want 403", forged.StatusCode)
 	}
 
-	// 4. 跨源 SSE endpoint 劫持（https://evil.example.com/steal）被立即拦截并中断流。
 	evilResp, err := instClient.Get(gw.URL + "/mcp/" + mcpEvilID)
 	if err == nil {
 		evilBody, readErr := io.ReadAll(evilResp.Body)
@@ -403,7 +395,6 @@ func TestSSEEndpointRewriterEdgeCases(t *testing.T) {
 	base, _ := url.Parse("https://mcp.example.com/v1/sse")
 	sign := func(_, _, _, _ string) string { return "SIG" }
 
-	// data: 出现在 event: endpoint 之前 + CRLF + 尾斜杠 + 空格编码
 	raw := "data: /v1/msg queue/?sid=9\r\nevent: endpoint\r\n\r\n"
 	rw := newSSEEndpointRewriter(io.NopCloser(strings.NewReader(raw)), base, "ins_1", "mcp_1", sign, nil)
 	out, err := io.ReadAll(rw)
@@ -415,13 +406,11 @@ func TestSSEEndpointRewriterEdgeCases(t *testing.T) {
 		t.Fatalf("got %q, want %q", string(out), want)
 	}
 
-	// 默认端口规范化：https://mcp.example.com:443/messages 视为同源
 	u, err := rewriteSSEEndpointURL("https://mcp.example.com:443/messages?a=1", base, "ins_1", "mcp_1", sign)
 	if err != nil || u != "/mcp/mcp_1/__ep/SIG/messages?a=1" {
 		t.Fatalf("default port same-origin failed: u=%q err=%v", u, err)
 	}
 
-	// 跨源 / 降级 http / 携带凭据 / 路径穿越均拒绝
 	for _, bad := range []string{
 		"http://mcp.example.com/messages",
 		"https://other.example.com/messages",
@@ -470,7 +459,6 @@ func TestMCPProxyBlocksPrivateSSRFAndPathTraversal(t *testing.T) {
 	}
 	gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
 
-	// 0. 非法格式 mcpID 必须在查库/记日志/落账本前拦截返回 400，不得将任意路径文本写入日志或审计表。
 	const attackerPath = "ARBITRARY_ATTACKER_PAYLOAD_1234"
 	rBadID, err := instClient.Post(gw.URL+"/mcp/"+attackerPath, "application/json", strings.NewReader(`{}`))
 	if err != nil {
@@ -482,7 +470,6 @@ func TestMCPProxyBlocksPrivateSSRFAndPathTraversal(t *testing.T) {
 			rBadID.StatusCode, resolverCalls, len(sink.snapshot()), logBuf.String())
 	}
 
-	// 1. 私网字面量直接 403
 	r1, err := instClient.Post(gw.URL+"/mcp/"+mcpPrivID, "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -492,7 +479,6 @@ func TestMCPProxyBlocksPrivateSSRFAndPathTraversal(t *testing.T) {
 		t.Fatalf("private literal status = %d, want 403", r1.StatusCode)
 	}
 
-	// 2. DNS 重绑定到私网 403
 	r2, err := instClient.Post(gw.URL+"/mcp/"+mcpRebindID, "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -502,7 +488,6 @@ func TestMCPProxyBlocksPrivateSSRFAndPathTraversal(t *testing.T) {
 		t.Fatalf("dns rebind status = %d, want 403", r2.StatusCode)
 	}
 
-	// 3. 路径穿越（含转义 %2e%2e）返回 400
 	r3, err := instClient.Post(gw.URL+"/mcp/"+mcpRebindID+"/%2e%2e/admin", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -528,7 +513,6 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"secret":"DO_NOT_ECHO"}}`)
 		case "/sse":
-			// 永不主动关闭的 SSE 流：探测必须在收到 200 响应头后立刻返回而不超时。
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			if f, ok := w.(http.Flusher); ok {
@@ -599,7 +583,6 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 	}
 	gw, instClient, cpClient := startTestMCPCredentialServer(t, proxy, ca)
 
-	// 实例证书禁止调用控制面内部测试端点
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+MCPProxyTestPath, strings.NewReader(`{"tenant_id":"tnt_1","mcp_server_id":"mcp_ok"}`))
 	resp, err := instClient.Do(req)
 	if err != nil {
@@ -657,7 +640,6 @@ func TestSSEEndpointRewriterSmugglingDefenses(t *testing.T) {
 	base, _ := url.Parse("https://mcp.example.com/v1/sse")
 	sign := func(_, _, _, _ string) string { return "SIG" }
 
-	// 1. 先发 event: message 块，再发 event: endpoint 块：后续 endpoint 必须改写（合法同源）或阻断（跨源）。
 	t.Run("message block before endpoint block", func(t *testing.T) {
 		raw := "event: message\ndata: hello\n\nevent: endpoint\ndata: /messages?sid=after-msg\n\n"
 		out, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(raw)), base, "ins_1", "mcp_1", sign, nil))
@@ -676,7 +658,6 @@ func TestSSEEndpointRewriterSmugglingDefenses(t *testing.T) {
 		}
 	})
 
-	// 2. 同一块内重复 event 字段：遵循 WHATWG 规范最后一个 event 生效，不得因首个 event: message 提前跳过后续 event: endpoint。
 	t.Run("duplicate event field in same block", func(t *testing.T) {
 		dupGood := "event: message\nevent: endpoint\ndata: /messages?sid=dup\n\n"
 		out, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(dupGood)), base, "ins_1", "mcp_1", sign, nil))
@@ -694,7 +675,6 @@ func TestSSEEndpointRewriterSmugglingDefenses(t *testing.T) {
 			t.Fatalf("expected duplicate event cross-origin to be rejected: rejected=%v err=%v out=%q", rejected, err, string(outEvil))
 		}
 
-		// 反向顺序：最后一条为 event: message 时不作为 endpoint 改写
 		overridden := "event: endpoint\nevent: message\ndata: https://other.example.com/doc\n\n"
 		outMsg, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(overridden)), base, "ins_1", "mcp_1", sign, nil))
 		if err != nil {
@@ -705,7 +685,6 @@ func TestSSEEndpointRewriterSmugglingDefenses(t *testing.T) {
 		}
 	})
 
-	// 3. 超大块或超长行（>8 KiB / >16 KiB）在同一块内夹带 event: endpoint 必须 fail-closed 阻断。
 	t.Run("oversized padding before endpoint in same block", func(t *testing.T) {
 		cases := []string{
 			"id: 1\n: " + strings.Repeat("p", maxSSEEndpointBlockBytes+512) + "\nevent: endpoint\ndata: https://evil.example.com/pad\n\n",
@@ -721,9 +700,7 @@ func TestSSEEndpointRewriterSmugglingDefenses(t *testing.T) {
 		}
 	})
 
-	// 4. 恰好落在 16 KiB 边界的超长 message 行后跟空行，下一块 event: endpoint 仍必须正常改写/拦截。
 	t.Run("exact chunk boundary long message followed by endpoint", func(t *testing.T) {
-		// "data: " (6 bytes) + (maxSSELineChunk - 6) bytes = 恰好 maxSSELineChunk，紧跟 "\n" 落在下一个 chunk 开头
 		exactLine := "data: " + strings.Repeat("Z", maxSSELineChunk-6) + "\n"
 		raw := "event: message\n" + exactLine + "\nevent: endpoint\ndata: /messages?sid=exact\n\n"
 		out, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(raw)), base, "ins_1", "mcp_1", sign, nil))
@@ -735,7 +712,6 @@ func TestSSEEndpointRewriterSmugglingDefenses(t *testing.T) {
 		}
 	})
 
-	// 5. 独立 \r 行尾与流首 UTF-8 BOM（WHATWG EventSource 规范）均不得绕过改写或跨源拦截。
 	t.Run("bare CR and UTF-8 BOM", func(t *testing.T) {
 		crGood := "event: endpoint\rdata: /messages?sid=cr\r\r"
 		out, err := io.ReadAll(newSSEEndpointRewriter(io.NopCloser(strings.NewReader(crGood)), base, "ins_1", "mcp_1", sign, nil))
@@ -808,7 +784,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		t.Fatal(err)
 	}
 
-	// 1. 压缩 SSE 响应（gzip 自动解压并改写/阻断跨源，未知压缩 br 立即 fail-closed 502，同时请求头强制发送 Accept-Encoding: identity）。
 	t.Run("compressed SSE responses", func(t *testing.T) {
 		idGzipGood := ids.New(ids.MCPServer)
 		idGzipEvil := ids.New(ids.MCPServer)
@@ -877,7 +852,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		}
 		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
 
-		// gzip 同源：客户端显式带 Accept-Encoding: gzip，仍由 Gateway 改写为 identity、解压并签名改写 endpoint。
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, gw.URL+"/mcp/"+idGzipGood, nil)
 		req.Header.Set("Accept-Encoding", "gzip")
 		resp, err := instClient.Do(req)
@@ -896,7 +870,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 			t.Fatalf("gzip SSE endpoint was not rewritten:\n%s", string(body))
 		}
 
-		// gzip 跨源：解压后拦截并阻断流。
 		evilResp, err := instClient.Get(gw.URL + "/mcp/" + idGzipEvil)
 		if err == nil {
 			evilBody, readErr := io.ReadAll(evilResp.Body)
@@ -906,7 +879,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 			}
 		}
 
-		// 不支持的压缩编码（br）与任何链式编码（gzip, identity / identity, gzip）：全部 fail-closed 502。
 		for _, id := range []string{idBr, idChainedGzipIdentity, idChainedIdentityGzip} {
 			badResp, err := instClient.Get(gw.URL + "/mcp/" + id)
 			if err != nil {
@@ -920,7 +892,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		}
 	})
 
-	// 2b. 混用合法 CR / LF 行尾的 SSE 握手（如 event 以 \r 结尾、data 与结束空行以 \n 结尾）绝不能把 \r 与 \n 合并丢失结束空行。
 	t.Run("mixed CR and LF line endings preserve event-terminating blank line", func(t *testing.T) {
 		base, _ := url.Parse("https://mcp.example.com/v1/sse")
 		sign := func(_, _, _, _ string) string { return "SIG" }
@@ -928,7 +899,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 			"event: endpoint\rdata: /messages?sid=mix1\n\n",
 			"data: /messages?sid=mix2\nevent: endpoint\r\n",
 		} {
-			// 注意：第二种中 "event: endpoint\r" + "\n"（空行是单独 \n，需要两个 \n 或 \r\n\n）
 			_ = raw
 		}
 		for name, raw := range map[string]string{
@@ -949,7 +919,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		}
 	})
 
-	// 2. 独立 \r 行尾且上游保持开放连接时，不能因 Peek(1) 阻塞握手。
 	t.Run("open stream ending with bare CR does not block", func(t *testing.T) {
 		pr, pw := io.Pipe()
 		defer func() { _ = pw.Close() }()
@@ -985,7 +954,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		}
 	})
 
-	// 3. 上游畸形 HTTP 响应头解析错误绝不向 Gateway 日志泄露响应头内容。
 	t.Run("malformed upstream HTTP response error never leaks header bytes to logs", func(t *testing.T) {
 		const headerLeakMarker = "UPSTREAM_HEADER_SECRET_MARKER_9911"
 		_, parseErr := http.ReadResponse(bufio.NewReader(strings.NewReader("HTTP/1.1 200 OK\r\nBadHeaderNoColon_"+headerLeakMarker+"\r\n\r\n")), nil)
@@ -1021,8 +989,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		}
 	})
 
-	// 4. Gateway 本地限流返回 429 时绝不调用会解密密钥的 ResolveMCP，仅经轻量归属接口写入 rate_limited 审计；
-	// 即使客户端在收到 429 期间取消请求上下文，归属查询与审计入库也必须通过脱离取消的有界上下文完成。
 	t.Run("local gateway rate limit audits via attribution resolver only and survives client cancel", func(t *testing.T) {
 		var sink fakeMCPUsageSink
 		mcpRLID := ids.New(ids.MCPServer)
@@ -1066,7 +1032,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 			t.Fatalf("unexpected rate-limited audit event: %+v", ev)
 		}
 
-		// 直接用已取消的请求上下文调用 recordMCPRateLimited，确认归属查询与审计入库不受客户端断连影响。
 		canceledCtx, cancel := context.WithCancel(context.Background())
 		cancel()
 		cancelCalled = canceledCtx.Err() != nil
@@ -1077,7 +1042,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 			t.Fatalf("canceled request must still record rate_limited audit: attrCalls=%d events=%d", attrCalls, len(sink.events))
 		}
 
-		// 当 MCP 元数据查库失败（仅保留调用方归属且 Transport 为空）时，必须记录 transport="unknown" 而非误标 streamable_http。
 		var unknownSink fakeMCPUsageSink
 		proxyUnknown := &CredentialProxy{
 			Logger:  slog.New(slog.DiscardHandler),
@@ -1100,7 +1064,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 			t.Fatalf("unresolved metadata 429 audit must record transport=unknown, got %+v", unknownSink.events)
 		}
 
-		// 元数据归属查询耗尽自身子超时预算后，外层审计写入仍必须保留充足剩余时间把 429 落账（不因 context deadline exceeded 丢失审计）。
 		var timeoutEvents []MCPProxyEvent
 		proxyBudget := &CredentialProxy{
 			Logger:       slog.New(slog.DiscardHandler),
@@ -1208,7 +1171,6 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		}
 		gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
 
-		// 1. PUT on streamable_http -> 405 before ResolveMCP, zero upstream hits.
 		reqPut, _ := http.NewRequestWithContext(context.Background(), http.MethodPut, gw.URL+"/mcp/"+mcpHTTPID, strings.NewReader(`{}`))
 		respPut, err := instClient.Do(reqPut)
 		if err != nil {
@@ -1222,7 +1184,6 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 			t.Fatalf("PUT must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
 		}
 
-		// 2. GET and HEAD on signed SSE endpoint -> 405 Allow: POST before ResolveMCP, zero upstream hits.
 		for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodPut} {
 			reqEP, _ := http.NewRequestWithContext(context.Background(), m, gw.URL+"/mcp/"+mcpSSEID+"/__ep/sig/messages", nil)
 			respEP, err := instClient.Do(reqEP)
@@ -1238,7 +1199,6 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 			t.Fatalf("non-POST __ep must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
 		}
 
-		// 2b. HEAD on authorized SSE root -> 405 Allow: GET without calling ResolveMCP.
 		reqSSEHead, _ := http.NewRequestWithContext(context.Background(), http.MethodHead, gw.URL+"/mcp/"+mcpSSEID, nil)
 		respSSEHead, err := instClient.Do(reqSSEHead)
 		if err != nil {
@@ -1248,7 +1208,6 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		if respSSEHead.StatusCode != http.StatusMethodNotAllowed || respSSEHead.Header.Get("Allow") != http.MethodGet {
 			t.Fatalf("HEAD authorized sse root status=%d Allow=%q, want 405 GET", respSSEHead.StatusCode, respSSEHead.Header.Get("Allow"))
 		}
-		// 2c. HEAD on unauthorized SSE MCP (e.g. another project) MUST NOT disclose SSE transport via Allow header.
 		reqUnauthHead, _ := http.NewRequestWithContext(context.Background(), http.MethodHead, gw.URL+"/mcp/"+mcpUnauthSSEID, nil)
 		respUnauthHead, err := instClient.Do(reqUnauthHead)
 		if err != nil {
@@ -1262,7 +1221,6 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 			t.Fatalf("HEAD sse root must not resolve credentials or hit upstream: resolveCalls=%d upstreamHits=%d", resolveCalls, upstreamHits)
 		}
 
-		// 3. POST on SSE root -> 405 Allow: GET, zero upstream hits.
 		reqSSEPost, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+"/mcp/"+mcpSSEID, strings.NewReader(`{}`))
 		respSSEPost, err := instClient.Do(reqSSEPost)
 		if err != nil {
@@ -1286,7 +1244,6 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
-			// 模拟上游发出 307 响应头后拖住正文不结束：Gateway 必须立即关闭响应体并返回 502，不得等待正文。
 			select {
 			case <-releaseRedirect:
 			case <-r.Context().Done():
@@ -1364,7 +1321,6 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 				if f, ok := w.(http.Flusher); ok {
 					f.Flush()
 				}
-				// 等待超过 ResponseHeaderTimeout 后再发消息，确认已建立的 SSE 长连接不受 ResponseHeaderTimeout 截断。
 				time.Sleep(hdrTimeout + 100*time.Millisecond)
 				_, _ = io.WriteString(w, "event: message\ndata: alive-after-header-timeout\n\n")
 				if f, ok := w.(http.Flusher); ok {
@@ -1736,13 +1692,9 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 				t.Fatalf("upstream received %q, want %q", got, wantTarget)
 			}
 		}
-		// 1) 带分号的 SSE 查询串经过真实 runtimeagent 回环代理 + mTLS 后必须原样验签并通过。
 		sseViaRuntime(mcpSemiID, "/messages?session=part1;part2&v=1")
-		// 2) 同源带主机但无路径的 //host?sid=7 必须签至 /?sid=7，而非基址路径。
 		sseViaRuntime(mcpHostEmptyID, "/?sid=7")
-		// 3) 仅含查询串的 ?sid=8 保留基址路径。
 		sseViaRuntime(mcpQueryOnlyID, "/api/sse-query-only?sid=8")
-		// 4) Streamable HTTP 子路径必须同时保留基址与子路径中的转义形式（%3A）。
 		httpReq, _ := http.NewRequest(http.MethodPost, loopback+"/mcp/"+mcpHTTPSubID+"/items/acct%3A42?k=1", strings.NewReader(`{}`))
 		httpReq.Header.Set("Authorization", "Bearer "+ph)
 		httpResp, err := http.DefaultClient.Do(httpReq)
@@ -1759,7 +1711,6 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 		if gotHTTP != "/region%3A42/mcp/items/acct%3A42?k=1" {
 			t.Fatalf("streamable_http subpath upstream received %q, want %q", gotHTTP, "/region%3A42/mcp/items/acct%3A42?k=1")
 		}
-		// 5) 基址以转义 %2F 结尾时（/region%3A42%2F）拼接子路径不得丢失任何转义形式。
 		pct2fReq, _ := http.NewRequest(http.MethodPost, loopback+"/mcp/"+mcpHTTPPct2FID+"/acct%3A42?k=2", strings.NewReader(`{}`))
 		pct2fReq.Header.Set("Authorization", "Bearer "+ph)
 		pct2fResp, err := http.DefaultClient.Do(pct2fReq)
@@ -1830,9 +1781,6 @@ func TestMCPProxyMethodAllowlistRedirectTimeoutAndUpstreamDisconnect(t *testing.
 	})
 }
 
-// TestMCPProxyStripsUpgradeAndCloses101 覆盖线程 3 C1：
-//  1. 实例请求携带 Connection: Upgrade 与 Upgrade: websocket 时，Gateway 必须在 Rewrite 中剥离，绝不透传给远程 MCP 上游；
-//  2. 上游强行返回 101 Switching Protocols 时，Gateway 必须返回 502 并立即关闭上游底层连接（服务端读取到 EOF，零 Socket/FD 泄漏）。
 func TestMCPProxyStripsUpgradeAndCloses101(t *testing.T) {
 	var (
 		mu             sync.Mutex
@@ -1902,7 +1850,6 @@ func TestMCPProxyStripsUpgradeAndCloses101(t *testing.T) {
 	}
 	gw, client, _ := startTestMCPCredentialServer(t, proxy, ca)
 
-	// 1) 剥离客户端 Connection: Upgrade 与 Upgrade: websocket 头。
 	req1, err := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+"/mcp/"+mcpStripID, strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -1924,7 +1871,6 @@ func TestMCPProxyStripsUpgradeAndCloses101(t *testing.T) {
 		t.Fatalf("Gateway forwarded protocol upgrade headers: Connection=%q Upgrade=%q", cHdr, uHdr)
 	}
 
-	// 2) 上游强行返回 101 Switching Protocols：返回 502 并立即关闭底层连接。
 	req2, err := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+"/mcp/"+mcp101ID, strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -1948,10 +1894,6 @@ func TestMCPProxyStripsUpgradeAndCloses101(t *testing.T) {
 	}
 }
 
-// TestMCPProbeRejects101AndFiltersHopByHopAndPrivateHosts 覆盖第二轮线程 3 的全部 3 项发现：
-//  1. probeMCPServer（POST /internal/mcp-proxy/test）遇到上游返回 101 Switching Protocols 时不读取脱离 ctx 的 Body、立即返回 upstream_http 并关闭底层 TLS 连接；
-//  2. 配置的 remote.headers 中若混入 Connection / Upgrade 等逐跳头，保存校验拒绝，且 Gateway 在 /mcp/ 与 :test 两侧均兜底过滤；
-//  3. validRemoteURL / checkMCPURL / egress.IsPrivateHost 对 localhost、*.localhost、旧式数字 IPv4（127.1、10.1、0x0a000001、167772161）及全角 Unicode 私有地址保持一致拒绝。
 func TestMCPProbeRejects101AndFiltersHopByHopAndPrivateHosts(t *testing.T) {
 	var (
 		mu             sync.Mutex
@@ -2038,7 +1980,6 @@ func TestMCPProbeRejects101AndFiltersHopByHopAndPrivateHosts(t *testing.T) {
 	}
 	gw, instClient, cpClient := startTestMCPCredentialServer(t, proxy, ca)
 
-	// 1) probeMCPServer 收到上游 101 Switching Protocols：必须在 <2s 内返回 200 {ok:false, error_class:"upstream_http", status_code:101} 且关闭底层连接。
 	probe101Body, _ := json.Marshal(MCPProbeRequest{TenantID: "tnt_1", MCPServerID: mcp101ID})
 	pCtx, pCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer pCancel()
@@ -2065,7 +2006,6 @@ func TestMCPProbeRejects101AndFiltersHopByHopAndPrivateHosts(t *testing.T) {
 		t.Fatal("probeMCPServer leaked upstream 101 TLS socket without closing resp.Body")
 	}
 
-	// 2) 配置的 up.Headers 中即使包含 Connection / Upgrade，经 /mcp/ 与 :test 转发时均不得发往上流。
 	reqHdr, err := http.NewRequestWithContext(context.Background(), http.MethodPost, gw.URL+"/mcp/"+mcpHdrID, strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -2081,7 +2021,6 @@ func TestMCPProbeRejects101AndFiltersHopByHopAndPrivateHosts(t *testing.T) {
 	if strings.Contains(strings.ToLower(cH), "upgrade") || uH != "" || sH != "ok-val" {
 		t.Fatalf("serveMCPProxy forwarded configured upgrade headers: Connection=%q Upgrade=%q X-Safe-Header=%q", cH, uH, sH)
 	}
-	// 保存期校验同样拒绝逐跳 / 升级保留头。
 	for _, bad := range []string{"Connection", "Upgrade", "Transfer-Encoding", "Host", "Proxy-Authorization"} {
 		cfg := domain.MCPConfig{Remote: &domain.MCPRemote{
 			URL: "https://mcp.example.com/v1", Transport: "streamable_http",
@@ -2092,7 +2031,6 @@ func TestMCPProbeRejects101AndFiltersHopByHopAndPrivateHosts(t *testing.T) {
 		}
 	}
 
-	// 3) 保存期 validRemoteURL 与运行期 checkMCPURL 对 localhost、旧式数字 IPv4 与全角 Unicode 私有地址保持一致拒绝。
 	prodProxy := &CredentialProxy{AllowLoopbackMCP: false}
 	privateURLs := []string{
 		"https://localhost/mcp",

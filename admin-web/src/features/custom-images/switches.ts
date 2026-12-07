@@ -5,7 +5,6 @@ import type { TenantImagePolicy, TenantImagePolicyView } from "~/features/custom
 export type ImagePolicySwitchFloor = components["schemas"]["ImagePolicySwitchFloor"];
 export type ImagePolicySwitches = components["schemas"]["ImagePolicySwitches"];
 
-/** 租户镜像开关（2026-10-24）：保存时与扫描策略一起提交（接口中可省略，这里总是带上当前值）。 */
 export type TenantImageSwitches = Required<
   Pick<
     TenantImagePolicy,
@@ -49,15 +48,12 @@ export const REVISION_ROLLOUTS = [
   "when_idle",
 ] as const satisfies readonly RevisionRollout[];
 
-/** 回退等待时长的取值范围（小时，与服务端校验一致）；实际上限还受平台 `blocked_runtime_max_grace_hours` 限制。 */
 export const GRACE_HOURS_RANGE = [1, 720] as const;
 
-/** 在线验证频率是否不比平台下限宽松。 */
 export function verificationAllowed(mode: VerificationMode, floor: VerificationMode): boolean {
   return VERIFICATION_MODES.indexOf(mode) >= VERIFICATION_MODES.indexOf(floor);
 }
 
-/** 租户可设置的最长等待时长：取接口范围与平台上限中较小的一方。 */
 export function maxGraceHours(floor: ImagePolicySwitchFloor): number {
   return Math.min(GRACE_HOURS_RANGE[1], floor.blocked_runtime_max_grace_hours);
 }
@@ -79,10 +75,7 @@ export function switchesOf(v: TenantImagePolicyView): TenantImageSwitches {
   };
 }
 
-/**
- * 把租户开关收紧到平台限制（与服务端 checkSwitchFloor 对应）：平台在租户保存之后提高下限时，表单以收紧后的值为起点，
- * 否则保存会被拒绝（INVALID_ARGUMENT）。
- */
+/** 平台限制收紧后以收紧值为表单起点，避免保存被 INVALID_ARGUMENT 拒绝。 */
 export function clampSwitchesToFloor<T extends TenantImageSwitches>(
   s: T,
   floor: ImagePolicySwitchFloor,

@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** Days name the local start day; elapsed duration may cross midnight. */
 export const maintenanceWindowSchema = z.object({
   days: z
     .array(z.number().int().min(0).max(6))
@@ -21,7 +20,6 @@ export function deletionRemainingDays(deleteAfter: string, now = new Date()): nu
   return Math.max(0, Math.ceil((new Date(deleteAfter).getTime() - now.getTime()) / 86_400_000));
 }
 
-/** Empty dates delegate the rolling 90-day default to the server. */
 export const exportRangeSchema = z
   .object({ from: z.iso.date().or(z.literal("")), to: z.iso.date().or(z.literal("")) })
   .refine(({ from, to }) => {

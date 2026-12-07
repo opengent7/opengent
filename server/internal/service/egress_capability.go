@@ -15,14 +15,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// CapabilityEgress 是条目需要的一个远程目标与它在出站白名单中的状态（M1b S3）。
 type CapabilityEgress struct {
 	domain.EgressTarget
 	Status    string
 	RequestID string
 }
 
-// effectiveRules 返回 projectID 适用的规则：租户级与该项目的项目级规则，加上启用的预设（projectID 为空时只有租户级）。
 func (s *EgressService) effectiveRules(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) ([]domain.EgressRule, error) {
 	rows, err := q.ListEgressRules(ctx, sqlc.ListEgressRulesParams{TenantID: tenantID, ProjectID: pgText(projectID)})
 	if err != nil {
@@ -46,7 +44,6 @@ func (s *EgressService) effectiveRules(ctx context.Context, q *sqlc.Queries, ten
 
 func pgText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
 
-// targetStatuses 计算目标的状态；项目的待审批申请覆盖 missing。
 func (s *EgressService) targetStatuses(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, targets []domain.EgressTarget) ([]CapabilityEgress, error) {
 	rules, err := s.effectiveRules(ctx, q, tenantID, projectID)
 	if err != nil {
@@ -83,7 +80,7 @@ func effectiveRequestPorts(ports []int32) []int32 {
 	return ports
 }
 
-// CapabilityEgress 返回目标在 projectID（空为租户级）适用的白名单中的状态。调用方负责条目的访问检查。
+// 前置条件：调用方须已完成条目访问权限校验。
 func (s *EgressService) CapabilityEgress(ctx context.Context, projectID string, targets []domain.EgressTarget) ([]CapabilityEgress, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -101,20 +98,13 @@ func (s *EgressService) CapabilityEgress(ctx context.Context, projectID string, 
 	return out, nil
 }
 
-// AllowEgressInput 是确认放行条目需要的域名。
 type AllowEgressInput struct {
-	// ProjectID 为空时加入租户级规则（租户公用条目）；否则为项目级（项目自用条目）。
-	ProjectID string
-	Targets   []domain.EgressTarget
-	// Description 记录在规则或申请中（例如"MCP Server jira"）。
-	Description string
-	// Action、ResourceType、ResourceID 是审计（接口的 operationId 与条目）。
+	ProjectID                        string
+	Targets                          []domain.EgressTarget
+	Description                      string
 	Action, ResourceType, ResourceID string
 }
 
-// AllowCapabilityEgress 把管理员确认的目标加入出站白名单（需求文档 §9.8"启用远程 MCP 时……由租户管理员确认"）：
-// 租户级由租户管理员直接添加；项目级由租户管理员直接添加，项目管理员为每个目标提交放行申请（N4）。已放行、待审批与被拒绝
-// 规则拦截的目标不处理。规则来源记为 capability，60 秒内下发到节点。
 func (s *EgressService) AllowCapabilityEgress(ctx context.Context, in AllowEgressInput) ([]CapabilityEgress, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -145,7 +135,7 @@ func (s *EgressService) AllowCapabilityEgress(ctx context.Context, in AllowEgres
 			}
 		}
 		if !tenantAdmin {
-			return nil // 项目管理员：在事务之外逐个提交申请
+			return nil
 		}
 		return s.allowCapabilityEgressTx(ctx, q, tx, sc.TenantID, p.UserID, in, missing)
 	})
@@ -173,7 +163,6 @@ func (s *EgressService) AllowCapabilityEgress(ctx context.Context, in AllowEgres
 	return s.CapabilityEgress(ctx, in.ProjectID, in.Targets)
 }
 
-// AllowCapabilityEgressTx 在调用方事务中放行租户管理员已确认的目标。
 func (s *EgressService) AllowCapabilityEgressTx(
 	ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID, userID string, in AllowEgressInput,
 ) error {

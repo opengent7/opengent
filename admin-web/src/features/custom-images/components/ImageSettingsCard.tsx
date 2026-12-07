@@ -21,7 +21,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type ImageSettingsCardProps = { tenant: string; image: CustomImage };
 
-/** 镜像设置：名称、说明、自动重建与租户公用镜像的可用项目（规范的修改走新修订）。 */
 export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const [error, setError] = useState<unknown>(null);

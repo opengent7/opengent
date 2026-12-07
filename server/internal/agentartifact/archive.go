@@ -11,7 +11,6 @@ import (
 	"strings"
 )
 
-// entryKind 是制品中允许的条目类型。
 type entryKind int
 
 const (
@@ -20,17 +19,14 @@ const (
 	kindSymlink
 )
 
-// walkState 记录遍历中的计数与已见条目，用于校验。
 type walkState struct {
 	entries  int
 	unpacked int64
-	// files 是普通文件与是否可执行；links 是符号链接与其原始目标（Linkname）。
 	files    map[string]bool
 	links    map[string]string
 	manifest []byte
 }
 
-// walk 逐个校验 tar.gz 中的条目并交给 fn（fn 为 nil 时只校验）。普通文件的内容只能在 fn 中读取一次。
 func walk(r io.Reader, fn func(kind entryKind, name string, h *tar.Header, body io.Reader) error) (*walkState, error) {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
@@ -122,7 +118,6 @@ func walk(r io.Reader, fn func(kind entryKind, name string, h *tar.Header, body 
 	}
 }
 
-// finish 在遍历结束后校验清单、入口与入口链接。
 func (st *walkState) finish() (Manifest, error) {
 	if st.manifest == nil {
 		return Manifest{}, fmt.Errorf("package has no %s", ManifestName)
@@ -150,7 +145,6 @@ func (st *walkState) finish() (Manifest, error) {
 	return m, nil
 }
 
-// Inspect 校验制品（格式、路径安全、清单与入口）并返回清单，不写任何文件。
 func Inspect(r io.Reader) (Manifest, error) {
 	st, err := walk(r, nil)
 	if err != nil {
@@ -159,8 +153,7 @@ func Inspect(r io.Reader) (Manifest, error) {
 	return st.finish()
 }
 
-// Extract 把制品解压到空目录 dir（经 os.Root，不会写到 dir 之外），校验清单后补上缺失的入口链接，返回清单。
-// 失败时 dir 中可能留有部分内容，由调用方删除。文件权限为 0644 / 0755、目录 0755（实例内的非 root 用户只读）。
+// 经 os.Root 解压到空目录 dir（0644/0755，非 root 实例用户只读）；失败时残余由调用方清理。
 func Extract(r io.Reader, dir string) (Manifest, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -221,15 +214,10 @@ func Extract(r io.Reader, dir string) (Manifest, error) {
 	return m, nil
 }
 
-// maxLinkHops 是解析一个路径时最多经过的符号链接数（与 Linux 的 40 一致），超过视为循环。
 const maxLinkHops = 40
 
-// checkTree 检查链接与条目路径：
-//   - 按内核的方式（逐段解析，经过的目录本身也可能是链接）解析每个符号链接，越出制品目录或成环时报错。只按字面检查每个
-//     链接不够：x/y/s -> ../../x 与 x/y/t -> s/../.. 字面上都在制品内，但 t 经过 s 后越出制品目录。
-//   - 文件与链接的上级目录不能是链接：否则条目实际写到别处（与清单、入口按名字做的检查不一致）。
-//
-// files 与 links 的键是相对制品根目录的路径；links 的值是链接的原始目标。
+// 按内核方式逐段解析符号链接，防链路组合越出制品目录或成环（字面单链检查无法捕获 x/y/s->../../x + t->s/../..）。
+// 同时禁止文件/链接的上级目录为符号链接，确保解压目标与清单路径一致。
 func checkTree(files map[string]bool, links map[string]string) error {
 	if len(links) == 0 {
 		return nil
@@ -264,7 +252,6 @@ func parentNotLink(links map[string]string, name string) error {
 	return nil
 }
 
-// resolveInside 解析 p（相对制品根目录），经过的符号链接按 links 展开；越出根目录或经过的链接过多时报错。
 func resolveInside(links map[string]string, p string) error {
 	rest := strings.Split(p, "/")
 	var cur []string

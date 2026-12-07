@@ -74,7 +74,6 @@ func (f *rolloutFixture) active(id string, at *time.Time, pinned bool) {
 func (f *rolloutFixture) begin(strategy string, percent int) string {
 	f.t.Helper()
 	target := useDefaultRuntime(f.t, f.lp.c, f.lp.w.super, fakeDigestImage())
-	// Restore the old default first, proving creation itself performs the default switch.
 	expect(f.t, f.lp.c.do(http.MethodPost, "/runtimes/"+f.old+":set-default", runtimeTestOverride(), bearer(f.lp.w.super)), http.StatusOK, "")
 	r := f.lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": target, "strategy": strategy, "canary_percent": percent}, bearer(f.lp.w.super))
 	expect(f.t, r, http.StatusCreated, "")
@@ -157,7 +156,6 @@ func TestRuntimeRollouts(t *testing.T) {
 		expect(t, draft, http.StatusCreated, "")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": draft.str("id"), "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-		// Unique-open conflict rolls back the attempted default switch.
 		another := useDefaultRuntime(t, lp.c, lp.w.super, fakeDigestImage())
 		expect(t, lp.c.do(http.MethodPost, "/runtimes/"+target+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusOK, "")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": another, "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
@@ -166,7 +164,6 @@ func TestRuntimeRollouts(t *testing.T) {
 			require.Equal(t, target, r.ID)
 			return err
 		}))
-		// Pause/resume serialize scheduling, and paused releases still reserve the singleton slot.
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":pause", nil, bearer(lp.w.super)), http.StatusOK, "")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": another, "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":resume", nil, bearer(lp.w.super)), http.StatusOK, "")
@@ -175,7 +172,6 @@ func TestRuntimeRollouts(t *testing.T) {
 		require.Len(t, list.body["items"].([]any), 1)
 		expect(t, lp.c.do(http.MethodGet, "/runtime-rollouts?page_token=bad", nil, bearer(lp.w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 		expect(t, lp.c.do(http.MethodGet, "/runtime-rollouts/"+ids.New(ids.RuntimeRollout), nil, bearer(lp.w.super)), http.StatusNotFound, "NOT_FOUND")
-		// RLS must deny cross-tenant reads and inserts even if identifiers are known.
 		require.NoError(t, db.WithTenant(context.Background(), lp.w.tenantB, "", func(q *sqlc.Queries) error {
 			_, err := q.GetRuntimeRolloutInstance(context.Background(), sqlc.GetRuntimeRolloutInstanceParams{TenantID: lp.w.tenantA, RolloutID: f.rollout, InstanceID: running})
 			require.ErrorIs(t, err, pgx.ErrNoRows)
@@ -196,7 +192,6 @@ func TestRuntimeRollouts(t *testing.T) {
 		f.active(pinned, nil, true)
 		target := f.begin("when_idle", 100)
 		activeEnsures, pinnedEnsures := f.node.count(f.node.ensures, active), f.node.count(f.node.ensures, pinned)
-		// 第 329 项：没有最近访问，但实例内仍有进行中的回合或活跃度未知时不重启（只设置待生效版本）。
 		idleEnsures := f.node.count(f.node.ensures, idle)
 		for _, a := range []runtimeagent.Activity{{Known: true, ActiveRuns: 1}, {Known: false}} {
 			f.node.rt.activity.Store(&a)
@@ -212,7 +207,6 @@ func TestRuntimeRollouts(t *testing.T) {
 		for _, id := range []string{active, pinned} {
 			require.Equal(t, target, f.lp.instance(f.lp.w.memberA, id).str("pending_runtime_version_id"))
 		}
-		// An idle running instance with an existing operation is staged, without another restart.
 		var held sqlc.Operation
 		require.NoError(t, db.WithTenant(context.Background(), f.lp.w.tenantA, "", func(q *sqlc.Queries) error {
 			var err error
@@ -246,7 +240,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		target := f.begin("scheduled", 100)
 		count := f.node.count(f.node.ensures, id)
 		f.sweep(f.now)
-		require.Equal(t, count, f.node.count(f.node.ensures, id)) // No window only stages pending.
+		require.Equal(t, count, f.node.count(f.node.ensures, id))
 		window := map[string]any{"days": []int{1}, "start": "02:00", "duration_minutes": 60}
 		patch := func(token, tenant string, body map[string]any) response {
 			return lp.c.do(http.MethodPatch, "/tenants/"+tenant, body, bearer(token))
@@ -260,7 +254,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		expect(t, patch(lp.w.adminA, lp.w.slugA, map[string]any{"name": "window preserved"}), http.StatusOK, "")
 		r = lp.c.do(http.MethodGet, "/tenants/"+lp.w.slugA, nil, bearer(lp.w.adminA))
 		require.NotNil(t, r.body["maintenance_window"])
-		outside := time.Date(2026, 10, 18, 17, 30, 0, 0, time.UTC) // Monday 01:30 Shanghai.
+		outside := time.Date(2026, 10, 18, 17, 30, 0, 0, time.UTC)
 		inside := outside.Add(time.Hour)
 		f.sweep(outside)
 		require.Equal(t, count, f.node.count(f.node.ensures, id))
@@ -327,7 +321,6 @@ func TestRuntimeRollouts(t *testing.T) {
 		expect(t, r, http.StatusOK, "")
 		require.Equal(t, float64(100), r.body["canary_percent"])
 		f.node.failEnsure.Store(false)
-		// Cancel leaves the new default and already assigned pending versions in place.
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":cancel", nil, bearer(lp.w.super)), http.StatusOK, "")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":resume", nil, bearer(lp.w.super)), http.StatusConflict, "INVALID_STATE")
 		require.NotEmpty(t, target)

@@ -78,7 +78,6 @@ func TestHTTPIdempotency(t *testing.T) {
 		WHERE tenant_id = $1 AND idempotency_key = $2 AND status = 'completed'`, w.tenantA, key).Scan(&ciphertext, &fingerprint); err != nil {
 		t.Fatal(err)
 	}
-	// 请求指纹是以主密钥派生密钥为键的 HMAC，不是请求的明文 SHA-256（请求体可能含凭据，读库者不能离线穷举）。
 	rawBody, _ := json.Marshal(body)
 	canonical := append([]byte("POST\n/api/v1/projects\n\n"), rawBody...)
 	plain := sha256.Sum256(canonical)

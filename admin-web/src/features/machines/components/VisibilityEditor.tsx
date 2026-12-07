@@ -16,7 +16,6 @@ type VisibilityEditorProps = {
   onChange: (v: Visibility) => void;
 };
 
-/** 机器的可见范围（需求文档 §6.8.7）：租户共享，或只指定给所选项目。 */
 export function VisibilityEditor({ tenant, value, onChange }: VisibilityEditorProps) {
   const { t } = useTranslation("machines");
   const projects = useQuery(tenantProjectsQuery(tenant));

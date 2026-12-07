@@ -1,7 +1,5 @@
 //go:build integration
 
-// 平台内置镜像仓库（自定义镜像 CI2，plan-custom-images.md 第五节）：token 接口的机器人认证与按租户授权、跨租户拒绝、
-// 实例拉取凭据的形式（Docker / SSH 短期令牌、K8s 机器人凭据）、构建产物回收，以及真实 Distribution 仓库按令牌放行与拒绝。
 package test
 
 import (
@@ -42,7 +40,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// registryImage 是测试用的内置仓库镜像（与 deploy/compose 中固定的 digest 相同）。
 const registryImage = "registry:3@sha256:01cd312e67026f06f5d89c3e133a4a9adc7cb9eeb9b1194e0b2954dfd770efd2"
 
 type registryEnv struct {
@@ -51,7 +48,6 @@ type registryEnv struct {
 	signer *registry.Signer
 }
 
-// newRegistryEnv 生成令牌签名材料，返回启用仓库的配置与一个共用这些材料的 RegistryService（直接签发机器人凭据与推送令牌）。
 func newRegistryEnv(t *testing.T, host, apiURL string) registryEnv {
 	t.Helper()
 	dir := t.TempDir()
@@ -141,7 +137,6 @@ func TestRegistryTokenEndpoint(t *testing.T) {
 	if err != nil || !strings.HasPrefix(userA, w.tenantA+".rrc_") || !strings.HasPrefix(userB, w.tenantB+".rrc_") {
 		t.Fatalf("robots: %s %s %v", userA, userB, err)
 	}
-	// 数据库中只有哈希与 Secret Box 密文。
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		r, err := q.GetActiveRegistryRobot(ctx, sqlc.GetActiveRegistryRobotParams{TenantID: w.tenantA, TargetID: k8sA})
 		if err != nil {
@@ -173,39 +168,32 @@ func TestRegistryTokenEndpoint(t *testing.T) {
 		return claims.Access
 	}
 
-	// 本租户仓库：只授予 pull（push 被去掉），其他租户的仓库与目录列举省略。
 	r := c.do(http.MethodGet, tokenPath("opengent-registry", "repository:"+repoA+":pull,push", "repository:"+repoB+":pull", "registry:catalog:*"), nil, basicAuth(userA, passA))
 	expect(t, r, http.StatusOK, "")
 	if a := access(r); len(a) != 1 || a[0].Name != repoA || len(a[0].Actions) != 1 || a[0].Actions[0] != "pull" {
 		t.Fatalf("tenant A access: %+v", a)
 	}
-	// 只请求其他租户的仓库：令牌不含任何权限（仓库返回 denied）。
 	r = c.do(http.MethodGet, tokenPath("", "repository:"+repoA+":pull"), nil, basicAuth(userB, passB))
 	expect(t, r, http.StatusOK, "")
 	if a := access(r); len(a) != 0 {
 		t.Fatalf("tenant B got access to tenant A: %+v", a)
 	}
-	// 平台仓库对已认证主体只读。
 	r = c.do(http.MethodGet, tokenPath("", "repository:opengent/platform/runtime:pull,push"), nil, basicAuth(userB, passB))
 	expect(t, r, http.StatusOK, "")
 	if a := access(r); len(a) != 1 || a[0].Actions[0] != "pull" || len(a[0].Actions) != 1 {
 		t.Fatalf("platform access: %+v", a)
 	}
-	// 认证失败：缺少凭据、密码错误、冒用其他租户的用户名、Bearer。
 	expect(t, c.do(http.MethodGet, tokenPath("", "repository:"+repoA+":pull"), nil), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodGet, tokenPath("", "repository:"+repoA+":pull"), nil, basicAuth(userA, passB)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	forged := w.tenantA + "." + strings.TrimPrefix(userB, w.tenantB+".")
 	expect(t, c.do(http.MethodGet, tokenPath("", "repository:"+repoA+":pull"), nil, basicAuth(forged, passB)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodGet, tokenPath("", "repository:"+repoA+":pull"), nil, bearer(w.adminA)), http.StatusUnauthorized, "UNAUTHENTICATED")
-	// 参数错误。
 	expect(t, c.do(http.MethodGet, tokenPath("other-service", "repository:"+repoA+":pull"), nil, basicAuth(userA, passA)), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodGet, tokenPath("", "repository:"+repoA), nil, basicAuth(userA, passA)), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 租户停用后凭据不能再换取令牌。
 	setTenantStatus(t, w.tenantB, "suspended")
 	expect(t, c.do(http.MethodGet, tokenPath("", "repository:"+repoB+":pull"), nil, basicAuth(userB, passB)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	setTenantStatus(t, w.tenantB, "active")
-	// 吊销后被拒绝。
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantB}, func(q *sqlc.Queries) error {
 		_, err := q.RevokeTenantRegistryRobots(ctx, w.tenantB)
 		return err
@@ -217,7 +205,6 @@ func TestRegistryTokenEndpoint(t *testing.T) {
 		t.Fatalf("revoked robot must be replaced: %s %v", u, err)
 	}
 
-	// 轮换：剩余不足 30 天时签发新凭据，旧凭据保留到自身过期（其他命名空间的 og-registry 仍引用它）。
 	later := service.NewRegistryService(db, mustBox(t), audit.NewRecorder(clock.Real{}), fixedNow(time.Now().Add(31*24*time.Hour)),
 		service.RegistryConfig{
 			Enabled: true, Host: "registry.test", Namespace: "opengent", PullTokenTTL: 10 * time.Minute,
@@ -235,11 +222,9 @@ func TestRegistryTokenEndpoint(t *testing.T) {
 	expect(t, c.do(http.MethodGet, tokenPath("", "repository:"+repoA+":pull"), nil, basicAuth(rotUser, rotPass)), http.StatusOK, "")
 	userA, passA = rotUser, rotPass
 
-	// 未启用内置仓库：503。
 	off := newClient(t, nil)
 	expect(t, off.do(http.MethodGet, tokenPath("", "repository:"+repoA+":pull"), nil, basicAuth(userA, passA)), http.StatusServiceUnavailable, "UNAVAILABLE")
 
-	// 实例拉取凭据：按目标类型；镜像不在平台仓库时没有凭据；其他租户的仓库拒绝。
 	dockerA := createTargetOfType(t, w.tenantA, "docker")
 	digest := "@sha256:" + strings.Repeat("c", 64)
 	inst := func(target, image string) sqlc.AgentInstance {
@@ -281,8 +266,6 @@ func setTenantStatus(t *testing.T, tenantID, status string) {
 	}
 }
 
-// 回收：被实例引用、已发布修订在 Runtime 版本上的最新构建、每个镜像最近 3 次构建都保留；其余在不再被引用 7 天后
-// 标记 pruned。
 func TestRegistryImageGC(t *testing.T) {
 	ctx := context.Background()
 	env := newRegistryEnv(t, "registry.test", "")
@@ -313,7 +296,6 @@ func TestRegistryImageGC(t *testing.T) {
 				return err
 			}
 		}
-		// builds[0] 被实例引用；已发布修订 1 的最新构建是 builds[5]（同时在最近 3 次中）。
 		if _, err := tx.Exec(ctx, `UPDATE custom_images SET published_revision = 1 WHERE id = $1`, image); err != nil {
 			return err
 		}
@@ -327,7 +309,6 @@ func TestRegistryImageGC(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 存储配额：6 个构建各有 1 MiB 的新增层，最后一个构建另外复用前一个构建的层（按 digest 去重，CI4），基础层不计。
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		if used, err := q.TenantImageStorageBytes(ctx, w.tenantA); err != nil || used != 6<<20 {
 			return fmt.Errorf("storage = %d, %w", used, err)
@@ -372,7 +353,6 @@ func TestRegistryImageGC(t *testing.T) {
 			t.Fatalf("after first sweep build %d = %s (all %v)", i, st[builds[i]], st)
 		}
 	}
-	// 8 天后：未引用的两个构建被回收；实例不再引用 builds[0] 后它开始计时。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM agent_instances WHERE id = $1`, instanceID)
 		return err
@@ -393,11 +373,8 @@ func TestRegistryImageGC(t *testing.T) {
 	}
 }
 
-// 真实 Distribution 仓库（token 鉴权，rootcertbundle 为平台签名证书）：推送令牌只能推送单个仓库；租户 A 的机器人凭据
-// 经 token 接口拉取自己的镜像，租户 B 被拒绝；匿名、过期令牌被拒绝；按实例签发的令牌只能拉取该仓库；回收删除 manifest。
 func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 	ctx := context.Background()
-	// token 接口由测试进程提供（仓库只校验令牌签名，客户端按 realm 换取令牌）。
 	var h http.Handler
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	defer api.Close()
@@ -437,7 +414,6 @@ func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 	host := "localhost:" + port.Port()
 
 	env := newRegistryEnv(t, host, "http://"+host)
-	// 共用同一份签名材料（容器信任的证书）。
 	env.cfg.TokenKeyFile, env.cfg.TokenCertFile = keyFile, certFile
 	key, cert, _ := registry.LoadKeyPair(keyFile, certFile, false, time.Now())
 	env.signer, _ = registry.NewSigner(key, cert, "opengent", "opengent-registry", clock.Real{})
@@ -483,7 +459,6 @@ func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 	}
 	digest, _ := img.Digest()
 
-	// 推送：构建令牌只对自己的单个仓库有效。
 	pushA, _, err := env.svc.IssuePushToken(w.tenantA, "java", "cib_test", 5*time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -501,13 +476,12 @@ func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 	if err := remote.Write(ref(repoA2), img, remote.WithContext(ctx), bearerAuth(pushA2)); err != nil {
 		t.Fatal(err)
 	}
-	// 机器人凭据不能推送（token 接口不授予 push）；用新镜像，避免客户端因 manifest 已存在而跳过推送。
+	// 使用新镜像，避免客户端因 manifest 已存在而跳过推送导致误判。
 	img2, _ := random.Image(1024, 1)
 	if err := remote.Write(ref(repoA), img2, remote.WithContext(ctx), remote.WithAuth(&authn.Basic{Username: userA, Password: passA})); err == nil {
 		t.Fatal("robot credential pushed")
 	}
 
-	// 拉取：租户 A 的机器人凭据经 token 接口拉取自己的镜像；租户 B 与匿名被拒绝。
 	byDigest := func(repo string) name.Reference {
 		r, err := name.ParseReference(repo+"@"+digest.String(), name.Insecure)
 		if err != nil {
@@ -524,7 +498,6 @@ func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 	if _, err := remote.Image(byDigest(repoA), remote.WithContext(ctx)); err == nil {
 		t.Fatal("anonymous pull accepted")
 	}
-	// 按实例签发的令牌（Docker / SSH）：只能拉取实例镜像所在的仓库。
 	a, err := env.svc.PullAuthForInstance(ctx, sqlc.AgentInstance{
 		ID: ids.New(ids.Instance), TenantID: w.tenantA, TargetID: pgtype.Text{String: dockerA, Valid: true}, Image: repoA + "@" + digest.String(),
 	})
@@ -537,14 +510,12 @@ func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 	if _, err := remote.Image(byDigest(repoA2), remote.WithContext(ctx), bearerAuth(a.Token)); err == nil {
 		t.Fatal("instance token pulled another repository")
 	}
-	// 过期令牌被拒绝（超出仓库 60 秒的时钟容差）。
 	past, _ := registry.NewSigner(key, cert, "opengent", "opengent-registry", fixedNow(time.Now().Add(-time.Hour)))
 	readA, _ := domain.RegistryPullAccessFor("opengent", w.tenantA, domain.RegistryImage{Repository: strings.TrimPrefix(repoA, host+"/")})
 	expired, _, _ := past.Issue("instance:x", []domain.RegistryAccess{readA}, 10*time.Minute)
 	if _, err := remote.Image(byDigest(repoA), remote.WithContext(ctx), bearerAuth(expired)); err == nil {
 		t.Fatal("expired token accepted")
 	}
-	// 其他签名密钥签发的令牌被拒绝。
 	otherKey, otherCert, _ := registry.GenerateKeyPair("forged", time.Hour, time.Now())
 	forger, _ := registry.NewSigner(otherKey, otherCert, "opengent", "opengent-registry", clock.Real{})
 	forged, _, _ := forger.Issue("instance:x", []domain.RegistryAccess{readA}, 10*time.Minute)
@@ -552,7 +523,6 @@ func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 		t.Fatal("token signed by an untrusted key accepted")
 	}
 
-	// 回收删除 manifest：只能删除本租户的仓库。
 	delA, _ := domain.RegistryDeleteAccess("opengent", w.tenantA, strings.TrimPrefix(repoA2, host+"/"))
 	delTok, _, _ := env.signer.Issue("gc", []domain.RegistryAccess{delA}, time.Minute)
 	client := registry.NewClient(u, nil)
@@ -584,7 +554,6 @@ type fixedNow time.Time
 
 func (f fixedNow) Now() time.Time { return time.Time(f) }
 
-// layersJSON 返回第 i 个测试构建的层：一个基础层、一个独有的 1 MiB 新增层；i = 5 时再复用第 4 个构建的新增层。
 func layersJSON(i int) string {
 	l := []map[string]any{
 		{"digest": fmt.Sprintf("sha256:%064x", 0xbace), "size": 5 << 20, "base": true},

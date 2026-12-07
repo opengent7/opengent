@@ -18,8 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
-// TestModelEndpointSubstitutesCredentials 覆盖实例内的模型端点（M2 V3，D-057）：代换方式的供应商只拿到本地地址与占位值，
-// 占位值正确的请求以实例证书转给代换端点（不带占位凭据），错误的被拒绝；实例证书兑换完成前代换未就绪。
 func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
 	if err != nil {
@@ -61,7 +59,6 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 		{ID: "mdp_anthropic", Substitute: true, Type: "anthropic", Models: []adapter.Model{{Slug: "claude-x"}}},
 		{ID: "mdp_openai", Substitute: true, Type: "openai", Models: []adapter.Model{{Slug: "gpt-x"}}},
 	}
-	// 实例证书兑换完成前：代换未就绪，配置被拒绝（控制面稍后重试）。
 	if a.credentialProxyState() != CredentialProxyPending {
 		t.Fatalf("state before identity: %q", a.credentialProxyState())
 	}
@@ -80,7 +77,6 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 		t.Fatalf("state after identity: %q", a.credentialProxyState())
 	}
 
-	// 下发配置：Agent 环境中只有本地地址与占位值。
 	pc, err := ca.IssuePlatformClient("control-plane", time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +103,6 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 		t.Fatal("the placeholder must stay the same for the container's lifetime")
 	}
 
-	// 占位值正确：转给代换端点，不带占位凭据，路径不变。
 	req, _ := http.NewRequest(http.MethodPost, local+"/p/mdp_anthropic/v1/messages", strings.NewReader(`{"stream":true}`))
 	req.Header.Set("Authorization", "Bearer "+ph)
 	req.Header.Set("Proxy-Authorization", "x")
@@ -123,7 +118,6 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 	if s := <-got; s.path != "/p/mdp_anthropic/v1/messages" || s.auth != "" || s.apiKey != "" || s.client != instanceID || s.body != `{"stream":true}` {
 		t.Fatalf("credential endpoint saw %+v", s)
 	}
-	// 模型网关路径（M6 L）同样转发，路径不变；其他路径 404。
 	req, _ = http.NewRequest(http.MethodPost, local+"/m/anthropic/v1/messages", strings.NewReader(`{"stream":true}`))
 	req.Header.Set("X-Api-Key", ph)
 	if resp, err = http.DefaultClient.Do(req); err != nil {
@@ -142,7 +136,6 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown loopback path: %d", resp.StatusCode)
 	}
-	// x-api-key 形式的占位值同样接受；错误或缺失的占位值被拒绝。
 	for header, want := range map[string]int{"X-Api-Key " + ph: http.StatusOK, "Authorization Bearer og-ph-wrong": http.StatusUnauthorized, "": http.StatusUnauthorized} {
 		req, _ := http.NewRequest(http.MethodGet, local+"/p/mdp_openai/models", nil)
 		if name, value, ok := strings.Cut(header, " "); ok {
@@ -160,12 +153,10 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 			<-got
 		}
 	}
-	// 直接注入的供应商不经过本地端点。
 	direct, used, err := a.substituteProviders([]adapter.ModelProvider{{ID: "mdp_x", Type: "openai", APIKey: "sk-direct"}})
 	if err != nil || used || direct[0].APIKey != "sk-direct" || direct[0].BaseURL != "" {
 		t.Fatalf("direct provider changed: %+v %v", direct, err)
 	}
-	// 模型网关条目（M6 L）：本地端点的 /m/{protocol}（OpenAI 协议带 /v1），Key 为占位值。
 	gw, used, err := a.substituteProviders([]adapter.ModelProvider{
 		{Gateway: adapter.GatewayAnthropic, Type: "anthropic"},
 		{Gateway: adapter.GatewayResponses, Type: "openai"},

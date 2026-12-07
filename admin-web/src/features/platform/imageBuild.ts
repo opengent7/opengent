@@ -2,7 +2,6 @@ import type { components } from "@opengent/sdk";
 
 type Settings = components["schemas"]["ImageBuildSettings"];
 
-/** 镜像构建设置中的整数限额（都必须为正整数，与服务端 ImageBuildSettings.Validate 一致）。 */
 export const IMAGE_BUILD_LIMITS = [
   "max_concurrent_per_tenant",
   "build_timeout_minutes",
@@ -23,9 +22,6 @@ export const IMAGE_BUILD_PLATFORMS = [
 
 export type ImageBuildSettingsError = "positive" | "totalShorter" | "platforms";
 
-/**
- * 客户端校验（服务端同样校验并返回 INVALID_ARGUMENT）：限额为正整数；整次构建超时不短于构建步骤超时；至少一个架构。
- */
 export function imageBuildSettingsErrors(
   v: Settings,
 ): Partial<Record<ImageBuildLimit | "platforms", ImageBuildSettingsError>> {
@@ -43,7 +39,6 @@ export function imageBuildSettingsErrors(
 
 export type NodeImageGC = components["schemas"]["NodeImageGCSettings"];
 
-/** 镜像开关（2026-10-24）：接口中可省略，服务端总是返回；旧数据缺少时按服务端默认值显示，保存时总是带上。 */
 export type ImageBuildSettingsForm = Settings &
   Required<
     Pick<
@@ -65,7 +60,6 @@ export const NODE_IMAGE_GC_DEFAULTS: NodeImageGC = {
   rootfs_unreferenced_hours: 24,
 };
 
-/** 补齐镜像开关的默认值（与服务端 domain.DefaultImageBuildSettings 一致）。 */
 export function withSwitchDefaults(s: Settings): ImageBuildSettingsForm {
   return {
     ...s,
@@ -79,7 +73,6 @@ export function withSwitchDefaults(s: Settings): ImageBuildSettingsForm {
   };
 }
 
-/** 镜像开关中的整数范围（闭区间，与服务端校验一致）。 */
 export const MAX_GRACE_HOURS_RANGE = [1, 720] as const;
 export const NODE_IMAGE_GC_RANGES = {
   min_idle_minutes: [1, 10080],
@@ -97,7 +90,6 @@ function inRange(n: number, [min, max]: readonly [number, number]): boolean {
   return Number.isInteger(n) && n >= min && n <= max;
 }
 
-/** 超出范围的镜像开关整数项 → 允许的范围（用于提示）。 */
 export function switchRangeErrors(
   v: ImageBuildSettingsForm,
 ): Partial<Record<SwitchRangeField, readonly [number, number]>> {
@@ -114,7 +106,6 @@ export function switchRangeErrors(
 export type PlatformImageBuild = components["schemas"]["PlatformImageBuild"];
 export type ImageBuildStatus = PlatformImageBuild["status"];
 
-/** 跨租户构建队列的状态筛选：两个分组与单个状态；分组展开为 `status` 的多个取值（接口可重复）。 */
 export const BUILD_STATUS_GROUPS = {
   active: ["queued", "preparing", "building", "scanning", "publishing", "verifying"],
   unsuccessful: ["failed", "rejected", "cancelled"],
@@ -142,7 +133,6 @@ export const BUILD_STATUS_FILTERS = [
 ] as const;
 export type BuildStatusFilter = (typeof BUILD_STATUS_FILTERS)[number];
 
-/** 筛选值 → 接口的 `status` 参数（undefined 表示不过滤）。 */
 export function buildStatusParam(f: BuildStatusFilter | undefined): ImageBuildStatus[] | undefined {
   if (!f) return undefined;
   if (f in BUILD_STATUS_GROUPS) return [...BUILD_STATUS_GROUPS[f as BuildStatusGroup]];

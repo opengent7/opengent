@@ -24,10 +24,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 自定义镜像的管理开关（产品负责人 2026-10-24，domain/image_switches.go）在服务层的执行：租户开关叠加平台下限、超级管理员
-// 在租户视图中的只读（第 64 项）、修订发布的 when_idle 生效（第 78 项）、节点回收阈值的下发（第 78 项）。
-
-// tenantImageSwitches 返回租户镜像策略与叠加平台下限后的开关。
 func tenantImageSwitches(ctx context.Context, q *sqlc.Queries, tenantID string) (domain.ImagePolicy, domain.ImageSwitches, error) {
 	settings, err := imageBuildSettings(ctx, q)
 	if err != nil {
@@ -44,19 +40,15 @@ func tenantImageSwitches(ctx context.Context, q *sqlc.Queries, tenantID string) 
 	return p, domain.EffectiveImageSwitches(settings, p), nil
 }
 
-// errSuperAdminReadOnly 是平台把超级管理员在租户视图中的镜像权限设为只读时的错误（第 64 项）。
 func errSuperAdminReadOnly() error {
 	return errs.New(errs.CodePermissionDenied, "super admins have read-only access to custom images in tenant view").
 		WithDetails(map[string]any{"reason": "super_admin_read_only"})
 }
 
-// superAdminViewer 报告调用者是以超级管理员身份进入租户视图（自己不是该租户的租户管理员）。
 func superAdminViewer(p authz.Principal) bool {
 	return p.SuperAdmin && p.TenantRole != authz.TenantAdmin
 }
 
-// checkImageWritable 在平台设置 super_admin_tenant_image_access = read_only 时拒绝超级管理员在租户视图中的自定义镜像写操作
-// （第 64 项）。本身是该租户管理员的超级管理员按租户管理员处理，不受影响。
 func checkImageWritable(ctx context.Context, q *sqlc.Queries, p authz.Principal) error {
 	if !superAdminViewer(p) {
 		return nil
@@ -71,7 +63,6 @@ func checkImageWritable(ctx context.Context, q *sqlc.Queries, p authz.Principal)
 	return nil
 }
 
-// withWrite 与 withAccess 相同，并先执行 checkImageWritable（自定义镜像与租户镜像策略的写操作）。
 func (s *CustomImageService) withWrite(ctx context.Context, fn func(q *sqlc.Queries, a imageAccess) error) error {
 	return s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		if err := checkImageWritable(ctx, q, a.p); err != nil {
@@ -81,7 +72,6 @@ func (s *CustomImageService) withWrite(ctx context.Context, fn func(q *sqlc.Quer
 	})
 }
 
-// imagePolicyAuditParams 是租户镜像策略修改的审计参数（全部字段，便于对照修改前后）。
 func imagePolicyAuditParams(p domain.ImagePolicy) map[string]any {
 	return map[string]any{
 		"require_project_approval": p.RequireProjectApproval, "scan_block_severity": p.ScanBlockSeverity,
@@ -93,10 +83,6 @@ func imagePolicyAuditParams(p domain.ImagePolicy) map[string]any {
 	}
 }
 
-// 修订发布的 when_idle（第 78 项）
-
-// sweepWhenIdleImages 重启带 when_idle 待生效镜像变更、构建已就绪且空闲的运行中实例（发布计划的周期任务中执行，与
-// when_idle 发布计划使用同一个空闲判断与重启路径 restartIdle）。构建未就绪的实例等待下一轮。
 func (s *RuntimeRolloutService) sweepWhenIdleImages(ctx context.Context, now time.Time) error {
 	after := ""
 	for {
@@ -154,8 +140,7 @@ func (s *RuntimeRolloutService) restartForImage(ctx context.Context, candidate s
 	})
 }
 
-// pendingImageReady 报告实例的待生效镜像在（待生效或当前的）Runtime 版本上是否已有可用构建：没有时重启不会换镜像
-// （lifecycle.ApplyPending 保留当前镜像），不必打断成员。
+// 无可用构建时 lifecycle.ApplyPending 会保留当前镜像，此时不必打断成员重启。
 func pendingImageReady(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, pending *domain.PendingImage) (bool, error) {
 	if pending.CustomImageID == nil {
 		return true, nil
@@ -175,22 +160,16 @@ func pendingImageReady(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 	return ok, err
 }
 
-// 节点设置的下发（第 78 项）
-
-// NodeSettingsSyncer 把平台的节点设置（镜像回收阈值）下发到在线节点：每个节点记下最近一次下发的摘要，摘要变化或节点重连
-// （UpdateNodeOnConnect 清空摘要）时重新下发。与出站策略同一个周期任务执行（30 秒）。
 type NodeSettingsSyncer struct {
 	store  Store
 	nodes  NodeSender
 	logger *slog.Logger
 }
 
-// NewNodeSettingsSyncer 创建 NodeSettingsSyncer。
 func NewNodeSettingsSyncer(s Store, nodes NodeSender, logger *slog.Logger) *NodeSettingsSyncer {
 	return &NodeSettingsSyncer{store: s, nodes: nodes, logger: logger}
 }
 
-// nodeSettingsMessage 返回节点设置消息与内容摘要。
 func nodeSettingsMessage(s domain.ImageBuildSettings) (*tunnelv1.NodeSettings, string, error) {
 	gc := s.NodeImageGC
 	msg := &tunnelv1.NodeSettings{ImageGc: &tunnelv1.NodeImageGC{
@@ -206,7 +185,6 @@ func nodeSettingsMessage(s domain.ImageBuildSettings) (*tunnelv1.NodeSettings, s
 	return msg, msg.Version, nil
 }
 
-// SyncNodeSettings 向摘要不同的在线节点下发节点设置；单个节点发送失败只记日志，下一轮重试。
 func (n *NodeSettingsSyncer) SyncNodeSettings(ctx context.Context, now time.Time) error {
 	var (
 		rows     []sqlc.ListNodeSettingsNodesRow
@@ -243,7 +221,6 @@ func (n *NodeSettingsSyncer) SyncNodeSettings(ctx context.Context, now time.Time
 	return nil
 }
 
-// checkBuildBeforeApproval 在租户关闭"审批前可构建"（第 50 项）时拒绝待审批修订的构建与重新扫描。
 func checkBuildBeforeApproval(ctx context.Context, q *sqlc.Queries, tenantID string, rev sqlc.CustomImageRevision) error {
 	if rev.ApprovalStatus != domain.ApprovalPending {
 		return nil
@@ -259,7 +236,6 @@ func checkBuildBeforeApproval(ctx context.Context, q *sqlc.Queries, tenantID str
 	return nil
 }
 
-// tenantSecretScanScope 返回租户的疑似密钥检测范围（第 52 项）。
 func tenantSecretScanScope(ctx context.Context, q *sqlc.Queries, tenantID string) (string, error) {
 	policy, _, err := tenantImageSwitches(ctx, q, tenantID)
 	if err != nil {
@@ -268,12 +244,7 @@ func tenantSecretScanScope(ctx context.Context, q *sqlc.Queries, tenantID string
 	return policy.SecretScanScope, nil
 }
 
-// 构建服务开启后补发 K8s 凭据告警通知（第 88 项）
-
-// RecordImageBuildService 在启动时记录构建服务是否开启（buildOn = image_build.enabled 且启用平台仓库）。构建服务由关闭
-// 变为开启、且平台设置 notify_existing_k8s_warnings 开启时，对已存在的 custom_image_pull_secret 告警（凭据健康的模式 B
-// 集群）给租户管理员补发一次通知（默认不补发：通知只在告警新出现时发送）。多个副本同时启动时只有更新了记录的副本补发。
-// 返回补发的集群数。
+// 开关由关变开时补发 K8s 拉取凭据告警；多副本并发启动时仅成功更新记录的副本执行补发。
 func (s *TargetService) RecordImageBuildService(ctx context.Context, buildOn bool) (int, error) {
 	var (
 		mails    []pendingMail
@@ -294,7 +265,7 @@ func (s *TargetService) RecordImageBuildService(ctx context.Context, buildOn boo
 		}
 		for _, row := range rows {
 			if !row.Healthy || len(row.CheckResult) == 0 {
-				continue // 凭据不健康时已有失效通知；恢复健康后告警按新出现通知
+				continue
 			}
 			var res k8s.CheckResult
 			if err := json.Unmarshal(row.CheckResult, &res); err != nil {

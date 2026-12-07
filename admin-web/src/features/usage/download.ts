@@ -1,4 +1,3 @@
-/** 优先使用 RFC 5987 UTF-8 文件名，再读取普通 filename。 */
 export function downloadFilename(disposition: string | null, fallback: string): string {
   const encoded = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition ?? "");
   if (encoded) {

@@ -39,7 +39,6 @@ func TestExtractOCILayout(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(blob))); string(b) != "data" { //nolint:gosec // 测试临时目录
 		t.Fatal("blob not extracted")
 	}
-	// 不可信产物：路径穿越、意外文件、链接与超限都被拒绝。
 	for name, data := range map[string][]byte{
 		"traversal":  layoutTar(t, map[string]string{"../../etc/passwd": "x"}),
 		"blob path":  layoutTar(t, map[string]string{"blobs/sha256/../../x": "x"}),

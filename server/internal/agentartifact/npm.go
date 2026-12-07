@@ -24,25 +24,16 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-// NPMBuilder 从 npm 源组装制品（"拉取制品"，plan-execution-runtime.md 6.1）：读取版本元数据，下载主包、匹配平台的可选依赖与
-// 普通依赖的 tarball，逐个校验 dist.integrity（sha512），边读边改写为制品 tar.gz，不落地中间目录、不执行任何安装脚本。
-// 依赖扁平放在 node_modules 下，同名不同版本时失败（待确认第 245 项）。
 type NPMBuilder struct {
-	// Registry 是 npm 源（例如 https://registry.npmjs.org/）。
-	Registry string
-	// HTTP 为空时使用读取代理环境变量的默认客户端。
-	HTTP *http.Client
-	// MaxPackages 是一个制品最多包含的包数，0 表示 200。
+	Registry    string
+	HTTP        *http.Client
 	MaxPackages int
-	// TarballHosts 是允许的 tarball 主机（部署配置 agents.npm_tarball_hosts，待确认第 264 项）。为空时不限制；非空时 tarball 地址
-	// （含重定向）只能是这些主机或 Registry 的主机。条目可带端口，带端口时只匹配该端口。
+	// 非空时限制 tarball（含重定向）仅允许所列主机或 Registry 主机（带端口时精确匹配）。
 	TarballHosts []string
 }
 
-// ErrTarballHostNotAllowed 表示 tarball 地址不在允许的主机中。
 var ErrTarballHostNotAllowed = errors.New("tarball host is not allowed by agents.npm_tarball_hosts")
 
-// tarballHostAllowed 报告 u 的主机是否允许下载 tarball。
 func (b *NPMBuilder) tarballHostAllowed(u *url.URL) bool {
 	if len(b.TarballHosts) == 0 {
 		return true
@@ -75,7 +66,6 @@ func (b *NPMBuilder) tarballHostAllowed(u *url.URL) bool {
 	return false
 }
 
-// tarballClient 返回下载 tarball 的客户端：限制主机时重定向目标也必须是允许的主机。
 func (b *NPMBuilder) tarballClient() *http.Client {
 	c := b.client()
 	if len(b.TarballHosts) == 0 {
@@ -98,26 +88,21 @@ func (b *NPMBuilder) tarballClient() *http.Client {
 	return &cp
 }
 
-// BuildRequest 是一次组装的参数。
 type BuildRequest struct {
-	Agent    string
-	Version  string
-	Platform string
-	// Package 是 npm 主包名；Executable 是主包 bin 中的命令名（没有入口模板时用它找入口）。
-	Package    string
-	Executable string
-	// EntryTemplate 是入口模板（{platform} 替换为平台名），为空时取主包 bin 中的命令。
+	Agent         string
+	Version       string
+	Platform      string
+	Package       string
+	Executable    string
 	EntryTemplate string
 }
 
-// BuildResult 是组装结果：整个 tar.gz 的 SHA-256 与大小、清单。
 type BuildResult struct {
 	SHA256   string
 	Size     int64
 	Manifest Manifest
 }
 
-// npmVersion 是 npm 源中一个版本的元数据（只取需要的字段）。
 type npmVersion struct {
 	Name                 string            `json:"name"`
 	Version              string            `json:"version"`
@@ -138,13 +123,12 @@ type npmPackument struct {
 	Versions map[string]npmVersion `json:"versions"`
 }
 
-// resolvedPackage 是要放进制品的一个包：安装目录名（依赖表中的键，别名依赖与实际包名不同）与元数据。
 type resolvedPackage struct {
 	dir  string
 	meta npmVersion
 }
 
-// fixedTime 是制品中所有条目的修改时间（打包确定，同样的输入得到同样的 SHA-256）。
+// 固定 mtime 以保证确定性打包（同输入得同 SHA-256）。
 var fixedTime = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 
 const maxMetadataBytes = 64 << 20
@@ -168,13 +152,11 @@ func (b *NPMBuilder) registryURL(name string, suffix ...string) (string, error) 
 	return base.Scheme + "://" + base.Host + p, nil
 }
 
-// npmRequestError 保留请求错误链，但错误文本不包含可能带签名参数的下载 URL。
+// 保留错误链但隐藏可能含签名参数的下载 URL。
 type npmRequestError struct{ cause error }
 
-// Error 返回适合写入制品状态与日志的失败原因。
 func (e *npmRequestError) Error() string { return "npm request failed" }
 
-// Unwrap 允许调用方继续判断取消、超时等底层错误。
 func (e *npmRequestError) Unwrap() error { return e.cause }
 
 func (b *NPMBuilder) getJSON(ctx context.Context, rawURL string, abbreviated bool, out any) error {
@@ -199,7 +181,6 @@ func (b *NPMBuilder) getJSON(ctx context.Context, rawURL string, abbreviated boo
 	return nil
 }
 
-// resolve 返回 name@spec 的元数据。spec 可以是精确版本、semver 范围、dist-tag 或 npm: 别名。
 func (b *NPMBuilder) resolve(ctx context.Context, name, spec string) (npmVersion, error) {
 	if alias, ok := strings.CutPrefix(spec, "npm:"); ok {
 		at := strings.LastIndex(alias, "@")
@@ -271,13 +252,12 @@ func (b *NPMBuilder) resolve(ctx context.Context, name, spec string) (npmVersion
 	return meta, nil
 }
 
-// platformParts 把 linux-x64 拆为 npm 的 os 与 cpu。
 func platformParts(platform string) (string, string) {
 	osName, cpu, _ := strings.Cut(platform, "-")
 	return osName, cpu
 }
 
-// listAllows 按 npm 的 os / cpu / libc 字段规则判断（"!x" 表示排除；只有排除项时其余都允许）。
+// 按 npm os/cpu/libc 规则匹配："!x" 为排除，仅含排除项时其余皆允许。
 func listAllows(list []string, want string) bool {
 	if len(list) == 0 {
 		return true
@@ -298,13 +278,12 @@ func listAllows(list []string, want string) bool {
 	return !positive
 }
 
-// matchesPlatform 判断包是否适用于平台（Runtime 镜像是 glibc 的 Debian）。
+// Runtime 镜像为 glibc Debian。
 func matchesPlatform(m npmVersion, platform string) bool {
 	osName, cpu := platformParts(platform)
 	return listAllows(m.OS, osName) && listAllows(m.CPU, cpu) && listAllows(m.Libc, "glibc")
 }
 
-// collect 解析主包的依赖树：普通依赖全部包含，可选依赖只包含适用于平台且能解析的。扁平放置，同名不同版本时失败。
 func (b *NPMBuilder) collect(ctx context.Context, root npmVersion, platform string) ([]resolvedPackage, error) {
 	limit := b.MaxPackages
 	if limit <= 0 {
@@ -359,7 +338,6 @@ func (b *NPMBuilder) collect(ctx context.Context, root npmVersion, platform stri
 	return out, nil
 }
 
-// binEntry 返回主包 bin 中命令 executable 的路径（相对制品根目录）。
 func binEntry(root npmVersion, executable string) (string, error) {
 	var target string
 	var single string
@@ -388,7 +366,6 @@ func binEntry(root npmVersion, executable string) (string, error) {
 	return entry, nil
 }
 
-// integritySHA512 从 dist.integrity 中取出 sha512 摘要。
 func integritySHA512(integrity string) ([]byte, error) {
 	for _, part := range strings.Fields(integrity) {
 		if b64, ok := strings.CutPrefix(part, "sha512-"); ok {
@@ -404,13 +381,12 @@ func integritySHA512(integrity string) ([]byte, error) {
 	return nil, errors.New("package has no sha512 integrity")
 }
 
-// Build 组装制品并写入 out（tar.gz），返回 SHA-256、大小与清单。出错时 out 中的内容不完整，由调用方丢弃。
 func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer) (BuildResult, error) {
 	if !ValidPlatform(req.Platform) {
 		return BuildResult{}, fmt.Errorf("invalid platform %q", req.Platform)
 	}
 	if b.HTTP == nil {
-		// 默认传输由本次构建独占：复用连接，并在失败或完成时释放空闲连接；不改动共享的 builder。
+		// 独占本次构建的默认传输，避免修改共享 builder 并在结束时释放空闲连接。
 		local := *b
 		local.HTTP = b.client()
 		defer local.HTTP.CloseIdleConnections()
@@ -451,7 +427,7 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 	if !w.files[entry] {
 		return BuildResult{}, fmt.Errorf("entry %s is not in the package", entry)
 	}
-	// 每个包的链接只按字面限制在包目录内；经过其他链接后是否越出制品目录要在全部条目写入后统一检查（与 Inspect 一致）。
+	// 单包仅做字面边界检查，跨链接组合逃逸须在全部条目写入后统一校验。
 	if err := checkTree(w.files, w.links); err != nil {
 		return BuildResult{}, err
 	}
@@ -476,13 +452,10 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 
 type countingWriter struct{ n int64 }
 
-// Write 统计压缩输出字节数，不保留内容。
 func (c *countingWriter) Write(p []byte) (int, error) { c.n += int64(len(p)); return len(p), nil }
 
-// artifactWriter 写制品条目（确定的属主、时间与权限）并记录已写入的文件。
 type artifactWriter struct {
-	tw *tar.Writer
-	// files 是已写入的普通文件；links 是已写入的符号链接与原始目标。
+	tw       *tar.Writer
 	files    map[string]bool
 	links    map[string]string
 	entries  int
@@ -502,7 +475,6 @@ func (w *artifactWriter) file(name string, mode int64, content []byte) error {
 	return err
 }
 
-// addPackage 下载一个包的 tarball，校验 integrity，并把其中的条目改写到 node_modules/<dir>/ 下。
 func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolvedPackage) error {
 	want, err := integritySHA512(p.meta.Dist.Integrity)
 	if err != nil {
@@ -545,7 +517,7 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 		if err != nil {
 			return fmt.Errorf("%s@%s: read tar: %w", p.meta.Name, p.meta.Version, err)
 		}
-		// npm tarball 的第一层目录名任意（通常是 package/），去掉后放到安装目录下。
+		// npm tarball 顶层目录名任意（常为 package/），剥离后写入安装目录。
 		_, rest, ok := strings.Cut(strings.TrimPrefix(hd.Name, "./"), "/")
 		rest = strings.TrimSuffix(rest, "/")
 		if !ok || rest == "" {
@@ -555,14 +527,13 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 		if !RelativeInside(rest) || !RelativeInside(name) {
 			return fmt.Errorf("%s@%s: entry %q escapes the package directory", p.meta.Name, p.meta.Version, hd.Name)
 		}
-		// 与 Inspect 的条目上限一致，避免组装出节点拒绝解压的制品，也限制内存中的条目表。
 		if w.entries++; w.entries > MaxEntries {
 			return errors.New("too many entries in the package")
 		}
 		switch hd.Typeflag {
 		case tar.TypeReg:
 			if _, dup := w.links[name]; w.files[name] || dup {
-				continue // npm 解包时后写入的覆盖先写入的；这里保留第一份，避免制品中出现重复条目
+				continue // 保留首份以防重复条目（与 npm 后覆盖先不同）
 			}
 			if hd.Size < 0 || hd.Size > MaxFileBytes {
 				return fmt.Errorf("%s@%s: entry %q is too large", p.meta.Name, p.meta.Version, rest)
@@ -592,7 +563,6 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 			}
 			w.links[name] = hd.Linkname
 		default:
-			// 目录由解压时按需创建；其他类型（硬链接、设备文件等）npm 也不安装。
 		}
 	}
 	// 读完剩余数据，才能得到整个 tarball 的摘要。

@@ -21,37 +21,24 @@ type PluginState = {
   status: TenantPlugin["status"];
   status_source: TenantPlugin["status_source"];
   platform_status: TenantPlugin["platform_status"];
-  /** D-084 第 91、92 项：租户默认值（缺省为出厂值）与摘要校验结果（缺省 verified）。 */
   tenant_default_status?: "enabled" | "disabled";
   integrity?: "verified" | "digest_mismatch";
-  /** PR E.5：平台按插件的"允许专属管理"（缺省 false）。 */
   allow_dedicated_management?: boolean;
 };
 
-/**
- * 模型网关与模型用量接口的模拟（叠加在 mockApi 之上，后注册的路由先匹配，未处理的请求交回 mockApi）。
- * 与服务端一致：凭据只保存末 4 位、从不在响应中返回；所有可见角色都返回内部估算费用。
- */
 export type GatewayMockState = {
   providers: Provider[];
   accounts: Record<string, Account[]>;
   models: Record<string, Entry[]>;
   groups: Group[];
   revisions: Record<string, Revision[]>;
-  /** 写操作的请求体（按 "METHOD path" 记录），供用例断言。 */
   writes: { key: string; body: Record<string, unknown> }[];
-  /** 所有响应正文，用于断言凭据明文从未返回给前端。 */
   responses: string[];
   llmRequests: { path: string; params: Record<string, string> }[];
-  /** 插件目录：与服务端默认值一致，自有内核启用，外部 connector 未启用。 */
   plugins: Record<PluginKey, PluginState>;
-  /** 后端上报的读取（"连接 ID 种类"），供用例断言不支持的能力不读取。 */
   externalReads: string[];
-  /** 推理 Key 轮换（PR E.7），新的在前；每个操作被查询两次后结束（成功，推理凭据末 4 位变为 rot<n>）。 */
   operations: Operation[];
-  /** 内置供应商预设模板（D-125）。 */
   presets: Preset[];
-  /** 可选覆盖某路由组的模拟冷却状态（按 account_id 记录冷却），供健康面板与冷却重置 E2E 断言（D-125）。 */
   routeCooldowns: Record<
     string,
     {
@@ -61,11 +48,8 @@ export type GatewayMockState = {
       sunk: boolean;
     }
   >;
-  /** 可选覆盖某路由组已发布版本的模拟 Drain 游标（按 revision_id 记录），仅当存在游标时 reset-cooldown 才返回 drain_reset=true（D-125）。 */
   routeDrainCursors: Record<string, string>;
-  /** 模拟 Gateway 在线状态（默认 true）。 */
   gatewayReachable: boolean;
-  /** 模拟当前 Gateway 副本标识（用于 expected_gateway_instance_id 前置校验）。 */
   gatewayInstanceId: string;
 };
 
@@ -83,7 +67,6 @@ const LOCKED: Partial<Record<PluginKey, string>> = {
   sub2api: "0.2.16",
 };
 const VERIFIED = ["inference", "health", "models"];
-// the known issue codes of the server's compatibility records (catalog/compatibility/<plugin_key>.json)
 const KNOWN_ISSUES: Record<PluginKey, string[]> = {
   opengent: [],
   cliproxyapi: [
@@ -105,7 +88,6 @@ const KNOWN_ISSUES: Record<PluginKey, string[]> = {
   ],
 };
 
-/** 外部连接的管理能力与级别（plan §6.1.1，与服务端 connector 的 CapabilityTiers 一致；只列出 inference 级别已实现的读取为可用）。 */
 type Tier = "inference" | "self" | "dedicated";
 const TIERS: Record<Exclude<PluginKey, "opengent">, Record<string, Tier>> = {
   cliproxyapi: {
@@ -172,10 +154,6 @@ const MANAGEMENT = [
   "oauth",
 ];
 
-/**
- * 连接的有效能力（与服务端 domain.EffectiveConnectionCapabilities 一致的简化版本：插件已启用、连接启用）。dedicated 级别要求探测 ok、
- * 平台允许该插件的专属管理且租户已确认（dedicatedAllowed）。
- */
 function providerCapabilities(p: Provider, dedicatedAllowed = false) {
   const native = p.plugin_key === "opengent";
   const tiers = native ? {} : TIERS[p.plugin_key as Exclude<PluginKey, "opengent">];
@@ -216,13 +194,9 @@ function providerCapabilities(p: Provider, dedicatedAllowed = false) {
   };
 }
 
-/**
- * 级别探测（plan §6.1.1）：假的 New API 上管理 PAT 属于用户 42（普通用户），external_scope_ref 为 42 时 ok，否则身份不一致。
- */
 function probeManagement(p: Provider, scope: Provider["management_scope"]) {
   p.management_scope = scope;
   if (scope === "dedicated") {
-    // a global management credential: no backend user to compare
     p.management_identity = "";
     p.management_result = "ok";
     p.management_checked_at = "2026-10-25T08:00:00Z";
@@ -233,7 +207,6 @@ function probeManagement(p: Provider, scope: Provider["management_scope"]) {
   p.management_checked_at = "2026-10-25T08:00:00Z";
 }
 
-/** New API：推理令牌的额度（inference）与普通用户 PAT 的 self 级别读取（只有白名单字段）。 */
 const NAPI_META = {
   source: "backend_reported",
   observed_at: "2026-10-25T08:00:00Z",
@@ -352,9 +325,6 @@ function napiExternal(kind: string, p: Provider, requestId: string | null) {
   }
 }
 
-/**
- * New API（self 级别）的对账报告（usage.reconcile，PR E.6）：后端单位是额度点数，因此不比较费用；差异只有请求 ID、时间、模型与两边的数字。
- */
 function napiReconciliation(from: string, to: string) {
   return {
     ok: true,
@@ -414,7 +384,6 @@ function napiReconciliation(from: string, to: string) {
   };
 }
 
-/** 与服务端 domain.ReconcileDayRange 一致：UTC 日期，结束不晚于今天，起始不晚于结束、不早于今天之前 29 天，范围最多 7 天。 */
 function reconcileRangeError(from: string, to: string): string | null {
   const day = 86_400_000;
   const today = Date.parse(new Date().toISOString().slice(0, 10));
@@ -426,7 +395,6 @@ function reconcileRangeError(from: string, to: string): string | null {
   return null;
 }
 
-/** CLIProxyAPI 在 dedicated 级别上报的账户、额度水位与请求数（只有白名单字段：脱敏标签、供应商、状态）。 */
 const CPA_META = {
   source: "backend_reported",
   observed_at: "2026-10-25T08:00:00Z",
@@ -503,7 +471,6 @@ const CPA_EXTERNAL = {
   },
 };
 
-/** Sub2API 推理 Key 上报的额度 / 用量 / 倍率（只有白名单字段）。 */
 const BACKEND_META = {
   source: "backend_reported",
   observed_at: "2026-10-25T08:00:00Z",
@@ -839,7 +806,6 @@ export async function mockModelGateway(
     },
   };
   let seq = 0;
-  // 与服务端 domain.EffectiveGatewayCapabilities 一致：声明 ∩ 已验证 ∩ 本租户可用。
   const tenantPlugin = (key: PluginKey): TenantPlugin => {
     const st = state.plugins[key];
     const reason =
@@ -920,7 +886,6 @@ export async function mockModelGateway(
     const list = <T>(items: T[]) => json(200, { items });
     let m: RegExpExecArray | null;
 
-    // LLM 用量（读取接口）。
     if (key === "GET /usage/llm" || key === "GET /usage/llm/report") {
       state.llmRequests.push({ path, params: Object.fromEntries(url.searchParams) });
       const from = url.searchParams.get("from") ?? "2026-10-20";
@@ -960,7 +925,6 @@ export async function mockModelGateway(
       });
     }
 
-    // LLM 请求明细：两页（第一页带 next_page_token），按状态筛选；只有元数据。
     if (key === "GET /usage/llm/requests") {
       state.llmRequests.push({ path, params: Object.fromEntries(url.searchParams) });
       const status = url.searchParams.get("status");
@@ -976,7 +940,6 @@ export async function mockModelGateway(
       });
     }
 
-    // 平台插件目录（超级管理员）。
     if (key === "GET /platform/model-gateway/plugins") {
       return list((Object.keys(PLUGIN_IDS) as PluginKey[]).map(platformPlugin));
     }
@@ -988,7 +951,6 @@ export async function mockModelGateway(
       return json(200, platformPlugin(k));
     }
 
-    // 允许专属管理（PR E.5）。
     if (
       (m = /^POST \/platform\/model-gateway\/plugins\/([^/:]+):set-dedicated-management$/.exec(key))
     ) {
@@ -999,7 +961,6 @@ export async function mockModelGateway(
       return json(200, platformPlugin(k));
     }
 
-    // 租户默认值（D-084 第 91 项）：没有设置过的租户随之改变。
     if ((m = /^POST \/platform\/model-gateway\/plugins\/([^/:]+):set-tenant-default$/.exec(key))) {
       const k = pluginByID(m[1]!);
       if (!k) return notFound();
@@ -1014,7 +975,6 @@ export async function mockModelGateway(
       return route.fallback();
     }
 
-    // 本租户的插件目录与启停。
     if (key === "GET /model-gateway/plugins") {
       return list((Object.keys(PLUGIN_IDS) as PluginKey[]).map(tenantPlugin));
     }
@@ -1035,10 +995,8 @@ export async function mockModelGateway(
       return json(200, tenantPlugin(k));
     }
 
-    // 内置预设模板列表（D-125）。
     if (key === "GET /model-gateway/presets") return json(200, { items: state.presets });
 
-    // 供应商配置与外部连接。
     if (key === "GET /model-gateway/providers") return list(state.providers);
     if (key === "POST /model-gateway/providers") {
       const b = body();
@@ -1111,7 +1069,6 @@ export async function mockModelGateway(
       state.providers.push(p);
       return json(201, p);
     }
-    // 推理 Key 轮换（PR E.7）：202 + 操作；能力不可用 409，进行中的轮换 409。
     if ((m = /^POST \/model-gateway\/providers\/([^/:]+):rotate-inference-key$/.exec(key))) {
       const p = state.providers.find((x) => x.id === m![1]);
       if (!p) return notFound();
@@ -1192,7 +1149,6 @@ export async function mockModelGateway(
         addable: [],
       });
     }
-    // 管理通道（plan §6.1.1）：有效能力与后端上报的读取（记录在 llmRequests 之外的 externalReads 中）。
     if ((m = /^GET \/model-gateway\/providers\/([^/]+)\/capabilities$/.exec(key))) {
       const p = state.providers.find((x) => x.id === m![1]);
       return p ? json(200, capsOf(p)) : notFound();
@@ -1308,7 +1264,6 @@ export async function mockModelGateway(
       return json(201, e);
     }
 
-    // 路由组。
     if (key === "GET /model-route-groups") return list(state.groups);
     if (key === "POST /model-route-groups") {
       const b = body();
@@ -1709,7 +1664,6 @@ export async function mockModelGateway(
   return state;
 }
 
-/** 扫描合法 JSON 对象顶层键，检测重复键（与后端 strictJSONObject 保持一致）。 */
 function findDuplicateTopLevelJSONKey(raw: string): string | null {
   const seen = new Set<string>();
   let i = 0;
@@ -1721,7 +1675,7 @@ function findDuplicateTopLevelJSONKey(raw: string): string | null {
   };
   const readString = (): string => {
     const start = i;
-    i += 1; // skip opening quote
+    i += 1;
     while (i < n) {
       const ch = raw[i];
       if (ch === "\\") {

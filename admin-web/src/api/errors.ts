@@ -2,10 +2,6 @@ import { OpenGentApiError } from "@opengent/sdk";
 
 import { i18n } from "~/i18n";
 
-/**
- * 界面上的错误文案（AGENTS.md §4.6）：按 code 映射 common 命名空间的 errors.codes.<CODE>；未登记的错误码显示通用文案，
- * 由调用方另外展示 request_id。网络错误（fetch 抛出 TypeError）单独提示。
- */
 export function errorMessage(err: unknown): string {
   if (err instanceof OpenGentApiError) {
     const key = `common:errors.codes.${err.code}`;

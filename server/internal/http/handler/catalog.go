@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ListAgents 返回 Agent 目录。
 func (a *API) ListAgents(ctx context.Context, _ gen.ListAgentsRequestObject) (gen.ListAgentsResponseObject, error) {
 	agents, err := a.Catalog.ListAgents(ctx)
 	if err != nil {
@@ -21,7 +20,6 @@ func (a *API) ListAgents(ctx context.Context, _ gen.ListAgentsRequestObject) (ge
 	return resp, nil
 }
 
-// GetAgent 返回 Agent 定义。
 func (a *API) GetAgent(ctx context.Context, req gen.GetAgentRequestObject) (gen.GetAgentResponseObject, error) {
 	ag, err := a.Catalog.GetAgent(ctx, req.Agent)
 	if err != nil {
@@ -30,7 +28,6 @@ func (a *API) GetAgent(ctx context.Context, req gen.GetAgentRequestObject) (gen.
 	return gen.GetAgent200JSONResponse(agentDTO(ag)), nil
 }
 
-// UpdateAgent 修改 Agent 定义。
 func (a *API) UpdateAgent(ctx context.Context, req gen.UpdateAgentRequestObject) (gen.UpdateAgentResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -44,7 +41,6 @@ func (a *API) UpdateAgent(ctx context.Context, req gen.UpdateAgentRequestObject)
 	return gen.UpdateAgent200JSONResponse(agentDTO(ag)), nil
 }
 
-// ListAgentVersions 返回 Agent 版本。
 func (a *API) ListAgentVersions(ctx context.Context, req gen.ListAgentVersionsRequestObject) (gen.ListAgentVersionsResponseObject, error) {
 	vs, err := a.Catalog.ListAgentVersions(ctx, req.Agent)
 	if err != nil {
@@ -57,7 +53,6 @@ func (a *API) ListAgentVersions(ctx context.Context, req gen.ListAgentVersionsRe
 	return resp, nil
 }
 
-// CreateAgentVersion 登记 Agent 版本。
 func (a *API) CreateAgentVersion(ctx context.Context, req gen.CreateAgentVersionRequestObject) (gen.CreateAgentVersionResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -71,7 +66,6 @@ func (a *API) CreateAgentVersion(ctx context.Context, req gen.CreateAgentVersion
 	return gen.CreateAgentVersion201JSONResponse(agentVersionDTO(*v)), nil
 }
 
-// ListTenantAgents 返回租户的 Agent 启用与固定版本。
 func (a *API) ListTenantAgents(ctx context.Context, _ gen.ListTenantAgentsRequestObject) (gen.ListTenantAgentsResponseObject, error) {
 	vs, err := a.Catalog.ListTenantAgents(ctx)
 	if err != nil {
@@ -84,7 +78,6 @@ func (a *API) ListTenantAgents(ctx context.Context, _ gen.ListTenantAgentsReques
 	return resp, nil
 }
 
-// UpdateTenantAgent 启用 / 停用 ACP Agent、固定版本或选择内置 Agent 的通道。
 func (a *API) UpdateTenantAgent(ctx context.Context, req gen.UpdateTenantAgentRequestObject) (gen.UpdateTenantAgentResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -101,7 +94,6 @@ func (a *API) UpdateTenantAgent(ctx context.Context, req gen.UpdateTenantAgentRe
 	return gen.UpdateTenantAgent200JSONResponse(tenantAgentDTO(v)), nil
 }
 
-// VerifyAgentVersion 标记为已验证。
 func (a *API) VerifyAgentVersion(ctx context.Context, req gen.VerifyAgentVersionRequestObject) (gen.VerifyAgentVersionResponseObject, error) {
 	v, err := a.Catalog.ChangeAgentVersion(ctx, req.Agent, req.Version, service.AgentVersionOp{Op: "verify"})
 	if err != nil {
@@ -110,7 +102,6 @@ func (a *API) VerifyAgentVersion(ctx context.Context, req gen.VerifyAgentVersion
 	return gen.VerifyAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
 }
 
-// PublishAgentVersion 发布到通道。
 func (a *API) PublishAgentVersion(ctx context.Context, req gen.PublishAgentVersionRequestObject) (gen.PublishAgentVersionResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -122,7 +113,6 @@ func (a *API) PublishAgentVersion(ctx context.Context, req gen.PublishAgentVersi
 	return gen.PublishAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
 }
 
-// DeprecateAgentVersion 弃用版本。
 func (a *API) DeprecateAgentVersion(ctx context.Context, req gen.DeprecateAgentVersionRequestObject) (gen.DeprecateAgentVersionResponseObject, error) {
 	v, err := a.Catalog.ChangeAgentVersion(ctx, req.Agent, req.Version, service.AgentVersionOp{Op: "deprecate"})
 	if err != nil {
@@ -131,7 +121,6 @@ func (a *API) DeprecateAgentVersion(ctx context.Context, req gen.DeprecateAgentV
 	return gen.DeprecateAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
 }
 
-// BlockAgentVersion 拉黑版本。
 func (a *API) BlockAgentVersion(ctx context.Context, req gen.BlockAgentVersionRequestObject) (gen.BlockAgentVersionResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -143,7 +132,6 @@ func (a *API) BlockAgentVersion(ctx context.Context, req gen.BlockAgentVersionRe
 	return gen.BlockAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
 }
 
-// ListRuntimes 返回 Runtime 版本。
 func (a *API) ListRuntimes(ctx context.Context, _ gen.ListRuntimesRequestObject) (gen.ListRuntimesResponseObject, error) {
 	rs, err := a.Catalog.ListRuntimes(ctx)
 	if err != nil {
@@ -156,7 +144,6 @@ func (a *API) ListRuntimes(ctx context.Context, _ gen.ListRuntimesRequestObject)
 	return resp, nil
 }
 
-// CreateRuntime 登记 Runtime 版本。
 func (a *API) CreateRuntime(ctx context.Context, req gen.CreateRuntimeRequestObject) (gen.CreateRuntimeResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -173,7 +160,6 @@ func (a *API) CreateRuntime(ctx context.Context, req gen.CreateRuntimeRequestObj
 	return gen.CreateRuntime201JSONResponse(runtimeDTO(r)), nil
 }
 
-// PublishRuntime 发布 Runtime 版本。
 func (a *API) PublishRuntime(ctx context.Context, req gen.PublishRuntimeRequestObject) (gen.PublishRuntimeResponseObject, error) {
 	dto, err := a.changeRuntime(ctx, req.RuntimeVersion, "publish", "")
 	if err != nil {
@@ -182,7 +168,6 @@ func (a *API) PublishRuntime(ctx context.Context, req gen.PublishRuntimeRequestO
 	return gen.PublishRuntime200JSONResponse(dto), nil
 }
 
-// SetDefaultRuntime 设为默认版本。
 func (a *API) SetDefaultRuntime(ctx context.Context, req gen.SetDefaultRuntimeRequestObject) (gen.SetDefaultRuntimeResponseObject, error) {
 	override := gen.RuntimeVerificationOverride{}
 	if req.Body != nil {
@@ -195,7 +180,6 @@ func (a *API) SetDefaultRuntime(ctx context.Context, req gen.SetDefaultRuntimeRe
 	return gen.SetDefaultRuntime200JSONResponse(dto), nil
 }
 
-// DeprecateRuntime 弃用 Runtime 版本。
 func (a *API) DeprecateRuntime(ctx context.Context, req gen.DeprecateRuntimeRequestObject) (gen.DeprecateRuntimeResponseObject, error) {
 	dto, err := a.changeRuntime(ctx, req.RuntimeVersion, "deprecate", "")
 	if err != nil {
@@ -204,7 +188,6 @@ func (a *API) DeprecateRuntime(ctx context.Context, req gen.DeprecateRuntimeRequ
 	return gen.DeprecateRuntime200JSONResponse(dto), nil
 }
 
-// BlockRuntime 拉黑 Runtime 版本。
 func (a *API) BlockRuntime(ctx context.Context, req gen.BlockRuntimeRequestObject) (gen.BlockRuntimeResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -252,7 +235,6 @@ func tenantAgentDTO(v service.TenantAgentView) gen.TenantAgent {
 	return out
 }
 
-// GetAgentPackageSettings 返回 Agent 制品的平台设置（需求文档 §9.7）。
 func (a *API) GetAgentPackageSettings(ctx context.Context, _ gen.GetAgentPackageSettingsRequestObject) (gen.GetAgentPackageSettingsResponseObject, error) {
 	s, err := a.Catalog.GetAgentPackageSettings(ctx)
 	if err != nil {
@@ -261,7 +243,6 @@ func (a *API) GetAgentPackageSettings(ctx context.Context, _ gen.GetAgentPackage
 	return gen.GetAgentPackageSettings200JSONResponse(agentPackageSettingsDTO(s)), nil
 }
 
-// UpdateAgentPackageSettings 修改 Agent 制品的平台设置。
 func (a *API) UpdateAgentPackageSettings(ctx context.Context, req gen.UpdateAgentPackageSettingsRequestObject) (gen.UpdateAgentPackageSettingsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -361,7 +342,6 @@ func agentArtifactDTO(a service.AgentArtifactView) gen.AgentArtifact {
 	}
 }
 
-// FetchAgentArtifacts 拉取制品（需求文档 §9.3）。
 func (a *API) FetchAgentArtifacts(ctx context.Context, req gen.FetchAgentArtifactsRequestObject) (gen.FetchAgentArtifactsResponseObject, error) {
 	var platforms []string
 	force := false
@@ -380,7 +360,6 @@ func (a *API) FetchAgentArtifacts(ctx context.Context, req gen.FetchAgentArtifac
 	return gen.FetchAgentArtifacts202JSONResponse(agentVersionDTO(*v)), nil
 }
 
-// UploadAgentArtifact 上传制品（需求文档 §9.3"内网环境支持手动上传"）。
 func (a *API) UploadAgentArtifact(ctx context.Context, req gen.UploadAgentArtifactRequestObject) (gen.UploadAgentArtifactResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -418,7 +397,6 @@ func runtimeFeatures(in *[]gen.RuntimeFeature) []string {
 	return out
 }
 
-// GetTenantAgentPackagePolicy 返回租户的 Agent 制品策略（第 243、249、250 项）。
 func (a *API) GetTenantAgentPackagePolicy(ctx context.Context, _ gen.GetTenantAgentPackagePolicyRequestObject) (gen.GetTenantAgentPackagePolicyResponseObject, error) {
 	p, err := a.Catalog.GetTenantAgentPackagePolicy(ctx)
 	if err != nil {
@@ -427,7 +405,6 @@ func (a *API) GetTenantAgentPackagePolicy(ctx context.Context, _ gen.GetTenantAg
 	return gen.GetTenantAgentPackagePolicy200JSONResponse(tenantAgentPackagePolicyDTO(p)), nil
 }
 
-// UpdateTenantAgentPackagePolicy 修改租户的 Agent 制品策略。
 func (a *API) UpdateTenantAgentPackagePolicy(ctx context.Context, req gen.UpdateTenantAgentPackagePolicyRequestObject) (gen.UpdateTenantAgentPackagePolicyResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

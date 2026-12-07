@@ -30,7 +30,6 @@ it("shows image usage against the tenant limits", async () => {
     </QueryClientProvider>,
   );
   expect(await screen.findByText("3 / 10")).toBeVisible();
-  // 镜像存储没有上限：显示用量与"不限"。
   expect(screen.getByText(/^5 \//)).toBeVisible();
   expect(screen.getByText("25 / 600")).toBeVisible();
   expect(screen.getByText(/本月构建分钟自 .*2026.*起统计/)).toBeVisible();

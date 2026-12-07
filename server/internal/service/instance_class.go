@@ -17,18 +17,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// InstanceClassService 管理租户的实例规格（需求文档 §6.6、§10.2.6；M1b 任务 G1）。
 type InstanceClassService struct {
 	store Store
 	audit *audit.Recorder
 }
 
-// NewInstanceClassService 创建 InstanceClassService。
 func NewInstanceClassService(s Store, rec *audit.Recorder) *InstanceClassService {
 	return &InstanceClassService{store: s, audit: rec}
 }
 
-// seedInstanceClasses 为租户写入默认规格（新租户初始化，或已有租户第一次读取规格时补齐）。幂等，可并发调用。
 func seedInstanceClasses(ctx context.Context, q *sqlc.Queries, tenantID string) error {
 	n, err := q.CountInstanceClasses(ctx, tenantID)
 	if err != nil || n > 0 {
@@ -47,7 +44,6 @@ func seedInstanceClasses(ctx context.Context, q *sqlc.Queries, tenantID string) 
 	return nil
 }
 
-// resolveInstanceClass 返回项目中可用的规格：key 为空时为租户默认规格；规格不存在或未对该项目开放时 INVALID_ARGUMENT。
 func resolveInstanceClass(ctx context.Context, q *sqlc.Queries, tenantID, projectID, key string) (sqlc.InstanceClass, error) {
 	if err := seedInstanceClasses(ctx, q, tenantID); err != nil {
 		return sqlc.InstanceClass{}, err
@@ -71,8 +67,6 @@ func classResources(c sqlc.InstanceClass) domain.InstanceClass {
 	return domain.InstanceClass{Key: c.Key, CPUMillis: c.CpuMillis, MemoryBytes: c.MemoryBytes, DiskBytes: c.DiskBytes}
 }
 
-// List 返回租户的实例规格；projectID 非空时只返回该项目可用的规格（调用者须能看到该项目）。
-// 租户管理员可以看到全部规格；其他成员必须指定项目。
 func (s *InstanceClassService) List(ctx context.Context, projectID string) ([]InstanceClassView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -105,7 +99,6 @@ func (s *InstanceClassService) List(ctx context.Context, projectID string) ([]In
 	return newInstanceClassViews(rows), nil
 }
 
-// InstanceClassInput 是新建或修改规格的参数。
 type InstanceClassInput struct {
 	Key                string
 	Name               string
@@ -138,7 +131,6 @@ func (in *InstanceClassInput) normalize() error {
 	return nil
 }
 
-// manage 校验 InstanceClassManage 后在租户作用域的事务中执行 fn。
 func (s *InstanceClassService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID string) error) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -158,7 +150,6 @@ func (s *InstanceClassService) manage(ctx context.Context, fn func(q *sqlc.Queri
 	return nil
 }
 
-// validateClass 校验规格内容与可用项目；租户最低沙箱等级来自租户安全策略。
 func validateClass(ctx context.Context, q *sqlc.Queries, tenantID string, in InstanceClassInput) error {
 	minLevel, err := tenantMinSandboxLevel(ctx, q, tenantID)
 	if err != nil {
@@ -191,7 +182,6 @@ func validateClass(ctx context.Context, q *sqlc.Queries, tenantID string, in Ins
 	return nil
 }
 
-// Create 新建规格（租户管理员）。
 func (s *InstanceClassService) Create(ctx context.Context, in InstanceClassInput) (InstanceClassView, error) {
 	if err := in.normalize(); err != nil {
 		return InstanceClassView{}, err
@@ -232,7 +222,6 @@ func (s *InstanceClassService) Create(ctx context.Context, in InstanceClassInput
 	return out, err
 }
 
-// Update 修改规格（租户管理员）。key 不能修改；已有实例保留创建时的资源。Default 为 true 时设为租户默认规格。
 func (s *InstanceClassService) Update(ctx context.Context, id string, in InstanceClassInput) (InstanceClassView, error) {
 	if err := in.normalize(); err != nil {
 		return InstanceClassView{}, err
@@ -285,7 +274,6 @@ func (s *InstanceClassService) Update(ctx context.Context, id string, in Instanc
 	return out, err
 }
 
-// Delete 删除规格（租户管理员）。默认规格不能删除；已有实例保留创建时的资源。
 func (s *InstanceClassService) Delete(ctx context.Context, id string) error {
 	return s.manage(ctx, func(q *sqlc.Queries, tenantID string) error {
 		cur, err := q.GetInstanceClass(ctx, sqlc.GetInstanceClassParams{TenantID: tenantID, ID: id})
@@ -307,7 +295,6 @@ func (s *InstanceClassService) Delete(ctx context.Context, id string) error {
 	})
 }
 
-// tenantMinSandboxLevel 返回租户安全策略中的最低沙箱等级。
 func tenantMinSandboxLevel(ctx context.Context, q *sqlc.Queries, tenantID string) (string, error) {
 	raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 	if err != nil {

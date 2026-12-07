@@ -52,7 +52,6 @@ type MembersTableProps = {
 };
 type InvitationsTableProps = { tenant: string };
 
-/** 租户用户（需求文档 §10.2.10）：成员列表、邀请、修改租户角色、停用 / 恢复；待接受的邀请。 */
 export function UsersPage({ tenant, tab, cursor }: UsersPageProps) {
   const { t } = useTranslation(["users", "nav", "common"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/users" });

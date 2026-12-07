@@ -20,11 +20,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/egress"
 )
 
-// EgressPolicyKey 是策略 ConfigMap 中保存策略文件的键（与 Operator 一致）。
 const EgressPolicyKey = "policy.json"
 
-// egressKubernetes 是出站代理在 K8s 中运行时（Operator Chart 的 DaemonSet，M2 N1）访问 API Server 的部分：读取自身 Service
-// 的 ClusterIP 作为 DNS 应答地址，watch 策略 ConfigMap。
 type egressKubernetes struct {
 	client kubernetes.Interface
 }
@@ -49,7 +46,7 @@ func splitRef(ref string) (namespace, name string, err error) {
 	return namespace, name, nil
 }
 
-// serviceIP 读取 Service 的 ClusterIP（Service 与 DaemonSet 同一个 Helm 版本创建，启动时可能尚未分配，重试）。
+// Service 与 DaemonSet 同 Helm release 创建，启动初期 ClusterIP 可能尚未分配，需重试。
 func (k *egressKubernetes) serviceIP(ctx context.Context, ref string, logger *slog.Logger) (netip.Addr, error) {
 	ns, name, err := splitRef(ref)
 	if err != nil {
@@ -74,7 +71,6 @@ func (k *egressKubernetes) serviceIP(ctx context.Context, ref string, logger *sl
 	}
 }
 
-// watchPolicy 跟随策略 ConfigMap：每次变化都重新建表；内容无效时保留原有规则并记录（与策略文件的热加载一致）。
 func (k *egressKubernetes) watchPolicy(ctx context.Context, ref string, tables *egress.Tables, logger *slog.Logger) error {
 	ns, name, err := splitRef(ref)
 	if err != nil {

@@ -47,10 +47,8 @@ type Target = components["schemas"]["Target"];
 type Token = components["schemas"]["RegistrationToken"];
 type Step = "type" | "basics" | "visibility" | "install";
 const STEPS: Step[] = ["type", "basics", "visibility", "install"];
-/** 沙箱平台需要可用驱动；SSH 主机以 systemd 服务运行实例（需求文档 §8.5.3）。 */
 const TYPES = ["docker", "kubernetes", "sandbox", "ssh"] as const;
 type TargetType = (typeof TYPES)[number];
-/** 资源池只接受 Docker 与 K8s（需求文档 §6.8.7）；资源池机器不分项目，没有可见范围这一步。 */
 const POOL_TYPES: readonly TargetType[] = ["docker", "kubernetes"];
 const POOL_STEPS: Step[] = ["type", "basics", "install"];
 
@@ -58,15 +56,10 @@ type ConnectTargetWizardProps = {
   tenant: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 为已有机器添加节点：跳过前三步，直接生成安装命令。 */
   existing?: Target;
-  /** 接入平台资源池机器（tenant 为 POOL_TENANT）：只能选 Docker / K8s，没有可见范围，完成后留在资源池页。 */
   pool?: boolean;
 };
 
-/**
- * 接入向导（需求文档 §10.2.2）：选择类型 → 基本信息 → 可见范围 → 生成安装命令并等待节点注册（已连接、节点就绪）。
- */
 export function ConnectTargetWizard({
   tenant,
   open,
@@ -79,7 +72,6 @@ export function ConnectTargetWizard({
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>(existing ? "install" : "type");
   const [type, setType] = useState<TargetType>("docker");
-  // K8s 的接入方式（需求文档 §8.3.1）：agent 为模式 A（Operator 安装命令），api 为模式 B（填写集群凭据）。
   const [accessMode, setAccessMode] = useState<"agent" | "api">("agent");
   const [credentialOk, setCredentialOk] = useState(false);
   const [installMethod, setInstallMethod] = useState<"manual" | "ssh">("manual");
@@ -121,7 +113,6 @@ export function ConnectTargetWizard({
           body: {
             name: name.trim(),
             type,
-            // 资源池机器至少 gVisor（服务端同样会提升）。
             min_sandbox_level: pool ? "gvisor" : "standard",
             labels: labels.labels,
             access_mode: type === "kubernetes" ? accessMode : "agent",
@@ -136,7 +127,6 @@ export function ConnectTargetWizard({
           body: visibility,
         });
       }
-      // API 直连与沙箱平台不注册节点：下一步填写凭据。
       if (created.access_mode === "api" || created.type === "sandbox") return null;
       return api.targets.createRegistrationToken({
         path: { target: created.id },
@@ -278,7 +268,6 @@ export function ConnectTargetWizard({
         {step === "type" && type === "ssh" ? (
           <p className="text-xs text-muted-foreground">{t("machines:trustedHost.description")}</p>
         ) : null}
-        {/* 资源池只接入 Agent 模式（Operator），没有 API 直连。 */}
         {step === "type" && type === "kubernetes" && !pool ? (
           <Field>
             <FieldLabel>{t("machines:k8sApi.accessMode")}</FieldLabel>

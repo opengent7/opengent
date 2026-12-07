@@ -14,12 +14,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// buildLogPollInterval 是跟随日志时查询新分块的间隔（构建机约每秒上报一次）。
 const buildLogPollInterval = time.Second
 
 func intPtr(v int) *int { return &v }
 
-// CancelCustomImageBuild 取消构建。
 func (a *API) CancelCustomImageBuild(ctx context.Context, req gen.CancelCustomImageBuildRequestObject) (gen.CancelCustomImageBuildResponseObject, error) {
 	v, err := a.CustomImages.CancelBuild(ctx, req.Build)
 	if err != nil {
@@ -39,7 +37,6 @@ func logPageDTO(p service.BuildLogPage) gen.CustomImageBuildLogPage {
 	return out
 }
 
-// GetCustomImageBuildLogs 返回构建日志：默认 JSON 分页，follow=true 时为 SSE（续传位置取 Last-Event-ID 或 after_seq）。
 func (a *API) GetCustomImageBuildLogs(ctx context.Context, req gen.GetCustomImageBuildLogsRequestObject) (gen.GetCustomImageBuildLogsResponseObject, error) {
 	after := -1
 	if req.Params.AfterSeq != nil {
@@ -100,7 +97,7 @@ func (a *API) GetCustomImageBuildLogs(ctx context.Context, req gen.GetCustomImag
 				return
 			}
 			if len(page.Items) > 0 {
-				continue // 还有积压，立即读下一页
+				continue
 			}
 			if time.Since(lastWrite) >= heartbeatInterval {
 				if _, err := io.WriteString(pw, ": heartbeat\n\n"); err != nil {

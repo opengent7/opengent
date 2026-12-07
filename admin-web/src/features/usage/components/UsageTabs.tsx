@@ -8,7 +8,6 @@ type UsageTabsProps = {
   onChange: (view: UsageView) => void;
 };
 
-/** 资源用量与模型用量的切换；只能看到其中一种时不显示。 */
 export function UsageTabs({ view, onChange }: UsageTabsProps) {
   const { t } = useTranslation("usage");
   return (

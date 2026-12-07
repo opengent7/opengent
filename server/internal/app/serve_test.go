@@ -22,7 +22,7 @@ func TestServeGRPCReportsUnexpectedExit(t *testing.T) {
 	}
 	stop, errc := serveGRPC(grpc.NewServer(), lis, "test", quietLogger)
 	defer stop()
-	_ = lis.Close() // 监听被意外关闭
+	_ = lis.Close()
 	select {
 	case err := <-errc:
 		if err == nil {
@@ -48,7 +48,6 @@ func TestServeGRPCStopIsNotAnError(t *testing.T) {
 	}
 }
 
-// 长连接流（例如节点的 Connect）不会因 GracefulStop 发出的 GOAWAY 结束：停止函数必须在宽限期后强制关闭，不能让进程挂住。
 func TestServeGRPCStopIsBoundedWithOpenStreams(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

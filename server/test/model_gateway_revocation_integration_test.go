@@ -1,9 +1,5 @@
 //go:build integration
 
-// 模型请求的撤销与负向流程（M6 L 阶段 4 第 2、4 步，plan-model-gateway-plugins.md §9）：实例以实例证书经代换监听访问模型网关
-// `/m/` 与凭据代换 `/p/`，Gateway 每次请求查库校验。覆盖实例停止 / 休眠 / 删除、证书取代、成员（账号与租户成员关系）停用、
-// 移出项目、项目归档、路由组停用与项目移出路由组范围、供应商移出项目、唤醒与断线后恢复；被拒绝的请求不到达上游，并写入
-// denied 账本事件。撤销在变更提交后的下一个请求立即生效，不等实例停止完成。
 package test
 
 import (
@@ -56,7 +52,6 @@ func TestModelGatewayRevocation(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	// 凭据代换的模型供应商（只允许 p1）与模型网关的路由组（只允许 p1）。
 	r := c.do(http.MethodPost, "/model-providers", map[string]any{
 		"type": "openai", "name": "revoke", "base_url": upstream.URL + "/v1", "api_key": "sk-REVOKE-PROVIDER-KEY",
 		"models": []map[string]any{{"slug": "gpt-test"}}, "allowed_project_ids": []string{w.p1},
@@ -202,7 +197,6 @@ func TestModelGatewayRevocation(t *testing.T) {
 			}
 		}
 	}
-	// expectBoth 断言 `/m/` 与 `/p/` 的状态码；拒绝时上游不被调用。
 	expectBoth := func(what string, id *runtimeagent.Identity, gatewayStatus, substituteStatus int) {
 		t.Helper()
 		for _, tc := range []struct {
@@ -231,10 +225,8 @@ func TestModelGatewayRevocation(t *testing.T) {
 	memberID := mustUserID(t, c, w.memberA)
 	ok, denied := http.StatusOK, http.StatusForbidden
 
-	// 0. 基线。
 	inst, identity := newInstance(memberID)
 	expectBoth("baseline", identity, ok, ok)
-	// 只开放推理端点：Batches、Files、Fine-tuning、已存 Responses 等即使带着合法的 model 也在调用上游之前 404。
 	client, err := identity.CredentialClient("localhost", "")
 	if err != nil {
 		t.Fatal(err)
@@ -264,13 +256,11 @@ func TestModelGatewayRevocation(t *testing.T) {
 		t.Fatalf("non-inference endpoints reached the upstream %d times", n)
 	}
 
-	// 1. 实例停止：排空中（stopping）也立即拒绝模型请求，停止后保持拒绝。
 	setState(inst, "stopping")
 	expectBoth("stopping (drain)", identity, denied, denied)
 	setState(inst, "stopped")
 	expectBoth("stopped", identity, denied, denied)
 
-	// 2. 休眠与唤醒：休眠中拒绝；唤醒（waking / running）后同一实例证书恢复可用。
 	setState(inst, "hibernated")
 	expectBoth("hibernated", identity, denied, denied)
 	setState(inst, "waking")
@@ -278,7 +268,6 @@ func TestModelGatewayRevocation(t *testing.T) {
 	setState(inst, "running")
 	expectBoth("woken", identity, ok, ok)
 
-	// 3. 证书取代（续期或唤醒后重新兑换）：旧证书立即被拒。
 	inst3, identity3 := newInstance(memberID)
 	oldClient, _ := identity3.CredentialClient("localhost", "")
 	before, _ := identity3.Certificate()
@@ -293,8 +282,6 @@ func TestModelGatewayRevocation(t *testing.T) {
 	}
 	expectBoth("superseded certificate", identity3, denied, denied)
 
-	// 4. 成员访问条件（直接改库，实例保持 running，证明是每次请求的检查而不是实例停止）：账号停用、租户成员停用、移出项目、
-	// 项目归档，恢复后可用。
 	for _, tc := range []struct {
 		name, revoke, restore string
 		scope                 store.Scope
@@ -332,7 +319,6 @@ func TestModelGatewayRevocation(t *testing.T) {
 		expectBoth(tc.name+" restored", identity, ok, ok)
 	}
 
-	// 5. 经管理接口停用成员 / 移出项目：同一事务请求停止实例，下一个请求立即被拒（不等停止完成）。
 	disabledUser := createRevocationMember(t, w, "rv-disabled")
 	_, identityD := newInstance(disabledUser)
 	expectBoth("member before disable", identityD, ok, ok)
@@ -345,7 +331,6 @@ func TestModelGatewayRevocation(t *testing.T) {
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+removedUser, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	expectBoth("member removed via API", identityR, denied, denied)
 
-	// 6. 路由解绑：路由组停用、项目移出路由组范围只影响 `/m/`（404，与不存在的模型相同）；供应商移出项目只影响 `/p/`。
 	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+groupID, map[string]any{"status": "disabled"}, bearer(w.adminA), h), http.StatusOK, "")
 	expectBoth("route group disabled", identity, http.StatusNotFound, ok)
 	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+groupID, map[string]any{"status": "published"}, bearer(w.adminA), h), http.StatusOK, "")
@@ -358,7 +343,6 @@ func TestModelGatewayRevocation(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+substituteID, map[string]any{"allowed_project_ids": []string{w.p1}}, bearer(w.adminA), h), http.StatusOK, "")
 	expectBoth("provider restored", identity, ok, ok)
 
-	// 7. 断线：Gateway 的代换监听停止时请求失败（不回退到其他凭据）；恢复后同一实例证书重新连接即可使用。
 	stop()
 	if _, err := try(identity, true); err == nil {
 		t.Fatal("a request must fail while the gateway is down")
@@ -366,13 +350,11 @@ func TestModelGatewayRevocation(t *testing.T) {
 	stop = serve()
 	expectBoth("reconnected", identity, ok, ok)
 
-	// 8. 实例删除：进入 delete_pending（可撤销删除的保留期）后立即拒绝，清除后同样拒绝。
 	setState(inst, "delete_pending")
 	expectBoth("delete pending", identity, denied, denied)
 	setState(inst, "purged")
 	expectBoth("purged", identity, denied, denied)
 
-	// 账本：被拒绝的请求记 denied，正文不进入账本（没有可承载正文的列，见 TestCredentialSubstitution）。
 	var deniedEvents int
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM llm_usage_events WHERE tenant_id = $1 AND instance_id = $2 AND status = 'denied'`,
@@ -385,7 +367,6 @@ func TestModelGatewayRevocation(t *testing.T) {
 	}
 }
 
-// createRevocationMember 在租户 A 中创建一个成员并加入 p1（项目成员）。
 func createRevocationMember(t *testing.T, w world, name string) string {
 	t.Helper()
 	ctx := context.Background()

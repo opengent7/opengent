@@ -25,9 +25,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// TestInstanceTunnel 覆盖实例主动隧道（M2 U3）：控制面签发一次性引导令牌，实例内的 Runtime Agent（真实的隧道客户端）
-// 换取只对本实例有效的证书并连入 Tunnel Hub；没有节点的实例经它被 Gateway 访问。负向：令牌重用与过期被拒绝、旧证书
-// 被取代后无法连接、实例删除后会话结束且不能重连。
 func TestInstanceTunnel(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -35,7 +32,6 @@ func TestInstanceTunnel(t *testing.T) {
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	memberID := mustUserID(t, c, w.memberA)
 
-	// 没有节点的运行中实例（沙箱平台等 API 型目标上的实例形态）。
 	instID := ids.New(ids.Instance)
 	err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
 		if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
@@ -131,7 +127,6 @@ func TestInstanceTunnel(t *testing.T) {
 		if _, err := lp.hub.OpenStream(octx, instID, ids.New(ids.Instance), 7443); err == nil {
 			t.Fatal("an instance tunnel opened a stream to another instance")
 		}
-		// 实例隧道不接受生命周期指令。
 		if err := lp.hub.Send(octx, instID, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{InstanceId: instID}}}); err == nil {
 			t.Fatal("a lifecycle command was sent over an instance tunnel")
 		}
@@ -155,7 +150,7 @@ func TestInstanceTunnel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := enroll(bootstrap(issuer)[service.EnvTunnelToken]); err != nil { // 新的启动签发了新证书
+		if _, err := enroll(bootstrap(issuer)[service.EnvTunnelToken]); err != nil {
 			t.Fatal(err)
 		}
 		if err := service.NewInstanceTunnelService(db, clock.Real{}, install, discard).InstanceConnected(ctx, instID, old.Cert.Leaf.SerialNumber.Text(16)); err == nil {

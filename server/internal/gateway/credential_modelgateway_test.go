@@ -22,24 +22,21 @@ import (
 )
 
 const (
-	mgKeyA = "sk-ant-FAKE-ACCOUNT-A-0001"
-	mgKeyB = "sk-ant-FAKE-ACCOUNT-B-0002"
-	// mgPrompt carries SECRET_ markers in every part that is content, never metadata.
+	mgKeyA   = "sk-ant-FAKE-ACCOUNT-A-0001"
+	mgKeyB   = "sk-ant-FAKE-ACCOUNT-B-0002"
 	mgPrompt = `{"model":"claude-slug","stream":true,"max_tokens":64,"system":"SECRET_SYSTEM",` +
 		`"messages":[{"role":"user","content":"SECRET_PROMPT"}],"metadata":{"user_id":"SECRET_META"}}`
 )
 
-// fakeRoutes is a ModelRouteResolver over one published group of one connection with two accounts.
 type fakeRoutes struct {
 	mu       sync.Mutex
 	base     *url.URL
 	protocol wire.Protocol
 	tenant   string
 	project  string
-	keys     map[string]string // account → key
+	keys     map[string]string
 	calls    []string
-	// price is the member's catalog price (nil: unpriced).
-	price *ModelPriceSnapshot
+	price    *ModelPriceSnapshot
 }
 
 func (f *fakeRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model string) (ModelRoute, error) {
@@ -72,8 +69,6 @@ type upstreamSeen struct {
 	key, path, model string
 }
 
-// mgUpstream is a fake Anthropic upstream: the account whose key is in fail answers 429 with an error body
-// carrying a SECRET_ marker; the others stream the fixture.
 func mgUpstream(t *testing.T, fail map[string]bool) (*httptest.Server, chan upstreamSeen) {
 	t.Helper()
 	fixture, err := os.ReadFile("../modelgateway/testdata/anthropic_messages.sse")
@@ -145,7 +140,6 @@ func nextEvent(t *testing.T, sink *fakeUsageSink) ModelRequestEvent {
 	return ModelRequestEvent{}
 }
 
-// assertNoLeak checks that no content marker and no upstream key reached the response, logs or events.
 func assertNoLeak(t *testing.T, e *credEnv, values ...any) {
 	t.Helper()
 	all := e.logs.String()
@@ -159,9 +153,6 @@ func assertNoLeak(t *testing.T, e *credEnv, values ...any) {
 	}
 }
 
-// TestCredentialProxyModelGatewayPath 覆盖 `/m/{protocol}/…` 的开关、鉴权与路由解析：开关关闭时与未知路径一样 404，不鉴权、
-// 不记账；开启时以实例证书鉴权（拒绝 403），按请求的 model 解析路由组（不存在或不允许该项目 404），都写一条路径类别为
-// model_gateway 的账本事件；正文与 Key 不进入事件、日志与响应。
 func TestCredentialProxyModelGatewayPath(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -171,8 +162,8 @@ func TestCredentialProxyModelGatewayPath(t *testing.T) {
 		path    string
 		body    string
 		status  int
-		code    string // 错误码；为空表示纯文本 404
-		event   string // 账本事件的 status；为空表示不记
+		code    string
+		event   string
 	}{
 		{name: "disabled", path: "/m/anthropic/v1/messages", status: http.StatusNotFound},
 		{name: "disabled unknown protocol", path: "/m/gemini/v1/x", status: http.StatusNotFound},
@@ -226,7 +217,6 @@ func TestCredentialProxyModelGatewayPath(t *testing.T) {
 			ev := nextEvent(t, sink)
 			if ev.ProtocolPath != "model_gateway" || ev.Status != tc.event || int(ev.StatusCode) != tc.status || ev.ProviderID != "" ||
 				ev.TenantID != "tnt_x" || ev.InstanceID != e.instance || ev.AccountID != "" ||
-				// OpenGent's own error is not an upstream first byte; the protocol comes from /m/{protocol}
 				ev.HasFirstByte || ev.FirstByteMS != 0 || !strings.HasPrefix(tc.path, "/m/"+ev.ClientProtocol+"/") {
 				t.Fatalf("event %+v", ev)
 			}
@@ -240,8 +230,6 @@ func TestCredentialProxyModelGatewayPath(t *testing.T) {
 	}
 }
 
-// TestModelGatewayRoutesAndMeters 覆盖同协议与跨协议调用：路由选择第一个账户，上游收到该账户的 Key 与后端模型名（不收到占位
-// 凭据），账本事件带路由组、版本、连接、账户、请求与回答的模型、响应 ID 与 Token。
 func TestModelGatewayRoutesAndMeters(t *testing.T) {
 	cases := []struct {
 		name, path string
@@ -283,7 +271,6 @@ func TestModelGatewayRoutesAndMeters(t *testing.T) {
 				ev.FirstByteMS > ev.LatencyMS {
 				t.Fatalf("event %+v\nwant %+v", ev, want)
 			}
-			// the answer's own content reaches the client, but never the logs or the event
 			if !strings.Contains(raw, "SECRET_ANSWER_TEXT") {
 				t.Fatalf("the reply must reach the client: %s", raw)
 			}
@@ -292,8 +279,6 @@ func TestModelGatewayRoutesAndMeters(t *testing.T) {
 	}
 }
 
-// TestModelGatewayFailsOverBeforeTheFirstByte：第一个账户 429 时在首字节之前换到第二个账户；第一个账户冷却，下一个请求直接用
-// 第二个；全部账户失败时按协议写固定错误（429 + Retry-After），不回显上游错误正文。
 func TestModelGatewayFailsOverBeforeTheFirstByte(t *testing.T) {
 	e, _, seen, sink := newModelGatewayEnv(t, wire.Anthropic, map[string]bool{mgKeyA: true})
 	status, raw := mgPost(t, e, "/m/anthropic/v1/messages", mgPrompt)
@@ -306,7 +291,6 @@ func TestModelGatewayFailsOverBeforeTheFirstByte(t *testing.T) {
 	if ev := nextEvent(t, sink); ev.AccountID != "mga_b" || ev.Status != "succeeded" || ev.UsageStatus != "complete" {
 		t.Fatalf("event %+v", ev)
 	}
-	// a rests after its 429 (Retry-After 120s): b goes first
 	if status, _ := mgPost(t, e, "/m/anthropic/v1/messages", mgPrompt); status != http.StatusOK {
 		t.Fatalf("second request: %d", status)
 	}
@@ -315,7 +299,6 @@ func TestModelGatewayFailsOverBeforeTheFirstByte(t *testing.T) {
 	}
 	nextEvent(t, sink)
 
-	// every account rate limited
 	e2, _, seen2, sink2 := newModelGatewayEnv(t, wire.Anthropic, map[string]bool{mgKeyA: true, mgKeyB: true})
 	req, _ := http.NewRequest(http.MethodPost, e2.srv.URL+"/m/anthropic/v1/messages", strings.NewReader(mgPrompt))
 	resp, err := e2.client.Do(req)
@@ -338,7 +321,6 @@ func TestModelGatewayFailsOverBeforeTheFirstByte(t *testing.T) {
 	assertNoLeak(t, e2, string(b), ev)
 }
 
-// TestCredentialProxyModelGatewayKeepsSubstitution：开启模型网关后 `/p/` 代换照旧，`/m/` 与 `/p/` 共用按实例限流。
 func TestCredentialProxyModelGatewayKeepsSubstitution(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Api-Key") != testKey {
@@ -355,7 +337,7 @@ func TestCredentialProxyModelGatewayKeepsSubstitution(t *testing.T) {
 		status int
 	}{
 		{"/p/mdp_1/v1/messages", http.StatusTeapot},
-		{"/m/anthropic/v1/messages", http.StatusBadRequest}, // no model in the body
+		{"/m/anthropic/v1/messages", http.StatusBadRequest},
 		{"/m/anthropic/v1/messages", http.StatusTooManyRequests},
 	} {
 		resp, err := e.client.Post(e.srv.URL+tc.path, "application/json", strings.NewReader("{}"))

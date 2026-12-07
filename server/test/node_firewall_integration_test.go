@@ -39,8 +39,6 @@ func TestNodeFirewallIncidentNotificationsAndRecovery(t *testing.T) {
 	otherTenantAdminID := mustUserID(t, c, w.memberB)
 	superID := mustUserID(t, c, w.super)
 
-	// Make tenant B's existing user an administrator so the recipient check proves
-	// both role and tenant boundaries, while tenant A's member and auditor remain non-admins.
 	ctx := context.Background()
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE memberships SET role = 'tenant_admin' WHERE tenant_id = $1 AND user_id = $2`,
@@ -74,8 +72,6 @@ func TestNodeFirewallIncidentNotificationsAndRecovery(t *testing.T) {
 		t.Fatalf("unhealthy node remained schedulable: %d candidates", got)
 	}
 
-	// A heartbeat without host_firewall cannot prove either health or failure.
-	// It becomes unknown/fail-closed while retaining the incident for a later recovery.
 	sendNodeMessage(t, lp, nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{
 		Heartbeat: &tunnelv1.Heartbeat{},
 	}})
@@ -127,9 +123,6 @@ func TestNodeFirewallIncidentNotificationsAndRecovery(t *testing.T) {
 		t.Fatalf("second failure state: %+v", afterSecondFailure)
 	}
 
-	// Across a reconnect the current failure snapshot may arrive before older
-	// queued transitions. Neither the stale failure nor its recovery may replace
-	// or clear the newer incident.
 	reconnectNode(t, lp, nodeID)
 	sendNodeMessage(t, lp, nodeID, secondFailure)
 	sendNodeMessage(t, lp, nodeID, failed)
@@ -144,9 +137,6 @@ func TestNodeFirewallIncidentNotificationsAndRecovery(t *testing.T) {
 		t.Fatalf("stale recovery changed current incident: %+v", afterStaleRecovery)
 	}
 
-	// A new Node process has no previous in-memory incident ID. Its first healthy
-	// startup report may close the failure left by the old process, while a later
-	// replay of that closed failure must remain a no-op.
 	reconnectNode(t, lp, nodeID)
 	sendNodeMessage(t, lp, nodeID, firewallHeartbeat(true, "", 1))
 	sendNodeMessage(t, lp, nodeID, secondFailure)
@@ -192,7 +182,6 @@ func TestNodeFirewallRecordsUnseenQueuedTransitionsWithoutStateRollback(t *testi
 	sendNodeMessage(t, lp, nodeID, current)
 	sendNodeMessage(t, lp, nodeID, firewallHeartbeat(false, "incident-missed", 2))
 	sendNodeMessage(t, lp, nodeID, firewallHeartbeat(true, "incident-missed", 3))
-	// Replayed queued transitions remain idempotent.
 	sendNodeMessage(t, lp, nodeID, firewallHeartbeat(false, "incident-missed", 2))
 	sendNodeMessage(t, lp, nodeID, firewallHeartbeat(true, "incident-missed", 3))
 

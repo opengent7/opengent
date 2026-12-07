@@ -30,18 +30,14 @@ const idempotencyHeader = "Idempotency-Key"
 
 const idempotencyCompletionTimeout = 5 * time.Second
 
-// IdempotencyFingerprintLabel 是请求指纹 HMAC 密钥从主密钥派生时的用途标签（secret.Box.DeriveKey）。
 const IdempotencyFingerprintLabel = "idempotency-fingerprint/v1"
 
 var errIdempotentReplayedFailure = errors.New("replayed cached failure response")
 
-// IdempotencyStore 持久化通用写接口的预约与加密响应。
 type IdempotencyStore interface {
-	// Reserve 预约写请求；匹配的已完成请求返回缓存响应。
 	Reserve(ctx context.Context, tenantID, userID, key, fingerprint string) (*service.CachedHTTPResponse, error)
-	// Complete 保存预约请求的加密响应，完成后才可向客户端发送。
+	// 持久化加密响应成功后才可发往客户端。
 	Complete(ctx context.Context, tenantID, userID, key, fingerprint string, response service.CachedHTTPResponse) error
-	// RecordReplay 为缓存命中记录独立审计，使重放请求也可追溯。
 	RecordReplay(ctx context.Context, tenantID, userID string, entry audit.Entry) error
 }
 
@@ -51,29 +47,26 @@ var instanceManagedIdempotency = map[string]bool{
 	"RestartInstance": true, "KeepInstanceAwake": true,
 }
 
-// credentialResponseOperations return secret material that is valid only for the
-// caller of this request. Even encrypted response caching would extend that
-// material's lifetime and allow an Idempotency-Key replay to disclose it again.
+// 返回一次性凭据或非幂等瞬态探测的操作禁止幂等缓存，防重放再次泄露凭据或复用过时结果。
 var credentialResponseOperations = map[string]bool{
-	"CreateTenant":                    true, // may return a generated initial password
-	"ConnectInstance":                 true, // returns a one-time pairing credential
-	"CreateGatewayTicket":             true, // returns a one-time gateway ticket
-	"CreateRegistrationToken":         true, // returns a one-time node enrollment token
-	"CreateNativeAuthorization":       true, // returns a one-time desktop authorization code
-	"CreateMyAPIToken":                true, // returns a personal token only at creation
-	"CreateServiceAccountKey":         true, // returns a service account key only at creation
-	"ConnectBreakGlassGrant":          true, // returns a one-time read-only pairing credential or assertion
-	"CreateMcpConnection":             true, // returns a one-time MCP connection assertion
-	"OpenInstancePreview":             true, // returns a preview URL carrying a one-time gateway ticket
-	"OpenInstanceIde":                 true, // returns an IDE preview URL carrying a one-time gateway ticket
-	"CreateMyModelKey":                true, // returns a model gateway virtual key only at issuance
-	"RotateMyModelKey":                true, // returns the rotated virtual key only once
-	"DetectModelGatewayProtocols":     true, // transient upstream probe: may carry an unsaved api_key and should never be replayed
-	"FetchModelGatewayUpstreamModels": true, // transient upstream fetch: may carry an unsaved api_key and should never be replayed
-	"EvaluateModelGatewayPolicies":    true, // stateless dry-run policy simulator evaluated against live rules and clock
+	"CreateTenant":                    true, // 可能返回初始密码
+	"ConnectInstance":                 true,
+	"CreateGatewayTicket":             true,
+	"CreateRegistrationToken":         true,
+	"CreateNativeAuthorization":       true,
+	"CreateMyAPIToken":                true,
+	"CreateServiceAccountKey":         true,
+	"ConnectBreakGlassGrant":          true,
+	"CreateMcpConnection":             true,
+	"OpenInstancePreview":             true, // 含一次性票据
+	"OpenInstanceIde":                 true, // 含一次性票据
+	"CreateMyModelKey":                true,
+	"RotateMyModelKey":                true,
+	"DetectModelGatewayProtocols":     true, // 可能含未保存 api_key
+	"FetchModelGatewayUpstreamModels": true, // 可能含未保存 api_key
+	"EvaluateModelGatewayPolicies":    true, // 实时策略干跑
 }
 
-// idempotencyWrites 的 fingerprintKey 是请求指纹的 HMAC 密钥；为空时带 Idempotency-Key 的写请求返回 UNAVAILABLE。
 func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *slog.Logger, ops map[string]operation,
 	writeError func(*gin.Context, *slog.Logger, *errs.Error),
 ) gin.HandlerFunc {
@@ -152,8 +145,7 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 			}
 			writeCached(c, regateEnvironment(*cached))
 			if cached.Status >= http.StatusBadRequest {
-				// The outer audit middleware uses the returned error to distinguish failed writes.
-				// The response is already complete, so the guard will not replace the cached body.
+				// 通知外层审计中间件标记失败写入；响应已写完，不会覆写缓存响应体。
 				_ = c.Error(errIdempotentReplayedFailure)
 			}
 			c.Abort()
@@ -181,8 +173,7 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 	}
 }
 
-// requestFingerprint 是请求的 HMAC-SHA256 指纹（以主密钥派生的密钥为键）。请求体可能含 SSH 密码、API Key 等凭据，
-// 指纹在数据库中保存 24 小时；用不带密钥的 SHA-256 时，能读库的人可以离线穷举弱口令，HMAC 让指纹在没有主密钥时无法验证猜测。
+// 用 HMAC-SHA256 而非裸 SHA-256，防止读库者离线穷举请求体中的弱口令/凭据。
 func requestFingerprint(key []byte, r *http.Request, body []byte) string {
 	h := hmac.New(sha256.New, key)
 	_, _ = io.WriteString(h, r.Method+"\n"+r.URL.EscapedPath()+"\n"+r.URL.RawQuery+"\n")
@@ -244,7 +235,6 @@ func newBufferedResponseWriter(w gin.ResponseWriter) *bufferedResponseWriter {
 	return &bufferedResponseWriter{ResponseWriter: w, status: http.StatusOK}
 }
 
-// WriteHeader 保留首个状态码，直到幂等响应持久化成功才发送给客户端。
 func (w *bufferedResponseWriter) WriteHeader(code int) {
 	if w.wroteHeader {
 		return
@@ -252,10 +242,8 @@ func (w *bufferedResponseWriter) WriteHeader(code int) {
 	w.status, w.wroteHeader = code, true
 }
 
-// WriteHeaderNow 在缓冲区确认状态，不提交底层响应。
 func (w *bufferedResponseWriter) WriteHeaderNow() { w.WriteHeader(w.status) }
 
-// Write 缓冲正文，让保存幂等响应失败时仍能返回错误。
 func (w *bufferedResponseWriter) Write(p []byte) (int, error) {
 	w.WriteHeaderNow()
 	n, err := w.body.Write(p)
@@ -263,38 +251,27 @@ func (w *bufferedResponseWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// WriteString 与 Write 共用缓冲逻辑，避免字符串响应提前发送。
 func (w *bufferedResponseWriter) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
 
-// Status 返回将用于缓存的状态码，默认为 200。
 func (w *bufferedResponseWriter) Status() int { return w.status }
 
-// Size 返回缓冲的正文长度，用于 Gin 的响应统计。
 func (w *bufferedResponseWriter) Size() int { return w.size }
 
-// Written 报告缓冲响应是否已确认状态码。
 func (w *bufferedResponseWriter) Written() bool { return w.wroteHeader }
 
-// Flush 只确认缓冲状态，避免绕过幂等响应的持久化。
 func (w *bufferedResponseWriter) Flush() { w.WriteHeaderNow() }
 
-// CloseNotify 保留底层连接的断开通知。
 func (w *bufferedResponseWriter) CloseNotify() <-chan bool { return w.ResponseWriter.CloseNotify() }
 
-// Pusher 保留底层响应对 HTTP/2 推送的支持。
 func (w *bufferedResponseWriter) Pusher() http.Pusher { return w.ResponseWriter.Pusher() }
 
-// Hijack 拒绝接管连接，因为原始连接写入无法参与幂等缓存。
 func (w *bufferedResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return nil, nil, errors.New("hijacking is unavailable for idempotent writes")
 }
 
 var _ gin.ResponseWriter = (*bufferedResponseWriter)(nil)
 
-// regateEnvironment 让重放的缓存响应不携带过期的环境 ID 采用状态（plan-client-instance-environment §6.2）：缓存期间发布闸门或
-// 实例状态可能已变，重放中的实例一律改为 environment_id_status=confirming、environment_id_pending=true，客户端随后以
-// GET 取得当前值；升级前缓存的响应缺少这些必填字段，同时补齐 environment_id（由实例 ID 派生）。只处理已知位置：顶层是
-// Instance，或顶层的 instance 字段（InstanceOperation、UpgradeInstanceResponse）；其他对象（例如标签）不改。
+// 防幂等重放返回过期环境状态：仅将顶层 instance 改写为 confirming/pending 并补齐旧缓存 environment_id。
 func regateEnvironment(resp service.CachedHTTPResponse) service.CachedHTTPResponse {
 	if resp.Status >= http.StatusBadRequest || !bytes.Contains(resp.Body, []byte(`"ins_`)) {
 		return resp
@@ -329,7 +306,6 @@ func regateEnvironment(resp service.CachedHTTPResponse) service.CachedHTTPRespon
 	return resp
 }
 
-// regateInstance 在 obj 是 Instance（id 以 ins_ 开头且带 desired_state）时改写环境 ID 字段，返回是否改写。
 func regateInstance(obj map[string]json.RawMessage) bool {
 	var id string
 	if _, ok := obj["desired_state"]; !ok || json.Unmarshal(obj["id"], &id) != nil || !strings.HasPrefix(id, "ins_") {

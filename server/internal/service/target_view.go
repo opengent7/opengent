@@ -8,10 +8,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 本文件是机器（执行目标）返回给 HTTP 层的视图（AGENTS.md §3.2：handler 不依赖 store 的行类型）。时间为 UTC；可空的值以空字符串
-// 或 nil 表示没有。视图不含凭据：沙箱 API Key、K8s 凭据与 SSH 凭据都只留在 store 行中，只给出 API 已返回的末 4 位。
+// 严禁包含沙箱/K8s/SSH 凭据（仅末 4 位）。
 
-// TargetView 是目标、可见范围、节点与汇总状态。
 type TargetView struct {
 	ID              string
 	Name            string
@@ -26,12 +24,9 @@ type TargetView struct {
 	ProjectIDs      []string
 	Nodes           []NodeInfo
 	Status          string
-	// Sandbox 是沙箱平台目标的配置摘要（其他类型为 nil）。
-	Sandbox *SandboxTargetView
-	// Pool 表示平台资源池的机器（M6 R）。
-	Pool bool
+	Sandbox         *SandboxTargetView
+	Pool            bool
 
-	// row 是原始行，供 service 内部继续使用（租户、配置等），不暴露给 handler。
 	row sqlc.ExecutionTarget
 }
 
@@ -47,8 +42,6 @@ func newTargetView(t sqlc.ExecutionTarget) (*TargetView, error) {
 	}, nil
 }
 
-// NodeInfo 是节点及其按心跳计算的状态。Capacity、Used、External 与 Cluster 是节点上报的 JSON（字段与 openapi.yaml 的
-// NodeResources / ClusterInfo 一致；Docker 节点的 Cluster 为 {}）。
 type NodeInfo struct {
 	ID               string
 	Hostname         string
@@ -85,7 +78,6 @@ func newNodeInfo(n sqlc.TargetNode, status string) NodeInfo {
 	}
 }
 
-// SandboxTemplateView 是沙箱目标上的一个模板构建记录。
 type SandboxTemplateView struct {
 	Name      string
 	Image     string
@@ -107,7 +99,6 @@ func newSandboxTemplateViews(rows []sqlc.SandboxTemplate) []SandboxTemplateView 
 	return out
 }
 
-// SSHInstallView 是经 SSH 代为安装 Node Agent 的记录（不含凭据）。
 type SSHInstallView struct {
 	ID                 string
 	TargetID           string

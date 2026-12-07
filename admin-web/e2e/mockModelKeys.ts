@@ -3,10 +3,6 @@ import type { components } from "@opengent/sdk";
 
 type Key = components["schemas"]["ModelVirtualKey"];
 
-/**
- * 模型网关虚拟 Key 接口的模拟（叠加在 mockApi 之上，未处理的请求交回 mockApi）。与服务端一致：令牌只在签发与轮换的响应中
- * 出现一次；列表只有末 4 位；吊销幂等。
- */
 export type ModelKeysMockState = {
   enabled: boolean;
   gatewayAvailable: boolean;

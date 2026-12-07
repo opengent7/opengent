@@ -30,10 +30,8 @@ type BackendCostTotal = components["schemas"]["LlmBackendCostTotal"];
 type Unit = BackendCost["unit"];
 
 const DAY_MS = 86_400_000;
-/** 与服务端 domain.BackendCostMaxDays / ReconcileRetentionDays 一致：最多 30 天，起始日期不早于今天之前 29 天（UTC）。 */
 const RETENTION_DAYS = 30;
 
-/** 报表的日期与页面共用，但后端费用按 UTC 日期、只保留 30 天：起始日期早于保留期时从保留期起点开始。 */
 export function backendCostRange(from: string, to: string, now = new Date()) {
   const oldest = new Date(now.getTime() - (RETENTION_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
   const today = now.toISOString().slice(0, 10);
@@ -50,10 +48,6 @@ type LlmBackendCostsViewProps = {
   onSearch: (search: UsageSearch) => void;
 };
 
-/**
- * 外部后端上报的实际费用（第 202 项，只对租户管理员显示）：按连接与原始单位的合计，以及逐条记录（尝试开始时间倒序）。每条记录对应尝试的
- * 目录估算在这里标为已冲销，账本与成员、项目管理员看到的用量和费用不变。租户安全策略没有开启“记录后端实际费用”时说明如何开启。
- */
 export function LlmBackendCostsView({
   access,
   from,

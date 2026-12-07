@@ -104,7 +104,6 @@ func TestConfigForErrorIsNotCached(t *testing.T) {
 	}
 }
 
-// 每次配置都带平台分配的环境 ID 文件（plan-client-instance-environment §6.2）。
 func TestConfigForAddsEnvironmentIDFile(t *testing.T) {
 	c := NewController(Options{Config: func(context.Context, sqlc.AgentInstance, ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		return runtimeagent.ConfigRequest{Env: map[string]string{}}, nil

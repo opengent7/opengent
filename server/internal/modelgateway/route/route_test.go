@@ -35,7 +35,6 @@ func newTestRegistry() (*Registry, *fakeClock) {
 	return NewRegistry(Options{Clock: clk, StickyTTL: 10 * time.Minute, MaxSticky: 3, QueueWait: 50 * time.Millisecond, RPMWait: time.Second}), clk
 }
 
-// members: m0 (priority 0, accounts a1 a2, weight 3), m1 (priority 1, account b1, weight 1).
 func testMembers() []Member {
 	return []Member{
 		{ProviderID: "mgw_b", PluginKey: "opengent", Protocol: wire.Chat, BackendModel: "gpt-x", Priority: 1, Weight: 1, Accounts: []string{"b1"}},
@@ -66,7 +65,6 @@ func TestCandidatesExpandInPriorityOrder(t *testing.T) {
 	if len(Candidates([]Member{{ProviderID: "mgw_x"}}, nil)) != 0 {
 		t.Fatal("a member without accounts has no candidates")
 	}
-	// an external connection's credential is on the connection: one candidate without an account
 	ext := Candidates([]Member{{ProviderID: "mgw_ext", PluginKey: "cliproxyapi", Conversion: "backend", ConnectionCredential: true, Accounts: []string{"ignored"}}}, nil)
 	if len(ext) != 1 || ext[0].AccountID != "" || ext[0].Who() != "mgw_ext/" || ext[0].PluginKey != "cliproxyapi" || ext[0].Conversion != "backend" {
 		t.Fatalf("connection credential candidates %+v", ext)
@@ -95,8 +93,8 @@ func TestOrderStrategies(t *testing.T) {
 	cases := []struct {
 		name     string
 		strategy string
-		fail     map[string]modelgateway.ErrorClass // account → failure before ordering
-		want     []string                           // order per request
+		fail     map[string]modelgateway.ErrorClass
+		want     []string
 	}{
 		{name: "order", strategy: StrategyOrder, want: []string{"a1,a2,b1", "a1,a2,b1"}},
 		{
@@ -107,8 +105,6 @@ func TestOrderStrategies(t *testing.T) {
 			name: "order: a bad request rests nobody", strategy: StrategyOrder,
 			fail: map[string]modelgateway.ErrorClass{"a1": modelgateway.ErrorBadRequest}, want: []string{"a1,a2,b1"},
 		},
-		// Member-level smooth WRR: member A (weight 3, accounts a1 & a2) vs member B (weight 1, account b1)
-		// spreads 3:1 across members (rotating a1/a2 within A) instead of skewing 6:1 by account count.
 		{name: "weighted", strategy: StrategyWeighted, want: []string{
 			"a1,a2,b1", "a2,a1,b1", "b1,a1,a2", "a1,a2,b1", "a2,a1,b1", "a1,a2,b1", "b1,a1,a2",
 		}},
@@ -178,7 +174,6 @@ func TestRestDurations(t *testing.T) {
 			}
 		})
 	}
-	// a rate limit right after its rest ended doubles; served clears it
 	reg, clk := newTestRegistry()
 	s := reg.Tenant("tnt_a")
 	c := Candidates(testMembers(), nil)[0]
@@ -220,12 +215,12 @@ func TestSinkAcrossGroup(t *testing.T) {
 	reg, clk := newTestRegistry()
 	s := reg.Tenant("tnt_a")
 	cs := Candidates(testMembers(), nil)
-	s.Failed(cs[0], modelgateway.ErrorRateLimited, 0) // a1 rate limited
-	clk.advance(2 * time.Minute)                      // its rest is over, and it stays sunk behind non-sunk candidates across the group
+	s.Failed(cs[0], modelgateway.ErrorRateLimited, 0)
+	clk.advance(2 * time.Minute)
 	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, "")); got != "a2,b1,a1" {
 		t.Fatalf("sunk order %s, want a2,b1,a1 (Magpie group-wide sink)", got)
 	}
-	s.Failed(cs[1], modelgateway.ErrorRateLimited, 0) // a2 sinks after a1
+	s.Failed(cs[1], modelgateway.ErrorRateLimited, 0)
 	clk.advance(2 * time.Minute)
 	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, "")); got != "b1,a1,a2" {
 		t.Fatalf("sunk in turn %s, want b1,a1,a2", got)
@@ -249,11 +244,10 @@ func TestStickyTTLAndCap(t *testing.T) {
 	if SessionKey("ins_2|mrr_1", h, "") == hk || SessionKey("x", http.Header{}, "") != "" {
 		t.Fatal("session keys are scoped; no session, no key")
 	}
-	s.Stick(key, cs[2]) // b1 answered
+	s.Stick(key, cs[2])
 	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, key)); got != "b1,a1,a2" {
 		t.Fatalf("sticky order %s", got)
 	}
-	// resting: not kept
 	s.Failed(cs[2], modelgateway.ErrorUpstreamHTTP, 0)
 	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, key)); got != "a1,a2,b1" {
 		t.Fatalf("resting sticky %s", got)
@@ -263,7 +257,6 @@ func TestStickyTTLAndCap(t *testing.T) {
 	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, key)); got != "a1,a2,b1" || s.Sticky() != 0 {
 		t.Fatalf("expired sticky %s (%d kept)", got, s.Sticky())
 	}
-	// bounded: at most MaxSticky (3), the one closest to expiring dropped
 	for i, k := range []string{"k1", "k2", "k3", "k4"} {
 		s.Stick(k, cs[i%3])
 		clk.advance(time.Second)
@@ -282,7 +275,7 @@ func TestTenantIsolation(t *testing.T) {
 	if a == b || reg.Tenant("tnt_a") != a {
 		t.Fatal("one state per tenant")
 	}
-	cs := Candidates(testMembers(), nil) // the same provider / account IDs in both tenants
+	cs := Candidates(testMembers(), nil)
 	a.Failed(cs[0], modelgateway.ErrorRateLimited, time.Minute)
 	key := SessionKey("ins_1|mrr_1", http.Header{}, "h")
 	a.Stick(key, cs[2])
@@ -298,7 +291,6 @@ func TestTenantIsolation(t *testing.T) {
 	if got := whos(b.Order(StrategyWeighted, "mrr_1", cs, "")); got != "a1,a2,b1" {
 		t.Fatalf("tenant B weighted round %s must start fresh", got)
 	}
-	// concurrency is per tenant too
 	lim := cs[0]
 	lim.Limits.MaxConcurrency = 1
 	rel, err := a.acquire(context.Background(), lim)
@@ -321,7 +313,6 @@ func TestConcurrencyQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// a second waits, and goes when the first is done
 	done := make(chan error, 1)
 	go func() {
 		r, err := s.lanes.take(ctx, c.Who(), 1, 0, 0)
@@ -338,17 +329,15 @@ func TestConcurrencyQueue(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	// a full lane with QueueWait 50ms turns the next away
 	rel, _ = s.acquire(ctx, c)
 	if _, err := s.acquire(ctx, c); !errors.Is(err, ErrQueueWait) {
 		t.Fatalf("waited out: %v", err)
 	}
 	rel()
-	rel() // released once however often called
+	rel()
 	if s.lanes.busy(c.Who()) != 0 {
 		t.Fatal("slot given back")
 	}
-	// a cancelled wait leaves the queue
 	rel, _ = s.acquire(ctx, c)
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
@@ -359,7 +348,7 @@ func TestConcurrencyQueue(t *testing.T) {
 }
 
 func TestRPM(t *testing.T) {
-	reg, clk := newTestRegistry() // RPMWait 1s
+	reg, clk := newTestRegistry()
 	s := reg.Tenant("tnt_a")
 	c := Candidates(testMembers(), nil)[0]
 	c.Limits.MaxRPM = 2
@@ -398,7 +387,7 @@ func TestDispatchFailover(t *testing.T) {
 	cases := []struct {
 		name   string
 		budget int
-		steps  map[string]step // account → result; missing = success
+		steps  map[string]step
 		tried  string
 		last   string
 		failed bool
@@ -460,7 +449,6 @@ func TestDispatchGivesWayAndTurnsAwayBusy(t *testing.T) {
 	for i := range cs {
 		cs[i].Limits.MaxConcurrency = 1
 	}
-	// a1 is busy: a2, ready, goes first
 	rel, err := s.acquire(context.Background(), cs[0])
 	if err != nil {
 		t.Fatal(err)
@@ -473,7 +461,6 @@ func TestDispatchGivesWayAndTurnsAwayBusy(t *testing.T) {
 	if strings.Join(tried, ",") != "a2" || out.Err != nil {
 		t.Fatalf("lane mate: %v %v", tried, out.Err)
 	}
-	// every account busy: each waits out its queue (50ms) and is turned away as rate limited, nothing sent
 	one := cs[:1]
 	out = s.Dispatch(context.Background(), one, 3, func(context.Context, Candidate) (bool, error) {
 		t.Fatal("nothing must be sent")
@@ -488,9 +475,6 @@ func TestDispatchGivesWayAndTurnsAwayBusy(t *testing.T) {
 	}
 }
 
-// TestProtocolScopedRefusal（确认事项 194）：外部 connector 的候选带协议范围时，403 只冷却"成员 × 所收协议"——Messages 上的
-// 403 不阻断同一成员上的 Chat / Responses；401 与没有状态码的凭据被拒冷却整个成员；冷却 30 分钟后结束；自有供应商的候选
-// （没有协议范围）403 照旧冷却整个账户。
 func TestProtocolScopedRefusal(t *testing.T) {
 	external := func(p wire.Protocol) Candidate {
 		cs := Candidates([]Member{{ProviderID: "mgw_s2a", PluginKey: "sub2api", Protocol: wire.Chat, ConnectionCredential: true}}, nil)
@@ -526,7 +510,6 @@ func TestProtocolScopedRefusal(t *testing.T) {
 	if r, _ := s.RestOf(msgs); r.Protocol != wire.Anthropic || r.By != "auth" || r.Until.Sub(clk.Now()) != authRest {
 		t.Fatalf("rest %+v", r)
 	}
-	// a Messages request tries the next member first (the refused one stays a last resort); a Chat request does not
 	other := Candidates(testMembers(), nil)[2]
 	other.Priority = 1
 	if got := s.Order(StrategyOrder, "rev", []Candidate{msgs, other}, ""); got[0].ProviderID != "mgw_b" {
@@ -535,7 +518,6 @@ func TestProtocolScopedRefusal(t *testing.T) {
 	if got := s.Order(StrategyOrder, "rev", []Candidate{chat, other}, ""); got[0].ProviderID != "mgw_s2a" {
 		t.Fatalf("chat order %+v", got)
 	}
-	// Chat answering says nothing about Messages: its rest stays
 	s.Served(chat)
 	if got := resting(s); got != string(wire.Anthropic) {
 		t.Fatalf("after chat served: %q", got)
@@ -544,14 +526,12 @@ func TestProtocolScopedRefusal(t *testing.T) {
 	if got := resting(s); got != "" {
 		t.Fatalf("rest must end: %q", got)
 	}
-	// a Messages answer ends its own rest
 	refuse(s, msgs, forbidden)
 	s.Served(msgs)
 	if got := resting(s); got != "" {
 		t.Fatalf("served must end the scoped rest: %q", got)
 	}
 
-	// 401 is the credential: the whole member rests, whatever the protocol
 	refuse(s, chat, unauthorized)
 	if got := resting(s); got != "anthropic,chat,responses" {
 		t.Fatalf("401 rests %q", got)
@@ -563,13 +543,11 @@ func TestProtocolScopedRefusal(t *testing.T) {
 	if got := resting(s); got != "" {
 		t.Fatalf("401 rest must end: %q", got)
 	}
-	// a refusal without a status (the credential gone before the call) rests the whole member too
 	refuse(s, msgs, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil))
 	if got := resting(s); got != "anthropic,chat,responses" {
 		t.Fatalf("statusless refusal rests %q", got)
 	}
 
-	// a native account has no protocol scope: 403 rests the whole account, as before
 	reg, _ = newTestRegistry()
 	s = reg.Tenant("tnt_a")
 	cs := Candidates(testMembers(), nil)
@@ -579,9 +557,6 @@ func TestProtocolScopedRefusal(t *testing.T) {
 	}
 }
 
-// TestExternalRestsPerTenant（多租户发布门）：两个租户的外部连接即使 ID、所收协议与推理 Key 都相同（同一外部 Token 配在两个租户），
-// 冷却也按"租户 × 成员 × 协议"分开：租户 A 的 Messages 403 不让租户 B 的同一候选冷却；租户 B 的 401 冷却 B 的整个成员，A 的 Chat
-// 照常；成功只结束本租户的冷却。
 func TestExternalRestsPerTenant(t *testing.T) {
 	external := func(p wire.Protocol) Candidate {
 		cs := Candidates([]Member{{ProviderID: "mgw_same", PluginKey: "cliproxyapi", Protocol: wire.Anthropic, ConnectionCredential: true}}, nil)

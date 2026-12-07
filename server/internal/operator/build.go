@@ -30,59 +30,41 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 自定义镜像构建（CI7a，plan-custom-images.md 4.3）：集群作为构建机。控制面下发 RunImageBuild 后，隧道组件（两种模式都在
-// 集群内运行）登记构建 Pod 的出站规则，写入 ImageBuild 与构建 Secret；调和器（模式 A 为 Operator，模式 B 为控制面）把它
-// 渲染为一次性构建 Pod。隧道组件跟随各容器的日志（分块、掩码后上报），按 ImageBuild 的阶段回报进度，从 publish 的结果行
-// 读取产物，结束后删除 ImageBuild（级联删除 Pod 与 Secret）。令牌只写入构建 Secret，不进入 ImageBuild、日志与 build 容器。
+// 自定义镜像构建：令牌只写入构建 Secret，不进入 ImageBuild、日志与 build 容器，结束后删除 ImageBuild 级联清理。
 
-// BuildCluster 是构建需要的集群操作（*k8s.BuildClient 满足）。
 type BuildCluster interface {
 	Start(ctx context.Context, ib *v1alpha1.ImageBuild, in k8s.BuildInputs) error
 	Get(ctx context.Context, buildID string) (*v1alpha1.ImageBuild, error)
 	Pod(ctx context.Context, buildID string) (*corev1.Pod, error)
-	// Logs 从头读取一个容器的日志；follow 为真时跟随到容器结束。
 	Logs(ctx context.Context, buildID, container string, follow bool) (io.ReadCloser, error)
 	Delete(ctx context.Context, buildID string) error
 	List(ctx context.Context) ([]string, error)
 	RuntimeClass(ctx context.Context, handler string) (string, error)
 }
 
-// BuildEgress 登记构建 Pod 的出站规则（*Egress 满足）。
 type BuildEgress interface {
 	SetBuild(buildID, tenantID string, rules *tunnelv1.EgressRules)
 	ClearBuild(buildID string)
 }
 
-// BuildOptions 让集群执行自定义镜像构建。
 type BuildOptions struct {
-	Cluster BuildCluster
-	// StepImage 是受信步骤的镜像（Operator 自身的镜像）；为空时本集群不能构建。
-	StepImage string
-	// BuildKitImage 是 rootless BuildKit 镜像（digest 固定），默认 imagebuild.DefaultBuildKitImage。
+	Cluster       BuildCluster
+	StepImage     string
 	BuildKitImage string
-	// TrivyImage 是漏洞扫描使用的 Trivy 镜像（digest 固定），默认 imagebuild.DefaultTrivyImage。
-	TrivyImage string
-	// ScanJavaDB 为真时每次构建也下载 Java 索引库（扫描 jar / war；约数百 MB，K8s 构建机不缓存漏洞库，默认不下载，报告中
-	// java_db = false）。
-	ScanJavaDB bool
-	// BaseCacheClaim / TrivyCacheClaim are pre-provisioned PVCs for cross-build caches. Empty keeps per-build emptyDir volumes.
+	TrivyImage    string
+	// 默认关闭（K8s 默认无跨构建漏洞库缓存，每次下载约数百 MB，报告中 java_db=false）。
+	ScanJavaDB                      bool
 	BaseCacheClaim, TrivyCacheClaim string
 	Egress                          BuildEgress
-	// EgressProxy 返回出站代理 Service 的地址；返回空时构建失败（构建 Pod 只能经代理访问网络），除非 AllowNoEgress。
-	EgressProxy func(ctx context.Context) string
-	// AllowNoEgress 允许没有出站代理时构建（只用于测试集群）。
+	// 返回空时构建失败（强制经出站代理），除非 AllowNoEgress。
+	EgressProxy   func(ctx context.Context) string
 	AllowNoEgress bool
-	// PollInterval 是读取构建状态的间隔，默认 2 秒。
-	PollInterval time.Duration
-	// StartTimeout 是等待调和器创建构建 Pod 的时间，默认 5 分钟。
-	StartTimeout time.Duration
-	// Ping 用于发现仓库令牌服务的地址（测试注入）；为空时用默认传输。
-	Ping http.RoundTripper
-	// Lookup 解析仓库域名（测试注入）；为空时用系统解析器。
-	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
+	PollInterval  time.Duration
+	StartTimeout  time.Duration
+	Ping          http.RoundTripper
+	Lookup        func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
-// 取消原因（context.Cause）。
 var (
 	errBuildCancelled = errors.New("build cancelled")
 	errBuildTimeout   = errors.New("build timed out")
@@ -95,7 +77,6 @@ type buildRunner struct {
 	running map[string]context.CancelCauseFunc
 }
 
-// SetBuilds 让集群执行自定义镜像构建（构建机）。
 func (a *Agent) SetBuilds(opts BuildOptions) {
 	if opts.BuildKitImage == "" {
 		opts.BuildKitImage = imagebuild.DefaultBuildKitImage
@@ -112,8 +93,7 @@ func (a *Agent) SetBuilds(opts BuildOptions) {
 	a.builds = &buildRunner{opts: opts, running: map[string]context.CancelCauseFunc{}}
 }
 
-// CleanupOrphanBuilds 删除上次运行遗留的构建（隧道组件重启或换主后调用）：它们的日志序号无法续接，控制面按构建机失联
-// 结束这些构建（与 Node Agent 重启时相同）。
+// 重启或换主后日志序号无法续接，直接删除遗留构建交控制面按失联结束。
 func (a *Agent) CleanupOrphanBuilds(ctx context.Context) {
 	if a.builds == nil {
 		return
@@ -161,7 +141,6 @@ func (a *Agent) cancelBuild(buildID, reason string) {
 	}
 }
 
-// startBuild 受理 RunImageBuild：同一构建重复下发时忽略；不是构建机时立即回报失败。
 func (a *Agent) startBuild(_ context.Context, m *tunnelv1.RunImageBuild) {
 	leaderCtx := a.leaderContext()
 	if leaderCtx.Err() != nil {
@@ -218,8 +197,7 @@ func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 		if r.opts.Egress != nil {
 			r.opts.Egress.ClearBuild(m.GetBuildId())
 		}
-		// 仅在仍持有选主权时清理 ImageBuild CR；失主/停机时立即返回由新 Leader 的 CleanupOrphanBuilds 收尾，
-		// 避免失主后长达 2 分钟阻塞 agent.Wait() 拖延 Lease 释放或误删新 Leader 资源（D-126）。
+		// 失主/停机时交新 Leader CleanupOrphanBuilds 收尾，防阻塞 Wait 拖延 Lease 释放。
 		if lctx := a.leaderContext(); lctx.Err() == nil {
 			cctx, cancel := context.WithTimeout(lctx, 2*time.Minute)
 			defer cancel()
@@ -307,7 +285,7 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, log
 	limits := m.GetLimits()
 	cpu, mem, disk := limits.GetCpuMillis(), limits.GetMemoryBytes(), limits.GetDiskBytes()
 	if cpu <= 0 || mem <= 0 || disk <= 0 {
-		cpu, mem, disk = 2000, 4<<30, 20<<30 // 平台设置的默认限额（plan 4.5）
+		cpu, mem, disk = 2000, 4<<30, 20<<30
 	}
 	timeout := time.Duration(m.GetTimeoutSeconds()) * time.Second
 	if timeout <= 0 {
@@ -346,7 +324,7 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, log
 		}
 		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "create the build: %s", imagebuild.Redact(err.Error(), m.GetPushToken(), m.GetBaseAuth().GetToken()))
 	}
-	// 本地兜底：Pod 的 activeDeadlineSeconds 加余量（控制面另按整次构建的截止时间取消）。
+	// 本地兜底超时：activeDeadlineSeconds 加余量（控制面另有整次构建截止时间）。
 	wctx, cancel := context.WithTimeoutCause(ctx, timeout+35*time.Minute, errBuildTimeout)
 	defer cancel()
 	sctx, stopLogs := context.WithCancel(wctx)
@@ -422,7 +400,6 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, log
 			return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPublishFailed, "the rescanned image does not match its digest")
 		}
 	}
-	// 只取结果字段（构建与租户 ID 由调用方填写）。
 	return &tunnelv1.ImageBuildStatus{
 		Phase: domain.BuildBuilt, ImageDigest: res.GetImageDigest(), AddedBytes: res.GetAddedBytes(), Layers: res.GetLayers(),
 		Scan: res.GetScan(), StrippedFiles: res.GetStrippedFiles(),
@@ -445,8 +422,7 @@ func runtimeName(rc string) string {
 	return rc
 }
 
-// streamLogs 按执行顺序跟随各容器的日志写入 out，返回 publish 结果行中的状态（只认带本次随机数的行，且不写入日志）。
-// 容器未启动而 Pod 已结束或消失时停止。
+// 仅识别带本次 nonce 的 publish 结果行（防 build 容器伪造）且不写入用户日志。
 func (r *buildRunner) streamLogs(ctx context.Context, buildID, nonce string, rescan bool, out io.Writer) *tunnelv1.ImageBuildStatus {
 	collector := imagebuild.NewResultCollector(nonce)
 	res := func() *tunnelv1.ImageBuildStatus {
@@ -469,10 +445,8 @@ func (r *buildRunner) streamLogs(ctx context.Context, buildID, nonce string, res
 	return res()
 }
 
-// readContainer 跟随一个容器的日志直到它结束，再完整读取一次（Follow=false）补上跟随流没有给出的部分，按已处理的字节数
-// 去重（两种读取都从日志开头开始）。跟随流不能单独作为依据：它会在容器结束前断开（API Server / kubelet 连接中断、超时），
-// 很快结束的容器也可能少给末尾几行；结果行在 publish 的末尾，只靠跟随流会丢失结果（PUBLISH_FAILED）或日志行。跟随流在
-// 容器仍在运行时结束则重新连接。
+// K8s Follow 日志流可能提前断开或丢末尾行（导致丢失 publish 结果行报 PUBLISH_FAILED）；
+// 容器运行中断流重连，结束后再全量读一次（Follow=false）并按已处理字节数去重。
 func (r *buildRunner) readContainer(ctx context.Context, buildID, container string, out io.Writer, results *imagebuild.ResultCollector) {
 	lc := newLogCopier(out, results)
 	defer lc.finish()
@@ -515,8 +489,6 @@ func (r *buildRunner) readContainer(ctx context.Context, buildID, container stri
 	}
 }
 
-// containerDone 报告跟随流结束后是否不必再跟随：容器已结束，或 Pod 已结束、正在删除或消失；ctx 结束时也返回 true。
-// 读取 Pod 失败时返回 false（稍后重新连接）。
 func (r *buildRunner) containerDone(ctx context.Context, buildID, container string) bool {
 	if ctx.Err() != nil {
 		return true
@@ -540,8 +512,7 @@ func (r *buildRunner) containerDone(ctx context.Context, buildID, container stri
 	return false
 }
 
-// waitStarted 等待容器启动（运行中或已结束）。Pod 结束而容器从未启动或 ctx 结束时返回 false。
-// Pod 不存在时仍等待，因为构建调和器可能尚未创建它。
+// Pod 尚未创建（NotFound）时继续等待，直到容器启动或 Pod 终结。
 func (r *buildRunner) waitStarted(ctx context.Context, buildID, container string) bool {
 	for {
 		pod, err := r.opts.Cluster.Pod(ctx, buildID)
@@ -567,12 +538,9 @@ func (r *buildRunner) waitStarted(ctx context.Context, buildID, container string
 	}
 }
 
-// maxLogLine 是参与结果识别的最长行；更长的行分段写入日志。
 const maxLogLine = 64 << 10
 
-// logCopier 把一个容器的日志逐行写入 out；results 不为空时识别结果行（不写入日志）。同一容器的日志可能分几次从头读取
-// （跟随流重连、结束后的完整读取），已处理的字节跳过；没有换行结尾的行保留到下一次读取或 finish，因此断在行中间的读取
-// 不会拆开结果行。超长的行分段写出，不参与结果识别。
+// 跨重连按字节偏移去重，未换行尾部留到下次读取或 finish，防读边界拆断结果行。
 type logCopier struct {
 	out     io.Writer
 	results *imagebuild.ResultCollector
@@ -585,7 +553,7 @@ func newLogCopier(out io.Writer, results *imagebuild.ResultCollector) *logCopier
 	return &logCopier{out: out, results: results}
 }
 
-// copyFrom 读取从日志开头开始的 rc，跳过已处理的部分。日志比已处理的短（例如 kubelet 轮转了日志文件）时没有新内容。
+// 从头跳过已处理字节；若因 kubelet 轮转短于已处理偏移则视为无新内容。
 func (c *logCopier) copyFrom(rc io.Reader) error {
 	if c.read > 0 {
 		if _, err := io.CopyN(io.Discard, rc, c.read); err != nil {
@@ -637,16 +605,13 @@ func (c *logCopier) emit() {
 	c.pending, c.long = c.pending[:0], false
 }
 
-// finish 写出没有换行结尾的最后一行。
 func (c *logCopier) finish() {
 	if len(c.pending) > 0 {
 		c.emit()
 	}
 }
 
-// buildEgressRules 返回构建 Pod 的出站规则：控制面下发的租户规则（不含平台端点），加上受信步骤需要的仓库：推送目标（重新
-// 扫描时为产物所在的仓库）、基础镜像与漏洞库所在的仓库，以及匿名访问时的令牌服务（由仓库 /v2/ 的质询给出）。同一 Pod 的网络是共享的，build 步骤也能连到这些
-// 仓库，但不持有令牌（plan-custom-images.md 4.4）。
+// 合并租户规则与平台仓库（同 Pod 共网，但 build 容器不持有推拉令牌）。
 func buildEgressRules(ctx context.Context, m *tunnelv1.RunImageBuild, req imagebuild.BuildRequest, ping http.RoundTripper,
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error),
 ) *tunnelv1.EgressRules {
@@ -681,8 +646,7 @@ func buildEgressRules(ctx context.Context, m *tunnelv1.RunImageBuild, req imageb
 		}
 	}
 	type endpoint struct {
-		repo string
-		// anonymous 表示没有平台令牌：匿名拉取要先到仓库质询给出的令牌服务换取令牌。
+		repo      string
 		anonymous bool
 	}
 	var eps []endpoint
@@ -694,7 +658,6 @@ func buildEgressRules(ctx context.Context, m *tunnelv1.RunImageBuild, req imageb
 	if base, err := name.NewDigest(m.GetBaseImage()); err == nil {
 		eps = append(eps, endpoint{repo: base.Context().Name(), anonymous: m.GetBaseAuth().GetToken() == ""})
 	}
-	// 漏洞库（OCI 制品）的来源；只有 db_auth 对应的主机带令牌。
 	for _, repo := range append(append([]string(nil), req.DBRepositories...), req.JavaDBRepositories...) {
 		if ref, err := name.ParseReference(repo); err == nil {
 			eps = append(eps, endpoint{repo: ref.Context().Name(), anonymous: req.DBServer == "" || ref.Context().RegistryStr() != req.DBServer})
@@ -719,8 +682,7 @@ func buildEgressRules(ctx context.Context, m *tunnelv1.RunImageBuild, req imageb
 	return out
 }
 
-// addPrivate 在仓库域名解析到私有地址（集群内或内网的平台仓库）时追加这些地址的单地址规则：出站代理对私有地址只按
-// 显式的 CIDR 规则放行（plan 4.4）。只用于平台仓库与基础镜像仓库这两个受信端点。
+// 仅对平台/基础镜像仓库解析出的私有 IP 追加 /32 CIDR（出站代理仅按显式 CIDR 放行私网）。
 func addPrivate(ctx context.Context, hostport string, lookup func(context.Context, string) ([]netip.Addr, error), out *tunnelv1.EgressRules) {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
@@ -762,7 +724,6 @@ func registryHostPort(reg name.Registry) string {
 	return net.JoinHostPort(host, "443")
 }
 
-// tokenRealm 访问仓库的 /v2/，从 Bearer 质询中取出令牌服务的 host:port；失败时返回空。
 func tokenRealm(ctx context.Context, reg name.Registry, rt http.RoundTripper) string {
 	if rt == nil {
 		rt = http.DefaultTransport
@@ -782,7 +743,6 @@ func tokenRealm(ctx context.Context, reg name.Registry, rt http.RoundTripper) st
 	return realmHostPort(resp.Header.Get("WWW-Authenticate"))
 }
 
-// realmHostPort 从 `Bearer realm="https://auth.example.com/token",service=...` 中取出 host:port。
 func realmHostPort(challenge string) string {
 	scheme, params, ok := strings.Cut(strings.TrimSpace(challenge), " ")
 	if !ok || !strings.EqualFold(scheme, "bearer") {
@@ -815,8 +775,7 @@ func (a *Agent) sendBuildStatus(st *tunnelv1.ImageBuildStatus) {
 	a.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildStatus{ImageBuildStatus: st}})
 }
 
-// sendReliable 发送构建消息，隧道短暂中断时最多尝试 10 次，每次限时 10 秒、默认间隔 3 秒；
-// 绑定选主生命周期 leaderCtx：失主/停机立即中止重试不阻塞 agent.Wait()，仍未送达的结果由控制面按构建机失联处理（D-126）。
+// 绑 leaderCtx 重试：失主/停机立即中止防阻塞 Wait，未送达交控制面按失联处理。
 func (a *Agent) sendReliable(msg *tunnelv1.AgentMessage) {
 	lctx := a.leaderContext()
 	for attempt := range 10 {

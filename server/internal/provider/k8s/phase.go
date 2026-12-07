@@ -12,31 +12,24 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// podFailureReasons 是容器等待原因中视为启动失败的取值：镜像不可用、配置错误或反复崩溃。控制面按启动失败处理并按
-// 重试规则重新下发，与 Docker 目标拉取镜像或启动容器失败一致。
 var podFailureReasons = map[string]bool{
 	"ErrImagePull": true, "ImagePullBackOff": true, "InvalidImageName": true,
 	"CreateContainerConfigError": true, "CreateContainerError": true, "CrashLoopBackOff": true,
 }
 
-// DefaultScheduleTimeout 是实例 Pod 无法调度时等待的默认时间：集群的节点自动扩缩器加节点通常需要几分钟。
 const DefaultScheduleTimeout = 10 * time.Minute
 
-// 实例 Pod 无法调度时阶段消息的前缀：等待期间为 Pending + MessageWaitingForScheduling，超时后为 Failed + MessageUnschedulable。
-// 控制面与隧道组件按前缀识别，因为 AgentInstance 的状态只有阶段与消息。
+// 控制面与隧道按此前缀识别调度等待/超时，变更会破坏兼容。
 const (
 	MessageWaitingForScheduling = provider.DetailWaitingForScheduling
 	MessageUnschedulable        = "unschedulable: "
 )
 
-// Unschedulable 表示这次失败是 Pod 在等待时间内没有被调度（集群容量不足、架构或 RuntimeClass 不满足）。
 func (r Result) Unschedulable() bool {
 	return r.Phase == v1alpha1.PhaseFailed && strings.HasPrefix(r.Message, MessageUnschedulable)
 }
 
-// observePhase 由 StatefulSet（取自 apply 的响应，反映最新 generation）与实例 Pod（可能为 nil）推导实例阶段。
-// 运行中要求 Pod 就绪且来自当前模板版本，避免模板更新期间把旧 Pod 的就绪当作本次尝试的结果。Pod 无法调度时，从 Pod
-// 创建起等待 scheduleTimeout 后才判为失败。
+// Running 要求 Pod 就绪且属于当前模板 revision，防止模板更新期间误将旧 Pod 就绪当作本次结果。
 func observePhase(spec v1alpha1.AgentInstanceSpec, sts *appsv1.StatefulSet, pod *corev1.Pod, now time.Time, scheduleTimeout time.Duration) (phase, message string) {
 	if sts == nil {
 		return v1alpha1.PhasePending, "creating resources"
@@ -77,7 +70,6 @@ func observePhase(spec v1alpha1.AgentInstanceSpec, sts *appsv1.StatefulSet, pod 
 	return v1alpha1.PhasePending, "starting"
 }
 
-// settled 表示该阶段是 spec 期望状态的最终结果（成功或失败），可以回报对应尝试的结果。
 func settled(spec v1alpha1.AgentInstanceSpec, phase string) bool {
 	switch phase {
 	case v1alpha1.PhaseFailed:

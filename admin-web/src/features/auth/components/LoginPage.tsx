@@ -154,7 +154,6 @@ function SSOForm({ redirectTo }: LoginFormProps) {
     defaultValues: { tenant: "" },
   });
   const onSubmit = form.handleSubmit((values) => {
-    // OIDC 回调后回到 Admin Web（挂在 /admin 下），再由登录页换取令牌。
     window.location.assign(ssoLoginURL(values.tenant, `/admin${redirectTo}`));
   });
   const { errors } = form.formState;

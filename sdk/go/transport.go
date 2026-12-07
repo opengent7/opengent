@@ -21,7 +21,6 @@ var userAgent = "opengent-sdk-go/" + Version
 
 var errCrossOriginRequest = errors.New("opengent: request URL must use the BaseURL origin")
 
-// transport 为每个请求补充认证、租户与客户端标识，按需刷新令牌，并对幂等请求按退避重试。
 type transport struct {
 	c    *Client
 	next http.RoundTripper
@@ -35,11 +34,8 @@ func retryableStatus(code int) bool {
 	return false
 }
 
-// RoundTrip 为同源请求补充认证，并按服务端幂等契约决定是否重试。
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Redirects pass through this transport again. Reject other origins before
-	// injecting credentials or sending a replayable request body, including when
-	// a caller supplies a permissive CheckRedirect or modifies a Raw request URL.
+	// 重定向会再次进入本传输层：跨源请求必须在注入凭据或重放请求体前拒绝，无视调用方 CheckRedirect。
 	if !sameOrigin(req.URL, t.c.origin) {
 		if req.Body != nil {
 			_ = req.Body.Close()
@@ -47,7 +43,6 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errCrossOriginRequest
 	}
 	req = req.Clone(req.Context())
-	// 请求体需要可以重放（重试与刷新令牌后重发）。
 	if req.Body != nil && req.GetBody == nil {
 		b, err := io.ReadAll(req.Body)
 		_ = req.Body.Close()
@@ -60,12 +55,10 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	access, _, tenant := t.c.state()
 	supported := t.c.supportsIdempotency(req)
 	if !supported && req.Method != http.MethodGet && req.Method != http.MethodHead {
-		// net/http also treats these headers as permission to replay on connection
-		// failures. Unsupported operations must not acquire that permission.
+		// net/http 见到 Idempotency-Key 会在连接失败时自动重放，不支持幂等的操作必须清除。
 		req.Header.Del("Idempotency-Key")
 		req.Header.Del("X-Idempotency-Key")
 	}
-	// Only known operations covered by server-side deduplication may be replayed.
 	if supported && !t.c.opts.DisableAutoIdempotency &&
 		req.Header.Get("Idempotency-Key") == "" && (access != "" || req.Header.Get("Authorization") != "") {
 		req.Header.Set("Idempotency-Key", newIdempotencyKey())
@@ -82,8 +75,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || resp.StatusCode != http.StatusUnauthorized || explicitAuth || req.URL.Path == t.c.refreshPath {
 		return resp, err
 	}
-	// 刷新请求使用同源连接池；先释放 401 连接，避免连接数为 1 时互相等待。
-	// 保留响应体，以便刷新失败时仍返回原始 API 错误。
+	// 先读完并释放 401 连接防单连接池刷新死锁，同时保留响应体供刷新失败时返回原始错误。
 	body, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if err != nil {

@@ -24,20 +24,17 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// EgressRequestInput 是项目的出站放行申请（需求文档 §8.6.7"项目级规则与审批"）。
 type EgressRequestInput struct {
 	ProjectID string
 	Rule      domain.EgressRule
 	Reason    string
 }
 
-// EgressDecision 是批准申请时的可选修改：Rule 非空时替换申请的范围（例如收窄）；ToTenant 为真时升级为租户级规则。
 type EgressDecision struct {
 	Rule     *domain.EgressRule
 	ToTenant bool
 }
 
-// pendingMail 是事务提交后要发送的邮件。
 type pendingMail struct {
 	to, locale, key string
 	data            map[string]any
@@ -70,8 +67,6 @@ func portsText(ports []int32) string {
 	return strings.Join(parts, ", ")
 }
 
-// CreateRequest 提交放行申请（项目管理员）：申请的必须是放行规则，云元数据地址不接受；已被租户白名单覆盖的不需要申请。
-// 通知本租户的租户管理员（站内信 + 邮件）。
 func (s *EgressService) CreateRequest(ctx context.Context, in EgressRequestInput) (EgressRuleRequestView, error) {
 	in.Reason = strings.TrimSpace(in.Reason)
 	if in.Reason == "" || utf8.RuneCountInString(in.Reason) > 1000 {
@@ -101,8 +96,7 @@ func (s *EgressService) CreateRequest(ctx context.Context, in EgressRequestInput
 		if err := authz.CanProject(p, role, authz.ProjectUpdate); err != nil {
 			return err
 		}
-		// 隐藏租户级出站规则（第 197 项）时，不能管理出站的调用者不做"已被租户白名单覆盖"的检查（第 332 项）：409 covered 会透露某个
-		// 域名在租户白名单中；申请照常提交，由租户管理员处理。
+		// 隐藏租户规则时跳过已覆盖检查，防 409 泄露租户白名单域名。
 		hide, err := hideTenantEgressRules(ctx, q, sc.TenantID)
 		if err != nil {
 			return err
@@ -143,7 +137,6 @@ func (s *EgressService) CreateRequest(ctx context.Context, in EgressRequestInput
 	return newEgressRuleRequestView(out), nil
 }
 
-// notifyAdmins 为每位租户管理员写站内信（同一事务），返回提交后要发送的邮件。
 func (s *EgressService) notifyAdmins(ctx context.Context, q *sqlc.Queries, r sqlc.EgressRuleRequest, rule domain.EgressRule) ([]pendingMail, error) {
 	if s.notifier == nil {
 		return nil, nil
@@ -190,7 +183,6 @@ func (s *EgressService) notifyInApp(ctx context.Context, q *sqlc.Queries, tenant
 	})
 }
 
-// sendMails 在事务提交后尽力发送邮件；失败只记录日志（站内信已写入）。
 func (s *EgressService) sendMails(ctx context.Context, mails []pendingMail) {
 	for _, m := range mails {
 		if err := s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data); err != nil {
@@ -199,7 +191,6 @@ func (s *EgressService) sendMails(ctx context.Context, mails []pendingMail) {
 	}
 }
 
-// EgressRequestListInput 是申请列表的筛选与分页参数。
 type EgressRequestListInput struct {
 	ProjectID    string
 	Status       string
@@ -208,14 +199,12 @@ type EgressRequestListInput struct {
 	IncludeTotal bool
 }
 
-// EgressRequestPage 是一页申请（最新的在前）；Total 只在 IncludeTotal 时有值。
 type EgressRequestPage struct {
 	Items         []EgressRuleRequestView
 	NextPageToken string
 	Total         *int64
 }
 
-// ListRequests 返回申请：不指定项目时只有租户管理员可以查看全部；指定项目时项目成员可以查看。
 func (s *EgressService) ListRequests(ctx context.Context, in EgressRequestListInput) (*EgressRequestPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -277,8 +266,7 @@ func (s *EgressService) ListRequests(ctx context.Context, in EgressRequestListIn
 	return page, nil
 }
 
-// hideTenantRuleIDs 在隐藏租户级出站规则（第 197 项）时去掉申请上指向租户级规则（或已不存在的规则）的 rule_id（第 332 项）：不能管理
-// 出站的调用者不能从批准的申请拿到租户级规则的 ID。域名、端口与状态是申请人自己提交的，照常返回。
+// 隐藏租户规则时抹去指向租户级或已删规则的 rule_id，防 ID 泄露。
 func hideTenantRuleIDs(ctx context.Context, q *sqlc.Queries, tenantID string, reqs []sqlc.EgressRuleRequest) error {
 	hide, err := hideTenantEgressRules(ctx, q, tenantID)
 	if err != nil || !hide {
@@ -306,12 +294,10 @@ func hideTenantRuleIDs(ctx context.Context, q *sqlc.Queries, tenantID string, re
 	return nil
 }
 
-// Approve 批准申请（租户管理员）：按申请（或批准时修改后）的范围创建规则，可升级为租户级；60 秒内下发。通知申请人。
 func (s *EgressService) Approve(ctx context.Context, requestID string, d EgressDecision) (EgressRuleRequestView, error) {
 	return s.decide(ctx, requestID, "approved", "", &d)
 }
 
-// Reject 拒绝申请（租户管理员），必须填写原因。通知申请人。
 func (s *EgressService) Reject(ctx context.Context, requestID, reason string) (EgressRuleRequestView, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || utf8.RuneCountInString(reason) > 1000 {
@@ -420,7 +406,6 @@ func (s *EgressService) notifyRequester(ctx context.Context, q *sqlc.Queries, r 
 	return []pendingMail{{to: u.Email, locale: locale, key: "egress_request_decided", data: data}}, nil
 }
 
-// NotifyEgressExpiry 提醒临时规则即将到期（规则的创建者；来自申请的规则另提醒申请人）。规则已删除或到期时间已变时什么也不做。
 func (s *EgressService) NotifyEgressExpiry(ctx context.Context, tenantID, ruleID string, expiresAt time.Time) error {
 	if s.notifier == nil {
 		return nil
@@ -441,7 +426,6 @@ func (s *EgressService) NotifyEgressExpiry(ctx context.Context, tenantID, ruleID
 		if err != nil {
 			return err
 		}
-		// 隐藏租户级出站规则（第 197 项）时，给不能管理出站的申请人的租户级规则到期提醒不带 rule_id（第 332 项）。
 		hideRef := false
 		if !r.ProjectID.Valid {
 			if hideRef, err = hideTenantEgressRules(ctx, q, tenantID); err != nil {

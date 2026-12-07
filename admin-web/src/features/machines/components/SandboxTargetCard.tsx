@@ -32,10 +32,6 @@ type Target = components["schemas"]["Target"];
 
 type SandboxTargetCardProps = { tenant: string; target: Target };
 
-/**
- * 沙箱平台目标（需求文档 §8.8）：驱动、托管方式、Endpoint、并发占用、API Key 末 4 位与最近一次校验；可以重新校验或更换 Key。
- * 沙箱平台没有节点。
- */
 export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
   const { t } = useTranslation(["machines", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -245,9 +241,6 @@ type PlatformEntryEditorProps = {
   onOtherEntry: number;
 };
 
-/**
- * 修改沙箱目标的平台入口（D-080，租户管理员）：只影响之后新建的沙箱；已有实例重建前沿用原入口，这里显示它们的数量。
- */
 export function PlatformEntryEditor({
   tenant,
   targetId,
@@ -303,7 +296,6 @@ export function PlatformEntryEditor({
 
 type SandboxTemplatesProps = { templates: Array<components["schemas"]["SandboxTemplate"]> };
 
-/** 目标上由 Runtime 镜像构建的模板（E2B 协议）：规格、状态与失败原因。 */
 function SandboxTemplates({ templates }: SandboxTemplatesProps) {
   const { t } = useTranslation("machines");
   const { formatDateTime } = useTimeZoneFormats();
@@ -335,7 +327,6 @@ function SandboxTemplates({ templates }: SandboxTemplatesProps) {
 
 const CUSTOM_IMAGE_DRIVERS = ["vercel", "daytona", "e2b", "opensandbox"] as const;
 
-// customImageHelpKey 返回机器详情中"自定义镜像"的说明：支持时按驱动说明镜像如何到达平台（M7-8），否则说明不会调度到这里。
 function customImageHelpKey(driver: string, supported: boolean) {
   const known = CUSTOM_IMAGE_DRIVERS.find((d) => d === driver);
   return supported && known

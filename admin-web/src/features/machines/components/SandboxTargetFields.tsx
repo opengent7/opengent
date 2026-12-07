@@ -30,12 +30,9 @@ export type SandboxInput = {
   region: string;
   dataProcessor: string;
   acknowledged: boolean;
-  /** Vercel 的 team / project（M7-1 驱动选项）。 */
   teamId: string;
   projectId: string;
-  /** 平台区域（可选）：Daytona 区域、Vercel 区域。 */
   platformRegion: string;
-  /** E2B 的单次运行上限（可选，Go 时长如 24h / 90m，0 为不限；为空时按托管方式，第 136 项）。 */
   sessionCap: string;
 };
 
@@ -56,13 +53,10 @@ export const emptySandboxInput: SandboxInput = {
   sessionCap: "",
 };
 
-/** 驱动选项值允许的字符（与服务端一致：1–100 个字母、数字、_ . -）。 */
 export const optionPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 
-/** E2B 单次运行上限的写法：0，或小时 / 分钟（24h、90m、1h30m）。范围与"长于重启窗口"由服务端校验。 */
 export const sessionCapPattern = /^(0|\d+h(\d+m)?|\d+m)$/;
 
-/** SaaS 驱动的平台 API 默认地址与数据处理方（选择驱动或切换到 SaaS 时自动填入或替换上一个驱动的默认值，管理员可以修改）。 */
 export const saasDefaults: Partial<
   Record<Driver["driver"], { endpoint: string; dataProcessor: string; region?: string }>
 > = {
@@ -89,7 +83,6 @@ const defaultRegions = new Set(
     .filter((x): x is string => Boolean(x)),
 );
 
-/** 切换驱动时把仍处于空白或旧驱动默认值的字段更新为新驱动默认值，避免例如 Daytona 的默认地址残留到 E2B。 */
 export function applyDriverSwitch(
   value: SandboxInput,
   next: Pick<Driver, "driver" | "hosting">,
@@ -115,7 +108,6 @@ export function applyDriverSwitch(
   };
 }
 
-/** 只能 SaaS 托管、且只接受 https 的驱动。 */
 function saasOnly(driver: SandboxInput["driver"]): boolean {
   return driver === "vercel" || driver === "daytona";
 }
@@ -135,7 +127,6 @@ export function secureOrPrivate(raw: string): boolean {
   );
 }
 
-/** 沙箱配置是否可以提交（与服务端的校验一致，需求文档 §8.8.3、§8.8.4）。 */
 export function sandboxInputValid(v: SandboxInput): boolean {
   const n = Number(v.maxConcurrency);
   if (
@@ -171,7 +162,6 @@ export function sandboxInputValid(v: SandboxInput): boolean {
   );
 }
 
-/** 转换为创建请求中的 sandbox 配置。 */
 export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTargetInput"] {
   return {
     driver: v.driver as Driver["driver"],
@@ -200,15 +190,12 @@ export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTarg
 
 type SandboxTargetFieldsProps = {
   drivers: Driver[];
-  /** 部署是否配置了公网中继（D-080）。 */
   relayAvailable: boolean;
-  /** 当前用户能否选择中继（中继设置 platform_entry_chooser）；省略时同 relayAvailable。 */
   relaySelectable?: boolean;
   value: SandboxInput;
   onChange: (v: SandboxInput) => void;
 };
 
-/** 接入向导中的沙箱平台配置：驱动、托管方式、Endpoint、并发限额；SaaS 需要标注地域与数据处理方并确认。 */
 export function SandboxTargetFields({
   drivers,
   relayAvailable,

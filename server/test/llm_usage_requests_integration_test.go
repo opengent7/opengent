@@ -1,8 +1,5 @@
 //go:build integration
 
-// LLM 请求明细（M6 L，产品负责人 2026-10-23）：字段计算（应用推断、首字节耗时及其回退、速度、估算费用）、按时间倒序游标分页、
-// 筛选（项目、成员、模型、状态、日期范围与时区）、各角色可见范围（租户管理员 / 审计员全租户、项目管理员所管理的项目、成员只经
-// /me 看自己）、跨租户 404，以及响应中没有正文、账户与上游响应 ID。
 package test
 
 import (
@@ -30,7 +27,6 @@ func TestLLMUsageRequests(t *testing.T) {
 	ctx := context.Background()
 	memberID, adminID := mustUserID(t, c, w.memberA), mustUserID(t, c, w.adminA)
 
-	// 普通成员：只是 p1 的项目成员。
 	plainMail := "plain-req-" + w.slugA + "@example.com"
 	plainID := createUser(t, plainMail, "authz-password-1")
 	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
@@ -46,7 +42,6 @@ func TestLLMUsageRequests(t *testing.T) {
 	expect(t, r, http.StatusOK, "")
 	plain := r.str("access_token")
 
-	// 代换路径的单连接供应商（anthropic 类型）：models 请求的应用按供应商类型推断。
 	substProvider := ids.New(ids.ModelProvider)
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		_, err := q.CreateModelProvider(ctx, sqlc.CreateModelProviderParams{
@@ -77,11 +72,9 @@ func TestLLMUsageRequests(t *testing.T) {
 	}
 	svc := service.NewLLMUsageService(db, slog.New(slog.DiscardHandler))
 
-	// e1：Claude Code（/m/anthropic），首字节 500ms、总耗时 3000ms、输出 500 → 200 tokens/s；费用 0.0111 USD。
 	e1 := gw(memberID, w.p1, domain.LLMClientAnthropic, h9)
 	e1.InputTokens, e1.OutputTokens, e1.CacheReadTokens, e1.Price = 1000, 500, 2000, usd
 	e1.FirstByteMS, e1.HasFirstByte = 500, true
-	// e2：Codex（/m/responses），旧版本写入的事件没有首字节列，回退到最后一条尝试的 first_byte_ms（400）；服务模型不同。
 	e2 := gw(memberID, w.p2, "", h9.Add(10*time.Minute))
 	e2.ClientProtocol, e2.RequestedModel, e2.ServedModel = domain.LLMClientResponses, "gpt-slug", "gpt-5-codex-2026"
 	e2.InputTokens, e2.OutputTokens, e2.LatencyMS = 300, 1200, 2400
@@ -97,16 +90,13 @@ func TestLLMUsageRequests(t *testing.T) {
 		TenantID: w.tenantA, RequestID: e2.RequestID, AttemptID: attempt.AttemptID, Status: "succeeded", ErrorClass: "none",
 		StatusCode: 200, Wrote: true, FirstByteMS: 400, LatencyMS: 2400, FinishedAt: e2.OccurredAt,
 	}
-	// e3：Qwen Code（/m/chat）上游失败，用量未知（Token、费用、速度都为空），没有首字节。
 	e3 := gw(plainID, w.p1, domain.LLMClientChat, h10)
 	e3.Status, e3.ErrorClass, e3.StatusCode, e3.UsageStatus, e3.RequestedModel, e3.ServedModel = "failed", "upstream_http", 502, domain.LLMUsageUnknown, "qwen-slug", ""
-	// e4：代换路径的 models 请求：协议无法判断，按 anthropic 供应商推断为 Claude Code；不计费。
 	e4 := gateway.ModelRequestEvent{
 		RequestID: ids.New(ids.ModelRequest), TenantID: w.tenantA, ProjectID: w.p3, UserID: adminID, InstanceID: "ins_admin",
 		TargetScope: "tenant", ProviderID: substProvider, Status: "succeeded", ErrorClass: "none", Method: "GET",
 		ProtocolPath: "models", StatusCode: 200, LatencyMS: 120, OccurredAt: h10.Add(30 * time.Minute), FirstByteMS: 110, HasFirstByte: true,
 	}
-	// e5：范围之外（前一天 UTC 20:00，上海时间 18 日 04:00）。
 	e5 := gw(memberID, w.p1, domain.LLMClientAnthropic, day.Add(-4*time.Hour))
 	for _, e := range []gateway.ModelRequestEvent{e1, e2, e3, e4, e5} {
 		if err := svc.RecordModelRequest(ctx, e); err != nil {
@@ -160,7 +150,6 @@ func TestLLMUsageRequests(t *testing.T) {
 		it["requested_model"] != nil || num(it["first_byte_ms"]) != 110 || it["tokens_per_second"] != nil {
 		t.Fatalf("substitution request: %v", it)
 	}
-	// 只有元数据：不含账户、上游响应 ID、价格快照与正文；字段限定在白名单内。
 	allowed := []string{
 		"request_id", "occurred_at", "project_id", "project_label", "user_id", "member_label", "app", "client_protocol",
 		"protocol_path", "requested_model", "served_model", "input_tokens", "output_tokens", "cache_read_tokens", "usage_status",
@@ -181,12 +170,10 @@ func TestLLMUsageRequests(t *testing.T) {
 		}
 	}
 
-	// 上海时区：18 日（UTC 17 日 16:00 起）另包含 UTC 17 日 20:00 的 e5。
 	if sh := get(w.adminA, "/usage/llm/requests?tz=Asia/Shanghai&"+rng); len(items(sh)) != 5 || !slices.Contains(idsOf(sh), e5.RequestID) {
 		t.Fatalf("shanghai day: %v", idsOf(sh))
 	}
 
-	// 游标分页：逐页翻完与不分页的顺序一致。
 	var paged []string
 	token := ""
 	for page := 0; ; page++ {
@@ -211,7 +198,6 @@ func TestLLMUsageRequests(t *testing.T) {
 	}
 	expect(t, get(w.adminA, "/usage/llm/requests?page_token=not-a-token&"+rng), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 筛选：成员、项目、模型（请求或服务模型）、状态。
 	filter := func(q string) []string {
 		t.Helper()
 		r := get(w.adminA, "/usage/llm/requests?"+rng+"&"+q)
@@ -236,20 +222,17 @@ func TestLLMUsageRequests(t *testing.T) {
 	expect(t, get(w.adminA, "/usage/llm/requests?status=unknown"), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, get(w.adminA, "/usage/llm/requests?from=2026-10-19&to=2026-10-18"), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 审计员：全租户只读。超级管理员按租户管理员处理。
 	for _, token := range []string{w.auditorA, w.super} {
 		if r := get(token, "/usage/llm/requests?"+rng); r.status != http.StatusOK || len(items(r)) != 4 {
 			t.Fatalf("auditor / super admin: %d %v", r.status, r.body)
 		}
 	}
-	// 项目管理员（memberA 管理 p2）：只看 p2；不管理的项目 403，看不到的项目 404。
 	if r := get(w.memberA, "/usage/llm/requests?"+rng); r.status != http.StatusOK || !slices.Equal(idsOf(r), []string{e2.RequestID}) {
 		t.Fatalf("project admin: %d %v", r.status, r.body)
 	}
 	expect(t, get(w.memberA, "/usage/llm/requests?project_id="+w.p1), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, get(w.memberA, "/usage/llm/requests?project_id="+w.p3), http.StatusNotFound, "NOT_FOUND")
 
-	// 普通成员：没有租户明细；/me 只返回自己的请求（项目管理员的 /me 同样只有本人的）。
 	expect(t, get(plain, "/usage/llm/requests?"+rng), http.StatusForbidden, "PERMISSION_DENIED")
 	if r := get(plain, "/me/llm-usage/requests?"+rng); r.status != http.StatusOK || !slices.Equal(idsOf(r), []string{e3.RequestID}) {
 		t.Fatalf("my requests: %d %v", r.status, r.body)
@@ -257,13 +240,11 @@ func TestLLMUsageRequests(t *testing.T) {
 	if r := get(w.memberA, "/me/llm-usage/requests?"+rng); r.status != http.StatusOK || !slices.Equal(idsOf(r), []string{e2.RequestID, e1.RequestID}) {
 		t.Fatalf("project admin's own requests: %d %v", r.status, r.body)
 	}
-	// user_id 不是 /me 的参数：不能借此看别人的请求。
 	if r := get(plain, "/me/llm-usage/requests?user_id="+memberID+"&"+rng); r.status != http.StatusOK || !slices.Equal(idsOf(r), []string{e3.RequestID}) {
 		t.Fatalf("my requests ignore user_id: %d %v", r.status, r.body)
 	}
 	expect(t, get(plain, "/me/llm-usage/requests?project_id="+w.p3), http.StatusNotFound, "NOT_FOUND")
 
-	// 跨租户：其他租户的成员 404。
 	for _, path := range []string{"/usage/llm/requests", "/me/llm-usage/requests"} {
 		expect(t, c.do(http.MethodGet, path, nil, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
 	}

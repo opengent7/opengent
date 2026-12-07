@@ -27,46 +27,34 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// idempotencyWindow 是 Idempotency-Key 的有效期（AGENTS.md §3.3）。
 const idempotencyWindow = 24 * time.Hour
 
-// InstanceService 管理实例与生命周期操作（需求文档 §5.2、§6.4、§6.6；M1a 任务 B5）。
-// 写操作在事务中改变实例状态、写入 operations 并放入队列，由 lifecycle 控制器异步执行。
 type InstanceService struct {
-	store Store
-	audit *audit.Recorder
-	clock clock.Clock
-	queue *lifecycle.Queue
-	conn  ConnectOptions
-	// snapshots 表示平台配置了对象存储与主密钥，可以执行 :snapshot 与 :rebuild。
-	snapshots bool
-	// sessionPolicy 计算实例响应中的 planned_restart_at（M7-5；与 SandboxSessionService 使用同一组参数）。
+	store         Store
+	audit         *audit.Recorder
+	clock         clock.Clock
+	queue         *lifecycle.Queue
+	conn          ConnectOptions
+	snapshots     bool
 	sessionPolicy domain.SessionRestartPolicy
-	// sandboxWakeKind 返回沙箱目标已核实的唤醒方式（6.13 W2，TargetService.SandboxWakeKind）：驱动未注册时为空串，唤醒耗时
-	// 估计据此跳过；与 sandbox.wake 的展示规则（未注册时退回默认能力）分开。为空时沙箱目标不给估计。
+	// 与 sandboxCaps 回退分开：驱动未注册时返回空以跳过唤醒耗时估计。
 	sandboxWakeKind func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)
-	// sandboxCaps 返回沙箱目标的能力（按驱动）：判断能否运行自定义镜像与实例响应的唤醒方式（sandbox.wake）。
-	// 为空时沙箱目标都不能运行自定义镜像，实例响应不带 sandbox。
-	sandboxCaps   SandboxCapabilities
-	buildEnabled  bool
-	enqueueBuild  func(context.Context) error
-	agentPackages *AgentPackageDelivery
+	sandboxCaps     SandboxCapabilities
+	buildEnabled    bool
+	enqueueBuild    func(context.Context) error
+	agentPackages   *AgentPackageDelivery
 }
 
-// SandboxCapabilities 返回沙箱目标的能力；目标不是 tenantID 的沙箱目标时 ok 为 false。
 type SandboxCapabilities func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (caps provider.Capabilities, ok bool, err error)
 
-// SetSandboxWakeKind 设置沙箱目标已核实唤醒方式的读取。
 func (s *InstanceService) SetSandboxWakeKind(fn func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)) {
 	s.sandboxWakeKind = fn
 }
 
-// SetSandboxCapabilities 设置沙箱目标能力的读取。
 func (s *InstanceService) SetSandboxCapabilities(fn SandboxCapabilities) {
 	s.sandboxCaps = fn
 }
 
-// targetRunsCustomImages 报告目标能否运行自定义镜像：节点型目标按类型（domain.TargetSupportsCustomImage），沙箱目标按驱动能力。
 func (s *InstanceService) targetRunsCustomImages(ctx context.Context, q *sqlc.Queries, tenantID, targetID, targetType string) (bool, error) {
 	if targetType != "sandbox" {
 		return domain.TargetSupportsCustomImage(targetType), nil
@@ -83,35 +71,25 @@ func errCustomImageUnsupported(field string) error {
 		WithDetails(map[string]any{"field": field, "reason": "custom_image_unsupported"})
 }
 
-// SetSessionRestartPolicy 设置沙箱会话上限前计划内重启的参数（默认 domain.DefaultSessionRestartPolicy）。
 func (s *InstanceService) SetSessionRestartPolicy(p domain.SessionRestartPolicy) { s.sessionPolicy = p }
 
-// PairingIssuer 经实例内 Runtime Agent 签发一次性配对凭据。
 type PairingIssuer interface {
-	// IssuePairing 返回一次性配对凭据；凭据只能交给实例所有者，不能写日志。
+	// 一次性配对凭据仅限交给实例所有者，严禁写入日志。
 	IssuePairing(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Pairing, error)
 }
 
-// ConnectOptions 是 :connect 与 Gateway 票据所需的配置。
 type ConnectOptions struct {
-	Pairing PairingIssuer
-	// EnvDomain、EnvScheme 与 EnvPort 组成实例地址 {scheme}://{instanceId}.{env_domain}[:port]。
-	EnvDomain string
-	EnvScheme string
-	EnvPort   int
-	// PreviewDomain 是端口预览域名后缀；为空表示不提供端口预览（也就不能打开 IDE）。
+	Pairing       PairingIssuer
+	EnvDomain     string
+	EnvScheme     string
+	EnvPort       int
 	PreviewDomain string
-	// IDE 启动实例内的 code-server；为 nil 时 :open-ide 不可用。
-	IDE IDEStarter
-	// Sessions 吊销运行中实例内的 T3 会话（`:revoke-sessions`）；为 nil 时只记下待吊销标记。
-	Sessions SessionRevoker
-	// Logs 读取运行中实例的系统日志（`GET /instances/{id}/logs`）；为 nil 时不可用。
-	Logs RuntimeLogReader
-	// SandboxRenew 检查并续期运行中的沙箱实例；返回 sandbox.ErrSandboxPaused 时 :connect 自动同步为休眠并唤醒。
-	SandboxRenew func(ctx context.Context, inst provider.Instance) error
+	IDE           IDEStarter
+	Sessions      SessionRevoker
+	Logs          RuntimeLogReader
+	SandboxRenew  func(ctx context.Context, inst provider.Instance) error
 }
 
-// NewInstanceService 创建 InstanceService。
 func NewInstanceService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue, conn ConnectOptions) *InstanceService {
 	if conn.EnvScheme == "" {
 		conn.EnvScheme = "https"
@@ -119,40 +97,31 @@ func NewInstanceService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycl
 	return &InstanceService{store: s, audit: rec, clock: c, queue: q, conn: conn, sessionPolicy: domain.DefaultSessionRestartPolicy()}
 }
 
-// InstanceOp 是实例与本次操作。
 type InstanceOp struct {
 	Instance  InstanceView
 	Operation OperationView
 }
 
-// InstancePage 是一页实例。
 type InstancePage struct {
 	Items         []InstanceView
 	NextPageToken string
 }
 
-// InstanceFilter 是实例列表的筛选条件；零值表示不筛选。
 type InstanceFilter struct {
-	// Scope 为 mine（默认）或 tenant。
-	Scope     string
-	ProjectID string
-	States    []string
-	// OwnerID 只在 Scope 为 tenant 时有效。
-	OwnerID  string
-	TargetID string
-	// CustomImageID 只返回当前使用该自定义镜像、或有换到该镜像的待生效变更的实例；镜像须属于本租户。
+	Scope         string
+	ProjectID     string
+	States        []string
+	OwnerID       string
+	TargetID      string
 	CustomImageID string
-	// Query 按名称做不区分大小写的包含匹配。
-	Query string
+	Query         string
 }
 
-// InstanceStats 是租户实例按状态的计数（不含已清除）。
 type InstanceStats struct {
 	Total   int
 	ByState map[string]int
 }
 
-// Stats 统计当前租户全部实例的状态分布，只限能查看全部实例的租户管理员。
 func (s *InstanceService) Stats(ctx context.Context) (*InstanceStats, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -179,8 +148,6 @@ func (s *InstanceService) Stats(ctx context.Context) (*InstanceStats, error) {
 	return out, nil
 }
 
-// List 返回实例。Scope 为 mine 时只有自己的实例；为 tenant 时是调用者可管理的实例（租户管理员为全部，
-// 项目管理员为所管理项目中的实例与自己的实例），再按筛选条件过滤。ProjectID 非空时调用者须能看到该项目。
 func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize int, pageToken string) (*InstancePage, error) {
 	scope, projectID := f.Scope, f.ProjectID
 	sc, p, err := scopeAndPrincipal(ctx)
@@ -207,7 +174,7 @@ func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize i
 	case "", "mine":
 		arg.OwnerID = text(p.UserID)
 	case "tenant":
-		if authz.CanTenant(p, authz.InstanceListAll) != nil { // 自己的实例与所管理项目中的实例
+		if authz.CanTenant(p, authz.InstanceListAll) != nil {
 			arg.AdminUserID = text(p.UserID)
 		}
 	default:
@@ -264,7 +231,6 @@ func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize i
 	return page, nil
 }
 
-// instanceAccess 校验调用者对实例的访问，返回是否以管理员身份操作。
 func instanceAccess(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, p authz.Principal) (bool, error) {
 	role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 		TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: p.UserID,
@@ -275,7 +241,6 @@ func instanceAccess(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstanc
 	return authz.CanInstance(p, role, inst.OwnerID == p.UserID)
 }
 
-// Get 返回实例详情。
 func (s *InstanceService) Get(ctx context.Context, instanceID string) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -302,8 +267,6 @@ func (s *InstanceService) Get(ctx context.Context, instanceID string) (InstanceV
 	return newInstanceView(out), nil
 }
 
-// CancelOperation 请求取消正在等待容量的创建、重试、启动或唤醒（D-115）；取消由控制器异步完成。调用者须能对实例执行生命周期
-// 操作；看不到实例时 NOT_FOUND。已请求过取消时返回同一操作。
 func (s *InstanceService) CancelOperation(ctx context.Context, operationID string) (OperationView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -311,7 +274,7 @@ func (s *InstanceService) CancelOperation(ctx context.Context, operationID strin
 	}
 	var out sqlc.Operation
 	var cancelErr error
-	// 混部滚动升级期间，旧版控制面副本的 send() 尚未先锁 agent_instances，可能与本事务在 operations 上产生短暂 40P01 死锁；有界退避重试（D-126）。
+	// 混部滚动升级期间，旧版副本的 send() 未先锁 agent_instances，可能与本事务在 operations 上产生短暂 40P01 死锁；有界退避重试。
 	for attempt := 0; attempt < 3; attempt++ {
 		out = sqlc.Operation{}
 		cancelErr = nil
@@ -388,7 +351,6 @@ func (s *InstanceService) CancelOperation(ctx context.Context, operationID strin
 	return newOperationView(out), nil
 }
 
-// GetOperation 返回操作进度；调用者须能看到对应实例（含已清除的实例）。
 func (s *InstanceService) GetOperation(ctx context.Context, operationID string) (OperationView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -423,33 +385,24 @@ func (s *InstanceService) GetOperation(ctx context.Context, operationID string) 
 	return newOperationView(out), nil
 }
 
-// CreateInstanceInput 是创建实例的参数。
 type CreateInstanceInput struct {
-	Name           string
-	ProjectID      string
-	InstanceClass  string
-	TargetID       string
-	IdempotencyKey string
-	// SecretIDs 是绑定到实例的密钥（G4）。
-	SecretIDs []string
-	// OwnerID 是实例的归属成员：服务账号调用时必填（M5 A2），用户调用时只能为空或本人。
-	OwnerID string
-	// CustomImageID 是成员显式选择的自定义镜像（CI5）；为空时按项目默认 → 租户默认 → 平台标准镜像解析。
-	CustomImageID string
-	// UseStandardImage 显式选择平台标准镜像、不使用默认镜像（第 77 项），不能与 CustomImageID 同时设置。
+	Name             string
+	ProjectID        string
+	InstanceClass    string
+	TargetID         string
+	IdempotencyKey   string
+	SecretIDs        []string
+	OwnerID          string
+	CustomImageID    string
 	UseStandardImage bool
-	// AgentVersions 是成员为实例选择的内置 Agent 版本（第 249 项，租户允许成员选择时）。
-	AgentVersions map[string]string
-	// customImage 让实例直接使用指定的构建产物（镜像验证，CI4），跳过解析。
-	customImage *instanceCustomImage
+	AgentVersions    map[string]string
+	customImage      *instanceCustomImage
 }
 
-// instanceCustomImage 是实例使用的自定义镜像构建（产物按 digest 固定，Runtime 版本与构建一致）。
 type instanceCustomImage struct {
 	ImageRef, CustomImageID, BuildID string
 }
 
-// Create 在项目中为调用者创建实例并开始异步创建（202）。
 func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*InstanceOp, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -493,7 +446,6 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 	return out, nil
 }
 
-// checkInstanceOwner 校验服务账号指定的归属成员：有效的人类成员，并且自己就能在该项目中创建实例。
 func checkInstanceOwner(ctx context.Context, q *sqlc.Queries, project sqlc.Project, ownerID string) error {
 	notMember := invalidArgument("owner_id", errors.New("owner_id must be an active member who can create instances in this project"))
 	if ids.IsServiceAccount(ownerID) {
@@ -523,21 +475,17 @@ func checkInstanceOwner(ctx context.Context, q *sqlc.Queries, project sqlc.Proje
 	return nil
 }
 
-// ActionOptions 是生命周期操作的可选参数。
 type ActionOptions struct {
-	// Force 用于删除：跳过宽限期立即清除（仅管理员）。
 	Force          bool
 	IdempotencyKey string
 }
 
-// auditActions 是各操作的审计动作名（即 operationId）。
 var auditActions = map[domain.InstanceAction]string{
 	domain.ActionStart: "startInstance", domain.ActionStop: "stopInstance", domain.ActionDelete: "deleteInstance",
 	domain.ActionForceDelete: "deleteInstance", domain.ActionUndelete: "undeleteInstance", domain.ActionRetry: "retryInstance",
 	domain.ActionHibernate: "hibernateInstance", domain.ActionWake: "wakeInstance", domain.ActionRestart: "restartInstance",
 }
 
-// Act 执行生命周期操作：start、stop、hibernate、wake、restart、delete（opts.Force 时为立即删除）、undelete、retry。
 func (s *InstanceService) Act(ctx context.Context, instanceID string, action domain.InstanceAction, opts ActionOptions) (*InstanceOp, error) {
 	if action == domain.ActionDelete && opts.Force {
 		action = domain.ActionForceDelete
@@ -599,7 +547,6 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 			}
 			rebuilt := false
 			if action == domain.ActionRestart {
-				// 沙箱上的升级要求下一次启动时重建（第 145 项）：重启同样改为受保护的重建。
 				if op, inst, rebuilt, err = s.restartAsRebuild(ctx, q, tx, inst, actor, opts.IdempotencyKey); err != nil {
 					return err
 				}
@@ -644,7 +591,6 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 	return out, nil
 }
 
-// beginRunning 开始让实例重新占用计算资源的操作（启动、重试、唤醒）：项目必须未归档，并检查运行相关的配额。
 func (s *InstanceService) beginRunning(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, opType string,
 	to domain.InstanceState, actor lifecycle.Actor, idempotencyKey string,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
@@ -666,8 +612,6 @@ func (s *InstanceService) beginRunning(ctx context.Context, q *sqlc.Queries, tx 
 		return sqlc.Operation{}, inst, err
 	}
 	if opType == lifecycle.OpStart || opType == lifecycle.OpWake {
-		// 沙箱目标改了平台入口且要求下一次唤醒时重建（确认事项 54），或租户要求沙箱上的升级在下一次启动时重建（第 145 项）：
-		// 改为受保护的重建。
 		if op, cur, ok, err := s.beginAutoRebuild(ctx, q, tx, inst, project, actor, idempotencyKey, true); err != nil || ok {
 			return op, cur, err
 		}
@@ -678,13 +622,10 @@ func (s *InstanceService) beginRunning(ctx context.Context, q *sqlc.Queries, tx 
 	return lifecycle.Begin(ctx, q, tx, s.queue, inst, opType, to, actor, idempotencyKey)
 }
 
-// KeepAwake 设置"保持唤醒"（需求文档 §5.3.1 条件 6）：在接下来 d 时间内不因空闲而休眠，d 为 0 时取消。
-// 运行中的实例同步完成；休眠的实例同时唤醒，返回唤醒操作。
 func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*InstanceOp, error) {
 	if d < 0 || d > domain.MaxKeepAwake {
 		return nil, invalidArgument("hours", fmt.Errorf("hours must be between 0 and %d", int(domain.MaxKeepAwake.Hours())))
 	}
-	// 生效策略的上限（不超过 49 小时）在事务中按实例计算。
 	if err := validIdempotencyKey(idempotencyKey); err != nil {
 		return nil, err
 	}
@@ -755,8 +696,6 @@ func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d ti
 	return out, nil
 }
 
-// SetPinned 钉住或取消钉住实例（需求文档 §5.3.4，豁免长期未用回收）。项目管理员、租户管理员可以操作；
-// 生命周期策略允许时（member_pin_allowed）所有者也可以操作。
 func (s *InstanceService) SetPinned(ctx context.Context, instanceID string, pinned bool) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -803,8 +742,6 @@ func (s *InstanceService) SetPinned(ctx context.Context, instanceID string, pinn
 	return newInstanceView(out), nil
 }
 
-// Rename 修改实例名称（需求文档 §11.4.2）。所有者与管理员可以修改；名称在同一项目内同一所有者的实例中唯一，
-// 重名返回 CONFLICT；删除中与已清除的实例返回 INVALID_STATE。
 func (s *InstanceService) Rename(ctx context.Context, instanceID, name string) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -853,15 +790,12 @@ func (s *InstanceService) Rename(ctx context.Context, instanceID, name string) (
 	return newInstanceView(out), nil
 }
 
-// delete 释放计算资源并进入删除宽限期（需求文档 §5.3.5）；force 时宽限期为零，释放后立即清除。
-// 已在宽限期中的实例被立即删除时直接开始清除。
 func (s *InstanceService) delete(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, force bool,
 	actor lifecycle.Actor, key string,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
 	if force && inst.State == string(domain.StateDeletePending) {
 		return lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpPurge, domain.StateDeleting, actor, key)
 	}
-	// 归档的实例没有计算资源与卷：直接清除，回收快照由回收检查删除（需求文档 §5.3.4，M4 R4）。
 	if inst.State == string(domain.StateArchived) {
 		return lifecycle.Complete(ctx, q, inst, lifecycle.OpPurge, domain.StatePurged, actor, key)
 	}
@@ -890,7 +824,6 @@ func (s *InstanceService) delete(ctx context.Context, q *sqlc.Queries, tx pgx.Tx
 	return op, inst, s.queue.SchedulePurge(ctx, tx, inst.TenantID, inst.ID, deleteAfter)
 }
 
-// replay 处理 Idempotency-Key：同一用户 24 小时内用相同的键重复请求时返回第一次的结果。
 func (s *InstanceService) replay(ctx context.Context, q *sqlc.Queries, tenantID, userID, key, fingerprint string) (*InstanceOp, error) {
 	if key == "" {
 		return nil, nil
@@ -935,7 +868,6 @@ func idempotencyFingerprint(v any) string {
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
-// auditReplay 记录按 Idempotency-Key 重放的请求：没有新的变更，但请求本身仍是一次成功的写操作调用。
 func (s *InstanceService) auditReplay(ctx context.Context, q *sqlc.Queries, action string, out *InstanceOp) error {
 	return s.audit.Record(ctx, q, audit.Entry{
 		Action: action, ResourceType: "instance", ResourceID: out.Instance.ID,
@@ -943,7 +875,6 @@ func (s *InstanceService) auditReplay(ctx context.Context, q *sqlc.Queries, acti
 	})
 }
 
-// checkQuota 校验租户、项目、成员三级配额（需求文档 §6.6）。同一租户内的检查与写入在事务级锁下串行进行。
 func (s *InstanceService) checkQuota(ctx context.Context, q *sqlc.Queries, project sqlc.Project, ownerID string,
 	class domain.InstanceClass, creating bool,
 ) error {
@@ -974,8 +905,7 @@ func projectActive(p sqlc.Project) error {
 	return nil
 }
 
-// nodeNotDraining 拒绝在排空中的节点上重新运行实例：已放置实例只能回到原节点，放行会让排空永远无法完成。
-// 节点已被移除时交给生命周期控制器按 NODE_REMOVED 处理。
+// 拒绝在排空节点重启（否则排空永不结束）；节点已移除时交由控制器按 NODE_REMOVED 处理。
 func nodeNotDraining(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
 	if !inst.NodeID.Valid {
 		return nil
@@ -994,7 +924,6 @@ func nodeNotDraining(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstan
 	return nil
 }
 
-// poolTargetGranted 拒绝在已撤销分配的平台资源池机器上再次启动、唤醒或重试实例（M6 R：需经重建迁移到可用目标）。
 func poolTargetGranted(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
 	if !inst.TargetID.Valid {
 		return nil
@@ -1019,7 +948,6 @@ func validIdempotencyKey(key string) error {
 	return nil
 }
 
-// stateErr 把状态矩阵的判定结果映射为错误码（需求文档 §5.2.1）。
 func stateErr(err error, state string) error {
 	details := map[string]any{"state": state}
 	switch {
@@ -1031,7 +959,6 @@ func stateErr(err error, state string) error {
 	return errs.New(errs.CodeInvalidState, "the operation is not allowed in the current state").WithDetails(details)
 }
 
-// instanceErr 映射 lifecycle 返回的领域错误。
 func instanceErr(err error) error {
 	switch {
 	case errors.Is(err, domain.ErrOperationInProgress):
@@ -1042,36 +969,20 @@ func instanceErr(err error) error {
 	return err
 }
 
-// InstanceTimes 是实例响应中按生效策略预计的时间，以及沙箱目标对成员可见的提示。
 type InstanceTimes struct {
-	// Hibernate 是运行中实例预计自动休眠的时间（hibernate_at，需求文档 §11.4.2）。
-	Hibernate *time.Time
-	// Reclaim 是休眠或停止、未钉住的实例预计长期未用回收的时间（reclaim_at，§5.3.4）。
-	Reclaim *time.Time
-	// SessionDeadline 是运行中实例在沙箱平台上当前会话的硬上限（session_deadline，M7-5）；PlannedRestart 是从何时起在
-	// 空闲时计划内重启（planned_restart_at）；ForcedRestart 是最迟强制重启的时间（forced_restart_at，上限减去强制余量）。
-	// 没有会话上限时都为 nil。
-	SessionDeadline *time.Time
-	PlannedRestart  *time.Time
-	ForcedRestart   *time.Time
-	// SandboxWake 是沙箱目标上实例的唤醒方式（sandbox.wake：domain.SandboxWakeWarm / SandboxWakeCold）；不在沙箱目标上
-	// 时为空。只依据目标能力计算，成员无权查看目标时也给出。
-	SandboxWake string
-	// SandboxUpgradeApply 是沙箱目标上实例 :upgrade 的生效方式（sandbox.upgrade_apply：domain.SandboxUpgradeOnRebuild /
-	// SandboxUpgradeAutoRebuild），即租户策略 sandbox_upgrade_apply，与 sandboxUpgradeRebuildDue 读取的是同一取值；与
-	// SandboxWake 同时给出，没有待生效变更时也给出，客户端在 :upgrade 之前据此提示何时生效。
+	Hibernate           *time.Time
+	Reclaim             *time.Time
+	SessionDeadline     *time.Time
+	PlannedRestart      *time.Time
+	ForcedRestart       *time.Time
+	SandboxWake         string
 	SandboxUpgradeApply string
-	// SandboxUpgrade 是沙箱目标上"Runtime 版本或镜像待重建后生效"的提示（sandbox.upgrade_pending，第 145 项）；没有时为 nil。
-	SandboxUpgrade *SandboxUpgradeView
-	// WakeEstimateSeconds 是休眠或唤醒中实例的预计唤醒耗时（wake_estimate_seconds，客户端融合方案 6.13 W2）：同一目标、
-	// 同一唤醒方式最近 5 次合格唤醒的中位数，样本少于 3 条时为 nil。
+	SandboxUpgrade      *SandboxUpgradeView
 	WakeEstimateSeconds *int
 }
 
-// wakeEstimateMinSamples 是给出唤醒耗时估计所需的最少样本数（6.13 W2）。
 const wakeEstimateMinSamples = 3
 
-// wakeEstimate 返回非负样本（微秒）的中位数，向上取整到秒；有效样本不足时返回 nil。
 func wakeEstimate(samplesUs []int64) *int {
 	valid := make([]int64, 0, len(samplesUs))
 	for _, v := range samplesUs {
@@ -1096,11 +1007,8 @@ func wakeEstimate(samplesUs []int64) *int {
 	return &sec
 }
 
-// wakeGroupKey 是唤醒耗时样本的分组：目标与唤醒方式。
 type wakeGroupKey struct{ targetID, kind string }
 
-// LifecycleTimes 返回实例按生效策略预计的休眠与回收时间、沙箱会话上限与计划内重启时间，以及沙箱目标上的唤醒方式。休眠与
-// 回收只对运行中、休眠或停止的实例计算；同一请求内缓存规格与目标能力的查找。
 func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceView) (map[string]InstanceTimes, error) {
 	insts := make([]sqlc.AgentInstance, 0, len(views))
 	for _, v := range views {
@@ -1124,7 +1032,6 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceVi
 	placed := func(inst sqlc.AgentInstance) bool {
 		return s.sandboxCaps != nil && inst.TargetID.Valid && domain.InstanceState(inst.State) != domain.StatePurged
 	}
-	// estimable：休眠或唤醒中、已放置在目标上的实例给出唤醒耗时估计。
 	estimable := func(inst sqlc.AgentInstance) bool {
 		st := domain.InstanceState(inst.State)
 		return inst.TargetID.Valid && (st == domain.StateHibernated || st == domain.StateWaking)
@@ -1142,9 +1049,8 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceVi
 	}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		classIDs := map[string]string{}
-		// wakes 缓存目标的唤醒方式（空串表示不是本租户的沙箱目标）。
 		wakes := map[string]string{}
-		upgradeApply := "" // 租户策略 sandbox_upgrade_apply，需要时读取一次
+		upgradeApply := ""
 		for _, inst := range insts {
 			if placed(inst) {
 				wake, ok := wakes[inst.TargetID.String]
@@ -1203,8 +1109,6 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceVi
 	return out, nil
 }
 
-// wakeEstimates 为可估计的实例填入唤醒耗时估计：一次查询这组目标的样本，按目标与唤醒方式分组取中位数。沙箱目标的唤醒
-// 方式取 sandboxWakeKind 已核实的结果（驱动未注册时不给估计），其余目标（节点型：休眠即停止）为 cold。
 func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, tenantID string, insts []sqlc.AgentInstance,
 	wakes map[string]string, estimable func(sqlc.AgentInstance) bool, out map[string]InstanceTimes,
 ) error {
@@ -1233,8 +1137,8 @@ func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, te
 		if !estimable(inst) {
 			continue
 		}
-		kind := domain.SandboxWakeCold // 已放置在节点上的节点型目标：休眠即停止
-		// 沙箱目标没有节点（!inst.NodeID.Valid）：与写入样本时相同，只认已核实的唤醒方式；sandboxCaps 未注入时同样不会误按冷启动估计。
+		kind := domain.SandboxWakeCold
+		// 沙箱无节点，须与写入口径一致仅认已核实唤醒方式，避免未注入时误按冷启动估计。
 		if wakes[inst.TargetID.String] != "" || !inst.NodeID.Valid {
 			k, ok := verified[inst.TargetID.String]
 			if !ok {
@@ -1260,8 +1164,7 @@ func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, te
 	return nil
 }
 
-// createInTx is shared by member creation and platform verification. The caller owns the transaction,
-// so a verification and its explicit-runtime instance cannot become detached after a crash.
+// Caller owns the tx so platform verification and its instance cannot detach on crash.
 func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, sc store.Scope, p authz.Principal,
 	in CreateInstanceInput, ownerID, runtimeID string, actor lifecycle.Actor, name string, fingerprint string, out **InstanceOp,
 ) error {
@@ -1331,8 +1234,6 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 	if err != nil {
 		return err
 	}
-	// 自定义镜像（CI5）：成员选择 → 项目默认 → 租户默认 → 标准镜像；构建决定实例的 Runtime 版本。平台验证指定了
-	// Runtime 版本（runtimeID）与构建，不参与解析。
 	var resolved createImageResult
 	if in.customImage == nil && runtimeID == "" {
 		var checkTarget func() error

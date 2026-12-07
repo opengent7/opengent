@@ -11,11 +11,8 @@ import (
 )
 
 const (
-	// placeholderPrefix / placeholderSuffix bound all OpenGent PII placeholders.
 	placeholderPrefix = "__OG_PII_"
 	placeholderSuffix = "__"
-	// maxPlaceholderLen is the maximum byte length of any generated placeholder
-	// (e.g. "__OG_PII_CN_PHONE_0123456789ab__" = 32 bytes; 48 leaves comfortable margin).
 	maxPlaceholderLen = 48
 )
 
@@ -28,9 +25,6 @@ var (
 	reCard    = regexp.MustCompile(`\b(?:\d[ -]?){13,19}\b`)
 )
 
-// MaskText scans s with deterministic rules (secrets, email, CN ID with ISO 7064 checksum,
-// CN mobile phone, US SSN, Luhn-validated payment cards) and replaces matches with stable
-// per-tenant HMAC placeholders recorded in sess.
 func MaskText(s string, sess *Session) (string, bool) {
 	if sess == nil || s == "" {
 		return s, false
@@ -64,7 +58,6 @@ func MaskText(s string, sess *Session) (string, bool) {
 	return s, changed
 }
 
-// validCNID validates an 18-character PRC Resident Identity Card number via ISO 7064 Mod 11-2.
 func validCNID(s string) bool {
 	if len(s) != 18 {
 		return false
@@ -98,8 +91,6 @@ func validSSN(s string) bool {
 	return true
 }
 
-// validCard validates a 13-19 digit payment card number using the Luhn checksum while
-// rejecting pure repeated digits or strings with leading/trailing separators.
 func validCard(s string) bool {
 	if len(s) == 0 || !unicode.IsDigit(rune(s[0])) || !unicode.IsDigit(rune(s[len(s)-1])) {
 		return false
@@ -146,8 +137,7 @@ func validCard(s string) bool {
 	return sum%10 == 0
 }
 
-// MaskRequestBody masks PII in a client request body in memory while skipping historical
-// thinking / reasoning blocks (D-122 §3②). Returns (body, false) when nothing was masked.
+// Skips historical thinking/reasoning blocks to preserve cryptographic thinking signatures.
 func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, bool) {
 	if sess == nil || len(body) == 0 {
 		return body, false
@@ -202,7 +192,6 @@ func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, b
 				if !ok {
 					continue
 				}
-				// Explicitly skip reasoning / reasoning_content / reasoning_text fields.
 				for mk, mv := range m {
 					switch {
 					case strings.EqualFold(mk, "content"):
@@ -275,8 +264,7 @@ func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, b
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
 }
 
-// isExclusivelyFoldedType 仅当块中至少存在一个 EqualFold("type") 键、且全部匹配键的字符串值都属于 skipTypes 时返回 true。
-// 这样即使攻击者同时混入 "type":"text" 与 "TYPE":"thinking"，也绝不会因 Go map 随机迭代顺序而跳过脱敏。
+// 须全部 EqualFold("type") 键均属于 skipTypes 才跳过，防止混入 "type":"text"+"TYPE":"thinking" 利用 map 随机序绕过脱敏。
 func isExclusivelyFoldedType(m map[string]any, skipTypes ...string) bool {
 	found := false
 	for k, v := range m {
@@ -313,7 +301,6 @@ func maskAnthropicContent(v any, sess *Session) (any, bool) {
 			if !ok {
 				continue
 			}
-			// D-122 §3②: 仅当块明确且唯一为 thinking / redacted_thinking 时跳过（保护签名），任何混入冲突别名的块一律照常脱敏。
 			if isExclusivelyFoldedType(blk, "thinking", "redacted_thinking") {
 				continue
 			}
@@ -389,7 +376,6 @@ func maskResponsesInput(v any, sess *Session) (any, bool) {
 			if !ok {
 				continue
 			}
-			// D-122 §3②: 仅明确且唯一为 reasoning 的历史推理项跳过，其余一律对 arguments / output / content 确定性脱敏。
 			if isExclusivelyFoldedType(m, "reasoning") {
 				continue
 			}

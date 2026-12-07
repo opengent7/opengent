@@ -14,26 +14,22 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// NotificationService 提供当前用户的站内通知（M1a 任务 A8）。在用户作用域内查询，RLS 只放行本人的通知。
 type NotificationService struct {
 	store Store
 	audit *audit.Recorder
 	clock clock.Clock
 }
 
-// NewNotificationService 创建 NotificationService。
 func NewNotificationService(s Store, rec *audit.Recorder, c clock.Clock) *NotificationService {
 	return &NotificationService{store: s, audit: rec, clock: c}
 }
 
-// NotificationPage 是一页通知（按时间倒序）与未读总数。
 type NotificationPage struct {
 	Items         []NotificationView
 	NextPageToken string
 	UnreadCount   int64
 }
 
-// List 返回当前用户的通知。
 func (s *NotificationService) List(ctx context.Context, id auth.Identity, unreadOnly bool, pageSize int, pageToken string) (*NotificationPage, error) {
 	cur, err := pagination.Decode(pageToken)
 	if err != nil {
@@ -77,7 +73,6 @@ func (s *NotificationService) List(ctx context.Context, id auth.Identity, unread
 	return page, nil
 }
 
-// MarkRead 把一条通知标记为已读；不属于当前用户的通知返回 NOT_FOUND。
 func (s *NotificationService) MarkRead(ctx context.Context, id auth.Identity, notificationID string) error {
 	return s.store.WithScope(ctx, store.Scope{UserID: id.UserID}, func(q *sqlc.Queries) error {
 		n, err := q.MarkNotificationRead(ctx, sqlc.MarkNotificationReadParams{UserID: id.UserID, ID: notificationID, Now: ts(s.clock.Now())})
@@ -91,7 +86,6 @@ func (s *NotificationService) MarkRead(ctx context.Context, id auth.Identity, no
 	})
 }
 
-// MarkAllRead 把当前用户的全部通知标记为已读。
 func (s *NotificationService) MarkAllRead(ctx context.Context, id auth.Identity) error {
 	return s.store.WithScope(ctx, store.Scope{UserID: id.UserID}, func(q *sqlc.Queries) error {
 		n, err := q.MarkAllNotificationsRead(ctx, sqlc.MarkAllNotificationsReadParams{UserID: id.UserID, Now: ts(s.clock.Now())})

@@ -19,12 +19,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// fakeSandboxPlatform 模拟沙箱平台：Ensure 时以注入的引导令牌换取实例证书，并以真实的隧道客户端连入 Tunnel Hub，
-// 把控制端口转到假 Runtime Agent；Stop 断开隧道（暂停），Delete 删除。
 type fakeSandboxPlatform struct {
-	t       *testing.T
-	runtime string
-	// enroll 与 hub 是测试中实际的注册服务与 Hub 地址（测试平台公布的是占位地址）。
+	t           *testing.T
+	runtime     string
 	enroll, hub string
 
 	mu                   sync.Mutex
@@ -111,8 +108,6 @@ func (f *fakeSandboxPlatform) Delete(_ context.Context, _ sandbox.Target, r prov
 	return nil
 }
 
-// TestSandboxInstanceLifecycle 覆盖没有节点的沙箱目标上的实例生命周期（M2 U5）：调度按并发限额、放置后没有节点、控制器经
-// API 型 Provider 创建 / 暂停 / 恢复 / 删除并以异步回报的结果推进，实例经实例主动隧道就绪与签发配对凭据。
 func TestSandboxInstanceLifecycle(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -138,7 +133,6 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 	target := r.str("id")
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
 
-	// 只允许沙箱目标的规格。
 	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA)
@@ -168,8 +162,7 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 		t.Fatalf("running instances on the target: %v", got)
 	}
 
-	// 续期：只处理运行中、位于需要续期的驱动上的实例。
-	// 续期器跨租户列出实例；只统计本测试租户的（其他测试可能在同一数据库中留下运行中的沙箱实例）。
+	// 续期器跨租户列出实例，仅统计本测试租户以避免受共享库其他测试干扰。
 	var renewed []provider.Instance
 	renew := func(_ context.Context, inst provider.Instance) error {
 		if inst.TenantID == w.tenantA {
@@ -185,14 +178,12 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 		t.Fatalf("renew running instance: %v %v", renewed, err)
 	}
 
-	// 并发限额：第二个实例没有容量。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "sb2", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	if got := lp.waitState(t, instOf(r)["id"].(string), "failed"); got.str("status_reason") != "NO_CAPACITY" {
 		t.Fatalf("second instance over the concurrency limit: %v", got.body)
 	}
 
-	// 休眠：平台暂停（隧道断开）；唤醒：恢复并重新连入。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "hibernated")
 	eventually(t, "tunnel closed after pause", func() bool { return !lp.hub.Connected(id) })
@@ -205,7 +196,6 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 		t.Fatalf("wake: ensure calls %d, connected %v", platform.count("ensure"), lp.hub.Connected(id))
 	}
 
-	// 删除：停止后进入删除宽限。
 	r = c.do(http.MethodDelete, "/instances/"+id, nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	deleteOp := opOf(r)["id"].(string)
@@ -217,7 +207,6 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 		t.Fatalf("delete must stop the sandbox: stop calls %d, connected %v", platform.count("stop"), lp.hub.Connected(id))
 	}
 
-	// 管理员立即删除：清除时删除平台上的沙箱。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":undelete", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })

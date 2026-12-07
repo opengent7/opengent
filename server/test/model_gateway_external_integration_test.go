@@ -1,10 +1,5 @@
 //go:build integration
 
-// 模型网关的外部 connector（M6 L 阶段 2 第 1 步，plan-model-gateway-plugins.md §6.4）：租户管理员登记 CLIProxyAPI 外部连接
-// （推理与管理两套凭据）与自有供应商，把两者放进同一个路由组。实例经 `/m/` 调用时，CLIProxyAPI 成员以连接的推理 Key 调用
-// 假 CLIProxyAPI（cliproxyapitest），自有成员失败时在首字节之前切换到它，反之亦然；尝试与账本记录外部连接（没有账户）。
-// 管理凭据从不用于推理，正文与 Key 不进入日志、账本与错误。连接改为由后端执行协议转换（conversion=backend）后，Chat 客户端
-// 的请求以 Chat 原样发给 CLIProxyAPI（不经 translate），账本按 Chat 回复的用量记账。
 package test
 
 import (
@@ -69,7 +64,6 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 	defer upstream.Close()
 	cpa := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{inferenceKey}, ManagementKey: managementKey, Models: []string{cpaModel}})
 
-	// 租户管理员：自有供应商 + 账户 + 目录；CLIProxyAPI 外部连接（推理 + 管理凭据）+ 目录；路由组 [CLIProxyAPI, 自有]。
 	r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "native-ext", "upstream_provider": "anthropic", "upstream_base_url": "https://upstream.example.com",
 	}, bearer(w.adminA), h)
@@ -82,7 +76,6 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nativeID+"/models", map[string]any{
 		"backend_model": "claude-backend-5", "model_slug": "ext-slug", "protocols": []string{"anthropic"},
 	}, bearer(w.adminA), h), http.StatusCreated, "")
-	// 外部 connector 默认不对租户启用（插件目录），先由租户管理员启用。
 	enableGatewayPlugin(t, c, w.adminA, h, "cliproxyapi")
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "cliproxyapi", "name": "cpa", "backend_version": "v8.0.36", "inference_base_url": "https://cpa.example.com",
@@ -93,7 +86,6 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 	if r.str("conversion") != "opengent" {
 		t.Fatalf("default conversion %v", r.body)
 	}
-	// 自有内核只能由 OpenGent 转换。
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+nativeID, map[string]any{"conversion": "backend"}, bearer(w.adminA), h),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+cpaID+"/models", map[string]any{
@@ -108,7 +100,6 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	groupID := r.str("id")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+groupID+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h), http.StatusOK, "")
-	// 管理接口拒绝回环地址；测试把连接地址指向本机的假服务（管理地址也指向假 CLIProxyAPI，用来断言它从不被调用）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
 			w.tenantA, upstream.URL, nativeID); err != nil {
@@ -121,7 +112,6 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 实例与 Gateway（代换监听 + 模型网关）。
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	inst := ids.New(ids.Instance)
 	memberID := mustUserID(t, c, w.memberA)
@@ -196,18 +186,14 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 	}
 	const anthropicBody = `{"model":"ext-slug","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
 
-	// 1. CLIProxyAPI 在前：以连接的推理 Key（Bearer）调用，带请求与尝试的关联头。
 	call("/m/anthropic/v1/messages", anthropicBody, "message_stop")
-	// 2. Chat 客户端：成员协议为 Anthropic，经 translate 转换后仍由 CLIProxyAPI 回答。
 	call("/m/chat/v1/chat/completions", `{"model":"ext-slug","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`, "[DONE]")
-	// 3. CLIProxyAPI 没有可用账户（500）：首字节之前切换到自有成员。
 	cpa.Fail(cpaModel, cliproxyapitest.NoAuthAvailable())
 	call("/m/anthropic/v1/messages", anthropicBody, "message_stop")
 	if nativeCalls.Load() != 1 {
 		t.Fatalf("native calls %d", nativeCalls.Load())
 	}
 	cpa.Recover()
-	// 4. CLIProxyAPI 冷却中先试自有成员；自有成员 503 时切换回 CLIProxyAPI。
 	failNative.Store(true)
 	call("/m/anthropic/v1/messages", anthropicBody, "message_stop")
 
@@ -222,7 +208,6 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 		}
 	}
 
-	// 账本与尝试：外部连接的尝试没有账户（账本 account_id 为空），Token 来自 CLIProxyAPI 的回复。
 	var ledger, attempts []string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT concat_ws('|', status, error_class, coalesce(provider_id, '-'), coalesce(account_id, '-'),
@@ -263,9 +248,6 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 			strings.Join(attempts, "\n"), strings.Join(wantAttempts, "\n"))
 	}
 
-	// 5. 连接改为由后端转换：Chat 客户端的请求以 Chat 原样发给 CLIProxyAPI（不强制流式），账本按 Chat 回复的用量记账
-	// （自有成员仍返回 503，无论冷却顺序如何都由 CLIProxyAPI 回答）。
-	// 修改时整体校验，回环地址会被拒绝：先恢复公开地址，修改后再指回假服务。
 	setCPAURL := func(u string) {
 		t.Helper()
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -302,7 +284,6 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 		t.Fatalf("backend conversion event %q, want %q", lastEvent, want)
 	}
 
-	// 正文、推理与管理 Key 不进入日志与账本；答复只到达实例。
 	var dump string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT coalesce(string_agg(e::text, E'\n'), '') || coalesce((SELECT string_agg(a::text, E'\n')

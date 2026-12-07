@@ -1,12 +1,7 @@
-/** 与后端 service/target.go labelsJSON 一致：最多 50 个标签，键 1–63 个字符且不含空白，值最多 255 个字符。 */
 export const MAX_LABELS = 50;
 const MAX_KEY = 63;
 const MAX_VALUE = 255;
 
-/**
- * 标签的文本形式："env=prod, zone=a"。键值去掉首尾空白；没有 = 的项、空键、含空白或超长的键、超长的值，
- * 以及超过 50 个之后的项都无效。
- */
 export function parseLabels(text: string): { labels: Record<string, string>; invalid: string[] } {
   const labels: Record<string, string> = {};
   const invalid: string[] = [];

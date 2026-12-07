@@ -27,11 +27,7 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// NodeService 处理节点注册与隧道事件（M1a 任务 B2）：
-//   - 作为 tunnel.TokenRedeemer：校验并消费注册令牌，登记节点；
-//   - 作为 tunnel.NodeHandler：节点连上隧道时更新能力，心跳时更新用量与最后心跳时间。
-//
-// 隧道连接只携带节点 ID，尚无租户作用域，因此在平台作用域内读写节点，写入范围只限于该节点自身的记录。
+// 隧道连接仅携带节点 ID 而无租户作用域，故在平台作用域内操作且严格限定于该节点自身记录。
 type NodeService struct {
 	store  Store
 	audit  *audit.Recorder
@@ -41,7 +37,6 @@ type NodeService struct {
 	logger *slog.Logger
 }
 
-// NewNodeService 创建 NodeService。
 func NewNodeService(s Store, rec *audit.Recorder, c clock.Clock, queue *lifecycle.Queue, tr *i18n.Translator, logger *slog.Logger) *NodeService {
 	return &NodeService{store: s, audit: rec, clock: c, queue: queue, tr: tr, logger: logger}
 }
@@ -51,7 +46,6 @@ var (
 	_ tunnel.NodeHandler   = (*NodeService)(nil)
 )
 
-// Redeem 校验并消费一次性注册令牌，登记新节点（需求文档 §8.4.1）。令牌不存在、过期或已使用时返回 ErrInvalidToken。
 func (s *NodeService) Redeem(ctx context.Context, token string, node *tunnelv1.NodeInfo) (string, string, error) {
 	if !strings.HasPrefix(token, NodeTokenPrefix) || len(token) > 256 {
 		return "", "", tunnel.ErrInvalidToken
@@ -94,8 +88,7 @@ func (s *NodeService) Redeem(ctx context.Context, token string, node *tunnelv1.N
 	return nodeID, targetID, nil
 }
 
-// NodeConnected 在节点连上隧道时调用：节点必须仍然存在（被移除的节点即使证书有效也被拒绝），
-// 并记录 Hello 中上报的能力（需求文档 §8.7"能力上报"）。
+// 已移除的节点即使持有有效证书也拒绝接入。
 func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello *tunnelv1.Hello) (time.Time, error) {
 	c, err := nodeCapabilitiesOf(nodeID, hello.GetNode())
 	if err != nil {
@@ -125,9 +118,7 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 	return connectedAt, nil
 }
 
-// nodeInfo 记录节点在连接期间重新上报的能力（例如注册了 runsc、增删了 RuntimeClass）：校验与截断同连接时，
-// 只更新能力列，不改连接时间与防火墙状态；并通过 session_connected_at 校验连接代次，防止旧连接迟到的 NodeInfo
-// 覆写已重连新会话的 durable_stop_ack（D-126）。
+// 仅更新能力列（不改连接时间与防火墙状态），并按 session_connected_at 校验连接代次，防止旧连接迟到消息覆写新会话的 durable_stop_ack。
 func (s *NodeService) nodeInfo(ctx context.Context, nodeID string, info *tunnelv1.NodeInfo) error {
 	c, err := nodeCapabilitiesOf(nodeID, info)
 	if err != nil {
@@ -148,7 +139,6 @@ func (s *NodeService) nodeInfo(ctx context.Context, nodeID string, info *tunnelv
 				} else if gerr != nil {
 					return gerr
 				}
-				// 节点仍存在但 connected_at 已切换到更新的连接：静默忽略来自已取代旧连接的迟到 NodeInfo。
 				return nil
 			}
 			return fmt.Errorf("node %s: %w", nodeID, tunnel.ErrNodeRemoved)
@@ -157,7 +147,6 @@ func (s *NodeService) nodeInfo(ctx context.Context, nodeID string, info *tunnelv
 	})
 }
 
-// nodeCapabilitiesOf 把节点上报的 NodeInfo 转为能力列（Hello 与连接期间的更新共用）。
 func nodeCapabilitiesOf(nodeID string, n *tunnelv1.NodeInfo) (sqlc.UpdateNodeInfoParams, error) {
 	capacity, err := json.Marshal(resources(n.GetCapacity()))
 	if err != nil {
@@ -184,9 +173,7 @@ func nodeCapabilitiesOf(nodeID string, n *tunnelv1.NodeInfo) (sqlc.UpdateNodeInf
 	}, nil
 }
 
-// NodeMessage 处理心跳、实例实际状态、指令结果与全量对账（B5）。
-// 心跳更新不到节点（已被移除）时返回 ErrNodeRemoved，Hub 随即断开该节点的在线会话。
-// 节点只能影响放置在它自己身上的实例与操作（查询按节点 ID 限定）。
+// 节点已被移除时返回 ErrNodeRemoved 以触发 Hub 断连；所有查询按 nodeID 限定，节点只能影响其自身承载的实例与操作。
 func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) error {
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.AgentMessage_Heartbeat:
@@ -235,10 +222,9 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 	return nil
 }
 
-// maxUsagePerReport 是一次卷用量上报最多保存的实例数。
 const maxUsagePerReport = 2000
 
-// volumeUsage 保存节点上报的卷用量采样（用量计量 G7）：只接受该节点上的实例；采样时间用控制面时钟（不信任节点时钟）。
+// 仅接受本节点实例，采样时间以控制面时钟为准（不信任节点时钟）。
 func (s *NodeService) volumeUsage(ctx context.Context, nodeID string, m *tunnelv1.VolumeUsage) error {
 	at := ts(s.clock.Now())
 	items := m.GetInstances()
@@ -262,10 +248,8 @@ func (s *NodeService) volumeUsage(ctx context.Context, nodeID string, m *tunnelv
 	return nil
 }
 
-// maxBlocksPerReport 是一次上报最多保存的拦截记录数（节点每 10 秒上报一次）。
 const maxBlocksPerReport = 500
 
-// egressBlocks 保存节点上报的出站拦截记录（N5）：只接受该节点上的实例的记录，节点不能写入其他租户或节点的记录。
 func (s *NodeService) egressBlocks(ctx context.Context, nodeID string, m *tunnelv1.EgressBlocks) error {
 	return storeEgressBlocks(ctx, s.store, m, func(q *sqlc.Queries, tenantID, instanceID string) (blockInstance, error) {
 		if ids.Valid(ids.CustomImageBuild, instanceID) {
@@ -277,13 +261,10 @@ func (s *NodeService) egressBlocks(ctx context.Context, nodeID string, m *tunnel
 	})
 }
 
-// blockInstance 是拦截记录所属的实例。
 type blockInstance struct {
 	ID, TenantID, ProjectID, OwnerID string
 }
 
-// storeEgressBlocks 保存一批出站拦截记录：lookup 校验记录所属实例（节点上的实例或隧道会话的实例），找不到的记录跳过。
-// 字段长度截断；单条无效的记录跳过。
 func storeEgressBlocks(ctx context.Context, st Store, m *tunnelv1.EgressBlocks, lookup func(q *sqlc.Queries, tenantID, instanceID string) (blockInstance, error)) error {
 	blocks := m.GetBlocks()
 	if len(blocks) > maxBlocksPerReport {
@@ -355,7 +336,7 @@ func (s *NodeService) heartbeat(ctx context.Context, nodeID string, hb *tunnelv1
 	return nil
 }
 
-// result 记录指令结果。operation_id 的格式为 "<操作 ID>.<发送次数>"（lifecycle 控制器），过期的结果被忽略。
+// operation_id 格式为 "<操作 ID>.<发送次数>"，过期尝试的结果会被忽略。
 func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.OperationResult) error {
 	opID, attemptText, ok := strings.Cut(r.GetOperationId(), ".")
 	attempt, err := strconv.ParseInt(attemptText, 10, 32)
@@ -397,7 +378,6 @@ func recordActual(ctx context.Context, q *sqlc.Queries, tenantID, nodeID string,
 	return err
 }
 
-// reconcile 处理全量对账：更新报告中实例的实际状态，节点上没有的实例标记为 missing。
 func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.ReconcileReport) error {
 	reported := make([]string, 0, len(r.GetInstances()))
 	for _, st := range r.GetInstances() {
@@ -443,7 +423,6 @@ func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.
 	return nil
 }
 
-// nodeInstanceTenants 返回节点上的实例所属的租户：自有节点就是节点的租户；平台资源池的节点承载多个租户的实例（M6 R）。
 func nodeInstanceTenants(ctx context.Context, q *sqlc.Queries, node sqlc.TargetNode) ([]string, error) {
 	if node.TenantID != ids.PoolTenant {
 		return []string{node.TenantID}, nil
@@ -511,8 +490,7 @@ func nodeRecoveryDelay(attempts int32) time.Duration {
 	return min(delay, nodeRecoveryMaxDelay)
 }
 
-// NodeDisconnected 记录断开；节点状态按心跳时间计算，宽限期内仍为 Ready（需求文档 §7.5）。节点已以新会话重连
-// （connected_at 不再是本会话写入的值）时不改动。
+// 仅当 connected_at 仍匹配本会话时更新，防旧会话断连覆写已重连的新会话。
 func (s *NodeService) NodeDisconnected(ctx context.Context, nodeID string, connectedAt time.Time) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -556,8 +534,6 @@ func normalizeRuntimes(in []string) ([]string, error) {
 	return out, nil
 }
 
-// ClusterInfo 是 K8s / K3s 目标的 Operator 上报的集群信息（M2 K5），保存在 target_nodes.cluster，Docker 节点为空。
-// JSON 字段与 openapi.yaml 的 ClusterInfo 一致。
 type ClusterInfo struct {
 	Version        string                `json:"version,omitempty"`
 	NodesTruncated *bool                 `json:"nodes_truncated,omitempty"`
@@ -569,7 +545,6 @@ type ClusterInfo struct {
 	RuntimeClasses []ClusterRuntimeClass `json:"runtime_classes,omitempty"`
 }
 
-// ClusterNode 是集群中的一个节点。
 type ClusterNode struct {
 	Name             string            `json:"name"`
 	Ready            bool              `json:"ready"`
@@ -579,11 +554,9 @@ type ClusterNode struct {
 	ContainerRuntime string            `json:"container_runtime"`
 	Allocatable      resourceJSON      `json:"allocatable"`
 	Labels           map[string]string `json:"labels,omitempty"`
-	// Requested 是绑定到该节点的 Pod 的资源请求之和（旧版 Operator 不上报，为 0）。
-	Requested resourceJSON `json:"requested"`
+	Requested        resourceJSON      `json:"requested"`
 }
 
-// ClusterStorageClass 是集群中的 StorageClass。
 type ClusterStorageClass struct {
 	Name           string `json:"name"`
 	Provisioner    string `json:"provisioner"`
@@ -591,13 +564,11 @@ type ClusterStorageClass struct {
 	AllowExpansion bool   `json:"allow_expansion"`
 }
 
-// ClusterRuntimeClass 是集群中的 RuntimeClass。
 type ClusterRuntimeClass struct {
 	Name    string `json:"name"`
 	Handler string `json:"handler"`
 }
 
-// 集群信息的上限：防止异常或恶意的上报撑大节点行。
 const (
 	maxClusterNodes   = 500
 	maxClusterClasses = 100

@@ -22,11 +22,9 @@ type LimitsDialogProps = {
   save: (value: QuotaLimits) => Promise<unknown>;
   invalidate: readonly unknown[];
   onClose: () => void;
-  /** 编辑的配额项（项目配额另有 custom_images），缺省为五项通用配额。 */
   keys?: QuotaKey[];
 };
 
-/** 编辑一组配额上限（项目配额、成员单独配额）。 */
 export function LimitsDialog({
   title,
   description,

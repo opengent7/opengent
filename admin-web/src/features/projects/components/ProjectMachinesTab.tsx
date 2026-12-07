@@ -32,10 +32,6 @@ type AssignDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-/**
- * 项目可用的机器（需求文档 §10.2.15、§6.8.7）：租户共享的机器 + 指定给本项目的机器；租户管理员可以在此调整
- * 指定关系。
- */
 export function ProjectMachinesTab({ tenant, project }: ProjectMachinesTabProps) {
   const { t } = useTranslation(["projects", "machines"]);
   const admin = useCan("machines.view");

@@ -257,7 +257,7 @@ func TestStreamEventsReconnects(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		if conns.Add(1) == 1 {
 			_, _ = fmt.Fprint(w, ": ping\n\nid: 1\nevent: instance.updated\ndata: {\"id\":\"ins_1\"}\n\n")
-			return // 断开
+			return
 		}
 		_, _ = fmt.Fprint(w, "id: 2\nevent: operation.updated\ndata: {\"id\":\"op_1\"}\n\n")
 	})
@@ -363,9 +363,7 @@ func TestInstanceNMinusOneCompatibility(t *testing.T) {
 }
 
 func TestMcpRemoteGoSDKSourceCompatibility(t *testing.T) {
-	// 与发布标签 v0.1.12 完全一致的调用代码必须零改动编译通过：
-	// 1) gen.StreamableHttp 与 gen.Sse 枚举常量名保持不变；
-	// 2) CreateMcpServerRequest.Remote、UpdateMcpServerRequest.Remote 与 McpServer.Remote 均为 *gen.McpRemote。
+	// 冻结 v0.1.12 已发布的 MCP 枚举名与 Remote 指针类型，防止破坏向后兼容。
 	remoteOf := func(m gen.McpServer) *gen.McpRemote { return m.Remote }
 	remoteHTTP := &gen.McpRemote{
 		Url:       "https://mcp.example.com/mcp",

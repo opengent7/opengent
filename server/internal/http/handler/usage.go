@@ -13,7 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// UsageService 是用量查询。
 type UsageService interface {
 	Daily(ctx context.Context, days int, tz, projectID string, now time.Time) ([]service.DailyUsage, error)
 	Report(ctx context.Context, in service.UsageReportInput, now time.Time) (*service.UsageReport, error)
@@ -39,7 +38,6 @@ func usageMetricsDTO(m service.UsageMetrics) gen.UsageMetrics {
 	}
 }
 
-// GetUsageReport 返回用量报表。
 func (a *API) GetUsageReport(ctx context.Context, req gen.GetUsageReportRequestObject) (gen.GetUsageReportResponseObject, error) {
 	p := req.Params
 	pageSize := pagination.DefaultPageSize
@@ -60,7 +58,6 @@ func (a *API) GetUsageReport(ctx context.Context, req gen.GetUsageReportRequestO
 	}, nil
 }
 
-// ExportUsageReport 以 CSV 导出用量报表。
 func (a *API) ExportUsageReport(ctx context.Context, req gen.ExportUsageReportRequestObject) (gen.ExportUsageReportResponseObject, error) {
 	p := req.Params
 	body, r, err := a.Usage.ExportCSV(ctx, usageReportInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
@@ -74,7 +71,6 @@ func (a *API) ExportUsageReport(ctx context.Context, req gen.ExportUsageReportRe
 	}, nil
 }
 
-// GetDailyUsage 返回当前租户的每日用量。
 func (a *API) GetDailyUsage(ctx context.Context, req gen.GetDailyUsageRequestObject) (gen.GetDailyUsageResponseObject, error) {
 	p := req.Params
 	days, err := a.Usage.Daily(ctx, deref(p.Days), deref(p.Tz), deref(p.ProjectId), a.Clock.Now())

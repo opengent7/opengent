@@ -44,8 +44,7 @@ type e2bHarness struct {
 	image    string
 	tenantID string
 	newEnv   func(t *testing.T, instanceID string) map[string]string
-	// allowed 是实例必须能连上的平台地址（Tunnel Hub），出站隔离检查的正向对照。
-	allowed string
+	allowed  string
 }
 
 var _ providertest.EgressHarness = (*e2bHarness)(nil)
@@ -53,13 +52,11 @@ var _ providertest.EgressHarness = (*e2bHarness)(nil)
 func (h *e2bHarness) Provider() lifecycle.Provider { return h.p }
 func (h *e2bHarness) AllowedAddr() string          { return h.allowed }
 
-// ExecAsAgent 实现 providertest.EgressHarness：经 envd 以 agent 用户执行（M7-1 出站隔离的负向检查，含经 8.8.8.8 的 DNS）。
 func (h *e2bHarness) ExecAsAgent(ctx context.Context, inst provider.Instance, script string) (string, error) {
 	return h.run(ctx, inst, script)
 }
 func (h *e2bHarness) PlatformCert() tls.Certificate { return h.cert }
 
-// e2bPlatformHarness 另外运行 egress=platform 的检查（M7-6）：经驱动的 ApplyEgress（PUT /sandboxes/{id}/network）下发策略。
 type e2bPlatformHarness struct {
 	*e2bHarness
 	driver  *e2b.Driver
@@ -74,7 +71,7 @@ func (h *e2bPlatformHarness) ApplyPlatformEgress(ctx context.Context, inst provi
 
 func (h *e2bPlatformHarness) PlatformEgress() providertest.PlatformEgressTargets { return h.targets }
 
-// Timeout 包括首次由 Runtime 镜像构建模板。
+// 包含首次由 Runtime 镜像构建模板的耗时。
 func (h *e2bHarness) Timeout() time.Duration { return 12 * time.Minute }
 
 func (h *e2bHarness) NewInstance(t *testing.T) provider.EnsureRequest {
@@ -114,7 +111,6 @@ func (h *e2bHarness) api(ctx context.Context, method, path string, body, out any
 	return nil
 }
 
-// sandboxOf 按元数据找到实例的沙箱（经平台 API，不经 Provider）。
 func (h *e2bHarness) sandboxOf(ctx context.Context, inst provider.Instance) (id, state string, err error) {
 	q := url.Values{"metadata": {"opengent.instance=" + inst.ID}, "state": {"running,paused"}}
 	var items []struct {
@@ -132,7 +128,6 @@ func (h *e2bHarness) Observe(ctx context.Context, inst provider.Instance) (provi
 	return providertest.Observation{Exists: id != "", Running: state == "running"}, err
 }
 
-// run 经 envd 以 agent 用户执行命令并返回标准输出。
 func (h *e2bHarness) run(ctx context.Context, inst provider.Instance, cmd string) (string, error) {
 	id, state, err := h.sandboxOf(ctx, inst)
 	if err != nil || id == "" || state != "running" {
@@ -145,7 +140,6 @@ func (h *e2bHarness) run(ctx context.Context, inst provider.Instance, cmd string
 	if err := h.api(ctx, http.MethodPost, "/sandboxes/"+id+"/connect", map[string]any{"timeout": 600}, &sess); err != nil {
 		return "", err
 	}
-	// 沙箱流量入口：目标没有配置时（E2B 云）按官方约定 https://sandbox.<域名>（与驱动相同）。
 	base := h.target.SandboxURL
 	if base == "" {
 		domain := sess.Domain
@@ -238,22 +232,8 @@ func (h *e2bHarness) ReadFile(ctx context.Context, inst provider.Instance, path 
 	return h.run(ctx, inst, "cat "+path)
 }
 
-// TestE2BConformance 对 E2B 协议的平台（E2B Embed、CubeSandbox、Perplexity SPACE 的 ECW）运行 Provider 一致性测试（M2 U7）：由 Runtime 镜像构建
-// 模板，沙箱经 envd 以 root 启动 og-init，Runtime Agent 以实例证书经实例主动隧道连入，Dial 经隧道到达其控制端口；暂停后
-// 数据保留、恢复后家目录与 Workspace 完整；删除后沙箱不存在；实例内直连云元数据、私有地址、未放行的地址与域名、外部
-// DNS 解析器（8.8.8.8、1.1.1.1）与 DoH 都被拦截（M7-1 EgressHarness）。需要可用的平台，通过环境变量指定：
-//
-//	OPENGENT_TEST_E2B_ENDPOINT     平台 API（例如 http://127.0.0.1:3000）
-//	OPENGENT_TEST_E2B_SANDBOX_URL  沙箱流量入口（例如 http://127.0.0.1:3002）
-//	OPENGENT_TEST_E2B_API_KEY      团队 API Key
-//	OPENGENT_TEST_E2B_IMAGE        平台能拉取的 Runtime 镜像
-//	OPENGENT_TEST_E2B_PLATFORM_HOST 沙箱访问测试平台（注册服务与 Hub）用的宿主机地址
-//
-// egress=platform（M7-6）的检查另需（不设置 OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN 时跳过）：
-//
-//	OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN  放行后必须可达（TLS 443）的公网域名，例如 example.org
-//	OPENGENT_TEST_EGRESS_METADATA_DOMAIN 自有测试域名，解析到 169.254.169.254（放行后仍必须不可达）
-//	OPENGENT_TEST_EGRESS_PRIVATE_DOMAIN  自有测试域名，解析到私有地址（如 10.0.0.1；放行后仍必须不可达）
+// 真实 E2B 协议平台（E2B Embed/CubeSandbox/SPACE ECW）一致性测试：设 OPENGENT_TEST_E2B_{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST}；
+// egress=platform 检查另设 OPENGENT_TEST_EGRESS_{ALLOWED,METADATA,PRIVATE}_DOMAIN。
 func TestE2BConformance(t *testing.T) {
 	endpoint, sandboxURL, apiKey, image, platformHost := os.Getenv("OPENGENT_TEST_E2B_ENDPOINT"), os.Getenv("OPENGENT_TEST_E2B_SANDBOX_URL"),
 		os.Getenv("OPENGENT_TEST_E2B_API_KEY"), os.Getenv("OPENGENT_TEST_E2B_IMAGE"), os.Getenv("OPENGENT_TEST_E2B_PLATFORM_HOST")
@@ -347,7 +327,6 @@ func TestE2BConformance(t *testing.T) {
 		providertest.Run(t, h)
 	}
 
-	// 续期：运行中的沙箱剩余时长重置为 TTL（Run 结束时实例已删除，另起一个）。
 	req := h.NewInstance(t)
 	req.AttemptID = "op_conformance.renew"
 	if err := driver.Ensure(ctx, target, req); err != nil {

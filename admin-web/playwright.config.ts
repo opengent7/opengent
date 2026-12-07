@@ -2,7 +2,6 @@ import { defineConfig, devices } from "@playwright/test";
 
 const port = Number(process.env.E2E_PORT ?? 5181);
 
-// 冒烟测试跑在构建产物上（vp preview）；需要后端的流程用例在 W2 起接入 make dev 的环境。
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
@@ -18,10 +17,8 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    // E2E_PREBUILT=1：dist 已由 CI 的构建任务产出，只启动预览，不重复构建。
     command: `${process.env.E2E_PREBUILT ? "" : "pnpm build && "}pnpm preview --port ${port} --strictPort`,
     url: `http://localhost:${port}/admin/`,
-    // 总是重新构建并启动，避免复用残留的旧构建。
     reuseExistingServer: false,
     timeout: 120_000,
   },

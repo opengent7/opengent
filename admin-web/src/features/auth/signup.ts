@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import { isApiError } from "~/api/errors";
 
-/** Same URL rules as CreateTenantDialog; reserved slugs are checked by the server. */
 export const TENANT_SLUG = /^[a-z0-9][a-z0-9-]{1,62}$/;
 
 export function signupSchema(messages: {

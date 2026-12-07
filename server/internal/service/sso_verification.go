@@ -43,7 +43,6 @@ func (s *SSOService) requestEmailVerification(
 		return ssoErr("invalid_id_token", nil)
 	}
 	if !s.notifier.MailEnabled() {
-		// 首次绑定只能通过邮箱证明完成；不写入无法送达的验证记录，并提示运维配置邮件。
 		s.logger.ErrorContext(ctx, "first-time sso login needs e-mail verification but mail is not configured; set mail.smtp_addr",
 			"tenant_id", tenant.ID)
 		return ssoErr("verification_unavailable", notify.ErrMailDisabled)
@@ -82,12 +81,10 @@ func (s *SSOService) requestEmailVerification(
 	return nil
 }
 
-// OIDCVerificationInfo is the non-consuming context shown before a user confirms mailbox ownership.
 type OIDCVerificationInfo struct {
 	TenantName string
 }
 
-// OIDCVerificationResult contains the new session and the server-validated continuation path.
 type OIDCVerificationResult struct {
 	Tokens   *Tokens
 	ReturnTo string
@@ -101,7 +98,6 @@ func validOIDCVerificationToken(token string) bool {
 	return strings.HasPrefix(token, "ogv_") && len(token) <= 256
 }
 
-// OIDCVerificationInfo returns display-only context without consuming or exposing the verification record.
 func (s *SSOService) OIDCVerificationInfo(ctx context.Context, token string) (*OIDCVerificationInfo, error) {
 	if !validOIDCVerificationToken(token) {
 		return nil, invalidOIDCVerification()
@@ -139,7 +135,6 @@ func (s *SSOService) OIDCVerificationInfo(ctx context.Context, token string) (*O
 	return out, nil
 }
 
-// VerifyEmail binds an OIDC subject only after an independent mailbox proof.
 func (s *SSOService) VerifyEmail(ctx context.Context, token string) (_ *OIDCVerificationResult, retErr error) {
 	var auditTenantID string
 	defer func() {
@@ -273,8 +268,7 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token string) (_ *OIDCVeri
 
 var errExistingOIDCEmail = errors.New("existing email requires independent verification")
 
-// bindOIDCEmailWithQueries is shared by mailbox verification and domain auto-join.
-// Callers hold the subject and email locks; allowExisting requires mailbox proof.
+// Precondition: callers hold subject & email locks; allowExisting=true requires prior mailbox proof.
 func (s *SSOService) bindOIDCEmailWithQueries(ctx context.Context, q *sqlc.Queries,
 	tenantID, issuer, subject, email, displayName string, allowExisting bool,
 ) (sqlc.User, error) {
@@ -315,8 +309,7 @@ func (s *SSOService) autoJoinDomain(ctx context.Context, tenant sqlc.Tenant,
 		if err := q.LockOIDCEmail(ctx, email); err != nil {
 			return err
 		}
-		// Recheck under the locks shared with mailbox verification. Never bind an
-		// existing platform account solely on a tenant-controlled IdP's claim.
+		// Recheck under shared locks; never bind an existing platform account solely on a tenant IdP claim.
 		_, err := q.GetOIDCIdentity(ctx, sqlc.GetOIDCIdentityParams{TenantID: tenant.ID, Issuer: issuer, Subject: subject})
 		if err == nil {
 			return nil

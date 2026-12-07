@@ -28,7 +28,6 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type RevisionsTableProps = { tenant: string; group: RouteGroup };
 
-/** 路由组的发布版本（从新到旧，内容不可修改）；当前生效的版本带标记。 */
 export function RevisionsTable({ tenant, group }: RevisionsTableProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -64,7 +63,6 @@ export function RevisionsTable({ tenant, group }: RevisionsTableProps) {
       cell: ({ row }) => <span className="tabular-nums">{row.original.members.length}</span>,
     },
     {
-      // 第 189 项：仍有效、绑定到这个版本的 Responses continuation 数（只有计数），旧版本因此仍在服务时可以看到
       id: "activeContinuations",
       header: () => (
         <span title={t("modelGateway:revisions.activeContinuationsHelp")}>
@@ -146,7 +144,6 @@ type RevisionSheetProps = {
   onClose: () => void;
 };
 
-/** 只读查看一个发布版本的完整快照（策略与成员，不含凭据）。 */
 function RevisionSheet({ tenant, group, revision, onClose }: RevisionSheetProps) {
   const { t } = useTranslation("modelGateway");
   const { formatDateTime } = useTimeZoneFormats();

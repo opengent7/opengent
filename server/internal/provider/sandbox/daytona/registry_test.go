@@ -22,7 +22,6 @@ const (
 	otherImage  = regHost + "/opengent/t-tnt2/tools@sha256:2222222222222222222222222222222222222222222222222222222222222222"
 )
 
-// privateFake 让 tenantScope 下的镜像只能以当前有效的机器人凭据拉取（模拟平台仓库的 token 接口：凭据按租户限定）。
 func privateFake(f *daytonatest.Server, valid map[string]string) {
 	f.PrivatePrefix = regHost + "/"
 	f.PullAuth = func(image, user, pass string) bool {
@@ -36,7 +35,6 @@ func customReq(id string, auth *provider.RegistryAuth) provider.EnsureRequest {
 	return r
 }
 
-// 自定义镜像（M7-8）：平台仓库以该租户前缀登记为组织的镜像仓库（机器人凭据），snapshot 按构建 × 规格 × 区域准备。
 func TestCustomImageRegistersTheTenantRegistryAndBuildsASnapshotPerBuild(t *testing.T) {
 	f, d, tgt, rec := setup(t)
 	valid := map[string]string{"tnt_1.rrc_a": "ogr_a"}
@@ -44,7 +42,6 @@ func TestCustomImageRegistersTheTenantRegistryAndBuildsASnapshotPerBuild(t *test
 	ctx := context.Background()
 	auth := &provider.RegistryAuth{Server: regHost, Username: "tnt_1.rrc_a", Password: "ogr_a", Scope: tenantScope}
 
-	// 没有登记仓库时 snapshot 拉取被拒绝：标记为镜像准备失败。
 	err := d.Ensure(ctx, tgt, customReq("ins_01NOA", &provider.RegistryAuth{Server: regHost}))
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), provider.CodeImagePrepareFailed+":"), err.Error())
@@ -63,25 +60,21 @@ func TestCustomImageRegistersTheTenantRegistryAndBuildsASnapshotPerBuild(t *test
 	assert.Equal(t, name, rec.last().Name)
 	assert.Equal(t, "ready", rec.last().Status)
 
-	// 同一构建、同一凭据：不再登记，也不再构建 snapshot。
 	creates := len(f.SnapshotCreates)
 	require.NoError(t, d.Ensure(ctx, tgt, customReq("ins_01CUT", auth)))
 	assert.Len(t, f.Registries, 1)
 	assert.Len(t, f.SnapshotCreates, creates)
-	// 另一规格是另一个 snapshot。
 	big := customReq("ins_01BIG", auth)
 	big.Resources.CPUMillis = 4000
 	require.NoError(t, d.Ensure(ctx, tgt, big))
 	assert.Len(t, f.SnapshotCreates, creates+1)
 
-	// 登记的凭据不能拉取其他租户的镜像（URL 前缀不匹配，且凭据只授予本租户）。
 	assert.False(t, f.PullAuth(otherImage, reg.Username, reg.Password))
 	other := customReq("ins_01OTH", auth)
 	other.Image = otherImage
 	require.Error(t, d.Ensure(ctx, tgt, other))
 }
 
-// 机器人凭据轮换（CI2 的 60 天轮换，剩余 30 天时签发新凭据）后，下一次准备以新凭据更新组织中的条目。
 func TestCustomImageRegistryFollowsRobotRotation(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	valid := map[string]string{"tnt_1.rrc_a": "ogr_a"}
@@ -89,7 +82,6 @@ func TestCustomImageRegistryFollowsRobotRotation(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, d.Ensure(ctx, tgt, customReq("ins_01ROA", &provider.RegistryAuth{Username: "tnt_1.rrc_a", Password: "ogr_a", Scope: tenantScope})))
 
-	// 旧凭据过期、新凭据签发；新的构建（另一个 digest）需要重新拉取。
 	delete(valid, "tnt_1.rrc_a")
 	valid["tnt_1.rrc_b"] = "ogr_b"
 	next := customReq("ins_01ROB", &provider.RegistryAuth{Username: "tnt_1.rrc_b", Password: "ogr_b", Scope: tenantScope})
@@ -113,11 +105,9 @@ func TestCustomImageNeedsTheRegistryPermission(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), provider.CodeImagePrepareFailed+":"))
 	assert.Contains(t, err.Error(), daytona.RegistryPermission)
-	// 标准镜像不受影响。
 	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_01STD")))
 }
 
-// 构建被回收后删除 snapshot；仍有沙箱由它创建时不删除。
 func TestRemoveTemplateKeepsSnapshotsInUse(t *testing.T) {
 	f, d, tgt, rec := setup(t)
 	privateFake(f, map[string]string{"tnt_1.rrc_a": "ogr_a"})

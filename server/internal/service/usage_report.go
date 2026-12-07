@@ -18,26 +18,19 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 用量报表（需求文档 §6.9、§10.2，P1；M5 P3）。
 const (
-	// MaxUsageReportDays 是一次报表最长的日期范围。
 	MaxUsageReportDays = 366
 	defaultReportDays  = 30
 )
 
-// 用量报表的分组维度。
-// target_scope 区分租户自有机器（tenant）与平台资源池（platform，M6 R）。custom_image 只统计镜像构建与镜像存储两项指标，
-// 按自定义镜像分组（D-084 第 90 项；按实例分组时这两项以构建 / 镜像 ID 混在实例中，见 spec-usage-metering.md）。
 var usageGroups = map[string]bool{
 	"project": true, "member": true, "instance": true, "target": true, "instance_class": true, "target_scope": true, "custom_image": true,
 }
 
-// UsageMetrics 是一组用量指标的合计（单位与 usage_records 的指标一致）。
 type UsageMetrics struct {
 	InstanceRunningSeconds, VCPUSeconds, MemoryGiBSeconds, StorageGiBHours, WakeCount float64
-	// SnapshotStorageGiBHours 是对象存储中快照的占用（GiB × 小时）。
-	SnapshotStorageGiBHours float64
-	// ImageBuildSeconds 是自定义镜像构建耗时（秒，含自动重建）；ImageStorageGiBHours 是镜像存储（GiB × 小时）。
+	SnapshotStorageGiBHours                                                           float64
+	// ImageBuildSeconds 包含自动重建耗时。
 	ImageBuildSeconds, ImageStorageGiBHours float64
 }
 
@@ -62,13 +55,11 @@ func (m *UsageMetrics) add(metric string, v float64) {
 	}
 }
 
-// UsageReportRow 是报表的一行。
 type UsageReportRow struct {
 	Key, Label string
 	Metrics    UsageMetrics
 }
 
-// UsageReport 是一份用量报表。From、To 是按 TZ 划分的日期（含两端）。
 type UsageReport struct {
 	GroupBy       string
 	From, To      time.Time
@@ -78,7 +69,6 @@ type UsageReport struct {
 	NextPageToken string
 }
 
-// UsageReportInput 是报表的参数；From、To 为零时取默认（最近 30 天）。
 type UsageReportInput struct {
 	GroupBy   string
 	From, To  time.Time
@@ -88,10 +78,8 @@ type UsageReportInput struct {
 	PageToken string
 }
 
-// SetAudit 设置审计（导出报表写审计）。
 func (s *UsageService) SetAudit(a *audit.Recorder) { s.audit = a }
 
-// Report 返回用量报表：租户管理员看全部，项目管理员只看所管理的项目。
 func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time.Time) (*UsageReport, error) {
 	if !usageGroups[in.GroupBy] {
 		return nil, invalidArgument("group_by", errors.New("group_by must be project, member, instance, target, instance_class, target_scope or custom_image"))
@@ -108,7 +96,7 @@ func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time
 	}
 	out := &UsageReport{GroupBy: in.GroupBy, From: from, To: to, TZ: win.Loc.String()}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		var projects []string // nil：租户管理员，不限项目
+		var projects []string
 		if authz.CanTenant(p, authz.UsageRead) != nil {
 			if projects, err = managedProjects(ctx, q, sc.TenantID, p); err != nil {
 				return err
@@ -176,7 +164,6 @@ func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time
 	return out, nil
 }
 
-// paginateUsageRows 对已排序的报表行分页。游标是上一页最后一行的运行时长（降序）与分组键（升序）。
 func paginateUsageRows(items []UsageReportRow, requested int, token string) ([]UsageReportRow, string, error) {
 	return pageReportRows(items, requested, token,
 		func(r UsageReportRow) pagination.Cursor {
@@ -191,8 +178,6 @@ func paginateUsageRows(items []UsageReportRow, requested int, token string) ([]U
 		})
 }
 
-// pageReportRows 对内存中已排序的报表行做游标分页（报表先全量聚合，合计不受分页影响）。page_token 是上一页最后一行的排序键；
-// 下一页从排序上位于其后的第一行开始，翻页之间数据变化也不会重复或跳过未变化的行。
 func pageReportRows[T any](items []T, requested int, token string, cursorOf func(T) pagination.Cursor,
 	after func(T, pagination.Cursor) (bool, error),
 ) ([]T, string, error) {
@@ -225,15 +210,12 @@ func pageReportRows[T any](items []T, requested int, token string, cursorOf func
 	return items[start:end], pagination.Encode(cursorOf(items[end-1])), nil
 }
 
-// reportWindow 是报表的日期范围：From、To 是按 Loc 划分的日期（含两端，时间部分为 UTC 零点），[Since, Until) 是对应的时刻。
 type reportWindow struct {
 	From, To     time.Time
 	Since, Until time.Time
 	Loc          *time.Location
 }
 
-// newReportWindow 校验报表的日期范围与时区：tz 为空时为 UTC；to 为空时为 tz 下的今天，from 为空时为 to 之前 29 天；
-// 范围最长 MaxUsageReportDays 天。资源用量与 LLM 用量报表共用。
 func newReportWindow(from, to time.Time, tz string, now time.Time) (reportWindow, error) {
 	if tz == "" {
 		tz = "UTC"
@@ -263,7 +245,6 @@ func newReportWindow(from, to time.Time, tz string, now time.Time) (reportWindow
 	}, nil
 }
 
-// ExportCSV 返回报表的 CSV（第一行是表头）并写审计。
 func (s *UsageService) ExportCSV(ctx context.Context, in UsageReportInput, now time.Time) ([]byte, *UsageReport, error) {
 	r, err := s.Report(ctx, in, now)
 	if err != nil {
@@ -307,7 +288,7 @@ func (s *UsageService) ExportCSV(ctx context.Context, in UsageReportInput, now t
 	return buf.Bytes(), r, nil
 }
 
-// csvSafe 防止显示名在电子表格中被当作公式执行（CSV 注入）。
+// 防电子表格公式注入（CSV injection）。
 func csvSafe(s string) string {
 	if s != "" && (s[0] == '=' || s[0] == '+' || s[0] == '-' || s[0] == '@' || s[0] == '\t' || s[0] == '\r') {
 		return "'" + s
@@ -324,7 +305,6 @@ func containsString(list []string, v string) bool {
 	return false
 }
 
-// managedProjects 返回调用者担任项目管理员的项目。
 func managedProjects(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) ([]string, error) {
 	roles, err := q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: tenantID, UserID: p.UserID})
 	if err != nil {
@@ -339,7 +319,6 @@ func managedProjects(ctx context.Context, q *sqlc.Queries, tenantID string, p au
 	return out, nil
 }
 
-// usageLabels 查询分组 ID 的显示名；已删除的对象没有显示名（调用方显示 ID）。
 func usageLabels(ctx context.Context, q *sqlc.Queries, tenantID, group string, keys []string) (map[string]string, error) {
 	out := map[string]string{}
 	if len(keys) == 0 {
@@ -355,7 +334,6 @@ func usageLabels(ctx context.Context, q *sqlc.Queries, tenantID, group string, k
 			out[r.ID] = r.Name
 		}
 	case "instance", "custom_image":
-		// custom_image 的键是镜像 ID（构建已删除时为构建 ID），同一查询给出镜像名称
 		rows, err := q.UsageInstanceLabels(ctx, sqlc.UsageInstanceLabelsParams{TenantID: tenantID, Ids: keys})
 		if err != nil {
 			return nil, err

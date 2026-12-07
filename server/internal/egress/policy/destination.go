@@ -11,20 +11,16 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// ErrForbiddenDestination 表示目标是云元数据、链路本地、未指定或组播地址，任何规则都不能放行。
 var ErrForbiddenDestination = errors.New("destination is a cloud metadata, link-local or reserved address and is never allowed")
 
 var (
-	thisNetwork = netip.MustParsePrefix("0.0.0.0/8")
-	// 内嵌 IPv4 的 IPv6 写法：NAT64 知名前缀、6to4 与已废弃的 IPv4 兼容地址。经这些地址可能到达内嵌的 IPv4 地址。
+	thisNetwork  = netip.MustParsePrefix("0.0.0.0/8")
 	nat64        = netip.MustParsePrefix("64:ff9b::/96")
 	nat64Local   = netip.MustParsePrefix("64:ff9b:1::/48")
 	sixToFour    = netip.MustParsePrefix("2002::/16")
 	v4Compatible = netip.MustParsePrefix("::/96")
 )
 
-// IsLoopbackAddr 报告地址是否是回环地址：127.0.0.0/8、::1，以及以 IPv4 映射、兼容、NAT64（含本地 NAT64
-// 64:ff9b:1::/48）与 6to4 形式内嵌 127.0.0.0/8 的 IPv6 地址。
 func IsLoopbackAddr(a netip.Addr) bool {
 	if !a.IsValid() {
 		return false
@@ -43,9 +39,7 @@ func IsLoopbackAddr(a netip.Addr) bool {
 	return false
 }
 
-// hostCandidates strips whitespace, brackets, IPv6 zone and trailing dot, and appends the IDNA ASCII form
-// (matching net/http's idnaASCII normalization) so full-width / Unicode spellings like "１２７.０.０.１" or
-// "127。0。0。1" are evaluated consistently at both save time and transport time.
+// 追加与 net/http 一致的 IDNA ASCII 形态，确保全角/Unicode 写法（如 "１２７.０.０.１"）在保存与传输层判定一致。
 func hostCandidates(host string) []string {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
@@ -74,7 +68,6 @@ func hostCandidates(host string) []string {
 	return out
 }
 
-// IsLoopbackHost 报告 URL 的主机名是否是回环目标（localhost、*.localhost、回环 IP 字面量、inet_aton 数字写法或 IDNA 规范化为回环的写法）。
 func IsLoopbackHost(host string) bool {
 	for _, h := range hostCandidates(host) {
 		if h == "localhost" || strings.HasSuffix(h, ".localhost") {
@@ -90,8 +83,6 @@ func IsLoopbackHost(host string) bool {
 	return false
 }
 
-// IsPrivateHost 报告 URL 的主机名是否是回环或私有/内网目标（localhost、*.localhost、回环或私有 IP 字面量、
-// inet_aton 数字写法以及 IDNA / 全角 Unicode 规范化为回环或私有的写法），保证保存期与传输期判定一致（D-126）。
 func IsPrivateHost(host string) bool {
 	for _, h := range hostCandidates(host) {
 		if h == "localhost" || strings.HasSuffix(h, ".localhost") {
@@ -107,8 +98,7 @@ func IsPrivateHost(host string) bool {
 	return false
 }
 
-// ForbiddenAddr 报告地址是否永远不能作为出站目标：云元数据地址、链路本地单播与组播（169.254.0.0/16、fe80::/10）、组播、
-// 未指定与 0.0.0.0/8，以及以 IPv4 映射 / 兼容、NAT64、6to4 形式内嵌这些 IPv4 地址的 IPv6 地址。无效地址视为禁止。
+// 永不放行：云元数据、链路本地、组播、未指定（含 0.0.0.0/8）及内嵌它们的 IPv6 过渡地址；无效地址视为禁止。
 func ForbiddenAddr(a netip.Addr) bool {
 	if !a.IsValid() {
 		return true
@@ -129,18 +119,13 @@ func forbiddenUnmapped(a netip.Addr) bool {
 		(a.Is4() && thisNetwork.Contains(a))
 }
 
-// embeddedIPv4s extracts any IPv4 address(es) embedded inside IPv6 transition mechanisms:
-// well-known NAT64 (64:ff9b::/96), IPv4-compatible (::/96), 6to4 (2002::/16), and RFC 8215 / RFC 6052
-// local-use NAT64 (64:ff9b:1::/48 across /48, /56, /64, and /96 prefix lengths).
 func embeddedIPv4s(a netip.Addr) []netip.Addr {
 	b := a.As16()
 	switch {
 	case nat64.Contains(a), v4Compatible.Contains(a) && !a.IsUnspecified() && !a.IsLoopback():
 		return []netip.Addr{netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})}
 	case nat64Local.Contains(a):
-		// RFC 8215 / RFC 6052 §2.2 layouts valid under 64:ff9b:1::/48: /48, /56, /64 (requiring reserved u octet
-		// b[8]==0 and non-zero leading IPv4 octet; trailing suffix bytes are NOT required to be zero because
-		// translators may ignore nonzero RFC 6052 §2.2 suffixes) plus /96.
+		// RFC 8215/6052 布局（/48、/56、/64 要求 u 字节为 0 且不校验尾部零字节，因转换器可能忽略非零后缀）及 /96。
 		var out []netip.Addr
 		if b[8] == 0 {
 			if b[6] != 0 {
@@ -163,9 +148,7 @@ func embeddedIPv4s(a netip.Addr) []netip.Addr {
 	return nil
 }
 
-// ForbiddenHost 报告 URL 的主机（u.Hostname()，也接受带方括号与 IPv6 zone 的写法、结尾的点与大小写变化）是否是红线目标：
-// 元数据主机名（含其子域名）、红线 IP 字面量，或者按 inet_aton 规则（十进制整数、八进制、十六进制、省略的段）解析为红线地址的
-// 数字写法。空主机视为禁止。域名解析后的地址只能在连接时检查（GuardedDialer）。
+// 检查元数据主机名、红线 IP 及 inet_aton 数字写法（空主机禁止）；域名解析结果须在连接期由 GuardedDialer 检查。
 func ForbiddenHost(host string) bool {
 	cands := hostCandidates(host)
 	if len(cands) == 0 {
@@ -185,8 +168,7 @@ func ForbiddenHost(host string) bool {
 	return false
 }
 
-// parseLegacyIPv4 按 inet_aton 解析数字写法的 IPv4（1–4 段，每段十进制、0 开头的八进制或 0x 开头的十六进制，最后一段填满余下
-// 字节）。部分系统解析器（例如 glibc / macOS 的 getaddrinfo）接受这些写法。
+// 按 glibc/macOS getaddrinfo 兼容的 inet_aton 规则解析 1-4 段（十/八/十六进制）数字 IPv4。
 func parseLegacyIPv4(s string) (netip.Addr, bool) {
 	parts := strings.Split(s, ".")
 	if len(parts) == 0 || len(parts) > 4 {
@@ -228,7 +210,6 @@ func parseLegacyIPv4(s string) (netip.Addr, bool) {
 	return netip.AddrFrom4(b), true
 }
 
-// CheckURL 在 u 的主机是红线目标时返回包装了 ErrForbiddenDestination 的错误。
 func CheckURL(u *url.URL) error {
 	if u == nil || ForbiddenHost(u.Hostname()) {
 		return ErrForbiddenDestination
@@ -236,7 +217,6 @@ func CheckURL(u *url.URL) error {
 	return nil
 }
 
-// CheckRawURL 解析 raw 并调用 CheckURL；解析失败返回解析错误（格式校验由调用方负责）。
 func CheckRawURL(raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {

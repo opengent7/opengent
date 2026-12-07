@@ -46,8 +46,6 @@ func TestStreamEventsReconnectBackoff(t *testing.T) {
 						calls = append(calls, time.Now())
 						var body io.Reader = strings.NewReader("")
 						header := http.Header{"Content-Type": []string{"text/event-stream"}}
-						// Build up backoff before a healthy stream, then verify the next
-						// empty stream uses the initial delay again.
 						if len(calls) == 3 {
 							body = &delayedEventReader{Reader: strings.NewReader(tt.body), delay: tt.hold}
 							if tt.contentType != "" {

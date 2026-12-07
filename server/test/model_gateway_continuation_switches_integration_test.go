@@ -1,15 +1,5 @@
 //go:build integration
 
-// 产品负责人 2026-10-25 确认的第 157、189、191、195 项（D-083 / D-084 规则：已确认的做法为默认值，替代做法是管理员开关，修改写审计）：
-//
-//   - 157：租户策略 model_virtual_key_project_admins_loosen（默认关）——租户策略为 project_admins 时，项目管理员能否把本项目放宽为
-//     all_members；
-//   - 191：租户策略 continuation_model_mismatch（reject 默认 / ignore）——continuation 的模型名与绑定不同时拒绝还是按绑定继续；
-//   - 195：外部连接的 single_upstream_account（默认关）——确认后 New API / Sub2API 连接的回复与自有连接一样登记绑定，撤销后已有的绑定
-//     CONTINUATION_UNSUPPORTED；
-//   - 189：路由组发布版本的仍有效 continuation 数（只有计数）。
-//
-// 每项覆盖默认行为不变、切换后的行为、非管理员 403、跨租户 404，并检查数据库与日志中没有响应 ID 原文与正文。
 package test
 
 import (
@@ -43,9 +33,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// TestModelKeyIssuersProjectAdminsLoosen（第 157 项）：默认租户策略为 project_admins 时项目管理员不能把本项目放宽为 all_members；
-// 租户管理员开启 model_virtual_key_project_admins_loosen 后可以（审计带开关值）；关闭后又不能。只有租户管理员能修改开关，
-// 其他租户 404。
 func TestModelKeyIssuersProjectAdminsLoosen(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -65,7 +52,6 @@ func TestModelKeyIssuersProjectAdminsLoosen(t *testing.T) {
 	}
 	expect(t, setPolicy(w.adminA, w.slugA, map[string]any{"model_virtual_key_issuers": "project_admins"}), http.StatusOK, "")
 
-	// default: memberA (project admin of p2) cannot loosen p2, may still tighten it or go back to inherit
 	loosen := func(want int, code string) {
 		t.Helper()
 		r := c.do(http.MethodPatch, "/projects/"+w.p2, map[string]any{"model_key_issuers": "all_members"}, bearer(w.memberA), h)
@@ -77,7 +63,6 @@ func TestModelKeyIssuersProjectAdminsLoosen(t *testing.T) {
 	loosen(http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPatch, "/projects/"+w.p2, map[string]any{"model_key_issuers": "project_admins"}, bearer(w.memberA), h), http.StatusOK, "")
 
-	// only tenant admins change the switch; another tenant's policy is not found
 	expect(t, setPolicy(w.memberA, w.slugA, map[string]any{"model_virtual_key_project_admins_loosen": true}), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, setPolicy(w.adminA, w.slugB, map[string]any{"model_virtual_key_project_admins_loosen": true}), http.StatusNotFound, "NOT_FOUND")
 	r = setPolicy(w.adminA, w.slugA, map[string]any{"model_virtual_key_project_admins_loosen": true})
@@ -88,7 +73,6 @@ func TestModelKeyIssuersProjectAdminsLoosen(t *testing.T) {
 	if a := pluginAudits(t, "setTenantSecurityPolicy", w.tenantA, w.tenantA); !strings.Contains(a[len(a)-1], `"model_virtual_key_project_admins_loosen": true`) {
 		t.Fatalf("policy audits: %v", a)
 	}
-	// switched: the project admin loosens p2; a plain member of p1 still cannot change p1; another tenant's project is not found
 	loosen(http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/projects/"+w.p1, map[string]any{"model_key_issuers": "all_members"}, bearer(w.memberA), h),
 		http.StatusForbidden, "PERMISSION_DENIED")
@@ -97,14 +81,11 @@ func TestModelKeyIssuersProjectAdminsLoosen(t *testing.T) {
 	if a := pluginAudits(t, "updateProject", w.p2, w.tenantA); !strings.Contains(a[len(a)-1], `"model_key_issuers": "all_members"`) {
 		t.Fatalf("project audits: %v", a)
 	}
-	// switched back: refused again
 	expect(t, c.do(http.MethodPatch, "/projects/"+w.p2, map[string]any{"model_key_issuers": "inherit"}, bearer(w.memberA), h), http.StatusOK, "")
 	expect(t, setPolicy(w.adminA, w.slugA, map[string]any{"model_virtual_key_project_admins_loosen": false}), http.StatusOK, "")
 	loosen(http.StatusForbidden, "PERMISSION_DENIED")
 }
 
-// TestModelGatewayContinuationSwitches covers items 191, 195 and 189 on a real control plane, Gateway and PostgreSQL.
-//
 //nolint:gosec // 测试用的假密钥
 func TestModelGatewayContinuationSwitches(t *testing.T) {
 	lp := startLifecyclePlatform(t)
@@ -145,7 +126,6 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 		}
 	}
 
-	// a native connection (one account) behind native-slug, and a New API connection behind ext-slug; both point at the fake
 	r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "csw-native", "upstream_provider": "openai", "upstream_base_url": "https://upstream.example.com",
 	}, bearer(w.adminA), h)
@@ -159,7 +139,6 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nativeID+"/models", map[string]any{
 		"backend_model": "gpt-native-backend", "model_slug": "native-slug", "protocols": []string{"responses"},
 	}, bearer(w.adminA), h), http.StatusCreated, "")
-	// the attestation only exists for New API and Sub2API connections
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+nativeID, map[string]any{"single_upstream_account": true}, bearer(w.adminA), h),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
@@ -197,7 +176,6 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	nativeGroup, nativeRev := publish("csw-native", "native-slug", nativeID, "gpt-native-backend")
 	_, extRev := publish("csw-ext", "ext-slug", extID, "gpt-ext-backend")
 
-	// instances and the Gateway
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	newInstance := func(tenantID, project, owner string) *runtimeagent.Identity {
 		t.Helper()
@@ -348,7 +326,6 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 		return c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", in, bearer(token))
 	}
 
-	// 191: continuation_model_mismatch. Default reject: another model name is refused without a call.
 	r1 := ok(identity, body("native-slug", ""), nativeKey, "", "gpt-native-backend")
 	r = c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.adminA))
 	if r.body["security_policy"].(map[string]any)["continuation_model_mismatch"] != "reject" {
@@ -368,8 +345,6 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	if a := pluginAudits(t, "setTenantSecurityPolicy", w.tenantA, w.tenantA); !strings.Contains(a[len(a)-1], `"continuation_model_mismatch": "ignore"`) {
 		t.Fatalf("policy audits: %v", a)
 	}
-	// ignore: the continuation goes on the bound route (native connection, its backend model), whatever the request names;
-	// the caller checks are unchanged
 	r2 := ok(identity, cont("ext-slug", r1), nativeKey, r1, "gpt-native-backend")
 	if b, found := bindingOf(r2); !found || b.revision != nativeRev || b.provider != nativeID {
 		t.Fatalf("binding of the continued reply: %+v %v", b, found)
@@ -378,7 +353,6 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	refused(identityB, cont("ext-slug", r1), http.StatusBadRequest, "CONTINUATION_EXPIRED")
 	expect(t, setPolicy(w.adminA, map[string]any{"continuation_model_mismatch": "reject"}), http.StatusOK, "")
 	refused(identity, cont("ext-slug", r2), http.StatusBadRequest, "INVALID_ARGUMENT")
-	// (the ledger keeps the request's model name)
 	var requested string
 	scan(t, store.Scope{TenantID: w.tenantA}, `SELECT requested_model FROM llm_attempts WHERE tenant_id = $1 AND continuation
 		ORDER BY started_at DESC LIMIT 1`, []any{w.tenantA}, &requested)
@@ -386,13 +360,11 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 		t.Fatalf("requested model of the ignored-mismatch continuation: %q", requested)
 	}
 
-	// 195: single_upstream_account. Default off: an external reply is not bound; continuing it is CONTINUATION_EXPIRED.
 	e1 := ok(identity, body("ext-slug", ""), extKey, "", "gpt-ext-backend")
 	if _, found := bindingOf(e1); found {
 		t.Fatal("an external reply was bound by default")
 	}
 	refused(identity, cont("ext-slug", e1), http.StatusBadRequest, "CONTINUATION_EXPIRED")
-	// only tenant admins attest; another tenant's connection is not found
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+extID, map[string]any{"single_upstream_account": true}, bearer(w.memberA), h),
 		http.StatusForbidden, "PERMISSION_DENIED")
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
@@ -401,7 +373,6 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+r.str("id"), map[string]any{"single_upstream_account": true}, bearer(w.adminA), h),
 		http.StatusNotFound, "NOT_FOUND")
-	// (the connection's loopback test address does not pass the API's address check: it is swapped around the change)
 	attest := func(v bool) response {
 		t.Helper()
 		exec(`UPDATE model_gateway_providers SET inference_base_url = 'https://newapi.example.com' WHERE tenant_id = $1 AND id = $2`, w.tenantA, extID)
@@ -417,8 +388,6 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	if a := pluginAudits(t, "updateModelGatewayProvider", extID, w.tenantA); !strings.Contains(a[len(a)-1], `"single_upstream_account": true`) {
 		t.Fatalf("connection audits: %v", a)
 	}
-	// on: bound like a native reply (hash only, no account, the configured TTL), continued once on the connection with
-	// previous_response_id; other callers and another model are refused as for native bindings
 	e2 := ok(identity, body("ext-slug", ""), extKey, "", "gpt-ext-backend")
 	if b, found := bindingOf(e2); !found || b.revision != extRev || b.provider != extID || b.account != "" || b.ttl != ttl {
 		t.Fatalf("external binding: %+v %v", b, found)
@@ -431,13 +400,10 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	refused(identityB, cont("ext-slug", e2), http.StatusBadRequest, "CONTINUATION_EXPIRED")
 	refused(identity, cont("native-slug", e2), http.StatusBadRequest, "INVALID_ARGUMENT")
 	refused(identity, cont("ext-slug", "resp_UNKNOWN"), http.StatusBadRequest, "CONTINUATION_EXPIRED")
-	// revocation wins as for native bindings
 	exec(`UPDATE model_gateway_providers SET status = 'disabled' WHERE tenant_id = $1 AND id = $2`, w.tenantA, extID)
 	refused(identity, cont("ext-slug", e2), http.StatusForbidden, "CONTINUATION_REVOKED")
 	exec(`UPDATE model_gateway_providers SET status = 'active' WHERE tenant_id = $1 AND id = $2`, w.tenantA, extID)
 
-	// 189: the revisions list and detail count the live bindings per revision (counts only); tenant admins only. An
-	// expired binding (not yet pruned) is not counted.
 	exec(`INSERT INTO model_continuation_bindings (id, tenant_id, project_id, user_id, caller_kind, instance_id, response_hash,
 		route_group_id, revision_id, member_index, provider_id, account_id, expires_at, created_at)
 		SELECT $1, tenant_id, project_id, user_id, caller_kind, instance_id, $2, route_group_id, revision_id, member_index, provider_id,
@@ -463,7 +429,6 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/model-route-groups/"+nativeGroup+"/revisions", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/model-route-groups/"+nativeGroup+"/revisions", nil, bearer(w.super), tenantHeader(w.slugB)),
 		http.StatusNotFound, "NOT_FOUND")
-	// 195 off again: no new bindings; existing external bindings answer CONTINUATION_UNSUPPORTED without a call
 	expect(t, attest(false), http.StatusOK, "")
 	if a := pluginAudits(t, "updateModelGatewayProvider", extID, w.tenantA); !strings.Contains(a[len(a)-1], `"single_upstream_account": false`) {
 		t.Fatalf("connection audits: %v", a)
@@ -475,7 +440,6 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 		t.Fatal("an external reply was bound after the attestation was withdrawn")
 	}
 
-	// no response ID in clear text and no content in the database or the logs
 	var dump string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT coalesce((SELECT string_agg(b::text, E'\n') FROM model_continuation_bindings b WHERE tenant_id = ANY($1)), '') || E'\n' ||

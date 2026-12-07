@@ -23,10 +23,6 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 type Target = components["schemas"]["Target"];
 type PoolGrant = components["schemas"]["PoolGrant"];
 
-/**
- * 平台资源池（需求文档 §6.8.7、§10.2.17）：超级管理员在保留系统租户 platform-pool 中接入 Docker / K8s 机器，
- * 再把机器分配给租户或套餐。租户只能看到分配给自己的资源池机器（只读）。
- */
 export function PoolPage() {
   const { t } = useTranslation(["platform", "machines", "nav", "common"]);
   const { formatDate } = useTimeZoneFormats();
@@ -234,7 +230,6 @@ export function PoolPage() {
   );
 }
 
-/** 分配对象的显示名：租户或套餐名称，缺失时退回 ID。 */
 export function grantAssignee(g: PoolGrant): string {
   return g.plan_id ? (g.plan_name ?? g.plan_id) : (g.tenant_name ?? g.tenant_id ?? "");
 }

@@ -1,7 +1,5 @@
 //go:build integration
 
-// 租户删除（M5 T1，需求文档 §6.8.2）：租户管理员确认 slug 后进入宽限期（实例停止、成员不能进入），租户管理员或超级管理员可以恢复；
-// 到期后清除实例与租户记录，审计保留，其他租户不受影响。
 package test
 
 import (
@@ -30,11 +28,9 @@ func TestTenantDeletion(t *testing.T) {
 		return c.do(http.MethodPost, "/tenants/"+w.slugA+":delete", map[string]any{"confirm_slug": slug, "reason": "contract ended"}, bearer(token))
 	}
 
-	// 权限与确认：成员 403，slug 不一致 400。
 	expect(t, del(w.memberA, w.slugA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, del(w.adminA, "wrong"), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 进入宽限期：状态 deleting，实例停止，成员不能再进入；租户管理员收到通知并仍可查看状态。
 	r = del(w.adminA, w.slugA)
 	expect(t, r, http.StatusOK, "")
 	if r.str("status") != "deleting" || r.body["delete_after"] == nil {
@@ -52,7 +48,6 @@ func TestTenantDeletion(t *testing.T) {
 		t.Fatal("tenant admins must be notified")
 	}
 
-	// 租户管理员在宽限期内恢复：回到删除前的状态；实例保持停止。
 	r = c.do(http.MethodPost, "/tenants/"+w.slugA+":restore", nil, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	if r.str("status") != "active" || r.body["delete_after"] != nil {
@@ -63,7 +58,6 @@ func TestTenantDeletion(t *testing.T) {
 		t.Fatal("tenant admins must be notified when deletion is cancelled")
 	}
 
-	// 再次删除，宽限期到期后清除：实例先被强制删除，然后删除租户记录。
 	expect(t, del(w.adminA, w.slugA), http.StatusOK, "")
 	if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(context.Background(), "UPDATE tenants SET delete_after = $1 WHERE id = $2", time.Now().Add(-time.Hour), w.tenantA)
@@ -89,6 +83,5 @@ func TestTenantDeletion(t *testing.T) {
 	if auditCountAction(t, "purgeTenant") == 0 || auditCountAction(t, "deleteTenant") < 2 || auditCountAction(t, "restoreTenant") == 0 {
 		t.Fatal("tenant deletion must be audited and the audit kept")
 	}
-	// 其他租户不受影响。
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugB, nil, bearer(w.super)), http.StatusOK, "")
 }

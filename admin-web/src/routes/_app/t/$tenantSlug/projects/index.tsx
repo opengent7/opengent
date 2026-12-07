@@ -9,7 +9,6 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/projects/")({
     q: z.string().catch("").default(""),
     status: z.enum(["all", "active", "archived"]).catch("all").default("all"),
   }),
-  // 默认值不写进 URL。
   search: { middlewares: [stripSearchParams({ q: "", status: "all" as const })] },
   beforeLoad: requireCan("projects.view"),
   component: ProjectsRoute,

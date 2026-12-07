@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ModelRouteGroupService 是模型网关路由组接口依赖的用例（M6 L 阶段 1）。
 type ModelRouteGroupService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.Page[*service.RouteGroup], error)
 	Get(ctx context.Context, id string) (*service.RouteGroup, error)
@@ -37,7 +36,6 @@ func routeMembersIn(in *[]gen.ModelRouteMemberInput) *[]domain.RouteMember {
 	return &out
 }
 
-// ListModelRouteGroups 返回路由组。
 func (a *API) ListModelRouteGroups(ctx context.Context, req gen.ListModelRouteGroupsRequestObject) (gen.ListModelRouteGroupsResponseObject, error) {
 	page, err := a.ModelRouteGroups.List(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -50,7 +48,6 @@ func (a *API) ListModelRouteGroups(ctx context.Context, req gen.ListModelRouteGr
 	return out, nil
 }
 
-// CreateModelRouteGroup 新建路由组草稿。
 func (a *API) CreateModelRouteGroup(ctx context.Context, req gen.CreateModelRouteGroupRequestObject) (gen.CreateModelRouteGroupResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -70,7 +67,6 @@ func (a *API) CreateModelRouteGroup(ctx context.Context, req gen.CreateModelRout
 	return gen.CreateModelRouteGroup201JSONResponse(routeGroupDTO(g)), nil
 }
 
-// GetModelRouteGroup 返回路由组。
 func (a *API) GetModelRouteGroup(ctx context.Context, req gen.GetModelRouteGroupRequestObject) (gen.GetModelRouteGroupResponseObject, error) {
 	g, err := a.ModelRouteGroups.Get(ctx, req.RouteGroup)
 	if err != nil {
@@ -79,7 +75,6 @@ func (a *API) GetModelRouteGroup(ctx context.Context, req gen.GetModelRouteGroup
 	return gen.GetModelRouteGroup200JSONResponse(routeGroupDTO(g)), nil
 }
 
-// UpdateModelRouteGroup 修改路由组草稿或状态。
 func (a *API) UpdateModelRouteGroup(ctx context.Context, req gen.UpdateModelRouteGroupRequestObject) (gen.UpdateModelRouteGroupResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -99,7 +94,6 @@ func (a *API) UpdateModelRouteGroup(ctx context.Context, req gen.UpdateModelRout
 	return gen.UpdateModelRouteGroup200JSONResponse(routeGroupDTO(g)), nil
 }
 
-// DeleteModelRouteGroup 删除路由组。
 func (a *API) DeleteModelRouteGroup(ctx context.Context, req gen.DeleteModelRouteGroupRequestObject) (gen.DeleteModelRouteGroupResponseObject, error) {
 	if err := a.ModelRouteGroups.Delete(ctx, req.RouteGroup); err != nil {
 		return nil, err
@@ -107,7 +101,6 @@ func (a *API) DeleteModelRouteGroup(ctx context.Context, req gen.DeleteModelRout
 	return gen.DeleteModelRouteGroup204Response{}, nil
 }
 
-// PublishModelRouteGroup 发布路由组草稿。
 func (a *API) PublishModelRouteGroup(ctx context.Context, req gen.PublishModelRouteGroupRequestObject) (gen.PublishModelRouteGroupResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -119,7 +112,6 @@ func (a *API) PublishModelRouteGroup(ctx context.Context, req gen.PublishModelRo
 	return gen.PublishModelRouteGroup200JSONResponse{RouteGroup: routeGroupDTO(g), Revision: routeRevisionDTO(r)}, nil
 }
 
-// ListModelRouteGroupRevisions 返回路由组的发布版本。
 func (a *API) ListModelRouteGroupRevisions(ctx context.Context, req gen.ListModelRouteGroupRevisionsRequestObject) (gen.ListModelRouteGroupRevisionsResponseObject, error) {
 	page, err := a.ModelRouteGroups.ListRevisions(ctx, req.RouteGroup, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -132,7 +124,6 @@ func (a *API) ListModelRouteGroupRevisions(ctx context.Context, req gen.ListMode
 	return out, nil
 }
 
-// GetModelRouteGroupRevision 返回路由组的一个发布版本。
 func (a *API) GetModelRouteGroupRevision(ctx context.Context, req gen.GetModelRouteGroupRevisionRequestObject) (gen.GetModelRouteGroupRevisionResponseObject, error) {
 	r, err := a.ModelRouteGroups.GetRevision(ctx, req.RouteGroup, req.Revision)
 	if err != nil {
@@ -141,7 +132,6 @@ func (a *API) GetModelRouteGroupRevision(ctx context.Context, req gen.GetModelRo
 	return gen.GetModelRouteGroupRevision200JSONResponse(routeRevisionDTO(r)), nil
 }
 
-// GetModelRouteGroupHealth 返回路由组当前发布版本的成员与账户实时运行态（D-125）。
 func (a *API) GetModelRouteGroupHealth(ctx context.Context, req gen.GetModelRouteGroupHealthRequestObject) (gen.GetModelRouteGroupHealthResponseObject, error) {
 	h, err := a.ModelRouteGroups.GetHealth(ctx, req.RouteGroup)
 	if err != nil {
@@ -150,7 +140,6 @@ func (a *API) GetModelRouteGroupHealth(ctx context.Context, req gen.GetModelRout
 	return gen.GetModelRouteGroupHealth200JSONResponse(routeGroupHealthDTO(h)), nil
 }
 
-// ResetModelRouteGroupCooldown 手动清除路由组当前发布版本成员与账户的内存冷却与沉底状态（D-125）。
 func (a *API) ResetModelRouteGroupCooldown(ctx context.Context, req gen.ResetModelRouteGroupCooldownRequestObject) (gen.ResetModelRouteGroupCooldownResponseObject, error) {
 	var in service.ResetRouteCooldownInput
 	if req.Body != nil {

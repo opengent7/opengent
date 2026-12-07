@@ -9,7 +9,6 @@ export type SandboxUpgradeApply = NonNullable<
   components["schemas"]["TenantSecurityPolicy"]["sandbox_upgrade_apply"]
 >;
 
-/** 缺省（旧版服务端不返回）时的取值，与服务端默认值一致。 */
 export const SANDBOX_UPGRADE_APPLY_DEFAULT: SandboxUpgradeApply = "on_rebuild";
 
 type SandboxUpgradeApplyFieldProps = {
@@ -17,7 +16,6 @@ type SandboxUpgradeApplyFieldProps = {
   onChange: (next: SandboxUpgradeApply) => void;
 };
 
-/** 沙箱目标上 :upgrade 的生效方式（D-084，确认事项 145）：重建后生效（默认）或下一次启动时自动重建。 */
 export function SandboxUpgradeApplyField({ value, onChange }: SandboxUpgradeApplyFieldProps) {
   const { t } = useTranslation("sandboxSwitches");
   return (

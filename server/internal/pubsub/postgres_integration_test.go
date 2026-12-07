@@ -51,7 +51,6 @@ func receive(t *testing.T, ch <-chan []byte, want string) {
 	}
 }
 
-// 订阅方在 Subscribe 返回后读取积压：之后提交的事件必须送达，即使是该频道的第一次订阅。
 func TestSubscribeReturnsAfterListenIsActive(t *testing.T) {
 	bus, pool := startBus(t)
 	for i := range 20 {
@@ -65,7 +64,6 @@ func TestSubscribeReturnsAfterListenIsActive(t *testing.T) {
 	}
 }
 
-// 监听连接中断后，已有订阅被关闭；退避期间新的订阅等到 LISTEN 恢复才返回，之后的事件不会丢。
 func TestSubscribeDuringListenerOutageWaitsForListen(t *testing.T) {
 	bus, pool := startBus(t)
 	old, err := bus.Subscribe(t.Context(), "events")

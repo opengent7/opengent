@@ -6,8 +6,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-// validateBrandImage 校验品牌图片：大小不超过上限，实际内容与声明的类型一致且只允许 PNG、JPEG、WebP。
-// 不接受 SVG：素材公开读取，SVG 可以携带脚本。
+// 仅允许 PNG/JPEG/WebP 且嗅探须与声明一致；拒绝 SVG 防公开素材 XSS。
 func validateBrandImage(contentType string, data []byte) error {
 	if len(data) > domain.MaxBrandImageBytes {
 		return domain.ErrBrandImageTooLarge

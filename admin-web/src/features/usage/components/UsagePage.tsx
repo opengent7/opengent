@@ -48,12 +48,8 @@ const METRICS = [
   "imageBuild",
   "imageStorage",
 ] as const;
-/** 按自定义镜像分组（D-084 第 90 项）只有两项镜像指标。 */
 const IMAGE_METRICS = ["imageBuild", "imageStorage"] as const;
 
-/**
- * 用量页：资源用量与模型用量两个标签，`view` 保存在 URL。审计员只能看模型用量（没有资源用量权限），此时不显示标签。
- */
 export function UsagePage({ access, search, onSearch }: UsagePageProps) {
   const resources = can(access, "resource_usage.view");
   const view = resources ? search.view : "llm";
@@ -67,7 +63,6 @@ export function UsagePage({ access, search, onSearch }: UsagePageProps) {
   );
 }
 
-/** 资源用量报表的筛选、合计与 CSV 导出共享同一份 URL 参数。 */
 function ResourceUsagePage({
   access,
   search,
@@ -93,7 +88,6 @@ function ResourceUsagePage({
     }
   }, [search, from, to, tz, onSearch]);
 
-  // 筛选条件变化时回到第一页。
   const set = (patch: Partial<UsageSearch>) =>
     onSearch({ ...search, ...filters, cursor: undefined, ...patch });
   const valid = validUsageRange(from, to);

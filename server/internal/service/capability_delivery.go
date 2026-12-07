@@ -18,15 +18,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// CapabilitySyncer 把条目的变更推送到运行中的实例（*lifecycle.Queue 满足）。
 type CapabilitySyncer interface {
 	EnqueueCapabilitySync(ctx context.Context, tx pgx.Tx, tenantID, instanceID string) error
 }
 
-// SetSyncer 设置变更推送（应用组装时注入；为 nil 时只在实例启动时下发）。
 func (s *CapabilityService) SetSyncer(syncer CapabilitySyncer) { s.sync = syncer }
 
-// withChange 原子提交业务变更和推送任务；入队失败时回滚变更。
 func (s *CapabilityService) withChange(ctx context.Context, instanceID string, fn func(*sqlc.Queries, capAccess) error) error {
 	return s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 		if err := fn(q, a); err != nil {
@@ -39,15 +36,11 @@ func (s *CapabilityService) withChange(ctx context.Context, instanceID string, f
 	})
 }
 
-// InstancePayload 生成实例启用的 Skill、MCP 与插件（默认假定 Runtime 支持 mcp_gateway；控制器应调用 InstancePayloadWithOptions 按实际能力裁剪）。
+// 默认假定支持 mcp_gateway；控制器须调用 InstancePayloadWithOptions 按 Runtime 能力裁剪。
 func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
 	return s.InstancePayloadWithOptions(ctx, inst, true)
 }
 
-// InstancePayloadWithOptions 按实例 Runtime 声明的能力生成 Skill、MCP 与插件（实例启动时随配置下发，变更时推送；需求文档 §9.8，D-034，D-126）：
-// 读取当前版本的包，解密 MCP 与插件引用的密钥（仍对实例所在项目可用的才下发），写 useCapabilitySecrets 审计。
-// 当 mcpGatewaySupported 为 false（旧版 Runtime 未声明 mcp_gateway 能力）时，省略所有 delivery_mode=gateway 的远程 MCP
-// 并在返回体的 SkippedGatewayMCPs 中记录条目名（既不回退直连泄露密钥，也不下发残缺的空 URL 条目）。
 func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst sqlc.AgentInstance, mcpGatewaySupported bool) (*runtimeagent.Capabilities, error) {
 	out := &runtimeagent.Capabilities{Skills: []capsync.Skill{}, MCP: []runtimeagent.MCPPayload{}, Plugins: []runtimeagent.PluginPayload{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
@@ -100,8 +93,6 @@ func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst
 	return out, nil
 }
 
-// instanceManagedOnly 计算实例是否只保留平台托管条目：同步计划与实例条目列表共用，保证成员客户端看到的与 Runtime Agent
-// 执行的一致（domain.SecurityPolicy.CapabilitiesManagedOnly）。
 func instanceManagedOnly(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
 	raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
 	if err != nil {
@@ -158,8 +149,7 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 	return nil
 }
 
-// secretValue 解密条目引用的密钥：密钥必须仍对实例所在项目可用（租户级密钥的项目范围可能已经收窄）。
-// 同时返回非敏感的元数据引用（secret_id@value_version，仅在密钥值轮换时递增），用于控制面跟踪直连密钥头的变更与移除。
+// 校验密钥仍对实例项目可用（防范围收窄后泄漏），并返回 secret_id@value_version 供控制面跟踪直连密钥头变更。
 func (d *delivery) secretValue(ctx context.Context, secretID string) (string, string, bool, error) {
 	sec, err := d.q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: d.inst.TenantID, ID: secretID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -229,11 +219,11 @@ func (d *delivery) mcpServers(ctx context.Context, enabled map[string]bool, out 
 		if rm := cfg.Remote; rm != nil {
 			if rm.IsGatewayProxied() {
 				if !d.mcpGateway {
-					// 旧版 Runtime 不支持 mcp_gateway：跳过该条目（不下发残缺空 URL，也不回退明文直连），由控制器向所有者报告升级提示（D-126）。
+					// 不支持 mcp_gateway 时跳过（不下发空 URL 也不回退明文直连），由控制器提示升级。
 					d.skippedGatewayMCPs = append(d.skippedGatewayMCPs, r.Name)
 					continue
 				}
-				// 零密钥入沙箱（D-126）：真实上游地址、请求头与密钥只在 Gateway 内存中使用，绝不下发到实例。
+				// 零密钥入沙箱：真实上游地址、请求头与密钥仅在 Gateway 内存中使用，不下发到实例。
 				m.Transport = rm.Transport
 				m.GatewayProxy = true
 			} else {

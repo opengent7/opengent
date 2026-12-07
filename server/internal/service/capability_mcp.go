@@ -45,7 +45,6 @@ func mcpFieldErr(err error) error {
 	return err
 }
 
-// checkMCPSecrets 校验配置引用的密钥对该层级可用（见 referencedSecret）。
 func checkMCPSecrets(ctx context.Context, q *sqlc.Queries, tenantID, scope, projectID string, cfg domain.MCPConfig) ([]string, error) {
 	secretIDs := cfg.SecretIDs()
 	for _, id := range secretIDs {
@@ -56,7 +55,6 @@ func checkMCPSecrets(ctx context.Context, q *sqlc.Queries, tenantID, scope, proj
 	return secretIDs, nil
 }
 
-// ListMcpServers 返回调用者可见的 MCP Server（规则同 Skill）。
 func (s *CapabilityService) ListMcpServers(ctx context.Context, projectID string) ([]McpView, error) {
 	var out []McpView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -88,7 +86,6 @@ func (s *CapabilityService) ListMcpServers(ctx context.Context, projectID string
 	return out, nil
 }
 
-// McpInput 是新建或修改 MCP Server 的参数。
 type McpInput struct {
 	Scope, ProjectID, Name, Kind, Mode string
 	Description                        *string
@@ -100,8 +97,7 @@ type McpInput struct {
 	DeliveryMode                       *string
 }
 
-// CreateMcpServer 新建 MCP Server（stdio 或直连远程 MCP；Gateway 代理型远程 MCP 须通过专用端点 CreateGatewayMcpServer 创建，
-// 防止滚动升级混部期间旧版控制面静默忽略 delivery_mode 并将代理条目误存为直连模式，D-126）。
+// 仅限 stdio/直连；Gateway 代理型须走 CreateGatewayMcpServer，防旧副本滚动升级期忽略 delivery_mode 误存为直连。
 func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (McpView, error) {
 	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
 		return McpView{}, invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
@@ -120,7 +116,7 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 	return s.createMcpServer(ctx, in, "createMcpServer")
 }
 
-// CreateGatewayMcpServer 创建经 Gateway 代理的远程 MCP Server（专用端点，旧版控制面直接 404，D-126）。
+// 专用端点确保旧版控制面直接 404，不静默存为直连。
 func (s *CapabilityService) CreateGatewayMcpServer(ctx context.Context, in McpInput) (McpView, error) {
 	if in.Remote == nil {
 		return McpView{}, invalidArgument("remote", errors.New("remote config is required"))
@@ -219,7 +215,7 @@ func loadMcp(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manag
 			return r, nil
 		}
 	}
-	// 不能维护时按读取的可见范围判断：看不到条目的调用者得到 404 而不是 403，与 GET 一致，不泄露条目是否存在。
+	// 不可见条目返回 404 而非 403，防存在性泄露。
 	projectModes, err := loadMemberProjectModes(ctx, q, a, "")
 	if err != nil {
 		return r, err
@@ -230,7 +226,6 @@ func loadMcp(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manag
 	return r, denied
 }
 
-// GetMcpServer 返回 MCP Server。
 func (s *CapabilityService) GetMcpServer(ctx context.Context, id string) (McpView, error) {
 	var out McpView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -267,9 +262,6 @@ func validateDirectOnlyDeliveryMode(in McpInput) error {
 	return nil
 }
 
-// UpdateMcpServer 修改 MCP Server：提供 stdio / remote 时整体替换配置并递增配置版本。
-// 切换到 Gateway 代理模式须经专用端点 UpdateGatewayMcpServer（防止滚动升级旧副本静默忽略 delivery_mode）；
-// 当已有远程条目为 Gateway 模式且本次请求省略了 delivery_mode（例如旧版前端仅改描述或请求头）时，保留原有 Gateway 模式，不静默降级为直连（D-126）。
 func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in McpInput) (McpView, error) {
 	if err := validateDirectOnlyDeliveryMode(in); err != nil {
 		return McpView{}, err
@@ -277,7 +269,7 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 	return s.updateMcpServer(ctx, id, in, false, "updateMcpServer")
 }
 
-// UpdateMcpServerConfig 按必填配置版本乐观锁修改 MCP Server 配置（专用版本化端点，旧版控制面直接 404 而不静默丢弃版本校验，D-126）。
+// 专用端点带必填乐观锁版本，确保旧版控制面直接 404 而不静默跳过校验。
 func (s *CapabilityService) UpdateMcpServerConfig(ctx context.Context, id string, in McpInput) (McpView, error) {
 	if in.ExpectedConfigVersion == nil || *in.ExpectedConfigVersion < 1 {
 		return McpView{}, invalidArgument("expected_config_version", errors.New("is required and must be at least 1"))
@@ -288,7 +280,7 @@ func (s *CapabilityService) UpdateMcpServerConfig(ctx context.Context, id string
 	return s.updateMcpServer(ctx, id, in, false, "updateMcpServerConfig")
 }
 
-// UpdateGatewayMcpServer 更新或切换已有远程 MCP Server 为 Gateway 代理模式（专用端点，旧版控制面直接 404，D-126）。
+// 专用端点确保旧版控制面直接 404。
 func (s *CapabilityService) UpdateGatewayMcpServer(ctx context.Context, id string, in McpInput) (McpView, error) {
 	if in.Remote == nil {
 		return McpView{}, invalidArgument("remote", errors.New("remote config is required"))
@@ -389,7 +381,7 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			arg.SecretIds, changed["config"], changed["secret_ids"] = secretIDs, true, secretIDs
 		}
 		if explicitGatewayDowngrade {
-			// 调用方显式提交 delivery_mode=direct，在当前事务内放行数据库触发器（防旧版副本误覆写 gateway_v1，D-126）。
+			// 显式降级为 direct 时在事务内放行数据库触发器（该触发器用于防止旧版副本误覆写 gateway_v1）。
 			if err := q.AllowMcpGatewayDowngrade(ctx); err != nil {
 				return err
 			}
@@ -415,7 +407,6 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 	return out, nil
 }
 
-// DeleteMcpServer 删除 MCP Server 及其下发方式与实例开关。
 func (s *CapabilityService) DeleteMcpServer(ctx context.Context, id string) error {
 	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadMcp(ctx, q, a, id, true)

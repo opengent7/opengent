@@ -27,7 +27,6 @@ type RequestBreakGlassDialogProps = {
   onClose: () => void;
 };
 
-/** Requests an audited, time-limited read-only grant for another member's instance. */
 export function RequestBreakGlassDialog({
   tenantId,
   instanceId,

@@ -18,7 +18,6 @@ type capabilitySecretErrorDB struct {
 	err error
 }
 
-// QueryRow 模拟密钥查询失败，不需要连接真实数据库。
 func (db capabilitySecretErrorDB) QueryRow(context.Context, string, ...any) pgx.Row {
 	return capabilitySecretErrorRow{err: db.err}
 }
@@ -27,7 +26,6 @@ type capabilitySecretErrorRow struct {
 	err error
 }
 
-// Scan 将查询错误传递给生成的仓储方法。
 func (r capabilitySecretErrorRow) Scan(...any) error { return r.err }
 
 func TestCapabilityDeliveryValuesSecretLookupErrors(t *testing.T) {

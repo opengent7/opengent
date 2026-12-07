@@ -1,8 +1,5 @@
 //go:build integration
 
-// 模型同步的连接级开关（产品负责人 2026-10-24，确认事项 47）：disable_on_empty_list（上游列表为空时也停用，默认否）与
-// notify_email（自动停用时另发邮件，默认否；站内通知始终发送）。列表被截断时始终不停用，不可配置。覆盖：两个取值下的行为、
-// 校验（需要 auto_disable_missing，关闭自动停用时一并关闭）、审计、邮件投递、成员 403、跨租户 404。
 package test
 
 import (
@@ -68,7 +65,6 @@ func TestModelGatewayModelSyncOptions(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	// 校验：两个开关需要 auto_disable_missing。
 	r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "opts-bad", "upstream_provider": "anthropic", "notify_email": true,
 	}, bearer(w.adminA), hA)
@@ -125,7 +121,6 @@ func TestModelGatewayModelSyncOptions(t *testing.T) {
 	}
 	patch := func(body map[string]any) response {
 		t.Helper()
-		// 指向本机假服务的连接不能经接口修改：修改开关时临时换回公网地址。
 		setURL("https://upstream.example.com")
 		defer setURL(upstream.URL)
 		return c.do(http.MethodPatch, "/model-gateway/providers/"+providerID, body, bearer(w.adminA), hA)
@@ -157,13 +152,11 @@ func TestModelGatewayModelSyncOptions(t *testing.T) {
 		return err == nil
 	})
 
-	// 1. 默认（disable_on_empty_list=false）：上游列表为空时不停用。
 	setUpstream(nil)
 	if r := syncNow(); r.str("result") != "ok" || r.str("auto_disable_skipped") != "empty" || !enabled(entryA) || !enabled(entryB) {
 		t.Fatalf("empty list with the default: %s", r.raw())
 	}
 
-	// 2. 开启两个开关（写审计），空列表停用全部启用的条目，站内通知与邮件都发出。
 	r = patch(map[string]any{"disable_on_empty_list": true, "notify_email": true})
 	expect(t, r, http.StatusOK, "")
 	if r.body["disable_on_empty_list"] != true || r.body["notify_email"] != true {
@@ -198,7 +191,6 @@ func TestModelGatewayModelSyncOptions(t *testing.T) {
 		t.Fatal("in-app notification must always be sent")
 	}
 
-	// 3. 截断的列表始终不停用（不可配置）。
 	enable(entryA)
 	enable(entryB)
 	many := make([]string, 0, 501)
@@ -210,7 +202,6 @@ func TestModelGatewayModelSyncOptions(t *testing.T) {
 		t.Fatalf("truncated list: %s", r.raw())
 	}
 
-	// 4. notify_email=false：自动停用只有站内通知，没有邮件。
 	expect(t, patch(map[string]any{"notify_email": false}), http.StatusOK, "")
 	beforeMails := mp.count(t)
 	setUpstream([]string{"model-a"})
@@ -222,7 +213,6 @@ func TestModelGatewayModelSyncOptions(t *testing.T) {
 		t.Fatalf("no mail expected with notify_email=false: %d -> %d", beforeMails, n)
 	}
 
-	// 5. 关闭自动停用时两个开关一并关闭；关闭状态下显式开启为 400。
 	r = patch(map[string]any{"auto_disable_missing": false})
 	expect(t, r, http.StatusOK, "")
 	if r.body["disable_on_empty_list"] != false || r.body["notify_email"] != false {
@@ -230,14 +220,12 @@ func TestModelGatewayModelSyncOptions(t *testing.T) {
 	}
 	expect(t, patch(map[string]any{"disable_on_empty_list": true}), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 6. 成员 403、跨租户 404。
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+providerID, map[string]any{"notify_email": true}, bearer(w.memberA), hA),
 		http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+otherTenant, map[string]any{"notify_email": true}, bearer(w.adminA), hA),
 		http.StatusNotFound, "NOT_FOUND")
 }
 
-// count 返回收件箱中的邮件数。
 func (m *mailpit) count(t *testing.T) int {
 	t.Helper()
 	var list struct {

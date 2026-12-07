@@ -1,11 +1,5 @@
 //go:build integration
 
-// 外部连接的管理级别与级别探测（plan-model-gateway-plugins.md §6.1.1，PR E.3）：New API 连接申请 self 级别，保存时经 Gateway 用管理 PAT
-// 读取 /api/user/self，与 external_scope_ref 比对后写入 management_result / management_identity；只有 ok 时连接具备 self 级别；
-// 身份不一致、管理员 PAT、被拒的 PAT 都不具备；dedicated、不提供 self 的插件、缺少管理连接或后端用户时拒绝保存；轮换管理凭据重新探测；
-// :check-management 手动探测（成员 403、跨租户 404、没有级别 409）；审计只有级别与结果；用户的敏感字段不进入响应、审计与数据库。
-// PR E.4：确认 self 级别后经 Gateway 用 PAT 读钱包额度、用量与请求明细（按 request_id 筛选）、价格、分组与模型；没有确认级别的连接
-// 读这些为 isolation_required、不使用 PAT；读取不进入账本，日志正文、IP、用户名、令牌名不进入响应。
 package test
 
 import (
@@ -97,8 +91,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 		return err == nil
 	})
 
-	// the API refuses loopback addresses: connections are created against an unresolvable host (.invalid) and
-	// pointed at the local fake in the database
 	const unreachable = "https://napi-mgmt.invalid"
 	newapiConn := func(name, pat, ref string) map[string]any {
 		return map[string]any{
@@ -132,7 +124,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	}
 	var bodies []string
 
-	// 1. saved with self: the probe runs on save; an unreachable management address is not ok, the connection has inference only
 	r := c.do(http.MethodPost, "/model-gateway/providers", newapiConn("napi-self", selfPAT, "42"), bearer(w.adminA), hA)
 	expect(t, r, http.StatusCreated, "")
 	bodies = append(bodies, r.raw())
@@ -144,7 +135,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	if got := tiers(selfID); !slices.Equal(got, []string{"inference"}) {
 		t.Fatalf("tiers before the probe passed: %v", got)
 	}
-	// 2. re-checked against the backend: the PAT belongs to user 42 (the reference), a common user → ok and the self tier
 	pointAtFake(selfID)
 	r = check(selfID)
 	expect(t, r, http.StatusOK, "")
@@ -155,7 +145,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	if got := tiers(selfID); !slices.Equal(got, []string{"inference", "self"}) {
 		t.Fatalf("tiers after the probe: %v", got)
 	}
-	// the reference may be the username too
 	r = c.do(http.MethodPost, "/model-gateway/providers", newapiConn("napi-name", selfPAT, "og-acme"), bearer(w.adminA), hA)
 	expect(t, r, http.StatusCreated, "")
 	nameID := r.str("id")
@@ -163,7 +152,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	if r = check(nameID); r.str("management_result") != "ok" || r.str("management_identity") != "42" {
 		t.Fatalf("username reference %s", r.raw())
 	}
-	// 3. another user's PAT, an administrator's PAT: never the self tier
 	r = c.do(http.MethodPost, "/model-gateway/providers", newapiConn("napi-other", selfPAT, "43"), bearer(w.adminA), hA)
 	expect(t, r, http.StatusCreated, "")
 	otherID := r.str("id")
@@ -183,7 +171,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 			t.Fatalf("%s tiers %v", id, got)
 		}
 	}
-	// the self tier reads through the Gateway with the PAT (PR E.4): wallet, usage and requests, pricing, routes
 	read := func(id, path string) response {
 		t.Helper()
 		r := c.do(http.MethodGet, "/model-gateway/providers/"+id+"/"+path, nil, bearer(w.adminA), hA)
@@ -219,7 +206,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+selfID+"/external-routes", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+selfID+"/external-routes", nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
-	// a connection without the confirmed tier reads nothing with the PAT
 	before := len(napi.ManagementRequests())
 	for _, p := range []string{"external-usage", "external-pricing", "external-routes"} {
 		if r := read(otherID, p); r.str("error_class") != "isolation_required" {
@@ -238,7 +224,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 		t.Fatalf("ledger rows %d → %d", ledgerBefore, after)
 	}
 
-	// a rejected PAT
 	napi.FailManagement(newapitest.SelfPath, http.StatusUnauthorized)
 	if r = check(nameID); r.str("management_result") != "management_forbidden" {
 		t.Fatalf("rejected %s", r.raw())
@@ -248,7 +233,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 		t.Fatalf("re-checked after the backend was fixed %s", r.raw())
 	}
 
-	// 4. what cannot be saved
 	for _, tc := range []struct {
 		body  map[string]any
 		field string
@@ -278,8 +262,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 		}
 	}
 
-	// 5. rotating the management key probes again (here against the unreachable address): the self tier is gone
-	// until a probe passes
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET management_base_url = $3, inference_base_url = 'https://napi.invalid'
 			WHERE tenant_id = $1 AND id = $2`, w.tenantA, selfID, unreachable)
@@ -295,7 +277,6 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	if got := tiers(selfID); !slices.Equal(got, []string{"inference"}) {
 		t.Fatalf("tiers after the rotation: %v", got)
 	}
-	// removing the management connection needs the scope back to none; none clears the probe state
 	r = c.do(http.MethodPatch, "/model-gateway/providers/"+selfID, map[string]any{"management_base_url": ""}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
 	r = c.do(http.MethodPatch, "/model-gateway/providers/"+selfID, map[string]any{"management_base_url": "", "management_scope": "none"}, bearer(w.adminA), hA)
@@ -305,17 +286,14 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	}
 	expect(t, check(selfID), http.StatusConflict, "INVALID_STATE")
 
-	// 6. roles and tenants
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nameID+":check-management", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nameID+":check-management", nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nameID+":check-management", nil, bearer(w.memberB), hA), http.StatusNotFound, "NOT_FOUND")
 
-	// 7. the backend saw only allowlisted management calls (the PAT on the self endpoints, the inference token on
-	// its quota); audit has the scope and result only; nothing sensitive in responses, Gateway logs, audit or the database
 	conn := newapi.New(connector.Options{})
 	for _, req := range napi.ManagementRequests() {
 		if req.Method == http.MethodPost && req.Path == "/api/token/0/key" {
-			continue // the probe's api_key:reveal check (PR E.7): token ID 0, never a real token
+			continue // probe's api_key:reveal check uses sentinel token ID 0
 		}
 		if req.Method != http.MethodGet || !conn.AllowedEndpoint(req.Method, req.Path) || req.NewAPIUser != "" ||
 			(req.Path == newapitest.TokenUsagePath) != (req.Authorization == "Bearer "+napiKey) {

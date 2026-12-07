@@ -15,8 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// CreateShare 由实例所有者把实例限时只读分享给同项目的有效成员（M6 S1）：立即生效，不需要审批，通知被分享人。
-// 管理员不能代所有者创建分享；进入他人实例仍然只走受控访问。
+// 仅实例所有者可建（免审批只读）；管理员不得代建，须走受控访问。
 func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, req domain.ShareRequest) (BreakGlassGrantView, error) {
 	req, err := req.Normalize()
 	if err != nil {
@@ -86,7 +85,6 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 	return newBreakGlassGrantView(out), nil
 }
 
-// checkShareGrantee 要求被分享人是实例所在项目的成员，且租户成员关系与账号都有效。
 func checkShareGrantee(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, granteeID string) error {
 	notMember := invalidArgument("grantee_id", errors.New("the grantee must be an active member of the instance's project"))
 	m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: inst.TenantID, UserID: granteeID})
@@ -99,7 +97,6 @@ func checkShareGrantee(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 	if m.Status != "active" {
 		return notMember
 	}
-	// 服务账号不能连接实例，分享对象只能是成员本人。
 	if u, err := q.GetUser(ctx, granteeID); err != nil {
 		return err
 	} else if u.Status != "active" || u.Kind != "human" {

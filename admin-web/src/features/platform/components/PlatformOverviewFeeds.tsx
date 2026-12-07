@@ -29,7 +29,6 @@ type PlatformOverviewFeedsProps = {
 
 const FEED_LIMIT = 5;
 
-/** 平台概览底部三栏（PRD §10.2.14）：待审批注册申请、Runtime 版本状态、Agent 目录与镜像构建队列。 */
 export function PlatformOverviewFeeds({
   runtimes,
   runtimesPending,

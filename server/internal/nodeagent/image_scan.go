@@ -19,24 +19,17 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 漏洞扫描（CI4，plan-custom-images.md 6.1）：Node Agent 下载并缓存 Trivy 漏洞库（OCI 制品，按 metadata.json 的 NextUpdate
-// 刷新；下载失败时继续用已有的库），以只读卷交给一次性 Trivy 容器（无网络），再解析报告中的固定字段。离线部署可以把库同步到
-// 平台仓库或内网仓库（控制面配置 image_build.trivy_db_repository），或直接把 Trivy 缓存目录中的 db/ 与 java-db/ 放到
-// <state-dir>/image-builds/trivy/ 下并把来源设为空（不下载）。
+// Trivy 库按 NextUpdate 刷新并只读挂载给无网容器；离线可预置 db/、java-db/ 到 trivy/ 并将来源置空。
 
-// DefaultTrivyImage 是扫描使用的 Trivy 镜像（与 K8s 构建机相同，见 imagebuild.DefaultTrivyImage）。
 const DefaultTrivyImage = imagebuild.DefaultTrivyImage
 
-// Scanner 运行扫描与冒烟（*docker.Provider 满足）。
 type Scanner interface {
 	RunScan(ctx context.Context, spec docker.ScanSpec, log io.Writer) ([]byte, error)
 	EnsureScanDB(ctx context.Context, spec docker.ScanDBSpec) error
 	RunSmoke(ctx context.Context, spec docker.SmokeSpec, log io.Writer) error
 }
 
-// 扫描相关的上限。
 const (
-	// scanDBRetry 是漏洞库下载失败后再次尝试的最短间隔。
 	scanDBRetry  = time.Hour
 	scanTimeout  = 20 * time.Minute
 	smokeTimeout = 3 * time.Minute
@@ -51,7 +44,6 @@ var (
 
 type scanDBMeta = imagebuild.ScanDBMeta
 
-// scanDBs 管理本机的漏洞库缓存（同一种库串行下载）。
 type scanDBs struct {
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
@@ -74,8 +66,6 @@ func readScanDBMeta(dir, file string) (scanDBMeta, bool) {
 	return imagebuild.ReadScanDBMeta(dir, imagebuild.ScanDBKind{File: file})
 }
 
-// ensureScanDB 返回可用的漏洞库目录与元数据：库不存在或已过期时按顺序从 repos 下载（每个来源的失败原因写进构建日志）；
-// 全部失败时用已有的库。
 func (r *buildRunner) ensureScanDB(ctx context.Context, buildID string, k scanDBKind, repos []string, auth *tunnelv1.RegistryAuth, log io.Writer) (string, scanDBMeta, error) {
 	root := filepath.Join(r.opts.WorkDir, "trivy")
 	dir := filepath.Join(root, k.Kind)
@@ -111,7 +101,6 @@ func (r *buildRunner) ensureScanDB(ctx context.Context, buildID string, k scanDB
 			if i+1 < len(repos) {
 				next = repos[i+1]
 			}
-			// 每个来源的失败原因都写进构建日志与 Node Agent 日志（之前只在全部来源失败时记录，切换来源的原因无从查起）。
 			_, _ = io.WriteString(log, imagebuild.ScanDBSourceFailure("scan", k, repo, next, err, auth.GetToken()))
 			if r.logger != nil {
 				r.logger.Warn("vulnerability database source unavailable", "build_id", buildID, "kind", k.Kind, "repo", repo,
@@ -138,7 +127,6 @@ func (r *buildRunner) downloadScanDB(ctx context.Context, k scanDBKind, repo str
 	return imagebuild.DownloadScanDB(ctx, k, repo, imagebuild.Registry{Token: token, Transport: r.opts.Transport}, root, dir)
 }
 
-// scanDBVolume 准备漏洞库的只读卷（按 metadata.json 与库文件大小命名，库更新后换新卷）。
 func (r *buildRunner) scanDBVolume(ctx context.Context, k scanDBKind, dir string) (string, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "metadata.json")) //nolint:gosec // Node Agent 状态目录
 	if err != nil {
@@ -156,8 +144,7 @@ func (r *buildRunner) scanDBVolume(ctx context.Context, k scanDBKind, dir string
 	return vol, r.opts.Scanner.EnsureScanDB(ctx, docker.ScanDBSpec{Kind: k.Kind, Volume: vol, Dir: dir, HelperImage: r.opts.TrivyImage})
 }
 
-// scanImage 扫描 docker-archive 格式的产物；baseDiffIDs 是基础层（用于区分漏洞所在层）。扫描失败时返回 ok = false 的结果
-// （由控制面按扫描失败阻断），只有取消才返回错误。
+// 扫描失败返回 ok=false 交控制面阻断，仅取消时返回 error。
 func (r *buildRunner) scanImage(ctx context.Context, m *tunnelv1.RunImageBuild, imageTar string, baseDiffIDs []string, log io.Writer) (*tunnelv1.ImageScanResult, error) {
 	failed := func(msg string) *tunnelv1.ImageScanResult {
 		_, _ = fmt.Fprintf(log, "[scan] scan failed: %s\n", msg)

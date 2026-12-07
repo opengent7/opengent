@@ -12,7 +12,6 @@ import { type UsageSearch, usageSearch } from "~/features/usage/search";
 type Request = components["schemas"]["LlmUsageRequest"];
 
 beforeAll(() => {
-  // 成员筛选的搜索列表（cmdk）依赖 ResizeObserver，jsdom 没有。
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -142,7 +141,6 @@ it("lists requests with the core columns, formatted in the report time zone", as
       }),
     ),
   );
-  // 汇总的接口不在明细视图中请求。
   expect(getOverview).not.toHaveBeenCalled();
   expect(getReport).not.toHaveBeenCalled();
   const row = within(await screen.findByRole("row", { name: /Alice/ }));
@@ -173,7 +171,6 @@ it("lists requests with the core columns, formatted in the report time zone", as
   expect(row.getByText(/820/)).toBeVisible();
   expect(row.getByText(/9\.82/)).toBeVisible();
   expect(row.getByText("成功")).toBeVisible();
-  // 未知的 Token、费用、速度与首字显示"—"；应用无法判断时显示接口类别；失败带错误类别与状态码。
   const failed = within(screen.getByRole("row", { name: /Bob/ }));
   expect(failed.getByText("模型列表")).toBeVisible();
   expect(failed.getAllByText("—")).toHaveLength(7);
@@ -187,7 +184,6 @@ it("shows upstream attempts and the usage of attempts replaced by failover", asy
   expect(row.getByText("3 次尝试 · 失败切换消耗 1,010 Token")).toBeVisible();
   expect(row.getByText("US$0.0075")).toBeVisible();
   expect(row.getByText("另含失败切换 US$0.00315")).toBeVisible();
-  // 只有一次尝试时不显示尝试数
   const single = within(screen.getByRole("row", { name: /Alice/ }));
   expect(single.queryByText(/次尝试/)).toBeNull();
 });
@@ -222,7 +218,6 @@ it("syncs member, model and status filters and the cursor to the URL", async () 
   await user.click(screen.getByRole("combobox", { name: /^成员筛选/ }));
   await user.click(await screen.findByRole("option", { name: "bob@example.com" }));
   expect(onSearch).toHaveBeenLastCalledWith(expect.objectContaining({ llm_user: "usr_2" }));
-  // 共用的日期筛选同样清空明细游标。
   fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-10-24" } });
   expect(onSearch).toHaveBeenLastCalledWith(
     expect.objectContaining({ to: "2026-10-24", req_cursor: undefined, llm_view: "requests" }),

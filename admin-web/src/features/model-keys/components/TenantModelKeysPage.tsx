@@ -19,7 +19,6 @@ import { useCursorPage } from "~/hooks/useCursorPage";
 
 type TenantModelKeysPageProps = { tenant: string; projectId?: string; cursor?: string };
 
-/** 本租户的模型 API Key（租户管理员）：按项目筛选、查看成员与服务账号签发的 Key，并可吊销。管理员看不到令牌。 */
 export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKeysPageProps) {
   const { t } = useTranslation(["modelKeys", "common"]);
   const navigate = useNavigate();

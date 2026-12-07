@@ -19,12 +19,10 @@ func TestSubnetCandidates(t *testing.T) {
 			}
 			seen[p] = true
 		}
-		// 同一 key 的起点稳定。
 		if b := subnetCandidates(pool, "tnt_a", bits); b[0] != a[0] {
 			t.Fatal("start subnet must be deterministic per key")
 		}
 	}
-	// 小地址池环绕且不越界。
 	small := subnetCandidates(netip.MustParsePrefix("10.9.4.0/23"), "tnt_x", 24)
 	if len(small) != 2 || small[0] == small[1] {
 		t.Fatalf("small pool: %v", small)

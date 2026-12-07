@@ -11,7 +11,6 @@ import { grantAssignee, PoolPage } from "~/features/platform/components/PoolPage
 import { i18n } from "~/i18n";
 
 beforeAll(() => {
-  // 租户选择器的搜索列表（cmdk）依赖 ResizeObserver，jsdom 没有。
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}

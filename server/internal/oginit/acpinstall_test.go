@@ -58,7 +58,6 @@ func TestBinaryDownloadErrorDoesNotExposeURLCredentials(t *testing.T) {
 	require.NotContains(t, shortError(err), "example.com")
 }
 
-// fakeNPM 模拟 npm pack / npm install：pack 写出 tarball（内容 served），install 在 --prefix 下生成包与 .bin 链接。
 type fakeNPM struct {
 	served []byte
 	calls  []string
@@ -144,7 +143,6 @@ func TestInstallNPM(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want %q", err, tc.wantErr)
 				}
-				// 校验失败时不安装、不切换 current，也不留下临时目录。
 				if slices.Contains(npm.calls, "install") && tc.wantErr == "integrity mismatch" {
 					t.Fatal("npm install must not run after an integrity mismatch")
 				}
@@ -184,7 +182,6 @@ func TestInstallIsIdempotentAndKeepsTwoVersions(t *testing.T) {
 	if err != nil || !cached || len(npm.calls) != calls {
 		t.Fatalf("same receipt must skip the download: cached=%v err=%v calls=%v", cached, err, npm.calls[calls:])
 	}
-	// 回执不一致（integrity 变了）时重新安装。
 	other := npmInstall("1.2.0", []byte("w"))
 	npm.served = []byte("w")
 	if cached, err := i.Install(ctx, other); err != nil || cached {
@@ -204,7 +201,6 @@ func TestInstallIsIdempotentAndKeepsTwoVersions(t *testing.T) {
 	if cur, _ := os.Readlink(filepath.Join(root, "qwen-code", "current")); cur != "1.2.0" {
 		t.Fatalf("current -> %q", cur)
 	}
-	// 回到上一版本不需要下载。
 	npm.served = tarball
 	if cached, err := i.Install(ctx, npmInstall("1.1.0", tarball)); err != nil || !cached {
 		t.Fatalf("previous version must be reused: cached=%v err=%v", cached, err)
@@ -412,7 +408,6 @@ func TestTailBufferKeepsTheEnd(t *testing.T) {
 	require.Equal(t, "456789ab", string(b.buf))
 }
 
-// 真实执行路径：npm 失败时错误里带上 npm 的错误码，但不带 npm 输出中的任何自由文本（可能含带凭据的 registry 地址）。
 func TestACPInstallRunReportsNPMErrorCodeOnly(t *testing.T) {
 	bin := t.TempDir()
 	script := "#!/bin/sh\necho 'npm error code ETIMEDOUT' >&2\necho 'npm error request to https://user:s3cret@registry.example/x failed' >&2\nexit 1\n" //nolint:gosec // 虚构的凭据，验证不会出现在错误中

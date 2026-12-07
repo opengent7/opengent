@@ -23,11 +23,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// TestRealSub2APIDedicatedSmoke 是 dedicated 级别管理读取对真实 Sub2API 0.2.16 的冒烟（默认跳过；启动、合规确认与环境变量同
-// TestRealSub2APISmoke）：准备步骤经管理接口建分组、上游账户（测试进程里的假服务）与推理 Key，以管理员会话生成 Admin API Key
-// （POST /api/v1/admin/settings/admin-api-key/regenerate，只在测试准备中），再经推理 Key 调用一次 Messages。之后 connector 只用 Admin
-// API Key（x-api-key）读：级别探测（分组存在、公开设置的 api_base_url）、该分组的账户、分组、管理员用量（这次调用的 X-Client-Request-ID
-// 去掉 `client:` 前缀后出现在请求明细中，标准 / 实际费用分列）；不存在的分组为空身份；错误的 Admin Key 401 → management_forbidden。
+// 手动冒烟（默认跳过）：验证 dedicated 管理读取，启动与环境变量同 TestRealSub2APISmoke。
 func TestRealSub2APIDedicatedSmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_SUB2API_SMOKE_URL")
 	if raw == "" {
@@ -108,8 +104,6 @@ func TestRealSub2APIDedicatedSmoke(t *testing.T) {
 	}
 }
 
-// regenerateAdminKey creates the Admin API Key with the admin's session (test preparation only; the connector
-// never reaches this endpoint).
 func regenerateAdminKey(ctx context.Context, t *testing.T, base, token string) string {
 	t.Helper()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/api/v1/admin/settings/admin-api-key/regenerate", //nolint:gosec

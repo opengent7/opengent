@@ -18,20 +18,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// BuildReconciler 把 ImageBuild 调和为构建 Pod 并回写阶段（CI7a）。与 Reconciler 一样由 Operator（模式 A）与控制面（模式 B）
-// 共用，只依赖 client.Client。Pod 只创建一次（status.podUID）：Pod 消失后不重建，避免重复执行构建；结束后 Pod 保留到
-// 隧道组件读完日志并删除 ImageBuild（属主引用级联删除 Pod 与构建 Secret）。
+// 构建 Pod 按 status.podUID 仅建一次，消失后绝不重建；结束后保留待隧道读完日志后删除 ImageBuild。
 type BuildReconciler struct {
 	Client client.Client
-	// Reader 直接读取 API Server，用于核对缓存中还没有出现的 Pod；为空时用 Client。
 	Reader client.Reader
-	// Now 返回当前时间（测试注入）；为空时用 time.Now。
-	Now func() time.Time
+	Now    func() time.Time
 }
 
-// ImageBuildsInstalled 报告集群是否安装了 ImageBuild CRD（经发现接口）。Operator Chart 升级不会安装新 CRD，模式 B 的 RBAC
-// 清单也可能尚未重新执行：没有 CRD 时不能把 ImageBuild 放进 manager 的缓存设置（创建缓存时会解析它的 REST 映射而失败），
-// 也不注册构建调和器，实例调和不受影响。
+// 未装 ImageBuild CRD 时不可将其加入 manager 缓存，否则 REST 映射失败阻塞实例调和。
 func ImageBuildsInstalled(cfg *rest.Config) (bool, error) {
 	dc, err := discovery.NewDiscoveryClientForConfig(cfg)
 	if err != nil {
@@ -52,7 +46,6 @@ func ImageBuildsInstalled(cfg *rest.Config) (bool, error) {
 	return false, nil
 }
 
-// SetupBuildReconciler 在 mgr 中注册构建调和器（由 BuildController 在确认集群安装了 CRD 并具备权限后调用）。
 func SetupBuildReconciler(mgr ctrl.Manager) error {
 	r := &BuildReconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}
 	return ctrl.NewControllerManagedBy(mgr).
@@ -69,7 +62,6 @@ func (r *BuildReconciler) now() time.Time {
 	return time.Now()
 }
 
-// Reconcile 创建构建 Pod、观察它的状态并回写阶段；超时或不能启动时删除 Pod；结束超过保留时间的 ImageBuild 被删除。
 func (r *BuildReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 	ib := &v1alpha1.ImageBuild{}
 	if err := r.Client.Get(ctx, req.NamespacedName, ib); err != nil {
@@ -80,7 +72,6 @@ func (r *BuildReconciler) Reconcile(ctx context.Context, req reconcile.Request) 
 	}
 	now := r.now()
 	if buildFinishedLongAgo(ib, now) {
-		// 隧道组件没有回收（中断或重启）：删除后属主引用级联删除 Pod 与 Secret。
 		err := r.Client.Delete(ctx, ib, client.PropagationPolicy(metav1.DeletePropagationBackground))
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
@@ -128,7 +119,7 @@ func (r *BuildReconciler) Reconcile(ctx context.Context, req reconcile.Request) 
 	return reconcile.Result{RequeueAfter: obs.Requeue}, nil
 }
 
-// pod 返回构建 Pod；缓存中没有而 status 记录了 Pod 时向 API Server 核对（刚创建的 Pod 可能还没有进入缓存）。
+// 缓存未命中但 status 已记录 podUID 时直连 API 核对，防刚创建的 Pod 尚未进缓存误判已删。
 func (r *BuildReconciler) pod(ctx context.Context, ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 	name, err := BuildName(ib.Spec.BuildID)
 	if err != nil {
@@ -146,12 +137,11 @@ func (r *BuildReconciler) pod(ctx context.Context, ib *v1alpha1.ImageBuild) (*co
 	case err != nil:
 		return nil, err
 	case ib.Status.PodUID != "" && string(pod.UID) != ib.Status.PodUID:
-		return nil, nil // 同名的另一个 Pod：原 Pod 已被删除
+		return nil, nil
 	}
 	return pod, nil
 }
 
-// createPod 先确保构建命名空间与 NetworkPolicy，再创建 Pod（属主为 ImageBuild）。
 func (r *BuildReconciler) createPod(ctx context.Context, ib *v1alpha1.ImageBuild, pod *corev1.Pod) (*corev1.Pod, error) {
 	if err := EnsureBuildNamespace(ctx, r.Client); err != nil {
 		return nil, err
@@ -196,7 +186,7 @@ func (r *BuildReconciler) setStatus(ctx context.Context, ib *v1alpha1.ImageBuild
 	ib.Status = *next
 	if err := r.Client.Status().Update(ctx, ib); err != nil {
 		if apierrors.IsConflict(err) {
-			return nil // 已有更新的版本，随后的事件会再次调和
+			return nil
 		}
 		return fmt.Errorf("update status of %s: %w", ib.Name, err)
 	}
@@ -205,8 +195,7 @@ func (r *BuildReconciler) setStatus(ctx context.Context, ib *v1alpha1.ImageBuild
 
 var _ reconcile.Reconciler = (*BuildReconciler)(nil)
 
-// EnsureBuildNamespace 在构建命名空间不存在时创建它。已存在时不改动：Operator Chart（builds.enabled）创建的命名空间带 Helm
-// 的归属标签，覆盖它们会让之后的 helm upgrade 失败。
+// 已存在时不改动，避免覆盖 Operator Chart 写入的 Helm 归属标签导致 helm upgrade 失败。
 func EnsureBuildNamespace(ctx context.Context, c client.Client) error {
 	if err := c.Create(ctx, RenderBuildNamespace()); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("create namespace %s: %w", BuildNamespace, err)

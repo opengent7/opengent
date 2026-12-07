@@ -7,7 +7,6 @@ import (
 )
 
 func TestSniffChatPromptCountAndMistralCached(t *testing.T) {
-	// First chunk reports prompt_tokens + cached_tokens, second chunk repeats prompt_tokens without cache details (df26923a1).
 	stream := "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":10,\"num_cached_tokens\":800,\"reasoning_tokens\":4}}\n\n" +
 		"data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":25}}\n\n" +
 		"data: [DONE]\n\n"

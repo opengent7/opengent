@@ -35,23 +35,18 @@ func TestModelGatewayTransientProbeRBACValidationAndRateLimit(t *testing.T) {
 	prober := &fakeProbeClient{}
 	s := NewModelGatewayService(st, nil, nil).WithModelSync(nil, clk, 0, nil).WithProbeClient(prober)
 
-	// Project member -> 403.
 	if _, err := s.DetectProtocols(gatewayCtx(authz.ProjectMember), gateway.ProtocolDetectRequest{BaseURL: "https://api.openai.com/v1"}); errCode(err) != errs.CodePermissionDenied {
 		t.Fatalf("member detect err = %v, want PERMISSION_DENIED", err)
 	}
-	// Non-member -> 404.
 	if _, err := s.FetchUpstreamModels(gatewayCtx(""), gateway.FetchModelsRequest{BaseURL: "https://api.openai.com/v1"}); errCode(err) != errs.CodeNotFound {
 		t.Fatalf("non-member fetch err = %v, want NOT_FOUND", err)
 	}
-	// Loopback URL -> INVALID_ARGUMENT (never calls gateway).
 	if _, err := s.DetectProtocols(gatewayCtx(authz.TenantAdmin), gateway.ProtocolDetectRequest{BaseURL: "http://127.0.0.1:8080/v1"}); errCode(err) != errs.CodeInvalidArgument {
 		t.Fatalf("loopback detect err = %v, want INVALID_ARGUMENT", err)
 	}
-	// Cloud metadata URL -> ADDRESS_NOT_ALLOWED.
 	if _, err := s.FetchUpstreamModels(gatewayCtx(authz.TenantAdmin), gateway.FetchModelsRequest{BaseURL: "http://169.254.169.254/latest"}); errCode(err) != errs.CodeAddressNotAllowed {
 		t.Fatalf("metadata fetch err = %v, want ADDRESS_NOT_ALLOWED", err)
 	}
-	// Too many models (>12) -> INVALID_ARGUMENT.
 	if _, err := s.DetectProtocols(gatewayCtx(authz.TenantAdmin), gateway.ProtocolDetectRequest{
 		BaseURL: "https://api.openai.com/v1", Models: make([]string, 13),
 	}); errCode(err) != errs.CodeInvalidArgument {
@@ -61,7 +56,6 @@ func TestModelGatewayTransientProbeRBACValidationAndRateLimit(t *testing.T) {
 		t.Fatalf("rejected calls must not reach gateway: detect=%d fetch=%d", prober.detectCalls, prober.fetchCalls)
 	}
 
-	// Rate limit: fresh service allows 10/min per tenant, 11th returns RATE_LIMITED.
 	sRL := NewModelGatewayService(&scopeStore{}, nil, nil).WithModelSync(nil, clk, 0, nil).WithProbeClient(&fakeProbeClient{})
 	for i := range probeRateLimitPerMinute {
 		if _, err := sRL.FetchUpstreamModels(gatewayCtx(authz.TenantAdmin), gateway.FetchModelsRequest{BaseURL: "https://api.openai.com/v1"}); err != nil {
@@ -72,7 +66,6 @@ func TestModelGatewayTransientProbeRBACValidationAndRateLimit(t *testing.T) {
 		t.Fatalf("11th call err = %v, want RATE_LIMITED", err)
 	}
 
-	// Shared ProbeLimiter enforces tenant cap across two distinct control-plane service replicas.
 	shared := memoryProbeLimiter{mem: ratelimit.NewMemory(probeRateLimitPerMinute, time.Minute, clk)}
 	repA := NewModelGatewayService(&scopeStore{}, nil, nil).WithModelSync(nil, clk, 0, nil).WithProbeClient(&fakeProbeClient{}).WithProbeLimiter(shared)
 	repB := NewModelGatewayService(&scopeStore{}, nil, nil).WithModelSync(nil, clk, 0, nil).WithProbeClient(&fakeProbeClient{}).WithProbeLimiter(shared)
@@ -97,7 +90,6 @@ func TestProviderBackendChangedStrictPerProtocolAndModelsURL(t *testing.T) {
 		UpstreamProvider: domain.UpstreamOpenAICompatible,
 		ChatBaseUrl:      "https://tokenrhythm.studio/v1",
 	}
-	// Adding sibling anthropic_base_url on same origin & prefix is allowed while in use.
 	sameOrigin := domain.GatewayProviderSpec{
 		PluginKey:        domain.GatewayPluginOpenGent,
 		UpstreamProvider: domain.UpstreamOpenAICompatible,
@@ -108,8 +100,6 @@ func TestProviderBackendChangedStrictPerProtocolAndModelsURL(t *testing.T) {
 		t.Fatal("adding empty sibling protocol URL on exact same origin+prefix should be allowed")
 	}
 
-	// Changing models_url to another host OR to a different version segment (/v1beta/models vs /v1/models)
-	// MUST count as backend change (409 when in use, credential invalidation when unused).
 	foreignModels := sameOrigin
 	foreignModels.ModelsURL = "https://attacker.example/v1/models"
 	if !providerBackendChanged(base, foreignModels) {
@@ -125,28 +115,23 @@ func TestProviderBackendChangedStrictPerProtocolAndModelsURL(t *testing.T) {
 	if providerBackendChanged(base, exactModels) {
 		t.Fatal("setting exact effective catalog URL /v1/models should not count as backend change")
 	}
-	// Clearing an explicit models_url that ALREADY equals the default effective catalog URL must NOT trigger
-	// providerBackendChanged (and therefore must NOT falsely delete accounts).
 	baseWithDefaultModels := base
 	baseWithDefaultModels.ModelsUrl = "https://tokenrhythm.studio/v1/models"
 	if providerBackendChanged(baseWithDefaultModels, sameOrigin) {
 		t.Fatal("clearing an explicit models_url equal to the default catalog URL must not count as backend change")
 	}
-	// Clearing a custom/foreign models_url DOES change the effective catalog destination.
 	baseWithCustomModels := base
 	baseWithCustomModels.ModelsUrl = "https://catalog.other.example/models"
 	if !providerBackendChanged(baseWithCustomModels, sameOrigin) {
 		t.Fatal("clearing a foreign models_url must count as backend change")
 	}
 
-	// Changing a path prefix on the same host MUST count as backend change.
 	diffPath := sameOrigin
 	diffPath.ChatBaseURL = "https://tokenrhythm.studio/tenant-b/v1"
 	if !providerBackendChanged(base, diffPath) {
 		t.Fatal("changing chat_base_url path on same host must trigger providerBackendChanged")
 	}
 
-	// Multi-host provider: protocol inheriting host A must NOT move to host B even though host B is on another protocol.
 	multiHost := sqlc.ModelGatewayProvider{
 		PluginKey:        domain.GatewayPluginOpenGent,
 		ProviderKind:     domain.GatewayKindNative,
@@ -165,8 +150,6 @@ func TestProviderBackendChangedStrictPerProtocolAndModelsURL(t *testing.T) {
 		t.Fatal("multi-host provider adding responses URL on host B must trigger providerBackendChanged")
 	}
 
-	// Clearing an explicit models_url that already equals the selected default catalog endpoint MUST NOT
-	// trigger backend change even when another protocol uses a different host or an unused legacy URL is present.
 	multiHostDefaultModels := sqlc.ModelGatewayProvider{
 		PluginKey:        domain.GatewayPluginOpenGent,
 		ProviderKind:     domain.GatewayKindNative,
@@ -187,13 +170,11 @@ func TestProviderBackendChangedStrictPerProtocolAndModelsURL(t *testing.T) {
 	if providerBackendChanged(multiHostDefaultModels, multiHostClearedModels) {
 		t.Fatal("clearing models_url matching selected chat catalog on multi-host provider must NOT count as backend change")
 	}
-	// Switching base_api to another host while clearing models_url DOES change the effective catalog endpoint.
 	multiHostClearedSwitch := multiHostClearedModels
 	multiHostClearedSwitch.BaseAPI = domain.GatewayProtocolAnthropic
 	if !providerBackendChanged(multiHostDefaultModels, multiHostClearedSwitch) {
 		t.Fatal("clearing models_url while switching base_api to another host must count as backend change")
 	}
-	// Unused legacy upstream_base_url alongside active chat_base_url: clearing equivalent models_url must NOT delete accounts.
 	unusedLegacyModels := sqlc.ModelGatewayProvider{
 		PluginKey:        domain.GatewayPluginOpenGent,
 		ProviderKind:     domain.GatewayKindNative,

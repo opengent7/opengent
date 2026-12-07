@@ -27,7 +27,6 @@ type CreateProjectDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-/** 创建项目（租户管理员）：slug 默认由名称生成，可修改；创建后进入项目详情。 */
 export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjectDialogProps) {
   const { t } = useTranslation(["projects", "common"]);
   const navigate = useNavigate();

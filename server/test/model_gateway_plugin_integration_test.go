@@ -1,9 +1,5 @@
 //go:build integration
 
-// 模型网关插件目录（plan-model-gateway-plugins.md §6.1、§8，阶段 5）：租户管理员查看目录、启用 / 停用插件（幂等、写审计），
-// 超级管理员允许 / 禁止插件；外部 connector 默认不启用，插件不可用时不能新建 / 修改它的连接；停用后路由组跳过该插件的成员
-// （日志带原因），没有其他成员时请求以 denied / plugin_disabled 结束且不调用上游；连接与历史保留，重新启用即恢复。
-// 非管理员 403，跨租户 404。
 package test
 
 import (
@@ -35,14 +31,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// enableGatewayPlugin 由租户管理员为租户启用模型网关插件（外部 connector 默认不启用）。
 func enableGatewayPlugin(t *testing.T, c *client, token string, h opt, pluginKey string) {
 	t.Helper()
 	expect(t, c.do(http.MethodPost, "/model-gateway/plugins/"+domain.GatewayPluginIDs[pluginKey]+":enable", nil, bearer(token), h),
 		http.StatusOK, "")
 }
 
-// pluginItem returns the catalog entry of a plugin from a list response.
 func pluginItem(t *testing.T, r response, pluginKey string) map[string]any {
 	t.Helper()
 	items, _ := r.body["items"].([]any)
@@ -56,8 +50,6 @@ func pluginItem(t *testing.T, r response, pluginKey string) map[string]any {
 	return nil
 }
 
-// pluginAudits returns the tenant and params of the audit records of an action on a plugin in a tenant ("" for
-// platform records without a tenant), oldest first.
 func pluginAudits(t *testing.T, action, pluginID, tenantID string) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -94,7 +86,6 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 	ctx := context.Background()
 	cpaPlugin, nativePlugin := domain.GatewayPluginIDs["cliproxyapi"], domain.GatewayPluginIDs["opengent"]
 
-	// 目录：五个插件，自有内核默认启用、外部 connector 默认停用；带摘要、锁定版本、已知情况与有效能力。
 	r := c.do(http.MethodGet, "/model-gateway/plugins", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if items, _ := r.body["items"].([]any); len(items) != 5 {
@@ -120,8 +111,6 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 	for _, it := range cpa["capabilities"].([]any) {
 		capability := it.(map[string]any)
 		want := "tenant_disabled"
-		// CLIProxyAPI's OAuth is not implemented: not verified; its dedicated-tier reads (quota, usage, accounts,
-		// PR E.5) and token issuing (PR E.7) are, so the plugin being disabled is the reason
 		if c := capability["capability"]; c == "oauth" {
 			want = "not_verified"
 		}
@@ -130,7 +119,6 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 		}
 	}
 
-	// 非管理员 403；其他租户的成员用本租户的头 404；不存在的插件 404。
 	expect(t, c.do(http.MethodGet, "/model-gateway/plugins", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/model-gateway/plugins/"+cpaPlugin+":enable", nil, bearer(w.memberA), h),
 		http.StatusForbidden, "PERMISSION_DENIED")
@@ -140,12 +128,10 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 		http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/model-gateway/plugins/mgp_00000000000000000000000009:enable", nil, bearer(w.adminA), h),
 		http.StatusNotFound, "NOT_FOUND")
-	// 平台目录只给超级管理员。
 	expect(t, c.do(http.MethodGet, "/platform/model-gateway/plugins", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/platform/model-gateway/plugins/"+cpaPlugin+":deny", nil, bearer(w.adminA)),
 		http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 未启用时不能新建外部连接；启用（幂等）后可以。
 	cpaConn := map[string]any{
 		"plugin_key": "cliproxyapi", "name": "cpa", "backend_version": "v8.0.36", "inference_base_url": "https://cpa.example.com",
 		"inference_api_key": "sk-cpa-PLUGIN-SECRET",
@@ -163,12 +149,10 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 		!strings.Contains(enables[1], `"changed": false`) {
 		t.Fatalf("enable audits %v", enables)
 	}
-	// 另一个租户不受影响。
 	if b := pluginItem(t, c.do(http.MethodGet, "/model-gateway/plugins", nil, bearer(w.super), tenantHeader(w.slugB)), "cliproxyapi"); b["status"] != "disabled" {
 		t.Fatalf("tenant B %v", b)
 	}
 
-	// 自有供应商 + 账户 + 目录；CLIProxyAPI 连接 + 目录；路由组 mixed = [CLIProxyAPI, 自有]、cpa-only = [CLIProxyAPI]。
 	const nativeKey, cpaKey, cpaModel = "sk-ant-PLUGIN-SECRET-NATIVE", "sk-cpa-PLUGIN-SECRET", "cpa-claude"
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "native-plugin", "upstream_provider": "anthropic", "upstream_base_url": "https://upstream.example.com",
@@ -203,7 +187,6 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 		map[string]any{"provider_id": nativeID, "backend_model": "claude-backend-5", "protocol": "anthropic"})
 	publish("cpa-only", map[string]any{"provider_id": cpaID, "backend_model": cpaModel, "protocol": "anthropic"})
 
-	// 假上游：自有供应商与 CLIProxyAPI。
 	fixture, err := os.ReadFile("../internal/modelgateway/testdata/anthropic_messages.sse")
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +212,6 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 实例与 Gateway（代换监听 + 模型网关）。
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	inst := ids.New(ids.Instance)
 	memberID := mustUserID(t, c, w.memberA)
@@ -313,7 +295,6 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 		return s
 	}
 
-	// 1. 启用时 CLIProxyAPI 成员在前，由它回答。
 	if code, body := call("mixed"); code != http.StatusOK || !strings.Contains(body, "message_stop") {
 		t.Fatalf("enabled: %d %s", code, body)
 	}
@@ -321,8 +302,6 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 		t.Fatalf("enabled event %q, want %q", got, want)
 	}
 
-	// 2. 停用 CLIProxyAPI：mixed 跳过它的成员（日志带原因），由自有成员回答；cpa-only 没有其他成员，403 + plugin_disabled，
-	// 不调用上游、没有尝试记录。
 	r = c.do(http.MethodPost, "/model-gateway/plugins/"+cpaPlugin+":disable", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if r.body["status"] != "disabled" || r.body["available"] != false || r.body["connection_count"] != float64(1) {
@@ -348,7 +327,6 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 	if !strings.Contains(logs.String(), `"msg":"model gateway route member skipped"`) || !strings.Contains(logs.String(), `"reason":"tenant_disabled"`) {
 		t.Fatalf("skip not logged: %s", logs.String())
 	}
-	// 停用时连接保留但不能修改；目录里连接数仍为 1。
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+cpaID, map[string]any{"name": "cpa-renamed"}, bearer(w.adminA), h),
 		http.StatusConflict, "MODEL_GATEWAY_PLUGIN_DISABLED")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+cpaID, nil, bearer(w.adminA), h), http.StatusOK, "")
@@ -357,13 +335,11 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 		t.Fatalf("disable audits %v", disables)
 	}
 
-	// 3. 重新启用即恢复。
 	enableGatewayPlugin(t, c, w.adminA, h, "cliproxyapi")
 	if code, body := call("cpa-only"); code != http.StatusOK || !strings.Contains(body, "message_stop") {
 		t.Fatalf("re-enabled: %d %s", code, body)
 	}
 
-	// 4. 平台禁止：租户的启用设置保留但不可用（platform_denied），不能启用、不能新建 / 修改连接，请求被拒绝；重新允许即恢复。
 	r = c.do(http.MethodGet, "/platform/model-gateway/plugins", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if p := pluginItem(t, r, "cliproxyapi"); p["platform_status"] != "allowed" || p["tenants_with_connections"].(float64) < 1 {
@@ -398,7 +374,6 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 		t.Fatalf("cpa-only after allow: %d", code)
 	}
 
-	// 5. 自有内核也可以停用：mixed 的两个成员都被跳过。
 	expect(t, c.do(http.MethodPost, "/model-gateway/plugins/"+cpaPlugin+":disable", nil, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/model-gateway/plugins/"+nativePlugin+":disable", nil, bearer(w.adminA), h), http.StatusOK, "")
 	if code, _ := call("mixed"); code != http.StatusForbidden {
@@ -408,7 +383,6 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 		"plugin_key": "opengent", "name": "native-2", "upstream_provider": "anthropic",
 	}, bearer(w.adminA), h), http.StatusConflict, "MODEL_GATEWAY_PLUGIN_DISABLED")
 
-	// 凭据与正文不进入日志。
 	for _, leak := range []string{"SECRET_PROMPT", nativeKey, cpaKey, "og-ph-"} {
 		if strings.Contains(logs.String(), leak) {
 			t.Fatalf("%q leaked into logs", leak)

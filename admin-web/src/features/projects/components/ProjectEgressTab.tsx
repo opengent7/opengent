@@ -17,7 +17,6 @@ type ProjectEgressTabProps = {
   project: components["schemas"]["Project"];
 };
 
-/** 项目的出站规则与放行申请（需求文档 §10.2.15）：项目管理员可以添加本项目的规则、提交放行申请，租户管理员审批。 */
 export function ProjectEgressTab({ tenant, project }: ProjectEgressTabProps) {
   const { t } = useTranslation("config");
   const admin = useCan("config.view");

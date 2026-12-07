@@ -38,7 +38,6 @@ func (f *fakeResolver) ResolveCredential(_ context.Context, instanceID, serial, 
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, instanceID+"|"+serial+"|"+providerID)
 	if f.deny {
-		// 与 service 实现一致：拒绝时仍带归属（没有 Key 与地址）。
 		return Upstream{
 			TenantID: f.upstream.TenantID, ProjectID: f.upstream.ProjectID, UserID: f.upstream.UserID,
 			TargetScope: f.upstream.TargetScope, ProviderID: f.denyProvider,
@@ -47,7 +46,6 @@ func (f *fakeResolver) ResolveCredential(_ context.Context, instanceID, serial, 
 	return f.upstream, nil
 }
 
-// ResolveCaller 与 service 实现一致：只有归属，没有供应商、地址与 Key。
 func (f *fakeResolver) ResolveCaller(_ context.Context, instanceID, serial string) (Upstream, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -105,7 +103,6 @@ func (s *syncBuf) String() string {
 	return s.b.String()
 }
 
-// instanceCert 签发一张实例证书。
 func instanceCert(t *testing.T, ca *pki.CA, instanceID string) tls.Certificate {
 	t.Helper()
 	key, csr, err := pki.NewKeyAndCSR(instanceID)
@@ -202,7 +199,6 @@ func TestCredentialProxyRewritesAuthentication(t *testing.T) {
 		if call := e.resolver.calls[0]; call != e.instance+"|"+e.cert.Leaf.SerialNumber.Text(16)+"|mdp_1" {
 			t.Fatalf("resolver called with %q", call)
 		}
-		// 日志在响应写完之后记录，稍等片刻。
 		var logs string
 		for range 50 {
 			if logs = e.logs.String(); strings.Contains(logs, "model request") {
@@ -232,14 +228,12 @@ func TestCredentialProxyRejects(t *testing.T) {
 		_ = resp.Body.Close()
 		return resp.StatusCode
 	}
-	// 路径越出供应商地址、缺少供应商。
 	if s := status(e.client, "/p/mdp_1/../../etc"); s != http.StatusBadRequest && s != http.StatusNotFound {
 		t.Fatalf("traversal: %d", s)
 	}
 	if s := status(e.client, "/other"); s != http.StatusNotFound {
 		t.Fatalf("unknown path: %d", s)
 	}
-	// 节点证书（同一 CA）不是实例证书。
 	key, csr, _ := pki.NewKeyAndCSR("node")
 	nodeLeaf, err := e.ca.SignNode(csr, ids.New(ids.Node), time.Hour)
 	if err != nil {
@@ -248,7 +242,6 @@ func TestCredentialProxyRejects(t *testing.T) {
 	if s := status(e.clientWith(tls.Certificate{Certificate: [][]byte{nodeLeaf.Raw}, PrivateKey: key, Leaf: nodeLeaf}), "/p/mdp_1/x"); s != http.StatusForbidden {
 		t.Fatalf("node certificate: %d", s)
 	}
-	// 公网中继证书（D-080）没有 ClientAuth：握手失败。
 	rkey, _, _ := pki.NewKey()
 	rcsr, _ := pki.NewCSR(rkey, "relay")
 	relayLeaf, err := e.ca.SignRelay(rcsr, "hk-1", time.Hour)
@@ -259,7 +252,6 @@ func TestCredentialProxyRejects(t *testing.T) {
 		_ = resp.Body.Close()
 		t.Fatal("a relay certificate was accepted by the credential endpoint")
 	}
-	// 没有客户端证书：握手失败。
 	pool := x509.NewCertPool()
 	pool.AddCert(e.ca.Certificate())
 	anon := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool, ServerName: "credentials.test"}}}
@@ -267,12 +259,10 @@ func TestCredentialProxyRejects(t *testing.T) {
 		_ = resp.Body.Close()
 		t.Fatal("a request without a client certificate was accepted")
 	}
-	// 解析方拒绝（实例停止、供应商解绑等）。
 	e.resolver.deny = true
 	if s := status(e.client, "/p/mdp_1/x"); s != http.StatusForbidden {
 		t.Fatalf("denied: %d", s)
 	}
-	// 按实例限流。
 	e.resolver.deny = false
 	e.proxy.Limiter = &limitAfter{max: 1}
 	if s := status(e.client, "/p/mdp_1/x"); s != http.StatusTeapot {
@@ -289,7 +279,7 @@ func TestCredentialProxyStreamsWithoutBuffering(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: first\n\n")
 		w.(http.Flusher).Flush()
-		<-release // 第二块只有在客户端收到第一块后才发送
+		<-release
 		_, _ = io.WriteString(w, "data: second\n\n")
 	}))
 	defer upstream.Close()
@@ -395,14 +385,12 @@ type fakeUsageSink struct {
 
 func (f *fakeUsageSink) RecordModelRequest(ctx context.Context, e ModelRequestEvent) error {
 	if ctx.Err() != nil {
-		return ctx.Err() // 记账的 ctx 必须脱离请求取消
+		return ctx.Err()
 	}
 	f.events <- e
 	return f.err
 }
 
-// TestCredentialProxyRecordsModelRequests 覆盖模型请求账本（M6 L 阶段 0）：每个请求在响应结束后记一条只有元数据的事件，
-// 被拒绝的请求也记；事件中没有正文与请求头的值；写入失败不影响响应。
 func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 	const prompt, answer, headerValue = "secret prompt", "secret answer", "custom-header-value"
 	type want struct {
@@ -411,17 +399,16 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 		provider, path       string
 		bytesIn, minBytesOut int64
 		aborted              bool
-		// protocol 是推断的客户端协议；firstByte 表示写出了上游响应（事件带首字节耗时）。
-		protocol  string
-		firstByte bool
+		protocol             string
+		firstByte            bool
 	}
 	cases := []struct {
 		name     string
 		upstream func(w http.ResponseWriter, r *http.Request)
-		closed   bool // 上游不可达
+		closed   bool
 		deny     bool
 		denyProv string
-		abort    bool // 客户端读到第一块后断开
+		abort    bool
 		sinkErr  error
 		path     string
 		want     want
@@ -473,8 +460,7 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// 流式中断用例保持上游流不返回，直到网关写完账本事件：若上游在收到 TLS close_notify 后立即正常返回，
-			// httptest.NewTLSServer 会在客户端连接关闭前写出 0\r\n\r\n 结束块，使 ReverseProxy 误判为完整响应。
+			// 保持上游流阻塞至记账完成，否则 httptest 正常返回会写出 0\r\n\r\n 让 ReverseProxy 误判为完整响应。
 			hold := make(chan struct{})
 			var closeHold sync.Once
 			releaseUpstream := func() { closeHold.Do(func() { close(hold) }) }

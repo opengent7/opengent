@@ -25,8 +25,6 @@ func capByName(cs []ConnectionCapability, name string) (ConnectionCapability, bo
 	return ConnectionCapability{}, false
 }
 
-// TestEffectiveConnectionCapabilities 覆盖连接有效能力的全部组合（plan §6.1.1）：manifest 不提供、未实现 / 未验证、级别不具备、
-// 插件对租户不可用、连接停用与支持；数据通道能力不受管理级别限制；自有内核的管理能力都是 not_offered。
 func TestEffectiveConnectionCapabilities(t *testing.T) {
 	base := ConnectionCapabilityInput{
 		External: true, Active: true,
@@ -72,7 +70,6 @@ func TestEffectiveConnectionCapabilities(t *testing.T) {
 			"models":     {GatewayCapabilitySupported, "", "inference"},
 			"quota.read": {GatewayCapabilityUnsupported, GatewayCapabilityReasonNotOffered, ""},
 		}},
-		// a native connection has no management tier: its data plane still honours the plugin state and the connection status
 		{"native disabled", func(in *ConnectionCapabilityInput) {
 			in.External, in.Tiers, in.AvailableTiers, in.Active = false, nil, nil, false
 		}, map[string]want{
@@ -167,8 +164,6 @@ func TestExternalUsageRange(t *testing.T) {
 	}
 }
 
-// TestValidateManagementScope 覆盖管理级别的校验：none 总是允许；self 需要外部连接、插件提供 self 级别、管理连接与 external_scope_ref；
-// dedicated 需要外部连接、插件提供 dedicated 级别与管理连接，Sub2API 另需数字分组 ID；未知取值拒绝。
 func TestValidateManagementScope(t *testing.T) {
 	ok := ManagementScopeInput{Scope: GatewayManagementScopeSelf, External: true, OfferedTiers: []string{GatewayTierInference, GatewayTierSelf}, HasManagement: true, ScopeRef: "42"}
 	for _, tc := range []struct {
@@ -216,8 +211,6 @@ func TestValidateManagementScope(t *testing.T) {
 	}
 }
 
-// TestManagementProbe 覆盖探测结果与已确认的级别：特权用户优先；ID 或用户名与 external_scope_ref 逐字相同为 ok；只有 ok 的 self 才具备
-// self 级别（dedicated 同时具备 self）；失败分类原样保存，空或不合法的为 internal。
 func TestManagementProbe(t *testing.T) {
 	for _, tc := range []struct {
 		id, name   string
@@ -267,8 +260,6 @@ func TestManagementProbe(t *testing.T) {
 	}
 }
 
-// TestDedicatedIsolation 覆盖 dedicated 级别的隔离条件：探测 ok 之外还要平台开关、租户确认、不是平台自带的后端，任一不满足时连接只有
-// inference 级别（全局凭据不降级当作 self）；self 不受这些条件影响。
 func TestDedicatedIsolation(t *testing.T) {
 	full := ManagementScopeState{Scope: GatewayManagementScopeDedicated, Result: GatewayManagementProbeOK, DedicatedAllowed: true, Attested: true}
 	if full.Effective() != GatewayManagementScopeDedicated {
@@ -318,7 +309,7 @@ func TestDedicatedIsolation(t *testing.T) {
 	}
 }
 
-// backendHostKeyCases 是主机比较键的用例（迁移的集成测试 TestModelGatewayDedicatedMigration 用同样的用例比对 SQL 函数 og_backend_host_key）。
+// 与集成测试 TestModelGatewayDedicatedMigration 同步比对 SQL 函数 og_backend_host_key。
 var backendHostKeyCases = map[string]string{ //nolint:gosec // G101: URLs with a fake userinfo, not credentials
 	"https://API.Example.com/v1":             "api.example.com:443",
 	"https://api.example.com.:8443/x":        "api.example.com:8443",

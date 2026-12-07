@@ -16,7 +16,6 @@ func tenantDomainDTO(d service.TenantDomainView) gen.TenantDomain {
 	}
 }
 
-// ListTenantDomains lists the current tenant's domain proofs.
 func (a *API) ListTenantDomains(ctx context.Context, req gen.ListTenantDomainsRequestObject) (gen.ListTenantDomainsResponseObject, error) {
 	page, err := a.TenantDomains.List(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -32,7 +31,6 @@ func (a *API) ListTenantDomains(ctx context.Context, req gen.ListTenantDomainsRe
 	return out, nil
 }
 
-// CreateTenantDomain returns a pending proof and its DNS TXT instructions.
 func (a *API) CreateTenantDomain(ctx context.Context, req gen.CreateTenantDomainRequestObject) (gen.CreateTenantDomainResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -44,7 +42,6 @@ func (a *API) CreateTenantDomain(ctx context.Context, req gen.CreateTenantDomain
 	return gen.CreateTenantDomain201JSONResponse(tenantDomainDTO(d)), nil
 }
 
-// VerifyTenantDomain verifies the exact TXT proof.
 func (a *API) VerifyTenantDomain(ctx context.Context, req gen.VerifyTenantDomainRequestObject) (gen.VerifyTenantDomainResponseObject, error) {
 	d, err := a.TenantDomains.Verify(ctx, req.Id)
 	if err != nil {
@@ -53,7 +50,6 @@ func (a *API) VerifyTenantDomain(ctx context.Context, req gen.VerifyTenantDomain
 	return gen.VerifyTenantDomain200JSONResponse(tenantDomainDTO(d)), nil
 }
 
-// UpdateTenantDomain changes login policies for a verified domain.
 func (a *API) UpdateTenantDomain(ctx context.Context, req gen.UpdateTenantDomainRequestObject) (gen.UpdateTenantDomainResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -65,7 +61,6 @@ func (a *API) UpdateTenantDomain(ctx context.Context, req gen.UpdateTenantDomain
 	return gen.UpdateTenantDomain200JSONResponse(tenantDomainDTO(d)), nil
 }
 
-// DeleteTenantDomain removes ownership and domain login policies.
 func (a *API) DeleteTenantDomain(ctx context.Context, req gen.DeleteTenantDomainRequestObject) (gen.DeleteTenantDomainResponseObject, error) {
 	if err := a.TenantDomains.Delete(ctx, req.Id); err != nil {
 		return nil, err
@@ -73,7 +68,6 @@ func (a *API) DeleteTenantDomain(ctx context.Context, req gen.DeleteTenantDomain
 	return gen.DeleteTenantDomain204Response{}, nil
 }
 
-// GetSSORoute discovers public login routing by verified email domain.
 func (a *API) GetSSORoute(ctx context.Context, req gen.GetSSORouteRequestObject) (gen.GetSSORouteResponseObject, error) {
 	route, err := a.Auth.SSORoute(ctx, req.Params.Email)
 	if err != nil {

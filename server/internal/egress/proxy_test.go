@@ -108,12 +108,11 @@ func TestDNSAnswers(t *testing.T) {
 	}
 }
 
-// proxyEnv 启动代理：Resolve 按表返回，Dial 把目标地址记录下来并连到本地上游。
 type proxyEnv struct {
 	p       *Proxy
 	rep     *recordingReporter
-	addr    string // 透明监听
-	connect string // CONNECT 监听
+	addr    string
+	connect string
 	mu      sync.Mutex
 	dialed  []string
 }
@@ -190,7 +189,6 @@ func TestProxyTLSBySNI(t *testing.T) {
 	if err != nil || !strings.HasSuffix(body, "upstream") || env.lastDial() != "140.82.112.3:443" {
 		t.Fatalf("allowed SNI: %q %v (dialed %s)", body, err, env.lastDial())
 	}
-	// 白名单外的 SNI（包括伪造：声称白名单外的名字）被拒绝，不会连接上游。
 	before := env.lastDial()
 	if _, err := get("example.org"); err == nil {
 		t.Fatal("SNI outside the allowlist must be rejected")
@@ -198,7 +196,6 @@ func TestProxyTLSBySNI(t *testing.T) {
 	if e := env.rep.last(); e.Reason != ReasonDomainNotAllow || e.Host != "example.org" || env.lastDial() != before {
 		t.Fatalf("block event: %+v", e)
 	}
-	// 域名放行但解析到私有地址或元数据地址：拒绝。
 	if _, err := get("api.example.com"); err == nil || env.rep.last().Reason != ReasonAddressNotAllow {
 		t.Fatalf("private resolution must be rejected: %v %+v", err, env.rep.last())
 	}
@@ -261,19 +258,16 @@ func TestProxyConnect(t *testing.T) {
 		line, _ := bufio.NewReader(conn).ReadString('\n')
 		return line, conn
 	}
-	// 私有地址被 CIDR 规则显式放行（端口 22）。
 	line, conn := connect("10.20.3.4:22")
 	if !strings.Contains(line, "200") || env.lastDial() != "10.20.3.4:22" {
 		t.Fatalf("allowed CIDR: %q", line)
 	}
 	_ = conn.Close()
-	// 域名规则允许 22 端口。
 	line, conn = connect("git.corp.test:22")
 	if !strings.Contains(line, "200") || env.lastDial() != "192.0.2.10:22" {
 		t.Fatalf("allowed domain on 22: %q", line)
 	}
 	_ = conn.Close()
-	// 平台端点（注册服务）的域名解析到内网地址：放行，但只在该端点的端口上。
 	line, conn = connect("enroll.corp.test:8443")
 	if !strings.Contains(line, "200") || env.lastDial() != "10.43.0.10:8443" {
 		t.Fatalf("platform endpoint on a private address: %q", line)

@@ -65,7 +65,7 @@ func TestNewMeUserConvertsNullableColumns(t *testing.T) {
 	assert.Empty(t, v.Timezone)
 	assert.Empty(t, v.LastTenantID)
 	assert.Nil(t, v.PreferencesUpdatedAt)
-	if assert.NotNil(t, v.Preferences) { // 未设置偏好时为空偏好
+	if assert.NotNil(t, v.Preferences) {
 		assert.Empty(t, v.Preferences.Theme)
 	}
 

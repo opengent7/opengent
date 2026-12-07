@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// LifecyclePolicyService 是生命周期策略接口依赖的用例。
 type LifecyclePolicyService interface {
 	List(ctx context.Context, level string) ([]service.LifecyclePolicyView, error)
 	Get(ctx context.Context, level domain.PolicyLevel, scopeID string) (*service.LifecyclePolicyView, error)
@@ -17,7 +16,6 @@ type LifecyclePolicyService interface {
 	Effective(ctx context.Context, instanceID, projectID, targetID, classKey string) (*service.EffectiveLifecycle, error)
 }
 
-// ListLifecyclePolicies 返回本租户的策略。
 func (a *API) ListLifecyclePolicies(ctx context.Context, req gen.ListLifecyclePoliciesRequestObject) (gen.ListLifecyclePoliciesResponseObject, error) {
 	views, err := a.LifecyclePolicies.List(ctx, string(deref(req.Params.Level)))
 	if err != nil {
@@ -30,7 +28,6 @@ func (a *API) ListLifecyclePolicies(ctx context.Context, req gen.ListLifecyclePo
 	return resp, nil
 }
 
-// GetLifecyclePolicy 返回某一层的策略。
 func (a *API) GetLifecyclePolicy(ctx context.Context, req gen.GetLifecyclePolicyRequestObject) (gen.GetLifecyclePolicyResponseObject, error) {
 	v, err := a.LifecyclePolicies.Get(ctx, domain.PolicyLevel(req.Level), req.ScopeId)
 	if err != nil {
@@ -39,7 +36,6 @@ func (a *API) GetLifecyclePolicy(ctx context.Context, req gen.GetLifecyclePolicy
 	return gen.GetLifecyclePolicy200JSONResponse(lifecyclePolicyDTO(v)), nil
 }
 
-// SetLifecyclePolicy 设置某一层的策略。
 func (a *API) SetLifecyclePolicy(ctx context.Context, req gen.SetLifecyclePolicyRequestObject) (gen.SetLifecyclePolicyResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -51,7 +47,6 @@ func (a *API) SetLifecyclePolicy(ctx context.Context, req gen.SetLifecyclePolicy
 	return gen.SetLifecyclePolicy200JSONResponse(lifecyclePolicyDTO(v)), nil
 }
 
-// DeleteLifecyclePolicy 删除某一层的策略。
 func (a *API) DeleteLifecyclePolicy(ctx context.Context, req gen.DeleteLifecyclePolicyRequestObject) (gen.DeleteLifecyclePolicyResponseObject, error) {
 	if err := a.LifecyclePolicies.Delete(ctx, domain.PolicyLevel(req.Level), req.ScopeId); err != nil {
 		return nil, err
@@ -59,7 +54,6 @@ func (a *API) DeleteLifecyclePolicy(ctx context.Context, req gen.DeleteLifecycle
 	return gen.DeleteLifecyclePolicy204Response{}, nil
 }
 
-// GetEffectiveLifecyclePolicy 返回生效策略。
 func (a *API) GetEffectiveLifecyclePolicy(ctx context.Context, req gen.GetEffectiveLifecyclePolicyRequestObject) (gen.GetEffectiveLifecyclePolicyResponseObject, error) {
 	p := req.Params
 	e, err := a.LifecyclePolicies.Effective(ctx, deref(p.InstanceId), deref(p.ProjectId), deref(p.TargetId), deref(p.InstanceClass))

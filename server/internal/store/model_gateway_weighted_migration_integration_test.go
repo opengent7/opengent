@@ -14,8 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 路由组 weighted 策略与账户限额的迁移（M6 L 阶段 1 遗留）：已有草稿中大于 100 的权重收紧为 100，weighted 与账户限额可以写入；
-// 回退把 weighted 草稿改回 order、删除限额列，并能再次前进。
 func TestModelGatewayWeightedLimitsMigration(t *testing.T) {
 	const previousVersion, version = int64(20261021200000), int64(20261021210000)
 	ctx := context.Background()
@@ -40,7 +38,6 @@ func TestModelGatewayWeightedLimitsMigration(t *testing.T) {
 	defer s.Close()
 	tenant, _, _ := seed(t, s)
 	provider, group, account := ids.New(ids.ModelGatewayProvider), ids.New(ids.ModelRouteGroup), ids.New(ids.ModelGatewayAccount)
-	// platform scope: the tables force row level security even for their owner
 	exec := func(query string, args ...any) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {

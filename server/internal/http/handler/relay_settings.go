@@ -8,8 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// 公网中继的平台开关与证书续期申请（确认事项 34/53、49）。
-
 func relaySettingsDTO(v service.RelaySettingsView) gen.RelaySettings {
 	available := v.RelayAvailable
 	return gen.RelaySettings{
@@ -18,7 +16,6 @@ func relaySettingsDTO(v service.RelaySettingsView) gen.RelaySettings {
 	}
 }
 
-// GetRelaySettings 返回平台的中继设置。
 func (a *API) GetRelaySettings(ctx context.Context, _ gen.GetRelaySettingsRequestObject) (gen.GetRelaySettingsResponseObject, error) {
 	v, err := a.Platform.GetRelaySettings(ctx)
 	if err != nil {
@@ -27,7 +24,6 @@ func (a *API) GetRelaySettings(ctx context.Context, _ gen.GetRelaySettingsReques
 	return gen.GetRelaySettings200JSONResponse(relaySettingsDTO(v)), nil
 }
 
-// UpdateRelaySettings 修改平台的中继设置。
 func (a *API) UpdateRelaySettings(ctx context.Context, req gen.UpdateRelaySettingsRequestObject) (gen.UpdateRelaySettingsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -50,7 +46,6 @@ func relayCertRenewalDTO(r service.RelayCertRenewalView) gen.RelayCertRenewal {
 	}
 }
 
-// ListRelayCertRenewals 列出中继证书续期申请。
 func (a *API) ListRelayCertRenewals(ctx context.Context, req gen.ListRelayCertRenewalsRequestObject) (gen.ListRelayCertRenewalsResponseObject, error) {
 	page, err := a.Platform.ListRelayCertRenewals(ctx, deref(req.Params.OpenOnly), deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -66,7 +61,6 @@ func (a *API) ListRelayCertRenewals(ctx context.Context, req gen.ListRelayCertRe
 	return gen.ListRelayCertRenewals200JSONResponse(out), nil
 }
 
-// ApproveRelayCertRenewal 批准中继证书续期。
 func (a *API) ApproveRelayCertRenewal(ctx context.Context, req gen.ApproveRelayCertRenewalRequestObject) (gen.ApproveRelayCertRenewalResponseObject, error) {
 	r, err := a.Platform.DecideRelayCertRenewal(ctx, req.Renewal, true)
 	if err != nil {
@@ -75,7 +69,6 @@ func (a *API) ApproveRelayCertRenewal(ctx context.Context, req gen.ApproveRelayC
 	return gen.ApproveRelayCertRenewal200JSONResponse(relayCertRenewalDTO(r)), nil
 }
 
-// RejectRelayCertRenewal 驳回中继证书续期。
 func (a *API) RejectRelayCertRenewal(ctx context.Context, req gen.RejectRelayCertRenewalRequestObject) (gen.RejectRelayCertRenewalResponseObject, error) {
 	r, err := a.Platform.DecideRelayCertRenewal(ctx, req.Renewal, false)
 	if err != nil {

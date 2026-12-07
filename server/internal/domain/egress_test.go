@@ -177,7 +177,7 @@ func TestObjectStoreEgressRules(t *testing.T) {
 	for _, tc := range []struct {
 		endpoint string
 		secure   bool
-		want     []string // domain 或 cidr + ":" + 端口
+		want     []string
 	}{
 		{"oss-cn-hangzhou.aliyuncs.com", true, []string{"oss-cn-hangzhou.aliyuncs.com:443", "snaps.oss-cn-hangzhou.aliyuncs.com:443"}},
 		{"MinIO.internal:9000", false, []string{"minio.internal:9000", "snaps.minio.internal:9000"}},
@@ -219,7 +219,6 @@ func TestPlatformEndpointEgressRules(t *testing.T) {
 				t.Fatal(err)
 			}
 			got = n.Domain + "|" + n.CIDR + ":" + strconv.Itoa(int(n.Ports[0]))
-			// 只有域名形式的平台端点需要解析到内网地址的例外；IP 字面量已由 CIDR 规则显式放行。
 			if r.Platform != (n.Domain != "") {
 				t.Errorf("%s: platform = %v", addr, r.Platform)
 			}
@@ -241,10 +240,8 @@ func TestModelProviderDelivery(t *testing.T) {
 	}{
 		{CredentialSubstitute, true, true, DeliverSubstitute},
 		{CredentialSubstitute, true, false, DeliverSubstitute},
-		// 旧版 Runtime 或平台未配置代换端点：允许时退回直接注入，否则不下发。
 		{CredentialSubstitute, false, true, DeliverDirect},
 		{CredentialSubstitute, false, false, DeliverNone},
-		// 直接注入是管理员的显式选择；不允许时（策略关闭、目标不能做用户隔离）改为代换。
 		{CredentialDirect, true, true, DeliverDirect},
 		{CredentialDirect, true, false, DeliverSubstitute},
 		{CredentialDirect, false, true, DeliverDirect},

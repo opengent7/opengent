@@ -11,14 +11,12 @@ import (
 
 var desktopFileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// DesktopReleaseFile 是 electron-builder 产物的名称、字节数与 Base64 SHA-512。
 type DesktopReleaseFile struct {
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
 	SHA512 string `json:"sha512"`
 }
 
-// DesktopRelease 是登记桌面端版本的元数据；更新清单由 electron-builder 生成。
 type DesktopRelease struct {
 	Version           string
 	Channel           string
@@ -29,7 +27,6 @@ type DesktopRelease struct {
 	StagingPercentage int
 }
 
-// ValidateDesktopChannel 校验更新通道。
 func ValidateDesktopChannel(channel string) error {
 	if channel != "stable" && channel != "beta" {
 		return fmt.Errorf("channel must be stable or beta")
@@ -37,7 +34,6 @@ func ValidateDesktopChannel(channel string) error {
 	return nil
 }
 
-// Validate 校验版本登记，不读取或修改发布目录中的文件。
 func (r DesktopRelease) Validate() error {
 	if _, err := semver.StrictNewVersion(r.Version); err != nil {
 		return fmt.Errorf("version: %w", err)
@@ -75,13 +71,11 @@ func (r DesktopRelease) Validate() error {
 	return nil
 }
 
-// DesktopChannelPolicy 是每个通道的推荐版本与最低版本；空字符串表示未设置。
 type DesktopChannelPolicy struct {
 	RecommendedVersion string
 	MinimumVersion     string
 }
 
-// Validate 校验严格 SemVer 与版本先后（按语义版本比较，忽略构建元数据）。
 func (p DesktopChannelPolicy) Validate() error {
 	var recommended, minimum *semver.Version
 	var err error

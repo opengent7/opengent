@@ -117,7 +117,6 @@ describe("ContentRoutingEditor", () => {
       </QueryClientProvider>,
     );
 
-    // 1. Typing a trailing comma in keywords input preserves raw text without stripping the comma.
     const kwInput = screen.getByPlaceholderText(/逗号分隔/);
     await user.type(kwInput, "翻译,");
     expect(kwInput).toHaveValue("翻译,");
@@ -125,7 +124,6 @@ describe("ContentRoutingEditor", () => {
     expect(kwInput).toHaveValue("翻译,总结");
     expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.keywords).toEqual(["翻译", "总结"]);
 
-    // 2. Selecting "不使用决策模型" actually clears decision_model (no default-arg bug).
     const decisionTrigger = screen.getByRole("combobox", { name: "决策模型（可选）" });
     await user.click(decisionTrigger);
     await user.click(await screen.findByRole("option", { name: "不使用决策模型" }));

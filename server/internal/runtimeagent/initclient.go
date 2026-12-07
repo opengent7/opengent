@@ -12,17 +12,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 )
 
-// InitClient 调用 og-init（经 /run/opengent/init.sock）。
 type InitClient interface {
 	Do(ctx context.Context, req oginit.Request) (*oginit.Response, error)
 }
 
-// SocketInit 是基于 Unix 套接字的 InitClient。
 type SocketInit struct {
 	Path string
 }
 
-// Do 发送一个请求并读取响应（每个请求一条连接）。
 func (s *SocketInit) Do(ctx context.Context, req oginit.Request) (*oginit.Response, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", s.Path)
@@ -53,13 +50,12 @@ func (s *SocketInit) Do(ctx context.Context, req oginit.Request) (*oginit.Respon
 	return &resp, nil
 }
 
-// contextConn 在连接关闭时撤销取消回调，避免已完成请求一直挂在父 context 上。
+// 关闭连接时撤销 AfterFunc 回调，防长生命周期父 ctx 泄漏。
 type contextConn struct {
 	net.Conn
 	stop func() bool
 }
 
-// Close 释放连接与取消回调；重复关闭遵循底层连接的语义。
 func (c *contextConn) Close() error {
 	c.stop()
 	return c.Conn.Close()

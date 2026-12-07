@@ -16,8 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestSnapshots 覆盖快照记录接口（M2 S2）：所有者与管理员可以查看和删除，其他人（同项目成员、审计员、其他租户）
-// NOT_FOUND；分页；快照大小计入存储配额；正在创建的快照不能删除；带对象的快照在对象存储不可用时保持 deleting 以便重试。
 func TestSnapshots(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -26,7 +24,6 @@ func TestSnapshots(t *testing.T) {
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	memberID := mustUserID(t, c, w.memberA)
 
-	// 同一项目中的另一名成员。
 	otherEmail := "other-" + w.slugA + "@example.com"
 	otherID := createUser(t, otherEmail, "authz-password-1")
 	const gib = int64(1) << 30
@@ -54,7 +51,7 @@ func TestSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	// 每份快照在各自的事务中创建（与生产一致，created_at 各不相同），创建顺序即时间顺序：available（3 GiB，带对象）、failed（无对象）、pending、available（无对象，1 GiB），以及租户 B 的一份。
+	// 每份快照在独立事务中插入，确保 created_at 严格递增以验证游标顺序。
 	for _, s := range []struct {
 		name, tenant, project, instance, owner, key, status string
 		size                                                int64
@@ -141,7 +138,6 @@ func TestSnapshots(t *testing.T) {
 				t.Errorf("%s delete: got %d", name, r.status)
 			}
 		}
-		// 其他租户：以自己的租户访问租户 A 的实例，或用租户 A 的实例路径读取租户 B 的快照。
 		expect(t, list(w.memberB, "", tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 		expect(t, c.do(http.MethodGet, "/instances/"+instA+"/snapshots/"+snaps["otherTenant"], nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 		expect(t, c.do(http.MethodDelete, "/instances/"+instB+"/snapshots/"+snaps["otherTenant"], nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
@@ -171,7 +167,6 @@ func TestSnapshots(t *testing.T) {
 				t.Errorf("deleteInstanceSnapshot audits for %s: %d", id, n)
 			}
 		}
-		// 带对象的快照：本测试未配置对象存储，删除对象失败时返回 UNAVAILABLE，记录保持 deleting，可以重试。
 		for range 2 {
 			expect(t, c.do(http.MethodDelete, "/instances/"+instA+"/snapshots/"+snaps["withObject"], nil, bearer(w.memberA), h), http.StatusServiceUnavailable, "UNAVAILABLE")
 		}

@@ -17,7 +17,6 @@ type FilterSelectProps = {
   onChange: (v: string | undefined) => void;
 };
 
-/** 列表工具栏的单选筛选：第一项是"全部"（值为 undefined），筛选状态由页面同步到 URL。 */
 export function FilterSelect({ label, allLabel, value, options, onChange }: FilterSelectProps) {
   const items = [{ value: ALL, label: allLabel }, ...options];
   return (

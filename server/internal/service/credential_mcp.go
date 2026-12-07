@@ -18,7 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// MCPProxyRequestRetention 是远程 MCP Gateway 代理元数据审计记录的保留期（与出站拦截与模型账本一致）。
 const MCPProxyRequestRetention = 30 * 24 * time.Hour
 
 var (
@@ -29,14 +28,12 @@ var (
 	_ gateway.MCPProbeResolver       = (*CredentialService)(nil)
 )
 
-// ResolveMCP 按实例证书与远程 MCP Server ID 逐次鉴权并在 Gateway 内存中解密凭据（D-126）：
-// 校验实例当前证书、运行态与成员资格（resolveCaller），校验 MCP Server 存在、为 gateway 代理型远程条目、状态 active 且对该实例生效，
-// 并逐一校验和解密配置引用的密钥（任一密钥缺失或项目范围已收窄时 fail closed 返回 ErrCredentialDenied）。
+// 任一引用密钥缺失或范围收窄时 fail-closed 返回 ErrCredentialDenied。
 func (s *CredentialService) ResolveMCP(ctx context.Context, instanceID, certSerial, mcpID string) (gateway.MCPUpstream, error) {
 	return s.resolveMCP(ctx, instanceID, certSerial, mcpID, "", false, false)
 }
 
-// ResolveMCPForMethod 在解密任何密钥前按传输方式校验 HTTP 方法；不允许的方法直接返回 MCPMethodNotAllowedError 且零解密（D-126）。
+// 先按传输方式校验 HTTP 方法，不允许时零解密直接返回 MCPMethodNotAllowedError。
 func (s *CredentialService) ResolveMCPForMethod(ctx context.Context, instanceID, certSerial, mcpID, method string, isSSEEndpoint bool) (gateway.MCPUpstream, error) {
 	return s.resolveMCP(ctx, instanceID, certSerial, mcpID, method, isSSEEndpoint, true)
 }
@@ -123,7 +120,6 @@ func (s *CredentialService) resolveMCP(ctx context.Context, instanceID, certSeri
 	return up, nil
 }
 
-// ResolveMCPAttribution 仅解析本地限流等提前拒绝路径所需的归属与 MCP 元数据，不解密任何密钥，不访问上游（D-126）。
 func (s *CredentialService) ResolveMCPAttribution(ctx context.Context, instanceID, certSerial, mcpID string) (gateway.MCPUpstream, error) {
 	if !ids.Valid(ids.MCPServer, mcpID) {
 		return gateway.MCPUpstream{}, gateway.ErrCredentialDenied
@@ -154,8 +150,7 @@ func (s *CredentialService) ResolveMCPAttribution(ctx context.Context, instanceI
 		}
 		if cfg.Remote != nil {
 			up.Transport = cfg.Remote.Transport
-			// 仅在确认实例对该远程 Gateway MCP 具备完整访问权限后才置 Authorized=true，
-			// 防止 405 Allow 响应头向同租户其他项目实例披露不可见 SSE 条目的存在与传输方式（D-126）；不解密任何密钥。
+			// 确认完整访问权限后才置 Authorized=true，防止 405 Allow 响应头向其他项目泄露不可见 SSE 条目的存在与传输方式；不解密密钥。
 			if r.Kind == "remote" && cfg.Remote.IsGatewayProxied() && r.Status == domain.CapabilityActive {
 				modes, merr := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
 				if merr != nil {
@@ -185,7 +180,6 @@ func (s *CredentialService) ResolveMCPAttribution(ctx context.Context, instanceI
 	return up, metaErr
 }
 
-// MCPServerProbe 为控制面发起的连通性探测加载远程 MCP Server 配置并解密凭据（D-126）。
 func (s *CredentialService) MCPServerProbe(ctx context.Context, tenantID, mcpID string) (gateway.MCPUpstream, error) {
 	var up gateway.MCPUpstream
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -225,7 +219,6 @@ func (s *CredentialService) MCPServerProbe(ctx context.Context, tenantID, mcpID 
 	return up, err
 }
 
-// RecordMCPProxyRequest 持久化一条远程 MCP Gateway 代理元数据审计记录（D-126）。
 func (s *CredentialService) RecordMCPProxyRequest(ctx context.Context, ev gateway.MCPProxyEvent) error {
 	return s.store.WithScope(ctx, store.Scope{TenantID: ev.TenantID}, func(q *sqlc.Queries) error {
 		return q.InsertMcpProxyRequest(ctx, sqlc.InsertMcpProxyRequestParams{
@@ -249,7 +242,6 @@ func (s *CredentialService) RecordMCPProxyRequest(ctx context.Context, ev gatewa
 	})
 }
 
-// PruneMCPProxyRequests 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录。
 func PruneMCPProxyRequests(ctx context.Context, s Store, now time.Time) (int64, error) {
 	var n int64
 	err := s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {

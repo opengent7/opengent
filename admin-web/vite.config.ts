@@ -6,11 +6,9 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig } from "vite-plus";
 
-// 开发时把 /api 代理到控制面（make dev 起的 server，默认 :8080）。
 const apiTarget = process.env.OPENGENT_API_URL?.trim() || "http://localhost:8080";
 
 export default defineConfig({
-  // Admin Web 挂在 /admin 下，与 Gateway 的实例路由共用一个域名（需求文档 §10）。
   base: "/admin/",
   plugins: [
     tanstackRouter({ autoCodeSplitting: true }),
@@ -25,12 +23,10 @@ export default defineConfig({
     tsconfigPaths: true,
     dedupe: ["react", "react-dom"],
     alias: {
-      // 直接使用 SDK 源码，开发与测试都不需要先构建 sdk/typescript。
       "@opengent/sdk": fileURLToPath(new URL("../sdk/typescript/src/index.ts", import.meta.url)),
     },
   },
-  // 预览（Playwright 用例运行的构建产物）使用与 Gateway 相同的 CSP（server/internal/gateway 的 securityHeaders），
-  // 让违反 CSP 的写法（内联脚本、内联 <style>）在测试中暴露。
+  // 与 server/internal/gateway securityHeaders 保持一致的 CSP，让预览/E2E 暴露违规写法。
   preview: {
     headers: {
       "Content-Security-Policy":
@@ -57,8 +53,6 @@ export default defineConfig({
     ],
     sortPackageJson: {},
   },
-  // Keep the Admin Web on the generic T3 Code lint baseline. Rules that only
-  // understand the user client (mobile/runtime) stay in the t3code submodule.
   lint: {
     ignorePatterns: ["dist", "node_modules", "**/routeTree.gen.ts"],
     plugins: ["eslint", "oxc", "react", "unicorn", "typescript", "jsx-a11y"],
@@ -78,9 +72,7 @@ export default defineConfig({
       "react/no-unstable-nested-components": ["error", { allowAsProps: true }],
       "react/static-components": "error",
       "react/capitalized-calls": "error",
-      // jsx-a11y（AGENTS.md §4.3）：保留 alt、ARIA 属性与角色、空链接等规则。以下规则在本仓库只产生误报或属于写法偏好：
-      // Base UI 的 render 属性（render={<a />}）让规则看不到按钮文字；可滚动的日志区域需要 tabIndex 才能用键盘滚动；
-      // role="status" 改为 <output> 与对话框首个输入框自动聚焦是写法选择，不是可访问性缺陷。
+      // 关闭存在误报或刻意使用的 jsx-a11y 规则（Base UI render prop、可滚动日志 tabIndex、role="status"、autoFocus）。
       "jsx-a11y/control-has-associated-label": "off",
       "jsx-a11y/no-noninteractive-tabindex": "off",
       "jsx-a11y/prefer-tag-over-role": "off",
@@ -145,8 +137,7 @@ export default defineConfig({
     },
     overrides: [
       {
-        // shadcn 生成的基础组件尽量不改（AGENTS.md §4.2）：Label 在使用处经 htmlFor 关联控件；InputGroup 的点击聚焦只是
-        // 鼠标的便利，键盘直接聚焦其中的输入框。
+        // shadcn 基础组件尽量不改：Label 在调用处经 htmlFor 关联；InputGroup 点击聚焦仅作鼠标便利。
         files: ["src/components/ui/**"],
         rules: {
           "jsx-a11y/label-has-associated-control": "off",

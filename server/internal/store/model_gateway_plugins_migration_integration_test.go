@@ -18,9 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 模型网关插件目录的迁移：四个插件以固定 ID 登记（平台允许）；已有某插件连接的租户该插件记为启用（升级后照常工作），其他租户
-// 没有记录（取默认值）；租户启用表强制 RLS，跨租户读不到、写不进；请求账本接受 plugin_disabled；回退删除两张表并恢复约束，
-// 并能再次前进。
 func TestModelGatewayPluginsMigration(t *testing.T) {
 	const previousVersion, version = int64(20261023230000), int64(20261024010000)
 	ctx := context.Background()
@@ -44,7 +41,6 @@ func TestModelGatewayPluginsMigration(t *testing.T) {
 	}
 	defer s.Close()
 	tenantA, tenantB, _ := seed(t, s)
-	// platform scope: the tables force row level security even for their owner
 	platform := func(fn func(tx *sql.Tx) error) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -131,8 +127,6 @@ func TestModelGatewayPluginsMigration(t *testing.T) {
 		}
 	}
 
-	// 之后的查询按最新的表结构生成：继续前进到 20261024180000（D-084 第 91 项的租户默认值列），回填为原来的固定默认值。
-	// (and to 20261025030000 for allow_dedicated_management, read by the plugin state queries)
 	if _, err := migrator.UpTo(ctx, 20261025030000); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +150,6 @@ func TestModelGatewayPluginsMigration(t *testing.T) {
 		t.Fatalf("tenant defaults %v", defaults)
 	}
 
-	// RLS：租户 B 看不到租户 A 的启用记录，也不能替租户 A 写入；没有作用域时读不到任何记录。
 	must(s.WithScope(ctx, Scope{TenantID: tenantB}, func(q *sqlc.Queries) error {
 		states, err := q.ListTenantModelGatewayPluginStates(ctx, tenantA)
 		if err != nil {
@@ -193,7 +186,6 @@ func TestModelGatewayPluginsMigration(t *testing.T) {
 	if unscoped != 0 {
 		t.Fatalf("unscoped reads see %d rows", unscoped)
 	}
-	// 应用账号不能删除平台插件登记。
 	err = s.WithScopeTx(ctx, Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM model_gateway_plugins WHERE id = 'mgp_00000000000000000000000004'`)
 		return err

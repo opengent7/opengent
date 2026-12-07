@@ -16,7 +16,6 @@ export const usageKeys = {
     [...usageKeys.all(tenantId), "report", filters, cursor] as const,
 };
 
-/** 报表每页的分组行数；合计按全量范围计算，不受分页影响。 */
 export const USAGE_PAGE_SIZE = 50;
 
 export const usageReportQuery = (tenantId: string, filters: UsageFilters, cursor?: string) =>
@@ -42,10 +41,8 @@ export const llmUsageKeys = {
     [...llmUsageKeys.all(tenantId), "backend-costs", filters, cursor] as const,
 };
 
-/** 后端实际费用的筛选（UTC 日期，含两端；provider_id 为空表示全部连接）。 */
 export type BackendCostFilters = { from: string; to: string; provider_id?: string };
 
-/** 外部后端上报的实际费用（第 202 项，只有租户管理员），按尝试开始时间倒序游标分页。 */
 export const llmBackendCostsQuery = (
   tenantId: string,
   filters: BackendCostFilters,
@@ -88,7 +85,6 @@ export const llmUsageReportQuery = (
       }),
   });
 
-/** 请求明细（原始事件，保留 30 天），按时间倒序游标分页。 */
 export const llmUsageRequestsQuery = (
   tenantId: string,
   filters: LlmRequestFilters,
@@ -125,7 +121,6 @@ export async function exportLlmUsageReport(
   );
 }
 
-/** raw 保留 SDK 的认证、租户、Cookie、401 刷新和错误映射，按 Blob 读取 CSV。 */
 export async function exportUsageReport(tenantId: string, filters: UsageFilters): Promise<void> {
   const { data, error, response } = await api.raw.GET("/usage/report/export", {
     params: { query: filters, header: { "X-OpenGent-Tenant": tenantId } },

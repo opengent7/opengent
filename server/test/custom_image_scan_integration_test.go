@@ -1,7 +1,5 @@
 //go:build integration
 
-// 自定义镜像的扫描、豁免、重新扫描、在线验证、发布、存储配额与回收（CI4，plan-custom-images.md 第五、六节）：真实
-// Distribution 仓库、真实 Node Agent（构建步骤与 Trivy / 冒烟容器由 fake 代替）、River 编排与镜像验证实例（fake 节点）。
 package test
 
 import (
@@ -43,8 +41,6 @@ func seedTrivyDB(t *testing.T, dir string) {
 	}
 }
 
-// fakeScanner 代替冒烟容器与 Trivy：critical 时新增层（最后一层）中有一个有修复版本的 CRITICAL（模拟 lodash 4.17.11 的
-// CVE-2019-10744），fail 时扫描器失败。
 type fakeScanner struct {
 	critical, fail atomic.Bool
 	mu             sync.Mutex
@@ -78,7 +74,7 @@ func (f *fakeScanner) RunScan(_ context.Context, spec docker.ScanSpec, _ io.Writ
 	vulns = append(vulns, map[string]any{
 		"VulnerabilityID": "CVE-2011-3374", "PkgName": "apt", "InstalledVersion": "3.0.3",
 		"Severity": "CRITICAL", "FixedVersion": "3.1", "Layer": map[string]any{"DiffID": diffs[0].String()},
-	}) // 基础层：不阻断
+	})
 	if f.critical.Load() {
 		vulns = append(vulns, map[string]any{
 			"VulnerabilityID": "CVE-2019-10744", "PkgName": "lodash", "InstalledVersion": "4.17.11",
@@ -144,7 +140,6 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 		return err
 	}
 
-	// 策略：平台下限与租户策略
 	r := c.do(http.MethodGet, "/tenants/"+w.slugA+"/image-policy", nil, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	if r.str("scan_block_severity") != "CRITICAL" || r.body["effective"].(map[string]any)["block_severity"] != "CRITICAL" ||
@@ -178,7 +173,6 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 	bad["total_timeout_minutes"] = 1
 	expect(t, c.do(http.MethodPut, "/platform/image-build-settings", bad, bearer(w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 已知 CRITICAL 包被阻断，豁免后可以发布
 	spec := map[string]any{"version": 1, "npm": []string{"lodash@4.17.11"}}
 	r = c.do(http.MethodPost, "/custom-images", map[string]any{"key": "vuln", "name": "Vuln", "spec": spec}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusCreated, "")
@@ -211,14 +205,12 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/custom-image-builds/"+blocked+":waive-scan", map[string]any{"reason": "ok"}, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/custom-image-builds/"+blocked+":waive-scan", map[string]any{"reason": "ok"}, bearer(w.memberB), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/custom-image-builds/"+blocked+":waive-scan", map[string]any{"reason": ""}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 平台下限禁止豁免时，租户管理员也不能豁免。
 	setWaiverFloor(false)
 	r = c.do(http.MethodPost, "/custom-image-builds/"+blocked+":waive-scan", map[string]any{"reason": "assessed"}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusForbidden, "PERMISSION_DENIED")
 	setWaiverFloor(true)
 	r = c.do(http.MethodPost, "/custom-image-builds/"+blocked+":waive-scan", map[string]any{"reason": "lodash is only used at build time"}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
-	// 租户公用镜像没有设置验证项目：豁免后直接成功（在线验证跳过）。
 	if r.str("status") != domain.BuildSucceeded || r.str("scan_status") != domain.ScanWaived || r.str("verification_status") != domain.VerificationSkipped ||
 		r.body["scan_waiver"].(map[string]any)["reason"] != "lodash is only used at build time" {
 		t.Fatalf("waived build: %v", r.body)
@@ -234,7 +226,6 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 	if auditCount(t, "waiveCustomImageBuildScan", blocked, "success") != 1 || auditCount(t, "publishCustomImage", image, "success") != 1 {
 		t.Fatal("waiver and publish must be audited")
 	}
-	// 成功的构建在仓库中打上排查标签（staging 之外）。
 	eventually(t, "image tag", func() bool {
 		return c.do(http.MethodGet, "/custom-image-builds/"+blocked, nil, bearer(w.adminA), hA).str("image_tag") != ""
 	})
@@ -243,14 +234,12 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 	if !strings.HasPrefix(tag, "r1-") || head(reg.host+"/"+repo+":"+tag) != nil {
 		t.Fatalf("tag %q not in the registry", tag)
 	}
-	// 弃用与再次发布。
 	expect(t, c.do(http.MethodPost, "/custom-images/"+image+":deprecate", nil, bearer(w.adminA), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/custom-images/"+image+":deprecate", nil, bearer(w.adminA), hA), http.StatusConflict, "INVALID_STATE")
 	if r = c.do(http.MethodPost, "/custom-images/"+image+":publish", map[string]any{"revision": 1}, bearer(w.adminA), hA); r.str("status") != "active" {
 		t.Fatalf("republish: %v", r.body)
 	}
 
-	// 扫描失败阻断、不能豁免；重新扫描后通过
 	scanner.critical.Store(false)
 	scanner.fail.Store(true)
 	img2 := c.do(http.MethodPost, "/custom-images", map[string]any{"key": "tools", "name": "Tools", "spec": map[string]any{"version": 1, "apt": []string{"jq"}}}, bearer(w.adminA), hA).str("id")
@@ -276,7 +265,6 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPost, "/custom-images/"+img2+":publish", map[string]any{"revision": 1}, bearer(w.adminA), hA), http.StatusOK, "")
 
-	// 在线验证（项目自用镜像：用该项目与提交人建验证实例、自检、清理）
 	node, _, _ := lp.setupFakeNode(t)
 	r = c.do(http.MethodPost, "/custom-images", map[string]any{"key": "proj", "name": "Proj", "project_id": w.p2, "spec": map[string]any{"version": 1, "apt": []string{"git"}}}, bearer(w.memberA), hA)
 	expect(t, r, http.StatusCreated, "")
@@ -304,7 +292,6 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 		if err := platformRow(`SELECT coalesce(instance_id, '') FROM runtime_verifications WHERE id = $1`, vid).Scan(&instanceID); err != nil || instanceID == "" {
 			t.Fatalf("verification instance: %q %v", instanceID, err)
 		}
-		// 验证实例以构建产物启动（节点收到的 Ensure 带产物与单仓库拉取令牌），所有者是提交人。
 		eventually(t, "verification instance ensured", func() bool {
 			node.mu.Lock()
 			defer node.mu.Unlock()
@@ -341,13 +328,11 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 		t.Fatalf("passed verification: %v", r.body)
 	}
 	expect(t, c.do(http.MethodPost, "/custom-images/"+projImage+":publish", map[string]any{"revision": 1}, bearer(w.memberA), hA), http.StatusOK, "")
-	// 修订已验证过：再次构建不再建验证实例。
 	again := c.do(http.MethodPost, "/custom-images/"+projImage+":build", nil, bearer(w.memberA), hA).str("id")
 	if r = waitBuild(again, domain.BuildSucceeded, domain.BuildVerifying, domain.BuildRejected); r.str("verification_status") != domain.VerificationSkipped {
 		t.Fatalf("second build of a verified revision: %v", r.body)
 	}
 
-	// 存储配额：超出时在推送前拒绝
 	if _, err := platformExec(`UPDATE tenants SET quota_overrides = quota_overrides || '{"image_storage_gib": 0}'::jsonb WHERE id = $1`, w.tenantA); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +349,6 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 回收：未被引用的构建 7 天后回收（manifest 删除），被引用的不回收
 	blockedRef := c.do(http.MethodGet, "/custom-image-builds/"+failed, nil, bearer(w.adminA), hA).str("image_ref")
 	now := time.Now().UTC()
 	if err := lp.built.Registry.SweepImageGC(ctx, now); err != nil {
@@ -376,15 +360,12 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 	statusOf := func(id string) string {
 		return c.do(http.MethodGet, "/custom-image-builds/"+id, nil, bearer(w.adminA), hA).str("status")
 	}
-	// failed（扫描失败、被拒绝）与 rescan 共用产物：failed 被回收，但 rescan 仍是已发布修订的最新构建，manifest 保留。
 	if statusOf(failed) != domain.BuildPruned || statusOf(rescan) != domain.BuildSucceeded || head(blockedRef) != nil {
 		t.Fatalf("shared manifest: failed=%s rescan=%s head=%v", statusOf(failed), statusOf(rescan), head(blockedRef))
 	}
-	// 已发布修订的最新构建（豁免后成功）被保留。
 	if statusOf(blocked) != domain.BuildSucceeded {
 		t.Fatalf("published build must be retained: %s", statusOf(blocked))
 	}
-	// 验证失败的构建（已推送、不被保留）被回收，manifest 删除。
 	var rejectedID, rejectedRef string
 	if err := platformRow(`SELECT id, image_ref FROM custom_image_builds WHERE custom_image_id = $1 AND error_code = $2`, projImage, domain.BuildErrVerificationFailed).Scan(&rejectedID, &rejectedRef); err != nil {
 		t.Fatal(err)

@@ -1,9 +1,3 @@
-// Package imagebuild 是自定义镜像构建中与执行位置无关的受信逻辑（plan-custom-images.md 4.3、2.3、6.1）：构建上下文渲染、
-// 基础镜像拉取、产物解包、结构检查与规范化、冒烟脚本、Trivy 命令与报告解析、漏洞库下载、存储配额计算，以及构建日志的
-// 分块与掩码。
-//
-// Docker 构建机的 Node Agent 在进程内调用这些函数；K8s 构建机（CI7a）在构建 Pod 的受信容器中运行
-// opengent-operator build-step prepare|check|publish（镜像与 Operator 相同，见 step.go），令牌只挂载进这些容器。
 package imagebuild
 
 import (
@@ -34,30 +28,25 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-// DefaultBuildKitImage 是构建使用的 rootless BuildKit 镜像（与 nodeagent.DefaultBuildKitImage 相同，测试核对两者一致）。
+// 须与 nodeagent.DefaultBuildKitImage 保持一致（由单测核对）。
 const DefaultBuildKitImage = "moby/buildkit:v0.25.1-rootless@sha256:0c0ce4929976ace509f7a53878303504b2de8857829aea4932af9f7325a30f51"
 
-// Failure 是受信步骤判定的构建结果（失败或拒绝），Phase 为 failed / rejected，Code 为 custom_image_builds.error_code。
 type Failure struct {
 	Phase, Code, Message string
 }
 
-// Error 返回构建失败的错误码与原因，供步骤结果上报使用。
 func (f *Failure) Error() string { return f.Code + ": " + f.Message }
 
-// Fail 返回一个构建失败。
 func Fail(phase, code, format string, args ...any) error {
 	return &Failure{Phase: phase, Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// RenderContext 用与控制面相同的渲染函数把规范写成构建上下文（Dockerfile、files/、环境变量脚本），并核对 Dockerfile 的
-// SHA-256 与修订一致。
 func RenderContext(spec []byte, dockerfileSHA256, dir string) error {
 	s, err := domain.ParseCustomImageSpec(spec)
 	if err != nil {
 		return Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "invalid spec: %v", err)
 	}
-	// 疑似密钥只按总要检测的范围（文件内容）核对：环境变量值与构建命令的检测是租户策略（第 52 项），已由控制面执行。
+	// 兜底扫描文件；环境变量与命令的密钥检测已由控制面按租户策略执行。
 	rendered, _, err := domain.RenderCustomImageWith(s, domain.SecretScanFilesOnly)
 	if err != nil {
 		return Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "render spec: %v", err)
@@ -84,8 +73,7 @@ func RenderContext(spec []byte, dockerfileSHA256, dir string) error {
 			return err
 		}
 	}
-	// 目录一律 0755：K8s 的 emptyDir 带 fsGroup 时根目录有 setgid 位，新建的子目录会继承它，而 COPY 保留目录权限，产物中
-	// /etc 等目录的权限会因此与基础镜像不同（结构检查拒绝）。
+	// 目录统一 0755：K8s emptyDir 带 fsGroup 会使子目录继承 setgid 位，导致 COPY 产物目录权限偏离基础镜像而被拒。
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return err
@@ -94,14 +82,10 @@ func RenderContext(spec []byte, dockerfileSHA256, dir string) error {
 	})
 }
 
-// Registry 是访问镜像仓库的参数。
 type Registry struct {
-	// Token 是仓库 bearer 令牌（平台仓库的拉取或单仓库推送令牌）；为空时匿名访问。
 	Token string
-	// Proxy 是出站代理的 CONNECT 地址（host:port）：K8s 构建 Pod 只能经出站代理访问外部，受信步骤对每个连接发起
-	// CONNECT（代理按 Pod 地址套用本次构建的规则）。为空时直连。
-	Proxy string
-	// Transport 用于测试注入；设置后忽略 Proxy。
+	// 出站代理 CONNECT 地址（K8s 构建 Pod 只能经代理访问外部）；为空直连。
+	Proxy     string
 	Transport http.RoundTripper
 }
 
@@ -123,15 +107,14 @@ func (r Registry) options(ctx context.Context) []remote.Option {
 	return opts
 }
 
-// DialConnect 经 HTTP CONNECT 代理连到 addr（host:port）。出站代理只支持 CONNECT（不转发绝对形式的 HTTP 请求），因此
-// http 与 https 仓库都走隧道。
+// 出站代理仅支持 CONNECT（不转发绝对形式 HTTP），http/https 仓库均走隧道。
 func DialConnect(ctx context.Context, proxy, addr string) (net.Conn, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", proxy)
 	if err != nil {
 		return nil, fmt.Errorf("connect to the egress proxy: %w", err)
 	}
-	// DialContext 只管建连；CONNECT 握手期间的取消还需要中断阻塞读写。
+	// DialContext 只管建连；CONNECT 握手期间的取消须靠关连接中断阻塞读写。
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	if dl, ok := ctx.Deadline(); ok {
@@ -173,10 +156,8 @@ type bufferedConn struct {
 	r *bufio.Reader
 }
 
-// Read 先返回 CONNECT 响应后已缓冲的隧道数据。
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
-// Base 是基础镜像（Runtime 镜像，指定架构）的 manifest digest 与层。
 type Base struct {
 	Digest string
 	Layers []string
@@ -210,13 +191,12 @@ func baseImage(ctx context.Context, ref, platform string, reg Registry) (v1.Imag
 	return img, out, nil
 }
 
-// BaseLayers 只读取基础镜像的 manifest（publish 不信任构建工作目录中的副本，向仓库重新读取）。
+// publish 不信任构建工作目录副本，须向仓库重新读取基础镜像 manifest。
 func BaseLayers(ctx context.Context, ref, platform string, reg Registry) (Base, error) {
 	_, b, err := baseImage(ctx, ref, platform, reg)
 	return b, err
 }
 
-// PullBase 按 digest 拉取基础镜像（指定架构）为 dir 中的 OCI layout。
 func PullBase(ctx context.Context, ref, platform string, reg Registry, dir string) (Base, error) {
 	img, b, err := baseImage(ctx, ref, platform, reg)
 	if err != nil {
@@ -232,15 +212,12 @@ func PullBase(ctx context.Context, ref, platform string, reg Registry, dir strin
 	return b, nil
 }
 
-// Layer 是产物的一层。
 type Layer struct {
 	Digest string `json:"digest"`
 	Size   int64  `json:"size"`
-	// Base 表示该层属于基础镜像（Runtime）。
-	Base bool `json:"base"`
+	Base   bool   `json:"base"`
 }
 
-// Redact 把 s 中出现的令牌替换为 [redacted]（不足 8 个字符的值不替换，避免误伤普通文本）。
 func Redact(s string, secrets ...string) string {
 	for _, sec := range secrets {
 		if len(sec) >= 8 {
@@ -250,12 +227,9 @@ func Redact(s string, secrets ...string) string {
 	return s
 }
 
-// ErrOutputTooLarge 表示产物超过大小上限。
 var ErrOutputTooLarge = errors.New("build output is too large")
 
-// ExtractOCILayout 把构建产物（OCI layout 的 tar，内容来自不可信的构建步骤）解包到 dir：只接受 oci-layout、index.json
-// 与 blobs/sha256/<摘要> 下的普通文件，拒绝路径穿越、链接与设备文件，总大小不超过 limit（0 表示不限）。与
-// docker.ExtractOCILayout 规则相同。
+// 按白名单（oci-layout、index.json、blobs/sha256/* 普通文件）解包不可信构建产物。
 func ExtractOCILayout(r io.Reader, dir string, limit int64) error {
 	if err := os.MkdirAll(filepath.Join(dir, "blobs", "sha256"), 0o700); err != nil {
 		return err

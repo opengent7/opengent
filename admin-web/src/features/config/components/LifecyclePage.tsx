@@ -51,7 +51,6 @@ type Level = "project" | "target" | "instance_class";
 const LEVELS: Level[] = ["project", "target", "instance_class"];
 type TenantScopedProps = { tenant: string };
 
-/** 生命周期策略（需求文档 §10.2.7、§5.3.6）：租户层、项目 / 机器 / 规格层覆盖、生效策略预览。 */
 export function LifecyclePage({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "nav"]);
   return (

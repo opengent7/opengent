@@ -45,21 +45,15 @@ func (r *phase2Routes) ModelCredential(_ context.Context, _, _, accountID string
 	return modelgateway.Credential{Value: mgKeyB}, nil
 }
 
-// TestModelGatewayPhase2MetadataAndFailover verifies:
-//   - Pre-first-byte empty reply on candidate 1 fails over cleanly to candidate 2
-//   - Native upstream request-id header is persisted to FinalAttempt.BackendTraceID (D-076/D-122)
-//   - usage.server_tool_use.web_search_requests is persisted to ModelRequestEvent.WebSearchRequests
 func TestModelGatewayPhase2MetadataAndFailover(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Api-Key") == mgKeyA {
-			// Candidate 1 returns an immediate empty stream before first byte.
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.Header().Set("request-id", "req_empty_a")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
 			return
 		}
-		// Candidate 2 succeeds with request-id and native server_tool_use.web_search_requests.
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("request-id", "req_ok_b_987")
 		w.WriteHeader(http.StatusOK)
@@ -115,9 +109,6 @@ func TestModelGatewayPhase2MetadataAndFailover(t *testing.T) {
 	assertNoLeak(t, e, ev)
 }
 
-// TestModelGatewayPhase2LoopGuardLedger verifies that when LoopGuard is enabled on the tenant route,
-// a runaway loop terminates with status=failed, error_class=loop_detected, partial token billing
-// preserved, and zero reply text leaked into logs or events.
 func TestModelGatewayPhase2LoopGuardLedger(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)

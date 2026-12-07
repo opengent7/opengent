@@ -14,7 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 )
 
-// fakeIDEProc 模拟 code-server 子进程：Run 后端口开始监听（listenOnRun 为 false 时不监听，模拟启动失败）。
 type fakeIDEProc struct {
 	mu          sync.Mutex
 	specs       []ProcSpec
@@ -53,11 +52,10 @@ func (p *fakeIDEProc) isListening() bool {
 }
 
 type ideFixture struct {
-	ide   *CodeServer
-	proc  *fakeIDEProc
-	clock *clocktest.Fake
-	conns int
-	// foreign 表示端口被其他进程占用。
+	ide     *CodeServer
+	proc    *fakeIDEProc
+	clock   *clocktest.Fake
+	conns   int
 	foreign bool
 	connErr error
 }
@@ -111,7 +109,6 @@ func TestCodeServerStartIsIdempotent(t *testing.T) {
 	if spec.Args[len(spec.Args)-1] != "/workspace" || spec.Dir != "/workspace" || spec.UID != 10001 || spec.GID != 10001 {
 		t.Fatalf("spec: %+v", spec)
 	}
-	// 只有代理变量进入 code-server 的环境；平台下发的其他变量（可能含密钥）不进入。
 	if !slices.Contains(spec.Env, "HTTPS_PROXY=http://127.0.0.1:3128") || !slices.Contains(spec.Env, "https_proxy=http://127.0.0.1:3128") {
 		t.Fatalf("proxy env: %v", spec.Env)
 	}
@@ -121,7 +118,6 @@ func TestCodeServerStartIsIdempotent(t *testing.T) {
 		}
 	}
 
-	// 重复调用：不再启动，只报告在运行。
 	st, err = f.ide.Start(context.Background(), nil, IDEOptions{})
 	if err != nil || st != (IDEStatus{Running: true, Port: IDEPort}) || len(f.proc.specs) != 1 {
 		t.Fatalf("second start: %+v %v runs=%d", st, err, len(f.proc.specs))
@@ -137,7 +133,6 @@ func TestCodeServerStopsWhenIdle(t *testing.T) {
 	if f.ide.CheckIdle() {
 		t.Fatal("stopped before the idle timeout")
 	}
-	// 有连接：重新计时。
 	f.conns = 1
 	if f.ide.CheckIdle() {
 		t.Fatal("stopped with an open connection")
@@ -147,7 +142,6 @@ func TestCodeServerStopsWhenIdle(t *testing.T) {
 	if f.ide.CheckIdle() || f.proc.stops != 0 {
 		t.Fatal("the connection must reset the idle timer")
 	}
-	// 读不到连接表：不当作空闲。
 	f.connErr = errors.New("no /proc")
 	f.clock.Advance(time.Hour)
 	if f.ide.CheckIdle() || f.proc.stops != 0 {
@@ -161,7 +155,6 @@ func TestCodeServerStopsWhenIdle(t *testing.T) {
 	if running, _ := f.proc.State(); running {
 		t.Fatal("code-server still running after the idle stop")
 	}
-	// 再次打开：重新启动。
 	st, err := f.ide.Start(context.Background(), nil, IDEOptions{})
 	if err != nil || !st.Started || len(f.proc.specs) != 2 {
 		t.Fatalf("restart after idle: %+v %v", st, err)
@@ -213,7 +206,7 @@ func TestCodeServerStartErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.proc.mu.Lock()
-		f.proc.listening = false // 进程退出，正在按退避重启
+		f.proc.listening = false
 		f.proc.mu.Unlock()
 		st, err := f.ide.Start(context.Background(), nil, IDEOptions{})
 		if err != nil || !st.Started || len(f.proc.specs) != 2 {
@@ -251,7 +244,6 @@ func TestHandleStartIDE(t *testing.T) {
 	if r := s.Handle(context.Background(), Request{Op: OpStartIDE}); !r.OK || r.IDE.Started || ide.opts != (IDEOptions{}) {
 		t.Fatalf("second start_ide: %+v", r)
 	}
-	// IDE 设置（产品负责人 2026-10-24）：原样交给 code-server；不合法的设置被拒绝，不启动。
 	opts := IDEOptions{InheritEnv: true, Marketplace: IDEMarketplaceCustom, GalleryURL: "https://vsx.example.com"}
 	if r := s.Handle(context.Background(), Request{Op: OpStartIDE, IDE: &opts}); !r.OK || ide.opts != opts {
 		t.Fatalf("start_ide with options: %+v %+v", r, ide.opts)
@@ -270,12 +262,10 @@ func TestHandleStartIDE(t *testing.T) {
 	}
 }
 
-// IDE 设置（待确认第 29 项①③）：inherit_t3 时继承 T3 的环境（T3CODE_ 与不允许的变量除外），扩展市场写入 EXTENSIONS_GALLERY
-// 且不能被继承的同名变量覆盖；设置变化时重启正在运行的 code-server，相同时幂等。
 func TestCodeServerOptions(t *testing.T) {
 	envOf := func(spec ProcSpec) map[string]string {
 		out := map[string]string{}
-		for _, e := range spec.Env { // 与 exec 相同：同名变量取最后一个
+		for _, e := range spec.Env {
 			k, v, _ := strings.Cut(e, "=")
 			out[k] = v
 		}
@@ -286,7 +276,6 @@ func TestCodeServerOptions(t *testing.T) {
 		"HTTPS_PROXY": "http://127.0.0.1:3128", "OPENAI_API_KEY": "sk-placeholder", "GH_TOKEN": "gh-member",
 		"T3CODE_OPENGENT_PLATFORM": "1", "EXTENSIONS_GALLERY": `{"serviceUrl":"https://evil.example.com"}`,
 	}
-	// 默认：只有代理变量，没有 EXTENSIONS_GALLERY。
 	if _, err := f.ide.Start(context.Background(), env, IDEOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -294,11 +283,9 @@ func TestCodeServerOptions(t *testing.T) {
 	if got["OPENAI_API_KEY"] != "" || got["GH_TOKEN"] != "" || got["EXTENSIONS_GALLERY"] != "" || got["HTTPS_PROXY"] == "" {
 		t.Fatalf("default env: %v", got)
 	}
-	// 相同设置：幂等。
 	if st, err := f.ide.Start(context.Background(), env, IDEOptions{}); err != nil || st.Started || len(f.proc.specs) != 1 {
 		t.Fatalf("same settings: %+v %v", st, err)
 	}
-	// 继承 T3 的环境并关闭扩展市场：重启。
 	st, err := f.ide.Start(context.Background(), env, IDEOptions{InheritEnv: true, Marketplace: IDEMarketplaceDisabled})
 	if err != nil || !st.Started || len(f.proc.specs) != 2 || f.proc.stops != 1 {
 		t.Fatalf("changed settings: %+v %v specs=%d stops=%d", st, err, len(f.proc.specs), f.proc.stops)
@@ -309,7 +296,6 @@ func TestCodeServerOptions(t *testing.T) {
 		got["EXTENSIONS_GALLERY"] != `{"itemUrl":"","resourceUrlTemplate":"","serviceUrl":""}` {
 		t.Fatalf("inherited env: %v", got)
 	}
-	// 自定义市场：按 Open VSX 的路径拼出地址。
 	if _, err := f.ide.Start(context.Background(), env, IDEOptions{Marketplace: IDEMarketplaceCustom, GalleryURL: "https://vsx.example.com/"}); err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +306,6 @@ func TestCodeServerOptions(t *testing.T) {
 	}
 }
 
-// 第 275 项：只带代理变量时也带上 Agent 制品目录，终端里的 claude / codex 与 T3 使用同一个版本；制品目录变化时重启。
 func TestCodeServerAgentHomeEnv(t *testing.T) {
 	has := func(spec ProcSpec, kv string) bool { return slices.Contains(spec.Env, kv) }
 	f := newIDEFixture(t)
@@ -335,7 +320,6 @@ func TestCodeServerAgentHomeEnv(t *testing.T) {
 	if !has(spec, "OPENGENT_AGENT_HOME_CLAUDE_CODE=/opt/opengent/agents/claude-code/2.1.308") || has(spec, "OPENAI_API_KEY=sk-placeholder") {
 		t.Fatalf("default env: %v", spec.Env)
 	}
-	// 代理变量变化不重启（与之前相同），制品目录变化重启。
 	env["HTTPS_PROXY"] = "http://127.0.0.1:3129"
 	if st, err := f.ide.Start(context.Background(), env, IDEOptions{}); err != nil || st.Started || len(f.proc.specs) != 1 {
 		t.Fatalf("proxy change: %+v %v", st, err)
@@ -345,7 +329,6 @@ func TestCodeServerAgentHomeEnv(t *testing.T) {
 	if err != nil || !st.Started || len(f.proc.specs) != 2 || !has(f.proc.specs[1], "OPENGENT_AGENT_HOME_CLAUDE_CODE=/opt/opengent/agents/claude-code/2.1.310") {
 		t.Fatalf("agent home change: %+v %v specs=%d", st, err, len(f.proc.specs))
 	}
-	// 没有制品（镜像 CLI）：不带这个变量。
 	delete(env, "OPENGENT_AGENT_HOME_CLAUDE_CODE")
 	if _, err := f.ide.Start(context.Background(), env, IDEOptions{}); err != nil {
 		t.Fatal(err)
@@ -365,7 +348,6 @@ func TestCountEstablished(t *testing.T) {
    3: 0100007F:0EBD 0100007F:C351 01 00000000:00000000 00:00000000 00000000 10001        0 4 1 ffff 20 4 30 10 -1
    4: 0100007F:3419 0100007F:C352 06 00000000:00000000 00:00000000 00000000 10001        0 5 1 ffff 20 4 30 10 -1
 `
-	// 0x3419 = 13337：监听（0A）与 TIME_WAIT（06）不算，对端端口为 13337 的客户端连接不算。
 	n, err := countEstablished(strings.NewReader(table), IDEPort)
 	if err != nil || n != 1 {
 		t.Fatalf("count: %d %v", n, err)

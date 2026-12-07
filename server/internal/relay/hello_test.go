@@ -13,7 +13,6 @@ import (
 
 const testServerName = "tunnel.example.com"
 
-// recordingConn 记录写出的全部字节。
 type recordingConn struct {
 	net.Conn
 	mu  sync.Mutex
@@ -33,7 +32,6 @@ func (c *recordingConn) written() []byte {
 	return bytes.Clone(c.out.Bytes())
 }
 
-// helloFrom 让 crypto/tls 客户端发起握手，返回中继侧读到的结果与客户端实际写出的字节。
 func helloFrom(t *testing.T, cfg *tls.Config, maxBytes int) (*helloInfo, []byte, []byte, error) {
 	t.Helper()
 	client, server := net.Pipe()
@@ -64,7 +62,6 @@ func TestReadClientHelloAcceptsTLS13AndReplaysBytesExactly(t *testing.T) {
 	if raw[0] != 0x16 {
 		t.Fatalf("first byte must be a TLS handshake record, got %#x", raw[0])
 	}
-	// SNI 不区分大小写。
 	if err := info.check("TUNNEL.example.com", true); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +123,6 @@ func TestReadClientHelloRejectsNonTLSTimeoutAndOversize(t *testing.T) {
 		client, server := net.Pipe()
 		defer func() { _ = client.Close() }()
 		go func() {
-			// 握手记录头声明 16 KiB，随后持续发送：超过 max_hello_bytes 时立即拒绝，不等读完。
 			_, _ = client.Write([]byte{0x16, 0x03, 0x01, 0x40, 0x00})
 			_, _ = client.Write(make([]byte, 16*1024))
 		}()
@@ -138,14 +134,12 @@ func TestReadClientHelloRejectsNonTLSTimeoutAndOversize(t *testing.T) {
 	})
 }
 
-// 中继在检查阶段从不向沙箱写任何字节（包括 crypto/tls 的告警）。
 func TestReadClientHelloNeverWrites(t *testing.T) {
 	for _, cfg := range []*tls.Config{clientConfig(testServerName, "h2"), clientConfig("evil.example.com")} {
 		client, server := net.Pipe()
 		go func() { _ = tls.Client(client, cfg).Handshake() }()
 		got := make(chan []byte, 1)
 		readSide, writeSide := net.Pipe()
-		// 把服务端连接的写入方向接到另一条管道上，记录中继是否写出任何字节。
 		probe := &writeProbe{Conn: server, w: writeSide}
 		go func() { b, _ := io.ReadAll(readSide); got <- b }()
 		_ = server.SetReadDeadline(time.Now().Add(time.Second))

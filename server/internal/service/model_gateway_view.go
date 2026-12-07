@@ -8,11 +8,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 本文件是模型网关（供应商配置与外部连接、账户、模型目录、异步操作、模型供应商、路由组、虚拟 Key）返回给 HTTP 层的视图
-// （AGENTS.md §3.2：handler 不依赖 store 的行类型）。时间为 UTC；可空的 ID 与文本以空字符串表示没有。视图不含凭据：
-// 只有 API 已返回的末 4 位，没有加密的 Key、密钥 ID 与主机密钥。
+// 严禁暴露加密 Key、密钥 ID 或主机密钥（仅限末 4 位）。
 
-// GatewayProvider 是供应商配置或外部连接（不含凭据，只有末 4 位）。
 type GatewayProvider struct {
 	ID                        string
 	PluginKey                 string
@@ -78,7 +75,6 @@ func newGatewayProvider(p sqlc.ModelGatewayProvider, inferenceLast4, managementL
 	}
 }
 
-// GatewayAccount 是账户（不含凭据，只有末 4 位）。
 type GatewayAccount struct {
 	ID                 string
 	ProviderID         string
@@ -87,13 +83,11 @@ type GatewayAccount struct {
 	Status             string
 	ExternalAccountRef string
 	CredentialLast4    string
-	// Limits 是账户的调度限制；其中为 nil 的字段使用配置的默认值。
-	Limits     domain.AccountLimits
-	ObservedAt *time.Time
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	Limits             domain.AccountLimits
+	ObservedAt         *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 
-	// row 是原始行，供 service 内部继续使用（例如凭据的密钥 ID），不暴露给 handler。
 	row sqlc.ModelGatewayAccount
 }
 
@@ -107,8 +101,6 @@ func newGatewayAccount(a sqlc.ModelGatewayAccount, credentialLast4 string) *Gate
 	}
 }
 
-// CatalogEntryView 是模型目录条目。ContextTokens 为 nil 表示未知；Price 为 nil 表示没有价格（或保存的价格无法解析）；
-// DisabledReason 与 DisabledAt 只在条目被停用且有原因时给出。
 type CatalogEntryView struct {
 	ID              string
 	ProviderID      string
@@ -149,7 +141,6 @@ func newCatalogEntryView(e sqlc.ModelCatalogEntry) CatalogEntryView {
 	return v
 }
 
-// GatewayOperationView 是模型网关的异步操作。
 type GatewayOperationView struct {
 	ID         string
 	ProviderID string
@@ -169,7 +160,6 @@ func newGatewayOperationView(op sqlc.ModelGatewayOperation) GatewayOperationView
 	}
 }
 
-// ModelProviderLastTest 是保存的最近一次连通性测试结果。
 type ModelProviderLastTest struct {
 	OK         bool
 	ErrorClass string
@@ -178,7 +168,6 @@ type ModelProviderLastTest struct {
 	CheckedAt  time.Time
 }
 
-// ModelProvider 是模型供应商（不含加密的 API Key）。
 type ModelProvider struct {
 	ID                string
 	Type              string
@@ -188,12 +177,10 @@ type ModelProvider struct {
 	SecretID          string
 	AllowedProjectIDs []string
 	CredentialMode    string
-	// KeyLast4 是引用的密钥的末 4 位。
-	KeyLast4 string
-	// LastTest 为 nil 表示没有保存的测试结果。
-	LastTest  *ModelProviderLastTest
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	KeyLast4          string
+	LastTest          *ModelProviderLastTest
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 func newModelProvider(p sqlc.ModelProvider, models []domain.ProviderModel, keyLast4 string) *ModelProvider {
@@ -211,7 +198,6 @@ func newModelProvider(p sqlc.ModelProvider, models []domain.ProviderModel, keyLa
 	return v
 }
 
-// RouteGroup 是路由组与其草稿成员。PublishedRevisionID 为空表示没有发布版本（此时 PublishedAt 为 nil）。
 type RouteGroup struct {
 	ID                    string
 	Name                  string
@@ -266,7 +252,6 @@ func newRouteGroup(g sqlc.ModelRouteGroup, members []domain.RouteMember) *RouteG
 	return v
 }
 
-// RouteRevision 是路由组的一个发布版本。
 type RouteRevision struct {
 	ID                   string
 	RouteGroupID         string
@@ -281,8 +266,7 @@ type RouteRevision struct {
 	ContentRouting       *domain.ContentRoutingPolicy
 	PublishedBy          string
 	PublishedAt          time.Time
-	// ActiveContinuations 是仍有效、绑定到这个版本的 continuation 数（第 189 项）；为 nil 时不返回（发布接口）。
-	ActiveContinuations *int64
+	ActiveContinuations  *int64
 }
 
 func newRouteRevision(r sqlc.ModelRouteRevision, snap domain.RouteStrategySnapshot, members []domain.RouteMember) *RouteRevision {
@@ -295,7 +279,6 @@ func newRouteRevision(r sqlc.ModelRouteRevision, snap domain.RouteStrategySnapsh
 	}
 }
 
-// ModelVirtualKeyView 是虚拟 Key（不含令牌与其哈希）；Status 按当前时间计算。InstanceID 与 RevokedReason 为空表示没有。
 type ModelVirtualKeyView struct {
 	ID            string
 	UserID        string

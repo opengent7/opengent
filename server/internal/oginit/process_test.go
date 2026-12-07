@@ -49,7 +49,6 @@ func TestCopyProcessOutputFiltersCredentials(t *testing.T) {
 	require.NoError(t, copyProcessOutput(strings.NewReader(""), io.Discard, nil))
 }
 
-// 每次启动尝试前都执行 BeforeStart（监管循环的自动重启同样经过 runOnce）；失败时不启动进程。
 func TestRunOnceCallsBeforeStartEveryAttempt(t *testing.T) {
 	p := NewProc("t3", io.Discard, quiet)
 	calls := 0
@@ -63,13 +62,12 @@ func TestRunOnceCallsBeforeStartEveryAttempt(t *testing.T) {
 	require.ErrorIs(t, p.runOnce(0, spec), prepErr)
 }
 
-// Stop 不等待进行中的启动准备（它可能以 og-init 无权终止的身份运行）；准备随后返回时看到代数已过期，不启动进程。
 func TestStopDoesNotWaitForLaunchPreparation(t *testing.T) {
 	p := NewProc("t3", io.Discard, quiet)
 	entered, release := make(chan struct{}), make(chan struct{})
 	spec := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "sleep 30"}, BeforeStart: func(context.Context) error {
 		close(entered)
-		<-release // 模拟不响应取消的写入
+		<-release
 		return nil
 	}}
 	done := make(chan error, 1)
@@ -89,7 +87,6 @@ func TestStopDoesNotWaitForLaunchPreparation(t *testing.T) {
 	require.Nil(t, p.cmd, "no process may start after Stop")
 }
 
-// 旧的 Stop 只终止它取走的进程：在它释放锁之后登记的新一代进程不受影响。stopHook 让新一代恰好在这个窗口内登记。
 func TestStopDoesNotKillNextGeneration(t *testing.T) {
 	uid, gid := uint32(os.Getuid()), uint32(os.Getgid()) //nolint:gosec // 测试进程的 uid / gid
 	probe := exec.Command("/bin/sh", "-c", "exit 0")

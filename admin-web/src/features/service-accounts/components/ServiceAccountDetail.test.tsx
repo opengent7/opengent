@@ -79,7 +79,6 @@ it("shows keys masked and links to the account's audit trail", async () => {
   const { get, listKeys, onClose } = setup();
 
   expect(await screen.findByRole("heading", { name: "ci-bot" })).toBeVisible();
-  // 没有描述时用 Key 的说明代替。
   expect(screen.getByText("为系统集成生成 Key。每个 Key 仅显示一次。")).toBeVisible();
   const row = (await screen.findByText("deploy")).closest("tr")!;
   expect(within(row).getByText("ogk_ab…wxyz")).toBeVisible();
@@ -128,7 +127,6 @@ it("generates a key, shows the secret once and keeps it out of the query cache",
     headers: TENANT_HEADER,
     body: { name: "release", expires_in_days: 90 },
   });
-  // Key 数量与列表都要刷新。
   await waitFor(() => expect(listKeys).toHaveBeenCalledTimes(2));
   expect(
     JSON.stringify(
@@ -188,7 +186,6 @@ it("offers a retry when the account fails to load and keeps key issuing disabled
 
   expect(await screen.findByRole("alert")).toHaveTextContent("req_sa");
   expect(screen.queryByText("Untranslated server error")).not.toBeInTheDocument();
-  // 账号状态未知时不发新 Key。
   expect(screen.getByRole("heading", { name: "服务账号详情" })).toBeVisible();
   expect(screen.getByRole("button", { name: "生成 Key" })).toBeDisabled();
 

@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider"
 )
 
-// 测试用的平台能力（plan-m7-sandbox-drivers.md 5.2 的各列）。
 var (
 	specE2B = provider.EgressSpec{
 		Domains: true, Wildcards: true, DomainPorts: []uint16{80, 443}, PlainHTTP: true, DenyCIDRs: true,
@@ -23,7 +22,6 @@ var (
 	specDaytona = provider.EgressSpec{
 		Domains: true, Wildcards: true, WildcardIncludesApex: true, PlainHTTP: true, PrivateDenied: true, MaxDomains: 100, MaxRules: 110,
 	}
-	// specFull 有域名拒绝且拒绝优先（OpenSandbox / SPACE 一类）。
 	specFull = provider.EgressSpec{
 		Domains: true, Wildcards: true, DomainPorts: []uint16{80, 443}, PlainHTTP: true, IPv6: true, DenyCIDRs: true,
 		DenyDomains: true, DenyOverridesAllow: true,
@@ -56,10 +54,10 @@ func lossCodes(ls []EgressLoss) map[string]EgressLoss {
 func TestTranslatePlatformEgress(t *testing.T) {
 	type want struct {
 		allow       []string
-		denyCIDRs   []string // 只检查包含
+		denyCIDRs   []string
 		denyDomains []string
-		losses      map[string][]string // 代码 → 规则；nil 值只检查代码存在
-		dropped     []string            // 应为 Dropped 的损失代码
+		losses      map[string][]string
+		dropped     []string
 		noLosses    bool
 		err         error
 	}
@@ -297,7 +295,6 @@ func TestTranslatePlatformEgress(t *testing.T) {
 	}
 }
 
-// assertRedLine 检查翻译结果不放行任何元数据地址或主机名（AGENTS.md §3.6）。
 func assertRedLine(t *testing.T, got provider.NativeEgress, spec provider.EgressSpec) {
 	t.Helper()
 	for _, d := range got.AllowDomains {

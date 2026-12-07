@@ -1,9 +1,5 @@
 //go:build integration
 
-// K8s / K3s 构建机（自定义镜像 CI7a）：资源池中的 kubernetes 目标设为构建机后，控制面经隧道把构建派发给集群的隧道组件
-// （真实的 operator.Agent）；集群用 simulatedKubelet 代替：按调和器渲染的构建 Pod 参数运行真实的受信步骤（prepare / publish，
-// 读取隧道组件写入构建 Secret 的令牌），build 步骤由 fake 产物代替。验证：派发到 K8s 构建机、令牌只经构建 Secret 交给受信
-// 步骤、产物推送到真实 Distribution 仓库的 staging 标签、日志与阶段回报、超级管理员才能设置角色。
 package test
 
 import (
@@ -46,10 +42,7 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// simulatedKubelet 实现 operator.BuildCluster：Start 后按渲染出的 Pod 依次运行各容器——受信步骤（prepare / check / publish）
-// 是真实的 imagebuild.RunStep，build、smoke 与 scan 由 fake 代替（scan 按 critical 生成报告）——把阶段写入 ImageBuild 的状态，
-// 容器输出作为日志。卷映射为临时目录。与真实集群一样按构建 ID 区分构建：同一数据库中其他测试留下的排队构建也会派发到本
-// 构建机（与本测试的构建同时进行），这些构建（不是 tenant 的）在创建时失败，不占用构建机。
+// 拒绝非本租户遗留构建，避免共享库其他测试占用构建机。
 type simulatedKubelet struct {
 	mu       sync.Mutex
 	builds   map[string]*simulatedBuild
@@ -60,7 +53,7 @@ type simulatedKubelet struct {
 	noDB     atomic.Bool
 }
 
-// simulatedBuild 是一次构建在集群中的状态（受 simulatedKubelet.mu 保护）。
+// 字段受 simulatedKubelet.mu 保护。
 type simulatedBuild struct {
 	ib     *v1alpha1.ImageBuild
 	pod    *corev1.Pod
@@ -89,11 +82,10 @@ func (k *simulatedKubelet) Start(ctx context.Context, ib *v1alpha1.ImageBuild, i
 	}
 	k.builds[ib.Spec.BuildID] = b
 	k.mu.Unlock()
-	go k.run(context.WithoutCancel(ctx), b) // Pod 的生命周期独立于创建请求
+	go k.run(context.WithoutCancel(ctx), b)
 	return nil
 }
 
-// build 返回构建的状态快照（ImageBuild、输入与各容器的参数）。
 func (k *simulatedKubelet) build(id string) (*v1alpha1.ImageBuild, k8s.BuildInputs, map[string][]string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -179,7 +171,7 @@ func (k *simulatedKubelet) run(ctx context.Context, b *simulatedBuild) {
 			if err := k.fakeScan(dirs); err != nil {
 				k.t.Errorf("fake scan: %v", err)
 			}
-		default: // 受信步骤：真实执行，卷换成临时目录
+		default:
 			args := append(append([]string(nil), c.Args[1:]...), "--input="+dirs["input"], "--work="+dirs["work"], "--base="+dirs["base"],
 				"--checked="+dirs["checked"], "--trivy="+dirs["trivy"], "--scan="+dirs["scan"], "--scratch="+dirs["scratch"],
 				"--termination-log="+filepath.Join(root, c.Name+".termination"), "--registry-wait=0s")
@@ -201,7 +193,6 @@ func (k *simulatedKubelet) run(ctx context.Context, b *simulatedBuild) {
 	k.setStatus(b, domain.BuildBuilt, "", "", func(s *corev1.PodStatus) { s.Phase = corev1.PodSucceeded })
 }
 
-// fakeBuild 代替不可信的 build 容器：在 prepare 写出的基础镜像上追加一层，按 BuildKit 的 --output type=oci 写出 tar。
 func (k *simulatedKubelet) fakeBuild(dirs map[string]string, log io.Writer) error {
 	_, _ = fmt.Fprintf(log, "#1 [internal] load build definition from Dockerfile\n#2 RUN apt-get install postgresql-client\n")
 	digest, err := os.ReadFile(filepath.Join(dirs["base"], imagebuild.Digest)) //nolint:gosec // 测试临时目录
@@ -254,8 +245,6 @@ func (k *simulatedKubelet) fakeBuild(dirs map[string]string, log io.Writer) erro
 	return os.WriteFile(filepath.Join(dirs["work"], imagebuild.WorkOut, imagebuild.OutputFile), buf.Bytes(), 0o600)
 }
 
-// fakeScan 代替 Trivy 容器：读取 check 写出的 docker-archive，critical 时新增层（最后一层）中有一个有修复版本的 CRITICAL
-// 漏洞；基础层中总有一个（不阻断）。
 func (k *simulatedKubelet) fakeScan(dirs map[string]string) error {
 	if _, err := os.Stat(filepath.Join(dirs["trivy"], "db", "trivy.db")); err != nil || k.noDB.Load() {
 		return os.WriteFile(filepath.Join(dirs["scan"], imagebuild.ScanExit), []byte("nodb\n"), 0o600)
@@ -304,7 +293,6 @@ func (k *simulatedKubelet) Pod(_ context.Context, id string) (*corev1.Pod, error
 	return nil, nil
 }
 
-// Logs 与 kubelet 相同，从头给出容器的输出：follow 时随输出增长继续给出，容器结束且读完后 EOF；否则只给出当前的输出。
 func (k *simulatedKubelet) Logs(ctx context.Context, id, container string, follow bool) (io.ReadCloser, error) {
 	k.mu.Lock()
 	b := k.builds[id]
@@ -320,7 +308,7 @@ func (k *simulatedKubelet) Logs(ctx context.Context, id, container string, follo
 }
 
 type simulatedLogStream struct {
-	ctx       context.Context // 读取的生命周期，与真实的日志流相同
+	ctx       context.Context
 	k         *simulatedKubelet
 	b         *simulatedBuild
 	container string
@@ -376,7 +364,6 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// noInstances 让 operator.Agent 只作为构建机运行。
 type noInstances struct{}
 
 func (noInstances) Ensure(context.Context, k8s.EnsureSpec) (*v1alpha1.AgentInstance, error) {
@@ -416,7 +403,6 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.ImageBuild.Enabled = true
 		cfg.ImageBuild.RequireSandboxedBuilders = true
-		// 漏洞库在平台仓库的 platform 命名空间（控制面签发只读的 db_auth），构建 Pod 每次下载。
 		cfg.ImageBuild.TrivyDBRepository, cfg.ImageBuild.TrivyJavaDBRepository = reg.host+"/opengent/platform/trivy-db:2", ""
 		cfg.Registry = config.Registry{
 			Enabled: true, Host: reg.host, URL: "http://" + reg.host, Namespace: "opengent", Service: "opengent-registry", Issuer: "opengent",
@@ -439,7 +425,6 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 	pushTrivyDB(t, reg)
 	useDefaultRuntime(t, c, w.super, reg.host+"/opengent/platform/runtime@"+baseDigest.String())
 
-	// 构建机：资源池中的 K8s 集群；SSH 机器不能作为构建机。
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "k3s-builder-" + w.slugA, "type": "kubernetes"}, bearer(w.super), ph).str("id")
 	r := c.do(http.MethodPatch, "/targets/"+target, map[string]any{"role": "builder"}, bearer(w.super), ph)
 	expect(t, r, http.StatusOK, "")
@@ -451,7 +436,7 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 		expect(t, c.do(http.MethodPatch, "/targets/"+id, map[string]any{"role": "builder"}, bearer(w.super), ph), http.StatusBadRequest, "INVALID_ARGUMENT")
 	}
 
-	// 同一数据库中其他测试留下的构建机（隧道已断开、心跳仍在宽限期内）不参与本测试的派发；结束后本构建机同样退出。
+	// 屏蔽共享库中其他测试残留的宽限期内构建机，避免抢占派发。
 	cordonOtherBuilders := func(keep string) {
 		t.Helper()
 		if _, err := platformExec(`UPDATE target_nodes SET cordoned = true WHERE target_id <> $1 AND target_id IN (
@@ -461,7 +446,6 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 	}
 	cordonOtherBuilders(target)
 	t.Cleanup(func() { cordonOtherBuilders("") })
-	// 集群的隧道组件：真实的 operator.Agent，构建 Pod 由 simulatedKubelet 执行。
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.super), ph).str("token")
 	kubelet := &simulatedKubelet{tenant: w.tenantA, dir: t.TempDir(), t: t}
 	agent := operator.New(noInstances{}, func(context.Context) *tunnelv1.NodeInfo { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -512,7 +496,6 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 		t.Fatalf("build %s did not finish: %v", id, last.body)
 		return last
 	}
-	// 结构检查、冒烟、扫描（基础层的 CRITICAL 不阻断）后由控制面的门禁判定通过（租户公用镜像没有验证项目，跳过在线验证）。
 	r = waitBuild(build)
 	if r.str("status") != domain.BuildSucceeded || r.str("scan_status") != domain.ScanPassed || r.str("scan_db_version") == "" {
 		logs := c.do(http.MethodGet, "/custom-image-builds/"+build+"/logs", nil, bearer(w.adminA), hA)
@@ -536,7 +519,6 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 	if builderTarget != target || builderNode != e.NodeID {
 		t.Fatalf("dispatched to %s/%s, want the K8s builder %s/%s", builderTarget, builderNode, target, e.NodeID)
 	}
-	// 写入集群的期望状态：沙箱 RuntimeClass、限额、推送目标；令牌只在构建 Secret 的输入中（推送令牌只对本仓库）。
 	ib, in, argsOf := kubelet.build(build)
 	prepareArgs := strings.Join(argsOf[k8s.BuildContainerPrepare], " ")
 	if ib.Spec.RuntimeClassName != "gvisor" || ib.Spec.PushRepository != reg.host+"/"+repo || ib.Spec.Resources.CPUMillis != 2000 ||
@@ -551,7 +533,6 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 	if err := remote.Write(otherTag, baseImg, pushOnly); err == nil {
 		t.Fatal("the push token must only grant the build's repository")
 	}
-	// 日志：受信步骤与 build 的输出，令牌被掩码。
 	logs := c.do(http.MethodGet, "/custom-image-builds/"+build+"/logs", nil, bearer(w.adminA), hA)
 	var text strings.Builder
 	for _, it := range logs.body["items"].([]any) {
@@ -574,7 +555,6 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 		t.Fatal("the platform registry's vulnerability database is pulled with db_auth")
 	}
 
-	// 新增层中有修复版本的 CRITICAL：门禁阻断（产物已推送，供豁免或重新扫描）。
 	kubelet.critical.Store(true)
 	blocked := c.do(http.MethodPost, "/custom-images/"+image+":build", nil, bearer(w.adminA), hA).str("id")
 	r = waitBuild(blocked)
@@ -586,7 +566,6 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 	expect(t, r, http.StatusOK, "")
 	kubelet.critical.Store(false)
 	img2 := c.do(http.MethodPost, "/custom-images", map[string]any{"key": "tools", "name": "Tools", "spec": map[string]any{"version": 1, "apt": []string{"jq"}}}, bearer(w.adminA), hA).str("id")
-	// 漏洞库不可用：扫描失败阻断；修复后在 K8s 构建机上重新扫描（prepare → scan → publish，不构建、不推送），产物不变。
 	kubelet.noDB.Store(true)
 	failed := c.do(http.MethodPost, "/custom-images/"+img2+":build", nil, bearer(w.adminA), hA).str("id")
 	r = waitBuild(failed)
@@ -607,7 +586,6 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 	}
 }
 
-// pushTrivyDB 把一个漏洞库制品（单层：trivy.db 与 metadata.json）推送到平台仓库的 platform 命名空间。
 func pushTrivyDB(t *testing.T, reg tokenRegistry) {
 	t.Helper()
 	var buf bytes.Buffer

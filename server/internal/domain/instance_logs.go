@@ -9,13 +9,10 @@ import (
 	"unicode"
 )
 
-// InstanceLogSettings 是平台的实例日志设置（platform_settings.instance_logs，第 228 项）。零值即默认值：日志按 R12 原样返回。
 type InstanceLogSettings struct {
-	// RedactSecrets 在返回实例日志前替换格式已知的 Key 与令牌（RedactSecrets），只是尽力而为的额外一层。
 	RedactSecrets bool `json:"redact_secrets"`
 }
 
-// ParseInstanceLogSettings 解析存储的设置，缺少的键取默认值。
 func ParseInstanceLogSettings(raw []byte) (InstanceLogSettings, error) {
 	var s InstanceLogSettings
 	if len(raw) == 0 {
@@ -27,77 +24,54 @@ func ParseInstanceLogSettings(raw []byte) (InstanceLogSettings, error) {
 	return s, nil
 }
 
-// JSON 返回存储用的 JSON。
 func (s InstanceLogSettings) JSON() []byte {
-	raw, _ := json.Marshal(s) // 只含基本类型字段，不会失败
+	raw, _ := json.Marshal(s)
 	return raw
 }
 
-// RedactedMarker 替换日志中识别出的密钥。
 const RedactedMarker = "[REDACTED]"
 
-// tokenPrefix 是固定前缀格式之前允许的位置：单词边界，或紧跟在 URL 编码的字符（如 key%3Dsk-…）之后（第 333 项）——%3D 的
-// "D" 与前缀之间没有单词边界。作为第一个分组保留在输出中。
+// 匹配单词边界或 URL 编码字节（如 %3Dsk- 无 \b），作为第 1 分组保留。
 const tokenPrefix = `(\b|%[0-9A-Fa-f]{2})` //nolint:gosec // G101: a regular expression, not a credential
 
-// tok 编译带固定前缀的格式：第一个分组是 tokenPrefix（保留），第二个分组是密钥。
 func tok(pattern string) *regexp.Regexp { return regexp.MustCompile(tokenPrefix + `(` + pattern + `)`) }
 
-// secretAssignmentNames 是通用赋值规则识别的键名结尾（db_password=、"client_secret":、AWS_SECRET_ACCESS_KEY= 等）。
 const secretAssignmentNames = `[A-Za-z0-9_.\-]*(?:password|passwd|passphrase|secret|secret[_\-]?access[_\-]?key|api[_\-]?key|access[_\-]?token|auth[_\-]?token|refresh[_\-]?token|private[_\-]?key)` //nolint:gosec // G101: key names of a regular expression, not a credential
 
-// logSecretPatterns 是格式已知的 Key 与令牌（第 228、333 项）。只认带固定前缀、固定结构或明确键名的格式，避免把普通的长 ID、摘要误判为
-// 密钥；格式未知的密钥挡不住。带分组的模式只替换第二个分组（保留 "Bearer " 之类的前缀与 URL 的 "@" 之后部分，便于排障）。全部是 RE2
-// （线性时间，没有回溯）。
-//
-// 每条模式另带只用于加速、不改变结果的信息（见 secretPattern）：一个匹配必然包含的字面量锚点，以及匹配中不可能出现的分隔字符——
-// 正则只在含锚点的分段上运行，日志行通常一条正则都不用跑。
+// 仅匹配有前缀/结构/键名的已知密钥（防误伤长 ID）；带分组模式仅替换第 2 分组，保留第 1/3 分组。
 var logSecretPatterns = []secretPattern{
-	// Anthropic、OpenAI（含 sk-proj- / sk-svcacct- / sk-admin-）以及沿用 sk- 前缀的兼容供应商。
 	{re: tok(`sk-[A-Za-z0-9][A-Za-z0-9_\-]{19,}`), anchors: []string{"sk-"}, stops: &tokenStops},
-	// GitHub 令牌。
 	{
 		re:      tok(`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}`),
 		anchors: []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}, stops: &tokenStops,
 	},
-	// GitLab 个人令牌。
 	{re: tok(`glpat-[A-Za-z0-9_\-]{20,}`), anchors: []string{"glpat-"}, stops: &tokenStops},
-	// AWS 访问密钥 ID。
 	{re: regexp.MustCompile(tokenPrefix + `((?:AKIA|ASIA)[0-9A-Z]{16})\b`), anchors: []string{"AKIA", "ASIA"}, stops: &tokenStops},
-	// Google API Key。
 	{re: tok(`AIza[0-9A-Za-z_\-]{35}`), anchors: []string{"AIza"}, stops: &tokenStops},
-	// Slack 令牌。
 	{re: tok(`xox[abposr]-[A-Za-z0-9\-]{10,}`), anchors: []string{"xox"}, stops: &tokenStops},
-	// Hugging Face 令牌。
 	{re: tok(`hf_[A-Za-z0-9]{30,}`), anchors: []string{"hf_"}, stops: &tokenStops},
-	// JWT（三段 base64url，前两段以 eyJ 开头）。
 	{re: tok(`eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`), anchors: []string{"eyJ"}, stops: &tokenStops},
-	// OpenGent 的模型 API Key（ogvk.<key_id>.<secret>）与不透明令牌（ogt_、ogr_、ogi_、ogn_、ogs_、ogsa_、ogv_）。
 	{re: tok(`ogvk\.[A-Za-z0-9_]+\.[A-Za-z0-9_\-]{20,}`), anchors: []string{"ogvk."}, stops: &tokenStops},
 	{
 		re:      tok(`og(?:t|r|i|n|s|sa|v)_[A-Za-z0-9_\-]{20,}`),
 		anchors: []string{"ogt_", "ogr_", "ogi_", "ogn_", "ogs_", "ogsa_", "ogv_"}, stops: &tokenStops,
 	},
-	// npm 令牌与 .npmrc 的 _authToken。
 	{re: regexp.MustCompile(tokenPrefix + `(npm_[A-Za-z0-9]{36})\b`), anchors: []string{"npm_"}, stops: &tokenStops},
 	{re: regexp.MustCompile(`(_authToken\s*=\s*)([^\s"']+)`), anchors: []string{"_authToken"}, requires: "="},
-	// Authorization 头里的 Bearer / Basic 凭据（任意格式）。
 	{
 		re:      regexp.MustCompile(`(?i)(\b(?:bearer|basic)\s+)([A-Za-z0-9._~+/\-]{16,}=*)`),
 		anchors: []string{"bearer", "basic"}, fold: true, stops: stopsExcept(reSpace + `._~+/-=`),
 	},
-	// Authorization 头的其他写法：Token / Digest / ApiKey 等方案或没有方案（第 333 项）；已替换的 Bearer / Basic 不再匹配。
+	// 须排在 Bearer/Basic 之后，且跳过已替换为 [REDACTED] 的值。
 	{
 		re:      regexp.MustCompile(`(?i)(\bauthorization["']?\s*[:=]\s*["']?(?:[A-Za-z][A-Za-z0-9\-]*\s+)?)([A-Za-z0-9._~+/\-]{16,}=*)`),
 		anchors: []string{"authorization"}, fold: true, stops: stopsExcept(reSpace + `"':=._~+/-`),
 	},
-	// AWS Secret Access Key（环境变量、凭据文件与 JSON 中的 aws_secret_access_key / SecretAccessKey 后的 40 个字符，第 333 项）。
 	{
 		re:      regexp.MustCompile(`(?i)((?:aws_?)?secret_?access_?key["']?\s*[:=]\s*["']?)([A-Za-z0-9/+=]{40})`),
 		anchors: []string{"secret"}, fold: true, stops: stopsExcept(reSpace + `"':=/+`),
 	},
-	// 通用的密码 / 密钥赋值（第 333 项）：name=value（值到空白、引号、&、逗号或分号为止）与 JSON 的 "name": "value"。
-	// 值以 "[" 开头时不匹配（已被前面的规则替换为标记）。
+	// 跳过 "[" 开头的值，避免重复匹配 [REDACTED]。
 	{
 		re:      regexp.MustCompile(`(?i)(\b` + secretAssignmentNames + `\s*=\s*["']?)([^\s"'&,;\[][^\s"'&,;]*)`),
 		anchors: secretAssignmentAnchors, fold: true, requires: "=", segment: assignmentSegment,
@@ -106,25 +80,16 @@ var logSecretPatterns = []secretPattern{
 		re:      regexp.MustCompile(`(?i)("` + secretAssignmentNames + `"\s*:\s*")((?:[^"\\\[]|\\.)(?:[^"\\]|\\.)*)`),
 		anchors: secretAssignmentAnchors, fold: true, requires: `"`, segment: jsonAssignmentSegment,
 	},
-	// URL 中的密码（scheme://user:password@host）。
 	{re: regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.\-]*://[^/\s:@]+:)([^/\s@]+)(@)`), anchors: []string{"://"}, requires: "@", stops: &spaceStops},
-	// PEM 私钥块：同一行内（JSON 中以 \n 转义的整块）替换到结束行为止；没有结束行时替换到行尾，后续行由 RedactLines 继续替换。
+	// 同行替换至结束行，无结束行则替至行尾并由 RedactLines 跨行接续。
 	{re: pemPrivateKey, anchors: []string{"PRIVATE KEY-----"}},
 }
 
-// secretAssignmentAnchors 是 secretAssignmentNames 中每个键名都包含的字面量之一（忽略大小写）。
+// secretAssignmentNames 每个键名都须包含以下子串之一，否则快速路径会漏检。
 var secretAssignmentAnchors = []string{"pass", "secret", "token", "api", "private"}
 
-// secretPattern 是一条脱敏模式。anchors、stops、segment 只用于跳过不可能匹配的部分，结果与在整行上运行 re 完全相同：
-//   - 任何匹配都包含 anchors 之一（fold 时按 ASCII 忽略大小写比较）；没有锚点的行或分段不跑正则。
-//   - stops 标记的字节不会出现在任何匹配中，且都不是单词字符（\b 只看 ASCII 单词字符），所以匹配不会跨过它们，
-//     在两个 stop 之间的分段上运行正则与在整行上运行结果一致（分段两端的 \b 判断不变）。
-//   - segment(line, at) 返回锚点 at 所在的分段（由 stops 生成，或是依赖上下文的同类规则）；分段之外、下一个分段之前没有匹配，
-//     空分段表示此处没有匹配。
-//   - 任何匹配都包含 requires（不为空时）；行中没有它时整条模式跳过。
-//   - 都没有设置时在整行上运行。
-//
-// fold 模式在 Unicode 下忽略大小写：ASCII 字母还会匹配 ſ（U+017F）与 K（U+212A），这类行退回在整行上运行。
+// anchors/stops/segment/requires 仅为等价加速，结果须与整行运行 re 完全一致（stops 必为非单词字节以保 \b 语义）。
+// fold 模式下遇 Unicode 折叠字符 ſ（U+017F）/ K（U+212A）须退回整行匹配。
 type secretPattern struct {
 	re       *regexp.Regexp
 	anchors  []string
@@ -132,10 +97,9 @@ type secretPattern struct {
 	requires string
 	stops    *byteSet
 	segment  func(line string, at int) (from, to int)
-	minLen   int // 匹配的最短字节数，由 re 计算
+	minLen   int
 }
 
-// maxAnchors 是一条模式最多的锚点数（redact 用定长数组记录每个锚点的下一个位置）。
 const maxAnchors = 8
 
 func init() {
@@ -156,7 +120,6 @@ func init() {
 	}
 }
 
-// tokenStops 是固定前缀格式（tokenPrefix + 令牌字符）的分隔字节：[A-Za-z0-9_.%-] 以外的所有字节（含非 ASCII）。
 var tokenStops = func() (t byteSet) {
 	for c := range t {
 		t[c] = !isWordByte(byte(c)) && !strings.ContainsRune("-.%", rune(c))
@@ -164,10 +127,8 @@ var tokenStops = func() (t byteSet) {
 	return t
 }()
 
-// reSpace 是 RE2 的 \s。
 const reSpace = " \t\n\f\r"
 
-// spaceStops 是 reSpace 中的字节。
 var spaceStops = func() (t byteSet) {
 	for _, c := range []byte(reSpace) {
 		t[c] = true
@@ -175,8 +136,7 @@ var spaceStops = func() (t byteSet) {
 	return t
 }()
 
-// stopsExcept 返回把 ASCII 单词字符与 allowed 以外的所有字节都当作分隔的表（只用于 fold 模式：没有 ſ / K 时，这些模式的
-// 字符类只含 ASCII）。
+// 仅限 fold 模式无 ſ/K 时使用（此时字符类仅含 ASCII）。
 func stopsExcept(allowed string) *byteSet {
 	var t byteSet
 	for c := range t {
@@ -191,10 +151,8 @@ func isWordByte(c byte) bool {
 
 func isSpaceByte(c byte) bool { return spaceStops[c] }
 
-// byteSet 是按字节值索引的集合。
 type byteSet [256]bool
 
-// segment 返回 at 所在、两侧以 t 中的字节（或行首、行尾）为界的分段。
 func (t *byteSet) segment(line string, at int) (from, to int) {
 	from, to = at, at
 	for from > 0 && !t[line[from-1]] {
@@ -206,10 +164,8 @@ func (t *byteSet) segment(line string, at int) (from, to int) {
 	return from, to
 }
 
-// assignmentSegment 是通用 name=value 赋值模式的分段：匹配里不会出现 &、逗号、分号；空白只出现在 "=" 两侧（紧挨 "=" 的空白串）；
-// 引号只出现在 "=" 与可选空白之后。其他位置的这些字节（都不是单词字符）是分隔。
+// 按 name=value 语法切段：&/,/; 永不出现，空白仅邻 "="，引号仅在 "=" 后，其余位置视为分隔。
 func assignmentSegment(line string, at int) (from, to int) {
-	// 向右：prev 是最近的非空白字节。
 	prev := byte(0)
 	for to = at; to < len(line); {
 		switch c := line[to]; {
@@ -265,10 +221,7 @@ left:
 	return from, to
 }
 
-// jsonAssignmentSegment 是 JSON "name": "value" 赋值模式的分段：匹配从键名前的引号开始，键名是两个引号之间的整段
-// [A-Za-z0-9_.-]，以某个键名（secretAssignmentNames）结尾。锚点所在的键名不满足时返回空分段（此处没有匹配，从键名之后继续）；
-// 满足时返回从该引号到行尾——更早的位置不会有匹配（匹配的键名包含锚点），模式以字面量引号开头、不看左侧上下文，在行尾部分上
-// 运行与在整行上运行结果一致。
+// JSON 键名命中 secretAssignmentSuffixes 时返回起引号至行尾（模式以引号开头不看左侧上下文，与整行等价）。
 func jsonAssignmentSegment(line string, at int) (from, to int) {
 	start, end := at, at
 	for start > 0 && isNameByte(line[start-1]) {
@@ -289,13 +242,11 @@ func jsonAssignmentSegment(line string, at int) (from, to int) {
 	return end, end
 }
 
-// secretAssignmentSuffixes 是 secretAssignmentNames 中每个键名的结尾之一（小写）。
+// secretAssignmentNames 每个键名都须以以下后缀之一结尾，否则 JSON 快速路径漏检。
 var secretAssignmentSuffixes = []string{"password", "passwd", "passphrase", "secret", "key", "token"}
 
-// isNameByte 报告 c 是否属于 secretAssignmentNames 的键名字符 [A-Za-z0-9_.-]。
 func isNameByte(c byte) bool { return isWordByte(c) || c == '.' || c == '-' }
 
-// asciiFoldRunes 是在 Unicode 忽略大小写时与 ASCII 字母等价的非 ASCII 字符（ſ、K），按 regexp 使用的 unicode.SimpleFold 计算。
 var asciiFoldRunes = func() (out []string) {
 	for r := 'a'; r <= 'z'; r++ {
 		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
@@ -316,7 +267,7 @@ func hasASCIIFoldRune(line string) bool {
 	return false
 }
 
-// lowerASCII 把 ASCII 大写字母转为小写，其他字节不变（与 line 的字节位置一一对应）。
+// 仅转 ASCII 大写（切勿用 strings.ToLower），保证与原串字节偏移一一对应。
 func lowerASCII(line string) string {
 	i := strings.IndexFunc(line, func(r rune) bool { return 'A' <= r && r <= 'Z' })
 	if i < 0 {
@@ -335,11 +286,10 @@ func lowerASCII(line string) string {
 	return b.String()
 }
 
-// foldView 是 fold 模式共用的、按需计算的行信息；行被替换后重置。
 type foldView struct {
 	ready    bool
-	lower    string // lowerASCII(line)
-	foldRune bool   // line 含 ſ / K
+	lower    string
+	foldRune bool // line 含 ſ / K
 }
 
 func (v *foldView) get(line string) *foldView {
@@ -349,12 +299,10 @@ func (v *foldView) get(line string) *foldView {
 	return v
 }
 
-// redact 在 line 上应用本模式，n 累加替换次数；changed 报告 line 是否被替换过。
 func (p *secretPattern) redact(line string, fv *foldView, n *int) (_ string, changed bool) {
 	if len(line) < p.minLen || p.requires != "" && !strings.Contains(line, p.requires) {
 		return line, false
 	}
-	// 锚点在 haystack 中查找：fold 模式用按 ASCII 转小写的行（字节位置不变）；遇到 ſ / K 时退回整行运行，ASCII 锚点与分隔表都不再可靠。
 	haystack, whole := line, false
 	if p.fold {
 		v := fv.get(line)
@@ -403,7 +351,6 @@ func (p *secretPattern) redact(line string, fv *foldView, n *int) (_ string, cha
 		}
 		if to-from >= p.minLen {
 			for _, loc := range p.re.FindAllStringSubmatchIndex(line[from:to], -1) {
-				// 没有分组时替换整个匹配；有分组时只替换第二个分组（第一个、第三个分组保留）。
 				s, e := loc[0], loc[1]
 				if len(loc) >= 6 {
 					s, e = loc[4], loc[5]
@@ -429,7 +376,6 @@ func (p *secretPattern) redact(line string, fv *foldView, n *int) (_ string, cha
 	return b.String(), true
 }
 
-// minMatchLen 返回 re 的匹配至少包含的字节数（每个字符按 1 字节计，是下界）。
 func minMatchLen(re *syntax.Regexp) int {
 	switch re.Op {
 	case syntax.OpLiteral:
@@ -454,7 +400,7 @@ func minMatchLen(re *syntax.Regexp) int {
 			}
 		}
 		return max(n, 0)
-	default: // 空匹配、锚点、\b、*、?
+	default:
 		return 0
 	}
 }
@@ -467,13 +413,10 @@ func mustParse(expr string) *syntax.Regexp {
 	return re
 }
 
-// pemPrivateKey 匹配 PEM 私钥的起始行到结束行（同一行内）或行尾。
 var pemPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
 
-// pemPrivateKeyEnd 匹配 PEM 私钥的结束行。
 var pemPrivateKeyEnd = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 
-// pemOpen 报告 line（替换前）是否以未结束的 PEM 私钥块结尾：最后一个起始行之后没有结束行。
 func pemOpen(line string) bool {
 	if !strings.Contains(line, "PRIVATE KEY-----") {
 		return false
@@ -487,8 +430,6 @@ func pemOpen(line string) bool {
 
 var pemBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
 
-// RedactLines 按顺序替换多行日志（第 228、333 项）：每行按 RedactSecrets 处理；PEM 私钥块跨行时，起始行之后直到结束行的各行整行
-// 替换为 RedactedMarker（整块计一次）。返回替换总次数。
 func RedactLines(lines []string) int {
 	total := 0
 	inPEM := false
@@ -513,8 +454,6 @@ func RedactLines(lines []string) int {
 	return total
 }
 
-// RedactSecrets 把 line 中格式已知的 Key 与令牌替换为 RedactedMarker，返回替换后的行与替换次数（第 228 项）。模式按顺序应用，
-// 后面的模式作用在前面替换后的结果上。
 func RedactSecrets(line string) (string, int) {
 	n := 0
 	var fv foldView
@@ -527,5 +466,5 @@ func RedactSecrets(line string) (string, int) {
 	return line, n
 }
 
-// placeholderPrefix 是实例内的占位凭据（og-ph-…，凭据代换，D-057）：不是密钥，保留便于排障。
+// 凭据代换占位符非真实密钥，刻意跳过脱敏以便排障。
 const placeholderPrefix = "og-ph-"

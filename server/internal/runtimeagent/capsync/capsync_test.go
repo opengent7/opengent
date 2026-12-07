@@ -36,7 +36,6 @@ func TestSyncSkillsLinksIntoTheStore(t *testing.T) {
 	codexOnly := Skill{ID: "skl_2", Name: "cx", Agents: []string{"codex"}, Tag: "1", Zip: zipOf(t, map[string]string{"SKILL.md": "x"})}
 	all := []Skill{review, codexOnly}
 
-	// S2 早期版本复制进来的托管目录与成员自己的目录、链接。
 	old := filepath.Join(home, ".claude/skills/review")
 	_ = os.MkdirAll(old, 0o750)
 	_ = os.WriteFile(filepath.Join(old, MarkerFile), []byte(`{"source":"opengent","id":"skl_1","tag":"0"}`), 0o600)
@@ -67,12 +66,10 @@ func TestSyncSkillsLinksIntoTheStore(t *testing.T) {
 	if target, _ := os.Readlink(filepath.Join(home, ".claude/skills/linked-by-member")); target != "/somewhere/else" {
 		t.Fatal("member link must be kept")
 	}
-	// 一份内容：存放目录中只有一个副本，带标记文件。
 	if _, ok := readMarker(filepath.Join(home, SkillStore, "review")); !ok {
 		t.Fatal("store entry must carry the marker")
 	}
 
-	// 移除：链接与存放目录都删除。
 	if err := SyncSkills(e, ".claude/skills", nil, nil); err != nil {
 		t.Fatal(err)
 	}

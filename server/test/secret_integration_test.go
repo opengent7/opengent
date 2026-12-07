@@ -1,7 +1,5 @@
 //go:build integration
 
-// 三作用域密钥（M1b 任务 G4，需求文档 §6.5）：租户 / 项目 / 成员作用域的维护权限与可见范围，只写不读；实例绑定只能
-// 绑定对该实例可用的密钥；启动时只注入仍然可用的密钥；模型供应商引用租户级 api_key 密钥并按项目限定。
 package test
 
 import (
@@ -34,7 +32,6 @@ func TestSecrets(t *testing.T) {
 		return c.do(http.MethodPost, "/secrets", body, bearer(token), h)
 	}
 
-	// 租户级：只有租户管理员能建；限定到 p1。
 	tenantBody := map[string]any{
 		"scope": "tenant", "name": "npm-token", "type": "env", "env_name": "NPM_TOKEN",
 		"value": "npm-TENANT-VALUE-1234", "allowed_project_ids": []string{w.p1},
@@ -53,7 +50,6 @@ func TestSecrets(t *testing.T) {
 	bad = map[string]any{"scope": "tenant", "name": "x", "type": "env", "env_name": "X", "value": "v", "allowed_project_ids": []string{w.pB}}
 	expect(t, create(w.adminA, bad), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 项目级：项目管理员（memberA 是 p2 的项目管理员）可以建；项目成员 403；非成员 404。
 	projBody := func(project string) map[string]any {
 		return map[string]any{"scope": "project", "project_id": project, "name": "deploy-key", "type": "file", "value": "-----KEY-----"}
 	}
@@ -69,7 +65,6 @@ func TestSecrets(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	p1Secret := r.str("id")
 
-	// 成员级：只有本人可见。
 	r = create(w.memberA, map[string]any{"scope": "user", "name": "my-openai", "type": "env", "env_name": "OPENAI_API_KEY", "value": "sk-MEMBER-OWN-9876"})
 	expect(t, r, http.StatusCreated, "")
 	userSecret := r.str("id")
@@ -77,7 +72,6 @@ func TestSecrets(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/secrets/"+userSecret, map[string]any{"value": "x"}, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/secrets/"+userSecret, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 可见范围：memberA 看到 p1 可用的租户级密钥、p1 / p2 的项目级密钥与自己的密钥；按项目筛选。
 	ids := func(token, query string) map[string]bool {
 		t.Helper()
 		r := c.do(http.MethodGet, "/secrets"+query, nil, bearer(token), h)
@@ -103,7 +97,6 @@ func TestSecrets(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/secrets?project_id="+w.p3, nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/secrets/"+tenantSecret, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 轮换：只返回新的末 4 位；成员不能改租户级密钥。
 	expect(t, c.do(http.MethodPatch, "/secrets/"+tenantSecret, map[string]any{"value": "x"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	r = c.do(http.MethodPatch, "/secrets/"+tenantSecret, map[string]any{"value": "npm-ROTATED-5678"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
@@ -111,7 +104,6 @@ func TestSecrets(t *testing.T) {
 		t.Fatalf("rotate: %v", r.body)
 	}
 
-	// 审计记录了写操作，参数中没有任何密钥值。
 	var leaked int
 	if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(context.Background(), `SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND resource_type = 'secret'
@@ -120,7 +112,6 @@ func TestSecrets(t *testing.T) {
 		t.Fatalf("audit leaks secret values: %d %v", leaked, err)
 	}
 
-	// 撤销：成员只能撤销自己的密钥。
 	other := create(w.adminA, map[string]any{"scope": "tenant", "name": "tmp", "type": "file", "value": "v"})
 	expect(t, other, http.StatusCreated, "")
 	expect(t, c.do(http.MethodDelete, "/secrets/"+other.str("id"), nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
@@ -148,7 +139,6 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 	p2Secret := secret(w.memberA, map[string]any{"scope": "project", "project_id": w.p2, "name": "p2key", "type": "file", "value": "p2"})
 	own := secret(w.memberA, map[string]any{"scope": "user", "name": "ssh", "type": "file", "file_name": "id_ed25519", "value": "PRIVATE-KEY"})
 
-	// 模型供应商（兼容模式）：只对 p1 开放，API Key 保存为租户级 api_key 密钥，不能删除也不能绑定。
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": false,
 	}, bearer(w.adminA)), http.StatusOK, "")
@@ -173,7 +163,6 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 		t.Fatal("members must not see api_key secrets")
 	}
 
-	// 新建实例时绑定：不可用的密钥（只对 p3 开放、p2 的项目级、供应商密钥）一律 INVALID_ARGUMENT。
 	for _, bad := range []string{tenantP3, p2Secret, providerKey, "sec_01doesnotexist00000000000"} {
 		expect(t, c.do(http.MethodPost, "/instances", map[string]any{"name": "bad", "project_id": w.p1, "secret_ids": []string{bad}},
 			bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -184,7 +173,6 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 	id := instOf(r)["id"].(string)
 	lp.waitState(t, id, "running")
 
-	// 下发的配置：本项目可用的供应商、绑定的密钥（env 同时注入环境变量）。
 	cfg := f.rt.lastConfig()
 	if len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != "sk-provider-key" {
 		t.Fatalf("model providers: %+v", cfg.ModelProviders)
@@ -196,7 +184,6 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 	if len(got) != 2 || got["npm|NPM_TOKEN"] != "npm-value" || got["id_ed25519|"] != "PRIVATE-KEY" {
 		t.Fatalf("secrets: %v", got)
 	}
-	// 供应商和它引用的密钥都必须对项目开放；密钥收窄到 p3 后，p1 实例不再收到该供应商。
 	expect(t, c.do(http.MethodPatch, "/secrets/"+providerKey, map[string]any{"allowed_project_ids": []string{w.p3}}, bearer(w.adminA), h), http.StatusOK, "")
 	before := f.rt.configs.Load()
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
@@ -206,20 +193,17 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 		t.Fatalf("provider with project-restricted secret must be skipped: %+v", cfg.ModelProviders)
 	}
 
-	// 绑定只由所有者维护：租户管理员 403，其他租户 404；重复的环境变量名不能同时绑定。
 	expect(t, c.do(http.MethodGet, "/instances/"+id+"/secret-bindings", nil, bearer(w.adminA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPut, "/instances/"+id+"/secret-bindings", map[string]any{"secret_ids": []string{}}, bearer(w.adminA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/instances/"+id+"/secret-bindings", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 	dup := secret(w.memberA, map[string]any{"scope": "user", "name": "npm2", "type": "env", "env_name": "NPM_TOKEN", "value": "x"})
 	expect(t, c.do(http.MethodPut, "/instances/"+id+"/secret-bindings", map[string]any{"secret_ids": []string{tenantAll, dup}}, bearer(w.memberA), h),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 已绑定密钥的注入目标不能改名；同值更新仍允许。
 	expect(t, c.do(http.MethodPatch, "/secrets/"+tenantAll, map[string]any{"env_name": "NPM_TOKEN"}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/secrets/"+tenantAll, map[string]any{"env_name": "RENAMED_TOKEN"}, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
 	expect(t, c.do(http.MethodPatch, "/secrets/"+own, map[string]any{"file_name": "id_ed25519"}, bearer(w.memberA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/secrets/"+own, map[string]any{"file_name": "other_key"}, bearer(w.memberA), h), http.StatusConflict, "CONFLICT")
 
-	// 绑定会等待并发改名提交，再按提交后的名称检查冲突。
 	raceA := secret(w.memberA, map[string]any{"scope": "user", "name": "race-a", "type": "file", "file_name": "race_a", "value": "a"})
 	time.Sleep(time.Millisecond)
 	raceB := secret(w.memberA, map[string]any{"scope": "user", "name": "race-b", "type": "file", "file_name": "shared", "value": "b"})
@@ -248,7 +232,6 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 		t.Fatal("binding did not resume after rename commit")
 	}
 
-	// 租户级密钥不再对 p1 开放后：绑定仍在但不可用，重启后不再注入。
 	expect(t, c.do(http.MethodPatch, "/secrets/"+tenantAll, map[string]any{"allowed_project_ids": []string{w.p3}}, bearer(w.adminA), h), http.StatusOK, "")
 	r = c.do(http.MethodGet, "/instances/"+id+"/secret-bindings", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusOK, "")
@@ -269,7 +252,6 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 		t.Fatalf("revoked access must not be injected: %+v", cfg.Secrets)
 	}
 
-	// 撤销密钥后绑定解除。
 	expect(t, c.do(http.MethodDelete, "/secrets/"+own, nil, bearer(w.memberA), h), http.StatusNoContent, "")
 	r = c.do(http.MethodGet, "/instances/"+id+"/secret-bindings", nil, bearer(w.memberA), h)
 	if items := r.body["items"].([]any); len(items) != 1 {
@@ -277,7 +259,6 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 	}
 }
 
-// TestMigrateLegacyProviderKeys：G4 之前供应商自己保存的 API Key 在控制面启动时迁移为租户级 api_key 密钥（幂等）。
 func TestMigrateLegacyProviderKeys(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -300,7 +281,6 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := service.NewModelProviderService(db, audit.NewRecorder(clock.Real{}), box)
-	// 滚动升级期间旧进程新建的供应商还没有 secret_id，新进程也必须立即可用。
 	cfg, err := svc.InstanceConfig(ctx, sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1}, lifecycle.ConfigOptions{UserIsolation: true})
 	if err != nil || len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != "sk-legacy-abcd" {
 		t.Fatalf("legacy create compatibility: %+v %v", cfg.ModelProviders, err)
@@ -331,7 +311,6 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 		t.Fatalf("legacy compatibility value: %q %q %v", legacyPlain, legacyLast4, err)
 	}
 
-	// 修复旧 G4 版本已清空的兼容密文，并保持幂等。
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE model_providers SET api_key_enc = NULL, api_key_last4 = '' WHERE id = $1`, providerID)
 		return err
@@ -345,7 +324,6 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 		}
 	}
 
-	// 旧版本只更新密钥表时，过期的兼容列不能影响 API 或实例配置。
 	secretOnly := "sk-secret-only-ijkl"
 	secretOnlyEnc, err := box.Seal([]byte(secretOnly), "secret:"+w.tenantA+":"+secretID)
 	if err != nil {

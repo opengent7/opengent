@@ -89,7 +89,6 @@ func TestRoutedEgressRequiresGatewayPriorityAPI(t *testing.T) {
 	if err := boundary.requireRoutedGatewayPriority(); err != nil {
 		t.Fatalf("Docker API 1.48 rejected: %v", err)
 	}
-	// The Node Agent checks before installing the host firewall, with an inspector that has no egress options.
 	if err := (&Provider{cli: cli}).CheckRoutedEgressSupport(); err == nil || !strings.Contains(err.Error(), "Docker API 1.48") {
 		t.Fatalf("inspector check on Docker API 1.47 = %v", err)
 	}
@@ -508,7 +507,6 @@ func TestExternalUsageCountsLimitsOfUnmanagedContainers(t *testing.T) {
 	}
 }
 
-// 调度依据已分配量：查询容器失败时必须报错，不能少算后当作成功；列出后已删除的容器跳过。
 func TestRunningUsageReportsInspectFailures(t *testing.T) {
 	inspectStatus := http.StatusInternalServerError
 	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -669,9 +667,6 @@ func TestEgressImageUpgradeFailureRequiresNetworkReconciliationRetry(t *testing.
 	}
 }
 
-// TestScopedEgressReplacesAnotherDeploymentsProxyAndSkipsItsNetworks: a node with a Scope (an e2e Compose project on
-// a host that also ran another deployment) replaces a proxy that reads another policy volume even with the same image,
-// labels what it creates with the Scope, and connects the proxy only to its own Scope's instance networks.
 func TestScopedEgressReplacesAnotherDeploymentsProxyAndSkipsItsNetworks(t *testing.T) {
 	var events []string
 	var createdLabels map[string]string
@@ -686,7 +681,6 @@ func TestScopedEgressReplacesAnotherDeploymentsProxyAndSkipsItsNetworks(t *testi
 		switch {
 		case r.Method == http.MethodGet && path == "/containers/opengent-egress/json":
 			events = append(events, "inspect-container")
-			// the same image, but the other deployment's proxy: no scope, its own policy volume
 			writeJSON(w, http.StatusOK, `{"Id":"old-id","Config":{"Image":"example.com/opengent-egress:1","Labels":{"opengent.managed":"true","opengent.egress":"true"}},`+
 				`"Mounts":[{"Type":"volume","Name":"opengent-egress","Destination":"/etc/opengent-egress"}],"State":{"Running":true},"NetworkSettings":{"Networks":{}}}`)
 		case r.Method == http.MethodGet && path == "/networks":
@@ -782,8 +776,7 @@ func TestEgressContainerCurrent(t *testing.T) {
 		{"created mount config wins", Options{Egress: &EgressOptions{PolicyDir: "/var/lib/opengent-egress"}}, container.InspectResponse{
 			Config:     &container.Config{Labels: unscoped},
 			HostConfig: &container.HostConfig{Mounts: []mount.Mount{{Type: mount.TypeBind, Source: "/var/lib/opengent-egress", Target: egressPolicyTarget}}},
-			// a runtime path the daemon reports differently (e.g. through a VM share) doesn't make it stale
-			Mounts: []container.MountPoint{{Type: mount.TypeBind, Source: "/host_mnt/var/lib/opengent-egress", Destination: egressPolicyTarget}},
+			Mounts:     []container.MountPoint{{Type: mount.TypeBind, Source: "/host_mnt/var/lib/opengent-egress", Destination: egressPolicyTarget}},
 		}, true},
 		{"created with another volume", Options{Egress: &EgressOptions{PolicyVolume: "opengent-e2e-egress"}}, container.InspectResponse{
 			Config:     &container.Config{Labels: unscoped},
@@ -826,9 +819,6 @@ func TestScopedListAndUsageSkipOtherScopes(t *testing.T) {
 	}
 }
 
-// TestListAndStatusOfDoNotTreatPausedOrRestartingAsStopped 覆盖 v35 P1-2：
-// Docker 的 paused 与 restarting 均非停机终态，List 与 statusOf 绝不可将其映射为 StateStopped，
-// 防止 Node Agent 在对账时误将未决 Stop 提前升级为 ok:true。
 func TestListAndStatusOfDoNotTreatPausedOrRestartingAsStopped(t *testing.T) {
 	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
@@ -875,10 +865,6 @@ func TestListAndStatusOfDoNotTreatPausedOrRestartingAsStopped(t *testing.T) {
 	}
 }
 
-// TestEnsureWithIDAndStopContainerByImmutableID 覆盖 v36 P1-2：
-//  1. EnsureWithID 直接返回 ContainerCreate 产出的不可变 Container.ID，且启动按该 ID 执行；
-//  2. StopContainer 按不可变 Container.ID 调用 /containers/{id}/stop（而非可变容器名 og-<inst>）；
-//  3. 若原容器 ID 返回 404 但同名容器已被新 ID 替换，StopContainer 返回 provider.ErrStaleStop，绝不把旧停止误报成功或停止替换容器。
 func TestEnsureWithIDAndStopContainerByImmutableID(t *testing.T) {
 	var stopPaths []string
 	var currentID string
@@ -931,7 +917,6 @@ func TestEnsureWithIDAndStopContainerByImmutableID(t *testing.T) {
 	if len(stopPaths) != 1 || stopPaths[0] != "/containers/ctr-immutable-b/stop" {
 		t.Fatalf("stopPaths = %v, want [/containers/ctr-immutable-b/stop]", stopPaths)
 	}
-	// 同名容器被替换为 ctr-immutable-c 后，按旧 ID 停止必须返回 ErrStaleStop 且绝不触碰 ctr-immutable-c！
 	currentID = "ctr-immutable-c"
 	if err := p.StopContainer(context.Background(), "ins_imm", cid, 5*time.Second); !errors.Is(err, provider.ErrStaleStop) {
 		t.Fatalf("StopContainer(old id after replacement) = %v, want ErrStaleStop", err)

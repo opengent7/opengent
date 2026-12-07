@@ -42,10 +42,6 @@ type McpDialogProps = {
   onCreated?: (m: Mcp) => void;
 };
 
-/**
- * MCP Server（需求文档 §9.8）：stdio（命令、参数、环境变量、npm / PyPI 固定版本安装）或远程（HTTPS 地址、传输方式、请求头）。
- * 环境变量与请求头的值可以引用平台密钥；配置中只出现环境变量引用。
- */
 export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: McpDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const secrets = useQuery(
@@ -108,7 +104,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
             argsChanged ||
             JSON.stringify(env) !== JSON.stringify(initial.stdio?.env ?? []) ||
             JSON.stringify(install ?? null) !== JSON.stringify(initial.stdio?.install ?? null));
-        // 编辑已有 stdio 参数时逐行原样保留空串与前后空白，避免修改某一行参数时顺带改写兄弟参数（D-126）。
+        // 编辑已有 stdio 参数时保留每行空串与前后空白，避免改动某行时误改兄弟参数。
         const editedArgs = argsText === "" ? [] : argsText.split("\n");
         const patchStdio = stdioConfigChanged
           ? {
@@ -128,7 +124,6 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
             JSON.stringify(headers) !== JSON.stringify(initial.remote?.headers ?? []) ||
             modeChanged);
 
-        // 仅在管理员主动从直连切为 Gateway 代理时调用专用新端点，并携带 expected_config_version 防止旧编辑窗口覆盖并发变更（D-126）。
         if (modeChanged && deliveryMode === "gateway") {
           const gatewayRemote = { url, transport, headers };
           return api.mcpServers.updateGateway({
@@ -141,8 +136,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
             },
           });
         }
-        // 仅提交实际变更的字段；编辑配置（stdio/remote）走带必填乐观锁的新版专用端点 /config（旧控制面直接 404，防止滚动升级静默丢弃版本校验），
-        // 且未主动切换连接方式时省略 delivery_mode 让服务端保留当前持久化模式（D-126）。
+        // 配置变更走带乐观锁的 /config（旧控制面 404，防滚动升级静默丢弃版本校验）；未切模式时省略 delivery_mode 保留原值。
         const patchRemote = remoteConfigChanged ? { url, transport, headers } : undefined;
         if (stdioConfigChanged || remoteConfigChanged) {
           return api.mcpServers.updateConfig({

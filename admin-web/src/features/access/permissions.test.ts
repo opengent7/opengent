@@ -57,7 +57,6 @@ const ALL: Action[] = [
   "settings.view",
 ];
 
-// 四种角色（加审计员与普通成员）看到的模块，需求文档 §10.1"按角色可见"。
 const cases: { name: string; access: TenantAccess | null; visible: Action[]; manages: string[] }[] =
   [
     {

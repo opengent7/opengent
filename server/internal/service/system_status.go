@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 )
 
-// SystemComponentStatus 表示系统状态检查项的结果。
 const (
 	ComponentStatusOK       = "ok"
 	ComponentStatusDegraded = "degraded"
@@ -16,28 +15,23 @@ const (
 	ComponentStatusUnknown  = "unknown"
 )
 
-// DBPinger 检查控制面数据库可达性。
 type DBPinger interface {
 	Ping(ctx context.Context) error
 }
 
-// QueueChecker 检查后台生命周期任务队列的状态。
 type QueueChecker interface {
 	QueueStatus(ctx context.Context, now time.Time) string
 }
 
-// TargetStatusLister 读取当前租户的执行目标与节点状态（*TargetService 满足）。
 type TargetStatusLister interface {
 	List(ctx context.Context, projectID string) ([]*TargetView, error)
 }
 
-// SystemStatusConfig 是租户概览可见的部署层组件开关与启动自检结果。
 type SystemStatusConfig struct {
 	ModelGatewayEnabled  bool
 	ModelGatewayDegraded bool
 }
 
-// SystemStatusItemView 是一项系统状态。
 type SystemStatusItemView struct {
 	Key        string
 	Status     string
@@ -45,15 +39,13 @@ type SystemStatusItemView struct {
 	TotalCount *int
 }
 
-// SystemStatusView 是 GET /system-status 返回给 HTTP 层的状态汇总。
 type SystemStatusView struct {
 	Status    string
 	Items     []SystemStatusItemView
 	CheckedAt time.Time
 }
 
-// SystemStatusService 汇总当前租户概览的系统状态（PRD §10.2.1）。
-// 严格按租户隔离：始终只返回平台服务汇总项（platform）与当前租户相关的机器、模型网关、出站防护状态，不在租户区暴露底层基础设施明细。
+// 租户隔离约束：仅返回 platform 汇总项及本租户相关状态，不在租户区暴露底层基础设施明细。
 type SystemStatusService struct {
 	db      DBPinger
 	queue   QueueChecker
@@ -61,12 +53,10 @@ type SystemStatusService struct {
 	cfg     SystemStatusConfig
 }
 
-// NewSystemStatusService 创建 SystemStatusService。
 func NewSystemStatusService(db DBPinger, queue QueueChecker, targets TargetStatusLister, cfg SystemStatusConfig) *SystemStatusService {
 	return &SystemStatusService{db: db, queue: queue, targets: targets, cfg: cfg}
 }
 
-// Get 返回当前租户的系统状态（仅租户管理员与进入租户视图的超级管理员）。
 func (s *SystemStatusService) Get(ctx context.Context, now time.Time) (*SystemStatusView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

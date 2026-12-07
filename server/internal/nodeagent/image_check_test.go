@@ -30,7 +30,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// tarEntry 是测试层中的一项。
 type tarEntry struct {
 	name, content, link string
 	typ                 byte
@@ -81,7 +80,6 @@ const testPasswd = "root:x:0:0:" + //nolint:gosec // /etc/passwd 测试夹具，
 
 var testSeal = []string{"tini", "--", "/opt/opengent/runtime/og-init"}
 
-// testRuntimeImage 返回模拟的 Runtime 镜像：一层随机内容 + 一层平台组件（og-init、t3、用户条目），入口与封口一致。
 func testRuntimeImage() (v1.Image, error) {
 	img, err := random.Image(1024, 1)
 	if err != nil {
@@ -129,7 +127,6 @@ func seedScanDB(t *testing.T, dir, file string) {
 	}
 }
 
-// fakeScanner 代替冒烟容器与 Trivy：报告中基础层与最后一层各有一个漏洞（critical 时最后一层的是有修复版本的 CRITICAL）。
 type fakeScanner struct {
 	smokeFail, scanFail, critical bool
 
@@ -208,7 +205,6 @@ func TestBuildScanAndSmoke(t *testing.T) {
 		t.Fatalf("status: %+v", st)
 	}
 	vulns := st.GetScan().GetVulnerabilities()
-	// 新增层的在前，基础层的漏洞标记为 base。
 	if len(vulns) != 2 || vulns[0].GetId() != "CVE-2019-10744" || vulns[0].GetBase() || vulns[0].GetSeverity() != "CRITICAL" ||
 		vulns[0].GetFixed() != "4.17.12" || !vulns[1].GetBase() {
 		t.Fatalf("vulnerabilities: %+v", vulns)
@@ -240,7 +236,6 @@ func TestBuildScanFailureIsReported(t *testing.T) {
 			env := newBuildEnv(t, "ok")
 			setup(env)
 			st := runBuild(t, env, buildMsg(t, env, "cib_sf", testSpec))
-			// 扫描失败不结束构建：产物照常推送，由控制面按扫描失败阻断（可重新扫描）。
 			if st.GetPhase() != domain.BuildBuilt || st.GetScan().GetOk() || st.GetScan().GetError() == "" || st.GetImageDigest() == "" {
 				t.Fatalf("status: %+v", st)
 			}
@@ -288,7 +283,7 @@ func TestBuildNormalizesSetuidAndCapabilities(t *testing.T) {
 	env.kit.entries = []tarEntry{
 		{name: "usr/", typ: tar.TypeDir},
 		{name: "usr/local/", typ: tar.TypeDir},
-		{name: "usr/local/bin/", typ: tar.TypeDir}, // 元数据不变的目录条目
+		{name: "usr/local/bin/", typ: tar.TypeDir},
 		{name: "usr/local/bin/pnpm", typ: tar.TypeSymlink, link: "../lib/node_modules/pnpm/bin/pnpm.cjs"},
 		{name: "usr/bin/newtool", content: "x", mode: 0o4755},
 		{name: "usr/bin/ping2", content: "y", mode: 0o755, pax: map[string]string{"SCHILY.xattr.security.capability": "\x01\x00\x00\x02"}},
@@ -304,7 +299,6 @@ func TestBuildNormalizesSetuidAndCapabilities(t *testing.T) {
 	if strings.Join(got, ",") != "/usr/bin/newtool,/usr/bin/ping2,/var/mail" {
 		t.Fatalf("stripped: %v", got)
 	}
-	// 推送的产物中已经去掉 setuid 位与文件能力，基础层不变。
 	ref, _ := name.ParseReference(env.repo + "@" + st.GetImageDigest())
 	img, err := remote.Image(ref)
 	if err != nil {
@@ -346,7 +340,6 @@ func TestBuildStorageQuotaBeforePush(t *testing.T) {
 	if _, ok := env.auth.Load("Bearer " + testPushToken); ok {
 		t.Fatal("an over-quota image must not be pushed")
 	}
-	// 新增层已经存放过（按 digest 去重）时不占用剩余配额。
 	env.kit.entries = []tarEntry{{name: "opt/tools/x", content: "same"}}
 	env.rec.msgs = nil
 	m = buildMsg(t, env, "cib_quota2", testSpec)

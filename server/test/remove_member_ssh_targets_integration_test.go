@@ -1,6 +1,5 @@
 //go:build integration
 
-// D-098 取消成员自助 SSH 机器：迁移清除现有成员机器，其上的实例标为已清除、进行中的操作失败；管理员的机器与实例不受影响。
 package test
 
 import (
@@ -38,7 +37,6 @@ func TestRemoveMemberSSHTargetsMigration(t *testing.T) {
 	}
 	keptInst := create("kept", kept)
 	ownedInst := create("owned", owned)
-	// 停止进行中：迁移要让这个操作失败，否则实例的唯一进行中操作会永远占着。
 	expect(t, c.do(http.MethodPost, "/instances/"+ownedInst+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 
 	migration, err := os.ReadFile("../internal/store/migrations/20261106120000_remove_member_ssh_targets.sql")
@@ -54,7 +52,6 @@ func TestRemoveMemberSSHTargetsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		// 还原上一版本的成员机器：所有者可见范围。
 		if _, err := tx.Exec(ctx, `UPDATE execution_targets SET owner_id = $1, visibility = 'owner' WHERE id = $2`, memberID, owned); err != nil {
 			return err
 		}

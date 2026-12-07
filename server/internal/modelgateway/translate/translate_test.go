@@ -16,8 +16,6 @@ import (
 const secretMarker = "SECRET_"
 
 func TestOversizedSSEEvent(t *testing.T) {
-	// Short individual lines bypass the scanner's 32 MiB line limit, but
-	// together exceed the event limit before any JSON reaches the decoder.
 	stream := "data: {\"padding\":\"SECRET_EVENT_CONTENT\",\n" +
 		strings.Repeat("data: "+strings.Repeat(" ", 1<<20)+"\n", 32) +
 		"data: \"choices\":[]}\n\n"
@@ -40,8 +38,6 @@ func TestOversizedSSEEvent(t *testing.T) {
 	}
 }
 
-// clientRequests are one turn with a tool call already answered, a tool offered and streaming on, in each
-// client protocol. Content the gateway must not keep carries SECRET_.
 var clientRequests = map[wire.Protocol]string{
 	wire.Chat: `{"model":"client-model","stream":true,"max_tokens":512,"messages":[
 		{"role":"system","content":"SECRET_SYSTEM"},
@@ -64,14 +60,13 @@ var clientRequests = map[wire.Protocol]string{
 		"tool_choice":"auto"}`,
 }
 
-// shape is what a built upstream request says, read back with the upstream protocol's own parser.
 type shape struct {
 	model, system string
 	stream        bool
 	tools         []string
-	call          string // name(args) of the assistant's call
+	call          string
 	callID        string
-	result        string // the tool result's call id = output
+	result        string
 	question      string
 }
 
@@ -156,7 +151,6 @@ func TestSupported(t *testing.T) {
 	}
 }
 
-// upstreamReplies are a streamed reply with reasoning, text, a tool call and usage, in each upstream protocol.
 var upstreamReplies = map[wire.Protocol]string{
 	wire.Anthropic: "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_up\",\"model\":\"served-model\",\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":20,\"output_tokens\":1}}}\n\n" +
 		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n" +
@@ -193,7 +187,6 @@ var upstreamReplies = map[wire.Protocol]string{
 		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_up\",\"status\":\"completed\",\"usage\":{\"input_tokens\":120,\"output_tokens\":42,\"input_tokens_details\":{\"cached_tokens\":20}}}}\n\n",
 }
 
-// reread decodes what the client was sent with the client protocol's own decoder.
 func reread(t *testing.T, p wire.Protocol, sse string) Result {
 	t.Helper()
 	dec := decoderFor(p)
@@ -204,7 +197,6 @@ func reread(t *testing.T, p wire.Protocol, sse string) Result {
 	return col.finish()
 }
 
-// summary is a reply as the client reads it.
 func summary(res Result) string {
 	var b strings.Builder
 	for _, p := range res.Parts {
@@ -221,7 +213,6 @@ func summary(res Result) string {
 	return b.String()
 }
 
-// TestStreamAcrossProtocols: every pair, the three P1b directions first among them, streamed and collected.
 func TestStreamAcrossProtocols(t *testing.T) {
 	want := `think(SECRET_THOUGHT) text(SECRET_ANSWER) call(toolu_9 read_file {"path":"SECRET_ARG"}) stop=tool in=100 read=20 out=42`
 	for _, tc := range []struct{ client, up wire.Protocol }{
@@ -278,8 +269,6 @@ func TestStreamAcrossProtocols(t *testing.T) {
 	}
 }
 
-// TestStreamUpstreamErrorEvent: an error event in the upstream's stream reaches the client as an error of its
-// own protocol with OpenGent's fixed text; the upstream's text and type go nowhere.
 func TestStreamUpstreamErrorEvent(t *testing.T) {
 	errors := map[wire.Protocol]string{
 		wire.Anthropic: "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"x\"}}\n\n" +
@@ -311,7 +300,6 @@ func TestStreamUpstreamErrorEvent(t *testing.T) {
 	}
 }
 
-// TestStreamEndedShort: a stream that stops before its last event is a cut reply, told to the client as an error.
 func TestStreamEndedShort(t *testing.T) {
 	cut := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"x\"}}\n\n" +
 		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"SECRET_HALF\"}}\n\n"
@@ -329,10 +317,6 @@ func TestStreamEndedShort(t *testing.T) {
 	}
 }
 
-// TestStreamTerminalByUpstreamProtocol: whether a translated stream ended whole is judged by the upstream's
-// protocol, for every client protocol. Anthropic without message_stop (even after message_delta's stop_reason)
-// and Responses without its response.* terminal event are cut short (ErrEndedShort); Chat without [DONE] has
-// ended at its finish_reason (Chat has nothing more to tell by, a known limit), and is cut short only before it.
 func TestStreamTerminalByUpstreamProtocol(t *testing.T) {
 	cut := func(up wire.Protocol, marker string) string {
 		reply := upstreamReplies[up]
@@ -382,7 +366,6 @@ func TestStreamTerminalByUpstreamProtocol(t *testing.T) {
 	}
 }
 
-// TestStreamKeepalive: the upstream's keepalives keep a quiet client alive in its own protocol.
 func TestStreamKeepalive(t *testing.T) {
 	r, _ := ParseRequest(wire.Anthropic, []byte(clientRequests[wire.Anthropic]))
 	rec := httptest.NewRecorder()
@@ -396,13 +379,12 @@ func TestStreamKeepalive(t *testing.T) {
 	}
 }
 
-// TestParseErrorsCarryNoContent: a malformed body is ErrInvalidRequest, whose text names nothing of it.
 func TestParseErrorsCarryNoContent(t *testing.T) {
 	for _, p := range wire.Protocols() {
 		for _, body := range []string{`{"model":"SECRET_MODEL","messages":"SECRET_NOT_A_LIST"`, `{"messages":[{"role":"user","content":[{"type":1,"text":"SECRET_X"}]}],"input":[1]}`} {
 			_, err := ParseRequest(p, []byte(body))
 			if err == nil {
-				continue // a shape another protocol reads leniently
+				continue
 			}
 			if !errorsIs(err, ErrInvalidRequest) || strings.Contains(err.Error(), secretMarker) {
 				t.Fatalf("%s: %v", p, err)
@@ -414,8 +396,6 @@ func TestParseErrorsCarryNoContent(t *testing.T) {
 	}
 }
 
-// TestNamespacedToolsGoBackToCodex: a Responses client's namespaced and custom tools are offered flat to a
-// Chat upstream, and its calls go back under their own names.
 func TestNamespacedToolsGoBackToCodex(t *testing.T) {
 	body := `{"model":"m","input":"hi","tools":[{"type":"namespace","name":"collab","tools":[{"type":"function","name":"spawn","parameters":{"type":"object"}}]},
 		{"type":"custom","name":"apply_patch","description":"patch"}]}`
@@ -441,8 +421,6 @@ func TestNamespacedToolsGoBackToCodex(t *testing.T) {
 	}
 }
 
-// TestToolCallIDsSafeForAnthropic: a Chat upstream's call id with characters Anthropic refuses goes to an
-// Anthropic client encoded, and comes back as the upstream's own on the next turn.
 func TestToolCallIDsSafeForAnthropic(t *testing.T) {
 	id := "Bash:0#a65b"
 	out := anthropicOutID(id)
@@ -453,7 +431,6 @@ func TestToolCallIDsSafeForAnthropic(t *testing.T) {
 
 func errorsIs(err, target error) bool { return errors.Is(err, target) }
 
-// assertNoLeak 断言结果与错误的各种序列化都不含正文标记。
 func assertNoLeak(t *testing.T, values ...any) {
 	t.Helper()
 	for _, v := range values {

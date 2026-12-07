@@ -25,7 +25,6 @@ import { useCursorPage } from "~/hooks/useCursorPage";
 
 type ProvidersPageProps = { tenant: string; cursor?: string };
 
-/** 模型网关：自有供应商配置与外部连接（plan-model-gateway-plugins.md §8）。 */
 export function ProvidersPage({ tenant, cursor }: ProvidersPageProps) {
   const { t } = useTranslation("nav");
   return (
@@ -189,7 +188,6 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
             setEditing("new");
           }}
           onSaved={(p) => {
-            // 外部连接新建后进入详情页查看管理能力与同步；自有供应商已在统一编辑器内完成账号与模型配置。
             if (editing === "new" && p.provider_kind === "external_connector") {
               void navigate({
                 to: "/t/$tenantSlug/config/model-gateway/$providerId",
@@ -206,7 +204,6 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
 
 type ProviderEndpointProps = { provider: GatewayProvider };
 
-/** 自有类型显示各协议端点与主地址（空为官方地址）；外部连接显示推理地址与是否有管理连接。 */
 function ProviderEndpoint({ provider }: ProviderEndpointProps) {
   const { t } = useTranslation("modelGateway");
   if (provider.provider_kind === "native") {

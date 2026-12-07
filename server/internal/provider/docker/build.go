@@ -22,44 +22,31 @@ import (
 	"github.com/moby/moby/client"
 )
 
-// 自定义镜像构建（CI3，plan-custom-images.md 4.3 / 4.4）：每次构建一个一次性的 rootless BuildKit 容器。容器接入本次构建
-// 独立的网络（与实例相同：只能经本节点的出站代理访问外网，代理按固定地址识别构建、套用租户的出站规则），不挂载 Docker
-// 套接字与主机路径，不注入任何凭据；构建上下文与基础镜像的 OCI layout 在启动前复制进容器，产物在退出后复制出来。
-
-// LabelBuild 标记构建容器（值为构建 ID）；构建容器不带 LabelInstance，不出现在实例对账与用量中。
+// 构建容器不带 LabelInstance，避免混入实例对账与用量统计。
 const LabelBuild = "opengent.build_id"
 
-// buildHome 是 rootless BuildKit 镜像中 user（uid 1000）的家目录。
 const (
 	buildHome = "/home/user"
 	buildUID  = 1000
-	// buildHostNumber 是构建容器在构建网络中的固定主机号（代理为 14），使出站策略能在容器启动前写好。
+	// 构建网络中的固定主机号（代理为 .14），使出站策略可在启动前写入。
 	buildHostNumber = 2
 )
 
-// ErrBuildFailed 表示构建命令以非零状态退出（规范中的命令失败、包不存在、出站被拦截等）。
 var ErrBuildFailed = errors.New("build failed")
 
-// ErrBuildOutputTooLarge 表示产物超过上限。
 var ErrBuildOutputTooLarge = errors.New("build output is too large")
 
-// BuildSpec 是一次构建在本节点上的参数。
 type BuildSpec struct {
-	BuildID, TenantID string
-	// Image 是 rootless BuildKit 镜像（digest 固定）。
-	Image          string
-	SandboxRuntime string
-	CPUMillis      int64
-	MemoryBytes    int64
-	// ContextDir 是渲染好的构建上下文（Dockerfile、files/、环境变量脚本）；BaseDir 是基础镜像的 OCI layout，BaseDigest 是
-	// 其中的 manifest digest（Dockerfile 的 FROM base 绑定到它）。
+	BuildID, TenantID               string
+	Image                           string
+	SandboxRuntime                  string
+	CPUMillis                       int64
+	MemoryBytes                     int64
 	ContextDir, BaseDir, BaseDigest string
 	Platform                        string
-	// OutputDir 接收产物的 OCI layout；MaxOutputBytes 是解包后的大小上限。
-	OutputDir      string
-	MaxOutputBytes int64
-	// BeforeStart 在容器创建后、启动前调用（出站代理模式下 addr 是容器的固定地址，用于写入出站策略）。
-	BeforeStart func(ctx context.Context, addr netip.Addr) error
+	OutputDir                       string
+	MaxOutputBytes                  int64
+	BeforeStart                     func(ctx context.Context, addr netip.Addr) error
 }
 
 func buildCmd(spec BuildSpec) []string {
@@ -74,8 +61,7 @@ func buildCmd(spec BuildSpec) []string {
 	}
 }
 
-// RunBuild 运行一次构建并把产物 OCI layout 解包到 spec.OutputDir；构建日志写入 log。ctx 取消时终止容器（容器与网络
-// 由 CleanupBuild 删除）。
+// 容器与网络由调用方通过 CleanupBuild 清理。
 func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) error {
 	if spec.BuildID == "" || spec.TenantID == "" || spec.Image == "" || spec.BaseDigest == "" {
 		return errors.New("build id, tenant id, builder image and base digest are required")
@@ -117,9 +103,7 @@ func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) 
 		},
 		HostConfig: &container.HostConfig{
 			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
-			// rootless BuildKit 需要创建用户命名空间（newuidmap 是 setuid 程序，因此不能设置 no-new-privileges），
-			// 默认 seccomp / AppArmor 配置禁止 unshare 与 mount；放宽只作用于这个一次性容器。多租户部署时容器运行在
-			// gVisor 中，放宽的系统调用只到达沙箱内核（Docker 构建机不使用 Kata，见 domain.BuilderSandboxRuntime）。
+			// rootless BuildKit 需 userns/mount（newuidmap 为 setuid，不能设 no-new-privileges），须放宽 seccomp/AppArmor；多租户下受 gVisor 沙箱内核隔离。
 			CapDrop:     []string{"ALL"},
 			CapAdd:      []string{"SETUID", "SETGID"},
 			SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"},
@@ -175,18 +159,14 @@ func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) 
 
 const stopTimeout = 30 * time.Second
 
-// buildOutputDir 是构建容器中 BuildKit 写出产物的目录。
 const buildOutputDir = buildHome + "/out"
 
-// buildMounts 返回构建容器的挂载：产物目录是匿名卷。gVisor（runsc）默认把容器根文件系统的写入放在沙箱内的覆盖层中
-// （--overlay2=root:self），容器退出后 docker cp 读不到这些文件（CI7 测试机验收发现，构建以 BUILD_FAILED 结束）；
-// 卷经 gofer 写到主机，runc 与 gVisor 下都能复制出来。卷随容器删除（removeBuildContainer）。
+// 产物目录须用匿名卷：gVisor（--overlay2=root:self）退出后 docker cp 读不到 rootfs 覆盖层，卷经 gofer 落盘。
 func buildMounts(resolv []mount.Mount) []mount.Mount {
 	return append([]mount.Mount{{Type: mount.TypeVolume, Target: buildOutputDir}}, resolv...)
 }
 
-// removeBuildContainer 强制删除构建、冒烟或扫描容器及其匿名卷（产物卷、扫描卷，以及 BuildKit 镜像声明的 VOLUME
-// /home/user/.local/share/buildkit——构建缓存，可达数 GB；不删除时每次构建都在主机上留下一个卷）。容器不存在时不报错。
+// 必须同时删除匿名卷，避免 BuildKit 缓存卷每次构建泄漏数 GB。
 func (p *Provider) removeBuildContainer(ctx context.Context, name string) error {
 	if _, err := p.cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !errdefs.IsNotFound(err) {
 		return err
@@ -194,7 +174,6 @@ func (p *Provider) removeBuildContainer(ctx context.Context, name string) error 
 	return nil
 }
 
-// CleanupBuild 删除构建容器、冒烟与扫描容器、冒烟镜像、构建网络与 resolv.conf（幂等）。
 func (p *Provider) CleanupBuild(ctx context.Context, buildID string) error {
 	for _, name := range []string{containerName(buildID), smokeContainer(buildID), scanContainer(buildID)} {
 		if err := p.removeBuildContainer(ctx, name); err != nil {
@@ -212,7 +191,6 @@ func (p *Provider) CleanupBuild(ctx context.Context, buildID string) error {
 	return p.removeInstanceNetwork(ctx, buildID)
 }
 
-// ListBuilds 返回本节点上的构建容器（Node Agent 启动时清理上次退出时遗留的构建）。
 func (p *Provider) ListBuilds(ctx context.Context) ([]string, error) {
 	res, err := p.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", LabelBuild)})
 	if err != nil {
@@ -227,7 +205,6 @@ func (p *Provider) ListBuilds(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// writeBuildInput 写出复制进构建容器的 tar：context/、base/ 与空的 out/，属主为 BuildKit 的 user（uid 1000）。
 func writeBuildInput(w io.Writer, spec BuildSpec) error {
 	tw := tar.NewWriter(w)
 	for _, d := range []struct{ src, dst string }{{spec.ContextDir, "context"}, {spec.BaseDir, "base"}} {
@@ -275,8 +252,6 @@ func addTree(tw *tar.Writer, root, prefix string) error {
 	})
 }
 
-// ExtractOCILayout 把构建产物（OCI layout 的 tar，内容来自不可信的构建步骤）解包到 dir：只接受 oci-layout、index.json
-// 与 blobs/<算法>/<摘要> 下的普通文件，拒绝路径穿越、链接与设备文件，总大小不超过 limit（0 表示不限）。
 func ExtractOCILayout(r io.Reader, dir string, limit int64) error {
 	if err := os.MkdirAll(filepath.Join(dir, "blobs", "sha256"), 0o700); err != nil {
 		return err

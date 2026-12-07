@@ -19,8 +19,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// observedEgress lets real gRPC tests verify that the forwarding goroutine
-// finishes too, rather than merely observing that the client RPC was closed.
 type observedEgress struct {
 	serve    func(context.Context, string, uint16, net.Conn)
 	started  chan struct{}
@@ -80,8 +78,7 @@ func openObservedEgress(t *testing.T, e *observedEgress, mode string) (net.Conn,
 	t.Cleanup(func() { _ = conn.Close() })
 	waitFor(t, e.started, "egress started")
 	return conn, func() {
-		// End only the control session, keeping the gRPC transport and the
-		// client's egress context alive. Closing the client would mask the bug.
+		// 仅结束控制会话并保持 gRPC 传输存活，关闭客户端会掩盖泄漏缺陷。
 		p.hub.mu.Lock()
 		s := p.hub.sessions[id]
 		p.hub.mu.Unlock()
@@ -105,7 +102,6 @@ func TestEgressSniffDeadlineReleasesRPCAndForwarder(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			e := proxyEgress(50*time.Millisecond, nil)
 			conn, _ := openObservedEgress(t, e, mode)
-			// Send nothing: the Proxy's sniff read must time out on the server.
 			assertEgressClosed(t, conn, e)
 		})
 	}
@@ -204,8 +200,6 @@ func TestEgressWriteDeadlineReleasesBlockedSender(t *testing.T) {
 		started: make(chan struct{}), finished: make(chan struct{}),
 		serve: func(_ context.Context, _ string, _ uint16, conn net.Conn) {
 			_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
-			// No client reads until this exits. Exceed HTTP/2's flow-control
-			// window so Send blocks and needs the RPC handler to return.
 			block := make([]byte, tunnelstream.MaxChunk)
 			for {
 				if _, err := conn.Write(block); err != nil {

@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// CapabilityService 是 Skill、MCP 与 Agent 插件接口依赖的用例（M1b S1）。
 type CapabilityService interface {
 	ListSkills(ctx context.Context, projectID string) ([]service.SkillView, error)
 	CreateSkill(ctx context.Context, in service.SkillInput) (service.SkillView, error)
@@ -56,7 +55,6 @@ type CapabilityService interface {
 	SetInstance(ctx context.Context, instanceID string, toggles []service.InstanceToggle) (service.InstanceCapabilityList, error)
 }
 
-// recast 在结构相同（JSON 字段一致）的生成类型与领域类型之间转换。
 func recast[T any](v any) (T, error) {
 	var out T
 	b, err := json.Marshal(v)
@@ -101,7 +99,6 @@ func optional(s string) *string {
 	return &s
 }
 
-// readPackage 把上传的 zip（Body）或 Git 来源（JSONBody）转换为 service.PackageInput。
 func readPackage(zipBody io.Reader, git *gen.GitPackageSource) (service.PackageInput, error) {
 	if git != nil {
 		return service.PackageInput{Git: &service.GitPackageInput{
@@ -132,8 +129,6 @@ func packageSourceDTO(s service.PackageSourceView) gen.PackageSource {
 	}
 }
 
-// Skill
-
 func skillDTO(v service.SkillView) gen.Skill {
 	return gen.Skill{
 		Id: v.ID, Scope: gen.SkillScope(v.Scope), ProjectId: optional(v.ProjectID), Name: v.Name, Description: v.Description,
@@ -142,7 +137,6 @@ func skillDTO(v service.SkillView) gen.Skill {
 	}
 }
 
-// ListSkills 返回 Skill。
 func (a *API) ListSkills(ctx context.Context, req gen.ListSkillsRequestObject) (gen.ListSkillsResponseObject, error) {
 	vs, err := a.Capabilities.ListSkills(ctx, deref(req.Params.ProjectId))
 	if err != nil {
@@ -155,7 +149,6 @@ func (a *API) ListSkills(ctx context.Context, req gen.ListSkillsRequestObject) (
 	return resp, nil
 }
 
-// CreateSkill 新建 Skill。
 func (a *API) CreateSkill(ctx context.Context, req gen.CreateSkillRequestObject) (gen.CreateSkillResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -171,7 +164,6 @@ func (a *API) CreateSkill(ctx context.Context, req gen.CreateSkillRequestObject)
 	return gen.CreateSkill201JSONResponse(skillDTO(v)), nil
 }
 
-// GetSkill 返回 Skill。
 func (a *API) GetSkill(ctx context.Context, req gen.GetSkillRequestObject) (gen.GetSkillResponseObject, error) {
 	v, err := a.Capabilities.GetSkill(ctx, req.Skill)
 	if err != nil {
@@ -180,7 +172,6 @@ func (a *API) GetSkill(ctx context.Context, req gen.GetSkillRequestObject) (gen.
 	return gen.GetSkill200JSONResponse(skillDTO(v)), nil
 }
 
-// UpdateSkill 修改 Skill。
 func (a *API) UpdateSkill(ctx context.Context, req gen.UpdateSkillRequestObject) (gen.UpdateSkillResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -195,7 +186,6 @@ func (a *API) UpdateSkill(ctx context.Context, req gen.UpdateSkillRequestObject)
 	return gen.UpdateSkill200JSONResponse(skillDTO(v)), nil
 }
 
-// DeleteSkill 删除 Skill。
 func (a *API) DeleteSkill(ctx context.Context, req gen.DeleteSkillRequestObject) (gen.DeleteSkillResponseObject, error) {
 	if err := a.Capabilities.DeleteSkill(ctx, req.Skill); err != nil {
 		return nil, err
@@ -210,7 +200,6 @@ func skillVersionDTO(v service.SkillVersionView) gen.SkillVersion {
 	}
 }
 
-// ListSkillVersions 返回 Skill 的版本。
 func (a *API) ListSkillVersions(ctx context.Context, req gen.ListSkillVersionsRequestObject) (gen.ListSkillVersionsResponseObject, error) {
 	vs, err := a.Capabilities.ListSkillVersions(ctx, req.Skill)
 	if err != nil {
@@ -223,7 +212,6 @@ func (a *API) ListSkillVersions(ctx context.Context, req gen.ListSkillVersionsRe
 	return resp, nil
 }
 
-// CreateSkillVersion 上传或从 Git 登记 Skill 的新版本。
 func (a *API) CreateSkillVersion(ctx context.Context, req gen.CreateSkillVersionRequestObject) (gen.CreateSkillVersionResponseObject, error) {
 	in, err := readPackage(req.Body, req.JSONBody)
 	if err != nil {
@@ -235,8 +223,6 @@ func (a *API) CreateSkillVersion(ctx context.Context, req gen.CreateSkillVersion
 	}
 	return gen.CreateSkillVersion201JSONResponse(skillVersionDTO(v)), nil
 }
-
-// MCP Server
 
 func mcpDTO(v service.McpView) (gen.McpServer, error) {
 	out := gen.McpServer{
@@ -285,7 +271,6 @@ func mcpConfigIn(stdio *gen.McpStdio, remote *gen.McpRemote) (*domain.MCPStdio, 
 	return s, r, nil
 }
 
-// ListMcpServers 返回 MCP Server。
 func (a *API) ListMcpServers(ctx context.Context, req gen.ListMcpServersRequestObject) (gen.ListMcpServersResponseObject, error) {
 	vs, err := a.Capabilities.ListMcpServers(ctx, deref(req.Params.ProjectId))
 	if err != nil {
@@ -302,7 +287,6 @@ func (a *API) ListMcpServers(ctx context.Context, req gen.ListMcpServersRequestO
 	return resp, nil
 }
 
-// CreateMcpServer 新建 MCP Server。
 func (a *API) CreateMcpServer(ctx context.Context, req gen.CreateMcpServerRequestObject) (gen.CreateMcpServerResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -327,7 +311,6 @@ func (a *API) CreateMcpServer(ctx context.Context, req gen.CreateMcpServerReques
 	return gen.CreateMcpServer201JSONResponse(d), nil
 }
 
-// GetMcpServer 返回 MCP Server。
 func (a *API) GetMcpServer(ctx context.Context, req gen.GetMcpServerRequestObject) (gen.GetMcpServerResponseObject, error) {
 	v, err := a.Capabilities.GetMcpServer(ctx, req.McpServer)
 	if err != nil {
@@ -340,7 +323,6 @@ func (a *API) GetMcpServer(ctx context.Context, req gen.GetMcpServerRequestObjec
 	return gen.GetMcpServer200JSONResponse(d), nil
 }
 
-// UpdateMcpServer 修改 MCP Server。
 func (a *API) UpdateMcpServer(ctx context.Context, req gen.UpdateMcpServerRequestObject) (gen.UpdateMcpServerResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -364,7 +346,7 @@ func (a *API) UpdateMcpServer(ctx context.Context, req gen.UpdateMcpServerReques
 	return gen.UpdateMcpServer200JSONResponse(d), nil
 }
 
-// UpdateMcpServerConfig 按配置版本乐观锁修改 MCP Server 配置（新增专用端点，旧版控制面直接 404，D-126）。
+// 独立端点确保旧版控制面直接 404，避免静默忽略配置版本乐观锁。
 func (a *API) UpdateMcpServerConfig(ctx context.Context, req gen.UpdateMcpServerConfigRequestObject) (gen.UpdateMcpServerConfigResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -389,7 +371,7 @@ func (a *API) UpdateMcpServerConfig(ctx context.Context, req gen.UpdateMcpServer
 	return gen.UpdateMcpServerConfig200JSONResponse(d), nil
 }
 
-// CreateGatewayMcpServer 创建经 Gateway 代理的远程 MCP Server（专用端点，旧版控制面返回 404，D-126）。
+// 独立端点确保旧版控制面 404，避免降级创建为直连 MCP。
 func (a *API) CreateGatewayMcpServer(ctx context.Context, req gen.CreateGatewayMcpServerRequestObject) (gen.CreateGatewayMcpServerResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -413,7 +395,7 @@ func (a *API) CreateGatewayMcpServer(ctx context.Context, req gen.CreateGatewayM
 	return gen.CreateGatewayMcpServer201JSONResponse(d), nil
 }
 
-// UpdateGatewayMcpServer 更新或切换已有远程 MCP Server 为 Gateway 代理模式（专用端点，旧版控制面返回 404，D-126）。
+// 独立端点确保旧版控制面 404，避免静默忽略 Gateway 代理模式切换。
 func (a *API) UpdateGatewayMcpServer(ctx context.Context, req gen.UpdateGatewayMcpServerRequestObject) (gen.UpdateGatewayMcpServerResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -437,7 +419,6 @@ func (a *API) UpdateGatewayMcpServer(ctx context.Context, req gen.UpdateGatewayM
 	return gen.UpdateGatewayMcpServer200JSONResponse(d), nil
 }
 
-// DeleteMcpServer 删除 MCP Server。
 func (a *API) DeleteMcpServer(ctx context.Context, req gen.DeleteMcpServerRequestObject) (gen.DeleteMcpServerResponseObject, error) {
 	if err := a.Capabilities.DeleteMcpServer(ctx, req.McpServer); err != nil {
 		return nil, err
@@ -445,7 +426,6 @@ func (a *API) DeleteMcpServer(ctx context.Context, req gen.DeleteMcpServerReques
 	return gen.DeleteMcpServer204Response{}, nil
 }
 
-// TestMcpServer 测试远程 MCP Server 连通性（经 Gateway mTLS 内部端点，D-126）。
 func (a *API) TestMcpServer(ctx context.Context, req gen.TestMcpServerRequestObject) (gen.TestMcpServerResponseObject, error) {
 	res, err := a.Capabilities.TestMcpServer(ctx, req.McpServer)
 	if err != nil {
@@ -495,7 +475,6 @@ func mcpProxyRequestListDTO(page service.MCPProxyRequestPage) gen.McpProxyReques
 	return out
 }
 
-// ListMcpServerRequests 返回单个 MCP Server 的 Gateway 代理请求元数据审计列表。
 func (a *API) ListMcpServerRequests(ctx context.Context, req gen.ListMcpServerRequestsRequestObject) (gen.ListMcpServerRequestsResponseObject, error) {
 	page, err := a.Capabilities.ListMcpServerRequests(ctx, req.McpServer, service.MCPProxyRequestQuery{
 		Status:    deref(strPtr(req.Params.Status)),
@@ -508,7 +487,6 @@ func (a *API) ListMcpServerRequests(ctx context.Context, req gen.ListMcpServerRe
 	return gen.ListMcpServerRequests200JSONResponse(mcpProxyRequestListDTO(page)), nil
 }
 
-// ListMcpProxyRequests 返回租户范围的远程 MCP Gateway 代理请求元数据审计列表。
 func (a *API) ListMcpProxyRequests(ctx context.Context, req gen.ListMcpProxyRequestsRequestObject) (gen.ListMcpProxyRequestsResponseObject, error) {
 	page, err := a.Capabilities.ListMcpProxyRequests(ctx, service.MCPProxyRequestQuery{
 		MCPServerID: deref(req.Params.McpServerId),
@@ -522,8 +500,6 @@ func (a *API) ListMcpProxyRequests(ctx context.Context, req gen.ListMcpProxyRequ
 	}
 	return gen.ListMcpProxyRequests200JSONResponse(mcpProxyRequestListDTO(page)), nil
 }
-
-// Agent 插件
 
 func pluginDTO(v service.PluginView) gen.AgentPlugin {
 	refs := make([]gen.PluginSecretRef, 0, len(v.SecretRefs))
@@ -553,7 +529,6 @@ func pluginVersionDTO(v service.PluginVersionView) (gen.AgentPluginVersion, erro
 	return out, nil
 }
 
-// ListAgentPlugins 返回 Agent 插件。
 func (a *API) ListAgentPlugins(ctx context.Context, req gen.ListAgentPluginsRequestObject) (gen.ListAgentPluginsResponseObject, error) {
 	vs, err := a.Capabilities.ListAgentPlugins(ctx, deref(req.Params.ProjectId))
 	if err != nil {
@@ -566,7 +541,6 @@ func (a *API) ListAgentPlugins(ctx context.Context, req gen.ListAgentPluginsRequ
 	return resp, nil
 }
 
-// CreateAgentPlugin 新建 Agent 插件。
 func (a *API) CreateAgentPlugin(ctx context.Context, req gen.CreateAgentPluginRequestObject) (gen.CreateAgentPluginResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -581,7 +555,6 @@ func (a *API) CreateAgentPlugin(ctx context.Context, req gen.CreateAgentPluginRe
 	return gen.CreateAgentPlugin201JSONResponse(pluginDTO(v)), nil
 }
 
-// GetAgentPlugin 返回 Agent 插件。
 func (a *API) GetAgentPlugin(ctx context.Context, req gen.GetAgentPluginRequestObject) (gen.GetAgentPluginResponseObject, error) {
 	v, err := a.Capabilities.GetAgentPlugin(ctx, req.Plugin)
 	if err != nil {
@@ -590,7 +563,6 @@ func (a *API) GetAgentPlugin(ctx context.Context, req gen.GetAgentPluginRequestO
 	return gen.GetAgentPlugin200JSONResponse(pluginDTO(v)), nil
 }
 
-// UpdateAgentPlugin 修改 Agent 插件。
 func (a *API) UpdateAgentPlugin(ctx context.Context, req gen.UpdateAgentPluginRequestObject) (gen.UpdateAgentPluginResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -611,7 +583,6 @@ func (a *API) UpdateAgentPlugin(ctx context.Context, req gen.UpdateAgentPluginRe
 	return gen.UpdateAgentPlugin200JSONResponse(pluginDTO(v)), nil
 }
 
-// DeleteAgentPlugin 删除 Agent 插件。
 func (a *API) DeleteAgentPlugin(ctx context.Context, req gen.DeleteAgentPluginRequestObject) (gen.DeleteAgentPluginResponseObject, error) {
 	if err := a.Capabilities.DeleteAgentPlugin(ctx, req.Plugin); err != nil {
 		return nil, err
@@ -619,7 +590,6 @@ func (a *API) DeleteAgentPlugin(ctx context.Context, req gen.DeleteAgentPluginRe
 	return gen.DeleteAgentPlugin204Response{}, nil
 }
 
-// ListAgentPluginVersions 返回插件版本与审查摘要。
 func (a *API) ListAgentPluginVersions(ctx context.Context, req gen.ListAgentPluginVersionsRequestObject) (gen.ListAgentPluginVersionsResponseObject, error) {
 	vs, err := a.Capabilities.ListAgentPluginVersions(ctx, req.Plugin)
 	if err != nil {
@@ -636,7 +606,6 @@ func (a *API) ListAgentPluginVersions(ctx context.Context, req gen.ListAgentPlug
 	return resp, nil
 }
 
-// CreateAgentPluginVersion 上传或从 Git 登记插件的新版本。
 func (a *API) CreateAgentPluginVersion(ctx context.Context, req gen.CreateAgentPluginVersionRequestObject) (gen.CreateAgentPluginVersionResponseObject, error) {
 	in, err := readPackage(req.Body, req.JSONBody)
 	if err != nil {
@@ -653,7 +622,6 @@ func (a *API) CreateAgentPluginVersion(ctx context.Context, req gen.CreateAgentP
 	return gen.CreateAgentPluginVersion201JSONResponse(d), nil
 }
 
-// ApproveAgentPluginVersion 确认发布插件版本。
 func (a *API) ApproveAgentPluginVersion(ctx context.Context, req gen.ApproveAgentPluginVersionRequestObject) (gen.ApproveAgentPluginVersionResponseObject, error) {
 	var allow []string
 	if req.Body != nil && req.Body.AllowDomains != nil {
@@ -666,8 +634,6 @@ func (a *API) ApproveAgentPluginVersion(ctx context.Context, req gen.ApproveAgen
 	return gen.ApproveAgentPluginVersion200JSONResponse(pluginDTO(v)), nil
 }
 
-// 下发方式与实例开关
-
 func assignmentDTO(v service.AssignmentView) gen.CapabilityAssignment {
 	return gen.CapabilityAssignment{
 		CapabilityType: gen.CapabilityType(v.Type), CapabilityId: v.ID, Name: v.Name, Scope: gen.CapabilityAssignmentScope(v.Scope),
@@ -675,7 +641,6 @@ func assignmentDTO(v service.AssignmentView) gen.CapabilityAssignment {
 	}
 }
 
-// ListCapabilityAssignments 返回下发方式。
 func (a *API) ListCapabilityAssignments(ctx context.Context, req gen.ListCapabilityAssignmentsRequestObject) (gen.ListCapabilityAssignmentsResponseObject, error) {
 	vs, err := a.Capabilities.ListAssignments(ctx, deref(req.Params.ProjectId))
 	if err != nil {
@@ -688,7 +653,6 @@ func (a *API) ListCapabilityAssignments(ctx context.Context, req gen.ListCapabil
 	return resp, nil
 }
 
-// SetCapabilityAssignment 设置下发方式。
 func (a *API) SetCapabilityAssignment(ctx context.Context, req gen.SetCapabilityAssignmentRequestObject) (gen.SetCapabilityAssignmentResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -714,7 +678,6 @@ func instanceCapabilitiesDTO(l service.InstanceCapabilityList) gen.InstanceCapab
 	return out
 }
 
-// ListInstanceCapabilities 返回实例上的条目。
 func (a *API) ListInstanceCapabilities(ctx context.Context, req gen.ListInstanceCapabilitiesRequestObject) (gen.ListInstanceCapabilitiesResponseObject, error) {
 	vs, err := a.Capabilities.ListInstance(ctx, req.Instance)
 	if err != nil {
@@ -723,7 +686,6 @@ func (a *API) ListInstanceCapabilities(ctx context.Context, req gen.ListInstance
 	return gen.ListInstanceCapabilities200JSONResponse(instanceCapabilitiesDTO(vs)), nil
 }
 
-// SetInstanceCapabilities 开关实例上的条目。
 func (a *API) SetInstanceCapabilities(ctx context.Context, req gen.SetInstanceCapabilitiesRequestObject) (gen.SetInstanceCapabilitiesResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -756,7 +718,6 @@ func egressDTO(items []service.CapabilityEgress) gen.CapabilityEgressList {
 	return out
 }
 
-// GetMcpServerEgress 返回远程 MCP 需要的域名及其状态。
 func (a *API) GetMcpServerEgress(ctx context.Context, req gen.GetMcpServerEgressRequestObject) (gen.GetMcpServerEgressResponseObject, error) {
 	items, err := a.Capabilities.McpEgress(ctx, req.McpServer)
 	if err != nil {
@@ -765,7 +726,6 @@ func (a *API) GetMcpServerEgress(ctx context.Context, req gen.GetMcpServerEgress
 	return gen.GetMcpServerEgress200JSONResponse(egressDTO(items)), nil
 }
 
-// AllowMcpServerEgress 确认并放行远程 MCP 需要的域名。
 func (a *API) AllowMcpServerEgress(ctx context.Context, req gen.AllowMcpServerEgressRequestObject) (gen.AllowMcpServerEgressResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -777,7 +737,6 @@ func (a *API) AllowMcpServerEgress(ctx context.Context, req gen.AllowMcpServerEg
 	return gen.AllowMcpServerEgress200JSONResponse(egressDTO(items)), nil
 }
 
-// GetAgentPluginEgress 返回插件需要的域名及其状态。
 func (a *API) GetAgentPluginEgress(ctx context.Context, req gen.GetAgentPluginEgressRequestObject) (gen.GetAgentPluginEgressResponseObject, error) {
 	items, err := a.Capabilities.PluginEgress(ctx, req.Plugin, deref(req.Params.VersionId))
 	if err != nil {
@@ -786,7 +745,6 @@ func (a *API) GetAgentPluginEgress(ctx context.Context, req gen.GetAgentPluginEg
 	return gen.GetAgentPluginEgress200JSONResponse(egressDTO(items)), nil
 }
 
-// AllowAgentPluginEgress 确认并放行插件需要的域名。
 func (a *API) AllowAgentPluginEgress(ctx context.Context, req gen.AllowAgentPluginEgressRequestObject) (gen.AllowAgentPluginEgressResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

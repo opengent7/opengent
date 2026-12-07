@@ -7,27 +7,23 @@ import (
 	"time"
 )
 
-// RuntimeRolloutBucket assigns an instance to a stable FNV-1 32-bit bucket.
 func RuntimeRolloutBucket(instanceID string) uint32 {
 	h := fnv.New32()
 	_, _ = h.Write([]byte(instanceID))
 	return h.Sum32() % 100
 }
 
-// RuntimeRolloutAutoPause requires at least three finished attempts and compares without rounding.
 func RuntimeRolloutAutoPause(applied, failed int64, threshold int32) bool {
 	total := applied + failed
 	return total >= 3 && failed*100 >= total*int64(threshold)
 }
 
-// MaintenanceWindow describes local start days and a duration measured in elapsed minutes.
 type MaintenanceWindow struct {
 	Days            []int  `json:"days"`
 	Start           string `json:"start"`
 	DurationMinutes int    `json:"duration_minutes"`
 }
 
-// ParseMaintenanceWindow validates stored or API JSON; null means no window.
 func ParseMaintenanceWindow(raw []byte) (*MaintenanceWindow, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -55,7 +51,6 @@ func ParseMaintenanceWindow(raw []byte) (*MaintenanceWindow, error) {
 	return w, nil
 }
 
-// Contains includes the start and excludes the end, including windows crossing midnight or a week boundary.
 func (w *MaintenanceWindow) Contains(now time.Time, timezone string) bool {
 	if w == nil {
 		return false

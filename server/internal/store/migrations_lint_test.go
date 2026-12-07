@@ -18,8 +18,6 @@ var (
 	sqlBlockCommentRE        = regexp.MustCompile(`(?s)/\*.*?\*/`)
 )
 
-// TestMigrationsStaticConventions checks migration naming, up/down sections,
-// no PostgreSQL ENUM types (except upstream River), and timestamptz usage without requiring Docker.
 func TestMigrationsStaticConventions(t *testing.T) {
 	entries, err := fs.ReadDir(migrations, "migrations")
 	if err != nil {
@@ -53,13 +51,11 @@ func TestMigrationsStaticConventions(t *testing.T) {
 		if !hasDown {
 			t.Errorf("%s: missing '-- +goose Down' directive", name)
 		} else {
-			// Ensure Down section is not completely blank (either SQL or an explicit comment explaining why).
 			if strings.TrimSpace(downSection) == "" {
 				t.Errorf("%s: '-- +goose Down' section must contain rollback SQL or a comment explaining why rollback is a no-op", name)
 			}
 		}
 
-		// Strip comments and string literals before DDL checks.
 		code := sqlBlockCommentRE.ReplaceAllString(text, " ")
 		code = sqlLineCommentRE.ReplaceAllString(code, " ")
 		code = migrationStringLiteralRE.ReplaceAllString(code, "''")

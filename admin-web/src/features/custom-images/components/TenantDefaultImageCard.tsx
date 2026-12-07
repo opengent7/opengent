@@ -24,17 +24,12 @@ type TenantDefaultImageCardProps = { tenant: Tenant };
 
 const STANDARD = "__standard__";
 
-/** 可以设为租户默认的镜像：已发布、未弃用的租户公用镜像（与服务端 `updateTenant` 的校验一致）。 */
 export function tenantDefaultCandidates(images: readonly CustomImage[]): CustomImage[] {
   return images.filter(
     (x) => x.scope === "tenant" && x.status === "active" && x.published_revision !== undefined,
   );
 }
 
-/**
- * 租户默认镜像（plan-custom-images.md 3.2）：项目没有设置默认镜像时新实例使用它；不设置时使用平台标准镜像。只有已发布的
- * 租户公用镜像可选；限定了可用项目的镜像只对这些项目生效。
- */
 export function TenantDefaultImageCard({ tenant }: TenantDefaultImageCardProps) {
   const { t } = useTranslation("customImages");
   const query = useQuery(customImagesQuery(tenant.slug));
@@ -103,7 +98,6 @@ function TenantDefaultForm({ tenant, images }: TenantDefaultFormProps) {
         path: { tenant: tenant.slug },
         body: { default_custom_image_id: value === STANDARD ? null : value },
       }),
-    // 租户默认影响所有项目的"实际默认镜像"。
     invalidate: [tenantKeys.detail(tenant.slug), customImageKeys.all(tenant.slug)],
     success: t("customImages:tenantDefault.saved"),
     error: defaultImageErrorMessage,

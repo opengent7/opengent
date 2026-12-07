@@ -21,15 +21,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// TestRealCLIProxyAPISmoke 是对真实 CLIProxyAPI 进程的冒烟（默认跳过）：connector 经 CLIProxyAPI v8.0.36 的推理 API 调用三种协议，
-// CLIProxyAPI 的上游是本测试进程里的假服务（cliproxyapitest，只有假 Key）。启动方式：
-//
-//	docker run -d --name og-cpa-smoke -p 18317:8317 \
-//	  -v $PWD/internal/modelgateway/connector/cliproxyapi/testdata/smoke-config.yaml:/CLIProxyAPI/config.yaml:ro \
-//	  eceasy/cli-proxy-api:v8.0.36@sha256:bc25ea627f675e4e3714f48d3b1dd22643e45464dcc1c3c7c5688f51bc6b49fb
-//	OPENGENT_CLIPROXYAPI_SMOKE_URL=http://127.0.0.1:18317 go test -tags=integration -run RealCLIProxyAPI ./internal/modelgateway/connector/cliproxyapi/
-//
-// 容器经 host.docker.internal:18431 访问假上游（OPENGENT_CLIPROXYAPI_SMOKE_UPSTREAM 可改监听地址）。
+// 真实 CLIProxyAPI v8.0.36 冒烟（默认跳过）：设 OPENGENT_CLIPROXYAPI_SMOKE_URL（假上游经 host.docker.internal:18431，可用
+// OPENGENT_CLIPROXYAPI_SMOKE_UPSTREAM 覆盖），运行 go test -tags=integration -run RealCLIProxyAPI。
 func TestRealCLIProxyAPISmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_URL")
 	if raw == "" {
@@ -85,7 +78,6 @@ func TestRealCLIProxyAPISmoke(t *testing.T) {
 					t.Fatal("CLIProxyAPI did not call its upstream")
 				}
 				for _, r := range reqs {
-					// CLIProxyAPI uses its own upstream key; OpenGent's inference key stays between OpenGent and CLIProxyAPI
 					if strings.Contains(r.Authorization+r.XAPIKey, smokeKey) || !strings.Contains(r.Authorization+r.XAPIKey, upstreamKey) {
 						t.Fatalf("upstream saw %+v", r)
 					}
@@ -94,7 +86,6 @@ func TestRealCLIProxyAPISmoke(t *testing.T) {
 			})
 		}
 	}
-	// the backend's upstream rate-limits: CLIProxyAPI's error maps to rate_limited (or upstream_http) before the first byte
 	upstream.Fail("*", cliproxyapitest.RateLimited("7"))
 	b := body(wire.Anthropic, true)
 	meta, _ := meter.ReadRequestMeta(b)

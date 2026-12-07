@@ -98,7 +98,6 @@ func TestPackageCachePrepare(t *testing.T) {
 		t.Fatalf("tampered package cached: %v", err)
 	}
 
-	// 超时的下载在后台继续，下次 Prepare 直接使用缓存。
 	close(release)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -117,7 +116,6 @@ func TestPackageCachePrepare(t *testing.T) {
 		t.Fatalf("cached mounts: %+v, downloads %d → %d", mounts, before, downloads.Load())
 	}
 
-	// 回收：被容器引用的保留，未使用超过期限的删除，没有过期的保留。
 	if removed := c.Sweep(nil, time.Hour, time.Now().Add(48*time.Hour)); removed != nil {
 		t.Fatalf("sweep without container list removed %v", removed)
 	}
@@ -130,7 +128,6 @@ func TestPackageCachePrepare(t *testing.T) {
 	}
 }
 
-// 第 272 项：下载有连接与响应头上限，对象存储丢包或不响应时尽快失败（本次使用镜像中的 CLI），而不是等 TCP 连接超时。
 func TestPackageCacheDownloadTimeouts(t *testing.T) {
 	tr := (&PackageCache{}).transport()
 	if tr.TLSHandshakeTimeout != defaultPackageConnectTimeout || tr.ResponseHeaderTimeout != defaultPackageHeaderTimeout || tr.Proxy == nil {
@@ -141,7 +138,6 @@ func TestPackageCacheDownloadTimeouts(t *testing.T) {
 		t.Fatalf("configured transport: tls=%s header=%s", tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout)
 	}
 
-	// 服务端接受连接但不返回响应头：在 HeaderTimeout 后失败，Prepare 不挂载（远早于 Wait）。
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 	defer srv.Close()
@@ -162,7 +158,6 @@ func TestPackageCacheDownloadTimeouts(t *testing.T) {
 		t.Fatalf("stalled download took %s", d)
 	}
 
-	// 连接不上（TEST-NET 地址，通常被丢弃）：在 ConnectTimeout 左右失败。没有网络时立即失败，同样满足上限。
 	start = time.Now()
 	err := c.download(context.Background(), "http://192.0.2.1:9/pkg", filepath.Join(t.TempDir(), "p"), sha, 0)
 	if err == nil {
@@ -173,7 +168,6 @@ func TestPackageCacheDownloadTimeouts(t *testing.T) {
 	}
 }
 
-// 第 248 项：等待方式。never 不等待（下载在后台继续、下次使用），always 一直等到下载完成，bounded 按控制面给出的秒数。
 func TestPackageCachePrepareWaitModes(t *testing.T) {
 	tarball, sha := packageTarball(t, "claude-code", "2.1.300", nodePlatform())
 	delay := make(chan struct{})
@@ -186,7 +180,6 @@ func TestPackageCachePrepareWaitModes(t *testing.T) {
 		{Platform: nodePlatform(), Sha256: sha, SizeBytes: int64(len(tarball)), Url: srv.URL + "/p"},
 	}}}
 
-	// never：立即返回，不挂载；下载完成后下一次 never 也能挂载已缓存的制品。
 	c := &PackageCache{Dir: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Wait: time.Minute}
 	start := time.Now()
 	if m := c.Prepare(context.Background(), pkgs, PrepareOptions{Wait: PackageWaitNever}); len(m) != 0 || time.Since(start) > 2*time.Second {
@@ -204,7 +197,6 @@ func TestPackageCachePrepareWaitModes(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	// bounded：控制面给出的秒数覆盖节点默认值（这里节点默认很短，控制面给 5 秒，下载约 300 毫秒完成）。
 	slow := make(chan struct{})
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		select {
@@ -220,21 +212,18 @@ func TestPackageCachePrepareWaitModes(t *testing.T) {
 	if m := c.Prepare(context.Background(), pkgs, PrepareOptions{Wait: PackageWaitBounded, WaitSeconds: 5}); len(m) != 1 {
 		t.Fatalf("bounded 5s: %+v", m)
 	}
-	// always：没有上限，等到下载完成。
 	c = &PackageCache{Dir: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Wait: 10 * time.Millisecond}
 	if m := c.Prepare(context.Background(), pkgs, PrepareOptions{Wait: PackageWaitAlways}); len(m) != 1 {
 		t.Fatalf("always: %+v", m)
 	}
-	// 默认（空）沿用节点的 Wait：10 毫秒内下载不完，不挂载。
 	c = &PackageCache{Dir: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Wait: 10 * time.Millisecond}
 	if m := c.Prepare(context.Background(), pkgs, PrepareOptions{}); len(m) != 0 {
 		t.Fatalf("default wait: %+v", m)
 	}
-	// 后台下载仍在往 c.Dir 写入；等它完成再返回，否则 t.TempDir 的清理会与写入竞争（偶发 "directory not empty"）。
+	// 等后台下载结束再返回，防与 t.TempDir 清理竞争报 directory not empty。
 	waitCached(t, c, pkgs)
 }
 
-// waitCached 等待后台下载把制品放进缓存（下一次 never 能挂载）。
 func waitCached(t *testing.T, c *PackageCache, pkgs []*tunnelv1.AgentPackage) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -246,7 +235,6 @@ func waitCached(t *testing.T, c *PackageCache, pkgs []*tunnelv1.AgentPackage) {
 	}
 }
 
-// 第 266 项：复用缓存时重新校验（节点配置，默认关）。目录内容被改动时，默认照常复用；打开后移开并重新下载。
 func TestPackageCacheReverify(t *testing.T) {
 	tarball, sha := packageTarball(t, "claude-code", "2.1.300", nodePlatform())
 	var downloads atomic.Int32
@@ -270,11 +258,9 @@ func TestPackageCacheReverify(t *testing.T) {
 	if err := os.WriteFile(entry, []byte("#!/bin/sh\necho tampered\n"), 0o755); err != nil { //nolint:gosec // 测试临时目录
 		t.Fatal(err)
 	}
-	// 默认：不重新校验，复用被改动的目录，不重新下载。
 	if m := c.Prepare(context.Background(), pkgs, PrepareOptions{}); len(m) != 1 || downloads.Load() != 1 {
 		t.Fatalf("default reuse: %+v downloads=%d", m, downloads.Load())
 	}
-	// 打开重新校验：发现不一致，重新下载并恢复内容。
 	c.Reverify = true
 	if m := c.Prepare(context.Background(), pkgs, PrepareOptions{}); len(m) != 1 || downloads.Load() != 2 {
 		t.Fatalf("reverify: %+v downloads=%d", m, downloads.Load())
@@ -283,11 +269,9 @@ func TestPackageCacheReverify(t *testing.T) {
 	if err != nil || !strings.Contains(string(b), "2.1.300") {
 		t.Fatalf("restored entry: %q %v", b, err)
 	}
-	// 一致时直接复用。
 	if m := c.Prepare(context.Background(), pkgs, PrepareOptions{}); len(m) != 1 || downloads.Load() != 2 {
 		t.Fatalf("verified reuse: %+v downloads=%d", m, downloads.Load())
 	}
-	// 没有摘要记录（旧版本节点缓存的制品）时重新下载。
 	if err := os.Remove(filepath.Join(dir, sha+treeSuffix)); err != nil {
 		t.Fatal(err)
 	}

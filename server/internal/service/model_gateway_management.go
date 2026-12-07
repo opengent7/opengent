@@ -20,22 +20,17 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 外部连接的管理通道（plan-model-gateway-plugins.md §6.1.1）：连接的有效能力（只读控制面数据）与经 Gateway 实时读取后端上报的额度、
-// 用量与价格。读取结果只返回给租户管理员，不写入 OpenGent 账本、不缓存；审计只记能力、结果分类与数量。
+// 实时读取后端数据不入账不缓存，仅租户管理员可见，审计仅记能力/分类/数量。
 
-// ModelManagementReader 经 Gateway 的内部端点执行管理读取（*gateway.ConnectionTestClient 满足）。
 type ModelManagementReader interface {
-	// ManageModelConnection 读取后端管理数据或执行托管轮换，只返回允许公开的结果元数据。
 	ManageModelConnection(ctx context.Context, req gateway.ManagementRequest) (gateway.ManagementResult, error)
 }
 
-// WithManagementReader 设置管理读取的执行方（与连接测试同一个 Gateway 客户端）；未设置时能力可用的读取返回 UNAVAILABLE。
 func (s *ModelGatewayService) WithManagementReader(m ModelManagementReader) *ModelGatewayService {
 	s.manager = m
 	return s
 }
 
-// WithPluginCatalog 设置插件目录（catalog.LoadWithPolicy 的结果），用于计算连接的有效能力；组装时调用一次。
 func (s *ModelGatewayService) WithPluginCatalog(entries []catalog.Entry) *ModelGatewayService {
 	s.catalog = make(map[string]catalog.Entry, len(entries))
 	for _, e := range entries {
@@ -44,8 +39,7 @@ func (s *ModelGatewayService) WithPluginCatalog(entries []catalog.Entry) *ModelG
 	return s
 }
 
-// WithBundledBackends 设置平台自带的 Sub2API 的地址（部署配置 model_gateway.bundled_sub2api_urls）：指向它们的连接不能使用 dedicated
-// 级别（产品决定 165）。组装时调用一次。
+// 设置平台自带 Sub2API 地址；指向这些地址的连接禁止使用 dedicated 管理级别。
 func (s *ModelGatewayService) WithBundledBackends(urls []string) *ModelGatewayService {
 	s.bundledKeys = nil
 	for _, u := range urls {
@@ -56,7 +50,6 @@ func (s *ModelGatewayService) WithBundledBackends(urls []string) *ModelGatewaySe
 	return s
 }
 
-// bundledHost reports whether any of the host keys is a platform-bundled backend.
 func (s *ModelGatewayService) bundledHost(keys ...string) bool {
 	for _, k := range keys {
 		if k != "" && slices.Contains(s.bundledKeys, k) {
@@ -66,8 +59,6 @@ func (s *ModelGatewayService) bundledHost(keys ...string) bool {
 	return false
 }
 
-// connectionHostKeys are a connection's comparison keys for the isolation checks: the inference and management
-// hosts and the backend's own reported address (dedicated probe).
 func connectionHostKeys(p sqlc.ModelGatewayProvider) []string {
 	var out []string
 	for _, k := range []string{p.InferenceHostKey.String, p.ManagementHostKey.String, p.ManagementBackendKey} {
@@ -78,9 +69,7 @@ func connectionHostKeys(p sqlc.ModelGatewayProvider) []string {
 	return out
 }
 
-// backendShared runs the cross-tenant uniqueness check (plan §6.1.1, D1): whether a connection of another tenant
-// uses any of the keys. It reads in a read-only platform-scope transaction and returns a boolean only; best
-// effort (DNS aliases, other ports or an IP for a name get other keys).
+// Returns boolean only in read-only platform scope to avoid cross-tenant leak (best-effort on URL key).
 func (s *ModelGatewayService) backendShared(ctx context.Context, tenantID string, keys []string) (bool, error) {
 	if len(keys) == 0 {
 		return false, nil
@@ -97,8 +86,6 @@ func (s *ModelGatewayService) backendShared(ctx context.Context, tenantID string
 	return shared, nil
 }
 
-// scopeState is the connection's management scope state for the effective tier: the platform switch of its
-// plugin, the tenant's attestation and whether it points at the platform-bundled Sub2API.
 func (s *ModelGatewayService) scopeState(p sqlc.ModelGatewayProvider, dedicatedAllowed bool) domain.ManagementScopeState {
 	return domain.ManagementScopeState{
 		Scope: p.ManagementScope, Result: p.ManagementResult, DedicatedAllowed: dedicatedAllowed,
@@ -106,17 +93,13 @@ func (s *ModelGatewayService) scopeState(p sqlc.ModelGatewayProvider, dedicatedA
 	}
 }
 
-// ProviderCapabilities 是连接的有效能力。
 type ProviderCapabilities struct {
 	ProviderID, PluginKey, PluginVersion string
 	AvailableTiers                       []string
 	Items                                []domain.ConnectionCapability
-	// ManagementScope 是连接申请的管理级别（用于判断读取是否会用到全局凭据）。
-	ManagementScope string
+	ManagementScope                      string
 }
 
-// connectionCapabilities computes a connection's effective capabilities from the plugin catalog, the tenant's
-// plugin state and the connection (no Gateway call).
 func (s *ModelGatewayService) connectionCapabilities(ctx context.Context, q *sqlc.Queries, tenantID string, p sqlc.ModelGatewayProvider) (ProviderCapabilities, error) {
 	out := ProviderCapabilities{ProviderID: p.ID, PluginKey: p.PluginKey, PluginVersion: p.PluginVersion, ManagementScope: p.ManagementScope}
 	entry, known := s.catalog[p.PluginKey]
@@ -159,7 +142,6 @@ func (s *ModelGatewayService) connectionCapabilities(ctx context.Context, q *sql
 	return out, nil
 }
 
-// ProviderCapabilities 返回连接的有效能力（租户管理员，`GET …/capabilities`）：只读控制面数据，不调用 Gateway，不写审计。
 func (s *ModelGatewayService) ProviderCapabilities(ctx context.Context, id string) (*ProviderCapabilities, error) {
 	var out ProviderCapabilities
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -176,33 +158,26 @@ func (s *ModelGatewayService) ProviderCapabilities(ctx context.Context, id strin
 	return &out, nil
 }
 
-// ExternalQuota 读取后端上报的额度（`GET …/external-quota`）。
 func (s *ModelGatewayService) ExternalQuota(ctx context.Context, id string) (gateway.ManagementResult, error) {
 	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManageQuotaRead}, id, "getModelGatewayProviderExternalQuota")
 }
 
-// ExternalPricing 读取后端上报的价格与倍率（`GET …/external-pricing`）。
 func (s *ModelGatewayService) ExternalPricing(ctx context.Context, id string) (gateway.ManagementResult, error) {
 	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManagePricingRead}, id, "getModelGatewayProviderExternalPricing")
 }
 
-// ExternalRoutes 读取后端的分组与可用模型（`GET …/external-routes`，routes.read）。
 func (s *ModelGatewayService) ExternalRoutes(ctx context.Context, id string) (gateway.ManagementResult, error) {
 	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManageRoutesRead}, id, "getModelGatewayProviderExternalRoutes")
 }
 
-// ExternalAccounts 读取后端的上游账户 / 渠道（`GET …/external-accounts`，accounts.read，dedicated）。
 func (s *ModelGatewayService) ExternalAccounts(ctx context.Context, id string) (gateway.ManagementResult, error) {
 	return s.externalRead(ctx, gateway.ManagementRequest{Op: domain.GatewayManageAccountsRead}, id, "getModelGatewayProviderExternalAccounts")
 }
 
-// ExternalUsageFilter 是后端用量读取中请求明细的筛选（只对提供请求明细的后端有意义）。
 type ExternalUsageFilter struct {
 	RequestID, TokenName string
 }
 
-// ExternalUsage 读取后端上报的用量（`GET …/external-usage`）：日期范围按 domain.ExternalUsageRange 校验与补全，请求明细的筛选按
-// domain.ValidExternalUsageFilter 校验。
 func (s *ModelGatewayService) ExternalUsage(ctx context.Context, id string, from, to *time.Time, f ExternalUsageFilter) (gateway.ManagementResult, error) {
 	// the caller's role first: a member gets 403 / an outsider 404 whatever the range
 	_, pr, err := scopeAndPrincipal(ctx)
@@ -228,10 +203,6 @@ func (s *ModelGatewayService) ExternalUsage(ctx context.Context, id string, from
 	}, id, "getModelGatewayProviderExternalUsage")
 }
 
-// externalRead is the common part of the backend-reported reads: the caller is a tenant admin and the
-// connection belongs to the tenant (404 otherwise); a capability not effective for the connection answers its
-// class without calling the Gateway; otherwise the Gateway reads (UNAVAILABLE without one). Every completed
-// read writes an audit entry with the capability, result class and counts only.
 func (s *ModelGatewayService) externalRead(ctx context.Context, req gateway.ManagementRequest, id, action string) (gateway.ManagementResult, error) {
 	call, err := s.externalCall(ctx, req, id)
 	if err != nil {
@@ -252,15 +223,12 @@ func (s *ModelGatewayService) externalRead(ctx context.Context, req gateway.Mana
 	return call.res, nil
 }
 
-// externalCallResult is a completed management call: its result, the caller's tenant scope and whether the
-// cross-tenant uniqueness check stopped a dedicated read.
 type externalCallResult struct {
 	res    gateway.ManagementResult
 	scope  store.Scope
 	shared bool
 }
 
-// externalCall checks the caller and the capability and runs the management call (no audit): see externalRead.
 func (s *ModelGatewayService) externalCall(ctx context.Context, req gateway.ManagementRequest, id string) (externalCallResult, error) {
 	sc, pr, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -272,8 +240,7 @@ func (s *ModelGatewayService) externalCall(ctx context.Context, req gateway.Mana
 	return s.externalCallAs(ctx, store.Scope{TenantID: sc.TenantID, UserID: pr.UserID}, req, id)
 }
 
-// externalCallAs is externalCall for a caller already authorised in scope (scope.TenantID is the connection's tenant):
-// the periodic backend cost sync (item 202) runs it as the system without a principal.
+// Precondition: caller is already authorized for scope.TenantID (used by system periodic sync without a principal).
 func (s *ModelGatewayService) externalCallAs(ctx context.Context, scope store.Scope, req gateway.ManagementRequest, id string) (externalCallResult, error) {
 	op := req.Op
 	var err error
@@ -302,9 +269,7 @@ func (s *ModelGatewayService) externalCallAs(ctx context.Context, scope store.Sc
 	}); err != nil {
 		return externalCallResult{}, fmt.Errorf("model gateway: %w", err)
 	}
-	// a read that would use the global (dedicated) credential: the capability needs dedicated, or a self-tier
-	// capability read on a dedicated connection, or the usage read with dedicated request details (Sub2API). The
-	// uniqueness check runs again on every such read; a conflict found since the probe stops it.
+	// Re-check cross-tenant uniqueness on every read using a dedicated credential; any conflict blocks it.
 	dedicated := slices.Contains(caps.AvailableTiers, domain.GatewayTierDedicated) && capability.Status == domain.GatewayCapabilitySupported &&
 		(capability.Tier == domain.GatewayTierDedicated || capability.Tier == domain.GatewayTierSelf ||
 			(op == domain.GatewayManageUsageRead && reconcile.Status == domain.GatewayCapabilitySupported && reconcile.Tier == domain.GatewayTierDedicated))
@@ -321,7 +286,6 @@ func (s *ModelGatewayService) externalCallAs(ctx context.Context, scope store.Sc
 	case shared && capability.Tier != domain.GatewayTierInference:
 		res = gateway.ManagementResult{ErrorClass: domain.GatewayIsolationRequired, CheckedAt: s.now().UTC()}
 	default:
-		// the Gateway uses the dedicated (global) credential only when the control plane confirmed the isolation now
 		req.Dedicated = dedicated && !shared
 		if s.manager == nil {
 			return externalCallResult{}, errGatewayTestUnavailable
@@ -335,9 +299,7 @@ func (s *ModelGatewayService) externalCallAs(ctx context.Context, scope store.Sc
 	return externalCallResult{res: res, scope: scope, shared: shared}, nil
 }
 
-// externalReadParams are a read's audit parameters: the capability, the result class, whether the backend
-// version differed and counts — never the figures, model names, group names, request IDs, addresses or
-// credentials.
+// Audit metadata whitelist only: never include figures, model/group names, request IDs, addresses, or credentials.
 func externalReadParams(op string, res gateway.ManagementResult) map[string]any {
 	params := map[string]any{"capability": op, "ok": res.OK}
 	if res.ErrorClass != "" {
@@ -381,8 +343,6 @@ func externalReadParams(op string, res gateway.ManagementResult) map[string]any 
 	return params
 }
 
-// offeredTiers are the management tiers the plugin's manifest names (capability_tiers); none for an unknown
-// plugin.
 func (s *ModelGatewayService) offeredTiers(pluginKey string) []string {
 	e, ok := s.catalog[pluginKey]
 	if !ok {
@@ -398,12 +358,9 @@ func (s *ModelGatewayService) offeredTiers(pluginKey string) []string {
 	return out
 }
 
-// managementProbeTimeout bounds a scope probe run on save (the Gateway's own limit is 10 s).
+// Must exceed Gateway's 10s probe timeout.
 const managementProbeTimeout = 15 * time.Second
 
-// probeAfterSave runs the scope probe of a connection just saved with a requested management scope and returns
-// the connection as it is afterwards. The save has committed: a probe that cannot run leaves the result
-// unavailable (or pending), never fails the save.
 func (s *ModelGatewayService) probeAfterSave(ctx context.Context, v *GatewayProvider) (*GatewayProvider, error) {
 	sc, pr, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -428,8 +385,6 @@ func (s *ModelGatewayService) probeAfterSave(ctx context.Context, v *GatewayProv
 	return out, nil
 }
 
-// CheckManagement 重新探测连接的管理级别（租户管理员，`:check-management`）：连接没有申请级别时为 INVALID_STATE；部署未开启模型网关或
-// Gateway 不可达时为 UNAVAILABLE（不改动已有结果）；否则写入新的探测结果并返回连接。
 func (s *ModelGatewayService) CheckManagement(ctx context.Context, id string) (*GatewayProvider, error) {
 	if err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
@@ -469,12 +424,7 @@ func (s *ModelGatewayService) CheckManagement(ctx context.Context, id string) (*
 	return s.GetProvider(ctx, id)
 }
 
-// probeManagement runs one scope probe and records its result: it snapshots the connection's requested scope,
-// backend identity reference, management address and credential; asks the Gateway for the identity behind the
-// credential (op scope.probe); compares it with external_scope_ref (domain.ManagementProbeResult); and writes the
-// result only if nothing it rests on changed meanwhile (a later save probes on its own). The identity kept is the
-// backend user's ID (never its name); the audit entry carries the scope and result only. An unreachable Gateway
-// is recorded as unavailable, or with strict (an explicit re-check) returned as UNAVAILABLE leaving the result.
+// Probes via Gateway and CAS-writes only if unchanged; stores backend user ID only (never name).
 func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.Scope, tenantID, id string, strict bool) error {
 	// A committed save still needs its probe result; an explicit re-check follows the caller's cancellation.
 	if !strict {
@@ -489,7 +439,7 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // no management credential (removed meanwhile): nothing to probe
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("load management probe state of %s: %w", id, err)
@@ -505,7 +455,7 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 		})
 		switch {
 		case errors.Is(err, gateway.ErrModelConnectionNotFound):
-			return nil // deleted meanwhile
+			return nil
 		case err != nil && strict:
 			return gatewayCallError(err)
 		case err != nil:
@@ -529,8 +479,7 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 		default:
 			result = domain.ManagementProbeFailure(res.ErrorClass)
 		}
-		// the credential's extra permissions the probe confirmed (tokens.issue: a New API PAT with api_key:reveal), kept
-		// only with a confirmed scope
+		// Extra probe-confirmed perms (e.g. New API PAT api_key:reveal) are stored only with a confirmed scope.
 		if result == domain.GatewayManagementProbeOK && res.Identity != nil {
 			for _, g := range res.Identity.Grants {
 				if g == modelgateway.GrantTokenIssue && !slices.Contains(grants, g) {

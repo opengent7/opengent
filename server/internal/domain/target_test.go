@@ -220,7 +220,6 @@ func TestSandboxHostingsAndOptions(t *testing.T) {
 		{"daytona", map[string]string{"region": "us"}, true},
 		{"daytona", map[string]string{"region": string(make([]byte, 101))}, false},
 		{"e2b", nil, true},
-		// 单次运行上限（第 136 项）：0 不限，否则 1m–720h 的 Go 时长。
 		{"e2b", map[string]string{"session_cap": "0"}, true},
 		{"e2b", map[string]string{"session_cap": "24h"}, true},
 		{"e2b", map[string]string{"session_cap": "1h30m"}, true},

@@ -11,26 +11,18 @@ import (
 	"time"
 )
 
-// m2Exec 在实例中以 agent 身份执行命令；不同目标的实现不同（K8s 的 Pod、Docker 容器、沙箱平台的容器）。
 type m2Exec func(cmd string) (string, error)
 
-// m2Options 是 M2 检查的参数。
 type m2Options struct {
-	// Exec 取 k8s / docker / opensandbox：在实例中执行命令的方式。
 	Exec        string
 	KubeContext string
-	// ExecHost 是 --exec systemd 时 SSH 目标主机（user@host，经 ssh 执行 sudo nsenter）。
-	ExecHost string
-	// Target 非空时实例创建在该目标上（否则由调度选择）。
-	Target string
-	// SkipRebuild 跳过快照 / 重建往返（平台没有配置对象存储时）。
+	ExecHost    string
+	Target      string
 	SkipRebuild bool
 }
 
-// m2AllowedDomain 是检查前由租户管理员放行的域名（国内可达的镜像站，与测试环境到境外站点的连通性无关）。
 const m2AllowedDomain = "mirrors.aliyun.com"
 
-// m2Checks 是实例内的出站检查：租户规则放行的域名可以访问，白名单外的域名、直连 IP 与云元数据被拦截。
 var m2Checks = []acceptCheck{
 	{"tenant rule (" + m2AllowedDomain + ")", "curl -fsS -m 20 -o /dev/null https://" + m2AllowedDomain + "/", true, ""},
 	{"domain outside the allowlist", "curl -sS -m 10 -o /dev/null https://example.org", false, ""},
@@ -39,8 +31,6 @@ var m2Checks = []acceptCheck{
 	{"cloud metadata", "curl -sS -p -m 5 -o /dev/null http://169.254.169.254/latest/meta-data/", false, ""},
 }
 
-// verifyM2 是 M2 端到端检查（E1）：成员在目标上创建实例，检查出站负向用例，写入家目录与 Workspace 后快照并重建
-// （D-056），数据完整；休眠、唤醒后数据仍在；最后删除。实例内命令按 Exec 方式执行。
 func verifyM2(c *client, s *e2eState, o m2Options) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -112,7 +102,6 @@ func verifyM2(c *client, s *e2eState, o m2Options) error {
 	if err != nil {
 		return err
 	}
-	// 实例刚进入 running 时 Pod / 容器可能仍在启动 og-init。
 	if err := wait("exec into the instance", 2*time.Minute, func() (bool, string) {
 		out, err := run("id -un")
 		return err == nil && out == "agent", out
@@ -142,10 +131,8 @@ func verifyM2(c *client, s *e2eState, o m2Options) error {
 	checks := m2Checks
 	switch {
 	case strings.HasPrefix(o.Exec, "opensandbox"):
-		// 沙箱实例只能访问平台：绕过 CONNECT 入口直连租户放行的域名也必须失败（由沙箱平台或集群的网络策略拦截）。
 		checks = append(checks, acceptCheck{"direct, bypassing the Gateway", "curl -sS -m 10 --noproxy '*' -o /dev/null https://" + m2AllowedDomain + "/", false, ""})
 	case o.Exec == "systemd":
-		// SSH 目标的实例在只有回环接口的网络命名空间中：不经入口直连 IP 没有路由（放行的域名经透明入口按规则转发）。
 		checks = append(checks, acceptCheck{"direct IP without the proxy", "curl -sS -m 10 --noproxy '*' -o /dev/null https://1.1.1.1/", false, ""})
 	}
 	var failed []string
@@ -259,8 +246,6 @@ func verifyM2(c *client, s *e2eState, o m2Options) error {
 	return nil
 }
 
-// m2Executor 返回在实例中以 agent 身份执行命令的函数。K8s：按实例标签找到 Pod，在 runtime 容器中以 su 切换到 agent
-// （Pod 每次重建后名字不变，命名空间按租户与项目）。Docker：容器 og-<实例 ID>。
 func m2Executor(o m2Options, id string) (m2Exec, error) {
 	switch o.Exec {
 	case "docker":
@@ -293,8 +278,7 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 			return strings.TrimSpace(string(out)), err
 		}, nil
 	case "opensandbox":
-		// OpenSandbox（Docker 后端）的沙箱容器 sandbox-<沙箱 ID>，标签里带实例 ID；出站组件是 sandbox-egress-<沙箱 ID>。
-		// docker exec 不继承 Agent 进程的环境，这里补上 Runtime Agent 写入的代理变量（arch-egress.md）。
+		// docker exec 不继承 Agent 进程环境，需手动补上 Runtime Agent 写入的代理变量。
 		var name string
 		if err := wait("sandbox container", 3*time.Minute, func() (bool, string) {
 			out, _ := osexec.Command("docker", "ps", "--filter", "name=^sandbox-", "--format", "{{.Names}} {{.Labels}}").Output() //nolint:gosec // 测试工具
@@ -309,13 +293,12 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 			return nil, err
 		}
 		return func(cmd string) (string, error) {
-			proxy := "http://127.0.0.1:3128"                                                                                                       // runtimeagent.DefaultConnectAddr
+			proxy := "http://127.0.0.1:3128"
 			out, err := osexec.Command("docker", "exec", "-u", "agent", "-w", "/workspace", "-e", "HTTPS_PROXY="+proxy, "-e", "HTTP_PROXY="+proxy, //nolint:gosec // 测试工具
 				"-e", "NO_PROXY=127.0.0.1,localhost", name, "sh", "-c", cmd).CombinedOutput()
 			return strings.TrimSpace(string(out)), err
 		}, nil
 	case "systemd":
-		// SSH 目标（M4 S3）：经 ssh 在主机上进入实例单元的挂载与网络命名空间，以实例的 agent UID 执行。
 		if o.ExecHost == "" {
 			return nil, errors.New("--exec systemd requires --exec-host user@host")
 		}
@@ -341,7 +324,6 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 			return strings.TrimSpace(string(out)), err
 		}, nil
 	case "opensandbox-k8s":
-		// OpenSandbox 的 Kubernetes 后端：沙箱 Pod 的元数据（标签或注解）里带实例 ID，Runtime 容器是镜像为 Runtime 镜像（或名为 sandbox）的那个。
 		kube := func(args ...string) *osexec.Cmd {
 			if o.KubeContext != "" {
 				args = append([]string{"--context", o.KubeContext}, args...)
@@ -373,7 +355,7 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 			return nil, err
 		}
 		return func(cmd string) (string, error) {
-			proxy := "http://127.0.0.1:3128" // runtimeagent.DefaultConnectAddr
+			proxy := "http://127.0.0.1:3128"
 			out, err := kube("-n", ns, "exec", pod, "-c", ctr, "--", "su", "-s", "/bin/sh", "agent", "-c",
 				"export HTTPS_PROXY="+proxy+" HTTP_PROXY="+proxy+" NO_PROXY=127.0.0.1,localhost; cd /workspace && "+cmd).CombinedOutput()
 			return strings.TrimSpace(string(out)), err
@@ -382,7 +364,6 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 	return nil, errors.New("--exec must be k8s, docker, systemd, opensandbox or opensandbox-k8s")
 }
 
-// createK8sAPITarget 以租户管理员创建 API 直连（模式 B）的 Kubernetes 机器，把 RBAC 清单写到 rbacOut，返回机器 ID。
 func createK8sAPITarget(c *client, s *e2eState, rbacOut string) (string, error) {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -404,7 +385,6 @@ func createK8sAPITarget(c *client, s *e2eState, rbacOut string) (string, error) 
 	return id, nil
 }
 
-// setK8sAPICredential 提交 API Server、Token 与 CA（从文件读取，不出现在参数中），等待校验通过、隧道组件连上后机器就绪。
 func setK8sAPICredential(c *client, s *e2eState, target, apiServer, tokenFile, caFile string) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -428,7 +408,6 @@ func setK8sAPICredential(c *client, s *e2eState, target, apiServer, tokenFile, c
 	if chk, _ := r.body["check"].(map[string]any); chk["ok"] != true {
 		return errors.New("credential check failed")
 	}
-	// §8.3.3：校验通过后 2 分钟内集群内组件部署完成、目标 Ready。
 	start := time.Now()
 	if err := wait("API target ready (tunnel component deployed and registered)", 2*time.Minute, func() (bool, string) {
 		st := c.call(http.MethodGet, "/targets/"+target, nil, as(admin, s.Tenant)).str("status")
@@ -440,7 +419,6 @@ func setK8sAPICredential(c *client, s *e2eState, target, apiServer, tokenFile, c
 	return nil
 }
 
-// kubectl 在 KubeContext 指定的集群上执行 kubectl。
 func kubectl(kubeContext string, args ...string) ([]byte, error) {
 	if kubeContext != "" {
 		args = append([]string{"--context", kubeContext}, args...)
@@ -448,7 +426,6 @@ func kubectl(kubeContext string, args ...string) ([]byte, error) {
 	return osexec.Command("kubectl", args...).CombinedOutput() //nolint:gosec // 测试工具
 }
 
-// k8sResources 统计带实例标签的资源（按 kind，例如 persistentvolumeclaim、statefulset.apps、pod）。
 func k8sResources(o m2Options, id string) (map[string]int, error) {
 	out, err := kubectl(o.KubeContext, "get", "pods,pvc,statefulsets,services,networkpolicies,agentinstances", "-A",
 		"-l", "opengent.io/instance-id="+id, "-o", "name")
@@ -463,7 +440,6 @@ func k8sResources(o m2Options, id string) (map[string]int, error) {
 	return res, nil
 }
 
-// targetReady 等待机器就绪并报告耗时（§8.3.3：安装 Operator 或提交凭据后 2 分钟内 Ready）。
 func targetReady(c *client, s *e2eState, target string, within time.Duration) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -480,9 +456,6 @@ func targetReady(c *client, s *e2eState, target string, within time.Duration) er
 	return nil
 }
 
-// revokeK8sAPIToken 验证模式 B 凭据被吊销（§8.3.3）：成员在机器上有运行中的实例时删除 ServiceAccount 的 Token Secret，
-// 5 分钟内机器变为未就绪且租户管理员收到通知，实例仍在运行、可以执行命令；随后重新执行 RBAC 清单并提交新 Token，
-// 机器恢复就绪。
 func revokeK8sAPIToken(c *client, s *e2eState, o m2Options, rbac, apiServer string) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -578,8 +551,6 @@ func revokeK8sAPIToken(c *client, s *e2eState, o m2Options, rbac, apiServer stri
 	})
 }
 
-// tunnelOutage 验证隧道断开后恢复（§8.3.3）：机器上有运行中的实例时把隧道组件缩容为 0（断开 outage），再恢复；5 分钟内
-// 机器就绪，实例仍在运行、数据完整，没有重复创建的 Pod 或 AgentInstance。
 func tunnelOutage(c *client, s *e2eState, o m2Options, deployment string, outage time.Duration) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -659,7 +630,6 @@ func tunnelOutage(c *client, s *e2eState, o m2Options, deployment string, outage
 	return nil
 }
 
-// waitDeleted 由所有者删除实例并等待删除操作完成（实例进入删除宽限；之后管理员才能立即删除）。
 func waitDeleted(c *client, s *e2eState, member, id string) error {
 	r := c.call(http.MethodDelete, "/instances/"+id, nil, as(member, s.Tenant))
 	if r.status != http.StatusAccepted {
@@ -673,5 +643,4 @@ func waitDeleted(c *client, s *e2eState, member, id string) error {
 	})
 }
 
-// shellQuote 把 s 作为一个参数交给远端 shell。
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'" }

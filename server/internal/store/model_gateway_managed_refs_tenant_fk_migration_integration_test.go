@@ -14,8 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 托管对象的操作外键按租户约束（20261025113000）：迁移之前，租户 B 的托管对象可以引用租户 A 的操作（外键检查不经过 RLS）；迁移之后
-// 被外键拒绝，同租户的引用照常、删除操作仍级联删除其托管对象；回退恢复原外键，并能再次前进。
 func TestModelGatewayManagedRefsTenantFKMigration(t *testing.T) {
 	const previousVersion, version = int64(20261025050000), int64(20261025113000)
 	ctx := context.Background()
@@ -66,7 +64,6 @@ func TestModelGatewayManagedRefsTenantFKMigration(t *testing.T) {
 		opB, tenantB, provB))
 	const insertRef = `INSERT INTO model_gateway_managed_refs (id, tenant_id, provider_id, kind, seq, origin, status, operation_id)
 		VALUES ($1, $2, $3, 'backend_token', $4, 'issued', 'creating', $5)`
-	// before: tenant B's ref may point at tenant A's operation
 	crossRef := ids.New(ids.ModelGatewayManagedRef)
 	must(exec(Scope{TenantID: tenantB}, insertRef, crossRef, tenantB, provB, 1, opA))
 	must(exec(Scope{TenantID: tenantB}, `DELETE FROM model_gateway_managed_refs WHERE id = $1`, crossRef))
@@ -78,7 +75,6 @@ func TestModelGatewayManagedRefsTenantFKMigration(t *testing.T) {
 		t.Fatal("tenant B's managed ref must not reference tenant A's operation")
 	}
 	must(exec(Scope{TenantID: tenantB}, insertRef, ids.New(ids.ModelGatewayManagedRef), tenantB, provB, 1, opB))
-	// deleting the operation still removes its refs
 	must(exec(Scope{TenantID: tenantB}, `DELETE FROM model_gateway_operations WHERE id = $1`, opB))
 	var n int
 	must(s.WithScopeTx(ctx, Scope{TenantID: tenantB}, func(_ *sqlc.Queries, tx pgx.Tx) error {

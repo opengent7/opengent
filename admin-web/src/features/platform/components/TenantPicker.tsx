@@ -18,16 +18,12 @@ type TenantPickerProps = {
   placeholder: string;
   value?: string;
   onChange: (tenantId: string | undefined) => void;
-  /** 设置时第一项是"全部"（值为 undefined），用于列表筛选；只在没有输入搜索词时显示。 */
   allLabel?: string;
-  /** 只把满足条件的租户作为候选（例如只选启用的租户）。 */
   filter?: (tenant: Tenant) => boolean;
-  /** 候选的显示文本，默认是租户名称。 */
   optionLabel?: (tenant: Tenant) => string;
   disabled?: boolean;
 };
 
-/** 租户单选器（超级管理员）：按名称或标识在服务端搜索，不拉取全部租户；已选租户的名称按 ID 读取。 */
 export function TenantPicker({
   id,
   label,

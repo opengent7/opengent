@@ -13,10 +13,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
-// capabilityBaseline 记录最近一次启动 T3 时的非敏感能力比对基线（所有环境变量值——包括可能由密钥支持的 NO_PROXY——
-// 仅保存带随机盐的 SHA-256 摘要与布尔回环覆盖标记，绝不包含任何明文密钥，也不落盘），随 OpStartRuntime / OpSyncModels
-// 存入 og-init 进程内存；即使 runtime-agent 单独重启而 T3 继续运行，新 runtime-agent 仍能经 OpCapabilityBaseline
-// 恢复完整热同步与重启判定能力（D-126）。
+// 存带盐 SHA-256 摘要（无明文密钥、仅驻 og-init 内存），供 runtime-agent 重启后恢复热同步判定。
 type capabilityBaseline struct {
 	Nonce                 string                 `json:"nonce"`
 	RunEnvHash            map[string]string      `json:"run_env_hash"`
@@ -115,8 +112,6 @@ func (b capabilityBaseline) withCodexProvider(provider *capsync.CodexProvider) c
 	return out
 }
 
-// capabilityPlanAgainstBaseline 按与启动展开完全一致的优先级基于哈希基线生成热同步计划与所需环境变量值，
-// 避免在 runtime-agent 重启恢复路径中暴露任何明文基线密钥（D-126）。
 func capabilityPlanAgainstBaseline(
 	c *Capabilities,
 	b *capabilityBaseline,

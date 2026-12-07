@@ -13,22 +13,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/egress"
 )
 
-// ModelProviderTestPath 是控制面测试模型供应商（`POST /model-providers/{id}:test`，需求文档 §10.2.9"状态（连通性测试）"）时调用的
-// Gateway 内部端点。与模型网关连接测试同一个监听、同样只接受控制面的平台组件证书：控制面没有到供应商的出站路径，也不持有
-// 真实 Key；Key 只在 Gateway 内存中解密，用于一次只读的模型列表请求，响应正文只限量丢弃以复用连接，不解析、不回显。
+// 控制面内部 mTLS 探测端点：Key 仅内存解密，响应正文限量丢弃且不回显。
 const ModelProviderTestPath = "/internal/model-providers/test"
 
-// ErrModelProviderNotFound 表示租户内没有这个模型供应商（含其他租户的供应商）。
 var ErrModelProviderNotFound = errors.New("model provider not found")
 
-// ModelProviderProbeResolver 为供应商测试读取供应商的地址与真实 Key（service 层实现），在 tenantID 的作用域内查询；不存在时返回
-// ErrModelProviderNotFound。返回的 Upstream 只有 BaseURL、Bearer 与 Key 有意义；providerType 为 domain.ModelProvider*。
 type ModelProviderProbeResolver interface {
 	ModelProviderProbe(ctx context.Context, tenantID, providerID string) (up Upstream, providerType string, err error)
 }
 
-// serveModelProviderTest 处理 ModelProviderTestPath：只接受控制面证书与 POST，请求体为租户与供应商 ID；供应商不存在时为
-// connectionNotFoundBody 的 404；否则返回 ConnectionTestResult（分类同模型网关连接测试）。
 func (p *CredentialProxy) serveModelProviderTest(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
 	if p.Providers == nil {
 		http.NotFound(w, r)
@@ -68,17 +61,13 @@ func (p *CredentialProxy) serveModelProviderTest(w http.ResponseWriter, r *http.
 	_ = json.NewEncoder(w).Encode(res)
 }
 
-// probeModelProvider 以真实 Key 请求供应商的模型列表（Anthropic `GET {base}/v1/models`，OpenAI 兼容 `GET {base}/models`），
-// 认证头与代换路径相同（Bearer 或 x-api-key）。2xx 为正常，401 / 403 为 auth，429 为 rate_limited，其他状态为 upstream_http；
-// 不跟随重定向；响应正文只限量丢弃以复用连接，不解析、不回显。
 func (p *CredentialProxy) probeModelProvider(ctx context.Context, up Upstream, providerType string) ConnectionTestResult {
 	start := p.now()
 	done := func(class string) ConnectionTestResult {
 		end := p.now()
 		return ConnectionTestResult{OK: class == "", ErrorClass: class, LatencyMS: max(end.Sub(start).Milliseconds(), 0), CheckedAt: end.UTC()}
 	}
-	// 红线地址（云元数据、链路本地等，egress.CheckURL）不测试；回环与私有地址与代换路径 `/p/` 一样允许（私有化部署的内网
-	// 供应商）。域名解析到红线地址由 Transport 在连接时拒绝。
+	// 阻断红线地址（云元数据/链路本地），回环与内网地址同 /p/ 允许以支持私有化部署。
 	if up.BaseURL == nil || egress.CheckURL(up.BaseURL) != nil {
 		return done(domain.GatewayTestNoAddress)
 	}

@@ -38,7 +38,6 @@ import {
 } from "~/features/model-gateway/api";
 import { formatDateTime, formatNumber } from "~/lib/format";
 
-/** 管理能力词表（plan §6.1.1），徽标按此顺序显示。 */
 const MANAGEMENT_CAPABILITIES = [
   "quota.read",
   "usage.read",
@@ -53,10 +52,6 @@ const MANAGEMENT_CAPABILITIES = [
 
 type ExternalUsageCardProps = { tenant: string; provider: GatewayProvider };
 
-/**
- * 外部连接的"额度与用量（后端上报，不用于结算）"（plan §6.1.1，D5 / D9）：能力徽标，以及能力可用时经 Gateway 实时读取的额度、用量与
- * 请求明细、价格与倍率、分组与可用模型。数字按后端的原始单位原样显示，不计入 OpenGent 账本；打开页面或点击刷新时才读取，不轮询。
- */
 export function ExternalUsageCard({ tenant, provider }: ExternalUsageCardProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const qc = useQueryClient();
@@ -67,7 +62,6 @@ export function ExternalUsageCard({ tenant, provider }: ExternalUsageCardProps) 
     ...externalQuotaQuery(tenant, provider.id),
     enabled: supported("quota.read"),
   });
-  // 请求明细按后端请求 ID 筛选（New API 的 request_id，即 OpenGent 尝试记录的 backend_trace_id）。
   const [requestId, setRequestId] = useState("");
   const usage = useQuery({
     ...externalUsageQuery(tenant, provider.id, requestId),
@@ -95,7 +89,7 @@ export function ExternalUsageCard({ tenant, provider }: ExternalUsageCardProps) 
             variant="outline"
             size="sm"
             onClick={() => {
-              // 只重读本卡片的四项；对账报告只在管理员点击生成时读取（产品决定 166）。
+              // 只重读本卡片四项，避免触发需手动生成的对账报告。
               for (const kind of ["quota", "usage", "pricing", "routes"] as const) {
                 void qc.invalidateQueries({
                   queryKey: modelGatewayKeys.external(tenant, provider.id, kind),
@@ -315,7 +309,6 @@ function QuotaView({ result }: { result: ExternalQuota }) {
   );
 }
 
-/** 各上游账户的额度水位（CLIProxyAPI，dedicated）：脱敏标签、供应商与上游响应头的原始水位（名称 = 值），按模型的另列。 */
 function AccountQuotas({ accounts, truncated }: { accounts: AccountQuota[]; truncated: boolean }) {
   const { t } = useTranslation("modelGateway");
   const signals = (list: { name: string; value: string }[]) =>
@@ -451,10 +444,6 @@ type RequestsViewProps = {
   onFilter: (requestId: string) => void;
 };
 
-/**
- * 后端日志中的最近请求（usage.reconcile）：只有请求 ID、时间、模型、分组、Token、扣除额度或按口径分列的费用、耗时与是否流式（Sub2API
- * 另有缓存 Token 与服务该请求的账户摘要）；可按请求 ID 筛选。
- */
 function RequestsView({ requests, truncated, unit, requestId, onFilter }: RequestsViewProps) {
   const { t } = useTranslation("modelGateway");
   const [draft, setDraft] = useState(requestId);
@@ -622,7 +611,6 @@ function PricingView({ result }: { result: ExternalPricing }) {
   );
 }
 
-/** 一个模型的计费参数：按次价格、每百万输入 Token 美元单价，或模型 / 补全 / 缓存倍率。 */
 function PricingParams({
   pricing: m,
   billingScope,
@@ -648,7 +636,6 @@ function PricingParams({
   return <>{parts.join(t("listSeparator"))}</>;
 }
 
-/** 后端的分组与可用模型（routes.read）：分组名与倍率（自动分组没有固定倍率），以及这些分组中启用的模型名。 */
 function RoutesView({ result }: { result: ExternalRoutes }) {
   const { t } = useTranslation("modelGateway");
   const r = result.routes;

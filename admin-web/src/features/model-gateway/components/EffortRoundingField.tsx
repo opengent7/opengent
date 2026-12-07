@@ -12,10 +12,6 @@ type EffortRoundingFieldProps = {
   onChange: (v: EffortRounding) => void;
 };
 
-/**
- * 连接的推理强度取舍方向（D-084 第 155 项）：上游模型不接受客户端的推理强度、两个最近的取值距离相同时取较高或较低的一个；
- * 默认跟随平台设置。
- */
 export function EffortRoundingField({ value, onChange }: EffortRoundingFieldProps) {
   const { t } = useTranslation("gatewaySwitches");
   const label = t("connection.effortRounding");

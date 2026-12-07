@@ -33,7 +33,6 @@ import { tenantProjectsQuery } from "~/features/tenants/api";
 type MarkProps = { label: string };
 type TenantNavProps = { access: TenantAccess };
 
-/** 侧边栏：租户区按角色过滤导航（需求文档 §10.1）；平台区用独立的导航与醒目的标识。 */
 export function AppSidebar() {
   const access = useCurrentAccess();
   const platform = useIsPlatformArea();
@@ -112,7 +111,6 @@ function TenantNav({ access }: TenantNavProps) {
   const { t } = useTranslation(["nav", "shell"]);
   const { pathname } = useLocation();
   const params = { tenantSlug: access.tenant.slug };
-  // 项目管理员只看到自己管理的项目（需求文档 §10.1），在"项目"下列出。
   const showManaged = !isTenantAdmin(access) && access.managedProjectIds.length > 0;
   const projects = useQuery({ ...tenantProjectsQuery(access.tenant.slug), enabled: showManaged });
   const managed = (projects.data ?? []).filter((p) => access.managedProjectIds.includes(p.id));

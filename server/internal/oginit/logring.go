@@ -7,23 +7,14 @@ import (
 	"unicode/utf8"
 )
 
-// 实例系统日志的内存缓冲（`GET /instances/{id}/logs`，需求文档 §10.2.3）：og-init 把自己、Runtime Agent 与 T3 Runtime 写到
-// 标准输出的行（与节点日志采集看到的内容相同，R12 约定只含系统日志，不含会话正文、提示词与密钥）同时保存在内存中，
-// 只保留最近 LogRingLines 行，进程重启后清空。code-server 的输出不进入缓冲。
 const (
-	// LogRingLines 是缓冲保留的行数。
 	LogRingLines = 2000
-	// LogLineMax 是单行保存的上限（字节），超出部分截断并加上 LogLineCut。
-	LogLineMax = 2048
-	// LogTailMax 是一次读取的行数上限。
-	LogTailMax = 1000
-	// LogTailBytes 是一次读取返回的总字节上限（init.sock 与 Runtime Agent 响应的大小）。
+	LogLineMax   = 2048
+	LogTailMax   = 1000
 	LogTailBytes = 768 << 10
-	// LogLineCut 标记被截断的行。
-	LogLineCut = " …[truncated]"
+	LogLineCut   = " …[truncated]"
 )
 
-// LogRing 是线程安全的行缓冲，实现 io.Writer：按换行切分，未结束的行留到下一次写入。
 type LogRing struct {
 	mu      sync.Mutex
 	lines   []string
@@ -34,12 +25,10 @@ type LogRing struct {
 	lineMax int
 }
 
-// NewLogRing 创建保留 lines 行、每行至多 lineMax 字节的缓冲。
 func NewLogRing(lines, lineMax int) *LogRing {
 	return &LogRing{lines: make([]string, lines), max: lines, lineMax: lineMax}
 }
 
-// Write 追加 p 中的完整行；从不返回错误。
 func (r *LogRing) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -57,7 +46,6 @@ func (r *LogRing) Write(p []byte) (int, error) {
 		data = data[i+1:]
 	}
 	if len(data) > 0 {
-		// 一直没有换行的超长输出按上限切成一行，避免无限增长。
 		if len(data) > r.lineMax {
 			r.add(data)
 		} else {
@@ -84,8 +72,6 @@ func (r *LogRing) add(line []byte) {
 	}
 }
 
-// Tail 返回最近 n 行（旧的在前，总字节不超过 LogTailBytes）；truncated 表示更早的行已不在返回结果中
-// （被缓冲丢弃，或超出 n / 字节上限）。
 func (r *LogRing) Tail(n int) (lines []string, truncated bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -119,7 +105,6 @@ func (r *LogRing) Tail(n int) (lines []string, truncated bool) {
 	return out, truncated
 }
 
-// Tee 返回同时写入 w 与 ring 的 Writer；ring 从不失败，w 的错误照常返回。
 func Tee(w io.Writer, ring *LogRing) io.Writer { return teeWriter{w: w, ring: ring} }
 
 type teeWriter struct {
@@ -127,7 +112,6 @@ type teeWriter struct {
 	ring *LogRing
 }
 
-// Write 保留日志副本，并把底层 Writer 的写入结果原样返回。
 func (t teeWriter) Write(p []byte) (int, error) {
 	_, _ = t.ring.Write(p)
 	return t.w.Write(p)

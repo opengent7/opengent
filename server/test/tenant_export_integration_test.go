@@ -1,7 +1,5 @@
 //go:build integration
 
-// 租户数据导出（M5 T2，需求文档 §6.8.2）：租户管理员导出 ZIP（成员、项目、实例元数据、审计日志与清单），成员 403，其他租户
-// 404；导出写审计。
 package test
 
 import (
@@ -17,7 +15,6 @@ import (
 func TestTenantExport(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
-	// 产生一条审计：租户管理员修改品牌显示名。
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/branding", map[string]any{"display_name": "=Acme"}, bearer(w.adminA)), http.StatusOK, "")
 
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA+"/export", nil, bearer(w.memberA)), http.StatusForbidden, "PERMISSION_DENIED")

@@ -1,9 +1,5 @@
 //go:build integration
 
-// 模型网关连接测试（`POST /model-gateway/providers/{id}:test`）：控制面没有到外部后端的出站路径，经 Gateway 代换监听的内部端点
-// `/internal/model-gateway/test`（只接受控制面证书）执行。Gateway 在租户作用域内读取连接与凭据，调用插件的 ValidateConnection 与
-// Health；控制面只拿到分类结果并写审计。覆盖：自有供应商与 CLIProxyAPI 外部连接成功、凭据错误（auth）、跨租户 404、成员 403、
-// Gateway 不可达 UNAVAILABLE；凭据不进入响应、审计与日志。
 package test
 
 import (
@@ -62,7 +58,6 @@ func TestModelGatewayConnectionTest(t *testing.T) {
 	defer upstream.Close()
 	cpa := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{cpaKey}})
 
-	// 租户 A：自有供应商 + 账户；CLIProxyAPI 外部连接。租户 B（超级管理员代管）：一个自有供应商。
 	r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "native-test", "upstream_provider": "anthropic", "upstream_base_url": "https://upstream.example.com",
 	}, bearer(w.adminA), hA)
@@ -72,7 +67,6 @@ func TestModelGatewayConnectionTest(t *testing.T) {
 		map[string]any{"account_label": "a", "auth_kind": "api_key", "api_key": nativeKey}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusCreated, "")
 	accountID := r.str("id")
-	// 外部 connector 默认不对租户启用（插件目录），先由租户管理员启用。
 	enableGatewayPlugin(t, c, w.adminA, hA, "cliproxyapi")
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "cliproxyapi", "name": "cpa-test", "backend_version": "v8.0.36", "inference_base_url": "https://cpa.example.com",
@@ -85,7 +79,6 @@ func TestModelGatewayConnectionTest(t *testing.T) {
 	}, bearer(w.super), hB)
 	expect(t, r, http.StatusCreated, "")
 	otherTenantID := r.str("id")
-	// 管理接口拒绝回环地址；测试把连接地址指向本机的假服务。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
 			w.tenantA, upstream.URL, nativeID); err != nil {
@@ -102,7 +95,6 @@ func TestModelGatewayConnectionTest(t *testing.T) {
 		return c.do(http.MethodPost, "/model-gateway/providers/"+id+":test", nil, bearer(token), h)
 	}
 
-	// Gateway 还没有启动：UNAVAILABLE。
 	expect(t, test(nativeID, w.adminA, hA), http.StatusServiceUnavailable, "UNAVAILABLE")
 
 	logs := &syncBuffer{}
@@ -146,14 +138,11 @@ func TestModelGatewayConnectionTest(t *testing.T) {
 			}
 		}
 	}
-	// 1. 成功：自有供应商（第一个启用的账户）与 CLIProxyAPI（推理 Key）。
 	check(nativeID, true, "")
 	check(cpaID, true, "")
-	// 2. 凭据错误：账户 Key 轮换为错误值后为 auth；上游错误正文不回显。
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+nativeID+"/accounts/"+accountID,
 		map[string]any{"api_key": wrongKey}, bearer(w.adminA), hA), http.StatusOK, "")
 	check(nativeID, false, "auth")
-	// 3. 停用的连接不发请求（PATCH 会重新校验本机地址，这里直接改库）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET status = 'disabled' WHERE tenant_id = $1 AND id = $2`, w.tenantA, cpaID)
 		return err
@@ -165,12 +154,9 @@ func TestModelGatewayConnectionTest(t *testing.T) {
 	if len(cpa.Requests()) != cpaCalls {
 		t.Fatal("a disabled connection was probed")
 	}
-	// 4. 跨租户：租户 A 的管理员看不到租户 B 的连接（404）；成员没有权限（403）。
 	expect(t, test(otherTenantID, w.adminA, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, test(nativeID, w.memberA, hA), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 5. 审计：每次完成的测试一条成功的 testModelGatewayProvider（只有结果分类与耗时；被拒绝与不可用的请求由审计中间件记为失败），
-	// 没有任何凭据与上游信息。
 	auditTx, err := db.DB().BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +197,6 @@ func TestModelGatewayConnectionTest(t *testing.T) {
 		}
 	}
 
-	// 6. Gateway 停止后：UNAVAILABLE。
 	stop()
 	stopped = true
 	expect(t, test(nativeID, w.adminA, hA), http.StatusServiceUnavailable, "UNAVAILABLE")

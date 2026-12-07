@@ -63,14 +63,12 @@ test.describe("configuration", () => {
 
     await page.getByRole("button", { name: "编辑 Web" }).click();
     await page.getByRole("dialog").getByLabel("同时运行").fill("4");
-    // 项目配额另有项目自用镜像数（成员配额没有这一项）。
     await page.getByRole("dialog").getByLabel("自定义镜像").fill("3");
     await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
     await expect
       .poll(() => state.projectQuotas.prj_web)
       .toEqual({ running_instances: 4, custom_images: 3 });
 
-    // 自定义镜像配额：镜像数、镜像存储与本月构建分钟的用量 / 上限（第 82 项）。
     const card = page.locator("[data-slot=card]", { hasText: "自定义镜像配额" });
     await expect(card.getByText("2 / 10")).toBeVisible();
     await expect(card.getByText("1.5 / 20")).toBeVisible();
@@ -89,7 +87,6 @@ test.describe("configuration", () => {
     await dialog.getByLabel("名称").fill("Anthropic");
     await dialog.getByLabel("API Key").fill("sk-ant-secret-9876");
     await dialog.getByLabel("模型 1 的标识").fill("claude-sonnet-5-5");
-    // 凭据使用方式默认代换（D-057），可以改为直接注入。
     await expect(dialog.getByRole("button", { name: "代换（推荐）" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -102,7 +99,6 @@ test.describe("configuration", () => {
     expect(JSON.stringify(state.providers)).not.toContain("sk-ant-secret");
     expect(state.providers[0]?.credential_mode).toBe("direct");
 
-    // 安全策略：有直接注入的供应商时不能关闭"允许直接注入"。
     await page.goto("./t/acme/settings?tab=security");
     await page.getByRole("switch", { name: "允许直接注入模型 Key" }).click();
     await page.getByRole("button", { name: "保存" }).click();

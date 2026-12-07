@@ -33,7 +33,6 @@ func TestOpsCatalogCoversAllAdminOperations(t *testing.T) {
 		t.Fatalf("expected >=230 tenant ops, got %d", len(cat.tenant))
 	}
 
-	// Verify all external paths restored (no _actions residue) and all domains documented.
 	for _, plane := range []opsPlane{planePlatform, planeTenant} {
 		for id, op := range cat.byPlane(plane) {
 			if strings.Contains(op.Path, "/_actions/") {
@@ -45,7 +44,6 @@ func TestOpsCatalogCoversAllAdminOperations(t *testing.T) {
 		}
 	}
 
-	// Every pool alias must exist on the platform plane with tenantBindPool.
 	for _, alias := range poolTargetAliases {
 		op, ok := cat.platform[alias]
 		if !ok {
@@ -57,7 +55,6 @@ func TestOpsCatalogCoversAllAdminOperations(t *testing.T) {
 		}
 	}
 
-	// Every highRiskOps key must refer to an actual platform or tenant operation.
 	for id := range highRiskOps {
 		_, inP := cat.platform[id]
 		_, inT := cat.tenant[id]
@@ -66,7 +63,6 @@ func TestOpsCatalogCoversAllAdminOperations(t *testing.T) {
 		}
 	}
 
-	// Verify sessionOnlyOps stays in exact sync with server/internal/http/auth.go.
 	authSrc, err := os.ReadFile(filepath.Join("..", "..", "internal", "http", "auth.go"))
 	if err != nil {
 		t.Fatalf("read internal/http/auth.go: %v", err)
@@ -94,7 +90,6 @@ func TestOpsCatalogCoversAllAdminOperations(t *testing.T) {
 }
 
 func TestDualTokenStrictIsolation(t *testing.T) {
-	// Platform must ignore OPENGENT_TENANT_TOKEN and OPENGENT_API_KEY.
 	envOnlyTenant := config.OGCTLEntrypoint{
 		BaseURL:     "http://localhost:8080",
 		APIKey:      "ogt_legacy_key",
@@ -105,13 +100,11 @@ func TestDualTokenStrictIsolation(t *testing.T) {
 		t.Fatalf("expected missing OPENGENT_PLATFORM_TOKEN error, got %v", err)
 	}
 
-	// Platform must reject service account tokens (ogsa_).
 	envSAOnPlatform := config.OGCTLEntrypoint{PlatformToken: "ogsa_not_for_platform"}
 	if _, err := resolvePlatformAuth(envSAOnPlatform, ""); err == nil || !strings.Contains(err.Error(), "service account") {
 		t.Fatalf("expected service account rejection on platform plane, got %v", err)
 	}
 
-	// Tenant must ignore OPENGENT_PLATFORM_TOKEN and OPENGENT_API_KEY.
 	envOnlyPlatform := config.OGCTLEntrypoint{
 		BaseURL:       "http://localhost:8080",
 		APIKey:        "ogt_legacy_key",
@@ -122,7 +115,6 @@ func TestDualTokenStrictIsolation(t *testing.T) {
 		t.Fatalf("expected missing OPENGENT_TENANT_TOKEN error, got %v", err)
 	}
 
-	// Identical platform & tenant env tokens must be rejected on both planes.
 	envSame := config.OGCTLEntrypoint{
 		PlatformToken: "ogt_shared_secret",
 		TenantToken:   "ogt_shared_secret",
@@ -135,7 +127,6 @@ func TestDualTokenStrictIsolation(t *testing.T) {
 		t.Fatalf("tenant should reject identical tokens, got %v", err)
 	}
 
-	// Tenant plane must reject reserved platform pool tenant (both ID and slug).
 	envTenant := config.OGCTLEntrypoint{TenantToken: "ogsa_acme_123456"}
 	for _, reserved := range []string{ids.PoolTenant, "platform-pool", "Platform-Pool"} {
 		if _, err := resolveTenantAuth(envTenant, reserved, ""); err == nil || !strings.Contains(err.Error(), "platform shared pool") {
@@ -143,7 +134,6 @@ func TestDualTokenStrictIsolation(t *testing.T) {
 		}
 	}
 
-	// --token-file works cleanly and trims trailing newlines.
 	tokFile := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(tokFile, []byte("ogt_from_file_12345\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -164,7 +154,6 @@ func TestPlaneCrossCallAndSafetyGuards(t *testing.T) {
 	c := newClient(env.BaseURL)
 
 	var out bytes.Buffer
-	// Cross-plane calls rejected cleanly.
 	if err := runPlaneCommandIO(c, env, planePlatform, []string{"call", "createProject"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "ogctl tenant") {
 		t.Fatalf("expected cross-plane rejection for createProject, got %v", err)
 	}
@@ -172,7 +161,6 @@ func TestPlaneCrossCallAndSafetyGuards(t *testing.T) {
 		t.Fatalf("expected cross-plane rejection for approveSignupRequest, got %v", err)
 	}
 
-	// Session-only op rejected locally.
 	if err := runPlaneCommandIO(c, env, planePlatform, []string{"call", "deleteTenant", "-p", "tenant=acme", "--yes"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "interactive login session") {
 		t.Fatalf("expected session-only error for deleteTenant, got %v", err)
 	}
@@ -180,12 +168,10 @@ func TestPlaneCrossCallAndSafetyGuards(t *testing.T) {
 		t.Fatalf("expected session-only error for createServiceAccount, got %v", err)
 	}
 
-	// High-risk op requires --yes when not --dry-run.
 	if err := runPlaneCommandIO(c, env, planePlatform, []string{"call", "suspendTenant", "-p", "tenant=acme", "-d", `{"reason":"overdue"}`}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "--yes") {
 		t.Fatalf("expected --yes requirement for suspendTenant, got %v", err)
 	}
 
-	// High-risk op works in --dry-run and redacts secret token!
 	out.Reset()
 	if err := runPlaneCommandIO(c, env, planePlatform, []string{"call", "suspendTenant", "-p", "tenant=acme", "-d", `{"reason":"overdue"}`, "--dry-run"}, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("dry-run suspendTenant failed: %v", err)
@@ -197,8 +183,6 @@ func TestPlaneCrossCallAndSafetyGuards(t *testing.T) {
 		t.Fatalf("dry-run missing external action path: %s", out.String())
 	}
 
-	// --dry-run redacts sensitive fields in request body (secrets, API keys, SSO client_secret)
-	// while keeping benign fields readable.
 	out.Reset()
 	if err := runPlaneCommandIO(c, env, planeTenant, []string{
 		"call", "createSecret",
@@ -226,7 +210,6 @@ func TestPlaneCrossCallAndSafetyGuards(t *testing.T) {
 		t.Fatalf("dry-run leaked provider API keys: %s", out.String())
 	}
 
-	// New model-gateway-policies operations: delete requires --yes, evaluate is dry-runnable.
 	if err := runPlaneCommandIO(c, env, planeTenant, []string{"call", "deleteModelGatewayPolicy", "-p", "policy=mgp_1"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "--yes") {
 		t.Fatalf("expected --yes requirement for deleteModelGatewayPolicy, got %v", err)
 	}
@@ -242,12 +225,10 @@ func TestPlaneCrossCallAndSafetyGuards(t *testing.T) {
 		t.Fatalf("unexpected evaluateModelGatewayPolicies dry-run: %s", out.String())
 	}
 
-	// Tenant plane rejects conflicting -p tenant=...
 	if err := runPlaneCommandIO(c, env, planeTenant, []string{"call", "listTenantMembers", "--tenant", "acme", "-p", "tenant=other"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "conflicts") {
 		t.Fatalf("expected conflicting tenant param error, got %v", err)
 	}
 
-	// Unknown parameter rejected.
 	if err := runPlaneCommandIO(c, env, planePlatform, []string{"call", "listTenants", "-p", "bogus_filter=1"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "unknown parameter") {
 		t.Fatalf("expected unknown parameter error, got %v", err)
 	}
@@ -335,7 +316,6 @@ func TestOpsExecutionPoolPaginationUploadDownloadAndWait(t *testing.T) {
 	}
 	c := newClient(srv.URL)
 
-	// 1. Platform pool target list injects ids.PoolTenant.
 	var out bytes.Buffer
 	if err := runPlaneCommandIO(c, env, planePlatform, []string{"call", "listPoolTargets"}, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("listPoolTargets: %v", err)
@@ -344,7 +324,6 @@ func TestOpsExecutionPoolPaginationUploadDownloadAndWait(t *testing.T) {
 		t.Fatalf("unexpected listPoolTargets output: %s", out.String())
 	}
 
-	// 2. Cursor pagination merges pages.
 	out.Reset()
 	if err := runPlaneCommandIO(c, env, planePlatform, []string{"call", "listTenants", "--all-pages"}, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("listTenants --all-pages: %v", err)
@@ -358,7 +337,6 @@ func TestOpsExecutionPoolPaginationUploadDownloadAndWait(t *testing.T) {
 		t.Fatalf("unexpected paged result: %+v", paged)
 	}
 
-	// 3. Idempotency-Key reused across retry on 503.
 	out.Reset()
 	if err := runPlaneCommandIO(c, env, planeTenant, []string{"call", "createProject", "-d", `{"name":"demo","slug":"demo"}`}, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("createProject: %v", err)
@@ -367,7 +345,6 @@ func TestOpsExecutionPoolPaginationUploadDownloadAndWait(t *testing.T) {
 		t.Fatalf("expected identical non-empty Idempotency-Key across retry, got %v", idemSeen)
 	}
 
-	// 4. Binary file upload.
 	tgz := filepath.Join(t.TempDir(), "agent.tgz")
 	if err := os.WriteFile(tgz, []byte("fake-tgz-bytes"), 0o600); err != nil {
 		t.Fatal(err)
@@ -381,7 +358,6 @@ func TestOpsExecutionPoolPaginationUploadDownloadAndWait(t *testing.T) {
 		t.Fatalf("uploadAgentArtifact: %v", err)
 	}
 
-	// 5. Binary download streams to --out and refuses missing --out.
 	if err := runPlaneCommandIO(c, env, planeTenant, []string{"call", "exportTenantData"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "--out") {
 		t.Fatalf("expected --out requirement for binary export, got %v", err)
 	}
@@ -395,7 +371,6 @@ func TestOpsExecutionPoolPaginationUploadDownloadAndWait(t *testing.T) {
 		t.Fatalf("downloaded zip = %q, err=%v", string(gotZip), err)
 	}
 
-	// 6. Async operation --wait polls until succeeded.
 	cat, _ := loadOpsCatalog()
 	ac, _ := resolveTenantAuth(env, "acme", "")
 	out.Reset()
@@ -444,7 +419,6 @@ func TestDoctorAndDiscoveryCommands(t *testing.T) {
 		Tenant:        "acme",
 	}
 
-	// Platform doctor succeeds for super_admin.
 	var out bytes.Buffer
 	if err := runPlaneCommandIO(c, env, planePlatform, []string{"doctor"}, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("platform doctor: %v", err)
@@ -453,7 +427,6 @@ func TestDoctorAndDiscoveryCommands(t *testing.T) {
 		t.Fatalf("unexpected platform doctor: %s", out.String())
 	}
 
-	// Tenant doctor succeeds for service account with role and no warnings.
 	out.Reset()
 	if err := runPlaneCommandIO(c, env, planeTenant, []string{"doctor"}, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("tenant doctor: %v", err)
@@ -462,7 +435,6 @@ func TestDoctorAndDiscoveryCommands(t *testing.T) {
 		t.Fatalf("unexpected tenant doctor: %s", out.String())
 	}
 
-	// Tenant doctor warns if a super_admin token is used as OPENGENT_TENANT_TOKEN.
 	envWarn := config.OGCTLEntrypoint{
 		BaseURL:     srv.URL,
 		TenantToken: "ogt_super_other_9999",
@@ -476,7 +448,6 @@ func TestDoctorAndDiscoveryCommands(t *testing.T) {
 		t.Fatalf("expected super_admin warning in tenant doctor: %s", out.String())
 	}
 
-	// Discovery commands: domains, ops, describe.
 	for _, tc := range []struct {
 		plane opsPlane
 		args  []string

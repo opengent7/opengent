@@ -18,8 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 模型网关虚拟 Key（P1）的迁移：两张表 ENABLE + FORCE RLS；跨租户与无作用域读写被拒绝；定位查询只在平台作用域内可见；
-// 事件表只追加（应用账号没有 UPDATE / DELETE）；必须有过期时间、哈希格式受约束；回退删除两张表与尝试记录的新列，并能再次前进。
 func TestModelVirtualKeysMigration(t *testing.T) {
 	const previousVersion = int64(20261024070000)
 	ctx := context.Background()

@@ -1,8 +1,5 @@
 //go:build integration
 
-// 尝试级用量与跨小时更正（M6 L 阶段 3 第 1 / 5 步，plan-model-gateway-plugins.md §5.4）：失败切换中被替换的尝试的用量事件
-// （归属从尝试记录复制、重复上报与重试不重复计入、不增加请求数、不与终态事件重复计 Token）、报表与请求明细中的尝试数与失败切换用量、
-// 跨租户 404 与 RLS；落在已汇总旧小时的账本行由标记触发整小时重算（幂等），保留期之外的标记只报告、不改写小时汇总。
 package test
 
 import (
@@ -25,7 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// llmProviderHourly 是租户小时汇总按连接的合计。
 type llmProviderHourly struct {
 	requests, attempts, input, output int64
 	cost                              string
@@ -82,7 +78,6 @@ func llmMarks(t *testing.T, tenantID string) []time.Time {
 	return out
 }
 
-// llmFailover 写一个经失败切换的模型网关请求：first 被替换（带 firstUsage），second 是最后一条尝试（终态事件带 final 的用量）。
 type llmFailover struct {
 	svc                 *service.LLMUsageService
 	tenantID, projectID string
@@ -111,7 +106,6 @@ func (f llmFailover) record(t *testing.T, at time.Time, firstUsage *gateway.Mode
 		TenantID: f.tenantID, RequestID: requestID, AttemptID: first.AttemptID, Status: "failed", ErrorClass: "upstream_http",
 		StatusCode: 502, LatencyMS: 30, FinishedAt: at.Add(-30 * time.Second), Usage: firstUsage,
 	}
-	// 重试：同一尝试的终态与用量写两次（第二次的数字不同），只记第一次。
 	retry := superseded
 	retry.Usage = &gateway.ModelAttemptUsage{UsageStatus: domain.LLMUsageComplete, InputTokens: 999_999, OutputTokens: 999_999, Price: f.price}
 	for _, r := range []gateway.ModelAttemptResult{superseded, retry} {
@@ -127,7 +121,6 @@ func (f llmFailover) record(t *testing.T, at time.Time, firstUsage *gateway.Mode
 		TenantID: f.tenantID, RequestID: requestID, AttemptID: second.AttemptID, Status: final.Status, ErrorClass: final.ErrorClass,
 		StatusCode: final.StatusCode, Wrote: final.Status == "succeeded", LatencyMS: 40, FinishedAt: at,
 	}
-	// 重复上报的终态事件只记一次。
 	for range 2 {
 		if err := f.svc.RecordModelRequest(ctx, final); err != nil {
 			t.Fatal(err)
@@ -148,18 +141,15 @@ func TestLLMUsageAttemptUsageAndFailover(t *testing.T) {
 
 	now := time.Now().UTC()
 	at := now.Truncate(time.Hour).Add(-3 * time.Hour).Add(20 * time.Minute)
-	// r1：第一条尝试报告了用量后失败（1000 / 10 → 0.00315 USD），第二条成功（2000 / 100 → 0.0075 USD）。
 	ok := gateway.ModelRequestEvent{
 		Status: "succeeded", ErrorClass: "none", StatusCode: 200, LatencyMS: 900, UsageStatus: domain.LLMUsageComplete,
 		InputTokens: 2000, OutputTokens: 100, ServedModel: "claude-backend",
 	}
 	firstUsage := &gateway.ModelAttemptUsage{UsageStatus: domain.LLMUsagePartial, InputTokens: 1000, OutputTokens: 10, ServedModel: "claude-backend", Price: price}
 	a1, r1 := f.record(t, at, firstUsage, ok)
-	// r2：第一条尝试 429 没有用量（unknown，不是 0），第二条也失败、没有用量（请求未计价）。
 	failed := gateway.ModelRequestEvent{Status: "failed", ErrorClass: "upstream_http", StatusCode: 502, LatencyMS: 300, UsageStatus: domain.LLMUsageUnknown}
 	_, r2 := f.record(t, at.Add(5*time.Minute), &gateway.ModelAttemptUsage{UsageStatus: domain.LLMUsageUnknown, Price: price}, failed)
 
-	// 尝试用量事件的归属来自尝试记录；Token 与费用按该尝试的价格估算。
 	var ev struct {
 		provider, user, project, usage, costStatus, cost string
 		input                                            *int64
@@ -185,7 +175,6 @@ func TestLLMUsageAttemptUsageAndFailover(t *testing.T) {
 		}
 	}
 	got := llmHourlyByProvider(t, w.tenantA, at.Truncate(time.Hour), now)
-	// 被替换的尝试计入它的连接：尝试数与 Token 增加，请求数不增加；请求数之和等于业务请求数。
 	if got["mgw_first"] != (llmProviderHourly{requests: 0, attempts: 2, input: 1000, output: 10, cost: "0.00315"}) ||
 		got["mgw_second"] != (llmProviderHourly{requests: 2, attempts: 2, input: 2000, output: 100, cost: "0.0075"}) || len(got) != 2 {
 		t.Fatalf("hourly by provider %+v", got)
@@ -220,7 +209,6 @@ func TestLLMUsageAttemptUsageAndFailover(t *testing.T) {
 		t.Fatalf("csv %d\n%s", csv.status, csv.text)
 	}
 
-	// 请求明细：尝试数与被替换尝试的用量（行上的 Token 与费用只是最后一条尝试的）。
 	reqs := get(w.adminA, "/usage/llm/requests?"+rng, h)
 	expect(t, reqs, http.StatusOK, "")
 	byID := map[string]map[string]any{}
@@ -240,7 +228,6 @@ func TestLLMUsageAttemptUsageAndFailover(t *testing.T) {
 		t.Fatalf("request whose superseded attempt reported nothing: %v", it2)
 	}
 
-	// 权限：项目管理员看所管理的项目（p2），其他租户的成员与用其他租户访问 404。
 	if r := get(w.memberA, "/usage/llm/report?group_by=provider&"+rng, h); r.status != http.StatusOK ||
 		r.body["totals"].(map[string]any)["attempt_count"].(float64) != 4 {
 		t.Fatalf("project admin report: %d %v", r.status, r.body)
@@ -252,7 +239,6 @@ func TestLLMUsageAttemptUsageAndFailover(t *testing.T) {
 		t.Fatalf("tenant B sees tenant A's attempts: %v", r.body)
 	}
 
-	// 其他租户的作用域写这个尝试的用量：尝试记录在 RLS 下不可见，不写入任何一方。
 	cross := gateway.ModelAttemptResult{
 		TenantID: w.tenantB, RequestID: r1.RequestID, AttemptID: a1.AttemptID, Status: "failed", ErrorClass: "upstream_http",
 		StatusCode: 502, LatencyMS: 1, FinishedAt: at, Usage: &gateway.ModelAttemptUsage{UsageStatus: domain.LLMUsageComplete, InputTokens: 5, Price: price},
@@ -266,14 +252,12 @@ func TestLLMUsageAttemptUsageAndFailover(t *testing.T) {
 	}
 }
 
-// TestLLMAttemptUsageRLS：尝试用量事件与跨小时更正标记的跨租户读写被 RLS 拒绝，没有作用域时读不到。
 func TestLLMAttemptUsageRLS(t *testing.T) {
 	ctx := context.Background()
 	tn := llmTenants(t, 2)
 	a, b := tn[0], tn[1]
 	svc := service.NewLLMUsageService(db, slog.New(slog.DiscardHandler))
 	f := llmFailover{svc: svc, tenantID: a, projectID: "prj_llm", userID: "usr_llm"}
-	// 四小时之前：终态与尝试用量都落在需要标记的小时。
 	f.record(t, time.Now().UTC().Add(-4*time.Hour), &gateway.ModelAttemptUsage{UsageStatus: domain.LLMUsageUnknown},
 		gateway.ModelRequestEvent{Status: "succeeded", ErrorClass: "none", StatusCode: 200, UsageStatus: domain.LLMUsageUnknown})
 	for _, table := range []string{"llm_attempt_usage_events", "llm_usage_rollup_marks"} {
@@ -310,7 +294,6 @@ func TestLLMAttemptUsageRLS(t *testing.T) {
 			t.Fatalf("%s: cross-tenant delete: %v", table, err)
 		}
 	}
-	// 只追加：应用角色不能改写尝试用量事件。
 	err := db.WithScopeTx(ctx, store.Scope{TenantID: a}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE llm_attempt_usage_events SET input_tokens = 1 WHERE tenant_id = $1`, a)
 		return err
@@ -320,8 +303,6 @@ func TestLLMAttemptUsageRLS(t *testing.T) {
 	}
 }
 
-// TestLLMUsageCrossHourCorrection：账本行落在已经汇总、不再自动重算的小时时，写入方在同一事务中标记该小时，汇总任务整小时重算
-// （重复与重跑不放大，标记随之删除）；保留期之外的标记不重算、不改写已有的小时汇总，只报告并删除标记。
 func TestLLMUsageCrossHourCorrection(t *testing.T) {
 	ctx := context.Background()
 	tn := llmTenants(t, 2)
@@ -355,7 +336,6 @@ func TestLLMUsageCrossHourCorrection(t *testing.T) {
 	if got := rows(); got[old] != 1 || got[recent] != 1 {
 		t.Fatalf("initial rollup %v", got)
 	}
-	// 晚到的终态（例如写入重试）与被替换尝试的用量都属于 old：最近已汇总的小时是 recent，old 不在自动重算范围内。
 	late := llmEvent(a, "mdp_a", "failed", "upstream_http", old.Add(40*time.Minute))
 	record(a, late)
 	f := llmFailover{svc: svc, tenantID: a, projectID: "prj_llm", userID: "usr_llm"}
@@ -380,7 +360,6 @@ func TestLLMUsageCrossHourCorrection(t *testing.T) {
 	if marks := llmMarks(t, a); len(marks) != 0 {
 		t.Fatalf("marks must be cleared by the rollup: %v", marks)
 	}
-	// 重复上报的晚到终态：不写标记、不改变汇总。
 	record(a, late)
 	if marks := llmMarks(t, a); len(marks) != 0 {
 		t.Fatalf("a duplicate must not mark: %v", marks)
@@ -390,7 +369,6 @@ func TestLLMUsageCrossHourCorrection(t *testing.T) {
 		t.Fatalf("duplicate late event changed the rollup: %v", got)
 	}
 
-	// 保留期边界：保留期之内（起点之后两小时）的晚到行照常重算；之外（31 天前）的不重算，已有的小时汇总不变。
 	inside := now.Add(-service.UsageEventRetention).Truncate(time.Hour).Add(2 * time.Hour)
 	outside := now.Add(-31 * 24 * time.Hour).Truncate(time.Hour)
 	if err := db.WithScope(ctx, store.Scope{TenantID: a}, func(q *sqlc.Queries) error {
@@ -415,7 +393,6 @@ func TestLLMUsageCrossHourCorrection(t *testing.T) {
 	if marks := llmMarks(t, a); len(marks) != 0 {
 		t.Fatalf("an outside-window mark must be dropped after reporting: %v", marks)
 	}
-	// 尝试用量事件与原始事件同样保留 30 天。
 	if llmCount(t, store.Scope{TenantID: a}, "llm_attempt_usage_events", a) != 1 {
 		t.Fatal("attempt usage event before pruning")
 	}

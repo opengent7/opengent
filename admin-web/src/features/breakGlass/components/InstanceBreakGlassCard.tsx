@@ -24,13 +24,11 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type InstanceBreakGlassCardProps = {
   tenantId: string;
-  /** 租户 slug：成员姓名查询的缓存键与其他租户数据一样以 slug 为根。 */
   tenantSlug: string;
   instance: components["schemas"]["Instance"];
   approvalMode: BreakGlassGrant["approval_mode"];
 };
 
-/** Audited grants are separate from normal owner access and use a dedicated read-only route. */
 export function InstanceBreakGlassCard({
   tenantId,
   tenantSlug,
@@ -57,8 +55,7 @@ export function InstanceBreakGlassCard({
   const name = (id: string | undefined) => members.name(id);
   const date = (value?: string) => (value ? formatDateTime(value) : t("notAvailable"));
 
-  // The platform user web (outside the Admin Web router's /admin base path) connects with the grant
-  // itself, so no read-only pairing credential is minted here and then thrown away.
+  // User web (outside /admin) connects directly with the grant, avoiding a wasted pairing credential.
   const openSession = (grant: BreakGlassGrant) => {
     const url = new URL(`/break-glass/${encodeURIComponent(grant.id)}`, window.location.origin);
     url.searchParams.set("tenant", tenantId);

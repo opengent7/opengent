@@ -11,8 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
-// IDE 联动（M6 C17）：Runtime 声明 ide:code-server 时，所有者经 :open-ide 让实例内启动 code-server，拿到与端口预览相同的
-// 一次性票据与预览地址；非所有者、其他租户、API Token、分享持有人都不能打开；Runtime 不支持时 INVALID_STATE。
 func TestOpenInstanceIDE(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -42,7 +40,6 @@ func TestOpenInstanceIDE(t *testing.T) {
 		return c.do(http.MethodPost, "/instances/"+id+":open-ide", nil, bearer(token), hdr)
 	}
 
-	// 只有所有者（登录会话）：管理员 403，其他租户 404，不存在的实例 404，个人 API Token 403；都不启动 code-server。
 	expect(t, open(w.adminA, inst, h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, open(w.memberB, inst, tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, open(w.memberA, ids.New(ids.Instance), h), http.StatusNotFound, "NOT_FOUND")
@@ -53,7 +50,6 @@ func TestOpenInstanceIDE(t *testing.T) {
 		t.Fatalf("denied requests started the IDE %d times", n)
 	}
 
-	// 所有者：启动 code-server，返回 13337 端口的预览地址；审计不含票据。
 	r = open(w.memberA, inst, h)
 	expect(t, r, http.StatusOK, "")
 	previewHost := "13337-" + inst + "." + previewDomain
@@ -67,7 +63,6 @@ func TestOpenInstanceIDE(t *testing.T) {
 		t.Fatal("opening the IDE must start code-server once and be audited without the ticket")
 	}
 
-	// 与端口预览相同：兑换票据建立 og_pv，之后的请求经 ALPN / SNI 转到实例内 13337 端口。
 	resp, _ := gwRequest(t, gw, http.MethodGet, previewHost, u.RequestURI(), nil)
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/" {
 		t.Fatalf("ide session: %d %v", resp.StatusCode, resp.Header)
@@ -86,14 +81,12 @@ func TestOpenInstanceIDE(t *testing.T) {
 		t.Fatalf("ide request: %d %v", resp.StatusCode, body)
 	}
 
-	// 重复打开：Runtime Agent 再次调用（og-init 幂等），每次签发新的票据并审计。
 	r = open(w.memberA, inst, h)
 	expect(t, r, http.StatusOK, "")
 	if f.rt.ideStarts.Load() != 2 || auditCount(t, "openInstanceIde", inst, "success") != 2 {
 		t.Fatal("reopening the IDE")
 	}
 
-	// 只读分享的持有人能只读进入实例，但不能打开 IDE。
 	adminID := mustUserID(t, c, w.adminA)
 	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{"user_id": adminID, "role": "project_member"}, bearer(w.adminA), h), http.StatusCreated, "")
 	expect(t, c.do(http.MethodPost, "/instances/"+inst+"/shares", map[string]any{"grantee_id": adminID}, bearer(w.memberA), h), http.StatusCreated, "")
@@ -102,8 +95,6 @@ func TestOpenInstanceIDE(t *testing.T) {
 		t.Fatal("share holders must not start the IDE")
 	}
 
-	// 租户的 IDE 设置（待确认第 29 项①③）：默认不带请求体；不是默认值而 Runtime Agent 不支持时 INVALID_STATE
-	// （runtime_upgrade_required），不启动 code-server；支持时把设置交给 Runtime Agent。
 	policy := func(extra map[string]any) response {
 		t.Helper()
 		body := map[string]any{"min_sandbox_level": "standard", "allow_member_capabilities": true}
@@ -136,7 +127,6 @@ func TestOpenInstanceIDE(t *testing.T) {
 	if auditParamsContaining(t, `"ide_terminal_env": "inherit_t3"`) == 0 && auditParamsContaining(t, `"ide_terminal_env":"inherit_t3"`) == 0 {
 		t.Fatal("the IDE settings change must be audited")
 	}
-	// 省略这些字段的旧客户端保持当前值。
 	if r = policy(nil); r.body["security_policy"].(map[string]any)["ide_terminal_env"] != "inherit_t3" {
 		t.Fatalf("omitted fields must keep the current value: %v", r.body)
 	}
@@ -158,7 +148,6 @@ func TestOpenInstanceIDE(t *testing.T) {
 	}) {
 		t.Fatalf("IDE settings: %+v", lastIDE)
 	}
-	// 关闭市场（不需要地址）；恢复默认后旧版 Runtime 也能打开。
 	expect(t, policy(map[string]any{"ide_extension_marketplace": "disabled", "ide_terminal_env": "proxy_only"}), http.StatusOK, "")
 	expect(t, open(w.memberA, inst, h), http.StatusOK, "")
 	f.rt.mu.Lock()
@@ -174,7 +163,6 @@ func TestOpenInstanceIDE(t *testing.T) {
 		t.Fatalf("ide starts: %d", f.rt.ideStarts.Load())
 	}
 
-	// 实例内启动失败：INSTANCE_UNAVAILABLE，不签发票据。
 	f.rt.ideFails.Store(true)
 	expect(t, open(w.memberA, inst, h), http.StatusConflict, "INSTANCE_UNAVAILABLE")
 	f.rt.ideFails.Store(false)
@@ -182,12 +170,10 @@ func TestOpenInstanceIDE(t *testing.T) {
 		t.Fatal("a failed start must not issue a ticket")
 	}
 
-	// 实例停止后不能打开。
 	expect(t, c.do(http.MethodPost, "/instances/"+inst+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, inst, "stopped")
 	expect(t, open(w.memberA, inst, h), http.StatusConflict, "INSTANCE_STOPPED")
 
-	// 未声明 ide:code-server 的 Runtime：INVALID_STATE（runtime_unsupported），不调用 Runtime Agent。
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	cr = c.do(http.MethodPost, "/instances", map[string]any{"name": "legacy", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, cr, http.StatusAccepted, "")

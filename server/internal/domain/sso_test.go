@@ -31,7 +31,7 @@ func TestMapRole(t *testing.T) {
 		want   string
 		err    error
 	}{
-		{[]string{"devs", "admins"}, "", "tenant_admin", nil}, // 按映射表顺序，而不是组的顺序
+		{[]string{"devs", "admins"}, "", "tenant_admin", nil},
 		{[]string{"devs"}, "", "member", nil},
 		{[]string{"sales"}, "auditor", "auditor", nil},
 		{nil, "", "", ErrNoRoleMatched},

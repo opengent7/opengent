@@ -29,13 +29,9 @@ import { TIME_ZONES } from "~/lib/timezones";
 import { TENANT_SLUG } from "~/features/auth/signup";
 
 type Result = components["schemas"]["CreateTenantResponse"];
-/** 新租户默认时区。 */
 const DEFAULT_TENANT_TIMEZONE = "Asia/Shanghai";
 type CreateTenantDialogProps = { onClose: () => void };
 
-/**
- * 创建租户（需求文档 §6.8.2）：同时指定首个租户管理员并自动创建 default 项目。邮箱未注册时新建账号，初始密码只显示一次。
- */
 export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
   const { t } = useTranslation(["platform", "common"]);
   const plans = useQuery(plansQuery());
@@ -47,14 +43,12 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
   const [locale, setLocale] = useState<"zh-CN" | "en-US" | undefined>();
   const [zone, setZone] = useState(DEFAULT_TENANT_TIMEZONE);
   const timeZoneOptions = useTimeZoneOptions(TIME_ZONES);
-  // 未选择时沿用平台默认语言。
   const effectiveLocale = locale ?? settings.data?.default_locale ?? "zh-CN";
   const [email, setEmail] = useState("");
   const [adminName, setAdminName] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  // 与后端一致：名称 1–100 个字符，邮箱最长 254（CreateTenantRequest）。
   const valid =
     name.trim() !== "" &&
     name.trim().length <= 100 &&

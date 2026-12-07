@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
   useNavigate: () => mocks.navigate,
-  // 不在租户路由中（访问上下文为空）：构建机设置只对超级管理员显示。
   useMatch: () => undefined,
 }));
 
@@ -81,7 +80,6 @@ describe("resource pool machines in the tenant area", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(i18n.t("machines:pool.badgeHelp"));
     expect(within(poolRow).getByText(i18n.t("machines:pool.visibility"))).toBeVisible();
     expect(within(ownRow).queryByText(i18n.t("machines:pool.badge"))).toBeNull();
-    // 列表页提供明确的操作列：自有机器显示编辑与删除，只读资源池机器只显示查看。
     expect(within(ownRow).getByRole("link", { name: i18n.t("common:actions.edit") })).toBeVisible();
     expect(
       within(ownRow).getByRole("button", { name: i18n.t("common:actions.delete") }),
@@ -92,7 +90,6 @@ describe("resource pool machines in the tenant area", () => {
     expect(
       within(poolRow).queryByRole("button", { name: i18n.t("common:actions.delete") }),
     ).toBeNull();
-    // 最低沙箱等级默认收纳到列配置菜单中，避免宽操作列在常见桌面宽度下横向溢出遮挡内容。
     expect(
       screen.queryByRole("columnheader", { name: i18n.t("machines:fields.minSandbox") }),
     ).toBeNull();
@@ -180,7 +177,6 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
     expect(screen.queryByText(i18n.t("machines:pool.detailTitle"))).toBeNull();
     const tabs = screen.getAllByRole("tab").map((x) => x.textContent);
     expect(tabs).toEqual([i18n.t("machines:tabs.nodes"), i18n.t("machines:tabs.settings")]);
-    // 资源池下没有可见范围：?tab=access 退回节点页。
     expect(screen.getByRole("tab", { name: i18n.t("machines:tabs.nodes") })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -212,7 +208,6 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
       await screen.findByRole("combobox", { name: i18n.t("machines:fields.minSandbox") }),
     );
     await user.click(await screen.findByRole("option", { name: "kata" }));
-    // 资源池的 Docker 机器另有构建机设置卡片（只限超级管理员），第一个保存按钮属于常规设置。
     expect(screen.getByText(i18n.t("machines:builder.title"))).toBeVisible();
     await user.click(screen.getAllByRole("button", { name: i18n.t("common:actions.save") })[0]!);
     await waitFor(() =>

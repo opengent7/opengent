@@ -19,10 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api/sub2apitest"
 )
 
-// TestReadReconciliation 覆盖对账报告的后端记录（usage.reconcile，PR E.6，dedicated）：Admin API Key 分页读连接分组的管理员用量
-// （group_id、UTC 日期覆盖范围、每页 200 条、最近的在前），只保留 [Since, Until) 内的记录与白名单字段（请求 ID 去掉 client: 前缀，费用按口径
-// 分列，账户为摘要）；超过 1000 条时截断；其他分组的记录不在其中；self / inference 级别与非数字分组在发出请求前拒绝。结果与日志中没有 IP、
-// UA、会话、上游请求 ID 与 Admin Key；只调用允许列表。
 func TestReadReconciliation(t *testing.T) {
 	since := time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC)
 	until := since.Add(24 * time.Hour)
@@ -80,7 +76,6 @@ func TestReadReconciliation(t *testing.T) {
 		}
 	}
 
-	// more than MaxReconcileRequests: the newest 1000 and truncated
 	var many []sub2apitest.AdminUsage
 	for i := range modelgateway.MaxReconcileRequests + 3 {
 		many = append(many, sub2apitest.AdminUsage{RequestID: fmt.Sprintf("m-%05d", i), CreatedAt: since.Add(time.Duration(i) * time.Second), GroupID: 7})
@@ -92,7 +87,6 @@ func TestReadReconciliation(t *testing.T) {
 		t.Fatalf("truncated: %v %d %v", br.Truncated, len(br.Requests), err)
 	}
 
-	// refused before any request
 	fake.Reset()
 	for _, tg := range []modelgateway.ManagementTarget{
 		{BaseURL: base, Tier: modelgateway.TierInference, Credential: modelgateway.Credential{Value: "sk-key"}, ScopeRef: "7"},

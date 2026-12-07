@@ -1,6 +1,5 @@
 import type { TenantImagePolicyView } from "~/features/custom-images/api";
 
-/** 租户镜像策略中镜像开关的服务端默认值（与 domain.DefaultImagePolicy 一致），供组件测试组装 TenantImagePolicyView。 */
 export const DEFAULT_IMAGE_SWITCHES = {
   build_before_approval: true,
   secret_scan_scope: "files_env_run",

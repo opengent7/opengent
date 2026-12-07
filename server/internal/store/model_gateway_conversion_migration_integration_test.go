@@ -13,8 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 连接级协议转换位置的迁移（产品决策 2026-10-22）：已有连接默认 opengent；取值只能是 opengent / backend，自有内核不能是
-// backend（外部连接设为 backend 由 API 集成测试覆盖）；回退删除该列，并能再次前进。
 func TestModelGatewayConversionMigration(t *testing.T) {
 	const previousVersion, version = int64(20261023100000), int64(20261023110000)
 	ctx := context.Background()
@@ -39,7 +37,6 @@ func TestModelGatewayConversionMigration(t *testing.T) {
 	defer s.Close()
 	tenant, _, _ := seed(t, s)
 	provider := ids.New(ids.ModelGatewayProvider)
-	// platform scope: the tables force row level security even for their owner
 	exec := func(query string, args ...any) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {

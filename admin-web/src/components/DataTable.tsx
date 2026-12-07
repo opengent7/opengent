@@ -42,7 +42,6 @@ import { cn } from "~/lib/utils";
 declare module "@tanstack/react-table" {
   // oxlint-disable-next-line no-unused-vars -- TanStack Table 的模块扩展要求保留泛型参数。
   interface ColumnMeta<TData extends RowData, TValue> {
-    /** 列显示配置中的名称；没有时该列不能隐藏。 */
     label?: string;
     className?: string;
   }
@@ -66,17 +65,11 @@ type DataTableProps<T> = {
   onRetry?: () => void;
   getRowId?: (row: T) => string;
   empty: { icon: LucideIcon; title: string; description?: string; action?: ReactNode };
-  /** 表格上方左侧（筛选等），列显示配置在右侧。 */
   toolbar?: ReactNode;
   pagination?: CursorPagination;
-  /** 默认隐藏的列（列 id）。 */
   defaultHidden?: string[];
 };
 
-/**
- * 列表：服务端游标分页、列显示配置、加载骨架 / 空状态 / 错误态三态（AGENTS.md §4.3）。排序与筛选由页面放在 URL search
- * params 中并传给接口。
- */
 export function DataTable<T>({
   columns,
   data,

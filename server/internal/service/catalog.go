@@ -23,33 +23,25 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// CatalogService 管理 Agent 目录与 Runtime 版本（需求文档 §9；M1a 任务 B7）。
-// 读取对所有已登录用户开放；写操作只允许超级管理员。目录是平台级资源，没有租户作用域。
 type CatalogService struct {
-	store Store
-	audit *audit.Recorder
-	clock clock.Clock
-	// onRuntimePublished 在 Runtime 版本发布（提交后）调用：为自动重建的自定义镜像排队构建（CI5）。
+	store              Store
+	audit              *audit.Recorder
+	clock              clock.Clock
 	onRuntimePublished func(ctx context.Context, rv sqlc.RuntimeVersion)
-	// artifactObjects 与 enqueueArtifacts 是 Agent 制品的对象存储与"立即拉取"（SetArtifactStorage；未配置对象存储时为 nil）。
-	artifactObjects  ArtifactObjects
-	enqueueArtifacts func(context.Context) error
+	artifactObjects    ArtifactObjects
+	enqueueArtifacts   func(context.Context) error
 }
 
-// SetRuntimePublishedHook 在应用组装时设置 Runtime 版本发布后的回调（失败只影响自动重建，由调用方记录）。
 func (s *CatalogService) SetRuntimePublishedHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
 	s.onRuntimePublished = fn
 }
 
-// NewCatalogService 创建 CatalogService。
 func NewCatalogService(s Store, rec *audit.Recorder, c clock.Clock) *CatalogService {
 	return &CatalogService{store: s, audit: rec, clock: c}
 }
 
-// ErrNoDefaultRuntime 表示尚未设置默认 Runtime 版本。
 var ErrNoDefaultRuntime = errs.New(errs.CodeInvalidState, "no default runtime version is configured")
 
-// ListAgents 返回 Agent 目录。
 func (s *CatalogService) ListAgents(ctx context.Context) ([]AgentView, error) {
 	rows, err := s.store.Queries().ListAgentDefinitions(ctx)
 	if err != nil {
@@ -58,7 +50,6 @@ func (s *CatalogService) ListAgents(ctx context.Context) ([]AgentView, error) {
 	return newAgentViews(rows), nil
 }
 
-// GetAgent 按 key 或 ID 返回 Agent 定义。
 func (s *CatalogService) GetAgent(ctx context.Context, ref string) (AgentView, error) {
 	a, err := agentByRef(ctx, s.store.Queries(), ref)
 	if err != nil {
@@ -67,13 +58,11 @@ func (s *CatalogService) GetAgent(ctx context.Context, ref string) (AgentView, e
 	return newAgentView(a), nil
 }
 
-// AgentUpdate 是 Agent 定义的可修改字段；nil 表示不修改。
 type AgentUpdate struct {
 	DisplayName      *string
 	EnabledByDefault *bool
 }
 
-// UpdateAgent 修改 Agent 定义（超级管理员）。
 func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUpdate) (AgentView, error) {
 	var out sqlc.AgentDefinition
 	arg := sqlc.UpdateAgentDefinitionParams{}
@@ -108,7 +97,6 @@ func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUp
 	return newAgentView(out), nil
 }
 
-// ListAgentVersions 返回 Agent 的版本。
 func (s *CatalogService) ListAgentVersions(ctx context.Context, ref string) ([]AgentVersionView, error) {
 	a, err := s.GetAgent(ctx, ref)
 	if err != nil {
@@ -137,15 +125,12 @@ func (s *CatalogService) ListAgentVersions(ctx context.Context, ref string) ([]A
 	return out, nil
 }
 
-// CreateAgentVersionInput 是登记 Agent 版本的参数。
 type CreateAgentVersionInput struct {
 	Version           string
 	CompatibleRuntime string
-	// Packages 是 ACP 版本固定的制品（内置 Agent 必须为空）。
-	Packages domain.AgentPackages
+	Packages          domain.AgentPackages
 }
 
-// CreateAgentVersion 登记 Agent 版本（超级管理员），初始状态 discovered。ACP 版本必须固定制品（M6 A1）。
 func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref string, in CreateAgentVersionInput) (*AgentVersionView, error) {
 	version := in.Version
 	if err := domain.ValidateVersion(version); err != nil {
@@ -210,7 +195,6 @@ func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref string, in 
 	return newAgentVersionView(created, agentKey, nil)
 }
 
-// ACPSpecOf 解析 ACP 条目的 acp 列；内置 Agent 返回 nil。
 func ACPSpecOf(a sqlc.AgentDefinition) (*domain.ACPSpec, error) {
 	if a.Kind != domain.AgentKindACP || len(a.Acp) == 0 {
 		return nil, nil
@@ -222,7 +206,7 @@ func ACPSpecOf(a sqlc.AgentDefinition) (*domain.ACPSpec, error) {
 	return &spec, nil
 }
 
-// PackagesOf 解析版本的制品；内置 Agent 的旧记录为 "[]"，返回空值。
+// 内置 Agent 历史记录为 "[]"，统一返回空值。
 func PackagesOf(v sqlc.AgentVersion) (domain.AgentPackages, error) {
 	var out domain.AgentPackages
 	if len(v.Packages) == 0 || v.Packages[0] != '{' {
@@ -234,14 +218,12 @@ func PackagesOf(v sqlc.AgentVersion) (domain.AgentPackages, error) {
 	return out, nil
 }
 
-// AgentVersionOp 是版本操作的参数：Channel 用于 publish，Reason 用于 block。
 type AgentVersionOp struct {
 	Op      string
 	Channel string
 	Reason  string
 }
 
-// ChangeAgentVersion 执行 verify / publish / deprecate / block（超级管理员）。
 func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version string, in AgentVersionOp) (*AgentVersionView, error) {
 	if in.Op == "publish" {
 		if err := domain.ValidateChannel(in.Channel); err != nil {
@@ -287,7 +269,6 @@ func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version st
 		}
 		params := map[string]any{"agent": a.Key, "version": version, "from": v.Status, "to": next, "channel": in.Channel, "reason": reason}
 		if in.Op == "publish" {
-			// 平台开关 auto_fetch_on_publish（待确认第 252 项）：还没有就绪制品的平台自动拉取。
 			if autoFetched, err = s.autoFetchOnPublish(ctx, q, a, updated); err != nil {
 				return err
 			}
@@ -326,7 +307,6 @@ func (s *CatalogService) runtimeView(ctx context.Context, rv sqlc.RuntimeVersion
 	return newRuntimeVersionView(rv, &v)
 }
 
-// ListRuntimes returns Runtime versions with their latest verification summary.
 func (s *CatalogService) ListRuntimes(ctx context.Context) ([]RuntimeVersionView, error) {
 	rows, err := s.store.Queries().ListRuntimeVersions(ctx)
 	if err != nil {
@@ -343,7 +323,6 @@ func (s *CatalogService) ListRuntimes(ctx context.Context) ([]RuntimeVersionView
 	return out, nil
 }
 
-// DefaultRuntime 返回新实例使用的默认 Runtime 版本（实例创建时调用，M1a 任务 B5）。
 func (s *CatalogService) DefaultRuntime(ctx context.Context) (sqlc.RuntimeVersion, error) {
 	rv, err := s.store.Queries().GetDefaultRuntimeVersion(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -355,7 +334,6 @@ func (s *CatalogService) DefaultRuntime(ctx context.Context) (sqlc.RuntimeVersio
 	return rv, nil
 }
 
-// CreateRuntimeInput 是登记 Runtime 版本的参数。
 type CreateRuntimeInput struct {
 	Version             string
 	Image               string
@@ -363,11 +341,9 @@ type CreateRuntimeInput struct {
 	RuntimeAgentVersion string
 	MinClientVersion    string
 	AgentConstraints    map[string]string
-	// Features 是镜像声明的可选能力（domain.RuntimeFeatures）。
-	Features []string
+	Features            []string
 }
 
-// CreateRuntime 登记 Runtime 版本（超级管理员），初始状态 testing。
 func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInput) (RuntimeVersionView, error) {
 	var out sqlc.RuntimeVersion
 	features, err := domain.NormalizeRuntimeFeatures(in.Features)
@@ -426,7 +402,6 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 	return s.runtimeView(ctx, out, err)
 }
 
-// ChangeRuntime 执行 publish / set-default / deprecate / block（超级管理员）。
 func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason string, force ...bool) (RuntimeVersionView, error) {
 	var out sqlc.RuntimeVersion
 	reason = strings.TrimSpace(reason)
@@ -475,7 +450,6 @@ func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason stri
 	return s.runtimeView(ctx, out, err)
 }
 
-// manage 校验超级管理员身份后在事务中执行目录写操作。
 func (s *CatalogService) manage(ctx context.Context, fn func(q *sqlc.Queries) error) error {
 	id, ok := auth.FromContext(ctx)
 	if !ok {
@@ -501,7 +475,6 @@ func agentByRef(ctx context.Context, q *sqlc.Queries, ref string) (sqlc.AgentDef
 	return a, nil
 }
 
-// setDefaultRuntime is shared by direct catalog changes and rollout creation in their business transaction.
 func setDefaultRuntime(ctx context.Context, q *sqlc.Queries, rv sqlc.RuntimeVersion, override RuntimeVerificationOverride) (sqlc.RuntimeVersion, error) {
 	if rv.Status != domain.RuntimePublished {
 		return rv, errs.Wrap(errs.CodeInvalidState, domain.ErrInvalidVersionOperation.Error(), domain.ErrInvalidVersionOperation).WithDetails(map[string]any{"status": rv.Status})
@@ -519,7 +492,6 @@ func setDefaultRuntime(ctx context.Context, q *sqlc.Queries, rv sqlc.RuntimeVers
 	return out, nil
 }
 
-// RuntimeVerificationOverride explicitly bypasses the verification gate for a reviewed reason.
 type RuntimeVerificationOverride struct {
 	Force  bool
 	Reason string

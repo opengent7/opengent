@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// exercise 是两种实现共用的行为用例。advance 让时间前进（进程内实现推进假时钟，Redis 实际等待）。
 func exercise(t *testing.T, c Cache, ttl time.Duration, advance func(time.Duration)) {
 	t.Helper()
 	ctx := context.Background()
@@ -20,7 +19,6 @@ func exercise(t *testing.T, c Cache, ttl time.Duration, advance func(time.Durati
 	if v, ok, _ := c.Get(ctx, "k"); !ok || v != "a" {
 		t.Fatalf("get: %q %v", v, ok)
 	}
-	// 只有当前值匹配时才续期 / 删除。
 	if ok, err := c.CompareAndExpire(ctx, "k", "b", ttl); ok || err != nil {
 		t.Fatalf("expire with the wrong value: %v %v", ok, err)
 	}
@@ -31,11 +29,10 @@ func exercise(t *testing.T, c Cache, ttl time.Duration, advance func(time.Durati
 	if ok, err := c.CompareAndExpire(ctx, "k", "a", ttl); !ok || err != nil {
 		t.Fatalf("expire: %v %v", ok, err)
 	}
-	advance(ttl * 3 / 4) // 续期后仍有效（未续期时已超过 ttl）
+	advance(ttl * 3 / 4)
 	if v, ok, _ := c.Get(ctx, "k"); !ok || v != "a" {
 		t.Fatalf("after renewal: %q %v", v, ok)
 	}
-	// 覆盖写入后，旧持有者不能删除新值。
 	if err := c.Set(ctx, "k", "b", ttl); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +45,6 @@ func exercise(t *testing.T, c Cache, ttl time.Duration, advance func(time.Durati
 	if _, ok, _ := c.Get(ctx, "k"); ok {
 		t.Fatal("deleted key is still present")
 	}
-	// 过期。
 	if err := c.Set(ctx, "e", "x", ttl); err != nil {
 		t.Fatal(err)
 	}

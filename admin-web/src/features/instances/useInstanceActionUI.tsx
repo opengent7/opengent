@@ -21,7 +21,6 @@ import { type RunOptions, useInstanceAction } from "~/features/instances/useInst
 
 type Instance = components["schemas"]["Instance"];
 
-/** 需要二次确认的操作；强制删除还要求输入实例名（需求文档 §10.3）。 */
 const CONFIRM: Partial<Record<InstanceAction, { destructive: boolean; typeName?: boolean }>> = {
   stop: { destructive: true },
   restart: { destructive: false },
@@ -33,7 +32,6 @@ const CONFIRM: Partial<Record<InstanceAction, { destructive: boolean; typeName?:
 
 const KEEP_AWAKE_HOURS = [1, 4, 8, 24, 49, 0] as const;
 
-/** 实例操作的统一入口：确认对话框、保持唤醒时长选择，然后交给 useInstanceAction 执行并跟踪操作。 */
 export function useInstanceActionUI(tenant: string, tenantId = tenant) {
   const { t } = useTranslation(["instances", "common"]);
   const run = useInstanceAction(tenant);
@@ -134,7 +132,6 @@ export function useInstanceActionUI(tenant: string, tenantId = tenant) {
   } else if (pending) {
     const c = CONFIRM[pending.action]!;
     const { action, inst, opts } = pending;
-    // 从指定快照重建时说明会回到该快照的数据。
     const description = opts.snapshotId
       ? t("instances:actions.rebuild.descriptionFrom", { name: inst.name })
       : t(`instances:actions.${action}.description` as never, { name: inst.name });

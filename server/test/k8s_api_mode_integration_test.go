@@ -39,9 +39,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// TestKubernetesAPIMode 覆盖 K8s API 直连（模式 B，M2 B2）：管理员执行平台给出的 RBAC 清单后，平台以受限的平台账号校验
-// 凭据、部署集群内组件并在控制面调和实例；隧道组件（Operator 以隧道模式运行，使用受限的隧道账号）注册为集群节点、写入
-// 期望状态并回报结果。整个一致性测试经它通过，证明两个受限账号的权限足够、调和确实发生在控制面。
 func TestKubernetesAPIMode(t *testing.T) {
 	kubeContext := os.Getenv("OPENGENT_TEST_KUBECONTEXT")
 	if kubeContext == "" {
@@ -55,7 +52,6 @@ func TestKubernetesAPIMode(t *testing.T) {
 	}
 	admin := kubernetes.NewForConfigOrDie(adminCfg)
 
-	// 管理员执行 RBAC 清单（含 CRD 与组件账号）。
 	manifest := filepath.Join(t.TempDir(), "rbac.yaml")
 	if err := os.WriteFile(manifest, []byte(k8s.RBACManifest()), 0o600); err != nil {
 		t.Fatal(err)
@@ -99,13 +95,11 @@ func TestKubernetesAPIMode(t *testing.T) {
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
 	lp := startLifecyclePlatform(t)
-	// custom_image_pull_secret 告警只在平台开启构建服务时通知（第 86 项）；此处不需要真实的构建服务。
 	lp.built.Targets.SetCustomImagesEnabled(true)
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "api-direct", "type": "kubernetes", "access_mode": "api"}, bearer(w.adminA), h).str("id")
 
-	// 平台账号的凭据：校验全部通过。
 	platformToken := saToken("opengent-platform")
 	r := c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
 		"kind": "token", "api_server": adminCfg.Host, "ca_pem": caPEM, "token": platformToken,
@@ -118,7 +112,6 @@ func TestKubernetesAPIMode(t *testing.T) {
 	t.Cleanup(func() { _ = admin.CoreV1().Namespaces().Delete(context.Background(), instNS, metav1.DeleteOptions{}) })
 	allowRuntimeAgentIngress(t, admin, w.tenantA, w.p1)
 
-	// 控制面同步：部署集群内组件（平台账号）、签发注册令牌、开始调和。
 	runCtx, stopRunner := context.WithCancel(ctx)
 	runnerDone := make(chan struct{})
 	lp.built.K8sAPI.SetIntervals(3*time.Second, 3*time.Second)
@@ -175,7 +168,6 @@ func TestKubernetesAPIMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 与生产相同的组装：控制面以平台账号写入引导 Secret，隧道组件（受限账号，不能写入它）只写 AgentInstance。
 	harness := &k8sHarness{
 		p:    &k8s.APIBootstrap{NodeProvider: node.New(lp.hub), Client: lp.built.Targets.K8sAPIClient},
 		kube: admin, kubeContext: kubeContext, cert: cert, image: image,
@@ -194,7 +186,6 @@ func TestKubernetesAPIMode(t *testing.T) {
 		return res.OK() && len(res.Warnings) == 0
 	})
 
-	// 在线轮换（M2 B3）：当前凭据健康时，未通过校验的新凭据不替换。
 	r = c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
 		"kind": "token", "api_server": adminCfg.Host, "ca_pem": caPEM, "token": "not-a-valid-token-0000",
 	}, bearer(w.adminA), h)
@@ -203,7 +194,6 @@ func TestKubernetesAPIMode(t *testing.T) {
 		t.Fatal("a failing credential replaced the healthy one")
 	}
 
-	// 吊销平台账号的权限：定期校验发现后目标 NotReady 并通知租户管理员；隧道组件保持在线。
 	if out, err := exec.Command("kubectl", "--context", kubeContext, "delete", "clusterrolebinding/opengent-platform").CombinedOutput(); err != nil { //nolint:gosec // test-owned names
 		t.Fatalf("revoke: %v\n%s", err, out)
 	}
@@ -216,7 +206,6 @@ func TestKubernetesAPIMode(t *testing.T) {
 	if !lp.hub.Connected(nodeID) {
 		t.Fatal("the tunnel component must stay connected")
 	}
-	// 恢复权限：重新 Ready，并通知恢复。
 	if out, err := exec.Command("kubectl", "--context", kubeContext, "apply", "-f", manifest).CombinedOutput(); err != nil { //nolint:gosec // test-owned file
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
@@ -230,9 +219,6 @@ func TestKubernetesAPIMode(t *testing.T) {
 
 func ptrInt64(v int64) *int64 { return &v }
 
-// testAPIModeCustomImage：模式 B 中使用平台仓库镜像的实例（自定义镜像 CI2 / CI5）——隧道组件以受限账号写入实例命名空间的
-// og-registry Secret（只能按名字 apply，不能读取或创建其他 Secret），Pod 以它拉取，并按镜像架构设置 kubernetes.io/arch 选择器。
-// 仓库地址与镜像不同：kubelet 对镜像所在仓库匿名拉取，这里只验证 Secret 的写入与引用。
 func testAPIModeCustomImage(t *testing.T, h *k8sHarness, admin kubernetes.Interface, tunnelCfg *rest.Config, arch string) {
 	t.Helper()
 	ctx := context.Background()
@@ -262,7 +248,6 @@ func testAPIModeCustomImage(t *testing.T, h *k8sHarness, admin kubernetes.Interf
 	if pod.NodeSelector[k8s.LabelArch] != arch || len(pod.ImagePullSecrets) != 1 || pod.ImagePullSecrets[0].Name != k8s.RegistrySecretName {
 		t.Fatalf("pod template: nodeSelector %v, imagePullSecrets %v", pod.NodeSelector, pod.ImagePullSecrets)
 	}
-	// 隧道账号只能写这一个名字：读取它、创建其他 Secret 都被拒绝。
 	tunnel := kubernetes.NewForConfigOrDie(tunnelCfg)
 	if _, err := tunnel.CoreV1().Secrets(ns).Get(ctx, k8s.RegistrySecretName, metav1.GetOptions{}); !apierrors.IsForbidden(err) {
 		t.Fatalf("the tunnel account read the pull secret: %v", err)
@@ -277,8 +262,6 @@ func testAPIModeCustomImage(t *testing.T, h *k8sHarness, admin kubernetes.Interf
 	waitObserved(t, h, req.Instance, "deleted", func(o providertest.Observation) bool { return !o.Exists })
 }
 
-// testAPIModeOutdatedManifest：RBAC 清单早于 og-registry 权限的集群（去掉隧道组件的 og-registry 规则与平台的
-// SubjectAccessReview 权限）：凭据仍然健康、目标保持 Ready，只给出告警并通知租户管理员；写入拉取 Secret 以可判定的错误失败。
 func testAPIModeOutdatedManifest(t *testing.T, admin kubernetes.Interface, restricted func(string) *rest.Config, platformToken, tunnelToken string,
 	c *client, w world, h opt, target string,
 ) {
@@ -325,14 +308,12 @@ func testAPIModeOutdatedManifest(t *testing.T, admin kubernetes.Interface, restr
 	if _, err := k8s.NewCluster(tc).Find(ctx, spec.InstanceID); !errors.Is(err, k8s.ErrNotFound) {
 		t.Fatalf("an agent instance was written without its pull secret: %v", err)
 	}
-	// 定期校验（3 秒）记录告警并通知租户管理员；目标保持 Ready。
 	eventually(t, "tenant admins are told to re-apply the manifest", func() bool {
 		return slices.Contains(notificationTypes(t, c, w.adminA), "k8s.custom.image.permission.missing")
 	})
 	if got := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).str("status"); got != "ready" {
 		t.Fatalf("target status = %q: a missing custom image permission must not make the cluster not ready", got)
 	}
-	// 凭据接口返回告警（机器详情的凭据卡片显示）。
 	check := c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), h).body["check"].(map[string]any)
 	if ws, _ := check["warnings"].([]any); check["ok"] != true || len(ws) != 1 || ws[0].(map[string]any)["code"] != k8s.WarningCustomImagePullSecret {
 		t.Fatalf("credential check: %v", check)

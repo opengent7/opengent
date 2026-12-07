@@ -66,7 +66,6 @@ func TestSelectInstanceImage(t *testing.T) {
 			req:  ImageRequest{Explicit: ok("cim_a"), ChoiceAllowed: true},
 			want: ImageSelection{ImageID: "cim_a", Source: ImageSourceMember},
 		},
-		// 显式选择平台标准镜像（第 77 项）。
 		{
 			name: "standard image when a default exists and the choice is not allowed", wantErr: ErrStandardImageChoiceDisabled,
 			req: ImageRequest{Standard: true, ProjectDefault: ok("cim_p")},
@@ -288,8 +287,6 @@ func TestDecideImageUpgrade(t *testing.T) {
 	}
 }
 
-// TestDecideImageUpgradeBlockedPolicy 覆盖第 41 项开关的两个取值与等待时长：fallback（默认）按等待时长回退，stay 一律等待
-// 到构建就绪；非拉黑的发布计划不受影响。
 func TestDecideImageUpgradeBlockedPolicy(t *testing.T) {
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
 	stay := BlockedImagePolicy{Stay: true, Grace: 24 * time.Hour}

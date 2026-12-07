@@ -19,7 +19,6 @@ type ProjectQuotaTabProps = {
   project: components["schemas"]["Project"];
 };
 
-/** 项目配额与用量；租户管理员可以修改（需求文档 §6.6）。 */
 export function ProjectQuotaTab({ tenant, project }: ProjectQuotaTabProps) {
   const { t } = useTranslation(["config", "common"]);
   const admin = useCan("config.view");

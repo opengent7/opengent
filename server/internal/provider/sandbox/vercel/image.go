@@ -19,29 +19,22 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// 镜像同步（M7-4，plan-m7-sandbox-drivers.md 3.2）：Vercel 只能从 Vercel Container Registry（VCR）拉取镜像，`linux/amd64`，
-// 不执行 ENTRYPOINT / CMD。控制面用目标自己的 Access Token（docker 登录名为 team ID、密码为 Token）把 Runtime 镜像的
-// linux/amd64 清单按 digest 原样复制到 `vcr.vercel.com/<team slug>/<project name>/opengent-runtime`（推送时自动建仓库），
-// 平台不持有各沙箱平台的凭据（D-046 第 6 点）。清单字节不变，VCR 中的 digest 与源镜像的 amd64 清单相同，因此按 digest
-// 判断是否已同步（幂等）；推送后等待 VCR 把镜像准备好（tag 状态 ready），状态写入 sandbox_templates。
+// VCR 仅支持 linux/amd64（不跑 ENTRYPOINT），以 team ID/Access Token 认证；原样保 digest 实现幂等同步。
 
-// DefaultRegistry 是 VCR 的地址。
 const DefaultRegistry = "vcr.vercel.com"
 
-// RuntimeRepository 是租户 Vercel 项目中存放 Runtime 镜像的仓库。
 const RuntimeRepository = "opengent-runtime"
 
-// CustomRepository 是租户 Vercel 项目中存放租户自定义镜像构建的仓库（M7-8；tag ci-<digest 前 12 位>）。
 const CustomRepository = "opengent-images"
 
-// account 是 team slug 与 project name（VCR 的路径按它们组织，REST 接口按 ID）。
+// VCR 路径用 team slug/project name，REST 接口用 ID。
 type account struct {
 	TeamSlug    string
 	ProjectName string
 	Plan        string
 }
 
-// account 读取目标的 team 与 project（team 的 billing.plan 可能为 null）。
+// team 的 billing.plan 可能为 null。
 func (d *Driver) account(ctx context.Context, t sandbox.Target) (account, error) {
 	var team struct {
 		Slug    string `json:"slug"`
@@ -94,21 +87,14 @@ func (d *Driver) parseRef(ref string) (name.Reference, error) {
 	return name.ParseReference(ref, opts...)
 }
 
-// Prepare 实现 sandbox.TemplatePreparer：凭据校验通过后预先把默认 Runtime 版本同步到 VCR（Vercel 的 CPU 与内存在创建时
-// 指定，与规格无关）。
 func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, _ provider.Resources) error {
 	_, err := d.syncImage(ctx, t, image, nil)
 	return err
 }
 
-// syncImage 确保镜像的 linux/amd64 清单已在目标的 VCR 中就绪，返回创建沙箱时使用的镜像引用
-// （`<team slug>/<project name>/<仓库>@sha256:…`）。同一目标与镜像的并发同步合并为一次。
-//
-// auth 是平台仓库的机器人凭据（自定义镜像，M7-8）：控制面以它从平台仓库拉取租户的构建，再用目标的 Token 推送到租户 VCR
-// 的 opengent-images 仓库；机器人凭据只在控制面使用，不发给 Vercel。为 nil 时按 Runtime 镜像处理（SourceAuth，默认匿名）。
+// 经 singleflight 同步 amd64 镜像至 VCR；机器人凭据仅在控制面拉源镜像，不发给 Vercel。
 func (d *Driver) syncImage(ctx context.Context, t sandbox.Target, image string, auth *provider.RegistryAuth) (string, error) {
 	ch := d.syncs.DoChan(t.ID+"|"+t.Options[OptionProjectID]+"|"+image, func() (any, error) {
-		// 共享同步沿用第一个调用方的 ctx；该调用取消时，其余等待者也会收到失败并由上层重试。
 		return d.doSyncImage(ctx, t, image, auth)
 	})
 	select {
@@ -131,8 +117,6 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 	if err != nil {
 		return "", fmt.Errorf("vercel: invalid image %q: %w", image, err)
 	}
-	// 源镜像：Runtime 镜像按 SourceAuth（默认匿名）；自定义镜像以平台仓库的机器人凭据拉取（换取只能拉取该租户镜像的令牌）。
-	// 多架构 index 中选 linux/amd64。
 	repository, prefix, source := RuntimeRepository, "rt-", d.SourceAuth
 	if srcAuth.Robot() {
 		repository, prefix, source = CustomRepository, "ci-", &authn.Basic{Username: srcAuth.Username, Password: srcAuth.Password}
@@ -142,7 +126,6 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 		return "", fmt.Errorf("vercel: read image %s: %w", image, err)
 	}
 	if srcAuth.Robot() {
-		// 自定义镜像按单一架构构建：不是 amd64 的构建不能在 Vercel 上运行（调度器已按架构过滤，这里再兜底）。
 		cfg, err := img.ConfigFile()
 		if err != nil {
 			return "", fmt.Errorf("vercel: read the config of %s: %w", image, err)
@@ -190,9 +173,7 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 	return acct.TeamSlug + "/" + acct.ProjectName + "/" + repository + "@" + dg.String(), nil
 }
 
-// RemoveTemplate 实现 sandbox.TemplateRemover（M7-8）：自定义镜像的构建被回收后，删除它在租户 VCR 中的副本（按 tag 读出
-// digest 后以 OCI 接口删除清单）。只删除 opengent-images 中的副本：Runtime 镜像不随构建回收。沙箱由各自的文件系统快照
-// 恢复，不再依赖创建时的镜像。tag 已不存在时视为成功。
+// 仅删 opengent-images 中的自定义镜像副本（沙箱由快照恢复不依赖原镜像），不删 Runtime 镜像。
 func (d *Driver) RemoveTemplate(ctx context.Context, t sandbox.Target, tpl sandbox.Template) error {
 	repository, tag, ok := strings.Cut(tpl.Name, ":")
 	if !ok || repository != CustomRepository || !strings.HasPrefix(tag, "ci-") {
@@ -230,8 +211,7 @@ func registryNotFound(err error) bool {
 	return errors.As(err, &te) && te.StatusCode == http.StatusNotFound
 }
 
-// waitImageReady 等待 VCR 把镜像准备好：tag 状态 ready（或 unoptimized：可以使用、启动未加速）；errored 为失败。读不到
-// 状态时（接口未核实，见实施记录）不等待，创建时平台返回 image_not_ready 再重试。
+// ready/unoptimized 均可用；状态接口不可读时不阻塞，交由创建时遇 image_not_ready 重试。
 func (d *Driver) waitImageReady(ctx context.Context, t sandbox.Target, repository, tag string, rec sandbox.Template) error {
 	path := "/v1/vcr/repository/" + url.PathEscape(repository) + "/tags/" + url.PathEscape(tag)
 	q := url.Values{"projectId": {t.Options[OptionProjectID]}}
@@ -269,7 +249,6 @@ func (d *Driver) waitImageReady(ctx context.Context, t sandbox.Target, repositor
 
 func (d *Driver) record(ctx context.Context, t sandbox.Target, rec sandbox.Template) {
 	if d.Templates != nil {
-		// 记录仅用于展示；平台构建结果仍是事实来源，记录失败不应改变构建结果。
 		_ = d.Templates.RecordSandboxTemplate(ctx, t, rec)
 	}
 }

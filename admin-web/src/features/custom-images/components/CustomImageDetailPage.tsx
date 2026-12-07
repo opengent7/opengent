@@ -39,10 +39,6 @@ type CustomImageDetailPageProps = {
   onTabChange: (tab: ImageTab) => void;
 };
 
-/**
- * 自定义镜像详情（plan-custom-images.md 第九节）：规范（只读预览与新修订）、修订（审批、发布与各 Runtime 版本上的构建）、
- * 构建、使用中的实例、设置（含在线验证）；可以弃用已发布的镜像。构建与设置只对能管理该镜像的角色显示（服务端同样只对这些角色返回构建）。
- */
 export function CustomImageDetailPage(props: CustomImageDetailPageProps) {
   const { t } = useTranslation("nav");
   const query = useQuery(customImageQuery(props.tenant, props.imageId));
@@ -84,7 +80,6 @@ function ImageView({
   const canViewBuilds = useCanViewImageBuilds(image);
   const canApprove = useCanApproveImages();
   const [building, setBuilding] = useState<{ revision?: number } | null>(null);
-  // 超级管理员只读时（第 64 项）仍可查看构建，但不显示只有写操作的设置标签。
   const tabs = IMAGE_TABS.filter(
     (x) => (x !== "builds" || canViewBuilds) && (x !== "settings" || canManage),
   );

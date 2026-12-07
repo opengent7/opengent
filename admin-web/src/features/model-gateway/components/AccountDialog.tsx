@@ -32,13 +32,11 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type AccountDialogProps = {
   tenant: string;
   providerId: string;
-  /** create：名称、API Key 与限额；edit：名称、状态与限额；rotate：只替换 API Key。 */
   mode: "create" | "edit" | "rotate";
   account: GatewayAccount | null;
   onClose: () => void;
 };
 
-/** 限额输入：留空表示平台默认值，否则为 0–max 的整数（0 为不限）。 */
 const limitField = (max: number, message: string) =>
   z
     .string()
@@ -48,10 +46,6 @@ const limitField = (max: number, message: string) =>
 const limitText = (v: number | undefined) => (v === undefined ? "" : String(v));
 const limitValue = (v: string) => (v.trim() === "" ? undefined : Number(v.trim()));
 
-/**
- * 自有供应商配置的 `api_key` 账户。API Key 只写不读：输入框为密码框、不回显，保存后对话框关闭、表单清空，列表只显示
- * 服务端返回的末 4 位（AGENTS.md §3.6）。新建与编辑时可以设置账户的调度限额（留空使用平台默认值，编辑时整体替换）。
- */
 export function AccountDialog({ tenant, providerId, mode, account, onClose }: AccountDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);

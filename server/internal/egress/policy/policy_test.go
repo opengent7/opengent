@@ -33,16 +33,16 @@ func TestDomainAllowed(t *testing.T) {
 		{"github.com", 443, true},
 		{"GitHub.com.", 80, true},
 		{"github.com:443", 443, true},
-		{"api.github.com", 443, false}, // 精确规则不匹配子域名
+		{"api.github.com", 443, false},
 		{"raw.githubusercontent.com", 443, true},
 		{"a.b.githubusercontent.com", 443, true},
-		{"githubusercontent.com", 443, false}, // 通配不匹配自身
+		{"githubusercontent.com", 443, false},
 		{"registry.npmjs.org", 443, true},
 		{"registry.npmjs.org", 80, false},
-		{"registry.npmjs.org", 0, true}, // DNS 阶段不看端口
+		{"registry.npmjs.org", 0, true},
 		{"api.example.com", 443, true},
-		{"evil.example.com", 443, false}, // 拒绝优先
-		{"old.test", 443, false},         // 已过期
+		{"evil.example.com", 443, false},
+		{"old.test", 443, false},
 		{"git.corp.test", 22, true},
 		{"example.org", 443, false},
 		{"", 443, false},
@@ -63,20 +63,20 @@ func TestAddressAllowed(t *testing.T) {
 		viaDomain bool
 		want      bool
 	}{
-		{"140.82.112.3", 443, true, true},    // 域名已放行的公网地址
-		{"140.82.112.3", 443, false, false},  // 直连 IP 需要 CIDR 规则
-		{"10.20.1.5", 22, false, true},       // 私有地址被 CIDR 规则显式放行
-		{"10.20.1.5", 443, false, false},     // 端口不在规则中
-		{"10.20.1.5", 443, true, false},      // 域名解析到私有地址：没有覆盖该端口的显式规则，拒绝
-		{"10.30.1.5", 443, true, false},      // 域名解析到私有地址（DNS 重绑定）
-		{"127.0.0.1", 443, true, false},      // 回环
-		{"169.254.169.254", 80, true, false}, // 元数据永不放行
-		{"169.254.0.23", 80, true, false},    // 腾讯云元数据永不放行
-		{"192.0.0.192", 80, true, false},     // Oracle Classic 元数据不是私网地址，但仍永久拒绝
+		{"140.82.112.3", 443, true, true},
+		{"140.82.112.3", 443, false, false},
+		{"10.20.1.5", 22, false, true},
+		{"10.20.1.5", 443, false, false},
+		{"10.20.1.5", 443, true, false},
+		{"10.30.1.5", 443, true, false},
+		{"127.0.0.1", 443, true, false},
+		{"169.254.169.254", 80, true, false},
+		{"169.254.0.23", 80, true, false},
+		{"192.0.0.192", 80, true, false},
 		{"100.100.100.200", 80, true, false},
 		{"fd20:ce::254", 80, true, false},
 		{"203.0.113.9", 5432, false, true},
-		{"198.51.100.7", 443, true, false}, // 拒绝规则优先于域名放行
+		{"198.51.100.7", 443, true, false},
 		{"::ffff:169.254.169.254", 80, true, false},
 		{"::ffff:192.0.0.192", 80, true, false},
 	} {
@@ -84,7 +84,6 @@ func TestAddressAllowed(t *testing.T) {
 			t.Errorf("AddressAllowed(%s, %d, %v) = %v, want %v", tc.addr, tc.port, tc.viaDomain, got, tc.want)
 		}
 	}
-	// 即使有覆盖元数据地址的允许规则（未经校验），元数据地址仍然拒绝。
 	unsafe := Policy{Rules: []Rule{{CIDR: netip.MustParsePrefix("0.0.0.0/0"), Action: ActionAllow, Ports: []uint16{80}}}}
 	if unsafe.AddressAllowed(netip.MustParseAddr("169.254.169.254"), 80, false, now) {
 		t.Fatal("metadata address must never be allowed")
@@ -108,23 +107,23 @@ func TestPlatformAddressAllowed(t *testing.T) {
 		{"enroll.corp.test", "10.43.0.10", 8443, true},
 		{"ENROLL.corp.test.", "192.168.1.5", 8443, true},
 		{"snaps.minio.corp.test", "100.64.1.2", 9000, true},
-		{"enroll.corp.test", "10.43.0.10", 443, false},          // 不是平台端点的端口
-		{"tenant.corp.test", "10.43.0.10", 8443, false},         // 普通规则：私有地址仍拒绝
-		{"enroll.corp.test", "10.66.1.1", 8443, false},          // 拒绝规则优先
-		{"enroll.corp.test", "127.0.0.1", 8443, false},          // 回环
-		{"enroll.corp.test", "::1", 8443, false},                // IPv6 回环
-		{"enroll.corp.test", "64:ff9b::7f00:1", 8443, false},    // NAT64 内嵌回环
-		{"enroll.corp.test", "64:ff9b:1::7f00:1", 8443, false},  // 本地 NAT64 内嵌回环
-		{"enroll.corp.test", "::7f00:1", 8443, false},           // IPv4 兼容内嵌回环
-		{"enroll.corp.test", "2002:7f00:1::1", 8443, false},     // 6to4 内嵌回环
-		{"enroll.corp.test", "64:ff9b::0a00:0001", 8443, true},  // NAT64 内嵌 RFC 1918
-		{"enroll.corp.test", "169.254.169.254", 8443, false},    // 元数据
-		{"enroll.corp.test", "64:ff9b::a9fe:a9fe", 8443, false}, // NAT64 内嵌元数据
-		{"enroll.corp.test", "169.254.10.1", 8443, false},       // 链路本地
-		{"enroll.corp.test", "0.0.188.7", 8443, false},          // 0.0.0.0/8
-		{"enroll.corp.test", "224.0.0.251", 8443, false},        // 组播
-		{"enroll.corp.test", "140.82.112.3", 8443, false},       // 公网地址交给 AddressAllowed
-		{"old.corp.test", "10.43.0.10", 8443, false},            // 过期规则
+		{"enroll.corp.test", "10.43.0.10", 443, false},
+		{"tenant.corp.test", "10.43.0.10", 8443, false},
+		{"enroll.corp.test", "10.66.1.1", 8443, false},
+		{"enroll.corp.test", "127.0.0.1", 8443, false},
+		{"enroll.corp.test", "::1", 8443, false},
+		{"enroll.corp.test", "64:ff9b::7f00:1", 8443, false},
+		{"enroll.corp.test", "64:ff9b:1::7f00:1", 8443, false},
+		{"enroll.corp.test", "::7f00:1", 8443, false},
+		{"enroll.corp.test", "2002:7f00:1::1", 8443, false},
+		{"enroll.corp.test", "64:ff9b::0a00:0001", 8443, true},
+		{"enroll.corp.test", "169.254.169.254", 8443, false},
+		{"enroll.corp.test", "64:ff9b::a9fe:a9fe", 8443, false},
+		{"enroll.corp.test", "169.254.10.1", 8443, false},
+		{"enroll.corp.test", "0.0.188.7", 8443, false},
+		{"enroll.corp.test", "224.0.0.251", 8443, false},
+		{"enroll.corp.test", "140.82.112.3", 8443, false},
+		{"old.corp.test", "10.43.0.10", 8443, false},
 	} {
 		if got := p.PlatformAddressAllowed(tc.host, netip.MustParseAddr(tc.addr), tc.port, now); got != tc.want {
 			t.Errorf("PlatformAddressAllowed(%s, %s, %d) = %v, want %v", tc.host, tc.addr, tc.port, got, tc.want)
@@ -241,22 +240,22 @@ func TestTransitionPrefixPrivateHelpers(t *testing.T) {
 		wantOverlap bool
 		wantWithin  bool
 	}{
-		{"64:ff9b::/96", true, false},                           // covers all IPv4 including private
-		{"64:ff9b::/64", true, false},                           // broader than NAT64
-		{"64:ff9b::0a00:0000/104", true, false},                 // NAT64 10.0.0.0/8 (not covered by platform redLineDeny)
-		{"64:ff9b::0808:0808/128", false, false},                // NAT64 8.8.8.8
-		{"64:ff9b:1::/48", true, false},                         // local NAT64 covers all IPv4
-		{"64:ff9b:1::0a00:0000/104", true, false},               // local NAT64 /96 10.0.0.0/8
-		{"64:ff9b:1:0a00:0000:0100:0808:0808/128", true, false}, // local NAT64 /48 10.0.0.1 with public /96 tail
-		{"64:ff9b:1:0808:0008:0800::/128", false, false},        // local NAT64 /48 8.8.8.8 with zero suffix
-		{"64:ff9b:1::0808:0808/128", false, false},              // local NAT64 /96 8.8.8.8
-		{"2002::/16", true, false},                              // 6to4 covers all IPv4
-		{"2002:0a00::/24", true, false},                         // 6to4 10.0.0.0/8
-		{"2002:0808:0808::/48", false, false},                   // 6to4 8.8.8.8
-		{"::/96", true, false},                                  // v4-compatible covers all IPv4
-		{"::10.0.0.0/104", true, false},                         // v4-compatible 10.0.0.0/8
-		{"::8.8.8.8/128", false, false},                         // v4-compatible 8.8.8.8
-		{"::ffff:10.0.0.0/104", true, true},                     // IPv4-mapped 10.0.0.0/8
+		{"64:ff9b::/96", true, false},
+		{"64:ff9b::/64", true, false},
+		{"64:ff9b::0a00:0000/104", true, false},
+		{"64:ff9b::0808:0808/128", false, false},
+		{"64:ff9b:1::/48", true, false},
+		{"64:ff9b:1::0a00:0000/104", true, false},
+		{"64:ff9b:1:0a00:0000:0100:0808:0808/128", true, false},
+		{"64:ff9b:1:0808:0008:0800::/128", false, false},
+		{"64:ff9b:1::0808:0808/128", false, false},
+		{"2002::/16", true, false},
+		{"2002:0a00::/24", true, false},
+		{"2002:0808:0808::/48", false, false},
+		{"::/96", true, false},
+		{"::10.0.0.0/104", true, false},
+		{"::8.8.8.8/128", false, false},
+		{"::ffff:10.0.0.0/104", true, true},
 	} {
 		p := netip.MustParsePrefix(tc.cidr)
 		if got := OverlapsPrivate(p); got != tc.wantOverlap {
@@ -288,7 +287,6 @@ func TestIsMetadataAndAddressAllowedTransitionAndZone(t *testing.T) {
 			t.Errorf("AddressAllowed(%s, viaDomain=true) = true, want false", raw)
 		}
 	}
-	// Zoned IPv6 address must still honor explicit CIDR deny rules.
 	p := Policy{Rules: []Rule{
 		{CIDR: netip.MustParsePrefix("2001:db8::/32"), Action: ActionDeny, Ports: []uint16{443}},
 	}}

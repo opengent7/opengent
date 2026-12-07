@@ -80,13 +80,13 @@ func TestReconcile(t *testing.T) {
 		Backend: []ReconcileBackendRecord{
 			rec("t-match", 10, 10, 2),
 			rec("t-tokens", 20, 10, 3),
-			rec("t-cache", 30, 16, 2), // the prompt includes the cache tokens
+			rec("t-cache", 30, 16, 2),
 			{RequestID: "t-cost", CreatedAt: at(40), PromptTokens: 10, CompletionTokens: 2, StandardCost: "0.2", ActualCost: "0.3"},
 			{RequestID: "t-near", CreatedAt: at(41), PromptTokens: 10, CompletionTokens: 2, StandardCost: "0.1"},
 			rec("t-nousage", 60, 999, 999),
 			rec("t-extra", 90, 1, 1),
 			rec("t-known", 100, 1, 1),
-			{RequestID: "t-edge", CreatedAt: until.Add(3 * time.Second), PromptTokens: 3, CompletionTokens: 3}, // logged after the range
+			{RequestID: "t-edge", CreatedAt: until.Add(3 * time.Second), PromptTokens: 3, CompletionTokens: 3},
 			rec("t-grace-only", 24*60+5, 1, 1),
 		},
 		KnownTraceIDs: map[string]bool{"t-known": true},
@@ -107,7 +107,6 @@ func TestReconcile(t *testing.T) {
 		kinds["t-gone"] != ReconcileMissingOnBackend || kinds["t-extra"] != ReconcileMissingInOpenGent {
 		t.Fatalf("differences %+v", rep.Differences)
 	}
-	// newest first; OpenGent identifiers only on the ledger side
 	if rep.Differences[0].BackendRequestID != "t-extra" || rep.Differences[0].AttemptID != "" || rep.Differences[0].Ledger != nil ||
 		rep.Differences[0].Backend == nil || *rep.Differences[0].Backend.InputTokens != 1 {
 		t.Fatalf("first difference %+v", rep.Differences[0])
@@ -120,7 +119,6 @@ func TestReconcile(t *testing.T) {
 		t.Fatalf("window %+v", rep)
 	}
 
-	// New API (quota points): costs are not compared
 	in.CostComparable = false
 	if r := Reconcile(in); r.Counts.CostMismatch != 0 || r.Counts.Matched != 6 || r.CostCompared {
 		t.Fatalf("not comparable %+v", r.Counts)
@@ -135,7 +133,6 @@ func TestReconcileWindow(t *testing.T) {
 	att := func(trace string, m int) ReconcileLedgerAttempt {
 		return ReconcileLedgerAttempt{AttemptID: "lat_" + trace, TraceID: trace, Status: LLMStatusSucceeded, StartedAt: at(m)}
 	}
-	// a just-started attempt is not expected on the backend yet; a truncated backend read narrows the window
 	rep := Reconcile(ReconcileInput{
 		Since: since, Until: until, Now: now,
 		Ledger:           []ReconcileLedgerAttempt{att("recent", 10*60-1), att("old", 5), att("mid", 300)},
@@ -149,7 +146,6 @@ func TestReconcileWindow(t *testing.T) {
 	if rep.Counts != want {
 		t.Fatalf("counts %+v", rep.Counts)
 	}
-	// a truncated ledger read narrows the window to the oldest attempt read: older backend records are not compared
 	rep = Reconcile(ReconcileInput{
 		Since: since, Until: until, Now: until.Add(time.Hour),
 		Ledger:          []ReconcileLedgerAttempt{att("x", 600)},
@@ -159,7 +155,6 @@ func TestReconcileWindow(t *testing.T) {
 	if rep.Counts.Matched != 1 || rep.Counts.NotCompared != 1 || rep.Counts.MissingInOpenGent != 0 || !rep.ComparedSince.Equal(at(600)) {
 		t.Fatalf("ledger truncated %+v", rep.Counts)
 	}
-	// the difference list is capped; the counts are not
 	var backend []ReconcileBackendRecord
 	for i := range MaxReconcileDifferences + 10 {
 		backend = append(backend, ReconcileBackendRecord{RequestID: fmt.Sprintf("x-%d", i), CreatedAt: at(i)})
@@ -169,7 +164,6 @@ func TestReconcileWindow(t *testing.T) {
 		rep.Differences[0].BackendRequestID != fmt.Sprintf("x-%d", MaxReconcileDifferences+9) {
 		t.Fatalf("cap: %d %d %v", rep.Counts.MissingInOpenGent, len(rep.Differences), rep.DifferencesTruncated)
 	}
-	// an empty report has an empty (not nil) difference list
 	if rep = Reconcile(ReconcileInput{Since: since, Until: until, Now: now}); rep.Differences == nil {
 		t.Fatal("nil differences")
 	}

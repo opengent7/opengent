@@ -7,7 +7,6 @@ import {
 } from "~/lib/format";
 import { getCurrentTimeZone, subscribeCurrentTimeZone } from "~/lib/timezones";
 
-/** 订阅界面时区并提供绑定该快照的格式化函数。 */
 export function useTimeZoneFormats() {
   const timeZone = useSyncExternalStore(
     subscribeCurrentTimeZone,

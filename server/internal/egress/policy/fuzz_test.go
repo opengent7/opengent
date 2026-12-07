@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// FuzzForbiddenHostSpellings：同一个 IPv4 地址有许多写法（inet_aton 的十进制整数、八进制、十六进制、省略的段，以及
-// 内嵌 IPv4 的 IPv6 地址）。红线地址的任何一种写法都必须被 ForbiddenHost 认出，普通地址的任何写法都不能被误判。
 func FuzzForbiddenHostSpellings(f *testing.F) {
 	for _, a := range []string{"169.254.169.254", "169.254.0.23", "100.100.100.200", "0.0.0.0", "224.0.0.1", "127.0.0.1", "10.0.0.1", "8.8.8.8", "255.255.255.255"} {
 		b := netip.MustParseAddr(a).As4()
@@ -42,8 +40,6 @@ func FuzzForbiddenHostSpellings(f *testing.F) {
 				t.Fatalf("ForbiddenHost(%q) = %v, but ForbiddenAddr(%s) = %v", host, got, addr, want)
 			}
 		}
-		// RFC 6052 §2.2 shorter local NAT64 layouts (/48, /56, /64) with both zero and nonzero suffixes
-		// must always detect forbidden non-0/8 IPv4 targets.
 		if want && a != 0 {
 			for _, host := range []string{
 				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, a, b, 0, c, d, 0, 0, 0, 0, 0}).String(),
@@ -61,7 +57,7 @@ func FuzzForbiddenHostSpellings(f *testing.F) {
 	})
 }
 
-// asciiUpper 只转换 a–z：strings.ToUpper 会把个别非 ASCII 字符折叠成 ASCII 字母，那不是同一个主机名。
+// 仅转换 ASCII a-z：strings.ToUpper 会把部分非 ASCII 字符折叠为 ASCII 字母。
 func asciiUpper(s string) string {
 	b := []byte(s)
 	for i, c := range b {
@@ -72,8 +68,6 @@ func asciiUpper(s string) string {
 	return string(b)
 }
 
-// FuzzForbiddenHost：主机名来自管理员填写的 URL 或实例发出的请求。红线 IP 字面量一定被拒绝，大小写、首尾空白与结尾的点
-// 不改变结论。
 func FuzzForbiddenHost(f *testing.F) {
 	for _, s := range []string{
 		"", "169.254.169.254", "[fd00:ec2::254]", "metadata.google.internal", "Metadata.Google.Internal.", "instance-data",
@@ -96,8 +90,6 @@ func FuzzForbiddenHost(f *testing.F) {
 	})
 }
 
-// FuzzNormalizeHost：规范化结果要么为空（非法主机名），要么是稳定的小写域名；云元数据主机名即使被很宽的通配规则
-// 覆盖也不放行。
 func FuzzNormalizeHost(f *testing.F) {
 	for _, s := range []string{
 		"GitHub.com", "github.com.", "github.com:443", " a.b ", "*.example.com", "[::1]:443", "a..b", "-a.com", "a_b.example",
@@ -129,7 +121,6 @@ func FuzzNormalizeHost(f *testing.F) {
 	})
 }
 
-// FuzzCheckRawURL：通过检查的 URL 一定有主机，且主机不是红线 IP 字面量。
 func FuzzCheckRawURL(f *testing.F) {
 	for _, s := range []string{
 		"https://example.com/hook", "http://169.254.169.254/latest/meta-data/", "http://[fd00:ec2::254]/", "http://0xa9fea9fe/",

@@ -1,11 +1,4 @@
-// Package policy 实现租户级声明式模型网关策略规则的纯内存有界评估器（D-127）。
-//
-// 安全与性能红线（D-076 / D-122 / D-127）：
-//   - 纯内存、零 I/O、零网络调用、零工具执行、零正则表达式（免疫 ReDoS）；
-//   - 规则按 (priority ASC, id ASC) 确定性顺序单趟 O(N) 评估，不记录或持久化提示词与正文；
-//   - 结构特征条件（has_tools / has_images / min_message_chars / max_message_chars）仅在
-//     Input.ContentAvailable=true（租户开启 model_gateway_content_routing 或干跑模拟器显式提供）时参与匹配；
-//   - PreferProviders 严格保持 route.RoomySplit 上下文窗口分区，绝不把明确过小的候选提回首位。
+// 零 I/O、零正则（防 ReDoS），按 (priority ASC, id ASC) 单趟纯内存评估，绝不记录或持久化正文。
 package policy
 
 import (
@@ -24,7 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// Input 是一次模型网关策略评估的纯内存输入（仅元数据与可选瞬态结构信号，不含提示词明文）。
 type Input struct {
 	CallerKind       string
 	ProjectID        string
@@ -40,7 +32,6 @@ type Input struct {
 	MessageChars     int
 }
 
-// MatchedPolicy 描述单条命中的策略规则及其模式与动作枚举。
 type MatchedPolicy struct {
 	PolicyID string
 	Name     string
@@ -49,11 +40,10 @@ type MatchedPolicy struct {
 	Actions  domain.ModelGatewayPolicyActions
 }
 
-// Result 是策略评估的确定性合并结果。
 type Result struct {
-	// Matched 记录全部命中条件的策略（含 audit_only 以及被更高优先级 deny 短路或覆盖的 enforce 规则），供干跑模拟器展示。
+	// 全部命中策略（含 audit_only 及被 deny 短路的规则），供模拟器展示。
 	Matched []MatchedPolicy
-	// Enforced 仅记录实际生效的 enforce 策略及其真正贡献的动作（被 deny 清除或短路的规则不计入），供 Prometheus 指标与日志使用。
+	// 仅含实际生效的 enforce 策略与贡献动作（被 deny 清除的不计入），供指标与日志使用。
 	Enforced               []MatchedPolicy
 	SkippedContentPolicies int
 	Denied                 bool
@@ -65,7 +55,6 @@ type Result struct {
 	RequirePIIRedaction    bool
 }
 
-// AnyNeedsContent 报告规则集合中是否存在已启用且依赖请求体结构特征的策略。
 func AnyNeedsContent(policies []domain.ModelGatewayPolicy) bool {
 	for _, p := range policies {
 		if p.Enabled && p.Conditions.RequiresContentInspection() {
@@ -75,7 +64,6 @@ func AnyNeedsContent(policies []domain.ModelGatewayPolicy) bool {
 	return false
 }
 
-// AnyNeedsContentFor 报告在当前请求的静态范围（调用方、项目、路由组、模型 slug、协议）下，是否存在已启用且依赖请求体结构特征的策略。
 func AnyNeedsContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
 	for _, p := range policies {
 		if p.Enabled && p.Conditions.RequiresContentInspection() && matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
@@ -85,7 +73,6 @@ func AnyNeedsContentFor(policies []domain.ModelGatewayPolicy, callerKind, projec
 	return false
 }
 
-// AnyEnforcedNeedsContent 报告规则集合中是否存在已启用、处于 enforce 模式且依赖请求体结构特征的策略。
 func AnyEnforcedNeedsContent(policies []domain.ModelGatewayPolicy) bool {
 	for _, p := range policies {
 		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresContentInspection() {
@@ -95,8 +82,7 @@ func AnyEnforcedNeedsContent(policies []domain.ModelGatewayPolicy) bool {
 	return false
 }
 
-// AnyEnforcedNeedsContentFor 报告在当前请求的静态范围下，是否存在已启用、处于 enforce 模式且依赖请求体结构特征的策略。
-// 按静态范围精确收敛，确保仅针对 Anthropic/Chat 或其他项目的 enforce 内容策略不会误伤无关的 D-085 Responses continuation。
+// 按静态范围收敛，避免无关内容策略误伤 Responses continuation。
 func AnyEnforcedNeedsContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
 	for _, p := range policies {
 		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresContentInspection() &&
@@ -135,14 +121,7 @@ func matchesStaticScope(c domain.ModelGatewayPolicyConditions, callerKind, proje
 	return true
 }
 
-// Evaluate 按 (priority ASC, id ASC) 评估已启用策略并返回合并后的生效动作。
-//
-// 合并语义（全部针对 mode=enforce 的命中规则；mode=audit_only 仅记录在 Matched 中，不修改生效动作）：
-//   - deny：按优先级命中即中止后续 enforce 动作合并；
-//   - cap_max_tokens：取全部命中规则中的最小上限（更严格的护栏胜出）；
-//   - set_reasoning_effort：首条设置该动作的高优先级规则胜出；
-//   - prefer_provider_ids：首条设置该动作的高优先级规则胜出；
-//   - require_pii_redaction：任一命中规则要求即开启（逻辑或）。
+// 合并语义（仅 mode=enforce）：deny 立即短路；cap_max_tokens 取最小；set_reasoning_effort / prefer_provider_ids 首条胜出；require_pii_redaction 逻辑或。
 func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 	if len(policies) == 0 {
 		return Result{}
@@ -194,7 +173,6 @@ func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 			res.Denied = true
 			res.DeniedByPolicyID = p.ID
 			res.DeniedByPolicyName = p.Name
-			// 拒绝立即短接生效结果，清除先前累加的非拒绝改写与生效记录，使结果、指标与日志语义清晰唯一。
 			res.CapMaxTokens = nil
 			res.SetReasoningEffort = ""
 			res.PreferProviderIDs = nil
@@ -310,10 +288,7 @@ const (
 	fieldExceedsCap
 )
 
-// classifyTokenField 以严格单趟 O(len(raw))、零大数分配的方式校验 RFC 8259 JSON 数值并与正整数 capTokens 比较：
-//   - 完整支持任意长度整数、小数与科学计数法（如 100000000000000000000000e-19 = 10000、0.0000000000000000001e20 = 10），
-//     免疫 big.Rat O(n^2) CPU 放大与小数零位溢出；
-//   - 非数字类型（字符串、布尔、对象、数组、非法数字字面量）返回 fieldNonNumber，调用方原样保留。
+// 单趟 O(n) 零大数分配解析 RFC 8259 数值，免疫 big.Rat O(n^2) CPU 放大；非法/非数字返回 fieldNonNumber 原样保留。
 func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -330,13 +305,12 @@ func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 		}
 	}
 
-	// RFC 8259 integer part: "0" or [1-9][0-9]*
 	intStart := i
 	switch {
 	case trimmed[i] == '0':
 		i++
 		if i < n && trimmed[i] >= '0' && trimmed[i] <= '9' {
-			return fieldNonNumber // leading zero invalid in RFC 8259
+			return fieldNonNumber
 		}
 	case trimmed[i] >= '1' && trimmed[i] <= '9':
 		for i < n && trimmed[i] >= '0' && trimmed[i] <= '9' {
@@ -347,7 +321,6 @@ func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 	}
 	intEnd := i
 
-	// Optional fraction part: "." [0-9]+
 	fracStart, fracEnd := i, i
 	if i < n && trimmed[i] == '.' {
 		i++
@@ -361,7 +334,6 @@ func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 		fracEnd = i
 	}
 
-	// Optional exponent part: ("e"|"E") ("+"|"-")? [0-9]+
 	var exp int64
 	if i < n && (trimmed[i] == 'e' || trimmed[i] == 'E') {
 		i++
@@ -371,7 +343,7 @@ func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 			i++
 		}
 		expStart := i
-		// 1e12 远超请求体最大字节数（128 MiB），且乘 10 远小于 math.MaxInt64，彻底杜绝有符号 int64 溢出回绕。
+		// 远超 128 MiB 请求体且乘 10 远小于 MaxInt64，防止 int64 指数溢出回绕。
 		const maxAbsExp int64 = 1_000_000_000_000
 		for i < n && trimmed[i] >= '0' && trimmed[i] <= '9' {
 			d := int64(trimmed[i] - '0')
@@ -393,7 +365,6 @@ func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 		return fieldNonNumber
 	}
 
-	// Extract up to 20 significant digits and base-10 exponent of the leading non-zero digit.
 	var sigBuf [20]byte
 	sigLen := 0
 	foundNonZero := false
@@ -438,7 +409,6 @@ func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 		return fieldNonPositive
 	}
 
-	// Compute effective exponent = sigExp + exp safely without int64 overflow.
 	effExp := saturatingAddInt64(sigExp, exp)
 	capStr := strconv.Itoa(capTokens)
 	capExp := int64(len(capStr) - 1)
@@ -547,8 +517,7 @@ type foldedFieldInfo struct {
 	needsCanonRaw   json.RawMessage
 }
 
-// analyzeFoldedField 汇总同一目标字段（含全部 strings.EqualFold 别名与精确重复键）的完整状态，
-// 防止后置 null 覆盖、重复键解析差异或折叠别名在区分大小写的上游绕过封顶。
+// 汇总全部 EqualFold 别名与重复键，防止后置 null 覆盖或解析器差异绕过封顶。
 func analyzeFoldedField(entries []rawKeyVal, target string, capTokens int) foldedFieldInfo {
 	var info foldedFieldInfo
 	info.exactLastState = fieldAbsent
@@ -589,10 +558,8 @@ func analyzeFoldedField(entries []rawKeyVal, target string, capTokens int) folde
 		info.effectiveState = fieldNonPositive
 		info.needsRewriteCap = true
 	case info.hasExact && info.exactLastState == fieldNull:
-		// 含 {"max_tokens":10,"max_tokens":null} / {"max_tokens":"abc","max_tokens":null} / {"max_tokens":null,"MAX_TOKENS":10}
 		info.effectiveState = fieldNull
 	case !info.hasExact && info.hasAlias:
-		// 缺少规范小写键但存在折叠别名（如 {"MAX_TOKENS":10}）：规范化为小写键，避免大小写敏感上游忽略别名而不封顶。
 		if info.anyWithinCap && !info.anyNull && !info.anyNonNumber {
 			info.effectiveState = fieldWithinCap
 			info.needsCanonRaw = info.lastWithinRaw
@@ -601,7 +568,6 @@ func analyzeFoldedField(entries []rawKeyVal, target string, capTokens int) folde
 			info.needsRewriteCap = true
 		}
 	case info.count > 1:
-		// 存在精确重复键或额外折叠别名，全部合并为单一规范键消除解析器差异。
 		if info.exactLastState == fieldWithinCap && !info.anyNull && !info.anyNonNumber {
 			info.effectiveState = fieldWithinCap
 			info.needsCanonRaw = info.exactLastRaw
@@ -623,12 +589,7 @@ func deleteFoldedKeys(obj map[string]json.RawMessage, target string) {
 	}
 }
 
-// CapMaxTokens 在纯内存中将请求体的输出 Token 上限封顶为 capTokens（不读取或修改消息正文，且不转义 HTML 字符）。
-//   - 若请求已设置单一规范合法数值且不超过上限（含 100.0 / 1e2 等形式），原样返回 (body, false)，绝不抬高客户端上限；
-//   - 识别全部 strings.EqualFold 大小写/Unicode 折叠别名与重复键（含后置 null 覆盖），改写时删除别名/重复并写入规范小写键；
-//   - 若为单一规范非数字非法类型，原样返回以避免静默掩盖畸形输入；
-//   - wire.Chat 保留显式 null 的兄弟字段，绝不把 max_tokens:null 与 max_completion_tokens 同时置为非空；
-//   - wire.Anthropic 在封顶 max_tokens 时联动校验 thinking.budget_tokens（确保 budget_tokens < max_tokens 且 >= 1024，否则移除 thinking）。
+// 绝不抬高已有合法上限，单一非法非数字原样返回；Chat 保留显式 null 兄弟不双设；Anthropic 联动调整 thinking.budget_tokens。
 func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool) {
 	if capTokens <= 0 || len(body) == 0 {
 		return body, false
@@ -666,7 +627,7 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 		if changed {
 			adjustAnthropicThinking(obj, capTokens)
 		}
-	default: // wire.Chat
+	default:
 		comp := analyzeFoldedField(entries, "max_completion_tokens", capTokens)
 		leg := analyzeFoldedField(entries, "max_tokens", capTokens)
 		compPresent := comp.effectiveState != fieldAbsent && comp.effectiveState != fieldNull
@@ -685,7 +646,6 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 					setCanonical("max_tokens", leg.needsCanonRaw)
 				}
 			} else if leg.hasAlias || leg.count > 1 {
-				// 清除失效的折叠别名或重复键，保留显式单个 null 兄弟不变。
 				deleteFoldedKeys(obj, "max_tokens")
 				if leg.hasExact && leg.exactLastState == fieldNull {
 					obj["max_tokens"] = json.RawMessage("null")
@@ -729,8 +689,7 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 
 const anthropicMinThinkingBudget = 1024
 
-// adjustAnthropicThinking 在 CapMaxTokens 改写 Anthropic max_tokens 后保持扩展思考约束：
-// Anthropic 要求 max_tokens > thinking.budget_tokens 且 budget_tokens >= 1024。
+// Anthropic 要求 max_tokens > thinking.budget_tokens >= 1024，不满足则移除 thinking。
 func adjustAnthropicThinking(obj map[string]json.RawMessage, capTokens int) {
 	var thinkingKeys []string
 	for k := range obj {
@@ -788,9 +747,7 @@ func marshalNoEscape(v any) []byte {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
-// PreferProviders 按 preferredProviderIDs 声明的优先顺序重排候选列表，同时严格保留两层安全分区：
-//  1. route.RoomySplit 上下文窗口分区（绝不把明确过小的候选提回首位）；
-//  2. 健康与冷却分区（isResting 返回 true 的 401/429/5xx 冷却候选绝不被提回健康候选之前，避免打满重试预算或穿透冷却）。
+// 重排时严格保留 RoomySplit 上下文窗口分区与健康/冷却分区（不把过小或冷却候选提至前面）。
 func PreferProviders(cands []route.Candidate, preferredProviderIDs []string, reqTokens int64, isResting func(route.Candidate) bool) []route.Candidate {
 	if len(cands) <= 1 || len(preferredProviderIDs) == 0 {
 		return cands

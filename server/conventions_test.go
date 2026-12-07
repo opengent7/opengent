@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-// TestRepoGoStructure enforces single-module Go layout (only server/go.mod and sdk/go/go.mod)
-// and forbids generic catch-all package names (util, utils, common, helper, helpers).
 func TestRepoGoStructure(t *testing.T) {
 	repoRoot := filepath.Clean("..")
 	mods := trackedGoMods(t, repoRoot)

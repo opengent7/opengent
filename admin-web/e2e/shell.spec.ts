@@ -55,7 +55,6 @@ test.describe("login", () => {
     await expect(page).toHaveURL(/\/admin\/t\/acme$/);
     await expect(page.getByRole("heading", { name: "概览" })).toBeVisible();
 
-    // 刷新后用 Refresh Token Cookie 恢复会话。
     await page.reload();
     await expect(page.getByRole("heading", { name: "概览" })).toBeVisible();
   });
@@ -73,7 +72,6 @@ test.describe("login", () => {
     await expect(page).toHaveURL(/\/change-password$/);
     await expect(page.getByText("首次登录需要修改初始密码")).toBeVisible();
 
-    // 直接访问其他页面仍被带回改密页。
     await page.goto("./t/acme/users");
     await expect(page).toHaveURL(/\/change-password$/);
 
@@ -102,7 +100,6 @@ test.describe("login", () => {
   });
 });
 
-// 需求文档 §10.1"按角色可见"。
 test.describe("menus by role", () => {
   const cases: { persona: Persona; start: string; url: RegExp; items: string[] }[] = [
     { persona: "tenantAdmin", start: "./", url: /\/t\/acme$/, items: TENANT_MENU },
@@ -177,7 +174,6 @@ test.describe("menus by role", () => {
     await expect.poll(() => menu(page)).toEqual(TENANT_MENU);
     expect(state.enterViewCalls).toEqual(["tnt_globex"]);
 
-    // 同一会话内再次进入不重复记录。
     await page.getByRole("link", { name: "配额" }).click();
     await page.reload();
     await expect(page.getByText("正在以超级管理员身份管理租户 Globex")).toBeVisible();

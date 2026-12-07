@@ -28,100 +28,66 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
-// Options 是 Provider 配置。
 type Options struct {
-	// DataDir 存放展平的 rootfs（runtimes/）、实例数据（instances/）与分配记录，默认 /var/lib/opengent。
-	DataDir string
-	// UnitDir 是单元文件目录，默认 /etc/systemd/system。
-	UnitDir string
-	// UIDBase 是实例主机 UID 的起点（每个实例两个），默认 200000。
-	UIDBase int
-	// MaxInstances 是本节点的实例上限（UID 与端口区间的大小），默认 1000。
-	MaxInstances int
-	// InsecureRegistries 是经明文 HTTP 拉取的仓库（回环与私有地址总是明文）。
+	DataDir            string
+	UnitDir            string
+	UIDBase            int
+	MaxInstances       int
 	InsecureRegistries []string
-	// StopGrace 是优雅停止的等待时间，默认 10 秒。
-	StopGrace time.Duration
-	// TasksMax 是实例的进程数上限，默认 4096。
-	TasksMax int64
-	// CreateUsers 为真时为每个实例创建主机用户 og-<短 ID>（便于在 ps 等工具中识别）；UID 不依赖它。
-	CreateUsers bool
-	// Run 执行主机命令（systemctl、useradd 等），测试中替换。
-	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
-	// Pull 拉取镜像并返回 rootfs 路径，测试中替换。
-	Pull func(ctx context.Context, image, registryToken string) (string, error)
-	// Chown 修改属主，默认 os.Chown（测试中替换：非 root 不能把目录交给其他 UID）。
-	Chown func(name string, uid, gid int) error
-	// NetNS 管理实例的网络命名空间，默认 netns 包（测试中替换）。
-	NetNS NetNS
-	// Egress 在实例的命名空间中提供出站入口；为空时实例没有任何出站（测试）。
-	Egress EgressEntries
-	// AgentPackageDir 是 Agent 制品的节点缓存（PRD §9.7），由 Node Agent 准备；为空时不挂载制品。默认放在
-	// <DataDir>/runtimes/.agent-packages：与展平的 rootfs 同在 SELinux bin_t 目录下（实例能执行其中的 CLI），rootfs 回收
-	// 跳过以 . 开头的目录。
+	StopGrace          time.Duration
+	TasksMax           int64
+	CreateUsers        bool
+	Run                func(ctx context.Context, name string, args ...string) ([]byte, error)
+	Pull               func(ctx context.Context, image, registryToken string) (string, error)
+	Chown              func(name string, uid, gid int) error
+	NetNS              NetNS
+	Egress             EgressEntries
+	// 默认置于 <DataDir>/runtimes/.agent-packages，与 rootfs 共享 SELinux bin_t 且被 GC 跳过。
 	AgentPackageDir string
 }
 
-// NetNS 创建、删除并进入命名网络命名空间（*netns 包的函数满足）。
 type NetNS interface {
-	// Create 创建命名空间，已存在时复用。
 	Create(name string) error
-	// Delete 删除命名空间的持久引用。
 	Delete(name string) error
-	// Do 在命名空间中执行回调，完成后恢复原命名空间。
 	Do(name string, fn func() error) error
-	// Path 返回可供 systemd 使用的命名空间路径。
 	Path(name string) string
 }
 
-// EgressEntries 是实例命名空间中的出站入口（*HostEgress 满足）。
 type EgressEntries interface {
-	// Start 为实例创建出站入口，已启动时保持原入口。
 	Start(instanceID, ns string, key netip.Addr) error
-	// Stop 关闭实例的监听套接字与已有出站连接。
 	Stop(instanceID string)
 }
 
 type realNetNS struct{}
 
-// Create 创建命名网络命名空间，已有时复用。
 func (realNetNS) Create(name string) error { return netns.Create(name) }
 
-// Delete 删除命名空间的持久引用。
 func (realNetNS) Delete(name string) error { return netns.Delete(name) }
 
-// Do 在指定网络命名空间中执行回调后恢复调用线程。
 func (realNetNS) Do(name string, fn func() error) error { return netns.Do(name, fn) }
 
-// Path 返回供 systemd 单元使用的命名空间路径。
 func (realNetNS) Path(name string) string { return netns.Path(name) }
 
-// record 是一个实例的分配与规格（持久化在 DataDir/systemd-instances.json）。
 type record struct {
-	Slot        int    `json:"slot"`
-	TenantID    string `json:"tenant_id"`
-	Image       string `json:"image"`
-	Rootfs      string `json:"rootfs"`
-	CPUMillis   int64  `json:"cpu_millis"`
-	MemoryBytes int64  `json:"memory_bytes"`
-	// AgentPackages 是单元挂载的制品（SHA-256），节点缓存回收时跳过。
+	Slot          int      `json:"slot"`
+	TenantID      string   `json:"tenant_id"`
+	Image         string   `json:"image"`
+	Rootfs        string   `json:"rootfs"`
+	CPUMillis     int64    `json:"cpu_millis"`
+	MemoryBytes   int64    `json:"memory_bytes"`
 	AgentPackages []string `json:"agent_packages,omitempty"`
 }
 
-// Provider 实现 nodeagent.Provider（SSH 目标）。
 type Provider struct {
 	o  Options
 	mu sync.Mutex
-	// pullMu：Ensure（拉取 rootfs 到记录引用）持读锁，rootfs 回收持写锁（rootfs_gc.go）。
+	// Ensure 拉取至记录引用持读锁，rootfs 回收持写锁。
 	pullMu    sync.RWMutex
 	recs      map[string]record
 	stateFile string
-	// rootfsTTL 是展平 rootfs 不再被引用后保留的时间（纳秒，0 表示 RootfsUnreferencedTTL）；可由控制面下发的节点设置随时
-	// 替换（第 78 项）。
 	rootfsTTL atomic.Int64
 }
 
-// New 创建 Provider，读取已有的分配记录。
 func New(o Options) (*Provider, error) {
 	if o.DataDir == "" {
 		o.DataDir = "/var/lib/opengent"
@@ -177,7 +143,6 @@ func runCommand(ctx context.Context, name string, args ...string) ([]byte, error
 	return out, nil
 }
 
-// Close 实现与 docker.Provider 相同的接口。
 func (p *Provider) Close() error { return nil }
 
 func (p *Provider) identity(r record) Identity {
@@ -201,7 +166,6 @@ func (p *Provider) saveLocked() error {
 	return os.Rename(tmp, p.stateFile)
 }
 
-// allocate 返回实例的记录，没有时分配最小的空闲槽位。
 func (p *Provider) allocate(spec docker.Spec) (record, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -234,7 +198,6 @@ func (p *Provider) lookup(id string) (record, bool) {
 	return r, ok
 }
 
-// nsName 返回实例网络命名空间的名称。
 func nsName(instanceID string) string {
 	return "opengent-" + strings.TrimPrefix(shortName(instanceID), "og-")
 }
@@ -247,8 +210,7 @@ func shortName(instanceID string) string {
 	return "og-" + s
 }
 
-// Ensure 创建或启动实例（幂等）：拉取并展平镜像，准备身份、目录、账户文件、环境文件与单元，然后启动单元。已在运行的
-// 实例只更新文件，不重启。
+// 已在运行的实例仅更新配置与单元文件，不重启。
 func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 	if len(spec.Cmd) > 0 {
 		return errors.New("custom commands are not supported on SSH targets")
@@ -368,7 +330,6 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 	return err
 }
 
-// ensureUsers 创建实例的主机用户（已存在时忽略），失败只影响可读性，不影响隔离（UID 由单元决定）。
 func (p *Provider) ensureUsers(ctx context.Context, instanceID string, id Identity) {
 	n := shortName(instanceID)
 	for _, u := range []struct {
@@ -385,20 +346,18 @@ func (p *Provider) unitState(ctx context.Context, name string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// Stop 停止单元（数据保留）。没有记录时视为已停止。
 func (p *Provider) Stop(ctx context.Context, instanceID string, _ time.Duration) error {
 	if _, ok := p.lookup(instanceID); !ok {
 		return nil
 	}
 	name := UnitName(instanceID)
 	if _, err := os.Stat(filepath.Join(p.o.UnitDir, name)); errors.Is(err, fs.ErrNotExist) {
-		return nil // 单元尚未写入（创建中途失败）：没有在运行的进程
+		return nil
 	}
 	_, err := p.o.Run(ctx, "systemctl", "stop", name)
 	return err
 }
 
-// Delete 停止并删除单元；keepVolume 为假时同时删除实例目录、主机用户与分配。
 func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume bool) error {
 	if _, ok := p.lookup(instanceID); !ok {
 		return nil
@@ -447,7 +406,6 @@ func statusOf(id, active string) docker.Status {
 	return docker.Status{InstanceID: id, State: docker.StateStopped, Detail: active}
 }
 
-// Status 返回实例的实际状态。
 func (p *Provider) Status(ctx context.Context, instanceID string) (docker.Status, error) {
 	if _, ok := p.lookup(instanceID); !ok {
 		return docker.Status{InstanceID: instanceID, State: docker.StateMissing}, nil
@@ -459,7 +417,6 @@ func (p *Provider) Status(ctx context.Context, instanceID string) (docker.Status
 	return statusOf(instanceID, st), nil
 }
 
-// List 返回本节点上全部实例。
 func (p *Provider) List(ctx context.Context) ([]docker.Status, error) {
 	p.mu.Lock()
 	ids := make([]string, 0, len(p.recs))
@@ -479,7 +436,6 @@ func (p *Provider) List(ctx context.Context) ([]docker.Status, error) {
 	return out, nil
 }
 
-// Dial 在实例的网络命名空间中连接 Runtime Agent 的端口（转发 / 控制端口使用默认值）。
 func (p *Provider) Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
 	if _, ok := p.lookup(instanceID); !ok {
 		return nil, docker.ErrNotFound
@@ -497,7 +453,6 @@ func (p *Provider) Dial(ctx context.Context, instanceID string, port uint32) (ne
 	return conn, err
 }
 
-// InstanceAddr 返回实例在出站策略中的标识地址（nodeagent.AddrResolver）。
 func (p *Provider) InstanceAddr(_ context.Context, instanceID, _ string) (netip.Addr, error) {
 	r, ok := p.lookup(instanceID)
 	if !ok {
@@ -506,8 +461,7 @@ func (p *Provider) InstanceAddr(_ context.Context, instanceID, _ string) (netip.
 	return clientKey(r.Slot), nil
 }
 
-// RestoreEgress 在 Node Agent 启动后为已有的实例重新创建命名空间与出站入口（入口随上一个进程退出而关闭；主机重启后
-// 命名空间也不存在）。此方法不重启单元；运行中的单元仍使用原来的网络命名空间。
+// 重启后重建既有实例的 netns 与出站入口，不重启运行中单元。
 func (p *Provider) RestoreEgress() error {
 	p.mu.Lock()
 	recs := make(map[string]record, len(p.recs))
@@ -531,7 +485,6 @@ func (p *Provider) RestoreEgress() error {
 	return errors.Join(errs...)
 }
 
-// Info 读取节点资源与能力。
 func (p *Provider) Info(ctx context.Context) (docker.Capacity, error) {
 	c := docker.Capacity{CPUMillis: int64(runtime.NumCPU()) * 1000, Arch: runtime.GOARCH, OS: "linux", DockerRootDir: p.o.DataDir}
 	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
@@ -565,12 +518,10 @@ func (p *Provider) Info(ctx context.Context) (docker.Capacity, error) {
 	return c, nil
 }
 
-// ExternalUsage 对 SSH 主机始终为 0：宿主机上的其他进程没有可读取的资源上限。
 func (p *Provider) ExternalUsage(context.Context) (cpuMillis, memoryBytes int64, err error) {
 	return 0, 0, nil
 }
 
-// RunningUsage 返回运行中实例的资源之和。
 func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int64, running int, err error) {
 	p.mu.Lock()
 	recs := make(map[string]record, len(p.recs))
@@ -592,7 +543,6 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 	return cpuMillis, memoryBytes, running, nil
 }
 
-// VolumeUsage 统计各实例目录的大小（用量计量）。
 func (p *Provider) VolumeUsage(ctx context.Context) ([]docker.VolumeUsage, error) {
 	p.mu.Lock()
 	recs := make(map[string]record, len(p.recs))
@@ -618,19 +568,14 @@ func (p *Provider) VolumeUsage(ctx context.Context) ([]docker.VolumeUsage, error
 	return out, nil
 }
 
-// ErrNoncompliantImage 表示镜像结构不合规：制品挂载点经镜像中的符号链接越出 rootfs（待确认第 262 项，只在平台开关
-// fail_on_noncompliant_image 打开时让启动失败）。
 var ErrNoncompliantImage = errors.New("image structure is not compliant: the agent package mount point escapes the image rootfs")
 
-// agentPackageBinds 返回制品的只读挂载（PRD §9.7）：节点缓存中的目录挂到 /opt/opengent/agents/{agent}/{version}。挂载点在
-// 共享的 rootfs 中预先创建（SELinux 主机上 systemd 不能在 bin_t 目录中创建挂载点），空目录对其他实例无影响。strict 时挂载点
-// 不能在 rootfs 内创建就返回 ErrNoncompliantImage，否则跳过该制品。
+// 须在共享 rootfs 预建挂载点（SELinux 下 systemd 无法在 bin_t 内自建）；strict 时越界返 ErrNoncompliantImage。
 func (p *Provider) agentPackageBinds(rootfs string, mounts []docker.AgentPackageMount, strict bool) ([]ReadOnlyBind, error) {
 	if p.o.AgentPackageDir == "" || len(mounts) == 0 {
 		return nil, nil
 	}
-	// rootfs 来自镜像（可能是自定义镜像）：经 os.Root 创建挂载点，镜像中指向 rootfs 之外的符号链接（例如 /opt -> /etc）
-	// 不会让 Node Agent 在宿主机上创建目录。挂载点不能创建时跳过该制品（实例使用镜像中的 CLI，Runtime Agent 报告未挂载）。
+	// 经 os.Root 建挂载点，防自定义镜像符号链接逃逸在宿主机建目录。
 	root, err := os.OpenRoot(rootfs)
 	if err != nil {
 		return nil, fmt.Errorf("open rootfs: %w", err)
@@ -659,7 +604,6 @@ var (
 	agentPackageSHA     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
-// AgentPackagesInUse 返回本节点实例的单元挂载的制品，节点缓存回收时跳过它们。
 func (p *Provider) AgentPackagesInUse(context.Context) (map[string]bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

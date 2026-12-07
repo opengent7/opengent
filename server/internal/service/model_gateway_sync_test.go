@@ -11,9 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
-// TestModelGatewaySyncModels 覆盖 `:sync-models` 的服务层（比对与停用规则在 domain.PlanModelSync 的测试中，写库在集成测试中）：
-// 只有租户管理员；部署未开启模型网关为 UNAVAILABLE；连接不在当前租户为 404，不调用 Gateway；Gateway 报告连接不存在为 404 且不记录；
-// Gateway 不可达时先在租户作用域内记录 gateway_unavailable，再返回 UNAVAILABLE。
 func TestModelGatewaySyncModels(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -56,7 +53,6 @@ func TestModelGatewaySyncModels(t *testing.T) {
 	}
 }
 
-// TestModelGatewaySweepModelSync：部署未开启模型网关时周期任务什么也不做；否则在平台作用域内挑选到期的连接。
 func TestModelGatewaySweepModelSync(t *testing.T) {
 	st := &scopeStore{}
 	s := NewModelGatewayService(st, nil, nil)

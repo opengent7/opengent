@@ -13,33 +13,18 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 )
 
-// 托管轮换推理 Key（tokens.issue，dedicated，PR E.7）。依据 v8.0.36（20c9095cac08）的源码：
-//
-//   - GET /v8/management/config/access/api-keys（ConfigV8，管理密钥）：回复客户端推理 Key 列表（access.api-keys，字符串数组）与强 ETag
-//     （配置文件字节的 SHA-256）；路径不存在时 404。
-//   - PUT 同一路径，正文为整个 JSON 数组（列表整体替换，"Lists are replaced whole"），带 If-Match：ETag 不是当前版本时 412
-//     （precondition_failed，不写入）；成功 200 并带新的 ETag。保存后配置异步重新加载（reloadConfigAfterManagementSaveAsync），新 Key
-//     在几百毫秒内生效，Host 的推理探测按此重试。
-//   - access.api-keys 为空时 config-access 不注册（推理接口不再校验 Key）：这里从不写入空列表。
-//
-// 写入只改列表中 Host 登记过的项（按 ManagedKeyHash 比较），其余 Key 原样保留、顺序不变；列表中的 Key 只在本次调用的内存中比较，
-// 不记录、不返回。每次写入前读取 X-CPA-VERSION，不是锁定版本时拒绝（D7）。
+// PUT 为整表替换（带 If-Match，412 重试）且后端异步重载；仅按 ManagedKeyHash 内存比对变更 Host 登记项，不记录或返回其余 Key。
 
-// APIKeysPath 是客户端推理 Key 列表（access.api-keys）的 v8 配置端点。
 const APIKeysPath = "/v8/management/config/access/api-keys" //nolint:gosec // G101: an endpoint path, not a credential
 
-// etagAttempts 是 ETag 漂移（412）后重新读取再写入的次数上限。
 const etagAttempts = 3
 
-// errEmptyKeyList refuses a write that would leave access.api-keys empty (CLIProxyAPI then stops checking keys).
+// 禁止将 access.api-keys 置空：CLIProxyAPI 列表为空时会关闭鉴权。
 var errEmptyKeyList = errors.New("refusing to write an empty access.api-keys list")
 
-// errETagDrift is the configuration changing under every attempt (412 each time).
 var errETagDrift = errors.New("the CLIProxyAPI configuration kept changing (412)")
 
-// apiKeys reads access.api-keys with its ETag and the backend version. A missing list is empty (404); every entry
-// must be a string and the reply must carry a strong ETag, otherwise the shape is unexpected (upstream_http) and
-// nothing is written.
+// 404 视为空列表；所有元素须为字符串且须带强 ETag，否则按 upstream_http 拒绝写入。
 func apiKeys(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) ([]string, string, string, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodGet, Path: APIKeysPath, Header: connector.BearerHeader(t.Credential)})
 	var me *modelgateway.Error
@@ -57,7 +42,6 @@ func apiKeys(ctx context.Context, c *connector.ManagementClient, t modelgateway.
 	return keys, etag, res.Header.Get(VersionHeader), nil
 }
 
-// putAPIKeys replaces access.api-keys if the configuration is still at etag.
 func putAPIKeys(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, keys []string, etag string) error {
 	if len(keys) == 0 {
 		return modelgateway.NewError(modelgateway.ErrorBackendPrecondition, 0, errEmptyKeyList)
@@ -72,13 +56,11 @@ func putAPIKeys(ctx context.Context, c *connector.ManagementClient, t modelgatew
 	return err
 }
 
-// preconditionFailed reports a 412 (the configuration changed since it was read).
 func preconditionFailed(err error) bool {
 	var me *modelgateway.Error
 	return errors.As(err, &me) && me.StatusCode == http.StatusPreconditionFailed
 }
 
-// currentToken finds the connection's inference key in access.api-keys (read only; the version gate first).
 func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, current modelgateway.Credential) (modelgateway.BackendTokenRef, error) {
 	keys, _, version, err := apiKeys(ctx, c, t)
 	if err != nil {
@@ -96,10 +78,8 @@ func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgat
 	return modelgateway.BackendTokenRef{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, modelgateway.ErrBackendTokenNotFound)
 }
 
-// keyAlphabet is the alphabet of generated client keys.
 const keyAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
-// newClientKey generates a client key: "sk-og-" and 48 random alphanumerics (about 285 bits).
 func newClientKey() (string, error) {
 	var b strings.Builder
 	b.WriteString("sk-og-")
@@ -114,8 +94,7 @@ func newClientKey() (string, error) {
 	return b.String(), nil
 }
 
-// issueToken generates a client key, has the Host record its hash, then appends it to access.api-keys with
-// If-Match (re-reading after a 412). The name is OpenGent's only (CLIProxyAPI keys have none).
+// 先由 Host 记录新 Key 摘要再写入 access.api-keys（412 重读重试），防止半途失败产生孤儿 Key。
 func issueToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, name string, _ modelgateway.BackendTokenRef, record func(modelgateway.BackendTokenRef) error) (modelgateway.BackendTokenRef, modelgateway.Credential, error) {
 	key, err := newClientKey()
 	if err != nil {
@@ -147,8 +126,6 @@ func issueToken(ctx context.Context, c *connector.ManagementClient, t modelgatew
 	return ref, modelgateway.Credential{}, modelgateway.NewError(modelgateway.ErrorBackendPrecondition, http.StatusPreconditionFailed, errETagDrift)
 }
 
-// revokeToken removes the entries whose hash is ref's from access.api-keys with If-Match (re-reading after a
-// 412); a key no longer listed is already revoked.
 func revokeToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, ref modelgateway.BackendTokenRef) error {
 	if ref.KeyHash == "" {
 		return modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)

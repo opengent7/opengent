@@ -1,7 +1,3 @@
-// Package config 定义各组件的配置项、默认值与校验（AGENTS.md §3.7）。
-//
-// 配置来源优先级：环境变量（前缀 OPENGENT_，层级用双下划线分隔）> 配置文件（可选，YAML）> 默认值。
-// 例如 OPENGENT_HTTP__ADDR 对应 http.addr。业务代码不直接读取 os.Getenv。
 package config
 
 import (
@@ -24,11 +20,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 )
 
-// 运行模式。production 下拒绝只适合本地开发的降级行为（临时签名密钥、日志输出初始密码）。
+// production 下拒绝本地开发降级（临时签名密钥、日志输出初始密码）。
 const (
-	// ModeProduction 要求部署提供持久密钥与初始管理员凭据。
-	ModeProduction = "production"
-	// ModeDevelopment 允许本地开发使用临时签名密钥与初始化降级行为。
+	ModeProduction  = "production"
 	ModeDevelopment = "development"
 )
 
@@ -104,7 +98,6 @@ type Sandbox struct {
 	SessionMaxRestarts   int           `koanf:"session_max_restarts"`
 }
 
-// validate 校验计划内重启的参数：强制余量至少 1 分钟、错开后的窗口起点早于强制时间、会话上限（非 0 时）长于窗口。
 func (s Sandbox) validate() error {
 	var errs []error
 	if s.SessionForceMargin < time.Minute {
@@ -172,7 +165,6 @@ type ImageBuild struct {
 	TrivyJavaDBRepository string `koanf:"trivy_java_db_repository"`
 }
 
-// Repositories 把逗号分隔的仓库列表拆开（去掉空项）。
 func Repositories(list string) []string {
 	var out []string
 	for _, r := range strings.Split(list, ",") {
@@ -207,15 +199,11 @@ type ServerModelGateway struct {
 	BundledSub2APIURLs []string `koanf:"bundled_sub2api_urls"`
 }
 
-// 插件摘要不一致时的处理（model_gateway.plugin_digest_mismatch，取值与 modelgateway/catalog 的 Mismatch* 相同）。
 const (
-	// PluginDigestMismatchFail 在插件摘要不一致时拒绝启动。
-	PluginDigestMismatchFail = "fail"
-	// PluginDigestMismatchDisable 在插件摘要不一致时停用该插件并继续启动。
+	PluginDigestMismatchFail    = "fail"
 	PluginDigestMismatchDisable = "disable_plugin"
 )
 
-// validPluginDigestMismatch 判定取值；空值按 fail 处理（直接构造配置的调用方）。
 func validPluginDigestMismatch(v string) bool {
 	return v == "" || v == PluginDigestMismatchFail || v == PluginDigestMismatchDisable
 }
@@ -249,13 +237,9 @@ type IDP struct {
 	WeComOpenURL string `koanf:"wecom_open_url"`
 }
 
-// 自助注册的方式。
 const (
-	// SignupDisabled 禁止租户自助注册。
 	SignupDisabled = "disabled"
-	// SignupOpen 允许邮箱验证后直接创建租户。
-	SignupOpen = "open"
-	// SignupApproval 要求超级管理员批准租户注册申请。
+	SignupOpen     = "open"
 	SignupApproval = "approval"
 )
 
@@ -269,14 +253,9 @@ type Signup struct {
 	RateLimit int `koanf:"rate_limit"`
 }
 
-// 对象存储的寻址风格：auto 由 SDK 按 Endpoint 判断；path 为 https://endpoint/bucket/key（MinIO 等自建服务常用）；
-// virtual 为 https://bucket.endpoint/key（多数云服务要求）。
 const (
-	// AddressingAuto 让 S3 客户端按端点选择桶寻址方式。
-	AddressingAuto = "auto"
-	// AddressingPath 把桶名放入请求路径，适用于 MinIO 等服务。
-	AddressingPath = "path"
-	// AddressingVirtual 把桶名放入主机名，适用于虚拟主机式 S3 端点。
+	AddressingAuto    = "auto"
+	AddressingPath    = "path"
 	AddressingVirtual = "virtual"
 )
 
@@ -302,7 +281,6 @@ type ObjectStore struct {
 	PresignTTL time.Duration `koanf:"presign_ttl"`
 }
 
-// Enabled 表示配置了对象存储。
 func (o ObjectStore) Enabled() bool { return o.Endpoint != "" }
 
 // Lifecycle 是实例生命周期控制器的配置（M1a 任务 B5）。
@@ -382,12 +360,10 @@ type RelayEntry struct {
 	CredentialAddr string `koanf:"credential_addr"`
 }
 
-// Enabled 报告部署是否配置了中继地址。
 func (r RelayEntry) Enabled() bool {
 	return r.EnrollAddr != "" || r.HubAddr != "" || r.CredentialAddr != ""
 }
 
-// validate 校验中继地址；credentialPublic 为平台的代换端点公布地址。
 func (r RelayEntry) validate(credentialPublic string) error {
 	if !r.Enabled() {
 		return nil
@@ -482,7 +458,6 @@ type Auth struct {
 	NativeRedirectURIs []string `koanf:"native_redirect_uris"`
 }
 
-// SigningKeySeed 解码签名密钥种子；未配置时返回 nil。
 func (a Auth) SigningKeySeed() ([]byte, error) {
 	if a.SigningKey == "" {
 		return nil, nil
@@ -510,7 +485,6 @@ type Bootstrap struct {
 	InitialPasswordFile string `koanf:"initial_password_file"`
 }
 
-// IsDevelopment 报告是否运行在 development 模式。
 func (c *Server) IsDevelopment() bool { return c.Mode == ModeDevelopment }
 
 // Database 是 PostgreSQL 配置。
@@ -606,7 +580,6 @@ var serverDefaults = map[string]any{
 	"mode":                                   ModeProduction,
 }
 
-// LoadServer 读取控制面配置。configFile 为空时只使用环境变量与默认值。
 func LoadServer(configFile string) (*Server, error) {
 	var cfg Server
 	if err := load(serverDefaults, configFile, &cfg); err != nil {
@@ -615,7 +588,6 @@ func LoadServer(configFile string) (*Server, error) {
 	return &cfg, cfg.Validate()
 }
 
-// load 按"默认值 < 配置文件 < 环境变量"的顺序读取配置到 out。
 func load(defaults map[string]any, configFile string, out any) error {
 	return loadPrefixed(defaults, configFile, "OPENGENT_", func(key, value string) (string, any) {
 		if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" ||
@@ -629,7 +601,6 @@ func load(defaults map[string]any, configFile string, out any) error {
 	}, out)
 }
 
-// loadPrefixed 与 load 相同，但环境变量使用指定前缀（层级仍用双下划线分隔）；value 把转换后的键与原始值映射为配置值。
 func loadPrefixed(defaults map[string]any, configFile, prefix string, value func(key, value string) (string, any), out any) error {
 	k := koanf.New(".")
 	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
@@ -725,15 +696,11 @@ type ModelGateway struct {
 	ManagementLockoutRecovery string `koanf:"management_lockout_recovery"`
 }
 
-// 管理请求暂停的解除方式（model_gateway.management_lockout_recovery）。
 const (
-	// ManagementLockoutRestart 使管理请求暂停持续到 Gateway 重启。
-	ManagementLockoutRestart = "restart"
-	// ManagementLockoutCooldown 使管理请求在冷却时间结束后恢复。
+	ManagementLockoutRestart  = "restart"
 	ManagementLockoutCooldown = "cooldown"
 )
 
-// ManagementLockoutCooldownDuration 是 cooldown 时的解除时间；restart（或空）为 0，即直到 Gateway 重启。
 func (m ModelGateway) ManagementLockoutCooldownDuration() time.Duration {
 	if m.ManagementLockoutRecovery == ManagementLockoutCooldown {
 		return 30 * time.Minute
@@ -823,7 +790,6 @@ var gatewayDefaults = map[string]any{
 	"relay.cert_ttl":                            "2160h",
 }
 
-// LoadGateway 读取 Gateway 配置。
 func LoadGateway(configFile string) (*Gateway, error) {
 	var cfg Gateway
 	if err := load(gatewayDefaults, configFile, &cfg); err != nil {
@@ -832,7 +798,6 @@ func LoadGateway(configFile string) (*Gateway, error) {
 	return &cfg, cfg.Validate()
 }
 
-// Validate 校验 Gateway 配置。
 func (c *Gateway) Validate() error {
 	var errs []error
 	if err := c.ObjectStore.validate(); err != nil {
@@ -911,7 +876,7 @@ func (c *Gateway) Validate() error {
 			c.ModelGateway.AccountMaxRPM < 0 || c.ModelGateway.AccountMaxRPM > 10000 {
 			errs = append(errs, errors.New("model_gateway.max_attempts must be 1-10, affinity_ttl positive, account_max_concurrency 0-1000 and account_max_rpm 0-10000"))
 		}
-		// 与 domain.MinContinuationTTL / MaxContinuationTTL 相同（上限是上游保存回复的 30 天）
+		// 须与 domain.MinContinuationTTL / MaxContinuationTTL 一致。
 		if ttl := c.ModelGateway.ContinuationTTL; ttl < time.Hour || ttl > 720*time.Hour {
 			errs = append(errs, errors.New("model_gateway.continuation_ttl must be 1h-720h"))
 		}
@@ -955,10 +920,8 @@ func (c *Gateway) Validate() error {
 	return errors.Join(errs...)
 }
 
-// errAppRoleRequired：不切换角色时以连接账号（通常是表所有者或超级用户）查询，行级安全不生效，租户隔离失效。
 var errAppRoleRequired = errors.New("database.app_role is required in production mode: without it queries bypass row-level security")
 
-// Validate 校验配置。
 func (c *Server) Validate() error {
 	var errs []error
 	switch c.Signup.Mode {
@@ -1105,7 +1068,7 @@ func (c *Server) Validate() error {
 		if c.Database.AppRole == "" {
 			errs = append(errs, errAppRoleRequired)
 		}
-		// 多租户部署中租户的 Dockerfile 是不可信代码；只有单租户部署（允许租户机器自建镜像）可以退回 runc。
+		// 多租户下 Dockerfile 不可信；仅单租户（允许租户机自建）可退回 runc。
 		if c.ImageBuild.Enabled && !c.ImageBuild.RequireSandboxedBuilders && !c.ImageBuild.AllowTenantBuilders {
 			errs = append(errs, errors.New("image_build.require_sandboxed_builders may only be disabled in production for "+
 				"single-tenant deployments (image_build.allow_tenant_builders=true)"))
@@ -1118,7 +1081,7 @@ func (c *Server) Validate() error {
 
 func validateEnvironment(domain, scheme, schemeKey string) error {
 	if domain == "" {
-		return nil // 允许只提供平台入口、不启用实例代理。
+		return nil
 	}
 	if scheme != "http" && scheme != "https" {
 		return fmt.Errorf("%s must be http or https", schemeKey)
@@ -1140,7 +1103,6 @@ func validateEnvironment(domain, scheme, schemeKey string) error {
 	return nil
 }
 
-// validateNativeRedirectURI 接受自定义协议（如 opengent://auth/callback）或回环地址上的 http（RFC 8252 第 7.1、7.3 节）。
 func validateNativeRedirectURI(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" {
@@ -1160,7 +1122,6 @@ func validateNativeRedirectURI(raw string) error {
 	return nil
 }
 
-// validHostEntry 报告 h 是否为主机名（可带端口），不含协议、路径与用户信息。
 func validHostEntry(h string) bool {
 	if h == "" || strings.ContainsAny(h, "/@?# ") {
 		return false
@@ -1185,7 +1146,6 @@ func splitList(s string) []string {
 	return out
 }
 
-// validate 只在启用对象存储时检查：端点不含协议、桶与凭据齐全、寻址风格合法、预签名有效期在 1 分钟到 12 小时之间。
 func (o ObjectStore) validate() error {
 	if !o.Enabled() {
 		return nil
@@ -1208,9 +1168,7 @@ func (o ObjectStore) validate() error {
 	return errors.Join(errs...)
 }
 
-// validateModelPublicURL 校验实例外推理入口：https 地址（开发模式也可以是 http），只有主机（与可选端口），没有路径、查询与
-// 凭据；主机不能落在实例域名或预览域名之下（这两类主机的请求由实例代理与预览处理），也不能是平台 / 控制台的主机（reserved：
-// 平台地址、允许跨域的控制台来源）——Gateway 按 Host 先把它交给推理入口，与平台主机相同会让平台 API 与界面不可用。
+// Gateway 按 Host 优先分发推理入口，不可与实例/预览域名或平台保留主机重叠。
 func validateModelPublicURL(raw string, dev bool, env, preview string, reserved []string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && (u.Scheme != "http" || !dev)) || u.Hostname() == "" || u.User != nil ||
@@ -1233,12 +1191,11 @@ func validateModelPublicURL(raw string, dev bool, env, preview string, reserved 
 	return nil
 }
 
-// ModelGatewayEndpoint 返回实例外推理入口下某一协议路径的地址（public_url 去掉末尾的斜杠后接 path）。
 func ModelGatewayEndpoint(publicURL, path string) string {
 	return strings.TrimSuffix(publicURL, "/") + path
 }
 
-// validatePreviewDomain 校验端口预览域名（M6 P）：合法的 DNS 名，且与实例域名互不包含（Cookie 与路由都按后缀区分）。
+// Cookie 与路由按域名后缀区分，预览域名与实例域名须互不包含。
 func validatePreviewDomain(preview, env string) error {
 	if preview == "" {
 		return nil
@@ -1253,7 +1210,6 @@ func validatePreviewDomain(preview, env string) error {
 	return nil
 }
 
-// validate 检查启用仓库时的必需项。
 func (r Registry) validate() error {
 	if !r.Enabled {
 		return nil
@@ -1287,7 +1243,6 @@ func (r Registry) validate() error {
 
 var registryNamespace = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
 
-// ParseIPOrCIDR 把单个 IP（视为 /32 或 /128）或 CIDR 解析为网段。
 func ParseIPOrCIDR(s string) (*net.IPNet, error) {
 	if ip := net.ParseIP(s); ip != nil {
 		bits := 128

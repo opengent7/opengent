@@ -1,8 +1,3 @@
-// Package relay 实现公网中继 opengent-relay（D-080；方案见 docs/design/plan-e2b-public-relay.md）。
-//
-// 中继在公网主机上监听三个服务端口（注册、Tunnel Hub、凭据代换）与一个连接器端口。沙箱连到服务端口后，中继只读取
-// ClientHello 做过滤（SNI、TLS 1.3、ALPN），从不终止 TLS；随后在连接器会话上下发 Open，连接器（Gateway 内，PR2）
-// 回连一条 OpenData 流，中继把已读字节原样回放并双向复制。中继自己从不主动向外连接，也不持有平台的任何密钥。
 package relay
 
 import (
@@ -35,17 +30,12 @@ import (
 )
 
 const (
-	// connectorHelloTimeout 是连接器建立控制流后发送 ConnectorHello 的上限。
 	connectorHelloTimeout = 10 * time.Second
-	// sessionQueueDepth 是每条会话待发送控制消息的队列长度。
-	sessionQueueDepth = 256
-	// renewCheckInterval 是检查中继证书是否需要续期的周期（每条新会话建立时也检查一次）。
-	renewCheckInterval = time.Hour
-	// rejectLogInterval 是拒绝原因聚合日志的周期。
-	rejectLogInterval = time.Minute
+	sessionQueueDepth     = 256
+	renewCheckInterval    = time.Hour
+	rejectLogInterval     = time.Minute
 )
 
-// Limits 是中继的限额与超时（见 config.RelayLimits）。
 type Limits struct {
 	HelloTimeout      time.Duration
 	MaxHelloBytes     int
@@ -58,9 +48,7 @@ type Limits struct {
 	DefaultMaxStreams int
 }
 
-// Config 是中继服务端的配置。
 type Config struct {
-	// ServerName 是期望的 SNI（平台的 tunnel.server_name）。
 	ServerName string
 	Certs      *CertStore
 	AllowCIDRs []netip.Prefix
@@ -70,7 +58,6 @@ type Config struct {
 	Version    string
 }
 
-// Server 是中继：RelayService（给连接器）与三个服务端口上的转发。
 type Server struct {
 	relayv1.UnimplementedRelayServiceServer
 	cfg     Config
@@ -80,7 +67,7 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[*session]struct{}
 	pending  map[string]*pendingOpen
-	// renewing 是正在等待 RenewResponse 的会话；同一时刻只有一个续期请求。
+	// 同一时刻仅允许一个在途续期请求。
 	renewing *session
 	rejects  map[string]int
 }
@@ -101,13 +88,11 @@ type pendingOpen struct {
 }
 
 type openResult struct {
-	conn *stream.Conn
-	// release 在转发结束时把会话的活跃流计数减一（底层数据流由 conn.Close 有界结束）。
+	conn    *stream.Conn
 	release func()
 	err     error
 }
 
-// NewServer 创建中继服务端。
 func NewServer(cfg Config) *Server {
 	if cfg.Clock == nil {
 		cfg.Clock = clock.Real{}
@@ -126,29 +111,25 @@ func NewServer(cfg Config) *Server {
 	return s
 }
 
-// GRPCServerOptions 返回连接器端口 gRPC 服务器的选项：mTLS（只接受连接器证书）与 keepalive（与节点隧道一致）。
 func (s *Server) GRPCServerOptions() []grpc.ServerOption {
 	return []grpc.ServerOption{
 		grpc.Creds(credentials.NewTLS(ConnectorTLSConfig(s.cfg.Certs, s.cfg.Certs.ca))),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 20 * time.Second, PermitWithoutStream: true}),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: time.Minute, Timeout: 20 * time.Second}),
-		// 与连接器的客户端窗口一致（流 1 MiB、连接 16 MiB），减轻 T3 交互与快照传输之间的队头阻塞。
+		// 与连接器窗口一致（流 1 MiB、连接 16 MiB），减轻 T3 与快照队头阻塞。
 		grpc.InitialWindowSize(1 << 20),
 		grpc.InitialConnWindowSize(16 << 20),
 	}
 }
 
-// Register 在 gRPC 服务器上注册 RelayService。
 func (s *Server) Register(gs *grpc.Server) { relayv1.RegisterRelayServiceServer(gs, s) }
 
-// Healthy 在至少有一条连接器会话时返回真（/healthz）。
 func (s *Server) Healthy() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.sessions) > 0
 }
 
-// Run 执行周期任务（证书续期检查、来源表清理、拒绝原因聚合日志），直到 ctx 结束。
 func (s *Server) Run(ctx context.Context) {
 	renew := time.NewTicker(renewCheckInterval)
 	defer renew.Stop()
@@ -167,9 +148,7 @@ func (s *Server) Run(ctx context.Context) {
 	}
 }
 
-// 连接器侧：RelayService
-
-// connectorPeer 再次确认对端是连接器（TLS 握手已校验，这里防止配置被改动后漏检）。
+// 二次核验对端为连接器，防配置改动漏检。
 func connectorPeer(ctx context.Context) error {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
@@ -185,7 +164,6 @@ func connectorPeer(ctx context.Context) error {
 	return nil
 }
 
-// Connect 是连接器的控制流：先收 ConnectorHello，回 RelayHello，之后下发 Open / RenewRequest，接收 Drain / RenewResponse。
 func (s *Server) Connect(cs grpc.BidiStreamingServer[relayv1.ConnectorMessage, relayv1.RelayMessage]) error {
 	ctx := cs.Context()
 	if err := connectorPeer(ctx); err != nil {
@@ -293,7 +271,6 @@ func recvConnectorHello(cs grpc.BidiStreamingServer[relayv1.ConnectorMessage, re
 	}
 }
 
-// replicaLabel 把连接器声明的副本名限制为短的安全字符串（只用于日志与指标标签）。
 func replicaLabel(s string) string {
 	if s == "" || len(s) > 63 {
 		return "unknown"
@@ -306,7 +283,6 @@ func replicaLabel(s string) string {
 	return s
 }
 
-// OpenData 接收连接器为 Open 回连的数据流。第一帧的 stream_id 必须是尚未领取的 Open；带 error 表示连接器拒绝。
 func (s *Server) OpenData(ds grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {
 	if err := connectorPeer(ds.Context()); err != nil {
 		return err
@@ -328,10 +304,9 @@ func (s *Server) OpenData(ds grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnel
 		p.ready <- openResult{err: fmt.Errorf("connector rejected the stream: %s", e)}
 		return nil
 	}
-	// 中止 = 让处理函数返回：gRPC 随即结束服务端流，阻塞中的 Send / Recv 立即出错。
+	// 让处理函数返回即可结束 gRPC 服务端流，解除阻塞中的 Send/Recv。
 	done := make(chan struct{})
 	p.ready <- openResult{conn: stream.NewConn(first.GetStreamId(), ds, func() { close(done) }, nil)}
-	// 服务端流在处理函数返回时结束，因此保持到转发结束或连接器断开。
 	select {
 	case <-done:
 	case <-ds.Context().Done():
@@ -339,9 +314,6 @@ func (s *Server) OpenData(ds grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnel
 	return nil
 }
 
-// 沙箱侧：三个服务端口
-
-// Serve 在 ln 上接受沙箱连接并转发到 svc，直到 ctx 结束或 ln 关闭。返回前关闭 ln，并等待本端口的连接全部结束。
 func (s *Server) Serve(ctx context.Context, svc relayv1.Service, ln net.Listener) error {
 	if serviceLabel(svc) == "unknown" {
 		return fmt.Errorf("unknown service %v", svc)
@@ -357,7 +329,6 @@ func (s *Server) Serve(ctx context.Context, svc relayv1.Service, ln net.Listener
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
-			// 文件描述符耗尽等暂时性错误：短暂等待后继续，与 net/http 的做法一致。
 			tempDelay = min(max(2*tempDelay, 5*time.Millisecond), time.Second)
 			s.cfg.Logger.WarnContext(ctx, "accept failed", "service", serviceLabel(svc), "error", err, "retry_in", tempDelay)
 			select {
@@ -372,8 +343,7 @@ func (s *Server) Serve(ctx context.Context, svc relayv1.Service, ln net.Listener
 	}
 }
 
-// handle 处理一条沙箱连接：来源检查 → ClientHello 检查 → 选会话下发 Open → 等待 OpenData → 回放已读字节并双向复制。
-// 任一步失败都直接关闭连接，不重试、不排队（实例侧本来就有重连退避）。
+// 任一步失败直接关闭连接，不重试不排队（由实例侧退避重连）。
 func (s *Server) handle(ctx context.Context, svc relayv1.Service, c net.Conn) {
 	defer func() { _ = c.Close() }()
 	label := serviceLabel(svc)
@@ -411,7 +381,6 @@ func (s *Server) handle(ctx context.Context, svc relayv1.Service, c net.Conn) {
 	s.forward(ctx, label, client, c, res, raw)
 }
 
-// open 选一条会话下发 Open，并等待连接器回连。返回拒绝原因（空表示成功）。
 func (s *Server) open(ctx context.Context, svc relayv1.Service, client string) (openResult, string) {
 	id := newStreamID()
 	p := &pendingOpen{ready: make(chan openResult, 1)}
@@ -456,7 +425,7 @@ func (s *Server) open(ctx context.Context, svc relayv1.Service, client string) (
 	case <-ctx.Done():
 	}
 	if !s.forget(id) {
-		// OpenData 已领取，结果马上就到，不能丢下已建立的数据流。
+		// OpenData 已领取，必须收完结果避免遗弃已建流。
 		return s.claimed(<-p.ready, p, &ok)
 	}
 	select {
@@ -486,7 +455,6 @@ func (s *Server) claimed(r openResult, p *pendingOpen, ok *bool) (openResult, st
 	return r, ""
 }
 
-// forget 删除尚未被领取的 Open；返回 false 表示 OpenData 已经领取。
 func (s *Server) forget(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -497,7 +465,7 @@ func (s *Server) forget(id string) bool {
 	return false
 }
 
-// pickLocked 在没有排空、未满的会话中选活跃流最少的一条（调用方持有 s.mu）。
+// 须持有 s.mu。
 func (s *Server) pickLocked() *session {
 	var best *session
 	for sess := range s.sessions {
@@ -511,7 +479,6 @@ func (s *Server) pickLocked() *session {
 	return best
 }
 
-// forward 先把检查阶段读到的字节原样写给上游，再双向复制，直到任一方向结束、空闲超时或中继退出。
 func (s *Server) forward(ctx context.Context, label, client string, c net.Conn, r openResult, raw []byte) {
 	data := r.conn
 	defer r.release()
@@ -541,7 +508,6 @@ func (s *Server) forward(ctx context.Context, label, client string, c net.Conn, 
 		"bytes_up", m.nUp.Load()+int64(len(raw)), "bytes_down", m.nDown.Load(), "duration", time.Since(start))
 }
 
-// reject 记录拒绝：指标、逐连接 Debug 日志，并累计到每分钟一条的 Warn 汇总。
 func (s *Server) reject(ctx context.Context, label, client, reason string, err error) {
 	s.metrics.conns.WithLabelValues(label, reason).Inc()
 	s.cfg.Logger.DebugContext(ctx, "relay connection rejected", "service", label, "client_addr", client, "reason", reason, "error", err)
@@ -571,9 +537,6 @@ func (s *Server) flushRejects(ctx context.Context) {
 	s.cfg.Logger.WarnContext(ctx, "relay connections rejected in the last minute", "counts", strings.Join(parts, ","))
 }
 
-// 证书续期
-
-// maybeRenew 在证书剩余有效期不到三分之一、且没有进行中的续期时，选一条会话发送 RenewRequest。
 func (s *Server) maybeRenew() {
 	if !s.cfg.Certs.NeedsRenewal(s.cfg.Clock.Now()) {
 		return
@@ -635,7 +598,6 @@ func (s *Server) handleRenewResponse(ctx context.Context, sess *session, r *rela
 	log.InfoContext(ctx, "relay certificate renewed", "expires_at", s.cfg.Certs.Leaf().NotAfter)
 }
 
-// meteredConn 统计沙箱连接的字节数（Read 是沙箱 → 平台，Write 是平台 → 沙箱），并记录最近一次活动时间。
 type meteredConn struct {
 	net.Conn
 	up, down   interface{ Add(float64) }
@@ -645,7 +607,6 @@ type meteredConn struct {
 
 func (m *meteredConn) touch() { m.last.Store(time.Now().UnixNano()) }
 
-// Read 将沙箱上行字节计入指标，并刷新双向空闲计时。
 func (m *meteredConn) Read(p []byte) (int, error) {
 	n, err := m.Conn.Read(p)
 	if n > 0 {
@@ -656,7 +617,6 @@ func (m *meteredConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Write 仅统计实际写入沙箱的下行字节。
 func (m *meteredConn) Write(p []byte) (int, error) {
 	n, err := m.Conn.Write(p)
 	if n > 0 {
@@ -667,7 +627,6 @@ func (m *meteredConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// watchIdle 在两个方向都超过 idle 没有数据时调用 onIdle；finished 关闭时退出。
 func (m *meteredConn) watchIdle(idle time.Duration, finished <-chan struct{}, onIdle func()) {
 	t := time.NewTimer(idle)
 	defer t.Stop()

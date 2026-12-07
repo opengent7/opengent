@@ -13,7 +13,7 @@ func TestSandboxWake(t *testing.T) {
 	}{
 		{provider.HibernateStop, SandboxWakeCold},
 		{provider.HibernatePause, SandboxWakeWarm},
-		{"", SandboxWakeWarm}, // CapabilitiesFor 把未声明的休眠方式补为 pause
+		{"", SandboxWakeWarm},
 	}
 	for _, c := range cases {
 		if got := SandboxWake(provider.Capabilities{Hibernate: c.hibernate}); got != c.want {

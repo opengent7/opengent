@@ -18,7 +18,6 @@ describe("time zone labels", () => {
     const { result } = renderHook(() => useTimeZoneLabel());
     const { name, offset } = describeTimeZone("Asia/Tokyo", "zh-CN");
     expect(name).not.toBe("");
-    // ICU 插值在 jsdom 测试环境中不生效，这里只核对传给文案的参数。
     expect(result.current("Asia/Tokyo")).toBe(
       i18n.t("common:timeZone.label", { zone: "Asia/Tokyo", name, offset }),
     );

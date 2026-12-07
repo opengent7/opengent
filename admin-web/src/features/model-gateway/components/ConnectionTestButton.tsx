@@ -14,14 +14,9 @@ import { formatDateTime } from "~/lib/format";
 type ConnectionTestButtonProps = {
   provider: GatewayProvider;
   variant?: "ghost" | "outline";
-  /** 在按钮旁显示最近一次结果（详情页）；列表中只用提示。 */
   showResult?: boolean;
 };
 
-/**
- * 测试连接（`:test`）：经 Gateway 调用插件的 ValidateConnection 与 Health。结果只有分类与耗时（不含上游正文与凭据），
- * 失败的测试也是正常响应，用错误样式的提示与分类文案展示；部署未开启模型网关或 Gateway 不可达时按错误码提示。
- */
 export function ConnectionTestButton({
   provider,
   variant = "outline",
@@ -60,7 +55,6 @@ export function ConnectionTestButton({
 
 type ConnectionTestResultTextProps = { result: ConnectionTestResult };
 
-/** 结果用图标 + 文案表达（不只靠颜色，AGENTS.md §4.3）。 */
 function ConnectionTestResultText({ result }: ConnectionTestResultTextProps) {
   const { t } = useTranslation("modelGateway");
   const time = t("connectionTest.checkedAt", { time: formatDateTime(result.checked_at) });

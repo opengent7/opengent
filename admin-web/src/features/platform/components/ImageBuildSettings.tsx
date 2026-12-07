@@ -32,11 +32,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Settings = components["schemas"]["ImageBuildSettings"];
 
-/**
- * 镜像构建（plan-custom-images.md 4.5、6.1、第九节平台区）：每租户并发、超时、构建资源与产物上限、日志、可构建的架构与
- * 漏洞扫描的平台下限，以及镜像开关（ImageBuildSwitchCards）。总开关 `image_build.enabled`、仓库与漏洞库来源是部署配置，接口不返回，这里只说明。平台区"镜像构建"
- * 页的"设置"标签（ImageBuildPage）。
- */
 export function ImageBuildSettings() {
   const { t } = useTranslation(["platform"]);
   const query = useQuery(imageBuildSettingsQuery());

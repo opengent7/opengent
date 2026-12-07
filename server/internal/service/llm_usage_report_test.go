@@ -18,7 +18,6 @@ type llmReportStore struct {
 	models []string
 }
 
-// WithScope runs the report against fixture rows without opening a transaction.
 func (s llmReportStore) WithScope(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -31,7 +30,6 @@ type llmReportDB struct {
 	models []string
 }
 
-// Query preserves fixture order to exercise model aggregation across SQL rows.
 func (db llmReportDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	return &llmReportRows{models: db.models}, nil
 }
@@ -42,7 +40,6 @@ type llmReportRows struct {
 	next   int
 }
 
-// Next exposes one SQL aggregate row per served-model fixture entry.
 func (r *llmReportRows) Next() bool {
 	if r.next >= len(r.models) {
 		return false
@@ -51,7 +48,6 @@ func (r *llmReportRows) Next() bool {
 	return true
 }
 
-// Scan supplies one unpriced request using the generated report column order.
 func (r *llmReportRows) Scan(dest ...any) error {
 	for i, dst := range dest {
 		switch out := dst.(type) {
@@ -80,10 +76,8 @@ func (r *llmReportRows) Scan(dest ...any) error {
 	return nil
 }
 
-// Close is a no-op because the fixture holds no database resources.
 func (*llmReportRows) Close() {}
 
-// Err keeps row iteration successful so tests isolate report aggregation.
 func (*llmReportRows) Err() error { return nil }
 
 func TestLLMUsageReportServedModel(t *testing.T) {

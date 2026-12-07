@@ -18,7 +18,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Settings = components["schemas"]["SecretEnvSettings"];
 type SecretEnvFormProps = { settings: Settings };
 
-/** 平台放行的 T3CODE_ 密钥变量名（不属于任何租户）。 */
 export const secretEnvSettingsKey = () => [...platformKeys.all, "secret-env-settings"] as const;
 
 export const secretEnvSettingsQuery = () =>
@@ -27,10 +26,6 @@ export const secretEnvSettingsQuery = () =>
     queryFn: () => api.platform.getSecretEnvSettings(),
   });
 
-/**
- * 密钥环境变量（待确认第 46 项）：超级管理员决定成员的 env 密钥能否使用某个 T3CODE_ 变量名。只能从服务端给出的候选列表中
- * 放行，默认都不放行。
- */
 export function SecretEnvSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(secretEnvSettingsQuery());

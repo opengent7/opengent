@@ -1,7 +1,5 @@
 //go:build integration
 
-// 模型网关已确认默认做法的管理员开关（D-084 第 91、92、148、150、151、152、155 项）：每个开关的两个取值、默认值与开关出现
-// 之前相同、修改写审计、非管理员 403、跨租户 404。
 package test
 
 import (
@@ -31,7 +29,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-// restoreModelGatewaySettings puts the global platform row back after the test (other tests read the defaults).
 func restoreModelGatewaySettings(t *testing.T) {
 	t.Helper()
 	var raw []byte
@@ -41,8 +38,6 @@ func restoreModelGatewaySettings(t *testing.T) {
 	})
 }
 
-// TestModelGatewayPlatformSettings: the platform settings default to the confirmed behaviour, only super admins
-// read and change them, invalid values are refused and every change is audited (items 148, 150, 152, 155).
 func TestModelGatewayPlatformSettings(t *testing.T) {
 	restoreModelGatewaySettings(t)
 	c := newClient(t, nil)
@@ -67,7 +62,6 @@ func TestModelGatewayPlatformSettings(t *testing.T) {
 	if r.str("effort_rounding") != "down" || r.body["audit_virtual_key_requests"] != true || r.body["personal_tokens_manage_model_keys"] != false {
 		t.Fatalf("patched: %v", r.body)
 	}
-	// omitted keys keep their values; unknown stored keys are ignored
 	execSQL(t, store.Scope{Platform: true}, `UPDATE platform_settings SET model_gateway = model_gateway || '{"later_switch": 1}' WHERE id = 'default'`)
 	r = c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{"personal_tokens_manage_model_keys": true}, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
@@ -79,8 +73,6 @@ func TestModelGatewayPlatformSettings(t *testing.T) {
 	}
 }
 
-// TestNewTenantModelVirtualKeyDefault: new_tenant_allow_model_virtual_keys only sets the policy of tenants created
-// afterwards (both values); existing tenants keep theirs (item 148).
 func TestNewTenantModelVirtualKeyDefault(t *testing.T) {
 	restoreModelGatewaySettings(t)
 	c := newClient(t, nil)
@@ -110,7 +102,6 @@ func TestNewTenantModelVirtualKeyDefault(t *testing.T) {
 	if a := pluginAudits(t, "createTenant", id, id); len(a) != 1 || !strings.Contains(a[0], `"allow_model_virtual_keys": true`) {
 		t.Fatalf("create audit: %v", a)
 	}
-	// existing tenants are unchanged
 	r := c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	if r.body["security_policy"].(map[string]any)["allow_model_virtual_keys"] != false {
@@ -118,9 +109,6 @@ func TestNewTenantModelVirtualKeyDefault(t *testing.T) {
 	}
 }
 
-// TestModelVirtualKeySwitches covers personal API tokens (item 150), who may issue (item 151: tenant policy and
-// project override, both values) and the per-member limit, and the request audit (item 152, both values).
-//
 //nolint:gosec // 测试用的假密钥
 func TestModelVirtualKeySwitches(t *testing.T) {
 	restoreModelGatewaySettings(t)
@@ -144,7 +132,6 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 		"min_sandbox_level": "standard", "allow_member_capabilities": true, "allow_model_virtual_keys": true,
 	}, bearer(w.super)), http.StatusOK, "")
 
-	// 150：个人 API Token。默认拒绝（reason=personal_token）；开启后可以签发、轮换、吊销；关闭后又拒绝。
 	pat := c.do(http.MethodPost, "/me/api-tokens", map[string]any{"name": "pat", "scopes": []string{"read", "write"}, "expires_in_days": 1}, bearer(w.memberA))
 	expect(t, pat, http.StatusCreated, "")
 	patToken := pat.str("token")
@@ -158,13 +145,11 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	patKey := r.str("id")
 	expect(t, c.do(http.MethodPost, "/me/model-keys/"+patKey+":rotate", nil, bearer(patToken), h), http.StatusOK, "")
-	// a personal token still only reaches its own keys and its own tenants
 	expect(t, c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.pB}, bearer(patToken), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{"personal_tokens_manage_model_keys": false}, bearer(w.super)), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/me/model-keys/"+patKey+":revoke", nil, bearer(patToken), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/me/model-keys/"+patKey+":revoke", nil, bearer(w.memberA), h), http.StatusOK, "")
 
-	// 151：签发人范围。默认 all_members：项目成员（p1）可以签发。
 	r = c.do(http.MethodGet, "/me/model-keys", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusOK, "")
 	if pol := r.body["policy"].(map[string]any); pol["issuers"] != "all_members" || pol["member_limit"].(float64) != 20 {
@@ -178,7 +163,6 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 	r = c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1, "name": "m1"}, bearer(w.memberA), h)
 	expect(t, r, http.StatusCreated, "")
 	memberKey := r.str("id")
-	// 租户策略只能由租户管理员修改；非法取值 400。
 	expect(t, setPolicy(w.memberA, map[string]any{"model_virtual_key_issuers": "project_admins"}), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, setPolicy(w.adminA, map[string]any{"model_virtual_key_issuers": "inherit"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, setPolicy(w.adminA, map[string]any{"model_virtual_key_member_limit": 0}), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -187,7 +171,6 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 	if r.body["security_policy"].(map[string]any)["model_virtual_key_issuers"] != "project_admins" {
 		t.Fatalf("policy: %v", r.body["security_policy"])
 	}
-	// project_admins：p1 的成员不能签发或轮换，p2 的项目管理员（同一成员）可以，吊销不受限制。
 	r = c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusForbidden, "PERMISSION_DENIED")
 	if r.body["error"].(map[string]any)["details"].(map[string]any)["reason"] != "project_admins_only" {
@@ -195,14 +178,12 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPost, "/me/model-keys/"+memberKey+":rotate", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p2, "name": "admin-key"}, bearer(w.memberA), h), http.StatusCreated, "")
-	// 服务账号不受签发人范围限制。
 	r = c.do(http.MethodPost, "/service-accounts", map[string]any{"name": "bot", "role": "project_member", "project_ids": []string{w.p1}, "scopes": []string{"read", "write"}}, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	r = c.do(http.MethodPost, "/service-accounts/"+r.str("id")+"/keys", map[string]any{"name": "k", "expires_in_days": 1}, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	expect(t, c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1, "name": "robot"}, bearer(r.str("token")), h), http.StatusCreated, "")
 
-	// 项目覆盖：p2 的项目管理员只能收紧或回到继承；租户策略为 project_admins 时放宽为 all_members 需要租户管理员。
 	expect(t, c.do(http.MethodPatch, "/projects/"+w.p2, map[string]any{"model_key_issuers": "all_members"}, bearer(w.memberA), h),
 		http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPatch, "/projects/"+w.p2, map[string]any{"model_key_issuers": "project_admins"}, bearer(w.memberA), h), http.StatusOK, "")
@@ -218,7 +199,6 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 		t.Fatalf("override: %v", r.body)
 	}
 	expect(t, c.do(http.MethodPost, "/me/model-keys/"+memberKey+":rotate", nil, bearer(w.memberA), h), http.StatusOK, "")
-	// 租户策略回到 all_members、项目覆盖为 project_admins 时同样拒绝成员。
 	expect(t, setPolicy(w.adminA, map[string]any{"model_virtual_key_issuers": "all_members"}), http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/projects/"+w.p1, map[string]any{"model_key_issuers": "project_admins"}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
@@ -227,7 +207,6 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 		t.Fatalf("project audits: %v", a)
 	}
 
-	// 每人上限：memberA 现在有 2 个有效 Key（m1、admin-key）。上限 2 时第三个 QUOTA_EXCEEDED（details.limit=2）；默认 20 时可以。
 	r = setPolicy(w.adminA, map[string]any{"model_virtual_key_member_limit": 2})
 	expect(t, r, http.StatusOK, "")
 	r = c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1}, bearer(w.memberA), h)
@@ -240,13 +219,11 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	token := r.str("token")
 	keyID := r.str("id")
-	// the policy change is audited with both values
 	if a := pluginAudits(t, "setTenantSecurityPolicy", w.tenantA, w.tenantA); !strings.Contains(a[len(a)-1], `"model_virtual_key_member_limit": 20`) ||
 		!strings.Contains(a[len(a)-1], `"model_virtual_key_issuers": "all_members"`) {
 		t.Fatalf("policy audits: %v", a)
 	}
 
-	// 152：推理请求审计。默认不写；开启后每次认证成功写一条（不含令牌与哈希）；关闭后不再写。
 	keys := service.NewModelVirtualKeyAuthService(db, clock.Real{}, slog.New(slog.DiscardHandler)).WithAudit(audit.NewRecorder(clock.Real{}))
 	authOnce := func() {
 		t.Helper()
@@ -273,7 +250,6 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 	if actor != "user:"+mustUserID(t, c, w.memberA) {
 		t.Fatalf("actor %q", actor)
 	}
-	// a denied key is not audited as a request
 	if _, err := keys.AuthenticateVirtualKey(ctx, "ogvk."+keyID+".AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"); err != gateway.ErrVirtualKeyDenied {
 		t.Fatalf("wrong secret: %v", err)
 	}
@@ -284,8 +260,6 @@ func TestModelVirtualKeySwitches(t *testing.T) {
 	}
 }
 
-// TestModelGatewayPluginTenantDefault: the per-plugin default for tenants that never configured it (item 91):
-// super admin only, both values, a tenant's own setting wins, platform deny still wins, audited.
 func TestModelGatewayPluginTenantDefault(t *testing.T) {
 	c := newClient(t, func(cfg *config.Server) { cfg.Secrets.MasterKey = vkMasterKey })
 	w := setupWorld(t, c)
@@ -316,9 +290,7 @@ func TestModelGatewayPluginTenantDefault(t *testing.T) {
 			"inference_api_key": "sk-cpa-test-0001",
 		}, bearer(token), hdr)
 	}
-	// default disabled: tenant A can't create a connection
 	expect(t, createConn(w.adminA, h), http.StatusConflict, "MODEL_GATEWAY_PLUGIN_DISABLED")
-	// tenant B explicitly disables it before the default changes
 	expect(t, c.do(http.MethodPost, "/model-gateway/plugins/"+cpa+":disable", nil, bearer(w.super), tenantHeader(w.slugB)), http.StatusOK, "")
 
 	r = set(w.super, "enabled")
@@ -338,14 +310,12 @@ func TestModelGatewayPluginTenantDefault(t *testing.T) {
 	if p := pluginItem(t, r, "cliproxyapi"); p["status"] != "disabled" || p["status_source"] != "tenant" {
 		t.Fatalf("tenant B's own setting wins: %v", p)
 	}
-	// platform deny still wins over the default
 	expect(t, c.do(http.MethodPost, "/platform/model-gateway/plugins/"+cpa+":deny", nil, bearer(w.super)), http.StatusOK, "")
 	r = c.do(http.MethodGet, "/model-gateway/plugins", nil, bearer(w.adminA), h)
 	if p := pluginItem(t, r, "cliproxyapi"); p["available"] != false || p["unavailable_reason"] != "platform_denied" {
 		t.Fatalf("denied: %v", p)
 	}
 	expect(t, c.do(http.MethodPost, "/platform/model-gateway/plugins/"+cpa+":allow", nil, bearer(w.super)), http.StatusOK, "")
-	// back to disabled: tenants without a setting lose it (connections kept)
 	expect(t, set(w.super, "disabled"), http.StatusOK, "")
 	r = c.do(http.MethodGet, "/model-gateway/plugins", nil, bearer(w.adminA), h)
 	if p := pluginItem(t, r, "cliproxyapi"); p["status"] != "disabled" || p["status_source"] != "default" || p["connection_count"].(float64) != 1 {
@@ -357,10 +327,6 @@ func TestModelGatewayPluginTenantDefault(t *testing.T) {
 	}
 }
 
-// TestModelGatewayPluginDigestMismatchDisables: with model_gateway.plugin_digest_mismatch=disable_plugin a plugin
-// whose digest did not match is shown as digest_mismatch, can't be enabled or get connections, and its route
-// members are skipped (403 plugin_disabled); without failures (the default fail policy's only running state)
-// everything works (item 92).
 func TestModelGatewayPluginDigestMismatchDisables(t *testing.T) {
 	c := newClient(t, func(cfg *config.Server) { cfg.Secrets.MasterKey = vkMasterKey })
 	w := setupWorld(t, c)
@@ -403,7 +369,6 @@ func TestModelGatewayPluginDigestMismatchDisables(t *testing.T) {
 		t.Fatalf("create with a mismatched plugin: %v", err)
 	}
 
-	// routing: a published route group over the native connection
 	r := c.do(http.MethodGet, "/model-gateway/providers", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	providerID := r.body["items"].([]any)[0].(map[string]any)["id"].(string)
@@ -434,10 +399,6 @@ func TestModelGatewayPluginDigestMismatchDisables(t *testing.T) {
 	}
 }
 
-// TestModelGatewayEffortRounding: Codex's medium on glm-5.3-flash goes high by default, low with the platform
-// set to down, high again with the connection overriding up (item 155). Connection override: tenant admin only,
-// other tenants 404, invalid values 400, audited.
-//
 //nolint:gosec // 测试用的假密钥
 func TestModelGatewayEffortRounding(t *testing.T) {
 	restoreModelGatewaySettings(t)
@@ -541,9 +502,6 @@ func TestModelGatewayEffortRounding(t *testing.T) {
 	if e := effortSent(); e != "low" {
 		t.Fatalf("platform down: %s", e)
 	}
-	// connection override
-	// the test upstream is plain http on loopback, which an update would revalidate: point the connection at a
-	// valid address while it is patched
 	patch := func(token string, hdr opt, v string) response {
 		t.Helper()
 		execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_gateway_providers SET upstream_base_url = 'https://upstream.example.com' WHERE tenant_id = $1 AND id = $2`,

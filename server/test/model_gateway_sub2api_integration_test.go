@@ -1,9 +1,5 @@
 //go:build integration
 
-// 模型网关的 Sub2API connector（M6 L 阶段 2 第 3 步，plan-model-gateway-plugins.md §6.4）：租户管理员登记 Sub2API 外部连接
-// （推理 Key 与管理 Key 两套凭据）与自有供应商，把两者放进同一个路由组。实例经 `/m/` 调用时，Sub2API 成员以连接的推理 Key
-// 调用假 Sub2API（sub2apitest），Sub2API 没有可用账户时在首字节之前切换到自有成员，反之亦然；尝试与账本记录外部连接（没有
-// 账户）。管理凭据从不用于推理，正文与 Key 不进入日志、账本与错误。
 package test
 
 import (
@@ -68,7 +64,6 @@ func TestModelGatewaySub2APIConnector(t *testing.T) {
 	defer upstream.Close()
 	s2a := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{inferenceKey}, AdminKey: managementKey, Models: []string{s2aModel}})
 
-	// 租户管理员：自有供应商 + 账户 + 目录；Sub2API 外部连接（推理 Key + Admin API Key）+ 目录；路由组 [Sub2API, 自有]。
 	r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "native-s2a", "upstream_provider": "anthropic", "upstream_base_url": "https://upstream.example.com",
 	}, bearer(w.adminA), h)
@@ -81,7 +76,6 @@ func TestModelGatewaySub2APIConnector(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nativeID+"/models", map[string]any{
 		"backend_model": "claude-backend-5", "model_slug": "s2a-slug", "protocols": []string{"anthropic"},
 	}, bearer(w.adminA), h), http.StatusCreated, "")
-	// 外部 connector 默认不对租户启用（插件目录），先由租户管理员启用。
 	enableGatewayPlugin(t, c, w.adminA, h, "sub2api")
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "sub2api", "name": "s2a", "backend_version": "0.2.16", "inference_base_url": "https://s2a.example.com",
@@ -101,7 +95,6 @@ func TestModelGatewaySub2APIConnector(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	groupID := r.str("id")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+groupID+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h), http.StatusOK, "")
-	// 管理接口拒绝回环地址；测试把连接地址指向本机的假服务（管理地址也指向假 Sub2API，用来断言管理接口从不被调用）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
 			w.tenantA, upstream.URL, nativeID); err != nil {
@@ -114,7 +107,6 @@ func TestModelGatewaySub2APIConnector(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 实例与 Gateway（代换监听 + 模型网关）。
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	inst := ids.New(ids.Instance)
 	memberID := mustUserID(t, c, w.memberA)
@@ -189,18 +181,14 @@ func TestModelGatewaySub2APIConnector(t *testing.T) {
 	}
 	const anthropicBody = `{"model":"s2a-slug","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
 
-	// 1. Sub2API 在前：以连接的推理 Key（Bearer）调用，带请求与尝试的关联头。
 	call("/m/anthropic/v1/messages", anthropicBody, "message_stop")
-	// 2. Chat 客户端：成员协议为 Anthropic，经 translate 转换后仍由 Sub2API 回答。
 	call("/m/chat/v1/chat/completions", `{"model":"s2a-slug","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`, "[DONE]")
-	// 3. Sub2API 没有可用账户（503）：首字节之前切换到自有成员。
 	s2a.Fail(s2aModel, sub2apitest.NoAvailableAccounts())
 	call("/m/anthropic/v1/messages", anthropicBody, "message_stop")
 	if nativeCalls.Load() != 1 {
 		t.Fatalf("native calls %d", nativeCalls.Load())
 	}
 	s2a.Recover()
-	// 4. Sub2API 冷却中先试自有成员；自有成员 503 时切换回 Sub2API。
 	failNative.Store(true)
 	call("/m/anthropic/v1/messages", anthropicBody, "message_stop")
 
@@ -215,7 +203,6 @@ func TestModelGatewaySub2APIConnector(t *testing.T) {
 		}
 	}
 
-	// 账本与尝试：外部连接的尝试没有账户（账本 account_id 为空），Token 来自 Sub2API 的回复。
 	var ledger, attempts []string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT concat_ws('|', status, error_class, coalesce(provider_id, '-'), coalesce(account_id, '-'),
@@ -256,7 +243,6 @@ func TestModelGatewaySub2APIConnector(t *testing.T) {
 			strings.Join(attempts, "\n"), strings.Join(wantAttempts, "\n"))
 	}
 
-	// 正文、推理与管理 Key 不进入日志与账本；答复只到达实例。
 	var dump string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT coalesce(string_agg(e::text, E'\n'), '') || coalesce((SELECT string_agg(a::text, E'\n')

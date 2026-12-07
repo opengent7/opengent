@@ -124,7 +124,6 @@ describe("AgentsPage (tenant)", () => {
     setup();
 
     const toggle = await screen.findByRole("switch", { name: i18n.t("agents:tenant.enabled") });
-    // 只有 ACP Agent 有启用开关（另一个开关是租户的 Agent 制品策略）。
     expect(screen.getAllByRole("switch", { name: i18n.t("agents:tenant.enabled") })).toHaveLength(
       1,
     );

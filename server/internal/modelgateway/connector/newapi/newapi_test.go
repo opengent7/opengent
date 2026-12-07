@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	// New API 令牌是 `sk-` + 48 位字母数字；假令牌同样不含 `-`（TokenAuth 按 `-` 截断）。
+	// 假令牌不可含 -：New API TokenAuth 会按 - 截断。
 	inferenceKey  = "sk-NAPIFAKEINFERENCESECRETKEY0001"
 	managementKey = "nap_FAKE_SECRET_MANAGEMENT"
 	backendModel  = "claude-backend"
@@ -56,7 +56,6 @@ func newEnv(t *testing.T) *env {
 }
 
 func (e *env) upstream(proto wire.Protocol, key string) modelgateway.Upstream {
-	// the Host's header choice is ignored: New API takes the token as a Bearer token on every route
 	return modelgateway.Upstream{BaseURL: e.base, Protocol: proto, Model: backendModel, Credential: modelgateway.Credential{Header: "x-api-key", Value: key}}
 }
 
@@ -95,7 +94,6 @@ func (e *env) call(ctx context.Context, t *testing.T, client, upstream wire.Prot
 	return w, res, err
 }
 
-// assertNoLeak checks that no content marker and no key reached the logs, the result or the error.
 func (e *env) assertNoLeak(t *testing.T, values ...any) {
 	t.Helper()
 	all := e.logs.String()
@@ -109,8 +107,6 @@ func (e *env) assertNoLeak(t *testing.T, values ...any) {
 	}
 }
 
-// TestManifest 覆盖 manifest：models（推理令牌读 /v1/models）与 inference 级别的 quota.read（推理令牌读 /api/usage/token/）已
-// 支持；其余词表能力声明为可选、状态 unsupported，每项都有级别，self / dedicated 级别的每项都有将来需要的 PAT scope；OAuth 不提供。
 func TestManifest(t *testing.T) {
 	m := newapi.New(connector.Options{}).Manifest()
 	if m.PluginKey != "new-api" || m.Version != "1.4.2" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
@@ -160,8 +156,6 @@ func TestManifest(t *testing.T) {
 	}
 }
 
-// TestCallProtocols 覆盖三种协议的流式与非流式：请求发到对应的推理路径，令牌只以 Bearer 原样发出（不发客户端的占位
-// 凭据、Cookie 与 X-Api-Key），model 改写为后端模型，带请求与尝试的关联头；答复原样到达客户端，用量由 meter 提取。
 func TestCallProtocols(t *testing.T) {
 	cases := []struct {
 		proto  wire.Protocol
@@ -204,7 +198,6 @@ func TestCallProtocols(t *testing.T) {
 			if !bytes.Contains(r.Body, []byte("SECRET_PROMPT")) {
 				t.Fatal("the prompt must reach the backend")
 			}
-			// New API's request ID (X-Oneapi-Request-Id, the log's request_id) is kept for reconciliation
 			if res.BackendTraceID != newapitest.RequestID(1) {
 				t.Fatalf("backend trace ID %q", res.BackendTraceID)
 			}
@@ -213,7 +206,6 @@ func TestCallProtocols(t *testing.T) {
 	}
 }
 
-// TestCallTranslated 覆盖成员协议与客户端协议不同：connector 按成员协议调用后端，正文转换在 translate 中完成。
 func TestCallTranslated(t *testing.T) {
 	for _, stream := range []bool{true, false} {
 		e := newEnv(t)
@@ -235,8 +227,6 @@ func TestCallTranslated(t *testing.T) {
 	}
 }
 
-// TestCallErrors 覆盖 New API 的错误回复到错误类别的映射（两种错误格式：中间件的 OpenAI 格式与 /v1/messages 上 Relay
-// 阶段的 Claude 格式）：首字节之前失败时什么都不写，错误不带正文、模型名、额度与令牌。
 func TestCallErrors(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -283,7 +273,6 @@ func TestCallErrors(t *testing.T) {
 				if res.Wrote || w.Body.Len() != 0 {
 					t.Fatalf("a failure before the first byte wrote %q", w.Body.String())
 				}
-				// an error reply carries the backend's request ID too; a refused call made no request
 				if want := map[bool]string{true: newapitest.RequestID(len(e.fake.Requests())), false: ""}[tc.status != 0]; res.BackendTraceID != want {
 					t.Fatalf("backend trace ID %q, want %q", res.BackendTraceID, want)
 				}
@@ -295,9 +284,6 @@ func TestCallErrors(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
-// TestCallStreamCut 覆盖首字节之后后端失败。连接断开：已写出、用量不完整、类别 upstream_stream（Host 不再切换）。New API
-// 在已开始的流后追加错误 JSON 后正常结束（没有 SSE 帧，也没有终止事件）：三种协议均识别裸 JSON 错误行（8c733bb36），按流中断
-// 记为 upstream_stream（Complete=false，StreamFailed=true，账本 usage partial）。错误 JSON 只到达客户端。
 func TestCallStreamCut(t *testing.T) {
 	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses} {
 		e := newEnv(t)
@@ -318,10 +304,6 @@ func TestCallStreamCut(t *testing.T) {
 	}
 }
 
-// TestCallStreamEndsWithoutTerminal 覆盖上游在回答中途正常结束、没有终止事件（不追加错误、不断开连接），同协议与跨协议，
-// 按上游协议判断：Anthropic 缺 message_stop、Responses 缺 response.completed 为流中断（upstream_stream，已写出，Host 不再
-// 切换；已读到的用量为 partial，Complete=false）；Chat 缺 [DONE] 保持现状（已知限制）：同协议直通是没有完整结束的成功回复，
-// 跨协议时 finish_reason 已结束回复。错误、结果与日志中都没有正文。
 func TestCallStreamEndsWithoutTerminal(t *testing.T) {
 	for _, client := range wire.Protocols() {
 		for _, upstream := range wire.Protocols() {
@@ -343,8 +325,6 @@ func TestCallStreamEndsWithoutTerminal(t *testing.T) {
 	}
 }
 
-// TestCallCancelAndDeadline 覆盖客户端取消（流已开始，尽快返回 client_aborted）与期限（后端未回任何字节，upstream_unreachable，
-// Host 可以换下一个候选）。
 func TestCallCancelAndDeadline(t *testing.T) {
 	e := newEnv(t)
 	e.fake.Fail(backendModel, newapitest.Failure{StallAfterFirstEvent: true})
@@ -366,7 +346,6 @@ func TestCallCancelAndDeadline(t *testing.T) {
 	e.assertNoLeak(t, res, err)
 }
 
-// TestCallUnsupported 覆盖后端未验证的协议（Gemini）与无法跨协议转换的路径：返回 unsupported，不发请求。
 func TestCallUnsupported(t *testing.T) {
 	e := newEnv(t)
 	w := httptest.NewRecorder()
@@ -385,7 +364,6 @@ func TestCallUnsupported(t *testing.T) {
 	}
 }
 
-// TestHealthAndValidate 覆盖 ValidateConnection / Health：用推理令牌读取 /v1/models（不用管理面 /api/*）。
 func TestHealthAndValidate(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

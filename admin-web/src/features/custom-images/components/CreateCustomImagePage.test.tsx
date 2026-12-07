@@ -164,7 +164,6 @@ it("creates a project image for a project admin and shows IMAGE_SPEC_INVALID det
     }),
   );
   setup("prj_1");
-  // 项目管理员不能建租户公用镜像。
   expect(screen.getByRole("button", { name: "租户公用" })).toHaveAttribute("aria-disabled", "true");
   await user.type(screen.getByLabelText("名称"), "Web tools");
   await user.type(screen.getByLabelText("Key"), "web-tools");

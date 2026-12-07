@@ -19,7 +19,6 @@ func breakGlassDTO(g service.BreakGlassGrantView) gen.BreakGlassGrant {
 	}
 }
 
-// CreateBreakGlassGrant 申请受控访问。
 func (a *API) CreateBreakGlassGrant(ctx context.Context, req gen.CreateBreakGlassGrantRequestObject) (gen.CreateBreakGlassGrantResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -33,7 +32,6 @@ func (a *API) CreateBreakGlassGrant(ctx context.Context, req gen.CreateBreakGlas
 	return gen.CreateBreakGlassGrant201JSONResponse(breakGlassDTO(g)), nil
 }
 
-// ListBreakGlassGrants 返回调用者能看到的受控访问授权。
 func (a *API) ListBreakGlassGrants(ctx context.Context, req gen.ListBreakGlassGrantsRequestObject) (gen.ListBreakGlassGrantsResponseObject, error) {
 	page, err := a.BreakGlass.List(ctx, service.BreakGlassFilter{
 		InstanceID: deref(req.Params.InstanceId), Status: string(deref(req.Params.Status)), Kind: string(deref(req.Params.Kind)),
@@ -52,7 +50,6 @@ func (a *API) ListBreakGlassGrants(ctx context.Context, req gen.ListBreakGlassGr
 	return out, nil
 }
 
-// GetBreakGlassGrant 返回一个受控访问授权。
 func (a *API) GetBreakGlassGrant(ctx context.Context, req gen.GetBreakGlassGrantRequestObject) (gen.GetBreakGlassGrantResponseObject, error) {
 	g, err := a.BreakGlass.Get(ctx, req.Grant)
 	if err != nil {
@@ -61,7 +58,6 @@ func (a *API) GetBreakGlassGrant(ctx context.Context, req gen.GetBreakGlassGrant
 	return gen.GetBreakGlassGrant200JSONResponse(breakGlassDTO(g)), nil
 }
 
-// ApproveBreakGlassGrant 批准受控访问。
 func (a *API) ApproveBreakGlassGrant(ctx context.Context, req gen.ApproveBreakGlassGrantRequestObject) (gen.ApproveBreakGlassGrantResponseObject, error) {
 	g, err := a.BreakGlass.Approve(ctx, req.Grant)
 	if err != nil {
@@ -70,7 +66,6 @@ func (a *API) ApproveBreakGlassGrant(ctx context.Context, req gen.ApproveBreakGl
 	return gen.ApproveBreakGlassGrant200JSONResponse(breakGlassDTO(g)), nil
 }
 
-// DenyBreakGlassGrant 拒绝受控访问。
 func (a *API) DenyBreakGlassGrant(ctx context.Context, req gen.DenyBreakGlassGrantRequestObject) (gen.DenyBreakGlassGrantResponseObject, error) {
 	g, err := a.BreakGlass.Deny(ctx, req.Grant)
 	if err != nil {
@@ -79,7 +74,6 @@ func (a *API) DenyBreakGlassGrant(ctx context.Context, req gen.DenyBreakGlassGra
 	return gen.DenyBreakGlassGrant200JSONResponse(breakGlassDTO(g)), nil
 }
 
-// RevokeBreakGlassGrant 吊销受控访问。
 func (a *API) RevokeBreakGlassGrant(ctx context.Context, req gen.RevokeBreakGlassGrantRequestObject) (gen.RevokeBreakGlassGrantResponseObject, error) {
 	g, err := a.BreakGlass.Revoke(ctx, req.Grant)
 	if err != nil {
@@ -88,7 +82,6 @@ func (a *API) RevokeBreakGlassGrant(ctx context.Context, req gen.RevokeBreakGlas
 	return gen.RevokeBreakGlassGrant200JSONResponse(breakGlassDTO(g)), nil
 }
 
-// ConnectBreakGlassGrant 以受控访问连接实例（只读配对凭据）。
 func (a *API) ConnectBreakGlassGrant(ctx context.Context, req gen.ConnectBreakGlassGrantRequestObject) (gen.ConnectBreakGlassGrantResponseObject, error) {
 	out, err := a.BreakGlass.Connect(ctx, req.Grant)
 	if err != nil {
@@ -99,7 +92,6 @@ func (a *API) ConnectBreakGlassGrant(ctx context.Context, req gen.ConnectBreakGl
 	}, nil
 }
 
-// CreateInstanceShare 由实例所有者只读分享实例（M6 S1）。
 func (a *API) CreateInstanceShare(ctx context.Context, req gen.CreateInstanceShareRequestObject) (gen.CreateInstanceShareResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

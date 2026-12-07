@@ -1,10 +1,5 @@
 //go:build integration
 
-// 沙箱目标上的自定义镜像（M7-8，plan-m7-sandbox-drivers.md 第六节、plan-custom-images 第十节）：使用自定义镜像的实例按目标
-// 驱动的能力调度到 Vercel / Daytona 替身；镜像在平台仓库（替身仓库按控制面签发的令牌放行，令牌经真实的 token 接口以机器人
-// 凭据换取）。Vercel：控制面拉取后推送到租户的 VCR，机器人凭据不出现在发给 Vercel 的请求中；Daytona：平台仓库以租户前缀
-// 登记到组织，机器人凭据只能拉取本租户的镜像，轮换后更新条目；驱动不支持自定义镜像时不调度、指定时 custom_image_unsupported；
-// 构建被回收后删除平台上的副本与模板记录。
 package test
 
 import (
@@ -42,18 +37,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// fakePlatformRegistry 是 token 鉴权的平台仓库替身：没有 Bearer 令牌时以 401 指向控制面的 token 接口，令牌按平台的签名
-// 证书校验，只放行令牌授予的仓库与动作。测试经 admin 地址直接推送镜像（不经鉴权）。
 type fakePlatformRegistry struct {
 	srv, admin *httptest.Server
 	host       string
-	realm      atomic.Value // string
+	realm      atomic.Value
 	mu         sync.Mutex
 	subjects   []string
 	setSigner  func(*registry.Signer)
-	// api 是控制面的 HTTP 处理器：token 接口与仓库在同一地址上（ggcr 拒绝指向私有地址的其他 realm），与 Compose 中
-	// Gateway 同时发布 /v2/ 与 /api/v1/registry/token 相同。
-	api atomic.Value // http.Handler
+	// token 接口须与仓库同址（ggcr 拒绝指向私有地址的外部 realm）。
+	api atomic.Value
 }
 
 func startFakePlatformRegistry(t *testing.T) *fakePlatformRegistry {
@@ -108,7 +100,6 @@ func startFakePlatformRegistry(t *testing.T) *fakePlatformRegistry {
 	return p
 }
 
-// registryRequestScope 从 /v2/<repo>/(manifests|blobs|tags)/… 中取出仓库名与需要的动作。
 func registryRequestScope(r *http.Request) (string, string) {
 	rest, ok := strings.CutPrefix(r.URL.Path, "/v2/")
 	if !ok || rest == "" {
@@ -139,7 +130,6 @@ func registryGranted(access []domain.RegistryAccess, repo, action string) bool {
 	return false
 }
 
-// push 经 admin 地址推送一个 linux/amd64 镜像到 repo，返回平台地址下按 digest 的引用。
 func (p *fakePlatformRegistry) push(t *testing.T, repo string) string {
 	t.Helper()
 	img, err := random.Image(256, 1)
@@ -157,7 +147,6 @@ func (p *fakePlatformRegistry) push(t *testing.T, repo string) string {
 	return p.host + "/" + repo + "@" + dg.String()
 }
 
-// canPull 报告以机器人凭据（经控制面的 token 接口换取令牌）能否读取 image。
 func (p *fakePlatformRegistry) canPull(image, user, pass string) bool {
 	ref, err := name.ParseReference(image, name.Insecure)
 	if err != nil {
@@ -167,7 +156,6 @@ func (p *fakePlatformRegistry) canPull(image, user, pass string) bool {
 	return err == nil
 }
 
-// customImagePlatform 是带平台仓库替身的生命周期平台：仓库地址为替身，token 接口经真实的 HTTP 服务提供。
 type customImagePlatform struct {
 	*lifecyclePlatform
 	reg *fakePlatformRegistry
@@ -185,7 +173,6 @@ func startCustomImagePlatform(t *testing.T, mutate ...func(*config.Server)) *cus
 	return &customImagePlatform{lifecyclePlatform: lp, reg: reg, env: env}
 }
 
-// tenantRepo 是租户仓库中的镜像仓库名。
 func tenantRepo(t *testing.T, tenantID, key string) string {
 	t.Helper()
 	repo, err := domain.RegistryTenantRepository("opengent", tenantID, key)
@@ -193,7 +180,6 @@ func tenantRepo(t *testing.T, tenantID, key string) string {
 	return repo
 }
 
-// seedImage 新建租户 A 的公用镜像并写入一个以 ref 为产物的成功构建（linux/amd64），发布后返回镜像与构建 ID。
 func (p *customImagePlatform) seedImage(t *testing.T, key, ref, runtimeID string) (string, string) {
 	t.Helper()
 	f := imageFixture{t: t, lp: p.lifecyclePlatform}
@@ -225,7 +211,6 @@ func (p *customImagePlatform) allowSaaS(t *testing.T) {
 	}))
 }
 
-// templateRecords 返回目标上的模板记录（名称 → 镜像）。
 func templateRecords(t *testing.T, tenantID, targetID string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -239,7 +224,6 @@ func templateRecords(t *testing.T, tenantID, targetID string) map[string]string 
 	return out
 }
 
-// pruneBuild 把构建标记为已回收（回收任务的结果；回收本身见 TestRegistryImageGC）。
 func (p *customImagePlatform) pruneBuild(t *testing.T, buildID string) {
 	t.Helper()
 	imageFixture{t: t, lp: p.lifecyclePlatform}.exec(`UPDATE custom_image_builds SET status = 'pruned' WHERE id = $1`, buildID)
@@ -290,7 +274,6 @@ func TestSandboxCustomImageOnVercel(t *testing.T) {
 
 	ref := p.reg.push(t, tenantRepo(t, w.tenantA, "tools"))
 	img, build := p.seedImage(t, "tools", ref, rtID)
-	// 即使平台首选构建架构为 linux/arm64 且同一镜像已有成功构建，显式指定沙箱目标（仅支持 amd64）时仍须选中 linux/amd64 构建。
 	armRef := p.reg.push(t, tenantRepo(t, w.tenantA, "tools"))
 	armBuild := ids.New(ids.CustomImageBuild)
 	imageFixture{t: t, lp: p.lifecyclePlatform}.exec(
@@ -314,7 +297,6 @@ func TestSandboxCustomImageOnVercel(t *testing.T) {
 		})
 	})
 
-	// 成员选择自定义镜像：调度到 Vercel 目标（自有机器没有），控制面以机器人凭据从平台仓库拉取，推送到租户 VCR。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "vcl-img", "project_id": w.p1, "custom_image_id": img, "target_id": target},
 		bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -336,8 +318,6 @@ func TestSandboxCustomImageOnVercel(t *testing.T) {
 	tag := vercel.CustomRepository + ":ci-" + strings.TrimPrefix(digest, "sha256:")[:12]
 	require.Equal(t, ref, tpls[tag], "the VCR copy is recorded as an image sync on the target: %v", tpls)
 
-	// 原先绑定 ARM64 构建的自定义镜像实例执行 :restore 与不传 runtime_version_id 的 :rebuild（含显式指定与自动溢出到 AMD64 沙箱），
-	// 均须在调度筛选前或调度溢出时解析到 linux/amd64 构建并成功运行。
 	snapResp := c.do(http.MethodPost, "/instances/"+id+":snapshot", nil, bearer(w.memberA), h)
 	expect(t, snapResp, http.StatusAccepted, "")
 	snapID := opOf(snapResp)["snapshot_id"].(string)
@@ -378,7 +358,6 @@ func TestSandboxCustomImageOnVercel(t *testing.T) {
 	require.Equal(t, target, running.str("target_id"))
 	require.Equal(t, build, running.str("custom_image_build_id"))
 
-	// 封锁 ARM64 节点后不指定 target_id 执行 :restore 与 :rebuild，自动溢出到 AMD64 沙箱同样切换到 linux/amd64 构建。
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET cordoned = true WHERE tenant_id = $1`, w.tenantA); err != nil {
 			return err
@@ -411,7 +390,6 @@ func TestSandboxCustomImageOnVercel(t *testing.T) {
 	require.Equal(t, target, running.str("target_id"))
 	require.Equal(t, build, running.str("custom_image_build_id"))
 
-	// 沙箱并发上限为 1 时：唤醒已放置的休眠沙箱须等待容量而不能突破上限；两个显式指定该沙箱的并发创建不会互相占位锁死。
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/plan", map[string]any{"plan_id": "pln_default", "quota_overrides": map[string]any{"member_instances": 100, "member_running_instances": 100, "storage_gib": 10000}}, bearer(w.super)), http.StatusOK, "")
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE target_sandbox_configs SET max_concurrency = 1 WHERE tenant_id = $1 AND target_id = $2`, w.tenantA, target)
@@ -476,7 +454,6 @@ func TestSandboxCustomImageOnVercel(t *testing.T) {
 		eventually(t, "extra instance purged", func() bool { return p.instance(w.adminA, extraID).status == http.StatusNotFound })
 	}
 
-	// 构建被回收后（实例已删除）删除 VCR 中的副本与记录。
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	eventually(t, "instance purged", func() bool { return p.instance(w.adminA, id).status == http.StatusNotFound })
 	p.pruneBuild(t, build)
@@ -491,7 +468,6 @@ func TestSandboxCustomImageOnVercel(t *testing.T) {
 		`SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND action = 'removeSandboxTemplate'`, w.tenantA))
 }
 
-// noCustomImages 让驱动声明不支持自定义镜像（模拟尚未开放的平台）。
 type noCustomImages struct{ *daytona.Driver }
 
 func (n noCustomImages) Capabilities() provider.Capabilities {
@@ -508,7 +484,6 @@ func TestSandboxCustomImageOnDaytona(t *testing.T) {
 	rtID := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	f := daytonatest.New()
 	t.Cleanup(f.Close)
-	// runner 拉取私有镜像：按登记的仓库条目的凭据经平台仓库的 token 接口换取令牌（真实拉取）。
 	f.PrivatePrefix = p.reg.host + "/"
 	f.PullAuth = func(image, user, pass string) bool { return p.reg.canPull(image, user, pass) }
 	runtimeAddr, _ := startFakeRuntimeAgent(t, p.nodePlatform)
@@ -541,7 +516,6 @@ func TestSandboxCustomImageOnDaytona(t *testing.T) {
 		return c.do(http.MethodPost, "/instances", body, bearer(w.memberA), h)
 	}
 
-	// 驱动不支持自定义镜像：指定该目标时 custom_image_unsupported；不指定时不调度到它（NO_CAPACITY，消息写明自定义镜像）。
 	r = create("dtn-unsupported", true)
 	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
 	require.Equal(t, "custom_image_unsupported", r.body["error"].(map[string]any)["details"].(map[string]any)["reason"])
@@ -551,7 +525,6 @@ func TestSandboxCustomImageOnDaytona(t *testing.T) {
 	require.Equal(t, "NO_CAPACITY", failed.str("status_reason"))
 	require.Contains(t, failed.str("status_message"), "custom image")
 
-	// 驱动支持：平台仓库以租户前缀登记到组织，snapshot 由构建准备，实例运行。
 	use(daytonaDriver)
 	r = create("dtn-img", false)
 	expect(t, r, http.StatusAccepted, "")
@@ -569,12 +542,10 @@ func TestSandboxCustomImageOnDaytona(t *testing.T) {
 	snap, _, _, _ := daytona.SnapshotName(ref, "us", provider.Resources{CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30})
 	require.Equal(t, ref, templateRecords(t, w.tenantA, target)[snap])
 
-	// 凭据范围：登记的机器人凭据能拉取本租户的镜像，不能拉取其他租户的镜像。
 	require.True(t, p.reg.canPull(ref, entry.Username, entry.Password))
 	otherRef := p.reg.push(t, tenantRepo(t, w.tenantB, "tools"))
 	require.False(t, p.reg.canPull(otherRef, entry.Username, entry.Password), "tenant A's robot cannot pull tenant B's image")
 
-	// 轮换：当前机器人凭据剩余不足 30 天时，下一次启动签发新凭据并更新组织中的条目（旧凭据保留到自身过期）。
 	imageFixture{t: t, lp: p.lifecyclePlatform}.exec(
 		`UPDATE registry_robot_credentials SET expires_at = now() + interval '1 day' WHERE tenant_id = $1 AND target_id = $2`, w.tenantA, target)
 	r = create("dtn-rotated", false)
@@ -589,7 +560,6 @@ func TestSandboxCustomImageOnDaytona(t *testing.T) {
 	require.True(t, p.reg.canPull(ref, rotated.Username, rotated.Password))
 	require.True(t, p.reg.canPull(ref, entry.Username, entry.Password), "the previous credential stays valid until it expires")
 
-	// 回收：仍有沙箱由该 snapshot 创建时保留（记录原因，之后重试）；实例删除后删除 snapshot 与记录。
 	p.pruneBuild(t, build)
 	require.NoError(t, p.built.Targets.SweepSandboxTemplates(ctx, time.Now()))
 	var status, errText string
@@ -603,7 +573,6 @@ func TestSandboxCustomImageOnDaytona(t *testing.T) {
 		expect(t, c.do(http.MethodDelete, "/instances/"+iid+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 		eventually(t, "instance purged", func() bool { return p.instance(w.adminA, iid).status == http.StatusNotFound })
 	}
-	// 失败的清理 24 小时后重试。
 	require.NoError(t, p.built.Targets.SweepSandboxTemplates(ctx, time.Now().Add(25*time.Hour)))
 	_, ok := templateRecords(t, w.tenantA, target)[snap]
 	require.False(t, ok)

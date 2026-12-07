@@ -12,7 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestSessionTimes 覆盖实例响应的 session_deadline / planned_restart_at / forced_restart_at：只对运行中、记录属于当前这次运行的实例给出。
 func TestSessionTimes(t *testing.T) {
 	base := time.Date(2026, 10, 24, 8, 0, 0, 0, time.UTC)
 	deadline := base.Add(24 * time.Hour)
@@ -35,7 +34,7 @@ func TestSessionTimes(t *testing.T) {
 		t.Fatalf("the configured force margin applies: %v", forced)
 	}
 	stale := inst
-	stale.StateChangedAt = ts(base.Add(2 * time.Minute)) // 重启后尚未重新读取
+	stale.StateChangedAt = ts(base.Add(2 * time.Minute))
 	if d, _, _ := SessionTimes(stale, p); d != nil {
 		t.Fatalf("a deadline of the previous run must not be shown: %v", d)
 	}

@@ -1,6 +1,3 @@
-// Package providertest 是 Provider 的一致性测试（需求文档 §8.1；archive/plan-m2-k8s-reliability.md 任务 U2）：同一张用例表对每个
-// 实现运行，能力不支持的用例显式跳过并给出原因。实现只需提供 Harness：如何拿到 Provider、准备实例规格，以及观察实例
-// 与读写实例内文件这些与目标相关的检查。
 package providertest
 
 import (
@@ -19,53 +16,31 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
-// Observation 是 Harness 从目标侧观察到的实例状态。
 type Observation struct {
-	// Exists 表示实例的计算资源或持久数据仍在目标上。
-	Exists bool
-	// Running 表示实例正在运行（Runtime Agent 可以接受连接）。
+	Exists  bool
 	Running bool
 }
 
-// Harness 把一个执行目标接入一致性测试。
 type Harness interface {
-	// Provider 返回待验证的目标实现。
 	Provider() lifecycle.Provider
-	// NewInstance 返回一个新实例的创建请求（AttemptID 由测试填写）。
 	NewInstance(t *testing.T) provider.EnsureRequest
-	// Observe 从目标侧读取实例状态（不经 Provider）。
 	Observe(ctx context.Context, inst provider.Instance) (Observation, error)
-	// WriteFile 以实例内 agent 用户写入持久数据标记。
 	WriteFile(ctx context.Context, inst provider.Instance, path, content string) error
-	// ReadFile 以实例内 agent 用户读取持久数据，验证重启后内容完整。
 	ReadFile(ctx context.Context, inst provider.Instance, path string) (string, error)
-	// PlatformCert 是访问 Runtime Agent 控制端口的平台组件证书。
 	PlatformCert() tls.Certificate
-	// Timeout 是等待目标收敛的上限（创建可能包括拉取镜像）。
 	Timeout() time.Duration
 }
 
-// RetainedDeleteHarness verifies an explicit incomplete purge when the upstream
-// cannot safely delete persistent storage independently of compute resources.
-// Other providers must continue to satisfy complete deletion below.
 type RetainedDeleteHarness interface {
-	// VerifyRetainedDelete checks that an unsupported purge preserved the data and failed explicitly.
 	VerifyRetainedDelete(ctx context.Context, inst provider.Instance, deleteErr error) error
 }
 
-// EnvRefresher 由每次启动都需要新引导变量的目标实现（M7-3：休眠为停止的沙箱平台，冷启动后实例证书随 tmpfs 丢失，需要这次
-// 启动签发的一次性令牌重新注册；控制器每次 Ensure 都签发新令牌，测试也要如此）。Run 在停止之后的再次 Ensure 前调用它。
 type EnvRefresher interface {
-	// RefreshEnv 为停止后的实例签发新的引导变量。
 	RefreshEnv(t *testing.T, inst provider.Instance) map[string]string
 }
 
-// 持久数据的两个位置（需求文档 §8.2）：家目录与 Workspace。
 var markers = []string{"/home/agent/.og-conformance", "/workspace/.og-conformance"}
 
-// Run 对 h 运行全部用例。用例按顺序共用一个实例：创建 → 幂等 → 访问 →（实现 EgressHarness 时）出站隔离 →（实现
-// PlatformEgressHarness 时）原生出站策略的放行、收紧与红线 → 写入 → 停止 →
-// 启动后数据完整 → 快照 / 恢复 → 删除。
 func Run(t *testing.T, h Harness) {
 	t.Helper()
 	p := h.Provider()
@@ -101,11 +76,9 @@ func Run(t *testing.T, h Harness) {
 			t.Fatal(err)
 		}
 		waitFor(t, h, inst, "running", func(o Observation) bool { return o.Running })
-		// Creation permission must not survive into later starts or retries.
 		req.AllowCreateData = false
 	})
 	step("ensure is idempotent", func(t *testing.T) {
-		// 同一次尝试重复下发（控制器重试或回报丢失时会发生）不改变结果。
 		if err := p.Ensure(ctx, req); err != nil {
 			t.Fatal(err)
 		}
@@ -126,8 +99,7 @@ func Run(t *testing.T, h Harness) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// 真实平台验收时已知、待决的发现可只报告不中断（逗号分隔的探测名，例如 E2B 云固件的 MMDS："cloud metadata"），
-			// 以便继续检查后面的生命周期；不在 CI 中设置。
+			// 手工验收可将已知待决探测名（逗号分隔，如 "cloud metadata"）设为仅报告不中断；CI 不设置。
 			reportOnly := strings.Split(os.Getenv("OPENGENT_TEST_EGRESS_REPORT_ONLY"), ",")
 			for _, r := range results {
 				if r.Reached && slices.Contains(reportOnly, r.Probe.Name) {
@@ -196,7 +168,7 @@ func Run(t *testing.T, h Harness) {
 			if err := retained.VerifyRetainedDelete(ctx, inst, err); err != nil {
 				t.Fatal(err)
 			}
-			deleted = true // The harness owns explicit test-resource cleanup.
+			deleted = true
 			return
 		}
 		if err != nil {
@@ -224,7 +196,6 @@ func waitFor(t *testing.T, h Harness, inst provider.Instance, what string, ok fu
 	t.Fatalf("timed out waiting for instance %s to be %s: last %+v, %v", inst.ID, what, last, lastErr)
 }
 
-// runtimeStatus 经 Provider.Dial 访问 Runtime Agent 的控制端口（mTLS），直到它应答。
 func runtimeStatus(t *testing.T, h Harness, p lifecycle.Provider, inst provider.Instance) runtimeagent.StatusResponse {
 	t.Helper()
 	client := &runtimeagent.Client{Cert: h.PlatformCert(), Dial: func(ctx context.Context) (net.Conn, error) {

@@ -58,7 +58,6 @@ it("lists the platform catalog and denies a plugin only after typing its key", a
   const card = await screen.findByTestId("plugin-cliproxyapi");
   expect(within(card).getByText("平台允许")).toBeInTheDocument();
   expect(within(card).getByText(/3 个租户有连接/)).toBeInTheDocument();
-  // 平台视图按声明 ∩ 已验证计算能力：oauth 未验证。
   expect(within(card).getByLabelText("oauth: 不支持：锁定版本上未验证")).toBeInTheDocument();
 
   await user.click(within(card).getByRole("button", { name: "禁止" }));

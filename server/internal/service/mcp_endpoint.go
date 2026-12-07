@@ -19,28 +19,22 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// MCP 端点（M6 M，D-073）：租户策略开启、Runtime 声明 mcp_assertion 时，实例启动时注入 envMCPEndpoint，T3 注册 /mcp
-// 与断言兑换端点；所有者经 :mcp-connection 拿到 MCP 连接断言，在 Gateway 后兑换为 T3 的 mcp-client 会话。
 const (
-	envMCPEndpoint = "T3CODE_MCP_ENDPOINT"
-	// MCPPath 是 T3 的 MCP 端点。
-	MCPPath = "/mcp"
-	// MCPExchangePath 是 T3 平台模式下兑换 MCP 连接断言的端点。
+	envMCPEndpoint  = "T3CODE_MCP_ENDPOINT"
+	MCPPath         = "/mcp"
 	MCPExchangePath = "/api/opengent/mcp-client-session"
-	// mcpLabelMax 是会话显示名的最大长度（字符）。
-	mcpLabelMax = 64
+	mcpLabelMax     = 64
 )
 
-// mcpAccessValues 是 MCP 客户端会话的权限，取值与 T3 的 AuthMcpClientAccess 一致。
+// 取值须与 T3 的 AuthMcpClientAccess 保持一致。
 var mcpAccessValues = []string{"read-only", "approval-required", "auto-accept-edits", "auto", "full-access"}
 
-// MCPConnectionInput 是 :mcp-connection 的参数。
 type MCPConnectionInput struct {
 	Access string
 	Label  string
 }
 
-// MCPConnection 是 :mcp-connection 的结果：断言只在响应中出现，不写日志与审计。
+// 断言仅在响应中返回，严禁写入日志与审计。
 type MCPConnection struct {
 	MCPURL      string
 	ExchangeURL string
@@ -50,7 +44,6 @@ type MCPConnection struct {
 	Label       string
 }
 
-// MCPEndpointService 管理实例的 MCP 端点。
 type MCPEndpointService struct {
 	store     Store
 	signer    *auth.AssertionSigner
@@ -58,16 +51,13 @@ type MCPEndpointService struct {
 	instances *InstanceService
 }
 
-// NewMCPEndpointService 创建 MCPEndpointService。signer 为 nil 时 MCP 端点不可用。实例启动配置先于 InstanceService
-// 组装，所以 InstanceService（用于实例地址）由 SetInstances 稍后注入。
+// 启动配置先于 InstanceService 组装，须经 SetInstances 延后注入。
 func NewMCPEndpointService(s Store, signer *auth.AssertionSigner, rec *audit.Recorder) *MCPEndpointService {
 	return &MCPEndpointService{store: s, signer: signer, audit: rec}
 }
 
-// SetInstances 注入 InstanceService（实例地址）。
 func (s *MCPEndpointService) SetInstances(i *InstanceService) { s.instances = i }
 
-// tenantAllowsMCP 读取租户安全策略中的 allow_mcp_endpoint。
 func tenantAllowsMCP(ctx context.Context, q *sqlc.Queries, tenantID string) (bool, error) {
 	raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -83,7 +73,6 @@ func tenantAllowsMCP(ctx context.Context, q *sqlc.Queries, tenantID string) (boo
 	return p.AllowMCPEndpoint, nil
 }
 
-// runtimeSupportsMCP 判断实例当前的 Runtime 版本是否声明了 mcp_assertion。
 func runtimeSupportsMCP(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
 	if inst.RuntimeVersionID == "" {
 		return false, nil
@@ -99,7 +88,6 @@ func runtimeSupportsMCP(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 		slices.Contains(features, domain.RuntimeFeatureTrustedIssuer), nil
 }
 
-// Env 返回实例启动时注入 T3 的 MCP 端点开关：租户策略开启且 Runtime 支持断言兑换时才注册 /mcp。
 func (s *MCPEndpointService) Env(ctx context.Context, inst sqlc.AgentInstance) (map[string]string, error) {
 	if s.signer == nil {
 		return nil, nil
@@ -122,7 +110,6 @@ func (s *MCPEndpointService) Env(ctx context.Context, inst sqlc.AgentInstance) (
 	return map[string]string{envMCPEndpoint: "1"}, nil
 }
 
-// TenantAllowsMCP 报告租户是否开启了 MCP 端点（Gateway 调用，在指定租户作用域内查询）。
 func (s *MCPEndpointService) TenantAllowsMCP(ctx context.Context, tenantID string) (bool, error) {
 	var on bool
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -136,7 +123,6 @@ func (s *MCPEndpointService) TenantAllowsMCP(ctx context.Context, tenantID strin
 	return on, nil
 }
 
-// CreateConnection 为实例所有者签发 MCP 连接断言（2 分钟，一次性），并返回 MCP 地址与兑换地址。
 func (s *MCPEndpointService) CreateConnection(ctx context.Context, instanceID string, in MCPConnectionInput) (*MCPConnection, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

@@ -17,7 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api/sub2apitest"
 )
 
-// assertAllowlisted fails the test on any non-inference request the fake received outside the connector's allowlist.
 func assertAllowlisted(t *testing.T, fake *sub2apitest.Server, conn *connector.Connector) {
 	t.Helper()
 	allowed := conn.ManagementEndpoints()
@@ -39,7 +38,6 @@ func mgmtSetup(t *testing.T, opt sub2apitest.Options) (*sub2apitest.Server, *con
 	}
 }
 
-// leakCheck fails when a result carries one of the fake's markers (group name, site name, error text) or the key.
 func leakCheck(t *testing.T, key string, v ...any) {
 	t.Helper()
 	raw, _ := json.Marshal(v)
@@ -51,8 +49,6 @@ func leakCheck(t *testing.T, key string, v ...any) {
 	}
 }
 
-// TestReadQuota 覆盖 inference 级别的 quota.read（GET /v1/usage）三种模式：quota_limited（Key 的总额度、5h 窗口、状态与过期时间）、
-// 订阅（剩余、日 / 周 / 月窗口，没有限额的窗口不给上限）与钱包余额；美元原值，版本取自公开设置（不带凭据）；分组名丢弃。
 func TestReadQuota(t *testing.T) {
 	ctx := context.Background()
 	fake, conn, target := mgmtSetup(t, sub2apitest.Options{})
@@ -93,7 +89,6 @@ func TestReadQuota(t *testing.T) {
 	leakCheck(t, target.Credential.Value, q)
 
 	fake, conn, target = mgmtSetup(t, sub2apitest.Options{UsageMode: sub2apitest.UsageBalance})
-	// the version read fails: the quota still returns, flagged
 	fake.FailManagement(sub2apitest.PublicSettingsPath, http.StatusTooManyRequests)
 	q, err = conn.ReadQuota(ctx, target)
 	if err != nil || q.Scope != modelgateway.QuotaScopeBalance || q.Remaining != "88.25" || q.Unlimited || q.BackendVersion != "" ||
@@ -101,7 +96,6 @@ func TestReadQuota(t *testing.T) {
 		t.Fatalf("balance %+v %v", q, err)
 	}
 	leakCheck(t, target.Credential.Value, q)
-	// the inference key is rejected: management_forbidden; the backend is down: upstream_http
 	for status, want := range map[int]modelgateway.ErrorClass{
 		http.StatusUnauthorized: modelgateway.ErrorManagementForbidden, http.StatusBadGateway: modelgateway.ErrorUpstreamHTTP,
 	} {
@@ -119,8 +113,6 @@ func TestReadQuota(t *testing.T) {
 	assertAllowlisted(t, fake, conn)
 }
 
-// TestReadUsage 覆盖 usage.read（GET /v1/usage）：days 覆盖到起始日期（上限 90），每日用量按 UTC 日期筛到范围内；今天与全部的合计、
-// 按模型统计（start_date / end_date）都把标准费用与倍率后实际扣除分列（cost_basis），丢弃 account_cost、rpm / tpm。
 func TestReadUsage(t *testing.T) {
 	ctx := context.Background()
 	fake, conn, target := mgmtSetup(t, sub2apitest.Options{})
@@ -151,7 +143,6 @@ func TestReadUsage(t *testing.T) {
 	if usageQuery.Get("days") != "7" || usageQuery.Get("start_date") != u.From || usageQuery.Get("end_date") != u.To || usageQuery.Get("timezone") != "UTC" {
 		t.Fatalf("query %v", usageQuery)
 	}
-	// a range reaching further back than 90 days asks for 90
 	if _, err := conn.ReadUsage(ctx, target, modelgateway.UsageRange{From: today.AddDate(0, 0, -200), To: today}); err != nil {
 		t.Fatal(err)
 	}
@@ -164,8 +155,6 @@ func TestReadUsage(t *testing.T) {
 	leakCheck(t, target.Credential.Value, u)
 }
 
-// TestReadPricing 覆盖 pricing.read（GET /v1/sub2api/billing）：分组 / 用户 / 生效倍率、高峰倍率与时段；简单模式 404 → unsupported；
-// 不是 sub2api.key_billing 的回复为 upstream_http。
 func TestReadPricing(t *testing.T) {
 	ctx := context.Background()
 	fake, conn, target := mgmtSetup(t, sub2apitest.Options{})

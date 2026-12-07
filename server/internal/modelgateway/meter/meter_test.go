@@ -16,7 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// secretMarker 标记夹具与用例中白名单之外的内容（正文、工具名与参数、错误文案、上游供应商名等）。
 const secretMarker = "SECRET_"
 
 func fixture(t *testing.T, name string) []byte {
@@ -31,14 +30,12 @@ func fixture(t *testing.T, name string) []byte {
 	return b
 }
 
-// feed 按 chunk 字节切分写入，模拟流式到达。
 func feed(s *Sniffer, b []byte, chunk int) {
 	for i := 0; i < len(b); i += chunk {
 		write(s, b[i:min(i+chunk, len(b))])
 	}
 }
 
-// assertNoLeak 断言结果、它的 JSON 与经 slog 写出的日志都不含白名单之外的内容。
 func assertNoLeak(t *testing.T, values ...any) {
 	t.Helper()
 	var logs bytes.Buffer
@@ -97,7 +94,6 @@ func TestSniffChatFixture(t *testing.T) {
 	}
 }
 
-// TestUsageFieldsAreAllowListed 固定 Usage 的字段集合：新增字段意味着白名单变化，需要先追加决策（D-076 / D-122）。
 func TestUsageFieldsAreAllowListed(t *testing.T) {
 	allowed := []string{"Input", "Output", "CacheRead", "CacheWrite", "CacheWrite1h", "Reasoning", "WebSearchRequests", "Served", "ResponseID", "Stop"}
 	for _, typ := range []reflect.Type{reflect.TypeFor[Usage](), reflect.TypeFor[RequestMeta]()} {
@@ -108,14 +104,12 @@ func TestUsageFieldsAreAllowListed(t *testing.T) {
 		}
 	}
 	for f := range reflect.TypeFor[Sniffer]().Fields() {
-		// 除未完成的行 / 事件缓冲及解析游标 scan / skipLF（纯整型偏移与换行标志）外，Sniffer 只保存白名单值与标志（prompt 只保存三个整型 token 计数，firstContent 仅保存首内容时间戳，D-124）。
 		if !slices.Contains([]string{"proto", "sse", "buf", "scan", "skipLF", "data", "over", "u", "prompt", "served", "ended", "failed", "final", "closing", "metered", "firstContent"}, f.Name) {
 			t.Errorf("Sniffer.%s is new: check it keeps only allow-listed values", f.Name)
 		}
 	}
 }
 
-// TestSniffErrorEventsOnlyFlagFailure：流内错误事件只记失败标志，错误文案、类型与上游供应商名都不进入结果。
 func TestSniffErrorEventsOnlyFlagFailure(t *testing.T) {
 	cases := []struct {
 		proto  wire.Protocol
@@ -142,7 +136,6 @@ func TestSniffErrorEventsOnlyFlagFailure(t *testing.T) {
 	}
 }
 
-// TestSniffJSONBodyIgnoresContent：非流式回复中正文、工具调用与 OpenRouter 的 provider 字段不进入结果。
 func TestSniffJSONBodyIgnoresContent(t *testing.T) {
 	cases := []struct {
 		proto wire.Protocol
@@ -208,9 +201,6 @@ func TestReadRequestMeta(t *testing.T) {
 	}
 }
 
-// TestSniffTruncated：流在 EOF 前是否收到终止事件按协议判断。Anthropic 缺 message_stop（即使 message_delta 已给出
-// stop_reason）、Responses 缺 response.completed / incomplete / failed 为截断，已读到的用量保留；错误事件结束流（不算截断，
-// 由 Failed 表示）。Chat 只有 [DONE]，从不判为截断；非流式正文也不判。
 func TestSniffTruncated(t *testing.T) {
 	const (
 		aStart = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}}\n\n"
@@ -261,7 +251,6 @@ func TestSniffTruncated(t *testing.T) {
 	}
 }
 
-// TestReadResponsesState：只读 previous_response_id、store 与 conversation 是否存在；其余内容（含 conversation 的值）不进入结果。
 func TestReadResponsesState(t *testing.T) {
 	stored := true
 	off := false
@@ -294,8 +283,6 @@ func TestReadResponsesState(t *testing.T) {
 	}
 }
 
-// TestSniffEnded：Responses 流的终止事件（completed / incomplete）经过时 Ended 给出响应 ID，不清空尚未结束的行；failed 与错误
-// 事件不算可继续的结束；非流式正文从不 Ended。
 func TestSniffEnded(t *testing.T) {
 	created := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_7\",\"model\":\"m\"}}\n\n"
 	for _, tc := range []struct {
@@ -324,9 +311,6 @@ func TestSniffEnded(t *testing.T) {
 	}
 }
 
-// TestSniffSettled：Settled 只在回复的结尾完整经过时为真——终止事件的数据已读完（Anthropic message_stop、Responses
-// response.completed / response.incomplete、Chat [DONE]），或 Chat 的 finish_reason 与用量都已经过；只有事件名、错误事件、
-// 没有用量的 finish_reason 都不算。逐字节与整段喂入结果相同。
 func TestSniffSettled(t *testing.T) {
 	anthropic := string(fixture(t, "anthropic_messages.sse"))
 	chat := string(fixture(t, "openai_chat_completions.sse"))

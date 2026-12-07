@@ -1,10 +1,5 @@
 //go:build integration
 
-// 外部 connector 的真实上游推理验收（plan-model-gateway-plugins §10“三个外部插件兼容性”，默认跳过）：租户管理员登记真实运行的
-// CLIProxyAPI / New API / Sub2API 外部连接（它们的上游是真实模型供应商，准备方式见各 connector 包的
-// TestReal<X>UpstreamInference），实例经 `/m/` 以三种客户端协议 × 流式 / 非流式调用，conversion 先 opengent 后 backend。
-// 断言回答到达实例、账本与尝试成功且用量完整，然后在 Gateway 日志与整个数据库（平台作用域读取每张表的每一行）中查找正文标记
-// 与推理 Key：都不能出现。
 package test
 
 import (
@@ -35,12 +30,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// realBackend is one running external backend whose upstream is a real provider (Anthropic family, Messages member).
 type realBackend struct {
 	plugin, version, url, key, model string
 }
 
-// realBackends reads the backends the operator started (each skipped when its URL is unset).
 func realBackends(t *testing.T) []realBackend {
 	t.Helper()
 	ps := realupstreamtest.Providers(t)
@@ -81,8 +74,6 @@ func TestModelGatewayRealExternalUpstream(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 每个后端：外部连接（只有推理凭据）、目录条目（三种协议）、路由组（成员协议 Messages）。连接地址经接口校验（不接受私有地址），
-	// 创建后在数据库中指向实际的后端。
 	providerIDs := map[string]string{}
 	for _, b := range backends {
 		enableGatewayPlugin(t, c, w.adminA, h, b.plugin)
@@ -107,7 +98,6 @@ func TestModelGatewayRealExternalUpstream(t *testing.T) {
 		setURL(id, b.url)
 	}
 
-	// 实例与 Gateway（代换监听 + 模型网关），同 TestModelGatewayExternalConnector。
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	inst := ids.New(ids.Instance)
 	memberID := mustUserID(t, c, w.memberA)
@@ -204,7 +194,6 @@ func TestModelGatewayRealExternalUpstream(t *testing.T) {
 		}
 	}
 
-	// 账本：每次调用一条成功、用量完整的事件，一次尝试。
 	var ledger []string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT concat_ws('|', e.status, e.usage_status, (e.input_tokens > 0)::text, (e.output_tokens > 0)::text,
@@ -227,7 +216,6 @@ func TestModelGatewayRealExternalUpstream(t *testing.T) {
 		}
 	}
 
-	// 正文标记与推理 Key 不在 Gateway 日志、也不在数据库的任何一张表中（平台作用域逐表读取全部行）。
 	var dump strings.Builder
 	var tables []string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -244,7 +232,6 @@ func TestModelGatewayRealExternalUpstream(t *testing.T) {
 	for _, tbl := range tables {
 		_ = db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			var s string
-			// table names come from information_schema, not from input
 			if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(t::text, E'\n'), '') FROM `+pgx.Identifier{tbl}.Sanitize()+` t`).Scan(&s); err != nil {
 				return err
 			}

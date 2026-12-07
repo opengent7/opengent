@@ -41,8 +41,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// k8sHarness 让节点型 Provider 经真实的 Tunnel Hub 驱动 Operator（模式 A），Operator 在真实集群上调和实例，从集群侧观察
-// 结果（M2 U2 的 K8s 部分）。Operator 在测试进程中运行（集群外），因此测试为实例命名空间额外放行 Runtime Agent 端口的入站。
+// Operator 在集群外测试进程中运行，因此须为实例命名空间额外放行 Runtime Agent 端口入站。
 type k8sHarness struct {
 	p           lifecycle.Provider
 	kube        kubernetes.Interface
@@ -123,9 +122,6 @@ func TestProviderConformanceKubernetesOperator(t *testing.T) {
 	runK8sConformance(t, false)
 }
 
-// TestProviderConformanceKubernetesAPI 对模式 B（API 直连，D-060）运行同一套一致性测试（完成标准第 4 项）：集群内的
-// 隧道组件是以 TunnelOnly 运行的 Operator（只写期望状态、回报结果、连到实例），调和由控制面的 RunPlatformReconciler
-// 完成（与 K8sAPIRunner 相同），两者都在测试进程中运行。
 func TestProviderConformanceKubernetesAPI(t *testing.T) {
 	runK8sConformance(t, true)
 }
@@ -144,7 +140,7 @@ func runK8sConformance(t *testing.T, tunnelOnly bool) {
 	kube := kubernetes.NewForConfigOrDie(restCfg)
 	installCRD(t, restCfg)
 
-	// 测试 Runtime 镜像：OrbStack 的 K8s 与本机 Docker 共用镜像存储，固定 digest 的本地仓库引用不需要从集群拉取。
+	// OrbStack K8s 与本机 Docker 共用镜像存储，固定 digest 本地引用无需集群拉取。
 	cli, err := dockerclient.New(dockerclient.FromEnv)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +155,6 @@ func runK8sConformance(t *testing.T, tunnelOnly bool) {
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "conformance-k8s", "type": "kubernetes"}, bearer(w.adminA), h).str("id")
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
 
-	// Operator 的身份与选主放在一次性的命名空间中。
 	opNS := "og-conformance-" + strings.ToLower(ids.New(ids.Node)[len(ids.New(ids.Node))-8:])
 	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: opNS}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -207,7 +202,6 @@ func runK8sConformance(t *testing.T, tunnelOnly bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 模式 B 与生产一致：控制面先写入引导 Secret，再经隧道下发不带引导变量的 Ensure（k8s.APIBootstrap）。
 	p := &k8s.APIBootstrap{NodeProvider: node.New(lp.hub)}
 	if tunnelOnly {
 		admin, err := ctrlclient.New(rest.CopyConfig(restCfg), ctrlclient.Options{})
@@ -225,8 +219,6 @@ func runK8sConformance(t *testing.T, tunnelOnly bool) {
 	testBootstrapOnlyInSecret(t, harness, restCfg)
 }
 
-// testBootstrapOnlyInSecret（待确认第 199 项回归）：实例的引导变量只在引导 Secret 中，AgentInstance（含 managedFields）里
-// 没有它们；Secret 归 AgentInstance 所有，随实例删除。
 func testBootstrapOnlyInSecret(t *testing.T, h *k8sHarness, cfg *rest.Config) {
 	t.Helper()
 	ctx := context.Background()
@@ -269,8 +261,6 @@ func testBootstrapOnlyInSecret(t *testing.T, h *k8sHarness, cfg *rest.Config) {
 	})
 }
 
-// allowRuntimeAgentIngress 预先创建实例命名空间，并放行任意来源到 Runtime Agent 端口的入站（Operator 在集群外运行）。
-// NetworkPolicy 取并集，实例渲染出的策略不变。
 func allowRuntimeAgentIngress(t *testing.T, kube kubernetes.Interface, tenantID, projectID string) {
 	t.Helper()
 	ctx := context.Background()
@@ -302,7 +292,6 @@ func allowRuntimeAgentIngress(t *testing.T, kube kubernetes.Interface, tenantID,
 	}
 }
 
-// installCRD 安装 controller-gen 生成的 AgentInstance CRD（已存在时保留）。
 func installCRD(t *testing.T, cfg *rest.Config) {
 	t.Helper()
 	ctx := context.Background()
@@ -334,7 +323,6 @@ func installCRD(t *testing.T, cfg *rest.Config) {
 	})
 }
 
-// goarchOfDocker 返回本机 Docker 的 Go 架构名（测试 Runtime 镜像按它交叉编译）。
 func goarchOfDocker(t *testing.T, cli *dockerclient.Client) string {
 	t.Helper()
 	info, err := cli.Info(context.Background(), dockerclient.InfoOptions{})

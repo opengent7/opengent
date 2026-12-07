@@ -53,8 +53,7 @@ func TestManagedOnlyMergeConfig(t *testing.T) {
 func TestManagedOnlyDoesNotReportFailedConfigWrite(t *testing.T) {
 	e := Env{Home: t.TempDir(), Report: &Report{}}
 	require.NoError(t, os.WriteFile(e.Path("config.json"), []byte(`{"mcp":{"personal":{}}}`), 0o600))
-	// A directory at the temporary file path makes the atomic write fail reliably,
-	// including when the test runs as root.
+	// Directory at temp path makes atomic write fail reliably even when running as root.
 	require.NoError(t, os.Mkdir(e.Path("config.json.og-tmp"), 0o700))
 	err := MergeConfig(e, "config.json", "json", "state.json", Managed{Only: map[string]string{"mcp": "test-agent mcp"}})
 	require.Error(t, err)

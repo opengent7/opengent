@@ -40,7 +40,6 @@ func TestRenderNftables(t *testing.T) {
 	if strings.Contains(got, "fd00") {
 		t.Fatal("IPv6 pairs must be skipped")
 	}
-	// 没有放行对时不能出现空的 elements（nft 语法错误）。
 	if empty := RenderNftables(pool, nil); strings.Contains(empty, "elements") {
 		t.Fatalf("empty set rendered elements:\n%s", empty)
 	}
@@ -183,7 +182,6 @@ func TestHostFirewallApplyOnlyOnChange(t *testing.T) {
 	if runs != 1 {
 		t.Fatalf("unchanged rules applied %d times", runs)
 	}
-	// 失败后不记为已应用，下次重试。
 	fail = true
 	if err := f.Apply(ctx, nil); err == nil {
 		t.Fatal("expected error")
@@ -345,11 +343,9 @@ func TestHostFirewallRemoveIsIdempotentAndResetsState(t *testing.T) {
 	if err := f.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// 先声明再删除：表不存在时同样成功。
 	if got := scripts[len(scripts)-1]; got != "add table inet opengent\ndelete table inet opengent\n" {
 		t.Fatalf("remove script = %q", got)
 	}
-	// 删除后不再视为已初始化；之后的 Apply 会重新安装规则。
 	if err := f.Ensure(ctx); err == nil {
 		t.Fatal("Ensure after Remove must report an uninitialized firewall")
 	}

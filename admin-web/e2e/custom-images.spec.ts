@@ -114,7 +114,6 @@ test.describe("custom images", () => {
     await page.getByRole("tab", { name: "修订" }).click();
     await revision.getByRole("button", { name: "发布" }).click();
     dialog = page.getByRole("alertdialog", { name: "发布修订 1" });
-    // 生效方式默认取租户镜像策略（下次启动时切换），可在发布时单独选择。
     const rollout = dialog.getByRole("group", { name: "使用该镜像的实例何时换到新修订" });
     await expect(rollout.getByRole("button", { name: "下次启动时切换" })).toHaveAttribute(
       "aria-pressed",
@@ -148,7 +147,6 @@ test.describe("custom images", () => {
     ).toContainText("项目默认");
     await page.goto(`./t/acme/config/custom-images/${image.id}?tab=revisions`);
 
-    // 弃用后可以再次发布（恢复可用）。
     await page.getByRole("button", { name: "弃用" }).click();
     dialog = page.getByRole("alertdialog", { name: "弃用镜像？" });
     await dialog.getByRole("button", { name: "弃用" }).click();
@@ -158,7 +156,6 @@ test.describe("custom images", () => {
     );
     await expect(revision.getByRole("button", { name: "发布" })).toBeVisible();
 
-    // 弃用后项目默认镜像不再可选：项目的镜像标签提示，创建实例时跳过它。
     await page.goto("./t/acme/projects/prj_web?tab=images");
     await expect(page.getByText("配置的默认镜像已不可用")).toBeVisible();
     await expect(page.getByText("新实例默认使用：平台标准镜像")).toBeVisible();
@@ -253,12 +250,10 @@ test.describe("custom images", () => {
       default_custom_image_id: image.id,
     });
 
-    // 项目没有默认镜像时沿用租户默认。
     await page.goto("./t/acme/projects/prj_web?tab=images");
     await expect(page.getByText(`新实例默认使用：${image.name}`)).toBeVisible();
     await expect(page.getByText("项目没有设置默认镜像，沿用租户默认镜像。")).toBeVisible();
 
-    // 允许成员显式选择平台标准镜像：只提交改动的字段。
     await page.getByRole("switch", { name: "允许成员选择平台标准镜像" }).click();
     await page.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("镜像设置已保存")).toBeVisible();
@@ -282,7 +277,6 @@ test.describe("custom images", () => {
       images.writes.find((w) => w.key === "PUT /platform/image-build-settings")?.body,
     ).toMatchObject({ max_concurrent_per_tenant: 2, scan_min_block_severity: "HIGH" });
 
-    // 镜像开关：租户开关的平台限制、超级管理员权限与审计、节点镜像回收。
     await page
       .getByRole("group", { name: "在线验证频率下限" })
       .getByRole("button", { name: "每次构建" })
@@ -314,7 +308,6 @@ test.describe("custom images", () => {
       },
     });
 
-    // 跨租户构建队列：按状态分组筛选（同步到 URL），只显示元数据与错误码。
     seedBlockedImage(images);
     await page.getByRole("tab", { name: "构建队列" }).click();
     await expect(page).toHaveURL(/tab=queue/);
@@ -375,7 +368,6 @@ test.describe("custom images", () => {
   });
 
   test("project admins see why an instance fell back to the standard image", async ({ page }) => {
-    // 回退原因保存在实例上（image_warning），不能读审计日志的项目管理员也能看到。
     const state = await mockApi(page, { persona: "projectAdmin" });
     const images = await mockCustomImages(page);
     const { image } = seedBlockedImage(images);

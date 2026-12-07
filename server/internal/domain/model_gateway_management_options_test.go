@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// TestConnectionManagementOptions 覆盖第 179、180、182 项的连接选项：默认值是原有行为；非默认值只用于外部连接，对账的两项只用于 New API；
-// 取值不合法时带字段的错误。
 func TestConnectionManagementOptions(t *testing.T) {
 	def := DefaultConnectionManagementOptions()
 	if def.ReconcileQuotaPerUnit || def.ReconcileScope != ReconcileScopeBackendUser || !def.RotationDeleteOriginalKey {
@@ -49,7 +47,6 @@ func TestConnectionManagementOptions(t *testing.T) {
 	}
 }
 
-// TestQuotaToUSD 覆盖额度点数按 QuotaPerUnit 换算美元：New API 默认 500000 点为 1 美元；数量或 QuotaPerUnit 不可用时不换算。
 func TestQuotaToUSD(t *testing.T) {
 	for _, c := range []struct{ quota, qpu, want string }{
 		{"500000", "500000", "1"},
@@ -68,13 +65,11 @@ func TestQuotaToUSD(t *testing.T) {
 			t.Errorf("QuotaToUSD(%q, %q) = %q, want %q", c.quota, c.qpu, got, c.want)
 		}
 	}
-	// converted costs compare with the 1 % rule like Sub2API's
 	if !costMatches("0.0100", QuotaToUSD("5050", "500000")) || costMatches("0.0100", QuotaToUSD("5200", "500000")) {
 		t.Fatal("1 % rule on converted costs")
 	}
 }
 
-// TestCleanupCandidate 覆盖删除连接时的清理范围：只有 OpenGent 新建的、后端上可能还在的对象；管理员原有的 Key 从不在内。
 func TestCleanupCandidate(t *testing.T) {
 	for _, s := range []string{ManagedRefCreating, ManagedRefActive, ManagedRefRevoking, ManagedRefCleanupPending, ManagedRefDetached} {
 		if !CleanupCandidate(ManagedRefIssued, s) {

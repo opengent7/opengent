@@ -92,7 +92,6 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
 
 type CancelWaitingButtonProps = { tenant: string; operation: Operation };
 
-/** 取消正在等待容量的创建、重试、启动或唤醒（cancelOperation）；取消异步完成，请求后显示"正在取消"。 */
 function CancelWaitingButton({ tenant, operation }: CancelWaitingButtonProps) {
   const { t } = useTranslation("instances");
   const queryClient = useQueryClient();

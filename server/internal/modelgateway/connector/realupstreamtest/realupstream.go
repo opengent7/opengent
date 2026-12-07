@@ -1,11 +1,3 @@
-// Package realupstreamtest 是三个外部 connector 的真实上游推理验收（plan-model-gateway-plugins §10“三个外部插件兼容性”）
-// 的共用部分：读取真实模型供应商（只从 0600 文件读取，Key 只在内存中），按“模型家族 × 客户端协议 × 流式 × 协议转换位置”
-// 经 connector 调用真实后端，断言 200、回答非空、用量完整，并核对 connector 日志与调用结果（即账本的来源）中没有正文标记与 Key。
-//
-// 协议转换位置与 Host 的 candidateProtocol 一致：conversion=backend 时上游协议就是客户端协议（三个 connector 都声明三种协议），
-// 由后端转换；conversion=opengent 时上游协议是成员登记的协议，客户端协议不同时由 modelgateway/translate 转换。
-//
-// 只用于默认跳过的集成测试；所有输出都经 Redact，不写出任何 Key。
 package realupstreamtest
 
 import (
@@ -30,23 +22,17 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// EnvProviders 是真实模型供应商文件的路径（JSON 数组 {type, name, base_url, api_key, models}，权限必须是 0600）。
+// 真实供应商 JSON 数组文件路径，权限须为 0600。
 const EnvProviders = "OPENGENT_REAL_UPSTREAM_PROVIDERS"
 
-// 正文标记：系统提示、用户提示与要求模型回答的词。它们不能出现在 OpenGent 的日志与调用结果中。
 const (
-	// MarkerSystem 用于检测系统提示是否泄漏到日志与调用结果。
 	MarkerSystem = "OGREALSYSMARK"
-	// MarkerPrompt 用于检测用户提示是否泄漏到日志与调用结果。
 	MarkerPrompt = "OGREALPROMPTMARK"
-	// MarkerAnswer 用于检测模型回答是否泄漏到日志与调用结果。
 	MarkerAnswer = "OGREALANSWERZEBRA"
 )
 
-// Markers 是全部正文标记。
 var Markers = []string{MarkerSystem, MarkerPrompt, MarkerAnswer}
 
-// Provider 是一个真实模型供应商（type 为 openai 或 anthropic）。
 type Provider struct {
 	Type    string   `json:"type"`
 	Name    string   `json:"name"`
@@ -55,7 +41,6 @@ type Provider struct {
 	Models  []string `json:"models"`
 }
 
-// Providers 读取 EnvProviders 指向的文件；没有设置时跳过测试。Key 加入 Redact 的替换表。
 func Providers(t *testing.T) []Provider {
 	t.Helper()
 	p := os.Getenv(EnvProviders)
@@ -83,7 +68,6 @@ func Providers(t *testing.T) []Provider {
 	return out
 }
 
-// Of returns the first provider of type typ (openai / anthropic), or skips.
 func Of(t *testing.T, ps []Provider, typ string) Provider {
 	t.Helper()
 	for _, p := range ps {
@@ -95,7 +79,6 @@ func Of(t *testing.T, ps []Provider, typ string) Provider {
 	return Provider{}
 }
 
-// SecretFile reads a secret (a backend inference key) from a file the operator wrote with mode 0600.
 func SecretFile(t *testing.T, env string) string {
 	t.Helper()
 	p := os.Getenv(env)
@@ -116,7 +99,6 @@ var (
 	secrets   []string
 )
 
-// AddSecret adds a value Redact replaces (keys created during a test, such as a backend's inference token).
 func AddSecret(s string) {
 	if len(s) < 8 {
 		return
@@ -128,7 +110,7 @@ func AddSecret(s string) {
 	}
 }
 
-// Redact replaces every known secret, and the last 8 characters of each (vendors echo masked keys), in s.
+// 同时脱敏密钥原文与末 8 位（部分供应商会回显脱敏后的尾部）。
 func Redact(s string) string {
 	secretsMu.Lock()
 	defer secretsMu.Unlock()
@@ -139,47 +121,36 @@ func Redact(s string) string {
 	return s
 }
 
-// LeaksSecret reports whether s holds a known secret.
 func LeaksSecret(s string) bool { return Redact(s) != s }
 
-// Logs is a concurrency-safe buffer for the connector's slog output.
 type Logs struct {
 	mu  sync.Mutex
 	buf strings.Builder
 }
 
-// Write appends a log record while serializing concurrent logger writes.
 func (l *Logs) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.buf.Write(p)
 }
 
-// String returns the accumulated log text for leak assertions, synchronized with writes.
 func (l *Logs) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.buf.String()
 }
 
-// Logger returns a Debug-level JSON logger writing to l (the connector's Options.Logger).
 func (l *Logs) Logger() *slog.Logger {
 	return slog.New(slog.NewJSONHandler(l, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
-// Family is a backend model that reaches one real provider.
 type Family struct {
-	// Name labels the family in the results (anthropic / openai).
-	Name string
-	// Model is the backend's model name (the route member's backend model).
-	Model string
-	// Member is the protocol the route member registers (the upstream protocol under conversion=opengent).
+	Name   string
+	Model  string
 	Member wire.Protocol
-	// Key is the backend inference key this family is reached with (a Sub2API key belongs to one group).
-	Key string
+	Key    string
 }
 
-// ErrorCase is a deliberate error: the call must fail before the first byte with one of Want.
 type ErrorCase struct {
 	Name   string
 	Family Family
@@ -187,7 +158,6 @@ type ErrorCase struct {
 	Want   []modelgateway.ErrorClass
 }
 
-// Matrix is one backend's real-upstream run.
 type Matrix struct {
 	Backend  string
 	Plugin   modelgateway.Plugin
@@ -195,24 +165,15 @@ type Matrix struct {
 	Logs     *Logs
 	Families []Family
 	Errors   []ErrorCase
-	// Known are cells with a known backend defect ("<family>/client=<p>/stream=<b>/conversion=<c>" → why): the cell
-	// must end the way OpenGent handles that defect — a stream cut short (upstream_stream, usage not complete) —
-	// and is reported as KNOWN; if it passes instead, it is reported as PASS with a note to update the record.
-	Known map[string]string
-	// Timeout of one call; 0 is 3 minutes.
-	Timeout time.Duration
+	Known    map[string]string
+	Timeout  time.Duration
 }
 
-// Conversion locations (domain.GatewayConversion*).
 const (
-	// ConversionOpenGent selects protocol conversion inside the OpenGent gateway.
 	ConversionOpenGent = "opengent"
-	// ConversionBackend delegates protocol conversion to the external backend.
-	ConversionBackend = "backend"
+	ConversionBackend  = "backend"
 )
 
-// Run runs the matrix: every family × client protocol × stream × conversion, then the error cases, then the
-// leak checks over the connector's logs. It logs one result line per cell (PASS / KNOWN / FAIL) and returns the lines.
 func Run(t *testing.T, m Matrix) []string {
 	t.Helper()
 	timeout := m.Timeout
@@ -331,15 +292,12 @@ func call(ctx context.Context, m Matrix, f Family, model string, client, up wire
 	return w, res, err
 }
 
-// Path is the client protocol's inference path.
 func Path(p wire.Protocol) string {
 	return map[wire.Protocol]string{wire.Anthropic: "v1/messages", wire.Chat: "v1/chat/completions", wire.Responses: "v1/responses"}[p]
 }
 
 const instruction = "Reply with exactly one word: " + MarkerAnswer + ". " + MarkerPrompt
 
-// Body is a small request of protocol p carrying the content markers. The output budget leaves room for
-// models that think before they answer.
 func Body(p wire.Protocol, stream bool) []byte {
 	var v map[string]any
 	switch p {
@@ -363,7 +321,6 @@ func Body(p wire.Protocol, stream bool) []byte {
 	return b
 }
 
-// Answer extracts the answer text from a reply of the client's protocol (streaming or not).
 func Answer(p wire.Protocol, stream bool, body string) (string, error) {
 	if !stream {
 		var v struct {

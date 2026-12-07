@@ -30,8 +30,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// TestInstanceIdentityForNodeTargets 覆盖节点型目标的实例证书（M2 V1）：引导令牌不带隧道标记，Runtime Agent 经出站代理
-// （HTTP CONNECT）兑换证书并保存在 0700 目录；重启后从目录读取（令牌已失效）；证书属于别的实例或缺失时不能再用旧令牌。
 func TestInstanceIdentityForNodeTargets(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -60,7 +58,6 @@ func TestInstanceIdentityForNodeTargets(t *testing.T) {
 	if env[service.EnvTunnelToken] == "" || env[service.EnvInstanceTunnel] != "" || env[service.EnvTunnelHub] != "" {
 		t.Fatalf("node target bootstrap env: %v", env)
 	}
-	// 未配置注册地址时返回可识别的错误，节点型目标据此跳过（实例照常启动）。
 	if _, err := service.NewInstanceTunnelService(db, clock.Real{}, service.InstallInfo{}, discard).
 		BootstrapEnv(ctx, sqlc.AgentInstance{ID: instID, TenantID: w.tenantA}, false); err == nil {
 		t.Fatal("bootstrap without an enrollment address must fail")
@@ -101,7 +98,6 @@ func TestInstanceIdentityForNodeTargets(t *testing.T) {
 		}
 	}
 
-	// Runtime Agent 重启：从目录读取，不再兑换令牌（令牌已用）。
 	before := connects.Load()
 	again, err := runtimeagent.LoadOrEnrollIdentity(ectx, cfg)
 	if err != nil {
@@ -110,14 +106,12 @@ func TestInstanceIdentityForNodeTargets(t *testing.T) {
 	if c2, _ := again.Certificate(); c2.Leaf.SerialNumber.Cmp(crt.Leaf.SerialNumber) != 0 || connects.Load() != before {
 		t.Fatal("a restarted runtime agent must reuse the saved certificate")
 	}
-	// 证书不属于本实例时不使用；已用的令牌不能再换证书。
 	other := cfg
 	other.InstanceID = ids.New(ids.Instance)
 	if _, err := runtimeagent.LoadOrEnrollIdentity(ectx, other); err == nil {
 		t.Fatal("a certificate of another instance was accepted")
 	}
 
-	// 恢复时重新创建容器的沙箱（M2 U6）：证书没了、环境变量里的令牌已用过，驱动补发的令牌文件优先；兑换后删除。
 	for _, f := range []string{"instance.pem", "instance-key.pem"} {
 		_ = os.Remove(filepath.Join(dir, f))
 	}
@@ -140,7 +134,6 @@ func TestInstanceIdentityForNodeTargets(t *testing.T) {
 	}
 }
 
-// startConnectProxy 启动一个只支持 CONNECT 的 HTTP 代理（出站代理的替身），返回地址与 CONNECT 次数。
 func startConnectProxy(t *testing.T) (string, *atomic.Int32) {
 	t.Helper()
 	var n atomic.Int32
@@ -174,8 +167,6 @@ func startConnectProxy(t *testing.T) (string, *atomic.Int32) {
 	return lis.Addr().String(), &n
 }
 
-// TestCredentialSubstitution 覆盖模型凭据代换端点（M2 V2，D-057）：实例以兑换到的实例证书访问 Gateway 的代换端点，
-// 供应商收到真实 Key；实例停止、证书被取代、供应商不允许该项目、证书不属于实例时拒绝；节点型实例经端点续期证书。
 func TestCredentialSubstitution(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -228,7 +219,6 @@ func TestCredentialSubstitution(t *testing.T) {
 	}
 	inst, identity := newInstance(w.p1)
 
-	// 代换端点：与 Gateway 相同的组装（主密钥、平台 CA、实例证书 mTLS）。
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -236,9 +226,8 @@ func TestCredentialSubstitution(t *testing.T) {
 	addr := lis.Addr().String()
 	_ = lis.Close()
 	gcfg := &config.Gateway{
-		Tunnel:  config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
-		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
-		// 模型网关插件开启（M6 L 阶段 1 骨架）：`/m/` 与 `/p/` 共用监听与实例证书鉴权。
+		Tunnel:       config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
+		Secrets:      config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
 		ModelGateway: config.ModelGateway{Enabled: true},
 	}
 	stop, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
@@ -280,7 +269,6 @@ func TestCredentialSubstitution(t *testing.T) {
 	if got := <-seen; got != "/v1/chat/completions Bearer "+key+" " {
 		t.Fatalf("upstream saw %q", got)
 	}
-	// 供应商不存在、不允许实例所在项目。
 	if s := call(identity, "mdp_01j9z3k6x8q2w5e7r9t1y3u5i7"); s != http.StatusForbidden {
 		t.Fatalf("unknown provider: %d", s)
 	}
@@ -288,7 +276,6 @@ func TestCredentialSubstitution(t *testing.T) {
 	if s := call(other, providerID); s != http.StatusForbidden {
 		t.Fatalf("provider not allowed in the project: %d", s)
 	}
-	// 模型请求账本（M6 L 阶段 0）：成功与拒绝都记一条事件，归属实例所有者、项目与 target_scope；未找到供应商时 provider_id 为空。
 	ledger := func(instanceID string) []string {
 		t.Helper()
 		var out []string
@@ -316,7 +303,6 @@ func TestCredentialSubstitution(t *testing.T) {
 	if got := ledger(otherID)[0]; got != "denied|denied|403|"+providerID+"|"+memberID+"|"+w.p2+"|tenant|chat_completions|POST|unknown" {
 		t.Fatalf("denied event: %s", got)
 	}
-	// 账本没有正文、请求头或完整路径的列。
 	var leaky []string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT column_name::text FROM information_schema.columns
@@ -331,8 +317,6 @@ func TestCredentialSubstitution(t *testing.T) {
 		t.Fatalf("ledger columns that could carry content: %v %v", leaky, err)
 	}
 
-	// 模型网关路径（M6 L，D-077）：同一实例证书鉴权；请求的模型不是已发布的路由组时 404，未开放的协议 404（不记账）；账本
-	// 路径类别为 model_gateway，没有供应商（路由与调用见 model_gateway_route_integration_test.go）。
 	if s := callPath(identity, "/m/anthropic/v1/messages"); s != http.StatusNotFound {
 		t.Fatalf("model gateway: %d", s)
 	}
@@ -345,10 +329,8 @@ func TestCredentialSubstitution(t *testing.T) {
 		t.Fatalf("ledger with the model gateway:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantLedger, "\n"))
 	}
 
-	// 续期：新证书可用，旧证书立即失效。
 	oldClient, _ := identity.CredentialClient("localhost", "")
 	before, _ := identity.Certificate()
-	// Runtime Agent 的 RenewLoop 在剩余三分之一有效期时调用同一端点。
 	_, csr, _ := pki.NewKeyAndCSR(inst)
 	resp, err := oldClient.Post("https://"+addr+"/v1/certificate", "application/pkcs10", bytes.NewReader(csr))
 	if err != nil {
@@ -365,7 +347,6 @@ func TestCredentialSubstitution(t *testing.T) {
 		t.Fatalf("the model gateway must reject a replaced certificate: %d", s)
 	}
 
-	// 实例停止后立即拒绝。
 	_, fresh := newInstance(w.p1)
 	if s := call(fresh, providerID); s != http.StatusOK {
 		t.Fatalf("fresh instance: %d", s)
@@ -385,8 +366,6 @@ func TestCredentialSubstitution(t *testing.T) {
 	}
 }
 
-// TestInstanceConfigSubstitutesModelKeys 覆盖控制面的代换选择（M2 V3，D-057）：Runtime Agent 报告代换就绪时模型供应商
-// 不带 Key 下发（也不记 useModelProviderKeys），尚未就绪时等待；旧版 Runtime（不报告）照常直接注入。
 func TestInstanceConfigSubstitutesModelKeys(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -402,7 +381,6 @@ func TestInstanceConfigSubstitutesModelKeys(t *testing.T) {
 	providerID := r.str("id")
 	f, _, _ := lp.setupFakeNode(t)
 
-	// 代换未就绪：实例停在启动中，不下发配置。
 	f.rt.credentialProxy.Store(runtimeagent.CredentialProxyPending)
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "subst", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -421,7 +399,6 @@ func TestInstanceConfigSubstitutesModelKeys(t *testing.T) {
 		t.Fatal("substituted keys are not delivered and must not be audited as used")
 	}
 
-	// 旧版 Runtime：直接注入。
 	f.rt.credentialProxy.Store("")
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "direct", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")

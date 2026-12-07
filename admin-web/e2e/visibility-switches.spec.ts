@@ -3,7 +3,6 @@ import { expect, test } from "@playwright/test";
 import { mockApi } from "./mockApi";
 import { mockVisibilitySwitches } from "./mockVisibilitySwitches";
 
-// 可见范围、实例日志与模型供应商状态的管理开关（第 197、198、228、233 项）。
 test.describe("visibility, log and provider test switches", () => {
   test("tenant admin hides tenant egress rules and machines from members", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });

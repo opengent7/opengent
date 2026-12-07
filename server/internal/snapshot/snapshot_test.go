@@ -17,12 +17,11 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// fixture 建立一个带各种文件类型的家目录与工作区。
 func fixture(t *testing.T) Roots {
 	t.Helper()
 	base := t.TempDir()
 	home, ws := filepath.Join(base, "home"), filepath.Join(base, "workspace")
-	big := make([]byte, 3*ChunkSize+12345) // 跨多个加密块
+	big := make([]byte, 3*ChunkSize+12345)
 	_, _ = rand.Read(big)
 	mtime := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	must := func(err error) {
@@ -44,12 +43,11 @@ func fixture(t *testing.T) Roots {
 	must(os.MkdirAll(filepath.Join(ws, "readonly"), 0o755))
 	must(os.WriteFile(filepath.Join(ws, "readonly", "keep.txt"), []byte("ro"), 0o444))
 	must(os.Chmod(filepath.Join(ws, "readonly"), 0o555))
-	must(syscall.Mkfifo(filepath.Join(ws, "fifo"), 0o600)) // 不打包
+	must(syscall.Mkfifo(filepath.Join(ws, "fifo"), 0o600))
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(ws, "readonly"), 0o755) })
 	return Roots{"home": home, "workspace": ws}
 }
 
-// seal 打包、加密并切段，返回段内容。
 func seal(t *testing.T, roots Roots, key []byte, id string, segment int) [][]byte {
 	t.Helper()
 	var segs [][]byte
@@ -104,7 +102,6 @@ func TestRoundTrip(t *testing.T) {
 	if len(segs) < 2 {
 		t.Fatalf("expected several segments, got %d", len(segs))
 	}
-	// 对象存储中只有密文：任何段都不包含明文中的标记内容。
 	for _, s := range segs {
 		if bytes.Contains(s, []byte("sqlite-bytes")) || bytes.Contains(s, []byte("export X=1")) {
 			t.Fatal("plaintext found in an uploaded segment")
@@ -122,7 +119,6 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// compareTrees 比较内容、权限、符号链接目标与普通文件的修改时间。
 func compareTrees(t *testing.T, want, got string) {
 	t.Helper()
 	err := filepath.WalkDir(want, func(p string, d fs.DirEntry, err error) error {
@@ -272,7 +268,6 @@ func TestEmptyTreesAndEmptyStream(t *testing.T) {
 	}
 }
 
-// unsafeArchive 生成只含给定 tar 项的压缩流。
 func unsafeArchive(t *testing.T, entries ...*tar.Header) io.Reader {
 	t.Helper()
 	var buf bytes.Buffer
@@ -318,7 +313,6 @@ func TestUnpackRejectsUnsafeEntries(t *testing.T) {
 			}
 		})
 	}
-	// setuid / setgid 位被去掉。
 	base := t.TempDir()
 	roots := Roots{"home": filepath.Join(base, "home"), "workspace": filepath.Join(base, "workspace")}
 	for _, d := range roots {

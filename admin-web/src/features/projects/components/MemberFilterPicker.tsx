@@ -15,13 +15,11 @@ type MemberFilterPickerProps = {
   allLabel: string;
   value?: string;
   onChange: (value: string | undefined) => void;
-  /** 固定在成员之前的选项（例如审计的"系统"）；只在没有输入搜索词时显示。 */
   extraOptions?: SearchPickerOption[];
   disabled?: boolean;
   className?: string;
 };
 
-/** 列表工具栏的成员筛选：按姓名或邮箱在服务端搜索，不拉取租户的全部成员；第一项是"全部"（值为 undefined）。 */
 export function MemberFilterPicker({
   tenant,
   label,

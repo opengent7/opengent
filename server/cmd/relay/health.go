@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// runHealth 请求本机指标端口的 /healthz，供容器健康检查使用（distroless 镜像中没有 shell 与 curl）。
-// 只有至少一条连接器会话时返回 nil；addr 是 listen.metrics 在本机可访问的地址。
 func runHealth(ctx context.Context, addr string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

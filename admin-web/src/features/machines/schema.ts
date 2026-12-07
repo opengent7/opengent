@@ -12,7 +12,6 @@ const validationKey = {
 /** 经 SSH 安装表单；凭据字段只校验是否存在，不修改其原始内容。 */
 export const sshInstallSchema = z
   .object({
-    // 与后端 SSHInstallInput.validate 一致：主机不含空白、/ 与 @，用户名不含空白、@ 与 :。
     host: z
       .string()
       .trim()
@@ -60,7 +59,6 @@ export const sshInstallSchema = z
 export type SSHInstallFormValues = z.infer<typeof sshInstallSchema>;
 export type SSHInstallRequest = components["schemas"]["SSHInstallRequest"];
 
-/** 把已校验的表单值转换为 SDK 请求，并排除未选择的凭据字段。 */
 export function sshInstallBody(value: SSHInstallFormValues): SSHInstallRequest {
   const fingerprint = value.host_key_fingerprint.trim();
   const body: SSHInstallRequest = {

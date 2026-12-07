@@ -1,11 +1,5 @@
 // 来源：yetone/magpie internal/gateway/chat.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），以及
 // chattidy.go 的 partsText 与 noReasoning。
-// OpenGent 改动（D-078）：只保留跨协议编解码——parseChat、buildChat、pairToolMessages、chatDecoder、chatEncoder、
-// renderChat；去掉 Gemini（thought signature、thinking_config、extra_content）、MiniMax 的 <think> 回写、Cursor /
-// OpenRouter / Command Code 等按客户端或插件的分支与续写（prefill）；chatEncoder 的时间改为注入的 pkg/clock；
-// 解析错误改为固定哨兵错误；错误事件不读取、不回显上游的 error.message；合入 4164d7ba7（官方 Moonshot/Kimi 推理回放）、
-// 91dfeb071（后置 system 保持在原轮次）、d74754970（工具调用间 system 后移）、e1d4dca96（<thinking> 块）、
-// 2aea68921（reasoning_text）、7eae1c653（重复 id/name 跨 index 续接）、df26923a1 / cbc9dd7f0 / ab60a229c（用量）。
 
 package translate
 
@@ -24,8 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
-
-// OpenAI Chat Completions
 
 type cToolCall struct {
 	Index    *int   `json:"index,omitempty"`
@@ -98,8 +90,7 @@ func parseChat(body []byte) (*Request, error) {
 		switch m.Role {
 		case "system", "developer":
 			if replied {
-				// Keep late system/developer reminders in place so the cached
-				// top-level system prefix is not rewritten every turn (91dfeb071).
+				// Keep late system/developer reminders in place so the cached top-level system prefix is not rewritten every turn.
 				if t := stringOrText(m.Content); t != "" {
 					r.Messages = append(r.Messages, Message{Role: m.Role, Parts: []Part{{Kind: Text, Text: t}}})
 				}
@@ -153,7 +144,6 @@ func parseChat(body []byte) (*Request, error) {
 	return r, nil
 }
 
-// chatParts reads a message's content: a string, or an array of parts.
 func chatParts(raw json.RawMessage) []Part {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -191,9 +181,7 @@ func chatParts(raw json.RawMessage) []Part {
 	return out
 }
 
-// chatFile is a Chat Completions file part (a PDF, say) as a file of the
-// request's, which the other APIs are told of (attachmentText), rather than
-// left out for the model to answer as if it had read it (#934).
+// 保留文件附件到中间表示，避免跨协议静默丢弃导致模型假装已读。
 func chatFile(data, id, name string) (Part, bool) {
 	mt, _, _ := strings.Cut(mime.TypeByExtension(strings.ToLower(path.Ext(name))), ";")
 	switch {
@@ -210,7 +198,6 @@ func chatFile(data, id, name string) (Part, bool) {
 	return Part{}, false
 }
 
-// imagePart reads a data: URL into an inline image, or keeps the URL.
 func imagePart(u string) Part {
 	if strings.HasPrefix(u, "data:") {
 		if meta, data, ok := strings.Cut(strings.TrimPrefix(u, "data:"), ","); ok {
@@ -228,18 +215,14 @@ func dataURL(p Part) string {
 	return "data:" + p.MediaType + ";base64," + p.Data
 }
 
-// noReasoning is the reasoning_content of a tool call made with no thinking,
-// for an upstream that wants every one back: a space, as an empty one may be
-// left out by a relay.
+// 必须为单个空格而非空串：避免中转省略空 reasoning_content 导致严格上游拒收。
 const noReasoning = " "
 
-// chatReplaysReasoning is whether a Chat upstream wants a turn's reasoning
-// back in reasoning_content: DeepSeek's models wherever they are served (#388).
+// DeepSeek 系列模型（不论托管方）要求在工具调用轮回传 reasoning_content。
 func chatReplaysReasoning(host, model string) bool {
 	return strings.Contains(host, "deepseek") || strings.Contains(strings.ToLower(model), "deepseek") || kimiOfficialHost(host)
 }
 
-// kimiOfficialHost matches the four official Moonshot/Kimi API hosts (4164d7ba7).
 func kimiOfficialHost(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
 	if name, port, err := net.SplitHostPort(h); err == nil {
@@ -260,19 +243,13 @@ func kimiOfficialHost(host string) bool {
 	}
 }
 
-// buildChat renders a request for a Chat Completions upstream. host is the
-// upstream's host (only for the vendor differences that depend on it);
-// rejectTemp leaves the sampling parameters out.
 func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 	var msgs []map[string]any
 	if r.System != "" {
 		msgs = append(msgs, map[string]any{"role": "system", "content": r.System})
 	}
 	replay := chatReplaysReasoning(host, model)
-	// A tool message holds text only, so the images tools returned go to
-	// the model in a user message after the tool messages, as the start of
-	// the user's own message when one comes next: some models' chat
-	// templates turn away two user messages in a row.
+	// Chat tool 消息仅支持文本，工具返回的图片并入紧随其后的 user 消息（避免连续两条 user 触发模板报错）。
 	names := map[string]string{}
 	var seen []map[string]any
 	seeLater := func(p Part) {
@@ -328,8 +305,7 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 			if think != "" && replay {
 				am["reasoning_content"] = think
 			} else if replay && len(calls) > 0 {
-				// a tool call with no thinking (another model's turn), which
-				// DeepSeek turns the whole request away for (#1462)
+				// 跨模型切入的无思考工具调用若缺 reasoning_content，DeepSeek 会拒绝整条请求。
 				am["reasoning_content"] = noReasoning
 			}
 			msgs = append(msgs, am)
@@ -361,9 +337,7 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 			}
 			content, plain = nil, true
 		}
-		// A turn's tool results all go ahead of its own text and images: a
-		// tool message must immediately follow the assistant message whose
-		// tool_calls it answers.
+		// tool 消息必须紧跟对应 assistant tool_calls，故须排在本轮用户文本/图片之前。
 		var tools []map[string]any
 		for _, p := range m.Parts {
 			switch p.Kind {
@@ -420,7 +394,6 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 	if len(r.Stop) > 0 {
 		out["stop"] = r.Stop
 	}
-	// OpenGent: only a level the model's family takes (effort.go)
 	fam := openAIEffortFamily(model)
 	if r.ThinkOff && r.Effort == "" {
 		if fam.off != "" {
@@ -458,26 +431,15 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 	return marshal(out)
 }
 
-// pairToolMessages mends the tool exchange of a Chat request's messages
-// for upstreams that validate it strictly (Kimi answers a mismatch with
-// 400 "tool_call_id is not found"):
-//
-//   - the tool messages answering an assistant's tool_calls go in the
-//     calls' order (an agent returns parallel results out of order);
-//   - a second answer to the same call is dropped: the first answer stands;
-//   - a tool message answering no pending call becomes a user message, so
-//     the result survives with no made-up call and no id used twice;
-//   - a call left unanswered gets a synthetic error result, so the turn
-//     can go on (an interrupted turn leaves its call pending);
-//   - an assistant message with nothing in it is dropped inside a pending
-//     exchange, where it would sit between calls and their answers.
+// 修复 Chat 工具调用序列以通过严格校验（如 Kimi 400 tool_call_id is not found）：按调用顺序排 tool 消息、重复应答取首个、
+// 孤儿应答转 user、未应答补合成错误，并丢弃交互期间的空 assistant 消息。
 func pairToolMessages(msgs []map[string]any) []map[string]any {
 	out := make([]map[string]any, 0, len(msgs))
-	var pending []string          // calls of the last assistant message with tool_calls
-	order := map[string]int{}     // a pending call's place among them
-	answered := map[string]bool{} // pending calls a tool message answered
-	var tools []map[string]any    // answers to pending, held for sorting
-	var held []map[string]any     // system/developer messages between calls and their results (d74754970)
+	var pending []string
+	order := map[string]int{}
+	answered := map[string]bool{}
+	var tools []map[string]any
+	var held []map[string]any
 
 	flushTools := func() {
 		if len(tools) == 0 {
@@ -503,9 +465,7 @@ func pairToolMessages(msgs []map[string]any) []map[string]any {
 		held = nil
 		pending, order, answered = nil, map[string]int{}, map[string]bool{}
 	}
-	// toolAsUser turns a tool message that answers no pending call into a
-	// user message carrying its result. A user message just emitted takes
-	// the text in, so two user messages never stand in a row.
+	// 孤儿 tool 结果合并到前一条 user 消息，避免连续两条 user 消息。
 	toolAsUser := func(m map[string]any) {
 		text, _ := m["content"].(string)
 		if strings.TrimSpace(text) == "" {
@@ -547,14 +507,12 @@ func pairToolMessages(msgs []map[string]any) []map[string]any {
 				continue
 			}
 			if answered[id] {
-				continue // a second answer: the first stands
+				continue
 			}
 			answered[id] = true
 			tools = append(tools, m)
 		case "system", "developer":
 			if len(pending) > 0 {
-				// System/developer message between calls and their tool results
-				// moves after the tool results (d74754970).
 				held = append(held, m)
 				continue
 			}
@@ -568,14 +526,11 @@ func pairToolMessages(msgs []map[string]any) []map[string]any {
 	return out
 }
 
-// toolMsgID is a tool message's tool_call_id.
 func toolMsgID(m map[string]any) string {
 	id, _ := m["tool_call_id"].(string)
 	return id
 }
 
-// emptyAssistant reports whether an assistant message carries nothing:
-// no text, no tool calls, no reasoning.
 func emptyAssistant(m map[string]any) bool {
 	if calls, ok := m["tool_calls"].([]map[string]any); ok && len(calls) > 0 {
 		return false
@@ -651,33 +606,24 @@ func (u Usage) chat() map[string]any {
 	}
 }
 
-// chatDecoder turns a Chat Completions stream into events. Tool calls come
-// as indexed fragments; it tracks which one is open.
 type chatDecoder struct {
 	started  bool
-	tool     int    // index of the open tool call, -1 for none
-	toolID   string // id of the open tool call, as some relays repeat it on every fragment
-	toolName string // name of the open tool call (7eae1c653)
-	choice   string // index of the first choice seen; an empty string means none yet
+	tool     int
+	toolID   string // 部分中转会在每个分片重复发送 tool call id
+	toolName string
+	choice   string
 	prompt   promptCount
-	// Open models served without a reasoning parser (and MiniMax's Chat API,
-	// #1267) give their thinking in the text as a leading <think>…</think>:
-	// lead holds the text while it could still be such a tag's start,
-	// thought is being inside one, and thoughtClose is the tag that ends it
+	// 无推理剖析器的开源模型与 MiniMax Chat 在正文开头输出 <think>…</think>，用 lead/thought 状态机拆分。
 	lead         string
 	thought      bool
 	thoughtClose string
-	past         bool // the reply's text has begun; no tag is looked for now
+	past         bool
 }
 
 const leadSpace = " \t\r\n"
 
-// thoughtTags are the tags a leading block of thinking comes between in a
-// Chat reply's text, by its opening tag (e1d4dca96 adds <thinking>).
 var thoughtTags = map[string]string{"<thought>": "</thought>", "<thinking>": "</thinking>", "<think>": "</think>"}
 
-// text sends a piece of the reply's text, a leading <thought>, <thinking> or <think>
-// block of it as thinking.
 func (d *chatDecoder) text(s string, emit func(Event)) {
 	if !d.past && !d.thought {
 		d.lead += s
@@ -732,7 +678,6 @@ func (d *chatDecoder) text(s string, emit func(Event)) {
 	}
 }
 
-// end gives back what text was held to see whether a tag began.
 func (d *chatDecoder) end(emit func(Event)) {
 	if d.lead == "" {
 		return
@@ -771,7 +716,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		return nil
 	}
 	if len(ch.Error) > 0 && string(ch.Error) != "null" {
-		// OpenGent: the upstream's error text is not read (D-078)
+		// upstream error text is not read or echoed
 		emit(Event{Kind: KError})
 		return nil
 	}
@@ -780,9 +725,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		emit(Event{Kind: KStart, MsgID: ch.ID, Model: ch.Model})
 	}
 	for _, c := range ch.Choices {
-		// Translation has one reply: lock onto the first readable choice
-		// index. A missing, null, or malformed index says nothing about
-		// which choice this chunk belongs to, so it cannot select or reject one.
+		// 锁定首个有效 choice 索引；缺失/null/畸形索引既不锁定也不丢弃分片。
 		if index, ok := chatChoiceIndex(c.Index); ok {
 			if d.choice == "" {
 				d.choice = index
@@ -798,7 +741,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		if t == "" {
 			t = c.Delta.ReasoningText
 		}
-		// Mistral's content may be typed parts, its thinking among them (#483)
+		// Mistral 的 content 可能为类型化分片数组（含 thinking）。
 		var content string
 		if txt, think, ok := partsText(c.Delta.Content); ok {
 			t += think
@@ -820,9 +763,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 			if tc.Index != nil {
 				idx = *tc.Index
 			}
-			// A delta repeating the currently open call's id and name at a new
-			// index continues that same call (7eae1c653); otherwise a new id or
-			// a new index starts the next one.
+			// 中转在新 index 重复当前 call 的 id+name 时继续同一调用，否则开启新调用。
 			if d.tool >= 0 && idx != d.tool && tc.ID != "" && tc.ID == d.toolID && tc.Function.Name == d.toolName {
 				d.tool = idx
 			} else if idx != d.tool || (tc.ID != "" && tc.ID != d.toolID) {
@@ -844,9 +785,6 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 	return nil
 }
 
-// partsText reads a content that is an array of typed parts: its text,
-// and the text of its thinking parts. ok is false for any other content,
-// a string or null.
 func partsText(raw json.RawMessage) (text, think string, ok bool) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || raw[0] != '[' {
@@ -866,7 +804,6 @@ func partsText(raw json.RawMessage) (text, think string, ok bool) {
 		case "text":
 			tb.WriteString(p.Text)
 		case "thinking":
-			// Mistral's is a list of text parts; a plain string is taken too
 			var s string
 			if json.Unmarshal(p.Thinking, &s) == nil {
 				kb.WriteString(s)
@@ -884,9 +821,7 @@ func partsText(raw json.RawMessage) (text, think string, ok bool) {
 	return tb.String(), kb.String(), true
 }
 
-// chatChoiceIndex accepts numeric indexes and numeric strings without
-// changing how a missing or unreadable index is handled. JSON numbers such
-// as 1.0 and 1 are the same choice.
+// 兼容字符串索引与等价数值（如 1.0 与 1），非法或缺失返回 false。
 func chatChoiceIndex(raw json.RawMessage) (string, bool) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", false
@@ -937,7 +872,6 @@ func stopToChat(s string) string {
 	return "stop"
 }
 
-// chatEncoder writes events as a Chat Completions stream.
 type chatEncoder struct {
 	w       *wire.SSEWriter
 	clk     clock.Clock
@@ -1014,14 +948,12 @@ func (e *chatEncoder) event(ev Event) {
 			}}}, nil, nil)
 		}
 	case KError:
-		// OpenGent's own fixed text: the upstream's error is not passed on (D-078)
+		// fixed error text: upstream error body is never passed on
 		e.w.Event("", map[string]any{"error": map[string]any{"message": errorEventText(ev), "type": "api_error"}})
 	}
 	e.col.add(ev)
 }
 
-// keepalive is an SSE comment, as OpenAI-compatible servers keep a Chat
-// Completions stream alive; its readers skip one.
 func (e *chatEncoder) keepalive() { e.w.Comment("keepalive") }
 
 func (e *chatEncoder) finish() {
@@ -1034,7 +966,6 @@ func (e *chatEncoder) finish() {
 	e.w.Event("", "[DONE]")
 }
 
-// renderChat is the non-streaming reply.
 func renderChat(res Result, model string, clk clock.Clock) []byte {
 	msg := map[string]any{"role": "assistant", "content": nil}
 	var calls []map[string]any

@@ -65,13 +65,6 @@ type RouteGroupEditorSheetProps = {
   onSaved?: (group: RouteGroup) => void;
 };
 
-/**
- * Unified Magpie-style Route Group Editor (D-124):
- * combines group metadata, inline searchable member builder (enabled toggle, reorder, weight share,
- * per-member reasoning effort, manual pick), all 11 routing strategies with live hints,
- * visual content routing rules, collapsible Advanced controls (Stays / Rate limited / Slow to start /
- * Every member busy / Projects), and 1-click "Save & Publish" or "Save Draft Only".
- */
 export function RouteGroupEditorSheet({
   tenant,
   initial,
@@ -250,7 +243,6 @@ export function RouteGroupEditorSheet({
               />
             ) : null}
 
-            {/* Basic Identity */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="mrg-ed-name">{t("modelGateway:routeGroups.fields.name")}</Label>
@@ -296,7 +288,6 @@ export function RouteGroupEditorSheet({
               />
             </div>
 
-            {/* Routing Mode (all 11 Magpie strategies + live 1-line hint) */}
             <div className="flex flex-col gap-2">
               <Label>{t("modelGateway:routeEditor.routingMode")}</Label>
               <ToggleGroup
@@ -326,7 +317,6 @@ export function RouteGroupEditorSheet({
               </p>
             </div>
 
-            {/* Members Section */}
             <div className="flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
                 <Label>
@@ -519,7 +509,6 @@ export function RouteGroupEditorSheet({
               )}
             </div>
 
-            {/* Content Routing Rules */}
             <div className="border-t pt-4">
               {strategy === "manual" ? (
                 <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
@@ -536,7 +525,6 @@ export function RouteGroupEditorSheet({
               )}
             </div>
 
-            {/* Collapsible Advanced Controls (Magpie Stays / Rate limited / Slow to start / Patience / Projects) */}
             <div className="border-t pt-3">
               <button
                 type="button"
@@ -553,7 +541,6 @@ export function RouteGroupEditorSheet({
 
               {showAdvanced ? (
                 <div className="mt-3 flex flex-col gap-5 rounded-lg border bg-muted/15 p-4">
-                  {/* Affinity / Stays */}
                   <div className="flex flex-col gap-1.5">
                     <Label className="text-xs">{t("modelGateway:affinity.label")}</Label>
                     <ToggleGroup
@@ -578,7 +565,6 @@ export function RouteGroupEditorSheet({
                     </p>
                   </div>
 
-                  {/* Rate-limited sink mode (hidden for rotate/weighted/manual like Magpie) */}
                   {sinkable ? (
                     <div className="flex flex-col gap-1.5">
                       <Label className="text-xs">{t("modelGateway:sink.label")}</Label>
@@ -604,7 +590,6 @@ export function RouteGroupEditorSheet({
                     </div>
                   ) : null}
 
-                  {/* Slow to start (First-token timeout) */}
                   <div className="flex flex-col gap-1.5">
                     <Label className="text-xs">{t("modelGateway:firstToken.label")}</Label>
                     <div className="flex flex-wrap items-center gap-2">
@@ -656,7 +641,6 @@ export function RouteGroupEditorSheet({
                     </p>
                   </div>
 
-                  {/* Every member busy (Patience) */}
                   <div className="flex flex-col gap-1.5">
                     <Label className="text-xs">{t("modelGateway:patience.label")}</Label>
                     <div className="flex flex-wrap items-center gap-2">
@@ -708,7 +692,6 @@ export function RouteGroupEditorSheet({
                     </p>
                   </div>
 
-                  {/* Allowed projects */}
                   <div className="flex flex-col gap-1.5 border-t pt-3">
                     <Label className="text-xs">{t("modelGateway:projects.title")}</Label>
                     <ProjectScopePicker
@@ -725,7 +708,6 @@ export function RouteGroupEditorSheet({
           </div>
         </div>
 
-        {/* Sticky Footer: Save draft only + primary Save & Publish */}
         <SheetFooter className="flex-row items-center justify-end gap-2 border-t px-6 py-3.5">
           <Button
             type="button"

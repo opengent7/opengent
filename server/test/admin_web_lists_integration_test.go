@@ -1,7 +1,5 @@
 //go:build integration
 
-// Admin Web 大列表与入口相关接口的集成测试：实例状态计数（getInstanceStats）、租户与租户成员的服务端搜索（q），
-// 项目成员的分页与搜索，以及 /me 中的 manages_projects。
 package test
 
 import (
@@ -60,13 +58,11 @@ func TestInstanceStats(t *testing.T) {
 		r := stats(token, w.slugA)
 		expect(t, r, http.StatusOK, "")
 		byState := r.body["by_state"].(map[string]any)
-		// 已清除的实例不计入；其他租户的实例不计入；没有实例的状态不出现。
 		if r.body["total"] != float64(4) || byState["running"] != float64(2) || byState["stopped"] != float64(1) ||
 			byState["failed"] != float64(1) || len(byState) != 3 {
 			t.Fatalf("instance stats: %v", r.body)
 		}
 	}
-	// 只有能看到全租户实例的角色可以调用；跨租户 404；未认证 401。
 	expect(t, stats(w.memberA, w.slugA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, stats(w.auditorA, w.slugA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, stats(w.memberB, w.slugA), http.StatusNotFound, "NOT_FOUND")
@@ -93,7 +89,6 @@ func TestTenantSearch(t *testing.T) {
 		return out
 	}
 
-	// 按 slug 或名称（不区分大小写）匹配。
 	for _, q := range []string{w.slugA, "ACME-"} {
 		r := search(w.super, q)
 		expect(t, r, http.StatusOK, "")
@@ -102,7 +97,6 @@ func TestTenantSearch(t *testing.T) {
 			t.Fatalf("search %q: %v", q, r.body)
 		}
 	}
-	// LIKE 通配符按字面匹配。
 	r := search(w.super, "%")
 	expect(t, r, http.StatusOK, "")
 	if got := listed(r); got[w.tenantA] || got[w.tenantB] {
@@ -110,7 +104,6 @@ func TestTenantSearch(t *testing.T) {
 	}
 	expect(t, search(w.adminA, w.slugA), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// id（可重复）只返回这些租户；status 筛选；include_total 返回符合条件的总数。
 	r = c.do(http.MethodGet, "/tenants?id="+w.tenantA+"&id=tnt_missing&include_total=true", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if got := listed(r); len(got) != 1 || !got[w.tenantA] || r.body["total"] != float64(1) {
@@ -143,7 +136,6 @@ func TestTenantMemberSearch(t *testing.T) {
 	if got := emails(r); !sameSet(got, "auditor-"+w.slugA+"@example.com") {
 		t.Fatalf("member search: %v", got)
 	}
-	// 其他租户的成员不出现在结果中（memberb 属于租户 B）。
 	r = search(w.adminA, w.slugA, "memberb-")
 	expect(t, r, http.StatusOK, "")
 	if got := emails(r); len(got) != 0 {
@@ -157,7 +149,6 @@ func TestTenantMemberSearch(t *testing.T) {
 	expect(t, search(w.super, w.slugA, "admin-"), http.StatusOK, "")
 	expect(t, search(w.memberB, w.slugA, "admin-"), http.StatusNotFound, "NOT_FOUND")
 
-	// user_id（可重复）只返回这些成员；其他租户的成员 ID 不返回。
 	userID := func(r response) string {
 		expect(t, r, http.StatusOK, "")
 		return r.body["items"].([]any)[0].(map[string]any)["user_id"].(string)
@@ -190,7 +181,6 @@ func TestProjectMembersPage(t *testing.T) {
 		return out
 	}
 
-	// 逐页读取：每页 1 个、按加入时间排序，游标串起全部 3 个成员且不重复。
 	var seen []string
 	query := "page_size=1"
 	for range 5 {
@@ -229,7 +219,6 @@ func TestMeManagesProjects(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
 
-	// 另一个只是 p1 项目成员的普通成员。
 	ctx := context.Background()
 	const pw = "authz-password-1"
 	email := "plain-" + w.slugA + "@example.com"
@@ -287,7 +276,6 @@ func TestTenantOperationsSystemStatusAndDailyWakeFailures(t *testing.T) {
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	ctx := context.Background()
 
-	// 普通成员（不担任任何项目管理员）。
 	const pw = "authz-password-1"
 	plainEmail := "plain-ops-" + w.slugA + "@example.com"
 	plainID := createUser(t, plainEmail, pw)
@@ -342,7 +330,6 @@ func TestTenantOperationsSystemStatusAndDailyWakeFailures(t *testing.T) {
 		return c.do(http.MethodGet, "/operations"+query, nil, bearer(token), tenantHeader(slug))
 	}
 
-	// 1. 租户管理员：看到本租户全部 4 条操作（含 instance_name），不含其他租户；支持游标分页与 actor_type / status 过滤。
 	r := listOps(w.adminA, w.slugA, "?page_size=2")
 	expect(t, r, http.StatusOK, "")
 	page1 := r.body["items"].([]any)
@@ -369,7 +356,6 @@ func TestTenantOperationsSystemStatusAndDailyWakeFailures(t *testing.T) {
 		t.Fatalf("actor_type=system: %v", rSys.body)
 	}
 
-	// 2. 项目管理员（memberA 是 p2 的 project_admin、p1 的 project_member、不在 p3）：只看到所管理的 p2。
 	rProjAdmin := listOps(w.memberA, w.slugA, "")
 	expect(t, rProjAdmin, http.StatusOK, "")
 	projItems := rProjAdmin.body["items"].([]any)
@@ -386,13 +372,11 @@ func TestTenantOperationsSystemStatusAndDailyWakeFailures(t *testing.T) {
 	expect(t, listOps(w.memberA, w.slugA, "?project_id="+w.p3), http.StatusNotFound, "NOT_FOUND")
 	expect(t, listOps(w.memberA, w.slugA, "?project_id="+w.pB), http.StatusNotFound, "NOT_FOUND")
 
-	// 3. 普通项目成员、审计员 -> 403；跨租户 -> 404；未认证 -> 401。
 	expect(t, listOps(plainToken, w.slugA, ""), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, listOps(w.auditorA, w.slugA, ""), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, listOps(w.memberB, w.slugA, ""), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/operations", nil, tenantHeader(w.slugA)), http.StatusUnauthorized, "UNAUTHENTICATED")
 
-	// 4. GET /system-status：严格按租户隔离，租户管理员与租户视图中的超级管理员都只拿汇总项 platform + 本租户项，不暴露 database / queue / tunnel。
 	for _, token := range []string{w.adminA, w.super} {
 		sysResp := c.do(http.MethodGet, "/system-status", nil, bearer(token), tenantHeader(w.slugA))
 		expect(t, sysResp, http.StatusOK, "")
@@ -408,7 +392,6 @@ func TestTenantOperationsSystemStatusAndDailyWakeFailures(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/system-status", nil, bearer(w.auditorA), tenantHeader(w.slugA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/system-status", nil, bearer(w.memberB), tenantHeader(w.slugA)), http.StatusNotFound, "NOT_FOUND")
 
-	// 5. GET /usage/daily：wake_failed_count 计入非取消的失败唤醒（NO_CAPACITY），排除用户取消（CANCELLED）。
 	daily := c.do(http.MethodGet, "/usage/daily?days=7&tz=UTC", nil, bearer(w.adminA), tenantHeader(w.slugA))
 	expect(t, daily, http.StatusOK, "")
 	dailyItems := daily.body["items"].([]any)
@@ -417,7 +400,6 @@ func TestTenantOperationsSystemStatusAndDailyWakeFailures(t *testing.T) {
 		t.Fatalf("today wake counts = %v, want wake_duration_count=1 wake_failed_count=1", todayRow)
 	}
 
-	// 6. GET /platform/overview：超级管理员跨全部非系统租户汇总指标与底层组件明细，不写审计；其他角色 403，未认证 401。
 	var auditBefore, auditAfter int64
 	if err := db.WithPlatformScope(ctx, func(_ *sqlc.Queries) error {
 		return db.Pool().QueryRow(ctx, `SELECT count(*) FROM audit_logs`).Scan(&auditBefore)

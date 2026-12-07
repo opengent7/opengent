@@ -25,9 +25,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// Exercise the real API, PG, queue and lifecycle controller against a Runtime Agent
-// that fails after partial writes. A failed attempt must not turn those writes into
-// the next recovery source or release its snapshot to manual/retention deletion.
 func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.ObjectStore = config.ObjectStore{Endpoint: "objects.example.test", Secure: true, Bucket: "snapshots", AccessKey: "ak", SecretKey: "sk", Region: "us-east-1", AddressingStyle: config.AddressingVirtual, PresignTTL: time.Hour}
@@ -51,7 +48,6 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 			return op.str("status") == want
 		})
 	}
-	// Image changes are only allowed while resuming an already protected recovery.
 	expect(t, act("rebuild", map[string]any{"runtime_version_id": initialRuntime}), http.StatusConflict, "INVALID_STATE")
 	f.rt.restoreFails.Store(true)
 	r = act("rebuild", nil)
@@ -90,7 +86,6 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 		}
 	}
 	protected()
-	// Reject unverified and blocked images without changing the pin or instance image.
 	candidateVersion := uniqueSlug("recovery-runtime")
 	candidate := c.do(http.MethodPost, "/runtimes", map[string]any{"version": candidateVersion, "image": fakeDigestImage(), "t3_version": "0.0.46-nightly.20261010.2922"}, bearer(w.super))
 	expect(t, candidate, http.StatusCreated, "")
@@ -109,7 +104,6 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 	for _, action := range []string{"retry", "snapshot"} {
 		expect(t, act(action, nil), http.StatusConflict, "INVALID_STATE")
 	}
-	// RLS remains effective even if the query uses another tenant's ID explicitly.
 	err := db.WithScope(ctx, store.Scope{TenantID: w.tenantB}, func(q *sqlc.Queries) error {
 		_, err := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: w.tenantA, InstanceID: id})
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -129,7 +123,6 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 	if !errors.As(err, &pgerr) || pgerr.Code != "42501" {
 		t.Fatalf("cross-tenant recovery write was not denied by RLS: %v", err)
 	}
-	// The database also prevents deleting the record underneath an unfinished recovery.
 	err = db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		return q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: w.tenantA, ID: source})
 	})
@@ -137,8 +130,6 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 		t.Fatalf("recovery source was not protected by a foreign key: %v", err)
 	}
 
-	// Poisoning snapshot creation exposes any regression that takes a snapshot of
-	// the partial target. Every retry uses a fresh operation/idempotency context.
 	f.rt.snapshotFails.Store(true)
 	for range 3 {
 		r = act("rebuild", nil)
@@ -150,7 +141,6 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 		lp.waitState(t, id, "failed")
 		protected()
 	}
-	// An unrecognised success response cannot release the recovery source either.
 	f.rt.restoreFails.Store(false)
 	f.rt.restoreUnknown.Store(true)
 	r = act("rebuild", nil)
@@ -159,7 +149,6 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 	protected()
 
 	f.rt.restoreUnknown.Store(false)
-	// An old Runtime can still run normally, but cannot safely restore retained volumes.
 	f.rt.legacyRestoreCapability.Store(true)
 	restoreCount := func() int {
 		count := 0
@@ -180,19 +169,14 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 	}
 	f.rt.legacyRestoreCapability.Store(false)
 
-	// An already accepted old job reporting success without staged completion must
-	// also leave its source pinned, even when the current status advertises support.
 	f.rt.legacyRestoreCompletion.Store(true)
 	r = act("rebuild", nil)
 	expect(t, r, http.StatusAccepted, "")
 	waitOp(opOf(r)["id"].(string), "failed")
 	protected()
 	f.rt.legacyRestoreCompletion.Store(false)
-	// Recovery can select a newly published image without replacing the pinned data source.
 	newImage := fakeDigestImage()
 	newRuntime := useDefaultRuntime(t, c, w.super, newImage)
-	// Simulate an upgrade queued before recovery failed. The explicit recovery
-	// runtime must replace it atomically, including across controller retries.
 	err = db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		_, err := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{
 			TenantID: w.tenantA, ID: id, RuntimeVersionID: pgtype.Text{String: initialRuntime, Valid: true},
@@ -241,9 +225,6 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 	}
 }
 
-// A legacy retry may already be uploading partial target data when an upgrade
-// restores the original recovery pin. The mismatch must finish as failed so the
-// owner can retry from that source, instead of leaving the operation running.
 func TestLegacyRebuildSnapshotConflictFinishesFailed(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.ObjectStore = config.ObjectStore{Endpoint: "objects.example.test", Secure: true, Bucket: "snapshots", AccessKey: "ak", SecretKey: "sk", Region: "us-east-1", AddressingStyle: config.AddressingVirtual, PresignTTL: time.Hour}
@@ -329,8 +310,6 @@ func TestLegacyRebuildSnapshotConflictFinishesFailed(t *testing.T) {
 		t.Fatal("conflicting legacy operation deleted the instance")
 	}
 
-	// A control-plane upgrade can also resume directly at await_restore, without
-	// ever calling the new startRestore capability check for this old job.
 	legacyRestore := ids.New(ids.Operation)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if _, err := q.CreateOperation(ctx, sqlc.CreateOperationParams{ID: legacyRestore, TenantID: w.tenantA, ProjectID: w.p1, InstanceID: id, Type: lifecycle.OpRebuild, Status: lifecycle.OpStatusRunning, Phase: "await_restore", ActorType: "system"}); err != nil {

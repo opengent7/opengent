@@ -1,15 +1,6 @@
 //go:build integration
 
-// Package mgupgrade 用真实二进制验证模型网关的升级与回滚（plan-model-gateway-plugins.md §10“自有内核交付”，
-// ops-deploy-helm.md“发布检查：模型网关”）。不随 make test / make test-int 运行：需要
-// scripts/verify-model-gateway-upgrade.sh 构建四个版本的 server / gateway 并启动临时 PostgreSQL，再以
-// OPENGENT_TEST_MG_UPGRADE=1 调用本测试。
-//
-// 版本：old = 模型网关迁移之前的 main（最后一个迁移 OLD_VERSION），mid = 20261022090000_llm_usage_cost 之前的 main
-// （小时汇总的旧唯一键），preimg = 20261023150000_custom_images 之前的 main（TestPlanQuotasRollingUpgrade，严格解析套餐配额），
-// new = 当前提交。实例不是真实容器：实例行与引导令牌由测试写入数据库，之后用 Runtime Agent 的
-// 注册代码（runtimeagent.LoadOrEnrollIdentity）向控制面换取实例证书，再以该证书经 Gateway 的凭据代换监听调用 /p/ 与 /m/，
-// 与实例内 Runtime Agent 的调用方式相同。上游是本进程的假上游（httptest），回放 modelgateway/testdata 的 SSE 夹具。
+// 真实二进制验证模型网关升级与回滚：由 scripts/verify-model-gateway-upgrade.sh 设 OPENGENT_TEST_MG_UPGRADE=1 运行（old/mid/preimg/new）。
 package mgupgrade
 
 import (
@@ -69,7 +60,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	newVersion := latestMigration(t, filepath.Join(serverDir, "internal/store/migrations"))
 
-	// 每次运行使用新的数据库（同一个 PostgreSQL 容器可以重复运行）。
 	dbName := fmt.Sprintf("mgup_%d", time.Now().UnixNano())
 	admin := sqlDB{t: t, url: adminURL}
 	admin.exec("CREATE DATABASE " + dbName)
@@ -119,7 +109,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	h := newHarness(t, binDir, dbURL)
 	step := func(format string, args ...any) { t.Logf("STEP "+format, args...) }
 
-	// 1. 旧版本：迁移、准备数据、基本功能
 	h.startServer("old", nil)
 	h.startGateway("old", nil)
 	if v := d.version(); v != oldVersion {
@@ -131,14 +120,12 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 		map[string]any{"name": "Acme", "slug": "acme", "admin": map[string]any{"email": "admin@acme.test", "name": "Admin"}}, super, "")
 	tenantID, projectID := ten.str("tenant", "id"), ten.str("default_project_id")
 	adminTok := a.firstLogin("admin@acme.test", ten.str("admin", "initial_password"), "Admin-Pass-123456")
-	// 成员账号：作为另一个租户的首个管理员创建（得到初始密码），再加入 acme 的默认项目。
 	other := a.must(http.StatusCreated, http.MethodPost, "/tenants",
 		map[string]any{"name": "Globex", "slug": "globex", "admin": map[string]any{"email": "member@acme.test", "name": "Member"}}, super, "")
 	memberID := other.str("admin", "user_id")
 	a.firstLogin("member@acme.test", other.str("admin", "initial_password"), "Member-Pass-123456")
 	a.must(http.StatusCreated, http.MethodPost, "/tenants/acme/members",
 		map[string]any{"email": "member@acme.test", "role": "member", "project_ids": []string{projectID}}, adminTok, "")
-	// 单连接的模型供应商（代换）：管理接口拒绝回环地址时改用外部地址再在库中指向假上游（与集成测试相同）。
 	prov := a.do(http.MethodPost, "/model-providers", map[string]any{
 		"type": "anthropic", "name": "anthropic-sub", "base_url": upstream.URL, "api_key": subKey,
 		"models": []map[string]any{{"slug": "claude-sub"}}, "credential_mode": "substitute",
@@ -155,7 +142,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	providerID := prov.str("id")
 
-	// 实例：写入实例行与一次性引导令牌（节点 / Provider 不参与），用 Runtime Agent 的注册代码换取实例证书。
 	image := "registry.test/opengent/runtime@sha256:" + strings.Repeat("ab", 32)
 	rtv, instanceID := ids.New(ids.RuntimeVersion), ids.New(ids.Instance)
 	d.exec(`INSERT INTO runtime_versions (id, version, image_ref, t3_version, status) VALUES ($1, 'mgup-1', $2, '0.0.0', 'published')`, rtv, image)
@@ -235,8 +221,7 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 		}
 	}
 
-	// 2. 升级：新版本控制面启动时迁移，旧版本仍在运行
-	h2 := *h // 新版本控制面与旧版本并存：使用另一组 HTTP / 注册端口，共用数据库与 CA
+	h2 := *h
 	h2.server, h2.gw = nil, nil
 	h2.ports.serverHTTP, h2.ports.enroll = freeAddr(t), freeAddr(t)
 	h2.startServer("new", nil)
@@ -245,7 +230,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	if v := d.version(); v != newVersion {
 		t.Fatalf("schema after the upgrade %s, want %s", v, newVersion)
 	}
-	// 滚动升级窗口：旧版本控制面与 Gateway 仍连接迁移后的数据库。
 	a.must(http.StatusOK, http.MethodGet, "/projects", nil, adminTok, "acme")
 	a.must(http.StatusOK, http.MethodGet, "/model-providers", nil, adminTok, "acme")
 	a.login("member@acme.test", "Member-Pass-123456")
@@ -253,8 +237,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	if n := d.scalar(`SELECT count(*) FROM llm_usage_events`); n != "0" {
 		t.Fatalf("the old gateway wrote %s ledger rows", n)
 	}
-	// 旧二进制在新结构上的读写：want 为 0 的只记录（结论写进发布检查）；读取套餐配额的接口必须成功（待确认第 94 项：
-	// 自定义镜像的套餐配额在 plans.image_quotas，旧版本严格解析的 default_quotas 中没有它不认识的键）。
 	var window []string
 	for _, c := range []struct {
 		method, path string
@@ -279,7 +261,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	h.stopAll()
 	newServer.stop()
 
-	// 3. 新版本，开关默认关闭
 	h.startServer("new", nil)
 	h.startGateway("new", nil)
 	checkData("after the upgrade")
@@ -290,7 +271,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	step("3: new version with modelGateway unset: old data intact, /m/ 404 (\"404 page not found\"), /p/ 200 with one ledger event")
 
-	// 4. 打开模型网关：配置并经 /m/ 调用
 	h.stopAll()
 	h.startServer("new", boolp(true))
 	h.startGateway("new", boolp(true))
@@ -311,7 +291,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 		t.Fatalf("/m/chat upstream saw %+v", c)
 	}
 	expectSubstitution("model gateway on, /p/")
-	// 删除目录价格后的请求不计价（cost_status = unpriced）：同一小时出现只在费用口径上不同的汇总行，回退时会被合并。
 	a.must(http.StatusOK, http.MethodPatch, "/model-gateway/providers/"+mgProvider+"/models/"+entryID, map[string]any{"clear_price": true}, adminTok, "acme")
 	if s, raw = call("/m/anthropic/v1/messages", mgBody); s != http.StatusOK {
 		t.Fatalf("/m/ unpriced: %d %s", s, raw)
@@ -331,7 +310,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	step("4: modelGateway enabled on server+gateway; native provider, account, priced catalog entry, route group published; /m/anthropic and /m/chat 200 with the account key and backend model; priced ledger (count/input tokens/cost) %s, plus 1 unpriced request after clear_price; 3 succeeded attempts", ledger)
 
-	// 小时汇总只处理已结束的小时：把本次运行的事件移到两小时前（模拟时间流逝），重启控制面触发启动时的汇总。
 	d.exec(`UPDATE llm_usage_events SET occurred_at = occurred_at - interval '2 hours'`)
 	d.exec(`UPDATE llm_attempts SET started_at = started_at - interval '2 hours', finished_at = finished_at - interval '2 hours'`)
 	h.stopServer()
@@ -346,7 +324,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	step("4: hourly rollup after the restart matches the events (requests/input tokens/cost) %s in %s rows; GET /usage/llm totals.request_count %v", want, hourlyRows, totals["request_count"])
 
-	// 5. 滚动升级：旧唯一键的控制面（mid）写小时汇总
 	hourlyBefore := hourlySnapshot(d)
 	h.stopServer()
 	h.startServer("mid", boolp(true))
@@ -369,7 +346,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	reportErrors(t, h.server)
 	h.stopServer()
 	h.startServer("new", boolp(true))
-	// 新版本重算最近的小时：与事件一致，不重复。
 	time.Sleep(3 * time.Second)
 	waitHourly(t, d, want, "new version after the mid server")
 	if n := d.scalar(`SELECT count(*) FROM llm_usage_hourly`); n != hourlyRows {
@@ -377,7 +353,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	step("5: new server recomputed the hours: totals %s, %s rows, no double counting", want, hourlyRows)
 
-	// 6. 回滚 A：关闭开关
 	mgRows := mgCounts(d)
 	h.stopAll()
 	h.startServer("new", boolp(false))
@@ -391,7 +366,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 		t.Fatalf("rollback A changed model gateway rows: %s -> %s", mgRows, got)
 	}
 	checkData("rollback A")
-	// 重新打开开关即恢复，不需要重新配置。
 	h.stopAll()
 	h.startServer("new", boolp(true))
 	h.startGateway("new", boolp(true))
@@ -401,7 +375,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	nextCall("/m/ after re-enabling")
 	step("6: rollback A (modelGateway=false on both): /m/ 404, /p/ 200, schema %s unchanged, model gateway rows kept (%s); re-enabling restored /m/ without reconfiguration", newVersion, mgRows)
 
-	// 7. 回滚 B1：回退到 mid 的最后一个迁移，运行 mid
 	h.stopAll()
 	eventsCost := d.scalar(`SELECT coalesce(sum(cost_amount), 0)::text FROM llm_usage_events`)
 	hourlyRowsBefore := d.scalar(`SELECT count(*) FROM llm_usage_hourly`)
@@ -438,7 +411,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	expectSubstitution("mid /p/")
 	a.must(http.StatusOK, http.MethodGet, "/model-route-groups", nil, adminTok, "acme")
-	// mid 的汇总（旧唯一键）在回退后的结构上成功：已结束小时的合计不变。
 	time.Sleep(5 * time.Second)
 	if n := d.scalar(`SELECT coalesce(sum(request_count), 0)::text FROM llm_usage_hourly WHERE period_start < date_trunc('hour', now())`); n != reqTotal {
 		t.Fatalf("mid rollup changed hourly totals: %s, want %s", n, reqTotal)
@@ -449,7 +421,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	step("7: mid server+gateway on the rolled-back schema: API, /m/ (existing published route) and /p/ work; mid rollup keeps hourly totals %s", reqTotal)
 	reportErrors(t, h.server, h.gw)
 
-	// 8. 回滚 B2：回退到 old 的最后一个迁移，运行 old
 	h.stopAll()
 	out = gooseDownTo(t, serverDir, dbURL, oldVersion)
 	if v := d.version(); v != oldVersion {
@@ -463,7 +434,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	if d.columnExists("secrets", "purpose") {
 		t.Fatal("secrets.purpose survived")
 	}
-	// 模型网关账户的密钥随 20261021180000 的 down 删除：剩下的只有普通密钥。
 	secretsLeft := d.scalar(`SELECT count(*) FROM secrets`)
 	checkData("down-to old")
 	step("8: goose down-to %s: %d migrations rolled back; model gateway and LLM usage tables dropped, gateway secrets deleted (%s secrets left)",
@@ -472,7 +442,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	h.startGateway("old", nil)
 	a.must(http.StatusOK, http.MethodGet, "/projects", nil, adminTok, "acme")
 	a.must(http.StatusOK, http.MethodGet, "/model-providers", nil, adminTok, "acme")
-	// 回退后旧版本读取套餐配额的接口照常工作（与滚动升级窗口内相同）。
 	a.must(http.StatusOK, http.MethodGet, "/tenants/acme", nil, adminTok, "")
 	a.must(http.StatusCreated, http.MethodPost, "/projects", map[string]any{"name": "after-rollback", "slug": "after-rollback"}, adminTok, "acme")
 	expectSubstitution("old /p/ after down-to")
@@ -482,7 +451,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	time.Sleep(5 * time.Second)
 	reportErrors(t, h.server, h.gw)
 
-	// 9. 再次升级
 	h.stopAll()
 	h.startServer("new", boolp(true))
 	h.startGateway("new", boolp(true))
@@ -514,8 +482,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 }
 
-// configureGateway 经管理接口创建自有供应商（Anthropic）、API Key 账户、带价格的目录条目与路由组并发布；管理接口拒绝回环
-// 地址，供应商的上游地址在库中指向假上游（与 model_gateway_route_integration_test 相同）。
 func configureGateway(t *testing.T, a api, d sqlDB, tok, upstreamURL, name, key string) (providerID, groupID, entryID string) {
 	t.Helper()
 	p := a.must(http.StatusCreated, http.MethodPost, "/model-gateway/providers", map[string]any{
@@ -538,8 +504,6 @@ func configureGateway(t *testing.T, a api, d sqlDB, tok, upstreamURL, name, key 
 	return providerID, groupID, entryID
 }
 
-// fingerprint 是升级前已有数据的摘要（只取各版本都有的列，created_at 不晚于 at 的行）：租户、用户、成员关系、项目、项目成员、
-// 模型供应商、密钥（含密文）、实例与 Runtime 版本。
 func fingerprint(d sqlDB, at time.Time) string {
 	return d.scalar(`SELECT md5(string_agg(x, '|' ORDER BY x)) FROM (
 		SELECT 'tnt:' || id || slug || name || status || plan_id AS x FROM tenants WHERE created_at <= $1
@@ -555,7 +519,6 @@ func fingerprint(d sqlDB, at time.Time) string {
 	) s`, at)
 }
 
-// eventTotals 是已结束小时内事件的 请求数/输入 Token/费用。
 func eventTotals(d sqlDB) string {
 	return d.scalar(`SELECT count(*) || '/' || coalesce(sum(input_tokens), 0) || '/' || coalesce(sum(cost_amount), 0)
 		FROM llm_usage_events WHERE occurred_at < date_trunc('hour', now())`)
@@ -593,7 +556,6 @@ func mgCounts(d sqlDB) string {
 		(SELECT count(*) FROM llm_attempts)`)
 }
 
-// reportErrors 记录进程日志中不同的 ERROR 消息（每种一条），供发布检查核对滚动升级与回滚窗口内的预期错误。
 func reportErrors(t *testing.T, ps ...*proc) {
 	t.Helper()
 	for _, p := range ps {

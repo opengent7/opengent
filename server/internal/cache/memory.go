@@ -6,7 +6,6 @@ import (
 	"time"
 )
 
-// Memory 是进程内实现（单副本）。过期的键在读写时惰性删除，并由每次写入顺带清理。
 type Memory struct {
 	mu    sync.Mutex
 	items map[string]item
@@ -18,7 +17,6 @@ type item struct {
 	expires time.Time
 }
 
-// NewMemory 创建进程内缓存。
 func NewMemory() *Memory { return &Memory{items: map[string]item{}, now: time.Now} }
 
 func (m *Memory) live(key string) (item, bool) {
@@ -30,7 +28,6 @@ func (m *Memory) live(key string) (item, bool) {
 	return it, ok
 }
 
-// Get 实现 Cache。
 func (m *Memory) Get(_ context.Context, key string) (string, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -38,7 +35,6 @@ func (m *Memory) Get(_ context.Context, key string) (string, bool, error) {
 	return it.value, ok, nil
 }
 
-// Set 实现 Cache。
 func (m *Memory) Set(_ context.Context, key, value string, ttl time.Duration) error {
 	if ttl <= 0 {
 		return ErrInvalidTTL
@@ -55,7 +51,6 @@ func (m *Memory) Set(_ context.Context, key, value string, ttl time.Duration) er
 	return nil
 }
 
-// CompareAndExpire 实现 Cache。
 func (m *Memory) CompareAndExpire(_ context.Context, key, value string, ttl time.Duration) (bool, error) {
 	if ttl <= 0 {
 		return false, ErrInvalidTTL
@@ -70,7 +65,6 @@ func (m *Memory) CompareAndExpire(_ context.Context, key, value string, ttl time
 	return true, nil
 }
 
-// CompareAndDelete 实现 Cache。
 func (m *Memory) CompareAndDelete(_ context.Context, key, value string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -82,5 +76,4 @@ func (m *Memory) CompareAndDelete(_ context.Context, key, value string) (bool, e
 	return true, nil
 }
 
-// Close 实现 Cache。
 func (m *Memory) Close() error { return nil }

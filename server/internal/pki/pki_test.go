@@ -68,7 +68,7 @@ func TestSignNodeRejectsBadInput(t *testing.T) {
 		t.Error("garbage CSR must be rejected")
 	}
 	tampered := append([]byte{}, csr...)
-	tampered[len(tampered)-3] ^= 0xff // 破坏签名
+	tampered[len(tampered)-3] ^= 0xff
 	if _, err := ca.SignNode(tampered, ids.New(ids.Node), time.Hour); err == nil {
 		t.Error("CSR with a broken signature must be rejected")
 	}
@@ -123,7 +123,6 @@ func TestPlatformClientCertificate(t *testing.T) {
 	}
 }
 
-// Helm 的 genCA 输出 PKCS#1 RSA 私钥，openssl ecparam 默认输出 SEC1 EC 私钥：两者都能作为平台 CA 加载并签发证书。
 func TestLoadCAAcceptsPKCS1AndSEC1Keys(t *testing.T) {
 	c := clocktest.New(time.Now())
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)

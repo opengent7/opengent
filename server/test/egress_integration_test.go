@@ -1,7 +1,5 @@
 //go:build integration
 
-// 出站规则与下发（M1b 任务 N3，需求文档 §8.6.7）：规则的权限、项目管理员的白名单覆盖判断、内置预设，
-// 以及规则变化后节点收到新的出站策略。
 package test
 
 import (
@@ -43,7 +41,6 @@ func TestEgressRules(t *testing.T) {
 		return c.do(http.MethodPost, "/egress-rules", body, bearer(token), h)
 	}
 
-	// 租户级：只有租户管理员；其他租户 404。
 	r := create(w.adminA, map[string]any{"domain": "*.Example.com", "action": "allow", "description": "internal"})
 	expect(t, r, http.StatusCreated, "")
 	if r.body["domain"] != "*.example.com" || len(r.body["ports"].([]any)) != 0 {
@@ -55,7 +52,6 @@ func TestEgressRules(t *testing.T) {
 	expect(t, create(w.adminA, map[string]any{"cidr": "169.254.169.254", "action": "allow"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, create(w.adminA, map[string]any{"domain": "a.test", "cidr": "10.0.0.0/8", "action": "allow"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 项目级：memberA 是 p2 的项目管理员。拒绝规则与被租户白名单覆盖的放行规则可以直接添加；超出的需要审批。
 	expect(t, create(w.memberA, map[string]any{"project_id": w.p2, "domain": "evil.example.com", "action": "deny"}), http.StatusCreated, "")
 	expect(t, create(w.memberA, map[string]any{"project_id": w.p2, "domain": "api.example.com", "action": "allow"}), http.StatusCreated, "")
 	r = create(w.memberA, map[string]any{"project_id": w.p2, "cidr": "10.20.0.0/16", "ports": []int{5432}, "action": "allow"})
@@ -65,7 +61,6 @@ func TestEgressRules(t *testing.T) {
 	}
 	expect(t, create(w.memberA, map[string]any{"project_id": w.p1, "domain": "x.example.com", "action": "deny"}), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, create(w.memberA, map[string]any{"project_id": w.p3, "domain": "x.example.com", "action": "deny"}), http.StatusNotFound, "NOT_FOUND")
-	// 租户管理员可以直接为项目放行（含私有地址段，返回风险标记）。
 	r = create(w.adminA, map[string]any{"project_id": w.p1, "cidr": "10.20.0.0/16", "ports": []int{5432}, "action": "allow"})
 	expect(t, r, http.StatusCreated, "")
 	if r.body["private"] != true {
@@ -73,7 +68,6 @@ func TestEgressRules(t *testing.T) {
 	}
 	privateRule := r.str("id")
 
-	// 列表：项目成员看到租户级 + 本项目；租户管理员看到全部；成员不指定项目 403。
 	r = c.do(http.MethodGet, "/egress-rules?project_id="+w.p2, nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusOK, "")
 	if n := len(r.body["items"].([]any)); n != 3 {
@@ -85,7 +79,6 @@ func TestEgressRules(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/egress-rules", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 预设：默认全部启用；成员可以查看、不能修改。
 	for _, provider := range []map[string]any{
 		{"type": "anthropic", "name": "Anthropic", "api_key": "sk-ant", "models": []map[string]any{{"slug": "claude-test"}}},
 		{"type": "openai", "name": "OpenAI compatible", "base_url": "https://LLM.Example.net/v1", "api_key": "sk-openai", "models": []map[string]any{{"slug": "gpt-test"}}},
@@ -94,7 +87,6 @@ func TestEgressRules(t *testing.T) {
 	}
 	r = c.do(http.MethodGet, "/egress-presets", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusOK, "")
-	// 6 个预设：模型供应商、Agent 制品（M6 A2，本租户没有启用 ACP Agent 时为空）与 4 个固定预设。
 	if n := len(r.body["items"].([]any)); n != 6 {
 		t.Fatalf("presets: %v", r.body)
 	}
@@ -114,7 +106,6 @@ func TestEgressRules(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPut, "/egress-presets/package_managers", map[string]any{"enabled": false}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 下发：p1 中的实例所在节点收到出站策略（租户规则 + 预设 + 项目规则）。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "net", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
@@ -128,7 +119,6 @@ func TestEgressRules(t *testing.T) {
 	})
 	version := f.egress.Load().GetVersion()
 
-	// 规则与预设变化后，节点在 60 秒内（这里由变更触发的任务立即）收到新版本。
 	expect(t, c.do(http.MethodPut, "/egress-presets/package_managers", map[string]any{"enabled": false}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+privateRule, nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+privateRule, nil, bearer(w.adminA), h), http.StatusNoContent, "")
@@ -151,7 +141,6 @@ func TestEgressRules(t *testing.T) {
 	}
 }
 
-// notificationTypes 返回用户最近的站内通知类型。
 func notificationTypes(t *testing.T, c *client, token string) []string {
 	t.Helper()
 	r := c.do(http.MethodGet, "/me/notifications", nil, bearer(token))
@@ -163,7 +152,6 @@ func notificationTypes(t *testing.T, c *client, token string) []string {
 	return out
 }
 
-// 项目申请与审批（M1b 任务 N4）。
 func TestEgressRequests(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -173,7 +161,6 @@ func TestEgressRequests(t *testing.T) {
 		return c.do(http.MethodPost, "/egress-rule-requests", body, bearer(token), h)
 	}
 
-	// 提交：memberA 是 p2 的项目管理员。理由必填；元数据地址不受理；已被租户白名单覆盖的不需要申请。
 	r := submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "*.partner.test", "ports": []int{443}, "reason": "partner API"})
 	expect(t, r, http.StatusCreated, "")
 	reqID := r.str("id")
@@ -192,7 +179,6 @@ func TestEgressRequests(t *testing.T) {
 		t.Fatal("tenant admins must be notified of new requests")
 	}
 
-	// 列表：租户管理员看全部；项目成员看本项目；不指定项目的非管理员 403。
 	r = c.do(http.MethodGet, "/egress-rule-requests?status=pending", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if len(r.body["items"].([]any)) != 1 {
@@ -201,7 +187,6 @@ func TestEgressRequests(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/egress-rule-requests?project_id="+w.p2, nil, bearer(w.memberA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/egress-rule-requests", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 游标分页（最新的在前）与 include_total。
 	expect(t, submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "second.partner.test", "reason": "x"}), http.StatusCreated, "")
 	r = c.do(http.MethodGet, "/egress-rule-requests?status=pending&page_size=1&include_total=true", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
@@ -217,7 +202,6 @@ func TestEgressRequests(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/egress-rule-requests?page_token=bogus", nil, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 批准：只有租户管理员；可以收窄范围；生成来源为 request 的项目级规则；通知申请人；不能重复处理。
 	expect(t, c.do(http.MethodPost, "/egress-rule-requests/"+reqID+":approve", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	r = c.do(http.MethodPost, "/egress-rule-requests/"+reqID+":approve", map[string]any{"domain": "v2.api.partner.test", "ports": []int{443}}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
@@ -239,7 +223,6 @@ func TestEgressRequests(t *testing.T) {
 	if !slices.Contains(notificationTypes(t, c, w.memberA), "egress.request.decided") {
 		t.Fatal("the requester must be notified")
 	}
-	// 批准时可以收窄，但不能把精确域名扩大成通配规则。
 	r = submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "only.partner.test", "ports": []int{443}, "reason": "one API"})
 	expandID := r.str("id")
 	expect(t, c.do(http.MethodPost, "/egress-rule-requests/"+expandID+":approve", map[string]any{
@@ -247,7 +230,6 @@ func TestEgressRequests(t *testing.T) {
 	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/egress-rule-requests/"+expandID+":reject", map[string]any{"reason": "scope is too broad"}, bearer(w.adminA), h), http.StatusOK, "")
 
-	// 拒绝必须写原因；升级为租户级规则。
 	r = submit(w.memberA, map[string]any{"project_id": w.p2, "cidr": "10.30.0.0/16", "ports": []int{5432}, "reason": "db"})
 	expect(t, r, http.StatusCreated, "")
 	if r.body["private"] != true {
@@ -282,7 +264,6 @@ func TestEgressRequests(t *testing.T) {
 	}
 }
 
-// 临时规则到期前 1 天提醒（N4）：创建时安排任务；提醒发给规则创建者；到期时间已变时不提醒。
 func TestEgressRuleExpiryNotice(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -319,7 +300,6 @@ func TestEgressRuleExpiryNotice(t *testing.T) {
 		t.Fatalf("expiry notice: %v, count %d", err, count())
 	}
 
-	// 经申请批准的规则：同时提醒申请人（按 rule_id 查找，不受租户内已批准申请数量影响）。
 	r = c.do(http.MethodPost, "/egress-rule-requests", map[string]any{
 		"project_id": w.p2, "domain": "tmp.partner.test", "reason": "x", "expires_at": expires.Format(time.RFC3339),
 	}, bearer(w.memberA), h)
@@ -335,7 +315,6 @@ func TestEgressRuleExpiryNotice(t *testing.T) {
 	}
 }
 
-// 拦截记录（M1b 任务 N5）：节点上报、只接受本节点实例的记录、按角色可见、保存 7 天。
 func TestEgressBlocks(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -351,7 +330,6 @@ func TestEgressBlocks(t *testing.T) {
 	err := f.agent.Send(context.Background(), &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_EgressBlocks{EgressBlocks: &tunnelv1.EgressBlocks{Blocks: []*tunnelv1.EgressBlock{
 		{InstanceId: id, TenantId: w.tenantA, Host: "registry.npmjs.org", Reason: "dns_not_allowed", Count: 3, FirstAtUnix: now - 5, LastAtUnix: now},
 		{InstanceId: id, TenantId: w.tenantA, Addr: "10.0.0.5", Port: 5432, Reason: "address_not_allowed", Count: 1, FirstAtUnix: now, LastAtUnix: now},
-		// 伪造：不在该节点上的实例、错误的租户，都被忽略。
 		{InstanceId: "ins_01m4zzzzzzzzzzzzzzzzzzzzzz", TenantId: w.tenantA, Host: "x.test", Reason: "dns_not_allowed", Count: 1, FirstAtUnix: now, LastAtUnix: now},
 		{InstanceId: id, TenantId: w.tenantB, Host: "y.test", Reason: "dns_not_allowed", Count: 1, FirstAtUnix: now, LastAtUnix: now},
 	}}}})
@@ -379,12 +357,10 @@ func TestEgressBlocks(t *testing.T) {
 	if n := len(list(w.adminA, "?host=10.0.0.5", h)); n != 1 {
 		t.Fatalf("filter by address: %d", n)
 	}
-	// 分页。
 	r = c.do(http.MethodGet, "/egress-blocks?page_size=1", nil, bearer(w.adminA), h)
 	if len(r.body["items"].([]any)) != 1 || r.str("next_page_token") == "" {
 		t.Fatalf("page: %v", r.body)
 	}
-	// 保留 7 天。
 	if n, err := service.PruneEgressBlocks(context.Background(), db, time.Now().Add(8*24*time.Hour)); err != nil || n < 2 {
 		t.Fatalf("prune: %d %v", n, err)
 	}

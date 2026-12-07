@@ -124,7 +124,6 @@ func TestBootstrapReplacementDuringEnrollmentIsNotRemoved(t *testing.T) {
 		if token != "ogi_initial" {
 			return tunnel.ErrInvalidToken
 		}
-		// The platform republishes a token while this RPC is in flight.
 		return writeFileAtomic(path, []byte("ogi_newer"), 0o600)
 	})
 	cfg.Dir = dir
@@ -137,7 +136,6 @@ func TestBootstrapReplacementDuringEnrollmentIsNotRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertBootstrapToken(t, path, "ogi_newer")
-	// Loading an existing identity must not delete an unrelated fresh token either.
 	if _, err := LoadOrEnrollIdentity(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}

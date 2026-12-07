@@ -68,13 +68,11 @@ func integrityOf(b []byte) string {
 	return "sha512-" + base64.StdEncoding.EncodeToString(s[:])
 }
 
-// fakeRegistry 是一个最小的 npm 源：版本文档、abbreviated packument 与 tarball。
 type fakeRegistry struct {
 	srv      *httptest.Server
-	versions map[string]map[string]map[string]any // name → version → doc
+	versions map[string]map[string]map[string]any
 	tarballs map[string][]byte
-	// corrupt 中的 tarball 返回与 integrity 不符的内容。
-	corrupt map[string]bool
+	corrupt  map[string]bool
 }
 
 func newFakeRegistry(t *testing.T) *fakeRegistry {
@@ -198,7 +196,6 @@ func TestBuildFromNPM(t *testing.T) {
 		t.Fatalf("sources: %s", got)
 	}
 
-	// 确定性：同样的输入得到同样的摘要。
 	var again bytes.Buffer
 	res2, err := b.Build(context.Background(), req, &again)
 	if err != nil || res2.SHA256 != res.SHA256 {
@@ -234,7 +231,6 @@ func TestBuildFromNPM(t *testing.T) {
 		t.Fatalf("musl package should be excluded: %v", err)
 	}
 
-	// 默认入口：主包 bin 中的命令。
 	req.EntryTemplate, req.Platform = "", "linux-arm64"
 	res, err = b.Build(context.Background(), req, &bytes.Buffer{})
 	if err != nil || res.Manifest.Entry != "node_modules/@acme/agent/bin/agent.exe" {
@@ -273,8 +269,6 @@ func TestBuildFailures(t *testing.T) {
 	t.Run("escaping link chain", func(t *testing.T) {
 		r.add(t, "chain", "1.0.0", map[string]any{"bin": "cli.js"}, []tarEntry{
 			{name: "package/cli.js", body: "x", mode: 0o755},
-			// 两个链接按字面都在包目录内：s 指向 node_modules/chain/e，t 指向 node_modules/chain/d1；
-			// 但 t 实际经过 s（浅三层），再上四层就越出制品目录。
 			{name: "package/e/f", body: "x"},
 			{name: "package/d1/d2/d3/d4/s", typ: tar.TypeSymlink, link: "../../../../e"},
 			{name: "package/d1/d2/d3/d4/t", typ: tar.TypeSymlink, link: "s/../../../.."},
@@ -318,7 +312,6 @@ func TestInspectRejects(t *testing.T) {
 		"device":         append([]tarEntry{{name: "d", typ: tar.TypeChar}}, good...),
 		"absolute link":  append([]tarEntry{{name: "l", typ: tar.TypeSymlink, link: "/etc/passwd"}}, good...),
 		"escaping link":  append([]tarEntry{{name: "a/l", typ: tar.TypeSymlink, link: "../../x"}}, good...),
-		// 每个链接按字面都在制品内，但 t 经过链接 s（实际指向 x）后的 ../.. 越出制品目录。
 		"escaping link chain": append([]tarEntry{
 			{name: "x/y/s", typ: tar.TypeSymlink, link: "../../x"}, {name: "x/y/t", typ: tar.TypeSymlink, link: "s/../.."},
 		}, good...),
@@ -364,7 +357,6 @@ func TestObjectKeyAndTemplate(t *testing.T) {
 	}
 }
 
-// 第 264 项：部署配置 agents.npm_tarball_hosts。为空时不限制；设置后只允许这些主机与 npm 源的主机（含重定向目标）。
 func TestTarballHosts(t *testing.T) {
 	parse := func(s string) *url.URL {
 		u, err := url.Parse(s)
@@ -384,9 +376,9 @@ func TestTarballHosts(t *testing.T) {
 	}{
 		{"https://registry.npmmirror.com/a/-/a-1.tgz", true},
 		{"https://REGISTRY.npmmirror.com/a.tgz", true},
-		{"http://registry.npmmirror.com/a.tgz", false}, // 端口不同（80 与 443）
+		{"http://registry.npmmirror.com/a.tgz", false},
 		{"https://cdn.npmmirror.com/a.tgz", true},
-		{"http://cdn.npmmirror.com:8080/a.tgz", true}, // 条目不带端口时匹配任何端口
+		{"http://cdn.npmmirror.com:8080/a.tgz", true},
 		{"https://mirror.internal:8443/a.tgz", true},
 		{"https://mirror.internal/a.tgz", false},
 		{"https://[fd00::1]/a.tgz", true},
@@ -398,7 +390,6 @@ func TestTarballHosts(t *testing.T) {
 		}
 	}
 
-	// 构建：npm 源自己的主机总是允许；重定向到不允许的主机时失败。
 	r := setupAgent(t)
 	req := BuildRequest{Agent: "acme", Version: "1.2.3", Platform: "linux-x64", Package: "@acme/agent", Executable: "agent"}
 	if _, err := (&NPMBuilder{Registry: r.srv.URL, TarballHosts: []string{"cdn.example"}}).Build(context.Background(), req, &bytes.Buffer{}); err != nil {

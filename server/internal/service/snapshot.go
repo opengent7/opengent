@@ -18,46 +18,34 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 快照状态（需求文档 §5.3.7；与 snapshots.status 的 CHECK 约束一致）。
 const (
-	// SnapshotPending 表示快照已登记，等待实例开始上传。
-	SnapshotPending = "pending"
-	// SnapshotUploading 表示实例正在上传快照密文。
+	SnapshotPending   = "pending"
 	SnapshotUploading = "uploading"
-	// SnapshotAvailable 表示快照已完成，可以用于恢复。
 	SnapshotAvailable = "available"
-	// SnapshotFailed 表示快照创建失败，可能仍需清理已上传的对象。
-	SnapshotFailed = "failed"
-	// SnapshotDeleting 表示快照正在删除，失败后可以从此状态重试。
-	SnapshotDeleting = "deleting"
+	SnapshotFailed    = "failed"
+	SnapshotDeleting  = "deleting"
 )
 
-// SnapshotObjects 删除快照在对象存储中的密文（*objectstore.Store 满足该接口）。
 type SnapshotObjects interface {
 	List(ctx context.Context, scope objectstore.Scope, prefix string) ([]objectstore.ObjectInfo, error)
 	Delete(ctx context.Context, scope objectstore.Scope, key string) error
 }
 
-// SnapshotService 管理实例快照的记录（需求文档 §5.3.7；M2 S2）。快照的创建与恢复是实例生命周期操作（S4）；这里提供
-// 列表、详情与删除。权限与实例生命周期相同：实例所有者、所在项目的项目管理员或租户管理员，其他人 NOT_FOUND。
 type SnapshotService struct {
 	store   Store
 	audit   *audit.Recorder
 	objects SnapshotObjects
 }
 
-// NewSnapshotService 创建 SnapshotService。objects 为 nil 表示未配置对象存储：此时不会有带对象的快照。
 func NewSnapshotService(st Store, rec *audit.Recorder, objects SnapshotObjects) *SnapshotService {
 	return &SnapshotService{store: st, audit: rec, objects: objects}
 }
 
-// SnapshotPage 是一页快照。
 type SnapshotPage struct {
 	Items         []SnapshotView
 	NextPageToken string
 }
 
-// List 返回实例的快照，最新的在前。
 func (s *SnapshotService) List(ctx context.Context, instanceID string, pageSize int, pageToken string) (*SnapshotPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -102,7 +90,6 @@ func (s *SnapshotService) List(ctx context.Context, instanceID string, pageSize 
 	return page, nil
 }
 
-// Get 返回快照详情。
 func (s *SnapshotService) Get(ctx context.Context, instanceID, snapshotID string) (SnapshotView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -125,8 +112,7 @@ func (s *SnapshotService) Get(ctx context.Context, instanceID, snapshotID string
 	return newSnapshotView(row), nil
 }
 
-// Delete 删除快照的密文与记录，释放存储配额。先把状态改为 deleting 并提交，再删除对象，最后删除记录：对象删除失败时
-// 记录保持 deleting，再次调用会重试（对象删除是幂等的）。
+// 两阶段删除：先提交 deleting 状态再删对象（防删对象后失败留孤儿），失败保持 deleting 可幂等重试。
 func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID string) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -175,8 +161,6 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 	})
 }
 
-// RemoveSystem 由系统删除快照（归档保留期到期、实例清除后的回收快照，M4 R4）：先标记 deleting，再删除对象与记录。
-// 对象存储暂时不可用时返回错误，下次检查重试。
 func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID, reason string) error {
 	scope := store.Scope{TenantID: tenantID}
 	var snap sqlc.Snapshot
@@ -216,7 +200,6 @@ func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID
 	})
 }
 
-// remove 删除已标记为 deleting 的快照的对象与记录，并回收不再被引用的 pack。
 func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sqlc.Snapshot, entry audit.Entry) error {
 	if snap.ObjectKey != "" {
 		if s.objects == nil {
@@ -266,7 +249,6 @@ func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sq
 	return nil
 }
 
-// deleteUnregisteredPacks 删除以快照 ID 命名、没有登记的 pack 对象（快照上传中途失败留下的）。
 func (s *SnapshotService) deleteUnregisteredPacks(ctx context.Context, os objectstore.Scope, scope store.Scope, snap sqlc.Snapshot) error {
 	registered := map[string]bool{}
 	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
@@ -298,7 +280,7 @@ func (s *SnapshotService) deleteUnregisteredPacks(ctx context.Context, os object
 	return nil
 }
 
-// requireSnapshotDeletionIdle 在实例锁内检查整个快照操作的保护期。增量上传还未登记引用时也不能删除基线。
+// 须在实例锁内调用：增量上传未登记引用前禁止删除基线快照。
 func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, snap sqlc.Snapshot) error {
 	pinned, err := q.SnapshotRecoveryReferenced(ctx, sqlc.SnapshotRecoveryReferencedParams{
 		TenantID: snap.TenantID, InstanceID: snap.InstanceID, SnapshotID: text(snap.ID),
@@ -321,7 +303,7 @@ func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, snap sqlc
 	return nil
 }
 
-// collectPacks 在实例锁内认领孤立 pack，事务提交后再删除对象。认领持久化后不能再被引用，删除失败可安全重试。
+// 实例锁内认领孤立 pack 并提交（提交后不可再被引用），事务外删对象，失败可安全重试。
 func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, instanceID string) error {
 	var orphans []sqlc.SnapshotPack
 	if err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -370,7 +352,7 @@ func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, i
 	return nil
 }
 
-// instance 读取实例并校验调用者的访问（已清除的实例也可以查看与删除它留下的快照）。
+// 已清除的实例仍允许查看与删除其残留快照。
 func (s *SnapshotService) instance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (sqlc.AgentInstance, error) {
 	_, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

@@ -71,7 +71,6 @@ import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
 import { ROUTE_GROUP_TABS, type RouteGroupTab } from "~/features/model-gateway/search";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-/** 与服务端 domain.MaxRouteMembers 一致。 */
 const MAX_MEMBERS = 20;
 
 type RouteGroupDetailPageProps = {
@@ -81,7 +80,6 @@ type RouteGroupDetailPageProps = {
   onTabChange: (tab: RouteGroupTab) => void;
 };
 
-/** 路由组详情：草稿成员（排序即优先级）、路由策略与内容规则、可用项目、发布与发布版本。 */
 export function RouteGroupDetailPage(props: RouteGroupDetailPageProps) {
   const { t } = useTranslation("nav");
   return (
@@ -359,7 +357,6 @@ function RouteGroupHeader({ tenant, group: g, dirty }: GroupProps & { dirty: boo
             await publish.mutateAsync();
           } catch (err) {
             setPublishError(err);
-            // 版本冲突：重新加载草稿，管理员确认最新内容后再发布。
             if (isVersionConflict(err)) await reload();
             throw err;
           }
@@ -398,14 +395,9 @@ function RouteGroupHeader({ tenant, group: g, dirty }: GroupProps & { dirty: boo
 type MembersEditorProps = GroupProps & {
   draft: DraftContent;
   dirty: boolean;
-  /** 修改本地草稿（成员、策略与高级选项）；null 表示放弃修改。 */
   onChange: (draft: DraftContent | null) => void;
 };
 
-/**
- * 草稿编辑：策略、权重、高级选项、内容路由规则、添加、移除与上下移动只改本地草稿，
- * "保存草稿"或"保存并发布"时整体提交（带 expected_version；仅提交修改过的策略字段以保持兼容）。
- */
 function MembersEditor({ tenant, group: g, draft, dirty, onChange }: MembersEditorProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
@@ -625,7 +617,6 @@ function MembersEditor({ tenant, group: g, draft, dirty, onChange }: MembersEdit
         />
       )}
 
-      {/* Collapsible Advanced Policy & Content Routing */}
       <div className="mt-2 rounded-lg border bg-muted/15 p-3.5">
         <button
           type="button"
@@ -645,7 +636,6 @@ function MembersEditor({ tenant, group: g, draft, dirty, onChange }: MembersEdit
 
         {showPolicy ? (
           <div className="mt-4 flex flex-col gap-5 border-t pt-4">
-            {/* Affinity */}
             <div className="flex flex-col gap-1.5">
               <Label className="text-xs">{t("modelGateway:affinity.label")}</Label>
               <ToggleGroup
@@ -670,7 +660,6 @@ function MembersEditor({ tenant, group: g, draft, dirty, onChange }: MembersEdit
               </p>
             </div>
 
-            {/* Sink mode */}
             {sinkable ? (
               <div className="flex flex-col gap-1.5">
                 <Label className="text-xs">{t("modelGateway:sink.label")}</Label>
@@ -696,7 +685,6 @@ function MembersEditor({ tenant, group: g, draft, dirty, onChange }: MembersEdit
               </div>
             ) : null}
 
-            {/* First-token timeout & Patience */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <Label className="text-xs">{t("modelGateway:firstToken.label")}</Label>

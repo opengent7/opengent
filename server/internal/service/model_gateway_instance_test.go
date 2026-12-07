@@ -9,8 +9,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
-// TestInstanceGatewayRoutesEntries 覆盖实例配置中模型网关条目的组装（M6 L）：每个有路由组的协议一条（不带 ID 与 Key），
-// EnvModelGateway 有条目时为 1，没有时为 pending。
 func TestInstanceGatewayRoutesEntries(t *testing.T) {
 	m := []adapter.Model{{Slug: "route-a", Name: "Route A"}}
 	cases := []struct {
@@ -53,16 +51,13 @@ func TestInstanceGatewayRoutesEntries(t *testing.T) {
 	}
 }
 
-// TestMissingBuiltinWarnings 覆盖网关专用模式下内置 Agent 的 no_model_route 警告（2026-10-22 只走模型网关）：有路由组的协议
-// 不告警；没有路由组的协议告警 reason=no_route_group；部署或 Runtime 不能经模型网关时两个内置 Agent 都告警
-// reason=gateway_unavailable。警告只有协议、Agent 与固定文案。
 func TestMissingBuiltinWarnings(t *testing.T) {
 	m := []adapter.Model{{Slug: "route-a"}}
 	cases := []struct {
 		name   string
 		source domain.InstanceModelSource
 		models map[string][]adapter.Model
-		want   []string // agent/protocol/reason
+		want   []string
 	}{
 		{"all routes", domain.ModelSourceGateway, map[string][]adapter.Model{adapter.GatewayAnthropic: m, adapter.GatewayResponses: m}, nil},
 		{
@@ -96,8 +91,6 @@ func TestMissingBuiltinWarnings(t *testing.T) {
 	}
 }
 
-// TestACPGatewayOnlyMissing 覆盖网关专用模式下 ACP Agent 的判断：Qwen Code（openai）只能用 chat 网关条目，responses 条目
-// 不算；Runtime 不支持、缺版本等其他原因不改判。
 func TestACPGatewayOnlyMissing(t *testing.T) {
 	chat := map[string]bool{adapter.GatewayChat: true}
 	responses := map[string]bool{adapter.GatewayResponses: true}

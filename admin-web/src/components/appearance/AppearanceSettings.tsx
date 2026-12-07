@@ -17,7 +17,6 @@ import { COLOR_THEMES, type ColorTheme, type ThemeMode } from "~/theme/theme";
 
 const MODE_ICONS = { light: SunIcon, dark: MoonIcon, system: MonitorIcon } as const;
 
-/** 外观设置：明暗模式、色彩主题与语言（用户菜单的"外观设置"对话框）。 */
 export function AppearanceSettings() {
   const { t, i18n } = useTranslation();
   const mode = useThemeStore((s) => s.mode);
@@ -64,7 +63,6 @@ export function AppearanceSettings() {
         >
           {COLOR_THEMES.map((c) => (
             <ToggleGroupItem key={c} value={c}>
-              {/* data-theme 让色块取该主题的主色（theme/themes.css）。 */}
               <span data-theme={c} aria-hidden className="size-3 rounded-full bg-primary" />
               {t(`appearance.colors.${c}`)}
             </ToggleGroupItem>

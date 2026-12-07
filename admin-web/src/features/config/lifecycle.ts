@@ -3,7 +3,6 @@ import type { components } from "@opengent/sdk";
 export type LifecycleSettings = components["schemas"]["LifecycleSettings"];
 export type LifecycleField = keyof Required<LifecycleSettings>;
 
-/** 表单字段与取值范围（与 openapi.yaml 的 LifecycleSettings 一致）；unit 决定输入单位。 */
 export const LIFECYCLE_FIELDS = [
   { key: "idle_timeout_minutes", kind: "idle", min: 10, max: 43_200 },
   { key: "member_adjustable", kind: "bool" },
@@ -20,24 +19,20 @@ export const LIFECYCLE_FIELDS = [
   { key: "snapshot_retain", kind: "number", min: 1, max: 30 },
 ] satisfies {
   key: LifecycleField;
-  /** off：0 表示关闭，其余取值在 min – max 之间。 */
   kind: "idle" | "number" | "bool" | "days" | "off";
   min?: number;
   max?: number;
 }[];
 
-/** 项目管理员可以在项目层设置的字段（D-029）。 */
 export const PROJECT_ADMIN_FIELDS: LifecycleField[] = [
   "idle_timeout_minutes",
   "keep_awake_max_hours",
   "member_adjustable",
 ];
 
-/** 回收提醒最多 5 个时间点，每个 1 – 90 天（与服务端 LifecycleSettings.Validate 一致）。 */
 export const MAX_NOTICE_DAYS = 5;
 export const NOTICE_DAY_RANGE = [1, 90] as const;
 
-/** "7, 1" ↔ [7, 1]；无效项返回 null。 */
 export function parseDays(text: string): number[] | null {
   const parts = text.split(/[,，\s]+/).filter(Boolean);
   const out = parts.map(Number);
@@ -48,7 +43,6 @@ export function parseDays(text: string): number[] | null {
     : null;
 }
 
-/** 校验一个字段的值；返回错误键或 null。 */
 export function fieldError(
   field: (typeof LIFECYCLE_FIELDS)[number],
   value: unknown,

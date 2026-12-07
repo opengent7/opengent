@@ -11,9 +11,7 @@ import (
 	"testing"
 )
 
-// queryScopes 是不按租户过滤的查询必须声明的作用域（"-- scope: <作用域> <原因>"）：
-// platform 平台作用域的后台任务与超级管理员操作；user 按用户读写自己跨租户的数据；credential 以凭据摘要定位、尚不知道租户；
-// identity 以节点或实例证书中的 ID 定位；public 公开读取。
+// 豁免租户过滤须声明 "-- scope: <作用域> <原因>"（platform/user/credential/identity/public）。
 var queryScopes = []string{"platform", "user", "credential", "identity", "public"}
 
 var (
@@ -28,7 +26,7 @@ var (
 	}
 	insertTenantColRE = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+\w+\s*\([^)]*\btenant_id\b[^)]*\)`)
 
-	// sqlPureParamPat 只匹配单个参数占位符（含可选类型转换），绝不匹配 COALESCE / NULLIF / CASE 等可回退到列值的复合表达式。
+	// 仅匹配单个参数占位符，拒绝 COALESCE/NULLIF/CASE 等可回退到列值的复合表达式。
 	sqlPureParamPat = `(?:\$\d+|sqlc\.(?:n?arg)\s*\(\s*''\s*\)|@[a-z_][a-z0-9_]*)(?:\s*::\s*[a-z_][a-z0-9_]*(?:\s*\[\s*\])?)*`
 	sqlTypeCastPat  = `(?:\s*::\s*[a-z_][a-z0-9_]*(?:\s*\[\s*\])?)*`
 )
@@ -102,8 +100,7 @@ func splitSetOps(block string) []string {
 	return append(parts, cur.String())
 }
 
-// extractFilterClauses 只提取单个查询分支顶层的 INNER JOIN ... ON 与 WHERE 过滤条件；
-// LEFT / RIGHT / FULL OUTER JOIN 的 ON 子句只过滤可选侧，不能限制基表扫描范围，因此不计入。
+// 仅提取顶层 INNER JOIN ON 与 WHERE；OUTER JOIN 的 ON 仅过滤可选侧，不计入。
 func extractFilterClauses(branch string) string {
 	stopWhere := []string{"GROUP", "ORDER", "LIMIT", "OFFSET", "RETURNING", "HAVING", "WINDOW", "FOR", "ON"}
 	stopOn := []string{"JOIN", "LEFT", "RIGHT", "INNER", "FULL", "CROSS", "WHERE", "GROUP", "ORDER", "LIMIT", "OFFSET", "RETURNING", "HAVING", "WINDOW", "FOR"}
@@ -399,7 +396,7 @@ func parseTableSeg(seg string, tenantTables map[string]bool, cteSubqs map[string
 	s := strings.TrimSpace(seg)
 	if m := regexp.MustCompile(`(?i)^(?:LATERAL\s+)?\(__subq_(\d+)__\)(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?(.*)$`).FindStringSubmatch(s); m != nil {
 		if strings.HasPrefix(strings.TrimSpace(m[3]), "(") {
-			// 派生表列重命名（如 FROM (SELECT name ...) AS c(tenant_id)）可伪造列名，直接拒绝。
+			// 拒绝派生表列重命名（如 AS c(tenant_id)）伪造列名。
 			return branchTableRef{}, false
 		}
 		idx, err := strconv.Atoi(m[1])
@@ -469,7 +466,7 @@ func parseBranchTables(branch string, tenantTables map[string]bool, cteSubqs map
 		}
 		ref, ok := parseTableSeg(trimmedHead, tenantTables, cteSubqs, cteExplicitCols)
 		if !ok {
-			// 括号连接组（如 LEFT JOIN (a JOIN b ON ...)）无法安全消解别名，直接记为不可解析并拒绝。
+			// 括号连接组无法安全消解别名，直接拒绝。
 			refs = append(refs, branchTableRef{unparseable: true})
 			continue
 		}
@@ -492,7 +489,7 @@ func parseBranchTables(branch string, tenantTables map[string]bool, cteSubqs map
 				refs[i].priorPeers = map[string]bool{ref.alias: true}
 			}
 		case strings.Contains(item.op, "FULL"):
-			// FULL OUTER JOIN 的 ON 子句不会过滤任一侧基表，两侧都必须由顶层 WHERE 单独约束。
+			// FULL OUTER JOIN 的 ON 不限制任一侧基表，两侧均须由顶层 WHERE 约束。
 			for i := range refs {
 				refs[i].optional = true
 				refs[i].optionalOn = ""
@@ -609,7 +606,6 @@ var (
 	sqlTrailingNegatedValRE = regexp.MustCompile(`(?is)\bIS\s+(?:FALSE|UNKNOWN|NOT\s+TRUE)\b|=\s*false\b|!=\s*true\b|<>\s*true\b`)
 )
 
-// predicateHolds 按 SQL 布尔运算符优先级（OR 最低、AND 次之、NOT 最高）判定表达式是否必然满足 matchAtom。
 func predicateHolds(preds string, matchAtom func(string) bool) bool {
 	var checkExpr func(string) bool
 	checkExpr = func(expr string) bool {
@@ -654,7 +650,6 @@ func atomDirectlySeedsTenantAlias(
 	}
 	colPat := qualPat + `tenant_id` + sqlTypeCastPat
 
-	// 1. 直接与纯参数或内置租户函数比较（整条原子比较两端锚定，拒绝 COALESCE / NULLIF / CASE 等复合表达式）。
 	directEq := regexp.MustCompile(`(?is)^` + colPat + `\s*=\s*` + sqlPureParamPat + `$|^` + sqlPureParamPat + `\s*=\s*` + colPat + `$`)
 	directAny := regexp.MustCompile(`(?is)^` + colPat + `\s*=\s*ANY\s*\(\s*` + sqlPureParamPat + `\s*\)$`)
 	directIn := regexp.MustCompile(`(?is)^` + colPat + `\s+IN\s*\(\s*` + sqlPureParamPat + `(?:\s*,\s*` + sqlPureParamPat + `)*\s*\)$`)
@@ -663,7 +658,6 @@ func atomDirectlySeedsTenantAlias(
 		return true
 	}
 
-	// 2. 与外层已受租户约束的祖先别名做等值关联。
 	for anc := range ancTenants {
 		if localAll[anc] {
 			continue
@@ -923,7 +917,6 @@ func atomConnectsToSeededPeer(
 		peerRef, hasPeerRef := refsByAlias[peer]
 		switch {
 		case hasPeerRef && peerRef.isTenants:
-			// 与已锁定的 tenants 行按 tenant_id = tn.id（或资源池授权表按 plan_id = tn.plan_id）等值连接。
 			idEq := regexp.MustCompile(`(?is)^` + qualPat + `tenant_id` + sqlTypeCastPat + `\s*=\s*` + qPeer + `\.id` + sqlTypeCastPat + `$|^` + qPeer + `\.id` + sqlTypeCastPat + `\s*=\s*` + qualPat + `tenant_id` + sqlTypeCastPat + `$`)
 			if idEq.MatchString(a) {
 				return true
@@ -935,7 +928,6 @@ func atomConnectsToSeededPeer(
 				}
 			}
 		case hasPeerRef && refExposesScopedTenantID(peerRef, blockProjectsTenantID, maxSubqIdx):
-			// 与已受租户约束的同层租户表或真实导出受约束 tenant_id 列的派生子查询/CTE 按 tenant_id 等值连接。
 			tEq := regexp.MustCompile(`(?is)^` + qualPat + `tenant_id` + sqlTypeCastPat + `\s*=\s*` + qPeer + `\.tenant_id` + sqlTypeCastPat + `$|^` + qPeer + `\.tenant_id` + sqlTypeCastPat + `\s*=\s*` + qualPat + `tenant_id` + sqlTypeCastPat + `$`)
 			if tEq.MatchString(a) {
 				return true
@@ -945,8 +937,6 @@ func atomConnectsToSeededPeer(
 	return false
 }
 
-// evaluateBranchTenantScope 检验单个查询分支：分支中出现的每一个租户表引用（无论是保留侧还是外连接可选侧）都必须能从
-// 纯参数绑定、内置租户函数、已受约束的外层祖先别名或真实导出受约束 tenant_id 列的派生子查询通过确定性等值边推导得到。
 func evaluateBranchTenantScope(
 	branch string, tenantTables map[string]bool, cteSubqs map[string]int, cteExplicitCols map[string]bool,
 	blockFiltered, blockProjectsTenantID []bool, maxSubqIdx int,
@@ -1027,7 +1017,7 @@ func evaluateBranchTenantScope(
 		}
 	}
 
-	// 对非外连接保留表传播等值约束；CROSS JOIN / 逗号连接因为不在 extractFilterClauses 的 ON 中，必须显式出现在顶层 WHERE 中。
+	// CROSS JOIN / 逗号连接不在 ON 集合中，须显式出现在顶层 WHERE。
 	for {
 		changed := false
 		for _, r := range refs {
@@ -1083,7 +1073,7 @@ func evaluateBranchTenantScope(
 		}
 	}
 
-	// 外连接可选侧租户表只能由其自身 ON 子句或顶层 WHERE 子句中的 tenant_id 等式约束（不允许仅按普通列连接而漏掉 tenant_id）。
+	// 外连接可选侧租户表须由自身 ON 或顶层 WHERE 中的 tenant_id 等式约束。
 	for _, r := range refs {
 		if !r.optional || !r.isTenant {
 			continue
@@ -1117,7 +1107,6 @@ func evaluateBranchTenantScope(
 	}
 
 	if tenantRefCount == 0 {
-		// 本分支没有直接扫描租户表（如 SELECT * FROM (__subq_0__) sub，或外层仅锁定 tenants 行供相关子查询引用）：
 		for _, r := range refs {
 			if !r.optional && ((r.subqIdx >= 0 && r.subqIdx != maxSubqIdx && r.subqIdx < len(blockFiltered) && blockFiltered[r.subqIdx]) || (r.isTenants && seeded[r.alias])) {
 				proj := branchProjectsScopedTenantID(branch, true, refs, seeded, refsByAlias, blockProjectsTenantID, maxSubqIdx)
@@ -1140,8 +1129,6 @@ func evaluateBranchTenantScope(
 	return true, allOK, proj, scopedTenantAliases, scopedTenantsIDAliases, declaredAliases
 }
 
-// TestTenantQueriesFilterByTenant 检查 AGENTS.md §3.5：涉及租户表的 sqlc 查询，过滤子句中带 tenant_id，或者以
-// "-- scope:" 注释写明为什么不按租户过滤。RLS 仍是兜底；这里让每个例外都经过审查并留下原因。
 func TestTenantQueriesFilterByTenant(t *testing.T) {
 	tenantTables := map[string]bool{}
 	createRE := regexp.MustCompile(`(?s)CREATE TABLE (?:IF NOT EXISTS )?(\w+)\s*\((.*?)\n\);`)
@@ -1166,7 +1153,7 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 			tenantTables[m[1]] = true
 		}
 	}
-	// 有意不启用 RLS 的平台级表（见 rls_coverage_integration_test.go 的 platformTables）。
+	// 须与 rls_coverage_integration_test.go 的 platformTables 同步。
 	delete(tenantTables, "signup_requests")
 	delete(tenantTables, "runtime_verifications")
 	if len(tenantTables) < 50 {
@@ -1241,7 +1228,6 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 				}
 			}
 		}
-		// 按 SQL 词法作用域自顶向下传播可见 CTE：同级后续 CTE 可见前置兄弟 CTE，内层子查询继承外层可见 CTE，内层同名 CTE 覆盖外层。
 		cteSubqsByBlock := make([]map[string]int, len(blocks))
 		cteExplicitColsByBlock := make([]map[string]bool, len(blocks))
 		for pIdx := len(blocks) - 1; pIdx >= 0; pIdx-- {
@@ -1361,8 +1347,7 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 					blockOK = false
 				}
 			}
-			// SQL 词法作用域：本层声明的任何同名表/子查询别名都会遮蔽外层祖先别名；只有未被本层遮蔽的祖先别名，
-			// 或本层自身已验证受约束的别名，才能继续向更深的相关子查询传递。
+			// 本层同名表/子查询别名遮蔽外层祖先别名，仅传递未被遮蔽或本层已受约束的别名。
 			mergedTenants := map[string]bool{}
 			mergedTenantsID := map[string]bool{}
 			for k := range ancTenants {
@@ -1400,7 +1385,6 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 			blockScopedTenantsID[idx] = tnAliases
 		}
 
-		// 自外向内按 SQL 词法作用域传播祖先别名（中间层重定义同名别名时自动遮蔽外层别名），再自内向外刷新派生子查询与链式 CTE 状态。
 		for range max(2, len(blocks)) {
 			for idx := len(blocks) - 1; idx >= 0; idx-- {
 				if parentOf[idx] < 0 {
@@ -1514,7 +1498,6 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 		t.Fatalf("checked only %d queries; the query parser is broken", checked)
 	}
 
-	// 回归：只出现在投影、CASE、RETURNING、ORDER BY、外连接可选侧、标量子查询、否定、可空复合表达式或无关连接条件中的列引用不能充当租户过滤条件。
 	for _, bad := range []string{
 		"-- name: UnscopedProjectionAndJoin :many\nSELECT i.id, i.tenant_id FROM agent_instances i JOIN projects p ON p.tenant_id = i.tenant_id JOIN tenants t ON t.id = i.tenant_id;\n",
 		"-- name: UnscopedProjectionComparison :many\nSELECT (tenant_id = $1) AS ok FROM agent_instances;\n",

@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// VerifyRuntime starts automatic verification in the configured project.
 func (a *API) VerifyRuntime(ctx context.Context, req gen.VerifyRuntimeRequestObject) (gen.VerifyRuntimeResponseObject, error) {
 	v, err := a.RuntimeVerifications.Create(ctx, req.RuntimeVersion)
 	if err != nil {
@@ -16,7 +15,6 @@ func (a *API) VerifyRuntime(ctx context.Context, req gen.VerifyRuntimeRequestObj
 	return gen.VerifyRuntime202JSONResponse(runtimeVerificationDTO(v)), nil
 }
 
-// ListRuntimeVerifications returns the latest reports first.
 func (a *API) ListRuntimeVerifications(ctx context.Context, req gen.ListRuntimeVerificationsRequestObject) (gen.ListRuntimeVerificationsResponseObject, error) {
 	page, err := a.RuntimeVerifications.List(ctx, req.RuntimeVersion, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -36,7 +34,6 @@ func runtimeVerificationDTO(v service.RuntimeVerificationView) gen.RuntimeVerifi
 		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, FinishedAt: v.FinishedAt,
 		Report: gen.RuntimeVerificationReport{StartedAt: v.Report.StartedAt, DurationMs: v.Report.DurationMS},
 	}
-	// 报告中没有 checks 时保持输出 null（与直接解码报告时一致）。
 	if v.Report.Checks != nil {
 		out.Report.Checks = make([]gen.RuntimeVerificationCheck, 0, len(v.Report.Checks))
 		for _, c := range v.Report.Checks {

@@ -6,19 +6,14 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover
 import { cn } from "~/lib/utils";
 
 type HelpTipProps = {
-  /** 提示正文。 */
   content: React.ReactNode;
-  /** 无障碍标签；省略时使用通用的“查看说明 / More info”。 */
   label?: string;
   side?: React.ComponentProps<typeof PopoverContent>["side"];
   align?: React.ComponentProps<typeof PopoverContent>["align"];
   className?: string;
 };
 
-/**
- * 问号说明提示：悬浮或点击问号图标后展示完整说明，避免长段解释铺满表单页面。
- * 放在 FieldLabel 同级旁边使用，避免点击问号误触 Switch / Checkbox。
- */
+/** 需放在 FieldLabel 同级旁边，避免点击问号误触关联的 Switch / Checkbox。 */
 export function HelpTip({
   content,
   label,

@@ -18,17 +18,11 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type DeleteProviderDialogProps = {
   tenant: string;
-  /** 要删除的连接；null 时对话框关闭。 */
   provider: GatewayProvider | null;
   onClose: () => void;
   onDeleted?: () => unknown;
 };
 
-/**
- * 删除供应商配置或外部连接（输入名称确认）。外部连接可另选“同时删除 OpenGent 在后端创建的 Key”（第 186 项，默认不选）：尽力而为，只删除
- * 托管轮换时 OpenGent 新建的 Key，管理员原有的 Key 与其他 Key 不动；后端失败不阻止删除连接，结果在提示中说明。需要连接能轮换推理 Key
- * （tokens.issue），否则该选项停用并说明原因。
- */
 export function DeleteProviderDialog({
   tenant,
   provider,
@@ -45,7 +39,6 @@ export function DeleteProviderDialog({
   });
   const capability = caps.data?.items.find((c) => c.capability === "tokens.issue");
   const canDeleteKeys = capability?.status === "supported";
-  // 没有删除的原因：轮换的失败代码（version_mismatch）或管理读取的失败分类
   const managedKeysReason = (code?: string) => {
     for (const key of [`keyRotation.errorCodes.${code}`, `external.classes.${code}`]) {
       if (code && i18n.exists(`modelGateway:${key}`)) return t(`modelGateway:${key}` as never);

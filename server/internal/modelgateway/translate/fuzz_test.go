@@ -11,15 +11,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// fuzzProtocol 把一个字节映射到已开放的协议。
 func fuzzProtocol(b uint8) wire.Protocol {
 	all := wire.Protocols()
 	return all[int(b)%len(all)]
 }
 
-// FuzzParseRequest：请求体由实例内的 Agent 发来，网关不能信任它的结构。解析失败只能是不带任何正文的固定错误；解析成功的
-// 请求按另外两种协议编码后必须是合法 JSON、带上路由选定的模型，并且能被该协议自己的解析器读回（上游收到的是一个请求，
-// 而不是编码失败时的空对象）。
 func FuzzParseRequest(f *testing.F) {
 	for i, p := range wire.Protocols() {
 		f.Add(uint8(i), []byte(clientRequests[p])) //nolint:gosec // 三个协议的下标
@@ -68,9 +64,6 @@ func FuzzParseRequest(f *testing.F) {
 	})
 }
 
-// FuzzTranslateReply：上游的流式回复来自租户配置的任意供应商（含自建的兼容服务），同样不可信。无论内容如何：返回的
-// 错误只能是文档列出的固定错误；流式与非流式两条路径对同一份回复的结论（是否结束、是否失败、是否有内容）一致；
-// 写给客户端的每个事件都是合法 JSON（或 Chat 的 [DONE]），非流式回复是合法 JSON。
 func FuzzTranslateReply(f *testing.F) {
 	for i, client := range wire.Protocols() {
 		for j, up := range wire.Protocols() {

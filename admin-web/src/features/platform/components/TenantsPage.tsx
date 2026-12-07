@@ -35,7 +35,6 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 type Tenant = components["schemas"]["Tenant"];
 type TenantsPageProps = { cursor?: string };
 
-/** 租户管理（需求文档 §10.2.14）：创建、进入租户视图、更换套餐与配额覆盖、停用 / 恢复。 */
 export function TenantsPage({ cursor }: TenantsPageProps) {
   const { formatDate, formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "common"]);

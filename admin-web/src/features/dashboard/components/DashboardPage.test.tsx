@@ -208,21 +208,16 @@ it("renders capability tile, wake success rate, system status, localized audit a
   const { daily, ops } = setupMocks();
   renderDashboard();
 
-  // 第 5 格：能力与工具（总数 2，已启用 1）。
   expect(await screen.findByText("能力与工具")).toBeVisible();
   expect(await screen.findByText("已启用 1")).toBeVisible();
 
-  // 唤醒成功率：3 成功 / (3 + 1) = 75%。
   expect(await screen.findByText(/唤醒成功率 75%/)).toBeVisible();
 
-  // 系统状态卡片（SaaS 汇总项“平台服务”）。
   expect(await screen.findByText("平台服务")).toBeVisible();
   expect(screen.getByText("1 / 1 就绪")).toBeVisible();
 
-  // 审计动作码本地化：createInstance -> 创建实例。
   expect(await screen.findByText("创建实例")).toBeVisible();
 
-  // 最近任务默认只看人工发起（不含 idle-box），切换到“全部”后包含系统休眠任务。
   expect(await screen.findByText(/唤醒 · backend-dev/)).toBeVisible();
   expect(screen.queryByText(/休眠 · idle-box/)).toBeNull();
   expect(ops).toHaveBeenCalledWith({ query: { page_size: 6, actor_type: "user" } });
@@ -230,7 +225,6 @@ it("renders capability tile, wake success rate, system status, localized audit a
   await user.click(screen.getByRole("button", { name: "全部" }));
   expect(await screen.findByText(/休眠 · idle-box/)).toBeVisible();
 
-  // 趋势 7 天 / 30 天切换。
   await user.click(screen.getByRole("button", { name: "30 天" }));
   expect(await screen.findByText("近 30 天运行时长")).toBeVisible();
   expect(daily).toHaveBeenCalledWith({ query: { days: 30, tz: expect.any(String) } });
@@ -283,6 +277,5 @@ it("renders empty states and avoids partial capability counts on error", async (
 
   expect(await screen.findByText("还没有实例。")).toBeVisible();
   expect((await screen.findAllByText("暂无记录。")).length).toBeGreaterThanOrEqual(1);
-  // MCP 请求失败时不把仅剩的 Skill 数量当作全量展示。
   expect(screen.queryByText("已启用 1")).toBeNull();
 });

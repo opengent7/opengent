@@ -12,15 +12,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// EgressTranslator 翻译沙箱目标的原生出站策略（*EgressService 满足；M7-6）。
 type EgressTranslator interface {
 	TranslateForTarget(ctx context.Context, q *sqlc.Queries, tenantID, projectID, driver, entry string) (PlatformEgressTranslation, error)
 }
 
-// SetEgressTranslator 设置原生出站策略的翻译（应用组装时注入；为空时不能选择 egress_mode=platform）。
 func (s *TargetService) SetEgressTranslator(t EgressTranslator) { s.egress = t }
 
-// egressModes 返回驱动支持的出站方式（驱动未注册时只有 tunnel）。
 func (s *TargetService) egressModes(driver string) []string {
 	if _, ok := sandbox.AsEgressApplier(s.sandboxDrivers[driver]); ok && s.egress != nil {
 		return []string{provider.EgressTunnel, provider.EgressPlatform}
@@ -28,9 +25,6 @@ func (s *TargetService) egressModes(driver string) []string {
 	return []string{provider.EgressTunnel}
 }
 
-// setSandboxEgressMode 在修改目标的事务中更换沙箱目标的出站方式（租户管理员，M7-6）。platform 只对支持原生策略的驱动
-// 开放，且租户级规则与预设的翻译必须能下发（不超过平台上限、红线可以保证）；项目级规则在实例启动与同步时翻译，不能下发
-// 时该项目的实例回退到只放行平台地址。改回 tunnel 时运行中实例的原生策略由同步任务收回。
 func (s *TargetService) setSandboxEgressMode(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget, mode string, changed map[string]any) error {
 	if t.Type != "sandbox" {
 		return errs.New(errs.CodeInvalidArgument, "egress_mode is only for sandbox platform targets").
@@ -74,12 +68,9 @@ func lossCodes(ls []domain.EgressLoss) []string {
 	return out
 }
 
-// 翻译失败的原因（接口返回值）。
 const (
-	// EgressTranslationTooLarge 表示翻译后的原生策略超出供应商规则上限。
 	EgressTranslationTooLarge = "egress_policy_too_large"
-	// EgressTranslationRedLine 表示供应商能力不足以保证平台出站安全红线。
-	EgressTranslationRedLine = "egress_red_line_unenforceable"
+	EgressTranslationRedLine  = "egress_red_line_unenforceable"
 )
 
 func translationErrorReason(err error) string {
@@ -89,19 +80,15 @@ func translationErrorReason(err error) string {
 	return EgressTranslationTooLarge
 }
 
-// EgressTranslationView 是目标的原生出站策略预览（M7-6）：目标为 tunnel 时也可以预览，供选择出站方式前确认损失。
 type EgressTranslationView struct {
 	EgressMode string
 	Supported  bool
 	Policy     provider.NativeEgress
 	Losses     []domain.EgressLoss
-	// Error 为空表示可以下发；否则为 egress_policy_too_large / egress_red_line_unenforceable。
-	Error    string
-	MaxRules int
+	Error      string
+	MaxRules   int
 }
 
-// EgressTranslation 返回沙箱目标的原生出站策略预览（租户管理员）：租户级规则与预设，projectID 非空时加上该项目的规则。
-// 目标不存在或不可见为 404，不是沙箱目标为 INVALID_STATE。
 func (s *TargetService) EgressTranslation(ctx context.Context, targetID, projectID string) (*EgressTranslationView, error) {
 	var out *EgressTranslationView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {

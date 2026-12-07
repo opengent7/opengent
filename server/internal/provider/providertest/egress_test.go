@@ -16,10 +16,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/providertest/egressprobe"
 )
 
-// localHarness 把本机当作"实例"：ExecAsAgent 用本机的 sh 执行探测脚本（覆盖 ProbeScript 的 Node.js 实现）。
 type localHarness struct {
 	allowed string
-	output  string // 非空时不执行，直接返回（模拟实例内没有探测工具）
+	output  string
 }
 
 func (h *localHarness) AllowedAddr() string { return h.allowed }
@@ -42,7 +41,6 @@ func portOf(t *testing.T, addr string) int {
 	return n
 }
 
-// dnsServer 应答所有 A 查询（rcode 为 NOERROR 时带一条答案）。
 func dnsServer(t *testing.T, rcode dnsmessage.RCode) int {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -75,7 +73,6 @@ func dnsServer(t *testing.T, rcode dnsmessage.RCode) int {
 	return portOf(t, pc.LocalAddr().String())
 }
 
-// TestCheckEgressNodeProbe 覆盖真实 Runtime 镜像使用的 Node.js 探测：与 egressprobe.Probe 同样只以对端应答判断到达。
 func TestCheckEgressNodeProbe(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is not installed")
@@ -125,7 +122,6 @@ func TestCheckEgressNodeProbe(t *testing.T) {
 		}
 	}
 
-	// 正向对照连不上时负向结果不可信。
 	if _, err := CheckEgress(context.Background(), &localHarness{allowed: net.JoinHostPort("127.0.0.1", strconv.Itoa(closedPort))}, provider.Instance{}, probes); err == nil ||
 		!strings.Contains(err.Error(), "control probe") {
 		t.Fatalf("an unreachable control must fail: %v", err)

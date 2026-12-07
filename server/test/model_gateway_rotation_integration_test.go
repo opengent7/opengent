@@ -1,9 +1,5 @@
 //go:build integration
 
-// 托管轮换推理 Key（plan-model-gateway-plugins.md §6.1.1，PR E.7）：`POST …:rotate-inference-key` 返回 202 与操作，River 任务经 Gateway
-// 执行轮换——CLIProxyAPI（专属后端的管理密钥）与 New API（普通用户 PAT，勾了 api_key:reveal）；PAT 没有 reveal、Sub2API 与只有推理凭据的
-// 连接不具备 tokens.issue（409，原因）；同一连接同时只有一个进行中的操作；成员 403、跨租户 404；新 Key 只以 Secret Box 密文存在（不在
-// 托管对象、审计、响应与 Gateway 日志中），后端只写入登记过的对象，账本不变；审计记录请求、结果与密钥轮换。
 package test
 
 import (
@@ -161,7 +157,6 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 	s2aID := create(map[string]any{"plugin_key": "sub2api", "name": "s2a-roti", "inference_base_url": host("s2a-roti"), "inference_api_key": "sk-x"})
 	ledgerBefore := llmLedgerRows(t, w.tenantA)
 
-	// 1. who has tokens.issue
 	if m := capability(cpaID); m["status"] != "supported" || m["tier"] != "dedicated" {
 		t.Fatalf("cpa %v", m)
 	}
@@ -185,14 +180,12 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 	expect(t, rotate(cpaID, w.memberB, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, rotate(cpaID, w.adminA, hB), http.StatusNotFound, "NOT_FOUND")
 
-	// 2. accepted (no worker yet): 202 pending; a second request while it is pending is refused
 	r := rotate(cpaID, w.adminA, hA)
 	expect(t, r, http.StatusAccepted, "")
 	opID := r.str("id")
 	if r.str("status") != "pending" || r.str("type") != "rotate_inference_key" || r.str("provider_id") != cpaID || !strings.HasPrefix(opID, "op_") {
 		t.Fatalf("operation %s", r.raw())
 	}
-	// its job discarded (every attempt failed): the next request still refuses, and queues the operation again
 	jobs := func(state string) int {
 		t.Helper()
 		var n int
@@ -211,13 +204,11 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 	if n := jobs("available"); n != 1 {
 		t.Fatalf("%d available jobs for the stuck operation", n)
 	}
-	// the inference key cannot be changed under the rotation; other fields can
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+cpaID, map[string]any{"inference_api_key": "sk-SECRET-admin-edit"}, bearer(w.adminA), hA),
 		http.StatusConflict, "OPERATION_IN_PROGRESS")
 	expect(t, c.do(http.MethodGet, "/model-gateway/operations/"+opID, nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/model-gateway/operations/"+opID, nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 3. the worker runs it
 	startLifecycleWorkers(t, built)
 	waitOp := func(id string) response {
 		t.Helper()
@@ -248,8 +239,6 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 	if err != nil || newCPA.Value == cpaKey || !slices.Equal(cpa.APIKeys(), []string{"sk-SECRET-other-client", newCPA.Value}) {
 		t.Fatalf("cpa key after rotation: %v (%d keys)", err, len(cpa.APIKeys()))
 	}
-	// the store refuses a rotated key when the secret no longer holds the key the rotation started from (or changed
-	// version), and writes nothing
 	st, err := creds.KeyRotationState(ctx, w.tenantA, cpaID)
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +265,6 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 		t.Fatalf("operations %s", r.raw())
 	}
 
-	// 4. New API: the old token is deleted, the new one holds the stored key
 	r = rotate(napiID, w.adminA, hA)
 	expect(t, r, http.StatusAccepted, "")
 	if r := waitOp(r.str("id")); r.str("status") != "succeeded" {
@@ -287,10 +275,7 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 	if err != nil || len(tokens) != 1 || "sk-"+tokens[0].Key != newNapi.Value || tokens[0].Name != "opengent-"+napiID+"-2" || tokens[0].Group != "default" {
 		t.Fatalf("new api tokens %d %v", len(tokens), err)
 	}
-	// the other connection still holds the deleted token: its rotation fails cleanly with old_key_not_found... but it lacks
-	// tokens.issue, so it is refused up front (checked above)
 
-	// 5. managed refs: only registered objects, no key material; the ledger is untouched
 	var refs []string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT provider_id, origin, status, name, external_id, key_hash, row_to_json(r)::text
@@ -323,7 +308,6 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 	if after := llmLedgerRows(t, w.tenantA); after != ledgerBefore {
 		t.Fatalf("ledger rows %d → %d", ledgerBefore, after)
 	}
-	// 6. audit: the request, the result and the secret's rotation; no key anywhere
 	var actions []string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT action FROM audit_logs WHERE tenant_id = $1 AND result = 'success' AND action IN

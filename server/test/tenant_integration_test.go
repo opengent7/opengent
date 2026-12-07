@@ -1,7 +1,5 @@
 //go:build integration
 
-// 租户与套餐的端到端集成测试（M1a 任务 A5）：创建租户（首个管理员 + default 项目）、
-// 停用 / 恢复、套餐与配额覆盖，以及各接口的成功 / 无权限 / 跨租户三类结果与审计。
 package test
 
 import (
@@ -48,7 +46,6 @@ func TestCreateTenantWithNewAdmin(t *testing.T) {
 		t.Fatalf("expected one createTenant audit, got %d", n)
 	}
 
-	// 新管理员用初始密码登录，必须先改密码，然后以租户管理员身份看到 default 项目。
 	login := c.login(email, pw)
 	expect(t, login, http.StatusOK, "")
 	if login.body["must_change_password"] != true {
@@ -68,7 +65,6 @@ func TestCreateTenantWithNewAdmin(t *testing.T) {
 	if ts := me.body["tenants"].([]any); len(ts) != 1 || ts[0].(map[string]any)["role"] != "tenant_admin" {
 		t.Fatalf("me tenants: %v", ts)
 	}
-	// 新租户管理员可以修改自己的租户，但不能管理别的租户。
 	expect(t, c.do(http.MethodPatch, "/tenants/"+slug, map[string]any{"name": "NewCo Ltd"}, bearer(tok)), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(tok)), http.StatusNotFound, "NOT_FOUND")
 }
@@ -77,7 +73,6 @@ func TestCreateTenantWithExistingUser(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
 	slug := uniqueSlug("second")
-	// memberB 已有账号（租户 B 的成员），成为新租户的管理员。
 	email := "memberb-" + w.slugA + "@example.com"
 	r := c.do(http.MethodPost, "/tenants", map[string]any{"name": "Second", "slug": slug, "admin": map[string]any{"email": email}}, bearer(w.super))
 	expect(t, r, http.StatusCreated, "")
@@ -122,7 +117,6 @@ func TestCreateTenantValidationAndAuthorization(t *testing.T) {
 	bad["plan_id"] = "pln_missing"
 	expect(t, create(w.super, bad), http.StatusNotFound, "NOT_FOUND")
 
-	// 失败的尝试（包括冲突后回滚）没有留下租户，审计中有失败记录。
 	list := c.do(http.MethodGet, "/tenants?page_size=200", nil, bearer(w.super))
 	for _, it := range list.body["items"].([]any) {
 		if s := it.(map[string]any)["slug"].(string); s == "admin" || s == "Bad_Slug" {
@@ -183,7 +177,6 @@ func TestSuspendAndResumeTenant(t *testing.T) {
 		return c.do(http.MethodPost, "/tenants/"+ref+":"+op, map[string]any{"reason": "contract " + op}, bearer(token))
 	}
 
-	// 无权限 / 跨租户。
 	expect(t, action(w.adminA, w.slugA, "suspend"), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, action(w.memberA, w.slugA, "suspend"), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, action(w.memberB, w.slugA, "suspend"), http.StatusNotFound, "NOT_FOUND")
@@ -193,11 +186,9 @@ func TestSuspendAndResumeTenant(t *testing.T) {
 	if r.str("status") != "suspended" {
 		t.Fatalf("suspend: %v", r.body)
 	}
-	// 停用后成员（含租户管理员）无法进入租户；其他租户不受影响。
 	expect(t, c.do(http.MethodGet, "/projects", nil, bearer(w.memberA), tenantHeader(w.slugA)), http.StatusForbidden, "TENANT_SUSPENDED")
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.adminA)), http.StatusForbidden, "TENANT_SUSPENDED")
 	expect(t, c.do(http.MethodGet, "/projects", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusOK, "")
-	// 状态不允许时返回 INVALID_STATE。
 	expect(t, action(w.super, w.slugA, "suspend"), http.StatusConflict, "INVALID_STATE")
 
 	r = action(w.super, w.tenantA, "resume")
@@ -235,11 +226,9 @@ func TestSetTenantPlanAndQuotaOverrides(t *testing.T) {
 	if len(ov) != 2 || ov["instances"] != float64(200) {
 		t.Fatalf("overrides: %v", ov)
 	}
-	// 生效配额 = 套餐默认值叠加覆盖：覆盖的键取覆盖值，未覆盖的沿用套餐，未设置的不限制（缺失）。
 	if q["instances"] != float64(200) || q["member_instances"] != float64(5) || q["member_running_instances"] != float64(2) || q["cpu_cores"] != nil {
 		t.Fatalf("effective quotas: %v", q)
 	}
-	// 租户成员读取租户时能看到生效配额。
 	got := c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.memberA))
 	if got.body["quotas"].(map[string]any)["member_instances"] != float64(5) {
 		t.Fatalf("member view of quotas: %v", got.body)
@@ -248,7 +237,6 @@ func TestSetTenantPlanAndQuotaOverrides(t *testing.T) {
 	expect(t, set(w.super, map[string]any{"plan_id": "pln_default", "quota_overrides": map[string]any{"instances": -1}}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, set(w.super, map[string]any{"plan_id": ids.New(ids.Plan), "quota_overrides": map[string]any{}}), http.StatusNotFound, "NOT_FOUND")
 
-	// 整体替换：空覆盖恢复为套餐默认值。
 	r = set(w.super, map[string]any{"plan_id": "pln_default", "quota_overrides": map[string]any{}})
 	expect(t, r, http.StatusOK, "")
 	if q := r.body["quotas"].(map[string]any); q["instances"] != nil || q["member_instances"] != float64(3) {

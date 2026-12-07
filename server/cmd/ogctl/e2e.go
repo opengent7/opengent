@@ -19,9 +19,7 @@ import (
 	"time"
 )
 
-// e2eState 在 prepare 与 verify 两个阶段之间传递（文件权限 0600，含测试账号的密码）。
 type e2eState struct {
-	// Pool 表示机器接入在平台资源池中（M6 R）：节点列表只有超级管理员在资源池租户中可见。
 	Pool          bool   `json:"pool,omitempty"`
 	SuperEmail    string `json:"super_email"`
 	SuperPassword string `json:"super_password"`
@@ -32,7 +30,6 @@ type e2eState struct {
 	MemberPass    string `json:"member_password"`
 	Project       string `json:"project"`
 	Target        string `json:"target"`
-	// Builder 是资源池中的构建机（E2E_IMAGE_BUILDS=pool，超级管理员在资源池租户中接入并设为 role=builder）。
 	Builder       string `json:"builder,omitempty"`
 	OtherTenant   string `json:"other_tenant"`
 	OtherEmail    string `json:"other_email"`
@@ -49,7 +46,6 @@ func newPassword() string { return "E2e-" + randHex(12) }
 
 func step(format string, args ...any) { fmt.Fprintf(os.Stderr, "==> "+format+"\n", args...) }
 
-// expect 检查响应状态（与可选的错误码），失败时返回描述性错误。
 func expect(what string, r response, status int, code string) error {
 	if r.err != nil {
 		return fmt.Errorf("%s: %w", what, r.err)
@@ -174,7 +170,6 @@ func e2e(c *client, args []string) error {
 	return nil
 }
 
-// firstLogin 用初始密码登录并修改密码（首次登录必须改密），返回新密码。
 func firstLogin(c *client, email, initial string) (string, error) {
 	tok, err := c.login(email, initial)
 	if err != nil {
@@ -188,7 +183,6 @@ func firstLogin(c *client, email, initial string) (string, error) {
 	return pw, nil
 }
 
-// createTenant 由超级管理员创建租户与首个租户管理员，并完成管理员的首次登录。
 func createTenant(c *client, super, slug string) (adminEmail, adminPassword string, err error) {
 	adminEmail = "admin-" + slug + "@e2e.test"
 	r := c.call(http.MethodPost, "/tenants", map[string]any{
@@ -269,7 +263,6 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 	if err := expect("runtime :publish", c.call(http.MethodPost, "/runtimes/"+rv+":publish", nil, as(super, "")), http.StatusOK, ""); err != nil {
 		return err
 	}
-	// 验证门禁（M5 V3）：这次运行本身就在验证该 Runtime，以带原因的强制方式设为默认。
 	if err := expect("runtime :set-default", c.call(http.MethodPost, "/runtimes/"+rv+":set-default",
 		map[string]any{"force": true, "reason": "e2e run verifies this Runtime end to end"}, as(super, "")), http.StatusOK, ""); err != nil {
 		return err
@@ -284,7 +277,6 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 		return err
 	}
 
-	// Docker 目标的默认规格已允许 Docker，只有要求更高的沙箱等级（gVisor，M5 G）时才需要改。
 	if targetType == "kubernetes" || targetType == "sandbox" || targetType == "ssh" || sandboxLevel != "standard" {
 		step("tenant admin allows only " + targetType + " in every instance class (sandbox " + sandboxLevel + ")")
 		if err := allowTargetType(c, as(admin, s.Tenant), targetType, sandboxLevel); err != nil {
@@ -296,7 +288,6 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 	}
 	owner := as(admin, s.Tenant)
 	if pool {
-		// 平台资源池（M6 R）：超级管理员在系统租户中接入机器，再分配给 e2e 租户；实例至少运行在 gVisor 中。
 		if targetType != "docker" && targetType != "kubernetes" {
 			return errors.New("--pool needs a docker or kubernetes target")
 		}
@@ -360,14 +351,11 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 	return nil
 }
 
-// enableTenantBuilder 让租户机器兼作本租户的构建机（只有超级管理员可以设置，部署需要 image_build.allow_tenant_builders；
-// 同一主机只能运行一套 Node Agent，e2e 用它在接入的 Docker 机器上构建自定义镜像）。
 func enableTenantBuilder(c *client, super opt, target string) error {
 	return expect("enable tenant builder", c.call(http.MethodPatch, "/targets/"+target, map[string]any{"build_enabled": true}, super), http.StatusOK, "")
 }
 
-// createPoolBuilder 由超级管理员在资源池租户中接入一台 Docker 机器作为独立构建机（E2E_IMAGE_BUILDS=pool）：令牌写到
-// <state>.builder-token（0600），标准输出只有 opengent-node register 的参数；接入后由 builder-ready 设为 role=builder。
+// stdout 仅输出 opengent-node register 参数供脚本消费；令牌写入 <state>.builder-token（0600）。
 func createPoolBuilder(c *client, s *e2eState, stateFile string) error {
 	super, err := c.login(s.SuperEmail, s.SuperPassword)
 	if err != nil {
@@ -399,7 +387,6 @@ func createPoolBuilder(c *client, s *e2eState, stateFile string) error {
 	return nil
 }
 
-// poolBuilderReady 等资源池构建机就绪后设为 role=builder（之后不参与实例调度）。
 func poolBuilderReady(c *client, s *e2eState, within time.Duration) error {
 	super, err := c.login(s.SuperEmail, s.SuperPassword)
 	if err != nil {
@@ -423,10 +410,8 @@ func poolBuilderReady(c *client, s *e2eState, within time.Duration) error {
 	return nil
 }
 
-// poolTenant 是平台资源池的系统租户（M6 R）。
 const poolTenant = "platform-pool"
 
-// expectPoolVisibility 校验分配后的资源池机器：本租户只读可见（带资源池标记、不显示节点），其他租户看不到。
 func expectPoolVisibility(c *client, tenant, other opt, target string) error {
 	r := c.call(http.MethodGet, "/targets/"+target, nil, tenant)
 	if err := expect("tenant reads the pool machine", r, http.StatusOK, ""); err != nil {
@@ -461,7 +446,6 @@ func writeNodeToken(path, token string) error {
 	return err
 }
 
-// registerArgs 从安装命令中取出 opengent-node register 接受的参数。
 func registerArgs(install string) (string, error) {
 	keep := map[string]bool{"--enroll": true, "--hub": true, "--server-name": true, "--ca-fingerprint": true}
 	_, rest, _ := strings.Cut(install, "bash -s -- ")
@@ -482,7 +466,6 @@ func registerArgs(install string) (string, error) {
 	return strings.Join(append(out, "--token-stdin"), " "), nil
 }
 
-// helmArgs 从 K8s 安装命令中取出 Operator Chart 的平台参数（注册令牌由脚本经 --set-file 从令牌文件传入）。
 func helmArgs(install string) (string, error) {
 	keys := []string{"platform.enrollAddr", "platform.hubAddr", "platform.serverName", "platform.caFingerprint"}
 	f := strings.Fields(install)
@@ -504,9 +487,6 @@ func helmArgs(install string) (string, error) {
 	return strings.Join(out, " "), nil
 }
 
-// prepareSandbox 接入本机的 OpenSandbox 作为沙箱平台目标（M2 完成标准第 5 项）：Endpoint 与 API Key 取自环境变量
-// OPENGENT_E2E_SANDBOX_ENDPOINT / OPENGENT_E2E_SANDBOX_KEY（Key 不进入进程参数），保存后立即校验。
-// OPENGENT_E2E_SANDBOX_EGRESS_POLICY=cluster 时出站的网络层限制由集群执行（OpenSandbox 的 gVisor 运行时）。
 func prepareSandbox(c *client, admin string, s *e2eState, stateFile string) error {
 	endpoint, key := os.Getenv("OPENGENT_E2E_SANDBOX_ENDPOINT"), os.Getenv("OPENGENT_E2E_SANDBOX_KEY")
 	if endpoint == "" || key == "" {
@@ -532,8 +512,7 @@ func prepareSandbox(c *client, admin string, s *e2eState, stateFile string) erro
 	return os.WriteFile(stateFile, b, 0o600)
 }
 
-// createSSHTarget 创建一个 SSH 主机目标（M4 S4 安装验收）：实例规格同时允许 Docker 与 SSH，签发注册令牌写到
-// <state>.<目标>.node-token，标准输出为 "目标 ID<TAB>opengent-node register 参数"。
+// stdout 格式固定为 "<targetID>\t<register 参数>" 供脚本解析。
 func createSSHTarget(c *client, s *e2eState, stateFile, name string) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -592,7 +571,6 @@ func createSSHTarget(c *client, s *e2eState, stateFile, name string) error {
 	return nil
 }
 
-// allowTargetType 让租户的全部实例规格只允许指定类型的目标（默认规格只允许 Docker），并设置沙箱等级。
 func allowTargetType(c *client, o opt, targetType, sandboxLevel string) error {
 	r := c.call(http.MethodGet, "/instance-classes", nil, o)
 	if err := expect("list instance classes", r, http.StatusOK, ""); err != nil {
@@ -614,7 +592,6 @@ func allowTargetType(c *client, o opt, targetType, sandboxLevel string) error {
 	return nil
 }
 
-// invitationToken 从 Mailpit 中读取发给 email 的邀请邮件，取出链接中的令牌。
 func invitationToken(mailpit, email string) (string, error) {
 	mc := newClient(mailpit)
 	deadline := time.Now().Add(60 * time.Second)
@@ -645,7 +622,6 @@ func invitationToken(mailpit, email string) (string, error) {
 	return "", fmt.Errorf("no invitation email for %s in Mailpit", email)
 }
 
-// wait 反复执行 cond 直到返回 true 或超时。
 func wait(what string, timeout time.Duration, cond func() (bool, string)) error {
 	deadline := time.Now().Add(timeout)
 	last := ""
@@ -663,7 +639,6 @@ func wait(what string, timeout time.Duration, cond func() (bool, string)) error 
 	return fmt.Errorf("timed out waiting for %s (last: %s)", what, last)
 }
 
-// benchE2E 在 prepare 准备好的环境中创建一个实例，测量休眠与唤醒耗时（M1b L5），结束后删除实例。
 func benchE2E(c *client, s *e2eState, samples int, trigger, path, out string) error {
 	member, err := c.login(s.MemberEmail, s.MemberPass)
 	if err != nil {
@@ -714,7 +689,6 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 	step("node becomes ready")
 	if err := wait("node", 3*time.Minute, func() (bool, string) {
 		if s.Pool {
-			// 使用资源池的租户只看到机器的状态，看不到节点。
 			st := c.call(http.MethodGet, "/targets/"+s.Target, nil, as(admin, s.Tenant)).str("status")
 			return st == "ready", st
 		}
@@ -860,7 +834,6 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 	if err := expect("delete instance", c.call(http.MethodDelete, "/instances/"+id, nil, as(member, s.Tenant)), http.StatusAccepted, ""); err != nil {
 		return err
 	}
-	// 释放计算资源的操作完成前，立即删除返回 OPERATION_IN_PROGRESS，重试直到被接受。
 	if err := wait("immediate delete accepted", 2*time.Minute, func() (bool, string) {
 		r := c.call(http.MethodDelete, "/instances/"+id+"?force=true", nil, as(admin, s.Tenant))
 		return r.status == http.StatusAccepted, fmt.Sprintf("HTTP %d %s", r.status, r.code())
@@ -877,8 +850,6 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 	return nil
 }
 
-// verifySecrets 检查成员级密钥的注入（M1b G4）：绑定并重启后，密钥出现在实例内归 agent 所有的 tmpfs 中（0400），
-// 不在持久卷上。需要本机的 docker 命令。
 func verifySecrets(c *client, member, tenant, instanceID string) error {
 	step("secrets: a bound member secret is written to the instance tmpfs")
 	value := "e2e-secret-" + randHex(8)
@@ -919,18 +890,13 @@ func verifySecrets(c *client, member, tenant, instanceID string) error {
 	if out, _ := exec("0", "sh", "-c", "grep ' /run/opengent/secrets ' /proc/mounts"); !strings.Contains(out, "tmpfs") {
 		return fmt.Errorf("the secrets directory must be a tmpfs: %q", out)
 	}
-	// 其他用户（Runtime Agent 的 og-runtime）读不到。
 	if _, err := exec("10002", "cat", "/run/opengent/secrets/e2e-token"); err == nil {
 		return errors.New("og-runtime must not read the agent's secrets")
 	}
 	step("  ok: the secret is in /run/opengent/secrets (tmpfs, 0400, agent only)")
-	// 撤销密钥，恢复实例原状。
 	return expect("delete secret", c.call(http.MethodDelete, "/secrets/"+secretID, nil, as(member, tenant)), http.StatusNoContent, "")
 }
 
-// verifyCapabilities 检查 Skill 与 MCP 的下发（M1b S2）：租户管理员新增 Skill（上传 zip）与 MCP Server 后，推送到运行中的实例，
-// og-init 以 agent 身份写入 Claude Code 与 Codex 的 Skill 目录与配置中的托管段。e2e 的 Runtime 镜像没有 Agent 命令行，
-// 插件安装由 adapter 的 agentcli 测试用真实命令验证。
 func verifyCapabilities(c *client, admin, tenant, instanceID string) error {
 	step("capabilities: a tenant skill and MCP server are delivered to the running instance")
 	r := c.call(http.MethodPost, "/skills", map[string]any{"scope": "tenant", "name": "e2e-review"}, as(admin, tenant))
@@ -964,7 +930,6 @@ func verifyCapabilities(c *client, admin, tenant, instanceID string) error {
 		out, err := osexec.Command("docker", "exec", "-u", "10001", "og-"+instanceID, "cat", path).CombinedOutput() //nolint:gosec // 测试工具
 		return string(out), err
 	}
-	// 新增 Skill 与 MCP 各触发一次推送，等到两者都已写入。
 	checks := []struct{ path, want string }{
 		{"/home/agent/.claude/skills/e2e-review/SKILL.md", "review carefully"},
 		{"/home/agent/.codex/skills/e2e-review/SKILL.md", "review carefully"},
@@ -983,7 +948,6 @@ func verifyCapabilities(c *client, admin, tenant, instanceID string) error {
 		return err
 	}
 	step("  ok: skill in ~/.claude/skills and ~/.codex/skills, MCP in ~/.claude.json and ~/.codex/config.toml")
-	// 删除后推送：托管条目移除。
 	for _, path := range []string{"/skills/" + skill, "/mcp-servers/" + mcp} {
 		if err := expect("delete "+path, c.call(http.MethodDelete, path, nil, as(admin, tenant)), http.StatusNoContent, ""); err != nil {
 			return err
@@ -1000,8 +964,6 @@ func verifyCapabilities(c *client, admin, tenant, instanceID string) error {
 	return nil
 }
 
-// verifyEgress 在实例容器中检查出站代理（需求文档 §8.6.7；M1b N2）：默认预设中的域名解析到代理地址（说明策略已下发），
-// 白名单外的域名解析失败，直连 IP 与云元数据地址无路由。需要本机的 docker 命令（e2e 与 Node Agent 同机）。
 func verifyEgress(c *client, member, tenant, instanceID string) error {
 	step("egress: DNS through the proxy, direct addresses blocked")
 	exec := func(args ...string) (string, error) {
@@ -1027,7 +989,6 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 		return fmt.Errorf("a domain outside the allowlist resolved: %s", truncate(out, 300))
 	}
 	step("  ok: example.org is not resolvable")
-	// 拦截记录经代理日志 → Node Agent → 控制面，成员可以查到自己实例的记录（N5）。
 	if err := wait("block record", 90*time.Second, func() (bool, string) {
 		r := c.call(http.MethodGet, "/egress-blocks?instance_id="+instanceID+"&host=example.org", nil, as(member, tenant))
 		items, _ := r.body["items"].([]any)
@@ -1042,7 +1003,6 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 		}
 		step("  ok: %s is unreachable", target)
 	}
-	// 公网直连必须到达宿主机默认拒绝规则并被记录，不能只依赖容器没有默认路由造成的失败。
 	probeAt := time.Now().UTC().Add(-time.Second)
 	if _, err := exec("wget", "-q", "-T", "2", "-O", "/dev/null", "https://1.1.1.1"); err == nil {
 		return errors.New("direct access to 1.1.1.1:443 must be blocked")
@@ -1066,8 +1026,6 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 	return verifyHostUnreachable(exec, proxy)
 }
 
-// verifyHostUnreachable 检查宿主机 nftables 默认拒绝（路由模式的主隔离边界）：实例不能经网关地址主动连接宿主机上的端口。
-// 在宿主机网络中起一个临时监听，先确认宿主机自身能连上，再确认实例连不上。
 func verifyHostUnreachable(exec func(args ...string) (string, error), proxy string) error {
 	addr, err := netip.ParseAddr(proxy)
 	if err != nil || !addr.Is4() {
@@ -1106,7 +1064,6 @@ func randDigits(n int) string {
 	return string(b)
 }
 
-// splitList 拆分逗号分隔的参数，忽略空项。
 func splitList(v string) []string {
 	out := []string{}
 	for _, f := range strings.Split(v, ",") {

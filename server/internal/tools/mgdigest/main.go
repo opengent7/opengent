@@ -1,8 +1,3 @@
-// Command mgdigest 在构建期计算模型网关插件目录（modelgateway/catalog）中每个插件的 manifest 摘要，写入
-// catalog/digests_gen.go（`make gen` 运行，生成文件提交入库）。进程启动时 catalog.Load / catalog.New 重新计算并比对，
-// 不一致时拒绝启动（plan-model-gateway-plugins.md §6.2）。
-//
-// 用法：go run ./internal/tools/mgdigest <输出文件>
 package main
 
 import (

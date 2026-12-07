@@ -20,10 +20,6 @@ type ProjectLifecycleTabProps = {
   project: components["schemas"]["Project"];
 };
 
-/**
- * 项目层生命周期策略（需求文档 §5.3.6、D-029）：租户管理员可以设置全部字段；项目管理员只能设置存活时间、保持唤醒上限与
- * 成员是否可调整，数值不超过租户的生效值（后端校验）。
- */
 export function ProjectLifecycleTab({ tenant, project }: ProjectLifecycleTabProps) {
   const { t } = useTranslation(["config", "common"]);
   const admin = useCan("config.view");
@@ -41,7 +37,6 @@ export function ProjectLifecycleTab({ tenant, project }: ProjectLifecycleTabProp
     success: t("config:lifecycle.saved"),
     onSuccess: () => setDraft(null),
   });
-  // 上一层的值：生效值中来源不是项目层的部分。
   const inherited = effective.data
     ? Object.fromEntries(
         Object.entries(effective.data.values).filter(

@@ -12,11 +12,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/capability/archive"
 )
 
-// RemoveUnmanagedSkills removes personal directories and links without following links
-// outside the skill root. A link is managed only when its target carries our marker.
+// Prunes personal dirs/links without following links outside root; a link is managed only if its target has MarkerFile.
 func RemoveUnmanagedSkills(e Env, root, agent string) error {
-	// Reject links at every component below the trusted home, so a redirected
-	// .claude/.agents directory cannot turn pruning into an external deletion.
+	// Reject symlinks at every component under Home so a redirected dir cannot trigger external deletion.
 	path := e.Home
 	for _, component := range strings.Split(filepath.Clean(root), string(filepath.Separator)) {
 		if component == ".." || component == "" {
@@ -57,12 +55,8 @@ func RemoveUnmanagedSkills(e Env, root, agent string) error {
 	return nil
 }
 
-// DisableUnmanagedPlugins explicitly disables non-platform plugins in the native
-// settings, retaining their cache and unrelated preferences. enabledKey is empty
-// for boolean entries (Claude) and "enabled" for table entries (Codex). Installed
-// includes plugins whose default enablement is not represented in the settings.
-// Managed contains the IDs approved by the current platform plan; a marketplace
-// suffix alone is not proof that a plugin is managed.
+// Explicitly disables non-platform plugins (enabledKey="" for Claude bool, "enabled" for Codex table), keeping cache/prefs.
+// Check managed plan IDs only; a marketplace suffix alone is not proof a plugin is managed.
 func DisableUnmanagedPlugins(e Env, rel, format, section, enabledKey, agent string, installed, managed []string) error {
 	path := e.Path(rel)
 	doc := map[string]any{}

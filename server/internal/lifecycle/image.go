@@ -13,15 +13,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 实例的自定义镜像（CI5，plan-custom-images.md 3.2、3.3）：解析"已发布修订 × Runtime 版本 × 架构"的构建，并在启动前
-// 应用待生效的 Runtime 版本与镜像变更。供生命周期控制器与 service（创建实例、:upgrade、发布计划、拉黑回退）共用。
-
-// WarningCustomImageUnavailable 是实例警告代码：Runtime 被拉黑而自定义镜像无法在推荐版本上及时就绪，实例在下次启动时改用推荐版本的
-// 标准镜像（data.custom_image_id、data.runtime_version_id、data.reason，见 domain.Fallback*）。
-// 同时保存在实例的 image_warning 上（domain.InstanceImageWarning）。
 const WarningCustomImageUnavailable = domain.WarningCustomImageUnavailable
 
-// LoadImageBuilds 返回镜像某个修订的成功构建（Runtime 为 published 或 deprecated）。
 func LoadImageBuilds(ctx context.Context, q *sqlc.Queries, tenantID, imageID string, revision int32) ([]domain.ImageBuildCandidate, error) {
 	rows, err := q.ListResolvableImageBuilds(ctx, sqlc.ListResolvableImageBuildsParams{TenantID: tenantID, CustomImageID: imageID, Revision: revision})
 	if err != nil {
@@ -37,7 +30,6 @@ func LoadImageBuilds(ctx context.Context, q *sqlc.Queries, tenantID, imageID str
 	return out, nil
 }
 
-// ImageBuildPlatforms 返回平台设置中的构建架构（platform_settings.image_build.platforms，默认 linux/amd64）。
 func ImageBuildPlatforms(ctx context.Context, q *sqlc.Queries) ([]string, error) {
 	ps, err := q.GetPlatformSettings(ctx)
 	if err != nil {
@@ -50,8 +42,6 @@ func ImageBuildPlatforms(ctx context.Context, q *sqlc.Queries) ([]string, error)
 	return s.Platforms, nil
 }
 
-// InstanceImagePlatforms 返回已有实例可以使用的构建平台：已放置到节点或指定机器时限于该目标的架构（换镜像不能跨架构，沙箱目标固定 amd64）；
-// 否则当前构建的架构优先，其次按平台设置。
 func InstanceImagePlatforms(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]string, error) {
 	configured, err := ImageBuildPlatforms(ctx, q)
 	if err != nil {
@@ -146,8 +136,6 @@ func InstanceImagePlatforms(ctx context.Context, q *sqlc.Queries, inst sqlc.Agen
 	return configured, nil
 }
 
-// ImageBuildFor 解析实例在指定 Runtime 版本上应使用的构建：镜像已发布修订的成功构建，架构按 InstanceImagePlatforms。
-// 镜像没有已发布修订或没有可用构建时 ok 为假；platform 是首选架构（排队构建时使用）。
 func ImageBuildFor(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, img sqlc.CustomImage, runtimeID string,
 ) (build domain.ImageBuildCandidate, platform string, ok bool, err error) {
 	platforms, err := InstanceImagePlatforms(ctx, q, inst)
@@ -168,16 +156,12 @@ func ImageBuildFor(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance
 	return build, platform, ok, nil
 }
 
-// PendingResult 是应用待生效变更的结果。
 type PendingResult struct {
-	// Applied 表示实例的 Runtime 版本或镜像已更新（或只是清除了已不可用的待生效版本）。
 	Applied bool
-	// Waiting 表示自定义镜像在目标 Runtime 上还没有可用构建：保留当前版本与镜像，待生效标记不清除（plan 3.3）。
 	Waiting bool
 }
 
-// ApplyPending 在下发 Ensure 前应用待生效的 Runtime 版本（:upgrade、发布计划、拉黑升级）与镜像变更（:upgrade 换镜像、
-// 修订发布、拉黑回退）。调用方持有实例行锁或处于实例的操作中。
+// 调用方须持有实例行锁或处于实例操作中。
 func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, PendingResult, error) {
 	pending, err := domain.ParsePendingImage(inst.PendingImage)
 	if err != nil {
@@ -196,7 +180,6 @@ func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance)
 	}
 	plan := domain.PlanPendingApply(inst.RuntimeVersionID, inst.PendingRuntimeVersionID.String, usable, inst.CustomImageID.String, pending)
 	if !plan.RuntimeChanged && !plan.ImageChanged {
-		// 待生效版本已不可用（或与当前相同）：保留当前版本，只清除待生效版本。
 		cur, err := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID})
 		return cur, PendingResult{Applied: true}, err
 	}
@@ -229,8 +212,7 @@ func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance)
 	return cur, PendingResult{Applied: true}, nil
 }
 
-// EffectiveEnsureInstance 在不修改数据库记录的前提下计算本次进入 phaseEnsure 时 ApplyPending 将实际采用的实例镜像与架构，
-// 使 schedule 阶段按 Ensure 即将运行的镜像判断目标能力与节点架构，同时在容量等待取消时不提前抹除待生效标记。
+// 只读预演 Ensure 实际采用的镜像与架构，避免调度等待取消时提前抹除待生效标记。
 func EffectiveEnsureInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, string, error) {
 	eff := inst
 	pending, err := domain.ParsePendingImage(inst.PendingImage)
@@ -289,8 +271,7 @@ func EffectiveEnsureInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.Age
 	return eff, imageArch, nil
 }
 
-// ResolveInstanceArchBuild 为未放置的自定义镜像实例按给定平台偏好选择同版本构建（优先当前构建所在修订，其次已发布修订）。
-// 在线验证实例（CI4，verifying）固定验证指定构建，不跨架构切换。
+// verifying 验证实例固定构建，禁止跨架构切换。
 func ResolveInstanceArchBuild(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, platforms []string) (domain.ImageBuildCandidate, bool, error) {
 	if inst.NodeID.Valid || !inst.CustomImageID.Valid || len(platforms) == 0 {
 		return domain.ImageBuildCandidate{}, false, nil
@@ -343,8 +324,6 @@ func ResolveInstanceArchBuild(ctx context.Context, q *sqlc.Queries, inst sqlc.Ag
 	return domain.ImageBuildCandidate{}, false, nil
 }
 
-// ResolveTargetImage 在未放置实例进入调度前对齐显式目标的自定义镜像构建（:restore 应用待生效镜像，以及跨架构/沙箱目标的
-// :rebuild 切换到目标架构上的同版本构建），避免调度器仍按归档或原节点遗留的旧构建架构误拒显式目标。
 func ResolveTargetImage(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, error) {
 	if inst.NodeID.Valid {
 		return inst, nil

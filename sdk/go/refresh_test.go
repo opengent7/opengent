@@ -99,7 +99,6 @@ func TestRefreshWaitersCancelIndependently(t *testing.T) {
 	if err := receiveError(t, stateDone); err != nil {
 		t.Fatal(err)
 	}
-	// One remaining caller keeps the shared refresh alive after its initiator exits.
 	release <- struct{}{}
 	if err := receiveError(t, follower); err != nil || refreshes.Load() != 1 {
 		t.Fatalf("follower=%v refreshes=%d", err, refreshes.Load())
@@ -121,7 +120,7 @@ func TestSetTokensWinsOverOldRefresh(t *testing.T) {
 				OnTokens: func(tokens Tokens) { saved <- tokens },
 				HTTPClient: &http.Client{Transport: refreshRoundTripper(func(r *http.Request) (*http.Response, error) {
 					close(entered)
-					<-release // Deliberately emulate a transport returning a late response after cancellation.
+					<-release
 					return &http.Response{
 						StatusCode: status, Header: make(http.Header), Request: r,
 						Body: io.NopCloser(strings.NewReader(`{"access_token":"stale","refresh_token":"stale-refresh"}`)),

@@ -24,10 +24,6 @@ type PolicyUpdate = components["schemas"]["UpdateTenantAgentPackagePolicyRequest
 type AgentPackagePolicyCardProps = { tenant: string };
 type AgentPackagePolicyFieldsProps = { tenant: string; policy: Policy };
 
-/**
- * 租户的 Agent 制品策略（需求文档 §9.5、§9.7，待确认第 243、249、250 项）：平台允许时覆盖 Agent CLI 来源、允许成员为自己的
- * 实例选择已发布的版本（成员在客户端或经 API / SDK 选择）、覆盖"不兼容时回退到通道中兼容的版本"。默认值保持原行为。
- */
 export function AgentPackagePolicyCard({ tenant }: AgentPackagePolicyCardProps) {
   const { t } = useTranslation("agents");
   const query = useQuery(agentPackagePolicyQuery(tenant));

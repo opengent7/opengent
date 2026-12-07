@@ -13,20 +13,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
-// ModelsRequest 是运行中实例的模型网关条目（PUT /v1/models，plan-model-gateway-plugins §7 阶段 4）：与启动配置中的网关
-// 条目相同（每个协议一条，不带 ID 与 Key）。没有条目表示所有协议都没有可用的路由组。
 type ModelsRequest struct {
 	ModelProviders []adapter.ModelProvider `json:"model_providers"`
-	// ApplyRemovals 表示变更需要重启时仍立即去掉被移除协议的模型（租户策略 model_gateway_restart_changes 不是默认值，第 239 项）：
-	// 这些协议在 T3 设置中的模型列表改为空，进程环境与其余协议的端点不变，仍返回 restart_required。旧版 Runtime Agent 忽略这个字段。
+	// 需重启时仍立即清空被移除协议的 T3 列表（环境不变、仍报 restart_required）；旧版忽略。
 	ApplyRemovals bool `json:"apply_removals,omitempty"`
 }
 
-// defaultModelEnv 是 Agent 的默认模型变量（列表首项）。T3 每个回合都显式传入所选模型，这些变量只是 Agent 自身的默认值，
-// 运行中不更新；下一次启动时随新的列表更新。
+// T3 每回合显式传所选模型，默认模型环境变量运行中不热更新（不触发重启）。
 var defaultModelEnv = []string{"ANTHROPIC_MODEL", qwencode.EnvModel}
 
-// processEnv 补上 Agent 进程的代理变量；使用本地模型端点时把回环地址加入 NO_PROXY。
 func (a *Agent) processEnv(env map[string]string, substituted bool) {
 	if a.cfg.AgentProxy != "" {
 		agentProxyEnv(env, a.cfg.AgentProxy)
@@ -36,16 +31,11 @@ func (a *Agent) processEnv(env map[string]string, substituted bool) {
 	}
 }
 
-// finalizeProcessEnv 在能力展开之后应用包环境变量与代理/NO_PROXY 扩展，使启动配置与能力热同步产出完全一致的最终进程环境。
 func (a *Agent) finalizeProcessEnv(env, pkgEnv map[string]string, substituted bool) {
 	maps.Copy(env, pkgEnv)
 	a.processEnv(env, substituted)
 }
 
-// putModels 在运行中更新模型网关的模型列表：以最近一次启动的配置替换网关条目后重新展开；如果只有 T3 设置中的
-// providerInstances 不同（进程环境、其他文件与 Codex 托管供应商不变，默认模型变量除外），经 og-init 合并写入设置文件，
-// T3 重新读取后把新的列表推送给已连接的客户端，不重启 T3、不中断回合。否则（协议增减、端点变化、启动配置不是网关专用）
-// 不写入并返回 restart_required，由下一次启动类操作生效。
 func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	var req ModelsRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
@@ -127,16 +117,13 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeSyncError(w, err, SyncResult{})
 		return
 	}
-	// Codex 的默认模型随下一次能力同步写入 config.toml；进程环境保持 T3 实际使用的值，并同步刷新内存与 og-init 中的能力基线。
+	// 进程环境保持 T3 实际值不变（Codex 默认模型随下次能力同步写），同步刷新内存与 og-init 基线。
 	a.applied, a.appliedFiles, a.provider, a.capBaseline, a.trimmedSettings = &next, ex.Files, ex.Plan.CodexProvider, nextBaseline, ""
 	a.cfg.Logger.Info("model list updated", "model_providers", len(providers))
 	writeJSON(w, http.StatusOK, SyncResult{})
 }
 
-// trimRemovedProtocols 处理需要重启的模型变更中被移除的协议（第 239 项，调用方持有 applyMu）：仍在请求中的协议取请求的模型列表、
-// 被移除的协议保留启动时的条目，这样展开后的进程环境与文件与 T3 实际使用的相同；再把被移除协议对应的 Provider 实例的模型列表改为空
-// （T3 平台模式只列出平台写入的 customModels，成员不能再选这些模型；Gateway 本来就会拒绝）。新增的协议与端点变化仍等重启。没有被移除的
-// 协议、或保留的协议本身也需要重启时不写入，返回 false。
+// 须持 applyMu：展开时暂留被移除协议以检验其余环境不变，再清空其 customModels。
 func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelProvider, substituted bool) (bool, error) {
 	byGateway := make(map[string]adapter.ModelProvider, len(providers))
 	for _, p := range providers {
@@ -198,7 +185,6 @@ func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelP
 	return true, nil
 }
 
-// emptyModelLists 把设置补丁中这些 Provider 实例的模型列表（config.customModels 与 og-init 的 ModelLists）改为空。
 func emptyModelLists(settings oginit.File, drivers []string) (oginit.File, error) {
 	var doc map[string]map[string]map[string]any
 	if err := json.Unmarshal([]byte(settings.Content), &doc); err != nil {
@@ -226,7 +212,6 @@ func emptyModelLists(settings oginit.File, drivers []string) (oginit.File, error
 	return settings, nil
 }
 
-// splitSettingsFile 把 T3 设置补丁与其余文件分开。
 func splitSettingsFile(files []oginit.File) (*oginit.File, []oginit.File) {
 	var settings *oginit.File
 	rest := make([]oginit.File, 0, len(files))

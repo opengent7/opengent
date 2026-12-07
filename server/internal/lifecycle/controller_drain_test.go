@@ -21,7 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// phaseStore 记录阶段推进与指令派发查询写入的阶段；其他查询一律报错。
 type phaseStore struct {
 	phases         []string
 	attempts       int32
@@ -125,7 +124,6 @@ func (s *phaseStore) QueryRow(_ context.Context, query string, args ...any) pgx.
 	}
 }
 
-// drainController 返回一个控制器：Runtime Agent 的控制端口由 handler 模拟（handler 为 nil 时不可达）。
 func drainController(t *testing.T, handler http.HandlerFunc) (*Controller, *phaseStore, *bytes.Buffer) {
 	t.Helper()
 	nodes := &reliabilityNodeControl{openErr: errors.New("node is not connected")}
@@ -152,7 +150,6 @@ func TestStopTypesBeginWithDrain(t *testing.T) {
 			if _, err := c.begin(context.Background(), sqlc.Operation{ID: "op_test", TenantID: "tnt_test", Type: opType}, inst); err != nil {
 				t.Fatal(err)
 			}
-			// 待吊销的会话在停止阶段处理（sendStop），排空总是第一步。
 			if len(st.phases) != 1 || st.phases[0] != phaseDrainBeforeStop {
 				t.Fatalf("phases = %v, want [%s]", st.phases, phaseDrainBeforeStop)
 			}
@@ -199,7 +196,6 @@ func TestDrainBeforeStop(t *testing.T) {
 			if _, err := c.drainBeforeStop(context.Background(), op, inst); err != nil {
 				t.Fatal(err)
 			}
-			// 无论排空结果如何都继续停止。
 			if len(st.phases) != 1 || st.phases[0] != phaseStop {
 				t.Fatalf("phases = %v, want [%s]", st.phases, phaseStop)
 			}

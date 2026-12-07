@@ -6,10 +6,7 @@ import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Switch } from "~/components/ui/switch";
 
-/**
- * 能开启"后端只有一个上游账户"确认的插件（第 195 项）：New API 与 Sub2API 把 previous_response_id 原样转给上游；CLIProxyAPI
- * 把 Responses 转成 Chat，不能继续。与服务端 domain.SingleUpstreamAccountPlugin 一致。
- */
+/** 与服务端 domain.SingleUpstreamAccountPlugin 一致：仅 New API/Sub2API 透传 previous_response_id（CLIProxyAPI 会转为 Chat）。 */
 export const SINGLE_ACCOUNT_PLUGINS: readonly string[] = ["new-api", "sub2api"];
 
 type SingleUpstreamAccountFieldProps = {
@@ -17,10 +14,6 @@ type SingleUpstreamAccountFieldProps = {
   onChange: (v: boolean) => void;
 };
 
-/**
- * 外部连接的"这个连接的模型在后端只有一个上游账户"（第 195 项，默认关）：开启后 Responses 的回复与自有连接一样登记 continuation
- * 绑定。后端实际上有多个上游账户时成员会看到上游的"previous response not found"一类错误，开启时显示警告。
- */
 export function SingleUpstreamAccountField({ checked, onChange }: SingleUpstreamAccountFieldProps) {
   const { t } = useTranslation("gatewaySwitches");
   return (

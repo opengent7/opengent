@@ -11,10 +11,6 @@ import (
 	"testing"
 )
 
-// The server's TestAuthenticatedWritesDeclareIdempotency checks the OpenAPI
-// header declarations against public operations and credential exclusions. This
-// checks the other end of that contract without adding a YAML/runtime dependency
-// to the independent SDK module: generated Params preserve those declarations.
 func TestIdempotencyPolicyMatchesGeneratedContract(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "gen/client.gen.go", nil, 0)
 	if err != nil {

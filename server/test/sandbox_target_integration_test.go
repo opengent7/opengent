@@ -18,7 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// fakeSandboxDriver 只接受 API Key "good-key"。
 type fakeSandboxDriver struct{}
 
 func (fakeSandboxDriver) Capabilities() provider.Capabilities {
@@ -32,8 +31,6 @@ func (fakeSandboxDriver) Check(_ context.Context, t sandbox.Target) provider.San
 	return provider.SandboxCheck{Reachable: true, Error: "401 unauthorized"}
 }
 
-// TestSandboxTargets 覆盖沙箱平台目标的模型与接入（M2 U5）：只能选择已注册的驱动；SaaS 托管需要套餐开放并确认数据处理；
-// API Key 只写不读、末 4 位；更换健康的 Key 时新 Key 必须通过校验；没有节点与注册令牌；成员 403、跨租户 404、RLS。
 func TestSandboxTargets(t *testing.T) {
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
@@ -46,7 +43,6 @@ func TestSandboxTargets(t *testing.T) {
 		return c.do(http.MethodPost, "/targets", body, bearer(token), hdr)
 	}
 
-	// 没有注册的驱动：不能创建。
 	built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{})
 	expect(t, create(w.adminA, map[string]any{"name": "osb", "type": "sandbox", "sandbox": osb}, h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": fakeSandboxDriver{}, "e2b": fakeSandboxDriver{}})
@@ -70,7 +66,6 @@ func TestSandboxTargets(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/sandbox-drivers", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 自托管的 OpenSandbox。
 	r := create(w.adminA, map[string]any{"name": "osb", "type": "sandbox", "sandbox": osb}, h)
 	expect(t, r, http.StatusCreated, "")
 	target := r.str("id")
@@ -85,7 +80,6 @@ func TestSandboxTargets(t *testing.T) {
 	expect(t, create(w.memberA, map[string]any{"name": "osb2", "type": "sandbox", "sandbox": osb}, h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 
-	// SaaS：套餐未开放时拒绝；开放后需要确认数据处理并标注地域与处理方。
 	e2bSaaS := map[string]any{"driver": "e2b", "hosting": "saas", "endpoint": "https://api.e2b.dev", "max_concurrency": 10, "region": "us-west", "data_processor": "E2B Inc.", "acknowledge_data_processing": true}
 	r = create(w.adminA, map[string]any{"name": "e2b", "type": "sandbox", "sandbox": e2bSaaS}, h)
 	expect(t, r, http.StatusConflict, "INVALID_STATE")
@@ -113,7 +107,6 @@ func TestSandboxTargets(t *testing.T) {
 	expect(t, create(w.adminA, map[string]any{"name": "e2b", "type": "sandbox", "sandbox": unacked}, h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, create(w.adminA, map[string]any{"name": "e2b", "type": "sandbox", "sandbox": e2bSaaS}, h), http.StatusCreated, "")
 
-	// API Key：首次填写校验失败也保存；之后用通过校验的 Key 更换；健康时失败的新 Key 不替换。
 	put := func(key string) response {
 		return c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": key}, bearer(w.adminA), h)
 	}
@@ -137,17 +130,14 @@ func TestSandboxTargets(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/sandbox-credential:verify", nil, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
-	// 跨租户：在租户 B 中管理（超级管理员进入租户 B）看不到租户 A 的目标。
 	expect(t, c.do(http.MethodGet, "/targets/"+target+"/sandbox-credential", nil, bearer(w.super), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.super), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 目标详情中的沙箱配置。
 	r = c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h)
 	if sb := r.body["sandbox"].(map[string]any); sb["running_instances"] != float64(0) || sb["check"].(map[string]any)["ok"] != true {
 		t.Fatalf("target detail: %v", r.body)
 	}
 
-	// 修改沙箱配置：无实例时可修改地址、并发限额、出站策略、驱动与驱动选项，已配置 API Key 时自动重新校验。
 	r = c.do(http.MethodPatch, "/targets/"+target, map[string]any{
 		"sandbox": map[string]any{
 			"endpoint":        "http://10.0.0.9:8090",
@@ -173,7 +163,6 @@ func TestSandboxTargets(t *testing.T) {
 	if sb := r.body["sandbox"].(map[string]any); sb["driver"] != "e2b" || sb["endpoint"] != "http://10.0.0.9:3000" || sb["sandbox_url"] != "http://10.0.0.9:3002" || sb["egress_policy"] != "sandbox" || sb["options"].(map[string]any)["session_cap"] != "6h" {
 		t.Fatalf("switched sandbox driver: %v", r.body)
 	}
-	// 红线地址拒绝；成员 403；跨租户 404。
 	expect(t, c.do(http.MethodPatch, "/targets/"+target, map[string]any{
 		"sandbox": map[string]any{"endpoint": "http://169.254.169.254:3000"},
 	}, bearer(w.adminA), h), http.StatusBadRequest, "ADDRESS_NOT_ALLOWED")
@@ -184,7 +173,6 @@ func TestSandboxTargets(t *testing.T) {
 		"sandbox": map[string]any{"max_concurrency": 9},
 	}, bearer(w.super), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// RLS：其他租户与无作用域读不到沙箱配置，也不能为其他租户写入。
 	count := func(scope store.Scope) int {
 		var n int
 		if err := db.WithScopeTx(ctx, scope, func(_ *sqlc.Queries, tx pgx.Tx) error {
