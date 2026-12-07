@@ -298,7 +298,7 @@ Gateway 配置（`OPENGENT_` 前缀、`__` 表示层级，启动时校验）：
 | `model_gateway.enabled` | `false` | 打开 `/m/`；要求 `tunnel.credential_listen_addr` 与 `secrets.master_key`。控制面读同一个变量决定是否下发网关条目 |
 | `model_gateway.max_request_bytes` | 128 MiB | 请求体上限（解压后） |
 | `model_gateway.request_read_timeout` | `60s` | 读取请求体的空闲时限 |
-| `model_gateway.max_attempts` | `3` | 每个请求的上游尝试上限（1–10） |
+| `model_gateway.max_attempts` | `3` | 每个请求首轮（首字节之前）的上游尝试上限（1–10）；若路由组开启 `patience_sec`（上限 240 秒），全员临时限流或过载时还会在 patience 窗口内按 2s→30s 退避、最多 12 轮重试临时繁忙候选（D-124） |
 | `model_gateway.account_max_concurrency` / `account_max_rpm` | `0` / `0` | 账户未设置限额时的默认值，0 为不限（0–1000 / 0–10000） |
 | `model_gateway.affinity_ttl` | `1h` | 会话粘连的保持时间 |
 | `model_gateway.continuation_ttl` | `168h` | 有状态 continuation 绑定的有效期（1h–720h，上游保存回复 30 天）；Helm 为 `modelGateway.continuationTTL` |

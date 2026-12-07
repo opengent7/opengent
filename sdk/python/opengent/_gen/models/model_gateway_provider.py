@@ -20,6 +20,8 @@ from ..models.model_gateway_management_probe_result import (
     ModelGatewayManagementProbeResult,
 )
 from ..models.model_gateway_management_scope import ModelGatewayManagementScope
+from ..models.model_gateway_provider_auth_header import ModelGatewayProviderAuthHeader
+from ..models.model_gateway_provider_base_api import ModelGatewayProviderBaseApi
 from ..models.model_gateway_provider_conversion import ModelGatewayProviderConversion
 from ..models.model_gateway_provider_effort_rounding import (
     ModelGatewayProviderEffortRounding,
@@ -84,6 +86,14 @@ class ModelGatewayProvider:
             notify_email (bool): 自动停用时另给租户管理员发邮件（默认否；站内通知始终发送） Default: False.
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
+            base_api (Union[Unset, ModelGatewayProviderBaseApi]): 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
+            chat_base_url (Union[Unset, str]): 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124）
+            responses_base_url (Union[Unset, str]): 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124）
+            anthropic_base_url (Union[Unset, str]): 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124）
+            models_url (Union[Unset, str]): 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124）
+            auth_header (Union[Unset, ModelGatewayProviderAuthHeader]): 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-
+                key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+            fetch_models (Union[Unset, bool]): 是否允许拉取与定期同步上游模型列表（D-124；为 false 时跳过手动/定时模型同步） Default: True.
             management_checked_at (Union[Unset, datetime.datetime]): 最近一次级别探测的时间；没有探测时省略
             dedicated_attested_at (Union[Unset, datetime.datetime]): 租户管理员确认该后端只服务本租户（`dedicated`）的时间；没有确认时省略
             dedicated_attested_by (Union[Unset, str]): 确认人的用户 ID；没有确认时省略
@@ -140,6 +150,13 @@ class ModelGatewayProvider:
     auto_disable_missing: bool = False
     disable_on_empty_list: bool = False
     notify_email: bool = False
+    base_api: Union[Unset, ModelGatewayProviderBaseApi] = UNSET
+    chat_base_url: Union[Unset, str] = UNSET
+    responses_base_url: Union[Unset, str] = UNSET
+    anthropic_base_url: Union[Unset, str] = UNSET
+    models_url: Union[Unset, str] = UNSET
+    auth_header: Union[Unset, ModelGatewayProviderAuthHeader] = UNSET
+    fetch_models: Union[Unset, bool] = True
     management_checked_at: Union[Unset, datetime.datetime] = UNSET
     dedicated_attested_at: Union[Unset, datetime.datetime] = UNSET
     dedicated_attested_by: Union[Unset, str] = UNSET
@@ -209,6 +226,26 @@ class ModelGatewayProvider:
 
         updated_at = self.updated_at.isoformat()
 
+        base_api: Union[Unset, str] = UNSET
+        if not isinstance(self.base_api, Unset):
+            base_api = self.base_api.value
+
+
+        chat_base_url = self.chat_base_url
+
+        responses_base_url = self.responses_base_url
+
+        anthropic_base_url = self.anthropic_base_url
+
+        models_url = self.models_url
+
+        auth_header: Union[Unset, str] = UNSET
+        if not isinstance(self.auth_header, Unset):
+            auth_header = self.auth_header.value
+
+
+        fetch_models = self.fetch_models
+
         management_checked_at: Union[Unset, str] = UNSET
         if not isinstance(self.management_checked_at, Unset):
             management_checked_at = self.management_checked_at.isoformat()
@@ -274,6 +311,20 @@ class ModelGatewayProvider:
             "created_at": created_at,
             "updated_at": updated_at,
         })
+        if base_api is not UNSET:
+            field_dict["base_api"] = base_api
+        if chat_base_url is not UNSET:
+            field_dict["chat_base_url"] = chat_base_url
+        if responses_base_url is not UNSET:
+            field_dict["responses_base_url"] = responses_base_url
+        if anthropic_base_url is not UNSET:
+            field_dict["anthropic_base_url"] = anthropic_base_url
+        if models_url is not UNSET:
+            field_dict["models_url"] = models_url
+        if auth_header is not UNSET:
+            field_dict["auth_header"] = auth_header
+        if fetch_models is not UNSET:
+            field_dict["fetch_models"] = fetch_models
         if management_checked_at is not UNSET:
             field_dict["management_checked_at"] = management_checked_at
         if dedicated_attested_at is not UNSET:
@@ -383,6 +434,36 @@ class ModelGatewayProvider:
 
 
 
+        _base_api = d.pop("base_api", UNSET)
+        base_api: Union[Unset, ModelGatewayProviderBaseApi]
+        if isinstance(_base_api,  Unset):
+            base_api = UNSET
+        else:
+            base_api = ModelGatewayProviderBaseApi(_base_api)
+
+
+
+
+        chat_base_url = d.pop("chat_base_url", UNSET)
+
+        responses_base_url = d.pop("responses_base_url", UNSET)
+
+        anthropic_base_url = d.pop("anthropic_base_url", UNSET)
+
+        models_url = d.pop("models_url", UNSET)
+
+        _auth_header = d.pop("auth_header", UNSET)
+        auth_header: Union[Unset, ModelGatewayProviderAuthHeader]
+        if isinstance(_auth_header,  Unset):
+            auth_header = UNSET
+        else:
+            auth_header = ModelGatewayProviderAuthHeader(_auth_header)
+
+
+
+
+        fetch_models = d.pop("fetch_models", UNSET)
+
         _management_checked_at = d.pop("management_checked_at", UNSET)
         management_checked_at: Union[Unset, datetime.datetime]
         if isinstance(_management_checked_at,  Unset):
@@ -477,6 +558,13 @@ class ModelGatewayProvider:
             notify_email=notify_email,
             created_at=created_at,
             updated_at=updated_at,
+            base_api=base_api,
+            chat_base_url=chat_base_url,
+            responses_base_url=responses_base_url,
+            anthropic_base_url=anthropic_base_url,
+            models_url=models_url,
+            auth_header=auth_header,
+            fetch_models=fetch_models,
             management_checked_at=management_checked_at,
             dedicated_attested_at=dedicated_attested_at,
             dedicated_attested_by=dedicated_attested_by,

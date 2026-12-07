@@ -660,6 +660,16 @@ export const operations = {
       path: "/model-gateway/providers/{provider}",
       operationId: "deleteModelGatewayProvider",
     },
+    detectProtocols: {
+      method: "post",
+      path: "/model-gateway/providers:detect-protocols",
+      operationId: "detectModelGatewayProtocols",
+    },
+    fetchUpstreamModels: {
+      method: "post",
+      path: "/model-gateway/providers:fetch-models",
+      operationId: "fetchModelGatewayUpstreamModels",
+    },
     getAccount: {
       method: "get",
       path: "/model-gateway/providers/{provider}/accounts/{account}",

@@ -17,7 +17,19 @@ export type RouteMember = components["schemas"]["ModelRouteMember"];
 export type RouteMemberInput = components["schemas"]["ModelRouteMemberInput"];
 export type RouteRevision = components["schemas"]["ModelRouteRevision"];
 export type GatewayAccountLimits = components["schemas"]["ModelGatewayAccountLimits"];
-export type RouteStrategy = RouteGroup["strategy"];
+export type RouteStrategy = components["schemas"]["ModelRouteStrategy"];
+export type RouteAffinityMode = components["schemas"]["ModelRouteAffinityMode"];
+export type RouteSinkMode = components["schemas"]["ModelRouteSinkMode"];
+export type RouteContentRouting = components["schemas"]["ModelRouteContentRouting"];
+export type RouteContentRule = components["schemas"]["ModelRouteContentRule"];
+export type DetectProtocolsRequest = components["schemas"]["DetectModelGatewayProtocolsRequest"];
+export type DetectProtocolsResponse = components["schemas"]["DetectModelGatewayProtocolsResponse"];
+export type ProtocolProbeResult = components["schemas"]["ProtocolProbeResult"];
+export type ModelProtocolProbeRow = components["schemas"]["ModelProtocolProbeRow"];
+export type FetchUpstreamModelsRequest =
+  components["schemas"]["FetchModelGatewayUpstreamModelsRequest"];
+export type ProviderAuthHeader = NonNullable<GatewayProvider["auth_header"]>;
+export type MemberReasoningEffort = NonNullable<RouteMember["reasoning_effort"]>;
 export type PluginKey = GatewayProvider["plugin_key"];
 export type TenantPlugin = components["schemas"]["ModelGatewayTenantPlugin"];
 export type PlatformPlugin = components["schemas"]["ModelGatewayPlatformPlugin"];
@@ -60,11 +72,40 @@ export const RECONCILE_SCOPES = [
 
 export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
 export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;
-export const PROTOCOLS = ["anthropic", "chat", "responses"] as const;
-export const ROUTE_STRATEGIES = ["order", "weighted"] as const satisfies readonly RouteStrategy[];
+export const PROTOCOLS = ["chat", "responses", "anthropic"] as const;
+export const ROUTE_STRATEGIES = [
+  "order",
+  "rotate",
+  "weighted",
+  "least_used",
+  "fastest",
+  "cheapest",
+  "free_first",
+  "free_cheapest",
+  "small_context_first",
+  "drain",
+  "manual",
+] as const satisfies readonly RouteStrategy[];
+export const AFFINITY_MODES = [
+  "auto",
+  "session",
+  "turn",
+  "off",
+  "strict",
+] as const satisfies readonly RouteAffinityMode[];
+export const SINK_MODES = ["sink", "keep"] as const satisfies readonly RouteSinkMode[];
+export const AUTH_HEADERS = ["", "x-api-key", "bearer", "both"] as const;
+export const REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const FIRST_TOKEN_PRESETS = [0, 30, 60, 120] as const;
+export const PATIENCE_PRESETS = [0, 60, 120, 240] as const;
 
 /** 与服务端 domain.MaxRouteWeight 一致：成员权重为 1–100 的整数。 */
 export const MAX_ROUTE_WEIGHT = 100;
+/** 与服务端 domain.MaxFirstTokenTimeoutSec / MaxPatienceSec / DecisionTimeout 一致。 */
+export const MAX_FIRST_TOKEN_SEC = 600;
+export const MAX_PATIENCE_SEC = 240;
+export const MIN_DECISION_TIMEOUT_MS = 500;
+export const MAX_DECISION_TIMEOUT_MS = 10000;
 /** 与服务端 domain.MaxAccountConcurrency / MaxAccountRPM 一致。 */
 export const MAX_ACCOUNT_CONCURRENCY = 1000;
 export const MAX_ACCOUNT_RPM = 10000;
@@ -271,6 +312,19 @@ export const gatewayAccountsQuery = (tenant: string, provider: string, cursor?: 
       }),
   });
 
+/** 一个供应商配置的全部账户（编辑器内联密钥列表使用，突破单页 50 条限制）。 */
+export const allGatewayAccountsQuery = (tenant: string, provider: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.accounts(tenant, provider), "all"],
+    queryFn: () =>
+      collect((page_token) =>
+        api.modelGateway.listAccounts({
+          path: { provider },
+          query: { page_size: 200, page_token },
+        }),
+      ),
+  });
+
 export const catalogEntriesQuery = (tenant: string, provider: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.models(tenant, provider), "page", cursor ?? ""],
@@ -331,25 +385,42 @@ export const routeRevisionQuery = (tenant: string, id: string, revision: string)
     staleTime: Infinity, // 发布版本不可变。
   });
 
-/** 草稿成员 → 修改请求的成员（顺序即优先级）。 */
+let draftMemberIdSeq = 0;
+
+/** 为尚未落库的新增草稿成员分配稳定的临时 ID（服务端保存时重映射为 mrm_*，使手动选中与内容规则在重排时保持稳定）。 */
+export function nextDraftMemberId(): string {
+  draftMemberIdSeq += 1;
+  return `draft_${draftMemberIdSeq}`;
+}
+
+/** 草稿成员 → 修改请求的成员（顺序即优先级；保留稳定 id、enabled 与 reasoning_effort）。 */
 export function toMemberInput(m: RouteMember | RouteMemberInput): RouteMemberInput {
   return {
+    ...(m.id ? { id: m.id } : {}),
     provider_id: m.provider_id,
     backend_model: m.backend_model,
     backend_route_ref: m.backend_route_ref || undefined,
     protocol: m.protocol,
     weight: m.weight,
+    ...(m.enabled === false ? { enabled: false } : {}),
+    ...(m.reasoning_effort ? { reasoning_effort: m.reasoning_effort } : {}),
   };
 }
 
-/** 两组成员是否相同（顺序敏感），用于判断草稿是否有未发布或未保存的修改。 */
+/** 两组成员是否相同（顺序、启用状态与推理强度敏感），用于判断草稿是否有未发布或未保存的修改。 */
 export function sameMembers(
   a: readonly (RouteMember | RouteMemberInput)[],
   b: readonly (RouteMember | RouteMemberInput)[],
 ): boolean {
   const key = (m: RouteMember | RouteMemberInput) =>
-    [m.provider_id, m.backend_model, m.backend_route_ref ?? "", m.protocol, m.weight ?? 1].join(
-      "\u0000",
-    );
+    [
+      m.provider_id,
+      m.backend_model,
+      m.backend_route_ref ?? "",
+      m.protocol,
+      m.weight ?? 1,
+      m.enabled !== false ? "1" : "0",
+      m.reasoning_effort ?? "",
+    ].join("\u0000");
   return a.length === b.length && a.every((m, i) => key(m) === key(b[i]!));
 }

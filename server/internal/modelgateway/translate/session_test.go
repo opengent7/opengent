@@ -32,3 +32,50 @@ func TestPrefixHash(t *testing.T) {
 		}
 	}
 }
+
+func TestIsNewUserTurnMixedBlocksAndSystemNotes(t *testing.T) {
+	cases := []struct {
+		name  string
+		proto wire.Protocol
+		body  string
+		want  bool
+	}{
+		{
+			name:  "anthropic_mixed_tool_result_and_system_reminder_text",
+			proto: wire.Anthropic,
+			body:  `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":"ok"},{"type":"text","text":"<system-reminder>keep going</system-reminder>"}]}]}`,
+			want:  false,
+		},
+		{
+			name:  "anthropic_pure_user_text",
+			proto: wire.Anthropic,
+			body:  `{"messages":[{"role":"user","content":[{"type":"text","text":"new prompt"}]}]}`,
+			want:  true,
+		},
+		{
+			name:  "chat_tool_followed_by_system_note",
+			proto: wire.Chat,
+			body:  `{"messages":[{"role":"tool","content":"result"},{"role":"system","content":"note"}]}`,
+			want:  false,
+		},
+		{
+			name:  "chat_new_user_message",
+			proto: wire.Chat,
+			body:  `{"messages":[{"role":"tool","content":"result"},{"role":"user","content":"next question"}]}`,
+			want:  true,
+		},
+		{
+			name:  "responses_function_call_output_followed_by_developer_note",
+			proto: wire.Responses,
+			body:  `{"input":[{"type":"function_call_output","call_id":"1","output":"ok"},{"role":"developer","content":"reminder"}]}`,
+			want:  false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsNewUserTurn(tc.proto, []byte(tc.body)); got != tc.want {
+				t.Fatalf("IsNewUserTurn(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}

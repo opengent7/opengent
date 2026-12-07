@@ -78,6 +78,8 @@ from ._gen.models.desktop_channel_policy_list import DesktopChannelPolicyList
 from ._gen.models.desktop_channel_policy_update import DesktopChannelPolicyUpdate
 from ._gen.models.desktop_release import DesktopRelease
 from ._gen.models.desktop_release_list import DesktopReleaseList
+from ._gen.models.detect_model_gateway_protocols_request import DetectModelGatewayProtocolsRequest
+from ._gen.models.detect_model_gateway_protocols_response import DetectModelGatewayProtocolsResponse
 from ._gen.models.effective_lifecycle_policy import EffectiveLifecyclePolicy
 from ._gen.models.egress_block_list import EgressBlockList
 from ._gen.models.egress_preset_list import EgressPresetList
@@ -93,6 +95,7 @@ from ._gen.models.egress_rule_request_list import EgressRuleRequestList
 from ._gen.models.egress_translation import EgressTranslation
 from ._gen.models.error_body import ErrorBody
 from ._gen.models.fetch_agent_artifacts_request import FetchAgentArtifactsRequest
+from ._gen.models.fetch_model_gateway_upstream_models_request import FetchModelGatewayUpstreamModelsRequest
 from ._gen.models.gateway_ticket import GatewayTicket
 from ._gen.models.get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
 from ._gen.models.get_custom_image_build_scan_severity import GetCustomImageBuildScanSeverity
@@ -1011,6 +1014,14 @@ from ._gen.api.model_gateway.delete_model_gateway_account import (
 from ._gen.api.model_gateway.delete_model_gateway_provider import (
     sync_detailed as _delete_model_gateway_provider_sync,
     asyncio_detailed as _delete_model_gateway_provider_async,
+)
+from ._gen.api.model_gateway.detect_model_gateway_protocols import (
+    sync_detailed as _detect_model_gateway_protocols_sync,
+    asyncio_detailed as _detect_model_gateway_protocols_async,
+)
+from ._gen.api.model_gateway.fetch_model_gateway_upstream_models import (
+    sync_detailed as _fetch_model_gateway_upstream_models_sync,
+    asyncio_detailed as _fetch_model_gateway_upstream_models_async,
 )
 from ._gen.api.model_gateway.get_model_catalog_entry import (
     sync_detailed as _get_model_catalog_entry_sync,
@@ -3756,6 +3767,22 @@ class ModelGatewayResource:
                 delete_managed_keys=delete_managed_keys,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def detect_protocols(self, *, body: DetectModelGatewayProtocolsRequest) -> DetectModelGatewayProtocolsResponse:
+        """detectModelGatewayProtocols（POST /model-gateway/providers:detect-protocols）。"""
+        return _ok(
+            _detect_model_gateway_protocols_sync(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def fetch_upstream_models(self, *, body: FetchModelGatewayUpstreamModelsRequest) -> ModelGatewayUpstreamModelList:
+        """fetchModelGatewayUpstreamModels（POST /model-gateway/providers:fetch-models）。"""
+        return _ok(
+            _fetch_model_gateway_upstream_models_sync(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -7670,6 +7697,26 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def detect_protocols(
+        self, *, body: DetectModelGatewayProtocolsRequest
+    ) -> DetectModelGatewayProtocolsResponse:
+        """detectModelGatewayProtocols（POST /model-gateway/providers:detect-protocols）。"""
+        return _ok(
+            await _detect_model_gateway_protocols_async(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def fetch_upstream_models(
+        self, *, body: FetchModelGatewayUpstreamModelsRequest
+    ) -> ModelGatewayUpstreamModelList:
+        """fetchModelGatewayUpstreamModels（POST /model-gateway/providers:fetch-models）。"""
+        return _ok(
+            await _fetch_model_gateway_upstream_models_async(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_account(self, provider: str, account: str) -> ModelGatewayAccount:
         """getModelGatewayAccount（GET /model-gateway/providers/{provider}/accounts/{account}）。"""
         return _ok(
@@ -9802,6 +9849,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "testModelProvider": ("POST", "/model-providers/{provider}:test"),
     "listModelGatewayProviders": ("GET", "/model-gateway/providers"),
     "createModelGatewayProvider": ("POST", "/model-gateway/providers"),
+    "detectModelGatewayProtocols": ("POST", "/model-gateway/providers:detect-protocols"),
+    "fetchModelGatewayUpstreamModels": ("POST", "/model-gateway/providers:fetch-models"),
     "getModelGatewayProvider": ("GET", "/model-gateway/providers/{provider}"),
     "updateModelGatewayProvider": ("PATCH", "/model-gateway/providers/{provider}"),
     "deleteModelGatewayProvider": ("DELETE", "/model-gateway/providers/{provider}"),

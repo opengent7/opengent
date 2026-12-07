@@ -30,6 +30,7 @@ const PROVIDER: GatewayProvider = {
   status: "active",
   allowed_project_ids: [],
   model_sync: "off",
+  fetch_models: true,
   auto_disable_missing: false,
   disable_on_empty_list: false,
   notify_email: false,
@@ -196,4 +197,30 @@ it("prefills an upstream model listed by model sync and still needs confirmation
   expect(create.mock.calls[0]![0].body).toEqual(
     expect.objectContaining({ backend_model: "claude-opus-5", model_slug: "opus" }),
   );
+});
+
+it("preselects chat when a legacy anthropic provider explicitly sets base_api=chat", async () => {
+  const user = userEvent.setup();
+  const create = vi
+    .spyOn(api.modelGateway, "createModelCatalogEntry")
+    .mockResolvedValue(ENTRY as never);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <CatalogDialog
+        tenant="acme"
+        provider={{ ...PROVIDER, base_api: "chat" }}
+        initial={null}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.type(dialog.getByLabelText("后端模型"), "claude-sonnet-4-5");
+  await user.type(dialog.getByLabelText("对外模型名"), "sonnet");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect(create.mock.calls[0]![0].body.protocols).toEqual(["chat"]);
 });

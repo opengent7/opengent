@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
@@ -28,6 +29,8 @@ type Sniffer struct {
 	proto  wire.Protocol
 	sse    bool
 	buf    []byte
+	scan   int    // monotonic delimiter-search cursor inside buf
+	skipLF bool   // swallow an optional leading '\n' on the next chunk after a trailing '\r'
 	data   []byte // SSE data lines of the event in progress
 	over   bool   // the JSON body outgrew the cap; give up on it
 	u      Usage
@@ -48,6 +51,8 @@ type Sniffer struct {
 	final, closing bool
 	// metered: a usage block went by (Chat's final chunk carries it)
 	metered bool
+	// firstContent: 流式回复首次出现文本、思考或工具调用内容的时间（D-124，仅时间戳，不保留正文）。
+	firstContent time.Time
 }
 
 // NewSniffer creates a Sniffer for a reply of the given protocol and Content-Type.
@@ -67,20 +72,56 @@ func (s *Sniffer) Write(b []byte) (int, error) {
 		s.buf = append(s.buf, b...)
 		return n, nil
 	}
+	if s.skipLF && len(b) > 0 {
+		s.skipLF = false
+		if b[0] == '\n' {
+			b = b[1:]
+		}
+	}
 	s.buf = append(s.buf, b...)
-	for {
-		i := bytes.IndexByte(s.buf, '\n')
+	for len(s.buf) > 0 {
+		if s.scan > len(s.buf) {
+			s.scan = 0
+		}
+		i := indexSSEBreak(s.buf[s.scan:])
 		if i < 0 {
+			s.scan = len(s.buf)
 			break
 		}
-		s.line(bytes.TrimSuffix(s.buf[:i], []byte{'\r'}))
-		s.buf = s.buf[i+1:]
+		term := s.scan + i
+		next := term + 1
+		if s.buf[term] == '\r' {
+			if term+1 < len(s.buf) {
+				if s.buf[term+1] == '\n' {
+					next = term + 2
+				}
+			} else {
+				// Emit CR-terminated lines immediately; skipLF absorbs a leading '\n' if CRLF was split.
+				s.skipLF = true
+			}
+		}
+		s.line(s.buf[:term])
+		s.buf = s.buf[next:]
+		s.scan = 0
 	}
 	if len(s.buf) > maxSSEEvent { // a runaway line is not one we can use
 		s.buf = nil
+		s.scan = 0
+		s.skipLF = false
 		s.data = nil
 	}
 	return n, nil
+}
+
+// indexSSEBreak finds the earliest '\r' or '\n' in b in a single O(distance) pass,
+// treating CR and LF symmetrically so multi-line CR buffers never rescan their suffix.
+func indexSSEBreak(b []byte) int {
+	for i, c := range b {
+		if c == '\n' || c == '\r' {
+			return i
+		}
+	}
+	return -1
 }
 
 func (s *Sniffer) line(line []byte) {
@@ -165,15 +206,31 @@ func (s *Sniffer) parse(b []byte) {
 	switch s.proto {
 	case wire.Chat:
 		var v struct {
-			ID    string          `json:"id"`
-			Error json.RawMessage `json:"error"`
-			Model string          `json:"model"`
-			Usage *cUsage         `json:"usage"`
+			ID      string          `json:"id"`
+			Error   json.RawMessage `json:"error"`
+			Model   string          `json:"model"`
+			Usage   *cUsage         `json:"usage"`
+			Choices []struct {
+				Delta struct {
+					Content          string            `json:"content"`
+					Reasoning        string            `json:"reasoning"`
+					ReasoningContent string            `json:"reasoning_content"`
+					ToolCalls        []json.RawMessage `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
 		}
 		if json.Unmarshal(b, &v) == nil {
 			s.saw(v.Model)
 			if !present(v.Error) {
 				s.u.add(Usage{ResponseID: v.ID})
+			}
+			if s.sse && s.firstContent.IsZero() {
+				for _, ch := range v.Choices {
+					if ch.Delta.Content != "" || ch.Delta.Reasoning != "" || ch.Delta.ReasoningContent != "" || len(ch.Delta.ToolCalls) > 0 {
+						s.firstContent = time.Now()
+						break
+					}
+				}
 			}
 			if v.Usage != nil {
 				if s.sse {
@@ -200,6 +257,9 @@ func (s *Sniffer) parse(b []byte) {
 			} `json:"response"`
 		}
 		if json.Unmarshal(b, &v) == nil {
+			if s.sse && s.firstContent.IsZero() && isResponsesContentEvent(v.Type) {
+				s.firstContent = time.Now()
+			}
 			if !s.sse {
 				s.u.add(Usage{ResponseID: v.ID})
 			} else if strings.HasPrefix(v.Type, "response.") {
@@ -215,10 +275,19 @@ func (s *Sniffer) parse(b []byte) {
 		}
 	default:
 		var v struct {
-			ID      string  `json:"id"`
-			Type    string  `json:"type"`
-			Model   string  `json:"model"`
-			Usage   *aUsage `json:"usage"`
+			ID    string  `json:"id"`
+			Type  string  `json:"type"`
+			Model string  `json:"model"`
+			Usage *aUsage `json:"usage"`
+			Delta struct {
+				Type        string `json:"type"`
+				Text        string `json:"text"`
+				Thinking    string `json:"thinking"`
+				PartialJSON string `json:"partial_json"`
+			} `json:"delta"`
+			ContentBlock struct {
+				Type string `json:"type"`
+			} `json:"content_block"`
 			Message struct {
 				ID    string  `json:"id"`
 				Model string  `json:"model"`
@@ -226,6 +295,9 @@ func (s *Sniffer) parse(b []byte) {
 			} `json:"message"`
 		}
 		if json.Unmarshal(b, &v) == nil {
+			if s.sse && s.firstContent.IsZero() && isAnthropicContentEvent(v.Type, v.ContentBlock.Type, v.Delta.Type, v.Delta.Text, v.Delta.Thinking, v.Delta.PartialJSON) {
+				s.firstContent = time.Now()
+			}
 			if !s.sse {
 				s.u.add(Usage{ResponseID: v.ID})
 			} else if v.Type == "message_start" {
@@ -274,8 +346,20 @@ func (s *Sniffer) Truncated() bool {
 	return s.sse && s.proto.EndsWithEvent() && !s.Whole()
 }
 
+// FailedSoFar reports, without draining any buffered partial line, whether an explicit error
+// event has already been observed. Safe to call mid-stream while chunking SSE bytes.
+func (s *Sniffer) FailedSoFar() bool {
+	return s.failed
+}
+
+// EndedSoFar reports, without draining any buffered partial line, whether a terminal SSE event
+// has already been observed. Safe to call mid-stream.
+func (s *Sniffer) EndedSoFar() bool {
+	return s.ended
+}
+
 // Failed reports whether an explicit error event went by (only the flag:
-// the error's text and type are not read).
+// the error's text and type are not read). Call it once the body has ended.
 func (s *Sniffer) Failed() bool {
 	s.drain()
 	return s.failed
@@ -283,9 +367,21 @@ func (s *Sniffer) Failed() bool {
 
 func (s *Sniffer) drain() {
 	if s.sse {
-		if len(s.buf) > 0 {
-			s.line(bytes.TrimSuffix(s.buf, []byte{'\r'}))
-			s.buf = nil
+		s.scan = 0
+		s.skipLF = false
+		for len(s.buf) > 0 {
+			i := indexSSEBreak(s.buf)
+			if i < 0 {
+				s.line(s.buf)
+				s.buf = nil
+				break
+			}
+			next := i + 1
+			if s.buf[i] == '\r' && i+1 < len(s.buf) && s.buf[i+1] == '\n' {
+				next = i + 2
+			}
+			s.line(s.buf[:i])
+			s.buf = s.buf[next:]
 		}
 		s.flushEvent()
 	}
@@ -320,4 +416,35 @@ func (s *Sniffer) Settled() bool {
 // last event reaches the client). Only meaningful for an SSE reply; call it between writes.
 func (s *Sniffer) Ended() (responseID string, ok bool) {
 	return s.u.ResponseID, s.sse && s.ended && !s.failed
+}
+
+// HasContent 报告流式回复中是否已出现首个文本、思考或工具调用内容事件（D-124）。
+func (s *Sniffer) HasContent() bool {
+	return !s.firstContent.IsZero()
+}
+
+// FirstContentAt 返回首次出现内容事件的时间（未出现时为零值，D-124）。
+func (s *Sniffer) FirstContentAt() time.Time {
+	return s.firstContent
+}
+
+func isResponsesContentEvent(t string) bool {
+	switch t {
+	case "response.output_text.delta", "response.refusal.delta",
+		"response.reasoning_summary_text.delta", "response.reasoning_text.delta",
+		"response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+		return true
+	}
+	return false
+}
+
+func isAnthropicContentEvent(evType, blockType, deltaType, text, thinking, partialJSON string) bool {
+	switch evType {
+	case "content_block_delta":
+		return text != "" || thinking != "" || partialJSON != "" ||
+			deltaType == "text_delta" || deltaType == "thinking_delta" || deltaType == "input_json_delta"
+	case "content_block_start":
+		return blockType == "tool_use" || blockType == "server_tool_use"
+	}
+	return false
 }

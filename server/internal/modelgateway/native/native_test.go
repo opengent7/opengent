@@ -248,7 +248,9 @@ func TestAuthHeaderChoice(t *testing.T) {
 		{proto: wire.Anthropic, host: "api.anthropic.com", choice: "authorization", header: "x-api-key", value: fakeKey, absent: []string{"Authorization"}},
 		{proto: wire.Chat, host: "api.openai.com", header: "Authorization", value: "Bearer " + fakeKey, absent: []string{"x-api-key"}},
 		{proto: wire.Chat, host: "x.openai.azure.com", choice: "api-key", header: "api-key", value: fakeKey, absent: []string{"Authorization"}},
-		{proto: wire.Responses, host: "relay.example.com", choice: "X-API-Key", header: "x-api-key", value: fakeKey, absent: []string{"Authorization"}},
+		// Matching Magpie AuthHeaders: x-api-key / both overrides apply to Anthropic only; Chat & Responses keep Bearer.
+		{proto: wire.Responses, host: "relay.example.com", choice: "X-API-Key", header: "Authorization", value: "Bearer " + fakeKey, absent: []string{"x-api-key"}},
+		{proto: wire.Chat, host: "relay.example.com", choice: "both", header: "Authorization", value: "Bearer " + fakeKey, absent: []string{"x-api-key"}},
 		{proto: wire.Chat, host: "relay.example.com", choice: "x-goog-api-key", wantErr: modelgateway.ErrorUnsupported},
 		{proto: wire.Chat, host: "relay.example.com", emptyCredentials: true, wantErr: modelgateway.ErrorAuth},
 	} {

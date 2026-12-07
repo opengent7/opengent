@@ -1,44 +1,60 @@
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    Union,
-    cast,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.create_model_gateway_provider_request_auth_header import (
+  CreateModelGatewayProviderRequestAuthHeader,
+)
+from ..models.create_model_gateway_provider_request_base_api import (
+  CreateModelGatewayProviderRequestBaseApi,
+)
 from ..models.create_model_gateway_provider_request_conversion import (
-    CreateModelGatewayProviderRequestConversion,
+  CreateModelGatewayProviderRequestConversion,
 )
 from ..models.create_model_gateway_provider_request_effort_rounding import (
-    CreateModelGatewayProviderRequestEffortRounding,
+  CreateModelGatewayProviderRequestEffortRounding,
 )
 from ..models.create_model_gateway_provider_request_management_scope import (
-    CreateModelGatewayProviderRequestManagementScope,
+  CreateModelGatewayProviderRequestManagementScope,
 )
 from ..models.create_model_gateway_provider_request_model_sync import (
-    CreateModelGatewayProviderRequestModelSync,
+  CreateModelGatewayProviderRequestModelSync,
 )
 from ..models.create_model_gateway_provider_request_plugin_key import (
-    CreateModelGatewayProviderRequestPluginKey,
+  CreateModelGatewayProviderRequestPluginKey,
 )
 from ..models.create_model_gateway_provider_request_reconcile_scope import (
-    CreateModelGatewayProviderRequestReconcileScope,
+  CreateModelGatewayProviderRequestReconcileScope,
 )
 from ..models.create_model_gateway_provider_request_status import (
-    CreateModelGatewayProviderRequestStatus,
+  CreateModelGatewayProviderRequestStatus,
 )
 from ..models.create_model_gateway_provider_request_upstream_provider import (
-    CreateModelGatewayProviderRequestUpstreamProvider,
+  CreateModelGatewayProviderRequestUpstreamProvider,
 )
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.create_model_catalog_entry_request import CreateModelCatalogEntryRequest
+  from ..models.create_model_gateway_account_request import (
+    CreateModelGatewayAccountRequest,
+  )
+
+
+
+
 
 T = TypeVar("T", bound="CreateModelGatewayProviderRequest")
 
@@ -52,8 +68,20 @@ class CreateModelGatewayProviderRequest:
             name (str):
             conversion (Union[Unset, CreateModelGatewayProviderRequestConversion]): 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent
                 执行），自有内核只能为 `opengent`
-            upstream_provider (Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider]): 自有类型必填
+            upstream_provider (Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider]):
+                自有类型上游分类；提供按协议独立基址（`chat_base_url` / `responses_base_url` / `anthropic_base_url`）时可省略，由服务端自动推断
             upstream_base_url (Union[Unset, str]):
+            base_api (Union[Unset, CreateModelGatewayProviderRequestBaseApi]): 自有类型主协议页签（D-124）
+            chat_base_url (Union[Unset, str]): 自有类型的 OpenAI Chat 独立基址（D-124）
+            responses_base_url (Union[Unset, str]): 自有类型的 OpenAI Responses 独立基址（D-124）
+            anthropic_base_url (Union[Unset, str]): 自有类型的 Anthropic Messages 独立基址（D-124）
+            models_url (Union[Unset, str]): 可选的自定义上游模型列表地址（D-124）
+            auth_header (Union[Unset, CreateModelGatewayProviderRequestAuthHeader]): 自有类型的认证头模式（D-124）
+            fetch_models (Union[Unset, bool]): 是否允许拉取上游模型列表（默认 true，D-124）
+            accounts (Union[Unset, list['CreateModelGatewayAccountRequest']]): 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20
+                个，仅用于自有类型，D-124）
+            models (Union[Unset, list['CreateModelCatalogEntryRequest']]): 可选：在创建自有供应商的同一事务中同时登记初始模型目录条目（最多 500
+                个，仅用于自有类型，D-124）
             backend_version (Union[Unset, str]):
             inference_base_url (Union[Unset, str]): 外部连接必填
             inference_api_key (Union[Unset, str]): 外部连接必填；只写不读
@@ -98,6 +126,15 @@ class CreateModelGatewayProviderRequest:
     conversion: Union[Unset, CreateModelGatewayProviderRequestConversion] = UNSET
     upstream_provider: Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider] = UNSET
     upstream_base_url: Union[Unset, str] = UNSET
+    base_api: Union[Unset, CreateModelGatewayProviderRequestBaseApi] = UNSET
+    chat_base_url: Union[Unset, str] = UNSET
+    responses_base_url: Union[Unset, str] = UNSET
+    anthropic_base_url: Union[Unset, str] = UNSET
+    models_url: Union[Unset, str] = UNSET
+    auth_header: Union[Unset, CreateModelGatewayProviderRequestAuthHeader] = UNSET
+    fetch_models: Union[Unset, bool] = UNSET
+    accounts: Union[Unset, list['CreateModelGatewayAccountRequest']] = UNSET
+    models: Union[Unset, list['CreateModelCatalogEntryRequest']] = UNSET
     backend_version: Union[Unset, str] = UNSET
     inference_base_url: Union[Unset, str] = UNSET
     inference_api_key: Union[Unset, str] = UNSET
@@ -124,6 +161,12 @@ class CreateModelGatewayProviderRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.create_model_catalog_entry_request import (
+          CreateModelCatalogEntryRequest,
+        )
+        from ..models.create_model_gateway_account_request import (
+          CreateModelGatewayAccountRequest,
+        )
         plugin_key = self.plugin_key.value
 
         name = self.name
@@ -139,6 +182,44 @@ class CreateModelGatewayProviderRequest:
 
 
         upstream_base_url = self.upstream_base_url
+
+        base_api: Union[Unset, str] = UNSET
+        if not isinstance(self.base_api, Unset):
+            base_api = self.base_api.value
+
+
+        chat_base_url = self.chat_base_url
+
+        responses_base_url = self.responses_base_url
+
+        anthropic_base_url = self.anthropic_base_url
+
+        models_url = self.models_url
+
+        auth_header: Union[Unset, str] = UNSET
+        if not isinstance(self.auth_header, Unset):
+            auth_header = self.auth_header.value
+
+
+        fetch_models = self.fetch_models
+
+        accounts: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.accounts, Unset):
+            accounts = []
+            for accounts_item_data in self.accounts:
+                accounts_item = accounts_item_data.to_dict()
+                accounts.append(accounts_item)
+
+
+
+        models: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.models, Unset):
+            models = []
+            for models_item_data in self.models:
+                models_item = models_item_data.to_dict()
+                models.append(models_item)
+
+
 
         backend_version = self.backend_version
 
@@ -210,6 +291,24 @@ class CreateModelGatewayProviderRequest:
             field_dict["upstream_provider"] = upstream_provider
         if upstream_base_url is not UNSET:
             field_dict["upstream_base_url"] = upstream_base_url
+        if base_api is not UNSET:
+            field_dict["base_api"] = base_api
+        if chat_base_url is not UNSET:
+            field_dict["chat_base_url"] = chat_base_url
+        if responses_base_url is not UNSET:
+            field_dict["responses_base_url"] = responses_base_url
+        if anthropic_base_url is not UNSET:
+            field_dict["anthropic_base_url"] = anthropic_base_url
+        if models_url is not UNSET:
+            field_dict["models_url"] = models_url
+        if auth_header is not UNSET:
+            field_dict["auth_header"] = auth_header
+        if fetch_models is not UNSET:
+            field_dict["fetch_models"] = fetch_models
+        if accounts is not UNSET:
+            field_dict["accounts"] = accounts
+        if models is not UNSET:
+            field_dict["models"] = models
         if backend_version is not UNSET:
             field_dict["backend_version"] = backend_version
         if inference_base_url is not UNSET:
@@ -255,6 +354,12 @@ class CreateModelGatewayProviderRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.create_model_catalog_entry_request import (
+          CreateModelCatalogEntryRequest,
+        )
+        from ..models.create_model_gateway_account_request import (
+          CreateModelGatewayAccountRequest,
+        )
         d = dict(src_dict)
         plugin_key = CreateModelGatewayProviderRequestPluginKey(d.pop("plugin_key"))
 
@@ -284,6 +389,56 @@ class CreateModelGatewayProviderRequest:
 
 
         upstream_base_url = d.pop("upstream_base_url", UNSET)
+
+        _base_api = d.pop("base_api", UNSET)
+        base_api: Union[Unset, CreateModelGatewayProviderRequestBaseApi]
+        if isinstance(_base_api,  Unset):
+            base_api = UNSET
+        else:
+            base_api = CreateModelGatewayProviderRequestBaseApi(_base_api)
+
+
+
+
+        chat_base_url = d.pop("chat_base_url", UNSET)
+
+        responses_base_url = d.pop("responses_base_url", UNSET)
+
+        anthropic_base_url = d.pop("anthropic_base_url", UNSET)
+
+        models_url = d.pop("models_url", UNSET)
+
+        _auth_header = d.pop("auth_header", UNSET)
+        auth_header: Union[Unset, CreateModelGatewayProviderRequestAuthHeader]
+        if isinstance(_auth_header,  Unset):
+            auth_header = UNSET
+        else:
+            auth_header = CreateModelGatewayProviderRequestAuthHeader(_auth_header)
+
+
+
+
+        fetch_models = d.pop("fetch_models", UNSET)
+
+        accounts = []
+        _accounts = d.pop("accounts", UNSET)
+        for accounts_item_data in (_accounts or []):
+            accounts_item = CreateModelGatewayAccountRequest.from_dict(accounts_item_data)
+
+
+
+            accounts.append(accounts_item)
+
+
+        models = []
+        _models = d.pop("models", UNSET)
+        for models_item_data in (_models or []):
+            models_item = CreateModelCatalogEntryRequest.from_dict(models_item_data)
+
+
+
+            models.append(models_item)
+
 
         backend_version = d.pop("backend_version", UNSET)
 
@@ -370,6 +525,15 @@ class CreateModelGatewayProviderRequest:
             conversion=conversion,
             upstream_provider=upstream_provider,
             upstream_base_url=upstream_base_url,
+            base_api=base_api,
+            chat_base_url=chat_base_url,
+            responses_base_url=responses_base_url,
+            anthropic_base_url=anthropic_base_url,
+            models_url=models_url,
+            auth_header=auth_header,
+            fetch_models=fetch_models,
+            accounts=accounts,
+            models=models,
             backend_version=backend_version,
             inference_base_url=inference_base_url,
             inference_api_key=inference_api_key,

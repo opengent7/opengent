@@ -54,8 +54,16 @@ type CatalogDialogProps = {
   onClose: () => void;
 };
 
-/** 新建时按上游供应商预选协议。 */
+/** 新建时按供应商已配置的协议端点或上游类型预选协议。 */
 function defaultProtocols(p: GatewayProvider): Protocol[] {
+  const configured: Protocol[] = [];
+  if (p.chat_base_url) configured.push("chat");
+  if (p.responses_base_url) configured.push("responses");
+  if (p.anthropic_base_url) configured.push("anthropic");
+  if (configured.length > 0) return configured;
+  if (p.base_api === "anthropic") return ["anthropic"];
+  if (p.base_api === "responses") return ["responses"];
+  if (p.base_api === "chat") return ["chat"];
   if (p.upstream_provider === "anthropic") return ["anthropic"];
   if (p.upstream_provider === "openai") return ["responses", "chat"];
   return ["chat"];

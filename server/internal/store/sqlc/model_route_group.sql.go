@@ -12,21 +12,28 @@ import (
 )
 
 const createModelRouteGroup = `-- name: CreateModelRouteGroup :one
-INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, allowed_project_ids, created_by, content_routing)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing
+INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, affinity_mode, sink_mode,
+                                first_token_timeout_sec, patience_sec, manual_member_ref, allowed_project_ids,
+                                created_by, content_routing)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version
 `
 
 type CreateModelRouteGroupParams struct {
-	ID                string
-	TenantID          string
-	Name              string
-	ModelSlug         string
-	Description       string
-	Strategy          string
-	AllowedProjectIds []string
-	CreatedBy         pgtype.Text
-	ContentRouting    []byte
+	ID                   string
+	TenantID             string
+	Name                 string
+	ModelSlug            string
+	Description          string
+	Strategy             string
+	AffinityMode         string
+	SinkMode             string
+	FirstTokenTimeoutSec int32
+	PatienceSec          int32
+	ManualMemberRef      string
+	AllowedProjectIds    []string
+	CreatedBy            pgtype.Text
+	ContentRouting       []byte
 }
 
 func (q *Queries) CreateModelRouteGroup(ctx context.Context, arg CreateModelRouteGroupParams) (ModelRouteGroup, error) {
@@ -37,6 +44,11 @@ func (q *Queries) CreateModelRouteGroup(ctx context.Context, arg CreateModelRout
 		arg.ModelSlug,
 		arg.Description,
 		arg.Strategy,
+		arg.AffinityMode,
+		arg.SinkMode,
+		arg.FirstTokenTimeoutSec,
+		arg.PatienceSec,
+		arg.ManualMemberRef,
 		arg.AllowedProjectIds,
 		arg.CreatedBy,
 		arg.ContentRouting,
@@ -58,14 +70,20 @@ func (q *Queries) CreateModelRouteGroup(ctx context.Context, arg CreateModelRout
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentRouting,
+		&i.AffinityMode,
+		&i.SinkMode,
+		&i.FirstTokenTimeoutSec,
+		&i.PatienceSec,
+		&i.ManualMemberRef,
+		&i.PublishedDraftVersion,
 	)
 	return i, err
 }
 
 const createModelRouteMember = `-- name: CreateModelRouteMember :exec
 INSERT INTO model_route_members (id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol,
-                                 priority, weight)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                 priority, weight, enabled, reasoning_effort)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `
 
 type CreateModelRouteMemberParams struct {
@@ -78,6 +96,8 @@ type CreateModelRouteMemberParams struct {
 	Protocol        string
 	Priority        int32
 	Weight          int32
+	Enabled         bool
+	ReasoningEffort string
 }
 
 func (q *Queries) CreateModelRouteMember(ctx context.Context, arg CreateModelRouteMemberParams) error {
@@ -91,6 +111,8 @@ func (q *Queries) CreateModelRouteMember(ctx context.Context, arg CreateModelRou
 		arg.Protocol,
 		arg.Priority,
 		arg.Weight,
+		arg.Enabled,
+		arg.ReasoningEffort,
 	)
 	return err
 }
@@ -172,7 +194,7 @@ func (q *Queries) DeleteModelRouteMembers(ctx context.Context, arg DeleteModelRo
 }
 
 const getModelGatewayAccountCredential = `-- name: GetModelGatewayAccountCredential :one
-SELECT s.id AS secret_id, s.value_enc
+SELECT s.id AS secret_id, s.value_enc, p.updated_at
 FROM model_gateway_accounts a
 JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
 JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
@@ -187,15 +209,16 @@ type GetModelGatewayAccountCredentialParams struct {
 }
 
 type GetModelGatewayAccountCredentialRow struct {
-	SecretID string
-	ValueEnc []byte
+	SecretID  string
+	ValueEnc  []byte
+	UpdatedAt pgtype.Timestamptz
 }
 
 // 一次尝试使用的账户凭据：账户与连接都启用，密钥用途是 upstream_credential（只在 Gateway 内存中解密）。
 func (q *Queries) GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayAccountCredential, arg.TenantID, arg.ProviderID, arg.AccountID)
 	var i GetModelGatewayAccountCredentialRow
-	err := row.Scan(&i.SecretID, &i.ValueEnc)
+	err := row.Scan(&i.SecretID, &i.ValueEnc, &i.UpdatedAt)
 	return i, err
 }
 
@@ -234,7 +257,7 @@ func (q *Queries) GetModelGatewayCleanupCredential(ctx context.Context, arg GetM
 }
 
 const getModelGatewayConnectionCredential = `-- name: GetModelGatewayConnectionCredential :one
-SELECT s.id AS secret_id, s.value_enc
+SELECT s.id AS secret_id, s.value_enc, p.updated_at
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.inference_secret_id
 WHERE p.tenant_id = $1 AND p.id = $2
@@ -247,15 +270,16 @@ type GetModelGatewayConnectionCredentialParams struct {
 }
 
 type GetModelGatewayConnectionCredentialRow struct {
-	SecretID string
-	ValueEnc []byte
+	SecretID  string
+	ValueEnc  []byte
+	UpdatedAt pgtype.Timestamptz
 }
 
 // 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
 func (q *Queries) GetModelGatewayConnectionCredential(ctx context.Context, arg GetModelGatewayConnectionCredentialParams) (GetModelGatewayConnectionCredentialRow, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayConnectionCredential, arg.TenantID, arg.ProviderID)
 	var i GetModelGatewayConnectionCredentialRow
-	err := row.Scan(&i.SecretID, &i.ValueEnc)
+	err := row.Scan(&i.SecretID, &i.ValueEnc, &i.UpdatedAt)
 	return i, err
 }
 
@@ -294,7 +318,7 @@ func (q *Queries) GetModelGatewayManagementCredential(ctx context.Context, arg G
 }
 
 const getModelRouteGroup = `-- name: GetModelRouteGroup :one
-SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing FROM model_route_groups WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version FROM model_route_groups WHERE tenant_id = $1 AND id = $2
 `
 
 type GetModelRouteGroupParams struct {
@@ -321,12 +345,18 @@ func (q *Queries) GetModelRouteGroup(ctx context.Context, arg GetModelRouteGroup
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentRouting,
+		&i.AffinityMode,
+		&i.SinkMode,
+		&i.FirstTokenTimeoutSec,
+		&i.PatienceSec,
+		&i.ManualMemberRef,
+		&i.PublishedDraftVersion,
 	)
 	return i, err
 }
 
 const getModelRouteGroupForUpdate = `-- name: GetModelRouteGroupForUpdate :one
-SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetModelRouteGroupForUpdateParams struct {
@@ -353,6 +383,12 @@ func (q *Queries) GetModelRouteGroupForUpdate(ctx context.Context, arg GetModelR
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentRouting,
+		&i.AffinityMode,
+		&i.SinkMode,
+		&i.FirstTokenTimeoutSec,
+		&i.PatienceSec,
+		&i.ManualMemberRef,
+		&i.PublishedDraftVersion,
 	)
 	return i, err
 }
@@ -466,7 +502,7 @@ func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRoute
 }
 
 const listModelRouteCatalogEntries = `-- name: ListModelRouteCatalogEntries :many
-SELECT id, provider_id, backend_model, backend_route_ref, protocols, price_snapshot
+SELECT id, provider_id, backend_model, backend_route_ref, protocols, context_tokens, price_snapshot
 FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = ANY($2::text[]) AND enabled
 `
@@ -482,10 +518,11 @@ type ListModelRouteCatalogEntriesRow struct {
 	BackendModel    string
 	BackendRouteRef string
 	Protocols       []string
+	ContextTokens   pgtype.Int4
 	PriceSnapshot   []byte
 }
 
-// 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 是请求时的价格，写入用量事件估算费用。
+// 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 与 context_tokens 用于计价与策略调度。
 func (q *Queries) ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error) {
 	rows, err := q.db.Query(ctx, listModelRouteCatalogEntries, arg.TenantID, arg.ProviderIds)
 	if err != nil {
@@ -501,6 +538,7 @@ func (q *Queries) ListModelRouteCatalogEntries(ctx context.Context, arg ListMode
 			&i.BackendModel,
 			&i.BackendRouteRef,
 			&i.Protocols,
+			&i.ContextTokens,
 			&i.PriceSnapshot,
 		); err != nil {
 			return nil, err
@@ -515,7 +553,7 @@ func (q *Queries) ListModelRouteCatalogEntries(ctx context.Context, arg ListMode
 
 const listModelRouteGroups = `-- name: ListModelRouteGroups :many
 
-SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing FROM model_route_groups
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version FROM model_route_groups
 WHERE tenant_id = $1
   AND ($2::timestamptz IS NULL
        OR (created_at, id) > ($2::timestamptz, $3::text))
@@ -560,6 +598,12 @@ func (q *Queries) ListModelRouteGroups(ctx context.Context, arg ListModelRouteGr
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ContentRouting,
+			&i.AffinityMode,
+			&i.SinkMode,
+			&i.FirstTokenTimeoutSec,
+			&i.PatienceSec,
+			&i.ManualMemberRef,
+			&i.PublishedDraftVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -572,7 +616,7 @@ func (q *Queries) ListModelRouteGroups(ctx context.Context, arg ListModelRouteGr
 }
 
 const listModelRouteMembers = `-- name: ListModelRouteMembers :many
-SELECT id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol, priority, weight, constraints, created_at, updated_at FROM model_route_members WHERE tenant_id = $1 AND route_group_id = $2 ORDER BY priority
+SELECT id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol, priority, weight, constraints, created_at, updated_at, enabled, reasoning_effort FROM model_route_members WHERE tenant_id = $1 AND route_group_id = $2 ORDER BY priority
 `
 
 type ListModelRouteMembersParams struct {
@@ -602,6 +646,8 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 			&i.Constraints,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Enabled,
+			&i.ReasoningEffort,
 		); err != nil {
 			return nil, err
 		}
@@ -614,7 +660,9 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 }
 
 const listModelRouteProviders = `-- name: ListModelRouteProviders :many
-SELECT p.id, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url, p.inference_base_url, p.status,
+SELECT p.id, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
+       p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
+       p.inference_base_url, p.status, p.updated_at,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
        -- dedicated 级别的隔离条件（PR E.5）：平台开关与租户确认
        (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
@@ -635,8 +683,16 @@ type ListModelRouteProvidersRow struct {
 	Conversion            string
 	UpstreamProvider      string
 	UpstreamBaseUrl       string
+	BaseApi               string
+	ChatBaseUrl           string
+	ResponsesBaseUrl      string
+	AnthropicBaseUrl      string
+	ModelsUrl             string
+	AuthHeader            string
+	FetchModels           bool
 	InferenceBaseUrl      string
 	Status                string
+	UpdatedAt             pgtype.Timestamptz
 	AllowedProjectIds     []string
 	EffortRounding        string
 	SingleUpstreamAccount bool
@@ -663,8 +719,16 @@ func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRout
 			&i.Conversion,
 			&i.UpstreamProvider,
 			&i.UpstreamBaseUrl,
+			&i.BaseApi,
+			&i.ChatBaseUrl,
+			&i.ResponsesBaseUrl,
+			&i.AnthropicBaseUrl,
+			&i.ModelsUrl,
+			&i.AuthHeader,
+			&i.FetchModels,
 			&i.InferenceBaseUrl,
 			&i.Status,
+			&i.UpdatedAt,
 			&i.AllowedProjectIds,
 			&i.EffortRounding,
 			&i.SingleUpstreamAccount,
@@ -756,9 +820,10 @@ SET published_revision_id = $1,
     published_at = $2,
     status = 'published',
     draft_version = draft_version + 1,
+    published_draft_version = draft_version + 1,
     updated_at = now()
 WHERE tenant_id = $3 AND id = $4 AND draft_version = $5
-RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version
 `
 
 type PublishModelRouteGroupParams struct {
@@ -770,6 +835,7 @@ type PublishModelRouteGroupParams struct {
 }
 
 // 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
+// published_draft_version 记录发布后的 draft_version，供前端判断是否还有未发布的草稿改动。
 func (q *Queries) PublishModelRouteGroup(ctx context.Context, arg PublishModelRouteGroupParams) (ModelRouteGroup, error) {
 	row := q.db.QueryRow(ctx, publishModelRouteGroup,
 		arg.RevisionID,
@@ -795,6 +861,12 @@ func (q *Queries) PublishModelRouteGroup(ctx context.Context, arg PublishModelRo
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentRouting,
+		&i.AffinityMode,
+		&i.SinkMode,
+		&i.FirstTokenTimeoutSec,
+		&i.PatienceSec,
+		&i.ManualMemberRef,
+		&i.PublishedDraftVersion,
 	)
 	return i, err
 }
@@ -805,27 +877,45 @@ SET name = coalesce($1, name),
     model_slug = coalesce($2, model_slug),
     description = coalesce($3, description),
     strategy = coalesce($4, strategy),
-    status = coalesce($5, status),
-    allowed_project_ids = coalesce($6::text[], allowed_project_ids),
-    content_routing = coalesce($7::jsonb, content_routing),
+    affinity_mode = coalesce($5, affinity_mode),
+    sink_mode = coalesce($6, sink_mode),
+    first_token_timeout_sec = coalesce($7, first_token_timeout_sec),
+    patience_sec = coalesce($8, patience_sec),
+    manual_member_ref = coalesce($9, manual_member_ref),
+    status = coalesce($10, status),
+    allowed_project_ids = coalesce($11::text[], allowed_project_ids),
+    content_routing = coalesce($12::jsonb, content_routing),
     draft_version = draft_version + 1,
+    published_draft_version = CASE
+        WHEN $13::boolean
+             AND published_revision_id IS NOT NULL
+             AND published_draft_version = draft_version
+        THEN draft_version + 1
+        ELSE published_draft_version
+    END,
     updated_at = now()
-WHERE tenant_id = $8 AND id = $9
-  AND ($10::bigint IS NULL OR draft_version = $10::bigint)
-RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing
+WHERE tenant_id = $14 AND id = $15
+  AND ($16::bigint IS NULL OR draft_version = $16::bigint)
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version
 `
 
 type UpdateModelRouteGroupDraftParams struct {
-	Name              pgtype.Text
-	ModelSlug         pgtype.Text
-	Description       pgtype.Text
-	Strategy          pgtype.Text
-	Status            pgtype.Text
-	AllowedProjectIds []string
-	ContentRouting    []byte
-	TenantID          string
-	ID                string
-	ExpectedVersion   pgtype.Int8
+	Name                 pgtype.Text
+	ModelSlug            pgtype.Text
+	Description          pgtype.Text
+	Strategy             pgtype.Text
+	AffinityMode         pgtype.Text
+	SinkMode             pgtype.Text
+	FirstTokenTimeoutSec pgtype.Int4
+	PatienceSec          pgtype.Int4
+	ManualMemberRef      pgtype.Text
+	Status               pgtype.Text
+	AllowedProjectIds    []string
+	ContentRouting       []byte
+	KeepPublishedClean   bool
+	TenantID             string
+	ID                   string
+	ExpectedVersion      pgtype.Int8
 }
 
 // 修改草稿或状态并递增 draft_version；expected_version 为空时不校验（发布另有严格校验）。
@@ -835,9 +925,15 @@ func (q *Queries) UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateMode
 		arg.ModelSlug,
 		arg.Description,
 		arg.Strategy,
+		arg.AffinityMode,
+		arg.SinkMode,
+		arg.FirstTokenTimeoutSec,
+		arg.PatienceSec,
+		arg.ManualMemberRef,
 		arg.Status,
 		arg.AllowedProjectIds,
 		arg.ContentRouting,
+		arg.KeepPublishedClean,
 		arg.TenantID,
 		arg.ID,
 		arg.ExpectedVersion,
@@ -859,6 +955,12 @@ func (q *Queries) UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateMode
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ContentRouting,
+		&i.AffinityMode,
+		&i.SinkMode,
+		&i.FirstTokenTimeoutSec,
+		&i.PatienceSec,
+		&i.ManualMemberRef,
+		&i.PublishedDraftVersion,
 	)
 	return i, err
 }

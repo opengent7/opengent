@@ -7,10 +7,12 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/contentroute"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
@@ -138,6 +140,23 @@ type ModelGateway struct {
 	ContinuationTTL time.Duration
 	// PIIRegistry 持有按租户隔离、有界容量的纯内存 PII HMAC 密钥（D-122，不落盘，由 Host 注入）。
 	PIIRegistry *pii.Registry
+	// ProbeClient 是瞬态协议探测与模型拉取使用的 HTTP 客户端；为 nil 时使用拒绝回环与云元数据的直连客户端（D-124）。
+	ProbeClient *http.Client
+	// SavedNativeProbeClient 是已保存自有供应商连接测试与模型发现使用的 HTTP 客户端；为 nil 时使用禁用环境代理并阻断 DNS 解析到回环的直连客户端（D-124）。
+	SavedNativeProbeClient *http.Client
+	// AllowLoopbackProbe 仅供单元测试显式放行 httptest 本地回环地址；生产代码永远为 false，即使设置了 ProbeClient 也会执行 URL 校验。
+	AllowLoopbackProbe            bool
+	probeClientOnce               sync.Once
+	defaultProbeClient            *http.Client
+	savedNativeProbeOnce          sync.Once
+	defaultSavedNativeProbeClient *http.Client
+}
+
+// ResolvedUpstreamURL 是连接在某一协议上的已解析上游基址、路径拼接风格与认证头覆盖（D-124）。
+type ResolvedUpstreamURL struct {
+	URL        *url.URL
+	PathStyle  string
+	AuthHeader string
 }
 
 // ModelRouteResolver 为模型网关解析路由（service 层实现）。两个方法都在调用方的租户作用域内查询，每次请求都查库校验，
@@ -160,8 +179,15 @@ type ModelRoute struct {
 	// MemberIndexes 与 Members 一一对应：成员在发布版本快照（members_snapshot）中的序号，continuation 绑定按它找回成员。为空时
 	// 按 Members 的序号。
 	MemberIndexes []int
-	// BaseURLs 是连接 ID → 上游地址（路径接在其后，例如 https://api.anthropic.com + v1/messages）。
+	// BaseURLs 是连接 ID → 上游地址（兼容未填写 ProviderURLs 的调用方与测试）。
 	BaseURLs map[string]*url.URL
+	// ProviderURLs 是连接 ID → 上游协议 → 已解析的上游基址与认证头（D-124）。
+	ProviderURLs map[string]map[wire.Protocol]ResolvedUpstreamURL
+	// AffinityMode / SinkMode / FirstTokenTimeoutSec / PatienceSec 是路由组的 Magpie 对齐调度策略（D-124）。
+	AffinityMode         string
+	SinkMode             string
+	FirstTokenTimeoutSec int32
+	PatienceSec          int32
 	// AccountLimits 是设置了调度限制的账户（账户 ID → 限制，字段为 nil 时用 ModelGateway.AccountLimits 的默认值）。
 	AccountLimits map[string]domain.AccountLimits
 	// Prices 与 Members 一一对应：成员所用目录条目在本次请求时的价格快照（没有价格时为 nil），写入用量事件估算费用（阶段 3）。
@@ -217,6 +243,22 @@ func (g *ModelGateway) attempts() int {
 		return 3
 	}
 	return g.MaxAttempts
+}
+
+// upstreamURL resolves the base URL, path style and auth header for providerID on protocol proto.
+// When ProviderURLs has an entry for providerID, it is authoritative — missing a protocol must never
+// fall back to another protocol's URL in BaseURLs.
+func (rt ModelRoute) upstreamURL(providerID string, proto wire.Protocol) (ResolvedUpstreamURL, bool) {
+	if byProto, hasMap := rt.ProviderURLs[providerID]; hasMap {
+		if u, ok := byProto[proto]; ok && u.URL != nil {
+			return u, true
+		}
+		return ResolvedUpstreamURL{}, false
+	}
+	if u := rt.BaseURLs[providerID]; u != nil {
+		return ResolvedUpstreamURL{URL: u}, true
+	}
+	return ResolvedUpstreamURL{}, false
 }
 
 // candidateProtocol decides whether a connection configured for backend conversion may send the
@@ -437,10 +479,13 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	stateless := false
 	cands := route.Candidates(members, func(m route.Member) bool {
 		plugin, plugged := g.Plugins[m.PluginKey]
-		if !plugged || rt.BaseURLs[m.ProviderID] == nil {
+		if !plugged {
 			return false
 		}
 		up, _ := candidateProtocol(plugin, m.Conversion, proto, m.Protocol)
+		if _, hasURL := rt.upstreamURL(m.ProviderID, up); !hasURL {
+			return false
+		}
 		if !continuation {
 			return up == proto || translate.Supported(proto, up)
 		}
@@ -502,17 +547,32 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	}
 
 	state := p.routeState(caller.TenantID)
+	affinityMode := rt.AffinityMode
+	if affinityMode == "" {
+		affinityMode = route.AffinitySession
+	}
 	sticky := ""
-	if len(cands) > 1 && !continuation && !contentRoutingActive {
+	if len(cands) > 1 && !continuation && !contentRoutingActive && affinityMode != route.AffinityOff {
 		sticky = route.SessionKey(mc.stickyScope()+"|"+rt.RevisionID, r.Header, translate.PrefixHash(proto, reqBody))
 	}
-	ordered, budget := state.Order(rt.Strategy, rt.RevisionID, cands, sticky), g.attempts()
+	routePolicy := route.Policy{
+		Strategy:          rt.Strategy,
+		AffinityMode:      affinityMode,
+		SinkMode:          rt.SinkMode,
+		FirstTokenTimeout: time.Duration(rt.FirstTokenTimeoutSec) * time.Second,
+		Patience:          time.Duration(rt.PatienceSec) * time.Second,
+		RequestTokens:     int64(len(reqBody) / 4),
+		IsNewUserTurn:     translate.IsNewUserTurn(proto, reqBody),
+	}
+	ordered := state.OrderWithPolicy(rt.RevisionID, cands, sticky, routePolicy)
+	budget := g.attempts()
+	contentAppliedEffort := false
 	if continuation {
 		// no transparent retry or failover: the bound candidate once (plan §4.4)
 		ordered, budget = cands[:1], 1
 	} else if contentRoutingActive {
 		var routedBody []byte
-		ordered, routedBody, _ = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody)
+		ordered, routedBody, _, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
 		if len(routedBody) > 0 && (len(reqBody) == 0 || &routedBody[0] != &reqBody[0]) {
 			reqBody = routedBody
 			defer clear(routedBody)
@@ -529,12 +589,25 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		// 尝试用量事件（lastUsage），两者不重复。
 		last      modelgateway.CallResult
 		lastUsage *ModelAttemptUsage
+		lastSent  time.Time
 		// called 是真正发往上游的尝试数（有持久记录的尝试），lastCalled 是其中最后一个。
 		called       int
 		lastCalled   route.Candidate
 		notPersisted bool
 	)
-	out := state.Dispatch(r.Context(), ordered, budget, func(ctx context.Context, c route.Candidate) (bool, error) {
+	dispatchOpts := route.DispatchOptions{
+		Budget:            budget,
+		Group:             rt.RevisionID,
+		Strategy:          rt.Strategy,
+		FirstTokenTimeout: routePolicy.FirstTokenTimeout,
+		Patience:          routePolicy.Patience,
+		RequestTokens:     routePolicy.RequestTokens,
+	}
+	if continuation {
+		dispatchOpts.FirstTokenTimeout = 0
+		dispatchOpts.Patience = 0
+	}
+	out := state.DispatchWithOptions(r.Context(), ordered, dispatchOpts, func(ctx context.Context, c route.Candidate, firstTokenTimeout time.Duration) (bool, error) {
 		cred, err := g.Routes.ModelCredential(ctx, caller.TenantID, c.ProviderID, c.AccountID)
 		switch {
 		case errors.Is(err, ErrCredentialDenied):
@@ -572,12 +645,24 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 		called, lastCalled = called+1, c
 		sent := time.Now()
+		lastSent = sent
 		plugin := g.Plugins[c.PluginKey]
 		upstreamProtocol, direct := candidateProtocol(plugin, c.Conversion, proto, c.Protocol)
 		if c.Conversion == domain.GatewayConversionBackend && !direct {
 			p.Logger.DebugContext(ctx, "external connector does not support client protocol; falling back to OpenGent conversion",
 				"plugin_key", c.PluginKey, "provider_id", c.ProviderID, "client_protocol", string(proto),
 				"backend_protocol", string(c.Protocol))
+		}
+		resolved, _ := rt.upstreamURL(c.ProviderID, upstreamProtocol)
+		if c.PluginKey == native.PluginKey && resolved.AuthHeader != "" {
+			cred.Header = resolved.AuthHeader
+		}
+		callBody := reqBody
+		if c.ReasoningEffort != "" && !contentAppliedEffort && !continuation {
+			if rewritten := contentroute.ApplyReasoningEffort(proto, reqBody, c.ReasoningEffort); len(rewritten) > 0 && (len(reqBody) == 0 || &rewritten[0] != &reqBody[0]) {
+				callBody = rewritten
+				defer clear(rewritten)
+			}
 		}
 		var dst http.ResponseWriter = cw
 		var bw *continuationWriter
@@ -595,12 +680,12 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 		res, err := plugin.Call(ctx, modelgateway.CallRequest{
 			Upstream: modelgateway.Upstream{
-				BaseURL: rt.BaseURLs[c.ProviderID], Protocol: upstreamProtocol, Model: c.BackendModel, Credential: cred,
+				BaseURL: resolved.URL, PathStyle: resolved.PathStyle, Protocol: upstreamProtocol, Model: c.BackendModel, Credential: cred,
 				EffortRoundDown: c.EffortRoundDown,
 			},
-			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: reqBody, Meta: meta,
+			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: callBody, Meta: meta,
 			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID, LoopGuard: rt.LoopGuard,
-			StreamContinuation: rt.StreamContinuation,
+			StreamContinuation: rt.StreamContinuation, FirstTokenTimeout: firstTokenTimeout,
 		}, dst)
 		if piiRW != nil && res.Wrote {
 			if ferr := piiRW.Finish(); ferr != nil && err == nil {
@@ -648,8 +733,19 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		native.WriteError(cw, proto, out.Err)
 		status = cw.status
 	}
-	if out.Err == nil && sticky != "" && !continuation {
-		state.Stick(sticky, out.Last)
+	if out.Err == nil {
+		if totalTokens := int64(last.Usage.Input + last.Usage.Output + last.Usage.CacheRead + last.Usage.CacheWrite); totalTokens > 0 {
+			state.RecordUsage(out.Last, totalTokens)
+		}
+		if !last.FirstContentAt.IsZero() && !lastSent.IsZero() {
+			ttft := last.FirstContentAt.Sub(lastSent)
+			streamDur := time.Since(last.FirstContentAt)
+			state.RecordSpeed(out.Last, ttft, int64(last.Usage.Output), streamDur)
+		}
+		if sticky != "" && !continuation {
+			cacheTokens := int64(last.Usage.CacheRead + last.Usage.CacheWrite)
+			state.StickWithUsage(sticky, out.Last, cacheTokens)
+		}
 	}
 }
 

@@ -27,8 +27,9 @@ func routeMembersIn(in *[]gen.ModelRouteMemberInput) *[]domain.RouteMember {
 	out := make([]domain.RouteMember, 0, len(*in))
 	for _, m := range *in {
 		out = append(out, domain.RouteMember{
-			ProviderID: m.ProviderId, BackendModel: m.BackendModel, BackendRouteRef: deref(m.BackendRouteRef),
-			Protocol: string(m.Protocol), Weight: deref(m.Weight),
+			ID: deref(m.Id), ProviderID: m.ProviderId, BackendModel: m.BackendModel, BackendRouteRef: deref(m.BackendRouteRef),
+			Protocol: string(m.Protocol), Weight: deref(m.Weight), Enabled: m.Enabled,
+			ReasoningEffort: deref(strPtr(m.ReasoningEffort)),
 		})
 	}
 	return &out
@@ -55,6 +56,9 @@ func (a *API) CreateModelRouteGroup(ctx context.Context, req gen.CreateModelRout
 	b := req.Body
 	g, err := a.ModelRouteGroups.Create(ctx, service.RouteGroupInput{
 		Name: &b.Name, ModelSlug: &b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy),
+		AffinityMode: strPtr(b.AffinityMode), SinkMode: strPtr(b.SinkMode),
+		FirstTokenTimeoutSec: b.FirstTokenTimeoutSec, PatienceSec: b.PatienceSec,
+		ManualMemberRef: b.ManualMemberRef, Publish: deref(b.Publish),
 		Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds,
 		ContentRoutingSet: b.ContentRouting != nil, ContentRouting: contentRoutingIn(b.ContentRouting),
 	})
@@ -81,6 +85,9 @@ func (a *API) UpdateModelRouteGroup(ctx context.Context, req gen.UpdateModelRout
 	b := req.Body
 	g, err := a.ModelRouteGroups.Update(ctx, req.RouteGroup, service.RouteGroupInput{
 		Name: b.Name, ModelSlug: b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy), Status: strPtr(b.Status),
+		AffinityMode: strPtr(b.AffinityMode), SinkMode: strPtr(b.SinkMode),
+		FirstTokenTimeoutSec: b.FirstTokenTimeoutSec, PatienceSec: b.PatienceSec,
+		ManualMemberRef: b.ManualMemberRef, Publish: deref(b.Publish),
 		Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds, ExpectedVersion: b.ExpectedVersion,
 		ContentRoutingSet: b.ContentRouting != nil, ContentRouting: contentRoutingIn(b.ContentRouting),
 	})
@@ -135,13 +142,19 @@ func (a *API) GetModelRouteGroupRevision(ctx context.Context, req gen.GetModelRo
 func routeMembersDTO(in []domain.RouteMember) []gen.ModelRouteMember {
 	out := make([]gen.ModelRouteMember, 0, len(in))
 	for _, m := range in {
+		enabled := m.IsEnabled()
 		gm := gen.ModelRouteMember{
-			ProviderId: m.ProviderID, BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef,
+			Id: optStr(m.ID), ProviderId: m.ProviderID, BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef,
 			Protocol: gen.ModelRouteMemberProtocol(m.Protocol), Priority: m.Priority, Weight: m.Weight,
+			Enabled: &enabled,
 		}
 		if m.PluginKey != "" {
 			k := m.PluginKey
 			gm.PluginKey = &k
+		}
+		if m.ReasoningEffort != "" {
+			e := gen.ModelRouteMemberReasoningEffort(m.ReasoningEffort)
+			gm.ReasoningEffort = &e
 		}
 		out = append(out, gm)
 	}
@@ -149,8 +162,15 @@ func routeMembersDTO(in []domain.RouteMember) []gen.ModelRouteMember {
 }
 
 func routeGroupDTO(g *service.RouteGroup) gen.ModelRouteGroup {
+	aff := gen.ModelRouteAffinityMode(g.AffinityMode)
+	sink := gen.ModelRouteSinkMode(g.SinkMode)
+	ft := g.FirstTokenTimeoutSec
+	pat := g.PatienceSec
+	unpub := g.HasUnpublishedChanges
 	out := gen.ModelRouteGroup{
-		Id: g.ID, Name: g.Name, ModelSlug: g.ModelSlug, Description: g.Description, Strategy: gen.ModelRouteGroupStrategy(g.Strategy),
+		Id: g.ID, Name: g.Name, ModelSlug: g.ModelSlug, Description: g.Description, Strategy: gen.ModelRouteStrategy(g.Strategy),
+		AffinityMode: &aff, SinkMode: &sink, FirstTokenTimeoutSec: &ft, PatienceSec: &pat,
+		ManualMemberRef: optStr(g.ManualMemberRef), PublishedDraftVersion: g.PublishedDraftVersion, HasUnpublishedChanges: &unpub,
 		Status: gen.ModelRouteGroupStatus(g.Status), DraftVersion: g.DraftVersion, Members: routeMembersDTO(g.Members),
 		AllowedProjectIds: nonNil(g.AllowedProjectIDs), ContentRouting: contentRoutingDTO(g.ContentRouting),
 		CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
@@ -162,9 +182,15 @@ func routeGroupDTO(g *service.RouteGroup) gen.ModelRouteGroup {
 }
 
 func routeRevisionDTO(r *service.RouteRevision) gen.ModelRouteRevision {
+	aff := gen.ModelRouteAffinityMode(r.AffinityMode)
+	sink := gen.ModelRouteSinkMode(r.SinkMode)
+	ft := r.FirstTokenTimeoutSec
+	pat := r.PatienceSec
 	return gen.ModelRouteRevision{
-		Id: r.ID, RouteGroupId: r.RouteGroupID, RevisionNo: r.RevisionNo, Strategy: gen.ModelRouteRevisionStrategy(r.Strategy),
-		Members: routeMembersDTO(r.Members), ContentRouting: contentRoutingDTO(r.ContentRouting),
+		Id: r.ID, RouteGroupId: r.RouteGroupID, RevisionNo: r.RevisionNo, Strategy: gen.ModelRouteStrategy(r.Strategy),
+		AffinityMode: &aff, SinkMode: &sink, FirstTokenTimeoutSec: &ft, PatienceSec: &pat,
+		ManualMemberRef: optStr(r.ManualMemberRef),
+		Members:         routeMembersDTO(r.Members), ContentRouting: contentRoutingDTO(r.ContentRouting),
 		PublishedBy: r.PublishedBy, PublishedAt: r.PublishedAt, ActiveContinuations: r.ActiveContinuations,
 	}
 }
@@ -187,7 +213,7 @@ func contentRoutingIn(in *gen.ModelRouteContentRouting) *domain.ContentRoutingPo
 			out.Rules = append(out.Rules, domain.ContentRoutingRule{
 				Name: r.Name, HasTools: r.HasTools, HasImages: r.HasImages,
 				MinMessageChars: r.MinMessageChars, MaxMessageChars: r.MaxMessageChars,
-				Keywords: kws, TargetMemberIndex: r.TargetMemberIndex, ReasoningEffort: effort,
+				Keywords: kws, TargetMemberIndex: r.TargetMemberIndex, TargetMemberRef: deref(r.TargetMemberRef), ReasoningEffort: effort,
 			})
 		}
 	}
@@ -215,7 +241,7 @@ func contentRoutingDTO(in *domain.ContentRoutingPolicy) *gen.ModelRouteContentRo
 			gr := gen.ModelRouteContentRule{
 				Name: r.Name, HasTools: r.HasTools, HasImages: r.HasImages,
 				MinMessageChars: r.MinMessageChars, MaxMessageChars: r.MaxMessageChars,
-				TargetMemberIndex: r.TargetMemberIndex,
+				TargetMemberIndex: r.TargetMemberIndex, TargetMemberRef: optStr(r.TargetMemberRef),
 			}
 			if len(r.Keywords) > 0 {
 				kws := append([]string(nil), r.Keywords...)

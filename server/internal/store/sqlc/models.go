@@ -930,6 +930,14 @@ type ModelGatewayPlugin struct {
 	AllowDedicatedManagement bool
 }
 
+type ModelGatewayProbeBucket struct {
+	TenantID    string
+	WindowStart pgtype.Timestamptz
+	UsedCount   int32
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type ModelGatewayProvider struct {
 	ID                        string
 	TenantID                  string
@@ -976,6 +984,13 @@ type ModelGatewayProvider struct {
 	RotationDeleteOriginalKey bool
 	SingleUpstreamAccount     bool
 	BackendCostsSyncedAt      pgtype.Timestamptz
+	BaseApi                   string
+	ChatBaseUrl               string
+	ResponsesBaseUrl          string
+	AnthropicBaseUrl          string
+	ModelsUrl                 string
+	AuthHeader                string
+	FetchModels               bool
 }
 
 type ModelProvider struct {
@@ -1001,21 +1016,27 @@ type ModelProvider struct {
 }
 
 type ModelRouteGroup struct {
-	ID                  string
-	TenantID            string
-	Name                string
-	ModelSlug           string
-	Description         string
-	Strategy            string
-	Status              string
-	DraftVersion        int64
-	PublishedRevisionID pgtype.Text
-	PublishedAt         pgtype.Timestamptz
-	AllowedProjectIds   []string
-	CreatedBy           pgtype.Text
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	ContentRouting      []byte
+	ID                    string
+	TenantID              string
+	Name                  string
+	ModelSlug             string
+	Description           string
+	Strategy              string
+	Status                string
+	DraftVersion          int64
+	PublishedRevisionID   pgtype.Text
+	PublishedAt           pgtype.Timestamptz
+	AllowedProjectIds     []string
+	CreatedBy             pgtype.Text
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	ContentRouting        []byte
+	AffinityMode          string
+	SinkMode              string
+	FirstTokenTimeoutSec  int32
+	PatienceSec           int32
+	ManualMemberRef       string
+	PublishedDraftVersion pgtype.Int8
 }
 
 type ModelRouteMember struct {
@@ -1031,6 +1052,8 @@ type ModelRouteMember struct {
 	Constraints     []byte
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	Enabled         bool
+	ReasoningEffort string
 }
 
 type ModelRouteRevision struct {

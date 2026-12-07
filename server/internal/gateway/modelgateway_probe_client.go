@@ -63,6 +63,31 @@ func (c *ConnectionTestClient) ListUpstreamModels(ctx context.Context, tenantID,
 	return out, nil
 }
 
+// DetectProtocols 请 Gateway 探测自有供应商的各协议端点与可选的逐模型兼容矩阵（DetectProtocolsPath，D-124）。
+func (c *ConnectionTestClient) DetectProtocols(ctx context.Context, req ProtocolDetectRequest) (ProtocolDetectResult, error) {
+	var out ProtocolDetectResult
+	timeout := DefaultProtocolDetectTimeout + 5*time.Second
+	if req.PerModel && len(req.Models) > 0 {
+		n := min(len(req.Models), MaxProbeModels)
+		if scaled := min(time.Duration(n)*6*time.Second, 60*time.Second) + 5*time.Second; scaled > timeout {
+			timeout = scaled
+		}
+	}
+	if err := c.postJSON(ctx, DetectProtocolsPath, req, 2<<20, timeout, &out); err != nil {
+		return ProtocolDetectResult{}, err
+	}
+	return out, nil
+}
+
+// FetchUpstreamModels 请 Gateway 拉取已保存或未保存自有供应商的上游模型列表（FetchModelsPath，D-124）。
+func (c *ConnectionTestClient) FetchUpstreamModels(ctx context.Context, req FetchModelsRequest) (ModelDiscoveryResult, error) {
+	var out ModelDiscoveryResult
+	if err := c.postJSON(ctx, FetchModelsPath, req, 2<<20, connectionTestClientTimeout, &out); err != nil {
+		return ModelDiscoveryResult{}, err
+	}
+	return out, nil
+}
+
 // ManageModelConnection 请 Gateway 经连接插件的管理通道读取后端上报的数据（ManagementPath），错误同 TestModelConnection。
 func (c *ConnectionTestClient) ManageModelConnection(ctx context.Context, req ManagementRequest) (ManagementResult, error) {
 	var out ManagementResult
@@ -100,9 +125,14 @@ func connReq(tenantID, providerID string) ManagementRequest {
 // post sends the request (tenant, connection and, for management, the op) to one of the Gateway's internal endpoints and decodes its answer (at
 // most limit bytes) into out.
 func (c *ConnectionTestClient) post(ctx context.Context, path string, in ManagementRequest, limit int64, timeout time.Duration, out any) error {
+	return c.postJSON(ctx, path, in, limit, timeout, out)
+}
+
+func (c *ConnectionTestClient) postJSON(ctx context.Context, path string, in any, limit int64, timeout time.Duration, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	body, err := json.Marshal(in)
+	defer clear(body)
 	if err != nil {
 		return fmt.Errorf("encode gateway internal request: %w", err)
 	}

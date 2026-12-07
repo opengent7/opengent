@@ -36,6 +36,14 @@ func NewMemory(limit int, period time.Duration, c clock.Clock) *Memory {
 
 // Allow 记录一次请求并判断是否放行；拒绝时返回距离窗口重置的时长。
 func (m *Memory) Allow(key string) (bool, time.Duration) {
+	return m.AllowN(key, 1)
+}
+
+// AllowN 记录 cost 单位配额并判断是否放行；拒绝时不扣减并返回距离窗口重置的时长。
+func (m *Memory) AllowN(key string, cost int) (bool, time.Duration) {
+	if cost <= 0 {
+		cost = 1
+	}
 	now := m.clock.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -44,13 +52,16 @@ func (m *Memory) Allow(key string) (bool, time.Duration) {
 	}
 	w, ok := m.windows[key]
 	if !ok || now.Sub(w.start) >= m.period {
-		m.windows[key] = &window{start: now, count: 1}
+		if cost > m.limit {
+			return false, m.period
+		}
+		m.windows[key] = &window{start: now, count: cost}
 		return true, 0
 	}
-	if w.count >= m.limit {
+	if w.count+cost > m.limit {
 		return false, w.start.Add(m.period).Sub(now)
 	}
-	w.count++
+	w.count += cost
 	return true, 0
 }
 

@@ -182,20 +182,28 @@ func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, pr
 	for _, a := range accounts {
 		withAccount[a.ProviderID] = true
 	}
-	usable := map[string]bool{}
+	providerByID := map[string]sqlc.ListModelRouteProvidersRow{}
 	for _, p := range providers {
-		_, hasBase := gatewayBaseURL(p)
-		usable[p.ID] = p.Status == domain.GatewayStatusActive && domain.ProjectAllowed(p.AllowedProjectIds, projectID) &&
-			hasBase && withAccount[p.ID]
+		if p.Status == domain.GatewayStatusActive && domain.ProjectAllowed(p.AllowedProjectIds, projectID) &&
+			(p.ProviderKind == domain.GatewayKindExternal || withAccount[p.ID]) {
+			providerByID[p.ID] = p
+		}
 	}
 	for _, g := range allowed {
 		served := false
 		for _, proto := range instanceGatewayProtocols {
 			client := wire.Protocol(proto)
 			if !slices.ContainsFunc(g.members, func(m domain.RouteMember) bool {
+				p, ok := providerByID[m.ProviderID]
+				if !ok {
+					return false
+				}
+				if _, hasURL := gatewayProtocolURL(p, m.Protocol); !hasURL {
+					return false
+				}
 				up := wire.Protocol(m.Protocol)
 				_, servedByCatalog := catalogServes(entries, m)
-				return usable[m.ProviderID] && servedByCatalog && (up == client || translate.Supported(client, up))
+				return servedByCatalog && (up == client || translate.Supported(client, up))
 			}) {
 				continue
 			}
@@ -280,8 +288,7 @@ func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID s
 	}
 	providerByID := map[string]sqlc.ListModelRouteProvidersRow{}
 	for _, p := range providers {
-		_, hasBase := gatewayBaseURL(p)
-		if p.Status == domain.GatewayStatusActive && hasBase && withAccount[p.ID] {
+		if p.Status == domain.GatewayStatusActive && (p.ProviderKind == domain.GatewayKindExternal || withAccount[p.ID]) {
 			providerByID[p.ID] = p
 		}
 	}
@@ -306,6 +313,9 @@ func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID s
 			if slices.ContainsFunc(g.members, func(m domain.RouteMember) bool {
 				p, ok := providerByID[m.ProviderID]
 				if !ok || !projectScopesOverlap(g.row.AllowedProjectIds, p.AllowedProjectIds) {
+					return false
+				}
+				if _, hasURL := gatewayProtocolURL(p, m.Protocol); !hasURL {
 					return false
 				}
 				up := wire.Protocol(m.Protocol)

@@ -185,6 +185,14 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.serveModelDiscovery(w, r, leaf)
 		return
 	}
+	if r.URL.Path == DetectProtocolsPath {
+		p.serveDetectProtocols(w, r, leaf)
+		return
+	}
+	if r.URL.Path == FetchModelsPath {
+		p.serveFetchModels(w, r, leaf)
+		return
+	}
 	if r.URL.Path == ManagementPath {
 		p.serveManagement(w, r, leaf)
 		return

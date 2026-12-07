@@ -129,17 +129,24 @@ const (
 
 var _ modelgateway.ModelsPlugin = (*Plugin)(nil)
 
-// ListModels 见 modelgateway.ModelsPlugin：GET v1/models（Anthropic 上游为 Anthropic Models API，带 limit=1000，因为默认只有
-// 一页 20 条；其他为 OpenAI 兼容的模型列表），只取每项的 id、显示名（display_name / name）与上下文长度（context_length /
-// context_window）。非 2xx 按状态分类；正文不是模型列表时为 upstream_http。上游正文不进入错误与日志。
+// ListModels 见 modelgateway.ModelsPlugin：GET v1/models（或自定义 up.ModelsURL / versioned 基址下的 /models；Anthropic
+// 上游带 limit=1000），只取每项的 id、显示名与上下文长度。非 2xx 按状态分类；上游正文不进入错误与日志。
 func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]modelgateway.UpstreamModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.probe)
 	defer cancel()
 	query := ""
-	if up.Protocol == wire.Anthropic {
+	if up.Protocol == wire.Anthropic && up.ModelsURL == nil {
 		query = anthropicModelsQS
 	}
-	res, err := p.send(ctx, http.MethodGet, up, "v1/models", query, nil, nil, nil, false)
+	var (
+		res *http.Response
+		err error
+	)
+	if up.ModelsURL != nil {
+		res, err = p.sendDirect(ctx, http.MethodGet, up, up.ModelsURL, nil, nil, nil, false)
+	} else {
+		res, err = p.send(ctx, http.MethodGet, up, "v1/models", query, nil, nil, nil, false)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -237,13 +244,23 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 	if method != http.MethodGet && method != http.MethodHead {
 		body = compatBody(up.Protocol, req.Body, up.Model, req.Meta.Stream)
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	parentCtx := ctx
+	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel() // whatever ends the call ends the upstream's request with it
+	var gate *firstTokenGate
+	if req.Meta.Stream && req.FirstTokenTimeout > 0 {
+		gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
+		defer gate.stop()
+	}
 	res, err := p.send(ctx, method, up, req.Path, req.Query, req.Header, p.extra(req), body, req.Meta.Stream)
 	if err != nil {
+		if gate.expired() {
+			return modelgateway.CallResult{}, slowStartError(0)
+		}
 		return modelgateway.CallResult{}, err
 	}
 	if res.StatusCode >= http.StatusBadRequest {
+		gate.stop()
 		errBody, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
 		retryHdr := res.Header.Get("Retry-After")
 		status := res.StatusCode
@@ -252,11 +269,19 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 		if up.Protocol == wire.Anthropic && isAdaptiveThinkingRefusal(status, errBody) {
 			if adapted, ok := rewriteThinkingAdaptive(body); ok {
 				clear(errBody)
+				if req.Meta.Stream && req.FirstTokenTimeout > 0 {
+					gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
+					defer gate.stop()
+				}
 				res, err = p.send(ctx, method, up, req.Path, req.Query, req.Header, p.extra(req), adapted, req.Meta.Stream)
 				if err != nil {
+					if gate.expired() {
+						return modelgateway.CallResult{}, slowStartError(0)
+					}
 					return modelgateway.CallResult{}, err
 				}
 				if res.StatusCode >= http.StatusBadRequest {
+					gate.stop()
 					defer func() { _ = res.Body.Close() }()
 					p.traceInto(&result, res.Header)
 					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID}, upstreamError(res, p.clock)
@@ -272,32 +297,48 @@ handleOK:
 	ct := res.Header.Get("Content-Type")
 	sse := strings.HasPrefix(ct, "text/event-stream")
 	var bodyReader io.Reader
+	var firstContentAt time.Time
 	if sse {
 		buffered, errPayload, empty, perr := peekSSEFirstEvent(res.Body)
 		if perr != nil {
 			clear(buffered)
-			if ctx.Err() != nil {
-				return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, ctx.Err())
+			if gate.expired() {
+				return modelgateway.CallResult{StatusCode: res.StatusCode}, slowStartError(res.StatusCode)
 			}
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
+			if parentCtx.Err() != nil {
+				return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
+			}
+			// Zero bytes have been written to the client; classify early SSE read failure as retryable so Dispatch fails over cleanly.
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(perr))
 		}
 		if errPayload != nil {
+			gate.stop()
 			clear(buffered)
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyError(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock)
 		}
 		if empty && isInferencePath(up.Protocol, method, req.Path) {
+			gate.stop()
 			clear(buffered)
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
 		}
+		if gate != nil {
+			held, fcAt, herr := holdUntilFirstContent(parentCtx, gate, up.Protocol, res.StatusCode, buffered, res.Body)
+			if herr != nil {
+				return modelgateway.CallResult{StatusCode: res.StatusCode}, herr
+			}
+			buffered, firstContentAt = held, fcAt
+		}
 		bodyReader = io.MultiReader(bytes.NewReader(buffered), res.Body)
 	} else {
+		gate.stop()
 		peeked, perr := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
 		if perr != nil {
 			clear(peeked)
-			if ctx.Err() != nil {
-				return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, ctx.Err())
+			if parentCtx.Err() != nil {
+				return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
 			}
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
+			// Zero bytes have been written to the client; classify early response read failure as retryable so Dispatch fails over cleanly.
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(perr))
 		}
 		if pe := pseudo200JSONError(peeked, res.Header.Get("Retry-After"), p.clock); pe != nil {
 			clear(peeked)
@@ -331,6 +372,11 @@ handleOK:
 	delivered, looped, cerr := copyFlush(ctx, w, io.TeeReader(bodyReader, sniff), settled, guard)
 	out.Usage = sniff.Usage()
 	out.StreamFailed = sniff.Failed()
+	if !firstContentAt.IsZero() {
+		out.FirstContentAt = firstContentAt
+	} else {
+		out.FirstContentAt = sniff.FirstContentAt()
+	}
 	if looped {
 		cancel()
 		writeLoopErrorEvent(w, up.Protocol)
@@ -390,16 +436,26 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 		return modelgateway.CallResult{}, modelgateway.ErrUnsupported
 	}
 	ir.Stream = stream
-	ctx, cancel := context.WithCancel(ctx)
+	parentCtx := ctx
+	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
+	var gate *firstTokenGate
+	if stream && req.FirstTokenTimeout > 0 {
+		gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
+		defer gate.stop()
+	}
 	// the client's own anthropic-* headers are for its protocol, not the upstream's
 	res, err := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, p.extra(req), body, true)
 	// RoundTripper may still read the request body after returning response headers.
 	// Keep its backing bytes immutable until the transport releases them, including GetBody replays.
 	if err != nil {
+		if gate.expired() {
+			return modelgateway.CallResult{}, slowStartError(0)
+		}
 		return modelgateway.CallResult{}, err
 	}
 	if res.StatusCode >= http.StatusBadRequest {
+		gate.stop()
 		errBody, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
 		retryHdr := res.Header.Get("Retry-After")
 		status := res.StatusCode
@@ -408,11 +464,19 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 		if up.Protocol == wire.Anthropic && isAdaptiveThinkingRefusal(status, errBody) {
 			if adapted, ok := rewriteThinkingAdaptive(body); ok {
 				clear(errBody)
+				if stream && req.FirstTokenTimeout > 0 {
+					gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
+					defer gate.stop()
+				}
 				res, err = p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, p.extra(req), adapted, true)
 				if err != nil {
+					if gate.expired() {
+						return modelgateway.CallResult{}, slowStartError(0)
+					}
 					return modelgateway.CallResult{}, err
 				}
 				if res.StatusCode >= http.StatusBadRequest {
+					gate.stop()
 					defer func() { _ = res.Body.Close() }()
 					p.traceInto(&result, res.Header)
 					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID}, upstreamError(res, p.clock)
@@ -426,6 +490,7 @@ handleTranslatedOK:
 	defer func() { _ = res.Body.Close() }()
 	defer p.traceInto(&result, res.Header)
 	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+		gate.stop()
 		// Upstream ignored stream:true: check for a pseudo-200 JSON error body so
 		// route.Dispatch can fail over on rate-limit/auth/overload errors (D-122).
 		peeked, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
@@ -439,18 +504,32 @@ handleTranslatedOK:
 	buffered, errPayload, empty, perr := peekSSEFirstEvent(res.Body)
 	if perr != nil {
 		clear(buffered)
-		if ctx.Err() != nil {
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, ctx.Err())
+		if gate.expired() {
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, slowStartError(res.StatusCode)
 		}
-		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
+		if parentCtx.Err() != nil {
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
+		}
+		// Zero bytes have been written to the client; classify early SSE read failure as retryable so Dispatch fails over cleanly.
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(perr))
 	}
 	if errPayload != nil {
+		gate.stop()
 		clear(buffered)
 		return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyError(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock)
 	}
 	if empty {
+		gate.stop()
 		clear(buffered)
 		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
+	}
+	var firstContentAt time.Time
+	if gate != nil {
+		held, fcAt, herr := holdUntilFirstContent(parentCtx, gate, up.Protocol, res.StatusCode, buffered, res.Body)
+		if herr != nil {
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, herr
+		}
+		buffered, firstContentAt = held, fcAt
 	}
 	sniff := meter.NewSniffer(up.Protocol, "text/event-stream")
 	rd := io.TeeReader(io.MultiReader(bytes.NewReader(buffered), res.Body), sniff)
@@ -460,6 +539,11 @@ handleTranslatedOK:
 		out.Usage = sniff.Usage()
 		out.Complete = sniff.Whole() && !sniff.Failed()
 		out.StreamFailed = sniff.Failed()
+		if !firstContentAt.IsZero() {
+			out.FirstContentAt = firstContentAt
+		} else {
+			out.FirstContentAt = sniff.FirstContentAt()
+		}
 	}
 	if stream {
 		var totalUsage meter.Usage
@@ -513,6 +597,11 @@ handleTranslatedOK:
 		out.StatusCode, out.Wrote = http.StatusOK, true
 		totalUsage.Accumulate(curSniff.Usage())
 		out.Usage = totalUsage
+		if !firstContentAt.IsZero() {
+			out.FirstContentAt = firstContentAt
+		} else {
+			out.FirstContentAt = sniff.FirstContentAt()
+		}
 		out.Complete = curSniff.Whole() && !curSniff.Failed() && terr == nil
 		out.StreamFailed = curSniff.Failed()
 		if errors.Is(terr, translate.ErrLoopDetected) {
@@ -527,9 +616,9 @@ handleTranslatedOK:
 	finish()
 	if terr != nil {
 		out.StatusCode = http.StatusBadGateway
+		out.Complete = false
 		if errors.Is(terr, translate.ErrLoopDetected) {
 			cancel()
-			out.Complete = false
 			out.StreamFailed = true
 			return out, modelgateway.NewError(modelgateway.ErrorLoopDetected, http.StatusBadGateway, nil)
 		}
@@ -538,6 +627,7 @@ handleTranslatedOK:
 	if !trOut.Said {
 		// Pre-first-byte empty translated reply (no text or tool call): retryable before writing to client (D-122).
 		out.StatusCode = res.StatusCode
+		out.Complete = false
 		return out, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -595,15 +685,27 @@ func (p *Plugin) send(ctx context.Context, method string, up modelgateway.Upstre
 	if _, ok := wire.ParseProtocol(string(up.Protocol)); !ok || up.BaseURL == nil {
 		return nil, modelgateway.ErrUnsupported
 	}
-	target, ok := joinUnder(up.BaseURL, rest, query)
+	target, ok := joinEndpoint(up.BaseURL, up.Protocol, up.PathStyle, rest, query)
 	if !ok {
 		return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
 	}
+	return p.sendDirect(ctx, method, up, target, in, extra, body, stream)
+}
+
+func (p *Plugin) sendDirect(ctx context.Context, method string, up modelgateway.Upstream, target *url.URL,
+	in, extra http.Header, body []byte, stream bool,
+) (*http.Response, error) {
+	if target == nil || (target.Scheme != "https" && target.Scheme != "http") || target.Host == "" {
+		return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	// Canonicalize target so the wire path never diverges from validated decoded Path (strips RawPath/Fragment/User).
+	cleanTarget := *target
+	cleanTarget.RawPath, cleanTarget.Fragment, cleanTarget.User = "", "", nil
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	r, err := http.NewRequestWithContext(ctx, method, target.String(), rd)
+	r, err := http.NewRequestWithContext(ctx, method, cleanTarget.String(), rd)
 	if err != nil {
 		return nil, modelgateway.NewError(modelgateway.ErrorInternal, 0, nil)
 	}
@@ -652,6 +754,43 @@ func unreachable(err error) error {
 		return context.DeadlineExceeded
 	}
 	return nil
+}
+
+// joinEndpoint joins rest under base using either Magpie's versioned rule (D-124) or legacy joinUnder.
+// Under PathStyle=="versioned":
+//   - chat / responses bases that already carry a path prefix (e.g. /v1, /api/paas/v4, /api/v3, /v1beta/openai)
+//     have a leading "v1/" stripped from rest so /chat/completions, /responses, and /models append directly
+//     under the vendor's version segment without mis-inserting /v1.
+//   - chat / responses bases with an empty root path append rest verbatim (v1/chat/completions, etc.).
+//   - anthropic bases are root URLs (or /v1) and append v1/messages without doubling /v1.
+func joinEndpoint(base *url.URL, proto wire.Protocol, pathStyle, rest, query string) (*url.URL, bool) {
+	if pathStyle != "versioned" {
+		return joinUnder(base, rest, query)
+	}
+	rest = strings.TrimPrefix(rest, "/")
+	for _, seg := range strings.Split(rest, "/") {
+		if seg == ".." || seg == "." {
+			return nil, false
+		}
+	}
+	if base.Scheme != "https" && base.Scheme != "http" || base.Host == "" {
+		return nil, false
+	}
+	u := *base
+	prefix := strings.TrimSuffix(base.Path, "/")
+	switch proto {
+	case wire.Chat, wire.Responses:
+		if prefix != "" && strings.HasPrefix(rest, "v1/") {
+			rest = strings.TrimPrefix(rest, "v1/")
+		}
+	default: // Anthropic
+		if strings.HasSuffix(prefix, "/v1") && (rest == "v1" || strings.HasPrefix(rest, "v1/")) {
+			prefix = strings.TrimSuffix(prefix, "/v1")
+		}
+	}
+	u.Path = prefix + "/" + rest
+	u.RawPath, u.RawQuery, u.Fragment, u.User = "", query, "", nil
+	return &u, true
 }
 
 // joinUnder joins rest (a path relative to the base, without "." or ".." segments) and query under base.

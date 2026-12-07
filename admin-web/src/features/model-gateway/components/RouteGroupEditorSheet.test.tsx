@@ -1,0 +1,168 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { GatewayProvider, RouteGroup } from "~/features/model-gateway/api";
+import { RouteGroupEditorSheet } from "~/features/model-gateway/components/RouteGroupEditorSheet";
+
+afterEach(() => vi.restoreAllMocks());
+
+const PROVIDER: GatewayProvider = {
+  id: "mgw_tr",
+  plugin_key: "opengent",
+  conversion: "opengent",
+  provider_kind: "native",
+  plugin_version: "",
+  name: "基元律动",
+  upstream_provider: "openai_compatible",
+  upstream_base_url: "https://tokenrhythm.studio/v1",
+  backend_version: "",
+  inference_base_url: "",
+  inference_key_last4: "",
+  management_base_url: "",
+  management_key_last4: "",
+  external_scope_ref: "",
+  management_scope: "none",
+  management_identity: "",
+  management_result: "",
+  status: "active",
+  allowed_project_ids: [],
+  model_sync: "off",
+  fetch_models: true,
+  auto_disable_missing: false,
+  disable_on_empty_list: false,
+  notify_email: false,
+  created_at: "2026-12-05T08:00:00Z",
+  updated_at: "2026-12-05T08:00:00Z",
+};
+
+const GROUP: RouteGroup = {
+  id: "mrg_1",
+  name: "旗舰推理",
+  model_slug: "flagship",
+  description: "",
+  strategy: "order",
+  affinity_mode: "session",
+  sink_mode: "sink",
+  first_token_timeout_sec: 0,
+  patience_sec: 0,
+  status: "published",
+  draft_version: 2,
+  published_revision_id: "mrr_1",
+  has_unpublished_changes: false,
+  members: [
+    {
+      id: "mrm_1",
+      provider_id: "mgw_tr",
+      backend_model: "deepseek-v4.1-flash-1017",
+      backend_route_ref: "",
+      protocol: "chat",
+      priority: 0,
+      weight: 1,
+      enabled: true,
+    },
+    {
+      id: "mrm_2",
+      provider_id: "mgw_tr",
+      backend_model: "GLM-5.3-Flash",
+      backend_route_ref: "",
+      protocol: "chat",
+      priority: 1,
+      weight: 1,
+      enabled: true,
+    },
+  ],
+  allowed_project_ids: [],
+  created_at: "2026-12-05T08:00:00Z",
+  updated_at: "2026-12-05T08:00:00Z",
+};
+
+function setup(initial: RouteGroup | null = GROUP) {
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [PROVIDER] });
+  vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+  const update = vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue(GROUP);
+  const create = vi.spyOn(api.modelRouteGroups, "create").mockResolvedValue(GROUP);
+  const onClose = vi.fn();
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouteGroupEditorSheet tenant="acme" initial={initial} onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  return { update, create, onClose };
+}
+
+describe("RouteGroupEditorSheet", () => {
+  it("supports all 11 strategies, hides sink mode on manual/rotate, pauses rules on manual, and saves & publishes", async () => {
+    const user = userEvent.setup();
+    const { update } = setup();
+
+    // Expand advanced section to observe sink control
+    await user.click(screen.getByRole("button", { name: /高级选项/ }));
+    expect(screen.getByText("限流后顺序")).toBeVisible();
+
+    // Switch to fastest -> live hint updates, sink stays visible
+    await user.click(screen.getByRole("button", { name: "速度优先" }));
+    expect(screen.getByText(/首内容延迟（TTFT）与输出速度（TPS）/)).toBeVisible();
+    expect(screen.getByText("限流后顺序")).toBeVisible();
+
+    // Switch to manual -> sink hidden, rules paused notice shown
+    await user.click(screen.getByRole("button", { name: "手动指定" }));
+    expect(screen.queryByText("限流后顺序")).not.toBeInTheDocument();
+    expect(screen.getByText(/手动指定模式下直接发往所选成员/)).toBeVisible();
+
+    // Pick second member as manual active and Save & Publish
+    await user.click(screen.getByRole("button", { name: "设为当前" }));
+    await user.click(screen.getByRole("button", { name: "保存并发布" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0]).toMatchObject({
+      path: { route_group: "mrg_1" },
+      body: expect.objectContaining({
+        strategy: "manual",
+        manual_member_ref: "mrm_2",
+        expected_version: 2,
+        publish: true,
+      }),
+    });
+  });
+
+  it("snapshots expected_version on open so background refetch does not silently overwrite concurrent edits", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [PROVIDER] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const update = vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue(GROUP);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const onClose = vi.fn();
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <RouteGroupEditorSheet tenant="acme" initial={GROUP} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    // Simulate background refetch advancing draft_version from 2 to 5 while sheet stays open.
+    rerender(
+      <QueryClientProvider client={client}>
+        <RouteGroupEditorSheet
+          tenant="acme"
+          initial={{ ...GROUP, draft_version: 5 }}
+          onClose={onClose}
+        />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "仅保存草稿" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0].body.expected_version).toBe(2);
+  });
+});

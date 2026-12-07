@@ -53,3 +53,100 @@ func PrefixHash(p wire.Protocol, body []byte) string {
 	sum := sha256.Sum256(first)
 	return hex.EncodeToString(sum[:])
 }
+
+// IsNewUserTurn 纯内存判断当前请求是否是一个新的用户回合（D-124，用于 turn 粘连与 rotate 轮询）：
+// 当最后一条消息/输入项是工具执行结果（Chat 的 role=tool，Anthropic 的 tool_result，Responses 的
+// function_call_output / custom_tool_call_output）时返回 false（仍处于同一回合内）；否则返回 true。
+// 不返回、不记录任何正文内容。
+func IsNewUserTurn(p wire.Protocol, body []byte) bool {
+	var m struct {
+		Messages []json.RawMessage `json:"messages"`
+		Input    json.RawMessage   `json:"input"`
+	}
+	if json.Unmarshal(body, &m) != nil {
+		return true
+	}
+	switch p {
+	case wire.Responses:
+		in := bytes.TrimSpace(m.Input)
+		if len(in) == 0 || in[0] != '[' {
+			return true
+		}
+		var items []json.RawMessage
+		if json.Unmarshal(in, &items) != nil || len(items) == 0 {
+			return true
+		}
+		for i := len(items) - 1; i >= 0; i-- {
+			var item struct {
+				Type string `json:"type"`
+				Role string `json:"role"`
+			}
+			if json.Unmarshal(items[i], &item) != nil {
+				return true
+			}
+			if item.Role == "system" || item.Role == "developer" {
+				continue
+			}
+			if item.Type == "function_call_output" || item.Type == "custom_tool_call_output" || item.Type == "computer_call_output" {
+				return false
+			}
+			return true
+		}
+		return true
+	case wire.Chat:
+		if len(m.Messages) == 0 {
+			return true
+		}
+		for i := len(m.Messages) - 1; i >= 0; i-- {
+			var msg struct {
+				Role string `json:"role"`
+			}
+			if json.Unmarshal(m.Messages[i], &msg) != nil {
+				return true
+			}
+			if msg.Role == "system" || msg.Role == "developer" {
+				continue
+			}
+			return msg.Role != "tool" && msg.Role != "function"
+		}
+		return true
+	default: // Anthropic
+		if len(m.Messages) == 0 {
+			return true
+		}
+		for i := len(m.Messages) - 1; i >= 0; i-- {
+			var msg struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			}
+			if json.Unmarshal(m.Messages[i], &msg) != nil {
+				return true
+			}
+			if msg.Role == "system" {
+				continue
+			}
+			if msg.Role != "user" {
+				return true
+			}
+			c := bytes.TrimSpace(msg.Content)
+			if len(c) == 0 || c[0] != '[' {
+				return true
+			}
+			var blocks []struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(c, &blocks) != nil || len(blocks) == 0 {
+				return true
+			}
+			// Matching Magpie's turnBegun: ANY tool_result block in the trailing user message
+			// (even accompanied by text system-reminders as Claude Code appends) is within the same tool loop.
+			for _, b := range blocks {
+				if b.Type == "tool_result" {
+					return false
+				}
+			}
+			return true
+		}
+		return true
+	}
+}

@@ -140,7 +140,7 @@ func PromoteMember(cands []route.Candidate, memberIndexes []int, targetSnapshotI
 // decision model's protocol (D-122). The user excerpt is truncated to MaxDecisionExcerptBytes.
 func BuildDecisionRequest(proto wire.Protocol, model string, f Features, memberCount int, hints []string) []byte {
 	var prompt strings.Builder
-	fmt.Fprintf(&prompt, "Choose the best route member index (0 to %d) and optional reasoning_effort (none, low, medium, high, max) for this request.\n", memberCount-1)
+	fmt.Fprintf(&prompt, "Choose the best route member index (0 to %d) and optional reasoning_effort (none, low, medium, high, xhigh, max) for this request.\n", memberCount-1)
 	fmt.Fprintf(&prompt, "Reply ONLY with JSON: {\"member_index\": 0, \"reasoning_effort\": \"medium\"}\n")
 	if len(hints) > 0 {
 		prompt.WriteString("Members:\n")
@@ -215,7 +215,7 @@ func ParseDecisionReply(proto wire.Protocol, body []byte, memberCount int) (Deci
 	}
 	effort := strings.ToLower(strings.TrimSpace(parsed.ReasoningEffort))
 	switch effort {
-	case "", "none", "low", "medium", "high", "max":
+	case "", "none", "low", "medium", "high", "xhigh", "max":
 	default:
 		effort = ""
 	}

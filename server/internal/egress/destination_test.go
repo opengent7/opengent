@@ -220,3 +220,101 @@ func TestGuardTransportHTTP2WithBareBase(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 }
+
+func TestDNSNoLoopbackGuardedClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	port := u.Port()
+	lookup := fakeLookup(map[string][]string{
+		"rebind.example":       {"127.0.0.1"},
+		"rebind6.example":      {"::1"},
+		"rebind-nat64.example": {"64:ff9b:1:0:7f:0:100:beef"},
+		"localhost":            {"127.0.0.1"},
+	})
+	for name, client := range map[string]*http.Client{
+		"dns_guarded":        NewDNSNoLoopbackGuardedClient(lookup),
+		"direct_dns_guarded": NewDirectDNSNoLoopbackClient(lookup),
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, host := range []string{
+				"rebind.example", "rebind6.example", "rebind-nat64.example", "localhost", "sub.localhost", "0x7f000001",
+				"１２７.０.０.１", "127。0。0。1", "ｌｏｃａｌｈｏｓｔ", "１６９.２５４.１６９.２５４",
+			} {
+				resp, err := client.Get("http://" + host + ":" + port + "/")
+				if resp != nil {
+					_ = resp.Body.Close()
+				}
+				if !errors.Is(err, ErrForbiddenDestination) {
+					t.Fatalf("%s: GET %s got err=%v, want ErrForbiddenDestination", name, host, err)
+				}
+			}
+			// Literal loopback IP remains reachable for co-located external backends & integration test fixtures.
+			resp, err := client.Get(srv.URL)
+			if err != nil {
+				t.Fatalf("%s: literal loopback failed: %v", name, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("%s: status=%d", name, resp.StatusCode)
+			}
+		})
+	}
+}
+
+// TestDNSNoLoopbackGuardedClientViaLoopbackProxy ensures production inference (NewDNSNoLoopbackGuardedClient)
+// can reach public upstream hostnames through an operator-configured local HTTP proxy (127.0.0.1 or localhost)
+// while continuing to reject loopback-rebinding, IDNA loopback, and cloud metadata upstreams before contacting the proxy.
+func TestDNSNoLoopbackGuardedClientViaLoopbackProxy(t *testing.T) {
+	var proxied []string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxied = append(proxied, r.Host)
+		_, _ = io.WriteString(w, "ok-via-proxy")
+	}))
+	defer proxy.Close()
+	pu, _ := url.Parse(proxy.URL)
+	localhostProxy := &url.URL{Scheme: pu.Scheme, Host: "localhost:" + pu.Port()}
+
+	lookup := fakeLookup(map[string][]string{
+		"upstream.test": {"203.0.113.10"},
+		"rebind.test":   {"127.0.0.1"},
+		"localhost":     {"127.0.0.1"},
+	})
+	for name, proxyURL := range map[string]*url.URL{
+		"loopback_ip":   pu,
+		"loopback_host": localhostProxy,
+	} {
+		t.Run(name, func(t *testing.T) {
+			proxied = nil
+			client := NewDNSNoLoopbackGuardedClient(lookup)
+			client.Transport.(*guardedTransport).base.Proxy = http.ProxyURL(proxyURL)
+
+			resp, err := client.Get("http://upstream.test/v1/chat/completions")
+			if err != nil {
+				t.Fatalf("public upstream via %s proxy failed: %v", name, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK || len(proxied) != 1 || proxied[0] != "upstream.test" {
+				t.Fatalf("unexpected proxy result: status=%d proxied=%v", resp.StatusCode, proxied)
+			}
+			for _, bad := range []string{
+				"http://rebind.test/",
+				"http://１２７.０.０.１/",
+				"http://169.254.169.254/",
+			} {
+				r, gerr := client.Get(bad)
+				if r != nil {
+					_ = r.Body.Close()
+				}
+				if !errors.Is(gerr, ErrForbiddenDestination) {
+					t.Fatalf("GET %s via %s proxy got %v, want ErrForbiddenDestination", bad, name, gerr)
+				}
+			}
+			if len(proxied) != 1 {
+				t.Fatalf("forbidden upstreams must never reach %s proxy, saw %v", name, proxied)
+			}
+		})
+	}
+}

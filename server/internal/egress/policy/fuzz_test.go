@@ -42,6 +42,22 @@ func FuzzForbiddenHostSpellings(f *testing.F) {
 				t.Fatalf("ForbiddenHost(%q) = %v, but ForbiddenAddr(%s) = %v", host, got, addr, want)
 			}
 		}
+		// RFC 6052 §2.2 shorter local NAT64 layouts (/48, /56, /64) with both zero and nonzero suffixes
+		// must always detect forbidden non-0/8 IPv4 targets.
+		if want && a != 0 {
+			for _, host := range []string{
+				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, a, b, 0, c, d, 0, 0, 0, 0, 0}).String(),
+				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, a, b, 0, c, d, 0, 0xde, 0xad, 0xbe, 0xef}).String(),
+				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, a, 0, b, c, d, 0, 0, 0, 0}).String(),
+				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, a, 0, b, c, d, 0xde, 0xad, 0xbe, 0xef}).String(),
+				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, 0, 0, a, b, c, d, 0, 0, 0}).String(),
+				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, 0, 0, a, b, c, d, 0, 0xbe, 0xef}).String(),
+			} {
+				if !ForbiddenHost(host) {
+					t.Fatalf("ForbiddenHost(%q) = false for forbidden IPv4 %s in RFC 6052 local NAT64 layout", host, addr)
+				}
+			}
+		}
 	})
 }
 

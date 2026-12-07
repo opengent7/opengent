@@ -38,6 +38,14 @@ type Member struct {
 	Limits Limits
 	// AccountLimits 是个别账户的调度限制（账户 ID → 限制），覆盖 Limits；不在其中的账户用 Limits。
 	AccountLimits map[string]Limits
+	// ContextTokens 是目录条目声明的上下文长度（0 表示未知，D-124）。
+	ContextTokens int64
+	// PricePerMillion / CacheReadPricePerMillion / HasPrice 来自目录条目价格快照，供 cheapest / free_first / free_cheapest 排序（D-124）。
+	PricePerMillion          float64
+	CacheReadPricePerMillion float64
+	HasPrice                 bool
+	// ReasoningEffort 是成员级可选默认推理强度覆盖（D-124）。
+	ReasoningEffort string
 }
 
 // Candidates 按 priority 把成员展开为候选（每个账户一个）；usable 为 nil 或返回 true 的成员才展开（Host 用它排除客户端协议
@@ -66,7 +74,9 @@ func Candidates(members []Member, usable func(Member) bool) []Candidate {
 			out = append(out, Candidate{
 				Member: i, ProviderID: m.ProviderID, AccountID: acct, PluginKey: m.PluginKey, Conversion: m.Conversion, Protocol: m.Protocol,
 				BackendModel: m.BackendModel, Priority: m.Priority, Weight: m.Weight, Rank: rank, Limits: lim, EffortRoundDown: m.EffortRoundDown,
-				SingleUpstreamAccount: m.SingleUpstreamAccount,
+				SingleUpstreamAccount: m.SingleUpstreamAccount, ContextTokens: m.ContextTokens,
+				PricePerMillion: m.PricePerMillion, CacheReadPricePerMillion: m.CacheReadPricePerMillion,
+				HasPrice: m.HasPrice, ReasoningEffort: m.ReasoningEffort,
 			})
 		}
 	}

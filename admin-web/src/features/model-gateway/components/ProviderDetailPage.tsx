@@ -27,7 +27,10 @@ import { KeyRotationCard } from "~/features/model-gateway/components/KeyRotation
 import { ManagementScopeStatus } from "~/features/model-gateway/components/ManagementScopeStatus";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard";
-import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
+import {
+  type ProviderEditorDuplicate,
+  ProviderEditorSheet,
+} from "~/features/model-gateway/components/ProviderEditorSheet";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
 import { BackendCostSyncCard } from "~/features/model-gateway/components/BackendCostSyncCard";
 import { ReconciliationCard } from "~/features/model-gateway/components/ReconciliationCard";
@@ -70,6 +73,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   const navigate = useNavigate();
   const query = useQuery(gatewayProviderQuery(tenant, providerId));
   const [editing, setEditing] = useState(false);
+  const [duplicateTemplate, setDuplicateTemplate] = useState<ProviderEditorDuplicate | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState<UpstreamModel | null>(null);
 
@@ -142,7 +146,30 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
         ) : null}
       </Tabs>
       {editing ? (
-        <ProviderDialog tenant={tenant} initial={p} onClose={() => setEditing(false)} />
+        <ProviderEditorSheet
+          tenant={tenant}
+          initial={p}
+          onClose={() => setEditing(false)}
+          onRequestDelete={() => setDeleting(true)}
+          onRequestDuplicate={(tpl) => {
+            setEditing(false);
+            setDuplicateTemplate(tpl);
+          }}
+        />
+      ) : null}
+      {duplicateTemplate ? (
+        <ProviderEditorSheet
+          tenant={tenant}
+          initial={null}
+          duplicateFrom={duplicateTemplate}
+          onClose={() => setDuplicateTemplate(null)}
+          onSaved={(created) =>
+            navigate({
+              to: "/t/$tenantSlug/config/model-gateway/$providerId",
+              params: { tenantSlug: tenant, providerId: created.id },
+            })
+          }
+        />
       ) : null}
       {adding ? (
         <CatalogDialog
@@ -184,12 +211,64 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
             t("modelGateway:providers.fields.upstream"),
             p.upstream_provider ? t(`modelGateway:upstreams.${p.upstream_provider}`) : "—",
           ],
-          [
-            t("modelGateway:providers.fields.upstreamUrl"),
-            <span key="url" className="font-mono">
-              {p.upstream_base_url || t("modelGateway:providers.officialUrl")}
-            </span>,
-          ],
+          ...(p.chat_base_url
+            ? ([
+                [
+                  t("modelGateway:providerEditor.chatUrlLabel"),
+                  <span key="chat" className="font-mono">
+                    {p.chat_base_url}
+                  </span>,
+                ],
+              ] satisfies [string, ReactNode][])
+            : []),
+          ...(p.responses_base_url
+            ? ([
+                [
+                  t("modelGateway:providerEditor.responsesUrlLabel"),
+                  <span key="resp" className="font-mono">
+                    {p.responses_base_url}
+                  </span>,
+                ],
+              ] satisfies [string, ReactNode][])
+            : []),
+          ...(p.anthropic_base_url
+            ? ([
+                [
+                  t("modelGateway:providerEditor.anthropicUrlLabel"),
+                  <span key="anth" className="font-mono">
+                    {p.anthropic_base_url}
+                  </span>,
+                ],
+              ] satisfies [string, ReactNode][])
+            : []),
+          ...(!p.chat_base_url && !p.responses_base_url && !p.anthropic_base_url
+            ? ([
+                [
+                  t("modelGateway:providers.fields.upstreamUrl"),
+                  <span key="url" className="font-mono">
+                    {p.upstream_base_url || t("modelGateway:providers.officialUrl")}
+                  </span>,
+                ],
+              ] satisfies [string, ReactNode][])
+            : []),
+          ...(p.models_url
+            ? ([
+                [
+                  t("modelGateway:providerEditor.modelsUrlLabel"),
+                  <span key="models-url" className="font-mono">
+                    {p.models_url}
+                  </span>,
+                ],
+              ] satisfies [string, ReactNode][])
+            : []),
+          ...(p.auth_header
+            ? ([
+                [
+                  t("modelGateway:authHeader.label"),
+                  t(`modelGateway:authHeader.${p.auth_header}` as never),
+                ],
+              ] satisfies [string, ReactNode][])
+            : []),
         ]
       : [
           [

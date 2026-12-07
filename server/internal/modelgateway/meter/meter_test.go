@@ -108,8 +108,8 @@ func TestUsageFieldsAreAllowListed(t *testing.T) {
 		}
 	}
 	for f := range reflect.TypeFor[Sniffer]().Fields() {
-		// 除未完成的行 / 事件缓冲外，Sniffer 只保存白名单值与标志（prompt 只保存三个整型 token 计数）。
-		if !slices.Contains([]string{"proto", "sse", "buf", "data", "over", "u", "prompt", "served", "ended", "failed", "final", "closing", "metered"}, f.Name) {
+		// 除未完成的行 / 事件缓冲及解析游标 scan / skipLF（纯整型偏移与换行标志）外，Sniffer 只保存白名单值与标志（prompt 只保存三个整型 token 计数，firstContent 仅保存首内容时间戳，D-124）。
+		if !slices.Contains([]string{"proto", "sse", "buf", "scan", "skipLF", "data", "over", "u", "prompt", "served", "ended", "failed", "final", "closing", "metered", "firstContent"}, f.Name) {
 			t.Errorf("Sniffer.%s is new: check it keeps only allow-listed values", f.Name)
 		}
 	}

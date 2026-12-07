@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -19,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -63,15 +66,18 @@ func withActiveContinuations(ctx context.Context, q *sqlc.Queries, tenantID, gro
 }
 
 // RouteGroupInput 是新建或修改路由组的参数；修改时 nil 表示不修改。Members 不为 nil 时整体替换草稿成员（顺序即优先级）。
-// ExpectedVersion 不为 nil 时要求等于当前 draft_version，否则 CONFLICT。
+// ExpectedVersion 不为 nil 时要求等于当前 draft_version，否则 CONFLICT。Publish 为 true 时在同一事务内校验并立即发布（D-124）。
 type RouteGroupInput struct {
 	Name, ModelSlug, Description, Strategy, Status *string
+	AffinityMode, SinkMode, ManualMemberRef        *string
+	FirstTokenTimeoutSec, PatienceSec              *int32
 	Members                                        *[]domain.RouteMember
 	AllowedProjectIDs                              *[]string
 	// ContentRoutingSet 为 true 时用 ContentRouting（nil 表示清除）替换草稿的内容路由策略。
 	ContentRoutingSet bool
 	ContentRouting    *domain.ContentRoutingPolicy
 	ExpectedVersion   *int64
+	Publish           bool
 }
 
 func (s *ModelRouteGroupService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
@@ -84,6 +90,30 @@ func (s *ModelRouteGroupService) manage(ctx context.Context, fn func(q *sqlc.Que
 // change 是会改变实例可用模型的写操作（修改、删除与发布）：同 manage，并推送到运行中的实例（withGatewayChange）。
 func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
 	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.RouteGroupManage, fn); err != nil {
+		return fmt.Errorf("model route group: %w", err)
+	}
+	return nil
+}
+
+// changeConditional 在同一事务内执行 fn，仅当 fn 返回 needsSync=true 时推送实例模型列表同步（避免纯策略/权重/手动切换抖动所有沙箱）。
+func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) (bool, error)) error {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return fmt.Errorf("model route group: %w", err)
+	}
+	if err := authz.CanTenant(p, authz.RouteGroupManage); err != nil {
+		return fmt.Errorf("model route group: %w", err)
+	}
+	if err := s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		needsSync, err := fn(q, sc.TenantID, p.UserID)
+		if err != nil {
+			return err
+		}
+		if !needsSync || s.instanceSync == nil {
+			return nil
+		}
+		return s.instanceSync.EnqueueCapabilitySync(ctx, tx, sc.TenantID, "")
+	}); err != nil {
 		return fmt.Errorf("model route group: %w", err)
 	}
 	return nil
@@ -113,9 +143,10 @@ func routeGroupView(ctx context.Context, q *sqlc.Queries, g sqlc.ModelRouteGroup
 	}
 	members := make([]domain.RouteMember, 0, len(rows))
 	for _, r := range rows {
+		enabled := r.Enabled
 		members = append(members, domain.RouteMember{
-			ProviderID: r.ProviderID, BackendModel: r.BackendModel, BackendRouteRef: r.BackendRouteRef, Protocol: r.Protocol,
-			Priority: r.Priority, Weight: r.Weight,
+			ID: r.ID, ProviderID: r.ProviderID, BackendModel: r.BackendModel, BackendRouteRef: r.BackendRouteRef, Protocol: r.Protocol,
+			Priority: r.Priority, Weight: r.Weight, Enabled: &enabled, ReasoningEffort: r.ReasoningEffort,
 		})
 	}
 	return newRouteGroup(g, members), nil
@@ -130,7 +161,7 @@ func revisionView(r sqlc.ModelRouteRevision) (*RouteRevision, error) {
 	if err := json.Unmarshal(r.MembersSnapshot, &members); err != nil {
 		return nil, fmt.Errorf("decode members of %s: %w", r.ID, err)
 	}
-	return newRouteRevision(r, strategy.Strategy, members, strategy.ContentRouting), nil
+	return newRouteRevision(r, strategy, members), nil
 }
 
 // lookupCatalog 查找成员引用的连接与目录条目；不存在的连接视为无效参数（不区分其他租户的连接）。
@@ -155,42 +186,71 @@ func lookupCatalog(ctx context.Context, q *sqlc.Queries, tenantID string, m doma
 }
 
 // replaceMembers 校验成员引用后整体替换草稿成员：连接必须属于本租户，(后端模型, 后端路由) 必须在该连接的模型目录中
-// 且支持所选协议；启用状态与项目范围在发布时校验。
-func replaceMembers(ctx context.Context, q *sqlc.Queries, tenantID, groupID string, members []domain.RouteMember) error {
+// 且支持所选协议；保留传入且原本属于该路由组的成员 ID，并返回 clientID → persistedID 映射供 manual_member_ref 与规则重映射（D-124）。
+func replaceMembers(ctx context.Context, q *sqlc.Queries, tenantID, groupID string, members []domain.RouteMember) ([]domain.RouteMember, map[string]string, error) {
+	existingRows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: groupID})
+	if err != nil {
+		return nil, nil, err
+	}
+	existingIDs := make(map[string]bool, len(existingRows))
+	for _, r := range existingRows {
+		existingIDs[r.ID] = true
+	}
 	for i, m := range members {
 		p, e, err := lookupCatalog(ctx, q, tenantID, m)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		field := fmt.Sprintf("members[%d]", i)
 		if p.ID == "" {
-			return invalidArgument(field+".provider_id", fmt.Errorf("provider %s does not exist", m.ProviderID))
+			return nil, nil, invalidArgument(field+".provider_id", fmt.Errorf("provider %s does not exist", m.ProviderID))
 		}
 		if e == nil {
-			return invalidArgument(field+".backend_model", fmt.Errorf("model %s is not in the catalog of %s", m.BackendModel, m.ProviderID))
+			return nil, nil, invalidArgument(field+".backend_model", fmt.Errorf("model %s is not in the catalog of %s", m.BackendModel, m.ProviderID))
 		}
 		if !slices.Contains(e.Protocols, m.Protocol) {
-			return invalidArgument(field+".protocol", fmt.Errorf("the catalog entry does not support protocol %s", m.Protocol))
+			return nil, nil, invalidArgument(field+".protocol", fmt.Errorf("the catalog entry does not support protocol %s", m.Protocol))
 		}
 	}
 	if err := q.DeleteModelRouteMembers(ctx, sqlc.DeleteModelRouteMembersParams{TenantID: tenantID, RouteGroupID: groupID}); err != nil {
-		return err
+		return nil, nil, err
 	}
-	for _, m := range members {
-		if err := q.CreateModelRouteMember(ctx, sqlc.CreateModelRouteMemberParams{
-			ID: ids.New(ids.ModelRouteMember), TenantID: tenantID, RouteGroupID: groupID, ProviderID: m.ProviderID,
-			BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef, Protocol: m.Protocol, Priority: m.Priority, Weight: m.Weight,
-		}); err != nil {
-			return err
+	out := make([]domain.RouteMember, len(members))
+	idMap := make(map[string]string, len(members))
+	usedIDs := make(map[string]bool, len(members))
+	for i, m := range members {
+		origID := m.ID
+		id := origID
+		if id == "" || !existingIDs[id] || usedIDs[id] {
+			id = ids.New(ids.ModelRouteMember)
 		}
+		usedIDs[id] = true
+		if origID != "" {
+			if _, seen := idMap[origID]; !seen {
+				idMap[origID] = id
+			}
+		}
+		enabled := m.IsEnabled()
+		if err := q.CreateModelRouteMember(ctx, sqlc.CreateModelRouteMemberParams{
+			ID: id, TenantID: tenantID, RouteGroupID: groupID, ProviderID: m.ProviderID,
+			BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef, Protocol: m.Protocol, Priority: m.Priority, Weight: m.Weight,
+			Enabled: enabled, ReasoningEffort: m.ReasoningEffort,
+		}); err != nil {
+			return nil, nil, err
+		}
+		m.ID = id
+		m.Enabled = &enabled
+		out[i] = m
 	}
-	return nil
+	return out, idMap, nil
 }
 
 type normalizedGroup struct {
-	name, slug, description, strategy string
-	members                           []domain.RouteMember
-	contentRouting                    *domain.ContentRoutingPolicy
+	name, slug, description, strategy       string
+	affinityMode, sinkMode, manualMemberRef string
+	firstTokenTimeoutSec, patienceSec       int32
+	members                                 []domain.RouteMember
+	contentRouting                          *domain.ContentRoutingPolicy
 }
 
 func normalizeRouteGroup(in RouteGroupInput) (normalizedGroup, error) {
@@ -217,6 +277,37 @@ func normalizeRouteGroup(in RouteGroupInput) (normalizedGroup, error) {
 			return out, gatewayFieldErr(err)
 		}
 		out.strategy = *in.Strategy
+	}
+	if in.AffinityMode != nil {
+		if err := domain.ValidateRouteAffinity(*in.AffinityMode); err != nil {
+			return out, gatewayFieldErr(err)
+		}
+		out.affinityMode = *in.AffinityMode
+	}
+	if in.SinkMode != nil {
+		if err := domain.ValidateRouteSink(*in.SinkMode); err != nil {
+			return out, gatewayFieldErr(err)
+		}
+		out.sinkMode = *in.SinkMode
+	}
+	if in.FirstTokenTimeoutSec != nil {
+		if err := domain.ValidateFirstTokenTimeout(*in.FirstTokenTimeoutSec); err != nil {
+			return out, gatewayFieldErr(err)
+		}
+		out.firstTokenTimeoutSec = *in.FirstTokenTimeoutSec
+	}
+	if in.PatienceSec != nil {
+		if err := domain.ValidatePatience(*in.PatienceSec); err != nil {
+			return out, gatewayFieldErr(err)
+		}
+		out.patienceSec = *in.PatienceSec
+	}
+	if in.ManualMemberRef != nil {
+		ref := strings.TrimSpace(*in.ManualMemberRef)
+		if len(ref) > 64 || strings.IndexFunc(ref, unicode.IsControl) >= 0 {
+			return out, invalidArgument("manual_member_ref", errors.New("must be at most 64 characters without control characters"))
+		}
+		out.manualMemberRef = ref
 	}
 	if in.Members != nil {
 		if out.members, err = domain.NormalizeRouteMembers(*in.Members); err != nil {
@@ -285,7 +376,7 @@ func (s *ModelRouteGroupService) Get(ctx context.Context, id string) (*RouteGrou
 	return out, err
 }
 
-// Create 新建路由组草稿（租户管理员）。
+// Create 新建路由组草稿（租户管理员）；Publish 为 true 时在同一事务内校验并立即发布（D-124）。
 func (s *ModelRouteGroupService) Create(ctx context.Context, in RouteGroupInput) (*RouteGroup, error) {
 	if in.Name == nil || in.ModelSlug == nil {
 		return nil, invalidArgument("name", errors.New("name and model_slug are required"))
@@ -293,6 +384,14 @@ func (s *ModelRouteGroupService) Create(ctx context.Context, in RouteGroupInput)
 	if in.Strategy == nil {
 		order := domain.RouteStrategyOrder
 		in.Strategy = &order
+	}
+	if in.AffinityMode == nil {
+		aff := domain.RouteAffinitySession
+		in.AffinityMode = &aff
+	}
+	if in.SinkMode == nil {
+		sink := domain.RouteSinkSink
+		in.SinkMode = &sink
 	}
 	if in.Members == nil {
 		in.Members = &[]domain.RouteMember{}
@@ -302,38 +401,65 @@ func (s *ModelRouteGroupService) Create(ctx context.Context, in RouteGroupInput)
 		return nil, err
 	}
 	var out *RouteGroup
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err = s.changeConditional(ctx, func(q *sqlc.Queries, tenantID, userID string) (bool, error) {
 		allowed := []string{}
 		if in.AllowedProjectIDs != nil {
 			if allowed, err = checkAllowedProjects(ctx, q, tenantID, *in.AllowedProjectIDs); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if err := validateDecisionModelDraft(ctx, q, tenantID, n.contentRouting); err != nil {
-			return err
+			return false, err
 		}
 		g, err := q.CreateModelRouteGroup(ctx, sqlc.CreateModelRouteGroupParams{
 			ID: ids.New(ids.ModelRouteGroup), TenantID: tenantID, Name: n.name, ModelSlug: n.slug, Description: n.description,
-			Strategy: n.strategy, AllowedProjectIds: allowed, CreatedBy: text(userID),
+			Strategy: n.strategy, AffinityMode: n.affinityMode, SinkMode: n.sinkMode,
+			FirstTokenTimeoutSec: n.firstTokenTimeoutSec, PatienceSec: n.patienceSec, ManualMemberRef: n.manualMemberRef,
+			AllowedProjectIds: allowed, CreatedBy: text(userID),
 			ContentRouting: domain.MarshalContentRouting(n.contentRouting),
 		})
 		if err != nil {
-			return routeGroupConflict(err)
+			return false, routeGroupConflict(err)
 		}
-		if err := replaceMembers(ctx, q, tenantID, g.ID, n.members); err != nil {
-			return err
+		savedMembers, idMap, err := replaceMembers(ctx, q, tenantID, g.ID, n.members)
+		if err != nil {
+			return false, err
+		}
+		resolvedManual, resolvedCR, err := domain.ResolveAndValidateMemberRefs(savedMembers, n.manualMemberRef, n.contentRouting, idMap)
+		if err != nil {
+			return false, gatewayFieldErr(err)
+		}
+		if resolvedManual != n.manualMemberRef || resolvedCR != n.contentRouting {
+			g, err = q.UpdateModelRouteGroupDraft(ctx, sqlc.UpdateModelRouteGroupDraftParams{
+				TenantID:        tenantID,
+				ID:              g.ID,
+				ManualMemberRef: text(resolvedManual),
+				ContentRouting:  domain.MarshalContentRouting(resolvedCR),
+			})
+			if err != nil {
+				return false, err
+			}
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createModelRouteGroup", ResourceType: "model_route_group", ResourceID: g.ID,
 			Params: map[string]any{
-				"name": n.name, "model_slug": n.slug, "strategy": n.strategy, "members": membersParam(n.members),
-				"allowed_project_ids": allowed,
+				"name": n.name, "model_slug": n.slug, "strategy": n.strategy, "affinity_mode": n.affinityMode,
+				"sink_mode": n.sinkMode, "first_token_timeout_sec": n.firstTokenTimeoutSec, "patience_sec": n.patienceSec,
+				"members": membersParam(savedMembers), "allowed_project_ids": allowed, "publish": in.Publish,
 			},
 		}); err != nil {
-			return err
+			return false, err
+		}
+		if in.Publish {
+			pubGroup, _, err := s.publishTx(ctx, q, tenantID, userID, g, g.DraftVersion)
+			if err != nil {
+				return false, err
+			}
+			out = pubGroup
+			return true, nil
 		}
 		out, err = routeGroupView(ctx, q, g)
-		return err
+		return false, err
 	})
 	return out, err
 }
@@ -347,73 +473,235 @@ func membersParam(members []domain.RouteMember) []string {
 	return out
 }
 
-// Update 修改路由组草稿、项目范围或状态（停用 / 启用）。草稿修改不影响当前发布版本，需再次发布才生效。
+// Update 修改路由组草稿、项目范围或状态（停用 / 启用）；Publish 为 true 时在同一事务内校验并立即发布（D-124）。
+// 仅当实例可见模型面变化（名称、模型 slug、状态、项目范围、首次发布或已启用成员协议集变化）时才触发实例能力同步。
 func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in RouteGroupInput) (*RouteGroup, error) {
 	n, err := normalizeRouteGroup(in)
 	if err != nil {
 		return nil, err
 	}
 	var out *RouteGroup
-	err = s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err = s.changeConditional(ctx, func(q *sqlc.Queries, tenantID, userID string) (bool, error) {
 		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if in.ExpectedVersion != nil && *in.ExpectedVersion != cur.DraftVersion {
-			return versionConflict(cur.DraftVersion)
+			return false, versionConflict(cur.DraftVersion)
+		}
+		var prevSurface []string
+		if cur.PublishedRevisionID.Valid {
+			if prevRev, rerr := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
+				TenantID: tenantID, RouteGroupID: id, ID: cur.PublishedRevisionID.String,
+			}); rerr == nil {
+				prevSurface = snapshotSurfaceSignature(prevRev.MembersSnapshot)
+			}
 		}
 		arg := sqlc.UpdateModelRouteGroupDraftParams{TenantID: tenantID, ID: id}
 		changed := map[string]any{}
+		surfaceChanged := false
+		draftContentChanged := false
+		newStatus := cur.Status
 		if in.Name != nil {
+			if n.name != cur.Name {
+				surfaceChanged = true
+			}
 			arg.Name, changed["name"] = text(n.name), n.name
 		}
 		if in.ModelSlug != nil {
+			if n.slug != cur.ModelSlug {
+				surfaceChanged = true
+			}
 			arg.ModelSlug, changed["model_slug"] = text(n.slug), n.slug
 		}
 		if in.Description != nil {
 			arg.Description, changed["description_changed"] = text(n.description), true
 		}
 		if in.Strategy != nil {
+			if n.strategy != cur.Strategy {
+				draftContentChanged = true
+			}
 			arg.Strategy, changed["strategy"] = text(n.strategy), n.strategy
+		}
+		if in.AffinityMode != nil {
+			if n.affinityMode != cur.AffinityMode {
+				draftContentChanged = true
+			}
+			arg.AffinityMode, changed["affinity_mode"] = text(n.affinityMode), n.affinityMode
+		}
+		if in.SinkMode != nil {
+			if n.sinkMode != cur.SinkMode {
+				draftContentChanged = true
+			}
+			arg.SinkMode, changed["sink_mode"] = text(n.sinkMode), n.sinkMode
+		}
+		if in.FirstTokenTimeoutSec != nil {
+			if n.firstTokenTimeoutSec != cur.FirstTokenTimeoutSec {
+				draftContentChanged = true
+			}
+			arg.FirstTokenTimeoutSec = pgtype.Int4{Int32: n.firstTokenTimeoutSec, Valid: true}
+			changed["first_token_timeout_sec"] = n.firstTokenTimeoutSec
+		}
+		if in.PatienceSec != nil {
+			if n.patienceSec != cur.PatienceSec {
+				draftContentChanged = true
+			}
+			arg.PatienceSec = pgtype.Int4{Int32: n.patienceSec, Valid: true}
+			changed["patience_sec"] = n.patienceSec
+		}
+		if in.ManualMemberRef != nil {
+			if n.manualMemberRef != cur.ManualMemberRef {
+				draftContentChanged = true
+			}
+			arg.ManualMemberRef, changed["manual_member_ref"] = text(n.manualMemberRef), n.manualMemberRef
 		}
 		if in.Status != nil {
 			status, err := domain.RouteGroupStatusChange(*in.Status, cur.PublishedRevisionID.Valid)
 			if err != nil {
-				return gatewayFieldErr(err)
+				return false, gatewayFieldErr(err)
 			}
+			if status != cur.Status {
+				surfaceChanged = true
+			}
+			newStatus = status
 			arg.Status, changed["status"] = text(status), status
 		}
 		if in.AllowedProjectIDs != nil {
 			allowed, err := checkAllowedProjects(ctx, q, tenantID, *in.AllowedProjectIDs)
 			if err != nil {
-				return err
+				return false, err
+			}
+			if !slices.Equal(allowed, cur.AllowedProjectIds) {
+				surfaceChanged = true
 			}
 			arg.AllowedProjectIds, changed["allowed_project_ids"] = allowed, allowed
 		}
 		if in.ContentRoutingSet {
 			if err := validateDecisionModelDraft(ctx, q, tenantID, n.contentRouting); err != nil {
-				return err
+				return false, err
 			}
-			arg.ContentRouting = domain.MarshalContentRouting(n.contentRouting)
-			changed["content_routing_changed"] = true
+			curCR, _ := domain.ParseContentRouting(cur.ContentRouting)
+			nextCRBytes := domain.MarshalContentRouting(n.contentRouting)
+			curCRBytes := domain.MarshalContentRouting(curCR)
+			if string(nextCRBytes) != string(curCRBytes) {
+				draftContentChanged = true
+				arg.ContentRouting = nextCRBytes
+				changed["content_routing_changed"] = true
+			}
 		}
+
+		// 若同时修改了成员，先比对是否与当前草稿成员一致（避免仅改名/改项目范围时误标为有未发布改动），再落库并获取 ID 映射。
+		var effectiveMembers []domain.RouteMember
+		var idMap map[string]string
+		if in.Members != nil {
+			existingRows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: id})
+			if err != nil {
+				return false, err
+			}
+			existingMembers := rowsToRouteMembers(existingRows)
+			if !sameDraftMembers(existingMembers, n.members) {
+				draftContentChanged = true
+				savedMembers, mapped, err := replaceMembers(ctx, q, tenantID, id, n.members)
+				if err != nil {
+					return false, err
+				}
+				effectiveMembers, idMap = savedMembers, mapped
+				changed["members"] = membersParam(savedMembers)
+			} else {
+				effectiveMembers = existingMembers
+				idMap = make(map[string]string, len(existingMembers))
+				for i, em := range existingMembers {
+					if n.members[i].ID != "" {
+						idMap[n.members[i].ID] = em.ID
+					}
+				}
+			}
+		} else if in.ManualMemberRef != nil || in.ContentRoutingSet {
+			rows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: id})
+			if err != nil {
+				return false, err
+			}
+			effectiveMembers = rowsToRouteMembers(rows)
+		}
+
+		if in.Members != nil || in.ManualMemberRef != nil || in.ContentRoutingSet {
+			manualToCheck := cur.ManualMemberRef
+			if in.ManualMemberRef != nil {
+				manualToCheck = n.manualMemberRef
+			}
+			var crToCheck *domain.ContentRoutingPolicy
+			if in.ContentRoutingSet {
+				crToCheck = n.contentRouting
+			} else if len(cur.ContentRouting) > 0 {
+				crToCheck, _ = domain.ParseContentRouting(cur.ContentRouting)
+			}
+			// 若本次删掉了旧 manual_member_ref 指向的成员且未显式传入新的 manual_member_ref，清空失效引用而非报错。
+			if in.ManualMemberRef == nil && manualToCheck != "" {
+				mapped := manualToCheck
+				if m, ok := idMap[manualToCheck]; ok {
+					mapped = m
+				}
+				found := false
+				for _, m := range effectiveMembers {
+					if m.ID == mapped {
+						found = true
+						break
+					}
+				}
+				if !found {
+					manualToCheck = ""
+					arg.ManualMemberRef = text("")
+				}
+			}
+			resolvedManual, resolvedCR, err := domain.ResolveAndValidateMemberRefs(effectiveMembers, manualToCheck, crToCheck, idMap)
+			if err != nil {
+				return false, gatewayFieldErr(err)
+			}
+			if resolvedManual != cur.ManualMemberRef {
+				draftContentChanged = true
+			}
+			if in.ManualMemberRef != nil || resolvedManual != cur.ManualMemberRef {
+				arg.ManualMemberRef = text(resolvedManual)
+			}
+			resolvedCRBytes := domain.MarshalContentRouting(resolvedCR)
+			var curCR *domain.ContentRoutingPolicy
+			if len(cur.ContentRouting) > 0 {
+				curCR, _ = domain.ParseContentRouting(cur.ContentRouting)
+			}
+			if string(resolvedCRBytes) != string(domain.MarshalContentRouting(curCR)) {
+				draftContentChanged = true
+			}
+			if in.ContentRoutingSet || resolvedCR != crToCheck {
+				arg.ContentRouting = resolvedCRBytes
+			}
+		}
+
+		arg.KeepPublishedClean = !draftContentChanged
 		g, err := q.UpdateModelRouteGroupDraft(ctx, arg)
 		if err != nil {
-			return routeGroupConflict(err)
+			return false, routeGroupConflict(err)
 		}
-		if in.Members != nil {
-			if err := replaceMembers(ctx, q, tenantID, id, n.members); err != nil {
-				return err
-			}
-			changed["members"] = membersParam(n.members)
+		if in.Publish {
+			changed["publish"] = true
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelRouteGroup", ResourceType: "model_route_group", ResourceID: id, Params: changed,
 		}); err != nil {
-			return err
+			return false, err
+		}
+		if in.Publish {
+			pubGroup, pubRev, err := s.publishTx(ctx, q, tenantID, userID, g, g.DraftVersion)
+			if err != nil {
+				return false, err
+			}
+			out = pubGroup
+			newSurface := memberSurfaceSignature(pubRev.Members)
+			needsSync := surfaceChanged || cur.Status != domain.RouteGroupPublished || !slices.Equal(prevSurface, newSurface)
+			return needsSync, nil
 		}
 		out, err = routeGroupView(ctx, q, g)
-		return err
+		// 无论是由 published 变 disabled，还是由 disabled 重新启用回 published，只要可见面变化就必须同步实例模型列表。
+		return surfaceChanged && (cur.Status == domain.RouteGroupPublished || newStatus == domain.RouteGroupPublished), err
 	})
 	return out, err
 }
@@ -448,94 +736,191 @@ func (s *ModelRouteGroupService) Delete(ctx context.Context, id string) error {
 func (s *ModelRouteGroupService) Publish(ctx context.Context, id string, expectedVersion int64) (*RouteGroup, *RouteRevision, error) {
 	var out *RouteGroup
 	var rev *RouteRevision
-	err := s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err := s.changeConditional(ctx, func(q *sqlc.Queries, tenantID, userID string) (bool, error) {
 		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if expectedVersion != cur.DraftVersion {
-			return versionConflict(cur.DraftVersion)
-		}
-		draft, err := routeGroupView(ctx, q, cur)
-		if err != nil {
-			return err
-		}
-		cands := make([]domain.PublishCandidate, 0, len(draft.Members))
-		snapshot := make([]domain.RouteMember, 0, len(draft.Members))
-		for _, m := range draft.Members {
-			p, e, err := lookupCatalog(ctx, q, tenantID, m)
-			if err != nil {
-				return err
-			}
-			c := domain.PublishCandidate{Member: m, ProviderFound: p.ID != "", ProviderStatus: p.Status, ProviderAllowed: p.AllowedProjectIds}
-			if e != nil {
-				c.EntryFound, c.EntryEnabled, c.EntryProtocols = true, e.Enabled, e.Protocols
-			}
-			cands = append(cands, c)
-			m.PluginKey = p.PluginKey
-			snapshot = append(snapshot, m)
-		}
-		if err := domain.ValidatePublish(cur.Status, cur.Strategy, cur.AllowedProjectIds, cands); err != nil {
-			details := map[string]any{"status": cur.Status}
-			var problem domain.PublishProblem
-			if errors.As(err, &problem) {
-				details["member_index"] = problem.Index
-			}
-			return errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(details)
-		}
-		var normalizedCR *domain.ContentRoutingPolicy
-		if draft.ContentRouting.Active() {
-			if normalizedCR, err = domain.NormalizeContentRouting(draft.ContentRouting, len(draft.Members)); err != nil {
-				return gatewayFieldErr(err)
-			}
-			if err := validateDecisionModelPublish(ctx, q, tenantID, normalizedCR); err != nil {
-				return err
+		var prevSurface []string
+		if cur.PublishedRevisionID.Valid {
+			if prevRev, rerr := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
+				TenantID: tenantID, RouteGroupID: id, ID: cur.PublishedRevisionID.String,
+			}); rerr == nil {
+				prevSurface = snapshotSurfaceSignature(prevRev.MembersSnapshot)
 			}
 		}
-		strategy, err := json.Marshal(domain.RouteStrategySnapshot{Strategy: cur.Strategy, ContentRouting: normalizedCR})
+		out, rev, err = s.publishTx(ctx, q, tenantID, userID, cur, expectedVersion)
 		if err != nil {
-			return err
+			return false, err
 		}
-		members, err := json.Marshal(snapshot)
-		if err != nil {
-			return err
-		}
-		no, err := q.NextModelRouteRevisionNo(ctx, sqlc.NextModelRouteRevisionNoParams{TenantID: tenantID, RouteGroupID: id})
-		if err != nil {
-			return err
-		}
-		now := pgtype.Timestamptz{Time: s.clock.Now().UTC(), Valid: true}
-		r, err := q.CreateModelRouteRevision(ctx, sqlc.CreateModelRouteRevisionParams{
-			ID: ids.New(ids.ModelRouteRevision), TenantID: tenantID, RouteGroupID: id, RevisionNo: no,
-			StrategySnapshot: strategy, MembersSnapshot: members, PublishedBy: text(userID), PublishedAt: now,
-		})
-		if err != nil {
-			return err
-		}
-		g, err := q.PublishModelRouteGroup(ctx, sqlc.PublishModelRouteGroupParams{
-			TenantID: tenantID, ID: id, ExpectedVersion: expectedVersion, RevisionID: text(r.ID), PublishedAt: now,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return versionConflict(cur.DraftVersion)
-		}
-		if err != nil {
-			return err
-		}
-		if err := s.audit.Record(ctx, q, audit.Entry{
-			Action: "publishModelRouteGroup", ResourceType: "model_route_group", ResourceID: id,
-			Params: map[string]any{
-				"revision_id": r.ID, "revision_no": r.RevisionNo, "strategy": cur.Strategy, "members": membersParam(snapshot),
-			},
-		}); err != nil {
-			return err
-		}
-		if rev, err = revisionView(r); err != nil {
-			return err
-		}
-		out, err = routeGroupView(ctx, q, g)
-		return err
+		newSurface := memberSurfaceSignature(rev.Members)
+		return cur.Status != domain.RouteGroupPublished || !slices.Equal(prevSurface, newSurface), nil
 	})
 	return out, rev, err
+}
+
+func (s *ModelRouteGroupService) publishTx(ctx context.Context, q *sqlc.Queries, tenantID, userID string, cur sqlc.ModelRouteGroup, expectedVersion int64) (*RouteGroup, *RouteRevision, error) {
+	if expectedVersion != cur.DraftVersion {
+		return nil, nil, versionConflict(cur.DraftVersion)
+	}
+	draft, err := routeGroupView(ctx, q, cur)
+	if err != nil {
+		return nil, nil, err
+	}
+	cands := make([]domain.PublishCandidate, 0, len(draft.Members))
+	pluginByProvider := make(map[string]string, len(draft.Members))
+	for _, m := range draft.Members {
+		p, e, err := lookupCatalog(ctx, q, tenantID, m)
+		if err != nil {
+			return nil, nil, err
+		}
+		c := domain.PublishCandidate{
+			Member: m, ProviderFound: p.ID != "", ProviderStatus: p.Status, ProviderAllowed: p.AllowedProjectIds,
+			ProviderPluginKey: p.PluginKey,
+		}
+		if p.ID != "" {
+			hasURL := providerHasProtocolURL(p, m.Protocol)
+			c.ProviderHasURL = &hasURL
+			pluginByProvider[p.ID] = p.PluginKey
+		}
+		if e != nil {
+			c.EntryFound, c.EntryEnabled, c.EntryProtocols = true, e.Enabled, e.Protocols
+		}
+		cands = append(cands, c)
+	}
+	if err := domain.ValidatePublishWithManual(cur.Status, cur.Strategy, cur.ManualMemberRef, cur.AllowedProjectIds, cands); err != nil {
+		details := map[string]any{"status": cur.Status}
+		var problem domain.PublishProblem
+		if errors.As(err, &problem) {
+			details["member_index"] = problem.Index
+		}
+		return nil, nil, errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(details)
+	}
+	var normalizedCR *domain.ContentRoutingPolicy
+	if draft.ContentRouting.Active() && cur.Strategy != domain.RouteStrategyManual {
+		if normalizedCR, err = domain.NormalizeContentRouting(draft.ContentRouting, len(draft.Members)); err != nil {
+			return nil, nil, gatewayFieldErr(err)
+		}
+		if err := validateDecisionModelPublish(ctx, q, tenantID, normalizedCR); err != nil {
+			return nil, nil, err
+		}
+	}
+	stratSnap, snapMembers := domain.CompilePublishSnapshot(
+		cur.Strategy, cur.AffinityMode, cur.SinkMode,
+		cur.FirstTokenTimeoutSec, cur.PatienceSec, cur.ManualMemberRef,
+		draft.Members, pluginByProvider, normalizedCR,
+	)
+	strategy, err := json.Marshal(stratSnap)
+	if err != nil {
+		return nil, nil, err
+	}
+	members, err := json.Marshal(snapMembers)
+	if err != nil {
+		return nil, nil, err
+	}
+	no, err := q.NextModelRouteRevisionNo(ctx, sqlc.NextModelRouteRevisionNoParams{TenantID: tenantID, RouteGroupID: cur.ID})
+	if err != nil {
+		return nil, nil, err
+	}
+	now := pgtype.Timestamptz{Time: s.clock.Now().UTC(), Valid: true}
+	r, err := q.CreateModelRouteRevision(ctx, sqlc.CreateModelRouteRevisionParams{
+		ID: ids.New(ids.ModelRouteRevision), TenantID: tenantID, RouteGroupID: cur.ID, RevisionNo: no,
+		StrategySnapshot: strategy, MembersSnapshot: members, PublishedBy: text(userID), PublishedAt: now,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	g, err := q.PublishModelRouteGroup(ctx, sqlc.PublishModelRouteGroupParams{
+		TenantID: tenantID, ID: cur.ID, ExpectedVersion: expectedVersion, RevisionID: text(r.ID), PublishedAt: now,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, versionConflict(cur.DraftVersion)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.audit.Record(ctx, q, audit.Entry{
+		Action: "publishModelRouteGroup", ResourceType: "model_route_group", ResourceID: cur.ID,
+		Params: map[string]any{
+			"revision_id": r.ID, "revision_no": r.RevisionNo, "strategy": cur.Strategy,
+			"affinity_mode": cur.AffinityMode, "sink_mode": cur.SinkMode,
+			"members": membersParam(snapMembers),
+		},
+	}); err != nil {
+		return nil, nil, err
+	}
+	rev, err := revisionView(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	out, err := routeGroupView(ctx, q, g)
+	return out, rev, err
+}
+
+func providerHasProtocolURL(p sqlc.ModelGatewayProvider, proto string) bool {
+	if p.ProviderKind == domain.GatewayKindExternal {
+		return strings.TrimSpace(p.InferenceBaseUrl) != ""
+	}
+	_, ok := domain.ResolveNativeProviderURL(
+		p.UpstreamProvider, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, proto,
+	)
+	return ok
+}
+
+func snapshotSurfaceSignature(raw []byte) []string {
+	var members []domain.RouteMember
+	if json.Unmarshal(raw, &members) != nil {
+		return nil
+	}
+	return memberSurfaceSignature(members)
+}
+
+// memberSurfaceSignature 捕捉影响实例可用模型可见性的成员集合（连接、模型与协议），
+// 保证替换成员供应商（即便协议不变）时也会推送最新的实例模型列表。
+func memberSurfaceSignature(members []domain.RouteMember) []string {
+	out := make([]string, 0, len(members))
+	for _, m := range members {
+		if !m.IsEnabled() {
+			continue
+		}
+		key := m.ProviderID + "|" + m.BackendModel + "|" + m.Protocol
+		if !slices.Contains(out, key) {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func rowsToRouteMembers(rows []sqlc.ModelRouteMember) []domain.RouteMember {
+	out := make([]domain.RouteMember, len(rows))
+	for i, r := range rows {
+		en := r.Enabled
+		out[i] = domain.RouteMember{
+			ID: r.ID, ProviderID: r.ProviderID, BackendModel: r.BackendModel, BackendRouteRef: r.BackendRouteRef,
+			Protocol: r.Protocol, Priority: r.Priority, Weight: r.Weight, Enabled: &en, ReasoningEffort: r.ReasoningEffort,
+		}
+	}
+	return out
+}
+
+func sameDraftMembers(a, b []domain.RouteMember) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ProviderID != b[i].ProviderID ||
+			a[i].BackendModel != b[i].BackendModel ||
+			a[i].BackendRouteRef != b[i].BackendRouteRef ||
+			a[i].Protocol != b[i].Protocol ||
+			a[i].Priority != b[i].Priority ||
+			a[i].Weight != b[i].Weight ||
+			a[i].IsEnabled() != b[i].IsEnabled() ||
+			a[i].ReasoningEffort != b[i].ReasoningEffort {
+			return false
+		}
+	}
+	return true
 }
 
 // ListRevisions 返回路由组的发布版本（从新到旧）。
