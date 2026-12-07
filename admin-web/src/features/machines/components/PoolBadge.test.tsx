@@ -92,6 +92,10 @@ describe("resource pool machines in the tenant area", () => {
     expect(
       within(poolRow).queryByRole("button", { name: i18n.t("common:actions.delete") }),
     ).toBeNull();
+    // 最低沙箱等级默认收纳到列配置菜单中，避免宽操作列在常见桌面宽度下横向溢出遮挡内容。
+    expect(
+      screen.queryByRole("columnheader", { name: i18n.t("machines:fields.minSandbox") }),
+    ).toBeNull();
   });
 
   it("shows a read-only pool target detail without nodes, settings or add-node actions", async () => {
