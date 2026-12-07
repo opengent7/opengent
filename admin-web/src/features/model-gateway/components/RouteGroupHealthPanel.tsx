@@ -9,7 +9,7 @@ import {
   RotateCcwIcon,
   WifiOffIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -134,10 +134,9 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
     refetchInterval: autoRefresh ? AUTO_REFRESH_MS : false,
   });
 
-  const hasActiveCooldown = useMemo(() => {
-    const members = query.data?.members ?? [];
-    return members.some((m) => m.accounts.some((a) => Boolean(a.cooldown)));
-  }, [query.data]);
+  const hasActiveCooldown = (query.data?.members ?? []).some((m) =>
+    m.accounts.some((a) => Boolean(a.cooldown)),
+  );
 
   // Lightweight 1-second local countdown tick ONLY while at least one cooldown is active.
   useEffect(() => {

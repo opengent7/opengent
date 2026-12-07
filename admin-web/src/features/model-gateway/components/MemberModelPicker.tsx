@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { PlusIcon, SearchIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
@@ -48,10 +48,7 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
     enabled: open,
   });
 
-  const activeProviders = useMemo(
-    () => (providersQuery.data ?? []).filter((p) => p.status === "active"),
-    [providersQuery.data],
-  );
+  const activeProviders = (providersQuery.data ?? []).filter((p) => p.status === "active");
 
   const catalogQueries = useQueries({
     queries: activeProviders.map((p) => ({
@@ -62,50 +59,45 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
 
   const loading = providersQuery.isPending || catalogQueries.some((q) => q.isPending);
 
-  const existingKeys = useMemo(() => {
-    const s = new Set<string>();
-    for (const m of existing) {
-      s.add([m.provider_id, m.backend_model, m.backend_route_ref ?? "", m.protocol].join("\u0000"));
-    }
-    return s;
-  }, [existing]);
-
-  const options = useMemo(() => {
-    const out: PickerOption[] = [];
-    activeProviders.forEach((prov, idx) => {
-      const entries = catalogQueries[idx]?.data ?? [];
-      for (const entry of entries) {
-        if (!entry.enabled) continue;
-        for (const proto of entry.protocols as Protocol[]) {
-          const key = [prov.id, entry.backend_model, entry.backend_route_ref ?? "", proto].join(
-            "\u0000",
-          );
-          out.push({
-            key,
-            providerId: prov.id,
-            providerName: prov.name,
-            backendModel: entry.backend_model,
-            backendRouteRef: entry.backend_route_ref ?? "",
-            protocol: proto,
-            contextTokens: entry.context_tokens ?? undefined,
-            alreadyAdded: existingKeys.has(key),
-          });
-        }
-      }
-    });
-    return out;
-  }, [activeProviders, catalogQueries, existingKeys]);
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter(
-      (o) =>
-        o.providerName.toLowerCase().includes(q) ||
-        o.backendModel.toLowerCase().includes(q) ||
-        o.protocol.toLowerCase().includes(q),
+  const existingKeys = new Set<string>();
+  for (const m of existing) {
+    existingKeys.add(
+      [m.provider_id, m.backend_model, m.backend_route_ref ?? "", m.protocol].join("\u0000"),
     );
-  }, [options, search]);
+  }
+
+  const options: PickerOption[] = [];
+  activeProviders.forEach((prov, idx) => {
+    const entries = catalogQueries[idx]?.data ?? [];
+    for (const entry of entries) {
+      if (!entry.enabled) continue;
+      for (const proto of entry.protocols as Protocol[]) {
+        const key = [prov.id, entry.backend_model, entry.backend_route_ref ?? "", proto].join(
+          "\u0000",
+        );
+        options.push({
+          key,
+          providerId: prov.id,
+          providerName: prov.name,
+          backendModel: entry.backend_model,
+          backendRouteRef: entry.backend_route_ref ?? "",
+          protocol: proto,
+          contextTokens: entry.context_tokens ?? undefined,
+          alreadyAdded: existingKeys.has(key),
+        });
+      }
+    }
+  });
+
+  const q = search.trim().toLowerCase();
+  const filtered = !q
+    ? options
+    : options.filter(
+        (o) =>
+          o.providerName.toLowerCase().includes(q) ||
+          o.backendModel.toLowerCase().includes(q) ||
+          o.protocol.toLowerCase().includes(q),
+      );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

@@ -139,7 +139,7 @@ type ConfigMapResultStore struct {
 	name      string
 
 	mu        sync.Mutex
-	leaderCtx context.Context
+	leaderCtx context.Context //nolint:containedctx // leader-lease lifecycle context bound to active leadership term
 	epoch     int64
 	fenceID   string
 	cmUID     types.UID

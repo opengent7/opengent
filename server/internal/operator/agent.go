@@ -131,7 +131,7 @@ type Agent struct {
 	resultStore ResultStore
 
 	mu        sync.Mutex
-	leaderCtx context.Context
+	leaderCtx context.Context //nolint:containedctx // leader-lease lifecycle context cancelled when leadership is lost
 	sender    Sender
 	locks     map[string]*sync.Mutex
 	// ensuring 记录各实例已入队或进行中的启动尝试（attemptID 与取消函数）：停止、删除或同一操作的更新尝试到达时在同一把锁下判断抢占资格，

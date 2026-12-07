@@ -18,7 +18,7 @@ import {
   XCircleIcon,
   XIcon,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -981,99 +981,82 @@ function NativeProviderEditor({
     setBaseApi(nextApi);
   };
 
-  // Merge catalog entries + discovered upstream models + manual models into a unified view
-  const mergedModels: DraftModel[] = useMemo(() => {
-    const map = new Map<string, DraftModel>();
+  // Merge catalog entries + preset models + discovered upstream models + manual models into a unified view
+  const mergedModelsMap = new Map<string, DraftModel>();
 
-    for (const entry of catalogQuery.data ?? []) {
-      map.set(entry.backend_model, {
-        id: entry.backend_model,
-        displayName: entry.display_name || undefined,
-        contextTokens: entry.context_tokens ?? undefined,
-        protocols: protocolOverrides[entry.backend_model] ?? (entry.protocols as Protocol[]),
-        selected: selectedOverrides[entry.backend_model] ?? entry.enabled,
-        existingEntry: entry,
+  for (const entry of catalogQuery.data ?? []) {
+    mergedModelsMap.set(entry.backend_model, {
+      id: entry.backend_model,
+      displayName: entry.display_name || undefined,
+      contextTokens: entry.context_tokens ?? undefined,
+      protocols: protocolOverrides[entry.backend_model] ?? (entry.protocols as Protocol[]),
+      selected: selectedOverrides[entry.backend_model] ?? entry.enabled,
+      existingEntry: entry,
+    });
+  }
+  for (const m of presetModels) {
+    if (!mergedModelsMap.has(m.id)) {
+      mergedModelsMap.set(m.id, {
+        id: m.id,
+        protocols: protocolOverrides[m.id] ?? m.protocols,
+        selected: selectedOverrides[m.id] ?? m.defaultSelected,
       });
     }
-    for (const m of presetModels) {
-      if (!map.has(m.id)) {
-        map.set(m.id, {
-          id: m.id,
-          protocols: protocolOverrides[m.id] ?? m.protocols,
-          selected: selectedOverrides[m.id] ?? m.defaultSelected,
-        });
-      }
+  }
+  for (const m of discoveredModels) {
+    const existing = mergedModelsMap.get(m.id);
+    if (existing) {
+      if (!existing.contextTokens && m.context_tokens) existing.contextTokens = m.context_tokens;
+      if (!existing.displayName && m.display_name) existing.displayName = m.display_name;
+    } else {
+      mergedModelsMap.set(m.id, {
+        id: m.id,
+        displayName: m.display_name || undefined,
+        contextTokens: m.context_tokens ?? undefined,
+        // Preserve the protocol that discovered this model so switching tabs never mutates its saved protocol (D-125).
+        protocols: protocolOverrides[m.id] ?? [m.discoveredProtocol],
+        selected: selectedOverrides[m.id] ?? false,
+      });
     }
-    for (const m of discoveredModels) {
-      const existing = map.get(m.id);
-      if (existing) {
-        if (!existing.contextTokens && m.context_tokens) existing.contextTokens = m.context_tokens;
-        if (!existing.displayName && m.display_name) existing.displayName = m.display_name;
-      } else {
-        map.set(m.id, {
-          id: m.id,
-          displayName: m.display_name || undefined,
-          contextTokens: m.context_tokens ?? undefined,
-          // Preserve the protocol that discovered this model so switching tabs never mutates its saved protocol (D-125).
-          protocols: protocolOverrides[m.id] ?? [m.discoveredProtocol],
-          selected: selectedOverrides[m.id] ?? false,
-        });
-      }
+  }
+  for (const m of manualModels) {
+    const existing = mergedModelsMap.get(m.id);
+    if (existing) {
+      existing.selected = selectedOverrides[m.id] ?? true;
+      if (protocolOverrides[m.id]) existing.protocols = protocolOverrides[m.id]!;
+    } else {
+      mergedModelsMap.set(m.id, {
+        id: m.id,
+        displayName: m.displayName,
+        contextTokens: m.contextTokens,
+        protocols: protocolOverrides[m.id] ?? m.protocols,
+        selected: selectedOverrides[m.id] ?? true,
+      });
     }
-    for (const m of manualModels) {
-      const existing = map.get(m.id);
-      if (existing) {
-        existing.selected = selectedOverrides[m.id] ?? true;
-        if (protocolOverrides[m.id]) existing.protocols = protocolOverrides[m.id]!;
-      } else {
-        map.set(m.id, {
-          id: m.id,
-          displayName: m.displayName,
-          contextTokens: m.contextTokens,
-          protocols: protocolOverrides[m.id] ?? m.protocols,
-          selected: selectedOverrides[m.id] ?? true,
-        });
-      }
-    }
-    return [...map.values()];
-  }, [
-    catalogQuery.data,
-    presetModels,
-    discoveredModels,
-    manualModels,
-    selectedOverrides,
-    protocolOverrides,
-  ]);
+  }
+  const mergedModels: DraftModel[] = [...mergedModelsMap.values()];
 
-  const selectedModels = useMemo(() => mergedModels.filter((m) => m.selected), [mergedModels]);
+  const selectedModels = mergedModels.filter((m) => m.selected);
 
-  const filteredModels = useMemo(() => {
-    let list = mergedModels;
-    if (modelTab === "selected") {
-      list = list.filter((m) => m.selected);
-    } else if (modelTab === "latest") {
-      list = latestPerFamily(list, (m) => m.id);
-    }
-    const q = modelFilter.trim().toLowerCase();
-    if (q) {
-      list = list.filter(
-        (m) =>
-          m.id.toLowerCase().includes(q) || (m.displayName?.toLowerCase().includes(q) ?? false),
-      );
-    }
-    return list;
-  }, [mergedModels, modelTab, modelFilter]);
+  let filteredModels = mergedModels;
+  if (modelTab === "selected") {
+    filteredModels = filteredModels.filter((m) => m.selected);
+  } else if (modelTab === "latest") {
+    filteredModels = latestPerFamily(filteredModels, (m) => m.id);
+  }
+  const modelFilterQuery = modelFilter.trim().toLowerCase();
+  if (modelFilterQuery) {
+    filteredModels = filteredModels.filter(
+      (m) =>
+        m.id.toLowerCase().includes(modelFilterQuery) ||
+        (m.displayName?.toLowerCase().includes(modelFilterQuery) ?? false),
+    );
+  }
 
-  const familyGroups = useMemo(
-    () => groupByModelFamily(filteredModels, (m) => m.id),
-    [filteredModels],
-  );
+  const familyGroups = groupByModelFamily(filteredModels, (m) => m.id);
 
   // First transient API key for pre-save probe / fetch
-  const firstDraftKey = useMemo(
-    () => draftAccounts.map((a) => a.apiKey.trim()).find(Boolean) ?? "",
-    [draftAccounts],
-  );
+  const firstDraftKey = draftAccounts.map((a) => a.apiKey.trim()).find(Boolean) ?? "";
 
   const headerHost = displayHost(
     activeBaseUrl ||
@@ -2148,7 +2131,7 @@ function NativeProviderEditor({
                           {r.ok ? (
                             <Badge
                               variant="outline"
-                              className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                              className="border-success/30 bg-success/10 text-success-foreground"
                             >
                               <CheckIcon className="mr-1 size-3" />
                               {t("modelGateway:providerEditor.latencyMs", {
@@ -2210,7 +2193,7 @@ function NativeProviderEditor({
                                     return (
                                       <td key={proto} className="px-2 py-1 text-center">
                                         {cell?.ok ? (
-                                          <span className="text-emerald-600 dark:text-emerald-400">
+                                          <span className="text-success">
                                             ✓ {cell.latency_ms ?? 0}ms
                                           </span>
                                         ) : (
@@ -2280,7 +2263,7 @@ function NativeProviderEditor({
                                   onClick={() => toggleAccountStatus.mutate(acc)}
                                 >
                                   {active ? (
-                                    <CheckCircle2Icon className="size-4 text-emerald-500" />
+                                    <CheckCircle2Icon className="size-4 text-success" />
                                   ) : (
                                     <CircleIcon className="size-4" />
                                   )}

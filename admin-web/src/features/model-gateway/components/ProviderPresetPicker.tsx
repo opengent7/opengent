@@ -7,7 +7,7 @@ import {
   SparklesIcon,
   XIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -60,31 +60,27 @@ export function ProviderPresetPicker({
 
   const presets = presetsQuery.data?.items ?? [];
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return presets.filter((p) => {
-      if (category !== "all" && p.category !== category) return false;
-      if (!q) return true;
-      return (
-        p.name.toLowerCase().includes(q) ||
-        (p.short_name?.toLowerCase().includes(q) ?? false) ||
-        p.id.toLowerCase().includes(q) ||
-        (p.note?.toLowerCase().includes(q) ?? false)
-      );
-    });
-  }, [presets, category, search]);
-
-  const activePreset = useMemo(
-    () => (selectedPresetId ? (presets.find((p) => p.id === selectedPresetId) ?? null) : null),
-    [presets, selectedPresetId],
-  );
-
-  const activeRegion = useMemo(() => {
-    if (!activePreset?.regions?.length) return null;
+  const q = search.trim().toLowerCase();
+  const filtered = presets.filter((p) => {
+    if (category !== "all" && p.category !== category) return false;
+    if (!q) return true;
     return (
-      activePreset.regions.find((r) => r.id === selectedRegionId) ?? activePreset.regions[0] ?? null
+      p.name.toLowerCase().includes(q) ||
+      (p.short_name?.toLowerCase().includes(q) ?? false) ||
+      p.id.toLowerCase().includes(q) ||
+      (p.note?.toLowerCase().includes(q) ?? false)
     );
-  }, [activePreset, selectedRegionId]);
+  });
+
+  const activePreset = selectedPresetId
+    ? (presets.find((p) => p.id === selectedPresetId) ?? null)
+    : null;
+
+  const activeRegion = activePreset?.regions?.length
+    ? (activePreset.regions.find((r) => r.id === selectedRegionId) ??
+      activePreset.regions[0] ??
+      null)
+    : null;
 
   if (presetsQuery.isPending) {
     return (

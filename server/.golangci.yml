@@ -13,6 +13,7 @@ linters:
     - misspell
     - depguard
     - forbidigo
+    - containedctx
   settings:
     # 配置集中在 config 包读取（AGENTS.md §3.7），因此也出现在生成的配置参考中；os.Environ 传给子进程不在此列。
     forbidigo:
@@ -42,7 +43,28 @@ linters:
           deny:
             - pkg: github.com/nats-io
               desc: add a pubsub.Bus implementation in internal/pubsub instead of importing NATS directly
-        # 分层（AGENTS.md §3.2）：domain 是纯 Go 的领域规则；授权判断在 service 中经 authz 完成，handler 只做绑定与映射。
+        # 禁止 ORM 与 Kafka/RabbitMQ（技术选型以 sqlc + pgx 与 River/NATS 为准）。
+        orm:
+          deny:
+            - pkg: gorm.io/gorm
+              desc: use sqlc + pgx instead of an ORM
+            - pkg: entgo.io/ent
+              desc: use sqlc + pgx instead of an ORM
+            - pkg: github.com/uptrace/bun
+              desc: use sqlc + pgx instead of an ORM
+            - pkg: github.com/jmoiron/sqlx
+              desc: use sqlc + pgx instead of sqlx
+        mq:
+          deny:
+            - pkg: github.com/segmentio/kafka-go
+              desc: use River or NATS JetStream instead of Kafka
+            - pkg: github.com/IBM/sarama
+              desc: use River or NATS JetStream instead of Kafka
+            - pkg: github.com/rabbitmq/amqp091-go
+              desc: use River or NATS JetStream instead of RabbitMQ
+            - pkg: github.com/streadway/amqp
+              desc: use River or NATS JetStream instead of RabbitMQ
+        # 分层：domain 是纯 Go 领域规则；service 不依赖 HTTP；store 不反向依赖 service/HTTP；handler 只做绑定与映射。
         domain:
           files: ["**/internal/domain/**"]
           deny:
@@ -52,12 +74,72 @@ linters:
               desc: domain is plain Go; keep database access in internal/store
             - pkg: net/http
               desc: domain is plain Go; keep HTTP in internal/http
+            - pkg: github.com/opengent7/opengent/server/internal/store
+              desc: domain must not import store
+            - pkg: github.com/opengent7/opengent/server/internal/service
+              desc: domain must not import service
+            - pkg: github.com/opengent7/opengent/server/internal/http
+              desc: domain must not import internal/http
+            - pkg: github.com/opengent7/opengent/server/internal/gateway
+              desc: domain must not import internal/gateway
+            - pkg: github.com/opengent7/opengent/server/internal/provider/docker
+              desc: domain must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/instancetunnel
+              desc: domain must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/k8s
+              desc: domain must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/node
+              desc: domain must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/providertest
+              desc: domain must not depend on provider test helpers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/sandbox
+              desc: domain must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/systemd
+              desc: domain must not depend on concrete providers
+        service:
+          files: ["**/internal/service/**", "!$test"]
+          deny:
+            - pkg: github.com/gin-gonic/gin
+              desc: service must not depend on Gin; keep HTTP in internal/http
+            - pkg: github.com/opengent7/opengent/server/internal/http
+              desc: service must not import internal/http
+            - pkg: github.com/opengent7/opengent/server/internal/runtimeagent/adapter/claudecode
+              desc: agent-specific adapter logic belongs under internal/runtimeagent/adapter/<agent>
+            - pkg: github.com/opengent7/opengent/server/internal/runtimeagent/adapter/codex
+              desc: agent-specific adapter logic belongs under internal/runtimeagent/adapter/<agent>
+            - pkg: github.com/opengent7/opengent/server/internal/runtimeagent/adapter/qwencode
+              desc: agent-specific adapter logic belongs under internal/runtimeagent/adapter/<agent>
+        store:
+          files: ["**/internal/store/**", "!$test"]
+          deny:
+            - pkg: github.com/opengent7/opengent/server/internal/http
+              desc: store must not import internal/http
+            - pkg: github.com/opengent7/opengent/server/internal/service
+              desc: store must not import internal/service
         handler:
-          files: ["**/internal/http/handler/**"]
+          files: ["**/internal/http/handler/**", "!$test"]
           deny:
             - pkg: github.com/opengent7/opengent/server/internal/authz
-              desc: authorization decisions belong in the service layer (AGENTS.md §3.2, §3.5)
-        # handler 只经 service 返回的类型取数据，不依赖 store 的行类型与 pgtype（AGENTS.md §3.2）。经 service 类型
+              desc: authorization decisions belong in the service layer
+            - pkg: github.com/opengent7/opengent/server/internal/store
+              desc: handlers must call services instead of importing internal/store
+            - pkg: github.com/opengent7/opengent/server/internal/provider/docker
+              desc: handlers must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/instancetunnel
+              desc: handlers must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/k8s
+              desc: handlers must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/node
+              desc: handlers must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/providertest
+              desc: handlers must not depend on provider test helpers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/sandbox
+              desc: handlers must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/systemd
+              desc: handlers must not depend on concrete providers
+            - pkg: github.com/opengent7/opengent/server/internal/runtimeagent/adapter
+              desc: handlers must not import runtimeagent adapters
+        # handler 只经 service 返回的类型取数据，不依赖 store 的行类型与 pgtype。经 service 类型
         # 间接使用的情况由 handler 包的 TestHandlerDoesNotUseStoreTypes 检查。
         handler-store-types:
           files: ["**/internal/http/handler/**", "!$test"]
@@ -72,6 +154,9 @@ linters:
       - internal/store/sqlc
       - proto/gen
     rules:
+      # 测试夹具与表驱动用例允许把 ctx 放进结构体。
+      - path: _test\.go
+        linters: [containedctx]
       # 测试、测试工具包与端到端检查的开关不是部署配置。
       - path: (_test\.go|^test/|test/|internal/config/|cmd/ogctl/e2e)
         linters: [forbidigo]

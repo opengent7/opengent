@@ -573,8 +573,8 @@ func (p *CredentialProxy) recordMCPRejected(r *http.Request, instanceID, serial,
 }
 
 func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, instanceID, mcpID, subPath string, hasSlash bool) (*url.URL, int, string, bool) {
-	escapedAfter := strings.TrimPrefix(r.URL.EscapedPath(), "/mcp/"+mcpID)
-	if !safeEscapedSubPath(escapedAfter) {
+	escapedAfter, ok := strings.CutPrefix(r.URL.EscapedPath(), "/mcp/"+mcpID)
+	if !ok || !safeEscapedSubPath(escapedAfter) {
 		return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
 	}
 	if !hasSlash || subPath == "" {
@@ -730,6 +730,7 @@ func (p *CredentialProxy) recordMCPRequestWithContext(
 		InstanceID:    instanceID,
 		MCPServerID:   serverID,
 		MCPServerName: up.MCPServerName,
+		ConfigVersion: up.ConfigVersion,
 		Transport:     transport,
 		Method:        domain.MCPProxyMethod(r.Method),
 		Status:        outcome,
