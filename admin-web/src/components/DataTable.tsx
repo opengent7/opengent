@@ -1,6 +1,6 @@
 import {
   type ColumnDef,
-  flexRender,
+  type ColumnDefTemplate,
   getCoreRowModel,
   type RowData,
   useReactTable,
@@ -48,6 +48,16 @@ declare module "@tanstack/react-table" {
 }
 
 const NONE: string[] = [];
+
+// Invoke column header/cell render functions directly instead of flexRender's createElement so inline
+// ColumnDef arrows never unmount/remount cell DOM when columns is recreated on parent renders.
+function renderTemplate<TProps extends object>(
+  template: ColumnDefTemplate<TProps> | undefined,
+  props: TProps,
+): ReactNode {
+  if (!template) return null;
+  return typeof template === "function" ? template(props) : template;
+}
 
 export type CursorPagination = {
   hasPrev: boolean;
@@ -171,7 +181,9 @@ export function DataTable<T>({
                       "sticky right-0 z-10 bg-muted shadow-[-1px_0_0_var(--border)] in-surface:bg-card",
                   )}
                 >
-                  {h.isPlaceholder ? null : flexRender(h.column.columnDef.header, h.getContext())}
+                  {h.isPlaceholder
+                    ? null
+                    : renderTemplate(h.column.columnDef.header, h.getContext())}
                 </TableHead>
               ))}
             </TableRow>
@@ -190,7 +202,7 @@ export function DataTable<T>({
                       "sticky right-0 z-10 bg-card shadow-[-1px_0_0_var(--border)]",
                   )}
                 >
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  {renderTemplate(cell.column.columnDef.cell, cell.getContext())}
                 </TableCell>
               ))}
             </TableRow>

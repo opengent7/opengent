@@ -91,8 +91,8 @@ type InstanceOptions struct {
 type routeKey struct{}
 
 func NewInstanceProxy(o InstanceOptions) http.Handler {
-	if !strings.HasPrefix(o.EnvDomain, ".") {
-		o.EnvDomain = "." + o.EnvDomain
+	if o.EnvDomain != "" {
+		o.EnvDomain = normalizeDomainSuffix(o.EnvDomain)
 	}
 	if o.PublicScheme == "" {
 		o.PublicScheme = "https"
@@ -151,10 +151,15 @@ func normalizeInstanceHostID(label string) string {
 }
 
 func (p *instanceProxy) instanceID(host string) string {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
+	suffix := normalizeDomainSuffix(p.o.EnvDomain)
+	if suffix == "" {
+		return ""
 	}
-	id := normalizeInstanceHostID(strings.TrimSuffix(strings.ToLower(host), p.o.EnvDomain))
+	label, ok := strings.CutSuffix(normalizeHost(host), suffix)
+	if !ok {
+		return ""
+	}
+	id := normalizeInstanceHostID(label)
 	if !ids.Valid(ids.Instance, id) {
 		return ""
 	}
@@ -191,9 +196,13 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.writeError(w, r, err)
 		return
 	}
+	if hasUpgradeRequest(r) && !isWebSocketUpgrade(r) {
+		p.writeError(w, r, errs.New(errs.CodePermissionDenied, "only GET WebSocket upgrades are allowed"))
+		return
+	}
 	p.touch(route, false)
 	proxyCtx := r.Context()
-	if isUpgrade(r) {
+	if isWebSocketUpgrade(r) {
 		release, ok := p.acquireWebSocket(id)
 		if !ok {
 			p.writeError(w, r, errs.New(errs.CodeRateLimited, "too many connections to this instance").
@@ -272,19 +281,19 @@ func (p *instanceProxy) revokeRuntimeSessions(route Route) {
 	}()
 }
 
-// 仅 GET/HEAD 非升级请求接受 og_gw Cookie 防 CSRF；og_ticket 仅限 WS 升级一次性使用。
+// 仅 GET/HEAD 非升级请求接受 og_gw Cookie 防 CSRF；og_ticket 仅限标准 GET WS 升级一次性使用。
 func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id string, c Credentials) (Route, error) {
 	switch {
 	case c.AccessToken != "":
 		return p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id)
-	case c.Ticket != "" && isUpgrade(r):
+	case c.Ticket != "" && isWebSocketUpgrade(r):
 		return p.o.Authorizer.AuthorizeTicket(r.Context(), c.Ticket, id)
 	case c.Session != "" && len(p.o.CookieKey) > 0:
 		claims, err := p.cookies.decode(c.Session, p.o.Now())
 		if err != nil || claims.InstanceID != id {
 			return Route{}, errs.New(errs.CodeUnauthenticated, "invalid or expired gateway session")
 		}
-		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || isUpgrade(r) {
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || hasUpgradeRequest(r) || hasUpgradeHeader(r) {
 			return Route{}, errs.New(errs.CodePermissionDenied,
 				"state-changing requests and WebSocket upgrades need X-OpenGent-Authorization or og_ticket")
 		}
@@ -363,8 +372,45 @@ func credentialsOf(r *http.Request) Credentials {
 	return c
 }
 
-func isUpgrade(r *http.Request) bool {
-	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+func connectionHasUpgrade(h http.Header) bool {
+	for _, v := range h.Values("Connection") {
+		for _, part := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.Trim(part, " \t"), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func upgradeTokens(h http.Header) []string {
+	var tokens []string
+	for _, v := range h.Values("Upgrade") {
+		for _, part := range strings.Split(v, ",") {
+			if tok := strings.Trim(part, " \t"); tok != "" {
+				tokens = append(tokens, tok)
+			}
+		}
+	}
+	return tokens
+}
+
+func hasUpgradeHeader(r *http.Request) bool {
+	return len(upgradeTokens(r.Header)) > 0
+}
+
+// RFC 9110 §7.8：仅当 Connection 含 upgrade 令牌且 Upgrade 非空时构成协议升级请求。
+func hasUpgradeRequest(r *http.Request) bool {
+	return connectionHasUpgrade(r.Header) && len(upgradeTokens(r.Header)) > 0
+}
+
+// RFC 6455 / RFC 9110：标准 WebSocket 升级必须为 GET，Connection 含 upgrade，且 Upgrade 仅为 websocket。
+func isWebSocketUpgrade(r *http.Request) bool {
+	if r.Method != http.MethodGet || !connectionHasUpgrade(r.Header) {
+		return false
+	}
+	tokens := upgradeTokens(r.Header)
+	return len(tokens) == 1 && strings.EqualFold(tokens[0], "websocket")
 }
 
 func (p *instanceProxy) touch(route Route, force bool) {
@@ -424,7 +470,11 @@ func (p *instanceProxy) rewrite(pr *httputil.ProxyRequest) {
 		q.Del(TicketParam)
 		pr.Out.URL.RawQuery = q.Encode()
 	}
+	if !isWebSocketUpgrade(pr.In) {
+		pr.Out.Header.Del("Upgrade")
+	}
 	stripCookie(pr.Out.Header, SessionCookie)
+	stripCookie(pr.Out.Header, PreviewCookie)
 }
 
 func stripCookie(h http.Header, name string) {
@@ -432,7 +482,7 @@ func stripCookie(h http.Header, name string) {
 	h.Del("Cookie")
 	var kept []string
 	for _, c := range cookies {
-		if c.Name != name {
+		if !strings.EqualFold(c.Name, name) {
 			kept = append(kept, c.String())
 		}
 	}
@@ -490,20 +540,10 @@ func clearInstanceCORSHeaders(h http.Header) {
 	}
 }
 
-// Prevents instance Runtime from overwriting the host-only og_gw cookie.
+// Prevents instance Runtime from overwriting the host-only og_gw / og_pv cookies.
 func stripGatewayCookie(h http.Header) {
-	values := h.Values("Set-Cookie")
-	if len(values) == 0 {
-		return
-	}
-	h.Del("Set-Cookie")
-	for _, value := range values {
-		name, _, ok := strings.Cut(strings.TrimSpace(value), "=")
-		if ok && strings.TrimSpace(name) == SessionCookie {
-			continue
-		}
-		h.Add("Set-Cookie", value)
-	}
+	stripResponseCookie(h, SessionCookie)
+	stripResponseCookie(h, PreviewCookie)
 }
 
 func (p *instanceProxy) originAllowed(origin string) bool {

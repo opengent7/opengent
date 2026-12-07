@@ -22,39 +22,355 @@ var (
 	reCNID    = regexp.MustCompile(`(?i)\b[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[0-9x]\b`)
 	reCNPhone = regexp.MustCompile(`\b1[3-9]\d{9}\b`)
 	reSSN     = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
-	reCard    = regexp.MustCompile(`\b(?:\d[ -]?){13,19}\b`)
+	reCard    = regexp.MustCompile(`\b\d(?:-?\d){12,18}\b|\b\d(?: ?\d){12,18}\b`)
 )
+
+type piiHintMask uint8
+
+const (
+	hintEmail piiHintMask = 1 << iota
+	hintSecret
+	hintCNID
+	hintSSN
+	hintCard
+	hintPhone
+)
+
+// Trigger byte tables for 4-byte fast skip when outside any digit run.
+var piiTextTrigger = func() [256]uint8 {
+	var t [256]uint8
+	for c := '0'; c <= '9'; c++ {
+		t[c] = 1
+	}
+	t['-'] = 2
+	t['@'] = 3
+	t['_'] = 4
+	t['A'] = 5
+	return t
+}()
+
+var piiRawJSONTrigger = func() [256]uint8 {
+	t := piiTextTrigger
+	t['\\'] = 6
+	return t
+}()
+
+func scanTextPIICandidates(s string) piiHintMask {
+	var hints piiHintMask
+	consecDigits := 0
+	dashDigits := 0
+	dashCount := 0
+	lastWasDash := false
+	spaceDigits := 0
+	lastWasSpace := false
+
+	n := len(s)
+	for i := 0; i < n; {
+		if dashDigits == 0 && spaceDigits == 0 {
+			for i+4 <= n && piiTextTrigger[s[i]]|piiTextTrigger[s[i+1]]|piiTextTrigger[s[i+2]]|piiTextTrigger[s[i+3]] == 0 {
+				i += 4
+			}
+			if i >= n {
+				break
+			}
+		}
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			consecDigits++
+			dashDigits++
+			lastWasDash = false
+			spaceDigits++
+			lastWasSpace = false
+			if consecDigits >= 11 {
+				hints |= hintPhone
+				if consecDigits >= 17 {
+					hints |= hintCNID
+				}
+			}
+			if dashDigits >= 9 && dashCount >= 2 {
+				hints |= hintSSN
+			}
+			if dashDigits >= 13 || spaceDigits >= 13 {
+				hints |= hintCard
+			}
+			i++
+			continue
+		}
+		consecDigits = 0
+		switch c {
+		case '-':
+			if dashDigits > 0 && !lastWasDash {
+				lastWasDash = true
+				dashCount++
+			} else {
+				dashDigits = 0
+				dashCount = 0
+				lastWasDash = false
+			}
+			spaceDigits = 0
+			lastWasSpace = false
+			if (i >= 2 && s[i-1] == 'k' && s[i-2] == 's') ||
+				(i >= 5 && s[i-1] == 't' && s[i-2] == 'a' && s[i-3] == 'p' && s[i-4] == 'l' && s[i-5] == 'g') {
+				hints |= hintSecret
+			}
+		case ' ':
+			if spaceDigits > 0 && !lastWasSpace {
+				lastWasSpace = true
+			} else {
+				spaceDigits = 0
+				lastWasSpace = false
+			}
+			dashDigits = 0
+			dashCount = 0
+			lastWasDash = false
+		case '@':
+			hints |= hintEmail
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
+		case '_':
+			if i >= 3 && s[i-1] == 'p' && s[i-2] == 'h' && s[i-3] == 'g' {
+				hints |= hintSecret
+			}
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
+		case 'A':
+			if i+3 < n && s[i+1] == 'K' && s[i+2] == 'I' && s[i+3] == 'A' {
+				hints |= hintSecret
+			}
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
+		default:
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
+		}
+		i++
+	}
+	return hints
+}
+
+// Conservative raw JSON byte prefilter: returns false only when it is impossible for any
+// decoded JSON string to match a PII pattern (any \u escape immediately falls back to true).
+func scanRawBodyPIICandidates(b []byte) bool {
+	consecDigits := 0
+	dashDigits := 0
+	dashCount := 0
+	lastWasDash := false
+	spaceDigits := 0
+	lastWasSpace := false
+
+	n := len(b)
+	for i := 0; i < n; {
+		if dashDigits == 0 && spaceDigits == 0 {
+			for i+4 <= n && piiRawJSONTrigger[b[i]]|piiRawJSONTrigger[b[i+1]]|piiRawJSONTrigger[b[i+2]]|piiRawJSONTrigger[b[i+3]] == 0 {
+				i += 4
+			}
+			if i >= n {
+				break
+			}
+		}
+		c := b[i]
+		if c >= '0' && c <= '9' {
+			consecDigits++
+			dashDigits++
+			lastWasDash = false
+			spaceDigits++
+			lastWasSpace = false
+			if consecDigits >= 11 || dashDigits >= 13 || spaceDigits >= 13 || (dashDigits >= 9 && dashCount >= 2) {
+				return true
+			}
+			i++
+			continue
+		}
+		consecDigits = 0
+		switch c {
+		case '-':
+			if dashDigits > 0 && !lastWasDash {
+				lastWasDash = true
+				dashCount++
+			} else {
+				dashDigits = 0
+				dashCount = 0
+				lastWasDash = false
+			}
+			spaceDigits = 0
+			lastWasSpace = false
+			if (i >= 2 && b[i-1] == 'k' && b[i-2] == 's') ||
+				(i >= 5 && b[i-1] == 't' && b[i-2] == 'a' && b[i-3] == 'p' && b[i-4] == 'l' && b[i-5] == 'g') {
+				return true
+			}
+		case ' ':
+			if spaceDigits > 0 && !lastWasSpace {
+				lastWasSpace = true
+			} else {
+				spaceDigits = 0
+				lastWasSpace = false
+			}
+			dashDigits = 0
+			dashCount = 0
+			lastWasDash = false
+		case '@':
+			return true
+		case '\\':
+			if i+1 < n && b[i+1] == 'u' {
+				return true
+			}
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
+		case '_':
+			if i >= 3 && b[i-1] == 'p' && b[i-2] == 'h' && b[i-3] == 'g' {
+				return true
+			}
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
+		case 'A':
+			if i+3 < n && b[i+1] == 'K' && b[i+2] == 'I' && b[i+3] == 'A' {
+				return true
+			}
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
+		default:
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
+		}
+		i++
+	}
+	return false
+}
+
+func replaceAllMatches(s string, re *regexp.Regexp, kind string, sess *Session, valid func(string) bool) (string, bool) {
+	locs := re.FindAllStringIndex(s, -1)
+	if len(locs) == 0 {
+		return s, false
+	}
+	var b strings.Builder
+	last := 0
+	changed := false
+	for _, loc := range locs {
+		m := s[loc[0]:loc[1]]
+		if strings.Contains(m, placeholderPrefix) {
+			continue
+		}
+		if valid != nil && !valid(m) {
+			continue
+		}
+		tok := sess.placeholder(kind, m)
+		if tok == m {
+			continue
+		}
+		if !changed {
+			b.Grow(len(s) + 32)
+			changed = true
+		}
+		b.WriteString(s[last:loc[0]])
+		b.WriteString(tok)
+		last = loc[1]
+	}
+	if !changed {
+		return s, false
+	}
+	b.WriteString(s[last:])
+	return b.String(), true
+}
+
+func replaceCardMatches(s string, sess *Session) (string, bool) {
+	locs := reCard.FindAllStringIndex(s, -1)
+	if len(locs) == 0 {
+		return s, false
+	}
+	var b strings.Builder
+	last := 0
+	changed := false
+	for _, loc := range locs {
+		m := s[loc[0]:loc[1]]
+		if strings.Contains(m, placeholderPrefix) {
+			continue
+		}
+		var rep string
+		matched := false
+		if validCard(m) {
+			if tok := sess.placeholder("CARD", m); tok != m {
+				rep = tok
+				matched = true
+			}
+		} else {
+			// Handle space/hyphen-separated card followed immediately by a short trailing number (e.g. CVV/expiry).
+			for i := len(m) - 1; i > 0; i-- {
+				if m[i] != ' ' && m[i] != '-' {
+					continue
+				}
+				if validCard(m[:i]) {
+					if tok := sess.placeholder("CARD", m[:i]); tok != m[:i] {
+						rep = tok + m[i:]
+						matched = true
+					}
+					break
+				}
+			}
+		}
+		if !matched {
+			continue
+		}
+		if !changed {
+			b.Grow(len(s) + 32)
+			changed = true
+		}
+		b.WriteString(s[last:loc[0]])
+		b.WriteString(rep)
+		last = loc[1]
+	}
+	if !changed {
+		return s, false
+	}
+	b.WriteString(s[last:])
+	return b.String(), true
+}
 
 func MaskText(s string, sess *Session) (string, bool) {
 	if sess == nil || s == "" {
 		return s, false
 	}
-	changed := false
-	replace := func(re *regexp.Regexp, kind string, valid func(string) bool) {
-		if !re.MatchString(s) {
-			return
-		}
-		s = re.ReplaceAllStringFunc(s, func(m string) string {
-			if strings.HasPrefix(m, placeholderPrefix) {
-				return m
-			}
-			if valid != nil && !valid(m) {
-				return m
-			}
-			tok := sess.placeholder(kind, m)
-			if tok != m {
-				changed = true
-			}
-			return tok
-		})
+	hints := scanTextPIICandidates(s)
+	if hints == 0 {
+		return s, false
 	}
-	// Order matters: secrets & emails first, then 18-digit CN ID before shorter numbers/cards.
-	replace(reSecret, "SECRET", nil)
-	replace(reEmail, "EMAIL", nil)
-	replace(reCNID, "CN_ID", validCNID)
-	replace(reSSN, "SSN", validSSN)
-	replace(reCard, "CARD", validCard)
-	replace(reCNPhone, "CN_PHONE", nil)
+	changed := false
+	// Order matters: emails before secrets so secrets inside emails mask as one unit without nested tokens; then 18-digit CN ID before shorter numbers/cards.
+	if hints&hintEmail != 0 {
+		if ns, c := replaceAllMatches(s, reEmail, "EMAIL", sess, nil); c {
+			s = ns
+			changed = true
+		}
+	}
+	if hints&hintSecret != 0 {
+		if ns, c := replaceAllMatches(s, reSecret, "SECRET", sess, nil); c {
+			s = ns
+			changed = true
+		}
+	}
+	if hints&hintCNID != 0 {
+		if ns, c := replaceAllMatches(s, reCNID, "CN_ID", sess, validCNID); c {
+			s = ns
+			changed = true
+		}
+	}
+	if hints&hintSSN != 0 {
+		if ns, c := replaceAllMatches(s, reSSN, "SSN", sess, validSSN); c {
+			s = ns
+			changed = true
+		}
+	}
+	if hints&hintCard != 0 {
+		if ns, c := replaceCardMatches(s, sess); c {
+			s = ns
+			changed = true
+		}
+	}
+	if hints&hintPhone != 0 {
+		if ns, c := replaceAllMatches(s, reCNPhone, "CN_PHONE", sess, nil); c {
+			s = ns
+			changed = true
+		}
+	}
 	return s, changed
 }
 
@@ -98,9 +414,14 @@ func validCard(s string) bool {
 	var digits [20]int
 	n := 0
 	allSame := true
+	var sep byte
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c == ' ' || c == '-' {
+			if sep != 0 && sep != c {
+				return false
+			}
+			sep = c
 			continue
 		}
 		if c < '0' || c > '9' || n >= 19 {
@@ -140,6 +461,9 @@ func validCard(s string) bool {
 // Skips historical thinking/reasoning blocks to preserve cryptographic thinking signatures.
 func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, bool) {
 	if sess == nil || len(body) == 0 {
+		return body, false
+	}
+	if !scanRawBodyPIICandidates(body) {
 		return body, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
@@ -290,6 +614,45 @@ func isExclusivelyFoldedType(m map[string]any, skipTypes ...string) bool {
 	return found
 }
 
+func hasFoldedType(m map[string]any, wantTypes ...string) bool {
+	for k, v := range m {
+		if !strings.EqualFold(k, "type") {
+			continue
+		}
+		s, ok := v.(string)
+		if !ok {
+			continue
+		}
+		for _, want := range wantTypes {
+			if strings.EqualFold(s, want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func maskAnthropicDocumentSource(src map[string]any, sess *Session) (map[string]any, bool) {
+	changed := false
+	for sk, sv := range src {
+		switch {
+		case strings.EqualFold(sk, "data"):
+			if txt, ok := sv.(string); ok {
+				if nt, c := MaskText(txt, sess); c {
+					src[sk] = nt
+					changed = true
+				}
+			}
+		case strings.EqualFold(sk, "content"):
+			if nc, c := maskAnthropicContent(sv, sess); c {
+				src[sk] = nc
+				changed = true
+			}
+		}
+	}
+	return src, changed
+}
+
 func maskAnthropicContent(v any, sess *Session) (any, bool) {
 	switch x := v.(type) {
 	case string:
@@ -325,6 +688,16 @@ func maskAnthropicContent(v any, sess *Session) (any, bool) {
 						blk[bk] = ni
 						x[i] = blk
 						changed = true
+					}
+				case strings.EqualFold(bk, "source"):
+					if src, ok := bv.(map[string]any); ok {
+						if (hasFoldedType(blk, "document") || hasFoldedType(src, "text")) && !isExclusivelyFoldedType(src, "base64", "url") {
+							if ns, c := maskAnthropicDocumentSource(src, sess); c {
+								blk[bk] = ns
+								x[i] = blk
+								changed = true
+							}
+						}
 					}
 				}
 			}
@@ -369,6 +742,8 @@ func maskResponsesInput(v any, sess *Session) (any, bool) {
 	switch x := v.(type) {
 	case string:
 		return MaskText(x, sess)
+	case map[string]any:
+		return maskResponsesInputItem(x, sess)
 	case []any:
 		changed := false
 		for i, item := range x {
@@ -376,37 +751,46 @@ func maskResponsesInput(v any, sess *Session) (any, bool) {
 			if !ok {
 				continue
 			}
-			if isExclusivelyFoldedType(m, "reasoning") {
-				continue
-			}
-			for mk, mv := range m {
-				switch {
-				case strings.EqualFold(mk, "arguments"):
-					if args, ok := mv.(string); ok {
-						if na, c := MaskText(args, sess); c {
-							m[mk] = na
-							x[i] = m
-							changed = true
-						}
-					}
-				case strings.EqualFold(mk, "output"):
-					if no, c := maskGenericContent(mv, sess); c {
-						m[mk] = no
-						x[i] = m
-						changed = true
-					}
-				case strings.EqualFold(mk, "content"):
-					if nc, c := maskGenericContent(mv, sess); c {
-						m[mk] = nc
-						x[i] = m
-						changed = true
-					}
-				}
+			if nm, c := maskResponsesInputItem(m, sess); c {
+				x[i] = nm
+				changed = true
 			}
 		}
 		return x, changed
 	}
 	return v, false
+}
+
+func maskResponsesInputItem(m map[string]any, sess *Session) (map[string]any, bool) {
+	if isExclusivelyFoldedType(m, "reasoning") {
+		return m, false
+	}
+	changed := false
+	for mk, mv := range m {
+		switch {
+		case strings.EqualFold(mk, "arguments"):
+			if na, c := maskJSONStrings(mv, sess); c {
+				m[mk] = na
+				changed = true
+			}
+		case strings.EqualFold(mk, "input"):
+			if ni, c := maskJSONStrings(mv, sess); c {
+				m[mk] = ni
+				changed = true
+			}
+		case strings.EqualFold(mk, "output"):
+			if no, c := maskGenericContent(mv, sess); c {
+				m[mk] = no
+				changed = true
+			}
+		case strings.EqualFold(mk, "content"):
+			if nc, c := maskGenericContent(mv, sess); c {
+				m[mk] = nc
+				changed = true
+			}
+		}
+	}
+	return m, changed
 }
 
 func maskJSONStrings(v any, sess *Session) (any, bool) {

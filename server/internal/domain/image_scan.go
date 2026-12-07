@@ -62,8 +62,6 @@ func EffectiveScanPolicy(platform ImageBuildSettings, tenant ImagePolicy) ScanPo
 	}
 }
 
-var ErrPolicyBelowFloor = errors.New("image policy is looser than the platform floor")
-
 type PolicyFloorViolation struct {
 	Field string
 	Floor any

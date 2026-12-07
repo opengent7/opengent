@@ -152,11 +152,8 @@ type DailyUsage struct {
 const MaxUsageDays = 90
 
 func (s *UsageService) Daily(ctx context.Context, days int, tz, projectID string, now time.Time) ([]DailyUsage, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.UsageRead)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.UsageRead); err != nil {
 		return nil, err
 	}
 	if days == 0 {
@@ -181,7 +178,7 @@ func (s *UsageService) Daily(ctx context.Context, days int, tz, projectID string
 		out[i].Date = time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
 		index[out[i].Date.Format(time.DateOnly)] = i
 	}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		if projectID != "" {
 			if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
 				return err

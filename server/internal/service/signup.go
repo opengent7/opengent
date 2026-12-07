@@ -24,7 +24,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -262,44 +261,27 @@ func (s *SignupService) provision(ctx context.Context, q *sqlc.Queries, r sqlc.S
 	})
 }
 
-type SignupPage struct {
-	Items         []SignupRequestView
-	NextPageToken string
-}
+type SignupPage = Page[SignupRequestView]
 
 func (s *SignupService) List(ctx context.Context, status string, pageSize int, pageToken string) (*SignupPage, error) {
 	if err := s.platform(ctx); err != nil {
 		return nil, err
 	}
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	at, id, err := cursorArgs(cur)
+	at, id, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
 	var rows []sqlc.SignupRequest
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		rows, err = q.ListSignupRequests(ctx, sqlc.ListSignupRequestsParams{
-			Status: optText(status), BeforeCreatedAt: at, BeforeID: id, PageLimit: int32(size + 1), //nolint:gosec // 已限制范围
+			Status: optText(status), BeforeCreatedAt: at, BeforeID: id, PageLimit: pageLimit(size),
 		})
 		return err
 	}); err != nil {
 		return nil, fmt.Errorf("list signup requests: %w", err)
 	}
-	page := &SignupPage{}
-	if len(rows) > size {
-		rows = rows[:size]
-		last := rows[size-1]
-		page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
-	}
-	page.Items = make([]SignupRequestView, 0, len(rows))
-	for _, r := range rows {
-		page.Items = append(page.Items, newSignupRequestView(r))
-	}
-	return page, nil
+	page := buildPage(rows, size, func(r sqlc.SignupRequest) (time.Time, string) { return r.CreatedAt.Time, r.ID }, newSignupRequestView)
+	return &page, nil
 }
 
 func (s *SignupService) Approve(ctx context.Context, requestID string) (SignupRequestView, error) {
@@ -330,11 +312,8 @@ func (s *SignupService) decide(ctx context.Context, requestID string, approve bo
 	var out sqlc.SignupRequest
 	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		r, err := q.GetSignupRequest(ctx, requestID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("signup request")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "signup request")
 		}
 		if r.Status != SignupPendingApproval {
 			return errs.New(errs.CodeInvalidState, "the request is not waiting for approval").WithDetails(map[string]any{"status": r.Status})

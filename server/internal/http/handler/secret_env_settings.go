@@ -17,10 +17,9 @@ func (a *API) GetSecretEnvSettings(ctx context.Context, _ gen.GetSecretEnvSettin
 }
 
 func (a *API) UpdateSecretEnvSettings(ctx context.Context, req gen.UpdateSecretEnvSettingsRequestObject) (gen.UpdateSecretEnvSettingsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	s, err := a.Platform.UpdateSecretEnvSettings(ctx, domain.SecretEnvSettings{BindableT3CodeEnvNames: req.Body.BindableT3codeEnvNames})
+	s, err := requireBody(req.Body, func(b *gen.UpdateSecretEnvSettingsJSONRequestBody) (domain.SecretEnvSettings, error) {
+		return a.Platform.UpdateSecretEnvSettings(ctx, domain.SecretEnvSettings{BindableT3CodeEnvNames: b.BindableT3codeEnvNames})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -28,9 +27,5 @@ func (a *API) UpdateSecretEnvSettings(ctx context.Context, req gen.UpdateSecretE
 }
 
 func secretEnvSettingsDTO(s domain.SecretEnvSettings) gen.SecretEnvSettings {
-	names := s.BindableT3CodeEnvNames
-	if names == nil {
-		names = []string{}
-	}
-	return gen.SecretEnvSettings{BindableT3codeEnvNames: names, Candidates: slices.Clone(domain.BindableT3EnvCandidates)}
+	return gen.SecretEnvSettings{BindableT3codeEnvNames: nonNil(s.BindableT3CodeEnvNames), Candidates: slices.Clone(domain.BindableT3EnvCandidates)}
 }

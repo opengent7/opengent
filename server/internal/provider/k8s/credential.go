@@ -19,6 +19,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/opengent7/opengent/server/internal/egress"
+	"github.com/opengent7/opengent/server/internal/secret"
 )
 
 //go:embed crd/opengent.io_agentinstances.yaml
@@ -117,11 +118,7 @@ func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 	cfg.Dial = (&egress.GuardedDialer{Dialer: net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}}).DialContext
 	cfg.Timeout = 15 * time.Second
 	cfg.UserAgent = "opengent-platform"
-	last4 := cfg.BearerToken
-	if len(last4) > 4 {
-		last4 = last4[len(last4)-4:]
-	}
-	return &Parsed{Config: cfg, APIServer: cfg.Host, TokenLast4: last4, Insecure: cfg.Insecure}, nil
+	return &Parsed{Config: cfg, APIServer: cfg.Host, TokenLast4: secret.Last4(cfg.BearerToken), Insecure: cfg.Insecure}, nil
 }
 
 type Permission struct {

@@ -13,7 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
-	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -123,14 +122,11 @@ type MemberQuota struct {
 }
 
 func (s *QuotaService) tenantScope(ctx context.Context, action authz.TenantAction, fn func(q *sqlc.Queries, tenantID string, p authz.Principal) error) error {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, action)
 	if err != nil {
 		return err
 	}
-	if err := authz.CanTenant(p, action); err != nil {
-		return err
-	}
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		return fn(q, sc.TenantID, p)
 	}); err != nil {
 		return fmt.Errorf("quota: %w", err)
@@ -260,11 +256,8 @@ func (s *QuotaService) Member(ctx context.Context, userID string) (*MemberQuota,
 			return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": string(authz.QuotaManage)})
 		}
 		raw, err := q.GetMembershipQuota(ctx, sqlc.GetMembershipQuotaParams{TenantID: tenantID, UserID: userID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("member")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "member")
 		}
 		own, err := domain.ParseLimits(raw)
 		if err != nil {

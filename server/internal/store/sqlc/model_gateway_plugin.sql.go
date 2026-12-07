@@ -67,12 +67,9 @@ func (q *Queries) GetTenantModelGatewayPluginState(ctx context.Context, arg GetT
 }
 
 const listPlatformModelGatewayPlugins = `-- name: ListPlatformModelGatewayPlugins :many
-
 SELECT g.id, g.plugin_key, g.platform_status, g.tenant_default_status, g.allow_dedicated_management, g.updated_by, g.created_at, g.updated_at,
        (SELECT count(DISTINCT p.tenant_id) FROM model_gateway_providers p WHERE p.plugin_key = g.plugin_key)::bigint AS tenants_with_connections,
-       -- 申请了 dedicated 级别的连接数（关闭"允许专属管理"会让它们失去 dedicated 级别，PR E.5）
        (SELECT count(*) FROM model_gateway_providers p WHERE p.plugin_key = g.plugin_key AND p.management_scope = 'dedicated')::bigint AS dedicated_connections,
-       -- 取默认值的租户数（没有为该插件写过设置）：修改 tenant_default_status 会影响它们（第 91 项）
        (SELECT count(*) FROM tenants t WHERE t.status <> 'deleting'
           AND NOT EXISTS (SELECT 1 FROM tenant_model_gateway_plugins s WHERE s.tenant_id = t.id AND s.plugin_id = g.id))::bigint AS tenants_using_default
 FROM model_gateway_plugins g
@@ -93,10 +90,7 @@ type ListPlatformModelGatewayPluginsRow struct {
 	TenantsUsingDefault      int64
 }
 
-// 模型网关插件目录（plan-model-gateway-plugins.md §6.1、§8）：平台允许 / 禁止（model_gateway_plugins，平台表）与租户启用状态
-// （tenant_model_gateway_plugins，租户表，RLS）。manifest 与摘要不在数据库中（modelgateway/catalog）。
 // scope: platform 超级管理员查看平台模型网关插件目录与跨租户连接计数。
-// 超级管理员的平台目录（平台作用域）：每个插件的平台状态、租户默认值，以及有该插件连接的租户数（禁止前评估影响）。
 func (q *Queries) ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPlatformModelGatewayPluginsRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformModelGatewayPlugins)
 	if err != nil {
@@ -143,7 +137,6 @@ type ListTenantModelGatewayPluginStatesRow struct {
 	TenantStatus             pgtype.Text
 }
 
-// 请求路由与连接写入使用的插件状态（每次请求查库：启停立即生效）。
 func (q *Queries) ListTenantModelGatewayPluginStates(ctx context.Context, tenantID string) ([]ListTenantModelGatewayPluginStatesRow, error) {
 	rows, err := q.db.Query(ctx, listTenantModelGatewayPluginStates, tenantID)
 	if err != nil {
@@ -192,7 +185,6 @@ type ListTenantModelGatewayPluginsRow struct {
 	ConnectionCount          int64
 }
 
-// 租户的插件目录：平台状态、租户的设置（没有设置时为空，取默认值）与本租户该插件的连接数。
 func (q *Queries) ListTenantModelGatewayPlugins(ctx context.Context, tenantID string) ([]ListTenantModelGatewayPluginsRow, error) {
 	rows, err := q.db.Query(ctx, listTenantModelGatewayPlugins, tenantID)
 	if err != nil {
@@ -260,7 +252,6 @@ type SetModelGatewayPluginDedicatedManagementParams struct {
 	ID                       string
 }
 
-// 超级管理员按插件允许 / 禁止专属后端级别的管理（PR E.5，默认禁止）。
 func (q *Queries) SetModelGatewayPluginDedicatedManagement(ctx context.Context, arg SetModelGatewayPluginDedicatedManagementParams) (ModelGatewayPlugin, error) {
 	row := q.db.QueryRow(ctx, setModelGatewayPluginDedicatedManagement, arg.AllowDedicatedManagement, arg.UpdatedBy, arg.ID)
 	var i ModelGatewayPlugin
@@ -319,7 +310,6 @@ type SetModelGatewayPluginTenantDefaultParams struct {
 	ID                  string
 }
 
-// 租户没有设置过时插件的状态（第 91 项，超级管理员）；已设置过的租户不受影响。
 func (q *Queries) SetModelGatewayPluginTenantDefault(ctx context.Context, arg SetModelGatewayPluginTenantDefaultParams) (ModelGatewayPlugin, error) {
 	row := q.db.QueryRow(ctx, setModelGatewayPluginTenantDefault, arg.TenantDefaultStatus, arg.UpdatedBy, arg.ID)
 	var i ModelGatewayPlugin

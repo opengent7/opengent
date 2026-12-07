@@ -13,21 +13,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type UsageService interface {
-	Daily(ctx context.Context, days int, tz, projectID string, now time.Time) ([]service.DailyUsage, error)
-	Report(ctx context.Context, in service.UsageReportInput, now time.Time) (*service.UsageReport, error)
-	ExportCSV(ctx context.Context, in service.UsageReportInput, now time.Time) ([]byte, *service.UsageReport, error)
-}
-
 func usageReportInput(groupBy string, from, to *openapi_types.Date, tz, projectID *string, pageSize *int, pageToken *string) service.UsageReportInput {
-	in := service.UsageReportInput{GroupBy: groupBy, TZ: deref(tz), ProjectID: deref(projectID), PageSize: deref(pageSize), PageToken: deref(pageToken)}
-	if from != nil {
-		in.From = from.Time
+	return service.UsageReportInput{
+		GroupBy: groupBy, From: optDateVal(from), To: optDateVal(to),
+		TZ: deref(tz), ProjectID: deref(projectID), PageSize: deref(pageSize), PageToken: deref(pageToken),
 	}
-	if to != nil {
-		in.To = to.Time
-	}
-	return in
 }
 
 func usageMetricsDTO(m service.UsageMetrics) gen.UsageMetrics {
@@ -48,13 +38,12 @@ func (a *API) GetUsageReport(ctx context.Context, req gen.GetUsageReportRequestO
 	if err != nil {
 		return nil, err
 	}
-	items := make([]gen.UsageReportRow, 0, len(r.Items))
-	for _, row := range r.Items {
-		items = append(items, gen.UsageReportRow{Key: row.Key, Label: row.Label, Metrics: usageMetricsDTO(row.Metrics)})
-	}
 	return gen.GetUsageReport200JSONResponse{
 		GroupBy: gen.UsageReportGroupBy(r.GroupBy), From: openapi_types.Date{Time: r.From}, To: openapi_types.Date{Time: r.To},
-		Tz: r.TZ, Items: items, Totals: usageMetricsDTO(r.Totals), NextPageToken: pageToken(&r.NextPageToken),
+		Tz: r.TZ, Totals: usageMetricsDTO(r.Totals), NextPageToken: optStr(r.NextPageToken),
+		Items: mapSlice(r.Items, func(row service.UsageReportRow) gen.UsageReportRow {
+			return gen.UsageReportRow{Key: row.Key, Label: row.Label, Metrics: usageMetricsDTO(row.Metrics)}
+		}),
 	}, nil
 }
 
@@ -81,20 +70,12 @@ func (a *API) GetDailyUsage(ctx context.Context, req gen.GetDailyUsageRequestObj
 }
 
 func dailyUsageSliceDTO(days []service.DailyUsage) []gen.DailyUsage {
-	out := make([]gen.DailyUsage, 0, len(days))
-	for _, d := range days {
-		wfc := d.WakeFailedCount
-		out = append(out, gen.DailyUsage{
-			Date:                   openapi_types.Date{Time: d.Date},
-			InstanceRunningSeconds: d.InstanceRunningSeconds,
-			VcpuSeconds:            d.VCPUSeconds,
-			MemoryGibSeconds:       d.MemoryGiBSeconds,
-			StorageGibHours:        d.StorageGiBHours,
-			WakeCount:              d.WakeCount,
-			WakeDurationMs:         d.WakeDurationMS,
-			WakeDurationCount:      d.WakeDurationCount,
-			WakeFailedCount:        &wfc,
-		})
-	}
-	return out
+	return mapSlice(days, func(d service.DailyUsage) gen.DailyUsage {
+		return gen.DailyUsage{
+			Date: openapi_types.Date{Time: d.Date}, InstanceRunningSeconds: d.InstanceRunningSeconds,
+			VcpuSeconds: d.VCPUSeconds, MemoryGibSeconds: d.MemoryGiBSeconds, StorageGibHours: d.StorageGiBHours,
+			WakeCount: d.WakeCount, WakeDurationMs: d.WakeDurationMS, WakeDurationCount: d.WakeDurationCount,
+			WakeFailedCount: ptr(d.WakeFailedCount),
+		}
+	})
 }

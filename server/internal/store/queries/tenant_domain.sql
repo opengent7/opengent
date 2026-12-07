@@ -30,7 +30,6 @@ FOR SHARE;
 
 -- name: GetSSORoute :one
 -- scope: public 登录页按已验证邮箱域名发现租户 SSO 入口。
--- Anonymous login discovery needs an explicit platform scope, like GetTenantBySlug in SSO.loadEnabled.
 -- The domain is globally unique once verified; return no private tenant configuration.
 SELECT t.slug AS tenant_slug, d.require_sso FROM tenant_domains d
 JOIN tenants t ON t.id = d.tenant_id

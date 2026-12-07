@@ -95,7 +95,6 @@ type GetActiveApiTokenUserRow struct {
 	MustChangePassword bool
 }
 
-// 认证时调用：Token 有效（未吊销、未过期）且用户存在。
 func (q *Queries) GetActiveApiTokenUser(ctx context.Context, arg GetActiveApiTokenUserParams) (GetActiveApiTokenUserRow, error) {
 	row := q.db.QueryRow(ctx, getActiveApiTokenUser, arg.TokenHash, arg.Now)
 	var i GetActiveApiTokenUserRow
@@ -123,7 +122,6 @@ type ListUserApiTokensParams struct {
 	Now    pgtype.Timestamptz
 }
 
-// 用户有效（未吊销、未过期）的 API Token。
 func (q *Queries) ListUserApiTokens(ctx context.Context, arg ListUserApiTokensParams) ([]ApiToken, error) {
 	rows, err := q.db.Query(ctx, listUserApiTokens, arg.UserID, arg.Now)
 	if err != nil {
@@ -173,16 +171,6 @@ func (q *Queries) RevokeApiToken(ctx context.Context, arg RevokeApiTokenParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const revokeUserApiTokens = `-- name: RevokeUserApiTokens :exec
-UPDATE api_tokens SET revoked_at = now(), updated_at = now() WHERE user_id = $1 AND revoked_at IS NULL
-`
-
-// 账号停用时吊销该用户的全部 API Token。
-func (q *Queries) RevokeUserApiTokens(ctx context.Context, userID string) error {
-	_, err := q.db.Exec(ctx, revokeUserApiTokens, userID)
-	return err
 }
 
 const touchApiToken = `-- name: TouchApiToken :exec

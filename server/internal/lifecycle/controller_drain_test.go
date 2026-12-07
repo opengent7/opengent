@@ -22,13 +22,25 @@ import (
 )
 
 type phaseStore struct {
-	phases         []string
-	attempts       int32
-	phaseAttempts  int32
-	withdraw       string
-	withdrawMsg    string
-	waitingReasons []string
-	finishedCode   string
+	phases           []string
+	attempts         int32
+	phaseAttempts    int32
+	withdraw         string
+	withdrawMsg      string
+	waitingReasons   []string
+	finishedCode     string
+	hasEnsureHistory bool
+}
+
+type boolScanRow struct{ val bool }
+
+func (r boolScanRow) Scan(dest ...any) error {
+	if len(dest) > 0 {
+		if p, ok := dest[0].(*bool); ok {
+			*p = r.val
+		}
+	}
+	return nil
 }
 
 type commandScanRow struct {
@@ -97,6 +109,8 @@ func (s *phaseStore) QueryRow(_ context.Context, query string, args ...any) pgx.
 		return commandScanRow{id: id, tenantID: tenantID, attempts: s.attempts, phaseAttempts: s.phaseAttempts}
 	case strings.Contains(query, "GetInstanceNodeFenceSeq"):
 		return reliabilityRow{err: pgx.ErrNoRows}
+	case strings.Contains(query, "InstanceHasEnsureHistory"):
+		return boolScanRow{val: s.hasEnsureHistory}
 	case strings.Contains(query, "WithdrawOperation") && len(args) >= 2:
 		s.phases = append(s.phases, phaseStop)
 		s.phaseAttempts = 0

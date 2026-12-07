@@ -16,7 +16,6 @@ type Querier interface {
 	AddInstanceSecretBinding(ctx context.Context, arg AddInstanceSecretBindingParams) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
-	// 进行中的阶段变化（preparing → building → scanning → publishing），由 domain.NextBuildStatus 判定合法后写入。
 	AdvanceImageBuild(ctx context.Context, arg AdvanceImageBuildParams) (CustomImageBuild, error)
 	// 按同步版本单调推进实例的 capability_sync_revision 与被跳过 Gateway MCP 集合（含空集合），拒绝乱序旧响应回写或操作重启标记（D-126）。
 	AdvanceInstanceCapabilitySync(ctx context.Context, arg AdvanceInstanceCapabilitySyncParams) (int64, error)
@@ -28,20 +27,16 @@ type Querier interface {
 	// 原子递增 attempts（同步更新 max_dispatched_attempt）并刷新 phase_started_at，分配全新 AttemptID 补发 Stop，
 	// 绝不复用旧 AttemptID（避免后续补发被拒返回 STOP_NOT_DISPATCHED 误清首次未决尝试的 unacked_stop_attempt，D-126）。
 	AdvanceOperationAwaitAttempt(ctx context.Context, arg AdvanceOperationAwaitAttemptParams) (int32, error)
-	// 摘要是否仍被任何制品记录引用（任何状态）。
 	AgentArtifactObjectReferenced(ctx context.Context, digest string) (bool, error)
 	// 在当前事务内显式放行把 gateway_v1 远程 MCP 配置切回直连模式（配合数据库触发器防御旧版副本静默覆盖，D-126）。
 	AllowMcpGatewayDowngrade(ctx context.Context) error
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
-	// 回收完成：释放放置，记录回收快照；保留期截止时间在开始回收时按策略写入（SetArchiveExpiry）。
 	ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error)
-	// 上游已没有该模型时自动停用目录条目（只处理仍启用的条目）。
 	AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisableModelCatalogEntryParams) (ModelCatalogEntry, error)
 	// 下发节点 / Provider 指令前推进阶段并按 GREATEST(attempts, max_dispatched_attempt) + 1 递增命令序号：
 	// 即使上一版本副本在 restart / HOST_FIREWALL_UNHEALTHY 路径把 attempts 重置为 0，也不会复用已下发过的序号。
 	BeginOperationCommand(ctx context.Context, arg BeginOperationCommandParams) (Operation, error)
 	ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRolloutParams) (RuntimeRollout, error)
-	// 领取一个等待拉取（或租约已过期）的制品，加租约并计数。
 	ClaimAgentArtifact(ctx context.Context, arg ClaimAgentArtifactParams) (AgentArtifact, error)
 	// 在实例行锁事务内原子声明释放持有者所有权（标记 release_requested_at、清除非活跃重启绑定并写入唯一 release_token），
 	// 既阻止迟到同步提交 OpRestart，也防止早先迟到的 204 误删新一轮补偿记录（D-126）。
@@ -50,17 +45,12 @@ type Querier interface {
 	ClaimCapabilityDrainHolderForRestart(ctx context.Context, arg ClaimCapabilityDrainHolderForRestartParams) (int64, error)
 	// 派发：排队中的构建进入 preparing 并记录构建机与截止时间；并发派发时后到者得到 no rows。
 	ClaimImageBuild(ctx context.Context, arg ClaimImageBuildParams) (CustomImageBuild, error)
-	// 确定实例沙箱使用的平台入口：已记录时沿用（暂停后恢复、重新拉起同一实例），否则记录给定的入口（目标当前的入口）。
 	ClaimInstancePlatformEntry(ctx context.Context, arg ClaimInstancePlatformEntryParams) (string, error)
-	// 沙箱实例的管理开关（D-084，确认事项 106、117、137、145）。
-	// 记录实例当前沙箱运行的镜像与 Runtime 版本（第 145 项）：在沙箱目标上 Ensure 成功后调用；已有记录时不变（沙箱只在创建时
-	// 确定镜像，之后的启动只恢复它），重建与回收清除放置时清空。不是沙箱目标时不记录。
 	ClaimInstanceSandboxImage(ctx context.Context, arg ClaimInstanceSandboxImageParams) error
 	// 新版 worker 接手上一版本创建或推进过的操作时同步本阶段重试计数并写入协议版本 2，交接后转入专用 River 队列只由新版推进。
 	ClaimOperationV2(ctx context.Context, arg ClaimOperationV2Params) (Operation, error)
 	// 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
 	ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error)
-	// 对象重新被引用：清除回收标记。
 	ClearAgentArtifactObjectMark(ctx context.Context, sha256 string) error
 	// 仅当未决记录恰好对应本次明确证明未受理的尝试序号（unacked_stop_attempt = attempt）时清零，
 	// 绝不因后续尝试被拒而抹去更早未决尝试的不确定性（D-126）。
@@ -68,26 +58,17 @@ type Querier interface {
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
 	ClearDuplicateImageBuildTagsForWinner(ctx context.Context, arg ClearDuplicateImageBuildTagsForWinnerParams) error
-	// 开始恢复归档的实例：不再适用保留期（回收快照保留为普通快照）。
 	ClearInstanceArchive(ctx context.Context, arg ClearInstanceArchiveParams) error
-	// 自动能力重启在停机前因活跃回合或排空未收敛而延期时清空未执行的重启计时，避免消耗 24 小时冷却额度（D-126）。
+	// 自动能力重启因活跃回合或排空未收敛而延期时清空未执行的重启计时，避免消耗 24 小时冷却额度。
 	ClearInstanceCapabilityPlatformRestarted(ctx context.Context, arg ClearInstanceCapabilityPlatformRestartedParams) error
-	// 启动类操作完成或能力热同步不再报告需要重启时清空能力重启标记。
 	ClearInstanceCapabilityRestartRequired(ctx context.Context, arg ClearInstanceCapabilityRestartRequiredParams) error
-	// 出站策略重新下发成功后清除警告（没有警告时不改动）。
 	ClearInstanceEgressWarning(ctx context.Context, arg ClearInstanceEgressWarningParams) error
-	// 启动类操作完成或 Runtime Agent 不再报告需要重启时清空标记。
 	ClearInstanceModelRestartRequired(ctx context.Context, arg ClearInstanceModelRestartRequiredParams) error
-	// 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。新沙箱按目标当前的平台入口
-	// 创建（platform_entry 清空，D-080）；新沙箱创建时重新记录它运行的镜像（sandbox_image，第 145 项）。
 	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
-	// 发起新的重建或重建成功时清除（没有时不改动）。
 	ClearInstanceRebuildWarning(ctx context.Context, arg ClearInstanceRebuildWarningParams) error
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
-	// 关闭 model_provider_auto_test 时清除本租户全部测试结果。
 	ClearModelProviderTests(ctx context.Context, tenantID string) error
 	ClearSupersededImageBuildTags(ctx context.Context, arg ClearSupersededImageBuildTagsParams) error
-	// 中继证书已签发（在线续期或 opengent-server relay sign）：结束该中继未结束的申请。
 	CloseRelayCertRenewals(ctx context.Context, arg CloseRelayCertRenewalsParams) (int64, error)
 	// 拉取成功：只更新本次领取的记录（租约仍由本任务持有）。
 	CompleteAgentArtifact(ctx context.Context, arg CompleteAgentArtifactParams) (AgentArtifact, error)
@@ -96,63 +77,43 @@ type Querier interface {
 	CompleteInstanceRecovery(ctx context.Context, arg CompleteInstanceRecoveryParams) (int64, error)
 	CompleteSnapshot(ctx context.Context, arg CompleteSnapshotParams) (Snapshot, error)
 	CompleteSnapshotV2(ctx context.Context, arg CompleteSnapshotV2Params) (Snapshot, error)
-	// Gateway 兑换票据：原子地标记为已使用，并绑定租户与实例，只有未使用且未过期的票据成功。
 	ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTicketParams) (ConsumeGatewayTicketRow, error)
-	// 一次性：取出即删除。
 	ConsumeOIDCLoginState(ctx context.Context, arg ConsumeOIDCLoginStateParams) (OidcLoginState, error)
 	ConsumeOIDCVerification(ctx context.Context, arg ConsumeOIDCVerificationParams) (OidcEmailVerification, error)
 	// scope: platform 构建派发任务跨租户统计各租户进行中的构建数。
-	// 平台作用域：各租户进行中（已派发）的构建数。
 	CountActiveImageBuildsByTenant(ctx context.Context) ([]CountActiveImageBuildsByTenantRow, error)
-	// 路由组各发布版本仍有效的 continuation 绑定数（第 189 项，只有计数）：之后带 previous_response_id 的请求仍按这些版本路由。
 	CountActiveModelContinuationsByRevision(ctx context.Context, arg CountActiveModelContinuationsByRevisionParams) ([]CountActiveModelContinuationsByRevisionRow, error)
-	// 成员在租户内未吊销、未过期的 Key 数（签发上限）。
 	CountActiveModelVirtualKeys(ctx context.Context, arg CountActiveModelVirtualKeysParams) (int64, error)
 	// 服务账号不计入（"至少保留一个有效租户管理员"指人类成员）。
 	CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error)
-	// 引用该密钥的 MCP Server 与 Agent 插件数（被引用的密钥不能撤销）。
 	CountCapabilitiesUsingSecret(ctx context.Context, arg CountCapabilitiesUsingSecretParams) (int32, error)
-	// 当前使用或待切换到该镜像的实例数（删除镜像前检查）。
 	CountCustomImageInstances(ctx context.Context, arg CountCustomImageInstancesParams) (int64, error)
 	CountCustomImages(ctx context.Context, tenantID string) (int64, error)
-	// 与 ListEgressRequests 相同筛选条件的总数（include_total）。
 	CountEgressRequests(ctx context.Context, arg CountEgressRequestsParams) (int64, error)
 	CountInstanceClasses(ctx context.Context, tenantID string) (int64, error)
-	// 租户实例按状态计数（Admin Web 概览），不含已清除。
 	CountInstancesByState(ctx context.Context, tenantID string) ([]CountInstancesByStateRow, error)
 	// 同一产物仍被其他未回收的构建引用（重新扫描的构建与源构建共用 manifest）时不删除 manifest。
 	CountLiveBuildsWithImageRef(ctx context.Context, arg CountLiveBuildsWithImageRefParams) (int64, error)
 	// scope: platform 资源池机器上是各使用者租户的实例。
-	// 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
 	CountLiveInstancesOnTarget(ctx context.Context, targetID pgtype.Text) (int64, error)
 	CountModelGatewayPolicies(ctx context.Context, tenantID string) (int64, error)
-	// 项目自用镜像数（项目级配额 custom_images）。
 	CountProjectCustomImages(ctx context.Context, arg CountProjectCustomImagesParams) (int64, error)
-	// 删除项目要求项目内没有实例（已清除的除外，需求文档 §6.8.5）。
 	CountProjectInstances(ctx context.Context, arg CountProjectInstancesParams) (int64, error)
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
 	CountProvidersUsingSecret(ctx context.Context, arg CountProvidersUsingSecretParams) (int64, error)
 	// scope: platform 计划内重启按目标限制并发，跨租户。
-	// 各目标上正在重启的实例数（M7-5：计划内重启按目标限制并发，避免同时重启大批实例）。跨租户，只在平台作用域中调用。
 	CountRestartingInstancesByTarget(ctx context.Context, targetIds []string) ([]CountRestartingInstancesByTargetRow, error)
 	CountRunningSSHInstalls(ctx context.Context, arg CountRunningSSHInstallsParams) (int64, error)
 	CountServiceAccounts(ctx context.Context, tenantID string) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
-	// 沙箱目标上占用计算资源的实例数（并发限额，M2 U5）。
 	CountTargetInstances(ctx context.Context, arg CountTargetInstancesParams) (int64, error)
-	// 目标上仍使用另一个平台入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口；已归档与清除的实例没有沙箱）。
 	CountTargetInstancesOnOtherEntry(ctx context.Context, arg CountTargetInstancesOnOtherEntryParams) (int64, error)
-	// 目标上尚未清除的实例数（修改沙箱驱动、托管方式或寻址选项前检查）。
 	CountTargetLiveInstances(ctx context.Context, arg CountTargetLiveInstancesParams) (int64, error)
 	CountTargetNodes(ctx context.Context, arg CountTargetNodesParams) (int64, error)
-	// 目标上原生出站策略未能下发的实例数（M7-6，机器详情展示）。
 	CountTargetPlatformEgressPending(ctx context.Context, arg CountTargetPlatformEgressPendingParams) (int64, error)
-	// 校验项目 ID 都属于本租户。
 	CountTenantProjects(ctx context.Context, arg CountTenantProjectsParams) (int64, error)
-	// 给定 ID 中属于本租户的路由组数（签发时校验路由组限制）。
 	CountTenantRouteGroups(ctx context.Context, arg CountTenantRouteGroupsParams) (int64, error)
-	// 超级管理员的租户列表总数，筛选条件与 ListTenants 相同。
 	CountTenants(ctx context.Context, arg CountTenantsParams) (int64, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
@@ -164,42 +125,32 @@ type Querier interface {
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateBrandAsset(ctx context.Context, arg CreateBrandAssetParams) (CreateBrandAssetRow, error)
 	CreateBreakGlassGrant(ctx context.Context, arg CreateBreakGlassGrantParams) (BreakGlassGrant, error)
-	// 自定义镜像（PRD §9.6，D-081，plan-custom-images.md CI1）：镜像定义、不可变修订与构建记录。
 	CreateCustomImage(ctx context.Context, arg CreateCustomImageParams) (CustomImage, error)
-	// 重新扫描（trigger = rescan）带源构建与其产物；其他构建 source_build_id 为空、image_ref 为空串。
 	CreateCustomImageBuild(ctx context.Context, arg CreateCustomImageBuildParams) (CustomImageBuild, error)
 	CreateCustomImageRevision(ctx context.Context, arg CreateCustomImageRevisionParams) (CustomImageRevision, error)
 	CreateDesktopRelease(ctx context.Context, arg CreateDesktopReleaseParams) (DesktopRelease, error)
 	CreateEgressRequest(ctx context.Context, arg CreateEgressRequestParams) (EgressRuleRequest, error)
 	CreateEgressRule(ctx context.Context, arg CreateEgressRuleParams) (EgressRule, error)
-	// Gateway 一次性票据（M1a 任务 C3）。
 	CreateGatewayTicket(ctx context.Context, arg CreateGatewayTicketParams) error
 	CreateHTTPIdempotency(ctx context.Context, arg CreateHTTPIdempotencyParams) (int64, error)
-	// 镜像验证（自定义镜像 CI4，D-070 泛化）：用构建产物建验证实例；租户与验证设置快照在 report.settings 中。
 	CreateImageVerification(ctx context.Context, arg CreateImageVerificationParams) (RuntimeVerification, error)
-	// custom_image_id / custom_image_build_id 只在实例使用自定义镜像的构建产物时设置（CI4 的验证实例；CI5 的成员实例）。
 	CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error)
 	CreateInstanceClass(ctx context.Context, arg CreateInstanceClassParams) (InstanceClass, error)
-	// 实例主动隧道（需求文档 §8.8.3；M2 U3）。兑换与连接校验在注册服务与 Tunnel Hub 中进行，没有租户上下文，使用平台作用域；
-	// 签发在生命周期控制器中进行（租户作用域）。
 	CreateInstanceTunnelToken(ctx context.Context, arg CreateInstanceTunnelTokenParams) (InstanceTunnelToken, error)
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (TenantInvitation, error)
 	CreateMcpServer(ctx context.Context, arg CreateMcpServerParams) (McpServer, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
 	CreateModelCatalogEntry(ctx context.Context, arg CreateModelCatalogEntryParams) (ModelCatalogEntry, error)
-	// 模型网关有状态 continuation 的绑定（plan-model-gateway-plugins.md §5.2，D-085）。所有查询都带 tenant_id，只保存与比较响应 ID 的哈希。
-	// 登记一次可被继续的回复。同一响应 ID 已有绑定时不改写（上游不应重复使用响应 ID；先登记者有效，其他调用方查不到它）。
+	// 同一响应 ID 已有绑定时不改写（先登记者有效，防止其他调用方覆盖）。
 	CreateModelContinuationBinding(ctx context.Context, arg CreateModelContinuationBindingParams) (int64, error)
 	CreateModelGatewayAccount(ctx context.Context, arg CreateModelGatewayAccountParams) (ModelGatewayAccount, error)
-	// 登记一个托管对象；序号由 NextModelGatewayManagedRefSeq 在同一事务中取得（同一连接同时只有一个进行中的操作，唯一约束兜底）。
+	// 序号在同事务内取自 NextModelGatewayManagedRefSeq（单连接单操作互斥，唯一约束兜底）。
 	CreateModelGatewayManagedRef(ctx context.Context, arg CreateModelGatewayManagedRefParams) (ModelGatewayManagedRef, error)
-	// 托管轮换推理 Key（plan-model-gateway-plugins.md §6.1.1，PR E.7）：外部连接的异步操作与托管对象。所有查询都带 tenant_id。
 	CreateModelGatewayOperation(ctx context.Context, arg CreateModelGatewayOperationParams) (ModelGatewayOperation, error)
 	CreateModelGatewayPolicy(ctx context.Context, arg CreateModelGatewayPolicyParams) (ModelGatewayPolicy, error)
 	CreateModelGatewayProvider(ctx context.Context, arg CreateModelGatewayProviderParams) (ModelGatewayProvider, error)
-	// 模型网关用途的租户级 api_key 密钥（只经模型网关接口维护，密钥接口看不到）。
 	CreateModelGatewaySecret(ctx context.Context, arg CreateModelGatewaySecretParams) (Secret, error)
-	// 兼容期同时写 api_key_enc；上一版本仍从该列读取，后续版本再删除（G4）。
+	// 兼容期双写 api_key_enc，保持与上一版本的回退兼容。
 	CreateModelProvider(ctx context.Context, arg CreateModelProviderParams) (ModelProvider, error)
 	CreateModelRouteGroup(ctx context.Context, arg CreateModelRouteGroupParams) (ModelRouteGroup, error)
 	CreateModelRouteMember(ctx context.Context, arg CreateModelRouteMemberParams) error
@@ -222,16 +173,12 @@ type Querier interface {
 	CreateRuntimeVerification(ctx context.Context, arg CreateRuntimeVerificationParams) (RuntimeVerification, error)
 	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
 	CreateSSHInstall(ctx context.Context, arg CreateSSHInstallParams) (TargetSshInstall, error)
-	// 三作用域密钥（M1b G4，需求文档 §6.5）。value_enc 只在下发实例配置时读取。
 	CreateSecret(ctx context.Context, arg CreateSecretParams) (Secret, error)
 	CreateServiceAccount(ctx context.Context, arg CreateServiceAccountParams) (ServiceAccount, error)
-	// 服务账号对应的用户记录：没有密码，不能登录；邮箱使用保留域名 .invalid，不会与真实邮箱冲突。
 	CreateServiceAccountUser(ctx context.Context, arg CreateServiceAccountUserParams) error
 	CreateSignupRequest(ctx context.Context, arg CreateSignupRequestParams) (SignupRequest, error)
-	// Skill、MCP 与 Agent 插件（M1b S1，需求文档 §9.8）。版本列表不读取包内容（content）。
 	CreateSkill(ctx context.Context, arg CreateSkillParams) (Skill, error)
 	CreateSkillVersion(ctx context.Context, arg CreateSkillVersionParams) (CreateSkillVersionRow, error)
-	// 实例快照（需求文档 §5.3.7；M2 S2）。
 	CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) (Snapshot, error)
 	CreateSnapshotPack(ctx context.Context, arg CreateSnapshotPackParams) error
 	// 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；零行表示 pack 不可引用。
@@ -241,16 +188,12 @@ type Querier interface {
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateTenantDomain(ctx context.Context, arg CreateTenantDomainParams) (TenantDomain, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
-	// 各镜像的最新修订号与待审批修订数（列表视图）。
 	CustomImageRevisionSummaries(ctx context.Context, tenantID string) ([]CustomImageRevisionSummariesRow, error)
-	// 租户每日用量（概览趋势图）：按时区划分日期，可按项目筛选。
 	DailyUsage(ctx context.Context, arg DailyUsageParams) ([]DailyUsageRow, error)
 	DailyWakeDuration(ctx context.Context, arg DailyWakeDurationParams) ([]DailyWakeDurationRow, error)
 	DecideBreakGlassGrant(ctx context.Context, arg DecideBreakGlassGrantParams) (BreakGlassGrant, error)
 	DecideEgressRequest(ctx context.Context, arg DecideEgressRequestParams) (EgressRuleRequest, error)
-	// 超级管理员批准或驳回待确认的申请；不是 pending 时没有行。
 	DecideRelayCertRenewal(ctx context.Context, arg DecideRelayCertRenewalParams) (RelayCertRenewal, error)
-	// 自动能力重启在停机前检测到活跃回合、租约失效或排空未收敛而延期时，解除 restart_op_id 绑定并标记持有者待释放（D-126）。
 	DeferCapabilityRestartDrainHolder(ctx context.Context, arg DeferCapabilityRestartDrainHolderParams) error
 	// 当自动能力重启在确认停止前失败且不存在未决 Stop（unacked_stop_attempt = 0）时，解除 holder 绑定并标记待释放；
 	// 若仍存在结果未决的 Stop（unacked_stop_attempt > 0），保持原记录绑定绝不提前重开排空门闸（D-126）。
@@ -258,36 +201,28 @@ type Querier interface {
 	DeleteAgentArtifactHold(ctx context.Context, sha256 string) error
 	DeleteAgentPlugin(ctx context.Context, arg DeleteAgentPluginParams) (int64, error)
 	DeleteCapabilityAssignment(ctx context.Context, arg DeleteCapabilityAssignmentParams) error
-	// 在实例退出原启动轮次、收到 409 stale 或确认重启已接管后清除预写的排空持有者记录（D-126）。
 	DeleteCapabilityDrainHolder(ctx context.Context, arg DeleteCapabilityDrainHolderParams) error
 	// 仅当持有者当前的 release_token 与本次释放前声明的唯一令牌一致时才删除记录，
 	// 防止早先清扫迟到的 204 响应误删后续迟到 DrainFor 写入的新一轮补偿记录（D-126）。
 	DeleteCapabilityDrainHolderIfToken(ctx context.Context, arg DeleteCapabilityDrainHolderIfTokenParams) error
-	// 在自动能力重启完成或确认停止后清理仍绑定到该操作的排空持有者记录，避免残留阻断迁移回滚（D-126）。
 	DeleteCapabilityDrainHoldersByRestartOp(ctx context.Context, arg DeleteCapabilityDrainHoldersByRestartOpParams) error
-	// 删除条目时一并删除其下发方式与实例开关。
 	DeleteCapabilityReferences(ctx context.Context, arg DeleteCapabilityReferencesParams) error
 	DeleteCustomImage(ctx context.Context, arg DeleteCustomImageParams) (int64, error)
 	DeleteEgressRule(ctx context.Context, arg DeleteEgressRuleParams) (int64, error)
-	// 删除已过保留期、也没有回收标记的登记（对象已被引用或已不存在）。
 	DeleteExpiredAgentArtifactHolds(ctx context.Context, now pgtype.Timestamptz) (int64, error)
-	// 签发新票据时顺带清理本租户一小时前过期的票据。
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
 	DeleteExpiredHTTPIdempotency(ctx context.Context, arg DeleteExpiredHTTPIdempotencyParams) error
 	// scope: platform 定期清理过期的构建日志。
-	// 平台作用域的清扫：删除超过保留期的日志分块（每次一批）。
 	DeleteExpiredImageBuildLogs(ctx context.Context, arg DeleteExpiredImageBuildLogsParams) (int64, error)
 	DeleteExpiredOIDCLoginStates(ctx context.Context, arg DeleteExpiredOIDCLoginStatesParams) error
 	DeleteInstanceCapability(ctx context.Context, arg DeleteInstanceCapabilityParams) error
 	DeleteInstanceClass(ctx context.Context, arg DeleteInstanceClassParams) (int64, error)
 	DeleteInstancePlatformEgress(ctx context.Context, arg DeleteInstancePlatformEgressParams) error
 	DeleteInstanceSecretBindings(ctx context.Context, arg DeleteInstanceSecretBindingsParams) error
-	// 转移实例所有权时解除原所有者个人密钥的绑定。
 	DeleteInstanceUserSecretBindings(ctx context.Context, arg DeleteInstanceUserSecretBindingsParams) error
 	DeleteLifecyclePolicy(ctx context.Context, arg DeleteLifecyclePolicyParams) (int64, error)
 	DeleteMcpServer(ctx context.Context, arg DeleteMcpServerParams) (int64, error)
 	DeleteModelCatalogEntry(ctx context.Context, arg DeleteModelCatalogEntryParams) (int64, error)
-	// 连接改指向另一个后端（地址或隔离范围变化）或被删除时，明确终止它的 continuation（plan §5.2：不能用原连接 ID 静默指向另一个后端）。
 	DeleteModelContinuationBindingsForProvider(ctx context.Context, arg DeleteModelContinuationBindingsForProviderParams) (int64, error)
 	DeleteModelGatewayAccount(ctx context.Context, arg DeleteModelGatewayAccountParams) (int64, error)
 	DeleteModelGatewayPolicy(ctx context.Context, arg DeleteModelGatewayPolicyParams) (int64, error)
@@ -296,8 +231,7 @@ type Querier interface {
 	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
 	DeleteModelRouteGroup(ctx context.Context, arg DeleteModelRouteGroupParams) (int64, error)
 	DeleteModelRouteMembers(ctx context.Context, arg DeleteModelRouteMembersParams) error
-	// 汇总按小时整体重算：先删除该小时的全部汇总行，再写入新的合计（同一事务）。维度变化（例如升级后增加的路由组与费用口径）
-	// 不会留下旧行，重跑不放大。
+	// 按小时整删重算（同一事务），避免维度演进留下旧行或重跑放大。
 	DeleteModelUsageHour(ctx context.Context, arg DeleteModelUsageHourParams) (int64, error)
 	// 重算一个小时之前先删除它的标记（同一事务，在读取事件之前）。
 	DeleteModelUsageRollupMark(ctx context.Context, arg DeleteModelUsageRollupMarkParams) (int64, error)
@@ -319,62 +253,43 @@ type Querier interface {
 	DeleteTargetAssignments(ctx context.Context, arg DeleteTargetAssignmentsParams) error
 	// scope: platform 移除资源池节点时需跨租户检查是否仍有使用者租户的实例。
 	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
-	// 沙箱目标切换驱动或平台地址后清理旧的模板记录。
 	DeleteTargetSandboxTemplates(ctx context.Context, arg DeleteTargetSandboxTemplatesParams) error
 	DeleteTenant(ctx context.Context, id string) (int64, error)
 	DeleteTenantDomain(ctx context.Context, arg DeleteTenantDomainParams) (TenantDomain, error)
 	DeprecateCustomImage(ctx context.Context, arg DeprecateCustomImageParams) (CustomImage, error)
-	// 删除连接并删除托管 Key（delete_managed_keys，第 331 项）时，在删除后端 Key 之前停用连接：之后的发布不再包含它，新的托管轮换被拒绝；
-	// 删除连接失败时连接保持停用（当前 Key 可能已从后端删除），不会带着被删的 Key 继续承接流量。返回是否由启用变为停用。
+	// 删除外部托管 Key 前先停用连接，防止删除失败时仍携带已删 Key 承接流量。
 	DisableModelGatewayProviderForDeletion(ctx context.Context, arg DisableModelGatewayProviderForDeletionParams) (int64, error)
 	// scope: platform 用量汇总任务确定起点。
-	// 第一次汇总从最早的原始事件开始。
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	// 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
 	EmitInstanceEvent(ctx context.Context, arg EmitInstanceEventParams) error
 	EnsureModelGatewayProbeBucket(ctx context.Context, arg EnsureModelGatewayProbeBucketParams) error
 	// 实例就绪进入 running 时原子更新状态与环境 ID 运行标识，避免先发出携带上一次运行确认结果的中间事件。
 	EnterInstanceRunning(ctx context.Context, arg EnterInstanceRunningParams) (AgentInstance, error)
-	// 轮换：旧 Key 在给定时间失效（已更早过期的保持不变）。
 	ExpireApiTokenAt(ctx context.Context, arg ExpireApiTokenAtParams) (int64, error)
 	// scope: platform 定期把过期的受控访问授权标为过期。
-	// 回收（平台作用域）：生效中已到期的改为 expired；等待审批已超时的改为 denied（自动拒绝）。
 	ExpireBreakGlassGrants(ctx context.Context, now pgtype.Timestamptz) ([]BreakGlassGrant, error)
-	// 拉取失败：次数用完时置为 failed，否则回到 pending，lease_until 记为最早的重试时间。
 	FailAgentArtifact(ctx context.Context, arg FailAgentArtifactParams) (AgentArtifact, error)
-	// 未完成的快照标记为失败（已完成或正在删除的不变）。
 	FailSnapshot(ctx context.Context, arg FailSnapshotParams) error
 	// scope: platform 定期把超时的 SSH 安装标为失败。
-	// 控制面重启等原因中断、超过时限仍未结束的安装标记为失败（并删除不保留的凭据）。
 	FailStaleSSHInstalls(ctx context.Context, before pgtype.Timestamptz) error
-	// 按 (连接, 后端模型, 后端路由) 查找目录条目（保存路由组成员与发布时校验）。
 	FindModelCatalogEntry(ctx context.Context, arg FindModelCatalogEntryParams) (ModelCatalogEntry, error)
-	// 构建结束（built / failed / rejected / cancelled）：记录结果、结束时间与构建耗时（派发到结束，控制面时钟）。
 	// image_ref 为空串时保留原值（重新扫描的构建在排队时就带着源构建的产物）。
 	FinishImageBuild(ctx context.Context, arg FinishImageBuildParams) (CustomImageBuild, error)
-	// 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
-	// backend_trace_id 是外部后端在响应头报告的请求 ID（PR E.3），没有时为空。
+	// 允许从 dispatching 或已被崩溃扫描标为 unknown 转为终态，已是终态的不再改写。
 	FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptParams) (int64, error)
-	// 结束操作（succeeded / failed），只改进行中的操作。
 	FinishModelGatewayOperation(ctx context.Context, arg FinishModelGatewayOperationParams) (ModelGatewayOperation, error)
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
-	// 结束安装：不保留凭据时同时删除密文。
 	FinishSSHInstall(ctx context.Context, arg FinishSSHInstallParams) error
-	// 认证时调用：Token 有效（未吊销、未过期）且用户存在。
 	GetActiveApiTokenUser(ctx context.Context, arg GetActiveApiTokenUserParams) (GetActiveApiTokenUserRow, error)
-	// Gateway 授权：申请人持有该实例生效中且未到期的授权；只读分享另要求被分享人仍是该项目的成员。
 	GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error)
-	// 连接进行中的操作（同一连接同时只有一个）。
 	GetActiveModelGatewayOperation(ctx context.Context, arg GetActiveModelGatewayOperationParams) (ModelGatewayOperation, error)
 	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
 	// 当前使用的凭据：最晚过期、未吊销的一个（轮换后旧凭据保留到过期）。
 	GetActiveRegistryRobot(ctx context.Context, arg GetActiveRegistryRobotParams) (RegistryRobotCredential, error)
-	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
-	GetAgentArtifactByID(ctx context.Context, id string) (AgentArtifact, error)
 	GetAgentArtifactHold(ctx context.Context, sha256 string) (AgentArtifactHold, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
-	// Agent 制品的平台设置（platform_settings 不启用 RLS，任何作用域都能读取）。
 	GetAgentPackageSettings(ctx context.Context) ([]byte, error)
 	GetAgentPlugin(ctx context.Context, arg GetAgentPluginParams) (AgentPlugin, error)
 	GetAgentPluginForUpdate(ctx context.Context, arg GetAgentPluginForUpdateParams) (AgentPlugin, error)
@@ -384,14 +299,11 @@ type Querier interface {
 	// 加 FOR UPDATE，使同一令牌的并发刷新串行化。
 	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
 	GetAutoJoinTenantDomain(ctx context.Context, arg GetAutoJoinTenantDomainParams) (TenantDomain, error)
-	// 实例开始等待拉黑版本升级的时间（第一次被清扫任务发现）。
 	GetBlockedRuntimeNoticeTime(ctx context.Context, arg GetBlockedRuntimeNoticeTimeParams) (pgtype.Timestamptz, error)
 	// scope: public 品牌资源按 ID 公开读取（登录页等未登录页面使用）。
-	// 公开读取（RLS 对读取不限制）。
 	GetBrandAsset(ctx context.Context, id string) (BrandAsset, error)
 	GetBreakGlassGrant(ctx context.Context, arg GetBreakGlassGrantParams) (BreakGlassGrant, error)
 	GetBreakGlassGrantForUpdate(ctx context.Context, arg GetBreakGlassGrantForUpdateParams) (BreakGlassGrant, error)
-	// 查询归指定自动能力重启操作所有的排空持有者，供 drainBeforeStop 停机前复核排空门闸与活跃回合（D-126）。
 	GetCapabilityDrainHolderByRestartOp(ctx context.Context, arg GetCapabilityDrainHolderByRestartOpParams) (CapabilityDrainHolder, error)
 	// 锁定单条排空持有者记录供释放任务与重启事务在实例行锁下严格互斥决策（D-126）。
 	GetCapabilityDrainHolderForUpdate(ctx context.Context, arg GetCapabilityDrainHolderForUpdateParams) (CapabilityDrainHolder, error)
@@ -404,29 +316,21 @@ type Querier interface {
 	GetDefaultInstanceClass(ctx context.Context, tenantID string) (InstanceClass, error)
 	GetDefaultPlan(ctx context.Context) (Plan, error)
 	GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error)
-	GetEgressRequest(ctx context.Context, arg GetEgressRequestParams) (EgressRuleRequest, error)
 	GetEgressRule(ctx context.Context, arg GetEgressRuleParams) (EgressRule, error)
-	// 环境 ID 发布闸门（platform_settings 没有租户 RLS，任何作用域都能读取）。
 	GetEnvironmentIDRollout(ctx context.Context) (string, error)
 	// 读取环境 ID 发布闸门与最近一次闸门切换的事件水位（续传早于该水位的 SSE 流必须 resync）。
 	GetEnvironmentIDRolloutState(ctx context.Context) (GetEnvironmentIDRolloutStateRow, error)
 	GetHTTPIdempotency(ctx context.Context, arg GetHTTPIdempotencyParams) (HttpIdempotencyRecord, error)
-	// 构建机回报时读取（加锁）：只能是派发给该节点的构建。
 	GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error)
 	GetImageBuildPlatform(ctx context.Context, arg GetImageBuildPlatformParams) (string, error)
 	GetInstance(ctx context.Context, arg GetInstanceParams) (AgentInstance, error)
-	// 包含已清除的实例：查询操作进度时，清除完成后仍能看到结果。
 	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
 	GetInstanceClass(ctx context.Context, arg GetInstanceClassParams) (InstanceClass, error)
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
 	// scope: identity 凭据代换与模型网关按实例证书中的实例 ID 校验访问条件。
-	// 凭据代换端点（D-057）与模型网关（M6 L）：实例所在租户与项目、所有者与执行目标（模型请求账本的归属）、状态与当前证书序列号，
-	// 以及与 Gateway 实例访问（GetInstanceRoute）相同的访问条件：租户与项目状态、所有者的账号与租户成员状态、是否仍是项目成员。
-	// 每次模型请求都查询，成员停用、移出项目与项目归档立即生效（不等实例停止完成）。
+	// 每次请求实时校验租户、项目与成员状态，成员停用或项目归档立即生效（不等实例停止）。
 	GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error)
-	// 实例所在沙箱目标当前的平台入口与"修改入口后已有实例的处理"，以及实例沙箱记录的入口（确认事项 54）；不是沙箱目标时没有行。
 	GetInstanceEntryMigration(ctx context.Context, arg GetInstanceEntryMigrationParams) (GetInstanceEntryMigrationRow, error)
-	// 实例所在的节点（节点可能属于平台资源池，M6 R）。
 	GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error)
 	// 读取同事务内由基线触发器 agent_instances_bump_revision 严格单调递增的 revision 作为节点围栏序号：
 	// 不依赖墙钟、不受多副本时钟偏差影响，且在迁移回滚与再升级期间持续单调存续（D-126）。
@@ -434,24 +338,17 @@ type Querier interface {
 	GetInstancePlatformEgress(ctx context.Context, arg GetInstancePlatformEgressParams) (InstancePlatformEgress, error)
 	GetInstanceRecovery(ctx context.Context, arg GetInstanceRecoveryParams) (InstanceRecovery, error)
 	// scope: platform Gateway 按实例域名中的全局唯一实例 ID 查找路由与访问条件。
-	// Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
-	// 是否仍是项目成员、租户与项目状态。
 	GetInstanceRoute(ctx context.Context, id string) (GetInstanceRouteRow, error)
 	// scope: identity 隧道连接按证书中的实例 ID 校验状态与当前证书序列号。
-	// 隧道校验用：实例状态、所在目标与当前证书序列号。
 	GetInstanceTunnelIdentity(ctx context.Context, id string) (GetInstanceTunnelIdentityRow, error)
 	// scope: credential 接受邀请时按邀请令牌摘要定位所属租户。
-	// 平台作用域内调用（接受邀请时还不知道租户）；FOR UPDATE 防止同一令牌被并发使用两次。
+	// FOR UPDATE 防止同一令牌被并发使用两次。
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
 	GetLatestCustomImageRevision(ctx context.Context, arg GetLatestCustomImageRevisionParams) (CustomImageRevision, error)
-	// 修订在某个 Runtime 版本与架构上最近一次构建（判断是否在进行、是否失败）。
 	GetLatestImageBuildFor(ctx context.Context, arg GetLatestImageBuildForParams) (CustomImageBuild, error)
-	// 实例最近一次的操作（判断失败是否来自唤醒）。
 	GetLatestOperation(ctx context.Context, arg GetLatestOperationParams) (Operation, error)
 	GetLatestRevisionBuild(ctx context.Context, arg GetLatestRevisionBuildParams) (CustomImageBuild, error)
-	// Runtime 验证（不含按构建产物运行的镜像验证）。
 	GetLatestRuntimeVerification(ctx context.Context, runtimeVersionID string) (RuntimeVerification, error)
-	// 实例最近一份可用快照（任何类型）的完成时间；没有时为 NULL。
 	GetLatestSnapshotCompletedAt(ctx context.Context, arg GetLatestSnapshotCompletedAtParams) (pgtype.Timestamptz, error)
 	GetLifecyclePolicy(ctx context.Context, arg GetLifecyclePolicyParams) (LifecyclePolicy, error)
 	// 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125）。
@@ -462,23 +359,14 @@ type Querier interface {
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
 	GetMembershipQuota(ctx context.Context, arg GetMembershipQuotaParams) ([]byte, error)
 	GetModelCatalogEntry(ctx context.Context, arg GetModelCatalogEntryParams) (ModelCatalogEntry, error)
-	// 调用方的有效绑定：同一租户、项目、成员与同一实例（instance）或同一虚拟 Key（virtual_key），且未过期。其他调用方的绑定与不存在相同。
 	GetModelContinuationBinding(ctx context.Context, arg GetModelContinuationBindingParams) (GetModelContinuationBindingRow, error)
 	GetModelGatewayAccount(ctx context.Context, arg GetModelGatewayAccountParams) (GetModelGatewayAccountRow, error)
-	// 一次尝试使用的账户凭据：账户与连接都启用，密钥用途是 upstream_credential（只在 Gateway 内存中解密）。
 	GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error)
-	// 同 GetModelGatewayManagementCredential，但连接可以是停用的：只供删除连接前删除 OpenGent 新建的 Key（tokens.cleanup）使用——控制面在删除
-	// Key 之前先停用连接（第 331 项）。
+	// 允许停用状态：供删除连接前清理托管 Key 使用（停用先于清理）。
 	GetModelGatewayCleanupCredential(ctx context.Context, arg GetModelGatewayCleanupCredentialParams) (GetModelGatewayCleanupCredentialRow, error)
-	// 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
 	GetModelGatewayConnectionCredential(ctx context.Context, arg GetModelGatewayConnectionCredentialParams) (GetModelGatewayConnectionCredentialRow, error)
-	// 轮换开始时连接推理密钥的版本（密钥 ID 与最近一次修改的时间）：存入新 Key 时只在它没有变化时写入。
 	GetModelGatewayInferenceSecretVersion(ctx context.Context, arg GetModelGatewayInferenceSecretVersionParams) (GetModelGatewayInferenceSecretVersionRow, error)
-	// 外部连接的管理凭据与管理地址（只供 Gateway 管理端点的 self / dedicated 级别读取使用，`/m/` 从不调用）：连接启用，密钥用途是
-	// backend_management，只在 Gateway 内存中解密。
 	GetModelGatewayManagementCredential(ctx context.Context, arg GetModelGatewayManagementCredentialParams) (GetModelGatewayManagementCredentialRow, error)
-	// 探测开始前的快照：级别、隔离范围引用、管理地址与管理凭据（ID 与最近一次轮换的时间）。RecordModelGatewayManagementProbe 只在这些
-	// 都没有变化时写入结果，探测期间被修改的连接由那次修改自己的探测负责。
 	GetModelGatewayManagementProbeState(ctx context.Context, arg GetModelGatewayManagementProbeStateParams) (GetModelGatewayManagementProbeStateRow, error)
 	GetModelGatewayOperation(ctx context.Context, arg GetModelGatewayOperationParams) (ModelGatewayOperation, error)
 	GetModelGatewayPlugin(ctx context.Context, id string) (ModelGatewayPlugin, error)
@@ -488,89 +376,63 @@ type Querier interface {
 	GetModelGatewayProvider(ctx context.Context, arg GetModelGatewayProviderParams) (ModelGatewayProvider, error)
 	GetModelGatewayProviderForUpdate(ctx context.Context, arg GetModelGatewayProviderForUpdateParams) (ModelGatewayProvider, error)
 	GetModelGatewaySecretLast4(ctx context.Context, arg GetModelGatewaySecretLast4Params) (string, error)
-	// 模型网关已确认默认做法的管理员开关（D-084；待确认第 148、150、151、152、155 项）。插件目录的租户默认值（第 91 项）在
-	// model_gateway_plugin.sql。
-	// 模型网关的平台设置。platform_settings 不属于租户、没有 RLS，Gateway 与签发接口在租户作用域内也能读取。
 	GetModelGatewaySettings(ctx context.Context) ([]byte, error)
 	GetModelProvider(ctx context.Context, arg GetModelProviderParams) (ModelProvider, error)
-	// 凭据代换端点（D-057）：按 ID 读取供应商与其引用的密钥。
 	GetModelProviderWithKey(ctx context.Context, arg GetModelProviderWithKeyParams) (GetModelProviderWithKeyRow, error)
 	GetModelRouteGroup(ctx context.Context, arg GetModelRouteGroupParams) (ModelRouteGroup, error)
 	GetModelRouteGroupForUpdate(ctx context.Context, arg GetModelRouteGroupForUpdateParams) (ModelRouteGroup, error)
 	// Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125）。
 	GetModelRouteGroupPublishedRevisionForShare(ctx context.Context, arg GetModelRouteGroupPublishedRevisionForShareParams) (pgtype.Text, error)
 	GetModelRouteRevision(ctx context.Context, arg GetModelRouteRevisionParams) (ModelRouteRevision, error)
-	// 鉴权第二段（plan §5.3）：在定位到的租户作用域内重读 Key，以及校验所需的全部状态：租户状态与安全策略、项目状态、成员的账号
-	// 与租户成员关系、是否仍是项目成员；绑定实例时实例是否仍存在及其所有者、项目与状态。定位与本次读取之间被吊销或删除时
-	// 由本次读取拒绝。
 	GetModelVirtualKeyAuth(ctx context.Context, arg GetModelVirtualKeyAuthParams) (GetModelVirtualKeyAuthRow, error)
 	GetModelVirtualKeyForUpdate(ctx context.Context, arg GetModelVirtualKeyForUpdateParams) (ModelVirtualKey, error)
-	// 单个 Key 的视图（与 ListModelVirtualKeys 的列相同），不返回哈希。
 	GetModelVirtualKeyView(ctx context.Context, arg GetModelVirtualKeyViewParams) (GetModelVirtualKeyViewRow, error)
 	GetNativeAuthCodeForUpdate(ctx context.Context, codeHash string) (NativeAuthCode, error)
-	GetNodeArch(ctx context.Context, arg GetNodeArchParams) (string, error)
 	GetNodeArchAndCluster(ctx context.Context, arg GetNodeArchAndClusterParams) (GetNodeArchAndClusterRow, error)
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
-	// 平台作用域内调用（隧道连接只知道节点 ID）。
 	GetNodeByID(ctx context.Context, id string) (TargetNode, error)
-	// 构建 Pod 的拦截记录对应于该节点当前或历史派发的构建；构建没有实例所有者时用空字符串。
 	GetNodeImageBuildForBlock(ctx context.Context, arg GetNodeImageBuildForBlockParams) (GetNodeImageBuildForBlockRow, error)
 	// 拦截记录对应的实例必须在上报的节点上（节点不能伪造其他节点或租户的记录）。
 	GetNodeInstanceForBlock(ctx context.Context, arg GetNodeInstanceForBlockParams) (GetNodeInstanceForBlockRow, error)
 	GetOIDCIdentity(ctx context.Context, arg GetOIDCIdentityParams) (OidcIdentity, error)
 	// scope: credential 以邮箱验证链接中的令牌摘要定位。
-	// 匿名验证入口先由不透明令牌解析租户；仅在显式平台作用域调用，随后按租户消费。
 	GetOIDCVerification(ctx context.Context, tokenHash string) (OidcEmailVerification, error)
 	GetOpenRuntimeRollout(ctx context.Context) (RuntimeRollout, error)
 	GetOperation(ctx context.Context, arg GetOperationParams) (Operation, error)
-	// Idempotency-Key 在 24 小时内有效（AGENTS.md §3.3）。
 	GetOperationByIdempotencyKey(ctx context.Context, arg GetOperationByIdempotencyKeyParams) (Operation, error)
 	// 已放置实例启动或唤醒时读取原节点及其已取得容量的资源之和（原节点可能属于平台资源池，或目标可见范围/规格允许类型后来变更，D-115）。
 	GetPlacedNodeCapacity(ctx context.Context, arg GetPlacedNodeCapacityParams) (GetPlacedNodeCapacityRow, error)
 	GetPlan(ctx context.Context, id string) (Plan, error)
 	GetPlanByKey(ctx context.Context, key string) (Plan, error)
 	// scope: platform 校验平台级品牌素材（tenant_id IS NULL）。
-	// 设置平台品牌时校验 Logo 是平台素材。
 	GetPlatformBrandAssetMeta(ctx context.Context, id string) (string, error)
 	GetPlatformSettings(ctx context.Context) (PlatformSetting, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectCounts(ctx context.Context, arg GetProjectCountsParams) (GetProjectCountsRow, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
-	// 发布的前提：修订在仍为 published 的 Runtime 版本上有成功的构建（最近完成的一个）。
 	GetPublishableBuild(ctx context.Context, arg GetPublishableBuildParams) (CustomImageBuild, error)
-	// 模型网关按请求的模型 slug 读取已发布路由组的当前发布版本（只读不可变快照，不读草稿）。
 	GetPublishedModelRoute(ctx context.Context, arg GetPublishedModelRouteParams) (GetPublishedModelRouteRow, error)
-	// 构建可以选择的 Runtime 版本：已发布（不加锁，只读）。
 	GetPublishedRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
 	// scope: credential 以注册令牌的摘要定位。
-	// 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
+	// FOR UPDATE 防止同一令牌被并发使用两次。
 	GetRegistrationTokenByHash(ctx context.Context, tokenHash string) (RegistrationToken, error)
 	GetRegistryRobot(ctx context.Context, arg GetRegistryRobotParams) (RegistryRobotCredential, error)
-	// 实例所在目标的类型：本租户目标或平台资源池目标（资源池目标对被分配的租户只读可见）。
 	GetRegistryTargetType(ctx context.Context, arg GetRegistryTargetTypeParams) (string, error)
 	GetRelayCertRenewal(ctx context.Context, id string) (RelayCertRenewal, error)
-	// 公网中继的平台设置与证书续期申请（D-080；确认事项 34/53、49、54 的管理员开关）。
 	GetRelaySettings(ctx context.Context) ([]byte, error)
 	GetRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
 	GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeRolloutInstanceParams) (RuntimeRolloutInstance, error)
 	// scope: platform Runtime 灰度发布任务汇总全平台或单租户进度计数。
 	GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeRolloutProgressParams) (GetRuntimeRolloutProgressRow, error)
 	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
-	// 实例启动时读取 Runtime 版本（不加锁）。
 	GetRuntimeVersionByID(ctx context.Context, id string) (RuntimeVersion, error)
-	// 连接时判断实例的 Runtime 是否接受连接断言（M5 R9）；不加锁。
 	GetRuntimeVersionFeatures(ctx context.Context, id string) ([]string, error)
 	GetSSHInstall(ctx context.Context, arg GetSSHInstallParams) (TargetSshInstall, error)
 	// scope: public 登录页按已验证邮箱域名发现租户 SSO 入口。
-	// Anonymous login discovery needs an explicit platform scope, like GetTenantBySlug in SSO.loadEnabled.
 	// The domain is globally unique once verified; return no private tenant configuration.
 	GetSSORoute(ctx context.Context, arg GetSSORouteParams) (GetSSORouteRow, error)
-	// 沙箱目标的管理员开关（D-083；用户待确认第 99、119 / 126、121 / 130 / 143、129、140 项）。
-	// 平台提供哪些沙箱驱动（platform_settings 不启用 RLS，任何作用域都能读取）。
 	GetSandboxDriverSettings(ctx context.Context) ([]byte, error)
-	// 实例所在沙箱目标的出站方式（M7-6）；不是沙箱目标时没有行。
 	GetSandboxTargetEgressMode(ctx context.Context, arg GetSandboxTargetEgressModeParams) (string, error)
-	// 实例所在沙箱目标当前的平台入口（D-080）；不是沙箱目标时没有行。
 	GetSandboxTargetPlatformEntry(ctx context.Context, arg GetSandboxTargetPlatformEntryParams) (string, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
 	GetSecret(ctx context.Context, arg GetSecretParams) (Secret, error)
@@ -590,20 +452,16 @@ type Querier interface {
 	GetTargetSandboxConfig(ctx context.Context, arg GetTargetSandboxConfigParams) (TargetSandboxConfig, error)
 	// 更换 API Key 时锁定当前配置，先校验新 Key 再决定是否替换。
 	GetTargetSandboxConfigForUpdate(ctx context.Context, arg GetTargetSandboxConfigForUpdateParams) (TargetSandboxConfig, error)
-	// 实例所在目标的类型；目标可能属于平台资源池（M6 R）。
 	GetTargetType(ctx context.Context, arg GetTargetTypeParams) (string, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	GetTenantAgent(ctx context.Context, arg GetTenantAgentParams) (TenantAgent, error)
-	// 租户的 Agent 制品策略（第 243、249、250 项），由 domain.ParseTenantAgentPackagePolicy 解析。
 	GetTenantAgentPackagePolicy(ctx context.Context, id string) ([]byte, error)
-	// 设置租户品牌时校验 Logo 属于本租户。
 	GetTenantBrandAssetMeta(ctx context.Context, arg GetTenantBrandAssetMetaParams) (string, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
 	GetTenantDomain(ctx context.Context, arg GetTenantDomainParams) (TenantDomain, error)
 	GetTenantModelGatewayPluginState(ctx context.Context, arg GetTenantModelGatewayPluginStateParams) (GetTenantModelGatewayPluginStateRow, error)
 	GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error)
 	GetTenantSecurityPolicy(ctx context.Context, id string) ([]byte, error)
-	// 实例主动隧道的拦截记录只属于没有节点的实例（Gateway 按隧道会话的实例 ID 写入）。
 	GetTunnelInstanceForBlock(ctx context.Context, arg GetTunnelInstanceForBlockParams) (GetTunnelInstanceForBlockRow, error)
 	GetUsageRollupState(ctx context.Context) (pgtype.Timestamptz, error)
 	GetUser(ctx context.Context, id string) (User, error)
@@ -612,7 +470,7 @@ type Querier interface {
 	HasNodeFirewallAuditEvent(ctx context.Context, arg HasNodeFirewallAuditEventParams) (bool, error)
 	// 在实例行锁内校验预写排空持有者是否仍归当前同步任务独占（未被释放任务抢占或删除，D-126）。
 	HasUnclaimedCapabilityDrainHolder(ctx context.Context, arg HasUnclaimedCapabilityDrainHolderParams) (bool, error)
-	// 写入对象存储前登记摘要（第 251 项）：保留期内回收跳过；同时清除回收标记。调用方在同一事务中先取该摘要的咨询锁。
+	// 写入对象存储前登记摘要：保留期内回收跳过；调用方须在同一事务先取咨询锁。
 	HoldAgentArtifactObject(ctx context.Context, arg HoldAgentArtifactObjectParams) error
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	// 租户或平台作用域内的幂等审计追加（用于固定 ULID 的断连补记去重；PostgreSQL 对 ON CONFLICT 会校验 SELECT RLS 策略，因此仅在已设定租户或平台作用域的事务内调用）。
@@ -620,82 +478,48 @@ type Querier interface {
 	// 在向 Runtime 发出条件排空前预写持有者记录，确保进程崩溃、503 或补偿队列短暂不可用时仍可复用原 holder 释放（D-126）。
 	InsertCapabilityDrainHolder(ctx context.Context, arg InsertCapabilityDrainHolderParams) error
 	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
-	// 日志分块只追加；重复上报（相同 seq）忽略。
 	InsertImageBuildLog(ctx context.Context, arg InsertImageBuildLogParams) (int64, error)
-	// 构建计量（usage_events.kind = image_build，value 为秒）：instance_id 记构建 ID，target_id 记构建机。
 	InsertImageBuildUsage(ctx context.Context, arg InsertImageBuildUsageParams) error
-	// 镜像存储计量（usage_events.kind = image_storage，平台作用域的汇总任务每次采样）：每个镜像一条，instance_id 记镜像 ID；
-	// 同一租户内被多个镜像共用的层只计入 ID 最小的镜像，合计与配额口径一致。
+	// 同租户内多镜像共用的层按 ORDER BY 仅计入 custom_image_id 最小的镜像，使合计与配额口径一致。
 	// scope: platform 用量汇总任务跨租户采样自定义镜像层存储占用。
 	InsertImageStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error)
-	// 尝试用量事件（M6 L 阶段 3）：失败切换中被替换的尝试的 Token 与估算费用，与尝试终态同一事务写入。归属与路由从持久的尝试记录
-	// 复制（不取调用方的值）；尝试不存在（已清理）时不写。(tenant_id, request_id, attempt_id) 唯一，重复写入忽略。
 	InsertLLMAttemptUsage(ctx context.Context, arg InsertLLMAttemptUsageParams) (int64, error)
-	// 远程 MCP Gateway 代理请求元数据记录（D-126）：不含请求/响应正文、工具参数与凭据。
 	InsertMcpProxyRequest(ctx context.Context, arg InsertMcpProxyRequestParams) error
-	// 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
-	// M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
-	// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
-	// 费用（M6 L 阶段 3）：模型网关路径按最终尝试所用目录条目的价格快照估算（cost_status = estimated / unpriced），代换路径为空。
-	// 调用方（P1）：caller_kind = instance（实例证书）或 virtual_key（实例外的虚拟 Key，virtual_key_id 指向 Key；没有绑定实例时
-	// instance_id 为空字符串）。
 	InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) (int64, error)
-	// Token 是报告了用量的请求与失败切换中被替换的尝试之和；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
 	InsertModelUsageHourly(ctx context.Context, arg InsertModelUsageHourlyParams) error
 	InsertModelVirtualKeyEvent(ctx context.Context, arg InsertModelVirtualKeyEventParams) error
 	// scope: platform 用量汇总任务跨租户采样实例快照存储占用。
-	// 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
-	// pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
 	InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error)
-	// 用量计量（M1b G7，需求文档 §6.9）。
 	// 卷用量采样：实例必须在上报的节点上（节点不能伪造其他节点或租户的用量）。
 	InsertStorageSample(ctx context.Context, arg InsertStorageSampleParams) (int64, error)
 	InsertTargetSandboxConfig(ctx context.Context, arg InsertTargetSandboxConfigParams) (TargetSandboxConfig, error)
-	// 续传位置是否仍在保留期内。
 	InstanceEventExists(ctx context.Context, arg InstanceEventExistsParams) (bool, error)
 	// 实例在此前的操作中是否曾实际下发过 Ensure（或已有快照）：与 max_dispatched_attempt 防复用高水位解耦，
 	// 迁移前停在 schedule 的 create 在升级后以 NO_CAPACITY 结束时 ensure_dispatched 仍为 false，首次 :retry 继续允许创建初始数据卷。
 	InstanceHasEnsureHistory(ctx context.Context, arg InstanceHasEnsureHistoryParams) (bool, error)
 	// 已完成调度并曾下发过计算资源的操作会离开 schedule / 未发送的 ensure 阶段；用于节点记录缺失时阻止本地卷被误迁移。
 	InstanceHasPlacementHistory(ctx context.Context, arg InstanceHasPlacementHistoryParams) (bool, error)
-	// 实例是否放置在平台资源池的机器上（M6 R）：资源池实例的模型凭据只允许代换。
 	InstanceOnPool(ctx context.Context, arg InstanceOnPoolParams) (bool, error)
-	// 已放置在平台资源池机器上的实例，当前租户（直接或经套餐）是否已失去该机器的分配（M6 R：撤销分配后休眠的实例不能再唤醒到原机器）。
 	InstancePoolGrantRevoked(ctx context.Context, arg InstancePoolGrantRevokedParams) (bool, error)
-	// 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
-	// CPU / 内存之和与全部实例的磁盘之和。counted_states / running_states 由 domain 层给出。
 	InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error)
-	// 启动、唤醒、重试已放置实例前读取。FOR SHARE 与排空事务的 UPDATE 串行化，
-	// 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。实例可能放在平台资源池的节点上（M6 R）。
+	// FOR SHARE 与排空事务的 UPDATE 串行化，避免排空提交前读到旧值、而排空又已跳过休眠中的实例。
 	IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) (bool, error)
 	// 跨副本沙箱 Stop 围栏查询：仅当该 (op_id, attempt) 仍处于运行中的 await_stop 阶段且未写入 node_result 时返回 true；
 	// 若其他副本已完成 Stop 并推进至 phaseEnsure 或终态，返回 false 阻止迟到副本再次暂停已恢复的沙箱（D-126）。
 	IsOperationAwaitStopActive(ctx context.Context, arg IsOperationAwaitStopActiveParams) (bool, error)
-	// 供应商分组的显示名：模型网关连接或单连接模型供应商（代换路径）的名称，只限本租户。不含外部账户标识。
 	LLMUsageProviderLabels(ctx context.Context, arg LLMUsageProviderLabelsParams) ([]LLMUsageProviderLabelsRow, error)
-	// LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，费用统一为 USD。
-	// project_ids 非空时只统计这些项目（项目管理员）；user_id 非空时只统计该成员（成员本人）。分组为 day 时按 tz 划分日期。
-	// 没有供应商 / 模型 / 路由组的行（例如未路由的拒绝、代换路径没有路由组）的键为空字符串。
 	LLMUsageReport(ctx context.Context, arg LLMUsageReportParams) ([]LLMUsageReportRow, error)
 	LLMUsageRouteGroupLabels(ctx context.Context, arg LLMUsageRouteGroupLabelsParams) ([]LLMUsageRouteGroupLabelsRow, error)
 	LatestAvailableSnapshot(ctx context.Context, arg LatestAvailableSnapshotParams) (Snapshot, error)
-	// 同一实例最近一份可用的 v2 快照（增量快照以它的索引为基准）。
 	LatestAvailableSnapshotV2(ctx context.Context, arg LatestAvailableSnapshotV2Params) (Snapshot, error)
-	// 租户最近一个已汇总的小时；汇总从它的前一小时开始重算（覆盖整点附近晚到的事件）。
 	LatestModelUsageHour(ctx context.Context, tenantID string) (pgtype.Timestamptz, error)
-	// 同一目标同一主机最近记录的主机密钥指纹（重装时校验）。
 	LatestSSHInstallFingerprint(ctx context.Context, arg LatestSSHInstallFingerprintParams) (string, error)
-	// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
-	// 租户内有效的租户管理员（审批通知的接收人）。
 	ListActiveTenantAdmins(ctx context.Context, tenantID string) ([]ListActiveTenantAdminsRow, error)
-	// 租户全体有效成员（不含服务账号），用于全员通知。
 	ListActiveTenantMemberContacts(ctx context.Context, tenantID string) ([]ListActiveTenantMemberContactsRow, error)
 	ListAgentArtifacts(ctx context.Context, agentVersionID string) ([]AgentArtifact, error)
-	// Agent 制品（PRD §9.3，plan-execution-runtime.md 6.1）。平台级资源，没有租户列与 RLS。
 	ListAgentArtifactsByAgent(ctx context.Context, agentID string) ([]AgentArtifact, error)
 	ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, error)
-	// 一次读取实例启用的全部插件版本包。
 	ListAgentPluginPackages(ctx context.Context, arg ListAgentPluginPackagesParams) ([]ListAgentPluginPackagesRow, error)
 	ListAgentPluginVersions(ctx context.Context, arg ListAgentPluginVersionsParams) ([]ListAgentPluginVersionsRow, error)
 	ListAgentPlugins(ctx context.Context, tenantID string) ([]AgentPlugin, error)
@@ -703,147 +527,89 @@ type Querier interface {
 	ListAllAgentVersions(ctx context.Context) ([]AgentVersion, error)
 	// scope: platform DrainV2Only 回滚排空副本持续扫描未清理的条件排空持有者（含尚未到期的预写记录，用于到期时及时补调度释放，D-126）。
 	ListAllCapabilityDrainHoldersScope(ctx context.Context) ([]ListAllCapabilityDrainHoldersScopeRow, error)
-	// 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
 	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
 	// scope: platform Runtime 发布后扫描开启自动重建的已发布镜像。
-	// 平台作用域：随 Runtime 发布自动重建的镜像（有已发布修订；弃用的镜像仍被已有实例使用，同样重建）。
+	// 不排除 deprecated 镜像：弃用镜像仍可能被已有实例使用，需要继续重建。
 	ListAutoRebuildImages(ctx context.Context) ([]CustomImage, error)
-	// 外部后端上报的实际费用（第 202 项，租户安全策略 record_backend_cost）。全部在租户作用域内读写；到期连接的列表用平台作用域。
-	// 同步：本租户一个外部连接在 [since, until) 内开始、后端请求 ID 在 trace_ids 中的尝试，带该尝试的目录估算（请求的最后一条尝试取终态事件，
-	// 失败切换中被替换的尝试取尝试用量事件）。只读。
 	ListBackendCostAttempts(ctx context.Context, arg ListBackendCostAttemptsParams) ([]ListBackendCostAttemptsRow, error)
-	// Platform sweeper discovery; subsequent locks and writes are tenant-scoped.
 	// scope: platform Runtime 拉黑处理任务在平台作用域扫描受影响实例。
 	ListBlockedRuntimeInstances(ctx context.Context, arg ListBlockedRuntimeInstancesParams) ([]AgentInstance, error)
-	// 可见范围：all 为真时全部（租户管理员）；否则为申请人或所有者是本人、或实例在所管理的项目中的授权。
 	ListBreakGlassGrants(ctx context.Context, arg ListBreakGlassGrantsParams) ([]BreakGlassGrant, error)
 	// scope: platform 定期找出需要吊销会话的受控访问授权。
-	// 已结束（到期、吊销）但还没有请求实例吊销会话的授权（平台作用域）。
 	ListBreakGlassSessionsToRevoke(ctx context.Context) ([]BreakGlassGrant, error)
-	// 租户层（project_id 为空）与指定项目的下发方式。
 	ListCapabilityAssignments(ctx context.Context, arg ListCapabilityAssignmentsParams) ([]CapabilityAssignment, error)
-	// 租户层与调用者所属多个项目的下发方式；服务层用一次查询计算无项目筛选的可见性。
 	ListCapabilityAssignmentsForProjects(ctx context.Context, arg ListCapabilityAssignmentsForProjectsParams) ([]CapabilityAssignment, error)
 	// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id），覆盖节点型与无节点沙箱实例。
 	ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error)
-	// 镜像的构建，最新的在前，按 (created_at, id) 倒序游标分页。
 	ListCustomImageBuildsPage(ctx context.Context, arg ListCustomImageBuildsPageParams) ([]CustomImageBuild, error)
 	ListCustomImageRevisions(ctx context.Context, arg ListCustomImageRevisionsParams) ([]CustomImageRevision, error)
-	// 租户公用镜像在前，然后按项目与 key。
 	ListCustomImages(ctx context.Context, tenantID string) ([]CustomImage, error)
 	ListDesktopChannelPolicies(ctx context.Context) ([]DesktopChannelPolicy, error)
 	ListDesktopReleases(ctx context.Context, arg ListDesktopReleasesParams) ([]DesktopRelease, error)
-	// 直接注入方式的供应商（租户关闭"允许直接注入"前检查）。
 	ListDirectModelProviderIDs(ctx context.Context, tenantID string) ([]string, error)
 	// scope: platform 周期任务扫描到期的外部模型后端成本同步连接。
-	// 周期同步（平台作用域，跨租户）：租户安全策略开启了 record_backend_cost、租户有效、New API / Sub2API 外部连接启用且申请了管理级别，
-	// 从未同步或上次同步早于 due_before。
 	ListDueBackendCostProviders(ctx context.Context, arg ListDueBackendCostProvidersParams) ([]ListDueBackendCostProvidersRow, error)
 	// scope: platform 周期任务扫描开启自动连通性测试的到期模型供应商。
-	// 周期任务（平台作用域）：开启了 model_provider_auto_test 的有效租户中，从未测试或上次测试早于 due_before 的供应商。
 	ListDueModelProviderTests(ctx context.Context, arg ListDueModelProviderTestsParams) ([]ListDueModelProviderTestsRow, error)
 	// scope: platform 周期任务扫描到期的模型目录同步连接。
-	// 到期的定期同步（平台作用域，跨租户）：开启同步、允许拉取模型列表、连接启用、从未同步或上次尝试早于 due_before。
 	ListDueModelSyncProviders(ctx context.Context, arg ListDueModelSyncProvidersParams) ([]ListDueModelSyncProvidersRow, error)
 	// scope: platform 清扫任务扫描同一镜像下存在多条不同产物声明同一排查标签的记录，先修复仓库标签再清理旧声明。
 	ListDuplicateImageBuildTagWinners(ctx context.Context, arg ListDuplicateImageBuildTagWinnersParams) ([]ListDuplicateImageBuildTagWinnersRow, error)
-	// 拦截记录，按最近一次出现倒序游标分页。owner_id / project_ids 用于成员与项目管理员的可见范围；为空表示不限制。
 	ListEgressBlocks(ctx context.Context, arg ListEgressBlocksParams) ([]EgressBlock, error)
 	// scope: platform 出站策略同步任务列出在线节点。
-	// 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 	ListEgressNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListEgressNodesRow, error)
 	ListEgressPresetSettings(ctx context.Context, tenantID string) ([]EgressPresetSetting, error)
-	// 申请列表（最新的在前，按 (created_at, id) 倒序游标分页）：project_id / status 为空表示不过滤。
 	ListEgressRequests(ctx context.Context, arg ListEgressRequestsParams) ([]EgressRuleRequest, error)
-	// 经批准申请创建该规则的申请人（规则到期提醒）。
 	ListEgressRuleRequesters(ctx context.Context, arg ListEgressRuleRequestersParams) ([]string, error)
-	// 租户的出站规则。project_id 为空时只列租户级；include_projects 为真时同时列出全部项目级规则。
 	ListEgressRules(ctx context.Context, arg ListEgressRulesParams) ([]EgressRule, error)
-	// 若干项目适用的规则（租户级 + 这些项目的项目级），生成节点策略时使用。
 	ListEgressRulesForProjects(ctx context.Context, arg ListEgressRulesForProjectsParams) ([]EgressRule, error)
 	ListEnabledModelGatewayPolicies(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
 	// scope: platform 后台补采按 (tenant_id, id) 游标分批扫描全部租户中仍待确认环境 ID 的运行实例。
 	ListEnvironmentConfirmingInstances(ctx context.Context, arg ListEnvironmentConfirmingInstancesParams) ([]ListEnvironmentConfirmingInstancesRow, error)
-	// 超出保留份数的可用定时快照（最新的 keep 份之外），从最旧的开始删除。
 	ListExcessScheduledSnapshots(ctx context.Context, arg ListExcessScheduledSnapshotsParams) ([]Snapshot, error)
 	ListExistingModelGatewayProviderIDs(ctx context.Context, arg ListExistingModelGatewayProviderIDsParams) ([]string, error)
 	ListExistingModelRouteGroupIDs(ctx context.Context, arg ListExistingModelRouteGroupIDsParams) ([]string, error)
 	ListExistingProjectIDs(ctx context.Context, arg ListExistingProjectIDsParams) ([]string, error)
 	// scope: platform 回收任务扫描到期的归档实例。
-	// 归档保留期已过的实例，以及已清除但回收快照尚未删除干净的实例（平台作用域的系统任务）。
 	ListExpiredArchives(ctx context.Context, now pgtype.Timestamptz) ([]AgentInstance, error)
-	// 分配给租户（直接或经套餐）的平台资源池目标，租户管理员在机器列表中只读查看（M6 R）。
 	ListGrantedPoolTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
 	// scope: platform 空闲休眠任务扫描候选实例。
-	// 空闲休眠的候选（平台作用域的系统任务，跨租户）：运行中、且最近活跃时间（访问、转为运行、保持唤醒截止中最晚者）
-	// 早于 cutoff 的实例。是否真正空闲由调用方按生效策略与实例内活跃度判定。
 	ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error)
 	ListImageBuildLogs(ctx context.Context, arg ListImageBuildLogsParams) ([]ListImageBuildLogsRow, error)
 	// scope: platform 构建派发任务跨租户扫描在线的构建机节点与集群。
-	// 平台作用域：可以执行构建的 Docker 节点与 K8s / K3s 集群（CI7a，集群作为一个节点；构建机角色的目标，或标记了
-	// build_enabled 的目标）及其进行中的构建数。是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
 	ListImageBuilderNodes(ctx context.Context, heartbeatAfter pgtype.Timestamptz) ([]ListImageBuilderNodesRow, error)
 	ListInstanceCapabilityOverrides(ctx context.Context, arg ListInstanceCapabilityOverridesParams) ([]InstanceCapability, error)
-	// 实例规格（M1b 任务 G1）。
 	ListInstanceClasses(ctx context.Context, tenantID string) ([]InstanceClass, error)
-	// 项目可用的规格：未限定项目的规格与指定给该项目的规格。
 	ListInstanceClassesForProject(ctx context.Context, arg ListInstanceClassesForProjectParams) ([]InstanceClass, error)
-	// 续传：租户内 seq 之后的事件（可见范围由调用方按项目与所有者过滤）。
 	ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error)
-	// 一个实例最近的事件（保留期内），最新的在前，按 seq 倒序游标分页；types 为空表示不按类型筛选。
 	ListInstanceEventsPage(ctx context.Context, arg ListInstanceEventsPageParams) ([]InstanceEvent, error)
-	// 实例启动配置中的模型网关条目（M6 L）：租户已发布路由组的当前发布版本（只读不可变快照），按模型名排序。项目范围与成员的
-	// 可用性由调用方按 ListModelRouteProviders 等查询的当前状态过滤，与 Gateway 解析路由时一致。
 	ListInstanceModelRoutes(ctx context.Context, tenantID string) ([]ListInstanceModelRoutesRow, error)
-	// 实例的操作记录，最新的在前，按 (created_at, id) 倒序游标分页。
 	ListInstanceOperationsPage(ctx context.Context, arg ListInstanceOperationsPageParams) ([]Operation, error)
 	ListInstanceSecretBindings(ctx context.Context, arg ListInstanceSecretBindingsParams) ([]Secret, error)
 	ListInstanceSnapshotPacks(ctx context.Context, arg ListInstanceSnapshotPacksParams) ([]SnapshotPack, error)
-	// 实例的快照，最新的在前，按 (created_at, id) 倒序游标分页。
 	ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanceSnapshotsPageParams) ([]Snapshot, error)
-	// 实例的小时汇总（报表接口为 P1；目前供对账与测试使用）。
 	ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error)
-	// 实例列表，按 (created_at, id) 游标分页。owner_id、states、target_id、custom_image_id、q 为空表示不按该条件过滤；
-	// custom_image_id 匹配当前使用该镜像或有换到该镜像的待生效变更的实例；admin_user_id 非空时
-	// 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
 	ListInstancesPage(ctx context.Context, arg ListInstancesPageParams) ([]AgentInstance, error)
 	// scope: platform 排空资源池节点时需跨租户锁定该节点上的全部使用者实例。
 	// 排空节点时锁定仍可能占用该节点计算资源的实例；过渡中的实例先记录期望状态，当前操作完成后再休眠。
-	// 资源池节点上的实例属于各使用者租户：资源池租户（平台作用域）按节点列出全部实例（M6 R）。
 	ListInstancesToDrain(ctx context.Context, arg ListInstancesToDrainParams) ([]AgentInstance, error)
-	// 停用租户、归档项目、移出成员、停用账号时需要停止的实例（需求文档 §5.3.5、§6.8.2）：仍可能占用计算资源的实例。
-	// project_id / owner_id 为空表示不按该条件过滤。
 	ListInstancesToStop(ctx context.Context, arg ListInstancesToStopParams) ([]AgentInstance, error)
 	// scope: platform 控制面定期校验模式 B 集群凭据并运行调和。
-	// 模式 B 的集群（平台作用域）：控制面定期重新校验凭据，为凭据健康的集群运行调和与组件部署。
 	ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow, error)
-	// 对账报告：后端记录的请求 ID 中，租户账本里有尝试的那些（任何连接、任何时间；llm_attempts_backend_trace 索引）。
 	ListKnownLLMAttemptTraceIDs(ctx context.Context, arg ListKnownLLMAttemptTraceIDsParams) ([]string, error)
-	// 对账报告（PR E.6）：一个外部连接在 [since, until) 内开始的尝试，最近的在前，最多 row_limit 条；该尝试是请求的最后一次尝试时带上请求的
-	// 用量与估算费用（事件在请求结束时写入，按 occurred_at 的范围走 (tenant_id, occurred_at) 索引，结束可晚于开始 6 小时）。只读。
+	// LEFT JOIN 限定 occurred_at 窗口（允许请求在开始后 6 小时内结束）以走 (tenant_id, occurred_at) 索引。
 	ListLLMAttemptsForReconciliation(ctx context.Context, arg ListLLMAttemptsForReconciliationParams) ([]ListLLMAttemptsForReconciliationRow, error)
-	// 报表（租户管理员）：按尝试开始时间倒序的游标分页，provider_id 为空表示全部连接。
 	ListLLMBackendCosts(ctx context.Context, arg ListLLMBackendCostsParams) ([]ListLLMBackendCostsRow, error)
-	// LLM 请求明细（M6 L，2026-10-23）：[since, until) 内的终态事件，按 (occurred_at, event_id) 倒序游标分页。只有元数据：
-	// 不返回账户、上游响应 ID、价格快照与任何正文。project_ids 非空时只看这些项目（项目管理员），user_id 非空时只看该成员。
-	// 首字节耗时优先取事件本身（与 latency_ms 同一起点），旧事件回退到最后一条尝试；provider_type 是代换路径（没有路由组）的
-	// 单连接模型供应商类型，用于协议无法判断时推断应用。model 同时匹配请求模型与服务模型。
-	// 上游尝试数（模型网关路径；代换路径为 0）与失败切换中被替换的尝试的用量（尝试用量事件）
 	ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error)
 	// scope: platform 控制面启动时把旧供应商的 Key 迁移为密钥。
-	// 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
 	ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvider, error)
 	ListLifecyclePolicies(ctx context.Context, arg ListLifecyclePoliciesParams) ([]LifecyclePolicy, error)
-	// 某个实例（或项目 / 目标 / 规格组合）适用的各层策略；空字符串的参数不匹配任何行。
 	ListLifecyclePolicyLayers(ctx context.Context, arg ListLifecyclePolicyLayersParams) ([]LifecyclePolicy, error)
-	// 按 (occurred_at, id) 倒序游标分页读取租户内的远程 MCP Gateway 代理元数据审计记录（D-126）。
 	ListMcpProxyRequests(ctx context.Context, arg ListMcpProxyRequestsParams) ([]McpProxyRequest, error)
 	ListMcpServers(ctx context.Context, tenantID string) ([]McpServer, error)
-	// q 按邮箱或姓名搜索，已转义 LIKE 通配符；user_ids 非空时只返回这些成员。
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	// scope: user 登录用户列出自己所属的全部租户成员关系。
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
-	// 连接的目录中已有的后端模型（计算"上游有、目录没有"）。
 	ListModelCatalogBackendModels(ctx context.Context, arg ListModelCatalogBackendModelsParams) ([]string, error)
 	ListModelCatalogEntries(ctx context.Context, arg ListModelCatalogEntriesParams) ([]ModelCatalogEntry, error)
 	// 同步比对用的目录条目（锁定，避免与管理员的修改交错）。
@@ -851,145 +617,89 @@ type Querier interface {
 	ListModelGatewayAccountSecretIDs(ctx context.Context, arg ListModelGatewayAccountSecretIDsParams) ([]string, error)
 	ListModelGatewayAccounts(ctx context.Context, arg ListModelGatewayAccountsParams) ([]ListModelGatewayAccountsRow, error)
 	ListModelGatewayManagedRefs(ctx context.Context, arg ListModelGatewayManagedRefsParams) ([]ModelGatewayManagedRef, error)
-	// 租户级声明式模型网关策略规则（D-127）。全部查询均按 tenant_id 过滤并受 FORCE ROW LEVEL SECURITY 约束。
 	ListModelGatewayPolicies(ctx context.Context, arg ListModelGatewayPoliciesParams) ([]ModelGatewayPolicy, error)
-	// 连接的操作，最近的在前（游标：created_at、id）。
 	ListModelGatewayProviderOperations(ctx context.Context, arg ListModelGatewayProviderOperationsParams) ([]ModelGatewayOperation, error)
-	// 模型网关：自有供应商配置 / 外部连接、账户与模型目录（M6 L 阶段 1，plan-model-gateway-plugins.md §5.1）。
 	ListModelGatewayProviders(ctx context.Context, arg ListModelGatewayProvidersParams) ([]ModelGatewayProvider, error)
 	ListModelProviderEndpoints(ctx context.Context, tenantID string) ([]ListModelProviderEndpointsRow, error)
-	// 模型供应商（M1a 任务 B6）。
 	ListModelProviders(ctx context.Context, tenantID string) ([]ModelProvider, error)
 	// scope: platform 控制面启动时修复兼容密文为空的模型供应商记录。
-	// 已被旧 G4 代码清空兼容密文的供应商（平台作用域，启动时修复，保证上一版本可回退）。
 	ListModelProvidersMissingLegacyKeys(ctx context.Context) ([]ListModelProvidersMissingLegacyKeysRow, error)
 	ListModelProvidersUsingSecret(ctx context.Context, arg ListModelProvidersUsingSecretParams) ([]ModelProvider, error)
-	// 供应商与其引用的密钥（实例下发配置时解密使用）；p.api_key_enc 只供无 secret_id 的旧记录回退。
 	ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error)
-	// 路由成员连接下启用的、有上游凭据的账户及其调度限制（为空时用配置的默认值），按连接中的创建顺序。
 	ListModelRouteAccounts(ctx context.Context, arg ListModelRouteAccountsParams) ([]ListModelRouteAccountsRow, error)
-	// 路由组实时健康面板读取引用连接下全部账户的标签、状态、是否已配置凭据与调度限制（不含密钥，仅按租户过滤，D-125）。
 	ListModelRouteAccountsForHealth(ctx context.Context, arg ListModelRouteAccountsForHealthParams) ([]ListModelRouteAccountsForHealthRow, error)
-	// 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 与 context_tokens 用于计价与策略调度。
 	ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error)
-	// 模型网关路由组：草稿、有序成员与不可变发布版本（M6 L 阶段 1，plan-model-gateway-plugins.md §5.2）。
 	ListModelRouteGroups(ctx context.Context, arg ListModelRouteGroupsParams) ([]ModelRouteGroup, error)
 	ListModelRouteMembers(ctx context.Context, arg ListModelRouteMembersParams) ([]ModelRouteMember, error)
-	// 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
 	ListModelRouteProviders(ctx context.Context, arg ListModelRouteProvidersParams) ([]ListModelRouteProvidersRow, error)
-	// 按版本号从新到旧；游标为上一页最后一个版本号。
 	ListModelRouteRevisions(ctx context.Context, arg ListModelRouteRevisionsParams) ([]ModelRouteRevision, error)
-	// 有事件（终态或尝试用量）、需要（重新）汇总的完整小时。
 	ListModelUsagePeriods(ctx context.Context, arg ListModelUsagePeriodsParams) ([]pgtype.Timestamptz, error)
-	// 标记的、已经结束的小时（早于 until）。
 	ListModelUsageRollupMarks(ctx context.Context, arg ListModelUsageRollupMarksParams) ([]pgtype.Timestamptz, error)
-	// 汇总与清理任务逐租户执行（平台作用域只用于列出租户；账本查询都在租户作用域内）。
 	ListModelUsageTenants(ctx context.Context) ([]string, error)
-	// 租户内的 Key（新的在前，游标分页）。user_id 非空时只列该成员（成员本人的列表）；project_id 非空时只列该项目。
-	// 带成员与项目的显示名；不返回哈希。
 	ListModelVirtualKeys(ctx context.Context, arg ListModelVirtualKeysParams) ([]ListModelVirtualKeysRow, error)
-	// 用户在租户内各项目中的角色（项目列表的 my_role）。
 	ListMyProjectRoles(ctx context.Context, arg ListMyProjectRolesParams) ([]ListMyProjectRolesRow, error)
 	// scope: platform 出站策略同步任务按节点列出承载的实例。
-	// 节点上需要出站策略的实例（占用或即将占用计算资源的状态），生成该节点的策略文件（平台作用域的系统任务）。
 	ListNodeEgressInstances(ctx context.Context, arg ListNodeEgressInstancesParams) ([]ListNodeEgressInstancesRow, error)
 	// scope: identity 节点上报实例状态时按节点 ID 定位承载的租户集合。
-	// 放置在节点上的实例所属的租户（平台作用域）。平台资源池的节点承载多个租户的实例（M6 R），
-	// 节点上报按这些租户逐个在租户条件下处理。
 	ListNodeInstanceTenants(ctx context.Context, nodeID pgtype.Text) ([]string, error)
-	// 节点宿主重启后，恢复控制面仍期望运行、但节点报告已停止且没有进行中操作的实例。
 	// 调用方先用 GetNodeByID 解析租户，再在租户作用域事务中执行本查询。
 	ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRecoveryInstancesParams) ([]AgentInstance, error)
 	// scope: platform 节点设置同步任务扫描在线节点。
-	// 需要下发节点设置（镜像回收阈值，第 78 项）的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 	ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error)
-	ListNodesForTargets(ctx context.Context, arg ListNodesForTargetsParams) ([]TargetNode, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
-	// 实例中不再被任何快照引用的 pack（删除快照后回收）。
 	ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSnapshotPacksParams) ([]SnapshotPack, error)
 	// scope: platform 构建调度扫描超时的构建。
-	// 平台作用域的清扫：超过截止时间、取消请求超过宽限期，或构建机长时间没有回报的进行中构建。
 	ListOverdueImageBuilds(ctx context.Context, arg ListOverdueImageBuildsParams) ([]CustomImageBuild, error)
-	// 列出实例待释放、疑似因进程异常滞留或对应重启操作已结束的条件排空持有者记录（不会干扰正在执行的其他并发条件排空或排队中的自动重启，D-126）。
 	ListPendingCapabilityDrainHolders(ctx context.Context, arg ListPendingCapabilityDrainHoldersParams) ([]CapabilityDrainHolder, error)
 	// scope: platform 周期与租户级能力对账时扫出待释放、滞留或对应重启操作已结束的条件排空持有者（含已停止或已重启实例的孤立记录，D-126）。
 	ListPendingCapabilityDrainHoldersScope(ctx context.Context, arg ListPendingCapabilityDrainHoldersScopeParams) ([]CapabilityDrainHolder, error)
 	ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]TenantInvitation, error)
 	ListPlans(ctx context.Context) ([]Plan, error)
 	// scope: platform 超级管理员分页查询跨租户审计日志。
-	// 跨租户审计日志（超级管理员，平台作用域）；tenant_id 为空表示全部租户（含不属于任何租户的记录）。
 	ListPlatformAuditLogsPage(ctx context.Context, arg ListPlatformAuditLogsPageParams) ([]AuditLog, error)
 	// scope: platform 原生出站策略同步任务列出运行中的沙箱实例。
-	// 需要同步原生出站策略的实例（M7-6，平台作用域的系统任务）：运行中、在沙箱目标上，且目标为 platform 或实例此前下发过
-	// 原生策略（目标改回 tunnel 后要收回为只放行平台地址）。
+	// 包含曾下发过原生策略的实例，以便目标切回 tunnel 后收回策略。
 	ListPlatformEgressInstances(ctx context.Context) ([]ListPlatformEgressInstancesRow, error)
 	// scope: platform 超级管理员查看跨租户镜像构建队列。
-	// 跨租户构建队列（平台作用域，超级管理员）：只含元数据，新的在前，按 (created_at, id) 倒序游标分页；
-	// statuses / tenant_id / builder_target_id 为 NULL 表示不过滤。
 	ListPlatformImageBuilds(ctx context.Context, arg ListPlatformImageBuildsParams) ([]ListPlatformImageBuildsRow, error)
-	// 模型网关插件目录（plan-model-gateway-plugins.md §6.1、§8）：平台允许 / 禁止（model_gateway_plugins，平台表）与租户启用状态
-	// （tenant_model_gateway_plugins，租户表，RLS）。manifest 与摘要不在数据库中（modelgateway/catalog）。
 	// scope: platform 超级管理员查看平台模型网关插件目录与跨租户连接计数。
-	// 超级管理员的平台目录（平台作用域）：每个插件的平台状态、租户默认值，以及有该插件连接的租户数（禁止前评估影响）。
 	ListPlatformModelGatewayPlugins(ctx context.Context) ([]ListPlatformModelGatewayPluginsRow, error)
 	// scope: platform 平台概览：跨租户与资源池的节点心跳与封锁状态。
 	ListPlatformNodeHealthRows(ctx context.Context) ([]ListPlatformNodeHealthRowsRow, error)
 	// scope: platform 超级管理员分页查看跨租户项目列表。
-	// 跨租户项目列表（平台作用域）；tenant_id / q 为空表示不过滤；q 已转义 LIKE 通配符。
 	ListPlatformProjects(ctx context.Context, arg ListPlatformProjectsParams) ([]ListPlatformProjectsRow, error)
 	// scope: platform 平台概览：跨租户与资源池的执行目标状态输入（配合 domain 层计算就绪状态）。
 	ListPlatformTargetHealthRows(ctx context.Context) ([]ListPlatformTargetHealthRowsRow, error)
 	// scope: platform 超级管理员跨租户列出平台用户及其所属租户。
-	// 跨租户用户列表（平台作用域），附带所属租户；q 已转义 LIKE 通配符。
 	ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error)
 	// scope: platform 超级管理员管理平台资源池目标的租户与套餐分配。
-	// 平台作用域：资源池分配，可按目标筛选。
 	ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]ListPoolGrantsRow, error)
-	// 平台资源池的机器（平台作用域）：汇总时把它们上的用量记为 target_scope = platform（M6 R）。
 	ListPoolTargetIDs(ctx context.Context) ([]string, error)
-	// q 按邮箱或姓名搜索（已转义 LIKE 通配符），user_ids 非空时只返回这些成员；按 (created_at, user_id) 游标分页。
 	ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error)
-	// 项目的全部待审批申请（计算能力出站目标的 pending 状态）。
 	ListProjectPendingEgressRequests(ctx context.Context, arg ListProjectPendingEgressRequestsParams) ([]ListProjectPendingEgressRequestsRow, error)
-	// 用户所在的项目与角色：自己的实例要求仍是该项目成员（移出项目后不再可见）。
 	ListProjectRolesOfUser(ctx context.Context, arg ListProjectRolesOfUserParams) ([]ListProjectRolesOfUserRow, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
-	// 用户所属的项目（成员视图）。
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]ListProjectsForMemberPageRow, error)
-	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error)
 	// scope: platform 镜像回收任务扫描超过保留宽限期的未引用构建产物。
 	ListPrunableImageBuilds(ctx context.Context, arg ListPrunableImageBuildsParams) ([]ListPrunableImageBuildsRow, error)
 	// scope: platform 模板清扫任务扫描已回收构建遗留的沙箱模板。
-	// 自定义镜像的构建被回收后仍留在沙箱目标上的模板（M7-8，plan-custom-images 5.3）：镜像引用只属于已回收（pruned）的构建。
-	// 上一次删除失败（error 以 cleanup: 开头）的记录在 retry_before 之后才再次尝试。跨租户，只在平台作用域中调用。
 	ListPrunedSandboxTemplates(ctx context.Context, arg ListPrunedSandboxTemplatesParams) ([]ListPrunedSandboxTemplatesRow, error)
-	// 构建流水线（CI3，plan-custom-images.md 第四节）
 	// scope: platform 构建调度扫描排队中的构建（跨租户的构建队列）。
-	// 平台作用域的派发任务：排队中的构建，按创建顺序游标读取；跳过已达并发上限的租户与当前无空闲构建槽位的架构，避免队头阻塞。
+	// 按创建顺序游标读取，跳过已达并发上限的租户与无空闲构建槽位的架构，避免队头阻塞。
 	ListQueuedImageBuilds(ctx context.Context, arg ListQueuedImageBuildsParams) ([]CustomImageBuild, error)
-	// 版本已就绪的制品（实例启动时解析下发）。
 	ListReadyAgentArtifacts(ctx context.Context, versionIds []string) ([]AgentArtifact, error)
 	// scope: platform 长期未用回收任务扫描候选实例。
-	// 长期未用回收的候选（平台作用域的系统任务，跨租户）：休眠或停止、未钉住，最近活跃时间（访问或创建中较晚者）早于
-	// cutoff。是否到期、发哪一次提醒由调用方按生效策略判定。
 	ListReclaimCandidates(ctx context.Context, arg ListReclaimCandidatesParams) ([]AgentInstance, error)
-	// 续期申请（新的在前）；open_only 只列出未结束的申请。
 	ListRelayCertRenewals(ctx context.Context, arg ListRelayCertRenewalsParams) ([]RelayCertRenewal, error)
 	// scope: platform 沙箱租约续期任务跨租户扫描运行中的沙箱实例。
-	// 需要续期的实例（M2 U7）：运行中、位于指定驱动的沙箱目标上。跨租户，只在平台作用域中调用。
 	ListRenewableSandboxInstances(ctx context.Context, arg ListRenewableSandboxInstancesParams) ([]ListRenewableSandboxInstancesRow, error)
-	// 实例接入与 Runtime 升级（CI5，plan-custom-images.md 3.2、3.3）
-	// 修订的成功构建及其 Runtime 版本（实例解析镜像）：只含 published / deprecated 的 Runtime，由 domain.PickImageBuild 选择。
 	ListResolvableImageBuilds(ctx context.Context, arg ListResolvableImageBuildsParams) ([]ListResolvableImageBuildsRow, error)
-	// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例），覆盖节点型实例与无节点的沙箱实例（target_id 非空）。
 	ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error)
-	// Platform sweeper / super-admin progress query; tenant-scoped callers can only see their tenant.
 	// scope: platform Runtime 灰度发布任务在平台作用域扫描各租户候选实例。
 	ListRuntimeRolloutCandidates(ctx context.Context, arg ListRuntimeRolloutCandidatesParams) ([]AgentInstance, error)
 	ListRuntimeRolloutSuperAdmins(ctx context.Context) ([]ListRuntimeRolloutSuperAdminsRow, error)
-	// Platform-only discovery followed by tenant-scoped progress updates.
 	// scope: platform Runtime 灰度发布任务跨租户发现受影响的租户集合。
 	ListRuntimeRolloutTenants(ctx context.Context, arg ListRuntimeRolloutTenantsParams) ([]string, error)
 	ListRuntimeRollouts(ctx context.Context, arg ListRuntimeRolloutsParams) ([]RuntimeRollout, error)
@@ -999,100 +709,64 @@ type Querier interface {
 	// 调度候选：指定目标下的节点及其已取得容量的实例之和（只排除仍在启动前 schedule 阶段争取容量的创建/重试/启动/唤醒操作，
 	// 正在运行并提交了 restart / stop / snapshot 等操作的实例仍持有节点容量）。
 	ListSchedulableNodes(ctx context.Context, arg ListSchedulableNodesParams) ([]ListSchedulableNodesRow, error)
-	// 调度候选中的平台资源池节点（M6 R）：已取得容量的资源跨租户汇总（app_pool_node_claimed）。target_ids 已按租户的分配过滤；
-	// 资源池只接入 Agent 模式的机器，没有模式 B 的集群凭据。调用方先对这些目标加咨询锁。
+	// 跨租户汇总资源池节点已占容量（app_pool_node_claimed）；调用方须先对 target_ids 加咨询锁。
 	ListSchedulablePoolNodes(ctx context.Context, arg ListSchedulablePoolNodesParams) ([]ListSchedulablePoolNodesRow, error)
-	// 调度候选中的沙箱目标：并发限额与当前已取得容量的实例数（排除自身及仍在启动前 schedule 阶段等待容量的操作，避免并发等待互相占位），
-	// 凭据健康的才可调度（M2 U5）；驱动、托管方式、选项与最近一次校验结果用于计算单实例资源上限（M7-1）；设置用于自定义镜像与资源配比过滤（D-083）。
+	// 统计已占并发时排除自身及仍在 schedule 阶段等待容量的操作，避免并发等待互相占位。
 	ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error)
 	// scope: platform 定时快照任务扫描候选实例。
-	// 定时快照的候选（平台作用域的系统任务，跨租户）：运行中、休眠或停止，创建已超过最短间隔。是否到期由调用方按生效策略判定。
 	ListScheduledSnapshotCandidates(ctx context.Context, arg ListScheduledSnapshotCandidatesParams) ([]AgentInstance, error)
 	// scope: platform 定时唤醒任务跨租户扫描即将到期的休眠实例。
-	// 平台作用域：定时任务即将到期的休眠实例（M6 J）。
 	ListScheduledWakes(ctx context.Context, before pgtype.Timestamptz) ([]ListScheduledWakesRow, error)
 	ListSelfServicePlans(ctx context.Context) ([]Plan, error)
 	ListServiceAccounts(ctx context.Context, arg ListServiceAccountsParams) ([]ListServiceAccountsRow, error)
 	// scope: platform 会话上限巡检任务跨租户扫描运行中的限时沙箱实例。
-	// 会话有硬上限的驱动（M7-5，E2B / Vercel）的沙箱目标上运行中的实例：周期任务读取会话上限并在上限前计划内重启。跨租户，
-	// 只在平台作用域中调用；判定与写入在各租户作用域内。
 	ListSessionCappedInstances(ctx context.Context, drivers []string) ([]AgentInstance, error)
 	ListSignupRequests(ctx context.Context, arg ListSignupRequestsParams) ([]SignupRequest, error)
-	// 一次读取实例启用的全部 Skill 版本包（下发时按版本 ID 取，避免逐条查询）。
 	ListSkillPackages(ctx context.Context, arg ListSkillPackagesParams) ([]ListSkillPackagesRow, error)
 	ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error)
 	ListSkills(ctx context.Context, tenantID string) ([]Skill, error)
-	// 快照引用的 pack（恢复时为它们签发预签名 GET）。
 	ListSnapshotPacks(ctx context.Context, arg ListSnapshotPacksParams) ([]SnapshotPack, error)
 	ListSuperAdmins(ctx context.Context) ([]ListSuperAdminsRow, error)
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
-	// 指定机器上节点的架构（含已授权资源池节点，创建使用自定义镜像的实例时选择构建平台）。
-	ListTargetNodeArches(ctx context.Context, arg ListTargetNodeArchesParams) ([]string, error)
 	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
-	// 指定机器上节点的架构与集群成员详情（兼容已授权资源池节点与混合架构 K8s 集群）。
 	ListTargetNodesArchAndCluster(ctx context.Context, arg ListTargetNodesArchAndClusterParams) ([]ListTargetNodesArchAndClusterRow, error)
-	// 沙箱目标上可能有沙箱的实例（第 106 项：重新下发出站规则）：不含尚未放置、已回收与正在删除的实例。
 	ListTargetSandboxInstances(ctx context.Context, arg ListTargetSandboxInstancesParams) ([]AgentInstance, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
 	ListTenantAdminContacts(ctx context.Context, tenantID string) ([]ListTenantAdminContactsRow, error)
-	// 租户对 Agent 的启用与固定版本（M6 A1）；没有记录的 Agent 按种类取默认值。
 	ListTenantAgents(ctx context.Context, tenantID string) ([]TenantAgent, error)
 	ListTenantDomains(ctx context.Context, arg ListTenantDomainsParams) ([]TenantDomain, error)
-	// 租户默认镜像与项目的默认镜像、成员是否可选、成员能否显式选择标准镜像（创建实例时解析）。
 	ListTenantImageDefaults(ctx context.Context, arg ListTenantImageDefaultsParams) (ListTenantImageDefaultsRow, error)
-	// 请求路由与连接写入使用的插件状态（每次请求查库：启停立即生效）。
 	ListTenantModelGatewayPluginStates(ctx context.Context, tenantID string) ([]ListTenantModelGatewayPluginStatesRow, error)
-	// 租户的插件目录：平台状态、租户的设置（没有设置时为空，取默认值）与本租户该插件的连接数。
 	ListTenantModelGatewayPlugins(ctx context.Context, tenantID string) ([]ListTenantModelGatewayPluginsRow, error)
-	// 租户已配置的模型供应商类型（启用 ACP Agent 时提示缺少所需供应商）。
 	ListTenantModelProviderTypes(ctx context.Context, tenantID string) ([]string, error)
-	// 租户的操作记录列表（GET /operations），最新的在前，按 (created_at, id) 倒序游标分页；附带实例名称。
-	// project_ids 非空时限制在指定项目集合内（项目管理员）。
 	ListTenantOperationsPage(ctx context.Context, arg ListTenantOperationsPageParams) ([]ListTenantOperationsPageRow, error)
-	// 租户内全部租户级与项目级密钥，以及调用者本人的成员级密钥（租户管理员视图；可见性过滤在 service 层）。
 	// 模型网关用途的密钥（purpose <> 'general'）只经模型网关接口维护，不出现在这里。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
 	ListTenantSnapshotIDs(ctx context.Context, tenantID string) ([]string, error)
-	// 不含平台资源池的系统租户（M6 R）；q 按名称或 slug 搜索，已转义 LIKE 通配符；ids 非空时只返回这些租户。
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
-	// 删除宽限期已到的租户（平台作用域的系统任务）。
 	ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz) ([]Tenant, error)
 	// scope: platform 出站策略同步任务列出经实例主动隧道出站的实例。
-	// 经实例主动隧道出站的实例（没有节点、持有实例证书，D-061）：每个实例单独生成策略，发给持有其隧道会话的 Gateway。
 	ListTunnelEgressInstances(ctx context.Context, states []string) ([]ListTunnelEgressInstancesRow, error)
 	// scope: platform 控制面启动时扫描 tunnel 模式的沙箱目标重新下发出站规则。
-	// 出站方式为 tunnel 的沙箱目标（第 106 项：启动时重新下发的自动处理）。跨租户，只在平台作用域中调用。
 	ListTunnelEgressTargets(ctx context.Context) ([]ListTunnelEgressTargetsRow, error)
 	// scope: platform 在线验证清理任务扫描未完成或实例尚未清除的验证记录。
 	// Include completed rows until their instance is purged, so cleanup survives crashes and transitional states.
 	ListUnfinishedRuntimeVerifications(ctx context.Context, arg ListUnfinishedRuntimeVerificationsParams) ([]RuntimeVerification, error)
 	// scope: platform 扫描尚未发送失败通知的自动重建记录。
-	// 平台作用域：失败或被拒绝、还没有通知租户管理员的自动重建（Runtime 发布或拉黑触发）。
 	ListUnnotifiedFailedAutoBuilds(ctx context.Context) ([]ListUnnotifiedFailedAutoBuildsRow, error)
-	// 租户清除：尚未清除的实例。
 	ListUnpurgedTenantInstances(ctx context.Context, tenantID string) ([]AgentInstance, error)
 	// scope: platform 清扫任务扫描已完成但尚未打排查标签的构建。
-	// 平台作用域：成功但还没有打排查标签的构建（清扫任务把 staging 产物再打 r<修订>-<Runtime 版本>-<架构> 标签），按完成时间倒序游标扫描并跳过已被同一排查标签的更新成功构建取代的记录。
 	ListUntaggedImageBuilds(ctx context.Context, arg ListUntaggedImageBuildsParams) ([]ListUntaggedImageBuildsRow, error)
-	// 用户有效（未吊销、未过期）的 API Token。
 	ListUserApiTokens(ctx context.Context, arg ListUserApiTokensParams) ([]ApiToken, error)
-	ListUserProjectIDs(ctx context.Context, arg ListUserProjectIDsParams) ([]string, error)
 	// 续传：仅读取对调用者可见的事件及涉及调用者转出所有权的记录，使同租户其他成员的事件不会挤占本人的续传上限。
 	ListVisibleInstanceEventsAfter(ctx context.Context, arg ListVisibleInstanceEventsAfterParams) ([]InstanceEvent, error)
 	// 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
-	// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目；再加上分配给该租户（或其套餐）的平台资源池机器（M6 R）。
 	ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error)
-	// 一组目标上最近的唤醒耗时样本：每个目标与唤醒方式最多 5 条，按完成时间倒序（每组沿部分索引取满即停）；只取成功、未等待
-	// 容量（capacity_waited 由触发器 og_operation_capacity_waited 锁存）、目标与方式都已记录的唤醒；耗时为
-	// finished_at - created_at（微秒，保留 PostgreSQL 精度，转秒时统一向上取整）。
+	// 每组 (target_id, wake_kind) 沿部分索引取最近 5 条未等容量（capacity_waited 由触发器锁存）的成功唤醒样本（微秒）。
 	ListWakeSamples(ctx context.Context, arg ListWakeSamplesParams) ([]ListWakeSamplesRow, error)
 	// scope: platform 周期任务跨租户扫描待空闲生效的自定义镜像实例。
-	// 平台作用域：带 when_idle 待生效镜像变更的运行中实例（修订发布的 when_idle，第 78 项），按 ID 分页。
 	ListWhenIdleImageInstances(ctx context.Context, arg ListWhenIdleImageInstancesParams) ([]AgentInstance, error)
-	// 模型网关虚拟 Key（P1，plan-model-gateway-plugins.md §5.3）。除 LocateModelVirtualKey 外都在租户作用域内执行，WHERE 带 tenant_id。
 	// scope: credential 模型网关鉴权第一段按虚拟 Key ID 定位所属租户。
-	// 鉴权第一段（plan §5.3）：Gateway 在一次只读的平台作用域短事务中按 Key ID 等值定位所属租户。只返回 id 与 tenant_id，
-	// 不读取哈希、限制或任何其他租户资源；不提供列表、模糊或可选过滤。定位命中不代表认证成功。
 	LocateModelVirtualKey(ctx context.Context, id string) (LocateModelVirtualKeyRow, error)
 	// 事务级咨询锁：登记写入与回收同一个摘要时互斥。
 	LockAgentArtifactObject(ctx context.Context, sha256 string) error
@@ -1122,12 +796,10 @@ type Querier interface {
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
-	// 部分更新平台设置（读取当前值 → 按省略的开关保持原值合并 → 整体写回某一列）前加行锁（第 330 项）：并发的修改串行化，后一个在锁
-	// 释放后读到前一个已提交的值（READ COMMITTED 下加锁之后的语句使用新的快照），不会用各自读到的旧值互相覆盖。
+	// 部分更新平台设置前加行锁：串行化并发修改，确保 READ COMMITTED 下后到者读到已提交的新值。
 	LockPlatformSettings(ctx context.Context) error
-	// 跨租户调度到平台资源池时按目标串行化容量计算（M6 R）；目标 ID 排序后加锁，避免死锁。
+	// 跨租户调度到平台资源池时按目标串行化容量计算；按目标 ID 排序加锁避免死锁。
 	LockPoolTargets(ctx context.Context, targetIds []string) error
-	// 平台镜像仓库：机器人凭据、实例目标类型、镜像存储用量与构建产物回收（自定义镜像 CI2）。
 	// 串行化同一（租户、目标）的机器人凭据签发与轮换。
 	LockRegistryRobots(ctx context.Context, arg LockRegistryRobotsParams) error
 	LockRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
@@ -1146,16 +818,14 @@ type Querier interface {
 	LockTenantAdmins(ctx context.Context, tenantID string) error
 	// 修改租户的 Agent 制品策略前加行锁读取：省略的字段保持当前值，并发的修改不能用各自读到的旧值互相覆盖。
 	LockTenantAgentPackagePolicy(ctx context.Context, id string) ([]byte, error)
-	// 实例与异步操作（M1a 任务 B5）。
 	// 同一租户内创建 / 启动实例时串行化配额检查（事务级 advisory lock，事务结束自动释放）。
 	LockTenantInstances(ctx context.Context, tenantID string) error
 	// 同一租户内创建策略时串行化数量上限（100）检查；事务结束自动释放。
 	LockTenantModelGatewayPolicies(ctx context.Context, tenantID string) error
 	// 同一租户内创建项目时串行化套餐上限检查；事务结束自动释放。
 	LockTenantProjects(ctx context.Context, tenantID string) error
-	// 部分更新租户设置（安全策略、镜像策略等：读取当前值 → 合并 → 整体写回）前加行锁（第 330 项），与 LockPlatformSettings 相同。
+	// 部分更新租户设置前加行锁，串行化并发修改（同 LockPlatformSettings）。
 	LockTenantSettings(ctx context.Context, id string) error
-	// 回收任务第一次发现对象不再被引用：记下时间（已有标记时保持）。
 	MarkAgentArtifactObjectUnreferenced(ctx context.Context, arg MarkAgentArtifactObjectUnreferencedParams) error
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
@@ -1166,25 +836,17 @@ type Querier interface {
 	MarkImageBuildFailureNotified(ctx context.Context, arg MarkImageBuildFailureNotifiedParams) (int64, error)
 	// 先标记再删除 manifest：只回收仍未被引用的构建（与清扫之间实例可能刚开始引用它），标记后不会再被实例选中。
 	MarkImageBuildPruned(ctx context.Context, arg MarkImageBuildPrunedParams) (int64, error)
-	// 修订发布后，使用该镜像的实例在下次启动时换到新修订的构建（plan 3.3"修订变更"，on-next-start）；when_idle 为真时（第 78 项）
-	// 待生效标记带 when_idle，运行中的实例在构建就绪且空闲时由发布计划的周期任务重启生效。已有待生效镜像变更的实例与镜像验证
-	// 实例不变。
 	MarkImageInstancesForRevision(ctx context.Context, arg MarkImageInstancesForRevisionParams) (int64, error)
-	// 运行中实例的能力凭据变更需要重启（D-126，例如从直连 MCP 切换为 Gateway 代理以清理旧进程环境密钥）：
-	// 只在还没有标记时写入，返回是否新标记（据此只发一次实例警告）。
 	MarkInstanceCapabilityRestartRequired(ctx context.Context, arg MarkInstanceCapabilityRestartRequiredParams) (int32, error)
-	// 运行中实例的模型变更需要重启（第 219、220、239 项）：只在还没有标记时写入，返回是否新标记（warn 据此只发一次警告）。
 	MarkInstanceModelRestartRequired(ctx context.Context, arg MarkInstanceModelRestartRequiredParams) (int32, error)
 	MarkInstanceSessionRevokePending(ctx context.Context, arg MarkInstanceSessionRevokePendingParams) error
-	// 记录本次会话已提前提醒所有者即将强制重启（第 137 项）：只对仍是同一次运行、本次运行还没有提醒过的实例生效，返回 1 时
-	// 由调用方发出提醒（多副本只发一次）。
+	// 仅对同一次运行首次标记，返回 1 的副本负责发送提醒（多副本只发一次）。
 	MarkInstanceSessionWarned(ctx context.Context, arg MarkInstanceSessionWarnedParams) (int64, error)
 	// 授权变化要覆盖当前未占用计算资源但仍保留工作卷的实例；下次启动前必须清理旧 T3 会话。
 	MarkInstanceSessionsForRevocation(ctx context.Context, arg MarkInstanceSessionsForRevocationParams) error
 	// scope: credential 兑换引导令牌后标为已使用。
 	MarkInstanceTunnelTokenUsed(ctx context.Context, arg MarkInstanceTunnelTokenUsedParams) error
 	MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error
-	// 崩溃恢复：开始早于 before 仍为 dispatching 的尝试无法确认结果，标为 unknown（待对账，不重放）。
 	MarkLLMAttemptsUnknown(ctx context.Context, arg MarkLLMAttemptsUnknownParams) (int64, error)
 	// 跨小时更正：账本行落在汇总不会自动重算的小时（早于两小时之前开始）时，在写入的同一事务中标记该小时，汇总任务随后重算。
 	// DO UPDATE 持有行锁：汇总删除标记时会等这次写入提交，之后读取事件就能看到它。
@@ -1200,25 +862,16 @@ type Querier interface {
 	// scope: credential 兑换注册令牌后标为已使用。
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
 	MarkRuntimeRolloutUpgrading(ctx context.Context, arg MarkRuntimeRolloutUpgradingParams) error
-	// 删除平台上的模板失败或模板仍被使用（M7-8）：记录原因（机器详情显示），之后按 retry_before 重试。
 	MarkSandboxTemplateCleanupFailed(ctx context.Context, arg MarkSandboxTemplateCleanupFailedParams) error
 	MarkTenantDeleting(ctx context.Context, arg MarkTenantDeletingParams) (Tenant, error)
-	// 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
 	// 当前租户在库中已提交的最大事件位置（空表返回 0），用于续传游标失效或超出当前库序列（如恢复旧备份）时重设内部续传位置。
 	MaxTenantEventSeq(ctx context.Context, tenantID string) (int64, error)
-	// 目录条目是否被路由组草稿成员或当前发布版本引用（删除条目前检查）。
 	ModelCatalogEntryInUse(ctx context.Context, arg ModelCatalogEntryInUseParams) (bool, error)
 	// scope: platform 校验外部后端地址是否已由其他租户登记。
-	// 跨租户唯一性检查（PR E.5，平台作用域、只读事务）：其他租户是否有连接的推理地址、管理地址的主机或后端报告的对外地址落在给定的比较键中。
-	// 只返回是否冲突，不返回是哪个租户或哪个连接。
 	ModelGatewayBackendSharedAcrossTenants(ctx context.Context, arg ModelGatewayBackendSharedAcrossTenantsParams) (bool, error)
-	// 连接是否被路由组草稿成员或当前发布版本引用（删除连接、修改外部连接身份前检查，§5.2）。
 	ModelGatewayProviderInUse(ctx context.Context, arg ModelGatewayProviderInUseParams) (bool, error)
-	// 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
-	// cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；费用统一为 USD。
-	// 终态事件（terminal）增加请求数、失败 / 拒绝 / 中止数、耗时、字节与报告了用量的请求数；尝试用量事件只增加尝试数、Token 与费用，
-	// 归属该尝试的连接（plan §5.4：失败切换不让各连接的请求数之和大于总数）。尝试数 = 有最后一条尝试的终态 + 尝试用量事件。
+	// 失败切换的尝试用量（terminal=false）仅计入尝试数、Token 与费用，不重复增加请求数。
 	ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeriodParams) ([]ModelUsageForPeriodRow, error)
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
 	NextCapabilitySyncRevision(ctx context.Context) (int64, error)
@@ -1246,84 +899,60 @@ type Querier interface {
 	PlatformRunningInstanceResources(ctx context.Context, runningStates []string) (PlatformRunningInstanceResourcesRow, error)
 	// scope: platform 平台概览：按运行中实例数、实例总数与创建时间排序的前 N 个租户及其资源占用。
 	PlatformTopTenants(ctx context.Context, arg PlatformTopTenantsParams) ([]PlatformTopTenantsRow, error)
-	// 各插件已发布版本的版本号。
 	PluginVersionNumbers(ctx context.Context, tenantID string) ([]PluginVersionNumbersRow, error)
 	// scope: platform 定期清理过期的出站拦截记录。
-	// 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
 	PruneEgressBlocks(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
-	// Platform maintenance runs only through WithPlatformScope.
 	// scope: platform 定期清理过期的幂等记录。
 	PruneExpiredHTTPIdempotency(ctx context.Context, expiresAt pgtype.Timestamptz) (int64, error)
 	// scope: platform 定期清理过期的 OIDC 登录状态。
 	PruneExpiredOIDCStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	// scope: platform 定期清理过期的实例事件。
-	// 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
 	PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
 	PruneLLMAttemptUsageEvents(ctx context.Context, arg PruneLLMAttemptUsageEventsParams) (int64, error)
 	PruneLLMAttempts(ctx context.Context, arg PruneLLMAttemptsParams) (int64, error)
 	PruneLLMBackendCosts(ctx context.Context, arg PruneLLMBackendCostsParams) (int64, error)
 	// scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录。
 	PruneMcpProxyRequests(ctx context.Context, before pgtype.Timestamptz) (int64, error)
-	// 删除已过期的绑定（控制面的用量清理任务，逐租户）。
 	PruneModelContinuationBindings(ctx context.Context, arg PruneModelContinuationBindingsParams) (int64, error)
 	PruneModelUsageEvents(ctx context.Context, arg PruneModelUsageEventsParams) (int64, error)
 	PruneModelUsageHourly(ctx context.Context, arg PruneModelUsageHourlyParams) (int64, error)
 	// scope: platform 定期清理过期的邮箱验证。
-	// 全平台过期清理，仅由平台作用域维护事务调用。
 	PruneOIDCVerifications(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	// scope: platform 定期清理已汇总的用量事件。
-	// 删除超过保留期（30 天）的原始事件；仍在运行的区间保留（平台作用域的系统维护）。
+	// 保留仍在运行的区间（ended_at IS NULL），避免截断进行中的计时。
 	PruneUsageEvents(ctx context.Context, endedAt pgtype.Timestamptz) (int64, error)
 	// scope: platform 定期清理过期的用量记录。
-	// 删除超过保留期（13 个月）的小时汇总。
 	PruneUsageRecords(ctx context.Context, periodStart pgtype.Timestamptz) (int64, error)
 	PublishCustomImage(ctx context.Context, arg PublishCustomImageParams) (CustomImage, error)
 	// 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
-	// published_draft_version 记录发布后的 draft_version，供前端判断是否还有未发布的草稿改动。
 	PublishModelRouteGroup(ctx context.Context, arg PublishModelRouteGroupParams) (ModelRouteGroup, error)
-	// 系统触发的构建（Runtime 发布、发布计划等待、Runtime 拉黑）：同一（镜像、修订、Runtime、架构）已有进行中的构建时不重复
-	// 排队（得到 no rows）。
+	// 同一（镜像、修订、Runtime、架构）已有进行中构建时幂等忽略（返回 no rows）。
 	QueueImageBuild(ctx context.Context, arg QueueImageBuildParams) (CustomImageBuild, error)
 	RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBlockedRuntimeNoticeParams) (int64, error)
 	RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error
-	// 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
+	// 节点只能更新放置在自身上的实例，防止跨节点改写。
 	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
-	// 平台为清理旧能力凭据自动重启空闲实例时记下时间，用于 24 小时重启频率上限（D-126）。
 	RecordInstanceCapabilityPlatformRestart(ctx context.Context, arg RecordInstanceCapabilityPlatformRestartParams) error
-	// 平台为模型变更重启实例（idle_restart）时记下时间，用于重启上限（第 327 项）。
 	RecordInstanceModelPlatformRestart(ctx context.Context, arg RecordInstanceModelPlatformRestartParams) error
-	// 记录成功下发的原生出站策略，清除未完成的更新。
 	RecordInstancePlatformEgressApplied(ctx context.Context, arg RecordInstancePlatformEgressAppliedParams) error
-	// 记录一次失败的下发：同一个目标策略的失败累计次数，pending_since 保持第一次失败的时间。
 	RecordInstancePlatformEgressFailure(ctx context.Context, arg RecordInstancePlatformEgressFailureParams) error
-	// 记录运行中实例当前会话的上限（M7-5；没有运行中的会话或驱动不报告时为 NULL）。只写入读取时仍是同一次运行的实例
-	// （state_changed_at 未变）：期间重启或休眠过的实例由下一轮重新读取。
+	// 仅当仍处于读取时的同一次运行（state_changed_at 未变）才写入，避免覆盖重启后的新会话。
 	RecordInstanceSessionDeadline(ctx context.Context, arg RecordInstanceSessionDeadlineParams) error
-	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
 	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error
-	// 写入一次级别探测的结果（不改 updated_at：这是状态，不是配置修改）。快照之后连接的级别、引用、管理地址或凭据变了则不写（0 行）。
-	// management_backend_key 是 dedicated 级别时后端报告的对外地址的比较键（其他级别为空）；management_grants 是探测另外确认的凭据权限
-	// （PR E.7：tokens.issue）。
+	// 乐观并发回写探测结果（不改 updated_at）：若配置或管理密钥在探测期间已变更则返回 0 行。
 	RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error)
-	// 记录一次同步尝试。models 为空（失败）时保留上一次成功读取的模型列表与时间。
 	RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error)
-	// 保存最近一次连通性测试的结果（第 233 项，只在租户开启 model_provider_auto_test 时调用）。
 	RecordModelProviderTest(ctx context.Context, arg RecordModelProviderTestParams) (int64, error)
 	// scope: identity 节点凭隧道身份按操作 ID 与命令序号写回放置在自身上的操作结果。
-	// 节点回报指令结果。operation_id 中带有单调递增的 attempts，新旧版本副本均按 o.attempts 严格匹配当前等待阶段这一次发送的结果，
-	// 仅在尚未写入结果（o.node_result = ''）时一次性落库以防止后续重放覆写已确认的拒收或成功回执，
-	// 并且只接受实例放置在该节点上的操作（平台作用域，按节点限定）。
+	// 按 o.attempts 严格匹配当前等待阶段，且仅在 node_result = '' 时一次性落库，防止重放覆写已确认回执。
 	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)
 	// scope: platform 控制面在沙箱平台调用返回后按操作 ID 与命令序号写回结果。
-	// API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前等待阶段这一次发送、尚未写入结果且实例没有节点
-	// （平台作用域）。
 	RecordOperationProviderResult(ctx context.Context, arg RecordOperationProviderResultParams) (int64, error)
 	// 定期校验的结果写入（平台作用域）。返回写入前的 healthy 与校验结果：与新结果不同说明由这一次翻转（健康状态或告警），由它负责
 	// 通知；行锁让多个控制面副本串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
 	RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (RecordTargetK8sCredentialCheckRow, error)
-	// 成功的唤醒操作记录唤醒方式（6.13 W2），与结束操作在同一事务中写入。只有创建时已记录 target_id 的操作（本版本创建，
-	// 从一开始就记录容量等待）才记录，且目标须与创建时相同：旧版本创建的唤醒可能等待过容量却没有记录，不作为样本。
+	// 仅记录创建时已写入同 target_id 的唤醒样本：旧版本操作未记录容量等待，不纳入样本。
 	RecordWakeSample(ctx context.Context, arg RecordWakeSampleParams) error
 	// 等待镜像的实例也可能已经升级（例如成员手动 :upgrade）。
 	RefreshPendingRuntimeRolloutProgress(ctx context.Context, arg RefreshPendingRuntimeRolloutProgressParams) error
@@ -1332,26 +961,18 @@ type Querier interface {
 	RemoveUserProjectMemberships(ctx context.Context, arg RemoveUserProjectMembershipsParams) error
 	RenameInstance(ctx context.Context, arg RenameInstanceParams) (AgentInstance, error)
 	// scope: identity 实例以当前证书续期，按证书中的实例 ID 与序列号定位。
-	// 证书续期：只有当前证书可以换新，且实例未处于删除流程。
 	RenewInstanceTunnelCertSerial(ctx context.Context, arg RenewInstanceTunnelCertSerialParams) (int64, error)
-	// 把平台置为等待拉取（force 为 false 时已就绪或正在拉取的平台不变）。
 	RequestAgentArtifactFetch(ctx context.Context, arg RequestAgentArtifactFetchParams) (AgentArtifact, error)
-	// 取消进行中的构建：先记录请求，构建机回报 cancelled 或宽限期过后由清扫任务结束。
 	RequestImageBuildCancel(ctx context.Context, arg RequestImageBuildCancelParams) (CustomImageBuild, error)
-	// 请求取消进行中的操作；控制器下一步执行取消。重复请求保留第一次的时间。
 	RequestOperationCancel(ctx context.Context, arg RequestOperationCancelParams) (Operation, error)
-	// 指令没有送达构建机（节点离线）：放回队列，下一次派发重新选择构建机。
 	RequeueImageBuild(ctx context.Context, arg RequeueImageBuildParams) (int64, error)
-	// 修改生命周期策略后，从修改时刻重新计算受影响的运行中实例的空闲时长（需求文档 §5.3.1）。为空的条件不过滤。
 	ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error
 	// scope: platform 发布命令 complete：所有实例重置为待确认并更换运行标识，旧版本写下的确认结果因此作废。
 	ResetInstanceEnvironmentRuns(ctx context.Context, runID pgtype.Text) (int64, error)
 	RestoreDeletingTenant(ctx context.Context, arg RestoreDeletingTenantParams) (Tenant, error)
-	// 构建就绪后继续：waiting_image → pending。
 	ResumeWaitingRuntimeRolloutInstance(ctx context.Context, arg ResumeWaitingRuntimeRolloutInstanceParams) (int64, error)
 	// 审批只作用于待审批的修订；并发审批时后到者得到 no rows。
 	ReviewCustomImageRevision(ctx context.Context, arg ReviewCustomImageRevisionParams) (CustomImageRevision, error)
-	// 修订是否已有通过在线验证的构建（第 42 项：每个修订只验证一次）。
 	RevisionVerified(ctx context.Context, arg RevisionVerifiedParams) (bool, error)
 	RevokeApiToken(ctx context.Context, arg RevokeApiTokenParams) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) error
@@ -1359,23 +980,18 @@ type Querier interface {
 	RevokeBreakGlassGrant(ctx context.Context, arg RevokeBreakGlassGrantParams) (BreakGlassGrant, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeModelVirtualKey(ctx context.Context, arg RevokeModelVirtualKeyParams) (ModelVirtualKey, error)
-	// 成员停用（user_id）、移出项目（project_id + user_id）、项目归档（project_id）时吊销其全部有效 Key。
 	RevokeModelVirtualKeysFor(ctx context.Context, arg RevokeModelVirtualKeysForParams) ([]string, error)
 	RevokeOtherAuthSessionFamilies(ctx context.Context, arg RevokeOtherAuthSessionFamiliesParams) error
 	RevokePendingInvitationsForEmail(ctx context.Context, arg RevokePendingInvitationsForEmailParams) error
 	RevokeTenantRegistryRobots(ctx context.Context, tenantID string) (int64, error)
-	// 账号停用时吊销该用户的全部 API Token。
-	RevokeUserApiTokens(ctx context.Context, userID string) error
 	RotateModelGatewaySecret(ctx context.Context, arg RotateModelGatewaySecretParams) (Secret, error)
 	// 把轮换后的新 Key（密文）写入连接的推理密钥：只在密钥自轮换开始后没有被修改时写入（管理员同时手动修改了 Key 则 0 行）。
 	RotateModelGatewaySecretIfUnchanged(ctx context.Context, arg RotateModelGatewaySecretIfUnchangedParams) (int64, error)
-	// 轮换：换成新的 secret（旧令牌立即失效），重设过期时间。只能轮换未吊销的 Key。
 	RotateModelVirtualKey(ctx context.Context, arg RotateModelVirtualKeyParams) (ModelVirtualKey, error)
 	SecretHasBindings(ctx context.Context, arg SecretHasBindingsParams) (bool, error)
 	SecretUsedByAgentPlugin(ctx context.Context, arg SecretUsedByAgentPluginParams) (bool, error)
 	// 补齐默认规格：已存在同名规格时跳过（幂等，可并发调用）。
 	SeedInstanceClass(ctx context.Context, arg SeedInstanceClassParams) error
-	// 服务账号的 scope 修改后同步到它的 Key。
 	SetApiTokenScopes(ctx context.Context, arg SetApiTokenScopesParams) error
 	SetArchiveExpiry(ctx context.Context, arg SetArchiveExpiryParams) error
 	// 仅当尚无更早的未决 Stop 尝试（unacked_stop_attempt = 0）时记录本次派发序号；
@@ -1386,70 +1002,45 @@ type Querier interface {
 	SetEgressPresetSetting(ctx context.Context, arg SetEgressPresetSettingParams) error
 	// 调用方已持有 LockPlatformSettings 行锁；推进事件序列并记录切换水位，确保重连的客户端丢弃切换前（seq <= 水位）的事件积压，先收到 resync（重载列表与告警历史）再补发切换后的有界可见事件。
 	SetEnvironmentIDRollout(ctx context.Context, rollout string) error
-	// 判定结果：succeeded（扫描通过或已豁免、验证通过或不需要）、verifying（等待验证实例）、rejected（扫描、配额或验证不通过）。
 	SetImageBuildOutcome(ctx context.Context, arg SetImageBuildOutcomeParams) (CustomImageBuild, error)
-	// 扫描、验证与发布（CI4，plan-custom-images.md 第六节）
-	// 记录构建机上报的扫描结果与规范化时去掉的文件（构建刚结束为 built，或重新扫描的构建）。
 	SetImageBuildScan(ctx context.Context, arg SetImageBuildScanParams) (CustomImageBuild, error)
-	// 记录本次启动时构建服务是否开启（第 88 项）；只在取值变化时更新，返回 1 的副本负责由关闭变为开启时的补发通知。
+	// 仅在状态变更时更新，返回 1 的副本负责由关变开时的补发通知。
 	SetImageBuildServiceOn(ctx context.Context, on bool) (int64, error)
-	// 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
 	SetImageBuildSettings(ctx context.Context, imageBuild []byte) (PlatformSetting, error)
 	SetImageBuildTag(ctx context.Context, arg SetImageBuildTagParams) (int64, error)
-	// 成员为自己的实例选择的 Agent 版本（第 249 项，{"claude-code": "2.1.300"}）。
 	SetInstanceAgentVersions(ctx context.Context, arg SetInstanceAgentVersionsParams) (AgentInstance, error)
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
-	// 实例启动配置完成后将本次进程下发的直连密钥请求头元数据键绑定到本次启动操作 ID；
-	// 告警集合与同步版本按同一条件（revision > capability_sync_revision）单调前进，低版本绝不覆盖高版本已写入的告警集合（D-126）。
+	// 告警集合与同步版本按 revision > capability_sync_revision 单调前进，低版本不覆盖高版本已写入的告警集合。
 	SetInstanceDeliveredDirectMCPEnvKeys(ctx context.Context, arg SetInstanceDeliveredDirectMCPEnvKeysParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
-	// 保存最近一次出站策略警告（第 117 项，domain.InstanceEgressWarning）。
 	SetInstanceEgressWarning(ctx context.Context, arg SetInstanceEgressWarningParams) error
-	// 应用待生效的 Runtime 版本与镜像（控制器在下发 Ensure 前，自定义镜像 CI5）：写入解析出的版本与镜像，清除待生效标记。
-	// 换上自定义镜像时清除镜像警告（image_warning 只描述回退到标准镜像的原因）。
 	SetInstanceImage(ctx context.Context, arg SetInstanceImageParams) (AgentInstance, error)
 	// 未放置实例切换到目标架构对应的同镜像构建时更新产物引用，保留尚未就绪的待生效版本与镜像标记。
 	SetInstanceImageBuild(ctx context.Context, arg SetInstanceImageBuildParams) (AgentInstance, error)
-	// 保存实例最近一次镜像警告（custom_image_unavailable，与 instance.warning 事件同一事务）。
 	SetInstanceImageWarning(ctx context.Context, arg SetInstanceImageWarningParams) (AgentInstance, error)
 	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
 	// 记录最近一次派发 Ensure（容器/CR 创建或启动）的操作 ID，供后续 Stop 跨操作围栏绑定实际容器代次（不随快照内重配 T3 变更，D-126）。
 	SetInstanceLastEnsureOpID(ctx context.Context, arg SetInstanceLastEnsureOpIDParams) error
-	// 实例日志返回前是否替换格式已知的 Key 与令牌（第 228 项），整体替换，由 domain.InstanceLogSettings 校验。
 	SetInstanceLogSettings(ctx context.Context, instanceLogs []byte) (PlatformSetting, error)
-	// 记下（或清除）实例内 T3 定时任务的最早下次运行时间（M6 J）。
 	SetInstanceNextScheduledRun(ctx context.Context, arg SetInstanceNextScheduledRunParams) error
 	SetInstancePinned(ctx context.Context, arg SetInstancePinnedParams) (AgentInstance, error)
 	SetInstancePlacement(ctx context.Context, arg SetInstancePlacementParams) error
-	// 保存最近一次重建数据保护的结果（D-079，domain.InstanceRebuildWarning；与 instance.warning 事件同一事务）。
 	SetInstanceRebuildWarning(ctx context.Context, arg SetInstanceRebuildWarningParams) error
 	// 显式选定的恢复版本优先于此前排队的升级，避免 Ensure 把恢复镜像换回旧版本。
 	SetInstanceRecoveryRuntime(ctx context.Context, arg SetInstanceRecoveryRuntimeParams) (AgentInstance, error)
-	// 首次 v2 快照时保存实例的快照密钥（被封装）；已有密钥时保持不变，返回当前密钥。
 	SetInstanceSnapshotKey(ctx context.Context, arg SetInstanceSnapshotKeyParams) ([]byte, error)
 	SetInstanceTunnelCertSerial(ctx context.Context, arg SetInstanceTunnelCertSerialParams) error
-	// 在当前事务内设置事务级 PostgreSQL lock_timeout（接受如 '80ms'、'0' 等配置值，D-125）。
 	SetLocalLockTimeout(ctx context.Context, setting string) error
-	// 三级配额的管理（M1b 任务 G3）。
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)
-	// 超级管理员按插件允许 / 禁止专属后端级别的管理（PR E.5，默认禁止）。
 	SetModelGatewayPluginDedicatedManagement(ctx context.Context, arg SetModelGatewayPluginDedicatedManagementParams) (ModelGatewayPlugin, error)
 	SetModelGatewayPluginPlatformStatus(ctx context.Context, arg SetModelGatewayPluginPlatformStatusParams) (ModelGatewayPlugin, error)
-	// 租户没有设置过时插件的状态（第 91 项，超级管理员）；已设置过的租户不受影响。
 	SetModelGatewayPluginTenantDefault(ctx context.Context, arg SetModelGatewayPluginTenantDefaultParams) (ModelGatewayPlugin, error)
-	// 租户管理员对 dedicated 级别的确认（PR E.5）：确认人与时间；离开 dedicated 时两者都清空。
 	SetModelGatewayProviderDedicatedAttestation(ctx context.Context, arg SetModelGatewayProviderDedicatedAttestationParams) (ModelGatewayProvider, error)
-	// 连接对推理强度取舍方向的覆盖（inherit / up / down）。
 	SetModelGatewayProviderEffortRounding(ctx context.Context, arg SetModelGatewayProviderEffortRoundingParams) (ModelGatewayProvider, error)
-	// 外部连接管理通道的连接选项（第 179、180、182 项）。
 	SetModelGatewayProviderManagementOptions(ctx context.Context, arg SetModelGatewayProviderManagementOptionsParams) (ModelGatewayProvider, error)
-	// 连接的管理级别（plan §6.1.1，PR E.3）与探测状态：修改级别、管理凭据、管理地址或隔离范围引用时与连接的其他字段在同一事务中写入，
-	// 探测状态复位（pending 或空），身份与后端报告的对外地址清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
 	SetModelGatewayProviderManagementScope(ctx context.Context, arg SetModelGatewayProviderManagementScopeParams) (ModelGatewayProvider, error)
-	// 外部连接的“模型在后端只有一个上游账户”确认（第 195 项）：开启后为这个连接登记 Responses 的 continuation 绑定。
 	SetModelGatewayProviderSingleUpstreamAccount(ctx context.Context, arg SetModelGatewayProviderSingleUpstreamAccountParams) (ModelGatewayProvider, error)
-	// 模型同步的两个开关（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
 	SetModelGatewayProviderSyncOptions(ctx context.Context, arg SetModelGatewayProviderSyncOptionsParams) (ModelGatewayProvider, error)
 	SetModelGatewaySettings(ctx context.Context, modelGateway []byte) ([]byte, error)
 	SetModelProviderLegacyKey(ctx context.Context, arg SetModelProviderLegacyKeyParams) error
@@ -1460,116 +1051,79 @@ type Querier interface {
 	SetOperationIdempotencyFingerprint(ctx context.Context, arg SetOperationIdempotencyFingerprintParams) error
 	// 进入新阶段：清空上一阶段的节点结果与等待原因；离开停止阶段（例如快照撤回后进入恢复阶段或重建回退）时在同一事务内消费撤回标记。
 	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)
-	// 重建发起时固定能否回退到历史快照（租户策略 rebuild_snapshot_fallback 与请求的 confirm_snapshot_fallback，待确认第 30 项）。
 	SetOperationRebuildFallbackAllowed(ctx context.Context, arg SetOperationRebuildFallbackAllowedParams) error
-	// 快照与重建的参数，在开始操作的同一事务中写入。
 	SetOperationSnapshotParams(ctx context.Context, arg SetOperationSnapshotParamsParams) (Operation, error)
-	// 记录操作正在等待容量的原因（NO_CAPACITY：放置；UNSCHEDULABLE：K8s Pod 调度）；原因为空时清除。waiting_since 在原因不变时保持。
 	SetOperationWaiting(ctx context.Context, arg SetOperationWaitingParams) error
-	// 记录（或清除）待生效的镜像变更：{"custom_image_id": "cim_…"} 或 {"custom_image_id": null}（换回标准镜像）。
-	// 记录换到自定义镜像的变更时清除镜像警告。
 	SetPendingImage(ctx context.Context, arg SetPendingImageParams) (AgentInstance, error)
 	SetPendingRuntime(ctx context.Context, arg SetPendingRuntimeParams) (AgentInstance, error)
-	// 项目默认镜像、是否允许成员选择与选择标准镜像（set_default 为假时不改默认镜像）。
 	SetProjectImageSettings(ctx context.Context, arg SetProjectImageSettingsParams) (Project, error)
-	// 项目对"谁能签发模型 API Key"的覆盖（inherit / all_members / project_admins）。
 	SetProjectModelKeyIssuers(ctx context.Context, arg SetProjectModelKeyIssuersParams) (Project, error)
 	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
 	SetReclaimNotice(ctx context.Context, arg SetReclaimNoticeParams) error
-	// 整体替换中继设置（domain.RelaySettings 校验后写入）。
 	SetRelaySettings(ctx context.Context, relay []byte) ([]byte, error)
 	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error
-	// 整体替换（domain.SandboxDriverSettings 校验后写入）。
 	SetSandboxDriverSettings(ctx context.Context, sandboxDrivers []byte) ([]byte, error)
-	// 平台的沙箱实例设置（domain.SandboxInstanceSettings），整体替换。
 	SetSandboxInstanceSettings(ctx context.Context, sandboxInstance []byte) (PlatformSetting, error)
-	// 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项），整体替换，由 domain.SecretEnvSettings 校验。
 	SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (PlatformSetting, error)
 	SetServiceAccountUser(ctx context.Context, arg SetServiceAccountUserParams) error
 	SetSignupRequestStatus(ctx context.Context, arg SetSignupRequestStatusParams) (SignupRequest, error)
 	SetSnapshotFormat(ctx context.Context, arg SetSnapshotFormatParams) error
 	SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusParams) (Snapshot, error)
-	// 构建机角色（自定义镜像 CI3，只由超级管理员设置）：role = builder 的目标不运行实例；build_enabled 让租户机器兼作构建机。
 	SetTargetBuildRole(ctx context.Context, arg SetTargetBuildRoleParams) (ExecutionTarget, error)
 	SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error)
 	SetTargetSandboxCheck(ctx context.Context, arg SetTargetSandboxCheckParams) (TargetSandboxConfig, error)
 	SetTargetSandboxCredential(ctx context.Context, arg SetTargetSandboxCredentialParams) (TargetSandboxConfig, error)
-	// 修改沙箱目标的出站方式（M7-6）：运行中实例的原生策略由同步任务在 60 秒内下发或收回。
 	SetTargetSandboxEgressMode(ctx context.Context, arg SetTargetSandboxEgressModeParams) (TargetSandboxConfig, error)
-	// 修改沙箱目标的平台入口（D-080）：只影响之后新建的沙箱。
 	SetTargetSandboxPlatformEntry(ctx context.Context, arg SetTargetSandboxPlatformEntryParams) (TargetSandboxConfig, error)
-	// 修改平台入口后已有实例的处理（确认事项 54）：keep_until_rebuild / rebuild_on_next_wake。
 	SetTargetSandboxPlatformEntryMigration(ctx context.Context, arg SetTargetSandboxPlatformEntryMigrationParams) (TargetSandboxConfig, error)
-	// 修改沙箱目标的可修改设置（整体替换为补齐默认值后的设置）；healthy 按新设置重新判断最近一次校验结果（严格账号校验）。
 	SetTargetSandboxSettings(ctx context.Context, arg SetTargetSandboxSettingsParams) (TargetSandboxConfig, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	SetTenantAgentPackagePolicy(ctx context.Context, arg SetTenantAgentPackagePolicyParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
 	SetTenantDefaultCustomImage(ctx context.Context, arg SetTenantDefaultCustomImageParams) error
-	// 租户镜像策略（项目镜像审批、扫描阈值与豁免，plan 6.1），由 domain.ParseImagePolicy 校验并受平台下限约束。
 	SetTenantImagePolicy(ctx context.Context, arg SetTenantImagePolicyParams) error
 	SetTenantMaintenanceWindow(ctx context.Context, arg SetTenantMaintenanceWindowParams) error
-	// 模型供应商测试结果的保存与定期自动测试（第 233 项）。
 	SetTenantModelProviderAutoTest(ctx context.Context, arg SetTenantModelProviderAutoTestParams) error
 	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
 	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
 	// 写回前以共享锁读取闸门：发布命令以 LockPlatformSettings（FOR UPDATE）切换，写回事务在其提交前等待，提交后读到新值。
 	// 锁顺序与发布命令一致（先 platform_settings、后实例行），不会互相死锁。
 	ShareEnvironmentIDRollout(ctx context.Context) (string, error)
-	// 各 Skill 当前版本的版本号。
 	SkillVersionNumbers(ctx context.Context, tenantID string) ([]SkillVersionNumbersRow, error)
 	// 待审批的申请占用 slug，避免两个申请都通过验证后冲突。
 	SlugReservedBySignup(ctx context.Context, arg SlugReservedBySignupParams) (bool, error)
 	// 整个快照操作期间保护增量基线及恢复来源，不只保护最终登记的 pack 引用。
 	SnapshotOperationInProgress(ctx context.Context, arg SnapshotOperationInProgressParams) (bool, error)
 	SnapshotRecoveryReferenced(ctx context.Context, arg SnapshotRecoveryReferencedParams) (bool, error)
-	// 快照占用的存储（需求文档 §5.3.7"配额"，D-058）：租户、项目、成员（实例所有者）三级。v1 快照计密文大小，v2 快照计
-	// 去重后的 pack 大小（每个 pack 只计一次）与各自的索引大小。
 	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
-	// 实例进入 running 时重置环境 ID 为待确认并记下本次运行标识（plan-client-instance-environment §6.2）。
 	StartInstanceEnvironmentRun(ctx context.Context, arg StartInstanceEnvironmentRunParams) error
-	// 调用上游之前写入的尝试记录（M6 L 阶段 1）：状态 dispatching，只有归属、路由与账户等元数据。
 	StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams) error
-	// pending → running（phase rotating）；已经开始或结束的操作不变（0 行）。
 	StartModelGatewayOperation(ctx context.Context, arg StartModelGatewayOperationParams) (ModelGatewayOperation, error)
 	StartSSHInstall(ctx context.Context, arg StartSSHInstallParams) error
 	// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
 	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)
-	// 报表的合计：按连接与原始单位（不同单位不相加）。
 	SumLLMBackendCosts(ctx context.Context, arg SumLLMBackendCostsParams) ([]SumLLMBackendCostsRow, error)
 	// 发布命令批量重置实例环境确认状态时抑制逐行触发器事件，统一发送 environment.resync。
 	SuppressEnvironmentEvents(ctx context.Context) error
-	// 回收：维护仍有产物的构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建（含验证实例）；
-	// 进行中的验证；已发布修订在 published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。
-	// 被拒绝或失败、但已推送产物的构建从不保留（豁免只能在回收前进行）。重新被保留的构建清除标记。
-	// 跨租户的平台清扫任务，在平台作用域下执行。
+	// 保留规则：活跃实例引用、已发布修订各架构最新成功构建及每镜像最近 3 次成功构建；重新被保留的清除标记。
 	// scope: platform 镜像仓库回收时检查跨租户的构建引用。
 	SweepImageBuildReferences(ctx context.Context, now pgtype.Timestamptz) (int64, error)
-	// 租户的套餐是否允许选择公网中继（platform_entry_chooser = by_plan 时使用）。
 	TenantAllowsRelay(ctx context.Context, id string) (bool, error)
-	// 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。
 	TenantAllowsSaaSSandbox(ctx context.Context, id string) (bool, error)
-	// 租户在 since 之后结束的、计入配额的构建耗时（只计手动与修订触发，第 45 项：Runtime 发布触发的自动重建不占配额）。
+	// 仅计手动与修订触发的构建耗时（Runtime 自动重建不占配额）。
 	TenantImageBuildSeconds(ctx context.Context, arg TenantImageBuildSecondsParams) (int64, error)
-	// 租户镜像存储占用（plan 5.3）：仍有产物的构建（未回收）的新增层按 digest 去重后的压缩大小之和（基础层归平台）。
 	TenantImageStorageBytes(ctx context.Context, tenantID string) (int64, error)
-	// 租户已经存放的新增层 digest（构建机在推送前按它去重预估新增占用）。
 	TenantImageStoredLayers(ctx context.Context, tenantID string) ([]string, error)
 	TouchApiToken(ctx context.Context, arg TouchApiTokenParams) error
 	// scope: identity 构建机按节点证书中的节点 ID 回报进行中的构建。
-	// 平台作用域：构建机心跳中列出的进行中构建（证明构建仍在执行），只更新派发给该节点的构建。
 	TouchImageBuildsOfNode(ctx context.Context, arg TouchImageBuildsOfNodeParams) (int64, error)
-	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
 	// scope: platform 发布命令 pending：推进未清理实例的 revision 与 updated_at，使回滚前的在途响应或旧副本无法按版本号覆盖回滚后的状态。
 	TouchInstanceEnvironmentRollout(ctx context.Context) error
 	TouchModelGatewayBackendCostsSynced(ctx context.Context, arg TouchModelGatewayBackendCostsSyncedParams) error
-	// 最近使用时间（异步、节流）：只在比已记录的值晚至少 interval 秒时写入。
 	TouchModelVirtualKey(ctx context.Context, arg TouchModelVirtualKeyParams) error
 	TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRuntimeRolloutInstanceParams) error
-	// 自定义镜像在目标 Runtime 上还没有可用构建：记为 waiting_image（不设置待生效版本，不计入失败率）。
 	TrackWaitingRuntimeRolloutInstance(ctx context.Context, arg TrackWaitingRuntimeRolloutInstanceParams) error
-	// 转移所有权：原所有者的 T3 会话在下次启动前清除（与移出项目相同的吊销标记）。
 	TransferInstance(ctx context.Context, arg TransferInstanceParams) (AgentInstance, error)
 	// 调用方持有实例锁；索引与共享 pack 一起转移，包含仍计费的 deleting pack。
 	TransferInstanceSnapshots(ctx context.Context, arg TransferInstanceSnapshotsParams) error
@@ -1583,30 +1137,23 @@ type Querier interface {
 	UpdateInstanceState(ctx context.Context, arg UpdateInstanceStateParams) (AgentInstance, error)
 	UpdateMcpServer(ctx context.Context, arg UpdateMcpServerParams) (McpServer, error)
 	UpdateMembership(ctx context.Context, arg UpdateMembershipParams) error
-	// 后端模型与后端路由是条目的身份，不可修改（需要指向别的后端时新建条目）。
 	UpdateModelCatalogEntry(ctx context.Context, arg UpdateModelCatalogEntryParams) (ModelCatalogEntry, error)
-	// set_limits 为真时整体替换两个调度限制（为空表示使用配置的默认值）。
 	UpdateModelGatewayAccount(ctx context.Context, arg UpdateModelGatewayAccountParams) (ModelGatewayAccount, error)
 	UpdateModelGatewayManagedRef(ctx context.Context, arg UpdateModelGatewayManagedRefParams) (int64, error)
 	UpdateModelGatewayPolicy(ctx context.Context, arg UpdateModelGatewayPolicyParams) (ModelGatewayPolicy, error)
-	// 整体写入合并后的可变字段（service 先合并再校验字段组合）。plugin_key、provider_kind、upstream_provider 不可修改。
 	UpdateModelGatewayProvider(ctx context.Context, arg UpdateModelGatewayProviderParams) (ModelGatewayProvider, error)
 	UpdateModelProvider(ctx context.Context, arg UpdateModelProviderParams) (ModelProvider, error)
-	// 修改草稿或状态并递增 draft_version；expected_version 为空时不校验（发布另有严格校验）。
 	UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateModelRouteGroupDraftParams) (ModelRouteGroup, error)
 	// 调用方已由认证节点 ID 解析租户，并持有心跳更新取得的节点行锁。
 	UpdateNodeFirewallHealth(ctx context.Context, arg UpdateNodeFirewallHealthParams) error
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error)
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
-	// 节点在连接期间重新上报的能力（与 UpdateNodeOnConnect 相同的列，不改连接时间与防火墙状态）。
 	// 仅当携带的 session_connected_at 匹配当前在线连接的 connected_at 时才更新 durable_stop_ack，
 	// 防止旧连接迟到的 NodeInfo 覆写新连接（例如 N-1 旧节点重连）已清除的能力位（D-126）。
 	UpdateNodeInfo(ctx context.Context, arg UpdateNodeInfoParams) (int64, error)
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error)
-	// 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。配额拆成 default_quotas 与 image_quotas 两列
-	// （domain.Quotas.PlanColumns），两者同时写入。
 	UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, error)
 	UpdatePlatformSettings(ctx context.Context, arg UpdatePlatformSettingsParams) (PlatformSetting, error)
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
@@ -1618,25 +1165,20 @@ type Querier interface {
 	UpdateServiceAccount(ctx context.Context, arg UpdateServiceAccountParams) (ServiceAccount, error)
 	UpdateSkill(ctx context.Context, arg UpdateSkillParams) (Skill, error)
 	UpdateTarget(ctx context.Context, arg UpdateTargetParams) (ExecutionTarget, error)
-	// 修改沙箱目标配置（驱动、托管方式、API 地址、流量地址、出站网络限制、地域、数据处理方、并发限额、选项、设置与出站方式）。
 	UpdateTargetSandboxConfig(ctx context.Context, arg UpdateTargetSandboxConfigParams) (TargetSandboxConfig, error)
 	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)
 	UpdateTenantDomain(ctx context.Context, arg UpdateTenantDomainParams) (TenantDomain, error)
 	UpdateTenantPlan(ctx context.Context, arg UpdateTenantPlanParams) (Tenant, error)
 	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (Tenant, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
-	// 修改姓名、语言、时区与偏好。set_* 为 false 的字段保持不变；locale / timezone 为 NULL 表示清除。
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 	UpsertCapabilityAssignment(ctx context.Context, arg UpsertCapabilityAssignmentParams) error
 	UpsertInstanceCapability(ctx context.Context, arg UpsertInstanceCapabilityParams) error
-	// 同一后端请求只有一行：重复同步更新金额与同步时间（不重复计算）。
 	UpsertLLMBackendCost(ctx context.Context, arg UpsertLLMBackendCostParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
 	UpsertModelGatewayProbeBucket(ctx context.Context, arg UpsertModelGatewayProbeBucketParams) error
-	// 登记中继的续期请求（cert_renewal = manual）：没有未结束的申请时新建 pending；已有时累计请求次数。中继的私钥（SPKI）变化时
-	// 已有的批准作废，回到 pending，请求次数从 1 重新计（service 据此写一条新的申请审计）。
+	// SPKI 变化时作废已有批准并重置为 pending（request_count = 1），供调用方记新申请审计。
 	UpsertRelayCertRenewal(ctx context.Context, arg UpsertRelayCertRenewalParams) (RelayCertRenewal, error)
-	// 记录目标上模板的构建状态（M2 U7）。
 	UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 	UpsertTargetK8sCredential(ctx context.Context, arg UpsertTargetK8sCredentialParams) (TargetK8sCredential, error)
@@ -1647,29 +1189,15 @@ type Querier interface {
 	// 同一实例、指标、小时重新汇总时覆盖（汇总可以重复执行）。
 	UpsertUsageRecord(ctx context.Context, arg UpsertUsageRecordParams) error
 	// scope: platform 小时级用量汇总任务跨租户聚合资源与构建用量。
-	// 某个时间段（一小时）内每个实例的各项用量（平台作用域的系统汇总，跨租户）。运行区间按与时间段的重叠部分计算，
-	// 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
-	// 卷用量：时间段内采样的平均字节数 × 时长（小时）。
-	// 快照存储：同样按采样平均（控制面在每次汇总时采样）。
-	// 自定义镜像存储（CI4）：instance_id 是镜像 ID，按采样平均（汇总任务每次采样）。
 	UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error)
-	// 按实例分组时，镜像构建（键为构建 ID）与镜像存储（键为镜像 ID）的行以镜像名称为标签。
 	UsageInstanceLabels(ctx context.Context, arg UsageInstanceLabelsParams) ([]UsageInstanceLabelsRow, error)
-	// 成员的显示名（只限本租户的成员）。
 	UsageMemberLabels(ctx context.Context, arg UsageMemberLabelsParams) ([]UsageMemberLabelsRow, error)
 	UsageProjectLabels(ctx context.Context, arg UsageProjectLabelsParams) ([]UsageProjectLabelsRow, error)
-	// 用量报表：按分组维度与指标汇总 [since, until) 内的小时记录；project_ids 非空时只统计这些项目（项目管理员）。
-	// custom_image（第 90 项）只统计两项镜像指标，键是自定义镜像 ID：镜像存储记录的 instance_id 就是镜像 ID，镜像构建记录的
-	// instance_id 是构建 ID，换成构建所属的镜像（构建已删除时保留构建 ID）。
 	UsageReport(ctx context.Context, arg UsageReportParams) ([]UsageReportRow, error)
-	// 包括本租户实例使用过的平台资源池机器（M6 R）。
 	UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error)
-	// 调用者是否至少属于本租户的一个项目（租户安全策略 targets_require_project_membership，第 198 项）。
 	UserInAnyProject(ctx context.Context, arg UserInAnyProjectParams) (bool, error)
-	// 用户是否在该租户担任至少一个项目的项目管理员（/me 的 manages_projects）。
 	UserManagesProjects(ctx context.Context, arg UserManagesProjectsParams) (bool, error)
 	VerifyTenantDomain(ctx context.Context, arg VerifyTenantDomainParams) (TenantDomain, error)
-	// 豁免扫描阻断（租户管理员，必须填写原因）：只对被扫描策略拒绝的这一个构建有效。
 	WaiveImageBuildScan(ctx context.Context, arg WaiveImageBuildScanParams) (CustomImageBuild, error)
 	// 取消等待调度或等待调度超时未确认撤回时转入停止阶段：保留单调递增序号，重置 phase_attempts 并持久记录 withdraw_reason / withdraw_message。
 	WithdrawOperation(ctx context.Context, arg WithdrawOperationParams) (Operation, error)

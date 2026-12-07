@@ -4,23 +4,22 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
-import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
-import { Skeleton } from "~/components/ui/skeleton";
-import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { platformKeys } from "~/features/platform/api";
+import {
+  QuerySettingsCard,
+  SettingsCardForm,
+} from "~/features/platform/components/SettingsCardForm";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Settings = components["schemas"]["InstanceLogSettings"];
 type InstanceLogFormProps = { settings: Settings };
 
-export const instanceLogSettingsKey = () => [...platformKeys.all, "instance-log-settings"] as const;
+const instanceLogSettingsKey = () => [...platformKeys.all, "instance-log-settings"] as const;
 
-export const instanceLogSettingsQuery = () =>
+const instanceLogSettingsQuery = () =>
   queryOptions({
     queryKey: instanceLogSettingsKey(),
     queryFn: () => api.platform.getInstanceLogSettings(),
@@ -30,27 +29,14 @@ export function InstanceLogSettingsCard() {
   const { t } = useTranslation("visibilitySwitches");
   const query = useQuery(instanceLogSettingsQuery());
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("instanceLogs.title")}</CardTitle>
-      </CardHeader>
-      {query.isPending ? (
-        <CardContent>
-          <Skeleton className="h-12" />
-        </CardContent>
-      ) : query.isError ? (
-        <CardContent>
-          <ErrorAlert error={query.error} />
-        </CardContent>
-      ) : (
-        <InstanceLogForm key={String(query.data.redact_secrets)} settings={query.data} />
-      )}
-    </Card>
+    <QuerySettingsCard title={t("instanceLogs.title")} query={query}>
+      {(settings) => <InstanceLogForm key={String(settings.redact_secrets)} settings={settings} />}
+    </QuerySettingsCard>
   );
 }
 
 function InstanceLogForm({ settings }: InstanceLogFormProps) {
-  const { t } = useTranslation(["visibilitySwitches", "common", "settings"]);
+  const { t } = useTranslation(["visibilitySwitches", "settings"]);
   const [redact, setRedact] = useState(settings.redact_secrets);
   const save = useApiMutation({
     mutationFn: () => api.platform.updateInstanceLogSettings({ body: { redact_secrets: redact } }),
@@ -58,29 +44,22 @@ function InstanceLogForm({ settings }: InstanceLogFormProps) {
     success: t("settings:saved"),
   });
   return (
-    <>
-      <CardContent>
-        <FieldGroup>
-          <Field orientation="horizontal">
-            <Switch id="instance-log-redact" checked={redact} onCheckedChange={setRedact} />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="instance-log-redact">
-                {t("visibilitySwitches:instanceLogs.redactSecrets")}
-              </FieldLabel>
-              <HelpTip content={t("visibilitySwitches:instanceLogs.redactSecretsHelp")} />
-            </div>
-          </Field>
-        </FieldGroup>
-      </CardContent>
-      <CardFooter className="justify-end">
-        <Button
-          disabled={redact === settings.redact_secrets || save.isPending}
-          onClick={() => save.mutate()}
-        >
-          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-          {t("common:actions.save")}
-        </Button>
-      </CardFooter>
-    </>
+    <SettingsCardForm
+      canSave={redact !== settings.redact_secrets}
+      saving={save.isPending}
+      onSave={() => save.mutate()}
+    >
+      <FieldGroup>
+        <Field orientation="horizontal">
+          <Switch id="instance-log-redact" checked={redact} onCheckedChange={setRedact} />
+          <div className="flex items-center gap-1.5">
+            <FieldLabel htmlFor="instance-log-redact">
+              {t("visibilitySwitches:instanceLogs.redactSecrets")}
+            </FieldLabel>
+            <HelpTip content={t("visibilitySwitches:instanceLogs.redactSecretsHelp")} />
+          </div>
+        </Field>
+      </FieldGroup>
+    </SettingsCardForm>
   );
 }

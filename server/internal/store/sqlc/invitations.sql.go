@@ -83,7 +83,7 @@ type GetInvitationByTokenHashRow struct {
 }
 
 // scope: credential 接受邀请时按邀请令牌摘要定位所属租户。
-// 平台作用域内调用（接受邀请时还不知道租户）；FOR UPDATE 防止同一令牌被并发使用两次。
+// FOR UPDATE 防止同一令牌被并发使用两次。
 func (q *Queries) GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error) {
 	row := q.db.QueryRow(ctx, getInvitationByTokenHash, tokenHash)
 	var i GetInvitationByTokenHashRow

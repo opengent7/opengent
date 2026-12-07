@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -105,28 +104,38 @@ func (p *Proxy) serve(ctx context.Context, l net.Listener, handle func(context.C
 	}
 }
 
-func (p *Proxy) client(conn net.Conn) (Client, Policy, bool) {
+type policyMatcher interface {
+	DomainAllowed(host string, port uint16, now time.Time) bool
+	AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now time.Time) bool
+	PlatformAddressAllowed(host string, addr netip.Addr, port uint16, now time.Time) bool
+}
+
+func (p *Proxy) clientMatcher(conn net.Conn) (Client, *Matcher, bool) {
 	from, err := netip.ParseAddrPort(conn.RemoteAddr().String())
 	if err != nil {
-		return Client{}, Policy{}, false
+		return Client{}, nil, false
 	}
-	c, pol, ok := p.Tables.Current().Lookup(from.Addr())
+	c, m, ok := p.Tables.Current().lookupMatcher(from.Addr())
 	if !ok {
 		p.Report.Blocked(BlockEvent{ClientIP: from.Addr(), Reason: ReasonUnknownClient})
 	}
-	return c, pol, ok
+	return c, m, ok
 }
 
 func (p *Proxy) handleTransparent(ctx context.Context, conn net.Conn, port uint16) {
-	c, pol, ok := p.client(conn)
+	c, m, ok := p.clientMatcher(conn)
 	if !ok {
 		return
 	}
-	p.TransparentAs(ctx, conn, port, c, pol)
+	p.transparentWithMatcher(ctx, conn, port, c, m)
 }
 
 // 调用方负责关闭 conn。
 func (p *Proxy) TransparentAs(ctx context.Context, conn net.Conn, port uint16, c Client, pol Policy) {
+	p.transparentWithMatcher(ctx, conn, port, c, pol)
+}
+
+func (p *Proxy) transparentWithMatcher(ctx context.Context, conn net.Conn, port uint16, c Client, pol policyMatcher) {
 	_ = conn.SetReadDeadline(time.Now().Add(p.SniffTimeout))
 	host, prefix := sniffHost(conn)
 	_ = conn.SetReadDeadline(time.Time{})
@@ -148,15 +157,19 @@ func (p *Proxy) TransparentAs(ctx context.Context, conn net.Conn, port uint16, c
 }
 
 func (p *Proxy) handleConnect(ctx context.Context, conn net.Conn) {
-	c, pol, ok := p.client(conn)
+	c, m, ok := p.clientMatcher(conn)
 	if !ok {
 		return
 	}
-	p.ConnectAs(ctx, conn, c, pol)
+	p.connectWithMatcher(ctx, conn, c, m)
 }
 
 // 调用方负责关闭 conn。
 func (p *Proxy) ConnectAs(ctx context.Context, conn net.Conn, c Client, pol Policy) {
+	p.connectWithMatcher(ctx, conn, c, pol)
+}
+
+func (p *Proxy) connectWithMatcher(ctx context.Context, conn net.Conn, c Client, pol policyMatcher) {
 	_ = conn.SetReadDeadline(time.Now().Add(p.SniffTimeout))
 	br := bufio.NewReaderSize(io.LimitReader(conn, maxSniffBytes), 4096)
 	req, err := http.ReadRequest(br)
@@ -195,7 +208,7 @@ func (p *Proxy) ConnectAs(ctx context.Context, conn net.Conn, c Client, pol Poli
 	pipe(conn, upstream)
 }
 
-func (p *Proxy) connectTarget(ctx context.Context, c Client, pol Policy, host string, port uint16) (net.Conn, bool) {
+func (p *Proxy) connectTarget(ctx context.Context, c Client, pol policyMatcher, host string, port uint16) (net.Conn, bool) {
 	now := p.Now()
 	var addrs []netip.Addr
 	viaDomain := false
@@ -260,37 +273,188 @@ func sniffHost(conn net.Conn) (string, []byte) {
 	return req.Host, rec.Bytes()
 }
 
-var errSniffed = errors.New("sniffed")
+const (
+	tlsRecordTypeHandshake  = 0x16
+	tlsHandshakeClientHello = 0x01
+	tlsExtServerName        = 0x0000
+	tlsSNIHostName          = 0x00
+	tlsMaxRecordLen         = 16384 // RFC 5246 §6.2.1 / RFC 8446 §5.1 最大明文记录长度
+	tlsMaxClientHelloLen    = maxSniffBytes
+	tlsSniffPoolBufSize     = 4096
+)
 
-func tlsServerName(r io.Reader) string {
-	var name string
-	_ = tls.Server(readOnlyConn{r: r}, &tls.Config{
-		GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
-			name = h.ServerName
-			return nil, errSniffed
-		},
-		MinVersion: tls.VersionTLS12,
-	}).Handshake()
-	return name
+type tlsSniffBuf struct {
+	hdr [5]byte
+	buf []byte
 }
 
-type readOnlyConn struct{ r io.Reader }
+var tlsSniffPool = sync.Pool{
+	New: func() any {
+		return &tlsSniffBuf{buf: make([]byte, 0, tlsSniffPoolBufSize)}
+	},
+}
 
-func (c readOnlyConn) Read(b []byte) (int, error) { return c.r.Read(b) }
+func putTLSSniffBuf(sb *tlsSniffBuf) {
+	if cap(sb.buf) > tlsMaxRecordLen {
+		sb.buf = make([]byte, 0, tlsSniffPoolBufSize)
+	} else {
+		sb.buf = sb.buf[:0]
+	}
+	tlsSniffPool.Put(sb)
+}
 
-func (readOnlyConn) Write(b []byte) (int, error) { return len(b), nil }
+func readTLSHandshakeRecord(r io.Reader, sb *tlsSniffBuf) bool {
+	if _, err := io.ReadFull(r, sb.hdr[:]); err != nil {
+		return false
+	}
+	if sb.hdr[0] != tlsRecordTypeHandshake || sb.hdr[1] != 0x03 || sb.hdr[2] > 0x04 {
+		return false
+	}
+	recLen := int(sb.hdr[3])<<8 | int(sb.hdr[4])
+	if recLen == 0 || recLen > tlsMaxRecordLen {
+		return false
+	}
+	oldLen := len(sb.buf)
+	if oldLen+recLen > tlsMaxClientHelloLen {
+		return false
+	}
+	if cap(sb.buf) < oldLen+recLen {
+		grown := make([]byte, oldLen+recLen)
+		copy(grown, sb.buf)
+		sb.buf = grown
+	} else {
+		sb.buf = sb.buf[:oldLen+recLen]
+	}
+	_, err := io.ReadFull(r, sb.buf[oldLen:])
+	return err == nil
+}
 
-func (readOnlyConn) Close() error { return nil }
+// tlsServerName 按 RFC 5246/8446/6066 从 TLS 握手记录中提取 SNI host_name；畸形或截断时返回空串。
+func tlsServerName(r io.Reader) string {
+	sb, _ := tlsSniffPool.Get().(*tlsSniffBuf)
+	if sb == nil {
+		sb = &tlsSniffBuf{buf: make([]byte, 0, tlsSniffPoolBufSize)}
+	}
+	sb.buf = sb.buf[:0]
+	defer putTLSSniffBuf(sb)
 
-func (readOnlyConn) LocalAddr() net.Addr { return nil }
+	for len(sb.buf) < 4 {
+		if !readTLSHandshakeRecord(r, sb) {
+			return ""
+		}
+	}
+	if sb.buf[0] != tlsHandshakeClientHello {
+		return ""
+	}
+	msgLen := int(sb.buf[1])<<16 | int(sb.buf[2])<<8 | int(sb.buf[3])
+	if msgLen == 0 || 4+msgLen > tlsMaxClientHelloLen {
+		return ""
+	}
+	for len(sb.buf) < 4+msgLen {
+		if !readTLSHandshakeRecord(r, sb) {
+			return ""
+		}
+	}
+	sni, ok := parseClientHelloSNI(sb.buf[4 : 4+msgLen])
+	if !ok || len(sni) == 0 {
+		return ""
+	}
+	return string(sni)
+}
 
-func (readOnlyConn) RemoteAddr() net.Addr { return nil }
+// parseClientHelloSNI 零分配解析 ClientHello 主体并返回 SNI host_name 切片。
+func parseClientHelloSNI(body []byte) ([]byte, bool) {
+	// legacy_version (2) + random (32) + session_id_len (1)
+	if len(body) < 35 {
+		return nil, false
+	}
+	pos := 34
+	sidLen := int(body[pos])
+	pos++
+	if sidLen > 32 || pos+sidLen+2 > len(body) {
+		return nil, false
+	}
+	pos += sidLen
 
-func (readOnlyConn) SetDeadline(time.Time) error { return nil }
+	// cipher_suites: uint16 length, 非空且为偶数
+	csLen := int(body[pos])<<8 | int(body[pos+1])
+	pos += 2
+	if csLen < 2 || csLen%2 != 0 || pos+csLen+1 > len(body) {
+		return nil, false
+	}
+	pos += csLen
 
-func (readOnlyConn) SetReadDeadline(time.Time) error { return nil }
+	// legacy_compression_methods: uint8 length, 至少 1 字节
+	compLen := int(body[pos])
+	pos++
+	if compLen < 1 || pos+compLen > len(body) {
+		return nil, false
+	}
+	pos += compLen
 
-func (readOnlyConn) SetWriteDeadline(time.Time) error { return nil }
+	// 无扩展合法，表示无 SNI。
+	if pos == len(body) {
+		return nil, true
+	}
+	if pos+2 > len(body) {
+		return nil, false
+	}
+	extTotalLen := int(body[pos])<<8 | int(body[pos+1])
+	pos += 2
+	if pos+extTotalLen != len(body) {
+		return nil, false
+	}
+
+	var sni []byte
+	seenSNI := false
+	for pos < len(body) {
+		if pos+4 > len(body) {
+			return nil, false
+		}
+		extType := uint16(body[pos])<<8 | uint16(body[pos+1])
+		extLen := int(body[pos+2])<<8 | int(body[pos+3])
+		pos += 4
+		if pos+extLen > len(body) {
+			return nil, false
+		}
+		if extType == tlsExtServerName {
+			if seenSNI {
+				return nil, false
+			}
+			seenSNI = true
+			extData := body[pos : pos+extLen]
+			if len(extData) < 2 {
+				return nil, false
+			}
+			listLen := int(extData[0])<<8 | int(extData[1])
+			if listLen == 0 || 2+listLen != len(extData) {
+				return nil, false
+			}
+			list := extData[2:]
+			for len(list) > 0 {
+				if len(list) < 3 {
+					return nil, false
+				}
+				nameType := list[0]
+				nameLen := int(list[1])<<8 | int(list[2])
+				if nameLen == 0 || 3+nameLen > len(list) {
+					return nil, false
+				}
+				name := list[3 : 3+nameLen]
+				list = list[3+nameLen:]
+				if nameType != tlsSNIHostName {
+					continue
+				}
+				if len(sni) != 0 || name[len(name)-1] == '.' {
+					return nil, false
+				}
+				sni = name
+			}
+		}
+		pos += extLen
+	}
+	return sni, true
+}
 
 func pipe(a, b net.Conn) {
 	var wg sync.WaitGroup

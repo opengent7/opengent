@@ -148,38 +148,31 @@ func (s *PlatformService) UpdateRelaySettings(ctx context.Context, in domain.Rel
 	return out, err
 }
 
-type RelayCertRenewalPage struct {
-	Items         []RelayCertRenewalView
-	NextPageToken string
-}
+type RelayCertRenewalPage = Page[RelayCertRenewalView]
 
 func (s *PlatformService) ListRelayCertRenewals(ctx context.Context, openOnly bool, pageSize int, pageToken string) (*RelayCertRenewalPage, error) {
 	beforeAt, beforeID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	page := &RelayCertRenewalPage{Items: []RelayCertRenewalView{}}
+	var page RelayCertRenewalPage
 	err = s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		rows, err := q.ListRelayCertRenewals(ctx, sqlc.ListRelayCertRenewalsParams{
-			OpenOnly: openOnly, BeforeCreatedAt: beforeAt, BeforeID: beforeID,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			OpenOnly: openOnly, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
-		}
-		for _, r := range rows {
-			page.Items = append(page.Items, newRelayCertRenewalView(r))
-		}
+		page = buildPage(rows, size,
+			func(r sqlc.RelayCertRenewal) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			newRelayCertRenewalView,
+		)
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list relay certificate renewals: %w", err)
 	}
-	return page, nil
+	return &page, nil
 }
 
 func (s *PlatformService) DecideRelayCertRenewal(ctx context.Context, id string, approve bool) (RelayCertRenewalView, error) {
@@ -190,11 +183,8 @@ func (s *PlatformService) DecideRelayCertRenewal(ctx context.Context, id string,
 	var out sqlc.RelayCertRenewal
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, userID string) error {
 		cur, err := q.GetRelayCertRenewal(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("relay certificate renewal")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "relay certificate renewal")
 		}
 		out, err = q.DecideRelayCertRenewal(ctx, sqlc.DecideRelayCertRenewalParams{
 			ID: id, Status: status, DecidedBy: text(userID), DecidedAt: ts(time.Now().UTC()),

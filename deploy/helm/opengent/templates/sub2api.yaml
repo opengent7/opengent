@@ -167,8 +167,7 @@ spec:
                 secretKeyRef:
                   name: {{ $secretName }}
                   key: jwt-secret
-            # 部署条件（plan-model-gateway-plugins §2.4）：不写 ops 错误详情与日志文件；内层账户切换交给 OpenGent。
-            # Prompt Audit 是 Sub2API 控制台中的设置，默认关闭，保持关闭。
+            # 不记录上游错误正文或 ops 日志；内层账户切换交由 OpenGent；Prompt Audit 在控制台保持关闭。
             - name: GATEWAY_LOG_UPSTREAM_ERROR_BODY
               value: "false"
             - name: OPS_ENABLED

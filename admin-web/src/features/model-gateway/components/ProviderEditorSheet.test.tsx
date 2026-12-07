@@ -1,11 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { GatewayProvider } from "~/features/model-gateway/api";
 import { ProviderEditorSheet } from "~/features/model-gateway/components/ProviderEditorSheet";
+import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -90,13 +90,8 @@ function setup(initial: GatewayProvider | null = null) {
   const onClose = vi.fn();
   const onSaved = vi.fn();
 
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <ProviderEditorSheet tenant="acme" initial={initial} onClose={onClose} onSaved={onSaved} />
-    </QueryClientProvider>,
+  renderWithQueryClient(
+    <ProviderEditorSheet tenant="acme" initial={initial} onClose={onClose} onSaved={onSaved} />,
   );
   return { detect, fetchUpstream, create, onClose, onSaved };
 }
@@ -215,13 +210,8 @@ describe("ProviderEditorSheet", () => {
       ],
     });
     const del = vi.spyOn(api.modelGateway, "deleteAccount").mockResolvedValue(undefined);
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
-      </QueryClientProvider>,
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
     );
 
     expect(await screen.findByText("Prod Primary Key")).toBeVisible();
@@ -279,13 +269,8 @@ describe("ProviderEditorSheet", () => {
           updated_at: "2026-12-05T08:00:00Z",
         };
       });
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
-      </QueryClientProvider>,
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
     );
 
     await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
@@ -377,13 +362,8 @@ describe("ProviderEditorSheet", () => {
       responses_base_url: "",
       anthropic_base_url: "https://tokenrhythm.studio",
     };
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <ProviderEditorSheet tenant="acme" initial={anthropicProvider} onClose={onClose} />
-      </QueryClientProvider>,
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={anthropicProvider} onClose={onClose} />,
     );
 
     const manualInput = await screen.findByPlaceholderText("添加模型 ID...");
@@ -438,13 +418,8 @@ describe("ProviderEditorSheet", () => {
       created_at: "2026-12-05T08:00:00Z",
       updated_at: "2026-12-05T08:00:00Z",
     });
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
-      </QueryClientProvider>,
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
     );
 
     expect(await screen.findByText("Key 2")).toBeVisible();
@@ -460,14 +435,7 @@ describe("ProviderEditorSheet", () => {
 
   it("preserves existing draft key when pasting multiline keys at caret in create mode", async () => {
     const user = userEvent.setup();
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <ProviderEditorSheet tenant="acme" initial={null} onClose={vi.fn()} />
-      </QueryClientProvider>,
-    );
+    renderWithQueryClient(<ProviderEditorSheet tenant="acme" initial={null} onClose={vi.fn()} />);
 
     const key1 = screen.getByLabelText("API Key 1") as HTMLInputElement;
     await user.type(key1, "sk-existing-key-1111");
@@ -536,13 +504,8 @@ describe("ProviderEditorSheet", () => {
           updated_at: "2026-12-05T08:00:00Z",
         };
       });
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
-      </QueryClientProvider>,
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
     );
 
     await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
@@ -615,13 +578,8 @@ describe("ProviderEditorSheet", () => {
           account_label: req.body.account_label ?? "",
         };
       });
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
-      </QueryClientProvider>,
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
     );
 
     expect(await screen.findByText("Team")).toBeVisible();
@@ -663,13 +621,8 @@ describe("ProviderEditorSheet", () => {
           updated_at: "2026-12-05T08:00:00Z",
         };
       });
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />
-      </QueryClientProvider>,
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
     );
 
     await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
@@ -713,13 +666,8 @@ describe("ProviderEditorSheet", () => {
         updated_at: "2026-12-05T08:00:00Z",
       });
     });
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={onClose} />
-      </QueryClientProvider>,
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={onClose} />,
     );
 
     await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
@@ -763,13 +711,8 @@ describe("ProviderEditorSheet", () => {
           resolveSave = res;
         }) as ReturnType<typeof api.modelGateway.updateProvider>,
     );
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={onClose} />
-      </QueryClientProvider>,
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={onClose} />,
     );
 
     await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));

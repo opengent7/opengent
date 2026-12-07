@@ -10,7 +10,6 @@ SELECT * FROM projects WHERE tenant_id = $1 AND id = $2;
 SELECT * FROM projects WHERE tenant_id = $1 ORDER BY created_at, id;
 
 -- name: ListProjectsPage :many
--- 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 SELECT p.*,
        (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id AND NOT starts_with(pm.user_id, 'sa_')) AS member_count,
        (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
@@ -22,7 +21,6 @@ ORDER BY p.created_at, p.id
 LIMIT sqlc.arg('page_limit');
 
 -- name: ListProjectsForMemberPage :many
--- 用户所属的项目（成员视图）。
 SELECT p.*,
        (SELECT count(*) FROM project_members m WHERE m.tenant_id = p.tenant_id AND m.project_id = p.id AND NOT starts_with(m.user_id, 'sa_')) AS member_count,
        (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
@@ -51,7 +49,6 @@ RETURNING *;
 SELECT role FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3;
 
 -- name: ListMyProjectRoles :many
--- 用户在租户内各项目中的角色（项目列表的 my_role）。
 SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = $2;
 
 -- name: CountProjects :one
@@ -76,7 +73,6 @@ DELETE FROM projects WHERE tenant_id = $1 AND id = $2;
 SELECT count(*) FROM projects WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: ListProjectMembers :many
--- q 按邮箱或姓名搜索（已转义 LIKE 通配符），user_ids 非空时只返回这些成员；按 (created_at, user_id) 游标分页。
 SELECT pm.user_id, pm.role, pm.created_at, u.email, u.name
 FROM project_members pm JOIN users u ON u.id = pm.user_id
 WHERE pm.tenant_id = sqlc.arg('tenant_id') AND pm.project_id = sqlc.arg('project_id') AND u.kind = 'human'
@@ -96,5 +92,4 @@ WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 AND NOT starts_with(us
 DELETE FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 AND NOT starts_with(user_id, 'sa_');
 
 -- name: UserInAnyProject :one
--- 调用者是否至少属于本租户的一个项目（租户安全策略 targets_require_project_membership，第 198 项）。
 SELECT EXISTS (SELECT 1 FROM project_members WHERE tenant_id = $1 AND user_id = $2)::boolean;

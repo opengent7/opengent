@@ -12,13 +12,9 @@ const GatewayCapabilityTokensIssue = "tokens.issue"
 const (
 	GatewayOperationRotateInferenceKey = "rotate_inference_key"
 
-	GatewayOperationPending   = "pending"
 	GatewayOperationRunning   = "running"
 	GatewayOperationSucceeded = "succeeded"
 	GatewayOperationFailed    = "failed"
-
-	GatewayOperationPhaseRotating = "rotating"
-	GatewayOperationPhaseDone     = "done"
 )
 
 const (

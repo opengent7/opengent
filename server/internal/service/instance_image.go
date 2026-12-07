@@ -52,11 +52,8 @@ func imageNotReady(ctx context.Context, q *sqlc.Queries, img sqlc.CustomImage, r
 
 func loadSelectableImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, tenantID, projectID, imageID, field string) (sqlc.CustomImage, error) {
 	img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: tenantID, ID: imageID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return img, errs.NotFound("custom image")
-	}
 	if err != nil {
-		return img, err
+		return img, notFoundOr(err, "custom image")
 	}
 	a, err := newImageAccess(ctx, q, tenantID, p)
 	if err != nil {
@@ -347,11 +344,8 @@ func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID st
 	var out ProjectImages
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: a.tenantID, ID: projectID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("project")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "project")
 		}
 		if err := authz.CanProject(a.p, a.roles[project.ID], authz.ProjectRead); err != nil {
 			return err
@@ -396,11 +390,8 @@ func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID st
 
 func checkDefaultImage(ctx context.Context, q *sqlc.Queries, tenantID, projectID, imageID, field string) error {
 	img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: tenantID, ID: imageID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errs.NotFound("custom image")
-	}
 	if err != nil {
-		return err
+		return notFoundOr(err, "custom image")
 	}
 	if projectID == "" {
 		if img.ProjectID.Valid {

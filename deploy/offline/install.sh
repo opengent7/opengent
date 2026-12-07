@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
-# OpenGent 离线部署包的安装脚本（需求文档 §12.4，M5 D1）。在内网主机上、解开的包目录中执行，不访问外网。
+# OpenGent 离线部署包安装脚本（在内网解压目录中执行，不访问外网）。
 #
 # 用法：
-#   ./install.sh verify                                  校验包内文件的 SHA-256
-#   ./install.sh compose [--dir /opt/opengent] [--public-url http://opengent.example.com:8080] [--http-bind 0.0.0.0]
-#                                                        单机 Compose：导入镜像、生成 .env、启动平台，并把 Runtime 与出站代理
-#                                                        镜像推送到平台自带的镜像仓库
+#   ./install.sh verify
+#   ./install.sh compose [--dir /opt/opengent] [--public-url URL] [--http-bind 0.0.0.0]
 #   ./install.sh push --registry registry.example.com/opengent
-#                                                        把全部镜像推送到内网镜像仓库（之后用 Helm 安装，见包内 charts/）
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -124,5 +121,5 @@ case "${1:-}" in
   verify) verify; echo "ok" ;;
   compose) shift; compose "$@" ;;
   push) shift; push "$@" ;;
-  *) sed -n '2,11p' "$0"; exit 2 ;;
+  *) sed -n '2,7p' "$0"; exit 2 ;;
 esac

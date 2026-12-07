@@ -78,7 +78,27 @@ type AuthFailureLimit struct {
 }
 
 // 与 CLIProxyAPI IP 封禁时长一致。
-const DefaultAuthFailureCooldown = 30 * time.Minute
+const (
+	DefaultAuthFailureCooldown = 30 * time.Minute
+	defaultMaxBreakerEntries   = 4096
+)
+
+type breakerTenantKey struct{}
+
+// WithTenant 将 ManagementClient 的认证失败熔断表限定到指定租户，防止跨租户地址洪泛驱逐或重置其他租户的熔断状态。
+func WithTenant(ctx context.Context, tenantID string) context.Context {
+	return context.WithValue(ctx, breakerTenantKey{}, tenantID)
+}
+
+func breakerTenant(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if v, ok := ctx.Value(breakerTenantKey{}).(string); ok {
+		return v
+	}
+	return ""
+}
 
 type ManagementOps struct {
 	Quota        func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error)
@@ -95,16 +115,18 @@ type ManagementOps struct {
 	RevokeToken  func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget, ref modelgateway.BackendTokenRef) error
 }
 
-// 仅发白名单请求、不跟随重定向、不读取/包装错误体，跨请求仅存按地址的失败计数与凭据摘要。
+// 仅发白名单请求、不跟随重定向、不读取/包装错误体，跨请求仅存按租户与地址隔离的失败计数与凭据摘要。
 type ManagementClient struct {
-	http     *http.Client
-	allow    []Endpoint
-	agent    string
-	locked   []string
-	clock    func() time.Time
-	limit    AuthFailureLimit
-	mu       sync.Mutex
-	failures map[string]*hostFailures
+	http       *http.Client
+	allow      []Endpoint
+	agent      string
+	locked     []string
+	clock      func() time.Time
+	limit      AuthFailureLimit
+	maxEntries int
+	mu         sync.Mutex
+	// tenant -> address -> *hostFailures
+	failures map[string]map[string]*hostFailures
 }
 
 type hostFailures struct {
@@ -159,29 +181,69 @@ func authDigest(h http.Header) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+func (c *ManagementClient) maxBreakerEntries() int {
+	if c.maxEntries > 0 {
+		return c.maxEntries
+	}
+	return defaultMaxBreakerEntries
+}
+
+func (c *ManagementClient) hasActiveFailuresLocked(e *hostFailures, now time.Time) bool {
+	if e.count <= 0 {
+		return false
+	}
+	if c.limit.Cooldown > 0 && e.count >= c.limit.Limit-1 && !now.Before(e.last.Add(c.limit.Cooldown)) {
+		return false
+	}
+	return true
+}
+
+func (c *ManagementClient) pruneBucketLocked(bucket map[string]*hostFailures) map[string]*hostFailures {
+	capPerTenant := c.maxBreakerEntries()
+	now := c.clock()
+	// 先清理本租户健康或冷却已过期的空闲条目，保留有在途请求及活跃失败计数的条目；绝不触碰其他租户。
+	kept := make(map[string]*hostFailures, min(len(bucket), capPerTenant))
+	for a, e := range bucket {
+		if e.inflight > 0 || c.hasActiveFailuresLocked(e, now) {
+			kept[a] = e
+		}
+	}
+	if len(kept) < capPerTenant {
+		return kept
+	}
+	// 本租户自身活跃失败条目已满上限：仅重置本租户空闲条目控内存，仍严格保留所有在途请求条目。
+	inflightOnly := make(map[string]*hostFailures)
+	for a, e := range kept {
+		if e.inflight > 0 {
+			inflightOnly[a] = e
+		}
+	}
+	return inflightOnly
+}
+
 func (c *ManagementClient) admit(ctx context.Context, address, d string) (*hostFailures, error) {
 	if c.limit.Limit <= 0 {
 		return nil, nil
 	}
+	tenant := breakerTenant(ctx)
 	for {
 		c.mu.Lock()
-		f := c.failures[address]
+		bucket := c.failures[tenant]
+		f := bucket[address]
 		if f == nil {
-			if len(c.failures) >= 4096 {
-				// 清理空闲地址控内存，保留有在途请求（及等待者）的条目。
-				kept := map[string]*hostFailures{}
-				for a, e := range c.failures {
-					if e.inflight > 0 {
-						kept[a] = e
-					}
-				}
-				c.failures = kept
+			if len(bucket) >= c.maxBreakerEntries() {
+				bucket = c.pruneBucketLocked(bucket)
+				c.failures[tenant] = bucket
 			}
-			if c.failures == nil {
-				c.failures = map[string]*hostFailures{}
+			if bucket == nil {
+				if c.failures == nil {
+					c.failures = map[string]map[string]*hostFailures{}
+				}
+				bucket = map[string]*hostFailures{}
+				c.failures[tenant] = bucket
 			}
 			f = &hostFailures{changed: make(chan struct{}), digests: map[string]struct{}{}}
-			c.failures[address] = f
+			bucket[address] = f
 		}
 		if c.limit.Cooldown > 0 && f.count >= c.limit.Limit-1 && f.count > 0 && !c.clock().Before(f.last.Add(c.limit.Cooldown)) {
 			f.count = 0

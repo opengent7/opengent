@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	tunnelstream "github.com/opengent7/opengent/server/internal/tunnel/stream"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -53,6 +54,7 @@ func (s *waitingDialStream) Recv() (*tunnelv1.DialFrame, error) {
 }
 
 func TestControlDialReturnsAfterUpstreamCloses(t *testing.T) {
+	t.Cleanup(tunnelstream.SetDrainGraceForTest(50 * time.Millisecond))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ctx = peer.NewContext(ctx, &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{

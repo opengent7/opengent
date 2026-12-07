@@ -864,7 +864,7 @@ func serveEnrollment(cfg *config.Server, built *Server, logger *slog.Logger) (fu
 }
 
 // 节点 Connect 长流不响应 GracefulStop GOAWAY，超时后须强制停止。
-const grpcStopGrace = 5 * time.Second
+var grpcStopGrace = 5 * time.Second
 
 func serveGRPC(gs *grpc.Server, lis net.Listener, name string, logger *slog.Logger) (func(), <-chan error) {
 	errc := make(chan error, 1)

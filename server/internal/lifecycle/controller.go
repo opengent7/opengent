@@ -1314,8 +1314,8 @@ func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sql
 
 func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
 	allowCreateData := op.Type == OpCreate && sendPhase != phaseSnapshotEnsure
-	if !allowCreateData && op.Type == OpRetry && sendPhase != phaseSnapshotEnsure && !inst.SandboxImage.Valid && inst.ActualState == "" {
-		// 仅从未下发且无快照/沙箱的新实例允许 AllowCreateData，防丢数据后建空沙箱冒充原实例。
+	if !allowCreateData && (op.Type == OpRetry || op.Type == OpStart) && sendPhase != phaseSnapshotEnsure && !inst.SandboxImage.Valid && inst.ActualState == "" {
+		// 仅从未下发且无快照/沙箱的新实例（含 OpCreate 未派发 Ensure 即停机后首次 :start）允许 AllowCreateData，防丢数据后建空沙箱冒充原实例。
 		var ensured bool
 		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 			var err error

@@ -122,15 +122,12 @@ func (s *TargetService) fillNodes(v *TargetView, nodes []sqlc.TargetNode) {
 }
 
 func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return nil, err
-	}
 	var out []*TargetView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		var targets []sqlc.ExecutionTarget
 		switch {
 		case projectID != "":
@@ -208,10 +205,8 @@ func ownProjectFilter(ctx context.Context, q *sqlc.Queries, tenantID string, p a
 }
 
 func projectVisible(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, p authz.Principal) error {
-	if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID}); errors.Is(err, pgx.ErrNoRows) {
-		return errs.NotFound("project")
-	} else if err != nil {
-		return err
+	if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID}); err != nil {
+		return notFoundOr(err, "project")
 	}
 	role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: tenantID, ProjectID: projectID, UserID: p.UserID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -221,15 +216,12 @@ func projectVisible(ctx context.Context, q *sqlc.Queries, tenantID, projectID st
 }
 
 func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return nil, err
-	}
 	var out *TargetView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		var t sqlc.ExecutionTarget
 		if authz.CanTenant(p, authz.TargetListAll) == nil {
 			t, err = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.TenantID, ID: targetID})
@@ -258,11 +250,8 @@ func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, 
 				t = targets[0]
 			}
 		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("target")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "target")
 		}
 		if out, err = s.view(ctx, q, t); err != nil {
 			return err
@@ -336,11 +325,8 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 			ID: ids.New(ids.Target), TenantID: sc.tenantID, Name: name, Type: in.Type,
 			MinSandboxLevel: in.MinSandboxLevel, Labels: labels, CreatedBy: text(sc.userID), AccessMode: in.AccessMode,
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "a target with this name already exists").WithDetails(map[string]any{"field": "name"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "a target with this name already exists", "name")
 		}
 		params := map[string]any{"name": name, "type": in.Type, "access_mode": in.AccessMode}
 		if in.Sandbox != nil {
@@ -436,11 +422,8 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("target")
 		}
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "a target with this name already exists").WithDetails(map[string]any{"field": "name"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "a target with this name already exists", "name")
 		}
 		if in.Sandbox != nil {
 			prep, err := s.updateSandboxConfig(ctx, q, sc, t, *in.Sandbox, changed)
@@ -538,11 +521,8 @@ func (s *TargetService) SetVisibility(ctx context.Context, targetID, mode string
 	var out *TargetView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.tenantID, ID: targetID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("target")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "target")
 		}
 		if mode == "projects" {
 			n, err := q.CountProjectsByIDs(ctx, sqlc.CountProjectsByIDsParams{TenantID: sc.tenantID, Ids: projectIDs})
@@ -581,10 +561,8 @@ func (s *TargetService) SetVisibility(ctx context.Context, targetID, mode string
 
 func (s *TargetService) Delete(ctx context.Context, targetID string) error {
 	return s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
-		if _, err := q.LockTarget(ctx, sqlc.LockTargetParams{TenantID: sc.tenantID, ID: targetID}); errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("target")
-		} else if err != nil {
-			return err
+		if _, err := q.LockTarget(ctx, sqlc.LockTargetParams{TenantID: sc.tenantID, ID: targetID}); err != nil {
+			return notFoundOr(err, "target")
 		}
 		n, err := q.CountTargetNodes(ctx, sqlc.CountTargetNodesParams{TenantID: sc.tenantID, TargetID: targetID})
 		if err != nil {
@@ -617,11 +595,8 @@ func (s *TargetService) CreateRegistrationToken(ctx context.Context, targetID st
 	var out *RegistrationToken
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.tenantID, ID: targetID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("target")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "target")
 		}
 		if t.Type == "sandbox" {
 			return errs.New(errs.CodeInvalidState, "sandbox platforms have no nodes to register").WithDetails(map[string]any{"type": t.Type})
@@ -710,11 +685,8 @@ func (s *TargetService) SetNodeScheduling(ctx context.Context, targetID, nodeID,
 		n, err := q.SetNodeScheduling(ctx, sqlc.SetNodeSchedulingParams{
 			TenantID: sc.tenantID, TargetID: targetID, ID: nodeID, Cordoned: cordoned, Draining: draining,
 		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("node")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "node")
 		}
 		drained := 0
 		if op == "drain" {
@@ -751,10 +723,8 @@ func (s *TargetService) SetNodeScheduling(ctx context.Context, targetID, nodeID,
 
 func (s *TargetService) DeleteNode(ctx context.Context, targetID, nodeID string) error {
 	return s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
-		if _, err := q.GetTargetNode(ctx, sqlc.GetTargetNodeParams{TenantID: sc.tenantID, TargetID: targetID, ID: nodeID}); errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("node")
-		} else if err != nil {
-			return err
+		if _, err := q.GetTargetNode(ctx, sqlc.GetTargetNodeParams{TenantID: sc.tenantID, TargetID: targetID, ID: nodeID}); err != nil {
+			return notFoundOr(err, "node")
 		}
 		n, err := q.DeleteTargetNode(ctx, sqlc.DeleteTargetNodeParams{TenantID: sc.tenantID, TargetID: targetID, ID: nodeID})
 		if err != nil {

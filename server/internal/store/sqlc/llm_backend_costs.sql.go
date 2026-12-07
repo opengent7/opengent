@@ -12,7 +12,6 @@ import (
 )
 
 const listBackendCostAttempts = `-- name: ListBackendCostAttempts :many
-
 SELECT a.attempt_id, a.request_id, a.backend_trace_id::text AS backend_trace_id, a.started_at,
        e.cost_status AS final_cost_status, e.cost_currency AS final_cost_currency, e.cost_amount AS final_cost_amount,
        u.cost_status AS replaced_cost_status, u.cost_currency AS replaced_cost_currency, u.cost_amount AS replaced_cost_amount
@@ -46,9 +45,6 @@ type ListBackendCostAttemptsRow struct {
 	ReplacedCostAmount   pgtype.Numeric
 }
 
-// 外部后端上报的实际费用（第 202 项，租户安全策略 record_backend_cost）。全部在租户作用域内读写；到期连接的列表用平台作用域。
-// 同步：本租户一个外部连接在 [since, until) 内开始、后端请求 ID 在 trace_ids 中的尝试，带该尝试的目录估算（请求的最后一条尝试取终态事件，
-// 失败切换中被替换的尝试取尝试用量事件）。只读。
 func (q *Queries) ListBackendCostAttempts(ctx context.Context, arg ListBackendCostAttemptsParams) ([]ListBackendCostAttemptsRow, error) {
 	rows, err := q.db.Query(ctx, listBackendCostAttempts,
 		arg.TenantID,
@@ -107,8 +103,6 @@ type ListDueBackendCostProvidersRow struct {
 }
 
 // scope: platform 周期任务扫描到期的外部模型后端成本同步连接。
-// 周期同步（平台作用域，跨租户）：租户安全策略开启了 record_backend_cost、租户有效、New API / Sub2API 外部连接启用且申请了管理级别，
-// 从未同步或上次同步早于 due_before。
 func (q *Queries) ListDueBackendCostProviders(ctx context.Context, arg ListDueBackendCostProvidersParams) ([]ListDueBackendCostProvidersRow, error) {
 	rows, err := q.db.Query(ctx, listDueBackendCostProviders, arg.DueBefore, arg.PageLimit)
 	if err != nil {
@@ -171,7 +165,6 @@ type ListLLMBackendCostsRow struct {
 	SyncedAt       pgtype.Timestamptz
 }
 
-// 报表（租户管理员）：按尝试开始时间倒序的游标分页，provider_id 为空表示全部连接。
 func (q *Queries) ListLLMBackendCosts(ctx context.Context, arg ListLLMBackendCostsParams) ([]ListLLMBackendCostsRow, error) {
 	rows, err := q.db.Query(ctx, listLLMBackendCosts,
 		arg.TenantID,
@@ -264,7 +257,6 @@ type SumLLMBackendCostsRow struct {
 	EstimateAmount pgtype.Numeric
 }
 
-// 报表的合计：按连接与原始单位（不同单位不相加）。
 func (q *Queries) SumLLMBackendCosts(ctx context.Context, arg SumLLMBackendCostsParams) ([]SumLLMBackendCostsRow, error) {
 	rows, err := q.db.Query(ctx, sumLLMBackendCosts,
 		arg.TenantID,
@@ -347,7 +339,6 @@ type UpsertLLMBackendCostParams struct {
 	SyncedAt       pgtype.Timestamptz
 }
 
-// 同一后端请求只有一行：重复同步更新金额与同步时间（不重复计算）。
 func (q *Queries) UpsertLLMBackendCost(ctx context.Context, arg UpsertLLMBackendCostParams) error {
 	_, err := q.db.Exec(ctx, upsertLLMBackendCost,
 		arg.ID,

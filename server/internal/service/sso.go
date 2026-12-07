@@ -105,11 +105,8 @@ func (s *SSOService) Get(ctx context.Context) (*SSOConfig, error) {
 	var out *SSOConfig
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		prov, err := q.GetTenantSSOProvider(ctx, sc.TenantID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("sso")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "sso")
 		}
 		out, err = s.view(prov, sc.Slug)
 		return err
@@ -240,11 +237,8 @@ func (s *SSOService) Test(ctx context.Context) (*SSOTestResult, error) {
 	var prov sqlc.TenantSsoProvider
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		prov, err = q.GetTenantSSOProvider(ctx, sc.TenantID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("sso")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "sso")
 		}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "testTenantSSO", ResourceType: "tenant", ResourceID: sc.TenantID})
 	})

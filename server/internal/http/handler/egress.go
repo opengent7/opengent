@@ -9,36 +9,19 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type EgressService interface {
-	ListRules(ctx context.Context, projectID string) ([]service.EgressRuleView, error)
-	CreateRule(ctx context.Context, in service.EgressRuleInput) (service.EgressRuleView, error)
-	DeleteRule(ctx context.Context, ruleID string) error
-	ListPresets(ctx context.Context) ([]service.EgressPresetView, error)
-	SetPreset(ctx context.Context, key string, enabled bool) ([]service.EgressPresetView, error)
-}
-
 func (a *API) ListEgressRules(ctx context.Context, req gen.ListEgressRulesRequestObject) (gen.ListEgressRulesResponseObject, error) {
 	rows, err := a.Egress.ListRules(ctx, deref(req.Params.ProjectId))
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListEgressRules200JSONResponse{Items: make([]gen.EgressRule, 0, len(rows))}
-	for _, r := range rows {
-		resp.Items = append(resp.Items, egressRuleDTO(r))
-	}
-	return resp, nil
+	return gen.ListEgressRules200JSONResponse{Items: mapSlice(rows, egressRuleDTO)}, nil
 }
 
 func (a *API) CreateEgressRule(ctx context.Context, req gen.CreateEgressRuleRequestObject) (gen.CreateEgressRuleResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	rule := domain.EgressRule{Domain: deref(b.Domain), CIDR: deref(b.Cidr), Action: string(b.Action), ExpiresAt: b.ExpiresAt}
-	if b.Ports != nil {
-		rule.Ports = *b.Ports
-	}
-	r, err := a.Egress.CreateRule(ctx, service.EgressRuleInput{ProjectID: deref(b.ProjectId), Rule: rule, Description: deref(b.Description)})
+	r, err := requireBody(req.Body, func(b *gen.CreateEgressRuleJSONRequestBody) (service.EgressRuleView, error) {
+		rule := domain.EgressRule{Domain: deref(b.Domain), CIDR: deref(b.Cidr), Ports: deref(b.Ports), Action: string(b.Action), ExpiresAt: b.ExpiresAt}
+		return a.Egress.CreateRule(ctx, service.EgressRuleInput{ProjectID: deref(b.ProjectId), Rule: rule, Description: deref(b.Description)})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -61,10 +44,9 @@ func (a *API) ListEgressPresets(ctx context.Context, _ gen.ListEgressPresetsRequ
 }
 
 func (a *API) SetEgressPreset(ctx context.Context, req gen.SetEgressPresetRequestObject) (gen.SetEgressPresetResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	views, err := a.Egress.SetPreset(ctx, string(req.Preset), req.Body.Enabled)
+	views, err := requireBody(req.Body, func(b *gen.SetEgressPresetJSONRequestBody) ([]service.EgressPresetView, error) {
+		return a.Egress.SetPreset(ctx, string(req.Preset), b.Enabled)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +55,7 @@ func (a *API) SetEgressPreset(ctx context.Context, req gen.SetEgressPresetReques
 
 func egressRuleDTO(r service.EgressRuleView) gen.EgressRule {
 	return gen.EgressRule{
-		Id: r.ID, ProjectId: optString(r.ProjectID), Domain: r.Domain, Cidr: r.CIDR, Ports: r.Ports,
+		Id: r.ID, ProjectId: optStr(r.ProjectID), Domain: r.Domain, Cidr: r.CIDR, Ports: r.Ports,
 		Action: gen.EgressRuleAction(r.Action), Description: r.Description, Source: gen.EgressRuleSource(r.Source),
 		Private: r.Private, CreatedBy: r.CreatedBy, ExpiresAt: r.ExpiresAt, CreatedAt: r.CreatedAt,
 	}
@@ -106,34 +88,24 @@ func (a *API) ListEgressRuleRequests(ctx context.Context, req gen.ListEgressRule
 		}
 		status = string(*st)
 	}
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
 	page, err := a.EgressRequests.ListRequests(ctx, service.EgressRequestListInput{
 		ProjectID: deref(req.Params.ProjectId), Status: status,
-		PageSize: deref(req.Params.PageSize), PageToken: deref(req.Params.PageToken),
-		IncludeTotal: deref(req.Params.IncludeTotal),
+		PageSize: size, PageToken: token, IncludeTotal: deref(req.Params.IncludeTotal),
 	})
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListEgressRuleRequests200JSONResponse{Items: make([]gen.EgressRuleRequest, 0, len(page.Items)), Total: page.Total}
-	for _, r := range page.Items {
-		resp.Items = append(resp.Items, egressRequestDTO(r))
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListEgressRuleRequests200JSONResponse{
+		Items: mapSlice(page.Items, egressRequestDTO), Total: page.Total, NextPageToken: optStr(page.NextPageToken),
+	}, nil
 }
 
 func (a *API) CreateEgressRuleRequest(ctx context.Context, req gen.CreateEgressRuleRequestRequestObject) (gen.CreateEgressRuleRequestResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	rule := domain.EgressRule{Domain: deref(b.Domain), CIDR: deref(b.Cidr), ExpiresAt: b.ExpiresAt}
-	if b.Ports != nil {
-		rule.Ports = *b.Ports
-	}
-	r, err := a.EgressRequests.CreateRequest(ctx, service.EgressRequestInput{ProjectID: b.ProjectId, Rule: rule, Reason: b.Reason})
+	r, err := requireBody(req.Body, func(b *gen.CreateEgressRuleRequestJSONRequestBody) (service.EgressRuleRequestView, error) {
+		rule := domain.EgressRule{Domain: deref(b.Domain), CIDR: deref(b.Cidr), Ports: deref(b.Ports), ExpiresAt: b.ExpiresAt}
+		return a.EgressRequests.CreateRequest(ctx, service.EgressRequestInput{ProjectID: b.ProjectId, Rule: rule, Reason: b.Reason})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -145,11 +117,7 @@ func (a *API) ApproveEgressRuleRequest(ctx context.Context, req gen.ApproveEgres
 	if b := req.Body; b != nil {
 		d.ToTenant = deref(b.ToTenant)
 		if b.Domain != nil || b.Cidr != nil {
-			rule := domain.EgressRule{Domain: deref(b.Domain), CIDR: deref(b.Cidr), ExpiresAt: b.ExpiresAt}
-			if b.Ports != nil {
-				rule.Ports = *b.Ports
-			}
-			d.Rule = &rule
+			d.Rule = &domain.EgressRule{Domain: deref(b.Domain), CIDR: deref(b.Cidr), Ports: deref(b.Ports), ExpiresAt: b.ExpiresAt}
 		}
 	}
 	r, err := a.EgressRequests.Approve(ctx, req.EgressRequest, d)
@@ -160,10 +128,9 @@ func (a *API) ApproveEgressRuleRequest(ctx context.Context, req gen.ApproveEgres
 }
 
 func (a *API) RejectEgressRuleRequest(ctx context.Context, req gen.RejectEgressRuleRequestRequestObject) (gen.RejectEgressRuleRequestResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	r, err := a.EgressRequests.Reject(ctx, req.EgressRequest, req.Body.Reason)
+	r, err := requireBody(req.Body, func(b *gen.RejectEgressRuleRequestJSONRequestBody) (service.EgressRuleRequestView, error) {
+		return a.EgressRequests.Reject(ctx, req.EgressRequest, b.Reason)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -175,31 +142,26 @@ func egressRequestDTO(r service.EgressRuleRequestView) gen.EgressRuleRequest {
 		Id: r.ID, ProjectId: r.ProjectID, RequestedBy: r.RequestedBy, Domain: r.Domain, Cidr: r.CIDR,
 		Ports: r.Ports, Reason: r.Reason, Status: gen.EgressRuleRequestStatus(r.Status),
 		Private: r.Private, DecisionReason: r.DecisionReason, CreatedAt: r.CreatedAt,
-		ExpiresAt: r.ExpiresAt, DecidedBy: optString(r.DecidedBy), DecidedAt: r.DecidedAt, RuleId: optString(r.RuleID),
+		ExpiresAt: r.ExpiresAt, DecidedBy: optStr(r.DecidedBy), DecidedAt: r.DecidedAt, RuleId: optStr(r.RuleID),
 	}
-}
-
-type EgressBlockService interface {
-	ListBlocks(ctx context.Context, f service.EgressBlockFilter, pageSize int, pageToken string) (*service.EgressBlockPage, error)
 }
 
 func (a *API) ListEgressBlocks(ctx context.Context, req gen.ListEgressBlocksRequestObject) (gen.ListEgressBlocksResponseObject, error) {
 	p := req.Params
+	size, token := pageParams(p.PageSize, p.PageToken)
 	page, err := a.EgressBlocks.ListBlocks(ctx, service.EgressBlockFilter{
 		InstanceID: deref(p.InstanceId), Host: deref(p.Host), Since: deref(p.Since), Until: deref(p.Until),
-	}, deref(p.PageSize), deref(p.PageToken))
+	}, size, token)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListEgressBlocks200JSONResponse{Items: make([]gen.EgressBlock, 0, len(page.Items))}
-	for _, b := range page.Items {
-		resp.Items = append(resp.Items, gen.EgressBlock{
-			Id: b.ID, InstanceId: b.InstanceID, ProjectId: b.ProjectID, Host: b.Host, Addr: b.Addr, Port: int(b.Port),
-			Reason: b.Reason, Count: int(b.Count), FirstSeenAt: b.FirstSeenAt, LastSeenAt: b.LastSeenAt,
-		})
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListEgressBlocks200JSONResponse{
+		Items: mapSlice(page.Items, func(b service.EgressBlockView) gen.EgressBlock {
+			return gen.EgressBlock{
+				Id: b.ID, InstanceId: b.InstanceID, ProjectId: b.ProjectID, Host: b.Host, Addr: b.Addr, Port: int(b.Port),
+				Reason: b.Reason, Count: int(b.Count), FirstSeenAt: b.FirstSeenAt, LastSeenAt: b.LastSeenAt,
+			}
+		}),
+		NextPageToken: optStr(page.NextPageToken),
+	}, nil
 }

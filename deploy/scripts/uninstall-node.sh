@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# 卸载 OpenGent Node Agent（需求文档 §8.7"卸载"）。默认保留实例容器、卷与节点身份；
-# --purge 同时删除节点身份与本机全部 OpenGent 实例（Docker 模式：容器、卷、网络；SSH 模式：实例单元、网络命名空间、
-# 实例数据、展平的 Runtime 与实例用户），不可恢复。
+# 卸载 OpenGent Node Agent。默认保留实例与节点身份；--purge 同时删除节点身份与本机全部托管实例（不可恢复）。
 set -euo pipefail
 PURGE=0 STATE_DIR="/var/lib/opengent-node" DATA_DIR="/var/lib/opengent"
 while [ $# -gt 0 ]; do
@@ -22,7 +20,7 @@ if [ "$PURGE" -eq 1 ]; then
     docker volume ls -q --filter label=opengent.managed=true | xargs -r docker volume rm -f
     docker network ls -q --filter label=opengent.managed=true | xargs -r docker network rm
   fi
-  # SSH 模式（D-065）：实例单元、网络命名空间、实例用户与数据目录。
+  # SSH 模式实例资源清理
   for unit in /etc/systemd/system/opengent-instance-*.service; do
     [ -e "$unit" ] || continue
     systemctl stop "$(basename "$unit")" 2>/dev/null || true
@@ -36,10 +34,9 @@ if [ "$PURGE" -eq 1 ]; then
   done
   if [ -f "${DATA_DIR}/systemd-instances.json" ]; then
     getent passwd | awk -F: '$1 ~ /^og-[a-z0-9]+(-rt)?$/ && $3 >= 200000 {print $1}' | xargs -r -n1 userdel 2>/dev/null || true
-    # runtimes-unreferenced.json：展平 rootfs 回收记录的未引用起始时间（provider/systemd/rootfs_gc.go）。
     rm -rf "${DATA_DIR}/instances" "${DATA_DIR}/runtimes" "${DATA_DIR}/systemd-instances.json" \
       "${DATA_DIR}/runtimes-unreferenced.json" /var/lib/opengent-egress
-    # 安装时为 SELinux 添加的 fcontext 规则（见 install-node.sh）。
+    # 清理安装时添加的 SELinux fcontext 规则。
     if command -v semanage >/dev/null && semanage fcontext -l -C 2>/dev/null | grep -qF "${DATA_DIR%/}/runtimes(/.*)?"; then
       semanage fcontext -d "${DATA_DIR%/}/runtimes(/.*)?" || true
     fi

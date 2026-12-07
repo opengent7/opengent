@@ -45,31 +45,102 @@ func (r Rule) Validate() error {
 	if slices.Contains(r.Ports, 0) {
 		return errors.New("port 0 is not allowed")
 	}
-	if hasCIDR && r.Action == ActionAllow && overlapsMetadata(r.CIDR) {
+	if hasCIDR && r.Action == ActionAllow && OverlapsMetadata(r.CIDR) {
 		return fmt.Errorf("cidr %s covers a cloud metadata address and cannot be allowed", r.CIDR)
 	}
 	return nil
 }
 
-func (r Rule) ports() []uint16 {
-	if len(r.Ports) == 0 {
-		return DefaultPorts
+func containsPort(ports []uint16, port uint16) bool {
+	if len(ports) == 0 {
+		ports = DefaultPorts
 	}
-	return r.Ports
+	for _, p := range ports {
+		if p == port {
+			return true
+		}
+	}
+	return false
 }
 
 func (r Rule) active(now time.Time) bool { return r.ExpiresAt.IsZero() || now.Before(r.ExpiresAt) }
 
-// *.example.com 仅匹配子域名，不匹配 example.com 本身。
-func (r Rule) matchDomain(host string) bool {
-	if r.Domain == "" {
-		return false
+func lowerASCIIByte(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
 	}
-	p := strings.ToLower(r.Domain)
+	return b
+}
+
+func hasDomainSuffix(host, suffix string) bool {
+	return len(host) > len(suffix) && host[len(host)-len(suffix)-1] == '.' && host[len(host)-len(suffix):] == suffix
+}
+
+func isASCIIString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func matchDomainSlow(pattern, host string) bool {
+	p := strings.ToLower(pattern)
 	if suffix, ok := strings.CutPrefix(p, "*."); ok {
-		return strings.HasSuffix(host, "."+suffix)
+		return hasDomainSuffix(host, suffix)
 	}
 	return host == p
+}
+
+// *.example.com 仅匹配子域名，不匹配 example.com 本身。
+func (r Rule) matchDomain(host string) bool {
+	p := r.Domain
+	if p == "" {
+		return false
+	}
+	if len(p) >= 2 && p[0] == '*' && p[1] == '.' {
+		suffix := p[2:]
+		if len(host) <= len(suffix) {
+			if !isASCIIString(suffix) {
+				return matchDomainSlow(p, host)
+			}
+			return false
+		}
+		if host[len(host)-len(suffix)-1] != '.' {
+			if !isASCIIString(suffix) {
+				return matchDomainSlow(p, host)
+			}
+			return false
+		}
+		tail := host[len(host)-len(suffix):]
+		for i := 0; i < len(suffix); i++ {
+			c := suffix[i]
+			if c >= 0x80 {
+				return matchDomainSlow(p, host)
+			}
+			if lowerASCIIByte(c) != tail[i] {
+				return false
+			}
+		}
+		return true
+	}
+	if len(host) != len(p) {
+		if len(p) > len(host) && !isASCIIString(p) {
+			return matchDomainSlow(p, host)
+		}
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		if c >= 0x80 {
+			return matchDomainSlow(p, host)
+		}
+		if lowerASCIIByte(c) != host[i] {
+			return false
+		}
+	}
+	return true
 }
 
 type Policy struct {
@@ -88,20 +159,66 @@ func (p Policy) Validate() error {
 // 拒绝优先；port==0 仅匹配域名（DNS 阶段）。
 func (p Policy) DomainAllowed(host string, port uint16, now time.Time) bool {
 	host = NormalizeHost(host)
-	if host == "" || IsMetadataHost(host) {
+	if host == "" || isMetadataNormalized(host) {
 		return false
 	}
 	allowed := false
-	for _, r := range p.Rules {
-		if !r.active(now) || !r.matchDomain(host) || (port != 0 && !slices.Contains(r.ports(), port)) {
+	for i := range p.Rules {
+		r := &p.Rules[i]
+		if !r.active(now) || !r.matchDomain(host) || (port != 0 && !containsPort(r.Ports, port)) {
 			continue
 		}
 		if r.Action == ActionDeny {
 			return false
 		}
-		allowed = true
+		if r.Action == ActionAllow {
+			allowed = true
+		}
 	}
 	return allowed
+}
+
+// CanonicalPrefix 将前缀规范化为掩码形态，并将 ::ffff:0:0/96（bits >= 96）映射前缀还原为等价的 IPv4 前缀。
+func CanonicalPrefix(p netip.Prefix) netip.Prefix {
+	if !p.IsValid() {
+		return p
+	}
+	p = p.Masked()
+	if p.Addr().Is4In6() && p.Bits() >= 96 {
+		return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()
+	}
+	return p
+}
+
+func prefixContainsDirect(cidr netip.Prefix, addr netip.Addr) bool {
+	return CanonicalPrefix(cidr).Contains(addr)
+}
+
+// denyPrefixMatchesAddr 匹配拒绝 CIDR（已规范化映射前缀、覆盖 ::ffff:0:0/96 的 IPv6 超网，以及 IPv6 过渡地址中内嵌的 IPv4）。
+func denyPrefixMatchesAddr(cidr netip.Prefix, addr netip.Addr, v4s *[4]netip.Addr, v4n int) bool {
+	c := CanonicalPrefix(cidr)
+	if !c.IsValid() {
+		return false
+	}
+	if c.Contains(addr) {
+		return true
+	}
+	if addr.Is4() && c.Addr().Is6() && c.Overlaps(v4Mapped) && c.Contains(netip.AddrFrom16(addr.As16())) {
+		return true
+	}
+	if v4n > 0 {
+		cIsV6OverMapped := c.Addr().Is6() && c.Overlaps(v4Mapped)
+		for i := range v4n {
+			v4 := v4s[i]
+			if c.Contains(v4) {
+				return true
+			}
+			if cIsV6OverMapped && c.Contains(netip.AddrFrom16(v4.As16())) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // 云元数据永不放行；拒绝优先；私网须显式 CIDR 允许；公网在 viaDomain 或命中 CIDR 允许时放行。
@@ -110,24 +227,45 @@ func (p Policy) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now
 		return false
 	}
 	addr = addr.WithZone("").Unmap()
-	if IsMetadata(addr) {
+	var v4s [4]netip.Addr
+	v4n := 0
+	if isMetadataUnmapped(addr) {
 		return false
 	}
+	if addr.Is6() {
+		v4s, v4n = embeddedIPv4s(addr)
+		for i := range v4n {
+			if isMetadataUnmapped(v4s[i]) {
+				return false
+			}
+		}
+	}
 	explicit := false
-	for _, r := range p.Rules {
-		if !r.active(now) || !r.CIDR.IsValid() || !r.CIDR.Contains(addr) || !slices.Contains(r.ports(), port) {
+	for i := range p.Rules {
+		r := &p.Rules[i]
+		if !r.CIDR.IsValid() || !r.active(now) || !containsPort(r.Ports, port) {
 			continue
 		}
 		if r.Action == ActionDeny {
-			return false
+			if denyPrefixMatchesAddr(r.CIDR, addr, &v4s, v4n) {
+				return false
+			}
+			continue
 		}
-		explicit = true
+		if r.Action == ActionAllow && prefixContainsDirect(r.CIDR, addr) {
+			explicit = true
+		}
 	}
 	if explicit {
 		return true
 	}
-	if IsPrivate(addr) {
+	if isPrivateUnmapped(addr) {
 		return false
+	}
+	for i := range v4n {
+		if isPrivateUnmapped(v4s[i]) {
+			return false
+		}
 	}
 	return viaDomain
 }
@@ -142,18 +280,30 @@ func (p Policy) PlatformAddressAllowed(host string, addr netip.Addr, port uint16
 		return false
 	}
 	host = NormalizeHost(host)
-	if host == "" || !p.DomainAllowed(host, port, now) {
+	if host == "" || isMetadataNormalized(host) {
 		return false
 	}
+	var v4s [4]netip.Addr
+	v4n := 0
+	if addr.Is6() {
+		v4s, v4n = embeddedIPv4s(addr)
+	}
 	platform := false
-	for _, r := range p.Rules {
-		if !r.active(now) || !slices.Contains(r.ports(), port) {
+	for i := range p.Rules {
+		r := &p.Rules[i]
+		if !r.active(now) {
 			continue
 		}
-		if r.Action == ActionDeny && r.CIDR.IsValid() && r.CIDR.Contains(addr) {
-			return false
+		if r.Action == ActionDeny {
+			if r.Domain != "" && (port == 0 || containsPort(r.Ports, port)) && r.matchDomain(host) {
+				return false
+			}
+			if r.CIDR.IsValid() && containsPort(r.Ports, port) && denyPrefixMatchesAddr(r.CIDR, addr, &v4s, v4n) {
+				return false
+			}
+			continue
 		}
-		if r.Platform && r.Action == ActionAllow && r.matchDomain(host) {
+		if r.Platform && r.Action == ActionAllow && r.Domain != "" && containsPort(r.Ports, port) && r.matchDomain(host) {
 			platform = true
 		}
 	}
@@ -161,30 +311,68 @@ func (p Policy) PlatformAddressAllowed(host string, addr netip.Addr, port uint16
 }
 
 func NormalizeHost(h string) string {
-	h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
-	if host, _, ok := strings.Cut(h, ":"); ok && !strings.Contains(host, ":") {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return ""
+	}
+	if host, port, ok := strings.Cut(h, ":"); ok {
+		if strings.IndexByte(port, ':') >= 0 || !validPort(port) {
+			return ""
+		}
 		h = host
 	}
-	if validDomainPattern(h) != nil || strings.HasPrefix(h, "*.") {
+	h = strings.TrimSuffix(h, ".")
+	h = strings.ToLower(h)
+	if !isValidDomainLower(h, false) {
 		return ""
 	}
 	return h
 }
 
-func validDomainPattern(p string) error {
-	name := strings.TrimPrefix(strings.ToLower(p), "*.")
-	if name == "" || len(name) > 253 || strings.Contains(name, "*") {
-		return fmt.Errorf("invalid domain %q", p)
+func validPort(s string) bool {
+	if s == "" || len(s) > 5 {
+		return false
 	}
-	for _, label := range strings.Split(name, ".") {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return fmt.Errorf("invalid domain %q", p)
+	var n uint32
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return false
 		}
-		for _, c := range label {
-			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
-				return fmt.Errorf("invalid domain %q", p)
+		n = n*10 + uint32(c-'0')
+	}
+	return n > 0 && n <= 65535
+}
+
+func isValidDomainLower(p string, allowWildcard bool) bool {
+	name := p
+	if allowWildcard {
+		name = strings.TrimPrefix(name, "*.")
+	}
+	if len(name) == 0 || len(name) > 253 {
+		return false
+	}
+	labelStart := 0
+	for i := 0; i <= len(name); i++ {
+		if i == len(name) || name[i] == '.' {
+			labelLen := i - labelStart
+			if labelLen == 0 || labelLen > 63 || name[labelStart] == '-' || name[i-1] == '-' {
+				return false
 			}
+			labelStart = i + 1
+			continue
 		}
+		c := name[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func validDomainPattern(p string) error {
+	if !isValidDomainLower(strings.ToLower(p), true) {
+		return fmt.Errorf("invalid domain %q", p)
 	}
 	return nil
 }
@@ -227,6 +415,10 @@ func IsMetadataHost(host string) bool {
 	if host == "" {
 		return false
 	}
+	return isMetadataNormalized(host)
+}
+
+func isMetadataNormalized(host string) bool {
 	for _, metadataHost := range metadataHosts {
 		if isMetadataHostNormalized(host, metadataHost) {
 			return true
@@ -236,7 +428,7 @@ func IsMetadataHost(host string) bool {
 }
 
 func isMetadataHostNormalized(host, metadataHost string) bool {
-	return host == metadataHost || strings.HasSuffix(host, "."+metadataHost)
+	return host == metadataHost || hasDomainSuffix(host, metadataHost)
 }
 
 var privatePrefixes = []netip.Prefix{
@@ -256,6 +448,29 @@ var privatePrefixes = []netip.Prefix{
 	netip.MustParsePrefix("ff00::/8"),
 }
 
+var (
+	privateAndMetadataPrefixes   []netip.Prefix
+	privateAndMetadataPrefixesV4 []netip.Prefix
+	privateAndMetadataPrefixesV6 []netip.Prefix
+	metadataPrefixesV6           []netip.Prefix
+)
+
+func init() {
+	privateAndMetadataPrefixes = append(slices.Clone(privatePrefixes), metadataPrefixes...)
+	for _, p := range privateAndMetadataPrefixes {
+		if p.Addr().Is4() {
+			privateAndMetadataPrefixesV4 = append(privateAndMetadataPrefixesV4, p)
+		} else {
+			privateAndMetadataPrefixesV6 = append(privateAndMetadataPrefixesV6, p)
+		}
+	}
+	for _, p := range metadataPrefixes {
+		if p.Addr().Is6() {
+			metadataPrefixesV6 = append(metadataPrefixesV6, p)
+		}
+	}
+}
+
 func IsMetadata(a netip.Addr) bool {
 	if !a.IsValid() {
 		return false
@@ -265,8 +480,9 @@ func IsMetadata(a netip.Addr) bool {
 		return true
 	}
 	if a.Is6() {
-		for _, v4 := range embeddedIPv4s(a) {
-			if isMetadataUnmapped(v4) {
+		v4s, n := embeddedIPv4s(a)
+		for i := range n {
+			if isMetadataUnmapped(v4s[i]) {
 				return true
 			}
 		}
@@ -275,7 +491,20 @@ func IsMetadata(a netip.Addr) bool {
 }
 
 func isMetadataUnmapped(a netip.Addr) bool {
-	for _, p := range metadataPrefixes {
+	if a.Is4() {
+		b := a.As4()
+		switch b[0] {
+		case 169:
+			return b[1] == 254 && ((b[2] == 169 && b[3] == 254) || (b[2] == 0 && b[3] == 23) || (b[2] == 170 && b[3] == 2))
+		case 100:
+			return b == [4]byte{100, 100, 100, 200}
+		case 192:
+			return b == [4]byte{192, 0, 0, 192}
+		default:
+			return false
+		}
+	}
+	for _, p := range metadataPrefixesV6 {
 		if p.Contains(a) {
 			return true
 		}
@@ -292,8 +521,9 @@ func IsPrivate(a netip.Addr) bool {
 		return true
 	}
 	if a.Is6() {
-		for _, v4 := range embeddedIPv4s(a) {
-			if isPrivateUnmapped(v4) {
+		v4s, n := embeddedIPv4s(a)
+		for i := range n {
+			if isPrivateUnmapped(v4s[i]) {
 				return true
 			}
 		}
@@ -302,7 +532,24 @@ func IsPrivate(a netip.Addr) bool {
 }
 
 func isPrivateUnmapped(a netip.Addr) bool {
-	for _, p := range privatePrefixes {
+	if a.Is4() {
+		b := a.As4()
+		switch b[0] {
+		case 0, 10, 127:
+			return true
+		case 100:
+			return b[1]&0xc0 == 64
+		case 169:
+			return b[1] == 254
+		case 172:
+			return b[1]&0xf0 == 16
+		case 192:
+			return b[1] == 168 || (b[1] == 0 && b[2] == 0 && b[3] == 192)
+		default:
+			return b[0] >= 224
+		}
+	}
+	for _, p := range privateAndMetadataPrefixesV6 {
 		if p.Contains(a) {
 			return true
 		}
@@ -314,15 +561,23 @@ type embeddedV4Space struct {
 	container  netip.Prefix
 	byteOffset int
 	bitOffset  int
+	invert     bool
 }
 
 var (
 	allIPv4          = netip.MustParsePrefix("0.0.0.0/0")
 	embeddedV4Spaces = []embeddedV4Space{
-		{container: netip.MustParsePrefix("::ffff:0:0/96"), byteOffset: 12, bitOffset: 96},
+		{container: v4Mapped, byteOffset: 12, bitOffset: 96},
+		{container: siitTranslated, byteOffset: 12, bitOffset: 96},
 		{container: nat64, byteOffset: 12, bitOffset: 96},
 		{container: sixToFour, byteOffset: 2, bitOffset: 16},
+		{container: teredo, byteOffset: 4, bitOffset: 32},
+		{container: teredo, byteOffset: 12, bitOffset: 96, invert: true},
 		{container: v4Compatible, byteOffset: 12, bitOffset: 96},
+		{container: isatapLinkLocalLocal, byteOffset: 12, bitOffset: 96},
+		{container: isatapLinkLocalGlobal, byteOffset: 12, bitOffset: 96},
+		{container: isatapUnspecLocal, byteOffset: 12, bitOffset: 96},
+		{container: isatapUnspecGlobal, byteOffset: 12, bitOffset: 96},
 	}
 )
 
@@ -348,8 +603,11 @@ func embeddedIPv4Overlaps(p netip.Prefix, targets []netip.Prefix) bool {
 			v4Prefix = allIPv4
 		} else {
 			b := p.Addr().As16()
-			v4Addr := netip.AddrFrom4([4]byte{b[sp.byteOffset], b[sp.byteOffset+1], b[sp.byteOffset+2], b[sp.byteOffset+3]})
-			v4Prefix = netip.PrefixFrom(v4Addr, min(p.Bits()-sp.bitOffset, 32)).Masked()
+			v4 := [4]byte{b[sp.byteOffset], b[sp.byteOffset+1], b[sp.byteOffset+2], b[sp.byteOffset+3]}
+			if sp.invert {
+				v4 = [4]byte{^v4[0], ^v4[1], ^v4[2], ^v4[3]}
+			}
+			v4Prefix = netip.PrefixFrom(netip.AddrFrom4(v4), min(p.Bits()-sp.bitOffset, 32)).Masked()
 		}
 		if overlapsAnyIPv4(v4Prefix, targets) {
 			return true
@@ -360,32 +618,27 @@ func embeddedIPv4Overlaps(p netip.Prefix, targets []netip.Prefix) bool {
 			return overlapsAnyIPv4(allIPv4, targets)
 		}
 		b := p.Addr().As16()
+		k := p.Bits() - 96
+		// 64:ff9b:1::/96（b[6..11] 全零）仅按 /96 提取。
+		if b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0 {
+			v4 := netip.PrefixFrom(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), k).Masked()
+			return overlapsAnyIPv4(v4, targets)
+		}
 		hasShortLayout := false
 		if b[8] == 0 {
-			if b[6] != 0 {
-				hasShortLayout = true
-				v4 := netip.PrefixFrom(netip.AddrFrom4([4]byte{b[6], b[7], b[9], b[10]}), 32)
-				if overlapsAnyIPv4(v4, targets) {
-					return true
-				}
-			}
-			if b[7] != 0 {
-				hasShortLayout = true
-				v4 := netip.PrefixFrom(netip.AddrFrom4([4]byte{b[7], b[9], b[10], b[11]}), 32)
-				if overlapsAnyIPv4(v4, targets) {
-					return true
-				}
-			}
-			if b[9] != 0 {
-				hasShortLayout = true
-				v4 := netip.PrefixFrom(netip.AddrFrom4([4]byte{b[9], b[10], b[11], b[12]}), 24+min(p.Bits()-96, 8)).Masked()
+			hasShortLayout = true
+			for _, v4 := range [3]netip.Prefix{
+				netip.PrefixFrom(netip.AddrFrom4([4]byte{b[6], b[7], b[9], b[10]}), 32),
+				netip.PrefixFrom(netip.AddrFrom4([4]byte{b[7], b[9], b[10], b[11]}), 32),
+				netip.PrefixFrom(netip.AddrFrom4([4]byte{b[9], b[10], b[11], b[12]}), 24+min(k, 8)).Masked(),
+			} {
 				if overlapsAnyIPv4(v4, targets) {
 					return true
 				}
 			}
 		}
 		if !hasShortLayout || p.Bits() < 128 || b[12] != 0 || b[13] != 0 || b[14] != 0 || b[15] != 0 {
-			v4 := netip.PrefixFrom(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), min(p.Bits()-96, 32)).Masked()
+			v4 := netip.PrefixFrom(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), k).Masked()
 			if overlapsAnyIPv4(v4, targets) {
 				return true
 			}
@@ -394,11 +647,11 @@ func embeddedIPv4Overlaps(p netip.Prefix, targets []netip.Prefix) bool {
 	return false
 }
 
-func overlapsMetadata(p netip.Prefix) bool {
-	p = p.Masked()
-	if p.Addr().Is4In6() && p.Bits() >= 96 {
-		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()
+func OverlapsMetadata(p netip.Prefix) bool {
+	if !p.IsValid() {
+		return false
 	}
+	p = CanonicalPrefix(p)
 	for _, m := range metadataPrefixes {
 		if p.Overlaps(m) {
 			return true
@@ -411,7 +664,7 @@ func overlapsMetadata(p netip.Prefix) bool {
 func WildcardMatchesMetadataHost(suffix string, includeApex bool) bool {
 	suffix = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(suffix)), ".")
 	for _, host := range metadataHosts {
-		if strings.HasSuffix(host, "."+suffix) || isMetadataHostNormalized(suffix, host) || (includeApex && host == suffix) {
+		if hasDomainSuffix(host, suffix) || isMetadataHostNormalized(suffix, host) || (includeApex && host == suffix) {
 			return true
 		}
 	}
@@ -419,10 +672,10 @@ func WildcardMatchesMetadataHost(suffix string, includeApex bool) bool {
 }
 
 func OverlapsPrivate(p netip.Prefix) bool {
-	p = p.Masked()
-	if p.Addr().Is4In6() && p.Bits() >= 96 {
-		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()
+	if !p.IsValid() {
+		return false
 	}
+	p = CanonicalPrefix(p)
 	for _, q := range privatePrefixes {
 		if p.Overlaps(q) {
 			return true
@@ -431,16 +684,20 @@ func OverlapsPrivate(p netip.Prefix) bool {
 	if embeddedIPv4Overlaps(p, privatePrefixes) {
 		return true
 	}
-	return overlapsMetadata(p)
+	return OverlapsMetadata(p)
 }
 
 // 刻意不将 IPv6 过渡前缀判为 WithinPrivate：沙箱平台翻译会省略 WithinPrivate 拒绝规则，而平台红线不覆盖过渡前缀。
 func WithinPrivate(p netip.Prefix) bool {
-	p = p.Masked()
-	if p.Addr().Is4In6() && p.Bits() >= 96 {
-		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()
+	if !p.IsValid() {
+		return false
 	}
-	for _, q := range append(slices.Clone(privatePrefixes), metadataPrefixes...) {
+	p = CanonicalPrefix(p)
+	candidates := privateAndMetadataPrefixesV6
+	if p.Addr().Is4() {
+		candidates = privateAndMetadataPrefixesV4
+	}
+	for _, q := range candidates {
 		if q.Bits() <= p.Bits() && q.Contains(p.Addr()) {
 			return true
 		}

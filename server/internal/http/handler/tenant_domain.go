@@ -17,25 +17,18 @@ func tenantDomainDTO(d service.TenantDomainView) gen.TenantDomain {
 }
 
 func (a *API) ListTenantDomains(ctx context.Context, req gen.ListTenantDomainsRequestObject) (gen.ListTenantDomainsResponseObject, error) {
-	page, err := a.TenantDomains.List(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.TenantDomains.List(ctx, size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListTenantDomains200JSONResponse{Items: make([]gen.TenantDomain, 0, len(page.Items))}
-	for _, d := range page.Items {
-		out.Items = append(out.Items, tenantDomainDTO(d))
-	}
-	if page.NextPageToken != "" {
-		out.NextPageToken = &page.NextPageToken
-	}
-	return out, nil
+	return gen.ListTenantDomains200JSONResponse{Items: mapSlice(page.Items, tenantDomainDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) CreateTenantDomain(ctx context.Context, req gen.CreateTenantDomainRequestObject) (gen.CreateTenantDomainResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	d, err := a.TenantDomains.Create(ctx, req.Body.Domain)
+	d, err := requireBody(req.Body, func(b *gen.CreateTenantDomainJSONRequestBody) (service.TenantDomainView, error) {
+		return a.TenantDomains.Create(ctx, b.Domain)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -51,10 +44,9 @@ func (a *API) VerifyTenantDomain(ctx context.Context, req gen.VerifyTenantDomain
 }
 
 func (a *API) UpdateTenantDomain(ctx context.Context, req gen.UpdateTenantDomainRequestObject) (gen.UpdateTenantDomainResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	d, err := a.TenantDomains.Update(ctx, req.Id, req.Body.AutoJoin, req.Body.RequireSso)
+	d, err := requireBody(req.Body, func(b *gen.UpdateTenantDomainJSONRequestBody) (service.TenantDomainView, error) {
+		return a.TenantDomains.Update(ctx, req.Id, b.AutoJoin, b.RequireSso)
+	})
 	if err != nil {
 		return nil, err
 	}

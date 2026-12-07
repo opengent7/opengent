@@ -221,6 +221,11 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.record(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, 0, 0)
 		return
 	}
+	if raw := strings.ToLower(r.URL.RawPath); strings.ContainsAny(raw, "\\\x00") || strings.Contains(raw, "%5c") || strings.Contains(raw, "%00") {
+		http.Error(w, "invalid path", http.StatusBadRequest)
+		rec.record(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, 0, 0)
+		return
+	}
 	target, ok := joinUnder(up.BaseURL, rest)
 	if !ok {
 		http.Error(w, "invalid path", http.StatusBadRequest)
@@ -231,8 +236,11 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proxyFailed, forbidden := false, false
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL = target
-			pr.Out.URL.RawQuery = r.URL.RawQuery
+			// 保留 ReverseProxy 清理后的查询串（防分号参数走私），不以原始 r.URL.RawQuery 覆盖。
+			cleanedQuery := pr.Out.URL.RawQuery
+			u := *target
+			u.RawQuery = cleanedQuery
+			pr.Out.URL = &u
 			pr.Out.Host = target.Host
 			for _, h := range append(placeholderHeaders, internalHeaders...) {
 				pr.Out.Header.Del(h)
@@ -247,7 +255,8 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Transport:     p.Transport,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, egress.ErrForbiddenDestination) {
-				p.Logger.WarnContext(r.Context(), "model provider address resolves to a forbidden destination", "instance_id", instanceID, "provider_id", providerID, "error", err)
+				p.Logger.WarnContext(r.Context(), "model provider address resolves to a forbidden destination",
+					"instance_id", instanceID, "provider_id", providerID, "host", target.Host, "error", sanitizeProxyError(err))
 				forbidden = true
 				cw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 				cw.Header().Set("X-Content-Type-Options", "nosniff")
@@ -256,8 +265,9 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			proxyFailed = true
-			// err 可能含目标地址，不返回给实例。
-			p.Logger.WarnContext(r.Context(), "model provider unreachable", "instance_id", instanceID, "provider_id", providerID, "error", err)
+			// err 可能含完整 URL 与查询串，既不返回给实例也不写入原始 URL 到日志。
+			p.Logger.WarnContext(r.Context(), "model provider unreachable",
+				"instance_id", instanceID, "provider_id", providerID, "host", target.Host, "error", sanitizeProxyError(err))
 			w.WriteHeader(http.StatusBadGateway)
 		},
 		ErrorLog: slog.NewLogLogger(p.Logger.Handler(), slog.LevelDebug),
@@ -403,14 +413,49 @@ func (p *CredentialProxy) renew(w http.ResponseWriter, r *http.Request, instance
 	_, _ = w.Write(cert.Raw)
 }
 
+func sanitizeProxyError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var op string
+	var ue *url.Error
+	for errors.As(err, &ue) {
+		if op == "" {
+			op = ue.Op
+		}
+		if ue.Err == nil {
+			return op
+		}
+		err = ue.Err
+	}
+	if op != "" {
+		return op + ": " + err.Error()
+	}
+	return err.Error()
+}
+
 func joinUnder(base *url.URL, rest string) (*url.URL, bool) {
+	if base == nil {
+		return nil, false
+	}
+	if strings.HasPrefix(rest, "/") || strings.ContainsAny(rest, "\\\x00") {
+		return nil, false
+	}
+	lower := strings.ToLower(rest)
+	if strings.Contains(lower, "%5c") || strings.Contains(lower, "%00") {
+		return nil, false
+	}
 	for _, seg := range strings.Split(rest, "/") {
 		if seg == ".." || seg == "." {
 			return nil, false
 		}
 	}
 	u := *base
+	u.User = nil
 	u.Path = strings.TrimSuffix(base.Path, "/") + "/" + rest
+	if strings.HasPrefix(u.Path, "//") {
+		return nil, false
+	}
 	u.RawPath = ""
 	u.RawQuery, u.Fragment = "", ""
 	return &u, true

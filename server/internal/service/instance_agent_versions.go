@@ -75,11 +75,8 @@ func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID strin
 	var out sqlc.AgentInstance
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: sc.TenantID, ID: instanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("instance")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "instance")
 		}
 		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 			return err

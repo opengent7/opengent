@@ -47,7 +47,6 @@ type InstanceEventExistsParams struct {
 	Seq      int64
 }
 
-// 续传位置是否仍在保留期内。
 func (q *Queries) InstanceEventExists(ctx context.Context, arg InstanceEventExistsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, instanceEventExists, arg.TenantID, arg.Seq)
 	var exists bool
@@ -65,7 +64,6 @@ type ListInstanceEventsAfterParams struct {
 	Limit    int32
 }
 
-// 续传：租户内 seq 之后的事件（可见范围由调用方按项目与所有者过滤）。
 func (q *Queries) ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error) {
 	rows, err := q.db.Query(ctx, listInstanceEventsAfter, arg.TenantID, arg.Seq, arg.Limit)
 	if err != nil {
@@ -113,7 +111,6 @@ type ListInstanceEventsPageParams struct {
 	PageLimit  int32
 }
 
-// 一个实例最近的事件（保留期内），最新的在前，按 seq 倒序游标分页；types 为空表示不按类型筛选。
 func (q *Queries) ListInstanceEventsPage(ctx context.Context, arg ListInstanceEventsPageParams) ([]InstanceEvent, error) {
 	rows, err := q.db.Query(ctx, listInstanceEventsPage,
 		arg.TenantID,
@@ -164,7 +161,6 @@ type ListProjectRolesOfUserRow struct {
 	Role      string
 }
 
-// 用户所在的项目与角色：自己的实例要求仍是该项目成员（移出项目后不再可见）。
 func (q *Queries) ListProjectRolesOfUser(ctx context.Context, arg ListProjectRolesOfUserParams) ([]ListProjectRolesOfUserRow, error) {
 	rows, err := q.db.Query(ctx, listProjectRolesOfUser, arg.TenantID, arg.UserID)
 	if err != nil {
@@ -267,7 +263,6 @@ DELETE FROM instance_events WHERE created_at < $1
 `
 
 // scope: platform 定期清理过期的实例事件。
-// 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
 func (q *Queries) PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneInstanceEvents, createdAt)
 	if err != nil {

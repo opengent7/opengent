@@ -92,3 +92,30 @@ func TestResolve(t *testing.T) {
 		t.Errorf("zh-TW should map to zh-CN, got %s", got)
 	}
 }
+
+func BenchmarkResolve(b *testing.B) {
+	cases := []struct {
+		name  string
+		prefs []string
+	}{
+		{"en-US-header", []string{"en-US,en;q=0.9"}},
+		{"zh-CN-exact", []string{"zh-CN"}},
+		{"en-GB-fallback", []string{"", "en-GB"}},
+		{"unknown-fallback", []string{"fr-FR,de;q=0.8"}},
+		{"empty", []string{""}},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			for b.Loop() {
+				_ = Resolve(tc.prefs...)
+			}
+		})
+	}
+}
+
+func BenchmarkTranslate(b *testing.B) {
+	tr := MustNew()
+	for b.Loop() {
+		_, _ = tr.T("error.NOT_FOUND", nil, "en-US,en;q=0.9")
+	}
+}

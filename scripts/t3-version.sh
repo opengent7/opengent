@@ -17,10 +17,8 @@ resolve_t3_version() {
   fi
 }
 
-# 按与 resolve_t3_version 一致的规则校验归档版本号 $1 是否对应目标 10 位修订号 $2（供 fetch-t3-runtime.sh 使用；build-runtime-multiarch.sh 在其 Python 校验段内保持相同规则）：
-#   - 拒绝版本号中任意 10 位十六进制 -og-<rev> / .og-<rev> 标记指向其他提交（如 0.1.7-og-cccccccccc+buildlog.og-bbbbbbbbbb）；
-#   - 以 -og-<10hex> 或 .og-<10hex> 结尾时直接证明对应目标提交；
-#   - 其余纯发布或精确匹配 v<base> 标签的预发布版本（如 0.1.7 或 0.1.7-og-preview）仅在 $3="1"（已由 git 提交或镜像 org.opengent.t3code.commit 标签独立证明）时通过。
+# 校验归档版本 $1 匹配 10 位修订号 $2（与 build-runtime-multiarch.sh 一致）：
+# 拒绝含其他提交 og-<rev> 标记的版本；无 og-<rev> 后缀的纯发布版本仅在 $3=1（已由 git/镜像标签证明）时通过。
 verify_t3_archive_version() {
   python3 -c '
 import re, sys
@@ -36,10 +34,8 @@ sys.exit(0 if commit_proven else 1)
 ' "$1" "$2" "${3:-0}"
 }
 
-# 持 runtime/.build/.t3-archive.lock 排他锁监督暂存构建子进程，并由持锁父进程亲自完成最终内核级原子目录交换：
-#   - 子进程只负责在私有暂存目录准备并校验归档，再经 commit_t3_archive_stage 登记暂存路径，子进程自身绝不执行目标目录交换；
-#     即使持锁父进程遭 SIGKILL 立即死亡，失锁子进程也无任何交换逻辑，绝不可能改写 runtime/.build/t3-archive；
-#   - 信号处理器只写自唤醒管道并记录取消信号（不调用非重入的 Popen.wait），由主循环统一终止并回收整个子进程组后再释放排他锁。
+# 持 .t3-archive.lock 排他锁监督子进程，由持锁父进程执行原子目录交换（父进程遭 SIGKILL 时子进程无交换逻辑，不会破坏目录）。
+# 信号处理器仅写自唤醒管道（避免非重入 wait），主循环终止回收整个进程组后再释放锁。
 exec_t3_archive_writer() {
   if [ -n "${_T3_STAGE_OUT_FILE:-}" ]; then
     return 0
@@ -138,7 +134,7 @@ for sig in CANCEL_SIGS:
     signal.signal(sig, on_signal)
 
 def launch_child(argv, env):
-    # 启动取消截止点：先屏蔽取消信号再检查已记录的 cancel_sig，确保截止点前已记录的信号必定阻止 Popen 并返回 128+sig。
+    # 屏蔽取消信号再检查 cancel_sig，确保截止点前收到的信号必然阻止 Popen。
     signal.pthread_sigmask(signal.SIG_BLOCK, CANCEL_SIGS)
     try:
         if cancel_sig != 0:
@@ -153,7 +149,7 @@ def launch_child(argv, env):
         signal.pthread_sigmask(signal.SIG_UNBLOCK, CANCEL_SIGS)
 
 def publish_stage(src, dst):
-    # 发布取消截止点：先屏蔽取消信号再检查已记录的 cancel_sig，确保截止点前已记录的信号必定阻止目录交换并返回 128+sig。
+    # 屏蔽取消信号再检查 cancel_sig，确保截止点前收到的信号必然阻止目录交换。
     signal.pthread_sigmask(signal.SIG_BLOCK, CANCEL_SIGS)
     try:
         if cancel_sig != 0:
@@ -263,13 +259,9 @@ with open("runtime/.build/.t3-archive.lock", "a") as lock_file:
 ' "$@"
 }
 
-# 校验单份 T3 归档 $1（类型 $2 取 cli 或 web，目标修订 $3）：
-#   - 完整读取 gzip 流至 EOF（检测截断或损坏的 8 字节 gzip 尾校验 CRC/ISIZE）；
-#   - 拒绝符号链接、硬链接、设备/管道等非普通文件/目录成员，拒绝绝对路径与 .. 遍历；
-#   - CLI 归档拒绝 ./ 前缀（与 runtime/Dockerfile 的 tar --strip-components=1 对齐），校验 <top>/t3 与 <top>/client/index.html
-#     共享同一顶层目录、无重复路径、非空且对 runtime UID 10001 可读可执行（t3 mode & 0005 == 0005，index.html mode & 0004 == 0004），
-#     且任何显式父目录条目必须是目录且 mode & 0005 == 0005；
-#   - Web 归档校验无重复 index.html、非空且 mode & 0004 == 0004，若含显式 . 目录条目也必须 mode & 0005 == 0005。
+# 校验 T3 归档 $1（cli/web，修订 $3）：完整读完 gzip 验尾 CRC/ISIZE；拒绝链接/绝对路径/..；
+# cli 拒绝 ./ 前缀（对齐 Dockerfile --strip-components=1），要求同顶层目录、无重复且对 UID 10001 可读执行；
+# web 要求单一非空且可读的 index.html。
 verify_t3_archive_file() {
   python3 - "$1" "$2" "$3" <<'PY'
 import gzip, os, posixpath, re, sys, tarfile, zlib
@@ -286,7 +278,7 @@ if os.path.getsize(path) <= 0:
     sys.stderr.write(f"empty {kind} archive {label} for t3code {rev}\n")
     sys.exit(1)
 try:
-    # 必须把 gzip 流完整读到 EOF，才会触发 CRC32/ISIZE 尾校验（tarfile 在 tar 零块结束时会提前停止）。
+    # 必须读到 gzip EOF 才触发 CRC32/ISIZE 尾校验（tarfile 遇零块会提前停止）。
     with gzip.open(path, "rb") as gz:
         while gz.read(65536):
             pass
@@ -362,7 +354,6 @@ else:
 PY
 }
 
-# 校验归档目录 $1 中的全部三份 tar.gz（版本 $2，修订 $3）。
 verify_t3_archive_contents() {
   local dir=$1 ver=$2 rev=$3
   verify_t3_archive_file "$dir/t3-${ver}-linux-x64.tar.gz" cli "$rev"
@@ -370,7 +361,6 @@ verify_t3_archive_contents() {
   verify_t3_archive_file "$dir/t3-web-opengent-${ver}.tar.gz" web "$rev"
 }
 
-# 将已完整校验的暂存目录路径交给持 LOCK_EX 的父进程执行最终原子交换。
 commit_t3_archive_stage() {
   local stage_path=$1
   [ -n "${_T3_STAGE_OUT_FILE:-}" ] || { echo "commit_t3_archive_stage must run under exec_t3_archive_writer" >&2; return 1; }

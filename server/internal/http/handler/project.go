@@ -8,26 +8,26 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
+func (a *API) projectWithStats(ctx context.Context, p service.ProjectView, role string) (gen.Project, error) {
+	members, instances, err := a.Projects.Stats(ctx, p.ID)
+	if err != nil {
+		return gen.Project{}, err
+	}
+	return projectDTO(p, role, members, instances), nil
+}
+
 func (a *API) ListProjects(ctx context.Context, req gen.ListProjectsRequestObject) (gen.ListProjectsResponseObject, error) {
-	size, token := 0, ""
-	if req.Params.PageSize != nil {
-		size = *req.Params.PageSize
-	}
-	if req.Params.PageToken != nil {
-		token = *req.Params.PageToken
-	}
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
 	page, err := a.Projects.List(ctx, size, token)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListProjects200JSONResponse{Items: make([]gen.Project, 0, len(page.Items))}
-	for _, item := range page.Items {
-		resp.Items = append(resp.Items, projectDTO(item.Project, page.Roles[item.Project.ID], item.MemberCount, item.InstanceCount))
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListProjects200JSONResponse{
+		Items: mapSlice(page.Items, func(item service.ProjectListItem) gen.Project {
+			return projectDTO(item.Project, page.Roles[item.Project.ID], item.MemberCount, item.InstanceCount)
+		}),
+		NextPageToken: optStr(page.NextPageToken),
+	}, nil
 }
 
 func (a *API) GetProject(ctx context.Context, req gen.GetProjectRequestObject) (gen.GetProjectResponseObject, error) {
@@ -35,57 +35,48 @@ func (a *API) GetProject(ctx context.Context, req gen.GetProjectRequestObject) (
 	if err != nil {
 		return nil, err
 	}
-	members, instances, err := a.Projects.Stats(ctx, p.ID)
+	dto, err := a.projectWithStats(ctx, p, role)
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetProject200JSONResponse(projectDTO(p, role, members, instances)), nil
+	return gen.GetProject200JSONResponse(dto), nil
 }
 
 func (a *API) UpdateProject(ctx context.Context, req gen.UpdateProjectRequestObject) (gen.UpdateProjectResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	in := service.ProjectUpdate{
-		Name: req.Body.Name, Description: req.Body.Description, MemberImageChoice: req.Body.MemberImageChoice,
-		StandardImageChoice: req.Body.StandardImageChoice, ModelKeyIssuers: strPtr(req.Body.ModelKeyIssuers),
-	}
-	var err error
-	if in.DefaultCustomImageID, err = nullableID(req.Body.DefaultCustomImageId, "default_custom_image_id"); err != nil {
-		return nil, err
-	}
-	p, err := a.Projects.Update(ctx, req.Project, in)
+	p, err := requireBody(req.Body, func(b *gen.UpdateProjectJSONRequestBody) (service.ProjectView, error) {
+		in := service.ProjectUpdate{
+			Name: b.Name, Description: b.Description, MemberImageChoice: b.MemberImageChoice,
+			StandardImageChoice: b.StandardImageChoice, ModelKeyIssuers: strPtr(b.ModelKeyIssuers),
+		}
+		var err error
+		if in.DefaultCustomImageID, err = nullableID(b.DefaultCustomImageId, "default_custom_image_id"); err != nil {
+			return service.ProjectView{}, err
+		}
+		return a.Projects.Update(ctx, req.Project, in)
+	})
 	if err != nil {
 		return nil, err
 	}
-	members, instances, err := a.Projects.Stats(ctx, p.ID)
+	dto, err := a.projectWithStats(ctx, p, "")
 	if err != nil {
 		return nil, err
 	}
-	return gen.UpdateProject200JSONResponse(projectDTO(p, "", members, instances)), nil
+	return gen.UpdateProject200JSONResponse(dto), nil
 }
 
 func projectDTO(p service.ProjectView, role string, memberCount, instanceCount int64) gen.Project {
-	out := gen.Project{
+	return gen.Project{
 		Id: p.ID, Slug: p.Slug, Name: p.Name, Description: p.Description,
 		Status: gen.ProjectStatus(p.Status), CreatedAt: p.CreatedAt,
 		MemberCount: memberCount, InstanceCount: instanceCount, MemberImageChoice: &p.MemberImageChoice,
-		StandardImageChoice: &p.StandardImageChoice, ModelKeyIssuers: enumPtr(gen.ProjectModelKeyIssuers(p.ModelKeyIssuers)),
-		DefaultCustomImageId: optString(p.DefaultCustomImageID),
+		StandardImageChoice: &p.StandardImageChoice, ModelKeyIssuers: ptr(gen.ProjectModelKeyIssuers(p.ModelKeyIssuers)),
+		DefaultCustomImageId: optStr(p.DefaultCustomImageID), MyRole: optEnum[gen.ProjectMyRole](role),
 	}
-	if role != "" {
-		r := gen.ProjectMyRole(role)
-		out.MyRole = &r
-	}
-	return out
 }
 
 func (a *API) CreateProject(ctx context.Context, req gen.CreateProjectRequestObject) (gen.CreateProjectResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	p, err := a.Projects.Create(ctx, service.CreateProjectInput{
-		Name: req.Body.Name, Slug: req.Body.Slug, Description: deref(req.Body.Description),
+	p, err := requireBody(req.Body, func(b *gen.CreateProjectRequest) (service.ProjectView, error) {
+		return a.Projects.Create(ctx, service.CreateProjectInput{Name: b.Name, Slug: b.Slug, Description: deref(b.Description)})
 	})
 	if err != nil {
 		return nil, err
@@ -105,11 +96,11 @@ func (a *API) ArchiveProject(ctx context.Context, req gen.ArchiveProjectRequestO
 	if err != nil {
 		return nil, err
 	}
-	members, instances, err := a.Projects.Stats(ctx, p.ID)
+	dto, err := a.projectWithStats(ctx, p, "")
 	if err != nil {
 		return nil, err
 	}
-	return gen.ArchiveProject200JSONResponse(projectDTO(p, "", members, instances)), nil
+	return gen.ArchiveProject200JSONResponse(dto), nil
 }
 
 func (a *API) UnarchiveProject(ctx context.Context, req gen.UnarchiveProjectRequestObject) (gen.UnarchiveProjectResponseObject, error) {
@@ -117,11 +108,11 @@ func (a *API) UnarchiveProject(ctx context.Context, req gen.UnarchiveProjectRequ
 	if err != nil {
 		return nil, err
 	}
-	members, instances, err := a.Projects.Stats(ctx, p.ID)
+	dto, err := a.projectWithStats(ctx, p, "")
 	if err != nil {
 		return nil, err
 	}
-	return gen.UnarchiveProject200JSONResponse(projectDTO(p, "", members, instances)), nil
+	return gen.UnarchiveProject200JSONResponse(dto), nil
 }
 
 func (a *API) ListProjectMembers(ctx context.Context, req gen.ListProjectMembersRequestObject) (gen.ListProjectMembersResponseObject, error) {
@@ -129,25 +120,18 @@ func (a *API) ListProjectMembers(ctx context.Context, req gen.ListProjectMembers
 	if len(userIDs) > 200 {
 		return nil, errs.New(errs.CodeInvalidArgument, "at most 200 user_id values are allowed").WithDetails(map[string]any{"field": "user_id"})
 	}
-	page, err := a.Projects.ListMembers(ctx, req.Project, deref(req.Params.Q), userIDs, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.Projects.ListMembers(ctx, req.Project, deref(req.Params.Q), userIDs, size, token)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListProjectMembers200JSONResponse{Items: make([]gen.ProjectMember, 0, len(page.Items))}
-	for _, m := range page.Items {
-		resp.Items = append(resp.Items, projectMemberDTO(m))
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListProjectMembers200JSONResponse{Items: mapSlice(page.Items, projectMemberDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) AddProjectMember(ctx context.Context, req gen.AddProjectMemberRequestObject) (gen.AddProjectMemberResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	m, err := a.Projects.AddMember(ctx, req.Project, req.Body.UserId, string(req.Body.Role))
+	m, err := requireBody(req.Body, func(b *gen.AddProjectMemberRequest) (*service.ProjectMember, error) {
+		return a.Projects.AddMember(ctx, req.Project, b.UserId, string(b.Role))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -155,10 +139,9 @@ func (a *API) AddProjectMember(ctx context.Context, req gen.AddProjectMemberRequ
 }
 
 func (a *API) UpdateProjectMember(ctx context.Context, req gen.UpdateProjectMemberRequestObject) (gen.UpdateProjectMemberResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	if err := a.Projects.UpdateMemberRole(ctx, req.Project, req.User, string(req.Body.Role)); err != nil {
+	if err := requireBodyErr(req.Body, func(b *gen.UpdateProjectMemberRequest) error {
+		return a.Projects.UpdateMemberRole(ctx, req.Project, req.User, string(b.Role))
+	}); err != nil {
 		return nil, err
 	}
 	return gen.UpdateProjectMember204Response{}, nil

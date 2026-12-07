@@ -42,8 +42,6 @@ func (s *ModelGatewayService) WithBackendCostSync(interval time.Duration) *Model
 	return s
 }
 
-func (s *ModelGatewayService) BackendCostSyncEnabled() bool { return s.backendCostInterval > 0 }
-
 func errBackendCostDisabled() error {
 	return errs.New(errs.CodeInvalidState, "recording backend costs is turned off in the tenant security policy").
 		WithDetails(map[string]any{"reason": "record_backend_cost_disabled"})

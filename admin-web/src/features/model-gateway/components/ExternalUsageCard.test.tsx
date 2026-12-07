@@ -1,5 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -12,6 +11,7 @@ import type {
   ProviderCapabilities,
 } from "~/features/model-gateway/api";
 import { ExternalUsageCard } from "~/features/model-gateway/components/ExternalUsageCard";
+import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -129,6 +129,10 @@ const PRICING: ExternalPricing = {
   checked_at: NOW,
 };
 
+function renderCard(provider: GatewayProvider = PROVIDER) {
+  return renderWithQueryClient(<ExternalUsageCard tenant="acme" provider={provider} />);
+}
+
 function setup(supported: string[]) {
   const spies = {
     caps: vi
@@ -140,13 +144,7 @@ function setup(supported: string[]) {
       .spyOn(api.modelGateway, "getProviderExternalPricing")
       .mockResolvedValue(PRICING as never),
   };
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <ExternalUsageCard tenant="acme" provider={PROVIDER} />
-    </QueryClientProvider>,
-  );
+  renderCard();
   return spies;
 }
 
@@ -180,13 +178,7 @@ it("does not call the backend for capabilities the connection lacks", async () =
 
 it("shows the capabilities error", async () => {
   vi.spyOn(api.modelGateway, "getProviderCapabilities").mockRejectedValue(new Error("boom"));
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <ExternalUsageCard tenant="acme" provider={PROVIDER} />
-    </QueryClientProvider>,
-  );
+  renderCard();
   expect(await screen.findByRole("alert")).toBeInTheDocument();
 });
 
@@ -286,16 +278,7 @@ it("shows the New API single-user reads: wallet, requests with a filter, pricing
       models: ["gpt-5", "claude-sonnet-5"],
     },
   } as never);
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <ExternalUsageCard
-        tenant="acme"
-        provider={{ ...PROVIDER, id: "mgw_napi", plugin_key: "new-api" }}
-      />
-    </QueryClientProvider>,
-  );
+  renderCard({ ...PROVIDER, id: "mgw_napi", plugin_key: "new-api" });
   const wallet = await screen.findByTestId("external-wallet");
   expect(within(wallet).getByText("900 额度点数")).toBeInTheDocument();
   const requests = await screen.findByTestId("external-requests");
@@ -338,16 +321,7 @@ it("explains a wallet read that failed while the token quota succeeded", async (
     quota: { ...NAPI_META, scope: "token", unit: "quota_points", unlimited: true, used: "200" },
     user_quota_error_class: "management_forbidden",
   } as never);
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <ExternalUsageCard
-        tenant="acme"
-        provider={{ ...PROVIDER, id: "mgw_napi", plugin_key: "new-api" }}
-      />
-    </QueryClientProvider>,
-  );
+  renderCard({ ...PROVIDER, id: "mgw_napi", plugin_key: "new-api" });
   expect(await screen.findByText(/钱包读取失败：后端拒绝了凭据/)).toBeInTheDocument();
 });
 
@@ -400,13 +374,7 @@ it("shows CLIProxyAPI account watermarks and request counts at the dedicated lev
       models: [],
     },
   } as never);
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <ExternalUsageCard tenant="acme" provider={{ ...PROVIDER, plugin_key: "cliproxyapi" }} />
-    </QueryClientProvider>,
-  );
+  renderCard({ ...PROVIDER, plugin_key: "cliproxyapi" });
   const quotas = await screen.findByTestId("external-account-quotas");
   expect(within(quotas).getByText("d***@e***.com")).toBeInTheDocument();
   expect(within(quotas).getByText(/x-codex-primary-used-percent=45/)).toBeInTheDocument();
@@ -448,13 +416,7 @@ it("shows Sub2API admin request details and a failed detail read separately", as
       ],
     },
   } as never);
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <ExternalUsageCard tenant="acme" provider={PROVIDER} />
-    </QueryClientProvider>,
-  );
+  renderCard();
   const requests = await screen.findByTestId("external-requests");
   expect(within(requests).getByText(/标准费用 0\.2 美元 · 实际扣除 0\.3 美元/)).toBeInTheDocument();
   expect(within(requests).getByText("缓存读 / 写 50 / 5")).toBeInTheDocument();
@@ -471,13 +433,7 @@ it("reports a failed request detail read without hiding the usage", async () => 
     ...USAGE,
     requests_error_class: "backend_precondition",
   } as never);
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <ExternalUsageCard tenant="acme" provider={PROVIDER} />
-    </QueryClientProvider>,
-  );
+  renderCard();
   const usage = await screen.findByTestId("external-usage");
   expect(within(usage).getByText(/请求明细读取失败：后端的前置条件未满足/)).toBeInTheDocument();
   expect(within(usage).getByText(/标准费用 0\.75 美元/)).toBeInTheDocument();
@@ -504,13 +460,7 @@ it("formats LiteLLM usd_per_million_tokens pricing with USD per 1M input unit", 
       ],
     },
   } as never);
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <ExternalUsageCard tenant="acme" provider={{ ...PROVIDER, plugin_key: "litellm" }} />
-    </QueryClientProvider>,
-  );
+  renderCard({ ...PROVIDER, plugin_key: "litellm" });
   const pricing = await screen.findByTestId("external-pricing");
   expect(within(pricing).getByText(/\$3 \/ 1M 输入 Token/)).toBeInTheDocument();
   expect(within(pricing).getByText(/补全倍率 5/)).toBeInTheDocument();

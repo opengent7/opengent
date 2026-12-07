@@ -54,7 +54,6 @@ const IDEMPOTENT_WRITES = idempotentWrites.map(([method, template]) => ({
   ),
 }));
 
-/** 契约是否为该写请求声明了 Idempotency-Key（与 Go SDK 的 supportsIdempotency 同一规则）；未知路径按不支持处理。 */
 function supportsIdempotency(req: Request): boolean {
   const { pathname } = new URL(req.url);
   const i = pathname.indexOf(`${API_PREFIX}/`);
@@ -185,7 +184,7 @@ export class Session {
     }
   }
 
-  /** 刷新 Access Token；并发的 401 共用同一次刷新。used 是失败请求使用的令牌：已被其他请求刷新过时直接重试。 */
+  // 并发 401 共用单次刷新；若令牌已被其他请求更新则直接重试。
   private refresh(used: string | undefined): Promise<boolean> {
     if (this.accessToken && this.accessToken !== used) return Promise.resolve(true);
     this.refreshing ??= (async () => {

@@ -1,26 +1,19 @@
 import type { components } from "@opengent/sdk";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { AgentPackageSettingsForm } from "~/features/platform/components/AgentPackageSettingsCard";
 import { i18n } from "~/i18n";
+import { renderWithQueryClient } from "~/test/render";
 
 type Settings = components["schemas"]["AgentPackageSettings"];
 
 afterEach(() => vi.restoreAllMocks());
 
 function renderForm(settings: Settings) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return render(
-    <QueryClientProvider client={client}>
-      <AgentPackageSettingsForm settings={settings} />
-    </QueryClientProvider>,
-  );
+  return renderWithQueryClient(<AgentPackageSettingsForm settings={settings} />);
 }
 
 it("warns when packages are selected but object storage is not configured", () => {

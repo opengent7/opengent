@@ -1,7 +1,7 @@
-"""OpenGent 平台 API 的 Python 客户端（AGENTS.md §7）。
+"""OpenGent 平台 API 的 Python 客户端。
 
-生成层在 ``opengent._gen``（openapi-python-client，来自 server/api/openapi.yaml，不要手改）；本包是封装层：认证与令牌
-刷新、租户头、重试与幂等、错误类型、分页、等待操作完成与事件流重连。模型类型在 ``opengent.models``。
+提供同步 ``Client`` 与异步 ``AsyncClient``：认证与令牌刷新、租户头、重试与幂等、
+错误类型、游标分页、等待操作完成与事件流重连。请求与响应模型在 ``opengent.models``。
 
     from opengent import Client
     from opengent.models import CreateInstanceRequest

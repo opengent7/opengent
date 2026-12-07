@@ -170,11 +170,8 @@ func (s *LifecyclePolicyService) access(ctx context.Context, q *sqlc.Queries, sc
 		return a, nil
 	case domain.PolicyInstance:
 		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.tenantID, ID: scopeID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return policyAccess{}, errs.NotFound("instance")
-		}
 		if err != nil {
-			return policyAccess{}, err
+			return policyAccess{}, notFoundOr(err, "instance")
 		}
 		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 			return policyAccess{}, err
@@ -337,11 +334,8 @@ func (s *LifecyclePolicyService) Delete(ctx context.Context, level domain.Policy
 			return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": "lifecycle_policy.write"})
 		}
 		r, err := q.GetLifecyclePolicy(ctx, sqlc.GetLifecyclePolicyParams{TenantID: sc.tenantID, Level: string(level), ScopeID: scopeID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("lifecycle_policy")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "lifecycle_policy")
 		}
 		// 项目管理员不能删除租户管理员为项目设置的策略（可能比租户值更宽松）。
 		if level == domain.PolicyProject && a.writer == domain.WriterProjectAdmin && !r.Bounded {
@@ -374,11 +368,8 @@ func (s *LifecyclePolicyService) Effective(ctx context.Context, instanceID, proj
 		switch {
 		case instanceID != "":
 			i, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.tenantID, ID: instanceID})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errs.NotFound("instance")
-			}
 			if err != nil {
-				return err
+				return notFoundOr(err, "instance")
 			}
 			if _, err := instanceAccess(ctx, q, i, sc.p); err != nil {
 				return err
@@ -406,11 +397,8 @@ func (s *LifecyclePolicyService) Effective(ctx context.Context, instanceID, proj
 			ref = PolicyRef{ProjectID: projectID, TargetID: targetID}
 			if classKey != "" {
 				c, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{TenantID: sc.tenantID, Key: classKey})
-				if errors.Is(err, pgx.ErrNoRows) {
-					return errs.NotFound("instance_class")
-				}
 				if err != nil {
-					return err
+					return notFoundOr(err, "instance_class")
 				}
 				ref.ClassID = c.ID
 			}

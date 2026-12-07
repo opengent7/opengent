@@ -24,22 +24,16 @@ export type RouteAccountHealth = components["schemas"]["ModelRouteAccountHealth"
 export type RouteCooldown = components["schemas"]["ModelRouteCooldown"];
 export type ResetRouteCooldownRequest =
   components["schemas"]["ResetModelRouteGroupCooldownRequest"];
-export type ResetRouteCooldownResponse =
-  components["schemas"]["ResetModelRouteGroupCooldownResponse"];
 export type GatewayAccountLimits = components["schemas"]["ModelGatewayAccountLimits"];
 export type RouteStrategy = components["schemas"]["ModelRouteStrategy"];
 export type RouteAffinityMode = components["schemas"]["ModelRouteAffinityMode"];
 export type RouteSinkMode = components["schemas"]["ModelRouteSinkMode"];
 export type RouteContentRouting = components["schemas"]["ModelRouteContentRouting"];
 export type RouteContentRule = components["schemas"]["ModelRouteContentRule"];
-export type DetectProtocolsRequest = components["schemas"]["DetectModelGatewayProtocolsRequest"];
 export type DetectProtocolsResponse = components["schemas"]["DetectModelGatewayProtocolsResponse"];
 export type ProtocolProbeResult = components["schemas"]["ProtocolProbeResult"];
 export type ModelProtocolProbeRow = components["schemas"]["ModelProtocolProbeRow"];
-export type FetchUpstreamModelsRequest =
-  components["schemas"]["FetchModelGatewayUpstreamModelsRequest"];
 export type ProviderAuthHeader = NonNullable<GatewayProvider["auth_header"]>;
-export type MemberReasoningEffort = NonNullable<RouteMember["reasoning_effort"]>;
 export type PluginKey = GatewayProvider["plugin_key"];
 export type TenantPlugin = components["schemas"]["ModelGatewayTenantPlugin"];
 export type PlatformPlugin = components["schemas"]["ModelGatewayPlatformPlugin"];
@@ -57,10 +51,6 @@ export type BackendCost = components["schemas"]["ModelGatewayBackendCost"];
 export type ExternalRoutes = components["schemas"]["ModelGatewayExternalRoutes"];
 export type UsageRequest = components["schemas"]["ModelGatewayUsageRequest"];
 export type ModelPricing = components["schemas"]["ModelGatewayModelPricing"];
-export type ManagementScope = components["schemas"]["ModelGatewayManagementScope"];
-export type ManagementProbeResult = components["schemas"]["ModelGatewayManagementProbeResult"];
-export type ExternalAccounts = components["schemas"]["ModelGatewayExternalAccounts"];
-export type BackendAccount = components["schemas"]["ModelGatewayBackendAccount"];
 export type AccountQuota = components["schemas"]["ModelGatewayAccountQuota"];
 export type Reconciliation = components["schemas"]["ModelGatewayReconciliation"];
 export type ReconciliationReport = components["schemas"]["ModelGatewayReconciliationReport"];
@@ -69,10 +59,8 @@ export type ReconciliationDifference =
 export type ReconciliationFigures = components["schemas"]["ModelGatewayReconciliationFigures"];
 export type ReconciliationDiffKind = ReconciliationDifference["kind"];
 export type GatewayOperation = components["schemas"]["ModelGatewayOperation"];
-export type GatewayOperationWarning = GatewayOperation["warnings"][number];
 export type ProviderDeletion = components["schemas"]["ModelGatewayProviderDeletion"];
 export type ReconcileScope = NonNullable<GatewayProvider["reconcile_scope"]>;
-export type ReconcileNote = NonNullable<ReconciliationReport["notes"]>[number];
 export type GatewayPolicy = components["schemas"]["ModelGatewayPolicy"];
 export type GatewayPolicyMode = components["schemas"]["ModelGatewayPolicyMode"];
 export type GatewayPolicyConditions = components["schemas"]["ModelGatewayPolicyConditions"];
@@ -80,11 +68,8 @@ export type GatewayPolicyActions = components["schemas"]["ModelGatewayPolicyActi
 export type GatewayPolicyEffort = components["schemas"]["ModelGatewayPolicyEffort"];
 export type GatewayPolicyCallerKind = components["schemas"]["ModelGatewayPolicyCallerKind"];
 export type CreateGatewayPolicyRequest = components["schemas"]["CreateModelGatewayPolicyRequest"];
-export type UpdateGatewayPolicyRequest = components["schemas"]["UpdateModelGatewayPolicyRequest"];
-export type EvaluatePoliciesRequest = components["schemas"]["EvaluateModelGatewayPoliciesRequest"];
 export type EvaluatePoliciesResponse =
   components["schemas"]["EvaluateModelGatewayPoliciesResponse"];
-export type PolicyMatch = components["schemas"]["ModelGatewayPolicyMatch"];
 
 export const RECONCILE_SCOPES = [
   "backend_user",

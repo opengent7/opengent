@@ -1,16 +1,15 @@
-# OpenGent Operator 的默认值（M2 K2）。必须安装在 opengent-system 命名空间：实例的 NetworkPolicy 只放行该命名空间。
-# 安装命令由 Admin Web 接入 K8s 目标时生成（需求文档 §8.3.1 模式 A），其中包含 platform.* 与注册令牌。
+# OpenGent Operator 默认值。必须安装在 opengent-system 命名空间（实例 NetworkPolicy 仅放行该命名空间）。
+# 安装命令由 Admin Web 接入 K8s 目标时生成（模式 A）。
 
 image:
   registry: registry.cn-hangzhou.aliyuncs.com/opengent
   repository: operator
-  # 为空时使用 Chart 的 appVersion。
+  # 为空时使用 Chart appVersion。
   tag: ""
   pullPolicy: IfNotPresent
   pullSecrets: []
 
-# 出站代理 opengent-egress（需求文档 §8.6.7；M2 N1）：每个节点一个 Pod，实例的 DNS 指向它的 Service，出站只能经它访问
-# 白名单域名。镜像与 Operator 同版本（同一镜像仓库的 egress 仓库）。
+# 出站代理 opengent-egress（每节点一 Pod；实例 DNS 指向其 Service，仅经其访问白名单域名）。
 egress:
   enabled: true
   repository: egress
@@ -22,17 +21,15 @@ egress:
       memory: 256Mi
   tolerations: []
 
-# 自定义镜像构建机（CI7a，docs/runtime/ops-image-build.md）：只在登记为构建机的集群上开启。开启后创建构建命名空间
-# opengent-builds（Pod Security privileged，rootless BuildKit 需要）与 Operator 在其中的权限。
+# 自定义镜像构建机（详见 docs/runtime/ops-image-build.md）：开启后创建 privileged 命名空间 opengent-builds（rootless BuildKit 需要）。
 builds:
   enabled: false
-  # 覆盖 rootless BuildKit 镜像（内网同步副本，必须以 digest 固定）；为空时使用内置的 moby/buildkit 版本。
+  # 覆盖 rootless BuildKit / Trivy 镜像（必须固定 digest）；为空时使用内置版本。
   buildkitImage: ""
-  # 覆盖漏洞扫描使用的 Trivy 镜像（同上）；为空时使用内置的 aquasec/trivy 版本。
   trivyImage: ""
-  # 每次构建也下载 Java 索引库以扫描 jar / war（约数百 MB，K8s 构建机不缓存漏洞库）；默认关闭，报告中注明未扫描 Java 归档。
+  # 是否每次构建额外下载 Java 漏洞库（约数百 MB）。
   javaDB: false
-  # 可选的预置 PVC（必须先在 opengent-builds 中创建）。挂载到构建 Pod 后跨构建复用基础镜像与漏洞库；为空时使用每次构建的 emptyDir。
+  # 可选预置 PVC（须位于 opengent-builds），跨构建复用基础镜像与漏洞库缓存；为空时使用 emptyDir。
   baseCacheClaim: ""
   trivyCacheClaim: ""
 

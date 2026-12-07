@@ -1,4 +1,0 @@
-# openapi-python-client 配置（AGENTS.md §7）：生成到 opengent/_gen，由 scripts/generate.py 调用。
-project_name_override: opengent
-package_name_override: _gen
-post_hooks: []

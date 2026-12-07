@@ -21,7 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -102,11 +101,8 @@ func (s *ModelVirtualKeyService) policyView(p domain.SecurityPolicy) ModelVirtua
 
 // 个人 API Token 默认禁止写操作（防止长期令牌派生模型凭据），须平台开启 personal_tokens_manage_model_keys 才放行。
 func (s *ModelVirtualKeyService) caller(ctx context.Context, write bool) (string, string, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
-		return "", "", err
-	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
 		return "", "", err
 	}
 	if id, _ := auth.FromContext(ctx); write && id.TokenID != "" && !id.IsServiceAccount() {
@@ -183,14 +179,11 @@ func (s *ModelVirtualKeyService) ListMineModels(ctx context.Context, projectID s
 }
 
 func (s *ModelVirtualKeyService) ListTenant(ctx context.Context, f ModelVirtualKeyFilter, pageSize int, pageToken string) (*ModelVirtualKeyPage, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.ModelVirtualKeyManage)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.ModelVirtualKeyManage); err != nil {
-		return nil, err
-	}
-	return s.list(ctx, sc.TenantID, p.UserID, f, pageSize, pageToken)
+	return s.list(ctx, sc.TenantID, sc.UserID, f, pageSize, pageToken)
 }
 
 func (s *ModelVirtualKeyService) list(ctx context.Context, tenantID, userID string, f ModelVirtualKeyFilter, pageSize int, pageToken string) (*ModelVirtualKeyPage, error) {
@@ -208,20 +201,16 @@ func (s *ModelVirtualKeyService) list(ctx context.Context, tenantID, userID stri
 		out.Policy = s.policyView(policy)
 		rows, err := q.ListModelVirtualKeys(ctx, sqlc.ListModelVirtualKeysParams{
 			TenantID: tenantID, UserID: optText(f.UserID), ProjectID: optText(f.ProjectID),
-			BeforeCreatedAt: at, BeforeID: before, PageLimit: int32(size + 1), //nolint:gosec // bounded by pagination.MaxPageSize
+			BeforeCreatedAt: at, BeforeID: before, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			last := rows[size-1]
-			out.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
-		}
-		out.Items = make([]ModelVirtualKeyView, 0, len(rows))
-		for _, r := range rows {
-			out.Items = append(out.Items, keyView(r, now))
-		}
+		p := buildPage(rows, size,
+			func(r sqlc.ListModelVirtualKeysRow) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			func(r sqlc.ListModelVirtualKeysRow) ModelVirtualKeyView { return keyView(r, now) },
+		)
+		out.Items, out.NextPageToken = p.Items, p.NextPageToken
 		return nil
 	})
 	if err != nil {
@@ -252,11 +241,8 @@ func (s *ModelVirtualKeyService) requireIssuable(policy domain.SecurityPolicy) e
 // FOR SHARE 锁与停用/移出/归档串行，确保不留漏网 Key；服务账号不受 project_admins 限制，非成员 404。
 func lockIssuer(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userID, tenantIssuers string) error {
 	row, err := q.LockModelKeyIssuer(ctx, sqlc.LockModelKeyIssuerParams{TenantID: tenantID, ProjectID: projectID, UserID: userID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errs.NotFound("project")
-	}
 	if err != nil {
-		return err
+		return notFoundOr(err, "project")
 	}
 	if row.MembershipStatus != "active" || row.UserStatus != "active" {
 		return errs.New(errs.CodePermissionDenied, "the account is disabled")
@@ -264,10 +250,8 @@ func lockIssuer(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userI
 	role, err := q.LockModelKeyProjectMember(ctx, sqlc.LockModelKeyProjectMemberParams{
 		TenantID: tenantID, ProjectID: projectID, UserID: userID,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errs.NotFound("project")
-	} else if err != nil {
-		return err
+	if err != nil {
+		return notFoundOr(err, "project")
 	}
 	if row.ProjectStatus != domain.ProjectActive {
 		return errs.New(errs.CodeInvalidState, "project is "+row.ProjectStatus).WithDetails(map[string]any{"status": row.ProjectStatus})
@@ -488,11 +472,8 @@ func (s *ModelVirtualKeyService) RevokeMine(ctx context.Context, keyID string) (
 }
 
 func (s *ModelVirtualKeyService) RevokeTenant(ctx context.Context, keyID string) (ModelVirtualKeyView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.ModelVirtualKeyManage)
 	if err != nil {
-		return ModelVirtualKeyView{}, err
-	}
-	if err := authz.CanTenant(p, authz.ModelVirtualKeyManage); err != nil {
 		return ModelVirtualKeyView{}, err
 	}
 	return s.revoke(ctx, sc.TenantID, p.UserID, keyID, false, domain.VirtualKeyRevokedByTenantAdmin, "revokeModelVirtualKey")

@@ -1,6 +1,6 @@
 import type { ErrorCode } from "./gen/errorCodes";
 
-/** 平台 API 返回的错误（AGENTS.md §7）。以 code 判断错误类型，不要解析 message。 */
+/** 平台 API 返回的错误。以 code 判断错误类型，不要解析 message。 */
 export class OpenGentApiError extends Error {
   override readonly name = "OpenGentApiError";
 

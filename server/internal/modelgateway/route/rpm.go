@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -64,7 +65,15 @@ func (l *rpms) reserve(who string, limit int, longest time.Duration, now time.Ti
 	if d := at.Sub(now); longest > 0 && d > longest {
 		return time.Time{}, &RPMError{After: d}
 	}
-	l.m[who] = append(ts, at)
+	if len(ts) == 0 || !at.Before(ts[len(ts)-1]) {
+		ts = append(ts, at)
+	} else {
+		idx, _ := slices.BinarySearchFunc(ts, at, func(a, b time.Time) int {
+			return a.Compare(b)
+		})
+		ts = slices.Insert(ts, idx, at)
+	}
+	l.m[who] = ts
 	return at, nil
 }
 

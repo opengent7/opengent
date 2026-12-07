@@ -89,6 +89,99 @@ func (a capAccess) canManage(scope, projectID string) error {
 	return authz.CanProject(a.p, a.roles[projectID], authz.ProjectManageCapabilities)
 }
 
+func listCapabilities[Row, View any](
+	ctx context.Context, s *CapabilityService, projectID, op string,
+	fetch func(q *sqlc.Queries, tenantID string) ([]Row, error),
+	keep func(a capAccess, r Row, projectModes capProjectModes) bool,
+	toViews func(q *sqlc.Queries, tenantID string, rows []Row) ([]View, error),
+) ([]View, error) {
+	var out []View
+	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+		if projectID != "" {
+			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
+				return err
+			}
+		}
+		rows, err := fetch(q, a.tenantID)
+		if err != nil {
+			return err
+		}
+		projectModes, err := loadMemberProjectModes(ctx, q, a, projectID)
+		if err != nil {
+			return err
+		}
+		var kept []Row
+		for _, r := range rows {
+			if keep(a, r, projectModes) {
+				kept = append(kept, r)
+			}
+		}
+		out, err = toViews(q, a.tenantID, kept)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	return out, nil
+}
+
+func loadScopedCapability[Row any](
+	ctx context.Context, q *sqlc.Queries, a capAccess, resource string, manage bool,
+	fetch func() (Row, error),
+	meta func(Row) (entry domain.CapabilityEntry, id string),
+) (Row, error) {
+	r, err := fetch()
+	if err != nil {
+		return r, notFoundOr(err, resource)
+	}
+	entry, id := meta(r)
+	if !a.visible(entry.Scope, entry.ProjectID, entry.Status) {
+		return r, errs.NotFound(resource)
+	}
+	var denied error
+	if manage {
+		if denied = a.canManage(entry.Scope, entry.ProjectID); denied == nil {
+			return r, nil
+		}
+	}
+	// 不可见条目返回 404 而非 403，防存在性泄露。
+	projectModes, err := loadMemberProjectModes(ctx, q, a, "")
+	if err != nil {
+		return r, err
+	}
+	if !a.capabilityVisible(entry, id, "", projectModes) {
+		return r, errs.NotFound(resource)
+	}
+	return r, denied
+}
+
+func deleteCapability[Row any](
+	ctx context.Context, s *CapabilityService, id, capType, action, resourceType, op string,
+	load func(q *sqlc.Queries, a capAccess) (Row, error),
+	del func(q *sqlc.Queries, tenantID string) error,
+	params func(Row) map[string]any,
+) error {
+	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
+		cur, err := load(q, a)
+		if err != nil {
+			return err
+		}
+		if err := q.DeleteCapabilityReferences(ctx, sqlc.DeleteCapabilityReferencesParams{TenantID: a.tenantID, CapabilityType: capType, CapabilityID: id}); err != nil {
+			return err
+		}
+		if err := del(q, a.tenantID); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: action, ResourceType: resourceType, ResourceID: id, Params: params(cur),
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	return nil
+}
+
 type capModes map[string]domain.CapabilityModes
 
 type capProjectModes struct {

@@ -12,36 +12,26 @@ func sandboxSettingsIn(s *gen.SandboxTargetSettings) domain.SandboxTargetSetting
 	if s == nil {
 		return domain.SandboxTargetSettingsPatch{}
 	}
-	p := domain.SandboxTargetSettingsPatch{
+	return domain.SandboxTargetSettingsPatch{
 		StrictAccountChecks: s.StrictAccountChecks, CustomImages: s.CustomImages, SnapshotRetention: s.SnapshotRetention,
-		SnapshotExpirationDays: s.SnapshotExpirationDays,
+		SnapshotExpirationDays: s.SnapshotExpirationDays, ResourceShape: strPtr(s.ResourceShape),
 	}
-	if s.ResourceShape != nil {
-		v := string(*s.ResourceShape)
-		p.ResourceShape = &v
-	}
-	return p
 }
 
 func sandboxSettingsDTO(driver string, s domain.SandboxTargetSettings) gen.SandboxTargetSettings {
-	strict, custom := s.StrictAccountChecks, s.CustomImages
-	out := gen.SandboxTargetSettings{StrictAccountChecks: &strict, CustomImages: &custom}
+	out := gen.SandboxTargetSettings{StrictAccountChecks: ptr(s.StrictAccountChecks), CustomImages: ptr(s.CustomImages)}
 	if driver == domain.SandboxDriverVercel {
-		retention, expiration := s.SnapshotRetention, s.SnapshotExpirationDays
-		shape := gen.SandboxTargetSettingsResourceShape(s.ResourceShape)
-		out.SnapshotRetention, out.SnapshotExpirationDays, out.ResourceShape = &retention, &expiration, &shape
+		out.SnapshotRetention, out.SnapshotExpirationDays = ptr(s.SnapshotRetention), ptr(s.SnapshotExpirationDays)
+		out.ResourceShape = ptr(gen.SandboxTargetSettingsResourceShape(s.ResourceShape))
 	}
 	return out
 }
 
 func sandboxDriverSettingsDTO(v service.SandboxDriverSettingsView) gen.SandboxDriverSettings {
-	out := gen.SandboxDriverSettings{HiddenDrivers: []gen.SandboxDriverSettingsHiddenDrivers{}}
-	for _, d := range v.Hidden {
-		out.HiddenDrivers = append(out.HiddenDrivers, gen.SandboxDriverSettingsHiddenDrivers(d))
+	return gen.SandboxDriverSettings{
+		HiddenDrivers:     typed[gen.SandboxDriverSettingsHiddenDrivers](v.Hidden),
+		RegisteredDrivers: ptr(v.Registered),
 	}
-	reg := v.Registered
-	out.RegisteredDrivers = &reg
-	return out
 }
 
 func (a *API) GetSandboxDriverSettings(ctx context.Context, _ gen.GetSandboxDriverSettingsRequestObject) (gen.GetSandboxDriverSettingsResponseObject, error) {
@@ -53,14 +43,9 @@ func (a *API) GetSandboxDriverSettings(ctx context.Context, _ gen.GetSandboxDriv
 }
 
 func (a *API) UpdateSandboxDriverSettings(ctx context.Context, req gen.UpdateSandboxDriverSettingsRequestObject) (gen.UpdateSandboxDriverSettingsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	hidden := make([]string, 0, len(req.Body.HiddenDrivers))
-	for _, d := range req.Body.HiddenDrivers {
-		hidden = append(hidden, string(d))
-	}
-	v, err := a.Platform.UpdateSandboxDriverSettings(ctx, domain.SandboxDriverSettings{Hidden: hidden})
+	v, err := requireBody(req.Body, func(b *gen.UpdateSandboxDriverSettingsJSONRequestBody) (service.SandboxDriverSettingsView, error) {
+		return a.Platform.UpdateSandboxDriverSettings(ctx, domain.SandboxDriverSettings{Hidden: strs(b.HiddenDrivers)})
+	})
 	if err != nil {
 		return nil, err
 	}

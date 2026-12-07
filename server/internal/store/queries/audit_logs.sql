@@ -9,7 +9,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: ListAuditLogsPage :many
--- 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
 SELECT * FROM audit_logs
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
@@ -26,7 +25,6 @@ LIMIT sqlc.arg('page_limit');
 
 -- name: ListPlatformAuditLogsPage :many
 -- scope: platform 超级管理员分页查询跨租户审计日志。
--- 跨租户审计日志（超级管理员，平台作用域）；tenant_id 为空表示全部租户（含不属于任何租户的记录）。
 SELECT * FROM audit_logs
 WHERE (sqlc.narg('tenant_id')::text IS NULL OR tenant_id = sqlc.narg('tenant_id'))
   AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))

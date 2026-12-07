@@ -228,7 +228,6 @@ type ListMyProjectRolesRow struct {
 	Role      string
 }
 
-// 用户在租户内各项目中的角色（项目列表的 my_role）。
 func (q *Queries) ListMyProjectRoles(ctx context.Context, arg ListMyProjectRolesParams) ([]ListMyProjectRolesRow, error) {
 	rows, err := q.db.Query(ctx, listMyProjectRoles, arg.TenantID, arg.UserID)
 	if err != nil {
@@ -280,7 +279,6 @@ type ListProjectMembersRow struct {
 	Name      string
 }
 
-// q 按邮箱或姓名搜索（已转义 LIKE 通配符），user_ids 非空时只返回这些成员；按 (created_at, user_id) 游标分页。
 func (q *Queries) ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error) {
 	rows, err := q.db.Query(ctx, listProjectMembers,
 		arg.TenantID,
@@ -396,7 +394,6 @@ type ListProjectsForMemberPageRow struct {
 	InstanceCount          int64
 }
 
-// 用户所属的项目（成员视图）。
 func (q *Queries) ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]ListProjectsForMemberPageRow, error) {
 	rows, err := q.db.Query(ctx, listProjectsForMemberPage,
 		arg.TenantID,
@@ -480,7 +477,6 @@ type ListProjectsPageRow struct {
 	InstanceCount          int64
 }
 
-// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error) {
 	rows, err := q.db.Query(ctx, listProjectsPage,
 		arg.TenantID,
@@ -663,7 +659,6 @@ type UserInAnyProjectParams struct {
 	UserID   string
 }
 
-// 调用者是否至少属于本租户的一个项目（租户安全策略 targets_require_project_membership，第 198 项）。
 func (q *Queries) UserInAnyProject(ctx context.Context, arg UserInAnyProjectParams) (bool, error) {
 	row := q.db.QueryRow(ctx, userInAnyProject, arg.TenantID, arg.UserID)
 	var column_1 bool

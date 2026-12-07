@@ -39,16 +39,20 @@ func TestServeGRPCStopIsNotAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop, errc := serveGRPC(grpc.NewServer(), lis, "test", quietLogger)
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 	stop()
 	select {
 	case err := <-errc:
 		t.Fatalf("graceful stop must not be reported as a failure: %v", err)
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 
 func TestServeGRPCStopIsBoundedWithOpenStreams(t *testing.T) {
+	old := grpcStopGrace
+	grpcStopGrace = 50 * time.Millisecond
+	t.Cleanup(func() { grpcStopGrace = old })
+
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

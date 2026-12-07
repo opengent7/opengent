@@ -1,11 +1,4 @@
-# 公网中继 opengent-relay（D-080）的 systemd 单元：直接运行静态二进制，不需要 Docker。
-# 安装与签发步骤见 docs/runtime/ops-sandbox-target.md"公网中继"→"中继主机部署"。简要：
-#   install -m 0755 opengent-relay /usr/local/bin/opengent-relay
-#   useradd --system --home-dir /var/lib/opengent-relay --shell /usr/sbin/nologin opengent-relay
-#   install -d -m 0700 -o opengent-relay -g opengent-relay /var/lib/opengent-relay
-#   install -D -m 0640 -g opengent-relay relay.env.example /etc/opengent-relay/relay.env   # 填写后
-#   install -m 0644 opengent-relay.service /etc/systemd/system/ && systemctl daemon-reload
-#   systemctl enable --now opengent-relay
+# 公网中继 opengent-relay systemd 单元（部署步骤见 docs/runtime/ops-sandbox-target.md）。
 [Unit]
 Description=OpenGent public relay (opengent-relay)
 Documentation=https://github.com/opengent7/opengent/blob/main/docs/runtime/ops-sandbox-target.md
@@ -18,23 +11,22 @@ User=opengent-relay
 Group=opengent-relay
 EnvironmentFile=/etc/opengent-relay/relay.env
 ExecStart=/usr/local/bin/opengent-relay serve
-# 配置无效时退出码为 2，不反复重启；其他退出（例如端口被占用）5 秒后重启。
+# 配置错误退出码为 2，不反复重启。
 Restart=always
 RestartSec=5s
 RestartPreventExitStatus=2
-# 私钥、证书与平台 CA 默认在 /var/lib/opengent-relay（0700）；在线续期在该目录内原地替换证书。
 StateDirectory=opengent-relay
 StateDirectoryMode=0700
 UMask=0077
 TimeoutStopSec=15s
 
-# 默认 max_concurrent 20000，每条沙箱连接占用一个文件描述符。
+# 匹配默认 max_concurrent=20000 并留余量。
 LimitNOFILE=65536
 CPUQuota=200%
 MemoryMax=1G
 TasksMax=4096
 
-# 默认端口都是非特权端口，不需要任何能力。
+# 默认均使用非特权端口，清空全部能力。
 CapabilityBoundingSet=
 AmbientCapabilities=
 NoNewPrivileges=yes

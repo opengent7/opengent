@@ -23,7 +23,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -62,55 +61,37 @@ type TenantMember struct {
 	LastLoginAt *time.Time
 }
 
-type MemberPage struct {
-	Items         []TenantMember
-	NextPageToken string
-}
+type MemberPage = Page[TenantMember]
 
 func (s *MemberService) List(ctx context.Context, query string, userIDs []string, pageSize int, pageToken string) (*MemberPage, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.MemberList)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.MemberList); err != nil {
-		return nil, err
-	}
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	afterAt, afterID, err := cursorArgs(cur)
+	afterAt, afterID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
-	page := &MemberPage{}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	var page MemberPage
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		rows, err := q.ListMembersPage(ctx, sqlc.ListMembersPageParams{
-			TenantID: sc.TenantID, Q: optText(likeEscape(query)), UserIds: userIDs, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= MaxPageSize
+			TenantID: sc.TenantID, Q: optText(likeEscape(query)), UserIds: userIDs, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			last := rows[size-1]
-			page.NextPageToken = pagination.Encode(pagination.Cursor{
-				CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.UserID,
-			})
-		}
-		page.Items = make([]TenantMember, 0, len(rows))
-		for _, r := range rows {
-			page.Items = append(page.Items, TenantMember{
-				UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, Status: r.Status, JoinedAt: r.CreatedAt.Time, LastLoginAt: timePtr(r.LastLoginAt),
-			})
-		}
+		page = buildPage(rows, size,
+			func(r sqlc.ListMembersPageRow) (time.Time, string) { return r.CreatedAt.Time, r.UserID },
+			func(r sqlc.ListMembersPageRow) TenantMember {
+				return TenantMember{UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, Status: r.Status, JoinedAt: r.CreatedAt.Time, LastLoginAt: timePtr(r.LastLoginAt)}
+			},
+		)
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list members of %s: %w", sc.TenantID, err)
 	}
-	return page, nil
+	return &page, nil
 }
 
 type InviteInput struct {
@@ -134,11 +115,8 @@ type inviteContext struct {
 }
 
 func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResult, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.MemberManage)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.MemberManage); err != nil {
 		return nil, err
 	}
 	email := domain.NormalizeEmail(in.Email)
@@ -155,7 +133,7 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 	now := s.clock.Now()
 	res := &InviteResult{}
 	var ic inviteContext
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		var err error
 		if ic.tenant, err = q.GetTenant(ctx, sc.TenantID); err != nil {
 			return err
@@ -293,11 +271,8 @@ type MemberUpdate struct {
 }
 
 func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpdate) (*TenantMember, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.MemberManage)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.MemberManage); err != nil {
 		return nil, err
 	}
 	if in.Role != nil {
@@ -309,17 +284,14 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 		return nil, invalidArgument("status", errors.New("status must be active or disabled"))
 	}
 	var out *TenantMember
-	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		// 先取租户级锁，再读取成员与管理员数量，避免并发降级把租户变成没有管理员。
 		if err := q.LockTenantAdmins(ctx, sc.TenantID); err != nil {
 			return err
 		}
 		m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: sc.TenantID, UserID: userID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("member")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "member")
 		}
 		role, status := m.Role, m.Status
 		if in.Role != nil {
@@ -379,15 +351,12 @@ func actionForMemberUpdate(ctx context.Context) string {
 }
 
 func (s *MemberService) ListInvitations(ctx context.Context) ([]InvitationView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.MemberManage)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.MemberManage); err != nil {
-		return nil, err
-	}
 	var out []InvitationView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		rows, err := q.ListPendingInvitations(ctx, sqlc.ListPendingInvitationsParams{TenantID: sc.TenantID, Now: ts(s.clock.Now())})
 		if err != nil {
 			return err
@@ -405,14 +374,11 @@ func (s *MemberService) ListInvitations(ctx context.Context) ([]InvitationView, 
 }
 
 func (s *MemberService) RevokeInvitation(ctx context.Context, invitationID string) error {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.MemberManage)
 	if err != nil {
 		return err
 	}
-	if err := authz.CanTenant(p, authz.MemberManage); err != nil {
-		return err
-	}
-	return s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	return s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		n, err := q.RevokeInvitation(ctx, sqlc.RevokeInvitationParams{TenantID: sc.TenantID, ID: invitationID, Now: ts(s.clock.Now())})
 		if err != nil {
 			return err

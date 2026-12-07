@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -133,11 +132,8 @@ func pluginVersionManifest(ctx context.Context, q *sqlc.Queries, p sqlc.AgentPlu
 		versionID = p.CurrentVersionID.String
 	}
 	row, err := q.GetAgentPluginVersion(ctx, sqlc.GetAgentPluginVersionParams{TenantID: p.TenantID, PluginID: p.ID, ID: versionID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return m, errs.NotFound("agent plugin version")
-	}
 	if err != nil {
-		return m, err
+		return m, notFoundOr(err, "agent plugin version")
 	}
 	return m, json.Unmarshal(row.Manifest, &m)
 }

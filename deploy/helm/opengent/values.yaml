@@ -1,35 +1,32 @@
-# OpenGent 平台 Helm Chart 的默认值（M2 H1）。生产部署至少要设置 publicURL、envDomain 与对外暴露方式。
+# OpenGent 平台 Helm Chart 默认值。生产部署至少需设置 publicURL、envDomain 与对外暴露方式。
 
 image:
-  # 平台镜像所在仓库（D-047：发布到现有阿里云仓库）。
+  # 平台镜像仓库。
   registry: registry.cn-hangzhou.aliyuncs.com/opengent
-  # 为空时使用 Chart 的 appVersion。
+  # 为空时使用 Chart appVersion。
   tag: ""
   pullPolicy: IfNotPresent
   pullSecrets: []
 
-# production 或 development（只在本地开发使用 development）。
+# production 或 development（仅本地开发使用 development）。
 mode: production
 
-# 平台地址（Admin Web、用户 Web 与 API），不带结尾的 /。
+# 平台地址（不带结尾 /）。
 publicURL: https://opengent.example.com
-# 实例域名：SaaS 必须是与平台不同的可注册域名（PRD §7.7），私有化部署可用 env.<平台域名>。
+# 实例域名：SaaS 须与平台使用不同可注册域名，私有化部署可用 env.<平台域名>。
 envDomain: env.example.com
 envScheme: https
-# 端口预览域名（M6 P），例如 preview.example.com；为空时不提供端口预览。需要泛域名证书 *.<previewDomain>，
-# 且不能与 envDomain 互相包含。
+# 端口预览域名（如 preview.example.com，为空则禁用）；需 *.<previewDomain> 证书，且不能与 envDomain 互相包含。
 previewDomain: ""
-# 允许跨域访问平台 API 与实例的来源；为空时为 publicURL 与桌面端渲染进程 t3code://app。
+# 跨域来源白名单；为空时默认 publicURL 与桌面端 t3code://app。
 allowedOrigins: []
 
 secrets:
-  # 已有的 Secret（键：signing-key、master-key、admin-password，外部数据库时另需 database-url）。为空时由 Chart
-  # 生成并在升级时沿用（lookup）；生产环境建议自行管理。
+  # 已有 Secret（键：signing-key、master-key、admin-password，外部库另需 database-url）；为空时由 Chart 生成并在升级时沿用。
   existingSecret: ""
 
 ca:
-  # 平台内部 CA（节点证书、平台组件 mTLS）。已有 Secret 的键为 ca.pem、ca-key.pem（PKCS#8、PKCS#1 RSA 或 SEC1 EC）。
-  # 为空时由 Chart 首次安装时生成（genCA）并在升级时沿用。CA 变化会使已注册节点失效。
+  # 平台内部 CA（已有 Secret 键：ca.pem、ca-key.pem）；为空时首次安装生成并沿用。CA 变化会使已注册节点失效。
   existingSecret: ""
 
 bootstrap:
@@ -37,12 +34,11 @@ bootstrap:
   adminName: Super Admin
 
 database:
-  # 外部 PostgreSQL（≥ 15）。为空且 postgresql.enabled 时使用 Chart 自带的数据库；也可放在 secrets.existingSecret 的
-  # database-url 键中。
+  # 外部 PostgreSQL（≥ 15）；为空且 postgresql.enabled 时使用自带数据库，也可放于 secrets.existingSecret 的 database-url 键。
   url: ""
   maxConns: 20
 
-# 自带的单实例 PostgreSQL（适合试用与小规模私有化；生产建议外部高可用数据库）。
+# 自带单实例 PostgreSQL（生产建议外部高可用库）。
 postgresql:
   enabled: true
   image: postgres:18-alpine
@@ -51,46 +47,41 @@ postgresql:
   resources: {}
 
 server:
-  # 控制面副本数；迁移由 advisory lock 串行化，多副本可以同时启动。
+  # 副本数（迁移由 advisory lock 串行化，可同时启动）。
   replicas: 1
   resources: {}
   nodeSelector: {}
   tolerations: []
-  # 受信任的反向代理（Gateway 所在的 Pod 网段）。
+  # 可信反向代理（Gateway Pod 网段）。
   trustedProxies: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
   lifecycle:
     workers: 10
 
 gateway:
-  # 大于 1 时必须配置 redis（隧道归属表：节点的隧道连在哪个副本上，其他副本据此转发，M2 H2）。
+  # 大于 1 时须配置 redis 用于多副本隧道归属路由。
   replicas: 1
   resources: {}
   nodeSelector: {}
   tolerations: []
-  # 公网中继连接器（D-080；docs/runtime/ops-sandbox-target.md"公网中继"）：平台不能对公网开放时，Gateway 向外连接
-  # 公网中继，E2B 沙箱经中继访问注册服务、Tunnel Hub 与凭据代换端点。peers 为空时不启用（默认）。只需要出站，不新增
-  # 对外端口；注册流量透传到 <fullname>-enroll:8443。
+  # 公网中继连接器（详见 docs/runtime/ops-sandbox-target.md）；peers 为空则禁用，仅需出站连接。
   relay:
-    # 每项：name（与 opengent-relay init --name 相同）、addr（中继连接器端口 host:port）、spkiSha256（opengent-server
-    # relay sign 输出的指纹）。
+    # 每项含 name、addr（中继连接器端口 host:port）与 spkiSha256（opengent-server relay sign 输出）。
     peers: []
     #  - name: hk-1
     #    addr: relay.example.com:7443
     #    spkiSha256: "<64 位十六进制>"
     # 每个 Gateway 副本到每个中继的连接数（1–16）。
     connectionsPerPeer: 2
-    # 每条连接同时承载的数据流上限（1–65535）。
+    # 每条连接并发数据流上限（1–65535）。
     maxStreams: 2048
-    # 在线续期时签发的中继证书有效期（Go duration，24h–8784h）。
+    # 在线续期签发的中继证书有效期（24h–8784h）。
     certTTL: 2160h
-    # 大于 0 时在该端口提供连接器的 /metrics（Prometheus，只在 Pod 网络内）。
+    # 大于 0 时仅在 Pod 网络内提供连接器 /metrics。
     metricsPort: 0
-  # 插件 manifest 摘要与构建期记录不一致时（D-084 第 92 项）：fail（默认）控制面与 Gateway 拒绝启动；disable_plugin 照常启动，
-  # 该插件对所有租户停用（目录中标为摘要不一致，Error 日志与指标 opengent_model_gateway_plugin_digest_mismatch）。
+  # 插件 manifest 摘要与构建期记录不一致时：fail（拒绝启动）或 disable_plugin（停用该插件）。
   pluginDigestMismatch: fail
 
-# Redis 协议的缓存（AGENTS.md §3.4）：Gateway 多副本时记录隧道归属。三选一：url、existingSecret（键 redis-url），或
-# 启用自带的 Valkey（BSD 许可的 Redis 分支，单实例、不持久化：归属记录由 Gateway 每 15 秒续期，重启后自动恢复）。
+# Redis 协议缓存（Gateway 多副本隧道归属表）：url、existingSecret（键 redis-url）或启用自带 Valkey（不持久化，重启自动恢复）。
 redis:
   url: ""
   existingSecret: ""
@@ -99,8 +90,7 @@ redis:
     image: valkey/valkey:8.1-alpine@sha256:081c2f5cb575efc901aa80ff9cdbd1ec6a301682fd35e1ebb4b0990a4a4a8507
     resources: {}
 
-# 对外暴露：HTTP 走 Ingress 或 Service；节点注册（8443，控制面）、隧道（8444，Gateway）与模型凭据代换（8446，Gateway）
-# 是 TCP，需要 LoadBalancer 或 NodePort，且地址必须写入 tunnel.enrollPublicAddr / hubPublicAddr / credentialPublicAddr。
+# HTTP 走 Ingress/Service；8443/8444/8446 为 TCP，需 LoadBalancer 或 NodePort 并回填到 tunnel.*PublicAddr。
 service:
   http:
     type: ClusterIP
@@ -110,81 +100,68 @@ service:
     annotations: {}
 
 tunnel:
-  # 节点看到的注册与隧道地址（host:port）。
+  # 节点可见的注册与隧道地址（host:port）。
   enrollPublicAddr: tunnel.example.com:8443
   hubPublicAddr: tunnel.example.com:8444
-  # 实例访问模型凭据代换端点（8446，Gateway，mTLS 只接受实例证书；D-057）的地址；留空则实例不使用代换。
+  # 实例访问模型凭据代换端点（8446，mTLS）的地址；留空则不启用代换。
   credentialPublicAddr: tunnel.example.com:8446
   serverName: tunnel.example.com
-  # 公网中继公布给沙箱的地址（D-080；docs/runtime/ops-sandbox-target.md"公网中继"）。默认不启用；填写后沙箱目标可以把
-  # 平台入口设为 relay。enrollAddr 与 hubAddr 必须同时填写；启用了 credentialPublicAddr 时 credentialAddr 也必须填写。
+  # 公网中继公布给沙箱的地址（enrollAddr 与 hubAddr 须成对填写；启用 credentialPublicAddr 时 credentialAddr 亦必填）。
   relayEntry:
     enrollAddr: ""
     hubAddr: ""
     credentialAddr: ""
 
-# 模型网关插件（M6 L，D-077；docs/runtime/arch-model-gateway.md）：挂在 Gateway 的模型凭据代换端点（8446）上，随 Gateway
-# 镜像发布，不新增进程。默认开启（D-095）：让 `/m/` 可用，租户策略 instance_model_gateway 亦默认开启（D-123，存量仅配旧供应商的租户由迁移保留 false）；
-# 设为 false 时 `/m/` 一律 404，实例只用模型供应商。开启时要求 tunnel.credentialPublicAddr（Chart 只在它非空时监听 8446）。
-# enabled 同时下发给控制面（决定实例配置是否带网关条目）与 Gateway，其余只给 Gateway。
+# 模型网关（挂在 Gateway 8446 凭据代换端点，详见 docs/runtime/arch-model-gateway.md）。
+# enabled=true 时要求 tunnel.credentialPublicAddr 非空；设为 false 时 /m/ 返回 404。
 modelGateway:
   enabled: true
-  # 控制面把超过该时长仍未结束的模型网关尝试标为 unknown（Go duration，最短 5 分钟）。
+  # 超时未结束的尝试标为 unknown（最短 5m）。
   attemptUnknownAfter: 1h
-  # 外部后端实际费用的周期同步间隔（第 202 项，Go duration）：0s（默认）不做周期同步，租户管理员手动同步；1h–24h 时对租户安全策略开启了
-  # record_backend_cost 的租户的 New API / Sub2API 外部连接按此间隔同步昨天与今天。只被控制面使用。
+  # 外部后端实际费用周期同步间隔（0s 仅手动同步；1h–24h 定时同步，仅控制面使用）。
   backendCostSyncInterval: 0s
-  # 单个请求体（解压后）的上限，字节，默认 128 MiB。
+  # 解压后单请求体上限（字节，默认 128 MiB）。
   maxRequestBytes: 134217728
-  # 读取请求体的空闲时限（Go duration）。
+  # 请求体读取空闲超时。
   requestReadTimeout: 60s
-  # 每个请求在首字节之前最多尝试的上游次数（1–10）。
+  # 首字节前最大上游尝试次数（1–10）。
   maxAttempts: 3
-  # 账户未设置 max_concurrency / max_rpm 时的默认上限，0 为不限（0–1000 / 0–10000）；多副本时按副本各自计算。
+  # 账户默认并发 / RPM 上限（0 为不限，多副本各自计算）。
   accountMaxConcurrency: 0
   accountMaxRPM: 0
-  # 会话粘连的保持时间（Go duration）。
+  # 会话粘连保持时长。
   affinityTTL: 1h
-  # 有状态 continuation 绑定（Responses 的 previous_response_id → 产生回复的连接与发布版本，保存在数据库中）的有效期（Go duration，1h–720h）。
+  # Responses 有状态 continuation 绑定有效期（1h–720h）。
   continuationTTL: 168h
-  # 外部后端管理请求连续被拒后的暂停如何解除（第 172 项，只下发给 Gateway）：restart（默认）直到 Gateway 重启；cooldown 距最后一次
-  # 被拒满 30 分钟后自动解除。CLIProxyAPI 连续 5 次管理密钥错误封禁客户端 IP 30 分钟，后端的失败计数不随解除清零，解除后再被拒
-  # 一两次仍会被封禁。
+  # 外部后端管理请求连续被拒后解除暂停方式：restart（需重启 Gateway）或 cooldown（30m 后自动解除）。
   managementLockoutRecovery: restart
-  # 实例外调用方（模型 API Key / 虚拟 Key，P1）的推理入口，例如 https://models.example.com：Gateway HTTP 上 Host 为该主机的
-  # 请求只提供 `/m/{protocol}/…`。为空（默认）时不提供，成员也不能签发模型 API Key。需要 enabled，并把该主机加入
-  # ingress.hosts（与平台域名一样指向 Gateway）；主机不能落在实例泛域名或预览域名之下。下发给控制面与 Gateway。
+  # 实例外模型 API Key 推理入口（如 https://models.example.com；为空则禁用，需 enabled 并加入 ingress.hosts，不能落在 envDomain/previewDomain 下）。
   publicURL: ""
-  # 推理入口在鉴权之前的防护：每个客户端 IP 每分钟的请求上限与鉴权失败上限（用完后该 IP 本分钟内一律 429，不再查库），0 为不限。
+  # 推理入口鉴权前每客户端 IP 每分钟请求 / 鉴权失败上限（0 为不限）。
   publicIPRateLimit: 1200
   publicAuthFailureLimit: 30
-  # 推理入口前的可信反向代理（Ingress 控制器 Pod 网段等，IP 或 CIDR）：只采信它们追加的 X-Forwarded-For 作为客户端 IP。
+  # 推理入口前的可信反向代理（IP/CIDR，仅采信其 X-Forwarded-For）。
   trustedProxies: []
-  # 大于 0 时 Gateway 在该端口提供模型网关的 /metrics（Prometheus，只在 Pod 网络内；例如允许列表之外被拒的端点计数
-  # opengent_model_gateway_endpoint_blocked_total）。需要 enabled。
+  # 大于 0 时在 Pod 网络内提供模型网关 /metrics（需 enabled）。
   metricsPort: 0
 
-# 可选的 Sub2API（模型网关的外部后端，plugin_key=sub2api；LGPL-3.0，作为独立服务运行、不修改，镜像取自其官方仓库；
-# docs/runtime/ops-deploy-helm.md"Sub2API（可选）"）。默认关闭。打开后 Gateway 以 http://<fullname>-sub2api:8080
-# 访问它；管理员经 kubectl port-forward 打开其控制台，完成合规确认并建 group / 账户 / 推理 Key。
+# 可选 Sub2API（LGPL-3.0 独立运行，详见 docs/runtime/ops-deploy-helm.md）；开启后 Gateway 访问 http://<fullname>-sub2api:8080。
 sub2api:
   enabled: false
   image: weishaw/sub2api:0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c
-  # Sub2API 需要 Redis：同 Pod 内的 Valkey 边车（AOF 持久化到 PVC）。
+  # 同 Pod Valkey 边车（AOF 持久化到 PVC）。
   redisImage: valkey/valkey:8.1-alpine@sha256:081c2f5cb575efc901aa80ff9cdbd1ec6a301682fd35e1ebb4b0990a4a4a8507
-  # 数据库：Sub2API 0.2.16 的迁移写死 public schema，不能放进平台库的 schema，使用同一 PostgreSQL 实例上的独立数据库。
-  # host 为空时用自带 PostgreSQL（postgresql.enabled），由 init 容器以平台库所有者身份幂等创建专用角色与数据库；
-  # 外部 PostgreSQL 时填写 host，并按文档预先执行一次性 SQL。平台库、RLS 与 opengent_app 不变。
+  # 独立数据库（上游迁移写死 public schema）：host 为空时由 init 容器在自带 PostgreSQL 中创建；外部库请填写 host 并预先建库。
   database:
     host: ""
     port: 5432
     user: sub2api
     name: sub2api
     sslmode: disable
-  # 已有的 Secret（键：db-password、redis-password、admin-password、jwt-secret）。为空时由 Chart 生成并在升级时沿用。
+  # 已有 Secret（键：db-password、redis-password、admin-password、jwt-secret）；为空时由 Chart 生成并沿用。
   existingSecret: ""
   adminEmail: admin@sub2api.local
-  # Valkey 数据卷。
+  # Valkey 数据卷大小。
   storage: 1Gi
   storageClassName: ""
   resources: {}
@@ -193,7 +170,7 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
-  # 平台域名与实例泛域名都要指向 Gateway。
+  # 平台域名与实例泛域名均指向 Gateway。
   hosts: []
   tls: []
 
@@ -204,36 +181,34 @@ mail:
   password: ""
   requireTLS: true
 
-# 平台内置镜像仓库（自定义镜像，plan-custom-images 第五节；CI2）：CNCF Distribution，token 鉴权，控制面是唯一的令牌签发方
-# （GET /api/v1/registry/token），经 Gateway 的 /v2/ 对外提供。租户镜像在 <host>/<namespace>/t-<租户>/<镜像>，按租户隔离。
+# 平台内置镜像仓库（Distribution + token 鉴权，经 Gateway /v2/ 暴露，按租户前缀隔离）。
 registry:
   enabled: false
   image: registry:3@sha256:01cd312e67026f06f5d89c3e133a4a9adc7cb9eeb9b1194e0b2954dfd770efd2
-  # 镜像引用中的仓库地址（host[:port]）；为空时为 publicURL 的主机（Gateway 的 /v2/，令牌接口 realm 与仓库同主机）。
+  # 镜像引用仓库地址（host[:port]）；为空时取 publicURL 主机。
   host: ""
   namespace: opengent
-  # 存储：s3（复用 objectstore 的连接，桶内前缀 registry/，可多副本）或 filesystem（PVC，只能 1 个副本）。
+  # 存储后端：s3（复用 objectstore，可多副本）或 filesystem（PVC，限 1 副本）。
   storage: s3
   storageSize: 50Gi
   storageClassName: ""
   replicas: 1
-  # 已有的令牌签名 Secret（键 token.key、token.crt）；为空时 Chart 首次安装时生成（自签名 RSA 证书）并在升级时沿用。
+  # 已有令牌签名 Secret（键 token.key、token.crt）；为空时首次安装生成并沿用。
   existingSecret: ""
   resources: {}
 
-# 自定义镜像构建服务（D-081，默认关闭）；开启后才运行构建产物回收任务（需要 registry.enabled）。
+# 自定义镜像构建服务（需 registry.enabled；开启后运行产物回收任务）。
 imageBuild:
   enabled: false
-  # 单租户部署需要让租户自有的机器兼作构建机时置为 true；多租户部署保持 false，只在平台资源池构建机上执行构建。
+  # 单租户允许租户机器兼作构建机时置 true；多租户保持 false。
   allowTenantBuilders: false
-  # 要求构建容器运行在 gVisor / Kata 沙箱中；生产环境在未开启 allowTenantBuilders 时强制要求为 true。
+  # 要求构建容器运行于 gVisor/Kata；生产环境未开启 allowTenantBuilders 时强制为 true。
   requireSandboxedBuilders: true
-  # 漏洞库来源（自定义镜像 CI4，逗号分隔的 OCI 仓库）。null 使用内置默认（mirror.gcr.io 与 ghcr.io）；离线部署改为
-  # 内网同步副本；空串表示构建机不下载、只用本机已有的库（见 docs/runtime/ops-image-build.md）。
+  # 漏洞库 OCI 源（逗号分隔）；null 用内置默认，空串表示仅用构建机已有库（见 docs/runtime/ops-image-build.md）。
   trivyDBRepository: null
   trivyJavaDBRepository: null
 
-# S3 兼容对象存储（快照、桌面安装包；D-047）。可指向任意 S3 服务，或启用自带的 Silo（D-049，AGPL-3.0，独立服务）。
+# S3 兼容对象存储（快照与桌面端更新源）；可指向外部 S3 或启用自带 Silo（AGPL-3.0 独立运行）。
 objectstore:
   endpoint: ""
   secure: true

@@ -123,7 +123,9 @@ type Agent struct {
 	pendingWithdrawals map[string]pendingWithdrawal
 	pendingResults     map[string]*trackedOperatorResult
 	lastResults        map[string]*trackedOperatorResult
+	storePendingIDs    map[string]struct{}
 	resultOrder        []string
+	maxTracked         int
 	wgMu               sync.Mutex
 	wg                 sync.WaitGroup
 	// 保证全量对账快照不晚于更新的操作结果送达（语义同 nodeagent.Agent）。
@@ -147,6 +149,7 @@ func New(inst Instances, info func(ctx context.Context) *tunnelv1.NodeInfo, logg
 		pendingWithdrawals: map[string]pendingWithdrawal{},
 		pendingResults:     map[string]*trackedOperatorResult{},
 		lastResults:        map[string]*trackedOperatorResult{},
+		storePendingIDs:    map[string]struct{}{},
 	}
 }
 
@@ -184,6 +187,9 @@ func (a *Agent) SetResultStore(ctx context.Context, store ResultStore) error {
 		}
 	}
 	if len(loaded.Pending) > 0 {
+		if a.storePendingIDs == nil {
+			a.storePendingIDs = make(map[string]struct{}, len(loaded.Pending))
+		}
 		pendIDs := make([]string, 0, len(loaded.Pending))
 		for id := range loaded.Pending {
 			pendIDs = append(pendIDs, id)
@@ -194,6 +200,7 @@ func (a *Agent) SetResultStore(ctx context.Context, store ResultStore) error {
 			if id == "" || st.OperationID == "" {
 				continue
 			}
+			a.storePendingIDs[id] = struct{}{}
 			entry := &trackedOperatorResult{res: st.toProto(), fenceSeq: st.FenceSeq, persisted: true, storeHasPending: true, durableRequired: st.Durable}
 			a.putResultLocked(id, entry, true)
 		}
@@ -470,8 +477,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			return
 		}
 		if isStop && opID != "" {
-			if cached, durable, staleReason := a.checkCachedStop(instanceID, opID, expectedRunOpID, fenceSeq); cached != nil {
-				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, cached, requireDurableStopAck, !durable, false, false)
+			if cached, _, staleReason := a.checkCachedStop(instanceID, opID, expectedRunOpID, fenceSeq); cached != nil {
+				// 禁止将非 durable 缓存视作 CR 背书而跳过 ConfigMap 落盘：
+				// 已落盘 durable 结果在 reportOperationWithRun 内经 alreadyPersistedDurable 免重写，未落盘则按 requireDurableStopAck 落盘。
+				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, cached, requireDurableStopAck, false, false, false)
 				return
 			} else if staleReason != "" {
 				staleRes := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: staleReason}
@@ -780,7 +789,7 @@ func (a *Agent) reportOperationWithRun(ctx context.Context, instanceID, expected
 			existingPersistedDurable := (existing.durableRequired && existing.persisted) || lastAlsoPersisted
 			if !canReplaceOperatorResult(existing, res.GetOperationId(), fenceSeq, res, wasPreempted, isUndelivered) {
 				res = cloneOperationResult(existing.res)
-				crBackedStopped = !existing.durableRequired
+				crBackedStopped = false
 				alreadyPersistedDurable = existingPersistedDurable
 				ambiguousStopErr = false
 			} else if sameOutcome && existingPersistedDurable {
@@ -909,7 +918,7 @@ func (a *Agent) checkCachedStop(instanceID, opID, expectedRunOpID string, fenceS
 			return nil, false
 		}
 		if tr.res.GetOk() || isDefinitiveStopRejection(tr.res.GetErrorCode()) {
-			return cloneOperationResult(tr.res), tr.durableRequired
+			return cloneOperationResult(tr.res), tr.durableRequired && tr.persisted
 		}
 		return nil, false
 	}
@@ -1029,16 +1038,32 @@ func canReplaceOperatorResultForRun(existing *trackedOperatorResult, incomingOpI
 	return true
 }
 
+func (a *Agent) maxTrackedResults() int {
+	if a.maxTracked > 0 {
+		return a.maxTracked
+	}
+	return maxTrackedOperatorResults
+}
+
 func (a *Agent) promoteResultOrderLocked(instanceID string) {
+	_ = a.promoteResultOrderForLocked(instanceID, false)
+}
+
+// 维护 MRU 顺序与严格有界 len(a.resultOrder) <= cap：
+// 1) 优先淘汰已送达且非 durable 条目；
+// 2) 其次淘汰未送达的非 durable 条目（防 Ensure 风暴撑爆 resultOrder 或挤掉受保护 Stop）；
+// 3) 仅当新条目本身 durableRequired=true 时，允许淘汰已送达的 durable 条目；
+// 绝不允许非 durable 条目淘汰 durable 条目，也绝不淘汰未送达的 durable 条目。
+func (a *Agent) promoteResultOrderForLocked(instanceID string, incomingDurable bool) bool {
+	capLimit := a.maxTrackedResults()
 	for i, id := range a.resultOrder {
 		if id == instanceID {
 			a.resultOrder = append(append(a.resultOrder[:i], a.resultOrder[i+1:]...), instanceID)
-			return
+			return true
 		}
 	}
-	for len(a.resultOrder) >= maxTrackedOperatorResults {
+	for len(a.resultOrder) >= capLimit {
 		evicted := false
-		// 优先淘汰非待送达且非 durable 条目，防 Ensure 风暴挤掉受保护 Stop 回执。
 		for i, id := range a.resultOrder {
 			if _, isPending := a.pendingResults[id]; isPending {
 				continue
@@ -1054,33 +1079,46 @@ func (a *Agent) promoteResultOrderLocked(instanceID string) {
 		if evicted {
 			continue
 		}
-		// 仅 durable 已送达条目自身达上限时淘汰最旧者，禁被非 durable 条目挤掉。
-		durableLastCount := 0
-		oldestDurableIdx := -1
 		for i, id := range a.resultOrder {
-			if _, isPending := a.pendingResults[id]; isPending {
+			pr := a.pendingResults[id]
+			lr := a.lastResults[id]
+			if (pr != nil && pr.durableRequired) || (lr != nil && lr.durableRequired) {
 				continue
 			}
-			if lr := a.lastResults[id]; lr != nil && lr.durableRequired {
-				durableLastCount++
-				if oldestDurableIdx < 0 {
-					oldestDurableIdx = i
+			a.resultOrder = append(a.resultOrder[:i], a.resultOrder[i+1:]...)
+			delete(a.pendingResults, id)
+			delete(a.lastResults, id)
+			evicted = true
+			break
+		}
+		if evicted {
+			continue
+		}
+		if incomingDurable {
+			for i, id := range a.resultOrder {
+				if _, isPending := a.pendingResults[id]; isPending {
+					continue
+				}
+				if lr := a.lastResults[id]; lr != nil && lr.durableRequired {
+					a.resultOrder = append(a.resultOrder[:i], a.resultOrder[i+1:]...)
+					delete(a.lastResults, id)
+					evicted = true
+					break
 				}
 			}
 		}
-		if durableLastCount >= maxTrackedOperatorResults && oldestDurableIdx >= 0 {
-			id := a.resultOrder[oldestDurableIdx]
-			a.resultOrder = append(a.resultOrder[:oldestDurableIdx], a.resultOrder[oldestDurableIdx+1:]...)
-			delete(a.lastResults, id)
-			continue
+		if !evicted {
+			return false
 		}
-		break
 	}
 	a.resultOrder = append(a.resultOrder, instanceID)
+	return true
 }
 
 func (a *Agent) putResultLocked(instanceID string, entry *trackedOperatorResult, setPending bool) {
-	a.promoteResultOrderLocked(instanceID)
+	if !a.promoteResultOrderForLocked(instanceID, entry != nil && entry.durableRequired) {
+		return
+	}
 	a.lastResults[instanceID] = entry
 	if setPending {
 		a.pendingResults[instanceID] = entry
@@ -1145,13 +1183,13 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 	if !canPend && !canLast {
 		return false, false, nil
 	}
-	// 同尝试且 (Ok, ErrorCode) 完全一致时才继承 durableRequired/persisted；替换已入盘 Pending 时始终保留 storeHasPending，以便送达后清盘。
+	// 同尝试且 (Ok, ErrorCode) 完全一致时才继承 durableRequired/persisted；替换已入盘 Pending（或曾淘汰但仍在 ConfigMap Pending 中的 ID）时始终保留 storeHasPending，以便送达后清盘。
 	preserveDurable := false
 	preservePendPersisted := false
-	preserveStoreHasPending := false
+	_, preserveStoreHasPending := a.storePendingIDs[instanceID]
 	preserveLastPersisted := false
 	if cur := a.pendingResults[instanceID]; cur != nil {
-		preserveStoreHasPending = cur.storeHasPending || cur.persisted
+		preserveStoreHasPending = preserveStoreHasPending || cur.storeHasPending || cur.persisted
 		if !ambiguousStopErr && cur.res != nil &&
 			cur.res.GetOperationId() == opID && cur.res.GetOk() == cp.GetOk() && cur.res.GetErrorCode() == cp.GetErrorCode() {
 			preserveDurable = preserveDurable || cur.durableRequired
@@ -1165,7 +1203,9 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 			preserveLastPersisted = cur.persisted
 		}
 	}
-	a.promoteResultOrderLocked(instanceID)
+	if !a.promoteResultOrderForLocked(instanceID, preserveDurable) {
+		return false, false, nil
+	}
 	if canPend {
 		a.pendingResults[instanceID] = &trackedOperatorResult{
 			res:                   cp,
@@ -1214,6 +1254,11 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 	if candidateID != "" && candidate != nil {
 		addPending(candidateID, candidate)
 	}
+	capLimit := a.maxTrackedResults()
+	if len(snap.Pending) > capLimit {
+		return ResultSnapshot{}, fmt.Errorf("%w: durable pending results count %d exceeds tracked cap %d",
+			ErrResultStoreQuotaExceeded, len(snap.Pending), capLimit)
+	}
 	// 用安全估算 epoch（19 位）与 32 字节 fence_id 校验编码体积，保证最终写入必不超限。
 	const (
 		estEpoch   = int64(1 << 60)
@@ -1230,6 +1275,9 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 	curSize := len(baseRaw)
 
 	for i := len(a.resultOrder) - 1; i >= 0; i-- {
+		if len(snap.Pending)+len(snap.Last) >= capLimit {
+			break
+		}
 		id := a.resultOrder[i]
 		if _, inPend := snap.Pending[id]; inPend {
 			continue
@@ -1252,6 +1300,9 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 	}
 
 	for i := len(a.resultOrder) - 1; i >= 0; i-- {
+		if len(snap.Pending)+len(snap.Last) >= capLimit {
+			break
+		}
 		id := a.resultOrder[i]
 		if _, inPend := snap.Pending[id]; inPend {
 			continue
@@ -1312,7 +1363,9 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 // Save 后同步 persisted/storeHasPending（清裁剪条目旧标记）并检测解锁窗口并发漂移。
 func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID string) bool {
 	drifted := false
+	a.storePendingIDs = make(map[string]struct{}, len(snap.Pending))
 	for id, saved := range snap.Pending {
+		a.storePendingIDs[id] = struct{}{}
 		if id == skipDriftID {
 			continue
 		}
@@ -1644,7 +1697,7 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 			fence = k8s.FenceSeqForAttempt(ai.Annotations, opID)
 		}
 		if reqDurable && crBacked {
-			// informer 缓存可能滞后于删除，受保护 Stop 须解锁后 FindDirect 直连核实，防跳过落盘。
+			// 受保护 Stop 须直连核实 CR 仍处于匹配停机态，且无论是否删除中一律须落盘 ConfigMap。
 			missingProbes = append(missingProbes, promoItem{
 				instanceID:  id,
 				opID:        opID,
@@ -1657,7 +1710,7 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 			instanceID:  id,
 			opID:        opID,
 			fenceSeq:    fence,
-			needDurable: reqDurable && !crBacked,
+			needDurable: reqDurable,
 		})
 	}
 	checkedMissing := make(map[string]struct{})
@@ -1712,7 +1765,7 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 				instanceID:  p.instanceID,
 				opID:        p.opID,
 				fenceSeq:    p.fenceSeq,
-				needDurable: p.needDurable && !ai.DeletionTimestamp.IsZero(),
+				needDurable: p.needDurable,
 			})
 		}
 	}
@@ -1731,18 +1784,21 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 			continue
 		}
 		a.mu.Lock()
-		preserveStoreHasPending := false
+		_, preserveStoreHasPending := a.storePendingIDs[item.instanceID]
 		if cur := a.pendingResults[item.instanceID]; cur != nil {
-			preserveStoreHasPending = cur.storeHasPending || cur.persisted
+			preserveStoreHasPending = preserveStoreHasPending || cur.storeHasPending || cur.persisted
 		}
-		promoted := &trackedOperatorResult{
-			res:             okRes,
-			fenceSeq:        item.fenceSeq,
-			storeHasPending: preserveStoreHasPending,
+		if a.promoteResultOrderForLocked(item.instanceID, item.needDurable) {
+			promoted := &trackedOperatorResult{
+				res:                   okRes,
+				fenceSeq:              item.fenceSeq,
+				storeHasPending:       preserveStoreHasPending,
+				durableRequired:       item.needDurable,
+				requireDurableStopAck: item.needDurable,
+			}
+			a.pendingResults[item.instanceID] = promoted
+			a.lastResults[item.instanceID] = promoted
 		}
-		a.promoteResultOrderLocked(item.instanceID)
-		a.pendingResults[item.instanceID] = promoted
-		a.lastResults[item.instanceID] = promoted
 		a.mu.Unlock()
 	}
 }

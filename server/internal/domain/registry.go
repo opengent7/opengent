@@ -186,12 +186,13 @@ func ImageStorageExceeded(usedBytes, addBytes int64, limitGiB *int64) bool {
 	if limitGiB == nil {
 		return false
 	}
+	// 负增量不得扣减已用量以绕过配额。
+	if addBytes < 0 {
+		addBytes = 0
+	}
 	// 防止 usedBytes+addBytes 溢出回绕为负数从而绕过配额。
 	if addBytes > 0 && usedBytes > math.MaxInt64-addBytes {
 		return true
-	}
-	if addBytes < 0 && usedBytes < math.MinInt64-addBytes {
-		return false
 	}
 	return usedBytes+addBytes > imageStorageLimitBytes(*limitGiB)
 }

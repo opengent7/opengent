@@ -15,7 +15,6 @@ const pruneExpiredHTTPIdempotency = `-- name: PruneExpiredHTTPIdempotency :execr
 DELETE FROM http_idempotency_records WHERE expires_at <= $1
 `
 
-// Platform maintenance runs only through WithPlatformScope.
 // scope: platform 定期清理过期的幂等记录。
 func (q *Queries) PruneExpiredHTTPIdempotency(ctx context.Context, expiresAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneExpiredHTTPIdempotency, expiresAt)

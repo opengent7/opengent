@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# 逐个运行 server 中的 Fuzz 目标：scripts/go-fuzz.sh [每个目标的时长，默认 20s]（make fuzz）。
-# go test -fuzz 一次只接受一个目标，所以按"包 + 目标"逐个调用。发现的失败输入写入该包的 testdata/fuzz/，
-# 修复后连同输入一起提交，之后它作为种子语料随 go test 运行。
+# 逐个运行 server 中的 Fuzz 目标（go test -fuzz 一次只接受单目标）：scripts/go-fuzz.sh [时长，默认 20s]。
 set -euo pipefail
 fuzztime=${1:-20s}
 cd "$(dirname "$0")/../server"

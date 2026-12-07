@@ -59,7 +59,7 @@ type LlmUsagePageProps = {
 };
 
 /** 四类 Token 互不包含，合计直接相加；只来自报告了用量的请求。 */
-export function tokenTotal(m: LlmMetrics): number {
+function tokenTotal(m: LlmMetrics): number {
   return m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens;
 }
 

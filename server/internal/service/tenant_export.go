@@ -16,7 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
-	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -60,11 +59,8 @@ type ExportManifest struct {
 
 // Export 把当前租户的数据写成 ZIP（租户管理员或超级管理员），写审计 exportTenantData。返回清单与文件名用的 slug。
 func (s *TenantExportService) Export(ctx context.Context, in TenantExportInput, w io.Writer) (*ExportManifest, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.TenantUpdate)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TenantUpdate); err != nil {
 		return nil, err
 	}
 	now := s.clock.Now().UTC()
@@ -83,7 +79,7 @@ func (s *TenantExportService) Export(ctx context.Context, in TenantExportInput, 
 	}
 	m := &ExportManifest{ExportedAt: now, AuditFrom: from, AuditTo: to}
 	zw := zip.NewWriter(w)
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		t, err := q.GetTenant(ctx, sc.TenantID)
 		if err != nil {
 			return err

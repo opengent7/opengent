@@ -17,8 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
-	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -40,10 +38,7 @@ type CustomImageVerification struct {
 	InstanceClass string `json:"instance_class,omitempty"`
 }
 
-type CustomImageBuildPage struct {
-	Items         []CustomImageBuildView
-	NextPageToken string
-}
+type CustomImageBuildPage = Page[CustomImageBuildView]
 
 type RenderResult struct {
 	Valid         bool
@@ -61,14 +56,11 @@ type imageAccess struct {
 }
 
 func (s *CustomImageService) withAccess(ctx context.Context, fn func(q *sqlc.Queries, a imageAccess) error) error {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return err
 	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return err
-	}
-	return s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	return s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		a, err := newImageAccess(ctx, q, sc.TenantID, p)
 		if err != nil {
 			return err
@@ -138,11 +130,8 @@ func (s *CustomImageService) loadImage(ctx context.Context, q *sqlc.Queries, a i
 	} else {
 		img, err = q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: a.tenantID, ID: id})
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return img, errs.NotFound("custom image")
-	}
 	if err != nil {
-		return img, err
+		return img, notFoundOr(err, "custom image")
 	}
 	if !a.visible(img) {
 		return img, errs.NotFound("custom image")
@@ -402,11 +391,8 @@ func (s *CustomImageService) Create(ctx context.Context, in CreateCustomImageInp
 			arg.ProjectID = text(in.ProjectID)
 		}
 		img, err := q.CreateCustomImage(ctx, arg)
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "a custom image with this key already exists").WithDetails(map[string]any{"field": "key"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "a custom image with this key already exists", "key")
 		}
 		rev, err := s.newRevision(ctx, q, a, img, 1, in.Spec, rendered)
 		if err != nil {
@@ -598,10 +584,7 @@ func getImageRevision(ctx context.Context, q *sqlc.Queries, tenantID, id string,
 	} else {
 		r, err = q.GetCustomImageRevision(ctx, sqlc.GetCustomImageRevisionParams{TenantID: tenantID, CustomImageID: id, Revision: revision})
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return r, errs.NotFound("custom image revision")
-	}
-	return r, err
+	return r, notFoundOr(err, "custom image revision")
 }
 
 func (s *CustomImageService) GetRevision(ctx context.Context, id string, revision int32) (CustomImageRevisionView, error) {
@@ -819,16 +802,11 @@ func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput
 }
 
 func (s *CustomImageService) ListBuilds(ctx context.Context, id string, pageSize int, pageToken string) (*CustomImageBuildPage, error) {
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	beforeAt, beforeID, err := cursorArgs(cur)
+	beforeAt, beforeID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
-	page := &CustomImageBuildPage{Items: []CustomImageBuildView{}}
+	var page CustomImageBuildPage
 	err = s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		img, err := s.loadImage(ctx, q, a, id, false)
 		if err != nil {
@@ -838,41 +816,29 @@ func (s *CustomImageService) ListBuilds(ctx context.Context, id string, pageSize
 			return err
 		}
 		rows, err := q.ListCustomImageBuildsPage(ctx, sqlc.ListCustomImageBuildsPageParams{
-			TenantID: a.tenantID, CustomImageID: id, BeforeCreatedAt: beforeAt, BeforeID: beforeID,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			TenantID: a.tenantID, CustomImageID: id, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			last := rows[size-1]
-			rows = rows[:size]
-			page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
-		}
-		for _, r := range rows {
-			v, err := imageBuildView(r)
-			if err != nil {
-				return err
-			}
-			page.Items = append(page.Items, v)
-		}
-		return nil
+		page, err = buildPageErr(rows, size,
+			func(r sqlc.CustomImageBuild) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			imageBuildView,
+		)
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list builds of %s: %w", id, err)
 	}
-	return page, nil
+	return &page, nil
 }
 
 func (s *CustomImageService) GetBuild(ctx context.Context, buildID string) (CustomImageBuildView, error) {
 	var out CustomImageBuildView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		b, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: a.tenantID, ID: buildID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("custom image build")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "custom image build")
 		}
 		img, err := s.loadImage(ctx, q, a, b.CustomImageID, false)
 		if err != nil {

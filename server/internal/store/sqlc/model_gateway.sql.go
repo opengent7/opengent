@@ -25,7 +25,6 @@ type AutoDisableModelCatalogEntryParams struct {
 	ID         string
 }
 
-// 上游已没有该模型时自动停用目录条目（只处理仍启用的条目）。
 func (q *Queries) AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisableModelCatalogEntryParams) (ModelCatalogEntry, error) {
 	row := q.db.QueryRow(ctx, autoDisableModelCatalogEntry,
 		arg.DisabledAt,
@@ -321,7 +320,6 @@ type CreateModelGatewaySecretParams struct {
 	Purpose     string
 }
 
-// 模型网关用途的租户级 api_key 密钥（只经模型网关接口维护，密钥接口看不到）。
 func (q *Queries) CreateModelGatewaySecret(ctx context.Context, arg CreateModelGatewaySecretParams) (Secret, error) {
 	row := q.db.QueryRow(ctx, createModelGatewaySecret,
 		arg.ID,
@@ -437,8 +435,7 @@ type DisableModelGatewayProviderForDeletionParams struct {
 	ID       string
 }
 
-// 删除连接并删除托管 Key（delete_managed_keys，第 331 项）时，在删除后端 Key 之前停用连接：之后的发布不再包含它，新的托管轮换被拒绝；
-// 删除连接失败时连接保持停用（当前 Key 可能已从后端删除），不会带着被删的 Key 继续承接流量。返回是否由启用变为停用。
+// 删除外部托管 Key 前先停用连接，防止删除失败时仍携带已删 Key 承接流量。
 func (q *Queries) DisableModelGatewayProviderForDeletion(ctx context.Context, arg DisableModelGatewayProviderForDeletionParams) (int64, error) {
 	result, err := q.db.Exec(ctx, disableModelGatewayProviderForDeletion, arg.TenantID, arg.ID)
 	if err != nil {
@@ -475,7 +472,6 @@ type FindModelCatalogEntryParams struct {
 	BackendRouteRef string
 }
 
-// 按 (连接, 后端模型, 后端路由) 查找目录条目（保存路由组成员与发布时校验）。
 func (q *Queries) FindModelCatalogEntry(ctx context.Context, arg FindModelCatalogEntryParams) (ModelCatalogEntry, error) {
 	row := q.db.QueryRow(ctx, findModelCatalogEntry,
 		arg.TenantID,
@@ -606,8 +602,6 @@ type GetModelGatewayManagementProbeStateRow struct {
 	ManagementHostKey  pgtype.Text
 }
 
-// 探测开始前的快照：级别、隔离范围引用、管理地址与管理凭据（ID 与最近一次轮换的时间）。RecordModelGatewayManagementProbe 只在这些
-// 都没有变化时写入结果，探测期间被修改的连接由那次修改自己的探测负责。
 func (q *Queries) GetModelGatewayManagementProbeState(ctx context.Context, arg GetModelGatewayManagementProbeStateParams) (GetModelGatewayManagementProbeStateRow, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayManagementProbeState, arg.TenantID, arg.ID)
 	var i GetModelGatewayManagementProbeStateRow
@@ -817,7 +811,6 @@ type ListDueModelSyncProvidersRow struct {
 }
 
 // scope: platform 周期任务扫描到期的模型目录同步连接。
-// 到期的定期同步（平台作用域，跨租户）：开启同步、允许拉取模型列表、连接启用、从未同步或上次尝试早于 due_before。
 func (q *Queries) ListDueModelSyncProviders(ctx context.Context, arg ListDueModelSyncProvidersParams) ([]ListDueModelSyncProvidersRow, error) {
 	rows, err := q.db.Query(ctx, listDueModelSyncProviders, arg.DueBefore, arg.PageLimit)
 	if err != nil {
@@ -847,7 +840,6 @@ type ListModelCatalogBackendModelsParams struct {
 	ProviderID string
 }
 
-// 连接的目录中已有的后端模型（计算"上游有、目录没有"）。
 func (q *Queries) ListModelCatalogBackendModels(ctx context.Context, arg ListModelCatalogBackendModelsParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listModelCatalogBackendModels, arg.TenantID, arg.ProviderID)
 	if err != nil {
@@ -1071,7 +1063,6 @@ func (q *Queries) ListModelGatewayAccounts(ctx context.Context, arg ListModelGat
 }
 
 const listModelGatewayProviders = `-- name: ListModelGatewayProviders :many
-
 SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models FROM model_gateway_providers
 WHERE tenant_id = $1
   AND ($2::timestamptz IS NULL
@@ -1086,7 +1077,6 @@ type ListModelGatewayProvidersParams struct {
 	PageLimit      int32
 }
 
-// 模型网关：自有供应商配置 / 外部连接、账户与模型目录（M6 L 阶段 1，plan-model-gateway-plugins.md §5.1）。
 func (q *Queries) ListModelGatewayProviders(ctx context.Context, arg ListModelGatewayProvidersParams) ([]ModelGatewayProvider, error) {
 	rows, err := q.db.Query(ctx, listModelGatewayProviders,
 		arg.TenantID,
@@ -1187,7 +1177,6 @@ type ModelCatalogEntryInUseParams struct {
 	BackendRouteRef string
 }
 
-// 目录条目是否被路由组草稿成员或当前发布版本引用（删除条目前检查）。
 func (q *Queries) ModelCatalogEntryInUse(ctx context.Context, arg ModelCatalogEntryInUseParams) (bool, error) {
 	row := q.db.QueryRow(ctx, modelCatalogEntryInUse,
 		arg.TenantID,
@@ -1215,8 +1204,6 @@ type ModelGatewayBackendSharedAcrossTenantsParams struct {
 }
 
 // scope: platform 校验外部后端地址是否已由其他租户登记。
-// 跨租户唯一性检查（PR E.5，平台作用域、只读事务）：其他租户是否有连接的推理地址、管理地址的主机或后端报告的对外地址落在给定的比较键中。
-// 只返回是否冲突，不返回是哪个租户或哪个连接。
 func (q *Queries) ModelGatewayBackendSharedAcrossTenants(ctx context.Context, arg ModelGatewayBackendSharedAcrossTenantsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, modelGatewayBackendSharedAcrossTenants, arg.TenantID, arg.Keys)
 	var shared bool
@@ -1240,7 +1227,6 @@ type ModelGatewayProviderInUseParams struct {
 	ProviderID string
 }
 
-// 连接是否被路由组草稿成员或当前发布版本引用（删除连接、修改外部连接身份前检查，§5.2）。
 func (q *Queries) ModelGatewayProviderInUse(ctx context.Context, arg ModelGatewayProviderInUseParams) (bool, error) {
 	row := q.db.QueryRow(ctx, modelGatewayProviderInUse, arg.TenantID, arg.ProviderID)
 	var exists bool
@@ -1275,9 +1261,7 @@ type RecordModelGatewayManagementProbeParams struct {
 	SecretUpdatedAt      pgtype.Timestamptz
 }
 
-// 写入一次级别探测的结果（不改 updated_at：这是状态，不是配置修改）。快照之后连接的级别、引用、管理地址或凭据变了则不写（0 行）。
-// management_backend_key 是 dedicated 级别时后端报告的对外地址的比较键（其他级别为空）；management_grants 是探测另外确认的凭据权限
-// （PR E.7：tokens.issue）。
+// 乐观并发回写探测结果（不改 updated_at）：若配置或管理密钥在探测期间已变更则返回 0 行。
 func (q *Queries) RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordModelGatewayManagementProbe,
 		arg.ManagementIdentity,
@@ -1319,7 +1303,6 @@ type RecordModelGatewayProviderSyncParams struct {
 	ID        string
 }
 
-// 记录一次同步尝试。models 为空（失败）时保留上一次成功读取的模型列表与时间。
 func (q *Queries) RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, recordModelGatewayProviderSync,
 		arg.SyncedAt,
@@ -1447,7 +1430,6 @@ type SetModelGatewayProviderDedicatedAttestationParams struct {
 	ID                  string
 }
 
-// 租户管理员对 dedicated 级别的确认（PR E.5）：确认人与时间；离开 dedicated 时两者都清空。
 func (q *Queries) SetModelGatewayProviderDedicatedAttestation(ctx context.Context, arg SetModelGatewayProviderDedicatedAttestationParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, setModelGatewayProviderDedicatedAttestation,
 		arg.DedicatedAttestedBy,
@@ -1528,8 +1510,6 @@ type SetModelGatewayProviderManagementScopeParams struct {
 	ID               string
 }
 
-// 连接的管理级别（plan §6.1.1，PR E.3）与探测状态：修改级别、管理凭据、管理地址或隔离范围引用时与连接的其他字段在同一事务中写入，
-// 探测状态复位（pending 或空），身份与后端报告的对外地址清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
 func (q *Queries) SetModelGatewayProviderManagementScope(ctx context.Context, arg SetModelGatewayProviderManagementScopeParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, setModelGatewayProviderManagementScope,
 		arg.ManagementScope,
@@ -1609,7 +1589,6 @@ type SetModelGatewayProviderSyncOptionsParams struct {
 	ID                 string
 }
 
-// 模型同步的两个开关（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
 func (q *Queries) SetModelGatewayProviderSyncOptions(ctx context.Context, arg SetModelGatewayProviderSyncOptionsParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, setModelGatewayProviderSyncOptions,
 		arg.DisableOnEmptyList,
@@ -1682,7 +1661,6 @@ SET model_slug = $1,
     protocols = $3::text[],
     context_tokens = $4,
     enabled = $5,
-    -- 启用时清除停用原因（自动停用的条目由管理员手工启用）。
     disabled_reason = CASE WHEN $5::boolean THEN '' ELSE disabled_reason END,
     disabled_at = CASE WHEN $5::boolean THEN NULL ELSE disabled_at END,
     price_snapshot = $6,
@@ -1703,7 +1681,6 @@ type UpdateModelCatalogEntryParams struct {
 	ID            string
 }
 
-// 后端模型与后端路由是条目的身份，不可修改（需要指向别的后端时新建条目）。
 func (q *Queries) UpdateModelCatalogEntry(ctx context.Context, arg UpdateModelCatalogEntryParams) (ModelCatalogEntry, error) {
 	row := q.db.QueryRow(ctx, updateModelCatalogEntry,
 		arg.ModelSlug,
@@ -1761,7 +1738,6 @@ type UpdateModelGatewayAccountParams struct {
 	ID             string
 }
 
-// set_limits 为真时整体替换两个调度限制（为空表示使用配置的默认值）。
 func (q *Queries) UpdateModelGatewayAccount(ctx context.Context, arg UpdateModelGatewayAccountParams) (ModelGatewayAccount, error) {
 	row := q.db.QueryRow(ctx, updateModelGatewayAccount,
 		arg.AccountLabel,
@@ -1846,7 +1822,6 @@ type UpdateModelGatewayProviderParams struct {
 	ID                 string
 }
 
-// 整体写入合并后的可变字段（service 先合并再校验字段组合）。plugin_key、provider_kind、upstream_provider 不可修改。
 func (q *Queries) UpdateModelGatewayProvider(ctx context.Context, arg UpdateModelGatewayProviderParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, updateModelGatewayProvider,
 		arg.Name,

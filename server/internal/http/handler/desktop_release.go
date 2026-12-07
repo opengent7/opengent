@@ -9,37 +9,28 @@ import (
 )
 
 func (a *API) ListDesktopReleases(ctx context.Context, req gen.ListDesktopReleasesRequestObject) (gen.ListDesktopReleasesResponseObject, error) {
-	page, err := a.Platform.ListDesktopReleases(ctx, string(deref(req.Params.Channel)), deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.Platform.ListDesktopReleases(ctx, enumStr(req.Params.Channel), size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListDesktopReleases200JSONResponse{Items: make([]gen.DesktopRelease, 0, len(page.Items))}
-	for _, r := range page.Items {
-		out.Items = append(out.Items, desktopReleaseDTO(r))
-	}
-	if page.NextPageToken != "" {
-		out.NextPageToken = &page.NextPageToken
-	}
-	return out, nil
+	return gen.ListDesktopReleases200JSONResponse{Items: mapSlice(page.Items, desktopReleaseDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) CreateDesktopRelease(ctx context.Context, req gen.CreateDesktopReleaseRequestObject) (gen.CreateDesktopReleaseResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	percentage := 100
-	if b.StagingPercentage != nil {
-		percentage = *b.StagingPercentage
-	}
-	in := domain.DesktopRelease{
-		Version: b.Version, Channel: string(b.Channel), Platform: string(b.Platform), Arch: b.Arch,
-		SHA256: b.Sha256, StagingPercentage: percentage,
-	}
-	for _, f := range b.Files {
-		in.Files = append(in.Files, domain.DesktopReleaseFile{Name: f.Name, Size: f.Size, SHA512: f.Sha512})
-	}
-	r, err := a.Platform.CreateDesktopRelease(ctx, in)
+	r, err := requireBody(req.Body, func(b *gen.CreateDesktopReleaseRequest) (service.DesktopReleaseView, error) {
+		percentage := 100
+		if b.StagingPercentage != nil {
+			percentage = *b.StagingPercentage
+		}
+		return a.Platform.CreateDesktopRelease(ctx, domain.DesktopRelease{
+			Version: b.Version, Channel: string(b.Channel), Platform: string(b.Platform), Arch: b.Arch,
+			SHA256: b.Sha256, StagingPercentage: percentage,
+			Files: mapSlice(b.Files, func(f gen.DesktopReleaseFile) domain.DesktopReleaseFile {
+				return domain.DesktopReleaseFile{Name: f.Name, Size: f.Size, SHA512: f.Sha512}
+			}),
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -51,19 +42,14 @@ func (a *API) GetDesktopReleasePolicy(ctx context.Context, _ gen.GetDesktopRelea
 	if err != nil {
 		return nil, err
 	}
-	out := gen.GetDesktopReleasePolicy200JSONResponse{Items: make([]gen.DesktopChannelPolicy, 0, len(rows))}
-	for _, row := range rows {
-		out.Items = append(out.Items, desktopPolicyDTO(row))
-	}
-	return out, nil
+	return gen.GetDesktopReleasePolicy200JSONResponse{Items: mapSlice(rows, desktopPolicyDTO)}, nil
 }
 
 func (a *API) UpdateDesktopReleasePolicy(ctx context.Context, req gen.UpdateDesktopReleasePolicyRequestObject) (gen.UpdateDesktopReleasePolicyResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	row, err := a.Platform.UpdateDesktopReleasePolicy(ctx, string(req.Channel), domain.DesktopChannelPolicy{
-		RecommendedVersion: req.Body.RecommendedVersion, MinimumVersion: req.Body.MinimumVersion,
+	row, err := requireBody(req.Body, func(b *gen.UpdateDesktopReleasePolicyJSONRequestBody) (service.DesktopPolicyView, error) {
+		return a.Platform.UpdateDesktopReleasePolicy(ctx, string(req.Channel), domain.DesktopChannelPolicy{
+			RecommendedVersion: b.RecommendedVersion, MinimumVersion: b.MinimumVersion,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -74,10 +60,9 @@ func (a *API) UpdateDesktopReleasePolicy(ctx context.Context, req gen.UpdateDesk
 func desktopReleaseDTO(r service.DesktopReleaseView) gen.DesktopRelease {
 	var files []gen.DesktopReleaseFile
 	if r.Files != nil {
-		files = make([]gen.DesktopReleaseFile, 0, len(r.Files))
-		for _, f := range r.Files {
-			files = append(files, gen.DesktopReleaseFile{Name: f.Name, Size: f.Size, Sha512: f.SHA512})
-		}
+		files = mapSlice(r.Files, func(f domain.DesktopReleaseFile) gen.DesktopReleaseFile {
+			return gen.DesktopReleaseFile{Name: f.Name, Size: f.Size, Sha512: f.SHA512}
+		})
 	}
 	return gen.DesktopRelease{
 		Id: r.ID, Version: r.Version, Channel: gen.DesktopChannel(r.Channel), Platform: gen.DesktopReleasePlatform(r.Platform),

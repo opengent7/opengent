@@ -568,6 +568,16 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 				return err
 			}
 		case domain.ActionUndelete:
+			if activeOp, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID}); err == nil {
+				return errs.New(errs.CodeOperationPending, "cannot undelete instance while another operation is in progress").
+					WithDetails(map[string]any{"state": inst.State, "operation_id": activeOp.ID, "operation_type": activeOp.Type})
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if !inst.DeleteAfter.Valid || !inst.DeleteAfter.Time.After(s.clock.Now()) {
+				return errs.New(errs.CodeConflict, "instance deletion grace period has expired or force deletion is in progress").
+					WithDetails(map[string]any{"state": inst.State})
+			}
 			if err := q.SetInstanceDeleteAfter(ctx, sqlc.SetInstanceDeleteAfterParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 				return err
 			}

@@ -97,11 +97,8 @@ func (s *RuntimeVerificationService) Create(ctx context.Context, ref string) (Ru
 	platform := NewPlatformService(s.store, s.audit, DeploymentInfo{})
 	err := platform.platform(ctx, authz.PlatformManageCatalog, func(q *sqlc.Queries, userID string) error {
 		rv, err := q.GetRuntimeVersion(ctx, ref)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("runtime version")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "runtime version")
 		}
 		if rv.Status == domain.RuntimeBlocked {
 			return errs.New(errs.CodeInvalidState, "blocked runtime versions cannot be verified")
@@ -122,11 +119,8 @@ func (s *RuntimeVerificationService) Create(ctx context.Context, ref string) (Ru
 			return err
 		}
 		out, err = q.CreateRuntimeVerification(ctx, sqlc.CreateRuntimeVerificationParams{ID: ids.New(ids.RuntimeVerification), RuntimeVersionID: rv.ID, TenantID: cfg.TenantID, Report: report, CreatedBy: userID})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "runtime verification is already in progress")
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "runtime verification is already in progress")
 		}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "verifyRuntime", ResourceType: "runtime_verification", ResourceID: out.ID, Params: map[string]any{"runtime_version_id": rv.ID}})
 	})
@@ -136,48 +130,35 @@ func (s *RuntimeVerificationService) Create(ctx context.Context, ref string) (Ru
 	return newRuntimeVerificationView(out)
 }
 
-type RuntimeVerificationPage struct {
-	Items         []RuntimeVerificationView
-	NextPageToken string
-}
+type RuntimeVerificationPage = Page[RuntimeVerificationView]
 
 func (s *RuntimeVerificationService) List(ctx context.Context, ref string, size int, token string) (RuntimeVerificationPage, error) {
-	out := RuntimeVerificationPage{Items: []RuntimeVerificationView{}}
 	var rows []sqlc.RuntimeVerification
+	var n int
 	platform := NewPlatformService(s.store, s.audit, DeploymentInfo{})
 	err := platform.platform(ctx, authz.PlatformManageCatalog, func(q *sqlc.Queries, _ string) error {
 		rv, err := q.GetRuntimeVersion(ctx, ref)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("runtime version")
+		if err != nil {
+			return notFoundOr(err, "runtime version")
 		}
+		at, id, sz, err := pageArgs(token, size)
 		if err != nil {
 			return err
 		}
-		at, id, n, err := pageArgs(token, size)
+		n = sz
+		rows, err = q.ListRuntimeVerifications(ctx, sqlc.ListRuntimeVerificationsParams{RuntimeVersionID: rv.ID, BeforeAt: at, BeforeID: id, MaxRows: pageLimit(n)})
 		if err != nil {
 			return err
-		}
-		rows, err = q.ListRuntimeVerifications(ctx, sqlc.ListRuntimeVerificationsParams{RuntimeVersionID: rv.ID, BeforeAt: at, BeforeID: id, MaxRows: int32(n + 1)}) //nolint:gosec // page size capped at 200
-		if err != nil {
-			return err
-		}
-		if len(rows) > n {
-			out.NextPageToken = nextToken(rows[n-1].CreatedAt, rows[n-1].ID)
-			rows = rows[:n]
 		}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "listRuntimeVerifications", ResourceType: "runtime_version", ResourceID: rv.ID})
 	})
 	if err != nil {
 		return RuntimeVerificationPage{}, err
 	}
-	for _, r := range rows {
-		v, err := newRuntimeVerificationView(r)
-		if err != nil {
-			return RuntimeVerificationPage{}, err
-		}
-		out.Items = append(out.Items, v)
-	}
-	return out, nil
+	return buildPageErr(rows, n,
+		func(r sqlc.RuntimeVerification) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+		newRuntimeVerificationView,
+	)
 }
 
 // Completed rows remain candidates until cleanup finishes.

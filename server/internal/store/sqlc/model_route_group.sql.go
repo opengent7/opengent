@@ -226,7 +226,6 @@ type GetModelGatewayAccountCredentialRow struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
-// 一次尝试使用的账户凭据：账户与连接都启用，密钥用途是 upstream_credential（只在 Gateway 内存中解密）。
 func (q *Queries) GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayAccountCredential, arg.TenantID, arg.ProviderID, arg.AccountID)
 	var i GetModelGatewayAccountCredentialRow
@@ -254,8 +253,7 @@ type GetModelGatewayCleanupCredentialRow struct {
 	ExternalScopeRef  string
 }
 
-// 同 GetModelGatewayManagementCredential，但连接可以是停用的：只供删除连接前删除 OpenGent 新建的 Key（tokens.cleanup）使用——控制面在删除
-// Key 之前先停用连接（第 331 项）。
+// 允许停用状态：供删除连接前清理托管 Key 使用（停用先于清理）。
 func (q *Queries) GetModelGatewayCleanupCredential(ctx context.Context, arg GetModelGatewayCleanupCredentialParams) (GetModelGatewayCleanupCredentialRow, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayCleanupCredential, arg.TenantID, arg.ProviderID)
 	var i GetModelGatewayCleanupCredentialRow
@@ -287,7 +285,6 @@ type GetModelGatewayConnectionCredentialRow struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
-// 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
 func (q *Queries) GetModelGatewayConnectionCredential(ctx context.Context, arg GetModelGatewayConnectionCredentialParams) (GetModelGatewayConnectionCredentialRow, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayConnectionCredential, arg.TenantID, arg.ProviderID)
 	var i GetModelGatewayConnectionCredentialRow
@@ -315,8 +312,6 @@ type GetModelGatewayManagementCredentialRow struct {
 	ExternalScopeRef  string
 }
 
-// 外部连接的管理凭据与管理地址（只供 Gateway 管理端点的 self / dedicated 级别读取使用，`/m/` 从不调用）：连接启用，密钥用途是
-// backend_management，只在 Gateway 内存中解密。
 func (q *Queries) GetModelGatewayManagementCredential(ctx context.Context, arg GetModelGatewayManagementCredentialParams) (GetModelGatewayManagementCredentialRow, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayManagementCredential, arg.TenantID, arg.ProviderID)
 	var i GetModelGatewayManagementCredentialRow
@@ -470,7 +465,6 @@ type GetPublishedModelRouteRow struct {
 	MembersSnapshot   []byte
 }
 
-// 模型网关按请求的模型 slug 读取已发布路由组的当前发布版本（只读不可变快照，不读草稿）。
 func (q *Queries) GetPublishedModelRoute(ctx context.Context, arg GetPublishedModelRouteParams) (GetPublishedModelRouteRow, error) {
 	row := q.db.QueryRow(ctx, getPublishedModelRoute, arg.TenantID, arg.ModelSlug)
 	var i GetPublishedModelRouteRow
@@ -504,7 +498,6 @@ type ListModelRouteAccountsRow struct {
 	MaxRpm         pgtype.Int4
 }
 
-// 路由成员连接下启用的、有上游凭据的账户及其调度限制（为空时用配置的默认值），按连接中的创建顺序。
 func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRouteAccountsParams) ([]ListModelRouteAccountsRow, error) {
 	rows, err := q.db.Query(ctx, listModelRouteAccounts, arg.TenantID, arg.ProviderIds)
 	if err != nil {
@@ -552,7 +545,6 @@ type ListModelRouteAccountsForHealthRow struct {
 	MaxRpm         pgtype.Int4
 }
 
-// 路由组实时健康面板读取引用连接下全部账户的标签、状态、是否已配置凭据与调度限制（不含密钥，仅按租户过滤，D-125）。
 func (q *Queries) ListModelRouteAccountsForHealth(ctx context.Context, arg ListModelRouteAccountsForHealthParams) ([]ListModelRouteAccountsForHealthRow, error) {
 	rows, err := q.db.Query(ctx, listModelRouteAccountsForHealth, arg.TenantID, arg.ProviderIds)
 	if err != nil {
@@ -602,7 +594,6 @@ type ListModelRouteCatalogEntriesRow struct {
 	PriceSnapshot   []byte
 }
 
-// 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 与 context_tokens 用于计价与策略调度。
 func (q *Queries) ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error) {
 	rows, err := q.db.Query(ctx, listModelRouteCatalogEntries, arg.TenantID, arg.ProviderIds)
 	if err != nil {
@@ -632,7 +623,6 @@ func (q *Queries) ListModelRouteCatalogEntries(ctx context.Context, arg ListMode
 }
 
 const listModelRouteGroups = `-- name: ListModelRouteGroups :many
-
 SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version FROM model_route_groups
 WHERE tenant_id = $1
   AND ($2::timestamptz IS NULL
@@ -647,7 +637,6 @@ type ListModelRouteGroupsParams struct {
 	PageLimit      int32
 }
 
-// 模型网关路由组：草稿、有序成员与不可变发布版本（M6 L 阶段 1，plan-model-gateway-plugins.md §5.2）。
 func (q *Queries) ListModelRouteGroups(ctx context.Context, arg ListModelRouteGroupsParams) ([]ModelRouteGroup, error) {
 	rows, err := q.db.Query(ctx, listModelRouteGroups,
 		arg.TenantID,
@@ -744,7 +733,6 @@ SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_pro
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
        p.inference_base_url, p.status, p.updated_at,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
-       -- dedicated 级别的隔离条件（PR E.5）：平台开关与租户确认
        (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
        coalesce((SELECT g.allow_dedicated_management FROM model_gateway_plugins g WHERE g.plugin_key = p.plugin_key), false)::boolean AS dedicated_allowed
 FROM model_gateway_providers p
@@ -783,7 +771,6 @@ type ListModelRouteProvidersRow struct {
 	DedicatedAllowed      bool
 }
 
-// 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
 func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRouteProvidersParams) ([]ListModelRouteProvidersRow, error) {
 	rows, err := q.db.Query(ctx, listModelRouteProviders, arg.TenantID, arg.ProviderIds)
 	if err != nil {
@@ -843,7 +830,6 @@ type ListModelRouteRevisionsParams struct {
 	PageLimit        int32
 }
 
-// 按版本号从新到旧；游标为上一页最后一个版本号。
 func (q *Queries) ListModelRouteRevisions(ctx context.Context, arg ListModelRouteRevisionsParams) ([]ModelRouteRevision, error) {
 	rows, err := q.db.Query(ctx, listModelRouteRevisions,
 		arg.TenantID,
@@ -932,7 +918,6 @@ type PublishModelRouteGroupParams struct {
 }
 
 // 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
-// published_draft_version 记录发布后的 draft_version，供前端判断是否还有未发布的草稿改动。
 func (q *Queries) PublishModelRouteGroup(ctx context.Context, arg PublishModelRouteGroupParams) (ModelRouteGroup, error) {
 	row := q.db.QueryRow(ctx, publishModelRouteGroup,
 		arg.RevisionID,
@@ -972,7 +957,6 @@ const setLocalLockTimeout = `-- name: SetLocalLockTimeout :exec
 SELECT set_config('lock_timeout', $1::text, true)
 `
 
-// 在当前事务内设置事务级 PostgreSQL lock_timeout（接受如 '80ms'、'0' 等配置值，D-125）。
 func (q *Queries) SetLocalLockTimeout(ctx context.Context, setting string) error {
 	_, err := q.db.Exec(ctx, setLocalLockTimeout, setting)
 	return err
@@ -1025,7 +1009,6 @@ type UpdateModelRouteGroupDraftParams struct {
 	ExpectedVersion      pgtype.Int8
 }
 
-// 修改草稿或状态并递增 draft_version；expected_version 为空时不校验（发布另有严格校验）。
 func (q *Queries) UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateModelRouteGroupDraftParams) (ModelRouteGroup, error) {
 	row := q.db.QueryRow(ctx, updateModelRouteGroupDraft,
 		arg.Name,

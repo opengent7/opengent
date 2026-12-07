@@ -1,0 +1,510 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import type { GatewayPreset, GatewayPresetRegion, Protocol } from "~/features/model-gateway/api";
+import {
+  type DraftUrls,
+  effectiveConfiguredProtocols,
+  effectiveDestinationOrigins,
+  EMPTY_KEY_BINDING,
+  isCurrentAsyncEpoch,
+  originSetsEqual,
+  type ProviderDraftState,
+  resolveProbeTarget,
+  transitionBlurReconcile,
+  transitionClearPreset,
+  transitionModelsUrl,
+  transitionProtocolTab,
+  transitionProtocolUrl,
+  transitionSelectPreset,
+  transitionSetDraftKey,
+  urlDestinationKey,
+} from "~/features/model-gateway/providerDraft";
+import { arb, type Command, forAll, runCommands } from "~/test/proptest";
+
+const PROTOCOLS: readonly Protocol[] = ["chat", "responses", "anthropic"];
+const OFFICIAL_UPSTREAMS: readonly NonNullable<GatewayPreset["upstream_provider"]>[] = [
+  "openai",
+  "anthropic",
+  "gemini",
+];
+
+const SAMPLE_PRESETS: readonly GatewayPreset[] = [
+  {
+    id: "openai",
+    name: "OpenAI",
+    category: "vendor",
+    upstream_provider: "openai",
+    base_api: "chat",
+    chat_base_url: "https://api.openai.com/v1",
+    responses_base_url: "https://api.openai.com/v1",
+    fetch_models: true,
+  },
+  {
+    id: "anthropic",
+    name: "Anthropic",
+    category: "vendor",
+    upstream_provider: "anthropic",
+    base_api: "anthropic",
+    anthropic_base_url: "https://api.anthropic.com",
+    fetch_models: true,
+  },
+  {
+    id: "gemini",
+    name: "Gemini",
+    category: "vendor",
+    upstream_provider: "gemini",
+    base_api: "chat",
+    fetch_models: true,
+  },
+  {
+    id: "volcengine",
+    name: "Volcengine Ark",
+    category: "vendor",
+    upstream_provider: "openai_compatible",
+    base_api: "chat",
+    chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+    responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+    anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
+    fetch_models: false,
+    regions: [
+      {
+        id: "coding",
+        name: "Coding Plan",
+        chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
+        fetch_models: false,
+      },
+      {
+        id: "api",
+        name: "Pay as you go",
+        chat_base_url: "https://ark.cn-beijing.volces.com/api/v3",
+        responses_base_url: "https://ark.cn-beijing.volces.com/api/v3",
+        fetch_models: true,
+      },
+    ],
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    category: "relay",
+    upstream_provider: "openai_compatible",
+    base_api: "chat",
+    chat_base_url: "https://openrouter.ai/api/v1",
+    anthropic_base_url: "https://openrouter.ai/api",
+    fetch_models: true,
+  },
+];
+
+const EMPTY_URLS: DraftUrls = { chat: "", responses: "", anthropic: "", models: "" };
+
+function makeDraftState(over: Partial<ProviderDraftState> = {}): ProviderDraftState {
+  return {
+    editing: false,
+    baseApi: "chat",
+    urls: { ...EMPTY_URLS },
+    selectedPresetId: null,
+    selectedRegionId: null,
+    upstreamProvider: undefined,
+    hasDraftKey: false,
+    keyBinding: EMPTY_KEY_BINDING,
+    contextEpoch: 0,
+    ...over,
+  };
+}
+
+const hostArb = arb.map(
+  arb.tuple(
+    arb.string({ minLength: 1, maxLength: 10, alphabet: "abcdefghijklmnopqrstuvwxyz0123456789" }),
+    arb.constantFrom("example.com", "relay.test", "ai.internal", "vendor.io"),
+  ),
+  ([sub, domain]) => `${sub}.${domain}`,
+);
+
+const planPathArb = arb.constantFrom("", "/api", "/api/coding", "/gateway", "/tenant-a/api");
+const versionSuffixArb = arb.constantFrom("", "/v1", "/v2", "/v3", "/v1beta");
+const schemeArb = arb.constantFrom("https", "http");
+const protocolArb = arb.constantFrom(...PROTOCOLS);
+
+const urlArb = arb.map(
+  arb.tuple(schemeArb, hostArb, planPathArb, versionSuffixArb),
+  ([scheme, host, path, ver]) => `${scheme}://${host}${path}${ver}`,
+);
+
+const presetAndRegionArb = arb.map(
+  arb.tuple(arb.integer(0, SAMPLE_PRESETS.length - 1), arb.integer(0, 2)),
+  ([pIdx, rIdx]): { preset: GatewayPreset; region: GatewayPresetRegion | null } => {
+    const preset = SAMPLE_PRESETS[pIdx]!;
+    const regions = preset.regions ?? [];
+    const region = regions.length > 0 ? regions[rIdx % regions.length]! : null;
+    return { preset, region };
+  },
+);
+
+describe("providerDraft property tests (F10)", () => {
+  it("non-exfiltration: changing destination origin or billing-plan path ALWAYS clears draft API key", () => {
+    forAll(
+      arb.tuple(protocolArb, urlArb, urlArb),
+      ([proto, urlA, urlB]) => {
+        const keyA = urlDestinationKey(urlA);
+        const keyB = urlDestinationKey(urlB);
+        if (!keyA || !keyB || keyA === keyB) return;
+
+        let state = makeDraftState({ baseApi: proto });
+        state = transitionProtocolUrl(state, proto, urlA).state;
+        state = transitionSetDraftKey(state, true);
+        expect(state.hasDraftKey).toBe(true);
+
+        const edited = transitionProtocolUrl(state, proto, urlB);
+        const afterBlur = transitionBlurReconcile(edited.state);
+        expect(afterBlur.state.hasDraftKey).toBe(false);
+        expect(edited.clearedKeys || afterBlur.clearedKeys).toBe(true);
+      },
+      { numRuns: 200, seed: 101 },
+    );
+  });
+
+  it("non-exfiltration: switching preset, switching billing plan/region, or clearing preset ALWAYS clears draft API key", () => {
+    forAll(
+      arb.tuple(presetAndRegionArb, presetAndRegionArb),
+      ([first, second]) => {
+        let state = makeDraftState();
+        state = transitionSelectPreset(state, first.preset, first.region).state;
+        state = transitionSetDraftKey(state, true);
+        expect(state.hasDraftKey).toBe(true);
+
+        const sameChoice =
+          first.preset.id === second.preset.id &&
+          (first.region?.id ?? null) === (second.region?.id ?? null);
+        const switched = transitionSelectPreset(state, second.preset, second.region);
+        if (!sameChoice) {
+          expect(switched.changed).toBe(true);
+          expect(switched.clearedKeys).toBe(true);
+          expect(switched.state.hasDraftKey).toBe(false);
+        } else {
+          expect(switched.changed).toBe(false);
+          expect(switched.state.hasDraftKey).toBe(true);
+        }
+
+        const cleared = transitionClearPreset(state);
+        expect(cleared.clearedKeys).toBe(true);
+        expect(cleared.state.hasDraftKey).toBe(false);
+      },
+      { numRuns: 200, seed: 102 },
+    );
+  });
+
+  it("non-exfiltration: equivalent version suffix (/v1, /v2, /v1beta) preserves key while incomplete /v clears on blur", () => {
+    forAll(
+      arb.tuple(protocolArb, schemeArb, hostArb, planPathArb, versionSuffixArb),
+      ([proto, scheme, host, path, ver]) => {
+        const base = `${scheme}://${host}${path}`;
+        let state = makeDraftState({ baseApi: proto });
+        state = transitionProtocolUrl(state, proto, base).state;
+        state = transitionSetDraftKey(state, true);
+
+        const withCompleteVer = transitionProtocolUrl(state, proto, `${base}${ver}`);
+        expect(withCompleteVer.clearedKeys).toBe(false);
+        expect(transitionBlurReconcile(withCompleteVer.state).clearedKeys).toBe(false);
+
+        const withIncompletePrefix = transitionProtocolUrl(state, proto, `${base}/v`);
+        expect(withIncompletePrefix.clearedKeys).toBe(false);
+        const onBlur = transitionBlurReconcile(withIncompletePrefix.state);
+        expect(onBlur.clearedKeys).toBe(true);
+        expect(onBlur.state.hasDraftKey).toBe(false);
+      },
+      { numRuns: 150, seed: 103 },
+    );
+  });
+
+  it("explicit URL clear NEVER resurrects official preset or duplicate upstream_provider URL", () => {
+    forAll(
+      arb.tuple(
+        arb.constantFrom(...OFFICIAL_UPSTREAMS),
+        protocolArb,
+        urlArb,
+        arb.boolean(),
+        arb.array(protocolArb, { minLength: 1, maxLength: 6 }),
+      ),
+      ([official, initProto, customUrl, fromPreset, tabSequence]) => {
+        let state: ProviderDraftState;
+        if (fromPreset) {
+          const preset = SAMPLE_PRESETS.find((p) => p.upstream_provider === official)!;
+          state = transitionSelectPreset(makeDraftState(), preset, null).state;
+        } else {
+          state = makeDraftState({
+            baseApi: initProto,
+            upstreamProvider: official,
+            urls: { ...EMPTY_URLS, [initProto]: customUrl },
+          });
+        }
+
+        // Explicitly clear all configured protocol URLs via manual edits.
+        for (const p of PROTOCOLS) {
+          if (state.urls[p] !== "") {
+            state = transitionProtocolUrl(state, p, "").state;
+          }
+        }
+        // Even if the preset had no explicit protocol URL (e.g. Gemini), editing a protocol URL to "" clears upstreamProvider.
+        state = transitionProtocolUrl(state, state.baseApi, "").state;
+
+        expect(state.upstreamProvider).toBeUndefined();
+        expect(state.selectedPresetId).toBeNull();
+        expect(effectiveDestinationOrigins(state.urls, state.upstreamProvider).size).toBe(0);
+        expect(effectiveConfiguredProtocols(state.urls, state.upstreamProvider)).toEqual([]);
+
+        for (const nextTab of tabSequence) {
+          state = transitionProtocolTab(state, nextTab).state;
+          const probe = resolveProbeTarget(state.baseApi, state.urls, state.upstreamProvider);
+          expect(probe.usedOfficialFallback).toBe(false);
+          expect(probe.baseUrl).toBe("");
+          expect(effectiveDestinationOrigins(state.urls, state.upstreamProvider).size).toBe(0);
+        }
+      },
+      { numRuns: 200, seed: 104 },
+    );
+  });
+
+  it("state machine: random URL/preset/tab/key/async-fetch interleavings preserve non-exfiltration, no-resurrection, and epoch isolation", () => {
+    type PendingFetch = {
+      id: number;
+      epoch: number;
+      protocol: Protocol;
+      models: string[];
+    };
+    type Model = {
+      boundOrigins: Set<string> | null;
+      boundPresetPlan: string | null;
+      hasDraftKey: boolean;
+      manuallyClearedProtocol: boolean;
+      currentEpoch: number;
+      pendingFetches: PendingFetch[];
+      appliedModels: string[];
+      appliedEpoch: number;
+      nextFetchId: number;
+    };
+    type Real = {
+      draft: ProviderDraftState;
+      discoveredModels: string[];
+      discoveredEpoch: number;
+    };
+
+    const assertInvariants = (model: Model, real: Real) => {
+      // 1. Non-exfiltration: if draft key is still present after strict reconciliation,
+      // the active destinations must NEVER differ from the origins bound when the key was entered.
+      const strictOrigins = effectiveDestinationOrigins(
+        real.draft.urls,
+        real.draft.upstreamProvider,
+        false,
+      );
+      if (real.draft.hasDraftKey && model.boundOrigins !== null && strictOrigins.size > 0) {
+        // Strict reconciliation (on blur / before any network action) must either match or clear.
+        const blur = transitionBlurReconcile(real.draft);
+        if (blur.state.hasDraftKey) {
+          expect(originSetsEqual(strictOrigins, model.boundOrigins)).toBe(true);
+        }
+      }
+      // 2. No official resurrection after explicit manual protocol edit/clear without re-selecting a preset.
+      if (model.manuallyClearedProtocol) {
+        expect(real.draft.upstreamProvider).toBeUndefined();
+        const probe = resolveProbeTarget(
+          real.draft.baseApi,
+          real.draft.urls,
+          real.draft.upstreamProvider,
+        );
+        expect(probe.usedOfficialFallback).toBe(false);
+      }
+      // 3. Epoch monotonicity & async isolation.
+      expect(real.draft.contextEpoch).toBe(model.currentEpoch);
+      expect(real.discoveredEpoch).toBeLessThanOrEqual(real.draft.contextEpoch);
+      expect(real.discoveredModels).toEqual(model.appliedModels);
+    };
+
+    const cmdArb: ReturnType<typeof arb.oneOf<Command<Model, Real>>> = arb.oneOf(
+      arb.map(arb.tuple(protocolArb, arb.oneOf(urlArb, arb.constant(""))), ([proto, url]) => ({
+        name: `editUrl(${proto},${url || "EMPTY"})`,
+        run(model: Model, real: Real) {
+          const res = transitionProtocolUrl(real.draft, proto, url);
+          real.draft = res.state;
+          model.currentEpoch = res.state.contextEpoch;
+          model.manuallyClearedProtocol = true;
+          if (res.clearedKeys) {
+            model.hasDraftKey = false;
+            model.boundOrigins = null;
+            model.boundPresetPlan = null;
+          }
+          assertInvariants(model, real);
+        },
+      })),
+      arb.map(arb.oneOf(urlArb, arb.constant("")), (modelsUrl) => ({
+        name: `editModelsUrl(${modelsUrl || "EMPTY"})`,
+        run(model: Model, real: Real) {
+          const res = transitionModelsUrl(real.draft, modelsUrl);
+          real.draft = res.state;
+          model.currentEpoch = res.state.contextEpoch;
+          if (res.clearedKeys) {
+            model.hasDraftKey = false;
+            model.boundOrigins = null;
+            model.boundPresetPlan = null;
+          }
+          assertInvariants(model, real);
+        },
+      })),
+      arb.map(presetAndRegionArb, ({ preset, region }) => ({
+        name: `selectPreset(${preset.id}:${region?.id ?? ""})`,
+        run(model: Model, real: Real) {
+          const res = transitionSelectPreset(real.draft, preset, region);
+          real.draft = res.state;
+          if (res.changed) {
+            model.currentEpoch = res.state.contextEpoch;
+            model.manuallyClearedProtocol = false;
+            real.discoveredModels = [];
+            model.appliedModels = [];
+            if (res.clearedKeys) {
+              model.hasDraftKey = false;
+              model.boundOrigins = null;
+              model.boundPresetPlan = null;
+            }
+          }
+          assertInvariants(model, real);
+        },
+      })),
+      arb.constant<Command<Model, Real>>({
+        name: "clearPreset",
+        run(model, real) {
+          const res = transitionClearPreset(real.draft);
+          real.draft = res.state;
+          model.currentEpoch = res.state.contextEpoch;
+          model.manuallyClearedProtocol = true;
+          if (res.clearedKeys) {
+            model.hasDraftKey = false;
+            model.boundOrigins = null;
+            model.boundPresetPlan = null;
+          }
+          assertInvariants(model, real);
+        },
+      }),
+      arb.map(protocolArb, (nextApi) => ({
+        name: `switchTab(${nextApi})`,
+        run(model: Model, real: Real) {
+          const res = transitionProtocolTab(real.draft, nextApi);
+          real.draft = res.state;
+          if (res.changed) {
+            model.currentEpoch = res.state.contextEpoch;
+            if (res.respelled) model.manuallyClearedProtocol = true;
+            if (res.clearedKeys) {
+              model.hasDraftKey = false;
+              model.boundOrigins = null;
+              model.boundPresetPlan = null;
+            }
+          }
+          assertInvariants(model, real);
+        },
+      })),
+      arb.map(arb.boolean(), (present) => ({
+        name: present ? "enterKey" : "clearKey",
+        run(model: Model, real: Real) {
+          real.draft = transitionSetDraftKey(real.draft, present);
+          model.currentEpoch = real.draft.contextEpoch;
+          model.hasDraftKey = present;
+          model.boundOrigins = real.draft.keyBinding.origins
+            ? new Set(real.draft.keyBinding.origins)
+            : null;
+          model.boundPresetPlan = real.draft.keyBinding.presetPlan;
+          assertInvariants(model, real);
+        },
+      })),
+      arb.constant<Command<Model, Real>>({
+        name: "blurUrl",
+        run(model, real) {
+          const res = transitionBlurReconcile(real.draft);
+          real.draft = res.state;
+          if (res.clearedKeys) {
+            model.hasDraftKey = false;
+            model.boundOrigins = null;
+            model.boundPresetPlan = null;
+          } else {
+            model.boundOrigins = real.draft.keyBinding.origins
+              ? new Set(real.draft.keyBinding.origins)
+              : null;
+            model.boundPresetPlan = real.draft.keyBinding.presetPlan;
+          }
+          assertInvariants(model, real);
+        },
+      }),
+      arb.constant<Command<Model, Real>>({
+        name: "startFetch",
+        run(model, real) {
+          // Strict blur/action guard runs before any network fetch.
+          const guarded = transitionBlurReconcile(real.draft);
+          real.draft = guarded.state;
+          if (guarded.clearedKeys) {
+            model.hasDraftKey = false;
+            model.boundOrigins = null;
+            model.boundPresetPlan = null;
+            return;
+          }
+          const id = model.nextFetchId++;
+          const target = resolveProbeTarget(
+            real.draft.baseApi,
+            real.draft.urls,
+            real.draft.upstreamProvider,
+          );
+          model.pendingFetches.push({
+            id,
+            epoch: real.draft.contextEpoch,
+            protocol: target.protocol,
+            models: [`model-${target.protocol}-e${real.draft.contextEpoch}-r${id}`],
+          });
+          assertInvariants(model, real);
+        },
+      }),
+      // Out-of-order completion: pick ANY pending in-flight fetch (oldest, middle, or newest).
+      arb.map(arb.integer(0, 7), (pickIdx) => ({
+        name: `completeFetch(${pickIdx})`,
+        check: (model: Readonly<Model>) => model.pendingFetches.length > 0,
+        run(model: Model, real: Real) {
+          const idx = pickIdx % model.pendingFetches.length;
+          const [req] = model.pendingFetches.splice(idx, 1);
+          if (!req) return;
+          const allowed = isCurrentAsyncEpoch(req.epoch, real.draft.contextEpoch);
+          if (allowed) {
+            real.discoveredModels = req.models;
+            real.discoveredEpoch = req.epoch;
+            model.appliedModels = req.models;
+            model.appliedEpoch = req.epoch;
+          } else {
+            // Stale response MUST be ignored and MUST NOT overwrite newer state.
+            expect(req.epoch).toBeLessThan(real.draft.contextEpoch);
+          }
+          assertInvariants(model, real);
+        },
+      })),
+    );
+
+    runCommands(cmdArb, {
+      numRuns: 150,
+      minLength: 5,
+      maxLength: 35,
+      seed: 105,
+      setup: () => ({
+        model: {
+          boundOrigins: null,
+          boundPresetPlan: null,
+          hasDraftKey: false,
+          manuallyClearedProtocol: false,
+          currentEpoch: 0,
+          pendingFetches: [],
+          appliedModels: [],
+          appliedEpoch: 0,
+          nextFetchId: 1,
+        },
+        real: {
+          draft: makeDraftState(),
+          discoveredModels: [],
+          discoveredEpoch: 0,
+        },
+      }),
+    });
+  });
+});

@@ -106,20 +106,23 @@ func (a secretAccess) canWrite(scope, projectID, ownerID string) error {
 		if ownerID != a.p.UserID {
 			return errs.NotFound("secret")
 		}
-		return authz.CanTenant(a.p, authz.TenantRead)
+		if err := authz.CanTenant(a.p, authz.TenantRead); err != nil {
+			return err
+		}
+		if !a.p.SuperAdmin && a.p.TenantRole == authz.Auditor {
+			return errs.New(errs.CodePermissionDenied, "auditors cannot manage secrets")
+		}
+		return nil
 	}
 	return invalidArgument("scope", errors.New("must be tenant, project or user"))
 }
 
 func (s *SecretService) withAccess(ctx context.Context, fn func(q *sqlc.Queries, a secretAccess) error) error {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return err
 	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return err
-	}
-	return s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	return s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		a, err := s.access(ctx, q, sc.TenantID, p)
 		if err != nil {
 			return err
@@ -447,11 +450,8 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 			arg.ValueEnc, arg.Last4, changed["value_rotated"] = enc, text(secret.Last4(*in.Value)), true
 		}
 		r, err := q.UpdateSecret(ctx, arg)
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "a secret with this name already exists").WithDetails(map[string]any{"field": "name"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "a secret with this name already exists", "name")
 		}
 		if in.Value != nil {
 			if err := syncLegacyProviderKeys(ctx, q, s.box, a.tenantID, id, []byte(*in.Value)); err != nil {
@@ -508,11 +508,8 @@ type SecretBinding struct {
 // 仅实例所有者可管理密钥：管理员非所有者返回 403，其他不可见返回 404。
 func ownerOfInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string, p authz.Principal) (sqlc.AgentInstance, error) {
 	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: instanceID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return inst, errs.NotFound("instance")
-	}
 	if err != nil {
-		return inst, err
+		return inst, notFoundOr(err, "instance")
 	}
 	role, err := projectRole(ctx, q, tenantID, inst.ProjectID, p.UserID)
 	if err != nil {

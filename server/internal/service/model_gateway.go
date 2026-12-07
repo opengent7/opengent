@@ -23,7 +23,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -191,11 +190,7 @@ func (s *ModelGatewayService) allowProbe(ctx context.Context, tenantID string, c
 }
 
 func (s *ModelGatewayService) ListPresets(ctx context.Context) ([]domain.GatewayPreset, error) {
-	_, p, err := scopeAndPrincipal(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("model gateway: %w", err)
-	}
-	if err := authz.CanTenant(p, authz.ModelGatewayManage); err != nil {
+	if _, _, err := tenantAuth(ctx, authz.ModelGatewayManage); err != nil {
 		return nil, fmt.Errorf("model gateway: %w", err)
 	}
 	return domain.GatewayPresets(), nil
@@ -207,6 +202,17 @@ func (s *ModelGatewayService) WithConnectionTester(t ModelConnectionTester) *Mod
 }
 
 var errGatewayTestUnavailable = errs.New(errs.CodeUnavailable, "the model gateway is not available for connection tests or model discovery")
+
+func (s *ModelGatewayService) recordProviderAudit(ctx context.Context, scope store.Scope, action, resourceID string, params map[string]any) error {
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: action, ResourceType: "model_gateway_provider", ResourceID: resourceID, Params: params,
+		})
+	}); err != nil {
+		return fmt.Errorf("model gateway: %w", err)
+	}
+	return nil
+}
 
 // 审计严禁含凭据与上游信息；上游失败经结果返回，仅网关不可达报错。
 func (s *ModelGatewayService) TestProvider(ctx context.Context, id string) (gateway.ConnectionTestResult, error) {
@@ -223,12 +229,8 @@ func (s *ModelGatewayService) TestProvider(ctx context.Context, id string) (gate
 	if out.ErrorClass != "" {
 		params["error_class"] = out.ErrorClass
 	}
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "testModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: params,
-		})
-	}); err != nil {
-		return gateway.ConnectionTestResult{}, fmt.Errorf("model gateway: %w", err)
+	if err := s.recordProviderAudit(ctx, scope, "testModelGatewayProvider", id, params); err != nil {
+		return gateway.ConnectionTestResult{}, err
 	}
 	return out, nil
 }
@@ -251,73 +253,97 @@ func (s *ModelGatewayService) ListUpstreamModels(ctx context.Context, id string)
 	if out.ErrorClass != "" {
 		params["error_class"] = out.ErrorClass
 	}
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "listModelGatewayProviderUpstreamModels", ResourceType: "model_gateway_provider", ResourceID: id, Params: params,
-		})
-	}); err != nil {
-		return gateway.ModelDiscoveryResult{}, fmt.Errorf("model gateway: %w", err)
+	if err := s.recordProviderAudit(ctx, scope, "listModelGatewayProviderUpstreamModels", id, params); err != nil {
+		return gateway.ModelDiscoveryResult{}, err
 	}
 	return out, nil
 }
 
-// 瞬态 API Key 仅在内存中转发给 Gateway，严禁落盘或写入日志/审计；按租户限流。
-func (s *ModelGatewayService) DetectProtocols(ctx context.Context, req gateway.ProtocolDetectRequest) (gateway.ProtocolDetectResult, error) {
+func (s *ModelGatewayService) prepareTransientProbe(
+	ctx context.Context, providerID, apiKey string,
+	baseURL, chatURL, responsesURL, anthropicURL, modelsURL *string,
+	baseAPI, authHeader string, cost int, nativeErrMsg string, requireFetchModels bool,
+	extraCheck func() error,
+) (store.Scope, ModelProbeClient, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return gateway.ProtocolDetectResult{}, err
+		return store.Scope{}, nil, err
 	}
 	if err := authz.CanTenant(p, authz.ModelGatewayManage); err != nil {
-		return gateway.ProtocolDetectResult{}, fmt.Errorf("model gateway: %w", err)
+		return store.Scope{}, nil, fmt.Errorf("model gateway: %w", err)
 	}
 	prober := s.probeClient()
 	if prober == nil {
-		return gateway.ProtocolDetectResult{}, errGatewayTestUnavailable
+		return store.Scope{}, nil, errGatewayTestUnavailable
 	}
-	if err := validateProbeInputs(&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.ModelsURL, req.BaseAPI, req.AuthHeader, req.APIKey); err != nil {
-		return gateway.ProtocolDetectResult{}, err
+	if err := validateProbeInputs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL, baseAPI, authHeader, apiKey); err != nil {
+		return store.Scope{}, nil, err
 	}
-	if len(req.Models) > gateway.MaxProbeModels {
-		return gateway.ProtocolDetectResult{}, invalidArgument("models", fmt.Errorf("at most %d models can be probed per request", gateway.MaxProbeModels))
-	}
-	cost := 1
-	if req.PerModel && len(req.Models) > 0 {
-		cost = min(max(len(req.Models)/2, 2), 5)
+	if extraCheck != nil {
+		if err := extraCheck(); err != nil {
+			return store.Scope{}, nil, err
+		}
 	}
 	if err := s.allowProbe(ctx, sc.TenantID, cost); err != nil {
-		return gateway.ProtocolDetectResult{}, err
+		return store.Scope{}, nil, err
 	}
 	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		if err := checkGatewayPlugin(ctx, q, sc.TenantID, domain.GatewayPluginOpenGent, s.failedPlugins); err != nil {
 			return err
 		}
-		if req.ProviderID == "" {
+		if providerID == "" {
 			return nil
 		}
-		prov, err := loadGatewayProvider(ctx, q, sc.TenantID, req.ProviderID, false)
+		prov, err := loadGatewayProvider(ctx, q, sc.TenantID, providerID, false)
 		if err != nil {
 			return err
 		}
 		if prov.ProviderKind != domain.GatewayKindNative {
-			return invalidArgument("provider_id", errors.New("protocol detection is only supported for opengent native providers"))
+			return invalidArgument("provider_id", errors.New(nativeErrMsg))
 		}
-		if req.APIKey == "" {
+		if requireFetchModels && !prov.FetchModels {
+			return errs.New(errs.CodeInvalidState, "upstream model fetching is disabled for this provider")
+		}
+		if apiKey == "" {
 			if prov.Status != domain.GatewayStatusActive {
 				return errs.New(errs.CodeInvalidState, "the provider is disabled; enable it or provide a transient api_key")
 			}
 			if _, err := domain.ValidateSavedProbeOverrides(
-				savedProviderURLSet(prov),
-				req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
+				savedProviderURLSet(prov), *baseURL, *chatURL, *responsesURL, *anthropicURL, *modelsURL,
 			); err != nil {
 				return gatewayFieldErr(err)
 			}
 		}
 		return nil
 	}); err != nil {
-		return gateway.ProtocolDetectResult{}, fmt.Errorf("model gateway: %w", err)
+		return store.Scope{}, nil, fmt.Errorf("model gateway: %w", err)
 	}
-	req.TenantID = sc.TenantID
+	return scope, prober, nil
+}
+
+// 瞬态 API Key 仅在内存中转发给 Gateway，严禁落盘或写入日志/审计；按租户限流。
+func (s *ModelGatewayService) DetectProtocols(ctx context.Context, req gateway.ProtocolDetectRequest) (gateway.ProtocolDetectResult, error) {
+	cost := 1
+	if req.PerModel && len(req.Models) > 0 {
+		cost = min(max(len(req.Models)/2, 2), 5)
+	}
+	scope, prober, err := s.prepareTransientProbe(
+		ctx, req.ProviderID, req.APIKey,
+		&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.ModelsURL,
+		req.BaseAPI, req.AuthHeader, cost,
+		"protocol detection is only supported for opengent native providers", false,
+		func() error {
+			if len(req.Models) > gateway.MaxProbeModels {
+				return invalidArgument("models", fmt.Errorf("at most %d models can be probed per request", gateway.MaxProbeModels))
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		return gateway.ProtocolDetectResult{}, err
+	}
+	req.TenantID = scope.TenantID
 	out, err := prober.DetectProtocols(ctx, req)
 	req.APIKey = ""
 	if err := gatewayCallError(err); err != nil {
@@ -336,82 +362,28 @@ func (s *ModelGatewayService) DetectProtocols(ctx context.Context, req gateway.P
 	if contacted == nil {
 		contacted = []string{}
 	}
-	params := map[string]any{
-		"hosts":        contacted,
-		"protocols_ok": okCount,
-		"per_model":    req.PerModel,
-		"matrix_rows":  len(out.ModelMatrix),
-	}
+	params := map[string]any{"hosts": contacted, "protocols_ok": okCount, "per_model": req.PerModel, "matrix_rows": len(out.ModelMatrix)}
 	if len(errorClasses) > 0 {
 		params["error_classes"] = errorClasses
 	}
-	resID := req.ProviderID
-	if resID == "" {
-		resID = sc.TenantID
-	}
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "detectModelGatewayProtocols", ResourceType: "model_gateway_provider", ResourceID: resID, Params: params,
-		})
-	}); err != nil {
-		return gateway.ProtocolDetectResult{}, fmt.Errorf("model gateway: %w", err)
+	if err := s.recordProviderAudit(ctx, scope, "detectModelGatewayProtocols", firstNonEmpty(req.ProviderID, scope.TenantID), params); err != nil {
+		return gateway.ProtocolDetectResult{}, err
 	}
 	return out, nil
 }
 
 // 瞬态 API Key 仅在内存中转发给 Gateway，严禁落盘或写入日志/审计；按租户限流。
 func (s *ModelGatewayService) FetchUpstreamModels(ctx context.Context, req gateway.FetchModelsRequest) (gateway.ModelDiscoveryResult, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	scope, prober, err := s.prepareTransientProbe(
+		ctx, req.ProviderID, req.APIKey,
+		&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.ModelsURL,
+		req.BaseAPI, req.AuthHeader, 1,
+		"transient model fetch is only supported for opengent native providers", true, nil,
+	)
 	if err != nil {
 		return gateway.ModelDiscoveryResult{}, err
 	}
-	if err := authz.CanTenant(p, authz.ModelGatewayManage); err != nil {
-		return gateway.ModelDiscoveryResult{}, fmt.Errorf("model gateway: %w", err)
-	}
-	prober := s.probeClient()
-	if prober == nil {
-		return gateway.ModelDiscoveryResult{}, errGatewayTestUnavailable
-	}
-	if err := validateProbeInputs(&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.ModelsURL, req.BaseAPI, req.AuthHeader, req.APIKey); err != nil {
-		return gateway.ModelDiscoveryResult{}, err
-	}
-	if err := s.allowProbe(ctx, sc.TenantID, 1); err != nil {
-		return gateway.ModelDiscoveryResult{}, err
-	}
-	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		if err := checkGatewayPlugin(ctx, q, sc.TenantID, domain.GatewayPluginOpenGent, s.failedPlugins); err != nil {
-			return err
-		}
-		if req.ProviderID == "" {
-			return nil
-		}
-		prov, err := loadGatewayProvider(ctx, q, sc.TenantID, req.ProviderID, false)
-		if err != nil {
-			return err
-		}
-		if prov.ProviderKind != domain.GatewayKindNative {
-			return invalidArgument("provider_id", errors.New("transient model fetch is only supported for opengent native providers"))
-		}
-		if !prov.FetchModels {
-			return errs.New(errs.CodeInvalidState, "upstream model fetching is disabled for this provider")
-		}
-		if req.APIKey == "" {
-			if prov.Status != domain.GatewayStatusActive {
-				return errs.New(errs.CodeInvalidState, "the provider is disabled; enable it or provide a transient api_key")
-			}
-			if _, err := domain.ValidateSavedProbeOverrides(
-				savedProviderURLSet(prov),
-				req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
-			); err != nil {
-				return gatewayFieldErr(err)
-			}
-		}
-		return nil
-	}); err != nil {
-		return gateway.ModelDiscoveryResult{}, fmt.Errorf("model gateway: %w", err)
-	}
-	req.TenantID = sc.TenantID
+	req.TenantID = scope.TenantID
 	out, err := prober.FetchUpstreamModels(ctx, req)
 	req.APIKey = ""
 	if err := gatewayCallError(err); err != nil {
@@ -421,24 +393,12 @@ func (s *ModelGatewayService) FetchUpstreamModels(ctx context.Context, req gatew
 	if contacted == nil {
 		contacted = []string{}
 	}
-	params := map[string]any{
-		"hosts":     contacted,
-		"models":    len(out.Models),
-		"truncated": out.Truncated,
-	}
+	params := map[string]any{"hosts": contacted, "models": len(out.Models), "truncated": out.Truncated}
 	if out.ErrorClass != "" {
 		params["error_class"] = out.ErrorClass
 	}
-	resID := req.ProviderID
-	if resID == "" {
-		resID = sc.TenantID
-	}
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "fetchModelGatewayUpstreamModels", ResourceType: "model_gateway_provider", ResourceID: resID, Params: params,
-		})
-	}); err != nil {
-		return gateway.ModelDiscoveryResult{}, fmt.Errorf("model gateway: %w", err)
+	if err := s.recordProviderAudit(ctx, scope, "fetchModelGatewayUpstreamModels", firstNonEmpty(req.ProviderID, scope.TenantID), params); err != nil {
+		return gateway.ModelDiscoveryResult{}, err
 	}
 	return out, nil
 }
@@ -530,11 +490,6 @@ func gatewayCallError(err error) error {
 	}
 }
 
-type Page[T any] struct {
-	Items         []T
-	NextPageToken string
-}
-
 func gatewayFieldErr(err error) error {
 	var fe *domain.GatewayFieldError
 	if errors.As(err, &fe) {
@@ -544,28 +499,14 @@ func gatewayFieldErr(err error) error {
 }
 
 func withGatewayAction(ctx context.Context, st Store, action authz.TenantAction, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
-	sc, p, err := scopeAndPrincipal(ctx)
-	if err != nil {
-		return err
-	}
-	if err := authz.CanTenant(p, action); err != nil {
-		return err
-	}
-	return st.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		return fn(q, sc.TenantID, p.UserID)
+	return withTenantAction(ctx, st, action, func(q *sqlc.Queries, sc store.Scope, _ authz.Principal) error {
+		return fn(q, sc.TenantID, sc.UserID)
 	})
 }
 
 func withGatewayChange(ctx context.Context, st Store, syncer CapabilitySyncer, action authz.TenantAction, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
-	sc, p, err := scopeAndPrincipal(ctx)
-	if err != nil {
-		return err
-	}
-	if err := authz.CanTenant(p, action); err != nil {
-		return err
-	}
-	return st.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if err := fn(q, sc.TenantID, p.UserID); err != nil {
+	return withTenantTx(ctx, st, action, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		if err := fn(q, sc.TenantID, sc.UserID); err != nil {
 			return err
 		}
 		if syncer == nil {
@@ -590,16 +531,6 @@ func (s *ModelGatewayService) change(ctx context.Context, fn func(q *sqlc.Querie
 }
 
 func (s *ModelGatewayService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
-
-// rows 须按 size+1 查询，多出的一条用于判断是否还有下一页。
-func paginate[T any](rows []T, size int, key func(T) (time.Time, string)) ([]T, string) {
-	if len(rows) <= size {
-		return rows, ""
-	}
-	rows = rows[:size]
-	at, id := key(rows[size-1])
-	return rows, pagination.Encode(pagination.Cursor{CreatedAt: at.Format(time.RFC3339Nano), ID: id})
-}
 
 func gatewaySecretName(ownerID, purpose string) string { return ownerID + "." + purpose }
 
@@ -683,13 +614,7 @@ func loadGatewayProvider(ctx context.Context, q *sqlc.Queries, tenantID, id stri
 	} else {
 		p, err = q.GetModelGatewayProvider(ctx, sqlc.GetModelGatewayProviderParams{TenantID: tenantID, ID: id})
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return p, errs.NotFound("model gateway provider")
-	}
-	if err != nil {
-		return p, fmt.Errorf("load model gateway provider %s: %w", id, err)
-	}
-	return p, nil
+	return p, notFoundOrWrap(err, "model gateway provider", "load model gateway provider "+id)
 }
 
 type GatewayProviderInput struct {
@@ -803,11 +728,115 @@ func assign(dst *string, src *string) {
 	}
 }
 
-func derefString(src *string) string {
-	if src == nil {
-		return ""
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
 	}
-	return *src
+	return b
+}
+
+func applyProviderInput(spec *domain.GatewayProviderSpec, in GatewayProviderInput) {
+	assign(&spec.Name, in.Name)
+	assign(&spec.Conversion, in.Conversion)
+	assign(&spec.UpstreamBaseURL, in.UpstreamBaseURL)
+	assign(&spec.BaseAPI, in.BaseAPI)
+	assign(&spec.ChatBaseURL, in.ChatBaseURL)
+	assign(&spec.ResponsesBaseURL, in.ResponsesBaseURL)
+	assign(&spec.AnthropicBaseURL, in.AnthropicBaseURL)
+	assign(&spec.ModelsURL, in.ModelsURL)
+	assign(&spec.AuthHeader, in.AuthHeader)
+	assign(&spec.BackendVersion, in.BackendVersion)
+	assign(&spec.InferenceBaseURL, in.InferenceBaseURL)
+	assign(&spec.ManagementBaseURL, in.ManagementBaseURL)
+	assign(&spec.ExternalScopeRef, in.ExternalScopeRef)
+}
+
+func (s *ModelGatewayService) validateManagementScope(mscope, kind, pluginKey string, hasManagement bool, scopeRef string) error {
+	return gatewayFieldErr(domain.ValidateManagementScope(domain.ManagementScopeInput{
+		Scope: mscope, External: kind == domain.GatewayKindExternal, OfferedTiers: s.offeredTiers(pluginKey),
+		HasManagement: hasManagement, ScopeRef: scopeRef,
+		ScopeRefRequired: domain.DedicatedScopeRefRequired(pluginKey),
+	}))
+}
+
+type providerExtraUpdates struct {
+	syncChanged           bool
+	syncOpts              domain.ModelSyncOptions
+	effortRounding        *string
+	optsChanged           bool
+	curOpts, nextOpts     domain.ConnectionManagementOptions
+	singleUpstreamAccount *bool
+	setScope              bool
+	mscope, probeResult   string
+	setAttest             bool
+	clearAttest           bool
+}
+
+func (s *ModelGatewayService) applyProviderExtras(
+	ctx context.Context, q *sqlc.Queries, tenantID, userID string, p sqlc.ModelGatewayProvider, u providerExtraUpdates, changed map[string]any,
+) (sqlc.ModelGatewayProvider, error) {
+	var err error
+	if u.syncChanged {
+		if p, err = setModelSyncOptions(ctx, q, tenantID, p.ID, u.syncOpts); err != nil {
+			return p, err
+		}
+	}
+	if u.effortRounding != nil && *u.effortRounding != p.EffortRounding {
+		if p, err = q.SetModelGatewayProviderEffortRounding(ctx, sqlc.SetModelGatewayProviderEffortRoundingParams{
+			TenantID: tenantID, ID: p.ID, EffortRounding: *u.effortRounding,
+		}); err != nil {
+			return p, err
+		}
+		if changed != nil {
+			changed["effort_rounding"] = *u.effortRounding
+		}
+	}
+	if u.optsChanged {
+		optsChanged := changed
+		if optsChanged == nil {
+			optsChanged = map[string]any{}
+		}
+		if p, err = setManagementOptions(ctx, q, tenantID, p.ID, u.curOpts, u.nextOpts, optsChanged); err != nil {
+			return p, err
+		}
+	}
+	if u.singleUpstreamAccount != nil && *u.singleUpstreamAccount != p.SingleUpstreamAccount {
+		// Keep existing bindings on withdrawal: calls return CONTINUATION_UNSUPPORTED and resume if re-attested within TTL.
+		if p, err = q.SetModelGatewayProviderSingleUpstreamAccount(ctx, sqlc.SetModelGatewayProviderSingleUpstreamAccountParams{
+			TenantID: tenantID, ID: p.ID, SingleUpstreamAccount: *u.singleUpstreamAccount,
+		}); err != nil {
+			return p, err
+		}
+		if changed != nil {
+			changed["single_upstream_account"] = *u.singleUpstreamAccount
+		}
+	}
+	if u.setScope {
+		prevScope := p.ManagementScope
+		if p, err = q.SetModelGatewayProviderManagementScope(ctx, sqlc.SetModelGatewayProviderManagementScopeParams{
+			TenantID: tenantID, ID: p.ID, ManagementScope: u.mscope, ManagementResult: u.probeResult,
+		}); err != nil {
+			return p, err
+		}
+		if changed != nil && u.mscope != prevScope {
+			changed["management_scope"] = u.mscope
+		}
+	}
+	if u.setAttest || u.clearAttest {
+		by, at := pgtype.Text{}, pgtype.Timestamptz{}
+		if u.setAttest {
+			by, at = text(userID), ts(s.now().UTC())
+		}
+		if p, err = q.SetModelGatewayProviderDedicatedAttestation(ctx, sqlc.SetModelGatewayProviderDedicatedAttestationParams{
+			TenantID: tenantID, ID: p.ID, DedicatedAttestedBy: by, DedicatedAttestedAt: at,
+		}); err != nil {
+			return p, err
+		}
+		if changed != nil {
+			changed["dedicated_attested"] = u.setAttest
+		}
+	}
+	return p, nil
 }
 
 func (s *ModelGatewayService) ListProviders(ctx context.Context, pageSize int, pageToken string) (*Page[*GatewayProvider], error) {
@@ -815,26 +844,21 @@ func (s *ModelGatewayService) ListProviders(ctx context.Context, pageSize int, p
 	if err != nil {
 		return nil, err
 	}
-	out := &Page[*GatewayProvider]{}
+	var out Page[*GatewayProvider]
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		rows, err := q.ListModelGatewayProviders(ctx, sqlc.ListModelGatewayProvidersParams{
-			TenantID: tenantID, AfterCreatedAt: at, AfterID: after, PageLimit: int32(size + 1), //nolint:gosec // bounded by pagination.MaxPageSize
+			TenantID: tenantID, AfterCreatedAt: at, AfterID: after, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ModelGatewayProvider) (time.Time, string) { return r.CreatedAt.Time, r.ID })
-		out.Items = make([]*GatewayProvider, 0, len(rows))
-		for _, r := range rows {
-			v, err := gatewayProviderView(ctx, q, r)
-			if err != nil {
-				return err
-			}
-			out.Items = append(out.Items, v)
-		}
-		return nil
+		out, err = buildPageErr(rows, size,
+			func(r sqlc.ModelGatewayProvider) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			func(r sqlc.ModelGatewayProvider) (*GatewayProvider, error) { return gatewayProviderView(ctx, q, r) },
+		)
+		return err
 	})
-	return out, err
+	return &out, err
 }
 
 func (s *ModelGatewayService) GetProvider(ctx context.Context, id string) (*GatewayProvider, error) {
@@ -855,21 +879,10 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		return nil, err
 	}
 	spec := domain.GatewayProviderSpec{
-		PluginKey: in.PluginKey, Conversion: derefString(in.Conversion), UpstreamProvider: in.UpstreamProvider,
+		PluginKey: in.PluginKey, UpstreamProvider: in.UpstreamProvider,
 		HasInferenceKey: in.InferenceAPIKey != nil, HasManagementKey: in.ManagementAPIKey != nil,
 	}
-	assign(&spec.Name, in.Name)
-	assign(&spec.UpstreamBaseURL, in.UpstreamBaseURL)
-	assign(&spec.BaseAPI, in.BaseAPI)
-	assign(&spec.ChatBaseURL, in.ChatBaseURL)
-	assign(&spec.ResponsesBaseURL, in.ResponsesBaseURL)
-	assign(&spec.AnthropicBaseURL, in.AnthropicBaseURL)
-	assign(&spec.ModelsURL, in.ModelsURL)
-	assign(&spec.AuthHeader, in.AuthHeader)
-	assign(&spec.BackendVersion, in.BackendVersion)
-	assign(&spec.InferenceBaseURL, in.InferenceBaseURL)
-	assign(&spec.ManagementBaseURL, in.ManagementBaseURL)
-	assign(&spec.ExternalScopeRef, in.ExternalScopeRef)
+	applyProviderInput(&spec, in)
 	spec, kind, err := spec.Normalize()
 	if err != nil {
 		return nil, gatewayFieldErr(err)
@@ -896,10 +909,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		seenLabels := map[string]bool{}
 		for i, a := range in.Accounts {
 			field := fmt.Sprintf("accounts[%d]", i)
-			authKind := a.AuthKind
-			if authKind == "" {
-				authKind = domain.AccountAuthAPIKey
-			}
+			authKind := firstNonEmpty(a.AuthKind, domain.AccountAuthAPIKey)
 			if err := domain.ValidateNewAccount(kind, authKind); err != nil {
 				return nil, invalidArgument(field+".auth_kind", err)
 			}
@@ -974,10 +984,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				return nil, invalidArgument(field+".backend_model", errors.New("duplicate backend_model in initial models"))
 			}
 			seenModels[ms.BackendModel] = true
-			en := true
-			if m.Enabled != nil {
-				en = *m.Enabled
-			}
+			en := m.Enabled == nil || *m.Enabled
 			pr, prRaw, err := catalogPrice(m.Price)
 			if err != nil {
 				return nil, invalidArgument(field+".price", err)
@@ -985,26 +992,20 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			initModels = append(initModels, initModel{spec: ms, enabled: en, price: pr, priceRaw: prRaw})
 		}
 	}
-	fetchModels := true
-	if in.FetchModels != nil {
-		fetchModels = *in.FetchModels
-	}
-	opts := in.managementOptions(domain.DefaultConnectionManagementOptions())
+	fetchModels := in.FetchModels == nil || *in.FetchModels
+	defOpts := domain.DefaultConnectionManagementOptions()
+	opts := in.managementOptions(defOpts)
 	if err := domain.ValidateConnectionManagementOptions(kind, spec.PluginKey, opts); err != nil {
 		return nil, gatewayFieldErr(err)
 	}
 	mscope := domain.GatewayManagementScopeNone
 	assign(&mscope, in.ManagementScope)
-	if err := domain.ValidateManagementScope(domain.ManagementScopeInput{
-		Scope: mscope, External: kind == domain.GatewayKindExternal, OfferedTiers: s.offeredTiers(spec.PluginKey),
-		HasManagement: in.ManagementAPIKey != nil, ScopeRef: spec.ExternalScopeRef,
-		ScopeRefRequired: domain.DedicatedScopeRefRequired(spec.PluginKey),
-	}); err != nil {
-		return nil, gatewayFieldErr(err)
+	if err := s.validateManagementScope(mscope, kind, spec.PluginKey, in.ManagementAPIKey != nil, spec.ExternalScopeRef); err != nil {
+		return nil, err
 	}
 	dedicated := mscope == domain.GatewayManagementScopeDedicated
 	if dedicated {
-		if err := s.dedicatedPrecheck(derefString(in.DedicatedAttestation), spec.Name, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
+		if err := s.dedicatedPrecheck(deref(in.DedicatedAttestation), spec.Name, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
 			return nil, err
 		}
 	}
@@ -1063,93 +1064,28 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			AllowedProjectIds: allowed, CreatedBy: text(userID), Conversion: spec.Conversion,
 			ModelSync: modelSync, AutoDisableMissing: autoDisable,
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "a model gateway provider with this name already exists").WithDetails(map[string]any{"field": "name"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "a model gateway provider with this name already exists", "name")
 		}
 		for _, a := range initAccounts {
-			aid := ids.New(ids.ModelGatewayAccount)
-			sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, aid, domain.SecretPurposeUpstreamCredential, a.apiKey)
-			if err != nil {
-				return err
-			}
-			if _, err := q.CreateModelGatewayAccount(ctx, sqlc.CreateModelGatewayAccountParams{
-				ID: aid, TenantID: tenantID, ProviderID: id, SecretID: text(sid), AccountLabel: a.label, AuthKind: a.authKind,
-				Status: a.status, CreatedBy: text(userID), MaxConcurrency: int4Of(a.limits.MaxConcurrency), MaxRpm: int4Of(a.limits.MaxRPM),
-			}); err != nil {
-				return err
-			}
-			if err := s.audit.Record(ctx, q, audit.Entry{
-				Action: "createModelGatewayAccount", ResourceType: "model_gateway_account", ResourceID: aid,
-				Params: map[string]any{
-					"provider_id": id, "account_label": a.label, "auth_kind": a.authKind, "status": a.status, "limits": accountLimitsParam(a.limits),
-				},
-			}); err != nil {
+			if _, err := s.insertAccountTx(ctx, q, tenantID, userID, id, a.label, a.authKind, a.apiKey, a.status, a.limits); err != nil {
 				return err
 			}
 		}
 		for _, m := range initModels {
-			eid := ids.New(ids.ModelCatalogEntry)
-			if _, err := q.CreateModelCatalogEntry(ctx, sqlc.CreateModelCatalogEntryParams{
-				ID: eid, TenantID: tenantID, ProviderID: id, BackendModel: m.spec.BackendModel,
-				BackendRouteRef: m.spec.BackendRouteRef, ModelSlug: m.spec.ModelSlug, DisplayName: m.spec.DisplayName,
-				Protocols: m.spec.Protocols, ContextTokens: contextTokens(m.spec.ContextTokens), Source: "manual",
-				Enabled: m.enabled, CreatedBy: text(userID), PriceSnapshot: m.priceRaw,
-			}); err != nil {
-				if isUniqueViolation(err) {
-					return errs.New(errs.CodeConflict, "this backend model is already in the catalog").WithDetails(map[string]any{"field": "backend_model"})
-				}
-				return err
-			}
-			if err := s.audit.Record(ctx, q, audit.Entry{
-				Action: "createModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: eid,
-				Params: map[string]any{
-					"provider_id": id, "backend_model": m.spec.BackendModel, "backend_route_ref": m.spec.BackendRouteRef,
-					"model_slug": m.spec.ModelSlug, "protocols": m.spec.Protocols, "enabled": m.enabled,
-				},
-			}); err != nil {
+			if _, err := s.insertCatalogEntryTx(ctx, q, tenantID, userID, id, m.spec, m.enabled, m.price, m.priceRaw, false); err != nil {
 				return err
 			}
 		}
-		if syncOpts != (domain.ModelSyncOptions{}) {
-			if p, err = setModelSyncOptions(ctx, q, tenantID, id, syncOpts); err != nil {
-				return err
-			}
-		}
-		if in.EffortRounding != nil && *in.EffortRounding != p.EffortRounding {
-			if p, err = q.SetModelGatewayProviderEffortRounding(ctx, sqlc.SetModelGatewayProviderEffortRoundingParams{
-				TenantID: tenantID, ID: id, EffortRounding: *in.EffortRounding,
-			}); err != nil {
-				return err
-			}
-		}
-		if def := domain.DefaultConnectionManagementOptions(); opts != def {
-			if p, err = setManagementOptions(ctx, q, tenantID, id, def, opts, map[string]any{}); err != nil {
-				return err
-			}
-		}
-		if mscope != domain.GatewayManagementScopeNone {
-			if p, err = q.SetModelGatewayProviderManagementScope(ctx, sqlc.SetModelGatewayProviderManagementScopeParams{
-				TenantID: tenantID, ID: id, ManagementScope: mscope, ManagementResult: domain.GatewayManagementProbePending,
-			}); err != nil {
-				return err
-			}
-		}
-		if in.SingleUpstreamAccount != nil && *in.SingleUpstreamAccount {
-			if p, err = q.SetModelGatewayProviderSingleUpstreamAccount(ctx, sqlc.SetModelGatewayProviderSingleUpstreamAccountParams{
-				TenantID: tenantID, ID: id, SingleUpstreamAccount: true,
-			}); err != nil {
-				return err
-			}
-		}
-		if dedicated {
-			if p, err = q.SetModelGatewayProviderDedicatedAttestation(ctx, sqlc.SetModelGatewayProviderDedicatedAttestationParams{
-				TenantID: tenantID, ID: id, DedicatedAttestedBy: text(userID), DedicatedAttestedAt: ts(s.now().UTC()),
-			}); err != nil {
-				return err
-			}
+		if p, err = s.applyProviderExtras(ctx, q, tenantID, userID, p, providerExtraUpdates{
+			syncChanged: syncOpts != (domain.ModelSyncOptions{}), syncOpts: syncOpts,
+			effortRounding: in.EffortRounding,
+			optsChanged:    opts != defOpts, curOpts: defOpts, nextOpts: opts,
+			singleUpstreamAccount: in.SingleUpstreamAccount,
+			setScope:              mscope != domain.GatewayManagementScopeNone, mscope: mscope, probeResult: domain.GatewayManagementProbePending,
+			setAttest: dedicated,
+		}, nil); err != nil {
+			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id,
@@ -1217,19 +1153,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			ManagementBaseURL: cur.ManagementBaseUrl, HasInferenceKey: cur.InferenceSecretID.Valid || in.InferenceAPIKey != nil,
 			HasManagementKey: (cur.ManagementSecretID.Valid && !removeManagement) || in.ManagementAPIKey != nil,
 		}
-		assign(&spec.Name, in.Name)
-		assign(&spec.Conversion, in.Conversion)
-		assign(&spec.UpstreamBaseURL, in.UpstreamBaseURL)
-		assign(&spec.BaseAPI, in.BaseAPI)
-		assign(&spec.ChatBaseURL, in.ChatBaseURL)
-		assign(&spec.ResponsesBaseURL, in.ResponsesBaseURL)
-		assign(&spec.AnthropicBaseURL, in.AnthropicBaseURL)
-		assign(&spec.ModelsURL, in.ModelsURL)
-		assign(&spec.AuthHeader, in.AuthHeader)
-		assign(&spec.BackendVersion, in.BackendVersion)
-		assign(&spec.InferenceBaseURL, in.InferenceBaseURL)
-		assign(&spec.ManagementBaseURL, in.ManagementBaseURL)
-		assign(&spec.ExternalScopeRef, in.ExternalScopeRef)
+		applyProviderInput(&spec, in)
 		perProtocolUpdated := in.ChatBaseURL != nil || in.ResponsesBaseURL != nil || in.AnthropicBaseURL != nil
 		hadPerProtocol := cur.ChatBaseUrl != "" || cur.ResponsesBaseUrl != "" || cur.AnthropicBaseUrl != ""
 		// 按协议模式下清空或替换按协议基址且未传 upstream_base_url 时，同步清空旧兼容地址以防静默回退。
@@ -1263,12 +1187,8 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		mscope := cur.ManagementScope
 		assign(&mscope, in.ManagementScope)
 		if mscope != cur.ManagementScope || mscope != domain.GatewayManagementScopeNone {
-			if err := domain.ValidateManagementScope(domain.ManagementScopeInput{
-				Scope: mscope, External: cur.ProviderKind == domain.GatewayKindExternal, OfferedTiers: s.offeredTiers(cur.PluginKey),
-				HasManagement: spec.HasManagementKey, ScopeRef: spec.ExternalScopeRef,
-				ScopeRefRequired: domain.DedicatedScopeRefRequired(cur.PluginKey),
-			}); err != nil {
-				return gatewayFieldErr(err)
+			if err := s.validateManagementScope(mscope, cur.ProviderKind, cur.PluginKey, spec.HasManagementKey, spec.ExternalScopeRef); err != nil {
+				return err
 			}
 		}
 		dedicated := mscope == domain.GatewayManagementScopeDedicated
@@ -1276,7 +1196,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			spec.ManagementBaseURL != cur.ManagementBaseUrl || in.DedicatedAttestation != nil)
 		clearAttest := !dedicated && cur.DedicatedAttestedAt.Valid
 		if attest {
-			if err := s.dedicatedPrecheck(derefString(in.DedicatedAttestation), spec.Name, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
+			if err := s.dedicatedPrecheck(deref(in.DedicatedAttestation), spec.Name, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
 				return err
 			}
 			if err := s.dedicatedAllowed(ctx, q, tenantID, cur.PluginKey, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
@@ -1419,67 +1339,25 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			ManagementSecretID: managementSecret, ExternalScopeRef: spec.ExternalScopeRef, Status: status, AllowedProjectIds: allowed,
 			ModelSync: modelSync, AutoDisableMissing: autoDisable,
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "a model gateway provider with this name already exists").WithDetails(map[string]any{"field": "name"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "a model gateway provider with this name already exists", "name")
 		}
 		if err := s.deleteGatewaySecrets(ctx, q, tenantID, orphan); err != nil {
 			return err
 		}
-		if syncOpts != curOpts {
-			if p, err = setModelSyncOptions(ctx, q, tenantID, id, syncOpts); err != nil {
-				return err
-			}
+		probeResult := ""
+		if reprobe {
+			probeResult = domain.GatewayManagementProbePending
 		}
-		if in.EffortRounding != nil && *in.EffortRounding != cur.EffortRounding {
-			if p, err = q.SetModelGatewayProviderEffortRounding(ctx, sqlc.SetModelGatewayProviderEffortRoundingParams{
-				TenantID: tenantID, ID: id, EffortRounding: *in.EffortRounding,
-			}); err != nil {
-				return err
-			}
-			changed["effort_rounding"] = *in.EffortRounding
-		}
-		if options != curOptions {
-			if p, err = setManagementOptions(ctx, q, tenantID, id, curOptions, options, changed); err != nil {
-				return err
-			}
-		}
-		if in.SingleUpstreamAccount != nil && *in.SingleUpstreamAccount != cur.SingleUpstreamAccount {
-			// Keep existing bindings on withdrawal: calls return CONTINUATION_UNSUPPORTED and resume if re-attested within TTL.
-			if p, err = q.SetModelGatewayProviderSingleUpstreamAccount(ctx, sqlc.SetModelGatewayProviderSingleUpstreamAccountParams{
-				TenantID: tenantID, ID: id, SingleUpstreamAccount: *in.SingleUpstreamAccount,
-			}); err != nil {
-				return err
-			}
-			changed["single_upstream_account"] = *in.SingleUpstreamAccount
-		}
-		if reprobe || clearProbe {
-			result := ""
-			if reprobe {
-				result = domain.GatewayManagementProbePending
-			}
-			if p, err = q.SetModelGatewayProviderManagementScope(ctx, sqlc.SetModelGatewayProviderManagementScopeParams{
-				TenantID: tenantID, ID: id, ManagementScope: mscope, ManagementResult: result,
-			}); err != nil {
-				return err
-			}
-			if mscope != cur.ManagementScope {
-				changed["management_scope"] = mscope
-			}
-		}
-		if attest || clearAttest {
-			by, at := pgtype.Text{}, pgtype.Timestamptz{}
-			if attest {
-				by, at = text(userID), ts(s.now().UTC())
-			}
-			if p, err = q.SetModelGatewayProviderDedicatedAttestation(ctx, sqlc.SetModelGatewayProviderDedicatedAttestationParams{
-				TenantID: tenantID, ID: id, DedicatedAttestedBy: by, DedicatedAttestedAt: at,
-			}); err != nil {
-				return err
-			}
-			changed["dedicated_attested"] = attest
+		if p, err = s.applyProviderExtras(ctx, q, tenantID, userID, p, providerExtraUpdates{
+			syncChanged: syncOpts != curOpts, syncOpts: syncOpts,
+			effortRounding: in.EffortRounding,
+			optsChanged:    options != curOptions, curOpts: curOptions, nextOpts: options,
+			singleUpstreamAccount: in.SingleUpstreamAccount,
+			setScope:              reprobe || clearProbe, mscope: mscope, probeResult: probeResult,
+			setAttest: attest, clearAttest: clearAttest,
+		}, changed); err != nil {
+			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: changed,
@@ -1802,13 +1680,34 @@ func accountLimitsParam(l domain.AccountLimits) map[string]any {
 
 func loadGatewayAccount(ctx context.Context, q *sqlc.Queries, tenantID, providerID, id string) (*GatewayAccount, error) {
 	r, err := q.GetModelGatewayAccount(ctx, sqlc.GetModelGatewayAccountParams{TenantID: tenantID, ProviderID: providerID, ID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errs.NotFound("model gateway account")
-	}
 	if err != nil {
-		return nil, fmt.Errorf("load model gateway account %s: %w", id, err)
+		return nil, notFoundOrWrap(err, "model gateway account", "load model gateway account "+id)
 	}
 	return newGatewayAccount(r.ModelGatewayAccount, r.CredentialLast4), nil
+}
+
+func (s *ModelGatewayService) insertAccountTx(
+	ctx context.Context, q *sqlc.Queries, tenantID, userID, providerID, label, authKind, apiKey, status string, limits domain.AccountLimits,
+) (sqlc.ModelGatewayAccount, error) {
+	id := ids.New(ids.ModelGatewayAccount)
+	sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeUpstreamCredential, apiKey)
+	if err != nil {
+		return sqlc.ModelGatewayAccount{}, err
+	}
+	a, err := q.CreateModelGatewayAccount(ctx, sqlc.CreateModelGatewayAccountParams{
+		ID: id, TenantID: tenantID, ProviderID: providerID, SecretID: text(sid), AccountLabel: label, AuthKind: authKind,
+		Status: status, CreatedBy: text(userID), MaxConcurrency: int4Of(limits.MaxConcurrency), MaxRpm: int4Of(limits.MaxRPM),
+	})
+	if err != nil {
+		return sqlc.ModelGatewayAccount{}, conflictOr(err, "an account with this label already exists", "account_label")
+	}
+	err = s.audit.Record(ctx, q, audit.Entry{
+		Action: "createModelGatewayAccount", ResourceType: "model_gateway_account", ResourceID: id,
+		Params: map[string]any{
+			"provider_id": providerID, "account_label": label, "auth_kind": authKind, "status": status, "limits": accountLimitsParam(limits),
+		},
+	})
+	return a, err
 }
 
 func (s *ModelGatewayService) ListAccounts(ctx context.Context, providerID string, pageSize int, pageToken string) (*Page[*GatewayAccount], error) {
@@ -1816,27 +1715,28 @@ func (s *ModelGatewayService) ListAccounts(ctx context.Context, providerID strin
 	if err != nil {
 		return nil, err
 	}
-	out := &Page[*GatewayAccount]{}
+	var out Page[*GatewayAccount]
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		if _, err := loadGatewayProvider(ctx, q, tenantID, providerID, false); err != nil {
 			return err
 		}
 		rows, err := q.ListModelGatewayAccounts(ctx, sqlc.ListModelGatewayAccountsParams{
-			TenantID: tenantID, ProviderID: providerID, AfterCreatedAt: at, AfterID: after, PageLimit: int32(size + 1), //nolint:gosec // bounded
+			TenantID: tenantID, ProviderID: providerID, AfterCreatedAt: at, AfterID: after, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ListModelGatewayAccountsRow) (time.Time, string) {
-			return r.ModelGatewayAccount.CreatedAt.Time, r.ModelGatewayAccount.ID
-		})
-		out.Items = make([]*GatewayAccount, 0, len(rows))
-		for _, r := range rows {
-			out.Items = append(out.Items, newGatewayAccount(r.ModelGatewayAccount, r.CredentialLast4))
-		}
+		out = buildPage(rows, size,
+			func(r sqlc.ListModelGatewayAccountsRow) (time.Time, string) {
+				return r.ModelGatewayAccount.CreatedAt.Time, r.ModelGatewayAccount.ID
+			},
+			func(r sqlc.ListModelGatewayAccountsRow) *GatewayAccount {
+				return newGatewayAccount(r.ModelGatewayAccount, r.CredentialLast4)
+			},
+		)
 		return nil
 	})
-	return out, err
+	return &out, err
 }
 
 func (s *ModelGatewayService) GetAccount(ctx context.Context, providerID, id string) (*GatewayAccount, error) {
@@ -1883,27 +1783,8 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		if err := domain.ValidateNewAccount(p.ProviderKind, in.AuthKind); err != nil {
 			return gatewayFieldErr(err)
 		}
-		id := ids.New(ids.ModelGatewayAccount)
-		sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeUpstreamCredential, *in.APIKey)
+		a, err := s.insertAccountTx(ctx, q, tenantID, userID, providerID, label, in.AuthKind, *in.APIKey, status, limits)
 		if err != nil {
-			return err
-		}
-		a, err := q.CreateModelGatewayAccount(ctx, sqlc.CreateModelGatewayAccountParams{
-			ID: id, TenantID: tenantID, ProviderID: providerID, SecretID: text(sid), AccountLabel: label, AuthKind: in.AuthKind,
-			Status: status, CreatedBy: text(userID), MaxConcurrency: int4Of(limits.MaxConcurrency), MaxRpm: int4Of(limits.MaxRPM),
-		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "an account with this label already exists").WithDetails(map[string]any{"field": "account_label"})
-		}
-		if err != nil {
-			return err
-		}
-		if err := s.audit.Record(ctx, q, audit.Entry{
-			Action: "createModelGatewayAccount", ResourceType: "model_gateway_account", ResourceID: id,
-			Params: map[string]any{
-				"provider_id": providerID, "account_label": label, "auth_kind": in.AuthKind, "status": status, "limits": accountLimitsParam(limits),
-			},
-		}); err != nil {
 			return err
 		}
 		out = newGatewayAccount(a, secret.Last4(*in.APIKey))
@@ -1956,10 +1837,8 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 			changed["value_rotated"] = true
 		}
 		arg.TenantID = tenantID
-		if _, err := q.UpdateModelGatewayAccount(ctx, arg); isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "an account with this label already exists").WithDetails(map[string]any{"field": "account_label"})
-		} else if err != nil {
-			return err
+		if _, err := q.UpdateModelGatewayAccount(ctx, arg); err != nil {
+			return conflictOr(err, "an account with this label already exists", "account_label")
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewayAccount", ResourceType: "model_gateway_account", ResourceID: id, Params: changed,
@@ -2015,13 +1894,32 @@ func catalogPrice(price *domain.ModelPrice) (*domain.ModelPrice, []byte, error) 
 
 func loadCatalogEntry(ctx context.Context, q *sqlc.Queries, tenantID, providerID, id string) (sqlc.ModelCatalogEntry, error) {
 	e, err := q.GetModelCatalogEntry(ctx, sqlc.GetModelCatalogEntryParams{TenantID: tenantID, ProviderID: providerID, ID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return e, errs.NotFound("model catalog entry")
-	}
+	return e, notFoundOrWrap(err, "model catalog entry", "load model catalog entry "+id)
+}
+
+func (s *ModelGatewayService) insertCatalogEntryTx(
+	ctx context.Context, q *sqlc.Queries, tenantID, userID, providerID string,
+	spec domain.CatalogEntrySpec, enabled bool, price *domain.ModelPrice, priceRaw []byte, auditPrice bool,
+) (sqlc.ModelCatalogEntry, error) {
+	out, err := q.CreateModelCatalogEntry(ctx, sqlc.CreateModelCatalogEntryParams{
+		ID: ids.New(ids.ModelCatalogEntry), TenantID: tenantID, ProviderID: providerID, BackendModel: spec.BackendModel,
+		BackendRouteRef: spec.BackendRouteRef, ModelSlug: spec.ModelSlug, DisplayName: spec.DisplayName, Protocols: spec.Protocols,
+		ContextTokens: contextTokens(spec.ContextTokens), Source: "manual", Enabled: enabled, CreatedBy: text(userID),
+		PriceSnapshot: priceRaw,
+	})
 	if err != nil {
-		return e, fmt.Errorf("load model catalog entry %s: %w", id, err)
+		return sqlc.ModelCatalogEntry{}, conflictOr(err, "this backend model is already in the catalog", "backend_model")
 	}
-	return e, nil
+	params := map[string]any{
+		"provider_id": providerID, "backend_model": spec.BackendModel, "backend_route_ref": spec.BackendRouteRef,
+		"model_slug": spec.ModelSlug, "protocols": spec.Protocols, "enabled": enabled,
+	}
+	if auditPrice {
+		params["price"] = price
+	}
+	return out, s.audit.Record(ctx, q, audit.Entry{
+		Action: "createModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: out.ID, Params: params,
+	})
 }
 
 func contextTokens(n int64) pgtype.Int4 {
@@ -2033,25 +1931,24 @@ func (s *ModelGatewayService) ListCatalogEntries(ctx context.Context, providerID
 	if err != nil {
 		return nil, err
 	}
-	out := &Page[CatalogEntryView]{}
+	var out Page[CatalogEntryView]
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		if _, err := loadGatewayProvider(ctx, q, tenantID, providerID, false); err != nil {
 			return err
 		}
 		rows, err := q.ListModelCatalogEntries(ctx, sqlc.ListModelCatalogEntriesParams{
-			TenantID: tenantID, ProviderID: providerID, AfterCreatedAt: at, AfterID: after, PageLimit: int32(size + 1), //nolint:gosec // bounded
+			TenantID: tenantID, ProviderID: providerID, AfterCreatedAt: at, AfterID: after, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ModelCatalogEntry) (time.Time, string) { return r.CreatedAt.Time, r.ID })
-		out.Items = make([]CatalogEntryView, 0, len(rows))
-		for _, r := range rows {
-			out.Items = append(out.Items, newCatalogEntryView(r))
-		}
+		out = buildPage(rows, size,
+			func(r sqlc.ModelCatalogEntry) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			newCatalogEntryView,
+		)
 		return nil
 	})
-	return out, err
+	return &out, err
 }
 
 func (s *ModelGatewayService) GetCatalogEntry(ctx context.Context, providerID, id string) (CatalogEntryView, error) {
@@ -2077,10 +1974,7 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 	if in.ContextTokens != nil {
 		spec.ContextTokens = *in.ContextTokens
 	}
-	enabled := true
-	if in.Enabled != nil {
-		enabled = *in.Enabled
-	}
+	enabled := in.Enabled == nil || *in.Enabled
 	price, priceRaw, err := catalogPrice(in.Price)
 	if err != nil {
 		return CatalogEntryView{}, err
@@ -2094,25 +1988,8 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 		if spec, err = spec.Normalize(p.ProviderKind); err != nil {
 			return gatewayFieldErr(err)
 		}
-		out, err = q.CreateModelCatalogEntry(ctx, sqlc.CreateModelCatalogEntryParams{
-			ID: ids.New(ids.ModelCatalogEntry), TenantID: tenantID, ProviderID: providerID, BackendModel: spec.BackendModel,
-			BackendRouteRef: spec.BackendRouteRef, ModelSlug: spec.ModelSlug, DisplayName: spec.DisplayName, Protocols: spec.Protocols,
-			ContextTokens: contextTokens(spec.ContextTokens), Source: "manual", Enabled: enabled, CreatedBy: text(userID),
-			PriceSnapshot: priceRaw,
-		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "this backend model is already in the catalog").WithDetails(map[string]any{"field": "backend_model"})
-		}
-		if err != nil {
-			return err
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "createModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: out.ID,
-			Params: map[string]any{
-				"provider_id": providerID, "backend_model": spec.BackendModel, "backend_route_ref": spec.BackendRouteRef,
-				"model_slug": spec.ModelSlug, "protocols": spec.Protocols, "enabled": enabled, "price": price,
-			},
-		})
+		out, err = s.insertCatalogEntryTx(ctx, q, tenantID, userID, providerID, spec, enabled, price, priceRaw, true)
+		return err
 	})
 	if err != nil {
 		return CatalogEntryView{}, err

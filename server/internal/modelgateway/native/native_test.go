@@ -600,9 +600,10 @@ func TestCompatBody(t *testing.T) {
 		stream bool
 		want   string
 	}{
-		{wire.Anthropic, `{"model":"a","max_tokens":1.0,"x":"<&>"}`, "b", true, `{"max_tokens":1.0,"model":"b","x":"<&>"}`},
+		{wire.Anthropic, `{"model":"a","max_tokens":1.0,"x":"<&>"}`, "b", true, `{"model":"b","max_tokens":1.0,"x":"<&>"}`},
 		{wire.Chat, `{"model":"a","stream":true}`, "", true, `{"model":"a","stream":true,"stream_options":{"include_usage":true}}`},
 		{wire.Chat, `{"model":"a","stream":true,"stream_options":{"include_usage":true}}`, "", true, `{"model":"a","stream":true,"stream_options":{"include_usage":true}}`},
+		{wire.Chat, `{"model":"a","stream":true,"stream_options":{"foo":1.0}}`, "", true, `{"model":"a","stream":true,"stream_options":{"foo":1.0,"include_usage":true}}`},
 		{wire.Chat, `{"model":"a"}`, "", false, `{"model":"a"}`},
 		{wire.Chat, `not json`, "b", true, `not json`},
 	} {

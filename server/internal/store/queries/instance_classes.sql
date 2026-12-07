@@ -1,10 +1,7 @@
--- 实例规格（M1b 任务 G1）。
-
 -- name: ListInstanceClasses :many
 SELECT * FROM instance_classes WHERE tenant_id = $1 ORDER BY cpu_millis, memory_bytes, key;
 
 -- name: ListInstanceClassesForProject :many
--- 项目可用的规格：未限定项目的规格与指定给该项目的规格。
 SELECT * FROM instance_classes
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (cardinality(allowed_project_ids) = 0 OR sqlc.arg('project_id')::text = ANY(allowed_project_ids))

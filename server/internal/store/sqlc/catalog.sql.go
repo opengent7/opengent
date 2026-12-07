@@ -216,7 +216,6 @@ const getRuntimeVersionFeatures = `-- name: GetRuntimeVersionFeatures :one
 SELECT features FROM runtime_versions WHERE id = $1
 `
 
-// 连接时判断实例的 Runtime 是否接受连接断言（M5 R9）；不加锁。
 func (q *Queries) GetRuntimeVersionFeatures(ctx context.Context, id string) ([]string, error) {
 	row := q.db.QueryRow(ctx, getRuntimeVersionFeatures, id)
 	var features []string
@@ -404,7 +403,6 @@ const listTenantAgents = `-- name: ListTenantAgents :many
 SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at, channel FROM tenant_agents WHERE tenant_id = $1 ORDER BY agent_id
 `
 
-// 租户对 Agent 的启用与固定版本（M6 A1）；没有记录的 Agent 按种类取默认值。
 func (q *Queries) ListTenantAgents(ctx context.Context, tenantID string) ([]TenantAgent, error) {
 	rows, err := q.db.Query(ctx, listTenantAgents, tenantID)
 	if err != nil {
@@ -438,7 +436,6 @@ const listTenantModelProviderTypes = `-- name: ListTenantModelProviderTypes :man
 SELECT DISTINCT type FROM model_providers WHERE tenant_id = $1 ORDER BY type
 `
 
-// 租户已配置的模型供应商类型（启用 ACP Agent 时提示缺少所需供应商）。
 func (q *Queries) ListTenantModelProviderTypes(ctx context.Context, tenantID string) ([]string, error) {
 	rows, err := q.db.Query(ctx, listTenantModelProviderTypes, tenantID)
 	if err != nil {

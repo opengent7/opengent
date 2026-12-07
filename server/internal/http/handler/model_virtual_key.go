@@ -7,35 +7,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type ModelVirtualKeyService interface {
-	ListMine(ctx context.Context, pageSize int, pageToken string) (*service.ModelVirtualKeyPage, error)
-	ListMineModels(ctx context.Context, projectID string) ([]service.ModelKeyModel, error)
-	CreateMine(ctx context.Context, in service.CreateModelVirtualKeyInput) (*service.IssuedModelVirtualKey, error)
-	RotateMine(ctx context.Context, keyID string, ttlDays *int) (*service.IssuedModelVirtualKey, error)
-	RevokeMine(ctx context.Context, keyID string) (service.ModelVirtualKeyView, error)
-	ListTenant(ctx context.Context, f service.ModelVirtualKeyFilter, pageSize int, pageToken string) (*service.ModelVirtualKeyPage, error)
-	RevokeTenant(ctx context.Context, keyID string) (service.ModelVirtualKeyView, error)
-}
-
 func modelVirtualKeyDTO(v service.ModelVirtualKeyView) gen.ModelVirtualKey {
-	out := gen.ModelVirtualKey{
+	return gen.ModelVirtualKey{
 		Id: v.ID, Name: v.Name, ProjectId: v.ProjectID, ProjectName: v.ProjectName, UserId: v.UserID,
-		UserEmail: optString(v.UserEmail), UserName: optString(v.UserName), InstanceId: optString(v.InstanceID),
-		RouteGroupIds: v.RouteGroupIDs, ModelPatterns: v.ModelPatterns, Last4: v.Last4,
+		UserEmail: optStr(v.UserEmail), UserName: optStr(v.UserName), InstanceId: optStr(v.InstanceID),
+		RouteGroupIds: nonNil(v.RouteGroupIDs), ModelPatterns: nonNil(v.ModelPatterns), Last4: v.Last4,
 		Status: gen.ModelVirtualKeyStatus(v.Status), ExpiresAt: v.ExpiresAt, RevokedAt: v.RevokedAt,
 		RotatedAt: v.RotatedAt, LastUsedAt: v.LastUsedAt, CreatedAt: v.CreatedAt,
+		RevokedReason: optEnum[gen.ModelVirtualKeyRevokedReason](v.RevokedReason),
 	}
-	if out.RouteGroupIds == nil {
-		out.RouteGroupIds = []string{}
-	}
-	if out.ModelPatterns == nil {
-		out.ModelPatterns = []string{}
-	}
-	if v.RevokedReason != "" {
-		r := gen.ModelVirtualKeyRevokedReason(v.RevokedReason)
-		out.RevokedReason = &r
-	}
-	return out
 }
 
 func modelEndpointsDTO(e *service.ModelGatewayEndpoints) *gen.ModelGatewayEndpoints {
@@ -46,38 +26,30 @@ func modelEndpointsDTO(e *service.ModelGatewayEndpoints) *gen.ModelGatewayEndpoi
 }
 
 func modelVirtualKeyListDTO(p *service.ModelVirtualKeyPage) gen.ModelVirtualKeyList {
-	out := gen.ModelVirtualKeyList{
-		Items: make([]gen.ModelVirtualKey, 0, len(p.Items)), NextPageToken: optString(p.NextPageToken),
+	return gen.ModelVirtualKeyList{
+		Items: mapSlice(p.Items, modelVirtualKeyDTO), NextPageToken: optStr(p.NextPageToken),
 		Policy: gen.ModelVirtualKeyPolicy{
 			Enabled: p.Policy.Enabled, MaxTtlDays: p.Policy.MaxTTLDays, DefaultTtlDays: p.Policy.DefaultTTLDays,
 			GatewayAvailable: p.Policy.GatewayAvailable, Endpoints: modelEndpointsDTO(p.Policy.Endpoints),
-			MemberLimit: &p.Policy.MemberLimit, Issuers: enumPtr(gen.ModelVirtualKeyPolicyIssuers(p.Policy.Issuers)),
+			MemberLimit: &p.Policy.MemberLimit, Issuers: ptr(gen.ModelVirtualKeyPolicyIssuers(p.Policy.Issuers)),
 		},
 	}
-	for _, v := range p.Items {
-		out.Items = append(out.Items, modelVirtualKeyDTO(v))
-	}
-	return out
 }
 
 func issuedModelVirtualKeyDTO(k *service.IssuedModelVirtualKey) gen.CreatedModelVirtualKey {
 	v := modelVirtualKeyDTO(k.ModelVirtualKeyView)
-	out := gen.CreatedModelVirtualKey{
+	return gen.CreatedModelVirtualKey{
 		Id: v.Id, Name: v.Name, ProjectId: v.ProjectId, ProjectName: v.ProjectName, UserId: v.UserId, UserEmail: v.UserEmail,
 		UserName: v.UserName, InstanceId: v.InstanceId, RouteGroupIds: v.RouteGroupIds, ModelPatterns: v.ModelPatterns,
 		Last4: v.Last4, Status: gen.CreatedModelVirtualKeyStatus(v.Status), ExpiresAt: v.ExpiresAt, RevokedAt: v.RevokedAt,
 		RotatedAt: v.RotatedAt, LastUsedAt: v.LastUsedAt, CreatedAt: v.CreatedAt, Token: k.Token,
-		Endpoints: modelEndpointsDTO(k.Endpoints),
+		Endpoints: modelEndpointsDTO(k.Endpoints), RevokedReason: optEnum[gen.CreatedModelVirtualKeyRevokedReason](k.RevokedReason),
 	}
-	if v.RevokedReason != nil {
-		r := gen.CreatedModelVirtualKeyRevokedReason(*v.RevokedReason)
-		out.RevokedReason = &r
-	}
-	return out
 }
 
 func (a *API) ListMyModelKeys(ctx context.Context, req gen.ListMyModelKeysRequestObject) (gen.ListMyModelKeysResponseObject, error) {
-	p, err := a.ModelVirtualKeys.ListMine(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	p, err := a.ModelVirtualKeys.ListMine(ctx, size, token)
 	if err != nil {
 		return nil, err
 	}
@@ -89,21 +61,19 @@ func (a *API) ListMyModelKeyModels(ctx context.Context, req gen.ListMyModelKeyMo
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListMyModelKeyModels200JSONResponse{Items: make([]gen.ModelKeyModel, 0, len(models))}
-	for _, m := range models {
-		out.Items = append(out.Items, gen.ModelKeyModel{Name: optString(m.Name), Protocol: gen.ModelKeyModelProtocol(m.Protocol), Slug: m.Slug})
-	}
-	return out, nil
+	return gen.ListMyModelKeyModels200JSONResponse{
+		Items: mapSlice(models, func(m service.ModelKeyModel) gen.ModelKeyModel {
+			return gen.ModelKeyModel{Name: optStr(m.Name), Protocol: gen.ModelKeyModelProtocol(m.Protocol), Slug: m.Slug}
+		}),
+	}, nil
 }
 
 func (a *API) CreateMyModelKey(ctx context.Context, req gen.CreateMyModelKeyRequestObject) (gen.CreateMyModelKeyResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	k, err := a.ModelVirtualKeys.CreateMine(ctx, service.CreateModelVirtualKeyInput{
-		ProjectID: b.ProjectId, Name: deref(b.Name), TTLDays: b.TtlDays, InstanceID: deref(b.InstanceId),
-		RouteGroupIDs: deref(b.RouteGroupIds), ModelPatterns: deref(b.ModelPatterns),
+	k, err := requireBody(req.Body, func(b *gen.CreateModelVirtualKeyRequest) (*service.IssuedModelVirtualKey, error) {
+		return a.ModelVirtualKeys.CreateMine(ctx, service.CreateModelVirtualKeyInput{
+			ProjectID: b.ProjectId, Name: deref(b.Name), TTLDays: b.TtlDays, InstanceID: deref(b.InstanceId),
+			RouteGroupIDs: deref(b.RouteGroupIds), ModelPatterns: deref(b.ModelPatterns),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -133,8 +103,8 @@ func (a *API) RevokeMyModelKey(ctx context.Context, req gen.RevokeMyModelKeyRequ
 
 func (a *API) ListModelVirtualKeys(ctx context.Context, req gen.ListModelVirtualKeysRequestObject) (gen.ListModelVirtualKeysResponseObject, error) {
 	p := req.Params
-	page, err := a.ModelVirtualKeys.ListTenant(ctx, service.ModelVirtualKeyFilter{ProjectID: deref(p.ProjectId), UserID: deref(p.UserId)},
-		deref(p.PageSize), deref(p.PageToken))
+	size, token := pageParams(p.PageSize, p.PageToken)
+	page, err := a.ModelVirtualKeys.ListTenant(ctx, service.ModelVirtualKeyFilter{ProjectID: deref(p.ProjectId), UserID: deref(p.UserId)}, size, token)
 	if err != nil {
 		return nil, err
 	}

@@ -57,7 +57,7 @@ spec:
             - name: OPENGENT_HTTP__DOWNLOADS_DIR
               value: /srv/opengent/downloads
             {{- if .Values.registry.enabled }}
-            # 平台内置镜像仓库（自定义镜像 CI2）：/v2/ 转发到仓库 Service。
+            # 平台内置镜像仓库：/v2/ 转发到仓库 Service。
             - name: OPENGENT_HTTP__REGISTRY_URL
               value: http://{{ $fullname }}-registry:5000
             {{- end }}
@@ -71,7 +71,7 @@ spec:
             {{- end }}
             {{- with .Values.gateway.relay }}
             {{- if .peers }}
-            # 公网中继连接器（D-080）：向外连接中继，注册流量透传到控制面。
+            # 公网中继连接器：向外连接中继，注册流量透传到控制面。
             - name: OPENGENT_RELAY__PEERS
               value: {{ include "opengent.relayPeers" .peers | quote }}
             - name: OPENGENT_RELAY__ENROLL_UPSTREAM
@@ -93,7 +93,7 @@ spec:
             {{- end }}
             {{- end }}
             {{- if include "opengent.redisEnabled" . }}
-            # 多副本隧道路由（M2 H2）：本副本以 Pod 地址登记为节点隧道的持有者，其他副本经 8445 转发到这里。
+            # 多副本隧道路由：本副本以 Pod 地址登记为节点隧道持有者，其他副本经 8445 转发。
             - name: POD_IP
               valueFrom:
                 fieldRef:
@@ -156,7 +156,7 @@ spec:
         - name: ca
           secret:
             secretName: {{ include "opengent.caSecretName" . }}
-        # 桌面安装包目录（M3 P4）；M2 S5 起改为对象存储。
+        # 桌面安装包目录（兼容挂载；默认改走对象存储）。
         - name: downloads
           emptyDir: {}
         - name: tmp

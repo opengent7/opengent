@@ -142,27 +142,55 @@ func (s *ModelRouteGroupService) WithPluginIntegrityFailures(keys []string) *Mod
 	return s
 }
 
-func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*RouteGroupHealthView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("model route group health: %w", err)
+func loadRouteProvidersAndAccounts(
+	ctx context.Context, q *sqlc.Queries, tenantID string, members []domain.RouteMember,
+) ([]string, map[string]sqlc.ListModelRouteProvidersRow, map[string][]sqlc.ListModelRouteAccountsForHealthRow, error) {
+	var pids []string
+	for _, m := range members {
+		if !slices.Contains(pids, m.ProviderID) {
+			pids = append(pids, m.ProviderID)
+		}
 	}
-	if err := authz.CanTenant(p, authz.RouteGroupManage); err != nil {
+	providerByID := map[string]sqlc.ListModelRouteProvidersRow{}
+	acctsByProvider := map[string][]sqlc.ListModelRouteAccountsForHealthRow{}
+	if len(pids) == 0 {
+		return nil, providerByID, acctsByProvider, nil
+	}
+	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: pids})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	accounts, err := q.ListModelRouteAccountsForHealth(ctx, sqlc.ListModelRouteAccountsForHealthParams{TenantID: tenantID, ProviderIds: pids})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, pr := range providers {
+		providerByID[pr.ID] = pr
+	}
+	for _, ac := range accounts {
+		acctsByProvider[ac.ProviderID] = append(acctsByProvider[ac.ProviderID], ac)
+	}
+	return pids, providerByID, acctsByProvider, nil
+}
+
+func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*RouteGroupHealthView, error) {
+	sc, _, err := tenantAuth(ctx, authz.RouteGroupManage)
+	if err != nil {
 		return nil, fmt.Errorf("model route group health: %w", err)
 	}
 
 	var (
-		group     sqlc.ModelRouteGroup
-		rev       sqlc.ModelRouteRevision
-		hasRev    bool
-		strategy  domain.RouteStrategySnapshot
-		members   []domain.RouteMember
-		providers []sqlc.ListModelRouteProvidersRow
-		entries   []sqlc.ListModelRouteCatalogEntriesRow
-		accounts  []sqlc.ListModelRouteAccountsForHealthRow
-		plugins   map[string]string
+		group           sqlc.ModelRouteGroup
+		rev             sqlc.ModelRouteRevision
+		hasRev          bool
+		strategy        domain.RouteStrategySnapshot
+		members         []domain.RouteMember
+		providerByID    map[string]sqlc.ListModelRouteProvidersRow
+		acctsByProvider map[string][]sqlc.ListModelRouteAccountsForHealthRow
+		entries         []sqlc.ListModelRouteCatalogEntriesRow
+		plugins         map[string]string
 	)
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		var loadErr error
 		group, loadErr = loadRouteGroup(ctx, q, sc.TenantID, id, false)
 		if loadErr != nil {
@@ -188,23 +216,11 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 			return fmt.Errorf("decode members of %s: %w", rev.ID, err)
 		}
 		var pids []string
-		for _, m := range members {
-			if !slices.Contains(pids, m.ProviderID) {
-				pids = append(pids, m.ProviderID)
-			}
-		}
-		if len(pids) == 0 {
-			return nil
-		}
-		providers, loadErr = q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: sc.TenantID, ProviderIds: pids})
-		if loadErr != nil {
+		pids, providerByID, acctsByProvider, loadErr = loadRouteProvidersAndAccounts(ctx, q, sc.TenantID, members)
+		if loadErr != nil || len(pids) == 0 {
 			return loadErr
 		}
 		entries, loadErr = q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: sc.TenantID, ProviderIds: pids})
-		if loadErr != nil {
-			return loadErr
-		}
-		accounts, loadErr = q.ListModelRouteAccountsForHealth(ctx, sqlc.ListModelRouteAccountsForHealthParams{TenantID: sc.TenantID, ProviderIds: pids})
 		if loadErr != nil {
 			return loadErr
 		}
@@ -243,15 +259,6 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 			CheckedAt:         checkedAt,
 			Members:           []RouteMemberHealthView{},
 		}, nil
-	}
-
-	providerByID := make(map[string]sqlc.ListModelRouteProvidersRow, len(providers))
-	for _, pr := range providers {
-		providerByID[pr.ID] = pr
-	}
-	acctsByProvider := make(map[string][]sqlc.ListModelRouteAccountsForHealthRow, len(providers))
-	for _, ac := range accounts {
-		acctsByProvider[ac.ProviderID] = append(acctsByProvider[ac.ProviderID], ac)
 	}
 
 	type acctRef struct {
@@ -728,11 +735,8 @@ func (s *ModelRouteGroupService) resetPrepareTimeout() time.Duration {
 
 // 筛选条件须命中当前已发布版本的成员与账户，禁止借道清理未引用连接或其他租户的运行态。
 func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, in ResetRouteCooldownInput) (*ResetRouteCooldownView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.RouteGroupManage)
 	if err != nil {
-		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
-	}
-	if err := authz.CanTenant(p, authz.RouteGroupManage); err != nil {
 		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
 	}
 
@@ -862,11 +866,8 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			rev, loadErr = q.GetModelRouteRevision(prepareCtx, sqlc.GetModelRouteRevisionParams{
 				TenantID: sc.TenantID, RouteGroupID: group.ID, ID: group.PublishedRevisionID.String,
 			})
-			if errors.Is(loadErr, pgx.ErrNoRows) {
-				return errs.New(errs.CodeInvalidState, "route group has no published revision")
-			}
 			if loadErr != nil {
-				return loadErr
+				return notFoundOrCode(loadErr, errs.CodeInvalidState, "route group has no published revision")
 			}
 			if expectedRevID != "" && rev.ID != expectedRevID {
 				return errs.New(errs.CodeConflict, "published revision changed; refresh health view and retry").
@@ -880,34 +881,9 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			if err := json.Unmarshal(rev.MembersSnapshot, &members); err != nil {
 				return fmt.Errorf("decode members of %s: %w", rev.ID, err)
 			}
-			var (
-				pids      []string
-				providers []sqlc.ListModelRouteProvidersRow
-				accounts  []sqlc.ListModelRouteAccountsForHealthRow
-			)
-			for _, m := range members {
-				if !slices.Contains(pids, m.ProviderID) {
-					pids = append(pids, m.ProviderID)
-				}
-			}
-			if len(pids) > 0 {
-				providers, loadErr = q.ListModelRouteProviders(prepareCtx, sqlc.ListModelRouteProvidersParams{TenantID: sc.TenantID, ProviderIds: pids})
-				if loadErr != nil {
-					return loadErr
-				}
-				accounts, loadErr = q.ListModelRouteAccountsForHealth(prepareCtx, sqlc.ListModelRouteAccountsForHealthParams{TenantID: sc.TenantID, ProviderIds: pids})
-				if loadErr != nil {
-					return loadErr
-				}
-			}
-
-			providerByID := make(map[string]sqlc.ListModelRouteProvidersRow, len(providers))
-			for _, pr := range providers {
-				providerByID[pr.ID] = pr
-			}
-			acctsByProvider := make(map[string][]sqlc.ListModelRouteAccountsForHealthRow, len(providers))
-			for _, ac := range accounts {
-				acctsByProvider[ac.ProviderID] = append(acctsByProvider[ac.ProviderID], ac)
+			_, providerByID, acctsByProvider, loadErr := loadRouteProvidersAndAccounts(prepareCtx, q, sc.TenantID, members)
+			if loadErr != nil {
+				return loadErr
 			}
 
 			if !in.DrainOnly {

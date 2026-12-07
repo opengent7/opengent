@@ -34,10 +34,6 @@ func ClientScheme() (*runtime.Scheme, error) {
 	return scheme, nil
 }
 
-func WriteBootstrapSecret(ctx context.Context, c client.Client, tenantID, projectID, instanceID string, env map[string]string) error {
-	return WriteBootstrapSecretForAttempt(ctx, c, tenantID, projectID, instanceID, "", env)
-}
-
 // 按尝试序号受保护写入引导 Secret；若 CR 残留旧 spec.bootstrapEnv 先乐观锁清空，阻断滞后调和器回写旧凭据。
 func WriteBootstrapSecretForAttempt(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, env map[string]string) error {
 	return WriteBootstrapSecretForAttemptWithFence(ctx, c, tenantID, projectID, instanceID, attemptID, 0, env)

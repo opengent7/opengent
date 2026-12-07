@@ -191,11 +191,12 @@ func jsonSuccess(op specOp) bool {
 }
 
 type genClient struct {
-	fset    *token.FileSet
-	types   map[string]bool
-	imports map[string]string
-	methods map[string]*ast.FuncType
-	structs map[string]*ast.StructType
+	fset       *token.FileSet
+	types      map[string]bool
+	imports    map[string]string
+	methods    map[string]*ast.FuncType
+	rawMethods map[string]*ast.FuncType
+	structs    map[string]*ast.StructType
 }
 
 func loadClient(path string) (*genClient, error) {
@@ -204,7 +205,14 @@ func loadClient(path string) (*genClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &genClient{fset: fset, types: map[string]bool{}, imports: map[string]string{}, methods: map[string]*ast.FuncType{}, structs: map[string]*ast.StructType{}}
+	g := &genClient{
+		fset:       fset,
+		types:      map[string]bool{},
+		imports:    map[string]string{},
+		methods:    map[string]*ast.FuncType{},
+		rawMethods: map[string]*ast.FuncType{},
+		structs:    map[string]*ast.StructType{},
+	}
 	for _, imp := range f.Imports {
 		p := strings.Trim(imp.Path.Value, `"`)
 		name := filepath.Base(p)
@@ -229,8 +237,13 @@ func loadClient(path string) (*genClient, error) {
 				continue
 			}
 			if star, ok := d.Recv.List[0].Type.(*ast.StarExpr); ok {
-				if id, ok := star.X.(*ast.Ident); ok && id.Name == "ClientWithResponses" {
-					g.methods[d.Name.Name] = d.Type
+				if id, ok := star.X.(*ast.Ident); ok {
+					switch id.Name {
+					case "ClientWithResponses":
+						g.methods[d.Name.Name] = d.Type
+					case "Client":
+						g.rawMethods[d.Name.Name] = d.Type
+					}
 				}
 			}
 		}
@@ -443,27 +456,29 @@ func (g *genClient) writeMethod(w *bytes.Buffer, o operation, used map[string]bo
 		}
 	}
 	sort.Slice(fields, func(i, j int) bool { return fields[i].name < fields[j].name })
+	if _, ok := g.rawMethods[base]; !ok {
+		return fmt.Errorf("raw client method %s not found", base)
+	}
 	fmt.Fprintf(w, "// %s 调用 %s（%s %s）。\n", o.name, o.operationID, strings.ToUpper(o.method), o.path)
-	call := fmt.Sprintf("r.c.raw.%sWithResponse(%s)", base, strings.Join(args, ", "))
+	call := fmt.Sprintf("r.c.raw.%s(%s)", base, strings.Join(args, ", "))
 	if len(fields) == 0 {
-		fmt.Fprintf(w, "func (r *%sResource) %s(%s) error {\n\tresp, err := %s\n\tif err != nil {\n\t\treturn err\n\t}\n\treturn checkResponse(resp.HTTPResponse, resp.Body)\n}\n\n",
+		fmt.Fprintf(w, "func (r *%sResource) %s(%s) error {\n\treturn doNoContent(%s)\n}\n\n",
 			o.ns, o.name, strings.Join(params, ", "), call)
 		return nil
 	}
 	rt := g.expr(g.qualify(fields[0].typ, used))
-	var sameType []string
-	for _, jf := range fields {
-		if g.expr(g.qualify(jf.typ, used)) == rt {
-			sameType = append(sameType, jf.name)
+	if star, ok := fields[0].typ.(*ast.StarExpr); ok {
+		if _, isStruct := star.X.(*ast.StructType); isStruct {
+			fmt.Fprintf(w, "func (r *%sResource) %s(%s) (out %s, err error) {\n\tresp, err := %s\n\treturn doJSONFor(out, resp, err)\n}\n\n",
+				o.ns, o.name, strings.Join(params, ", "), rt, call)
+			return nil
 		}
+		elem := g.expr(g.qualify(star.X, used))
+		fmt.Fprintf(w, "func (r *%sResource) %s(%s) (%s, error) {\n\treturn doJSON[%s](%s)\n}\n\n",
+			o.ns, o.name, strings.Join(params, ", "), rt, elem, call)
+		return nil
 	}
-	fmt.Fprintf(w, "func (r *%sResource) %s(%s) (%s, error) {\n\tresp, err := %s\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {\n\t\treturn nil, err\n\t}\n",
-		o.ns, o.name, strings.Join(params, ", "), rt, call)
-	for _, name := range sameType[:len(sameType)-1] {
-		fmt.Fprintf(w, "\tif resp.%s != nil {\n\t\treturn resp.%s, nil\n\t}\n", name, name)
-	}
-	fmt.Fprintf(w, "\treturn resp.%s, nil\n}\n\n", sameType[len(sameType)-1])
-	return nil
+	return fmt.Errorf("response field %s.%s has non-pointer type %s", base+"Resp", fields[0].name, rt)
 }
 
 func writeErrorCodes(dir string, codes []string) error {

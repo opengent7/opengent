@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# 在本机交叉编译平台镜像中的 Go 可执行文件，供 deploy/docker/Dockerfile 以 --build-arg GO_BINARIES=go-prebuilt 打包：
-#   .build/images/linux-<架构>/{server,gateway,node,egress,operator,relay}
-#   .build/images/install/opengent-node-linux-{amd64,arm64}[.sha256]（Gateway 提供的 Node Agent 下载物，总是两种架构）
-# 用法：scripts/build-image-binaries.sh [架构...]（默认 amd64 arm64）；VERSION / COMMIT 与 Makefile 相同。
-# 编译参数与 Dockerfile 的 go-build 阶段一致；CI 用它复用 runner 上持久的 Go 构建缓存。
+# 交叉编译平台 Go 二进制到 .build/images/（供 Dockerfile GO_BINARIES=go-prebuilt 复用宿主机/CI 构建缓存）。
+# 用法：scripts/build-image-binaries.sh [架构...]（默认 amd64 arm64；Gateway 安装物始终编译双架构）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 archs=("$@")

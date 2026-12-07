@@ -1,4 +1,4 @@
-"""错误类型（AGENTS.md §7）。"""
+"""错误类型。"""
 
 from __future__ import annotations
 
@@ -54,11 +54,3 @@ class OperationError(Exception):
         self.operation_id = operation_id
         self.code = code
         self.message = message
-
-
-def _ok(response: Any) -> Any:
-    """生成层响应：2xx 返回解析后的响应体，否则抛出 APIError。"""
-    status = int(response.status_code)
-    if 200 <= status < 300:
-        return response.parsed if status != 204 else None
-    raise APIError.from_response(status, response.headers, response.content)

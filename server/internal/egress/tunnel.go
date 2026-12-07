@@ -38,8 +38,8 @@ type TunnelEgress struct {
 }
 
 type tunnelPolicy struct {
-	client Client
-	policy Policy
+	client  Client
+	matcher *Matcher
 }
 
 func NewTunnelEgress(cfg TunnelEgressConfig) *TunnelEgress {
@@ -96,8 +96,8 @@ func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) er
 		}
 		t.mu.Lock()
 		t.policies[instanceID] = tunnelPolicy{
-			policy: pol,
-			client: Client{InstanceID: instanceID, TenantID: in.GetTenantId(), ProjectID: in.GetProjectId(), Policy: in.GetPolicy()},
+			matcher: pol.Compile(),
+			client:  Client{InstanceID: instanceID, TenantID: in.GetTenantId(), ProjectID: in.GetProjectId(), Policy: in.GetPolicy()},
 		}
 		t.mu.Unlock()
 		return nil
@@ -126,9 +126,9 @@ func (t *TunnelEgress) Serve(ctx context.Context, instanceID, mode string, port 
 	}
 	switch mode {
 	case TunnelModeConnect:
-		t.proxy.ConnectAs(ctx, conn, p.client, p.policy)
+		t.proxy.connectWithMatcher(ctx, conn, p.client, p.matcher)
 	case TunnelModeTransparent:
-		t.proxy.TransparentAs(ctx, conn, port, p.client, p.policy)
+		t.proxy.transparentWithMatcher(ctx, conn, port, p.client, p.matcher)
 	}
 }
 

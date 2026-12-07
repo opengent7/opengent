@@ -185,6 +185,8 @@ func TestImageStorageExceeded(t *testing.T) {
 		{"zero exceeded", 0, 1, i64(0), true},
 		{"negative limit", 0, 0, i64(-1), true},
 		{"negative adjustment", 1 << 30, -1, i64(1), false},
+		{"negative add cannot mask over-limit usage", (1 << 30) + 1, -100, i64(1), true},
+		{"large negative add cannot mask over-limit usage", 2 << 30, -(2 << 30), i64(1), true},
 		{"largest exact GiB", 0, (math.MaxInt64 >> 30) << 30, i64(math.MaxInt64 >> 30), false},
 		{"largest exact GiB exceeded", 1, (math.MaxInt64 >> 30) << 30, i64(math.MaxInt64 >> 30), true},
 		{"first overflowing GiB", 0, 1, i64(1 << 33), false},

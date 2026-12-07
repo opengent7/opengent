@@ -7,7 +7,7 @@ import type { LocaleMessages } from "./bundles/namespaces";
 
 export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
-export const DEFAULT_LOCALE: Locale = "zh-CN";
+const DEFAULT_LOCALE: Locale = "zh-CN";
 
 /** 本地语言偏好的存储键；public/boot.js（首屏脚本）读取同一个键。 */
 export const LOCALE_STORAGE_KEY = "opengent:locale";

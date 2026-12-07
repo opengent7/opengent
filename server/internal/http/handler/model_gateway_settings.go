@@ -17,13 +17,11 @@ func (a *API) GetModelGatewaySettings(ctx context.Context, _ gen.GetModelGateway
 }
 
 func (a *API) UpdateModelGatewaySettings(ctx context.Context, req gen.UpdateModelGatewaySettingsRequestObject) (gen.UpdateModelGatewaySettingsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	s, err := a.Platform.UpdateModelGatewaySettings(ctx, service.ModelGatewaySettingsUpdate{
-		NewTenantAllowModelVirtualKeys: b.NewTenantAllowModelVirtualKeys, PersonalTokensManageModelKeys: b.PersonalTokensManageModelKeys,
-		AuditVirtualKeyRequests: b.AuditVirtualKeyRequests, EffortRounding: strPtr(b.EffortRounding),
+	s, err := requireBody(req.Body, func(b *gen.UpdateModelGatewaySettingsJSONRequestBody) (domain.ModelGatewaySettings, error) {
+		return a.Platform.UpdateModelGatewaySettings(ctx, service.ModelGatewaySettingsUpdate{
+			NewTenantAllowModelVirtualKeys: b.NewTenantAllowModelVirtualKeys, PersonalTokensManageModelKeys: b.PersonalTokensManageModelKeys,
+			AuditVirtualKeyRequests: b.AuditVirtualKeyRequests, EffortRounding: strPtr(b.EffortRounding),
+		})
 	})
 	if err != nil {
 		return nil, err

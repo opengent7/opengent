@@ -3,7 +3,6 @@ import type { SuccessResponseJSON } from "openapi-typescript-helpers";
 import type { paths } from "./gen/schema";
 import type { operations } from "./gen/operations";
 
-/** 生成的接口描述：路径与方法。 */
 type OperationDef = { readonly method: string; readonly path: string };
 
 type OperationOf<D extends OperationDef> = D["path"] extends keyof paths

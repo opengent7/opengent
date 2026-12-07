@@ -85,11 +85,13 @@ type AgentConfig struct {
 	// 保护取快照到写控制流期间与操作结果上报互斥，防旧快照覆盖操作后的新状态。
 	ReconcileGuard sync.Locker
 	Heartbeat      func() *tunnelv1.Heartbeat
-	Handler        ControlHandler
-	Dial           Dialer
-	Backoff        Backoff
-	Logger         *slog.Logger
-	OnConnected    func()
+	// 测试专用：覆盖 HelloAck 整秒级心跳间隔，生产保持零值。
+	heartbeatInterval time.Duration
+	Handler           ControlHandler
+	Dial              Dialer
+	Backoff           Backoff
+	Logger            *slog.Logger
+	OnConnected       func()
 }
 
 type Agent struct {
@@ -241,6 +243,9 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 		return false, errors.New("expected HelloAck")
 	}
 	interval := time.Duration(ack.GetHeartbeatIntervalSeconds()) * time.Second
+	if a.cfg.heartbeatInterval > 0 {
+		interval = a.cfg.heartbeatInterval
+	}
 	if interval <= 0 {
 		interval = 15 * time.Second
 	}
@@ -401,12 +406,21 @@ func (a *Agent) openData(ctx context.Context, client tunnelv1.TunnelServiceClien
 		first.Error = "dial instance failed"
 		log.WarnContext(ctx, "dial instance", "port", open.GetPort(), "error", dialErr)
 	}
-	if err := stream.Send(first); err != nil || dialErr != nil {
+	if err := stream.Send(first); err != nil {
 		_ = stream.CloseSend()
 		cancel()
 		if target != nil {
 			_ = target.Close()
 		}
+		return
+	}
+	if dialErr != nil {
+		// 等待 Hub 读完错误帧并正常关闭流，避免立即 cancel() 发送 RST_STREAM 冲掉错误帧导致对端挂死至超时。
+		_ = stream.CloseSend()
+		stop := time.AfterFunc(2*time.Second, cancel)
+		_, _ = stream.Recv()
+		stop.Stop()
+		cancel()
 		return
 	}
 	tunnelstream.Pipe(tunnelstream.NewConn(open.GetStreamId(), stream, cancel, func() { _ = stream.CloseSend() }), target)

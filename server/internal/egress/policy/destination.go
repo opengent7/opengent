@@ -14,11 +14,18 @@ import (
 var ErrForbiddenDestination = errors.New("destination is a cloud metadata, link-local or reserved address and is never allowed")
 
 var (
-	thisNetwork  = netip.MustParsePrefix("0.0.0.0/8")
-	nat64        = netip.MustParsePrefix("64:ff9b::/96")
-	nat64Local   = netip.MustParsePrefix("64:ff9b:1::/48")
-	sixToFour    = netip.MustParsePrefix("2002::/16")
-	v4Compatible = netip.MustParsePrefix("::/96")
+	thisNetwork           = netip.MustParsePrefix("0.0.0.0/8")
+	v4Mapped              = netip.MustParsePrefix("::ffff:0:0/96")
+	siitTranslated        = netip.MustParsePrefix("::ffff:0:0:0/96")
+	nat64                 = netip.MustParsePrefix("64:ff9b::/96")
+	nat64Local            = netip.MustParsePrefix("64:ff9b:1::/48")
+	sixToFour             = netip.MustParsePrefix("2002::/16")
+	teredo                = netip.MustParsePrefix("2001:0000::/32")
+	v4Compatible          = netip.MustParsePrefix("::/96")
+	isatapLinkLocalLocal  = netip.MustParsePrefix("fe80::5efe:0:0/96")
+	isatapLinkLocalGlobal = netip.MustParsePrefix("fe80::200:5efe:0:0/96")
+	isatapUnspecLocal     = netip.MustParsePrefix("::5efe:0:0/96")
+	isatapUnspecGlobal    = netip.MustParsePrefix("::200:5efe:0:0/96")
 )
 
 func IsLoopbackAddr(a netip.Addr) bool {
@@ -30,8 +37,9 @@ func IsLoopbackAddr(a netip.Addr) bool {
 		return true
 	}
 	if a.Is6() {
-		for _, v4 := range embeddedIPv4s(a) {
-			if v4.IsLoopback() {
+		v4s, n := embeddedIPv4s(a)
+		for i := range n {
+			if v4s[i].IsLoopback() {
 				return true
 			}
 		}
@@ -105,8 +113,9 @@ func ForbiddenAddr(a netip.Addr) bool {
 	}
 	a = a.WithZone("").Unmap()
 	if a.Is6() {
-		for _, v4 := range embeddedIPv4s(a) {
-			if forbiddenUnmapped(v4) {
+		v4s, n := embeddedIPv4s(a)
+		for i := range n {
+			if forbiddenUnmapped(v4s[i]) {
 				return true
 			}
 		}
@@ -115,37 +124,52 @@ func ForbiddenAddr(a netip.Addr) bool {
 }
 
 func forbiddenUnmapped(a netip.Addr) bool {
-	return IsMetadata(a) || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsMulticast() || a.IsUnspecified() ||
+	return isMetadataUnmapped(a) || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsMulticast() || a.IsUnspecified() ||
 		(a.Is4() && thisNetwork.Contains(a))
 }
 
-func embeddedIPv4s(a netip.Addr) []netip.Addr {
+func embeddedIPv4s(a netip.Addr) ([4]netip.Addr, int) {
+	var out [4]netip.Addr
 	b := a.As16()
 	switch {
-	case nat64.Contains(a), v4Compatible.Contains(a) && !a.IsUnspecified() && !a.IsLoopback():
-		return []netip.Addr{netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})}
+	case nat64.Contains(a),
+		siitTranslated.Contains(a),
+		isatapLinkLocalLocal.Contains(a),
+		isatapLinkLocalGlobal.Contains(a),
+		isatapUnspecLocal.Contains(a),
+		isatapUnspecGlobal.Contains(a),
+		v4Compatible.Contains(a) && !a.IsUnspecified() && !a.IsLoopback():
+		out[0] = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+		return out, 1
 	case nat64Local.Contains(a):
-		// RFC 8215/6052 布局（/48、/56、/64 要求 u 字节为 0 且不校验尾部零字节，因转换器可能忽略非零后缀）及 /96。
-		var out []netip.Addr
+		// RFC 8215/6052 布局：64:ff9b:1::/96（b[6..11] 全零）仅按 /96 提取，避免公网 /96 误判为 0.x.y.z；
+		// 其余 u==0 地址按 /48、/56、/64 全量提取（含 0.0.0.0/8 前导零），且不校验尾部零字节（非零后缀亦按 /96 提取）。
+		if b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0 {
+			out[0] = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+			return out, 1
+		}
+		n := 0
 		if b[8] == 0 {
-			if b[6] != 0 {
-				out = append(out, netip.AddrFrom4([4]byte{b[6], b[7], b[9], b[10]})) // /48
-			}
-			if b[7] != 0 {
-				out = append(out, netip.AddrFrom4([4]byte{b[7], b[9], b[10], b[11]})) // /56
-			}
-			if b[9] != 0 {
-				out = append(out, netip.AddrFrom4([4]byte{b[9], b[10], b[11], b[12]})) // /64
-			}
+			out[0] = netip.AddrFrom4([4]byte{b[6], b[7], b[9], b[10]})   // /48
+			out[1] = netip.AddrFrom4([4]byte{b[7], b[9], b[10], b[11]})  // /56
+			out[2] = netip.AddrFrom4([4]byte{b[9], b[10], b[11], b[12]}) // /64
+			n = 3
 		}
-		if len(out) == 0 || b[12] != 0 || b[13] != 0 || b[14] != 0 || b[15] != 0 {
-			out = append(out, netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})) // /96
+		if n == 0 || b[12] != 0 || b[13] != 0 || b[14] != 0 || b[15] != 0 {
+			out[n] = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}) // /96
+			n++
 		}
-		return out
+		return out, n
 	case sixToFour.Contains(a):
-		return []netip.Addr{netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})}
+		out[0] = netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})
+		return out, 1
+	case teredo.Contains(a):
+		// RFC 4380：同时提取 Teredo 服务器 IPv4（b[4..7]）与按位取反的客户端 IPv4（^b[12..15]）。
+		out[0] = netip.AddrFrom4([4]byte{b[4], b[5], b[6], b[7]})
+		out[1] = netip.AddrFrom4([4]byte{^b[12], ^b[13], ^b[14], ^b[15]})
+		return out, 2
 	}
-	return nil
+	return out, 0
 }
 
 // 检查元数据主机名、红线 IP 及 inet_aton 数字写法（空主机禁止）；域名解析结果须在连接期由 GuardedDialer 检查。

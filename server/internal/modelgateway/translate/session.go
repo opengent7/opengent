@@ -7,41 +7,96 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
+var nullLiteral = []byte("null")
+
+func scanObjectFields(src []byte, backing []wire.TopLevelField) ([]wire.TopLevelField, bool) {
+	n, overflow, ok := wire.ScanTopLevelFields(src, backing)
+	if !ok {
+		return nil, false
+	}
+	if !overflow {
+		return backing[:n], true
+	}
+	obj, ok := wire.ParseTopLevelObject(src)
+	if !ok {
+		return nil, false
+	}
+	return obj.Fields, true
+}
+
+// lookupField matches encoding/json struct field precedence: exact match wins over folded match, last wins.
+func lookupField(src []byte, fields []wire.TopLevelField, target string) ([]byte, bool) {
+	var exact, alias []byte
+	hasExact, hasAlias := false, false
+	for i := range fields {
+		f := &fields[i]
+		if !f.KeyEqualFold(src, target) {
+			continue
+		}
+		if f.KeyEquals(src, target) {
+			exact = src[f.ValStart:f.ValEnd]
+			hasExact = true
+		} else {
+			alias = src[f.ValStart:f.ValEnd]
+			hasAlias = true
+		}
+	}
+	if hasExact {
+		return exact, true
+	}
+	if hasAlias {
+		return alias, true
+	}
+	return nil, false
+}
+
+func isNullOrString(raw []byte) bool {
+	return len(raw) == 0 || bytes.Equal(raw, nullLiteral) || raw[0] == '"'
+}
+
 // 对首条 user 消息原样字节做 SHA-256 作为会话粘连前缀摘要（后续轮次不变）；无可用前缀返空串。
 func PrefixHash(p wire.Protocol, body []byte) string {
-	var m struct {
-		Messages []json.RawMessage `json:"messages"`
-		Input    json.RawMessage   `json:"input"`
-	}
-	if json.Unmarshal(body, &m) != nil {
+	var fieldBuf [16]wire.TopLevelField
+	fields, ok := scanObjectFields(body, fieldBuf[:])
+	if !ok {
 		return ""
 	}
-	items := m.Messages
+	rawMessages, hasMessages := lookupField(body, fields, "messages")
+	if hasMessages && !bytes.Equal(rawMessages, nullLiteral) && (len(rawMessages) == 0 || rawMessages[0] != '[') {
+		return ""
+	}
+	itemsRaw := rawMessages
 	var first []byte
 	if p == wire.Responses {
-		in := bytes.TrimSpace(m.Input)
-		switch {
-		case len(in) > 0 && in[0] == '[':
-			if json.Unmarshal(in, &items) != nil {
-				return ""
+		if rawInput, hasInput := lookupField(body, fields, "input"); hasInput && len(rawInput) > 0 && !bytes.Equal(rawInput, nullLiteral) {
+			switch rawInput[0] {
+			case '[':
+				itemsRaw = rawInput
+			case '"':
+				first = rawInput
 			}
-		case len(in) > 0 && in[0] == '"':
-			first = in
 		}
 	}
-	for _, it := range items {
-		var r struct {
-			Role string `json:"role"`
-		}
-		if json.Unmarshal(it, &r) == nil && r.Role == "user" {
-			first = it
-			break
-		}
+	if len(first) == 0 && len(itemsRaw) > 0 && itemsRaw[0] == '[' {
+		wire.ForEachArrayElement(itemsRaw, func(elem []byte) bool {
+			if len(elem) == 0 || elem[0] != '{' {
+				return false
+			}
+			var msgBuf [12]wire.TopLevelField
+			msgFields, mok := scanObjectFields(elem, msgBuf[:])
+			if !mok {
+				return false
+			}
+			if roleRaw, hasRole := lookupField(elem, msgFields, "role"); hasRole && wire.JSONStringEquals(roleRaw, "user") {
+				first = elem
+				return true
+			}
+			return false
+		})
 	}
 	if len(first) == 0 {
 		return ""
@@ -51,92 +106,152 @@ func PrefixHash(p wire.Protocol, body []byte) string {
 }
 
 func IsNewUserTurn(p wire.Protocol, body []byte) bool {
-	var m struct {
-		Messages []json.RawMessage `json:"messages"`
-		Input    json.RawMessage   `json:"input"`
-	}
-	if json.Unmarshal(body, &m) != nil {
+	var fieldBuf [16]wire.TopLevelField
+	fields, ok := scanObjectFields(body, fieldBuf[:])
+	if !ok {
 		return true
 	}
+	rawMessages, hasMessages := lookupField(body, fields, "messages")
+	if hasMessages && !bytes.Equal(rawMessages, nullLiteral) && (len(rawMessages) == 0 || rawMessages[0] != '[') {
+		return true
+	}
+
+	var arrRaw []byte
+	if p == wire.Responses {
+		rawInput, hasInput := lookupField(body, fields, "input")
+		if !hasInput || len(rawInput) == 0 || rawInput[0] != '[' {
+			return true
+		}
+		arrRaw = rawInput
+	} else {
+		if !hasMessages || len(rawMessages) == 0 || rawMessages[0] != '[' {
+			return true
+		}
+		arrRaw = rawMessages
+	}
+
+	var spanBuf [256]wire.Span
+	sn, sOver, sok := wire.ScanArraySpans(arrRaw, spanBuf[:])
+	if !sok {
+		return true
+	}
+	spans := spanBuf[:sn]
+	if sOver {
+		var ok2 bool
+		spans, ok2 = wire.ScanArraySpansBuf(arrRaw, make([]wire.Span, 0, 512))
+		if !ok2 {
+			return true
+		}
+	}
+	if len(spans) == 0 {
+		return true
+	}
+
 	switch p {
 	case wire.Responses:
-		in := bytes.TrimSpace(m.Input)
-		if len(in) == 0 || in[0] != '[' {
-			return true
-		}
-		var items []json.RawMessage
-		if json.Unmarshal(in, &items) != nil || len(items) == 0 {
-			return true
-		}
-		for i := len(items) - 1; i >= 0; i-- {
-			var item struct {
-				Type string `json:"type"`
-				Role string `json:"role"`
-			}
-			if json.Unmarshal(items[i], &item) != nil {
+		for i := len(spans) - 1; i >= 0; i-- {
+			elem := arrRaw[spans[i].Start:spans[i].End]
+			if bytes.Equal(elem, nullLiteral) {
 				return true
 			}
-			if item.Role == "system" || item.Role == "developer" {
+			var msgBuf [12]wire.TopLevelField
+			msgFields, mok := scanObjectFields(elem, msgBuf[:])
+			if !mok {
+				return true
+			}
+			roleRaw, _ := lookupField(elem, msgFields, "role")
+			typeRaw, _ := lookupField(elem, msgFields, "type")
+			if !isNullOrString(roleRaw) || !isNullOrString(typeRaw) {
+				return true
+			}
+			if wire.JSONStringEquals(roleRaw, "system") || wire.JSONStringEquals(roleRaw, "developer") {
 				continue
 			}
-			if item.Type == "function_call_output" || item.Type == "custom_tool_call_output" || item.Type == "computer_call_output" {
+			if wire.JSONStringEquals(typeRaw, "function_call_output") ||
+				wire.JSONStringEquals(typeRaw, "custom_tool_call_output") ||
+				wire.JSONStringEquals(typeRaw, "computer_call_output") {
 				return false
 			}
 			return true
 		}
 		return true
+
 	case wire.Chat:
-		if len(m.Messages) == 0 {
-			return true
-		}
-		for i := len(m.Messages) - 1; i >= 0; i-- {
-			var msg struct {
-				Role string `json:"role"`
-			}
-			if json.Unmarshal(m.Messages[i], &msg) != nil {
+		for i := len(spans) - 1; i >= 0; i-- {
+			elem := arrRaw[spans[i].Start:spans[i].End]
+			if bytes.Equal(elem, nullLiteral) {
 				return true
 			}
-			if msg.Role == "system" || msg.Role == "developer" {
+			var msgBuf [12]wire.TopLevelField
+			msgFields, mok := scanObjectFields(elem, msgBuf[:])
+			if !mok {
+				return true
+			}
+			roleRaw, _ := lookupField(elem, msgFields, "role")
+			if !isNullOrString(roleRaw) {
+				return true
+			}
+			if wire.JSONStringEquals(roleRaw, "system") || wire.JSONStringEquals(roleRaw, "developer") {
 				continue
 			}
-			return msg.Role != "tool" && msg.Role != "function"
+			return !wire.JSONStringEquals(roleRaw, "tool") && !wire.JSONStringEquals(roleRaw, "function")
 		}
 		return true
+
 	default:
-		if len(m.Messages) == 0 {
-			return true
-		}
-		for i := len(m.Messages) - 1; i >= 0; i-- {
-			var msg struct {
-				Role    string          `json:"role"`
-				Content json.RawMessage `json:"content"`
-			}
-			if json.Unmarshal(m.Messages[i], &msg) != nil {
+		for i := len(spans) - 1; i >= 0; i-- {
+			elem := arrRaw[spans[i].Start:spans[i].End]
+			if bytes.Equal(elem, nullLiteral) {
 				return true
 			}
-			if msg.Role == "system" {
+			var msgBuf [12]wire.TopLevelField
+			msgFields, mok := scanObjectFields(elem, msgBuf[:])
+			if !mok {
+				return true
+			}
+			roleRaw, _ := lookupField(elem, msgFields, "role")
+			if !isNullOrString(roleRaw) {
+				return true
+			}
+			if wire.JSONStringEquals(roleRaw, "system") {
 				continue
 			}
-			if msg.Role != "user" {
+			if !wire.JSONStringEquals(roleRaw, "user") {
 				return true
 			}
-			c := bytes.TrimSpace(msg.Content)
-			if len(c) == 0 || c[0] != '[' {
+			contentRaw, hasContent := lookupField(elem, msgFields, "content")
+			if !hasContent || len(contentRaw) == 0 || contentRaw[0] != '[' {
 				return true
 			}
-			var blocks []struct {
-				Type string `json:"type"`
-			}
-			if json.Unmarshal(c, &blocks) != nil || len(blocks) == 0 {
+			blockCount := 0
+			badBlock := false
+			hasToolResult := false
+			wire.ForEachArrayElement(contentRaw, func(blk []byte) bool {
+				blockCount++
+				if bytes.Equal(blk, nullLiteral) {
+					return false
+				}
+				var bBuf [12]wire.TopLevelField
+				bFields, bok := scanObjectFields(blk, bBuf[:])
+				if !bok {
+					badBlock = true
+					return true
+				}
+				typeRaw, _ := lookupField(blk, bFields, "type")
+				if !isNullOrString(typeRaw) {
+					badBlock = true
+					return true
+				}
+				if wire.JSONStringEquals(typeRaw, "tool_result") {
+					hasToolResult = true
+				}
+				return false
+			})
+			if badBlock || blockCount == 0 {
 				return true
 			}
 			// 末条 user 消息只要含任意 tool_result（即使附带 Claude Code 追加的文本提醒）即属同一工具循环。
-			for _, b := range blocks {
-				if b.Type == "tool_result" {
-					return false
-				}
-			}
-			return true
+			return !hasToolResult
 		}
 		return true
 	}

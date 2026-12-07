@@ -1,5 +1,3 @@
--- 三级配额的管理（M1b 任务 G3）。
-
 -- name: SetMemberQuotaDefaults :exec
 UPDATE tenants SET member_quota_defaults = $2, updated_at = now() WHERE id = $1;
 

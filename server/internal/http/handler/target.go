@@ -12,57 +12,43 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
+func targetResp(v *service.TargetView, err error) (gen.Target, error) {
+	if err != nil {
+		return gen.Target{}, err
+	}
+	return targetDTO(v)
+}
+
 func (a *API) ListTargets(ctx context.Context, req gen.ListTargetsRequestObject) (gen.ListTargetsResponseObject, error) {
 	vs, err := a.Targets.List(ctx, deref(req.Params.ProjectId))
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListTargets200JSONResponse{Items: make([]gen.Target, 0, len(vs))}
-	for _, v := range vs {
-		dto, err := targetDTO(v)
-		if err != nil {
-			return nil, err
-		}
-		resp.Items = append(resp.Items, dto)
-	}
-	return resp, nil
-}
-
-func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObject) (gen.CreateTargetResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	in := service.CreateTargetInput{Name: b.Name, Type: string(b.Type), Labels: deref(b.Labels)}
-	if b.AccessMode != nil {
-		in.AccessMode = string(*b.AccessMode)
-	}
-	if b.MinSandboxLevel != nil {
-		in.MinSandboxLevel = string(*b.MinSandboxLevel)
-	}
-	if sb := b.Sandbox; sb != nil {
-		in.Sandbox = &domain.SandboxTarget{
-			Driver: string(sb.Driver), Hosting: string(sb.Hosting), Endpoint: sb.Endpoint, Region: deref(sb.Region),
-			DataProcessor: deref(sb.DataProcessor), MaxConcurrency: int32(min(max(sb.MaxConcurrency, 0), 1<<20)), //nolint:gosec // 已截断
-			Acknowledged: deref(sb.AcknowledgeDataProcessing), SandboxURL: deref(sb.SandboxUrl),
-		}
-		if sb.EgressPolicy != nil {
-			in.Sandbox.EgressPolicy = string(*sb.EgressPolicy)
-		}
-		if sb.PlatformEntry != nil {
-			in.Sandbox.PlatformEntry = string(*sb.PlatformEntry)
-		}
-		if sb.PlatformEntryMigration != nil {
-			in.Sandbox.PlatformEntryMigration = string(*sb.PlatformEntryMigration)
-		}
-		in.Sandbox.Options = sandboxOptionsIn(sb.Options)
-		in.Sandbox.Settings = sandboxSettingsIn(sb.Settings)
-	}
-	v, err := a.Targets.Create(ctx, in)
+	items, err := mapSliceErr(vs, targetDTO)
 	if err != nil {
 		return nil, err
 	}
-	dto, err := targetDTO(v)
+	return gen.ListTargets200JSONResponse{Items: items}, nil
+}
+
+func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObject) (gen.CreateTargetResponseObject, error) {
+	dto, err := requireBody(req.Body, func(b *gen.CreateTargetRequest) (gen.Target, error) {
+		in := service.CreateTargetInput{
+			Name: b.Name, Type: string(b.Type), Labels: deref(b.Labels),
+			AccessMode: enumStr(b.AccessMode), MinSandboxLevel: enumStr(b.MinSandboxLevel),
+		}
+		if sb := b.Sandbox; sb != nil {
+			in.Sandbox = &domain.SandboxTarget{
+				Driver: string(sb.Driver), Hosting: string(sb.Hosting), Endpoint: sb.Endpoint, Region: deref(sb.Region),
+				DataProcessor: deref(sb.DataProcessor), MaxConcurrency: int32(min(max(sb.MaxConcurrency, 0), 1<<20)), //nolint:gosec // 已截断
+				Acknowledged: deref(sb.AcknowledgeDataProcessing), SandboxURL: deref(sb.SandboxUrl),
+				EgressPolicy: enumStr(sb.EgressPolicy), PlatformEntry: enumStr(sb.PlatformEntry),
+				PlatformEntryMigration: enumStr(sb.PlatformEntryMigration),
+				Options:                sandboxOptionsIn(sb.Options), Settings: sandboxSettingsIn(sb.Settings),
+			}
+		}
+		return targetResp(a.Targets.Create(ctx, in))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -70,11 +56,7 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 }
 
 func (a *API) GetTarget(ctx context.Context, req gen.GetTargetRequestObject) (gen.GetTargetResponseObject, error) {
-	v, err := a.Targets.Get(ctx, req.Target)
-	if err != nil {
-		return nil, err
-	}
-	dto, err := targetDTO(v)
+	dto, err := targetResp(a.Targets.Get(ctx, req.Target))
 	if err != nil {
 		return nil, err
 	}
@@ -82,73 +64,32 @@ func (a *API) GetTarget(ctx context.Context, req gen.GetTargetRequestObject) (ge
 }
 
 func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObject) (gen.UpdateTargetResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	in := service.TargetUpdate{Name: req.Body.Name}
-	if req.Body.MinSandboxLevel != nil {
-		l := string(*req.Body.MinSandboxLevel)
-		in.MinSandboxLevel = &l
-	}
-	if req.Body.Labels != nil {
-		in.Labels = *req.Body.Labels
-	}
-	if req.Body.PlatformEntry != nil {
-		e := string(*req.Body.PlatformEntry)
-		in.PlatformEntry = &e
-	}
-	if req.Body.PlatformEntryMigration != nil {
-		m := string(*req.Body.PlatformEntryMigration)
-		in.PlatformEntryMigration = &m
-	}
-	if req.Body.EgressMode != nil {
-		m := string(*req.Body.EgressMode)
-		in.EgressMode = &m
-	}
-	in.AcknowledgeEgressLosses = deref(req.Body.AcknowledgeEgressLosses)
-	if req.Body.Role != nil {
-		r := string(*req.Body.Role)
-		in.Role = &r
-	}
-	in.BuildEnabled = req.Body.BuildEnabled
-	if req.Body.SandboxSettings != nil {
-		p := sandboxSettingsIn(req.Body.SandboxSettings)
-		in.SandboxSettings = &p
-	}
-	if sb := req.Body.Sandbox; sb != nil {
-		u := &service.SandboxTargetUpdate{
-			Endpoint:                  sb.Endpoint,
-			SandboxURL:                sb.SandboxUrl,
-			Region:                    sb.Region,
-			DataProcessor:             sb.DataProcessor,
-			AcknowledgeDataProcessing: deref(sb.AcknowledgeDataProcessing),
+	dto, err := requireBody(req.Body, func(b *gen.UpdateTargetRequest) (gen.Target, error) {
+		in := service.TargetUpdate{
+			Name: b.Name, MinSandboxLevel: strPtr(b.MinSandboxLevel), Labels: deref(b.Labels),
+			PlatformEntry: strPtr(b.PlatformEntry), PlatformEntryMigration: strPtr(b.PlatformEntryMigration),
+			EgressMode: strPtr(b.EgressMode), AcknowledgeEgressLosses: deref(b.AcknowledgeEgressLosses),
+			Role: strPtr(b.Role), BuildEnabled: b.BuildEnabled,
 		}
-		if sb.Driver != nil {
-			d := string(*sb.Driver)
-			u.Driver = &d
+		if b.SandboxSettings != nil {
+			in.SandboxSettings = ptr(sandboxSettingsIn(b.SandboxSettings))
 		}
-		if sb.Hosting != nil {
-			h := string(*sb.Hosting)
-			u.Hosting = &h
+		if sb := b.Sandbox; sb != nil {
+			u := &service.SandboxTargetUpdate{
+				Endpoint: sb.Endpoint, SandboxURL: sb.SandboxUrl, Region: sb.Region, DataProcessor: sb.DataProcessor,
+				AcknowledgeDataProcessing: deref(sb.AcknowledgeDataProcessing),
+				Driver:                    strPtr(sb.Driver), Hosting: strPtr(sb.Hosting), EgressPolicy: strPtr(sb.EgressPolicy),
+			}
+			if sb.MaxConcurrency != nil {
+				u.MaxConcurrency = ptr(int32(min(max(*sb.MaxConcurrency, 0), 1<<20))) //nolint:gosec // 已截断
+			}
+			if sb.Options != nil {
+				u.Options = sandboxOptionsIn(sb.Options)
+			}
+			in.Sandbox = u
 		}
-		if sb.EgressPolicy != nil {
-			ep := string(*sb.EgressPolicy)
-			u.EgressPolicy = &ep
-		}
-		if sb.MaxConcurrency != nil {
-			mc := int32(min(max(*sb.MaxConcurrency, 0), 1<<20)) //nolint:gosec // 已截断
-			u.MaxConcurrency = &mc
-		}
-		if sb.Options != nil {
-			u.Options = sandboxOptionsIn(sb.Options)
-		}
-		in.Sandbox = u
-	}
-	v, err := a.Targets.Update(ctx, req.Target, in)
-	if err != nil {
-		return nil, err
-	}
-	dto, err := targetDTO(v)
+		return targetResp(a.Targets.Update(ctx, req.Target, in))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -163,14 +104,9 @@ func (a *API) DeleteTarget(ctx context.Context, req gen.DeleteTargetRequestObjec
 }
 
 func (a *API) SetTargetVisibility(ctx context.Context, req gen.SetTargetVisibilityRequestObject) (gen.SetTargetVisibilityResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.Targets.SetVisibility(ctx, req.Target, string(req.Body.Mode), deref(req.Body.ProjectIds))
-	if err != nil {
-		return nil, err
-	}
-	dto, err := targetDTO(v)
+	dto, err := requireBody(req.Body, func(b *gen.SetTargetVisibilityRequest) (gen.Target, error) {
+		return targetResp(a.Targets.SetVisibility(ctx, req.Target, string(b.Mode), deref(b.ProjectIds)))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -178,18 +114,12 @@ func (a *API) SetTargetVisibility(ctx context.Context, req gen.SetTargetVisibili
 }
 
 func (a *API) CreateSSHInstall(ctx context.Context, req gen.CreateSSHInstallRequestObject) (gen.CreateSSHInstallResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	in := service.SSHInstallInput{
-		Host: b.Host, Username: b.Username, PrivateKey: deref(b.PrivateKey), Password: deref(b.Password),
-		HostKeyFingerprint: deref(b.HostKeyFingerprint), KeepCredential: deref(b.KeepCredential),
-	}
-	if b.Port != nil {
-		in.Port = *b.Port
-	}
-	rec, err := a.Targets.StartSSHInstall(ctx, req.Target, in)
+	rec, err := requireBody(req.Body, func(b *gen.CreateSSHInstallJSONRequestBody) (service.SSHInstallView, error) {
+		return a.Targets.StartSSHInstall(ctx, req.Target, service.SSHInstallInput{
+			Host: b.Host, Port: deref(b.Port), Username: b.Username, PrivateKey: deref(b.PrivateKey), Password: deref(b.Password),
+			HostKeyFingerprint: deref(b.HostKeyFingerprint), KeepCredential: deref(b.KeepCredential),
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -226,15 +156,11 @@ func (a *API) ListTargetNodes(ctx context.Context, req gen.ListTargetNodesReques
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListTargetNodes200JSONResponse{Items: make([]gen.Node, 0, len(nodes))}
-	for _, n := range nodes {
-		dto, err := nodeDTO(n)
-		if err != nil {
-			return nil, err
-		}
-		resp.Items = append(resp.Items, dto)
+	items, err := mapSliceErr(nodes, nodeDTO)
+	if err != nil {
+		return nil, err
 	}
-	return resp, nil
+	return gen.ListTargetNodes200JSONResponse{Items: items}, nil
 }
 
 func (a *API) DeleteTargetNode(ctx context.Context, req gen.DeleteTargetNodeRequestObject) (gen.DeleteTargetNodeResponseObject, error) {
@@ -283,12 +209,11 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			ready++
 		}
 	}
-	role := gen.TargetRole(v.Role)
 	out := gen.Target{
 		Id: v.ID, Name: v.Name, Type: gen.TargetType(v.Type), AccessMode: gen.TargetAccessMode(v.AccessMode), Visibility: gen.TargetVisibility(v.Visibility),
 		ProjectIds: v.ProjectIDs, MinSandboxLevel: gen.TargetMinSandboxLevel(v.MinSandboxLevel), Labels: v.Labels,
 		Status: gen.TargetStatus(v.Status), NodesTotal: len(v.Nodes), NodesReady: ready, Pool: v.Pool, CreatedAt: v.CreatedAt,
-		Role: &role, BuildEnabled: &v.BuildEnabled,
+		Role: ptr(gen.TargetRole(v.Role)), BuildEnabled: &v.BuildEnabled,
 	}
 	if sb := v.Sandbox; sb != nil {
 		cfg := &gen.SandboxTargetConfig{
@@ -300,25 +225,18 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			PlatformEntryMigration: gen.SandboxPlatformEntryMigration(sb.PlatformEntryMigration),
 			PlatformEntryEditable:  sb.PlatformEntryEditable, RelaySelectable: sb.RelaySelectable,
 			Capabilities: sandboxCapabilitiesDTO(sb.Capabilities), Limits: sandboxLimitsDTO(sb.Limits),
-			EgressMode: gen.SandboxEgressMode(sb.EgressMode), EgressModes: egressModesDTO(sb.EgressModes), EgressPending: int(sb.EgressPending),
-			Settings: sandboxSettingsDTO(sb.Driver, sb.Settings), DriverOffered: sb.DriverOffered,
-		}
-		if sb.Check != nil {
-			c := sandboxCheckDTO(*sb.Check)
-			cfg.Check = &c
-		}
-		if sb.SandboxURL != "" {
-			cfg.SandboxUrl = &sb.SandboxURL
-		}
-		if len(sb.Templates) > 0 {
-			tpls := make([]gen.SandboxTemplate, 0, len(sb.Templates))
-			for _, tp := range sb.Templates {
-				tpls = append(tpls, gen.SandboxTemplate{
+			EgressMode: gen.SandboxEgressMode(sb.EgressMode), EgressModes: typed[gen.SandboxEgressMode](sb.EgressModes),
+			EgressPending: int(sb.EgressPending), Settings: sandboxSettingsDTO(sb.Driver, sb.Settings), DriverOffered: sb.DriverOffered,
+			SandboxUrl: optStr(sb.SandboxURL),
+			Templates: optSlice(mapSlice(sb.Templates, func(tp service.SandboxTemplateView) gen.SandboxTemplate {
+				return gen.SandboxTemplate{
 					Name: tp.Name, Image: tp.Image, CpuCount: int(tp.CPUCount), MemoryMb: int(tp.MemoryMB),
 					Status: gen.SandboxTemplateStatus(tp.Status), Error: tp.Error, UpdatedAt: tp.UpdatedAt,
-				})
-			}
-			cfg.Templates = &tpls
+				}
+			})),
+		}
+		if sb.Check != nil {
+			cfg.Check = ptr(sandboxCheckDTO(*sb.Check))
 		}
 		out.Sandbox = cfg
 	}
@@ -326,20 +244,12 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 }
 
 func sandboxCheckDTO(c provider.SandboxCheck) gen.SandboxCheck {
-	out := gen.SandboxCheck{Ok: c.OK(), Reachable: c.Reachable, Authorized: c.Authorized, CheckedAt: c.CheckedAt}
-	if c.Error != "" {
-		out.Error = &c.Error
-	}
-	if len(c.Warnings) > 0 {
-		ws := make([]gen.SandboxCheckWarnings, 0, len(c.Warnings))
-		for _, w := range c.Warnings {
-			ws = append(ws, gen.SandboxCheckWarnings(w))
-		}
-		out.Warnings = &ws
+	out := gen.SandboxCheck{
+		Ok: c.OK(), Reachable: c.Reachable, Authorized: c.Authorized, CheckedAt: c.CheckedAt,
+		Error: optStr(c.Error), Warnings: optTyped[gen.SandboxCheckWarnings](c.Warnings),
 	}
 	if c.Limits != nil {
-		l := sandboxLimitsDTO(*c.Limits)
-		out.Limits = &l
+		out.Limits = ptr(sandboxLimitsDTO(*c.Limits))
 	}
 	return out
 }
@@ -392,26 +302,16 @@ func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRe
 	if err != nil {
 		return nil, err
 	}
-	out := gen.SandboxDriverList{Items: []gen.SandboxDriver{}, RelayAvailable: a.Targets.RelayAvailable(), RelaySelectable: selectable}
-	for _, d := range drivers {
-		item := gen.SandboxDriver{
-			Driver: gen.SandboxDriverDriver(d.Driver), Hosting: []gen.SandboxDriverHosting{},
-			Capabilities: sandboxCapabilitiesDTO(d.Capabilities), Limits: sandboxLimitsDTO(d.Limits), EgressModes: egressModesDTO(d.EgressModes),
-		}
-		for _, h := range d.Hosting {
-			item.Hosting = append(item.Hosting, gen.SandboxDriverHosting(h))
-		}
-		out.Items = append(out.Items, item)
-	}
-	return gen.ListSandboxDrivers200JSONResponse(out), nil
-}
-
-func egressModesDTO(modes []string) []gen.SandboxEgressMode {
-	out := make([]gen.SandboxEgressMode, 0, len(modes))
-	for _, m := range modes {
-		out = append(out, gen.SandboxEgressMode(m))
-	}
-	return out
+	return gen.ListSandboxDrivers200JSONResponse{
+		RelayAvailable: a.Targets.RelayAvailable(), RelaySelectable: selectable,
+		Items: mapSlice(drivers, func(d service.SandboxDriverView) gen.SandboxDriver {
+			return gen.SandboxDriver{
+				Driver: gen.SandboxDriverDriver(d.Driver), Hosting: typed[gen.SandboxDriverHosting](d.Hosting),
+				Capabilities: sandboxCapabilitiesDTO(d.Capabilities), Limits: sandboxLimitsDTO(d.Limits),
+				EgressModes: typed[gen.SandboxEgressMode](d.EgressModes),
+			}
+		}),
+	}, nil
 }
 
 func (a *API) GetTargetEgressTranslation(ctx context.Context, req gen.GetTargetEgressTranslationRequestObject) (gen.GetTargetEgressTranslationResponseObject, error) {
@@ -419,32 +319,20 @@ func (a *API) GetTargetEgressTranslation(ctx context.Context, req gen.GetTargetE
 	if err != nil {
 		return nil, err
 	}
-	nonNil := func(s []string) []string {
-		if s == nil {
-			return []string{}
-		}
-		return s
-	}
-	out := gen.EgressTranslation{
+	return gen.GetTargetEgressTranslation200JSONResponse{
 		EgressMode: gen.SandboxEgressMode(v.EgressMode), Supported: v.Supported, PlatformAddresses: nonNil(v.Policy.Platform),
 		AllowDomains: nonNil(v.Policy.AllowDomains), DenyCidrs: nonNil(v.Policy.DenyCIDRs), DenyDomains: nonNil(v.Policy.DenyDomains),
-		Losses: []gen.EgressTranslationLoss{}, MaxRules: v.MaxRules,
-	}
-	for _, l := range v.Losses {
-		out.Losses = append(out.Losses, gen.EgressTranslationLoss{Code: gen.EgressTranslationLossCode(l.Code), Dropped: l.Dropped, Rules: nonNil(l.Rules)})
-	}
-	if v.Error != "" {
-		e := gen.EgressTranslationError(v.Error)
-		out.Error = &e
-	}
-	return gen.GetTargetEgressTranslation200JSONResponse(out), nil
+		MaxRules: v.MaxRules, Error: optEnum[gen.EgressTranslationError](v.Error),
+		Losses: mapSlice(v.Losses, func(l domain.EgressLoss) gen.EgressTranslationLoss {
+			return gen.EgressTranslationLoss{Code: gen.EgressTranslationLossCode(l.Code), Dropped: l.Dropped, Rules: nonNil(l.Rules)}
+		}),
+	}, nil
 }
 
 func (a *API) SetTargetSandboxCredential(ctx context.Context, req gen.SetTargetSandboxCredentialRequestObject) (gen.SetTargetSandboxCredentialResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.Targets.SetSandboxCredential(ctx, req.Target, deref(req.Body.ApiKey))
+	v, err := requireBody(req.Body, func(b *gen.SandboxCredentialInput) (*service.SandboxCredentialView, error) {
+		return a.Targets.SetSandboxCredential(ctx, req.Target, deref(b.ApiKey))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -495,14 +383,11 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 			return gen.Node{}, err
 		}
 		if cluster.NodesTruncated == nil && cluster.Nodes != nil && len(*cluster.Nodes) >= 500 {
-			truncated := true
-			cluster.NodesTruncated = &truncated
+			cluster.NodesTruncated = ptr(true)
 		}
-		isTruncated := cluster.NodesTruncated != nil && *cluster.NodesTruncated
-		if !isTruncated && cluster.Nodes != nil {
+		if !deref(cluster.NodesTruncated) && cluster.Nodes != nil {
 			if cluster.NodeCount == nil {
-				total := len(*cluster.Nodes)
-				cluster.NodeCount = &total
+				cluster.NodeCount = ptr(len(*cluster.Nodes))
 			}
 			if cluster.ReadyNodeCount == nil {
 				ready := 0
@@ -520,13 +405,11 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 }
 
 func (a *API) SetTargetK8sCredential(ctx context.Context, req gen.SetTargetK8sCredentialRequestObject) (gen.SetTargetK8sCredentialResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	v, err := a.Targets.SetK8sCredential(ctx, req.Target, service.K8sCredentialInput{
-		Kind: string(b.Kind), Kubeconfig: deref(b.Kubeconfig), APIServer: deref(b.ApiServer), CAPEM: deref(b.CaPem),
-		Token: deref(b.Token), Insecure: deref(b.InsecureSkipTlsVerify),
+	v, err := requireBody(req.Body, func(b *gen.K8sCredentialInput) (*service.K8sCredentialView, error) {
+		return a.Targets.SetK8sCredential(ctx, req.Target, service.K8sCredentialInput{
+			Kind: string(b.Kind), Kubeconfig: deref(b.Kubeconfig), APIServer: deref(b.ApiServer), CAPEM: deref(b.CaPem),
+			Token: deref(b.Token), Insecure: deref(b.InsecureSkipTlsVerify),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -560,34 +443,24 @@ func (a *API) GetTargetK8sRbac(ctx context.Context, req gen.GetTargetK8sRbacRequ
 
 func (a *API) k8sCredentialDTO(ctx context.Context, v *service.K8sCredentialView) gen.K8sCredential {
 	c := v.Check
-	check := gen.K8sCredentialCheck{
-		Ok: c.OK(), Reachable: c.Reachable, Missing: nonNil(c.Missing), StorageClasses: nonNil(c.StorageClasses),
-		RuntimeClasses: nonNil(c.RuntimeClasses), Warnings: a.k8sWarnings(ctx, c.Warnings), CheckedAt: c.CheckedAt.UTC(),
-	}
-	if c.Version != "" {
-		check.Version = &c.Version
-	}
-	if c.Error != "" {
-		check.Error = &c.Error
-	}
 	return gen.K8sCredential{
 		Kind: gen.K8sCredentialKind(v.Kind), ApiServer: v.APIServer, TokenLast4: v.TokenLast4, InsecureSkipTlsVerify: v.Insecure,
-		Check: check, UpdatedAt: v.UpdatedAt,
+		UpdatedAt: v.UpdatedAt,
+		Check: gen.K8sCredentialCheck{
+			Ok: c.OK(), Reachable: c.Reachable, Missing: nonNil(c.Missing), StorageClasses: nonNil(c.StorageClasses),
+			RuntimeClasses: nonNil(c.RuntimeClasses), Warnings: a.k8sWarnings(ctx, c.Warnings), CheckedAt: c.CheckedAt.UTC(),
+			Version: optStr(c.Version), Error: optStr(c.Error),
+		},
 	}
 }
 
 func (a *API) k8sWarnings(ctx context.Context, ws []service.K8sCheckWarning) []gen.K8sCredentialWarning {
-	out := make([]gen.K8sCredentialWarning, 0, len(ws))
-	for _, w := range ws {
+	lang := clientinfo.From(ctx).AcceptLanguage
+	return mapSlice(ws, func(w service.K8sCheckWarning) gen.K8sCredentialWarning {
 		item := gen.K8sCredentialWarning{Code: w.Code, Message: w.Message}
-		if msg, ok := a.translator().T("k8s_warning."+w.Code, nil, clientinfo.From(ctx).AcceptLanguage); ok {
-			item.Message = msg
-			if w.Message != "" {
-				detail := w.Message
-				item.Detail = &detail
-			}
+		if msg, ok := a.translator().T("k8s_warning."+w.Code, nil, lang); ok {
+			item.Message, item.Detail = msg, optStr(w.Message)
 		}
-		out = append(out, item)
-	}
-	return out
+		return item
+	})
 }

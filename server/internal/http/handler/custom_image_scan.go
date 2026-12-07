@@ -9,14 +9,9 @@ import (
 )
 
 func (a *API) PublishCustomImage(ctx context.Context, req gen.PublishCustomImageRequestObject) (gen.PublishCustomImageResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	rollout := ""
-	if req.Body.Rollout != nil {
-		rollout = string(*req.Body.Rollout)
-	}
-	v, err := a.CustomImages.Publish(ctx, req.CustomImage, revisionNumber(req.Body.Revision), rollout)
+	v, err := requireBody(req.Body, func(b *gen.PublishCustomImageRequest) (service.CustomImageView, error) {
+		return a.CustomImages.Publish(ctx, req.CustomImage, revisionNumber(b.Revision), enumStr(b.Rollout))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -39,14 +34,23 @@ func scanWaiverDTO(w *service.CustomImageScanWaiver) *gen.CustomImageScanWaiver 
 }
 
 func (a *API) GetCustomImageBuildScan(ctx context.Context, req gen.GetCustomImageBuildScanRequestObject) (gen.GetCustomImageBuildScanResponseObject, error) {
-	r, err := a.CustomImages.GetScan(ctx, req.Build, string(deref(req.Params.Severity)), string(deref(req.Params.Layer)))
+	r, err := a.CustomImages.GetScan(ctx, req.Build, enumStr(req.Params.Severity), enumStr(req.Params.Layer))
 	if err != nil {
 		return nil, err
 	}
 	out := gen.GetCustomImageBuildScan200JSONResponse{
 		BuildId: r.Build.ID, ScanStatus: gen.CustomImageScanReportScanStatus(r.Build.ScanStatus), ScanDbVersion: r.Build.ScanDbVersion,
 		ScannedAt: r.Build.ScannedAt, Summary: r.Summary, Waiver: scanWaiverDTO(r.Waiver),
-		Vulnerabilities: make([]gen.CustomImageVulnerability, 0, len(r.Vulnerabilities)),
+		Vulnerabilities: mapSlice(r.Vulnerabilities, func(v domain.Vulnerability) gen.CustomImageVulnerability {
+			layer := gen.CustomImageVulnerabilityLayer("added")
+			if v.Base {
+				layer = "base"
+			}
+			return gen.CustomImageVulnerability{
+				Id: v.ID, Pkg: v.Pkg, Installed: v.Installed, Fixed: v.Fixed, Severity: gen.CustomImageVulnerabilitySeverity(v.Severity),
+				Status: v.Status, Layer: layer, Target: v.Target, Type: v.Type, Title: v.Title,
+			}
+		}),
 	}
 	if t, ok := r.Summary["total"].(float64); ok {
 		out.Total = int(t)
@@ -54,24 +58,13 @@ func (a *API) GetCustomImageBuildScan(ctx context.Context, req gen.GetCustomImag
 	if t, ok := r.Summary["truncated"].(bool); ok {
 		out.Truncated = t
 	}
-	for _, v := range r.Vulnerabilities {
-		layer := gen.CustomImageVulnerabilityLayer("added")
-		if v.Base {
-			layer = "base"
-		}
-		out.Vulnerabilities = append(out.Vulnerabilities, gen.CustomImageVulnerability{
-			Id: v.ID, Pkg: v.Pkg, Installed: v.Installed, Fixed: v.Fixed, Severity: gen.CustomImageVulnerabilitySeverity(v.Severity),
-			Status: v.Status, Layer: layer, Target: v.Target, Type: v.Type, Title: v.Title,
-		})
-	}
 	return out, nil
 }
 
 func (a *API) WaiveCustomImageBuildScan(ctx context.Context, req gen.WaiveCustomImageBuildScanRequestObject) (gen.WaiveCustomImageBuildScanResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.CustomImages.WaiveScan(ctx, req.Build, req.Body.Reason)
+	v, err := requireBody(req.Body, func(b *gen.WaiveCustomImageBuildScanJSONRequestBody) (service.CustomImageBuildView, error) {
+		return a.CustomImages.WaiveScan(ctx, req.Build, b.Reason)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -146,26 +139,20 @@ func (a *API) SetTenantImagePolicy(ctx context.Context, req gen.SetTenantImagePo
 }
 
 func imageBuildSettingsDTO(s domain.ImageBuildSettings) gen.ImageBuildSettings {
-	verificationMin := gen.ImageBuildSettingsVerificationMinMode(s.VerificationMinMode)
-	access := gen.ImageBuildSettingsSuperAdminTenantImageAccess(s.SuperAdminTenantImageAccess)
-	out := gen.ImageBuildSettings{
+	return gen.ImageBuildSettings{
 		MaxConcurrentPerTenant: s.MaxConcurrentPerTenant, BuildTimeoutMinutes: s.BuildTimeoutMinutes, TotalTimeoutMinutes: s.TotalTimeoutMinutes,
 		CpuCores: s.CPUCores, MemoryGib: s.MemoryGiB, DiskGib: s.DiskGiB, MaxAddedGib: s.MaxAddedGiB, LogMib: s.LogMiB,
 		LogRetentionDays: s.LogRetentionDays, AllowScanWaiver: s.AllowScanWaiver,
 		ScanMinBlockSeverity: gen.ImageBuildSettingsScanMinBlockSeverity(s.ScanMinBlockSeverity), ScanBlockUnfixed: s.ScanBlockUnfixed,
-		Platforms:           make([]gen.ImageBuildSettingsPlatforms, 0, len(s.Platforms)),
-		VerificationMinMode: &verificationMin, AllowBlockedRuntimeStay: &s.AllowBlockedRuntimeStay,
-		BlockedRuntimeMaxGraceHours: &s.BlockedRuntimeMaxGraceHours, SuperAdminTenantImageAccess: &access,
+		Platforms:           typed[gen.ImageBuildSettingsPlatforms](s.Platforms),
+		VerificationMinMode: ptr(gen.ImageBuildSettingsVerificationMinMode(s.VerificationMinMode)), AllowBlockedRuntimeStay: &s.AllowBlockedRuntimeStay,
+		BlockedRuntimeMaxGraceHours: &s.BlockedRuntimeMaxGraceHours, SuperAdminTenantImageAccess: ptr(gen.ImageBuildSettingsSuperAdminTenantImageAccess(s.SuperAdminTenantImageAccess)),
 		AuditRegistryTokens: &s.AuditRegistryTokens, NotifyExistingK8sWarnings: &s.NotifyExistingK8sWarnings,
 		NodeImageGc: &gen.NodeImageGCSettings{
 			MinIdleMinutes: s.NodeImageGC.MinIdleMinutes, MaxIdleHours: s.NodeImageGC.MaxIdleHours,
 			MaxCacheGib: s.NodeImageGC.MaxCacheGiB, RootfsUnreferencedHours: s.NodeImageGC.RootfsUnreferencedHours,
 		},
 	}
-	for _, p := range s.Platforms {
-		out.Platforms = append(out.Platforms, gen.ImageBuildSettingsPlatforms(p))
-	}
-	return out
 }
 
 func (a *API) GetImageBuildSettings(ctx context.Context, _ gen.GetImageBuildSettingsRequestObject) (gen.GetImageBuildSettingsResponseObject, error) {
@@ -186,10 +173,7 @@ func (a *API) UpdateImageBuildSettings(ctx context.Context, req gen.UpdateImageB
 		in.CPUCores, in.MemoryGiB, in.DiskGiB, in.MaxAddedGiB, in.LogMiB = b.CpuCores, b.MemoryGib, b.DiskGib, b.MaxAddedGib, b.LogMib
 		in.LogRetentionDays, in.AllowScanWaiver = b.LogRetentionDays, b.AllowScanWaiver
 		in.ScanMinBlockSeverity, in.ScanBlockUnfixed = string(b.ScanMinBlockSeverity), b.ScanBlockUnfixed
-		in.Platforms = nil
-		for _, p := range b.Platforms {
-			in.Platforms = append(in.Platforms, string(p))
-		}
+		in.Platforms = strs(b.Platforms)
 		setEnumIf(&in.VerificationMinMode, b.VerificationMinMode)
 		setIf(&in.AllowBlockedRuntimeStay, b.AllowBlockedRuntimeStay)
 		setIf(&in.BlockedRuntimeMaxGraceHours, b.BlockedRuntimeMaxGraceHours)

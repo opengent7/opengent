@@ -23,7 +23,6 @@ type AdvanceImageBuildParams struct {
 	ID       string
 }
 
-// 进行中的阶段变化（preparing → building → scanning → publishing），由 domain.NextBuildStatus 判定合法后写入。
 func (q *Queries) AdvanceImageBuild(ctx context.Context, arg AdvanceImageBuildParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, advanceImageBuild, arg.Status, arg.TenantID, arg.ID)
 	var i CustomImageBuild
@@ -221,7 +220,6 @@ type CountActiveImageBuildsByTenantRow struct {
 }
 
 // scope: platform 构建派发任务跨租户统计各租户进行中的构建数。
-// 平台作用域：各租户进行中（已派发）的构建数。
 func (q *Queries) CountActiveImageBuildsByTenant(ctx context.Context) ([]CountActiveImageBuildsByTenantRow, error) {
 	rows, err := q.db.Query(ctx, countActiveImageBuildsByTenant)
 	if err != nil {
@@ -253,7 +251,6 @@ type CountCustomImageInstancesParams struct {
 	CustomImageID string
 }
 
-// 当前使用或待切换到该镜像的实例数（删除镜像前检查）。
 func (q *Queries) CountCustomImageInstances(ctx context.Context, arg CountCustomImageInstancesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countCustomImageInstances, arg.TenantID, arg.CustomImageID)
 	var count int64
@@ -281,7 +278,6 @@ type CountProjectCustomImagesParams struct {
 	ProjectID string
 }
 
-// 项目自用镜像数（项目级配额 custom_images）。
 func (q *Queries) CountProjectCustomImages(ctx context.Context, arg CountProjectCustomImagesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countProjectCustomImages, arg.TenantID, arg.ProjectID)
 	var count int64
@@ -298,7 +294,6 @@ type CountTenantProjectsParams struct {
 	ProjectIds []string
 }
 
-// 校验项目 ID 都属于本租户。
 func (q *Queries) CountTenantProjects(ctx context.Context, arg CountTenantProjectsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countTenantProjects, arg.TenantID, arg.ProjectIds)
 	var count int64
@@ -307,7 +302,6 @@ func (q *Queries) CountTenantProjects(ctx context.Context, arg CountTenantProjec
 }
 
 const createCustomImage = `-- name: CreateCustomImage :one
-
 INSERT INTO custom_images (id, tenant_id, project_id, key, name, description, auto_rebuild, allowed_project_ids, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $9::text[], $8)
 RETURNING id, tenant_id, project_id, key, name, description, status, published_revision, auto_rebuild, allowed_project_ids, verification, created_by, created_at, updated_at
@@ -325,7 +319,6 @@ type CreateCustomImageParams struct {
 	AllowedProjectIds []string
 }
 
-// 自定义镜像（PRD §9.6，D-081，plan-custom-images.md CI1）：镜像定义、不可变修订与构建记录。
 func (q *Queries) CreateCustomImage(ctx context.Context, arg CreateCustomImageParams) (CustomImage, error) {
 	row := q.db.QueryRow(ctx, createCustomImage,
 		arg.ID,
@@ -382,7 +375,6 @@ type CreateCustomImageBuildParams struct {
 	ImageRepository  string
 }
 
-// 重新扫描（trigger = rescan）带源构建与其产物；其他构建 source_build_id 为空、image_ref 为空串。
 func (q *Queries) CreateCustomImageBuild(ctx context.Context, arg CreateCustomImageBuildParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, createCustomImageBuild,
 		arg.ID,
@@ -515,7 +507,6 @@ type CustomImageRevisionSummariesRow struct {
 	PendingRevisions int32
 }
 
-// 各镜像的最新修订号与待审批修订数（列表视图）。
 func (q *Queries) CustomImageRevisionSummaries(ctx context.Context, tenantID string) ([]CustomImageRevisionSummariesRow, error) {
 	rows, err := q.db.Query(ctx, customImageRevisionSummaries, tenantID)
 	if err != nil {
@@ -565,7 +556,6 @@ type DeleteExpiredImageBuildLogsParams struct {
 }
 
 // scope: platform 定期清理过期的构建日志。
-// 平台作用域的清扫：删除超过保留期的日志分块（每次一批）。
 func (q *Queries) DeleteExpiredImageBuildLogs(ctx context.Context, arg DeleteExpiredImageBuildLogsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredImageBuildLogs, arg.Cutoff, arg.MaxRows)
 	if err != nil {
@@ -631,7 +621,6 @@ type FinishImageBuildParams struct {
 	ID         string
 }
 
-// 构建结束（built / failed / rejected / cancelled）：记录结果、结束时间与构建耗时（派发到结束，控制面时钟）。
 // image_ref 为空串时保留原值（重新扫描的构建在排队时就带着源构建的产物）。
 func (q *Queries) FinishImageBuild(ctx context.Context, arg FinishImageBuildParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, finishImageBuild,
@@ -949,7 +938,6 @@ type GetImageBuildOfNodeParams struct {
 	BuilderNodeID pgtype.Text
 }
 
-// 构建机回报时读取（加锁）：只能是派发给该节点的构建。
 func (q *Queries) GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, getImageBuildOfNode, arg.TenantID, arg.ID, arg.BuilderNodeID)
 	var i CustomImageBuild
@@ -1047,7 +1035,6 @@ type GetLatestImageBuildForParams struct {
 	Platform         string
 }
 
-// 修订在某个 Runtime 版本与架构上最近一次构建（判断是否在进行、是否失败）。
 func (q *Queries) GetLatestImageBuildFor(ctx context.Context, arg GetLatestImageBuildForParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, getLatestImageBuildFor,
 		arg.TenantID,
@@ -1181,7 +1168,6 @@ type GetPublishableBuildParams struct {
 	Revision      int32
 }
 
-// 发布的前提：修订在仍为 published 的 Runtime 版本上有成功的构建（最近完成的一个）。
 func (q *Queries) GetPublishableBuild(ctx context.Context, arg GetPublishableBuildParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, getPublishableBuild, arg.TenantID, arg.CustomImageID, arg.Revision)
 	var i CustomImageBuild
@@ -1236,7 +1222,6 @@ const getPublishedRuntimeVersion = `-- name: GetPublishedRuntimeVersion :one
 SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features FROM runtime_versions WHERE (id = $1 OR version = $1) AND status = 'published'
 `
 
-// 构建可以选择的 Runtime 版本：已发布（不加锁，只读）。
 func (q *Queries) GetPublishedRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error) {
 	row := q.db.QueryRow(ctx, getPublishedRuntimeVersion, id)
 	var i RuntimeVersion
@@ -1270,7 +1255,6 @@ type InsertImageBuildLogParams struct {
 	Chunk    []byte
 }
 
-// 日志分块只追加；重复上报（相同 seq）忽略。
 func (q *Queries) InsertImageBuildLog(ctx context.Context, arg InsertImageBuildLogParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertImageBuildLog,
 		arg.TenantID,
@@ -1302,7 +1286,6 @@ type InsertImageBuildUsageParams struct {
 	Seconds     float64
 }
 
-// 构建计量（usage_events.kind = image_build，value 为秒）：instance_id 记构建 ID，target_id 记构建机。
 func (q *Queries) InsertImageBuildUsage(ctx context.Context, arg InsertImageBuildUsageParams) error {
 	_, err := q.db.Exec(ctx, insertImageBuildUsage,
 		arg.TenantID,
@@ -1323,7 +1306,7 @@ SELECT id, tenant_id, project_id, key, name, description, status, published_revi
 `
 
 // scope: platform Runtime 发布后扫描开启自动重建的已发布镜像。
-// 平台作用域：随 Runtime 发布自动重建的镜像（有已发布修订；弃用的镜像仍被已有实例使用，同样重建）。
+// 不排除 deprecated 镜像：弃用镜像仍可能被已有实例使用，需要继续重建。
 func (q *Queries) ListAutoRebuildImages(ctx context.Context) ([]CustomImage, error) {
 	rows, err := q.db.Query(ctx, listAutoRebuildImages)
 	if err != nil {
@@ -1376,7 +1359,6 @@ type ListCustomImageBuildsPageParams struct {
 	PageLimit       int32
 }
 
-// 镜像的构建，最新的在前，按 (created_at, id) 倒序游标分页。
 func (q *Queries) ListCustomImageBuildsPage(ctx context.Context, arg ListCustomImageBuildsPageParams) ([]CustomImageBuild, error) {
 	rows, err := q.db.Query(ctx, listCustomImageBuildsPage,
 		arg.TenantID,
@@ -1494,7 +1476,6 @@ const listCustomImages = `-- name: ListCustomImages :many
 SELECT id, tenant_id, project_id, key, name, description, status, published_revision, auto_rebuild, allowed_project_ids, verification, created_by, created_at, updated_at FROM custom_images WHERE tenant_id = $1 ORDER BY project_id NULLS FIRST, key
 `
 
-// 租户公用镜像在前，然后按项目与 key。
 func (q *Queries) ListCustomImages(ctx context.Context, tenantID string) ([]CustomImage, error) {
 	rows, err := q.db.Query(ctx, listCustomImages, tenantID)
 	if err != nil {
@@ -1683,8 +1664,6 @@ type ListImageBuilderNodesRow struct {
 }
 
 // scope: platform 构建派发任务跨租户扫描在线的构建机节点与集群。
-// 平台作用域：可以执行构建的 Docker 节点与 K8s / K3s 集群（CI7a，集群作为一个节点；构建机角色的目标，或标记了
-// build_enabled 的目标）及其进行中的构建数。是否可用（租户归属、沙箱运行时、架构、容量）由 domain.SelectBuilder 判定。
 func (q *Queries) ListImageBuilderNodes(ctx context.Context, heartbeatAfter pgtype.Timestamptz) ([]ListImageBuilderNodesRow, error) {
 	rows, err := q.db.Query(ctx, listImageBuilderNodes, heartbeatAfter)
 	if err != nil {
@@ -1737,7 +1716,6 @@ type ListOverdueImageBuildsParams struct {
 }
 
 // scope: platform 构建调度扫描超时的构建。
-// 平台作用域的清扫：超过截止时间、取消请求超过宽限期，或构建机长时间没有回报的进行中构建。
 func (q *Queries) ListOverdueImageBuilds(ctx context.Context, arg ListOverdueImageBuildsParams) ([]CustomImageBuild, error) {
 	rows, err := q.db.Query(ctx, listOverdueImageBuilds, arg.Now, arg.CancelBefore, arg.LostBefore)
 	if err != nil {
@@ -1860,8 +1838,6 @@ type ListPlatformImageBuildsRow struct {
 }
 
 // scope: platform 超级管理员查看跨租户镜像构建队列。
-// 跨租户构建队列（平台作用域，超级管理员）：只含元数据，新的在前，按 (created_at, id) 倒序游标分页；
-// statuses / tenant_id / builder_target_id 为 NULL 表示不过滤。
 func (q *Queries) ListPlatformImageBuilds(ctx context.Context, arg ListPlatformImageBuildsParams) ([]ListPlatformImageBuildsRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformImageBuilds,
 		arg.Statuses,
@@ -1917,7 +1893,6 @@ func (q *Queries) ListPlatformImageBuilds(ctx context.Context, arg ListPlatformI
 }
 
 const listQueuedImageBuilds = `-- name: ListQueuedImageBuilds :many
-
 SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at FROM custom_image_builds
 WHERE status = 'queued'
   AND platform = ANY($1::text[])
@@ -1936,9 +1911,8 @@ type ListQueuedImageBuildsParams struct {
 	MaxRows         int32
 }
 
-// 构建流水线（CI3，plan-custom-images.md 第四节）
 // scope: platform 构建调度扫描排队中的构建（跨租户的构建队列）。
-// 平台作用域的派发任务：排队中的构建，按创建顺序游标读取；跳过已达并发上限的租户与当前无空闲构建槽位的架构，避免队头阻塞。
+// 按创建顺序游标读取，跳过已达并发上限的租户与无空闲构建槽位的架构，避免队头阻塞。
 func (q *Queries) ListQueuedImageBuilds(ctx context.Context, arg ListQueuedImageBuildsParams) ([]CustomImageBuild, error) {
 	rows, err := q.db.Query(ctx, listQueuedImageBuilds,
 		arg.Platforms,
@@ -2009,7 +1983,6 @@ func (q *Queries) ListQueuedImageBuilds(ctx context.Context, arg ListQueuedImage
 }
 
 const listResolvableImageBuilds = `-- name: ListResolvableImageBuilds :many
-
 SELECT b.id, b.runtime_version_id, b.platform, b.image_ref, b.finished_at,
        rv.status AS runtime_status, rv.created_at AS runtime_created_at
 FROM custom_image_builds b
@@ -2035,8 +2008,6 @@ type ListResolvableImageBuildsRow struct {
 	RuntimeCreatedAt pgtype.Timestamptz
 }
 
-// 实例接入与 Runtime 升级（CI5，plan-custom-images.md 3.2、3.3）
-// 修订的成功构建及其 Runtime 版本（实例解析镜像）：只含 published / deprecated 的 Runtime，由 domain.PickImageBuild 选择。
 func (q *Queries) ListResolvableImageBuilds(ctx context.Context, arg ListResolvableImageBuildsParams) ([]ListResolvableImageBuildsRow, error) {
 	rows, err := q.db.Query(ctx, listResolvableImageBuilds, arg.TenantID, arg.CustomImageID, arg.Revision)
 	if err != nil {
@@ -2084,7 +2055,6 @@ type ListTenantImageDefaultsRow struct {
 	StandardImageChoice bool
 }
 
-// 租户默认镜像与项目的默认镜像、成员是否可选、成员能否显式选择标准镜像（创建实例时解析）。
 func (q *Queries) ListTenantImageDefaults(ctx context.Context, arg ListTenantImageDefaultsParams) (ListTenantImageDefaultsRow, error) {
 	row := q.db.QueryRow(ctx, listTenantImageDefaults, arg.TenantID, arg.ProjectID)
 	var i ListTenantImageDefaultsRow
@@ -2122,7 +2092,6 @@ type ListUnnotifiedFailedAutoBuildsRow struct {
 }
 
 // scope: platform 扫描尚未发送失败通知的自动重建记录。
-// 平台作用域：失败或被拒绝、还没有通知租户管理员的自动重建（Runtime 发布或拉黑触发）。
 func (q *Queries) ListUnnotifiedFailedAutoBuilds(ctx context.Context) ([]ListUnnotifiedFailedAutoBuildsRow, error) {
 	rows, err := q.db.Query(ctx, listUnnotifiedFailedAutoBuilds)
 	if err != nil {
@@ -2199,7 +2168,6 @@ type ListUntaggedImageBuildsRow struct {
 }
 
 // scope: platform 清扫任务扫描已完成但尚未打排查标签的构建。
-// 平台作用域：成功但还没有打排查标签的构建（清扫任务把 staging 产物再打 r<修订>-<Runtime 版本>-<架构> 标签），按完成时间倒序游标扫描并跳过已被同一排查标签的更新成功构建取代的记录。
 func (q *Queries) ListUntaggedImageBuilds(ctx context.Context, arg ListUntaggedImageBuildsParams) ([]ListUntaggedImageBuildsRow, error) {
 	rows, err := q.db.Query(ctx, listUntaggedImageBuilds, arg.BeforeSortAt, arg.BeforeID, arg.MaxRows)
 	if err != nil {
@@ -2244,7 +2212,6 @@ type ListWhenIdleImageInstancesParams struct {
 }
 
 // scope: platform 周期任务跨租户扫描待空闲生效的自定义镜像实例。
-// 平台作用域：带 when_idle 待生效镜像变更的运行中实例（修订发布的 when_idle，第 78 项），按 ID 分页。
 func (q *Queries) ListWhenIdleImageInstances(ctx context.Context, arg ListWhenIdleImageInstancesParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listWhenIdleImageInstances, arg.TenantID, arg.AfterID, arg.MaxRows)
 	if err != nil {
@@ -2368,9 +2335,6 @@ type MarkImageInstancesForRevisionParams struct {
 	CustomImageID pgtype.Text
 }
 
-// 修订发布后，使用该镜像的实例在下次启动时换到新修订的构建（plan 3.3"修订变更"，on-next-start）；when_idle 为真时（第 78 项）
-// 待生效标记带 when_idle，运行中的实例在构建就绪且空闲时由发布计划的周期任务重启生效。已有待生效镜像变更的实例与镜像验证
-// 实例不变。
 func (q *Queries) MarkImageInstancesForRevision(ctx context.Context, arg MarkImageInstancesForRevisionParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markImageInstancesForRevision, arg.WhenIdle, arg.TenantID, arg.CustomImageID)
 	if err != nil {
@@ -2454,8 +2418,7 @@ type QueueImageBuildParams struct {
 	CreatedBy        pgtype.Text
 }
 
-// 系统触发的构建（Runtime 发布、发布计划等待、Runtime 拉黑）：同一（镜像、修订、Runtime、架构）已有进行中的构建时不重复
-// 排队（得到 no rows）。
+// 同一（镜像、修订、Runtime、架构）已有进行中构建时幂等忽略（返回 no rows）。
 func (q *Queries) QueueImageBuild(ctx context.Context, arg QueueImageBuildParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, queueImageBuild,
 		arg.ID,
@@ -2553,7 +2516,6 @@ type RequestImageBuildCancelParams struct {
 	ID       string
 }
 
-// 取消进行中的构建：先记录请求，构建机回报 cancelled 或宽限期过后由清扫任务结束。
 func (q *Queries) RequestImageBuildCancel(ctx context.Context, arg RequestImageBuildCancelParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, requestImageBuildCancel, arg.Now, arg.TenantID, arg.ID)
 	var i CustomImageBuild
@@ -2618,7 +2580,6 @@ type RequeueImageBuildParams struct {
 	BuilderNodeID pgtype.Text
 }
 
-// 指令没有送达构建机（节点离线）：放回队列，下一次派发重新选择构建机。
 func (q *Queries) RequeueImageBuild(ctx context.Context, arg RequeueImageBuildParams) (int64, error) {
 	result, err := q.db.Exec(ctx, requeueImageBuild, arg.TenantID, arg.ID, arg.BuilderNodeID)
 	if err != nil {
@@ -2688,7 +2649,6 @@ type RevisionVerifiedParams struct {
 	Revision      int32
 }
 
-// 修订是否已有通过在线验证的构建（第 42 项：每个修订只验证一次）。
 func (q *Queries) RevisionVerified(ctx context.Context, arg RevisionVerifiedParams) (bool, error) {
 	row := q.db.QueryRow(ctx, revisionVerified, arg.TenantID, arg.CustomImageID, arg.Revision)
 	var column_1 bool
@@ -2714,7 +2674,6 @@ type SetImageBuildOutcomeParams struct {
 	ID                 string
 }
 
-// 判定结果：succeeded（扫描通过或已豁免、验证通过或不需要）、verifying（等待验证实例）、rejected（扫描、配额或验证不通过）。
 func (q *Queries) SetImageBuildOutcome(ctx context.Context, arg SetImageBuildOutcomeParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, setImageBuildOutcome,
 		arg.Status,
@@ -2774,7 +2733,6 @@ func (q *Queries) SetImageBuildOutcome(ctx context.Context, arg SetImageBuildOut
 }
 
 const setImageBuildScan = `-- name: SetImageBuildScan :one
-
 UPDATE custom_image_builds
 SET scan_status = $1, scan_summary = $2, scan_findings = $3,
     scan_db_version = $4, scanned_at = $5, stripped_files = $6,
@@ -2794,8 +2752,6 @@ type SetImageBuildScanParams struct {
 	ID            string
 }
 
-// 扫描、验证与发布（CI4，plan-custom-images.md 第六节）
-// 记录构建机上报的扫描结果与规范化时去掉的文件（构建刚结束为 built，或重新扫描的构建）。
 func (q *Queries) SetImageBuildScan(ctx context.Context, arg SetImageBuildScanParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, setImageBuildScan,
 		arg.ScanStatus,
@@ -2903,7 +2859,6 @@ type SetProjectImageSettingsParams struct {
 	ID                   string
 }
 
-// 项目默认镜像、是否允许成员选择与选择标准镜像（set_default 为假时不改默认镜像）。
 func (q *Queries) SetProjectImageSettings(ctx context.Context, arg SetProjectImageSettingsParams) (Project, error) {
 	row := q.db.QueryRow(ctx, setProjectImageSettings,
 		arg.SetDefault,
@@ -2958,7 +2913,7 @@ type TenantImageBuildSecondsParams struct {
 	Since    pgtype.Timestamptz
 }
 
-// 租户在 since 之后结束的、计入配额的构建耗时（只计手动与修订触发，第 45 项：Runtime 发布触发的自动重建不占配额）。
+// 仅计手动与修订触发的构建耗时（Runtime 自动重建不占配额）。
 func (q *Queries) TenantImageBuildSeconds(ctx context.Context, arg TenantImageBuildSecondsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, tenantImageBuildSeconds, arg.TenantID, arg.Since)
 	var column_1 int64
@@ -2979,7 +2934,6 @@ type TouchImageBuildsOfNodeParams struct {
 }
 
 // scope: identity 构建机按节点证书中的节点 ID 回报进行中的构建。
-// 平台作用域：构建机心跳中列出的进行中构建（证明构建仍在执行），只更新派发给该节点的构建。
 func (q *Queries) TouchImageBuildsOfNode(ctx context.Context, arg TouchImageBuildsOfNodeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, touchImageBuildsOfNode, arg.Now, arg.BuilderNodeID, arg.Ids)
 	if err != nil {
@@ -3054,7 +3008,6 @@ type WaiveImageBuildScanParams struct {
 	ID       string
 }
 
-// 豁免扫描阻断（租户管理员，必须填写原因）：只对被扫描策略拒绝的这一个构建有效。
 func (q *Queries) WaiveImageBuildScan(ctx context.Context, arg WaiveImageBuildScanParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, waiveImageBuildScan, arg.Waiver, arg.TenantID, arg.ID)
 	var i CustomImageBuild

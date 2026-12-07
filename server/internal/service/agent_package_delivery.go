@@ -354,7 +354,7 @@ func (s *CatalogService) autoFetchOnPublish(ctx context.Context, q *sqlc.Queries
 	requested := false
 	for _, p := range agentartifact.Platforms {
 		_, err := q.RequestAgentArtifactFetch(ctx, sqlc.RequestAgentArtifactFetchParams{
-			ID: ids.New(ids.AgentArtifact), AgentVersionID: v.ID, Platform: p, RequestedBy: pgText(actorUserID(ctx)),
+			ID: ids.New(ids.AgentArtifact), AgentVersionID: v.ID, Platform: p, RequestedBy: optText(actorUserID(ctx)),
 		})
 		switch {
 		case err == nil:

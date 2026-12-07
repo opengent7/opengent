@@ -134,7 +134,8 @@ func hasPrivateKey(data []byte) bool {
 		if block == nil {
 			return false
 		}
-		if block.Type == "PRIVATE KEY" {
+		switch block.Type {
+		case "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY":
 			return true
 		}
 		data = rest
@@ -143,7 +144,8 @@ func hasPrivateKey(data []byte) bool {
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
 		return err
 	}
@@ -163,5 +165,8 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	return syncDirectory(dir)
 }

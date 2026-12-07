@@ -31,7 +31,7 @@ type CreateModelGatewayManagedRefParams struct {
 	OperationID string
 }
 
-// 登记一个托管对象；序号由 NextModelGatewayManagedRefSeq 在同一事务中取得（同一连接同时只有一个进行中的操作，唯一约束兜底）。
+// 序号在同事务内取自 NextModelGatewayManagedRefSeq（单连接单操作互斥，唯一约束兜底）。
 func (q *Queries) CreateModelGatewayManagedRef(ctx context.Context, arg CreateModelGatewayManagedRefParams) (ModelGatewayManagedRef, error) {
 	row := q.db.QueryRow(ctx, createModelGatewayManagedRef,
 		arg.ID,
@@ -65,7 +65,6 @@ func (q *Queries) CreateModelGatewayManagedRef(ctx context.Context, arg CreateMo
 }
 
 const createModelGatewayOperation = `-- name: CreateModelGatewayOperation :one
-
 INSERT INTO model_gateway_operations (id, tenant_id, provider_id, type, requested_by)
 VALUES ($1, $2, $3, $4, $5)
 RETURNING id, tenant_id, provider_id, type, status, phase, error_code, warnings, requested_by, created_at, started_at, finished_at, updated_at
@@ -79,7 +78,6 @@ type CreateModelGatewayOperationParams struct {
 	RequestedBy pgtype.Text
 }
 
-// 托管轮换推理 Key（plan-model-gateway-plugins.md §6.1.1，PR E.7）：外部连接的异步操作与托管对象。所有查询都带 tenant_id。
 func (q *Queries) CreateModelGatewayOperation(ctx context.Context, arg CreateModelGatewayOperationParams) (ModelGatewayOperation, error) {
 	row := q.db.QueryRow(ctx, createModelGatewayOperation,
 		arg.ID,
@@ -124,7 +122,6 @@ type FinishModelGatewayOperationParams struct {
 	ID         string
 }
 
-// 结束操作（succeeded / failed），只改进行中的操作。
 func (q *Queries) FinishModelGatewayOperation(ctx context.Context, arg FinishModelGatewayOperationParams) (ModelGatewayOperation, error) {
 	row := q.db.QueryRow(ctx, finishModelGatewayOperation,
 		arg.Status,
@@ -162,7 +159,6 @@ type GetActiveModelGatewayOperationParams struct {
 	ProviderID string
 }
 
-// 连接进行中的操作（同一连接同时只有一个）。
 func (q *Queries) GetActiveModelGatewayOperation(ctx context.Context, arg GetActiveModelGatewayOperationParams) (ModelGatewayOperation, error) {
 	row := q.db.QueryRow(ctx, getActiveModelGatewayOperation, arg.TenantID, arg.ProviderID)
 	var i ModelGatewayOperation
@@ -201,7 +197,6 @@ type GetModelGatewayInferenceSecretVersionRow struct {
 	SecretUpdatedAt   pgtype.Timestamptz
 }
 
-// 轮换开始时连接推理密钥的版本（密钥 ID 与最近一次修改的时间）：存入新 Key 时只在它没有变化时写入。
 func (q *Queries) GetModelGatewayInferenceSecretVersion(ctx context.Context, arg GetModelGatewayInferenceSecretVersionParams) (GetModelGatewayInferenceSecretVersionRow, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayInferenceSecretVersion, arg.TenantID, arg.ID)
 	var i GetModelGatewayInferenceSecretVersionRow
@@ -298,7 +293,6 @@ type ListModelGatewayProviderOperationsParams struct {
 	RowLimit   int32
 }
 
-// 连接的操作，最近的在前（游标：created_at、id）。
 func (q *Queries) ListModelGatewayProviderOperations(ctx context.Context, arg ListModelGatewayProviderOperationsParams) ([]ModelGatewayOperation, error) {
 	rows, err := q.db.Query(ctx, listModelGatewayProviderOperations,
 		arg.TenantID,
@@ -421,7 +415,6 @@ type StartModelGatewayOperationParams struct {
 	ID        string
 }
 
-// pending → running（phase rotating）；已经开始或结束的操作不变（0 行）。
 func (q *Queries) StartModelGatewayOperation(ctx context.Context, arg StartModelGatewayOperationParams) (ModelGatewayOperation, error) {
 	row := q.db.QueryRow(ctx, startModelGatewayOperation, arg.StartedAt, arg.TenantID, arg.ID)
 	var i ModelGatewayOperation

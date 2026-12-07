@@ -56,10 +56,7 @@ func NewRuntimeRolloutService(s Store, q *lifecycle.Queue, n *notify.Notifier, r
 	return &RuntimeRolloutService{store: s, queue: q, notifier: n, audit: rec, logger: logger}
 }
 
-type RuntimeRolloutPage struct {
-	Items         []RuntimeRolloutView
-	NextPageToken string
-}
+type RuntimeRolloutPage = Page[RuntimeRolloutView]
 
 type CreateRuntimeRolloutInput struct {
 	Force                                  bool
@@ -96,11 +93,8 @@ func (s *RuntimeRolloutService) Create(ctx context.Context, in CreateRuntimeRoll
 		}
 
 		rv, err := q.GetRuntimeVersion(ctx, in.RuntimeVersionID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("runtime version")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "runtime version")
 		}
 		if rv.Status != domain.RuntimePublished {
 			return invalidArgument("runtime_version_id", errors.New("runtime version must be published"))
@@ -109,11 +103,8 @@ func (s *RuntimeRolloutService) Create(ctx context.Context, in CreateRuntimeRoll
 			ID: ids.New(ids.RuntimeRollout), RuntimeVersionID: rv.ID, Strategy: in.Strategy,
 			CanaryPercent: int32(canaryPercent), FailureThresholdPercent: int32(threshold), CreatedBy: userID, //nolint:gosec // validated 1..100
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "another runtime rollout is active or paused")
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "another runtime rollout is active or paused")
 		}
 		if _, err := setDefaultRuntime(ctx, q, rv, RuntimeVerificationOverride{Force: in.Force, Reason: in.Reason}); err != nil {
 			return err
@@ -134,11 +125,8 @@ func (s *RuntimeRolloutService) Get(ctx context.Context, id string) (RuntimeRoll
 	var out RuntimeRolloutView
 	err := s.platform(ctx, func(q *sqlc.Queries, _ string) error {
 		r, err := q.GetRuntimeRollout(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("runtime rollout")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "runtime rollout")
 		}
 		if out, err = s.view(ctx, q, r); err != nil {
 			return err
@@ -160,7 +148,7 @@ func (s *RuntimeRolloutService) List(ctx context.Context, pageSize int, token st
 			after = cursor.ID
 		}
 		n := pagination.PageSize(pageSize)
-		rows, err := q.ListRuntimeRollouts(ctx, sqlc.ListRuntimeRolloutsParams{AfterID: after, MaxRows: int32(n + 1)}) //nolint:gosec // capped at 200
+		rows, err := q.ListRuntimeRollouts(ctx, sqlc.ListRuntimeRolloutsParams{AfterID: after, MaxRows: pageLimit(n)})
 		if err != nil {
 			return err
 		}
@@ -168,12 +156,9 @@ func (s *RuntimeRolloutService) List(ctx context.Context, pageSize int, token st
 			out.NextPageToken = pagination.Encode(pagination.Cursor{ID: rows[n-1].ID})
 			rows = rows[:n]
 		}
-		for _, r := range rows {
-			v, err := s.view(ctx, q, r)
-			if err != nil {
-				return err
-			}
-			out.Items = append(out.Items, v)
+		out.Items, err = mapRowsErr(rows, func(r sqlc.RuntimeRollout) (RuntimeRolloutView, error) { return s.view(ctx, q, r) })
+		if err != nil {
+			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "listRuntimeRollouts", ResourceType: "runtime_rollout"})
 	})
@@ -184,11 +169,8 @@ func (s *RuntimeRolloutService) Change(ctx context.Context, id, action string, p
 	var out RuntimeRolloutView
 	err := s.platform(ctx, func(q *sqlc.Queries, _ string) error {
 		r, err := q.LockRuntimeRollout(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("runtime rollout")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "runtime rollout")
 		}
 		invalid := func() error { return errs.New(errs.CodeInvalidState, "invalid rollout state or action") }
 		switch action {

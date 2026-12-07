@@ -152,6 +152,16 @@ func TestRuleValidate(t *testing.T) {
 		{"allow local NAT64 /64 metadata", Rule{CIDR: netip.MustParsePrefix("64:ff9b:1::00a9:fea9:fe08:0808/100"), Action: ActionAllow}, false},
 		{"allow local NAT64 public IPv4", Rule{CIDR: netip.MustParsePrefix("64:ff9b:1::0808:0808/128"), Action: ActionAllow}, true},
 		{"allow 6to4 metadata", Rule{CIDR: netip.MustParsePrefix("2002:a9fe:a9fe::/48"), Action: ActionAllow}, false},
+		{"allow SIIT metadata", Rule{CIDR: netip.MustParsePrefix("::ffff:0:a9fe:a9fe/128"), Action: ActionAllow}, false},
+		{"allow SIIT prefix", Rule{CIDR: netip.MustParsePrefix("::ffff:0:0:0/96"), Action: ActionAllow}, false},
+		{"allow SIIT public", Rule{CIDR: netip.MustParsePrefix("::ffff:0:0808:0808/128"), Action: ActionAllow}, true},
+		{"allow Teredo prefix", Rule{CIDR: netip.MustParsePrefix("2001:0000::/32"), Action: ActionAllow}, false},
+		{"allow Teredo server metadata", Rule{CIDR: netip.MustParsePrefix("2001:0000:a9fe:a9fe::f7f7:f7f7/128"), Action: ActionAllow}, false},
+		{"allow Teredo client metadata", Rule{CIDR: netip.MustParsePrefix("2001:0000:0808:0808::5601:5601/128"), Action: ActionAllow}, false},
+		{"allow Teredo /64 with public server covers metadata client", Rule{CIDR: netip.MustParsePrefix("2001:0000:0808:0808::/64"), Action: ActionAllow}, false},
+		{"allow Teredo public server and client", Rule{CIDR: netip.MustParsePrefix("2001:0000:0808:0808::f7f7:f7f7/128"), Action: ActionAllow}, true},
+		{"allow ISATAP metadata", Rule{CIDR: netip.MustParsePrefix("::5efe:169.254.169.254/128"), Action: ActionAllow}, false},
+		{"allow link-local ISATAP metadata", Rule{CIDR: netip.MustParsePrefix("fe80::5efe:169.254.169.254/128"), Action: ActionAllow}, false},
 		{"allow broad mapped metadata", Rule{CIDR: netip.MustParsePrefix("::ffff:0:0/95"), Action: ActionAllow}, false},
 		{"allow NAT64 public IPv4", Rule{CIDR: netip.MustParsePrefix("64:ff9b::0808:0808/128"), Action: ActionAllow}, true},
 		{"allow GCP IPv6 metadata", Rule{CIDR: netip.MustParsePrefix("fd20:ce::254/128"), Action: ActionAllow}, false},
@@ -256,6 +266,19 @@ func TestTransitionPrefixPrivateHelpers(t *testing.T) {
 		{"::10.0.0.0/104", true, false},
 		{"::8.8.8.8/128", false, false},
 		{"::ffff:10.0.0.0/104", true, true},
+		{"::ffff:0:0:0/96", true, false},
+		{"::ffff:0:10.0.0.0/104", true, false},
+		{"::ffff:0:8.8.8.8/128", false, false},
+		{"2001:0000::/32", true, false},
+		{"2001:0000:0808:0808::f7f7:f7f7/128", false, false},
+		{"2001:0000:0a00:0000::f7f7:f7f7/128", true, false},
+		{"2001:0000:0808:0808::f5ff:fffe/128", true, false},
+		{"64:ff9b:1:0001:0002:0300::/128", true, false},
+		{"64:ff9b:1:0000:0001:0203::/128", true, false},
+		{"64:ff9b:1:0000:0000:0102:0300:0000/128", true, false},
+		{"::5efe:10.0.0.0/104", true, false},
+		{"::5efe:8.8.8.8/128", false, false},
+		{"192.0.0.192/32", true, true},
 	} {
 		p := netip.MustParsePrefix(tc.cidr)
 		if got := OverlapsPrivate(p); got != tc.wantOverlap {
@@ -292,5 +315,68 @@ func TestIsMetadataAndAddressAllowedTransitionAndZone(t *testing.T) {
 	}}
 	if p.AddressAllowed(netip.MustParseAddr("2001:db8::1%eth0"), 443, true, now) {
 		t.Fatal("zoned IPv6 address bypassed explicit ActionDeny CIDR rule")
+	}
+}
+
+func TestCounterexampleRegressions(t *testing.T) {
+	// EG-1: IPv4-mapped IPv6 CIDR deny/allow rules match unmapped IPv4 and mapped IPv6 addresses.
+	pMapped := Policy{Rules: []Rule{
+		{CIDR: netip.MustParsePrefix("::ffff:8.8.8.8/128"), Action: ActionDeny, Ports: []uint16{443}},
+		{CIDR: netip.MustParsePrefix("::ffff:10.20.0.0/112"), Action: ActionAllow, Ports: []uint16{22}},
+	}}
+	if pMapped.AddressAllowed(netip.MustParseAddr("8.8.8.8"), 443, true, now) {
+		t.Fatal("EG-1: ::ffff:8.8.8.8/128 deny failed to block 8.8.8.8")
+	}
+	if pMapped.AddressAllowed(netip.MustParseAddr("::ffff:8.8.8.8"), 443, true, now) {
+		t.Fatal("EG-1: ::ffff:8.8.8.8/128 deny failed to block ::ffff:8.8.8.8")
+	}
+	if !pMapped.AddressAllowed(netip.MustParseAddr("10.20.1.5"), 22, false, now) {
+		t.Fatal("EG-1: ::ffff:10.20.0.0/112 allow failed to allow 10.20.1.5")
+	}
+	pSuper := Policy{Rules: []Rule{{CIDR: netip.MustParsePrefix("::ffff:0:0/96"), Action: ActionDeny, Ports: []uint16{443}}}}
+	if pSuper.AddressAllowed(netip.MustParseAddr("8.8.8.8"), 443, true, now) {
+		t.Fatal("EG-1: ::ffff:0:0/96 deny failed to block 8.8.8.8")
+	}
+
+	// EG-3: NormalizeHost must not corrupt IPv6 literals or multi-colon hosts and must strip port before trailing dot.
+	for _, bad := range []string{"2001:db8::1", "fd00:ec2::254", "fe80::1", "example.com:80:evil", "metadata.google.internal:0"} {
+		if got := NormalizeHost(bad); got != "" {
+			t.Errorf("EG-3: NormalizeHost(%q) = %q, want empty", bad, got)
+		}
+	}
+	if got := NormalizeHost("metadata.google.internal.:80"); got != "metadata.google.internal" {
+		t.Errorf("EG-3: NormalizeHost(metadata.google.internal.:80) = %q", got)
+	}
+	if !IsMetadataHost("metadata.google.internal.:80") {
+		t.Error("EG-3: IsMetadataHost(metadata.google.internal.:80) = false, want true")
+	}
+
+	// EG-5: IPv4 deny rules must block IPv6 transition encodings in both AddressAllowed and PlatformAddressAllowed.
+	pDeny := Policy{Rules: []Rule{
+		{CIDR: netip.MustParsePrefix("198.51.100.0/24"), Action: ActionDeny, Ports: []uint16{443}},
+		{Domain: "enroll.corp.test", Action: ActionAllow, Ports: []uint16{8443}, Platform: true},
+		{CIDR: netip.MustParsePrefix("10.66.0.0/16"), Action: ActionDeny, Ports: []uint16{8443}},
+	}}
+	for _, raw := range []string{
+		"64:ff9b::198.51.100.7",
+		"64:ff9b:1::198.51.100.7",
+		"2002:c633:6407::1",
+		"::198.51.100.7",
+		"::ffff:0:198.51.100.7",
+		"2001:0000:c633:6407::f7f7:f7f7",
+		"2001:0000:0808:0808::39cc:9bf8",
+		"::5efe:198.51.100.7",
+	} {
+		if pDeny.AddressAllowed(netip.MustParseAddr(raw), 443, true, now) {
+			t.Errorf("EG-5: IPv4 deny bypassed by transition address %s", raw)
+		}
+	}
+	if pDeny.PlatformAddressAllowed("enroll.corp.test", netip.MustParseAddr("64:ff9b::10.66.1.1"), 8443, now) {
+		t.Error("EG-5: PlatformAddressAllowed bypassed IPv4 deny via NAT64")
+	}
+
+	// EG-6: Oracle metadata 192.0.0.192 must satisfy IsMetadata => IsPrivate.
+	if !IsPrivate(netip.MustParseAddr("192.0.0.192")) {
+		t.Error("EG-6: IsPrivate(192.0.0.192) = false, want true")
 	}
 }

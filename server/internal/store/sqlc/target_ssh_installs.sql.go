@@ -93,7 +93,6 @@ WHERE status IN ('pending', 'running') AND updated_at < $1
 `
 
 // scope: platform 定期把超时的 SSH 安装标为失败。
-// 控制面重启等原因中断、超过时限仍未结束的安装标记为失败（并删除不保留的凭据）。
 func (q *Queries) FailStaleSSHInstalls(ctx context.Context, before pgtype.Timestamptz) error {
 	_, err := q.db.Exec(ctx, failStaleSSHInstalls, before)
 	return err
@@ -114,7 +113,6 @@ type FinishSSHInstallParams struct {
 	ID       string
 }
 
-// 结束安装：不保留凭据时同时删除密文。
 func (q *Queries) FinishSSHInstall(ctx context.Context, arg FinishSSHInstallParams) error {
 	_, err := q.db.Exec(ctx, finishSSHInstall,
 		arg.Status,
@@ -174,7 +172,6 @@ type LatestSSHInstallFingerprintParams struct {
 	Port     int32
 }
 
-// 同一目标同一主机最近记录的主机密钥指纹（重装时校验）。
 func (q *Queries) LatestSSHInstallFingerprint(ctx context.Context, arg LatestSSHInstallFingerprintParams) (string, error) {
 	row := q.db.QueryRow(ctx, latestSSHInstallFingerprint,
 		arg.TenantID,

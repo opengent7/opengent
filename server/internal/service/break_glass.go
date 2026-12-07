@@ -21,7 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -71,10 +70,7 @@ type BreakGlassFilter struct {
 	InstanceID, Status string
 }
 
-type BreakGlassPage struct {
-	Items         []BreakGlassGrantView
-	NextPageToken string
-}
+type BreakGlassPage = Page[BreakGlassGrantView]
 
 type pendingNotice struct {
 	to, locale, key string
@@ -108,11 +104,8 @@ func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req d
 	now := s.clock.Now()
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("instance")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "instance")
 		}
 		admin, err := instanceAccess(ctx, q, inst, p)
 		if err != nil {
@@ -140,11 +133,8 @@ func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req d
 			ApprovalDeadline: timePtrTS(deadline), ActivatedAt: timePtrTS(activated), ExpiresAt: timePtrTS(expires),
 			Kind: domain.GrantKindBreakGlass,
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "you already have a pending or active break-glass grant on this instance")
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "you already have a pending or active break-glass grant on this instance")
 		}
 		key := "break_glass_granted"
 		if status == domain.BreakGlassPending {
@@ -213,15 +203,10 @@ func (s *BreakGlassService) List(ctx context.Context, f BreakGlassFilter, pageSi
 	default:
 		return nil, invalidArgument("status", errors.New("unknown status"))
 	}
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	at, id, err := cursorArgs(cur)
+	at, id, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -235,24 +220,15 @@ func (s *BreakGlassService) List(ctx context.Context, f BreakGlassFilter, pageSi
 		rows, err = q.ListBreakGlassGrants(ctx, sqlc.ListBreakGlassGrantsParams{
 			TenantID: sc.TenantID, All: v.all, UserID: p.UserID, ManagedProjectIds: v.managed,
 			InstanceID: optText(f.InstanceID), Status: optText(f.Status), Kind: optText(f.Kind), BeforeCreatedAt: at, BeforeID: id,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			PageLimit: pageLimit(size),
 		})
 		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list break-glass grants: %w", err)
 	}
-	page := &BreakGlassPage{}
-	if len(rows) > size {
-		rows = rows[:size]
-		last := rows[size-1]
-		page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
-	}
-	page.Items = make([]BreakGlassGrantView, 0, len(rows))
-	for _, g := range rows {
-		page.Items = append(page.Items, newBreakGlassGrantView(g))
-	}
-	return page, nil
+	page := buildPage(rows, size, func(g sqlc.BreakGlassGrant) (time.Time, string) { return g.CreatedAt.Time, g.ID }, newBreakGlassGrantView)
+	return &page, nil
 }
 
 func (s *BreakGlassService) Get(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
@@ -282,11 +258,8 @@ func (s *BreakGlassService) load(ctx context.Context, q *sqlc.Queries, tenantID,
 	} else {
 		g, err = q.GetBreakGlassGrant(ctx, sqlc.GetBreakGlassGrantParams{TenantID: tenantID, ID: grantID})
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return g, errs.NotFound("break-glass grant")
-	}
 	if err != nil {
-		return g, err
+		return g, notFoundOr(err, "break-glass grant")
 	}
 	v, err := s.visibility(ctx, q, tenantID, p)
 	if err != nil {
@@ -430,6 +403,37 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string) (*Conne
 		}
 		if inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: g.InstanceID}); err != nil {
 			return err
+		}
+		if g.OwnerID != inst.OwnerID {
+			return errs.New(errs.CodePermissionDenied, "the grant is no longer valid after instance transfer")
+		}
+		proj, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: inst.ProjectID})
+		if err != nil {
+			return notFoundOr(err, "project")
+		}
+		if err := projectActive(proj); err != nil {
+			return err
+		}
+		if g.Kind == domain.GrantKindShare {
+			if _, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: sc.TenantID, ProjectID: inst.ProjectID, UserID: p.UserID,
+			}); errors.Is(err, pgx.ErrNoRows) {
+				return errs.New(errs.CodePermissionDenied, "you are no longer a member of the instance's project")
+			} else if err != nil {
+				return err
+			}
+		} else {
+			admin, err := instanceAccess(ctx, q, inst, p)
+			if err != nil {
+				var e *errs.Error
+				if errors.As(err, &e) && (e.Code == errs.CodeNotFound || e.Code == errs.CodePermissionDenied) {
+					return errs.New(errs.CodePermissionDenied, "only tenant admins and project admins can use break-glass access")
+				}
+				return err
+			}
+			if !admin {
+				return errs.New(errs.CodePermissionDenied, "only tenant admins and project admins can use break-glass access")
+			}
 		}
 		if inst.State == string(domain.StateHibernated) {
 			return nil

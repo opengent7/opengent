@@ -2,7 +2,7 @@
 
 const HEX = /^#([0-9a-f]{6})$/i;
 
-export const MIN_BRAND_CONTRAST = 3;
+const MIN_BRAND_CONTRAST = 3;
 
 type RGB = [number, number, number];
 
@@ -18,7 +18,7 @@ function channel(c: number): number {
   return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
 }
 
-export function luminance([r, g, b]: RGB): number {
+function luminance([r, g, b]: RGB): number {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 }
 

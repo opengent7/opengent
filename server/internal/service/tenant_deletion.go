@@ -52,11 +52,8 @@ func NewTenantDeletionService(s Store, rec *audit.Recorder, c clock.Clock, q *li
 }
 
 func (s *TenantDeletionService) RequestDeletion(ctx context.Context, confirmSlug, reason string) (*TenantView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantUpdate)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TenantUpdate); err != nil {
 		return nil, err
 	}
 	reason = strings.TrimSpace(reason)
@@ -68,7 +65,7 @@ func (s *TenantDeletionService) RequestDeletion(ctx context.Context, confirmSlug
 		v     *TenantView
 		mails []pendingNotice
 	)
-	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		t, err := q.GetTenant(ctx, sc.TenantID)
 		if err != nil {
 			return err
@@ -106,11 +103,8 @@ func (s *TenantDeletionService) RequestDeletion(ctx context.Context, confirmSlug
 }
 
 func (s *TenantDeletionService) Restore(ctx context.Context) (*TenantView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.TenantCancelDeletion)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TenantCancelDeletion); err != nil {
 		return nil, err
 	}
 	now := s.clock.Now()
@@ -118,7 +112,7 @@ func (s *TenantDeletionService) Restore(ctx context.Context) (*TenantView, error
 		v     *TenantView
 		mails []pendingNotice
 	)
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		current, err := q.GetTenant(ctx, sc.TenantID)
 		if err != nil {
 			return err
@@ -127,11 +121,8 @@ func (s *TenantDeletionService) Restore(ctx context.Context) (*TenantView, error
 			return err
 		}
 		t, err := q.RestoreDeletingTenant(ctx, sqlc.RestoreDeletingTenantParams{ID: sc.TenantID, Now: ts(now)})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.New(errs.CodeInvalidState, "tenant deletion grace period has ended")
-		}
 		if err != nil {
-			return err
+			return notFoundOrCode(err, errs.CodeInvalidState, "tenant deletion grace period has ended")
 		}
 		if mails, err = s.notifyAdmins(ctx, q, t, "tenant_deletion_cancelled", now); err != nil {
 			return err

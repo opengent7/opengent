@@ -120,6 +120,11 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 		raw = b
 	}
 	backoff := 400 * time.Millisecond
+	minRateLimitWait := 500 * time.Millisecond
+	if d.retryBackoff > 0 {
+		backoff = d.retryBackoff
+		minRateLimitWait = d.retryBackoff
+	}
 	for attempt := 0; ; attempt++ {
 		resp, err := d.send(ctx, t, method, path, q, raw, "application/json")
 		if err != nil {
@@ -142,7 +147,7 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 		var wait time.Duration
 		switch {
 		case resp.StatusCode == http.StatusTooManyRequests && attempt < 3 && e.RetryAfter <= maxRetryAfter:
-			wait = max(e.RetryAfter, 500*time.Millisecond)
+			wait = max(e.RetryAfter, minRateLimitWait)
 		case resp.StatusCode >= 500 && attempt < 2 && (method == http.MethodGet || method == http.MethodDelete):
 			wait, backoff = backoff, backoff*2
 		default:

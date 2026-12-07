@@ -2,10 +2,13 @@ package domain
 
 import (
 	"errors"
+	"net/netip"
 	"slices"
 	"strconv"
 	"testing"
 	"time"
+
+	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
 func TestEgressRuleNormalize(t *testing.T) {
@@ -19,6 +22,12 @@ func TestEgressRuleNormalize(t *testing.T) {
 		{"wildcard", EgressRule{Domain: "*.github.com", Action: "allow", Ports: []int32{443, 443, 22}}, EgressRule{Domain: "*.github.com", Action: "allow", Ports: []int32{22, 443}}, nil},
 		{"cidr masked", EgressRule{CIDR: "10.1.2.3/16", Action: "allow", Ports: []int32{5432}}, EgressRule{CIDR: "10.1.0.0/16", Action: "allow", Ports: []int32{5432}}, nil},
 		{"single ip", EgressRule{CIDR: "203.0.113.9", Action: "deny"}, EgressRule{CIDR: "203.0.113.9/32", Action: "deny"}, nil},
+		{"v4-mapped deny canonicalized", EgressRule{CIDR: "::ffff:8.8.8.8/128", Action: "deny"}, EgressRule{CIDR: "8.8.8.8/32", Action: "deny"}, nil},
+		{"v4-mapped single ip canonicalized", EgressRule{CIDR: "::ffff:8.8.8.8", Action: "deny"}, EgressRule{CIDR: "8.8.8.8/32", Action: "deny"}, nil},
+		{"v4-mapped /96 deny canonicalized", EgressRule{CIDR: "::ffff:0:0/96", Action: "deny"}, EgressRule{CIDR: "0.0.0.0/0", Action: "deny"}, nil},
+		{"v4-mapped /96 allow metadata", EgressRule{CIDR: "::ffff:0:0/96", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
+		{"v4-mapped /95 allow metadata", EgressRule{CIDR: "::ffff:0:0/95", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
+		{"v4-mapped private allow canonicalized", EgressRule{CIDR: "::ffff:10.1.2.3/104", Action: "allow"}, EgressRule{CIDR: "10.0.0.0/8", Action: "allow"}, nil},
 		{"metadata allow", EgressRule{CIDR: "169.254.169.254/32", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
 		{"Oracle metadata allow", EgressRule{CIDR: "192.0.0.192", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
 		{"mapped Oracle metadata allow", EgressRule{CIDR: "::ffff:192.0.0.192/128", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
@@ -45,6 +54,83 @@ func TestEgressRuleNormalize(t *testing.T) {
 	}
 	if !(EgressRule{CIDR: "10.0.0.0/8", Action: "allow"}).Private() || (EgressRule{CIDR: "203.0.113.0/24", Action: "allow"}).Private() {
 		t.Error("Private")
+	}
+}
+
+func TestEgressRulePrivateEquivalence(t *testing.T) {
+	// Verify EgressRule.Private() <=> OverlapsPrivate(P) for every valid allow CIDR rule,
+	// and Private() == false for invalid/metadata/deny/domain rules.
+	cidrs := []string{
+		"10.0.0.0/8", "10.1.2.3/16", "172.0.0.0/11", "172.0.0.0/12", "172.16.0.0/12", "172.32.0.0/12",
+		"192.128.0.0/9", "192.168.0.0/16", "192.0.0.0/24", "192.0.0.192/32", "169.254.0.0/16",
+		"100.64.0.0/10", "100.64.0.0/16", "127.0.0.0/8", "126.0.0.0/7", "8.0.0.0/6", "2.0.0.0/7",
+		"0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4", "203.0.113.0/24", "8.8.8.8/32",
+		"::ffff:10.0.0.0/104", "::ffff:172.0.0.0/107", "::ffff:8.8.8.8/128", "::ffff:0:0/96", "::ffff:0:0/95",
+		"64:ff9b::172.0.0.0/107", "64:ff9b::10.0.0.0/104", "64:ff9b::8.8.8.8/128",
+		"64:ff9b:1:0001:0002:0300::/128", "64:ff9b:1::0808:0808/128", "64:ff9b:1:0808:0008:0800::/128",
+		"2002:ac00::/27", "2002:0a00::/24", "2002:0808:0808::/48",
+		"::ffff:0:ac00:0/107", "::ffff:0:0808:0808/128",
+		"2001:0000:0808:0808::53e0:0000/107", "2001:0000:0808:0808::f7f7:f7f7/128",
+		"::5efe:10.0.0.0/104", "::5efe:8.8.8.8/128",
+		"fc00::/8", "fd01::/16", "fe00::/8", "fe00::/9", "fe80::/10", "fea0::/11", "ff00::/8",
+		"2001:db8::/32", "2001:db8::1/128",
+	}
+	// Exhaustive IPv4 /8 sweep + ancestor sweeps around private & transition boundaries.
+	var sweep []string
+	sweep = append(sweep, cidrs...)
+	for i := range 256 {
+		sweep = append(sweep, netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(i), 0, 0, 0}), 8).String())
+	}
+	for _, a := range []string{
+		"10.0.0.0", "172.16.0.0", "192.168.0.0", "100.64.0.0", "127.0.0.1", "0.0.0.0",
+		"224.0.0.0", "240.0.0.0", "203.0.113.9",
+		"::ffff:172.16.0.0", "64:ff9b::172.16.0.0", "2002:ac10::1",
+		"::ffff:0:172.16.0.0", "2001:0000:0808:0808::53ef:ffff", "::5efe:172.16.0.0",
+		"fc00::", "fea0::", "2001:db8::1",
+	} {
+		addr := netip.MustParseAddr(a)
+		minBits := 0
+		if addr.Is6() {
+			minBits = max(0, addr.BitLen()-40)
+		}
+		for bits := minBits; bits <= addr.BitLen(); bits++ {
+			sweep = append(sweep, netip.PrefixFrom(addr, bits).Masked().String())
+		}
+	}
+	for _, raw := range sweep {
+		r := EgressRule{CIDR: raw, Action: egress.ActionAllow}
+		p, err := r.Proxy()
+		got := r.Private()
+		if err != nil {
+			if got {
+				t.Errorf("invalid allow CIDR %s: Private() = true, want false", raw)
+			}
+			continue
+		}
+		want := egress.OverlapsPrivate(p.CIDR)
+		if got != want {
+			t.Errorf("EgressRule{CIDR: %q}.Private() = %v, OverlapsPrivate(%s) = %v", raw, got, p.CIDR, want)
+		}
+		// Deny rules must always report Private() == false.
+		if (EgressRule{CIDR: raw, Action: egress.ActionDeny}).Private() {
+			t.Errorf("deny CIDR %s must report Private() = false", raw)
+		}
+	}
+	// Spot-check EG-2 supernets explicitly.
+	for _, raw := range []string{"172.0.0.0/11", "192.128.0.0/9", "64:ff9b::172.0.0.0/107", "::ffff:172.0.0.0/107", "2002:ac00::/27"} {
+		if !(EgressRule{CIDR: raw, Action: egress.ActionAllow}).Private() {
+			t.Errorf("EG-2: %s must report Private() = true", raw)
+		}
+	}
+	// CoveredBy must also canonicalize IPv4-mapped CIDRs.
+	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	allows := []EgressRule{{CIDR: "10.20.0.0/16", Action: egress.ActionAllow, Ports: []int32{5432}}}
+	if !(EgressRule{CIDR: "::ffff:10.20.3.0/120", Action: egress.ActionAllow, Ports: []int32{5432}}).CoveredBy(allows, now) {
+		t.Error("EG-1: CoveredBy failed for IPv4-mapped child CIDR")
+	}
+	mappedAllows := []EgressRule{{CIDR: "::ffff:10.20.0.0/112", Action: egress.ActionAllow, Ports: []int32{5432}}}
+	if !(EgressRule{CIDR: "10.20.3.0/24", Action: egress.ActionAllow, Ports: []int32{5432}}).CoveredBy(mappedAllows, now) {
+		t.Error("EG-1: CoveredBy failed for IPv4-mapped parent CIDR")
 	}
 }
 

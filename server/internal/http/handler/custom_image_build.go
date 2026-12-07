@@ -16,8 +16,6 @@ import (
 
 const buildLogPollInterval = time.Second
 
-func intPtr(v int) *int { return &v }
-
 func (a *API) CancelCustomImageBuild(ctx context.Context, req gen.CancelCustomImageBuildRequestObject) (gen.CancelCustomImageBuildResponseObject, error) {
 	v, err := a.CustomImages.CancelBuild(ctx, req.Build)
 	if err != nil {

@@ -1,5 +1,3 @@
--- 模型网关路由组：草稿、有序成员与不可变发布版本（M6 L 阶段 1，plan-model-gateway-plugins.md §5.2）。
-
 -- name: ListModelRouteGroups :many
 SELECT * FROM model_route_groups
 WHERE tenant_id = sqlc.arg('tenant_id')
@@ -15,7 +13,6 @@ SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2;
 SELECT current_setting('lock_timeout')::text AS raw_setting;
 
 -- name: SetLocalLockTimeout :exec
--- 在当前事务内设置事务级 PostgreSQL lock_timeout（接受如 '80ms'、'0' 等配置值，D-125）。
 SELECT set_config('lock_timeout', sqlc.arg('setting')::text, true);
 
 -- name: LockModelRouteGroup :exec
@@ -37,7 +34,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 RETURNING *;
 
 -- name: UpdateModelRouteGroupDraft :one
--- 修改草稿或状态并递增 draft_version；expected_version 为空时不校验（发布另有严格校验）。
 UPDATE model_route_groups
 SET name = coalesce(sqlc.narg('name'), name),
     model_slug = coalesce(sqlc.narg('model_slug'), model_slug),
@@ -66,7 +62,6 @@ RETURNING *;
 
 -- name: PublishModelRouteGroup :one
 -- 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
--- published_draft_version 记录发布后的 draft_version，供前端判断是否还有未发布的草稿改动。
 UPDATE model_route_groups
 SET published_revision_id = sqlc.arg('revision_id'),
     published_at = sqlc.arg('published_at'),
@@ -101,7 +96,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
 -- name: ListModelRouteRevisions :many
--- 按版本号从新到旧；游标为上一页最后一个版本号。
 SELECT * FROM model_route_revisions
 WHERE tenant_id = sqlc.arg('tenant_id') AND route_group_id = sqlc.arg('route_group_id')
   AND (sqlc.narg('before_revision_no')::integer IS NULL OR revision_no < sqlc.narg('before_revision_no')::integer)
@@ -111,32 +105,27 @@ ORDER BY revision_no DESC LIMIT sqlc.arg('page_limit');
 SELECT * FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2 AND id = $3;
 
 -- name: GetPublishedModelRoute :one
--- 模型网关按请求的模型 slug 读取已发布路由组的当前发布版本（只读不可变快照，不读草稿）。
 SELECT g.id AS route_group_id, g.allowed_project_ids, r.id AS revision_id, r.strategy_snapshot, r.members_snapshot
 FROM model_route_groups g
 JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
 WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slug') AND g.status = 'published';
 
 -- name: ListModelRouteProviders :many
--- 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
 SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
        p.inference_base_url, p.status, p.updated_at,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
-       -- dedicated 级别的隔离条件（PR E.5）：平台开关与租户确认
        (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
        coalesce((SELECT g.allow_dedicated_management FROM model_gateway_plugins g WHERE g.plugin_key = p.plugin_key), false)::boolean AS dedicated_allowed
 FROM model_gateway_providers p
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = ANY(sqlc.arg('provider_ids')::text[]);
 
 -- name: ListModelRouteCatalogEntries :many
--- 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 与 context_tokens 用于计价与策略调度。
 SELECT id, provider_id, backend_model, backend_route_ref, protocols, context_tokens, price_snapshot
 FROM model_catalog_entries
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[]) AND enabled;
 
 -- name: ListModelRouteAccounts :many
--- 路由成员连接下启用的、有上游凭据的账户及其调度限制（为空时用配置的默认值），按连接中的创建顺序。
 SELECT id, provider_id, max_concurrency, max_rpm
 FROM model_gateway_accounts
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[])
@@ -144,14 +133,12 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider
 ORDER BY provider_id, created_at, id;
 
 -- name: ListModelRouteAccountsForHealth :many
--- 路由组实时健康面板读取引用连接下全部账户的标签、状态、是否已配置凭据与调度限制（不含密钥，仅按租户过滤，D-125）。
 SELECT id, provider_id, account_label, status, (secret_id IS NOT NULL)::boolean AS has_credential, max_concurrency, max_rpm
 FROM model_gateway_accounts
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[])
 ORDER BY provider_id, created_at, id;
 
 -- name: GetModelGatewayAccountCredential :one
--- 一次尝试使用的账户凭据：账户与连接都启用，密钥用途是 upstream_credential（只在 Gateway 内存中解密）。
 SELECT s.id AS secret_id, s.value_enc, p.updated_at
 FROM model_gateway_accounts a
 JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
@@ -160,7 +147,6 @@ WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.provider_id = sqlc.arg('provider
   AND a.status = 'active' AND p.status = 'active' AND s.purpose = 'upstream_credential';
 
 -- name: GetModelGatewayConnectionCredential :one
--- 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
 SELECT s.id AS secret_id, s.value_enc, p.updated_at
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.inference_secret_id
@@ -168,8 +154,6 @@ WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')
   AND p.provider_kind = 'external_connector' AND p.status = 'active' AND s.purpose = 'backend_inference';
 
 -- name: GetModelGatewayManagementCredential :one
--- 外部连接的管理凭据与管理地址（只供 Gateway 管理端点的 self / dedicated 级别读取使用，`/m/` 从不调用）：连接启用，密钥用途是
--- backend_management，只在 Gateway 内存中解密。
 SELECT s.id AS secret_id, s.value_enc, p.management_base_url, p.external_scope_ref
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
@@ -177,8 +161,7 @@ WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')
   AND p.provider_kind = 'external_connector' AND p.status = 'active' AND s.purpose = 'backend_management';
 
 -- name: GetModelGatewayCleanupCredential :one
--- 同 GetModelGatewayManagementCredential，但连接可以是停用的：只供删除连接前删除 OpenGent 新建的 Key（tokens.cleanup）使用——控制面在删除
--- Key 之前先停用连接（第 331 项）。
+-- 允许停用状态：供删除连接前清理托管 Key 使用（停用先于清理）。
 SELECT s.id AS secret_id, s.value_enc, p.management_base_url, p.external_scope_ref
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id

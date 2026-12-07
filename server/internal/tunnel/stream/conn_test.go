@@ -61,47 +61,50 @@ func within(t *testing.T, d time.Duration, what string, fn func()) {
 }
 
 func TestCloseIsBoundedWhileWriteIsBlocked(t *testing.T) {
-	s := newStuck()
-	aborted := make(chan struct{})
-	c := NewConn("s1", s, func() { close(aborted); s.cancel() }, nil)
+	synctest.Test(t, func(t *testing.T) {
+		s := newStuck()
+		aborted := make(chan struct{})
+		c := NewConn("s1", s, func() { close(aborted); s.cancel() }, nil)
 
-	writeErr := make(chan error, 1)
-	go func() {
-		_, err := c.Write([]byte("blocked by flow control"))
-		writeErr <- err
-	}()
-	time.Sleep(50 * time.Millisecond)
+		writeErr := make(chan error, 1)
+		go func() {
+			_, err := c.Write([]byte("blocked by flow control"))
+			writeErr <- err
+		}()
+		synctest.Wait()
 
-	within(t, finTimeout+time.Second, "Close", func() { _ = c.Close() })
-	select {
-	case <-aborted:
-	case <-time.After(time.Second):
-		t.Fatal("Close must abort the stream when fin cannot be sent")
-	}
-	select {
-	case err := <-writeErr:
-		if !errors.Is(err, net.ErrClosed) {
-			t.Fatalf("blocked Write must fail with net.ErrClosed, got %v", err)
+		within(t, finTimeout+time.Second, "Close", func() { _ = c.Close() })
+		select {
+		case <-aborted:
+		case <-time.After(time.Second):
+			t.Fatal("Close must abort the stream when fin cannot be sent")
 		}
-	case <-time.After(time.Second):
-		t.Fatal("blocked Write was not released")
-	}
-	if _, err := c.Write([]byte("x")); !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("Write after Close: %v", err)
-	}
-	_ = c.Close()
+		select {
+		case err := <-writeErr:
+			if !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("blocked Write must fail with net.ErrClosed, got %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("blocked Write was not released")
+		}
+		if _, err := c.Write([]byte("x")); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("Write after Close: %v", err)
+		}
+		_ = c.Close()
+	})
 }
 
 func TestCloseIsBoundedWhileFinIsBlocked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		grace := currentDrainGrace()
 		s := newStuck()
 		defer s.cancel()
 		aborted := make(chan struct{})
 		c := NewConn("blocked-fin", s, func() { close(aborted) }, nil)
 		start := time.Now()
-		within(t, drainGrace+time.Second, "Close with a blocked fin", func() { _ = c.Close() })
-		if elapsed := time.Since(start); elapsed != drainGrace {
-			t.Fatalf("blocked fin budget: got %v, want %v", elapsed, drainGrace)
+		within(t, grace+time.Second, "Close with a blocked fin", func() { _ = c.Close() })
+		if elapsed := time.Since(start); elapsed != grace {
+			t.Fatalf("blocked fin budget: got %v, want %v", elapsed, grace)
 		}
 		select {
 		case <-aborted:
@@ -118,6 +121,7 @@ func TestCloseIsBoundedWhileFinIsBlocked(t *testing.T) {
 
 func TestCloseWaitsForSlowFinAfterWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		grace := currentDrainGrace()
 		s := newStuck()
 		defer s.cancel()
 		s.sends = make(chan *tunnelv1.DataFrame, 1)
@@ -142,7 +146,7 @@ func TestCloseWaitsForSlowFinAfterWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		time.Sleep(drainGrace - finTimeout/4)
+		time.Sleep(grace - finTimeout/4)
 		synctest.Wait()
 		select {
 		case <-closeDone:
@@ -189,6 +193,8 @@ func TestStreamCancellationUnblocksClose(t *testing.T) {
 }
 
 func TestCloseSendsFinAndDrainsGracefully(t *testing.T) {
+	t.Cleanup(SetDrainGraceForTest(50 * time.Millisecond))
+	grace := currentDrainGrace()
 	s := newStuck()
 	s.sends = make(chan *tunnelv1.DataFrame, 4)
 	aborted := make(chan struct{})
@@ -204,11 +210,11 @@ func TestCloseSendsFinAndDrainsGracefully(t *testing.T) {
 	select {
 	case <-aborted:
 		t.Fatal("after a successful fin the stream is aborted only after the drain grace")
-	case <-time.After(drainGrace / 2):
+	case <-time.After(grace / 2):
 	}
 	select {
 	case <-aborted:
-	case <-time.After(drainGrace * 2):
+	case <-time.After(grace * 4):
 		t.Fatal("stream must be released after the drain grace")
 	}
 }
@@ -216,7 +222,7 @@ func TestCloseSendsFinAndDrainsGracefully(t *testing.T) {
 func TestReadDeadline(t *testing.T) {
 	s := newStuck()
 	c := NewConn("s3", s, s.cancel, nil)
-	_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	_ = c.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
 	var err error
 	within(t, time.Second, "Read with a deadline", func() { _, err = c.Read(make([]byte, 8)) })
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
@@ -227,7 +233,7 @@ func TestReadDeadline(t *testing.T) {
 func TestWriteDeadline(t *testing.T) {
 	s := newStuck()
 	c := NewConn("s4", s, s.cancel, nil)
-	_ = c.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+	_ = c.SetWriteDeadline(time.Now().Add(20 * time.Millisecond))
 	var err error
 	within(t, time.Second, "Write with a deadline", func() { _, err = c.Write([]byte("x")) })
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
@@ -238,9 +244,9 @@ func TestWriteDeadline(t *testing.T) {
 func TestDeadlineCanBeCleared(t *testing.T) {
 	s := newStuck()
 	c := NewConn("s5", s, s.cancel, nil)
-	_ = c.SetDeadline(time.Now().Add(100 * time.Millisecond))
+	_ = c.SetDeadline(time.Now().Add(20 * time.Millisecond))
 	_ = c.SetDeadline(time.Time{})
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
 	s.recv <- &tunnelv1.DataFrame{Data: []byte("ok"), Fin: true}
 	buf := make([]byte, 2)
 	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "ok" {
@@ -251,7 +257,7 @@ func TestDeadlineCanBeCleared(t *testing.T) {
 func TestStreamCancellationUnblocksRead(t *testing.T) {
 	s := newStuck()
 	c := NewConn("s6", s, s.cancel, nil)
-	go func() { time.Sleep(50 * time.Millisecond); s.cancel() }()
+	go func() { time.Sleep(15 * time.Millisecond); s.cancel() }()
 	var err error
 	within(t, time.Second, "Read after cancellation", func() { _, err = c.Read(make([]byte, 8)) })
 	if err == nil {

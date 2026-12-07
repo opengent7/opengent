@@ -124,11 +124,8 @@ type EventStream struct {
 }
 
 func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*EventStream, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
 		return nil, err
 	}
 	var last int64

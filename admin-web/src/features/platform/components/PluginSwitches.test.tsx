@@ -1,4 +1,3 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
@@ -11,6 +10,7 @@ import {
   PluginIntegrityAlert,
   PluginTenantDefaultField,
 } from "~/features/platform/components/PluginSwitches";
+import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -24,11 +24,8 @@ const PLUGIN = {
   updated_at: "2026-10-24T08:00:00Z",
 } as unknown as PlatformPlugin;
 
-function wrap(node: React.ReactNode) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+function wrap(node: React.ReactElement) {
+  return renderWithQueryClient(node);
 }
 
 it("falls back to the built-in default for servers that don't report it", () => {
@@ -89,10 +86,8 @@ it("turns dedicated management on directly and asks before turning it off", asyn
   const set = vi
     .spyOn(api.modelGatewayPlugins, "setDedicatedManagement")
     .mockResolvedValue(EXTERNAL_DEDICATED);
-  const { rerender } = render(
-    <QueryClientProvider client={new QueryClient()}>
-      <PluginDedicatedManagementField plugin={EXTERNAL_DEDICATED} name="CLIProxyAPI" />
-    </QueryClientProvider>,
+  const { rerender } = renderWithQueryClient(
+    <PluginDedicatedManagementField plugin={EXTERNAL_DEDICATED} name="CLIProxyAPI" />,
   );
   const toggle = screen.getByRole("switch", { name: "允许专属管理" });
   expect(toggle).not.toBeChecked();
@@ -106,16 +101,14 @@ it("turns dedicated management on directly and asks before turning it off", asyn
     }),
   );
   rerender(
-    <QueryClientProvider client={new QueryClient()}>
-      <PluginDedicatedManagementField
-        plugin={{
-          ...EXTERNAL_DEDICATED,
-          allow_dedicated_management: true,
-          dedicated_connections: 2,
-        }}
-        name="CLIProxyAPI"
-      />
-    </QueryClientProvider>,
+    <PluginDedicatedManagementField
+      plugin={{
+        ...EXTERNAL_DEDICATED,
+        allow_dedicated_management: true,
+        dedicated_connections: 2,
+      }}
+      name="CLIProxyAPI"
+    />,
   );
   await user.click(screen.getByRole("switch", { name: "允许专属管理" }));
   expect(await screen.findByRole("alertdialog")).toHaveTextContent(

@@ -154,7 +154,6 @@ RETURNING id, tenant_id, project_id, instance_id, owner_id, requester_id, reason
 `
 
 // scope: platform 定期把过期的受控访问授权标为过期。
-// 回收（平台作用域）：生效中已到期的改为 expired；等待审批已超时的改为 denied（自动拒绝）。
 func (q *Queries) ExpireBreakGlassGrants(ctx context.Context, now pgtype.Timestamptz) ([]BreakGlassGrant, error) {
 	rows, err := q.db.Query(ctx, expireBreakGlassGrants, now)
 	if err != nil {
@@ -215,7 +214,6 @@ type GetActiveBreakGlassGrantParams struct {
 	Now         pgtype.Timestamptz
 }
 
-// Gateway 授权：申请人持有该实例生效中且未到期的授权；只读分享另要求被分享人仍是该项目的成员。
 func (q *Queries) GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error) {
 	row := q.db.QueryRow(ctx, getActiveBreakGlassGrant,
 		arg.TenantID,
@@ -340,7 +338,6 @@ type ListActiveTenantMemberContactsRow struct {
 	Locale pgtype.Text
 }
 
-// 租户全体有效成员（不含服务账号），用于全员通知。
 func (q *Queries) ListActiveTenantMemberContacts(ctx context.Context, tenantID string) ([]ListActiveTenantMemberContactsRow, error) {
 	rows, err := q.db.Query(ctx, listActiveTenantMemberContacts, tenantID)
 	if err != nil {
@@ -389,7 +386,6 @@ type ListBreakGlassGrantsParams struct {
 	PageLimit         int32
 }
 
-// 可见范围：all 为真时全部（租户管理员）；否则为申请人或所有者是本人、或实例在所管理的项目中的授权。
 func (q *Queries) ListBreakGlassGrants(ctx context.Context, arg ListBreakGlassGrantsParams) ([]BreakGlassGrant, error) {
 	rows, err := q.db.Query(ctx, listBreakGlassGrants,
 		arg.TenantID,
@@ -452,7 +448,6 @@ LIMIT 100
 `
 
 // scope: platform 定期找出需要吊销会话的受控访问授权。
-// 已结束（到期、吊销）但还没有请求实例吊销会话的授权（平台作用域）。
 func (q *Queries) ListBreakGlassSessionsToRevoke(ctx context.Context) ([]BreakGlassGrant, error) {
 	rows, err := q.db.Query(ctx, listBreakGlassSessionsToRevoke)
 	if err != nil {

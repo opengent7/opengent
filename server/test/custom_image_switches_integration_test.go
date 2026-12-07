@@ -432,7 +432,7 @@ func TestImageSwitchesInstances(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/custom-images/"+img+":publish", map[string]any{"revision": 2, "rollout": "when_idle"}, bearer(w.adminA), hA), http.StatusOK, "")
 	require.Equal(t, map[string]any{"custom_image_id": img, "when_idle": true}, lp.instance(w.memberA, id).body["pending_image"])
 	setActive := func(at *time.Time) {
-		f.exec(`UPDATE agent_instances SET last_active_at = $2 WHERE id = $1`, id, at)
+		f.exec(`UPDATE agent_instances SET last_active_at = $2, state_changed_at = COALESCE($2, state_changed_at) WHERE id = $1`, id, at)
 	}
 	now := time.Now().UTC()
 	setActive(&now)

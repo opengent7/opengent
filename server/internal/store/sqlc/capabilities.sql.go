@@ -146,7 +146,7 @@ type ClearInstanceCapabilityPlatformRestartedParams struct {
 	ID       string
 }
 
-// 自动能力重启在停机前因活跃回合或排空未收敛而延期时清空未执行的重启计时，避免消耗 24 小时冷却额度（D-126）。
+// 自动能力重启因活跃回合或排空未收敛而延期时清空未执行的重启计时，避免消耗 24 小时冷却额度。
 func (q *Queries) ClearInstanceCapabilityPlatformRestarted(ctx context.Context, arg ClearInstanceCapabilityPlatformRestartedParams) error {
 	_, err := q.db.Exec(ctx, clearInstanceCapabilityPlatformRestarted, arg.TenantID, arg.ID)
 	return err
@@ -162,7 +162,6 @@ type ClearInstanceCapabilityRestartRequiredParams struct {
 	ID       string
 }
 
-// 启动类操作完成或能力热同步不再报告需要重启时清空能力重启标记。
 func (q *Queries) ClearInstanceCapabilityRestartRequired(ctx context.Context, arg ClearInstanceCapabilityRestartRequiredParams) error {
 	_, err := q.db.Exec(ctx, clearInstanceCapabilityRestartRequired, arg.TenantID, arg.ID)
 	return err
@@ -178,7 +177,6 @@ type ClearInstanceModelRestartRequiredParams struct {
 	ID       string
 }
 
-// 启动类操作完成或 Runtime Agent 不再报告需要重启时清空标记。
 func (q *Queries) ClearInstanceModelRestartRequired(ctx context.Context, arg ClearInstanceModelRestartRequiredParams) error {
 	_, err := q.db.Exec(ctx, clearInstanceModelRestartRequired, arg.TenantID, arg.ID)
 	return err
@@ -194,7 +192,6 @@ type CountCapabilitiesUsingSecretParams struct {
 	SecretID string
 }
 
-// 引用该密钥的 MCP Server 与 Agent 插件数（被引用的密钥不能撤销）。
 func (q *Queries) CountCapabilitiesUsingSecret(ctx context.Context, arg CountCapabilitiesUsingSecretParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countCapabilitiesUsingSecret, arg.TenantID, arg.SecretID)
 	var column_1 int32
@@ -369,7 +366,6 @@ func (q *Queries) CreateMcpServer(ctx context.Context, arg CreateMcpServerParams
 }
 
 const createSkill = `-- name: CreateSkill :one
-
 INSERT INTO skills (id, tenant_id, scope, project_id, name, description, applicable_agents, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at
@@ -386,7 +382,6 @@ type CreateSkillParams struct {
 	CreatedBy        pgtype.Text
 }
 
-// Skill、MCP 与 Agent 插件（M1b S1，需求文档 §9.8）。版本列表不读取包内容（content）。
 func (q *Queries) CreateSkill(ctx context.Context, arg CreateSkillParams) (Skill, error) {
 	row := q.db.QueryRow(ctx, createSkill,
 		arg.ID,
@@ -491,7 +486,6 @@ type DeferCapabilityRestartDrainHolderParams struct {
 	Holder   string
 }
 
-// 自动能力重启在停机前检测到活跃回合、租约失效或排空未收敛而延期时，解除 restart_op_id 绑定并标记持有者待释放（D-126）。
 func (q *Queries) DeferCapabilityRestartDrainHolder(ctx context.Context, arg DeferCapabilityRestartDrainHolderParams) error {
 	_, err := q.db.Exec(ctx, deferCapabilityRestartDrainHolder, arg.TenantID, arg.Holder)
 	return err
@@ -588,7 +582,6 @@ type DeleteCapabilityDrainHolderParams struct {
 	Holder   string
 }
 
-// 在实例退出原启动轮次、收到 409 stale 或确认重启已接管后清除预写的排空持有者记录（D-126）。
 func (q *Queries) DeleteCapabilityDrainHolder(ctx context.Context, arg DeleteCapabilityDrainHolderParams) error {
 	_, err := q.db.Exec(ctx, deleteCapabilityDrainHolder, arg.TenantID, arg.Holder)
 	return err
@@ -624,7 +617,6 @@ type DeleteCapabilityDrainHoldersByRestartOpParams struct {
 	RestartOpID string
 }
 
-// 在自动能力重启完成或确认停止后清理仍绑定到该操作的排空持有者记录，避免残留阻断迁移回滚（D-126）。
 func (q *Queries) DeleteCapabilityDrainHoldersByRestartOp(ctx context.Context, arg DeleteCapabilityDrainHoldersByRestartOpParams) error {
 	_, err := q.db.Exec(ctx, deleteCapabilityDrainHoldersByRestartOp, arg.TenantID, arg.RestartOpID)
 	return err
@@ -645,7 +637,6 @@ type DeleteCapabilityReferencesParams struct {
 	CapabilityID   string
 }
 
-// 删除条目时一并删除其下发方式与实例开关。
 func (q *Queries) DeleteCapabilityReferences(ctx context.Context, arg DeleteCapabilityReferencesParams) error {
 	_, err := q.db.Exec(ctx, deleteCapabilityReferences, arg.TenantID, arg.CapabilityType, arg.CapabilityID)
 	return err
@@ -826,7 +817,6 @@ type GetCapabilityDrainHolderByRestartOpParams struct {
 	RestartOpID string
 }
 
-// 查询归指定自动能力重启操作所有的排空持有者，供 drainBeforeStop 停机前复核排空门闸与活跃回合（D-126）。
 func (q *Queries) GetCapabilityDrainHolderByRestartOp(ctx context.Context, arg GetCapabilityDrainHolderByRestartOpParams) (CapabilityDrainHolder, error) {
 	row := q.db.QueryRow(ctx, getCapabilityDrainHolderByRestartOp, arg.TenantID, arg.RestartOpID)
 	var i CapabilityDrainHolder
@@ -1074,7 +1064,6 @@ type InsertMcpProxyRequestParams struct {
 	OccurredAt    pgtype.Timestamptz
 }
 
-// 远程 MCP Gateway 代理请求元数据记录（D-126）：不含请求/响应正文、工具参数与凭据。
 func (q *Queries) InsertMcpProxyRequest(ctx context.Context, arg InsertMcpProxyRequestParams) error {
 	_, err := q.db.Exec(ctx, insertMcpProxyRequest,
 		arg.ID,
@@ -1115,7 +1104,6 @@ type ListAgentPluginPackagesRow struct {
 	Content  []byte
 }
 
-// 一次读取实例启用的全部插件版本包。
 func (q *Queries) ListAgentPluginPackages(ctx context.Context, arg ListAgentPluginPackagesParams) ([]ListAgentPluginPackagesRow, error) {
 	rows, err := q.db.Query(ctx, listAgentPluginPackages, arg.TenantID, arg.Ids)
 	if err != nil {
@@ -1317,7 +1305,6 @@ type ListCapabilityAssignmentsParams struct {
 	ProjectID string
 }
 
-// 租户层（project_id 为空）与指定项目的下发方式。
 func (q *Queries) ListCapabilityAssignments(ctx context.Context, arg ListCapabilityAssignmentsParams) ([]CapabilityAssignment, error) {
 	rows, err := q.db.Query(ctx, listCapabilityAssignments, arg.TenantID, arg.ProjectID)
 	if err != nil {
@@ -1357,7 +1344,6 @@ type ListCapabilityAssignmentsForProjectsParams struct {
 	ProjectIds []string
 }
 
-// 租户层与调用者所属多个项目的下发方式；服务层用一次查询计算无项目筛选的可见性。
 func (q *Queries) ListCapabilityAssignmentsForProjects(ctx context.Context, arg ListCapabilityAssignmentsForProjectsParams) ([]CapabilityAssignment, error) {
 	rows, err := q.db.Query(ctx, listCapabilityAssignmentsForProjects, arg.TenantID, arg.ProjectIds)
 	if err != nil {
@@ -1480,7 +1466,6 @@ type ListMcpProxyRequestsParams struct {
 	PageLimit        int32
 }
 
-// 按 (occurred_at, id) 倒序游标分页读取租户内的远程 MCP Gateway 代理元数据审计记录（D-126）。
 func (q *Queries) ListMcpProxyRequests(ctx context.Context, arg ListMcpProxyRequestsParams) ([]McpProxyRequest, error) {
 	rows, err := q.db.Query(ctx, listMcpProxyRequests,
 		arg.TenantID,
@@ -1593,7 +1578,6 @@ type ListPendingCapabilityDrainHoldersParams struct {
 	StaleBefore pgtype.Timestamptz
 }
 
-// 列出实例待释放、疑似因进程异常滞留或对应重启操作已结束的条件排空持有者记录（不会干扰正在执行的其他并发条件排空或排队中的自动重启，D-126）。
 func (q *Queries) ListPendingCapabilityDrainHolders(ctx context.Context, arg ListPendingCapabilityDrainHoldersParams) ([]CapabilityDrainHolder, error) {
 	rows, err := q.db.Query(ctx, listPendingCapabilityDrainHolders, arg.TenantID, arg.InstanceID, arg.StaleBefore)
 	if err != nil {
@@ -1691,7 +1675,6 @@ type ListRunningInstancesForSyncParams struct {
 	ID       pgtype.Text
 }
 
-// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例），覆盖节点型实例与无节点的沙箱实例（target_id 非空）。
 func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listRunningInstancesForSync, arg.TenantID, arg.ID)
 	if err != nil {
@@ -1798,7 +1781,6 @@ type ListSkillPackagesRow struct {
 	Content []byte
 }
 
-// 一次读取实例启用的全部 Skill 版本包（下发时按版本 ID 取，避免逐条查询）。
 func (q *Queries) ListSkillPackages(ctx context.Context, arg ListSkillPackagesParams) ([]ListSkillPackagesRow, error) {
 	rows, err := q.db.Query(ctx, listSkillPackages, arg.TenantID, arg.Ids)
 	if err != nil {
@@ -1977,8 +1959,6 @@ type MarkInstanceCapabilityRestartRequiredParams struct {
 	ID       string
 }
 
-// 运行中实例的能力凭据变更需要重启（D-126，例如从直连 MCP 切换为 Gateway 代理以清理旧进程环境密钥）：
-// 只在还没有标记时写入，返回是否新标记（据此只发一次实例警告）。
 func (q *Queries) MarkInstanceCapabilityRestartRequired(ctx context.Context, arg MarkInstanceCapabilityRestartRequiredParams) (int32, error) {
 	row := q.db.QueryRow(ctx, markInstanceCapabilityRestartRequired, arg.TenantID, arg.ID)
 	var marked int32
@@ -2000,7 +1980,6 @@ type MarkInstanceModelRestartRequiredParams struct {
 	ID       string
 }
 
-// 运行中实例的模型变更需要重启（第 219、220、239 项）：只在还没有标记时写入，返回是否新标记（warn 据此只发一次警告）。
 func (q *Queries) MarkInstanceModelRestartRequired(ctx context.Context, arg MarkInstanceModelRestartRequiredParams) (int32, error) {
 	row := q.db.QueryRow(ctx, markInstanceModelRestartRequired, arg.TenantID, arg.ID)
 	var marked int32
@@ -2060,7 +2039,6 @@ type PluginVersionNumbersRow struct {
 	Version int32
 }
 
-// 各插件已发布版本的版本号。
 func (q *Queries) PluginVersionNumbers(ctx context.Context, tenantID string) ([]PluginVersionNumbersRow, error) {
 	rows, err := q.db.Query(ctx, pluginVersionNumbers, tenantID)
 	if err != nil {
@@ -2104,7 +2082,6 @@ type RecordInstanceCapabilityPlatformRestartParams struct {
 	ID       string
 }
 
-// 平台为清理旧能力凭据自动重启空闲实例时记下时间，用于 24 小时重启频率上限（D-126）。
 func (q *Queries) RecordInstanceCapabilityPlatformRestart(ctx context.Context, arg RecordInstanceCapabilityPlatformRestartParams) error {
 	_, err := q.db.Exec(ctx, recordInstanceCapabilityPlatformRestart, arg.TenantID, arg.ID)
 	return err
@@ -2120,7 +2097,6 @@ type RecordInstanceModelPlatformRestartParams struct {
 	ID       string
 }
 
-// 平台为模型变更重启实例（idle_restart）时记下时间，用于重启上限（第 327 项）。
 func (q *Queries) RecordInstanceModelPlatformRestart(ctx context.Context, arg RecordInstanceModelPlatformRestartParams) error {
 	_, err := q.db.Exec(ctx, recordInstanceModelPlatformRestart, arg.TenantID, arg.ID)
 	return err
@@ -2173,8 +2149,7 @@ type SetInstanceDeliveredDirectMCPEnvKeysParams struct {
 	ID                           string
 }
 
-// 实例启动配置完成后将本次进程下发的直连密钥请求头元数据键绑定到本次启动操作 ID；
-// 告警集合与同步版本按同一条件（revision > capability_sync_revision）单调前进，低版本绝不覆盖高版本已写入的告警集合（D-126）。
+// 告警集合与同步版本按 revision > capability_sync_revision 单调前进，低版本不覆盖高版本已写入的告警集合。
 func (q *Queries) SetInstanceDeliveredDirectMCPEnvKeys(ctx context.Context, arg SetInstanceDeliveredDirectMCPEnvKeysParams) error {
 	_, err := q.db.Exec(ctx, setInstanceDeliveredDirectMCPEnvKeys,
 		arg.RunOpID,
@@ -2196,7 +2171,6 @@ type SkillVersionNumbersRow struct {
 	Version int32
 }
 
-// 各 Skill 当前版本的版本号。
 func (q *Queries) SkillVersionNumbers(ctx context.Context, tenantID string) ([]SkillVersionNumbersRow, error) {
 	rows, err := q.db.Query(ctx, skillVersionNumbers, tenantID)
 	if err != nil {

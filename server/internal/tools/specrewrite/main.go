@@ -10,6 +10,17 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/actionpath"
 )
 
+var httpMethods = map[string]bool{
+	"get":     true,
+	"put":     true,
+	"post":    true,
+	"delete":  true,
+	"options": true,
+	"head":    true,
+	"patch":   true,
+	"trace":   true,
+}
+
 func main() {
 	if len(os.Args) != 3 {
 		fmt.Fprintln(os.Stderr, "usage: specrewrite <input> <output>")
@@ -34,8 +45,9 @@ func run(in, out string) error {
 		return fmt.Errorf("parse %s: empty document", in)
 	}
 	if paths := mapValue(doc.Content[0], "paths"); paths != nil {
-		for i := 0; i < len(paths.Content); i += 2 {
+		for i := 0; i+1 < len(paths.Content); i += 2 {
 			paths.Content[i].Value = actionpath.ToInternal(paths.Content[i].Value)
+			stripErrorResponses(paths.Content[i+1])
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o750); err != nil { //nolint:gosec // 同上
@@ -46,6 +58,45 @@ func run(in, out string) error {
 		return err
 	}
 	return os.WriteFile(out, data, 0o600) //nolint:gosec // 同上
+}
+
+// stripErrorResponses drops 4xx, 5xx, and default responses from operation response maps
+// in the server-only OpenAPI copy; server handlers return errors via Go error values handled
+// centrally by StrictGinServerOptions.HandlerErrorFunc, while components remain untouched.
+func stripErrorResponses(pathItem *yaml.Node) {
+	if pathItem == nil || pathItem.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(pathItem.Content); i += 2 {
+		if !httpMethods[pathItem.Content[i].Value] {
+			continue
+		}
+		op := pathItem.Content[i+1]
+		if op == nil || op.Kind != yaml.MappingNode {
+			continue
+		}
+		responses := mapValue(op, "responses")
+		if responses == nil || responses.Kind != yaml.MappingNode {
+			continue
+		}
+		kept := make([]*yaml.Node, 0, len(responses.Content))
+		for j := 0; j+1 < len(responses.Content); j += 2 {
+			if isErrorResponseKey(responses.Content[j].Value) {
+				continue
+			}
+			kept = append(kept, responses.Content[j], responses.Content[j+1])
+		}
+		if len(kept) > 0 {
+			responses.Content = kept
+		}
+	}
+}
+
+func isErrorResponseKey(code string) bool {
+	if code == "default" {
+		return true
+	}
+	return len(code) == 3 && (code[0] == '4' || code[0] == '5')
 }
 
 func mapValue(m *yaml.Node, key string) *yaml.Node {

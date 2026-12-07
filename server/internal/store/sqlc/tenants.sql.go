@@ -26,7 +26,6 @@ type CountTenantsParams struct {
 	Ids    []string
 }
 
-// 超级管理员的租户列表总数，筛选条件与 ListTenants 相同。
 func (q *Queries) CountTenants(ctx context.Context, arg CountTenantsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countTenants, arg.Q, arg.Status, arg.Ids)
 	var count int64
@@ -186,7 +185,6 @@ const getTenantAgentPackagePolicy = `-- name: GetTenantAgentPackagePolicy :one
 SELECT agent_package_policy FROM tenants WHERE id = $1
 `
 
-// 租户的 Agent 制品策略（第 243、249、250 项），由 domain.ParseTenantAgentPackagePolicy 解析。
 func (q *Queries) GetTenantAgentPackagePolicy(ctx context.Context, id string) ([]byte, error) {
 	row := q.db.QueryRow(ctx, getTenantAgentPackagePolicy, id)
 	var agent_package_policy []byte
@@ -330,7 +328,6 @@ type ListTenantsParams struct {
 	PageLimit      int32
 }
 
-// 不含平台资源池的系统租户（M6 R）；q 按名称或 slug 搜索，已转义 LIKE 通配符；ids 非空时只返回这些租户。
 func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error) {
 	rows, err := q.db.Query(ctx, listTenants,
 		arg.Q,
@@ -385,7 +382,6 @@ const listTenantsToPurge = `-- name: ListTenantsToPurge :many
 SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy FROM tenants WHERE status = 'deleting' AND delete_after <= $1 ORDER BY delete_after LIMIT 20
 `
 
-// 删除宽限期已到的租户（平台作用域的系统任务）。
 func (q *Queries) ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz) ([]Tenant, error) {
 	rows, err := q.db.Query(ctx, listTenantsToPurge, now)
 	if err != nil {
@@ -445,7 +441,7 @@ const lockTenantSettings = `-- name: LockTenantSettings :exec
 SELECT id FROM tenants WHERE id = $1 FOR UPDATE
 `
 
-// 部分更新租户设置（安全策略、镜像策略等：读取当前值 → 合并 → 整体写回）前加行锁（第 330 项），与 LockPlatformSettings 相同。
+// 部分更新租户设置前加行锁，串行化并发修改（同 LockPlatformSettings）。
 func (q *Queries) LockTenantSettings(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, lockTenantSettings, id)
 	return err
@@ -570,7 +566,6 @@ type SetTenantImagePolicyParams struct {
 	ImagePolicy []byte
 }
 
-// 租户镜像策略（项目镜像审批、扫描阈值与豁免，plan 6.1），由 domain.ParseImagePolicy 校验并受平台下限约束。
 func (q *Queries) SetTenantImagePolicy(ctx context.Context, arg SetTenantImagePolicyParams) error {
 	_, err := q.db.Exec(ctx, setTenantImagePolicy, arg.ID, arg.ImagePolicy)
 	return err
@@ -585,7 +580,6 @@ type SetTenantModelProviderAutoTestParams struct {
 	ModelProviderAutoTest bool
 }
 
-// 模型供应商测试结果的保存与定期自动测试（第 233 项）。
 func (q *Queries) SetTenantModelProviderAutoTest(ctx context.Context, arg SetTenantModelProviderAutoTestParams) error {
 	_, err := q.db.Exec(ctx, setTenantModelProviderAutoTest, arg.ID, arg.ModelProviderAutoTest)
 	return err

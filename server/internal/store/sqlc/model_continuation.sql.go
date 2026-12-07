@@ -31,7 +31,6 @@ type CountActiveModelContinuationsByRevisionRow struct {
 	Active     int64
 }
 
-// 路由组各发布版本仍有效的 continuation 绑定数（第 189 项，只有计数）：之后带 previous_response_id 的请求仍按这些版本路由。
 func (q *Queries) CountActiveModelContinuationsByRevision(ctx context.Context, arg CountActiveModelContinuationsByRevisionParams) ([]CountActiveModelContinuationsByRevisionRow, error) {
 	rows, err := q.db.Query(ctx, countActiveModelContinuationsByRevision,
 		arg.TenantID,
@@ -58,7 +57,6 @@ func (q *Queries) CountActiveModelContinuationsByRevision(ctx context.Context, a
 }
 
 const createModelContinuationBinding = `-- name: CreateModelContinuationBinding :execrows
-
 INSERT INTO model_continuation_bindings (
     id, tenant_id, project_id, user_id, caller_kind, instance_id, virtual_key_id, response_hash, route_group_id, revision_id,
     member_index, provider_id, account_id, expires_at, created_at
@@ -89,8 +87,7 @@ type CreateModelContinuationBindingParams struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
-// 模型网关有状态 continuation 的绑定（plan-model-gateway-plugins.md §5.2，D-085）。所有查询都带 tenant_id，只保存与比较响应 ID 的哈希。
-// 登记一次可被继续的回复。同一响应 ID 已有绑定时不改写（上游不应重复使用响应 ID；先登记者有效，其他调用方查不到它）。
+// 同一响应 ID 已有绑定时不改写（先登记者有效，防止其他调用方覆盖）。
 func (q *Queries) CreateModelContinuationBinding(ctx context.Context, arg CreateModelContinuationBindingParams) (int64, error) {
 	result, err := q.db.Exec(ctx, createModelContinuationBinding,
 		arg.ID,
@@ -124,7 +121,6 @@ type DeleteModelContinuationBindingsForProviderParams struct {
 	ProviderID string
 }
 
-// 连接改指向另一个后端（地址或隔离范围变化）或被删除时，明确终止它的 continuation（plan §5.2：不能用原连接 ID 静默指向另一个后端）。
 func (q *Queries) DeleteModelContinuationBindingsForProvider(ctx context.Context, arg DeleteModelContinuationBindingsForProviderParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteModelContinuationBindingsForProvider, arg.TenantID, arg.ProviderID)
 	if err != nil {
@@ -162,7 +158,6 @@ type GetModelContinuationBindingRow struct {
 	ExpiresAt    pgtype.Timestamptz
 }
 
-// 调用方的有效绑定：同一租户、项目、成员与同一实例（instance）或同一虚拟 Key（virtual_key），且未过期。其他调用方的绑定与不存在相同。
 func (q *Queries) GetModelContinuationBinding(ctx context.Context, arg GetModelContinuationBindingParams) (GetModelContinuationBindingRow, error) {
 	row := q.db.QueryRow(ctx, getModelContinuationBinding,
 		arg.TenantID,
@@ -194,7 +189,6 @@ type PruneModelContinuationBindingsParams struct {
 	Before   pgtype.Timestamptz
 }
 
-// 删除已过期的绑定（控制面的用量清理任务，逐租户）。
 func (q *Queries) PruneModelContinuationBindings(ctx context.Context, arg PruneModelContinuationBindingsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneModelContinuationBindings, arg.TenantID, arg.Before)
 	if err != nil {

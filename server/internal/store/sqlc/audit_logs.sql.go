@@ -123,7 +123,6 @@ type ListAuditLogsPageParams struct {
 	PageLimit       int32
 }
 
-// 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
 func (q *Queries) ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error) {
 	rows, err := q.db.Query(ctx, listAuditLogsPage,
 		arg.TenantID,
@@ -201,7 +200,6 @@ type ListPlatformAuditLogsPageParams struct {
 }
 
 // scope: platform 超级管理员分页查询跨租户审计日志。
-// 跨租户审计日志（超级管理员，平台作用域）；tenant_id 为空表示全部租户（含不属于任何租户的记录）。
 func (q *Queries) ListPlatformAuditLogsPage(ctx context.Context, arg ListPlatformAuditLogsPageParams) ([]AuditLog, error) {
 	rows, err := q.db.Query(ctx, listPlatformAuditLogsPage,
 		arg.TenantID,

@@ -33,11 +33,7 @@ func (s *PlatformService) ListPoolGrants(ctx context.Context, targetID string) (
 	if err != nil {
 		return nil, fmt.Errorf("list pool grants: %w", err)
 	}
-	out := make([]PoolGrant, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, newPoolGrant(r))
-	}
-	return out, nil
+	return mapRows(rows, newPoolGrant), nil
 }
 
 func (s *PlatformService) CreatePoolGrant(ctx context.Context, in CreatePoolGrantInput) (*PoolGrant, error) {
@@ -46,10 +42,8 @@ func (s *PlatformService) CreatePoolGrant(ctx context.Context, in CreatePoolGran
 	}
 	var out *PoolGrant
 	err := s.platform(ctx, authz.PlatformManagePool, func(q *sqlc.Queries, userID string) error {
-		if _, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: ids.PoolTenant, ID: in.TargetID}); errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("target")
-		} else if err != nil {
-			return err
+		if _, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: ids.PoolTenant, ID: in.TargetID}); err != nil {
+			return notFoundOr(err, "target")
 		}
 		arg := sqlc.CreatePoolGrantParams{ID: ids.New(ids.PoolGrant), TargetID: in.TargetID, CreatedBy: text(userID)}
 		params := map[string]any{"target_id": in.TargetID}
@@ -63,19 +57,14 @@ func (s *PlatformService) CreatePoolGrant(ctx context.Context, in CreatePoolGran
 			}
 			arg.TenantID, params["tenant_id"] = text(t.ID), t.ID
 		} else {
-			if _, err := q.GetPlan(ctx, in.PlanID); errors.Is(err, pgx.ErrNoRows) {
-				return errs.NotFound("plan")
-			} else if err != nil {
-				return err
+			if _, err := q.GetPlan(ctx, in.PlanID); err != nil {
+				return notFoundOr(err, "plan")
 			}
 			arg.PlanID, params["plan_id"] = text(in.PlanID), in.PlanID
 		}
 		g, err := q.CreatePoolGrant(ctx, arg)
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "this target is already granted to the tenant or plan")
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "this target is already granted to the tenant or plan")
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "createPoolGrant", ResourceType: "pool_grant", ResourceID: g.ID, Params: params,
@@ -106,11 +95,8 @@ func (s *PlatformService) CreatePoolGrant(ctx context.Context, in CreatePoolGran
 func (s *PlatformService) DeletePoolGrant(ctx context.Context, grantID string) error {
 	err := s.platform(ctx, authz.PlatformManagePool, func(q *sqlc.Queries, _ string) error {
 		g, err := q.DeletePoolGrant(ctx, grantID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("pool_grant")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "pool_grant")
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "deletePoolGrant", ResourceType: "pool_grant", ResourceID: g.ID,

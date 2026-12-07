@@ -69,6 +69,7 @@ type Driver struct {
 	RegistryInsecure bool
 	SourceAuth       authn.Authenticator
 	PollInterval     time.Duration
+	retryBackoff     time.Duration
 	TTL              time.Duration
 	PurgeWait        time.Duration
 	Templates        sandbox.TemplateRecorder

@@ -31,7 +31,7 @@ var sessionOnlyOperations = map[string]bool{
 	"RevokeServiceAccountKey": true, "CreateBreakGlassGrant": true, "ApproveBreakGlassGrant": true,
 	"DenyBreakGlassGrant": true, "RevokeBreakGlassGrant": true, "ConnectBreakGlassGrant": true,
 	"DeleteTenant": true, "CreateMcpConnection": true, "OpenInstanceIde": true,
-	"CreateGatewayTicket": true, "OpenInstancePreview": true,
+	"CreateGatewayTicket": true, "OpenInstancePreview": true, "CreateInstanceShare": true,
 }
 
 type RateLimiter interface {
@@ -68,6 +68,10 @@ func authenticate(authn Authenticator, serviceAccounts RateLimiter, ops map[stri
 				if ops[operationID].write && !id.HasScope("write") {
 					return nil, errs.New(errs.CodePermissionDenied, "the API token lacks the write scope").
 						WithDetails(map[string]any{"scope": "write"})
+				}
+				if !ops[operationID].write && !id.HasScope("read") {
+					return nil, errs.New(errs.CodePermissionDenied, "the API token lacks the read scope").
+						WithDetails(map[string]any{"scope": "read"})
 				}
 			}
 			ctx := auth.WithIdentity(c.Request.Context(), id)

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -102,13 +101,12 @@ func (s *ModelGatewayPolicyService) List(ctx context.Context, pageSize int, page
 				ID:        last.ID,
 			})
 		}
-		items := make([]*domain.ModelGatewayPolicy, 0, len(rows))
-		for _, r := range rows {
+		items, err := mapRowsErr(rows, func(r sqlc.ModelGatewayPolicy) (*domain.ModelGatewayPolicy, error) {
 			p, err := decodeModelGatewayPolicy(r)
-			if err != nil {
-				return err
-			}
-			items = append(items, &p)
+			return &p, err
+		})
+		if err != nil {
+			return err
 		}
 		out = &Page[*domain.ModelGatewayPolicy]{Items: items, NextPageToken: next}
 		return nil
@@ -123,11 +121,8 @@ func (s *ModelGatewayPolicyService) Get(ctx context.Context, id string) (*domain
 	var out *domain.ModelGatewayPolicy
 	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyRead, func(q *sqlc.Queries, tenantID, _ string) error {
 		row, err := q.GetModelGatewayPolicy(ctx, sqlc.GetModelGatewayPolicyParams{TenantID: tenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model_gateway_policy")
-		}
 		if err != nil {
-			return fmt.Errorf("get model gateway policy %s: %w", id, err)
+			return notFoundOrWrap(err, "model_gateway_policy", fmt.Sprintf("get model gateway policy %s", id))
 		}
 		p, err := decodeModelGatewayPolicy(row)
 		if err != nil {
@@ -254,11 +249,8 @@ func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in Mo
 			TenantID: tenantID,
 			ID:       id,
 		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model_gateway_policy")
-		}
 		if err != nil {
-			return fmt.Errorf("lock model gateway policy %s: %w", id, err)
+			return notFoundOrWrap(err, "model_gateway_policy", fmt.Sprintf("lock model gateway policy %s", id))
 		}
 		existing, err := decodeModelGatewayPolicy(existingRow)
 		if err != nil {

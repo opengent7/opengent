@@ -780,11 +780,25 @@ func pairToolBlocks(msgs []aMessage) []aMessage {
 	for _, m := range msgs {
 		if m.Role == "assistant" {
 			closePending()
-			for _, b := range m.Content {
+			var dedup []aBlock
+			for i, b := range m.Content {
 				if b.Type == "tool_use" && b.ID != "" {
+					if open[b.ID] {
+						if dedup == nil {
+							dedup = make([]aBlock, i, len(m.Content)-1)
+							copy(dedup, m.Content[:i])
+						}
+						continue
+					}
 					pending = append(pending, b.ID)
 					open[b.ID] = true
 				}
+				if dedup != nil {
+					dedup = append(dedup, b)
+				}
+			}
+			if dedup != nil {
+				m.Content = dedup
 			}
 			// strict upstreams (DeepSeek Anthropic API) refuse text blocks after tool_use
 			m.Content = blocksCallsLast(m.Content)

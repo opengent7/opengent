@@ -20,24 +20,15 @@ func (a *API) GetTenantSSO(ctx context.Context, _ gen.GetTenantSSORequestObject)
 }
 
 func (a *API) PutTenantSSO(ctx context.Context, req gen.PutTenantSSORequestObject) (gen.PutTenantSSOResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	in := service.SSOConfigInput{
-		Issuer: deref(b.Issuer), ClientID: b.ClientId, OrgID: deref(b.OrgId), AgentID: deref(b.AgentId), ClientSecret: b.ClientSecret, GroupsClaim: deref(b.GroupsClaim),
-		Enabled: b.Enabled, RoleMappings: make([]domain.RoleMapping, 0, len(b.RoleMappings)),
-	}
-	if b.DefaultRole != nil {
-		in.DefaultRole = string(*b.DefaultRole)
-	}
-	if b.Protocol != nil {
-		in.Protocol = string(*b.Protocol)
-	}
-	for _, m := range b.RoleMappings {
-		in.RoleMappings = append(in.RoleMappings, domain.RoleMapping{Group: m.Group, Role: string(m.Role)})
-	}
-	c, err := a.SSO.Put(ctx, in)
+	c, err := requireBody(req.Body, func(b *gen.SSOConfigInput) (*service.SSOConfig, error) {
+		return a.SSO.Put(ctx, service.SSOConfigInput{
+			Issuer: deref(b.Issuer), ClientID: b.ClientId, OrgID: deref(b.OrgId), AgentID: deref(b.AgentId), ClientSecret: b.ClientSecret,
+			GroupsClaim: deref(b.GroupsClaim), Enabled: b.Enabled, DefaultRole: enumStr(b.DefaultRole), Protocol: enumStr(b.Protocol),
+			RoleMappings: mapSlice(b.RoleMappings, func(m gen.RoleMapping) domain.RoleMapping {
+				return domain.RoleMapping{Group: m.Group, Role: string(m.Role)}
+			}),
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -49,14 +40,7 @@ func (a *API) TestTenantSSO(ctx context.Context, _ gen.TestTenantSSORequestObjec
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.TestTenantSSO200JSONResponse{Ok: r.OK}
-	if r.AuthorizationEndpoint != "" {
-		resp.AuthorizationEndpoint = &r.AuthorizationEndpoint
-	}
-	if r.Error != "" {
-		resp.Error = &r.Error
-	}
-	return resp, nil
+	return gen.TestTenantSSO200JSONResponse{Ok: r.OK, AuthorizationEndpoint: optStr(r.AuthorizationEndpoint), Error: optStr(r.Error)}, nil
 }
 
 func (a *API) OidcAuthorize(ctx context.Context, req gen.OidcAuthorizeRequestObject) (gen.OidcAuthorizeResponseObject, error) {
@@ -94,31 +78,20 @@ func (a *API) ssoErrorURL(err error) string {
 }
 
 func ssoDTO(c *service.SSOConfig) gen.SSOConfig {
-	out := gen.SSOConfig{
+	return gen.SSOConfig{
 		Protocol: gen.SSOProtocol(c.Protocol), Issuer: c.Issuer, ClientId: c.ClientID, ClientSecretLast4: c.ClientSecretLast4, GroupsClaim: c.GroupsClaim,
 		DefaultRole: c.DefaultRole, Enabled: c.Enabled, CallbackUrl: c.CallbackURL, LoginUrl: c.LoginURL,
-		RoleMappings: make([]gen.RoleMapping, 0, len(c.RoleMappings)),
+		OrgId: optStr(c.OrgID), AgentId: optStr(c.AgentID),
+		RoleMappings: mapSlice(c.RoleMappings, func(m domain.RoleMapping) gen.RoleMapping {
+			return gen.RoleMapping{Group: m.Group, Role: gen.RoleMappingRole(m.Role)}
+		}),
 	}
-	for _, m := range c.RoleMappings {
-		out.RoleMappings = append(out.RoleMappings, gen.RoleMapping{Group: m.Group, Role: gen.RoleMappingRole(m.Role)})
-	}
-	if c.OrgID != "" {
-		out.OrgId = &c.OrgID
-	}
-	if c.AgentID != "" {
-		out.AgentId = &c.AgentID
-	}
-	return out
 }
 
-func (a *API) GetOIDCVerificationInfo(
-	ctx context.Context,
-	req gen.GetOIDCVerificationInfoRequestObject,
-) (gen.GetOIDCVerificationInfoResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	info, err := a.SSO.OIDCVerificationInfo(ctx, req.Body.Token)
+func (a *API) GetOIDCVerificationInfo(ctx context.Context, req gen.GetOIDCVerificationInfoRequestObject) (gen.GetOIDCVerificationInfoResponseObject, error) {
+	info, err := requireBody(req.Body, func(b *gen.OIDCVerificationTokenRequest) (*service.OIDCVerificationInfo, error) {
+		return a.SSO.OIDCVerificationInfo(ctx, b.Token)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -126,20 +99,19 @@ func (a *API) GetOIDCVerificationInfo(
 }
 
 func (a *API) VerifyOIDCEmail(ctx context.Context, req gen.VerifyOIDCEmailRequestObject) (gen.VerifyOIDCEmailResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	result, err := a.SSO.VerifyEmail(ctx, req.Body.Token)
+	result, err := requireBody(req.Body, func(b *gen.OIDCVerificationTokenRequest) (*service.OIDCVerificationResult, error) {
+		return a.SSO.VerifyEmail(ctx, b.Token)
+	})
 	if err != nil {
 		return nil, err
 	}
 	tokenBody, cookie := a.tokenResponse(result.Tokens, true)
-	body := gen.OIDCVerificationResponse{
-		AccessToken: tokenBody.AccessToken, ExpiresIn: tokenBody.ExpiresIn,
-		MustChangePassword: tokenBody.MustChangePassword, RefreshToken: tokenBody.RefreshToken,
-		TokenType: gen.OIDCVerificationResponseTokenType(tokenBody.TokenType), ReturnTo: result.ReturnTo,
-	}
 	return gen.VerifyOIDCEmail200JSONResponse{
-		Body: body, Headers: gen.VerifyOIDCEmail200ResponseHeaders{SetCookie: cookie},
+		Body: gen.OIDCVerificationResponse{
+			AccessToken: tokenBody.AccessToken, ExpiresIn: tokenBody.ExpiresIn,
+			MustChangePassword: tokenBody.MustChangePassword, RefreshToken: tokenBody.RefreshToken,
+			TokenType: gen.OIDCVerificationResponseTokenType(tokenBody.TokenType), ReturnTo: result.ReturnTo,
+		},
+		Headers: gen.VerifyOIDCEmail200ResponseHeaders{SetCookie: cookie},
 	}, nil
 }

@@ -437,11 +437,8 @@ func (s *CustomImageService) Deprecate(ctx context.Context, id string) (CustomIm
 			return err
 		}
 		img, err = q.DeprecateCustomImage(ctx, sqlc.DeprecateCustomImageParams{TenantID: a.tenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.New(errs.CodeInvalidState, "the custom image is already deprecated")
-		}
 		if err != nil {
-			return err
+			return notFoundOrCode(err, errs.CodeInvalidState, "the custom image is already deprecated")
 		}
 		if out, err = imageView(ctx, q, img); err != nil {
 			return err

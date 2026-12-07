@@ -25,7 +25,6 @@ type CreateImageVerificationParams struct {
 	CustomImageBuildID pgtype.Text
 }
 
-// 镜像验证（自定义镜像 CI4，D-070 泛化）：用构建产物建验证实例；租户与验证设置快照在 report.settings 中。
 func (q *Queries) CreateImageVerification(ctx context.Context, arg CreateImageVerificationParams) (RuntimeVerification, error) {
 	row := q.db.QueryRow(ctx, createImageVerification,
 		arg.ID,
@@ -97,7 +96,6 @@ SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, cr
 ORDER BY created_at DESC, id DESC LIMIT 1
 `
 
-// Runtime 验证（不含按构建产物运行的镜像验证）。
 func (q *Queries) GetLatestRuntimeVerification(ctx context.Context, runtimeVersionID string) (RuntimeVerification, error) {
 	row := q.db.QueryRow(ctx, getLatestRuntimeVerification, runtimeVersionID)
 	var i RuntimeVerification

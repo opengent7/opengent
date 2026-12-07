@@ -11,8 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/pkg/errs"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -96,15 +94,10 @@ func (s *LLMUsageService) listRequests(ctx context.Context, in LLMUsageRequestsI
 	if err != nil {
 		return nil, err
 	}
-	cur, err := pagination.Decode(in.PageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	beforeAt, beforeID, err := cursorArgs(cur)
+	beforeAt, beforeID, size, err := pageArgs(in.PageToken, in.PageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(in.PageSize)
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -122,19 +115,12 @@ func (s *LLMUsageService) listRequests(ctx context.Context, in LLMUsageRequestsI
 		rows, err := q.ListLLMUsageRequests(ctx, sqlc.ListLLMUsageRequestsParams{
 			TenantID: sc.TenantID, Since: ts(win.Since), Until: ts(win.Until), ProjectID: optText(in.ProjectID),
 			ProjectIds: v.projects, UserID: optText(userID), Model: optText(in.Model), Status: optText(in.Status),
-			BeforeOccurredAt: beforeAt, BeforeID: beforeID,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			BeforeOccurredAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			last := rows[size-1]
-			out.NextPageToken = pagination.Encode(pagination.Cursor{
-				CreatedAt: last.OccurredAt.Time.UTC().Format(time.RFC3339Nano), ID: last.EventID,
-			})
-		}
+		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ListLLMUsageRequestsRow) (time.Time, string) { return r.OccurredAt.Time, r.EventID })
 		var projectIDs, userIDs []string
 		for _, r := range rows {
 			if !slices.Contains(projectIDs, r.ProjectID) {

@@ -24,10 +24,7 @@ func (a *API) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginR
 		}
 		delivery = *b.RefreshTokenDelivery
 	}
-	device := ""
-	if b.Device != nil {
-		device = *b.Device
-	}
+	device := deref(b.Device)
 	if len(b.Email) > 254 || len(b.Password) > 256 || len(device) > 128 {
 		return nil, errs.New(errs.CodeInvalidArgument, "field too long")
 	}
@@ -99,16 +96,14 @@ func refreshCookie(value string, maxAge int) string {
 }
 
 func (a *API) CreateNativeAuthorization(ctx context.Context, req gen.CreateNativeAuthorizationRequestObject) (gen.CreateNativeAuthorizationResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	id, err := identity(ctx)
-	if err != nil {
-		return nil, err
-	}
-	b := req.Body
-	res, err := a.Auth.CreateNativeAuthorization(ctx, id, service.NativeAuthorizationInput{
-		CodeChallenge: b.CodeChallenge, CodeChallengeMethod: string(b.CodeChallengeMethod), RedirectURI: b.RedirectUri, State: deref(b.State),
+	res, err := requireBody(req.Body, func(b *gen.NativeAuthorizationRequest) (*service.NativeAuthorization, error) {
+		id, err := identity(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return a.Auth.CreateNativeAuthorization(ctx, id, service.NativeAuthorizationInput{
+			CodeChallenge: b.CodeChallenge, CodeChallengeMethod: string(b.CodeChallengeMethod), RedirectURI: b.RedirectUri, State: deref(b.State),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -117,12 +112,10 @@ func (a *API) CreateNativeAuthorization(ctx context.Context, req gen.CreateNativ
 }
 
 func (a *API) ExchangeNativeAuthorization(ctx context.Context, req gen.ExchangeNativeAuthorizationRequestObject) (gen.ExchangeNativeAuthorizationResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	tokens, err := a.Auth.ExchangeNativeAuthorization(ctx, service.NativeTokenInput{
-		Code: b.Code, CodeVerifier: b.CodeVerifier, RedirectURI: b.RedirectUri, Device: deref(b.Device),
+	tokens, err := requireBody(req.Body, func(b *gen.NativeTokenRequest) (*service.Tokens, error) {
+		return a.Auth.ExchangeNativeAuthorization(ctx, service.NativeTokenInput{
+			Code: b.Code, CodeVerifier: b.CodeVerifier, RedirectURI: b.RedirectUri, Device: deref(b.Device),
+		})
 	})
 	if err != nil {
 		return nil, err

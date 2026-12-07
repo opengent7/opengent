@@ -52,11 +52,11 @@ func NewHandler(o Options) (http.Handler, error) {
 	if o.ControlPlane == nil || o.ControlPlane.Host == "" {
 		return nil, errors.New("gateway: control plane URL is required")
 	}
-	if o.EnvDomain != "" && !strings.HasPrefix(o.EnvDomain, ".") {
-		o.EnvDomain = "." + o.EnvDomain
+	if o.EnvDomain != "" {
+		o.EnvDomain = normalizeDomainSuffix(o.EnvDomain)
 	}
-	if o.PreviewDomain != "" && !strings.HasPrefix(o.PreviewDomain, ".") {
-		o.PreviewDomain = "." + o.PreviewDomain
+	if o.PreviewDomain != "" {
+		o.PreviewDomain = normalizeDomainSuffix(o.PreviewDomain)
 	}
 	platform := http.NewServeMux()
 	platform.Handle("/api/v1/", apiCORS(o.AllowedOrigins, apiProxy(o.ControlPlane, o.Logger)))
@@ -122,18 +122,36 @@ func NewHandler(o Options) (http.Handler, error) {
 	return accessLog(o.Logger, h), nil
 }
 
-func sameHost(reqHost, host string) bool {
-	if h, _, err := net.SplitHostPort(reqHost); err == nil {
-		reqHost = h
-	}
-	return strings.EqualFold(reqHost, host)
-}
-
-func isEnvHost(host, envDomain string) bool {
+// normalizeHost 去除可选端口、转小写并剥离末尾 DNS 根点，防 FQDN 尾点绕过域名路由。
+func normalizeHost(host string) string {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	return strings.HasSuffix(strings.ToLower(host), envDomain)
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
+}
+
+func normalizeDomainSuffix(domain string) string {
+	d := strings.TrimRight(strings.ToLower(strings.TrimSpace(domain)), ".")
+	if d == "" {
+		return ""
+	}
+	if !strings.HasPrefix(d, ".") {
+		d = "." + d
+	}
+	return d
+}
+
+func sameHost(reqHost, host string) bool {
+	a, b := normalizeHost(reqHost), normalizeHost(host)
+	return a != "" && a == b
+}
+
+func isEnvHost(host, envDomain string) bool {
+	suffix := normalizeDomainSuffix(envDomain)
+	if suffix == "" {
+		return false
+	}
+	return strings.HasSuffix(normalizeHost(host), suffix)
 }
 
 const apiCORSAllowedHeaders = "Authorization, Content-Type, Accept-Language, Idempotency-Key, X-OpenGent-Tenant, " +

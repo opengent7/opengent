@@ -15,6 +15,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/conntest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api/sub2apitest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
@@ -40,11 +41,11 @@ func TestRealSub2APIManagementSmoke(t *testing.T) {
 	key := smokeSetup(ctx, t, raw, upstreamURL, upstreamKey)
 	conn := sub2api.New(connector.Options{})
 	target := modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierInference, Credential: modelgateway.Credential{Value: key}}
-	b := body(wire.Anthropic, false)
+	b := conntest.RequestBody(wire.Anthropic, false)
 	meta, _ := meter.ReadRequestMeta(b)
 	if res, err := conn.Call(ctx, modelgateway.CallRequest{
 		Upstream: modelgateway.Upstream{BaseURL: base, Protocol: wire.Anthropic, Model: "smoke-claude", Credential: modelgateway.Credential{Value: key}},
-		Protocol: wire.Anthropic, Path: path(wire.Anthropic), Body: b, Meta: meta, RequestID: "lrq_MGMT_SMOKE", AttemptID: "lat_MGMT_SMOKE",
+		Protocol: wire.Anthropic, Path: conntest.ProtocolPath(wire.Anthropic), Body: b, Meta: meta, RequestID: "lrq_MGMT_SMOKE", AttemptID: "lat_MGMT_SMOKE",
 	}, httptest.NewRecorder()); err != nil || res.StatusCode != http.StatusOK {
 		t.Fatalf("inference call: %+v %v", res, err)
 	}

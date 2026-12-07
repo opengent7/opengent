@@ -109,7 +109,7 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 	setActive := func(ago time.Duration) {
 		t.Helper()
 		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `UPDATE agent_instances SET last_active_at = now() - make_interval(secs => $2) WHERE id = $1`, id, ago.Seconds())
+			_, err := tx.Exec(ctx, `UPDATE agent_instances SET last_active_at = now() - make_interval(secs => $2), state_changed_at = now() - make_interval(secs => $2) WHERE id = $1`, id, ago.Seconds())
 			return err
 		}); err != nil {
 			t.Fatal(err)

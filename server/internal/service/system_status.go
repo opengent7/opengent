@@ -58,11 +58,8 @@ func NewSystemStatusService(db DBPinger, queue QueueChecker, targets TargetStatu
 }
 
 func (s *SystemStatusService) Get(ctx context.Context, now time.Time) (*SystemStatusView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.TargetListAll)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TargetListAll); err != nil {
 		return nil, err
 	}
 

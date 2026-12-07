@@ -10,10 +10,9 @@ import (
 )
 
 func (a *API) SetTenantBranding(ctx context.Context, req gen.SetTenantBrandingRequestObject) (gen.SetTenantBrandingResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.Tenants.SetBranding(ctx, brandingFrom(*req.Body))
+	v, err := requireBody(req.Body, func(b *gen.Branding) (*service.TenantView, error) {
+		return a.Tenants.SetBranding(ctx, brandingFrom(*b))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -21,29 +20,28 @@ func (a *API) SetTenantBranding(ctx context.Context, req gen.SetTenantBrandingRe
 }
 
 func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecurityPolicyRequestObject) (gen.SetTenantSecurityPolicyResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	allowDirect := true // 兼容旧客户端：省略时保持 true
-	if req.Body.AllowDirectModelKeys != nil {
-		allowDirect = *req.Body.AllowDirectModelKeys
-	}
-	v, err := a.Tenants.SetSecurityPolicy(ctx, domain.SecurityPolicy{
-		MinSandboxLevel: string(req.Body.MinSandboxLevel), AllowMemberCapabilities: req.Body.AllowMemberCapabilities,
-		AllowDirectModelKeys: allowDirect, BreakGlassApproval: string(deref(req.Body.BreakGlassApproval)),
-	}, service.SecurityPolicyOptions{
-		AllowMCP: req.Body.AllowMcpEndpoint, InstanceGateway: req.Body.InstanceModelGateway,
-		AllowModelVirtualKeys: req.Body.AllowModelVirtualKeys, ModelVirtualKeyMaxTTLDays: req.Body.ModelVirtualKeyMaxTtlDays,
-		Switches: runtimeSwitchOptions(req.Body), SandboxUpgradeApply: (*string)(req.Body.SandboxUpgradeApply),
-		ModelKeyIssuers: strPtr(req.Body.ModelVirtualKeyIssuers), ModelKeyMemberLimit: req.Body.ModelVirtualKeyMemberLimit,
-		ModelKeyProjectAdminsLoosen: req.Body.ModelVirtualKeyProjectAdminsLoosen,
-		ContinuationModelMismatch:   strPtr(req.Body.ContinuationModelMismatch),
-		ModelGatewayRestartChanges:  strPtr(req.Body.ModelGatewayRestartChanges),
-		HideTenantEgressRules:       req.Body.HideTenantEgressRules, TargetsRequireProjectMembership: req.Body.TargetsRequireProjectMembership,
-		RecordBackendCost: req.Body.RecordBackendCost, ModelGatewayLoopGuard: req.Body.ModelGatewayLoopGuard,
-		ModelGatewayStreamContinuation: req.Body.ModelGatewayStreamContinuation,
-		ModelGatewayPIIMasking:         req.Body.ModelGatewayPiiMasking,
-		ModelGatewayContentRouting:     req.Body.ModelGatewayContentRouting,
+	v, err := requireBody(req.Body, func(b *gen.TenantSecurityPolicy) (*service.TenantView, error) {
+		allowDirect := true // 兼容旧客户端：省略时保持 true
+		if b.AllowDirectModelKeys != nil {
+			allowDirect = *b.AllowDirectModelKeys
+		}
+		return a.Tenants.SetSecurityPolicy(ctx, domain.SecurityPolicy{
+			MinSandboxLevel: string(b.MinSandboxLevel), AllowMemberCapabilities: b.AllowMemberCapabilities,
+			AllowDirectModelKeys: allowDirect, BreakGlassApproval: enumStr(b.BreakGlassApproval),
+		}, service.SecurityPolicyOptions{
+			AllowMCP: b.AllowMcpEndpoint, InstanceGateway: b.InstanceModelGateway,
+			AllowModelVirtualKeys: b.AllowModelVirtualKeys, ModelVirtualKeyMaxTTLDays: b.ModelVirtualKeyMaxTtlDays,
+			Switches: runtimeSwitchOptions(b), SandboxUpgradeApply: (*string)(b.SandboxUpgradeApply),
+			ModelKeyIssuers: strPtr(b.ModelVirtualKeyIssuers), ModelKeyMemberLimit: b.ModelVirtualKeyMemberLimit,
+			ModelKeyProjectAdminsLoosen: b.ModelVirtualKeyProjectAdminsLoosen,
+			ContinuationModelMismatch:   strPtr(b.ContinuationModelMismatch),
+			ModelGatewayRestartChanges:  strPtr(b.ModelGatewayRestartChanges),
+			HideTenantEgressRules:       b.HideTenantEgressRules, TargetsRequireProjectMembership: b.TargetsRequireProjectMembership,
+			RecordBackendCost: b.RecordBackendCost, ModelGatewayLoopGuard: b.ModelGatewayLoopGuard,
+			ModelGatewayStreamContinuation: b.ModelGatewayStreamContinuation,
+			ModelGatewayPIIMasking:         b.ModelGatewayPiiMasking,
+			ModelGatewayContentRouting:     b.ModelGatewayContentRouting,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -52,10 +50,9 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 }
 
 func (a *API) CreateTenantBrandAsset(ctx context.Context, req gen.CreateTenantBrandAssetRequestObject) (gen.CreateTenantBrandAssetResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	asset, err := a.Tenants.CreateBrandAsset(ctx, string(req.Body.ContentType), req.Body.Data)
+	asset, err := requireBody(req.Body, func(b *gen.BrandAssetUpload) (*service.BrandAsset, error) {
+		return a.Tenants.CreateBrandAsset(ctx, string(b.ContentType), b.Data)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -67,10 +64,11 @@ func (a *API) GetBrandAsset(ctx context.Context, req gen.GetBrandAssetRequestObj
 	if err != nil {
 		return nil, err
 	}
-	cache, nosniff, csp := "public, max-age=31536000, immutable", "nosniff", "default-src 'none'"
 	return gen.GetBrandAsset200ImageResponse{
 		Body: bytes.NewReader(asset.Data), ContentType: asset.ContentType, ContentLength: int64(len(asset.Data)),
-		Headers: gen.GetBrandAsset200ResponseHeaders{CacheControl: &cache, XContentTypeOptions: &nosniff, ContentSecurityPolicy: &csp},
+		Headers: gen.GetBrandAsset200ResponseHeaders{
+			CacheControl: ptr("public, max-age=31536000, immutable"), XContentTypeOptions: ptr("nosniff"), ContentSecurityPolicy: ptr("default-src 'none'"),
+		},
 	}, nil
 }
 
@@ -82,15 +80,9 @@ func brandingFrom(b gen.Branding) domain.Branding {
 }
 
 func brandingDTO(b domain.Branding) gen.Branding {
-	opt := func(s string) *string {
-		if s == "" {
-			return nil
-		}
-		return &s
-	}
 	return gen.Branding{
-		DisplayName: opt(b.DisplayName), PrimaryColor: opt(b.PrimaryColor),
-		LogoLightAssetId: opt(b.LogoLightAssetID), LogoDarkAssetId: opt(b.LogoDarkAssetID),
+		DisplayName: optStr(b.DisplayName), PrimaryColor: optStr(b.PrimaryColor),
+		LogoLightAssetId: optStr(b.LogoLightAssetID), LogoDarkAssetId: optStr(b.LogoDarkAssetID),
 	}
 }
 
@@ -109,42 +101,20 @@ func runtimeSwitchOptions(b *gen.TenantSecurityPolicy) service.RuntimeSwitchOpti
 	}
 }
 
-func withRuntimeSwitches(p gen.TenantSecurityPolicy, r domain.RuntimeSwitches, sb domain.SandboxSwitches) gen.TenantSecurityPolicy {
-	p.SandboxUpgradeApply = enumPtr(gen.TenantSecurityPolicySandboxUpgradeApply(sb.SandboxUpgradeApply))
-	p.IdeTerminalEnv = enumPtr(gen.TenantSecurityPolicyIdeTerminalEnv(r.IDETerminalEnv))
-	p.IdeExtensionMarketplace = enumPtr(gen.TenantSecurityPolicyIdeExtensionMarketplace(r.IDEExtensionMarketplace))
-	p.IdeExtensionGalleryUrl = optString(r.IDEExtensionGalleryURL)
-	p.RebuildSnapshotFallback = enumPtr(gen.TenantSecurityPolicyRebuildSnapshotFallback(r.RebuildSnapshotFallback))
-	p.ModelGatewayUnroutedKeys = enumPtr(gen.TenantSecurityPolicyModelGatewayUnroutedKeys(r.ModelGatewayUnroutedKeys))
+func applySecurityPolicySwitches(p gen.TenantSecurityPolicy, s domain.SecurityPolicy) gen.TenantSecurityPolicy {
+	p.SandboxUpgradeApply = ptr(gen.TenantSecurityPolicySandboxUpgradeApply(s.SandboxUpgradeApply))
+	p.IdeTerminalEnv = ptr(gen.TenantSecurityPolicyIdeTerminalEnv(s.IDETerminalEnv))
+	p.IdeExtensionMarketplace = ptr(gen.TenantSecurityPolicyIdeExtensionMarketplace(s.IDEExtensionMarketplace))
+	p.IdeExtensionGalleryUrl = optStr(s.IDEExtensionGalleryURL)
+	p.RebuildSnapshotFallback = ptr(gen.TenantSecurityPolicyRebuildSnapshotFallback(s.RebuildSnapshotFallback))
+	p.ModelGatewayUnroutedKeys = ptr(gen.TenantSecurityPolicyModelGatewayUnroutedKeys(s.ModelGatewayUnroutedKeys))
+	p.ModelVirtualKeyIssuers = ptr(gen.TenantSecurityPolicyModelVirtualKeyIssuers(s.ModelVirtualKeyIssuers))
+	p.ModelVirtualKeyMemberLimit = &s.ModelVirtualKeyMemberLimit
+	p.ModelVirtualKeyProjectAdminsLoosen = &s.ModelVirtualKeyProjectAdminsLoosen
+	p.ContinuationModelMismatch = ptr(gen.TenantSecurityPolicyContinuationModelMismatch(s.ContinuationModelMismatch))
+	p.ModelGatewayRestartChanges = ptr(gen.TenantSecurityPolicyModelGatewayRestartChanges(s.RestartChanges()))
+	p.HideTenantEgressRules = &s.HideTenantEgressRules
+	p.TargetsRequireProjectMembership = &s.TargetsRequireProjectMembership
+	p.RecordBackendCost = &s.RecordBackendCost
 	return p
 }
-
-func withModelKeySwitches(p gen.TenantSecurityPolicy, m domain.ModelKeySwitches) gen.TenantSecurityPolicy {
-	p.ModelVirtualKeyIssuers = enumPtr(gen.TenantSecurityPolicyModelVirtualKeyIssuers(m.ModelVirtualKeyIssuers))
-	p.ModelVirtualKeyMemberLimit = &m.ModelVirtualKeyMemberLimit
-	p.ModelVirtualKeyProjectAdminsLoosen = &m.ModelVirtualKeyProjectAdminsLoosen
-	return p
-}
-
-func withContinuationSwitches(p gen.TenantSecurityPolicy, m domain.ModelContinuationSwitches) gen.TenantSecurityPolicy {
-	p.ContinuationModelMismatch = enumPtr(gen.TenantSecurityPolicyContinuationModelMismatch(m.ContinuationModelMismatch))
-	return p
-}
-
-func withRestartSwitches(p gen.TenantSecurityPolicy, m domain.ModelRestartSwitches) gen.TenantSecurityPolicy {
-	p.ModelGatewayRestartChanges = enumPtr(gen.TenantSecurityPolicyModelGatewayRestartChanges(m.RestartChanges()))
-	return p
-}
-
-func withVisibilitySwitches(p gen.TenantSecurityPolicy, v domain.VisibilitySwitches) gen.TenantSecurityPolicy {
-	p.HideTenantEgressRules = &v.HideTenantEgressRules
-	p.TargetsRequireProjectMembership = &v.TargetsRequireProjectMembership
-	return p
-}
-
-func withBackendCostSwitches(p gen.TenantSecurityPolicy, m domain.BackendCostSwitches) gen.TenantSecurityPolicy {
-	p.RecordBackendCost = &m.RecordBackendCost
-	return p
-}
-
-func enumPtr[T ~string](v T) *T { return &v }

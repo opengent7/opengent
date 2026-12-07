@@ -16,28 +16,25 @@ func (a *API) VerifyRuntime(ctx context.Context, req gen.VerifyRuntimeRequestObj
 }
 
 func (a *API) ListRuntimeVerifications(ctx context.Context, req gen.ListRuntimeVerificationsRequestObject) (gen.ListRuntimeVerificationsResponseObject, error) {
-	page, err := a.RuntimeVerifications.List(ctx, req.RuntimeVersion, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.RuntimeVerifications.List(ctx, req.RuntimeVersion, size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListRuntimeVerifications200JSONResponse{Items: make([]gen.RuntimeVerification, 0, len(page.Items)), NextPageToken: &page.NextPageToken}
-	for _, v := range page.Items {
-		out.Items = append(out.Items, runtimeVerificationDTO(v))
-	}
-	return out, nil
+	return gen.ListRuntimeVerifications200JSONResponse{Items: mapSlice(page.Items, runtimeVerificationDTO), NextPageToken: &page.NextPageToken}, nil
 }
 
 func runtimeVerificationDTO(v service.RuntimeVerificationView) gen.RuntimeVerification {
 	out := gen.RuntimeVerification{
 		Id: v.ID, RuntimeVersionId: v.RuntimeVersionID, Status: gen.RuntimeVerificationStatus(v.Status), TenantId: v.TenantID,
-		InstanceId: optString(v.InstanceID), Error: v.Error, CreatedBy: v.CreatedBy,
+		InstanceId: optStr(v.InstanceID), Error: v.Error, CreatedBy: v.CreatedBy,
 		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, FinishedAt: v.FinishedAt,
 		Report: gen.RuntimeVerificationReport{StartedAt: v.Report.StartedAt, DurationMs: v.Report.DurationMS},
 	}
 	if v.Report.Checks != nil {
-		out.Report.Checks = make([]gen.RuntimeVerificationCheck, 0, len(v.Report.Checks))
-		for _, c := range v.Report.Checks {
-			out.Report.Checks = append(out.Report.Checks, gen.RuntimeVerificationCheck{Name: c.Name, Status: gen.RuntimeVerificationCheckStatus(c.Status), Detail: c.Detail})
+		out.Report.Checks = make([]gen.RuntimeVerificationCheck, len(v.Report.Checks))
+		for i, c := range v.Report.Checks {
+			out.Report.Checks[i] = gen.RuntimeVerificationCheck{Name: c.Name, Status: gen.RuntimeVerificationCheckStatus(c.Status), Detail: c.Detail}
 		}
 	}
 	return out

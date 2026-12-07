@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 import type { components } from "@opengent/sdk";
 
+import { mountRoutes, singletonProp } from "./mockRoute";
+
 type ProviderSettings = components["schemas"]["ModelProviderSettings"];
 type LogSettings = components["schemas"]["InstanceLogSettings"];
 
@@ -19,37 +21,27 @@ export async function mockVisibilitySwitches(
     logSettings: { redact_secrets: false },
     writes: [],
   };
-  await page.route("**/api/v1/**", async (route) => {
-    const req = route.request();
-    const path = new URL(req.url()).pathname.replace(/^\/api\/v1/, "");
-    const key = `${req.method()} ${path}`;
-    const json = (status: number, payload: unknown) =>
-      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(payload) });
-    if (key === "GET /platform/instance-log-settings") return json(200, state.logSettings);
-    if (key === "PUT /platform/instance-log-settings") {
-      state.logSettings = req.postDataJSON() as LogSettings;
-      state.writes.push({ key, body: state.logSettings });
-      return json(200, state.logSettings);
-    }
-    if (key === "GET /model-provider-settings") return json(200, state.providerSettings);
-    if (key === "PUT /model-provider-settings") {
-      const b = req.postDataJSON() as { auto_test: boolean };
-      state.writes.push({ key, body: b });
-      state.providerSettings = { ...state.providerSettings, ...b };
-      for (const p of providers) {
-        if (b.auto_test) {
-          p.last_test = {
-            ok: false,
-            error_class: "auth",
-            latency_ms: 87,
-            checked_at: "2026-10-25T08:00:00Z",
-            automatic: true,
-          };
-        } else delete p.last_test;
-      }
-      return json(200, state.providerSettings);
-    }
-    return route.fallback();
-  });
+  await mountRoutes(
+    page,
+    [
+      {
+        ...singletonProp("/platform/instance-log-settings", "PUT", state, "logSettings"),
+        ...singletonProp("/model-provider-settings", "PUT", state, "providerSettings", (patch) => {
+          for (const p of providers) {
+            if (patch.auto_test) {
+              p.last_test = {
+                ok: false,
+                error_class: "auth",
+                latency_ms: 87,
+                checked_at: "2026-10-25T08:00:00Z",
+                automatic: true,
+              };
+            } else delete p.last_test;
+          }
+        }),
+      },
+    ],
+    { writes: state.writes, fallback: true },
+  );
   return state;
 }

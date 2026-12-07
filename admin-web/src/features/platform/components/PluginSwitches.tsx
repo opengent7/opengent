@@ -74,7 +74,7 @@ export function PluginTenantDefaultField({
   );
 }
 
-export function offersDedicated(plugin: PlatformPlugin): boolean {
+function offersDedicated(plugin: PlatformPlugin): boolean {
   return Object.values(plugin.manifest.capability_tiers ?? {}).includes("dedicated");
 }
 

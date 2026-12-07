@@ -72,7 +72,7 @@ export const projectMembersByIdsQuery = (
 
 const MEMBERS_BY_ID_BATCH = 200;
 
-export const membersByIdQuery = (tenant: string, ids: readonly (string | undefined | null)[]) => {
+const membersByIdQuery = (tenant: string, ids: readonly (string | undefined | null)[]) => {
   const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))].sort();
   return queryOptions({
     queryKey: [...tenantKeys.all(tenant), "members", "byId", unique] as const,

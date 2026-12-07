@@ -104,119 +104,52 @@ type AgentPluginsResource struct{ c *Client }
 
 // AllowEgress 调用 allowAgentPluginEgress（POST /agent-plugins/{plugin}/egress:allow）。
 func (r *AgentPluginsResource) AllowEgress(ctx context.Context, plugin string, body gen.AllowAgentPluginEgressJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CapabilityEgressList, error) {
-	resp, err := r.c.raw.AllowAgentPluginEgressWithResponse(ctx, plugin, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CapabilityEgressList](r.c.raw.AllowAgentPluginEgress(ctx, plugin, nil, body, reqEditors...))
 }
 
 // ApproveVersion 调用 approveAgentPluginVersion（POST /agent-plugins/{plugin}/versions/{version}:approve）。
 func (r *AgentPluginsResource) ApproveVersion(ctx context.Context, plugin string, version string, body gen.ApproveAgentPluginVersionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentPlugin, error) {
-	resp, err := r.c.raw.ApproveAgentPluginVersionWithResponse(ctx, plugin, version, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentPlugin](r.c.raw.ApproveAgentPluginVersion(ctx, plugin, version, nil, body, reqEditors...))
 }
 
 // Create 调用 createAgentPlugin（POST /agent-plugins）。
 func (r *AgentPluginsResource) Create(ctx context.Context, body gen.CreateAgentPluginJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentPlugin, error) {
-	resp, err := r.c.raw.CreateAgentPluginWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.AgentPlugin](r.c.raw.CreateAgentPlugin(ctx, nil, body, reqEditors...))
 }
 
 // CreateVersion 调用 createAgentPluginVersion（POST /agent-plugins/{plugin}/versions）。
 func (r *AgentPluginsResource) CreateVersion(ctx context.Context, plugin string, body gen.CreateAgentPluginVersionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentPluginVersion, error) {
-	resp, err := r.c.raw.CreateAgentPluginVersionWithResponse(ctx, plugin, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.AgentPluginVersion](r.c.raw.CreateAgentPluginVersion(ctx, plugin, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteAgentPlugin（DELETE /agent-plugins/{plugin}）。
 func (r *AgentPluginsResource) Delete(ctx context.Context, plugin string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteAgentPluginWithResponse(ctx, plugin, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteAgentPlugin(ctx, plugin, nil, reqEditors...))
 }
 
 // Get 调用 getAgentPlugin（GET /agent-plugins/{plugin}）。
 func (r *AgentPluginsResource) Get(ctx context.Context, plugin string, reqEditors ...gen.RequestEditorFn) (*gen.AgentPlugin, error) {
-	resp, err := r.c.raw.GetAgentPluginWithResponse(ctx, plugin, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentPlugin](r.c.raw.GetAgentPlugin(ctx, plugin, nil, reqEditors...))
 }
 
 // GetEgress 调用 getAgentPluginEgress（GET /agent-plugins/{plugin}/egress）。
 func (r *AgentPluginsResource) GetEgress(ctx context.Context, plugin string, params *gen.GetAgentPluginEgressParams, reqEditors ...gen.RequestEditorFn) (*gen.CapabilityEgressList, error) {
-	resp, err := r.c.raw.GetAgentPluginEgressWithResponse(ctx, plugin, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CapabilityEgressList](r.c.raw.GetAgentPluginEgress(ctx, plugin, params, reqEditors...))
 }
 
 // List 调用 listAgentPlugins（GET /agent-plugins）。
 func (r *AgentPluginsResource) List(ctx context.Context, params *gen.ListAgentPluginsParams, reqEditors ...gen.RequestEditorFn) (*gen.AgentPluginList, error) {
-	resp, err := r.c.raw.ListAgentPluginsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentPluginList](r.c.raw.ListAgentPlugins(ctx, params, reqEditors...))
 }
 
 // ListVersions 调用 listAgentPluginVersions（GET /agent-plugins/{plugin}/versions）。
 func (r *AgentPluginsResource) ListVersions(ctx context.Context, plugin string, reqEditors ...gen.RequestEditorFn) (*gen.AgentPluginVersionList, error) {
-	resp, err := r.c.raw.ListAgentPluginVersionsWithResponse(ctx, plugin, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentPluginVersionList](r.c.raw.ListAgentPluginVersions(ctx, plugin, nil, reqEditors...))
 }
 
 // Update 调用 updateAgentPlugin（PATCH /agent-plugins/{plugin}）。
 func (r *AgentPluginsResource) Update(ctx context.Context, plugin string, body gen.UpdateAgentPluginJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentPlugin, error) {
-	resp, err := r.c.raw.UpdateAgentPluginWithResponse(ctx, plugin, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentPlugin](r.c.raw.UpdateAgentPlugin(ctx, plugin, nil, body, reqEditors...))
 }
 
 // AgentsResource 是 Agents 命名空间的接口。
@@ -224,176 +157,81 @@ type AgentsResource struct{ c *Client }
 
 // BlockVersion 调用 blockAgentVersion（POST /agents/{agent}/versions/{version}:block）。
 func (r *AgentsResource) BlockVersion(ctx context.Context, agent string, version string, body gen.BlockAgentVersionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentVersion, error) {
-	resp, err := r.c.raw.BlockAgentVersionWithResponse(ctx, agent, version, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentVersion](r.c.raw.BlockAgentVersion(ctx, agent, version, nil, body, reqEditors...))
 }
 
 // CreateVersion 调用 createAgentVersion（POST /agents/{agent}/versions）。
 func (r *AgentsResource) CreateVersion(ctx context.Context, agent string, body gen.CreateAgentVersionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentVersion, error) {
-	resp, err := r.c.raw.CreateAgentVersionWithResponse(ctx, agent, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.AgentVersion](r.c.raw.CreateAgentVersion(ctx, agent, nil, body, reqEditors...))
 }
 
 // DeprecateVersion 调用 deprecateAgentVersion（POST /agents/{agent}/versions/{version}:deprecate）。
 func (r *AgentsResource) DeprecateVersion(ctx context.Context, agent string, version string, reqEditors ...gen.RequestEditorFn) (*gen.AgentVersion, error) {
-	resp, err := r.c.raw.DeprecateAgentVersionWithResponse(ctx, agent, version, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentVersion](r.c.raw.DeprecateAgentVersion(ctx, agent, version, nil, reqEditors...))
 }
 
 // FetchArtifacts 调用 fetchAgentArtifacts（POST /agents/{agent}/versions/{version}:fetch）。
 func (r *AgentsResource) FetchArtifacts(ctx context.Context, agent string, version string, body gen.FetchAgentArtifactsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentVersion, error) {
-	resp, err := r.c.raw.FetchAgentArtifactsWithResponse(ctx, agent, version, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.AgentVersion](r.c.raw.FetchAgentArtifacts(ctx, agent, version, nil, body, reqEditors...))
 }
 
 // Get 调用 getAgent（GET /agents/{agent}）。
 func (r *AgentsResource) Get(ctx context.Context, agent string, reqEditors ...gen.RequestEditorFn) (*gen.AgentDefinition, error) {
-	resp, err := r.c.raw.GetAgentWithResponse(ctx, agent, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentDefinition](r.c.raw.GetAgent(ctx, agent, reqEditors...))
 }
 
 // GetTenantPackagePolicy 调用 getTenantAgentPackagePolicy（GET /agent-package-policy）。
 func (r *AgentsResource) GetTenantPackagePolicy(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgentPackagePolicy, error) {
-	resp, err := r.c.raw.GetTenantAgentPackagePolicyWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantAgentPackagePolicy](r.c.raw.GetTenantAgentPackagePolicy(ctx, nil, reqEditors...))
 }
 
 // List 调用 listAgents（GET /agents）。
-func (r *AgentsResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *AgentsResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.AgentDefinition `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListAgentsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListAgents(ctx, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // ListTenant 调用 listTenantAgents（GET /tenant-agents）。
-func (r *AgentsResource) ListTenant(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *AgentsResource) ListTenant(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.TenantAgent `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListTenantAgentsWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListTenantAgents(ctx, nil, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // ListVersions 调用 listAgentVersions（GET /agents/{agent}/versions）。
-func (r *AgentsResource) ListVersions(ctx context.Context, agent string, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *AgentsResource) ListVersions(ctx context.Context, agent string, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.AgentVersion `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListAgentVersionsWithResponse(ctx, agent, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListAgentVersions(ctx, agent, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // PublishVersion 调用 publishAgentVersion（POST /agents/{agent}/versions/{version}:publish）。
 func (r *AgentsResource) PublishVersion(ctx context.Context, agent string, version string, body gen.PublishAgentVersionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentVersion, error) {
-	resp, err := r.c.raw.PublishAgentVersionWithResponse(ctx, agent, version, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentVersion](r.c.raw.PublishAgentVersion(ctx, agent, version, nil, body, reqEditors...))
 }
 
 // Update 调用 updateAgent（PATCH /agents/{agent}）。
 func (r *AgentsResource) Update(ctx context.Context, agent string, body gen.UpdateAgentJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentDefinition, error) {
-	resp, err := r.c.raw.UpdateAgentWithResponse(ctx, agent, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentDefinition](r.c.raw.UpdateAgent(ctx, agent, nil, body, reqEditors...))
 }
 
 // UpdateTenant 调用 updateTenantAgent（PATCH /tenant-agents/{agent}）。
 func (r *AgentsResource) UpdateTenant(ctx context.Context, agent string, body gen.UpdateTenantAgentJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgent, error) {
-	resp, err := r.c.raw.UpdateTenantAgentWithResponse(ctx, agent, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantAgent](r.c.raw.UpdateTenantAgent(ctx, agent, nil, body, reqEditors...))
 }
 
 // UpdateTenantPackagePolicy 调用 updateTenantAgentPackagePolicy（PATCH /agent-package-policy）。
 func (r *AgentsResource) UpdateTenantPackagePolicy(ctx context.Context, body gen.UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgentPackagePolicy, error) {
-	resp, err := r.c.raw.UpdateTenantAgentPackagePolicyWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantAgentPackagePolicy](r.c.raw.UpdateTenantAgentPackagePolicy(ctx, nil, body, reqEditors...))
 }
 
 // VerifyVersion 调用 verifyAgentVersion（POST /agents/{agent}/versions/{version}:verify）。
 func (r *AgentsResource) VerifyVersion(ctx context.Context, agent string, version string, reqEditors ...gen.RequestEditorFn) (*gen.AgentVersion, error) {
-	resp, err := r.c.raw.VerifyAgentVersionWithResponse(ctx, agent, version, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentVersion](r.c.raw.VerifyAgentVersion(ctx, agent, version, nil, reqEditors...))
 }
 
 // AuditLogsResource 是 AuditLogs 命名空间的接口。
@@ -401,26 +239,12 @@ type AuditLogsResource struct{ c *Client }
 
 // List 调用 listAuditLogs（GET /audit-logs）。
 func (r *AuditLogsResource) List(ctx context.Context, params *gen.ListAuditLogsParams, reqEditors ...gen.RequestEditorFn) (*gen.AuditLogList, error) {
-	resp, err := r.c.raw.ListAuditLogsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AuditLogList](r.c.raw.ListAuditLogs(ctx, params, reqEditors...))
 }
 
 // ListPlatform 调用 listPlatformAuditLogs（GET /platform/audit-logs）。
 func (r *AuditLogsResource) ListPlatform(ctx context.Context, params *gen.ListPlatformAuditLogsParams, reqEditors ...gen.RequestEditorFn) (*gen.AuditLogList, error) {
-	resp, err := r.c.raw.ListPlatformAuditLogsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AuditLogList](r.c.raw.ListPlatformAuditLogs(ctx, params, reqEditors...))
 }
 
 // AuthResource 是 Auth 命名空间的接口。
@@ -428,130 +252,60 @@ type AuthResource struct{ c *Client }
 
 // CreateNativeAuthorization 调用 createNativeAuthorization（POST /auth/native/authorizations）。
 func (r *AuthResource) CreateNativeAuthorization(ctx context.Context, body gen.CreateNativeAuthorizationJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.NativeAuthorization, error) {
-	resp, err := r.c.raw.CreateNativeAuthorizationWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.NativeAuthorization](r.c.raw.CreateNativeAuthorization(ctx, body, reqEditors...))
 }
 
 // ExchangeNativeAuthorization 调用 exchangeNativeAuthorization（POST /auth/native/token）。
 func (r *AuthResource) ExchangeNativeAuthorization(ctx context.Context, body gen.ExchangeNativeAuthorizationJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TokenResponse, error) {
-	resp, err := r.c.raw.ExchangeNativeAuthorizationWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TokenResponse](r.c.raw.ExchangeNativeAuthorization(ctx, body, reqEditors...))
 }
 
 // GetOIDCVerificationInfo 调用 getOIDCVerificationInfo（POST /auth/oidc:verification-info）。
 func (r *AuthResource) GetOIDCVerificationInfo(ctx context.Context, body gen.GetOIDCVerificationInfoJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.OIDCVerificationInfo, error) {
-	resp, err := r.c.raw.GetOIDCVerificationInfoWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.OIDCVerificationInfo](r.c.raw.GetOIDCVerificationInfo(ctx, body, reqEditors...))
 }
 
 // GetSSORoute 调用 getSSORoute（GET /auth/sso-route）。
 func (r *AuthResource) GetSSORoute(ctx context.Context, params *gen.GetSSORouteParams, reqEditors ...gen.RequestEditorFn) (*gen.SSORoute, error) {
-	resp, err := r.c.raw.GetSSORouteWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SSORoute](r.c.raw.GetSSORoute(ctx, params, reqEditors...))
 }
 
 // GetSignupOptions 调用 getSignupOptions（GET /auth/signup-options）。
-func (r *AuthResource) GetSignupOptions(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *AuthResource) GetSignupOptions(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Mode gen.GetSignupOptions200JSONResponseBodyMode `json:"mode"`
-}, error) {
-	resp, err := r.c.raw.GetSignupOptionsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.GetSignupOptions(ctx, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // Login 调用 login（POST /auth/login）。
 func (r *AuthResource) Login(ctx context.Context, body gen.LoginJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TokenResponse, error) {
-	resp, err := r.c.raw.LoginWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TokenResponse](r.c.raw.Login(ctx, body, reqEditors...))
 }
 
 // Logout 调用 logout（POST /auth/logout）。
 func (r *AuthResource) Logout(ctx context.Context, params *gen.LogoutParams, body gen.LogoutJSONRequestBody, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.LogoutWithResponse(ctx, params, body, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.Logout(ctx, params, body, reqEditors...))
 }
 
 // RefreshToken 调用 refreshToken（POST /auth/refresh）。
 func (r *AuthResource) RefreshToken(ctx context.Context, params *gen.RefreshTokenParams, body gen.RefreshTokenJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TokenResponse, error) {
-	resp, err := r.c.raw.RefreshTokenWithResponse(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TokenResponse](r.c.raw.RefreshToken(ctx, params, body, reqEditors...))
 }
 
 // Signup 调用 signup（POST /auth/signup）。
 func (r *AuthResource) Signup(ctx context.Context, body gen.SignupJSONRequestBody, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.SignupWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.Signup(ctx, body, reqEditors...))
 }
 
 // VerifyOIDCEmail 调用 verifyOIDCEmail（POST /auth/oidc:verify）。
 func (r *AuthResource) VerifyOIDCEmail(ctx context.Context, body gen.VerifyOIDCEmailJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.OIDCVerificationResponse, error) {
-	resp, err := r.c.raw.VerifyOIDCEmailWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.OIDCVerificationResponse](r.c.raw.VerifyOIDCEmail(ctx, body, reqEditors...))
 }
 
 // VerifySignup 调用 verifySignup（POST /auth/signup:verify）。
 func (r *AuthResource) VerifySignup(ctx context.Context, body gen.VerifySignupJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SignupResult, error) {
-	resp, err := r.c.raw.VerifySignupWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SignupResult](r.c.raw.VerifySignup(ctx, body, reqEditors...))
 }
 
 // BrandingResource 是 Branding 命名空间的接口。
@@ -559,38 +313,17 @@ type BrandingResource struct{ c *Client }
 
 // CreateTenantBrandAsset 调用 createTenantBrandAsset（POST /tenants/{tenant}/brand-assets）。
 func (r *BrandingResource) CreateTenantBrandAsset(ctx context.Context, tenant gen.TenantPath, body gen.CreateTenantBrandAssetJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.BrandAsset, error) {
-	resp, err := r.c.raw.CreateTenantBrandAssetWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.BrandAsset](r.c.raw.CreateTenantBrandAsset(ctx, tenant, nil, body, reqEditors...))
 }
 
 // GetPublic 调用 getPublicBranding（GET /branding）。
 func (r *BrandingResource) GetPublic(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.PublicBranding, error) {
-	resp, err := r.c.raw.GetPublicBrandingWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.PublicBranding](r.c.raw.GetPublicBranding(ctx, reqEditors...))
 }
 
 // SetTenant 调用 setTenantBranding（PUT /tenants/{tenant}/branding）。
 func (r *BrandingResource) SetTenant(ctx context.Context, tenant gen.TenantPath, body gen.SetTenantBrandingJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
-	resp, err := r.c.raw.SetTenantBrandingWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Tenant](r.c.raw.SetTenantBranding(ctx, tenant, nil, body, reqEditors...))
 }
 
 // BreakGlassResource 是 BreakGlass 命名空间的接口。
@@ -598,101 +331,46 @@ type BreakGlassResource struct{ c *Client }
 
 // ApproveGrant 调用 approveBreakGlassGrant（POST /break-glass-grants/{grant}:approve）。
 func (r *BreakGlassResource) ApproveGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
-	resp, err := r.c.raw.ApproveBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.BreakGlassGrant](r.c.raw.ApproveBreakGlassGrant(ctx, grant, nil, reqEditors...))
 }
 
 // ConnectGrant 调用 connectBreakGlassGrant（POST /break-glass-grants/{grant}:connect）。
 func (r *BreakGlassResource) ConnectGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.ConnectResponse, error) {
-	resp, err := r.c.raw.ConnectBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ConnectResponse](r.c.raw.ConnectBreakGlassGrant(ctx, grant, nil, reqEditors...))
 }
 
 // CreateGrant 调用 createBreakGlassGrant（POST /instances/{instance}/break-glass-grants）。
 func (r *BreakGlassResource) CreateGrant(ctx context.Context, instance gen.InstancePath, body gen.CreateBreakGlassGrantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
-	resp, err := r.c.raw.CreateBreakGlassGrantWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.BreakGlassGrant](r.c.raw.CreateBreakGlassGrant(ctx, instance, nil, body, reqEditors...))
 }
 
 // CreateInstanceShare 调用 createInstanceShare（POST /instances/{instance}/shares）。
 func (r *BreakGlassResource) CreateInstanceShare(ctx context.Context, instance gen.InstancePath, body gen.CreateInstanceShareJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
-	resp, err := r.c.raw.CreateInstanceShareWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.BreakGlassGrant](r.c.raw.CreateInstanceShare(ctx, instance, nil, body, reqEditors...))
 }
 
 // DenyGrant 调用 denyBreakGlassGrant（POST /break-glass-grants/{grant}:deny）。
 func (r *BreakGlassResource) DenyGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
-	resp, err := r.c.raw.DenyBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.BreakGlassGrant](r.c.raw.DenyBreakGlassGrant(ctx, grant, nil, reqEditors...))
 }
 
 // GetGrant 调用 getBreakGlassGrant（GET /break-glass-grants/{grant}）。
 func (r *BreakGlassResource) GetGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
-	resp, err := r.c.raw.GetBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.BreakGlassGrant](r.c.raw.GetBreakGlassGrant(ctx, grant, nil, reqEditors...))
 }
 
 // ListGrants 调用 listBreakGlassGrants（GET /break-glass-grants）。
-func (r *BreakGlassResource) ListGrants(ctx context.Context, params *gen.ListBreakGlassGrantsParams, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *BreakGlassResource) ListGrants(ctx context.Context, params *gen.ListBreakGlassGrantsParams, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items         []gen.BreakGlassGrant `json:"items"`
 	NextPageToken *string               `json:"next_page_token,omitempty"`
-}, error) {
-	resp, err := r.c.raw.ListBreakGlassGrantsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListBreakGlassGrants(ctx, params, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // RevokeGrant 调用 revokeBreakGlassGrant（POST /break-glass-grants/{grant}:revoke）。
 func (r *BreakGlassResource) RevokeGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
-	resp, err := r.c.raw.RevokeBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.BreakGlassGrant](r.c.raw.RevokeBreakGlassGrant(ctx, grant, nil, reqEditors...))
 }
 
 // CapabilitiesResource 是 Capabilities 命名空间的接口。
@@ -700,50 +378,22 @@ type CapabilitiesResource struct{ c *Client }
 
 // ListAssignments 调用 listCapabilityAssignments（GET /capability-assignments）。
 func (r *CapabilitiesResource) ListAssignments(ctx context.Context, params *gen.ListCapabilityAssignmentsParams, reqEditors ...gen.RequestEditorFn) (*gen.CapabilityAssignmentList, error) {
-	resp, err := r.c.raw.ListCapabilityAssignmentsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CapabilityAssignmentList](r.c.raw.ListCapabilityAssignments(ctx, params, reqEditors...))
 }
 
 // ListInstance 调用 listInstanceCapabilities（GET /instances/{instance}/capabilities）。
 func (r *CapabilitiesResource) ListInstance(ctx context.Context, instance string, reqEditors ...gen.RequestEditorFn) (*gen.InstanceCapabilityList, error) {
-	resp, err := r.c.raw.ListInstanceCapabilitiesWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceCapabilityList](r.c.raw.ListInstanceCapabilities(ctx, instance, nil, reqEditors...))
 }
 
 // SetAssignment 调用 setCapabilityAssignment（PUT /capability-assignments）。
 func (r *CapabilitiesResource) SetAssignment(ctx context.Context, body gen.SetCapabilityAssignmentJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CapabilityAssignment, error) {
-	resp, err := r.c.raw.SetCapabilityAssignmentWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CapabilityAssignment](r.c.raw.SetCapabilityAssignment(ctx, nil, body, reqEditors...))
 }
 
 // SetInstance 调用 setInstanceCapabilities（PATCH /instances/{instance}/capabilities）。
 func (r *CapabilitiesResource) SetInstance(ctx context.Context, instance string, body gen.SetInstanceCapabilitiesJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceCapabilityList, error) {
-	resp, err := r.c.raw.SetInstanceCapabilitiesWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceCapabilityList](r.c.raw.SetInstanceCapabilities(ctx, instance, nil, body, reqEditors...))
 }
 
 // CustomImagesResource 是 CustomImages 命名空间的接口。
@@ -751,251 +401,107 @@ type CustomImagesResource struct{ c *Client }
 
 // ApproveRevision 调用 approveCustomImageRevision（POST /custom-images/{custom_image}/revisions/{revision}:approve）。
 func (r *CustomImagesResource) ApproveRevision(ctx context.Context, customImage string, revision int, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevision, error) {
-	resp, err := r.c.raw.ApproveCustomImageRevisionWithResponse(ctx, customImage, revision, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImageRevision](r.c.raw.ApproveCustomImageRevision(ctx, customImage, revision, nil, reqEditors...))
 }
 
 // Build 调用 buildCustomImage（POST /custom-images/{custom_image}:build）。
 func (r *CustomImagesResource) Build(ctx context.Context, customImage string, body gen.BuildCustomImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
-	resp, err := r.c.raw.BuildCustomImageWithResponse(ctx, customImage, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.CustomImageBuild](r.c.raw.BuildCustomImage(ctx, customImage, nil, body, reqEditors...))
 }
 
 // CancelBuild 调用 cancelCustomImageBuild（POST /custom-image-builds/{build}:cancel）。
 func (r *CustomImagesResource) CancelBuild(ctx context.Context, build string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
-	resp, err := r.c.raw.CancelCustomImageBuildWithResponse(ctx, build, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.CustomImageBuild](r.c.raw.CancelCustomImageBuild(ctx, build, nil, reqEditors...))
 }
 
 // Create 调用 createCustomImage（POST /custom-images）。
 func (r *CustomImagesResource) Create(ctx context.Context, body gen.CreateCustomImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
-	resp, err := r.c.raw.CreateCustomImageWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.CustomImage](r.c.raw.CreateCustomImage(ctx, nil, body, reqEditors...))
 }
 
 // CreateRevision 调用 createCustomImageRevision（POST /custom-images/{custom_image}/revisions）。
 func (r *CustomImagesResource) CreateRevision(ctx context.Context, customImage string, body gen.CreateCustomImageRevisionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevision, error) {
-	resp, err := r.c.raw.CreateCustomImageRevisionWithResponse(ctx, customImage, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.CustomImageRevision](r.c.raw.CreateCustomImageRevision(ctx, customImage, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteCustomImage（DELETE /custom-images/{custom_image}）。
 func (r *CustomImagesResource) Delete(ctx context.Context, customImage string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteCustomImageWithResponse(ctx, customImage, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteCustomImage(ctx, customImage, nil, reqEditors...))
 }
 
 // Deprecate 调用 deprecateCustomImage（POST /custom-images/{custom_image}:deprecate）。
 func (r *CustomImagesResource) Deprecate(ctx context.Context, customImage string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
-	resp, err := r.c.raw.DeprecateCustomImageWithResponse(ctx, customImage, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImage](r.c.raw.DeprecateCustomImage(ctx, customImage, nil, reqEditors...))
 }
 
 // Get 调用 getCustomImage（GET /custom-images/{custom_image}）。
 func (r *CustomImagesResource) Get(ctx context.Context, customImage string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
-	resp, err := r.c.raw.GetCustomImageWithResponse(ctx, customImage, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImage](r.c.raw.GetCustomImage(ctx, customImage, nil, reqEditors...))
 }
 
 // GetBuild 调用 getCustomImageBuild（GET /custom-image-builds/{build}）。
 func (r *CustomImagesResource) GetBuild(ctx context.Context, build string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
-	resp, err := r.c.raw.GetCustomImageBuildWithResponse(ctx, build, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImageBuild](r.c.raw.GetCustomImageBuild(ctx, build, nil, reqEditors...))
 }
 
 // GetBuildLogs 调用 getCustomImageBuildLogs（GET /custom-image-builds/{build}/logs）。
 func (r *CustomImagesResource) GetBuildLogs(ctx context.Context, build string, params *gen.GetCustomImageBuildLogsParams, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuildLogPage, error) {
-	resp, err := r.c.raw.GetCustomImageBuildLogsWithResponse(ctx, build, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImageBuildLogPage](r.c.raw.GetCustomImageBuildLogs(ctx, build, params, reqEditors...))
 }
 
 // GetBuildScan 调用 getCustomImageBuildScan（GET /custom-image-builds/{build}/scan）。
 func (r *CustomImagesResource) GetBuildScan(ctx context.Context, build string, params *gen.GetCustomImageBuildScanParams, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageScanReport, error) {
-	resp, err := r.c.raw.GetCustomImageBuildScanWithResponse(ctx, build, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImageScanReport](r.c.raw.GetCustomImageBuildScan(ctx, build, params, reqEditors...))
 }
 
 // GetRevision 调用 getCustomImageRevision（GET /custom-images/{custom_image}/revisions/{revision}）。
 func (r *CustomImagesResource) GetRevision(ctx context.Context, customImage string, revision int, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevision, error) {
-	resp, err := r.c.raw.GetCustomImageRevisionWithResponse(ctx, customImage, revision, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImageRevision](r.c.raw.GetCustomImageRevision(ctx, customImage, revision, nil, reqEditors...))
 }
 
 // List 调用 listCustomImages（GET /custom-images）。
 func (r *CustomImagesResource) List(ctx context.Context, params *gen.ListCustomImagesParams, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageList, error) {
-	resp, err := r.c.raw.ListCustomImagesWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImageList](r.c.raw.ListCustomImages(ctx, params, reqEditors...))
 }
 
 // ListBuilds 调用 listCustomImageBuilds（GET /custom-images/{custom_image}/builds）。
 func (r *CustomImagesResource) ListBuilds(ctx context.Context, customImage string, params *gen.ListCustomImageBuildsParams, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuildList, error) {
-	resp, err := r.c.raw.ListCustomImageBuildsWithResponse(ctx, customImage, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImageBuildList](r.c.raw.ListCustomImageBuilds(ctx, customImage, params, reqEditors...))
 }
 
 // ListRevisions 调用 listCustomImageRevisions（GET /custom-images/{custom_image}/revisions）。
 func (r *CustomImagesResource) ListRevisions(ctx context.Context, customImage string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevisionList, error) {
-	resp, err := r.c.raw.ListCustomImageRevisionsWithResponse(ctx, customImage, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImageRevisionList](r.c.raw.ListCustomImageRevisions(ctx, customImage, nil, reqEditors...))
 }
 
 // Publish 调用 publishCustomImage（POST /custom-images/{custom_image}:publish）。
 func (r *CustomImagesResource) Publish(ctx context.Context, customImage string, body gen.PublishCustomImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
-	resp, err := r.c.raw.PublishCustomImageWithResponse(ctx, customImage, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImage](r.c.raw.PublishCustomImage(ctx, customImage, nil, body, reqEditors...))
 }
 
 // RejectRevision 调用 rejectCustomImageRevision（POST /custom-images/{custom_image}/revisions/{revision}:reject）。
 func (r *CustomImagesResource) RejectRevision(ctx context.Context, customImage string, revision int, body gen.RejectCustomImageRevisionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageRevision, error) {
-	resp, err := r.c.raw.RejectCustomImageRevisionWithResponse(ctx, customImage, revision, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImageRevision](r.c.raw.RejectCustomImageRevision(ctx, customImage, revision, nil, body, reqEditors...))
 }
 
 // RenderSpec 调用 renderCustomImageSpec（POST /custom-images:render）。
 func (r *CustomImagesResource) RenderSpec(ctx context.Context, body gen.RenderCustomImageSpecJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RenderCustomImageSpecResult, error) {
-	resp, err := r.c.raw.RenderCustomImageSpecWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RenderCustomImageSpecResult](r.c.raw.RenderCustomImageSpec(ctx, nil, body, reqEditors...))
 }
 
 // RescanBuild 调用 rescanCustomImageBuild（POST /custom-image-builds/{build}:rescan）。
 func (r *CustomImagesResource) RescanBuild(ctx context.Context, build string, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
-	resp, err := r.c.raw.RescanCustomImageBuildWithResponse(ctx, build, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.CustomImageBuild](r.c.raw.RescanCustomImageBuild(ctx, build, nil, reqEditors...))
 }
 
 // Update 调用 updateCustomImage（PATCH /custom-images/{custom_image}）。
 func (r *CustomImagesResource) Update(ctx context.Context, customImage string, body gen.UpdateCustomImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImage, error) {
-	resp, err := r.c.raw.UpdateCustomImageWithResponse(ctx, customImage, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImage](r.c.raw.UpdateCustomImage(ctx, customImage, nil, body, reqEditors...))
 }
 
 // WaiveBuildScan 调用 waiveCustomImageBuildScan（POST /custom-image-builds/{build}:waive-scan）。
 func (r *CustomImagesResource) WaiveBuildScan(ctx context.Context, build string, body gen.WaiveCustomImageBuildScanJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CustomImageBuild, error) {
-	resp, err := r.c.raw.WaiveCustomImageBuildScanWithResponse(ctx, build, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CustomImageBuild](r.c.raw.WaiveCustomImageBuildScan(ctx, build, nil, body, reqEditors...))
 }
 
 // DesktopReleasesResource 是 DesktopReleases 命名空间的接口。
@@ -1003,50 +509,22 @@ type DesktopReleasesResource struct{ c *Client }
 
 // Create 调用 createDesktopRelease（POST /desktop-releases）。
 func (r *DesktopReleasesResource) Create(ctx context.Context, body gen.CreateDesktopReleaseJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.DesktopRelease, error) {
-	resp, err := r.c.raw.CreateDesktopReleaseWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.DesktopRelease](r.c.raw.CreateDesktopRelease(ctx, nil, body, reqEditors...))
 }
 
 // GetPolicy 调用 getDesktopReleasePolicy（GET /desktop-releases/policy）。
 func (r *DesktopReleasesResource) GetPolicy(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.DesktopChannelPolicyList, error) {
-	resp, err := r.c.raw.GetDesktopReleasePolicyWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.DesktopChannelPolicyList](r.c.raw.GetDesktopReleasePolicy(ctx, reqEditors...))
 }
 
 // List 调用 listDesktopReleases（GET /desktop-releases）。
 func (r *DesktopReleasesResource) List(ctx context.Context, params *gen.ListDesktopReleasesParams, reqEditors ...gen.RequestEditorFn) (*gen.DesktopReleaseList, error) {
-	resp, err := r.c.raw.ListDesktopReleasesWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.DesktopReleaseList](r.c.raw.ListDesktopReleases(ctx, params, reqEditors...))
 }
 
 // UpdatePolicy 调用 updateDesktopReleasePolicy（PUT /desktop-releases/policy/{channel}）。
 func (r *DesktopReleasesResource) UpdatePolicy(ctx context.Context, channel gen.DesktopChannel, body gen.UpdateDesktopReleasePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.DesktopChannelPolicy, error) {
-	resp, err := r.c.raw.UpdateDesktopReleasePolicyWithResponse(ctx, channel, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.DesktopChannelPolicy](r.c.raw.UpdateDesktopReleasePolicy(ctx, channel, nil, body, reqEditors...))
 }
 
 // DomainsResource 是 Domains 命名空间的接口。
@@ -1054,62 +532,31 @@ type DomainsResource struct{ c *Client }
 
 // CreateTenant 调用 createTenantDomain（POST /tenant-domains）。
 func (r *DomainsResource) CreateTenant(ctx context.Context, body gen.CreateTenantDomainJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantDomain, error) {
-	resp, err := r.c.raw.CreateTenantDomainWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.TenantDomain](r.c.raw.CreateTenantDomain(ctx, nil, body, reqEditors...))
 }
 
 // DeleteTenant 调用 deleteTenantDomain（DELETE /tenant-domains/{id}）。
 func (r *DomainsResource) DeleteTenant(ctx context.Context, id string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteTenantDomainWithResponse(ctx, id, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteTenantDomain(ctx, id, nil, reqEditors...))
 }
 
 // ListTenant 调用 listTenantDomains（GET /tenant-domains）。
-func (r *DomainsResource) ListTenant(ctx context.Context, params *gen.ListTenantDomainsParams, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *DomainsResource) ListTenant(ctx context.Context, params *gen.ListTenantDomainsParams, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items         []gen.TenantDomain `json:"items"`
 	NextPageToken *string            `json:"next_page_token,omitempty"`
-}, error) {
-	resp, err := r.c.raw.ListTenantDomainsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListTenantDomains(ctx, params, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // UpdateTenant 调用 updateTenantDomain（PATCH /tenant-domains/{id}）。
 func (r *DomainsResource) UpdateTenant(ctx context.Context, id string, body gen.UpdateTenantDomainJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantDomain, error) {
-	resp, err := r.c.raw.UpdateTenantDomainWithResponse(ctx, id, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantDomain](r.c.raw.UpdateTenantDomain(ctx, id, nil, body, reqEditors...))
 }
 
 // VerifyTenant 调用 verifyTenantDomain（POST /tenant-domains/{id}:verify）。
 func (r *DomainsResource) VerifyTenant(ctx context.Context, id string, reqEditors ...gen.RequestEditorFn) (*gen.TenantDomain, error) {
-	resp, err := r.c.raw.VerifyTenantDomainWithResponse(ctx, id, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantDomain](r.c.raw.VerifyTenantDomain(ctx, id, nil, reqEditors...))
 }
 
 // EgressResource 是 Egress 命名空间的接口。
@@ -1117,119 +564,52 @@ type EgressResource struct{ c *Client }
 
 // ApproveRuleRequest 调用 approveEgressRuleRequest（POST /egress-rule-requests/{egress_request}:approve）。
 func (r *EgressResource) ApproveRuleRequest(ctx context.Context, egressRequest string, body gen.ApproveEgressRuleRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EgressRuleRequest, error) {
-	resp, err := r.c.raw.ApproveEgressRuleRequestWithResponse(ctx, egressRequest, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EgressRuleRequest](r.c.raw.ApproveEgressRuleRequest(ctx, egressRequest, nil, body, reqEditors...))
 }
 
 // CreateRule 调用 createEgressRule（POST /egress-rules）。
 func (r *EgressResource) CreateRule(ctx context.Context, body gen.CreateEgressRuleJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EgressRule, error) {
-	resp, err := r.c.raw.CreateEgressRuleWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.EgressRule](r.c.raw.CreateEgressRule(ctx, nil, body, reqEditors...))
 }
 
 // CreateRuleRequest 调用 createEgressRuleRequest（POST /egress-rule-requests）。
 func (r *EgressResource) CreateRuleRequest(ctx context.Context, body gen.CreateEgressRuleRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EgressRuleRequest, error) {
-	resp, err := r.c.raw.CreateEgressRuleRequestWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.EgressRuleRequest](r.c.raw.CreateEgressRuleRequest(ctx, nil, body, reqEditors...))
 }
 
 // DeleteRule 调用 deleteEgressRule（DELETE /egress-rules/{rule}）。
 func (r *EgressResource) DeleteRule(ctx context.Context, rule string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteEgressRuleWithResponse(ctx, rule, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteEgressRule(ctx, rule, nil, reqEditors...))
 }
 
 // ListBlocks 调用 listEgressBlocks（GET /egress-blocks）。
 func (r *EgressResource) ListBlocks(ctx context.Context, params *gen.ListEgressBlocksParams, reqEditors ...gen.RequestEditorFn) (*gen.EgressBlockList, error) {
-	resp, err := r.c.raw.ListEgressBlocksWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EgressBlockList](r.c.raw.ListEgressBlocks(ctx, params, reqEditors...))
 }
 
 // ListPresets 调用 listEgressPresets（GET /egress-presets）。
 func (r *EgressResource) ListPresets(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.EgressPresetList, error) {
-	resp, err := r.c.raw.ListEgressPresetsWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EgressPresetList](r.c.raw.ListEgressPresets(ctx, nil, reqEditors...))
 }
 
 // ListRuleRequests 调用 listEgressRuleRequests（GET /egress-rule-requests）。
 func (r *EgressResource) ListRuleRequests(ctx context.Context, params *gen.ListEgressRuleRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.EgressRuleRequestList, error) {
-	resp, err := r.c.raw.ListEgressRuleRequestsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EgressRuleRequestList](r.c.raw.ListEgressRuleRequests(ctx, params, reqEditors...))
 }
 
 // ListRules 调用 listEgressRules（GET /egress-rules）。
 func (r *EgressResource) ListRules(ctx context.Context, params *gen.ListEgressRulesParams, reqEditors ...gen.RequestEditorFn) (*gen.EgressRuleList, error) {
-	resp, err := r.c.raw.ListEgressRulesWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EgressRuleList](r.c.raw.ListEgressRules(ctx, params, reqEditors...))
 }
 
 // RejectRuleRequest 调用 rejectEgressRuleRequest（POST /egress-rule-requests/{egress_request}:reject）。
 func (r *EgressResource) RejectRuleRequest(ctx context.Context, egressRequest string, body gen.RejectEgressRuleRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EgressRuleRequest, error) {
-	resp, err := r.c.raw.RejectEgressRuleRequestWithResponse(ctx, egressRequest, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EgressRuleRequest](r.c.raw.RejectEgressRuleRequest(ctx, egressRequest, nil, body, reqEditors...))
 }
 
 // SetPreset 调用 setEgressPreset（PUT /egress-presets/{preset}）。
 func (r *EgressResource) SetPreset(ctx context.Context, preset gen.SetEgressPresetParamsPreset, body gen.SetEgressPresetJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EgressPresetList, error) {
-	resp, err := r.c.raw.SetEgressPresetWithResponse(ctx, preset, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EgressPresetList](r.c.raw.SetEgressPreset(ctx, preset, nil, body, reqEditors...))
 }
 
 // InstanceClassesResource 是 InstanceClasses 命名空间的接口。
@@ -1237,47 +617,22 @@ type InstanceClassesResource struct{ c *Client }
 
 // Create 调用 createInstanceClass（POST /instance-classes）。
 func (r *InstanceClassesResource) Create(ctx context.Context, body gen.CreateInstanceClassJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceClass, error) {
-	resp, err := r.c.raw.CreateInstanceClassWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.InstanceClass](r.c.raw.CreateInstanceClass(ctx, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteInstanceClass（DELETE /instance-classes/{class}）。
 func (r *InstanceClassesResource) Delete(ctx context.Context, class string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteInstanceClassWithResponse(ctx, class, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteInstanceClass(ctx, class, nil, reqEditors...))
 }
 
 // List 调用 listInstanceClasses（GET /instance-classes）。
 func (r *InstanceClassesResource) List(ctx context.Context, params *gen.ListInstanceClassesParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceClassList, error) {
-	resp, err := r.c.raw.ListInstanceClassesWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceClassList](r.c.raw.ListInstanceClasses(ctx, params, reqEditors...))
 }
 
 // Update 调用 updateInstanceClass（PUT /instance-classes/{class}）。
 func (r *InstanceClassesResource) Update(ctx context.Context, class string, body gen.UpdateInstanceClassJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceClass, error) {
-	resp, err := r.c.raw.UpdateInstanceClassWithResponse(ctx, class, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceClass](r.c.raw.UpdateInstanceClass(ctx, class, nil, body, reqEditors...))
 }
 
 // InstancesResource 是 Instances 命名空间的接口。
@@ -1285,428 +640,181 @@ type InstancesResource struct{ c *Client }
 
 // Archive 调用 archiveInstance（POST /instances/{instance}:archive）。
 func (r *InstancesResource) Archive(ctx context.Context, instance gen.InstancePath, body gen.ArchiveInstanceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.ArchiveInstanceWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.ArchiveInstance(ctx, instance, nil, body, reqEditors...))
 }
 
 // CancelOperation 调用 cancelOperation（POST /operations/{operation}:cancel）。
 func (r *InstancesResource) CancelOperation(ctx context.Context, operation string, reqEditors ...gen.RequestEditorFn) (*gen.Operation, error) {
-	resp, err := r.c.raw.CancelOperationWithResponse(ctx, operation, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.Operation](r.c.raw.CancelOperation(ctx, operation, nil, reqEditors...))
 }
 
 // Connect 调用 connectInstance（POST /instances/{instance}:connect）。
 func (r *InstancesResource) Connect(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.ConnectResponse, error) {
-	resp, err := r.c.raw.ConnectInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ConnectResponse](r.c.raw.ConnectInstance(ctx, instance, nil, reqEditors...))
 }
 
 // Create 调用 createInstance（POST /instances）。
 func (r *InstancesResource) Create(ctx context.Context, body gen.CreateInstanceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.CreateInstanceWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.CreateInstance(ctx, nil, body, reqEditors...))
 }
 
 // CreateGatewayTicket 调用 createGatewayTicket（POST /instances/{instance}/gateway-tickets）。
 func (r *InstancesResource) CreateGatewayTicket(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.GatewayTicket, error) {
-	resp, err := r.c.raw.CreateGatewayTicketWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.GatewayTicket](r.c.raw.CreateGatewayTicket(ctx, instance, nil, reqEditors...))
 }
 
 // CreateMcpConnection 调用 createMcpConnection（POST /instances/{instance}:mcp-connection）。
 func (r *InstancesResource) CreateMcpConnection(ctx context.Context, instance gen.InstancePath, body gen.CreateMcpConnectionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpConnection, error) {
-	resp, err := r.c.raw.CreateMcpConnectionWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.McpConnection](r.c.raw.CreateMcpConnection(ctx, instance, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteInstance（DELETE /instances/{instance}）。
 func (r *InstancesResource) Delete(ctx context.Context, instance gen.InstancePath, params *gen.DeleteInstanceParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.DeleteInstanceWithResponse(ctx, instance, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.DeleteInstance(ctx, instance, params, reqEditors...))
 }
 
 // Get 调用 getInstance（GET /instances/{instance}）。
 func (r *InstancesResource) Get(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.Instance, error) {
-	resp, err := r.c.raw.GetInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Instance](r.c.raw.GetInstance(ctx, instance, nil, reqEditors...))
 }
 
 // GetAgentVersions 调用 getInstanceAgentVersions（GET /instances/{instance}/agent-versions）。
 func (r *InstancesResource) GetAgentVersions(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceAgentVersionChoice, error) {
-	resp, err := r.c.raw.GetInstanceAgentVersionsWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceAgentVersionChoice](r.c.raw.GetInstanceAgentVersions(ctx, instance, nil, reqEditors...))
 }
 
 // GetLogs 调用 getInstanceLogs（GET /instances/{instance}/logs）。
 func (r *InstancesResource) GetLogs(ctx context.Context, instance gen.InstancePath, params *gen.GetInstanceLogsParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceLogs, error) {
-	resp, err := r.c.raw.GetInstanceLogsWithResponse(ctx, instance, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceLogs](r.c.raw.GetInstanceLogs(ctx, instance, params, reqEditors...))
 }
 
 // GetOperation 调用 getOperation（GET /operations/{operation}）。
 func (r *InstancesResource) GetOperation(ctx context.Context, operation string, reqEditors ...gen.RequestEditorFn) (*gen.Operation, error) {
-	resp, err := r.c.raw.GetOperationWithResponse(ctx, operation, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Operation](r.c.raw.GetOperation(ctx, operation, nil, reqEditors...))
 }
 
 // GetStats 调用 getInstanceStats（GET /instance-stats）。
 func (r *InstancesResource) GetStats(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.InstanceStats, error) {
-	resp, err := r.c.raw.GetInstanceStatsWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceStats](r.c.raw.GetInstanceStats(ctx, nil, reqEditors...))
 }
 
 // Hibernate 调用 hibernateInstance（POST /instances/{instance}:hibernate）。
 func (r *InstancesResource) Hibernate(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.HibernateInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.HibernateInstance(ctx, instance, nil, reqEditors...))
 }
 
 // KeepAwake 调用 keepInstanceAwake（POST /instances/{instance}:keep-awake）。
 func (r *InstancesResource) KeepAwake(ctx context.Context, instance gen.InstancePath, body gen.KeepInstanceAwakeJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.KeepInstanceAwakeWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.KeepInstanceAwake(ctx, instance, nil, body, reqEditors...))
 }
 
 // List 调用 listInstances（GET /instances）。
 func (r *InstancesResource) List(ctx context.Context, params *gen.ListInstancesParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceList, error) {
-	resp, err := r.c.raw.ListInstancesWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceList](r.c.raw.ListInstances(ctx, params, reqEditors...))
 }
 
 // ListEvents 调用 listInstanceEvents（GET /instances/{instance}/events）。
 func (r *InstancesResource) ListEvents(ctx context.Context, instance gen.InstancePath, params *gen.ListInstanceEventsParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceEventList, error) {
-	resp, err := r.c.raw.ListInstanceEventsWithResponse(ctx, instance, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceEventList](r.c.raw.ListInstanceEvents(ctx, instance, params, reqEditors...))
 }
 
 // ListOperations 调用 listInstanceOperations（GET /instances/{instance}/operations）。
 func (r *InstancesResource) ListOperations(ctx context.Context, instance gen.InstancePath, params *gen.ListInstanceOperationsParams, reqEditors ...gen.RequestEditorFn) (*gen.OperationList, error) {
-	resp, err := r.c.raw.ListInstanceOperationsWithResponse(ctx, instance, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.OperationList](r.c.raw.ListInstanceOperations(ctx, instance, params, reqEditors...))
 }
 
 // OpenIde 调用 openInstanceIde（POST /instances/{instance}:open-ide）。
 func (r *InstancesResource) OpenIde(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceIde, error) {
-	resp, err := r.c.raw.OpenInstanceIdeWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceIde](r.c.raw.OpenInstanceIde(ctx, instance, nil, reqEditors...))
 }
 
 // OpenPreview 调用 openInstancePreview（POST /instances/{instance}/previews）。
-func (r *InstancesResource) OpenPreview(ctx context.Context, instance gen.InstancePath, body gen.OpenInstancePreviewJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *InstancesResource) OpenPreview(ctx context.Context, instance gen.InstancePath, body gen.OpenInstancePreviewJSONRequestBody, reqEditors ...gen.RequestEditorFn) (out *struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Url       string    `json:"url"`
-}, error) {
-	resp, err := r.c.raw.OpenInstancePreviewWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+}, err error) {
+	resp, err := r.c.raw.OpenInstancePreview(ctx, instance, nil, body, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // Pin 调用 pinInstance（POST /instances/{instance}:pin）。
 func (r *InstancesResource) Pin(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.Instance, error) {
-	resp, err := r.c.raw.PinInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Instance](r.c.raw.PinInstance(ctx, instance, nil, reqEditors...))
 }
 
 // Rebuild 调用 rebuildInstance（POST /instances/{instance}:rebuild）。
 func (r *InstancesResource) Rebuild(ctx context.Context, instance gen.InstancePath, body gen.RebuildInstanceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.RebuildInstanceWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.RebuildInstance(ctx, instance, nil, body, reqEditors...))
 }
 
 // Restart 调用 restartInstance（POST /instances/{instance}:restart）。
 func (r *InstancesResource) Restart(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.RestartInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.RestartInstance(ctx, instance, nil, reqEditors...))
 }
 
 // Restore 调用 restoreInstance（POST /instances/{instance}:restore）。
 func (r *InstancesResource) Restore(ctx context.Context, instance gen.InstancePath, body gen.RestoreInstanceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.RestoreInstanceWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.RestoreInstance(ctx, instance, nil, body, reqEditors...))
 }
 
 // Retry 调用 retryInstance（POST /instances/{instance}:retry）。
 func (r *InstancesResource) Retry(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.RetryInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.RetryInstance(ctx, instance, nil, reqEditors...))
 }
 
 // RevokeSessions 调用 revokeInstanceSessions（POST /instances/{instance}:revoke-sessions）。
 func (r *InstancesResource) RevokeSessions(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceSessionRevocation, error) {
-	resp, err := r.c.raw.RevokeInstanceSessionsWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceSessionRevocation](r.c.raw.RevokeInstanceSessions(ctx, instance, nil, reqEditors...))
 }
 
 // SetAgentVersions 调用 setInstanceAgentVersions（PUT /instances/{instance}/agent-versions）。
 func (r *InstancesResource) SetAgentVersions(ctx context.Context, instance gen.InstancePath, body gen.SetInstanceAgentVersionsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Instance, error) {
-	resp, err := r.c.raw.SetInstanceAgentVersionsWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Instance](r.c.raw.SetInstanceAgentVersions(ctx, instance, nil, body, reqEditors...))
 }
 
 // Snapshot 调用 snapshotInstance（POST /instances/{instance}:snapshot）。
 func (r *InstancesResource) Snapshot(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.SnapshotInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.SnapshotInstance(ctx, instance, nil, reqEditors...))
 }
 
 // Start 调用 startInstance（POST /instances/{instance}:start）。
 func (r *InstancesResource) Start(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.StartInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.StartInstance(ctx, instance, nil, reqEditors...))
 }
 
 // Stop 调用 stopInstance（POST /instances/{instance}:stop）。
 func (r *InstancesResource) Stop(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.StopInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.StopInstance(ctx, instance, nil, reqEditors...))
 }
 
 // Transfer 调用 transferInstance（POST /instances/{instance}:transfer）。
 func (r *InstancesResource) Transfer(ctx context.Context, instance gen.InstancePath, body gen.TransferInstanceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Instance, error) {
-	resp, err := r.c.raw.TransferInstanceWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Instance](r.c.raw.TransferInstance(ctx, instance, nil, body, reqEditors...))
 }
 
 // Undelete 调用 undeleteInstance（POST /instances/{instance}:undelete）。
 func (r *InstancesResource) Undelete(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.UndeleteInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.UndeleteInstance(ctx, instance, nil, reqEditors...))
 }
 
 // Unpin 调用 unpinInstance（POST /instances/{instance}:unpin）。
 func (r *InstancesResource) Unpin(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.Instance, error) {
-	resp, err := r.c.raw.UnpinInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Instance](r.c.raw.UnpinInstance(ctx, instance, nil, reqEditors...))
 }
 
 // Update 调用 updateInstance（PATCH /instances/{instance}）。
 func (r *InstancesResource) Update(ctx context.Context, instance gen.InstancePath, body gen.UpdateInstanceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Instance, error) {
-	resp, err := r.c.raw.UpdateInstanceWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Instance](r.c.raw.UpdateInstance(ctx, instance, nil, body, reqEditors...))
 }
 
 // Upgrade 调用 upgradeInstance（POST /instances/{instance}:upgrade）。
 func (r *InstancesResource) Upgrade(ctx context.Context, instance gen.InstancePath, body gen.UpgradeInstanceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.UpgradeInstanceResponse, error) {
-	resp, err := r.c.raw.UpgradeInstanceWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	if resp.JSON200 != nil {
-		return resp.JSON200, nil
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.UpgradeInstanceResponse](r.c.raw.UpgradeInstance(ctx, instance, nil, body, reqEditors...))
 }
 
 // Wake 调用 wakeInstance（POST /instances/{instance}:wake）。
 func (r *InstancesResource) Wake(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
-	resp, err := r.c.raw.WakeInstanceWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.InstanceOperation](r.c.raw.WakeInstance(ctx, instance, nil, reqEditors...))
 }
 
 // InvitationsResource 是 Invitations 命名空间的接口。
@@ -1714,26 +822,12 @@ type InvitationsResource struct{ c *Client }
 
 // Accept 调用 acceptInvitation（POST /invitations:accept）。
 func (r *InvitationsResource) Accept(ctx context.Context, body gen.AcceptInvitationJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AcceptInvitationResponse, error) {
-	resp, err := r.c.raw.AcceptInvitationWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.AcceptInvitationResponse](r.c.raw.AcceptInvitation(ctx, body, reqEditors...))
 }
 
 // Preview 调用 previewInvitation（POST /invitations:preview）。
 func (r *InvitationsResource) Preview(ctx context.Context, body gen.PreviewInvitationJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InvitationPreview, error) {
-	resp, err := r.c.raw.PreviewInvitationWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InvitationPreview](r.c.raw.PreviewInvitation(ctx, body, reqEditors...))
 }
 
 // LifecyclePoliciesResource 是 LifecyclePolicies 命名空间的接口。
@@ -1741,59 +835,27 @@ type LifecyclePoliciesResource struct{ c *Client }
 
 // Delete 调用 deleteLifecyclePolicy（DELETE /lifecycle-policies/{level}/{scope_id}）。
 func (r *LifecyclePoliciesResource) Delete(ctx context.Context, level gen.LifecyclePolicyLevel, scopeId string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteLifecyclePolicyWithResponse(ctx, level, scopeId, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteLifecyclePolicy(ctx, level, scopeId, nil, reqEditors...))
 }
 
 // Get 调用 getLifecyclePolicy（GET /lifecycle-policies/{level}/{scope_id}）。
 func (r *LifecyclePoliciesResource) Get(ctx context.Context, level gen.LifecyclePolicyLevel, scopeId string, reqEditors ...gen.RequestEditorFn) (*gen.LifecyclePolicy, error) {
-	resp, err := r.c.raw.GetLifecyclePolicyWithResponse(ctx, level, scopeId, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.LifecyclePolicy](r.c.raw.GetLifecyclePolicy(ctx, level, scopeId, nil, reqEditors...))
 }
 
 // GetEffective 调用 getEffectiveLifecyclePolicy（GET /lifecycle-policies:effective）。
 func (r *LifecyclePoliciesResource) GetEffective(ctx context.Context, params *gen.GetEffectiveLifecyclePolicyParams, reqEditors ...gen.RequestEditorFn) (*gen.EffectiveLifecyclePolicy, error) {
-	resp, err := r.c.raw.GetEffectiveLifecyclePolicyWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EffectiveLifecyclePolicy](r.c.raw.GetEffectiveLifecyclePolicy(ctx, params, reqEditors...))
 }
 
 // List 调用 listLifecyclePolicies（GET /lifecycle-policies）。
 func (r *LifecyclePoliciesResource) List(ctx context.Context, params *gen.ListLifecyclePoliciesParams, reqEditors ...gen.RequestEditorFn) (*gen.LifecyclePolicyList, error) {
-	resp, err := r.c.raw.ListLifecyclePoliciesWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.LifecyclePolicyList](r.c.raw.ListLifecyclePolicies(ctx, params, reqEditors...))
 }
 
 // Set 调用 setLifecyclePolicy（PUT /lifecycle-policies/{level}/{scope_id}）。
 func (r *LifecyclePoliciesResource) Set(ctx context.Context, level gen.LifecyclePolicyLevel, scopeId string, body gen.SetLifecyclePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.LifecyclePolicy, error) {
-	resp, err := r.c.raw.SetLifecyclePolicyWithResponse(ctx, level, scopeId, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.LifecyclePolicy](r.c.raw.SetLifecyclePolicy(ctx, level, scopeId, nil, body, reqEditors...))
 }
 
 // LlmUsageResource 是 LlmUsage 命名空间的接口。
@@ -1801,74 +863,32 @@ type LlmUsageResource struct{ c *Client }
 
 // GetMy 调用 getMyLlmUsage（GET /me/llm-usage）。
 func (r *LlmUsageResource) GetMy(ctx context.Context, params *gen.GetMyLlmUsageParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageOverview, error) {
-	resp, err := r.c.raw.GetMyLlmUsageWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.LlmUsageOverview](r.c.raw.GetMyLlmUsage(ctx, params, reqEditors...))
 }
 
 // GetOverview 调用 getLlmUsageOverview（GET /usage/llm）。
 func (r *LlmUsageResource) GetOverview(ctx context.Context, params *gen.GetLlmUsageOverviewParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageOverview, error) {
-	resp, err := r.c.raw.GetLlmUsageOverviewWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.LlmUsageOverview](r.c.raw.GetLlmUsageOverview(ctx, params, reqEditors...))
 }
 
 // GetReport 调用 getLlmUsageReport（GET /usage/llm/report）。
 func (r *LlmUsageResource) GetReport(ctx context.Context, params *gen.GetLlmUsageReportParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageReport, error) {
-	resp, err := r.c.raw.GetLlmUsageReportWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.LlmUsageReport](r.c.raw.GetLlmUsageReport(ctx, params, reqEditors...))
 }
 
 // ListBackendCosts 调用 listLlmUsageBackendCosts（GET /usage/llm/backend-costs）。
 func (r *LlmUsageResource) ListBackendCosts(ctx context.Context, params *gen.ListLlmUsageBackendCostsParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmBackendCostList, error) {
-	resp, err := r.c.raw.ListLlmUsageBackendCostsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.LlmBackendCostList](r.c.raw.ListLlmUsageBackendCosts(ctx, params, reqEditors...))
 }
 
 // ListMyRequests 调用 listMyLlmUsageRequests（GET /me/llm-usage/requests）。
 func (r *LlmUsageResource) ListMyRequests(ctx context.Context, params *gen.ListMyLlmUsageRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageRequestList, error) {
-	resp, err := r.c.raw.ListMyLlmUsageRequestsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.LlmUsageRequestList](r.c.raw.ListMyLlmUsageRequests(ctx, params, reqEditors...))
 }
 
 // ListRequests 调用 listLlmUsageRequests（GET /usage/llm/requests）。
 func (r *LlmUsageResource) ListRequests(ctx context.Context, params *gen.ListLlmUsageRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageRequestList, error) {
-	resp, err := r.c.raw.ListLlmUsageRequestsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.LlmUsageRequestList](r.c.raw.ListLlmUsageRequests(ctx, params, reqEditors...))
 }
 
 // McpServersResource 是 McpServers 命名空间的接口。
@@ -1876,155 +896,67 @@ type McpServersResource struct{ c *Client }
 
 // AllowEgress 调用 allowMcpServerEgress（POST /mcp-servers/{mcp_server}/egress:allow）。
 func (r *McpServersResource) AllowEgress(ctx context.Context, mcpServer string, body gen.AllowMcpServerEgressJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CapabilityEgressList, error) {
-	resp, err := r.c.raw.AllowMcpServerEgressWithResponse(ctx, mcpServer, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CapabilityEgressList](r.c.raw.AllowMcpServerEgress(ctx, mcpServer, nil, body, reqEditors...))
 }
 
 // Create 调用 createMcpServer（POST /mcp-servers）。
 func (r *McpServersResource) Create(ctx context.Context, body gen.CreateMcpServerJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
-	resp, err := r.c.raw.CreateMcpServerWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.McpServer](r.c.raw.CreateMcpServer(ctx, nil, body, reqEditors...))
 }
 
 // CreateGateway 调用 createGatewayMcpServer（POST /mcp-proxy/servers）。
 func (r *McpServersResource) CreateGateway(ctx context.Context, body gen.CreateGatewayMcpServerJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
-	resp, err := r.c.raw.CreateGatewayMcpServerWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.McpServer](r.c.raw.CreateGatewayMcpServer(ctx, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteMcpServer（DELETE /mcp-servers/{mcp_server}）。
 func (r *McpServersResource) Delete(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteMcpServerWithResponse(ctx, mcpServer, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteMcpServer(ctx, mcpServer, nil, reqEditors...))
 }
 
 // Get 调用 getMcpServer（GET /mcp-servers/{mcp_server}）。
 func (r *McpServersResource) Get(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
-	resp, err := r.c.raw.GetMcpServerWithResponse(ctx, mcpServer, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.McpServer](r.c.raw.GetMcpServer(ctx, mcpServer, nil, reqEditors...))
 }
 
 // GetEgress 调用 getMcpServerEgress（GET /mcp-servers/{mcp_server}/egress）。
 func (r *McpServersResource) GetEgress(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) (*gen.CapabilityEgressList, error) {
-	resp, err := r.c.raw.GetMcpServerEgressWithResponse(ctx, mcpServer, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CapabilityEgressList](r.c.raw.GetMcpServerEgress(ctx, mcpServer, nil, reqEditors...))
 }
 
 // List 调用 listMcpServers（GET /mcp-servers）。
 func (r *McpServersResource) List(ctx context.Context, params *gen.ListMcpServersParams, reqEditors ...gen.RequestEditorFn) (*gen.McpServerList, error) {
-	resp, err := r.c.raw.ListMcpServersWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.McpServerList](r.c.raw.ListMcpServers(ctx, params, reqEditors...))
 }
 
 // ListMcpProxyRequests 调用 listMcpProxyRequests（GET /mcp-proxy/requests）。
 func (r *McpServersResource) ListMcpProxyRequests(ctx context.Context, params *gen.ListMcpProxyRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.McpProxyRequestList, error) {
-	resp, err := r.c.raw.ListMcpProxyRequestsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.McpProxyRequestList](r.c.raw.ListMcpProxyRequests(ctx, params, reqEditors...))
 }
 
 // ListRequests 调用 listMcpServerRequests（GET /mcp-servers/{mcp_server}/requests）。
 func (r *McpServersResource) ListRequests(ctx context.Context, mcpServer string, params *gen.ListMcpServerRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.McpProxyRequestList, error) {
-	resp, err := r.c.raw.ListMcpServerRequestsWithResponse(ctx, mcpServer, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.McpProxyRequestList](r.c.raw.ListMcpServerRequests(ctx, mcpServer, params, reqEditors...))
 }
 
 // Test 调用 testMcpServer（POST /mcp-servers/{mcp_server}:test）。
 func (r *McpServersResource) Test(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) (*gen.McpServerTestResult, error) {
-	resp, err := r.c.raw.TestMcpServerWithResponse(ctx, mcpServer, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.McpServerTestResult](r.c.raw.TestMcpServer(ctx, mcpServer, nil, reqEditors...))
 }
 
 // Update 调用 updateMcpServer（PATCH /mcp-servers/{mcp_server}）。
 func (r *McpServersResource) Update(ctx context.Context, mcpServer string, body gen.UpdateMcpServerJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
-	resp, err := r.c.raw.UpdateMcpServerWithResponse(ctx, mcpServer, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.McpServer](r.c.raw.UpdateMcpServer(ctx, mcpServer, nil, body, reqEditors...))
 }
 
 // UpdateConfig 调用 updateMcpServerConfig（PATCH /mcp-servers/{mcp_server}/config）。
 func (r *McpServersResource) UpdateConfig(ctx context.Context, mcpServer string, body gen.UpdateMcpServerConfigJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
-	resp, err := r.c.raw.UpdateMcpServerConfigWithResponse(ctx, mcpServer, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.McpServer](r.c.raw.UpdateMcpServerConfig(ctx, mcpServer, nil, body, reqEditors...))
 }
 
 // UpdateGateway 调用 updateGatewayMcpServer（PATCH /mcp-proxy/servers/{mcp_server}）。
 func (r *McpServersResource) UpdateGateway(ctx context.Context, mcpServer string, body gen.UpdateGatewayMcpServerJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
-	resp, err := r.c.raw.UpdateGatewayMcpServerWithResponse(ctx, mcpServer, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.McpServer](r.c.raw.UpdateGatewayMcpServer(ctx, mcpServer, nil, body, reqEditors...))
 }
 
 // MeResource 是 Me 命名空间的接口。
@@ -2032,123 +964,63 @@ type MeResource struct{ c *Client }
 
 // ChangeMyPassword 调用 changeMyPassword（PUT /me/password）。
 func (r *MeResource) ChangeMyPassword(ctx context.Context, body gen.ChangeMyPasswordJSONRequestBody, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.ChangeMyPasswordWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.ChangeMyPassword(ctx, nil, body, reqEditors...))
 }
 
 // CreateMyAPIToken 调用 createMyAPIToken（POST /me/api-tokens）。
 func (r *MeResource) CreateMyAPIToken(ctx context.Context, body gen.CreateMyAPITokenJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CreatedApiToken, error) {
-	resp, err := r.c.raw.CreateMyAPITokenWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.CreatedApiToken](r.c.raw.CreateMyAPIToken(ctx, body, reqEditors...))
 }
 
 // Get 调用 getMe（GET /me）。
 func (r *MeResource) Get(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.Me, error) {
-	resp, err := r.c.raw.GetMeWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Me](r.c.raw.GetMe(ctx, reqEditors...))
 }
 
 // ListMyAPITokens 调用 listMyAPITokens（GET /me/api-tokens）。
-func (r *MeResource) ListMyAPITokens(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *MeResource) ListMyAPITokens(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.ApiToken `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListMyAPITokensWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListMyAPITokens(ctx, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // ListMyNotifications 调用 listMyNotifications（GET /me/notifications）。
 func (r *MeResource) ListMyNotifications(ctx context.Context, params *gen.ListMyNotificationsParams, reqEditors ...gen.RequestEditorFn) (*gen.NotificationList, error) {
-	resp, err := r.c.raw.ListMyNotificationsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.NotificationList](r.c.raw.ListMyNotifications(ctx, params, reqEditors...))
 }
 
 // ListMySessions 调用 listMySessions（GET /me/sessions）。
-func (r *MeResource) ListMySessions(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *MeResource) ListMySessions(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.Session `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListMySessionsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListMySessions(ctx, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // MarkAllNotificationsRead 调用 markAllNotificationsRead（POST /me/notifications:read-all）。
 func (r *MeResource) MarkAllNotificationsRead(ctx context.Context, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.MarkAllNotificationsReadWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.MarkAllNotificationsRead(ctx, nil, reqEditors...))
 }
 
 // MarkNotificationRead 调用 markNotificationRead（POST /me/notifications/{notification}:read）。
 func (r *MeResource) MarkNotificationRead(ctx context.Context, notification string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.MarkNotificationReadWithResponse(ctx, notification, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.MarkNotificationRead(ctx, notification, nil, reqEditors...))
 }
 
 // RevokeMyAPIToken 调用 revokeMyAPIToken（DELETE /me/api-tokens/{token}）。
 func (r *MeResource) RevokeMyAPIToken(ctx context.Context, token string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.RevokeMyAPITokenWithResponse(ctx, token, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.RevokeMyAPIToken(ctx, token, nil, reqEditors...))
 }
 
 // RevokeMySession 调用 revokeMySession（DELETE /me/sessions/{session}）。
 func (r *MeResource) RevokeMySession(ctx context.Context, session string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.RevokeMySessionWithResponse(ctx, session, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.RevokeMySession(ctx, session, nil, reqEditors...))
 }
 
 // Update 调用 updateMe（PATCH /me）。
 func (r *MeResource) Update(ctx context.Context, body gen.UpdateMeJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Me, error) {
-	resp, err := r.c.raw.UpdateMeWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Me](r.c.raw.UpdateMe(ctx, nil, body, reqEditors...))
 }
 
 // MembersResource 是 Members 命名空间的接口。
@@ -2156,70 +1028,35 @@ type MembersResource struct{ c *Client }
 
 // DisableTenant 调用 disableTenantMember（DELETE /tenants/{tenant}/members/{user}）。
 func (r *MembersResource) DisableTenant(ctx context.Context, tenant gen.TenantPath, user gen.UserPath, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DisableTenantMemberWithResponse(ctx, tenant, user, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DisableTenantMember(ctx, tenant, user, nil, reqEditors...))
 }
 
 // InviteTenant 调用 inviteTenantMember（POST /tenants/{tenant}/members）。
 func (r *MembersResource) InviteTenant(ctx context.Context, tenant gen.TenantPath, body gen.InviteTenantMemberJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InviteMemberResponse, error) {
-	resp, err := r.c.raw.InviteTenantMemberWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.InviteMemberResponse](r.c.raw.InviteTenantMember(ctx, tenant, nil, body, reqEditors...))
 }
 
 // ListInvitations 调用 listInvitations（GET /tenants/{tenant}/invitations）。
-func (r *MembersResource) ListInvitations(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *MembersResource) ListInvitations(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.Invitation `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListInvitationsWithResponse(ctx, tenant, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListInvitations(ctx, tenant, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // ListTenant 调用 listTenantMembers（GET /tenants/{tenant}/members）。
 func (r *MembersResource) ListTenant(ctx context.Context, tenant gen.TenantPath, params *gen.ListTenantMembersParams, reqEditors ...gen.RequestEditorFn) (*gen.TenantMemberList, error) {
-	resp, err := r.c.raw.ListTenantMembersWithResponse(ctx, tenant, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantMemberList](r.c.raw.ListTenantMembers(ctx, tenant, params, reqEditors...))
 }
 
 // RevokeInvitation 调用 revokeInvitation（DELETE /tenants/{tenant}/invitations/{invitation}）。
 func (r *MembersResource) RevokeInvitation(ctx context.Context, tenant gen.TenantPath, invitation string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.RevokeInvitationWithResponse(ctx, tenant, invitation, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.RevokeInvitation(ctx, tenant, invitation, nil, reqEditors...))
 }
 
 // UpdateTenant 调用 updateTenantMember（PATCH /tenants/{tenant}/members/{user}）。
 func (r *MembersResource) UpdateTenant(ctx context.Context, tenant gen.TenantPath, user gen.UserPath, body gen.UpdateTenantMemberJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantMember, error) {
-	resp, err := r.c.raw.UpdateTenantMemberWithResponse(ctx, tenant, user, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantMember](r.c.raw.UpdateTenantMember(ctx, tenant, user, nil, body, reqEditors...))
 }
 
 // ModelGatewayResource 是 ModelGateway 命名空间的接口。
@@ -2227,404 +1064,172 @@ type ModelGatewayResource struct{ c *Client }
 
 // CheckProviderManagement 调用 checkModelGatewayProviderManagement（POST /model-gateway/providers/{provider}:check-management）。
 func (r *ModelGatewayResource) CheckProviderManagement(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
-	resp, err := r.c.raw.CheckModelGatewayProviderManagementWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayProvider](r.c.raw.CheckModelGatewayProviderManagement(ctx, provider, nil, reqEditors...))
 }
 
 // CreateAccount 调用 createModelGatewayAccount（POST /model-gateway/providers/{provider}/accounts）。
 func (r *ModelGatewayResource) CreateAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.CreateModelGatewayAccountJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
-	resp, err := r.c.raw.CreateModelGatewayAccountWithResponse(ctx, provider, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.ModelGatewayAccount](r.c.raw.CreateModelGatewayAccount(ctx, provider, nil, body, reqEditors...))
 }
 
 // CreateModelCatalogEntry 调用 createModelCatalogEntry（POST /model-gateway/providers/{provider}/models）。
 func (r *ModelGatewayResource) CreateModelCatalogEntry(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.CreateModelCatalogEntryJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelCatalogEntry, error) {
-	resp, err := r.c.raw.CreateModelCatalogEntryWithResponse(ctx, provider, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.ModelCatalogEntry](r.c.raw.CreateModelCatalogEntry(ctx, provider, nil, body, reqEditors...))
 }
 
 // CreateProvider 调用 createModelGatewayProvider（POST /model-gateway/providers）。
 func (r *ModelGatewayResource) CreateProvider(ctx context.Context, body gen.CreateModelGatewayProviderJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
-	resp, err := r.c.raw.CreateModelGatewayProviderWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.ModelGatewayProvider](r.c.raw.CreateModelGatewayProvider(ctx, nil, body, reqEditors...))
 }
 
 // DeleteAccount 调用 deleteModelGatewayAccount（DELETE /model-gateway/providers/{provider}/accounts/{account}）。
 func (r *ModelGatewayResource) DeleteAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, account string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteModelGatewayAccountWithResponse(ctx, provider, account, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteModelGatewayAccount(ctx, provider, account, nil, reqEditors...))
 }
 
 // DeleteModelCatalogEntry 调用 deleteModelCatalogEntry（DELETE /model-gateway/providers/{provider}/models/{model}）。
 func (r *ModelGatewayResource) DeleteModelCatalogEntry(ctx context.Context, provider gen.ModelGatewayProviderPath, model string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteModelCatalogEntryWithResponse(ctx, provider, model, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteModelCatalogEntry(ctx, provider, model, nil, reqEditors...))
 }
 
 // DeleteProvider 调用 deleteModelGatewayProvider（DELETE /model-gateway/providers/{provider}）。
 func (r *ModelGatewayResource) DeleteProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.DeleteModelGatewayProviderParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderDeletion, error) {
-	resp, err := r.c.raw.DeleteModelGatewayProviderWithResponse(ctx, provider, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayProviderDeletion](r.c.raw.DeleteModelGatewayProvider(ctx, provider, params, reqEditors...))
 }
 
 // DetectProtocols 调用 detectModelGatewayProtocols（POST /model-gateway/providers:detect-protocols）。
 func (r *ModelGatewayResource) DetectProtocols(ctx context.Context, body gen.DetectModelGatewayProtocolsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.DetectModelGatewayProtocolsResponse, error) {
-	resp, err := r.c.raw.DetectModelGatewayProtocolsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.DetectModelGatewayProtocolsResponse](r.c.raw.DetectModelGatewayProtocols(ctx, nil, body, reqEditors...))
 }
 
 // FetchUpstreamModels 调用 fetchModelGatewayUpstreamModels（POST /model-gateway/providers:fetch-models）。
 func (r *ModelGatewayResource) FetchUpstreamModels(ctx context.Context, body gen.FetchModelGatewayUpstreamModelsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayUpstreamModelList, error) {
-	resp, err := r.c.raw.FetchModelGatewayUpstreamModelsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayUpstreamModelList](r.c.raw.FetchModelGatewayUpstreamModels(ctx, nil, body, reqEditors...))
 }
 
 // GetAccount 调用 getModelGatewayAccount（GET /model-gateway/providers/{provider}/accounts/{account}）。
 func (r *ModelGatewayResource) GetAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, account string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
-	resp, err := r.c.raw.GetModelGatewayAccountWithResponse(ctx, provider, account, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayAccount](r.c.raw.GetModelGatewayAccount(ctx, provider, account, nil, reqEditors...))
 }
 
 // GetModelCatalogEntry 调用 getModelCatalogEntry（GET /model-gateway/providers/{provider}/models/{model}）。
 func (r *ModelGatewayResource) GetModelCatalogEntry(ctx context.Context, provider gen.ModelGatewayProviderPath, model string, reqEditors ...gen.RequestEditorFn) (*gen.ModelCatalogEntry, error) {
-	resp, err := r.c.raw.GetModelCatalogEntryWithResponse(ctx, provider, model, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelCatalogEntry](r.c.raw.GetModelCatalogEntry(ctx, provider, model, nil, reqEditors...))
 }
 
 // GetOperation 调用 getModelGatewayOperation（GET /model-gateway/operations/{operation}）。
 func (r *ModelGatewayResource) GetOperation(ctx context.Context, operation string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayOperation, error) {
-	resp, err := r.c.raw.GetModelGatewayOperationWithResponse(ctx, operation, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayOperation](r.c.raw.GetModelGatewayOperation(ctx, operation, nil, reqEditors...))
 }
 
 // GetProvider 调用 getModelGatewayProvider（GET /model-gateway/providers/{provider}）。
 func (r *ModelGatewayResource) GetProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
-	resp, err := r.c.raw.GetModelGatewayProviderWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayProvider](r.c.raw.GetModelGatewayProvider(ctx, provider, nil, reqEditors...))
 }
 
 // GetProviderCapabilities 调用 getModelGatewayProviderCapabilities（GET /model-gateway/providers/{provider}/capabilities）。
 func (r *ModelGatewayResource) GetProviderCapabilities(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderCapabilities, error) {
-	resp, err := r.c.raw.GetModelGatewayProviderCapabilitiesWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayProviderCapabilities](r.c.raw.GetModelGatewayProviderCapabilities(ctx, provider, nil, reqEditors...))
 }
 
 // GetProviderExternalAccounts 调用 getModelGatewayProviderExternalAccounts（GET /model-gateway/providers/{provider}/external-accounts）。
 func (r *ModelGatewayResource) GetProviderExternalAccounts(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayExternalAccounts, error) {
-	resp, err := r.c.raw.GetModelGatewayProviderExternalAccountsWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayExternalAccounts](r.c.raw.GetModelGatewayProviderExternalAccounts(ctx, provider, nil, reqEditors...))
 }
 
 // GetProviderExternalPricing 调用 getModelGatewayProviderExternalPricing（GET /model-gateway/providers/{provider}/external-pricing）。
 func (r *ModelGatewayResource) GetProviderExternalPricing(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayExternalPricing, error) {
-	resp, err := r.c.raw.GetModelGatewayProviderExternalPricingWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayExternalPricing](r.c.raw.GetModelGatewayProviderExternalPricing(ctx, provider, nil, reqEditors...))
 }
 
 // GetProviderExternalQuota 调用 getModelGatewayProviderExternalQuota（GET /model-gateway/providers/{provider}/external-quota）。
 func (r *ModelGatewayResource) GetProviderExternalQuota(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayExternalQuota, error) {
-	resp, err := r.c.raw.GetModelGatewayProviderExternalQuotaWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayExternalQuota](r.c.raw.GetModelGatewayProviderExternalQuota(ctx, provider, nil, reqEditors...))
 }
 
 // GetProviderExternalRoutes 调用 getModelGatewayProviderExternalRoutes（GET /model-gateway/providers/{provider}/external-routes）。
 func (r *ModelGatewayResource) GetProviderExternalRoutes(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayExternalRoutes, error) {
-	resp, err := r.c.raw.GetModelGatewayProviderExternalRoutesWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayExternalRoutes](r.c.raw.GetModelGatewayProviderExternalRoutes(ctx, provider, nil, reqEditors...))
 }
 
 // GetProviderExternalUsage 调用 getModelGatewayProviderExternalUsage（GET /model-gateway/providers/{provider}/external-usage）。
 func (r *ModelGatewayResource) GetProviderExternalUsage(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.GetModelGatewayProviderExternalUsageParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayExternalUsage, error) {
-	resp, err := r.c.raw.GetModelGatewayProviderExternalUsageWithResponse(ctx, provider, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayExternalUsage](r.c.raw.GetModelGatewayProviderExternalUsage(ctx, provider, params, reqEditors...))
 }
 
 // GetProviderModelSync 调用 getModelGatewayProviderModelSync（GET /model-gateway/providers/{provider}/model-sync）。
 func (r *ModelGatewayResource) GetProviderModelSync(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayModelSync, error) {
-	resp, err := r.c.raw.GetModelGatewayProviderModelSyncWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayModelSync](r.c.raw.GetModelGatewayProviderModelSync(ctx, provider, nil, reqEditors...))
 }
 
 // GetProviderReconciliation 调用 getModelGatewayProviderReconciliation（GET /model-gateway/providers/{provider}/reconciliation）。
 func (r *ModelGatewayResource) GetProviderReconciliation(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.GetModelGatewayProviderReconciliationParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayReconciliation, error) {
-	resp, err := r.c.raw.GetModelGatewayProviderReconciliationWithResponse(ctx, provider, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayReconciliation](r.c.raw.GetModelGatewayProviderReconciliation(ctx, provider, params, reqEditors...))
 }
 
 // ListAccounts 调用 listModelGatewayAccounts（GET /model-gateway/providers/{provider}/accounts）。
 func (r *ModelGatewayResource) ListAccounts(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.ListModelGatewayAccountsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccountList, error) {
-	resp, err := r.c.raw.ListModelGatewayAccountsWithResponse(ctx, provider, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayAccountList](r.c.raw.ListModelGatewayAccounts(ctx, provider, params, reqEditors...))
 }
 
 // ListModelCatalogEntries 调用 listModelCatalogEntries（GET /model-gateway/providers/{provider}/models）。
 func (r *ModelGatewayResource) ListModelCatalogEntries(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.ListModelCatalogEntriesParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelCatalogEntryList, error) {
-	resp, err := r.c.raw.ListModelCatalogEntriesWithResponse(ctx, provider, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelCatalogEntryList](r.c.raw.ListModelCatalogEntries(ctx, provider, params, reqEditors...))
 }
 
 // ListPresets 调用 listModelGatewayPresets（GET /model-gateway/presets）。
 func (r *ModelGatewayResource) ListPresets(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPresetList, error) {
-	resp, err := r.c.raw.ListModelGatewayPresetsWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayPresetList](r.c.raw.ListModelGatewayPresets(ctx, nil, reqEditors...))
 }
 
 // ListProviderOperations 调用 listModelGatewayProviderOperations（GET /model-gateway/providers/{provider}/operations）。
 func (r *ModelGatewayResource) ListProviderOperations(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.ListModelGatewayProviderOperationsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayOperationList, error) {
-	resp, err := r.c.raw.ListModelGatewayProviderOperationsWithResponse(ctx, provider, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayOperationList](r.c.raw.ListModelGatewayProviderOperations(ctx, provider, params, reqEditors...))
 }
 
 // ListProviderUpstreamModels 调用 listModelGatewayProviderUpstreamModels（GET /model-gateway/providers/{provider}/upstream-models）。
 func (r *ModelGatewayResource) ListProviderUpstreamModels(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayUpstreamModelList, error) {
-	resp, err := r.c.raw.ListModelGatewayProviderUpstreamModelsWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayUpstreamModelList](r.c.raw.ListModelGatewayProviderUpstreamModels(ctx, provider, nil, reqEditors...))
 }
 
 // ListProviders 调用 listModelGatewayProviders（GET /model-gateway/providers）。
 func (r *ModelGatewayResource) ListProviders(ctx context.Context, params *gen.ListModelGatewayProvidersParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderList, error) {
-	resp, err := r.c.raw.ListModelGatewayProvidersWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayProviderList](r.c.raw.ListModelGatewayProviders(ctx, params, reqEditors...))
 }
 
 // RotateProviderInferenceKey 调用 rotateModelGatewayProviderInferenceKey（POST /model-gateway/providers/{provider}:rotate-inference-key）。
 func (r *ModelGatewayResource) RotateProviderInferenceKey(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayOperation, error) {
-	resp, err := r.c.raw.RotateModelGatewayProviderInferenceKeyWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.ModelGatewayOperation](r.c.raw.RotateModelGatewayProviderInferenceKey(ctx, provider, nil, reqEditors...))
 }
 
 // SyncProviderBackendCosts 调用 syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。
 func (r *ModelGatewayResource) SyncProviderBackendCosts(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.SyncModelGatewayProviderBackendCostsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayBackendCostSync, error) {
-	resp, err := r.c.raw.SyncModelGatewayProviderBackendCostsWithResponse(ctx, provider, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayBackendCostSync](r.c.raw.SyncModelGatewayProviderBackendCosts(ctx, provider, nil, body, reqEditors...))
 }
 
 // SyncProviderModels 调用 syncModelGatewayProviderModels（POST /model-gateway/providers/{provider}:sync-models）。
 func (r *ModelGatewayResource) SyncProviderModels(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayModelSync, error) {
-	resp, err := r.c.raw.SyncModelGatewayProviderModelsWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayModelSync](r.c.raw.SyncModelGatewayProviderModels(ctx, provider, nil, reqEditors...))
 }
 
 // TestProvider 调用 testModelGatewayProvider（POST /model-gateway/providers/{provider}:test）。
 func (r *ModelGatewayResource) TestProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayConnectionTestResult, error) {
-	resp, err := r.c.raw.TestModelGatewayProviderWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayConnectionTestResult](r.c.raw.TestModelGatewayProvider(ctx, provider, nil, reqEditors...))
 }
 
 // UpdateAccount 调用 updateModelGatewayAccount（PATCH /model-gateway/providers/{provider}/accounts/{account}）。
 func (r *ModelGatewayResource) UpdateAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, account string, body gen.UpdateModelGatewayAccountJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
-	resp, err := r.c.raw.UpdateModelGatewayAccountWithResponse(ctx, provider, account, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayAccount](r.c.raw.UpdateModelGatewayAccount(ctx, provider, account, nil, body, reqEditors...))
 }
 
 // UpdateModelCatalogEntry 调用 updateModelCatalogEntry（PATCH /model-gateway/providers/{provider}/models/{model}）。
 func (r *ModelGatewayResource) UpdateModelCatalogEntry(ctx context.Context, provider gen.ModelGatewayProviderPath, model string, body gen.UpdateModelCatalogEntryJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelCatalogEntry, error) {
-	resp, err := r.c.raw.UpdateModelCatalogEntryWithResponse(ctx, provider, model, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelCatalogEntry](r.c.raw.UpdateModelCatalogEntry(ctx, provider, model, nil, body, reqEditors...))
 }
 
 // UpdateProvider 调用 updateModelGatewayProvider（PATCH /model-gateway/providers/{provider}）。
 func (r *ModelGatewayResource) UpdateProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.UpdateModelGatewayProviderJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
-	resp, err := r.c.raw.UpdateModelGatewayProviderWithResponse(ctx, provider, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayProvider](r.c.raw.UpdateModelGatewayProvider(ctx, provider, nil, body, reqEditors...))
 }
 
 // ModelGatewayPluginsResource 是 ModelGatewayPlugins 命名空间的接口。
@@ -2632,98 +1237,42 @@ type ModelGatewayPluginsResource struct{ c *Client }
 
 // Allow 调用 allowModelGatewayPlugin（POST /platform/model-gateway/plugins/{plugin}:allow）。
 func (r *ModelGatewayPluginsResource) Allow(ctx context.Context, plugin gen.ModelGatewayPluginPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPlatformPlugin, error) {
-	resp, err := r.c.raw.AllowModelGatewayPluginWithResponse(ctx, plugin, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayPlatformPlugin](r.c.raw.AllowModelGatewayPlugin(ctx, plugin, nil, reqEditors...))
 }
 
 // Deny 调用 denyModelGatewayPlugin（POST /platform/model-gateway/plugins/{plugin}:deny）。
 func (r *ModelGatewayPluginsResource) Deny(ctx context.Context, plugin gen.ModelGatewayPluginPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPlatformPlugin, error) {
-	resp, err := r.c.raw.DenyModelGatewayPluginWithResponse(ctx, plugin, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayPlatformPlugin](r.c.raw.DenyModelGatewayPlugin(ctx, plugin, nil, reqEditors...))
 }
 
 // Disable 调用 disableModelGatewayPlugin（POST /model-gateway/plugins/{plugin}:disable）。
 func (r *ModelGatewayPluginsResource) Disable(ctx context.Context, plugin gen.ModelGatewayPluginPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayTenantPlugin, error) {
-	resp, err := r.c.raw.DisableModelGatewayPluginWithResponse(ctx, plugin, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayTenantPlugin](r.c.raw.DisableModelGatewayPlugin(ctx, plugin, nil, reqEditors...))
 }
 
 // Enable 调用 enableModelGatewayPlugin（POST /model-gateway/plugins/{plugin}:enable）。
 func (r *ModelGatewayPluginsResource) Enable(ctx context.Context, plugin gen.ModelGatewayPluginPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayTenantPlugin, error) {
-	resp, err := r.c.raw.EnableModelGatewayPluginWithResponse(ctx, plugin, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayTenantPlugin](r.c.raw.EnableModelGatewayPlugin(ctx, plugin, nil, reqEditors...))
 }
 
 // List 调用 listModelGatewayPlugins（GET /model-gateway/plugins）。
 func (r *ModelGatewayPluginsResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayTenantPluginList, error) {
-	resp, err := r.c.raw.ListModelGatewayPluginsWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayTenantPluginList](r.c.raw.ListModelGatewayPlugins(ctx, nil, reqEditors...))
 }
 
 // ListPlatform 调用 listPlatformModelGatewayPlugins（GET /platform/model-gateway/plugins）。
 func (r *ModelGatewayPluginsResource) ListPlatform(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPlatformPluginList, error) {
-	resp, err := r.c.raw.ListPlatformModelGatewayPluginsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayPlatformPluginList](r.c.raw.ListPlatformModelGatewayPlugins(ctx, reqEditors...))
 }
 
 // SetDedicatedManagement 调用 setModelGatewayPluginDedicatedManagement（POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management）。
 func (r *ModelGatewayPluginsResource) SetDedicatedManagement(ctx context.Context, plugin gen.ModelGatewayPluginPath, body gen.SetModelGatewayPluginDedicatedManagementJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPlatformPlugin, error) {
-	resp, err := r.c.raw.SetModelGatewayPluginDedicatedManagementWithResponse(ctx, plugin, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayPlatformPlugin](r.c.raw.SetModelGatewayPluginDedicatedManagement(ctx, plugin, nil, body, reqEditors...))
 }
 
 // SetTenantDefault 调用 setModelGatewayPluginTenantDefault（POST /platform/model-gateway/plugins/{plugin}:set-tenant-default）。
 func (r *ModelGatewayPluginsResource) SetTenantDefault(ctx context.Context, plugin gen.ModelGatewayPluginPath, body gen.SetModelGatewayPluginTenantDefaultJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPlatformPlugin, error) {
-	resp, err := r.c.raw.SetModelGatewayPluginTenantDefaultWithResponse(ctx, plugin, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayPlatformPlugin](r.c.raw.SetModelGatewayPluginTenantDefault(ctx, plugin, nil, body, reqEditors...))
 }
 
 // ModelGatewayPoliciesResource 是 ModelGatewayPolicies 命名空间的接口。
@@ -2731,71 +1280,32 @@ type ModelGatewayPoliciesResource struct{ c *Client }
 
 // Create 调用 createModelGatewayPolicy（POST /model-gateway/policies）。
 func (r *ModelGatewayPoliciesResource) Create(ctx context.Context, body gen.CreateModelGatewayPolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPolicy, error) {
-	resp, err := r.c.raw.CreateModelGatewayPolicyWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.ModelGatewayPolicy](r.c.raw.CreateModelGatewayPolicy(ctx, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteModelGatewayPolicy（DELETE /model-gateway/policies/{policy}）。
 func (r *ModelGatewayPoliciesResource) Delete(ctx context.Context, policy string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteModelGatewayPolicyWithResponse(ctx, policy, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteModelGatewayPolicy(ctx, policy, nil, reqEditors...))
 }
 
 // Evaluate 调用 evaluateModelGatewayPolicies（POST /model-gateway/policies:evaluate）。
 func (r *ModelGatewayPoliciesResource) Evaluate(ctx context.Context, body gen.EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EvaluateModelGatewayPoliciesResponse, error) {
-	resp, err := r.c.raw.EvaluateModelGatewayPoliciesWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EvaluateModelGatewayPoliciesResponse](r.c.raw.EvaluateModelGatewayPolicies(ctx, nil, body, reqEditors...))
 }
 
 // Get 调用 getModelGatewayPolicy（GET /model-gateway/policies/{policy}）。
 func (r *ModelGatewayPoliciesResource) Get(ctx context.Context, policy string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPolicy, error) {
-	resp, err := r.c.raw.GetModelGatewayPolicyWithResponse(ctx, policy, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayPolicy](r.c.raw.GetModelGatewayPolicy(ctx, policy, nil, reqEditors...))
 }
 
 // List 调用 listModelGatewayPolicies（GET /model-gateway/policies）。
 func (r *ModelGatewayPoliciesResource) List(ctx context.Context, params *gen.ListModelGatewayPoliciesParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPolicyList, error) {
-	resp, err := r.c.raw.ListModelGatewayPoliciesWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayPolicyList](r.c.raw.ListModelGatewayPolicies(ctx, params, reqEditors...))
 }
 
 // Update 调用 updateModelGatewayPolicy（PATCH /model-gateway/policies/{policy}）。
 func (r *ModelGatewayPoliciesResource) Update(ctx context.Context, policy string, body gen.UpdateModelGatewayPolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPolicy, error) {
-	resp, err := r.c.raw.UpdateModelGatewayPolicyWithResponse(ctx, policy, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayPolicy](r.c.raw.UpdateModelGatewayPolicy(ctx, policy, nil, body, reqEditors...))
 }
 
 // ModelProvidersResource 是 ModelProviders 命名空间的接口。
@@ -2803,95 +1313,42 @@ type ModelProvidersResource struct{ c *Client }
 
 // Create 调用 createModelProvider（POST /model-providers）。
 func (r *ModelProvidersResource) Create(ctx context.Context, body gen.CreateModelProviderJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelProvider, error) {
-	resp, err := r.c.raw.CreateModelProviderWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.ModelProvider](r.c.raw.CreateModelProvider(ctx, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteModelProvider（DELETE /model-providers/{provider}）。
 func (r *ModelProvidersResource) Delete(ctx context.Context, provider string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteModelProviderWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteModelProvider(ctx, provider, nil, reqEditors...))
 }
 
 // Get 调用 getModelProvider（GET /model-providers/{provider}）。
 func (r *ModelProvidersResource) Get(ctx context.Context, provider string, reqEditors ...gen.RequestEditorFn) (*gen.ModelProvider, error) {
-	resp, err := r.c.raw.GetModelProviderWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelProvider](r.c.raw.GetModelProvider(ctx, provider, nil, reqEditors...))
 }
 
 // GetSettings 调用 getModelProviderSettings（GET /model-provider-settings）。
 func (r *ModelProvidersResource) GetSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelProviderSettings, error) {
-	resp, err := r.c.raw.GetModelProviderSettingsWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelProviderSettings](r.c.raw.GetModelProviderSettings(ctx, nil, reqEditors...))
 }
 
 // List 调用 listModelProviders（GET /model-providers）。
 func (r *ModelProvidersResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelProviderList, error) {
-	resp, err := r.c.raw.ListModelProvidersWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelProviderList](r.c.raw.ListModelProviders(ctx, nil, reqEditors...))
 }
 
 // Test 调用 testModelProvider（POST /model-providers/{provider}:test）。
 func (r *ModelProvidersResource) Test(ctx context.Context, provider string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayConnectionTestResult, error) {
-	resp, err := r.c.raw.TestModelProviderWithResponse(ctx, provider, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewayConnectionTestResult](r.c.raw.TestModelProvider(ctx, provider, nil, reqEditors...))
 }
 
 // Update 调用 updateModelProvider（PATCH /model-providers/{provider}）。
 func (r *ModelProvidersResource) Update(ctx context.Context, provider string, body gen.UpdateModelProviderJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelProvider, error) {
-	resp, err := r.c.raw.UpdateModelProviderWithResponse(ctx, provider, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelProvider](r.c.raw.UpdateModelProvider(ctx, provider, nil, body, reqEditors...))
 }
 
 // UpdateSettings 调用 updateModelProviderSettings（PUT /model-provider-settings）。
 func (r *ModelProvidersResource) UpdateSettings(ctx context.Context, body gen.UpdateModelProviderSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelProviderSettings, error) {
-	resp, err := r.c.raw.UpdateModelProviderSettingsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelProviderSettings](r.c.raw.UpdateModelProviderSettings(ctx, nil, body, reqEditors...))
 }
 
 // ModelRouteGroupsResource 是 ModelRouteGroups 命名空间的接口。
@@ -2899,119 +1356,52 @@ type ModelRouteGroupsResource struct{ c *Client }
 
 // Create 调用 createModelRouteGroup（POST /model-route-groups）。
 func (r *ModelRouteGroupsResource) Create(ctx context.Context, body gen.CreateModelRouteGroupJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroup, error) {
-	resp, err := r.c.raw.CreateModelRouteGroupWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.ModelRouteGroup](r.c.raw.CreateModelRouteGroup(ctx, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteModelRouteGroup（DELETE /model-route-groups/{route_group}）。
 func (r *ModelRouteGroupsResource) Delete(ctx context.Context, routeGroup gen.ModelRouteGroupPath, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteModelRouteGroupWithResponse(ctx, routeGroup, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteModelRouteGroup(ctx, routeGroup, nil, reqEditors...))
 }
 
 // Get 调用 getModelRouteGroup（GET /model-route-groups/{route_group}）。
 func (r *ModelRouteGroupsResource) Get(ctx context.Context, routeGroup gen.ModelRouteGroupPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroup, error) {
-	resp, err := r.c.raw.GetModelRouteGroupWithResponse(ctx, routeGroup, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelRouteGroup](r.c.raw.GetModelRouteGroup(ctx, routeGroup, nil, reqEditors...))
 }
 
 // GetHealth 调用 getModelRouteGroupHealth（GET /model-route-groups/{route_group}/health）。
 func (r *ModelRouteGroupsResource) GetHealth(ctx context.Context, routeGroup gen.ModelRouteGroupPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroupHealth, error) {
-	resp, err := r.c.raw.GetModelRouteGroupHealthWithResponse(ctx, routeGroup, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelRouteGroupHealth](r.c.raw.GetModelRouteGroupHealth(ctx, routeGroup, nil, reqEditors...))
 }
 
 // GetRevision 调用 getModelRouteGroupRevision（GET /model-route-groups/{route_group}/revisions/{revision}）。
 func (r *ModelRouteGroupsResource) GetRevision(ctx context.Context, routeGroup gen.ModelRouteGroupPath, revision string, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteRevision, error) {
-	resp, err := r.c.raw.GetModelRouteGroupRevisionWithResponse(ctx, routeGroup, revision, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelRouteRevision](r.c.raw.GetModelRouteGroupRevision(ctx, routeGroup, revision, nil, reqEditors...))
 }
 
 // List 调用 listModelRouteGroups（GET /model-route-groups）。
 func (r *ModelRouteGroupsResource) List(ctx context.Context, params *gen.ListModelRouteGroupsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroupList, error) {
-	resp, err := r.c.raw.ListModelRouteGroupsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelRouteGroupList](r.c.raw.ListModelRouteGroups(ctx, params, reqEditors...))
 }
 
 // ListRevisions 调用 listModelRouteGroupRevisions（GET /model-route-groups/{route_group}/revisions）。
 func (r *ModelRouteGroupsResource) ListRevisions(ctx context.Context, routeGroup gen.ModelRouteGroupPath, params *gen.ListModelRouteGroupRevisionsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteRevisionList, error) {
-	resp, err := r.c.raw.ListModelRouteGroupRevisionsWithResponse(ctx, routeGroup, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelRouteRevisionList](r.c.raw.ListModelRouteGroupRevisions(ctx, routeGroup, params, reqEditors...))
 }
 
 // Publish 调用 publishModelRouteGroup（POST /model-route-groups/{route_group}:publish）。
 func (r *ModelRouteGroupsResource) Publish(ctx context.Context, routeGroup gen.ModelRouteGroupPath, body gen.PublishModelRouteGroupJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.PublishModelRouteGroupResponse, error) {
-	resp, err := r.c.raw.PublishModelRouteGroupWithResponse(ctx, routeGroup, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.PublishModelRouteGroupResponse](r.c.raw.PublishModelRouteGroup(ctx, routeGroup, nil, body, reqEditors...))
 }
 
 // ResetCooldown 调用 resetModelRouteGroupCooldown（POST /model-route-groups/{route_group}:reset-cooldown）。
 func (r *ModelRouteGroupsResource) ResetCooldown(ctx context.Context, routeGroup gen.ModelRouteGroupPath, body gen.ResetModelRouteGroupCooldownJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ResetModelRouteGroupCooldownResponse, error) {
-	resp, err := r.c.raw.ResetModelRouteGroupCooldownWithResponse(ctx, routeGroup, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ResetModelRouteGroupCooldownResponse](r.c.raw.ResetModelRouteGroupCooldown(ctx, routeGroup, nil, body, reqEditors...))
 }
 
 // Update 调用 updateModelRouteGroup（PATCH /model-route-groups/{route_group}）。
 func (r *ModelRouteGroupsResource) Update(ctx context.Context, routeGroup gen.ModelRouteGroupPath, body gen.UpdateModelRouteGroupJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroup, error) {
-	resp, err := r.c.raw.UpdateModelRouteGroupWithResponse(ctx, routeGroup, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelRouteGroup](r.c.raw.UpdateModelRouteGroup(ctx, routeGroup, nil, body, reqEditors...))
 }
 
 // ModelVirtualKeysResource 是 ModelVirtualKeys 命名空间的接口。
@@ -3019,86 +1409,37 @@ type ModelVirtualKeysResource struct{ c *Client }
 
 // CreateMyModelKey 调用 createMyModelKey（POST /me/model-keys）。
 func (r *ModelVirtualKeysResource) CreateMyModelKey(ctx context.Context, body gen.CreateMyModelKeyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CreatedModelVirtualKey, error) {
-	resp, err := r.c.raw.CreateMyModelKeyWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.CreatedModelVirtualKey](r.c.raw.CreateMyModelKey(ctx, nil, body, reqEditors...))
 }
 
 // List 调用 listModelVirtualKeys（GET /model-gateway/virtual-keys）。
 func (r *ModelVirtualKeysResource) List(ctx context.Context, params *gen.ListModelVirtualKeysParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKeyList, error) {
-	resp, err := r.c.raw.ListModelVirtualKeysWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelVirtualKeyList](r.c.raw.ListModelVirtualKeys(ctx, params, reqEditors...))
 }
 
 // ListMyModelKeyModels 调用 listMyModelKeyModels（GET /me/model-keys/models）。
 func (r *ModelVirtualKeysResource) ListMyModelKeyModels(ctx context.Context, params *gen.ListMyModelKeyModelsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelKeyModelList, error) {
-	resp, err := r.c.raw.ListMyModelKeyModelsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelKeyModelList](r.c.raw.ListMyModelKeyModels(ctx, params, reqEditors...))
 }
 
 // ListMyModelKeys 调用 listMyModelKeys（GET /me/model-keys）。
 func (r *ModelVirtualKeysResource) ListMyModelKeys(ctx context.Context, params *gen.ListMyModelKeysParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKeyList, error) {
-	resp, err := r.c.raw.ListMyModelKeysWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelVirtualKeyList](r.c.raw.ListMyModelKeys(ctx, params, reqEditors...))
 }
 
 // Revoke 调用 revokeModelVirtualKey（POST /model-gateway/virtual-keys/{key}:revoke）。
 func (r *ModelVirtualKeysResource) Revoke(ctx context.Context, key gen.ModelVirtualKeyPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKey, error) {
-	resp, err := r.c.raw.RevokeModelVirtualKeyWithResponse(ctx, key, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelVirtualKey](r.c.raw.RevokeModelVirtualKey(ctx, key, nil, reqEditors...))
 }
 
 // RevokeMyModelKey 调用 revokeMyModelKey（POST /me/model-keys/{key}:revoke）。
 func (r *ModelVirtualKeysResource) RevokeMyModelKey(ctx context.Context, key gen.ModelVirtualKeyPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKey, error) {
-	resp, err := r.c.raw.RevokeMyModelKeyWithResponse(ctx, key, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelVirtualKey](r.c.raw.RevokeMyModelKey(ctx, key, nil, reqEditors...))
 }
 
 // RotateMyModelKey 调用 rotateMyModelKey（POST /me/model-keys/{key}:rotate）。
 func (r *ModelVirtualKeysResource) RotateMyModelKey(ctx context.Context, key gen.ModelVirtualKeyPath, body gen.RotateMyModelKeyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CreatedModelVirtualKey, error) {
-	resp, err := r.c.raw.RotateMyModelKeyWithResponse(ctx, key, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.CreatedModelVirtualKey](r.c.raw.RotateMyModelKey(ctx, key, nil, body, reqEditors...))
 }
 
 // OperationsResource 是 Operations 命名空间的接口。
@@ -3106,31 +1447,18 @@ type OperationsResource struct{ c *Client }
 
 // List 调用 listOperations（GET /operations）。
 func (r *OperationsResource) List(ctx context.Context, params *gen.ListOperationsParams, reqEditors ...gen.RequestEditorFn) (*gen.OperationList, error) {
-	resp, err := r.c.raw.ListOperationsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.OperationList](r.c.raw.ListOperations(ctx, params, reqEditors...))
 }
 
 // PlansResource 是 Plans 命名空间的接口。
 type PlansResource struct{ c *Client }
 
 // List 调用 listPlans（GET /plans）。
-func (r *PlansResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *PlansResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.Plan `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListPlansWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListPlans(ctx, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // PlatformResource 是 Platform 命名空间的接口。
@@ -3138,362 +1466,156 @@ type PlatformResource struct{ c *Client }
 
 // ApproveRelayCertRenewal 调用 approveRelayCertRenewal（POST /platform/relay-cert-renewals/{renewal}:approve）。
 func (r *PlatformResource) ApproveRelayCertRenewal(ctx context.Context, renewal string, reqEditors ...gen.RequestEditorFn) (*gen.RelayCertRenewal, error) {
-	resp, err := r.c.raw.ApproveRelayCertRenewalWithResponse(ctx, renewal, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RelayCertRenewal](r.c.raw.ApproveRelayCertRenewal(ctx, renewal, nil, reqEditors...))
 }
 
 // ApproveSignupRequest 调用 approveSignupRequest（POST /signup-requests/{signup_request}:approve）。
 func (r *PlatformResource) ApproveSignupRequest(ctx context.Context, signupRequest string, reqEditors ...gen.RequestEditorFn) (*gen.SignupRequestRecord, error) {
-	resp, err := r.c.raw.ApproveSignupRequestWithResponse(ctx, signupRequest, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SignupRequestRecord](r.c.raw.ApproveSignupRequest(ctx, signupRequest, nil, reqEditors...))
 }
 
 // CreateBrandAsset 调用 createPlatformBrandAsset（POST /platform/brand-assets）。
 func (r *PlatformResource) CreateBrandAsset(ctx context.Context, body gen.CreatePlatformBrandAssetJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.BrandAsset, error) {
-	resp, err := r.c.raw.CreatePlatformBrandAssetWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.BrandAsset](r.c.raw.CreatePlatformBrandAsset(ctx, nil, body, reqEditors...))
 }
 
 // EnterTenantView 调用 enterTenantView（POST /tenants/{tenant}:enter-view）。
 func (r *PlatformResource) EnterTenantView(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.EnterTenantViewWithResponse(ctx, tenant, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.EnterTenantView(ctx, tenant, nil, reqEditors...))
 }
 
 // GetAgentPackageSettings 调用 getAgentPackageSettings（GET /platform/agent-package-settings）。
 func (r *PlatformResource) GetAgentPackageSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.AgentPackageSettings, error) {
-	resp, err := r.c.raw.GetAgentPackageSettingsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentPackageSettings](r.c.raw.GetAgentPackageSettings(ctx, reqEditors...))
 }
 
 // GetImageBuildSettings 调用 getImageBuildSettings（GET /platform/image-build-settings）。
 func (r *PlatformResource) GetImageBuildSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ImageBuildSettings, error) {
-	resp, err := r.c.raw.GetImageBuildSettingsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ImageBuildSettings](r.c.raw.GetImageBuildSettings(ctx, reqEditors...))
 }
 
 // GetInstanceLogSettings 调用 getInstanceLogSettings（GET /platform/instance-log-settings）。
 func (r *PlatformResource) GetInstanceLogSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.InstanceLogSettings, error) {
-	resp, err := r.c.raw.GetInstanceLogSettingsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceLogSettings](r.c.raw.GetInstanceLogSettings(ctx, reqEditors...))
 }
 
 // GetModelGatewaySettings 调用 getModelGatewaySettings（GET /platform/model-gateway-settings）。
 func (r *PlatformResource) GetModelGatewaySettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewaySettings, error) {
-	resp, err := r.c.raw.GetModelGatewaySettingsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewaySettings](r.c.raw.GetModelGatewaySettings(ctx, reqEditors...))
 }
 
 // GetOverview 调用 getPlatformOverview（GET /platform/overview）。
 func (r *PlatformResource) GetOverview(ctx context.Context, params *gen.GetPlatformOverviewParams, reqEditors ...gen.RequestEditorFn) (*gen.PlatformOverview, error) {
-	resp, err := r.c.raw.GetPlatformOverviewWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.PlatformOverview](r.c.raw.GetPlatformOverview(ctx, params, reqEditors...))
 }
 
 // GetRelaySettings 调用 getRelaySettings（GET /platform/relay-settings）。
 func (r *PlatformResource) GetRelaySettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.RelaySettings, error) {
-	resp, err := r.c.raw.GetRelaySettingsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RelaySettings](r.c.raw.GetRelaySettings(ctx, reqEditors...))
 }
 
 // GetSandboxDriverSettings 调用 getSandboxDriverSettings（GET /platform/sandbox-driver-settings）。
 func (r *PlatformResource) GetSandboxDriverSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SandboxDriverSettings, error) {
-	resp, err := r.c.raw.GetSandboxDriverSettingsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SandboxDriverSettings](r.c.raw.GetSandboxDriverSettings(ctx, reqEditors...))
 }
 
 // GetSandboxInstanceSettings 调用 getSandboxInstanceSettings（GET /platform/sandbox-instance-settings）。
 func (r *PlatformResource) GetSandboxInstanceSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SandboxInstanceSettings, error) {
-	resp, err := r.c.raw.GetSandboxInstanceSettingsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SandboxInstanceSettings](r.c.raw.GetSandboxInstanceSettings(ctx, reqEditors...))
 }
 
 // GetSecretEnvSettings 调用 getSecretEnvSettings（GET /platform/secret-env-settings）。
 func (r *PlatformResource) GetSecretEnvSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SecretEnvSettings, error) {
-	resp, err := r.c.raw.GetSecretEnvSettingsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SecretEnvSettings](r.c.raw.GetSecretEnvSettings(ctx, reqEditors...))
 }
 
 // GetSystemSettings 调用 getSystemSettings（GET /settings）。
 func (r *PlatformResource) GetSystemSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SystemSettings, error) {
-	resp, err := r.c.raw.GetSystemSettingsWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SystemSettings](r.c.raw.GetSystemSettings(ctx, reqEditors...))
 }
 
 // ListImageBuilds 调用 listPlatformImageBuilds（GET /platform/image-builds）。
 func (r *PlatformResource) ListImageBuilds(ctx context.Context, params *gen.ListPlatformImageBuildsParams, reqEditors ...gen.RequestEditorFn) (*gen.PlatformImageBuildList, error) {
-	resp, err := r.c.raw.ListPlatformImageBuildsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.PlatformImageBuildList](r.c.raw.ListPlatformImageBuilds(ctx, params, reqEditors...))
 }
 
 // ListProjects 调用 listPlatformProjects（GET /platform/projects）。
 func (r *PlatformResource) ListProjects(ctx context.Context, params *gen.ListPlatformProjectsParams, reqEditors ...gen.RequestEditorFn) (*gen.PlatformProjectList, error) {
-	resp, err := r.c.raw.ListPlatformProjectsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.PlatformProjectList](r.c.raw.ListPlatformProjects(ctx, params, reqEditors...))
 }
 
 // ListRelayCertRenewals 调用 listRelayCertRenewals（GET /platform/relay-cert-renewals）。
 func (r *PlatformResource) ListRelayCertRenewals(ctx context.Context, params *gen.ListRelayCertRenewalsParams, reqEditors ...gen.RequestEditorFn) (*gen.RelayCertRenewalList, error) {
-	resp, err := r.c.raw.ListRelayCertRenewalsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RelayCertRenewalList](r.c.raw.ListRelayCertRenewals(ctx, params, reqEditors...))
 }
 
 // ListSignupRequests 调用 listSignupRequests（GET /signup-requests）。
-func (r *PlatformResource) ListSignupRequests(ctx context.Context, params *gen.ListSignupRequestsParams, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *PlatformResource) ListSignupRequests(ctx context.Context, params *gen.ListSignupRequestsParams, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items         []gen.SignupRequestRecord `json:"items"`
 	NextPageToken *string                   `json:"next_page_token,omitempty"`
-}, error) {
-	resp, err := r.c.raw.ListSignupRequestsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListSignupRequests(ctx, params, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // ListUsers 调用 listPlatformUsers（GET /platform/users）。
 func (r *PlatformResource) ListUsers(ctx context.Context, params *gen.ListPlatformUsersParams, reqEditors ...gen.RequestEditorFn) (*gen.PlatformUserList, error) {
-	resp, err := r.c.raw.ListPlatformUsersWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.PlatformUserList](r.c.raw.ListPlatformUsers(ctx, params, reqEditors...))
 }
 
 // RejectRelayCertRenewal 调用 rejectRelayCertRenewal（POST /platform/relay-cert-renewals/{renewal}:reject）。
 func (r *PlatformResource) RejectRelayCertRenewal(ctx context.Context, renewal string, reqEditors ...gen.RequestEditorFn) (*gen.RelayCertRenewal, error) {
-	resp, err := r.c.raw.RejectRelayCertRenewalWithResponse(ctx, renewal, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RelayCertRenewal](r.c.raw.RejectRelayCertRenewal(ctx, renewal, nil, reqEditors...))
 }
 
 // RejectSignupRequest 调用 rejectSignupRequest（POST /signup-requests/{signup_request}:reject）。
 func (r *PlatformResource) RejectSignupRequest(ctx context.Context, signupRequest string, body gen.RejectSignupRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SignupRequestRecord, error) {
-	resp, err := r.c.raw.RejectSignupRequestWithResponse(ctx, signupRequest, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SignupRequestRecord](r.c.raw.RejectSignupRequest(ctx, signupRequest, nil, body, reqEditors...))
 }
 
 // UpdateAgentPackageSettings 调用 updateAgentPackageSettings（PUT /platform/agent-package-settings）。
 func (r *PlatformResource) UpdateAgentPackageSettings(ctx context.Context, body gen.UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentPackageSettings, error) {
-	resp, err := r.c.raw.UpdateAgentPackageSettingsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.AgentPackageSettings](r.c.raw.UpdateAgentPackageSettings(ctx, nil, body, reqEditors...))
 }
 
 // UpdateImageBuildSettings 调用 updateImageBuildSettings（PUT /platform/image-build-settings）。
 func (r *PlatformResource) UpdateImageBuildSettings(ctx context.Context, body gen.UpdateImageBuildSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ImageBuildSettings, error) {
-	resp, err := r.c.raw.UpdateImageBuildSettingsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ImageBuildSettings](r.c.raw.UpdateImageBuildSettings(ctx, nil, body, reqEditors...))
 }
 
 // UpdateInstanceLogSettings 调用 updateInstanceLogSettings（PUT /platform/instance-log-settings）。
 func (r *PlatformResource) UpdateInstanceLogSettings(ctx context.Context, body gen.UpdateInstanceLogSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceLogSettings, error) {
-	resp, err := r.c.raw.UpdateInstanceLogSettingsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceLogSettings](r.c.raw.UpdateInstanceLogSettings(ctx, nil, body, reqEditors...))
 }
 
 // UpdateModelGatewaySettings 调用 updateModelGatewaySettings（PATCH /platform/model-gateway-settings）。
 func (r *PlatformResource) UpdateModelGatewaySettings(ctx context.Context, body gen.UpdateModelGatewaySettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewaySettings, error) {
-	resp, err := r.c.raw.UpdateModelGatewaySettingsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ModelGatewaySettings](r.c.raw.UpdateModelGatewaySettings(ctx, nil, body, reqEditors...))
 }
 
 // UpdateRelaySettings 调用 updateRelaySettings（PUT /platform/relay-settings）。
 func (r *PlatformResource) UpdateRelaySettings(ctx context.Context, body gen.UpdateRelaySettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RelaySettings, error) {
-	resp, err := r.c.raw.UpdateRelaySettingsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RelaySettings](r.c.raw.UpdateRelaySettings(ctx, nil, body, reqEditors...))
 }
 
 // UpdateSandboxDriverSettings 调用 updateSandboxDriverSettings（PUT /platform/sandbox-driver-settings）。
 func (r *PlatformResource) UpdateSandboxDriverSettings(ctx context.Context, body gen.UpdateSandboxDriverSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SandboxDriverSettings, error) {
-	resp, err := r.c.raw.UpdateSandboxDriverSettingsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SandboxDriverSettings](r.c.raw.UpdateSandboxDriverSettings(ctx, nil, body, reqEditors...))
 }
 
 // UpdateSandboxInstanceSettings 调用 updateSandboxInstanceSettings（PATCH /platform/sandbox-instance-settings）。
 func (r *PlatformResource) UpdateSandboxInstanceSettings(ctx context.Context, body gen.UpdateSandboxInstanceSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SandboxInstanceSettings, error) {
-	resp, err := r.c.raw.UpdateSandboxInstanceSettingsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SandboxInstanceSettings](r.c.raw.UpdateSandboxInstanceSettings(ctx, nil, body, reqEditors...))
 }
 
 // UpdateSecretEnvSettings 调用 updateSecretEnvSettings（PUT /platform/secret-env-settings）。
 func (r *PlatformResource) UpdateSecretEnvSettings(ctx context.Context, body gen.UpdateSecretEnvSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SecretEnvSettings, error) {
-	resp, err := r.c.raw.UpdateSecretEnvSettingsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SecretEnvSettings](r.c.raw.UpdateSecretEnvSettings(ctx, nil, body, reqEditors...))
 }
 
 // UpdateSystemSettings 调用 updateSystemSettings（PUT /settings）。
 func (r *PlatformResource) UpdateSystemSettings(ctx context.Context, body gen.UpdateSystemSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SystemSettings, error) {
-	resp, err := r.c.raw.UpdateSystemSettingsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SystemSettings](r.c.raw.UpdateSystemSettings(ctx, nil, body, reqEditors...))
 }
 
 // PoolGrantsResource 是 PoolGrants 命名空间的接口。
@@ -3501,35 +1623,17 @@ type PoolGrantsResource struct{ c *Client }
 
 // Create 调用 createPoolGrant（POST /pool-grants）。
 func (r *PoolGrantsResource) Create(ctx context.Context, body gen.CreatePoolGrantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.PoolGrant, error) {
-	resp, err := r.c.raw.CreatePoolGrantWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.PoolGrant](r.c.raw.CreatePoolGrant(ctx, nil, body, reqEditors...))
 }
 
 // Delete 调用 deletePoolGrant（DELETE /pool-grants/{pool_grant}）。
 func (r *PoolGrantsResource) Delete(ctx context.Context, poolGrant string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeletePoolGrantWithResponse(ctx, poolGrant, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeletePoolGrant(ctx, poolGrant, nil, reqEditors...))
 }
 
 // List 调用 listPoolGrants（GET /pool-grants）。
 func (r *PoolGrantsResource) List(ctx context.Context, params *gen.ListPoolGrantsParams, reqEditors ...gen.RequestEditorFn) (*gen.PoolGrantList, error) {
-	resp, err := r.c.raw.ListPoolGrantsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.PoolGrantList](r.c.raw.ListPoolGrants(ctx, params, reqEditors...))
 }
 
 // ProjectsResource 是 Projects 命名空间的接口。
@@ -3537,140 +1641,66 @@ type ProjectsResource struct{ c *Client }
 
 // AddMember 调用 addProjectMember（POST /projects/{project}/members）。
 func (r *ProjectsResource) AddMember(ctx context.Context, project gen.ProjectPath, body gen.AddProjectMemberJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ProjectMember, error) {
-	resp, err := r.c.raw.AddProjectMemberWithResponse(ctx, project, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.ProjectMember](r.c.raw.AddProjectMember(ctx, project, nil, body, reqEditors...))
 }
 
 // Archive 调用 archiveProject（POST /projects/{project}:archive）。
 func (r *ProjectsResource) Archive(ctx context.Context, project gen.ProjectPath, reqEditors ...gen.RequestEditorFn) (*gen.Project, error) {
-	resp, err := r.c.raw.ArchiveProjectWithResponse(ctx, project, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Project](r.c.raw.ArchiveProject(ctx, project, nil, reqEditors...))
 }
 
 // Create 调用 createProject（POST /projects）。
 func (r *ProjectsResource) Create(ctx context.Context, body gen.CreateProjectJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Project, error) {
-	resp, err := r.c.raw.CreateProjectWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.Project](r.c.raw.CreateProject(ctx, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteProject（DELETE /projects/{project}）。
 func (r *ProjectsResource) Delete(ctx context.Context, project string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteProjectWithResponse(ctx, project, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteProject(ctx, project, nil, reqEditors...))
 }
 
 // Get 调用 getProject（GET /projects/{project}）。
 func (r *ProjectsResource) Get(ctx context.Context, project string, reqEditors ...gen.RequestEditorFn) (*gen.Project, error) {
-	resp, err := r.c.raw.GetProjectWithResponse(ctx, project, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Project](r.c.raw.GetProject(ctx, project, nil, reqEditors...))
 }
 
 // List 调用 listProjects（GET /projects）。
 func (r *ProjectsResource) List(ctx context.Context, params *gen.ListProjectsParams, reqEditors ...gen.RequestEditorFn) (*gen.ProjectList, error) {
-	resp, err := r.c.raw.ListProjectsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ProjectList](r.c.raw.ListProjects(ctx, params, reqEditors...))
 }
 
 // ListImages 调用 listProjectImages（GET /projects/{project}/images）。
 func (r *ProjectsResource) ListImages(ctx context.Context, project string, reqEditors ...gen.RequestEditorFn) (*gen.ProjectImageList, error) {
-	resp, err := r.c.raw.ListProjectImagesWithResponse(ctx, project, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ProjectImageList](r.c.raw.ListProjectImages(ctx, project, nil, reqEditors...))
 }
 
 // ListMembers 调用 listProjectMembers（GET /projects/{project}/members）。
-func (r *ProjectsResource) ListMembers(ctx context.Context, project gen.ProjectPath, params *gen.ListProjectMembersParams, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *ProjectsResource) ListMembers(ctx context.Context, project gen.ProjectPath, params *gen.ListProjectMembersParams, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items         []gen.ProjectMember `json:"items"`
 	NextPageToken *string             `json:"next_page_token,omitempty"`
-}, error) {
-	resp, err := r.c.raw.ListProjectMembersWithResponse(ctx, project, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListProjectMembers(ctx, project, params, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // RemoveMember 调用 removeProjectMember（DELETE /projects/{project}/members/{user}）。
 func (r *ProjectsResource) RemoveMember(ctx context.Context, project gen.ProjectPath, user gen.UserPath, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.RemoveProjectMemberWithResponse(ctx, project, user, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.RemoveProjectMember(ctx, project, user, nil, reqEditors...))
 }
 
 // Unarchive 调用 unarchiveProject（POST /projects/{project}:unarchive）。
 func (r *ProjectsResource) Unarchive(ctx context.Context, project gen.ProjectPath, reqEditors ...gen.RequestEditorFn) (*gen.Project, error) {
-	resp, err := r.c.raw.UnarchiveProjectWithResponse(ctx, project, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Project](r.c.raw.UnarchiveProject(ctx, project, nil, reqEditors...))
 }
 
 // Update 调用 updateProject（PATCH /projects/{project}）。
 func (r *ProjectsResource) Update(ctx context.Context, project string, body gen.UpdateProjectJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Project, error) {
-	resp, err := r.c.raw.UpdateProjectWithResponse(ctx, project, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Project](r.c.raw.UpdateProject(ctx, project, nil, body, reqEditors...))
 }
 
 // UpdateMember 调用 updateProjectMember（PATCH /projects/{project}/members/{user}）。
 func (r *ProjectsResource) UpdateMember(ctx context.Context, project gen.ProjectPath, user gen.UserPath, body gen.UpdateProjectMemberJSONRequestBody, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.UpdateProjectMemberWithResponse(ctx, project, user, nil, body, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.UpdateProjectMember(ctx, project, user, nil, body, reqEditors...))
 }
 
 // QuotasResource 是 Quotas 命名空间的接口。
@@ -3678,74 +1708,32 @@ type QuotasResource struct{ c *Client }
 
 // GetMember 调用 getMemberQuota（GET /tenants/{tenant}/members/{user}/quota）。
 func (r *QuotasResource) GetMember(ctx context.Context, tenant gen.TenantPath, user gen.UserPath, reqEditors ...gen.RequestEditorFn) (*gen.MemberQuota, error) {
-	resp, err := r.c.raw.GetMemberQuotaWithResponse(ctx, tenant, user, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.MemberQuota](r.c.raw.GetMemberQuota(ctx, tenant, user, reqEditors...))
 }
 
 // GetProject 调用 getProjectQuota（GET /projects/{project}/quota）。
 func (r *QuotasResource) GetProject(ctx context.Context, project gen.ProjectPath, reqEditors ...gen.RequestEditorFn) (*gen.ScopeQuota, error) {
-	resp, err := r.c.raw.GetProjectQuotaWithResponse(ctx, project, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ScopeQuota](r.c.raw.GetProjectQuota(ctx, project, nil, reqEditors...))
 }
 
 // GetTenant 调用 getTenantQuota（GET /quotas）。
 func (r *QuotasResource) GetTenant(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.TenantQuota, error) {
-	resp, err := r.c.raw.GetTenantQuotaWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantQuota](r.c.raw.GetTenantQuota(ctx, nil, reqEditors...))
 }
 
 // SetMember 调用 setMemberQuota（PUT /tenants/{tenant}/members/{user}/quota）。
 func (r *QuotasResource) SetMember(ctx context.Context, tenant gen.TenantPath, user gen.UserPath, body gen.SetMemberQuotaJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.MemberQuota, error) {
-	resp, err := r.c.raw.SetMemberQuotaWithResponse(ctx, tenant, user, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.MemberQuota](r.c.raw.SetMemberQuota(ctx, tenant, user, nil, body, reqEditors...))
 }
 
 // SetMemberDefaults 调用 setMemberQuotaDefaults（PUT /quotas/member-defaults）。
 func (r *QuotasResource) SetMemberDefaults(ctx context.Context, body gen.SetMemberQuotaDefaultsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantQuota, error) {
-	resp, err := r.c.raw.SetMemberQuotaDefaultsWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantQuota](r.c.raw.SetMemberQuotaDefaults(ctx, nil, body, reqEditors...))
 }
 
 // SetProject 调用 setProjectQuota（PUT /projects/{project}/quota）。
 func (r *QuotasResource) SetProject(ctx context.Context, project gen.ProjectPath, body gen.SetProjectQuotaJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ScopeQuota, error) {
-	resp, err := r.c.raw.SetProjectQuotaWithResponse(ctx, project, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ScopeQuota](r.c.raw.SetProjectQuota(ctx, project, nil, body, reqEditors...))
 }
 
 // RegistryResource 是 Registry 命名空间的接口。
@@ -3753,14 +1741,7 @@ type RegistryResource struct{ c *Client }
 
 // IssueToken 调用 issueRegistryToken（GET /registry/token）。
 func (r *RegistryResource) IssueToken(ctx context.Context, params *gen.IssueRegistryTokenParams, reqEditors ...gen.RequestEditorFn) (*gen.RegistryToken, error) {
-	resp, err := r.c.raw.IssueRegistryTokenWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RegistryToken](r.c.raw.IssueRegistryToken(ctx, params, reqEditors...))
 }
 
 // RuntimesResource 是 Runtimes 命名空间的接口。
@@ -3768,187 +1749,84 @@ type RuntimesResource struct{ c *Client }
 
 // Block 调用 blockRuntime（POST /runtimes/{runtime_version}:block）。
 func (r *RuntimesResource) Block(ctx context.Context, runtimeVersion string, body gen.BlockRuntimeJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
-	resp, err := r.c.raw.BlockRuntimeWithResponse(ctx, runtimeVersion, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RuntimeVersion](r.c.raw.BlockRuntime(ctx, runtimeVersion, nil, body, reqEditors...))
 }
 
 // CancelRollout 调用 cancelRuntimeRollout（POST /runtime-rollouts/{rollout}:cancel）。
 func (r *RuntimesResource) CancelRollout(ctx context.Context, rollout string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
-	resp, err := r.c.raw.CancelRuntimeRolloutWithResponse(ctx, rollout, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RuntimeRollout](r.c.raw.CancelRuntimeRollout(ctx, rollout, nil, reqEditors...))
 }
 
 // Create 调用 createRuntime（POST /runtimes）。
 func (r *RuntimesResource) Create(ctx context.Context, body gen.CreateRuntimeJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
-	resp, err := r.c.raw.CreateRuntimeWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.RuntimeVersion](r.c.raw.CreateRuntime(ctx, nil, body, reqEditors...))
 }
 
 // CreateRollout 调用 createRuntimeRollout（POST /runtime-rollouts）。
 func (r *RuntimesResource) CreateRollout(ctx context.Context, body gen.CreateRuntimeRolloutJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
-	resp, err := r.c.raw.CreateRuntimeRolloutWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.RuntimeRollout](r.c.raw.CreateRuntimeRollout(ctx, nil, body, reqEditors...))
 }
 
 // Deprecate 调用 deprecateRuntime（POST /runtimes/{runtime_version}:deprecate）。
 func (r *RuntimesResource) Deprecate(ctx context.Context, runtimeVersion string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
-	resp, err := r.c.raw.DeprecateRuntimeWithResponse(ctx, runtimeVersion, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RuntimeVersion](r.c.raw.DeprecateRuntime(ctx, runtimeVersion, nil, reqEditors...))
 }
 
 // GetRollout 调用 getRuntimeRollout（GET /runtime-rollouts/{rollout}）。
 func (r *RuntimesResource) GetRollout(ctx context.Context, rollout string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
-	resp, err := r.c.raw.GetRuntimeRolloutWithResponse(ctx, rollout, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RuntimeRollout](r.c.raw.GetRuntimeRollout(ctx, rollout, reqEditors...))
 }
 
 // List 调用 listRuntimes（GET /runtimes）。
-func (r *RuntimesResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *RuntimesResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.RuntimeVersion `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListRuntimesWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListRuntimes(ctx, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // ListRollouts 调用 listRuntimeRollouts（GET /runtime-rollouts）。
 func (r *RuntimesResource) ListRollouts(ctx context.Context, params *gen.ListRuntimeRolloutsParams, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRolloutList, error) {
-	resp, err := r.c.raw.ListRuntimeRolloutsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RuntimeRolloutList](r.c.raw.ListRuntimeRollouts(ctx, params, reqEditors...))
 }
 
 // ListVerifications 调用 listRuntimeVerifications（GET /runtimes/{runtime_version}/verifications）。
-func (r *RuntimesResource) ListVerifications(ctx context.Context, runtimeVersion string, params *gen.ListRuntimeVerificationsParams, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *RuntimesResource) ListVerifications(ctx context.Context, runtimeVersion string, params *gen.ListRuntimeVerificationsParams, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items         []gen.RuntimeVerification `json:"items"`
 	NextPageToken *string                   `json:"next_page_token,omitempty"`
-}, error) {
-	resp, err := r.c.raw.ListRuntimeVerificationsWithResponse(ctx, runtimeVersion, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListRuntimeVerifications(ctx, runtimeVersion, params, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // PauseRollout 调用 pauseRuntimeRollout（POST /runtime-rollouts/{rollout}:pause）。
 func (r *RuntimesResource) PauseRollout(ctx context.Context, rollout string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
-	resp, err := r.c.raw.PauseRuntimeRolloutWithResponse(ctx, rollout, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RuntimeRollout](r.c.raw.PauseRuntimeRollout(ctx, rollout, nil, reqEditors...))
 }
 
 // PromoteRollout 调用 promoteRuntimeRollout（POST /runtime-rollouts/{rollout}:promote）。
 func (r *RuntimesResource) PromoteRollout(ctx context.Context, rollout string, body gen.PromoteRuntimeRolloutJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
-	resp, err := r.c.raw.PromoteRuntimeRolloutWithResponse(ctx, rollout, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RuntimeRollout](r.c.raw.PromoteRuntimeRollout(ctx, rollout, nil, body, reqEditors...))
 }
 
 // Publish 调用 publishRuntime（POST /runtimes/{runtime_version}:publish）。
 func (r *RuntimesResource) Publish(ctx context.Context, runtimeVersion string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
-	resp, err := r.c.raw.PublishRuntimeWithResponse(ctx, runtimeVersion, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RuntimeVersion](r.c.raw.PublishRuntime(ctx, runtimeVersion, nil, reqEditors...))
 }
 
 // ResumeRollout 调用 resumeRuntimeRollout（POST /runtime-rollouts/{rollout}:resume）。
 func (r *RuntimesResource) ResumeRollout(ctx context.Context, rollout string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
-	resp, err := r.c.raw.ResumeRuntimeRolloutWithResponse(ctx, rollout, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RuntimeRollout](r.c.raw.ResumeRuntimeRollout(ctx, rollout, nil, reqEditors...))
 }
 
 // SetDefault 调用 setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。
 func (r *RuntimesResource) SetDefault(ctx context.Context, runtimeVersion string, body gen.SetDefaultRuntimeJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
-	resp, err := r.c.raw.SetDefaultRuntimeWithResponse(ctx, runtimeVersion, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.RuntimeVersion](r.c.raw.SetDefaultRuntime(ctx, runtimeVersion, nil, body, reqEditors...))
 }
 
 // Verify 调用 verifyRuntime（POST /runtimes/{runtime_version}:verify）。
 func (r *RuntimesResource) Verify(ctx context.Context, runtimeVersion string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVerification, error) {
-	resp, err := r.c.raw.VerifyRuntimeWithResponse(ctx, runtimeVersion, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.RuntimeVerification](r.c.raw.VerifyRuntime(ctx, runtimeVersion, nil, reqEditors...))
 }
 
 // SecretsResource 是 Secrets 命名空间的接口。
@@ -3956,83 +1834,37 @@ type SecretsResource struct{ c *Client }
 
 // Create 调用 createSecret（POST /secrets）。
 func (r *SecretsResource) Create(ctx context.Context, body gen.CreateSecretJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Secret, error) {
-	resp, err := r.c.raw.CreateSecretWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.Secret](r.c.raw.CreateSecret(ctx, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteSecret（DELETE /secrets/{secret}）。
 func (r *SecretsResource) Delete(ctx context.Context, secret string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteSecretWithResponse(ctx, secret, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteSecret(ctx, secret, nil, reqEditors...))
 }
 
 // Get 调用 getSecret（GET /secrets/{secret}）。
 func (r *SecretsResource) Get(ctx context.Context, secret string, reqEditors ...gen.RequestEditorFn) (*gen.Secret, error) {
-	resp, err := r.c.raw.GetSecretWithResponse(ctx, secret, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Secret](r.c.raw.GetSecret(ctx, secret, nil, reqEditors...))
 }
 
 // List 调用 listSecrets（GET /secrets）。
 func (r *SecretsResource) List(ctx context.Context, params *gen.ListSecretsParams, reqEditors ...gen.RequestEditorFn) (*gen.SecretList, error) {
-	resp, err := r.c.raw.ListSecretsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SecretList](r.c.raw.ListSecrets(ctx, params, reqEditors...))
 }
 
 // ListInstanceBindings 调用 listInstanceSecretBindings（GET /instances/{instance}/secret-bindings）。
 func (r *SecretsResource) ListInstanceBindings(ctx context.Context, instance string, reqEditors ...gen.RequestEditorFn) (*gen.InstanceSecretBindingList, error) {
-	resp, err := r.c.raw.ListInstanceSecretBindingsWithResponse(ctx, instance, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceSecretBindingList](r.c.raw.ListInstanceSecretBindings(ctx, instance, nil, reqEditors...))
 }
 
 // SetInstanceBindings 调用 setInstanceSecretBindings（PUT /instances/{instance}/secret-bindings）。
 func (r *SecretsResource) SetInstanceBindings(ctx context.Context, instance string, body gen.SetInstanceSecretBindingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceSecretBindingList, error) {
-	resp, err := r.c.raw.SetInstanceSecretBindingsWithResponse(ctx, instance, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.InstanceSecretBindingList](r.c.raw.SetInstanceSecretBindings(ctx, instance, nil, body, reqEditors...))
 }
 
 // Update 调用 updateSecret（PATCH /secrets/{secret}）。
 func (r *SecretsResource) Update(ctx context.Context, secret string, body gen.UpdateSecretJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Secret, error) {
-	resp, err := r.c.raw.UpdateSecretWithResponse(ctx, secret, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Secret](r.c.raw.UpdateSecret(ctx, secret, nil, body, reqEditors...))
 }
 
 // ServiceAccountsResource 是 ServiceAccounts 命名空间的接口。
@@ -4040,87 +1872,43 @@ type ServiceAccountsResource struct{ c *Client }
 
 // Create 调用 createServiceAccount（POST /service-accounts）。
 func (r *ServiceAccountsResource) Create(ctx context.Context, body gen.CreateServiceAccountJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ServiceAccount, error) {
-	resp, err := r.c.raw.CreateServiceAccountWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.ServiceAccount](r.c.raw.CreateServiceAccount(ctx, nil, body, reqEditors...))
 }
 
 // CreateKey 调用 createServiceAccountKey（POST /service-accounts/{service_account}/keys）。
 func (r *ServiceAccountsResource) CreateKey(ctx context.Context, serviceAccount gen.ServiceAccountPath, body gen.CreateServiceAccountKeyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CreatedApiToken, error) {
-	resp, err := r.c.raw.CreateServiceAccountKeyWithResponse(ctx, serviceAccount, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.CreatedApiToken](r.c.raw.CreateServiceAccountKey(ctx, serviceAccount, nil, body, reqEditors...))
 }
 
 // Get 调用 getServiceAccount（GET /service-accounts/{service_account}）。
 func (r *ServiceAccountsResource) Get(ctx context.Context, serviceAccount gen.ServiceAccountPath, reqEditors ...gen.RequestEditorFn) (*gen.ServiceAccount, error) {
-	resp, err := r.c.raw.GetServiceAccountWithResponse(ctx, serviceAccount, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ServiceAccount](r.c.raw.GetServiceAccount(ctx, serviceAccount, nil, reqEditors...))
 }
 
 // List 调用 listServiceAccounts（GET /service-accounts）。
-func (r *ServiceAccountsResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *ServiceAccountsResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.ServiceAccount `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListServiceAccountsWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListServiceAccounts(ctx, nil, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // ListKeys 调用 listServiceAccountKeys（GET /service-accounts/{service_account}/keys）。
-func (r *ServiceAccountsResource) ListKeys(ctx context.Context, serviceAccount gen.ServiceAccountPath, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *ServiceAccountsResource) ListKeys(ctx context.Context, serviceAccount gen.ServiceAccountPath, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.ApiToken `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListServiceAccountKeysWithResponse(ctx, serviceAccount, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListServiceAccountKeys(ctx, serviceAccount, nil, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // RevokeKey 调用 revokeServiceAccountKey（DELETE /service-accounts/{service_account}/keys/{key}）。
 func (r *ServiceAccountsResource) RevokeKey(ctx context.Context, serviceAccount gen.ServiceAccountPath, key string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.RevokeServiceAccountKeyWithResponse(ctx, serviceAccount, key, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.RevokeServiceAccountKey(ctx, serviceAccount, key, nil, reqEditors...))
 }
 
 // Update 调用 updateServiceAccount（PATCH /service-accounts/{service_account}）。
 func (r *ServiceAccountsResource) Update(ctx context.Context, serviceAccount gen.ServiceAccountPath, body gen.UpdateServiceAccountJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ServiceAccount, error) {
-	resp, err := r.c.raw.UpdateServiceAccountWithResponse(ctx, serviceAccount, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.ServiceAccount](r.c.raw.UpdateServiceAccount(ctx, serviceAccount, nil, body, reqEditors...))
 }
 
 // SkillsResource 是 Skills 命名空间的接口。
@@ -4128,83 +1916,37 @@ type SkillsResource struct{ c *Client }
 
 // Create 调用 createSkill（POST /skills）。
 func (r *SkillsResource) Create(ctx context.Context, body gen.CreateSkillJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Skill, error) {
-	resp, err := r.c.raw.CreateSkillWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.Skill](r.c.raw.CreateSkill(ctx, nil, body, reqEditors...))
 }
 
 // CreateVersion 调用 createSkillVersion（POST /skills/{skill}/versions）。
 func (r *SkillsResource) CreateVersion(ctx context.Context, skill string, body gen.CreateSkillVersionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SkillVersion, error) {
-	resp, err := r.c.raw.CreateSkillVersionWithResponse(ctx, skill, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.SkillVersion](r.c.raw.CreateSkillVersion(ctx, skill, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteSkill（DELETE /skills/{skill}）。
 func (r *SkillsResource) Delete(ctx context.Context, skill string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteSkillWithResponse(ctx, skill, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteSkill(ctx, skill, nil, reqEditors...))
 }
 
 // Get 调用 getSkill（GET /skills/{skill}）。
 func (r *SkillsResource) Get(ctx context.Context, skill string, reqEditors ...gen.RequestEditorFn) (*gen.Skill, error) {
-	resp, err := r.c.raw.GetSkillWithResponse(ctx, skill, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Skill](r.c.raw.GetSkill(ctx, skill, nil, reqEditors...))
 }
 
 // List 调用 listSkills（GET /skills）。
 func (r *SkillsResource) List(ctx context.Context, params *gen.ListSkillsParams, reqEditors ...gen.RequestEditorFn) (*gen.SkillList, error) {
-	resp, err := r.c.raw.ListSkillsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SkillList](r.c.raw.ListSkills(ctx, params, reqEditors...))
 }
 
 // ListVersions 调用 listSkillVersions（GET /skills/{skill}/versions）。
 func (r *SkillsResource) ListVersions(ctx context.Context, skill string, reqEditors ...gen.RequestEditorFn) (*gen.SkillVersionList, error) {
-	resp, err := r.c.raw.ListSkillVersionsWithResponse(ctx, skill, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SkillVersionList](r.c.raw.ListSkillVersions(ctx, skill, nil, reqEditors...))
 }
 
 // Update 调用 updateSkill（PATCH /skills/{skill}）。
 func (r *SkillsResource) Update(ctx context.Context, skill string, body gen.UpdateSkillJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Skill, error) {
-	resp, err := r.c.raw.UpdateSkillWithResponse(ctx, skill, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Skill](r.c.raw.UpdateSkill(ctx, skill, nil, body, reqEditors...))
 }
 
 // SnapshotsResource 是 Snapshots 命名空间的接口。
@@ -4212,64 +1954,33 @@ type SnapshotsResource struct{ c *Client }
 
 // DeleteInstance 调用 deleteInstanceSnapshot（DELETE /instances/{instance}/snapshots/{snapshot}）。
 func (r *SnapshotsResource) DeleteInstance(ctx context.Context, instance gen.InstancePath, snapshot string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteInstanceSnapshotWithResponse(ctx, instance, snapshot, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteInstanceSnapshot(ctx, instance, snapshot, nil, reqEditors...))
 }
 
 // GetInstance 调用 getInstanceSnapshot（GET /instances/{instance}/snapshots/{snapshot}）。
 func (r *SnapshotsResource) GetInstance(ctx context.Context, instance gen.InstancePath, snapshot string, reqEditors ...gen.RequestEditorFn) (*gen.Snapshot, error) {
-	resp, err := r.c.raw.GetInstanceSnapshotWithResponse(ctx, instance, snapshot, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Snapshot](r.c.raw.GetInstanceSnapshot(ctx, instance, snapshot, nil, reqEditors...))
 }
 
 // ListInstance 调用 listInstanceSnapshots（GET /instances/{instance}/snapshots）。
 func (r *SnapshotsResource) ListInstance(ctx context.Context, instance gen.InstancePath, params *gen.ListInstanceSnapshotsParams, reqEditors ...gen.RequestEditorFn) (*gen.SnapshotList, error) {
-	resp, err := r.c.raw.ListInstanceSnapshotsWithResponse(ctx, instance, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SnapshotList](r.c.raw.ListInstanceSnapshots(ctx, instance, params, reqEditors...))
 }
 
 // SystemResource 是 System 命名空间的接口。
 type SystemResource struct{ c *Client }
 
 // GetHealth 调用 getHealth（GET /healthz）。
-func (r *SystemResource) GetHealth(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *SystemResource) GetHealth(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Status string `json:"status"`
-}, error) {
-	resp, err := r.c.raw.GetHealthWithResponse(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.GetHealth(ctx, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // GetStatus 调用 getSystemStatus（GET /system-status）。
 func (r *SystemResource) GetStatus(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SystemStatus, error) {
-	resp, err := r.c.raw.GetSystemStatusWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SystemStatus](r.c.raw.GetSystemStatus(ctx, nil, reqEditors...))
 }
 
 // TargetsResource 是 Targets 命名空间的接口。
@@ -4277,290 +1988,131 @@ type TargetsResource struct{ c *Client }
 
 // CordonNode 调用 cordonNode（POST /targets/{target}/nodes/{node}:cordon）。
 func (r *TargetsResource) CordonNode(ctx context.Context, target string, node string, reqEditors ...gen.RequestEditorFn) (*gen.Node, error) {
-	resp, err := r.c.raw.CordonNodeWithResponse(ctx, target, node, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Node](r.c.raw.CordonNode(ctx, target, node, nil, reqEditors...))
 }
 
 // Create 调用 createTarget（POST /targets）。
 func (r *TargetsResource) Create(ctx context.Context, body gen.CreateTargetJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Target, error) {
-	resp, err := r.c.raw.CreateTargetWithResponse(ctx, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.Target](r.c.raw.CreateTarget(ctx, nil, body, reqEditors...))
 }
 
 // CreateRegistrationToken 调用 createRegistrationToken（POST /targets/{target}/registration-tokens）。
 func (r *TargetsResource) CreateRegistrationToken(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*gen.RegistrationToken, error) {
-	resp, err := r.c.raw.CreateRegistrationTokenWithResponse(ctx, target, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.RegistrationToken](r.c.raw.CreateRegistrationToken(ctx, target, nil, reqEditors...))
 }
 
 // CreateSSHInstall 调用 createSSHInstall（POST /targets/{target}/ssh-installs）。
 func (r *TargetsResource) CreateSSHInstall(ctx context.Context, target string, body gen.CreateSSHInstallJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SSHInstall, error) {
-	resp, err := r.c.raw.CreateSSHInstallWithResponse(ctx, target, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON202, nil
+	return doJSON[gen.SSHInstall](r.c.raw.CreateSSHInstall(ctx, target, nil, body, reqEditors...))
 }
 
 // Delete 调用 deleteTarget（DELETE /targets/{target}）。
 func (r *TargetsResource) Delete(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteTargetWithResponse(ctx, target, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteTarget(ctx, target, nil, reqEditors...))
 }
 
 // DeleteNode 调用 deleteTargetNode（DELETE /targets/{target}/nodes/{node}）。
 func (r *TargetsResource) DeleteNode(ctx context.Context, target string, node string, reqEditors ...gen.RequestEditorFn) error {
-	resp, err := r.c.raw.DeleteTargetNodeWithResponse(ctx, target, node, nil, reqEditors...)
-	if err != nil {
-		return err
-	}
-	return checkResponse(resp.HTTPResponse, resp.Body)
+	return doNoContent(r.c.raw.DeleteTargetNode(ctx, target, node, nil, reqEditors...))
 }
 
 // DrainNode 调用 drainNode（POST /targets/{target}/nodes/{node}:drain）。
 func (r *TargetsResource) DrainNode(ctx context.Context, target string, node string, reqEditors ...gen.RequestEditorFn) (*gen.Node, error) {
-	resp, err := r.c.raw.DrainNodeWithResponse(ctx, target, node, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Node](r.c.raw.DrainNode(ctx, target, node, nil, reqEditors...))
 }
 
 // Get 调用 getTarget（GET /targets/{target}）。
 func (r *TargetsResource) Get(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*gen.Target, error) {
-	resp, err := r.c.raw.GetTargetWithResponse(ctx, target, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Target](r.c.raw.GetTarget(ctx, target, nil, reqEditors...))
 }
 
 // GetEgressTranslation 调用 getTargetEgressTranslation（GET /targets/{target}/egress-translation）。
 func (r *TargetsResource) GetEgressTranslation(ctx context.Context, target string, params *gen.GetTargetEgressTranslationParams, reqEditors ...gen.RequestEditorFn) (*gen.EgressTranslation, error) {
-	resp, err := r.c.raw.GetTargetEgressTranslationWithResponse(ctx, target, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EgressTranslation](r.c.raw.GetTargetEgressTranslation(ctx, target, params, reqEditors...))
 }
 
 // GetK8sCredential 调用 getTargetK8sCredential（GET /targets/{target}/k8s-credential）。
 func (r *TargetsResource) GetK8sCredential(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*gen.K8sCredential, error) {
-	resp, err := r.c.raw.GetTargetK8sCredentialWithResponse(ctx, target, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.K8sCredential](r.c.raw.GetTargetK8sCredential(ctx, target, nil, reqEditors...))
 }
 
 // GetK8sRbac 调用 getTargetK8sRbac（GET /targets/{target}/k8s-rbac）。
-func (r *TargetsResource) GetK8sRbac(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *TargetsResource) GetK8sRbac(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Manifest string `json:"manifest"`
-}, error) {
-	resp, err := r.c.raw.GetTargetK8sRbacWithResponse(ctx, target, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.GetTargetK8sRbac(ctx, target, nil, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // GetSSHInstall 调用 getSSHInstall（GET /targets/{target}/ssh-installs/{install}）。
 func (r *TargetsResource) GetSSHInstall(ctx context.Context, target string, install string, reqEditors ...gen.RequestEditorFn) (*gen.SSHInstall, error) {
-	resp, err := r.c.raw.GetSSHInstallWithResponse(ctx, target, install, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SSHInstall](r.c.raw.GetSSHInstall(ctx, target, install, nil, reqEditors...))
 }
 
 // GetSandboxCredential 调用 getTargetSandboxCredential（GET /targets/{target}/sandbox-credential）。
 func (r *TargetsResource) GetSandboxCredential(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*gen.SandboxCredential, error) {
-	resp, err := r.c.raw.GetTargetSandboxCredentialWithResponse(ctx, target, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SandboxCredential](r.c.raw.GetTargetSandboxCredential(ctx, target, nil, reqEditors...))
 }
 
 // List 调用 listTargets（GET /targets）。
-func (r *TargetsResource) List(ctx context.Context, params *gen.ListTargetsParams, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *TargetsResource) List(ctx context.Context, params *gen.ListTargetsParams, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.Target `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListTargetsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListTargets(ctx, params, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // ListNodes 调用 listTargetNodes（GET /targets/{target}/nodes）。
-func (r *TargetsResource) ListNodes(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *TargetsResource) ListNodes(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.Node `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListTargetNodesWithResponse(ctx, target, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListTargetNodes(ctx, target, nil, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // ListSandboxDrivers 调用 listSandboxDrivers（GET /sandbox-drivers）。
 func (r *TargetsResource) ListSandboxDrivers(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SandboxDriverList, error) {
-	resp, err := r.c.raw.ListSandboxDriversWithResponse(ctx, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SandboxDriverList](r.c.raw.ListSandboxDrivers(ctx, nil, reqEditors...))
 }
 
 // ReapplySandboxEgress 调用 reapplyTargetSandboxEgress（POST /targets/{target}:reapply-egress）。
 func (r *TargetsResource) ReapplySandboxEgress(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*gen.EgressReapply, error) {
-	resp, err := r.c.raw.ReapplyTargetSandboxEgressWithResponse(ctx, target, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.EgressReapply](r.c.raw.ReapplyTargetSandboxEgress(ctx, target, nil, reqEditors...))
 }
 
 // SetK8sCredential 调用 setTargetK8sCredential（PUT /targets/{target}/k8s-credential）。
 func (r *TargetsResource) SetK8sCredential(ctx context.Context, target string, body gen.SetTargetK8sCredentialJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.K8sCredential, error) {
-	resp, err := r.c.raw.SetTargetK8sCredentialWithResponse(ctx, target, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.K8sCredential](r.c.raw.SetTargetK8sCredential(ctx, target, nil, body, reqEditors...))
 }
 
 // SetSandboxCredential 调用 setTargetSandboxCredential（PUT /targets/{target}/sandbox-credential）。
 func (r *TargetsResource) SetSandboxCredential(ctx context.Context, target string, body gen.SetTargetSandboxCredentialJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SandboxCredential, error) {
-	resp, err := r.c.raw.SetTargetSandboxCredentialWithResponse(ctx, target, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SandboxCredential](r.c.raw.SetTargetSandboxCredential(ctx, target, nil, body, reqEditors...))
 }
 
 // SetVisibility 调用 setTargetVisibility（PUT /targets/{target}/visibility）。
 func (r *TargetsResource) SetVisibility(ctx context.Context, target string, body gen.SetTargetVisibilityJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Target, error) {
-	resp, err := r.c.raw.SetTargetVisibilityWithResponse(ctx, target, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Target](r.c.raw.SetTargetVisibility(ctx, target, nil, body, reqEditors...))
 }
 
 // UncordonNode 调用 uncordonNode（POST /targets/{target}/nodes/{node}:uncordon）。
 func (r *TargetsResource) UncordonNode(ctx context.Context, target string, node string, reqEditors ...gen.RequestEditorFn) (*gen.Node, error) {
-	resp, err := r.c.raw.UncordonNodeWithResponse(ctx, target, node, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Node](r.c.raw.UncordonNode(ctx, target, node, nil, reqEditors...))
 }
 
 // Update 调用 updateTarget（PATCH /targets/{target}）。
 func (r *TargetsResource) Update(ctx context.Context, target string, body gen.UpdateTargetJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Target, error) {
-	resp, err := r.c.raw.UpdateTargetWithResponse(ctx, target, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Target](r.c.raw.UpdateTarget(ctx, target, nil, body, reqEditors...))
 }
 
 // VerifyK8sCredential 调用 verifyTargetK8sCredential（POST /targets/{target}/k8s-credential:verify）。
 func (r *TargetsResource) VerifyK8sCredential(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*gen.K8sCredential, error) {
-	resp, err := r.c.raw.VerifyTargetK8sCredentialWithResponse(ctx, target, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.K8sCredential](r.c.raw.VerifyTargetK8sCredential(ctx, target, nil, reqEditors...))
 }
 
 // VerifySandboxCredential 调用 verifyTargetSandboxCredential（POST /targets/{target}/sandbox-credential:verify）。
 func (r *TargetsResource) VerifySandboxCredential(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*gen.SandboxCredential, error) {
-	resp, err := r.c.raw.VerifyTargetSandboxCredentialWithResponse(ctx, target, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SandboxCredential](r.c.raw.VerifyTargetSandboxCredential(ctx, target, nil, reqEditors...))
 }
 
 // TenantsResource 是 Tenants 命名空间的接口。
@@ -4568,220 +2120,95 @@ type TenantsResource struct{ c *Client }
 
 // ChangePlan 调用 changeTenantPlan（POST /tenants/{tenant}:change-plan）。
 func (r *TenantsResource) ChangePlan(ctx context.Context, tenant gen.TenantPath, body gen.ChangeTenantPlanJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
-	resp, err := r.c.raw.ChangeTenantPlanWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Tenant](r.c.raw.ChangeTenantPlan(ctx, tenant, nil, body, reqEditors...))
 }
 
 // Create 调用 createTenant（POST /tenants）。
 func (r *TenantsResource) Create(ctx context.Context, body gen.CreateTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CreateTenantResponse, error) {
-	resp, err := r.c.raw.CreateTenantWithResponse(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON201, nil
+	return doJSON[gen.CreateTenantResponse](r.c.raw.CreateTenant(ctx, body, reqEditors...))
 }
 
 // Delete 调用 deleteTenant（POST /tenants/{tenant}:delete）。
 func (r *TenantsResource) Delete(ctx context.Context, tenant gen.TenantPath, body gen.DeleteTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
-	resp, err := r.c.raw.DeleteTenantWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Tenant](r.c.raw.DeleteTenant(ctx, tenant, nil, body, reqEditors...))
 }
 
 // Get 调用 getTenant（GET /tenants/{tenant}）。
 func (r *TenantsResource) Get(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
-	resp, err := r.c.raw.GetTenantWithResponse(ctx, tenant, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Tenant](r.c.raw.GetTenant(ctx, tenant, reqEditors...))
 }
 
 // GetImagePolicy 调用 getTenantImagePolicy（GET /tenants/{tenant}/image-policy）。
 func (r *TenantsResource) GetImagePolicy(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.TenantImagePolicyView, error) {
-	resp, err := r.c.raw.GetTenantImagePolicyWithResponse(ctx, tenant, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantImagePolicyView](r.c.raw.GetTenantImagePolicy(ctx, tenant, reqEditors...))
 }
 
 // GetSSO 调用 getTenantSSO（GET /tenants/{tenant}/sso）。
 func (r *TenantsResource) GetSSO(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.SSOConfig, error) {
-	resp, err := r.c.raw.GetTenantSSOWithResponse(ctx, tenant, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SSOConfig](r.c.raw.GetTenantSSO(ctx, tenant, reqEditors...))
 }
 
 // List 调用 listTenants（GET /tenants）。
 func (r *TenantsResource) List(ctx context.Context, params *gen.ListTenantsParams, reqEditors ...gen.RequestEditorFn) (*gen.TenantList, error) {
-	resp, err := r.c.raw.ListTenantsWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantList](r.c.raw.ListTenants(ctx, params, reqEditors...))
 }
 
 // ListAvailablePlans 调用 listAvailablePlans（GET /tenants/{tenant}/available-plans）。
-func (r *TenantsResource) ListAvailablePlans(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*struct {
+func (r *TenantsResource) ListAvailablePlans(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.Plan `json:"items"`
-}, error) {
-	resp, err := r.c.raw.ListAvailablePlansWithResponse(ctx, tenant, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+}, err error) {
+	resp, err := r.c.raw.ListAvailablePlans(ctx, tenant, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // PutSSO 调用 putTenantSSO（PUT /tenants/{tenant}/sso）。
 func (r *TenantsResource) PutSSO(ctx context.Context, tenant gen.TenantPath, body gen.PutTenantSSOJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SSOConfig, error) {
-	resp, err := r.c.raw.PutTenantSSOWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SSOConfig](r.c.raw.PutTenantSSO(ctx, tenant, nil, body, reqEditors...))
 }
 
 // Restore 调用 restoreTenant（POST /tenants/{tenant}:restore）。
 func (r *TenantsResource) Restore(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
-	resp, err := r.c.raw.RestoreTenantWithResponse(ctx, tenant, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Tenant](r.c.raw.RestoreTenant(ctx, tenant, nil, reqEditors...))
 }
 
 // Resume 调用 resumeTenant（POST /tenants/{tenant}:resume）。
 func (r *TenantsResource) Resume(ctx context.Context, tenant gen.TenantPath, body gen.ResumeTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
-	resp, err := r.c.raw.ResumeTenantWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Tenant](r.c.raw.ResumeTenant(ctx, tenant, nil, body, reqEditors...))
 }
 
 // SetImagePolicy 调用 setTenantImagePolicy（PUT /tenants/{tenant}/image-policy）。
 func (r *TenantsResource) SetImagePolicy(ctx context.Context, tenant gen.TenantPath, body gen.SetTenantImagePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantImagePolicyView, error) {
-	resp, err := r.c.raw.SetTenantImagePolicyWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.TenantImagePolicyView](r.c.raw.SetTenantImagePolicy(ctx, tenant, nil, body, reqEditors...))
 }
 
 // SetPlan 调用 setTenantPlan（PUT /tenants/{tenant}/plan）。
 func (r *TenantsResource) SetPlan(ctx context.Context, tenant gen.TenantPath, body gen.SetTenantPlanJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
-	resp, err := r.c.raw.SetTenantPlanWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Tenant](r.c.raw.SetTenantPlan(ctx, tenant, nil, body, reqEditors...))
 }
 
 // SetSecurityPolicy 调用 setTenantSecurityPolicy（PUT /tenants/{tenant}/security-policy）。
 func (r *TenantsResource) SetSecurityPolicy(ctx context.Context, tenant gen.TenantPath, body gen.SetTenantSecurityPolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
-	resp, err := r.c.raw.SetTenantSecurityPolicyWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Tenant](r.c.raw.SetTenantSecurityPolicy(ctx, tenant, nil, body, reqEditors...))
 }
 
 // Suspend 调用 suspendTenant（POST /tenants/{tenant}:suspend）。
 func (r *TenantsResource) Suspend(ctx context.Context, tenant gen.TenantPath, body gen.SuspendTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
-	resp, err := r.c.raw.SuspendTenantWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Tenant](r.c.raw.SuspendTenant(ctx, tenant, nil, body, reqEditors...))
 }
 
 // TestSSO 调用 testTenantSSO（POST /tenants/{tenant}/sso:test）。
 func (r *TenantsResource) TestSSO(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.SSOTestResult, error) {
-	resp, err := r.c.raw.TestTenantSSOWithResponse(ctx, tenant, nil, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.SSOTestResult](r.c.raw.TestTenantSSO(ctx, tenant, nil, reqEditors...))
 }
 
 // Update 调用 updateTenant（PATCH /tenants/{tenant}）。
 func (r *TenantsResource) Update(ctx context.Context, tenant gen.TenantPath, body gen.UpdateTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
-	resp, err := r.c.raw.UpdateTenantWithResponse(ctx, tenant, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Tenant](r.c.raw.UpdateTenant(ctx, tenant, nil, body, reqEditors...))
 }
 
 // UpdatePlan 调用 updatePlan（PATCH /plans/{plan}）。
 func (r *TenantsResource) UpdatePlan(ctx context.Context, plan string, body gen.UpdatePlanJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Plan, error) {
-	resp, err := r.c.raw.UpdatePlanWithResponse(ctx, plan, nil, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.Plan](r.c.raw.UpdatePlan(ctx, plan, nil, body, reqEditors...))
 }
 
 // UsageResource 是 Usage 命名空间的接口。
@@ -4789,26 +2216,12 @@ type UsageResource struct{ c *Client }
 
 // GetDaily 调用 getDailyUsage（GET /usage/daily）。
 func (r *UsageResource) GetDaily(ctx context.Context, params *gen.GetDailyUsageParams, reqEditors ...gen.RequestEditorFn) (*gen.DailyUsageList, error) {
-	resp, err := r.c.raw.GetDailyUsageWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.DailyUsageList](r.c.raw.GetDailyUsage(ctx, params, reqEditors...))
 }
 
 // GetReport 调用 getUsageReport（GET /usage/report）。
 func (r *UsageResource) GetReport(ctx context.Context, params *gen.GetUsageReportParams, reqEditors ...gen.RequestEditorFn) (*gen.UsageReport, error) {
-	resp, err := r.c.raw.GetUsageReportWithResponse(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
-		return nil, err
-	}
-	return resp.JSON200, nil
+	return doJSON[gen.UsageReport](r.c.raw.GetUsageReport(ctx, params, reqEditors...))
 }
 
 // operationTable 是 operationId 到 HTTP 方法与路径模板的映射（契约测试与 Client.Do 使用）。

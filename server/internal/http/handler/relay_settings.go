@@ -9,10 +9,9 @@ import (
 )
 
 func relaySettingsDTO(v service.RelaySettingsView) gen.RelaySettings {
-	available := v.RelayAvailable
 	return gen.RelaySettings{
 		PlatformEntryChooser: gen.RelaySettingsPlatformEntryChooser(v.PlatformEntryChooser),
-		CertRenewal:          gen.RelaySettingsCertRenewal(v.CertRenewal), RelayAvailable: &available,
+		CertRenewal:          gen.RelaySettingsCertRenewal(v.CertRenewal), RelayAvailable: ptr(v.RelayAvailable),
 	}
 }
 
@@ -25,11 +24,10 @@ func (a *API) GetRelaySettings(ctx context.Context, _ gen.GetRelaySettingsReques
 }
 
 func (a *API) UpdateRelaySettings(ctx context.Context, req gen.UpdateRelaySettingsRequestObject) (gen.UpdateRelaySettingsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.Platform.UpdateRelaySettings(ctx, domain.RelaySettings{
-		PlatformEntryChooser: string(req.Body.PlatformEntryChooser), CertRenewal: string(req.Body.CertRenewal),
+	v, err := requireBody(req.Body, func(b *gen.RelaySettings) (service.RelaySettingsView, error) {
+		return a.Platform.UpdateRelaySettings(ctx, domain.RelaySettings{
+			PlatformEntryChooser: string(b.PlatformEntryChooser), CertRenewal: string(b.CertRenewal),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -41,24 +39,18 @@ func relayCertRenewalDTO(r service.RelayCertRenewalView) gen.RelayCertRenewal {
 	return gen.RelayCertRenewal{
 		Id: r.ID, RelayName: r.RelayName, SpkiSha256: r.SpkiSha256, Status: gen.RelayCertRenewalStatus(r.Status),
 		CurrentNotAfter: r.CurrentNotAfter, RequestCount: int(r.RequestCount), LastRequestedAt: r.LastRequestedAt,
-		RequestedBy: r.RequestedBy, DecidedAt: r.DecidedAt, DecidedBy: optString(r.DecidedBy), IssuedSerial: r.IssuedSerial,
+		RequestedBy: r.RequestedBy, DecidedAt: r.DecidedAt, DecidedBy: optStr(r.DecidedBy), IssuedSerial: r.IssuedSerial,
 		IssuedNotAfter: r.IssuedNotAfter, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 }
 
 func (a *API) ListRelayCertRenewals(ctx context.Context, req gen.ListRelayCertRenewalsRequestObject) (gen.ListRelayCertRenewalsResponseObject, error) {
-	page, err := a.Platform.ListRelayCertRenewals(ctx, deref(req.Params.OpenOnly), deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.Platform.ListRelayCertRenewals(ctx, deref(req.Params.OpenOnly), size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.RelayCertRenewalList{Items: make([]gen.RelayCertRenewal, 0, len(page.Items))}
-	for _, r := range page.Items {
-		out.Items = append(out.Items, relayCertRenewalDTO(r))
-	}
-	if page.NextPageToken != "" {
-		out.NextPageToken = &page.NextPageToken
-	}
-	return gen.ListRelayCertRenewals200JSONResponse(out), nil
+	return gen.ListRelayCertRenewals200JSONResponse{Items: mapSlice(page.Items, relayCertRenewalDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) ApproveRelayCertRenewal(ctx context.Context, req gen.ApproveRelayCertRenewalRequestObject) (gen.ApproveRelayCertRenewalResponseObject, error) {

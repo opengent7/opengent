@@ -1,5 +1,4 @@
 -- name: StartInstanceEnvironmentRun :exec
--- 实例进入 running 时重置环境 ID 为待确认并记下本次运行标识（plan-client-instance-environment §6.2）。
 UPDATE agent_instances
 SET environment_id_status = 'confirming', environment_id_run_op_id = sqlc.arg('run_id'), updated_at = now()
 WHERE tenant_id = $1 AND id = $2;
@@ -45,7 +44,6 @@ SET updated_at = now()
 WHERE state <> 'purged';
 
 -- name: GetEnvironmentIDRollout :one
--- 环境 ID 发布闸门（platform_settings 没有租户 RLS，任何作用域都能读取）。
 SELECT environment_id_rollout FROM platform_settings WHERE id = 'default';
 
 -- name: GetEnvironmentIDRolloutState :one

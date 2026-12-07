@@ -22,6 +22,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
+	tunnelstream "github.com/opengent7/opengent/server/internal/tunnel/stream"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -98,6 +99,7 @@ type platform struct {
 
 func startPlatform(t *testing.T) *platform {
 	t.Helper()
+	t.Cleanup(tunnelstream.SetDrainGraceForTest(50 * time.Millisecond))
 	ca, _, _, err := pki.GenerateCA("Test CA", clock.Real{})
 	if err != nil {
 		t.Fatal(err)
@@ -168,9 +170,10 @@ func (p *platform) startAgent(e *Enrollment, dial Dialer, mutate func(*AgentConf
 	store := NewMemoryCertStore(e.Cert)
 	cfg := AgentConfig{
 		Address: p.hubAddr, ServerName: "localhost", CA: e.CA, Certs: store,
-		Node:    func() *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{Hostname: "node-1"} },
-		Handler: ctl, Dial: dial, Logger: quiet,
-		Backoff: Backoff{Initial: 50 * time.Millisecond, Max: 300 * time.Millisecond},
+		Node:              func() *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{Hostname: "node-1"} },
+		heartbeatInterval: 40 * time.Millisecond,
+		Handler:           ctl, Dial: dial, Logger: quiet,
+		Backoff: Backoff{Initial: 20 * time.Millisecond, Max: 100 * time.Millisecond},
 		Reconcile: func(context.Context) *tunnelv1.ReconcileReport {
 			return &tunnelv1.ReconcileReport{Instances: []*tunnelv1.InstanceStatus{{InstanceId: "ins_1", State: "running"}}}
 		},
@@ -459,7 +462,7 @@ func TestReconnectAfterHubRestart(t *testing.T) {
 	addr := p.hubAddr
 	p.hubSrv.Stop()
 	waitFor(t, p.rec.gone, "disconnect")
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
 	p.serveHub(addr)
 	waitFor(t, p.rec.connected, "reconnect")
@@ -488,7 +491,7 @@ func TestRejectsUntrustedNodes(t *testing.T) {
 	select {
 	case id := <-p.rec.connected:
 		t.Fatalf("untrusted node %s must not connect", id)
-	case <-time.After(time.Second):
+	case <-time.After(150 * time.Millisecond):
 	}
 	if p.hub.Connected(e.NodeID) || p.hub.Connected(foreign.NodeID) {
 		t.Fatal("rejected nodes must not be registered")
@@ -534,7 +537,7 @@ func TestNewSessionReplacesOld(t *testing.T) {
 	select {
 	case id := <-p.rec.gone:
 		t.Fatalf("replaced session reported %s as disconnected", id)
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(80 * time.Millisecond):
 	}
 }
 
@@ -615,7 +618,7 @@ func TestNodeInfoRefresh(t *testing.T) {
 		runtimes = []string{"runc", "kata"}
 	)
 	_, _, _ = p.startAgent(e, nil, func(c *AgentConfig) {
-		c.NodeRefresh = 50 * time.Millisecond
+		c.NodeRefresh = 20 * time.Millisecond
 		c.Node = func() *tunnelv1.NodeInfo {
 			mu.Lock()
 			defer mu.Unlock()
@@ -623,7 +626,7 @@ func TestNodeInfoRefresh(t *testing.T) {
 		}
 	})
 	waitFor(t, p.rec.connected, "connect")
-	quiet := time.After(400 * time.Millisecond)
+	quiet := time.After(100 * time.Millisecond)
 	for done := false; !done; {
 		select {
 		case m := <-p.rec.messages:
@@ -649,7 +652,7 @@ func TestNodeInfoRefresh(t *testing.T) {
 	if p.rec.count(e.NodeID) != 1 {
 		t.Fatal("a capability update must not reconnect the tunnel")
 	}
-	quiet = time.After(400 * time.Millisecond)
+	quiet = time.After(100 * time.Millisecond)
 	for done := false; !done; {
 		select {
 		case m := <-p.rec.messages:

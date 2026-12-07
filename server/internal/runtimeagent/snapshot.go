@@ -296,11 +296,14 @@ func connectDialer(proxy string) func(ctx context.Context, network, addr string)
 }
 
 // 实例隧道建连后出站策略异步下发，窗口内重试被拒 CONNECT。
-var egressRetryWindow = 30 * time.Second
+var (
+	egressRetryWindow       = 30 * time.Second
+	egressRetryInitialDelay = 500 * time.Millisecond
+)
 
 func retryEgress(ctx context.Context, fn func() error) error {
 	deadline := time.Now().Add(egressRetryWindow)
-	delay := 500 * time.Millisecond
+	delay := egressRetryInitialDelay
 	for {
 		err := fn()
 		if err == nil || !errors.Is(err, errEgressRefused) || time.Now().Add(delay).After(deadline) {

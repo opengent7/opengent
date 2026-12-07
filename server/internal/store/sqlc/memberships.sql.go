@@ -145,7 +145,6 @@ type ListMembersPageRow struct {
 	LastLoginAt pgtype.Timestamptz
 }
 
-// q 按邮箱或姓名搜索，已转义 LIKE 通配符；user_ids 非空时只返回这些成员。
 func (q *Queries) ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error) {
 	rows, err := q.db.Query(ctx, listMembersPage,
 		arg.TenantID,
@@ -279,7 +278,6 @@ type UserManagesProjectsParams struct {
 	UserID   string
 }
 
-// 用户是否在该租户担任至少一个项目的项目管理员（/me 的 manages_projects）。
 func (q *Queries) UserManagesProjects(ctx context.Context, arg UserManagesProjectsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, userManagesProjects, arg.TenantID, arg.UserID)
 	var manages bool

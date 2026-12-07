@@ -123,7 +123,6 @@ type ListLifecyclePolicyLayersParams struct {
 	InstanceID string
 }
 
-// 某个实例（或项目 / 目标 / 规格组合）适用的各层策略；空字符串的参数不匹配任何行。
 func (q *Queries) ListLifecyclePolicyLayers(ctx context.Context, arg ListLifecyclePolicyLayersParams) ([]LifecyclePolicy, error) {
 	rows, err := q.db.Query(ctx, listLifecyclePolicyLayers,
 		arg.TenantID,

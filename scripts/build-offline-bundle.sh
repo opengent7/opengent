@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# 构建离线部署包（需求文档 §12.4，M5 D1）：在能联网的机器上执行，产物拷贝到内网后用包内的 install.sh 安装。
+# 构建离线部署包：在联网主机打包平台/第三方/Runtime 镜像、Helm Charts、Compose、Node Agent 二进制、三语言 SDK 与校验清单。
 #
 # 用法：
-#   scripts/build-offline-bundle.sh --version v0.2.0 --runtime-image <带 digest 的 Runtime 镜像> [--arch amd64|arm64]
+#   scripts/build-offline-bundle.sh --version v0.2.0 --runtime-image <带 digest 的镜像> [--arch amd64|arm64]
 #       [--from-registry registry.cn-hangzhou.aliyuncs.com/opengent | --build] [--output dist/offline]
 #
-#   --from-registry  从已发布的镜像仓库拉取平台镜像（默认，标签为 --version）
-#   --build          在本机构建平台镜像（docker buildx，--platform linux/<arch>），需要 T3_ARTIFACT 等与 make dev 相同的构建参数
-#
-# 包内容：平台镜像（server、gateway、node、egress、operator）、Compose 依赖的第三方镜像、Runtime 镜像，打包为 docker save 的
-# tar.gz；两个 Helm Chart；Compose 文件与 .env.example；Node Agent 安装 / 卸载脚本与两种架构的 Node Agent 二进制（取自
-# Gateway 镜像）；三种 SDK（Go 模块 zip、Python wheel 与 sdist、npm 包）；install.sh；manifest.json 与 SHA256SUMS。
+#   --from-registry  从镜像仓库拉取平台镜像（默认，标签为 --version）
+#   --build          本机 buildx 构建（--platform linux/<arch>，需 T3_ARTIFACT 等构建参数）
 set -euo pipefail
 
 VERSION="" RUNTIME_IMAGE="" ARCH=amd64 SOURCE=registry REGISTRY=registry.cn-hangzhou.aliyuncs.com/opengent OUTPUT=dist/offline
@@ -22,7 +18,7 @@ while [ $# -gt 0 ]; do
     --from-registry) SOURCE=registry; REGISTRY=$2; shift 2 ;;
     --build) SOURCE=build; shift ;;
     --output) OUTPUT=$2; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -52,7 +48,6 @@ for c in "${COMPONENTS[@]}"; do
 done
 
 echo "==> third-party images"
-# Compose 文件中固定的第三方镜像（PostgreSQL、Mailpit、对象存储、本地镜像仓库）。
 THIRD=()
 while IFS= read -r img; do THIRD+=("$img"); done < <(
   grep -E '^[[:space:]]+image:' "$ROOT/deploy/compose/docker-compose.yml" | sed -E 's/^[[:space:]]+image:[[:space:]]*//' |
@@ -110,6 +105,6 @@ cat > "$OUT/manifest.json" <<JSON
 }
 JSON
 (cd "$OUT" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | while IFS= read -r f; do sha256 "$f"; done > SHA256SUMS)
-# 不写入扩展属性：macOS 上构建时 bsdtar 会带上 com.apple.* 属性，Linux 解包时报警告。
+# 禁用 macOS 扩展属性，避免 Linux 解包报 com.apple.* 警告。
 COPYFILE_DISABLE=1 tar --no-xattrs -C "$OUTPUT" -cf "$OUTPUT/$NAME.tar" "$NAME"
 echo "bundle: $OUTPUT/$NAME.tar ($(du -h "$OUTPUT/$NAME.tar" | cut -f1))"

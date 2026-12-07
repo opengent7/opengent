@@ -53,10 +53,9 @@ const (
 	AccountAuthDeviceCode        = "device_code"
 	AccountAuthServiceToken      = "service_token"
 
-	AccountStatusActive               = "active"
-	AccountStatusDisabled             = "disabled"
-	AccountStatusPendingAuthorization = "pending_authorization"
-	AccountStatusError                = "error"
+	AccountStatusActive   = "active"
+	AccountStatusDisabled = "disabled"
+	AccountStatusError    = "error"
 )
 
 const (
@@ -96,9 +95,6 @@ const (
 	MaxRouteWeight          = 100
 	MaxFirstTokenTimeoutSec = 600
 	MaxPatienceSec          = 240
-	MaxAtomicCreateAccounts = 20
-	MaxAtomicCreateModels   = 500
-	MaxDetectModels         = 12
 )
 
 // 网关专用密钥按 purpose 隔离，禁止被通用供应商、实例或能力选中。

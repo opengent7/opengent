@@ -185,6 +185,10 @@ func TestProbeDetailCancellationAfterRequest(t *testing.T) {
 }
 
 func TestProbe(t *testing.T) {
+	oldTimeout := Timeout
+	Timeout = 150 * time.Millisecond
+	t.Cleanup(func() { Timeout = oldTimeout })
+
 	s := StartServers(t)
 	for _, tc := range []struct {
 		name string
@@ -203,6 +207,7 @@ func TestProbe(t *testing.T) {
 		{"dns without a server", KindDNS, s.Closed, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := Probe(context.Background(), tc.kind, "127.0.0.1", tc.port, "")
 			if err != nil || got != tc.want {
 				t.Fatalf("Probe(%s, %d) = %v, %v; want %v", tc.kind, tc.port, got, err, tc.want)

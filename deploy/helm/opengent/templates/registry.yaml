@@ -68,7 +68,7 @@ spec:
       storage: {{ $r.storageSize }}
 {{- end }}
 ---
-# 平台内置镜像仓库（自定义镜像 CI2）：只经 Gateway 的 /v2/ 访问；令牌由控制面签发，仓库只信任 token.crt。
+# 平台内置镜像仓库：仅经 Gateway /v2/ 访问；令牌由控制面签发，仓库只信任 token.crt。
 apiVersion: apps/v1
 kind: Deployment
 metadata:

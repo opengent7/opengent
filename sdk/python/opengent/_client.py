@@ -1,26 +1,31 @@
-"""OpenGent 平台客户端（AGENTS.md §7）：同步 ``Client`` 与异步 ``AsyncClient``。"""
+"""OpenGent 平台客户端：同步 ``Client`` 与异步 ``AsyncClient``。"""
 
 from __future__ import annotations
 
 import asyncio
+import datetime
 import os
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Generator, Iterator
-from typing import Any
+from enum import Enum
+from typing import Any, TypeVar, overload
 
 import httpx
 
 from ._errors import APIError, OperationError
-from ._gen.client import Client as _GenClient
-from ._gen.models.instance import Instance
-from ._gen.models.instance_environment_id_status import InstanceEnvironmentIdStatus
-from ._gen.models.login_request import LoginRequest
-from ._gen.models.login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
-from ._gen.models.operation import Operation
-from ._gen.types import UNSET
+from ._models import (
+    Instance,
+    InstanceEnvironmentIdStatus,
+    LoginRequest,
+    LoginRequestRefreshTokenDelivery,
+    Operation,
+)
 from ._resources import _AsyncResources, _Resources
 from ._sse import Event, SSEParser
 from ._transport import API_PREFIX, AsyncTransport, Retry, SyncTransport, Tokens, _State
+from ._types import UNSET, _encode, _Model
+
+_M = TypeVar("_M", bound=_Model)
 
 
 def _is_event_stream(response: httpx.Response) -> bool:
@@ -91,6 +96,47 @@ def _raise_for(response: httpx.Response) -> None:
         raise APIError.from_response(response.status_code, response.headers, response.read())
 
 
+def _encode_query_val(val: Any) -> Any:
+    if isinstance(val, Enum):
+        return val.value
+    if isinstance(val, datetime.datetime | datetime.date):
+        return val.isoformat()
+    if isinstance(val, list):
+        return [_encode_query_val(x) for x in val]
+    return val
+
+
+def _request_kwargs(
+    params: dict[str, Any] | None,
+    headers: dict[str, Any] | None,
+    cookies: dict[str, Any] | None,
+    body: Any,
+) -> dict[str, Any]:
+    kw: dict[str, Any] = {}
+    if params:
+        clean_params = {k: _encode_query_val(v) for k, v in params.items() if v is not UNSET and v is not None}
+        if clean_params:
+            kw["params"] = clean_params
+    clean_headers: dict[str, str] = {}
+    if headers:
+        for k, v in headers.items():
+            if v is not UNSET and v is not None:
+                clean_headers[k] = str(v.value if isinstance(v, Enum) else v)
+    if cookies:
+        pairs = [
+            f"{k}={v.value if isinstance(v, Enum) else v}"
+            for k, v in cookies.items()
+            if v is not UNSET and v is not None
+        ]
+        if pairs:
+            clean_headers["Cookie"] = "; ".join(pairs)
+    if clean_headers:
+        kw["headers"] = clean_headers
+    if body is not UNSET:
+        kw["json"] = body.to_dict() if isinstance(body, _Model) else _encode(body)
+    return kw
+
+
 class Client(_Resources):
     """同步客户端，可在多线程中共用。未提供的参数读取 OPENGENT_BASE_URL、OPENGENT_API_KEY、OPENGENT_TENANT。
 
@@ -120,17 +166,55 @@ class Client(_Resources):
             timeout=timeout,
             transport=SyncTransport(self._state, transport or httpx.HTTPTransport()),
         )
-        self._raw = _GenClient(base_url=base + API_PREFIX)
-        self._raw.set_httpx_client(self._http)
         super().__init__()
 
-    def _tenant_value(self) -> str:
-        return self._state.tenant or ""
-
     @property
-    def raw(self) -> _GenClient:
-        """生成层客户端（已带认证、租户与重试），配合 ``opengent._gen.api`` 中的函数使用。"""
-        return self._raw
+    def raw(self) -> httpx.Client:
+        """底层 ``httpx.Client``（已带认证、租户与重试），用于调用二进制上传等未收录接口。"""
+        return self._http
+
+    @overload
+    def _call(
+        self,
+        method: str,
+        path: str,
+        response_model: type[_M],
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, Any] | None = None,
+        cookies: dict[str, Any] | None = None,
+        body: Any = UNSET,
+    ) -> _M: ...
+
+    @overload
+    def _call(
+        self,
+        method: str,
+        path: str,
+        response_model: None = None,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, Any] | None = None,
+        cookies: dict[str, Any] | None = None,
+        body: Any = UNSET,
+    ) -> None: ...
+
+    def _call(
+        self,
+        method: str,
+        path: str,
+        response_model: type[_M] | None = None,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, Any] | None = None,
+        cookies: dict[str, Any] | None = None,
+        body: Any = UNSET,
+    ) -> _M | None:
+        response = self._http.request(method, path, **_request_kwargs(params, headers, cookies, body))
+        _raise_for(response)
+        if response_model is None or response.status_code == 204 or not response.content:
+            return None
+        return response_model.from_dict(response.json())
 
     def set_tenant(self, tenant: str | None) -> None:
         self._state.tenant = tenant
@@ -251,16 +335,56 @@ class AsyncClient(_AsyncResources):
             timeout=timeout,
             transport=AsyncTransport(self._state, transport or httpx.AsyncHTTPTransport()),
         )
-        self._raw = _GenClient(base_url=base + API_PREFIX)
-        self._raw.set_async_httpx_client(self._http)
         super().__init__()
 
-    def _tenant_value(self) -> str:
-        return self._state.tenant or ""
-
     @property
-    def raw(self) -> _GenClient:
-        return self._raw
+    def raw(self) -> httpx.AsyncClient:
+        """底层 ``httpx.AsyncClient``（已带认证、租户与重试），用于调用二进制上传等未收录接口。"""
+        return self._http
+
+    @overload
+    async def _call(
+        self,
+        method: str,
+        path: str,
+        response_model: type[_M],
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, Any] | None = None,
+        cookies: dict[str, Any] | None = None,
+        body: Any = UNSET,
+    ) -> _M: ...
+
+    @overload
+    async def _call(
+        self,
+        method: str,
+        path: str,
+        response_model: None = None,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, Any] | None = None,
+        cookies: dict[str, Any] | None = None,
+        body: Any = UNSET,
+    ) -> None: ...
+
+    async def _call(
+        self,
+        method: str,
+        path: str,
+        response_model: type[_M] | None = None,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, Any] | None = None,
+        cookies: dict[str, Any] | None = None,
+        body: Any = UNSET,
+    ) -> _M | None:
+        response = await self._http.request(method, path, **_request_kwargs(params, headers, cookies, body))
+        if not 200 <= response.status_code < 300:
+            raise APIError.from_response(response.status_code, response.headers, response.content)
+        if response_model is None or response.status_code == 204 or not response.content:
+            return None
+        return response_model.from_dict(response.json())
 
     def set_tenant(self, tenant: str | None) -> None:
         self._state.tenant = tenant

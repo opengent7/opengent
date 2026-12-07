@@ -7,40 +7,20 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type SecretService interface {
-	List(ctx context.Context, scope, projectID string) ([]service.SecretView, error)
-	Get(ctx context.Context, id string) (service.SecretView, error)
-	Create(ctx context.Context, in service.SecretInput) (service.SecretView, error)
-	Update(ctx context.Context, id string, in service.SecretInput) (service.SecretView, error)
-	Delete(ctx context.Context, id string) error
-	ListBindings(ctx context.Context, instanceID string) ([]service.SecretBinding, error)
-	SetBindings(ctx context.Context, instanceID string, secretIDs []string) ([]service.SecretBinding, error)
-}
-
 func (a *API) ListSecrets(ctx context.Context, req gen.ListSecretsRequestObject) (gen.ListSecretsResponseObject, error) {
-	var scope string
-	if req.Params.Scope != nil {
-		scope = string(*req.Params.Scope)
-	}
-	rows, err := a.Secrets.List(ctx, scope, deref(req.Params.ProjectId))
+	rows, err := a.Secrets.List(ctx, enumStr(req.Params.Scope), deref(req.Params.ProjectId))
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListSecrets200JSONResponse{Items: make([]gen.Secret, 0, len(rows))}
-	for _, r := range rows {
-		resp.Items = append(resp.Items, secretDTO(r))
-	}
-	return resp, nil
+	return gen.ListSecrets200JSONResponse{Items: mapSlice(rows, secretDTO)}, nil
 }
 
 func (a *API) CreateSecret(ctx context.Context, req gen.CreateSecretRequestObject) (gen.CreateSecretResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	r, err := a.Secrets.Create(ctx, service.SecretInput{
-		Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Type: string(b.Type), Name: &b.Name, EnvName: b.EnvName,
-		FileName: b.FileName, Description: b.Description, Value: &b.Value, AllowedProjectIDs: b.AllowedProjectIds,
+	r, err := requireBody(req.Body, func(b *gen.CreateSecretRequest) (service.SecretView, error) {
+		return a.Secrets.Create(ctx, service.SecretInput{
+			Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Type: string(b.Type), Name: &b.Name, EnvName: b.EnvName,
+			FileName: b.FileName, Description: b.Description, Value: &b.Value, AllowedProjectIDs: b.AllowedProjectIds,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -57,13 +37,11 @@ func (a *API) GetSecret(ctx context.Context, req gen.GetSecretRequestObject) (ge
 }
 
 func (a *API) UpdateSecret(ctx context.Context, req gen.UpdateSecretRequestObject) (gen.UpdateSecretResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	r, err := a.Secrets.Update(ctx, req.Secret, service.SecretInput{
-		Name: b.Name, EnvName: b.EnvName, FileName: b.FileName, Description: b.Description, Value: b.Value,
-		AllowedProjectIDs: b.AllowedProjectIds,
+	r, err := requireBody(req.Body, func(b *gen.UpdateSecretRequest) (service.SecretView, error) {
+		return a.Secrets.Update(ctx, req.Secret, service.SecretInput{
+			Name: b.Name, EnvName: b.EnvName, FileName: b.FileName, Description: b.Description, Value: b.Value,
+			AllowedProjectIDs: b.AllowedProjectIds,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -87,10 +65,9 @@ func (a *API) ListInstanceSecretBindings(ctx context.Context, req gen.ListInstan
 }
 
 func (a *API) SetInstanceSecretBindings(ctx context.Context, req gen.SetInstanceSecretBindingsRequestObject) (gen.SetInstanceSecretBindingsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	bs, err := a.Secrets.SetBindings(ctx, req.Instance, req.Body.SecretIds)
+	bs, err := requireBody(req.Body, func(b *gen.SetInstanceSecretBindingsJSONRequestBody) ([]service.SecretBinding, error) {
+		return a.Secrets.SetBindings(ctx, req.Instance, b.SecretIds)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -102,24 +79,17 @@ func secretDTO(r service.SecretView) gen.Secret {
 		Id: r.ID, Scope: gen.SecretScope(r.Scope), Name: r.Name, Type: gen.SecretType(r.Type), EnvName: r.EnvName,
 		FileName: r.FileName, Description: r.Description, AllowedProjectIds: nonNil(r.AllowedProjectIDs), Last4: r.Last4,
 		CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-		ProjectId: optString(r.ProjectID), OwnerId: optString(r.OwnerID),
+		ProjectId: optStr(r.ProjectID), OwnerId: optStr(r.OwnerID),
 	}
 }
 
 func bindingsDTO(bs []service.SecretBinding) gen.InstanceSecretBindingList {
-	out := gen.InstanceSecretBindingList{Items: make([]gen.InstanceSecretBinding, 0, len(bs))}
-	for _, b := range bs {
-		out.Items = append(out.Items, gen.InstanceSecretBinding{
-			SecretId: b.Secret.ID, Name: b.Secret.Name, Scope: gen.InstanceSecretBindingScope(b.Secret.Scope),
-			Type: gen.InstanceSecretBindingType(b.Secret.Type), Usable: b.Usable,
-		})
+	return gen.InstanceSecretBindingList{
+		Items: mapSlice(bs, func(b service.SecretBinding) gen.InstanceSecretBinding {
+			return gen.InstanceSecretBinding{
+				SecretId: b.Secret.ID, Name: b.Secret.Name, Scope: gen.InstanceSecretBindingScope(b.Secret.Scope),
+				Type: gen.InstanceSecretBindingType(b.Secret.Type), Usable: b.Usable,
+			}
+		}),
 	}
-	return out
-}
-
-func nonNil(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
 }

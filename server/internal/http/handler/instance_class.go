@@ -7,30 +7,18 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type InstanceClassService interface {
-	List(ctx context.Context, projectID string) ([]service.InstanceClassView, error)
-	Create(ctx context.Context, in service.InstanceClassInput) (service.InstanceClassView, error)
-	Update(ctx context.Context, id string, in service.InstanceClassInput) (service.InstanceClassView, error)
-	Delete(ctx context.Context, id string) error
-}
-
 func (a *API) ListInstanceClasses(ctx context.Context, req gen.ListInstanceClassesRequestObject) (gen.ListInstanceClassesResponseObject, error) {
 	cs, err := a.InstanceClasses.List(ctx, deref(req.Params.ProjectId))
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListInstanceClasses200JSONResponse{Items: make([]gen.InstanceClass, 0, len(cs))}
-	for _, c := range cs {
-		resp.Items = append(resp.Items, instanceClassDTO(c))
-	}
-	return resp, nil
+	return gen.ListInstanceClasses200JSONResponse{Items: mapSlice(cs, instanceClassDTO)}, nil
 }
 
 func (a *API) CreateInstanceClass(ctx context.Context, req gen.CreateInstanceClassRequestObject) (gen.CreateInstanceClassResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	c, err := a.InstanceClasses.Create(ctx, instanceClassInput(*req.Body))
+	c, err := requireBody(req.Body, func(b *gen.InstanceClassInput) (service.InstanceClassView, error) {
+		return a.InstanceClasses.Create(ctx, instanceClassInput(*b))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -38,10 +26,9 @@ func (a *API) CreateInstanceClass(ctx context.Context, req gen.CreateInstanceCla
 }
 
 func (a *API) UpdateInstanceClass(ctx context.Context, req gen.UpdateInstanceClassRequestObject) (gen.UpdateInstanceClassResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	c, err := a.InstanceClasses.Update(ctx, req.Class, instanceClassInput(*req.Body))
+	c, err := requireBody(req.Body, func(b *gen.InstanceClassInput) (service.InstanceClassView, error) {
+		return a.InstanceClasses.Update(ctx, req.Class, instanceClassInput(*b))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -58,15 +45,10 @@ func (a *API) DeleteInstanceClass(ctx context.Context, req gen.DeleteInstanceCla
 func instanceClassInput(b gen.InstanceClassInput) service.InstanceClassInput {
 	in := service.InstanceClassInput{
 		Key: b.Key, Name: b.Name, CPUMillis: b.CpuMillis, MemoryBytes: b.MemoryBytes, DiskBytes: b.DiskBytes,
-		AllowedProjectIDs: deref(b.AllowedProjectIds), Default: deref(b.Default),
-	}
-	if b.SandboxLevel != nil {
-		in.SandboxLevel = string(*b.SandboxLevel)
+		AllowedProjectIDs: deref(b.AllowedProjectIds), Default: deref(b.Default), SandboxLevel: enumStr(b.SandboxLevel),
 	}
 	if b.AllowedTargetTypes != nil {
-		for _, t := range *b.AllowedTargetTypes {
-			in.AllowedTargetTypes = append(in.AllowedTargetTypes, string(t))
-		}
+		in.AllowedTargetTypes = strs(*b.AllowedTargetTypes)
 	}
 	return in
 }

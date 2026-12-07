@@ -66,7 +66,7 @@ export const nodesQuery = (tenant: string, target: string, poll = false) =>
     refetchInterval: poll ? 3000 : 30_000,
   });
 
-export const sshInstallQuery = (tenant: string, target: string, install: string | undefined) =>
+const sshInstallQuery = (tenant: string, target: string, install: string | undefined) =>
   queryOptions({
     queryKey: machineKeys.sshInstall(tenant, target, install),
     queryFn: () => api.targets.getSSHInstall({ path: { target, install: install ?? "" } }),

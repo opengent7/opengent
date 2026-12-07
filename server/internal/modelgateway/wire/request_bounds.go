@@ -4,6 +4,7 @@
 package wire
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -21,6 +23,7 @@ import (
 const (
 	DefaultBodyLimit   = 128 << 20
 	DefaultBodyTimeout = 60 * time.Second
+	maxInitialReadCap  = 4 << 20
 )
 
 var (
@@ -63,29 +66,179 @@ func (b *idleBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+var zstdDecoderPool = sync.Pool{
+	New: func() any {
+		d, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(DefaultBodyLimit))
+		if err != nil {
+			return nil
+		}
+		return d
+	},
+}
+
+type pooledZstdReader struct {
+	dec    *zstd.Decoder
+	closed bool
+}
+
+func (p *pooledZstdReader) Read(b []byte) (int, error) {
+	if p.dec == nil {
+		return 0, io.EOF
+	}
+	return p.dec.Read(b)
+}
+
+func (p *pooledZstdReader) Close() error {
+	if p.closed {
+		return nil
+	}
+	p.closed = true
+	dec := p.dec
+	p.dec = nil
+	if dec != nil {
+		// Detach request body reference before returning decoder to the pool.
+		_ = dec.Reset(nil)
+		zstdDecoderPool.Put(dec)
+	}
+	return nil
+}
+
+// Stateless io.Reader + io.ByteReader used to detach gzip.Reader from r.Body without allocating a bufio.Reader.
+type emptyFlateReader struct{}
+
+func (emptyFlateReader) Read([]byte) (int, error) { return 0, io.EOF }
+func (emptyFlateReader) ReadByte() (byte, error)  { return 0, io.EOF }
+
+var gzipReaderPool sync.Pool
+
+type pooledGzipState struct {
+	gr *gzip.Reader
+	br *bufio.Reader
+}
+
+type pooledGzipReader struct {
+	st     *pooledGzipState
+	closed bool
+}
+
+func (p *pooledGzipReader) Read(b []byte) (int, error) {
+	if p.st == nil {
+		return 0, io.EOF
+	}
+	return p.st.gr.Read(b)
+}
+
+func (p *pooledGzipReader) Close() error {
+	if p.closed {
+		return nil
+	}
+	p.closed = true
+	st := p.st
+	p.st = nil
+	if st == nil {
+		return nil
+	}
+	err := st.gr.Close()
+	st.br.Reset(emptyFlateReader{})
+	_ = st.gr.Reset(emptyFlateReader{})
+	gzipReaderPool.Put(st)
+	return err
+}
+
 // Decodes zstd (Codex) / gzip and strips Content-Encoding so downstream never double-decodes or forwards it.
-func decodedBody(r *http.Request) (io.ReadCloser, error) {
+func decodedBody(r *http.Request) (io.ReadCloser, bool, error) {
 	rd := io.NopCloser(r.Body)
+	compressed := false
 	switch enc := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))); enc {
 	case "", "identity":
 	case "zstd":
-		d, err := zstd.NewReader(r.Body, zstd.WithDecoderMaxMemory(DefaultBodyLimit))
-		if err != nil {
-			return nil, err
+		dec, _ := zstdDecoderPool.Get().(*zstd.Decoder)
+		if dec == nil {
+			var err error
+			dec, err = zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(DefaultBodyLimit))
+			if err != nil {
+				return nil, false, err
+			}
 		}
-		rd = d.IOReadCloser()
+		if err := dec.Reset(r.Body); err != nil {
+			_ = dec.Reset(nil)
+			zstdDecoderPool.Put(dec)
+			return nil, false, err
+		}
+		rd = &pooledZstdReader{dec: dec}
+		compressed = true
 	case "gzip", "x-gzip":
-		g, err := gzip.NewReader(r.Body)
-		if err != nil {
-			// Caller classifies timeouts before replacing decoder errors with ErrBodyRead.
-			return nil, err
+		var st *pooledGzipState
+		if pooled, ok := gzipReaderPool.Get().(*pooledGzipState); ok && pooled != nil {
+			pooled.br.Reset(r.Body)
+			if err := pooled.gr.Reset(pooled.br); err != nil {
+				// Detach r.Body and recycle the bufio+gzip pair cleanly; caller classifies timeouts.
+				pooled.br.Reset(emptyFlateReader{})
+				_ = pooled.gr.Reset(emptyFlateReader{})
+				gzipReaderPool.Put(pooled)
+				return nil, false, err
+			}
+			st = pooled
+		} else {
+			br := bufio.NewReader(r.Body)
+			g, err := gzip.NewReader(br)
+			if err != nil {
+				// Caller classifies timeouts before replacing decoder errors with ErrBodyRead.
+				return nil, false, err
+			}
+			st = &pooledGzipState{gr: g, br: br}
 		}
-		rd = g
+		rd = &pooledGzipReader{st: st}
+		compressed = true
 	default:
-		return nil, ErrBodyEncoding
+		return nil, false, ErrBodyEncoding
 	}
 	r.Header.Del("Content-Encoding")
-	return rd, nil
+	return rd, compressed, nil
+}
+
+func readAllLimited(r io.Reader, limit int64, sizeHint int64) ([]byte, error) {
+	maxBytes := limit + 1
+	capHint := int64(512)
+	if sizeHint > capHint {
+		capHint = sizeHint
+	}
+	if capHint > maxInitialReadCap {
+		capHint = maxInitialReadCap
+	}
+	if capHint > maxBytes {
+		capHint = maxBytes
+	}
+	buf := make([]byte, 0, capHint)
+	for {
+		if int64(len(buf)) >= maxBytes {
+			return buf, nil
+		}
+		if len(buf) == cap(buf) {
+			nextCap := int64(cap(buf)) * 2
+			if nextCap < 512 {
+				nextCap = 512
+			}
+			if nextCap > maxBytes {
+				nextCap = maxBytes
+			}
+			grown := make([]byte, len(buf), nextCap)
+			copy(grown, buf)
+			buf = grown
+		}
+		end := cap(buf)
+		if int64(end) > maxBytes {
+			end = int(maxBytes)
+		}
+		n, err := r.Read(buf[len(buf):end])
+		buf = buf[:len(buf)+n]
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return buf, nil
+			}
+			return buf, err
+		}
+	}
 }
 
 func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]byte, int, error) {
@@ -118,7 +271,7 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 	original := r.Body
 	r.Body = &idleBody{original, controller, limits.ReadTimeout}
 	defer func() { r.Body = original }()
-	rd, err := decodedBody(r)
+	rd, compressed, err := decodedBody(r)
 	if errors.Is(err, ErrBodyEncoding) {
 		return reject(http.StatusUnsupportedMediaType, err)
 	}
@@ -126,8 +279,20 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 		return readFailure(err)
 	}
 	defer func() { _ = rd.Close() }()
-	// Limit decoded bytes as well, without allocating from Content-Length.
-	body, err := io.ReadAll(io.LimitReader(rd, limits.Body+1))
+	var sizeHint int64
+	if r.ContentLength > 0 {
+		if compressed {
+			if r.ContentLength > maxInitialReadCap/4 {
+				sizeHint = maxInitialReadCap
+			} else {
+				sizeHint = r.ContentLength * 4
+			}
+		} else {
+			sizeHint = r.ContentLength + 1
+		}
+	}
+	// Limit decoded bytes as well, clamping initial capacity to maxInitialReadCap.
+	body, err := readAllLimited(rd, limits.Body, sizeHint)
 	if int64(len(body)) > limits.Body {
 		return reject(http.StatusRequestEntityTooLarge, ErrBodyTooLarge)
 	}
@@ -205,8 +370,7 @@ func hex4(b []byte) int {
 		return -1
 	}
 	v := 0
-	for i := 2; i < 6; i++ {
-		c := b[i]
+	for _, c := range b[2:6] {
 		v <<= 4
 		switch {
 		case c >= '0' && c <= '9':
@@ -227,9 +391,23 @@ func fixText(body []byte) []byte {
 	for i := 0; i < len(body); {
 		c := body[i]
 		if c == '\\' && i+1 < len(body) {
-			if body[i+1] != 'u' {
-				out = append(out, c, body[i+1])
-				i += 2
+			next := body[i+1]
+			if next != 'u' {
+				if next < utf8.RuneSelf {
+					out = append(out, c, next)
+					i += 2
+					continue
+				}
+				r, size := utf8.DecodeRune(body[i+1:])
+				if r == utf8.RuneError && size <= 1 {
+					out = append(out, c)
+					out = append(out, "\uFFFD"...)
+					i += 2
+					continue
+				}
+				out = append(out, c)
+				out = append(out, body[i+1:i+1+size]...)
+				i += 1 + size
 				continue
 			}
 			r := hex4(body[i:])

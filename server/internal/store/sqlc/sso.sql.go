@@ -20,7 +20,6 @@ type ConsumeOIDCLoginStateParams struct {
 	StateHash string
 }
 
-// 一次性：取出即删除。
 func (q *Queries) ConsumeOIDCLoginState(ctx context.Context, arg ConsumeOIDCLoginStateParams) (OidcLoginState, error) {
 	row := q.db.QueryRow(ctx, consumeOIDCLoginState, arg.TenantID, arg.StateHash)
 	var i OidcLoginState
@@ -206,7 +205,6 @@ SELECT token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, 
 `
 
 // scope: credential 以邮箱验证链接中的令牌摘要定位。
-// 匿名验证入口先由不透明令牌解析租户；仅在显式平台作用域调用，随后按租户消费。
 func (q *Queries) GetOIDCVerification(ctx context.Context, tokenHash string) (OidcEmailVerification, error) {
 	row := q.db.QueryRow(ctx, getOIDCVerification, tokenHash)
 	var i OidcEmailVerification
@@ -285,7 +283,6 @@ DELETE FROM oidc_email_verifications WHERE expires_at < $1
 `
 
 // scope: platform 定期清理过期的邮箱验证。
-// 全平台过期清理，仅由平台作用域维护事务调用。
 func (q *Queries) PruneOIDCVerifications(ctx context.Context, expiresAt pgtype.Timestamptz) error {
 	_, err := q.db.Exec(ctx, pruneOIDCVerifications, expiresAt)
 	return err

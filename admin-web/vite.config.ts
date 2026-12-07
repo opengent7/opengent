@@ -7,16 +7,37 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig } from "vite-plus";
 
 const apiTarget = process.env.OPENGENT_API_URL?.trim() || "http://localhost:8080";
+const isVitest = Boolean(process.env.VITEST);
+
+const jsdomTsTests = [
+  "src/api/errors.test.ts",
+  "src/features/auth/session.test.ts",
+  "src/features/auth/ssoVerify.test.ts",
+  "src/features/custom-images/schema.test.ts",
+  "src/features/instances/useInstanceAction.test.ts",
+  "src/features/model-gateway/api.test.ts",
+  "src/features/settings/schema.test.ts",
+  "src/hooks/useCursorPage.test.ts",
+  "src/hooks/useCursorPage.prop.test.ts",
+  "src/i18n/i18n.test.ts",
+  "src/lib/status.test.ts",
+  "src/theme/brand.test.ts",
+  "src/theme/theme.test.ts",
+];
 
 export default defineConfig({
   base: "/admin/",
   plugins: [
     tanstackRouter({ autoCodeSplitting: true }),
     react(),
-    babel({
-      parserOpts: { plugins: ["typescript", "jsx"] },
-      presets: [reactCompilerPreset()],
-    }),
+    ...(isVitest
+      ? []
+      : [
+          babel({
+            parserOpts: { plugins: ["typescript", "jsx"] },
+            presets: [reactCompilerPreset()],
+          }),
+        ]),
     tailwindcss(),
   ],
   resolve: {
@@ -150,8 +171,25 @@ export default defineConfig({
   test: {
     // ICU 的 ESM 入口需经 Vite 转换，避免 Node 将 intl-messageformat 的 CJS 默认导出读成对象。
     server: { deps: { inline: ["i18next-icu"] } },
-    environment: "jsdom",
-    include: ["src/**/*.test.{ts,tsx}"],
-    setupFiles: ["./src/test/setup.ts"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "node",
+          environment: "node",
+          include: ["src/**/*.test.ts"],
+          exclude: jsdomTsTests,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "jsdom",
+          environment: "jsdom",
+          include: ["src/**/*.test.tsx", ...jsdomTsTests],
+          setupFiles: ["./src/test/setup.ts"],
+        },
+      },
+    ],
   },
 });

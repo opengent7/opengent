@@ -8,8 +8,6 @@ import (
 
 // 后端实费仅租户管理员可见且不分摊到成员；报表覆盖目录估算但不删原账本记录。
 
-const LLMCostSourceBackend = "backend"
-
 const (
 	BackendCostDefaultDays = 7
 	BackendCostMaxDays     = 30

@@ -21,6 +21,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/conntest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
@@ -89,12 +90,12 @@ func TestRealNewAPISmoke(t *testing.T) {
 		t.Fatalf("wrong key: %v", err)
 	}
 	call := func(proto wire.Protocol, model string, stream bool) (*httptest.ResponseRecorder, modelgateway.CallResult, error) {
-		b := body(proto, stream)
+		b := conntest.RequestBody(proto, stream)
 		meta, _ := meter.ReadRequestMeta(b)
 		w := httptest.NewRecorder()
 		res, err := conn.Call(ctx, modelgateway.CallRequest{
 			Upstream: modelgateway.Upstream{BaseURL: base, Protocol: proto, Model: model, Credential: modelgateway.Credential{Value: smokeKey}},
-			Protocol: proto, Path: path(proto), Body: b, Meta: meta, RequestID: "lrq_SMOKE", AttemptID: "lat_SMOKE",
+			Protocol: proto, Path: conntest.ProtocolPath(proto), Body: b, Meta: meta, RequestID: "lrq_SMOKE", AttemptID: "lat_SMOKE",
 		}, w)
 		return w, res, err
 	}

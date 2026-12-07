@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -50,10 +48,7 @@ type MCPProxyRequestView struct {
 	OccurredAt    time.Time
 }
 
-type MCPProxyRequestPage struct {
-	Items         []MCPProxyRequestView
-	NextPageToken string
-}
+type MCPProxyRequestPage = Page[MCPProxyRequestView]
 
 func (s *CapabilityService) TestMcpServer(ctx context.Context, id string) (gateway.MCPProbeResult, error) {
 	var tenantID string
@@ -111,11 +106,8 @@ func (s *CapabilityService) ListMcpServerRequests(ctx context.Context, mcpID str
 		)
 		if authz.CanTenant(a.p, authz.AuditRead) == nil || authz.CanTenant(a.p, authz.CapabilityManage) == nil {
 			r, err = q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: a.tenantID, ID: mcpID})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errs.NotFound("mcp server")
-			}
 			if err != nil {
-				return err
+				return notFoundOr(err, "mcp server")
 			}
 		} else {
 			r, err = loadMcp(ctx, q, a, mcpID, false)
@@ -206,17 +198,8 @@ func queryMcpProxyRequests(ctx context.Context, q *sqlc.Queries, tenantID, mcpSe
 	}
 	limit := pagination.PageSize(query.PageSize)
 	arg := sqlc.ListMcpProxyRequestsParams{
-		TenantID:  tenantID,
-		PageLimit: int32(limit + 1), //nolint:gosec // PageSize 上限 200
-	}
-	if mcpServerID != "" {
-		arg.McpServerID = text(mcpServerID)
-	}
-	if projectID != "" {
-		arg.ProjectID = text(projectID)
-	}
-	if query.Status != "" {
-		arg.Status = text(query.Status)
+		TenantID: tenantID, McpServerID: optText(mcpServerID), ProjectID: optText(projectID), Status: optText(query.Status),
+		PageLimit: pageLimit(limit),
 	}
 	if query.PageToken != "" {
 		cur, err := pagination.Decode(query.PageToken)
@@ -227,43 +210,21 @@ func queryMcpProxyRequests(ctx context.Context, q *sqlc.Queries, tenantID, mcpSe
 		if err != nil {
 			return MCPProxyRequestPage{}, invalidArgument("page_token", errors.New("invalid cursor timestamp"))
 		}
-		arg.BeforeOccurredAt = ts(t)
-		arg.BeforeID = text(cur.ID)
+		arg.BeforeOccurredAt, arg.BeforeID = ts(t), text(cur.ID)
 	}
 	rows, err := q.ListMcpProxyRequests(ctx, arg)
 	if err != nil {
 		return MCPProxyRequestPage{}, err
 	}
-	page := MCPProxyRequestPage{Items: make([]MCPProxyRequestView, 0, min(len(rows), limit))}
-	hasMore := len(rows) > limit
-	if hasMore {
-		rows = rows[:limit]
-	}
-	for _, r := range rows {
-		page.Items = append(page.Items, MCPProxyRequestView{
-			ID:            r.ID,
-			ProjectID:     r.ProjectID,
-			UserID:        r.UserID,
-			InstanceID:    r.InstanceID,
-			MCPServerID:   r.McpServerID,
-			MCPServerName: r.McpServerName,
-			Transport:     r.Transport,
-			Method:        r.Method,
-			Status:        r.Status,
-			ErrorClass:    r.ErrorClass,
-			StatusCode:    r.StatusCode,
-			LatencyMS:     r.LatencyMs,
-			BytesIn:       r.BytesIn,
-			BytesOut:      r.BytesOut,
-			OccurredAt:    r.OccurredAt.Time.UTC(),
-		})
-	}
-	if hasMore {
-		last := page.Items[len(page.Items)-1]
-		page.NextPageToken = pagination.Encode(pagination.Cursor{
-			CreatedAt: last.OccurredAt.Format(time.RFC3339Nano),
-			ID:        last.ID,
-		})
-	}
-	return page, nil
+	return buildPage(rows, limit,
+		func(r sqlc.McpProxyRequest) (time.Time, string) { return r.OccurredAt.Time, r.ID },
+		func(r sqlc.McpProxyRequest) MCPProxyRequestView {
+			return MCPProxyRequestView{
+				ID: r.ID, ProjectID: r.ProjectID, UserID: r.UserID, InstanceID: r.InstanceID,
+				MCPServerID: r.McpServerID, MCPServerName: r.McpServerName, Transport: r.Transport, Method: r.Method,
+				Status: r.Status, ErrorClass: r.ErrorClass, StatusCode: r.StatusCode, LatencyMS: r.LatencyMs,
+				BytesIn: r.BytesIn, BytesOut: r.BytesOut, OccurredAt: r.OccurredAt.Time.UTC(),
+			}
+		},
+	), nil
 }

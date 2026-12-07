@@ -779,3 +779,125 @@ func TestRouterStopGenerationFenced(t *testing.T) {
 		t.Fatal("empty targetID must return StopGenerationFenced=false")
 	}
 }
+
+type deleteGateDriver struct {
+	plainDriver
+	mu           sync.Mutex
+	calls        int
+	seenDeadline time.Duration
+	block        bool
+	started      chan struct{}
+	release      chan struct{}
+}
+
+func (d *deleteGateDriver) Delete(ctx context.Context, _ Target, _ provider.DeleteRequest) error {
+	dl, ok := ctx.Deadline()
+	d.mu.Lock()
+	d.calls++
+	if ok {
+		d.seenDeadline = time.Until(dl)
+	}
+	block := d.block
+	started := d.started
+	release := d.release
+	d.mu.Unlock()
+	if started != nil {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+	}
+	if block {
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func TestRouterDeleteDeduplicatesAttemptIDAndCapsTimeout(t *testing.T) {
+	drv := &deleteGateDriver{
+		block:   true,
+		started: make(chan struct{}, 2),
+		release: make(chan struct{}),
+	}
+	results := make(chan error, 4)
+	r := &Router{
+		Drivers: map[string]Driver{"del": drv},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", Driver: "del"}, nil
+		},
+		Report: func(_ context.Context, _ string, err error) error {
+			results <- err
+			return nil
+		},
+		Timeout: 10 * time.Minute,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	req := provider.DeleteRequest{
+		AttemptID: "op_del.1",
+		Instance:  provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"},
+	}
+	if err := r.Delete(context.Background(), req); err != nil {
+		t.Fatalf("first Router.Delete: %v", err)
+	}
+	<-drv.started
+	// Second concurrent Delete with the same AttemptID must coalesce through stopGate instead of overlapping.
+	if err := r.Delete(context.Background(), req); err != nil {
+		t.Fatalf("second Router.Delete: %v", err)
+	}
+	close(drv.release)
+	for range 2 {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("Delete reported error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for Delete report")
+		}
+	}
+	drv.mu.Lock()
+	calls := drv.calls
+	seen := drv.seenDeadline
+	drv.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("driver Delete called %d times for identical AttemptID, want 1", calls)
+	}
+	if seen <= 0 || seen > defaultDeleteDispatchTimeout+time.Second {
+		t.Fatalf("Delete deadline = %s, want bounded <= %s (strictly below 3m StopTimeout)", seen, defaultDeleteDispatchTimeout)
+	}
+
+	// Verify Delete also honors smaller Router.Timeout when blocking.
+	drvBlock := &deleteGateDriver{block: true, release: make(chan struct{})}
+	resBlock := make(chan error, 1)
+	rShort := &Router{
+		Drivers: map[string]Driver{"del": drvBlock},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", Driver: "del"}, nil
+		},
+		Report: func(_ context.Context, _ string, err error) error {
+			resBlock <- err
+			return nil
+		},
+		Timeout: 40 * time.Millisecond,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	if err := rShort.Delete(context.Background(), provider.DeleteRequest{
+		AttemptID: "op_del_to.1",
+		Instance:  provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"},
+	}); err != nil {
+		t.Fatalf("short Router.Delete: %v", err)
+	}
+	select {
+	case err := <-resBlock:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("short Delete result = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for short Delete timeout")
+	}
+}

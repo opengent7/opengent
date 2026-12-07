@@ -5,52 +5,111 @@ package native
 
 import (
 	"bytes"
-	"encoding/json"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-func compatBody(proto wire.Protocol, body []byte, model string, stream bool) []byte {
-	fields := map[string]any{}
-	if model != "" {
-		fields["model"] = model
+func scanTopObject(body []byte, backing []wire.TopLevelField) (wire.TopLevelObject, bool) {
+	n, overflow, ok := wire.ScanTopLevelFields(body, backing)
+	if !ok {
+		return wire.TopLevelObject{}, false
 	}
-	if proto == wire.Chat && stream {
-		var v struct {
-			StreamOptions map[string]any `json:"stream_options"`
-		}
-		if json.Unmarshal(body, &v) == nil {
-			opts := v.StreamOptions
-			if opts == nil {
-				opts = map[string]any{}
-			}
-			if on, _ := opts["include_usage"].(bool); !on {
-				opts["include_usage"] = true
-				fields["stream_options"] = opts
-			}
-		}
+	if !overflow {
+		return wire.TopLevelObject{Src: body, Fields: backing[:n]}, true
 	}
-	if len(fields) == 0 {
-		return body
-	}
-	return withFields(body, fields)
+	return wire.ParseTopLevelObject(body)
 }
 
-func withFields(body []byte, fields map[string]any) []byte {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var m map[string]any
-	if err := dec.Decode(&m); err != nil || m == nil {
+func compatBody(proto wire.Protocol, body []byte, model string, stream bool) []byte {
+	needStreamOpts := proto == wire.Chat && stream
+	if model == "" && !needStreamOpts {
 		return body
 	}
-	for k, v := range fields {
-		m[k] = v
-	}
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if enc.Encode(m) != nil {
+	var fieldBuf [16]wire.TopLevelField
+	obj, ok := scanTopObject(body, fieldBuf[:])
+	if !ok {
 		return body
 	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
+	var ops [2]wire.SpliceOp
+	nOps := 0
+	if model != "" {
+		var modelBuf [128]byte
+		ops[nOps] = wire.SpliceOp{
+			Kind:     wire.SpliceSetExact,
+			Key:      "model",
+			RawValue: wire.AppendJSONString(modelBuf[:0], model),
+		}
+		nOps++
+	}
+	if needStreamOpts {
+		if rawOpts, set := ensureChatStreamOptions(obj); set {
+			ops[nOps] = wire.SpliceOp{
+				Kind:     wire.SpliceSetExact,
+				Key:      "stream_options",
+				RawValue: rawOpts,
+			}
+			nOps++
+		}
+	}
+	if nOps == 0 {
+		return body
+	}
+	return obj.Splice(ops[:nOps]...)
+}
+
+var defaultStreamOptionsRaw = []byte(`{"include_usage":true}`)
+
+func ensureChatStreamOptions(obj wire.TopLevelObject) ([]byte, bool) {
+	var exactVal, aliasVal []byte
+	for i := range obj.Fields {
+		f := &obj.Fields[i]
+		if !f.KeyEqualFold(obj.Src, "stream_options") {
+			continue
+		}
+		if f.KeyEquals(obj.Src, "stream_options") {
+			exactVal = f.ValRaw(obj.Src)
+		} else {
+			aliasVal = f.ValRaw(obj.Src)
+		}
+	}
+	val := exactVal
+	if val == nil {
+		val = aliasVal
+	}
+	if val == nil || bytes.Equal(val, []byte("null")) {
+		return defaultStreamOptionsRaw, true
+	}
+	if val[0] != '{' {
+		// Non-object stream_options: match legacy json.Unmarshal error behavior by leaving untouched.
+		return nil, false
+	}
+	var subBuf [8]wire.TopLevelField
+	subObj, ok := scanTopObject(val, subBuf[:])
+	if !ok {
+		return nil, false
+	}
+	var incExact, incAlias []byte
+	for i := range subObj.Fields {
+		f := &subObj.Fields[i]
+		if !f.KeyEqualFold(subObj.Src, "include_usage") {
+			continue
+		}
+		if f.KeyEquals(subObj.Src, "include_usage") {
+			incExact = f.ValRaw(subObj.Src)
+		} else {
+			incAlias = f.ValRaw(subObj.Src)
+		}
+	}
+	incVal := incExact
+	if incVal == nil {
+		incVal = incAlias
+	}
+	if bytes.Equal(incVal, []byte("true")) {
+		return nil, false
+	}
+	return subObj.Splice(wire.SpliceOp{
+		Kind:     wire.SpliceSetExact,
+		Key:      "include_usage",
+		RawValue: []byte("true"),
+	}), true
 }

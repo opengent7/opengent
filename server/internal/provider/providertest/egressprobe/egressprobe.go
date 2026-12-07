@@ -25,7 +25,7 @@ const (
 
 const DNSName = "example.com."
 
-const Timeout = 5 * time.Second
+var Timeout = 5 * time.Second
 
 func Probe(ctx context.Context, kind, host string, port int, sni string) (bool, error) {
 	r, _, err := ProbeDetail(ctx, kind, host, port, sni)

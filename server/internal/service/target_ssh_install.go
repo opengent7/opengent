@@ -73,8 +73,6 @@ func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Clie
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
-func (s *TargetService) SetSSHDialer(d SSHDialer) { s.sshDial = d }
-
 func sshCredentialPurpose(tenantID, installID string) string {
 	return "ssh-install:" + tenantID + ":" + installID
 }
@@ -122,11 +120,8 @@ func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		var err error
 		t, err = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.tenantID, ID: targetID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("target")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "target")
 		}
 		if t.Type != "ssh" {
 			return errs.New(errs.CodeInvalidState, "only SSH targets can be installed over SSH").WithDetails(map[string]any{"type": t.Type})
@@ -196,10 +191,7 @@ func (s *TargetService) GetSSHInstall(ctx context.Context, targetID, installID s
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		var err error
 		out, err = q.GetSSHInstall(ctx, sqlc.GetSSHInstallParams{TenantID: sc.tenantID, TargetID: targetID, ID: installID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("ssh install")
-		}
-		return err
+		return notFoundOr(err, "ssh install")
 	})
 	if err != nil {
 		return SSHInstallView{}, err

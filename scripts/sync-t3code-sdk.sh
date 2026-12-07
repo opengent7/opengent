@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# 把 TypeScript SDK 的构建产物（ESM index.js + index.d.ts）同步到 T3 Code 私有镜像的 packages/opengent-sdk/lib（M3 C0）。
-# 复制构建产物而不是源码：T3 的 TypeScript 与 Effect 规则更严格，消费方只需检查类型声明（skipLibCheck）。
-# 复制后用 T3 的格式化工具格式化（与镜像的提交钩子一致）。镜像中的副本只读，修改一律在 sdk/typescript 中进行后重新同步；
-# --check 只比较，不一致时失败。需要已执行过 pnpm install（主仓库与 t3code）。
+# 将 TS SDK 构建产物（ESM + .d.ts）同步到 t3code/packages/opengent-sdk/lib（--check 仅校验）。
+# 复制构建产物而非源码：T3 的 TS/Effect 规则更严格，消费方只需经 skipLibCheck 读取类型声明。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 pnpm -C sdk/typescript build >/dev/null

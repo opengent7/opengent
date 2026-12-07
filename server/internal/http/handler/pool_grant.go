@@ -12,19 +12,16 @@ func (a *API) ListPoolGrants(ctx context.Context, req gen.ListPoolGrantsRequestO
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListPoolGrants200JSONResponse{Items: make([]gen.PoolGrant, 0, len(rows))}
-	for i := range rows {
-		resp.Items = append(resp.Items, poolGrantDTO(&rows[i]))
-	}
-	return resp, nil
+	return gen.ListPoolGrants200JSONResponse{
+		Items: mapSlice(rows, func(g service.PoolGrant) gen.PoolGrant { return poolGrantDTO(&g) }),
+	}, nil
 }
 
 func (a *API) CreatePoolGrant(ctx context.Context, req gen.CreatePoolGrantRequestObject) (gen.CreatePoolGrantResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	g, err := a.Platform.CreatePoolGrant(ctx, service.CreatePoolGrantInput{
-		TargetID: req.Body.TargetId, TenantID: deref(req.Body.TenantId), PlanID: deref(req.Body.PlanId),
+	g, err := requireBody(req.Body, func(b *gen.CreatePoolGrantRequest) (*service.PoolGrant, error) {
+		return a.Platform.CreatePoolGrant(ctx, service.CreatePoolGrantInput{
+			TargetID: b.TargetId, TenantID: deref(b.TenantId), PlanID: deref(b.PlanId),
+		})
 	})
 	if err != nil {
 		return nil, err

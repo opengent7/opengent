@@ -1,6 +1,5 @@
 import { OpenGentApiError, type components } from "@opengent/sdk";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -9,6 +8,7 @@ import { Toaster } from "~/components/ui/toast";
 import { machineKeys } from "~/features/machines/api";
 import { SSHInstallForm } from "~/features/machines/components/SSHInstallForm";
 import { i18n } from "~/i18n";
+import { createTestQueryClient, renderWithQueryClient } from "~/test/render";
 
 type SSHInstall = components["schemas"]["SSHInstall"];
 
@@ -50,16 +50,13 @@ const FAILED_INSTALL: SSHInstall = {
 };
 
 function setup() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = createTestQueryClient();
   const invalidateQueries = vi.spyOn(client, "invalidateQueries");
-  render(
-    <QueryClientProvider client={client}>
-      <Toaster>
-        <SSHInstallForm tenant="acme" targetId="tgt_ssh" />
-      </Toaster>
-    </QueryClientProvider>,
+  renderWithQueryClient(
+    <Toaster>
+      <SSHInstallForm tenant="acme" targetId="tgt_ssh" />
+    </Toaster>,
+    { client },
   );
   return { client, invalidateQueries };
 }
@@ -69,7 +66,10 @@ async function fillRequiredFields(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(i18n.t("machines:sshInstall.username")), "ubuntu");
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("SSHInstallForm", () => {
   it("defaults to port 22 and requires the credential selected by the authentication method", async () => {
@@ -155,12 +155,13 @@ describe("SSHInstallForm", () => {
   });
 
   it("submits only the password credential, clears it, and shows the polled result", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const create = vi.spyOn(api.targets, "createSSHInstall").mockResolvedValue(PENDING_INSTALL);
     const get = vi
       .spyOn(api.targets, "getSSHInstall")
       .mockResolvedValueOnce(RUNNING_INSTALL)
       .mockResolvedValue(SUCCEEDED_INSTALL);
-    const user = userEvent.setup();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const { invalidateQueries } = setup();
 
     await fillRequiredFields(user);
@@ -190,13 +191,12 @@ describe("SSHInstallForm", () => {
       path: { target: "tgt_ssh", install: "shi_01" },
     });
 
-    expect(
-      await screen.findByText(i18n.t("status:operation.succeeded"), {}, { timeout: 3_000 }),
-    ).toBeVisible();
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(await screen.findByText(i18n.t("status:operation.succeeded"))).toBeVisible();
     expect(screen.getByText("SHA256:recorded-host-key")).toBeVisible();
     expect(screen.getByText(/node agent installed/)).toBeVisible();
     expect(get).toHaveBeenCalledTimes(2);
-    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    await vi.advanceTimersByTimeAsync(2_100);
     expect(get).toHaveBeenCalledTimes(2);
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: machineKeys.target("acme", "tgt_ssh"),
@@ -206,7 +206,7 @@ describe("SSHInstallForm", () => {
       queryKey: machineKeys.nodes("acme", "tgt_ssh"),
       exact: true,
     });
-  }, 8_000);
+  });
 
   it("shows a failed install error and output without invalidating target data", async () => {
     vi.spyOn(api.targets, "createSSHInstall").mockResolvedValue(PENDING_INSTALL);

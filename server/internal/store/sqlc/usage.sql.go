@@ -33,7 +33,6 @@ type DailyUsageRow struct {
 	Total  float64
 }
 
-// 租户每日用量（概览趋势图）：按时区划分日期，可按项目筛选。
 func (q *Queries) DailyUsage(ctx context.Context, arg DailyUsageParams) ([]DailyUsageRow, error) {
 	rows, err := q.db.Query(ctx, dailyUsage,
 		arg.Tz,
@@ -120,7 +119,6 @@ SELECT coalesce(min(started_at), $1::timestamptz)::timestamptz FROM usage_events
 `
 
 // scope: platform 用量汇总任务确定起点。
-// 第一次汇总从最早的原始事件开始。
 func (q *Queries) EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, earliestUsageEvent, fallback)
 	var column_1 pgtype.Timestamptz
@@ -159,8 +157,6 @@ WHERE b.bytes > 0
 `
 
 // scope: platform 用量汇总任务跨租户采样实例快照存储占用。
-// 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
-// pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
 func (q *Queries) InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, insertSnapshotStorageSamples, at)
 	if err != nil {
@@ -170,7 +166,6 @@ func (q *Queries) InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Ti
 }
 
 const insertStorageSample = `-- name: InsertStorageSample :execrows
-
 INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, instance_class, sandbox_level,
                           kind, started_at, value)
 SELECT i.tenant_id, i.project_id, i.owner_id, i.id, coalesce(i.target_id, ''), i.instance_class, i.sandbox_level,
@@ -188,7 +183,6 @@ type InsertStorageSampleParams struct {
 	NodeID     pgtype.Text
 }
 
-// 用量计量（M1b G7，需求文档 §6.9）。
 // 卷用量采样：实例必须在上报的节点上（节点不能伪造其他节点或租户的用量）。
 func (q *Queries) InsertStorageSample(ctx context.Context, arg InsertStorageSampleParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertStorageSample,
@@ -216,7 +210,6 @@ type ListInstanceUsageParams struct {
 	Since      pgtype.Timestamptz
 }
 
-// 实例的小时汇总（报表接口为 P1；目前供对账与测试使用）。
 func (q *Queries) ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error) {
 	rows, err := q.db.Query(ctx, listInstanceUsage, arg.TenantID, arg.InstanceID, arg.Since)
 	if err != nil {
@@ -257,7 +250,6 @@ const listPoolTargetIDs = `-- name: ListPoolTargetIDs :many
 SELECT id FROM execution_targets WHERE tenant_id = app_pool_tenant()
 `
 
-// 平台资源池的机器（平台作用域）：汇总时把它们上的用量记为 target_scope = platform（M6 R）。
 func (q *Queries) ListPoolTargetIDs(ctx context.Context) ([]string, error) {
 	rows, err := q.db.Query(ctx, listPoolTargetIDs)
 	if err != nil {
@@ -283,7 +275,7 @@ DELETE FROM usage_events WHERE coalesce(ended_at, started_at) < $1 AND NOT (kind
 `
 
 // scope: platform 定期清理已汇总的用量事件。
-// 删除超过保留期（30 天）的原始事件；仍在运行的区间保留（平台作用域的系统维护）。
+// 保留仍在运行的区间（ended_at IS NULL），避免截断进行中的计时。
 func (q *Queries) PruneUsageEvents(ctx context.Context, endedAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneUsageEvents, endedAt)
 	if err != nil {
@@ -297,7 +289,6 @@ DELETE FROM usage_records WHERE period_start < $1
 `
 
 // scope: platform 定期清理过期的用量记录。
-// 删除超过保留期（13 个月）的小时汇总。
 func (q *Queries) PruneUsageRecords(ctx context.Context, periodStart pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneUsageRecords, periodStart)
 	if err != nil {
@@ -387,7 +378,6 @@ WITH running AS (
            'wake_count', 1 FROM usage_events
     WHERE kind = 'wake' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
     UNION ALL
-    -- 自定义镜像构建（CI3）：instance_id 是构建 ID，value 是秒。
     SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
            'image_build_seconds', value FROM usage_events
     WHERE kind = 'image_build' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
@@ -464,11 +454,6 @@ type UsageForPeriodRow struct {
 }
 
 // scope: platform 小时级用量汇总任务跨租户聚合资源与构建用量。
-// 某个时间段（一小时）内每个实例的各项用量（平台作用域的系统汇总，跨租户）。运行区间按与时间段的重叠部分计算，
-// 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
-// 卷用量：时间段内采样的平均字节数 × 时长（小时）。
-// 快照存储：同样按采样平均（控制面在每次汇总时采样）。
-// 自定义镜像存储（CI4）：instance_id 是镜像 ID，按采样平均（汇总任务每次采样）。
 func (q *Queries) UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error) {
 	rows, err := q.db.Query(ctx, usageForPeriod, arg.PeriodEnd, arg.PeriodStart)
 	if err != nil {
@@ -518,7 +503,6 @@ type UsageInstanceLabelsRow struct {
 	Name string
 }
 
-// 按实例分组时，镜像构建（键为构建 ID）与镜像存储（键为镜像 ID）的行以镜像名称为标签。
 func (q *Queries) UsageInstanceLabels(ctx context.Context, arg UsageInstanceLabelsParams) ([]UsageInstanceLabelsRow, error) {
 	rows, err := q.db.Query(ctx, usageInstanceLabels, arg.TenantID, arg.Ids)
 	if err != nil {
@@ -555,7 +539,6 @@ type UsageMemberLabelsRow struct {
 	Email string
 }
 
-// 成员的显示名（只限本租户的成员）。
 func (q *Queries) UsageMemberLabels(ctx context.Context, arg UsageMemberLabelsParams) ([]UsageMemberLabelsRow, error) {
 	rows, err := q.db.Query(ctx, usageMemberLabels, arg.TenantID, arg.Ids)
 	if err != nil {
@@ -645,9 +628,6 @@ type UsageReportRow struct {
 	Total  float64
 }
 
-// 用量报表：按分组维度与指标汇总 [since, until) 内的小时记录；project_ids 非空时只统计这些项目（项目管理员）。
-// custom_image（第 90 项）只统计两项镜像指标，键是自定义镜像 ID：镜像存储记录的 instance_id 就是镜像 ID，镜像构建记录的
-// instance_id 是构建 ID，换成构建所属的镜像（构建已删除时保留构建 ID）。
 func (q *Queries) UsageReport(ctx context.Context, arg UsageReportParams) ([]UsageReportRow, error) {
 	rows, err := q.db.Query(ctx, usageReport,
 		arg.GroupBy,
@@ -689,7 +669,6 @@ type UsageTargetLabelsRow struct {
 	Name string
 }
 
-// 包括本租户实例使用过的平台资源池机器（M6 R）。
 func (q *Queries) UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error) {
 	rows, err := q.db.Query(ctx, usageTargetLabels, arg.TenantID, arg.Ids)
 	if err != nil {

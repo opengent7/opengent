@@ -13,11 +13,7 @@ func (a *API) ListAgents(ctx context.Context, _ gen.ListAgentsRequestObject) (ge
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListAgents200JSONResponse{Items: make([]gen.AgentDefinition, 0, len(agents))}
-	for _, ag := range agents {
-		resp.Items = append(resp.Items, agentDTO(ag))
-	}
-	return resp, nil
+	return gen.ListAgents200JSONResponse{Items: mapSlice(agents, agentDTO)}, nil
 }
 
 func (a *API) GetAgent(ctx context.Context, req gen.GetAgentRequestObject) (gen.GetAgentResponseObject, error) {
@@ -29,11 +25,8 @@ func (a *API) GetAgent(ctx context.Context, req gen.GetAgentRequestObject) (gen.
 }
 
 func (a *API) UpdateAgent(ctx context.Context, req gen.UpdateAgentRequestObject) (gen.UpdateAgentResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	ag, err := a.Catalog.UpdateAgent(ctx, req.Agent, service.AgentUpdate{
-		DisplayName: req.Body.DisplayName, EnabledByDefault: req.Body.EnabledByDefault,
+	ag, err := requireBody(req.Body, func(b *gen.UpdateAgentRequest) (service.AgentView, error) {
+		return a.Catalog.UpdateAgent(ctx, req.Agent, service.AgentUpdate{DisplayName: b.DisplayName, EnabledByDefault: b.EnabledByDefault})
 	})
 	if err != nil {
 		return nil, err
@@ -46,19 +39,14 @@ func (a *API) ListAgentVersions(ctx context.Context, req gen.ListAgentVersionsRe
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListAgentVersions200JSONResponse{Items: make([]gen.AgentVersion, 0, len(vs))}
-	for _, v := range vs {
-		resp.Items = append(resp.Items, agentVersionDTO(v))
-	}
-	return resp, nil
+	return gen.ListAgentVersions200JSONResponse{Items: mapSlice(vs, agentVersionDTO)}, nil
 }
 
 func (a *API) CreateAgentVersion(ctx context.Context, req gen.CreateAgentVersionRequestObject) (gen.CreateAgentVersionResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.Catalog.CreateAgentVersion(ctx, req.Agent, service.CreateAgentVersionInput{
-		Version: req.Body.Version, CompatibleRuntime: deref(req.Body.CompatibleRuntime), Packages: packagesFromDTO(req.Body.Packages),
+	v, err := requireBody(req.Body, func(b *gen.CreateAgentVersionRequest) (*service.AgentVersionView, error) {
+		return a.Catalog.CreateAgentVersion(ctx, req.Agent, service.CreateAgentVersionInput{
+			Version: b.Version, CompatibleRuntime: deref(b.CompatibleRuntime), Packages: packagesFromDTO(b.Packages),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -71,23 +59,15 @@ func (a *API) ListTenantAgents(ctx context.Context, _ gen.ListTenantAgentsReques
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListTenantAgents200JSONResponse{Items: make([]gen.TenantAgent, 0, len(vs))}
-	for _, v := range vs {
-		resp.Items = append(resp.Items, tenantAgentDTO(v))
-	}
-	return resp, nil
+	return gen.ListTenantAgents200JSONResponse{Items: mapSlice(vs, tenantAgentDTO)}, nil
 }
 
 func (a *API) UpdateTenantAgent(ctx context.Context, req gen.UpdateTenantAgentRequestObject) (gen.UpdateTenantAgentResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	in := service.TenantAgentUpdate{Enabled: req.Body.Enabled, PinnedVersion: req.Body.PinnedVersion}
-	if req.Body.Channel != nil {
-		ch := string(*req.Body.Channel)
-		in.Channel = &ch
-	}
-	v, err := a.Catalog.UpdateTenantAgent(ctx, req.Agent, in)
+	v, err := requireBody(req.Body, func(b *gen.UpdateTenantAgentRequest) (service.TenantAgentView, error) {
+		return a.Catalog.UpdateTenantAgent(ctx, req.Agent, service.TenantAgentUpdate{
+			Enabled: b.Enabled, PinnedVersion: b.PinnedVersion, Channel: strPtr(b.Channel),
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -103,10 +83,9 @@ func (a *API) VerifyAgentVersion(ctx context.Context, req gen.VerifyAgentVersion
 }
 
 func (a *API) PublishAgentVersion(ctx context.Context, req gen.PublishAgentVersionRequestObject) (gen.PublishAgentVersionResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.Catalog.ChangeAgentVersion(ctx, req.Agent, req.Version, service.AgentVersionOp{Op: "publish", Channel: string(req.Body.Channel)})
+	v, err := requireBody(req.Body, func(b *gen.PublishAgentVersionRequest) (*service.AgentVersionView, error) {
+		return a.Catalog.ChangeAgentVersion(ctx, req.Agent, req.Version, service.AgentVersionOp{Op: "publish", Channel: string(b.Channel)})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -122,10 +101,9 @@ func (a *API) DeprecateAgentVersion(ctx context.Context, req gen.DeprecateAgentV
 }
 
 func (a *API) BlockAgentVersion(ctx context.Context, req gen.BlockAgentVersionRequestObject) (gen.BlockAgentVersionResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.Catalog.ChangeAgentVersion(ctx, req.Agent, req.Version, service.AgentVersionOp{Op: "block", Reason: req.Body.Reason})
+	v, err := requireBody(req.Body, func(b *gen.BlockAgentVersionJSONRequestBody) (*service.AgentVersionView, error) {
+		return a.Catalog.ChangeAgentVersion(ctx, req.Agent, req.Version, service.AgentVersionOp{Op: "block", Reason: b.Reason})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -137,22 +115,16 @@ func (a *API) ListRuntimes(ctx context.Context, _ gen.ListRuntimesRequestObject)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListRuntimes200JSONResponse{Items: make([]gen.RuntimeVersion, 0, len(rs))}
-	for _, r := range rs {
-		resp.Items = append(resp.Items, runtimeDTO(r))
-	}
-	return resp, nil
+	return gen.ListRuntimes200JSONResponse{Items: mapSlice(rs, runtimeDTO)}, nil
 }
 
 func (a *API) CreateRuntime(ctx context.Context, req gen.CreateRuntimeRequestObject) (gen.CreateRuntimeResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	r, err := a.Catalog.CreateRuntime(ctx, service.CreateRuntimeInput{
-		Version: b.Version, Image: b.Image, T3Version: b.T3Version,
-		RuntimeAgentVersion: deref(b.RuntimeAgentVersion), MinClientVersion: deref(b.MinClientVersion),
-		AgentConstraints: deref(b.AgentConstraints), Features: runtimeFeatures(b.Features),
+	r, err := requireBody(req.Body, func(b *gen.CreateRuntimeRequest) (service.RuntimeVersionView, error) {
+		return a.Catalog.CreateRuntime(ctx, service.CreateRuntimeInput{
+			Version: b.Version, Image: b.Image, T3Version: b.T3Version,
+			RuntimeAgentVersion: deref(b.RuntimeAgentVersion), MinClientVersion: deref(b.MinClientVersion),
+			AgentConstraints: deref(b.AgentConstraints), Features: strs(deref(b.Features)),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -169,10 +141,7 @@ func (a *API) PublishRuntime(ctx context.Context, req gen.PublishRuntimeRequestO
 }
 
 func (a *API) SetDefaultRuntime(ctx context.Context, req gen.SetDefaultRuntimeRequestObject) (gen.SetDefaultRuntimeResponseObject, error) {
-	override := gen.RuntimeVerificationOverride{}
-	if req.Body != nil {
-		override = *req.Body
-	}
+	override := deref(req.Body)
 	dto, err := a.changeRuntime(ctx, req.RuntimeVersion, "set-default", deref(override.Reason), deref(override.Force))
 	if err != nil {
 		return nil, err
@@ -189,10 +158,9 @@ func (a *API) DeprecateRuntime(ctx context.Context, req gen.DeprecateRuntimeRequ
 }
 
 func (a *API) BlockRuntime(ctx context.Context, req gen.BlockRuntimeRequestObject) (gen.BlockRuntimeResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	dto, err := a.changeRuntime(ctx, req.RuntimeVersion, "block", req.Body.Reason)
+	dto, err := requireBody(req.Body, func(b *gen.BlockRuntimeJSONRequestBody) (gen.RuntimeVersion, error) {
+		return a.changeRuntime(ctx, req.RuntimeVersion, "block", b.Reason)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +182,7 @@ func agentDTO(a service.AgentView) gen.AgentDefinition {
 	}
 	if spec := a.ACP; spec != nil {
 		out.Acp = &gen.AgentACPSpec{
-			RegistryId: spec.RegistryID, NpmPackage: optionalString(spec.NPMPackage), Args: append([]string{}, spec.Args...),
+			RegistryId: spec.RegistryID, NpmPackage: optStr(spec.NPMPackage), Args: append([]string{}, spec.Args...),
 			AuthMethodId: spec.AuthMethodID, ModelProviderType: spec.ModelProviderType, Wrapper: spec.Wrapper,
 		}
 	}
@@ -222,17 +190,12 @@ func agentDTO(a service.AgentView) gen.AgentDefinition {
 }
 
 func tenantAgentDTO(v service.TenantAgentView) gen.TenantAgent {
-	out := gen.TenantAgent{
+	return gen.TenantAgent{
 		AgentKey: v.Agent.Key, Kind: gen.TenantAgentKind(v.Agent.Kind), DisplayName: v.Agent.DisplayName, Enabled: v.Enabled,
-		PinnedVersion: optionalString(v.PinnedVersion), EffectiveVersion: optionalString(v.EffectiveVersion),
-		RequiredProviderType: optionalString(v.RequiredProviderType), ProviderAvailable: v.ProviderAvailable,
-		UpdatedAt: v.UpdatedAt,
+		PinnedVersion: optStr(v.PinnedVersion), EffectiveVersion: optStr(v.EffectiveVersion),
+		RequiredProviderType: optStr(v.RequiredProviderType), ProviderAvailable: v.ProviderAvailable,
+		Channel: optEnum[gen.TenantAgentChannel](v.Channel), UpdatedAt: v.UpdatedAt,
 	}
-	if v.Channel != "" {
-		ch := gen.TenantAgentChannel(v.Channel)
-		out.Channel = &ch
-	}
-	return out
 }
 
 func (a *API) GetAgentPackageSettings(ctx context.Context, _ gen.GetAgentPackageSettingsRequestObject) (gen.GetAgentPackageSettingsResponseObject, error) {
@@ -244,20 +207,14 @@ func (a *API) GetAgentPackageSettings(ctx context.Context, _ gen.GetAgentPackage
 }
 
 func (a *API) UpdateAgentPackageSettings(ctx context.Context, req gen.UpdateAgentPackageSettingsRequestObject) (gen.UpdateAgentPackageSettingsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	in := domain.AgentPackageSettingsUpdate{
-		CLISource: string(b.CliSource), AutoFetchOnPublish: b.AutoFetchOnPublish,
-		AllowTenantOverride: b.AllowTenantOverride, StartWaitSeconds: b.StartWaitSeconds, CompatibleFallback: b.CompatibleFallback,
-		GCUnreferencedObjects: b.GcUnreferencedObjects, FetchVerifiedOnly: b.FetchVerifiedOnly, FailOnNoncompliantImage: b.FailOnNoncompliantImage,
-	}
-	if b.StartWait != nil {
-		w := string(*b.StartWait)
-		in.StartWait = &w
-	}
-	s, err := a.Catalog.UpdateAgentPackageSettings(ctx, in)
+	s, err := requireBody(req.Body, func(b *gen.AgentPackageSettings) (service.AgentPackageSettingsView, error) {
+		return a.Catalog.UpdateAgentPackageSettings(ctx, domain.AgentPackageSettingsUpdate{
+			CLISource: string(b.CliSource), AutoFetchOnPublish: b.AutoFetchOnPublish,
+			AllowTenantOverride: b.AllowTenantOverride, StartWait: strPtr(b.StartWait), StartWaitSeconds: b.StartWaitSeconds,
+			CompatibleFallback: b.CompatibleFallback, GCUnreferencedObjects: b.GcUnreferencedObjects,
+			FetchVerifiedOnly: b.FetchVerifiedOnly, FailOnNoncompliantImage: b.FailOnNoncompliantImage,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -265,25 +222,13 @@ func (a *API) UpdateAgentPackageSettings(ctx context.Context, req gen.UpdateAgen
 }
 
 func agentPackageSettingsDTO(s service.AgentPackageSettingsView) gen.AgentPackageSettings {
-	wait := gen.AgentPackageSettingsStartWait(s.StartWait)
-	out := gen.AgentPackageSettings{
+	return gen.AgentPackageSettings{
 		CliSource: gen.AgentPackageSettingsCliSource(s.CLISource), AutoFetchOnPublish: s.AutoFetchOnPublish, Effective: &s.Effective,
-		AllowTenantOverride: &s.AllowTenantOverride, StartWait: &wait, StartWaitSeconds: &s.StartWaitSeconds,
-		CompatibleFallback: &s.CompatibleFallback, GcUnreferencedObjects: &s.GCUnreferencedObjects,
+		AllowTenantOverride: &s.AllowTenantOverride, StartWait: ptr(gen.AgentPackageSettingsStartWait(s.StartWait)),
+		StartWaitSeconds: &s.StartWaitSeconds, CompatibleFallback: &s.CompatibleFallback, GcUnreferencedObjects: &s.GCUnreferencedObjects,
 		FetchVerifiedOnly: &s.FetchVerifiedOnly, FailOnNoncompliantImage: &s.FailOnNoncompliantImage,
+		IneffectiveReason: optEnum[gen.AgentPackageSettingsIneffectiveReason](s.IneffectiveReason),
 	}
-	if s.IneffectiveReason != "" {
-		r := gen.AgentPackageSettingsIneffectiveReason(s.IneffectiveReason)
-		out.IneffectiveReason = &r
-	}
-	return out
-}
-
-func optionalString(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
 
 func packagesFromDTO(in *gen.AgentPackages) domain.AgentPackages {
@@ -292,7 +237,7 @@ func packagesFromDTO(in *gen.AgentPackages) domain.AgentPackages {
 	}
 	out := domain.AgentPackages{NPM: deref(in.Npm), Integrity: deref(in.Integrity)}
 	if in.Binary != nil && len(*in.Binary) > 0 {
-		out.Binary = map[string]domain.BinaryPackage{}
+		out.Binary = make(map[string]domain.BinaryPackage, len(*in.Binary))
 		for platform, b := range *in.Binary {
 			out.Binary[platform] = domain.BinaryPackage{URL: b.Url, SHA256: b.Sha256, Command: b.Command}
 		}
@@ -304,9 +249,9 @@ func packagesDTO(p domain.AgentPackages) *gen.AgentPackages {
 	if p.Empty() {
 		return nil
 	}
-	out := &gen.AgentPackages{Npm: optionalString(p.NPM), Integrity: optionalString(p.Integrity)}
+	out := &gen.AgentPackages{Npm: optStr(p.NPM), Integrity: optStr(p.Integrity)}
 	if len(p.Binary) > 0 {
-		bin := map[string]gen.AgentBinaryPackage{}
+		bin := make(map[string]gen.AgentBinaryPackage, len(p.Binary))
 		for platform, b := range p.Binary {
 			bin[platform] = gen.AgentBinaryPackage{Url: b.URL, Sha256: b.SHA256, Command: b.Command}
 		}
@@ -316,23 +261,12 @@ func packagesDTO(p domain.AgentPackages) *gen.AgentPackages {
 }
 
 func agentVersionDTO(v service.AgentVersionView) gen.AgentVersion {
-	out := gen.AgentVersion{
+	return gen.AgentVersion{
 		Id: v.ID, AgentKey: v.AgentKey, Version: v.Version, Status: gen.AgentVersionStatus(v.Status),
 		CompatibleRuntime: v.CompatibleRuntime, BlockedReason: v.BlockedReason, CreatedAt: v.CreatedAt,
 		Packages: packagesDTO(v.Packages), ReleasedAt: v.ReleasedAt,
+		Channel: optEnum[gen.AgentVersionChannel](v.Channel), Artifacts: optSlice(mapSlice(v.Artifacts, agentArtifactDTO)),
 	}
-	if v.Channel != "" {
-		ch := gen.AgentVersionChannel(v.Channel)
-		out.Channel = &ch
-	}
-	if len(v.Artifacts) > 0 {
-		items := make([]gen.AgentArtifact, 0, len(v.Artifacts))
-		for _, it := range v.Artifacts {
-			items = append(items, agentArtifactDTO(it))
-		}
-		out.Artifacts = &items
-	}
-	return out
 }
 
 func agentArtifactDTO(a service.AgentArtifactView) gen.AgentArtifact {
@@ -347,9 +281,7 @@ func (a *API) FetchAgentArtifacts(ctx context.Context, req gen.FetchAgentArtifac
 	force := false
 	if req.Body != nil {
 		if req.Body.Platforms != nil {
-			for _, p := range *req.Body.Platforms {
-				platforms = append(platforms, string(p))
-			}
+			platforms = strs(*req.Body.Platforms)
 		}
 		force = deref(req.Body.Force)
 	}
@@ -376,23 +308,10 @@ func runtimeDTO(r service.RuntimeVersionView) gen.RuntimeVersion {
 		Id: r.ID, Version: r.Version, Image: r.ImageRef, T3Version: r.T3Version,
 		RuntimeAgentVersion: r.RuntimeAgentVersion, MinClientVersion: r.MinClientVersion, AgentConstraints: r.AgentConstraints,
 		Status: gen.RuntimeVersionStatus(r.Status), IsDefault: r.IsDefault, BlockedReason: r.BlockedReason, CreatedAt: r.CreatedAt,
-		Features: make([]gen.RuntimeFeature, 0, len(r.Features)),
-	}
-	for _, f := range r.Features {
-		out.Features = append(out.Features, gen.RuntimeFeature(f))
+		Features: typed[gen.RuntimeFeature](r.Features),
 	}
 	if v := r.LatestVerification; v != nil {
 		out.LatestVerification = &gen.RuntimeVerificationSummary{Id: v.ID, Status: gen.RuntimeVerificationSummaryStatus(v.Status), FinishedAt: v.FinishedAt}
-	}
-	return out
-}
-
-func runtimeFeatures(in *[]gen.RuntimeFeature) []string {
-	out := []string{}
-	if in != nil {
-		for _, f := range *in {
-			out = append(out, string(f))
-		}
 	}
 	return out
 }
@@ -406,19 +325,11 @@ func (a *API) GetTenantAgentPackagePolicy(ctx context.Context, _ gen.GetTenantAg
 }
 
 func (a *API) UpdateTenantAgentPackagePolicy(ctx context.Context, req gen.UpdateTenantAgentPackagePolicyRequestObject) (gen.UpdateTenantAgentPackagePolicyResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	in := domain.TenantAgentPackagePolicyUpdate{MemberVersionChoice: req.Body.MemberVersionChoice}
-	if v := req.Body.CliSource; v != nil {
-		s := string(*v)
-		in.CLISource = &s
-	}
-	if v := req.Body.CompatibleFallback; v != nil {
-		s := string(*v)
-		in.CompatibleFallback = &s
-	}
-	p, err := a.Catalog.UpdateTenantAgentPackagePolicy(ctx, in)
+	p, err := requireBody(req.Body, func(b *gen.UpdateTenantAgentPackagePolicyRequest) (service.TenantAgentPackagePolicyView, error) {
+		return a.Catalog.UpdateTenantAgentPackagePolicy(ctx, domain.TenantAgentPackagePolicyUpdate{
+			MemberVersionChoice: b.MemberVersionChoice, CLISource: strPtr(b.CliSource), CompatibleFallback: strPtr(b.CompatibleFallback),
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -426,12 +337,12 @@ func (a *API) UpdateTenantAgentPackagePolicy(ctx context.Context, req gen.Update
 }
 
 func tenantAgentPackagePolicyDTO(p service.TenantAgentPackagePolicyView) gen.TenantAgentPackagePolicy {
-	platform := gen.TenantAgentPackagePolicyPlatformCliSource(p.PlatformCLISource)
-	effective := gen.TenantAgentPackagePolicyEffectiveCliSource(p.EffectiveCLISource)
 	return gen.TenantAgentPackagePolicy{
 		CliSource: gen.TenantAgentPackagePolicyCliSource(p.CLISource), MemberVersionChoice: p.MemberVersionChoice,
-		CompatibleFallback: gen.TenantAgentPackagePolicyCompatibleFallback(p.CompatibleFallback),
-		PlatformCliSource:  &platform, TenantOverrideAllowed: &p.TenantOverrideAllowed, EffectiveCliSource: &effective,
+		CompatibleFallback:          gen.TenantAgentPackagePolicyCompatibleFallback(p.CompatibleFallback),
+		PlatformCliSource:           ptr(gen.TenantAgentPackagePolicyPlatformCliSource(p.PlatformCLISource)),
+		TenantOverrideAllowed:       &p.TenantOverrideAllowed,
+		EffectiveCliSource:          ptr(gen.TenantAgentPackagePolicyEffectiveCliSource(p.EffectiveCLISource)),
 		EffectiveCompatibleFallback: &p.EffectiveCompatibleFallback, Effective: &p.Effective,
 	}
 }

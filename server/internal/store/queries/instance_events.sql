@@ -1,5 +1,4 @@
 -- name: ListInstanceEventsAfter :many
--- 续传：租户内 seq 之后的事件（可见范围由调用方按项目与所有者过滤）。
 SELECT * FROM instance_events WHERE tenant_id = $1 AND seq > $2 ORDER BY seq LIMIT $3;
 
 -- name: ListVisibleInstanceEventsAfter :many
@@ -17,7 +16,6 @@ ORDER BY seq
 LIMIT sqlc.arg('max_rows');
 
 -- name: InstanceEventExists :one
--- 续传位置是否仍在保留期内。
 SELECT EXISTS (SELECT 1 FROM instance_events WHERE tenant_id = $1 AND seq = $2);
 
 -- name: MaxTenantEventSeq :one
@@ -26,11 +24,9 @@ SELECT coalesce(max(seq), 0)::bigint FROM instance_events WHERE tenant_id = $1;
 
 -- name: PruneInstanceEvents :execrows
 -- scope: platform 定期清理过期的实例事件。
--- 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
 DELETE FROM instance_events WHERE created_at < $1;
 
 -- name: ListProjectRolesOfUser :many
--- 用户所在的项目与角色：自己的实例要求仍是该项目成员（移出项目后不再可见）。
 SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = $2;
 
 -- name: EmitInstanceEvent :exec
@@ -39,7 +35,6 @@ SELECT og_emit_event(sqlc.arg('tenant_id')::text, sqlc.arg('project_id')::text, 
                      sqlc.arg('owner_id')::text, sqlc.arg('type')::text, sqlc.arg('data')::jsonb);
 
 -- name: ListInstanceEventsPage :many
--- 一个实例最近的事件（保留期内），最新的在前，按 seq 倒序游标分页；types 为空表示不按类型筛选。
 SELECT * FROM instance_events
 WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
   AND (sqlc.narg('before_seq')::bigint IS NULL OR seq < sqlc.narg('before_seq')::bigint)

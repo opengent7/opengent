@@ -1,4 +1,3 @@
-# OpenGent 统一命令入口，目标名约定见 AGENTS.md §8。
 SHELL := /bin/bash
 SERVER_DIR := server
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env
@@ -9,16 +8,15 @@ LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VE
 
 .PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
 
-# 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
-# 生成工具默认按 server/go.mod 的 tool 段固定版本运行；CI 换成同版本的预编译二进制（scripts/ci/install-go-tools.sh），不现场编译。
+# 默认走 server/go.mod tool；CI 覆盖为预编译二进制（scripts/ci/install-go-tools.sh）。
 SQLC ?= go tool sqlc
 BUF ?= go tool buf
 CONTROLLER_GEN ?= go tool controller-gen
-# govulncheck 用 go run 按固定版本运行，不放进 server/go.mod 的 tool 段：它要求的 golang.org/x/* 版本会经最小版本选择抬高
-# server 自己的依赖（crypto、net、sys 等），扫描工具不应改变被扫描模块的依赖。
+# 固定版本 go run 而非写入 go.mod tool，避免 MVS 抬高 server 的 golang.org/x/* 依赖。
 GOVULNCHECK ?= go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 FUZZTIME ?= 20s
 
+# T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
 T3_ARTIFACT ?= registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(shell git ls-tree HEAD t3code | awk '{print substr($$3, 1, 10)}')
 
 help: ## 列出全部 Make 目标及说明
@@ -38,7 +36,6 @@ down: ## 停止单机部署（保留数据卷；彻底清理用 docker compose d
 admin-password: ## 显示首次启动生成的超级管理员初始密码（首次登录后必须修改）
 	@$(COMPOSE) cp server:/var/lib/opengent/initial-admin-password - | tar -xO
 
-# 用安装命令中的参数把本机注册为 Docker 机器并启动 Node Agent：make node-up TOKEN_FILE=/安全路径/node.token ARGS='--enroll …'
 node-up: ## 注册并启动同机 Node Agent（ARGS 取自控制台生成的安装命令）
 	@test -n "$(ARGS)" || { echo "用法：make node-up ARGS='--enroll HOST:PORT --hub HOST:PORT --server-name NAME --ca-fingerprint HEX' TOKEN_FILE=/安全路径/node.token"; exit 1; }
 	@test -r "$(TOKEN_FILE)" || { echo "TOKEN_FILE 必须指向只供当前用户读取的注册令牌文件"; exit 1; }
@@ -71,7 +68,7 @@ gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插
 	@if command -v pnpm >/dev/null 2>&1; then pnpm -C sdk/typescript gen; else echo "pnpm 不可用，跳过 TypeScript SDK 生成"; fi
 	@if command -v uv >/dev/null 2>&1; then cd sdk/python && uv run --frozen python scripts/generate.py; else echo "uv 不可用，跳过 Python SDK 生成"; fi
 
-# 对外契约的兼容性基线：默认取版本号最高的 v* 标签（不要求是当前提交的祖先，CI 只需浅拉取标签）。
+# 基线取最新 v* 标签（不要求祖先关系，适配 CI 浅克隆）。
 API_BASE ?= $(shell git tag --list 'v*' --sort=-v:refname | head -1)
 
 api-compat: ## 检查 API_BASE（默认最近的 v* 发布标签）中已发布的 operationId 没有被删除、改名或改变方法与路径
@@ -83,7 +80,7 @@ migrate: ## goose up（数据库连接串取自 OPENGENT_DATABASE__URL）
 	@test -n "$$OPENGENT_DATABASE__URL" || { echo "请设置 OPENGENT_DATABASE__URL"; exit 1; }
 	cd $(SERVER_DIR) && go tool goose -dir internal/store/migrations postgres "$$OPENGENT_DATABASE__URL" up
 
-# 有 pnpm 时同时检查 admin-web（CI 的 admin-web 任务单独运行，server 任务不装 Node）。
+# CI 的 server 任务不装 Node，有 pnpm 时顺带检查 admin-web。
 WEB := @if command -v pnpm >/dev/null 2>&1; then pnpm -C admin-web
 NO_PNPM := ; else echo "pnpm 不可用，跳过 admin-web"; fi
 
@@ -105,8 +102,7 @@ vuln: ## 已知漏洞检查：govulncheck 扫描 server 与 sdk/go（只报告�
 TEST_INT_TIMEOUT ?= 45m
 
 test-int: ## 集成测试（testcontainers + 本机 Docker）
-	@# -p 1：多个包同时创建 / 删除 Docker 网络时，macOS 上（OrbStack / Docker Desktop）到新网络的路由会滞后，
-	@# 导致经容器 IP 访问超时；Linux 上不受影响。串行执行包，server/test 完整套件约需 25 分钟，显式提高超时避免触发 Go 默认的 10 分钟限制。
+	@# -p 1：规避 macOS 上并发增删 Docker 网络导致的容器 IP 路由滞后；串行全量约 25m，显式调高超时。
 	cd $(SERVER_DIR) && go test -tags=integration -p 1 -timeout $(TEST_INT_TIMEOUT) ./...
 
 e2e-m1a: ## M1a 端到端流程：Compose 启动平台、注册本机为 Docker 机器、走完整流程并检查安全矩阵（需要 Docker）
@@ -173,10 +169,8 @@ t3code-sdk: ## 把 sdk/typescript 的构建产物同步到 t3code/packages/openg
 
 RUNTIME_IMAGE ?= opengent/runtime:$(VERSION)
 RUNTIME_ARCH ?= $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null || echo amd64)
-# 额外的 docker build 参数，例如本机需要代理才能下载 code-server / npm 包时：
-#   RUNTIME_BUILD_ARGS='--build-arg HTTPS_PROXY=http://host.docker.internal:6152'
+# 额外 docker build 参数（如代理：--build-arg HTTPS_PROXY=http://host.docker.internal:6152）。
 RUNTIME_BUILD_ARGS ?=
-# og-init 与 runtime-agent 按目标架构交叉编译到 runtime/.build/linux-<arch>/，Dockerfile 按 TARGETARCH 选取。
 define runtime_binaries
 	@mkdir -p runtime/.build/t3-archive
 	@for a in $(1); do for c in og-init runtime-agent; do (cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$a go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o ../runtime/.build/linux-$$a/$$c ./cmd/$$c) || exit 1; done; done
@@ -191,8 +185,7 @@ runtime-image-push: runtime-image ## 构建 Runtime 镜像并推送到本地仓�
 	docker push -q $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) >/dev/null
 	@docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) | grep '^$(RUNTIME_REGISTRY)/'
 
-# 多架构 Runtime 镜像（机器同时有 amd64 与 arm64 时登记 index digest）。需要 docker-container 驱动的 buildx builder（RUNTIME_BUILDER）
-# 与当前 t3code 提交的两种架构归档（make t3-fetch）。默认只构建验证；PUSH=1 推送并输出 <仓库>@sha256:<index>；DRY_RUN=1 只打印命令。
+# 需 docker-container buildx builder（RUNTIME_BUILDER）与双架构归档（make t3-fetch）；DRY_RUN=1 仅打印命令。
 comma := ,
 RUNTIME_PLATFORMS ?= linux/amd64,linux/arm64
 RUNTIME_PUBLISH_IMAGE ?= registry.cn-hangzhou.aliyuncs.com/opengent/runtime:$(VERSION)

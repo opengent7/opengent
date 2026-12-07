@@ -1,11 +1,39 @@
-import type { Page, Route } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import type { components } from "@opengent/sdk";
 
+import {
+  type ApiCtx,
+  type RouteTable,
+  createIn,
+  emptyArrays,
+  emptyObjects,
+  fill,
+  filterBy,
+  inMs,
+  itemOf,
+  last4,
+  listProps,
+  makeRuntime,
+  matchesQuery,
+  mountRoutes,
+  okItem,
+  paginate,
+  pastDays,
+  patchItem,
+  pick,
+  removeById,
+  singletons,
+  strFields,
+  table,
+} from "./mockRoute";
+
+type S = components["schemas"];
+type Rec = Record<string, unknown>;
+type Notif = { id: string; title: string; body: string; read: boolean };
 export type Persona = "superAdmin" | "tenantAdmin" | "projectAdmin" | "auditor" | "member";
 
 const acme = { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" as const };
 const globex = { id: "tnt_globex", slug: "globex", name: "Globex", status: "active" as const };
-
 const ROLE: Record<Persona, "tenant_admin" | "member" | "auditor" | null> = {
   superAdmin: null,
   tenantAdmin: "tenant_admin",
@@ -21,108 +49,20 @@ export type MockOptions = {
   persona: Persona;
   loggedIn?: boolean;
   mustChangePassword?: boolean;
-  notifications?: { id: string; title: string; body: string; read: boolean }[];
+  notifications?: Notif[];
 };
 
-type ProjectRow = {
-  id: string;
-  slug: string;
-  name: string;
-  description: string;
-  status: "active" | "archived";
-  created_at: string;
-  member_count: number;
-  instance_count: number;
-  my_role?: "project_admin" | "project_member";
-};
-type TenantMemberRow = {
-  user_id: string;
-  email: string;
-  name: string;
-  role: "tenant_admin" | "member" | "auditor";
-  status: "active" | "disabled";
-  joined_at: string;
-  last_login_at?: string;
-};
-type ProjectMemberRow = {
-  user_id: string;
-  email: string;
-  name: string;
-  role: "project_admin" | "project_member";
-  added_at: string;
-};
-
-type TargetRow = {
-  id: string;
-  name: string;
-  type: "docker" | "kubernetes" | "sandbox" | "ssh";
+type ProjectRow = S["Project"];
+type TenantMemberRow = S["TenantMember"];
+type ProjectMemberRow = S["ProjectMember"];
+type NodeRow = S["Node"];
+type TargetRow = Omit<S["Target"], "access_mode" | "pool" | "sandbox"> & {
   access_mode?: "agent" | "api";
-  sandbox?: Record<string, unknown> & { key_last4: string; check?: Record<string, unknown> };
-  visibility: "tenant" | "projects";
-  project_ids: string[];
-  min_sandbox_level: "standard";
-  labels: Record<string, string>;
-  status: "pending" | "ready" | "not_ready";
-  nodes_total: number;
-  nodes_ready: number;
-  created_at: string;
+  pool?: boolean;
+  sandbox?: Rec & { key_last4: string; check?: Rec };
 };
-type NodeRow = {
-  id: string;
-  hostname: string;
-  status: "pending" | "ready" | "not_ready";
-  agent_version: string;
-  os: string;
-  arch: string;
-  kernel: string;
-  form_factor: string;
-  kvm: boolean;
-  sandbox_runtimes: string[];
-  cgroup_version: string;
-  capacity: { cpu_millis: number; memory_bytes: number; disk_bytes: number };
-  used: { cpu_millis: number; memory_bytes: number; disk_bytes: number };
-  running_instances: number;
-  cordoned: boolean;
-  draining: boolean;
-  firewall_healthy: boolean;
-  firewall_status: "unknown" | "healthy" | "unhealthy";
-  last_heartbeat_at?: string;
-  cluster?: {
-    version?: string;
-    nodes?: {
-      name: string;
-      ready: boolean;
-      arch: string;
-      os_image: string;
-      kernel: string;
-      container_runtime: string;
-      allocatable: { cpu_millis: number; memory_bytes: number; disk_bytes: number };
-    }[];
-    storage_classes?: {
-      name: string;
-      provisioner: string;
-      is_default: boolean;
-      allow_expansion: boolean;
-    }[];
-    runtime_classes?: { name: string; handler: string }[];
-  };
-  created_at: string;
-};
-type InstanceRow = {
-  id: string;
-  project_id: string;
-  owner_id: string;
-  name: string;
+type InstanceRow = Omit<S["Instance"], "state" | "pending_image" | "image_warning"> & {
   state: string;
-  desired_state: "running" | "hibernated" | "stopped";
-  instance_class: string;
-  resources: { cpu_millis: number; memory_bytes: number; disk_bytes: number };
-  target_id?: string;
-  node_id?: string;
-  runtime_version_id: string;
-  pending_runtime_version_id?: string;
-  custom_image_id?: string;
-  custom_image_build_id?: string;
   pending_image?: { custom_image_id: string | null };
   image_warning?: {
     code: "custom_image_unavailable";
@@ -131,43 +71,57 @@ type InstanceRow = {
     reason: string;
     occurred_at: string;
   };
-  status_reason: string;
-  status_message: string;
-  session_deadline?: string;
-  planned_restart_at?: string;
-  delete_after?: string;
-  pinned: boolean;
-  last_active_at?: string;
-  created_at: string;
-  updated_at: string;
 };
 
 const GiB = 1024 ** 3;
-export function makeNode(id: string, over: Partial<NodeRow> = {}): NodeRow {
-  return {
-    id,
-    hostname: `host-${id}`,
-    status: "ready",
-    agent_version: "0.3.0",
-    os: "linux",
-    arch: "amd64",
-    kernel: "6.8.0",
-    form_factor: "kvm-vm",
-    kvm: true,
-    sandbox_runtimes: ["runc"],
-    cgroup_version: "2",
-    capacity: { cpu_millis: 8000, memory_bytes: 16 * GiB, disk_bytes: 200 * GiB },
-    used: { cpu_millis: 2000, memory_bytes: 4 * GiB, disk_bytes: 20 * GiB },
-    running_instances: 1,
-    cordoned: false,
-    draining: false,
-    firewall_healthy: true,
-    firewall_status: "healthy",
-    last_heartbeat_at: new Date().toISOString(),
-    created_at: "2026-10-10T08:00:00Z",
-    ...over,
-  };
-}
+const NOW = "2026-10-10T08:00:00Z";
+const STAMPS = { created_at: NOW, updated_at: NOW } as const;
+const META = { created_by: "usr_1", ...STAMPS } as const;
+export const PASSWORD = "correct-horse-battery";
+const res = (cpu_millis: number, memGiB: number, diskGiB: number) => ({
+  cpu_millis,
+  memory_bytes: memGiB * GiB,
+  disk_bytes: diskGiB * GiB,
+});
+const rtImg = (ch: string) => `registry.example.com/opengent/runtime@sha256:${ch.repeat(64)}`;
+const okStatuses = (keys: string) => keys.split(" ").map((key) => ({ key, status: "ok" }));
+const STATUS_MAP: Record<string, string> = {
+  verify: "verified",
+  publish: "published",
+  deprecate: "deprecated",
+  block: "blocked",
+};
+const EGRESS_REQ_BASE = {
+  requested_by: "usr_1",
+  ports: [] as number[],
+  ...fill("", "cidr decision_reason"),
+  status: "pending",
+  private: false,
+  created_at: NOW,
+};
+
+export const makeNode = (id: string, over: Partial<NodeRow> = {}): NodeRow => ({
+  id,
+  hostname: `host-${id}`,
+  status: "ready",
+  agent_version: "0.3.0",
+  os: "linux",
+  arch: "amd64",
+  kernel: "6.8.0",
+  form_factor: "kvm-vm",
+  kvm: true,
+  sandbox_runtimes: ["runc"],
+  cgroup_version: "2",
+  capacity: res(8000, 16, 200),
+  used: res(2000, 4, 20),
+  running_instances: 1,
+  ...fill(false, "cordoned draining"),
+  firewall_healthy: true,
+  firewall_status: "healthy",
+  last_heartbeat_at: inMs(0),
+  created_at: NOW,
+  ...over,
+});
 
 const ACTION_RESULT: Record<string, string> = {
   start: "running",
@@ -180,12 +134,260 @@ const ACTION_RESULT: Record<string, string> = {
   rebuild: "running",
 };
 
+const USAGE_KEYS =
+  "instance_running_seconds vcpu_seconds memory_gib_seconds storage_gib_hours wake_count snapshot_storage_gib_hours image_build_seconds image_storage_gib_hours".split(
+    " ",
+  ) as (keyof S["UsageMetrics"])[];
+
+const usageMetrics = (
+  run: number,
+  storage: number,
+  snap: number,
+  wake: number,
+  build = 0,
+  imgStorage = 0,
+): S["UsageMetrics"] => ({
+  instance_running_seconds: run,
+  vcpu_seconds: run * 2,
+  memory_gib_seconds: run * 4,
+  storage_gib_hours: storage,
+  snapshot_storage_gib_hours: snap,
+  wake_count: wake,
+  image_build_seconds: build,
+  image_storage_gib_hours: imgStorage,
+});
+
+const sandboxCaps = (persistence: "disk" | "pause") => ({
+  persistence,
+  hibernate: "pause",
+  egress: "tunnel",
+  hosting: "self-hosted",
+  user_isolation: true,
+  custom_image: false,
+  max_run_seconds: 0,
+});
+const noLimits = fill(0, "max_cpu_millis max_memory_bytes max_disk_bytes");
+
+const mkInstance = (id: string, over: Partial<InstanceRow> = {}): InstanceRow => ({
+  id,
+  project_id: "prj_web",
+  owner_id: "usr_2",
+  name: id.replace("ins_", ""),
+  state: "running",
+  desired_state: "running",
+  instance_class: "standard-2c4g",
+  resources: res(2000, 4, 20),
+  target_id: "tgt_main",
+  node_id: "nod_1",
+  runtime_version_id: "rtv_1",
+  ...fill("", "status_reason status_message"),
+  pinned: false,
+  last_active_at: inMs(-10 * 60_000),
+  ...STAMPS,
+  ...over,
+});
+
+const mkTarget = (
+  over: Partial<TargetRow> & Pick<TargetRow, "id" | "name" | "type">,
+): TargetRow => ({
+  visibility: "tenant",
+  project_ids: [],
+  min_sandbox_level: "standard",
+  labels: {},
+  status: "pending",
+  ...fill(0, "nodes_total nodes_ready"),
+  created_at: NOW,
+  ...over,
+});
+
+const dailyPoint = (date: string, run: number, wakes: number, extra: Rec = {}) => ({
+  date,
+  instance_running_seconds: run,
+  vcpu_seconds: run * 2,
+  ...fill(0, "memory_gib_seconds storage_gib_hours wake_failed_count"),
+  wake_count: wakes,
+  wake_duration_ms: 6000 * wakes,
+  wake_duration_count: wakes,
+  ...extra,
+});
+
+const mkProject = (
+  id: string,
+  slug: string,
+  name: string,
+  member_count: number,
+  instance_count: number,
+  my_role?: ProjectRow["my_role"],
+): ProjectRow => ({
+  id,
+  slug,
+  name,
+  description: "",
+  status: "active",
+  created_at: NOW,
+  member_count,
+  instance_count,
+  ...(my_role ? { my_role } : {}),
+});
+
+const mkAgentVer = (id: string, over: Rec): Rec => ({
+  id,
+  agent_key: "claude-code",
+  ...fill("", "compatible_runtime blocked_reason"),
+  status: "testing",
+  created_at: NOW,
+  ...over,
+});
+
+const K8S_CLUSTER_INFO: NonNullable<NodeRow["cluster"]> = {
+  version: "v1.36.2+k3s1",
+  nodes: table(
+    "name ready allocatable",
+    [
+      ["k3s-a", true, res(8000, 32, 0)],
+      ["k3s-b", false, res(4000, 16, 0)],
+    ],
+    {
+      arch: "arm64",
+      os_image: "Ubuntu 24.04",
+      kernel: "6.8.0",
+      container_runtime: "containerd://2.1",
+    },
+  ),
+  storage_classes: [
+    {
+      name: "local-path",
+      provisioner: "rancher.io/local-path",
+      is_default: true,
+      allow_expansion: false,
+    },
+  ],
+  runtime_classes: [{ name: "gvisor", handler: "runsc" }],
+};
+
+const SEED_OPS = table(
+  "id instance_id instance_name type actor_type requested_by",
+  [
+    "op_seed_wake|ins_bob-dev|bob-dev|wake|user|usr_2",
+    "op_seed_idle|ins_alice-api|alice-api|hibernate|system",
+  ],
+  {
+    project_id: "prj_web",
+    status: "succeeded",
+    ...fill("", "error_code error_message"),
+    created_at: NOW,
+    finished_at: NOW,
+  },
+);
+
+const AUDIT_BASE = {
+  actor_type: "user",
+  user_agent: "Mozilla/5.0",
+  params: {},
+  result: "success",
+  created_at: NOW,
+};
+const SEED_AUDIT = table(
+  "id actor_id actor_role ip action resource_type resource_id result user_agent",
+  [
+    "aud_1|usr_1|tenant_admin|203.0.113.7|createProject|project|prj_web|success|Mozilla/5.0",
+    "aud_2|usr_2|member|203.0.113.8|deleteTarget|target|tgt_main|failure|curl/8",
+  ],
+  AUDIT_BASE,
+).map((row, i) => ({ ...row, params: i === 0 ? { name: "Web" } : { reason: "denied" } }));
+const SEED_PLATFORM_AUDIT = table(
+  "id actor_id actor_role ip action resource_type resource_id result user_agent tenant_id",
+  [
+    "aud_p1|usr_1|super_admin|203.0.113.9|suspendTenant|tenant|tnt_globex|success|Mozilla/5.0|tnt_globex",
+    "aud_p2|usr_x||198.51.100.4|login|user||failure|curl/8",
+  ],
+  AUDIT_BASE,
+);
+
+const SEED_BLOCKS = table<{ host: string }>(
+  "id host addr port reason count",
+  [
+    ["blk_1", "evil.example.net", "198.51.100.7", 443, "domain_not_allowed", 12],
+    ["blk_2", "metadata.google.internal", "169.254.169.254", 80, "address_not_allowed", 1],
+  ],
+  { instance_id: "ins_bob-dev", project_id: "prj_web", first_seen_at: NOW, last_seen_at: NOW },
+);
+
+const PLATFORM_PROJECTS = table<{ name: string; tenant_id: string }>(
+  "id tenant_id tenant_slug tenant_name slug name status member_count instance_count",
+  [
+    ["prj_web", "tnt_acme", "acme", "Acme", "web", "Web", "active", 3, 2],
+    ["prj_ops", "tnt_globex", "globex", "Globex", "ops", "Ops", "archived", 1, 0],
+  ],
+  { created_at: NOW },
+);
+
+const PLATFORM_USERS = table<{ name: string; email: string }>(
+  "id email name is_super_admin tenants last_login_at",
+  [
+    ["usr_1", "alice@example.com", "Alice Zhang", true, [], NOW],
+    [
+      "usr_2",
+      "bob@example.com",
+      "Bob Li",
+      false,
+      [{ id: "tnt_acme", slug: "acme", role: "tenant_admin" }],
+    ],
+  ],
+  { status: "active", created_at: NOW },
+);
+
+const JIRA_MANIFEST = {
+  name: "jira",
+  version: "1.0.0",
+  description: "",
+  commands: ["triage"],
+  ...emptyArrays("agents apps"),
+  skills: ["jira-search"],
+  hooks: [{ event: "PostToolUse", matcher: "Bash", command: "./hooks/log.sh" }],
+  mcp_servers: [{ name: "jira", type: "http", command: "", url: "https://jira.example.com/mcp" }],
+  env: ["JIRA_TOKEN"],
+  domains: ["jira.example.com"],
+};
+
+const LIFECYCLE_DEFAULTS: Rec = {
+  idle_timeout_minutes: 120,
+  member_adjustable: true,
+  keep_awake_max_hours: 49,
+  pending_approval_hold_minutes: 0,
+  hibernate_grace_seconds: 60,
+  member_pin_allowed: false,
+  deletion_grace_hours: 24,
+  reclaim_after_days: 30,
+  reclaim_notice_days: [7, 1],
+  snapshot_on_reclaim: true,
+  archive_retention_days: 30,
+  snapshot_interval_hours: 0,
+  snapshot_retain: 7,
+};
+
+type QuotaMap = Record<string, Record<string, number>>;
+type Invitation = {
+  id: string;
+  email: string;
+  role: string;
+  project_ids: string[];
+  expires_at: string;
+  created_at: string;
+};
+type DesktopPolicy = {
+  channel: "stable" | "beta";
+  recommended_version: string;
+  minimum_version: string;
+  update_url: string;
+};
+
 export type MockState = {
-  rollouts: components["schemas"]["RuntimeRollout"][];
-  domains: components["schemas"]["TenantDomain"][];
+  rollouts: S["RuntimeRollout"][];
+  domains: S["TenantDomain"][];
   domainVerificationReady: boolean;
   ssoRequiredTenant?: string;
-  ssoConfig: Record<string, unknown> | null;
+  ssoConfig: Rec | null;
   exportRequests: { params: Record<string, string>; authorization?: string }[];
   usageRequests: {
     path: string;
@@ -193,255 +395,260 @@ export type MockState = {
     tenant?: string;
     authorization?: string;
   }[];
-  usageReports: Record<
-    components["schemas"]["UsageReport"]["group_by"],
-    components["schemas"]["UsageReportRow"][]
-  >;
+  usageReports: Record<S["UsageReport"]["group_by"], S["UsageReportRow"][]>;
   usagePageSize?: number;
-  breakGlassGrants: components["schemas"]["BreakGlassGrant"][];
-  securityPolicy: components["schemas"]["TenantSecurityPolicy"];
-  personalTokens: components["schemas"]["ApiToken"][];
-  serviceAccounts: components["schemas"]["ServiceAccount"][];
-  serviceAccountKeys: Record<string, components["schemas"]["ApiToken"][]>;
-  skills: Record<string, unknown>[];
-  mcps: Record<string, unknown>[];
-  mcpProxyRequests: components["schemas"]["McpProxyRequest"][];
-  plugins: Record<string, unknown>[];
-  pluginVersions: Record<string, unknown>[];
-  assignments: Record<string, unknown>[];
+  breakGlassGrants: S["BreakGlassGrant"][];
+  securityPolicy: S["TenantSecurityPolicy"];
+  personalTokens: S["ApiToken"][];
+  serviceAccounts: S["ServiceAccount"][];
+  serviceAccountKeys: Record<string, S["ApiToken"][]>;
+  skills: Rec[];
+  mcps: Rec[];
+  mcpProxyRequests: S["McpProxyRequest"][];
+  plugins: Rec[];
+  pluginVersions: Rec[];
+  assignments: Rec[];
   uploads: { path: string; contentType: string; size: number }[];
-  classes: Record<string, unknown>[];
+  classes: Rec[];
   lifecycle: {
     level: string;
     scope_id: string;
-    settings: Record<string, unknown>;
+    settings: Rec;
     bounded: boolean;
     updated_at: string;
   }[];
   memberDefaults: Record<string, number>;
-  projectQuotas: Record<string, Record<string, number>>;
-  memberQuotas: Record<string, Record<string, number>>;
-  providers: Record<string, unknown>[];
-  secrets: Record<string, unknown>[];
-  rules: Record<string, unknown>[];
+  projectQuotas: QuotaMap;
+  memberQuotas: QuotaMap;
+  providers: Rec[];
+  secrets: Rec[];
+  rules: Rec[];
   presets: { key: string; enabled: boolean; domains: string[] }[];
-  requests: Record<string, unknown>[];
+  requests: Rec[];
   writes: { key: string; body: unknown }[];
   targets: TargetRow[];
   nodes: Record<string, NodeRow[]>;
   instances: InstanceRow[];
-  k8sCredentials: Record<string, { check: Record<string, unknown> } & Record<string, unknown>>;
-  snapshots: Record<string, Record<string, unknown>[]>;
+  k8sCredentials: Record<string, { check: Rec } & Rec>;
+  snapshots: Record<string, Rec[]>;
   registerAfterPolls: number;
   projects: ProjectRow[];
   members: TenantMemberRow[];
   projectMembers: Record<string, ProjectMemberRow[]>;
-  invitations: {
-    id: string;
-    email: string;
-    role: string;
-    project_ids: string[];
-    expires_at: string;
-    created_at: string;
-  }[];
+  invitations: Invitation[];
   loggedIn: boolean;
   mustChangePassword: boolean;
   enterViewCalls: string[];
   passwordChanges: number;
   preferenceUpdates: unknown[];
   userTimezone?: string;
-  notifications: { id: string; title: string; body: string; read: boolean }[];
-  tenants: Record<string, unknown>[];
-  plans: Record<string, unknown>[];
+  notifications: Notif[];
+  tenants: Rec[];
+  plans: Rec[];
   signupMode: "disabled" | "open" | "approval";
   signupError?: string;
-  signupRequests: components["schemas"]["SignupRequestRecord"][];
+  signupRequests: S["SignupRequestRecord"][];
   runtimeGate: boolean;
   runtimeVerificationStatus: "passed" | "failed";
-  runtimeVerifications: components["schemas"]["RuntimeVerification"][];
-  verificationSettings?: components["schemas"]["RuntimeVerificationSettings"];
-  runtimes: Record<string, unknown>[];
-  desktopReleases: Record<string, unknown>[];
-  desktopPolicies: {
-    channel: "stable" | "beta";
-    recommended_version: string;
-    minimum_version: string;
-    update_url: string;
-  }[];
-  agentVersions: Record<string, unknown>[];
-  relaySettings: components["schemas"]["RelaySettings"];
-  modelGatewaySettings: components["schemas"]["ModelGatewaySettings"];
-  relayRenewals: components["schemas"]["RelayCertRenewal"][];
-  sandboxDriverSettings: components["schemas"]["SandboxDriverSettings"];
+  runtimeVerifications: S["RuntimeVerification"][];
+  verificationSettings?: S["RuntimeVerificationSettings"];
+  runtimes: Rec[];
+  desktopReleases: Rec[];
+  desktopPolicies: DesktopPolicy[];
+  agentVersions: Rec[];
+  relaySettings: S["RelaySettings"];
+  modelGatewaySettings: S["ModelGatewaySettings"];
+  relayRenewals: S["RelayCertRenewal"][];
+  sandboxDriverSettings: S["SandboxDriverSettings"];
 };
 
-export const PASSWORD = "correct-horse-battery";
-
-function json(route: Route, status: number, body?: unknown) {
-  return route.fulfill({
-    status,
-    contentType: "application/json",
-    body: body === undefined ? "" : JSON.stringify(body),
-  });
-}
-
-function error(route: Route, status: number, code: string) {
-  return json(route, status, { error: { code, message: code, request_id: "req_test" } });
-}
-
-function sandboxCapabilities(persistence: "disk" | "pause") {
-  return {
-    persistence,
-    hibernate: "pause",
-    egress: "tunnel",
-    hosting: "self-hosted",
-    user_isolation: true,
-    custom_image: false,
-    max_run_seconds: 0,
-  };
-}
-
-const noLimits = { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 };
-
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
+  const role = ROLE[opts.persona];
+  const securityPolicy: S["TenantSecurityPolicy"] = {
+    min_sandbox_level: "standard",
+    allow_member_capabilities: true,
+    break_glass_approval: "notify",
+  };
+  const tenantRow = (
+    t: { id: string; slug: string; name: string; status: string },
+    over?: Rec,
+  ) => ({
+    ...t,
+    plan_id: "pln_default",
+    default_locale: "zh-CN",
+    default_timezone: "Asia/Shanghai",
+    ...emptyObjects("quota_overrides quotas branding"),
+    security_policy: state.securityPolicy,
+    created_at: NOW,
+    ...over,
+  });
+
+  const webRole =
+    opts.persona === "projectAdmin"
+      ? "project_admin"
+      : opts.persona === "member"
+        ? "project_member"
+        : undefined;
+  const apiRole = opts.persona === "projectAdmin" ? "project_member" : undefined;
+  const members = table<TenantMemberRow>(
+    "user_id email name role last_login_at",
+    [
+      ["usr_1", "alice@example.com", "Alice Zhang", role ?? "tenant_admin", NOW],
+      ["usr_2", "bob@example.com", "Bob Li", "member"],
+      ["usr_3", "carol@example.com", "Carol", "member"],
+    ],
+    { status: "active", joined_at: NOW },
+  );
+
   const state: MockState = {
+    ...emptyArrays(
+      "signupRequests runtimeVerifications rollouts domains exportRequests breakGlassGrants usageRequests personalTokens serviceAccounts skills mcps mcpProxyRequests plugins pluginVersions assignments uploads lifecycle providers secrets rules writes enterViewCalls preferenceUpdates tenants desktopReleases relayRenewals",
+    ),
+    ...emptyObjects("serviceAccountKeys memberDefaults projectQuotas memberQuotas k8sCredentials"),
     signupMode: opts.signupMode ?? "disabled",
-    signupRequests: [],
     runtimeGate: opts.runtimeGate ?? false,
     runtimeVerificationStatus: opts.runtimeVerificationStatus ?? "passed",
-    runtimeVerifications: [],
-    rollouts: [],
-    domains: [],
     domainVerificationReady: true,
     ssoConfig: null,
-    exportRequests: [],
-    breakGlassGrants: [],
-    securityPolicy: {
-      min_sandbox_level: "standard",
-      allow_member_capabilities: true,
-      break_glass_approval: "notify",
-    },
-    usageRequests: [],
+    securityPolicy,
     usageReports: {
+      ...emptyArrays("instance target instance_class target_scope"),
       project: [
-        {
-          key: "prj_web",
-          label: "Web",
-          metrics: {
-            instance_running_seconds: 5400,
-            vcpu_seconds: 10800,
-            memory_gib_seconds: 21600,
-            storage_gib_hours: 12.5,
-            snapshot_storage_gib_hours: 2,
-            wake_count: 3,
-            image_build_seconds: 1800,
-            image_storage_gib_hours: 4,
-          },
-        },
-        {
-          key: "prj_api",
-          label: "API",
-          metrics: {
-            instance_running_seconds: 8100,
-            vcpu_seconds: 16200,
-            memory_gib_seconds: 32400,
-            storage_gib_hours: 7.5,
-            snapshot_storage_gib_hours: 1,
-            wake_count: 2,
-            image_build_seconds: 0,
-            image_storage_gib_hours: 0,
-          },
-        },
+        { key: "prj_web", label: "Web", metrics: usageMetrics(5400, 12.5, 2, 3, 1800, 4) },
+        { key: "prj_api", label: "API", metrics: usageMetrics(8100, 7.5, 1, 2) },
       ],
       member: [
-        {
-          key: "usr_1",
-          label: "Alice Zhang",
-          metrics: {
-            instance_running_seconds: 13500,
-            vcpu_seconds: 27000,
-            memory_gib_seconds: 54000,
-            storage_gib_hours: 20,
-            snapshot_storage_gib_hours: 3,
-            wake_count: 5,
-            image_build_seconds: 1800,
-            image_storage_gib_hours: 4,
-          },
-        },
+        { key: "usr_1", label: "Alice Zhang", metrics: usageMetrics(13500, 20, 3, 5, 1800, 4) },
       ],
-      instance: [],
-      target: [],
-      instance_class: [],
-      target_scope: [],
       custom_image: [
-        {
-          key: "cim_web",
-          label: "Web toolchain",
-          metrics: {
-            instance_running_seconds: 0,
-            vcpu_seconds: 0,
-            memory_gib_seconds: 0,
-            storage_gib_hours: 0,
-            snapshot_storage_gib_hours: 0,
-            wake_count: 0,
-            image_build_seconds: 1800,
-            image_storage_gib_hours: 4,
-          },
-        },
+        { key: "cim_web", label: "Web toolchain", metrics: usageMetrics(0, 0, 0, 0, 1800, 4) },
       ],
     },
-    personalTokens: [],
-    serviceAccounts: [],
-    serviceAccountKeys: {},
-    skills: [],
-    mcps: [],
-    mcpProxyRequests: [],
-    plugins: [],
-    pluginVersions: [],
-    assignments: [],
-    uploads: [],
-    classes: [],
-    lifecycle: [],
-    memberDefaults: {},
-    projectQuotas: {},
-    memberQuotas: {},
-    providers: [],
-    secrets: [],
-    rules: [],
-    presets: [],
-    requests: [],
-    writes: [],
-    targets: [],
-    nodes: {},
-    instances: [],
-    k8sCredentials: {},
-    snapshots: {},
+    classes: [
+      {
+        id: "icl_std",
+        key: "standard-2c4g",
+        name: "Standard",
+        ...res(2000, 4, 20),
+        sandbox_level: "standard",
+        allowed_target_types: ["docker"],
+        allowed_project_ids: [],
+        default: true,
+      },
+    ],
+    presets: [
+      { key: "package_managers", enabled: true, domains: ["registry.npmjs.org", "pypi.org"] },
+      { key: "git_hosting", enabled: true, domains: ["github.com"] },
+    ],
+    requests: table(
+      "id project_id requested_by domain ports reason",
+      [
+        ["egr_1", "prj_web", "usr_2", "*.internal.example.com", [443], "需要访问内部制品库"],
+        ["egr_2", "prj_api", "usr_3", "api.example.org", [], "调用第三方 API"],
+      ],
+      EGRESS_REQ_BASE,
+    ),
+    targets: [
+      mkTarget({
+        id: "tgt_main",
+        name: "main",
+        type: "docker",
+        labels: { env: "prod" },
+        status: "ready",
+        nodes_total: 1,
+        nodes_ready: 1,
+      }),
+    ],
+    nodes: { tgt_main: [makeNode("nod_1", { hostname: "worker-1" })] },
+    instances: [
+      mkInstance("ins_bob-dev", {
+        session_deadline: "2026-10-25T08:00:00Z",
+        planned_restart_at: "2026-10-25T07:35:00Z",
+      }),
+      mkInstance("ins_bob-old", { state: "stopped", desired_state: "stopped" }),
+      mkInstance("ins_carol-api", {
+        project_id: "prj_api",
+        owner_id: "usr_3",
+        state: "hibernated",
+      }),
+    ],
+    snapshots: {
+      "ins_bob-old": table(
+        "id type status size_bytes error format_version referenced_bytes completed_at",
+        [
+          ["snp_2", "pre_rebuild", "failed", 0, "pack volumes: disk read error"],
+          ["snp_1", "manual", "available", 3 * GiB, undefined, 2, 5 * GiB, NOW],
+        ],
+        { instance_id: "ins_bob-old", created_at: NOW },
+      ),
+    },
     registerAfterPolls: 2,
-    projects: [],
-    members: [],
-    projectMembers: {},
-    invitations: [],
+    projects: [
+      mkProject("prj_web", "web", "Web", 1, 2, webRole),
+      mkProject("prj_api", "api", "API", 0, 1, apiRole),
+    ],
+    members,
+    projectMembers: {
+      prj_web: [
+        { ...pick(members[1]!, "user_id email name"), role: "project_member", added_at: NOW },
+      ],
+      prj_api: [],
+    },
+    invitations: [
+      {
+        id: "inv_1",
+        email: "dave@example.com",
+        role: "member",
+        project_ids: ["prj_web"],
+        expires_at: "2099-01-01T00:00:00Z",
+        created_at: NOW,
+      },
+    ],
     loggedIn: opts.loggedIn ?? true,
     mustChangePassword: opts.mustChangePassword ?? false,
-    enterViewCalls: [],
     passwordChanges: 0,
-    preferenceUpdates: [],
     userTimezone: undefined,
-    tenants: [],
-    plans: [],
-    runtimes: [],
-    desktopReleases: [],
-    desktopPolicies: ["stable", "beta"].map((channel) => ({
-      channel: channel as "stable" | "beta",
-      recommended_version: "",
-      minimum_version: "",
+    plans: table("id key name default_quotas is_default", [
+      ["pln_default", "default", "标准版", { instances: 20, running_instances: 10 }, true],
+      ["pln_pro", "pro", "专业版", {}, false],
+    ]),
+    runtimes: [
+      makeRuntime({
+        id: "rtv_1",
+        version: "0.3.0",
+        image: rtImg("a"),
+        status: "published",
+        is_default: true,
+        created_at: NOW,
+      }),
+      makeRuntime({
+        id: "rtv_2",
+        version: "0.4.0",
+        image: rtImg("b"),
+        t3_version: "0.0.47",
+        runtime_agent_version: "0.4.0",
+        created_at: NOW,
+      }),
+    ],
+    desktopPolicies: (["stable", "beta"] as const).map((channel) => ({
+      channel,
+      ...fill("", "recommended_version minimum_version"),
       update_url: `/downloads/desktop/${channel}/`,
     })),
-    agentVersions: [],
+    agentVersions: [
+      mkAgentVer("agv_2", {
+        version: "2.1.40",
+        status: "published",
+        channel: "stable",
+        compatible_runtime: ">=0.3",
+      }),
+      mkAgentVer("agv_1", { version: "2.1.10", status: "blocked", blocked_reason: "安全问题" }),
+    ],
     modelGatewaySettings: {
-      new_tenant_allow_model_virtual_keys: false,
-      personal_tokens_manage_model_keys: false,
-      audit_virtual_key_requests: false,
+      ...fill(
+        false,
+        "new_tenant_allow_model_virtual_keys personal_tokens_manage_model_keys audit_virtual_key_requests",
+      ),
       effort_rounding: "up",
     },
     relaySettings: {
@@ -449,211 +656,49 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       cert_renewal: "auto",
       relay_available: true,
     },
-    relayRenewals: [],
     sandboxDriverSettings: {
       hidden_drivers: [],
       registered_drivers: ["daytona", "e2b", "opensandbox", "vercel"],
     },
     notifications: opts.notifications ?? [],
   };
-  const role = ROLE[opts.persona];
-  const now = "2026-10-10T08:00:00Z";
-  let credentialSequence = 0;
-  let serviceAccountSequence = 0;
-  const serviceAccountTenants = new Map<string, string>();
-  const makeCredential = (
-    request: components["schemas"]["CreateApiTokenRequest"],
-    prefix: "ogt" | "ogk",
-  ): components["schemas"]["CreatedApiToken"] => {
-    const sequence = ++credentialSequence;
-    const last4 = sequence.toString().padStart(4, "0");
-    return {
-      id: `tok_${sequence}`,
-      name: request.name,
-      prefix: `${prefix}_test`,
-      last4,
-      scopes: request.scopes,
-      expires_at: new Date(Date.now() + request.expires_in_days * 86_400_000).toISOString(),
-      created_at: new Date().toISOString(),
-      token: `${prefix}_test_only_shown_once_${last4}`,
-    };
-  };
-  state.members = [
-    {
-      user_id: "usr_1",
-      email: "alice@example.com",
-      name: "Alice Zhang",
-      role: role ?? "tenant_admin",
-      status: "active",
-      joined_at: now,
-      last_login_at: now,
-    },
-    {
-      user_id: "usr_2",
-      email: "bob@example.com",
-      name: "Bob Li",
-      role: "member",
-      status: "active",
-      joined_at: now,
-    },
-    {
-      user_id: "usr_3",
-      email: "carol@example.com",
-      name: "Carol",
-      role: "member",
-      status: "active",
-      joined_at: now,
-    },
-  ];
-  state.invitations = [
-    {
-      id: "inv_1",
-      email: "dave@example.com",
-      role: "member",
-      project_ids: ["prj_web"],
-      expires_at: "2099-01-01T00:00:00Z",
-      created_at: now,
-    },
-  ];
-  state.targets = [
-    {
-      id: "tgt_main",
-      name: "main",
-      type: "docker",
-      visibility: "tenant",
-      project_ids: [],
-      min_sandbox_level: "standard",
-      labels: { env: "prod" },
-      status: "ready",
-      nodes_total: 1,
-      nodes_ready: 1,
-      created_at: now,
-    },
-  ];
-  state.nodes = { tgt_main: [makeNode("nod_1", { hostname: "worker-1" })] };
-  const instance = (id: string, over: Partial<InstanceRow>): InstanceRow => ({
-    id,
-    project_id: "prj_web",
-    owner_id: "usr_2",
-    name: id.replace("ins_", ""),
-    state: "running",
-    desired_state: "running",
-    instance_class: "standard-2c4g",
-    resources: { cpu_millis: 2000, memory_bytes: 4 * GiB, disk_bytes: 20 * GiB },
-    target_id: "tgt_main",
-    node_id: "nod_1",
-    runtime_version_id: "rtv_1",
-    status_reason: "",
-    status_message: "",
-    pinned: false,
-    last_active_at: new Date(Date.now() - 10 * 60_000).toISOString(),
-    created_at: now,
-    updated_at: now,
-    ...over,
-  });
-  state.instances = [
-    instance("ins_bob-dev", {
-      session_deadline: "2026-10-25T08:00:00Z",
-      planned_restart_at: "2026-10-25T07:35:00Z",
-    }),
-    instance("ins_bob-old", { state: "stopped", desired_state: "stopped" }),
-    instance("ins_carol-api", { project_id: "prj_api", owner_id: "usr_3", state: "hibernated" }),
-  ];
-  state.snapshots = {
-    "ins_bob-old": [
-      {
-        id: "snp_2",
-        instance_id: "ins_bob-old",
-        type: "pre_rebuild",
-        status: "failed",
-        size_bytes: 0,
-        error: "pack volumes: disk read error",
-        created_at: now,
-      },
-      {
-        id: "snp_1",
-        instance_id: "ins_bob-old",
-        type: "manual",
-        status: "available",
-        size_bytes: 3 * 1024 * 1024 * 1024,
-        format_version: 2,
-        referenced_bytes: 5 * 1024 * 1024 * 1024,
-        created_at: now,
-        completed_at: now,
-      },
-    ],
-  };
-  state.classes = [
-    {
-      id: "icl_std",
-      key: "standard-2c4g",
-      name: "Standard",
-      cpu_millis: 2000,
-      memory_bytes: 4 * GiB,
-      disk_bytes: 20 * GiB,
-      sandbox_level: "standard",
-      allowed_target_types: ["docker"],
-      allowed_project_ids: [],
-      default: true,
-    },
-  ];
-  state.presets = [
-    { key: "package_managers", enabled: true, domains: ["registry.npmjs.org", "pypi.org"] },
-    { key: "git_hosting", enabled: true, domains: ["github.com"] },
-  ];
-  state.requests = [
-    {
-      id: "egr_1",
-      project_id: "prj_web",
-      requested_by: "usr_2",
-      domain: "*.internal.example.com",
-      cidr: "",
-      ports: [443],
-      reason: "需要访问内部制品库",
-      status: "pending",
-      private: false,
-      decision_reason: "",
-      created_at: now,
-    },
-    {
-      id: "egr_2",
-      project_id: "prj_api",
-      requested_by: "usr_3",
-      domain: "api.example.org",
-      cidr: "",
-      ports: [],
-      reason: "调用第三方 API",
-      status: "pending",
-      private: false,
-      decision_reason: "",
-      created_at: now,
-    },
-  ];
-  const usage = {
-    instances: 2,
-    running_instances: 1,
-    cpu_millis: 2000,
-    memory_bytes: 4 * GiB,
-    disk_bytes: 40 * GiB,
-  };
+  state.tenants = [tenantRow(acme), tenantRow(globex, { status: "suspended" })];
+
+  const usage = { instances: 2, running_instances: 1, ...res(2000, 4, 40) };
   const operations = new Map<
     string,
     { id: string; instance_id: string; type: string; polls: number }
   >();
-  let nodePolls = 0;
-  let tokenIssued = false;
-  state.projectMembers = {
-    prj_web: [
-      {
-        user_id: "usr_2",
-        email: "bob@example.com",
-        name: "Bob Li",
-        role: "project_member",
-        added_at: now,
-      },
-    ],
-    prj_api: [],
+  const serviceAccountTenants = new Map<string, string>();
+  let [credentialSeq, saSeq, nodePolls, tokenIssued] = [0, 0, 0, false];
+
+  const issueToken = (
+    list: S["ApiToken"][],
+    req: S["CreateApiTokenRequest"],
+    prefix: "ogt" | "ogk",
+  ): S["CreatedApiToken"] => {
+    const seq = ++credentialSeq;
+    const l4 = seq.toString().padStart(4, "0");
+    const created: S["CreatedApiToken"] = {
+      id: `tok_${seq}`,
+      ...pick(req, "name scopes"),
+      prefix: `${prefix}_test`,
+      last4: l4,
+      expires_at: inMs(req.expires_in_days * 86_400_000),
+      created_at: inMs(0),
+      token: `${prefix}_test_only_shown_once_${l4}`,
+    };
+    const { token: _token, ...meta } = created;
+    list.push(meta);
+    return created;
   };
+  const authToken = (extra?: Rec) => ({
+    access_token: "at",
+    token_type: "Bearer",
+    expires_in: 900,
+    must_change_password: state.mustChangePassword,
+    ...extra,
+  });
   const me = () => ({
     user: {
       id: "usr_1",
@@ -674,583 +719,438 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       : [],
     last_tenant_id: role ? acme.id : undefined,
   });
-  state.projects = [
-    {
-      id: "prj_web",
-      slug: "web",
-      name: "Web",
-      description: "",
-      status: "active",
-      created_at: now,
-      member_count: 1,
-      instance_count: 2,
-      ...(opts.persona === "projectAdmin" ? { my_role: "project_admin" as const } : {}),
-      ...(opts.persona === "member" ? { my_role: "project_member" as const } : {}),
-    },
-    {
-      id: "prj_api",
-      slug: "api",
-      name: "API",
-      description: "",
-      status: "active",
-      created_at: now,
-      member_count: 0,
-      instance_count: 1,
-      ...(opts.persona === "projectAdmin" ? { my_role: "project_member" as const } : {}),
-    },
-  ];
-  const tenant = (t: typeof acme) => ({
-    ...t,
-    plan_id: "pln_default",
-    default_locale: "zh-CN",
-    default_timezone: "Asia/Shanghai",
-    quota_overrides: {},
-    quotas: {},
-    branding: {},
-    security_policy: state.securityPolicy,
-    created_at: "2026-10-10T08:00:00Z",
+  const isTenantOrSuper = opts.persona === "tenantAdmin" || opts.persona === "superAdmin";
+  const findTenant = (idOrSlug: string) =>
+    state.tenants.find((t) => t.id === idOrSlug || t.slug === idOrSlug);
+  const needsRuntimeVerify = (rt: Rec | undefined, b: Rec) =>
+    state.runtimeGate &&
+    (!b.force || typeof b.reason !== "string" || !b.reason.trim()) &&
+    (rt?.latest_verification as { status?: string } | undefined)?.status !== "passed";
+  const settingsView = (extra?: Rec) => ({
+    ...extra,
+    verification: state.verificationSettings,
+    public_url: "https://console.example.com",
+    env_domain: "env.console.example.com",
+    updated_at: NOW,
   });
+  const startOp = (i: InstanceRow, type: string, withErr = true) => {
+    const op = { id: `op_${operations.size + 1}`, instance_id: i.id, type, polls: 0 };
+    operations.set(op.id, op);
+    return {
+      instance: i,
+      operation: {
+        ...op,
+        status: "running",
+        ...(withErr ? fill("", "error_code error_message") : {}),
+        created_at: NOW,
+      },
+    };
+  };
+  const onTarget = itemOf(() => state.targets);
+  const onInst = itemOf(() => state.instances);
+  const onProj = itemOf(() => state.projects);
+  const onTenant = itemOf(
+    () => state.tenants,
+    (t, c) => t.id === c.params[0] || t.slug === c.params[0],
+  );
+  const onRuntime = itemOf(
+    () => state.runtimes,
+    (r, c) => r.version === c.params[0],
+  );
+  const capList = (kind: string) =>
+    kind === "skills" ? state.skills : kind === "mcp-servers" ? state.mcps : state.plugins;
 
-  state.tenants = [tenant(acme), { ...tenant(globex), status: "suspended" }];
-  state.plans = [
-    {
-      id: "pln_default",
-      key: "default",
-      name: "标准版",
-      default_quotas: { instances: 20, running_instances: 10 },
-      is_default: true,
-    },
-    { id: "pln_pro", key: "pro", name: "专业版", default_quotas: {}, is_default: false },
-  ];
-  state.runtimes = [
-    {
-      id: "rtv_1",
-      version: "0.3.0",
-      image: `registry.example.com/opengent/runtime@sha256:${"a".repeat(64)}`,
-      t3_version: "0.0.46",
-      runtime_agent_version: "0.3.0",
-      min_client_version: "0.3.0",
-      agent_constraints: {},
-      features: [],
-      status: "published",
-      is_default: true,
-      blocked_reason: "",
-      created_at: now,
-    },
-    {
-      id: "rtv_2",
-      version: "0.4.0",
-      image: `registry.example.com/opengent/runtime@sha256:${"b".repeat(64)}`,
-      t3_version: "0.0.47",
-      runtime_agent_version: "0.4.0",
-      min_client_version: "0.3.0",
-      agent_constraints: {},
-      features: [],
-      status: "testing",
-      is_default: false,
-      blocked_reason: "",
-      created_at: now,
-    },
-  ];
-  state.agentVersions = [
-    {
-      id: "agv_2",
-      agent_key: "claude-code",
-      version: "2.1.40",
-      status: "published",
-      channel: "stable",
-      compatible_runtime: ">=0.3",
-      blocked_reason: "",
-      created_at: now,
-    },
-    {
-      id: "agv_1",
-      agent_key: "claude-code",
-      version: "2.1.10",
-      status: "blocked",
-      compatible_runtime: "",
-      blocked_reason: "安全问题",
-      created_at: now,
-    },
-  ];
-
-  await page.route("**/api/v1/**", async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const path = url.pathname.replace(/^\/api\/v1/, "");
-    const method = req.method();
-    const key = `${method} ${path}`;
-
-    if (key === "GET /branding") {
-      return json(route, 200, { branding: { display_name: "OpenGent" }, default_locale: "zh-CN" });
+  const handleServiceAccounts = (c: ApiCtx) => {
+    if (!isTenantOrSuper) return c.err(403, "PERMISSION_DENIED");
+    const cur = [acme, globex].find((t) => t.id === c.tenant || t.slug === c.tenant);
+    if (!cur || (opts.persona !== "superAdmin" && cur.id !== acme.id)) return c.notFound();
+    const owns = (id: string) => (serviceAccountTenants.get(id) ?? acme.id) === cur.id;
+    if (c.key === "GET /service-accounts")
+      return c.list(state.serviceAccounts.filter((sa) => owns(sa.id)));
+    if (c.key === "POST /service-accounts") {
+      const req = c.body<S["CreateServiceAccountRequest"]>();
+      const account: S["ServiceAccount"] = {
+        id: `sa_${++saSeq}`,
+        ...pick(req, "name role scopes"),
+        description: req.description ?? "",
+        project_ids: req.project_ids ?? [],
+        status: "active",
+        key_count: 0,
+        ...META,
+      };
+      state.serviceAccounts.push(account);
+      serviceAccountTenants.set(account.id, cur.id);
+      state.serviceAccountKeys[account.id] = [];
+      return c.created(account);
     }
-    if (key === "GET /auth/signup-options") return json(route, 200, { mode: state.signupMode });
-    if (key === "POST /auth/signup") {
-      const body = req.postDataJSON() as components["schemas"]["SignupRequest"];
-      state.writes.push({ key, body });
-      if (state.signupMode === "disabled") return error(route, 403, "PERMISSION_DENIED");
+    const [, id, kid] = /^\/service-accounts\/([^/]+)(?:\/keys(?:\/([^/]+))?)?$/.exec(c.path) ?? [];
+    const account = state.serviceAccounts.find((sa) => sa.id === id);
+    if (!account || !owns(account.id)) return c.notFound();
+    if (!c.path.includes("/keys")) {
+      if (c.method === "GET") return c.ok(account);
+      if (c.method === "PATCH")
+        return c.ok(Object.assign(account, c.body(), { updated_at: inMs(0) }));
+    }
+    const keys = (state.serviceAccountKeys[account.id] ??= []);
+    if (c.method === "GET") return c.list(keys);
+    if (c.method === "POST") {
+      const req = c.body<S["CreateServiceAccountKeyRequest"]>();
+      if (req.rotate_from) {
+        const prev = keys.find((k) => k.id === req.rotate_from);
+        if (!prev) return c.notFound();
+        prev.expires_at = inMs((req.overlap_hours ?? 24) * 3_600_000);
+      }
+      const created = issueToken(keys, { ...req, scopes: account.scopes }, "ogk");
+      account.key_count = keys.length;
+      return c.created(created);
+    }
+    if (c.method === "DELETE") {
+      const idx = keys.findIndex((k) => k.id === kid);
+      if (idx === -1) return c.notFound();
+      keys.splice(idx, 1);
+      account.key_count = keys.length;
+      c.record(undefined);
+      return c.noContent();
+    }
+    return c.notFound();
+  };
+
+  const handleBreakGlass = (c: ApiCtx) => {
+    if (c.tenant !== acme.id && c.tenant !== acme.slug) return c.notFound();
+    if (c.path.startsWith("/instances/")) {
+      const inst = state.instances.find((i) => i.id === c.params[0]);
+      if (!inst) return c.notFound();
+      const req = c.body<S["CreateBreakGlassGrantRequest"]>();
+      const approvalMode = state.securityPolicy.break_glass_approval ?? "notify";
+      const createdAt = inMs(0);
+      const duration = req.duration_minutes ?? 60;
+      const grant: S["BreakGlassGrant"] = {
+        id: `bgg_${state.breakGlassGrants.length + 1}`,
+        kind: "break_glass",
+        instance_id: inst.id,
+        ...pick(inst, "project_id owner_id"),
+        requester_id: "usr_1",
+        reason: req.reason,
+        duration_minutes: duration,
+        include_filesystem: req.include_filesystem ?? false,
+        approval_mode: approvalMode,
+        status: approvalMode === "notify" ? "active" : "pending",
+        created_at: createdAt,
+        ...(approvalMode === "notify"
+          ? { activated_at: createdAt, expires_at: inMs(duration * 60_000) }
+          : { approval_deadline: inMs(30 * 60_000) }),
+      };
+      state.breakGlassGrants.unshift(grant);
+      return c.created(grant);
+    }
+    if (c.key === "GET /break-glass-grants")
+      return c.list(filterBy(state.breakGlassGrants, c, "instance_id"));
+    const grant = state.breakGlassGrants.find((g) => g.id === c.params[1]);
+    if (!grant) return c.notFound();
+    if (c.method === "GET") return c.ok(grant);
+    const action = c.params[2];
+    c.record(undefined);
+    if (action === "connect") {
+      if (grant.status !== "active") return c.err(409, "INVALID_STATE");
+      if (grant.requester_id !== "usr_1") return c.err(403, "PERMISSION_DENIED");
+      return c.ok({
+        environment_url: `https://${grant.instance_id}.example.com`,
+        pairing_url: `https://${grant.instance_id}.example.com/#pairing=test`,
+        pairing_credential: "test-only-readonly-pairing",
+        expires_at: inMs(60_000),
+      } satisfies S["ConnectResponse"]);
+    }
+    if (action === "approve" || action === "deny") {
+      if (grant.status !== "pending") return c.err(409, "INVALID_STATE");
+      if (grant.owner_id !== "usr_1") return c.err(403, "PERMISSION_DENIED");
+      Object.assign(grant, {
+        status: action === "approve" ? "active" : "denied",
+        decided_by: "usr_1",
+        decided_at: inMs(0),
+      });
+      delete grant.approval_deadline;
+      if (action === "approve")
+        Object.assign(grant, {
+          activated_at: grant.decided_at,
+          expires_at: inMs(grant.duration_minutes * 60_000),
+        });
+    }
+    if (action === "revoke") {
+      if (grant.status !== "pending" && grant.status !== "active")
+        return c.err(409, "INVALID_STATE");
+      Object.assign(grant, { status: "revoked", revoked_by: "usr_1", revoked_at: inMs(0) });
+    }
+    return c.ok(grant);
+  };
+
+  const publicRoutes: RouteTable = {
+    "GET /branding": (c) =>
+      c.ok({ branding: { display_name: "OpenGent" }, default_locale: "zh-CN" }),
+    "GET /auth/signup-options": (c) => c.ok({ mode: state.signupMode }),
+    "POST /auth/signup": (c) => {
+      c.body();
+      if (state.signupMode === "disabled") return c.err(403, "PERMISSION_DENIED");
       if (state.signupError)
-        return error(route, state.signupError === "RATE_LIMITED" ? 429 : 409, state.signupError);
-      return route.fulfill({ status: 202 });
-    }
-    if (key === "POST /auth/signup:verify") {
-      const body = req.postDataJSON() as { token: string };
-      state.writes.push({ key, body });
-      if (body.token !== "ogs_test") return error(route, 400, "INVALID_ARGUMENT");
-      if (state.signupMode === "disabled") return error(route, 403, "PERMISSION_DENIED");
+        return c.err(state.signupError === "RATE_LIMITED" ? 429 : 409, state.signupError);
+      return c.accepted();
+    },
+    "POST /auth/signup:verify": (c) => {
+      if (c.body<{ token: string }>().token !== "ogs_test") return c.err(400, "INVALID_ARGUMENT");
+      if (state.signupMode === "disabled") return c.err(403, "PERMISSION_DENIED");
       if (state.signupMode === "approval")
-        return json(route, 200, { status: "pending_approval", tenant_slug: "acme" });
+        return c.ok({ status: "pending_approval", tenant_slug: "acme" });
       state.loggedIn = true;
-      return json(route, 200, {
+      return c.ok({
         status: "approved",
         tenant_slug: "acme",
         access_token: "signup-at",
         expires_in: 900,
       });
-    }
-    if (key === "POST /auth/login") {
-      const body = req.postDataJSON() as { email: string; password: string };
-      if (body.password !== PASSWORD) return error(route, 401, "INVALID_CREDENTIALS");
+    },
+    "POST /auth/login": (c) => {
+      if (c.rawBody<{ password: string }>().password !== PASSWORD)
+        return c.err(401, "INVALID_CREDENTIALS");
       if (state.ssoRequiredTenant)
-        return json(route, 403, {
-          error: {
-            code: "SSO_REQUIRED",
-            message: "SSO_REQUIRED",
-            details: { tenant_slug: state.ssoRequiredTenant },
-          },
-        });
+        return c.err(403, "SSO_REQUIRED", { tenant_slug: state.ssoRequiredTenant });
       state.loggedIn = true;
-      return json(route, 200, {
-        access_token: "at",
-        token_type: "Bearer",
-        expires_in: 900,
-        must_change_password: state.mustChangePassword,
-      });
-    }
-    if (key === "POST /auth/oidc:verification-info") {
-      const previewBody = req.postDataJSON() as { token: string };
-      if (previewBody.token !== "ogv_test") return error(route, 401, "UNAUTHENTICATED");
-      return json(route, 200, { tenant_name: acme.name });
-    }
-    if (key === "POST /auth/oidc:verify") {
-      const verifyBody = req.postDataJSON() as { token: string };
-      state.writes.push({ key, body: verifyBody });
-      if (verifyBody.token !== "ogv_test") return error(route, 401, "UNAUTHENTICATED");
+      return c.ok(authToken());
+    },
+    "POST /auth/oidc:verification-info": (c) =>
+      c.rawBody<{ token: string }>().token !== "ogv_test"
+        ? c.err(401, "UNAUTHENTICATED")
+        : c.ok({ tenant_name: acme.name }),
+    "POST /auth/oidc:verify": (c) => {
+      if (c.body<{ token: string }>().token !== "ogv_test") return c.err(401, "UNAUTHENTICATED");
       state.loggedIn = true;
-      return json(route, 200, {
-        access_token: "at",
-        token_type: "Bearer",
-        expires_in: 900,
-        must_change_password: false,
-        return_to: "/admin/t/acme/projects",
-      });
-    }
-    if (key === "POST /auth/refresh") {
-      if (!state.loggedIn) return error(route, 401, "UNAUTHENTICATED");
-      return json(route, 200, {
-        access_token: "at",
-        token_type: "Bearer",
-        expires_in: 900,
-        must_change_password: state.mustChangePassword,
-      });
-    }
-    if (key === "POST /auth/logout") {
+      return c.ok(authToken({ must_change_password: false, return_to: "/admin/t/acme/projects" }));
+    },
+    "POST /auth/refresh": (c) =>
+      !state.loggedIn ? c.err(401, "UNAUTHENTICATED") : c.ok(authToken()),
+    "POST /auth/logout": (c) => {
       state.loggedIn = false;
-      return route.fulfill({ status: 204 });
-    }
-    if (!state.loggedIn) return error(route, 401, "UNAUTHENTICATED");
+      return c.noContent();
+    },
+  };
 
-    if (key === "GET /me") return json(route, 200, me());
-    if (key === "POST /auth/native/authorizations") {
-      const b = req.postDataJSON() as { redirect_uri: string; state?: string };
-      state.writes.push({ key, body: b });
-      return json(route, 201, {
+  const authedRoutes: RouteTable = {
+    ...listProps(
+      state,
+      "/me/api-tokens:personalTokens /skills:skills /mcp-servers:mcps /agent-plugins:plugins /tenant-domains:domains /agents/claude-code/versions:agentVersions /instance-classes:classes /lifecycle-policies:lifecycle /model-providers:providers /egress-rules:rules /egress-presets:presets /tenants/acme/invitations:invitations /runtime-rollouts:rollouts /plans:plans /runtimes:runtimes /desktop-releases/policy:desktopPolicies /platform/relay-cert-renewals:relayRenewals",
+    ),
+    ...singletons(state, [
+      ["/platform/model-gateway-settings", "PATCH", "modelGatewaySettings"],
+      ["/platform/relay-settings", "PUT", "relaySettings"],
+      ["/platform/sandbox-driver-settings", "PUT", "sandboxDriverSettings"],
+    ]),
+
+    // User & notifications
+    "GET /me": (c) => c.ok(me()),
+    "POST /auth/native/authorizations": (c) => {
+      const b = c.body<{ redirect_uri: string; state?: string }>();
+      return c.created({
         redirect_url: `${b.redirect_uri}?code=ogn_test&state=${b.state ?? ""}`,
-        expires_at: new Date(Date.now() + 120_000).toISOString(),
+        expires_at: inMs(120_000),
       });
-    }
-    if (key === "PATCH /me") {
-      const update = req.postDataJSON() as { timezone?: string };
-      state.preferenceUpdates.push(update);
-      if (Object.hasOwn(update, "timezone")) state.userTimezone = update.timezone || undefined;
-      return json(route, 200, me());
-    }
-    if (key === "PUT /me/password") {
-      const body = req.postDataJSON() as { current_password: string };
-      if (body.current_password !== PASSWORD) return error(route, 400, "INVALID_CURRENT_PASSWORD");
+    },
+    "PATCH /me": (c) => {
+      const u = c.rawBody<{ timezone?: string }>();
+      state.preferenceUpdates.push(u);
+      if (Object.hasOwn(u, "timezone")) state.userTimezone = u.timezone || undefined;
+      return c.ok(me());
+    },
+    "PUT /me/password": (c) => {
+      if (c.rawBody<{ current_password: string }>().current_password !== PASSWORD)
+        return c.err(400, "INVALID_CURRENT_PASSWORD");
       state.passwordChanges++;
       state.mustChangePassword = false;
-      return route.fulfill({ status: 204 });
-    }
-    if (key === "GET /me/notifications") {
-      return json(route, 200, {
-        items: state.notifications.map((n) => ({
-          id: n.id,
+      return c.noContent();
+    },
+    "GET /me/notifications": (c) =>
+      c.list(
+        state.notifications.map((n) => ({
+          ...pick(n, "id title body"),
           type: "member.joined",
-          title: n.title,
-          body: n.body,
           data: {},
-          created_at: new Date(Date.now() - 5 * 60_000).toISOString(),
-          ...(n.read ? { read_at: new Date().toISOString() } : {}),
+          created_at: inMs(-5 * 60_000),
+          ...(n.read ? { read_at: inMs(0) } : {}),
         })),
-        unread_count: state.notifications.filter((n) => !n.read).length,
-      });
-    }
-    if (key === "POST /me/notifications:read-all") {
+        { unread_count: state.notifications.filter((n) => !n.read).length },
+      ),
+    "POST /me/notifications:read-all": (c) => {
       for (const n of state.notifications) n.read = true;
-      return route.fulfill({ status: 204 });
-    }
-    const read = /^POST \/me\/notifications\/([^/:]+):read$/.exec(key);
-    if (read) {
-      const n = state.notifications.find((x) => x.id === read[1]);
+      return c.noContent();
+    },
+    "POST /me/notifications/{id}:read": (c) => {
+      const n = state.notifications.find((x) => x.id === c.params[0]);
       if (n) n.read = true;
-      return route.fulfill({ status: 204 });
-    }
-    if (key === "GET /tenants") {
-      if (opts.persona !== "superAdmin") return error(route, 403, "PERMISSION_DENIED");
-      const tq = (url.searchParams.get("q") ?? "").toLowerCase();
-      const tids = url.searchParams.getAll("id");
-      const tstatus = url.searchParams.get("status");
-      const items = state.tenants.filter(
+      return c.noContent();
+    },
+
+    // Tenants & API tokens
+    "GET /tenants": (c) => {
+      if (opts.persona !== "superAdmin") return c.err(403, "PERMISSION_DENIED");
+      const tids = c.qAll("id");
+      const items = filterBy(state.tenants, c, "status").filter(
         (x) =>
           (tids.length === 0 || tids.includes(String(x.id))) &&
-          (!tstatus || x.status === tstatus) &&
-          (!tq ||
-            String(x.name).toLowerCase().includes(tq) ||
-            String(x.slug).toLowerCase().includes(tq)),
+          matchesQuery(c.q("q"), String(x.name), String(x.slug)),
       );
-      const tsize = Number(url.searchParams.get("page_size") ?? 0);
-      return json(route, 200, {
-        items: tsize > 0 ? items.slice(0, tsize) : items,
-        ...(url.searchParams.get("include_total") === "true" ? { total: items.length } : {}),
-        ...(tsize > 0 && items.length > tsize ? { next_page_token: `off_${tsize}` } : {}),
-      });
-    }
-    const getTenant = /^GET \/tenants\/([^/:]+)$/.exec(key);
-    if (getTenant) {
-      const t = [acme, globex].find((x) => x.slug === getTenant[1] || x.id === getTenant[1]);
-      if (!t || (opts.persona !== "superAdmin" && t !== acme))
-        return error(route, 404, "NOT_FOUND");
-      return json(
-        route,
-        200,
-        state.tenants.find((row) => row.id === t.id),
-      );
-    }
-    const enter = /^POST \/tenants\/([^/:]+):enter-view$/.exec(key);
-    if (enter) {
-      state.enterViewCalls.push(enter[1]!);
-      return route.fulfill({ status: 204 });
-    }
-    const body = () => {
-      const b = req.postDataJSON() as Record<string, unknown>;
-      state.writes.push({ key, body: b });
-      return b;
-    };
-    if (key === "GET /me/api-tokens") return json(route, 200, { items: state.personalTokens });
-    if (key === "POST /me/api-tokens") {
-      const request = body() as components["schemas"]["CreateApiTokenRequest"];
-      const created = makeCredential(request, "ogt");
-      const { token: _token, ...metadata } = created;
-      state.personalTokens.push(metadata);
-      return json(route, 201, created);
-    }
-    const personalToken = /^DELETE \/me\/api-tokens\/([^/]+)$/.exec(key);
-    if (personalToken) {
-      const index = state.personalTokens.findIndex((item) => item.id === personalToken[1]);
-      if (index === -1) return error(route, 404, "NOT_FOUND");
-      state.personalTokens.splice(index, 1);
-      state.writes.push({ key, body: undefined });
-      return route.fulfill({ status: 204 });
-    }
-    if (path === "/service-accounts" || path.startsWith("/service-accounts/")) {
-      if (opts.persona !== "tenantAdmin" && opts.persona !== "superAdmin") {
-        return error(route, 403, "PERMISSION_DENIED");
-      }
-      const tenantHeader = req.headers()["x-opengent-tenant"];
-      const currentTenant = [acme, globex].find(
-        (item) => item.id === tenantHeader || item.slug === tenantHeader,
-      );
-      if (!currentTenant || (opts.persona !== "superAdmin" && currentTenant.id !== acme.id)) {
-        return error(route, 404, "NOT_FOUND");
-      }
-      if (key === "GET /service-accounts") {
-        return json(route, 200, {
-          items: state.serviceAccounts.filter(
-            (item) => (serviceAccountTenants.get(item.id) ?? acme.id) === currentTenant.id,
-          ),
-        });
-      }
-      if (key === "POST /service-accounts") {
-        const request = body() as components["schemas"]["CreateServiceAccountRequest"];
-        const account: components["schemas"]["ServiceAccount"] = {
-          id: `sa_${++serviceAccountSequence}`,
-          name: request.name,
-          description: request.description ?? "",
-          role: request.role,
-          project_ids: request.project_ids ?? [],
-          scopes: request.scopes,
-          status: "active",
-          key_count: 0,
-          created_by: "usr_1",
-          created_at: now,
-          updated_at: now,
-        };
-        state.serviceAccounts.push(account);
-        serviceAccountTenants.set(account.id, currentTenant.id);
-        state.serviceAccountKeys[account.id] = [];
-        return json(route, 201, account);
-      }
-      const accountPath = /^\/service-accounts\/([^/]+)(?:\/keys(?:\/([^/]+))?)?$/.exec(path);
-      const account = state.serviceAccounts.find((item) => item.id === accountPath?.[1]);
-      if (!account || (serviceAccountTenants.get(account.id) ?? acme.id) !== currentTenant.id) {
-        return error(route, 404, "NOT_FOUND");
-      }
-      if (!path.includes("/keys")) {
-        if (method === "GET") return json(route, 200, account);
-        if (method === "PATCH") {
-          Object.assign(account, body(), { updated_at: new Date().toISOString() });
-          return json(route, 200, account);
-        }
-      }
-      const keys = state.serviceAccountKeys[account.id] ?? [];
-      if (method === "GET") return json(route, 200, { items: keys });
-      if (method === "POST") {
-        const request = body() as components["schemas"]["CreateServiceAccountKeyRequest"];
-        if (request.rotate_from) {
-          const previous = keys.find((item) => item.id === request.rotate_from);
-          if (!previous) return error(route, 404, "NOT_FOUND");
-          previous.expires_at = new Date(
-            Date.now() + (request.overlap_hours ?? 24) * 3_600_000,
-          ).toISOString();
-        }
-        const created = makeCredential({ ...request, scopes: account.scopes }, "ogk");
-        const { token: _token, ...metadata } = created;
-        keys.push(metadata);
-        state.serviceAccountKeys[account.id] = keys;
-        account.key_count = keys.length;
-        return json(route, 201, created);
-      }
-      if (method === "DELETE") {
-        const index = keys.findIndex((item) => item.id === accountPath?.[2]);
-        if (index === -1) return error(route, 404, "NOT_FOUND");
-        keys.splice(index, 1);
-        account.key_count = keys.length;
-        state.writes.push({ key, body: undefined });
-        return route.fulfill({ status: 204 });
-      }
-    }
-    if (key === "GET /skills") return json(route, 200, { items: state.skills });
-    if (key === "POST /skills") {
-      const b = body();
-      const sk = {
-        id: `skl_${b.name}`,
-        ...b,
-        applicable_agents: b.applicable_agents ?? [],
-        status: "active",
-        mode: b.mode ?? "default",
-        current_version: 0,
-        description: b.description ?? "",
-        created_by: "usr_1",
-        created_at: now,
-        updated_at: now,
-      };
-      state.skills.push(sk);
-      return json(route, 201, sk);
-    }
-    const ver = /^POST \/(skills|agent-plugins)\/([^/:]+)\/versions$/.exec(key);
-    if (ver) {
-      const ct = req.headers()["content-type"] ?? "";
-      const size = req.postDataBuffer()?.length ?? 0;
-      state.uploads.push({ path: path, contentType: ct, size });
-      if (ver[1] === "skills") {
-        const sk = state.skills.find((x) => x.id === ver[2])!;
+      return c.ok(paginate(items, c.url, { includeTotal: true }));
+    },
+    "GET /tenants/{id}": (c) => {
+      const t = [acme, globex].find((x) => x.slug === c.params[0] || x.id === c.params[0]);
+      if (!t || (opts.persona !== "superAdmin" && t !== acme)) return c.notFound();
+      return c.ok(state.tenants.find((row) => row.id === t.id));
+    },
+    "POST /tenants/{id}:enter-view": (c) => {
+      state.enterViewCalls.push(c.params[0]!);
+      return c.noContent();
+    },
+    "POST /me/api-tokens": (c) =>
+      c.created(issueToken(state.personalTokens, c.body<S["CreateApiTokenRequest"]>(), "ogt")),
+    "DELETE /me/api-tokens/{id}": removeById(state, "personalTokens", true, true),
+    "(GET|POST|PATCH|DELETE) /service-accounts(?:/[^?]*)?": handleServiceAccounts,
+
+    // Capabilities
+    "POST /skills": createIn(state.skills, (b) => ({
+      id: `skl_${b.name}`,
+      ...b,
+      applicable_agents: b.applicable_agents ?? [],
+      status: "active",
+      mode: b.mode ?? "default",
+      current_version: 0,
+      description: b.description ?? "",
+      ...META,
+    })),
+    "POST /(skills|agent-plugins)/{id}/versions": (c) => {
+      const ct = c.header("content-type") ?? "";
+      const size = c.req.postDataBuffer()?.length ?? 0;
+      state.uploads.push({ path: c.path, contentType: ct, size });
+      const base = { size_bytes: size, git_commit: "", created_by: "usr_1", created_at: NOW };
+      if (c.params[0] === "skills") {
+        const sk = state.skills.find((x) => x.id === c.params[1])!;
         sk.current_version = Number(sk.current_version) + 1;
-        return json(route, 201, {
+        return c.created({
           id: `skv_${sk.current_version}`,
           version: sk.current_version,
           sha256: "ab".repeat(32),
-          size_bytes: size,
           source: { type: "upload" },
-          git_commit: "",
-          created_by: "usr_1",
-          created_at: now,
+          ...base,
         });
       }
       const v = {
         id: `plv_${state.pluginVersions.length + 1}`,
-        plugin_id: ver[2],
+        plugin_id: c.params[1],
         version: state.pluginVersions.length + 1,
         sha256: "cd".repeat(32),
-        size_bytes: size,
-        source: ct.includes("json")
-          ? { type: "git", ...(req.postDataJSON() as object) }
-          : { type: "upload" },
-        git_commit: "",
-        manifest: {
-          name: "jira",
-          version: "1.0.0",
-          description: "",
-          commands: ["triage"],
-          agents: [],
-          skills: ["jira-search"],
-          hooks: [{ event: "PostToolUse", matcher: "Bash", command: "./hooks/log.sh" }],
-          mcp_servers: [
-            { name: "jira", type: "http", command: "", url: "https://jira.example.com/mcp" },
-          ],
-          apps: [],
-          env: ["JIRA_TOKEN"],
-          domains: ["jira.example.com"],
-        },
+        source: ct.includes("json") ? { type: "git", ...c.rawBody() } : { type: "upload" },
+        manifest: JIRA_MANIFEST,
         approved: false,
         uncovered_domains: ["jira.example.com"],
-        created_by: "usr_1",
-        created_at: now,
+        ...base,
       };
       state.pluginVersions.push(v);
-      return json(route, 201, v);
-    }
-    const skillVersions = /^GET \/(skills|agent-plugins)\/([^/:]+)\/versions$/.exec(key);
-    if (skillVersions) {
-      return json(route, 200, {
-        items:
-          skillVersions[1] === "agent-plugins"
-            ? state.pluginVersions.filter((v) => v.plugin_id === skillVersions[2])
-            : [],
-      });
-    }
-    if (key === "GET /mcp-servers") return json(route, 200, { items: state.mcps });
-    if (key === "POST /mcp-servers" || key === "POST /mcp-proxy/servers") {
-      const b = body();
+      return c.created(v);
+    },
+    "GET /(skills|agent-plugins)/{id}/versions": (c) =>
+      c.list(
+        c.params[0] === "agent-plugins"
+          ? state.pluginVersions.filter((v) => v.plugin_id === c.params[1])
+          : [],
+      ),
+    "POST /(mcp-servers|mcp-proxy/servers)": createIn(state.mcps, (b, c) => {
       const remote = b.remote as { url: string } | undefined;
-      const isGateway = key === "POST /mcp-proxy/servers";
-      const m = {
+      const isGw = c.key === "POST /mcp-proxy/servers";
+      return {
         id: `mcp_${b.name}`,
         ...b,
-        kind: isGateway ? "remote" : b.kind,
+        kind: isGw ? "remote" : b.kind,
         remote,
-        delivery_mode: remote ? (isGateway ? "gateway" : "direct") : undefined,
+        delivery_mode: remote ? (isGw ? "gateway" : "direct") : undefined,
         applicable_agents: b.applicable_agents ?? [],
         status: "active",
         mode: b.mode ?? "default",
         config_version: 1,
         description: b.description ?? "",
-        uncovered_domains: remote && !isGateway ? [new URL(remote.url).hostname] : [],
-        created_by: "usr_1",
-        created_at: now,
-        updated_at: now,
+        uncovered_domains: remote && !isGw ? [new URL(remote.url).hostname] : [],
+        ...META,
       };
-      state.mcps.push(m);
-      return json(route, 201, m);
-    }
-    const gwMcpUpdate = /^PATCH \/mcp-proxy\/servers\/([^/:]+)$/.exec(key);
-    if (gwMcpUpdate) {
-      const m = state.mcps.find((x) => x.id === gwMcpUpdate[1]);
-      if (!m) return json(route, 404, { error: { code: "NOT_FOUND", message: "not found" } });
-      const b = body();
-      const remote = b.remote as Record<string, unknown> | undefined;
-      Object.assign(m, b, {
-        ...(remote ? { remote, delivery_mode: "gateway" } : {}),
-        uncovered_domains: [],
-        updated_at: now,
-      });
-      return json(route, 200, m);
-    }
-    const mcpTest = /^POST \/mcp-servers\/([^/:]+):test$/.exec(key);
-    if (mcpTest) {
-      const m = state.mcps.find((x) => x.id === mcpTest[1]);
-      if (!m) return json(route, 404, { error: { code: "NOT_FOUND", message: "not found" } });
-      const remote = m.remote as { transport?: "streamable_http" | "sse" } | undefined;
-      return json(route, 200, {
+    }),
+    "PATCH /mcp-proxy/servers/{id}": itemOf(() => state.mcps)((m, c) => {
+      const b = c.body();
+      const remote = b.remote as Rec | undefined;
+      return c.ok(
+        Object.assign(m, b, {
+          ...(remote ? { remote, delivery_mode: "gateway" } : {}),
+          uncovered_domains: [],
+          updated_at: NOW,
+        }),
+      );
+    }),
+    "POST /mcp-servers/{id}:test": itemOf(() => state.mcps)((m, c) =>
+      c.ok({
         ok: true,
-        transport: remote?.transport ?? "streamable_http",
+        transport:
+          (m.remote as { transport?: "streamable_http" | "sse" } | undefined)?.transport ??
+          "streamable_http",
         status_code: 200,
         latency_ms: 42,
-        checked_at: now,
-      });
-    }
-    const mcpReqs = /^GET \/mcp-servers\/([^/:]+)\/requests$/.exec(key);
-    if (mcpReqs) {
-      const statusFilter = url.searchParams.get("status");
-      const items = state.mcpProxyRequests.filter(
-        (r) => r.mcp_server_id === mcpReqs[1] && (!statusFilter || r.status === statusFilter),
-      );
-      return json(route, 200, { items });
-    }
-    if (key === "GET /mcp-proxy/requests") {
-      const statusFilter = url.searchParams.get("status");
-      const serverFilter = url.searchParams.get("mcp_server_id");
-      const items = state.mcpProxyRequests.filter(
-        (r) =>
-          (!statusFilter || r.status === statusFilter) &&
-          (!serverFilter || r.mcp_server_id === serverFilter),
-      );
-      return json(route, 200, { items });
-    }
-    const mcpEgress = /^(GET|POST) \/(mcp-servers|agent-plugins)\/([^/:]+)\/egress(:allow)?$/.exec(
-      key,
-    );
-    if (mcpEgress) {
-      const m = (mcpEgress[2] === "mcp-servers" ? state.mcps : state.plugins).find(
-        (x) => x.id === mcpEgress[3],
-      )!;
-      if (mcpEgress[1] === "POST") {
-        const allowed = (body().domains as string[]) ?? [];
+        checked_at: NOW,
+      }),
+    ),
+    "GET /mcp-servers/{id}/requests": (c) =>
+      c.list(
+        filterBy(
+          state.mcpProxyRequests.filter((r) => r.mcp_server_id === c.params[0]),
+          c,
+          "status",
+        ),
+      ),
+    "GET /mcp-proxy/requests": (c) =>
+      c.list(filterBy(state.mcpProxyRequests, c, "status mcp_server_id")),
+    "(GET|POST) /(mcp-servers|agent-plugins)/{id}/egress(:allow)?": (c) => {
+      const m = capList(c.params[1]!).find((x) => x.id === c.params[2])!;
+      if (c.params[0] === "POST") {
+        const allowed = (c.body().domains as string[]) ?? [];
         m.uncovered_domains = ((m.uncovered_domains as string[]) ?? []).filter(
           (d) => !allowed.includes(d),
         );
       }
       const all =
-        mcpEgress[2] === "mcp-servers" ? [new URL((m.remote as { url: string }).url).hostname] : [];
-      return json(route, 200, {
-        items: all.map((d) => ({
-          domain: d,
+        c.params[1] === "mcp-servers" ? [new URL((m.remote as { url: string }).url).hostname] : [];
+      return c.list(
+        all.map((domain) => ({
+          domain,
           port: 443,
-          status: (m.uncovered_domains as string[]).includes(d) ? "missing" : "allowed",
+          status: (m.uncovered_domains as string[]).includes(domain) ? "missing" : "allowed",
           request_id: "",
         })),
-      });
-    }
-    if (key === "GET /agent-plugins") return json(route, 200, { items: state.plugins });
-    if (key === "POST /agent-plugins") {
-      const b = body();
-      const pl = {
-        id: `plg_${b.name}`,
-        ...b,
-        description: b.description ?? "",
-        status: "active",
-        mode: b.mode ?? "optional",
-        current_version: 0,
-        secret_refs: [],
-        created_by: "usr_1",
-        created_at: now,
-        updated_at: now,
-      };
-      state.plugins.push(pl);
-      return json(route, 201, pl);
-    }
-    const plUpdate = /^PATCH \/(skills|mcp-servers|agent-plugins)\/([^/:]+)$/.exec(key);
-    if (plUpdate) {
-      const list =
-        plUpdate[1] === "skills"
-          ? state.skills
-          : plUpdate[1] === "mcp-servers"
-            ? state.mcps
-            : state.plugins;
-      const x = list.find((y) => y.id === plUpdate[2])!;
-      Object.assign(x, body());
-      return json(route, 200, x);
-    }
-    const approve = /^POST \/agent-plugins\/([^/:]+)\/versions\/([^/:]+):approve$/.exec(key);
-    if (approve) {
-      const pl = state.plugins.find((x) => x.id === approve[1])!;
-      const v = state.pluginVersions.find((x) => x.id === approve[2])!;
-      body();
+      );
+    },
+    "POST /agent-plugins": createIn(state.plugins, (b) => ({
+      id: `plg_${b.name}`,
+      ...b,
+      description: b.description ?? "",
+      status: "active",
+      mode: b.mode ?? "optional",
+      current_version: 0,
+      secret_refs: [],
+      ...META,
+    })),
+    "PATCH /(skills|mcp-servers|agent-plugins)/{id}": (c) =>
+      patchItem(
+        capList(c.params[0]!).find((y) => y.id === c.params[1])!,
+        c,
+      ),
+    "POST /agent-plugins/{id}/versions/{vid}:approve": (c) => {
+      const pl = state.plugins.find((x) => x.id === c.params[0])!;
+      const v = state.pluginVersions.find((x) => x.id === c.params[1])!;
+      c.body();
       v.approved = true;
       pl.current_version = v.version;
-      return json(route, 200, pl);
-    }
-    if (key === "GET /capability-assignments") {
+      return c.ok(pl);
+    },
+    "GET /capability-assignments": (c) => {
       const items = state.skills
         .filter((x) => x.scope === "tenant")
         .map((x) => ({
@@ -1269,10 +1169,10 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           it.mode = a.mode === "inherit" ? it.tenant_mode : a.mode;
         }
       }
-      return json(route, 200, { items });
-    }
-    if (key === "PUT /capability-assignments") {
-      const b = body();
+      return c.list(items);
+    },
+    "PUT /capability-assignments": (c) => {
+      const b = c.body();
       state.assignments.push(b);
       if (!b.project_id) {
         const x = [...state.skills, ...state.mcps, ...state.plugins].find(
@@ -1280,435 +1180,231 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         );
         if (x) x.mode = b.mode;
       }
-      return json(route, 200, b);
-    }
-    if (key === "GET /usage/report" || key === "GET /usage/report/export") {
+      return c.ok(b);
+    },
+
+    // Usage, status, operations, audit
+    "GET /usage/report(/export)?": (c) => {
       state.usageRequests.push({
-        path,
-        params: Object.fromEntries(url.searchParams),
-        tenant: req.headers()["x-opengent-tenant"],
-        authorization: req.headers().authorization,
+        path: c.path,
+        params: Object.fromEntries(c.url.searchParams),
+        tenant: c.tenant,
+        authorization: c.header("authorization"),
       });
-      if (!["tenantAdmin", "superAdmin", "projectAdmin"].includes(opts.persona)) {
-        return error(route, 403, "PERMISSION_DENIED");
-      }
-      const group = url.searchParams.get("group_by") ?? "project";
-      if (!(group in state.usageReports)) return error(route, 400, "INVALID_ARGUMENT");
-      const project = url.searchParams.get("project_id");
-      if (opts.persona === "projectAdmin" && project && project !== "prj_web") {
-        return error(route, 403, "PERMISSION_DENIED");
-      }
+      if (!["tenantAdmin", "superAdmin", "projectAdmin"].includes(opts.persona))
+        return c.err(403, "PERMISSION_DENIED");
+      const group = c.q("group_by") ?? "project";
+      if (!(group in state.usageReports)) return c.err(400, "INVALID_ARGUMENT");
+      const project = c.q("project_id");
+      if (opts.persona === "projectAdmin" && project && project !== "prj_web")
+        return c.err(403, "PERMISSION_DENIED");
       const rows = state.usageReports[group as keyof typeof state.usageReports];
       const items =
         group === "project"
           ? rows.filter(
-              (row) =>
-                (!project || row.key === project) &&
-                (opts.persona !== "projectAdmin" || row.key === "prj_web"),
+              (r) =>
+                (!project || r.key === project) &&
+                (opts.persona !== "projectAdmin" || r.key === "prj_web"),
             )
           : rows;
-      const totals = items.reduce(
-        (sum, row) => ({
-          instance_running_seconds:
-            sum.instance_running_seconds + row.metrics.instance_running_seconds,
-          vcpu_seconds: sum.vcpu_seconds + row.metrics.vcpu_seconds,
-          memory_gib_seconds: sum.memory_gib_seconds + row.metrics.memory_gib_seconds,
-          storage_gib_hours: sum.storage_gib_hours + row.metrics.storage_gib_hours,
-          wake_count: sum.wake_count + row.metrics.wake_count,
-          snapshot_storage_gib_hours:
-            sum.snapshot_storage_gib_hours + row.metrics.snapshot_storage_gib_hours,
-          image_build_seconds: sum.image_build_seconds + row.metrics.image_build_seconds,
-          image_storage_gib_hours:
-            sum.image_storage_gib_hours + row.metrics.image_storage_gib_hours,
-        }),
-        {
-          instance_running_seconds: 0,
-          vcpu_seconds: 0,
-          memory_gib_seconds: 0,
-          storage_gib_hours: 0,
-          wake_count: 0,
-          snapshot_storage_gib_hours: 0,
-          image_build_seconds: 0,
-          image_storage_gib_hours: 0,
-        },
+      const totals = Object.fromEntries(
+        USAGE_KEYS.map((k) => [k, items.reduce((acc, r) => acc + r.metrics[k], 0)]),
       );
-      if (path.endsWith("/export")) {
-        return route.fulfill({
+      if (c.path.endsWith("/export")) {
+        return c.route.fulfill({
           status: 200,
           contentType: "text/csv; charset=utf-8",
           headers: { "Content-Disposition": "attachment; filename=usage-report.csv" },
           body: [
-            "key,label,instance_running_seconds,vcpu_seconds,memory_gib_seconds,storage_gib_hours,wake_count,snapshot_storage_gib_hours,image_build_seconds,image_storage_gib_hours",
-            ...items.map((row) =>
-              [
-                row.key,
-                row.label,
-                row.metrics.instance_running_seconds,
-                row.metrics.vcpu_seconds,
-                row.metrics.memory_gib_seconds,
-                row.metrics.storage_gib_hours,
-                row.metrics.wake_count,
-                row.metrics.snapshot_storage_gib_hours,
-                row.metrics.image_build_seconds,
-                row.metrics.image_storage_gib_hours,
-              ].join(","),
-            ),
+            ["key", "label", ...USAGE_KEYS].join(","),
+            ...items.map((r) => [r.key, r.label, ...USAGE_KEYS.map((k) => r.metrics[k])].join(",")),
           ].join("\r\n"),
         });
       }
-      const size = state.usagePageSize ?? Number(url.searchParams.get("page_size") ?? 50);
-      const offset = Number(url.searchParams.get("page_token")?.replace("off_", "") ?? 0);
-      const next = offset + size < items.length ? `off_${offset + size}` : undefined;
-      return json(route, 200, {
+      return c.ok({
         group_by: group,
-        from: url.searchParams.get("from"),
-        to: url.searchParams.get("to"),
-        tz: url.searchParams.get("tz"),
-        items: items.slice(offset, offset + size),
+        from: c.q("from"),
+        to: c.q("to"),
+        tz: c.q("tz"),
         totals,
-        ...(next ? { next_page_token: next } : {}),
+        ...paginate(items, c.url, { size: state.usagePageSize, fallbackSize: 50 }),
       });
-    }
-    if (key === "GET /usage/daily") {
-      const days = Number(url.searchParams.get("days") ?? 7);
-      const items = Array.from({ length: days }, (_, i) => {
-        const d = new Date(Date.now() - (days - 1 - i) * 86_400_000);
-        return {
-          date: d.toISOString().slice(0, 10),
-          instance_running_seconds: 3600 * (i + 1),
-          vcpu_seconds: 7200 * (i + 1),
-          memory_gib_seconds: 0,
-          storage_gib_hours: 0,
-          wake_count: i === days - 1 ? 4 : 1,
-          wake_duration_ms: 6000 * (i === days - 1 ? 4 : 1),
-          wake_duration_count: i === days - 1 ? 4 : 1,
-          wake_failed_count: 0,
-        };
-      });
-      return json(route, 200, { items });
-    }
-    if (key === "GET /system-status") {
-      if (opts.persona !== "tenantAdmin" && opts.persona !== "superAdmin") {
-        return error(route, 403, "PERMISSION_DENIED");
-      }
+    },
+    "GET /usage/daily": (c) => {
+      const days = Number(c.q("days") ?? 7);
+      return c.list(
+        pastDays(days).map((d, i) => dailyPoint(d, 3600 * (i + 1), i === days - 1 ? 4 : 1)),
+      );
+    },
+    "GET /system-status": (c) => {
+      if (!isTenantOrSuper) return c.err(403, "PERMISSION_DENIED");
       const ready = state.targets.filter((t) => t.status === "ready").length;
-      return json(route, 200, {
-        status: ready === state.targets.length ? "ok" : "degraded",
-        checked_at: now,
+      const status = ready === state.targets.length ? "ok" : "degraded";
+      return c.ok({
+        status,
+        checked_at: NOW,
         items: [
           { key: "platform", status: "ok" },
-          {
-            key: "targets",
-            status: ready === state.targets.length ? "ok" : "degraded",
-            ready_count: ready,
-            total_count: state.targets.length,
-          },
-          { key: "model_gateway", status: "ok" },
-          { key: "egress", status: "ok" },
+          { key: "targets", status, ready_count: ready, total_count: state.targets.length },
+          ...okStatuses("model_gateway egress"),
         ],
       });
-    }
-    if (key === "GET /operations") {
-      if (
-        opts.persona !== "tenantAdmin" &&
-        opts.persona !== "superAdmin" &&
-        opts.persona !== "projectAdmin"
-      ) {
-        return error(route, 403, "PERMISSION_DENIED");
-      }
-      const actorType = url.searchParams.get("actor_type");
-      const status = url.searchParams.get("status");
-      const seed = [
-        {
-          id: "op_seed_wake",
-          project_id: "prj_web",
-          instance_id: "ins_bob-dev",
-          instance_name: "bob-dev",
-          type: "wake",
-          status: "succeeded",
-          actor_type: "user",
-          requested_by: "usr_2",
-          error_code: "",
-          error_message: "",
-          created_at: now,
-          finished_at: now,
-        },
-        {
-          id: "op_seed_idle",
-          project_id: "prj_web",
-          instance_id: "ins_alice-api",
-          instance_name: "alice-api",
-          type: "hibernate",
-          status: "succeeded",
-          actor_type: "system",
-          error_code: "",
-          error_message: "",
-          created_at: now,
-          finished_at: now,
-        },
-      ];
-      const items = seed.filter(
-        (o) => (!actorType || o.actor_type === actorType) && (!status || o.status === status),
-      );
-      return json(route, 200, { items });
-    }
-    if (key === "GET /audit-logs") {
-      const result = url.searchParams.get("result");
-      const items = [
-        {
-          id: "aud_1",
-          actor_type: "user",
-          actor_id: "usr_1",
-          actor_role: "tenant_admin",
-          ip: "203.0.113.7",
-          user_agent: "Mozilla/5.0",
-          action: "createProject",
-          resource_type: "project",
-          resource_id: "prj_web",
-          params: { name: "Web" },
-          result: "success",
-          created_at: now,
-        },
-        {
-          id: "aud_2",
-          actor_type: "user",
-          actor_id: "usr_2",
-          actor_role: "member",
-          ip: "203.0.113.8",
-          user_agent: "curl/8",
-          action: "deleteTarget",
-          resource_type: "target",
-          resource_id: "tgt_main",
-          params: { reason: "denied" },
-          result: "failure",
-          created_at: now,
-        },
-      ].filter((x) => !result || x.result === result);
-      return json(route, 200, { items });
-    }
-    if (key === "PATCH /tenants/acme") {
-      const row = state.tenants.find((t) => t.slug === "acme")!;
-      Object.assign(row, body());
-      return json(route, 200, row);
-    }
-    if (key === "GET /tenants/acme/export") {
+    },
+    "GET /operations": (c) =>
+      !isTenantOrSuper && opts.persona !== "projectAdmin"
+        ? c.err(403, "PERMISSION_DENIED")
+        : c.list(filterBy(SEED_OPS, c, "actor_type status")),
+    "GET /audit-logs": (c) => c.list(filterBy(SEED_AUDIT, c, "result")),
+
+    // Tenant settings, domains, branding, security policy, SSO, agents
+    "PATCH /tenants/acme": (c) => c.ok(Object.assign(findTenant("acme")!, c.body())),
+    "GET /tenants/acme/export": (c) => {
       state.exportRequests.push({
-        params: Object.fromEntries(url.searchParams),
-        authorization: req.headers().authorization,
+        params: Object.fromEntries(c.url.searchParams),
+        authorization: c.header("authorization"),
       });
-      return route.fulfill({
+      return c.route.fulfill({
         status: 200,
         contentType: "application/zip",
         headers: { "Content-Disposition": 'attachment; filename="opengent-acme.zip"' },
         body: Buffer.from("504b0506000000000000000000000000000000000000", "hex"),
       });
-    }
-    if (key === "GET /tenant-domains") return json(route, 200, { items: state.domains });
-    if (key === "POST /tenant-domains") {
-      const b = body();
-      const domain = {
-        id: `tdm_${state.domains.length + 1}`,
-        tenant_id: req.headers()["x-opengent-tenant"] ?? acme.id,
-        domain: String(b.domain),
-        verification_token: "proof",
-        status: "pending" as const,
-        auto_join: false,
-        require_sso: false,
-        txt_record_name: `_opengent-verification.${b.domain}`,
-        txt_record_value: "opengent-verification=proof",
-        created_by: "usr_1",
-        created_at: now,
-        updated_at: now,
-      };
-      state.domains.push(domain);
-      return json(route, 201, domain);
-    }
-    const domainAction = /^(PATCH|POST|DELETE) \/tenant-domains\/([^/:]+)(:verify)?$/.exec(key);
-    if (domainAction) {
-      const domain = state.domains.find((d) => d.id === domainAction[2]);
-      if (!domain) return error(route, 404, "NOT_FOUND");
-      if (domainAction[3]) {
-        state.writes.push({ key, body: {} });
+    },
+    "POST /tenant-domains": createIn(state.domains, (b, c) => ({
+      id: `tdm_${state.domains.length + 1}`,
+      tenant_id: c.tenant ?? acme.id,
+      domain: String(b.domain),
+      verification_token: "proof",
+      status: "pending" as const,
+      ...fill(false, "auto_join require_sso"),
+      txt_record_name: `_opengent-verification.${b.domain}`,
+      txt_record_value: "opengent-verification=proof",
+      ...META,
+    })),
+    "(PATCH|POST|DELETE) /tenant-domains/{id}(:verify)?": (c) => {
+      const domain = state.domains.find((d) => d.id === c.params[1]);
+      if (!domain) return c.notFound();
+      if (c.params[2]) {
+        c.record({});
         if (!state.domainVerificationReady)
-          return json(route, 409, {
-            error: {
-              code: "INVALID_STATE",
-              message: "DNS pending",
-              details: {
-                txt_record_name: domain.txt_record_name,
-                txt_record_value: domain.txt_record_value,
-              },
-            },
-          });
-        domain.status = "verified";
-        domain.verified_at = now;
-      } else if (domainAction[1] === "DELETE") {
-        state.writes.push({ key, body: {} });
+          return c.err(
+            409,
+            "INVALID_STATE",
+            { txt_record_name: domain.txt_record_name, txt_record_value: domain.txt_record_value },
+            "DNS pending",
+          );
+        Object.assign(domain, { status: "verified", verified_at: NOW });
+      } else if (c.params[0] === "DELETE") {
+        c.record({});
         state.domains = state.domains.filter((d) => d !== domain);
-        return route.fulfill({ status: 204 });
+        return c.noContent();
       } else {
-        const b = body();
+        const b = c.body();
         if (domain.status !== "verified" || (b.require_sso && !state.ssoConfig?.enabled))
-          return error(route, 409, "INVALID_STATE");
+          return c.err(409, "INVALID_STATE");
         Object.assign(domain, b);
       }
-      return json(route, 200, domain);
-    }
-    if (key === "PUT /tenants/acme/branding") {
-      const row = state.tenants.find((t) => t.slug === "acme")!;
-      row.branding = body();
-      return json(route, 200, row);
-    }
-    if (key === "PUT /tenants/acme/security-policy") {
-      const b = body();
-      if (
-        b.allow_direct_model_keys === false &&
-        state.providers.some((x) => x.credential_mode === "direct")
-      ) {
-        return json(route, 409, {
-          error: {
-            code: "INVALID_STATE",
-            message: "x",
-            details: {
-              model_provider_ids: state.providers
-                .filter((x) => x.credential_mode === "direct")
-                .map((x) => x.id),
-            },
-          },
-        });
-      }
-      if (b.min_sandbox_level === "gvisor") {
-        return json(route, 409, {
-          error: {
-            code: "INVALID_STATE",
-            message: "x",
-            details: { instance_classes: ["standard-2c4g"] },
-          },
-        });
-      }
+      return c.ok(domain);
+    },
+    "PUT /tenants/acme/branding": (c) => {
+      const row = findTenant("acme")!;
+      row.branding = c.body();
+      return c.ok(row);
+    },
+    "PUT /tenants/acme/security-policy": (c) => {
+      const b = c.body();
+      const direct = state.providers.filter((x) => x.credential_mode === "direct");
+      if (b.allow_direct_model_keys === false && direct.length > 0)
+        return c.err(409, "INVALID_STATE", { model_provider_ids: direct.map((x) => x.id) }, "x");
+      if (b.min_sandbox_level === "gvisor")
+        return c.err(409, "INVALID_STATE", { instance_classes: ["standard-2c4g"] }, "x");
       state.securityPolicy = { ...state.securityPolicy, ...b };
-      state.tenants.find((t) => t.slug === "acme")!.security_policy = state.securityPolicy;
-      return json(route, 200, tenant(acme));
-    }
-    if (key === "GET /tenants/acme/sso")
-      return state.ssoConfig ? json(route, 200, state.ssoConfig) : error(route, 404, "NOT_FOUND");
-    if (key === "PUT /tenants/acme/sso") {
-      const b = body();
+      findTenant("acme")!.security_policy = state.securityPolicy;
+      return c.ok(tenantRow(acme));
+    },
+    "GET /tenants/acme/sso": (c) => (state.ssoConfig ? c.ok(state.ssoConfig) : c.notFound()),
+    "PUT /tenants/acme/sso": (c) => {
+      const b = c.body();
       state.ssoConfig = { ...b, client_secret_last4: "abcd" };
-      return json(route, 200, {
-        ...b,
-        client_secret_last4: "abcd",
+      return c.ok({
+        ...state.ssoConfig,
         callback_url: "https://opengent.example.com/api/v1/auth/oidc/acme/callback",
         login_url: "https://opengent.example.com/api/v1/auth/oidc/acme/authorize",
         default_role: b.default_role ?? "",
       });
-    }
-    if (key === "GET /agents") {
-      return json(route, 200, {
-        items: [
-          {
-            id: "agt_cc",
-            key: "claude-code",
-            display_name: "Claude Code",
-            t3_provider: "claudeAgent",
-            executable: "claude",
-            env_requirements: [],
-            auth_methods: [],
-            enabled_by_default: true,
-          },
-        ],
-      });
-    }
-    if (key === "GET /agents/claude-code/versions") {
-      return json(route, 200, { items: state.agentVersions });
-    }
-    const getPolicy = /^GET \/lifecycle-policies\/(project)\/([^/]+)$/.exec(key);
-    if (getPolicy) {
-      const p = state.lifecycle.find((x) => x.level === "project" && x.scope_id === getPolicy[2]);
-      return json(
-        route,
-        200,
-        p ?? { level: "project", scope_id: getPolicy[2], settings: {}, bounded: false },
-      );
-    }
-    if (key === "POST /egress-rule-requests") {
-      const b = body();
-      const r = {
-        id: `egr_${state.requests.length + 1}`,
-        requested_by: "usr_1",
-        cidr: "",
-        ports: [],
-        status: "pending",
-        private: false,
-        decision_reason: "",
-        created_at: now,
-        ...b,
-      };
-      state.requests.push(r);
-      return json(route, 201, r);
-    }
-    if (key === "GET /instance-classes") return json(route, 200, { items: state.classes });
-    if (key === "POST /instance-classes") {
-      const b = body();
+    },
+    "GET /agents": (c) =>
+      c.list([
+        {
+          id: "agt_cc",
+          key: "claude-code",
+          display_name: "Claude Code",
+          t3_provider: "claudeAgent",
+          executable: "claude",
+          ...emptyArrays("env_requirements auth_methods"),
+          enabled_by_default: true,
+        },
+      ]),
+
+    // Lifecycle, classes, quotas, providers, secrets, egress
+    "GET /lifecycle-policies/project/{id}": (c) =>
+      c.ok(
+        state.lifecycle.find((x) => x.level === "project" && x.scope_id === c.params[0]) ?? {
+          level: "project",
+          scope_id: c.params[0],
+          settings: {},
+          bounded: false,
+        },
+      ),
+    "POST /egress-rule-requests": createIn(state.requests, (b) => ({
+      id: `egr_${state.requests.length + 1}`,
+      ...EGRESS_REQ_BASE,
+      ...b,
+    })),
+    "POST /instance-classes": (c) => {
+      const b = c.body();
       if (
         b.sandbox_level !== "standard" &&
-        (b.allowed_target_types as string[]).some((type) => type === "docker" || type === "ssh")
-      ) {
-        return error(route, 400, "INVALID_ARGUMENT");
-      }
-      const c = { id: `icl_${b.key}`, ...b };
+        (b.allowed_target_types as string[]).some((t) => t === "docker" || t === "ssh")
+      )
+        return c.err(400, "INVALID_ARGUMENT");
+      const cls = { id: `icl_${b.key}`, ...b };
       if (b.default) for (const x of state.classes) x.default = false;
-      state.classes.push(c);
-      return json(route, 201, c);
-    }
-    const cls = /^(PUT|DELETE) \/instance-classes\/([^/:]+)$/.exec(key);
-    if (cls) {
-      const c = state.classes.find((x) => x.id === cls[2]);
-      if (!c) return error(route, 404, "NOT_FOUND");
-      if (cls[1] === "DELETE") {
-        state.classes = state.classes.filter((x) => x !== c);
-        return route.fulfill({ status: 204 });
+      state.classes.push(cls);
+      return c.created(cls);
+    },
+    "(PUT|DELETE) /instance-classes/{id}": itemOf(
+      () => state.classes,
+      (x, c) => x.id === c.params[1],
+    )((cls, c) => {
+      if (c.method === "DELETE") {
+        state.classes = state.classes.filter((x) => x !== cls);
+        return c.noContent();
       }
-      const b = body();
+      const b = c.body();
       if (b.default) for (const x of state.classes) x.default = false;
-      Object.assign(c, b, { key: c.key });
-      return json(route, 200, c);
-    }
-    if (key === "GET /lifecycle-policies") return json(route, 200, { items: state.lifecycle });
-    const lc = /^(PUT|DELETE) \/lifecycle-policies\/([^/]+)\/([^/]+)$/.exec(key);
-    if (lc) {
-      state.lifecycle = state.lifecycle.filter((x) => !(x.level === lc[2] && x.scope_id === lc[3]));
-      if (lc[1] === "DELETE") return route.fulfill({ status: 204 });
+      return c.ok(Object.assign(cls, b, { key: cls.key }));
+    }),
+    "(PUT|DELETE) /lifecycle-policies/{level}/{scope}": (c) => {
+      const [, level, scope_id] = c.params;
+      state.lifecycle = state.lifecycle.filter(
+        (x) => !(x.level === level && x.scope_id === scope_id),
+      );
+      if (c.method === "DELETE") return c.noContent();
       const p = {
-        level: lc[2]!,
-        scope_id: lc[3]!,
-        settings: body(),
+        level: level!,
+        scope_id: scope_id!,
+        settings: c.body(),
         bounded: false,
-        updated_at: new Date().toISOString(),
+        updated_at: inMs(0),
       };
       state.lifecycle.push(p);
-      return json(route, 200, p);
-    }
-    if (key === "GET /lifecycle-policies:effective") {
-      const values: Record<string, unknown> = {
-        idle_timeout_minutes: 120,
-        member_adjustable: true,
-        keep_awake_max_hours: 49,
-        pending_approval_hold_minutes: 0,
-        hibernate_grace_seconds: 60,
-        member_pin_allowed: false,
-        deletion_grace_hours: 24,
-        reclaim_after_days: 30,
-        reclaim_notice_days: [7, 1],
-        snapshot_on_reclaim: true,
-        archive_retention_days: 30,
-        snapshot_interval_hours: 0,
-        snapshot_retain: 7,
-      };
-      const sources: Record<string, string> = Object.fromEntries(
-        Object.keys(values).map((k) => [k, "platform"]),
-      );
-      const project = url.searchParams.get("project_id");
+      return c.ok(p);
+    },
+    "GET /lifecycle-policies:effective": (c) => {
+      const values: Rec = { ...LIFECYCLE_DEFAULTS };
+      const sources = Object.fromEntries(Object.keys(values).map((k) => [k, "platform"]));
+      const project = c.q("project_id");
       for (const layer of ["tenant", "project"]) {
         const p = state.lifecycle.find(
           (x) => x.level === layer && (layer === "tenant" || x.scope_id === project),
@@ -1718,14 +1414,14 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           sources[k] = layer;
         }
       }
-      return json(route, 200, {
+      return c.ok({
         values,
         sources,
         member_idle_timeout: { adjustable: true, min_minutes: 10, max_minutes: 0 },
       });
-    }
-    if (key === "GET /quotas") {
-      return json(route, 200, {
+    },
+    "GET /quotas": (c) =>
+      c.ok({
         tenant: {
           limits: {
             instances: 50,
@@ -1747,211 +1443,127 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           build_minutes_limit: 600,
           build_period_start: "2026-10-01T00:00:00Z",
         },
-      });
-    }
-    if (key === "PUT /quotas/member-defaults") {
-      state.memberDefaults = body() as Record<string, number>;
-      return json(route, 200, {});
-    }
-    const pq = /^(GET|PUT) \/projects\/([^/:]+)\/quota$/.exec(key);
-    if (pq) {
-      if (pq[1] === "PUT") state.projectQuotas[pq[2]!] = body() as Record<string, number>;
-      return json(route, 200, {
-        limits: state.projectQuotas[pq[2]!] ?? {},
+      }),
+    "PUT /quotas/member-defaults": (c) => {
+      state.memberDefaults = c.body<Record<string, number>>();
+      return c.ok({});
+    },
+    "(GET|PUT) /projects/{id}/quota": (c) => {
+      if (c.method === "PUT") state.projectQuotas[c.params[1]!] = c.body<Record<string, number>>();
+      return c.ok({
+        limits: state.projectQuotas[c.params[1]!] ?? {},
         usage: { ...usage, custom_images: 1 },
       });
-    }
-    const mq = /^(GET|PUT) \/tenants\/acme\/members\/([^/:]+)\/quota$/.exec(key);
-    if (mq) {
-      if (mq[1] === "PUT") state.memberQuotas[mq[2]!] = body() as Record<string, number>;
-      const override = state.memberQuotas[mq[2]!] ?? {};
-      return json(route, 200, {
+    },
+    "(GET|PUT) /tenants/acme/members/{id}/quota": (c) => {
+      if (c.method === "PUT") state.memberQuotas[c.params[1]!] = c.body<Record<string, number>>();
+      const override = state.memberQuotas[c.params[1]!] ?? {};
+      return c.ok({
         override,
         effective: { instances: 3, running_instances: 2, ...override },
         usage,
       });
-    }
-    if (key === "GET /model-providers") return json(route, 200, { items: state.providers });
-    if (key === "POST /model-providers") {
-      const b = body();
-      const p = {
-        id: `mpr_${b.type}`,
-        ...b,
-        base_url: b.base_url ?? "",
-        secret_id: "sec_key",
-        api_key_last4: String(b.api_key).slice(-4),
-        allowed_project_ids: b.allowed_project_ids ?? [],
-        credential_mode: b.credential_mode ?? "substitute",
-        created_at: now,
-        updated_at: now,
-      };
-      delete (p as Record<string, unknown>).api_key;
-      state.providers.push(p);
-      return json(route, 201, p);
-    }
-    if (key === "GET /secrets") {
-      const scope = url.searchParams.get("scope");
-      return json(route, 200, { items: state.secrets.filter((x) => !scope || x.scope === scope) });
-    }
-    if (key === "POST /secrets") {
-      const b = body();
-      if (b.type === "env" && !/^[A-Z_][A-Z0-9_]*$/.test(String(b.env_name)))
-        return error(route, 400, "INVALID_ARGUMENT");
+    },
+    "POST /model-providers": createIn(state.providers, ({ api_key, ...rest }) => ({
+      id: `mpr_${rest.type}`,
+      ...rest,
+      base_url: rest.base_url ?? "",
+      secret_id: "sec_key",
+      api_key_last4: String(api_key).slice(-4),
+      allowed_project_ids: rest.allowed_project_ids ?? [],
+      credential_mode: rest.credential_mode ?? "substitute",
+      ...STAMPS,
+    })),
+    "GET /secrets": (c) => c.list(filterBy(state.secrets, c, "scope")),
+    "POST /secrets": (c) => {
+      const { value, ...rest } = c.body();
+      if (rest.type === "env" && !/^[A-Z_][A-Z0-9_]*$/.test(String(rest.env_name)))
+        return c.err(400, "INVALID_ARGUMENT");
       const sec = {
-        id: `sec_${b.name}`,
-        ...b,
-        env_name: b.env_name ?? "",
-        file_name: b.file_name ?? "",
-        description: b.description ?? "",
-        allowed_project_ids: b.allowed_project_ids ?? [],
-        last4: String(b.value).slice(-4),
-        created_by: "usr_1",
-        created_at: now,
-        updated_at: now,
+        id: `sec_${rest.name}`,
+        ...rest,
+        ...strFields(rest, "env_name file_name description"),
+        allowed_project_ids: rest.allowed_project_ids ?? [],
+        last4: last4(String(value)),
+        ...META,
       };
-      delete (sec as Record<string, unknown>).value;
       state.secrets.push(sec);
-      return json(route, 201, sec);
-    }
-    if (key === "GET /egress-rules") return json(route, 200, { items: state.rules });
-    if (key === "POST /egress-rules") {
-      const b = body();
-      const r = {
-        id: `egr_rule_${state.rules.length + 1}`,
-        domain: b.domain ?? "",
-        cidr: b.cidr ?? "",
-        ports: (b.ports as number[] | undefined) ?? [80, 443],
-        action: b.action,
-        project_id: b.project_id,
-        expires_at: b.expires_at,
-        description: b.description ?? "",
-        source: "manual",
-        private: String(b.cidr ?? "").startsWith("10."),
-        created_by: "usr_1",
-        created_at: now,
-      };
-      state.rules.push(r);
-      return json(route, 201, r);
-    }
-    const delRule = /^DELETE \/egress-rules\/([^/:]+)$/.exec(key);
-    if (delRule) {
-      state.rules = state.rules.filter((x) => x.id !== delRule[1]);
-      return route.fulfill({ status: 204 });
-    }
-    if (key === "GET /egress-presets") return json(route, 200, { items: state.presets });
-    const preset = /^PUT \/egress-presets\/([^/:]+)$/.exec(key);
-    if (preset) {
-      const p = state.presets.find((x) => x.key === preset[1])!;
-      p.enabled = Boolean(body().enabled);
-      return json(route, 200, { items: state.presets });
-    }
-    if (key === "GET /egress-rule-requests") {
-      const st = url.searchParams.get("status");
-      const items = state.requests.filter((x) => !st || x.status === st);
-      return json(route, 200, {
-        items,
-        ...(url.searchParams.get("include_total") === "true" ? { total: items.length } : {}),
-      });
-    }
-    const decide = /^POST \/egress-rule-requests\/([^/:]+):(approve|reject)$/.exec(key);
-    if (decide) {
-      const r = state.requests.find((x) => x.id === decide[1])!;
-      const b = body();
-      r.status = decide[2] === "approve" ? "approved" : "rejected";
-      r.decision_reason = (b.reason as string) ?? "";
-      return json(route, 200, r);
-    }
-    if (key === "GET /egress-blocks") {
-      const host = url.searchParams.get("host");
-      const items = [
-        {
-          id: "blk_1",
-          instance_id: "ins_bob-dev",
-          project_id: "prj_web",
-          host: "evil.example.net",
-          addr: "198.51.100.7",
-          port: 443,
-          reason: "domain_not_allowed",
-          count: 12,
-          first_seen_at: now,
-          last_seen_at: now,
-        },
-        {
-          id: "blk_2",
-          instance_id: "ins_bob-dev",
-          project_id: "prj_web",
-          host: "metadata.google.internal",
-          addr: "169.254.169.254",
-          port: 80,
-          reason: "address_not_allowed",
-          count: 1,
-          first_seen_at: now,
-          last_seen_at: now,
-        },
-      ].filter((b) => !host || b.host.includes(host));
-      return json(route, 200, { items });
-    }
-    if (key === "GET /targets") {
-      const project = url.searchParams.get("project_id");
-      const items = project
-        ? state.targets.filter((x) => x.visibility === "tenant" || x.project_ids.includes(project))
-        : state.targets;
-      return json(route, 200, { items });
-    }
-    if (key === "GET /sandbox-drivers") {
-      return json(route, 200, {
-        items: [
-          {
-            driver: "e2b",
-            hosting: ["self-hosted"],
-            capabilities: sandboxCapabilities("pause"),
-            limits: noLimits,
-            egress_modes: ["tunnel", "platform"],
-          },
-          {
-            driver: "opensandbox",
-            hosting: ["self-hosted"],
-            capabilities: { ...sandboxCapabilities("disk"), hosting: "self-hosted" },
-            limits: noLimits,
-            egress_modes: ["tunnel"],
-          },
-        ],
+      return c.created(sec);
+    },
+    "POST /egress-rules": createIn(state.rules, (b) => ({
+      id: `egr_rule_${state.rules.length + 1}`,
+      ...pick(b, "action project_id expires_at"),
+      ...strFields(b, "domain cidr description"),
+      ports: (b.ports as number[] | undefined) ?? [80, 443],
+      source: "manual",
+      private: String(b.cidr ?? "").startsWith("10."),
+      created_by: "usr_1",
+      created_at: NOW,
+    })),
+    "DELETE /egress-rules/{id}": removeById(state, "rules"),
+    "PUT /egress-presets/{key}": (c) => {
+      state.presets.find((x) => x.key === c.params[0])!.enabled = Boolean(c.body().enabled);
+      return c.list(state.presets);
+    },
+    "GET /egress-rule-requests": (c) =>
+      c.ok(paginate(filterBy(state.requests, c, "status"), c.url, { includeTotal: true })),
+    "POST /egress-rule-requests/{id}:(approve|reject)": (c) => {
+      const r = state.requests.find((x) => x.id === c.params[0])!;
+      return c.ok(
+        Object.assign(r, {
+          status: c.params[1] === "approve" ? "approved" : "rejected",
+          decision_reason: (c.body().reason as string) ?? "",
+        }),
+      );
+    },
+    "GET /egress-blocks": (c) =>
+      c.list(SEED_BLOCKS.filter((b) => !c.q("host") || b.host.includes(c.q("host")!))),
+
+    // Targets, sandbox/k8s credentials, nodes
+    "GET /targets": (c) => {
+      const project = c.q("project_id");
+      return c.list(
+        project
+          ? state.targets.filter(
+              (x) => x.visibility === "tenant" || x.project_ids.includes(project),
+            )
+          : state.targets,
+      );
+    },
+    "GET /sandbox-drivers": (c) =>
+      c.ok({
+        items: table(
+          "driver capabilities egress_modes",
+          [
+            ["e2b", sandboxCaps("pause"), ["tunnel", "platform"]],
+            ["opensandbox", sandboxCaps("disk"), ["tunnel"]],
+          ],
+          { hosting: ["self-hosted"], limits: noLimits },
+        ),
         relay_available: true,
         relay_selectable: true,
-      });
-    }
-    const sbCred = /^(GET|PUT|POST) \/targets\/([^/:]+)\/sandbox-credential(:verify)?$/.exec(key);
-    if (sbCred) {
-      const [, method, id, verify] = sbCred;
+      }),
+    "(GET|PUT|POST) /targets/{id}/sandbox-credential(:verify)?": (c) => {
+      const [, id, verify] = c.params;
       const x = state.targets.find((t) => t.id === id);
-      if (!x?.sandbox) return error(route, 404, "NOT_FOUND");
+      if (!x?.sandbox) return c.notFound();
       const sb = x.sandbox;
-      const view = () => ({ key_last4: sb.key_last4, check: sb.check, updated_at: now });
-      if (method === "GET" && !verify)
-        return sb.key_last4 ? json(route, 200, view()) : error(route, 404, "NOT_FOUND");
-      if (method === "POST" && verify) return json(route, 200, view());
-      const body = req.postDataJSON() as { api_key: string };
-      state.writes.push({ key, body: { api_key_last4: body.api_key.slice(-4) } });
-      const ok = body.api_key === "good-key";
+      const view = () => ({ key_last4: sb.key_last4, check: sb.check, updated_at: NOW });
+      if (c.method === "GET" && !verify) return sb.key_last4 ? c.ok(view()) : c.notFound();
+      if (c.method === "POST" && verify) return c.ok(view());
+      const { api_key } = c.rawBody<{ api_key: string }>();
+      c.record({ api_key_last4: last4(api_key) });
+      const ok = api_key === "good-key";
       const check = {
         ok,
         reachable: true,
         authorized: ok,
-        checked_at: now,
+        checked_at: NOW,
         ...(ok ? {} : { error: "401 unauthorized" }),
       };
-      if (sb.check?.ok === true && !ok) {
-        return json(route, 400, {
-          error: {
-            code: "INVALID_ARGUMENT",
-            message: "rejected",
-            request_id: "req_test",
-            details: { field: "api_key", check },
-          },
-        });
-      }
-      sb.key_last4 = body.api_key.slice(-4);
-      sb.check = check;
+      if (sb.check?.ok === true && !ok)
+        return c.err(400, "INVALID_ARGUMENT", { field: "api_key", check }, "rejected");
+      Object.assign(sb, { key_last4: last4(api_key), check });
       x.status = ok ? "ready" : "not_ready";
       if (ok && sb.driver === "e2b") {
         sb.templates = [
@@ -1962,26 +1574,20 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             memory_mb: 4096,
             status: "ready",
             error: "",
-            updated_at: now,
+            updated_at: NOW,
           },
         ];
       }
-      return json(route, 200, view());
-    }
-    const k8sCred = /^(GET|PUT|POST) \/targets\/([^/:]+)\/k8s-(credential|rbac)(:verify)?$/.exec(
-      key,
-    );
-    if (k8sCred) {
-      const [, method, id, what, verify] = k8sCred;
+      return c.ok(view());
+    },
+    "(GET|PUT|POST) /targets/{id}/k8s-(credential|rbac)(:verify)?": (c) => {
+      const [, id, what, verify] = c.params;
       if (what === "rbac")
-        return json(route, 200, {
-          manifest: "apiVersion: v1\nkind: Namespace\n# opengent-platform",
-        });
+        return c.ok({ manifest: "apiVersion: v1\nkind: Namespace\n# opengent-platform" });
       const stored = state.k8sCredentials[id!];
-      if (method === "GET" && !verify)
-        return stored ? json(route, 200, stored) : error(route, 404, "NOT_FOUND");
-      if (method === "POST" && verify) {
-        if (!stored) return error(route, 404, "NOT_FOUND");
+      if (c.method === "GET" && !verify) return stored ? c.ok(stored) : c.notFound();
+      if (c.method === "POST" && verify) {
+        if (!stored) return c.notFound();
         stored.check = {
           ...stored.check,
           ok: true,
@@ -1995,10 +1601,9 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             },
           ],
         };
-        return json(route, 200, stored);
+        return c.ok(stored);
       }
-      const b = body();
-      state.writes.push({ key, body: b });
+      const b = c.body();
       const cred = {
         kind: b.kind,
         api_server: b.api_server ?? "https://kubeconfig.example:6443",
@@ -2010,91 +1615,67 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           version: "v1.31.2",
           missing: ["create daemonsets.apps in opengent-system"],
           storage_classes: ["local-path"],
-          runtime_classes: [],
-          warnings: [],
-          checked_at: now,
+          ...emptyArrays("runtime_classes warnings"),
+          checked_at: NOW,
         },
-        updated_at: now,
+        updated_at: NOW,
       };
       if (stored?.check.ok === true)
-        return json(route, 400, {
-          error: {
-            code: "INVALID_ARGUMENT",
-            message: "rejected",
-            request_id: "req_test",
-            details: { field: "credential", check: cred.check },
-          },
-        });
+        return c.err(
+          400,
+          "INVALID_ARGUMENT",
+          { field: "credential", check: cred.check },
+          "rejected",
+        );
       state.k8sCredentials[id!] = cred;
-      return json(route, 200, cred);
-    }
-    if (key === "POST /targets") {
-      const body = req.postDataJSON() as {
-        name: string;
-        type: TargetRow["type"];
-        labels: Record<string, string>;
-        access_mode?: "agent" | "api";
-        sandbox?: Record<string, unknown>;
-      };
-      if (body.sandbox) state.writes.push({ key, body });
-      const x: TargetRow = {
-        id: `tgt_${body.name}`,
-        name: body.name,
-        type: body.type,
-        access_mode: body.access_mode ?? "agent",
-        visibility: "tenant",
-        project_ids: [],
-        min_sandbox_level: "standard",
-        labels: body.labels ?? {},
-        status: "pending",
-        nodes_total: 0,
-        nodes_ready: 0,
-        created_at: now,
-        ...(body.sandbox
+      return c.ok(cred);
+    },
+    "POST /targets": (c) => {
+      const b = c.rawBody();
+      const sb = b.sandbox as Rec | undefined;
+      if (sb) c.record(b);
+      const x = mkTarget({
+        id: `tgt_${b.name}`,
+        name: String(b.name),
+        type: b.type as TargetRow["type"],
+        access_mode: (b.access_mode as TargetRow["access_mode"]) ?? "agent",
+        labels: (b.labels as Record<string, string>) ?? {},
+        ...(sb
           ? {
               sandbox: {
-                region: "",
-                data_processor: "",
+                ...fill("", "region data_processor key_last4"),
                 platform_entry: "direct",
                 options: {},
-                capabilities: sandboxCapabilities(
-                  body.sandbox.driver === "opensandbox" ? "disk" : "pause",
-                ),
+                capabilities: sandboxCaps(sb.driver === "opensandbox" ? "disk" : "pause"),
                 limits: noLimits,
                 egress_mode: "tunnel",
-                egress_modes: body.sandbox.driver === "e2b" ? ["tunnel", "platform"] : ["tunnel"],
-                egress_pending: 0,
-                ...body.sandbox,
-                running_instances: 0,
-                key_last4: "",
-                relay_available: true,
-                instances_on_other_entry: 0,
+                egress_modes: sb.driver === "e2b" ? ["tunnel", "platform"] : ["tunnel"],
+                ...fill(0, "egress_pending running_instances instances_on_other_entry"),
+                ...sb,
                 platform_entry_migration: "keep_until_rebuild",
                 settings: { strict_account_checks: false, custom_images: true },
-                driver_offered: true,
-                platform_entry_editable: true,
-                relay_selectable: true,
+                ...fill(
+                  true,
+                  "relay_available driver_offered platform_entry_editable relay_selectable",
+                ),
               },
             }
           : {}),
-      };
+      });
       state.targets.push(x);
       state.nodes[x.id] = [];
-      return json(route, 201, x);
-    }
-    const egressTr = /^GET \/targets\/([^/:]+)\/egress-translation$/.exec(key);
-    if (egressTr) {
-      const x = state.targets.find((t) => t.id === egressTr[1]);
-      if (!x?.sandbox) return error(route, 404, "NOT_FOUND");
-      const supported = x.sandbox.driver === "e2b";
-      return json(route, 200, {
+      return c.created(x);
+    },
+    "GET /targets/{id}/egress-translation": onTarget((x, c) => {
+      if (!x.sandbox) return c.notFound();
+      const sup = x.sandbox.driver === "e2b";
+      return c.ok({
         egress_mode: x.sandbox.egress_mode ?? "tunnel",
-        supported,
-        platform_addresses: supported ? ["gw.opengent.test:8443", "gw.opengent.test:8444"] : [],
-        allow_domains: supported ? ["*.github.com", "github.com", "registry.npmjs.org"] : [],
-        deny_cidrs: [],
-        deny_domains: [],
-        losses: supported
+        supported: sup,
+        platform_addresses: sup ? ["gw.opengent.test:8443", "gw.opengent.test:8444"] : [],
+        allow_domains: sup ? ["*.github.com", "github.com", "registry.npmjs.org"] : [],
+        ...emptyArrays("deny_cidrs deny_domains"),
+        losses: sup
           ? [
               { code: "dns_resolver_open", dropped: false, rules: [] },
               { code: "port_unreachable", dropped: true, rules: ["git.example.com:22"] },
@@ -2102,977 +1683,532 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           : [],
         max_rules: 0,
       });
-    }
-    const tgt = /^(GET|PATCH|DELETE) \/targets\/([^/:]+)$/.exec(key);
-    if (tgt) {
-      const x = state.targets.find((t) => t.id === tgt[2]);
-      if (!x) return error(route, 404, "NOT_FOUND");
-      if (tgt[1] === "PATCH") {
-        const {
-          platform_entry,
-          platform_entry_migration,
-          egress_mode,
-          acknowledge_egress_losses,
-          sandbox_settings,
-          ...rest
-        } = req.postDataJSON() as Record<string, unknown>;
-        if (sandbox_settings !== undefined) {
-          state.writes.push({ key, body: { sandbox_settings } });
-          if (x.sandbox) {
-            x.sandbox.settings = {
-              ...(x.sandbox.settings as Record<string, unknown>),
-              ...(sandbox_settings as Record<string, unknown>),
-            };
-          }
-        }
-        if (platform_entry_migration !== undefined) {
-          state.writes.push({ key, body: { platform_entry_migration } });
-          if (x.sandbox) x.sandbox.platform_entry_migration = platform_entry_migration;
-        }
-        if (egress_mode !== undefined) {
-          state.writes.push({ key, body: { egress_mode, acknowledge_egress_losses } });
-          if (egress_mode === "platform" && acknowledge_egress_losses !== true) {
-            return error(route, 400, "INVALID_ARGUMENT");
-          }
-          if (x.sandbox) {
-            x.sandbox.egress_mode = egress_mode;
-            x.sandbox.capabilities = {
-              ...(x.sandbox.capabilities as Record<string, unknown>),
-              egress: egress_mode,
-            };
-          }
-        }
-        Object.assign(x, rest);
-        if (platform_entry && x.sandbox) x.sandbox.platform_entry = platform_entry;
+    }),
+    "GET /targets/{id}": onTarget(okItem),
+    "PATCH /targets/{id}": onTarget((x, c) => {
+      const {
+        platform_entry,
+        platform_entry_migration,
+        egress_mode,
+        acknowledge_egress_losses,
+        sandbox_settings,
+        ...rest
+      } = c.rawBody();
+      if (sandbox_settings !== undefined) {
+        c.record({ sandbox_settings });
+        if (x.sandbox)
+          x.sandbox.settings = { ...(x.sandbox.settings as Rec), ...(sandbox_settings as Rec) };
       }
-      if (tgt[1] === "DELETE") {
-        if ((state.nodes[x.id] ?? []).length > 0) return error(route, 409, "INVALID_STATE");
-        state.targets = state.targets.filter((t) => t !== x);
-        return route.fulfill({ status: 204 });
+      if (platform_entry_migration !== undefined) {
+        c.record({ platform_entry_migration });
+        if (x.sandbox) x.sandbox.platform_entry_migration = platform_entry_migration;
       }
-      return json(route, 200, x);
-    }
-    const vis = /^PUT \/targets\/([^/:]+)\/visibility$/.exec(key);
-    if (vis) {
-      const x = state.targets.find((t) => t.id === vis[1])!;
-      const body = req.postDataJSON() as { mode: TargetRow["visibility"]; project_ids?: string[] };
-      x.visibility = body.mode;
-      x.project_ids = body.mode === "projects" ? (body.project_ids ?? []) : [];
-      return json(route, 200, x);
-    }
-    const tok = /^POST \/targets\/([^/:]+)\/registration-tokens$/.exec(key);
-    if (tok) {
-      tokenIssued = true;
-      nodePolls = 0;
-      const targetType = state.targets.find((t) => t.id === tok[1])?.type;
-      if (targetType === "kubernetes") {
-        return json(route, 201, {
-          token: "ogn_test",
-          expires_at: "2099-01-01T00:00:00Z",
-          install_command: `(set +x; set -euo pipefail; umask 077; og_tmp=$(mktemp -d); trap 'rm -rf "$og_tmp"' EXIT; printf '%s' 'ogn_test' > "$og_tmp/token"; curl -fsSL --proto '=https' --proto-redir '=https' 'https://opengent.example.com/install/opengent-operator.tgz' -o "$og_tmp/opengent-operator.tgz"; helm upgrade --install opengent-operator "$og_tmp/opengent-operator.tgz" --namespace opengent-system --create-namespace --set-string platform.enrollAddr='opengent.example.com:8443' --set-string platform.hubAddr='opengent.example.com:8444' --set-string platform.serverName='opengent.example.com' --set-string platform.caFingerprint='abc123' --set-file registration.token="$og_tmp/token")`,
-        });
+      if (egress_mode !== undefined) {
+        c.record({ egress_mode, acknowledge_egress_losses });
+        if (egress_mode === "platform" && acknowledge_egress_losses !== true)
+          return c.err(400, "INVALID_ARGUMENT");
+        if (x.sandbox)
+          Object.assign(x.sandbox, {
+            egress_mode,
+            capabilities: { ...(x.sandbox.capabilities as Rec), egress: egress_mode },
+          });
       }
-      return json(route, 201, {
-        token: "ogn_test",
-        expires_at: "2099-01-01T00:00:00Z",
-        install_command: `(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%s' 'ogn_test' > "$og_token_file"; curl -fsSL --proto '=https' --proto-redir '=https' https://opengent.example.com/install/node.sh | sudo bash -s -- --url https://opengent.example.com --mode '${targetType === "ssh" ? "ssh" : "docker"}' --enroll opengent.example.com:8443 --hub opengent.example.com:8444 --server-name opengent.example.com --ca-fingerprint abc123 --token-file "$og_token_file")`,
-      });
-    }
-    const nodes = /^GET \/targets\/([^/:]+)\/nodes$/.exec(key);
-    if (nodes) {
-      const list = (state.nodes[nodes[1]!] ??= []);
+      Object.assign(x, rest);
+      if (platform_entry && x.sandbox) x.sandbox.platform_entry = platform_entry;
+      return c.ok(x);
+    }),
+    "DELETE /targets/{id}": onTarget((x, c) => {
+      if ((state.nodes[x.id] ?? []).length > 0) return c.err(409, "INVALID_STATE");
+      state.targets = state.targets.filter((t) => t !== x);
+      return c.noContent();
+    }),
+    "PUT /targets/{id}/visibility": onTarget((x, c) => {
+      const b = c.rawBody<{ mode: TargetRow["visibility"]; project_ids?: string[] }>();
+      return c.ok(
+        Object.assign(x, {
+          visibility: b.mode,
+          project_ids: b.mode === "projects" ? (b.project_ids ?? []) : [],
+        }),
+      );
+    }),
+    "POST /targets/{id}/registration-tokens": (c) => {
+      [tokenIssued, nodePolls] = [true, 0];
+      const targetType = state.targets.find((t) => t.id === c.params[0])?.type;
+      const install_command =
+        targetType === "kubernetes"
+          ? `(set +x; set -euo pipefail; umask 077; og_tmp=$(mktemp -d); trap 'rm -rf "$og_tmp"' EXIT; printf '%s' 'ogn_test' > "$og_tmp/token"; curl -fsSL --proto '=https' --proto-redir '=https' 'https://opengent.example.com/install/opengent-operator.tgz' -o "$og_tmp/opengent-operator.tgz"; helm upgrade --install opengent-operator "$og_tmp/opengent-operator.tgz" --namespace opengent-system --create-namespace --set-string platform.enrollAddr='opengent.example.com:8443' --set-string platform.hubAddr='opengent.example.com:8444' --set-string platform.serverName='opengent.example.com' --set-string platform.caFingerprint='abc123' --set-file registration.token="$og_tmp/token")`
+          : `(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%s' 'ogn_test' > "$og_token_file"; curl -fsSL --proto '=https' --proto-redir '=https' https://opengent.example.com/install/node.sh | sudo bash -s -- --url https://opengent.example.com --mode '${targetType === "ssh" ? "ssh" : "docker"}' --enroll opengent.example.com:8443 --hub opengent.example.com:8444 --server-name opengent.example.com --ca-fingerprint abc123 --token-file "$og_token_file")`;
+      return c.created({ token: "ogn_test", expires_at: "2099-01-01T00:00:00Z", install_command });
+    },
+    "GET /targets/{id}/nodes": (c) => {
+      const tid = c.params[0]!;
+      const list = (state.nodes[tid] ??= []);
       if (tokenIssued && list.length === 0 && ++nodePolls >= state.registerAfterPolls) {
-        const k8s = state.targets.find((t) => t.id === nodes[1])?.type === "kubernetes";
+        const k8s = state.targets.find((t) => t.id === tid)?.type === "kubernetes";
         list.push(
           makeNode("nod_new", {
             hostname: k8s ? "prod-cluster" : "fresh-host",
             status: "pending",
-            ...(k8s
-              ? {
-                  form_factor: "kubernetes",
-                  cluster: {
-                    version: "v1.36.2+k3s1",
-                    nodes: [
-                      {
-                        name: "k3s-a",
-                        ready: true,
-                        arch: "arm64",
-                        os_image: "Ubuntu 24.04",
-                        kernel: "6.8.0",
-                        container_runtime: "containerd://2.1",
-                        allocatable: { cpu_millis: 8000, memory_bytes: 32 * GiB, disk_bytes: 0 },
-                      },
-                      {
-                        name: "k3s-b",
-                        ready: false,
-                        arch: "arm64",
-                        os_image: "Ubuntu 24.04",
-                        kernel: "6.8.0",
-                        container_runtime: "containerd://2.1",
-                        allocatable: { cpu_millis: 4000, memory_bytes: 16 * GiB, disk_bytes: 0 },
-                      },
-                    ],
-                    storage_classes: [
-                      {
-                        name: "local-path",
-                        provisioner: "rancher.io/local-path",
-                        is_default: true,
-                        allow_expansion: false,
-                      },
-                    ],
-                    runtime_classes: [{ name: "gvisor", handler: "runsc" }],
-                  },
-                }
-              : {}),
+            ...(k8s ? { form_factor: "kubernetes", cluster: K8S_CLUSTER_INFO } : {}),
           }),
         );
       } else if (tokenIssued && list.length > 0 && list[0]!.status === "pending") {
         list[0]!.status = "ready";
-        const x = state.targets.find((t) => t.id === nodes[1]);
+        const x = state.targets.find((t) => t.id === tid);
         if (x) Object.assign(x, { status: "ready", nodes_total: 1, nodes_ready: 1 });
       }
-      return json(route, 200, { items: list });
-    }
-    const nodeOp =
-      /^(POST|DELETE) \/targets\/([^/:]+)\/nodes\/([^/:]+)(?::(cordon|uncordon|drain))?$/.exec(key);
-    if (nodeOp) {
-      const list = state.nodes[nodeOp[2]!] ?? [];
-      const n = list.find((x) => x.id === nodeOp[3]);
-      if (!n) return error(route, 404, "NOT_FOUND");
-      if (nodeOp[1] === "DELETE") {
-        state.nodes[nodeOp[2]!] = list.filter((x) => x !== n);
-        return route.fulfill({ status: 204 });
+      return c.list(list);
+    },
+    "(POST|DELETE) /targets/{tid}/nodes/{nid}(?::(cordon|uncordon|drain))?": (c) => {
+      const [, tid, nid, op] = c.params;
+      const list = state.nodes[tid!] ?? [];
+      const n = list.find((x) => x.id === nid);
+      if (!n) return c.notFound();
+      if (c.method === "DELETE") {
+        state.nodes[tid!] = list.filter((x) => x !== n);
+        return c.noContent();
       }
-      if (nodeOp[4] === "cordon") n.cordoned = true;
-      if (nodeOp[4] === "uncordon") n.cordoned = false;
-      if (nodeOp[4] === "drain") Object.assign(n, { cordoned: true, draining: true });
-      return json(route, 200, n);
-    }
-    const createGrant = /^POST \/instances\/([^/:]+)\/break-glass-grants$/.exec(key);
-    const grantRoute =
-      /^(GET|POST) \/break-glass-grants(?:\/([^/:]+)(?::(approve|deny|revoke|connect))?)?$/.exec(
-        key,
-      );
-    if (createGrant || grantRoute) {
-      const tenantHeader = req.headers()["x-opengent-tenant"];
-      if (tenantHeader !== acme.id && tenantHeader !== acme.slug) {
-        return error(route, 404, "NOT_FOUND");
-      }
-      if (createGrant) {
-        const instance = state.instances.find((item) => item.id === createGrant[1]);
-        if (!instance) return error(route, 404, "NOT_FOUND");
-        const request = body() as components["schemas"]["CreateBreakGlassGrantRequest"];
-        const approvalMode = state.securityPolicy.break_glass_approval ?? "notify";
-        const createdAt = new Date().toISOString();
-        const duration = request.duration_minutes ?? 60;
-        const grant: components["schemas"]["BreakGlassGrant"] = {
-          id: `bgg_${state.breakGlassGrants.length + 1}`,
-          kind: "break_glass",
-          instance_id: instance.id,
-          project_id: instance.project_id,
-          owner_id: instance.owner_id,
-          requester_id: "usr_1",
-          reason: request.reason,
-          duration_minutes: duration,
-          include_filesystem: request.include_filesystem ?? false,
-          approval_mode: approvalMode,
-          status: approvalMode === "notify" ? "active" : "pending",
-          created_at: createdAt,
-          ...(approvalMode === "notify"
-            ? {
-                activated_at: createdAt,
-                expires_at: new Date(Date.now() + duration * 60_000).toISOString(),
-              }
-            : { approval_deadline: new Date(Date.now() + 30 * 60_000).toISOString() }),
-        };
-        state.breakGlassGrants.unshift(grant);
-        return json(route, 201, grant);
-      }
-      if (key === "GET /break-glass-grants") {
-        const instanceId = url.searchParams.get("instance_id");
-        return json(route, 200, {
-          items: state.breakGlassGrants.filter(
-            (grant) => !instanceId || grant.instance_id === instanceId,
-          ),
-        });
-      }
-      const grant = state.breakGlassGrants.find((item) => item.id === grantRoute?.[2]);
-      if (!grant) return error(route, 404, "NOT_FOUND");
-      if (method === "GET") return json(route, 200, grant);
-      const action = grantRoute?.[3];
-      state.writes.push({ key, body: undefined });
-      if (action === "connect") {
-        if (grant.status !== "active") return error(route, 409, "INVALID_STATE");
-        if (grant.requester_id !== "usr_1") return error(route, 403, "PERMISSION_DENIED");
-        return json(route, 200, {
-          environment_url: `https://${grant.instance_id}.example.com`,
-          pairing_url: `https://${grant.instance_id}.example.com/#pairing=test`,
-          pairing_credential: "test-only-readonly-pairing",
-          expires_at: new Date(Date.now() + 60_000).toISOString(),
-        } satisfies components["schemas"]["ConnectResponse"]);
-      }
-      if (action === "approve" || action === "deny") {
-        if (grant.status !== "pending") return error(route, 409, "INVALID_STATE");
-        if (grant.owner_id !== "usr_1") return error(route, 403, "PERMISSION_DENIED");
-        grant.status = action === "approve" ? "active" : "denied";
-        grant.decided_by = "usr_1";
-        grant.decided_at = new Date().toISOString();
-        delete grant.approval_deadline;
-        if (action === "approve") {
-          grant.activated_at = grant.decided_at;
-          grant.expires_at = new Date(Date.now() + grant.duration_minutes * 60_000).toISOString();
-        }
-      }
-      if (action === "revoke") {
-        if (grant.status !== "pending" && grant.status !== "active") {
-          return error(route, 409, "INVALID_STATE");
-        }
-        grant.status = "revoked";
-        grant.revoked_by = "usr_1";
-        grant.revoked_at = new Date().toISOString();
-      }
-      return json(route, 200, grant);
-    }
-    if (key === "GET /instance-stats") {
+      if (op === "cordon") n.cordoned = true;
+      if (op === "uncordon") n.cordoned = false;
+      if (op === "drain") Object.assign(n, { cordoned: true, draining: true });
+      return c.ok(n);
+    },
+
+    // Break-glass, instances, snapshots, operations
+    "POST /instances/{id}/break-glass-grants": handleBreakGlass,
+    "(GET|POST) /break-glass-grants(?:/{id}(?::(approve|deny|revoke|connect))?)?": handleBreakGlass,
+    "GET /instance-stats": (c) => {
       const byState: Record<string, number> = {};
       for (const i of state.instances) byState[i.state] = (byState[i.state] ?? 0) + 1;
-      return json(route, 200, { total: state.instances.length, by_state: byState });
-    }
-    if (key === "GET /instances") {
-      const q = url.searchParams;
-      const states = q.getAll("state");
-      const items = state.instances.filter(
+      return c.ok({ total: state.instances.length, by_state: byState });
+    },
+    "GET /instances": (c) => {
+      const states = c.qAll("state");
+      const cid = c.q("custom_image_id");
+      const items = filterBy(state.instances, c, "project_id owner_id target_id").filter(
         (i) =>
-          (!q.get("project_id") || i.project_id === q.get("project_id")) &&
           (states.length === 0 || states.includes(i.state)) &&
-          (!q.get("owner_id") || i.owner_id === q.get("owner_id")) &&
-          (!q.get("target_id") || i.target_id === q.get("target_id")) &&
-          (!q.get("custom_image_id") ||
-            i.custom_image_id === q.get("custom_image_id") ||
-            i.pending_image?.custom_image_id === q.get("custom_image_id")) &&
-          (!q.get("q") || i.name.toLowerCase().includes(q.get("q")!.toLowerCase())),
+          (!cid || i.custom_image_id === cid || i.pending_image?.custom_image_id === cid) &&
+          matchesQuery(c.q("q"), i.name),
       );
-      const size = Number(q.get("page_size") ?? items.length);
-      const offset = Number(q.get("page_token")?.replace("off_", "") ?? 0);
-      const next = size > 0 && offset + size < items.length ? `off_${offset + size}` : undefined;
-      return json(route, 200, {
-        items: size > 0 ? items.slice(offset, offset + size) : items,
-        ...(next ? { next_page_token: next } : {}),
-      });
-    }
-    const snaps = /^(GET|DELETE) \/instances\/([^/:]+)\/snapshots(?:\/([^/:]+))?$/.exec(key);
-    if (snaps) {
-      const list = state.snapshots[snaps[2]!] ?? [];
-      if (snaps[1] === "GET") return json(route, 200, { items: list });
-      state.snapshots[snaps[2]!] = list.filter((x) => x.id !== snaps[3]);
-      return route.fulfill({ status: 204 });
-    }
-    const getInst = /^GET \/instances\/([^/:]+)$/.exec(key);
-    if (getInst) {
-      const i = state.instances.find((x) => x.id === getInst[1]);
-      return i ? json(route, 200, i) : error(route, 404, "NOT_FOUND");
-    }
-    const instAct = /^(POST|DELETE) \/instances\/([^/:]+)(?::([a-z-]+))?$/.exec(key);
-    if (instAct) {
-      const i = state.instances.find((x) => x.id === instAct[2]);
-      if (!i) return error(route, 404, "NOT_FOUND");
-      if (instAct[1] === "POST" && req.postData())
-        state.writes.push({ key, body: req.postDataJSON() });
+      return c.ok(paginate(items, c.url, { fallbackSize: items.length }));
+    },
+    "(GET|DELETE) /instances/{id}/snapshots(?:/{sid})?": (c) => {
+      const list = state.snapshots[c.params[1]!] ?? [];
+      if (c.method === "GET") return c.list(list);
+      state.snapshots[c.params[1]!] = list.filter((x) => x.id !== c.params[2]);
+      return c.noContent();
+    },
+    "GET /instances/{id}": onInst(okItem),
+    "(POST|DELETE) /instances/{id}(?::([a-z-]+))?": itemOf(
+      () => state.instances,
+      (i, c) => i.id === c.params[1],
+    )((i, c) => {
+      if (c.method === "POST" && c.req.postData()) c.record(c.req.postDataJSON());
       const action =
-        instAct[1] === "DELETE"
-          ? url.searchParams.get("force") === "true"
-            ? "purge"
-            : "delete"
-          : instAct[3]!;
+        c.method === "DELETE" ? (c.q("force") === "true" ? "purge" : "delete") : c.params[2]!;
       if (action === "upgrade") {
-        const b = req.postDataJSON() as { runtime_version_id?: string };
+        const b = c.rawBody<{ runtime_version_id?: string }>();
         i.pending_runtime_version_id =
           b.runtime_version_id ?? String(state.runtimes.find((rt) => rt.is_default)?.id);
-        if (i.state !== "running") return json(route, 200, { instance: i });
+        if (i.state !== "running") return c.ok({ instance: i });
         i.state = "restarting";
-        const op = {
-          id: `op_${operations.size + 1}`,
-          instance_id: i.id,
-          type: "restart",
-          polls: 0,
-        };
-        operations.set(op.id, op);
-        return json(route, 202, {
-          instance: i,
-          operation: { ...op, status: "running", created_at: now },
-        });
+        return c.accepted(startOp(i, "restart", false));
       }
-      if (action === "pin" || action === "unpin") {
-        i.pinned = action === "pin";
-        return json(route, 200, i);
-      }
+      if (action === "pin" || action === "unpin")
+        return c.ok(Object.assign(i, { pinned: action === "pin" }));
       if (action === "purge") {
         state.instances = state.instances.filter((x) => x !== i);
-        return route.fulfill({ status: 202, contentType: "application/json", body: "{}" });
+        return c.accepted({});
       }
-      if (action === "delete") {
-        i.state = "delete_pending";
-        i.delete_after = new Date(Date.now() + 24 * 3600_000).toISOString();
-      } else if (ACTION_RESULT[action]) {
-        i.state = ACTION_RESULT[action];
-      }
-      const op = { id: `op_${operations.size + 1}`, instance_id: i.id, type: action, polls: 0 };
-      operations.set(op.id, op);
-      return json(route, 202, {
-        instance: i,
-        operation: { ...op, status: "running", error_code: "", error_message: "", created_at: now },
-      });
-    }
-    const getOp = /^GET \/operations\/([^/:]+)$/.exec(key);
-    if (getOp) {
-      const op = operations.get(getOp[1]!);
-      if (!op) return error(route, 404, "NOT_FOUND");
+      if (action === "delete")
+        Object.assign(i, { state: "delete_pending", delete_after: inMs(24 * 3600_000) });
+      else if (ACTION_RESULT[action]) i.state = ACTION_RESULT[action];
+      return c.accepted(startOp(i, action));
+    }),
+    "GET /operations/{id}": (c) => {
+      const op = operations.get(c.params[0]!);
+      if (!op) return c.notFound();
       op.polls++;
-      const instance = state.instances.find((i) => i.id === op.instance_id);
-      if (instance?.pending_runtime_version_id && op.type === "restart") {
-        instance.runtime_version_id = instance.pending_runtime_version_id;
-        instance.pending_runtime_version_id = undefined;
-        instance.state = "running";
+      const inst = state.instances.find((i) => i.id === op.instance_id);
+      if (inst?.pending_runtime_version_id && op.type === "restart") {
+        Object.assign(inst, {
+          runtime_version_id: inst.pending_runtime_version_id,
+          pending_runtime_version_id: undefined,
+          state: "running",
+        });
       }
-      return json(route, 200, {
-        id: op.id,
-        instance_id: op.instance_id,
-        type: op.type,
+      return c.ok({
+        ...pick(op, "id instance_id type"),
         status: op.polls >= 1 ? "succeeded" : "running",
-        error_code: "",
-        error_message: "",
-        created_at: now,
+        ...fill("", "error_code error_message"),
+        created_at: NOW,
       });
-    }
-    if (key === "GET /projects") {
-      const all = opts.persona === "superAdmin" || opts.persona === "tenantAdmin";
-      const visible = all ? state.projects : state.projects.filter((p) => p.my_role);
-      return json(route, 200, {
-        items: req.headers()["x-opengent-tenant"] === "globex" ? [] : visible,
+    },
+
+    // Projects, members, invitations
+    "GET /projects": (c) =>
+      c.list(
+        c.tenant === "globex"
+          ? []
+          : isTenantOrSuper
+            ? state.projects
+            : state.projects.filter((p) => p.my_role),
+      ),
+    "POST /projects": (c) => {
+      const b = c.rawBody<{ name: string; slug: string; description: string }>();
+      if (state.projects.some((p) => p.slug === b.slug)) return c.err(409, "CONFLICT");
+      const p = Object.assign(mkProject(`prj_${b.slug}`, b.slug, b.name, 0, 0), {
+        description: b.description,
       });
-    }
-    if (key === "POST /projects") {
-      const body = req.postDataJSON() as { name: string; slug: string; description: string };
-      if (state.projects.some((p) => p.slug === body.slug)) return error(route, 409, "CONFLICT");
-      const p: ProjectRow = {
-        id: `prj_${body.slug}`,
-        ...body,
-        status: "active",
-        created_at: now,
-        member_count: 0,
-        instance_count: 0,
-      };
       state.projects.push(p);
       state.projectMembers[p.id] = [];
-      return json(route, 201, p);
-    }
-    const proj = /^(GET|PATCH|DELETE) \/projects\/([^/:]+)$/.exec(key);
-    if (proj) {
-      const p = state.projects.find((x) => x.id === proj[2]);
-      if (!p) return error(route, 404, "NOT_FOUND");
-      if (proj[1] === "PATCH") Object.assign(p, req.postDataJSON());
-      if (proj[1] === "DELETE") {
-        state.projects = state.projects.filter((x) => x !== p);
-        return route.fulfill({ status: 204 });
-      }
-      return json(route, 200, p);
-    }
-    const arch = /^POST \/projects\/([^/:]+):(archive|unarchive)$/.exec(key);
-    if (arch) {
-      const p = state.projects.find((x) => x.id === arch[1]);
-      if (!p) return error(route, 404, "NOT_FOUND");
-      p.status = arch[2] === "archive" ? "archived" : "active";
-      return json(route, 200, p);
-    }
-    const pm = /^(GET|POST) \/projects\/([^/:]+)\/members$/.exec(key);
-    if (pm) {
-      const list = state.projectMembers[pm[2]!] ?? [];
-      if (pm[1] === "GET") {
-        const mq = (url.searchParams.get("q") ?? "").toLowerCase();
-        return json(route, 200, {
-          items: list.filter(
-            (m) =>
-              !mq ||
-              m.email.toLowerCase().includes(mq) ||
-              (m.name ?? "").toLowerCase().includes(mq),
-          ),
-        });
-      }
-      const body = req.postDataJSON() as { user_id: string; role: ProjectMemberRow["role"] };
-      const m = state.members.find((x) => x.user_id === body.user_id)!;
-      const row = {
-        user_id: m.user_id,
-        email: m.email,
-        name: m.name,
-        role: body.role,
-        added_at: now,
+      return c.created(p);
+    },
+    "GET /projects/{id}": onProj(okItem),
+    "PATCH /projects/{id}": onProj((p, c) => c.ok(Object.assign(p, c.rawBody()))),
+    "DELETE /projects/{id}": removeById(state, "projects", true),
+    "POST /projects/{id}:(archive|unarchive)": onProj((p, c) =>
+      c.ok(Object.assign(p, { status: c.params[1] === "archive" ? "archived" : "active" })),
+    ),
+    "GET /projects/{id}/members": (c) =>
+      c.list(
+        (state.projectMembers[c.params[0]!] ?? []).filter((m) =>
+          matchesQuery(c.q("q"), m.email, m.name),
+        ),
+      ),
+    "POST /projects/{id}/members": (c) => {
+      const b = c.rawBody<{ user_id: string; role: ProjectMemberRow["role"] }>();
+      const m = state.members.find((x) => x.user_id === b.user_id)!;
+      const row: ProjectMemberRow = {
+        ...pick(m, "user_id email name"),
+        role: b.role,
+        added_at: NOW,
       };
-      list.push(row);
-      state.projectMembers[pm[2]!] = list;
-      return json(route, 201, row);
-    }
-    const pmu = /^(PATCH|DELETE) \/projects\/([^/:]+)\/members\/([^/:]+)$/.exec(key);
-    if (pmu) {
-      const list = state.projectMembers[pmu[2]!] ?? [];
-      if (pmu[1] === "DELETE")
-        state.projectMembers[pmu[2]!] = list.filter((x) => x.user_id !== pmu[3]);
+      (state.projectMembers[c.params[0]!] ??= []).push(row);
+      return c.created(row);
+    },
+    "(PATCH|DELETE) /projects/{id}/members/{uid}": (c) => {
+      const [, pid, uid] = c.params;
+      const list = state.projectMembers[pid!] ?? [];
+      if (c.method === "DELETE") state.projectMembers[pid!] = list.filter((x) => x.user_id !== uid);
       else
         Object.assign(
-          list.find((x) => x.user_id === pmu[3])!,
-          req.postDataJSON(),
+          list.find((x) => x.user_id === uid)!,
+          c.rawBody(),
         );
-      return route.fulfill({ status: 204 });
-    }
-    const tm = /^(GET|POST) \/tenants\/acme\/members$/.exec(key);
-    if (tm) {
-      if (tm[1] === "GET") {
-        const mq = (url.searchParams.get("q") ?? "").toLowerCase();
-        const ids = url.searchParams.getAll("user_id");
-        return json(route, 200, {
-          items: state.members.filter(
-            (m) =>
-              (ids.length === 0 || ids.includes(m.user_id)) &&
-              (!mq ||
-                m.email.toLowerCase().includes(mq) ||
-                (m.name ?? "").toLowerCase().includes(mq)),
-          ),
-        });
-      }
-      const body = req.postDataJSON() as { email: string; role: string; project_ids: string[] };
+      return c.noContent();
+    },
+    "GET /tenants/acme/members": (c) => {
+      const ids = c.qAll("user_id");
+      return c.list(
+        state.members.filter(
+          (m) =>
+            (ids.length === 0 || ids.includes(m.user_id)) &&
+            matchesQuery(c.q("q"), m.email, m.name),
+        ),
+      );
+    },
+    "POST /tenants/acme/members": (c) => {
       const inv = {
         id: `inv_${state.invitations.length + 2}`,
-        email: body.email,
-        role: body.role,
-        project_ids: body.project_ids,
+        ...c.rawBody<{ email: string; role: string; project_ids: string[] }>(),
         expires_at: "2099-01-01T00:00:00Z",
-        created_at: now,
+        created_at: NOW,
       };
       state.invitations.push(inv);
-      return json(route, 201, {
-        status: "invited",
-        invitation: inv,
-        email_sent: false,
-      });
-    }
-    const tmu = /^PATCH \/tenants\/acme\/members\/([^/:]+)$/.exec(key);
-    if (tmu) {
-      const m = state.members.find((x) => x.user_id === tmu[1])!;
-      Object.assign(m, req.postDataJSON());
-      return json(route, 200, m);
-    }
-    if (key === "GET /tenants/acme/invitations")
-      return json(route, 200, { items: state.invitations });
-    const inv = /^DELETE \/tenants\/acme\/invitations\/([^/:]+)$/.exec(key);
-    if (inv) {
-      state.invitations = state.invitations.filter((x) => x.id !== inv[1]);
-      return route.fulfill({ status: 204 });
-    }
-    const platform = platformRoute(key, url, state, body, now);
-    if (platform) return json(route, platform.status, platform.body);
-    return error(route, 404, "NOT_FOUND");
-  });
-  return state;
-}
-
-function platformRoute(
-  key: string,
-  url: URL,
-  state: MockState,
-  body: () => Record<string, unknown>,
-  now: string,
-): { status: number; body: unknown } | undefined {
-  const ok = (b: unknown, status = 200) => ({ status, body: b });
-  const invalidState = () =>
-    ok({ error: { code: "INVALID_STATE", message: "verification required" } }, 409);
-  if (key === "GET /signup-requests")
-    return ok({
-      items: state.signupRequests.filter(
-        (r) => !url.searchParams.get("status") || r.status === url.searchParams.get("status"),
+      return c.created({ status: "invited", invitation: inv, email_sent: false });
+    },
+    "PATCH /tenants/acme/members/{uid}": (c) =>
+      c.ok(
+        Object.assign(
+          state.members.find((x) => x.user_id === c.params[0])!,
+          c.rawBody(),
+        ),
       ),
-    });
-  const signupAction = /^POST \/signup-requests\/([^/:]+):(approve|reject)$/.exec(key);
-  if (signupAction) {
-    const b = body();
-    const request = state.signupRequests.find((r) => r.id === signupAction[1])!;
-    request.status = signupAction[2] === "approve" ? "approved" : "rejected";
-    request.reject_reason = typeof b?.reason === "string" ? b.reason : undefined;
-    request.decided_at = now;
-    return ok(request);
-  }
-  const available = /^GET \/tenants\/([^/:]+)\/available-plans$/.exec(key);
-  if (available) return ok({ items: state.plans.filter((p) => p.self_service) });
-  const changePlan = /^POST \/tenants\/([^/:]+):change-plan$/.exec(key);
-  if (changePlan) {
-    const tenant = state.tenants.find((t) => t.id === changePlan[1] || t.slug === changePlan[1])!;
-    tenant.plan_id = body().plan_id;
-    return ok(tenant);
-  }
-  const reports = /^GET \/runtimes\/([^/:]+)\/verifications$/.exec(key);
-  if (reports) {
-    const runtime = state.runtimes.find((r) => r.version === reports[1])!;
-    return ok({
-      items: state.runtimeVerifications.filter((r) => r.runtime_version_id === runtime.id),
-    });
-  }
-  const verify = /^POST \/runtimes\/([^/:]+):verify$/.exec(key);
-  if (verify) {
-    body();
-    const runtime = state.runtimes.find((r) => r.version === verify[1])!;
-    const report: components["schemas"]["RuntimeVerification"] = {
-      id: `rvf_${state.runtimeVerifications.length + 1}`,
-      runtime_version_id: String(runtime.id),
-      status: state.runtimeVerificationStatus,
-      tenant_id: "tnt_acme",
-      report: {
-        checks: [
-          {
-            name: "t3",
-            status: state.runtimeVerificationStatus === "passed" ? "pass" : "fail",
-            detail: "0.0.47",
-          },
-          { name: "codex", status: "skip", detail: "not installed" },
-        ],
-        duration_ms: 1200,
-      },
-      error: "",
-      created_by: "usr_1",
-      created_at: now,
-      updated_at: now,
-      finished_at: now,
-    };
-    state.runtimeVerifications.unshift(report);
-    runtime.latest_verification = { id: report.id, status: report.status };
-    return ok(report, 202);
-  }
-  if (key === "POST /tenants") {
-    const b = body();
-    const t = {
-      id: `tnt_${b.slug}`,
-      slug: b.slug,
-      name: b.name,
-      status: "active",
-      plan_id: b.plan_id ?? "pln_default",
-      default_locale: b.default_locale,
-      default_timezone: b.default_timezone,
-      quota_overrides: {},
-      quotas: {},
-      branding: {},
-      security_policy: { min_sandbox_level: "standard", allow_member_capabilities: true },
-      created_at: now,
-    };
-    state.tenants.push(t);
-    const admin = b.admin as { email: string };
-    return ok(
-      {
+    "DELETE /tenants/acme/invitations/{id}": removeById(state, "invitations"),
+
+    // Platform administration
+    "GET /signup-requests": (c) => c.list(filterBy(state.signupRequests, c, "status")),
+    "POST /signup-requests/{id}:(approve|reject)": (c) => {
+      const b = c.body();
+      const req = state.signupRequests.find((r) => r.id === c.params[0])!;
+      return c.ok(
+        Object.assign(req, {
+          status: c.params[1] === "approve" ? "approved" : "rejected",
+          reject_reason: typeof b?.reason === "string" ? b.reason : undefined,
+          decided_at: NOW,
+        }),
+      );
+    },
+    "GET /tenants/{id}/available-plans": (c) => c.list(state.plans.filter((p) => p.self_service)),
+    "POST /tenants/{id}:change-plan": onTenant((t, c) =>
+      c.ok(Object.assign(t, { plan_id: c.body().plan_id })),
+    ),
+    "GET /runtimes/{v}/verifications": onRuntime((rt, c) =>
+      c.list(state.runtimeVerifications.filter((r) => r.runtime_version_id === rt.id)),
+    ),
+    "POST /runtimes/{v}:verify": onRuntime((rt, c) => {
+      c.body();
+      const report: S["RuntimeVerification"] = {
+        id: `rvf_${state.runtimeVerifications.length + 1}`,
+        runtime_version_id: String(rt.id),
+        status: state.runtimeVerificationStatus,
+        tenant_id: "tnt_acme",
+        report: {
+          checks: [
+            {
+              name: "t3",
+              status: state.runtimeVerificationStatus === "passed" ? "pass" : "fail",
+              detail: "0.0.47",
+            },
+            { name: "codex", status: "skip", detail: "not installed" },
+          ],
+          duration_ms: 1200,
+        },
+        error: "",
+        ...META,
+        finished_at: NOW,
+      };
+      state.runtimeVerifications.unshift(report);
+      rt.latest_verification = { id: report.id, status: report.status };
+      return c.accepted(report);
+    }),
+    "POST /tenants": (c) => {
+      const b = c.body();
+      const t = tenantRow(
+        { id: `tnt_${b.slug}`, slug: String(b.slug), name: String(b.name), status: "active" },
+        {
+          plan_id: b.plan_id ?? "pln_default",
+          default_locale: b.default_locale,
+          default_timezone: b.default_timezone,
+          security_policy: { min_sandbox_level: "standard", allow_member_capabilities: true },
+        },
+      );
+      state.tenants.push(t);
+      return c.created({
         tenant: t,
         admin: {
           user_id: "usr_new",
-          email: admin.email,
+          email: (b.admin as { email: string }).email,
           created: true,
           initial_password: "Init-Pass-123",
         },
         default_project_id: "prj_default",
-      },
-      201,
-    );
-  }
-  const tenantDelete = /^POST \/tenants\/([^/:]+):(delete|restore)$/.exec(key);
-  if (tenantDelete) {
-    const row = state.tenants.find((t) => t.id === tenantDelete[1] || t.slug === tenantDelete[1])!;
-    const b = body();
-    if (tenantDelete[2] === "delete") {
-      if (b.confirm_slug !== row.slug)
-        return { status: 400, body: { error: { code: "VALIDATION_FAILED" } } };
-      row.previous_status = row.status;
-      row.status = "deleting";
-      row.delete_after = "2026-11-18T08:00:00Z";
-    } else {
-      row.status = row.previous_status ?? "active";
-      delete row.delete_after;
-    }
-    return ok(row);
-  }
-  if (key === "GET /runtime-rollouts") return ok({ items: state.rollouts });
-  if (key === "POST /runtime-rollouts") {
-    const b = body() as components["schemas"]["CreateRuntimeRolloutRequest"];
-    const runtime = state.runtimes.find((r) => r.id === b.runtime_version_id);
-    if (
-      state.runtimeGate &&
-      (!b.force || !b.reason?.trim()) &&
-      (runtime?.latest_verification as { status?: string } | undefined)?.status !== "passed"
-    )
-      return invalidState();
-    const rollout = {
-      ...b,
-      canary_percent: b.strategy === "canary" ? (b.canary_percent ?? 100) : 100,
-      failure_threshold_percent: b.failure_threshold_percent ?? 20,
-      id: `rrl_${state.rollouts.length + 1}`,
-      status: "active" as const,
-      pause_reason: "",
-      created_by: "usr_1",
-      created_at: now,
-      updated_at: now,
-      progress: { pending: 2, upgrading: 0, applied: 0, failed: 0, remaining_eligible: 3 },
-    };
-    state.rollouts.unshift(rollout);
-    for (const rt of state.runtimes) rt.is_default = rt.id === b.runtime_version_id;
-    return ok(rollout, 201);
-  }
-  const rolloutAction = /^POST \/runtime-rollouts\/([^/:]+):(pause|resume|cancel|promote)$/.exec(
-    key,
-  );
-  if (rolloutAction) {
-    const rollout = state.rollouts.find((r) => r.id === rolloutAction[1])!;
-    const b = body();
-    if (rolloutAction[2] === "promote") rollout.canary_percent = Number(b.canary_percent);
-    else {
-      rollout.status =
-        rolloutAction[2] === "pause"
-          ? "paused"
-          : rolloutAction[2] === "resume"
-            ? "active"
-            : "cancelled";
-      rollout.pause_reason = rollout.status === "paused" ? "manual" : "";
-    }
-    return ok(rollout);
-  }
-  const tenantAction = /^POST \/tenants\/([^/:]+):(suspend|resume)$/.exec(key);
-  if (tenantAction) {
-    body();
-    const t = state.tenants.find((x) => x.slug === tenantAction[1] || x.id === tenantAction[1])!;
-    t.status = tenantAction[2] === "suspend" ? "suspended" : "active";
-    return ok(t);
-  }
-  const setPlan = /^PUT \/tenants\/([^/:]+)\/plan$/.exec(key);
-  if (setPlan) {
-    const b = body();
-    const t = state.tenants.find((x) => x.slug === setPlan[1] || x.id === setPlan[1])!;
-    Object.assign(t, b);
-    return ok(t);
-  }
-  if (key === "GET /plans") return ok({ items: state.plans });
-  const plan = /^PATCH \/plans\/([^/:]+)$/.exec(key);
-  if (plan) {
-    const p = state.plans.find((x) => x.id === plan[1])!;
-    Object.assign(p, body());
-    return ok(p);
-  }
-  if (key === "GET /runtimes") return ok({ items: state.runtimes });
-  if (key === "POST /runtimes") {
-    const b = body();
-    const r = {
-      id: `rtv_${state.runtimes.length + 1}`,
-      agent_constraints: {},
-      features: [],
-      ...b,
-      status: "testing",
-      is_default: false,
-      blocked_reason: "",
-      created_at: now,
-    };
-    state.runtimes.push(r);
-    return ok(r, 201);
-  }
-  const rt = /^POST \/runtimes\/([^/:]+):(publish|set-default|deprecate|block)$/.exec(key);
-  if (rt) {
-    const b = body();
-    const r = state.runtimes.find((x) => x.version === rt[1])!;
-    if (rt[2] === "set-default") {
-      if (
-        state.runtimeGate &&
-        (!b.force || typeof b.reason !== "string" || !b.reason.trim()) &&
-        (r.latest_verification as { status?: string } | undefined)?.status !== "passed"
-      )
-        return invalidState();
-      for (const x of state.runtimes) x.is_default = x === r;
-    } else {
-      r.status = { publish: "published", deprecate: "deprecated", block: "blocked" }[rt[2]!];
-      if (rt[2] === "block") r.blocked_reason = b?.reason ?? "";
-    }
-    return ok(r);
-  }
-  const agent = /^PATCH \/agents\/([^/:]+)$/.exec(key);
-  if (agent) return ok({ key: agent[1], ...body() });
-  if (key === "POST /agents/claude-code/versions") {
-    const b = body();
-    const v = {
-      id: `agv_${state.agentVersions.length + 1}`,
-      agent_key: "claude-code",
-      compatible_runtime: "",
-      ...b,
-      status: "testing",
-      blocked_reason: "",
-      created_at: now,
-    };
-    state.agentVersions.unshift(v);
-    return ok(v, 201);
-  }
-  const av =
-    /^POST \/agents\/claude-code\/versions\/([^/:]+):(verify|publish|deprecate|block)$/.exec(key);
-  if (av) {
-    const b = body();
-    const v = state.agentVersions.find((x) => x.version === av[1] || x.id === av[1])!;
-    v.status = {
-      verify: "verified",
-      publish: "published",
-      deprecate: "deprecated",
-      block: "blocked",
-    }[av[2]!];
-    if (av[2] === "publish") v.channel = b?.channel;
-    if (av[2] === "block") v.blocked_reason = b?.reason ?? "";
-    return ok(v);
-  }
-  if (key === "GET /platform/overview") {
-    const days = Number(url.searchParams.get("days") ?? "7");
-    const byState: Record<string, number> = {};
-    let runningCpu = 0;
-    let runningMem = 0;
-    for (const inst of state.instances) {
-      if (inst.state === "purged") continue;
-      byState[inst.state] = (byState[inst.state] ?? 0) + 1;
-      if (inst.state === "running") {
-        runningCpu += inst.resources.cpu_millis;
-        runningMem += inst.resources.memory_bytes;
+      });
+    },
+    "POST /tenants/{id}:(delete|restore)": onTenant((row, c) => {
+      const b = c.body();
+      if (c.params[1] === "delete") {
+        if (b.confirm_slug !== row.slug) return c.err(400, "VALIDATION_FAILED");
+        Object.assign(row, {
+          previous_status: row.status,
+          status: "deleting",
+          delete_after: "2026-11-18T08:00:00Z",
+        });
+      } else {
+        row.status = row.previous_status ?? "active";
+        delete row.delete_after;
       }
-    }
-    const instTotal = Object.values(byState).reduce((a, b) => a + b, 0);
-    const allNodes = Object.values(state.nodes).flat();
-    const daily = Array.from({ length: days }, (_, idx) => {
-      const d = new Date(Date.now() - (days - 1 - idx) * 86_400_000).toISOString().slice(0, 10);
-      return {
-        date: d,
-        instance_running_seconds: (idx + 2) * 3600,
-        vcpu_seconds: (idx + 2) * 7200,
-        memory_gib_seconds: (idx + 2) * 14_400,
-        storage_gib_hours: 48,
-        wake_count: idx === days - 1 ? 6 : 2,
-        wake_duration_ms: idx === days - 1 ? 9000 : 3000,
-        wake_duration_count: idx === days - 1 ? 5 : 2,
-        wake_failed_count: idx === days - 1 ? 1 : 0,
+      return c.ok(row);
+    }),
+    "POST /tenants/{id}:(suspend|resume)": onTenant((t, c) => {
+      c.body();
+      return c.ok(Object.assign(t, { status: c.params[1] === "suspend" ? "suspended" : "active" }));
+    }),
+    "PUT /tenants/{id}/plan": onTenant(patchItem),
+    "POST /runtime-rollouts": (c) => {
+      const b = c.body<S["CreateRuntimeRolloutRequest"]>();
+      if (
+        needsRuntimeVerify(
+          state.runtimes.find((r) => r.id === b.runtime_version_id),
+          b,
+        )
+      )
+        return c.err(409, "INVALID_STATE", undefined, "verification required");
+      const rollout: S["RuntimeRollout"] = {
+        ...b,
+        canary_percent: b.strategy === "canary" ? (b.canary_percent ?? 100) : 100,
+        failure_threshold_percent: b.failure_threshold_percent ?? 20,
+        id: `rrl_${state.rollouts.length + 1}`,
+        status: "active",
+        pause_reason: "",
+        ...META,
+        progress: { pending: 2, upgrading: 0, applied: 0, failed: 0, remaining_eligible: 3 },
       };
-    });
-    return ok({
-      counts: {
-        tenants_total: state.tenants.length,
-        tenants_active: state.tenants.filter((t) => t.status === "active").length,
-        tenants_suspended: state.tenants.filter((t) => t.status === "suspended").length,
-        tenants_deleting: state.tenants.filter((t) => t.status === "deleting").length,
-        signup_requests_pending: state.signupRequests.filter((r) => r.status === "pending_approval")
-          .length,
-        projects_total: state.projects.length + 1,
-        projects_active: state.projects.filter((p) => p.status === "active").length,
-        users_total: state.members.length + 1,
-        users_active: state.members.filter((m) => m.status === "active").length + 1,
-      },
-      instances: {
-        total: instTotal,
-        by_state: byState,
-        running_cpu_millis: runningCpu,
-        running_memory_bytes: runningMem,
-      },
-      targets: {
-        tenant_targets_total: state.targets.length,
-        tenant_targets_ready: state.targets.filter((t) => t.status === "ready").length,
-        tenant_nodes_total: allNodes.length,
-        tenant_nodes_ready: allNodes.filter((n) => n.status === "ready").length,
-        pool_targets_total: 1,
-        pool_targets_ready: 1,
-        pool_nodes_total: 1,
-        pool_nodes_ready: 1,
-      },
-      image_builds: { active: 0, failed_24h: 0 },
-      daily,
-      top_tenants: state.tenants.map((t, idx) => ({
-        id: String(t.id),
-        slug: String(t.slug),
-        name: String(t.name),
-        status: String(t.status),
-        projects_count: idx === 0 ? state.projects.length : 1,
-        instances_total: idx === 0 ? instTotal : 0,
-        running_instances: idx === 0 ? (byState.running ?? 0) : 0,
-        running_cpu_millis: idx === 0 ? runningCpu : 0,
-        running_memory_bytes: idx === 0 ? runningMem : 0,
-        created_at: String(t.created_at ?? now),
-      })),
-      system_status: {
-        status: "ok",
-        checked_at: now,
-        items: [
-          { key: "database", status: "ok" },
-          { key: "queue", status: "ok" },
-          { key: "tunnel", status: "ok" },
-          { key: "model_gateway", status: "ok" },
-          { key: "object_store", status: "ok" },
-          { key: "registry", status: "ok" },
-          { key: "image_build", status: "ok" },
-          { key: "pool_targets", status: "ok", ready_count: 1, total_count: 1 },
-        ],
-      },
-    });
-  }
-  if (key === "GET /platform/projects") {
-    const q = url.searchParams.get("q") ?? "";
-    const tenantID = url.searchParams.get("tenant_id");
-    const items = [
-      {
-        id: "prj_web",
-        tenant_id: "tnt_acme",
-        tenant_slug: "acme",
-        tenant_name: "Acme",
-        slug: "web",
-        name: "Web",
-        status: "active",
-        member_count: 3,
-        instance_count: 2,
-        created_at: now,
-      },
-      {
-        id: "prj_ops",
-        tenant_id: "tnt_globex",
-        tenant_slug: "globex",
-        tenant_name: "Globex",
-        slug: "ops",
-        name: "Ops",
-        status: "archived",
-        member_count: 1,
-        instance_count: 0,
-        created_at: now,
-      },
-    ].filter(
-      (x) =>
-        (!q || x.name.toLowerCase().includes(q.toLowerCase())) &&
-        (!tenantID || x.tenant_id === tenantID),
-    );
-    return ok({ items });
-  }
-  if (key === "GET /platform/users") {
-    const q = url.searchParams.get("q") ?? "";
-    const items = [
-      {
-        id: "usr_1",
-        email: "alice@example.com",
-        name: "Alice Zhang",
-        status: "active",
-        is_super_admin: true,
-        tenants: [],
-        last_login_at: now,
-        created_at: now,
-      },
-      {
-        id: "usr_2",
-        email: "bob@example.com",
-        name: "Bob Li",
-        status: "active",
-        is_super_admin: false,
-        tenants: [{ id: "tnt_acme", slug: "acme", role: "tenant_admin" }],
-        created_at: now,
-      },
-    ].filter((x) => !q || `${x.name} ${x.email}`.toLowerCase().includes(q.toLowerCase()));
-    return ok({ items });
-  }
-  if (key === "GET /platform/audit-logs") {
-    const tenantID = url.searchParams.get("tenant_id");
-    const items = [
-      {
-        id: "aud_p1",
-        tenant_id: "tnt_globex",
-        actor_type: "user",
-        actor_id: "usr_1",
-        actor_role: "super_admin",
-        ip: "203.0.113.9",
-        user_agent: "Mozilla/5.0",
-        action: "suspendTenant",
-        resource_type: "tenant",
-        resource_id: "tnt_globex",
-        params: {},
-        result: "success",
-        created_at: now,
-      },
-      {
-        id: "aud_p2",
-        actor_type: "user",
-        actor_id: "usr_x",
-        actor_role: "",
-        ip: "198.51.100.4",
-        user_agent: "curl/8",
-        action: "login",
-        resource_type: "user",
-        resource_id: "",
-        params: {},
-        result: "failure",
-        created_at: now,
-      },
-    ].filter((x) => !tenantID || x.tenant_id === tenantID);
-    return ok({ items });
-  }
-  if (key === "GET /desktop-releases") {
-    const channel = url.searchParams.get("channel");
-    return ok({ items: state.desktopReleases.filter((r) => !channel || r.channel === channel) });
-  }
-  if (key === "GET /desktop-releases/policy") return ok({ items: state.desktopPolicies });
-  const desktopPolicy = /^PUT \/desktop-releases\/policy\/(stable|beta)$/.exec(key);
-  if (desktopPolicy) {
-    const policy = state.desktopPolicies.find((p) => p.channel === desktopPolicy[1])!;
-    Object.assign(policy, body());
-    return ok(policy);
-  }
-  if (key === "GET /platform/model-gateway-settings") return ok(state.modelGatewaySettings);
-  if (key === "PATCH /platform/model-gateway-settings") {
-    state.modelGatewaySettings = {
-      ...state.modelGatewaySettings,
-      ...(body() as Partial<components["schemas"]["ModelGatewaySettings"]>),
-    };
-    return ok(state.modelGatewaySettings);
-  }
-  if (key === "GET /platform/relay-settings") return ok(state.relaySettings);
-  if (key === "PUT /platform/relay-settings") {
-    const b = body() as Pick<
-      components["schemas"]["RelaySettings"],
-      "platform_entry_chooser" | "cert_renewal"
-    >;
-    state.relaySettings = { ...state.relaySettings, ...b };
-    return ok(state.relaySettings);
-  }
-  if (key === "GET /platform/sandbox-driver-settings") return ok(state.sandboxDriverSettings);
-  if (key === "PUT /platform/sandbox-driver-settings") {
-    const b = body() as Pick<components["schemas"]["SandboxDriverSettings"], "hidden_drivers">;
-    state.sandboxDriverSettings = { ...state.sandboxDriverSettings, ...b };
-    return ok(state.sandboxDriverSettings);
-  }
-  if (key === "GET /platform/relay-cert-renewals") return ok({ items: state.relayRenewals });
-  const renewalAction = /^POST \/platform\/relay-cert-renewals\/([^/:]+):(approve|reject)$/.exec(
-    key,
+      state.rollouts.unshift(rollout);
+      for (const r of state.runtimes) r.is_default = r.id === b.runtime_version_id;
+      return c.created(rollout);
+    },
+    "POST /runtime-rollouts/{id}:(pause|resume|cancel|promote)": (c) => {
+      const rollout = state.rollouts.find((r) => r.id === c.params[0])!;
+      const b = c.body();
+      if (c.params[1] === "promote") rollout.canary_percent = Number(b.canary_percent);
+      else {
+        rollout.status =
+          c.params[1] === "pause" ? "paused" : c.params[1] === "resume" ? "active" : "cancelled";
+        rollout.pause_reason = rollout.status === "paused" ? "manual" : "";
+      }
+      return c.ok(rollout);
+    },
+    "PATCH /plans/{id}": itemOf(() => state.plans)(patchItem),
+    "POST /runtimes": createIn(state.runtimes, (b) =>
+      makeRuntime({
+        id: `rtv_${state.runtimes.length + 1}`,
+        ...b,
+        status: "testing",
+        is_default: false,
+        blocked_reason: "",
+        created_at: NOW,
+      }),
+    ),
+    "POST /runtimes/{v}:(publish|set-default|deprecate|block)": onRuntime((r, c) => {
+      const b = c.body();
+      const act = c.params[1]!;
+      if (act === "set-default") {
+        if (needsRuntimeVerify(r, b))
+          return c.err(409, "INVALID_STATE", undefined, "verification required");
+        for (const x of state.runtimes) x.is_default = x === r;
+      } else {
+        r.status = STATUS_MAP[act];
+        if (act === "block") r.blocked_reason = b?.reason ?? "";
+      }
+      return c.ok(r);
+    }),
+    "PATCH /agents/{key}": (c) => c.ok({ key: c.params[0], ...c.body() }),
+    "POST /agents/claude-code/versions": createIn(
+      state.agentVersions,
+      (b) =>
+        mkAgentVer(`agv_${state.agentVersions.length + 1}`, {
+          ...b,
+          status: "testing",
+          blocked_reason: "",
+        }),
+      true,
+    ),
+    "POST /agents/claude-code/versions/{v}:(verify|publish|deprecate|block)": (c) => {
+      const b = c.body();
+      const act = c.params[1]!;
+      const v = state.agentVersions.find((x) => x.version === c.params[0] || x.id === c.params[0])!;
+      v.status = STATUS_MAP[act];
+      if (act === "publish") v.channel = b?.channel;
+      if (act === "block") v.blocked_reason = b?.reason ?? "";
+      return c.ok(v);
+    },
+    "GET /platform/overview": (c) => {
+      const days = Number(c.q("days") ?? "7");
+      const byState: Record<string, number> = {};
+      let [runningCpu, runningMem] = [0, 0];
+      for (const inst of state.instances) {
+        if (inst.state === "purged") continue;
+        byState[inst.state] = (byState[inst.state] ?? 0) + 1;
+        if (inst.state === "running") {
+          runningCpu += inst.resources.cpu_millis;
+          runningMem += inst.resources.memory_bytes;
+        }
+      }
+      const instTotal = Object.values(byState).reduce((a, b) => a + b, 0);
+      const allNodes = Object.values(state.nodes).flat();
+      const cnt = <T extends { status?: unknown }>(arr: T[], st: string) =>
+        arr.filter((x) => x.status === st).length;
+      return c.ok({
+        counts: {
+          tenants_total: state.tenants.length,
+          tenants_active: cnt(state.tenants, "active"),
+          tenants_suspended: cnt(state.tenants, "suspended"),
+          tenants_deleting: cnt(state.tenants, "deleting"),
+          signup_requests_pending: cnt(state.signupRequests, "pending_approval"),
+          projects_total: state.projects.length + 1,
+          projects_active: cnt(state.projects, "active"),
+          users_total: state.members.length + 1,
+          users_active: cnt(state.members, "active") + 1,
+        },
+        instances: {
+          total: instTotal,
+          by_state: byState,
+          running_cpu_millis: runningCpu,
+          running_memory_bytes: runningMem,
+        },
+        targets: {
+          tenant_targets_total: state.targets.length,
+          tenant_targets_ready: cnt(state.targets, "ready"),
+          tenant_nodes_total: allNodes.length,
+          tenant_nodes_ready: cnt(allNodes, "ready"),
+          ...fill(1, "pool_targets_total pool_targets_ready pool_nodes_total pool_nodes_ready"),
+        },
+        image_builds: { active: 0, failed_24h: 0 },
+        daily: pastDays(days).map((date, idx) => {
+          const last = idx === days - 1;
+          return dailyPoint(date, (idx + 2) * 3600, last ? 6 : 2, {
+            memory_gib_seconds: (idx + 2) * 14_400,
+            storage_gib_hours: 48,
+            wake_duration_ms: last ? 9000 : 3000,
+            wake_duration_count: last ? 5 : 2,
+            wake_failed_count: last ? 1 : 0,
+          });
+        }),
+        top_tenants: state.tenants.map((t, idx) => ({
+          ...strFields(t, "id slug name status"),
+          projects_count: idx === 0 ? state.projects.length : 1,
+          instances_total: idx === 0 ? instTotal : 0,
+          running_instances: idx === 0 ? (byState.running ?? 0) : 0,
+          running_cpu_millis: idx === 0 ? runningCpu : 0,
+          running_memory_bytes: idx === 0 ? runningMem : 0,
+          created_at: String(t.created_at ?? NOW),
+        })),
+        system_status: {
+          status: "ok",
+          checked_at: NOW,
+          items: [
+            ...okStatuses("database queue tunnel model_gateway object_store registry image_build"),
+            { key: "pool_targets", status: "ok", ready_count: 1, total_count: 1 },
+          ],
+        },
+      });
+    },
+    "GET /platform/projects": (c) =>
+      c.list(
+        filterBy(PLATFORM_PROJECTS, c, "tenant_id").filter((x) => matchesQuery(c.q("q"), x.name)),
+      ),
+    "GET /platform/users": (c) =>
+      c.list(PLATFORM_USERS.filter((x) => matchesQuery(c.q("q"), `${x.name} ${x.email}`))),
+    "GET /platform/audit-logs": (c) => c.list(filterBy(SEED_PLATFORM_AUDIT, c, "tenant_id")),
+    "GET /desktop-releases": (c) => c.list(filterBy(state.desktopReleases, c, "channel")),
+    "PUT /desktop-releases/policy/(stable|beta)": (c) =>
+      patchItem(
+        state.desktopPolicies.find((p) => p.channel === c.params[0])!,
+        c,
+      ),
+    "POST /platform/relay-cert-renewals/{id}:(approve|reject)": itemOf(() => state.relayRenewals)(
+      (r, c) =>
+        c.ok(
+          Object.assign(r, {
+            status: c.params[1] === "approve" ? "approved" : "rejected",
+            decided_at: NOW,
+          }),
+        ),
+    ),
+    "GET /settings": (c) =>
+      c.ok(
+        settingsView({
+          branding: { display_name: "OpenGent" },
+          default_locale: "zh-CN",
+          default_timezone: "Asia/Shanghai",
+        }),
+      ),
+    "PUT /settings": (c) => {
+      const b = c.body();
+      if (b.verification)
+        state.verificationSettings = b.verification as S["RuntimeVerificationSettings"];
+      return c.ok(settingsView(b));
+    },
+  };
+
+  await mountRoutes(
+    page,
+    [publicRoutes, (c) => (!state.loggedIn ? c.err(401, "UNAUTHENTICATED") : false), authedRoutes],
+    { writes: state.writes },
   );
-  if (renewalAction) {
-    const r = state.relayRenewals.find((x) => x.id === renewalAction[1]);
-    if (!r) return ok({ error: { code: "NOT_FOUND", message: "not found" } }, 404);
-    r.status = renewalAction[2] === "approve" ? "approved" : "rejected";
-    r.decided_at = now;
-    return ok(r);
-  }
-  if (key === "GET /settings") {
-    return ok({
-      verification: state.verificationSettings,
-      branding: { display_name: "OpenGent" },
-      default_locale: "zh-CN",
-      default_timezone: "Asia/Shanghai",
-      public_url: "https://console.example.com",
-      env_domain: "env.console.example.com",
-      updated_at: now,
-    });
-  }
-  if (key === "PUT /settings") {
-    const b = body();
-    if (b.verification)
-      state.verificationSettings =
-        b.verification as components["schemas"]["RuntimeVerificationSettings"];
-    return ok({
-      ...b,
-      verification: state.verificationSettings,
-      public_url: "https://console.example.com",
-      env_domain: "env.console.example.com",
-      updated_at: now,
-    });
-  }
-  return undefined;
+
+  return state;
 }

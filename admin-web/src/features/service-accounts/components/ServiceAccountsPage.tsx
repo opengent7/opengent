@@ -31,6 +31,7 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
   const { formatDate } = useTimeZoneFormats();
   const accounts = useQuery(serviceAccountsQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
+  const projectsById = new Map(projects.data?.map((project) => [project.id, project]));
   const creatorUserIds = (accounts.data?.items ?? [])
     .map((a) => a.created_by)
     .filter((id): id is string => Boolean(id?.startsWith("usr_")));
@@ -76,7 +77,7 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
           <div className="flex flex-wrap gap-1">
             {row.original.project_ids.map((id) => (
               <Badge key={id} variant="outline">
-                {projects.data?.find((project) => project.id === id)?.name ?? id}
+                {projectsById.get(id)?.name ?? id}
               </Badge>
             ))}
           </div>

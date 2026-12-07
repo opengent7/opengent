@@ -13,26 +13,17 @@ func (a *API) ListTenantMembers(ctx context.Context, req gen.ListTenantMembersRe
 	if len(userIDs) > 200 {
 		return nil, errs.New(errs.CodeInvalidArgument, "at most 200 user_id values are allowed").WithDetails(map[string]any{"field": "user_id"})
 	}
-	page, err := a.Members.List(ctx, deref(req.Params.Q), userIDs, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.Members.List(ctx, deref(req.Params.Q), userIDs, size, token)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListTenantMembers200JSONResponse{Items: make([]gen.TenantMember, 0, len(page.Items))}
-	for _, m := range page.Items {
-		resp.Items = append(resp.Items, tenantMemberDTO(m))
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListTenantMembers200JSONResponse{Items: mapSlice(page.Items, tenantMemberDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) InviteTenantMember(ctx context.Context, req gen.InviteTenantMemberRequestObject) (gen.InviteTenantMemberResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	res, err := a.Members.Invite(ctx, service.InviteInput{
-		Email: req.Body.Email, Role: string(req.Body.Role), ProjectIDs: deref(req.Body.ProjectIds),
+	res, err := requireBody(req.Body, func(b *gen.InviteMemberRequest) (*service.InviteResult, error) {
+		return a.Members.Invite(ctx, service.InviteInput{Email: b.Email, Role: string(b.Role), ProjectIDs: deref(b.ProjectIds)})
 	})
 	if err != nil {
 		return nil, err
@@ -40,26 +31,13 @@ func (a *API) InviteTenantMember(ctx context.Context, req gen.InviteTenantMember
 	if res.Joined {
 		return gen.InviteTenantMember201JSONResponse{Status: gen.Joined, UserId: &res.UserID, EmailSent: res.EmailSent}, nil
 	}
-	inv := invitationDTO(*res.Invitation)
-	return gen.InviteTenantMember201JSONResponse{
-		Status: gen.Invited, Invitation: &inv, EmailSent: res.EmailSent,
-	}, nil
+	return gen.InviteTenantMember201JSONResponse{Status: gen.Invited, Invitation: ptr(invitationDTO(*res.Invitation)), EmailSent: res.EmailSent}, nil
 }
 
 func (a *API) UpdateTenantMember(ctx context.Context, req gen.UpdateTenantMemberRequestObject) (gen.UpdateTenantMemberResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	in := service.MemberUpdate{}
-	if req.Body.Role != nil {
-		r := string(*req.Body.Role)
-		in.Role = &r
-	}
-	if req.Body.Status != nil {
-		st := string(*req.Body.Status)
-		in.Status = &st
-	}
-	m, err := a.Members.Update(ctx, req.User, in)
+	m, err := requireBody(req.Body, func(b *gen.UpdateMemberRequest) (*service.TenantMember, error) {
+		return a.Members.Update(ctx, req.User, service.MemberUpdate{Role: strPtr(b.Role), Status: strPtr(b.Status)})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -67,8 +45,7 @@ func (a *API) UpdateTenantMember(ctx context.Context, req gen.UpdateTenantMember
 }
 
 func (a *API) DisableTenantMember(ctx context.Context, req gen.DisableTenantMemberRequestObject) (gen.DisableTenantMemberResponseObject, error) {
-	disabled := "disabled"
-	if _, err := a.Members.Update(service.WithDisableAction(ctx), req.User, service.MemberUpdate{Status: &disabled}); err != nil {
+	if _, err := a.Members.Update(service.WithDisableAction(ctx), req.User, service.MemberUpdate{Status: ptr("disabled")}); err != nil {
 		return nil, err
 	}
 	return gen.DisableTenantMember204Response{}, nil
@@ -79,11 +56,7 @@ func (a *API) ListInvitations(ctx context.Context, _ gen.ListInvitationsRequestO
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListInvitations200JSONResponse{Items: make([]gen.Invitation, 0, len(invs))}
-	for _, inv := range invs {
-		resp.Items = append(resp.Items, invitationDTO(inv))
-	}
-	return resp, nil
+	return gen.ListInvitations200JSONResponse{Items: mapSlice(invs, invitationDTO)}, nil
 }
 
 func (a *API) RevokeInvitation(ctx context.Context, req gen.RevokeInvitationRequestObject) (gen.RevokeInvitationResponseObject, error) {
@@ -94,10 +67,9 @@ func (a *API) RevokeInvitation(ctx context.Context, req gen.RevokeInvitationRequ
 }
 
 func (a *API) PreviewInvitation(ctx context.Context, req gen.PreviewInvitationRequestObject) (gen.PreviewInvitationResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	p, err := a.Members.Preview(ctx, req.Body.Token)
+	p, err := requireBody(req.Body, func(b *gen.PreviewInvitationJSONRequestBody) (*service.InvitationPreview, error) {
+		return a.Members.Preview(ctx, b.Token)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -108,10 +80,9 @@ func (a *API) PreviewInvitation(ctx context.Context, req gen.PreviewInvitationRe
 }
 
 func (a *API) AcceptInvitation(ctx context.Context, req gen.AcceptInvitationRequestObject) (gen.AcceptInvitationResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	res, err := a.Members.Accept(ctx, service.AcceptInput{Token: req.Body.Token, Name: req.Body.Name, Password: req.Body.Password})
+	res, err := requireBody(req.Body, func(b *gen.AcceptInvitationRequest) (*service.AcceptResult, error) {
+		return a.Members.Accept(ctx, service.AcceptInput{Token: b.Token, Name: b.Name, Password: b.Password})
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -8,12 +8,10 @@ import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
-import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Spinner } from "~/components/ui/spinner";
 import { publicBrandingQuery } from "~/features/auth/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
@@ -30,6 +28,7 @@ import { SecretEnvSettingsCard } from "~/features/platform/components/SecretEnvS
 import { InstanceLogSettingsCard } from "~/features/platform/components/InstanceLogSettingsCard";
 import { SandboxDriverSettingsCard } from "~/features/platform/components/SandboxDriverSettingsCard";
 import { SandboxInstanceSettingsCard } from "~/features/platform/components/SandboxInstanceSettingsCard";
+import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
 import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
 
 type Settings = components["schemas"]["SystemSettings"];
@@ -118,50 +117,41 @@ function SettingsForm({ settings }: SettingsFormProps) {
           </FieldGroup>
         </CardContent>
       </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("platform:system.branding")}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <FieldGroup>
-            <BrandingFields
-              value={branding}
-              onChange={setBranding}
-              fallbackName="OpenGent"
-              upload={(body) => api.platform.createBrandAsset({ body })}
-            />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field>
-                <FieldLabel>{t("settings:general.locale")}</FieldLabel>
-                <OptionSelect
-                  label={t("settings:general.locale")}
-                  value={locale}
-                  options={LOCALES.map((l) => ({ value: l, label: t(`common:locales.${l}`) }))}
-                  onChange={setLocale}
-                />
-              </Field>
-              <Field>
-                <FieldLabel>{t("settings:general.timezone")}</FieldLabel>
-                <OptionSelect
-                  label={t("settings:general.timezone")}
-                  value={zone}
-                  options={timeZoneOptions}
-                  onChange={setZone}
-                />
-              </Field>
-            </div>
-          </FieldGroup>
-        </CardContent>
-        <CardFooter className="justify-end">
-          <Button
-            disabled={!dirty || !brandingValid(branding) || save.isPending}
-            onClick={() => save.mutate()}
-          >
-            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("common:actions.save")}
-          </Button>
-        </CardFooter>
-      </Card>
+      <SettingsCardForm
+        title={t("platform:system.branding")}
+        canSave={dirty && brandingValid(branding)}
+        saving={save.isPending}
+        onSave={() => save.mutate()}
+      >
+        <FieldGroup>
+          <BrandingFields
+            value={branding}
+            onChange={setBranding}
+            fallbackName="OpenGent"
+            upload={(body) => api.platform.createBrandAsset({ body })}
+          />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field>
+              <FieldLabel>{t("settings:general.locale")}</FieldLabel>
+              <OptionSelect
+                label={t("settings:general.locale")}
+                value={locale}
+                options={LOCALES.map((l) => ({ value: l, label: t(`common:locales.${l}`) }))}
+                onChange={setLocale}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>{t("settings:general.timezone")}</FieldLabel>
+              <OptionSelect
+                label={t("settings:general.timezone")}
+                value={zone}
+                options={timeZoneOptions}
+                onChange={setZone}
+              />
+            </Field>
+          </div>
+        </FieldGroup>
+      </SettingsCardForm>
     </div>
   );
 }

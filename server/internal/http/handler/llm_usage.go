@@ -13,35 +13,18 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type LLMUsageService interface {
-	Report(ctx context.Context, in service.LLMUsageReportInput, now time.Time) (*service.LLMUsageReport, error)
-	MyUsage(ctx context.Context, in service.LLMUsageReportInput, now time.Time) (*service.LLMUsageReport, error)
-	ExportCSV(ctx context.Context, in service.LLMUsageReportInput, now time.Time) ([]byte, *service.LLMUsageReport, error)
-	ListRequests(ctx context.Context, in service.LLMUsageRequestsInput, now time.Time) (*service.LLMUsageRequests, error)
-	MyRequests(ctx context.Context, in service.LLMUsageRequestsInput, now time.Time) (*service.LLMUsageRequests, error)
-}
-
 func llmUsageInput(groupBy string, from, to *openapi_types.Date, tz, projectID *string, pageSize *int, pageToken *string) service.LLMUsageReportInput {
-	in := service.LLMUsageReportInput{GroupBy: groupBy, TZ: deref(tz), ProjectID: deref(projectID), PageSize: deref(pageSize), PageToken: deref(pageToken)}
-	if from != nil {
-		in.From = from.Time
+	return service.LLMUsageReportInput{
+		GroupBy: groupBy, From: optDateVal(from), To: optDateVal(to),
+		TZ: deref(tz), ProjectID: deref(projectID), PageSize: deref(pageSize), PageToken: deref(pageToken),
 	}
-	if to != nil {
-		in.To = to.Time
-	}
-	return in
 }
 
 func llmMetricsDTO(m service.LLMUsageMetrics) gen.LlmUsageMetrics {
-	var webSearch *int64
-	if m.WebSearchRequests > 0 {
-		v := m.WebSearchRequests
-		webSearch = &v
-	}
 	return gen.LlmUsageMetrics{
 		RequestCount: m.RequestCount, FailedCount: m.FailedCount, DeniedCount: m.DeniedCount, AbortedCount: m.AbortedCount,
 		AttemptCount: m.AttemptCount, UsageReportedCount: m.UsageReportedCount, InputTokens: m.InputTokens, OutputTokens: m.OutputTokens,
-		CacheReadTokens: m.CacheReadTokens, CacheWriteTokens: m.CacheWriteTokens, WebSearchRequests: webSearch, AvgLatencyMs: m.AvgLatencyMS(),
+		CacheReadTokens: m.CacheReadTokens, CacheWriteTokens: m.CacheWriteTokens, WebSearchRequests: optPos(m.WebSearchRequests), AvgLatencyMs: m.AvgLatencyMS(),
 	}
 }
 
@@ -49,11 +32,12 @@ func llmCostDTO(c *service.LLMCosts) *gen.LlmUsageCost {
 	if c == nil {
 		return nil
 	}
-	out := &gen.LlmUsageCost{Estimated: make([]gen.LlmCostTotal, 0, len(c.Estimated)), UnpricedRequestCount: c.UnpricedRequestCount}
-	for _, e := range c.Estimated {
-		out.Estimated = append(out.Estimated, gen.LlmCostTotal{Currency: gen.LlmCostTotalCurrency(e.Currency), Amount: e.Amount, RequestCount: e.RequestCount})
+	return &gen.LlmUsageCost{
+		Estimated: mapSlice(c.Estimated, func(e service.LLMCostTotal) gen.LlmCostTotal {
+			return gen.LlmCostTotal{Currency: gen.LlmCostTotalCurrency(e.Currency), Amount: e.Amount, RequestCount: e.RequestCount}
+		}),
+		UnpricedRequestCount: c.UnpricedRequestCount,
 	}
-	return out
 }
 
 func llmOverviewDTO(r *service.LLMUsageReport) gen.LlmUsageOverview {
@@ -62,13 +46,9 @@ func llmOverviewDTO(r *service.LLMUsageReport) gen.LlmUsageOverview {
 		Totals: llmMetricsDTO(r.Totals), TotalCost: llmCostDTO(r.TotalCost), Daily: make([]gen.LlmUsageDay, 0, len(r.Items)),
 	}
 	for _, row := range r.Items {
-		day, err := time.Parse(time.DateOnly, row.Key)
-		if err != nil {
-			continue
+		if day, err := time.Parse(time.DateOnly, row.Key); err == nil {
+			out.Daily = append(out.Daily, gen.LlmUsageDay{Date: openapi_types.Date{Time: day}, Metrics: llmMetricsDTO(row.Metrics), Cost: llmCostDTO(row.Cost)})
 		}
-		out.Daily = append(out.Daily, gen.LlmUsageDay{
-			Date: openapi_types.Date{Time: day}, Metrics: llmMetricsDTO(row.Metrics), Cost: llmCostDTO(row.Cost),
-		})
 	}
 	return out
 }
@@ -101,20 +81,15 @@ func (a *API) GetLlmUsageReport(ctx context.Context, req gen.GetLlmUsageReportRe
 	if err != nil {
 		return nil, err
 	}
-	items := make([]gen.LlmUsageReportRow, 0, len(r.Items))
-	for _, row := range r.Items {
-		var requestedModel, servedModel *string
-		if row.RequestedModel != "" {
-			requestedModel = &row.RequestedModel
-		}
-		if row.ServedModel != "" {
-			servedModel = &row.ServedModel
-		}
-		items = append(items, gen.LlmUsageReportRow{Key: row.Key, Label: row.Label, RequestedModel: requestedModel, ServedModel: servedModel, Metrics: llmMetricsDTO(row.Metrics), Cost: llmCostDTO(row.Cost)})
-	}
 	return gen.GetLlmUsageReport200JSONResponse{
 		GroupBy: gen.LlmUsageReportGroupBy(r.GroupBy), From: openapi_types.Date{Time: r.From}, To: openapi_types.Date{Time: r.To},
-		Tz: r.TZ, CostVisible: r.CostVisible, Items: items, Totals: llmMetricsDTO(r.Totals), TotalCost: llmCostDTO(r.TotalCost), NextPageToken: pageToken(&r.NextPageToken),
+		Tz: r.TZ, CostVisible: r.CostVisible, Totals: llmMetricsDTO(r.Totals), TotalCost: llmCostDTO(r.TotalCost), NextPageToken: optStr(r.NextPageToken),
+		Items: mapSlice(r.Items, func(row service.LLMUsageReportRow) gen.LlmUsageReportRow {
+			return gen.LlmUsageReportRow{
+				Key: row.Key, Label: row.Label, RequestedModel: optStr(row.RequestedModel), ServedModel: optStr(row.ServedModel),
+				Metrics: llmMetricsDTO(row.Metrics), Cost: llmCostDTO(row.Cost),
+			}
+		}),
 	}, nil
 }
 
@@ -132,75 +107,42 @@ func (a *API) ExportLlmUsageReport(ctx context.Context, req gen.ExportLlmUsageRe
 }
 
 func llmRequestsInput(from, to *openapi_types.Date, tz, projectID, userID, model *string, status string, pageSize *int, pageToken *string) service.LLMUsageRequestsInput {
-	in := service.LLMUsageRequestsInput{
-		TZ: deref(tz), ProjectID: deref(projectID), UserID: deref(userID), Model: deref(model), Status: status,
-		PageSize: deref(pageSize), PageToken: deref(pageToken),
+	return service.LLMUsageRequestsInput{
+		From: optDateVal(from), To: optDateVal(to), TZ: deref(tz), ProjectID: deref(projectID), UserID: deref(userID),
+		Model: deref(model), Status: status, PageSize: deref(pageSize), PageToken: deref(pageToken),
 	}
-	if from != nil {
-		in.From = from.Time
-	}
-	if to != nil {
-		in.To = to.Time
-	}
-	return in
-}
-
-func optString(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
 
 func llmRequestsDTO(r *service.LLMUsageRequests) gen.LlmUsageRequestList {
-	out := gen.LlmUsageRequestList{
-		From: openapi_types.Date{Time: r.From}, To: openapi_types.Date{Time: r.To}, Tz: r.TZ,
-		Items: make([]gen.LlmUsageRequest, 0, len(r.Items)), NextPageToken: pageToken(&r.NextPageToken),
-	}
-	for _, it := range r.Items {
-		row := gen.LlmUsageRequest{
-			RequestId: it.RequestID, OccurredAt: it.OccurredAt, ProjectId: it.ProjectID, ProjectLabel: it.ProjectLabel,
-			UserId: it.UserID, MemberLabel: it.MemberLabel, ProtocolPath: gen.LlmUsageRequestProtocolPath(it.ProtocolPath),
-			RequestedModel: optString(it.RequestedModel), ServedModel: optString(it.ServedModel),
-			InputTokens: it.InputTokens, OutputTokens: it.OutputTokens, CacheReadTokens: it.CacheReadTokens,
-			WebSearchRequests: it.WebSearchRequests,
-			UsageStatus:       gen.LlmUsageRequestUsageStatus(it.UsageStatus), CostUsd: optString(it.CostUSD),
-			TokensPerSecond: it.TokensPerSecond, FirstByteMs: it.FirstByteMS, LatencyMs: it.LatencyMS,
-			Status: gen.LlmUsageRequestStatus(it.Status), ErrorClass: gen.LlmUsageRequestErrorClass(it.ErrorClass),
-			StatusCode: it.StatusCode,
-		}
-		if it.App != "" {
-			app := gen.LlmUsageRequestApp(it.App)
-			row.App = &app
-		}
-		if it.ClientProtocol != "" {
-			cp := gen.LlmUsageRequestClientProtocol(it.ClientProtocol)
-			row.ClientProtocol = &cp
-		}
-		if it.AttemptCount > 0 {
-			n := it.AttemptCount
-			row.AttemptCount = &n
-		}
-		if f := it.Failover; f != nil {
-			row.FailoverUsage = &gen.LlmFailoverUsage{
-				AttemptCount: f.AttemptCount, UsageReportedCount: f.UsageReportedCount, InputTokens: f.InputTokens,
-				OutputTokens: f.OutputTokens, CacheReadTokens: f.CacheReadTokens, CacheWriteTokens: f.CacheWriteTokens,
-				WebSearchRequests: f.WebSearchRequests,
-				CostUsd:           optString(f.CostUSD),
+	return gen.LlmUsageRequestList{
+		From: openapi_types.Date{Time: r.From}, To: openapi_types.Date{Time: r.To}, Tz: r.TZ, NextPageToken: optStr(r.NextPageToken),
+		Items: mapSlice(r.Items, func(it service.LLMUsageRequest) gen.LlmUsageRequest {
+			row := gen.LlmUsageRequest{
+				RequestId: it.RequestID, OccurredAt: it.OccurredAt, ProjectId: it.ProjectID, ProjectLabel: it.ProjectLabel,
+				UserId: it.UserID, MemberLabel: it.MemberLabel, ProtocolPath: gen.LlmUsageRequestProtocolPath(it.ProtocolPath),
+				RequestedModel: optStr(it.RequestedModel), ServedModel: optStr(it.ServedModel),
+				InputTokens: it.InputTokens, OutputTokens: it.OutputTokens, CacheReadTokens: it.CacheReadTokens,
+				WebSearchRequests: it.WebSearchRequests, UsageStatus: gen.LlmUsageRequestUsageStatus(it.UsageStatus),
+				CostUsd: optStr(it.CostUSD), TokensPerSecond: it.TokensPerSecond, FirstByteMs: it.FirstByteMS, LatencyMs: it.LatencyMS,
+				Status: gen.LlmUsageRequestStatus(it.Status), ErrorClass: gen.LlmUsageRequestErrorClass(it.ErrorClass),
+				StatusCode: it.StatusCode, App: optEnum[gen.LlmUsageRequestApp](it.App),
+				ClientProtocol: optEnum[gen.LlmUsageRequestClientProtocol](it.ClientProtocol), AttemptCount: optPos(it.AttemptCount),
 			}
-		}
-		out.Items = append(out.Items, row)
+			if f := it.Failover; f != nil {
+				row.FailoverUsage = &gen.LlmFailoverUsage{
+					AttemptCount: f.AttemptCount, UsageReportedCount: f.UsageReportedCount, InputTokens: f.InputTokens,
+					OutputTokens: f.OutputTokens, CacheReadTokens: f.CacheReadTokens, CacheWriteTokens: f.CacheWriteTokens,
+					WebSearchRequests: f.WebSearchRequests, CostUsd: optStr(f.CostUSD),
+				}
+			}
+			return row
+		}),
 	}
-	return out
 }
 
 func (a *API) ListLlmUsageRequests(ctx context.Context, req gen.ListLlmUsageRequestsRequestObject) (gen.ListLlmUsageRequestsResponseObject, error) {
 	p := req.Params
-	status := ""
-	if p.Status != nil {
-		status = string(*p.Status)
-	}
-	r, err := a.LLMUsage.ListRequests(ctx, llmRequestsInput(p.From, p.To, p.Tz, p.ProjectId, p.UserId, p.Model, status, p.PageSize, p.PageToken), a.Clock.Now())
+	r, err := a.LLMUsage.ListRequests(ctx, llmRequestsInput(p.From, p.To, p.Tz, p.ProjectId, p.UserId, p.Model, enumStr(p.Status), p.PageSize, p.PageToken), a.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -209,11 +151,7 @@ func (a *API) ListLlmUsageRequests(ctx context.Context, req gen.ListLlmUsageRequ
 
 func (a *API) ListMyLlmUsageRequests(ctx context.Context, req gen.ListMyLlmUsageRequestsRequestObject) (gen.ListMyLlmUsageRequestsResponseObject, error) {
 	p := req.Params
-	status := ""
-	if p.Status != nil {
-		status = string(*p.Status)
-	}
-	r, err := a.LLMUsage.MyRequests(ctx, llmRequestsInput(p.From, p.To, p.Tz, p.ProjectId, nil, p.Model, status, p.PageSize, p.PageToken), a.Clock.Now())
+	r, err := a.LLMUsage.MyRequests(ctx, llmRequestsInput(p.From, p.To, p.Tz, p.ProjectId, nil, p.Model, enumStr(p.Status), p.PageSize, p.PageToken), a.Clock.Now())
 	if err != nil {
 		return nil, err
 	}

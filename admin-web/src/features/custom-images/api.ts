@@ -8,7 +8,6 @@ export type CustomImage = components["schemas"]["CustomImage"];
 export type CustomImageSpec = components["schemas"]["CustomImageSpec"];
 export type CustomImageRevision = components["schemas"]["CustomImageRevision"];
 export type CustomImageBuild = components["schemas"]["CustomImageBuild"];
-export type RenderResult = components["schemas"]["RenderCustomImageSpecResult"];
 export type SpecViolation = components["schemas"]["CustomImageSpecViolation"];
 export type BuildStatus = CustomImageBuild["status"];
 export type RuntimeVersion = components["schemas"]["RuntimeVersion"];

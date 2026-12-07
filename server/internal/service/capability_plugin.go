@@ -37,46 +37,21 @@ func pluginViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID strin
 	if err != nil {
 		return nil, err
 	}
-	out := make([]PluginView, 0, len(rows))
-	for _, r := range rows {
-		v, err := newPluginView(r, ownMode(pluginEntry(r), projectID, modes[capKey(domain.CapabilityPlugin, r.ID)]), versions[r.ID])
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, nil
+	return mapRowsErr(rows, func(r sqlc.AgentPlugin) (PluginView, error) {
+		return newPluginView(r, ownMode(pluginEntry(r), projectID, modes[capKey(domain.CapabilityPlugin, r.ID)]), versions[r.ID])
+	})
 }
 
 func (s *CapabilityService) ListAgentPlugins(ctx context.Context, projectID string) ([]PluginView, error) {
-	var out []PluginView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		if projectID != "" {
-			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
-				return err
-			}
-		}
-		rows, err := q.ListAgentPlugins(ctx, a.tenantID)
-		if err != nil {
-			return err
-		}
-		projectModes, err := loadMemberProjectModes(ctx, q, a, projectID)
-		if err != nil {
-			return err
-		}
-		var keep []sqlc.AgentPlugin
-		for _, r := range rows {
-			if pluginVisible(a, r) && a.capabilityVisible(pluginEntry(r), r.ID, projectID, projectModes) {
-				keep = append(keep, r)
-			}
-		}
-		out, err = pluginViews(ctx, q, a.tenantID, projectID, keep)
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list agent plugins: %w", err)
-	}
-	return out, nil
+	return listCapabilities(ctx, s, projectID, "list agent plugins",
+		func(q *sqlc.Queries, tid string) ([]sqlc.AgentPlugin, error) { return q.ListAgentPlugins(ctx, tid) },
+		func(a capAccess, r sqlc.AgentPlugin, pm capProjectModes) bool {
+			return pluginVisible(a, r) && a.capabilityVisible(pluginEntry(r), r.ID, projectID, pm)
+		},
+		func(q *sqlc.Queries, tid string, rows []sqlc.AgentPlugin) ([]PluginView, error) {
+			return pluginViews(ctx, q, tid, projectID, rows)
+		},
+	)
 }
 
 func pluginVisible(a capAccess, r sqlc.AgentPlugin) bool {
@@ -107,11 +82,8 @@ func (s *CapabilityService) CreateAgentPlugin(ctx context.Context, in PluginInpu
 			ID: ids.New(ids.AgentPlugin), TenantID: a.tenantID, Name: in.Name, Description: deref(in.Description), Agent: in.Agent,
 			CreatedBy: text(a.p.UserID),
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "a plugin with this name already exists").WithDetails(map[string]any{"field": "name"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "a plugin with this name already exists", "name")
 		}
 		if err := setOwnMode(ctx, q, a.tenantID, domain.CapabilityPlugin, r.ID, "", mode); err != nil {
 			return err
@@ -140,11 +112,8 @@ func loadPlugin(ctx context.Context, q *sqlc.Queries, a capAccess, id string, ma
 	} else {
 		r, err = q.GetAgentPlugin(ctx, sqlc.GetAgentPluginParams{TenantID: a.tenantID, ID: id})
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return r, errs.NotFound("agent plugin")
-	}
 	if err != nil {
-		return r, err
+		return r, notFoundOr(err, "agent plugin")
 	}
 	if !pluginVisible(a, r) {
 		return r, errs.NotFound("agent plugin")
@@ -278,26 +247,14 @@ func (s *CapabilityService) UpdateAgentPlugin(ctx context.Context, id string, in
 }
 
 func (s *CapabilityService) DeleteAgentPlugin(ctx context.Context, id string) error {
-	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
-		cur, err := loadPlugin(ctx, q, a, id, true)
-		if err != nil {
+	return deleteCapability(ctx, s, id, domain.CapabilityPlugin, "deleteAgentPlugin", "agent_plugin", "delete agent plugin",
+		func(q *sqlc.Queries, a capAccess) (sqlc.AgentPlugin, error) { return loadPlugin(ctx, q, a, id, true) },
+		func(q *sqlc.Queries, tid string) error {
+			_, err := q.DeleteAgentPlugin(ctx, sqlc.DeleteAgentPluginParams{TenantID: tid, ID: id})
 			return err
-		}
-		if err := q.DeleteCapabilityReferences(ctx, sqlc.DeleteCapabilityReferencesParams{TenantID: a.tenantID, CapabilityType: domain.CapabilityPlugin, CapabilityID: id}); err != nil {
-			return err
-		}
-		if _, err := q.DeleteAgentPlugin(ctx, sqlc.DeleteAgentPluginParams{TenantID: a.tenantID, ID: id}); err != nil {
-			return err
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "deleteAgentPlugin", ResourceType: "agent_plugin", ResourceID: id,
-			Params: map[string]any{"name": cur.Name, "agent": cur.Agent},
-		})
-	})
-	if err != nil {
-		return fmt.Errorf("delete agent plugin: %w", err)
-	}
-	return nil
+		},
+		func(cur sqlc.AgentPlugin) map[string]any { return map[string]any{"name": cur.Name, "agent": cur.Agent} },
+	)
 }
 
 func (s *CapabilityService) ListAgentPluginVersions(ctx context.Context, id string) ([]PluginVersionView, error) {
@@ -310,14 +267,8 @@ func (s *CapabilityService) ListAgentPluginVersions(ctx context.Context, id stri
 		if err != nil {
 			return err
 		}
-		for _, r := range rows {
-			v, err := newPluginVersionView(r)
-			if err != nil {
-				return err
-			}
-			out = append(out, v)
-		}
-		return nil
+		out, err = mapRowsErr(rows, newPluginVersionView)
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list agent plugin versions: %w", err)
@@ -415,11 +366,8 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 			return errs.New(errs.CodeInvalidState, "a blocked plugin cannot be published")
 		}
 		row, err := q.GetAgentPluginVersion(ctx, sqlc.GetAgentPluginVersionParams{TenantID: a.tenantID, PluginID: pluginID, ID: versionID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("agent plugin version")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "agent plugin version")
 		}
 		manifest, err := parsePluginManifest(row.ID, row.Manifest)
 		if err != nil {

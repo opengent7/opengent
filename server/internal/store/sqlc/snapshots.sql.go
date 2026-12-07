@@ -158,7 +158,6 @@ func (q *Queries) CompleteSnapshotV2(ctx context.Context, arg CompleteSnapshotV2
 }
 
 const createSnapshot = `-- name: CreateSnapshot :one
-
 INSERT INTO snapshots (id, tenant_id, project_id, instance_id, owner_id, type, object_key, runtime_version_id, operation_id, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes
@@ -177,7 +176,6 @@ type CreateSnapshotParams struct {
 	CreatedBy        pgtype.Text
 }
 
-// 实例快照（需求文档 §5.3.7；M2 S2）。
 func (q *Queries) CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) (Snapshot, error) {
 	row := q.db.QueryRow(ctx, createSnapshot,
 		arg.ID,
@@ -328,7 +326,6 @@ type FailSnapshotParams struct {
 	Error    string
 }
 
-// 未完成的快照标记为失败（已完成或正在删除的不变）。
 func (q *Queries) FailSnapshot(ctx context.Context, arg FailSnapshotParams) error {
 	_, err := q.db.Exec(ctx, failSnapshot, arg.TenantID, arg.ID, arg.Error)
 	return err
@@ -471,7 +468,6 @@ type LatestAvailableSnapshotV2Params struct {
 	InstanceID string
 }
 
-// 同一实例最近一份可用的 v2 快照（增量快照以它的索引为基准）。
 func (q *Queries) LatestAvailableSnapshotV2(ctx context.Context, arg LatestAvailableSnapshotV2Params) (Snapshot, error) {
 	row := q.db.QueryRow(ctx, latestAvailableSnapshotV2, arg.TenantID, arg.InstanceID)
 	var i Snapshot
@@ -559,7 +555,6 @@ type ListInstanceSnapshotsPageParams struct {
 	PageLimit       int32
 }
 
-// 实例的快照，最新的在前，按 (created_at, id) 倒序游标分页。
 func (q *Queries) ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanceSnapshotsPageParams) ([]Snapshot, error) {
 	rows, err := q.db.Query(ctx, listInstanceSnapshotsPage,
 		arg.TenantID,
@@ -621,7 +616,6 @@ type ListOrphanSnapshotPacksParams struct {
 	InstanceID string
 }
 
-// 实例中不再被任何快照引用的 pack（删除快照后回收）。
 func (q *Queries) ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSnapshotPacksParams) ([]SnapshotPack, error) {
 	rows, err := q.db.Query(ctx, listOrphanSnapshotPacks, arg.TenantID, arg.InstanceID)
 	if err != nil {
@@ -665,7 +659,6 @@ type ListSnapshotPacksParams struct {
 	SnapshotID string
 }
 
-// 快照引用的 pack（恢复时为它们签发预签名 GET）。
 func (q *Queries) ListSnapshotPacks(ctx context.Context, arg ListSnapshotPacksParams) ([]SnapshotPack, error) {
 	rows, err := q.db.Query(ctx, listSnapshotPacks, arg.TenantID, arg.SnapshotID)
 	if err != nil {
@@ -966,8 +959,6 @@ type SnapshotUsageRow struct {
 	MemberBytes  int64
 }
 
-// 快照占用的存储（需求文档 §5.3.7"配额"，D-058）：租户、项目、成员（实例所有者）三级。v1 快照计密文大小，v2 快照计
-// 去重后的 pack 大小（每个 pack 只计一次）与各自的索引大小。
 func (q *Queries) SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error) {
 	row := q.db.QueryRow(ctx, snapshotUsage, arg.TenantID, arg.ProjectID, arg.OwnerID)
 	var i SnapshotUsageRow

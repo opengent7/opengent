@@ -97,6 +97,41 @@ func TestRejectAmbiguousRequestKeys(t *testing.T) {
 			proto: Chat,
 			body:  `{"model":"gpt-4o","messages":[{"role":"user","content":` + strings.Repeat(`{"content":`, 18) + `"x"` + strings.Repeat(`}`, 18) + `}]}`,
 		},
+		{
+			name:  "folded duplicate type inside tools item",
+			proto: Chat,
+			body:  `{"model":"gpt-4o","tools":[{"type":"function","TYPE":"web_search","function":{"name":"f"}}],"messages":[{"role":"user","content":"hi"}]}`,
+		},
+		{
+			name:  "folded duplicate type inside responses namespace tools",
+			proto: Responses,
+			body:  `{"model":"gpt-5","tools":[{"type":"namespace","name":"ns","tools":[{"type":"function","TYPE":"web_search","name":"f"}]}],"input":"hi"}`,
+		},
+		{
+			name:  "folded duplicate name inside tools function",
+			proto: Chat,
+			body:  `{"model":"gpt-4o","tools":[{"type":"function","function":{"name":"safe","NAME":"evil"}}],"messages":[{"role":"user","content":"hi"}]}`,
+		},
+		{
+			name:  "folded duplicate name inside legacy functions",
+			proto: Chat,
+			body:  `{"model":"gpt-4o","functions":[{"name":"safe","NAME":"evil"}],"messages":[{"role":"user","content":"hi"}]}`,
+		},
+		{
+			name:  "folded duplicate include_usage inside stream_options",
+			proto: Chat,
+			body:  `{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true,"INCLUDE_USAGE":false},"messages":[{"role":"user","content":"hi"}]}`,
+		},
+		{
+			name:  "non-canonical INCLUDE_USAGE inside stream_options",
+			proto: Chat,
+			body:  `{"model":"gpt-4o","stream":true,"stream_options":{"INCLUDE_USAGE":true},"messages":[{"role":"user","content":"hi"}]}`,
+		},
+		{
+			name:  "folded duplicate type inside anthropic document source",
+			proto: Anthropic,
+			body:  `{"model":"claude-5","max_tokens":64,"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","TYPE":"base64","data":"secret"}}]}]}`,
+		},
 	}
 
 	for _, tc := range rejectCases {
@@ -157,6 +192,26 @@ func TestRejectAmbiguousRequestKeys(t *testing.T) {
 					{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]},
 					{"type":"tool_search_output","call_id":"call_1","tools":[{"type":"function","name":"exec"}]}
 				]
+			}`,
+		},
+		{
+			name:  "valid chat with stream_options and legacy functions schema uppercase properties",
+			proto: Chat,
+			body: `{
+				"model":"gpt-4o",
+				"stream":true,
+				"stream_options":{"include_usage":true},
+				"functions":[{"name":"lookup","parameters":{"type":"object","properties":{"Name":{"type":"string"},"Type":{"type":"string"}}}}],
+				"messages":[{"role":"user","content":"hi"}]
+			}`,
+		},
+		{
+			name:  "valid anthropic document text source",
+			proto: Anthropic,
+			body: `{
+				"model":"claude-5",
+				"max_tokens":64,
+				"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"hello"}}]}]
 			}`,
 		},
 		{

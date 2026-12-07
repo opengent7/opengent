@@ -21,7 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tenant"
@@ -99,11 +98,8 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 		}
 		return nil
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return tenant.Scope{}, errs.NotFound("tenant")
-	}
 	if err != nil {
-		return tenant.Scope{}, fmt.Errorf("resolve tenant %q: %w", ref, err)
+		return tenant.Scope{}, notFoundOrWrap(err, "tenant", fmt.Sprintf("resolve tenant %q", ref))
 	}
 	if role == "" && !id.IsSuperAdmin {
 		return tenant.Scope{}, errs.NotFound("tenant")
@@ -114,11 +110,8 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 			_, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: t.ID, ID: id.UserID})
 			return err
 		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return tenant.Scope{}, errs.NotFound("tenant")
-		}
 		if err != nil {
-			return tenant.Scope{}, fmt.Errorf("resolve service account tenant %q: %w", ref, err)
+			return tenant.Scope{}, notFoundOrWrap(err, "tenant", fmt.Sprintf("resolve service account tenant %q", ref))
 		}
 	}
 	if !id.IsSuperAdmin && t.Status != domain.TenantActive && (t.Status != domain.TenantDeleting || role != authz.TenantAdmin) {
@@ -128,15 +121,12 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 }
 
 func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return nil, err
-	}
 	var v *TenantView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		v, err = loadView(ctx, q, sc.TenantID)
 		return err
 	})
@@ -155,11 +145,8 @@ type TenantUpdate struct {
 }
 
 func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (*TenantView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.TenantUpdate)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TenantUpdate); err != nil {
 		return nil, err
 	}
 	arg := sqlc.UpdateTenantParams{ID: sc.TenantID}
@@ -191,7 +178,7 @@ func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (*TenantVie
 		changed["maintenance_window"] = window
 	}
 	var v *TenantView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		if len(in.MaintenanceWindow) > 0 {
 			raw := in.MaintenanceWindow
 			if string(raw) == "null" {
@@ -231,18 +218,15 @@ func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (*TenantVie
 }
 
 func (s *TenantService) ChangeStatus(ctx context.Context, op, reason string) (*TenantView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantChangeStatus)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TenantChangeStatus); err != nil {
 		return nil, err
 	}
 	if len([]rune(reason)) > 500 {
 		return nil, invalidArgument("reason", errors.New("reason must be at most 500 characters"))
 	}
 	var v *TenantView
-	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		t, err := q.GetTenant(ctx, sc.TenantID)
 		if err != nil {
 			return err
@@ -277,22 +261,17 @@ func (s *TenantService) ChangeStatus(ctx context.Context, op, reason string) (*T
 }
 
 func (s *TenantService) SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*TenantView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.TenantSetPlan)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TenantSetPlan); err != nil {
 		return nil, err
 	}
 	if err := overrides.Validate(); err != nil {
 		return nil, invalidArgument("quota_overrides", err)
 	}
 	var v *TenantView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		if _, err := q.GetPlan(ctx, planID); errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("plan")
-		} else if err != nil {
-			return err
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+		if _, err := q.GetPlan(ctx, planID); err != nil {
+			return notFoundOr(err, "plan")
 		}
 		if _, err := q.UpdateTenantPlan(ctx, sqlc.UpdateTenantPlanParams{
 			ID: sc.TenantID, PlanID: planID, QuotaOverrides: overrides.JSON(),
@@ -344,20 +323,15 @@ func (s *TenantService) List(ctx context.Context, in TenantListInput) (*TenantPa
 	if err := s.platform(ctx, authz.PlatformListTenants); err != nil {
 		return nil, err
 	}
-	cur, err := pagination.Decode(in.PageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	afterAt, afterID, err := cursorArgs(cur)
+	afterAt, afterID, size, err := pageArgs(in.PageToken, in.PageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(in.PageSize)
 	page := &TenantPage{}
 	qText, status := optText(likeEscape(in.Query)), optText(in.Status)
 	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		rows, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
-			Q: qText, Status: status, Ids: in.IDs, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			Q: qText, Status: status, Ids: in.IDs, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
@@ -377,20 +351,14 @@ func (s *TenantService) List(ctx context.Context, in TenantListInput) (*TenantPa
 		for _, pl := range plans {
 			byID[pl.ID] = pl
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			last := rows[size-1]
-			page.NextPageToken = pagination.Encode(pagination.Cursor{
-				CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
-			})
+		p, err := buildPageErr(rows, size,
+			func(t sqlc.Tenant) (time.Time, string) { return t.CreatedAt.Time, t.ID },
+			func(t sqlc.Tenant) (*TenantView, error) { return newTenantView(t, byID[t.PlanID]) },
+		)
+		if err != nil {
+			return err
 		}
-		for _, t := range rows {
-			v, err := newTenantView(t, byID[t.PlanID])
-			if err != nil {
-				return err
-			}
-			page.Items = append(page.Items, v)
-		}
+		page.Items, page.NextPageToken = p.Items, p.NextPageToken
 		return nil
 	})
 	if err != nil {
@@ -473,11 +441,8 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 		} else {
 			plan, err = q.GetPlan(ctx, in.PlanID)
 		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("plan")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "plan")
 		}
 		vkeys, err := insertTenant(ctx, q, tenantID, name, in.Slug, plan.ID, in.DefaultLocale, in.DefaultTimezone)
 		if err != nil {

@@ -166,11 +166,8 @@ func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref string, in 
 			ID: ids.New(ids.AgentVersion), AgentID: a.ID, Version: version,
 			CompatibleRuntime: strings.TrimSpace(in.CompatibleRuntime), Packages: raw,
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "version already exists")
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "version already exists")
 		}
 		created, agentKey = v, a.Key
 		params := map[string]any{"agent": a.Key, "version": version}
@@ -246,11 +243,8 @@ func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version st
 			return err
 		}
 		v, err := q.GetAgentVersion(ctx, sqlc.GetAgentVersionParams{AgentID: a.ID, Version: version})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("agent version")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "agent version")
 		}
 		next, err := domain.NextAgentVersionStatus(v.Status, in.Op)
 		if err != nil {
@@ -323,17 +317,6 @@ func (s *CatalogService) ListRuntimes(ctx context.Context) ([]RuntimeVersionView
 	return out, nil
 }
 
-func (s *CatalogService) DefaultRuntime(ctx context.Context) (sqlc.RuntimeVersion, error) {
-	rv, err := s.store.Queries().GetDefaultRuntimeVersion(ctx)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return rv, ErrNoDefaultRuntime
-	}
-	if err != nil {
-		return rv, fmt.Errorf("get default runtime: %w", err)
-	}
-	return rv, nil
-}
-
 type CreateRuntimeInput struct {
 	Version             string
 	Image               string
@@ -388,11 +371,8 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 			RuntimeAgentVersion: in.RuntimeAgentVersion, MinClientVersion: in.MinClientVersion, AgentConstraints: constraints,
 			Features: features,
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "runtime version already exists")
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "runtime version already exists")
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "createRuntime", ResourceType: "runtime_version", ResourceID: out.ID,
@@ -411,11 +391,8 @@ func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason stri
 	action := map[string]string{"publish": "publishRuntime", "set-default": "setDefaultRuntime", "deprecate": "deprecateRuntime", "block": "blockRuntime"}[op]
 	err := s.manage(ctx, func(q *sqlc.Queries) error {
 		rv, err := q.GetRuntimeVersion(ctx, ref)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("runtime version")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "runtime version")
 		}
 		invalid := func(err error) error {
 			return errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(map[string]any{"status": rv.Status})
@@ -466,11 +443,8 @@ func (s *CatalogService) manage(ctx context.Context, fn func(q *sqlc.Queries) er
 
 func agentByRef(ctx context.Context, q *sqlc.Queries, ref string) (sqlc.AgentDefinition, error) {
 	a, err := q.GetAgentDefinition(ctx, ref)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return a, errs.NotFound("agent")
-	}
 	if err != nil {
-		return a, fmt.Errorf("get agent %q: %w", ref, err)
+		return a, notFoundOrWrap(err, "agent", fmt.Sprintf("get agent %q", ref))
 	}
 	return a, nil
 }

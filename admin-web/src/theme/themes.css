@@ -1,8 +1,6 @@
 /*
- * 色彩主题（AGENTS.md §4.4）：<html data-theme="…">，每个主题定义 light 与 dark 两组主色；zinc 是默认主题（不设置 data-theme）。
- * 规则同时匹配子元素上的 data-theme，用于外观设置中的色块预览。index.css 的默认令牌用 :where(:root)（零优先级），
- * 这里的规则因此总能覆盖默认值；.dark 下的规则优先级更高，覆盖浅色值。
- * 租户品牌主色在运行时写入 <html> 的行内 --primary / --ring（theme/brand.ts），优先级高于这里。
+ * 色彩主题（<html data-theme="…">，默认 zinc）。同时匹配子元素用于外观设置色块预览；
+ * index.css 使用零优先级的 :where(:root)，因此本文件与运行时行内品牌主色可按序覆盖。
  */
 
 [data-theme="zinc"] {

@@ -5,22 +5,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-type DesktopReleasePage struct {
-	Items         []DesktopReleaseView
-	NextPageToken string
-}
+type DesktopReleasePage = Page[DesktopReleaseView]
 
 func (s *PlatformService) ListDesktopReleases(ctx context.Context, channel string, pageSize int, pageToken string) (*DesktopReleasePage, error) {
-	page := &DesktopReleasePage{}
+	var page DesktopReleasePage
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		if channel != "" {
 			if err := domain.ValidateDesktopChannel(channel); err != nil {
@@ -32,27 +29,18 @@ func (s *PlatformService) ListDesktopReleases(ctx context.Context, channel strin
 			return err
 		}
 		rows, err := q.ListDesktopReleases(ctx, sqlc.ListDesktopReleasesParams{
-			Channel: optText(channel), AfterCreatedAt: afterAt, AfterID: afterID,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			Channel: optText(channel), AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
-		}
-		page.Items = make([]DesktopReleaseView, 0, len(rows))
-		for _, r := range rows {
-			v, err := newDesktopReleaseView(r)
-			if err != nil {
-				return err
-			}
-			page.Items = append(page.Items, v)
-		}
-		return nil
+		page, err = buildPageErr(rows, size,
+			func(r sqlc.DesktopRelease) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			newDesktopReleaseView,
+		)
+		return err
 	})
-	return page, err
+	return &page, err
 }
 
 func (s *PlatformService) CreateDesktopRelease(ctx context.Context, in domain.DesktopRelease) (DesktopReleaseView, error) {
@@ -70,11 +58,8 @@ func (s *PlatformService) CreateDesktopRelease(ctx context.Context, in domain.De
 			Arch: in.Arch, Files: files, Sha256: strings.ToLower(in.SHA256),
 			StagingPercentage: int32(in.StagingPercentage), CreatedBy: userID, //nolint:gosec // validated 0..100
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "desktop release already exists")
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "desktop release already exists")
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "createDesktopRelease", ResourceType: "desktop_release", ResourceID: out.ID,
@@ -105,11 +90,7 @@ func (s *PlatformService) DesktopReleasePolicy(ctx context.Context) ([]DesktopPo
 	if err != nil {
 		return nil, fmt.Errorf("list desktop channel policies: %w", err)
 	}
-	out := make([]DesktopPolicyView, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, s.desktopPolicyView(row))
-	}
-	return out, nil
+	return mapRows(rows, s.desktopPolicyView), nil
 }
 
 func (s *PlatformService) UpdateDesktopReleasePolicy(ctx context.Context, channel string, in domain.DesktopChannelPolicy) (DesktopPolicyView, error) {

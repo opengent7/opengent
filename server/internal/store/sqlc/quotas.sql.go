@@ -26,7 +26,6 @@ func (q *Queries) GetMembershipQuota(ctx context.Context, arg GetMembershipQuota
 }
 
 const setMemberQuotaDefaults = `-- name: SetMemberQuotaDefaults :exec
-
 UPDATE tenants SET member_quota_defaults = $2, updated_at = now() WHERE id = $1
 `
 
@@ -35,7 +34,6 @@ type SetMemberQuotaDefaultsParams struct {
 	MemberQuotaDefaults []byte
 }
 
-// 三级配额的管理（M1b 任务 G3）。
 func (q *Queries) SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error {
 	_, err := q.db.Exec(ctx, setMemberQuotaDefaults, arg.ID, arg.MemberQuotaDefaults)
 	return err

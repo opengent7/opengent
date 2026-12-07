@@ -107,7 +107,6 @@ const getEnvironmentIDRollout = `-- name: GetEnvironmentIDRollout :one
 SELECT environment_id_rollout FROM platform_settings WHERE id = 'default'
 `
 
-// 环境 ID 发布闸门（platform_settings 没有租户 RLS，任何作用域都能读取）。
 func (q *Queries) GetEnvironmentIDRollout(ctx context.Context) (string, error) {
 	row := q.db.QueryRow(ctx, getEnvironmentIDRollout)
 	var environment_id_rollout string
@@ -238,7 +237,6 @@ type StartInstanceEnvironmentRunParams struct {
 	RunID    pgtype.Text
 }
 
-// 实例进入 running 时重置环境 ID 为待确认并记下本次运行标识（plan-client-instance-environment §6.2）。
 func (q *Queries) StartInstanceEnvironmentRun(ctx context.Context, arg StartInstanceEnvironmentRunParams) error {
 	_, err := q.db.Exec(ctx, startInstanceEnvironmentRun, arg.TenantID, arg.ID, arg.RunID)
 	return err

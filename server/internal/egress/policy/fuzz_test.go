@@ -32,23 +32,36 @@ func FuzzForbiddenHostSpellings(f *testing.F) {
 			fmt.Sprintf(" %s. ", addr),
 			fmt.Sprintf("[::ffff:%s]", addr),
 			fmt.Sprintf("::FFFF:%x:%x", uint16(a)<<8|uint16(b), uint16(c)<<8|uint16(d)),
+			fmt.Sprintf("::ffff:0:%s", addr),
 			fmt.Sprintf("64:ff9b::%s", addr),
 			fmt.Sprintf("64:ff9b:1::%s", addr),
 			fmt.Sprintf("2002:%x:%x::1", uint16(a)<<8|uint16(b), uint16(c)<<8|uint16(d)),
+			fmt.Sprintf("2001:0000:%x:%x::f7f7:f7f7", uint16(a)<<8|uint16(b), uint16(c)<<8|uint16(d)),
+			fmt.Sprintf("2001:0000:0808:0808::%x:%x", uint16(^a)<<8|uint16(^b), uint16(^c)<<8|uint16(^d)),
+			fmt.Sprintf("::5efe:%s", addr),
+			fmt.Sprintf("::200:5efe:%s", addr),
 		} {
 			if got := ForbiddenHost(host); got != want {
 				t.Fatalf("ForbiddenHost(%q) = %v, but ForbiddenAddr(%s) = %v", host, got, addr, want)
 			}
 		}
-		if want && a != 0 {
-			for _, host := range []string{
-				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, a, b, 0, c, d, 0, 0, 0, 0, 0}).String(),
-				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, a, b, 0, c, d, 0, 0xde, 0xad, 0xbe, 0xef}).String(),
-				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, a, 0, b, c, d, 0, 0, 0, 0}).String(),
-				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, a, 0, b, c, d, 0xde, 0xad, 0xbe, 0xef}).String(),
-				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, 0, 0, a, b, c, d, 0, 0, 0}).String(),
-				netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, 0, 0, a, b, c, d, 0, 0xbe, 0xef}).String(),
-			} {
+		if want {
+			var localHosts []string
+			if a|b|c|d != 0 {
+				localHosts = append(localHosts,
+					netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, a, b, 0, c, d, 0, 0, 0, 0, 0}).String(),
+					netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, a, b, 0, c, d, 0, 0xde, 0xad, 0xbe, 0xef}).String(),
+					netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, a, 0, b, c, d, 0, 0, 0, 0}).String(),
+					netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, a, 0, b, c, d, 0xde, 0xad, 0xbe, 0xef}).String(),
+				)
+			}
+			if a|b|c != 0 {
+				localHosts = append(localHosts,
+					netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, 0, 0, a, b, c, d, 0, 0, 0}).String(),
+					netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, 0, 0, a, b, c, d, 0, 0xbe, 0xef}).String(),
+				)
+			}
+			for _, host := range localHosts {
 				if !ForbiddenHost(host) {
 					t.Fatalf("ForbiddenHost(%q) = false for forbidden IPv4 %s in RFC 6052 local NAT64 layout", host, addr)
 				}
@@ -93,7 +106,8 @@ func FuzzForbiddenHost(f *testing.F) {
 func FuzzNormalizeHost(f *testing.F) {
 	for _, s := range []string{
 		"GitHub.com", "github.com.", "github.com:443", " a.b ", "*.example.com", "[::1]:443", "a..b", "-a.com", "a_b.example",
-		"metadata.google.internal:80", "x.Instance-Data.", strings.Repeat("a", 64) + ".com", "例子.测试", "a.com:443:1",
+		"metadata.google.internal:80", "metadata.google.internal.:80", "metadata.:80", "2001:db8::1", "fd00:ec2::254",
+		"x.Instance-Data.", strings.Repeat("a", 64) + ".com", "例子.测试", "a.com:443:1", "example.com:80:evil",
 	} {
 		f.Add(s)
 	}

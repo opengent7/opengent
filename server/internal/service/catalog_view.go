@@ -35,11 +35,7 @@ func newAgentView(a sqlc.AgentDefinition) AgentView {
 }
 
 func newAgentViews(rows []sqlc.AgentDefinition) []AgentView {
-	out := make([]AgentView, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, newAgentView(r))
-	}
-	return out
+	return mapRows(rows, newAgentView)
 }
 
 type AgentVersionView struct {

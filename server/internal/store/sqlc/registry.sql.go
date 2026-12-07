@@ -141,7 +141,6 @@ type GetRegistryTargetTypeParams struct {
 	PoolTenantID string
 }
 
-// 实例所在目标的类型：本租户目标或平台资源池目标（资源池目标对被分配的租户只读可见）。
 func (q *Queries) GetRegistryTargetType(ctx context.Context, arg GetRegistryTargetTypeParams) (string, error) {
 	row := q.db.QueryRow(ctx, getRegistryTargetType, arg.ID, arg.TenantID, arg.PoolTenantID)
 	var type_ string
@@ -164,8 +163,7 @@ GROUP BY l.tenant_id, ci.project_id, l.custom_image_id
 HAVING sum(l.size) > 0
 `
 
-// 镜像存储计量（usage_events.kind = image_storage，平台作用域的汇总任务每次采样）：每个镜像一条，instance_id 记镜像 ID；
-// 同一租户内被多个镜像共用的层只计入 ID 最小的镜像，合计与配额口径一致。
+// 同租户内多镜像共用的层按 ORDER BY 仅计入 custom_image_id 最小的镜像，使合计与配额口径一致。
 // scope: platform 用量汇总任务跨租户采样自定义镜像层存储占用。
 func (q *Queries) InsertImageStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, insertImageStorageSamples, at)
@@ -225,7 +223,6 @@ func (q *Queries) ListPrunableImageBuilds(ctx context.Context, arg ListPrunableI
 }
 
 const lockRegistryRobots = `-- name: LockRegistryRobots :exec
-
 SELECT pg_advisory_xact_lock(hashtextextended('opengent.registry_robot:' || $1::text || ':' || $2::text, 0))
 `
 
@@ -234,7 +231,6 @@ type LockRegistryRobotsParams struct {
 	TargetID string
 }
 
-// 平台镜像仓库：机器人凭据、实例目标类型、镜像存储用量与构建产物回收（自定义镜像 CI2）。
 // 串行化同一（租户、目标）的机器人凭据签发与轮换。
 func (q *Queries) LockRegistryRobots(ctx context.Context, arg LockRegistryRobotsParams) error {
 	_, err := q.db.Exec(ctx, lockRegistryRobots, arg.TenantID, arg.TargetID)
@@ -304,10 +300,7 @@ WHERE u.status IN ('succeeded', 'built', 'rejected', 'failed') AND u.image_ref <
   AND u.id NOT IN (SELECT id FROM retained)
 `
 
-// 回收：维护仍有产物的构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建（含验证实例）；
-// 进行中的验证；已发布修订在 published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。
-// 被拒绝或失败、但已推送产物的构建从不保留（豁免只能在回收前进行）。重新被保留的构建清除标记。
-// 跨租户的平台清扫任务，在平台作用域下执行。
+// 保留规则：活跃实例引用、已发布修订各架构最新成功构建及每镜像最近 3 次成功构建；重新被保留的清除标记。
 // scope: platform 镜像仓库回收时检查跨租户的构建引用。
 func (q *Queries) SweepImageBuildReferences(ctx context.Context, now pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, sweepImageBuildReferences, now)
@@ -327,7 +320,6 @@ SELECT coalesce(sum(size), 0)::bigint FROM (
 ) layers
 `
 
-// 租户镜像存储占用（plan 5.3）：仍有产物的构建（未回收）的新增层按 digest 去重后的压缩大小之和（基础层归平台）。
 func (q *Queries) TenantImageStorageBytes(ctx context.Context, tenantID string) (int64, error) {
 	row := q.db.QueryRow(ctx, tenantImageStorageBytes, tenantID)
 	var column_1 int64
@@ -344,7 +336,6 @@ ORDER BY 1
 LIMIT 4096
 `
 
-// 租户已经存放的新增层 digest（构建机在推送前按它去重预估新增占用）。
 func (q *Queries) TenantImageStoredLayers(ctx context.Context, tenantID string) ([]string, error) {
 	rows, err := q.db.Query(ctx, tenantImageStoredLayers, tenantID)
 	if err != nil {

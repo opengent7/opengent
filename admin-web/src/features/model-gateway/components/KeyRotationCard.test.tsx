@@ -1,6 +1,5 @@
 import { OpenGentApiError } from "@opengent/sdk";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -11,8 +10,12 @@ import type {
   ProviderCapabilities,
 } from "~/features/model-gateway/api";
 import { KeyRotationCard } from "~/features/model-gateway/components/KeyRotationCard";
+import { renderWithQueryClient } from "~/test/render";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const PROVIDER: GatewayProvider = {
   id: "mgw_napi",
@@ -70,14 +73,8 @@ function op(over: Partial<GatewayOperation> = {}): GatewayOperation {
   };
 }
 
-function renderCard() {
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <KeyRotationCard tenant="acme" provider={PROVIDER} />
-    </QueryClientProvider>,
-  );
+function renderCard(provider: GatewayProvider = PROVIDER) {
+  renderWithQueryClient(<KeyRotationCard tenant="acme" provider={provider} />);
 }
 
 async function confirmRotation(user: ReturnType<typeof userEvent.setup>) {
@@ -89,7 +86,8 @@ async function confirmRotation(user: ReturnType<typeof userEvent.setup>) {
 }
 
 it("rotates after confirmation, polls the operation and shows the result", async () => {
-  const user = userEvent.setup();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps() as never);
   vi.spyOn(api.modelGateway, "listProviderOperations").mockResolvedValue({ items: [] } as never);
   const rotate = vi
@@ -116,9 +114,8 @@ it("rotates after confirmation, polls the operation and shows the result", async
   expect(within(latest).getByText(/排队中|进行中/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "轮换推理 Key" })).toBeDisabled();
 
-  await waitFor(() => expect(within(latest).getByText("成功")).toBeInTheDocument(), {
-    timeout: 5000,
-  });
+  await vi.advanceTimersByTimeAsync(2_100);
+  await waitFor(() => expect(within(latest).getByText("成功")).toBeInTheDocument());
   expect(get).toHaveBeenCalledWith({ path: { operation: "mgo_1" } });
   expect(get.mock.calls.length).toBeGreaterThanOrEqual(2);
   expect(latest).toHaveTextContent("新 Key 已生效");
@@ -219,16 +216,7 @@ it("tells that the original key is kept when the connection says so", async () =
       }),
     ],
   } as never);
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <KeyRotationCard
-        tenant="acme"
-        provider={{ ...PROVIDER, rotation_delete_original_key: false }}
-      />
-    </QueryClientProvider>,
-  );
+  renderCard({ ...PROVIDER, rotation_delete_original_key: false });
   expect(await screen.findByTestId("key-rotation-latest")).toHaveTextContent(
     "保留了原有的推理 Key",
   );

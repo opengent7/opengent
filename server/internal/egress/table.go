@@ -27,14 +27,20 @@ type PolicyFile struct {
 type Table struct {
 	clients  map[netip.Addr]Client
 	policies map[string]Policy
+	matchers map[string]*Matcher
 }
 
 func NewTable(f PolicyFile) (*Table, error) {
-	t := &Table{clients: make(map[netip.Addr]Client, len(f.Instances)), policies: f.Policies}
+	t := &Table{
+		clients:  make(map[netip.Addr]Client, len(f.Instances)),
+		policies: f.Policies,
+		matchers: make(map[string]*Matcher, len(f.Policies)),
+	}
 	for name, p := range f.Policies {
 		if err := p.Validate(); err != nil {
 			return nil, fmt.Errorf("policy %s: %w", name, err)
 		}
+		t.matchers[name] = p.Compile()
 	}
 	for _, c := range f.Instances {
 		if !c.IP.IsValid() {
@@ -57,6 +63,17 @@ func (t *Table) Lookup(ip netip.Addr) (Client, Policy, bool) {
 		return Client{}, Policy{}, false
 	}
 	return c, t.policies[c.Policy], true
+}
+
+func (t *Table) lookupMatcher(ip netip.Addr) (Client, *Matcher, bool) {
+	if t == nil {
+		return Client{}, nil, false
+	}
+	c, ok := t.clients[ip.Unmap()]
+	if !ok {
+		return Client{}, nil, false
+	}
+	return c, t.matchers[c.Policy], true
 }
 
 type Tables struct {

@@ -8,31 +8,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type SignupService interface {
-	Mode() string
-	Request(ctx context.Context, in service.SignupInput) error
-	Verify(ctx context.Context, token string) (*service.SignupResult, error)
-	List(ctx context.Context, status string, pageSize int, pageToken string) (*service.SignupPage, error)
-	Approve(ctx context.Context, requestID string) (service.SignupRequestView, error)
-	Reject(ctx context.Context, requestID, reason string) (service.SignupRequestView, error)
-}
-
 func (a *API) GetSignupOptions(_ context.Context, _ gen.GetSignupOptionsRequestObject) (gen.GetSignupOptionsResponseObject, error) {
 	return gen.GetSignupOptions200JSONResponse{Mode: gen.GetSignupOptions200JSONResponseBodyMode(a.Signups.Mode())}, nil
 }
 
 func (a *API) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.SignupResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	in := service.SignupInput{
-		Email: string(b.Email), Name: b.Name, Password: b.Password, TenantName: b.TenantName, TenantSlug: b.TenantSlug,
-	}
-	if b.Locale != nil {
-		in.Locale = string(*b.Locale)
-	}
-	if err := a.Signups.Request(ctx, in); err != nil {
+	if err := requireBodyErr(req.Body, func(b *gen.SignupRequest) error {
+		return a.Signups.Request(ctx, service.SignupInput{
+			Email: string(b.Email), Name: b.Name, Password: b.Password, TenantName: b.TenantName, TenantSlug: b.TenantSlug, Locale: enumStr(b.Locale),
+		})
+	}); err != nil {
 		return nil, err
 	}
 	return gen.Signup202Response{}, nil
@@ -63,18 +48,12 @@ func (a *API) VerifySignup(ctx context.Context, req gen.VerifySignupRequestObjec
 }
 
 func (a *API) ListSignupRequests(ctx context.Context, req gen.ListSignupRequestsRequestObject) (gen.ListSignupRequestsResponseObject, error) {
-	page, err := a.Signups.List(ctx, string(deref(req.Params.Status)), deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.Signups.List(ctx, enumStr(req.Params.Status), size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListSignupRequests200JSONResponse{Items: make([]gen.SignupRequestRecord, 0, len(page.Items))}
-	for _, r := range page.Items {
-		out.Items = append(out.Items, signupDTO(r))
-	}
-	if page.NextPageToken != "" {
-		out.NextPageToken = &page.NextPageToken
-	}
-	return out, nil
+	return gen.ListSignupRequests200JSONResponse{Items: mapSlice(page.Items, signupDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) ApproveSignupRequest(ctx context.Context, req gen.ApproveSignupRequestRequestObject) (gen.ApproveSignupRequestResponseObject, error) {
@@ -102,18 +81,13 @@ func (a *API) ListAvailablePlans(ctx context.Context, _ gen.ListAvailablePlansRe
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListAvailablePlans200JSONResponse{Items: make([]gen.Plan, 0, len(plans))}
-	for _, p := range plans {
-		out.Items = append(out.Items, planDTO(p))
-	}
-	return out, nil
+	return gen.ListAvailablePlans200JSONResponse{Items: mapSlice(plans, planDTO)}, nil
 }
 
 func (a *API) ChangeTenantPlan(ctx context.Context, req gen.ChangeTenantPlanRequestObject) (gen.ChangeTenantPlanResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.Tenants.ChangePlan(ctx, req.Body.PlanId)
+	v, err := requireBody(req.Body, func(b *gen.ChangeTenantPlanJSONRequestBody) (*service.TenantView, error) {
+		return a.Tenants.ChangePlan(ctx, b.PlanId)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +98,7 @@ func signupDTO(r service.SignupRequestView) gen.SignupRequestRecord {
 	return gen.SignupRequestRecord{
 		Id: r.ID, Email: r.Email, Name: r.Name, TenantName: r.TenantName, TenantSlug: r.TenantSlug,
 		Status: gen.SignupRequestRecordStatus(r.Status), CreatedAt: r.CreatedAt,
-		VerifiedAt: r.VerifiedAt, DecidedAt: r.DecidedAt, DecidedBy: optString(r.DecidedBy), TenantId: optString(r.TenantID),
-		RejectReason: optString(r.RejectReason),
+		VerifiedAt: r.VerifiedAt, DecidedAt: r.DecidedAt, DecidedBy: optStr(r.DecidedBy), TenantId: optStr(r.TenantID),
+		RejectReason: optStr(r.RejectReason),
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -31,39 +30,26 @@ type NotificationPage struct {
 }
 
 func (s *NotificationService) List(ctx context.Context, id auth.Identity, unreadOnly bool, pageSize int, pageToken string) (*NotificationPage, error) {
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	beforeAt, beforeID, err := cursorArgs(cur)
+	beforeAt, beforeID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
 	page := &NotificationPage{}
 	err = s.store.WithScope(ctx, store.Scope{UserID: id.UserID}, func(q *sqlc.Queries) error {
 		rows, err := q.ListNotificationsPage(ctx, sqlc.ListNotificationsPageParams{
-			UserID: id.UserID, UnreadOnly: unreadOnly, BeforeCreatedAt: beforeAt, BeforeID: beforeID,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= MaxPageSize
+			UserID: id.UserID, UnreadOnly: unreadOnly, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			last := rows[size-1]
-			page.NextPageToken = pagination.Encode(pagination.Cursor{
-				CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
-			})
+		p, err := buildPageErr(rows, size,
+			func(r sqlc.Notification) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			newNotificationView,
+		)
+		if err != nil {
+			return err
 		}
-		page.Items = make([]NotificationView, 0, len(rows))
-		for _, r := range rows {
-			v, err := newNotificationView(r)
-			if err != nil {
-				return err
-			}
-			page.Items = append(page.Items, v)
-		}
+		page.Items, page.NextPageToken = p.Items, p.NextPageToken
 		page.UnreadCount, err = q.CountUnreadNotifications(ctx, id.UserID)
 		return err
 	})

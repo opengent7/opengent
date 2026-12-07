@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -150,15 +151,12 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 		r, err = q.GetInstanceRoute(ctx, instanceID)
 		return err
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return InstanceRoute{}, errs.NotFound("instance")
-	}
 	if err != nil {
-		return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
+		return InstanceRoute{}, notFoundOrWrap(err, "instance", fmt.Sprintf("route instance %s", instanceID))
 	}
 	breakGlass := false
 	if r.OwnerID != userID {
-		ok, err := s.activeBreakGlass(ctx, r.TenantID, r.ID, userID)
+		ok, err := s.activeBreakGlass(ctx, r.TenantID, r.ID, r.OwnerID, userID)
 		if err != nil {
 			return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
 		}
@@ -202,19 +200,67 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 	return InstanceRoute{InstanceID: r.ID, TenantID: r.TenantID, NodeID: r.NodeID.String, UserID: userID, Grant: breakGlass}, nil
 }
 
-func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, instanceID, userID string) (bool, error) {
+func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, instanceID, ownerID, userID string) (bool, error) {
 	ok := false
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		if _, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
+		g, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
 			TenantID: tenantID, InstanceID: instanceID, RequesterID: userID, Now: ts(s.clock.Now()),
-		}); err != nil {
-			return err
-		}
-		m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: userID})
+		})
 		if err != nil {
 			return err
 		}
-		ok = m.Status == "active"
+		if g.OwnerID != ownerID {
+			return nil
+		}
+		m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: userID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// 超级管理员可能在目标租户中无 memberships 行，但仍可持有 break_glass 授权。
+			if g.Kind != domain.GrantKindBreakGlass {
+				return nil
+			}
+			u, uerr := q.GetUser(ctx, userID)
+			if errors.Is(uerr, pgx.ErrNoRows) {
+				return nil
+			}
+			if uerr != nil {
+				return uerr
+			}
+			ok = u.Status == "active" && u.IsSuperAdmin
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if m.Status != "active" {
+			return nil
+		}
+		if g.Kind == domain.GrantKindShare {
+			ok = true
+			return nil
+		}
+		// break_glass 授权要求申请人当前仍持有租户管理员、超管或该项目管理员角色。
+		if m.Role == authz.TenantAdmin {
+			ok = true
+			return nil
+		}
+		u, err := q.GetUser(ctx, userID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && u.Status == "active" && u.IsSuperAdmin {
+			ok = true
+			return nil
+		}
+		role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+			TenantID: tenantID, ProjectID: g.ProjectID, UserID: userID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ok = role == authz.ProjectAdmin
 		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

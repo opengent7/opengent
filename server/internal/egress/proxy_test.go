@@ -2,8 +2,10 @@ package egress
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -439,5 +441,112 @@ func TestProxyServeConnectClosesIdleUpstreamOnCancel(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("idle upstream connection was not closed")
+	}
+}
+
+func wrapTLSRecords(handshake []byte, chunkSize int) []byte {
+	var out []byte
+	for off := 0; off < len(handshake); off += chunkSize {
+		end := min(off+chunkSize, len(handshake))
+		chunk := handshake[off:end]
+		n := uint16(len(chunk)) //nolint:gosec // test helper; chunk <= tlsMaxRecordLen
+		out = append(out, 0x16, 0x03, 0x01, byte(n>>8), byte(n))
+		out = append(out, chunk...)
+	}
+	return out
+}
+
+func buildCustomClientHello(extensions []byte) []byte {
+	var body []byte
+	body = append(body, 0x03, 0x03)             // legacy_version TLS 1.2
+	body = append(body, make([]byte, 32)...)    // random
+	body = append(body, 0x00)                   // session_id len 0
+	body = append(body, 0x00, 0x02, 0x13, 0x01) // cipher_suites: TLS_AES_128_GCM_SHA256
+	body = append(body, 0x01, 0x00)             // compression_methods: null
+	if extensions != nil {
+		body = binary.BigEndian.AppendUint16(body, uint16(len(extensions))) //nolint:gosec // test helper
+		body = append(body, extensions...)
+	}
+	var hsHdr [4]byte
+	binary.BigEndian.PutUint32(hsHdr[:], uint32(len(body))) //nolint:gosec // test helper; body < 64 KiB
+	hsHdr[0] = 0x01
+	hs := append(hsHdr[:], body...)
+	return wrapTLSRecords(hs, len(hs))
+}
+
+type sniEntry struct {
+	typ  byte
+	name string
+}
+
+func buildSNIExtension(names ...sniEntry) []byte {
+	var list []byte
+	for _, entry := range names {
+		list = append(list, entry.typ)
+		list = binary.BigEndian.AppendUint16(list, uint16(len(entry.name))) //nolint:gosec // test helper
+		list = append(list, entry.name...)
+	}
+	var extData []byte
+	extData = binary.BigEndian.AppendUint16(extData, uint16(len(list))) //nolint:gosec // test helper
+	extData = append(extData, list...)
+	var ext []byte
+	ext = binary.BigEndian.AppendUint16(ext, 0x0000)               // extension_type server_name
+	ext = binary.BigEndian.AppendUint16(ext, uint16(len(extData))) //nolint:gosec // test helper
+	ext = append(ext, extData...)
+	return ext
+}
+
+func TestTLSServerNameEdgeCases(t *testing.T) {
+	hello13 := tls13ClientHello(t, "api.github.com")
+	hello12 := clientHello(t, "raw.githubusercontent.com")
+	noSNI := tls13ClientHello(t, "")
+
+	// Extract raw handshake bytes from single-record TLS 1.3 ClientHello to test fragmentation.
+	hs13 := hello13[5:]
+	frag32 := wrapTLSRecords(hs13, 32)
+	frag1 := wrapTLSRecords(hs13, 1)
+
+	validSNIExt := buildSNIExtension(sniEntry{0x00, "example.com"})
+	otherThenHostExt := buildSNIExtension(
+		sniEntry{0x01, "ignored"},
+		sniEntry{0x00, "api.example.com"},
+	)
+	trailingDotExt := buildSNIExtension(sniEntry{0x00, "example.com."})
+	dupHostExt := buildSNIExtension(
+		sniEntry{0x00, "a.example.com"},
+		sniEntry{0x00, "b.example.com"},
+	)
+	dupSNIExt := append(bytes.Clone(validSNIExt), validSNIExt...)
+
+	cases := []struct {
+		name string
+		raw  []byte
+		want string
+	}{
+		{"tls13", hello13, "api.github.com"},
+		{"tls12", hello12, "raw.githubusercontent.com"},
+		{"tls13_no_sni", noSNI, ""},
+		{"fragmented_32B", frag32, "api.github.com"},
+		{"fragmented_1B", frag1, "api.github.com"},
+		{"other_name_type_before_host", buildCustomClientHello(otherThenHostExt), "api.example.com"},
+		{"no_extensions", buildCustomClientHello(nil), ""},
+		{"empty_extensions", buildCustomClientHello([]byte{}), ""},
+		{"trailing_dot_rejected", buildCustomClientHello(trailingDotExt), ""},
+		{"duplicate_host_name_rejected", buildCustomClientHello(dupHostExt), ""},
+		{"duplicate_sni_ext_rejected", buildCustomClientHello(dupSNIExt), ""},
+		{"truncated_half", hello13[:len(hello13)/2], ""},
+		{"truncated_header", hello13[:3], ""},
+		{"oversized_record", []byte{0x16, 0x03, 0x01, 0xff, 0xff}, ""},
+		{"bad_record_type", []byte{0x17, 0x03, 0x03, 0x00, 0x05, 1, 2, 3, 4, 5}, ""},
+		{"bad_record_version", []byte{0x16, 0x04, 0x00, 0x00, 0x05, 1, 2, 3, 4, 5}, ""},
+		{"non_client_hello_handshake", []byte{0x16, 0x03, 0x03, 0x00, 0x05, 0x02, 0x00, 0x00, 0x01, 0x00}, ""},
+		{"empty", nil, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tlsServerName(bytes.NewReader(tc.raw)); got != tc.want {
+				t.Fatalf("tlsServerName() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

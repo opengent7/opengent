@@ -7,19 +7,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type RuntimeRolloutService interface {
-	Create(context.Context, service.CreateRuntimeRolloutInput) (service.RuntimeRolloutView, error)
-	Get(context.Context, string) (service.RuntimeRolloutView, error)
-	List(context.Context, int, string) (service.RuntimeRolloutPage, error)
-	Change(context.Context, string, string, int) (service.RuntimeRolloutView, error)
-}
-
 func (a *API) CreateRuntimeRollout(ctx context.Context, req gen.CreateRuntimeRolloutRequestObject) (gen.CreateRuntimeRolloutResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	v, err := a.RuntimeRollouts.Create(ctx, service.CreateRuntimeRolloutInput{Force: deref(b.Force), Reason: deref(b.Reason), RuntimeVersionID: b.RuntimeVersionId, Strategy: string(b.Strategy), CanaryPercent: b.CanaryPercent, FailureThresholdPercent: b.FailureThresholdPercent})
+	v, err := requireBody(req.Body, func(b *gen.CreateRuntimeRolloutRequest) (service.RuntimeRolloutView, error) {
+		return a.RuntimeRollouts.Create(ctx, service.CreateRuntimeRolloutInput{
+			Force: deref(b.Force), Reason: deref(b.Reason), RuntimeVersionID: b.RuntimeVersionId,
+			Strategy: string(b.Strategy), CanaryPercent: b.CanaryPercent, FailureThresholdPercent: b.FailureThresholdPercent,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -27,18 +21,12 @@ func (a *API) CreateRuntimeRollout(ctx context.Context, req gen.CreateRuntimeRol
 }
 
 func (a *API) ListRuntimeRollouts(ctx context.Context, req gen.ListRuntimeRolloutsRequestObject) (gen.ListRuntimeRolloutsResponseObject, error) {
-	page, err := a.RuntimeRollouts.List(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.RuntimeRollouts.List(ctx, size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.RuntimeRolloutList{Items: []gen.RuntimeRollout{}}
-	for _, v := range page.Items {
-		out.Items = append(out.Items, runtimeRolloutDTO(v))
-	}
-	if page.NextPageToken != "" {
-		out.NextPageToken = &page.NextPageToken
-	}
-	return gen.ListRuntimeRollouts200JSONResponse(out), nil
+	return gen.ListRuntimeRollouts200JSONResponse{Items: mapSlice(page.Items, runtimeRolloutDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) GetRuntimeRollout(ctx context.Context, req gen.GetRuntimeRolloutRequestObject) (gen.GetRuntimeRolloutResponseObject, error) {
@@ -74,10 +62,9 @@ func (a *API) CancelRuntimeRollout(ctx context.Context, req gen.CancelRuntimeRol
 }
 
 func (a *API) PromoteRuntimeRollout(ctx context.Context, req gen.PromoteRuntimeRolloutRequestObject) (gen.PromoteRuntimeRolloutResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.RuntimeRollouts.Change(ctx, req.Rollout, "promote", req.Body.CanaryPercent)
+	v, err := requireBody(req.Body, func(b *gen.PromoteRuntimeRolloutRequest) (service.RuntimeRolloutView, error) {
+		return a.RuntimeRollouts.Change(ctx, req.Rollout, "promote", b.CanaryPercent)
+	})
 	if err != nil {
 		return nil, err
 	}

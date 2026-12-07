@@ -3,9 +3,8 @@ package policy
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
-	"errors"
-	"io"
 	"math"
 	"slices"
 	"strconv"
@@ -121,36 +120,44 @@ func matchesStaticScope(c domain.ModelGatewayPolicyConditions, callerKind, proje
 	return true
 }
 
+func comparePolicyOrder(a, b domain.ModelGatewayPolicy) int {
+	if a.Priority != b.Priority {
+		return cmp.Compare(a.Priority, b.Priority)
+	}
+	return strings.Compare(a.ID, b.ID)
+}
+
 // 合并语义（仅 mode=enforce）：deny 立即短路；cap_max_tokens 取最小；set_reasoning_effort / prefer_provider_ids 首条胜出；require_pii_redaction 逻辑或。
 func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 	if len(policies) == 0 {
 		return Result{}
 	}
-	ordered := make([]domain.ModelGatewayPolicy, 0, len(policies))
-	for _, p := range policies {
-		if p.Enabled {
-			ordered = append(ordered, p)
+	ordered := policies
+	if !slices.IsSortedFunc(policies, comparePolicyOrder) {
+		ordered = make([]domain.ModelGatewayPolicy, 0, len(policies))
+		for i := range policies {
+			if policies[i].Enabled {
+				ordered = append(ordered, policies[i])
+			}
 		}
-	}
-	if len(ordered) == 0 {
-		return Result{}
-	}
-	slices.SortFunc(ordered, func(a, b domain.ModelGatewayPolicy) int {
-		if a.Priority != b.Priority {
-			return a.Priority - b.Priority
+		if len(ordered) == 0 {
+			return Result{}
 		}
-		return strings.Compare(a.ID, b.ID)
-	})
+		slices.SortFunc(ordered, comparePolicyOrder)
+	}
 
 	now := in.NowUTC
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-
 	var res Result
 	enforceStopped := false
 	capWinnerIdx := -1
-	for _, p := range ordered {
+	for i := range ordered {
+		p := &ordered[i]
+		if !p.Enabled {
+			continue
+		}
+		if now.IsZero() {
+			now = time.Now().UTC()
+		}
 		if p.Conditions.RequiresContentInspection() && !in.ContentAvailable {
 			res.SkippedContentPolicies++
 			continue
@@ -451,86 +458,39 @@ func saturatingAddInt64(a, b int64) int64 {
 	return a + b
 }
 
-type rawKeyVal struct {
-	key string
-	val json.RawMessage
-}
-
-func decodeTopLevelEntries(body []byte) (map[string]json.RawMessage, []rawKeyVal, bool) {
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return nil, nil, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, nil, false
-	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		return nil, nil, false
-	}
-	obj := map[string]json.RawMessage{}
-	var entries []rawKeyVal
-	for dec.More() {
-		keyTok, err := dec.Token()
-		if err != nil {
-			return nil, nil, false
-		}
-		key, ok := keyTok.(string)
-		if !ok {
-			return nil, nil, false
-		}
-		var val json.RawMessage
-		if err := dec.Decode(&val); err != nil {
-			return nil, nil, false
-		}
-		obj[key] = val
-		entries = append(entries, rawKeyVal{key: key, val: val})
-	}
-	endTok, err := dec.Token()
-	if err != nil {
-		return nil, nil, false
-	}
-	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
-		return nil, nil, false
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, nil, false
-	}
-	return obj, entries, true
-}
-
 type foldedFieldInfo struct {
 	count           int
 	hasExact        bool
 	hasAlias        bool
 	exactLastState  tokenFieldState
-	exactLastRaw    json.RawMessage
+	exactLastRaw    []byte
 	anyExceeds      bool
 	anyNonPositive  bool
 	anyNull         bool
 	anyNonNumber    bool
 	anyWithinCap    bool
-	lastWithinRaw   json.RawMessage
+	lastWithinRaw   []byte
 	effectiveState  tokenFieldState
 	needsRewriteCap bool
-	needsCanonRaw   json.RawMessage
+	needsCanonRaw   []byte
 }
 
 // 汇总全部 EqualFold 别名与重复键，防止后置 null 覆盖或解析器差异绕过封顶。
-func analyzeFoldedField(entries []rawKeyVal, target string, capTokens int) foldedFieldInfo {
+func analyzeFoldedField(obj wire.TopLevelObject, target string, capTokens int) foldedFieldInfo {
 	var info foldedFieldInfo
 	info.exactLastState = fieldAbsent
-	for _, e := range entries {
-		if !strings.EqualFold(e.key, target) {
+	for i := range obj.Fields {
+		f := &obj.Fields[i]
+		if !f.KeyEqualFold(obj.Src, target) {
 			continue
 		}
 		info.count++
-		st := classifyTokenField(e.val, capTokens)
-		if e.key == target {
+		raw := f.ValRaw(obj.Src)
+		st := classifyTokenField(raw, capTokens)
+		if f.KeyEquals(obj.Src, target) {
 			info.hasExact = true
 			info.exactLastState = st
-			info.exactLastRaw = e.val
+			info.exactLastRaw = raw
 		} else {
 			info.hasAlias = true
 		}
@@ -545,7 +505,7 @@ func analyzeFoldedField(entries []rawKeyVal, target string, capTokens int) folde
 			info.anyNonNumber = true
 		case fieldWithinCap:
 			info.anyWithinCap = true
-			info.lastWithinRaw = e.val
+			info.lastWithinRaw = raw
 		}
 	}
 	switch {
@@ -581,12 +541,15 @@ func analyzeFoldedField(entries []rawKeyVal, target string, capTokens int) folde
 	return info
 }
 
-func deleteFoldedKeys(obj map[string]json.RawMessage, target string) {
-	for k := range obj {
-		if strings.EqualFold(k, target) {
-			delete(obj, k)
-		}
+func scanTopObject(body []byte, backing []wire.TopLevelField) (wire.TopLevelObject, bool) {
+	n, overflow, ok := wire.ScanTopLevelFields(body, backing)
+	if !ok {
+		return wire.TopLevelObject{}, false
 	}
+	if !overflow {
+		return wire.TopLevelObject{Src: body, Fields: backing[:n]}, true
+	}
+	return wire.ParseTopLevelObject(body)
 }
 
 // 绝不抬高已有合法上限，单一非法非数字原样返回；Chat 保留显式 null 兄弟不双设；Anthropic 联动调整 thinking.budget_tokens。
@@ -594,22 +557,25 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 	if capTokens <= 0 || len(body) == 0 {
 		return body, false
 	}
-	obj, entries, ok := decodeTopLevelEntries(body)
+	var fieldBuf [16]wire.TopLevelField
+	obj, ok := scanTopObject(body, fieldBuf[:])
 	if !ok {
 		return body, false
 	}
-	capRaw := json.RawMessage(strconv.Itoa(capTokens))
+	var capBuf [24]byte
+	capRaw := strconv.AppendInt(capBuf[:0], int64(capTokens), 10)
+	var opsBuf [8]wire.SpliceOp
+	ops := opsBuf[:0]
 	changed := false
 
-	setCanonical := func(target string, val json.RawMessage) {
-		deleteFoldedKeys(obj, target)
-		obj[target] = val
+	setCanonical := func(target string, val []byte) {
+		ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: target, RawValue: val})
 		changed = true
 	}
 
 	switch proto {
 	case wire.Responses:
-		info := analyzeFoldedField(entries, "max_output_tokens", capTokens)
+		info := analyzeFoldedField(obj, "max_output_tokens", capTokens)
 		switch {
 		case info.needsRewriteCap || info.effectiveState == fieldAbsent || info.effectiveState == fieldNull:
 			setCanonical("max_output_tokens", capRaw)
@@ -617,7 +583,7 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 			setCanonical("max_output_tokens", info.needsCanonRaw)
 		}
 	case wire.Anthropic:
-		info := analyzeFoldedField(entries, "max_tokens", capTokens)
+		info := analyzeFoldedField(obj, "max_tokens", capTokens)
 		switch {
 		case info.needsRewriteCap || info.effectiveState == fieldAbsent || info.effectiveState == fieldNull:
 			setCanonical("max_tokens", capRaw)
@@ -625,11 +591,11 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 			setCanonical("max_tokens", info.needsCanonRaw)
 		}
 		if changed {
-			adjustAnthropicThinking(obj, capTokens)
+			ops = appendAnthropicThinkingOps(obj, capTokens, ops)
 		}
 	default:
-		comp := analyzeFoldedField(entries, "max_completion_tokens", capTokens)
-		leg := analyzeFoldedField(entries, "max_tokens", capTokens)
+		comp := analyzeFoldedField(obj, "max_completion_tokens", capTokens)
+		leg := analyzeFoldedField(obj, "max_tokens", capTokens)
 		compPresent := comp.effectiveState != fieldAbsent && comp.effectiveState != fieldNull
 		legPresent := leg.effectiveState != fieldAbsent && leg.effectiveState != fieldNull
 		switch {
@@ -646,11 +612,12 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 					setCanonical("max_tokens", leg.needsCanonRaw)
 				}
 			} else if leg.hasAlias || leg.count > 1 {
-				deleteFoldedKeys(obj, "max_tokens")
 				if leg.hasExact && leg.exactLastState == fieldNull {
-					obj["max_tokens"] = json.RawMessage("null")
+					setCanonical("max_tokens", []byte("null"))
+				} else {
+					ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteFolded, Key: "max_tokens"})
+					changed = true
 				}
-				changed = true
 			}
 		case legPresent:
 			if leg.needsRewriteCap {
@@ -659,18 +626,19 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 				setCanonical("max_tokens", leg.needsCanonRaw)
 			}
 			if comp.hasAlias || comp.count > 1 {
-				deleteFoldedKeys(obj, "max_completion_tokens")
 				if comp.hasExact && comp.exactLastState == fieldNull {
-					obj["max_completion_tokens"] = json.RawMessage("null")
+					setCanonical("max_completion_tokens", []byte("null"))
+				} else {
+					ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteFolded, Key: "max_completion_tokens"})
+					changed = true
 				}
-				changed = true
 			}
 		default:
 			if comp.effectiveState == fieldNull && leg.effectiveState == fieldAbsent {
 				setCanonical("max_completion_tokens", capRaw)
 			} else {
 				if comp.hasAlias || comp.count > 1 {
-					deleteFoldedKeys(obj, "max_completion_tokens")
+					ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteFolded, Key: "max_completion_tokens"})
 				}
 				setCanonical("max_tokens", capRaw)
 			}
@@ -680,71 +648,80 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 	if !changed {
 		return body, false
 	}
-	out := marshalNoEscape(obj)
-	if out == nil {
-		return body, false
-	}
-	return out, true
+	return obj.Splice(ops...), true
 }
 
 const anthropicMinThinkingBudget = 1024
 
 // Anthropic 要求 max_tokens > thinking.budget_tokens >= 1024，不满足则移除 thinking。
-func adjustAnthropicThinking(obj map[string]json.RawMessage, capTokens int) {
-	var thinkingKeys []string
-	for k := range obj {
-		if strings.EqualFold(k, "thinking") {
-			thinkingKeys = append(thinkingKeys, k)
+func appendAnthropicThinkingOps(obj wire.TopLevelObject, capTokens int, ops []wire.SpliceOp) []wire.SpliceOp {
+	var rewrittenRaw []byte
+	rewrittenOpIdx := -1
+	for idx := range obj.Fields {
+		f := &obj.Fields[idx]
+		if !f.KeyEqualFold(obj.Src, "thinking") {
+			continue
 		}
-	}
-	if len(thinkingKeys) == 0 {
-		return
-	}
-	for _, tk := range thinkingKeys {
-		thinking, tEntries, ok := decodeTopLevelEntries(obj[tk])
+		var tBuf [8]wire.TopLevelField
+		tObj, ok := scanTopObject(f.ValRaw(obj.Src), tBuf[:])
 		if !ok {
 			continue
 		}
 		var typ string
-		for _, e := range tEntries {
-			if strings.EqualFold(e.key, "type") {
-				var s string
-				if json.Unmarshal(e.val, &s) == nil {
-					typ = s
+		for ti := range tObj.Fields {
+			tf := &tObj.Fields[ti]
+			if !tf.KeyEqualFold(tObj.Src, "type") {
+				continue
+			}
+			rawVal := tf.ValRaw(tObj.Src)
+			if unq, hasEsc, valid := wire.DecodeJSONStringValue(rawVal); valid {
+				if !hasEsc {
+					typ = string(unq)
+				} else {
+					var s string
+					if json.Unmarshal(rawVal, &s) == nil {
+						typ = s
+					}
 				}
 			}
 		}
-		btInfo := analyzeFoldedField(tEntries, "budget_tokens", capTokens-1)
+		btInfo := analyzeFoldedField(tObj, "budget_tokens", capTokens-1)
 		hasBudget := btInfo.effectiveState != fieldAbsent && btInfo.effectiveState != fieldNull
 		if !hasBudget && !strings.EqualFold(typ, "enabled") {
 			continue
 		}
 		if capTokens <= anthropicMinThinkingBudget {
-			delete(obj, tk)
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: idx})
 			continue
 		}
 		if !hasBudget {
 			continue
 		}
 		if btInfo.anyExceeds {
-			deleteFoldedKeys(thinking, "budget_tokens")
-			thinking["budget_tokens"] = json.RawMessage(strconv.Itoa(capTokens - 1))
-			if encoded := marshalNoEscape(thinking); encoded != nil {
-				delete(obj, tk)
-				obj["thinking"] = encoded
+			var budgetBuf [24]byte
+			encoded := tObj.Splice(wire.SpliceOp{
+				Kind:     wire.SpliceSetFolded,
+				Key:      "budget_tokens",
+				RawValue: strconv.AppendInt(budgetBuf[:0], int64(capTokens-1), 10),
+			})
+			if rewrittenOpIdx >= 0 {
+				ops[rewrittenOpIdx] = wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: ops[rewrittenOpIdx].Index}
+			}
+			rewrittenRaw = encoded
+			rewrittenOpIdx = len(ops)
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: idx, Key: "thinking", RawValue: encoded})
+		}
+	}
+	// If a folded alias was rewritten to canonical "thinking", ensure no duplicate exact "thinking" remains.
+	if rewrittenOpIdx >= 0 && rewrittenRaw != nil {
+		targetIdx := ops[rewrittenOpIdx].Index
+		for idx := range obj.Fields {
+			if idx != targetIdx && obj.Fields[idx].KeyEquals(obj.Src, "thinking") {
+				ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: idx})
 			}
 		}
 	}
-}
-
-func marshalNoEscape(v any) []byte {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if enc.Encode(v) != nil {
-		return nil
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	return ops
 }
 
 // 重排时严格保留 RoomySplit 上下文窗口分区与健康/冷却分区（不把过小或冷却候选提至前面）。

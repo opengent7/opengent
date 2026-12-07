@@ -1,4 +1,4 @@
-"""契约测试：对运行中的平台执行 sdk/testdata/contract.json 中的用例（AGENTS.md §7）。
+"""契约测试：对运行中的平台执行 sdk/testdata/contract.json 中的用例。
 
 需要环境变量 OPENGENT_BASE_URL 与 OPENGENT_CONTRACT_STATE（e2e 状态文件路径，scripts/e2e-m1a.sh 生成）；未设置时跳过。
 """

@@ -190,11 +190,9 @@ func (q *Queries) GetInstanceClassByKey(ctx context.Context, arg GetInstanceClas
 }
 
 const listInstanceClasses = `-- name: ListInstanceClasses :many
-
 SELECT id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, is_default, created_at, updated_at, allow_member_ssh_targets FROM instance_classes WHERE tenant_id = $1 ORDER BY cpu_millis, memory_bytes, key
 `
 
-// 实例规格（M1b 任务 G1）。
 func (q *Queries) ListInstanceClasses(ctx context.Context, tenantID string) ([]InstanceClass, error) {
 	rows, err := q.db.Query(ctx, listInstanceClasses, tenantID)
 	if err != nil {
@@ -242,7 +240,6 @@ type ListInstanceClassesForProjectParams struct {
 	ProjectID string
 }
 
-// 项目可用的规格：未限定项目的规格与指定给该项目的规格。
 func (q *Queries) ListInstanceClassesForProject(ctx context.Context, arg ListInstanceClassesForProjectParams) ([]InstanceClass, error) {
 	rows, err := q.db.Query(ctx, listInstanceClassesForProject, arg.TenantID, arg.ProjectID)
 	if err != nil {

@@ -72,6 +72,16 @@ func TestParseCredential(t *testing.T) {
 	if err != nil || p.TokenLast4 != "9876" {
 		t.Fatalf("last4: %+v %v", p, err)
 	}
+	for _, shortTok := range []string{"t", "1234", "1234567", "短令牌测试12"} {
+		sp, err := Parse(Credential{Kind: CredentialToken, APIServer: "https://10.0.0.1:6443", Token: shortTok, CAPEM: "x"}, false)
+		if err != nil || sp.TokenLast4 != "" {
+			t.Fatalf("short token %q leaked last4: %+v %v", shortTok, sp, err)
+		}
+	}
+	mp, err := Parse(Credential{Kind: CredentialToken, APIServer: "https://10.0.0.1:6443", Token: "令牌前缀密钥1234", CAPEM: "x"}, false)
+	if err != nil || mp.TokenLast4 != "1234" {
+		t.Fatalf("multibyte token last4: %+v %v", mp, err)
+	}
 }
 
 func TestParseCredentialDoesNotExposeSecrets(t *testing.T) {

@@ -14,7 +14,6 @@ export const platformKeys = {
     [...platformKeys.all, "overview", { tz, days }] as const,
   tenants: () => [...platformKeys.all, "tenants"] as const,
   tenantPage: (cursor?: string) => [...platformKeys.tenants(), "page", cursor ?? ""] as const,
-  tenantOverview: () => [...platformKeys.tenants(), "overview"] as const,
   suspendedTenants: () => [...platformKeys.tenants(), "suspended"] as const,
   plans: () => [...platformKeys.all, "plans"] as const,
   poolGrants: () => [...platformKeys.all, "pool-grants"] as const,
@@ -60,28 +59,9 @@ export const suspendedTenantsQuery = () =>
     staleTime: 30_000,
   });
 
-export const tenantOverviewQuery = () =>
-  queryOptions({
-    queryKey: platformKeys.tenantOverview(),
-    queryFn: async () => {
-      const [all, active, suspended] = await Promise.all([
-        api.tenants.list({ query: { page_size: 1, include_total: true } }),
-        api.tenants.list({ query: { page_size: 1, status: "active", include_total: true } }),
-        api.tenants.list({ query: { page_size: 20, status: "suspended", include_total: true } }),
-      ]);
-      return {
-        total: all.total ?? 0,
-        active: active.total ?? 0,
-        suspended: suspended.items,
-        suspendedTotal: suspended.total ?? suspended.items.length,
-      };
-    },
-    staleTime: 30_000,
-  });
-
 const TENANTS_BY_ID_BATCH = 200;
 
-export const tenantsByIdQuery = (ids: readonly (string | undefined | null)[]) => {
+const tenantsByIdQuery = (ids: readonly (string | undefined | null)[]) => {
   const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))].sort();
   return queryOptions({
     queryKey: [...platformKeys.tenants(), "byId", unique] as const,

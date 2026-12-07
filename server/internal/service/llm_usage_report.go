@@ -12,12 +12,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -198,10 +195,8 @@ func llmUsageView(ctx context.Context, q *sqlc.Queries, tenantID, projectID stri
 }
 
 func projectExists(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) error {
-	if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID}); errors.Is(err, pgx.ErrNoRows) {
-		return errs.NotFound("project")
-	} else if err != nil {
-		return err
+	if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID}); err != nil {
+		return notFoundOr(err, "project")
 	}
 	return nil
 }
