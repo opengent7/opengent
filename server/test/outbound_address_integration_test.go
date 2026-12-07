@@ -204,7 +204,7 @@ func TestOutboundAddressRedLine(t *testing.T) {
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	})
 	for _, host := range []string{"rebind.test", "mixed.test"} {
-		expect(t, c.do(http.MethodPatch, "/model-providers/"+providerID, map[string]any{"base_url": "http://" + host + ":" + port + "/v1"}, bearer(w.adminA), h), http.StatusOK, "")
+		expect(t, c.do(http.MethodPatch, "/model-providers/"+providerID, map[string]any{"base_url": "http://" + host + ":" + port + "/v1", "api_key": "sk-REDLINE-PROVIDER-KEY"}, bearer(w.adminA), h), http.StatusOK, "")
 		if code, body := call(); code != http.StatusForbidden || !strings.Contains(body, "model provider address is not allowed") {
 			t.Fatalf("%s: %d %q", host, code, body)
 		}
@@ -212,7 +212,7 @@ func TestOutboundAddressRedLine(t *testing.T) {
 	if n := hits.Load(); n != 1 {
 		t.Fatalf("the upstream was reached %d times after the first call", n-1)
 	}
-	expect(t, c.do(http.MethodPatch, "/model-providers/"+providerID, map[string]any{"base_url": "http://upstream.test:" + port + "/v1"}, bearer(w.adminA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, "/model-providers/"+providerID, map[string]any{"base_url": "http://upstream.test:" + port + "/v1", "api_key": "sk-REDLINE-PROVIDER-KEY"}, bearer(w.adminA), h), http.StatusOK, "")
 	if code, _ := call(); code != http.StatusOK || hits.Load() != 2 {
 		t.Fatalf("name resolving to loopback: %d, upstream hits %d", code, hits.Load())
 	}

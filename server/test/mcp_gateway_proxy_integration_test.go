@@ -350,8 +350,8 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	instID := instOf(instResp)["id"].(string)
 	lp.waitState(t, instID, "running")
 	// H1: 实例禁止绑定 Gateway MCP 专用密钥。
-	expect(t, c.do(http.MethodPut, "/instances/"+instID+"/secrets", map[string]any{"secret_ids": []string{secID}}, bearer(w.memberA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
-	expect(t, c.do(http.MethodPut, "/instances/"+instID+"/secrets", map[string]any{"secret_ids": []string{projSecResp.str("id")}}, bearer(w.memberA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPut, "/instances/"+instID+"/secret-bindings", map[string]any{"secret_ids": []string{secID}}, bearer(w.memberA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPut, "/instances/"+instID+"/secret-bindings", map[string]any{"secret_ids": []string{projSecResp.str("id")}}, bearer(w.memberA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
 	cfg := f.rt.lastConfig()
 	rawCfg, _ := json.Marshal(cfg)
