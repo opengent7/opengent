@@ -1,4 +1,4 @@
-// Code generated from baseline f9d5b303 interface signatures to verify Go SDK interface backwards compatibility.
+// Code generated from baseline f9d5b303 interface signatures to verify Go SDK interface backwards compatibility. DO NOT EDIT.
 package opengent
 
 import (

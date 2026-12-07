@@ -28,6 +28,7 @@ CREATE INDEX mcp_proxy_requests_project_time_idx ON mcp_proxy_requests (tenant_i
 ALTER TABLE mcp_proxy_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mcp_proxy_requests FORCE ROW LEVEL SECURITY;
 CREATE POLICY mcp_proxy_requests_scope ON mcp_proxy_requests USING (app_platform_scope() OR tenant_id = app_tenant_id());
+REVOKE UPDATE ON mcp_proxy_requests FROM opengent_app;
 
 -- 密钥值版本号：通过数据库触发器在所有写入方（含滚动升级期间的旧版副本）真正改变 value_enc 时自动递增；
 -- 只修改描述、名称或允许项目范围不改变 value_version，避免触发误重启（D-126）。

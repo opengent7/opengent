@@ -2181,10 +2181,6 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	})
 	u.Path = "/" + tmpDBName
 	tmpURL := u.String()
-	if err := store.Migrate(ctx, tmpURL, discard); err != nil {
-		t.Fatalf("migrate fresh temp db: %v", err)
-	}
-
 	connCfg, err := pgx.ParseConfig(tmpURL)
 	if err != nil {
 		t.Fatal(err)
@@ -2194,6 +2190,9 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, os.DirFS("../internal/store/migrations"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 20261206120000); err != nil {
+		t.Fatalf("migrate fresh temp db up to 20261206120000: %v", err)
 	}
 
 	// 插入租户与一条 gateway_v1 MCP + 一条 direct MCP。

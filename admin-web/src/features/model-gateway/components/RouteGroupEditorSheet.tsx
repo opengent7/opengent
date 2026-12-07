@@ -9,7 +9,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -116,10 +116,7 @@ export function RouteGroupEditorSheet({
   const [error, setError] = useState<unknown>(null);
 
   const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
-  const providerNames = useMemo(
-    () => new Map((providersQuery.data ?? []).map((p) => [p.id, p.name])),
-    [providersQuery.data],
-  );
+  const providerNames = new Map((providersQuery.data ?? []).map((p) => [p.id, p.name]));
 
   const renamingPublished =
     Boolean(initial?.published_revision_id) && modelSlug.trim() !== (initial?.model_slug ?? "");

@@ -37,6 +37,9 @@ type K8sCredentialInput struct {
 	Insecure   bool
 }
 
+// K8sCheckWarning 是集群凭据校验告警，供 handler 层在不依赖具体 provider 包的情况下映射。
+type K8sCheckWarning = k8s.CheckWarning
+
 // K8sCredentialView 是凭据摘要：不含凭据本身。
 type K8sCredentialView struct {
 	Kind       string

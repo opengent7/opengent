@@ -19,7 +19,7 @@ const subscriberBuffer = 256
 type Postgres struct {
 	pool   *pgxpool.Pool
 	logger *slog.Logger
-	ctx    context.Context
+	ctx    context.Context //nolint:containedctx // lifecycle context created in NewPostgres and cancelled in Close
 	cancel context.CancelFunc
 
 	mu        sync.Mutex

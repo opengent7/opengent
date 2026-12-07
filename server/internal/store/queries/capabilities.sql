@@ -395,7 +395,8 @@ SET release_requested_at = COALESCE(capability_drain_holders.release_requested_a
         ELSE capability_drain_holders.restart_op_id
     END,
     release_token = EXCLUDED.release_token
-WHERE capability_drain_holders.restart_op_id = '';
+WHERE capability_drain_holders.tenant_id = EXCLUDED.tenant_id
+  AND capability_drain_holders.restart_op_id = '';
 
 -- name: DeleteCapabilityDrainHolder :exec
 -- 在实例退出原启动轮次、收到 409 stale 或确认重启已接管后清除预写的排空持有者记录（D-126）。

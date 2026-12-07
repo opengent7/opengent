@@ -9,7 +9,7 @@ import {
   SearchIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -88,22 +88,18 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
   const [filter, setFilter] = useState("");
   const [editorTarget, setEditorTarget] = useState<"create" | RouteGroup | null>(null);
 
-  const providerNames = useMemo(
-    () => new Map((providersQuery.data ?? []).map((p) => [p.id, p.name])),
-    [providersQuery.data],
-  );
+  const providerNames = new Map((providersQuery.data ?? []).map((p) => [p.id, p.name]));
 
-  const filteredItems = useMemo(() => {
-    const items = query.data?.items ?? [];
-    const q = filter.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (g) =>
-        g.name.toLowerCase().includes(q) ||
-        g.model_slug.toLowerCase().includes(q) ||
-        g.description.toLowerCase().includes(q),
-    );
-  }, [query.data?.items, filter]);
+  const items = query.data?.items ?? [];
+  const filterQuery = filter.trim().toLowerCase();
+  const filteredItems = !filterQuery
+    ? items
+    : items.filter(
+        (g) =>
+          g.name.toLowerCase().includes(filterQuery) ||
+          g.model_slug.toLowerCase().includes(filterQuery) ||
+          g.description.toLowerCase().includes(filterQuery),
+      );
 
   return (
     <div className="flex flex-col gap-4">
@@ -315,7 +311,7 @@ function RouteGroupCard({ tenant, group: g, providerNames, onEdit }: RouteGroupC
             {hasDirtyDraft ? (
               <Badge
                 variant="outline"
-                className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                className="border-warning/30 bg-warning/10 text-warning-foreground"
               >
                 {t("modelGateway:routeGroups.unpublishedChanges")}
               </Badge>
