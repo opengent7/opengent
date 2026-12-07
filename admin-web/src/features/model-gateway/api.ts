@@ -5,6 +5,8 @@ import { api } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type GatewayProvider = components["schemas"]["ModelGatewayProvider"];
+export type GatewayPreset = components["schemas"]["ModelGatewayPreset"];
+export type GatewayPresetRegion = components["schemas"]["ModelGatewayPresetRegion"];
 export type GatewayAccount = components["schemas"]["ModelGatewayAccount"];
 export type ConnectionTestResult = components["schemas"]["ModelGatewayConnectionTestResult"];
 export type UpstreamModelList = components["schemas"]["ModelGatewayUpstreamModelList"];
@@ -16,6 +18,14 @@ export type RouteGroup = components["schemas"]["ModelRouteGroup"];
 export type RouteMember = components["schemas"]["ModelRouteMember"];
 export type RouteMemberInput = components["schemas"]["ModelRouteMemberInput"];
 export type RouteRevision = components["schemas"]["ModelRouteRevision"];
+export type RouteGroupHealth = components["schemas"]["ModelRouteGroupHealth"];
+export type RouteMemberHealth = components["schemas"]["ModelRouteMemberHealth"];
+export type RouteAccountHealth = components["schemas"]["ModelRouteAccountHealth"];
+export type RouteCooldown = components["schemas"]["ModelRouteCooldown"];
+export type ResetRouteCooldownRequest =
+  components["schemas"]["ResetModelRouteGroupCooldownRequest"];
+export type ResetRouteCooldownResponse =
+  components["schemas"]["ResetModelRouteGroupCooldownResponse"];
 export type GatewayAccountLimits = components["schemas"]["ModelGatewayAccountLimits"];
 export type RouteStrategy = components["schemas"]["ModelRouteStrategy"];
 export type RouteAffinityMode = components["schemas"]["ModelRouteAffinityMode"];
@@ -147,6 +157,7 @@ const PAGE_SIZE = 50;
  */
 export const modelGatewayKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "model-gateway"] as const,
+  presets: (tenant: string) => [...modelGatewayKeys.all(tenant), "presets"] as const,
   providers: (tenant: string) => [...modelGatewayKeys.all(tenant), "providers"] as const,
   provider: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "provider", id] as const,
@@ -160,6 +171,8 @@ export const modelGatewayKeys = {
   routeGroups: (tenant: string) => [...modelGatewayKeys.all(tenant), "route-groups"] as const,
   routeGroup: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "route-group", id] as const,
+  routeGroupHealth: (tenant: string, id: string) =>
+    [...modelGatewayKeys.routeGroup(tenant, id), "health"] as const,
   revisions: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "revisions", id] as const,
   /** 连接的有效能力（plan §6.1.1）。 */
@@ -179,6 +192,15 @@ export const modelGatewayKeys = {
   /** 插件目录（平台允许 / 禁止与本租户的启用状态）。 */
   plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
 };
+
+/** 内置模型供应商与聚合中转站预设模板（静态列表，D-125）。 */
+export const gatewayPresetsQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.presets(tenant),
+    queryFn: () => api.modelGateway.listPresets(),
+    staleTime: Infinity,
+    retry: false,
+  });
 
 /** 本租户的模型网关插件目录（很小，不分页）。 */
 export const gatewayPluginsQuery = (tenant: string) =>
@@ -366,6 +388,15 @@ export const routeGroupQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.routeGroup(tenant, id),
     queryFn: () => api.modelRouteGroups.get({ path: { route_group: id } }),
+  });
+
+/** 路由组已发布版本的成员与账户实时运行态（冷却、测速、并发与 RPM，D-125）。 */
+export const routeGroupHealthQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.routeGroupHealth(tenant, id),
+    queryFn: () => api.modelRouteGroups.getHealth({ path: { route_group: id } }),
+    refetchOnWindowFocus: false,
+    retry: false,
   });
 
 export const routeRevisionsQuery = (tenant: string, id: string, cursor?: string) =>

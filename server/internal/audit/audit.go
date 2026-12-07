@@ -45,9 +45,14 @@ type Writer interface {
 	InsertAuditLog(ctx context.Context, arg sqlc.InsertAuditLogParams) error
 }
 
-// Entry 是一条审计记录。ActorType / ActorID 为空时取 context 中的已认证用户；
-// TenantID / ActorRole 为空时取 context 中的租户作用域。
+type idempotentWriter interface {
+	InsertAuditLogIdempotent(ctx context.Context, arg sqlc.InsertAuditLogIdempotentParams) error
+}
+
+// Entry 是一条审计记录。ID 为空时自动生成新 ULID（指定 ID 时通过 ON CONFLICT (id) DO NOTHING 支持幂等重试）；
+// ActorType / ActorID 为空时取 context 中的已认证用户；TenantID / ActorRole 为空时取 context 中的租户作用域。
 type Entry struct {
+	ID           string
 	TenantID     string
 	ActorType    string
 	ActorID      string
@@ -109,21 +114,58 @@ func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
 		}
 	}
 	ci := clientinfo.From(ctx)
-	err := w.InsertAuditLog(ctx, sqlc.InsertAuditLogParams{
-		ID:           ids.New(ids.AuditLog),
-		TenantID:     pgtype.Text{String: e.TenantID, Valid: e.TenantID != ""},
-		ActorType:    e.ActorType,
-		ActorID:      e.ActorID,
-		ActorRole:    e.ActorRole,
-		Ip:           ci.IP,
-		UserAgent:    ci.UserAgent,
-		Action:       e.Action,
-		ResourceType: e.ResourceType,
-		ResourceID:   e.ResourceID,
-		ParamsDigest: params,
-		Result:       e.Result,
-		CreatedAt:    pgtype.Timestamptz{Time: r.clock.Now(), Valid: true},
-	})
+	var err error
+	if e.ID != "" {
+		if iw, ok := w.(idempotentWriter); ok {
+			err = iw.InsertAuditLogIdempotent(ctx, sqlc.InsertAuditLogIdempotentParams{
+				ID:           e.ID,
+				TenantID:     pgtype.Text{String: e.TenantID, Valid: e.TenantID != ""},
+				ActorType:    e.ActorType,
+				ActorID:      e.ActorID,
+				ActorRole:    e.ActorRole,
+				Ip:           ci.IP,
+				UserAgent:    ci.UserAgent,
+				Action:       e.Action,
+				ResourceType: e.ResourceType,
+				ResourceID:   e.ResourceID,
+				ParamsDigest: params,
+				Result:       e.Result,
+				CreatedAt:    pgtype.Timestamptz{Time: r.clock.Now(), Valid: true},
+			})
+		} else {
+			err = w.InsertAuditLog(ctx, sqlc.InsertAuditLogParams{
+				ID:           e.ID,
+				TenantID:     pgtype.Text{String: e.TenantID, Valid: e.TenantID != ""},
+				ActorType:    e.ActorType,
+				ActorID:      e.ActorID,
+				ActorRole:    e.ActorRole,
+				Ip:           ci.IP,
+				UserAgent:    ci.UserAgent,
+				Action:       e.Action,
+				ResourceType: e.ResourceType,
+				ResourceID:   e.ResourceID,
+				ParamsDigest: params,
+				Result:       e.Result,
+				CreatedAt:    pgtype.Timestamptz{Time: r.clock.Now(), Valid: true},
+			})
+		}
+	} else {
+		err = w.InsertAuditLog(ctx, sqlc.InsertAuditLogParams{
+			ID:           ids.New(ids.AuditLog),
+			TenantID:     pgtype.Text{String: e.TenantID, Valid: e.TenantID != ""},
+			ActorType:    e.ActorType,
+			ActorID:      e.ActorID,
+			ActorRole:    e.ActorRole,
+			Ip:           ci.IP,
+			UserAgent:    ci.UserAgent,
+			Action:       e.Action,
+			ResourceType: e.ResourceType,
+			ResourceID:   e.ResourceID,
+			ParamsDigest: params,
+			Result:       e.Result,
+			CreatedAt:    pgtype.Timestamptz{Time: r.clock.Now(), Valid: true},
+		})
+	}
 	if err != nil {
 		return fmt.Errorf("insert audit log %s: %w", e.Action, err)
 	}

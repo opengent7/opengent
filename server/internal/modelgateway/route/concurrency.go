@@ -48,8 +48,9 @@ type lane struct {
 
 // take waits for one of who's limit slots, in turn, with at most queue waiting (0: no bound) for at most wait
 // (0: as long as it takes). It answers the release, to call once the request is done with the vendor;
-// ErrQueueFull, ErrQueueWait, or ctx's error when it ended first, with no slot taken. A limit of 0 takes no
-// slot.
+// ErrQueueFull, ErrQueueWait, or ctx's error when it ended first, with no slot taken. A limit of 0 never waits
+// or rejects, while still tracking active inflight requests (cleaned up on release via drop) so health views
+// report live concurrency accurately (D-125).
 func (l *lanes) take(ctx context.Context, who string, limit, queue int, wait time.Duration) (release func(), err error) {
 	l.mu.Lock()
 	if l.m == nil {
@@ -57,13 +58,16 @@ func (l *lanes) take(ctx context.Context, who string, limit, queue int, wait tim
 	}
 	ln := l.m[who]
 	if limit <= 0 {
-		if ln != nil {
-			// the limit was lifted: whoever waits goes now
-			ln.limit = 0
-			ln.grant()
+		if ln == nil {
+			ln = &lane{}
+			l.m[who] = ln
 		}
+		// the limit was lifted: whoever waits goes now
+		ln.limit = 0
+		ln.grant()
+		ln.busy++
 		l.mu.Unlock()
-		return func() {}, nil
+		return l.releaser(who, ln), nil
 	}
 	if ln == nil {
 		ln = &lane{}

@@ -43,6 +43,8 @@ class DetectModelGatewayProtocolsRequest:
             model (Union[Unset, str]): 可选：用于探测的模型 ID；留空时优先从 `models` 或上游模型列表中挑选
             models (Union[Unset, list[str]]): 可选：逐个探测的已选模型 ID 列表（最多 12 个）
             per_model (Union[Unset, bool]): 为 true 时按 `models` 逐模型输出各协议的兼容性矩阵
+            fetch_models (Union[Unset, bool]): 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404
+                或非套餐模型的预设，D-125）
      """
 
     provider_id: Union[Unset, str] = UNSET
@@ -57,6 +59,7 @@ class DetectModelGatewayProtocolsRequest:
     model: Union[Unset, str] = UNSET
     models: Union[Unset, list[str]] = UNSET
     per_model: Union[Unset, bool] = UNSET
+    fetch_models: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -98,6 +101,8 @@ class DetectModelGatewayProtocolsRequest:
 
         per_model = self.per_model
 
+        fetch_models = self.fetch_models
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -127,6 +132,8 @@ class DetectModelGatewayProtocolsRequest:
             field_dict["models"] = models
         if per_model is not UNSET:
             field_dict["per_model"] = per_model
+        if fetch_models is not UNSET:
+            field_dict["fetch_models"] = fetch_models
 
         return field_dict
 
@@ -176,6 +183,8 @@ class DetectModelGatewayProtocolsRequest:
 
         per_model = d.pop("per_model", UNSET)
 
+        fetch_models = d.pop("fetch_models", UNSET)
+
         detect_model_gateway_protocols_request = cls(
             provider_id=provider_id,
             base_url=base_url,
@@ -189,6 +198,7 @@ class DetectModelGatewayProtocolsRequest:
             model=model,
             models=models,
             per_model=per_model,
+            fetch_models=fetch_models,
         )
 
 

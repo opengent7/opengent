@@ -245,8 +245,11 @@ type slowRunTrack struct {
 }
 
 // recordSlowStart 记录一次首内容超时慢启动（D-124）：首次不冷却，连续第二次按模型冷却并清零计数。
+// 遵循 rests.mu → slowRuns.mu 固定锁序，保证第二次慢启动的清零计数与写入冷却对并发 ResetCooldowns 原子不可分割（D-125）。
 func (s *State) recordSlowStart(c Candidate) {
 	key := modelKey(c.Who(), c.BackendModel)
+	s.rests.mu.Lock()
+	defer s.rests.mu.Unlock()
 	s.slowRuns.mu.Lock()
 	if s.slowRuns.m == nil {
 		s.slowRuns.m = map[string]int{}
@@ -261,7 +264,10 @@ func (s *State) recordSlowStart(c Candidate) {
 	}
 	s.slowRuns.mu.Unlock()
 	if n >= 2 {
-		s.failedWithScope(c, modelgateway.ErrorUpstreamUnreachable, 0, 0, true)
+		if s.onSlowStartPromote != nil {
+			s.onSlowStartPromote()
+		}
+		s.failedWithScopeLocked(c, modelgateway.ErrorUpstreamUnreachable, 0, 0, true)
 	}
 }
 

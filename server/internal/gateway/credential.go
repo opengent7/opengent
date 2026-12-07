@@ -193,6 +193,14 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.serveFetchModels(w, r, leaf)
 		return
 	}
+	if r.URL.Path == RouteHealthPath {
+		p.serveRouteHealth(w, r, leaf)
+		return
+	}
+	if r.URL.Path == RouteResetCooldownPath {
+		p.serveRouteResetCooldown(w, r, leaf)
+		return
+	}
 	if r.URL.Path == ManagementPath {
 		p.serveManagement(w, r, leaf)
 		return

@@ -193,6 +193,18 @@ func (q *Queries) DeleteModelRouteMembers(ctx context.Context, arg DeleteModelRo
 	return err
 }
 
+const getLocalLockTimeout = `-- name: GetLocalLockTimeout :one
+SELECT current_setting('lock_timeout')::text AS raw_setting
+`
+
+// 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125）。
+func (q *Queries) GetLocalLockTimeout(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, getLocalLockTimeout)
+	var raw_setting string
+	err := row.Scan(&raw_setting)
+	return raw_setting, err
+}
+
 const getModelGatewayAccountCredential = `-- name: GetModelGatewayAccountCredential :one
 SELECT s.id AS secret_id, s.value_enc, p.updated_at
 FROM model_gateway_accounts a
@@ -393,6 +405,23 @@ func (q *Queries) GetModelRouteGroupForUpdate(ctx context.Context, arg GetModelR
 	return i, err
 }
 
+const getModelRouteGroupPublishedRevisionForShare = `-- name: GetModelRouteGroupPublishedRevisionForShare :one
+SELECT published_revision_id FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR SHARE
+`
+
+type GetModelRouteGroupPublishedRevisionForShareParams struct {
+	TenantID string
+	ID       string
+}
+
+// Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125）。
+func (q *Queries) GetModelRouteGroupPublishedRevisionForShare(ctx context.Context, arg GetModelRouteGroupPublishedRevisionForShareParams) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, getModelRouteGroupPublishedRevisionForShare, arg.TenantID, arg.ID)
+	var published_revision_id pgtype.Text
+	err := row.Scan(&published_revision_id)
+	return published_revision_id, err
+}
+
 const getModelRouteRevision = `-- name: GetModelRouteRevision :one
 SELECT id, tenant_id, route_group_id, revision_no, strategy_snapshot, members_snapshot, published_by, published_at, created_at, updated_at FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2 AND id = $3
 `
@@ -488,6 +517,57 @@ func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRoute
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProviderID,
+			&i.MaxConcurrency,
+			&i.MaxRpm,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelRouteAccountsForHealth = `-- name: ListModelRouteAccountsForHealth :many
+SELECT id, provider_id, account_label, status, (secret_id IS NOT NULL)::boolean AS has_credential, max_concurrency, max_rpm
+FROM model_gateway_accounts
+WHERE tenant_id = $1 AND provider_id = ANY($2::text[])
+ORDER BY provider_id, created_at, id
+`
+
+type ListModelRouteAccountsForHealthParams struct {
+	TenantID    string
+	ProviderIds []string
+}
+
+type ListModelRouteAccountsForHealthRow struct {
+	ID             string
+	ProviderID     string
+	AccountLabel   string
+	Status         string
+	HasCredential  bool
+	MaxConcurrency pgtype.Int4
+	MaxRpm         pgtype.Int4
+}
+
+// 路由组实时健康面板读取引用连接下全部账户的标签、状态、是否已配置凭据与调度限制（不含密钥，仅按租户过滤，D-125）。
+func (q *Queries) ListModelRouteAccountsForHealth(ctx context.Context, arg ListModelRouteAccountsForHealthParams) ([]ListModelRouteAccountsForHealthRow, error) {
+	rows, err := q.db.Query(ctx, listModelRouteAccountsForHealth, arg.TenantID, arg.ProviderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelRouteAccountsForHealthRow{}
+	for rows.Next() {
+		var i ListModelRouteAccountsForHealthRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProviderID,
+			&i.AccountLabel,
+			&i.Status,
+			&i.HasCredential,
 			&i.MaxConcurrency,
 			&i.MaxRpm,
 		); err != nil {
@@ -660,7 +740,7 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 }
 
 const listModelRouteProviders = `-- name: ListModelRouteProviders :many
-SELECT p.id, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
+SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
        p.inference_base_url, p.status, p.updated_at,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
@@ -678,6 +758,7 @@ type ListModelRouteProvidersParams struct {
 
 type ListModelRouteProvidersRow struct {
 	ID                    string
+	Name                  string
 	PluginKey             string
 	ProviderKind          string
 	Conversion            string
@@ -714,6 +795,7 @@ func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRout
 		var i ListModelRouteProvidersRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Name,
 			&i.PluginKey,
 			&i.ProviderKind,
 			&i.Conversion,
@@ -798,6 +880,21 @@ func (q *Queries) ListModelRouteRevisions(ctx context.Context, arg ListModelRout
 	return items, nil
 }
 
+const lockModelRouteGroup = `-- name: LockModelRouteGroup :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_group:' || $1::text || ':' || $2::text, 0))
+`
+
+type LockModelRouteGroupParams struct {
+	TenantID string
+	ID       string
+}
+
+// 串行化同一路由组的发布、修改、删除与冷却重置（与 store.WithAdvisoryLock 共享同一锁键）。
+func (q *Queries) LockModelRouteGroup(ctx context.Context, arg LockModelRouteGroupParams) error {
+	_, err := q.db.Exec(ctx, lockModelRouteGroup, arg.TenantID, arg.ID)
+	return err
+}
+
 const nextModelRouteRevisionNo = `-- name: NextModelRouteRevisionNo :one
 SELECT (coalesce(max(revision_no), 0) + 1)::integer FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2
 `
@@ -869,6 +966,16 @@ func (q *Queries) PublishModelRouteGroup(ctx context.Context, arg PublishModelRo
 		&i.PublishedDraftVersion,
 	)
 	return i, err
+}
+
+const setLocalLockTimeout = `-- name: SetLocalLockTimeout :exec
+SELECT set_config('lock_timeout', $1::text, true)
+`
+
+// 在当前事务内设置事务级 PostgreSQL lock_timeout（接受如 '80ms'、'0' 等配置值，D-125）。
+func (q *Queries) SetLocalLockTimeout(ctx context.Context, setting string) error {
+	_, err := q.db.Exec(ctx, setLocalLockTimeout, setting)
+	return err
 }
 
 const updateModelRouteGroupDraft = `-- name: UpdateModelRouteGroupDraft :one

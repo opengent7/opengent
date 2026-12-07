@@ -455,3 +455,56 @@ def test_instance_n_minus_one_compatibility() -> None:
     assert got_applied.environment_id_status == InstanceEnvironmentIdStatus.APPLIED
     assert got_applied.environment_id_pending is False
     assert environment_id_applied(got_applied) is True
+
+
+def test_reset_model_route_group_cooldown_request_rejects_unknown_keys() -> None:
+    import json
+
+    from opengent.models import ResetModelRouteGroupCooldownRequest
+
+    with pytest.raises(ValueError, match="providre_id"):
+        ResetModelRouteGroupCooldownRequest.from_dict({"providre_id": "mgw_unintended"})
+
+    with pytest.raises(ValueError, match="providre_id"):
+        ResetModelRouteGroupCooldownRequest.from_dict(
+            {"expected_revision_id": "mrr_1", "providre_id": "mgw_unintended"}
+        )
+
+    captured: list[dict[str, object]] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        assert r.method == "POST"
+        assert r.url.path == "/api/v1/model-route-groups/mrg_1:reset-cooldown"
+        captured.append(json.loads(r.content.decode()))
+        return httpx.Response(
+            200,
+            json={
+                "route_group_id": "mrg_1",
+                "revision_id": "mrr_1",
+                "cleared_cooldowns": 1,
+                "cleared_sunk": 0,
+                "cleared_slow_starts": 0,
+                "drain_reset": False,
+                "reset_at": "2026-12-05T12:00:00Z",
+            },
+        )
+
+    body = ResetModelRouteGroupCooldownRequest.from_dict({"expected_revision_id": "mrr_1", "member_id": "mrm_1"})
+    resp = client(handler).model_route_groups.reset_cooldown("mrg_1", body=body)
+    assert resp.cleared_cooldowns == 1
+    assert captured == [{"expected_revision_id": "mrr_1", "member_id": "mrm_1"}]
+
+    # Omitting optional body must work in both sync and async clients (sends {}).
+    resp_empty = client(handler).model_route_groups.reset_cooldown("mrg_1")
+    assert resp_empty.cleared_cooldowns == 1
+    assert captured[-1] == {}
+
+    async def run_async() -> None:
+        async with AsyncClient(
+            base_url="https://og.test", api_key="k", tenant="acme", transport=httpx.MockTransport(handler)
+        ) as ac:
+            aresp = await ac.model_route_groups.reset_cooldown("mrg_1")
+            assert aresp.cleared_cooldowns == 1
+
+    asyncio.run(run_async())
+    assert captured[-1] == {}

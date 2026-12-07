@@ -740,6 +740,11 @@ export const operations = {
       path: "/model-gateway/providers/{provider}/models",
       operationId: "listModelCatalogEntries",
     },
+    listPresets: {
+      method: "get",
+      path: "/model-gateway/presets",
+      operationId: "listModelGatewayPresets",
+    },
     listProviderOperations: {
       method: "get",
       path: "/model-gateway/providers/{provider}/operations",
@@ -871,6 +876,11 @@ export const operations = {
       path: "/model-route-groups/{route_group}",
       operationId: "getModelRouteGroup",
     },
+    getHealth: {
+      method: "get",
+      path: "/model-route-groups/{route_group}/health",
+      operationId: "getModelRouteGroupHealth",
+    },
     getRevision: {
       method: "get",
       path: "/model-route-groups/{route_group}/revisions/{revision}",
@@ -886,6 +896,11 @@ export const operations = {
       method: "post",
       path: "/model-route-groups/{route_group}:publish",
       operationId: "publishModelRouteGroup",
+    },
+    resetCooldown: {
+      method: "post",
+      path: "/model-route-groups/{route_group}:reset-cooldown",
+      operationId: "resetModelRouteGroupCooldown",
     },
     update: {
       method: "patch",

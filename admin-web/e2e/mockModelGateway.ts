@@ -4,11 +4,13 @@ import type { components } from "@opengent/sdk";
 import type { Persona } from "./mockApi";
 
 type Provider = components["schemas"]["ModelGatewayProvider"];
+type Preset = components["schemas"]["ModelGatewayPreset"];
 type Account = components["schemas"]["ModelGatewayAccount"];
 type Entry = components["schemas"]["ModelCatalogEntry"];
 type Group = components["schemas"]["ModelRouteGroup"];
 type Member = components["schemas"]["ModelRouteMember"];
 type Revision = components["schemas"]["ModelRouteRevision"];
+type RouteGroupHealth = components["schemas"]["ModelRouteGroupHealth"];
 type Metrics = components["schemas"]["LlmUsageMetrics"];
 type Cost = components["schemas"]["LlmUsageCost"];
 type TenantPlugin = components["schemas"]["ModelGatewayTenantPlugin"];
@@ -47,6 +49,24 @@ export type GatewayMockState = {
   externalReads: string[];
   /** 推理 Key 轮换（PR E.7），新的在前；每个操作被查询两次后结束（成功，推理凭据末 4 位变为 rot<n>）。 */
   operations: Operation[];
+  /** 内置供应商预设模板（D-125）。 */
+  presets: Preset[];
+  /** 可选覆盖某路由组的模拟冷却状态（按 account_id 记录冷却），供健康面板与冷却重置 E2E 断言（D-125）。 */
+  routeCooldowns: Record<
+    string,
+    {
+      reason: "rate_limited" | "auth";
+      scope: "account" | "model";
+      remainingSeconds: number;
+      sunk: boolean;
+    }
+  >;
+  /** 可选覆盖某路由组已发布版本的模拟 Drain 游标（按 revision_id 记录），仅当存在游标时 reset-cooldown 才返回 drain_reset=true（D-125）。 */
+  routeDrainCursors: Record<string, string>;
+  /** 模拟 Gateway 在线状态（默认 true）。 */
+  gatewayReachable: boolean;
+  /** 模拟当前 Gateway 副本标识（用于 expected_gateway_instance_id 前置校验）。 */
+  gatewayInstanceId: string;
 };
 
 const PLUGIN_IDS: Record<PluginKey, string> = {
@@ -736,6 +756,72 @@ export async function mockModelGateway(
     llmRequests: [],
     externalReads: [],
     operations: [],
+    presets: [
+      {
+        id: "anthropic",
+        name: "Anthropic",
+        category: "vendor",
+        upstream_provider: "anthropic",
+        base_api: "anthropic",
+        anthropic_base_url: "https://api.anthropic.com",
+        fetch_models: true,
+        note: "Claude Messages API",
+        website_url: "https://console.anthropic.com",
+        keys_url: "https://console.anthropic.com/settings/keys",
+      },
+      {
+        id: "volcengine",
+        name: "Volcengine Ark",
+        short_name: "火山方舟",
+        category: "vendor",
+        upstream_provider: "openai_compatible",
+        base_api: "chat",
+        chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
+        fetch_models: false,
+        note: "Coding Plan · Pay as you go",
+        website_url: "https://www.volcengine.com/docs/82379/1925114",
+        keys_url: "https://ark.volcengine.com/region:cn-beijing/apikey",
+        region_label: "plan",
+        recommended_models: ["ark-code-latest", "doubao-seed-2.1-pro"],
+        regions: [
+          {
+            id: "coding",
+            name: "Coding Plan",
+            chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+            responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
+            anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
+            fetch_models: false,
+            recommended_models: ["ark-code-latest", "doubao-seed-2.1-pro"],
+          },
+          {
+            id: "api",
+            name: "Pay as you go",
+            chat_base_url: "https://ark.cn-beijing.volces.com/api/v3",
+            responses_base_url: "https://ark.cn-beijing.volces.com/api/v3",
+            fetch_models: true,
+          },
+        ],
+      },
+      {
+        id: "openrouter",
+        name: "OpenRouter",
+        category: "relay",
+        upstream_provider: "openai_compatible",
+        base_api: "chat",
+        chat_base_url: "https://openrouter.ai/api/v1",
+        anthropic_base_url: "https://openrouter.ai/api",
+        fetch_models: true,
+        note: "Multi-vendor aggregator",
+        website_url: "https://openrouter.ai",
+        keys_url: "https://openrouter.ai/keys",
+      },
+    ],
+    routeCooldowns: {},
+    routeDrainCursors: {},
+    gatewayReachable: true,
+    gatewayInstanceId: "mgwinst_e2e_primary",
     plugins: {
       opengent: { status: "enabled", status_source: "default", platform_status: "allowed" },
       cliproxyapi: { status: "disabled", status_source: "default", platform_status: "allowed" },
@@ -939,6 +1025,9 @@ export async function mockModelGateway(
       });
       return json(200, tenantPlugin(k));
     }
+
+    // 内置预设模板列表（D-125）。
+    if (key === "GET /model-gateway/presets") return json(200, { items: state.presets });
 
     // 供应商配置与外部连接。
     if (key === "GET /model-gateway/providers") return list(state.providers);
@@ -1257,6 +1346,327 @@ export async function mockModelGateway(
       });
       return json(200, { route_group: g, revision: r });
     }
+    if ((m = /^GET \/model-route-groups\/([^/]+)\/health$/.exec(key))) {
+      const g = state.groups.find((x) => x.id === m![1]);
+      if (!g) return notFound();
+      const rev = state.revisions[g.id]?.find((r) => r.id === g.published_revision_id);
+      if (!rev) {
+        const emptyHealth: RouteGroupHealth = {
+          route_group_id: g.id,
+          published: false,
+          route_group_status: g.status,
+          strategy: g.strategy,
+          gateway_reachable: state.gatewayReachable,
+          checked_at: new Date().toISOString(),
+          members: [],
+        };
+        return json(200, emptyHealth);
+      }
+      const members = rev.members.map((mem, idx) => {
+        const prov = state.providers.find((p) => p.id === mem.provider_id);
+        const accts =
+          prov?.provider_kind === "external_connector"
+            ? [
+                {
+                  account_id: "",
+                  account_label: prov.name,
+                  account_status: "connection" as const,
+                  status: state.gatewayReachable ? ("healthy" as const) : ("unknown" as const),
+                  inflight: 0,
+                  queued: 0,
+                  max_concurrency: 0,
+                  max_rpm: 0,
+                  decayed_tokens: 0,
+                  sunk: false,
+                  slow_starts: 0,
+                },
+              ]
+            : (state.accounts[mem.provider_id] ?? []).map((a) => {
+                const cd = state.gatewayReachable ? state.routeCooldowns[a.id] : undefined;
+                return {
+                  account_id: a.id,
+                  account_label: a.account_label,
+                  account_status: a.status,
+                  status: !state.gatewayReachable
+                    ? ("unknown" as const)
+                    : a.status !== "active"
+                      ? ("disabled" as const)
+                      : cd
+                        ? ("cooling" as const)
+                        : ("healthy" as const),
+                  inflight: 0,
+                  queued: 0,
+                  max_concurrency: a.limits?.max_concurrency ?? 10,
+                  recent_rpm: cd ? 18 : 4,
+                  max_rpm: a.limits?.max_rpm ?? 60,
+                  decayed_tokens: cd ? 42000 : 12000,
+                  sunk: Boolean(cd?.sunk),
+                  slow_starts: 0,
+                  ttft_ms: state.gatewayReachable ? 380 : undefined,
+                  tps: state.gatewayReachable ? 62.5 : undefined,
+                  cooldown: cd
+                    ? {
+                        scope: cd.scope,
+                        reason: cd.reason,
+                        by: "retry-after" as const,
+                        until: new Date(Date.now() + cd.remainingSeconds * 1000).toISOString(),
+                        remaining_seconds: cd.remainingSeconds,
+                        failures: 2,
+                      }
+                    : undefined,
+                };
+              });
+        const active = accts.filter(
+          (a) => a.account_status === "active" || a.account_status === "connection",
+        );
+        const cooling = active.filter((a) => a.status === "cooling");
+        const memberStatus =
+          active.length === 0
+            ? ("no_accounts" as const)
+            : !state.gatewayReachable
+              ? ("unknown" as const)
+              : cooling.length === active.length
+                ? ("cooling" as const)
+                : cooling.length > 0
+                  ? ("degraded" as const)
+                  : ("healthy" as const);
+        return {
+          member_index: idx,
+          member_id: mem.id,
+          provider_id: mem.provider_id,
+          provider_name: prov?.name ?? mem.provider_id,
+          provider_kind: prov?.provider_kind ?? ("native" as const),
+          provider_status: prov?.status ?? ("missing" as const),
+          backend_model: mem.backend_model,
+          protocol: mem.protocol,
+          priority: mem.priority,
+          weight: mem.weight,
+          enabled: mem.enabled !== false,
+          status: memberStatus,
+          ttft_ms: state.gatewayReachable && active.length > 0 ? 380 : undefined,
+          tps: state.gatewayReachable && active.length > 0 ? 62.5 : undefined,
+          accounts: accts,
+        };
+      });
+      const health: RouteGroupHealth = {
+        route_group_id: g.id,
+        published: true,
+        route_group_status: g.status,
+        revision_id: rev.id,
+        revision_no: rev.revision_no,
+        strategy: rev.strategy,
+        gateway_reachable: state.gatewayReachable,
+        gateway_instance_id: state.gatewayReachable ? state.gatewayInstanceId : undefined,
+        checked_at: new Date().toISOString(),
+        members,
+      };
+      return json(200, health);
+    }
+    if ((m = /^POST \/model-route-groups\/([^/:]+):reset-cooldown$/.exec(key))) {
+      const badArg = (field: string, message = `invalid ${field}`) =>
+        json(400, {
+          error: {
+            code: "INVALID_ARGUMENT",
+            message,
+            details: { field },
+            request_id: "req_test",
+          },
+        });
+      const allowedResetFields = new Set([
+        "expected_revision_id",
+        "expected_gateway_instance_id",
+        "member_id",
+        "provider_id",
+        "account_id",
+        "backend_model",
+        "protocol",
+        "reset_drain",
+        "drain_only",
+      ]);
+      const rawPost = req.postData() ?? "";
+      if (rawPost.length > 0 && rawPost.trim().length === 0) {
+        return json(400, {
+          error: {
+            code: "INVALID_ARGUMENT",
+            message: "request body must be a JSON object",
+            request_id: "req_test",
+          },
+        });
+      }
+      const rawText = rawPost.trim();
+      let b: Record<string, unknown> = {};
+      if (rawText.length > 0) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          return json(400, {
+            error: {
+              code: "INVALID_ARGUMENT",
+              message: "invalid request body",
+              request_id: "req_test",
+            },
+          });
+        }
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return json(400, {
+            error: {
+              code: "INVALID_ARGUMENT",
+              message: "request body must be a JSON object",
+              request_id: "req_test",
+            },
+          });
+        }
+        const dupKey = findDuplicateTopLevelJSONKey(rawText);
+        if (dupKey !== null) {
+          return badArg(dupKey, `duplicate field: ${dupKey}`);
+        }
+        b = parsed as Record<string, unknown>;
+        for (const [k, v] of Object.entries(b)) {
+          if (!allowedResetFields.has(k)) {
+            return badArg(k, `unknown field: ${k}`);
+          }
+          if (v === null) {
+            return badArg(k, `${k} must not be null`);
+          }
+        }
+      }
+      const optFilter = (
+        field: string,
+        maxLen: number,
+      ): { present: boolean; value: string } | "invalid" => {
+        if (!(field in b) || b[field] === undefined) return { present: false, value: "" };
+        if (typeof b[field] !== "string") return "invalid";
+        if ([...b[field]].length > maxLen) return "invalid";
+        if (!b[field].trim()) return "invalid";
+        return { present: true, value: b[field].trim() };
+      };
+      const optBool = (field: string): boolean | "invalid" => {
+        if (!(field in b) || b[field] === undefined) return false;
+        if (typeof b[field] !== "boolean") return "invalid";
+        return b[field];
+      };
+      const expectedRev = optFilter("expected_revision_id", 64);
+      const expectedGw = optFilter("expected_gateway_instance_id", 64);
+      const memberF = optFilter("member_id", 64);
+      const acctF = optFilter("account_id", 64);
+      const provF = optFilter("provider_id", 64);
+      const modelF = optFilter("backend_model", 256);
+      const protoF = optFilter("protocol", 32);
+      if (expectedRev === "invalid") return badArg("expected_revision_id");
+      if (expectedGw === "invalid") return badArg("expected_gateway_instance_id");
+      if (memberF === "invalid") return badArg("member_id");
+      if (acctF === "invalid") return badArg("account_id");
+      if (provF === "invalid") return badArg("provider_id");
+      if (modelF === "invalid") return badArg("backend_model");
+      if (protoF === "invalid") return badArg("protocol");
+      if (protoF.present && !["chat", "responses", "anthropic"].includes(protoF.value)) {
+        return badArg("protocol");
+      }
+      const drainOnly = optBool("drain_only");
+      if (drainOnly === "invalid") return badArg("drain_only");
+      const resetDrain = optBool("reset_drain");
+      if (resetDrain === "invalid") return badArg("reset_drain");
+      const hasFilter =
+        memberF.present || acctF.present || provF.present || modelF.present || protoF.present;
+      if (drainOnly && hasFilter) {
+        return badArg("drain_only");
+      }
+      if (!drainOnly && acctF.present && !provF.present && !memberF.present) {
+        return badArg("provider_id");
+      }
+
+      const g = state.groups.find((x) => x.id === m![1]);
+      if (!g) return notFound();
+      const rev = state.revisions[g.id]?.find((r) => r.id === g.published_revision_id);
+      if (!rev) {
+        return json(409, {
+          error: { code: "INVALID_STATE", message: "unpublished", request_id: "req_test" },
+        });
+      }
+      if (expectedRev.present && expectedRev.value !== rev.id) {
+        return json(409, {
+          error: {
+            code: "CONFLICT",
+            message: "published revision changed",
+            details: { expected_revision_id: expectedRev.value, current_revision_id: rev.id },
+            request_id: "req_test",
+          },
+        });
+      }
+      const memberFilter = memberF.value;
+      const acctFilter = acctF.value;
+      const provFilter = provF.value;
+      const modelFilter = modelF.value;
+      const protoFilter = protoF.value;
+      let matchedTargets = 0;
+      const matchedAccountIds = new Set<string>();
+      if (!drainOnly) {
+        for (const mem of rev.members) {
+          if (memberFilter && mem.id !== memberFilter) continue;
+          if (provFilter && mem.provider_id !== provFilter) continue;
+          if (modelFilter && mem.backend_model !== modelFilter) continue;
+          const prov = state.providers.find((p) => p.id === mem.provider_id);
+          if (!prov) continue;
+          const isBackendExt =
+            prov.provider_kind === "external_connector" && prov.conversion === "backend";
+          if (protoFilter && !isBackendExt && mem.protocol !== protoFilter) continue;
+          if (prov.provider_kind === "external_connector") {
+            if (acctFilter) continue;
+            matchedTargets += 1;
+            continue;
+          }
+          for (const a of state.accounts[mem.provider_id] ?? []) {
+            if (acctFilter && a.id !== acctFilter) continue;
+            matchedTargets += 1;
+            matchedAccountIds.add(a.id);
+          }
+        }
+        if (hasFilter && matchedTargets === 0) {
+          return notFound();
+        }
+      }
+      if (!state.gatewayReachable) {
+        return json(503, {
+          error: { code: "UNAVAILABLE", message: "offline", request_id: "req_test" },
+        });
+      }
+      if (expectedGw.present && expectedGw.value !== state.gatewayInstanceId) {
+        return json(409, {
+          error: {
+            code: "CONFLICT",
+            message: "gateway replica changed",
+            request_id: "req_test",
+          },
+        });
+      }
+      let cleared = 0;
+      let clearedSunk = 0;
+      for (const accountId of matchedAccountIds) {
+        const cd = state.routeCooldowns[accountId];
+        if (cd) {
+          cleared += 1;
+          if (cd.sunk) clearedSunk += 1;
+          delete state.routeCooldowns[accountId];
+        }
+      }
+      let drainReset = false;
+      if (resetDrain || drainOnly) {
+        if (state.routeDrainCursors[rev.id]) {
+          delete state.routeDrainCursors[rev.id];
+          drainReset = true;
+        }
+      }
+      return json(200, {
+        route_group_id: g.id,
+        revision_id: rev.id,
+        cleared_cooldowns: cleared,
+        cleared_sunk: clearedSunk,
+        cleared_slow_starts: 0,
+        drain_reset: drainReset,
+        reset_at: new Date().toISOString(),
+      });
+    }
     if ((m = /^GET \/model-route-groups\/([^/]+)\/revisions$/.exec(key))) {
       return list(state.revisions[m[1]!] ?? []);
     }
@@ -1288,4 +1698,87 @@ export async function mockModelGateway(
     return notFound();
   });
   return state;
+}
+
+/** 扫描合法 JSON 对象顶层键，检测重复键（与后端 strictJSONObject 保持一致）。 */
+function findDuplicateTopLevelJSONKey(raw: string): string | null {
+  const seen = new Set<string>();
+  let i = 0;
+  const n = raw.length;
+  const skipWS = () => {
+    while (i < n && (raw[i] === " " || raw[i] === "\t" || raw[i] === "\n" || raw[i] === "\r")) {
+      i += 1;
+    }
+  };
+  const readString = (): string => {
+    const start = i;
+    i += 1; // skip opening quote
+    while (i < n) {
+      const ch = raw[i];
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        i += 1;
+        return JSON.parse(raw.slice(start, i)) as string;
+      }
+      i += 1;
+    }
+    return "";
+  };
+  const skipValue = () => {
+    skipWS();
+    if (i >= n) return;
+    const ch = raw[i];
+    if (ch === '"') {
+      readString();
+      return;
+    }
+    if (ch === "{" || ch === "[") {
+      let depth = 0;
+      while (i < n) {
+        const c = raw[i];
+        if (c === '"') {
+          readString();
+          continue;
+        }
+        if (c === "{" || c === "[") depth += 1;
+        else if (c === "}" || c === "]") {
+          depth -= 1;
+          i += 1;
+          if (depth === 0) return;
+          continue;
+        }
+        i += 1;
+      }
+      return;
+    }
+    while (i < n && raw[i] !== "," && raw[i] !== "}" && raw[i] !== "]") {
+      i += 1;
+    }
+  };
+
+  skipWS();
+  if (raw[i] !== "{") return null;
+  i += 1;
+  while (i < n) {
+    skipWS();
+    if (raw[i] === "}") return null;
+    if (raw[i] !== '"') return null;
+    const key = readString();
+    if (seen.has(key)) return key;
+    seen.add(key);
+    skipWS();
+    if (raw[i] !== ":") return null;
+    i += 1;
+    skipValue();
+    skipWS();
+    if (raw[i] === ",") {
+      i += 1;
+      continue;
+    }
+    if (raw[i] === "}") return null;
+  }
+  return null;
 }

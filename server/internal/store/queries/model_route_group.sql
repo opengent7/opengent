@@ -10,8 +10,24 @@ ORDER BY created_at, id LIMIT sqlc.arg('page_limit');
 -- name: GetModelRouteGroup :one
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2;
 
+-- name: GetLocalLockTimeout :one
+-- 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125）。
+SELECT current_setting('lock_timeout')::text AS raw_setting;
+
+-- name: SetLocalLockTimeout :exec
+-- 在当前事务内设置事务级 PostgreSQL lock_timeout（接受如 '80ms'、'0' 等配置值，D-125）。
+SELECT set_config('lock_timeout', sqlc.arg('setting')::text, true);
+
+-- name: LockModelRouteGroup :exec
+-- 串行化同一路由组的发布、修改、删除与冷却重置（与 store.WithAdvisoryLock 共享同一锁键）。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_group:' || sqlc.arg('tenant_id')::text || ':' || sqlc.arg('id')::text, 0));
+
 -- name: GetModelRouteGroupForUpdate :one
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: GetModelRouteGroupPublishedRevisionForShare :one
+-- Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125）。
+SELECT published_revision_id FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR SHARE;
 
 -- name: CreateModelRouteGroup :one
 INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, affinity_mode, sink_mode,
@@ -103,7 +119,7 @@ WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slu
 
 -- name: ListModelRouteProviders :many
 -- 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
-SELECT p.id, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
+SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
        p.inference_base_url, p.status, p.updated_at,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
@@ -125,6 +141,13 @@ SELECT id, provider_id, max_concurrency, max_rpm
 FROM model_gateway_accounts
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[])
   AND status = 'active' AND secret_id IS NOT NULL
+ORDER BY provider_id, created_at, id;
+
+-- name: ListModelRouteAccountsForHealth :many
+-- 路由组实时健康面板读取引用连接下全部账户的标签、状态、是否已配置凭据与调度限制（不含密钥，仅按租户过滤，D-125）。
+SELECT id, provider_id, account_label, status, (secret_id IS NOT NULL)::boolean AS has_credential, max_concurrency, max_rpm
+FROM model_gateway_accounts
+WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[])
 ORDER BY provider_id, created_at, id;
 
 -- name: GetModelGatewayAccountCredential :one

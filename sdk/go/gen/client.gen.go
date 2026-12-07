@@ -3957,6 +3957,135 @@ func (e ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus) Valid() bool 
 	}
 }
 
+// Defines values for ModelGatewayPresetAuthHeader.
+const (
+	ModelGatewayPresetAuthHeaderBearer  ModelGatewayPresetAuthHeader = "bearer"
+	ModelGatewayPresetAuthHeaderBoth    ModelGatewayPresetAuthHeader = "both"
+	ModelGatewayPresetAuthHeaderEmpty   ModelGatewayPresetAuthHeader = ""
+	ModelGatewayPresetAuthHeaderXApiKey ModelGatewayPresetAuthHeader = "x-api-key"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPresetAuthHeader enum.
+func (e ModelGatewayPresetAuthHeader) Valid() bool {
+	switch e {
+	case ModelGatewayPresetAuthHeaderBearer:
+		return true
+	case ModelGatewayPresetAuthHeaderBoth:
+		return true
+	case ModelGatewayPresetAuthHeaderEmpty:
+		return true
+	case ModelGatewayPresetAuthHeaderXApiKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPresetBaseApi.
+const (
+	ModelGatewayPresetBaseApiAnthropic ModelGatewayPresetBaseApi = "anthropic"
+	ModelGatewayPresetBaseApiChat      ModelGatewayPresetBaseApi = "chat"
+	ModelGatewayPresetBaseApiResponses ModelGatewayPresetBaseApi = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPresetBaseApi enum.
+func (e ModelGatewayPresetBaseApi) Valid() bool {
+	switch e {
+	case ModelGatewayPresetBaseApiAnthropic:
+		return true
+	case ModelGatewayPresetBaseApiChat:
+		return true
+	case ModelGatewayPresetBaseApiResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPresetCategory.
+const (
+	ModelGatewayPresetCategoryRelay  ModelGatewayPresetCategory = "relay"
+	ModelGatewayPresetCategoryVendor ModelGatewayPresetCategory = "vendor"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPresetCategory enum.
+func (e ModelGatewayPresetCategory) Valid() bool {
+	switch e {
+	case ModelGatewayPresetCategoryRelay:
+		return true
+	case ModelGatewayPresetCategoryVendor:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPresetRegionLabel.
+const (
+	ModelGatewayPresetRegionLabelPlan   ModelGatewayPresetRegionLabel = "plan"
+	ModelGatewayPresetRegionLabelRegion ModelGatewayPresetRegionLabel = "region"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPresetRegionLabel enum.
+func (e ModelGatewayPresetRegionLabel) Valid() bool {
+	switch e {
+	case ModelGatewayPresetRegionLabelPlan:
+		return true
+	case ModelGatewayPresetRegionLabelRegion:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPresetUpstreamProvider.
+const (
+	ModelGatewayPresetUpstreamProviderAnthropic        ModelGatewayPresetUpstreamProvider = "anthropic"
+	ModelGatewayPresetUpstreamProviderGemini           ModelGatewayPresetUpstreamProvider = "gemini"
+	ModelGatewayPresetUpstreamProviderOpenai           ModelGatewayPresetUpstreamProvider = "openai"
+	ModelGatewayPresetUpstreamProviderOpenaiCompatible ModelGatewayPresetUpstreamProvider = "openai_compatible"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPresetUpstreamProvider enum.
+func (e ModelGatewayPresetUpstreamProvider) Valid() bool {
+	switch e {
+	case ModelGatewayPresetUpstreamProviderAnthropic:
+		return true
+	case ModelGatewayPresetUpstreamProviderGemini:
+		return true
+	case ModelGatewayPresetUpstreamProviderOpenai:
+		return true
+	case ModelGatewayPresetUpstreamProviderOpenaiCompatible:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPresetRegionAuthHeader.
+const (
+	ModelGatewayPresetRegionAuthHeaderBearer  ModelGatewayPresetRegionAuthHeader = "bearer"
+	ModelGatewayPresetRegionAuthHeaderBoth    ModelGatewayPresetRegionAuthHeader = "both"
+	ModelGatewayPresetRegionAuthHeaderEmpty   ModelGatewayPresetRegionAuthHeader = ""
+	ModelGatewayPresetRegionAuthHeaderXApiKey ModelGatewayPresetRegionAuthHeader = "x-api-key"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPresetRegionAuthHeader enum.
+func (e ModelGatewayPresetRegionAuthHeader) Valid() bool {
+	switch e {
+	case ModelGatewayPresetRegionAuthHeaderBearer:
+		return true
+	case ModelGatewayPresetRegionAuthHeaderBoth:
+		return true
+	case ModelGatewayPresetRegionAuthHeaderEmpty:
+		return true
+	case ModelGatewayPresetRegionAuthHeaderXApiKey:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayProviderAuthHeader.
 const (
 	ModelGatewayProviderAuthHeaderBearer  ModelGatewayProviderAuthHeader = "bearer"
@@ -4758,6 +4887,66 @@ func (e ModelProviderType) Valid() bool {
 	}
 }
 
+// Defines values for ModelRouteAccountHealthAccountStatus.
+const (
+	ModelRouteAccountHealthAccountStatusActive               ModelRouteAccountHealthAccountStatus = "active"
+	ModelRouteAccountHealthAccountStatusConnection           ModelRouteAccountHealthAccountStatus = "connection"
+	ModelRouteAccountHealthAccountStatusDisabled             ModelRouteAccountHealthAccountStatus = "disabled"
+	ModelRouteAccountHealthAccountStatusError                ModelRouteAccountHealthAccountStatus = "error"
+	ModelRouteAccountHealthAccountStatusNoCredential         ModelRouteAccountHealthAccountStatus = "no_credential"
+	ModelRouteAccountHealthAccountStatusPendingAuthorization ModelRouteAccountHealthAccountStatus = "pending_authorization"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteAccountHealthAccountStatus enum.
+func (e ModelRouteAccountHealthAccountStatus) Valid() bool {
+	switch e {
+	case ModelRouteAccountHealthAccountStatusActive:
+		return true
+	case ModelRouteAccountHealthAccountStatusConnection:
+		return true
+	case ModelRouteAccountHealthAccountStatusDisabled:
+		return true
+	case ModelRouteAccountHealthAccountStatusError:
+		return true
+	case ModelRouteAccountHealthAccountStatusNoCredential:
+		return true
+	case ModelRouteAccountHealthAccountStatusPendingAuthorization:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteAccountHealthStatus.
+const (
+	ModelRouteAccountHealthStatusBusy     ModelRouteAccountHealthStatus = "busy"
+	ModelRouteAccountHealthStatusCooling  ModelRouteAccountHealthStatus = "cooling"
+	ModelRouteAccountHealthStatusDegraded ModelRouteAccountHealthStatus = "degraded"
+	ModelRouteAccountHealthStatusDisabled ModelRouteAccountHealthStatus = "disabled"
+	ModelRouteAccountHealthStatusHealthy  ModelRouteAccountHealthStatus = "healthy"
+	ModelRouteAccountHealthStatusUnknown  ModelRouteAccountHealthStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteAccountHealthStatus enum.
+func (e ModelRouteAccountHealthStatus) Valid() bool {
+	switch e {
+	case ModelRouteAccountHealthStatusBusy:
+		return true
+	case ModelRouteAccountHealthStatusCooling:
+		return true
+	case ModelRouteAccountHealthStatusDegraded:
+		return true
+	case ModelRouteAccountHealthStatusDisabled:
+		return true
+	case ModelRouteAccountHealthStatusHealthy:
+		return true
+	case ModelRouteAccountHealthStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelRouteAffinityMode.
 const (
 	ModelRouteAffinityModeAuto    ModelRouteAffinityMode = "auto"
@@ -4818,6 +5007,96 @@ func (e ModelRouteContentRuleReasoningEffort) Valid() bool {
 	}
 }
 
+// Defines values for ModelRouteCooldownBy.
+const (
+	ModelRouteCooldownByAuth       ModelRouteCooldownBy = "auth"
+	ModelRouteCooldownByBackoff    ModelRouteCooldownBy = "backoff"
+	ModelRouteCooldownByCooldown   ModelRouteCooldownBy = "cooldown"
+	ModelRouteCooldownByRetryAfter ModelRouteCooldownBy = "retry-after"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteCooldownBy enum.
+func (e ModelRouteCooldownBy) Valid() bool {
+	switch e {
+	case ModelRouteCooldownByAuth:
+		return true
+	case ModelRouteCooldownByBackoff:
+		return true
+	case ModelRouteCooldownByCooldown:
+		return true
+	case ModelRouteCooldownByRetryAfter:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteCooldownProtocol.
+const (
+	ModelRouteCooldownProtocolAnthropic ModelRouteCooldownProtocol = "anthropic"
+	ModelRouteCooldownProtocolChat      ModelRouteCooldownProtocol = "chat"
+	ModelRouteCooldownProtocolResponses ModelRouteCooldownProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteCooldownProtocol enum.
+func (e ModelRouteCooldownProtocol) Valid() bool {
+	switch e {
+	case ModelRouteCooldownProtocolAnthropic:
+		return true
+	case ModelRouteCooldownProtocolChat:
+		return true
+	case ModelRouteCooldownProtocolResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteCooldownReason.
+const (
+	ModelRouteCooldownReasonAuth                ModelRouteCooldownReason = "auth"
+	ModelRouteCooldownReasonRateLimited         ModelRouteCooldownReason = "rate_limited"
+	ModelRouteCooldownReasonUpstreamHttp        ModelRouteCooldownReason = "upstream_http"
+	ModelRouteCooldownReasonUpstreamUnreachable ModelRouteCooldownReason = "upstream_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteCooldownReason enum.
+func (e ModelRouteCooldownReason) Valid() bool {
+	switch e {
+	case ModelRouteCooldownReasonAuth:
+		return true
+	case ModelRouteCooldownReasonRateLimited:
+		return true
+	case ModelRouteCooldownReasonUpstreamHttp:
+		return true
+	case ModelRouteCooldownReasonUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteCooldownScope.
+const (
+	ModelRouteCooldownScopeAccount  ModelRouteCooldownScope = "account"
+	ModelRouteCooldownScopeModel    ModelRouteCooldownScope = "model"
+	ModelRouteCooldownScopeProtocol ModelRouteCooldownScope = "protocol"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteCooldownScope enum.
+func (e ModelRouteCooldownScope) Valid() bool {
+	switch e {
+	case ModelRouteCooldownScopeAccount:
+		return true
+	case ModelRouteCooldownScopeModel:
+		return true
+	case ModelRouteCooldownScopeProtocol:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelRouteDecisionModelProtocol.
 const (
 	ModelRouteDecisionModelProtocolAnthropic ModelRouteDecisionModelProtocol = "anthropic"
@@ -4854,6 +5133,27 @@ func (e ModelRouteGroupStatus) Valid() bool {
 	case ModelRouteGroupStatusDraft:
 		return true
 	case ModelRouteGroupStatusPublished:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteGroupHealthRouteGroupStatus.
+const (
+	ModelRouteGroupHealthRouteGroupStatusDisabled  ModelRouteGroupHealthRouteGroupStatus = "disabled"
+	ModelRouteGroupHealthRouteGroupStatusDraft     ModelRouteGroupHealthRouteGroupStatus = "draft"
+	ModelRouteGroupHealthRouteGroupStatusPublished ModelRouteGroupHealthRouteGroupStatus = "published"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteGroupHealthRouteGroupStatus enum.
+func (e ModelRouteGroupHealthRouteGroupStatus) Valid() bool {
+	switch e {
+	case ModelRouteGroupHealthRouteGroupStatusDisabled:
+		return true
+	case ModelRouteGroupHealthRouteGroupStatusDraft:
+		return true
+	case ModelRouteGroupHealthRouteGroupStatusPublished:
 		return true
 	default:
 		return false
@@ -4905,6 +5205,129 @@ func (e ModelRouteMemberReasoningEffort) Valid() bool {
 	case ModelRouteMemberReasoningEffortMedium:
 		return true
 	case ModelRouteMemberReasoningEffortXhigh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteMemberHealthDisabledReason.
+const (
+	ModelRouteMemberHealthDisabledReasonCatalogDisabled      ModelRouteMemberHealthDisabledReason = "catalog_disabled"
+	ModelRouteMemberHealthDisabledReasonMemberDisabled       ModelRouteMemberHealthDisabledReason = "member_disabled"
+	ModelRouteMemberHealthDisabledReasonPluginDisabled       ModelRouteMemberHealthDisabledReason = "plugin_disabled"
+	ModelRouteMemberHealthDisabledReasonProjectScopeMismatch ModelRouteMemberHealthDisabledReason = "project_scope_mismatch"
+	ModelRouteMemberHealthDisabledReasonProviderDisabled     ModelRouteMemberHealthDisabledReason = "provider_disabled"
+	ModelRouteMemberHealthDisabledReasonProviderMissing      ModelRouteMemberHealthDisabledReason = "provider_missing"
+	ModelRouteMemberHealthDisabledReasonRouteGroupDisabled   ModelRouteMemberHealthDisabledReason = "route_group_disabled"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteMemberHealthDisabledReason enum.
+func (e ModelRouteMemberHealthDisabledReason) Valid() bool {
+	switch e {
+	case ModelRouteMemberHealthDisabledReasonCatalogDisabled:
+		return true
+	case ModelRouteMemberHealthDisabledReasonMemberDisabled:
+		return true
+	case ModelRouteMemberHealthDisabledReasonPluginDisabled:
+		return true
+	case ModelRouteMemberHealthDisabledReasonProjectScopeMismatch:
+		return true
+	case ModelRouteMemberHealthDisabledReasonProviderDisabled:
+		return true
+	case ModelRouteMemberHealthDisabledReasonProviderMissing:
+		return true
+	case ModelRouteMemberHealthDisabledReasonRouteGroupDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteMemberHealthProtocol.
+const (
+	ModelRouteMemberHealthProtocolAnthropic ModelRouteMemberHealthProtocol = "anthropic"
+	ModelRouteMemberHealthProtocolChat      ModelRouteMemberHealthProtocol = "chat"
+	ModelRouteMemberHealthProtocolResponses ModelRouteMemberHealthProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteMemberHealthProtocol enum.
+func (e ModelRouteMemberHealthProtocol) Valid() bool {
+	switch e {
+	case ModelRouteMemberHealthProtocolAnthropic:
+		return true
+	case ModelRouteMemberHealthProtocolChat:
+		return true
+	case ModelRouteMemberHealthProtocolResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteMemberHealthProviderKind.
+const (
+	ModelRouteMemberHealthProviderKindExternalConnector ModelRouteMemberHealthProviderKind = "external_connector"
+	ModelRouteMemberHealthProviderKindNative            ModelRouteMemberHealthProviderKind = "native"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteMemberHealthProviderKind enum.
+func (e ModelRouteMemberHealthProviderKind) Valid() bool {
+	switch e {
+	case ModelRouteMemberHealthProviderKindExternalConnector:
+		return true
+	case ModelRouteMemberHealthProviderKindNative:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteMemberHealthProviderStatus.
+const (
+	ModelRouteMemberHealthProviderStatusActive   ModelRouteMemberHealthProviderStatus = "active"
+	ModelRouteMemberHealthProviderStatusDisabled ModelRouteMemberHealthProviderStatus = "disabled"
+	ModelRouteMemberHealthProviderStatusMissing  ModelRouteMemberHealthProviderStatus = "missing"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteMemberHealthProviderStatus enum.
+func (e ModelRouteMemberHealthProviderStatus) Valid() bool {
+	switch e {
+	case ModelRouteMemberHealthProviderStatusActive:
+		return true
+	case ModelRouteMemberHealthProviderStatusDisabled:
+		return true
+	case ModelRouteMemberHealthProviderStatusMissing:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteMemberHealthStatus.
+const (
+	ModelRouteMemberHealthStatusCooling    ModelRouteMemberHealthStatus = "cooling"
+	ModelRouteMemberHealthStatusDegraded   ModelRouteMemberHealthStatus = "degraded"
+	ModelRouteMemberHealthStatusDisabled   ModelRouteMemberHealthStatus = "disabled"
+	ModelRouteMemberHealthStatusHealthy    ModelRouteMemberHealthStatus = "healthy"
+	ModelRouteMemberHealthStatusNoAccounts ModelRouteMemberHealthStatus = "no_accounts"
+	ModelRouteMemberHealthStatusUnknown    ModelRouteMemberHealthStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteMemberHealthStatus enum.
+func (e ModelRouteMemberHealthStatus) Valid() bool {
+	switch e {
+	case ModelRouteMemberHealthStatusCooling:
+		return true
+	case ModelRouteMemberHealthStatusDegraded:
+		return true
+	case ModelRouteMemberHealthStatusDisabled:
+		return true
+	case ModelRouteMemberHealthStatusHealthy:
+		return true
+	case ModelRouteMemberHealthStatusNoAccounts:
+		return true
+	case ModelRouteMemberHealthStatusUnknown:
 		return true
 	default:
 		return false
@@ -5793,6 +6216,27 @@ func (e RelaySettingsPlatformEntryChooser) Valid() bool {
 	case RelaySettingsPlatformEntryChooserSuperAdminOnly:
 		return true
 	case RelaySettingsPlatformEntryChooserTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ResetModelRouteGroupCooldownRequestProtocol.
+const (
+	ResetModelRouteGroupCooldownRequestProtocolAnthropic ResetModelRouteGroupCooldownRequestProtocol = "anthropic"
+	ResetModelRouteGroupCooldownRequestProtocolChat      ResetModelRouteGroupCooldownRequestProtocol = "chat"
+	ResetModelRouteGroupCooldownRequestProtocolResponses ResetModelRouteGroupCooldownRequestProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ResetModelRouteGroupCooldownRequestProtocol enum.
+func (e ResetModelRouteGroupCooldownRequestProtocol) Valid() bool {
+	switch e {
+	case ResetModelRouteGroupCooldownRequestProtocolAnthropic:
+		return true
+	case ResetModelRouteGroupCooldownRequestProtocolChat:
+		return true
+	case ResetModelRouteGroupCooldownRequestProtocolResponses:
 		return true
 	default:
 		return false
@@ -10803,6 +11247,9 @@ type DetectModelGatewayProtocolsRequest struct {
 	BaseUrl     *string `json:"base_url,omitempty"`
 	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
+	// FetchModels 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125）
+	FetchModels *bool `json:"fetch_models,omitempty"`
+
 	// Model 可选：用于探测的模型 ID；留空时优先从 `models` 或上游模型列表中挑选
 	Model *string `json:"model,omitempty"`
 
@@ -13076,6 +13523,66 @@ type ModelGatewayPluginTenantDefaultRequest struct {
 // ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus defines model for ModelGatewayPluginTenantDefaultRequest.TenantDefaultStatus.
 type ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus string
 
+// ModelGatewayPreset 内置自有供应商或聚合中转站预设模板（D-125）；全部端点均经 HTTPS 与非回环红线校验，不含推广参数。
+type ModelGatewayPreset struct {
+	AnthropicBaseUrl  *string                            `json:"anthropic_base_url,omitempty"`
+	AuthHeader        *ModelGatewayPresetAuthHeader      `json:"auth_header,omitempty"`
+	BaseApi           ModelGatewayPresetBaseApi          `json:"base_api"`
+	Category          ModelGatewayPresetCategory         `json:"category"`
+	ChatBaseUrl       *string                            `json:"chat_base_url,omitempty"`
+	FetchModels       bool                               `json:"fetch_models"`
+	Id                string                             `json:"id"`
+	KeysUrl           *string                            `json:"keys_url,omitempty"`
+	ModelsUrl         *string                            `json:"models_url,omitempty"`
+	Name              string                             `json:"name"`
+	Note              *string                            `json:"note,omitempty"`
+	RecommendedModels *[]string                          `json:"recommended_models,omitempty"`
+	RegionLabel       *ModelGatewayPresetRegionLabel     `json:"region_label,omitempty"`
+	Regions           *[]ModelGatewayPresetRegion        `json:"regions,omitempty"`
+	ResponsesBaseUrl  *string                            `json:"responses_base_url,omitempty"`
+	ShortName         *string                            `json:"short_name,omitempty"`
+	UpstreamProvider  ModelGatewayPresetUpstreamProvider `json:"upstream_provider"`
+	WebsiteUrl        *string                            `json:"website_url,omitempty"`
+}
+
+// ModelGatewayPresetAuthHeader defines model for ModelGatewayPreset.AuthHeader.
+type ModelGatewayPresetAuthHeader string
+
+// ModelGatewayPresetBaseApi defines model for ModelGatewayPreset.BaseApi.
+type ModelGatewayPresetBaseApi string
+
+// ModelGatewayPresetCategory defines model for ModelGatewayPreset.Category.
+type ModelGatewayPresetCategory string
+
+// ModelGatewayPresetRegionLabel defines model for ModelGatewayPreset.RegionLabel.
+type ModelGatewayPresetRegionLabel string
+
+// ModelGatewayPresetUpstreamProvider defines model for ModelGatewayPreset.UpstreamProvider.
+type ModelGatewayPresetUpstreamProvider string
+
+// ModelGatewayPresetList 内置模型供应商与聚合中转站预设模板列表（D-125）。
+type ModelGatewayPresetList struct {
+	Items []ModelGatewayPreset `json:"items"`
+}
+
+// ModelGatewayPresetRegion 预设模板的地区或套餐端点选项（如 Coding Plan / Pay as you go、中国区 / 国际区，D-125）。
+type ModelGatewayPresetRegion struct {
+	AnthropicBaseUrl  *string                             `json:"anthropic_base_url,omitempty"`
+	AuthHeader        *ModelGatewayPresetRegionAuthHeader `json:"auth_header,omitempty"`
+	ChatBaseUrl       *string                             `json:"chat_base_url,omitempty"`
+	FetchModels       bool                                `json:"fetch_models"`
+	Id                string                              `json:"id"`
+	KeysUrl           *string                             `json:"keys_url,omitempty"`
+	ModelsUrl         *string                             `json:"models_url,omitempty"`
+	Name              string                              `json:"name"`
+	RecommendedModels *[]string                           `json:"recommended_models,omitempty"`
+	ResponsesBaseUrl  *string                             `json:"responses_base_url,omitempty"`
+	WebsiteUrl        *string                             `json:"website_url,omitempty"`
+}
+
+// ModelGatewayPresetRegionAuthHeader defines model for ModelGatewayPresetRegion.AuthHeader.
+type ModelGatewayPresetRegionAuthHeader string
+
 // ModelGatewayProvider 模型网关的自有供应商配置或外部模型网关连接（plan-model-gateway-plugins.md §5.1）。凭据只返回末 4 位。
 type ModelGatewayProvider struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
@@ -13804,6 +14311,53 @@ type ModelProviderSettingsUpdate struct {
 	AutoTest bool `json:"auto_test"`
 }
 
+// ModelRouteAccountHealth 路由成员下单个账户（或外部连接级推理凭据）的实时运行态与静态状态（D-125）。
+type ModelRouteAccountHealth struct {
+	// AccountId 账户 ID；外部连接级推理凭据为空字符串
+	AccountId     string                               `json:"account_id"`
+	AccountLabel  string                               `json:"account_label"`
+	AccountStatus ModelRouteAccountHealthAccountStatus `json:"account_status"`
+
+	// Cooldown 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125）。
+	Cooldown *ModelRouteCooldown `json:"cooldown,omitempty"`
+
+	// DecayedTokens `least_used` 使用的 1 小时半衰期衰减 Token 计数
+	DecayedTokens int64 `json:"decayed_tokens"`
+
+	// DrainActive `drain` 策略下该账户是否为当前消耗位
+	DrainActive *bool `json:"drain_active,omitempty"`
+	Inflight    int32 `json:"inflight"`
+
+	// MaxConcurrency 生效中的并发上限（账户覆盖优先于网关默认值；0 表示不限）
+	MaxConcurrency int32 `json:"max_concurrency"`
+
+	// MaxRpm 生效中的每分钟请求数上限（账户覆盖优先于网关默认值；0 表示不限）
+	MaxRpm int32 `json:"max_rpm"`
+	Queued int32 `json:"queued"`
+
+	// RecentRpm 近 60 秒内已发往上游的请求数（仅在 `max_rpm > 0` 启用限速计量时返回，不含已预约尚未发出的未来占位；不限速时省略）
+	RecentRpm *int32 `json:"recent_rpm,omitempty"`
+
+	// SlowStarts 连续首内容慢启动次数（达到 2 次触发模型级冷却并清零）
+	SlowStarts int32                         `json:"slow_starts"`
+	Status     ModelRouteAccountHealthStatus `json:"status"`
+
+	// Sunk 是否处于限流沉底状态
+	Sunk bool `json:"sunk"`
+
+	// Tps 近期输出速率 EMA（tokens/s，无样本时省略）
+	Tps *float64 `json:"tps,omitempty"`
+
+	// TtftMs 近期首内容耗时 EMA（毫秒，超过半衰期无样本时省略）
+	TtftMs *int64 `json:"ttft_ms,omitempty"`
+}
+
+// ModelRouteAccountHealthAccountStatus defines model for ModelRouteAccountHealth.AccountStatus.
+type ModelRouteAccountHealthAccountStatus string
+
+// ModelRouteAccountHealthStatus defines model for ModelRouteAccountHealth.Status.
+type ModelRouteAccountHealthStatus string
+
 // ModelRouteAffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
 type ModelRouteAffinityMode string
 
@@ -13831,6 +14385,36 @@ type ModelRouteContentRule struct {
 
 // ModelRouteContentRuleReasoningEffort defines model for ModelRouteContentRule.ReasoningEffort.
 type ModelRouteContentRuleReasoningEffort string
+
+// ModelRouteCooldown 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125）。
+type ModelRouteCooldown struct {
+	// By 冷却时长来源
+	By       ModelRouteCooldownBy `json:"by"`
+	Failures int32                `json:"failures"`
+
+	// Protocol `scope=protocol` 时受影响的协议
+	Protocol *ModelRouteCooldownProtocol `json:"protocol,omitempty"`
+
+	// Reason 固定枚举错误类别
+	Reason           ModelRouteCooldownReason `json:"reason"`
+	RemainingSeconds int64                    `json:"remaining_seconds"`
+
+	// Scope 冷却粒度：整个账户、单后端模型或单协议（外部连接 403）
+	Scope ModelRouteCooldownScope `json:"scope"`
+	Until time.Time               `json:"until"`
+}
+
+// ModelRouteCooldownBy 冷却时长来源
+type ModelRouteCooldownBy string
+
+// ModelRouteCooldownProtocol `scope=protocol` 时受影响的协议
+type ModelRouteCooldownProtocol string
+
+// ModelRouteCooldownReason 固定枚举错误类别
+type ModelRouteCooldownReason string
+
+// ModelRouteCooldownScope 冷却粒度：整个账户、单后端模型或单协议（外部连接 403）
+type ModelRouteCooldownScope string
 
 // ModelRouteDecisionModel 可选的决策模型配置（D-122）：限定本租户已授权给该项目的自有原生连接（排除外部后端），决策调用独立记账、不落盘回合判定。
 type ModelRouteDecisionModel struct {
@@ -13914,6 +14498,38 @@ type ModelRouteGroup struct {
 // ModelRouteGroupStatus defines model for ModelRouteGroup.Status.
 type ModelRouteGroupStatus string
 
+// ModelRouteGroupHealth 路由组实时健康快照（D-125）。
+type ModelRouteGroupHealth struct {
+	CheckedAt time.Time `json:"checked_at"`
+
+	// GatewayInstanceId 本次健康采样命中的 Gateway 副本标识；多副本部署下可透传给重置接口的 `expected_gateway_instance_id` 作为前置条件，避免清理命中其他副本
+	GatewayInstanceId *string                               `json:"gateway_instance_id,omitempty"`
+	GatewayReachable  bool                                  `json:"gateway_reachable"`
+	Members           []ModelRouteMemberHealth              `json:"members"`
+	Published         bool                                  `json:"published"`
+	RevisionId        *string                               `json:"revision_id,omitempty"`
+	RevisionNo        *int32                                `json:"revision_no,omitempty"`
+	RouteGroupId      string                                `json:"route_group_id"`
+	RouteGroupStatus  ModelRouteGroupHealthRouteGroupStatus `json:"route_group_status"`
+
+	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// - `order`：按顺序依次尝试
+	// - `weighted`：按成员权重平滑加权轮转
+	// - `rotate`：轮询，每个新回合轮换到下一候选
+	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
+	// - `cheapest`：最便宜优先（按目录价格排序）
+	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_cheapest`：免费优先，再按最便宜
+	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
+	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
+	// - `manual`：手动指定（固定发往 `manual_member_ref` 对应成员及其账户，暂不评估规则）
+	Strategy ModelRouteStrategy `json:"strategy"`
+}
+
+// ModelRouteGroupHealthRouteGroupStatus defines model for ModelRouteGroupHealth.RouteGroupStatus.
+type ModelRouteGroupHealthRouteGroupStatus string
+
 // ModelRouteGroupList defines model for ModelRouteGroupList.
 type ModelRouteGroupList struct {
 	Items         []ModelRouteGroup `json:"items"`
@@ -13951,6 +14567,43 @@ type ModelRouteMemberProtocol string
 
 // ModelRouteMemberReasoningEffort 可选的成员级默认推理强度覆盖（D-124）
 type ModelRouteMemberReasoningEffort string
+
+// ModelRouteMemberHealth 已发布路由组单个成员的汇总健康状态与账户明细（D-125）。
+type ModelRouteMemberHealth struct {
+	Accounts            []ModelRouteAccountHealth             `json:"accounts"`
+	ActiveCooldownUntil *time.Time                            `json:"active_cooldown_until,omitempty"`
+	BackendModel        string                                `json:"backend_model"`
+	DisabledReason      *ModelRouteMemberHealthDisabledReason `json:"disabled_reason,omitempty"`
+	DrainActive         *bool                                 `json:"drain_active,omitempty"`
+	Enabled             bool                                  `json:"enabled"`
+	MemberId            *string                               `json:"member_id,omitempty"`
+	MemberIndex         int32                                 `json:"member_index"`
+	Priority            int32                                 `json:"priority"`
+	Protocol            ModelRouteMemberHealthProtocol        `json:"protocol"`
+	ProviderId          string                                `json:"provider_id"`
+	ProviderKind        ModelRouteMemberHealthProviderKind    `json:"provider_kind"`
+	ProviderName        string                                `json:"provider_name"`
+	ProviderStatus      ModelRouteMemberHealthProviderStatus  `json:"provider_status"`
+	Status              ModelRouteMemberHealthStatus          `json:"status"`
+	Tps                 *float64                              `json:"tps,omitempty"`
+	TtftMs              *int64                                `json:"ttft_ms,omitempty"`
+	Weight              int32                                 `json:"weight"`
+}
+
+// ModelRouteMemberHealthDisabledReason defines model for ModelRouteMemberHealth.DisabledReason.
+type ModelRouteMemberHealthDisabledReason string
+
+// ModelRouteMemberHealthProtocol defines model for ModelRouteMemberHealth.Protocol.
+type ModelRouteMemberHealthProtocol string
+
+// ModelRouteMemberHealthProviderKind defines model for ModelRouteMemberHealth.ProviderKind.
+type ModelRouteMemberHealthProviderKind string
+
+// ModelRouteMemberHealthProviderStatus defines model for ModelRouteMemberHealth.ProviderStatus.
+type ModelRouteMemberHealthProviderStatus string
+
+// ModelRouteMemberHealthStatus defines model for ModelRouteMemberHealth.Status.
+type ModelRouteMemberHealthStatus string
 
 // ModelRouteMemberInput defines model for ModelRouteMemberInput.
 type ModelRouteMemberInput struct {
@@ -15016,6 +15669,49 @@ type RenderCustomImageSpecResult struct {
 	SpecHash      string                     `json:"spec_hash"`
 	Valid         bool                       `json:"valid"`
 	Violations    []CustomImageSpecViolation `json:"violations"`
+}
+
+// ResetModelRouteGroupCooldownRequest 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 与 `expected_gateway_instance_id` 防止并发发布或命中其他 Gateway 副本时产生误判。
+type ResetModelRouteGroupCooldownRequest struct {
+	// AccountId 指定账户时必须同时传入 `provider_id`、`member_id` 或 `member_index`
+	AccountId    *string `json:"account_id,omitempty"`
+	BackendModel *string `json:"backend_model,omitempty"`
+
+	// DrainOnly 为 true 时仅重置该发布版本的 `drain` 游标，不清除任何冷却、沉底或慢启动状态；不得与成员/账户筛选条件同时传入
+	DrainOnly *bool `json:"drain_only,omitempty"`
+
+	// ExpectedGatewayInstanceId 可选前置条件：期望命中的 Gateway 副本标识（取自健康接口 `gateway_instance_id`）；若请求落到其他副本则在变更前返回 `409 CONFLICT`
+	ExpectedGatewayInstanceId *string `json:"expected_gateway_instance_id,omitempty"`
+
+	// ExpectedRevisionId 可选前置条件：期望操作的当前已发布版本 ID；若发布版本已变更则返回 `409 CONFLICT`
+	ExpectedRevisionId *string `json:"expected_revision_id,omitempty"`
+
+	// MemberId 可选：发布快照中的稳定成员 ID，精确限定单个路由成员（不可为空白）
+	MemberId *string `json:"member_id,omitempty"`
+
+	// MemberIndex 可选：发布快照中的 0-based 成员下标，用于精确定位缺少 `member_id` 的旧版快照成员，独立于 `protocol` 冷却范围筛选
+	MemberIndex *int32 `json:"member_index,omitempty"`
+
+	// Protocol 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
+	Protocol   *ResetModelRouteGroupCooldownRequestProtocol `json:"protocol,omitempty"`
+	ProviderId *string                                      `json:"provider_id,omitempty"`
+
+	// ResetDrain 为 true 时同时重置该发布版本的 `drain` 游标
+	ResetDrain *bool `json:"reset_drain,omitempty"`
+}
+
+// ResetModelRouteGroupCooldownRequestProtocol 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
+type ResetModelRouteGroupCooldownRequestProtocol string
+
+// ResetModelRouteGroupCooldownResponse 重置路由组冷却或 Drain 游标的结果统计（D-125）。
+type ResetModelRouteGroupCooldownResponse struct {
+	ClearedCooldowns  int32     `json:"cleared_cooldowns"`
+	ClearedSlowStarts int32     `json:"cleared_slow_starts"`
+	ClearedSunk       int32     `json:"cleared_sunk"`
+	DrainReset        bool      `json:"drain_reset"`
+	ResetAt           time.Time `json:"reset_at"`
+	RevisionId        string    `json:"revision_id"`
+	RouteGroupId      string    `json:"route_group_id"`
 }
 
 // RestoreInstanceRequest defines model for RestoreInstanceRequest.
@@ -18648,6 +19344,12 @@ type EnableModelGatewayPluginParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListModelGatewayPresetsParams defines parameters for ListModelGatewayPresets.
+type ListModelGatewayPresetsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelGatewayProvidersParams defines parameters for ListModelGatewayProviders.
 type ListModelGatewayProvidersParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -19052,6 +19754,12 @@ type UpdateModelRouteGroupParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetModelRouteGroupHealthParams defines parameters for GetModelRouteGroupHealth.
+type GetModelRouteGroupHealthParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelRouteGroupRevisionsParams defines parameters for ListModelRouteGroupRevisions.
 type ListModelRouteGroupRevisionsParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -19071,6 +19779,15 @@ type GetModelRouteGroupRevisionParams struct {
 
 // PublishModelRouteGroupParams defines parameters for PublishModelRouteGroup.
 type PublishModelRouteGroupParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ResetModelRouteGroupCooldownParams defines parameters for ResetModelRouteGroupCooldown.
+type ResetModelRouteGroupCooldownParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -20576,6 +21293,9 @@ type UpdateModelRouteGroupJSONRequestBody = UpdateModelRouteGroupRequest
 
 // PublishModelRouteGroupJSONRequestBody defines body for PublishModelRouteGroup for application/json ContentType.
 type PublishModelRouteGroupJSONRequestBody = PublishModelRouteGroupRequest
+
+// ResetModelRouteGroupCooldownJSONRequestBody defines body for ResetModelRouteGroupCooldown for application/json ContentType.
+type ResetModelRouteGroupCooldownJSONRequestBody = ResetModelRouteGroupCooldownRequest
 
 // UpdatePlanJSONRequestBody defines body for UpdatePlan for application/json ContentType.
 type UpdatePlanJSONRequestBody = PlanUpdate
@@ -23305,6 +24025,16 @@ type ClientInterface interface {
 	// Corresponds with POST /model-gateway/plugins/{plugin}:enable (the `EnableModelGatewayPlugin` operationId).
 	EnableModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *EnableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListModelGatewayPresets 内置模型供应商与中转站预设模板列表
+	//
+	// 租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
+	// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+	// 管理员仍可自由修改任意端点或手动添加模型。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Corresponds with GET /model-gateway/presets (the `ListModelGatewayPresets` operationId).
+	ListModelGatewayPresets(ctx context.Context, params *ListModelGatewayPresetsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListModelGatewayProviders 模型网关供应商配置与外部连接列表
 	//
 	// 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
@@ -23964,7 +24694,7 @@ type ClientInterface interface {
 
 	// DeleteModelRouteGroup 删除路由组
 	//
-	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Corresponds with DELETE /model-route-groups/{route_group} (the `DeleteModelRouteGroup` operationId).
 	DeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -23980,7 +24710,7 @@ type ClientInterface interface {
 	//
 	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -23991,12 +24721,23 @@ type ClientInterface interface {
 	//
 	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
 	UpdateModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, body UpdateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelRouteGroupHealth 路由组成员与账户实时健康状态
+	//
+	// 租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
+	// Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+	// 近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
+	// 会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Corresponds with GET /model-route-groups/{route_group}/health (the `GetModelRouteGroupHealth` operationId).
+	GetModelRouteGroupHealth(ctx context.Context, routeGroup ModelRouteGroupPath, params *GetModelRouteGroupHealthParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListModelRouteGroupRevisions 路由组的发布版本
 	//
@@ -24017,7 +24758,7 @@ type ClientInterface interface {
 	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -24029,12 +24770,42 @@ type ClientInterface interface {
 	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
 	PublishModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, body PublishModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetModelRouteGroupCooldownWithBody 重置路由组成员或账户的运行态冷却
+	//
+	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
+	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
+	// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-route-groups/{route_group}:reset-cooldown (the `ResetModelRouteGroupCooldown` operationId).
+	ResetModelRouteGroupCooldownWithBody(ctx context.Context, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetModelRouteGroupCooldown 重置路由组成员或账户的运行态冷却
+	//
+	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
+	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
+	// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-route-groups/{route_group}:reset-cooldown (the `ResetModelRouteGroupCooldown` operationId).
+	ResetModelRouteGroupCooldown(ctx context.Context, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, body ResetModelRouteGroupCooldownJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListOperations 租户内的操作记录列表
 	//
@@ -30967,6 +31738,26 @@ func (c *Client) EnableModelGatewayPlugin(ctx context.Context, plugin ModelGatew
 	return c.Client.Do(req)
 }
 
+// ListModelGatewayPresets 内置模型供应商与中转站预设模板列表
+//
+// 租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
+// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+// 管理员仍可自由修改任意端点或手动添加模型。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Corresponds with GET /model-gateway/presets (the `ListModelGatewayPresets` operationId).
+func (c *Client) ListModelGatewayPresets(ctx context.Context, params *ListModelGatewayPresetsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelGatewayPresetsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListModelGatewayProviders 模型网关供应商配置与外部连接列表
 //
 // 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
@@ -32196,7 +32987,7 @@ func (c *Client) CreateModelRouteGroup(ctx context.Context, params *CreateModelR
 
 // DeleteModelRouteGroup 删除路由组
 //
-// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Corresponds with DELETE /model-route-groups/{route_group} (the `DeleteModelRouteGroup` operationId).
 func (c *Client) DeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -32232,7 +33023,7 @@ func (c *Client) GetModelRouteGroup(ctx context.Context, routeGroup ModelRouteGr
 //
 // 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 // `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -32253,13 +33044,34 @@ func (c *Client) UpdateModelRouteGroupWithBody(ctx context.Context, routeGroup M
 //
 // 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 // `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
 func (c *Client) UpdateModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, body UpdateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateModelRouteGroupRequest(c.Server, routeGroup, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelRouteGroupHealth 路由组成员与账户实时健康状态
+//
+// 租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
+// Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+// 近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
+// 会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with GET /model-route-groups/{route_group}/health (the `GetModelRouteGroupHealth` operationId).
+func (c *Client) GetModelRouteGroupHealth(ctx context.Context, routeGroup ModelRouteGroupPath, params *GetModelRouteGroupHealthParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelRouteGroupHealthRequest(c.Server, routeGroup, params)
 	if err != nil {
 		return nil, err
 	}
@@ -32309,7 +33121,7 @@ func (c *Client) GetModelRouteGroupRevision(ctx context.Context, routeGroup Mode
 // 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 // 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 // 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -32331,13 +33143,63 @@ func (c *Client) PublishModelRouteGroupWithBody(ctx context.Context, routeGroup 
 // 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 // 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 // 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
 func (c *Client) PublishModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, body PublishModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPublishModelRouteGroupRequest(c.Server, routeGroup, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetModelRouteGroupCooldownWithBody 重置路由组成员或账户的运行态冷却
+//
+// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
+// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
+// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-route-groups/{route_group}:reset-cooldown (the `ResetModelRouteGroupCooldown` operationId).
+func (c *Client) ResetModelRouteGroupCooldownWithBody(ctx context.Context, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetModelRouteGroupCooldownRequestWithBody(c.Server, routeGroup, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetModelRouteGroupCooldown 重置路由组成员或账户的运行态冷却
+//
+// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
+// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
+// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-route-groups/{route_group}:reset-cooldown (the `ResetModelRouteGroupCooldown` operationId).
+func (c *Client) ResetModelRouteGroupCooldown(ctx context.Context, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, body ResetModelRouteGroupCooldownJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetModelRouteGroupCooldownRequest(c.Server, routeGroup, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -47070,6 +47932,46 @@ func NewEnableModelGatewayPluginRequest(server string, plugin ModelGatewayPlugin
 	return req, nil
 }
 
+// NewListModelGatewayPresetsRequest constructs an http.Request for the ListModelGatewayPresets method
+func NewListModelGatewayPresetsRequest(server string, params *ListModelGatewayPresetsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/presets")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelGatewayProvidersRequest constructs an http.Request for the ListModelGatewayProviders method
 func NewListModelGatewayProvidersRequest(server string, params *ListModelGatewayProvidersParams) (*http.Request, error) {
 	var err error
@@ -50066,6 +50968,53 @@ func NewUpdateModelRouteGroupRequestWithBody(server string, routeGroup ModelRout
 	return req, nil
 }
 
+// NewGetModelRouteGroupHealthRequest constructs an http.Request for the GetModelRouteGroupHealth method
+func NewGetModelRouteGroupHealthRequest(server string, routeGroup ModelRouteGroupPath, params *GetModelRouteGroupHealthParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_group", routeGroup, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups/%s/health", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelRouteGroupRevisionsRequest constructs an http.Request for the ListModelRouteGroupRevisions method
 func NewListModelRouteGroupRevisionsRequest(server string, routeGroup ModelRouteGroupPath, params *ListModelRouteGroupRevisionsParams) (*http.Request, error) {
 	var err error
@@ -50234,6 +51183,77 @@ func NewPublishModelRouteGroupRequestWithBody(server string, routeGroup ModelRou
 	}
 
 	operationPath := fmt.Sprintf("/model-route-groups/%s:publish", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewResetModelRouteGroupCooldownRequest calls the generic ResetModelRouteGroupCooldown builder with application/json body
+func NewResetModelRouteGroupCooldownRequest(server string, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, body ResetModelRouteGroupCooldownJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewResetModelRouteGroupCooldownRequestWithBody(server, routeGroup, params, "application/json", bodyReader)
+}
+
+// NewResetModelRouteGroupCooldownRequestWithBody constructs an http.Request for the ResetModelRouteGroupCooldown method, with any body, and a specified content type
+func NewResetModelRouteGroupCooldownRequestWithBody(server string, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_group", routeGroup, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups/%s:reset-cooldown", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -62985,6 +64005,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /model-gateway/plugins/{plugin}:enable (the `EnableModelGatewayPlugin` operationId).
 	EnableModelGatewayPluginWithResponse(ctx context.Context, plugin ModelGatewayPluginPath, params *EnableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*EnableModelGatewayPluginResp, error)
 
+	// ListModelGatewayPresetsWithResponse 内置模型供应商与中转站预设模板列表
+	//
+	// 租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
+	// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+	// 管理员仍可自由修改任意端点或手动添加模型。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/presets (the `ListModelGatewayPresets` operationId).
+	ListModelGatewayPresetsWithResponse(ctx context.Context, params *ListModelGatewayPresetsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayPresetsResp, error)
+
 	// ListModelGatewayProvidersWithResponse 模型网关供应商配置与外部连接列表
 	//
 	// 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
@@ -63706,7 +64738,7 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteModelRouteGroupWithResponse 删除路由组
 	//
-	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -63726,7 +64758,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -63737,12 +64769,25 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
 	UpdateModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, body UpdateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelRouteGroupResp, error)
+
+	// GetModelRouteGroupHealthWithResponse 路由组成员与账户实时健康状态
+	//
+	// 租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
+	// Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+	// 近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
+	// 会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-route-groups/{route_group}/health (the `GetModelRouteGroupHealth` operationId).
+	GetModelRouteGroupHealthWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *GetModelRouteGroupHealthParams, reqEditors ...RequestEditorFn) (*GetModelRouteGroupHealthResp, error)
 
 	// ListModelRouteGroupRevisionsWithResponse 路由组的发布版本
 	//
@@ -63767,7 +64812,7 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -63779,12 +64824,42 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
 	PublishModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, body PublishModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*PublishModelRouteGroupResp, error)
+
+	// ResetModelRouteGroupCooldownWithBodyWithResponse 重置路由组成员或账户的运行态冷却
+	//
+	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
+	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
+	// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-route-groups/{route_group}:reset-cooldown (the `ResetModelRouteGroupCooldown` operationId).
+	ResetModelRouteGroupCooldownWithBodyWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResetModelRouteGroupCooldownResp, error)
+
+	// ResetModelRouteGroupCooldownWithResponse 重置路由组成员或账户的运行态冷却
+	//
+	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
+	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
+	// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-route-groups/{route_group}:reset-cooldown (the `ResetModelRouteGroupCooldown` operationId).
+	ResetModelRouteGroupCooldownWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, body ResetModelRouteGroupCooldownJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetModelRouteGroupCooldownResp, error)
 
 	// ListOperationsWithResponse 租户内的操作记录列表
 	//
@@ -77396,6 +78471,68 @@ func (r EnableModelGatewayPluginResp) ContentType() string {
 	return ""
 }
 
+type ListModelGatewayPresetsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayPresetList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelGatewayPresetsResp) GetJSON200() *ModelGatewayPresetList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelGatewayPresetsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelGatewayPresetsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListModelGatewayPresetsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelGatewayPresetsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelGatewayPresetsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelGatewayPresetsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelGatewayPresetsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListModelGatewayProvidersResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -80520,6 +81657,8 @@ type DeleteModelRouteGroupResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
 }
 
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
@@ -80540,6 +81679,11 @@ func (r DeleteModelRouteGroupResp) GetJSON404() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r DeleteModelRouteGroupResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DeleteModelRouteGroupResp) GetJSON503() *Error {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -80648,6 +81792,8 @@ type UpdateModelRouteGroupResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -80680,6 +81826,11 @@ func (r UpdateModelRouteGroupResp) GetJSON409() *Error {
 	return r.JSON409
 }
 
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r UpdateModelRouteGroupResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
 // GetBody returns the raw response body bytes
 func (r UpdateModelRouteGroupResp) GetBody() []byte {
 	return r.Body
@@ -80703,6 +81854,68 @@ func (r UpdateModelRouteGroupResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateModelRouteGroupResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelRouteGroupHealthResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelRouteGroupHealth
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelRouteGroupHealthResp) GetJSON200() *ModelRouteGroupHealth {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelRouteGroupHealthResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelRouteGroupHealthResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelRouteGroupHealthResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelRouteGroupHealthResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelRouteGroupHealthResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelRouteGroupHealthResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelRouteGroupHealthResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -80855,6 +82068,8 @@ type PublishModelRouteGroupResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -80887,6 +82102,11 @@ func (r PublishModelRouteGroupResp) GetJSON409() *Error {
 	return r.JSON409
 }
 
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PublishModelRouteGroupResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
 // GetBody returns the raw response body bytes
 func (r PublishModelRouteGroupResp) GetBody() []byte {
 	return r.Body
@@ -80910,6 +82130,89 @@ func (r PublishModelRouteGroupResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PublishModelRouteGroupResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetModelRouteGroupCooldownResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ResetModelRouteGroupCooldownResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResetModelRouteGroupCooldownResp) GetJSON200() *ResetModelRouteGroupCooldownResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ResetModelRouteGroupCooldownResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ResetModelRouteGroupCooldownResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ResetModelRouteGroupCooldownResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ResetModelRouteGroupCooldownResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ResetModelRouteGroupCooldownResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ResetModelRouteGroupCooldownResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetModelRouteGroupCooldownResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetModelRouteGroupCooldownResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetModelRouteGroupCooldownResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetModelRouteGroupCooldownResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -96099,6 +97402,24 @@ func (c *ClientWithResponses) EnableModelGatewayPluginWithResponse(ctx context.C
 	return ParseEnableModelGatewayPluginResp(rsp)
 }
 
+// ListModelGatewayPresetsWithResponse 内置模型供应商与中转站预设模板列表
+//
+// 租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
+// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+// 管理员仍可自由修改任意端点或手动添加模型。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/presets (the `ListModelGatewayPresets` operationId).
+func (c *ClientWithResponses) ListModelGatewayPresetsWithResponse(ctx context.Context, params *ListModelGatewayPresetsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayPresetsResp, error) {
+	rsp, err := c.ListModelGatewayPresets(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelGatewayPresetsResp(rsp)
+}
+
 // ListModelGatewayProvidersWithResponse 模型网关供应商配置与外部连接列表
 //
 // 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
@@ -97162,7 +98483,7 @@ func (c *ClientWithResponses) CreateModelRouteGroupWithResponse(ctx context.Cont
 
 // DeleteModelRouteGroupWithResponse 删除路由组
 //
-// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -97194,7 +98515,7 @@ func (c *ClientWithResponses) GetModelRouteGroupWithResponse(ctx context.Context
 //
 // 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 // `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -97211,7 +98532,7 @@ func (c *ClientWithResponses) UpdateModelRouteGroupWithBodyWithResponse(ctx cont
 //
 // 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
 // `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
-// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -97222,6 +98543,25 @@ func (c *ClientWithResponses) UpdateModelRouteGroupWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseUpdateModelRouteGroupResp(rsp)
+}
+
+// GetModelRouteGroupHealthWithResponse 路由组成员与账户实时健康状态
+//
+// 租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
+// Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+// 近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
+// 会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-route-groups/{route_group}/health (the `GetModelRouteGroupHealth` operationId).
+func (c *ClientWithResponses) GetModelRouteGroupHealthWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *GetModelRouteGroupHealthParams, reqEditors ...RequestEditorFn) (*GetModelRouteGroupHealthResp, error) {
+	rsp, err := c.GetModelRouteGroupHealth(ctx, routeGroup, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelRouteGroupHealthResp(rsp)
 }
 
 // ListModelRouteGroupRevisionsWithResponse 路由组的发布版本
@@ -97259,7 +98599,7 @@ func (c *ClientWithResponses) GetModelRouteGroupRevisionWithResponse(ctx context
 // 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 // 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 // 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -97277,7 +98617,7 @@ func (c *ClientWithResponses) PublishModelRouteGroupWithBodyWithResponse(ctx con
 // 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
 // 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
 // 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -97288,6 +98628,48 @@ func (c *ClientWithResponses) PublishModelRouteGroupWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParsePublishModelRouteGroupResp(rsp)
+}
+
+// ResetModelRouteGroupCooldownWithBodyWithResponse 重置路由组成员或账户的运行态冷却
+//
+// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
+// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
+// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-route-groups/{route_group}:reset-cooldown (the `ResetModelRouteGroupCooldown` operationId).
+func (c *ClientWithResponses) ResetModelRouteGroupCooldownWithBodyWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResetModelRouteGroupCooldownResp, error) {
+	rsp, err := c.ResetModelRouteGroupCooldownWithBody(ctx, routeGroup, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetModelRouteGroupCooldownResp(rsp)
+}
+
+// ResetModelRouteGroupCooldownWithResponse 重置路由组成员或账户的运行态冷却
+//
+// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
+// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
+// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
+// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
+// 未发布的路由组返回 `INVALID_STATE`；Gateway 未启用或不可达返回 `UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-route-groups/{route_group}:reset-cooldown (the `ResetModelRouteGroupCooldown` operationId).
+func (c *ClientWithResponses) ResetModelRouteGroupCooldownWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, body ResetModelRouteGroupCooldownJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetModelRouteGroupCooldownResp, error) {
+	rsp, err := c.ResetModelRouteGroupCooldown(ctx, routeGroup, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetModelRouteGroupCooldownResp(rsp)
 }
 
 // ListOperationsWithResponse 租户内的操作记录列表
@@ -109852,6 +111234,53 @@ func ParseEnableModelGatewayPluginResp(rsp *http.Response) (*EnableModelGatewayP
 	return response, nil
 }
 
+// ParseListModelGatewayPresetsResp parses an HTTP response from a ListModelGatewayPresetsWithResponse call
+func ParseListModelGatewayPresetsResp(rsp *http.Response) (*ListModelGatewayPresetsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelGatewayPresetsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayPresetList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListModelGatewayProvidersResp parses an HTTP response from a ListModelGatewayProvidersWithResponse call
 func ParseListModelGatewayProvidersResp(rsp *http.Response) (*ListModelGatewayProvidersResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -112362,6 +113791,13 @@ func ParseDeleteModelRouteGroupResp(rsp *http.Response) (*DeleteModelRouteGroupR
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -112469,6 +113905,60 @@ func ParseUpdateModelRouteGroupResp(rsp *http.Response) (*UpdateModelRouteGroupR
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelRouteGroupHealthResp parses an HTTP response from a GetModelRouteGroupHealthWithResponse call
+func ParseGetModelRouteGroupHealthResp(rsp *http.Response) (*GetModelRouteGroupHealthResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelRouteGroupHealthResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelRouteGroupHealth
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 
@@ -112631,6 +114121,81 @@ func ParsePublishModelRouteGroupResp(rsp *http.Response) (*PublishModelRouteGrou
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetModelRouteGroupCooldownResp parses an HTTP response from a ResetModelRouteGroupCooldownWithResponse call
+func ParseResetModelRouteGroupCooldownResp(rsp *http.Response) (*ResetModelRouteGroupCooldownResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetModelRouteGroupCooldownResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ResetModelRouteGroupCooldownResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

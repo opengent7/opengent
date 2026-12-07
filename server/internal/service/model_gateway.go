@@ -212,6 +212,18 @@ func (s *ModelGatewayService) allowProbe(ctx context.Context, tenantID string, c
 	return nil
 }
 
+// ListPresets 返回内置的自有模型供应商与中转站预设模板列表（租户管理员，D-125）。
+func (s *ModelGatewayService) ListPresets(ctx context.Context) ([]domain.GatewayPreset, error) {
+	_, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("model gateway: %w", err)
+	}
+	if err := authz.CanTenant(p, authz.ModelGatewayManage); err != nil {
+		return nil, fmt.Errorf("model gateway: %w", err)
+	}
+	return domain.GatewayPresets(), nil
+}
+
 // WithConnectionTester 设置连接测试的执行方（部署开启模型网关且配置了 tunnel.credential_addr 时由 app 注入）；未设置时
 // TestProvider 返回 UNAVAILABLE。
 func (s *ModelGatewayService) WithConnectionTester(t ModelConnectionTester) *ModelGatewayService {
@@ -540,8 +552,16 @@ func gatewayCallError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, gateway.ErrGatewayReplicaMismatch):
+		return errs.Wrap(errs.CodeUnavailable, errGatewayTestUnavailable.Message, err)
 	case errors.Is(err, gateway.ErrModelConnectionNotFound):
 		return errs.NotFound("model gateway provider")
+	case errors.Is(err, gateway.ErrRouteRevisionConflict):
+		return errs.New(errs.CodeConflict, "published revision changed; refresh health view and retry").
+			WithDetails(map[string]any{"reason": "revision_changed"})
+	case errors.Is(err, gateway.ErrGatewayInstanceConflict):
+		return errs.New(errs.CodeConflict, "gateway replica changed; refresh health view and retry").
+			WithDetails(map[string]any{"reason": "gateway_instance_changed"})
 	default:
 		return errs.Wrap(errs.CodeUnavailable, errGatewayTestUnavailable.Message, err)
 	}
@@ -1283,6 +1303,22 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		assign(&spec.InferenceBaseURL, in.InferenceBaseURL)
 		assign(&spec.ManagementBaseURL, in.ManagementBaseURL)
 		assign(&spec.ExternalScopeRef, in.ExternalScopeRef)
+		perProtocolUpdated := in.ChatBaseURL != nil || in.ResponsesBaseURL != nil || in.AnthropicBaseURL != nil
+		hadPerProtocol := cur.ChatBaseUrl != "" || cur.ResponsesBaseUrl != "" || cur.AnthropicBaseUrl != ""
+		// 按协议端点模式下的供应商若经 PATCH 清空或替换了按协议基址且未显式提交新的 upstream_base_url，
+		// 清空此前由按协议基址同步回写的兼容 upstream_base_url，防止清空最后一个端点后静默回退到旧地址（D-125）。
+		if perProtocolUpdated && hadPerProtocol && in.UpstreamBaseURL == nil {
+			if !spec.HasProtocolBaseURLs() {
+				spec.UpstreamBaseURL = ""
+			} else {
+				curSpec := domain.GatewayProviderSpec{
+					BaseAPI: cur.BaseApi, ChatBaseURL: cur.ChatBaseUrl, ResponsesBaseURL: cur.ResponsesBaseUrl, AnthropicBaseURL: cur.AnthropicBaseUrl,
+				}
+				if cur.UpstreamBaseUrl == curSpec.PrimaryLegacyURL() {
+					spec.UpstreamBaseURL = ""
+				}
+			}
+		}
 		spec, _, err = spec.Normalize()
 		if err != nil {
 			return gatewayFieldErr(err)

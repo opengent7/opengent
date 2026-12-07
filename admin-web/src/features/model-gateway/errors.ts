@@ -14,6 +14,7 @@ export type GatewayErrorContext =
   | "routeGroupSave"
   | "routeGroupDraft"
   | "routeGroupDelete"
+  | "routeHealth"
   | "publish"
   | "pluginToggle"
   | "managementCheck"
@@ -47,6 +48,9 @@ export function gatewayErrorMessage(err: unknown, context: GatewayErrorContext):
       });
     }
   }
+  if (context === "routeHealth" && isResetOutcomeUnknown(err)) {
+    return i18n.t("modelGateway:errors.routeHealth.OUTCOME_UNKNOWN");
+  }
   const key = `modelGateway:errors.${context}.${err.code}`;
   return i18n.exists(key) ? i18n.t(key as never) : errorMessage(err);
 }
@@ -54,4 +58,12 @@ export function gatewayErrorMessage(err: unknown, context: GatewayErrorContext):
 /** 版本冲突（草稿已被其他管理员修改）：页面据此重新加载草稿。 */
 export function isVersionConflict(err: unknown): boolean {
   return isApiError(err, "CONFLICT");
+}
+
+/** 冷却重置在 Gateway 侧可能已部分生效（如多批重置中途失败或传输超时）：面板应立即刷新运行态视图并提示核对。 */
+export function isResetOutcomeUnknown(err: unknown): boolean {
+  return (
+    isApiError(err, "UNAVAILABLE") &&
+    (err.details.outcome_unknown === true || err.details.reason === "outcome_unknown")
+  );
 }

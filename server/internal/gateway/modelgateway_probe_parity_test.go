@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,6 +183,32 @@ func TestServeDetectProtocolsAndFetchModels(t *testing.T) {
 		if it.OK {
 			t.Fatalf("production probe must never succeed against loopback %s: %+v", upstream.URL, it)
 		}
+	}
+
+	// P2-6: FetchModelsDisabled=true on an unsaved provider must NOT call /models even when Model is empty.
+	var modelsHits atomic.Int32
+	noListUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			modelsHits.Add(1)
+			http.Error(w, "should not call /models", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"chatcmpl-1","choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer noListUpstream.Close()
+
+	nlRec := doPost(DetectProtocolsPath, cpLeaf, ProtocolDetectRequest{
+		TenantID:            "tnt_1",
+		BaseURL:             noListUpstream.URL + "/v1",
+		APIKey:              "sk-nolist-test",
+		FetchModelsDisabled: true,
+	})
+	if nlRec.Code != http.StatusOK {
+		t.Fatalf("detect-protocols with FetchModelsDisabled status %d: %s", nlRec.Code, nlRec.Body.String())
+	}
+	if modelsHits.Load() != 0 {
+		t.Fatalf("detect-protocols with FetchModelsDisabled=true called /models %d times, want 0", modelsHits.Load())
 	}
 }
 

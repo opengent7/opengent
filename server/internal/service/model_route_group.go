@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -28,10 +29,13 @@ import (
 // ModelRouteGroupService 管理模型网关路由组（M6 L 阶段 1，plan-model-gateway-plugins.md §5.2、§8）：可编辑的草稿（策略、
 // 有序成员、项目范围）与写时复制的发布——校验草稿后在同一事务内插入不可变版本并切换发布指针，并发发布按预期版本返回 409。
 type ModelRouteGroupService struct {
-	store        Store
-	audit        *audit.Recorder
-	clock        clock.Clock
-	instanceSync CapabilitySyncer
+	store          Store
+	audit          *audit.Recorder
+	clock          clock.Clock
+	instanceSync   CapabilitySyncer
+	healthClient   ModelRouteHealthClient
+	prepareTimeout time.Duration
+	failedPlugins  []string
 }
 
 // NewModelRouteGroupService 创建 ModelRouteGroupService。
@@ -90,6 +94,9 @@ func (s *ModelRouteGroupService) manage(ctx context.Context, fn func(q *sqlc.Que
 // change 是会改变实例可用模型的写操作（修改、删除与发布）：同 manage，并推送到运行中的实例（withGatewayChange）。
 func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
 	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.RouteGroupManage, fn); err != nil {
+		if isLockNotAvailable(err) {
+			return fmt.Errorf("model route group: %w", errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err))
+		}
 		return fmt.Errorf("model route group: %w", err)
 	}
 	return nil
@@ -114,6 +121,9 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 		}
 		return s.instanceSync.EnqueueCapabilitySync(ctx, tx, sc.TenantID, "")
 	}); err != nil {
+		if isLockNotAvailable(err) {
+			return fmt.Errorf("model route group: %w", errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err))
+		}
 		return fmt.Errorf("model route group: %w", err)
 	}
 	return nil
@@ -122,16 +132,93 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 // SetInstanceSyncer 设置运行中实例的模型列表推送（应用组装时注入；为 nil 时只在实例启动时生效）。
 func (s *ModelRouteGroupService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
 
+// routeGroupLockKey 与 sqlc 查询 LockModelRouteGroup 使用同一锁键，串行化同一路由组的修改、删除、发布与冷却重置。
+func routeGroupLockKey(tenantID, id string) string {
+	return "opengent.model_route_group:" + tenantID + ":" + id
+}
+
+func isLockNotAvailable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "55P03"
+}
+
+func (s *ModelRouteGroupService) lockTimeoutMS(ctx context.Context) int32 {
+	d := s.resetPrepareTimeout()
+	if deadline, ok := ctx.Deadline(); ok {
+		if rem := time.Until(deadline); rem < d {
+			d = rem
+		}
+	}
+	ms := max(d.Milliseconds(), 1)
+	if ms > 50 {
+		ms -= 10
+	}
+	if ms > 300_000 {
+		ms = 300_000
+	}
+	return int32(ms) //nolint:gosec // bounded to [1, 300000]
+}
+
+// loadRouteGroupForUpdate 在事务内读取并保留已有的 PostgreSQL lock_timeout（若原值更短则遵循原值），
+// 按固定锁序先取 advisory lock 再取 FOR UPDATE 行锁，取锁完成后精确恢复原有 lock_timeout，锁等待超时（55P03）映射为 503 UNAVAILABLE（D-125）。
+func (s *ModelRouteGroupService) loadRouteGroupForUpdate(ctx context.Context, q *sqlc.Queries, tenantID, id string) (sqlc.ModelRouteGroup, error) {
+	var g sqlc.ModelRouteGroup
+	prevSetting, err := q.GetLocalLockTimeout(ctx)
+	if err != nil {
+		return g, err
+	}
+	prevMS := store.ParsePGLockTimeoutMS(prevSetting)
+	wantMS := int64(s.lockTimeoutMS(ctx))
+	changed := false
+	if prevMS == 0 || wantMS < prevMS {
+		if err := q.SetLocalLockTimeout(ctx, fmt.Sprintf("%dms", wantMS)); err != nil {
+			return g, err
+		}
+		changed = true
+	}
+	if err := q.LockModelRouteGroup(ctx, sqlc.LockModelRouteGroupParams{TenantID: tenantID, ID: id}); err != nil {
+		if isLockNotAvailable(err) {
+			return g, errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err)
+		}
+		return g, err
+	}
+	g, err = q.GetModelRouteGroupForUpdate(ctx, sqlc.GetModelRouteGroupForUpdateParams{TenantID: tenantID, ID: id})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return g, errs.NotFound("model route group")
+		}
+		if isLockNotAvailable(err) {
+			return g, errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err)
+		}
+		return g, err
+	}
+	if changed {
+		if err := q.SetLocalLockTimeout(ctx, prevSetting); err != nil {
+			return g, err
+		}
+	}
+	return g, nil
+}
+
 func loadRouteGroup(ctx context.Context, q *sqlc.Queries, tenantID, id string, forUpdate bool) (sqlc.ModelRouteGroup, error) {
 	var g sqlc.ModelRouteGroup
 	var err error
 	if forUpdate {
+		if err = q.LockModelRouteGroup(ctx, sqlc.LockModelRouteGroupParams{TenantID: tenantID, ID: id}); err != nil {
+			if isLockNotAvailable(err) {
+				return g, errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err)
+			}
+			return g, err
+		}
 		g, err = q.GetModelRouteGroupForUpdate(ctx, sqlc.GetModelRouteGroupForUpdateParams{TenantID: tenantID, ID: id})
 	} else {
 		g, err = q.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: tenantID, ID: id})
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return g, errs.NotFound("model route group")
+	}
+	if isLockNotAvailable(err) {
+		return g, errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err)
 	}
 	return g, err
 }
@@ -482,7 +569,7 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 	}
 	var out *RouteGroup
 	err = s.changeConditional(ctx, func(q *sqlc.Queries, tenantID, userID string) (bool, error) {
-		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
+		cur, err := s.loadRouteGroupForUpdate(ctx, q, tenantID, id)
 		if err != nil {
 			return false, err
 		}
@@ -714,7 +801,7 @@ func versionConflict(current int64) error {
 // Delete 删除路由组及其版本；已发布的路由组要先停用。
 func (s *ModelRouteGroupService) Delete(ctx context.Context, id string) error {
 	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
+		cur, err := s.loadRouteGroupForUpdate(ctx, q, tenantID, id)
 		if err != nil {
 			return err
 		}
@@ -737,7 +824,7 @@ func (s *ModelRouteGroupService) Publish(ctx context.Context, id string, expecte
 	var out *RouteGroup
 	var rev *RouteRevision
 	err := s.changeConditional(ctx, func(q *sqlc.Queries, tenantID, userID string) (bool, error) {
-		cur, err := loadRouteGroup(ctx, q, tenantID, id, true)
+		cur, err := s.loadRouteGroupForUpdate(ctx, q, tenantID, id)
 		if err != nil {
 			return false, err
 		}

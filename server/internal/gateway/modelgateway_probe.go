@@ -130,19 +130,25 @@ type ModelDiscoveryResult struct {
 
 // ProtocolDetectRequest 是控制面向 Gateway 发起瞬态或已保存供应商协议探测的内部请求体（D-124）。
 type ProtocolDetectRequest struct {
-	TenantID         string   `json:"tenant_id"`
-	ProviderID       string   `json:"provider_id,omitempty"`
-	BaseURL          string   `json:"base_url,omitempty"`
-	BaseAPI          string   `json:"base_api,omitempty"`
-	ChatBaseURL      string   `json:"chat_base_url,omitempty"`
-	ResponsesBaseURL string   `json:"responses_base_url,omitempty"`
-	AnthropicBaseURL string   `json:"anthropic_base_url,omitempty"`
-	ModelsURL        string   `json:"models_url,omitempty"`
-	APIKey           string   `json:"api_key,omitempty"`
-	AuthHeader       string   `json:"auth_header,omitempty"`
-	Model            string   `json:"model,omitempty"`
-	Models           []string `json:"models,omitempty"`
-	PerModel         bool     `json:"per_model,omitempty"`
+	TenantID                string   `json:"tenant_id"`
+	ProviderID              string   `json:"provider_id,omitempty"`
+	BaseURL                 string   `json:"base_url,omitempty"`
+	BaseURLCleared          bool     `json:"base_url_cleared,omitempty"`
+	BaseAPI                 string   `json:"base_api,omitempty"`
+	ChatBaseURL             string   `json:"chat_base_url,omitempty"`
+	ChatBaseURLCleared      bool     `json:"chat_base_url_cleared,omitempty"`
+	ResponsesBaseURL        string   `json:"responses_base_url,omitempty"`
+	ResponsesBaseURLCleared bool     `json:"responses_base_url_cleared,omitempty"`
+	AnthropicBaseURL        string   `json:"anthropic_base_url,omitempty"`
+	AnthropicBaseURLCleared bool     `json:"anthropic_base_url_cleared,omitempty"`
+	ModelsURL               string   `json:"models_url,omitempty"`
+	ModelsURLCleared        bool     `json:"models_url_cleared,omitempty"`
+	APIKey                  string   `json:"api_key,omitempty"`
+	AuthHeader              string   `json:"auth_header,omitempty"`
+	Model                   string   `json:"model,omitempty"`
+	Models                  []string `json:"models,omitempty"`
+	PerModel                bool     `json:"per_model,omitempty"`
+	FetchModelsDisabled     bool     `json:"fetch_models_disabled,omitempty"`
 }
 
 // ProtocolProbeItem 是单个协议端点的脱敏探测结果（LatencyMS 仅在 OK 为 true 时返回；不含上游错误正文）。
@@ -173,16 +179,21 @@ type ProtocolDetectResult struct {
 
 // FetchModelsRequest 是控制面向 Gateway 发起瞬态或已保存供应商模型列表拉取的内部请求体（D-124）。
 type FetchModelsRequest struct {
-	TenantID         string `json:"tenant_id"`
-	ProviderID       string `json:"provider_id,omitempty"`
-	BaseURL          string `json:"base_url,omitempty"`
-	BaseAPI          string `json:"base_api,omitempty"`
-	ChatBaseURL      string `json:"chat_base_url,omitempty"`
-	ResponsesBaseURL string `json:"responses_base_url,omitempty"`
-	AnthropicBaseURL string `json:"anthropic_base_url,omitempty"`
-	ModelsURL        string `json:"models_url,omitempty"`
-	APIKey           string `json:"api_key,omitempty"`
-	AuthHeader       string `json:"auth_header,omitempty"`
+	TenantID                string `json:"tenant_id"`
+	ProviderID              string `json:"provider_id,omitempty"`
+	BaseURL                 string `json:"base_url,omitempty"`
+	BaseURLCleared          bool   `json:"base_url_cleared,omitempty"`
+	BaseAPI                 string `json:"base_api,omitempty"`
+	ChatBaseURL             string `json:"chat_base_url,omitempty"`
+	ChatBaseURLCleared      bool   `json:"chat_base_url_cleared,omitempty"`
+	ResponsesBaseURL        string `json:"responses_base_url,omitempty"`
+	ResponsesBaseURLCleared bool   `json:"responses_base_url_cleared,omitempty"`
+	AnthropicBaseURL        string `json:"anthropic_base_url,omitempty"`
+	AnthropicBaseURLCleared bool   `json:"anthropic_base_url_cleared,omitempty"`
+	ModelsURL               string `json:"models_url,omitempty"`
+	ModelsURLCleared        bool   `json:"models_url_cleared,omitempty"`
+	APIKey                  string `json:"api_key,omitempty"`
+	AuthHeader              string `json:"auth_header,omitempty"`
 }
 
 // connectionNotFoundBody 是内部端点在连接不存在时的 404 正文，用来与"Gateway 没有开启模型网关"（普通 404）区分。
@@ -715,29 +726,56 @@ func (g *ModelGateway) resolveProbeCredential(ctx context.Context, tenantID, pro
 	return cred, ""
 }
 
-func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader string, saved *ModelConnectionProbe) (string, string, string, string, string, string) {
+type probeClearedURLs struct {
+	base, chat, responses, anthropic, models bool
+}
+
+func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL string, cleared probeClearedURLs, authHeader string, saved *ModelConnectionProbe) (string, string, string, string, string, string) {
+	baseURL = strings.TrimSpace(baseURL)
+	chatURL = strings.TrimSpace(chatURL)
+	responsesURL = strings.TrimSpace(responsesURL)
+	anthropicURL = strings.TrimSpace(anthropicURL)
+	modelsURL = strings.TrimSpace(modelsURL)
 	if saved == nil {
 		return baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader
 	}
-	if chatURL == "" {
+	if chatURL == "" && !cleared.chat {
 		chatURL = saved.ChatBaseURL
 	}
-	if responsesURL == "" {
+	if responsesURL == "" && !cleared.responses {
 		responsesURL = saved.ResponsesBaseURL
 	}
-	if anthropicURL == "" {
+	if anthropicURL == "" && !cleared.anthropic {
 		anthropicURL = saved.AnthropicBaseURL
 	}
-	if baseURL == "" && saved.BaseURL != nil {
+	// 任一协议槽位或 base_url 被显式清空时，禁止再把已保存的 saved.BaseURL 回填为通用推导基址，
+	// 防止 DeriveProbeBaseURLs 将已清空的协议重新推导回旧地址（D-125）。
+	anyProtoCleared := cleared.chat || cleared.responses || cleared.anthropic
+	if baseURL == "" && !cleared.base && !anyProtoCleared && saved.BaseURL != nil {
 		baseURL = saved.BaseURL.String()
 	}
-	if modelsURL == "" {
+	if modelsURL == "" && !cleared.models {
 		modelsURL = saved.ModelsURL
 	}
 	if authHeader == "" {
 		authHeader = saved.AuthHeader
 	}
 	return baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader
+}
+
+// deriveProbeURLs 推导各协议的探测地址，并剔除调用方显式清空的协议槽位，避免从其他存活协议或 base_url 复活已删除端点。
+func deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL string, cleared probeClearedURLs) map[wire.Protocol]string {
+	derived := native.DeriveProbeBaseURLs(baseURL, chatURL, responsesURL, anthropicURL)
+	if cleared.chat && chatURL == "" {
+		delete(derived, wire.Chat)
+	}
+	if cleared.responses && responsesURL == "" {
+		delete(derived, wire.Responses)
+	}
+	if cleared.anthropic && anthropicURL == "" {
+		delete(derived, wire.Anthropic)
+	}
+	return derived
 }
 
 func (g *ModelGateway) validateProbeURL(raw string) (*url.URL, bool) {
@@ -780,8 +818,16 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		}
 	}
 
+	cleared := probeClearedURLs{
+		base:      req.BaseURLCleared,
+		chat:      req.ChatBaseURLCleared,
+		responses: req.ResponsesBaseURLCleared,
+		anthropic: req.AnthropicBaseURLCleared,
+		models:    req.ModelsURLCleared,
+	}
 	baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader := mergeSavedURLs(
-		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL, req.AuthHeader, saved,
+		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
+		cleared, req.AuthHeader, saved,
 	)
 	var parsedModelsURL *url.URL
 	if modelsURL != "" {
@@ -791,7 +837,7 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		}
 		parsedModelsURL = u
 	}
-	derived := native.DeriveProbeBaseURLs(baseURL, chatURL, responsesURL, anthropicURL)
+	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, cleared)
 	preferred := wire.Protocol(req.BaseAPI)
 	if preferred == "" && saved != nil && saved.BaseAPI != "" {
 		preferred = wire.Protocol(saved.BaseAPI)
@@ -900,10 +946,21 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		savedPrimary, hasSavedPrimary = savedSet.PrimaryConfiguredURL()
 	}
 
+	cleared := probeClearedURLs{
+		base:      req.BaseURLCleared,
+		chat:      req.ChatBaseURLCleared,
+		responses: req.ResponsesBaseURLCleared,
+		anthropic: req.AnthropicBaseURLCleared,
+		models:    req.ModelsURLCleared,
+	}
 	baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader := mergeSavedURLs(
-		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL, req.AuthHeader, saved,
+		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
+		cleared, req.AuthHeader, saved,
 	)
-	derived := native.DeriveProbeBaseURLs(baseURL, chatURL, responsesURL, anthropicURL)
+	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, cleared)
+	if len(derived) == 0 {
+		return failAll(domain.GatewayTestNoAddress)
+	}
 
 	cred, credErr := g.resolveProbeCredential(ctx, req.TenantID, req.ProviderID, authHeader, transientKey, saved)
 	if credErr != "" {
@@ -932,7 +989,7 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			parsedModelsURL = u
 		}
 	}
-	allowAutoList := saved == nil || !saved.FetchModelsDisabled
+	allowAutoList := !req.FetchModelsDisabled && (saved == nil || !saved.FetchModelsDisabled)
 	if probeModel == "" && allowAutoList {
 		preferred := wire.Protocol(req.BaseAPI)
 		if preferred == "" && saved != nil && saved.BaseAPI != "" {

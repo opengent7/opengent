@@ -529,6 +529,8 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			// 有状态 continuation（Responses 的 previous_response_id，plan §5.2）：绑定保存在数据库中（多副本共用，只存响应 ID 的哈希），
 			// 继续请求只发往绑定的连接与发布版本；过期的绑定由控制面的用量清理任务删除。
 			Continuations: creds, ContinuationTTL: mg.ContinuationTTL,
+			// 路由组冷却重置的版本护栏（D-125）：Gateway 施加内存清理瞬间加 FOR SHARE 校验当前已发布版本。
+			RevisionFencer: creds,
 		}
 		logger.Info("model gateway enabled on the credential proxy")
 	}

@@ -88,6 +88,24 @@ func (c *ConnectionTestClient) FetchUpstreamModels(ctx context.Context, req Fetc
 	return out, nil
 }
 
+// RouteGroupHealth 请 Gateway 读取指定租户已发布路由组候选的实时运行态（RouteHealthPath，D-125）。
+func (c *ConnectionTestClient) RouteGroupHealth(ctx context.Context, req RouteHealthRequest) (RouteHealthResponse, error) {
+	var out RouteHealthResponse
+	if err := c.postJSON(ctx, RouteHealthPath, req, 4<<20, routeHealthClientTimeout, &out); err != nil {
+		return RouteHealthResponse{}, err
+	}
+	return out, nil
+}
+
+// ResetRouteGroupCooldown 请 Gateway 清除指定租户路由组候选的内存冷却、慢启动与沉底状态（RouteResetCooldownPath，D-125）。
+func (c *ConnectionTestClient) ResetRouteGroupCooldown(ctx context.Context, req RouteResetCooldownRequest) (RouteResetCooldownResponse, error) {
+	var out RouteResetCooldownResponse
+	if err := c.postJSON(ctx, RouteResetCooldownPath, req, 64<<10, routeHealthClientTimeout, &out); err != nil {
+		return RouteResetCooldownResponse{}, err
+	}
+	return out, nil
+}
+
 // ManageModelConnection 请 Gateway 经连接插件的管理通道读取后端上报的数据（ManagementPath），错误同 TestModelConnection。
 func (c *ConnectionTestClient) ManageModelConnection(ctx context.Context, req ManagementRequest) (ManagementResult, error) {
 	var out ManagementResult
@@ -153,6 +171,10 @@ func (c *ConnectionTestClient) postJSON(ctx context.Context, path string, in any
 	switch {
 	case resp.StatusCode == http.StatusNotFound && strings.TrimSpace(string(raw)) == connectionNotFoundBody:
 		return ErrModelConnectionNotFound
+	case resp.StatusCode == http.StatusConflict && strings.TrimSpace(string(raw)) == routeRevisionConflictBody:
+		return ErrRouteRevisionConflict
+	case resp.StatusCode == http.StatusConflict && strings.TrimSpace(string(raw)) == gatewayInstanceConflictBody:
+		return ErrGatewayInstanceConflict
 	case resp.StatusCode != http.StatusOK:
 		return fmt.Errorf("%w: gateway status %d", ErrModelGatewayUnavailable, resp.StatusCode)
 	}

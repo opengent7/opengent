@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/url"
@@ -136,6 +138,9 @@ type ModelGateway struct {
 	// Continuations 保存与解析有状态 continuation 的绑定（Responses 的 previous_response_id，见 modelgateway_continuation.go）；为 nil
 	// 时不登记绑定，带 previous_response_id 的请求一律 CONTINUATION_EXPIRED。
 	Continuations ContinuationResolver
+	// RevisionFencer 在 Gateway 施加冷却清理的瞬间以行级共享锁校验路由组当前已发布版本仍等于请求版本（D-125）。
+	// 为 nil 时跳过数据库校验（仅限无数据库单元测试；生产由 app.NewCredentialProxy 注入）。
+	RevisionFencer RouteRevisionFencer
 	// ContinuationTTL 是绑定的有效期（≤ 0 时为 domain.DefaultContinuationTTL）。
 	ContinuationTTL time.Duration
 	// PIIRegistry 持有按租户隔离、有界容量的纯内存 PII HMAC 密钥（D-122，不落盘，由 Host 注入）。
@@ -145,11 +150,30 @@ type ModelGateway struct {
 	// SavedNativeProbeClient 是已保存自有供应商连接测试与模型发现使用的 HTTP 客户端；为 nil 时使用禁用环境代理并阻断 DNS 解析到回环的直连客户端（D-124）。
 	SavedNativeProbeClient *http.Client
 	// AllowLoopbackProbe 仅供单元测试显式放行 httptest 本地回环地址；生产代码永远为 false，即使设置了 ProbeClient 也会执行 URL 校验。
-	AllowLoopbackProbe            bool
+	AllowLoopbackProbe bool
+	// InstanceID 标识当前 Gateway 进程副本（为空时自动生成进程内唯一随机 ID），用于多副本分片健康读取与分片冷却重置的一致性校验（D-125）。
+	InstanceID                    string
+	instanceIDOnce                sync.Once
+	autoInstanceID                string
 	probeClientOnce               sync.Once
 	defaultProbeClient            *http.Client
 	savedNativeProbeOnce          sync.Once
 	defaultSavedNativeProbeClient *http.Client
+}
+
+func (g *ModelGateway) instanceID() string {
+	if g == nil {
+		return ""
+	}
+	if g.InstanceID != "" {
+		return g.InstanceID
+	}
+	g.instanceIDOnce.Do(func() {
+		var buf [12]byte
+		_, _ = rand.Read(buf[:])
+		g.autoInstanceID = "mgwinst_" + hex.EncodeToString(buf[:])
+	})
+	return g.autoInstanceID
 }
 
 // ResolvedUpstreamURL 是连接在某一协议上的已解析上游基址、路径拼接风格与认证头覆盖（D-124）。
