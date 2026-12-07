@@ -10,7 +10,7 @@ import {
   RouteIcon,
   XIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -410,10 +410,7 @@ function MembersEditor({ tenant, group: g, draft, dirty, onChange }: MembersEdit
   const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
   const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
-  const providerNames = useMemo(
-    () => new Map((providersQuery.data ?? []).map((p) => [p.id, p.name])),
-    [providersQuery.data],
-  );
+  const providerNames = new Map((providersQuery.data ?? []).map((p) => [p.id, p.name]));
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [showPolicy, setShowPolicy] = useState(
@@ -791,7 +788,7 @@ function MembersEditor({ tenant, group: g, draft, dirty, onChange }: MembersEdit
             </div>
 
             {strategy === "manual" ? (
-              <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground">
+              <p className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-muted-foreground">
                 {t("modelGateway:routeEditor.manualPausedNotice")}
               </p>
             ) : (

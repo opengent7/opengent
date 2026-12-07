@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-// AGENTS.md §4.5：租户数据的 query key 以 tenantKeys.all(tenant) 开头，切换或删除租户时按这个前缀清理缓存；其余数据以固定的
-// 根开头。这里检查源码中的 key 字面量与 *Keys 工厂：第一个元素必须是展开（...xxxKeys）或下面的根，不能是裸的租户 ID 等变量。
-const ROOTS = new Set(["tenant", "platform", "me", "public", "catalog"]);
+// 租户数据的 query key 必须以 tenantKeys.all(tenant) 开头，切换或删除租户时按这个前缀清理缓存；
+// 只有 features/tenants/api.ts 可以直接使用裸字面量 "tenant" 根，其余模块必须通过 ...tenantKeys.* 展开。
+// 非租户数据以固定的根开头，不能是裸的租户 ID 等变量。
+const ROOTS = new Set(["platform", "me", "public", "catalog"]);
+const TENANT_ROOT_OWNER = "../features/tenants/api.ts";
 
 const sources = import.meta.glob<string>(
   ["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!../routeTree.gen.ts"],
@@ -23,14 +25,16 @@ function firstElements(source: string): string[] {
 }
 
 describe("query keys", () => {
-  it("start with a key factory spread or a known root", () => {
+  it("start with a key factory spread or a known root, and derive tenant keys from tenantKeys", () => {
     const bad: string[] = [];
     let checked = 0;
     for (const [file, source] of Object.entries(sources)) {
       for (const first of firstElements(source)) {
         checked++;
         const literal = /^"([^"]+)"$/.exec(first);
-        if (first.startsWith("...") || (literal && ROOTS.has(literal[1]!))) continue;
+        if (first.startsWith("...")) continue;
+        if (literal && ROOTS.has(literal[1]!)) continue;
+        if (literal && literal[1] === "tenant" && file === TENANT_ROOT_OWNER) continue;
         bad.push(`${file}: ${first}`);
       }
     }

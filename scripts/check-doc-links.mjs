@@ -31,12 +31,18 @@ function exists(path) {
   }
 }
 
-const markdown = (dir) =>
+const docsFiles = (dir) =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? (e.name === "archive" ? [] : markdown(join(dir, e.name))) : e.name.endsWith(".md") ? [join(dir, e.name)] : [],
+    e.isDirectory()
+      ? e.name === "archive"
+        ? []
+        : docsFiles(join(dir, e.name))
+      : e.name.endsWith(".md") || e.name.endsWith(".html")
+        ? [join(dir, e.name)]
+        : [],
   );
 const files = [
-  ...markdown("docs"),
+  ...docsFiles("docs"),
   ...readdirSync(".").filter((f) => f.endsWith(".md")),
   "admin-web/README.md",
   ...["go", "python", "typescript"].map((l) => `sdk/${l}/README.md`),
@@ -46,7 +52,10 @@ const files = [
 const problems = [];
 for (const file of files) {
   const text = readFileSync(file, "utf8");
-  for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+  const linkMatches = file.endsWith(".html")
+    ? text.matchAll(/\bhref="([^"]+)"/g)
+    : text.matchAll(/\]\(([^)\s]+)\)/g);
+  for (const [, target] of linkMatches) {
     const path = target.split("#")[0];
     if (!path || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("<")) continue;
     if (path.startsWith("/")) {
@@ -55,6 +64,7 @@ for (const file of files) {
     }
     if (!exists(normalize(join(dirname(file), path)))) problems.push(`${file}: broken link ${target}`);
   }
+  if (file.endsWith(".html")) continue;
   const header = text.match(/^> 关联代码：(.*)$/m);
   if (!header) continue;
   for (let item of header[1].split(/[、，,]/)) {
@@ -63,12 +73,34 @@ for (const file of files) {
     if (!exists(item.split("#")[0])) problems.push(`${file}: 关联代码 ${item} does not exist`);
   }
 }
-// docs/README.md 是文档入口：design/ 与 runtime/ 中的每篇文档都要列在索引中。
+// docs/README.md 是文档入口：design/ 与 runtime/ 中的每篇文档都要列在索引中，遵守文件名前缀与三行状态抬头。
+const VALID_PREFIXES = {
+  design: ["prd-", "plan-", "research-"],
+  runtime: ["spec-", "arch-", "ops-", "guide-"],
+};
+const VALID_STATUSES = ["草稿", "进行中", "有效", "已完成", "已废弃"];
 const index = readFileSync("docs/README.md", "utf8");
 for (const dir of ["design", "runtime"]) {
-  for (const name of readdirSync(join("docs", dir)).filter((f) => f.endsWith(".md"))) {
+  const fullDir = join("docs", dir);
+  if (!existsSync(fullDir)) continue;
+  for (const name of readdirSync(fullDir).filter((f) => f.endsWith(".md"))) {
     if (!index.includes(`(${dir}/${name})`) && !index.includes(`\`${dir}/${name}\``)) {
       problems.push(`docs/README.md: ${dir}/${name} is not listed in the document index`);
+    }
+    const allowedSpecial = dir === "design" && name === "decisions.md";
+    if (!allowedSpecial && !VALID_PREFIXES[dir].some((p) => name.startsWith(p))) {
+      problems.push(`docs/${dir}/${name}: filename must start with one of ${VALID_PREFIXES[dir].join(", ")}`);
+    }
+    const head = readFileSync(join(fullDir, name), "utf8").split("\n").slice(0, 12);
+    const statusLine = head.find((l) => l.startsWith("> 状态："));
+    if (!statusLine || !VALID_STATUSES.some((s) => statusLine.startsWith(`> 状态：${s}`))) {
+      problems.push(`docs/${dir}/${name}: missing or invalid '> 状态：' header (${VALID_STATUSES.join("/")})`);
+    }
+    if (!head.some((l) => l.startsWith("> 最后核对："))) {
+      problems.push(`docs/${dir}/${name}: missing '> 最后核对：' header`);
+    }
+    if (!head.some((l) => l.startsWith("> 关联代码："))) {
+      problems.push(`docs/${dir}/${name}: missing '> 关联代码：' header`);
     }
   }
 }

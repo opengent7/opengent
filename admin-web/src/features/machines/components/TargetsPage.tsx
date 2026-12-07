@@ -50,7 +50,7 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
     {
       id: "actions",
       header: t("common:table.actions"),
-      meta: { className: "w-44 text-right" },
+      meta: { className: "w-1 text-right" },
       cell: ({ row }) => {
         const target = row.original;
         const readOnly = isReadOnlyPool(target, tenant);
@@ -136,7 +136,7 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(x) => x.id}
-        defaultHidden={["labels", "created"]}
+        defaultHidden={["sandbox", "labels", "created"]}
         empty={{
           icon: ServerIcon,
           title: t("machines:empty.title"),

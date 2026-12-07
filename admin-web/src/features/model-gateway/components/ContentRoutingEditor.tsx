@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
@@ -53,21 +53,14 @@ export function ContentRoutingEditor({
   const [ruleIds, setRuleIds] = useState<string[]>(() => rules.map(() => nextRuleKey()));
   const [rawKeywords, setRawKeywords] = useState<Record<string, string>>({});
   // Ensure every rendered rule has a stable key even when value changes externally.
-  const stableKeys = useMemo(() => {
-    const out = ruleIds.slice(0, rules.length);
-    while (out.length < rules.length) {
-      out.push(`cr_ext_${out.length}`);
-    }
-    return out;
-  }, [ruleIds, rules.length]);
+  const stableKeys = ruleIds.slice(0, rules.length);
+  while (stableKeys.length < rules.length) {
+    stableKeys.push(`cr_ext_${stableKeys.length}`);
+  }
 
   const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
-  const nativeProviders = useMemo(
-    () =>
-      (providersQuery.data ?? []).filter(
-        (p) => p.status === "active" && p.provider_kind === "native" && p.plugin_key === "opengent",
-      ),
-    [providersQuery.data],
+  const nativeProviders = (providersQuery.data ?? []).filter(
+    (p) => p.status === "active" && p.provider_kind === "native" && p.plugin_key === "opengent",
   );
   const decisionCatalogQuery = useQuery({
     ...allCatalogEntriesQuery(tenant, decisionModel?.provider_id ?? ""),
