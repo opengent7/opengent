@@ -154,6 +154,8 @@ func auditResourceType(tag, operationID string) string {
 		return "capability"
 	case "lifecycle-policies":
 		return "lifecycle_policy"
+	case "model-gateway-policies":
+		return "model_gateway_policy"
 	}
 	return strings.ReplaceAll(strings.TrimSuffix(tag, "s"), "-", "_")
 }

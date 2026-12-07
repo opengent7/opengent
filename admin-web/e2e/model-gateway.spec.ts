@@ -42,17 +42,19 @@ test.describe("model gateway administration", () => {
     await expect(page.getByText("还没有供应商配置或外部连接", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("combobox", { name: "类型" })).toContainText("OpenGent 内置");
-    await dialog.getByLabel("名称").fill("Anthropic 自有");
-    await expect(dialog.getByRole("combobox", { name: "上游供应商" })).toContainText("Anthropic");
-    await dialog.getByRole("button", { name: "保存" }).click();
+    const sheet = page.getByRole("dialog");
+    await sheet.getByLabel("名称", { exact: true }).fill("Anthropic 自有");
+    await sheet.getByRole("button", { name: "Anthropic 兼容" }).click();
+    await sheet.getByLabel("Base URL").fill("https://api.anthropic.com");
+    await sheet.getByRole("button", { name: "添加", exact: true }).last().click();
+    await page.getByRole("link", { name: "Anthropic 自有" }).click();
     await expect(page).toHaveURL(/\/config\/model-gateway\/mgw_\d+$/);
     await expect(page.getByRole("heading", { name: "Anthropic 自有" })).toBeVisible();
     expect(gw.writes.find((w) => w.key === "POST /model-gateway/providers")?.body).toMatchObject({
       plugin_key: "opengent",
       name: "Anthropic 自有",
-      upstream_provider: "anthropic",
+      base_api: "anthropic",
+      anthropic_base_url: "https://api.anthropic.com",
     });
 
     // 账户：API Key 只写不读，保存后只显示末 4 位。
@@ -126,6 +128,7 @@ test.describe("model gateway administration", () => {
     // 外部连接（CLIProxyAPI）：推理凭据同样只显示末 4 位，账户由外部平台管理。
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "CLIProxyAPI" }).click();
@@ -161,7 +164,8 @@ test.describe("model gateway administration", () => {
     const create = page.getByRole("dialog", { name: "新建路由组" });
     await create.getByLabel("名称").fill("Claude 主路由");
     await create.getByLabel("对外模型名").fill("claude-sonnet");
-    await create.getByRole("button", { name: "保存" }).click();
+    await create.getByRole("button", { name: "仅保存草稿" }).click();
+    await page.getByRole("link", { name: "Claude 主路由" }).click();
     await expect(page.getByRole("heading", { name: "Claude 主路由" })).toBeVisible();
 
     for (const [provider, backend] of [
@@ -179,7 +183,7 @@ test.describe("model gateway administration", () => {
       await expect(add).toHaveCount(0);
     }
     await expect(page.getByText("有未保存的修改。保存草稿后才能发布。")).toBeVisible();
-    await expect(page.getByRole("button", { name: "发布" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "发布", exact: true })).toBeDisabled();
     await page.getByRole("button", { name: "保存草稿" }).click();
     await expect(page.getByText("v2")).toBeVisible();
     const draft = gw.writes.find((w) => w.key.startsWith("PATCH /model-route-groups/"))!.body;
@@ -191,7 +195,7 @@ test.describe("model gateway administration", () => {
       ],
     });
 
-    await page.getByRole("button", { name: "发布" }).click();
+    await page.getByRole("button", { name: "发布", exact: true }).click();
     const confirm = page.getByRole("alertdialog");
     await expect(confirm).toContainText("2 个成员");
     await confirm.getByRole("button", { name: "发布" }).click();
@@ -262,6 +266,7 @@ test.describe("model gateway administration", () => {
 
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "New API" }).click();
@@ -450,6 +455,7 @@ test.describe("model gateway administration", () => {
 
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "CLIProxyAPI" }).click();
@@ -543,6 +549,7 @@ test.describe("model gateway administration", () => {
     // 未启用时新建该插件的连接被拒绝，并提示先启用。
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "New API" }).click();
@@ -560,6 +567,7 @@ test.describe("model gateway administration", () => {
     await enablePlugin(page, "New API");
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
     const again = page.getByRole("dialog");
     await again.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "New API" }).click();
@@ -587,6 +595,175 @@ test.describe("model gateway administration", () => {
         "POST /model-gateway/plugins/mgp_00000000000000000000000003:disable",
       ]),
     );
+  });
+
+  test("applies a built-in vendor preset with plan switching and creates the provider", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+
+    await page.goto("./t/acme/config/model-gateway");
+    await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByTestId("provider-preset-picker")).toBeVisible();
+
+    // 选择火山方舟预设（默认 Coding Plan）并切换至 Pay as you go 再切回 Coding Plan
+    await sheet.getByRole("button", { name: /火山方舟/ }).click();
+    await expect(sheet.getByLabel("名称", { exact: true })).toHaveValue("Volcengine Ark");
+    await expect(sheet.getByLabel("Base URL")).toHaveValue(
+      "https://ark.cn-beijing.volces.com/api/coding/v3",
+    );
+    await expect(sheet.getByText(/已预填 2 个套餐推荐模型/)).toBeVisible();
+
+    await sheet.getByRole("button", { name: "Pay as you go" }).click();
+    await expect(sheet.getByLabel("Base URL")).toHaveValue(
+      "https://ark.cn-beijing.volces.com/api/v3",
+    );
+
+    await sheet.getByRole("button", { name: "Coding Plan" }).click();
+    await sheet.getByLabel("API Key 1").fill("sk-volc-e2e-secret-9999");
+    await sheet.getByRole("button", { name: "添加", exact: true }).click();
+
+    await expect(page.getByTestId("provider-preset-picker")).not.toBeVisible();
+    await expect(page.getByRole("link", { name: "Volcengine Ark" })).toBeVisible();
+    expect(gw.providers).toHaveLength(1);
+    expect(gw.providers[0]?.fetch_models).toBe(false);
+  });
+
+  test("inspects live route group member health and resets an active cooldown", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+
+    // 准备已发布的路由组，并模拟一个账户处于冷却中、一个账户健康
+    gw.providers.push({
+      id: "mgw_live",
+      plugin_key: "opengent",
+      conversion: "opengent",
+      provider_kind: "native",
+      plugin_version: "",
+      name: "Anthropic Live",
+      upstream_provider: "anthropic",
+      upstream_base_url: "https://api.anthropic.com",
+      backend_version: "",
+      inference_base_url: "",
+      inference_key_last4: "",
+      management_base_url: "",
+      management_key_last4: "",
+      external_scope_ref: "",
+      management_scope: "none",
+      management_identity: "",
+      management_result: "",
+      status: "active",
+      allowed_project_ids: [],
+      model_sync: "off",
+      fetch_models: true,
+      auto_disable_missing: false,
+      disable_on_empty_list: false,
+      notify_email: false,
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+    gw.accounts["mgw_live"] = [
+      {
+        id: "mga_cool",
+        provider_id: "mgw_live",
+        account_label: "Key Alpha",
+        auth_kind: "api_key",
+        credential_last4: "aaaa",
+        external_account_ref: "",
+        status: "active",
+        limits: {},
+        created_at: "2026-12-05T08:00:00Z",
+        updated_at: "2026-12-05T08:00:00Z",
+      },
+      {
+        id: "mga_ok",
+        provider_id: "mgw_live",
+        account_label: "Key Beta",
+        auth_kind: "api_key",
+        credential_last4: "bbbb",
+        external_account_ref: "",
+        status: "active",
+        limits: {},
+        created_at: "2026-12-05T08:00:00Z",
+        updated_at: "2026-12-05T08:00:00Z",
+      },
+    ];
+    gw.groups.push({
+      id: "mrg_live",
+      name: "Claude Live Group",
+      model_slug: "claude-live",
+      description: "",
+      strategy: "order",
+      status: "published",
+      draft_version: 2,
+      published_revision_id: "mrr_live",
+      published_at: "2026-12-05T08:05:00Z",
+      members: [
+        {
+          id: "mrm_live",
+          provider_id: "mgw_live",
+          backend_model: "claude-sonnet-5",
+          backend_route_ref: "",
+          protocol: "anthropic",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+      allowed_project_ids: [],
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:05:00Z",
+    });
+    gw.revisions["mrg_live"] = [
+      {
+        id: "mrr_live",
+        route_group_id: "mrg_live",
+        revision_no: 1,
+        strategy: "order",
+        members: [
+          {
+            id: "mrm_live",
+            provider_id: "mgw_live",
+            plugin_key: "opengent",
+            backend_model: "claude-sonnet-5",
+            backend_route_ref: "",
+            protocol: "anthropic",
+            priority: 0,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+        published_by: "usr_1",
+        published_at: "2026-12-05T08:05:00Z",
+      },
+    ];
+    gw.routeCooldowns["mga_cool"] = {
+      reason: "rate_limited",
+      scope: "model",
+      remainingSeconds: 95,
+      sunk: true,
+    };
+
+    await page.goto("./t/acme/config/route-groups/mrg_live?tab=health");
+    const panel = page.getByTestId("route-group-health-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText("Gateway 在线");
+    await expect(panel).toContainText("部分降级");
+    await expect(panel).toContainText("触发限流");
+    await expect(panel).toContainText("限流沉底");
+
+    // 点击该账户行的重置冷却按钮，状态恢复健康
+    await panel
+      .getByRole("row", { name: /Key Alpha/ })
+      .getByRole("button", { name: "重置冷却" })
+      .click();
+    await expect(page.getByText(/已清除 1 条冷却/)).toBeVisible();
+    await expect(panel).not.toContainText("触发限流");
+    await expect(panel.getByTestId("route-member-health-0")).toContainText("健康");
   });
 
   test("super admins deny a plugin on the platform after typing its key", async ({ page }) => {

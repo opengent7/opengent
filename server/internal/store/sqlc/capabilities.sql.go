@@ -11,6 +11,45 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const advanceInstanceCapabilitySync = `-- name: AdvanceInstanceCapabilitySync :execrows
+UPDATE agent_instances
+SET mcp_gateway_unsupported_servers = $1::text[],
+    capability_sync_revision = $2
+WHERE tenant_id = $3 AND id = $4
+  AND capability_sync_revision < $2
+`
+
+type AdvanceInstanceCapabilitySyncParams struct {
+	McpGatewayUnsupportedServers []string
+	Revision                     int64
+	TenantID                     string
+	ID                           string
+}
+
+// 按同步版本单调推进实例的 capability_sync_revision 与被跳过 Gateway MCP 集合（含空集合），拒绝乱序旧响应回写或操作重启标记（D-126）。
+func (q *Queries) AdvanceInstanceCapabilitySync(ctx context.Context, arg AdvanceInstanceCapabilitySyncParams) (int64, error) {
+	result, err := q.db.Exec(ctx, advanceInstanceCapabilitySync,
+		arg.McpGatewayUnsupportedServers,
+		arg.Revision,
+		arg.TenantID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const allowMcpGatewayDowngrade = `-- name: AllowMcpGatewayDowngrade :exec
+SELECT set_config('app.allow_mcp_gateway_downgrade', 'on', true)
+`
+
+// 在当前事务内显式放行把 gateway_v1 远程 MCP 配置切回直连模式（配合数据库触发器防御旧版副本静默覆盖，D-126）。
+func (q *Queries) AllowMcpGatewayDowngrade(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, allowMcpGatewayDowngrade)
+	return err
+}
+
 const approveAgentPluginVersion = `-- name: ApproveAgentPluginVersion :exec
 UPDATE agent_plugin_versions SET approved_by = $3, approved_at = now(), updated_at = now()
 WHERE tenant_id = $1 AND id = $2
@@ -24,6 +63,108 @@ type ApproveAgentPluginVersionParams struct {
 
 func (q *Queries) ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error {
 	_, err := q.db.Exec(ctx, approveAgentPluginVersion, arg.TenantID, arg.ID, arg.ApprovedBy)
+	return err
+}
+
+const claimCapabilityDrainHolderForRelease = `-- name: ClaimCapabilityDrainHolderForRelease :execrows
+UPDATE capability_drain_holders
+SET release_requested_at = COALESCE(release_requested_at, now()),
+    restart_op_id = '',
+    release_token = $1
+WHERE tenant_id = $2
+  AND holder = $3
+`
+
+type ClaimCapabilityDrainHolderForReleaseParams struct {
+	ReleaseToken string
+	TenantID     string
+	Holder       string
+}
+
+// 在实例行锁事务内原子声明释放持有者所有权（标记 release_requested_at、清除非活跃重启绑定并写入唯一 release_token），
+// 既阻止迟到同步提交 OpRestart，也防止早先迟到的 204 误删新一轮补偿记录（D-126）。
+func (q *Queries) ClaimCapabilityDrainHolderForRelease(ctx context.Context, arg ClaimCapabilityDrainHolderForReleaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimCapabilityDrainHolderForRelease, arg.ReleaseToken, arg.TenantID, arg.Holder)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const claimCapabilityDrainHolderForRestart = `-- name: ClaimCapabilityDrainHolderForRestart :execrows
+UPDATE capability_drain_holders
+SET restart_op_id = $1::text
+WHERE tenant_id = $2
+  AND holder = $3
+  AND release_requested_at IS NULL
+  AND restart_op_id = ''
+`
+
+type ClaimCapabilityDrainHolderForRestartParams struct {
+	RestartOpID string
+	TenantID    string
+	Holder      string
+}
+
+// 在实例行锁事务内原子将排空持有者所有权移交给自动能力重启操作，与 ClaimCapabilityDrainHolderForRelease 互斥（D-126）。
+func (q *Queries) ClaimCapabilityDrainHolderForRestart(ctx context.Context, arg ClaimCapabilityDrainHolderForRestartParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimCapabilityDrainHolderForRestart, arg.RestartOpID, arg.TenantID, arg.Holder)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const clearCapabilityDrainHolderUnackedStopAttempt = `-- name: ClearCapabilityDrainHolderUnackedStopAttempt :exec
+UPDATE capability_drain_holders
+SET unacked_stop_attempt = 0
+WHERE tenant_id = $1
+  AND restart_op_id = $2
+  AND unacked_stop_attempt = $3::integer
+`
+
+type ClearCapabilityDrainHolderUnackedStopAttemptParams struct {
+	TenantID    string
+	RestartOpID string
+	Attempt     int32
+}
+
+// 仅当未决记录恰好对应本次明确证明未受理的尝试序号（unacked_stop_attempt = attempt）时清零，
+// 绝不因后续尝试被拒而抹去更早未决尝试的不确定性（D-126）。
+func (q *Queries) ClearCapabilityDrainHolderUnackedStopAttempt(ctx context.Context, arg ClearCapabilityDrainHolderUnackedStopAttemptParams) error {
+	_, err := q.db.Exec(ctx, clearCapabilityDrainHolderUnackedStopAttempt, arg.TenantID, arg.RestartOpID, arg.Attempt)
+	return err
+}
+
+const clearInstanceCapabilityPlatformRestarted = `-- name: ClearInstanceCapabilityPlatformRestarted :exec
+UPDATE agent_instances SET capability_platform_restarted_at = NULL
+WHERE tenant_id = $1 AND id = $2
+`
+
+type ClearInstanceCapabilityPlatformRestartedParams struct {
+	TenantID string
+	ID       string
+}
+
+// 自动能力重启在停机前因活跃回合或排空未收敛而延期时清空未执行的重启计时，避免消耗 24 小时冷却额度（D-126）。
+func (q *Queries) ClearInstanceCapabilityPlatformRestarted(ctx context.Context, arg ClearInstanceCapabilityPlatformRestartedParams) error {
+	_, err := q.db.Exec(ctx, clearInstanceCapabilityPlatformRestarted, arg.TenantID, arg.ID)
+	return err
+}
+
+const clearInstanceCapabilityRestartRequired = `-- name: ClearInstanceCapabilityRestartRequired :exec
+UPDATE agent_instances SET capability_restart_required_at = NULL
+WHERE tenant_id = $1 AND id = $2 AND capability_restart_required_at IS NOT NULL
+`
+
+type ClearInstanceCapabilityRestartRequiredParams struct {
+	TenantID string
+	ID       string
+}
+
+// 启动类操作完成或能力热同步不再报告需要重启时清空能力重启标记。
+func (q *Queries) ClearInstanceCapabilityRestartRequired(ctx context.Context, arg ClearInstanceCapabilityRestartRequiredParams) error {
+	_, err := q.db.Exec(ctx, clearInstanceCapabilityRestartRequired, arg.TenantID, arg.ID)
 	return err
 }
 
@@ -336,6 +477,69 @@ func (q *Queries) CreateSkillVersion(ctx context.Context, arg CreateSkillVersion
 	return i, err
 }
 
+const deferCapabilityRestartDrainHolder = `-- name: DeferCapabilityRestartDrainHolder :exec
+UPDATE capability_drain_holders
+SET restart_op_id = '',
+    release_token = '',
+    unacked_stop_attempt = 0,
+    release_requested_at = now()
+WHERE tenant_id = $1 AND holder = $2
+`
+
+type DeferCapabilityRestartDrainHolderParams struct {
+	TenantID string
+	Holder   string
+}
+
+// 自动能力重启在停机前检测到活跃回合、租约失效或排空未收敛而延期时，解除 restart_op_id 绑定并标记持有者待释放（D-126）。
+func (q *Queries) DeferCapabilityRestartDrainHolder(ctx context.Context, arg DeferCapabilityRestartDrainHolderParams) error {
+	_, err := q.db.Exec(ctx, deferCapabilityRestartDrainHolder, arg.TenantID, arg.Holder)
+	return err
+}
+
+const deferCapabilityRestartDrainHoldersByRestartOp = `-- name: DeferCapabilityRestartDrainHoldersByRestartOp :many
+UPDATE capability_drain_holders
+SET restart_op_id = '',
+    release_token = '',
+    release_requested_at = COALESCE(release_requested_at, now())
+WHERE tenant_id = $1
+  AND restart_op_id = $2
+  AND unacked_stop_attempt = 0
+RETURNING holder, run_op_id
+`
+
+type DeferCapabilityRestartDrainHoldersByRestartOpParams struct {
+	TenantID    string
+	RestartOpID string
+}
+
+type DeferCapabilityRestartDrainHoldersByRestartOpRow struct {
+	Holder  string
+	RunOpID string
+}
+
+// 当自动能力重启在确认停止前失败且不存在未决 Stop（unacked_stop_attempt = 0）时，解除 holder 绑定并标记待释放；
+// 若仍存在结果未决的 Stop（unacked_stop_attempt > 0），保持原记录绑定绝不提前重开排空门闸（D-126）。
+func (q *Queries) DeferCapabilityRestartDrainHoldersByRestartOp(ctx context.Context, arg DeferCapabilityRestartDrainHoldersByRestartOpParams) ([]DeferCapabilityRestartDrainHoldersByRestartOpRow, error) {
+	rows, err := q.db.Query(ctx, deferCapabilityRestartDrainHoldersByRestartOp, arg.TenantID, arg.RestartOpID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeferCapabilityRestartDrainHoldersByRestartOpRow{}
+	for rows.Next() {
+		var i DeferCapabilityRestartDrainHoldersByRestartOpRow
+		if err := rows.Scan(&i.Holder, &i.RunOpID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteAgentPlugin = `-- name: DeleteAgentPlugin :execrows
 DELETE FROM agent_plugins WHERE tenant_id = $1 AND id = $2
 `
@@ -371,6 +575,58 @@ func (q *Queries) DeleteCapabilityAssignment(ctx context.Context, arg DeleteCapa
 		arg.CapabilityType,
 		arg.CapabilityID,
 	)
+	return err
+}
+
+const deleteCapabilityDrainHolder = `-- name: DeleteCapabilityDrainHolder :exec
+DELETE FROM capability_drain_holders
+WHERE tenant_id = $1 AND holder = $2
+`
+
+type DeleteCapabilityDrainHolderParams struct {
+	TenantID string
+	Holder   string
+}
+
+// 在实例退出原启动轮次、收到 409 stale 或确认重启已接管后清除预写的排空持有者记录（D-126）。
+func (q *Queries) DeleteCapabilityDrainHolder(ctx context.Context, arg DeleteCapabilityDrainHolderParams) error {
+	_, err := q.db.Exec(ctx, deleteCapabilityDrainHolder, arg.TenantID, arg.Holder)
+	return err
+}
+
+const deleteCapabilityDrainHolderIfToken = `-- name: DeleteCapabilityDrainHolderIfToken :exec
+DELETE FROM capability_drain_holders
+WHERE tenant_id = $1
+  AND holder = $2
+  AND release_token = $3
+`
+
+type DeleteCapabilityDrainHolderIfTokenParams struct {
+	TenantID     string
+	Holder       string
+	ReleaseToken string
+}
+
+// 仅当持有者当前的 release_token 与本次释放前声明的唯一令牌一致时才删除记录，
+// 防止早先清扫迟到的 204 响应误删后续迟到 DrainFor 写入的新一轮补偿记录（D-126）。
+func (q *Queries) DeleteCapabilityDrainHolderIfToken(ctx context.Context, arg DeleteCapabilityDrainHolderIfTokenParams) error {
+	_, err := q.db.Exec(ctx, deleteCapabilityDrainHolderIfToken, arg.TenantID, arg.Holder, arg.ReleaseToken)
+	return err
+}
+
+const deleteCapabilityDrainHoldersByRestartOp = `-- name: DeleteCapabilityDrainHoldersByRestartOp :exec
+DELETE FROM capability_drain_holders
+WHERE tenant_id = $1 AND restart_op_id = $2
+`
+
+type DeleteCapabilityDrainHoldersByRestartOpParams struct {
+	TenantID    string
+	RestartOpID string
+}
+
+// 在自动能力重启完成或确认停止后清理仍绑定到该操作的排空持有者记录，避免残留阻断迁移回滚（D-126）。
+func (q *Queries) DeleteCapabilityDrainHoldersByRestartOp(ctx context.Context, arg DeleteCapabilityDrainHoldersByRestartOpParams) error {
+	_, err := q.db.Exec(ctx, deleteCapabilityDrainHoldersByRestartOp, arg.TenantID, arg.RestartOpID)
 	return err
 }
 
@@ -556,6 +812,68 @@ func (q *Queries) GetAgentPluginVersion(ctx context.Context, arg GetAgentPluginV
 	return i, err
 }
 
+const getCapabilityDrainHolderByRestartOp = `-- name: GetCapabilityDrainHolderByRestartOp :one
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, unacked_stop_attempt, release_requested_at, created_at
+FROM capability_drain_holders
+WHERE tenant_id = $1
+  AND restart_op_id = $2
+  AND release_requested_at IS NULL
+LIMIT 1
+`
+
+type GetCapabilityDrainHolderByRestartOpParams struct {
+	TenantID    string
+	RestartOpID string
+}
+
+// 查询归指定自动能力重启操作所有的排空持有者，供 drainBeforeStop 停机前复核排空门闸与活跃回合（D-126）。
+func (q *Queries) GetCapabilityDrainHolderByRestartOp(ctx context.Context, arg GetCapabilityDrainHolderByRestartOpParams) (CapabilityDrainHolder, error) {
+	row := q.db.QueryRow(ctx, getCapabilityDrainHolderByRestartOp, arg.TenantID, arg.RestartOpID)
+	var i CapabilityDrainHolder
+	err := row.Scan(
+		&i.Holder,
+		&i.TenantID,
+		&i.InstanceID,
+		&i.RunOpID,
+		&i.RestartOpID,
+		&i.ReleaseToken,
+		&i.UnackedStopAttempt,
+		&i.ReleaseRequestedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getCapabilityDrainHolderForUpdate = `-- name: GetCapabilityDrainHolderForUpdate :one
+SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, unacked_stop_attempt, release_requested_at, created_at
+FROM capability_drain_holders
+WHERE tenant_id = $1 AND holder = $2
+FOR UPDATE
+`
+
+type GetCapabilityDrainHolderForUpdateParams struct {
+	TenantID string
+	Holder   string
+}
+
+// 锁定单条排空持有者记录供释放任务与重启事务在实例行锁下严格互斥决策（D-126）。
+func (q *Queries) GetCapabilityDrainHolderForUpdate(ctx context.Context, arg GetCapabilityDrainHolderForUpdateParams) (CapabilityDrainHolder, error) {
+	row := q.db.QueryRow(ctx, getCapabilityDrainHolderForUpdate, arg.TenantID, arg.Holder)
+	var i CapabilityDrainHolder
+	err := row.Scan(
+		&i.Holder,
+		&i.TenantID,
+		&i.InstanceID,
+		&i.RunOpID,
+		&i.RestartOpID,
+		&i.ReleaseToken,
+		&i.UnackedStopAttempt,
+		&i.ReleaseRequestedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getMcpServer = `-- name: GetMcpServer :one
 SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at FROM mcp_servers WHERE tenant_id = $1 AND id = $2
 `
@@ -676,6 +994,107 @@ func (q *Queries) GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdatePa
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const hasUnclaimedCapabilityDrainHolder = `-- name: HasUnclaimedCapabilityDrainHolder :one
+SELECT EXISTS(
+    SELECT 1 FROM capability_drain_holders
+    WHERE tenant_id = $1
+      AND holder = $2
+      AND release_requested_at IS NULL
+      AND restart_op_id = ''
+)
+`
+
+type HasUnclaimedCapabilityDrainHolderParams struct {
+	TenantID string
+	Holder   string
+}
+
+// 在实例行锁内校验预写排空持有者是否仍归当前同步任务独占（未被释放任务抢占或删除，D-126）。
+func (q *Queries) HasUnclaimedCapabilityDrainHolder(ctx context.Context, arg HasUnclaimedCapabilityDrainHolderParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUnclaimedCapabilityDrainHolder, arg.TenantID, arg.Holder)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const insertCapabilityDrainHolder = `-- name: InsertCapabilityDrainHolder :exec
+INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertCapabilityDrainHolderParams struct {
+	Holder     string
+	TenantID   string
+	InstanceID string
+	RunOpID    string
+}
+
+// 在向 Runtime 发出条件排空前预写持有者记录，确保进程崩溃、503 或补偿队列短暂不可用时仍可复用原 holder 释放（D-126）。
+func (q *Queries) InsertCapabilityDrainHolder(ctx context.Context, arg InsertCapabilityDrainHolderParams) error {
+	_, err := q.db.Exec(ctx, insertCapabilityDrainHolder,
+		arg.Holder,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.RunOpID,
+	)
+	return err
+}
+
+const insertMcpProxyRequest = `-- name: InsertMcpProxyRequest :exec
+INSERT INTO mcp_proxy_requests (
+    id, tenant_id, project_id, user_id, instance_id, mcp_server_id, mcp_server_name,
+    transport, method, status, error_class, status_code, latency_ms, bytes_in, bytes_out, occurred_at
+) VALUES (
+    $1, $2, $3, $4,
+    $5, $6, $7,
+    $8, $9, $10, $11,
+    $12, $13, $14, $15,
+    $16
+)
+`
+
+type InsertMcpProxyRequestParams struct {
+	ID            string
+	TenantID      string
+	ProjectID     string
+	UserID        string
+	InstanceID    string
+	McpServerID   string
+	McpServerName string
+	Transport     string
+	Method        string
+	Status        string
+	ErrorClass    string
+	StatusCode    int32
+	LatencyMs     int64
+	BytesIn       int64
+	BytesOut      int64
+	OccurredAt    pgtype.Timestamptz
+}
+
+// 远程 MCP Gateway 代理请求元数据记录（D-126）：不含请求/响应正文、工具参数与凭据。
+func (q *Queries) InsertMcpProxyRequest(ctx context.Context, arg InsertMcpProxyRequestParams) error {
+	_, err := q.db.Exec(ctx, insertMcpProxyRequest,
+		arg.ID,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.UserID,
+		arg.InstanceID,
+		arg.McpServerID,
+		arg.McpServerName,
+		arg.Transport,
+		arg.Method,
+		arg.Status,
+		arg.ErrorClass,
+		arg.StatusCode,
+		arg.LatencyMs,
+		arg.BytesIn,
+		arg.BytesOut,
+		arg.OccurredAt,
+	)
+	return err
 }
 
 const listAgentPluginPackages = `-- name: ListAgentPluginPackages :many
@@ -820,6 +1239,75 @@ func (q *Queries) ListAgentPlugins(ctx context.Context, tenantID string) ([]Agen
 	return items, nil
 }
 
+const listAllCapabilityDrainHoldersScope = `-- name: ListAllCapabilityDrainHoldersScope :many
+SELECT
+    h.holder,
+    h.tenant_id,
+    h.instance_id,
+    h.run_op_id,
+    h.restart_op_id,
+    h.release_token,
+    h.unacked_stop_attempt,
+    h.release_requested_at,
+    h.created_at,
+    (
+        h.restart_op_id <> ''
+        AND EXISTS (
+            SELECT 1 FROM operations o
+            WHERE o.tenant_id = h.tenant_id
+              AND o.id = h.restart_op_id
+              AND o.status IN ('pending', 'running')
+        )
+    )::boolean AS restart_op_active
+FROM capability_drain_holders h
+ORDER BY h.created_at ASC
+`
+
+type ListAllCapabilityDrainHoldersScopeRow struct {
+	Holder             string
+	TenantID           string
+	InstanceID         string
+	RunOpID            string
+	RestartOpID        string
+	ReleaseToken       string
+	UnackedStopAttempt int32
+	ReleaseRequestedAt pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	RestartOpActive    bool
+}
+
+// scope: platform DrainV2Only 回滚排空副本持续扫描未清理的条件排空持有者（含尚未到期的预写记录，用于到期时及时补调度释放，D-126）。
+func (q *Queries) ListAllCapabilityDrainHoldersScope(ctx context.Context) ([]ListAllCapabilityDrainHoldersScopeRow, error) {
+	rows, err := q.db.Query(ctx, listAllCapabilityDrainHoldersScope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllCapabilityDrainHoldersScopeRow{}
+	for rows.Next() {
+		var i ListAllCapabilityDrainHoldersScopeRow
+		if err := rows.Scan(
+			&i.Holder,
+			&i.TenantID,
+			&i.InstanceID,
+			&i.RunOpID,
+			&i.RestartOpID,
+			&i.ReleaseToken,
+			&i.UnackedStopAttempt,
+			&i.ReleaseRequestedAt,
+			&i.CreatedAt,
+			&i.RestartOpActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCapabilityAssignments = `-- name: ListCapabilityAssignments :many
 SELECT tenant_id, project_id, capability_type, capability_id, mode, created_at, updated_at FROM capability_assignments WHERE tenant_id = $1 AND (project_id = '' OR project_id = $2)
 `
@@ -900,7 +1388,7 @@ func (q *Queries) ListCapabilityAssignmentsForProjects(ctx context.Context, arg 
 
 const listCapabilitySyncInstances = `-- name: ListCapabilitySyncInstances :many
 SELECT tenant_id, id FROM agent_instances
-WHERE state = 'running' AND node_id IS NOT NULL
+WHERE state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
   AND ($1::text IS NULL OR tenant_id = $1)
 ORDER BY tenant_id, id
 `
@@ -910,7 +1398,7 @@ type ListCapabilitySyncInstancesRow struct {
 	ID       string
 }
 
-// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id）。
+// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id），覆盖节点型与无节点沙箱实例。
 func (q *Queries) ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error) {
 	rows, err := q.db.Query(ctx, listCapabilitySyncInstances, tenantID)
 	if err != nil {
@@ -968,6 +1456,76 @@ func (q *Queries) ListInstanceCapabilityOverrides(ctx context.Context, arg ListI
 	return items, nil
 }
 
+const listMcpProxyRequests = `-- name: ListMcpProxyRequests :many
+SELECT id, tenant_id, project_id, user_id, instance_id, mcp_server_id, mcp_server_name,
+       transport, method, status, error_class, status_code, latency_ms, bytes_in, bytes_out, occurred_at
+FROM mcp_proxy_requests
+WHERE tenant_id = $1
+  AND ($2::text IS NULL OR mcp_server_id = $2)
+  AND ($3::text IS NULL OR project_id = $3)
+  AND ($4::text IS NULL OR status = $4)
+  AND ($5::timestamptz IS NULL
+       OR (occurred_at, id) < ($5::timestamptz, $6::text))
+ORDER BY occurred_at DESC, id DESC
+LIMIT $7
+`
+
+type ListMcpProxyRequestsParams struct {
+	TenantID         string
+	McpServerID      pgtype.Text
+	ProjectID        pgtype.Text
+	Status           pgtype.Text
+	BeforeOccurredAt pgtype.Timestamptz
+	BeforeID         pgtype.Text
+	PageLimit        int32
+}
+
+// 按 (occurred_at, id) 倒序游标分页读取租户内的远程 MCP Gateway 代理元数据审计记录（D-126）。
+func (q *Queries) ListMcpProxyRequests(ctx context.Context, arg ListMcpProxyRequestsParams) ([]McpProxyRequest, error) {
+	rows, err := q.db.Query(ctx, listMcpProxyRequests,
+		arg.TenantID,
+		arg.McpServerID,
+		arg.ProjectID,
+		arg.Status,
+		arg.BeforeOccurredAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []McpProxyRequest{}
+	for rows.Next() {
+		var i McpProxyRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.UserID,
+			&i.InstanceID,
+			&i.McpServerID,
+			&i.McpServerName,
+			&i.Transport,
+			&i.Method,
+			&i.Status,
+			&i.ErrorClass,
+			&i.StatusCode,
+			&i.LatencyMs,
+			&i.BytesIn,
+			&i.BytesOut,
+			&i.OccurredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMcpServers = `-- name: ListMcpServers :many
 SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at FROM mcp_servers WHERE tenant_id = $1 ORDER BY scope DESC, project_id, name
 `
@@ -1008,9 +1566,123 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 	return items, nil
 }
 
+const listPendingCapabilityDrainHolders = `-- name: ListPendingCapabilityDrainHolders :many
+SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.unacked_stop_attempt, h.release_requested_at, h.created_at
+FROM capability_drain_holders h
+WHERE h.tenant_id = $1
+  AND h.instance_id = $2
+  AND (
+      h.release_requested_at IS NOT NULL
+      OR (h.restart_op_id = '' AND h.created_at < $3::timestamptz)
+      OR (
+          h.restart_op_id <> ''
+          AND NOT EXISTS (
+              SELECT 1 FROM operations o
+              WHERE o.tenant_id = h.tenant_id
+                AND o.id = h.restart_op_id
+                AND o.status IN ('pending', 'running')
+          )
+      )
+  )
+ORDER BY h.created_at ASC
+`
+
+type ListPendingCapabilityDrainHoldersParams struct {
+	TenantID    string
+	InstanceID  string
+	StaleBefore pgtype.Timestamptz
+}
+
+// 列出实例待释放、疑似因进程异常滞留或对应重启操作已结束的条件排空持有者记录（不会干扰正在执行的其他并发条件排空或排队中的自动重启，D-126）。
+func (q *Queries) ListPendingCapabilityDrainHolders(ctx context.Context, arg ListPendingCapabilityDrainHoldersParams) ([]CapabilityDrainHolder, error) {
+	rows, err := q.db.Query(ctx, listPendingCapabilityDrainHolders, arg.TenantID, arg.InstanceID, arg.StaleBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CapabilityDrainHolder{}
+	for rows.Next() {
+		var i CapabilityDrainHolder
+		if err := rows.Scan(
+			&i.Holder,
+			&i.TenantID,
+			&i.InstanceID,
+			&i.RunOpID,
+			&i.RestartOpID,
+			&i.ReleaseToken,
+			&i.UnackedStopAttempt,
+			&i.ReleaseRequestedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingCapabilityDrainHoldersScope = `-- name: ListPendingCapabilityDrainHoldersScope :many
+SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.unacked_stop_attempt, h.release_requested_at, h.created_at
+FROM capability_drain_holders h
+WHERE ($1::text IS NULL OR h.tenant_id = $1::text)
+  AND (
+      h.release_requested_at IS NOT NULL
+      OR (h.restart_op_id = '' AND h.created_at < $2::timestamptz)
+      OR (
+          h.restart_op_id <> ''
+          AND NOT EXISTS (
+              SELECT 1 FROM operations o
+              WHERE o.tenant_id = h.tenant_id
+                AND o.id = h.restart_op_id
+                AND o.status IN ('pending', 'running')
+          )
+      )
+  )
+ORDER BY h.created_at ASC
+`
+
+type ListPendingCapabilityDrainHoldersScopeParams struct {
+	TenantID    pgtype.Text
+	StaleBefore pgtype.Timestamptz
+}
+
+// scope: platform 周期与租户级能力对账时扫出待释放、滞留或对应重启操作已结束的条件排空持有者（含已停止或已重启实例的孤立记录，D-126）。
+func (q *Queries) ListPendingCapabilityDrainHoldersScope(ctx context.Context, arg ListPendingCapabilityDrainHoldersScopeParams) ([]CapabilityDrainHolder, error) {
+	rows, err := q.db.Query(ctx, listPendingCapabilityDrainHoldersScope, arg.TenantID, arg.StaleBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CapabilityDrainHolder{}
+	for rows.Next() {
+		var i CapabilityDrainHolder
+		if err := rows.Scan(
+			&i.Holder,
+			&i.TenantID,
+			&i.InstanceID,
+			&i.RunOpID,
+			&i.RestartOpID,
+			&i.ReleaseToken,
+			&i.UnackedStopAttempt,
+			&i.ReleaseRequestedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision FROM agent_instances
-WHERE tenant_id = $1 AND state = 'running' AND node_id IS NOT NULL
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id FROM agent_instances
+WHERE tenant_id = $1 AND state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
   AND ($2::text IS NULL OR id = $2)
 `
 
@@ -1019,7 +1691,7 @@ type ListRunningInstancesForSyncParams struct {
 	ID       pgtype.Text
 }
 
-// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
+// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例），覆盖节点型实例与无节点的沙箱实例（target_id 非空）。
 func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listRunningInstancesForSync, arg.TenantID, arg.ID)
 	if err != nil {
@@ -1090,6 +1762,14 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 			&i.EnvironmentIDStatus,
 			&i.EnvironmentIDRunOpID,
 			&i.Revision,
+			&i.CapabilityRestartRequiredAt,
+			&i.CapabilityPlatformRestartedAt,
+			&i.DeliveredDirectMcpRunOpID,
+			&i.DeliveredDirectMcpEnvKeys,
+			&i.McpGatewayUnsupportedServers,
+			&i.CapabilitySyncRevision,
+			&i.RuntimeRunOpID,
+			&i.LastEnsureOpID,
 		); err != nil {
 			return nil, err
 		}
@@ -1235,6 +1915,77 @@ func (q *Queries) ListSkills(ctx context.Context, tenantID string) ([]Skill, err
 	return items, nil
 }
 
+const markCapabilityDrainHolderReleasing = `-- name: MarkCapabilityDrainHolderReleasing :execrows
+INSERT INTO capability_drain_holders (holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, release_requested_at)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    $6,
+    now()
+)
+ON CONFLICT (holder) DO UPDATE
+SET release_requested_at = COALESCE(capability_drain_holders.release_requested_at, now()),
+    restart_op_id = CASE
+        WHEN EXCLUDED.restart_op_id <> '' THEN EXCLUDED.restart_op_id
+        ELSE capability_drain_holders.restart_op_id
+    END,
+    release_token = EXCLUDED.release_token
+WHERE capability_drain_holders.tenant_id = EXCLUDED.tenant_id
+  AND capability_drain_holders.restart_op_id = ''
+`
+
+type MarkCapabilityDrainHolderReleasingParams struct {
+	Holder       string
+	TenantID     string
+	InstanceID   string
+	RunOpID      string
+	RestartOpID  string
+	ReleaseToken string
+}
+
+// 标记未被重启操作认领的条件排空持有者待释放并写入本次释放唯一 release_token（若记录已被清扫提前删除则重新写入待释放记录，
+// 防止先清扫后迟到 DrainFor 遗留排空门闸；提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
+func (q *Queries) MarkCapabilityDrainHolderReleasing(ctx context.Context, arg MarkCapabilityDrainHolderReleasingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markCapabilityDrainHolderReleasing,
+		arg.Holder,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.RunOpID,
+		arg.RestartOpID,
+		arg.ReleaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markInstanceCapabilityRestartRequired = `-- name: MarkInstanceCapabilityRestartRequired :one
+WITH marked AS (
+    UPDATE agent_instances SET capability_restart_required_at = now()
+    WHERE tenant_id = $1 AND id = $2 AND state = 'running' AND capability_restart_required_at IS NULL
+    RETURNING id
+)
+SELECT count(*)::int AS marked FROM marked
+`
+
+type MarkInstanceCapabilityRestartRequiredParams struct {
+	TenantID string
+	ID       string
+}
+
+// 运行中实例的能力凭据变更需要重启（D-126，例如从直连 MCP 切换为 Gateway 代理以清理旧进程环境密钥）：
+// 只在还没有标记时写入，返回是否新标记（据此只发一次实例警告）。
+func (q *Queries) MarkInstanceCapabilityRestartRequired(ctx context.Context, arg MarkInstanceCapabilityRestartRequiredParams) (int32, error) {
+	row := q.db.QueryRow(ctx, markInstanceCapabilityRestartRequired, arg.TenantID, arg.ID)
+	var marked int32
+	err := row.Scan(&marked)
+	return marked, err
+}
+
 const markInstanceModelRestartRequired = `-- name: MarkInstanceModelRestartRequired :one
 WITH marked AS (
     UPDATE agent_instances SET model_restart_required_at = now()
@@ -1330,6 +2081,35 @@ func (q *Queries) PluginVersionNumbers(ctx context.Context, tenantID string) ([]
 	return items, nil
 }
 
+const pruneMcpProxyRequests = `-- name: PruneMcpProxyRequests :execrows
+DELETE FROM mcp_proxy_requests WHERE occurred_at < $1
+`
+
+// scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录。
+func (q *Queries) PruneMcpProxyRequests(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneMcpProxyRequests, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordInstanceCapabilityPlatformRestart = `-- name: RecordInstanceCapabilityPlatformRestart :exec
+UPDATE agent_instances SET capability_platform_restarted_at = now()
+WHERE tenant_id = $1 AND id = $2
+`
+
+type RecordInstanceCapabilityPlatformRestartParams struct {
+	TenantID string
+	ID       string
+}
+
+// 平台为清理旧能力凭据自动重启空闲实例时记下时间，用于 24 小时重启频率上限（D-126）。
+func (q *Queries) RecordInstanceCapabilityPlatformRestart(ctx context.Context, arg RecordInstanceCapabilityPlatformRestartParams) error {
+	_, err := q.db.Exec(ctx, recordInstanceCapabilityPlatformRestart, arg.TenantID, arg.ID)
+	return err
+}
+
 const recordInstanceModelPlatformRestart = `-- name: RecordInstanceModelPlatformRestart :exec
 UPDATE agent_instances SET model_platform_restarted_at = now()
 WHERE tenant_id = $1 AND id = $2
@@ -1343,6 +2123,67 @@ type RecordInstanceModelPlatformRestartParams struct {
 // 平台为模型变更重启实例（idle_restart）时记下时间，用于重启上限（第 327 项）。
 func (q *Queries) RecordInstanceModelPlatformRestart(ctx context.Context, arg RecordInstanceModelPlatformRestartParams) error {
 	_, err := q.db.Exec(ctx, recordInstanceModelPlatformRestart, arg.TenantID, arg.ID)
+	return err
+}
+
+const setCapabilityDrainHolderUnackedStopAttempt = `-- name: SetCapabilityDrainHolderUnackedStopAttempt :exec
+UPDATE capability_drain_holders
+SET unacked_stop_attempt = $1
+WHERE tenant_id = $2
+  AND restart_op_id = $3
+  AND release_requested_at IS NULL
+  AND unacked_stop_attempt = 0
+`
+
+type SetCapabilityDrainHolderUnackedStopAttemptParams struct {
+	UnackedStopAttempt int32
+	TenantID           string
+	RestartOpID        string
+}
+
+// 仅当尚无更早的未决 Stop 尝试（unacked_stop_attempt = 0）时记录本次派发序号；
+// 若更早一次尝试仍处于结果不确定状态，绝不覆写为新序号，防止后续重试被拒绝时抹去更早未决尝试的不确定性（D-126）。
+func (q *Queries) SetCapabilityDrainHolderUnackedStopAttempt(ctx context.Context, arg SetCapabilityDrainHolderUnackedStopAttemptParams) error {
+	_, err := q.db.Exec(ctx, setCapabilityDrainHolderUnackedStopAttempt, arg.UnackedStopAttempt, arg.TenantID, arg.RestartOpID)
+	return err
+}
+
+const setInstanceDeliveredDirectMCPEnvKeys = `-- name: SetInstanceDeliveredDirectMCPEnvKeys :exec
+UPDATE agent_instances
+SET delivered_direct_mcp_run_op_id = $1,
+    runtime_run_op_id = COALESCE(NULLIF($1::text, ''), runtime_run_op_id),
+    delivered_direct_mcp_env_keys = $2::text[],
+    mcp_gateway_unsupported_servers = CASE
+        WHEN $3::bigint > capability_sync_revision THEN $4::text[]
+        ELSE mcp_gateway_unsupported_servers
+    END,
+    capability_sync_revision = CASE
+        WHEN $3::bigint > capability_sync_revision THEN $3::bigint
+        ELSE capability_sync_revision
+    END
+WHERE tenant_id = $5 AND id = $6
+`
+
+type SetInstanceDeliveredDirectMCPEnvKeysParams struct {
+	RunOpID                      pgtype.Text
+	DeliveredDirectMcpEnvKeys    []string
+	Revision                     int64
+	McpGatewayUnsupportedServers []string
+	TenantID                     string
+	ID                           string
+}
+
+// 实例启动配置完成后将本次进程下发的直连密钥请求头元数据键绑定到本次启动操作 ID；
+// 告警集合与同步版本按同一条件（revision > capability_sync_revision）单调前进，低版本绝不覆盖高版本已写入的告警集合（D-126）。
+func (q *Queries) SetInstanceDeliveredDirectMCPEnvKeys(ctx context.Context, arg SetInstanceDeliveredDirectMCPEnvKeysParams) error {
+	_, err := q.db.Exec(ctx, setInstanceDeliveredDirectMCPEnvKeys,
+		arg.RunOpID,
+		arg.DeliveredDirectMcpEnvKeys,
+		arg.Revision,
+		arg.McpGatewayUnsupportedServers,
+		arg.TenantID,
+		arg.ID,
+	)
 	return err
 }
 

@@ -1,0 +1,181 @@
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { PlusIcon, SearchIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
+import { Spinner } from "~/components/ui/spinner";
+import {
+  allCatalogEntriesQuery,
+  allGatewayProvidersQuery,
+  type Protocol,
+  type RouteMemberInput,
+} from "~/features/model-gateway/api";
+import { formatContextTokens } from "~/features/model-gateway/modelFamilies";
+
+type MemberModelPickerProps = {
+  tenant: string;
+  existing: readonly RouteMemberInput[];
+  disabled?: boolean;
+  onAdd: (member: RouteMemberInput) => void;
+};
+
+type PickerOption = {
+  key: string;
+  providerId: string;
+  providerName: string;
+  backendModel: string;
+  backendRouteRef: string;
+  protocol: Protocol;
+  contextTokens?: number;
+  alreadyAdded: boolean;
+};
+
+/**
+ * Searchable cross-provider model picker (Magpie style): lets an admin pick any
+ * (provider, model, protocol) from enabled catalog entries in 1 click without multi-step dialogs.
+ */
+export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberModelPickerProps) {
+  const { t } = useTranslation("modelGateway");
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const providersQuery = useQuery({
+    ...allGatewayProvidersQuery(tenant),
+    enabled: open,
+  });
+
+  const activeProviders = (providersQuery.data ?? []).filter((p) => p.status === "active");
+
+  const catalogQueries = useQueries({
+    queries: activeProviders.map((p) => ({
+      ...allCatalogEntriesQuery(tenant, p.id),
+      enabled: open,
+    })),
+  });
+
+  const loading = providersQuery.isPending || catalogQueries.some((q) => q.isPending);
+
+  const existingKeys = new Set<string>();
+  for (const m of existing) {
+    existingKeys.add(
+      [m.provider_id, m.backend_model, m.backend_route_ref ?? "", m.protocol].join("\u0000"),
+    );
+  }
+
+  const options: PickerOption[] = [];
+  activeProviders.forEach((prov, idx) => {
+    const entries = catalogQueries[idx]?.data ?? [];
+    for (const entry of entries) {
+      if (!entry.enabled) continue;
+      for (const proto of entry.protocols as Protocol[]) {
+        const key = [prov.id, entry.backend_model, entry.backend_route_ref ?? "", proto].join(
+          "\u0000",
+        );
+        options.push({
+          key,
+          providerId: prov.id,
+          providerName: prov.name,
+          backendModel: entry.backend_model,
+          backendRouteRef: entry.backend_route_ref ?? "",
+          protocol: proto,
+          contextTokens: entry.context_tokens ?? undefined,
+          alreadyAdded: existingKeys.has(key),
+        });
+      }
+    }
+  });
+
+  const q = search.trim().toLowerCase();
+  const filtered = !q
+    ? options
+    : options.filter(
+        (o) =>
+          o.providerName.toLowerCase().includes(q) ||
+          o.backendModel.toLowerCase().includes(q) ||
+          o.protocol.toLowerCase().includes(q),
+      );
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button type="button" variant="outline" size="sm" disabled={disabled}>
+            <PlusIcon data-icon="inline-start" />
+            {t("members.add")}
+          </Button>
+        }
+      />
+      <PopoverContent align="start" className="w-96 gap-2 p-2.5">
+        <div className="relative">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            autoFocus
+            className="h-8 pl-8 text-xs"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t("routeEditor.addMemberPlaceholder")}
+          />
+        </div>
+        <div className="max-h-64 overflow-y-auto">
+          {loading ? (
+            <div className="flex items-center justify-center py-6 text-muted-foreground">
+              <Spinner />
+            </div>
+          ) : filtered.length === 0 ? (
+            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+              {t("routeEditor.noCatalogModels")}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-0.5">
+              {filtered.map((o) => {
+                const ctx = formatContextTokens(o.contextTokens);
+                return (
+                  <button
+                    key={o.key}
+                    type="button"
+                    disabled={o.alreadyAdded}
+                    onClick={() => {
+                      onAdd({
+                        provider_id: o.providerId,
+                        backend_model: o.backendModel,
+                        backend_route_ref: o.backendRouteRef || undefined,
+                        protocol: o.protocol,
+                        weight: 1,
+                        enabled: true,
+                      });
+                      setOpen(false);
+                      setSearch("");
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <div className="flex min-w-0 flex-col">
+                      <span className="truncate font-mono font-medium">{o.backendModel}</span>
+                      <span className="truncate text-[11px] text-muted-foreground">
+                        {o.providerName}
+                        {o.backendRouteRef ? ` · ${o.backendRouteRef}` : ""}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {ctx ? (
+                        <Badge variant="outline" className="h-4 px-1 text-[10px] tabular-nums">
+                          {ctx}
+                        </Badge>
+                      ) : null}
+                      <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                        {o.protocol}
+                      </Badge>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}

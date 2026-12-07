@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +25,28 @@ import (
 // QueueOperationV2 是启用单调命令序号与持久化撤回语义的新版实例操作队列：
 // 上一版本副本只消费默认队列，因此新版创建或接手交接后的操作只由新版 worker 推进，不会回落到旧版 worker。
 const QueueOperationV2 = "instance_operation_v2"
+
+// QueueCapabilityAutoRestart 是需要停机前复核排空门闸与活跃回合的自动能力重启专用队列（D-126）：
+// 仅支持条件排空与停机前复核的 worker 消费，滚动升级混部期间旧版（仅消费 default / instance_operation_v2）副本绝不会领取。
+const QueueCapabilityAutoRestart = "instance_capability_restart_v1"
+
+// CapabilityAutoRestartOpArgs 是推进一个携带条件排空持有者的自动能力重启操作的任务（D-126）。
+type CapabilityAutoRestartOpArgs struct {
+	TenantID    string `json:"tenant_id"`
+	OperationID string `json:"operation_id"`
+}
+
+// Kind 实现 river.JobArgs。
+func (CapabilityAutoRestartOpArgs) Kind() string { return "instance_capability_restart" }
+
+// InsertOpts 将自动能力重启放入专用队列，与旧版操作队列完全隔离。
+func (CapabilityAutoRestartOpArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue:       QueueCapabilityAutoRestart,
+		MaxAttempts: 10,
+		UniqueOpts:  river.UniqueOpts{ByArgs: true, ByQueue: true},
+	}
+}
 
 // OperationArgs 是推进一个操作的任务。
 type OperationArgs struct {
@@ -296,6 +319,59 @@ func (q *Queue) EnqueueCapabilitySync(ctx context.Context, tx pgx.Tx, tenantID, 
 	return nil
 }
 
+// CapabilityDrainReleaseArgs 在能力变更自动重启的条件排空释放失败或提交结果未知时，
+// 持久保留原启动轮次、排空持有者与待核对重启操作 ID，由 River 退避重试直到 Runtime 确认释放、
+// 原重启操作确认提交，或实例退出运行态/进入新启动轮次（D-126）。
+type CapabilityDrainReleaseArgs struct {
+	TenantID    string `json:"tenant_id"`
+	InstanceID  string `json:"instance_id"`
+	RunOpID     string `json:"run_op_id"`
+	Holder      string `json:"holder"`
+	RestartOpID string `json:"restart_op_id,omitempty"`
+}
+
+// Kind 实现 river.JobArgs。
+func (CapabilityDrainReleaseArgs) Kind() string { return "capability_drain_release" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：投入专用队列 QueueCapabilityAutoRestart，
+// 既保证滚动升级期间旧版（f9d5b303）worker 不会误领，也保证 DrainV2Only 回滚排空模式可消费待释放补偿任务（D-126）。
+func (CapabilityDrainReleaseArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue:       QueueCapabilityAutoRestart,
+		MaxAttempts: 25,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs:  true,
+			ByQueue: true,
+			ByState: []rivertype.JobState{
+				rivertype.JobStateAvailable, rivertype.JobStatePending,
+				rivertype.JobStateRetryable, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+			},
+		},
+	}
+}
+
+// EnqueueCapabilityDrainRelease 放入一次可重试的条件排空持有者释放 / 提交对账任务（D-126）。
+func (q *Queue) EnqueueCapabilityDrainRelease(ctx context.Context, args CapabilityDrainReleaseArgs) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.Insert(ctx, args, nil); err != nil {
+		return fmt.Errorf("enqueue capability drain release: %w", err)
+	}
+	return nil
+}
+
+// EnqueueCapabilityDrainReleaseTx 在现有事务内放入条件排空持有者释放 / 提交对账任务（D-126）。
+func (q *Queue) EnqueueCapabilityDrainReleaseTx(ctx context.Context, tx pgx.Tx, args CapabilityDrainReleaseArgs) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.InsertTx(ctx, tx, args, nil); err != nil {
+		return fmt.Errorf("enqueue capability drain release: %w", err)
+	}
+	return nil
+}
+
 // EgressSyncArgs 是把出站策略下发到节点的任务（规则变化时立即放入；另每 30 秒周期执行，覆盖规则到期与补发）。
 type EgressSyncArgs struct{}
 
@@ -415,6 +491,18 @@ func (q *Queue) EnqueueOperation(ctx context.Context, tx pgx.Tx, tenantID, opera
 	return nil
 }
 
+// EnqueueCapabilityAutoRestartOperation 在事务 tx 中放入推进自动能力重启操作的任务（仅投入 QueueCapabilityAutoRestart，
+// 确保滚动升级期间仅消费 default / instance_operation_v2 的旧版 worker 不会领取并跳过停机前活跃度复核，D-126）。
+func (q *Queue) EnqueueCapabilityAutoRestartOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.InsertTx(ctx, tx, CapabilityAutoRestartOpArgs{TenantID: tenantID, OperationID: operationID}, nil); err != nil {
+		return fmt.Errorf("enqueue capability auto-restart operation %s: %w", operationID, err)
+	}
+	return nil
+}
+
 // SchedulePurge 在事务 tx 中安排宽限期到期后的清除。
 func (q *Queue) SchedulePurge(ctx context.Context, tx pgx.Tx, tenantID, instanceID string, at time.Time) error {
 	if q == nil || q.client == nil {
@@ -431,16 +519,40 @@ func (q *Queue) SchedulePurge(ctx context.Context, tx pgx.Tx, tenantID, instance
 // river_queue.updated_at（queueReportIntervalDefault = 10m），取 2.5 倍（25 分钟）避免正常周期内误判为 degraded。
 const QueueHeartbeatStaleThreshold = 25 * time.Minute
 
+// drainV2HolderSweepInterval 是 DrainV2Only 回滚排空模式下复扫 capability_drain_holders 的轮询上限（D-126）：
+// 表为空时不插入任何 River 任务；存在尚未到期的预写记录时会按最早到期时刻提前唤醒，并在到期后立即调度释放。
+var drainV2HolderSweepInterval = 2 * time.Second
+
 // Runner 是运行中的 River 客户端。
 type Runner struct {
 	client     *river.Client[pgx.Tx]
+	controller *Controller
 	hasWorkers bool
 	started    atomic.Bool
+
+	drainMu     sync.Mutex
+	drainCancel context.CancelFunc
+	drainDone   chan struct{}
 }
 
 // Stop 等待进行中的任务结束后停止（受 ctx 约束）。
 func (r *Runner) Stop(ctx context.Context) error {
 	r.started.Store(false)
+	r.drainMu.Lock()
+	cancel := r.drainCancel
+	done := r.drainDone
+	r.drainCancel = nil
+	r.drainDone = nil
+	r.drainMu.Unlock()
+	if cancel != nil {
+		cancel()
+		if done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
+		}
+	}
 	return r.client.Stop(ctx)
 }
 
@@ -478,6 +590,7 @@ func evalQueueStatus(q *rivertype.Queue, err error, activeLocalWorker bool, now 
 func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logger) (*Queue, *Runner, error) {
 	ws := river.NewWorkers()
 	river.AddWorker(ws, &operationWorker{c: c})
+	river.AddWorker(ws, &capabilityAutoRestartOpWorker{c: c})
 	river.AddWorker(ws, &purgeWorker{c: c})
 	river.AddWorker(ws, &idleSweepWorker{c: c})
 	river.AddWorker(ws, &reclaimSweepWorker{c: c})
@@ -490,6 +603,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
 	river.AddWorker(ws, &capabilitySyncWorker{c: c})
+	river.AddWorker(ws, &capabilityDrainReleaseWorker{c: c})
 	river.AddWorker(ws, &modelSyncSweepWorker{c: c})
 	river.AddWorker(ws, &modelProviderTestSweepWorker{c: c})
 	river.AddWorker(ws, &modelGatewayOperationWorker{c: c})
@@ -507,14 +621,17 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	}
 	if workers > 0 {
 		if c.o.DrainV2Only {
+			v2Workers, capWorkers := splitDrainV2Workers(workers)
 			cfg.Queues = map[string]river.QueueConfig{
-				QueueOperationV2: {MaxWorkers: workers},
+				QueueOperationV2:           {MaxWorkers: v2Workers},
+				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers},
 			}
 		} else {
-			defaultWorkers, v2Workers := splitLifecycleWorkers(workers)
+			defaultWorkers, v2Workers, capWorkers := splitLifecycleWorkers(workers)
 			cfg.Queues = map[string]river.QueueConfig{
-				river.QueueDefault: {MaxWorkers: defaultWorkers},
-				QueueOperationV2:   {MaxWorkers: v2Workers},
+				river.QueueDefault:         {MaxWorkers: defaultWorkers},
+				QueueOperationV2:           {MaxWorkers: v2Workers},
+				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers},
 			}
 			cfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
 				river.PeriodicInterval(c.o.IdleCheckInterval),
@@ -601,16 +718,49 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	}
 	q := &Queue{client: client}
 	c.queue = q
-	return q, &Runner{client: client, hasWorkers: workers > 0}, nil
+	return q, &Runner{client: client, controller: c, hasWorkers: workers > 0}, nil
 }
 
-// Start 开始执行任务。
+// Start 开始执行任务；在 DrainV2Only 回滚排空模式下启动只处理 capability_drain_holders 的轻量化清扫循环，
+// 启动时立即扫描一次并在后续预写记录到期时准时补调度至 QueueCapabilityAutoRestart（表为空时不插入任何任务，D-126）。
 func (r *Runner) Start(ctx context.Context) error {
 	if err := r.client.Start(ctx); err != nil {
 		return err
 	}
 	r.started.Store(true)
+	if r.controller != nil && r.controller.o.DrainV2Only {
+		r.startDrainHolderLoop(ctx)
+	}
 	return nil
+}
+
+func (r *Runner) startDrainHolderLoop(startCtx context.Context) {
+	r.drainMu.Lock()
+	if r.drainCancel != nil {
+		r.drainMu.Unlock()
+		return
+	}
+	loopCtx, cancel := context.WithCancel(context.WithoutCancel(startCtx))
+	done := make(chan struct{})
+	r.drainCancel = cancel
+	r.drainDone = done
+	r.drainMu.Unlock()
+
+	wait := r.controller.scheduleCapabilityDrainHoldersForDrain(startCtx)
+	go func() {
+		defer close(done)
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		for {
+			select {
+			case <-loopCtx.Done():
+				return
+			case <-timer.C:
+				nextWait := r.controller.scheduleCapabilityDrainHoldersForDrain(loopCtx)
+				timer.Reset(nextWait)
+			}
+		}
+	}()
 }
 
 type operationWorker struct {
@@ -618,14 +768,23 @@ type operationWorker struct {
 	c *Controller
 }
 
-// splitLifecycleWorkers 在默认队列（周期清扫与旧版在途任务交接）与 instance_operation_v2 队列之间分配总并发上限：
-// workers >= 2 时两队列之和严格等于配置值 workers（不突破数据库连接预算）；workers == 1 时各保底 1 个槽位以维持两队列存活。
-func splitLifecycleWorkers(workers int) (defaultWorkers, v2Workers int) {
+// splitLifecycleWorkers 在默认队列、instance_operation_v2 与自动能力重启专用队列之间分配总并发上限：
+// workers >= 3 时三队列之和严格等于配置值 workers（不突破数据库连接预算）；workers <= 2 时各保底 1 个槽位以维持三队列存活。
+func splitLifecycleWorkers(workers int) (defaultWorkers, v2Workers, capRestartWorkers int) {
+	if workers <= 2 {
+		return 1, 1, 1
+	}
+	defaultWorkers = max(1, workers/4)
+	capRestartWorkers = max(1, workers/8)
+	return defaultWorkers, max(1, workers-defaultWorkers-capRestartWorkers), capRestartWorkers
+}
+
+func splitDrainV2Workers(workers int) (v2Workers, capRestartWorkers int) {
 	if workers <= 1 {
 		return 1, 1
 	}
-	defaultWorkers = max(1, workers/4)
-	return defaultWorkers, workers - defaultWorkers
+	capRestartWorkers = max(1, workers/4)
+	return max(1, workers-capRestartWorkers), capRestartWorkers
 }
 
 // CompleteOperationJobTx 在同一业务事务内将已交接的默认队列任务标记为 completed：
@@ -665,6 +824,21 @@ func (w *operationWorker) Work(ctx context.Context, job *river.Job[OperationArgs
 
 // Timeout 为 Runtime 配置调用及状态记录预留完整执行时间。
 func (w *operationWorker) Timeout(*river.Job[OperationArgs]) time.Duration {
+	return runtimeConfigureTimeout + 2*time.Minute
+}
+
+type capabilityAutoRestartOpWorker struct {
+	river.WorkerDefaults[CapabilityAutoRestartOpArgs]
+	c *Controller
+}
+
+// Work 推进自动能力重启操作（仅由支持停机前复核排空门闸与活跃回合的新版 worker 执行，D-126）。
+func (w *capabilityAutoRestartOpWorker) Work(ctx context.Context, job *river.Job[CapabilityAutoRestartOpArgs]) error {
+	return w.c.Advance(ctx, job.Args.TenantID, job.Args.OperationID)
+}
+
+// Timeout 为自动能力重启的停机前复核与启动配置预留完整执行时间。
+func (w *capabilityAutoRestartOpWorker) Timeout(*river.Job[CapabilityAutoRestartOpArgs]) time.Duration {
 	return runtimeConfigureTimeout + 2*time.Minute
 }
 
@@ -764,6 +938,28 @@ func (w *capabilitySyncWorker) Work(ctx context.Context, job *river.Job[Capabili
 // Timeout 为能力安装与模型同步预留完整调用时间。
 func (w *capabilitySyncWorker) Timeout(*river.Job[CapabilitySyncArgs]) time.Duration {
 	return 15 * time.Minute
+}
+
+type capabilityDrainReleaseWorker struct {
+	river.WorkerDefaults[CapabilityDrainReleaseArgs]
+	c *Controller
+}
+
+// Work 对账未知的重启事务提交结果或重试释放失败的条件排空持有者（D-126）。
+func (w *capabilityDrainReleaseWorker) Work(ctx context.Context, job *river.Job[CapabilityDrainReleaseArgs]) error {
+	return w.c.reconcileCapabilityDrainRelease(ctx, job.Args)
+}
+
+// NextRetry 使用温和的指数退避（500ms 起、上限 30s），快速恢复短暂 503 或行锁等待。
+func (w *capabilityDrainReleaseWorker) NextRetry(job *river.Job[CapabilityDrainReleaseArgs]) time.Time {
+	shift := min(max(job.Attempt-1, 0), 6)
+	delay := min(500*time.Millisecond<<shift, 30*time.Second)
+	return timeNow().Add(delay)
+}
+
+// Timeout 限制单次条件排空释放 / 对账的执行时间。
+func (w *capabilityDrainReleaseWorker) Timeout(*river.Job[CapabilityDrainReleaseArgs]) time.Duration {
+	return time.Minute
 }
 
 type usageRollupWorker struct {

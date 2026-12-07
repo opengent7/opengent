@@ -2,6 +2,12 @@
 INSERT INTO audit_logs (id, tenant_id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params_digest, result, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
 
+-- name: InsertAuditLogIdempotent :exec
+-- 租户或平台作用域内的幂等审计追加（用于固定 ULID 的断连补记去重；PostgreSQL 对 ON CONFLICT 会校验 SELECT RLS 策略，因此仅在已设定租户或平台作用域的事务内调用）。
+INSERT INTO audit_logs (id, tenant_id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params_digest, result, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+ON CONFLICT (id) DO NOTHING;
+
 -- name: ListAuditLogsPage :many
 -- 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
 SELECT * FROM audit_logs

@@ -36,12 +36,66 @@ func ReadSSE(r io.Reader, fn func(event, data string) error) error {
 	return ReadSSEAlive(r, fn, nil)
 }
 
+// scanSSELines returns a stateful bufio.SplitFunc supporting LF, CRLF, and standalone CR line
+// endings per WHATWG SSE §9.2.6 in O(N) time. A trailing CR emits its line immediately and sets
+// skipLF so an optional leading LF on the next chunk is absorbed as part of CRLF without stalling.
+func scanSSELines() bufio.SplitFunc {
+	skipLF := false
+	scanned := 0
+	return func(data []byte, atEOF bool) (advance int, token []byte, err error) {
+		start := 0
+		if skipLF {
+			if len(data) == 0 {
+				if atEOF {
+					skipLF = false
+				}
+				return 0, nil, nil
+			}
+			skipLF = false
+			if data[0] == '\n' {
+				start = 1
+			}
+		}
+		if scanned < start || scanned > len(data) {
+			scanned = start
+		}
+		for i := scanned; i < len(data); i++ {
+			switch data[i] {
+			case '\n':
+				scanned = 0
+				return i + 1, data[start:i], nil
+			case '\r':
+				scanned = 0
+				if i+1 < len(data) {
+					if data[i+1] == '\n' {
+						return i + 2, data[start:i], nil
+					}
+					return i + 1, data[start:i], nil
+				}
+				skipLF = true
+				return i + 1, data[start:i], nil
+			}
+		}
+		if atEOF && len(data) > start {
+			scanned = 0
+			return len(data), data[start:], nil
+		}
+		if start > 0 {
+			scanned = 0
+			return start, nil, nil
+		}
+		scanned = len(data)
+		return 0, nil, nil
+	}
+}
+
 // ReadSSEAlive is ReadSSE that also calls alive, when not nil, after each
 // event and each comment: every sign that the stream is alive, a
 // keepalive (": keepalive") as much as an answer.
 func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxSSELine)
+	sc.Split(scanSSELines())
 	var event string
 	var data strings.Builder
 	var hasData bool

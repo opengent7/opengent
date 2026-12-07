@@ -8,6 +8,7 @@ class ModelRouteContentRuleReasoningEffort(str, Enum):
     MEDIUM = "medium"
     NONE = "none"
     VALUE_0 = ""
+    XHIGH = "xhigh"
 
     def __str__(self) -> str:
         return str(self.value)

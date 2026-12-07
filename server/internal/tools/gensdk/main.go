@@ -321,6 +321,9 @@ func run(specPath, dir string) error {
 	for i := 0; i < len(doc.Paths.Content); i += 2 {
 		s.order = append(s.order, doc.Paths.Content[i].Value)
 	}
+	if err := splitExtendedClientInterfaces(filepath.Join(dir, "gen")); err != nil {
+		return err
+	}
 	g, err := loadClient(filepath.Join(dir, "gen", "client.gen.go"))
 	if err != nil {
 		return err

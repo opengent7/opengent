@@ -55,19 +55,22 @@ var instanceManagedIdempotency = map[string]bool{
 // caller of this request. Even encrypted response caching would extend that
 // material's lifetime and allow an Idempotency-Key replay to disclose it again.
 var credentialResponseOperations = map[string]bool{
-	"CreateTenant":              true, // may return a generated initial password
-	"ConnectInstance":           true, // returns a one-time pairing credential
-	"CreateGatewayTicket":       true, // returns a one-time gateway ticket
-	"CreateRegistrationToken":   true, // returns a one-time node enrollment token
-	"CreateNativeAuthorization": true, // returns a one-time desktop authorization code
-	"CreateMyAPIToken":          true, // returns a personal token only at creation
-	"CreateServiceAccountKey":   true, // returns a service account key only at creation
-	"ConnectBreakGlassGrant":    true, // returns a one-time read-only pairing credential or assertion
-	"CreateMcpConnection":       true, // returns a one-time MCP connection assertion
-	"OpenInstancePreview":       true, // returns a preview URL carrying a one-time gateway ticket
-	"OpenInstanceIde":           true, // returns an IDE preview URL carrying a one-time gateway ticket
-	"CreateMyModelKey":          true, // returns a model gateway virtual key only at issuance
-	"RotateMyModelKey":          true, // returns the rotated virtual key only once
+	"CreateTenant":                    true, // may return a generated initial password
+	"ConnectInstance":                 true, // returns a one-time pairing credential
+	"CreateGatewayTicket":             true, // returns a one-time gateway ticket
+	"CreateRegistrationToken":         true, // returns a one-time node enrollment token
+	"CreateNativeAuthorization":       true, // returns a one-time desktop authorization code
+	"CreateMyAPIToken":                true, // returns a personal token only at creation
+	"CreateServiceAccountKey":         true, // returns a service account key only at creation
+	"ConnectBreakGlassGrant":          true, // returns a one-time read-only pairing credential or assertion
+	"CreateMcpConnection":             true, // returns a one-time MCP connection assertion
+	"OpenInstancePreview":             true, // returns a preview URL carrying a one-time gateway ticket
+	"OpenInstanceIde":                 true, // returns an IDE preview URL carrying a one-time gateway ticket
+	"CreateMyModelKey":                true, // returns a model gateway virtual key only at issuance
+	"RotateMyModelKey":                true, // returns the rotated virtual key only once
+	"DetectModelGatewayProtocols":     true, // transient upstream probe: may carry an unsaved api_key and should never be replayed
+	"FetchModelGatewayUpstreamModels": true, // transient upstream fetch: may carry an unsaved api_key and should never be replayed
+	"EvaluateModelGatewayPolicies":    true, // stateless dry-run policy simulator evaluated against live rules and clock
 }
 
 // idempotencyWrites 的 fingerprintKey 是请求指纹的 HMAC 密钥；为空时带 Idempotency-Key 的写请求返回 UNAVAILABLE。

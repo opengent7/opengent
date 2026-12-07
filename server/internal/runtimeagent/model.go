@@ -73,8 +73,16 @@ func (a *Agent) credentialProxyState() string {
 	return CredentialProxyReady
 }
 
+// ModelBaseURL 返回本地模型与远程 MCP 代理回环端点的地址（未监听时为空）。
+func (a *Agent) ModelBaseURL() string {
+	if a.mdl == nil {
+		return ""
+	}
+	return "http://" + a.mdl.Addr().String()
+}
+
 // modelBaseURL 是本地模型端点的地址。
-func (a *Agent) modelBaseURL() string { return "http://" + a.mdl.Addr().String() }
+func (a *Agent) modelBaseURL() string { return a.ModelBaseURL() }
 
 // gatewayPath 是模型网关条目在本地端点上的基础路径：Claude Code 自己在地址后接 /v1/messages；Codex（wire_api=responses）与
 // OpenAI SDK（Qwen Code）在地址后接 /responses、/chat/completions，所以 OpenAI 协议的地址带 /v1。
@@ -123,9 +131,44 @@ func (a *Agent) substituteProviders(providers []adapter.ModelProvider) ([]adapte
 	return out, used, nil
 }
 
-// ServeHTTP 验证占位凭据并经实例 mTLS 连接转发模型请求，不读取正文。
+// substituteMCPCapabilities 把经 Gateway 代理的远程 MCP Server（GatewayProxy=true，D-126）改为指向本地回环端点
+// `http://<回环>/mcp/{mcp_id}` 并写入占位凭据头；实例证书与本地端点未就绪时返回错误（控制面稍后重试）。
+// 仅改写 GatewayProxy=true 的远程条目；stdio 与 direct 远程条目原样保留，实现无缝共存。
+func (a *Agent) substituteMCPCapabilities(caps *Capabilities) (*Capabilities, bool, error) {
+	if caps == nil {
+		return nil, false, nil
+	}
+	if !hasGatewayProxyMCP(caps) {
+		return caps, false, nil
+	}
+	if a.credentialProxyState() != CredentialProxyReady {
+		return nil, false, errors.New("mcp gateway proxy is not ready")
+	}
+	ph, err := a.identity.Load().Placeholder()
+	if err != nil {
+		return nil, false, fmt.Errorf("placeholder credential: %w", err)
+	}
+	cloned := *caps
+	cloned.MCP = append([]MCPPayload(nil), caps.MCP...)
+	used := false
+	for i := range cloned.MCP {
+		m := &cloned.MCP[i]
+		if m.Kind != "remote" || !m.GatewayProxy {
+			continue
+		}
+		if m.ID == "" || strings.ContainsAny(m.ID, "/?#") {
+			return nil, false, fmt.Errorf("invalid mcp server id %q", m.ID)
+		}
+		m.URL = a.modelBaseURL() + "/mcp/" + m.ID
+		m.Headers = []MCPValue{{Name: "Authorization", Value: "Bearer " + ph, Secret: true}}
+		used = true
+	}
+	return &cloned, used, nil
+}
+
+// ServeHTTP 验证占位凭据并经实例 mTLS 连接转发模型与远程 MCP 代理请求，不读取正文。
 func (m *modelProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !strings.HasPrefix(r.URL.Path, "/p/") && !strings.HasPrefix(r.URL.Path, "/m/") {
+	if !strings.HasPrefix(r.URL.Path, "/p/") && !strings.HasPrefix(r.URL.Path, "/m/") && !strings.HasPrefix(r.URL.Path, "/mcp/") {
 		http.NotFound(w, r)
 		return
 	}
@@ -140,8 +183,8 @@ func (m *modelProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := r.Header.Get("X-Api-Key")
-	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		token = bearer
+	if auth := r.Header.Get("Authorization"); len(auth) >= len("Bearer ") && strings.EqualFold(auth[:len("Bearer ")], "Bearer ") {
+		token = auth[len("Bearer "):]
 	}
 	if subtle.ConstantTimeCompare([]byte(token), []byte(ph)) != 1 {
 		http.Error(w, "invalid credential", http.StatusUnauthorized)
@@ -172,9 +215,15 @@ func (m *modelProxy) proxy(id *Identity) (*httputil.ReverseProxy, error) {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "https", endpoint
 			pr.Out.Host = endpoint
-			// 占位凭据不离开实例；真实认证头由代换端点写入。
+			// ReverseProxy.ServeHTTP 在 Rewrite 前会用 cleanQueryParams 剔除含分号的查询参数，破坏 Gateway 已签名的
+			// 远程 MCP SSE endpoint 查询串；原样恢复 pr.In.URL 的 RawQuery 与 RawPath（D-126）。
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+			pr.Out.URL.RawPath = pr.In.URL.RawPath
+			// 占位凭据不离开实例；真实认证头由代换端点或远程 MCP Gateway 代理写入。
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("X-Api-Key")
+			pr.Out.Header.Del("Api-Key")
+			pr.Out.Header.Del("Proxy-Authorization")
 		},
 		FlushInterval: -1,
 		Transport:     client.Transport,
@@ -196,6 +245,21 @@ func noProxyLoopback(env map[string]string) {
 		parts = append([]string{v}, parts...)
 	}
 	env["NO_PROXY"] = strings.Join(parts, ",")
+}
+
+// hasNoProxyEntry 判断逗号分隔的 NO_PROXY 值中是否包含指定主机（精确条目或通配 "*"），
+// 与沙箱内 Node.js（v26）实际支持的 NO_PROXY 语法保持一致：不把 CIDR（如 127.0.0.0/8）或子串（如 127.0.0.10）视为匹配 127.0.0.1。
+func hasNoProxyEntry(raw, host string) bool {
+	for _, entry := range strings.Split(raw, ",") {
+		e := strings.TrimSpace(entry)
+		if e == "" {
+			continue
+		}
+		if e == "*" || strings.EqualFold(e, host) {
+			return true
+		}
+	}
+	return false
 }
 
 // agentProxyEnv 让 Agent 进程经 proxy 出站：管理员在环境变量中已设置的代理优先。Node.js 的 fetch 只在

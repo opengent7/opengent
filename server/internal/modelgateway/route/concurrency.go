@@ -48,8 +48,9 @@ type lane struct {
 
 // take waits for one of who's limit slots, in turn, with at most queue waiting (0: no bound) for at most wait
 // (0: as long as it takes). It answers the release, to call once the request is done with the vendor;
-// ErrQueueFull, ErrQueueWait, or ctx's error when it ended first, with no slot taken. A limit of 0 takes no
-// slot.
+// ErrQueueFull, ErrQueueWait, or ctx's error when it ended first, with no slot taken. A limit of 0 never waits
+// or rejects, while still tracking active inflight requests (cleaned up on release via drop) so health views
+// report live concurrency accurately (D-125).
 func (l *lanes) take(ctx context.Context, who string, limit, queue int, wait time.Duration) (release func(), err error) {
 	l.mu.Lock()
 	if l.m == nil {
@@ -57,13 +58,16 @@ func (l *lanes) take(ctx context.Context, who string, limit, queue int, wait tim
 	}
 	ln := l.m[who]
 	if limit <= 0 {
-		if ln != nil {
-			// the limit was lifted: whoever waits goes now
-			ln.limit = 0
-			ln.grant()
+		if ln == nil {
+			ln = &lane{}
+			l.m[who] = ln
 		}
+		// the limit was lifted: whoever waits goes now
+		ln.limit = 0
+		ln.grant()
+		ln.busy++
 		l.mu.Unlock()
-		return func() {}, nil
+		return l.releaser(who, ln), nil
 	}
 	if ln == nil {
 		ln = &lane{}
@@ -172,13 +176,18 @@ func (s *State) ready(c Candidate) bool {
 // laneMate is where, after i, the first candidate is whose request would go at once, when cs[i]'s account is
 // full or has sent its MaxRPM in the last minute; -1 when it isn't, gave way once already, or none would.
 // A full one gives way first: the group spreads its requests over members with room before any waits.
-func (s *State) laneMate(cs []Candidate, i int, gave map[string]bool) int {
+// When cs[i] fits reqTokens, laneMate never promotes a known-too-small candidate (ContextTokens < reqTokens) ahead of it.
+func (s *State) laneMate(cs []Candidate, i int, gave map[string]bool, reqTokens int64) int {
 	who := cs[i].Who()
 	if gave[who] || s.ready(cs[i]) {
 		return -1
 	}
+	curFits := reqTokens <= 0 || cs[i].ContextTokens <= 0 || cs[i].ContextTokens >= reqTokens
 	for j := i + 1; j < len(cs); j++ {
 		if cs[j].Who() != who && s.ready(cs[j]) {
+			if curFits && cs[j].ContextTokens > 0 && cs[j].ContextTokens < reqTokens {
+				continue
+			}
 			return j
 		}
 	}

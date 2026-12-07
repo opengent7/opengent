@@ -64,6 +64,9 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
   const [transport, setTransport] = useState<"streamable_http" | "sse">(
     initial?.remote?.transport ?? "streamable_http",
   );
+  const [deliveryMode, setDeliveryMode] = useState<"direct" | "gateway">(
+    initial?.delivery_mode ?? "direct",
+  );
   const [headers, setHeaders] = useState<ValueRef[]>(initial?.remote?.headers ?? []);
   const [agents, setAgents] = useState<AgentKind[]>(
     (initial?.applicable_agents as AgentKind[] | undefined) ?? [],
@@ -78,40 +81,127 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
       ? command.trim() !== "" &&
         valueRowsValid(env, "env") &&
         (!install || (install.package.trim() !== "" && install.version.trim() !== ""))
-      : /^https:\/\/\S+$/.test(url) && url.length <= 512 && valueRowsValid(headers, "header"));
+      : /^https:\/\/\S+$/.test(url) &&
+        !url.includes("#") &&
+        url.length <= 512 &&
+        valueRowsValid(headers, "header"));
   const save = useApiMutation({
     mutationFn: () => {
-      const stdio =
-        kind === "stdio"
+      const parseCreateArgs = (text: string) =>
+        text
+          .split("\n")
+          .map((a) => a.trim())
+          .filter(Boolean);
+      if (initial) {
+        const descriptionChanged = description !== (initial.description ?? "");
+        const initialAgents = (initial.applicable_agents as AgentKind[] | undefined) ?? [];
+        const agentsChanged =
+          agents.length !== initialAgents.length ||
+          [...agents].sort().join("\0") !== [...initialAgents].sort().join("\0");
+
+        const initialArgs = initial.stdio?.args ?? [];
+        const initialArgsText = initialArgs.join("\n");
+        const argsChanged = argsText !== initialArgsText;
+        const stdioConfigChanged =
+          kind === "stdio" &&
+          (command !== (initial.stdio?.command ?? "") ||
+            argsChanged ||
+            JSON.stringify(env) !== JSON.stringify(initial.stdio?.env ?? []) ||
+            JSON.stringify(install ?? null) !== JSON.stringify(initial.stdio?.install ?? null));
+        // 编辑已有 stdio 参数时逐行原样保留空串与前后空白，避免修改某一行参数时顺带改写兄弟参数（D-126）。
+        const editedArgs = argsText === "" ? [] : argsText.split("\n");
+        const patchStdio = stdioConfigChanged
           ? {
               command: command.trim(),
-              args: argsText
-                .split("\n")
-                .map((a) => a.trim())
-                .filter(Boolean),
+              args: argsChanged ? editedArgs : initialArgs,
               env,
               install: install ?? undefined,
             }
           : undefined;
-      const remote = kind === "remote" ? { url, transport, headers } : undefined;
-      return initial
-        ? api.mcpServers.update({
+
+        const initialDeliveryMode = initial.delivery_mode ?? "direct";
+        const modeChanged = kind === "remote" && deliveryMode !== initialDeliveryMode;
+        const remoteConfigChanged =
+          kind === "remote" &&
+          (url !== (initial.remote?.url ?? "") ||
+            transport !== (initial.remote?.transport ?? "streamable_http") ||
+            JSON.stringify(headers) !== JSON.stringify(initial.remote?.headers ?? []) ||
+            modeChanged);
+
+        // 仅在管理员主动从直连切为 Gateway 代理时调用专用新端点，并携带 expected_config_version 防止旧编辑窗口覆盖并发变更（D-126）。
+        if (modeChanged && deliveryMode === "gateway") {
+          const gatewayRemote = { url, transport, headers };
+          return api.mcpServers.updateGateway({
             path: { mcp_server: initial.id },
-            body: { description, stdio, remote, applicable_agents: agents },
-          })
-        : api.mcpServers.create({
             body: {
-              scope: projectId ? "project" : "tenant",
-              project_id: projectId,
-              name: name.trim(),
-              description,
-              kind,
-              stdio,
-              remote,
-              applicable_agents: agents,
-              mode,
+              ...(descriptionChanged ? { description } : {}),
+              remote: gatewayRemote,
+              expected_config_version: initial.config_version,
+              ...(agentsChanged ? { applicable_agents: agents } : {}),
             },
           });
+        }
+        // 仅提交实际变更的字段；编辑配置（stdio/remote）走带必填乐观锁的新版专用端点 /config（旧控制面直接 404，防止滚动升级静默丢弃版本校验），
+        // 且未主动切换连接方式时省略 delivery_mode 让服务端保留当前持久化模式（D-126）。
+        const patchRemote = remoteConfigChanged ? { url, transport, headers } : undefined;
+        if (stdioConfigChanged || remoteConfigChanged) {
+          return api.mcpServers.updateConfig({
+            path: { mcp_server: initial.id },
+            body: {
+              expected_config_version: initial.config_version,
+              ...(descriptionChanged ? { description } : {}),
+              ...(patchStdio ? { stdio: patchStdio } : {}),
+              ...(patchRemote ? { remote: patchRemote } : {}),
+              ...(modeChanged ? { delivery_mode: "direct" as const } : {}),
+              ...(agentsChanged ? { applicable_agents: agents } : {}),
+            },
+          });
+        }
+        return api.mcpServers.update({
+          path: { mcp_server: initial.id },
+          body: {
+            ...(descriptionChanged ? { description } : {}),
+            ...(agentsChanged ? { applicable_agents: agents } : {}),
+          },
+        });
+      }
+      const stdio =
+        kind === "stdio"
+          ? {
+              command: command.trim(),
+              args: parseCreateArgs(argsText),
+              env,
+              install: install ?? undefined,
+            }
+          : undefined;
+      if (kind === "remote" && deliveryMode === "gateway") {
+        const gatewayRemote = { url, transport, headers };
+        return api.mcpServers.createGateway({
+          body: {
+            scope: projectId ? "project" : "tenant",
+            project_id: projectId,
+            name: name.trim(),
+            description,
+            remote: gatewayRemote,
+            applicable_agents: agents,
+            mode,
+          },
+        });
+      }
+      const directRemote = kind === "remote" ? { url, transport, headers } : undefined;
+      return api.mcpServers.create({
+        body: {
+          scope: projectId ? "project" : "tenant",
+          project_id: projectId,
+          name: name.trim(),
+          description,
+          kind,
+          stdio,
+          remote: directRemote,
+          applicable_agents: agents,
+          mode,
+        },
+      });
     },
     invalidate: [capKeys.all(tenant)],
     success: initial ? t("capabilities:mcp.updated") : t("capabilities:mcp.created"),
@@ -285,6 +375,28 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
                 {transport === "sse" ? (
                   <FieldDescription>{t("capabilities:mcp.sseHelp")}</FieldDescription>
                 ) : null}
+                <Field>
+                  <FieldLabel>{t("capabilities:mcp.deliveryMode")}</FieldLabel>
+                  <ToggleGroup
+                    variant="outline"
+                    size="sm"
+                    aria-label={t("capabilities:mcp.deliveryMode")}
+                    value={[deliveryMode]}
+                    onValueChange={(v) => v[0] && setDeliveryMode(v[0] as "direct" | "gateway")}
+                  >
+                    <ToggleGroupItem value="gateway">
+                      {t("capabilities:mcp.deliveryModes.gateway")}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="direct">
+                      {t("capabilities:mcp.deliveryModes.direct")}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  <FieldDescription>
+                    {deliveryMode === "gateway"
+                      ? t("capabilities:mcp.deliveryHelp.gateway")
+                      : t("capabilities:mcp.deliveryHelp.direct")}
+                  </FieldDescription>
+                </Field>
                 <Field>
                   <FieldLabel>{t("capabilities:mcp.headers")}</FieldLabel>
                   <ValueRows

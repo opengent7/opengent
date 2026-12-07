@@ -20,12 +20,13 @@ const (
 	GatewayPluginDisabled = "disabled"
 )
 
-// GatewayPluginIDs 是四个插件在 model_gateway_plugins 中的固定资源 ID（迁移 20261024010000 写入，各部署相同）。
+// GatewayPluginIDs 是五个插件在 model_gateway_plugins 中的固定资源 ID（各部署相同）。
 var GatewayPluginIDs = map[string]string{
 	GatewayPluginOpenGent:    "mgp_00000000000000000000000001",
 	GatewayPluginCLIProxyAPI: "mgp_00000000000000000000000002",
 	GatewayPluginNewAPI:      "mgp_00000000000000000000000003",
 	GatewayPluginSub2API:     "mgp_00000000000000000000000004",
+	GatewayPluginLiteLLM:     "mgp_00000000000000000000000005",
 }
 
 // 插件不可用、能力不可用的原因（API 的 reason 字段与日志）。

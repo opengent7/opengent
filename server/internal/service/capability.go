@@ -28,13 +28,14 @@ type GitFetcher interface {
 // CapabilityService 管理 Skill、MCP Server 与 Agent 插件（需求文档 §9.8；M1b S1，D-033）：租户公用 / 项目自用条目
 // （插件只有租户公用）、版本包、下发方式与成员的实例开关，并生成实例同步所需的配置。
 type CapabilityService struct {
-	store  Store
-	audit  *audit.Recorder
-	box    *secret.Box
-	git    GitFetcher
-	sync   CapabilitySyncer
-	egress EgressAllower
-	logger *slog.Logger
+	store     Store
+	audit     *audit.Recorder
+	box       *secret.Box
+	git       GitFetcher
+	sync      CapabilitySyncer
+	egress    EgressAllower
+	mcpTester MCPServerTester
+	logger    *slog.Logger
 }
 
 // NewCapabilityService 创建 CapabilityService。
@@ -47,6 +48,7 @@ type capAccess struct {
 	tenantID    string
 	tx          pgx.Tx
 	p           authz.Principal
+	actorRole   string
 	tenantAdmin bool
 	roles       map[string]string
 }
@@ -60,7 +62,7 @@ func (s *CapabilityService) withAccess(ctx context.Context, fn func(q *sqlc.Quer
 		return err
 	}
 	return s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		a := capAccess{tenantID: sc.TenantID, tx: tx, p: p, tenantAdmin: authz.CanTenant(p, authz.CapabilityManage) == nil, roles: map[string]string{}}
+		a := capAccess{tenantID: sc.TenantID, tx: tx, p: p, actorRole: sc.ActorRole(), tenantAdmin: authz.CanTenant(p, authz.CapabilityManage) == nil, roles: map[string]string{}}
 		rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: p.UserID})
 		if err != nil {
 			return err

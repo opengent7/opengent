@@ -162,7 +162,11 @@ func (a *Agent) cancelBuild(buildID, reason string) {
 }
 
 // startBuild 受理 RunImageBuild：同一构建重复下发时忽略；不是构建机时立即回报失败。
-func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild) {
+func (a *Agent) startBuild(_ context.Context, m *tunnelv1.RunImageBuild) {
+	leaderCtx := a.leaderContext()
+	if leaderCtx.Err() != nil {
+		return
+	}
 	if a.builds == nil {
 		a.sendBuildStatus(&tunnelv1.ImageBuildStatus{
 			BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: domain.BuildFailed,
@@ -170,7 +174,7 @@ func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild
 		})
 		return
 	}
-	ctx, cancel := context.WithCancelCause(context.WithoutCancel(sessionCtx))
+	ctx, cancel := context.WithCancelCause(leaderCtx)
 	a.builds.mu.Lock()
 	if _, ok := a.builds.running[m.GetBuildId()]; ok {
 		a.builds.mu.Unlock()
@@ -179,7 +183,17 @@ func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild
 	}
 	a.builds.running[m.GetBuildId()] = cancel
 	a.builds.mu.Unlock()
+	a.wgMu.Lock()
+	if leaderCtx.Err() != nil {
+		a.wgMu.Unlock()
+		a.builds.mu.Lock()
+		delete(a.builds.running, m.GetBuildId())
+		a.builds.mu.Unlock()
+		cancel(nil)
+		return
+	}
 	a.wg.Add(1)
+	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
 		defer func() {
@@ -201,16 +215,23 @@ func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 			a.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildLog{ImageBuildLog: l}})
 		})
 	defer func() {
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-		defer cancel()
-		if err := r.opts.Cluster.Delete(cctx, m.GetBuildId()); err != nil {
-			a.logger.Warn("clean up build", "build_id", m.GetBuildId(), "error", err)
-		}
 		if r.opts.Egress != nil {
 			r.opts.Egress.ClearBuild(m.GetBuildId())
 		}
+		// 仅在仍持有选主权时清理 ImageBuild CR；失主/停机时立即返回由新 Leader 的 CleanupOrphanBuilds 收尾，
+		// 避免失主后长达 2 分钟阻塞 agent.Wait() 拖延 Lease 释放或误删新 Leader 资源（D-126）。
+		if lctx := a.leaderContext(); lctx.Err() == nil {
+			cctx, cancel := context.WithTimeout(lctx, 2*time.Minute)
+			defer cancel()
+			if err := r.opts.Cluster.Delete(cctx, m.GetBuildId()); err != nil {
+				a.logger.Warn("clean up build", "build_id", m.GetBuildId(), "error", err)
+			}
+		}
 	}()
 	st, err := a.executeBuild(ctx, m, log)
+	if a.leaderContext().Err() != nil {
+		return
+	}
 	if err != nil {
 		var f *imagebuild.Failure
 		switch cause := context.Cause(ctx); {
@@ -795,16 +816,20 @@ func (a *Agent) sendBuildStatus(st *tunnelv1.ImageBuildStatus) {
 }
 
 // sendReliable 发送构建消息，隧道短暂中断时最多尝试 10 次，每次限时 10 秒、默认间隔 3 秒；
-// 仍未送达的结果由控制面按构建机失联处理。
+// 绑定选主生命周期 leaderCtx：失主/停机立即中止重试不阻塞 agent.Wait()，仍未送达的结果由控制面按构建机失联处理（D-126）。
 func (a *Agent) sendReliable(msg *tunnelv1.AgentMessage) {
+	lctx := a.leaderContext()
 	for attempt := range 10 {
+		if lctx.Err() != nil {
+			return
+		}
 		a.mu.Lock()
 		s := a.sender
 		a.mu.Unlock()
 		if s == nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(lctx, 10*time.Second)
 		err := s.Send(ctx, msg)
 		cancel()
 		if err == nil {
@@ -814,7 +839,13 @@ func (a *Agent) sendReliable(msg *tunnelv1.AgentMessage) {
 			a.logger.Warn("build message not delivered", "error", err)
 			return
 		}
-		time.Sleep(a.retryDelay())
+		timer := time.NewTimer(a.retryDelay())
+		select {
+		case <-lctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 	}
 }
 

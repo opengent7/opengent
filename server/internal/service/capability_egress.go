@@ -31,7 +31,7 @@ func mcpTargets(r sqlc.McpServer) []domain.EgressTarget {
 		return nil
 	}
 	var cfg domain.MCPConfig
-	if json.Unmarshal(r.Config, &cfg) != nil || cfg.Remote == nil {
+	if json.Unmarshal(r.Config, &cfg) != nil || cfg.Remote == nil || cfg.Remote.IsGatewayProxied() {
 		return nil
 	}
 	if t, ok := domain.RemoteTarget(cfg.Remote.URL); ok {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -412,6 +413,7 @@ func ensureReq(id string) provider.EnsureRequest {
 	return provider.EnsureRequest{
 		Instance: provider.Instance{ID: id, TenantID: "tnt_1"}, Image: "registry.example.com/opengent/runtime:1.2.3",
 		Resources: provider.Resources{CPUMillis: 1500, MemoryBytes: 2 << 30}, Env: map[string]string{"OPENGENT_INSTANCE_ID": id, "OPENGENT_BOOTSTRAP": "b"},
+		AllowCreateData: true,
 	}
 }
 
@@ -927,4 +929,205 @@ func TestAccountScript(t *testing.T) {
 	p, _ = run("root:x:0:0:root:/root:/bin/bash\nother:x:10001:10001::/home/other:/bin/sh\n", "root:x:0:\nother:x:10001:\n")
 	assert.NotContains(t, p, "agent:")
 	assert.Contains(t, p, "og-runtime:x:10002:")
+}
+
+// TestIsStoppedTransientEmptyListingIsUnknown 验证 E2B / SPACE 暂停过渡期间沙箱短暂从 running,paused 列表消失时，
+// IsStopped 必须返回 known=false（未知）而非 stopped=true，防止误判已停止后触发 Ensure 重复创建第二个沙箱（D-126）。
+func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+
+	d := &Driver{HTTP: srv.Client(), PollInterval: time.Millisecond, Allow: []string{"198.51.100.1:8444"}}
+	tgt := sandbox.Target{ID: "tgt_1", Driver: "e2b", Endpoint: srv.URL, SandboxURL: srv.URL, APIKey: "key"}
+	inst := provider.Instance{ID: "ins_transient", TenantID: "tnt_1", TargetID: "tgt_1"}
+
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq(inst.ID)))
+	require.Len(t, f.sandboxes, 1)
+
+	stopped, known, err := d.IsStopped(ctx, tgt, inst)
+	require.NoError(t, err)
+	assert.False(t, stopped)
+	assert.True(t, known)
+
+	// 模拟暂停过渡期连续三次从 running,paused 列表暂时消失：每次都必须返回 known=false，绝不能当作已停止确认。
+	f.mu.Lock()
+	f.hiddenLists = 3
+	f.mu.Unlock()
+	for i := range 3 {
+		stopped, known, err = d.IsStopped(ctx, tgt, inst)
+		require.NoError(t, err)
+		assert.False(t, stopped, "empty listing %d must not confirm stopped", i+1)
+		assert.False(t, known, "empty listing %d must report unknown", i+1)
+	}
+
+	// 列表恢复并明确呈现 paused 终态后，IsStopped 才返回 stopped=true, known=true。
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
+	stopped, known, err = d.IsStopped(ctx, tgt, inst)
+	require.NoError(t, err)
+	assert.True(t, stopped)
+	assert.True(t, known)
+	assert.Len(t, f.sandboxes, 1, "must not duplicate sandbox")
+
+	// v27 P1-3 回归：真实 Stop -> Ensure(AllowCreateData=false) 路径中连续两次隐藏同一实例，
+	// Stop 必须复查直至沙箱重新可见并真正暂停它，且 Ensure 在 AllowCreateData=false 时绝不创建第二个沙箱。
+	resumeReq := ensureReq(inst.ID)
+	resumeReq.AllowCreateData = false
+	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
+	require.Len(t, f.sandboxes, 1)
+
+	f.mu.Lock()
+	f.hiddenLists = 2
+	f.mu.Unlock()
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "paused", s.state, "Stop must wait out transient empty listings and actually pause the sandbox")
+	}
+
+	// 即使 Ensure 遇到暂态空列表（hiddenLists=1），AllowCreateData=false 必须返回 ErrSandboxMissing 而绝不新建第二个沙箱。
+	f.mu.Lock()
+	f.hiddenLists = 1
+	f.mu.Unlock()
+	err = d.Ensure(ctx, tgt, resumeReq)
+	require.ErrorIs(t, err, ErrSandboxMissing)
+	assert.Len(t, f.sandboxes, 1, "Ensure with AllowCreateData=false must never create a duplicate sandbox")
+
+	// 列表恢复后再次 Ensure 正常恢复原沙箱，全程保持唯一沙箱。
+	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
+	assert.Len(t, f.sandboxes, 1)
+
+	// v28 P1-4 回归：同一 AttemptID 的重复 Stop 在执行边界必须被 stopGate 抑制，
+	// 即使中间 Ensure 已恢复运行，迟到的同 AttemptID Stop 绝不再次暂停沙箱。
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_dedup.1", Instance: inst}))
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "paused", s.state)
+	}
+	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state)
+	}
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_dedup.1", Instance: inst}))
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state, "delayed duplicate Stop with same AttemptID must NOT pause resumed sandbox")
+	}
+
+	// v28 P1-5 回归：运行中沙箱连续隐藏 4 次时，Stop（AllowAbsent=false）必须持续复查直至可见并真正暂停它；
+	// 若连续隐藏超过 missingPolls 次，则必须返回 ErrSandboxMissing 而绝不返回虚假的 nil 成功。
+	f.mu.Lock()
+	f.hiddenLists = 4
+	f.mu.Unlock()
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_hidden4.1", Instance: inst}))
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "paused", s.state, "Stop must wait out 4 empty listings and actually pause the running sandbox")
+	}
+	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
+	f.mu.Lock()
+	f.hiddenLists = missingPolls + 5
+	f.mu.Unlock()
+	err = d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_hidden_many.1", Instance: inst})
+	require.ErrorIs(t, err, ErrSandboxMissing, "persistent empty listing with AllowAbsent=false must NOT return false nil success")
+	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "pre-pause missing sandbox error must carry ErrStopNotDispatched (v29 P2)")
+	f.mu.Lock()
+	f.hiddenLists = 0
+	f.mu.Unlock()
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state)
+	}
+
+	// v29 P2 回归：空列表复查期间上下文取消也未发出 /pause，必须携带 ErrStopNotDispatched 且保留 context.Canceled。
+	f.mu.Lock()
+	f.hiddenLists = missingPolls + 5
+	f.mu.Unlock()
+	cctx, ccancel := context.WithTimeout(ctx, 2*d.interval())
+	err = d.Stop(cctx, tgt, provider.StopRequest{AttemptID: "op_hidden_cancel.1", Instance: inst})
+	ccancel()
+	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "ctx cancellation during pre-pause re-poll must carry ErrStopNotDispatched")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	f.mu.Lock()
+	f.hiddenLists = 0
+	f.mu.Unlock()
+
+	// v29 P1-4 回归：两个独立 E2B Driver 对象连接同一后端，Driver A 完成 Stop + Ensure（startedAt 推进）后，
+	// Driver B 携带原轮次 ExpectedRunID 的迟到 Stop 必须返回 ErrStaleStop，绝不能暂停已恢复的沙箱。
+	f.mu.Lock()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	f.now = func() time.Time { return now }
+	for _, s := range f.sandboxes {
+		s.started = now
+	}
+	f.mu.Unlock()
+	runBeforeStop, ok, err := d.CurrentRunID(ctx, tgt, inst)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_cross.1", Instance: inst, ExpectedRunID: runBeforeStop}))
+	f.mu.Lock()
+	now = now.Add(5 * time.Second)
+	f.mu.Unlock()
+	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
+	drvB := &Driver{HTTP: d.HTTP, PollInterval: d.PollInterval, Resolve: d.Resolve}
+	err = drvB.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_cross.1", Instance: inst, ExpectedRunID: runBeforeStop})
+	require.ErrorIs(t, err, provider.ErrStaleStop, "second driver carrying prior ExpectedRunID must reject late Stop")
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state, "resumed sandbox must remain running after stale second-driver Stop")
+	}
+	// 同时验证跨副本 AllowStop 围栏返回 false 时同样拒绝暂停（即使无 ExpectedRunID）。
+	err = drvB.Stop(ctx, tgt, provider.StopRequest{
+		AttemptID: "op_cross_fence.1",
+		Instance:  inst,
+		AllowStop: func(context.Context) (bool, error) { return false, nil },
+	})
+	require.ErrorIs(t, err, provider.ErrStaleStop)
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state, "AllowStop=false must prevent pausing resumed sandbox")
+	}
+
+	// v31 P1-4 回归：即使旧 /pause 在通过前置检查后被延迟、等新运行恢复后才命中并暂停了新运行，
+	// waitStateSince 读到 s.StartedAt > targetStartedAt 时绝不可返回 nil、ErrStaleStop 或 ErrStopNotDispatched，
+	// 必须返回独立错误 ErrPauseSupersededRun，保留已派发语义交由控制面通过停机对账收敛。
+	f.mu.Lock()
+	tOld := now.Add(10 * time.Second)
+	for _, s := range f.sandboxes {
+		s.started = tOld
+		s.state = "paused"
+	}
+	f.mu.Unlock()
+	err = d.waitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
+	require.ErrorIs(t, err, ErrPauseSupersededRun, "pausing a newer run generation must return ErrPauseSupersededRun")
+	require.False(t, errors.Is(err, provider.ErrStaleStop), "post-pause supersession must NOT return pre-mutation ErrStaleStop")
+	require.False(t, errors.Is(err, provider.ErrStopNotDispatched), "post-pause supersession must NOT return ErrStopNotDispatched")
+
+	// 线程 2 B2 回归：即使新运行代次（startedAt > stopStartedAt）处于 running（例如 OpStop/RequestStop 期间被旧 Ensure 恢复），
+	// waitStateSince 也绝不能返回 nil 误报停机成功，必须返回 ErrPauseSupersededRun。
+	f.mu.Lock()
+	for _, s := range f.sandboxes {
+		s.started = tOld
+		s.state = "running"
+	}
+	f.mu.Unlock()
+	err = d.waitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
+	require.ErrorIs(t, err, ErrPauseSupersededRun, "running newer generation must NOT be reported as nil Stop success")
+	require.False(t, errors.Is(err, provider.ErrStaleStop))
+	require.False(t, errors.Is(err, provider.ErrStopNotDispatched))
+
+	// v31 P1-2b 回归：当列表响应缺少 startedAt（sandboxRunID 返回空串）且请求携带 ExpectedRunID 时，
+	// 必须拒绝派发 /pause 并返回 ErrStopNotDispatched，避免跳过代次核验。
+	f.mu.Lock()
+	for _, s := range f.sandboxes {
+		s.started = time.Time{}
+		s.state = "running"
+	}
+	f.mu.Unlock()
+	drvMissing := &Driver{HTTP: d.HTTP, PollInterval: d.PollInterval, Resolve: d.Resolve}
+	err = drvMissing.Stop(ctx, tgt, provider.StopRequest{
+		AttemptID:     "op_missing_started.1",
+		Instance:      inst,
+		ExpectedRunID: runBeforeStop,
+	})
+	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "missing startedAt must refuse pause with ErrStopNotDispatched")
+	f.mu.Lock()
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state, "missing startedAt must not pause sandbox")
+	}
+	f.mu.Unlock()
 }

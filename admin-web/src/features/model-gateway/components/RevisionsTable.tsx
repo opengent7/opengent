@@ -174,11 +174,46 @@ function RevisionSheet({ tenant, group, revision, onClose }: RevisionSheetProps)
           ) : query.isError ? (
             <ErrorAlert error={query.error} />
           ) : (
-            <RouteMemberTable
-              tenant={tenant}
-              members={query.data.members}
-              strategy={query.data.strategy}
-            />
+            <>
+              {(query.data.affinity_mode && query.data.affinity_mode !== "session") ||
+              query.data.sink_mode === "keep" ||
+              (query.data.first_token_timeout_sec ?? 0) > 0 ||
+              (query.data.patience_sec ?? 0) > 0 ||
+              (query.data.content_routing?.rules?.length ?? 0) > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {query.data.affinity_mode && query.data.affinity_mode !== "session" ? (
+                    <Badge variant="secondary">
+                      {t("affinity.label")}: {t(`affinity.${query.data.affinity_mode}`)}
+                    </Badge>
+                  ) : null}
+                  {query.data.sink_mode === "keep" ? (
+                    <Badge variant="secondary">{t("sink.keep")}</Badge>
+                  ) : null}
+                  {(query.data.first_token_timeout_sec ?? 0) > 0 ? (
+                    <Badge variant="secondary" className="tabular-nums">
+                      {t("firstToken.label")} {query.data.first_token_timeout_sec}s
+                    </Badge>
+                  ) : null}
+                  {(query.data.patience_sec ?? 0) > 0 ? (
+                    <Badge variant="secondary" className="tabular-nums">
+                      {t("patience.label")} {query.data.patience_sec}s
+                    </Badge>
+                  ) : null}
+                  {(query.data.content_routing?.rules?.length ?? 0) > 0 ? (
+                    <Badge variant="secondary" className="tabular-nums">
+                      {t("routeEditor.rulesCount", {
+                        count: query.data.content_routing!.rules!.length,
+                      })}
+                    </Badge>
+                  ) : null}
+                </div>
+              ) : null}
+              <RouteMemberTable
+                tenant={tenant}
+                members={query.data.members}
+                strategy={query.data.strategy}
+              />
+            </>
           )}
         </div>
       </SheetContent>

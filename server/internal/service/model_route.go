@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -19,14 +22,34 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 自有供应商未填写上游地址时使用的官方地址（模型网关的推理路径带 v1/，接在地址之后）。Gemini 的 OpenAI 兼容接口路径不同，
-// 未填写地址时不参与路由。
-var gatewayOfficialBaseURLs = map[string]string{
-	domain.UpstreamAnthropic: "https://api.anthropic.com",
-	domain.UpstreamOpenAI:    "https://api.openai.com",
-}
+var (
+	_ gateway.ModelRouteResolver  = (*CredentialService)(nil)
+	_ gateway.RouteRevisionFencer = (*CredentialService)(nil)
+)
 
-var _ gateway.ModelRouteResolver = (*CredentialService)(nil)
+// WithPublishedRevisionFence 在 Gateway 施加冷却重置的瞬间对目标路由组行加 FOR SHARE 锁并校验当前已发布版本仍等于 revisionID，
+// 通过后在持锁事务窗口内执行纯内存回调 fn；若路由组不存在、未发布或已切换到新版本，返回 gateway.ErrRouteRevisionConflict（D-125）。
+func (s *CredentialService) WithPublishedRevisionFence(ctx context.Context, tenantID, routeGroupID, revisionID string, fn func() error) error {
+	if tenantID == "" || routeGroupID == "" || revisionID == "" {
+		return gateway.ErrRouteRevisionConflict
+	}
+	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		curRev, err := q.GetModelRouteGroupPublishedRevisionForShare(ctx, sqlc.GetModelRouteGroupPublishedRevisionForShareParams{
+			TenantID: tenantID,
+			ID:       routeGroupID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return gateway.ErrRouteRevisionConflict
+		}
+		if err != nil {
+			return err
+		}
+		if !curRev.Valid || curRev.String != revisionID {
+			return gateway.ErrRouteRevisionConflict
+		}
+		return fn()
+	})
+}
 
 // ResolveModelRoute 实现 gateway.ModelRouteResolver（M6 L 阶段 1，plan §4.1 第 3–4 步）：在 caller 租户的作用域内按模型 slug
 // 读取已发布路由组的当前发布版本（不可变快照）；路由组不允许 caller 的项目时与不存在相同（ErrModelRouteNotFound）。成员按
@@ -48,7 +71,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		if !domain.ProjectAllowed(g.AllowedProjectIds, caller.ProjectID) {
 			return gateway.ErrModelRouteNotFound
 		}
-		out, err = s.buildModelRoute(ctx, q, caller, g.RouteGroupID, g.RevisionID, g.StrategySnapshot, g.MembersSnapshot)
+		out, err = s.buildModelRoute(ctx, q, caller, g.RouteGroupID, model, g.RevisionID, g.StrategySnapshot, g.MembersSnapshot)
 		return err
 	})
 	if err != nil && !errors.Is(err, gateway.ErrModelRouteNotFound) {
@@ -59,7 +82,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 
 // buildModelRoute 把发布版本的快照解析为路由：成员按连接、目录条目与账户的当前状态过滤（每次请求查库，停用立即生效），带上账户的调度
 // 限制、价格快照与成员在快照中的序号；插件对租户不可用的成员记入 Skipped。调用方已在租户作用域内并校验过路由组。
-func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, caller gateway.Upstream, groupID, revisionID string,
+func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, caller gateway.Upstream, groupID, modelSlug, revisionID string,
 	strategyRaw, membersRaw []byte,
 ) (gateway.ModelRoute, error) {
 	var strategy domain.RouteStrategySnapshot
@@ -71,7 +94,11 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		return gateway.ModelRoute{}, fmt.Errorf("decode members of revision %s: %w", revisionID, err)
 	}
 	out := gateway.ModelRoute{
-		RouteGroupID: groupID, RevisionID: revisionID, Strategy: strategy.Strategy, BaseURLs: map[string]*url.URL{},
+		RouteGroupID: groupID, ModelSlug: modelSlug, RevisionID: revisionID, Strategy: strategy.Strategy,
+		AffinityMode: strategy.EffectiveAffinity(), SinkMode: strategy.EffectiveSink(),
+		FirstTokenTimeoutSec: strategy.FirstTokenTimeoutSec, PatienceSec: strategy.PatienceSec,
+		BaseURLs:      map[string]*url.URL{},
+		ProviderURLs:  map[string]map[wire.Protocol]gateway.ResolvedUpstreamURL{},
 		AccountLimits: map[string]domain.AccountLimits{},
 	}
 	var providerIDs []string
@@ -120,6 +147,14 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	out.PIIMasking = policy.ModelGatewayPIIMasking
 	out.ContentRoutingEnabled = policy.ModelGatewayContentRouting
 	out.ContentRouting = strategy.ContentRouting
+	// 租户级声明式策略规则（D-127）：同事务读取，新增、修改、停用与删除对下一次请求立即生效。
+	policyRows, err := q.ListEnabledModelGatewayPolicies(ctx, tid)
+	if err != nil {
+		return out, err
+	}
+	if out.Policies, err = decodeModelGatewayPolicies(policyRows); err != nil {
+		return out, err
+	}
 	usable := map[string]sqlc.ListModelRouteProvidersRow{}
 	skipped := map[string]gateway.SkippedMember{}
 	for _, p := range providers {
@@ -132,8 +167,22 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			continue
 		}
 		usable[p.ID] = p
-		if base, ok := gatewayBaseURL(p); ok {
-			out.BaseURLs[p.ID] = base
+		byProto := map[wire.Protocol]gateway.ResolvedUpstreamURL{}
+		for _, wp := range []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic} {
+			if u, ok := gatewayProtocolURL(p, string(wp)); ok {
+				byProto[wp] = u
+			}
+		}
+		if len(byProto) > 0 {
+			out.ProviderURLs[p.ID] = byProto
+		}
+		// 仅在未配置独立按协议地址（外部连接或旧版单地址供应商）时填充通用 BaseURLs，避免协议表缺失时回退到其他协议的端点。
+		hasPerProto := p.ProviderKind == domain.GatewayKindNative &&
+			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "")
+		if !hasPerProto {
+			if base, ok := gatewayBaseURL(p); ok {
+				out.BaseURLs[p.ID] = base
+			}
 		}
 	}
 	byProvider := map[string][]string{}
@@ -153,10 +202,19 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		if !ok || !served {
 			continue
 		}
+		priceSnap := entryPrice(entry)
+		pricePerM, cacheReadPerM, hasPrice := blendedPricePerMillion(priceSnap)
+		var ctxTokens int64
+		if entry.ContextTokens.Valid && entry.ContextTokens.Int32 > 0 {
+			ctxTokens = int64(entry.ContextTokens.Int32)
+		}
 		member := route.Member{
+			SnapshotIndex: i, HasSnapshotIndex: true,
 			ProviderID: m.ProviderID, PluginKey: p.PluginKey, Conversion: p.Conversion, Protocol: wire.Protocol(m.Protocol), BackendModel: m.BackendModel,
 			Priority: m.Priority, Weight: m.Weight, Accounts: byProvider[m.ProviderID],
 			EffortRoundDown: domain.EffectiveEffortRounding(settings.EffortRounding, p.EffortRounding) == domain.EffortRoundDown,
+			ContextTokens:   ctxTokens, PricePerMillion: pricePerM, CacheReadPricePerMillion: cacheReadPerM, HasPrice: hasPrice,
+			ReasoningEffort: m.ReasoningEffort,
 		}
 		if p.ProviderKind == domain.GatewayKindExternal {
 			// an external connection's inference credential is on the connection; its accounts are the backend's
@@ -166,19 +224,22 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		}
 		out.Members = append(out.Members, member)
 		out.MemberIndexes = append(out.MemberIndexes, i)
-		out.Prices = append(out.Prices, entryPrice(entry))
+		out.Prices = append(out.Prices, priceSnap)
 	}
 	// Resolve optional native-only decision model target (D-122 §1 & §3④: must be tenant-owned,
 	// project-authorized, active native provider with an enabled catalog entry and active account).
 	if out.ContentRoutingEnabled && strategy.ContentRouting != nil && strategy.ContentRouting.DecisionModel != nil {
 		dm := strategy.ContentRouting.DecisionModel
 		if p, ok := usable[dm.ProviderID]; ok && p.ProviderKind == domain.GatewayKindNative && p.PluginKey == domain.GatewayPluginOpenGent {
+			dmURL, hasDMURL := gatewayProtocolURL(p, dm.Protocol)
 			if entry, served := catalogServes(entries, domain.RouteMember{
 				ProviderID: dm.ProviderID, BackendModel: dm.BackendModel, Protocol: dm.Protocol,
-			}); served && len(byProvider[dm.ProviderID]) > 0 && out.BaseURLs[dm.ProviderID] != nil {
+			}); served && len(byProvider[dm.ProviderID]) > 0 && hasDMURL {
 				out.DecisionTarget = &gateway.DecisionTarget{
 					ProviderID:   dm.ProviderID,
-					BaseURL:      out.BaseURLs[dm.ProviderID],
+					BaseURL:      dmURL.URL,
+					PathStyle:    dmURL.PathStyle,
+					AuthHeader:   dmURL.AuthHeader,
 					Protocol:     wire.Protocol(dm.Protocol),
 					BackendModel: dm.BackendModel,
 					Accounts:     byProvider[dm.ProviderID],
@@ -227,30 +288,85 @@ func decodePrice(raw []byte) (domain.ModelPrice, bool) {
 	return p, err == nil
 }
 
+// blendedPricePerMillion returns comparable per-million-token prices (input+output and cache read)
+// for cheapest / free_first / free_cheapest routing (matching Magpie's Seat.Cost & Seat.CacheCost).
+func blendedPricePerMillion(s *gateway.ModelPriceSnapshot) (float64, float64, bool) {
+	if s == nil {
+		return 0, 0, false
+	}
+	in, err1 := strconv.ParseFloat(s.Price.InputPerMTok, 64)
+	out, err2 := strconv.ParseFloat(s.Price.OutputPerMTok, 64)
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	var cacheRead float64
+	if s.Price.CacheReadPerMTok != "" {
+		if v, err := strconv.ParseFloat(s.Price.CacheReadPerMTok, 64); err == nil && v >= 0 {
+			cacheRead = v
+		}
+	}
+	return in + out, cacheRead, true
+}
+
+// gatewayProtocolURL resolves a connection's inference URL, path join style and auth header for a
+// specific wire protocol (D-124).
+func gatewayProtocolURL(p sqlc.ListModelRouteProvidersRow, proto string) (gateway.ResolvedUpstreamURL, bool) {
+	if p.ProviderKind == domain.GatewayKindExternal {
+		u, err := url.Parse(p.InferenceBaseUrl)
+		if p.InferenceBaseUrl == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return gateway.ResolvedUpstreamURL{}, false
+		}
+		return gateway.ResolvedUpstreamURL{URL: u}, true
+	}
+	if p.PluginKey != domain.GatewayPluginOpenGent {
+		return gateway.ResolvedUpstreamURL{}, false
+	}
+	resolved, ok := domain.ResolveNativeProviderURL(
+		p.UpstreamProvider, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, proto,
+	)
+	if !ok {
+		return gateway.ResolvedUpstreamURL{}, false
+	}
+	u, err := url.Parse(resolved.Raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return gateway.ResolvedUpstreamURL{}, false
+	}
+	return gateway.ResolvedUpstreamURL{URL: u, PathStyle: resolved.PathStyle, AuthHeader: p.AuthHeader}, true
+}
+
 // gatewayBaseURL is a connection's base for inference: a native connection's own upstream address, else its
 // vendor's official one; an external connection's inference address (never its management address).
 func gatewayBaseURL(p sqlc.ListModelRouteProvidersRow) (*url.URL, bool) {
-	var raw string
-	switch {
-	case p.ProviderKind == domain.GatewayKindExternal:
-		raw = p.InferenceBaseUrl
-	case p.PluginKey == domain.GatewayPluginOpenGent:
-		raw = p.UpstreamBaseUrl
-		if raw == "" {
-			raw = gatewayOfficialBaseURLs[p.UpstreamProvider]
+	if p.ProviderKind == domain.GatewayKindExternal {
+		u, err := url.Parse(p.InferenceBaseUrl)
+		if p.InferenceBaseUrl == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return nil, false
+		}
+		return u, true
+	}
+	for _, proto := range []string{string(probeProtocol(p)), domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic} {
+		if proto == "" {
+			continue
+		}
+		if res, ok := gatewayProtocolURL(p, proto); ok {
+			return res.URL, true
 		}
 	}
-	u, err := url.Parse(raw)
-	if raw == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return nil, false
-	}
-	return u, true
+	return nil, false
 }
 
 // ModelCredential 实现 gateway.ModelRouteResolver：在租户作用域内读取账户的上游凭据密文（账户与连接启用、密钥用途为
 // upstream_credential），以 Secret Box 按密钥的用途绑定解密。accountID 为空时是外部连接自身的推理凭据（连接启用、
 // 密钥用途为 backend_inference；管理凭据从不用于推理）。明文只返回给本次尝试，不缓存、不记录。
 func (s *CredentialService) ModelCredential(ctx context.Context, tenantID, providerID, accountID string) (modelgateway.Credential, error) {
+	return s.ModelCredentialAtVersion(ctx, tenantID, providerID, accountID, time.Time{})
+}
+
+var _ gateway.ModelAtomicProbeResolver = (*CredentialService)(nil)
+
+// ModelCredentialAtVersion 在单条 SQL 查询中同时读取凭据密文与供应商 updated_at；
+// 当 expectedUpdatedAt 非零且供应商行已发生并发更新时拒绝解密并返回 ErrCredentialDenied，防止把新密钥发往旧地址（D-124）。
+func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenantID, providerID, accountID string, expectedUpdatedAt time.Time) (modelgateway.Credential, error) {
 	var row sqlc.GetModelGatewayAccountCredentialRow
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		if accountID == "" {
@@ -271,6 +387,9 @@ func (s *CredentialService) ModelCredential(ctx context.Context, tenantID, provi
 	}
 	if err != nil {
 		return modelgateway.Credential{}, fmt.Errorf("load credential of %s/%s: %w", providerID, accountID, err)
+	}
+	if !expectedUpdatedAt.IsZero() && (!row.UpdatedAt.Valid || !row.UpdatedAt.Time.Equal(expectedUpdatedAt)) {
+		return modelgateway.Credential{}, gateway.ErrCredentialDenied
 	}
 	key, err := s.box.Open(row.ValueEnc, secretPurpose(tenantID, row.SecretID))
 	if err != nil {
@@ -305,11 +424,21 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 		if err != nil {
 			return err
 		}
+		proto := probeProtocol(p)
 		out = gateway.ModelConnectionProbe{
 			PluginKey: p.PluginKey, External: p.ProviderKind == domain.GatewayKindExternal,
 			// a connection whose plugin is disabled for the tenant is not tested (as a disabled connection)
-			Active:   p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == "",
-			Protocol: probeProtocol(p),
+			Active:              p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == "",
+			ProviderUpdatedAt:   p.UpdatedAt.Time,
+			Protocol:            proto,
+			AuthHeader:          p.AuthHeader,
+			ModelsURL:           p.ModelsUrl,
+			BaseAPI:             p.BaseApi,
+			UpstreamProvider:    p.UpstreamProvider,
+			ChatBaseURL:         p.ChatBaseUrl,
+			ResponsesBaseURL:    p.ResponsesBaseUrl,
+			AnthropicBaseURL:    p.AnthropicBaseUrl,
+			FetchModelsDisabled: !p.FetchModels,
 			// the management tier the connection has (a confirmed scope) and the one it asks for (for the scope probe)
 			ManagementScope: domain.ManagementScopeState{
 				Scope: p.ManagementScope, Result: p.ManagementResult, DedicatedAllowed: p.DedicatedAllowed, Attested: p.DedicatedAttested,
@@ -318,8 +447,14 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 		if p.ManagementScope != domain.GatewayManagementScopeNone {
 			out.RequestedManagementScope = p.ManagementScope
 		}
-		if base, ok := gatewayBaseURL(p); ok {
-			out.BaseURL = base
+		hasPerProto := p.ProviderKind == domain.GatewayKindNative &&
+			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "")
+		if res, ok := gatewayProtocolURL(p, string(proto)); ok {
+			out.BaseURL, out.PathStyle = res.URL, res.PathStyle
+		} else if !hasPerProto {
+			if base, ok := gatewayBaseURL(p); ok {
+				out.BaseURL = base
+			}
 		}
 		if out.External {
 			return nil
@@ -339,18 +474,14 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 	return out, err
 }
 
-// probeProtocol is the protocol a connection test probes with: an Anthropic upstream speaks Anthropic, other
-// native upstreams the OpenAI-compatible API; an external connection leaves it to the connector (its
-// backend's first protocol).
+// probeProtocol is the protocol a connection test probes with: respects base_api and explicit
+// per-protocol URLs on native connections, falling back to upstream_provider; external connections
+// leave it to the connector.
 func probeProtocol(p sqlc.ListModelRouteProvidersRow) wire.Protocol {
-	switch {
-	case p.ProviderKind == domain.GatewayKindExternal:
+	if p.ProviderKind == domain.GatewayKindExternal {
 		return ""
-	case p.UpstreamProvider == domain.UpstreamAnthropic:
-		return wire.Anthropic
-	default:
-		return wire.Chat
 	}
+	return wire.Protocol(domain.DefaultCatalogProtocol(p.BaseApi, p.UpstreamProvider, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl))
 }
 
 var _ gateway.ModelManagementResolver = (*CredentialService)(nil)

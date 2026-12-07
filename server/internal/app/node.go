@@ -281,10 +281,11 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 		Scanner: prov, TrivyImage: opts.TrivyImage,
 	})
 	agent.CleanupOrphanBuilds(ctx)
+	agent.SetStateDir(opts.StateDir)
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,
 		Node: agent.NodeInfo, NodeRefresh: tunnel.DefaultNodeRefresh, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
-		Handler: agent, Dial: agent.Dial, Logger: logger,
+		Handler: agent, Dial: agent.Dial, OnConnected: agent.OnConnected, Logger: logger,
 	})
 	agent.SetSender(tun)
 	if collector != nil {
@@ -360,13 +361,14 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 	}
 	go hostEgress.Watch(ctx, filepath.Join(opts.EgressDir, "policy.json"))
 	agent := nodeagent.New(prov, version.Version, logger.With("node_id", st.NodeID))
+	agent.SetStateDir(opts.StateDir)
 	agent.SetEgress(writer)
 	// 隔离边界是每个实例的网络命名空间，不依赖宿主机防火墙。
 	agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,
 		Node: agent.NodeInfo, NodeRefresh: tunnel.DefaultNodeRefresh, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
-		Handler: agent, Dial: agent.Dial, Logger: logger,
+		Handler: agent, Dial: agent.Dial, OnConnected: agent.OnConnected, Logger: logger,
 	})
 	agent.SetSender(tun)
 	collector := &nodeagent.BlockCollector{Source: hostEgress, Send: tun.Send, Logger: logger.With("component", "egress-blocks")}

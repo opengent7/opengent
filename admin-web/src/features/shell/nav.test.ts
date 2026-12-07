@@ -64,6 +64,7 @@ describe("merged navigation entries", () => {
     expect(models?.children?.map((c) => c.key)).toEqual([
       "modelGateway",
       "routeGroups",
+      "modelGatewayPolicies",
       "modelGatewayPlugins",
       "modelVirtualKeys",
       "modelProviders",

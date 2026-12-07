@@ -549,6 +549,11 @@ export const operations = {
       operationId: "allowMcpServerEgress",
     },
     create: { method: "post", path: "/mcp-servers", operationId: "createMcpServer" },
+    createGateway: {
+      method: "post",
+      path: "/mcp-proxy/servers",
+      operationId: "createGatewayMcpServer",
+    },
     delete: { method: "delete", path: "/mcp-servers/{mcp_server}", operationId: "deleteMcpServer" },
     get: { method: "get", path: "/mcp-servers/{mcp_server}", operationId: "getMcpServer" },
     getEgress: {
@@ -557,7 +562,28 @@ export const operations = {
       operationId: "getMcpServerEgress",
     },
     list: { method: "get", path: "/mcp-servers", operationId: "listMcpServers" },
+    listMcpProxyRequests: {
+      method: "get",
+      path: "/mcp-proxy/requests",
+      operationId: "listMcpProxyRequests",
+    },
+    listRequests: {
+      method: "get",
+      path: "/mcp-servers/{mcp_server}/requests",
+      operationId: "listMcpServerRequests",
+    },
+    test: { method: "post", path: "/mcp-servers/{mcp_server}:test", operationId: "testMcpServer" },
     update: { method: "patch", path: "/mcp-servers/{mcp_server}", operationId: "updateMcpServer" },
+    updateConfig: {
+      method: "patch",
+      path: "/mcp-servers/{mcp_server}/config",
+      operationId: "updateMcpServerConfig",
+    },
+    updateGateway: {
+      method: "patch",
+      path: "/mcp-proxy/servers/{mcp_server}",
+      operationId: "updateGatewayMcpServer",
+    },
   },
   me: {
     changeMyPassword: { method: "put", path: "/me/password", operationId: "changeMyPassword" },
@@ -660,6 +686,16 @@ export const operations = {
       path: "/model-gateway/providers/{provider}",
       operationId: "deleteModelGatewayProvider",
     },
+    detectProtocols: {
+      method: "post",
+      path: "/model-gateway/providers:detect-protocols",
+      operationId: "detectModelGatewayProtocols",
+    },
+    fetchUpstreamModels: {
+      method: "post",
+      path: "/model-gateway/providers:fetch-models",
+      operationId: "fetchModelGatewayUpstreamModels",
+    },
     getAccount: {
       method: "get",
       path: "/model-gateway/providers/{provider}/accounts/{account}",
@@ -729,6 +765,11 @@ export const operations = {
       method: "get",
       path: "/model-gateway/providers/{provider}/models",
       operationId: "listModelCatalogEntries",
+    },
+    listPresets: {
+      method: "get",
+      path: "/model-gateway/presets",
+      operationId: "listModelGatewayPresets",
     },
     listProviderOperations: {
       method: "get",
@@ -819,6 +860,38 @@ export const operations = {
       operationId: "setModelGatewayPluginTenantDefault",
     },
   },
+  modelGatewayPolicies: {
+    create: {
+      method: "post",
+      path: "/model-gateway/policies",
+      operationId: "createModelGatewayPolicy",
+    },
+    delete: {
+      method: "delete",
+      path: "/model-gateway/policies/{policy}",
+      operationId: "deleteModelGatewayPolicy",
+    },
+    evaluate: {
+      method: "post",
+      path: "/model-gateway/policies:evaluate",
+      operationId: "evaluateModelGatewayPolicies",
+    },
+    get: {
+      method: "get",
+      path: "/model-gateway/policies/{policy}",
+      operationId: "getModelGatewayPolicy",
+    },
+    list: {
+      method: "get",
+      path: "/model-gateway/policies",
+      operationId: "listModelGatewayPolicies",
+    },
+    update: {
+      method: "patch",
+      path: "/model-gateway/policies/{policy}",
+      operationId: "updateModelGatewayPolicy",
+    },
+  },
   modelProviders: {
     create: { method: "post", path: "/model-providers", operationId: "createModelProvider" },
     delete: {
@@ -861,6 +934,11 @@ export const operations = {
       path: "/model-route-groups/{route_group}",
       operationId: "getModelRouteGroup",
     },
+    getHealth: {
+      method: "get",
+      path: "/model-route-groups/{route_group}/health",
+      operationId: "getModelRouteGroupHealth",
+    },
     getRevision: {
       method: "get",
       path: "/model-route-groups/{route_group}/revisions/{revision}",
@@ -876,6 +954,11 @@ export const operations = {
       method: "post",
       path: "/model-route-groups/{route_group}:publish",
       operationId: "publishModelRouteGroup",
+    },
+    resetCooldown: {
+      method: "post",
+      path: "/model-route-groups/{route_group}:reset-cooldown",
+      operationId: "resetModelRouteGroupCooldown",
     },
     update: {
       method: "patch",

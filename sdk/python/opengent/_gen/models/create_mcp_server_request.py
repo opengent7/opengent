@@ -16,6 +16,9 @@ from attrs import field as _attrs_field
 
 from ..models.agent_kind import AgentKind
 from ..models.capability_mode import CapabilityMode
+from ..models.create_mcp_server_request_delivery_mode import (
+  CreateMcpServerRequestDeliveryMode,
+)
 from ..models.create_mcp_server_request_kind import CreateMcpServerRequestKind
 from ..models.create_mcp_server_request_scope import CreateMcpServerRequestScope
 from ..types import UNSET, Unset
@@ -45,6 +48,8 @@ class CreateMcpServerRequest:
             remote (Union[Unset, McpRemote]):
             applicable_agents (Union[Unset, list[AgentKind]]):
             mode (Union[Unset, CapabilityMode]): 下发方式：default 默认启用；optional 可选
+            delivery_mode (Union[Unset, CreateMcpServerRequestDeliveryMode]): 仅支持省略或显式传 `direct`（直连远程 MCP）；创建经 Gateway 代理的远程
+                MCP Server 请使用专用端点 `POST /mcp-proxy/servers`（D-126）。
      """
 
     scope: CreateMcpServerRequestScope
@@ -56,6 +61,7 @@ class CreateMcpServerRequest:
     remote: Union[Unset, 'McpRemote'] = UNSET
     applicable_agents: Union[Unset, list[AgentKind]] = UNSET
     mode: Union[Unset, CapabilityMode] = UNSET
+    delivery_mode: Union[Unset, CreateMcpServerRequestDeliveryMode] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -97,6 +103,11 @@ class CreateMcpServerRequest:
             mode = self.mode.value
 
 
+        delivery_mode: Union[Unset, str] = UNSET
+        if not isinstance(self.delivery_mode, Unset):
+            delivery_mode = self.delivery_mode.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -117,6 +128,8 @@ class CreateMcpServerRequest:
             field_dict["applicable_agents"] = applicable_agents
         if mode is not UNSET:
             field_dict["mode"] = mode
+        if delivery_mode is not UNSET:
+            field_dict["delivery_mode"] = delivery_mode
 
         return field_dict
 
@@ -163,14 +176,16 @@ class CreateMcpServerRequest:
 
 
 
-        applicable_agents = []
+        applicable_agents: Union[Unset, list[AgentKind]] = UNSET
         _applicable_agents = d.pop("applicable_agents", UNSET)
-        for applicable_agents_item_data in (_applicable_agents or []):
-            applicable_agents_item = AgentKind(applicable_agents_item_data)
+        if not isinstance(_applicable_agents, Unset):
+            applicable_agents = []
+            for applicable_agents_item_data in _applicable_agents:
+                applicable_agents_item = AgentKind(applicable_agents_item_data)
 
 
 
-            applicable_agents.append(applicable_agents_item)
+                applicable_agents.append(applicable_agents_item)
 
 
         _mode = d.pop("mode", UNSET)
@@ -179,6 +194,16 @@ class CreateMcpServerRequest:
             mode = UNSET
         else:
             mode = CapabilityMode(_mode)
+
+
+
+
+        _delivery_mode = d.pop("delivery_mode", UNSET)
+        delivery_mode: Union[Unset, CreateMcpServerRequestDeliveryMode]
+        if isinstance(_delivery_mode,  Unset):
+            delivery_mode = UNSET
+        else:
+            delivery_mode = CreateMcpServerRequestDeliveryMode(_delivery_mode)
 
 
 
@@ -193,6 +218,7 @@ class CreateMcpServerRequest:
             remote=remote,
             applicable_agents=applicable_agents,
             mode=mode,
+            delivery_mode=delivery_mode,
         )
 
 

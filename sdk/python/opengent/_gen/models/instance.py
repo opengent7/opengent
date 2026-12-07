@@ -130,6 +130,8 @@ class Instance:
                 从发起到运行的耗时中位数。只对 `hibernated`、`waking` 且样本不少于 3 条的实例给出；只作参考，不是倒计时。
                  Example: 12.
             archive_expires_at (Union[Unset, datetime.datetime]): 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
+            capability_restart_required_at (Union[Unset, datetime.datetime]): 运行中实例存在需要重启才能生效或清理旧明文凭据的能力/MCP
+                变更时的标记时间（重启完成后清除，D-126）
      """
 
     id: str
@@ -172,6 +174,7 @@ class Instance:
     sandbox: Union[Unset, 'InstanceSandbox'] = UNSET
     wake_estimate_seconds: Union[Unset, int] = UNSET
     archive_expires_at: Union[Unset, datetime.datetime] = UNSET
+    capability_restart_required_at: Union[Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -301,6 +304,10 @@ class Instance:
         if not isinstance(self.archive_expires_at, Unset):
             archive_expires_at = self.archive_expires_at.isoformat()
 
+        capability_restart_required_at: Union[Unset, str] = UNSET
+        if not isinstance(self.capability_restart_required_at, Unset):
+            capability_restart_required_at = self.capability_restart_required_at.isoformat()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -372,6 +379,8 @@ class Instance:
             field_dict["wake_estimate_seconds"] = wake_estimate_seconds
         if archive_expires_at is not UNSET:
             field_dict["archive_expires_at"] = archive_expires_at
+        if capability_restart_required_at is not UNSET:
+            field_dict["capability_restart_required_at"] = capability_restart_required_at
 
         return field_dict
 
@@ -618,6 +627,16 @@ class Instance:
 
 
 
+        _capability_restart_required_at = d.pop("capability_restart_required_at", UNSET)
+        capability_restart_required_at: Union[Unset, datetime.datetime]
+        if isinstance(_capability_restart_required_at,  Unset):
+            capability_restart_required_at = UNSET
+        else:
+            capability_restart_required_at = isoparse(_capability_restart_required_at)
+
+
+
+
         instance = cls(
             id=id,
             project_id=project_id,
@@ -659,6 +678,7 @@ class Instance:
             sandbox=sandbox,
             wake_estimate_seconds=wake_estimate_seconds,
             archive_expires_at=archive_expires_at,
+            capability_restart_required_at=capability_restart_required_at,
         )
 
 

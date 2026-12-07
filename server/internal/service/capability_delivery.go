@@ -39,9 +39,16 @@ func (s *CapabilityService) withChange(ctx context.Context, instanceID string, f
 	})
 }
 
-// InstancePayload 生成实例启用的 Skill、MCP 与插件（实例启动时随配置下发，变更时推送；需求文档 §9.8，D-034）：
-// 读取当前版本的包，解密 MCP 与插件引用的密钥（仍对实例所在项目可用的才下发），写 useCapabilitySecrets 审计。
+// InstancePayload 生成实例启用的 Skill、MCP 与插件（默认假定 Runtime 支持 mcp_gateway；控制器应调用 InstancePayloadWithOptions 按实际能力裁剪）。
 func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
+	return s.InstancePayloadWithOptions(ctx, inst, true)
+}
+
+// InstancePayloadWithOptions 按实例 Runtime 声明的能力生成 Skill、MCP 与插件（实例启动时随配置下发，变更时推送；需求文档 §9.8，D-034，D-126）：
+// 读取当前版本的包，解密 MCP 与插件引用的密钥（仍对实例所在项目可用的才下发），写 useCapabilitySecrets 审计。
+// 当 mcpGatewaySupported 为 false（旧版 Runtime 未声明 mcp_gateway 能力）时，省略所有 delivery_mode=gateway 的远程 MCP
+// 并在返回体的 SkippedGatewayMCPs 中记录条目名（既不回退直连泄露密钥，也不下发残缺的空 URL 条目）。
+func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst sqlc.AgentInstance, mcpGatewaySupported bool) (*runtimeagent.Capabilities, error) {
 	out := &runtimeagent.Capabilities{Skills: []capsync.Skill{}, MCP: []runtimeagent.MCPPayload{}, Plugins: []runtimeagent.PluginPayload{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		// 在读取配置前分配跨进程单调序号，实例端拒绝晚到的旧计划。
@@ -66,7 +73,7 @@ func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.Agent
 		if len(enabled) == 0 {
 			return nil
 		}
-		d := delivery{s: s, q: q, inst: inst}
+		d := delivery{s: s, q: q, inst: inst, mcpGateway: mcpGatewaySupported}
 		if err := d.skills(ctx, enabled, out); err != nil {
 			return err
 		}
@@ -76,6 +83,7 @@ func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.Agent
 		if err := d.plugins(ctx, enabled, out); err != nil {
 			return err
 		}
+		out.SkippedGatewayMCPs = d.skippedGatewayMCPs
 		if len(d.secretIDs) == 0 && len(d.skippedPlugins) == 0 {
 			return nil
 		}
@@ -107,12 +115,14 @@ func instanceManagedOnly(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 }
 
 type delivery struct {
-	s              *CapabilityService
-	q              *sqlc.Queries
-	inst           sqlc.AgentInstance
-	secretIDs      []string
-	skipped        []string
-	skippedPlugins []string
+	s                  *CapabilityService
+	q                  *sqlc.Queries
+	inst               sqlc.AgentInstance
+	mcpGateway         bool
+	secretIDs          []string
+	skipped            []string
+	skippedPlugins     []string
+	skippedGatewayMCPs []string
 }
 
 func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *runtimeagent.Capabilities) error {
@@ -149,28 +159,30 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 }
 
 // secretValue 解密条目引用的密钥：密钥必须仍对实例所在项目可用（租户级密钥的项目范围可能已经收窄）。
-func (d *delivery) secretValue(ctx context.Context, secretID string) (string, bool, error) {
+// 同时返回非敏感的元数据引用（secret_id@value_version，仅在密钥值轮换时递增），用于控制面跟踪直连密钥头的变更与移除。
+func (d *delivery) secretValue(ctx context.Context, secretID string) (string, string, bool, error) {
 	sec, err := d.q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: d.inst.TenantID, ID: secretID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		d.skipped = append(d.skipped, secretID)
-		return "", false, nil // 密钥已删除：跳过该值，实例照常启动。
+		return "", "", false, nil // 密钥已删除：跳过该值，实例照常启动。
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("load capability secret %s: %w", secretID, err)
+		return "", "", false, fmt.Errorf("load capability secret %s: %w", secretID, err)
 	}
 	usable := sec.Type != domain.SecretTypeAPIKey &&
 		(sec.Scope == domain.SecretScopeTenant && domain.ProjectAllowed(sec.AllowedProjectIds, d.inst.ProjectID) ||
 			sec.Scope == domain.SecretScopeProject && sec.ProjectID == d.inst.ProjectID)
 	if !usable {
 		d.skipped = append(d.skipped, secretID)
-		return "", false, nil
+		return "", "", false, nil
 	}
 	v, err := d.s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
 	if err != nil {
-		return "", false, fmt.Errorf("decrypt secret %s: %w", sec.ID, err)
+		return "", "", false, fmt.Errorf("decrypt secret %s: %w", sec.ID, err)
 	}
 	d.secretIDs = append(d.secretIDs, sec.ID)
-	return string(v), true, nil
+	ref := fmt.Sprintf("%s@%d", sec.ID, sec.ValueVersion)
+	return string(v), ref, true, nil
 }
 
 func (d *delivery) values(ctx context.Context, vals []domain.MCPValue) ([]runtimeagent.MCPValue, error) {
@@ -180,12 +192,12 @@ func (d *delivery) values(ctx context.Context, vals []domain.MCPValue) ([]runtim
 			out = append(out, runtimeagent.MCPValue{Name: v.Name, Value: v.Value})
 			continue
 		}
-		secret, ok, err := d.secretValue(ctx, v.SecretID)
+		secret, ref, ok, err := d.secretValue(ctx, v.SecretID)
 		if err != nil {
 			return nil, err
 		}
 		if ok {
-			out = append(out, runtimeagent.MCPValue{Name: v.Name, Value: v.Prefix + secret, Secret: true})
+			out = append(out, runtimeagent.MCPValue{Name: v.Name, Value: v.Prefix + secret, Secret: true, SecretRef: ref})
 		}
 	}
 	return out, nil
@@ -215,9 +227,20 @@ func (d *delivery) mcpServers(ctx context.Context, enabled map[string]bool, out 
 			}
 		}
 		if rm := cfg.Remote; rm != nil {
-			m.URL, m.Transport = rm.URL, rm.Transport
-			if m.Headers, err = d.values(ctx, rm.Headers); err != nil {
-				return err
+			if rm.IsGatewayProxied() {
+				if !d.mcpGateway {
+					// 旧版 Runtime 不支持 mcp_gateway：跳过该条目（不下发残缺空 URL，也不回退明文直连），由控制器向所有者报告升级提示（D-126）。
+					d.skippedGatewayMCPs = append(d.skippedGatewayMCPs, r.Name)
+					continue
+				}
+				// 零密钥入沙箱（D-126）：真实上游地址、请求头与密钥只在 Gateway 内存中使用，绝不下发到实例。
+				m.Transport = rm.Transport
+				m.GatewayProxy = true
+			} else {
+				m.URL, m.Transport = rm.URL, rm.Transport
+				if m.Headers, err = d.values(ctx, rm.Headers); err != nil {
+					return err
+				}
 			}
 		}
 		out.MCP = append(out.MCP, m)
@@ -266,7 +289,7 @@ func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *ru
 		}}
 		var available []PluginSecretRef
 		for _, ref := range refs {
-			v, ok, err := d.secretValue(ctx, ref.SecretID)
+			v, _, ok, err := d.secretValue(ctx, ref.SecretID)
 			if err != nil {
 				return err
 			}

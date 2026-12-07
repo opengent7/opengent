@@ -17,6 +17,7 @@ from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
 from ..models.agent_kind import AgentKind
+from ..models.mcp_server_delivery_mode import McpServerDeliveryMode
 from ..models.mcp_server_kind import McpServerKind
 from ..models.mcp_server_mode import McpServerMode
 from ..models.mcp_server_scope import McpServerScope
@@ -55,6 +56,9 @@ class McpServer:
             stdio (Union[Unset, McpStdio]):
             remote (Union[Unset, McpRemote]):
             uncovered_domains (Union[Unset, list[str]]): 远程 MCP 需要但尚未放行的域名（新建、修改与详情中返回，界面据此提示管理员确认，见 `allowMcpServerEgress`）
+            delivery_mode (Union[Unset, McpServerDeliveryMode]): 远程 MCP 当前持久化的连接方式（仅 `kind = remote` 时返回，D-126）：`gateway`
+                经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+                真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
      """
 
     id: str
@@ -73,6 +77,7 @@ class McpServer:
     stdio: Union[Unset, 'McpStdio'] = UNSET
     remote: Union[Unset, 'McpRemote'] = UNSET
     uncovered_domains: Union[Unset, list[str]] = UNSET
+    delivery_mode: Union[Unset, McpServerDeliveryMode] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -127,6 +132,11 @@ class McpServer:
 
 
 
+        delivery_mode: Union[Unset, str] = UNSET
+        if not isinstance(self.delivery_mode, Unset):
+            delivery_mode = self.delivery_mode.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -152,6 +162,8 @@ class McpServer:
             field_dict["remote"] = remote
         if uncovered_domains is not UNSET:
             field_dict["uncovered_domains"] = uncovered_domains
+        if delivery_mode is not UNSET:
+            field_dict["delivery_mode"] = delivery_mode
 
         return field_dict
 
@@ -237,6 +249,16 @@ class McpServer:
         uncovered_domains = cast(list[str], d.pop("uncovered_domains", UNSET))
 
 
+        _delivery_mode = d.pop("delivery_mode", UNSET)
+        delivery_mode: Union[Unset, McpServerDeliveryMode]
+        if isinstance(_delivery_mode,  Unset):
+            delivery_mode = UNSET
+        else:
+            delivery_mode = McpServerDeliveryMode(_delivery_mode)
+
+
+
+
         mcp_server = cls(
             id=id,
             scope=scope,
@@ -254,6 +276,7 @@ class McpServer:
             stdio=stdio,
             remote=remote,
             uncovered_domains=uncovered_domains,
+            delivery_mode=delivery_mode,
         )
 
 

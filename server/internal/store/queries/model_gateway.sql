@@ -15,10 +15,11 @@ SELECT * FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDAT
 
 -- name: CreateModelGatewayProvider :one
 INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider,
-                                     upstream_base_url, backend_version, inference_base_url, inference_secret_id,
-                                     management_base_url, management_secret_id, external_scope_ref, status,
-                                     allowed_project_ids, created_by, conversion, model_sync, auto_disable_missing)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+                                     upstream_base_url, base_api, chat_base_url, responses_base_url, anthropic_base_url,
+                                     models_url, auth_header, fetch_models, backend_version, inference_base_url,
+                                     inference_secret_id, management_base_url, management_secret_id, external_scope_ref,
+                                     status, allowed_project_ids, created_by, conversion, model_sync, auto_disable_missing)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
 RETURNING *;
 
 -- name: UpdateModelGatewayProvider :one
@@ -27,6 +28,13 @@ UPDATE model_gateway_providers
 SET name = sqlc.arg('name'),
     conversion = sqlc.arg('conversion'),
     upstream_base_url = sqlc.arg('upstream_base_url'),
+    base_api = sqlc.arg('base_api'),
+    chat_base_url = sqlc.arg('chat_base_url'),
+    responses_base_url = sqlc.arg('responses_base_url'),
+    anthropic_base_url = sqlc.arg('anthropic_base_url'),
+    models_url = sqlc.arg('models_url'),
+    auth_header = sqlc.arg('auth_header'),
+    fetch_models = sqlc.arg('fetch_models'),
     backend_version = sqlc.arg('backend_version'),
     inference_base_url = sqlc.arg('inference_base_url'),
     inference_secret_id = sqlc.narg('inference_secret_id'),
@@ -106,6 +114,26 @@ WHERE tenant_id = $1 AND id = $2 AND status = 'active';
 
 -- name: DeleteModelGatewayProvider :execrows
 DELETE FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2;
+
+-- name: EnsureModelGatewayProbeBucket :exec
+INSERT INTO model_gateway_probe_buckets (tenant_id, window_start, used_count, updated_at)
+VALUES ($1, $2, 0, $2)
+ON CONFLICT (tenant_id) DO NOTHING;
+
+-- name: GetModelGatewayProbeBucketForUpdate :one
+SELECT tenant_id, window_start, used_count
+FROM model_gateway_probe_buckets
+WHERE tenant_id = $1
+FOR UPDATE;
+
+-- name: UpsertModelGatewayProbeBucket :exec
+INSERT INTO model_gateway_probe_buckets (tenant_id, window_start, used_count, updated_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (tenant_id) DO UPDATE
+SET window_start = EXCLUDED.window_start,
+    used_count = EXCLUDED.used_count,
+    updated_at = EXCLUDED.updated_at
+WHERE model_gateway_probe_buckets.tenant_id = $1;
 
 -- name: ModelGatewayProviderInUse :one
 -- 连接是否被路由组草稿成员或当前发布版本引用（删除连接、修改外部连接身份前检查，§5.2）。
@@ -231,9 +259,9 @@ SELECT EXISTS (
 
 -- name: ListDueModelSyncProviders :many
 -- scope: platform 周期任务扫描到期的模型目录同步连接。
--- 到期的定期同步（平台作用域，跨租户）：开启同步、连接启用、从未同步或上次尝试早于 due_before。
+-- 到期的定期同步（平台作用域，跨租户）：开启同步、允许拉取模型列表、连接启用、从未同步或上次尝试早于 due_before。
 SELECT tenant_id, id FROM model_gateway_providers
-WHERE model_sync = 'on' AND status = 'active'
+WHERE model_sync = 'on' AND fetch_models AND status = 'active'
   AND (last_synced_at IS NULL OR last_synced_at <= sqlc.arg('due_before')::timestamptz)
 ORDER BY last_synced_at NULLS FIRST, id
 LIMIT sqlc.arg('page_limit');

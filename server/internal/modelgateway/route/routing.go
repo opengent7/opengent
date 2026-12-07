@@ -9,9 +9,7 @@
 package route
 
 import (
-	"cmp"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 
@@ -74,11 +72,20 @@ func (s *State) failedWithScope(c Candidate, class modelgateway.ErrorClass, stat
 	if !class.Retryable() {
 		return Rest{}
 	}
+	s.rests.mu.Lock()
+	defer s.rests.mu.Unlock()
+	s.clearSlowStart(c)
+	return s.failedWithScopeLocked(c, class, status, retryAfter, modelScoped)
+}
+
+// failedWithScopeLocked writes a retryable cooldown under s.rests.mu (canonical lock order: rests.mu → sunk.mu / slowRuns.mu).
+func (s *State) failedWithScopeLocked(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration, modelScoped bool) Rest {
+	if !class.Retryable() {
+		return Rest{}
+	}
 	now := s.now()
 	who := c.Who()
 	key := who
-	s.rests.mu.Lock()
-	defer s.rests.mu.Unlock()
 	if s.rests.m == nil {
 		s.rests.m, s.rests.failures = map[string]Rest{}, map[string]int{}
 	}
@@ -165,6 +172,7 @@ func (s *State) evictRestsLocked(now time.Time) {
 // Served 记录候选成功回答：结束其账户的冷却（以及它在本次协议与本次模型上的冷却）并清零连续失败次数。账户在其他协议
 // 或其他模型上的冷却保留。
 func (s *State) Served(c Candidate) {
+	s.clearSlowStart(c)
 	s.rests.mu.Lock()
 	defer s.rests.mu.Unlock()
 	who := c.Who()
@@ -211,20 +219,11 @@ func (s *State) RestOf(c Candidate) (Rest, bool) {
 //  2. 冷却中的候选排到所有可用候选之后（仍可作为最后的选择）。
 //  3. 会话粘连：sticky 不为空且上次回答该会话的账户仍在候选中、没有冷却时，放到最前。
 func (s *State) Order(strategy, group string, cs []Candidate, sticky string) []Candidate {
-	out := slices.Clone(cs)
-	slices.SortStableFunc(out, func(a, b Candidate) int {
-		return cmp.Or(cmp.Compare(a.Priority, b.Priority), cmp.Compare(a.Member, b.Member), cmp.Compare(a.Rank, b.Rank))
+	return s.OrderWithPolicy(group, cs, sticky, Policy{
+		Strategy:     strategy,
+		AffinityMode: AffinitySession,
+		SinkMode:     SinkSink,
 	})
-	if strategy == StrategyWeighted {
-		out = s.weightedFirst(group, out)
-	} else {
-		out = s.sinkLast(out)
-	}
-	out = s.restLast(out)
-	if sticky != "" {
-		out = s.affine(strategy, group, sticky, out)
-	}
-	return out
 }
 
 // restLast moves those resting after a recent failure behind the rest, each part in its order.

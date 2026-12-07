@@ -117,6 +117,8 @@ type fakeInit struct {
 	tokens     int
 	staleStart bool
 	ideStarts  int
+	drain      oginit.DrainTracker
+	baseline   json.RawMessage
 }
 
 func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
@@ -128,8 +130,23 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		if f.staleStart {
 			return &oginit.Response{OK: true, Stale: true}, nil
 		}
+		if _, err := f.drain.StartRun(req.RunOpID); err != nil {
+			return &oginit.Response{Error: err.Error()}, err
+		}
 		f.running = true
+		f.baseline = append(json.RawMessage(nil), req.CapabilityBaseline...)
 		return &oginit.Response{OK: true}, nil
+	case oginit.OpDrainState:
+		if req.Drain == nil {
+			return &oginit.Response{Error: "drain command is required"}, nil
+		}
+		resp := f.drain.Handle(*req.Drain, f.running)
+		return &resp, nil
+	case oginit.OpCapabilityBaseline:
+		if !f.running {
+			return &oginit.Response{OK: true}, nil
+		}
+		return &oginit.Response{OK: true, CapabilityBaseline: append(json.RawMessage(nil), f.baseline...)}, nil
 	case oginit.OpIssuePairing:
 		return &oginit.Response{OK: true, Pairing: &oginit.Pairing{ID: "p1", Credential: "cred-1", Scopes: oginit.MemberScopes}}, nil
 	case oginit.OpRevokeSessions:
@@ -139,8 +156,11 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 	case oginit.OpSelfCheck:
 		return &oginit.Response{OK: true, Checks: []oginit.Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}}}, nil
 	case oginit.OpStatus:
-		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: f.running}}, nil
+		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: f.running, RunOpID: f.drain.RunOpID()}}, nil
 	case oginit.OpSyncModels:
+		if len(req.CapabilityBaseline) > 0 {
+			f.baseline = append(json.RawMessage(nil), req.CapabilityBaseline...)
+		}
 		return &oginit.Response{OK: true}, nil
 	case oginit.OpStartIDE:
 		f.ideStarts++

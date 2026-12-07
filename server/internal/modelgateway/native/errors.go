@@ -1,7 +1,6 @@
 package native
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -33,13 +32,14 @@ func upstreamError(res *http.Response, clk clock.Clock) *modelgateway.Error {
 
 func classifyBodyError(status int, body []byte, retryHdr string, clk clock.Clock) *modelgateway.Error {
 	defer clear(body)
-	class, modelScoped, namedStatus := classifyError(status, body)
+	class, modelScoped, quotaExhausted, namedStatus := classifyError(status, body)
 	effStatus := status
 	if effStatus < http.StatusBadRequest && namedStatus >= http.StatusBadRequest {
 		effStatus = namedStatus
 	}
 	e := modelgateway.NewError(class, effStatus, nil)
 	e.ModelScoped = modelScoped
+	e.QuotaExhausted = quotaExhausted
 	e.RetryAfter = retryAfter(retryHdr, clk)
 	return e
 }
@@ -128,8 +128,9 @@ func parseUpstreamError(body []byte) (decodedUpstreamError, bool) {
 
 // classifyError maps an upstream failure status + body (read only in memory) to a fixed
 // ErrorClass, whether the cooldown should be scoped to (account × model) rather than the
-// entire account, and any embedded HTTP status named inside a pseudo-200 error payload (#4855).
-func classifyError(status int, body []byte) (class modelgateway.ErrorClass, modelScoped bool, namedStatus int) {
+// entire account, whether quota/credits are exhausted (D-124), and any embedded HTTP status
+// named inside a pseudo-200 error payload (#4855).
+func classifyError(status int, body []byte) (class modelgateway.ErrorClass, modelScoped, quotaExhausted bool, namedStatus int) {
 	parsed, hasErr := parseUpstreamError(body)
 	namedStatus = parsed.namedStatus
 	effStatus := status
@@ -140,31 +141,38 @@ func classifyError(status int, body []byte) (class modelgateway.ErrorClass, mode
 	if class == "" {
 		class = modelgateway.ErrorUpstreamHTTP
 	}
+	if effStatus == http.StatusPaymentRequired {
+		class, quotaExhausted = modelgateway.ErrorRateLimited, true
+	}
 	if !hasErr {
-		return class, false, namedStatus
+		return class, false, quotaExhausted, namedStatus
 	}
 
 	for _, t := range parsed.types {
 		switch strings.ToLower(strings.TrimSpace(t)) {
 		case "authentication_error", "permission_error", "invalid_api_key", "invalid_authentication", "unauthorized", "account_deactivated", "account_suspended":
-			return modelgateway.ErrorAuth, false, namedStatus
-		case "rate_limit_error", "rate_limit_exceeded", "insufficient_quota", "quota_exceeded", "billing_error", "resource_exhausted", "1302", "1308", "1310":
-			return modelgateway.ErrorRateLimited, isModelScopedMessage(parsed.message), namedStatus
-		case "model_rate_limit", "model_quota_exceeded":
-			return modelgateway.ErrorRateLimited, true, namedStatus
+			return modelgateway.ErrorAuth, false, false, namedStatus
+		case "insufficient_quota", "quota_exceeded", "billing_error", "insufficient_balance":
+			return modelgateway.ErrorRateLimited, isModelScopedMessage(parsed.message), true, namedStatus
+		case "rate_limit_error", "rate_limit_exceeded", "resource_exhausted", "1302", "1308", "1310":
+			return modelgateway.ErrorRateLimited, isModelScopedMessage(parsed.message), isQuotaExhaustedMessage(parsed.message), namedStatus
+		case "model_rate_limit":
+			return modelgateway.ErrorRateLimited, true, false, namedStatus
+		case "model_quota_exceeded":
+			return modelgateway.ErrorRateLimited, true, true, namedStatus
 		case "model_overloaded", "model_unavailable", "no_available_channel":
-			return modelgateway.ErrorUpstreamHTTP, true, namedStatus
+			return modelgateway.ErrorUpstreamHTTP, true, false, namedStatus
 		case "overloaded_error", "server_error", "api_error", "service_unavailable", "unavailable":
 			if class == modelgateway.ErrorBadRequest || effStatus < http.StatusBadRequest {
-				return modelgateway.ErrorUpstreamHTTP, isModelScopedMessage(parsed.message), namedStatus
+				return modelgateway.ErrorUpstreamHTTP, isModelScopedMessage(parsed.message), false, namedStatus
 			}
-			return class, isModelScopedMessage(parsed.message), namedStatus
+			return class, isModelScopedMessage(parsed.message), false, namedStatus
 		}
 	}
 
 	msg := strings.ToLower(parsed.message)
 	if msg == "" {
-		return class, false, namedStatus
+		return class, false, quotaExhausted, namedStatus
 	}
 	modelScoped = isModelScopedMessage(msg)
 
@@ -174,28 +182,41 @@ func classifyError(status int, body []byte) (class modelgateway.ErrorClass, mode
 		"account disabled", "account restricted", "organization has been disabled",
 		"invalid api key", "incorrect api key", "authentication failed",
 	):
-		return modelgateway.ErrorAuth, false, namedStatus
+		return modelgateway.ErrorAuth, false, false, namedStatus
+	case isQuotaExhaustedMessage(msg):
+		return modelgateway.ErrorRateLimited, modelScoped, true, namedStatus
 	case containsAny(msg,
-		"rate limit", "too many requests", "quota exceeded", "insufficient_quota",
-		"insufficient quota", "credit balance is too low", "out of credits",
-		"exceeded your current quota", "usage limit", "当前并发过高", "额度不足", "余额不足",
+		"rate limit", "too many requests", "usage limit", "当前并发过高",
 	):
-		return modelgateway.ErrorRateLimited, modelScoped, namedStatus
+		return modelgateway.ErrorRateLimited, modelScoped, false, namedStatus
 	case containsAny(msg,
 		"no available channel for model", "no available channels for model",
 		"model is currently overloaded", "model overloaded", "model is temporarily unavailable",
 		"当前分组上游负载已饱和", "无可用渠道",
 	):
-		return modelgateway.ErrorUpstreamHTTP, true, namedStatus
+		return modelgateway.ErrorUpstreamHTTP, true, false, namedStatus
 	case containsAny(msg,
 		"overloaded", "temporarily unavailable", "service unavailable",
 		"bad gateway", "try again later", "upstream timed out",
 	):
 		if class == modelgateway.ErrorBadRequest || effStatus < http.StatusBadRequest {
-			return modelgateway.ErrorUpstreamHTTP, modelScoped, namedStatus
+			return modelgateway.ErrorUpstreamHTTP, modelScoped, false, namedStatus
 		}
 	}
-	return class, modelScoped, namedStatus
+	return class, modelScoped, quotaExhausted, namedStatus
+}
+
+// isQuotaExhaustedMessage distinguishes permanent quota/credit exhaustion from transient rate limits (D-124).
+func isQuotaExhaustedMessage(msg string) bool {
+	if msg == "" {
+		return false
+	}
+	m := strings.ToLower(msg)
+	return containsAny(m,
+		"quota exceeded", "insufficient_quota", "insufficient quota",
+		"credit balance is too low", "out of credits", "exceeded your current quota",
+		"billing_error", "insufficient balance", "额度不足", "余额不足",
+	)
 }
 
 // isModelScopedMessage checks whether an error message points to a single model's
@@ -436,130 +457,392 @@ func isEmptyFirstChatChunk(payload []byte) bool {
 	return sawFinish
 }
 
-// peekSSEFirstEvent buffers only the first non-comment SSE event (or bare JSON error line) up to
-// maxErrorBody bytes so that a pseudo-200 stream whose very first event is an error, or an
-// immediate empty stream (0 events, bare [DONE], bare message_stop, or immediate empty finish),
-// can be caught before any byte is written to the client (Wrote: false), allowing route.Dispatch
-// to fail over (D-122). Normal streams flush the buffered bytes immediately via io.MultiReader.
-func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, empty bool, readErr error) {
-	br := bufio.NewReaderSize(r, 4096)
-	var raw bytes.Buffer
-	var eventName string
-	var data bytes.Buffer
-	hasData := false
+type sseDecision uint8
 
-	for raw.Len() < maxErrorBody {
-		line, err := br.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
-			// A single line longer than 4 KiB (e.g. huge first chunk): keep accumulating up to maxErrorBody,
-			// and if it overflows maxErrorBody, stop peeking and stream normally.
-			raw.Write(line)
-			for errors.Is(err, bufio.ErrBufferFull) && raw.Len() < maxErrorBody {
-				line, err = br.ReadSlice('\n')
-				raw.Write(line)
-			}
-			if raw.Len() >= maxErrorBody {
-				return flushPeeked(raw.Bytes(), br), nil, false, nil
-			}
-			// Continue with the assembled full line below by falling through only if we didn't overflow;
-			// since we already wrote the full line to raw, check if we still need to inspect it.
-			return flushPeeked(raw.Bytes(), br), nil, false, nil
-		}
-		if len(line) > 0 {
-			if raw.Len()+len(line) > maxErrorBody {
-				raw.Write(line)
-				return flushPeeked(raw.Bytes(), br), nil, false, nil
-			}
-			raw.Write(line)
-			trimmed := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
-			switch {
-			case len(trimmed) == 0:
-				if hasData {
-					payload := bytes.TrimSpace(data.Bytes())
-					if isSSEErrorPayload(eventName, payload) {
-						return raw.Bytes(), append([]byte(nil), payload...), false, nil
-					}
-					if bytes.Equal(payload, []byte("[DONE]")) || isEmptyFirstChatChunk(payload) {
-						return flushPeeked(raw.Bytes(), br), nil, true, nil
-					}
-					return flushPeeked(raw.Bytes(), br), nil, false, nil
-				}
-				eventName = ""
-			case trimmed[0] == ':':
-				// Flush keepalive comments immediately so clients waiting on slow upstreams
-				// (e.g. slot waits) do not hit idle timeouts while peeking.
-				return flushPeeked(raw.Bytes(), br), nil, false, nil
-			case bytes.HasPrefix(trimmed, []byte("event:")):
-				eventName = strings.TrimSpace(string(trimmed[6:]))
-				if eventName == "message_stop" {
-					// Stream terminated immediately before any message_start or content event.
-					return flushPeeked(raw.Bytes(), br), nil, true, nil
-				}
-				if eventName != "" && eventName != "error" && eventName != "response.failed" {
-					// A named non-error SSE event (e.g. message_start, response.created, ping)
-					// cannot be a pseudo-200 error; flush immediately without waiting for its data line.
-					return flushPeeked(raw.Bytes(), br), nil, false, nil
-				}
-			case bytes.HasPrefix(trimmed, []byte("data:")):
-				part := bytes.TrimPrefix(trimmed[5:], []byte(" "))
-				if hasData {
-					data.WriteByte('\n')
-				}
-				data.Write(part)
-				hasData = true
-				// Some relays omit blank separators and send one JSON object per data line.
-				if payload := bytes.TrimSpace(data.Bytes()); bytes.Equal(payload, []byte("[DONE]")) || json.Valid(payload) {
-					if isSSEErrorPayload(eventName, payload) {
-						return raw.Bytes(), append([]byte(nil), payload...), false, nil
-					}
-					if bytes.Equal(payload, []byte("[DONE]")) || isEmptyFirstChatChunk(payload) {
-						return flushPeeked(raw.Bytes(), br), nil, true, nil
-					}
-					return flushPeeked(raw.Bytes(), br), nil, false, nil
-				}
-			default:
-				// Bare JSON error line without data: prefix (8c733bb36).
-				if !hasData {
-					t := bytes.TrimSpace(trimmed)
-					if len(t) > 0 && t[0] == '{' && bytes.Contains(t, []byte(`"error"`)) && json.Valid(t) {
-						if isSSEErrorPayload("error", t) {
-							return raw.Bytes(), append([]byte(nil), t...), false, nil
-						}
-					}
-				}
-			}
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				if hasData {
-					payload := bytes.TrimSpace(data.Bytes())
-					if isSSEErrorPayload(eventName, payload) {
-						return raw.Bytes(), append([]byte(nil), payload...), false, nil
-					}
-					if bytes.Equal(payload, []byte("[DONE]")) || isEmptyFirstChatChunk(payload) {
-						return flushPeeked(raw.Bytes(), br), nil, true, nil
-					}
-					return flushPeeked(raw.Bytes(), br), nil, false, nil
-				}
-				// Immediate EOF with zero events / only whitespace.
-				return flushPeeked(raw.Bytes(), br), nil, len(bytes.TrimSpace(raw.Bytes())) == 0, nil
-			}
-			return raw.Bytes(), nil, false, err
-		}
-	}
-	return flushPeeked(raw.Bytes(), br), nil, false, nil
+const (
+	sseDecisionContinue sseDecision = iota
+	sseDecisionDeliver
+	sseDecisionEmpty
+	sseDecisionError
+)
+
+// jsonObjTracker incrementally tracks brace balance of a top-level JSON object ({...}) in O(N)
+// with zero allocations, so fragmented first SSE events never trigger quadratic json.Valid rescans.
+type jsonObjTracker struct {
+	started   bool
+	done      bool
+	malformed bool
+	depth     int
+	inString  bool
+	escaped   bool
 }
 
-func flushPeeked(raw []byte, br *bufio.Reader) []byte {
-	n := br.Buffered()
-	if n == 0 {
-		return raw
+func (t *jsonObjTracker) reset() { *t = jsonObjTracker{} }
+
+func (t *jsonObjTracker) feed(b []byte) {
+	if t.malformed {
+		return
 	}
-	extra, _ := br.Peek(n)
-	out := make([]byte, len(raw)+len(extra))
-	copy(out, raw)
-	copy(out[len(raw):], extra)
+	for _, c := range b {
+		if !t.started {
+			switch c {
+			case ' ', '\t', '\r', '\n':
+				continue
+			case '{':
+				t.started = true
+				t.depth = 1
+			default:
+				t.malformed = true
+				return
+			}
+			continue
+		}
+		if t.done {
+			switch c {
+			case ' ', '\t', '\r', '\n':
+				continue
+			default:
+				t.malformed = true
+				return
+			}
+		}
+		if t.inString {
+			if t.escaped {
+				t.escaped = false
+				continue
+			}
+			switch c {
+			case '\\':
+				t.escaped = true
+			case '"':
+				t.inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			t.inString = true
+		case '{':
+			t.depth++
+		case '}':
+			t.depth--
+			if t.depth == 0 {
+				t.done = true
+			} else if t.depth < 0 {
+				t.malformed = true
+				return
+			}
+		}
+	}
+}
+
+type sseTrailKind uint8
+
+const (
+	sseTrailUnknown sseTrailKind = iota
+	sseTrailData
+	sseTrailOther
+)
+
+// ssePeekParser incrementally parses the first SSE event across chunk reads in O(N) time and memory,
+// supporting LF, CRLF, and standalone CR line endings per WHATWG SSE §9.2.6.
+type ssePeekParser struct {
+	scanPos      int
+	searchPos    int
+	skipLF       bool
+	eventName    string
+	data         bytes.Buffer
+	hasData      bool
+	dataTracker  jsonObjTracker
+	trailKind    sseTrailKind
+	trailStart   int
+	trailPos     int
+	trailTracker jsonObjTracker
+}
+
+func nonNilCopy(b []byte) []byte {
+	out := make([]byte, len(b))
+	copy(out, b)
 	return out
+}
+
+// indexSSEBreak finds the earliest '\r' or '\n' in b in a single O(distance) pass,
+// treating CR and LF symmetrically so multi-line CR buffers never rescan their suffix.
+func indexSSEBreak(b []byte) int {
+	for i, c := range b {
+		if c == '\n' || c == '\r' {
+			return i
+		}
+	}
+	return -1
+}
+
+func (p *ssePeekParser) resetEvent() {
+	p.eventName = ""
+	p.data.Reset()
+	p.hasData = false
+	p.dataTracker.reset()
+}
+
+func (p *ssePeekParser) resetTrail() {
+	p.trailKind = sseTrailUnknown
+	p.trailStart = 0
+	p.trailPos = 0
+	p.trailTracker.reset()
+}
+
+func (p *ssePeekParser) classifyPayload(payload []byte) (sseDecision, []byte) {
+	if isSSEErrorPayload(p.eventName, payload) {
+		return sseDecisionError, nonNilCopy(payload)
+	}
+	if bytes.Equal(payload, []byte("[DONE]")) || isEmptyFirstChatChunk(payload) {
+		return sseDecisionEmpty, nil
+	}
+	return sseDecisionDeliver, nil
+}
+
+func (p *ssePeekParser) processLine(line []byte, terminated bool) (sseDecision, []byte) {
+	switch {
+	case len(line) == 0:
+		if p.hasData {
+			payload := bytes.TrimSpace(p.data.Bytes())
+			if isSSEErrorPayload(p.eventName, payload) {
+				return sseDecisionError, nonNilCopy(payload)
+			}
+			if len(payload) == 0 {
+				// Empty data: field (e.g. "event: message_start\ndata:\n\n") carries no deliverable
+				// payload; reset and wait for a real event (or fail over if EOF follows).
+				p.resetEvent()
+				return sseDecisionContinue, nil
+			}
+			return p.classifyPayload(payload)
+		}
+		p.eventName = ""
+	case line[0] == ':':
+		// Flush keepalive comments immediately ONLY when terminated by a line ending; an unterminated
+		// partial comment hitting clean EOF must fail over instead of committing the response.
+		if terminated {
+			return sseDecisionDeliver, nil
+		}
+	case bytes.HasPrefix(line, []byte("event:")):
+		p.eventName = strings.TrimSpace(string(line[6:]))
+		if p.eventName == "message_stop" {
+			return sseDecisionEmpty, nil
+		}
+	case bytes.HasPrefix(line, []byte("data:")):
+		part := bytes.TrimPrefix(line[5:], []byte(" "))
+		if p.hasData {
+			p.data.WriteByte('\n')
+			p.dataTracker.feed([]byte{'\n'})
+		}
+		p.data.Write(part)
+		p.dataTracker.feed(part)
+		p.hasData = true
+		if payload := bytes.TrimSpace(p.data.Bytes()); bytes.Equal(payload, []byte("[DONE]")) || (p.dataTracker.done && !p.dataTracker.malformed && json.Valid(payload)) {
+			return p.classifyPayload(payload)
+		}
+		// Fallback for valid non-object JSON data: lines (e.g. arrays/strings) when a line completes.
+		if p.dataTracker.malformed {
+			if payload := bytes.TrimSpace(p.data.Bytes()); len(payload) > 0 && json.Valid(payload) {
+				return p.classifyPayload(payload)
+			}
+		}
+	default:
+		// Bare JSON error line without data: prefix (8c733bb36).
+		if !p.hasData {
+			t := bytes.TrimSpace(line)
+			if len(t) > 0 && t[0] == '{' && bytes.Contains(t, []byte(`"error"`)) && json.Valid(t) && isSSEErrorPayload("error", t) {
+				return sseDecisionError, nonNilCopy(t)
+			}
+		}
+	}
+	return sseDecisionContinue, nil
+}
+
+// advance consumes any newly completed lines (LF, CRLF, or standalone CR) in buf starting at scanPos
+// using a monotonic searchPos cursor (O(N) total delimiter scanning), then incrementally tracks an
+// unterminated trailing data: line so a flushed complete JSON object delivers immediately without waiting for '\n'.
+func (p *ssePeekParser) advance(buf []byte, final bool) (sseDecision, []byte) {
+	if p.skipLF && p.scanPos < len(buf) {
+		p.skipLF = false
+		if buf[p.scanPos] == '\n' {
+			p.scanPos++
+			if p.searchPos < p.scanPos {
+				p.searchPos = p.scanPos
+			}
+		}
+	}
+	for p.scanPos < len(buf) {
+		if p.searchPos < p.scanPos {
+			p.searchPos = p.scanPos
+		}
+		if p.searchPos >= len(buf) {
+			break
+		}
+		idx := indexSSEBreak(buf[p.searchPos:])
+		if idx < 0 {
+			p.searchPos = len(buf)
+			break
+		}
+		termPos := p.searchPos + idx
+		nextPos := termPos + 1
+		if buf[termPos] == '\r' {
+			if termPos+1 < len(buf) {
+				if buf[termPos+1] == '\n' {
+					nextPos = termPos + 2
+				}
+			} else {
+				// Emit CR-terminated lines immediately so flushed CR events (e.g. "event: error\rdata:\r\r")
+				// never stall waiting for an optional '\n' and hit FirstTokenTimeout; skipLF absorbs a
+				// leading '\n' if the next chunk completes a split CRLF.
+				p.skipLF = true
+			}
+		}
+		line := buf[p.scanPos:termPos]
+		p.scanPos = nextPos
+		p.searchPos = nextPos
+		p.resetTrail()
+		if dec, ep := p.processLine(line, true); dec != sseDecisionContinue {
+			return dec, ep
+		}
+	}
+
+	if p.scanPos >= len(buf) {
+		return sseDecisionContinue, nil
+	}
+	if final {
+		line := bytes.TrimSuffix(buf[p.scanPos:], []byte("\r"))
+		p.scanPos = len(buf)
+		p.searchPos = len(buf)
+		p.resetTrail()
+		return p.processLine(line, false)
+	}
+
+	// Incrementally inspect an unterminated trailing data: line (without rescanning prior bytes).
+	rem := buf[p.scanPos:]
+	if p.trailKind == sseTrailUnknown {
+		if len(rem) < 6 {
+			return sseDecisionContinue, nil
+		}
+		if bytes.HasPrefix(rem, []byte("data:")) {
+			p.trailKind = sseTrailData
+			start := p.scanPos + 5
+			if buf[start] == ' ' {
+				start++
+			}
+			p.trailStart = start
+			p.trailPos = start
+			if p.hasData {
+				p.trailTracker = p.dataTracker
+				p.trailTracker.feed([]byte{'\n'})
+			} else {
+				p.trailTracker.reset()
+			}
+		} else {
+			p.trailKind = sseTrailOther
+			return sseDecisionContinue, nil
+		}
+	}
+	if p.trailKind == sseTrailData {
+		feedEnd := len(buf)
+		if feedEnd > p.trailPos && buf[feedEnd-1] == '\r' {
+			feedEnd--
+		}
+		if feedEnd > p.trailPos {
+			p.trailTracker.feed(buf[p.trailPos:feedEnd])
+			p.trailPos = feedEnd
+		}
+		if p.trailTracker.done && !p.trailTracker.malformed {
+			part := buf[p.trailStart:feedEnd]
+			var payload []byte
+			if p.hasData {
+				payload = make([]byte, 0, p.data.Len()+1+len(part))
+				payload = append(payload, p.data.Bytes()...)
+				payload = append(payload, '\n')
+				payload = append(payload, part...)
+			} else {
+				payload = part
+			}
+			payload = bytes.TrimSpace(payload)
+			if len(payload) > 0 && payload[0] == '{' && json.Valid(payload) {
+				return p.classifyPayload(payload)
+			}
+			// Balanced {...} failed json.Valid; do not re-validate on trailing whitespace chunks.
+			p.trailTracker.malformed = true
+		}
+	}
+	return sseDecisionContinue, nil
+}
+
+// peekSSEFirstEvent buffers only the first non-comment SSE event (or bare JSON error line) up to
+// maxErrorBody bytes so that a pseudo-200 stream whose very first event is an error, an immediate
+// empty stream (0 events, bare [DONE], bare message_stop, or immediate empty finish), or a truncated
+// preamble/event ending in EOF or read error can be caught before any byte is written to the client
+// (Wrote: false), allowing route.Dispatch to fail over (D-122). Normal streams flush the buffered bytes
+// immediately via io.MultiReader — including when a complete JSON data: object is flushed before its
+// trailing newline.
+func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, empty bool, readErr error) {
+	var raw bytes.Buffer
+	var parser ssePeekParser
+	tmp := make([]byte, 4096)
+
+	for raw.Len() < maxErrorBody {
+		readCap := min(len(tmp), maxErrorBody-raw.Len())
+		n, err := r.Read(tmp[:readCap])
+		if n > 0 {
+			raw.Write(tmp[:n])
+		}
+		atEOF := errors.Is(err, io.EOF)
+		hasReadErr := err != nil && !atEOF
+
+		// Always inspect bytes returned alongside err before surfacing a read error so a complete
+		// upstream error event (e.g. rate_limit_error before a truncated gzip trailer) retains its
+		// classification and Retry-After delay.
+		if n > 0 || atEOF {
+			dec, errPay := parser.advance(raw.Bytes(), atEOF || hasReadErr)
+			switch dec {
+			case sseDecisionError:
+				return raw.Bytes(), errPay, false, nil
+			case sseDecisionEmpty:
+				if hasReadErr {
+					return raw.Bytes(), nil, false, err
+				}
+				return raw.Bytes(), nil, true, nil
+			case sseDecisionDeliver:
+				if hasReadErr {
+					return raw.Bytes(), nil, false, err
+				}
+				return raw.Bytes(), nil, false, nil
+			}
+		}
+		if hasReadErr {
+			return raw.Bytes(), nil, false, err
+		}
+		if atEOF {
+			if parser.hasData {
+				p := bytes.TrimSpace(parser.data.Bytes())
+				if isSSEErrorPayload(parser.eventName, p) {
+					return raw.Bytes(), nonNilCopy(p), false, nil
+				}
+				if bytes.Equal(p, []byte("[DONE]")) || isEmptyFirstChatChunk(p) {
+					return raw.Bytes(), nil, true, nil
+				}
+				return raw.Bytes(), nil, false, io.ErrUnexpectedEOF
+			}
+			trimmed := bytes.TrimSpace(raw.Bytes())
+			if len(trimmed) == 0 {
+				return raw.Bytes(), nil, true, nil
+			}
+			if trimmed[0] == '{' && json.Valid(trimmed) && isSSEErrorPayload("error", trimmed) {
+				return raw.Bytes(), nonNilCopy(trimmed), false, nil
+			}
+			return raw.Bytes(), nil, false, io.ErrUnexpectedEOF
+		}
+		if n == 0 {
+			return raw.Bytes(), nil, false, io.ErrUnexpectedEOF
+		}
+	}
+	return raw.Bytes(), nil, false, nil
 }
 
 func isSSEErrorPayload(eventName string, payload []byte) bool {

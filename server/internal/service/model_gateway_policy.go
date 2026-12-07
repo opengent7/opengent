@@ -1,0 +1,550 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
+	mgpolicy "github.com/opengent7/opengent/server/internal/modelgateway/policy"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// ModelGatewayPolicyService 管理租户级声明式模型网关策略规则与干跑模拟（D-127）。
+type ModelGatewayPolicyService struct {
+	store Store
+	audit *audit.Recorder
+	clock clock.Clock
+}
+
+// NewModelGatewayPolicyService 创建 ModelGatewayPolicyService。
+func NewModelGatewayPolicyService(s Store, rec *audit.Recorder, clk clock.Clock) *ModelGatewayPolicyService {
+	if clk == nil {
+		clk = clock.Real{}
+	}
+	return &ModelGatewayPolicyService{store: s, audit: rec, clock: clk}
+}
+
+// ModelGatewayPolicyInput 表示创建或局部更新策略规则的请求字段。
+type ModelGatewayPolicyInput struct {
+	Name        *string
+	Description *string
+	Enabled     *bool
+	Priority    *int
+	Mode        *string
+	Conditions  *domain.ModelGatewayPolicyConditions
+	Actions     *domain.ModelGatewayPolicyActions
+}
+
+// EvaluatePolicyInput 表示干跑模拟器的合成元数据与可选瞬态结构特征输入。
+type EvaluatePolicyInput struct {
+	CallerKind   string
+	ProjectID    string
+	RouteGroupID string
+	ModelSlug    string
+	Protocol     string
+	Stream       bool
+	RequestBytes int64
+	EvaluatedAt  *time.Time
+	HasTools     bool
+	HasImages    bool
+	MessageChars int
+}
+
+// EvaluatePolicyResult 是干跑模拟器的结构化输出。
+type EvaluatePolicyResult struct {
+	ContentInspectionEnabled bool
+	Result                   mgpolicy.Result
+}
+
+// List 按评估优先级（priority ASC, id ASC）游标分页返回本租户的策略规则（租户管理员与审计员只读）。
+func (s *ModelGatewayPolicyService) List(ctx context.Context, pageSize int, pageToken string) (*Page[*domain.ModelGatewayPolicy], error) {
+	limit := pagination.PageSize(pageSize)
+	var afterPriority pgtype.Int4
+	var afterID pgtype.Text
+	if pageToken != "" {
+		c, err := pagination.Decode(pageToken)
+		if err != nil {
+			return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+		}
+		prio, err := strconv.Atoi(c.CreatedAt)
+		if err != nil || prio < 0 || prio > domain.MaxModelGatewayPolicyPriority || !ids.Valid(ids.ModelGatewayPolicy, c.ID) {
+			return nil, errs.New(errs.CodeInvalidArgument, "invalid page_token")
+		}
+		afterPriority = pgtype.Int4{Int32: int32(prio), Valid: true} //nolint:gosec // bounded by MaxModelGatewayPolicyPriority
+		afterID = pgtype.Text{String: c.ID, Valid: true}
+	}
+
+	var out *Page[*domain.ModelGatewayPolicy]
+	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyRead, func(q *sqlc.Queries, tenantID, _ string) error {
+		rows, err := q.ListModelGatewayPolicies(ctx, sqlc.ListModelGatewayPoliciesParams{
+			TenantID:      tenantID,
+			AfterPriority: afterPriority,
+			AfterID:       afterID,
+			PageLimit:     int32(limit + 1), //nolint:gosec // bounded by pagination.MaxPageSize
+		})
+		if err != nil {
+			return fmt.Errorf("list model gateway policies: %w", err)
+		}
+		var next string
+		if len(rows) > limit {
+			rows = rows[:limit]
+			last := rows[len(rows)-1]
+			next = pagination.Encode(pagination.Cursor{
+				CreatedAt: strconv.Itoa(int(last.Priority)),
+				ID:        last.ID,
+			})
+		}
+		items := make([]*domain.ModelGatewayPolicy, 0, len(rows))
+		for _, r := range rows {
+			p, err := decodeModelGatewayPolicy(r)
+			if err != nil {
+				return err
+			}
+			items = append(items, &p)
+		}
+		out = &Page[*domain.ModelGatewayPolicy]{Items: items, NextPageToken: next}
+		return nil
+	})
+	return out, err
+}
+
+// Get 返回本租户的单条策略规则；跨租户或不存在返回 404（租户管理员与审计员只读）。
+func (s *ModelGatewayPolicyService) Get(ctx context.Context, id string) (*domain.ModelGatewayPolicy, error) {
+	if !ids.Valid(ids.ModelGatewayPolicy, id) {
+		return nil, errs.NotFound("model_gateway_policy")
+	}
+	var out *domain.ModelGatewayPolicy
+	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyRead, func(q *sqlc.Queries, tenantID, _ string) error {
+		row, err := q.GetModelGatewayPolicy(ctx, sqlc.GetModelGatewayPolicyParams{TenantID: tenantID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("model_gateway_policy")
+		}
+		if err != nil {
+			return fmt.Errorf("get model gateway policy %s: %w", id, err)
+		}
+		p, err := decodeModelGatewayPolicy(row)
+		if err != nil {
+			return err
+		}
+		out = &p
+		return nil
+	})
+	return out, err
+}
+
+// Create 创建一条声明式策略规则（仅租户管理员）。
+func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayPolicyInput) (*domain.ModelGatewayPolicy, error) {
+	if in.Name == nil || in.Actions == nil {
+		return nil, errs.New(errs.CodeInvalidArgument, "name and actions are required")
+	}
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	priority := domain.DefaultModelGatewayPolicyPriority
+	if in.Priority != nil {
+		priority = *in.Priority
+	}
+	mode := domain.PolicyModeEnforce
+	if in.Mode != nil {
+		mode = *in.Mode
+	}
+	var desc string
+	if in.Description != nil {
+		desc = *in.Description
+	}
+	var cond domain.ModelGatewayPolicyConditions
+	if in.Conditions != nil {
+		cond = *in.Conditions
+	}
+	spec, err := (domain.ModelGatewayPolicySpec{
+		Name:        *in.Name,
+		Description: desc,
+		Enabled:     enabled,
+		Priority:    priority,
+		Mode:        mode,
+		Conditions:  cond,
+		Actions:     *in.Actions,
+	}).NormalizeAndValidate()
+	if err != nil {
+		return nil, mapPolicyErr(err)
+	}
+
+	condJSON, err := json.Marshal(spec.Conditions)
+	if err != nil {
+		return nil, fmt.Errorf("encode policy conditions: %w", err)
+	}
+	actJSON, err := json.Marshal(spec.Actions)
+	if err != nil {
+		return nil, fmt.Errorf("encode policy actions: %w", err)
+	}
+
+	var out *domain.ModelGatewayPolicy
+	err = withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, userID string) error {
+		if err := q.LockTenantModelGatewayPolicies(ctx, tenantID); err != nil {
+			return fmt.Errorf("lock tenant model gateway policies: %w", err)
+		}
+		count, err := q.CountModelGatewayPolicies(ctx, tenantID)
+		if err != nil {
+			return fmt.Errorf("count model gateway policies: %w", err)
+		}
+		if count >= domain.MaxModelGatewayPoliciesPerTenant {
+			return errs.New(errs.CodeQuotaExceeded, "model gateway policy limit reached").
+				WithDetails(map[string]any{"limit": domain.MaxModelGatewayPoliciesPerTenant})
+		}
+		if err := verifyPolicyReferences(ctx, q, tenantID, spec, true, true); err != nil {
+			return err
+		}
+		id := ids.New(ids.ModelGatewayPolicy)
+		row, err := q.CreateModelGatewayPolicy(ctx, sqlc.CreateModelGatewayPolicyParams{
+			ID:          id,
+			TenantID:    tenantID,
+			Name:        spec.Name,
+			Description: spec.Description,
+			Enabled:     spec.Enabled,
+			Priority:    int32(spec.Priority), //nolint:gosec // validated 0..10000
+			Mode:        spec.Mode,
+			Conditions:  condJSON,
+			Actions:     actJSON,
+			CreatedBy:   pgtype.Text{String: userID, Valid: userID != ""},
+		})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "a policy with this name already exists")
+		}
+		if err != nil {
+			return fmt.Errorf("create model gateway policy: %w", err)
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			TenantID:     tenantID,
+			Action:       "createModelGatewayPolicy",
+			ResourceType: "model_gateway_policy",
+			ResourceID:   row.ID,
+			Params: map[string]any{
+				"enabled":  spec.Enabled,
+				"priority": spec.Priority,
+				"mode":     spec.Mode,
+				"actions":  spec.Actions.ActionNames(),
+			},
+		}); err != nil {
+			return err
+		}
+		p, err := decodeModelGatewayPolicy(row)
+		if err != nil {
+			return err
+		}
+		out = &p
+		return nil
+	})
+	return out, err
+}
+
+// Update 修改一条策略规则（仅租户管理员）；跨租户或不存在返回 404。
+func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in ModelGatewayPolicyInput) (*domain.ModelGatewayPolicy, error) {
+	if !ids.Valid(ids.ModelGatewayPolicy, id) {
+		return nil, errs.NotFound("model_gateway_policy")
+	}
+	var out *domain.ModelGatewayPolicy
+	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, _ string) error {
+		existingRow, err := q.GetModelGatewayPolicyForUpdate(ctx, sqlc.GetModelGatewayPolicyForUpdateParams{
+			TenantID: tenantID,
+			ID:       id,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("model_gateway_policy")
+		}
+		if err != nil {
+			return fmt.Errorf("lock model gateway policy %s: %w", id, err)
+		}
+		existing, err := decodeModelGatewayPolicy(existingRow)
+		if err != nil {
+			return err
+		}
+		merged := domain.ModelGatewayPolicySpec{
+			Name:        existing.Name,
+			Description: existing.Description,
+			Enabled:     existing.Enabled,
+			Priority:    existing.Priority,
+			Mode:        existing.Mode,
+			Conditions:  existing.Conditions,
+			Actions:     existing.Actions,
+		}
+		if in.Name != nil {
+			merged.Name = *in.Name
+		}
+		if in.Description != nil {
+			merged.Description = *in.Description
+		}
+		if in.Enabled != nil {
+			merged.Enabled = *in.Enabled
+		}
+		if in.Priority != nil {
+			merged.Priority = *in.Priority
+		}
+		if in.Mode != nil {
+			merged.Mode = *in.Mode
+		}
+		if in.Conditions != nil {
+			merged.Conditions = *in.Conditions
+		}
+		if in.Actions != nil {
+			merged.Actions = *in.Actions
+		}
+		spec, err := merged.NormalizeAndValidate()
+		if err != nil {
+			return mapPolicyErr(err)
+		}
+		if err := verifyPolicyReferences(ctx, q, tenantID, spec, in.Conditions != nil, in.Actions != nil); err != nil {
+			return err
+		}
+		condJSON, err := json.Marshal(spec.Conditions)
+		if err != nil {
+			return fmt.Errorf("encode policy conditions: %w", err)
+		}
+		actJSON, err := json.Marshal(spec.Actions)
+		if err != nil {
+			return fmt.Errorf("encode policy actions: %w", err)
+		}
+		row, err := q.UpdateModelGatewayPolicy(ctx, sqlc.UpdateModelGatewayPolicyParams{
+			TenantID:    tenantID,
+			ID:          id,
+			Name:        spec.Name,
+			Description: spec.Description,
+			Enabled:     spec.Enabled,
+			Priority:    int32(spec.Priority), //nolint:gosec // validated 0..10000
+			Mode:        spec.Mode,
+			Conditions:  condJSON,
+			Actions:     actJSON,
+		})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "a policy with this name already exists")
+		}
+		if err != nil {
+			return fmt.Errorf("update model gateway policy %s: %w", id, err)
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			TenantID:     tenantID,
+			Action:       "updateModelGatewayPolicy",
+			ResourceType: "model_gateway_policy",
+			ResourceID:   row.ID,
+			Params: map[string]any{
+				"enabled":  spec.Enabled,
+				"priority": spec.Priority,
+				"mode":     spec.Mode,
+				"actions":  spec.Actions.ActionNames(),
+			},
+		}); err != nil {
+			return err
+		}
+		p, err := decodeModelGatewayPolicy(row)
+		if err != nil {
+			return err
+		}
+		out = &p
+		return nil
+	})
+	return out, err
+}
+
+// Delete 删除一条策略规则（仅租户管理员）；跨租户或不存在返回 404。
+func (s *ModelGatewayPolicyService) Delete(ctx context.Context, id string) error {
+	if !ids.Valid(ids.ModelGatewayPolicy, id) {
+		return errs.NotFound("model_gateway_policy")
+	}
+	return withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, _ string) error {
+		n, err := q.DeleteModelGatewayPolicy(ctx, sqlc.DeleteModelGatewayPolicyParams{
+			TenantID: tenantID,
+			ID:       id,
+		})
+		if err != nil {
+			return fmt.Errorf("delete model gateway policy %s: %w", id, err)
+		}
+		if n == 0 {
+			return errs.NotFound("model_gateway_policy")
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID:     tenantID,
+			Action:       "deleteModelGatewayPolicy",
+			ResourceType: "model_gateway_policy",
+			ResourceID:   id,
+		})
+	})
+}
+
+// Evaluate 使用合成元数据在纯内存中干跑本租户当前启用的全部策略规则（租户管理员与审计员只读，不发上游请求、不落盘输入）。
+func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePolicyInput) (EvaluatePolicyResult, error) {
+	callerKind := strings.TrimSpace(in.CallerKind)
+	if callerKind == "" {
+		callerKind = domain.LLMCallerInstance
+	}
+	if callerKind != domain.LLMCallerInstance && callerKind != domain.LLMCallerVirtualKey {
+		return EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "caller_kind must be instance or virtual_key")
+	}
+	proto := strings.TrimSpace(in.Protocol)
+	if proto == "" {
+		proto = domain.GatewayProtocolAnthropic
+	}
+	if proto != domain.GatewayProtocolAnthropic && proto != domain.GatewayProtocolChat && proto != domain.GatewayProtocolResponses {
+		return EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "protocol must be anthropic, chat or responses")
+	}
+	projectID := strings.TrimSpace(in.ProjectID)
+	if projectID != "" && !ids.Valid(ids.Project, projectID) {
+		return EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "project_id is invalid")
+	}
+	routeGroupID := strings.TrimSpace(in.RouteGroupID)
+	if routeGroupID != "" && !ids.Valid(ids.ModelRouteGroup, routeGroupID) {
+		return EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "route_group_id is invalid")
+	}
+	modelSlug := strings.TrimSpace(in.ModelSlug)
+	if len(modelSlug) > domain.MaxPolicyModelSlugLen {
+		return EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "model_slug is too long")
+	}
+	if in.RequestBytes < 0 || in.RequestBytes > domain.MaxPolicyRequestBytes {
+		return EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "request_bytes out of range")
+	}
+	if in.MessageChars < 0 || in.MessageChars > domain.MaxPolicyMessageChars {
+		return EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "message_chars out of range")
+	}
+	evalAt := s.clock.Now().UTC()
+	if in.EvaluatedAt != nil && !in.EvaluatedAt.IsZero() {
+		evalAt = in.EvaluatedAt.UTC()
+	}
+
+	var out EvaluatePolicyResult
+	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyRead, func(q *sqlc.Queries, tenantID, _ string) error {
+		secPolicy, err := loadSecurityPolicy(ctx, q, tenantID)
+		if err != nil {
+			return err
+		}
+		rows, err := q.ListEnabledModelGatewayPolicies(ctx, tenantID)
+		if err != nil {
+			return fmt.Errorf("list enabled model gateway policies: %w", err)
+		}
+		policies, err := decodeModelGatewayPolicies(rows)
+		if err != nil {
+			return err
+		}
+		out.ContentInspectionEnabled = secPolicy.ModelGatewayContentRouting
+		out.Result = mgpolicy.Evaluate(policies, mgpolicy.Input{
+			CallerKind:       callerKind,
+			ProjectID:        projectID,
+			RouteGroupID:     routeGroupID,
+			ModelSlug:        modelSlug,
+			Protocol:         proto,
+			Stream:           in.Stream,
+			RequestBytes:     in.RequestBytes,
+			NowUTC:           evalAt,
+			ContentAvailable: secPolicy.ModelGatewayContentRouting,
+			HasTools:         in.HasTools,
+			HasImages:        in.HasImages,
+			MessageChars:     in.MessageChars,
+		})
+		return nil
+	})
+	return out, err
+}
+
+func verifyPolicyReferences(ctx context.Context, q *sqlc.Queries, tenantID string, spec domain.ModelGatewayPolicySpec, checkConditions, checkActions bool) error {
+	if checkConditions && len(spec.Conditions.ProjectIDs) > 0 {
+		found, err := q.ListExistingProjectIDs(ctx, sqlc.ListExistingProjectIDsParams{
+			TenantID: tenantID,
+			Ids:      spec.Conditions.ProjectIDs,
+		})
+		if err != nil {
+			return fmt.Errorf("verify policy projects: %w", err)
+		}
+		if len(found) != len(spec.Conditions.ProjectIDs) {
+			return errs.New(errs.CodeInvalidArgument, "conditions.project_ids contains an unknown project")
+		}
+	}
+	if checkConditions && len(spec.Conditions.RouteGroupIDs) > 0 {
+		found, err := q.ListExistingModelRouteGroupIDs(ctx, sqlc.ListExistingModelRouteGroupIDsParams{
+			TenantID: tenantID,
+			Ids:      spec.Conditions.RouteGroupIDs,
+		})
+		if err != nil {
+			return fmt.Errorf("verify policy route groups: %w", err)
+		}
+		if len(found) != len(spec.Conditions.RouteGroupIDs) {
+			return errs.New(errs.CodeInvalidArgument, "conditions.route_group_ids contains an unknown route group")
+		}
+	}
+	if checkActions && len(spec.Actions.PreferProviderIDs) > 0 {
+		found, err := q.ListExistingModelGatewayProviderIDs(ctx, sqlc.ListExistingModelGatewayProviderIDsParams{
+			TenantID: tenantID,
+			Ids:      spec.Actions.PreferProviderIDs,
+		})
+		if err != nil {
+			return fmt.Errorf("verify policy providers: %w", err)
+		}
+		if len(found) != len(spec.Actions.PreferProviderIDs) {
+			return errs.New(errs.CodeInvalidArgument, "actions.prefer_provider_ids contains an unknown provider")
+		}
+	}
+	return nil
+}
+
+func decodeModelGatewayPolicy(r sqlc.ModelGatewayPolicy) (domain.ModelGatewayPolicy, error) {
+	var cond domain.ModelGatewayPolicyConditions
+	if len(r.Conditions) > 0 {
+		if err := json.Unmarshal(r.Conditions, &cond); err != nil {
+			return domain.ModelGatewayPolicy{}, fmt.Errorf("decode conditions of policy %s: %w", r.ID, err)
+		}
+	}
+	var act domain.ModelGatewayPolicyActions
+	if len(r.Actions) > 0 {
+		if err := json.Unmarshal(r.Actions, &act); err != nil {
+			return domain.ModelGatewayPolicy{}, fmt.Errorf("decode actions of policy %s: %w", r.ID, err)
+		}
+	}
+	return domain.ModelGatewayPolicy{
+		ID:          r.ID,
+		TenantID:    r.TenantID,
+		Name:        r.Name,
+		Description: r.Description,
+		Enabled:     r.Enabled,
+		Priority:    int(r.Priority),
+		Mode:        r.Mode,
+		Conditions:  cond,
+		Actions:     act,
+		CreatedBy:   r.CreatedBy.String,
+		CreatedAt:   r.CreatedAt.Time.UTC(),
+		UpdatedAt:   r.UpdatedAt.Time.UTC(),
+	}, nil
+}
+
+func decodeModelGatewayPolicies(rows []sqlc.ModelGatewayPolicy) ([]domain.ModelGatewayPolicy, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	out := make([]domain.ModelGatewayPolicy, 0, len(rows))
+	for _, r := range rows {
+		p, err := decodeModelGatewayPolicy(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func mapPolicyErr(err error) error {
+	var fe *domain.PolicyFieldError
+	if errors.As(err, &fe) {
+		return errs.New(errs.CodeInvalidArgument, fe.Error()).WithDetails(map[string]any{"field": fe.Field})
+	}
+	return errs.Wrap(errs.CodeInvalidArgument, "invalid model gateway policy", err)
+}

@@ -78,6 +78,30 @@ type Server struct {
 	// appliedPlan 是 T3 已经加载（启动时）或已通知重载的计划摘要（不含版本），由 applyMu 保护；空表示未知。
 	// 周期补偿同步每 15 分钟推送一次相同内容，摘要不变时不再通知 T3 重建会话。
 	appliedPlan string
+	// drain 在 og-init 进程生命周期内保存当前 T3 的启动轮次与排空持有者集合，跨 runtime-agent 重启存活（D-126）。
+	drain DrainTracker
+	// baselineMu 保护仅存进程内存的 capabilityBaseline，供 runtime-agent 单独重启后恢复热同步与重启判定（D-126）。
+	baselineMu         sync.Mutex
+	capabilityBaseline json.RawMessage
+}
+
+func (s *Server) setCapabilityBaseline(raw json.RawMessage) {
+	s.baselineMu.Lock()
+	if len(raw) == 0 {
+		s.capabilityBaseline = nil
+	} else {
+		s.capabilityBaseline = append(json.RawMessage(nil), raw...)
+	}
+	s.baselineMu.Unlock()
+}
+
+func (s *Server) getCapabilityBaseline() json.RawMessage {
+	s.baselineMu.Lock()
+	defer s.baselineMu.Unlock()
+	if len(s.capabilityBaseline) == 0 {
+		return nil
+	}
+	return append(json.RawMessage(nil), s.capabilityBaseline...)
 }
 
 // Serve 接受连接直到监听关闭。
@@ -192,7 +216,19 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	switch req.Op {
 	case OpStopRuntime:
 		s.Runtime.Stop()
+		s.drain.ResetForRun("")
+		s.setCapabilityBaseline(nil)
 		return Response{OK: true}
+	case OpDrainState:
+		if req.Drain == nil {
+			return fail(errors.New("drain command is required"))
+		}
+		return s.drain.Handle(*req.Drain, s.Runtime.Status().RuntimeRunning)
+	case OpCapabilityBaseline:
+		if !s.Runtime.Status().RuntimeRunning {
+			return Response{OK: true}
+		}
+		return Response{OK: true, CapabilityBaseline: s.getCapabilityBaseline()}
 	case OpStartRuntime:
 		if err := ValidateEnv(req.Env); err != nil {
 			return fail(err)
@@ -201,6 +237,12 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return fail(err)
 		}
 		if err := ValidateSecrets(req.Secrets); err != nil {
+			return fail(err)
+		}
+		// 在改动任何磁盘文件、修订号、排空状态或重启 T3 之前先解析本次启动轮次 ID；
+		// 旧控制面省略 run_op_id 且熵源不可用时 fail closed，完整保留现有运行与排空状态（D-126）。
+		runOpID, err := ResolveRunOpID(req.RunOpID)
+		if err != nil {
 			return fail(err)
 		}
 		s.applyMu.Lock()
@@ -225,12 +267,16 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			response.Warnings, response.Removed = report.Warnings, report.Removed
 			return response
 		}
+		s.drain.ResetForRun("")
+		s.setCapabilityBaseline(nil)
 		if err := s.Runtime.Start(req.Env, prelaunchFiles(req.Files)); err != nil {
 			s.appliedPlan = ""
 			response := fail(err)
 			response.Warnings, response.Removed = report.Warnings, report.Removed
 			return response
 		}
+		s.drain.ResetForRun(runOpID)
+		s.setCapabilityBaseline(req.CapabilityBaseline)
 		// T3 刚（重新）启动，已经加载了这份计划；部分失败的计划在重试成功后仍需通知。
 		s.appliedPlan = ""
 		if applyErr == nil {
@@ -274,6 +320,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		// T3 监视设置文件，重新读取后重建对应的 Provider 实例并推送给客户端；不需要重载信号，也不重启 T3。
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			return fail(err)
+		}
+		if len(req.CapabilityBaseline) > 0 {
+			s.setCapabilityBaseline(req.CapabilityBaseline)
 		}
 		s.Logger.Info("model settings updated")
 		return Response{OK: true}
@@ -376,6 +425,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	case OpStatus:
 		st := s.Runtime.Status()
 		st.RestoreProtocol = RestoreProtocolStagedV1
+		st.RunOpID = s.drain.RunOpID()
 		return Response{OK: true, Status: &st}
 	}
 	return fail(errors.New("unknown operation"))

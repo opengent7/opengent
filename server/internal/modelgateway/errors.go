@@ -66,7 +66,13 @@ type Error struct {
 	// ModelScoped 为 true 表示该错误仅针对当前模型（如多模型池中单模型限流/过载/暂不可用），
 	// 调度器只冷却“账户 × 模型”，不影响同一账户下的其他模型（D-122）。
 	ModelScoped bool
-	cause       error
+	// QuotaExhausted 为 true 表示上游明确返回额度/余额耗尽（insufficient_quota、billing_error、余额不足等），
+	// 用于 drain 策略推进到下一个候选，以及 patience 重试排除永久性额度耗尽（D-124）。
+	QuotaExhausted bool
+	// SlowStart 为 true 表示流式请求在首内容超时内未收到任何内容事件而主动放弃（D-124）：
+	// 单次慢启动不立即冷却，连续两次才按模型冷却（与 Magpie restSlow 对齐）。
+	SlowStart bool
+	cause     error
 }
 
 // Error 只输出错误分类与状态码，避免底层错误中的地址、凭据或正文进入日志。
@@ -119,4 +125,16 @@ func Classify(err error) ErrorClass {
 	default:
 		return ErrorInternal
 	}
+}
+
+// IsQuotaExhausted 报告错误是否表示额度/余额耗尽（D-124）。
+func IsQuotaExhausted(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.QuotaExhausted
+}
+
+// IsSlowStart 报告错误是否由流式首内容超时触发（D-124）。
+func IsSlowStart(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.SlowStart
 }

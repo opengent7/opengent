@@ -146,8 +146,14 @@ func TestRuleValidate(t *testing.T) {
 		{"allow Oracle metadata", Rule{CIDR: netip.MustParsePrefix("192.0.0.192/32"), Action: ActionAllow}, false},
 		{"allow mapped Oracle metadata", Rule{CIDR: netip.MustParsePrefix("::ffff:192.0.0.192/128"), Action: ActionAllow}, false},
 		{"allow NAT64 AWS metadata", Rule{CIDR: netip.MustParsePrefix("64:ff9b::a9fe:a9fe/128"), Action: ActionAllow}, false},
+		{"allow NAT64 Oracle metadata", Rule{CIDR: netip.MustParsePrefix("64:ff9b::c000:00c0/128"), Action: ActionAllow}, false},
 		{"allow full NAT64 prefix", Rule{CIDR: netip.MustParsePrefix("64:ff9b::/96"), Action: ActionAllow}, false},
+		{"allow local NAT64 /48 metadata", Rule{CIDR: netip.MustParsePrefix("64:ff9b:1:a9fe:00a9:fe00:0808:0808/128"), Action: ActionAllow}, false},
+		{"allow local NAT64 /56 metadata", Rule{CIDR: netip.MustParsePrefix("64:ff9b:1:00a9:00fe:a9fe:0808:0808/128"), Action: ActionAllow}, false},
+		{"allow local NAT64 /64 metadata", Rule{CIDR: netip.MustParsePrefix("64:ff9b:1::00a9:fea9:fe08:0808/100"), Action: ActionAllow}, false},
+		{"allow local NAT64 public IPv4", Rule{CIDR: netip.MustParsePrefix("64:ff9b:1::0808:0808/128"), Action: ActionAllow}, true},
 		{"allow 6to4 metadata", Rule{CIDR: netip.MustParsePrefix("2002:a9fe:a9fe::/48"), Action: ActionAllow}, false},
+		{"allow broad mapped metadata", Rule{CIDR: netip.MustParsePrefix("::ffff:0:0/95"), Action: ActionAllow}, false},
 		{"allow NAT64 public IPv4", Rule{CIDR: netip.MustParsePrefix("64:ff9b::0808:0808/128"), Action: ActionAllow}, true},
 		{"allow GCP IPv6 metadata", Rule{CIDR: netip.MustParsePrefix("fd20:ce::254/128"), Action: ActionAllow}, false},
 		{"allow metadata host", Rule{Domain: "metadata.google.internal", Action: ActionAllow}, false},
@@ -235,18 +241,22 @@ func TestTransitionPrefixPrivateHelpers(t *testing.T) {
 		wantOverlap bool
 		wantWithin  bool
 	}{
-		{"64:ff9b::/96", true, false},            // covers all IPv4 including private
-		{"64:ff9b::/64", true, false},            // broader than NAT64
-		{"64:ff9b::0a00:0000/104", true, true},   // NAT64 10.0.0.0/8
-		{"64:ff9b::0808:0808/128", false, false}, // NAT64 8.8.8.8
-		{"64:ff9b:1::/48", true, false},          // local NAT64 covers all IPv4
-		{"64:ff9b:1::0a00:0000/104", true, true}, // local NAT64 10.0.0.0/8
-		{"2002::/16", true, false},               // 6to4 covers all IPv4
-		{"2002:0a00::/24", true, true},           // 6to4 10.0.0.0/8
-		{"2002:0808:0808::/48", false, false},    // 6to4 8.8.8.8
-		{"::/96", true, false},                   // v4-compatible covers all IPv4
-		{"::10.0.0.0/104", true, true},           // v4-compatible 10.0.0.0/8
-		{"::8.8.8.8/128", false, false},          // v4-compatible 8.8.8.8
+		{"64:ff9b::/96", true, false},                           // covers all IPv4 including private
+		{"64:ff9b::/64", true, false},                           // broader than NAT64
+		{"64:ff9b::0a00:0000/104", true, false},                 // NAT64 10.0.0.0/8 (not covered by platform redLineDeny)
+		{"64:ff9b::0808:0808/128", false, false},                // NAT64 8.8.8.8
+		{"64:ff9b:1::/48", true, false},                         // local NAT64 covers all IPv4
+		{"64:ff9b:1::0a00:0000/104", true, false},               // local NAT64 /96 10.0.0.0/8
+		{"64:ff9b:1:0a00:0000:0100:0808:0808/128", true, false}, // local NAT64 /48 10.0.0.1 with public /96 tail
+		{"64:ff9b:1:0808:0008:0800::/128", false, false},        // local NAT64 /48 8.8.8.8 with zero suffix
+		{"64:ff9b:1::0808:0808/128", false, false},              // local NAT64 /96 8.8.8.8
+		{"2002::/16", true, false},                              // 6to4 covers all IPv4
+		{"2002:0a00::/24", true, false},                         // 6to4 10.0.0.0/8
+		{"2002:0808:0808::/48", false, false},                   // 6to4 8.8.8.8
+		{"::/96", true, false},                                  // v4-compatible covers all IPv4
+		{"::10.0.0.0/104", true, false},                         // v4-compatible 10.0.0.0/8
+		{"::8.8.8.8/128", false, false},                         // v4-compatible 8.8.8.8
+		{"::ffff:10.0.0.0/104", true, true},                     // IPv4-mapped 10.0.0.0/8
 	} {
 		p := netip.MustParsePrefix(tc.cidr)
 		if got := OverlapsPrivate(p); got != tc.wantOverlap {
@@ -255,5 +265,34 @@ func TestTransitionPrefixPrivateHelpers(t *testing.T) {
 		if got := WithinPrivate(p); got != tc.wantWithin {
 			t.Errorf("WithinPrivate(%s) = %v, want %v", tc.cidr, got, tc.wantWithin)
 		}
+	}
+}
+
+func TestIsMetadataAndAddressAllowedTransitionAndZone(t *testing.T) {
+	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	for _, raw := range []string{
+		"169.254.169.254",
+		"192.0.0.192",
+		"fd00:ec2::254%eth0",
+		"64:ff9b::a9fe:a9fe",
+		"64:ff9b::c000:00c0",
+		"64:ff9b:1:a9fe:00a9:fe00:0808:0808",
+		"64:ff9b:1:00a9:00fe:a9fe:0808:0808",
+		"2002:c000:00c0::1",
+	} {
+		addr := netip.MustParseAddr(raw)
+		if !IsMetadata(addr) {
+			t.Errorf("IsMetadata(%s) = false, want true", raw)
+		}
+		if (Policy{}).AddressAllowed(addr, 80, true, now) {
+			t.Errorf("AddressAllowed(%s, viaDomain=true) = true, want false", raw)
+		}
+	}
+	// Zoned IPv6 address must still honor explicit CIDR deny rules.
+	p := Policy{Rules: []Rule{
+		{CIDR: netip.MustParsePrefix("2001:db8::/32"), Action: ActionDeny, Ports: []uint16{443}},
+	}}
+	if p.AddressAllowed(netip.MustParseAddr("2001:db8::1%eth0"), 443, true, now) {
+		t.Fatal("zoned IPv6 address bypassed explicit ActionDeny CIDR rule")
 	}
 }

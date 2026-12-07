@@ -130,6 +130,38 @@
     "env": "环境变量",
     "url": "地址",
     "transport": "传输方式",
+    "deliveryMode": "连接方式",
+    "deliveryModes": {
+      "gateway": "Gateway 代理（推荐）",
+      "direct": "实例直连"
+    },
+    "deliveryBadges": {
+      "gateway": "Gateway 代理",
+      "direct": "实例直连",
+      "stdio": "stdio 本地"
+    },
+    "deliveryHelp": {
+      "gateway": "流量经平台 Gateway mTLS 代理按次鉴权并在 Gateway 内存中注入密钥，真实凭据绝不进入实例沙箱，且无需配置实例出站白名单；支持元数据级请求审计并与实例本地 stdio MCP 无缝共存。",
+      "direct": "由实例直接访问远程地址，需要确认并将远程域名加入出站白名单；引用的密钥会通过实例进程环境变量注入。"
+    },
+    "test": "测试连通性",
+    "testing": "测试中…",
+    "testOk": "Gateway 可访问 {name}（{ms} ms）",
+    "testOkDirectNote": "当前为直连模式，实例访问该服务仍受出站策略约束。",
+    "testFailed": "Gateway 探测 {name} 失败：{reason}",
+    "errorClasses": {
+      "auth": "认证被拒绝",
+      "rate_limited": "上游限流",
+      "timeout": "连接超时",
+      "upstream_unreachable": "上游不可达",
+      "upstream_http": "上游 HTTP 错误",
+      "forbidden_address": "目标地址被红线或私网策略拦截",
+      "missing_secret": "引用密钥不可用",
+      "denied": "策略拒绝",
+      "bad_request": "非法请求路径",
+      "client_aborted": "客户端中断",
+      "internal": "内部错误"
+    },
     "sseHelp": "Codex 不支持 SSE，只在 Claude Code 中生效。",
     "headers": "请求头",
     "literal": "字面值",
@@ -181,6 +213,32 @@
       "pending": "待审批",
       "missing": "未放行",
       "denied": "被拒绝"
+    }
+  },
+  "proxyAudit": {
+    "open": "代理审计",
+    "title": "{name} 的代理请求审计",
+    "description": "仅记录归属、方法、状态码、耗时与字节数等元数据；不保存任何请求/响应正文、工具参数、提示词、URL 或密钥明文。",
+    "statusFilter": "按状态筛选",
+    "allStatuses": "全部状态",
+    "refresh": "刷新",
+    "empty": "还没有经 Gateway 代理发出的请求记录。",
+    "prevPage": "上一页",
+    "nextPage": "下一页",
+    "columns": {
+      "time": "时间",
+      "instance": "实例",
+      "method": "方法",
+      "status": "结果",
+      "latency": "耗时",
+      "traffic": "入站 / 出站"
+    },
+    "statuses": {
+      "ok": "成功",
+      "denied": "已拒绝",
+      "upstream_error": "上游错误",
+      "failed": "失败",
+      "aborted": "已中止"
     }
   },
   "project": {

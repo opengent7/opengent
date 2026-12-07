@@ -461,6 +461,10 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 	}
 	creds := service.NewCredentialService(db, box)
 	llmUsage := service.NewLLMUsageService(db, logger.With("component", "llm-usage"))
+	mcpSSEKey, err := box.DeriveKey(gateway.MCPSSESecretLabel())
+	if err != nil {
+		return nil, fmt.Errorf("derive mcp sse endpoint key: %w", err)
+	}
 	proxy := &gateway.CredentialProxy{
 		Resolver: creds,
 		Renewer:  service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger),
@@ -474,6 +478,12 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		Clock: clk,
 		// 控制面发起的模型供应商连通性测试（`POST /model-providers/{id}:test`），Key 只在本进程内存中使用。
 		Providers: creds,
+		// 远程 MCP Gateway 代理与连通性测试（D-126）：仅公网直连（禁私网、回环、云元数据与环境代理），零密钥入沙箱。
+		MCPProxy:       creds,
+		MCPUsage:       creds,
+		MCPProber:      creds,
+		MCPTransport:   egress.GuardPublicTransport(nil, nil),
+		SSEEndpointKey: mcpSSEKey,
 	}
 	if cfg.ModelGateway.Enabled {
 		// 模型网关插件（M6 L，D-077）：打开 `/m/{protocol}/…`；关闭时这条路径 404。
@@ -489,8 +499,9 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			Clock: clk, Logger: logger, DigestMismatch: mg.PluginDigestMismatch,
 			// 外部后端管理请求连续被拒后的暂停：默认直到重启，cooldown 时 30 分钟后自动解除（第 172 项）。
 			ManagementLockoutCooldown: mg.ManagementLockoutCooldownDuration(),
-			// 上游与外部后端：连接时拒绝云元数据、链路本地等红线地址，不跟随重定向（与 `/p/` 相同的出站规则）。
-			Client: egress.NewGuardedClient(nil),
+			// 上游与外部后端：连接时拒绝云元数据与链路本地地址，并阻断主机名 DNS 解析到回环的 SSRF，不跟随重定向
+			// （字面量回环仅对运维或测试显式写入的同机后端放行；公共 API 保存层拒绝字面量回环，瞬态探测使用独立禁回环直连客户端）。
+			Client: egress.NewDNSNoLoopbackGuardedClient(nil),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
@@ -528,6 +539,8 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			// 有状态 continuation（Responses 的 previous_response_id，plan §5.2）：绑定保存在数据库中（多副本共用，只存响应 ID 的哈希），
 			// 继续请求只发往绑定的连接与发布版本；过期的绑定由控制面的用量清理任务删除。
 			Continuations: creds, ContinuationTTL: mg.ContinuationTTL,
+			// 路由组冷却重置的版本护栏（D-125）：Gateway 施加内存清理瞬间加 FOR SHARE 校验当前已发布版本。
+			RevisionFencer: creds,
 		}
 		logger.Info("model gateway enabled on the credential proxy")
 	}

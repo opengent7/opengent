@@ -38,12 +38,14 @@ from ._gen.models.create_break_glass_grant_request import CreateBreakGlassGrantR
 from ._gen.models.create_custom_image_request import CreateCustomImageRequest
 from ._gen.models.create_custom_image_revision_request import CreateCustomImageRevisionRequest
 from ._gen.models.create_desktop_release_request import CreateDesktopReleaseRequest
+from ._gen.models.create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
 from ._gen.models.create_instance_request import CreateInstanceRequest
 from ._gen.models.create_instance_share_request import CreateInstanceShareRequest
 from ._gen.models.create_mcp_connection_request import CreateMcpConnectionRequest
 from ._gen.models.create_mcp_server_request import CreateMcpServerRequest
 from ._gen.models.create_model_catalog_entry_request import CreateModelCatalogEntryRequest
 from ._gen.models.create_model_gateway_account_request import CreateModelGatewayAccountRequest
+from ._gen.models.create_model_gateway_policy_request import CreateModelGatewayPolicyRequest
 from ._gen.models.create_model_gateway_provider_request import CreateModelGatewayProviderRequest
 from ._gen.models.create_model_provider_request import CreateModelProviderRequest
 from ._gen.models.create_model_route_group_request import CreateModelRouteGroupRequest
@@ -78,6 +80,8 @@ from ._gen.models.desktop_channel_policy_list import DesktopChannelPolicyList
 from ._gen.models.desktop_channel_policy_update import DesktopChannelPolicyUpdate
 from ._gen.models.desktop_release import DesktopRelease
 from ._gen.models.desktop_release_list import DesktopReleaseList
+from ._gen.models.detect_model_gateway_protocols_request import DetectModelGatewayProtocolsRequest
+from ._gen.models.detect_model_gateway_protocols_response import DetectModelGatewayProtocolsResponse
 from ._gen.models.effective_lifecycle_policy import EffectiveLifecyclePolicy
 from ._gen.models.egress_block_list import EgressBlockList
 from ._gen.models.egress_preset_list import EgressPresetList
@@ -92,7 +96,10 @@ from ._gen.models.egress_rule_request_input import EgressRuleRequestInput
 from ._gen.models.egress_rule_request_list import EgressRuleRequestList
 from ._gen.models.egress_translation import EgressTranslation
 from ._gen.models.error_body import ErrorBody
+from ._gen.models.evaluate_model_gateway_policies_request import EvaluateModelGatewayPoliciesRequest
+from ._gen.models.evaluate_model_gateway_policies_response import EvaluateModelGatewayPoliciesResponse
 from ._gen.models.fetch_agent_artifacts_request import FetchAgentArtifactsRequest
+from ._gen.models.fetch_model_gateway_upstream_models_request import FetchModelGatewayUpstreamModelsRequest
 from ._gen.models.gateway_ticket import GatewayTicket
 from ._gen.models.get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
 from ._gen.models.get_custom_image_build_scan_severity import GetCustomImageBuildScanSeverity
@@ -142,6 +149,8 @@ from ._gen.models.list_instances_scope import ListInstancesScope
 from ._gen.models.list_instances_state_item import ListInstancesStateItem
 from ._gen.models.list_invitations_response_200 import ListInvitationsResponse200
 from ._gen.models.list_llm_usage_requests_status import ListLlmUsageRequestsStatus
+from ._gen.models.list_mcp_proxy_requests_status import ListMcpProxyRequestsStatus
+from ._gen.models.list_mcp_server_requests_status import ListMcpServerRequestsStatus
 from ._gen.models.list_my_api_tokens_response_200 import ListMyAPITokensResponse200
 from ._gen.models.list_my_llm_usage_requests_status import ListMyLlmUsageRequestsStatus
 from ._gen.models.list_my_sessions_response_200 import ListMySessionsResponse200
@@ -169,8 +178,10 @@ from ._gen.models.llm_usage_report import LlmUsageReport
 from ._gen.models.llm_usage_request_list import LlmUsageRequestList
 from ._gen.models.login_request import LoginRequest
 from ._gen.models.mcp_connection import McpConnection
+from ._gen.models.mcp_proxy_request_list import McpProxyRequestList
 from ._gen.models.mcp_server import McpServer
 from ._gen.models.mcp_server_list import McpServerList
+from ._gen.models.mcp_server_test_result import McpServerTestResult
 from ._gen.models.me import Me
 from ._gen.models.member_quota import MemberQuota
 from ._gen.models.model_catalog_entry import ModelCatalogEntry
@@ -191,6 +202,9 @@ from ._gen.models.model_gateway_platform_plugin import ModelGatewayPlatformPlugi
 from ._gen.models.model_gateway_platform_plugin_list import ModelGatewayPlatformPluginList
 from ._gen.models.model_gateway_plugin_dedicated_management_request import ModelGatewayPluginDedicatedManagementRequest
 from ._gen.models.model_gateway_plugin_tenant_default_request import ModelGatewayPluginTenantDefaultRequest
+from ._gen.models.model_gateway_policy import ModelGatewayPolicy
+from ._gen.models.model_gateway_policy_list import ModelGatewayPolicyList
+from ._gen.models.model_gateway_preset_list import ModelGatewayPresetList
 from ._gen.models.model_gateway_provider import ModelGatewayProvider
 from ._gen.models.model_gateway_provider_capabilities import ModelGatewayProviderCapabilities
 from ._gen.models.model_gateway_provider_deletion import ModelGatewayProviderDeletion
@@ -207,6 +221,7 @@ from ._gen.models.model_provider_list import ModelProviderList
 from ._gen.models.model_provider_settings import ModelProviderSettings
 from ._gen.models.model_provider_settings_update import ModelProviderSettingsUpdate
 from ._gen.models.model_route_group import ModelRouteGroup
+from ._gen.models.model_route_group_health import ModelRouteGroupHealth
 from ._gen.models.model_route_group_list import ModelRouteGroupList
 from ._gen.models.model_route_revision import ModelRouteRevision
 from ._gen.models.model_route_revision_list import ModelRouteRevisionList
@@ -255,6 +270,8 @@ from ._gen.models.relay_cert_renewal_list import RelayCertRenewalList
 from ._gen.models.relay_settings import RelaySettings
 from ._gen.models.render_custom_image_spec_request import RenderCustomImageSpecRequest
 from ._gen.models.render_custom_image_spec_result import RenderCustomImageSpecResult
+from ._gen.models.reset_model_route_group_cooldown_request import ResetModelRouteGroupCooldownRequest
+from ._gen.models.reset_model_route_group_cooldown_response import ResetModelRouteGroupCooldownResponse
 from ._gen.models.restore_instance_request import RestoreInstanceRequest
 from ._gen.models.rotate_model_virtual_key_request import RotateModelVirtualKeyRequest
 from ._gen.models.runtime_rollout import RuntimeRollout
@@ -320,12 +337,15 @@ from ._gen.models.transfer_instance_request import TransferInstanceRequest
 from ._gen.models.update_agent_plugin_request import UpdateAgentPluginRequest
 from ._gen.models.update_agent_request import UpdateAgentRequest
 from ._gen.models.update_custom_image_request import UpdateCustomImageRequest
+from ._gen.models.update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
 from ._gen.models.update_instance_request import UpdateInstanceRequest
+from ._gen.models.update_mcp_server_config_request import UpdateMcpServerConfigRequest
 from ._gen.models.update_mcp_server_request import UpdateMcpServerRequest
 from ._gen.models.update_me_request import UpdateMeRequest
 from ._gen.models.update_member_request import UpdateMemberRequest
 from ._gen.models.update_model_catalog_entry_request import UpdateModelCatalogEntryRequest
 from ._gen.models.update_model_gateway_account_request import UpdateModelGatewayAccountRequest
+from ._gen.models.update_model_gateway_policy_request import UpdateModelGatewayPolicyRequest
 from ._gen.models.update_model_gateway_provider_request import UpdateModelGatewayProviderRequest
 from ._gen.models.update_model_provider_request import UpdateModelProviderRequest
 from ._gen.models.update_model_route_group_request import UpdateModelRouteGroupRequest
@@ -898,6 +918,10 @@ from ._gen.api.mcp_servers.allow_mcp_server_egress import (
     sync_detailed as _allow_mcp_server_egress_sync,
     asyncio_detailed as _allow_mcp_server_egress_async,
 )
+from ._gen.api.mcp_servers.create_gateway_mcp_server import (
+    sync_detailed as _create_gateway_mcp_server_sync,
+    asyncio_detailed as _create_gateway_mcp_server_async,
+)
 from ._gen.api.mcp_servers.create_mcp_server import (
     sync_detailed as _create_mcp_server_sync,
     asyncio_detailed as _create_mcp_server_async,
@@ -914,13 +938,33 @@ from ._gen.api.mcp_servers.get_mcp_server_egress import (
     sync_detailed as _get_mcp_server_egress_sync,
     asyncio_detailed as _get_mcp_server_egress_async,
 )
+from ._gen.api.mcp_servers.list_mcp_proxy_requests import (
+    sync_detailed as _list_mcp_proxy_requests_sync,
+    asyncio_detailed as _list_mcp_proxy_requests_async,
+)
+from ._gen.api.mcp_servers.list_mcp_server_requests import (
+    sync_detailed as _list_mcp_server_requests_sync,
+    asyncio_detailed as _list_mcp_server_requests_async,
+)
 from ._gen.api.mcp_servers.list_mcp_servers import (
     sync_detailed as _list_mcp_servers_sync,
     asyncio_detailed as _list_mcp_servers_async,
 )
+from ._gen.api.mcp_servers.test_mcp_server import (
+    sync_detailed as _test_mcp_server_sync,
+    asyncio_detailed as _test_mcp_server_async,
+)
+from ._gen.api.mcp_servers.update_gateway_mcp_server import (
+    sync_detailed as _update_gateway_mcp_server_sync,
+    asyncio_detailed as _update_gateway_mcp_server_async,
+)
 from ._gen.api.mcp_servers.update_mcp_server import (
     sync_detailed as _update_mcp_server_sync,
     asyncio_detailed as _update_mcp_server_async,
+)
+from ._gen.api.mcp_servers.update_mcp_server_config import (
+    sync_detailed as _update_mcp_server_config_sync,
+    asyncio_detailed as _update_mcp_server_config_async,
 )
 from ._gen.api.me.change_my_password import (
     sync_detailed as _change_my_password_sync,
@@ -1012,6 +1056,14 @@ from ._gen.api.model_gateway.delete_model_gateway_provider import (
     sync_detailed as _delete_model_gateway_provider_sync,
     asyncio_detailed as _delete_model_gateway_provider_async,
 )
+from ._gen.api.model_gateway.detect_model_gateway_protocols import (
+    sync_detailed as _detect_model_gateway_protocols_sync,
+    asyncio_detailed as _detect_model_gateway_protocols_async,
+)
+from ._gen.api.model_gateway.fetch_model_gateway_upstream_models import (
+    sync_detailed as _fetch_model_gateway_upstream_models_sync,
+    asyncio_detailed as _fetch_model_gateway_upstream_models_async,
+)
 from ._gen.api.model_gateway.get_model_catalog_entry import (
     sync_detailed as _get_model_catalog_entry_sync,
     asyncio_detailed as _get_model_catalog_entry_async,
@@ -1067,6 +1119,10 @@ from ._gen.api.model_gateway.list_model_catalog_entries import (
 from ._gen.api.model_gateway.list_model_gateway_accounts import (
     sync_detailed as _list_model_gateway_accounts_sync,
     asyncio_detailed as _list_model_gateway_accounts_async,
+)
+from ._gen.api.model_gateway.list_model_gateway_presets import (
+    sync_detailed as _list_model_gateway_presets_sync,
+    asyncio_detailed as _list_model_gateway_presets_async,
 )
 from ._gen.api.model_gateway.list_model_gateway_provider_operations import (
     sync_detailed as _list_model_gateway_provider_operations_sync,
@@ -1140,6 +1196,30 @@ from ._gen.api.model_gateway_plugins.set_model_gateway_plugin_tenant_default imp
     sync_detailed as _set_model_gateway_plugin_tenant_default_sync,
     asyncio_detailed as _set_model_gateway_plugin_tenant_default_async,
 )
+from ._gen.api.model_gateway_policies.create_model_gateway_policy import (
+    sync_detailed as _create_model_gateway_policy_sync,
+    asyncio_detailed as _create_model_gateway_policy_async,
+)
+from ._gen.api.model_gateway_policies.delete_model_gateway_policy import (
+    sync_detailed as _delete_model_gateway_policy_sync,
+    asyncio_detailed as _delete_model_gateway_policy_async,
+)
+from ._gen.api.model_gateway_policies.evaluate_model_gateway_policies import (
+    sync_detailed as _evaluate_model_gateway_policies_sync,
+    asyncio_detailed as _evaluate_model_gateway_policies_async,
+)
+from ._gen.api.model_gateway_policies.get_model_gateway_policy import (
+    sync_detailed as _get_model_gateway_policy_sync,
+    asyncio_detailed as _get_model_gateway_policy_async,
+)
+from ._gen.api.model_gateway_policies.list_model_gateway_policies import (
+    sync_detailed as _list_model_gateway_policies_sync,
+    asyncio_detailed as _list_model_gateway_policies_async,
+)
+from ._gen.api.model_gateway_policies.update_model_gateway_policy import (
+    sync_detailed as _update_model_gateway_policy_sync,
+    asyncio_detailed as _update_model_gateway_policy_async,
+)
 from ._gen.api.model_providers.create_model_provider import (
     sync_detailed as _create_model_provider_sync,
     asyncio_detailed as _create_model_provider_async,
@@ -1184,6 +1264,10 @@ from ._gen.api.model_route_groups.get_model_route_group import (
     sync_detailed as _get_model_route_group_sync,
     asyncio_detailed as _get_model_route_group_async,
 )
+from ._gen.api.model_route_groups.get_model_route_group_health import (
+    sync_detailed as _get_model_route_group_health_sync,
+    asyncio_detailed as _get_model_route_group_health_async,
+)
 from ._gen.api.model_route_groups.get_model_route_group_revision import (
     sync_detailed as _get_model_route_group_revision_sync,
     asyncio_detailed as _get_model_route_group_revision_async,
@@ -1199,6 +1283,10 @@ from ._gen.api.model_route_groups.list_model_route_groups import (
 from ._gen.api.model_route_groups.publish_model_route_group import (
     sync_detailed as _publish_model_route_group_sync,
     asyncio_detailed as _publish_model_route_group_async,
+)
+from ._gen.api.model_route_groups.reset_model_route_group_cooldown import (
+    sync_detailed as _reset_model_route_group_cooldown_sync,
+    asyncio_detailed as _reset_model_route_group_cooldown_async,
 )
 from ._gen.api.model_route_groups.update_model_route_group import (
     sync_detailed as _update_model_route_group_sync,
@@ -1767,6 +1855,7 @@ class _Resources:
         self.members = MembersResource(self)  # type: ignore[arg-type]
         self.model_gateway = ModelGatewayResource(self)  # type: ignore[arg-type]
         self.model_gateway_plugins = ModelGatewayPluginsResource(self)  # type: ignore[arg-type]
+        self.model_gateway_policies = ModelGatewayPoliciesResource(self)  # type: ignore[arg-type]
         self.model_providers = ModelProvidersResource(self)  # type: ignore[arg-type]
         self.model_route_groups = ModelRouteGroupsResource(self)  # type: ignore[arg-type]
         self.model_virtual_keys = ModelVirtualKeysResource(self)  # type: ignore[arg-type]
@@ -1813,7 +1902,7 @@ class AgentPluginsResource:
         plugin: str,
         version: str,
         *,
-        body: ApproveAgentPluginVersionRequest,
+        body: Union[Unset, ApproveAgentPluginVersionRequest] = UNSET,
         idempotency_key: Union[Unset, str] = UNSET,
     ) -> AgentPlugin:
         """approveAgentPluginVersion（POST /agent-plugins/{plugin}/versions/{version}:approve）。"""
@@ -1822,7 +1911,7 @@ class AgentPluginsResource:
                 plugin,
                 version,
                 client=self._c._raw,
-                body=body,
+                body=ApproveAgentPluginVersionRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -1929,11 +2018,22 @@ class AgentsResource:
         return _ok(_deprecate_agent_version_sync(agent, version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def fetch_artifacts(
-        self, agent: str, version: str, *, body: FetchAgentArtifactsRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        agent: str,
+        version: str,
+        *,
+        body: Union[Unset, FetchAgentArtifactsRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> AgentVersion:
         """fetchAgentArtifacts（POST /agents/{agent}/versions/{version}:fetch）。"""
         return _ok(
-            _fetch_agent_artifacts_sync(agent, version, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+            _fetch_agent_artifacts_sync(
+                agent,
+                version,
+                client=self._c._raw,
+                body=FetchAgentArtifactsRequest() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
         )  # type: ignore[return-value]
 
     def get(self, agent: str) -> AgentDefinition:
@@ -2102,13 +2202,29 @@ class AuthResource:
         """login（POST /auth/login）。"""
         return _ok(_login_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
 
-    def logout(self, *, body: RefreshRequest, field_host_og_refresh: Union[Unset, str] = UNSET) -> None:
+    def logout(
+        self, *, body: Union[Unset, RefreshRequest] = UNSET, field_host_og_refresh: Union[Unset, str] = UNSET
+    ) -> None:
         """logout（POST /auth/logout）。"""
-        return _ok(_logout_sync(client=self._c._raw, body=body, field_host_og_refresh=field_host_og_refresh))  # type: ignore[return-value]
+        return _ok(
+            _logout_sync(
+                client=self._c._raw,
+                body=RefreshRequest() if isinstance(body, Unset) else body,
+                field_host_og_refresh=field_host_og_refresh,
+            )
+        )  # type: ignore[return-value]
 
-    def refresh_token(self, *, body: RefreshRequest, field_host_og_refresh: Union[Unset, str] = UNSET) -> TokenResponse:
+    def refresh_token(
+        self, *, body: Union[Unset, RefreshRequest] = UNSET, field_host_og_refresh: Union[Unset, str] = UNSET
+    ) -> TokenResponse:
         """refreshToken（POST /auth/refresh）。"""
-        return _ok(_refresh_token_sync(client=self._c._raw, body=body, field_host_og_refresh=field_host_og_refresh))  # type: ignore[return-value]
+        return _ok(
+            _refresh_token_sync(
+                client=self._c._raw,
+                body=RefreshRequest() if isinstance(body, Unset) else body,
+                field_host_og_refresh=field_host_og_refresh,
+            )
+        )  # type: ignore[return-value]
 
     def signup(self, *, body: SignupRequest) -> None:
         """signup（POST /auth/signup）。"""
@@ -2306,14 +2422,18 @@ class CustomImagesResource:
         )  # type: ignore[return-value]
 
     def build(
-        self, custom_image: str, *, body: BuildCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        custom_image: str,
+        *,
+        body: Union[Unset, BuildCustomImageRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> CustomImageBuild:
         """buildCustomImage（POST /custom-images/{custom_image}:build）。"""
         return _ok(
             _build_custom_image_sync(
                 custom_image,
                 client=self._c._raw,
-                body=body,
+                body=BuildCustomImageRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -2653,14 +2773,18 @@ class EgressResource:
         self._c = c
 
     def approve_rule_request(
-        self, egress_request: str, *, body: EgressRuleApproval, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        egress_request: str,
+        *,
+        body: Union[Unset, EgressRuleApproval] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> EgressRuleRequest:
         """approveEgressRuleRequest（POST /egress-rule-requests/{egress_request}:approve）。"""
         return _ok(
             _approve_egress_rule_request_sync(
                 egress_request,
                 client=self._c._raw,
-                body=body,
+                body=EgressRuleApproval() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -2885,11 +3009,16 @@ class InstancesResource:
             _create_gateway_ticket_sync(instance, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
         )  # type: ignore[return-value]
 
-    def create_mcp_connection(self, instance: str, *, body: CreateMcpConnectionRequest) -> McpConnection:
+    def create_mcp_connection(
+        self, instance: str, *, body: Union[Unset, CreateMcpConnectionRequest] = UNSET
+    ) -> McpConnection:
         """createMcpConnection（POST /instances/{instance}:mcp-connection）。"""
         return _ok(
             _create_mcp_connection_sync(
-                instance, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+                instance,
+                client=self._c._raw,
+                body=CreateMcpConnectionRequest() if isinstance(body, Unset) else body,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -3046,14 +3175,18 @@ class InstancesResource:
         )  # type: ignore[return-value]
 
     def rebuild(
-        self, instance: str, *, body: RebuildInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, RebuildInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> InstanceOperation:
         """rebuildInstance（POST /instances/{instance}:rebuild）。"""
         return _ok(
             _rebuild_instance_sync(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=RebuildInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -3071,14 +3204,18 @@ class InstancesResource:
         )  # type: ignore[return-value]
 
     def restore(
-        self, instance: str, *, body: RestoreInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, RestoreInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> InstanceOperation:
         """restoreInstance（POST /instances/{instance}:restore）。"""
         return _ok(
             _restore_instance_sync(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=RestoreInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -3206,14 +3343,18 @@ class InstancesResource:
         )  # type: ignore[return-value]
 
     def upgrade(
-        self, instance: str, *, body: UpgradeInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, UpgradeInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> UpgradeInstanceResponse:
         """upgradeInstance（POST /instances/{instance}:upgrade）。"""
         return _ok(
             _upgrade_instance_sync(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=UpgradeInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -3501,6 +3642,19 @@ class McpServersResource:
             )
         )  # type: ignore[return-value]
 
+    def create_gateway(
+        self, *, body: CreateGatewayMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
+        """createGatewayMcpServer（POST /mcp-proxy/servers）。"""
+        return _ok(
+            _create_gateway_mcp_server_sync(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     def delete(self, mcp_server: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
         """deleteMcpServer（DELETE /mcp-servers/{mcp_server}）。"""
         return _ok(
@@ -3530,12 +3684,93 @@ class McpServersResource:
             )
         )  # type: ignore[return-value]
 
+    def list_mcp_proxy_requests(
+        self,
+        *,
+        mcp_server_id: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListMcpProxyRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> McpProxyRequestList:
+        """listMcpProxyRequests（GET /mcp-proxy/requests）。"""
+        return _ok(
+            _list_mcp_proxy_requests_sync(
+                client=self._c._raw,
+                mcp_server_id=mcp_server_id,
+                project_id=project_id,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_requests(
+        self,
+        mcp_server: str,
+        *,
+        status: Union[Unset, ListMcpServerRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> McpProxyRequestList:
+        """listMcpServerRequests（GET /mcp-servers/{mcp_server}/requests）。"""
+        return _ok(
+            _list_mcp_server_requests_sync(
+                mcp_server,
+                client=self._c._raw,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def test(self, mcp_server: str, *, idempotency_key: Union[Unset, str] = UNSET) -> McpServerTestResult:
+        """testMcpServer（POST /mcp-servers/{mcp_server}:test）。"""
+        return _ok(
+            _test_mcp_server_sync(
+                mcp_server,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     def update(
         self, mcp_server: str, *, body: UpdateMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> McpServer:
         """updateMcpServer（PATCH /mcp-servers/{mcp_server}）。"""
         return _ok(
             _update_mcp_server_sync(
+                mcp_server,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_config(
+        self, mcp_server: str, *, body: UpdateMcpServerConfigRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
+        """updateMcpServerConfig（PATCH /mcp-servers/{mcp_server}/config）。"""
+        return _ok(
+            _update_mcp_server_config_sync(
+                mcp_server,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_gateway(
+        self, mcp_server: str, *, body: UpdateGatewayMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
+        """updateGatewayMcpServer（PATCH /mcp-proxy/servers/{mcp_server}）。"""
+        return _ok(
+            _update_gateway_mcp_server_sync(
                 mcp_server,
                 client=self._c._raw,
                 body=body,
@@ -3759,6 +3994,22 @@ class ModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    def detect_protocols(self, *, body: DetectModelGatewayProtocolsRequest) -> DetectModelGatewayProtocolsResponse:
+        """detectModelGatewayProtocols（POST /model-gateway/providers:detect-protocols）。"""
+        return _ok(
+            _detect_model_gateway_protocols_sync(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def fetch_upstream_models(self, *, body: FetchModelGatewayUpstreamModelsRequest) -> ModelGatewayUpstreamModelList:
+        """fetchModelGatewayUpstreamModels（POST /model-gateway/providers:fetch-models）。"""
+        return _ok(
+            _fetch_model_gateway_upstream_models_sync(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def get_account(self, provider: str, account: str) -> ModelGatewayAccount:
         """getModelGatewayAccount（GET /model-gateway/providers/{provider}/accounts/{account}）。"""
         return _ok(
@@ -3897,6 +4148,10 @@ class ModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    def list_presets(self) -> ModelGatewayPresetList:
+        """listModelGatewayPresets（GET /model-gateway/presets）。"""
+        return _ok(_list_model_gateway_presets_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
     def list_provider_operations(
         self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelGatewayOperationList:
@@ -3946,14 +4201,18 @@ class ModelGatewayResource:
         )  # type: ignore[return-value]
 
     def sync_provider_backend_costs(
-        self, provider: str, *, body: SyncBackendCostsRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        provider: str,
+        *,
+        body: Union[Unset, SyncBackendCostsRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> ModelGatewayBackendCostSync:
         """syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。"""
         return _ok(
             _sync_model_gateway_provider_backend_costs_sync(
                 provider,
                 client=self._c._raw,
-                body=body,
+                body=SyncBackendCostsRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -4103,6 +4362,75 @@ class ModelGatewayPluginsResource:
         )  # type: ignore[return-value]
 
 
+class ModelGatewayPoliciesResource:
+    """modelGatewayPolicies 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def create(
+        self, *, body: CreateModelGatewayPolicyRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicy:
+        """createModelGatewayPolicy（POST /model-gateway/policies）。"""
+        return _ok(
+            _create_model_gateway_policy_sync(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def delete(self, policy: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteModelGatewayPolicy（DELETE /model-gateway/policies/{policy}）。"""
+        return _ok(
+            _delete_model_gateway_policy_sync(
+                policy, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def evaluate(self, *, body: EvaluateModelGatewayPoliciesRequest) -> EvaluateModelGatewayPoliciesResponse:
+        """evaluateModelGatewayPolicies（POST /model-gateway/policies:evaluate）。"""
+        return _ok(
+            _evaluate_model_gateway_policies_sync(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def get(self, policy: str) -> ModelGatewayPolicy:
+        """getModelGatewayPolicy（GET /model-gateway/policies/{policy}）。"""
+        return _ok(
+            _get_model_gateway_policy_sync(policy, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    def list(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicyList:
+        """listModelGatewayPolicies（GET /model-gateway/policies）。"""
+        return _ok(
+            _list_model_gateway_policies_sync(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update(
+        self, policy: str, *, body: UpdateModelGatewayPolicyRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicy:
+        """updateModelGatewayPolicy（PATCH /model-gateway/policies/{policy}）。"""
+        return _ok(
+            _update_model_gateway_policy_sync(
+                policy,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
 class ModelProvidersResource:
     """modelProviders 命名空间。"""
 
@@ -4218,6 +4546,14 @@ class ModelRouteGroupsResource:
             _get_model_route_group_sync(route_group, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
         )  # type: ignore[return-value]
 
+    def get_health(self, route_group: str) -> ModelRouteGroupHealth:
+        """getModelRouteGroupHealth（GET /model-route-groups/{route_group}/health）。"""
+        return _ok(
+            _get_model_route_group_health_sync(
+                route_group, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     def get_revision(self, route_group: str, revision: str) -> ModelRouteRevision:
         """getModelRouteGroupRevision（GET /model-route-groups/{route_group}/revisions/{revision}）。"""
         return _ok(
@@ -4260,6 +4596,24 @@ class ModelRouteGroupsResource:
                 route_group,
                 client=self._c._raw,
                 body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def reset_cooldown(
+        self,
+        route_group: str,
+        *,
+        body: Union[Unset, ResetModelRouteGroupCooldownRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> ResetModelRouteGroupCooldownResponse:
+        """resetModelRouteGroupCooldown（POST /model-route-groups/{route_group}:reset-cooldown）。"""
+        return _ok(
+            _reset_model_route_group_cooldown_sync(
+                route_group,
+                client=self._c._raw,
+                body=ResetModelRouteGroupCooldownRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -4349,10 +4703,17 @@ class ModelVirtualKeysResource:
             )
         )  # type: ignore[return-value]
 
-    def rotate_my_model_key(self, key: str, *, body: RotateModelVirtualKeyRequest) -> CreatedModelVirtualKey:
+    def rotate_my_model_key(
+        self, key: str, *, body: Union[Unset, RotateModelVirtualKeyRequest] = UNSET
+    ) -> CreatedModelVirtualKey:
         """rotateMyModelKey（POST /me/model-keys/{key}:rotate）。"""
         return _ok(
-            _rotate_my_model_key_sync(key, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value())
+            _rotate_my_model_key_sync(
+                key,
+                client=self._c._raw,
+                body=RotateModelVirtualKeyRequest() if isinstance(body, Unset) else body,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
         )  # type: ignore[return-value]
 
 
@@ -4922,11 +5283,20 @@ class RuntimesResource:
         return _ok(_resume_runtime_rollout_sync(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def set_default(
-        self, runtime_version: str, *, body: RuntimeVerificationOverride, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        runtime_version: str,
+        *,
+        body: Union[Unset, RuntimeVerificationOverride] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> RuntimeVersion:
         """setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。"""
         return _ok(
-            _set_default_runtime_sync(runtime_version, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+            _set_default_runtime_sync(
+                runtime_version,
+                client=self._c._raw,
+                body=RuntimeVerificationOverride() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
         )  # type: ignore[return-value]
 
     def verify(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVerification:
@@ -5491,9 +5861,18 @@ class TenantsResource:
         """restoreTenant（POST /tenants/{tenant}:restore）。"""
         return _ok(_restore_tenant_sync(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
-    def resume(self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
+    def resume(
+        self, tenant: str, *, body: Union[Unset, TenantStatusChange] = UNSET, idempotency_key: Union[Unset, str] = UNSET
+    ) -> Tenant:
         """resumeTenant（POST /tenants/{tenant}:resume）。"""
-        return _ok(_resume_tenant_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(
+            _resume_tenant_sync(
+                tenant,
+                client=self._c._raw,
+                body=TenantStatusChange() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
 
     def set_image_policy(
         self, tenant: str, *, body: TenantImagePolicy, idempotency_key: Union[Unset, str] = UNSET
@@ -5517,9 +5896,18 @@ class TenantsResource:
             _set_tenant_security_policy_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
-    def suspend(self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
+    def suspend(
+        self, tenant: str, *, body: Union[Unset, TenantStatusChange] = UNSET, idempotency_key: Union[Unset, str] = UNSET
+    ) -> Tenant:
         """suspendTenant（POST /tenants/{tenant}:suspend）。"""
-        return _ok(_suspend_tenant_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(
+            _suspend_tenant_sync(
+                tenant,
+                client=self._c._raw,
+                body=TenantStatusChange() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
 
     def test_sso(self, tenant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> SSOTestResult:
         """testTenantSSO（POST /tenants/{tenant}/sso:test）。"""
@@ -5602,6 +5990,7 @@ class _AsyncResources:
         self.members = AsyncMembersResource(self)  # type: ignore[arg-type]
         self.model_gateway = AsyncModelGatewayResource(self)  # type: ignore[arg-type]
         self.model_gateway_plugins = AsyncModelGatewayPluginsResource(self)  # type: ignore[arg-type]
+        self.model_gateway_policies = AsyncModelGatewayPoliciesResource(self)  # type: ignore[arg-type]
         self.model_providers = AsyncModelProvidersResource(self)  # type: ignore[arg-type]
         self.model_route_groups = AsyncModelRouteGroupsResource(self)  # type: ignore[arg-type]
         self.model_virtual_keys = AsyncModelVirtualKeysResource(self)  # type: ignore[arg-type]
@@ -5648,7 +6037,7 @@ class AsyncAgentPluginsResource:
         plugin: str,
         version: str,
         *,
-        body: ApproveAgentPluginVersionRequest,
+        body: Union[Unset, ApproveAgentPluginVersionRequest] = UNSET,
         idempotency_key: Union[Unset, str] = UNSET,
     ) -> AgentPlugin:
         """approveAgentPluginVersion（POST /agent-plugins/{plugin}/versions/{version}:approve）。"""
@@ -5657,7 +6046,7 @@ class AsyncAgentPluginsResource:
                 plugin,
                 version,
                 client=self._c._raw,
-                body=body,
+                body=ApproveAgentPluginVersionRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -5776,12 +6165,21 @@ class AsyncAgentsResource:
         )  # type: ignore[return-value]
 
     async def fetch_artifacts(
-        self, agent: str, version: str, *, body: FetchAgentArtifactsRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        agent: str,
+        version: str,
+        *,
+        body: Union[Unset, FetchAgentArtifactsRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> AgentVersion:
         """fetchAgentArtifacts（POST /agents/{agent}/versions/{version}:fetch）。"""
         return _ok(
             await _fetch_agent_artifacts_async(
-                agent, version, client=self._c._raw, body=body, idempotency_key=idempotency_key
+                agent,
+                version,
+                client=self._c._raw,
+                body=FetchAgentArtifactsRequest() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
             )
         )  # type: ignore[return-value]
 
@@ -5959,16 +6357,28 @@ class AsyncAuthResource:
         """login（POST /auth/login）。"""
         return _ok(await _login_async(client=self._c._raw, body=body))  # type: ignore[return-value]
 
-    async def logout(self, *, body: RefreshRequest, field_host_og_refresh: Union[Unset, str] = UNSET) -> None:
+    async def logout(
+        self, *, body: Union[Unset, RefreshRequest] = UNSET, field_host_og_refresh: Union[Unset, str] = UNSET
+    ) -> None:
         """logout（POST /auth/logout）。"""
-        return _ok(await _logout_async(client=self._c._raw, body=body, field_host_og_refresh=field_host_og_refresh))  # type: ignore[return-value]
+        return _ok(
+            await _logout_async(
+                client=self._c._raw,
+                body=RefreshRequest() if isinstance(body, Unset) else body,
+                field_host_og_refresh=field_host_og_refresh,
+            )
+        )  # type: ignore[return-value]
 
     async def refresh_token(
-        self, *, body: RefreshRequest, field_host_og_refresh: Union[Unset, str] = UNSET
+        self, *, body: Union[Unset, RefreshRequest] = UNSET, field_host_og_refresh: Union[Unset, str] = UNSET
     ) -> TokenResponse:
         """refreshToken（POST /auth/refresh）。"""
         return _ok(
-            await _refresh_token_async(client=self._c._raw, body=body, field_host_og_refresh=field_host_og_refresh)
+            await _refresh_token_async(
+                client=self._c._raw,
+                body=RefreshRequest() if isinstance(body, Unset) else body,
+                field_host_og_refresh=field_host_og_refresh,
+            )
         )  # type: ignore[return-value]
 
     async def signup(self, *, body: SignupRequest) -> None:
@@ -6177,14 +6587,18 @@ class AsyncCustomImagesResource:
         )  # type: ignore[return-value]
 
     async def build(
-        self, custom_image: str, *, body: BuildCustomImageRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        custom_image: str,
+        *,
+        body: Union[Unset, BuildCustomImageRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> CustomImageBuild:
         """buildCustomImage（POST /custom-images/{custom_image}:build）。"""
         return _ok(
             await _build_custom_image_async(
                 custom_image,
                 client=self._c._raw,
-                body=body,
+                body=BuildCustomImageRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -6528,14 +6942,18 @@ class AsyncEgressResource:
         self._c = c
 
     async def approve_rule_request(
-        self, egress_request: str, *, body: EgressRuleApproval, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        egress_request: str,
+        *,
+        body: Union[Unset, EgressRuleApproval] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> EgressRuleRequest:
         """approveEgressRuleRequest（POST /egress-rule-requests/{egress_request}:approve）。"""
         return _ok(
             await _approve_egress_rule_request_async(
                 egress_request,
                 client=self._c._raw,
-                body=body,
+                body=EgressRuleApproval() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -6766,11 +7184,16 @@ class AsyncInstancesResource:
             )
         )  # type: ignore[return-value]
 
-    async def create_mcp_connection(self, instance: str, *, body: CreateMcpConnectionRequest) -> McpConnection:
+    async def create_mcp_connection(
+        self, instance: str, *, body: Union[Unset, CreateMcpConnectionRequest] = UNSET
+    ) -> McpConnection:
         """createMcpConnection（POST /instances/{instance}:mcp-connection）。"""
         return _ok(
             await _create_mcp_connection_async(
-                instance, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+                instance,
+                client=self._c._raw,
+                body=CreateMcpConnectionRequest() if isinstance(body, Unset) else body,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -6933,14 +7356,18 @@ class AsyncInstancesResource:
         )  # type: ignore[return-value]
 
     async def rebuild(
-        self, instance: str, *, body: RebuildInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, RebuildInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> InstanceOperation:
         """rebuildInstance（POST /instances/{instance}:rebuild）。"""
         return _ok(
             await _rebuild_instance_async(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=RebuildInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -6958,14 +7385,18 @@ class AsyncInstancesResource:
         )  # type: ignore[return-value]
 
     async def restore(
-        self, instance: str, *, body: RestoreInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, RestoreInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> InstanceOperation:
         """restoreInstance（POST /instances/{instance}:restore）。"""
         return _ok(
             await _restore_instance_async(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=RestoreInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -7093,14 +7524,18 @@ class AsyncInstancesResource:
         )  # type: ignore[return-value]
 
     async def upgrade(
-        self, instance: str, *, body: UpgradeInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        instance: str,
+        *,
+        body: Union[Unset, UpgradeInstanceRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> UpgradeInstanceResponse:
         """upgradeInstance（POST /instances/{instance}:upgrade）。"""
         return _ok(
             await _upgrade_instance_async(
                 instance,
                 client=self._c._raw,
-                body=body,
+                body=UpgradeInstanceRequest() if isinstance(body, Unset) else body,
                 x_open_gent_tenant=self._c._tenant_value(),
                 idempotency_key=idempotency_key,
             )
@@ -7394,6 +7829,19 @@ class AsyncMcpServersResource:
             )
         )  # type: ignore[return-value]
 
+    async def create_gateway(
+        self, *, body: CreateGatewayMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
+        """createGatewayMcpServer（POST /mcp-proxy/servers）。"""
+        return _ok(
+            await _create_gateway_mcp_server_async(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def delete(self, mcp_server: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
         """deleteMcpServer（DELETE /mcp-servers/{mcp_server}）。"""
         return _ok(
@@ -7427,12 +7875,93 @@ class AsyncMcpServersResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_mcp_proxy_requests(
+        self,
+        *,
+        mcp_server_id: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+        status: Union[Unset, ListMcpProxyRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> McpProxyRequestList:
+        """listMcpProxyRequests（GET /mcp-proxy/requests）。"""
+        return _ok(
+            await _list_mcp_proxy_requests_async(
+                client=self._c._raw,
+                mcp_server_id=mcp_server_id,
+                project_id=project_id,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def list_requests(
+        self,
+        mcp_server: str,
+        *,
+        status: Union[Unset, ListMcpServerRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> McpProxyRequestList:
+        """listMcpServerRequests（GET /mcp-servers/{mcp_server}/requests）。"""
+        return _ok(
+            await _list_mcp_server_requests_async(
+                mcp_server,
+                client=self._c._raw,
+                status=status,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def test(self, mcp_server: str, *, idempotency_key: Union[Unset, str] = UNSET) -> McpServerTestResult:
+        """testMcpServer（POST /mcp-servers/{mcp_server}:test）。"""
+        return _ok(
+            await _test_mcp_server_async(
+                mcp_server,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def update(
         self, mcp_server: str, *, body: UpdateMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
     ) -> McpServer:
         """updateMcpServer（PATCH /mcp-servers/{mcp_server}）。"""
         return _ok(
             await _update_mcp_server_async(
+                mcp_server,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update_config(
+        self, mcp_server: str, *, body: UpdateMcpServerConfigRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
+        """updateMcpServerConfig（PATCH /mcp-servers/{mcp_server}/config）。"""
+        return _ok(
+            await _update_mcp_server_config_async(
+                mcp_server,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update_gateway(
+        self, mcp_server: str, *, body: UpdateGatewayMcpServerRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> McpServer:
+        """updateGatewayMcpServer（PATCH /mcp-proxy/servers/{mcp_server}）。"""
+        return _ok(
+            await _update_gateway_mcp_server_async(
                 mcp_server,
                 client=self._c._raw,
                 body=body,
@@ -7670,6 +8199,26 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def detect_protocols(
+        self, *, body: DetectModelGatewayProtocolsRequest
+    ) -> DetectModelGatewayProtocolsResponse:
+        """detectModelGatewayProtocols（POST /model-gateway/providers:detect-protocols）。"""
+        return _ok(
+            await _detect_model_gateway_protocols_async(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def fetch_upstream_models(
+        self, *, body: FetchModelGatewayUpstreamModelsRequest
+    ) -> ModelGatewayUpstreamModelList:
+        """fetchModelGatewayUpstreamModels（POST /model-gateway/providers:fetch-models）。"""
+        return _ok(
+            await _fetch_model_gateway_upstream_models_async(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_account(self, provider: str, account: str) -> ModelGatewayAccount:
         """getModelGatewayAccount（GET /model-gateway/providers/{provider}/accounts/{account}）。"""
         return _ok(
@@ -7810,6 +8359,12 @@ class AsyncModelGatewayResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_presets(self) -> ModelGatewayPresetList:
+        """listModelGatewayPresets（GET /model-gateway/presets）。"""
+        return _ok(
+            await _list_model_gateway_presets_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
     async def list_provider_operations(
         self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> ModelGatewayOperationList:
@@ -7859,14 +8414,18 @@ class AsyncModelGatewayResource:
         )  # type: ignore[return-value]
 
     async def sync_provider_backend_costs(
-        self, provider: str, *, body: SyncBackendCostsRequest, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        provider: str,
+        *,
+        body: Union[Unset, SyncBackendCostsRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> ModelGatewayBackendCostSync:
         """syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。"""
         return _ok(
             await _sync_model_gateway_provider_backend_costs_async(
                 provider,
                 client=self._c._raw,
-                body=body,
+                body=SyncBackendCostsRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -8020,6 +8579,77 @@ class AsyncModelGatewayPluginsResource:
         )  # type: ignore[return-value]
 
 
+class AsyncModelGatewayPoliciesResource:
+    """modelGatewayPolicies 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def create(
+        self, *, body: CreateModelGatewayPolicyRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicy:
+        """createModelGatewayPolicy（POST /model-gateway/policies）。"""
+        return _ok(
+            await _create_model_gateway_policy_async(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def delete(self, policy: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteModelGatewayPolicy（DELETE /model-gateway/policies/{policy}）。"""
+        return _ok(
+            await _delete_model_gateway_policy_async(
+                policy, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def evaluate(self, *, body: EvaluateModelGatewayPoliciesRequest) -> EvaluateModelGatewayPoliciesResponse:
+        """evaluateModelGatewayPolicies（POST /model-gateway/policies:evaluate）。"""
+        return _ok(
+            await _evaluate_model_gateway_policies_async(
+                client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def get(self, policy: str) -> ModelGatewayPolicy:
+        """getModelGatewayPolicy（GET /model-gateway/policies/{policy}）。"""
+        return _ok(
+            await _get_model_gateway_policy_async(
+                policy, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def list(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicyList:
+        """listModelGatewayPolicies（GET /model-gateway/policies）。"""
+        return _ok(
+            await _list_model_gateway_policies_async(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update(
+        self, policy: str, *, body: UpdateModelGatewayPolicyRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayPolicy:
+        """updateModelGatewayPolicy（PATCH /model-gateway/policies/{policy}）。"""
+        return _ok(
+            await _update_model_gateway_policy_async(
+                policy,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
 class AsyncModelProvidersResource:
     """modelProviders 命名空间。"""
 
@@ -8145,6 +8775,14 @@ class AsyncModelRouteGroupsResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_health(self, route_group: str) -> ModelRouteGroupHealth:
+        """getModelRouteGroupHealth（GET /model-route-groups/{route_group}/health）。"""
+        return _ok(
+            await _get_model_route_group_health_async(
+                route_group, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def get_revision(self, route_group: str, revision: str) -> ModelRouteRevision:
         """getModelRouteGroupRevision（GET /model-route-groups/{route_group}/revisions/{revision}）。"""
         return _ok(
@@ -8189,6 +8827,24 @@ class AsyncModelRouteGroupsResource:
                 route_group,
                 client=self._c._raw,
                 body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def reset_cooldown(
+        self,
+        route_group: str,
+        *,
+        body: Union[Unset, ResetModelRouteGroupCooldownRequest] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> ResetModelRouteGroupCooldownResponse:
+        """resetModelRouteGroupCooldown（POST /model-route-groups/{route_group}:reset-cooldown）。"""
+        return _ok(
+            await _reset_model_route_group_cooldown_async(
+                route_group,
+                client=self._c._raw,
+                body=ResetModelRouteGroupCooldownRequest() if isinstance(body, Unset) else body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
             )
@@ -8278,11 +8934,16 @@ class AsyncModelVirtualKeysResource:
             )
         )  # type: ignore[return-value]
 
-    async def rotate_my_model_key(self, key: str, *, body: RotateModelVirtualKeyRequest) -> CreatedModelVirtualKey:
+    async def rotate_my_model_key(
+        self, key: str, *, body: Union[Unset, RotateModelVirtualKeyRequest] = UNSET
+    ) -> CreatedModelVirtualKey:
         """rotateMyModelKey（POST /me/model-keys/{key}:rotate）。"""
         return _ok(
             await _rotate_my_model_key_async(
-                key, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+                key,
+                client=self._c._raw,
+                body=RotateModelVirtualKeyRequest() if isinstance(body, Unset) else body,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -8893,12 +9554,19 @@ class AsyncRuntimesResource:
         return _ok(await _resume_runtime_rollout_async(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def set_default(
-        self, runtime_version: str, *, body: RuntimeVerificationOverride, idempotency_key: Union[Unset, str] = UNSET
+        self,
+        runtime_version: str,
+        *,
+        body: Union[Unset, RuntimeVerificationOverride] = UNSET,
+        idempotency_key: Union[Unset, str] = UNSET,
     ) -> RuntimeVersion:
         """setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。"""
         return _ok(
             await _set_default_runtime_async(
-                runtime_version, client=self._c._raw, body=body, idempotency_key=idempotency_key
+                runtime_version,
+                client=self._c._raw,
+                body=RuntimeVerificationOverride() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
             )
         )  # type: ignore[return-value]
 
@@ -9499,10 +10167,17 @@ class AsyncTenantsResource:
         return _ok(await _restore_tenant_async(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def resume(
-        self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET
+        self, tenant: str, *, body: Union[Unset, TenantStatusChange] = UNSET, idempotency_key: Union[Unset, str] = UNSET
     ) -> Tenant:
         """resumeTenant（POST /tenants/{tenant}:resume）。"""
-        return _ok(await _resume_tenant_async(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(
+            await _resume_tenant_async(
+                tenant,
+                client=self._c._raw,
+                body=TenantStatusChange() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
 
     async def set_image_policy(
         self, tenant: str, *, body: TenantImagePolicy, idempotency_key: Union[Unset, str] = UNSET
@@ -9533,10 +10208,17 @@ class AsyncTenantsResource:
         )  # type: ignore[return-value]
 
     async def suspend(
-        self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET
+        self, tenant: str, *, body: Union[Unset, TenantStatusChange] = UNSET, idempotency_key: Union[Unset, str] = UNSET
     ) -> Tenant:
         """suspendTenant（POST /tenants/{tenant}:suspend）。"""
-        return _ok(await _suspend_tenant_async(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(
+            await _suspend_tenant_async(
+                tenant,
+                client=self._c._raw,
+                body=TenantStatusChange() if isinstance(body, Unset) else body,
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
 
     async def test_sso(self, tenant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> SSOTestResult:
         """testTenantSSO（POST /tenants/{tenant}/sso:test）。"""
@@ -9800,8 +10482,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateModelProvider": ("PATCH", "/model-providers/{provider}"),
     "deleteModelProvider": ("DELETE", "/model-providers/{provider}"),
     "testModelProvider": ("POST", "/model-providers/{provider}:test"),
+    "listModelGatewayPresets": ("GET", "/model-gateway/presets"),
     "listModelGatewayProviders": ("GET", "/model-gateway/providers"),
     "createModelGatewayProvider": ("POST", "/model-gateway/providers"),
+    "detectModelGatewayProtocols": ("POST", "/model-gateway/providers:detect-protocols"),
+    "fetchModelGatewayUpstreamModels": ("POST", "/model-gateway/providers:fetch-models"),
     "getModelGatewayProvider": ("GET", "/model-gateway/providers/{provider}"),
     "updateModelGatewayProvider": ("PATCH", "/model-gateway/providers/{provider}"),
     "deleteModelGatewayProvider": ("DELETE", "/model-gateway/providers/{provider}"),
@@ -9834,6 +10519,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listModelGatewayPlugins": ("GET", "/model-gateway/plugins"),
     "enableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:enable"),
     "disableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:disable"),
+    "listModelGatewayPolicies": ("GET", "/model-gateway/policies"),
+    "createModelGatewayPolicy": ("POST", "/model-gateway/policies"),
+    "getModelGatewayPolicy": ("GET", "/model-gateway/policies/{policy}"),
+    "updateModelGatewayPolicy": ("PATCH", "/model-gateway/policies/{policy}"),
+    "deleteModelGatewayPolicy": ("DELETE", "/model-gateway/policies/{policy}"),
+    "evaluateModelGatewayPolicies": ("POST", "/model-gateway/policies:evaluate"),
     "listModelVirtualKeys": ("GET", "/model-gateway/virtual-keys"),
     "revokeModelVirtualKey": ("POST", "/model-gateway/virtual-keys/{key}:revoke"),
     "listPlatformModelGatewayPlugins": ("GET", "/platform/model-gateway/plugins"),
@@ -9854,6 +10545,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "publishModelRouteGroup": ("POST", "/model-route-groups/{route_group}:publish"),
     "listModelRouteGroupRevisions": ("GET", "/model-route-groups/{route_group}/revisions"),
     "getModelRouteGroupRevision": ("GET", "/model-route-groups/{route_group}/revisions/{revision}"),
+    "getModelRouteGroupHealth": ("GET", "/model-route-groups/{route_group}/health"),
+    "resetModelRouteGroupCooldown": ("POST", "/model-route-groups/{route_group}:reset-cooldown"),
     "listSecrets": ("GET", "/secrets"),
     "createSecret": ("POST", "/secrets"),
     "getSecret": ("GET", "/secrets/{secret}"),
@@ -9876,6 +10569,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getMcpServer": ("GET", "/mcp-servers/{mcp_server}"),
     "updateMcpServer": ("PATCH", "/mcp-servers/{mcp_server}"),
     "deleteMcpServer": ("DELETE", "/mcp-servers/{mcp_server}"),
+    "updateMcpServerConfig": ("PATCH", "/mcp-servers/{mcp_server}/config"),
     "listAgentPlugins": ("GET", "/agent-plugins"),
     "createAgentPlugin": ("POST", "/agent-plugins"),
     "getAgentPlugin": ("GET", "/agent-plugins/{plugin}"),
@@ -9886,6 +10580,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "approveAgentPluginVersion": ("POST", "/agent-plugins/{plugin}/versions/{version}:approve"),
     "getMcpServerEgress": ("GET", "/mcp-servers/{mcp_server}/egress"),
     "allowMcpServerEgress": ("POST", "/mcp-servers/{mcp_server}/egress:allow"),
+    "testMcpServer": ("POST", "/mcp-servers/{mcp_server}:test"),
+    "listMcpServerRequests": ("GET", "/mcp-servers/{mcp_server}/requests"),
+    "createGatewayMcpServer": ("POST", "/mcp-proxy/servers"),
+    "updateGatewayMcpServer": ("PATCH", "/mcp-proxy/servers/{mcp_server}"),
+    "listMcpProxyRequests": ("GET", "/mcp-proxy/requests"),
     "getAgentPluginEgress": ("GET", "/agent-plugins/{plugin}/egress"),
     "allowAgentPluginEgress": ("POST", "/agent-plugins/{plugin}/egress:allow"),
     "listCapabilityAssignments": ("GET", "/capability-assignments"),

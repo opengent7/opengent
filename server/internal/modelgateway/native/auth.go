@@ -23,25 +23,36 @@ const (
 	HeaderAuthorization = "authorization"
 	// HeaderAPIKey 写入 api-key（Azure OpenAI 的 Key 认证）。
 	HeaderAPIKey = "api-key"
+	// HeaderBoth 仅对非官方 Anthropic 兼容中转同时写入 x-api-key 与 Authorization: Bearer（D-124）。
+	HeaderBoth = "both"
 )
 
-// setAuth writes the upstream's one credential header on h. An Anthropic upstream defaults to x-api-key and
-// an OpenAI-compatible one to Authorization: Bearer; Anthropic's own API takes x-api-key alone whatever the
-// choice. An empty credential or an unknown header is a configuration error (no request is sent).
+// setAuth writes the upstream's credential header(s) on h. Following Magpie's AuthHeaders, the
+// admin's auth_header override (x-api-key / bearer / both) applies to Anthropic only; Anthropic's
+// own API always takes x-api-key alone. Chat and Responses always send Authorization: Bearer
+// (preserving explicit api-key for Azure OpenAI).
 func setAuth(h http.Header, up modelgateway.Upstream) error {
 	key := up.Credential.Value
 	if key == "" {
 		return modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 	}
 	choice := strings.ToLower(strings.TrimSpace(up.Credential.Header))
-	if up.Protocol == wire.Anthropic && up.BaseURL != nil && officialAnthropic(up.BaseURL.Hostname()) {
+	if up.Protocol != wire.Anthropic {
+		switch choice {
+		case "", HeaderAuthorization, "bearer", HeaderXAPIKey, HeaderBoth:
+			h.Set("Authorization", "Bearer "+key)
+		case HeaderAPIKey:
+			h.Set("api-key", key)
+		default:
+			return modelgateway.NewError(modelgateway.ErrorUnsupported, 0, nil)
+		}
+		return nil
+	}
+	if up.BaseURL != nil && officialAnthropic(up.BaseURL.Hostname()) {
 		choice = HeaderXAPIKey
 	}
 	if choice == "" {
-		choice = HeaderAuthorization
-		if up.Protocol == wire.Anthropic {
-			choice = HeaderXAPIKey
-		}
+		choice = HeaderXAPIKey
 	}
 	switch choice {
 	case HeaderXAPIKey:
@@ -50,6 +61,9 @@ func setAuth(h http.Header, up modelgateway.Upstream) error {
 		h.Set("Authorization", "Bearer "+key)
 	case HeaderAPIKey:
 		h.Set("api-key", key)
+	case HeaderBoth:
+		h.Set("x-api-key", key)
+		h.Set("Authorization", "Bearer "+key)
 	default:
 		return modelgateway.NewError(modelgateway.ErrorUnsupported, 0, nil)
 	}

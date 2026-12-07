@@ -404,10 +404,13 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 		_ = earlyTx.Rollback(ctx)
 		t.Fatal(err)
 	}
-	pinnedTrue, err := sqlc.New(lateTx).SetInstancePinned(ctx, sqlc.SetInstancePinnedParams{
-		TenantID: "tnt_mig_a", ID: "ins_mig_a1", Pinned: true,
-	})
-	if err != nil {
+	var pinnedTruePinned bool
+	var pinnedTrueRev int64
+	var pinnedTrueAt time.Time
+	if err := lateTx.QueryRow(ctx,
+		`UPDATE agent_instances SET pinned = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING pinned, revision, updated_at`,
+		"tnt_mig_a", "ins_mig_a1", true,
+	).Scan(&pinnedTruePinned, &pinnedTrueRev, &pinnedTrueAt); err != nil {
 		_ = lateTx.Rollback(ctx)
 		_ = earlyTx.Rollback(ctx)
 		t.Fatal(err)
@@ -417,20 +420,23 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pinnedFalse, err := sqlc.New(earlyTx).SetInstancePinned(ctx, sqlc.SetInstancePinnedParams{
-		TenantID: "tnt_mig_a", ID: "ins_mig_a1", Pinned: false,
-	})
-	if err != nil {
+	var pinnedFalsePinned bool
+	var pinnedFalseRev int64
+	var pinnedFalseAt time.Time
+	if err := earlyTx.QueryRow(ctx,
+		`UPDATE agent_instances SET pinned = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING pinned, revision, updated_at`,
+		"tnt_mig_a", "ins_mig_a1", false,
+	).Scan(&pinnedFalsePinned, &pinnedFalseRev, &pinnedFalseAt); err != nil {
 		_ = earlyTx.Rollback(ctx)
 		t.Fatal(err)
 	}
 	if err := earlyTx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if pinnedFalse.Pinned || pinnedFalse.Revision <= pinnedTrue.Revision || !pinnedFalse.UpdatedAt.Time.After(pinnedTrue.UpdatedAt.Time) {
+	if pinnedFalsePinned || pinnedFalseRev <= pinnedTrueRev || !pinnedFalseAt.After(pinnedTrueAt) {
 		t.Fatalf("interleaved SetInstancePinned: first=(pinned=%v rev=%d at=%s) second=(pinned=%v rev=%d at=%s)",
-			pinnedTrue.Pinned, pinnedTrue.Revision, pinnedTrue.UpdatedAt.Time.Format(time.RFC3339Nano),
-			pinnedFalse.Pinned, pinnedFalse.Revision, pinnedFalse.UpdatedAt.Time.Format(time.RFC3339Nano))
+			pinnedTruePinned, pinnedTrueRev, pinnedTrueAt.Format(time.RFC3339Nano),
+			pinnedFalsePinned, pinnedFalseRev, pinnedFalseAt.Format(time.RFC3339Nano))
 	}
 	if _, err := lateConn.Exec(ctx, `SELECT set_config('app.tenant_id', 'tnt_mig_a', false)`); err != nil {
 		t.Fatal(err)
@@ -450,8 +456,8 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 		evRevs = append(evRevs, r)
 	}
 	evRows.Close()
-	if len(evRevs) != 2 || evRevs[0] != pinnedFalse.Revision || evRevs[1] != pinnedTrue.Revision {
-		t.Fatalf("instance_events revisions = %v, want [%d %d]", evRevs, pinnedFalse.Revision, pinnedTrue.Revision)
+	if len(evRevs) != 2 || evRevs[0] != pinnedFalseRev || evRevs[1] != pinnedTrueRev {
+		t.Fatalf("instance_events revisions = %v, want [%d %d]", evRevs, pinnedFalseRev, pinnedTrueRev)
 	}
 
 	if _, err := migrator.DownTo(ctx, previousVersion); err != nil {

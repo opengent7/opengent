@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -15,6 +16,7 @@ import (
 
 // ModelGatewayService 是模型网关供应商配置、外部连接、账户与模型目录接口依赖的用例（M6 L 阶段 1）。
 type ModelGatewayService interface {
+	ListPresets(ctx context.Context) ([]domain.GatewayPreset, error)
 	ListProviders(ctx context.Context, pageSize int, pageToken string) (*service.Page[*service.GatewayProvider], error)
 	GetProvider(ctx context.Context, id string) (*service.GatewayProvider, error)
 	CreateProvider(ctx context.Context, in service.GatewayProviderInput) (*service.GatewayProvider, error)
@@ -22,6 +24,8 @@ type ModelGatewayService interface {
 	DeleteProvider(ctx context.Context, id string, deleteManagedKeys bool) (*service.ProviderDeletion, error)
 	TestProvider(ctx context.Context, id string) (gateway.ConnectionTestResult, error)
 	ListUpstreamModels(ctx context.Context, id string) (gateway.ModelDiscoveryResult, error)
+	DetectProtocols(ctx context.Context, req gateway.ProtocolDetectRequest) (gateway.ProtocolDetectResult, error)
+	FetchUpstreamModels(ctx context.Context, req gateway.FetchModelsRequest) (gateway.ModelDiscoveryResult, error)
 	SyncModels(ctx context.Context, id string) (*service.ModelSyncView, error)
 	GetModelSync(ctx context.Context, id string) (*service.ModelSyncView, error)
 	ProviderCapabilities(ctx context.Context, id string) (*service.ProviderCapabilities, error)
@@ -73,6 +77,73 @@ func pageToken(p *string) *string {
 	return p
 }
 
+// ListModelGatewayPresets 返回内置的自有模型供应商与中转站预设模板列表（D-125）。
+func (a *API) ListModelGatewayPresets(ctx context.Context, _ gen.ListModelGatewayPresetsRequestObject) (gen.ListModelGatewayPresetsResponseObject, error) {
+	presets, err := a.ModelGateway.ListPresets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]gen.ModelGatewayPreset, 0, len(presets))
+	for _, p := range presets {
+		item := gen.ModelGatewayPreset{
+			Id:               p.ID,
+			Name:             p.Name,
+			ShortName:        optStr(p.ShortName),
+			Category:         gen.ModelGatewayPresetCategory(p.Category),
+			UpstreamProvider: gen.ModelGatewayPresetUpstreamProvider(p.UpstreamProvider),
+			BaseApi:          gen.ModelGatewayPresetBaseApi(p.BaseAPI),
+			ChatBaseUrl:      optStr(p.ChatBaseURL),
+			ResponsesBaseUrl: optStr(p.ResponsesBaseURL),
+			AnthropicBaseUrl: optStr(p.AnthropicBaseURL),
+			ModelsUrl:        optStr(p.ModelsURL),
+			FetchModels:      p.FetchModels,
+			Note:             optStr(p.Note),
+			WebsiteUrl:       optStr(p.WebsiteURL),
+			KeysUrl:          optStr(p.KeysURL),
+		}
+		if p.AuthHeader != "" {
+			ah := gen.ModelGatewayPresetAuthHeader(p.AuthHeader)
+			item.AuthHeader = &ah
+		}
+		if p.RegionLabel != "" {
+			rl := gen.ModelGatewayPresetRegionLabel(p.RegionLabel)
+			item.RegionLabel = &rl
+		}
+		if len(p.RecommendedModels) > 0 {
+			ms := append([]string(nil), p.RecommendedModels...)
+			item.RecommendedModels = &ms
+		}
+		if len(p.Regions) > 0 {
+			regs := make([]gen.ModelGatewayPresetRegion, 0, len(p.Regions))
+			for _, r := range p.Regions {
+				reg := gen.ModelGatewayPresetRegion{
+					Id:               r.ID,
+					Name:             r.Name,
+					ChatBaseUrl:      optStr(r.ChatBaseURL),
+					ResponsesBaseUrl: optStr(r.ResponsesBaseURL),
+					AnthropicBaseUrl: optStr(r.AnthropicBaseURL),
+					ModelsUrl:        optStr(r.ModelsURL),
+					FetchModels:      r.FetchModels,
+					WebsiteUrl:       optStr(r.WebsiteURL),
+					KeysUrl:          optStr(r.KeysURL),
+				}
+				if r.AuthHeader != "" {
+					ah := gen.ModelGatewayPresetRegionAuthHeader(r.AuthHeader)
+					reg.AuthHeader = &ah
+				}
+				if len(r.RecommendedModels) > 0 {
+					ms := append([]string(nil), r.RecommendedModels...)
+					reg.RecommendedModels = &ms
+				}
+				regs = append(regs, reg)
+			}
+			item.Regions = &regs
+		}
+		items = append(items, item)
+	}
+	return gen.ListModelGatewayPresets200JSONResponse{Items: items}, nil
+}
+
 // ListModelGatewayProviders 返回供应商配置与外部连接。
 func (a *API) ListModelGatewayProviders(ctx context.Context, req gen.ListModelGatewayProvidersRequestObject) (gen.ListModelGatewayProvidersResponseObject, error) {
 	page, err := a.ModelGateway.ListProviders(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
@@ -92,9 +163,36 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 		return nil, errInvalidBody
 	}
 	b := req.Body
+	var accounts []service.GatewayAccountInput
+	if b.Accounts != nil {
+		accounts = make([]service.GatewayAccountInput, 0, len(*b.Accounts))
+		for _, ac := range *b.Accounts {
+			label, key := ac.AccountLabel, ac.ApiKey
+			accounts = append(accounts, service.GatewayAccountInput{
+				AuthKind: string(ac.AuthKind), AccountLabel: &label, APIKey: &key,
+				Status: strPtr(ac.Status), Limits: accountLimitsIn(ac.Limits),
+			})
+		}
+	}
+	var models []service.CatalogEntryInput
+	if b.Models != nil {
+		models = make([]service.CatalogEntryInput, 0, len(*b.Models))
+		for _, m := range *b.Models {
+			slug := m.ModelSlug
+			protos := strs(m.Protocols)
+			models = append(models, service.CatalogEntryInput{
+				BackendModel: m.BackendModel, BackendRouteRef: deref(m.BackendRouteRef),
+				ModelSlug: &slug, DisplayName: m.DisplayName, Protocols: &protos,
+				ContextTokens: m.ContextTokens, Enabled: m.Enabled, Price: modelPriceIn(m.Price),
+			})
+		}
+	}
 	p, err := a.ModelGateway.CreateProvider(ctx, service.GatewayProviderInput{
 		PluginKey: string(b.PluginKey), Conversion: strPtr(b.Conversion), UpstreamProvider: deref(strPtr(b.UpstreamProvider)), Name: &b.Name,
-		UpstreamBaseURL: b.UpstreamBaseUrl, BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
+		UpstreamBaseURL: b.UpstreamBaseUrl, BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl,
+		ResponsesBaseURL: b.ResponsesBaseUrl, AnthropicBaseURL: b.AnthropicBaseUrl, ModelsURL: b.ModelsUrl,
+		AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels, Accounts: accounts, Models: models,
+		BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
 		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
@@ -125,7 +223,10 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 	}
 	b := req.Body
 	p, err := a.ModelGateway.UpdateProvider(ctx, req.Provider, service.GatewayProviderInput{
-		Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl, BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
+		Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl,
+		BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl, ResponsesBaseURL: b.ResponsesBaseUrl,
+		AnthropicBaseURL: b.AnthropicBaseUrl, ModelsURL: b.ModelsUrl, AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels,
+		BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
 		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
@@ -182,6 +283,119 @@ func (a *API) ListModelGatewayProviderUpstreamModels(ctx context.Context, req ge
 		return nil, err
 	}
 	return gen.ListModelGatewayProviderUpstreamModels200JSONResponse(upstreamModelsDTO(res)), nil
+}
+
+func trimmedOptStr(p *string) (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	s := strings.TrimSpace(*p)
+	return s, s == ""
+}
+
+// DetectModelGatewayProtocols 经 Gateway 探测自有供应商各协议端点与可选逐模型矩阵（D-124）。
+func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectModelGatewayProtocolsRequestObject) (gen.DetectModelGatewayProtocolsResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	var models []string
+	if b.Models != nil {
+		models = append([]string(nil), (*b.Models)...)
+	}
+	baseURL, baseCleared := trimmedOptStr(b.BaseUrl)
+	chatURL, chatCleared := trimmedOptStr(b.ChatBaseUrl)
+	responsesURL, responsesCleared := trimmedOptStr(b.ResponsesBaseUrl)
+	anthropicURL, anthropicCleared := trimmedOptStr(b.AnthropicBaseUrl)
+	modelsURL, modelsCleared := trimmedOptStr(b.ModelsUrl)
+	res, err := a.ModelGateway.DetectProtocols(ctx, gateway.ProtocolDetectRequest{
+		ProviderID:              deref(b.ProviderId),
+		BaseURL:                 baseURL,
+		BaseURLCleared:          baseCleared,
+		BaseAPI:                 deref(strPtr(b.BaseApi)),
+		ChatBaseURL:             chatURL,
+		ChatBaseURLCleared:      chatCleared,
+		ResponsesBaseURL:        responsesURL,
+		ResponsesBaseURLCleared: responsesCleared,
+		AnthropicBaseURL:        anthropicURL,
+		AnthropicBaseURLCleared: anthropicCleared,
+		ModelsURL:               modelsURL,
+		ModelsURLCleared:        modelsCleared,
+		APIKey:                  deref(b.ApiKey),
+		AuthHeader:              deref(strPtr(b.AuthHeader)),
+		Model:                   deref(b.Model),
+		Models:                  models,
+		PerModel:                deref(b.PerModel),
+		FetchModelsDisabled:     b.FetchModels != nil && !*b.FetchModels,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := gen.DetectModelGatewayProtocolsResponse{
+		Results:   protocolProbeItemsDTO(res.Results),
+		CheckedAt: res.CheckedAt.UTC(),
+	}
+	if len(res.ModelMatrix) > 0 {
+		matrix := make([]gen.ModelProtocolProbeRow, 0, len(res.ModelMatrix))
+		for _, row := range res.ModelMatrix {
+			matrix = append(matrix, gen.ModelProtocolProbeRow{
+				Model:   row.Model,
+				Results: protocolProbeItemsDTO(row.Results),
+			})
+		}
+		out.ModelMatrix = &matrix
+	}
+	return gen.DetectModelGatewayProtocols200JSONResponse(out), nil
+}
+
+func protocolProbeItemsDTO(items []gateway.ProtocolProbeItem) []gen.ProtocolProbeResult {
+	out := make([]gen.ProtocolProbeResult, 0, len(items))
+	for _, it := range items {
+		out = append(out, gen.ProtocolProbeResult{
+			Protocol:         gen.ProtocolProbeResultProtocol(it.Protocol),
+			BaseUrl:          it.BaseURL,
+			SuggestedBaseUrl: optStr(it.SuggestedBaseURL),
+			Ok:               it.OK,
+			StatusCode:       it.StatusCode,
+			LatencyMs:        it.LatencyMS,
+			ErrorClass:       optStr(it.ErrorClass),
+			Model:            optStr(it.Model),
+		})
+	}
+	return out
+}
+
+// FetchModelGatewayUpstreamModels 经 Gateway 拉取未保存或已保存自有供应商的上游模型列表（D-124）。
+func (a *API) FetchModelGatewayUpstreamModels(ctx context.Context, req gen.FetchModelGatewayUpstreamModelsRequestObject) (gen.FetchModelGatewayUpstreamModelsResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	baseURL, baseCleared := trimmedOptStr(b.BaseUrl)
+	chatURL, chatCleared := trimmedOptStr(b.ChatBaseUrl)
+	responsesURL, responsesCleared := trimmedOptStr(b.ResponsesBaseUrl)
+	anthropicURL, anthropicCleared := trimmedOptStr(b.AnthropicBaseUrl)
+	modelsURL, modelsCleared := trimmedOptStr(b.ModelsUrl)
+	res, err := a.ModelGateway.FetchUpstreamModels(ctx, gateway.FetchModelsRequest{
+		ProviderID:              deref(b.ProviderId),
+		BaseURL:                 baseURL,
+		BaseURLCleared:          baseCleared,
+		BaseAPI:                 deref(strPtr(b.BaseApi)),
+		ChatBaseURL:             chatURL,
+		ChatBaseURLCleared:      chatCleared,
+		ResponsesBaseURL:        responsesURL,
+		ResponsesBaseURLCleared: responsesCleared,
+		AnthropicBaseURL:        anthropicURL,
+		AnthropicBaseURLCleared: anthropicCleared,
+		ModelsURL:               modelsURL,
+		ModelsURLCleared:        modelsCleared,
+		APIKey:                  deref(b.ApiKey),
+		AuthHeader:              deref(strPtr(b.AuthHeader)),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.FetchModelGatewayUpstreamModels200JSONResponse(upstreamModelsDTO(res)), nil
 }
 
 func upstreamModelsDTO(r gateway.ModelDiscoveryResult) gen.ModelGatewayUpstreamModelList {
@@ -386,10 +600,17 @@ func (a *API) DeleteModelCatalogEntry(ctx context.Context, req gen.DeleteModelCa
 }
 
 func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
+	fetchModels := p.FetchModels
 	return gen.ModelGatewayProvider{
 		Id: p.ID, PluginKey: gen.ModelGatewayProviderPluginKey(p.PluginKey), ProviderKind: gen.ModelGatewayProviderProviderKind(p.ProviderKind),
 		PluginVersion: p.PluginVersion, Name: p.Name, Conversion: gen.ModelGatewayProviderConversion(p.Conversion), UpstreamProvider: gen.ModelGatewayProviderUpstreamProvider(p.UpstreamProvider),
-		UpstreamBaseUrl: p.UpstreamBaseURL, BackendVersion: p.BackendVersion, InferenceBaseUrl: p.InferenceBaseURL,
+		UpstreamBaseUrl: p.UpstreamBaseURL,
+		BaseApi:         enumPtr(gen.ModelGatewayProviderBaseApi(p.BaseAPI)),
+		ChatBaseUrl:     optStr(p.ChatBaseURL), ResponsesBaseUrl: optStr(p.ResponsesBaseURL),
+		AnthropicBaseUrl: optStr(p.AnthropicBaseURL), ModelsUrl: optStr(p.ModelsURL),
+		AuthHeader:     enumPtr(gen.ModelGatewayProviderAuthHeader(p.AuthHeader)),
+		FetchModels:    &fetchModels,
+		BackendVersion: p.BackendVersion, InferenceBaseUrl: p.InferenceBaseURL,
 		InferenceKeyLast4: p.InferenceKeyLast4, ManagementBaseUrl: p.ManagementBaseURL, ManagementKeyLast4: p.ManagementKeyLast4,
 		ExternalScopeRef: p.ExternalScopeRef, Status: gen.ModelGatewayProviderStatus(p.Status),
 		AllowedProjectIds: nonNil(p.AllowedProjectIDs), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,

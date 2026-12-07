@@ -584,7 +584,7 @@ function PricingView({ result }: { result: ExternalPricing }) {
   const models = p.models ?? [];
   return (
     <div className="flex flex-col gap-2" data-testid="external-pricing">
-      <Rows rows={rows} />
+      {rows.length > 0 ? <Rows rows={rows} /> : null}
       {models.length > 0 ? (
         <div className="max-h-80 overflow-y-auto">
           <Table aria-label={t("external.pricing.models", { count: models.length })}>
@@ -602,7 +602,7 @@ function PricingView({ result }: { result: ExternalPricing }) {
                   <TableCell>{m.model}</TableCell>
                   <TableCell>{t(`external.pricing.modes.${m.billing_mode}`)}</TableCell>
                   <TableCell className="tabular-nums">
-                    <PricingParams pricing={m} />
+                    <PricingParams pricing={m} billingScope={p.billing_scope} />
                   </TableCell>
                   <TableCell>{m.groups?.join(t("listSeparator")) || "—"}</TableCell>
                 </TableRow>
@@ -610,6 +610,9 @@ function PricingView({ result }: { result: ExternalPricing }) {
             </TableBody>
           </Table>
         </div>
+      ) : null}
+      {rows.length === 0 && models.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{t("external.pricing.empty")}</p>
       ) : null}
       {p.models_truncated ? (
         <p className="text-xs text-muted-foreground">{t("external.pricing.truncated")}</p>
@@ -619,13 +622,23 @@ function PricingView({ result }: { result: ExternalPricing }) {
   );
 }
 
-/** 一个模型的计费参数：按次价格，或模型 / 补全 / 缓存倍率。 */
-function PricingParams({ pricing: m }: { pricing: ModelPricing }) {
+/** 一个模型的计费参数：按次价格、每百万输入 Token 美元单价，或模型 / 补全 / 缓存倍率。 */
+function PricingParams({
+  pricing: m,
+  billingScope,
+}: {
+  pricing: ModelPricing;
+  billingScope?: string;
+}) {
   const { t } = useTranslation("modelGateway");
   if (m.billing_mode === "per_request") {
     return <>{t("external.pricing.price", { price: m.model_price ?? "—" })}</>;
   }
-  const parts = [t("external.pricing.ratio", { ratio: m.model_ratio ?? "—" })];
+  const primary =
+    billingScope === "usd_per_million_tokens"
+      ? t("external.pricing.usdPerMillionInput", { price: m.model_ratio ?? "—" })
+      : t("external.pricing.ratio", { ratio: m.model_ratio ?? "—" });
+  const parts = [primary];
   if (m.completion_ratio)
     parts.push(t("external.pricing.completion", { ratio: m.completion_ratio }));
   if (m.cache_ratio) parts.push(t("external.pricing.cache", { ratio: m.cache_ratio }));

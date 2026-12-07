@@ -202,3 +202,74 @@ func TestAgentProxyEnvKeepsAdminProxies(t *testing.T) {
 		t.Fatalf("og-init would reject the environment: %v", err)
 	}
 }
+
+func TestModelProxyPreservesMCPQuerySemicolonsAndEscapedPaths(t *testing.T) {
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instanceID := ids.New(ids.Instance)
+	type seen struct {
+		escapedPath string
+		rawQuery    string
+		auth        string
+	}
+	got := make(chan seen, 4)
+	cred := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- seen{escapedPath: r.URL.EscapedPath(), rawQuery: r.URL.RawQuery, auth: r.Header.Get("Authorization")}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	serverCert, _ := ca.IssueServer([]string{"credentials.test"}, time.Hour)
+	cred.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: ca.Pool()}
+	cred.StartTLS()
+	defer cred.Close()
+
+	a, err := New(Config{
+		ForwardAddr: "127.0.0.1:0", ControlAddr: "127.0.0.1:0", RuntimeAddr: "127.0.0.1:1", CA: ca.Certificate(), Init: &fakeInit{},
+		Version: "test", Logger: quiet, ModelAddr: "127.0.0.1:0",
+		CredentialEndpoint: strings.TrimPrefix(cred.URL, "https://"), CredentialServerName: "credentials.test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = a.Serve(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	key, csr, _ := pki.NewKeyAndCSR(instanceID)
+	leaf, err := ca.SignInstance(csr, instanceID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := &Identity{dir: t.TempDir(), CA: ca.Certificate(), crt: tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: key, Leaf: leaf}}
+	a.SetIdentity(id)
+	ph, err := id.Placeholder()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rawTarget := a.ModelBaseURL() + "/mcp/mcp_01j9z3k6x8q2w5e7r9t1y3u5i7/__ep/sig123/messages/acct%3A42?session=part1;part2&v=1"
+	req, err := http.NewRequest(http.MethodPost, rawTarget, strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+ph)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", resp.StatusCode)
+	}
+	s := <-got
+	wantPath := "/mcp/mcp_01j9z3k6x8q2w5e7r9t1y3u5i7/__ep/sig123/messages/acct%3A42"
+	wantQuery := "session=part1;part2&v=1"
+	if s.escapedPath != wantPath || s.rawQuery != wantQuery || s.auth != "" {
+		t.Fatalf("credential endpoint saw %+v, want path=%q query=%q auth=%q", s, wantPath, wantQuery, "")
+	}
+}

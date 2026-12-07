@@ -27,3 +27,23 @@ func TestConnectionParseErrorsHideCredentials(t *testing.T) {
 	err := Migrate(context.Background(), "host=localhost password='test secret_tail", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	require.EqualError(t, err, "parse database url: invalid connection string")
 }
+
+func TestParsePGLockTimeoutMS(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want int64
+	}{
+		{"0", 0},
+		{"", 0},
+		{"80ms", 80},
+		{"5s", 5_000},
+		{"2min", 120_000},
+		{"1h", 3_600_000},
+		{"1d", 86_400_000},
+		{"250", 250},
+		{"-1ms", 0},
+		{"invalid", 0},
+	} {
+		require.Equal(t, tc.want, ParsePGLockTimeoutMS(tc.raw), "raw=%q", tc.raw)
+	}
+}

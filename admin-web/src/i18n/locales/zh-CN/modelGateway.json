@@ -15,6 +15,7 @@
   "plugins": {
     "opengent": "OpenGent 内置",
     "cliproxyapi": "CLIProxyAPI",
+    "litellm": "LiteLLM Proxy",
     "new-api": "New API",
     "sub2api": "Sub2API"
   },
@@ -50,7 +51,192 @@
   },
   "strategies": {
     "order": "按顺序",
-    "weighted": "按权重"
+    "weighted": "按权重",
+    "rotate": "轮询",
+    "least_used": "最少使用",
+    "fastest": "速度优先",
+    "cheapest": "最便宜",
+    "free_first": "免费优先",
+    "free_cheapest": "免费再最便宜",
+    "small_context_first": "小上下文优先",
+    "drain": "用尽切换",
+    "manual": "手动指定"
+  },
+  "strategyHints": {
+    "order": "按列表顺序依次尝试，前一个不可用或限流时自动切换下一个。",
+    "weighted": "按各成员权重平滑加权轮转分配请求，失败时按顺序切换到其余成员。",
+    "rotate": "每个新回合轮换到下一个可用成员，均匀分摊流量。",
+    "least_used": "优先发往近 1 小时衰减 Token 用量最少的成员，平衡配额消耗。",
+    "fastest": "依据近期首内容延迟（TTFT）与输出速度（TPS）择快路由，每 5 次探测 1 次未测速成员。",
+    "cheapest": "按模型目录中的每百万 Token 价格从低到高排序，无价格条目排在后面。",
+    "free_first": "优先使用价格为 $0 的免费模型，再按列表顺序回退到付费模型。",
+    "free_cheapest": "优先使用免费模型，其余按每百万 Token 价格从低到高排序。",
+    "small_context_first": "根据本次请求估算的 Token 长度，优先选用能容纳请求的最小上下文窗口模型。",
+    "drain": "持续发往当前成员直到上游明确返回额度耗尽，再切换到下一个成员（临时限流仅冷却不切换）。",
+    "manual": "固定发往手动选中的单个成员及其账户，暂不评估内容路由规则。"
+  },
+  "affinity": {
+    "label": "会话粘连",
+    "auto": "自动",
+    "session": "整会话",
+    "turn": "单轮",
+    "off": "关闭",
+    "strict": "严格固定"
+  },
+  "affinityHints": {
+    "auto": "工具调用续轮保持同一候选；开启新回合时仅在命中缓存且 5 分钟内仍新鲜时保持，否则重新择优。",
+    "session": "整个会话期间持续发往上次回答成功的候选，冷却或不可用时自动切换。",
+    "turn": "仅在同一轮工具调用循环内保持同一候选，每个新用户回合重新按策略路由。",
+    "off": "每次请求都重新按路由策略选择，不记住上次回答的候选。",
+    "strict": "会话一旦粘连到某个候选后严格锁定，不切换到其他候选（避免中途换模型破坏上下文）。"
+  },
+  "sink": {
+    "label": "限流后顺序",
+    "sink": "沉到末尾",
+    "keep": "保持原位"
+  },
+  "sinkHints": {
+    "sink": "候选触发 429 限流后沉到整个路由组队列末尾，避免冷却刚结束又立刻被打满。",
+    "keep": "候选限流冷却结束后仍保持原有优先级位置，适合主备固定顺序场景。"
+  },
+  "firstToken": {
+    "label": "首字超时",
+    "wait": "始终等待",
+    "s30": "30 秒",
+    "m1": "1 分钟",
+    "m2": "2 分钟",
+    "custom": "自定义（秒）",
+    "hint": "流式请求超过此时限仍未收到首个正文事件时，中断当前候选并切换到下一个（最后一个候选始终等待）。"
+  },
+  "patience": {
+    "label": "全员繁忙重试",
+    "off": "关闭",
+    "m1": "1 分钟",
+    "m2": "2 分钟",
+    "m4": "4 分钟",
+    "custom": "自定义（秒）",
+    "hint": "所有候选都临时限流或并发满载时，首字节前静默等待并重试的最长时间（认证错误与额度耗尽不重试）。"
+  },
+  "effort": {
+    "label": "推理强度",
+    "default": "跟随请求",
+    "low": "低",
+    "medium": "中",
+    "high": "高",
+    "xhigh": "极高",
+    "max": "最高"
+  },
+  "authHeader": {
+    "label": "认证头",
+    "default": "默认（按协议）",
+    "x-api-key": "仅 x-api-key",
+    "bearer": "仅 Authorization Bearer",
+    "both": "双头发送（Anthropic 中转兼容）",
+    "hint": "默认对 Anthropic 发送 x-api-key，其余发送 Bearer；仅部分非官方 Anthropic 中转需要双头发送。"
+  },
+  "providerEditor": {
+    "nativeMode": "内置直连",
+    "externalMode": "外部网关连接",
+    "createTitle": "新增供应商",
+    "baseUrl": "Base URL",
+    "protocolTabs": {
+      "chat": "OpenAI 兼容",
+      "responses": "OpenAI Responses",
+      "anthropic": "Anthropic 兼容"
+    },
+    "detectProtocols": "检测协议",
+    "detecting": "正在检测…",
+    "probeModelPlaceholder": "试用的模型 · 留空则从供应商的模型列表中挑选",
+    "probeSelectedModels": "逐个检测已选模型",
+    "useDetected": "使用检测结果",
+    "appliedDetected": "已应用检测到的端点地址与模型协议",
+    "probeStaleNotice": "端点地址或认证头在检测后已修改，请重新检测后再应用。",
+    "deleteAccountTitle": "删除账号",
+    "deleteAccountDescription": "将删除账号 {name}（••••{last4}）及其加密凭据，删除后不可恢复。",
+    "maxBulkKeys": "单次最多批量添加 {max} 个密钥。",
+    "latencyMs": "{ms} 毫秒",
+    "probeMatrixTitle": "逐模型协议兼容性（最多前 12 个已选模型）",
+    "accountsTitle": "账号",
+    "addAnotherKey": "添加另一个密钥",
+    "keyLabelPlaceholder": "账号名称（如 Key 1）",
+    "keyInputPlaceholder": "输入 API Key，支持粘贴多行或逗号分隔批量添加",
+    "keyWriteOnlyNote": "密钥仅写入加密存储，保存后只显示末 4 位，不提供明文回显。",
+    "bulkKeysAdded": "已识别并添加 {count} 个密钥",
+    "accountActive": "使用中",
+    "accountDisabled": "已停用",
+    "limitsUnlimited": "并发不限 · RPM 不限",
+    "modelsTitle": "模型",
+    "modelTabs": {
+      "all": "供应商列表",
+      "selected": "仅所选",
+      "latest": "每系最新"
+    },
+    "filterModelsPlaceholder": "筛选 {count} 个模型…",
+    "selectAll": "全选",
+    "selectNone": "全不选",
+    "showMore": "显示其余 {count} 个",
+    "showLess": "收起",
+    "addModelPlaceholder": "添加模型 ID...",
+    "addModelButton": "添加模型",
+    "fetchModels": "获取模型列表",
+    "refetchModels": "重新获取模型",
+    "fetchingModels": "正在获取…",
+    "clearModels": "清除",
+    "fetchModelsToggle": "拉取模型列表",
+    "fetchModelsDisabledHint": "当前预设或配置已关闭上游 /models 拉取；请直接使用推荐模型或手动添加，探测协议时也不会自动调用 /models。",
+    "routeGroupOnlyHint": "平台模式下，Agent 只会看到已发布的路由组，不会直接访问供应商的原始模型列表。",
+    "advanced": "高级",
+    "moreEndpoints": "更多端点",
+    "chatUrlLabel": "OpenAI Chat 地址",
+    "responsesUrlLabel": "Responses 地址",
+    "anthropicUrlLabel": "Anthropic 地址",
+    "modelsUrlLabel": "模型列表地址",
+    "duplicate": "复制",
+    "remove": "移除",
+    "close": "关闭",
+    "add": "添加",
+    "save": "保存",
+    "otherFamily": "其他",
+    "noModelsHint": "点击“获取模型列表”从上游拉取，或在下方手动输入模型 ID 添加。",
+    "modelSelectedCount": "已选 {count} 个"
+  },
+  "routeEditor": {
+    "createTitle": "新建路由组",
+    "editTitle": "编辑 {name}",
+    "namePlaceholder": "主力编程模型",
+    "saveAndPublish": "保存并发布",
+    "saveDraftOnly": "仅保存草稿",
+    "publishedSuccess": "已保存并发布",
+    "routingMode": "路由模式",
+    "membersTitle": "成员列表",
+    "addMemberPlaceholder": "搜索并添加供应商模型…",
+    "noCatalogModels": "暂无可用的模型目录条目，请先在供应商中添加并启用模型。",
+    "weightShare": "约 {pct}%",
+    "manualActive": "当前手动选中",
+    "manualPick": "设为当前",
+    "manualPausedNotice": "手动指定模式下直接发往所选成员，内容路由规则与决策模型暂不生效。",
+    "advanced": "高级选项",
+    "rulesTitle": "路由规则",
+    "rulesEmpty": "尚未添加条件路由规则。按消息是否包含工具、图片、字数或关键词将请求优先发往指定成员。",
+    "addRule": "添加规则",
+    "ruleWhen": "当",
+    "ruleThen": "发往",
+    "ruleHasTools": "含工具",
+    "ruleNoTools": "不含工具",
+    "ruleHasImages": "含图片",
+    "ruleMinChars": "字数 ≥",
+    "ruleMaxChars": "字数 ≤",
+    "ruleKeywords": "关键词",
+    "ruleKeywordsPlaceholder": "逗号分隔，如 翻译,总结",
+    "ruleNamePlaceholder": "规则名称",
+    "decisionTitle": "决策模型（可选）",
+    "decisionHint": "当上方规则都未命中时，调用一个自有原生模型按内容意图挑选成员（独立计费）。",
+    "decisionNone": "不使用决策模型",
+    "decisionTimeout": "超时（毫秒）",
+    "dirtyQuickSwitchWarn": "该路由组存在未发布草稿改动，请在编辑器中确认后发布。",
+    "filterPlaceholder": "搜索路由组名称或对外模型名…",
+    "rulesCount": "{count} 条规则",
+    "memberDisabledTag": "已停用"
   },
   "providerTabs": {
     "accounts": "账户",
@@ -60,6 +246,7 @@
   },
   "routeGroupTabs": {
     "members": "成员",
+    "health": "实时健康",
     "projects": "可用项目",
     "revisions": "发布版本"
   },
@@ -74,7 +261,7 @@
     "created": "已添加",
     "updated": "已保存",
     "deleted": "已删除",
-    "dialogDescription": "自有供应商配置使用平台内置的模型网关；外部连接对接已有的 CLIProxyAPI、New API 或 Sub2API。",
+    "dialogDescription": "自有供应商配置使用平台内置的模型网关；外部连接对接已有的 CLIProxyAPI、LiteLLM Proxy、New API 或 Sub2API。",
     "empty": "还没有供应商配置或外部连接",
     "emptyDescription": "添加自有供应商配置（OpenGent 内置）或外部模型网关连接，然后在模型目录中发布模型。",
     "deleteTitle": "删除供应商配置或连接",
@@ -313,7 +500,7 @@
       "protocol": "协议",
       "weight": "权重"
     },
-    "helpWeighted": "按权重分配请求：每个成员的每个账户按成员权重参与平滑加权轮转，失败时按顺序换到其他成员。修改只影响草稿，发布后才生效。",
+    "helpWeighted": "按权重分配请求：在成员级按权重平滑加权轮转分配请求（成员下多账户轮转共享该成员权重），失败时按顺序换到其他成员。修改只影响草稿，发布后才生效。",
     "weightLabel": "第 {n} 个成员的权重"
   },
   "projects": {
@@ -421,7 +608,10 @@
       "INVALID_ARGUMENT": "草稿不完整（例如没有成员），不能发布。"
     },
     "providerTest": {
-      "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法测试连接。"
+      "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法测试连接。",
+      "RATE_LIMITED": "探测过于频繁，请稍后再试。",
+      "ADDRESS_NOT_ALLOWED": "该地址属于云元数据、链路本地或保留网段，出于安全策略禁止探测。",
+      "INVALID_ARGUMENT": "请填写合法的 http(s) 地址（不能指向回环地址）与 API Key。"
     },
     "upstreamModels": {
       "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法获取上游模型。"
@@ -444,6 +634,13 @@
       "OPERATION_IN_PROGRESS": "该连接已有轮换正在进行，请等待它结束。",
       "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时不能轮换。"
     },
+    "routeHealth": {
+      "CONFLICT": "路由组的已发布版本或当前命中的 Gateway 副本已变更，已自动刷新运行态，请确认后重试。",
+      "INVALID_STATE": "该路由组尚未发布，暂不能重置运行态冷却。",
+      "NOT_FOUND": "未找到匹配的路由成员或账户，请刷新页面后重试。",
+      "OUTCOME_UNKNOWN": "冷却重置在失败前可能已部分生效，已自动刷新运行态健康视图，请确认当前状态后再决定是否重试。",
+      "UNAVAILABLE": "模型网关未开启或 Gateway 不可达，暂时不能重置冷却。"
+    },
     "capability": {
       "reason": "该连接不具备这项能力：{reason}",
       "shared_backend": "其他租户的连接指向同一后端，不能使用这项能力。"
@@ -451,7 +648,7 @@
   },
   "pluginCatalog": {
     "title": "模型网关插件",
-    "description": "平台注册的模型网关插件：一方内置的 OpenGent Provider 与三个外部服务 connector。启用后才能新建该插件的连接；停用后新请求不再经过它，连接与历史保留。",
+    "description": "平台注册的模型网关插件：一方内置的 OpenGent Provider 与四个外部服务 connector（CLIProxyAPI、LiteLLM Proxy、New API、Sub2API）。启用后才能新建该插件的连接；停用后新请求不再经过它，连接与历史保留。",
     "platformDescription": "平台注册的模型网关插件、构建期摘要与兼容性。禁止后所有租户都不能启用它，新请求不再经过它；租户的设置与连接保留。",
     "kinds": {
       "native": "一方内置",
@@ -518,6 +715,10 @@
       "cliproxyapi": {
         "upstream_error_text_logged": "上游出错时 CLIProxyAPI 会把上游错误文本写到它自己的标准输出（无配置可关）。建议按部署条件关闭请求日志与日志文件。",
         "responses_continuation_unsupported": "CLIProxyAPI 以 Chat Completions 调用 OpenAI 兼容上游：Responses 请求被转换，store 与 previous_response_id 被丢弃。经它不提供有状态 continuation；继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。"
+      },
+      "litellm": {
+        "optional_deployment": "LiteLLM Proxy 由运维方独立部署；OpenGent 仅使用租户级虚拟推理 Key 经 HTTP(S) 连接并只读查询本 Key 预算（/key/info）与可见模型单价（/model/info），不持有 LiteLLM master key。",
+        "responses_continuation_unsupported": "LiteLLM Proxy 按每次请求在其配置的模型部署间调度，不保证有状态续接回到原上游实例。OpenGent 不为其回复登记 continuation，继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。"
       },
       "new-api": {
         "upstream_error_text_logged": "上游出错时 New API 会把上游错误消息与非 JSON 错误体写到它自己的标准输出（无配置可关）；提示词与回答不写入。建议 DEBUG=false、ERROR_LOG_ENABLED=false。",
@@ -703,9 +904,11 @@
       },
       "price": "每次 {price}",
       "ratio": "模型倍率 {ratio}",
+      "usdPerMillionInput": "${price} / 1M 输入 Token",
       "completion": "补全倍率 {ratio}",
       "cache": "缓存读倍率 {ratio}",
       "cacheWrite": "缓存写倍率 {ratio}",
+      "empty": "后端未返回计费参数或模型单价。",
       "truncated": "模型较多，只显示前 500 个。"
     },
     "requests": {
@@ -920,5 +1123,291 @@
     "invalidRange": "请选择最近 {retention} 天内、最多 {days} 天的日期范围（UTC）。",
     "result": "已记录 {recorded} 条后端费用（单位：{unit}），{unmatched} 条后端记录没有对应的请求，共读到 {records} 条。",
     "truncated": "后端记录超过读取上限，只同步了最近的部分。"
+  },
+  "providerPresets": {
+    "title": "快速预设模板",
+    "description": "选择官方厂商或常用聚合中转站自动填入多协议端点，粘贴 API Key 即可保存；仍可自由修改任意地址。",
+    "searchPlaceholder": "搜索厂商或中转站…",
+    "categories": {
+      "all": "全部",
+      "vendor": "官方厂商",
+      "relay": "聚合中转"
+    },
+    "custom": "自定义",
+    "selected": "已应用预设：{name}",
+    "clear": "取消预设",
+    "empty": "没有匹配的预设模板",
+    "regionLabel": {
+      "region": "地区",
+      "plan": "套餐"
+    },
+    "officialDocs": "官方文档",
+    "getApiKey": "获取 API Key",
+    "recommendedLoaded": "已预填 {count} 个套餐推荐模型，可直接勾选或增删。",
+    "keysCleared": "目标端点已切换，为避免凭据发往错误供应商，已清空未保存的 API Key，请重新填写。"
+  },
+  "routeHealth": {
+    "unpublishedTitle": "尚未发布，暂无运行态健康数据",
+    "unpublishedDescription": "发布该路由组后，这里将展示当前 Gateway 实例中各成员与账户的实时冷却倒计时、TTFT / TPS、并发与 RPM 负载。",
+    "gatewayOnline": "Gateway 在线",
+    "gatewayOffline": "Gateway 暂不可达",
+    "gatewayOfflineBanner": "当前无法连接 Gateway 运行态端点：下方仅显示已发布版本的静态配置与停用诊断，冷却状态与实时指标暂不可用。",
+    "legacyGatewayBanner": "当前采样的 Gateway 副本未上报实例标识（旧版 Gateway），实时健康视图保持只读；升级 Gateway 副本后即可启用冷却重置。",
+    "checkedAt": "检查于 {time}",
+    "revisionTag": "发布版本 v{n}",
+    "autoRefresh": "每 10 秒自动刷新",
+    "refresh": "刷新",
+    "resetAll": "重置全部冷却",
+    "resetDrain": "重置 Drain 游标",
+    "resetMember": "重置成员冷却",
+    "resetAccount": "重置冷却",
+    "resetDone": "已清除 {cooldowns} 条冷却、{sunk} 条沉底状态与 {slowStarts} 条慢启动计数。",
+    "resetDoneWithDrain": "已清除 {cooldowns} 条冷却、{sunk} 条沉底状态与 {slowStarts} 条慢启动计数，并重置 Drain 游标。",
+    "resetDrainOnlyDone": "已重置 Drain 游标（未影响任何账户冷却）。",
+    "resetDrainNoop": "Drain 游标已处于初始位置。",
+    "resetNoop": "当前没有生效中的冷却、沉底或慢启动记录。",
+    "inMemoryNotice": "运行态冷却与测速保存在当前 Gateway 实例内存中，不落盘持久化。",
+    "drainActive": "Drain 当前位",
+    "sunkTag": "限流沉底",
+    "slowStarts": "慢启动 {count}/2",
+    "recovering": "即将恢复",
+    "failures": "失败 {count} 次",
+    "unlimited": "不限",
+    "noAccounts": "该连接下还没有已启用的凭据账户。",
+    "columns": {
+      "account": "账户",
+      "status": "状态",
+      "cooldown": "冷却 / 调度标记",
+      "speed": "近期速度",
+      "load": "并发 / RPM / 衰减用量",
+      "actions": "操作"
+    },
+    "memberStatus": {
+      "healthy": "健康",
+      "degraded": "部分降级",
+      "cooling": "冷却中",
+      "disabled": "已停用",
+      "no_accounts": "无可用账户",
+      "unknown": "未知"
+    },
+    "accountStatus": {
+      "healthy": "健康",
+      "degraded": "部分降级",
+      "cooling": "冷却中",
+      "busy": "繁忙",
+      "disabled": "已停用",
+      "unknown": "未知"
+    },
+    "accountKind": {
+      "active": "已启用",
+      "disabled": "账户停用",
+      "pending_authorization": "待授权",
+      "error": "账户异常",
+      "no_credential": "无凭据",
+      "connection": "连接级凭据"
+    },
+    "disabledReasons": {
+      "member_disabled": "该成员在发布快照中已停用",
+      "provider_disabled": "所引用的供应商连接已停用",
+      "provider_missing": "所引用的供应商连接已不存在",
+      "catalog_disabled": "对应的模型目录条目已停用或已移除",
+      "plugin_disabled": "所属模型网关插件已停用",
+      "project_scope_mismatch": "所引用供应商的项目可见范围与该路由组无交集",
+      "route_group_disabled": "路由组当前处于停用状态"
+    },
+    "cooldownScope": {
+      "account": "账户级",
+      "model": "模型级",
+      "protocol": "协议级（{protocol}）"
+    },
+    "cooldownReason": {
+      "auth": "凭据被拒",
+      "rate_limited": "触发限流",
+      "upstream_http": "上游异常",
+      "upstream_unreachable": "上游不可达"
+    },
+    "cooldownBy": {
+      "cooldown": "默认冷却",
+      "backoff": "退避加倍",
+      "retry-after": "Retry-After",
+      "auth": "认证熔断"
+    },
+    "loadInflight": "并发 {inflight}/{max}",
+    "loadInflightUnlimited": "并发 {inflight}（不限）",
+    "loadQueued": "排队 {queued}",
+    "loadRpm": "RPM {rpm}/{max}",
+    "loadRpmUnlimited": "RPM 不限（未计量）",
+    "loadTokens": "衰减 {tokens} tok",
+    "loadUnknown": "实时负载未知",
+    "limitConcConfigured": "并发上限 {max}（实时未知）",
+    "limitRpmConfigured": "RPM 上限 {max}（实时未知）",
+    "unavailable": "暂不可用",
+    "ttftValue": "TTFT {ms} ms",
+    "tpsValue": "{tps} tok/s",
+    "noSpeed": "暂无测速",
+    "noCooldown": "正常可调度"
+  },
+  "policies": {
+    "subtitle": "在模型网关派发上游前按优先级执行纯声明式、纯内存有界规则（零任意代码、零正则，不记录提示词正文）。",
+    "readOnlyNotice": "当前为只读视图（审计员权限）：可以查看生效策略与运行干跑模拟，不能新增、修改或删除规则。",
+    "actions": {
+      "create": "新建策略",
+      "simulate": "干跑模拟",
+      "edit": "编辑",
+      "delete": "删除"
+    },
+    "modes": {
+      "enforce": "生效拦截/改写",
+      "audit_only": "仅观察"
+    },
+    "callerKinds": {
+      "instance": "实例证书",
+      "virtual_key": "模型 API Key"
+    },
+    "efforts": {
+      "none": "关闭（none）",
+      "low": "低（low）",
+      "medium": "中（medium）",
+      "high": "高（high）",
+      "xhigh": "极高（xhigh）",
+      "max": "最高（max）"
+    },
+    "table": {
+      "priority": "优先级",
+      "name": "策略名称",
+      "mode": "模式",
+      "conditions": "匹配条件",
+      "actions": "执行动作",
+      "enabled": "启停",
+      "ops": "操作",
+      "allTraffic": "全部模型网关请求",
+      "priorityBadge": "P{priority}"
+    },
+    "summary": {
+      "caller": "调用方：{value}",
+      "projects": "项目：{count} 个",
+      "routeGroups": "路由组：{count} 个",
+      "models": "模型：{value}",
+      "protocols": "协议：{value}",
+      "streamYes": "仅流式",
+      "streamNo": "仅非流式",
+      "bytesGt": "请求体 > {bytes} B",
+      "windowUtc": "UTC {start}:00–{end}:00",
+      "hasToolsYes": "含工具调用",
+      "hasToolsNo": "不含工具调用",
+      "hasImagesYes": "含图片/文件",
+      "hasImagesNo": "不含图片/文件",
+      "minChars": "消息 ≥ {count} 字符",
+      "maxChars": "消息 ≤ {count} 字符",
+      "deny": "拒绝请求（403 POLICY_DENIED）",
+      "capTokens": "输出上限 ≤ {tokens}",
+      "effort": "推理强度 → {effort}",
+      "preferProviders": "优先连接：{count} 个",
+      "requirePii": "强制纯内存 PII 脱敏"
+    },
+    "empty": {
+      "title": "还没有策略规则",
+      "description": "创建声明式策略以设置输出 Token 上限、按模型/时段拦截、优先路由连接或强制纯内存 PII 脱敏。"
+    },
+    "deleteConfirm": {
+      "title": "删除策略规则“{name}”？",
+      "description": "删除后立即停止对后续模型网关请求生效，且不可撤销。"
+    },
+    "toast": {
+      "created": "已创建策略规则",
+      "updated": "已更新策略规则",
+      "deleted": "已删除策略规则",
+      "toggledOn": "已启用策略规则",
+      "toggledOff": "已停用策略规则"
+    },
+    "dialog": {
+      "createTitle": "新建策略规则",
+      "editTitle": "编辑策略规则",
+      "description": "按优先级升序（数字越小越先匹配）在纯内存中评估，保存后立即对下一次 /m/ 请求生效。",
+      "name": "策略名称",
+      "namePlaceholder": "例如：夜间输出 Token 封顶",
+      "desc": "说明（可选）",
+      "descPlaceholder": "简述该护栏或路由偏好的用途",
+      "priority": "优先级（0–10000，越小越先匹配）",
+      "mode": "执行模式",
+      "enabled": "创建后立即启用",
+      "enabledEdit": "启用此策略规则",
+      "conditionsHeading": "匹配条件（全部留空则匹配租户内全部流量）",
+      "callerKinds": "调用方类型",
+      "protocols": "客户端协议",
+      "modelSlugs": "模型名或前缀模式（逗号或换行分隔，仅允许尾部 *，如 claude-*）",
+      "modelSlugsPlaceholder": "claude-*, gpt-4o",
+      "projects": "限定项目（不选表示全部项目）",
+      "routeGroups": "限定路由组（不选表示全部路由组）",
+      "stream": "流式筛选",
+      "triAny": "不限",
+      "triYes": "是",
+      "triNo": "否",
+      "requestBytesGt": "请求体大于（字节，可选）",
+      "timeWindow": "UTC 时间窗（整点小时 0–23，可选；开始大于结束表示跨零点）",
+      "startHour": "开始小时",
+      "endHour": "结束小时",
+      "contentSection": "请求结构特征（仅在租户安全策略开启“内容意图路由”时于纯内存评估）",
+      "hasTools": "包含工具定义",
+      "hasImages": "包含图片或文件",
+      "minMessageChars": "最小消息字符数",
+      "maxMessageChars": "最大消息字符数",
+      "actionsHeading": "命中动作（至少配置一项）",
+      "actionKind": "动作类型",
+      "actionGuardrail": "护栏改写 / 路由偏好",
+      "actionDeny": "派发前拒绝（403 POLICY_DENIED）",
+      "denyHelp": "命中后立即拒绝并返回固定错误码 POLICY_DENIED，不调用上游也不回显提示词；拒绝动作不能与改写动作混用。",
+      "capMaxTokens": "封顶输出 Token（cap_max_tokens，1–1000000）",
+      "setReasoningEffort": "覆盖推理强度（set_reasoning_effort）",
+      "effortUnset": "不覆盖",
+      "preferProviders": "优先尝试连接（按点击顺序排列，自动保留 RoomySplit 上下文窗口与冷却安全分区）",
+      "unavailableRef": "{id}（已删除/不可用，点击移除）",
+      "refsLoadWarning": "部分项目、路由组或连接列表加载失败；未加载的已选 ID 将保留原样展示，避免误删。",
+      "requirePii": "强制纯内存规则 PII 脱敏回填（与 D-085 continuation 互斥）",
+      "validationName": "请输入有效的策略名称（1–80 个可打印字符）。",
+      "validationDescription": "策略说明最多 256 个可打印字符，不能包含控制字符。",
+      "validationPriority": "优先级须为 0–10000 之间的整数。",
+      "validationRequestBytes": "请求体大小阈值须为 0–104857600 之间的整数。",
+      "validationCapMaxTokens": "输出 Token 上限须为 1–1000000 之间的整数。",
+      "validationModelSlugs": "模型名或前缀模式仅允许非空 ASCII 字符，最多 32 项，通配符 * 只能出现在末尾且不能单独为 *。",
+      "validationListLimit": "单个列表条件或目标连接最多选择 32 项。",
+      "validationMessageChars": "最小消息字符数不能大于最大消息字符数，且须为 0–10000000 的整数。",
+      "validationNoAction": "请至少选择一项拒绝或护栏/路由动作。",
+      "validationWindow": "UTC 时间窗的开始小时与结束小时须同时填写且不相同。"
+    },
+    "simulator": {
+      "title": "策略干跑模拟器",
+      "description": "输入合成的请求元数据与可选结构指标，在纯内存中验证当前已启用策略的命中顺序与最终生效动作，绝不调用上游 LLM。",
+      "callerKind": "调用方类型",
+      "protocol": "客户端协议",
+      "modelSlug": "模型名（model_slug）",
+      "modelSlugPlaceholder": "claude-sonnet-4-5",
+      "projectId": "项目（可选）",
+      "projectIdPlaceholder": "留空或输入项目 ID（如 prj_...）",
+      "routeGroupId": "路由组（可选）",
+      "routeGroupIdPlaceholder": "留空或输入路由组 ID（如 mrg_...）",
+      "anyOption": "不指定",
+      "stream": "流式请求（stream）",
+      "requestBytes": "请求体大小（字节）",
+      "evaluatedAt": "模拟 UTC 时间（ISO-8601，留空取当前时间）",
+      "hasTools": "含工具定义（has_tools）",
+      "hasImages": "含图片/文件（has_images）",
+      "messageChars": "消息字符数（message_chars）",
+      "validationBytes": "请求体大小须为 0–104857600 之间的整数。",
+      "validationChars": "消息字符数须为 0–10000000 之间的整数。",
+      "validationEvaluatedAt": "模拟时间须为带时区的 RFC 3339 格式（例如 2026-12-07T23:00:00Z）。",
+      "run": "运行模拟",
+      "resultHeading": "模拟结果",
+      "outcomeDenied": "将被拦截（403 POLICY_DENIED）",
+      "outcomeAllowed": "允许放行",
+      "deniedBy": "拦截策略：{name}（{id}）",
+      "contentOn": "租户已开启内容结构特征检测",
+      "contentOff": "租户未开启内容结构特征检测",
+      "skippedContent": "已跳过 {count} 条依赖请求结构特征的策略（需在租户安全策略开启“内容意图路由”）。",
+      "effectiveActions": "合并后生效动作",
+      "noEffectiveActions": "无改写动作（按原请求与路由组默认顺序派发）。",
+      "matchedHeading": "命中的策略（按优先级顺序）",
+      "noMatched": "没有已启用的策略命中该模拟请求。"
+    }
   }
 }

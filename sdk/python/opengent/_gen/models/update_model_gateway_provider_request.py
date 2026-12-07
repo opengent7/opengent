@@ -14,6 +14,12 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.update_model_gateway_provider_request_auth_header import (
+    UpdateModelGatewayProviderRequestAuthHeader,
+)
+from ..models.update_model_gateway_provider_request_base_api import (
+    UpdateModelGatewayProviderRequestBaseApi,
+)
 from ..models.update_model_gateway_provider_request_conversion import (
     UpdateModelGatewayProviderRequestConversion,
 )
@@ -45,6 +51,13 @@ class UpdateModelGatewayProviderRequest:
             conversion (Union[Unset, UpdateModelGatewayProviderRequestConversion]): 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
             name (Union[Unset, str]):
             upstream_base_url (Union[Unset, str]):
+            base_api (Union[Unset, UpdateModelGatewayProviderRequestBaseApi]): 自有类型主协议页签（D-124）
+            chat_base_url (Union[Unset, str]): 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124）
+            responses_base_url (Union[Unset, str]): 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124）
+            anthropic_base_url (Union[Unset, str]): 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124）
+            models_url (Union[Unset, str]): 自定义上游模型列表地址（设为空串清除，D-124）
+            auth_header (Union[Unset, UpdateModelGatewayProviderRequestAuthHeader]): 自有类型的认证头模式（D-124）
+            fetch_models (Union[Unset, bool]): 是否允许拉取与同步上游模型列表（D-124）
             backend_version (Union[Unset, str]):
             inference_base_url (Union[Unset, str]):
             inference_api_key (Union[Unset, str]):
@@ -87,6 +100,13 @@ class UpdateModelGatewayProviderRequest:
     conversion: Union[Unset, UpdateModelGatewayProviderRequestConversion] = UNSET
     name: Union[Unset, str] = UNSET
     upstream_base_url: Union[Unset, str] = UNSET
+    base_api: Union[Unset, UpdateModelGatewayProviderRequestBaseApi] = UNSET
+    chat_base_url: Union[Unset, str] = UNSET
+    responses_base_url: Union[Unset, str] = UNSET
+    anthropic_base_url: Union[Unset, str] = UNSET
+    models_url: Union[Unset, str] = UNSET
+    auth_header: Union[Unset, UpdateModelGatewayProviderRequestAuthHeader] = UNSET
+    fetch_models: Union[Unset, bool] = UNSET
     backend_version: Union[Unset, str] = UNSET
     inference_base_url: Union[Unset, str] = UNSET
     inference_api_key: Union[Unset, str] = UNSET
@@ -121,6 +141,26 @@ class UpdateModelGatewayProviderRequest:
         name = self.name
 
         upstream_base_url = self.upstream_base_url
+
+        base_api: Union[Unset, str] = UNSET
+        if not isinstance(self.base_api, Unset):
+            base_api = self.base_api.value
+
+
+        chat_base_url = self.chat_base_url
+
+        responses_base_url = self.responses_base_url
+
+        anthropic_base_url = self.anthropic_base_url
+
+        models_url = self.models_url
+
+        auth_header: Union[Unset, str] = UNSET
+        if not isinstance(self.auth_header, Unset):
+            auth_header = self.auth_header.value
+
+
+        fetch_models = self.fetch_models
 
         backend_version = self.backend_version
 
@@ -190,6 +230,20 @@ class UpdateModelGatewayProviderRequest:
             field_dict["name"] = name
         if upstream_base_url is not UNSET:
             field_dict["upstream_base_url"] = upstream_base_url
+        if base_api is not UNSET:
+            field_dict["base_api"] = base_api
+        if chat_base_url is not UNSET:
+            field_dict["chat_base_url"] = chat_base_url
+        if responses_base_url is not UNSET:
+            field_dict["responses_base_url"] = responses_base_url
+        if anthropic_base_url is not UNSET:
+            field_dict["anthropic_base_url"] = anthropic_base_url
+        if models_url is not UNSET:
+            field_dict["models_url"] = models_url
+        if auth_header is not UNSET:
+            field_dict["auth_header"] = auth_header
+        if fetch_models is not UNSET:
+            field_dict["fetch_models"] = fetch_models
         if backend_version is not UNSET:
             field_dict["backend_version"] = backend_version
         if inference_base_url is not UNSET:
@@ -249,6 +303,36 @@ class UpdateModelGatewayProviderRequest:
         name = d.pop("name", UNSET)
 
         upstream_base_url = d.pop("upstream_base_url", UNSET)
+
+        _base_api = d.pop("base_api", UNSET)
+        base_api: Union[Unset, UpdateModelGatewayProviderRequestBaseApi]
+        if isinstance(_base_api,  Unset):
+            base_api = UNSET
+        else:
+            base_api = UpdateModelGatewayProviderRequestBaseApi(_base_api)
+
+
+
+
+        chat_base_url = d.pop("chat_base_url", UNSET)
+
+        responses_base_url = d.pop("responses_base_url", UNSET)
+
+        anthropic_base_url = d.pop("anthropic_base_url", UNSET)
+
+        models_url = d.pop("models_url", UNSET)
+
+        _auth_header = d.pop("auth_header", UNSET)
+        auth_header: Union[Unset, UpdateModelGatewayProviderRequestAuthHeader]
+        if isinstance(_auth_header,  Unset):
+            auth_header = UNSET
+        else:
+            auth_header = UpdateModelGatewayProviderRequestAuthHeader(_auth_header)
+
+
+
+
+        fetch_models = d.pop("fetch_models", UNSET)
 
         backend_version = d.pop("backend_version", UNSET)
 
@@ -333,6 +417,13 @@ class UpdateModelGatewayProviderRequest:
             conversion=conversion,
             name=name,
             upstream_base_url=upstream_base_url,
+            base_api=base_api,
+            chat_base_url=chat_base_url,
+            responses_base_url=responses_base_url,
+            anthropic_base_url=anthropic_base_url,
+            models_url=models_url,
+            auth_header=auth_header,
+            fetch_models=fetch_models,
             backend_version=backend_version,
             inference_base_url=inference_base_url,
             inference_api_key=inference_api_key,

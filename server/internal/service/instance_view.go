@@ -41,12 +41,13 @@ type InstanceView struct {
 	StatusReason       string
 	StatusMessage      string
 	// ArchiveExpiresAt、DeleteAfter 只在对应状态（archived、delete_pending）下给出。
-	ArchiveExpiresAt *time.Time
-	DeleteAfter      *time.Time
-	KeepAwakeUntil   *time.Time
-	LastActiveAt     *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ArchiveExpiresAt            *time.Time
+	DeleteAfter                 *time.Time
+	KeepAwakeUntil              *time.Time
+	LastActiveAt                *time.Time
+	CapabilityRestartRequiredAt *time.Time
+	CreatedAt                   time.Time
+	UpdatedAt                   time.Time
 
 	// row 是原始行，供 service 内部继续使用（例如 LifecycleTimes），不暴露给 handler。
 	row sqlc.AgentInstance
@@ -89,7 +90,8 @@ func newInstanceView(i sqlc.AgentInstance) InstanceView {
 		TargetID: i.TargetID.String, NodeID: i.NodeID.String, Pinned: i.Pinned,
 		StatusReason: i.StatusReason, StatusMessage: i.StatusMessage,
 		KeepAwakeUntil: utcTimePtr(i.KeepAwakeUntil), LastActiveAt: utcTimePtr(i.LastActiveAt),
-		CreatedAt: i.CreatedAt.Time.UTC(), UpdatedAt: i.UpdatedAt.Time.UTC(),
+		CapabilityRestartRequiredAt: utcTimePtr(i.CapabilityRestartRequiredAt),
+		CreatedAt:                   i.CreatedAt.Time.UTC(), UpdatedAt: i.UpdatedAt.Time.UTC(),
 		row: i,
 	}
 	if p, err := domain.ParsePendingImage(i.PendingImage); err == nil {

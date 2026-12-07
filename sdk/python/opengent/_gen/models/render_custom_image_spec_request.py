@@ -64,6 +64,9 @@ class RenderCustomImageSpecRequest:
 
 
 
+        if d:
+            raise ValueError(f"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}")
+
         render_custom_image_spec_request = cls(
             spec=spec,
         )

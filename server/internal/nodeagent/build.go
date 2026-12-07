@@ -171,7 +171,9 @@ func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild
 	}
 	a.builds.running[m.GetBuildId()] = cancel
 	a.builds.mu.Unlock()
+	a.wgMu.Lock()
 	a.wg.Add(1)
+	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
 		defer func() {

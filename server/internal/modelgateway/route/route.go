@@ -22,12 +22,65 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// 路由策略（与 domain.RouteStrategy* 一致）。
+// 路由策略、粘连与限流模式（与 domain.RouteStrategy* / RouteAffinity* / RouteSink* 一致，D-124）。
 const (
 	// StrategyOrder 按成员优先级与账户顺序调度。
 	StrategyOrder = "order"
 	// StrategyWeighted 按成员权重平滑轮转候选账户。
 	StrategyWeighted = "weighted"
+	// StrategyRotate 每轮请求轮换下一个候选。
+	StrategyRotate = "rotate"
+	// StrategyLeastUsed 按近期衰减 Token 用量最少优先。
+	StrategyLeastUsed = "least_used"
+	// StrategyFastest 按近期首内容耗时与输出速度最快优先。
+	StrategyFastest = "fastest"
+	// StrategyCheapest 按目录价格最便宜优先。
+	StrategyCheapest = "cheapest"
+	// StrategyFreeFirst 免费目录条目优先。
+	StrategyFreeFirst = "free_first"
+	// StrategyFreeCheapest 先免费，再按价格最便宜优先。
+	StrategyFreeCheapest = "free_cheapest"
+	// StrategySmallContextFirst 优先选能容纳请求的最小上下文窗口成员。
+	StrategySmallContextFirst = "small_context_first"
+	// StrategyDrain 停留在当前候选直到额度耗尽再切换下一个。
+	StrategyDrain = "drain"
+	// StrategyManual 手动指定单个成员（发布时编译为单成员 order 快照）。
+	StrategyManual = "manual"
+
+	// AffinityAuto 缓存新鲜时跨轮保持、回合内始终保持。
+	AffinityAuto = "auto"
+	// AffinitySession 整会话保持（OpenGent 默认）。
+	AffinitySession = "session"
+	// AffinityTurn 仅单轮工具调用内保持。
+	AffinityTurn = "turn"
+	// AffinityOff 每次请求重新路由。
+	AffinityOff = "off"
+	// AffinityStrict 严格固定到已粘连候选，不故障切换。
+	AffinityStrict = "strict"
+
+	// SinkSink 限流后沉到末尾（OpenGent 默认）。
+	SinkSink = "sink"
+	// SinkKeep 限流冷却结束后保持原位。
+	SinkKeep = "keep"
+)
+
+// Policy 描述一次请求所使用的路由组策略配置（D-124）。
+type Policy struct {
+	Strategy          string
+	AffinityMode      string
+	SinkMode          string
+	FirstTokenTimeout time.Duration
+	Patience          time.Duration
+	// RequestTokens 是按 len(body)/4 纯内存估算的请求 Token 数，供 small_context_first 与 roomy 窗口过滤使用。
+	RequestTokens int64
+	// IsNewUserTurn 标明本请求是否为新用户回合（非工具结果续轮），供 turn / auto 粘连与 rotate 轮询使用。
+	IsNewUserTurn bool
+}
+
+// maxPoolEntries 限制每个租户在内存中保存的池级/候选级动态路由状态条目数，防止版本更迭或模型增多导致无界增长（D-124）。
+const (
+	maxPoolEntries = 512
+	maxStatEntries = 2048
 )
 
 // Limits 是一个账户的调度限制；0 表示不限。
@@ -40,11 +93,14 @@ type Limits struct {
 
 // Candidate 是一个候选：路由组的一个成员与该成员连接下的一个账户。不含地址与凭据（由 Host 在尝试时解析）。
 type Candidate struct {
-	// Member 是成员在发布版本中的序号（按 priority 排列）。
-	Member     int
-	ProviderID string
-	AccountID  string
-	PluginKey  string
+	// Member 是成员在路由组当前展开切片中的位置（用于定位 Prices / MemberIndexes）；
+	// SnapshotIndex 是成员在发布版本 members_snapshot 中的稳定序号（HasSnapshotIndex 为 true 时作为 drain / 加权 / 粘连的稳定身份）。
+	Member           int
+	SnapshotIndex    int
+	HasSnapshotIndex bool
+	ProviderID       string
+	AccountID        string
+	PluginKey        string
 	// Conversion is the connection's configured conversion location.
 	Conversion string
 	// Protocol 是成员登记的上游协议；与客户端协议不同时由插件做协议转换。Conversion 为 backend 时 Host 可改用客户端协议
@@ -65,13 +121,30 @@ type Candidate struct {
 	// 外部后端按协议允许或拒绝（Sub2API 的 openai 平台分组未打开 allow_messages_dispatch 时 Messages 为 403），而 Gateway
 	// 不读错误正文，无法区分"凭据失效"与"该协议不允许"。401 与其他失败仍按整个账户冷却。
 	ProtocolScope wire.Protocol
+	// ContextTokens 是目录条目的上下文窗口（0 表示未知），供 small_context_first 与 roomy 过滤使用（D-124）。
+	ContextTokens int64
+	// PricePerMillion 是输入+输出每百万 Token 的估算参考单价（USD）；CacheReadPricePerMillion 是缓存读取单价；
+	// HasPrice 为 false 表示未定价（D-124）。
+	PricePerMillion          float64
+	CacheReadPricePerMillion float64
+	HasPrice                 bool
+	// ReasoningEffort 是成员级可选默认推理强度覆盖（D-124）。
+	ReasoningEffort string
 }
 
 // Who 是候选的账户：冷却、沉底、并发与每分钟请求数都按账户计（同一账户被多个成员引用时共用）。
 func (c Candidate) Who() string { return c.ProviderID + "/" + c.AccountID }
 
-// key 是候选在路由组内的身份（成员 + 账户），加权轮转按它计数。
-func (c Candidate) key() string { return strconv.Itoa(c.Member) + "|" + c.Who() }
+// stableMemberIndex 返回候选在发布快照中的稳定成员序号；未显式设置时回退到展开切片下标 Member。
+func (c Candidate) stableMemberIndex() int {
+	if c.HasSnapshotIndex {
+		return c.SnapshotIndex
+	}
+	return c.Member
+}
+
+// key 是候选在路由组内的身份（发布成员序号 + 账户），加权轮转、会话粘连与 drain 游标按它计数。
+func (c Candidate) key() string { return strconv.Itoa(c.stableMemberIndex()) + "|" + c.Who() }
 
 // Options 配置 Registry 创建的每个租户 State。
 type Options struct {
@@ -141,15 +214,21 @@ func (r *Registry) Tenant(tenantID string) *State {
 	return s
 }
 
-// State 是一个租户的路由状态：冷却、加权轮转、沉底顺序、并发与每分钟请求数、会话粘连。并发安全。
+// State 是一个租户的路由状态：冷却、加权轮转、沉底顺序、并发与每分钟请求数、会话粘连、轮询、用量衰减、测速、耗尽游标与慢启动计数。并发安全。
 type State struct {
-	opt    Options
-	rests  rests
-	rounds rounds
-	sunk   sinks
-	lanes  lanes
-	rpms   rpms
-	sticky stickies
+	opt                Options
+	rests              rests
+	rounds             rounds
+	sunk               sinks
+	lanes              lanes
+	rpms               rpms
+	sticky             stickies
+	turns              turnCursors
+	usage              usageTrack
+	speeds             speedTrack
+	drains             drainCursors
+	slowRuns           slowRunTrack
+	onSlowStartPromote func() // 仅单测注入：在慢启动计数清零后、写入冷却前触发（仍持 rests.mu），用于验证原子性。
 }
 
 func newState(opt Options) *State {

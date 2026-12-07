@@ -156,6 +156,28 @@ type Driver interface {
 	Delete(ctx context.Context, t Target, r provider.DeleteRequest) error
 }
 
+// StopStateInspector 可选由沙箱驱动实现，用于以只读方式查询实例在外部平台当前是否已暂停/停止（D-126）：
+// 仅当驱动能明确读取到原沙箱处于已暂停/已停止终态时返回 stopped=true, known=true；
+// 列表短暂缺席（如 E2B / SPACE 暂停过渡期暂不在 running,paused 列表中）或状态不明时必须返回 known=false，
+// 绝不把暂态缺席当作已停止确认，防止重发 Stop 误判成功并触发 Ensure 重复创建第二个沙箱。
+type StopStateInspector interface {
+	IsStopped(ctx context.Context, t Target, inst provider.Instance) (stopped, known bool, err error)
+}
+
+// RunInspector 可选由沙箱驱动实现，用于只读读取实例当前运行轮次的平台原生标识（D-126）：
+// 例如 E2B 返回 sandboxID@startedAt、Vercel 返回 CurrentSessionID。
+// 控制器在派发重启 Stop 前记录该标识并随 StopRequest.ExpectedRunID 传入，防止迟到的 Stop 跨副本误停随后已恢复的新运行。
+type RunInspector interface {
+	CurrentRunID(ctx context.Context, t Target, inst provider.Instance) (runID string, ok bool, err error)
+}
+
+// StopGenerationFencer 由服务端按不可变运行代次/会话隔离 Stop 变更的驱动实现（例如 Vercel 按 sessionID 停机，D-126）：
+// 未实现该接口的平台（E2B、Daytona、OpenSandbox）的停机端点按复用的 sandboxID 生效，不具备服务端代次条件，
+// 控制面在首笔 Stop 结果未决时绝不叠加第二笔 Stop 与 Ensure，必须等待首笔变更到达终态。
+type StopGenerationFencer interface {
+	StopGenerationFenced() bool
+}
+
 // Limits 由单个沙箱有资源上限的驱动实现（M7-1，例如 Daytona 4 vCPU / 8 GiB / 10 GiB）：调度器不把超出上限的规格放到该
 // 驱动的目标（domain.PickSandboxTarget）。0 表示该项不限。
 type Limits interface {
@@ -335,6 +357,11 @@ type Router struct {
 	Egress func(ctx context.Context, inst provider.Instance, t Target, spec provider.EgressSpec, platformAddrs []string) (*provider.NativeEgress, error)
 	// EgressApplied 记录随 Ensure 成功下发的策略（M7-6；同步任务据此判断是否需要更新）。
 	EgressApplied func(ctx context.Context, inst provider.Instance, t Target, policy provider.NativeEgress) error
+	// VerifyStopAttempt 是跨副本 Stop 围栏回调（D-126）：在后台协程真正向外部沙箱平台发送 /pause 或 /stop 前，
+	// 查询持久化操作状态确认该 attemptID 仍处于活跃 await_stop 且未回报结果；返回 false 时拒绝执行并返 ErrStaleStop。
+	VerifyStopAttempt func(ctx context.Context, inst provider.Instance, attemptID string) (bool, error)
+
+	stopGate AttemptGate
 }
 
 // Capabilities 是沙箱目标家族的共同能力：没有节点、经实例主动隧道访问与出站、隔离由平台提供。控制器只用其中的 Access 与
@@ -469,11 +496,30 @@ func ensureAndDeliver(ctx context.Context, d Driver, t Target, req provider.Ensu
 	return nil
 }
 
-// Stop 实现 lifecycle.Provider：异步暂停沙箱。
+// Stop 实现 lifecycle.Provider：异步暂停沙箱。dispatch 在启动后台协程前返回的同步错误可确定未向平台发单，标记 ErrStopNotDispatched（D-126）。
 func (r *Router) Stop(ctx context.Context, req provider.StopRequest) error {
-	return r.dispatch(ctx, req.Instance, req.AttemptID, "stop", func(ctx context.Context, d Driver, t Target) error {
+	if req.AllowStop == nil && r.VerifyStopAttempt != nil && req.AttemptID != "" {
+		verify := r.VerifyStopAttempt
+		inst, attemptID := req.Instance, req.AttemptID
+		req.AllowStop = func(fctx context.Context) (bool, error) {
+			return verify(fctx, inst, attemptID)
+		}
+	}
+	if err := r.dispatchWithTimeout(ctx, req.Instance, req.AttemptID, "stop", req.Timeout, func(ctx context.Context, d Driver, t Target) error {
+		if req.AllowStop != nil {
+			allow, ferr := req.AllowStop(ctx)
+			if ferr != nil {
+				return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ferr)
+			}
+			if !allow {
+				return provider.ErrStaleStop
+			}
+		}
 		return d.Stop(ctx, t, req)
-	})
+	}); err != nil {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+	}
+	return nil
 }
 
 // Delete 实现 lifecycle.Provider：异步删除沙箱。
@@ -546,6 +592,61 @@ func (r *Router) Dial(ctx context.Context, inst provider.Instance, port uint32) 
 	return r.Dialer.Dial(ctx, inst, port)
 }
 
+// IsStopped 实现 lifecycle.StopStateInspector：只读查询驱动确认实例沙箱当前是否已暂停/停止（D-126）。
+// 驱动未实现 StopStateInspector 或返回暂态缺席时 known 为 false；查询出错时返回 known=false 及脱敏后的错误。
+func (r *Router) IsStopped(ctx context.Context, inst provider.Instance) (stopped, known bool, err error) {
+	if inst.TargetID == "" {
+		return false, false, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return false, false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
+	}
+	ins, ok := r.Drivers[t.Driver].(StopStateInspector)
+	if !ok {
+		return false, false, nil
+	}
+	stopped, known, err = ins.IsStopped(ctx, t, inst)
+	if err != nil {
+		return false, false, RedactError(err, t.APIKey)
+	}
+	return stopped, known, nil
+}
+
+// CurrentRunID 实现 lifecycle.RunInspector：只读查询驱动当前运行轮次的平台原生标识（D-126）。
+// supported 表示该目标的驱动是否支持运行轮次标识（如 E2B、Vercel）；不支持的驱动（Daytona、OpenSandbox）返回 supported=false。
+func (r *Router) CurrentRunID(ctx context.Context, inst provider.Instance) (runID string, supported, ok bool, err error) {
+	if inst.TargetID == "" {
+		return "", false, false, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return "", false, false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
+	}
+	ri, has := r.Drivers[t.Driver].(RunInspector)
+	if !has {
+		return "", false, false, nil
+	}
+	runID, ok, err = ri.CurrentRunID(ctx, t, inst)
+	if err != nil {
+		return "", true, false, RedactError(err, t.APIKey)
+	}
+	return runID, true, ok, nil
+}
+
+// StopGenerationFenced 实现 lifecycle.StopFenceCapability：仅当目标驱动声明服务端按代次隔离 Stop 时返回 true（D-126）。
+func (r *Router) StopGenerationFenced(ctx context.Context, inst provider.Instance) bool {
+	if inst.TargetID == "" {
+		return false
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return false
+	}
+	sf, ok := r.Drivers[t.Driver].(StopGenerationFencer)
+	return ok && sf.StopGenerationFenced()
+}
+
 // Redact 把 s 中出现的凭据替换为 [redacted]。沙箱平台可能在错误应答中回显请求里的 API Key、引导令牌或仓库凭据，这些文本
 // 会进入日志、操作记录与校验结果（AGENTS.md §3.6）。不足 8 个字符的值不替换，避免误伤普通文本。
 func Redact(s string, secrets ...string) string {
@@ -590,9 +691,17 @@ func requestSecrets(req provider.EnsureRequest) []string {
 	return out
 }
 
+// defaultStopDispatchTimeout 是 Stop 请求未显式指定预算时的上下文上限（严格短于控制面默认的 StopTimeout，
+// 防止迟到的 /pause 或 /stop 存活至控制面超时恢复并执行 Ensure 之后，D-126）。
+const defaultStopDispatchTimeout = 50 * time.Second
+
 // dispatch 读取目标配置后在后台执行驱动调用。读取失败时同步返回错误（控制器按下发失败重试）。secrets 是这次调用带给平台的
 // 其他凭据；它们与目标的 API Key 一起从错误文本中去掉后才记录日志与回报结果。
 func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID, action string, call func(context.Context, Driver, Target) error, secrets ...string) error {
+	return r.dispatchWithTimeout(ctx, inst, attemptID, action, 0, call, secrets...)
+}
+
+func (r *Router) dispatchWithTimeout(ctx context.Context, inst provider.Instance, attemptID, action string, callTimeout time.Duration, call func(context.Context, Driver, Target) error, secrets ...string) error {
 	if inst.TargetID == "" {
 		return fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
 	}
@@ -608,10 +717,23 @@ func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
+	if action == "stop" {
+		if callTimeout > 0 {
+			timeout = min(timeout, callTimeout)
+		} else {
+			timeout = min(timeout, defaultStopDispatchTimeout)
+		}
+	}
 	go func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
-		err := RedactError(call(cctx, d, t), append(secrets, t.APIKey)...)
+		key := ""
+		if action == "stop" && attemptID != "" {
+			key = t.ID + "\x00" + inst.ID + "\x00" + attemptID
+		}
+		err := r.stopGate.Do(cctx, key, func() error {
+			return RedactError(call(cctx, d, t), append(secrets, t.APIKey)...)
+		})
 		if err != nil {
 			r.Logger.WarnContext(cctx, "sandbox platform call failed", "action", action, "instance_id", inst.ID, "target_id", t.ID, "driver", t.Driver, "error", err)
 		}

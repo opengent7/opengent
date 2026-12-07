@@ -31,6 +31,7 @@ export type Action =
   | "capabilities.view"
   | "config.view"
   | "model_gateway.manage"
+  | "model_gateway_policy.read"
   | "custom_images.view"
   | "custom_image.manage"
   | "custom_image.approve"
@@ -53,6 +54,7 @@ const TENANT_ADMIN_ACTIONS: ReadonlySet<Action> = new Set([
   "capabilities.view",
   "config.view",
   "model_gateway.manage",
+  "model_gateway_policy.read",
   "custom_images.view",
   "custom_image.manage",
   "custom_image.approve",
@@ -92,6 +94,8 @@ export function can(a: TenantAccess, action: Action, resource?: { projectId?: st
     case "custom_image.manage":
       return resource?.projectId !== undefined && a.managedProjectIds.includes(resource.projectId);
     case "audit.view":
+      return a.tenantRole === "auditor";
+    case "model_gateway_policy.read":
       return a.tenantRole === "auditor";
     default:
       return false;

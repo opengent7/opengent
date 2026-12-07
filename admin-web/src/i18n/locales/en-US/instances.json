@@ -1,4 +1,6 @@
 {
+  "capabilityRestartRequiredTitle": "Restart required to apply MCP / capability environment changes",
+  "capabilityRestartRequiredDescription": "Your organization updated MCP or capability environment configuration while this instance was running. Restart manually to apply the updated process environment and clear any stale credentials (automatic idle restart only runs for unpinned instances on Runtimes supporting conditional drain, at most once every 24 hours).",
   "actions": {
     "start": {
       "label": "Start",

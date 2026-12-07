@@ -64,6 +64,9 @@ class CreateCustomImageRevisionRequest:
 
 
 
+        if d:
+            raise ValueError(f"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}")
+
         create_custom_image_revision_request = cls(
             spec=spec,
         )

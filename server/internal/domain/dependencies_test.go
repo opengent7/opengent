@@ -18,11 +18,13 @@ func TestDomainDependencies(t *testing.T) {
 	}
 	for dependency := range strings.FieldsSeq(string(output)) {
 		switch {
+		case dependency == "github.com/opengent7/opengent/server/internal/egress":
+			t.Errorf("domain must not depend on %s (pulls net/http); import internal/egress/policy instead", dependency)
 		case dependency == "net/http",
 			dependency == "github.com/gin-gonic/gin",
 			strings.HasPrefix(dependency, "github.com/gin-gonic/gin/"),
 			strings.HasPrefix(dependency, "github.com/jackc/pgx"):
-			t.Errorf("domain must not depend on %s (AGENTS.md §3.2)", dependency)
+			t.Errorf("domain must not depend on %s (domain must remain pure Go)", dependency)
 		}
 	}
 }

@@ -413,8 +413,14 @@ func TestModelGatewayContinuation(t *testing.T) {
 	}
 
 	// 10. pointing A at another backend ends its continuations explicitly (not sent to the new backend)
+	// and invalidates saved native accounts so old credentials can never be sent to the new destination.
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+provA, map[string]any{"upstream_base_url": "https://upstream.example.com"},
 		bearer(w.adminA), h), http.StatusOK, "")
+	acctsAfterMove := c.do(http.MethodGet, "/model-gateway/providers/"+provA+"/accounts", nil, bearer(w.adminA), h)
+	expect(t, acctsAfterMove, http.StatusOK, "")
+	if len(items(acctsAfterMove)) != 0 {
+		t.Fatalf("repointing unused native provider must invalidate saved accounts, got %v", acctsAfterMove.body)
+	}
 	if _, _, _, found := bindingOf(r1); found {
 		t.Fatal("the binding of a connection pointed elsewhere was kept")
 	}

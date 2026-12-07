@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
@@ -45,6 +47,18 @@ type ControlServer struct {
 // Register 把 ControlServer 注册到 gRPC 服务器（服务器须要求并校验客户端证书，见 ServerTLSConfig）。
 func (s *ControlServer) Register(gs *grpc.Server) { tunnelv1.RegisterNodeControlServiceServer(gs, s) }
 
+// ErrExplicitRejection 表示 Gateway / Hub 在向节点投递控制消息之前明确拒绝了该请求（例如确认无在线会话或权限不足），
+// 未向目标节点发送该消息。gRPC 连接中断导致的通用 codes.Unavailable 绝不携带该哨兵（D-126）。
+var ErrExplicitRejection = errors.New("control message explicitly rejected before delivery")
+
+const nodeOfflineTrailer = "x-opengent-node-offline"
+
+// SendControlV2 与 SendControl 语义一致，但用于携带版本化前置条件（如 StopInstance.require_durable_stop_ack）的请求：
+// 未实现该 RPC 的 N-1 旧版 Gateway 会返回 gRPC Unimplemented，阻止将受保护自动重启 Stop 透传到旧节点（D-126）。
+func (s *ControlServer) SendControlV2(ctx context.Context, req *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
+	return s.SendControl(ctx, req)
+}
+
 // SendControl 转发控制消息。
 func (s *ControlServer) SendControl(ctx context.Context, req *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
 	if err := platformPeer(ctx); err != nil {
@@ -58,7 +72,13 @@ func (s *ControlServer) SendControl(ctx context.Context, req *tunnelv1.SendContr
 	}
 	if err := s.Nodes.Send(markForwarded(ctx), req.GetNodeId(), req.GetMessage()); err != nil {
 		if errors.Is(err, ErrNodeOffline) {
+			if errors.Is(err, ErrExplicitRejection) {
+				_ = grpc.SetTrailer(ctx, metadata.Pairs(nodeOfflineTrailer, "1"))
+			}
 			return nil, status.Error(codes.Unavailable, ErrNodeOffline.Error())
+		}
+		if errors.Is(err, ErrDurableStopAckRequired) {
+			return nil, status.Error(codes.FailedPrecondition, ErrDurableStopAckRequired.Error())
 		}
 		if errors.Is(err, ErrNotPermitted) {
 			return nil, status.Error(codes.PermissionDenied, err.Error())
@@ -174,10 +194,29 @@ func NewControlClient(address, serverName string, cert tls.Certificate, ca *pki.
 func (c *ControlClient) Close() error { return c.conn.Close() }
 
 // Send 经 Gateway 向节点发送控制消息；节点不在线时返回 ErrNodeOffline。
+// 仅当 Gateway 通过 mTLS 响应 trailer 明确声明节点离线，或明确返回 PermissionDenied / FailedPrecondition / Unimplemented（SendControlV2）时
+// 才附带 ErrExplicitRejection；传输层断开/Gateway 中途关闭导致的普通 codes.Unavailable 绝不标记为已确认未投递（D-126）。
 func (c *ControlClient) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
-	_, err := c.client.SendControl(ctx, &tunnelv1.SendControlRequest{NodeId: nodeID, Message: msg})
+	var trailer metadata.MD
+	req := &tunnelv1.SendControlRequest{NodeId: nodeID, Message: msg}
+	var err error
+	requireV2 := msg.GetStop() != nil && msg.GetStop().GetRequireDurableStopAck()
+	if requireV2 {
+		_, err = c.client.SendControlV2(ctx, req, grpc.Trailer(&trailer))
+	} else {
+		_, err = c.client.SendControl(ctx, req, grpc.Trailer(&trailer))
+	}
 	if status.Code(err) == codes.Unavailable {
+		if slices.Contains(trailer.Get(nodeOfflineTrailer), "1") {
+			return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrNodeOffline, err)
+		}
 		return fmt.Errorf("%w: %w", ErrNodeOffline, err)
+	}
+	if status.Code(err) == codes.FailedPrecondition || (requireV2 && status.Code(err) == codes.Unimplemented) {
+		return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrDurableStopAckRequired, err)
+	}
+	if status.Code(err) == codes.PermissionDenied {
+		return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrNotPermitted, err)
 	}
 	return err
 }

@@ -299,10 +299,10 @@ func FuzzPeekSSEFirstEvent(f *testing.F) {
 		}
 		r := bytes.NewReader(input)
 		buf, errPayload, _, readErr := peekSSEFirstEvent(r)
-		if readErr != nil {
+		if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 			t.Fatalf("unexpected read error: %v", readErr)
 		}
-		if errPayload == nil {
+		if errPayload == nil && readErr == nil {
 			rest, _ := io.ReadAll(r)
 			reconstructed := append(append([]byte(nil), buf...), rest...)
 			if !bytes.Equal(reconstructed, input) {

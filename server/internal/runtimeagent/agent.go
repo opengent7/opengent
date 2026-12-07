@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -84,10 +83,16 @@ type Agent struct {
 	mdl      net.Listener
 	http     *http.Server
 
-	// 最近一次启动 T3 时的环境与 Codex 供应商：同步 Skill / MCP / 插件时不重启 T3，据此判断是否缺少新的环境变量。
-	applyMu  sync.Mutex
-	runEnv   map[string]string
-	provider *capsync.CodexProvider
+	// 最近一次启动 T3 时的环境、非能力基线环境、能力密钥变量集合与 Codex 供应商：同步 Skill / MCP / 插件时不重启 T3，
+	// 按与启动相同的优先级计算有效能力环境变量，据此判断是否新增、变更或移除了能力环境变量。
+	applyMu          sync.Mutex
+	runEnv           map[string]string
+	baseEnv          map[string]string
+	pkgEnv           map[string]string
+	modelSubstituted bool
+	capEnvKeys       map[string]struct{}
+	provider         *capsync.CodexProvider
+	capBaseline      *capabilityBaseline
 	// applied 与 appliedFiles 是最近一次启动 T3 的配置（已代换、只含安装成功的 ACP Agent）与展开后的文件，运行中更新模型
 	// 列表（PUT /v1/models）时据此重新展开并判断是否只需改 T3 设置。
 	applied      *ConfigRequest
@@ -187,6 +192,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("GET /v1/status", a.status)
 	mux.HandleFunc("GET /v1/activity", a.platformOnly(a.getActivity))
 	mux.HandleFunc("POST /v1/drain", a.platformOnly(a.drainRuntime))
+	mux.HandleFunc("DELETE /v1/drain", a.platformOnly(a.undrainRuntime))
 	mux.HandleFunc("POST /v1/ide", a.platformOnly(a.startIDE))
 	mux.HandleFunc("POST /v1/snapshot", a.platformOnly(a.startSnapshot))
 	mux.HandleFunc("GET /v1/snapshot", a.platformOnly(a.jobStatus("snapshot")))
@@ -298,8 +304,11 @@ func isPlatformClient(cs *tls.ConnectionState) bool {
 // ConfigRequest 是平台下发的期望配置（PUT /v1/config）。env 与模型供应商中可含 API Key，只经 og-init 进入
 // T3 进程环境，不写入文件。
 type ConfigRequest struct {
-	Env   map[string]string `json:"env"`
-	Files []oginit.File     `json:"files"`
+	// RunOpID 是本次启动 / 重启 / 唤醒操作的 ID（与控制面 agent_instances.environment_id_run_op_id 对应），
+	// 用于在 POST/DELETE /v1/drain 时原子校验启动轮次，阻止迟到的旧轮次同步排空新启动的实例（D-126）。
+	RunOpID string            `json:"run_op_id,omitempty"`
+	Env     map[string]string `json:"env"`
+	Files   []oginit.File     `json:"files"`
 	// ModelGatewayOnly 表示租户策略开启了“只走模型网关”：Runtime 不得把未下发的旧模型供应商作为回退来源。
 	ModelGatewayOnly bool `json:"model_gateway_only,omitempty"`
 	// ModelGatewayUnavailable 只在控制面内使用（不下发）：网关专用模式下部署或 Runtime 不能经模型网关，所有协议都没有模型，
@@ -365,8 +374,20 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.ModelProviders = providers
+	caps, mcpProxied, err := a.substituteMCPCapabilities(req.Capabilities)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	req.Capabilities = caps
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
+	// 在调用任何外部安装器（OpInstallACP）或更新运行状态前先生成基线随机盐，确保熵源故障时 fail closed 且零副作用（D-126）。
+	baselineNonce, err := newBaselineNonce()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
+		return
+	}
 	// ACP Agent（M6 A2）先安装，只有安装成功的写入 T3 设置；失败不阻止启动。
 	var acpStatuses []ACPAgentStatus
 	req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), req.ACPAgents, req.Env)
@@ -376,21 +397,18 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
-	a.acp.Store(&acpStatuses)
 	// Agent 制品（PRD §9.7）：核对节点挂载的制品，通过的由包装脚本使用；缺失时包装脚本使用镜像中的 CLI。
 	root := a.cfg.AgentPackagesRoot
 	if root == "" {
 		root = DefaultAgentPackagesRoot
 	}
 	pkgEnv, pkgStatuses := checkAgentPackages(root, binaryPlatform(), req.AgentPackages)
-	maps.Copy(ex.Env, pkgEnv)
-	a.agentPackages.Store(&pkgStatuses)
 	for _, st := range pkgStatuses {
 		if st.State != AgentPackageReady {
 			a.cfg.Logger.Warn("agent package not available; using the CLI in the image", "agent", st.Key, "version", st.Version, "error", st.Error)
 		}
 	}
-	a.processEnv(ex.Env, substituted)
+	a.finalizeProcessEnv(ex.Env, pkgEnv, substituted || mcpProxied)
 	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
 	for _, s := range req.Secrets {
 		secrets = append(secrets, oginit.SecretFile{Name: s.FileName, Content: s.Value})
@@ -400,7 +418,29 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
 		return
 	}
-	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: ex.Env, Files: ex.Files, Secrets: secrets, Capabilities: plan})
+	baseline := buildCapabilityBaselineWithNonce(baselineNonce, ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
+	rawBaseline, err := json.Marshal(baseline)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode capability baseline"})
+		return
+	}
+	if a.drain != nil {
+		unlockDrain, err := a.drain.acquireOp(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": "cancelled waiting for drain lock"})
+			return
+		}
+		defer unlockDrain()
+	}
+	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{
+		Op:                 oginit.OpStartRuntime,
+		RunOpID:            req.RunOpID,
+		Env:                ex.Env,
+		Files:              ex.Files,
+		Secrets:            secrets,
+		Capabilities:       plan,
+		CapabilityBaseline: rawBaseline,
+	})
 	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, AgentPackages: pkgStatuses}
 	if resp != nil {
 		res.Warnings = append(res.Warnings, resp.Warnings...)
@@ -416,7 +456,10 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})
 		return
 	}
-	a.runEnv, a.provider = ex.Env, ex.Plan.CodexProvider
+	a.acp.Store(&acpStatuses)
+	a.agentPackages.Store(&pkgStatuses)
+	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
+	a.capBaseline = &baseline
 	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
@@ -437,22 +480,28 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid capabilities"})
 		return
 	}
+	subCaps, mcpProxied, err := a.substituteMCPCapabilities(&caps)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
-	runEnv, provider := a.runEnv, a.provider
-	if runEnv == nil {
+	baseline := a.resolveCapabilityBaseline(r.Context())
+	if baseline == nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the runtime has not been configured yet"})
 		return
 	}
-	need := map[string]string{}
 	res := SyncResult{}
-	plan := capabilityPlan(&caps, need, func(format string, args ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...)) })
-	plan.CodexProvider = provider
-	for k, v := range need {
-		if cur, ok := runEnv[k]; !ok || cur != v {
-			res.RestartRequired = true
-		}
+	plan, need, newCapKeys := capabilityPlanAgainstBaseline(subCaps, baseline, mcpProxied, func(format string, args ...any) {
+		res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...))
+	})
+	if baseline.ApplyFinalize {
+		// 与启动配置共用同一最终进程环境计算（含 pkgEnv、AgentProxy 与 NO_PROXY 回环追加），
+		// 避免 stdio MCP 提供 NO_PROXY=example.com 等变量在未变更时与启动展开结果不一致而误报重启（D-126）。
+		a.finalizeProcessEnv(need, baseline.PkgEnv, baseline.ModelSubstituted || mcpProxied)
 	}
+	res.RestartRequired = baselineNeedsRestart(baseline, need, newCapKeys, mcpProxied)
 	raw, err := json.Marshal(plan)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
@@ -468,10 +517,41 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 		writeSyncError(w, err, res)
 		return
 	}
+	if resp != nil && resp.Stale {
+		a.cfg.Logger.Info("skipped stale capability sync", "revision", plan.Revision)
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime capabilities"})
+		return
+	}
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("capabilities synced", "skills", len(plan.Skills), "mcp", len(plan.MCP), "plugins", len(plan.Plugins),
 		"restart_required", res.RestartRequired)
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *Agent) resolveCapabilityBaseline(ctx context.Context) *capabilityBaseline {
+	if a.capBaseline != nil {
+		return a.capBaseline
+	}
+	if a.runEnv != nil {
+		b, err := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider, a.applied != nil)
+		if err != nil {
+			return nil
+		}
+		return &b
+	}
+	if a.cfg.Init == nil {
+		return nil
+	}
+	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpCapabilityBaseline})
+	if err != nil || resp == nil || !resp.OK || len(resp.CapabilityBaseline) == 0 {
+		return nil
+	}
+	var restored capabilityBaseline
+	if err := json.Unmarshal(resp.CapabilityBaseline, &restored); err != nil || restored.Nonce == "" {
+		return nil
+	}
+	a.capBaseline = &restored
+	return a.capBaseline
 }
 
 func (a *Agent) logWarnings(ws []string) {
@@ -574,6 +654,12 @@ type StatusResponse struct {
 	// ModelGateway 表示本 Runtime Agent 能把模型网关条目（adapter.ModelProvider.Gateway）指向回环端点的 `/m/{protocol}`
 	// （M6 L）；与代换端点同时配置。旧版不报告，控制面不下发网关条目。
 	ModelGateway bool `json:"model_gateway,omitempty"`
+	// MCPGateway 表示本 Runtime Agent 能把 Gateway 代理型远程 MCP 指向回环端点的 `/mcp/{mcp_id}`（D-126）。
+	MCPGateway bool `json:"mcp_gateway,omitempty"`
+	// Undrain 表示本 Runtime Agent 支持 DELETE /v1/drain，用于能力自动重启的条件排空与释放门闸（D-126）。
+	Undrain bool `json:"undrain,omitempty"`
+	// DrainRunID 是当前存活 T3 在 og-init 中绑定的排空围栏 ID（op_* 或旧控制面启动时由 og-init 生成的 boot:*，D-126）。
+	DrainRunID string `json:"drain_run_id,omitempty"`
 	// IDEOptions 表示 POST /v1/ide 接受租户安全策略的 IDE 设置（终端环境、扩展市场，产品负责人 2026-10-24）；旧版不报告，
 	// 设置不是默认值时控制面不打开 IDE。
 	IDEOptions bool `json:"ide_options,omitempty"`
@@ -590,7 +676,8 @@ type StatusResponse struct {
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	out := StatusResponse{
 		Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState(),
-		ModelGateway: a.cfg.CredentialEndpoint != "" && a.mdl != nil, IDEOptions: true,
+		ModelGateway: a.cfg.CredentialEndpoint != "" && a.mdl != nil,
+		MCPGateway:   a.cfg.CredentialEndpoint != "" && a.mdl != nil, Undrain: true, IDEOptions: true,
 		SnapshotFormats: []int{snapshot.FormatV1, snapshot.FormatV2},
 	}
 	if acp := a.acp.Load(); acp != nil {
@@ -600,7 +687,7 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 		out.AgentPackages = *pkgs
 	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
-		out.RuntimeRunning, out.Restarts = resp.Status.RuntimeRunning, resp.Status.Restarts
+		out.RuntimeRunning, out.Restarts, out.DrainRunID = resp.Status.RuntimeRunning, resp.Status.Restarts, resp.Status.RunOpID
 		if _, ok := a.cfg.Init.(VolumeStreamer); ok && resp.Status.RestoreProtocol == RestoreProtocolStagedV1 {
 			out.RestoreProtocol = RestoreProtocolStagedV1
 		}

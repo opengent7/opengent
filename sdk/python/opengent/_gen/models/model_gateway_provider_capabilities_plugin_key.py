@@ -3,6 +3,7 @@ from enum import Enum
 
 class ModelGatewayProviderCapabilitiesPluginKey(str, Enum):
     CLIPROXYAPI = "cliproxyapi"
+    LITELLM = "litellm"
     NEW_API = "new-api"
     OPENGENT = "opengent"
     SUB2API = "sub2api"

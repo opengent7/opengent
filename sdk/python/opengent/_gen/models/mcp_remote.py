@@ -86,14 +86,16 @@ class McpRemote:
 
 
 
-        headers = []
+        headers: Union[Unset, list['SecretValueRef']] = UNSET
         _headers = d.pop("headers", UNSET)
-        for headers_item_data in (_headers or []):
-            headers_item = SecretValueRef.from_dict(headers_item_data)
+        if not isinstance(_headers, Unset):
+            headers = []
+            for headers_item_data in _headers:
+                headers_item = SecretValueRef.from_dict(headers_item_data)
 
 
 
-            headers.append(headers_item)
+                headers.append(headers_item)
 
 
         mcp_remote = cls(

@@ -123,6 +123,7 @@ type Driver struct {
 	Clock clock.Clock
 
 	registries singleflight.Group
+	stopGate   sandbox.AttemptGate
 }
 
 var (
@@ -674,25 +675,90 @@ func cmpOr(a, b string) string {
 }
 
 // Stop 实现 sandbox.Driver：停止沙箱（文件系统保留，进程结束）。没有沙箱、已停止 / 归档、正在删除或处于错误状态（不在
-// 运行）时视为已停止；过渡状态时先等待。
+// 运行）时视为已停止；过渡状态时先等待。非空 AttemptID 经 stopGate 在执行边界抑制重复下发（D-126）。
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	key := ""
+	if r.AttemptID != "" {
+		key = t.ID + "\x00" + r.Instance.ID + "\x00" + r.AttemptID
+	}
+	return d.stopGate.Do(ctx, key, func() error {
+		return d.stopOnce(ctx, t, r)
+	})
+}
+
+func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	s, err := d.get(ctx, t, r.Instance.ID)
-	if err != nil || s == nil {
-		return err
+	if err != nil {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+	}
+	if s == nil {
+		if r.AllowAbsent {
+			return nil
+		}
+		return fmt.Errorf("%w: %w (%s)", provider.ErrStopNotDispatched, ErrSandboxMissing, r.Instance.ID)
 	}
 	if s.State != stateDestroying && !slices.Contains(stable, s.State) {
-		if s, err = d.waitStable(ctx, t, r.Instance.ID); err != nil || s == nil {
-			return err
+		if s, err = d.waitStable(ctx, t, r.Instance.ID); err != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+		}
+		if s == nil {
+			if r.AllowAbsent {
+				return nil
+			}
+			return fmt.Errorf("%w: %w (%s)", provider.ErrStopNotDispatched, ErrSandboxMissing, r.Instance.ID)
 		}
 	}
 	if s.State != stateStarted && s.State != statePaused {
 		return nil
 	}
+	if r.AllowStop != nil {
+		allow, ferr := r.AllowStop(ctx)
+		if ferr != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ferr)
+		}
+		if !allow {
+			return provider.ErrStaleStop
+		}
+	}
 	if err := d.do(ctx, t, http.MethodPost, "/sandbox/"+url.PathEscape(s.ID)+"/stop", nil, nil); err != nil && !statusIs(err, http.StatusConflict) {
+		var ae *APIError
+		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+		}
 		return err
 	}
-	_, err = d.waitStable(ctx, t, r.Instance.ID, stateStopped, stateArchived, stateError, stateBuildFail)
-	return err
+	s, err = d.waitStable(ctx, t, r.Instance.ID, stateStopped, stateArchived, stateError, stateBuildFail)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		if r.AllowAbsent {
+			return nil
+		}
+		// POST /stop 已发出后确认读取返回 404：不可按已停止返回 nil，且不附带 ErrStopNotDispatched（保留已派发不确定语义，D-126）。
+		return fmt.Errorf("%w (%s)", ErrSandboxMissing, r.Instance.ID)
+	}
+	return nil
+}
+
+// IsStopped 实现 sandbox.StopStateInspector：仅当明确读到原沙箱已进入 stopped/archived 终态时返回 stopped=true, known=true；
+// 未查到（s == nil）或处于过渡/未知状态时返回 known=false，避免误判已停导致重复创建沙箱（D-126）。
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
+	s, err := d.get(ctx, t, inst.ID)
+	if err != nil {
+		return false, false, err
+	}
+	if s == nil {
+		return false, false, nil
+	}
+	switch s.State {
+	case stateStopped, stateArchived:
+		return true, true, nil
+	case stateStarted:
+		return false, true, nil
+	default:
+		return false, false, nil
+	}
 }
 
 // Delete 实现 sandbox.Driver：删除沙箱与其数据（Daytona 没有独立于沙箱保留的数据，KeepData 时拒绝），等待平台确认。没有

@@ -307,10 +307,10 @@ func (o ObjectStore) Enabled() bool { return o.Endpoint != "" }
 
 // Lifecycle 是实例生命周期控制器的配置（M1a 任务 B5）。
 type Lifecycle struct {
-	// Workers 是生命周期队列的总并发上限（>= 2 时在默认队列与 instance_operation_v2 操作队列之间切分，为 1 时两队列各保留 1 个最小槽位）。
+	// Workers 是生命周期队列的总并发上限（>= 3 时在默认队列、instance_operation_v2 与自动能力重启队列 instance_capability_restart_v1 之间切分，<= 2 时各队列保留 1 个最小槽位）。
 	Workers int `koanf:"workers"`
-	// DrainV2Only 开启回滚排空模式：仅消费 instance_operation_v2 队列，不注册周期清扫任务、不消费 default 队列，
-	// 用于完整回滚到上一版本前阻止后台新建 v2 操作与旧任务交接，直至在途 v2 操作归零。
+	// DrainV2Only 开启回滚排空模式：仅消费 instance_operation_v2 与 instance_capability_restart_v1 队列，不注册周期清扫任务、不消费 default 队列，
+	// 用于完整回滚到上一版本前阻止后台新建操作与旧任务交接，直至在途操作归零。
 	DrainV2Only bool `koanf:"drain_v2_only"`
 	// EnsureTimeout 是等待节点创建并启动容器（含拉取镜像）的上限。
 	EnsureTimeout time.Duration `koanf:"ensure_timeout"`
@@ -686,7 +686,8 @@ type ModelGateway struct {
 	MaxRequestBytes int64 `koanf:"max_request_bytes"`
 	// RequestReadTimeout 是读取请求体的空闲时限（每收到字节即顺延），默认 60 秒。
 	RequestReadTimeout time.Duration `koanf:"request_read_timeout"`
-	// MaxAttempts 是一次请求在首字节之前最多尝试的上游（账户）次数，默认 3。
+	// MaxAttempts 是一次请求首轮（首字节之前）最多尝试的上游（账户）次数，默认 3；若路由组开启 patience_sec（上限 240 秒），
+	// 全员临时限流或过载时还会在 patience 窗口内按退避（2s→30s，最多 12 轮）与各候选 Retry-After 重试临时繁忙候选（D-124）。
 	MaxAttempts int `koanf:"max_attempts"`
 	// AccountMaxConcurrency 是每个账户同时在上游的请求数上限的默认值，默认 0（不限）；超出时排队，满了换下一个候选。
 	// 账户设置了 max_concurrency / max_rpm（model_gateway_accounts）时以账户为准。

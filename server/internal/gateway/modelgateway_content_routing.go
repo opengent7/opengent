@@ -24,6 +24,8 @@ import (
 type DecisionTarget struct {
 	ProviderID   string
 	BaseURL      *url.URL
+	PathStyle    string
+	AuthHeader   string
 	Protocol     wire.Protocol
 	BackendModel string
 	Accounts     []string
@@ -54,9 +56,10 @@ func (g *ModelGateway) applyContentRouting(
 	rt ModelRoute,
 	ordered []route.Candidate,
 	reqBody []byte,
-) ([]route.Candidate, []byte, bool) {
+	reqTokens int64,
+) ([]route.Candidate, []byte, bool, bool) {
 	if !rt.ContentRoutingEnabled || !rt.ContentRouting.Active() {
-		return ordered, reqBody, false
+		return ordered, reqBody, false, false
 	}
 	features := contentroute.ExtractFeatures(proto, reqBody)
 	dec, ok := contentroute.MatchRule(rt.ContentRouting.Rules, features)
@@ -64,14 +67,25 @@ func (g *ModelGateway) applyContentRouting(
 		dec, ok = g.runDecisionModel(ctx, p, r, mc, rt, features)
 	}
 	if !ok {
-		return ordered, reqBody, false
+		return ordered, reqBody, false, false
 	}
-	nextOrdered := contentroute.PromoteMember(ordered, rt.MemberIndexes, dec.MemberIndex)
+	var nextOrdered []route.Candidate
+	if fits, tooSmall := route.RoomySplit(ordered, reqTokens); len(tooSmall) > 0 {
+		// 保持上下文窗口分区：仅在能容纳本次请求的候选子集内提升目标成员，绝不将明确过小的候选提回首位。
+		promoted := contentroute.PromoteMember(fits, rt.MemberIndexes, dec.MemberIndex)
+		nextOrdered = make([]route.Candidate, 0, len(ordered))
+		nextOrdered = append(nextOrdered, promoted...)
+		nextOrdered = append(nextOrdered, tooSmall...)
+	} else {
+		nextOrdered = contentroute.PromoteMember(ordered, rt.MemberIndexes, dec.MemberIndex)
+	}
 	nextBody := reqBody
+	appliedEffort := false
 	if dec.ReasoningEffort != "" {
 		nextBody = contentroute.ApplyReasoningEffort(proto, reqBody, dec.ReasoningEffort)
+		appliedEffort = true
 	}
-	return nextOrdered, nextBody, true
+	return nextOrdered, nextBody, true, appliedEffort
 }
 
 // runDecisionModel invokes the tenant-authorized native decision model with a strict timeout
@@ -116,6 +130,9 @@ func (g *ModelGateway) runDecisionModel(
 	if err != nil {
 		return contentroute.Decision{}, false
 	}
+	if dt.AuthHeader != "" {
+		cred.Header = dt.AuthHeader
+	}
 
 	promptBody := contentroute.BuildDecisionRequest(dt.Protocol, dt.BackendModel, features, memberCount, dt.Hints)
 	defer clear(promptBody)
@@ -125,7 +142,7 @@ func (g *ModelGateway) runDecisionModel(
 	reqID := ids.New(ids.ModelRequest)
 	res, callErr := plugin.Call(dctx, modelgateway.CallRequest{
 		Upstream: modelgateway.Upstream{
-			BaseURL: dt.BaseURL, Protocol: dt.Protocol, Model: dt.BackendModel, Credential: cred,
+			BaseURL: dt.BaseURL, PathStyle: dt.PathStyle, Protocol: dt.Protocol, Model: dt.BackendModel, Credential: cred,
 		},
 		Protocol: dt.Protocol, Method: http.MethodPost, Path: translate.Path(dt.Protocol),
 		Body: promptBody, Meta: meter.RequestMeta{Model: dt.BackendModel, Stream: false},

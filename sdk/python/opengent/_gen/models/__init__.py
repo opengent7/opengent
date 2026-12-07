@@ -78,11 +78,14 @@ from .create_custom_image_request import CreateCustomImageRequest
 from .create_custom_image_revision_request import CreateCustomImageRevisionRequest
 from .create_desktop_release_request import CreateDesktopReleaseRequest
 from .create_desktop_release_request_platform import CreateDesktopReleaseRequestPlatform
+from .create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
+from .create_gateway_mcp_server_request_scope import CreateGatewayMcpServerRequestScope
 from .create_instance_request import CreateInstanceRequest
 from .create_instance_share_request import CreateInstanceShareRequest
 from .create_mcp_connection_request import CreateMcpConnectionRequest
 from .create_mcp_connection_request_access import CreateMcpConnectionRequestAccess
 from .create_mcp_server_request import CreateMcpServerRequest
+from .create_mcp_server_request_delivery_mode import CreateMcpServerRequestDeliveryMode
 from .create_mcp_server_request_kind import CreateMcpServerRequestKind
 from .create_mcp_server_request_scope import CreateMcpServerRequestScope
 from .create_model_catalog_entry_request import CreateModelCatalogEntryRequest
@@ -96,7 +99,14 @@ from .create_model_gateway_account_request_auth_kind import (
 from .create_model_gateway_account_request_status import (
     CreateModelGatewayAccountRequestStatus,
 )
+from .create_model_gateway_policy_request import CreateModelGatewayPolicyRequest
 from .create_model_gateway_provider_request import CreateModelGatewayProviderRequest
+from .create_model_gateway_provider_request_auth_header import (
+    CreateModelGatewayProviderRequestAuthHeader,
+)
+from .create_model_gateway_provider_request_base_api import (
+    CreateModelGatewayProviderRequestBaseApi,
+)
 from .create_model_gateway_provider_request_conversion import (
     CreateModelGatewayProviderRequestConversion,
 )
@@ -127,9 +137,6 @@ from .create_model_provider_request_credential_mode import (
 )
 from .create_model_provider_request_type import CreateModelProviderRequestType
 from .create_model_route_group_request import CreateModelRouteGroupRequest
-from .create_model_route_group_request_strategy import (
-    CreateModelRouteGroupRequestStrategy,
-)
 from .create_model_virtual_key_request import CreateModelVirtualKeyRequest
 from .create_pool_grant_request import CreatePoolGrantRequest
 from .create_project_request import CreateProjectRequest
@@ -202,6 +209,14 @@ from .desktop_channel_policy_update import DesktopChannelPolicyUpdate
 from .desktop_release import DesktopRelease
 from .desktop_release_file import DesktopReleaseFile
 from .desktop_release_list import DesktopReleaseList
+from .detect_model_gateway_protocols_request import DetectModelGatewayProtocolsRequest
+from .detect_model_gateway_protocols_request_auth_header import (
+    DetectModelGatewayProtocolsRequestAuthHeader,
+)
+from .detect_model_gateway_protocols_request_base_api import (
+    DetectModelGatewayProtocolsRequestBaseApi,
+)
+from .detect_model_gateway_protocols_response import DetectModelGatewayProtocolsResponse
 from .effective_lifecycle_policy import EffectiveLifecyclePolicy
 from .effective_lifecycle_policy_member_idle_timeout import (
     EffectiveLifecyclePolicyMemberIdleTimeout,
@@ -237,11 +252,24 @@ from .error_body import ErrorBody
 from .error_body_error import ErrorBodyError
 from .error_body_error_details import ErrorBodyErrorDetails
 from .error_code import ErrorCode
+from .evaluate_model_gateway_policies_request import EvaluateModelGatewayPoliciesRequest
+from .evaluate_model_gateway_policies_response import (
+    EvaluateModelGatewayPoliciesResponse,
+)
 from .export_llm_usage_report_group_by import ExportLlmUsageReportGroupBy
 from .export_usage_report_group_by import ExportUsageReportGroupBy
 from .fetch_agent_artifacts_request import FetchAgentArtifactsRequest
 from .fetch_agent_artifacts_request_platforms_item import (
     FetchAgentArtifactsRequestPlatformsItem,
+)
+from .fetch_model_gateway_upstream_models_request import (
+    FetchModelGatewayUpstreamModelsRequest,
+)
+from .fetch_model_gateway_upstream_models_request_auth_header import (
+    FetchModelGatewayUpstreamModelsRequestAuthHeader,
+)
+from .fetch_model_gateway_upstream_models_request_base_api import (
+    FetchModelGatewayUpstreamModelsRequestBaseApi,
 )
 from .gateway_ticket import GatewayTicket
 from .get_custom_image_build_scan_layer import GetCustomImageBuildScanLayer
@@ -358,6 +386,8 @@ from .list_instances_scope import ListInstancesScope
 from .list_instances_state_item import ListInstancesStateItem
 from .list_invitations_response_200 import ListInvitationsResponse200
 from .list_llm_usage_requests_status import ListLlmUsageRequestsStatus
+from .list_mcp_proxy_requests_status import ListMcpProxyRequestsStatus
+from .list_mcp_server_requests_status import ListMcpServerRequestsStatus
 from .list_my_api_tokens_response_200 import ListMyAPITokensResponse200
 from .list_my_llm_usage_requests_status import ListMyLlmUsageRequestsStatus
 from .list_my_sessions_response_200 import ListMySessionsResponse200
@@ -406,14 +436,23 @@ from .login_request import LoginRequest
 from .login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
 from .maintenance_window import MaintenanceWindow
 from .mcp_connection import McpConnection
+from .mcp_proxy_request import McpProxyRequest
+from .mcp_proxy_request_list import McpProxyRequestList
+from .mcp_proxy_request_method import McpProxyRequestMethod
+from .mcp_proxy_request_status import McpProxyRequestStatus
+from .mcp_proxy_request_transport import McpProxyRequestTransport
 from .mcp_remote import McpRemote
 from .mcp_remote_transport import McpRemoteTransport
 from .mcp_server import McpServer
+from .mcp_server_delivery_mode import McpServerDeliveryMode
 from .mcp_server_kind import McpServerKind
 from .mcp_server_list import McpServerList
 from .mcp_server_mode import McpServerMode
 from .mcp_server_scope import McpServerScope
 from .mcp_server_status import McpServerStatus
+from .mcp_server_test_result import McpServerTestResult
+from .mcp_server_test_result_error_class import McpServerTestResultErrorClass
+from .mcp_server_test_result_transport import McpServerTestResultTransport
 from .mcp_stdio import McpStdio
 from .mcp_stdio_install import McpStdioInstall
 from .mcp_stdio_install_type import McpStdioInstallType
@@ -524,7 +563,28 @@ from .model_gateway_plugin_tenant_default_request import (
 from .model_gateway_plugin_tenant_default_request_tenant_default_status import (
     ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus,
 )
+from .model_gateway_policy import ModelGatewayPolicy
+from .model_gateway_policy_actions import ModelGatewayPolicyActions
+from .model_gateway_policy_caller_kind import ModelGatewayPolicyCallerKind
+from .model_gateway_policy_conditions import ModelGatewayPolicyConditions
+from .model_gateway_policy_effort import ModelGatewayPolicyEffort
+from .model_gateway_policy_list import ModelGatewayPolicyList
+from .model_gateway_policy_match import ModelGatewayPolicyMatch
+from .model_gateway_policy_mode import ModelGatewayPolicyMode
+from .model_gateway_policy_protocol import ModelGatewayPolicyProtocol
+from .model_gateway_policy_time_window_utc import ModelGatewayPolicyTimeWindowUTC
+from .model_gateway_preset import ModelGatewayPreset
+from .model_gateway_preset_auth_header import ModelGatewayPresetAuthHeader
+from .model_gateway_preset_base_api import ModelGatewayPresetBaseApi
+from .model_gateway_preset_category import ModelGatewayPresetCategory
+from .model_gateway_preset_list import ModelGatewayPresetList
+from .model_gateway_preset_region import ModelGatewayPresetRegion
+from .model_gateway_preset_region_auth_header import ModelGatewayPresetRegionAuthHeader
+from .model_gateway_preset_region_label import ModelGatewayPresetRegionLabel
+from .model_gateway_preset_upstream_provider import ModelGatewayPresetUpstreamProvider
 from .model_gateway_provider import ModelGatewayProvider
+from .model_gateway_provider_auth_header import ModelGatewayProviderAuthHeader
+from .model_gateway_provider_base_api import ModelGatewayProviderBaseApi
 from .model_gateway_provider_capabilities import ModelGatewayProviderCapabilities
 from .model_gateway_provider_capabilities_plugin_key import (
     ModelGatewayProviderCapabilitiesPluginKey,
@@ -616,6 +676,7 @@ from .model_key_model_list import ModelKeyModelList
 from .model_key_model_protocol import ModelKeyModelProtocol
 from .model_price import ModelPrice
 from .model_price_currency import ModelPriceCurrency
+from .model_protocol_probe_row import ModelProtocolProbeRow
 from .model_provider import ModelProvider
 from .model_provider_credential_mode import ModelProviderCredentialMode
 from .model_provider_last_test import ModelProviderLastTest
@@ -623,24 +684,53 @@ from .model_provider_list import ModelProviderList
 from .model_provider_settings import ModelProviderSettings
 from .model_provider_settings_update import ModelProviderSettingsUpdate
 from .model_provider_type import ModelProviderType
+from .model_route_account_health import ModelRouteAccountHealth
+from .model_route_account_health_account_status import (
+    ModelRouteAccountHealthAccountStatus,
+)
+from .model_route_account_health_status import ModelRouteAccountHealthStatus
+from .model_route_affinity_mode import ModelRouteAffinityMode
 from .model_route_content_routing import ModelRouteContentRouting
 from .model_route_content_rule import ModelRouteContentRule
 from .model_route_content_rule_reasoning_effort import (
     ModelRouteContentRuleReasoningEffort,
 )
+from .model_route_cooldown import ModelRouteCooldown
+from .model_route_cooldown_by import ModelRouteCooldownBy
+from .model_route_cooldown_protocol import ModelRouteCooldownProtocol
+from .model_route_cooldown_reason import ModelRouteCooldownReason
+from .model_route_cooldown_scope import ModelRouteCooldownScope
 from .model_route_decision_model import ModelRouteDecisionModel
 from .model_route_decision_model_protocol import ModelRouteDecisionModelProtocol
 from .model_route_group import ModelRouteGroup
+from .model_route_group_health import ModelRouteGroupHealth
+from .model_route_group_health_route_group_status import (
+    ModelRouteGroupHealthRouteGroupStatus,
+)
 from .model_route_group_list import ModelRouteGroupList
 from .model_route_group_status import ModelRouteGroupStatus
-from .model_route_group_strategy import ModelRouteGroupStrategy
 from .model_route_member import ModelRouteMember
+from .model_route_member_health import ModelRouteMemberHealth
+from .model_route_member_health_disabled_reason import (
+    ModelRouteMemberHealthDisabledReason,
+)
+from .model_route_member_health_protocol import ModelRouteMemberHealthProtocol
+from .model_route_member_health_provider_kind import ModelRouteMemberHealthProviderKind
+from .model_route_member_health_provider_status import (
+    ModelRouteMemberHealthProviderStatus,
+)
+from .model_route_member_health_status import ModelRouteMemberHealthStatus
 from .model_route_member_input import ModelRouteMemberInput
 from .model_route_member_input_protocol import ModelRouteMemberInputProtocol
+from .model_route_member_input_reasoning_effort import (
+    ModelRouteMemberInputReasoningEffort,
+)
 from .model_route_member_protocol import ModelRouteMemberProtocol
+from .model_route_member_reasoning_effort import ModelRouteMemberReasoningEffort
 from .model_route_revision import ModelRouteRevision
 from .model_route_revision_list import ModelRouteRevisionList
-from .model_route_revision_strategy import ModelRouteRevisionStrategy
+from .model_route_sink_mode import ModelRouteSinkMode
+from .model_route_strategy import ModelRouteStrategy
 from .model_virtual_key import ModelVirtualKey
 from .model_virtual_key_list import ModelVirtualKeyList
 from .model_virtual_key_policy import ModelVirtualKeyPolicy
@@ -725,6 +815,8 @@ from .project_status import ProjectStatus
 from .project_update import ProjectUpdate
 from .project_update_model_key_issuers import ProjectUpdateModelKeyIssuers
 from .promote_runtime_rollout_request import PromoteRuntimeRolloutRequest
+from .protocol_probe_result import ProtocolProbeResult
+from .protocol_probe_result_protocol import ProtocolProbeResultProtocol
 from .provider_model import ProviderModel
 from .public_branding import PublicBranding
 from .public_branding_default_locale import PublicBrandingDefaultLocale
@@ -751,6 +843,15 @@ from .relay_settings_cert_renewal import RelaySettingsCertRenewal
 from .relay_settings_platform_entry_chooser import RelaySettingsPlatformEntryChooser
 from .render_custom_image_spec_request import RenderCustomImageSpecRequest
 from .render_custom_image_spec_result import RenderCustomImageSpecResult
+from .reset_model_route_group_cooldown_request import (
+    ResetModelRouteGroupCooldownRequest,
+)
+from .reset_model_route_group_cooldown_request_protocol import (
+    ResetModelRouteGroupCooldownRequestProtocol,
+)
+from .reset_model_route_group_cooldown_response import (
+    ResetModelRouteGroupCooldownResponse,
+)
 from .restore_instance_request import RestoreInstanceRequest
 from .role_mapping import RoleMapping
 from .role_mapping_role import RoleMappingRole
@@ -981,8 +1082,18 @@ from .update_agent_plugin_request import UpdateAgentPluginRequest
 from .update_agent_plugin_request_status import UpdateAgentPluginRequestStatus
 from .update_agent_request import UpdateAgentRequest
 from .update_custom_image_request import UpdateCustomImageRequest
+from .update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
+from .update_gateway_mcp_server_request_status import (
+    UpdateGatewayMcpServerRequestStatus,
+)
 from .update_instance_request import UpdateInstanceRequest
+from .update_mcp_server_config_request import UpdateMcpServerConfigRequest
+from .update_mcp_server_config_request_delivery_mode import (
+    UpdateMcpServerConfigRequestDeliveryMode,
+)
+from .update_mcp_server_config_request_status import UpdateMcpServerConfigRequestStatus
 from .update_mcp_server_request import UpdateMcpServerRequest
+from .update_mcp_server_request_delivery_mode import UpdateMcpServerRequestDeliveryMode
 from .update_mcp_server_request_status import UpdateMcpServerRequestStatus
 from .update_me_request import UpdateMeRequest
 from .update_me_request_locale import UpdateMeRequestLocale
@@ -997,7 +1108,14 @@ from .update_model_gateway_account_request import UpdateModelGatewayAccountReque
 from .update_model_gateway_account_request_status import (
     UpdateModelGatewayAccountRequestStatus,
 )
+from .update_model_gateway_policy_request import UpdateModelGatewayPolicyRequest
 from .update_model_gateway_provider_request import UpdateModelGatewayProviderRequest
+from .update_model_gateway_provider_request_auth_header import (
+    UpdateModelGatewayProviderRequestAuthHeader,
+)
+from .update_model_gateway_provider_request_base_api import (
+    UpdateModelGatewayProviderRequestBaseApi,
+)
 from .update_model_gateway_provider_request_conversion import (
     UpdateModelGatewayProviderRequestConversion,
 )
@@ -1022,9 +1140,6 @@ from .update_model_provider_request_credential_mode import (
 )
 from .update_model_route_group_request import UpdateModelRouteGroupRequest
 from .update_model_route_group_request_status import UpdateModelRouteGroupRequestStatus
-from .update_model_route_group_request_strategy import (
-    UpdateModelRouteGroupRequestStrategy,
-)
 from .update_project_member_request import UpdateProjectMemberRequest
 from .update_project_member_request_role import UpdateProjectMemberRequestRole
 from .update_sandbox_target_request import UpdateSandboxTargetRequest
@@ -1153,11 +1268,14 @@ __all__ = (
     "CreateDesktopReleaseRequest",
     "CreateDesktopReleaseRequestPlatform",
     "CreatedModelVirtualKey",
+    "CreateGatewayMcpServerRequest",
+    "CreateGatewayMcpServerRequestScope",
     "CreateInstanceRequest",
     "CreateInstanceShareRequest",
     "CreateMcpConnectionRequest",
     "CreateMcpConnectionRequestAccess",
     "CreateMcpServerRequest",
+    "CreateMcpServerRequestDeliveryMode",
     "CreateMcpServerRequestKind",
     "CreateMcpServerRequestScope",
     "CreateModelCatalogEntryRequest",
@@ -1165,7 +1283,10 @@ __all__ = (
     "CreateModelGatewayAccountRequest",
     "CreateModelGatewayAccountRequestAuthKind",
     "CreateModelGatewayAccountRequestStatus",
+    "CreateModelGatewayPolicyRequest",
     "CreateModelGatewayProviderRequest",
+    "CreateModelGatewayProviderRequestAuthHeader",
+    "CreateModelGatewayProviderRequestBaseApi",
     "CreateModelGatewayProviderRequestConversion",
     "CreateModelGatewayProviderRequestEffortRounding",
     "CreateModelGatewayProviderRequestManagementScope",
@@ -1178,7 +1299,6 @@ __all__ = (
     "CreateModelProviderRequestCredentialMode",
     "CreateModelProviderRequestType",
     "CreateModelRouteGroupRequest",
-    "CreateModelRouteGroupRequestStrategy",
     "CreateModelVirtualKeyRequest",
     "CreatePoolGrantRequest",
     "CreateProjectRequest",
@@ -1245,6 +1365,10 @@ __all__ = (
     "DesktopRelease",
     "DesktopReleaseFile",
     "DesktopReleaseList",
+    "DetectModelGatewayProtocolsRequest",
+    "DetectModelGatewayProtocolsRequestAuthHeader",
+    "DetectModelGatewayProtocolsRequestBaseApi",
+    "DetectModelGatewayProtocolsResponse",
     "EffectiveLifecyclePolicy",
     "EffectiveLifecyclePolicyMemberIdleTimeout",
     "EffectiveLifecyclePolicySources",
@@ -1276,10 +1400,15 @@ __all__ = (
     "ErrorBodyError",
     "ErrorBodyErrorDetails",
     "ErrorCode",
+    "EvaluateModelGatewayPoliciesRequest",
+    "EvaluateModelGatewayPoliciesResponse",
     "ExportLlmUsageReportGroupBy",
     "ExportUsageReportGroupBy",
     "FetchAgentArtifactsRequest",
     "FetchAgentArtifactsRequestPlatformsItem",
+    "FetchModelGatewayUpstreamModelsRequest",
+    "FetchModelGatewayUpstreamModelsRequestAuthHeader",
+    "FetchModelGatewayUpstreamModelsRequestBaseApi",
     "GatewayTicket",
     "GetCustomImageBuildScanLayer",
     "GetCustomImageBuildScanSeverity",
@@ -1381,6 +1510,8 @@ __all__ = (
     "ListInstancesStateItem",
     "ListInvitationsResponse200",
     "ListLlmUsageRequestsStatus",
+    "ListMcpProxyRequestsStatus",
+    "ListMcpServerRequestsStatus",
     "ListMyAPITokensResponse200",
     "ListMyLlmUsageRequestsStatus",
     "ListMySessionsResponse200",
@@ -1429,14 +1560,23 @@ __all__ = (
     "LoginRequestRefreshTokenDelivery",
     "MaintenanceWindow",
     "McpConnection",
+    "McpProxyRequest",
+    "McpProxyRequestList",
+    "McpProxyRequestMethod",
+    "McpProxyRequestStatus",
+    "McpProxyRequestTransport",
     "McpRemote",
     "McpRemoteTransport",
     "McpServer",
+    "McpServerDeliveryMode",
     "McpServerKind",
     "McpServerList",
     "McpServerMode",
     "McpServerScope",
     "McpServerStatus",
+    "McpServerTestResult",
+    "McpServerTestResultErrorClass",
+    "McpServerTestResultTransport",
     "McpStdio",
     "McpStdioInstall",
     "McpStdioInstallType",
@@ -1517,7 +1657,28 @@ __all__ = (
     "ModelGatewayPluginSource",
     "ModelGatewayPluginTenantDefaultRequest",
     "ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus",
+    "ModelGatewayPolicy",
+    "ModelGatewayPolicyActions",
+    "ModelGatewayPolicyCallerKind",
+    "ModelGatewayPolicyConditions",
+    "ModelGatewayPolicyEffort",
+    "ModelGatewayPolicyList",
+    "ModelGatewayPolicyMatch",
+    "ModelGatewayPolicyMode",
+    "ModelGatewayPolicyProtocol",
+    "ModelGatewayPolicyTimeWindowUTC",
+    "ModelGatewayPreset",
+    "ModelGatewayPresetAuthHeader",
+    "ModelGatewayPresetBaseApi",
+    "ModelGatewayPresetCategory",
+    "ModelGatewayPresetList",
+    "ModelGatewayPresetRegion",
+    "ModelGatewayPresetRegionAuthHeader",
+    "ModelGatewayPresetRegionLabel",
+    "ModelGatewayPresetUpstreamProvider",
     "ModelGatewayProvider",
+    "ModelGatewayProviderAuthHeader",
+    "ModelGatewayProviderBaseApi",
     "ModelGatewayProviderCapabilities",
     "ModelGatewayProviderCapabilitiesPluginKey",
     "ModelGatewayProviderCapability",
@@ -1577,6 +1738,7 @@ __all__ = (
     "ModelKeyModelProtocol",
     "ModelPrice",
     "ModelPriceCurrency",
+    "ModelProtocolProbeRow",
     "ModelProvider",
     "ModelProviderCredentialMode",
     "ModelProviderLastTest",
@@ -1584,22 +1746,41 @@ __all__ = (
     "ModelProviderSettings",
     "ModelProviderSettingsUpdate",
     "ModelProviderType",
+    "ModelRouteAccountHealth",
+    "ModelRouteAccountHealthAccountStatus",
+    "ModelRouteAccountHealthStatus",
+    "ModelRouteAffinityMode",
     "ModelRouteContentRouting",
     "ModelRouteContentRule",
     "ModelRouteContentRuleReasoningEffort",
+    "ModelRouteCooldown",
+    "ModelRouteCooldownBy",
+    "ModelRouteCooldownProtocol",
+    "ModelRouteCooldownReason",
+    "ModelRouteCooldownScope",
     "ModelRouteDecisionModel",
     "ModelRouteDecisionModelProtocol",
     "ModelRouteGroup",
+    "ModelRouteGroupHealth",
+    "ModelRouteGroupHealthRouteGroupStatus",
     "ModelRouteGroupList",
     "ModelRouteGroupStatus",
-    "ModelRouteGroupStrategy",
     "ModelRouteMember",
+    "ModelRouteMemberHealth",
+    "ModelRouteMemberHealthDisabledReason",
+    "ModelRouteMemberHealthProtocol",
+    "ModelRouteMemberHealthProviderKind",
+    "ModelRouteMemberHealthProviderStatus",
+    "ModelRouteMemberHealthStatus",
     "ModelRouteMemberInput",
     "ModelRouteMemberInputProtocol",
+    "ModelRouteMemberInputReasoningEffort",
     "ModelRouteMemberProtocol",
+    "ModelRouteMemberReasoningEffort",
     "ModelRouteRevision",
     "ModelRouteRevisionList",
-    "ModelRouteRevisionStrategy",
+    "ModelRouteSinkMode",
+    "ModelRouteStrategy",
     "ModelVirtualKey",
     "ModelVirtualKeyList",
     "ModelVirtualKeyPolicy",
@@ -1678,6 +1859,8 @@ __all__ = (
     "ProjectUpdate",
     "ProjectUpdateModelKeyIssuers",
     "PromoteRuntimeRolloutRequest",
+    "ProtocolProbeResult",
+    "ProtocolProbeResultProtocol",
     "ProviderModel",
     "PublicBranding",
     "PublicBrandingDefaultLocale",
@@ -1704,6 +1887,9 @@ __all__ = (
     "RelaySettingsPlatformEntryChooser",
     "RenderCustomImageSpecRequest",
     "RenderCustomImageSpecResult",
+    "ResetModelRouteGroupCooldownRequest",
+    "ResetModelRouteGroupCooldownRequestProtocol",
+    "ResetModelRouteGroupCooldownResponse",
     "RestoreInstanceRequest",
     "RoleMapping",
     "RoleMappingRole",
@@ -1890,8 +2076,14 @@ __all__ = (
     "UpdateAgentPluginRequestStatus",
     "UpdateAgentRequest",
     "UpdateCustomImageRequest",
+    "UpdateGatewayMcpServerRequest",
+    "UpdateGatewayMcpServerRequestStatus",
     "UpdateInstanceRequest",
+    "UpdateMcpServerConfigRequest",
+    "UpdateMcpServerConfigRequestDeliveryMode",
+    "UpdateMcpServerConfigRequestStatus",
     "UpdateMcpServerRequest",
+    "UpdateMcpServerRequestDeliveryMode",
     "UpdateMcpServerRequestStatus",
     "UpdateMemberRequest",
     "UpdateMemberRequestRole",
@@ -1902,7 +2094,10 @@ __all__ = (
     "UpdateModelCatalogEntryRequestProtocolsItem",
     "UpdateModelGatewayAccountRequest",
     "UpdateModelGatewayAccountRequestStatus",
+    "UpdateModelGatewayPolicyRequest",
     "UpdateModelGatewayProviderRequest",
+    "UpdateModelGatewayProviderRequestAuthHeader",
+    "UpdateModelGatewayProviderRequestBaseApi",
     "UpdateModelGatewayProviderRequestConversion",
     "UpdateModelGatewayProviderRequestEffortRounding",
     "UpdateModelGatewayProviderRequestManagementScope",
@@ -1913,7 +2108,6 @@ __all__ = (
     "UpdateModelProviderRequestCredentialMode",
     "UpdateModelRouteGroupRequest",
     "UpdateModelRouteGroupRequestStatus",
-    "UpdateModelRouteGroupRequestStrategy",
     "UpdateProjectMemberRequest",
     "UpdateProjectMemberRequestRole",
     "UpdateSandboxTargetRequest",

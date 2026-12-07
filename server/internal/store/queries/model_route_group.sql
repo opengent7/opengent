@@ -10,12 +10,30 @@ ORDER BY created_at, id LIMIT sqlc.arg('page_limit');
 -- name: GetModelRouteGroup :one
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2;
 
+-- name: GetLocalLockTimeout :one
+-- 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125）。
+SELECT current_setting('lock_timeout')::text AS raw_setting;
+
+-- name: SetLocalLockTimeout :exec
+-- 在当前事务内设置事务级 PostgreSQL lock_timeout（接受如 '80ms'、'0' 等配置值，D-125）。
+SELECT set_config('lock_timeout', sqlc.arg('setting')::text, true);
+
+-- name: LockModelRouteGroup :exec
+-- 串行化同一路由组的发布、修改、删除与冷却重置（与 store.WithAdvisoryLock 共享同一锁键）。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_group:' || sqlc.arg('tenant_id')::text || ':' || sqlc.arg('id')::text, 0));
+
 -- name: GetModelRouteGroupForUpdate :one
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
+-- name: GetModelRouteGroupPublishedRevisionForShare :one
+-- Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125）。
+SELECT published_revision_id FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR SHARE;
+
 -- name: CreateModelRouteGroup :one
-INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, allowed_project_ids, created_by, content_routing)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, affinity_mode, sink_mode,
+                                first_token_timeout_sec, patience_sec, manual_member_ref, allowed_project_ids,
+                                created_by, content_routing)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 RETURNING *;
 
 -- name: UpdateModelRouteGroupDraft :one
@@ -25,10 +43,22 @@ SET name = coalesce(sqlc.narg('name'), name),
     model_slug = coalesce(sqlc.narg('model_slug'), model_slug),
     description = coalesce(sqlc.narg('description'), description),
     strategy = coalesce(sqlc.narg('strategy'), strategy),
+    affinity_mode = coalesce(sqlc.narg('affinity_mode'), affinity_mode),
+    sink_mode = coalesce(sqlc.narg('sink_mode'), sink_mode),
+    first_token_timeout_sec = coalesce(sqlc.narg('first_token_timeout_sec'), first_token_timeout_sec),
+    patience_sec = coalesce(sqlc.narg('patience_sec'), patience_sec),
+    manual_member_ref = coalesce(sqlc.narg('manual_member_ref'), manual_member_ref),
     status = coalesce(sqlc.narg('status'), status),
     allowed_project_ids = coalesce(sqlc.narg('allowed_project_ids')::text[], allowed_project_ids),
     content_routing = coalesce(sqlc.narg('content_routing')::jsonb, content_routing),
     draft_version = draft_version + 1,
+    published_draft_version = CASE
+        WHEN sqlc.arg('keep_published_clean')::boolean
+             AND published_revision_id IS NOT NULL
+             AND published_draft_version = draft_version
+        THEN draft_version + 1
+        ELSE published_draft_version
+    END,
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
   AND (sqlc.narg('expected_version')::bigint IS NULL OR draft_version = sqlc.narg('expected_version')::bigint)
@@ -36,11 +66,13 @@ RETURNING *;
 
 -- name: PublishModelRouteGroup :one
 -- 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
+-- published_draft_version 记录发布后的 draft_version，供前端判断是否还有未发布的草稿改动。
 UPDATE model_route_groups
 SET published_revision_id = sqlc.arg('revision_id'),
     published_at = sqlc.arg('published_at'),
     status = 'published',
     draft_version = draft_version + 1,
+    published_draft_version = draft_version + 1,
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND draft_version = sqlc.arg('expected_version')
 RETURNING *;
@@ -56,8 +88,8 @@ DELETE FROM model_route_members WHERE tenant_id = $1 AND route_group_id = $2;
 
 -- name: CreateModelRouteMember :exec
 INSERT INTO model_route_members (id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol,
-                                 priority, weight)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+                                 priority, weight, enabled, reasoning_effort)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
 
 -- name: NextModelRouteRevisionNo :one
 SELECT (coalesce(max(revision_no), 0) + 1)::integer FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2;
@@ -87,7 +119,9 @@ WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slu
 
 -- name: ListModelRouteProviders :many
 -- 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。外部连接只取推理地址，不取管理地址。
-SELECT p.id, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url, p.inference_base_url, p.status,
+SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
+       p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
+       p.inference_base_url, p.status, p.updated_at,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
        -- dedicated 级别的隔离条件（PR E.5）：平台开关与租户确认
        (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
@@ -96,8 +130,8 @@ FROM model_gateway_providers p
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = ANY(sqlc.arg('provider_ids')::text[]);
 
 -- name: ListModelRouteCatalogEntries :many
--- 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 是请求时的价格，写入用量事件估算费用。
-SELECT id, provider_id, backend_model, backend_route_ref, protocols, price_snapshot
+-- 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 与 context_tokens 用于计价与策略调度。
+SELECT id, provider_id, backend_model, backend_route_ref, protocols, context_tokens, price_snapshot
 FROM model_catalog_entries
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[]) AND enabled;
 
@@ -109,9 +143,16 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider
   AND status = 'active' AND secret_id IS NOT NULL
 ORDER BY provider_id, created_at, id;
 
+-- name: ListModelRouteAccountsForHealth :many
+-- 路由组实时健康面板读取引用连接下全部账户的标签、状态、是否已配置凭据与调度限制（不含密钥，仅按租户过滤，D-125）。
+SELECT id, provider_id, account_label, status, (secret_id IS NOT NULL)::boolean AS has_credential, max_concurrency, max_rpm
+FROM model_gateway_accounts
+WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[])
+ORDER BY provider_id, created_at, id;
+
 -- name: GetModelGatewayAccountCredential :one
 -- 一次尝试使用的账户凭据：账户与连接都启用，密钥用途是 upstream_credential（只在 Gateway 内存中解密）。
-SELECT s.id AS secret_id, s.value_enc
+SELECT s.id AS secret_id, s.value_enc, p.updated_at
 FROM model_gateway_accounts a
 JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
 JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
@@ -120,7 +161,7 @@ WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.provider_id = sqlc.arg('provider
 
 -- name: GetModelGatewayConnectionCredential :one
 -- 外部连接一次尝试使用的推理凭据：连接启用，密钥用途是 backend_inference（管理凭据从不用于推理，只在 Gateway 内存中解密）。
-SELECT s.id AS secret_id, s.value_enc
+SELECT s.id AS secret_id, s.value_enc, p.updated_at
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.inference_secret_id
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')

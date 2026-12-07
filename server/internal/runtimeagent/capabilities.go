@@ -15,6 +15,8 @@ type Capabilities struct {
 	Skills      []capsync.Skill `json:"skills"`
 	MCP         []MCPPayload    `json:"mcp"`
 	Plugins     []PluginPayload `json:"plugins"`
+	// SkippedGatewayMCPs 仅供控制面内部使用（不序列化下发）：当实例运行旧版 Runtime（未声明 mcp_gateway 能力）时被跳过的 Gateway 代理型 MCP 名称。
+	SkippedGatewayMCPs []string `json:"-"`
 }
 
 // MCPValue 是 MCP 的环境变量或请求头：Secret 为真时值来自平台密钥（已拼上前缀）。
@@ -22,7 +24,16 @@ type MCPValue struct {
 	Name   string `json:"name"`
 	Value  string `json:"value"`
 	Secret bool   `json:"secret,omitempty"`
+	// SecretRef 仅供控制面内部跟踪已下发直连密钥头的元数据版本引用（secret_id@updated_at，不含任何密钥明文，不序列化下发）。
+	SecretRef string `json:"-"`
 }
+
+// MCPGatewayAuthEnv 是 Gateway 代理型远程 MCP Server 在实例进程环境中使用的占位认证变量名（D-126）。
+// 所有经 Gateway 代理的远程 MCP 共用这一固定变量名（值为 "Bearer og-ph-..."），使运行中新增代理型 MCP 时无需新增环境变量；
+// 前缀 OG_GATEWAY_ 与直连远程 MCP 请求头生成的 OG_MCP_<SERVER>_<HEADER> 命名空间完全互斥。
+const MCPGatewayAuthEnv = "OG_GATEWAY_MCP_AUTH"
+
+const mcpHeaderEnvPrefix = "OG_MCP_"
 
 // MCPPayload 是一个 MCP Server。
 type MCPPayload struct {
@@ -37,9 +48,24 @@ type MCPPayload struct {
 	Env       []MCPValue `json:"env,omitempty"`
 	URL       string     `json:"url,omitempty"`
 	Transport string     `json:"transport,omitempty"`
-	Headers   []MCPValue `json:"headers,omitempty"`
+	// GatewayProxy 为 true 时，远程 MCP 流量经实例本地回环端点与 mTLS 转发至 Gateway 代理，
+	// 控制面不下发任何真实上游地址或密钥；Runtime Agent 将其改写为本地回环地址 + 占位凭据（D-126）。
+	GatewayProxy bool       `json:"gateway_proxy,omitempty"`
+	Headers      []MCPValue `json:"headers,omitempty"`
 	// Version 是配置版本（只用于诊断）。
 	Version int32 `json:"version,omitempty"`
+}
+
+func hasGatewayProxyMCP(c *Capabilities) bool {
+	if c == nil {
+		return false
+	}
+	for _, m := range c.MCP {
+		if m.Kind == "remote" && m.GatewayProxy {
+			return true
+		}
+	}
+	return false
 }
 
 // PluginPayload 是一个 Agent 插件与其需要的环境变量（名称 → 密钥值）。
@@ -50,22 +76,33 @@ type PluginPayload struct {
 
 var nonEnvChar = regexp.MustCompile(`[^A-Z0-9]+`)
 
-// headerVar 是远程 MCP 请求头使用的环境变量名（平台生成，不会与成员的变量冲突）。
+// MCPHeaderEnvKey 返回直连远程 MCP 请求头在实例进程环境中使用的平台生成变量名（OG_MCP_<SERVER>_<HEADER>）。
+func MCPHeaderEnvKey(server, header string) string {
+	return headerVar(server, header)
+}
+
+// headerVar 是远程 MCP 请求头使用的环境变量名（平台生成，不会与成员的变量及 OG_GATEWAY_MCP_AUTH 冲突）。
 func headerVar(server, header string) string {
-	return "OG_MCP_" + strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_" +
+	return mcpHeaderEnvPrefix + strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_" +
 		strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(header), "_"), "_")
 }
 
 // capabilityPlan 把下发的条目转换为同步计划：密钥写入 env（stdio MCP 与插件按原名透传，远程 MCP 请求头用平台生成的名称），
-// 计划中只引用变量名。同一个变量名需要不同的值时，后出现的条目跳过该值并警告。
-func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) capsync.Plan {
+// 计划中只引用变量名，同时返回所有由能力配置写入的密钥环境变量名集合（用于热同步时检测被移除的旧凭据）。
+// 同一个变量名需要不同的值时，后出现的条目跳过该值并警告。
+func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) (capsync.Plan, map[string]struct{}) {
 	plan := capsync.Plan{Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills}
+	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
-		if cur, ok := env[name]; ok && cur != value {
-			warn("%s: environment variable %s is already set to a different value; skipped", owner, name)
-			return false
+		if cur, ok := env[name]; ok {
+			if cur != value {
+				warn("%s: environment variable %s is already set to a different value; skipped", owner, name)
+				return false
+			}
+			return true
 		}
 		env[name] = value
+		managed[name] = struct{}{}
 		return true
 	}
 	for _, m := range c.MCP {
@@ -89,7 +126,13 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 			for _, h := range m.Headers {
 				if !h.Secret {
 					s.Headers[h.Name] = capsync.Value{Literal: h.Value}
-				} else if name := headerVar(m.Name, h.Name); set(name, h.Value, "mcp "+m.Name) {
+					continue
+				}
+				name := headerVar(m.Name, h.Name)
+				if m.GatewayProxy && strings.EqualFold(h.Name, "Authorization") {
+					name = MCPGatewayAuthEnv
+				}
+				if set(name, h.Value, "mcp "+m.Name) {
 					s.Headers[h.Name] = capsync.Value{Var: name}
 				}
 			}
@@ -102,5 +145,5 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 		}
 		plan.Plugins = append(plan.Plugins, p.Plugin)
 	}
-	return plan
+	return plan, managed
 }

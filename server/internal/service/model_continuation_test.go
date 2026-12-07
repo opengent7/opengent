@@ -83,4 +83,21 @@ func TestBoundMember(t *testing.T) {
 	if out, _ := boundMember(rt, gateway.ContinuationBinding{MemberIndex: 2, ProviderID: "mgw_x"}); len(out.Prices) != 1 || out.Prices[0] != price {
 		t.Fatalf("price of the bound member: %+v", out.Prices)
 	}
+
+	// Regression (Phase 4 P0-1 / P1-2): boundMember must preserve tenant declarative policies and ModelSlug on continuations.
+	rt.ModelSlug = "claude-sonnet-4-5"
+	rt.Policies = []domain.ModelGatewayPolicy{{
+		ID:      "mgpol_1",
+		Name:    "deny-all",
+		Enabled: true,
+		Mode:    domain.PolicyModeEnforce,
+		Actions: domain.ModelGatewayPolicyActions{Deny: true},
+	}}
+	outWithPol, ok := boundMember(rt, gateway.ContinuationBinding{MemberIndex: 0, ProviderID: "mgw_a", AccountID: "mga_2"})
+	if !ok {
+		t.Fatal("expected boundMember ok")
+	}
+	if outWithPol.ModelSlug != "claude-sonnet-4-5" || len(outWithPol.Policies) != 1 || outWithPol.Policies[0].ID != "mgpol_1" {
+		t.Fatalf("boundMember dropped policies or ModelSlug: %+v", outWithPol)
+	}
 }

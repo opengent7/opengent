@@ -2,6 +2,7 @@ package contentroute
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -93,6 +94,88 @@ func TestDecisionPromptParseAndEffortRewrite(t *testing.T) {
 		if err := json.Unmarshal(out, &m); err != nil || !tc.check(m) {
 			t.Fatalf("%s effort rewrite failed: %s", tc.proto, string(out))
 		}
+	}
+}
+
+func TestApplyReasoningEffortStripsFoldedAliases(t *testing.T) {
+	// Regression (R3 P1-4): ApplyReasoningEffort must delete EqualFold aliases (ASCII case and Unicode '\u017f'/'\u212a')
+	// so non-canonical reasoning/thinking keys cannot leak to case-insensitive or folded parsers.
+	cases := []struct {
+		name    string
+		proto   wire.Protocol
+		effort  string
+		in      string
+		forbids []string
+		check   func(t *testing.T, m map[string]any)
+	}{
+		{
+			name:    "responses none strips uppercase and long-s reasoning",
+			proto:   wire.Responses,
+			effort:  "none",
+			in:      `{"model":"gpt-5","REASONING":{"effort":"xhigh"},"rea\u017foning":{"EFFORT":"high"},"input":"hi"}`,
+			forbids: []string{"REASONING", "rea\u017foning", "xhigh"},
+			check: func(t *testing.T, m map[string]any) {
+				if _, ok := m["reasoning"]; ok {
+					t.Fatalf("expected reasoning removed for effort=none: %+v", m)
+				}
+			},
+		},
+		{
+			name:    "responses low strips aliases and writes canonical effort",
+			proto:   wire.Responses,
+			effort:  "low",
+			in:      `{"model":"gpt-5","REASONING":{"effort":"xhigh"},"reasoning":{"EFFORT":"high","summary":"auto"},"input":"hi"}`,
+			forbids: []string{"REASONING", "EFFORT", "xhigh"},
+			check: func(t *testing.T, m map[string]any) {
+				r, _ := m["reasoning"].(map[string]any)
+				if r["effort"] != "low" || r["summary"] != "auto" {
+					t.Fatalf("unexpected canonical reasoning: %+v", r)
+				}
+			},
+		},
+		{
+			name:    "anthropic none strips kelvin THINKING and OUTPUT_CONFIG",
+			proto:   wire.Anthropic,
+			effort:  "none",
+			in:      `{"model":"claude-5","THINKING":{"type":"enabled","budget_tokens":4096},"thin\u212aing":{"type":"enabled"},"OUTPUT_CONFIG":{"effort":"high"},"messages":[]}`,
+			forbids: []string{"THINKING", "thin\u212aing", "OUTPUT_CONFIG"},
+			check: func(t *testing.T, m map[string]any) {
+				if _, ok := m["thinking"]; ok {
+					t.Fatalf("expected thinking removed: %+v", m)
+				}
+				if _, ok := m["output_config"]; ok {
+					t.Fatalf("expected output_config removed: %+v", m)
+				}
+			},
+		},
+		{
+			name:    "chat none strips folded reasoning_effort and writes canonical none",
+			proto:   wire.Chat,
+			effort:  "none",
+			in:      `{"model":"o3","REASONING_EFFORT":"high","rea\u017foning_effort":"xhigh","messages":[]}`,
+			forbids: []string{"REASONING_EFFORT", "rea\u017foning_effort", "xhigh"},
+			check: func(t *testing.T, m map[string]any) {
+				if m["reasoning_effort"] != "none" {
+					t.Fatalf("expected canonical reasoning_effort=none: %+v", m)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := ApplyReasoningEffort(tc.proto, []byte(tc.in), tc.effort)
+			for _, f := range tc.forbids {
+				if strings.Contains(string(out), f) {
+					t.Fatalf("forbidden token %q still present in %s", f, out)
+				}
+			}
+			var m map[string]any
+			if err := json.Unmarshal(out, &m); err != nil {
+				t.Fatalf("unmarshal output: %v (%s)", err, out)
+			}
+			tc.check(t, m)
+		})
 	}
 }
 

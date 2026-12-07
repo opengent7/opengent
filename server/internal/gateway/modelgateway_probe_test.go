@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -288,6 +290,243 @@ func TestConnectionTestErrorClass(t *testing.T) {
 	for _, tc := range cases {
 		if got := testErrorClass(tc.ctx, tc.err); got != tc.want {
 			t.Errorf("%v: %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
+// TestFetchTransientModelsModelsURLCleared 验证编辑态清空已保存 models_url 后（models_url_cleared=true），
+// Gateway 不再回填数据库中的旧 models_url，而省略时仍保留旧地址。
+func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		paths []string
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/custom-list" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"old-catalog-only"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"default-catalog-model"}]}`))
+	}))
+	defer upstream.Close()
+
+	e := newProbeEnv(t)
+	e.proxy.ModelGateway.ProbeClient = upstream.Client()
+	e.proxy.ModelGateway.AllowLoopbackProbe = true
+	baseU, _ := url.Parse(upstream.URL + "/v1")
+	e.fake.conns["mgw_saved"] = ModelConnectionProbe{
+		PluginKey:   native.PluginKey,
+		Active:      true,
+		BaseURL:     baseU,
+		ChatBaseURL: upstream.URL + "/v1",
+		ModelsURL:   upstream.URL + "/v1/custom-list",
+		BaseAPI:     "chat",
+		Protocol:    wire.Chat,
+		AccountID:   "mga_1",
+	}
+	e.fake.keys["mgw_saved/mga_1"] = "sk-saved-key"
+
+	c := e.controlClient(t, ControlPlaneComponent)
+	// Omitting models_url (ModelsURLCleared=false) keeps saved custom models_url.
+	resSaved, err := c.FetchUpstreamModels(context.Background(), FetchModelsRequest{
+		TenantID:   "tnt_x",
+		ProviderID: "mgw_saved",
+		BaseAPI:    "chat",
+	})
+	if err != nil || resSaved.ErrorClass != "" || len(resSaved.Models) != 1 || resSaved.Models[0].ID != "old-catalog-only" {
+		t.Fatalf("omitted models_url = %+v (err=%v), want old-catalog-only", resSaved, err)
+	}
+	// Explicitly clearing models_url (ModelsURLCleared=true) fetches from default /v1/models instead of /v1/custom-list.
+	resCleared, err := c.FetchUpstreamModels(context.Background(), FetchModelsRequest{
+		TenantID:         "tnt_x",
+		ProviderID:       "mgw_saved",
+		BaseAPI:          "chat",
+		ModelsURLCleared: true,
+	})
+	if err != nil || resCleared.ErrorClass != "" || len(resCleared.Models) != 1 || resCleared.Models[0].ID != "default-catalog-model" {
+		t.Fatalf("cleared models_url = %+v (err=%v), want default-catalog-model", resCleared, err)
+	}
+	mu.Lock()
+	gotPaths := append([]string(nil), paths...)
+	mu.Unlock()
+	if len(gotPaths) != 2 || gotPaths[0] != "/v1/custom-list" || gotPaths[1] != "/v1/models" {
+		t.Fatalf("upstream paths = %v, want [/v1/custom-list /v1/models]", gotPaths)
+	}
+
+	// Clearing a saved sibling Anthropic URL on DetectProtocols must NOT resurrect it from saved DB state.
+	var anthropicHits atomic.Int32
+	retiredAnthropic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		anthropicHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","content":[{"type":"text","text":"ok"}]}`))
+	}))
+	defer retiredAnthropic.Close()
+
+	e.fake.conns["mgw_saved_multi"] = ModelConnectionProbe{
+		PluginKey:        native.PluginKey,
+		Active:           true,
+		BaseURL:          baseU,
+		ChatBaseURL:      upstream.URL + "/v1",
+		AnthropicBaseURL: retiredAnthropic.URL,
+		BaseAPI:          "chat",
+		Protocol:         wire.Chat,
+		AccountID:        "mga_1",
+	}
+	e.fake.keys["mgw_saved_multi/mga_1"] = "sk-saved-key"
+	detRes, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
+		TenantID:                "tnt_x",
+		ProviderID:              "mgw_saved_multi",
+		BaseAPI:                 "chat",
+		BaseURL:                 upstream.URL + "/v1",
+		ChatBaseURL:             upstream.URL + "/v1",
+		AnthropicBaseURLCleared: true,
+		Model:                   "default-catalog-model",
+		FetchModelsDisabled:     true,
+	})
+	if err != nil {
+		t.Fatalf("DetectProtocols with AnthropicBaseURLCleared: %v", err)
+	}
+	if anthropicHits.Load() != 0 {
+		t.Fatalf("retired Anthropic URL was probed %d times, want 0", anthropicHits.Load())
+	}
+	for _, r := range detRes.Results {
+		if r.Protocol == "anthropic" && (r.BaseURL != "" || r.ErrorClass != domain.GatewayTestNoAddress) {
+			t.Fatalf("DetectProtocols resurrected cleared Anthropic URL in result: %+v", r)
+		}
+	}
+
+	// v12 P2-2: Clearing Chat on a saved multi-protocol provider with omitted base_url must NOT
+	// re-derive Chat from saved.BaseURL (/old/v1) in either DetectProtocols or FetchUpstreamModels.
+	var oldHits, respHits atomic.Int32
+	multiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/old/"):
+			oldHits.Add(1)
+			_, _ = w.Write([]byte(`{"data":[{"id":"stale-old-model"}]}`))
+		case r.URL.Path == "/resp/v1/models":
+			respHits.Add(1)
+			_, _ = w.Write([]byte(`{"data":[{"id":"resp-only-model"}]}`))
+		case r.URL.Path == "/resp/v1/responses":
+			respHits.Add(1)
+			_, _ = w.Write([]byte(`{"id":"resp_1","object":"response","output":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer multiSrv.Close()
+
+	oldBaseU, _ := url.Parse(multiSrv.URL + "/old/v1")
+	e.fake.conns["mgw_saved_chat_resp"] = ModelConnectionProbe{
+		PluginKey:        native.PluginKey,
+		Active:           true,
+		BaseURL:          oldBaseU,
+		ChatBaseURL:      multiSrv.URL + "/old/v1",
+		ResponsesBaseURL: multiSrv.URL + "/resp/v1",
+		BaseAPI:          "chat",
+		Protocol:         wire.Chat,
+		AccountID:        "mga_1",
+	}
+	e.fake.keys["mgw_saved_chat_resp/mga_1"] = "sk-saved-key"
+
+	detClearedChat, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
+		TenantID:            "tnt_x",
+		ProviderID:          "mgw_saved_chat_resp",
+		BaseAPI:             "chat",
+		ChatBaseURLCleared:  true,
+		Model:               "resp-only-model",
+		FetchModelsDisabled: true,
+	})
+	if err != nil {
+		t.Fatalf("DetectProtocols with ChatBaseURLCleared: %v", err)
+	}
+	for _, r := range detClearedChat.Results {
+		if r.Protocol == "chat" && (r.BaseURL != "" || r.ErrorClass != domain.GatewayTestNoAddress) {
+			t.Fatalf("cleared Chat was re-derived from saved.BaseURL: %+v", r)
+		}
+		if r.Protocol == "responses" && !r.OK {
+			t.Fatalf("surviving Responses should succeed, got %+v", r)
+		}
+	}
+	fetchClearedChat, err := c.FetchUpstreamModels(context.Background(), FetchModelsRequest{
+		TenantID:           "tnt_x",
+		ProviderID:         "mgw_saved_chat_resp",
+		BaseAPI:            "chat",
+		ChatBaseURLCleared: true,
+	})
+	if err != nil || fetchClearedChat.ErrorClass != "" || len(fetchClearedChat.Models) != 1 || fetchClearedChat.Models[0].ID != "resp-only-model" {
+		t.Fatalf("FetchUpstreamModels with ChatBaseURLCleared = %+v (err=%v), want resp-only-model", fetchClearedChat, err)
+	}
+	if oldHits.Load() != 0 || respHits.Load() < 2 {
+		t.Fatalf("oldHits=%d (want 0), respHits=%d (want >=2)", oldHits.Load(), respHits.Load())
+	}
+
+	// v12 P2-3: Clearing base_url on a legacy upstream_base_url-only provider must NOT probe saved.BaseURL.
+	e.fake.conns["mgw_legacy_only"] = ModelConnectionProbe{
+		PluginKey: native.PluginKey,
+		Active:    true,
+		BaseURL:   oldBaseU,
+		PathStyle: domain.GatewayPathStyleLegacy,
+		BaseAPI:   "chat",
+		Protocol:  wire.Chat,
+		AccountID: "mga_1",
+	}
+	e.fake.keys["mgw_legacy_only/mga_1"] = "sk-saved-key"
+	detClearedLegacy, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
+		TenantID:            "tnt_x",
+		ProviderID:          "mgw_legacy_only",
+		BaseAPI:             "chat",
+		BaseURLCleared:      true,
+		FetchModelsDisabled: true,
+	})
+	if err != nil {
+		t.Fatalf("DetectProtocols with BaseURLCleared: %v", err)
+	}
+	for _, r := range detClearedLegacy.Results {
+		if r.ErrorClass != domain.GatewayTestNoAddress || r.BaseURL != "" {
+			t.Fatalf("legacy provider with BaseURLCleared must return no_address, got %+v", r)
+		}
+	}
+	fetchClearedLegacy, err := c.FetchUpstreamModels(context.Background(), FetchModelsRequest{
+		TenantID:       "tnt_x",
+		ProviderID:     "mgw_legacy_only",
+		BaseAPI:        "chat",
+		BaseURLCleared: true,
+	})
+	if err != nil || fetchClearedLegacy.ErrorClass != domain.GatewayTestNoAddress {
+		t.Fatalf("FetchUpstreamModels legacy BaseURLCleared = %+v (err=%v), want no_address", fetchClearedLegacy, err)
+	}
+	if oldHits.Load() != 0 {
+		t.Fatalf("legacy cleared URL was probed %d times, want 0", oldHits.Load())
+	}
+
+	// v13 P3-6: Cleared legacy provider with NO active account must still classify as no_address (not no_credential).
+	e.fake.conns["mgw_legacy_no_acct"] = ModelConnectionProbe{
+		PluginKey: native.PluginKey,
+		Active:    true,
+		BaseURL:   oldBaseU,
+		PathStyle: domain.GatewayPathStyleLegacy,
+		BaseAPI:   "chat",
+		Protocol:  wire.Chat,
+		AccountID: "",
+	}
+	detNoAcct, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
+		TenantID:            "tnt_x",
+		ProviderID:          "mgw_legacy_no_acct",
+		BaseAPI:             "chat",
+		BaseURLCleared:      true,
+		FetchModelsDisabled: true,
+	})
+	if err != nil {
+		t.Fatalf("DetectProtocols legacy no_acct BaseURLCleared: %v", err)
+	}
+	for _, r := range detNoAcct.Results {
+		if r.ErrorClass != domain.GatewayTestNoAddress {
+			t.Fatalf("cleared legacy provider with no account = %+v, want no_address", r)
 		}
 	}
 }

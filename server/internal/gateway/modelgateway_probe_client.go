@@ -63,6 +63,49 @@ func (c *ConnectionTestClient) ListUpstreamModels(ctx context.Context, tenantID,
 	return out, nil
 }
 
+// DetectProtocols 请 Gateway 探测自有供应商的各协议端点与可选的逐模型兼容矩阵（DetectProtocolsPath，D-124）。
+func (c *ConnectionTestClient) DetectProtocols(ctx context.Context, req ProtocolDetectRequest) (ProtocolDetectResult, error) {
+	var out ProtocolDetectResult
+	timeout := DefaultProtocolDetectTimeout + 5*time.Second
+	if req.PerModel && len(req.Models) > 0 {
+		n := min(len(req.Models), MaxProbeModels)
+		if scaled := min(time.Duration(n)*6*time.Second, 60*time.Second) + 5*time.Second; scaled > timeout {
+			timeout = scaled
+		}
+	}
+	if err := c.postJSON(ctx, DetectProtocolsPath, req, 2<<20, timeout, &out); err != nil {
+		return ProtocolDetectResult{}, err
+	}
+	return out, nil
+}
+
+// FetchUpstreamModels 请 Gateway 拉取已保存或未保存自有供应商的上游模型列表（FetchModelsPath，D-124）。
+func (c *ConnectionTestClient) FetchUpstreamModels(ctx context.Context, req FetchModelsRequest) (ModelDiscoveryResult, error) {
+	var out ModelDiscoveryResult
+	if err := c.postJSON(ctx, FetchModelsPath, req, 2<<20, connectionTestClientTimeout, &out); err != nil {
+		return ModelDiscoveryResult{}, err
+	}
+	return out, nil
+}
+
+// RouteGroupHealth 请 Gateway 读取指定租户已发布路由组候选的实时运行态（RouteHealthPath，D-125）。
+func (c *ConnectionTestClient) RouteGroupHealth(ctx context.Context, req RouteHealthRequest) (RouteHealthResponse, error) {
+	var out RouteHealthResponse
+	if err := c.postJSON(ctx, RouteHealthPath, req, 4<<20, routeHealthClientTimeout, &out); err != nil {
+		return RouteHealthResponse{}, err
+	}
+	return out, nil
+}
+
+// ResetRouteGroupCooldown 请 Gateway 清除指定租户路由组候选的内存冷却、慢启动与沉底状态（RouteResetCooldownPath，D-125）。
+func (c *ConnectionTestClient) ResetRouteGroupCooldown(ctx context.Context, req RouteResetCooldownRequest) (RouteResetCooldownResponse, error) {
+	var out RouteResetCooldownResponse
+	if err := c.postJSON(ctx, RouteResetCooldownPath, req, 64<<10, routeHealthClientTimeout, &out); err != nil {
+		return RouteResetCooldownResponse{}, err
+	}
+	return out, nil
+}
+
 // ManageModelConnection 请 Gateway 经连接插件的管理通道读取后端上报的数据（ManagementPath），错误同 TestModelConnection。
 func (c *ConnectionTestClient) ManageModelConnection(ctx context.Context, req ManagementRequest) (ManagementResult, error) {
 	var out ManagementResult
@@ -93,6 +136,19 @@ func (c *ConnectionTestClient) TestModelProvider(ctx context.Context, tenantID, 
 	return out, nil
 }
 
+// TestMCPServer 请 Gateway 测试租户的远程 MCP Server 连通性（MCPProxyTestPath，D-126）。
+func (c *ConnectionTestClient) TestMCPServer(ctx context.Context, tenantID, mcpServerID string) (MCPProbeResult, error) {
+	var out MCPProbeResult
+	err := c.postJSON(ctx, MCPProxyTestPath, MCPProbeRequest{TenantID: tenantID, MCPServerID: mcpServerID}, 4<<10, MCPTestTimeout+5*time.Second, &out)
+	if errors.Is(err, ErrModelConnectionNotFound) {
+		return MCPProbeResult{}, ErrMCPServerNotFound
+	}
+	if err != nil {
+		return MCPProbeResult{}, err
+	}
+	return out, nil
+}
+
 func connReq(tenantID, providerID string) ManagementRequest {
 	return ManagementRequest{ConnectionTestRequest: ConnectionTestRequest{TenantID: tenantID, ProviderID: providerID}}
 }
@@ -100,9 +156,14 @@ func connReq(tenantID, providerID string) ManagementRequest {
 // post sends the request (tenant, connection and, for management, the op) to one of the Gateway's internal endpoints and decodes its answer (at
 // most limit bytes) into out.
 func (c *ConnectionTestClient) post(ctx context.Context, path string, in ManagementRequest, limit int64, timeout time.Duration, out any) error {
+	return c.postJSON(ctx, path, in, limit, timeout, out)
+}
+
+func (c *ConnectionTestClient) postJSON(ctx context.Context, path string, in any, limit int64, timeout time.Duration, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	body, err := json.Marshal(in)
+	defer clear(body)
 	if err != nil {
 		return fmt.Errorf("encode gateway internal request: %w", err)
 	}
@@ -123,6 +184,10 @@ func (c *ConnectionTestClient) post(ctx context.Context, path string, in Managem
 	switch {
 	case resp.StatusCode == http.StatusNotFound && strings.TrimSpace(string(raw)) == connectionNotFoundBody:
 		return ErrModelConnectionNotFound
+	case resp.StatusCode == http.StatusConflict && strings.TrimSpace(string(raw)) == routeRevisionConflictBody:
+		return ErrRouteRevisionConflict
+	case resp.StatusCode == http.StatusConflict && strings.TrimSpace(string(raw)) == gatewayInstanceConflictBody:
+		return ErrGatewayInstanceConflict
 	case resp.StatusCode != http.StatusOK:
 		return fmt.Errorf("%w: gateway status %d", ErrModelGatewayUnavailable, resp.StatusCode)
 	}

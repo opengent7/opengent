@@ -81,7 +81,13 @@ def operations(spec: dict) -> list[dict]:
                 prev = methods.pop(name)
                 methods[prev["operationId"]] = prev
                 name = op["operationId"]
-            methods[name] = {"method": method, "path": path, "operationId": op["operationId"], "tag": tag}
+            methods[name] = {
+                "method": method,
+                "path": path,
+                "operationId": op["operationId"],
+                "tag": tag,
+                "requestBody": op.get("requestBody"),
+            }
     out = []
     for ns in sorted(namespaces):
         for name in sorted(namespaces[ns]):
@@ -137,6 +143,116 @@ def success_type(returns: ast.expr) -> str:
     return "Union[" + ", ".join(kept) + "]"
 
 
+def _collect_schema_refs(node: object, out: set[str]) -> None:
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+            out.add(ref.rsplit("/", 1)[-1])
+        for v in node.values():
+            _collect_schema_refs(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _collect_schema_refs(v, out)
+
+
+def _enforce_strict_request_models(spec: dict) -> None:
+    """对声明 additionalProperties: false 的纯请求模型在 from_dict 中拒绝未知键，避免拼写错误被静默丢弃。"""
+    schemas = (spec.get("components") or {}).get("schemas") or {}
+    resp_refs: set[str] = set()
+    for item in (spec.get("paths") or {}).values():
+        if not isinstance(item, dict):
+            continue
+        for method in METHODS:
+            op = item.get(method)
+            if isinstance(op, dict):
+                _collect_schema_refs(op.get("responses"), resp_refs)
+    changed = True
+    while changed:
+        changed = False
+        for name in list(resp_refs):
+            before = len(resp_refs)
+            _collect_schema_refs(schemas.get(name), resp_refs)
+            if len(resp_refs) > before:
+                changed = True
+
+    for name, schema in schemas.items():
+        if not isinstance(schema, dict) or schema.get("additionalProperties") is not False or name in resp_refs:
+            continue
+        stem = snake(name)
+        path = GEN / "models" / f"{stem}.py"
+        if not path.exists():
+            continue
+        text = path.read_text()
+        anchor = f"        {stem} = cls(\n"
+        if anchor not in text:
+            raise RuntimeError(f"strict request model patch anchor missing in {path}")
+        guard = (
+            "        if d:\n"
+            "            raise ValueError(f\"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}\")\n\n"
+        )
+        path.write_text(text.replace(anchor, guard + anchor, 1))
+
+
+def _preserve_unset_optional_lists(spec: dict) -> None:
+    """修复 openapi-python-client 在 from_dict 中把缺省的可选数组初始化为 [] 而非 UNSET 的问题，
+    防止 PATCH 请求模型把未传入的 applicable_agents 序列化成 []。"""
+    schemas = (spec.get("components") or {}).get("schemas") or {}
+    targets = (
+        "CreateMcpServerRequest",
+        "CreateGatewayMcpServerRequest",
+        "UpdateMcpServerRequest",
+        "UpdateMcpServerConfigRequest",
+        "UpdateGatewayMcpServerRequest",
+        "McpRemote",
+    )
+    for name in targets:
+        schema = schemas.get(name)
+        if not isinstance(schema, dict):
+            continue
+        required = set(schema.get("required") or [])
+        props = schema.get("properties") or {}
+        path = GEN / "models" / f"{snake(name)}.py"
+        if not path.exists():
+            continue
+        text = path.read_text()
+        for prop_name, prop_schema in props.items():
+            if prop_name in required or not isinstance(prop_schema, dict) or prop_schema.get("type") != "array":
+                continue
+            attr = snake(prop_name)
+            # 匹配 openapi-python-client 生成的可选数组解码块：
+            #     <attr> = []
+            #     _<attr> = d.pop("<prop>", UNSET)
+            #     for <attr>_item_data in (_<attr> or []):
+            #         <body...>
+            #         <attr>.append(<attr>_item)
+            pattern = re.compile(
+                rf"(?P<indent>        ){re.escape(attr)} = \[\]\n"
+                rf"        _{re.escape(attr)} = d\.pop\(\"{re.escape(prop_name)}\", UNSET\)\n"
+                rf"        for {re.escape(attr)}_item_data in \(_{re.escape(attr)} or \[\]\):\n"
+                rf"(?P<body>(?:            .*\n|\n)+?)"
+                rf"            {re.escape(attr)}\.append\({re.escape(attr)}_item\)\n"
+            )
+            m = pattern.search(text)
+            if not m:
+                continue
+            ann_match = re.search(rf"^    {re.escape(attr)}: ([^\n=]+) = UNSET$", text, re.MULTILINE)
+            ann = ann_match.group(1).strip() if ann_match else "Union[Unset, list[Any]]"
+            indented_body = "".join(
+                ("    " + line if line.strip() else line) for line in m.group("body").splitlines(keepends=True)
+            )
+            replacement = (
+                f"        {attr}: {ann} = UNSET\n"
+                f'        _{attr} = d.pop("{prop_name}", UNSET)\n'
+                f"        if not isinstance(_{attr}, Unset):\n"
+                f"            {attr} = []\n"
+                f"            for {attr}_item_data in _{attr}:\n"
+                f"{indented_body}"
+                f"                {attr}.append({attr}_item)\n"
+            )
+            text = text[: m.start()] + replacement + text[m.end() :]
+        path.write_text(text)
+
+
 def main() -> None:
     if GEN.exists():
         shutil.rmtree(GEN)
@@ -162,6 +278,8 @@ def main() -> None:
         ["ruff", "check", "--isolated", "--quiet", "--select", "I", "--fix", "--exit-zero", str(GEN)], check=True
     )
     spec = yaml.safe_load(SPEC.read_text())
+    _enforce_strict_request_models(spec)
+    _preserve_unset_optional_lists(spec)
 
     modules: dict[tuple[str, str], tuple[str, GenModule]] = {}
     for f in sorted((GEN / "api").glob("*/*.py")):
@@ -171,6 +289,7 @@ def main() -> None:
         modname = "._gen.api." + f.parent.name + "." + f.stem
         modules[(m.method, norm_path(m.url))] = (modname, m)
 
+    schemas = (spec.get("components") or {}).get("schemas") or {}
     imports: dict[str, set[str]] = {}
     plain: set[str] = set()
     aliases: list[str] = []
@@ -197,6 +316,15 @@ def main() -> None:
                 for n in node.names:
                     if node.module != "httpx":
                         imports.setdefault(node.module or "", set()).add(n.name)
+        rb = op.get("requestBody")
+        optional_empty_body = False
+        if isinstance(rb, dict) and not rb.get("required", False):
+            rb_schema = (((rb.get("content") or {}).get("application/json") or {}).get("schema")) or {}
+            ref = rb_schema.get("$ref") if isinstance(rb_schema, dict) else None
+            if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+                target_schema = schemas.get(ref.rsplit("/", 1)[-1]) or {}
+                if isinstance(target_schema, dict) and not target_schema.get("required"):
+                    optional_empty_body = True
         fn = mod.funcs["sync_detailed"]
         params: list[str] = []
         call: list[str] = []
@@ -212,6 +340,11 @@ def main() -> None:
                 call.append(f"{a.arg}=self._c._tenant_value()")
                 continue
             ann = ast.unparse(a.annotation) if a.annotation else "Any"
+            if a.arg == "body" and d is None and optional_empty_body and ann not in ("Any", ""):
+                imports.setdefault("._gen.types", set()).update(("UNSET", "Unset"))
+                kwparams.append(f"body: Union[Unset, {ann}] = UNSET")
+                call.append(f"body={ann}() if isinstance(body, Unset) else body")
+                continue
             kwparams.append(f"{a.arg}: {ann}" + (f" = {ast.unparse(d)}" if d is not None else ""))
             call.append(f"{a.arg}={a.arg}")
         # 必填的关键字参数在前，带默认值的在后。

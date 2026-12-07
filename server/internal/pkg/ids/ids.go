@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -43,6 +44,8 @@ const (
 	Skill Kind = "skl"
 	// MCPServer 标识 MCP Server 条目。
 	MCPServer Kind = "mcp"
+	// MCPProxyRequest 标识远程 MCP Gateway 代理的单次请求元数据审计记录（D-126）。
+	MCPProxyRequest Kind = "mrq"
 	// Agent 标识 Agent 目录条目。
 	Agent Kind = "agt"
 	// Operation 标识异步操作。
@@ -134,6 +137,8 @@ const (
 	ModelRouteRevision Kind = "mrr"
 	// ModelGatewayPlugin 是模型网关插件目录中的一个插件（plan §6.1；平台级，ID 在迁移中固定，见 domain.GatewayPluginIDs）。
 	ModelGatewayPlugin Kind = "mgp"
+	// ModelGatewayPolicy 标识租户级模型网关声明式策略规则（D-127）。
+	ModelGatewayPolicy Kind = "mgpol"
 	// ModelGatewayManagedRef 是 OpenGent 在外部后端上托管的对象（托管轮换的推理 Key，PR E.7）。
 	ModelGatewayManagedRef Kind = "mkr"
 	// ModelVirtualKey 是实例外调用方的模型网关虚拟 Key（plan §5.3，P1）：ID 是令牌 ogvk.<id>.<secret> 中非秘密的定位值；
@@ -162,22 +167,29 @@ const PoolTenant = "tnt_0000000000000000000000000p"
 
 var prefixes = map[Kind]bool{
 	TenantDomain: true, Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
-	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
+	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true, MCPProxyRequest: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, ModelRequest: true, LLMUsageHourly: true, LLMAttempt: true, LLMBackendCost: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
 	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
-	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, ModelContinuation: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
+	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayPolicy: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, ModelContinuation: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
 	RelayCertRenewal: true, AgentArtifact: true, EnvironmentRun: true,
 }
 
-// New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。
+var (
+	ulidMu      sync.Mutex
+	ulidEntropy = ulid.Monotonic(rand.Reader, 0)
+)
+
+// New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用；同一毫秒内按 ULID 单调递增，避免同毫秒乱序比较歧义（D-126）。
 func New(kind Kind) string {
 	if !prefixes[kind] {
 		panic(fmt.Sprintf("ids: unregistered kind %q", kind))
 	}
-	id := ulid.MustNew(ulid.Timestamp(time.Now()), rand.Reader)
+	ulidMu.Lock()
+	id := ulid.MustNew(ulid.Timestamp(time.Now()), ulidEntropy)
+	ulidMu.Unlock()
 	return string(kind) + "_" + strings.ToLower(id.String())
 }
 

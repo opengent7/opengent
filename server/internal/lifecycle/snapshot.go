@@ -432,8 +432,8 @@ func (c *Controller) sendRebuildDelete(ctx context.Context, op sqlc.Operation, i
 	if keep {
 		sendPhase, awaitPhase = phaseRebuildKeepDelete, phaseAwaitRebuildKeepDelete
 	}
-	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
-		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst), Rebuild: true, KeepData: keep})
+	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error {
+		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst), Rebuild: true, KeepData: keep, FenceSeq: fenceSeq})
 	})
 }
 
@@ -473,8 +473,8 @@ func (c *Controller) sendReclaimDelete(ctx context.Context, op sqlc.Operation, i
 	if !c.placed(ctx, inst) {
 		return c.reclaimDeleted(ctx, op, inst)
 	}
-	return c.send(ctx, op, inst, phaseReclaimDelete, phaseAwaitReclaimDelete, func(ctx context.Context, p Provider, attemptID string) error {
-		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst)})
+	return c.send(ctx, op, inst, phaseReclaimDelete, phaseAwaitReclaimDelete, func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error {
+		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst), FenceSeq: fenceSeq})
 	})
 }
 

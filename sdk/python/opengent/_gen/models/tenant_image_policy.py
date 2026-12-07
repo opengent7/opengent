@@ -222,6 +222,9 @@ class TenantImagePolicy:
 
 
 
+        if d:
+            raise ValueError(f"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}")
+
         tenant_image_policy = cls(
             require_project_approval=require_project_approval,
             scan_block_severity=scan_block_severity,

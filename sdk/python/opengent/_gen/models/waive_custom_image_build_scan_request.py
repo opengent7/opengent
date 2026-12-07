@@ -42,6 +42,9 @@ class WaiveCustomImageBuildScanRequest:
         d = dict(src_dict)
         reason = d.pop("reason")
 
+        if d:
+            raise ValueError(f"Unexpected properties for {cls.__name__}: {', '.join(sorted(d))}")
+
         waive_custom_image_build_scan_request = cls(
             reason=reason,
         )

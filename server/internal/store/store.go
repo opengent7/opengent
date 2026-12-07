@@ -10,9 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -143,8 +146,146 @@ func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Quer
 	return s.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
 }
 
+// SessionTxRunner 在已租借的单条会话连接上按顺序开启独立作用域事务。
+// 每次调用 WithScope 都复用同一条物理连接（BEGIN → set_config → fn → COMMIT/ROLLBACK），
+// 不向连接池申请额外连接，避免在持有会话级 advisory lock 期间因连接池耗尽（例如 max_conns=1）而自锁。
+type SessionTxRunner interface {
+	WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error
+}
+
+type txBeginner interface {
+	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
+}
+
+type sessionTxRunner struct {
+	conn *pgxpool.Conn
+}
+
+func (r *sessionTxRunner) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error {
+	return runScopeTx(ctx, r.conn, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
+}
+
+// ParsePGLockTimeoutMS 解析 PostgreSQL current_setting('lock_timeout') 返回值（如 "0"、"80ms"、"5s"、"2min"）为毫秒数；
+// "0" 或无法识别的非正值返回 0（表示未限制）。
+func ParsePGLockTimeoutMS(raw string) int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == "0" {
+		return 0
+	}
+	mult := int64(1)
+	switch {
+	case strings.HasSuffix(s, "ms"):
+		s = strings.TrimSuffix(s, "ms")
+	case strings.HasSuffix(s, "min"):
+		s = strings.TrimSuffix(s, "min")
+		mult = 60_000
+	case strings.HasSuffix(s, "s"):
+		s = strings.TrimSuffix(s, "s")
+		mult = 1000
+	case strings.HasSuffix(s, "h"):
+		s = strings.TrimSuffix(s, "h")
+		mult = 3_600_000
+	case strings.HasSuffix(s, "d"):
+		s = strings.TrimSuffix(s, "d")
+		mult = 86_400_000
+	}
+	v, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v * mult
+}
+
+// WithAdvisoryLock 从连接池租借一条连接并获取会话级 PostgreSQL advisory lock
+// （键为 hashtextextended(lockKey, 0)），随后执行 fn(runner)；返回或 panic 时解锁并归还连接。
+// 若加锁或解锁阶段出错，会强制关闭底层物理连接再归还，绝不将可能持有会话锁的连接放回池中。
+func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(runner SessionTxRunner) error) error {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire advisory lock conn: %w", err)
+	}
+	closeOnRelease := false
+	defer func() {
+		if closeOnRelease {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = conn.Conn().Close(cctx)
+			cancel()
+		}
+		conn.Release()
+	}()
+	var (
+		prevLockTimeout    string
+		changedLockTimeout bool
+	)
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return fmt.Errorf("acquire advisory lock: %w", context.DeadlineExceeded)
+		}
+		if err := conn.QueryRow(ctx, "SELECT current_setting('lock_timeout')::text").Scan(&prevLockTimeout); err != nil {
+			closeOnRelease = true
+			return fmt.Errorf("read advisory lock timeout: %w", err)
+		}
+		// 将剩余时间透传给 PostgreSQL lock_timeout（留少量裕度使服务端先于客户端断连同步中止等待），
+		// 若会话原有 lock_timeout 更短则保留原值，并在加锁后恢复原会话设置。
+		ms := max(remaining.Milliseconds(), 1)
+		if ms > 50 {
+			ms -= 10
+		}
+		prevMS := ParsePGLockTimeoutMS(prevLockTimeout)
+		if prevMS == 0 || ms < prevMS {
+			if _, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', $1, false)", fmt.Sprintf("%dms", ms)); err != nil {
+				closeOnRelease = true
+				return fmt.Errorf("set advisory lock timeout: %w", err)
+			}
+			changedLockTimeout = true
+			defer func() {
+				if closeOnRelease {
+					return
+				}
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				if _, rerr := conn.Exec(rctx, "SELECT set_config('lock_timeout', $1, false)", prevLockTimeout); rerr != nil {
+					closeOnRelease = true
+				}
+				cancel()
+			}()
+		}
+	}
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended($1::text, 0))", lockKey); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+			// 服务端已同步中止锁等待并保证未获锁，无需销毁连接，直接映射为 DeadlineExceeded。
+			return fmt.Errorf("acquire advisory lock: %w: %w", context.DeadlineExceeded, err)
+		}
+		// 请求取消与服务端授锁可能竞态：其他错误一律关闭物理连接，让服务端会话结束时释放任何可能已获得的锁。
+		closeOnRelease = true
+		return fmt.Errorf("acquire advisory lock: %w", err)
+	}
+	defer func() {
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var unlocked bool
+		uerr := conn.QueryRow(uctx, "SELECT pg_advisory_unlock(hashtextextended($1::text, 0))", lockKey).Scan(&unlocked)
+		if uerr != nil || !unlocked {
+			closeOnRelease = true
+		}
+	}()
+	// 加锁成功后立即恢复原会话 lock_timeout，避免影响后续事务内正常 SQL。
+	if changedLockTimeout {
+		if _, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', $1, false)", prevLockTimeout); err != nil {
+			closeOnRelease = true
+			return fmt.Errorf("restore advisory lock timeout: %w", err)
+		}
+	}
+	return fn(&sessionTxRunner{conn: conn})
+}
+
 // WithScopeTx 同 WithScope，同时把事务交给 fn，用于在同一事务中写入任务队列（River 的 InsertTx）。
-func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
+func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
+	return runScopeTx(ctx, s.pool, scope, fn)
+}
+
+func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
 	opts := pgx.TxOptions{}
 	if scope.ReadOnly {
 		opts.AccessMode = pgx.ReadOnly
@@ -152,18 +293,28 @@ func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Qu
 	if scope.RepeatableRead {
 		opts.IsoLevel = pgx.RepeatableRead
 	}
-	tx, err := s.pool.BeginTx(ctx, opts)
+	tx, err := beginner.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			_ = tx.Rollback(ctx)
+			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = tx.Rollback(rbCtx)
+			cancel()
 			panic(p)
 		}
 		if err != nil {
-			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			rbCtx := ctx
+			var cancel context.CancelFunc
+			if rbCtx.Err() != nil {
+				rbCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			}
+			if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
 				err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
+			}
+			if cancel != nil {
+				cancel()
 			}
 		}
 	}()

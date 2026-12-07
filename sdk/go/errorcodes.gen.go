@@ -38,6 +38,7 @@ const (
 	CodeContinuationExpired               = "CONTINUATION_EXPIRED"
 	CodeContinuationRevoked               = "CONTINUATION_REVOKED"
 	CodeContinuationUnsupported           = "CONTINUATION_UNSUPPORTED"
+	CodePolicyDenied                      = "POLICY_DENIED"
 	CodeImageSpecInvalid                  = "IMAGE_SPEC_INVALID"
 	CodeImageInUse                        = "IMAGE_IN_USE"
 	CodeBuildServiceUnavailable           = "BUILD_SERVICE_UNAVAILABLE"

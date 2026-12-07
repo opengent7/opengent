@@ -4,13 +4,17 @@
 
 package route
 
-import "sync"
+import (
+	"strconv"
+	"sync"
+)
 
-// Weighted routing: a group's requests spread over its candidates by weight, as NGINX's smooth weighted
-// round robin does — weights 3 and 1 go a, a, b, a, a, a, b, a…, the ratio held over a handful of requests
-// rather than only on average. A candidate resting after a failure is left out of the round while it rests,
-// so the others share its requests by their own weights. A conversation kept with the account that answered
-// it (affinity) counts against the one that took it, not the one the round picked (weightedKept).
+// Weighted routing: a group's requests spread over its members by member weight, as NGINX's smooth
+// weighted round robin does — weights 3 and 1 go A, A, B, A…, regardless of how many accounts each
+// member owns. Within the picked member, non-resting accounts rotate round-robin so every account
+// shares load evenly. A member whose accounts are all resting is left out while resting. A
+// conversation kept with the member that answered it (affinity) counts against the member that took
+// it, not the one the round picked (weightedKept).
 
 type rounds struct {
 	mu sync.Mutex
@@ -18,55 +22,86 @@ type rounds struct {
 }
 
 type wrrRound struct {
-	cur   map[string]int // candidate key → current weight
-	total int
+	cur        map[string]int // member key → current weight
+	acctCursor map[string]int // member key → next account rotation index
+	total      int
 }
 
 func weightOf(c Candidate) int { return max(int(c.Weight), 1) }
 
-// weightedFirst puts first the candidate the group's round picks now, the others after it in their order,
-// for failover.
+func memberKey(c Candidate) string {
+	return strconv.Itoa(c.stableMemberIndex()) + "|" + c.ProviderID + "|" + c.BackendModel
+}
+
+// weightedFirst runs NGINX smooth weighted round-robin over members first (so a member with 3
+// accounts does NOT receive 3x the weight of a member with 1 account), then selects an active
+// account within the winning member round-robin.
 func (s *State) weightedFirst(group string, cs []Candidate) []Candidate {
 	if len(cs) < 2 {
 		return cs
 	}
+	type memberBucket struct {
+		key      string
+		weight   int
+		awakeIdx []int
+	}
+	var buckets []*memberBucket
+	byKey := make(map[string]*memberBucket, len(cs))
+	for i, c := range cs {
+		mk := memberKey(c)
+		b := byKey[mk]
+		if b == nil {
+			b = &memberBucket{key: mk, weight: weightOf(c)}
+			byKey[mk] = b
+			buckets = append(buckets, b)
+		}
+		if _, resting := s.RestOf(c); !resting {
+			b.awakeIdx = append(b.awakeIdx, i)
+		}
+	}
+
 	s.rounds.mu.Lock()
 	defer s.rounds.mu.Unlock()
 	if s.rounds.m == nil {
 		s.rounds.m = map[string]*wrrRound{}
 	}
+	if _, ok := s.rounds.m[group]; !ok && len(s.rounds.m) >= maxPoolEntries {
+		evictOne(s.rounds.m)
+	}
 	r := s.rounds.m[group]
 	if r == nil {
-		r = &wrrRound{cur: map[string]int{}}
+		r = &wrrRound{cur: map[string]int{}, acctCursor: map[string]int{}}
 		s.rounds.m[group] = r
 	}
-	// candidates no longer on are dropped from the round
-	on := make(map[string]bool, len(cs))
-	for _, c := range cs {
-		on[c.key()] = true
-	}
 	for k := range r.cur {
-		if !on[k] {
+		if _, ok := byKey[k]; !ok {
 			delete(r.cur, k)
+			delete(r.acctCursor, k)
 		}
 	}
-	best, total := -1, 0
-	for i, c := range cs {
-		if _, resting := s.RestOf(c); resting {
+
+	var bestBucket *memberBucket
+	total := 0
+	for _, b := range buckets {
+		if len(b.awakeIdx) == 0 {
 			continue
 		}
-		w := weightOf(c)
-		r.cur[c.key()] += w
-		total += w
-		if best < 0 || r.cur[c.key()] > r.cur[cs[best].key()] {
-			best = i
+		r.cur[b.key] += b.weight
+		total += b.weight
+		if bestBucket == nil || r.cur[b.key] > r.cur[bestBucket.key] {
+			bestBucket = b
 		}
 	}
-	if best < 0 {
+	if bestBucket == nil {
 		return cs // all resting: restLast orders them
 	}
-	r.cur[cs[best].key()] -= total
+	r.cur[bestBucket.key] -= total
 	r.total = total
+
+	// Pick an active account inside the winning member round-robin.
+	acctIdx := r.acctCursor[bestBucket.key] % len(bestBucket.awakeIdx)
+	r.acctCursor[bestBucket.key] = acctIdx + 1
+	best := bestBucket.awakeIdx[acctIdx]
 	if best == 0 {
 		return cs
 	}
@@ -76,10 +111,11 @@ func (s *State) weightedFirst(group string, cs []Candidate) []Candidate {
 	return append(out, cs[best+1:]...)
 }
 
-// weightedKept moves the pick of the group's round from picked to kept, when affinity keeps a conversation
-// with kept: the round counts the requests each candidate really took.
+// weightedKept moves the pick of the group's round from picked's member to kept's member, when
+// affinity keeps a conversation with kept: the round counts the requests each member really took.
 func (s *State) weightedKept(group string, picked, kept Candidate) {
-	if picked.key() == kept.key() {
+	pk, kk := memberKey(picked), memberKey(kept)
+	if pk == kk {
 		return
 	}
 	s.rounds.mu.Lock()
@@ -88,12 +124,12 @@ func (s *State) weightedKept(group string, picked, kept Candidate) {
 	if r == nil {
 		return
 	}
-	if _, ok := r.cur[kept.key()]; !ok {
+	if _, ok := r.cur[kk]; !ok {
 		return
 	}
-	if _, ok := r.cur[picked.key()]; !ok {
+	if _, ok := r.cur[pk]; !ok {
 		return
 	}
-	r.cur[picked.key()] += r.total
-	r.cur[kept.key()] -= r.total
+	r.cur[pk] += r.total
+	r.cur[kk] -= r.total
 }

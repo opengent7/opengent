@@ -39,6 +39,8 @@ import (
 	"github.com/moby/moby/api/types/registry"
 	"github.com/moby/moby/client"
 	"github.com/moby/moby/client/pkg/versions"
+
+	"github.com/opengent7/opengent/server/internal/provider"
 )
 
 // 标签（对账依据）。
@@ -151,6 +153,9 @@ type Status struct {
 	InstanceID string
 	State      string
 	Detail     string
+	// RuntimeToken 标识当前容器实体（Container.ID，不含易随 unless-stopped 自重启变化的 StartedAt），
+	// 用于节点回滚 N-1 重建容器后再升级时识别容器实体代次变化，且不被 Docker 引擎自重启误判（D-126）。
+	RuntimeToken string
 }
 
 // Options 是 Provider 配置。
@@ -312,55 +317,73 @@ func routedIPv6Sysctls() map[string]string {
 
 // Ensure 幂等地把实例调和到"已创建并运行"：确保网络、卷、镜像与容器存在；规格变化时重建容器（卷保留）。
 func (p *Provider) Ensure(ctx context.Context, spec Spec) error {
+	_, err := p.EnsureWithID(ctx, spec)
+	return err
+}
+
+// EnsureWithID 调和实例容器并返回当前实例对应的不可变 Docker Container.ID（无需额外 Inspect），
+// 供 Node Agent 在 WAL 中绑定当前 Ensure 代次的容器实体并在受保护 Stop 时按不可变 ID 停机（D-126）。
+func (p *Provider) EnsureWithID(ctx context.Context, spec Spec) (string, error) {
 	if spec.InstanceID == "" || spec.TenantID == "" || spec.Image == "" {
-		return errors.New("instance id, tenant id and image are required")
+		return "", errors.New("instance id, tenant id and image are required")
 	}
 	egressIP, err := p.ensureNetwork(ctx, spec.InstanceID, spec.TenantID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, v := range []string{homeVolume(spec.InstanceID), workVolume(spec.InstanceID)} {
 		if err := p.ensureVolume(ctx, v, spec); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if err := p.ensureImage(ctx, spec.Image, spec.RegistryToken); err != nil {
-		return err
+		return "", err
 	}
 	if egressIP.IsValid() {
 		spec = withEgress(spec, egressIP)
 		if err := p.writeResolvConf(spec, egressIP); err != nil {
-			return err
+			return "", err
 		}
 	}
 	hash := specHash(spec)
 	name := containerName(spec.InstanceID)
 	insp, err := p.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+	var containerID string
 	switch {
 	case errdefs.IsNotFound(err):
-		if err := p.create(ctx, spec, hash); err != nil {
-			return err
+		cid, cerr := p.create(ctx, spec, hash)
+		if cerr != nil {
+			return "", cerr
 		}
+		containerID = cid
 	case err != nil:
-		return fmt.Errorf("inspect %s: %w", name, err)
+		return "", fmt.Errorf("inspect %s: %w", name, err)
 	case insp.Container.Config.Labels[LabelSpecHash] != hash:
 		// 规格变化（镜像、资源、运行时）：重建容器，卷不动。
 		if _, err := p.cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-			return fmt.Errorf("remove outdated %s: %w", name, err)
+			return "", fmt.Errorf("remove outdated %s: %w", name, err)
 		}
-		if err := p.create(ctx, spec, hash); err != nil {
-			return err
+		cid, cerr := p.create(ctx, spec, hash)
+		if cerr != nil {
+			return "", cerr
 		}
+		containerID = cid
 	case insp.Container.State != nil && insp.Container.State.Running:
-		return nil
+		return insp.Container.ID, nil
+	default:
+		containerID = insp.Container.ID
 	}
-	if err := p.startContainer(ctx, name); err != nil {
-		return fmt.Errorf("start %s: %w", name, err)
+	target := containerID
+	if target == "" {
+		target = name
 	}
-	return nil
+	if err := p.startContainer(ctx, target); err != nil {
+		return "", fmt.Errorf("start %s: %w", name, err)
+	}
+	return containerID, nil
 }
 
-func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
+func (p *Provider) create(ctx context.Context, spec Spec, hash string) (string, error) {
 	env := make([]string, 0, len(spec.Env))
 	for k, v := range spec.Env {
 		env = append(env, k+"="+v)
@@ -409,7 +432,7 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 		NetworkMode: container.NetworkMode(p.instanceNetwork(spec.InstanceID, spec.TenantID)),
 		DNS:         spec.DNS,
 	}
-	_, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	res, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name:       containerName(spec.InstanceID),
 		Config:     &container.Config{Image: spec.Image, Cmd: spec.Cmd, Env: env, Labels: labels, Hostname: spec.InstanceID},
 		HostConfig: host,
@@ -418,9 +441,9 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 		}},
 	})
 	if err != nil {
-		return fmt.Errorf("create %s: %w", containerName(spec.InstanceID), err)
+		return "", fmt.Errorf("create %s: %w", containerName(spec.InstanceID), err)
 	}
-	return nil
+	return res.ID, nil
 }
 
 // ensureNetwork 确保实例所在的网络存在，返回出站代理在该网络中的地址（开放模式下为无效地址）。
@@ -1109,12 +1132,36 @@ func (p *Provider) startContainer(ctx context.Context, name string) error {
 
 // Stop 优雅停止实例（休眠与停止共用）；grace 为 0 时使用默认值。实例不存在视为已停止。
 func (p *Provider) Stop(ctx context.Context, instanceID string, grace time.Duration) error {
+	return p.StopContainer(ctx, instanceID, "", grace)
+}
+
+// StopContainer 当 expectedContainerID 非空时按不可变 Docker Container.ID 执行 ContainerStop，
+// 彻底消除核验容器身份与按可变容器名停机之间的 TOCTOU 窗口；若原容器已消失但同名新容器已接管，返回 provider.ErrStaleStop（D-126）。
+func (p *Provider) StopContainer(ctx context.Context, instanceID, expectedContainerID string, grace time.Duration) error {
 	if grace <= 0 {
 		grace = p.opts.StopGrace
 	}
 	secs := int(grace.Seconds())
-	if _, err := p.cli.ContainerStop(ctx, containerName(instanceID), client.ContainerStopOptions{Timeout: &secs}); err != nil {
+	target := containerName(instanceID)
+	if expectedContainerID != "" {
+		target = expectedContainerID
+	}
+	if _, err := p.cli.ContainerStop(ctx, target, client.ContainerStopOptions{Timeout: &secs}); err != nil {
 		if errdefs.IsNotFound(err) {
+			if expectedContainerID == "" {
+				return nil
+			}
+			// 原容器 ID 已不存在：确认同名替换容器是否已接管；已接管则回报 STALE_STOP（绝不把旧停止记为成功）。
+			insp, ierr := p.cli.ContainerInspect(ctx, containerName(instanceID), client.ContainerInspectOptions{})
+			if errdefs.IsNotFound(ierr) {
+				return nil
+			}
+			if ierr != nil {
+				return fmt.Errorf("inspect %s after missing container %s: %w", instanceID, expectedContainerID, ierr)
+			}
+			if insp.Container.ID != "" && insp.Container.ID != expectedContainerID {
+				return fmt.Errorf("%w: container %s replaced by %s", provider.ErrStaleStop, expectedContainerID, insp.Container.ID)
+			}
 			return nil
 		}
 		return fmt.Errorf("stop %s: %w", instanceID, err)
@@ -1249,7 +1296,11 @@ func (p *Provider) Status(ctx context.Context, instanceID string) (Status, error
 	if err != nil {
 		return Status{}, fmt.Errorf("inspect %s: %w", instanceID, err)
 	}
-	return statusOf(instanceID, insp.Container.State), nil
+	st := statusOf(instanceID, insp.Container.State)
+	if insp.Container.ID != "" {
+		st.RuntimeToken = insp.Container.ID
+	}
+	return st, nil
 }
 
 // List 返回本节点上全部由 OpenGent 管理的实例（按标签），用于启动或重连后的全量对账。
@@ -1267,10 +1318,15 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 			continue
 		}
 		st := StateStopped
-		if c.State == container.StateRunning {
+		switch c.State {
+		case container.StateRunning, container.StatePaused, container.StateRestarting:
 			st = StateRunning
 		}
-		out = append(out, Status{InstanceID: id, State: st, Detail: string(c.State)})
+		detail := string(c.State)
+		if detail == "" {
+			detail = "unknown"
+		}
+		out = append(out, Status{InstanceID: id, State: st, Detail: detail, RuntimeToken: c.ID})
 	}
 	return out, nil
 }
@@ -1407,12 +1463,16 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 
 func statusOf(instanceID string, st *container.State) Status {
 	if st == nil {
-		return Status{InstanceID: instanceID, State: StateStopped}
+		return Status{InstanceID: instanceID, State: StateStopped, Detail: "unknown"}
 	}
-	if st.Running {
+	if st.Running || st.Paused || st.Restarting ||
+		st.Status == container.StateRunning || st.Status == container.StatePaused || st.Status == container.StateRestarting {
 		return Status{InstanceID: instanceID, State: StateRunning, Detail: string(st.Status)}
 	}
 	detail := string(st.Status)
+	if detail == "" {
+		detail = "unknown"
+	}
 	if st.ExitCode != 0 {
 		detail += " (exit " + strconv.Itoa(st.ExitCode) + ")"
 	}

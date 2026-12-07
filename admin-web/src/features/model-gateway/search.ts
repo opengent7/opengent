@@ -4,5 +4,5 @@
 export const PROVIDER_TABS = ["accounts", "models", "externalAccounts", "reconciliation"] as const;
 export type ProviderTab = (typeof PROVIDER_TABS)[number];
 
-export const ROUTE_GROUP_TABS = ["members", "projects", "revisions"] as const;
+export const ROUTE_GROUP_TABS = ["members", "health", "projects", "revisions"] as const;
 export type RouteGroupTab = (typeof ROUTE_GROUP_TABS)[number];
