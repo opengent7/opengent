@@ -193,6 +193,9 @@ func (s *SSOService) Put(ctx context.Context, in SSOConfigInput) (*SSOConfig, er
 			}
 			arg.ClientSecretEnc, arg.ClientSecretLast4 = enc, secret.Last4(*in.ClientSecret)
 		case hasExisting:
+			if in.Issuer != existing.Issuer || in.Protocol != existing.Protocol {
+				return invalidArgument("client_secret", errors.New("client_secret is required when changing issuer or protocol"))
+			}
 			arg.ClientSecretEnc, arg.ClientSecretLast4 = existing.ClientSecretEnc, existing.ClientSecretLast4
 		default:
 			return invalidArgument("client_secret", errors.New("client_secret is required"))
@@ -307,6 +310,7 @@ func (s *SSOService) oauthConfig(ctx context.Context, slug string, prov sqlc.Ten
 	if err != nil {
 		return nil, nil, fmt.Errorf("decrypt client secret for %s: %w", prov.TenantID, err)
 	}
+	defer clear(clientSecret)
 	return provider, &oauth2.Config{
 		ClientID: prov.ClientID, ClientSecret: string(clientSecret), Endpoint: provider.Endpoint(),
 		RedirectURL: s.callbackURL(slug), Scopes: []string{oidc.ScopeOpenID, "email", "profile", prov.GroupsClaim},

@@ -39,7 +39,7 @@ func (discardBlocks) Blocked(egress.BlockEvent) {}
 
 func proxyEgress(sniff time.Duration, dial func(context.Context, string, string) (net.Conn, error)) *observedEgress {
 	proxy := &egress.Proxy{SniffTimeout: sniff, DialTimeout: time.Second, Dial: dial, Now: time.Now, Logger: quiet, Report: discardBlocks{}}
-	policy := egress.Policy{Rules: []egress.Rule{{CIDR: netip.MustParsePrefix("127.0.0.1/32"), Ports: []uint16{443}, Action: egress.ActionAllow}}}
+	policy := egress.Policy{Rules: []egress.Rule{{CIDR: netip.MustParsePrefix("198.51.100.1/32"), Ports: []uint16{443}, Action: egress.ActionAllow}}}
 	return &observedEgress{
 		started: make(chan struct{}), finished: make(chan struct{}),
 		serve: func(ctx context.Context, mode string, port uint16, conn net.Conn) {
@@ -128,7 +128,7 @@ func (c *observedCloseConn) Close() error {
 
 func connectEgress(t *testing.T, conn net.Conn) *bufio.Reader {
 	t.Helper()
-	if _, err := io.WriteString(conn, "CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1:443\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(conn, "CONNECT 198.51.100.1:443 HTTP/1.1\r\nHost: 198.51.100.1:443\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	br := bufio.NewReader(conn)

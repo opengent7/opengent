@@ -78,8 +78,6 @@ gateway:
     certTTL: 2160h
     # 大于 0 时仅在 Pod 网络内提供连接器 /metrics。
     metricsPort: 0
-  # 插件 manifest 摘要与构建期记录不一致时：fail（拒绝启动）或 disable_plugin（停用该插件）。
-  pluginDigestMismatch: fail
 
 # Redis 协议缓存（Gateway 多副本隧道归属表）：url、existingSecret（键 redis-url）或启用自带 Valkey（不持久化，重启自动恢复）。
 redis:
@@ -116,6 +114,8 @@ tunnel:
 # enabled=true 时要求 tunnel.credentialPublicAddr 非空；设为 false 时 /m/ 返回 404。
 modelGateway:
   enabled: true
+  # 插件 manifest 摘要与构建期记录不一致时：fail（拒绝启动）或 disable_plugin（停用该插件）。
+  pluginDigestMismatch: fail
   # 超时未结束的尝试标为 unknown（最短 5m）。
   attemptUnknownAfter: 1h
   # 外部后端实际费用周期同步间隔（0s 仅手动同步；1h–24h 定时同步，仅控制面使用）。

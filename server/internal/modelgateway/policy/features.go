@@ -172,9 +172,47 @@ func walkContentValue(v any, f *Features, depth int) {
 				if txt, ok := val.(string); ok {
 					f.MessageChars += len(txt)
 				}
+			case strings.EqualFold(k, "source"):
+				walkSourceValue(val, f, depth+1)
 			case strings.EqualFold(k, "content"), strings.EqualFold(k, "output"):
 				walkContentValue(val, f, depth+1)
 			}
+		}
+	}
+}
+
+// 遍历 Anthropic document/content 的 source 块：非 base64/url 时计入文本长度并递归 content，防绕过消息长度特征提取。
+func walkSourceValue(v any, f *Features, depth int) {
+	if depth >= maxFeatureWalkDepth {
+		return
+	}
+	src, ok := v.(map[string]any)
+	if !ok {
+		return
+	}
+	srcType := ""
+	for k, val := range src {
+		if strings.EqualFold(k, "type") {
+			if s, ok := val.(string); ok {
+				srcType = strings.ToLower(s)
+			}
+		}
+	}
+	skipData := srcType == "base64" || srcType == "url"
+	for k, val := range src {
+		switch {
+		case strings.EqualFold(k, "data"):
+			if !skipData {
+				if s, ok := val.(string); ok {
+					f.MessageChars += len(s)
+				}
+			}
+		case strings.EqualFold(k, "text"):
+			if s, ok := val.(string); ok {
+				f.MessageChars += len(s)
+			}
+		case strings.EqualFold(k, "content"):
+			walkContentValue(val, f, depth+1)
 		}
 	}
 }

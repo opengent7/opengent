@@ -50,7 +50,7 @@ func NewHostEgress(logger *slog.Logger) *HostEgress {
 	tables := &egress.Tables{}
 	report := egress.LogReporter{Logger: slog.New(slog.NewJSONHandler(io.MultiWriter(logs, logWriter{logger}), nil))}
 	now := func() time.Time { return time.Now().UTC() }
-	dialer := &net.Dialer{KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{KeepAlive: 30 * time.Second, Control: egress.DialControlNoLoopback}
 	return &HostEgress{
 		Tables: tables, Logger: logger, logs: logs, entries: map[string]*entrySet{},
 		Proxy: &egress.Proxy{

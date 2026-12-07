@@ -100,7 +100,7 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 			return d.DialContext(ctx, network, cfg.UpstreamDNS)
 		}}
 	}
-	dialer := &net.Dialer{KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{KeepAlive: 30 * time.Second, Control: egress.DialControlNoLoopback}
 	proxy := &egress.Proxy{
 		Tables: tables,
 		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {

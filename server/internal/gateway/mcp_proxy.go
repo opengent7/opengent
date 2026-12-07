@@ -462,7 +462,41 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 	rp.ServeHTTP(cw, r)
 }
 
+const (
+	mcpRateLimitAuditWindow     = 15 * time.Second
+	mcpRateLimitAuditMaxEntries = 4096
+)
+
+// 同实例同 MCP 在时间窗内合并 429 审计写入，防止恶意实例借 429 洪水耗尽数据库写连接与磁盘。
+func (p *CredentialProxy) shouldAuditMCPRateLimit(instanceID, mcpID string) bool {
+	now := p.now()
+	key := instanceID + "\x00" + mcpID
+	p.mcpRLAuditMu.Lock()
+	defer p.mcpRLAuditMu.Unlock()
+	if p.mcpRLAudit == nil {
+		p.mcpRLAudit = make(map[string]time.Time)
+	}
+	if last, ok := p.mcpRLAudit[key]; ok && now.Sub(last) < mcpRateLimitAuditWindow {
+		return false
+	}
+	if len(p.mcpRLAudit) >= mcpRateLimitAuditMaxEntries {
+		for k, ts := range p.mcpRLAudit {
+			if now.Sub(ts) >= mcpRateLimitAuditWindow {
+				delete(p.mcpRLAudit, k)
+			}
+		}
+		if len(p.mcpRLAudit) >= mcpRateLimitAuditMaxEntries {
+			clear(p.mcpRLAudit)
+		}
+	}
+	p.mcpRLAudit[key] = now
+	return true
+}
+
 func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, serial, mcpID string, start time.Time) {
+	if !p.shouldAuditMCPRateLimit(instanceID, mcpID) {
+		return
+	}
 	p.recordMCPRejected(r, instanceID, serial, mcpID, start, http.StatusTooManyRequests, domain.MCPProxyStatusDenied, domain.MCPProxyErrorRateLimited)
 }
 

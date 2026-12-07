@@ -184,6 +184,12 @@ spec:
               path: /health
               port: http
             periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
           resources:
             {{- toYaml .Values.sub2api.resources | nindent 12 }}
           volumeMounts:
@@ -193,8 +199,9 @@ spec:
         - name: valkey
           image: {{ .Values.sub2api.redisImage }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["valkey-server"]
-          args: ["--bind", "127.0.0.1", "--requirepass", "$(REDIS_PASSWORD)", "--appendonly", "yes"]
+          command: ["sh", "-c"]
+          args:
+            - 'printf "bind 127.0.0.1\nappendonly yes\nrequirepass \"%s\"\n" "$REDIS_PASSWORD" | exec valkey-server -'
           env:
             - name: REDIS_PASSWORD
               valueFrom:

@@ -87,10 +87,10 @@ func (s *Session) placeholder(kind, value string) string {
 		s.orig = make(map[string]string)
 	}
 	if _, exists := s.orig[token]; !exists {
-		if len(s.orig) >= maxSessionEntries {
-			return value
+		if len(s.orig) < maxSessionEntries {
+			s.orig[token] = value
 		}
-		s.orig[token] = value
+		// 达到会话映射上限时仍返回占位符（fail-closed 脱敏），仅停止记录原文以避免内存无界增长。
 	}
 	return token
 }

@@ -550,3 +550,48 @@ func TestTLSServerNameEdgeCases(t *testing.T) {
 		})
 	}
 }
+
+func TestProxyBlockPrivateRejectsTenantPrivateCIDRButAllowsPlatform(t *testing.T) {
+	dialed := ""
+	rep := &recordingReporter{}
+	p := &Proxy{
+		BlockPrivate: true,
+		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			if host == "enroll.corp.test" {
+				return []netip.Addr{netip.MustParseAddr("10.43.0.10")}, nil
+			}
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		},
+		Dial: func(_ context.Context, _, address string) (net.Conn, error) {
+			dialed = address
+			c1, c2 := net.Pipe()
+			_ = c2.Close()
+			return c1, nil
+		},
+		Report: rep, Now: func() time.Time { return now }, Logger: slog.Default(), DialTimeout: time.Second,
+	}
+	m := testPolicy().Compile()
+	client := Client{InstanceID: "ins_1", TenantID: "tnt_1"}
+
+	if conn, ok := p.connectTarget(context.Background(), client, m, "10.20.1.5", 22); ok {
+		_ = conn.Close()
+		t.Fatal("BlockPrivate proxy must block tenant private CIDR allow rule 10.20.1.5:22")
+	}
+	if rep.last().Reason != ReasonAddressNotAllow {
+		t.Fatalf("unexpected block reason: %+v", rep.last())
+	}
+	if conn, ok := p.connectTarget(context.Background(), client, m, "enroll.corp.test", 8443); !ok {
+		t.Fatal("BlockPrivate proxy must still allow Platform domain rule to private address")
+	} else {
+		_ = conn.Close()
+	}
+	if dialed != "10.43.0.10:8443" {
+		t.Fatalf("dialed = %q, want 10.43.0.10:8443", dialed)
+	}
+	if err := DialControlNoLoopback("tcp4", "127.0.0.1:80", nil); err == nil {
+		t.Fatal("DialControlNoLoopback must reject 127.0.0.1")
+	}
+	if err := DialControlNoLoopback("tcp4", "169.254.170.23:80", nil); err == nil {
+		t.Fatal("DialControlNoLoopback must reject EKS Pod Identity metadata")
+	}
+}

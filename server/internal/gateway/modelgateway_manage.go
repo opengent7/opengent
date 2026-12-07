@@ -15,6 +15,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 )
 
 // 控制面内部 mTLS 管理端点：推理与管理凭据仅在 Gateway 内存解密。
@@ -224,6 +225,8 @@ func (g *ModelGateway) managementTimeout() time.Duration {
 }
 
 func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe) (ManagementResult, modelgateway.ManagementTier) {
+	// 隔离各租户在共享外部连接器 ManagementClient 中的认证失败熔断计数。
+	ctx = connector.WithTenant(ctx, req.TenantID)
 	done := func(class string) ManagementResult {
 		return ManagementResult{OK: class == "", ErrorClass: class, CheckedAt: p.now().UTC()}
 	}

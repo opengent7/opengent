@@ -28,6 +28,8 @@ type Proxy struct {
 	Logger       *slog.Logger
 	SniffTimeout time.Duration
 	DialTimeout  time.Duration
+	// 共享出口（如多租户 Gateway TunnelEgress）设为 true：禁止非 Platform 规则命中 RFC1918/CGNAT/ULA 私网地址。
+	BlockPrivate bool
 }
 
 func (p *Proxy) ServeTransparent(ctx context.Context, l net.Listener, port uint16) error {
@@ -236,7 +238,11 @@ func (p *Proxy) connectTarget(ctx context.Context, c Client, pol policyMatcher, 
 		if !a.Is4() {
 			continue
 		}
-		if !pol.AddressAllowed(a, port, viaDomain, now) && (!viaDomain || !pol.PlatformAddressAllowed(host, a, port, now)) {
+		addrAllowed := pol.AddressAllowed(a, port, viaDomain, now)
+		if p.BlockPrivate && IsPrivate(a) {
+			addrAllowed = false
+		}
+		if !addrAllowed && (!viaDomain || !pol.PlatformAddressAllowed(host, a, port, now)) {
 			p.Report.Blocked(BlockEvent{Client: c, Host: host, Addr: a, Port: port, Reason: ReasonAddressNotAllow})
 			continue
 		}

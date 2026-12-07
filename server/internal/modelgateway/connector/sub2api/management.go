@@ -474,7 +474,12 @@ func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgat
 	}
 	out := modelgateway.BackendAccounts{Accounts: []modelgateway.BackendAccount{}}
 	now := c.Now()
+	const maxAccountPages = 100
 	for page := 1; ; page++ {
+		if page > maxAccountPages {
+			out.Truncated = true
+			break
+		}
 		data, _, err := adminGet(ctx, c, t, AdminAccountsPath, url.Values{
 			"group": {id}, "lite": {"true"}, "page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(adminPageSize)},
 			"sort_by": {"name"}, "sort_order": {"asc"},

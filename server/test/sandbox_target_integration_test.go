@@ -146,9 +146,11 @@ func TestSandboxTargets(t *testing.T) {
 		},
 	}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
-	if sb := r.body["sandbox"].(map[string]any); sb["endpoint"] != "http://10.0.0.9:8090" || sb["egress_policy"] != "cluster" || sb["max_concurrency"] != float64(8) || sb["check"].(map[string]any)["ok"] != true {
-		t.Fatalf("updated sandbox config: %v", r.body)
+	// H3: 更改 endpoint 须清空旧只写凭据，防止将已存 API Key 发送至新端点。
+	if sb := r.body["sandbox"].(map[string]any); sb["endpoint"] != "http://10.0.0.9:8090" || sb["egress_policy"] != "cluster" || sb["max_concurrency"] != float64(8) || sb["key_last4"] != "" || r.str("status") != "pending" {
+		t.Fatalf("updated sandbox config must clear credential on endpoint change: %v", r.body)
 	}
+	expect(t, put("good-key"), http.StatusOK, "")
 	r = c.do(http.MethodPatch, "/targets/"+target, map[string]any{
 		"sandbox": map[string]any{
 			"driver":          "e2b",
@@ -160,8 +162,8 @@ func TestSandboxTargets(t *testing.T) {
 		},
 	}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
-	if sb := r.body["sandbox"].(map[string]any); sb["driver"] != "e2b" || sb["endpoint"] != "http://10.0.0.9:3000" || sb["sandbox_url"] != "http://10.0.0.9:3002" || sb["egress_policy"] != "sandbox" || sb["options"].(map[string]any)["session_cap"] != "6h" {
-		t.Fatalf("switched sandbox driver: %v", r.body)
+	if sb := r.body["sandbox"].(map[string]any); sb["driver"] != "e2b" || sb["endpoint"] != "http://10.0.0.9:3000" || sb["sandbox_url"] != "http://10.0.0.9:3002" || sb["egress_policy"] != "sandbox" || sb["options"].(map[string]any)["session_cap"] != "6h" || sb["key_last4"] != "" || r.str("status") != "pending" {
+		t.Fatalf("switched sandbox driver must clear credential: %v", r.body)
 	}
 	expect(t, c.do(http.MethodPatch, "/targets/"+target, map[string]any{
 		"sandbox": map[string]any{"endpoint": "http://169.254.169.254:3000"},

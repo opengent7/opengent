@@ -416,13 +416,14 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 		}
 	}
 
-	if driverChanged || hostingChanged || addressingOptionsChanged(prevOpts, nextOpts) {
+	destChanged := driverChanged || hostingChanged || nextEndpoint != cfg.Endpoint || nextSandboxURL != cfg.SandboxUrl
+	if destChanged || addressingOptionsChanged(prevOpts, nextOpts) {
 		n, err := q.CountTargetLiveInstances(ctx, sqlc.CountTargetLiveInstancesParams{TenantID: t.TenantID, TargetID: text(t.ID)})
 		if err != nil {
 			return false, err
 		}
 		if n > 0 {
-			return false, errs.New(errs.CodeInvalidState, "cannot change sandbox driver, hosting, or addressing options while the target still has instances").
+			return false, errs.New(errs.CodeInvalidState, "cannot change sandbox driver, hosting, endpoint, or addressing options while the target still has instances").
 				WithDetails(map[string]any{"reason": "target_has_instances", "instances": n})
 		}
 	}
@@ -510,12 +511,23 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 	}
 
 	prepareTemplate := false
-	connChanged := driverChanged || hostingChanged || nextEndpoint != cfg.Endpoint || nextSandboxURL != cfg.SandboxUrl || !maps.Equal(prevOpts, nextOpts)
-	if connChanged && len(updated.CredentialEnc) > 0 && s.box != nil && s.box.Configured() {
+	if destChanged {
+		// 变更驱动、托管方式或上游端点时强制清空原凭据，防止通过替换 URL 将只写 API Key 发送到第三方端点。
+		if len(updated.CredentialEnc) > 0 || updated.KeyLast4 != "" || updated.Healthy || updated.CheckedAt.Valid {
+			if _, err := q.SetTargetSandboxCredential(ctx, sqlc.SetTargetSandboxCredentialParams{
+				TenantID: sc.tenantID, TargetID: t.ID, CredentialEnc: nil, KeyLast4: "",
+				CheckResult: []byte("{}"), CheckedAt: pgtype.Timestamptz{}, Healthy: false,
+			}); err != nil {
+				return false, err
+			}
+			sbAudit["credential_cleared"] = true
+		}
+	} else if !maps.Equal(prevOpts, nextOpts) && len(updated.CredentialEnc) > 0 && s.box != nil && s.box.Configured() {
 		key, err := s.box.Open(updated.CredentialEnc, sandboxCredentialPurpose(sc.tenantID, t.ID))
 		if err != nil {
 			return false, fmt.Errorf("decrypt sandbox credential of %s: %w", t.ID, err)
 		}
+		defer clear(key)
 		raw := s.checkSandbox(ctx, updated, string(key))
 		res := s.effectiveCheck(updated, raw)
 		check, _ := json.Marshal(raw)
@@ -702,6 +714,7 @@ func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID st
 		if err != nil {
 			return fmt.Errorf("decrypt sandbox credential of %s: %w", targetID, err)
 		}
+		defer clear(key)
 		raw := s.checkSandbox(ctx, cfg, string(key))
 		res := s.effectiveCheck(cfg, raw)
 		check, _ := json.Marshal(raw)

@@ -59,8 +59,11 @@ func TestIdentityRenewsThroughTheCredentialEndpoint(t *testing.T) {
 	if presented != leaf.SerialNumber.Text(16) || renewed.Leaf.SerialNumber.Cmp(leaf.SerialNumber) == 0 {
 		t.Fatalf("renewal presented %s, got serial %s", presented, renewed.Leaf.SerialNumber.Text(16))
 	}
-	if loaded, err := loadIdentity(id.dir, instanceID); err != nil || loaded.crt.Leaf.SerialNumber.Cmp(renewed.Leaf.SerialNumber) != 0 {
+	if loaded, err := loadIdentity(id.dir, instanceID, ""); err != nil || loaded.crt.Leaf.SerialNumber.Cmp(renewed.Leaf.SerialNumber) != 0 {
 		t.Fatalf("reload after renewal: %v", err)
+	}
+	if _, err := loadIdentity(id.dir, instanceID, strings.Repeat("0", 64)); err == nil {
+		t.Fatalf("loadIdentity must reject mismatched CA fingerprint")
 	}
 	if err := id.renew(context.Background(), client, strings.TrimPrefix(srv.URL, "https://")); err != nil || presented != renewed.Leaf.SerialNumber.Text(16) {
 		t.Fatalf("second renewal presented %s: %v", presented, err)

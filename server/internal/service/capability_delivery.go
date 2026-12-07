@@ -66,7 +66,11 @@ func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst
 		if len(enabled) == 0 {
 			return nil
 		}
-		d := delivery{s: s, q: q, inst: inst, mcpGateway: mcpGatewaySupported}
+		gwSecrets, err := gatewayMcpSecretSet(ctx, q, inst.TenantID)
+		if err != nil {
+			return err
+		}
+		d := delivery{s: s, q: q, inst: inst, mcpGateway: mcpGatewaySupported, gwSecrets: gwSecrets}
 		if err := d.skills(ctx, enabled, out); err != nil {
 			return err
 		}
@@ -110,6 +114,7 @@ type delivery struct {
 	q                  *sqlc.Queries
 	inst               sqlc.AgentInstance
 	mcpGateway         bool
+	gwSecrets          map[string]bool
 	secretIDs          []string
 	skipped            []string
 	skippedPlugins     []string
@@ -151,6 +156,10 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 
 // 校验密钥仍对实例项目可用（防范围收窄后泄漏），并返回 secret_id@value_version 供控制面跟踪直连密钥头变更。
 func (d *delivery) secretValue(ctx context.Context, secretID string) (string, string, bool, error) {
+	if d.gwSecrets[secretID] {
+		d.skipped = append(d.skipped, secretID)
+		return "", "", false, nil
+	}
 	sec, err := d.q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: d.inst.TenantID, ID: secretID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		d.skipped = append(d.skipped, secretID)
@@ -159,7 +168,7 @@ func (d *delivery) secretValue(ctx context.Context, secretID string) (string, st
 	if err != nil {
 		return "", "", false, fmt.Errorf("load capability secret %s: %w", secretID, err)
 	}
-	usable := sec.Type != domain.SecretTypeAPIKey &&
+	usable := domain.SecretSelectable(sec.Purpose) && sec.Type != domain.SecretTypeAPIKey &&
 		(sec.Scope == domain.SecretScopeTenant && domain.ProjectAllowed(sec.AllowedProjectIds, d.inst.ProjectID) ||
 			sec.Scope == domain.SecretScopeProject && sec.ProjectID == d.inst.ProjectID)
 	if !usable {
@@ -170,6 +179,7 @@ func (d *delivery) secretValue(ctx context.Context, secretID string) (string, st
 	if err != nil {
 		return "", "", false, fmt.Errorf("decrypt secret %s: %w", sec.ID, err)
 	}
+	defer clear(v)
 	d.secretIDs = append(d.secretIDs, sec.ID)
 	ref := fmt.Sprintf("%s@%d", sec.ID, sec.ValueVersion)
 	return string(v), ref, true, nil

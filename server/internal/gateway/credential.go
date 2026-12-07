@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -122,13 +123,43 @@ type CredentialProxy struct {
 	SSEEndpointKey []byte
 	// 仅供测试放行 httptest 回环地址，生产永不启用。
 	AllowLoopbackMCP bool
+
+	mcpRLAuditMu sync.Mutex
+	mcpRLAudit   map[string]time.Time
+}
+
+// Clone 复制可复用配置（不复制内部锁状态），供公网 ModelKeyEntry 共享后端配置。
+func (p *CredentialProxy) Clone() *CredentialProxy {
+	if p == nil {
+		return nil
+	}
+	return &CredentialProxy{
+		Resolver:         p.Resolver,
+		Renewer:          p.Renewer,
+		CA:               p.CA,
+		CertTTL:          p.CertTTL,
+		Limiter:          p.Limiter,
+		Transport:        p.Transport,
+		Logger:           p.Logger,
+		Usage:            p.Usage,
+		UsageTimeout:     p.UsageTimeout,
+		Clock:            p.Clock,
+		ModelGateway:     p.ModelGateway,
+		Providers:        p.Providers,
+		MCPProxy:         p.MCPProxy,
+		MCPUsage:         p.MCPUsage,
+		MCPProber:        p.MCPProber,
+		MCPTransport:     p.MCPTransport,
+		SSEEndpointKey:   p.SSEEndpointKey,
+		AllowLoopbackMCP: p.AllowLoopbackMCP,
+	}
 }
 
 const forbiddenProviderAddress = "model provider address is not allowed: cloud metadata and link-local destinations are blocked; ask a tenant admin to change the provider's base URL"
 
 var placeholderHeaders = []string{"Authorization", "X-Api-Key", "Api-Key", "Proxy-Authorization"}
 
-var internalHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip"}
+var internalHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip", "X-OpenGent-Authorization"}
 
 func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {

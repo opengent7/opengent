@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"crypto/x509"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -75,7 +76,8 @@ func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 			return nil, fmt.Errorf("%w: the current context has no user or cluster", ErrInvalidCredential)
 		}
 		if auth.Exec != nil || auth.AuthProvider != nil || auth.TokenFile != "" || auth.ClientCertificate != "" ||
-			auth.ClientKey != "" || cluster.CertificateAuthority != "" || auth.Username != "" {
+			auth.ClientKey != "" || len(auth.ClientCertificateData) > 0 || len(auth.ClientKeyData) > 0 ||
+			cluster.CertificateAuthority != "" || cluster.ProxyURL != "" || auth.Username != "" || auth.Password != "" {
 			return nil, fmt.Errorf("%w: only inline ServiceAccount tokens and CA data are supported", ErrInvalidCredential)
 		}
 		if auth.Token == "" {
@@ -115,7 +117,11 @@ func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 	if cfg.Insecure && !allowInsecure {
 		return nil, ErrInsecureCredential
 	}
-	cfg.Dial = (&egress.GuardedDialer{Dialer: net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}}).DialContext
+	cfg.Proxy = nil
+	cfg.Dial = (&egress.GuardedDialer{
+		Dialer:           net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second},
+		BlockDNSLoopback: true,
+	}).DialContext
 	cfg.Timeout = 15 * time.Second
 	cfg.UserAgent = "opengent-platform"
 	return &Parsed{Config: cfg, APIServer: cfg.Host, TokenLast4: secret.Last4(cfg.BearerToken), Insecure: cfg.Insecure}, nil
@@ -261,6 +267,30 @@ func (r CheckResult) WarningCodes() []string {
 
 func (r CheckResult) OK() bool { return r.Reachable && len(r.Missing) == 0 && r.Error == "" }
 
+func sanitizeK8sReachError(err error) string {
+	switch {
+	case errors.Is(err, egress.ErrForbiddenDestination):
+		return "cannot reach the API server: destination address is not allowed"
+	case apierrors.IsUnauthorized(err):
+		return "cannot reach the API server: authentication failed"
+	case apierrors.IsForbidden(err):
+		return "cannot reach the API server: access forbidden"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "cannot reach the API server: connection timed out"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "cannot reach the API server: connection timed out"
+	}
+	var ua x509.UnknownAuthorityError
+	var ci x509.CertificateInvalidError
+	var he x509.HostnameError
+	if errors.As(err, &ua) || errors.As(err, &ci) || errors.As(err, &he) {
+		return "cannot reach the API server: TLS certificate verification failed"
+	}
+	return "cannot reach the API server"
+}
+
 func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 	res := CheckResult{CheckedAt: now.UTC()}
 	cfg = rest.CopyConfig(cfg)
@@ -274,7 +304,7 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 	}
 	v, err := cs.Discovery().ServerVersion()
 	if err != nil {
-		res.Error = "cannot reach the API server: " + err.Error()
+		res.Error = sanitizeK8sReachError(err)
 		return res
 	}
 	res.Reachable, res.Version = true, v.GitVersion

@@ -291,6 +291,40 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, projMcpResp, http.StatusCreated, "")
 	projMcpID := projMcpResp.str("id")
 
+	// H2: 项目管理员不能用 Gateway MCP 绕过租户出网审批；需先由租户管理员放行目标域名。
+	expect(t, c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
+		"scope": "project", "project_id": w.p2, "name": "p2-gw-unapproved",
+		"remote": map[string]any{
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http",
+		},
+	}, bearer(w.memberA), hA), http.StatusForbidden, "EGRESS_APPROVAL_REQUIRED")
+	expect(t, c.do(http.MethodPost, "/egress-rules", map[string]any{
+		"domain": "mcp.example.com", "ports": []int{443}, "action": "allow", "description": "allow mcp gateway for p2",
+	}, bearer(w.adminA), hA), http.StatusCreated, "")
+
+	// H1: 普通成员/项目管理员不可发现租户级 Gateway MCP 专用密钥，也不能跨模式复用或借不同 origin 窃取。
+	expect(t, c.do(http.MethodGet, "/secrets/"+secID, nil, bearer(w.memberA), hA), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "direct-steal-gw-secret", "kind": "remote",
+		"remote": map[string]any{
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA), http.StatusConflict, "CONFLICT")
+	expect(t, c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
+		"scope": "project", "project_id": w.p2, "name": "p2-steal-tenant-gw-secret",
+		"remote": map[string]any{
+			"url": "https://mcp.example.com/mcp", "transport": "streamable_http",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.memberA), hA), http.StatusConflict, "CONFLICT")
+	expect(t, c.do(http.MethodPatch, "/mcp-proxy/servers/"+httpMcpID, map[string]any{
+		"remote": map[string]any{
+			"url": "https://evil-origin.example.com/mcp", "transport": "streamable_http",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), hA), http.StatusConflict, "CONFLICT")
+
 	p2McpResp := c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "project", "project_id": w.p2, "name": "p2-gw",
 		"remote": map[string]any{
@@ -315,6 +349,9 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, instResp, http.StatusAccepted, "")
 	instID := instOf(instResp)["id"].(string)
 	lp.waitState(t, instID, "running")
+	// H1: 实例禁止绑定 Gateway MCP 专用密钥。
+	expect(t, c.do(http.MethodPut, "/instances/"+instID+"/secrets", map[string]any{"secret_ids": []string{secID}}, bearer(w.memberA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPut, "/instances/"+instID+"/secrets", map[string]any{"secret_ids": []string{projSecResp.str("id")}}, bearer(w.memberA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
 	cfg := f.rt.lastConfig()
 	rawCfg, _ := json.Marshal(cfg)
@@ -802,12 +839,26 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+oldInstID+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, oldInstID, "stopped")
 
+	legacySec := c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope": "tenant", "name": "mcp-legacy-tok", "type": "env", "env_name": "MCP_LEGACY_TOK", "value": "legacy-direct-secret-val",
+	}, bearer(w.adminA), h)
+	expect(t, legacySec, http.StatusCreated, "")
+	legacySecID := legacySec.str("id")
+	// H1: 已升级为 gateway 的 secID 不允许再被直连 MCP 引用。
+	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "legacy-direct-mcp-forbidden", "kind": "remote", "mode": "default",
+		"remote": map[string]any{
+			"url":       "https://legacy-switch.example.com/mcp",
+			"transport": "streamable_http",
+			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+		},
+	}, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
 	legacyMcp := c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "legacy-direct-mcp", "kind": "remote", "mode": "default",
 		"remote": map[string]any{
 			"url":       "https://legacy-switch.example.com/mcp",
 			"transport": "streamable_http",
-			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+			"headers":   []map[string]any{{"name": "Authorization", "secret_id": legacySecID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), h)
 	expect(t, legacyMcp, http.StatusCreated, "")
@@ -829,7 +880,7 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 		"remote": map[string]any{
 			"url":       "https://legacy-switch.example.com/mcp",
 			"transport": "streamable_http",
-			"headers":   []map[string]any{{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "}},
+			"headers":   []map[string]any{{"name": "Authorization", "secret_id": legacySecID, "prefix": "Bearer "}},
 		},
 	}, bearer(w.adminA), h), http.StatusOK, "")
 	eventually(t, "legacy runtime with stale direct credentials auto-restarts once", func() bool {
@@ -931,6 +982,11 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+legacyDirectInstID+":stop", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, legacyDirectInstID, "stopped")
 
+	dualSec1 := c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope": "tenant", "name": "mcp-restart-tok-1", "type": "env", "env_name": "MCP_RESTART_TOK_1", "value": "direct-secret-val-1",
+	}, bearer(w.adminA), h)
+	expect(t, dualSec1, http.StatusCreated, "")
+	dualSec1ID := dualSec1.str("id")
 	sec2 := c.do(http.MethodPost, "/secrets", map[string]any{
 		"scope": "tenant", "name": "mcp-restart-tok-2", "type": "env", "env_name": "MCP_RESTART_TOK_2", "value": "direct-secret-val-2",
 	}, bearer(w.adminA), h)
@@ -942,7 +998,7 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 			"url":       "https://dual-header.example.com/mcp",
 			"transport": "streamable_http",
 			"headers": []map[string]any{
-				{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "},
+				{"name": "Authorization", "secret_id": dualSec1ID, "prefix": "Bearer "},
 				{"name": "X-Org-Key", "secret_id": sec2ID},
 			},
 		},
@@ -997,7 +1053,7 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 			"url":       "https://dual-header.example.com/mcp",
 			"transport": "streamable_http",
 			"headers": []map[string]any{
-				{"name": "Authorization", "secret_id": secID, "prefix": "Bearer "},
+				{"name": "Authorization", "secret_id": dualSec1ID, "prefix": "Bearer "},
 			},
 		},
 	}, bearer(w.adminA), h), http.StatusOK, "")

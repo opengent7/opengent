@@ -322,6 +322,23 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 			if keys, err = RevokeModelVirtualKeysFor(ctx, q, sc.TenantID, "", userID, domain.VirtualKeyRevokedMemberDisabled, p.UserID); err != nil {
 				return err
 			}
+			if _, err = revokeBreakGlassGrantsFor(ctx, q, sc.TenantID, "", userID, "", nil, s.clock.Now(), p.UserID); err != nil {
+				return err
+			}
+		} else if m.Role == authz.TenantAdmin && role != authz.TenantAdmin {
+			projRows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: userID})
+			if err != nil {
+				return err
+			}
+			keepAdmins := map[string]bool{}
+			for _, pr := range projRows {
+				if pr.Role == authz.ProjectAdmin {
+					keepAdmins[pr.ProjectID] = true
+				}
+			}
+			if _, err = revokeBreakGlassGrantsFor(ctx, q, sc.TenantID, "", userID, domain.GrantKindBreakGlass, keepAdmins, s.clock.Now(), p.UserID); err != nil {
+				return err
+			}
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: actionForMemberUpdate(ctx), ResourceType: "user", ResourceID: userID,

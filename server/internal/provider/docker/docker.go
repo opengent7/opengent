@@ -349,8 +349,8 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) (string, 
 		Sysctls:        sysctls,
 		ReadonlyRootfs: p.opts.ReadOnlyRootfs,
 		Tmpfs: map[string]string{ //nolint:gosec // 挂载点路径，不是凭据
-			"/tmp": "rw,nosuid,nodev,size=1g", "/run": "rw,nosuid,nodev,size=64m",
-			"/var/lib/opengent-runtime": "rw,nosuid,nodev,noexec,size=16m",
+			"/tmp": "rw,nosuid,nodev,size=1g", "/run": "rw,nosuid,nodev,size=64m,mode=0755",
+			"/var/lib/opengent-runtime": "rw,nosuid,nodev,noexec,size=16m,uid=10002,gid=10002,mode=0700",
 			"/run/opengent/secrets":     "rw,nosuid,nodev,noexec,size=4m,uid=10001,gid=10001,mode=0700",
 		},
 		Mounts: append(append([]mount.Mount{

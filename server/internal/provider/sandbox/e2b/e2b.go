@@ -58,6 +58,7 @@ var supportedDomains = []string{"e2b.app", "e2b.dev", "e2b.pro", "e2b-staging.de
 type Driver struct {
 	Allow          []string
 	HTTP           *http.Client
+	SaaSHTTP       *http.Client
 	PollInterval   time.Duration
 	TTL            time.Duration
 	Templates      sandbox.TemplateRecorder
@@ -187,7 +188,10 @@ func conflict(err error) bool {
 	return errors.As(err, &e) && e.Status == http.StatusConflict
 }
 
-func (d *Driver) client() *http.Client {
+func (d *Driver) clientFor(t sandbox.Target) *http.Client {
+	if t.Hosting == domain.SandboxSaaS && d.SaaSHTTP != nil {
+		return d.SaaSHTTP
+	}
 	if d.HTTP != nil {
 		return d.HTTP
 	}
@@ -232,7 +236,7 @@ func (d *Driver) doHeader(ctx context.Context, t sandbox.Target, method, path st
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := d.client().Do(req)
+	resp, err := d.clientFor(t).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("e2b: %w", err)
 	}
@@ -837,10 +841,10 @@ func (d *Driver) runScript(ctx context.Context, t sandbox.Target, sess session, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	err = d.startProcess(ctx, base, "", sess, msg)
+	err = d.startProcess(ctx, t, base, "", sess, msg)
 	var re *routeError
 	if errors.As(err, &re) && (re.status == http.StatusBadRequest || re.status == http.StatusNotFound) && sess.Domain != nil && *sess.Domain != "" {
-		err = d.startProcess(ctx, base, strconv.Itoa(envdPort)+"-"+sess.SandboxID+"."+*sess.Domain, sess, msg)
+		err = d.startProcess(ctx, t, base, strconv.Itoa(envdPort)+"-"+sess.SandboxID+"."+*sess.Domain, sess, msg)
 	}
 	return err
 }
@@ -854,7 +858,7 @@ func (e *routeError) Error() string {
 	return fmt.Sprintf("e2b: start og-init: HTTP %d %s", e.status, e.body)
 }
 
-func (d *Driver) startProcess(ctx context.Context, base, host string, sess session, msg []byte) error {
+func (d *Driver) startProcess(ctx context.Context, t sandbox.Target, base, host string, sess session, msg []byte) error {
 	var body bytes.Buffer
 	body.WriteByte(0)
 	_ = binary.Write(&body, binary.BigEndian, uint32(len(msg))) //nolint:gosec // 请求只有几 KB
@@ -874,7 +878,7 @@ func (d *Driver) startProcess(ctx context.Context, base, host string, sess sessi
 	if sess.EnvdAccessToken != "" {
 		req.Header.Set("X-Access-Token", sess.EnvdAccessToken)
 	}
-	resp, err := d.client().Do(req)
+	resp, err := d.clientFor(t).Do(req)
 	if err != nil {
 		return fmt.Errorf("e2b: start og-init: %w", err)
 	}

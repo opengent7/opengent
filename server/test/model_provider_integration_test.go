@@ -57,6 +57,8 @@ func TestModelProviders(t *testing.T) {
 	if r.str("api_key_last4") != "wxyz" || len(r.body["models"].([]any)) != 2 {
 		t.Fatalf("rotate: %v", r.body)
 	}
+	// H3: 不更换凭据直接篡改 base_url 须拒绝，防凭据外泄至第三方地址。
+	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"base_url": "https://evil.example.com/anthropic"}, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"name": "x"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{

@@ -139,7 +139,7 @@ func parseAPIError(status int, raw []byte) *APIError {
 		}
 	}
 	if e.Message == "" && e.Kind == "" {
-		e.Message = strings.TrimSpace(string(raw[:min(len(raw), 200)]))
+		e.Message = http.StatusText(status)
 	}
 	return e
 }

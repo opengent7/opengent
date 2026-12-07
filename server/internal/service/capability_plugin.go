@@ -162,7 +162,7 @@ func checkPluginSecrets(ctx context.Context, q *sqlc.Queries, tenantID string, r
 			secretIDs = append(secretIDs, r.SecretID)
 		}
 	}
-	// 与密钥范围更新共用锁，并固定多密钥的加锁顺序。
+	// 与密钥范围更新及 MCP 绑定共用锁，并固定多密钥的加锁顺序。
 	slices.Sort(secretIDs)
 	for _, secretID := range secretIDs {
 		if _, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: tenantID, ID: secretID}); err != nil {
@@ -173,6 +173,17 @@ func checkPluginSecrets(ctx context.Context, q *sqlc.Queries, tenantID string, r
 		}
 		if _, err := referencedSecret(ctx, q, tenantID, "tenant", "", secretID); err != nil {
 			return nil, err
+		}
+	}
+	if len(secretIDs) > 0 {
+		gwSecrets, err := gatewayMcpSecretSet(ctx, q, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		for _, secretID := range secretIDs {
+			if gwSecrets[secretID] {
+				return nil, errs.New(errs.CodeConflict, fmt.Sprintf("secret %s is reserved for a gateway-proxied MCP server and cannot be used by an agent plugin", secretID))
+			}
 		}
 	}
 	if secretIDs == nil {

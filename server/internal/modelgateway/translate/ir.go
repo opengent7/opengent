@@ -199,10 +199,29 @@ type Result struct {
 }
 
 type collector struct {
-	res    Result
-	args   strings.Builder
-	fresh  bool
-	failed bool
+	res      Result
+	args     strings.Builder
+	textBuf  strings.Builder
+	sigBuf   strings.Builder
+	openKind Kind
+	fresh    bool
+	failed   bool
+}
+
+func (c *collector) flushOpen() {
+	if c.openKind == "" || len(c.res.Parts) == 0 {
+		return
+	}
+	p := &c.res.Parts[len(c.res.Parts)-1]
+	if c.textBuf.Len() > 0 {
+		p.Text = c.textBuf.String()
+		c.textBuf.Reset()
+	}
+	if c.sigBuf.Len() > 0 {
+		p.Signature = c.sigBuf.String()
+		c.sigBuf.Reset()
+	}
+	c.openKind = ""
 }
 
 func (c *collector) last(k Kind) *Part {
@@ -212,14 +231,8 @@ func (c *collector) last(k Kind) *Part {
 	return nil
 }
 
-func (c *collector) open() *Part {
-	if c.fresh {
-		return nil
-	}
-	return c.last(Thinking)
-}
-
 func (c *collector) closeTool() {
+	c.flushOpen()
 	if p := c.last(ToolCall); p != nil && p.Args == nil {
 		s := strings.TrimSpace(c.args.String())
 		if s == "" {
@@ -236,29 +249,35 @@ func (c *collector) add(ev Event) {
 		c.res.ID, c.res.Model = ev.MsgID, ev.Model
 		c.res.Usage.add(ev.Usage)
 	case KText:
-		if p := c.last(Text); p != nil {
-			p.Text += ev.Text
+		if c.openKind == Text {
+			c.textBuf.WriteString(ev.Text)
 		} else {
 			c.closeTool()
-			c.res.Parts = append(c.res.Parts, Part{Kind: Text, Text: ev.Text})
+			c.res.Parts = append(c.res.Parts, Part{Kind: Text})
+			c.openKind = Text
+			c.textBuf.WriteString(ev.Text)
 		}
 	case KThinkStart:
 		c.fresh = true
 		return
 	case KThink:
-		if p := c.open(); p != nil {
-			p.Text += ev.Text
+		if !c.fresh && c.openKind == Thinking {
+			c.textBuf.WriteString(ev.Text)
 		} else {
 			c.closeTool()
-			c.res.Parts = append(c.res.Parts, Part{Kind: Thinking, Text: ev.Text})
+			c.res.Parts = append(c.res.Parts, Part{Kind: Thinking})
+			c.openKind = Thinking
+			c.textBuf.WriteString(ev.Text)
 		}
 	case KSig:
 		// 无文本但带签名的思考块（display omitted）仍须保留为独立块。
-		if p := c.open(); p != nil {
-			p.Signature += ev.Text
+		if !c.fresh && c.openKind == Thinking {
+			c.sigBuf.WriteString(ev.Text)
 		} else if c.fresh {
 			c.closeTool()
-			c.res.Parts = append(c.res.Parts, Part{Kind: Thinking, Signature: ev.Text})
+			c.res.Parts = append(c.res.Parts, Part{Kind: Thinking})
+			c.openKind = Thinking
+			c.sigBuf.WriteString(ev.Text)
 		}
 	case KToolStart:
 		c.closeTool()

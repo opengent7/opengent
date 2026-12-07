@@ -67,6 +67,16 @@ var credentialResponseOperations = map[string]bool{
 	"EvaluateModelGatewayPolicies":    true, // 实时策略干跑
 }
 
+// 实时连通性/凭据探测操作不复用历史缓存结果（保留 OpenAPI 契约中的可选 Idempotency-Key 头）。
+var transientProbeOperations = map[string]bool{
+	"TestMcpServer":                 true,
+	"TestModelProvider":             true,
+	"TestModelGatewayProvider":      true,
+	"TestTenantSSO":                 true,
+	"VerifyTargetSandboxCredential": true,
+	"VerifyTargetK8sCredential":     true,
+}
+
 func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *slog.Logger, ops map[string]operation,
 	writeError func(*gin.Context, *slog.Logger, *errs.Error),
 ) gin.HandlerFunc {
@@ -84,7 +94,7 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 		meta, ok := byRoute[c.Request.Method+" "+c.FullPath()]
 		key := c.GetHeader(idempotencyHeader)
 		if !ok || !meta.op.write || meta.op.public || instanceManagedIdempotency[meta.name] ||
-			credentialResponseOperations[meta.name] || key == "" {
+			credentialResponseOperations[meta.name] || transientProbeOperations[meta.name] || key == "" {
 			c.Next()
 			return
 		}

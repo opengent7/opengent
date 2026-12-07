@@ -131,6 +131,20 @@ func (s *SecretService) withAccess(ctx context.Context, fn func(q *sqlc.Queries,
 	})
 }
 
+func (a secretAccess) visibleWithGateway(s sqlc.Secret, gwSecrets map[string]bool) bool {
+	if !a.visible(s) {
+		return false
+	}
+	if !gwSecrets[s.ID] {
+		return true
+	}
+	// Gateway MCP 专用密钥仅对对应层级管理员可见，普通成员及跨级项目管理员不可发现。
+	if a.tenantAdmin {
+		return true
+	}
+	return s.Scope == domain.SecretScopeProject && a.roles[s.ProjectID] == authz.ProjectAdmin
+}
+
 func (s *SecretService) List(ctx context.Context, scope, projectID string) ([]SecretView, error) {
 	if scope != "" && scope != domain.SecretScopeTenant && scope != domain.SecretScopeProject && scope != domain.SecretScopeUser {
 		return nil, invalidArgument("scope", errors.New("must be tenant, project or user"))
@@ -146,8 +160,14 @@ func (s *SecretService) List(ctx context.Context, scope, projectID string) ([]Se
 		if err != nil {
 			return err
 		}
+		var gwSecrets map[string]bool
+		if !a.tenantAdmin && len(rows) > 0 {
+			if gwSecrets, err = gatewayMcpSecretSet(ctx, q, a.tenantID); err != nil {
+				return err
+			}
+		}
 		for _, r := range rows {
-			if !a.visible(r) || (scope != "" && r.Scope != scope) {
+			if !a.visibleWithGateway(r, gwSecrets) || (scope != "" && r.Scope != scope) {
 				continue
 			}
 			if projectID != "" && !availableInProject(r, projectID) {
@@ -180,8 +200,20 @@ func (s *SecretService) Get(ctx context.Context, id string) (SecretView, error) 
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(r)) {
 			return errs.NotFound("secret")
 		}
+		if err != nil {
+			return err
+		}
+		if !a.tenantAdmin {
+			gwSecrets, err := gatewayMcpSecretSet(ctx, q, a.tenantID)
+			if err != nil {
+				return err
+			}
+			if !a.visibleWithGateway(r, gwSecrets) {
+				return errs.NotFound("secret")
+			}
+		}
 		out = newSecretView(r)
-		return err
+		return nil
 	})
 	if err != nil {
 		return SecretView{}, fmt.Errorf("get secret: %w", err)
@@ -526,7 +558,10 @@ func ownerOfInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID 
 	return inst, nil
 }
 
-func usableFor(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, s sqlc.Secret) (bool, error) {
+func usableForWithGateway(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, s sqlc.Secret, gwSecrets map[string]bool) (bool, error) {
+	if !domain.SecretSelectable(s.Purpose) || gwSecrets[s.ID] {
+		return false, nil
+	}
 	role, err := projectRole(ctx, q, inst.TenantID, inst.ProjectID, inst.OwnerID)
 	if err != nil {
 		return false, err
@@ -558,9 +593,15 @@ func instanceBindings(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInsta
 	if err != nil {
 		return nil, err
 	}
+	var gwSecrets map[string]bool
+	if len(rows) > 0 {
+		if gwSecrets, err = gatewayMcpSecretSet(ctx, q, inst.TenantID); err != nil {
+			return nil, err
+		}
+	}
 	out := make([]SecretBinding, 0, len(rows))
 	for _, r := range rows {
-		ok, err := usableFor(ctx, q, inst, r)
+		ok, err := usableForWithGateway(ctx, q, inst, r, gwSecrets)
 		if err != nil {
 			return nil, err
 		}
@@ -613,7 +654,7 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 		}
 		allowedT3 = set.BindableT3CodeEnvNames
 	}
-	envs, files := map[string]bool{}, map[string]bool{}
+	locked := make([]sqlc.Secret, 0, len(ids))
 	for _, id := range ids {
 		r, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: inst.TenantID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -622,7 +663,19 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 		if err != nil {
 			return err
 		}
-		ok, err := usableFor(ctx, q, inst, r)
+		locked = append(locked, r)
+	}
+	var gwSecrets map[string]bool
+	if len(locked) > 0 {
+		var err error
+		if gwSecrets, err = gatewayMcpSecretSet(ctx, q, inst.TenantID); err != nil {
+			return err
+		}
+	}
+	envs, files := map[string]bool{}, map[string]bool{}
+	for _, r := range locked {
+		id := r.ID
+		ok, err := usableForWithGateway(ctx, q, inst, r, gwSecrets)
 		if err != nil {
 			return err
 		}
@@ -661,15 +714,19 @@ func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst
 		return nil, nil, nil, err
 	}
 	var allowedT3 []string
+	var gwSecrets map[string]bool
 	if len(rows) > 0 {
 		set, err := secretEnvSettings(ctx, q)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		allowedT3 = set.BindableT3CodeEnvNames
+		if gwSecrets, err = gatewayMcpSecretSet(ctx, q, inst.TenantID); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	for _, r := range rows {
-		ok, err := usableFor(ctx, q, inst, r)
+		ok, err := usableForWithGateway(ctx, q, inst, r, gwSecrets)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -683,6 +740,7 @@ func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst
 			return nil, nil, nil, fmt.Errorf("decrypt secret %s: %w", r.ID, err)
 		}
 		out = append(out, runtimeagent.Secret{FileName: r.FileName, EnvName: r.EnvName, Value: string(value)})
+		clear(value)
 		used = append(used, r.ID)
 	}
 	return out, used, skipped, nil

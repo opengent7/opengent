@@ -40,6 +40,17 @@ func DialControl(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
+func DialControlNoLoopback(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return fmt.Errorf("%w: unparsable address %q", ErrForbiddenDestination, address)
+	}
+	if ForbiddenAddr(ap.Addr()) || policy.IsLoopbackAddr(ap.Addr()) {
+		return fmt.Errorf("%w: %s", ErrForbiddenDestination, ap.Addr())
+	}
+	return nil
+}
+
 type Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 
 // 自行解析域名，任一结果命中禁止地址即整体拒绝（防 DNS 重绑定混入公网 IP），并在 Dialer.Control 复检。
@@ -161,6 +172,11 @@ func (d *GuardedDialer) resolve(ctx context.Context, host string) ([]netip.Addr,
 // 包装 base 副本在请求/重定向前检 ForbiddenHost 并用 GuardedDialer 拨号；经 HTTP 代理时仅预解析检查，代理侧重绑定须由代理拦截。
 func GuardTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
 	return guardTransport(base, lookup, false, false, false)
+}
+
+// 与 GuardTransport 相同，但拒绝域名解析至回环地址（防 DNS 重绑定至本地管理端口，仍允许直连回环 IP 字面量用于测试/本地开发）。
+func GuardDNSNoLoopbackTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
+	return guardTransport(base, lookup, false, true, false)
 }
 
 const DefaultPublicResponseHeaderTimeout = 30 * time.Second

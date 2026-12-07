@@ -35,6 +35,8 @@ func CanonicalPrefix(p netip.Prefix) netip.Prefix { return policy.CanonicalPrefi
 
 func OverlapsMetadata(p netip.Prefix) bool { return policy.OverlapsMetadata(p) }
 
+func OverlapsForbiddenOrLoopback(p netip.Prefix) bool { return policy.OverlapsForbiddenOrLoopback(p) }
+
 func OverlapsPrivate(p netip.Prefix) bool { return policy.OverlapsPrivate(p) }
 
 func WithinPrivate(p netip.Prefix) bool { return policy.WithinPrivate(p) }

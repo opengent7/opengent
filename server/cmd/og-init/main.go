@@ -244,7 +244,7 @@ func prepareRuntimeState(logger *slog.Logger, runtimeUID, runtimeGID int) {
 		logger.Warn("stat runtime state directory", "dir", runtimeStateDir, "error", err)
 		return
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) == runtimeUID {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) == runtimeUID && int(st.Gid) == runtimeGID && info.Mode().Perm() == 0o700 {
 		return
 	}
 	if err := os.Chown(runtimeStateDir, runtimeUID, runtimeGID); err != nil {

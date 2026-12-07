@@ -379,4 +379,38 @@ func TestCounterexampleRegressions(t *testing.T) {
 	if !IsPrivate(netip.MustParseAddr("192.0.0.192")) {
 		t.Error("EG-6: IsPrivate(192.0.0.192) = false, want true")
 	}
+
+	// C1: EKS Pod Identity metadata and loopback/link-local/unspecified/multicast CIDR allow blocking.
+	for _, raw := range []string{"169.254.170.23", "fd00:ec2::23"} {
+		a := netip.MustParseAddr(raw)
+		if !IsMetadata(a) || !ForbiddenAddr(a) || !IsPrivate(a) {
+			t.Errorf("C1: %s must be metadata, forbidden, and private", raw)
+		}
+	}
+	for _, cidr := range []string{
+		"127.0.0.1/32", "127.0.0.0/8", "::1/128", "0.0.0.0/8", "::/128",
+		"169.254.1.0/24", "169.254.170.23/32", "fd00:ec2::23/128", "fe80::/10",
+		"224.0.0.0/4", "ff00::/8", "64:ff9b::7f00:1/128", "2002:7f00:1::/48",
+	} {
+		if err := (Rule{CIDR: netip.MustParsePrefix(cidr), Action: ActionAllow}).Validate(); err == nil {
+			t.Errorf("C1: allow rule for %s must be rejected", cidr)
+		}
+	}
+	broad := Policy{Rules: []Rule{
+		{CIDR: netip.MustParsePrefix("0.0.0.0/0"), Action: ActionAllow, Ports: []uint16{80, 443}},
+		{CIDR: netip.MustParsePrefix("::/0"), Action: ActionAllow, Ports: []uint16{80, 443}},
+	}}
+	compiled := broad.Compile()
+	for _, blocked := range []string{
+		"127.0.0.1", "::1", "0.0.0.1", "::", "169.254.1.1", "169.254.170.23", "fd00:ec2::23",
+		"fe80::1", "224.0.0.1", "ff02::1", "64:ff9b::7f00:1", "64:ff9b::a9fe:aa17",
+	} {
+		a := netip.MustParseAddr(blocked)
+		if broad.AddressAllowed(a, 80, false, now) {
+			t.Errorf("C1: Policy.AddressAllowed(%s) = true, want false", blocked)
+		}
+		if compiled.AddressAllowed(a, 80, false, now) {
+			t.Errorf("C1: Matcher.AddressAllowed(%s) = true, want false", blocked)
+		}
+	}
 }

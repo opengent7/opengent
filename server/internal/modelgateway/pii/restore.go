@@ -205,6 +205,11 @@ func (f flushScope) matches(k streamKey) bool {
 	return slices.Contains(f.keys, k)
 }
 
+const (
+	maxRestoreSSELine = 4 << 20
+	maxHeldStreams    = 256
+)
+
 // Callers must call Finish() after the plugin call completes to flush buffered SSE tails.
 type ResponseWriter struct {
 	w             http.ResponseWriter
@@ -217,6 +222,7 @@ type ResponseWriter struct {
 	jsonBuf       bytes.Buffer
 	jsonOver      bool
 	ssePending    []byte
+	sseLineOver   bool
 	pendingEvent  []byte
 	suppressBlank bool
 	streams       map[streamKey]*heldStream
@@ -280,12 +286,56 @@ func (rw *ResponseWriter) Write(b []byte) (int, error) {
 	}
 	rw.ssePending = append(rw.ssePending, b...)
 	for {
-		idx := bytes.IndexByte(rw.ssePending, '\n')
-		if idx < 0 {
+		if rw.sseLineOver {
+			nl := bytes.IndexAny(rw.ssePending, "\r\n")
+			if nl < 0 {
+				if len(rw.ssePending) > 0 {
+					if _, err := rw.w.Write(rw.ssePending); err != nil {
+						return 0, err
+					}
+					rw.ssePending = rw.ssePending[:0]
+				}
+				break
+			}
+			end := nl + 1
+			if rw.ssePending[nl] == '\r' && end < len(rw.ssePending) && rw.ssePending[end] == '\n' {
+				end++
+			}
+			if _, err := rw.w.Write(rw.ssePending[:end]); err != nil {
+				return 0, err
+			}
+			rw.ssePending = rw.ssePending[end:]
+			rw.sseLineOver = false
+			continue
+		}
+		nl := bytes.IndexAny(rw.ssePending, "\r\n")
+		if nl < 0 {
+			if len(rw.ssePending) > maxRestoreSSELine {
+				if err := rw.flushHeldDeltas(flushScope{all: true}); err != nil {
+					return 0, err
+				}
+				if err := rw.writePendingEvent(); err != nil {
+					return 0, err
+				}
+				rw.suppressBlank = false
+				if _, err := rw.w.Write(rw.ssePending); err != nil {
+					return 0, err
+				}
+				rw.ssePending = rw.ssePending[:0]
+				rw.sseLineOver = true
+			}
 			break
 		}
-		line := rw.ssePending[:idx+1]
-		rw.ssePending = rw.ssePending[idx+1:]
+		if rw.ssePending[nl] == '\r' && nl+1 == len(rw.ssePending) {
+			// 等待下一字节以区分 CRLF 与独立 CR，避免跨包将 \r\n 拆成两行。
+			break
+		}
+		end := nl + 1
+		if rw.ssePending[nl] == '\r' && rw.ssePending[end] == '\n' {
+			end++
+		}
+		line := rw.ssePending[:end]
+		rw.ssePending = rw.ssePending[end:]
 		if err := rw.processSSELine(line); err != nil {
 			return 0, err
 		}
@@ -335,7 +385,12 @@ func (rw *ResponseWriter) Finish() error {
 	if len(rw.ssePending) > 0 {
 		rem := rw.ssePending
 		rw.ssePending = nil
-		if err := rw.processSSELine(rem); err != nil {
+		if rw.sseLineOver {
+			rw.sseLineOver = false
+			if _, err := rw.w.Write(rem); err != nil {
+				return err
+			}
+		} else if err := rw.processSSELine(rem); err != nil {
 			return err
 		}
 	}
@@ -355,6 +410,10 @@ func (rw *ResponseWriter) getStream(key streamKey) *heldStream {
 	}
 	if hs, ok := rw.streams[key]; ok {
 		return hs
+	}
+	if len(rw.streams) >= maxHeldStreams && len(rw.streamOrder) > 0 {
+		oldest := rw.streamOrder[0]
+		_ = rw.flushHeldDeltas(flushScope{keys: []streamKey{oldest}})
 	}
 	hs := &heldStream{rep: streamReplacer{sess: rw.sess}}
 	rw.streams[key] = hs
@@ -441,11 +500,14 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 }
 
 func (rw *ResponseWriter) flushHeldDeltas(scope flushScope) error {
+	kept := rw.streamOrder[:0]
 	for _, key := range rw.streamOrder {
 		if !scope.matches(key) {
+			kept = append(kept, key)
 			continue
 		}
 		hs := rw.streams[key]
+		delete(rw.streams, key)
 		if hs == nil {
 			continue
 		}
@@ -468,9 +530,11 @@ func (rw *ResponseWriter) flushHeldDeltas(scope flushScope) error {
 		out = append(out, b...)
 		out = append(out, '\n', '\n')
 		if _, err := rw.w.Write(out); err != nil {
+			rw.streamOrder = kept
 			return err
 		}
 	}
+	rw.streamOrder = kept
 	return nil
 }
 

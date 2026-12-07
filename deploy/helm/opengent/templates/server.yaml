@@ -90,8 +90,17 @@ spec:
               value: {{ .Values.mail.from | quote }}
             - name: OPENGENT_MAIL__USERNAME
               value: {{ .Values.mail.username | quote }}
+            {{- if .Values.mail.password }}
             - name: OPENGENT_MAIL__PASSWORD
+              {{- if not .Values.secrets.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "opengent.secretName" . }}
+                  key: mail-password
+              {{- else }}
               value: {{ .Values.mail.password | quote }}
+              {{- end }}
+            {{- end }}
             - name: OPENGENT_MAIL__REQUIRE_TLS
               value: {{ .Values.mail.requireTLS | quote }}
             {{- end }}

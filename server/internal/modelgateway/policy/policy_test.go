@@ -240,8 +240,14 @@ func TestCapMaxTokensEdgeCasesThinkingAndNoHTMLEscape(t *testing.T) {
 	if _, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":100.0,"messages":[]}`), 4096); chg {
 		t.Fatal("must not raise 100.0 to 4096")
 	}
-	if _, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":"abc","messages":[]}`), 4096); chg {
-		t.Fatal("must not silently replace non-numeric string")
+	if out, chg := CapMaxTokens(wire.Anthropic, []byte(`{"model":"claude","max_tokens":"abc","messages":[]}`), 4096); !chg || !strings.Contains(string(out), `"max_tokens":4096`) {
+		t.Fatalf("non-numeric string must fail-closed to cap, got chg=%v out=%s", chg, out)
+	}
+	if out, chg := CapMaxTokens(wire.Chat, []byte(`{"model":"gpt-4o","max_tokens":"999999","messages":[]}`), 256); !chg || !strings.Contains(string(out), `"max_tokens":256`) {
+		t.Fatalf("numeric-string max_tokens must fail-closed to cap, got chg=%v out=%s", chg, out)
+	}
+	if out, chg := CapMaxTokens(wire.Responses, []byte(`{"model":"gpt-4o","max_output_tokens":"999999","input":"hi"}`), 256); !chg || !strings.Contains(string(out), `"max_output_tokens":256`) {
+		t.Fatalf("numeric-string max_output_tokens must fail-closed to cap, got chg=%v out=%s", chg, out)
 	}
 
 	if _, chg := CapMaxTokens(wire.Chat, []byte(`{"model":"o3","max_completion_tokens":200,"max_tokens":null,"messages":[]}`), 512); chg {
@@ -475,5 +481,25 @@ func TestExtractFeaturesResponsesToolSearchOutput(t *testing.T) {
 	fEmpty, ok := ExtractFeatures(wire.Responses, []byte(emptyTools))
 	if !ok || fEmpty.HasTools {
 		t.Fatalf("expected HasTools=false for tool_search_output with empty tools, got features=%+v ok=%v", fEmpty, ok)
+	}
+}
+
+func TestExtractFeaturesCountsDocumentSourceText(t *testing.T) {
+	textDoc := `{"model":"claude","messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"` + strings.Repeat("x", 500) + `"}}]}]}`
+	f, ok := ExtractFeatures(wire.Anthropic, []byte(textDoc))
+	if !ok || f.MessageChars < 500 || !f.HasImages {
+		t.Fatalf("expected document source text to count toward MessageChars, got %+v ok=%v", f, ok)
+	}
+
+	nestedDoc := `{"model":"claude","messages":[{"role":"user","content":[{"type":"document","source":{"type":"content","content":[{"type":"text","text":"` + strings.Repeat("y", 300) + `"}]}}]}]}`
+	fNested, ok := ExtractFeatures(wire.Anthropic, []byte(nestedDoc))
+	if !ok || fNested.MessageChars < 300 {
+		t.Fatalf("expected document source content to count toward MessageChars, got %+v ok=%v", fNested, ok)
+	}
+
+	b64Doc := `{"model":"claude","messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"` + strings.Repeat("A", 1000) + `"}}]}]}`
+	fB64, ok := ExtractFeatures(wire.Anthropic, []byte(b64Doc))
+	if !ok || fB64.MessageChars != 0 || !fB64.HasImages {
+		t.Fatalf("expected base64 source not to inflate MessageChars, got %+v ok=%v", fB64, ok)
 	}
 }

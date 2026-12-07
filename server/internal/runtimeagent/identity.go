@@ -82,7 +82,7 @@ const enrollRetry = 5 * time.Second
 
 func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, error) {
 	tokenFile := filepath.Join(cfg.Dir, BootstrapTokenFile)
-	if id, err := loadIdentity(cfg.Dir, cfg.InstanceID); err == nil {
+	if id, err := loadIdentity(cfg.Dir, cfg.InstanceID, cfg.CAFingerprint); err == nil {
 		cfg.Logger.InfoContext(ctx, "instance certificate loaded", "expires_at", id.crt.Leaf.NotAfter)
 		return id, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -177,7 +177,14 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 	}
 }
 
-func loadIdentity(dir, instanceID string) (*Identity, error) {
+func loadIdentity(dir, instanceID, caFingerprint string) (*Identity, error) {
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if dirInfo.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("identity directory %s has overly permissive mode %04o", dir, dirInfo.Mode().Perm())
+	}
 	crt, err := tls.LoadX509KeyPair(filepath.Join(dir, identityCert), filepath.Join(dir, identityKey))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -197,7 +204,15 @@ func loadIdentity(dir, instanceID string) (*Identity, error) {
 	if err != nil {
 		return nil, err
 	}
+	if wantFP := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(caFingerprint), ":", "")); wantFP != "" {
+		if gotFP := tunnel.CertificateFingerprint(ca); gotFP != wantFP {
+			return nil, errors.New("saved ca.pem does not match pinned CA fingerprint")
+		}
+	}
 	leaf := crt.Leaf
+	if err := leaf.CheckSignatureFrom(ca); err != nil {
+		return nil, fmt.Errorf("saved certificate is not signed by ca.pem: %w", err)
+	}
 	if id, err := pki.InstanceIDFromCertificate(leaf); err != nil || id != instanceID {
 		return nil, fmt.Errorf("saved certificate does not belong to instance %s", instanceID)
 	}

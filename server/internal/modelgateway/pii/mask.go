@@ -17,13 +17,26 @@ const (
 )
 
 var (
-	reSecret  = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20,})\b`)
-	reEmail   = regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,24}\b`)
-	reCNID    = regexp.MustCompile(`(?i)\b[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[0-9x]\b`)
-	reCNPhone = regexp.MustCompile(`\b1[3-9]\d{9}\b`)
-	reSSN     = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
-	reCard    = regexp.MustCompile(`\b\d(?:-?\d){12,18}\b|\b\d(?: ?\d){12,18}\b`)
+	rePlaceholder = regexp.MustCompile(`__OG_PII_(?:EMAIL|SECRET|CN_ID|SSN|CARD|CN_PHONE)_[0-9a-f]{12}__`)
+	reSecret      = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20,})\b`)
+	reEmail       = regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,24}\b`)
+	reCNID        = regexp.MustCompile(`(?i)\b[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[0-9x]\b`)
+	reCNPhone     = regexp.MustCompile(`\b1[3-9]\d{9}\b`)
+	reSSN         = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
+	reCard        = regexp.MustCompile(`\b\d(?:-?\d){12,18}\b|\b\d(?: ?\d){12,18}\b`)
 )
+
+func containsIssuedPlaceholder(m string, sess *Session) bool {
+	if !strings.Contains(m, placeholderPrefix) {
+		return false
+	}
+	for _, tok := range rePlaceholder.FindAllString(m, -1) {
+		if _, ok := sess.lookup(tok); ok {
+			return true
+		}
+	}
+	return false
+}
 
 type piiHintMask uint8
 
@@ -247,7 +260,7 @@ func replaceAllMatches(s string, re *regexp.Regexp, kind string, sess *Session, 
 	changed := false
 	for _, loc := range locs {
 		m := s[loc[0]:loc[1]]
-		if strings.Contains(m, placeholderPrefix) {
+		if containsIssuedPlaceholder(m, sess) {
 			continue
 		}
 		if valid != nil && !valid(m) {
@@ -282,7 +295,7 @@ func replaceCardMatches(s string, sess *Session) (string, bool) {
 	changed := false
 	for _, loc := range locs {
 		m := s[loc[0]:loc[1]]
-		if strings.Contains(m, placeholderPrefix) {
+		if containsIssuedPlaceholder(m, sess) {
 			continue
 		}
 		var rep string

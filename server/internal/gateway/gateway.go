@@ -112,14 +112,41 @@ func NewHandler(o Options) (http.Handler, error) {
 			return
 		}
 		securityHeaders(w.Header())
-		// 下载路径不做 ServeMux 的目录规范化重定向，非法路径直接拒绝。
+		// 下载与 API 路径拒绝目录穿越段与非法反斜杠，不做 ServeMux 的目录规范化重定向。
 		if strings.HasPrefix(r.URL.Path, "/downloads/") && path.Clean(r.URL.Path) != r.URL.Path {
 			http.NotFound(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") && hasUnsafeAPIPath(r.URL.Path, r.URL.RawPath) {
+			http.Error(w, "invalid path", http.StatusBadRequest)
 			return
 		}
 		platform.ServeHTTP(w, r)
 	})
 	return accessLog(o.Logger, h), nil
+}
+
+func hasUnsafeAPIPath(cleanPath, rawPath string) bool {
+	if strings.ContainsAny(cleanPath, "\\\x00") || strings.ContainsAny(rawPath, "\\\x00") {
+		return true
+	}
+	for _, seg := range strings.Split(cleanPath, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	if rawPath != "" {
+		lower := strings.ToLower(rawPath)
+		if strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.Contains(lower, "%00") {
+			return true
+		}
+		for _, seg := range strings.Split(lower, "/") {
+			if seg == "." || seg == ".." || seg == "%2e" || seg == "%2e%2e" || seg == ".%2e" || seg == "%2e." {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // normalizeHost 去除可选端口、转小写并剥离末尾 DNS 根点，防 FQDN 尾点绕过域名路由。
