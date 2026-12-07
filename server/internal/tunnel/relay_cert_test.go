@@ -16,7 +16,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// relayCert 签发一张公网中继证书（D-080：只有 URI SAN opengent://relay/<名称>，只有 ServerAuth），证书链附带 CA。
 func relayCert(t *testing.T, ca *pki.CA) tls.Certificate {
 	t.Helper()
 	key, _, err := pki.NewKey()
@@ -34,8 +33,6 @@ func relayCert(t *testing.T, ca *pki.CA) tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{leaf.Raw, ca.Certificate().Raw}, PrivateKey: key, Leaf: leaf}
 }
 
-// 中继即使被攻破，也不能以自己的证书接入 Hub：没有 ClientAuth，mTLS 在链校验阶段失败；即使绕过链校验，
-// peerIdentity 也不承认它是节点或实例。
 func TestHubRejectsRelayCertificate(t *testing.T) {
 	p := startPlatform(t)
 	cert := relayCert(t, p.ca)
@@ -70,7 +67,6 @@ func TestHubRejectsRelayCertificate(t *testing.T) {
 	}
 }
 
-// 中继冒充不了平台：实例与节点按 server_name 校验注册服务时，中继证书（没有 DNS SAN）通不过主机名校验。
 func TestPinnedTLSConfigRejectsRelayCertificate(t *testing.T) {
 	p := startPlatform(t)
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{relayCert(t, p.ca)}})

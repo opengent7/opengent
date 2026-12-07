@@ -7,7 +7,7 @@ import (
 
 func TestPlanReclaim(t *testing.T) {
 	since := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	policy := PlatformLifecycleDefaults() // 30 天，提前 7 天、1 天提醒
+	policy := PlatformLifecycleDefaults()
 	due := since.Add(30 * day)
 	sent := func(d int64, at time.Time) ReclaimNotice { return ReclaimNotice{Ref: since, Day: d, At: at, Set: true} }
 	noNotice := policy

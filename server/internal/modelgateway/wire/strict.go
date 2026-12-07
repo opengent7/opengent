@@ -9,11 +9,9 @@ import (
 	"unicode"
 )
 
-// ErrAmbiguousRequestJSON 表示请求体包含重复键（含大小写/Unicode 折叠重复）或非规范大小写/Unicode 折叠的协议控制键，
-// 可能在 Go encoding/json（大小写不敏感、后键覆盖）与严格区分大小写的上游解析器之间制造解析差异。
+// Rejects duplicate or non-canonical EqualFold keys to prevent Go encoding/json vs case-sensitive upstream parser differentials.
 var ErrAmbiguousRequestJSON = errors.New("ambiguous or non-canonical JSON fields")
 
-// protocolTopKeys 列出三种推理协议在顶层具有路由、状态、策略或护栏语义的控制与内容键（全部为规范小写 ASCII）。
 var protocolTopKeys = map[string]string{
 	"MODEL":                 "model",
 	"STREAM":                "stream",
@@ -36,8 +34,7 @@ var protocolTopKeys = map[string]string{
 	"INPUT":                 "input",
 }
 
-// structuralSubKeys 列出仅在协议结构容器（messages/input/system/thinking/output_config/reasoning）内校验的协议键。
-// 不进入 tool_use.input、metadata 或工具参数 schema，以免误伤用户自定义工具负载。
+// Checked only inside protocol containers (never tool_use.input/metadata/schemas) to avoid rejecting user tool payloads.
 var structuralSubKeys = map[string]string{
 	"TYPE":          "type",
 	"TEXT":          "text",
@@ -56,8 +53,7 @@ var structuralSubKeys = map[string]string{
 
 const maxStrictInspectDepth = 16
 
-// foldCanonical 把字符串映射为与 strings.EqualFold 等价类的规范代表串（基于 unicode.SimpleFold 最小码位），
-// 确保 's'/'S'/'\u017f'（长 s）与 'k'/'K'/'\u212a'（开尔文符）全部落入同一规范键。
+// Maps strings to their unicode.SimpleFold minimum representative so 's'/'S'/'\u017f' and 'k'/'K'/'\u212a' collide.
 func foldCanonical(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -80,12 +76,7 @@ func foldCanonical(s string) string {
 	return b.String()
 }
 
-// RejectAmbiguousRequestKeys 在 `/m/` 入口（meter / policy / pii / translate 之前）拒绝：
-//  1. 顶层任意重复键（含精确重复及大小写/Unicode 折叠重复，如 "max_tokens"+"max_tokens" 或 "stream"+"STREAM"）；
-//  2. 顶层任何与协议控制/内容键发生 EqualFold 碰撞的非规范小写键（如 "MAX_TOKENS"、"rea\u017foning"、"TOOLS"）；
-//  3. 协议结构容器（messages/system/input/thinking/output_config/reasoning）内结构键的重复或非规范大小写/Unicode 折叠别名。
-//
-// 非 JSON 对象或语法错误返回 nil，交由下游 meter.ReadRequestMeta 按原有 400 文案统一拒绝。
+// Rejects duplicate or EqualFold-aliased protocol keys before meter/policy/pii/translate; non-object/malformed JSON returns nil for meter's 400.
 func RejectAmbiguousRequestKeys(proto Protocol, body []byte) error {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -227,7 +218,6 @@ func inspectStructuralObject(raw json.RawMessage, depth int) error {
 		if err := dec.Decode(&val); err != nil {
 			return nil
 		}
-		// 仅继续深入协议自身的结构容器，不进入 tool_use.input 或用户自定义工具参数对象。
 		switch fc {
 		case "CONTENT", "OUTPUT", "TOOL_CALLS", "FUNCTION":
 			if err := inspectStructuralArrayOrObject(val, depth+1); err != nil {

@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// 连传递依赖一起检查，避免纯规则依赖的包后来引入 HTTP 或数据库实现。
 func TestDomainDependencies(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()

@@ -225,32 +225,26 @@ describe("PlatformOverviewPage", () => {
     const { getOverview, listPlatformProjects, listPlatformUsers } = setupPlatformOverviewMocks();
     renderPlatformOverview();
 
-    // 跨租户指标条：租户、项目与用户、全平台实例、全平台运行占用、Runtime 与 Agent。
     expect(await screen.findByText("1 个正常，1 个已暂停")).toBeVisible();
     expect(await screen.findByText("3 个活跃项目 · 10 / 12 位用户")).toBeVisible();
     expect(await screen.findByText("运行 3 · 休眠 2 · 停止 1")).toBeVisible();
     expect(await screen.findByText("6 vCPU")).toBeVisible();
 
-    // 平台级告警：暂停租户与待审注册申请。
     expect(await screen.findByText("租户 Globex 已暂停")).toBeVisible();
     expect(await screen.findByText("1 条新租户注册申请待审批")).toBeVisible();
 
-    // 唤醒成功率（4 / (4 + 1) = 80%）。
     expect(await screen.findByText(/唤醒成功率 80%/)).toBeVisible();
 
-    // 各租户实例与资源排行、底层基础设施组件明细与底部治理栏。
     expect(await screen.findByText("Acme")).toBeVisible();
     expect(await screen.findByText("控制面数据库")).toBeVisible();
     expect(await screen.findByText("生命周期任务队列")).toBeVisible();
     expect(await screen.findByText("NewCo")).toBeVisible();
     expect(await screen.findByText("Claude Code")).toBeVisible();
 
-    // 切换 30 天趋势。
     await user.click(screen.getByRole("button", { name: "30 天" }));
     expect(await screen.findByText("全平台近 30 天运行时长")).toBeVisible();
     expect(getOverview).toHaveBeenCalledWith({ query: { days: 30, tz: "UTC" } });
 
-    // 不调用每次查询写审计的跨租户项目 / 用户列表接口。
     expect(listPlatformProjects).not.toHaveBeenCalled();
     expect(listPlatformUsers).not.toHaveBeenCalled();
   });

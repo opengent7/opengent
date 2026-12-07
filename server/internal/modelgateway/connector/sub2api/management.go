@@ -17,22 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 )
 
-// 管理通道（plan §6.1.1、§6.4）。依据 0.2.16（01842576b3d5）的源码，inference 级别只用推理 Key 读它自己的数据：
-//
-//   - GET /v1/usage（routes/gateway.go，handler/gateway_handler.go 的 Usage）：两种模式。quota_limited（Key 设了总额度或
-//     速率限制）回 `mode, isValid, status, quota{limit,used,remaining,unit}, rate_limits[{window,limit,used,remaining,
-//     window_start,reset_at}], expires_at`；unrestricted 回订阅（`planName`, `remaining`, `subscription{daily/weekly/
-//     monthly_usage_usd, *_limit_usd, weekly_window_start, expires_at}`）或钱包余额（`planName`, `remaining`, `balance`）。
-//     两种模式都带 `usage{today,total}`（请求数、Token、cost 标准费用、actual_cost 倍率后扣除，另有 rpm / tpm）、
-//     `daily_usage`（`days` 1–90，默认 30，按 `timezone` 划分日期）与 `model_stats`（`start_date` / `end_date`，按后端时区，
-//     默认近 30 天；每项另有 account_cost 账号成本）。只取额度、窗口与用量数字；planName（分组名）、account_cost、rpm / tpm
-//     与其余字段丢弃。金额单位为美元。
-//   - GET /v1/sub2api/billing（gateway_key_billing.go 的 KeyBillingInfo）：`object=sub2api.key_billing`、`schema_version=1`，
-//     分组 / 用户 / 生效倍率与高峰时段；简单模式 404。
-//   - GET /api/v1/settings/public（无需认证，按 IP 限流）：只读 `data.version` 做版本门，不带任何凭据。
-
-// ManagementEndpoints 是 Sub2API 管理客户端的允许列表：推理 Key 可读的两个端点、公开设置（版本与对外地址），与 dedicated 级别的
-// 三个管理员只读端点（账户列表、分组、用量）。
 var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: "/v1/usage"},
 	{Method: http.MethodGet, Path: "/v1/sub2api/billing"},
@@ -42,11 +26,9 @@ var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: AdminUsagePath},
 }
 
-// maxUsageDays 是 /v1/usage 的 days 上限（handler/usage_handler.go 的 maxAPIKeyDailyUsageDays）。
+// Sub2API /v1/usage days 上限。
 const maxUsageDays = 90
 
-// backendVersion reads the version from the public settings (no credential). A failed read is an unknown
-// version (the read still returns, with the version_mismatch warning).
 func backendVersion(ctx context.Context, c *connector.ManagementClient, base *url.URL) string {
 	res, err := c.Do(ctx, base, connector.ManagementRequest{Method: http.MethodGet, Path: "/api/v1/settings/public"})
 	if err != nil {
@@ -89,7 +71,7 @@ func (u usageNumbers) figures() modelgateway.UsageFigures {
 	return f
 }
 
-// usageReply is the part of GET /v1/usage that OpenGent keeps.
+// 仅解码白名单字段（USD），丢弃 planName、account_cost、rpm/tpm。
 type usageReply struct {
 	Mode      string      `json:"mode"`
 	Status    string      `json:"status"`
@@ -147,7 +129,6 @@ func getUsage(ctx context.Context, c *connector.ManagementClient, t modelgateway
 	return out, backendVersion(ctx, c, t.BaseURL), nil
 }
 
-// readQuota reads the inference key's quota, rate windows, subscription limits or wallet balance (GET /v1/usage).
 func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error) {
 	// days=1: the reply always carries daily usage; the quota read needs none of it
 	u, version, err := getUsage(ctx, c, t, url.Values{"days": {"1"}})
@@ -178,7 +159,7 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 		q.Scope, q.Unlimited, q.Remaining = modelgateway.QuotaScopeBalance, false, modelgateway.Decimal(u.Balance.String())
 	default:
 		q.Scope = modelgateway.QuotaScopeSubscription
-		// -1: no daily / weekly / monthly limit is configured (calculateSubscriptionRemaining)
+		// Sub2API 返回 -1 表示未配置周期限额
 		if r := modelgateway.Decimal(u.Remaining.String()); r == "-1" || r == "" {
 			q.Unlimited = true
 		} else {
@@ -199,8 +180,7 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	return q, nil
 }
 
-// readUsage reads the inference key's usage: today / all-time totals, daily usage over the range (dates in UTC)
-// and per-model statistics over the range (dates in the backend's time zone) (GET /v1/usage).
+// Sub2API /v1/usage 的按日统计为 UTC 日期，按模型统计为后端本地时区。
 func readUsage(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendUsage, error) {
 	from, to := r.From.UTC().Format(time.DateOnly), r.To.UTC().Format(time.DateOnly)
 	// daily usage always ends today: ask for enough days to reach back to from, then keep [from, to]
@@ -239,7 +219,7 @@ func readUsage(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	return out, nil
 }
 
-// readPricing reads the inference key's billing multipliers (GET /v1/sub2api/billing).
+// Sub2API 简单模式下 /v1/sub2api/billing 返回 404。
 func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendPricing, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{
 		Method: http.MethodGet, Path: "/v1/sub2api/billing", Header: connector.BearerHeader(t.Credential),
@@ -317,39 +297,12 @@ func utc(t *time.Time) *time.Time {
 	return &v
 }
 
-// dedicated 级别（PR E.5）：Admin API Key（`x-api-key`，server/middleware/admin_auth.go 的 validateAdminAPIKey；不匹配或没有配置时
-// 401 `INVALID_ADMIN_KEY`）是整个后端的凭据，只在连接满足专属后端的隔离条件时由 Host 交给这些读取。所有 /api/v1/admin/* 经
-// AdminComplianceGuard：管理员未接受合规承诺时 423 `ADMIN_COMPLIANCE_ACK_REQUIRED`（backend_precondition）。回复包在
-// `{"code":0,"message":"success","data":…}` 中，分页数据为 `{items, total, page, page_size, pages}`。连接的 external_scope_ref 是该
-// 连接的推理 Key 所属分组的 ID：
-//
-//   - 级别探测：GET /api/v1/admin/groups/{id}（分组存在即确认凭据与范围；404 为分组不存在，身份为空），另读公开设置的 api_base_url
-//     作为后端身份。
-//   - accounts.read：GET /api/v1/admin/accounts?group=<分组>&lite=true（分页，page_size 最多 1000），只保留摘要后的 ID、脱敏名称、
-//     平台、类型、状态、可调度、限流 / 过载 / 临时不可调度的结束时间与过期时间；notes、credentials、credentials_status、extra、
-//     error_message、temp_unschedulable_reason、proxy、parent_email、custom_base_url 与额度设置丢弃。
-//   - routes.read：GET /api/v1/admin/groups/{id}——分组名、平台、状态、倍率与模型白名单（启用时）；描述、i18n、利润控制、model_pricing、
-//     模型路由与图片 / 视频价格丢弃。
-//   - usage.reconcile：GET /api/v1/admin/usage?group_id=<分组>（按时间倒序最近 100 条，start_date / end_date 按 timezone=UTC、
-//     request_id 筛选）。方案写的是按 api_key_id 筛选，但连接只有推理 Key 本身、不知道它在 Sub2API 中的 ID（/v1/usage 不返回），
-//     找 ID 需要列出分组的 Key（回复带 Key 原文），所以按连接的分组筛选——专属后端上分组只服务本租户。usage 的 request_id 是
-//     `client:<X-Client-Request-ID>`（gateway_usage_billing.go 的 resolveUsageBillingRequestID），返回时去掉前缀，与
-//     llm_attempts.backend_trace_id 相同；筛选时加上前缀。保留请求 ID、时间、模型、分组、Key ID、输入 / 输出 / 缓存 Token、
-//     total_cost（standard）与 actual_cost（actual）、服务该请求的账户（摘要）、耗时与是否流式；user_id、ip_address、user_agent、
-//     session_id、上游请求 ID、各分项费用与账户名丢弃。
-//   - 永远不可达：prompt-audit、settings（含 admin-api-key）、users（含余额）、ops、accounts 的写操作与凭据。
-
-// dedicated 级别的端点。
 const (
-	// AdminAccountsPath 是按连接分组读取账户摘要的管理员端点。
 	AdminAccountsPath = "/api/v1/admin/accounts"
-	// AdminGroupPath 是读取连接分组配置的管理员路径模板。
-	AdminGroupPath = "/api/v1/admin/groups/" + connector.IDSegment
-	// AdminUsagePath 是按连接分组读取用量及对账记录的管理员端点。
-	AdminUsagePath = "/api/v1/admin/usage"
+	AdminGroupPath    = "/api/v1/admin/groups/" + connector.IDSegment
+	AdminUsagePath    = "/api/v1/admin/usage"
 )
 
-// adminPageSize 是管理员分页读取的页大小（Sub2API 的 ParsePagination 最多 1000）。
 const adminPageSize = 100
 
 func adminHeader(cred modelgateway.Credential) http.Header {
@@ -360,14 +313,13 @@ func adminHeader(cred modelgateway.Credential) http.Header {
 	return h
 }
 
-// groupID is the connection's Sub2API group (external_scope_ref): a positive decimal ID.
 func groupID(t modelgateway.ManagementTarget) (string, bool) {
 	ref := strings.TrimSpace(t.ScopeRef)
 	n, err := strconv.ParseInt(ref, 10, 64)
 	return strconv.FormatInt(n, 10), err == nil && n > 0 && ref == strconv.FormatInt(n, 10)
 }
 
-// adminGet makes one admin read and returns the reply's data.
+// Sub2API 管理员未确认合规承诺时返回 423（backend_precondition）。
 func adminGet(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, path string, q url.Values) (json.RawMessage, int, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodGet, Path: path, Query: q, Header: adminHeader(t.Credential)})
 	if err != nil {
@@ -413,7 +365,6 @@ func readGroup(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	return g, nil
 }
 
-// publicAddress reads the backend's own public address (api_base_url in the public settings, no credential).
 func publicAddress(ctx context.Context, c *connector.ManagementClient, base *url.URL) string {
 	res, err := c.Do(ctx, base, connector.ManagementRequest{Method: http.MethodGet, Path: "/api/v1/settings/public"})
 	if err != nil {
@@ -430,9 +381,7 @@ func publicAddress(ctx context.Context, c *connector.ManagementClient, base *url
 	return modelgateway.CleanLabel(body.Data.APIBaseURL, 256)
 }
 
-// probeScope confirms the Admin API Key and the connection's group (GET /api/v1/admin/groups/{id}): the key is
-// the backend's global credential; a missing group answers an empty identity (the control plane records a
-// mismatch), not an error.
+// 分组不存在时返回空身份（由控制面记 mismatch）而非报错。
 func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.ScopeIdentity, error) {
 	if t.Tier != modelgateway.TierDedicated {
 		return modelgateway.ScopeIdentity{}, modelgateway.ErrUnsupported
@@ -451,8 +400,6 @@ func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgatew
 	return id, nil
 }
 
-// readRoutes reads the connection's group as the admin sees it (routes.read): name, platform, status, the
-// group multiplier and the model allowlist when enabled.
 func readRoutes(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendRoutes, error) {
 	g, err := readGroup(ctx, c, t)
 	if err != nil {
@@ -520,8 +467,6 @@ func accountStatus(a adminAccount, now time.Time) string {
 	return modelgateway.AccountStatusActive
 }
 
-// listAccounts reads the accounts of the connection's group (accounts.read), page by page up to
-// MaxBackendAccounts.
 func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendAccounts, error) {
 	id, ok := groupID(t)
 	if !ok {
@@ -572,10 +517,9 @@ func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgat
 	return out, nil
 }
 
-// clientRequestPrefix is the prefix Sub2API puts before the client request ID in its usage records.
 const clientRequestPrefix = "client:"
 
-// readRequests reads the latest usage records of the connection's group over the range (usage.reconcile).
+// 按 group_id 查询而非列举分组 Key（/v1/usage 不返 api_key_id，列举 Key 会暴露明文）。
 func readRequests(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendRequests, error) {
 	id, ok := groupID(t)
 	if !ok {
@@ -618,14 +562,12 @@ func readRequests(ctx context.Context, c *connector.ManagementClient, t modelgat
 	return out, nil
 }
 
-// usagePage is the part of a GET /api/v1/admin/usage page OpenGent keeps.
 type usagePage struct {
 	Total int64        `json:"total"`
 	Items []usageEntry `json:"items"`
 }
 
-// usageEntry is the allowlisted part of an admin usage record: user_id, ip_address, user_agent, session_id, the
-// upstream request ID, the itemized costs and the account object are never decoded.
+// 仅解码白名单字段，丢弃 user_id、ip、ua、session_id、上游请求 ID 与账号对象。
 type usageEntry struct {
 	RequestID           string      `json:"request_id"`
 	CreatedAt           time.Time   `json:"created_at"`
@@ -643,8 +585,6 @@ type usageEntry struct {
 	DurationMS          *int64      `json:"duration_ms"`
 }
 
-// request projects a usage record (the request ID without the client: prefix); one without a usable request
-// ID or time is skipped.
 func (it usageEntry) request() (modelgateway.UsageRequest, bool) {
 	rid := modelgateway.CleanTraceID(strings.TrimPrefix(it.RequestID, clientRequestPrefix))
 	if rid == "" || it.CreatedAt.IsZero() {
@@ -674,13 +614,8 @@ func (it usageEntry) request() (modelgateway.UsageRequest, bool) {
 	return req, true
 }
 
-// reconcilePageSize 是对账读取管理员用量的页大小（Sub2API 的 ParsePagination 最多 1000）。
 const reconcilePageSize = 200
 
-// readReconciliation reads every usage record of the connection's group in [Since, Until) for the
-// reconciliation report (usage.reconcile, PR E.6): GET /api/v1/admin/usage?group_id=…, UTC dates covering the
-// range (the records outside it are dropped), newest first, page by page up to MaxReconcileRequests records,
-// de-duplicated by request ID.
 func readReconciliation(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
 	id, ok := groupID(t)
 	if !ok {
@@ -721,7 +656,7 @@ func readReconciliation(ctx context.Context, c *connector.ManagementClient, t mo
 	return out, nil
 }
 
-// neverReachable are admin paths that must never be in the allowlist (tests assert it).
+// 严禁进入白名单的管理路径，由测试断言。
 var neverReachable = []connector.Endpoint{
 	{Method: http.MethodGet, Path: "/api/v1/admin/settings"},
 	{Method: http.MethodGet, Path: "/api/v1/admin/settings/admin-api-key"},
@@ -737,5 +672,4 @@ var neverReachable = []connector.Endpoint{
 	{Method: http.MethodGet, Path: "/api/v1/admin/groups/x"},
 }
 
-// NeverReachable 返回永远不可达的管理端点（测试断言它们不在允许列表中）。
 func NeverReachable() []connector.Endpoint { return slices.Clone(neverReachable) }

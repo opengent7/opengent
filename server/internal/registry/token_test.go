@@ -44,7 +44,6 @@ func TestSignerIssue(t *testing.T) {
 	if c.Subject != "robot" || len(c.Access) != 1 || c.Access[0].Name != "opengent/t-x/a" || c.ID == "" {
 		t.Fatalf("claims: %+v", c)
 	}
-	// 头部的 x5c 是签名证书本身，仓库据此以 rootcertbundle 校验。
 	parsed, _, err := jwt.NewParser().ParseUnverified(tok, &Claims{})
 	if err != nil {
 		t.Fatal(err)
@@ -60,12 +59,10 @@ func TestSignerIssue(t *testing.T) {
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
 		t.Fatalf("self-signed chain: %v", err)
 	}
-	// 空权限仍是合法令牌（access 为 []，不是 null）。
 	tok, _, _ = s.Issue("robot", nil, time.Minute)
 	if !strings.Contains(decodePayload(t, tok), `"access":[]`) {
 		t.Fatal("nil access must encode as []")
 	}
-	// 过期后校验失败。
 	later, _ := NewSigner(keyPEM, certPEM, "opengent", "opengent-registry", fixedClock{now.Add(11 * time.Minute)})
 	tok, _, _ = s.Issue("robot", access, 10*time.Minute)
 	if _, err := later.Verify(tok); err == nil {

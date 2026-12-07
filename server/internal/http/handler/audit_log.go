@@ -7,13 +7,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// AuditLogService 是审计查询接口依赖的用例。
 type AuditLogService interface {
 	List(ctx context.Context, f service.AuditLogFilter, pageSize int, pageToken string) (*service.AuditLogPage, error)
 	ListPlatform(ctx context.Context, f service.AuditLogFilter, pageSize int, pageToken string) (*service.AuditLogPage, error)
 }
 
-// ListAuditLogs 返回当前租户的审计日志。
 func (a *API) ListAuditLogs(ctx context.Context, req gen.ListAuditLogsRequestObject) (gen.ListAuditLogsResponseObject, error) {
 	p := req.Params
 	f := service.AuditLogFilter{
@@ -27,7 +25,6 @@ func (a *API) ListAuditLogs(ctx context.Context, req gen.ListAuditLogsRequestObj
 	return gen.ListAuditLogs200JSONResponse(auditLogListDTO(page)), nil
 }
 
-// ListPlatformAuditLogs 跨租户返回审计日志（超级管理员）。
 func (a *API) ListPlatformAuditLogs(ctx context.Context, req gen.ListPlatformAuditLogsRequestObject) (gen.ListPlatformAuditLogsResponseObject, error) {
 	p := req.Params
 	f := service.AuditLogFilter{

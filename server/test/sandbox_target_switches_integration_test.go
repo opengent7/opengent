@@ -1,7 +1,5 @@
 //go:build integration
 
-// 沙箱目标的管理员开关（D-083；用户待确认第 99、119 / 126、121 / 130 / 143、129、140 项）：平台提供哪些驱动（超级管理员），
-// 以及目标创建后可以修改的设置（严格账号校验、自定义镜像、Vercel 的快照保留与资源配比）。每个开关的两种取值都覆盖。
 package test
 
 import (
@@ -26,7 +24,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// accountWarningDriver 的凭据校验总是带一个"无法确认账号条件"的提示（AccountChecker），模拟 Daytona 读不到网络分级。
 type accountWarningDriver struct{ fakeSandboxDriver }
 
 func (accountWarningDriver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
@@ -41,7 +38,6 @@ func (accountWarningDriver) AccountWarnings() map[string]string {
 	return map[string]string{"daytona_network_tier_unknown": "the network tier could not be read"}
 }
 
-// auditParams 返回租户中最近一条 action 审计的参数。
 func auditParams(t *testing.T, tenantID, action string) map[string]any {
 	t.Helper()
 	ctx := context.Background()
@@ -59,8 +55,6 @@ func auditParams(t *testing.T, tenantID, action string) map[string]any {
 	return out
 }
 
-// TestSandboxDriverOfferingSwitch 覆盖第 119 / 126 项：默认提供全部已注册的驱动；超级管理员隐藏的驱动不出现在驱动列表中、
-// 不能新建目标（driver_not_offered），已有目标照常（driver_offered=false）；只有超级管理员能读写，写审计，取值校验。
 func TestSandboxDriverOfferingSwitch(t *testing.T) {
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
@@ -88,7 +82,6 @@ func TestSandboxDriverOfferingSwitch(t *testing.T) {
 		}}, bearer(w.adminA), h)
 	}
 
-	// 默认：全部提供。
 	r := c.do(http.MethodGet, "/platform/sandbox-driver-settings", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if len(r.body["hidden_drivers"].([]any)) != 0 || len(r.body["registered_drivers"].([]any)) != 4 {
@@ -104,7 +97,6 @@ func TestSandboxDriverOfferingSwitch(t *testing.T) {
 		t.Fatalf("offered: %v", r.body)
 	}
 
-	// 权限与校验。
 	expect(t, c.do(http.MethodGet, "/platform/sandbox-driver-settings", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPut, "/platform/sandbox-driver-settings", map[string]any{"hidden_drivers": []string{}}, bearer(w.adminA)),
 		http.StatusForbidden, "PERMISSION_DENIED")
@@ -113,7 +105,6 @@ func TestSandboxDriverOfferingSwitch(t *testing.T) {
 	expect(t, c.do(http.MethodPut, "/platform/sandbox-driver-settings", map[string]any{"hidden_drivers": []string{"docker"}}, bearer(w.super)),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 隐藏 e2b（与未注册的 vercel）。
 	r = c.do(http.MethodPut, "/platform/sandbox-driver-settings", map[string]any{"hidden_drivers": []string{"vercel", "e2b"}}, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if got := anyStrings(r.body["hidden_drivers"]); !slices.Equal(got, []string{"e2b", "vercel"}) {
@@ -130,7 +121,6 @@ func TestSandboxDriverOfferingSwitch(t *testing.T) {
 	if d := r.body["error"].(map[string]any)["details"].(map[string]any); d["reason"] != "driver_not_offered" || d["field"] != "sandbox.driver" {
 		t.Fatalf("details: %v", r.body)
 	}
-	// 已有目标照常可读、可校验凭据。
 	tv := c.do(http.MethodGet, "/targets/"+existing, nil, bearer(w.adminA), h)
 	expect(t, tv, http.StatusOK, "")
 	if tv.body["sandbox"].(map[string]any)["driver_offered"] != false {
@@ -141,13 +131,10 @@ func TestSandboxDriverOfferingSwitch(t *testing.T) {
 		t.Fatalf("an existing target of a hidden driver keeps working: %s", got)
 	}
 
-	// 恢复提供。
 	expect(t, c.do(http.MethodPut, "/platform/sandbox-driver-settings", map[string]any{"hidden_drivers": []string{}}, bearer(w.super)), http.StatusOK, "")
 	expect(t, e2b("again"), http.StatusCreated, "")
 }
 
-// TestSandboxTargetSettingsAPI 覆盖目标设置的接口：创建时的默认值与指定值；严格账号校验两种取值下的目标状态（第 121 / 130 /
-// 143 项，修改后立即按最近一次校验结果重新判断）；Vercel 专有的项在其他驱动上被拒绝；修改写审计；成员 403、跨租户 404。
 func TestSandboxTargetSettingsAPI(t *testing.T) {
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
@@ -184,7 +171,6 @@ func TestSandboxTargetSettingsAPI(t *testing.T) {
 		t.Fatalf("created with settings: %v", s)
 	}
 
-	// 默认（不严格）：账号提示不影响 ready。
 	r = c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if chk := r.body["check"].(map[string]any); chk["ok"] != true || !slices.Contains(anyStrings(chk["warnings"]), "daytona_network_tier_unknown") {
@@ -199,7 +185,6 @@ func TestSandboxTargetSettingsAPI(t *testing.T) {
 		t.Fatalf("status: %s", st)
 	}
 
-	// 开启严格校验：立即 not_ready，原因代码为提示代码。
 	r = c.do(http.MethodPatch, "/targets/"+target, map[string]any{"sandbox_settings": map[string]any{"strict_account_checks": true}}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if r.str("status") != "not_ready" || settingsOf(r)["custom_images"] != true {
@@ -215,7 +200,6 @@ func TestSandboxTargetSettingsAPI(t *testing.T) {
 		p["previous_sandbox_settings"].(map[string]any)["strict_account_checks"] != false || p["healthy"] != false {
 		t.Fatalf("audit: %v", p)
 	}
-	// 重新校验仍按严格判断；凭据摘要同样显示失败原因。
 	r = c.do(http.MethodPost, "/targets/"+target+"/sandbox-credential:verify", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if r.body["check"].(map[string]any)["ok"] != false {
@@ -226,14 +210,12 @@ func TestSandboxTargetSettingsAPI(t *testing.T) {
 		t.Fatalf("credential under strict checks: %v", r.body)
 	}
 
-	// 关闭：立即恢复 ready（保存的是驱动的原始结果）。
 	r = c.do(http.MethodPatch, "/targets/"+target, map[string]any{"sandbox_settings": map[string]any{"strict_account_checks": false}}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if st, chk := status(); st != "ready" || chk["ok"] != true {
 		t.Fatalf("strict off: %s %v", st, chk)
 	}
 
-	// Vercel 专有的项、非沙箱目标、成员、跨租户。
 	r = c.do(http.MethodPatch, "/targets/"+target, map[string]any{"sandbox_settings": map[string]any{"resource_shape": "reject"}}, bearer(w.adminA), h)
 	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
 	if r.body["error"].(map[string]any)["details"].(map[string]any)["field"] != "sandbox_settings" {
@@ -252,9 +234,6 @@ func TestSandboxTargetSettingsAPI(t *testing.T) {
 	}
 }
 
-// TestVercelTargetSwitches 在 Vercel 替身上覆盖第 99、129、130、140 项：快照保留份数与过期时间按设置创建、修改后下一次唤醒
-// 改为新设置；规格不符合固定配比时 reject 不调度（NO_CAPACITY）、round_up 向上取整；读不到套餐时严格校验让目标 not_ready；
-// 关闭自定义镜像后指定目标创建被拒绝、调度也不选择它，重新开启后正常运行。
 func TestVercelTargetSwitches(t *testing.T) {
 	p := startCustomImagePlatform(t, func(cfg *config.Server) {
 		cfg.Tunnel.EnrollPublicAddr, cfg.Tunnel.HubPublicAddr = "platform.opengent.test:8443", "platform.opengent.test:8444"
@@ -297,7 +276,6 @@ func TestVercelTargetSwitches(t *testing.T) {
 		return r
 	}
 
-	// 第 130 项：读不到套餐时默认只提示；严格校验时 not_ready（vercel_plan_unknown），关闭后恢复。
 	f.Plan = ""
 	r = c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": f.Token}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
@@ -330,7 +308,6 @@ func TestVercelTargetSwitches(t *testing.T) {
 		eventually(t, "instance purged", func() bool { return p.instance(w.adminA, id).status == http.StatusNotFound })
 	}
 
-	// 第 99 项：按设置创建（保留 3 份、7 天过期）；改回默认后下一次唤醒改为永不过期、1 份。
 	id := create("retention", nil)
 	require.Equal(t, target, p.waitState(t, id, "running").str("target_id"))
 	week := (7 * 24 * time.Hour).Milliseconds()
@@ -348,7 +325,6 @@ func TestVercelTargetSwitches(t *testing.T) {
 	require.Equal(t, int64(0), sb.SnapshotExpiration)
 	purge(id)
 
-	// 第 129 项：1 vCPU / 6 GiB 的规格。reject 时不调度（NO_CAPACITY，写明会取整成的资源）；round_up 时取整为 4 vCPU / 8 GB。
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE instance_classes SET memory_bytes = $2 WHERE tenant_id = $1 AND key = 'small-1c2g'`, w.tenantA, int64(6<<30))
 		return err
@@ -371,7 +347,6 @@ func TestVercelTargetSwitches(t *testing.T) {
 	}
 	purge(id)
 
-	// 第 140 项：关闭自定义镜像后，指定目标创建被拒绝，调度也不选择它；重新开启后正常运行。
 	ref := p.reg.push(t, tenantRepo(t, w.tenantA, "tools"))
 	img, _ := p.seedImage(t, "tools", ref, rtID)
 	r = patch(map[string]any{"custom_images": false})

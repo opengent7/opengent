@@ -37,7 +37,6 @@ func TestContinuationCallerID(t *testing.T) {
 	}
 }
 
-// TestBoundMember：只取快照序号与连接都相同、仍可用的成员，只带绑定的账户；成员被过滤掉、账户不可用或外部连接带账户时不可用。
 func TestBoundMember(t *testing.T) {
 	base, _ := url.Parse("https://api.example.com")
 	price := &gateway.ModelPriceSnapshot{CatalogEntryID: "mce_2"}
@@ -47,7 +46,6 @@ func TestBoundMember(t *testing.T) {
 			{ProviderID: "mgw_a", Accounts: []string{"mga_1", "mga_2"}},
 			{ProviderID: "mgw_x", ConnectionCredential: true},
 		},
-		// snapshot member 1 was filtered out (disabled), so the second usable member is snapshot member 2
 		MemberIndexes: []int{0, 2},
 		BaseURLs:      map[string]*url.URL{"mgw_a": base, "mgw_x": base},
 		Prices:        []*gateway.ModelPriceSnapshot{nil, price},
@@ -84,7 +82,6 @@ func TestBoundMember(t *testing.T) {
 		t.Fatalf("price of the bound member: %+v", out.Prices)
 	}
 
-	// Regression (Phase 4 P0-1 / P1-2): boundMember must preserve tenant declarative policies and ModelSlug on continuations.
 	rt.ModelSlug = "claude-sonnet-4-5"
 	rt.Policies = []domain.ModelGatewayPolicy{{
 		ID:      "mgpol_1",

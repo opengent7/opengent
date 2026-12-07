@@ -27,22 +27,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// FieldOwner 是 server-side apply 的字段管理者。
 const FieldOwner = "opengent"
 
-// BootstrapFieldOwner 是引导 Secret 内容的字段管理者。它与 FieldOwner 分开：旧版本的调和器以 FieldOwner apply 不带内容的
-// 引导 Secret 时（新旧组件混跑），不会删除写入方以这个管理者写入的引导变量。
+// 与 FieldOwner 分离，防混部旧调和器以 FieldOwner apply 空内容 Secret 时清掉引导变量。
 const BootstrapFieldOwner = "opengent-bootstrap"
 
-// pendingRequeue 是阶段未定时的兜底重查间隔；正常情况下由 StatefulSet / Pod 的变化事件触发调和。
 const pendingRequeue = 5 * time.Second
 
-// Reconciler 把 AgentInstance 调和为实例资源并回写阶段（plan-execution-runtime.md 第 3 节）。Operator（模式 A）与
-// 控制面（模式 B）共用；它只依赖 client.Client。
 type Reconciler struct {
-	Client client.Client
-	Reader client.Reader
-	// ScheduleTimeout 是实例 Pod 无法调度时等待的时间；为 0 时使用 DefaultScheduleTimeout。
+	Client          client.Client
+	Reader          client.Reader
 	ScheduleTimeout time.Duration
 }
 
@@ -53,8 +47,6 @@ func (r *Reconciler) reader() client.Reader {
 	return r.Client
 }
 
-// SetupWithManager 注册控制器：监听 AgentInstance、它拥有的 StatefulSet，以及实例 Pod（Pod 归 StatefulSet 所有，按
-// 实例标签映射回 AgentInstance）。
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("agentinstance").
@@ -75,7 +67,6 @@ func podToInstance(_ context.Context, o client.Object) []reconcile.Request {
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: o.GetNamespace(), Name: name}}}
 }
 
-// Reconcile 应用渲染结果并更新阶段。删除中的 AgentInstance 不再应用资源，由属主引用级联删除。
 func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 	ai := &v1alpha1.AgentInstance{}
 	if err := r.Client.Get(ctx, req.NamespacedName, ai); err != nil {
@@ -84,8 +75,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	if !ai.DeletionTimestamp.IsZero() {
 		return reconcile.Result{}, nil
 	}
-	// 一旦当前尝试已因调度等待超时进入终态 Failed（unschedulable），在新的 AttemptID 下发或 Spec.Running 置为 false 之前
-	// 在任何可能改写状态的资源操作（如引导 Secret 403）之前直接锁存该终态，防止覆盖撤回依据或因容量恢复回刷为 Running。
+	// 调度超时终态须在任何资源操作前锁存，防被后续 403 或容量恢复覆盖撤回依据。
 	if ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseFailed &&
 		ai.Status.ObservedAttemptID == ai.Spec.AttemptID && strings.HasPrefix(ai.Status.Message, MessageUnschedulable) {
 		return reconcile.Result{}, nil
@@ -93,10 +83,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	sts, err := r.applyResources(ctx, ai)
 	if err != nil {
 		if errors.Is(err, ErrAttemptSuperseded) {
-			return reconcile.Result{}, nil // 已被同一操作的更新尝试接管，随后的事件会按新版本调和
+			return reconcile.Result{}, nil
 		}
 		if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
-			// 规格无法应用（例如缩小卷、配额拒绝）：重试不会成功，回报失败让控制面处理。
+			// 永久规格错误（如缩卷、配额拒绝）不再重试，直接回报失败。
 			return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, err.Error())
 		}
 		return reconcile.Result{}, err
@@ -122,7 +112,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	return reconcile.Result{}, nil
 }
 
-// applyResources 以 server-side apply 应用实例资源（属主为 AgentInstance），返回 apply 响应中的 StatefulSet。
 func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInstance) (*appsv1.StatefulSet, error) {
 	res, err := RenderInstance(ai)
 	if err != nil {
@@ -146,11 +135,8 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 	return res.StatefulSet, nil
 }
 
-// bootstrapSecret 让引导 Secret 归 AgentInstance 所有（随实例级联删除）。写入方在 AgentInstance 存在之前写入 Secret，
-// 不知道它的 UID，因此由调和器补上属主引用：用 merge patch 只改 ownerReferences，不涉及 Secret 的内容，也不需要读取权限。
-//
-// 兼容旧版本的写入方（一个版本）：AgentInstance 仍带 spec.bootstrapEnv 时，先把它写入 Secret，再从 AgentInstance 中清除，
-// 令牌不再留在自定义资源里。
+// 仅以 MergePatch 补 ownerReferences（不涉及 Data 且无需 Secret 读权限）。
+// N-1 兼容：若 CR 仍带 spec.bootstrapEnv，先迁入 Secret 再从 CR 清除。
 func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInstance, name string, owner metav1.OwnerReference) error {
 	if len(ai.Spec.BootstrapEnv) > 0 {
 		expectedUID := ai.UID
@@ -179,8 +165,7 @@ func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInst
 			}
 			return fmt.Errorf("apply bootstrap secret %s: %w", name, err)
 		}
-		// bootstrapSecretName 在 CRD 早于本版本时被裁剪，不影响引用（为空即约定的名字）；清理时携带当前 ai.ResourceVersion 乐观锁，
-		// 避免滞后调和覆盖并发产生的新规格或新尝试。
+		// 清理旧 spec.bootstrapEnv 时须带 ai.ResourceVersion 乐观锁，防滞后调和覆盖新尝试。
 		clearEnv := func(secretRef string) error {
 			base := ai.DeepCopy()
 			updated := ai.DeepCopy()
@@ -220,7 +205,6 @@ func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInst
 	return nil
 }
 
-// setStatus 在阶段变化时更新状态；阶段是期望状态的最终结果时记录对应的尝试。
 func (r *Reconciler) setStatus(ctx context.Context, ai *v1alpha1.AgentInstance, phase, msg string) error {
 	next := ai.Status.DeepCopy()
 	next.Phase, next.Message = phase, msg
@@ -239,19 +223,17 @@ func (r *Reconciler) setStatus(ctx context.Context, ai *v1alpha1.AgentInstance, 
 	ai.Status = *next
 	if err := r.Client.Status().Update(ctx, ai); err != nil {
 		if apierrors.IsConflict(err) {
-			return nil // 已有更新的版本，随后的事件会再次调和
+			return nil
 		}
 		return fmt.Errorf("update status of %s: %w", ai.Name, err)
 	}
 	return nil
 }
 
-// Apply 以 server-side apply 应用一个渲染出的对象，并把服务端返回的结果写回 obj。对象必须带 TypeMeta。
 func Apply(ctx context.Context, c client.Client, obj client.Object) error {
 	return ApplyAs(ctx, c, obj, FieldOwner)
 }
 
-// ApplyAs 与 Apply 相同，但以 owner 作为字段管理者。
 func ApplyAs(ctx context.Context, c client.Client, obj client.Object, owner string) error {
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
 	if err != nil {

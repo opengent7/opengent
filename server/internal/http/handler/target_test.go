@@ -11,8 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// TestK8sCredentialWarnings：凭据告警按 Accept-Language 本地化（第 86 项），原文放在 detail；未登记文案的代码沿用原文；
-// 没有告警时为空数组而不是 null。
 func TestK8sCredentialWarnings(t *testing.T) {
 	a := &API{}
 	view := &service.K8sCredentialView{Kind: "token", Check: k8s.CheckResult{
@@ -27,7 +25,7 @@ func TestK8sCredentialWarnings(t *testing.T) {
 	}{
 		{"en-US,en;q=0.9", "Re-apply"},
 		{"zh-CN", "重新获取并执行"},
-		{"", "重新获取并执行"}, // 默认 zh-CN
+		{"", "重新获取并执行"},
 	} {
 		ctx := clientinfo.With(context.Background(), clientinfo.Info{AcceptLanguage: tc.lang})
 		got := a.k8sCredentialDTO(ctx, view).Check.Warnings

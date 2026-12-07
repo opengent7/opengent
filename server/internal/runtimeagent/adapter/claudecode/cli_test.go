@@ -1,6 +1,6 @@
 //go:build agentcli
 
-// 用真实的 claude 命令验证插件安装（需要本机安装 Claude Code；go test -tags=agentcli）。HOME 指向临时目录，不影响本机配置。
+// 手动集成测试：go test -tags=agentcli（需本机 claude，隔离 HOME）。
 package claudecode
 
 import (
@@ -63,7 +63,6 @@ func TestRealClaudeCLI(t *testing.T) {
 	check("")
 }
 
-// installedPlugins 读取 Claude Code 记录的已安装插件。
 func installedPlugins(e capsync.Env) map[string]any {
 	b, err := os.ReadFile(e.Path(".claude/plugins/installed_plugins.json"))
 	if err != nil {

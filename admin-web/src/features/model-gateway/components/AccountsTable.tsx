@@ -22,10 +22,6 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type AccountsTableProps = { tenant: string; provider: GatewayProvider };
 
-/**
- * 供应商配置的账户。自有类型在这里添加上游 API Key（只写不读，保存后只显示末 4 位，可轮换）；外部连接的账户由外部
- * 平台同步，这里只读。
- */
 export function AccountsTable({ tenant, provider }: AccountsTableProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();

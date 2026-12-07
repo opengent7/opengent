@@ -12,15 +12,12 @@ import (
 	"testing"
 )
 
-// fakePlatform 模拟三个开放平台的接口，按测试用例返回不同的用户信息。
 type fakePlatform struct {
-	t *testing.T
-	// email 为空时模拟应用没有邮箱权限。
+	t                               *testing.T
 	email, bizMail, userTicketEmail string
 	userTicket                      string
-	// badSecret 模拟凭据错误。
-	badSecret bool
-	got       map[string]map[string]string
+	badSecret                       bool
+	got                             map[string]map[string]string
 }
 
 func (f *fakePlatform) record(name string, v map[string]string) {
@@ -42,7 +39,6 @@ func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	q := r.URL.Query()
 	switch r.URL.Path {
-	// 飞书
 	case "/open-apis/authen/v2/oauth/token":
 		b := f.body(r)
 		f.record("feishu_token", b)
@@ -65,7 +61,6 @@ func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(map[string]any{"code": 0, "app_access_token": "a"})
-	// 钉钉
 	case "/v1.0/oauth2/userAccessToken":
 		b := f.body(r)
 		f.record("dingtalk_token", b)
@@ -88,7 +83,6 @@ func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(map[string]any{"accessToken": "app"})
-	// 企业微信
 	case "/cgi-bin/gettoken":
 		if q.Get("corpsecret") != "secret" || q.Get("corpid") != "ww_corp" {
 			reply(map[string]any{"errcode": 40001, "errmsg": "invalid credential"})
@@ -214,7 +208,6 @@ func TestExchange(t *testing.T) {
 			nil,
 		},
 		{"wecom no email", WeCom, fakePlatform{}, Identity{}, ErrNoEmail},
-		// snsapi_privateinfo 回调带 user_ticket，但成员未授权邮箱或未设置邮箱：仍然失败。
 		{"wecom privateinfo without email", WeCom, fakePlatform{userTicket: "tkt"}, Identity{}, ErrNoEmail},
 	}
 	for _, tc := range cases {
@@ -255,7 +248,6 @@ func TestWeComInAppAuthURL(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got, v)
 		}
 	}
-	// 参数按文档顺序排列。
 	var keys []string
 	for _, kv := range strings.Split(u.RawQuery, "&") {
 		keys = append(keys, strings.SplitN(kv, "=", 2)[0])
@@ -270,7 +262,7 @@ func TestInAppClient(t *testing.T) {
 	cases := map[string]bool{
 		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 wxwork/4.1.20 MicroMessenger/7.0.1 Language/zh": true,
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/81.0 Safari/537.36 wxwork/4.1.22 (MicroMessenger/6.2) WindowsWechat":  true,
-		"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36 MicroMessenger/8.0.47":                                                   false, // 个人微信
+		"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36 MicroMessenger/8.0.47":                                                   false,
 		"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15":                                                               false,
 		"": false,
 	}
@@ -325,8 +317,6 @@ func TestCheckCredentials(t *testing.T) {
 	}
 }
 
-// TestTransportErrorsOmitQuery 覆盖密钥红线（AGENTS.md §3.6）：连接失败时错误文本不得带查询串中的应用密钥（企业微信 gettoken
-// 的 corpsecret 在查询串中；SSO 连接测试会把该错误写入日志）。
 func TestTransportErrorsOmitQuery(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	unreachable := srv.URL

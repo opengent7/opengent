@@ -29,10 +29,6 @@ type EgressConfirmDialogProps = {
   onClose: () => void;
 };
 
-/**
- * 远程域名确认（需求文档 §9.8、§8.6.7，S3）：列出条目访问的域名及其在白名单中的状态，管理员勾选确认后才加入出站白名单；
- * 项目管理员确认时为每个域名提交放行申请。
- */
 export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressConfirmDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery({

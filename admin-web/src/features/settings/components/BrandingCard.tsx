@@ -18,10 +18,6 @@ type Tenant = components["schemas"]["Tenant"];
 type Branding = components["schemas"]["Branding"];
 type BrandingCardProps = { tenant: Tenant };
 
-/**
- * 品牌（需求文档 §10.2.13、§10.4）：显示名、主色、浅色 / 深色 Logo。主色在浅色与深色背景上分别检查对比度，不足时提示
- * 该模式下会回退到默认强调色。
- */
 export function BrandingCard({ tenant }: BrandingCardProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [b, setB] = useState<Branding>(tenant.branding);

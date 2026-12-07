@@ -9,7 +9,6 @@ import (
 )
 
 func TestValidateBrandImage(t *testing.T) {
-	// 1×1 PNG。
 	tinyPNG, err := base64.StdEncoding.DecodeString(
 		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==",
 	)
@@ -19,7 +18,6 @@ func TestValidateBrandImage(t *testing.T) {
 	atLimit := make([]byte, domain.MaxBrandImageBytes)
 	copy(atLimit, tinyPNG)
 	overLimit := append(append([]byte{}, atLimit...), 0)
-	// 校验保持 MIME 嗅探语义，不额外要求解码整张图片。
 	jpegHeader := []byte("\xff\xd8\xff")
 	webpHeader := []byte("RIFF\x00\x00\x00\x00WEBPVP8 ")
 	for _, tc := range []struct {

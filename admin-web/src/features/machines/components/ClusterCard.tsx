@@ -17,10 +17,6 @@ type ClusterInfo = components["schemas"]["ClusterInfo"];
 
 type ClusterCardProps = { cluster: ClusterInfo };
 
-/**
- * K8s / K3s 机器的集群信息（M2 K5）：Operator 上报的版本、节点、StorageClass 与 RuntimeClass。集群作为一个节点接入，
- * 总容量为就绪节点可分配资源之和；成员节点快照完整时调度器同时校验同架构就绪成员的单节点剩余容量。
- */
 export function ClusterCard({ cluster }: ClusterCardProps) {
   const { t } = useTranslation("machines");
   const nodes = cluster.nodes ?? [];

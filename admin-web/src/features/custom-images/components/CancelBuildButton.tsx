@@ -20,10 +20,6 @@ type CancelBuildButtonProps = {
   variant?: "outline" | "ghost";
 };
 
-/**
- * 取消构建（二次确认）：排队中的构建立即取消；进行中的构建由构建机终止并清理，回报后（或 2 分钟宽限期后）才变为
- * cancelled，期间状态保持进行中。只对进行中的构建显示。
- */
 export function CancelBuildButton({
   tenant,
   build,

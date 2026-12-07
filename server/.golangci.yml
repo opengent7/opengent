@@ -15,6 +15,13 @@ linters:
     - forbidigo
     - containedctx
   settings:
+    revive:
+      enable-default-rules: true
+      rules:
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
     # 配置集中在 config 包读取（AGENTS.md §3.7），因此也出现在生成的配置参考中；os.Environ 传给子进程不在此列。
     forbidigo:
       analyze-types: true

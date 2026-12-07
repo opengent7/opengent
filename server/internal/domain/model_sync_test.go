@@ -10,9 +10,9 @@ func TestPlanModelSync(t *testing.T) {
 	entries := []ModelSyncEntry{
 		{ID: "mce_a", BackendModel: "model-a", Enabled: true},
 		{ID: "mce_b", BackendModel: "model-b", Enabled: true},
-		{ID: "mce_b2", BackendModel: "model-b", Enabled: true},                                                 // 同一后端模型的另一条路由
-		{ID: "mce_c", BackendModel: "model-c", Enabled: false},                                                 // 手工停用
-		{ID: "mce_d", BackendModel: "model-d", Enabled: false, DisabledReason: CatalogDisabledUpstreamMissing}, // 曾被自动停用
+		{ID: "mce_b2", BackendModel: "model-b", Enabled: true},
+		{ID: "mce_c", BackendModel: "model-c", Enabled: false},
+		{ID: "mce_d", BackendModel: "model-d", Enabled: false, DisabledReason: CatalogDisabledUpstreamMissing},
 	}
 	cases := []struct {
 		name       string

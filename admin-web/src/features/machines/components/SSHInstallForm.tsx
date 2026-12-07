@@ -39,7 +39,6 @@ type SSHInstallFormProps = {
   onBusyChange?: (busy: boolean) => void;
 };
 
-/** SSH 凭据只用于提交安装请求；安装进度与输出保存在租户隔离的查询缓存中。 */
 export function SSHInstallForm({
   tenant,
   targetId,

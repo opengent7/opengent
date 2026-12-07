@@ -43,17 +43,14 @@ func TestSignRelayHasOnlyURIIdentity(t *testing.T) {
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: ca.Pool(), CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
 		t.Fatalf("relay certificate must chain to the platform CA for server auth: %v", err)
 	}
-	// 反向：按 tunnel.server_name 做主机名校验时不通过，冒充不了平台的注册服务、Hub 与代换端点。
 	for _, host := range []string{"tunnel.example.com", "relay.example.com", "hk-1", "opengent relay hk-1"} {
 		if _, err := cert.Verify(x509.VerifyOptions{Roots: ca.Pool(), CurrentTime: now, DNSName: host}); err == nil {
 			t.Fatalf("relay certificate must not verify for host %q", host)
 		}
 	}
-	// 反向：没有 ClientAuth，任何要求客户端证书的 mTLS 服务端都在链校验阶段拒绝它。
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: ca.Pool(), CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err == nil {
 		t.Fatal("relay certificate must not be usable as a client certificate")
 	}
-	// 反向：其他身份解析都不接受中继证书。
 	if _, err := PlatformNameFromCertificate(cert); err == nil {
 		t.Fatal("relay certificate must not be a platform component certificate")
 	}

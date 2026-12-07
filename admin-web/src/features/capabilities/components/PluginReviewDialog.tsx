@@ -35,10 +35,6 @@ type PluginReviewDialogProps = {
   onClose: () => void;
 };
 
-/**
- * 插件审查（需求文档 §9.8）：展示清单中的命令、子 Agent、钩子及其命令、Skill、MCP Server、需要的环境变量与远程域名；
- * 为环境变量选择租户级密钥，勾选要放行的域名后发布。未确认的域名不会放行。
- */
 export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginReviewDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const secrets = useQuery(secretsQuery(tenant, { scope: "tenant" }));

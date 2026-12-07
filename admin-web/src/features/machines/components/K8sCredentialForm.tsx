@@ -29,10 +29,6 @@ type K8sCredentialFormProps = {
   onSaved?: (c: Credential) => void;
 };
 
-/**
- * K8s API 直连凭据（需求文档 §8.3.1 模式 B、§10.2.2）：先在集群中执行最小权限 RBAC 清单，再填写 kubeconfig 或
- * API Server + CA + Token。保存后立即校验，逐项列出缺少的权限。凭据只写不读。
- */
 export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFormProps) {
   const { t } = useTranslation(["machines", "common"]);
   const rbac = useQuery({
@@ -204,7 +200,6 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
   );
 }
 
-/** 在线轮换被拒绝时（当前凭据健康而新凭据未通过校验）错误详情中带有新凭据的校验结果。 */
 function rejectedCheck(err: unknown): Check | null {
   if (!isApiError(err, "INVALID_ARGUMENT")) return null;
   const details = err.details as { field?: string; check?: Check } | undefined;
@@ -213,7 +208,6 @@ function rejectedCheck(err: unknown): Check | null {
 
 type K8sCheckResultProps = { check: Check };
 
-/** 凭据校验结果：连通性与版本、逐项缺少的权限、StorageClass 与 RuntimeClass，以及不影响健康的告警。 */
 export function K8sCheckResult({ check }: K8sCheckResultProps) {
   return (
     <div className="flex flex-col gap-3">
@@ -279,10 +273,6 @@ function isKnownWarning(code: string): code is KnownWarning {
   return (KNOWN_WARNINGS as readonly string[]).includes(code);
 }
 
-/**
- * 不影响凭据健康的告警（例如隧道组件缺少写入 og-registry 拉取 Secret 的权限，只影响自定义镜像的实例）。已知代码用界面
- * 语言的文案与处理建议，未知代码显示服务端按 Accept-Language 本地化的说明；校验时的原文作为补充细节。
- */
 function K8sCheckWarning({ warning }: { warning: Warning }) {
   const { t } = useTranslation("machines");
   const known = isKnownWarning(warning.code) ? warning.code : undefined;

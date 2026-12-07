@@ -14,15 +14,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// loadCA 加载平台内部 CA。未配置文件时返回 nil（节点接入未启用）；文件不存在时，
-// development 模式或显式开启 tunnel.ca_generate 时生成新的 CA 并写入（私钥 0600），否则报错，
-// 避免误用新 CA 导致所有节点证书失效。
+// 仅 development 或显式开启 ca_generate 时自动建 CA，否则缺失直接报错，避免新 CA 使节点证书全部失效。
 func loadCA(cfg *config.Server, logger *slog.Logger) (*pki.CA, error) {
 	return loadCAFiles(cfg.Tunnel, cfg.IsDevelopment() || cfg.Tunnel.CAGenerate, logger)
 }
 
-// loadCAFiles 加载 CA 文件；allowGenerate 为 true 时文件不存在则生成（只有控制面在 development 模式下生成，
-// Gateway 只读取，避免两个进程同时生成不同的 CA）。
+// 仅控制面允许自动生成 CA，Gateway 只读，防止双进程并发生成不同 CA。
 func loadCAFiles(t config.Tunnel, allowGenerate bool, logger *slog.Logger) (*pki.CA, error) {
 	if t.CACertFile == "" || t.CAKeyFile == "" {
 		return nil, nil

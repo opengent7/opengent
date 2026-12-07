@@ -14,12 +14,10 @@ type ProjectMemberPickerProps = {
   placeholder: string;
   value: string;
   onChange: (userId: string) => void;
-  /** 不作为候选的成员（例如实例的当前所有者）。 */
   exclude?: readonly string[];
   disabled?: boolean;
 };
 
-/** 项目成员单选器：按姓名或邮箱在服务端搜索项目成员，不拉取全部成员；已选成员的显示名按 ID 读取。 */
 export function ProjectMemberPicker({
   id,
   tenant,

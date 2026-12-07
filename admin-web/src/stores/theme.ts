@@ -9,7 +9,6 @@ import {
 } from "~/theme/theme";
 
 type ThemeState = ThemePreference & {
-  /** 租户品牌主色（#rrggbb），由租户上下文设置。 */
   brandColor?: string;
   setMode: (mode: ThemeMode) => void;
   setColor: (color: ColorTheme) => void;
@@ -33,7 +32,6 @@ function persist(pref: ThemePreference): void {
   }
 }
 
-/** 主题偏好（UI 状态，AGENTS.md §4.6）：本地保存；登录后与账号偏好同步（W2）。 */
 export const useThemeStore = create<ThemeState>((set, get) => ({
   ...readStored(),
   setMode: (mode) => {

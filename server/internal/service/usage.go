@@ -17,41 +17,29 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 用量计量的保留期与汇总参数（需求文档 §6.9）。
 const (
-	// UsageEventRetention 是原始用量事件的保留期，供汇总任务补算晚到数据。
-	UsageEventRetention = 30 * 24 * time.Hour
-	// UsageRecordRetention 是小时汇总记录的保留期，按 395 天近似 13 个月。
+	UsageEventRetention  = 30 * 24 * time.Hour
 	UsageRecordRetention = 395 * 24 * time.Hour
-	// usageRecompute 是每次汇总时重新计算的最近完整小时数：覆盖晚到的卷用量样本与刚结束的运行区间。
-	usageRecompute = 2
-	// usageMaxBackfill 是一次汇总最多补算的小时数（控制面长时间停机后分多次补齐）。
-	usageMaxBackfill = 14 * 24
+	usageRecompute       = 2
+	usageMaxBackfill     = 14 * 24
 )
 
-// UsageService 把原始用量事件按小时汇总到 usage_records（M1b G7）。运行区间与唤醒由数据库触发器记录，
-// 卷用量由 Node Agent 上报；每日汇总供管理端查询。
 type UsageService struct {
 	store  Store
 	logger *slog.Logger
 	audit  *audit.Recorder
 }
 
-// NewUsageService 创建 UsageService。
 func NewUsageService(s Store, logger *slog.Logger) *UsageService {
 	return &UsageService{store: s, logger: logger}
 }
 
-// RollupUsage 汇总 now 之前所有尚未汇总的完整小时，并重新计算最近 usageRecompute 个小时（汇总是幂等的）。
-// 由 River 的选主节点周期执行。
 func (s *UsageService) RollupUsage(ctx context.Context, now time.Time) error {
 	current := now.UTC().Truncate(time.Hour)
-	// 快照存储没有节点上报，由汇总任务按当前对象存储占用采样（每次汇总一次，小时内取平均）。
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		if _, err := q.InsertSnapshotStorageSamples(ctx, ts(now.UTC())); err != nil {
 			return err
 		}
-		// 自定义镜像存储（CI4，plan 5.3）：每个镜像未回收的新增层（按 digest 去重）。
 		_, err := q.InsertImageStorageSamples(ctx, ts(now.UTC()))
 		return err
 	}); err != nil {
@@ -94,7 +82,6 @@ func (s *UsageService) RollupUsage(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// RollupPeriod 汇总从 start 开始的一小时，返回写入的记录数。
 func (s *UsageService) RollupPeriod(ctx context.Context, start time.Time) (int, error) {
 	start = start.UTC().Truncate(time.Hour)
 	end := start.Add(time.Hour)
@@ -111,7 +98,7 @@ func (s *UsageService) RollupPeriod(ctx context.Context, start time.Time) (int, 
 		for _, r := range rows {
 			scope := "tenant"
 			if slices.Contains(poolTargets, r.TargetID) {
-				scope = "platform" // 平台资源池（M6 R），将来计费的依据
+				scope = "platform"
 			}
 			if err := q.UpsertUsageRecord(ctx, sqlc.UpsertUsageRecordParams{
 				ID: ids.New(ids.UsageRecord), TenantID: r.TenantID, ProjectID: r.ProjectID, UserID: r.UserID,
@@ -133,7 +120,6 @@ func (s *UsageService) RollupPeriod(ctx context.Context, start time.Time) (int, 
 	return n, nil
 }
 
-// PruneUsage 删除超过保留期的原始事件（30 天）与小时汇总（13 个月）。
 func PruneUsage(ctx context.Context, s Store, now time.Time) (int64, error) {
 	var n int64
 	err := s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -151,7 +137,6 @@ func PruneUsage(ctx context.Context, s Store, now time.Time) (int64, error) {
 	return n, nil
 }
 
-// DailyUsage 是一天的用量合计。
 type DailyUsage struct {
 	Date                   time.Time
 	InstanceRunningSeconds float64
@@ -164,11 +149,8 @@ type DailyUsage struct {
 	WakeFailedCount        int64
 }
 
-// MaxUsageDays 是每日用量一次最多返回的天数。
 const MaxUsageDays = 90
 
-// Daily 返回当前租户最近 days 天（含今天，按 tz 划分日期）的每日用量，没有记录的日期为 0（需求文档 §10.2.1 趋势图）。
-// projectID 非空时只统计该项目。只允许租户管理员。
 func (s *UsageService) Daily(ctx context.Context, days int, tz, projectID string, now time.Time) ([]DailyUsage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

@@ -14,7 +14,6 @@ import {
 } from "./memberRecoverySupport";
 import { runTerminalCommand } from "./memberRecoveryStreams";
 
-// M2 E2 uses a real Runtime and model, selected only by the manual E2E_M3 entry point.
 test.skip(!recoveryStatePath, "E2E_STATE_FILE is not set");
 test.skip(
   process.env.GITHUB_ACTIONS === "true",
@@ -22,8 +21,6 @@ test.skip(
 );
 test.setTimeout(900_000);
 
-// §5.3.7 rebuild recovery: thread history, Workspace files, T3 checkpoints (hidden git refs in the
-// workspace repository) and Agent CLI sessions (what `codex resume` / `claude --resume` read) survive.
 const sessionFiles = "find ~/.codex/sessions ~/.claude/projects -type f 2>/dev/null | wc -l";
 const refCount = "git for-each-ref | wc -l";
 
@@ -32,10 +29,8 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
     !recovery.providers.length,
     "Set E2E_MODEL_PROVIDERS to a private JSON file with a real model provider; prepare only supplies a fake provider",
   );
-  // The client fixture enters a new workspace; recovery registers and purges its instance.
   const page = client.page;
   const reply = marker("REBUILDREPLY");
-  // A git repository lets T3 record the turn's checkpoint as a hidden ref.
   await runTerminalCommand(
     page,
     "git init -q && git -c user.email=e2e@opengent.local -c user.name=e2e commit -q --allow-empty -m init",
@@ -48,21 +43,17 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
   await waitReply(page, reply);
   const url = page.url();
 
-  // Keep the file marker distinct so terminal output cannot satisfy the reply assertion.
   const content = marker("REBUILDWORKSPACE");
   const file = `rebuild-${content}.txt`;
   await runTerminalCommand(page, `printf '%s' '${content}' > '${file}'`, marker("FILECREATED"));
-  // Wait for the turn's checkpoint ref and the agent's session file, then remember both counts.
   await runTerminalCommand(
     page,
     `for i in $(seq 60); do [ "$(${refCount})" -ge 2 ] && [ "$(${sessionFiles})" -ge 1 ] && break; sleep 1; done; ` +
       `[ "$(${refCount})" -ge 2 ] && [ "$(${sessionFiles})" -ge 1 ] && ${refCount} > .og-rebuild-refs && ${sessionFiles} > .og-rebuild-sessions`,
     marker("CHECKPOINTSEEN"),
   );
-  // The drawer state is remembered per thread; close it so the reopened page starts closed and the
-  // terminal helper's toggle opens it rather than closing it.
+  // Drawer state persists per thread; close it so the reopened helper toggle opens rather than closes it.
   await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
-  // Reopening a fresh page after rebuilding must load the persisted conversation.
   await closeClientPage(page);
 
   const rebuilt = await recovery.api
@@ -73,7 +64,6 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
       "member",
     )
     .catch((error: unknown) => {
-      // The API helper exposes only the HTTP status, keeping response bodies private.
       if (error instanceof Error && "status" in error && error.status === 503) {
         test.skip(
           true,

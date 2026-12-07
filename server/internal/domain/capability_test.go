@@ -60,7 +60,6 @@ func TestMemberVisibleInProject(t *testing.T) {
 	}
 }
 
-// TestInstanceEnabledAllCombinations 覆盖作用域 × 租户层 × 项目层 × 状态 × 是否发布 × 成员设置的全部组合（需求文档 §9.8）。
 func TestInstanceEnabledAllCombinations(t *testing.T) {
 	yes, no := true, false
 	members := []*bool{nil, &yes, &no}
@@ -103,7 +102,6 @@ func TestInstanceEnabledAllCombinations(t *testing.T) {
 	}
 }
 
-// expectEnabled 按需求文档的文字规则独立计算期望值。
 func expectEnabled(scope, typ string, inProject bool, tm, pm, status string, published bool, member *bool) bool {
 	if !inProject || status != CapabilityActive || !published {
 		return false
@@ -111,7 +109,7 @@ func expectEnabled(scope, typ string, inProject bool, tm, pm, status string, pub
 	mode := ""
 	if scope == "tenant" {
 		if pm == ModeDisabled {
-			return false // 项目停用的租户公用条目不显示，成员也不能打开
+			return false
 		}
 		mode = pm
 		if mode == "" {
@@ -127,7 +125,7 @@ func expectEnabled(scope, typ string, inProject bool, tm, pm, status string, pub
 		}
 	}
 	if member != nil {
-		return *member // 成员始终可以开关，管理员不能强制
+		return *member
 	}
 	return mode == ModeDefault
 }

@@ -33,7 +33,6 @@ type keepingDriver struct{ plainDriver }
 
 func (keepingDriver) KeepsData() bool { return true }
 
-// TestRouterKeepData 覆盖 D-079：只有声明能保留卷的驱动才会收到 KeepData 删除，其他驱动的删除被拒绝且不执行。
 func TestRouterKeepData(t *testing.T) {
 	plain, keeping := &plainDriver{}, &keepingDriver{}
 	results := make(chan error, 1)
@@ -87,7 +86,6 @@ func TestPlatformAddrs(t *testing.T) {
 	}
 }
 
-// stopDriver 声明休眠为停止（M7-1）：Router 每次 Ensure 成功后都要投递引导令牌。
 type stopDriver struct {
 	plainDriver
 	ensureErr error
@@ -113,14 +111,12 @@ func (d *stopDriver) DeliverToken(_ context.Context, _ Target, inst provider.Ins
 
 func (d *stopDriver) Limits(Target) provider.ResourceLimits { return d.limits }
 
-// stopNoDeliver 声明休眠为停止却不能投递令牌：启动必须失败，而不是让实例带着失效的令牌冷启动。
 type stopNoDeliver struct{ plainDriver }
 
 func (stopNoDeliver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{Hibernate: provider.HibernateStop}
 }
 
-// runLimitDriver 的单次运行上限随目标的托管方式变化（RunLimiter，第 136 项）：只有 SaaS 有上限。
 type runLimitDriver struct{ plainDriver }
 
 func (runLimitDriver) Capabilities() provider.Capabilities {
@@ -223,8 +219,6 @@ func TestLimitsFor(t *testing.T) {
 	}
 }
 
-// TestRouterRedeliversTokenOnStopHibernate 覆盖 M7-1：休眠为停止的驱动每次 Ensure 成功后都投递这次启动的引导令牌；
-// Ensure 失败时不投递；声明 stop 却不能投递的驱动启动失败；休眠为暂停的驱动不受影响。
 func TestRouterRedeliversTokenOnStopHibernate(t *testing.T) {
 	stop, broken, plain := &stopDriver{}, &stopNoDeliver{}, &plainDriver{}
 	results := make(chan error, 1)
@@ -282,7 +276,6 @@ func TestRouterRedeliversTokenOnStopHibernate(t *testing.T) {
 	}
 }
 
-// egressDriver 支持原生出站策略（M7-6）：记录 Ensure 收到的策略与 ApplyEgress 的调用。
 type egressDriver struct {
 	plainDriver
 	disabled bool
@@ -304,8 +297,6 @@ func (d *egressDriver) ApplyEgress(_ context.Context, _ Target, _ provider.Insta
 	return nil
 }
 
-// TestRouterPlatformEgress：platform 目标的 Ensure 带上计算出的策略并在成功后记录；计算失败时不启动；不支持原生策略的驱动
-// 不能以 platform 启动；能力按目标的出站方式声明。
 func TestRouterPlatformEgress(t *testing.T) {
 	ed, plain := &egressDriver{}, &plainDriver{}
 	mode := map[string]string{"egress": provider.EgressPlatform, "plain": provider.EgressPlatform}
@@ -361,7 +352,6 @@ func TestRouterPlatformEgress(t *testing.T) {
 	if !slices.Equal(gotAddrs, []string{"hub:1"}) {
 		t.Fatalf("platform addresses %v", gotAddrs)
 	}
-	// tunnel 目标：策略为 nil，不记录。
 	mode["egress"] = provider.EgressTunnel
 	if err := r.Ensure(ctx, req); err != nil {
 		t.Fatal(err)
@@ -369,7 +359,6 @@ func TestRouterPlatformEgress(t *testing.T) {
 	if err := wait(); err != nil || ed.ensured[1] != nil || len(recorded) != 1 {
 		t.Fatalf("tunnel: %v %+v %v", err, ed.ensured, recorded)
 	}
-	// 计算失败：不调用驱动。
 	mode["egress"] = provider.EgressPlatform
 	policyErr = errors.New("EGRESS_POLICY_TOO_LARGE")
 	if err := r.Ensure(ctx, req); err != nil {
@@ -378,7 +367,6 @@ func TestRouterPlatformEgress(t *testing.T) {
 	if err := wait(); err == nil || len(ed.ensured) != 2 {
 		t.Fatalf("policy error: %v, ensured %d", err, len(ed.ensured))
 	}
-	// 不支持原生策略的驱动不能以 platform 启动。
 	if err := r.Ensure(ctx, provider.EnsureRequest{AttemptID: "op_2.1", Instance: provider.Instance{ID: "ins_2", TargetID: "plain"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +420,6 @@ func (d *sessionDriver) SessionDeadline(_ context.Context, _ Target, inst provid
 	return d.deadline, true, nil
 }
 
-// TestRouterSessionDeadline 覆盖 M7-5：只有实现 SessionLimiter 的驱动报告会话上限，其余驱动与没有运行中会话的实例不报告。
 func TestRouterSessionDeadline(t *testing.T) {
 	deadline := time.Date(2026, 10, 25, 8, 0, 0, 0, time.UTC)
 	r := &Router{
@@ -465,7 +452,6 @@ func (customImageDriver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{CustomImage: true}
 }
 
-// TestCapabilitiesOf（M7-8）：调度按目标的驱动判断能否运行自定义镜像；驱动未注册时不能。
 func TestCapabilitiesOf(t *testing.T) {
 	r := &Router{Drivers: map[string]Driver{"yes": &customImageDriver{}, "no": &plainDriver{}}}
 	if !r.CapabilitiesOf(Target{Driver: "yes"}).CustomImage || r.CapabilitiesOf(Target{Driver: "no"}).CustomImage ||
@@ -491,7 +477,6 @@ func TestImagePrepareError(t *testing.T) {
 	}
 }
 
-// echoDriver 的 Ensure 失败，错误中回显请求带给平台的全部凭据（模拟在错误应答中回显请求的平台）。
 type echoDriver struct{ plainDriver }
 
 var errEcho = errors.New("platform rejected the request")
@@ -500,8 +485,6 @@ func (*echoDriver) Ensure(_ context.Context, t Target, r provider.EnsureRequest)
 	return fmt.Errorf("%w: key %s token %s registry %s/%s", errEcho, t.APIKey, r.Env[TokenEnv], r.RegistryAuth.Token, r.RegistryAuth.Password)
 }
 
-// TestRouterRedactsRequestSecrets 覆盖密钥红线（AGENTS.md §3.6）：回报给控制器（写入操作记录）与写入日志的错误中，目标的
-// API Key、引导令牌与仓库凭据被替换掉；errors.Is 仍然可用。
 func TestRouterRedactsRequestSecrets(t *testing.T) {
 	const key, token, regToken, regPassword = "sk-REDLINE-api-key-1", "ogi_REDLINE-token-1", "REDLINE-registry-token", "REDLINE-robot-password" //nolint:gosec // 测试用的假凭据
 	results := make(chan error, 1)
@@ -707,7 +690,6 @@ func TestRouterVerifyStopAttemptBlocksStaleReplica(t *testing.T) {
 	if got := drv.count(); got != 1 {
 		t.Fatalf("replicaA Stop count = %d, want 1", got)
 	}
-	// Replica A completed Stop + Ensure -> operation is no longer in await_stop attempt 1.
 	active = false
 	if err := replicaB.Stop(context.Background(), req); err != nil {
 		t.Fatalf("replicaB.Stop: %v", err)
@@ -771,9 +753,6 @@ type fencedStopDriver struct{ plainDriver }
 
 func (*fencedStopDriver) StopGenerationFenced() bool { return true }
 
-// TestRouterStopGenerationFenced 覆盖 v31 P1-3：
-// 仅声明服务端按不可变运行代次隔离 Stop 的驱动（如 Vercel）返回 true；
-// E2B / Daytona / OpenSandbox 等按复用 sandboxID 暂停的驱动及查找失败场景一律返回 false。
 func TestRouterStopGenerationFenced(t *testing.T) {
 	r := &Router{
 		Drivers: map[string]Driver{

@@ -36,11 +36,6 @@ type ImageSwitchesFieldsProps = {
   onChange: (patch: Partial<TenantImageSwitches>) => void;
 };
 
-/**
- * 租户镜像开关（"构建与发布"，2026-10-24）：审批前构建、疑似密钥检测范围、在线验证频率、租户公用镜像必须验证、Runtime
- * 被拉黑时的处理与等待时长、升级时镜像未就绪的处理、发布新修订的生效方式。平台限制（`switch_floor`）之外的选项不可选，
- * 并显示叠加平台限制后实际执行的值。
- */
 export function ImageSwitchesFields({
   value: v,
   floor,

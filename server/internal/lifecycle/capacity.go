@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-// nodeResources 是节点行中 capacity、external 等资源列的 JSON。
 type nodeResources struct {
 	CPUMillis   int64 `json:"cpu_millis"`
 	MemoryBytes int64 `json:"memory_bytes"`
@@ -42,8 +41,7 @@ func (c clusterSnapshotJSON) isTruncated() bool {
 	return (c.NodesTruncated != nil && *c.NodesTruncated) || (c.NodesTruncated == nil && len(c.Nodes) >= 500)
 }
 
-// NodeArchesKnown 返回节点（或 K8s / K3s 集群就绪成员节点）支持的架构集合，以及该集合是否完整可信。
-// 当旧记录因超过 500 节点被截断且尚未带有截断前汇总的 ready_arches 时，complete 返回 false，避免滚动升级期间误排除第 501+ 个成员的架构。
+// 旧快照超 500 节点截断且缺 ready_arches 时返回 complete=false，防滚动升级误排除第 501+ 成员架构。
 func NodeArchesKnown(nodeArch string, cluster []byte) (arches []string, complete bool) {
 	var info clusterSnapshotJSON
 	if json.Unmarshal(cluster, &info) != nil || !info.hasMemberSnapshot() {
@@ -91,14 +89,11 @@ func NodeArchesKnown(nodeArch string, cluster []byte) (arches []string, complete
 	return out, false
 }
 
-// NodeArches 返回节点（或 K8s / K3s 集群各就绪成员节点）已知支持的架构集合。
 func NodeArches(nodeArch string, cluster []byte) []string {
 	arches, _ := NodeArchesKnown(nodeArch, cluster)
 	return arches
 }
 
-// CandidateArches 返回镜像选择与构建派发可用的节点架构集合：快照完整时返回实际就绪架构；
-// 旧版超过 500 节点的截断快照缺少 ready_arches 时，保留已确认架构并补齐平台支持的架构，避免漏掉第 501+ 个成员。
 func CandidateArches(nodeArch string, cluster []byte) []string {
 	arches, complete := NodeArchesKnown(nodeArch, cluster)
 	if !complete {
@@ -111,8 +106,7 @@ func CandidateArches(nodeArch string, cluster []byte) []string {
 	return arches
 }
 
-// clusterScheduleFilter 返回节点候选的单成员剩余容量切片（Docker / SSH 或截断大集群为 nil）及节点是否支持运行 imageArch。
-// 混合架构 K8s 集群按目标镜像架构筛选就绪成员节点，既不会因首个成员架构不同误拒整个集群，也不会拿异构成员的空闲容量充抵。
+// 混合架构 K8s 仅按目标镜像架构筛选就绪成员，不以异构成员空闲容量充抵。
 func clusterScheduleFilter(nodeArch string, cluster []byte, imageArch string) ([]domain.Resources, bool) {
 	var info clusterSnapshotJSON
 	if json.Unmarshal(cluster, &info) != nil || !info.hasMemberSnapshot() {
@@ -142,13 +136,12 @@ func clusterScheduleFilter(nodeArch string, cluster []byte, imageArch string) ([
 		})
 	}
 	if len(out) == 0 {
-		// 没有满足架构要求的就绪成员时单节点剩余容量为 0，由 Fits / Ready 拒绝；空切片会被当作"无成员"而跳过单节点检查。
+		// 返回零容量单元素切片而非空切片，否则会被当作“无成员”跳过单节点容量检查。
 		return []domain.Resources{{}}, imageArch == ""
 	}
 	return out, true
 }
 
-// ClusterBuilderMembers 返回非截断 K8s / K3s 集群快照中的就绪成员节点可分配容量与架构，供构建机单节点容量校验使用。
 func ClusterBuilderMembers(cluster []byte) []domain.BuilderMember {
 	var info clusterSnapshotJSON
 	if json.Unmarshal(cluster, &info) != nil || len(info.Nodes) == 0 || info.isTruncated() {
@@ -166,8 +159,6 @@ func ClusterBuilderMembers(cluster []byte) []domain.BuilderMember {
 	return out
 }
 
-// clusterMembersFree 返回 K8s / K3s 集群节点行中各就绪成员节点的剩余资源（可分配减去已有 Pod 的请求）；Docker 节点
-// 没有成员，返回 nil。
 func clusterMembersFree(cluster []byte) []domain.Resources {
 	members, _ := clusterScheduleFilter("", cluster, "")
 	return members

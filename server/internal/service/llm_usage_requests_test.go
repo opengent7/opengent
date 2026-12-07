@@ -12,7 +12,7 @@ import (
 
 func TestLLMUsageRequestRow(t *testing.T) {
 	at := time.Date(2026, 10, 23, 2, 15, 4, 0, time.UTC)
-	cost := pgtype.Numeric{Int: big.NewInt(276000), Exp: -7, Valid: true} // 0.0276000
+	cost := pgtype.Numeric{Int: big.NewInt(276000), Exp: -7, Valid: true}
 	base := sqlc.ListLLMUsageRequestsRow{
 		EventID: "lrq_1", OccurredAt: pgtype.Timestamptz{Time: at, Valid: true}, ProjectID: "prj_1", UserID: "usr_1",
 		RequestedModel: text("claude-slug"), ServedModel: text("claude-sonnet-4-5"),
@@ -32,7 +32,6 @@ func TestLLMUsageRequestRow(t *testing.T) {
 		t.Fatalf("row %+v", got)
 	}
 
-	// 代换路径的旧事件：没有协议列、没有 Token 与费用、没有首字节；models 请求按 anthropic 供应商推断为 Claude Code。
 	subst := base
 	subst.ProtocolPath, subst.ClientProtocol, subst.ProviderType = "models", pgtype.Text{}, text("anthropic")
 	subst.InputTokens, subst.OutputTokens, subst.CacheReadTokens, subst.UsageStatus = pgtype.Int8{}, pgtype.Int8{}, pgtype.Int8{}, "unknown"
@@ -50,7 +49,6 @@ func TestLLMUsageRequestRow(t *testing.T) {
 		t.Fatalf("an openai provider cannot tell Codex from Qwen Code: %+v", got)
 	}
 
-	// 未计价：没有金额。
 	unpriced := base
 	unpriced.CostStatus, unpriced.CostAmount, unpriced.CostCurrency = text("unpriced"), pgtype.Numeric{}, pgtype.Text{}
 	if got, _ := llmUsageRequest(unpriced); got.CostUSD != "" {

@@ -21,8 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// fakeAttempts records the attempts the gateway persists; startErr fails the start of attempt number failAt
-// (every attempt when failAt is 0).
 type fakeAttempts struct {
 	mu       sync.Mutex
 	started  []ModelAttempt
@@ -48,7 +46,7 @@ func (f *fakeAttempts) StartAttempt(ctx context.Context, a ModelAttempt) error {
 
 func (f *fakeAttempts) FinishAttempt(ctx context.Context, r ModelAttemptResult) error {
 	if ctx.Err() != nil {
-		return ctx.Err() // the terminal write must not follow the request's cancellation
+		return ctx.Err()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -62,7 +60,6 @@ func (f *fakeAttempts) snapshot() ([]ModelAttempt, []ModelAttemptResult) {
 	return append([]ModelAttempt(nil), f.started...), append([]ModelAttemptResult(nil), f.finished...)
 }
 
-// attemptEnv is a model gateway over handler as the upstream of both accounts (the account is told by the key).
 func attemptEnv(t *testing.T, handler http.HandlerFunc) (*credEnv, *fakeAttempts, *fakeUsageSink) {
 	t.Helper()
 	up := httptest.NewServer(handler)
@@ -91,9 +88,6 @@ func sseFixture(t *testing.T) []byte {
 	return b
 }
 
-// TestModelGatewayPersistsAttemptsAcrossFailover：每次发往上游之前先写一条尝试记录；首字节之前切换到第二个账户是同一
-// request_id 下的第二条尝试（attempt_no 2），第一条在第二条开始之前写为 failed（上游 429）；最后一条的终态随请求终态事件
-// 提交，事件的 attempt_id 指向它。记录中没有正文与 Key。
 func TestModelGatewayPersistsAttemptsAcrossFailover(t *testing.T) {
 	e, _, seen, sink := newModelGatewayEnv(t, wire.Anthropic, map[string]bool{mgKeyA: true})
 	attempts := &fakeAttempts{}
@@ -128,8 +122,6 @@ func TestModelGatewayPersistsAttemptsAcrossFailover(t *testing.T) {
 	assertNoLeak(t, e, started, finished, ev, *fin)
 }
 
-// TestModelGatewayAttemptAfterTheFirstByte：上游写出首字节之后中断时不再切换（不重放），只有一条尝试，终态为
-// failed / upstream_stream 且 wrote。
 func TestModelGatewayAttemptAfterTheFirstByte(t *testing.T) {
 	fixture := sseFixture(t)
 	var mu sync.Mutex
@@ -141,7 +133,7 @@ func TestModelGatewayAttemptAfterTheFirstByte(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write(fixture[:len(fixture)/3])
 		w.(http.Flusher).Flush()
-		panic(http.ErrAbortHandler) // cut the stream mid-way
+		panic(http.ErrAbortHandler)
 	})
 	status, raw := mgPost(t, e, "/m/anthropic/v1/messages", mgPrompt)
 	if status != http.StatusOK || !strings.Contains(raw, "message_start") {
@@ -161,14 +153,13 @@ func TestModelGatewayAttemptAfterTheFirstByte(t *testing.T) {
 	}
 }
 
-// TestModelGatewayAttemptClientAborted：客户端在流中途断开时尝试记为 aborted / client_aborted（终态写入脱离请求取消）。
 func TestModelGatewayAttemptClientAborted(t *testing.T) {
 	fixture := sseFixture(t)
 	e, attempts, sink := attemptEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write(fixture[:len(fixture)/3])
 		w.(http.Flusher).Flush()
-		<-r.Context().Done() // hold the stream open until the gateway gives up on it
+		<-r.Context().Done()
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -191,8 +182,6 @@ func TestModelGatewayAttemptClientAborted(t *testing.T) {
 	}
 }
 
-// TestModelGatewayRefusesWithoutPersistedAttempt：尝试记录写不进去时不调用上游，请求以 503 结束（调用前持久）；第二条
-// 尝试写不进去时同样停止切换，第一条照常写为终态，账本归属最后一个真正调用过的账户。
 func TestModelGatewayRefusesWithoutPersistedAttempt(t *testing.T) {
 	t.Run("first attempt", func(t *testing.T) {
 		e, _, seen, sink := newModelGatewayEnv(t, wire.Anthropic, nil)
@@ -243,7 +232,6 @@ func TestModelGatewayRefusesWithoutPersistedAttempt(t *testing.T) {
 	})
 }
 
-// TestModelGatewayFinishesAttemptWithoutEvent：终态事件没有写入时，最后一条尝试单独写为终态（不留 dispatching）。
 func TestModelGatewayFinishesAttemptWithoutEvent(t *testing.T) {
 	e, _, _, sink := newModelGatewayEnv(t, wire.Anthropic, nil)
 	sink.err = errors.New("ledger unavailable")
@@ -269,8 +257,6 @@ func TestModelGatewayFinishesAttemptWithoutEvent(t *testing.T) {
 	}
 }
 
-// usageThenFail is the native plugin, except that account A's upstream accepts the call, reports usage and then
-// fails before anything reaches the client (a switchable failure that consumed tokens).
 type usageThenFail struct{ modelgateway.Plugin }
 
 func (p usageThenFail) Call(ctx context.Context, req modelgateway.CallRequest, w http.ResponseWriter) (modelgateway.CallResult, error) {
@@ -282,8 +268,6 @@ func (p usageThenFail) Call(ctx context.Context, req modelgateway.CallRequest, w
 	return p.Plugin.Call(ctx, req, w)
 }
 
-// TestModelGatewayAttemptUsageOnFailover：首字节之前失败、被替换的尝试带上它自己的用量与价格（写一条尝试用量事件），最后一条
-// 尝试不带（它的用量在终态事件上），同一次尝试的 Token 不会记两次；没有报告用量的被替换尝试为 unknown（不是 0）。
 func TestModelGatewayAttemptUsageOnFailover(t *testing.T) {
 	e, attempts, sink := attemptEnv(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -310,12 +294,10 @@ func TestModelGatewayAttemptUsageOnFailover(t *testing.T) {
 	if ev.FinalAttempt == nil || ev.FinalAttempt.AttemptID != started[1].AttemptID || ev.FinalAttempt.Usage != nil {
 		t.Fatalf("final attempt %+v", ev.FinalAttempt)
 	}
-	// the terminal event carries the final attempt's usage only, priced with the same member's price
 	if ev.UsageStatus != domain.LLMUsageComplete || ev.InputTokens == 120 || ev.Price != price {
 		t.Fatalf("terminal event usage %+v", ev)
 	}
 
-	// a superseded attempt that reported nothing (an upstream 429) is unknown, never 0
 	e2, _, seen, sink2 := newModelGatewayEnv(t, wire.Anthropic, map[string]bool{mgKeyA: true})
 	attempts2 := &fakeAttempts{}
 	e2.proxy.ModelGateway.Attempts = attempts2

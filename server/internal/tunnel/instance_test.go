@@ -21,11 +21,10 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// instanceRecorder 是测试用的实例引导令牌与实例事件处理：令牌映射到实例，只接受最近签发的证书。
 type instanceRecorder struct {
 	mu        sync.Mutex
-	tokens    map[string]string // 令牌 → 实例 ID
-	serials   map[string]string // 实例 ID → 当前证书序列号
+	tokens    map[string]string
+	serials   map[string]string
 	messages  []*tunnelv1.AgentMessage
 	connected chan string
 	gone      chan string
@@ -102,7 +101,6 @@ func (p *platform) enrollInstance(t *testing.T, instanceID string) *Enrollment {
 	if e.NodeID != instanceID {
 		t.Fatalf("enrolled as %s, want %s", e.NodeID, instanceID)
 	}
-	// 引导令牌只能使用一次。
 	if _, err := p.enroll(token); status.Code(errors.Unwrap(err)) != codes.PermissionDenied && status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("reused bootstrap token: %v", err)
 	}
@@ -183,7 +181,7 @@ func TestInstanceTunnelSendingAnotherInstancesEventIsClosed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	forged := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: &tunnelv1.InstanceStatus{InstanceId: other, State: "running"}}}
-	for a.Send(ctx, forged) != nil { // 会话在收到 HelloAck 后才可发送
+	for a.Send(ctx, forged) != nil {
 		if ctx.Err() != nil {
 			t.Fatal("could not send")
 		}
@@ -203,7 +201,6 @@ func TestInstanceCertificateRenewal(t *testing.T) {
 	p := startPlatform(t)
 	self := ids.New(ids.Instance)
 	e := p.enrollInstance(t, self)
-	// 换成剩余有效期不足三分之一的实例证书（并登记为当前证书），连接后应自动轮换，新证书仍只对本实例有效。
 	key, csr, _ := pki.NewKeyAndCSR(self)
 	short, err := p.ca.SignInstance(csr, self, 2*time.Minute)
 	if err != nil {
@@ -248,10 +245,9 @@ func TestInstanceTunnelsDisabled(t *testing.T) {
 	}
 }
 
-// fakeEgress 记录策略并回显出站流的方式与数据。
 type fakeEgress struct {
 	mu       sync.Mutex
-	policies map[string]string // 实例 ID → 版本
+	policies map[string]string
 	forgot   chan string
 }
 
@@ -288,7 +284,6 @@ func TestInstanceTunnelEgress(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// 出站策略交给 Gateway 的出站执行，不转发给实例。
 	if err := p.hub.Send(ctx, self, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: &tunnelv1.EgressPolicy{Version: "v2"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +331,6 @@ func TestInstanceTunnelEgress(t *testing.T) {
 		t.Fatalf("invalid mode: %v", err)
 	}
 
-	// 节点证书不能打开出站流。
 	node, err := p.enroll("good-token")
 	if err != nil {
 		t.Fatal(err)
@@ -360,7 +354,6 @@ func TestInstanceTunnelEgress(t *testing.T) {
 		t.Fatalf("node egress: %v", nerr)
 	}
 
-	// 会话结束时清除策略。
 	stopAgent()
 	<-agentDone
 	if id := waitFor(t, fe.forgot, "policy forgotten"); id != self {

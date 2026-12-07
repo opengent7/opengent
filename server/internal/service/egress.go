@@ -28,47 +28,35 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// NodeSender 向节点发送控制消息（*lifecycle.Controller 满足）。
 type NodeSender interface {
-	// SendControl 经已连接的节点隧道下发控制消息；节点不可达时返回错误。
 	SendControl(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error
 }
 
-// EgressService 维护出站规则与内置预设，并把各节点的出站策略下发给 Node Agent（需求文档 §8.6.7；M1b N2 / N3）。
 type EgressService struct {
-	store    Store
-	audit    *audit.Recorder
-	clock    clock.Clock
-	queue    *lifecycle.Queue
-	nodes    NodeSender
-	notifier *notify.Notifier
-	logger   *slog.Logger
-	// platform 是平台为所有实例隐式放行的规则（对象存储等，M2 S4）。
-	platform []domain.EgressRule
-	// substitution 表示平台配置了模型凭据代换端点（D-057）：代换方式的供应商不进入"模型供应商"预设。
-	substitution bool
-	// npmRegistry 是 ACP Agent npm 制品的来源（"Agent 制品"预设，M6 A2）；为空时为 DefaultNPMRegistry。
-	npmRegistry string
-	// platformDriver 与 platformAddrs 用于 egress=platform 的沙箱目标（M7-6，egress_platform.go）；为空时不同步。
+	store          Store
+	audit          *audit.Recorder
+	clock          clock.Clock
+	queue          *lifecycle.Queue
+	nodes          NodeSender
+	notifier       *notify.Notifier
+	logger         *slog.Logger
+	platform       []domain.EgressRule
+	substitution   bool
+	npmRegistry    string
 	platformDriver PlatformEgressDriver
 	platformAddrs  func(entry string) (PlatformAddrs, error)
 }
 
-// SetAgentPackageRegistry 设置 ACP Agent npm 制品的来源（应用组装时注入，与 ACPDelivery 一致）。
 func (s *EgressService) SetAgentPackageRegistry(registry string) { s.npmRegistry = registry }
 
-// SetCredentialSubstitution 记录平台是否配置了模型凭据代换端点（应用组装时注入）。
 func (s *EgressService) SetCredentialSubstitution(enabled bool) { s.substitution = enabled }
 
-// SetPlatformRules 设置平台为所有实例隐式放行的规则（应用组装时注入）。
 func (s *EgressService) SetPlatformRules(rules []domain.EgressRule) { s.platform = rules }
 
-// NewEgressService 创建 EgressService。nodes 为 nil 时只维护规则、不下发；notifier 为 nil 时不发通知。
 func NewEgressService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue, nodes NodeSender, n *notify.Notifier, logger *slog.Logger) *EgressService {
 	return &EgressService{store: s, audit: rec, clock: c, queue: q, nodes: nodes, notifier: n, logger: logger}
 }
 
-// EgressRuleInput 是新增规则的参数；ProjectID 为空表示租户级规则。
 type EgressRuleInput struct {
 	ProjectID   string
 	Rule        domain.EgressRule
@@ -95,7 +83,6 @@ func egressRuleErr(err error) error {
 	return invalidArgument("rule", err)
 }
 
-// tenantAllowRules 返回租户级的规则（判断项目规则是否已被租户白名单覆盖）。
 func tenantAllowRules(ctx context.Context, q *sqlc.Queries, tenantID string) ([]domain.EgressRule, error) {
 	rows, err := q.ListEgressRules(ctx, sqlc.ListEgressRulesParams{TenantID: tenantID})
 	if err != nil {
@@ -108,8 +95,6 @@ func tenantAllowRules(ctx context.Context, q *sqlc.Queries, tenantID string) ([]
 	return out, nil
 }
 
-// CreateRule 新增出站规则：租户级只允许租户管理员；项目级由项目管理员或租户管理员添加，项目管理员添加的放行规则
-// 必须已被租户白名单覆盖，否则返回 EGRESS_APPROVAL_REQUIRED（改为提交申请，N4）。
 func (s *EgressService) CreateRule(ctx context.Context, in EgressRuleInput) (EgressRuleView, error) {
 	rule, err := in.Rule.Normalize()
 	if err != nil {
@@ -172,7 +157,6 @@ func insertEgressRule(ctx context.Context, q *sqlc.Queries, tenantID, projectID 
 	return q.CreateEgressRule(ctx, arg)
 }
 
-// authorizeRuleWrite 校验写入权限（见 CreateRule）；项目不可见时 NOT_FOUND。
 func (s *EgressService) authorizeRuleWrite(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, p authz.Principal, rule *domain.EgressRule) error {
 	tenantAdmin := authz.CanTenant(p, authz.EgressManage) == nil
 	if projectID == "" {
@@ -205,7 +189,6 @@ func (s *EgressService) authorizeRuleWrite(ctx context.Context, q *sqlc.Queries,
 	return nil
 }
 
-// DeleteRule 删除出站规则（权限同新增）。
 func (s *EgressService) DeleteRule(ctx context.Context, ruleID string) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -225,7 +208,7 @@ func (s *EgressService) DeleteRule(ctx context.Context, ruleID string) error {
 				return errs.NotFound("egress_rule")
 			}
 			if !r.ProjectID.Valid {
-				// 租户级规则：默认 PERMISSION_DENIED；租户开启 hide_tenant_egress_rules 时与不存在相同（第 197 项）。
+				// 租户开启 hide_tenant_egress_rules 时返回 NOT_FOUND 而非 PERMISSION_DENIED，避免泄露租户规则存在。
 				if hide, perr := hideTenantEgressRules(ctx, q, sc.TenantID); perr != nil {
 					return perr
 				} else if hide {
@@ -251,8 +234,6 @@ func (s *EgressService) DeleteRule(ctx context.Context, ruleID string) error {
 	return nil
 }
 
-// ListRules 返回出站规则：projectID 为空时只有租户管理员可以查看（租户级与全部项目级）；否则为该项目适用的规则
-// （租户级 + 该项目），项目成员可以查看。
 func (s *EgressService) ListRules(ctx context.Context, projectID string) ([]EgressRuleView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -288,7 +269,6 @@ func (s *EgressService) ListRules(ctx context.Context, projectID string) ([]Egre
 	return newEgressRuleViews(out), nil
 }
 
-// hideTenantEgressRules 读取租户安全策略 hide_tenant_egress_rules（第 197 项）。
 func hideTenantEgressRules(ctx context.Context, q *sqlc.Queries, tenantID string) (bool, error) {
 	pol, err := loadSecurityPolicy(ctx, q, tenantID)
 	if err != nil {
@@ -297,15 +277,12 @@ func hideTenantEgressRules(ctx context.Context, q *sqlc.Queries, tenantID string
 	return pol.HideTenantEgressRules, nil
 }
 
-// EgressPresetView 是一个内置预设与其当前状态。
 type EgressPresetView struct {
 	Key     string
 	Enabled bool
 	Domains []string
 }
 
-// presetDomains 返回全部预设的启用状态与展开后的域名，调用方按 Enabled 决定是否放行。
-// 模型供应商预设按租户已配置的供应商生成。
 func (s *EgressService) presetDomains(ctx context.Context, q *sqlc.Queries, tenantID string) ([]EgressPresetView, error) {
 	settings, err := q.ListEgressPresetSettings(ctx, tenantID)
 	if err != nil {
@@ -327,7 +304,6 @@ func (s *EgressService) presetDomains(ctx context.Context, q *sqlc.Queries, tena
 				return nil, err
 			}
 			for _, provider := range providers {
-				// 代换方式的供应商只经 Gateway 访问，实例不需要直接访问它的地址（D-057）。
 				if !domain.ModelProviderReachedDirectly(provider.CredentialMode, s.substitution) {
 					continue
 				}
@@ -346,7 +322,6 @@ func (s *EgressService) presetDomains(ctx context.Context, q *sqlc.Queries, tena
 	return out, nil
 }
 
-// agentPackageDomains 把本租户已启用、有生效版本的 ACP Agent 的制品来源加入预设（npm 源或二进制下载地址的主机）。
 func (s *EgressService) agentPackageDomains(ctx context.Context, q *sqlc.Queries, tenantID string, v *EgressPresetView) error {
 	agents, err := tenantACPAgents(ctx, q, tenantID)
 	if err != nil {
@@ -369,7 +344,6 @@ func (s *EgressService) agentPackageDomains(ctx context.Context, q *sqlc.Queries
 	return nil
 }
 
-// ListPresets 返回内置预设及其状态（租户成员可以查看）。
 func (s *EgressService) ListPresets(ctx context.Context) ([]EgressPresetView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -389,7 +363,6 @@ func (s *EgressService) ListPresets(ctx context.Context) ([]EgressPresetView, er
 	return out, nil
 }
 
-// SetPreset 启用或停用内置预设（租户管理员）。
 func (s *EgressService) SetPreset(ctx context.Context, key string, enabled bool) ([]EgressPresetView, error) {
 	if !domain.EgressPresetKnown(key) {
 		return nil, errs.NotFound("egress_preset")
@@ -420,7 +393,6 @@ func (s *EgressService) SetPreset(ctx context.Context, key string, enabled bool)
 	return s.ListPresets(ctx)
 }
 
-// scheduleExpiry 为临时规则安排到期前 1 天的提醒。
 func (s *EgressService) scheduleExpiry(ctx context.Context, tx pgx.Tx, r sqlc.EgressRule) error {
 	if s.queue == nil || !r.ExpiresAt.Valid {
 		return nil
@@ -428,7 +400,6 @@ func (s *EgressService) scheduleExpiry(ctx context.Context, tx pgx.Tx, r sqlc.Eg
 	return s.queue.ScheduleEgressExpiryNotice(ctx, tx, r.TenantID, r.ID, r.ExpiresAt.Time, s.clock.Now())
 }
 
-// changed 在事务中安排一次出站策略下发（规则变更 60 秒内生效；没有队列时由周期任务补发）。
 func (s *EgressService) changed(ctx context.Context, tx pgx.Tx) error {
 	if s.queue == nil {
 		return nil
@@ -436,14 +407,11 @@ func (s *EgressService) changed(ctx context.Context, tx pgx.Tx) error {
 	return s.queue.EnqueueEgressSync(ctx, tx)
 }
 
-// egressInstanceStates 是需要出站策略的实例状态（占用或即将占用计算资源）。
 func egressInstanceStates() []string { return domain.RunningStates() }
 
-// nodeHeartbeatGrace 是节点视为在线的心跳间隔上限（与调度一致）。
+// 须与调度器的节点在线心跳上限一致。
 const nodeHeartbeatGrace = 2 * time.Minute
 
-// SyncEgress 为每个在线节点生成其上实例的出站策略，与上次下发的版本不同时发送（系统任务，平台作用域读取节点与实例，
-// 各租户的规则在租户作用域内读取）。单个节点失败只记录日志。
 func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 	if s.nodes == nil {
 		return nil
@@ -464,9 +432,7 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 	return s.syncTunnelInstances(ctx, now)
 }
 
-// syncTunnelInstances 为经实例主动隧道出站的实例下发策略（D-061）：每个实例一份只含本实例的策略，经 SendControl
-// 发到持有其隧道会话的 Gateway（Hub 截下后交给出站执行）。每次同步都发送：Gateway 不持久化策略，重连或换副本后
-// 由下一次同步补上；不在线的实例跳过。
+// Gateway 不持久化出站策略，每次周期同步均全量重发以覆盖重连与切副本。
 func (s *EgressService) syncTunnelInstances(ctx context.Context, now time.Time) error {
 	var rows []sqlc.ListTunnelEgressInstancesRow
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -523,7 +489,6 @@ func (s *EgressService) syncNode(ctx context.Context, n sqlc.ListEgressNodesRow,
 	})
 }
 
-// nodePolicy 生成节点的出站策略：每个"租户 / 项目"一份规则（租户级 + 项目级 + 启用的预设）。版本是内容摘要。
 func (s *EgressService) nodePolicy(ctx context.Context, insts []sqlc.ListNodeEgressInstancesRow, now time.Time) (*tunnelv1.EgressPolicy, error) {
 	msg := &tunnelv1.EgressPolicy{Policies: map[string]*tunnelv1.EgressRules{}}
 	byTenant := map[string][]string{}
@@ -612,8 +577,7 @@ func policyProto(p egress.Policy) *tunnelv1.EgressRules {
 	return out
 }
 
-// BuildEgressRules 返回自定义镜像构建容器的出站规则（CI3，plan 4.4）：租户级规则、项目自用镜像再加该项目的规则、
-// 租户启用的预设。不含平台为实例隐式放行的端点（注册服务、凭据代换、对象存储）：平台内部服务对构建一律不可达。
+// 刻意不含平台隐式放行端点（注册/凭据代换/对象存储），隔离构建容器与平台内部服务。
 func (s *EgressService) BuildEgressRules(ctx context.Context, tenantID, projectID string, now time.Time) (*tunnelv1.EgressRules, error) {
 	var out *tunnelv1.EgressRules
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {

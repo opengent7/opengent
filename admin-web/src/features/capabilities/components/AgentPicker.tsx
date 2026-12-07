@@ -11,7 +11,6 @@ type AgentPickerProps = {
   idPrefix: string;
 };
 
-/** 适用的 Agent；不选表示全部。 */
 export function AgentPicker({ value, onChange, idPrefix }: AgentPickerProps) {
   const { t } = useTranslation("capabilities");
   return (

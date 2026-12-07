@@ -22,16 +22,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SessionRevoker 吊销运行中实例内的全部 T3 会话（*lifecycle.Controller 满足）。
 type SessionRevoker interface {
-	// RevokeRuntimeSessions 返回本次在实例内立即吊销的会话数量。
 	RevokeRuntimeSessions(ctx context.Context, inst sqlc.AgentInstance) (int, error)
 }
 
-// InstanceEventTypes 是实例事件的类型（与 instance_events.type 的 CHECK 一致）。
+// 须与 instance_events.type 的 CHECK 约束一致。
 var InstanceEventTypes = []string{"instance.updated", "operation.updated", "instance.warning"}
 
-// InstanceEventView 是一条实例事件；Data 是事件流中同类事件的 data。
 type InstanceEventView struct {
 	Seq       int64
 	Type      string
@@ -39,19 +36,16 @@ type InstanceEventView struct {
 	CreatedAt time.Time
 }
 
-// InstanceEventPage 是一页实例事件。
 type InstanceEventPage struct {
 	Items         []InstanceEventView
 	NextPageToken string
 }
 
-// OperationPage 是一页操作记录。
 type OperationPage struct {
 	Items         []OperationView
 	NextPageToken string
 }
 
-// visibleInstance 读取调用者能看到的实例（含已清除的实例，用于查看历史）；看不到时 NOT_FOUND。
 func visibleInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (sqlc.AgentInstance, error) {
 	_, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -70,8 +64,6 @@ func visibleInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID 
 	return inst, nil
 }
 
-// ListEvents 返回实例保留期内的事件（`GET /instances/{id}/events`），最新的在前；types 为空表示全部类型。
-// 可见范围与实例详情相同：所有者、项目管理员与租户管理员，其他人 NOT_FOUND。
 func (s *InstanceService) ListEvents(ctx context.Context, instanceID string, types []string, pageSize int, pageToken string) (*InstanceEventPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -110,8 +102,7 @@ func (s *InstanceService) ListEvents(ctx context.Context, instanceID string, typ
 		if err != nil {
 			return err
 		}
-		// 在读取事件分页之后再读取发布闸门与切换水位：READ COMMITTED 下即使期间发生 complete → pending → complete，
-		// 读后取得的水位必然覆盖分页前已提交的切换，确保闸门切换前的历史 applied 事件一律收口为 confirming。
+		// 须在读分页后再读闸门与水位：READ COMMITTED 下后读水位必覆盖分页前已提交的 ABA 切换，保证历史 applied 收口为 confirming。
 		rolloutState, err := q.GetEnvironmentIDRolloutState(ctx)
 		if err != nil {
 			return err
@@ -143,14 +134,12 @@ func (s *InstanceService) ListEvents(ctx context.Context, instanceID string, typ
 	return page, nil
 }
 
-// OperationFilter 是租户操作列表（`GET /operations`）的筛选条件。
 type OperationFilter struct {
 	Status    string
 	ProjectID string
 	ActorType string
 }
 
-// Validate 校验枚举筛选值（生成的服务端不校验查询参数的枚举）。
 func (f OperationFilter) Validate() error {
 	switch f.Status {
 	case "", lifecycle.OpStatusPending, lifecycle.OpStatusRunning, lifecycle.OpStatusSucceeded, lifecycle.OpStatusFailed:
@@ -165,8 +154,6 @@ func (f OperationFilter) Validate() error {
 	return nil
 }
 
-// ListTenantOperations 返回当前租户内的操作记录（`GET /operations`），按创建时间倒序：租户管理员看全部项目，
-// 项目管理员只看所管理的项目，其他角色 PERMISSION_DENIED。
 func (s *InstanceService) ListTenantOperations(ctx context.Context, f OperationFilter, pageSize int, pageToken string) (*OperationPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -189,7 +176,7 @@ func (s *InstanceService) ListTenantOperations(ctx context.Context, f OperationF
 	size := pagination.PageSize(pageSize)
 	page := &OperationPage{Items: []OperationView{}}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		var projects []string // nil 表示租户管理员，不限项目
+		var projects []string
 		if authz.CanTenant(p, authz.InstanceListAll) != nil {
 			if projects, err = managedProjects(ctx, q, sc.TenantID, p); err != nil {
 				return err
@@ -233,7 +220,6 @@ func (s *InstanceService) ListTenantOperations(ctx context.Context, f OperationF
 	return page, nil
 }
 
-// ListOperations 返回实例的操作记录（`GET /instances/{id}/operations`），最新的在前；可见范围同 ListEvents。
 func (s *InstanceService) ListOperations(ctx context.Context, instanceID string, pageSize int, pageToken string) (*OperationPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -274,24 +260,17 @@ func (s *InstanceService) ListOperations(ctx context.Context, instanceID string,
 	return page, nil
 }
 
-// SessionRevocation 是 `:revoke-sessions` 的结果。
 type SessionRevocation struct {
-	// Status 为 revoked（已在运行中的实例内吊销）或 pending（下一次启动、配置 T3 之前吊销）。
 	Status       string
 	RevokedCount int
 }
 
 const (
-	// SessionRevocationRevoked 表示已在运行中的实例内完成会话吊销。
 	SessionRevocationRevoked = "revoked"
-	// SessionRevocationPending 表示会话将在实例下次启动前吊销。
 	SessionRevocationPending = "pending"
 )
 
-// RevokeSessions 吊销实例内的全部 T3 会话（需求文档 §7.3）：先记下待吊销标记（与成员移出项目等相同，控制器在下一次停止或
-// 启动前吊销），实例在运行中时再经 Runtime Agent 立即吊销并清除标记（只清除本次及之前的标记）。所有者、项目管理员与租户
-// 管理员可以调用，其他人 NOT_FOUND。运行中但 Runtime Agent 不可达时返回 INSTANCE_UNAVAILABLE，标记保留。写审计
-// revokeInstanceSessions（参数只有结果与数量）。
+// 先落库待吊销标记再调 Runtime Agent；不可达时保留标记待下次启动前吊销（fail-safe）。
 func (s *InstanceService) RevokeSessions(ctx context.Context, instanceID string) (SessionRevocation, error) {
 	out := SessionRevocation{Status: SessionRevocationPending}
 	sc, p, err := scopeAndPrincipal(ctx)

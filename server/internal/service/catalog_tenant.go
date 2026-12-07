@@ -19,33 +19,23 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TenantAgentView 是 Agent 在当前租户的启用状态与版本（M6 A1，D-074）。
 type TenantAgentView struct {
-	Agent   AgentView
-	Enabled bool
-	// PinnedVersion 是固定的版本号；空表示跟随通道。
-	PinnedVersion string
-	// Channel 是内置 Agent 没有固定版本时跟随的通道（stable / beta）；ACP Agent 总是 stable。
-	Channel string
-	// EffectiveVersion 是实际使用的版本；空表示没有可用版本。内置 Agent 只在平台的 Agent CLI 来源为 package 时使用它
-	// （否则使用 Runtime 镜像预装的 CLI）。
-	EffectiveVersion string
-	// RequiredProviderType 是 ACP Agent 所需的模型供应商类型。
+	Agent                AgentView
+	Enabled              bool
+	PinnedVersion        string
+	Channel              string
+	EffectiveVersion     string
 	RequiredProviderType string
 	ProviderAvailable    bool
-	// UpdatedAt 是租户设置的修改时间；没有设置记录时为 nil。
-	UpdatedAt *time.Time
+	UpdatedAt            *time.Time
 }
 
-// TenantAgentUpdate 是租户修改 Agent 设置的参数；nil 表示不修改，PinnedVersion 为空字符串表示取消固定。
-// Channel 只适用于内置 Agent（待确认第 249 项）。
 type TenantAgentUpdate struct {
 	Enabled       *bool
 	PinnedVersion *string
 	Channel       *string
 }
 
-// ListTenantAgents 返回目录中全部 Agent 在当前租户的设置（租户管理员）。
 func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentView, error) {
 	var out []TenantAgentView
 	err := s.tenantAgents(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -83,7 +73,6 @@ func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentVie
 	return out, err
 }
 
-// UpdateTenantAgent 启用 / 停用 ACP Agent、固定版本或选择内置 Agent 的通道（租户管理员）。变更在实例下次启动时生效。
 func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in TenantAgentUpdate) (TenantAgentView, error) {
 	var out TenantAgentView
 	err := s.tenantAgents(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
@@ -102,7 +91,7 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 			}
 			return invalidArgument(field, err)
 		}
-		// 省略的字段保持当前值：先锁租户行再读取（记录可能还不存在，锁不到 tenant_agents 的行），并发修改不互相覆盖（第 330 项）。
+		// 先锁租户行再读取：tenant_agents 记录可能尚不存在而无法加行锁，避免并发局部更新互相覆盖。
 		if err := q.LockTenantSettings(ctx, tenantID); err != nil {
 			return err
 		}
@@ -145,7 +134,6 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 			}
 		}
 		if !configured && in.Enabled == nil && in.PinnedVersion == nil && in.Channel == nil {
-			// 空请求不落记录，保持"没有记录"的默认语义。
 			return s.loadTenantAgent(ctx, q, tenantID, a, &out)
 		}
 		if _, err := q.UpsertTenantAgent(ctx, sqlc.UpsertTenantAgentParams{
@@ -179,7 +167,6 @@ func (s *CatalogService) loadTenantAgent(ctx context.Context, q *sqlc.Queries, t
 	return err
 }
 
-// tenantAgents 校验 AgentManage 后在租户作用域的事务中执行 fn。
 func (s *CatalogService) tenantAgents(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

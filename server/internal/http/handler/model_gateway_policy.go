@@ -10,7 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ModelGatewayPolicyService 是租户级模型网关声明式策略规则接口依赖的用例（D-127）。
 type ModelGatewayPolicyService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.Page[*domain.ModelGatewayPolicy], error)
 	Get(ctx context.Context, id string) (*domain.ModelGatewayPolicy, error)
@@ -20,7 +19,6 @@ type ModelGatewayPolicyService interface {
 	Evaluate(ctx context.Context, in service.EvaluatePolicyInput) (service.EvaluatePolicyResult, error)
 }
 
-// ListModelGatewayPolicies 返回本租户的模型网关声明式策略规则列表。
 func (a *API) ListModelGatewayPolicies(ctx context.Context, req gen.ListModelGatewayPoliciesRequestObject) (gen.ListModelGatewayPoliciesResponseObject, error) {
 	page, err := a.ModelGatewayPolicies.List(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -36,7 +34,6 @@ func (a *API) ListModelGatewayPolicies(ctx context.Context, req gen.ListModelGat
 	return out, nil
 }
 
-// CreateModelGatewayPolicy 创建模型网关声明式策略规则。
 func (a *API) CreateModelGatewayPolicy(ctx context.Context, req gen.CreateModelGatewayPolicyRequestObject) (gen.CreateModelGatewayPolicyResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -66,7 +63,6 @@ func (a *API) CreateModelGatewayPolicy(ctx context.Context, req gen.CreateModelG
 	return gen.CreateModelGatewayPolicy201JSONResponse(modelGatewayPolicyDTO(p)), nil
 }
 
-// GetModelGatewayPolicy 返回单条模型网关声明式策略规则。
 func (a *API) GetModelGatewayPolicy(ctx context.Context, req gen.GetModelGatewayPolicyRequestObject) (gen.GetModelGatewayPolicyResponseObject, error) {
 	p, err := a.ModelGatewayPolicies.Get(ctx, req.Policy)
 	if err != nil {
@@ -75,7 +71,6 @@ func (a *API) GetModelGatewayPolicy(ctx context.Context, req gen.GetModelGateway
 	return gen.GetModelGatewayPolicy200JSONResponse(modelGatewayPolicyDTO(p)), nil
 }
 
-// UpdateModelGatewayPolicy 修改模型网关声明式策略规则。
 func (a *API) UpdateModelGatewayPolicy(ctx context.Context, req gen.UpdateModelGatewayPolicyRequestObject) (gen.UpdateModelGatewayPolicyResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -109,7 +104,6 @@ func (a *API) UpdateModelGatewayPolicy(ctx context.Context, req gen.UpdateModelG
 	return gen.UpdateModelGatewayPolicy200JSONResponse(modelGatewayPolicyDTO(p)), nil
 }
 
-// DeleteModelGatewayPolicy 删除模型网关声明式策略规则。
 func (a *API) DeleteModelGatewayPolicy(ctx context.Context, req gen.DeleteModelGatewayPolicyRequestObject) (gen.DeleteModelGatewayPolicyResponseObject, error) {
 	if err := a.ModelGatewayPolicies.Delete(ctx, req.Policy); err != nil {
 		return nil, err
@@ -117,7 +111,6 @@ func (a *API) DeleteModelGatewayPolicy(ctx context.Context, req gen.DeleteModelG
 	return gen.DeleteModelGatewayPolicy204Response{}, nil
 }
 
-// EvaluateModelGatewayPolicies 使用合成请求元数据在纯内存中干跑本租户策略规则。
 func (a *API) EvaluateModelGatewayPolicies(ctx context.Context, req gen.EvaluateModelGatewayPoliciesRequestObject) (gen.EvaluateModelGatewayPoliciesResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

@@ -32,112 +32,62 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// K8s 构建 Pod 中各容器之间的约定（provider/k8s 渲染 Pod 时使用同一组路径）。每个卷只挂载进需要它的容器，后面运行的不可信
-// 容器对受信步骤写下的内容只有只读权限：
-//
-//   - prepare（init，受信）：读取规范、拉取令牌与请求，在 WorkDir 写出构建上下文；按 digest 拉取基础镜像为 BaseDir 中的
-//     OCI layout（build 只读挂载）；下载漏洞库到 TrivyDir（只有扫描与 publish 只读挂载）。重新扫描时改为拉取已推送的产物，
-//     直接写出 CheckedDir；
-//   - build（init，不可信）：rootless BuildKit，把产物写到 WorkDir/out/image.tar，看不到任何令牌；
-//   - check（init，受信）：在只属于自己的 ScratchDir 中按白名单解包产物，执行 plan 2.3 的结构检查与规范化、新增层上限，把
-//     最终镜像（OCI layout 与 docker-archive）、冒烟上下文与检查结果写到 CheckedDir；
-//   - smoke（init，不可信）：rootless BuildKit 以 agent 用户、无网络（RUN --network=none）在最终镜像上运行冒烟检查，只读挂载
-//     CheckedDir；
-//   - scan（init，Trivy 镜像）：离线扫描 CheckedDir 中的 docker-archive，报告与退出状态写到 ScanDir；
-//   - publish（主容器，受信）：读取检查结果与扫描报告，检查存储配额后以推送令牌推送最终镜像，把回报给控制面的状态写成带
-//     随机数的结果行（ResultPrefix）。
-//
-// 受信步骤的失败写入容器的终止消息（StepOutcome 的 JSON），调和器据此回报错误码。
+// K8s 构建 Pod 共享路径约定（须与 provider/k8s 一致）：不可信容器（build/smoke）不挂载令牌且仅能只读受信产物。
+// 受信步骤（prepare/check/publish）失败通过容器终止消息写入 StepOutcome JSON。
 const (
-	// InputDir 是构建 Secret 的只读挂载目录。
-	InputDir = "/run/opengent-build"
-	// WorkDir 是构建上下文与不可信产物的共享目录。
-	WorkDir = "/work"
-	// BaseDir 是基础镜像 OCI layout 的只读挂载目录。
-	BaseDir = "/base"
-	// CheckedDir 是受信检查结果的输出目录。
+	InputDir   = "/run/opengent-build"
+	WorkDir    = "/work"
+	BaseDir    = "/base"
 	CheckedDir = "/checked"
-	// TrivyDir 是漏洞数据库的共享目录。
-	TrivyDir = "/trivy"
-	// ScanDir 是扫描报告与退出状态的输出目录。
-	ScanDir = "/scan"
-	// ScratchDir 是仅受信检查步骤可写的临时目录。
+	TrivyDir   = "/trivy"
+	ScanDir    = "/scan"
 	ScratchDir = "/scratch"
 
-	// InputDir 中的文件（构建 Secret 的键）。
-	// InputSpec 是构建 Secret 中的镜像规范文件名。
-	InputSpec = "spec.json"
-	// InputPullToken 是构建 Secret 中的基础镜像拉取令牌文件名。
-	InputPullToken = "pull-token"
-	// InputPushToken 是构建 Secret 中的单仓库推送令牌文件名。
-	InputPushToken = "push-token"
-	// InputNonce 是构建 Secret 中用于鉴别结果行的随机数文件名。
-	InputNonce = "nonce"
-	// InputDBToken 是构建 Secret 中的漏洞库拉取令牌文件名。
-	InputDBToken = "db-token"
-	// InputRescanToken 是构建 Secret 中的重新扫描拉取令牌文件名。
+	InputSpec        = "spec.json"
+	InputPullToken   = "pull-token"
+	InputPushToken   = "push-token"
+	InputNonce       = "nonce"
+	InputDBToken     = "db-token"
 	InputRescanToken = "rescan-token"
-	// InputRequest 是构建 Secret 中的非凭据参数文件名。
-	InputRequest = "request.json"
+	InputRequest     = "request.json"
 
-	// WorkDir 中的路径。
-	// WorkContext 是 WorkDir 中的构建上下文子目录名。
 	WorkContext = "context"
-	// WorkOut 是 WorkDir 中的不可信产物子目录名。
-	WorkOut = "out"
-	// OutputFile 是构建步骤写入 WorkOut 的 OCI tar 文件名。
-	OutputFile = "image.tar"
+	WorkOut     = "out"
+	OutputFile  = "image.tar"
 
-	// BaseDir 与 CheckedDir 中的路径：Layout 是 OCI layout，Digest 是其中镜像的 manifest digest。
-	// Layout 是基础或检查结果目录中的 OCI layout 子目录名。
-	Layout = "layout"
-	// Digest 是记录 OCI 镜像 manifest digest 的文件名。
-	Digest = "digest"
-	// CheckedTar 是供 Trivy 读取的 docker-archive 文件名。
-	CheckedTar = "image.tar"
-	// CheckedMeta 是受信检查写给发布步骤的结果文件名。
+	Layout      = "layout"
+	Digest      = "digest"
+	CheckedTar  = "image.tar"
 	CheckedMeta = "check.json"
-	// SmokeDir 是冒烟检查的构建上下文子目录名。
-	SmokeDir = "smoke"
+	SmokeDir    = "smoke"
 
-	// ScanDir 中的文件：Trivy 的 JSON 报告与退出状态（nodb 表示没有可用的漏洞库）。
-	// ScanReport 是 Trivy 的 JSON 扫描报告文件名。
 	ScanReport = "report.json"
-	// ScanExit 是扫描退出状态文件名，nodb 表示漏洞库不可用。
+	// 值为 "nodb" 表示无可用漏洞库。
 	ScanExit = "exit"
 
-	// EnvProxy 是受信步骤使用的出站代理 CONNECT 地址（host:port），由 Operator 注入、经 config.LoadBuildStepEnv 读取。
 	EnvProxy = "OPENGENT_BUILD_PROXY"
 
-	// ResultPrefix 开头的行是 publish 的结果：ResultPrefix + 随机数 + 空格 + "<序号>/<总数>" + 空格 + 一段数据（回报状态的
-	// protojson 经 gzip 与 base64 后切分）。随机数只在构建 Secret 中，不可信容器不能伪造（也写不到 publish 的标准输出）。
+	// publish 输出格式 "ResultPrefix<nonce> <序号>/<总数> <b64(gzip(protojson))>"；nonce 仅存于构建 Secret 防不可信容器伪造。
 	ResultPrefix = "opengent-build-result "
 
-	// resultChunk 是一行结果数据的长度（远小于日志读取的 64 KiB 行上限）。
-	resultChunk = 32 << 10
-	// maxResultBytes 是解码后的结果大小上限。
+	// 须远小于日志 64 KiB 单行上限。
+	resultChunk    = 32 << 10
 	maxResultBytes = 16 << 20
-	// maxScanReport 是读取的扫描报告大小上限。
-	maxScanReport = 256 << 20
-	// SmokeUser 是冒烟检查使用的用户（Runtime 镜像中的 agent）。
-	SmokeUser = "10001:10001"
+	maxScanReport  = 256 << 20
+	SmokeUser      = "10001:10001"
 )
 
-// BuildRequest 是构建 Secret 中除令牌外的参数（来自 RunImageBuild）。
 type BuildRequest struct {
 	MaxAddedBytes         int64    `json:"max_added_bytes,omitempty"`
 	StorageLimited        bool     `json:"storage_limited,omitempty"`
 	StorageRemainingBytes int64    `json:"storage_remaining_bytes,omitempty"`
 	StoredLayers          []string `json:"stored_layers,omitempty"`
-	// DBRepositories / JavaDBRepositories 是漏洞库来源（按顺序尝试）；DBServer 是 db-token 适用的仓库主机。
-	DBRepositories     []string `json:"db_repositories,omitempty"`
-	JavaDBRepositories []string `json:"java_db_repositories,omitempty"`
-	DBServer           string   `json:"db_server,omitempty"`
-	// RescanImage 不为空时重新扫描已推送的产物（按 digest），不构建、不推送。
-	RescanImage string `json:"rescan_image,omitempty"`
+	DBRepositories        []string `json:"db_repositories,omitempty"`
+	JavaDBRepositories    []string `json:"java_db_repositories,omitempty"`
+	DBServer              string   `json:"db_server,omitempty"`
+	RescanImage           string   `json:"rescan_image,omitempty"`
 }
 
-// CheckMeta 是 check（或重新扫描时的 prepare）写给 publish 的结果。
 type CheckMeta struct {
 	Layers      []Layer  `json:"layers"`
 	AddedBytes  int64    `json:"added_bytes"`
@@ -145,14 +95,12 @@ type CheckMeta struct {
 	BaseDiffIDs []string `json:"base_diff_ids"`
 }
 
-// StepOutcome 是受信步骤写入终止消息的结果。
 type StepOutcome struct {
 	Phase   string `json:"phase"`
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
 }
 
-// ParseStepOutcome 解析受信容器的终止消息；不是 StepOutcome 时返回 false。
 func ParseStepOutcome(msg string) (StepOutcome, bool) {
 	var o StepOutcome
 	if err := json.Unmarshal([]byte(strings.TrimSpace(msg)), &o); err != nil || o.Phase == "" {
@@ -161,7 +109,6 @@ func ParseStepOutcome(msg string) (StepOutcome, bool) {
 	return o, true
 }
 
-// ResultLines 返回 publish 写到标准输出的结果行（不含换行）。
 func ResultLines(nonce string, st *tunnelv1.ImageBuildStatus) ([]string, error) {
 	raw, err := protojson.Marshal(st)
 	if err != nil {
@@ -185,17 +132,15 @@ func ResultLines(nonce string, st *tunnelv1.ImageBuildStatus) ([]string, error) 
 	return out, nil
 }
 
-// ResultCollector 从 publish 的输出中收集结果行（只认带本次随机数的行）。
 type ResultCollector struct {
 	nonce string
 	parts []string
 	got   int
 }
 
-// NewResultCollector 创建 ResultCollector。
 func NewResultCollector(nonce string) *ResultCollector { return &ResultCollector{nonce: nonce} }
 
-// Add 处理一行；是本次构建的结果行时返回 true（调用方不再把它写入日志）。
+// 返回 true 表示结果行，调用方不再写入普通日志。
 func (c *ResultCollector) Add(line string) bool {
 	if c.nonce == "" {
 		return false
@@ -224,7 +169,6 @@ func (c *ResultCollector) Add(line string) bool {
 	return true
 }
 
-// Result 返回收集到的状态；结果不完整或无法解码时返回 false。
 func (c *ResultCollector) Result() (*tunnelv1.ImageBuildStatus, bool) {
 	if len(c.parts) == 0 || c.got != len(c.parts) {
 		return nil, false
@@ -248,7 +192,6 @@ func (c *ResultCollector) Result() (*tunnelv1.ImageBuildStatus, bool) {
 	return st, true
 }
 
-// stepArgs 是各步骤的参数。
 type stepArgs struct {
 	step                          string
 	baseImage, platform, dfSHA    string
@@ -264,7 +207,6 @@ type stepArgs struct {
 	pull, push, dbReg, rescanAuth Registry
 }
 
-// RunStep 执行 opengent-operator build-step prepare|check|publish（在构建 Pod 的受信容器中），返回进程退出码。
 func RunStep(ctx context.Context, args []string, stdout io.Writer) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprintln(stdout, "usage: build-step prepare|check|publish [flags]")
@@ -344,7 +286,7 @@ func writeOutcome(path string, o StepOutcome) {
 	_ = os.WriteFile(path, raw, 0o600)
 }
 
-// retry 反复执行 fn 直到成功、ctx 结束或超过 wait：构建 Pod 启动时出站代理可能还没有加载本次构建的规则。
+// 构建 Pod 启动初期出站代理可能尚未加载本次构建规则，需重试。
 func retry(ctx context.Context, wait time.Duration, log io.Writer, step string, fn func(ctx context.Context) error) error {
 	deadline := time.Now().Add(wait)
 	delay := 2 * time.Second
@@ -365,7 +307,7 @@ func retry(ctx context.Context, wait time.Duration, log io.Writer, step string, 
 	}
 }
 
-// writeLayout 把镜像写成 dir 中的 OCI layout，并预建 ingest 目录（只读挂载给 BuildKit 时它不需要再创建），返回 manifest digest。
+// 预建 ingest 目录，避免只读挂载给 BuildKit 时无法创建。
 func writeLayout(dir string, img v1.Image) (string, error) {
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err
@@ -455,7 +397,6 @@ func prepare(ctx context.Context, a stepArgs, log io.Writer) error {
 	return nil
 }
 
-// prepareRescan 按 digest 拉取已推送的产物，写出最终镜像与检查结果（没有新的层，不做结构检查与冒烟）。
 func prepareRescan(ctx context.Context, a stepArgs, base Base, log io.Writer) error {
 	_, _ = fmt.Fprintf(log, "[prepare] rescanning %s\n", a.request.RescanImage)
 	ref, err := name.NewDigest(a.request.RescanImage)
@@ -466,7 +407,7 @@ func prepareRescan(ctx context.Context, a stepArgs, base Base, log io.Writer) er
 	outer := ctx
 	err = retry(ctx, a.wait, log, "prepare", func(context.Context) error {
 		var err error
-		// 层在之后按需读取，使用整个步骤的 ctx（不是单次尝试的）。
+		// 层在之后按需读取，须绑定整个步骤的 outer ctx 而非单次重试 ctx。
 		img, err = remote.Image(ref, a.rescanAuth.options(outer)...)
 		return err
 	})
@@ -486,7 +427,6 @@ func prepareRescan(ctx context.Context, a stepArgs, base Base, log io.Writer) er
 	return writeChecked(a, img, CheckMeta{Layers: layers, AddedBytes: added, Stripped: []string{}}, first, false)
 }
 
-// writeChecked 写出最终镜像（OCI layout 与 docker-archive）、检查结果与（构建时）冒烟上下文。
 func writeChecked(a stepArgs, img v1.Image, meta CheckMeta, first int, smoke bool) error {
 	digest, err := writeLayout(filepath.Join(a.checked, Layout), img)
 	if err != nil {
@@ -528,7 +468,6 @@ func writeChecked(a stepArgs, img v1.Image, meta CheckMeta, first int, smoke boo
 	return writePublic(filepath.Join(dir, "Dockerfile"), []byte(SmokeDockerfile()))
 }
 
-// SmokeDockerfile 是冒烟检查的 Dockerfile：在最终镜像上以 agent 用户、无网络运行冒烟脚本（不导出任何产物）。
 func SmokeDockerfile() string {
 	return "FROM smoke\n" +
 		"USER " + SmokeUser + "\n" +
@@ -537,7 +476,7 @@ func SmokeDockerfile() string {
 		"RUN --network=none --mount=type=bind,source=smoke.sh,target=/run/opengent-smoke.sh [\"/bin/sh\", \"/run/opengent-smoke.sh\"]\n"
 }
 
-// prepareScanDBs 下载漏洞库到 TrivyDir；失败时只记录（扫描以"漏洞库不可用"失败，由控制面阻断）。
+// 下载失败仅记录不中止，后续扫描按“漏洞库不可用”由控制面阻断。
 func prepareScanDBs(ctx context.Context, a stepArgs, log io.Writer) {
 	for _, k := range []struct {
 		kind  ScanDBKind
@@ -644,7 +583,7 @@ func storeBaseCache(root, ref, platform string, img v1.Image, b Base) error {
 	return nil
 }
 
-// openUntrusted 打开不可信容器写下的普通文件（目录与文件都不能是链接）。
+// 拒绝目录与文件上的符号链接。
 func openUntrusted(dir, file string) (*os.File, error) {
 	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
 		return nil, errors.New("missing")
@@ -672,7 +611,6 @@ func openLayoutImage(dir, digestFile string) (v1.Image, error) {
 	return idx.Image(h)
 }
 
-// check 解包并检查产物（plan 2.3），规范化后写出最终镜像与冒烟上下文。
 func check(ctx context.Context, a stepArgs, log io.Writer) error {
 	_, _ = fmt.Fprintf(log, "[check] checking the image configuration, platform components and accounts\n")
 	f, err := openUntrusted(filepath.Join(a.work, WorkOut), OutputFile)
@@ -745,7 +683,6 @@ func check(ctx context.Context, a stepArgs, log io.Writer) error {
 	return nil
 }
 
-// scanResult 读取扫描步骤的退出状态与报告。扫描失败时返回 ok = false 的结果（控制面按扫描失败阻断，可重新扫描）。
 func scanResult(a stepArgs, baseDiffIDs []string, log io.Writer) *tunnelv1.ImageScanResult {
 	failed := func(msg string) *tunnelv1.ImageScanResult {
 		_, _ = fmt.Fprintf(log, "[scan] scan failed: %s\n", msg)

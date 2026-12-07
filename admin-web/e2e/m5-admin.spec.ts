@@ -44,7 +44,6 @@ test("upgrade waits for the custom image build when the tenant policy says so", 
   const api = await mockApi(page, { persona: "tenantAdmin" });
   api.runtimes[0]!.is_default = false;
   Object.assign(api.runtimes[1]!, { status: "published", is_default: true });
-  // 租户镜像策略 upgrade_when_image_not_ready=wait（第 76 项）：运行中的实例不重启，返回 200 与 waiting_image。
   await page.route("**/api/v1/instances/ins_bob-dev:upgrade", (route) => {
     const instance = api.instances.find((x) => x.id === "ins_bob-dev")!;
     instance.pending_runtime_version_id = "rtv_2";

@@ -62,7 +62,6 @@ func TestRenderBuildPod(t *testing.T) {
 		pod.Labels[LabelInstance] != "" || pod.Labels[LabelManagedBy] != ManagedBy {
 		t.Fatalf("metadata: %+v", pod.ObjectMeta)
 	}
-	// 一次性、无 ServiceAccount 令牌、无服务环境变量、沙箱运行时、时长上限。
 	if s.RestartPolicy != corev1.RestartPolicyNever || s.AutomountServiceAccountToken == nil || *s.AutomountServiceAccountToken ||
 		s.EnableServiceLinks == nil || *s.EnableServiceLinks || s.RuntimeClassName == nil || *s.RuntimeClassName != "gvisor" ||
 		s.ActiveDeadlineSeconds == nil || *s.ActiveDeadlineSeconds != 1800+45*60 {
@@ -77,7 +76,6 @@ func TestRenderBuildPod(t *testing.T) {
 	if s.NodeSelector["kubernetes.io/arch"] != "amd64" || s.DNSPolicy != corev1.DNSNone || s.DNSConfig.Nameservers[0] != "10.43.0.53" {
 		t.Fatalf("scheduling / dns: %v %v", s.NodeSelector, s.DNSConfig)
 	}
-	// 不挂载主机路径：只有 emptyDir（带大小上限）与构建 Secret 的子集。
 	secretKeys := map[string][]string{}
 	for _, v := range s.Volumes {
 		switch {
@@ -107,7 +105,6 @@ func TestRenderBuildPod(t *testing.T) {
 	if strings.Join(names, ",") != strings.Join(BuildContainers(false), ",") || len(s.Containers) != 1 || s.Containers[0].Name != BuildContainerPublish {
 		t.Fatalf("container order: %v", names)
 	}
-	// 卷的访问：令牌只进受信容器；不可信容器（build、smoke）之后运行的受信步骤所读的卷，不可信容器只能只读或看不到。
 	writable := map[string]map[string]bool{}
 	for name, c := range byName {
 		writable[name] = map[string]bool{}
@@ -133,7 +130,6 @@ func TestRenderBuildPod(t *testing.T) {
 	if _, ok := writable[BuildContainerBuild]["scratch"]; ok {
 		t.Error("check's scratch volume is private")
 	}
-	// build 与 smoke（BuildKit，不可信）：只保留 rootless BuildKit 需要的能力；资源与临时磁盘有上限。
 	build, smoke := byName[BuildContainerBuild], byName[BuildContainerSmoke]
 	for _, c := range []corev1.Container{build, smoke} {
 		bs := c.SecurityContext
@@ -165,14 +161,12 @@ func TestRenderBuildPod(t *testing.T) {
 	if strings.Contains(smokeCmd, "--output") {
 		t.Error("the smoke build exports nothing")
 	}
-	// scan：固定 digest 的 Trivy，离线参数，总是写退出状态。
 	scan := byName[BuildContainerScan]
 	script := strings.Join(scan.Command, " ")
 	if scan.Image != imagebuild.DefaultTrivyImage || !strings.Contains(script, "'--offline-scan'") || !strings.Contains(script, "'--skip-db-update'") ||
 		!strings.Contains(script, "echo nodb > /scan/exit") || !strings.Contains(script, "'/checked/image.tar'") || *scan.SecurityContext.AllowPrivilegeEscalation {
 		t.Fatalf("scan: %s %+v", script, scan.SecurityContext)
 	}
-	// 受信步骤：Operator 镜像，只读根文件系统、禁止提权、drop ALL；prepare 与 publish 经代理的 CONNECT 端口访问仓库。
 	for _, name := range []string{BuildContainerPrepare, BuildContainerCheck, BuildContainerPublish} {
 		c := byName[name]
 		sc := c.SecurityContext
@@ -191,7 +185,6 @@ func TestRenderBuildPod(t *testing.T) {
 		t.Fatalf("publish args: %v", byName[BuildContainerPublish].Args)
 	}
 
-	// 不满足约束的规格被拒绝。
 	for name, mutate := range map[string]func(*v1alpha1.ImageBuild){
 		"builder not pinned":   func(ib *v1alpha1.ImageBuild) { ib.Spec.BuilderImage = "moby/buildkit:rootless" },
 		"scanner not pinned":   func(ib *v1alpha1.ImageBuild) { ib.Spec.TrivyImage = "aquasec/trivy:latest" },
@@ -210,14 +203,12 @@ func TestRenderBuildPod(t *testing.T) {
 			t.Errorf("%s: must be rejected", name)
 		}
 	}
-	// 没有出站代理（测试集群）：使用集群 DNS，不设置代理变量；没有沙箱时不设置 RuntimeClass。
 	ib := testImageBuild()
 	ib.Spec.EgressProxy, ib.Spec.RuntimeClassName = "", ""
 	pod, _ = RenderBuildPod(ib)
 	if pod.Spec.DNSConfig != nil || pod.Spec.RuntimeClassName != nil || len(pod.Spec.InitContainers[0].Env) != 0 {
 		t.Fatalf("without proxy: %+v", pod.Spec)
 	}
-	// 重新扫描：prepare → scan → publish，不运行不可信容器，不推送。
 	ib = testImageBuild()
 	ib.Spec.RescanImage = "registry.example/opengent/t-x/java@sha256:" + strings.Repeat("d", 64)
 	pod, err = RenderBuildPod(ib)
@@ -306,9 +297,6 @@ func capNames(cs []corev1.Capability) []string {
 	return out
 }
 
-// Kata 的 emptydir_mode = "block-plain"（rootless BuildKit 在 Kata 中需要，见 ops-image-build.md）把 emptyDir 作为客户机中的
-// 块设备挂载，而 subPath 由 kubelet 在主机侧解析、经 virtio-fs 共享，看到的是主机上的空目录（2026-10-26 Kata 构建机验收：
-// 扫描步骤因此找不到漏洞库）。构建 Pod 的任何挂载都不能用 subPath；扫描容器把只读的漏洞库卷整体挂载，在可写的缓存目录中链接。
 func TestRenderBuildPodWithoutSubPath(t *testing.T) {
 	for _, rescan := range []bool{false, true} {
 		ib := testImageBuild()
@@ -338,9 +326,6 @@ func TestRenderBuildPodWithoutSubPath(t *testing.T) {
 	}
 }
 
-// 重新扫描不推送，ImageBuild 没有推送目标：CRD 不能要求 pushRepository / pushTag（2026-10-26 Kata 构建机验收发现：
-// 真实 API Server 按 CRD 校验，K8s 构建机上的 :rescan 一律以 PREPARE_FAILED "spec.pushTag ... at least 1 chars long" 结束；
-// fake client 不校验 CRD，单元测试没有发现）。构建仍然必须有推送目标，由 RenderBuildPod 检查。
 func TestImageBuildCRDAllowsRescanWithoutPushTarget(t *testing.T) {
 	raw, err := os.ReadFile("crd/opengent.io_imagebuilds.yaml")
 	if err != nil {
@@ -546,7 +531,6 @@ func TestObserveBuild(t *testing.T) {
 			}
 		})
 	}
-	// 重新扫描没有 building / publishing 阶段。
 	rescan := testImageBuild()
 	rescan.Spec.RescanImage = "registry.example/x@sha256:" + strings.Repeat("e", 64)
 	if o := ObserveBuild(rescan, pod(time.Minute, corev1.PodRunning, "", []corev1.ContainerStatus{ok, terminated(BuildContainerScan, 0, "", "")},
@@ -558,13 +542,10 @@ func TestObserveBuild(t *testing.T) {
 	if o := ObserveBuild(ib, unschedulable, now); o.Code != domain.BuildErrPrepareFailed || !o.DeletePod || !strings.Contains(o.Message, "0/3 nodes") {
 		t.Fatalf("unschedulable: %+v", o)
 	}
-	// build 步骤的剩余时间决定下次检查。
 	if o := ObserveBuild(ib, pod(time.Hour, corev1.PodPending, "", []corev1.ContainerStatus{ok, running(BuildContainerBuild, now.Add(-1798*time.Second))}), now); o.Requeue > 3*time.Second {
 		t.Fatalf("requeue near the timeout: %v", o.Requeue)
 	}
 }
-
-// 调和器（fake client）
 
 func buildScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
@@ -578,13 +559,12 @@ func buildScheme(t *testing.T) *runtime.Scheme {
 	return s
 }
 
-// fakeBuildClient 是带 ImageBuild 状态子资源的 fake client。fake client 的 server-side apply 不支持 NetworkPolicy
-// （类型转换器报错），这里把 NetworkPolicy 的 apply 转为创建。
+// fake client 不支持 NetworkPolicy 的 server-side apply，改为 Create。
 func fakeBuildClient(t *testing.T, objs ...client.Object) client.WithWatch {
 	t.Helper()
 	return fake.NewClientBuilder().WithScheme(buildScheme(t)).WithObjects(objs...).WithStatusSubresource(&v1alpha1.ImageBuild{}).
 		WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-			if obj.GetUID() == "" { // API Server 分配 UID，fake client 不分配
+			if obj.GetUID() == "" {
 				obj.SetUID(types.UID("uid-" + obj.GetName()))
 			}
 			return c.Create(ctx, obj, opts...)
@@ -621,7 +601,6 @@ func TestBuildReconciler(t *testing.T) {
 		return out
 	}
 
-	// 第一次调和：命名空间、NetworkPolicy 与 Pod（属主为 ImageBuild），状态 preparing 并记录 Pod。
 	res, err := r.Reconcile(ctx, req)
 	if err != nil || res.RequeueAfter <= 0 {
 		t.Fatalf("reconcile: %v %v", res, err)
@@ -644,7 +623,6 @@ func TestBuildReconciler(t *testing.T) {
 		t.Fatalf("status: %+v", st)
 	}
 
-	// build 步骤运行超过上限：删除 Pod，以 BUILD_TIMEOUT 结束，记录结束时间。
 	pod.Status = corev1.PodStatus{Phase: corev1.PodPending, InitContainerStatuses: []corev1.ContainerStatus{
 		terminated(BuildContainerPrepare, 0, "Completed", ""), running(BuildContainerBuild, now.Add(-time.Hour)),
 	}}
@@ -661,7 +639,6 @@ func TestBuildReconciler(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("the pod must be deleted: %v", err)
 	}
-	// 结束后不再改动；超过保留时间后删除 ImageBuild。
 	if _, err := r.Reconcile(ctx, req); err != nil || get().Status.Code != domain.BuildErrTimeout {
 		t.Fatalf("finished build changed: %v", err)
 	}

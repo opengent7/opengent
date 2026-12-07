@@ -11,33 +11,27 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// MeService 提供当前用户视图。
 type MeService struct {
 	store Store
 	audit *audit.Recorder
 }
 
-// NewMeService 创建 MeService。
 func NewMeService(s Store, rec *audit.Recorder) *MeService { return &MeService{store: s, audit: rec} }
 
-// TenantMembership 是用户在某个租户中的成员身份。
 type TenantMembership struct {
-	TenantID     string
-	TenantSlug   string
-	TenantName   string
-	TenantStatus string
-	Role         string
-	// ManagesProjects 表示该用户在租户中担任至少一个项目的项目管理员（member 角色据此可使用 Admin Web）。
+	TenantID        string
+	TenantSlug      string
+	TenantName      string
+	TenantStatus    string
+	Role            string
 	ManagesProjects bool
 }
 
-// Me 是当前用户及其所属租户。
 type Me struct {
 	User    MeUser
 	Tenants []TenantMembership
 }
 
-// Get 返回当前用户与其有效的租户成员身份。在用户作用域内查询，RLS 只放行本人的成员关系。
 func (s *MeService) Get(ctx context.Context, id auth.Identity) (*Me, error) {
 	var me Me
 	err := s.store.WithScope(ctx, store.Scope{UserID: id.UserID}, func(q *sqlc.Queries) error {
@@ -80,7 +74,6 @@ func (s *MeService) Get(ctx context.Context, id auth.Identity) (*Me, error) {
 	return &me, nil
 }
 
-// MeUpdate 是修改个人资料与偏好的参数；nil 表示不修改。Locale / Timezone 为空字符串表示清除（跟随租户默认）。
 type MeUpdate struct {
 	Name        *string
 	Locale      *string
@@ -88,7 +81,6 @@ type MeUpdate struct {
 	Preferences *domain.Preferences
 }
 
-// Update 修改当前用户的姓名、语言、时区与界面偏好（需求文档 §10.4），偏好按项合并。
 func (s *MeService) Update(ctx context.Context, id auth.Identity, in MeUpdate) (*Me, error) {
 	arg := sqlc.UpdateUserProfileParams{ID: id.UserID}
 	changed := map[string]any{}

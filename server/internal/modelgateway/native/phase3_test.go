@@ -25,7 +25,6 @@ func TestBoundedStreamContinuation(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			if n == 1 {
-				// Round 0: emits partial text and drops BEFORE message_stop.
 				_, _ = io.WriteString(w,
 					"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_c1\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":100}}}\n\n"+
 						"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"+
@@ -34,7 +33,6 @@ func TestBoundedStreamContinuation(t *testing.T) {
 				)
 				return
 			}
-			// Round 1: verify assistant prefill message was sent.
 			var body struct {
 				Messages []struct {
 					Role string `json:"role"`
@@ -44,7 +42,6 @@ func TestBoundedStreamContinuation(t *testing.T) {
 			if len(body.Messages) < 2 || body.Messages[len(body.Messages)-1].Role != "assistant" {
 				t.Errorf("expected trailing assistant prefill message, got %s", string(raw))
 			}
-			// Echo "world" overlap + remainder, then finish cleanly.
 			_, _ = io.WriteString(w,
 				"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_c2\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":110}}}\n\n"+
 					"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"+
@@ -89,7 +86,6 @@ func TestBoundedStreamContinuation(t *testing.T) {
 			calls.Add(1)
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
-			// Input tokens exceed MaxContinuationInputTokens (128,000).
 			_, _ = io.WriteString(w,
 				"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_big\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":150000}}}\n\n"+
 					"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n",

@@ -15,14 +15,11 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type TenantDefault = "enabled" | "disabled";
 
-/** 插件出厂的租户默认值（旧版服务端不返回 tenant_default_status 时使用）：自有内核启用，外部 connector 停用。 */
+/** 旧版服务端未返回 tenant_default_status 时的兜底默认值。 */
 export function builtInTenantDefault(plugin: PlatformPlugin): TenantDefault {
   return plugin.manifest.plugin_kind === "native" ? "enabled" : "disabled";
 }
 
-/**
- * 插件的租户默认值（D-084 第 91 项，超级管理员）：没有为该插件做过设置的租户使用的状态。修改立即影响这些租户，要求二次确认。
- */
 export function PluginTenantDefaultField({
   plugin,
   name,
@@ -77,15 +74,10 @@ export function PluginTenantDefaultField({
   );
 }
 
-/** 插件是否提供专属后端级别的管理（manifest 的 capability_tiers 中出现 dedicated）。 */
 export function offersDedicated(plugin: PlatformPlugin): boolean {
   return Object.values(plugin.manifest.capability_tiers ?? {}).includes("dedicated");
 }
 
-/**
- * 按插件"允许专属管理"（plan §6.1.1 PR E.5，产品决定 158，超级管理员，默认关）：允许后租户可以为该插件的外部连接申请 dedicated 级别
- * （后端的全局管理凭据）。关闭会让已申请的连接从下一个请求起失去该级别，要求二次确认。不提供 dedicated 的插件（自有内核）不显示。
- */
 export function PluginDedicatedManagementField({
   plugin,
   name,
@@ -133,9 +125,6 @@ export function PluginDedicatedManagementField({
   );
 }
 
-/**
- * 摘要校验失败的插件（D-084 第 92 项，部署配置 plugin_digest_mismatch=disable_plugin）：插件对所有租户停用，提示重新生成并发布。
- */
 export function PluginIntegrityAlert({
   integrity,
   builtDigest,

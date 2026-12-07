@@ -29,7 +29,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Plan = components["schemas"]["Plan"];
 
-/** 套餐定义（需求文档 §10.2.14）：配额模板与项目数上限；修改对使用该套餐的租户立即生效。 */
 export function PlansPage() {
   const { t } = useTranslation(["platform", "nav"]);
   const query = useQuery(plansQuery());

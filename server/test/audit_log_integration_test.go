@@ -1,6 +1,5 @@
 //go:build integration
 
-// 审计查询（M1b 任务 G5）：租户内查询、筛选、分页、权限与跨租户隔离；超级管理员的跨租户查询本身被审计。
 package test
 
 import (
@@ -18,7 +17,6 @@ func TestAuditLogs(t *testing.T) {
 	w := setupWorld(t, c)
 	hA, hB := tenantHeader(w.slugA), tenantHeader(w.slugB)
 
-	// 租户 A：两次成功写入、一次失败写入（成员无权修改项目配额）；租户 B：一次成功写入。
 	expect(t, c.do(http.MethodPut, "/projects/"+w.p1+"/quota", map[string]any{"instances": 5}, bearer(w.adminA), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodPut, "/projects/"+w.p2+"/quota", map[string]any{"instances": 6}, bearer(w.adminA), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodPut, "/projects/"+w.p1+"/quota", map[string]any{}, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
@@ -35,7 +33,6 @@ func TestAuditLogs(t *testing.T) {
 		return out
 	}
 
-	// 租户管理员与审计员可以查看；只看到本租户的记录，最新在前。
 	all := list(w.adminA, "/audit-logs?action=setProjectQuota", hA)
 	if len(all) != 3 || all[0]["result"] != "failure" || all[0]["actor_role"] != "member" {
 		t.Fatalf("tenant A setProjectQuota logs: %v", all)
@@ -62,7 +59,6 @@ func TestAuditLogs(t *testing.T) {
 		}
 	}
 
-	// 游标分页。
 	var seen []string
 	token := ""
 	for page := 0; page < 5; page++ {
@@ -83,14 +79,12 @@ func TestAuditLogs(t *testing.T) {
 		t.Fatalf("paged logs: %v", seen)
 	}
 
-	// 权限：成员 403；其他租户 404；参数错误 400。
 	expect(t, c.do(http.MethodGet, "/audit-logs", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/audit-logs", nil, bearer(w.memberB), hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/audit-logs", nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/audit-logs?page_token=garbage", nil, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodGet, "/audit-logs?result=maybe", nil, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 超级管理员以租户视图查看：本次查询写入该租户的审计。
 	if auditCount(t, "listAuditLogs", w.tenantA, "success") != 0 {
 		t.Fatal("tenant admin reads must not be audited")
 	}
@@ -99,7 +93,6 @@ func TestAuditLogs(t *testing.T) {
 		t.Fatal("super admin tenant-view read must be audited")
 	}
 
-	// 跨租户查询：只允许超级管理员；可按租户筛选；每次查询都被审计并记在所筛选的租户下。
 	expect(t, c.do(http.MethodGet, "/platform/audit-logs", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	both := list(w.super, "/platform/audit-logs?action=setProjectQuota&resource_id="+w.pB)
 	if len(both) != 1 || both[0]["tenant_id"] != w.tenantB {
@@ -141,7 +134,6 @@ func TestSuperAdminMembershipAudit(t *testing.T) {
 	if len(rows) != 1 || rows[0].actorRole != "super_admin" {
 		t.Fatalf("dual-role read audit: %+v", rows)
 	}
-	// 普通租户管理员的查询仍不额外写审计。
 	expect(t, c.do(http.MethodGet, "/audit-logs", nil, bearer(w.adminA), h), http.StatusOK, "")
 	if auditCount(t, "listAuditLogs", w.tenantA, "success") != 1 {
 		t.Fatal("tenant admin read added an audit entry")

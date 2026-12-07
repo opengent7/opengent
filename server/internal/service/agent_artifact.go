@@ -28,38 +28,26 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// Agent 制品（Agent Package，PRD §9.3，plan-execution-runtime.md 6.1）：超级管理员"拉取制品"或手动上传，制品按 SHA-256
-// 内容寻址存放在对象存储的平台作用域。拉取由 River 周期任务 agent_artifact_sweep 在控制面进程内执行（AgentArtifactFetcher）。
-
-// ArtifactObjects 是制品使用的对象存储操作（*objectstore.Store 满足）。
 type ArtifactObjects interface {
-	// Put 在指定作用域保存制品内容及其大小。
 	Put(ctx context.Context, scope objectstore.Scope, key string, r io.Reader, size int64, contentType string) (objectstore.ObjectInfo, error)
-	// Stat 读取制品元数据，用于避免重复上传。
 	Stat(ctx context.Context, scope objectstore.Scope, key string) (objectstore.ObjectInfo, error)
-	// PresignGet 为节点下载制品签发临时地址。
 	PresignGet(ctx context.Context, scope objectstore.Scope, key string) (*url.URL, error)
 	PresignGetFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
 }
 
-// ArtifactBuilder 从 npm 源组装制品（*agentartifact.NPMBuilder 满足）。
 type ArtifactBuilder interface {
-	// Build 将完整制品写入 out，并返回清单与内容摘要。
 	Build(ctx context.Context, req agentartifact.BuildRequest, out io.Writer) (agentartifact.BuildResult, error)
 }
 
-// errObjectStoreRequired 是未配置对象存储时拉取或上传制品的错误。
 func errObjectStoreRequired() error {
 	return errs.New(errs.CodeUnavailable, "object storage is not configured; agent artifacts need it").
 		WithDetails(map[string]any{"reason": "object_storage_disabled"})
 }
 
-// SetArtifactStorage 设置制品的对象存储与"立即拉取"的回调（对象存储未配置时不调用，拉取与上传返回 UNAVAILABLE）。
 func (s *CatalogService) SetArtifactStorage(objects ArtifactObjects, enqueue func(context.Context) error) {
 	s.artifactObjects, s.enqueueArtifacts = objects, enqueue
 }
 
-// requireCatalogAdmin 校验调用者是超级管理员（在读取请求体之前调用）。
 func requireCatalogAdmin(ctx context.Context) error {
 	id, ok := auth.FromContext(ctx)
 	if !ok {
@@ -78,7 +66,6 @@ func artifactRuleError(err error) error {
 	return err
 }
 
-// FetchAgentArtifacts 让指定平台等待拉取（超级管理员），返回版本与其制品。已就绪或正在拉取的平台只有 force 时重新拉取。
 func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version string, platforms []string, force bool) (*AgentVersionView, error) {
 	platforms, err := domain.NormalizeArtifactPlatforms(platforms)
 	if err != nil {
@@ -122,7 +109,7 @@ func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version s
 			_, err := q.RequestAgentArtifactFetch(ctx, sqlc.RequestAgentArtifactFetchParams{
 				ID: ids.New(ids.AgentArtifact), AgentVersionID: v.ID, Platform: p, RequestedBy: requestedBy, Force: force,
 			})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) { // 无变化（已就绪或正在拉取）
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
 		}
@@ -147,7 +134,6 @@ func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version s
 	return newAgentVersionView(row, agentKey, artifacts)
 }
 
-// actorUserID 返回调用者的用户 ID（服务账号返回空）。
 func actorUserID(ctx context.Context) string {
 	if id, ok := auth.FromContext(ctx); ok && !id.IsServiceAccount() {
 		return id.UserID
@@ -155,8 +141,6 @@ func actorUserID(ctx context.Context) string {
 	return ""
 }
 
-// UploadAgentArtifact 保存手动上传的制品（超级管理员，application/gzip，上限 agentartifact.MaxArchiveBytes）：先校验格式、
-// 清单与路径一致，再写入对象存储并登记为就绪。
 func (s *CatalogService) UploadAgentArtifact(ctx context.Context, ref, version, platform string, body io.Reader) (*AgentArtifactView, error) {
 	if !agentartifact.ValidPlatform(platform) {
 		return nil, invalidArgument("platform", domain.ErrInvalidArtifactPlatform)
@@ -226,7 +210,7 @@ func (s *CatalogService) UploadAgentArtifact(ctx context.Context, ref, version, 
 	return &view, nil
 }
 
-// checkUploadTarget 在读取请求体之前校验版本存在且可以有制品（短事务内加锁；写入前在事务中再次校验）。
+// 在读取请求体前先校验版本，避免流式上传期间持有事务锁（落库前会复核）。
 func (s *CatalogService) checkUploadTarget(ctx context.Context, a sqlc.AgentDefinition, version string) error {
 	return s.store.WithTx(ctx, func(q *sqlc.Queries) error {
 		_, err := s.lockArtifactVersion(ctx, q, a, version, false)
@@ -252,7 +236,6 @@ func (s *CatalogService) lockArtifactVersion(ctx context.Context, q *sqlc.Querie
 	return v, checkArtifactVerified(ctx, q, v.Status)
 }
 
-// checkArtifactVerified 按平台开关 fetch_verified_only 校验版本已通过验证（待确认第 252 项，默认关）。
 func checkArtifactVerified(ctx context.Context, q *sqlc.Queries, status string) error {
 	raw, err := q.GetAgentPackageSettings(ctx)
 	if err != nil {
@@ -269,17 +252,14 @@ func checkArtifactVerified(ctx context.Context, q *sqlc.Queries, status string) 
 	return nil
 }
 
-// storeArtifactObject 把制品写入对象存储（同一摘要已存在时跳过）。
 func (s *CatalogService) storeArtifactObject(ctx context.Context, f *os.File, digest string, size int64) error {
 	return putArtifactObject(ctx, s.store, s.clock.Now(), s.artifactObjects, f, digest, size)
 }
 
-// artifactHoldTTL 是写入对象存储前登记摘要的保留期（第 251 项）：覆盖一次上传或拉取（单个制品至多 25 分钟、租约 30 分钟）
-// 到登记制品记录之间的时间，回收任务不删除保留期内的摘要。
+// 覆盖上传/拉取（至多 25 分钟、租约 30 分钟）到落库登记的窗口，GC 跳过保留期内摘要。
 const artifactHoldTTL = 2 * time.Hour
 
-// holdArtifactObject 在写入对象存储之前登记摘要（与回收任务删除同一摘要互斥）：登记提交后，回收要么已经删除了旧对象（随后
-// Stat 发现不存在而重新写入），要么看到登记而跳过。
+// 写对象存储前在摘要锁下登记，与 GC 删除互斥：提交后 GC 要么已删旧对象（随后 Stat 重写），要么见登记跳过。
 func holdArtifactObject(ctx context.Context, st Store, now time.Time, digest string) error {
 	err := st.WithTx(ctx, func(q *sqlc.Queries) error {
 		if err := q.LockAgentArtifactObject(ctx, digest); err != nil {
@@ -316,8 +296,6 @@ func putArtifactObject(ctx context.Context, st Store, now time.Time, objects Art
 	return nil
 }
 
-// AgentArtifactFetcher 执行等待中的拉取（lifecycle.AgentArtifactSweeper）：领取一个制品（30 分钟租约）、从 npm 源组装、
-// 写入对象存储并登记为就绪；失败时重试，次数用完后置为 failed。每次结束写一条系统审计。
 type AgentArtifactFetcher struct {
 	store   Store
 	audit   *audit.Recorder
@@ -327,19 +305,16 @@ type AgentArtifactFetcher struct {
 	logger  *slog.Logger
 }
 
-// 拉取任务的租约、单个制品与整轮的时间上限。
 const (
 	artifactLease        = 30 * time.Minute
 	artifactBuildTimeout = 25 * time.Minute
 	artifactSweepBudget  = 50 * time.Minute
 )
 
-// NewAgentArtifactFetcher 创建拉取任务。
 func NewAgentArtifactFetcher(s Store, rec *audit.Recorder, c clock.Clock, objects ArtifactObjects, builder ArtifactBuilder, logger *slog.Logger) *AgentArtifactFetcher {
 	return &AgentArtifactFetcher{store: s, audit: rec, clock: c, objects: objects, builder: builder, logger: logger}
 }
 
-// SweepAgentArtifacts 依次处理等待中的制品，直到没有等待的或超过本轮时间。
 func (f *AgentArtifactFetcher) SweepAgentArtifacts(ctx context.Context) error {
 	deadline := f.clock.Now().Add(artifactSweepBudget)
 	for f.clock.Now().Before(deadline) {
@@ -369,7 +344,7 @@ func (f *AgentArtifactFetcher) fetchOne(ctx context.Context, a sqlc.AgentArtifac
 			ID: a.ID, Attempts: a.Attempts, Sha256: res.SHA256, SizeBytes: res.Size, Entry: res.Manifest.Entry,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return // 已被重新请求或租约被接管
+			return
 		}
 		if err == nil {
 			f.logger.InfoContext(ctx, "agent artifact ready", "agent", agentKey, "version", version, "platform", a.Platform, "sha256", res.SHA256, "size_bytes", res.Size)
@@ -379,7 +354,6 @@ func (f *AgentArtifactFetcher) fetchOne(ctx context.Context, a sqlc.AgentArtifac
 	}
 	final := domain.ArtifactFailureFinal(a.Attempts)
 	msg := shortArtifactError(err)
-	// 重试间隔随次数增加（1、2 分钟），避免同一轮任务立即重复失败。
 	retryAt := ts(f.clock.Now().Add(time.Duration(a.Attempts) * time.Minute))
 	if _, ferr := q.FailAgentArtifact(ctx, sqlc.FailAgentArtifactParams{ID: a.ID, Attempts: a.Attempts, Final: final, Error: msg, RetryAt: retryAt}); ferr != nil && !errors.Is(ferr, pgx.ErrNoRows) {
 		f.logger.ErrorContext(ctx, "record agent artifact failure", "artifact_id", a.ID, "error", ferr)
@@ -407,7 +381,6 @@ func (f *AgentArtifactFetcher) record(ctx context.Context, a sqlc.AgentArtifact,
 	}
 }
 
-// build 组装制品写入临时文件，再上传对象存储。
 func (f *AgentArtifactFetcher) build(ctx context.Context, a sqlc.AgentArtifact) (agentartifact.BuildResult, string, string, error) {
 	q := f.store.Queries()
 	v, err := q.GetAgentVersionByID(ctx, a.AgentVersionID)
@@ -445,7 +418,7 @@ func (f *AgentArtifactFetcher) build(ctx context.Context, a sqlc.AgentArtifact) 
 	return res, def.Key, v.Version, nil
 }
 
-// shortArtifactError 返回不截断 UTF-8 字符的简短原因；HTTP 错误中的下载地址可能含签名或令牌，不能记录。
+// HTTP 错误中的下载地址可能含签名或令牌，严禁记录底层错误文本。
 func shortArtifactError(err error) string {
 	if err == nil {
 		return "unknown error"

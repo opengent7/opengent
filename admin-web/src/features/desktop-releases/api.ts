@@ -3,7 +3,6 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 
-/** 平台资源不属于租户。 */
 export const desktopReleaseKeys = {
   releases: () => ["platform", "desktop-releases"] as const,
   policy: () => ["platform", "desktop-release-policy"] as const,

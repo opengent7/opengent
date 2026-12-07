@@ -203,7 +203,6 @@ it("reorders members, saves the draft with the expected version, then publishes"
   expect(screen.queryByText("有未保存的修改。保存草稿后才能发布。")).not.toBeInTheDocument();
   expect(rowModels()).toEqual(["claude-sonnet-5-cpa", "claude-sonnet-5"]);
 
-  // 第一次发布遇到并发修改：显示版本冲突并重新加载草稿；第二次成功。
   publish.mockRejectedValueOnce(new OpenGentApiError(409, "CONFLICT", "version conflict"));
   publish.mockImplementationOnce(async () => {
     group = { ...group, status: "published", published_revision_id: "mrr_1" };
@@ -280,7 +279,6 @@ it("switches the draft to weighted routing and saves the weights with the strate
 
   const first = screen.getByRole("spinbutton", { name: "第 1 个成员的权重" });
   expect(first).toHaveValue(1);
-  // 超出 1–100：不能保存。
   await user.clear(first);
   await user.type(first, "101");
   expect(screen.getByRole("alert")).toHaveTextContent("权重为 1–100 的整数。");

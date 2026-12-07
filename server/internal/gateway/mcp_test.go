@@ -37,7 +37,6 @@ func TestClassifyMCPPath(t *testing.T) {
 	}
 }
 
-// fakeMCPAuthorizer 按令牌返回固定的路由；allowed 是租户策略。
 type fakeMCPAuthorizer struct {
 	allowed bool
 	routes  map[string]Route
@@ -54,7 +53,6 @@ func (f fakeMCPAuthorizer) TenantAllowsMCP(context.Context, string) (bool, error
 	return f.allowed, nil
 }
 
-// tokenAuthorizer 把平台 Access Token 映射到固定的路由。
 type tokenAuthorizer struct {
 	*reauthOnlyAuthorizer
 	routes map[string]Route

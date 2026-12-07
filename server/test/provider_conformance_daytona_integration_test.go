@@ -41,18 +41,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// daytonaHarness 把 Daytona 驱动（经 sandbox.Router）接入 Provider 一致性测试：从 Daytona API 观察沙箱，经 Toolbox 以 agent
-// 身份读写文件。真实 Daytona 与替身共用；出站隔离检查只在真实平台上（daytonaEgressHarness）。
 type daytonaHarness struct {
-	p        lifecycle.Provider
-	target   sandbox.Target
-	http     *http.Client
-	cert     tls.Certificate
-	image    string
-	tenantID string
-	timeout  time.Duration
-	newEnv   func(t *testing.T, instanceID string) map[string]string
-	// refreshEnv 为已有实例签发这次启动的引导变量（providertest.EnvRefresher：冷启动后需要新令牌）。
+	p          lifecycle.Provider
+	target     sandbox.Target
+	http       *http.Client
+	cert       tls.Certificate
+	image      string
+	tenantID   string
+	timeout    time.Duration
+	newEnv     func(t *testing.T, instanceID string) map[string]string
 	refreshEnv func(t *testing.T, instanceID string) map[string]string
 }
 
@@ -130,7 +127,6 @@ func (h *daytonaHarness) Observe(ctx context.Context, inst provider.Instance) (p
 	return providertest.Observation{Exists: true, Running: s.State == "started"}, nil
 }
 
-// runAsAgent 经 Toolbox 以 agent 身份执行脚本（脚本经环境变量传入，命令本身以 root 运行后切换用户）。
 func (h *daytonaHarness) runAsAgent(ctx context.Context, inst provider.Instance, script string) (string, error) {
 	s, err := h.sandboxOf(ctx, inst)
 	if err != nil || s == nil || s.State != "started" {
@@ -159,7 +155,6 @@ func (h *daytonaHarness) ReadFile(ctx context.Context, inst provider.Instance, p
 	return h.runAsAgent(ctx, inst, fmt.Sprintf("cat '%s'", path))
 }
 
-// daytonaEgressHarness 另外实现出站隔离检查（真实 Daytona；替身没有网络可以检查）。
 type daytonaEgressHarness struct {
 	*daytonaHarness
 	allowed string
@@ -173,8 +168,6 @@ func (h *daytonaEgressHarness) ExecAsAgent(ctx context.Context, inst provider.In
 	return h.runAsAgent(ctx, inst, script)
 }
 
-// daytonaEnv 为一致性测试的实例写入数据库记录（注册服务按实例签发令牌），返回创建实例并取得启动环境的函数与只为已有实例
-// 重新签发启动环境（新的一次性令牌）的函数。
 func daytonaEnv(lp *lifecyclePlatform, install service.InstallInfo, image string) (create, refresh func(t *testing.T, instanceID string) map[string]string) {
 	ctx := context.Background()
 	w := lp.w
@@ -235,9 +228,6 @@ func daytonaRouter(t *testing.T, lp *lifecyclePlatform, d *daytona.Driver, targe
 	}
 }
 
-// fakeDaytonaRuntime 把替身中的"og-init 启动"接到真实的实例注册与实例主动隧道：Runtime Agent 以这次启动的引导令牌（或驱动
-// 投递到私有目录的令牌）换取实例证书，经隧道把控制端口转到一个带版本的 mTLS 状态服务；停止时断开隧道并清空私有目录
-// （tmpfs）。
 type fakeDaytonaRuntime struct {
 	t       *testing.T
 	enroll  string
@@ -249,8 +239,6 @@ type fakeDaytonaRuntime struct {
 	enrolls map[string]int
 }
 
-// runtimeAddr 为空时启动一个只应答带版本的 /v1/status 的控制端口（一致性测试），否则把隧道转到该地址（例如
-// startFakeRuntimeAgent，生命周期测试需要配置下发）。
 func startFakeDaytonaRuntime(t *testing.T, lp *lifecyclePlatform, f *daytonatest.Server, runtimeAddr ...string) *fakeDaytonaRuntime {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -309,7 +297,6 @@ func (rt *fakeDaytonaRuntime) run(instanceID, dir string, env map[string]string)
 	}
 	rt.cancels[instanceID] = cancel
 	rt.mu.Unlock()
-	// 注册在实例目录中保存证书；没有证书时用令牌（驱动投递的文件优先，与 Runtime Agent 相同）。
 	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
 		InstanceID: instanceID, EnrollAddr: rt.enroll, ServerName: env[service.EnvTunnelServerName],
 		CAFingerprint: env[service.EnvTunnelCAFingerprint], Token: env[service.EnvTunnelToken], Dir: dir, Version: "daytona-fake", Logger: discard,
@@ -336,14 +323,11 @@ func (rt *fakeDaytonaRuntime) stop(instanceID string) {
 	}
 }
 
-// fakeDaytonaResolve 把测试平台公布的主机名解析到一个公网测试地址（驱动只放行 IPv4、拒绝回环）。
+// 驱动仅放行公网 IPv4、拒绝回环，故解析为测试公网地址。
 func fakeDaytonaResolve(context.Context, string) ([]netip.Addr, error) {
 	return []netip.Addr{netip.MustParseAddr("203.0.113.50")}, nil
 }
 
-// TestDaytonaConformanceFake 对 Daytona 替身（daytonatest，按 Daytona 的 OpenAPI 规范实现）运行 Provider 一致性测试（M7-3）：
-// 由 Runtime 镜像准备 snapshot、创建沙箱、幂等、经实例主动隧道访问、停止（tmpfs 清空）后再启动以新令牌重新注册、数据保留、
-// 删除。出站隔离只能在真实 Daytona 上检查（TestDaytonaConformance）。
 func TestDaytonaConformanceFake(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	f := daytonatest.New()
@@ -388,14 +372,8 @@ func TestDaytonaConformanceFake(t *testing.T) {
 	}
 }
 
-// TestDaytonaConformance 对真实的 Daytona Cloud 运行 Provider 一致性测试（M7-3，含出站隔离的负向检查）。需要 Tier 3 及以上的
-// 组织与平台能访问的公网地址（Daytona 在境外云上运行，测试平台一般经公网中继或带公网地址的主机公布）：
-//
-//	OPENGENT_TEST_DAYTONA_API_KEY       组织的 API Key（write/delete:sandboxes、write/delete:snapshots）
-//	OPENGENT_TEST_DAYTONA_ENDPOINT      API 地址，默认 https://app.daytona.io/api
-//	OPENGENT_TEST_DAYTONA_REGION        区域 ID（可选，默认组织的默认区域）
-//	OPENGENT_TEST_DAYTONA_IMAGE         Daytona 能拉取的 Runtime 镜像（带版本标签或摘要，linux/amd64）
-//	OPENGENT_TEST_DAYTONA_PLATFORM_HOST 沙箱访问测试平台（注册服务与 Hub）用的公网 IPv4 或主机名
+// 真实 Daytona Cloud 一致性与出站隔离测试（需 Tier 3+ 组织与公网可达平台地址）：
+// 设 OPENGENT_TEST_DAYTONA_{API_KEY,IMAGE,PLATFORM_HOST}（可选 ENDPOINT、REGION）。
 func TestDaytonaConformance(t *testing.T) {
 	apiKey, endpoint, region := os.Getenv("OPENGENT_TEST_DAYTONA_API_KEY"), os.Getenv("OPENGENT_TEST_DAYTONA_ENDPOINT"), os.Getenv("OPENGENT_TEST_DAYTONA_REGION")
 	image, platformHost := os.Getenv("OPENGENT_TEST_DAYTONA_IMAGE"), os.Getenv("OPENGENT_TEST_DAYTONA_PLATFORM_HOST")
@@ -450,8 +428,7 @@ func TestDaytonaConformance(t *testing.T) {
 	eh := &daytonaEgressHarness{daytonaHarness: h, allowed: hubPublic}
 	providertest.Run(t, eh)
 
-	// 沙箱自己的解析器（/etc/resolv.conf）：只放行平台 IP 时它也不能递归解析任意域名，否则查询名就是 DNS 外传通道（E2B
-	// 第 105 项的教训；Docker 的内嵌解析器在容器网络之外转发，不受 iptables 放行列表约束）。Run 结束时实例已删除，另起一个。
+	// Docker 内嵌 DNS 在容器网络外转发不受 iptables 约束，须验证其不递归解析任意域名防 DNS 外传。
 	req := h.NewInstance(t)
 	req.AttemptID = "op_conformance.resolver"
 	if err := driver.Ensure(ctx, target, req); err != nil {

@@ -35,10 +35,6 @@ import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGa
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
 
-/**
- * 系统设置（需求文档 §10.2.12 的 P0 部分）：平台品牌、平台默认语言与时区；外部访问地址与实例域名来自部署配置（只读），
- * 与平台同站时提示风险（§7.7）。认证、邮件、对象存储等随对应后端提供。
- */
 export function SystemSettingsPage() {
   const { t } = useTranslation(["platform", "nav"]);
   const query = useQuery(systemSettingsQuery());

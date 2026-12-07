@@ -17,8 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// narrowedPlugin is a connector whose manifest declares only some protocols, to exercise the fallback when the
-// backend does not support the client's protocol.
 type narrowedPlugin struct {
 	modelgateway.Plugin
 	protocols []wire.Protocol
@@ -51,21 +49,15 @@ func TestCandidateProtocol(t *testing.T) {
 			t.Errorf("%s unsupported client protocol: got %q direct=%v", key, got, direct)
 		}
 	}
-	// the native provider never hands conversion to its upstream, whatever the stored value
 	nat := native.New(native.Options{})
 	if got, direct := candidateProtocol(nat, domain.GatewayConversionBackend, wire.Chat, wire.Anthropic); got != wire.Anthropic || direct {
 		t.Errorf("native: got %q direct=%v", got, direct)
 	}
 }
 
-// conversionCase is one external connector in a mixed group (connector first, native second) whose member
-// speaks Anthropic.
 type conversionCase struct {
-	name string
-	// env builds the environment with the connector's conversion location; narrow (when set) restricts the
-	// connector's declared protocols.
-	env func(t *testing.T, conversion string, narrow []wire.Protocol) (*credEnv, func() []conversionSeen, chan upstreamSeen, *fakeUsageSink)
-	// chatIn / chatOut are the tokens the fake reports on a whole Chat reply; msgIn / msgOut on an Anthropic stream.
+	name                           string
+	env                            func(t *testing.T, conversion string, narrow []wire.Protocol) (*credEnv, func() []conversionSeen, chan upstreamSeen, *fakeUsageSink)
 	chatIn, chatOut, msgIn, msgOut int64
 	provider, model                string
 }
@@ -133,9 +125,6 @@ func conversionCases() []conversionCase {
 
 const conversionChatPrompt = `{"model":"claude-slug","messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
 
-// TestModelGatewayBackendConversion：连接的协议转换交给后端（conversion=backend）且 connector 声明支持客户端协议时，
-// Chat 客户端的请求以 Chat 原样发给后端（不经 translate：路径为 /v1/chat/completions、不强制流式），用量按后端返回的
-// Chat 协议读取；成员登记的 Anthropic 协议只作回退。
 func TestModelGatewayBackendConversion(t *testing.T) {
 	for _, tc := range conversionCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,8 +151,6 @@ func TestModelGatewayBackendConversion(t *testing.T) {
 	}
 }
 
-// TestModelGatewayOpenGentConversion：conversion=opengent（默认）时行为不变：Chat 客户端经 translate 转为成员登记的
-// Anthropic 协议（总是流式），用量按 Anthropic 读取。
 func TestModelGatewayOpenGentConversion(t *testing.T) {
 	for _, tc := range conversionCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -183,8 +170,6 @@ func TestModelGatewayOpenGentConversion(t *testing.T) {
 	}
 }
 
-// TestModelGatewayBackendConversionFallsBack：conversion=backend 但 connector 未声明客户端协议时回退为 OpenGent 转换
-// （按成员登记的 Anthropic 协议），记一条 Debug 日志，不跳过该候选。
 func TestModelGatewayBackendConversionFallsBack(t *testing.T) {
 	for _, tc := range conversionCases() {
 		t.Run(tc.name, func(t *testing.T) {

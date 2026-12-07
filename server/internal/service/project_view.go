@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// ProjectView 是 ProjectService 返回给 HTTP 层的项目。时间为 UTC；没有默认镜像时 DefaultCustomImageID 为空。
 type ProjectView struct {
 	ID                   string
 	TenantID             string

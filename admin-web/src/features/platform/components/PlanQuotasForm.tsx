@@ -28,7 +28,6 @@ type PlanQuotasFormProps = {
   placeholders?: PlanQuotas;
 };
 
-/** 套餐配额（租户级上限与成员默认）；留空表示不设置。 */
 export function PlanQuotasForm({ idPrefix, value, onChange, placeholders }: PlanQuotasFormProps) {
   const { t } = useTranslation("platform");
   return (

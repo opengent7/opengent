@@ -26,7 +26,6 @@ func TestGatewayProviderSpecPerProtocolURLsAndOfficialGemini(t *testing.T) {
 		t.Fatalf("PrimaryLegacyURL fallback = %q", spec.UpstreamBaseURL)
 	}
 
-	// Non-/v1 versioned base URL (Zhipu GLM /api/paas/v4) stays in chat_base_url without breaking legacy joinUnder.
 	zhipu, _, err := (GatewayProviderSpec{
 		PluginKey:   GatewayPluginOpenGent,
 		Name:        "Zhipu",
@@ -40,7 +39,6 @@ func TestGatewayProviderSpecPerProtocolURLsAndOfficialGemini(t *testing.T) {
 		t.Fatalf("ResolveNativeProviderURL(zhipu) = %+v, %v", resolved, ok)
 	}
 
-	// Official Gemini OpenAI-compatible URL uses versioned style so /v1 is not appended after /v1beta/openai.
 	gem, ok := OfficialProviderURL(UpstreamGemini, GatewayProtocolChat)
 	if !ok || gem.Raw != "https://generativelanguage.googleapis.com/v1beta/openai" || gem.PathStyle != GatewayPathStyleVersioned {
 		t.Fatalf("OfficialProviderURL(gemini) = %+v, %v", gem, ok)
@@ -62,7 +60,6 @@ func TestCompilePublishSnapshotEnabledOnlyManualAndTargetMemberRef(t *testing.T)
 		},
 	}
 
-	// Standard strategy compiles enabled-only members and remaps target_member_ref mrm_c -> snapshot index 1.
 	snap, members := CompilePublishSnapshot(
 		RouteStrategyFastest, RouteAffinityAuto, RouteSinkKeep,
 		30, 60, "", draft, plugins, cr,
@@ -77,7 +74,6 @@ func TestCompilePublishSnapshotEnabledOnlyManualAndTargetMemberRef(t *testing.T)
 		t.Fatalf("expected rule remapped to index 1 (and disabled rule dropped), got %+v", snap.ContentRouting)
 	}
 
-	// Manual strategy compiles to single-member "order" snapshot with DisplayStrategy="manual" and no content routing.
 	mSnap, mMembers := CompilePublishSnapshot(
 		RouteStrategyManual, RouteAffinitySession, RouteSinkSink,
 		0, 0, "mrm_c", draft, plugins, cr,
@@ -92,7 +88,6 @@ func TestCompilePublishSnapshotEnabledOnlyManualAndTargetMemberRef(t *testing.T)
 		t.Fatalf("manual snapshot should contain only mrm_c, got %+v", mMembers)
 	}
 
-	// ValidatePublishWithManual rejects manual_member_ref pointing at a disabled member.
 	hasURL := true
 	cands := []PublishCandidate{
 		{Member: draft[0], ProviderFound: true, ProviderStatus: GatewayStatusActive, ProviderHasURL: &hasURL, EntryFound: true, EntryEnabled: true, EntryProtocols: []string{"chat"}},
@@ -102,7 +97,6 @@ func TestCompilePublishSnapshotEnabledOnlyManualAndTargetMemberRef(t *testing.T)
 		t.Fatalf("expected error when manual_member_ref points to disabled member")
 	}
 
-	// Manual mode validates ONLY the selected member: a broken non-selected sibling must not block publishing.
 	brokenSibling := PublishCandidate{Member: draft[2], ProviderFound: false}
 	okManual := PublishCandidate{Member: draft[1], ProviderFound: true, ProviderStatus: GatewayStatusActive, ProviderHasURL: &hasURL, EntryFound: true, EntryEnabled: true, EntryProtocols: []string{"chat"}}
 	if err := ValidatePublishWithManual(RouteGroupDraft, RouteStrategyManual, "mrm_b", nil, []PublishCandidate{okManual, brokenSibling}); err != nil {
@@ -111,7 +105,6 @@ func TestCompilePublishSnapshotEnabledOnlyManualAndTargetMemberRef(t *testing.T)
 }
 
 func TestResolveNativeProviderURLNoCrossProtocolFallbackAndSavedOverrides(t *testing.T) {
-	// Per-protocol provider with only anthropic_base_url MUST NOT fall back to api.anthropic.com or legacy URL for chat/responses.
 	spec, _, err := (GatewayProviderSpec{
 		PluginKey:        GatewayPluginOpenGent,
 		Name:             "Anthropic Relay",
@@ -130,7 +123,6 @@ func TestResolveNativeProviderURLNoCrossProtocolFallbackAndSavedOverrides(t *tes
 		t.Fatalf("anthropic URL = %+v ok=%v", u, ok)
 	}
 
-	// Saved probe override binding: foreign host or different path prefix must be rejected.
 	saved := SavedProviderURLSet{
 		UpstreamProvider: UpstreamOpenAICompatible,
 		ChatBaseURL:      "https://tokenrhythm.studio/v1",
@@ -170,8 +162,6 @@ func TestResolveNativeProviderURLNoCrossProtocolFallbackAndSavedOverrides(t *tes
 		t.Fatal("changing an already-saved protocol slot path must be rejected")
 	}
 
-	// Unified loopback validation at save time: hex, mapped IPv4, well-known NAT64, IDNA full-width forms,
-	// and RFC 6052 local NAT64 layouts (/96, /64, /56, /48) including RFC 6052 §2.2 nonzero suffixes.
 	for _, bad := range []string{
 		"http://0x7f000001/v1",
 		"http://127.1/v1",
@@ -195,7 +185,6 @@ func TestResolveNativeProviderURLNoCrossProtocolFallbackAndSavedOverrides(t *tes
 		}
 	}
 
-	// Member ref remapping & dangling ref rejection.
 	en := true
 	members := []RouteMember{
 		{ID: "mrm_real_1", ProviderID: "mgw_1", BackendModel: "m1", Protocol: "chat", Priority: 0, Enabled: &en},

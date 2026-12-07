@@ -8,28 +8,23 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TenantView 是租户及其生效配额（AGENTS.md §3.2：handler 不依赖 store 的行类型）。时间为 UTC；可空的 ID 以空字符串表示没有。
 type TenantView struct {
-	ID              string
-	Slug            string
-	Name            string
-	Status          string
-	PlanID          string
-	DefaultLocale   string
-	DefaultTimezone string
-	// DefaultCustomImageID 是租户默认的自定义镜像（没有时为空）。
+	ID                   string
+	Slug                 string
+	Name                 string
+	Status               string
+	PlanID               string
+	DefaultLocale        string
+	DefaultTimezone      string
 	DefaultCustomImageID string
-	// DeleteAfter 是删除宽限期的截止时间（没有进入删除时为 nil）。
-	DeleteAfter *time.Time
-	CreatedAt   time.Time
-	Overrides   domain.Quotas
-	// Quotas 是套餐默认值叠加租户覆盖后的生效配额。
-	Quotas            domain.Quotas
-	Branding          domain.Branding
-	SecurityPolicy    domain.SecurityPolicy
-	MaintenanceWindow *domain.MaintenanceWindow
+	DeleteAfter          *time.Time
+	CreatedAt            time.Time
+	Overrides            domain.Quotas
+	Quotas               domain.Quotas
+	Branding             domain.Branding
+	SecurityPolicy       domain.SecurityPolicy
+	MaintenanceWindow    *domain.MaintenanceWindow
 
-	// row 是原始行，供 service 内部继续读取其余列（成员配额默认值、镜像策略等），不暴露给 handler。
 	row sqlc.Tenant
 }
 
@@ -63,7 +58,6 @@ func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
 	}, nil
 }
 
-// PlanView 是套餐。DefaultQuotas 已合并默认配额与镜像配额；MaxProjects 为 nil 表示没有设置。
 type PlanView struct {
 	ID               string
 	Key              string
@@ -104,7 +98,7 @@ func newPlanViews(rows []sqlc.Plan) ([]PlanView, error) {
 	return out, nil
 }
 
-// SignupRequestView 是注册申请。不包含密码哈希与验证令牌哈希。时间为 UTC；可空的 ID 以空字符串表示没有。
+// 严禁含密码哈希与验证令牌哈希。
 type SignupRequestView struct {
 	ID           string
 	Email        string
@@ -113,12 +107,11 @@ type SignupRequestView struct {
 	TenantSlug   string
 	Status       string
 	RejectReason string
-	// DecidedBy 是审批人（没有时为空）；TenantID 是批准后创建的租户（没有时为空）。
-	DecidedBy  string
-	TenantID   string
-	CreatedAt  time.Time
-	VerifiedAt *time.Time
-	DecidedAt  *time.Time
+	DecidedBy    string
+	TenantID     string
+	CreatedAt    time.Time
+	VerifiedAt   *time.Time
+	DecidedAt    *time.Time
 }
 
 func newSignupRequestView(r sqlc.SignupRequest) SignupRequestView {
@@ -129,7 +122,6 @@ func newSignupRequestView(r sqlc.SignupRequest) SignupRequestView {
 	}
 }
 
-// BrandAssetContent 是公开返回的品牌素材内容。
 type BrandAssetContent struct {
 	ContentType string
 	Data        []byte

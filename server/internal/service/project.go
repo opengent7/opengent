@@ -21,34 +21,28 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// ProjectService 提供项目读写，并做项目授权（需求文档 §3.2、§6.8.6）。
 type ProjectService struct {
 	store Store
 	audit *audit.Recorder
 	stops InstanceStopper
 }
 
-// NewProjectService 创建 ProjectService。
 func NewProjectService(s Store, rec *audit.Recorder, stops InstanceStopper) *ProjectService {
 	return &ProjectService{store: s, audit: rec, stops: stops}
 }
 
-// ProjectPage 是一页项目。
 type ProjectPage struct {
-	Items []ProjectListItem
-	// Roles 是调用者在各项目中的角色（项目 ID → project_admin / project_member），不是成员的项目没有条目。
+	Items         []ProjectListItem
 	Roles         map[string]string
 	NextPageToken string
 }
 
-// ProjectListItem 是项目列表项及其当前成员、实例计数。
 type ProjectListItem struct {
 	Project       ProjectView
 	MemberCount   int64
 	InstanceCount int64
 }
 
-// List 返回当前租户中调用者可见的项目：租户管理员看到全部，其他成员只看到自己所属的项目。
 func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken string) (*ProjectPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -117,7 +111,6 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 	return page, nil
 }
 
-// Stats 返回调用者可见项目的当前成员数与未清除实例数。
 func (s *ProjectService) Stats(ctx context.Context, projectID string) (int64, int64, error) {
 	var counts sqlc.GetProjectCountsRow
 	err := s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
@@ -130,7 +123,6 @@ func (s *ProjectService) Stats(ctx context.Context, projectID string) (int64, in
 	return counts.MemberCount, counts.InstanceCount, err
 }
 
-// Get 返回项目；看不到该项目时返回 NOT_FOUND。
 func (s *ProjectService) Get(ctx context.Context, projectID string) (ProjectView, string, error) {
 	var out ProjectView
 	var role string
@@ -143,21 +135,15 @@ func (s *ProjectService) Get(ctx context.Context, projectID string) (ProjectView
 	return out, role, err
 }
 
-// ProjectUpdate 是项目的可修改字段；nil 表示不修改。
 type ProjectUpdate struct {
-	Name        *string
-	Description *string
-	// DefaultCustomImageID 是项目默认镜像（自定义镜像 CI5）：nil 不修改，指向空串表示清除。
+	Name                 *string
+	Description          *string
 	DefaultCustomImageID *string
-	// MemberImageChoice 是成员能否在创建实例与 :upgrade 时选择镜像。
-	MemberImageChoice *bool
-	// StandardImageChoice 是成员能否在创建实例时显式选择平台标准镜像（第 77 项）。
-	StandardImageChoice *bool
-	// ModelKeyIssuers 是项目对"谁能签发模型 API Key"的覆盖（inherit / all_members / project_admins，D-084 第 151 项）。
-	ModelKeyIssuers *string
+	MemberImageChoice    *bool
+	StandardImageChoice  *bool
+	ModelKeyIssuers      *string
 }
 
-// Update 修改项目（项目管理员或租户管理员）。
 func (s *ProjectService) Update(ctx context.Context, projectID string, in ProjectUpdate) (ProjectView, error) {
 	arg := sqlc.UpdateProjectParams{ID: projectID}
 	changed := map[string]any{}
@@ -223,9 +209,6 @@ func (s *ProjectService) Update(ctx context.Context, projectID string, in Projec
 	return newProjectView(out), err
 }
 
-// checkModelKeyIssuers 校验项目的签发人范围覆盖（D-084 第 151 项）：项目管理员只能收紧（project_admins）或回到租户策略
-// （inherit）；在租户策略为 project_admins 时放宽为 all_members 需要租户管理员（PERMISSION_DENIED，details.reason=
-// tenant_admin_required），租户策略开启 model_virtual_key_project_admins_loosen 时项目管理员也可以（第 157 项）。
 func (s *ProjectService) checkModelKeyIssuers(ctx context.Context, q *sqlc.Queries, p sqlc.Project, v string) error {
 	if !domain.ValidProjectModelKeyIssuers(v) {
 		return invalidArgument("model_key_issuers", errors.New("model_key_issuers must be inherit, all_members or project_admins"))
@@ -251,15 +234,13 @@ func (s *ProjectService) checkModelKeyIssuers(ctx context.Context, q *sqlc.Queri
 	return nil
 }
 
-// withProject 在租户作用域的事务中加载项目、做项目授权，再执行 fn。
-// 授权失败时事务回滚；看不到的项目与不存在的项目一样返回 NOT_FOUND。
+// 不可见项目与不存在项目统一返回 NOT_FOUND。
 func (s *ProjectService) withProject(ctx context.Context, projectID string, action authz.ProjectAction,
 	fn func(q *sqlc.Queries, p sqlc.Project) error,
 ) error {
 	return s.withProjectTx(ctx, projectID, action, func(q *sqlc.Queries, _ pgx.Tx, p sqlc.Project) error { return fn(q, p) })
 }
 
-// withProjectTx 同 withProject，同时把事务交给 fn（停止实例时需要在同一事务中写入任务队列）。
 func (s *ProjectService) withProjectTx(ctx context.Context, projectID string, action authz.ProjectAction,
 	fn func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error,
 ) error {
@@ -303,14 +284,12 @@ func cursorArgs(c *pagination.Cursor) (at pgtype.Timestamptz, id pgtype.Text, er
 	return ts(t), text(c.ID), nil
 }
 
-// CreateProjectInput 是创建项目的参数。
 type CreateProjectInput struct {
 	Name        string
 	Slug        string
 	Description string
 }
 
-// Create 在当前租户中创建项目（租户管理员），项目数受套餐 max_projects 限制。
 func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (ProjectView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -380,8 +359,6 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (Pro
 	return newProjectView(out), nil
 }
 
-// ChangeStatus 归档（op = "archive"）或恢复（op = "unarchive"）项目（租户管理员）。
-// 归档时在同一事务中请求停止项目实例；归档项目不能新建实例。
 func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string) (ProjectView, error) {
 	var out sqlc.Project
 	err := s.withProjectTx(ctx, projectID, authz.ProjectArchive, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
@@ -392,14 +369,12 @@ func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string)
 		if out, err = q.UpdateProjectStatus(ctx, sqlc.UpdateProjectStatusParams{TenantID: p.TenantID, ID: p.ID, Status: next}); err != nil {
 			return err
 		}
-		// 归档后不能新建实例，已有实例转 Stopped（需求文档 §6.8.5）。
 		stopped, keys := 0, 0
 		if next == domain.ProjectArchived {
 			if stopped, err = s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: p.TenantID, ProjectID: p.ID},
 				lifecycle.Actor{UserID: currentUserID(ctx)}); err != nil {
 				return err
 			}
-			// 项目的模型网关虚拟 Key 全部吊销（恢复项目不会恢复它们）。
 			if keys, err = RevokeModelVirtualKeysFor(ctx, q, p.TenantID, p.ID, "", domain.VirtualKeyRevokedProjectArchive, currentUserID(ctx)); err != nil {
 				return err
 			}
@@ -412,7 +387,6 @@ func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string)
 	return newProjectView(out), err
 }
 
-// Delete 删除项目（租户管理员）。项目内仍有实例（已清除的除外）时拒绝删除（需求文档 §6.8.5）。
 func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 	return s.withProject(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, p sqlc.Project) error {
 		n, err := q.CountProjectInstances(ctx, sqlc.CountProjectInstancesParams{TenantID: p.TenantID, ProjectID: p.ID})
@@ -431,7 +405,6 @@ func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 	})
 }
 
-// ProjectMember 是项目成员。
 type ProjectMember struct {
 	UserID  string
 	Email   string
@@ -440,13 +413,11 @@ type ProjectMember struct {
 	AddedAt time.Time
 }
 
-// ProjectMemberPage 是一页项目成员。
 type ProjectMemberPage struct {
 	Items         []ProjectMember
 	NextPageToken string
 }
 
-// ListMembers 返回一页项目成员；query 按邮箱或姓名搜索，userIDs 非空时只返回这些成员。
 func (s *ProjectService) ListMembers(ctx context.Context, projectID, query string, userIDs []string, pageSize int, pageToken string) (*ProjectMemberPage, error) {
 	cur, err := pagination.Decode(pageToken)
 	if err != nil {
@@ -488,7 +459,6 @@ func (s *ProjectService) ListMembers(ctx context.Context, projectID, query strin
 	return page, nil
 }
 
-// AddMember 把本租户的有效成员加入项目（项目管理员或租户管理员）。
 func (s *ProjectService) AddMember(ctx context.Context, projectID, userID, role string) (*ProjectMember, error) {
 	if err := domain.ValidateProjectRole(role); err != nil {
 		return nil, invalidArgument("role", err)
@@ -520,7 +490,6 @@ func (s *ProjectService) AddMember(ctx context.Context, projectID, userID, role 
 	return out, err
 }
 
-// UpdateMemberRole 修改项目成员的项目内角色。
 func (s *ProjectService) UpdateMemberRole(ctx context.Context, projectID, userID, role string) error {
 	if err := domain.ValidateProjectRole(role); err != nil {
 		return invalidArgument("role", err)
@@ -542,8 +511,6 @@ func (s *ProjectService) UpdateMemberRole(ctx context.Context, projectID, userID
 	})
 }
 
-// RemoveMember 把成员移出项目。
-// 在同一事务中请求停止该成员在项目内的实例（需求文档 §5.3.5）。
 func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID string) error {
 	return s.withProjectTx(ctx, projectID, authz.ProjectManageMembers, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
 		n, err := q.RemoveProjectMember(ctx, sqlc.RemoveProjectMemberParams{TenantID: p.TenantID, ProjectID: p.ID, UserID: userID})
@@ -553,13 +520,11 @@ func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID str
 		if n == 0 {
 			return errs.NotFound("project member")
 		}
-		// 被移出项目的成员在该项目中的实例转 Stopped，由租户管理员决定后续处理（需求文档 §5.3.5）。
 		stopped, err := s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: p.TenantID, ProjectID: p.ID, OwnerID: userID},
 			lifecycle.Actor{UserID: currentUserID(ctx)})
 		if err != nil {
 			return err
 		}
-		// 该成员在该项目中的模型网关虚拟 Key 一并吊销（plan-model-gateway-plugins.md §5.3）。
 		keys, err := RevokeModelVirtualKeysFor(ctx, q, p.TenantID, p.ID, userID, domain.VirtualKeyRevokedProjectRemoval, currentUserID(ctx))
 		if err != nil {
 			return err

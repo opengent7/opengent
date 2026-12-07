@@ -11,7 +11,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Project = components["schemas"]["Project"];
 type Pending = { kind: "archive" | "unarchive" | "delete"; project: Project } | null;
 
-/** 归档 / 恢复 / 删除项目（租户管理员）：列表行与详情页共用，返回触发函数与确认对话框。 */
 export function useProjectActions(tenant: string, opts: { afterDelete?: "list" } = {}) {
   const { t } = useTranslation("projects");
   const navigate = useNavigate();

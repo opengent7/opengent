@@ -15,10 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 成员为自己的实例选择 Agent 版本（PRD §9.5"成员选择"，待确认第 249 项，租户策略 member_version_choice，默认关）。
-
-// checkMemberAgentVersions 校验成员选择的版本，返回去掉空值后的结果：非空时要求租户策略允许成员选择（PERMISSION_DENIED，
-// details.reason=member_version_choice_disabled），版本必须属于该内置 Agent 且已发布（INVALID_ARGUMENT）。
 func checkMemberAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID string, in map[string]string) (map[string]string, error) {
 	out, err := domain.NormalizeMemberAgentVersions(in)
 	if err != nil {
@@ -67,12 +63,10 @@ func memberAgentVersionsJSON(m map[string]string) []byte {
 	if m == nil {
 		m = map[string]string{}
 	}
-	raw, _ := json.Marshal(m) // 字符串映射，不会失败
+	raw, _ := json.Marshal(m)
 	return raw
 }
 
-// SetAgentVersions 设置成员为实例选择的 Agent 版本（整体替换，第 249 项）。所有者与管理员可以修改；空映射清除选择（总是允许）。
-// 在实例下次启动、唤醒或重启时生效。写审计。
 func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

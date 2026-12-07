@@ -15,7 +15,6 @@ type ModelKeysTableProps = {
   error: unknown;
   onRetry: () => void;
   pagination: CursorPagination;
-  /** 显示成员列（租户管理员的列表）。 */
   showMember?: boolean;
   onRotate?: (key: ModelVirtualKey) => void;
   onRevoke: (key: ModelVirtualKey) => void;
@@ -23,7 +22,6 @@ type ModelKeysTableProps = {
   toolbar?: ReactNode;
 };
 
-/** 模型 API Key 列表：名称、项目、令牌末 4 位、限制、状态、有效期与最近使用；有效的 Key 可以轮换（本人）或吊销。 */
 export function ModelKeysTable({
   data,
   isPending,

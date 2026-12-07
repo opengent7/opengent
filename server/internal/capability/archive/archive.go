@@ -1,5 +1,3 @@
-// Package archive 是 Skill 与 Agent 插件包的读写（需求文档 §9.8；D-033）：校验 zip（路径穿越、符号链接、压缩炸弹）、
-// 生成确定性的 zip 与 SHA-256、把包解压到目录。不依赖网络与 Git，控制面与实例内的 og-init 共用。
 package archive
 
 import (
@@ -18,34 +16,25 @@ import (
 	"time"
 )
 
-// 包的上限（D-033）：压缩后 10 MB，解压后 50 MB、5000 个文件。
 const (
-	// MaxPackageBytes 是上传及生成 zip 的压缩大小上限。
-	MaxPackageBytes = 10 << 20
-	// MaxUncompressedBytes 是包内文件的解压后总大小上限。
+	MaxPackageBytes      = 10 << 20
 	MaxUncompressedBytes = 50 << 20
-	// MaxFiles 是单个包允许包含的文件数量上限。
-	MaxFiles = 5000
+	MaxFiles             = 5000
 )
 
-// ErrInvalidPackage 包装包内容的校验错误（对外为 INVALID_ARGUMENT）。
 var ErrInvalidPackage = errors.New("invalid package")
 
-// Invalid 返回包装 ErrInvalidPackage 的错误。
 func Invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidPackage, fmt.Sprintf(format, args...))
 }
 
-// File 是包中的一个文件。
 type File struct {
 	Data []byte
 	Exec bool
 }
 
-// Files 是包内容：相对路径（以 / 分隔，不以 / 开头）→ 文件。
 type Files map[string]File
 
-// CleanPath 校验并规范化包内路径。
 func CleanPath(p string) (string, error) {
 	if p == "" || strings.ContainsRune(p, '\\') || strings.ContainsRune(p, 0) || path.IsAbs(p) {
 		return "", Invalid("path %q is not allowed", p)
@@ -57,7 +46,7 @@ func CleanPath(p string) (string, error) {
 	return c, nil
 }
 
-// FromZip 读取并校验 zip：拒绝符号链接、路径穿越、超过上限的内容（按实际解压字节计，防止压缩炸弹）。
+// 拒绝符号链接、路径穿越及超限内容（按解压后实际字节计，防压缩炸弹）。
 func FromZip(b []byte) (Files, error) {
 	if len(b) > MaxPackageBytes {
 		return nil, Invalid("package is larger than %d bytes", MaxPackageBytes)
@@ -106,7 +95,6 @@ func FromZip(b []byte) (Files, error) {
 	return out, nil
 }
 
-// Sub 返回子目录 dir 下的文件（路径去掉前缀）；dir 为空时原样返回。
 func (fs Files) Sub(dir string) (Files, error) {
 	if dir == "" || dir == "." || dir == "./" {
 		return fs, nil
@@ -127,7 +115,6 @@ func (fs Files) Sub(dir string) (Files, error) {
 	return out, nil
 }
 
-// StripWrapper 去掉唯一的顶层目录（例如把文件夹压缩成 zip 时多出的一层），前提是根目录下没有 marker 而该目录下有。
 func (fs Files) StripWrapper(marker string) Files {
 	if _, ok := fs[marker]; ok {
 		return fs
@@ -148,14 +135,12 @@ func (fs Files) StripWrapper(marker string) Files {
 	return fs
 }
 
-// Has 判定是否有该文件。
 func (fs Files) Has(p string) bool {
 	_, ok := fs[p]
 	return ok
 }
 
-// Zip 生成确定性的 zip（按路径排序、固定时间与权限），返回内容与 SHA-256（十六进制）。
-// 同样的内容总是得到同样的 SHA-256，与上传方式无关。
+// 确定性打包（排序、固定时间与权限），保证同内容得同 SHA-256。
 func (fs Files) Zip() ([]byte, string, error) {
 	names := make([]string, 0, len(fs))
 	for p := range fs {
@@ -193,8 +178,7 @@ func (fs Files) Zip() ([]byte, string, error) {
 	return buf.Bytes(), hex.EncodeToString(sum[:]), nil
 }
 
-// Extract 把文件写入 dir（dir 必须不存在或为空）：目录 0755，文件只读（0444，可执行文件 0555）。
-// 路径在 FromZip / CleanPath 中已校验；os.Root 还会阻止目标目录内的符号链接将写入引向目录外。
+// 经 os.Root 写入空目录（只读文件 0444/0555），阻断目录内符号链接逃逸。
 func (fs Files) Extract(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // 托管目录需要 Agent 读取
 		return err
@@ -223,7 +207,7 @@ func (fs Files) Extract(dir string) error {
 	return nil
 }
 
-// RemoveAll 删除托管目录（其中的文件是只读的，先恢复写权限再删除）。
+// 托管文件为只读，删除前须先恢复写权限。
 func RemoveAll(dir string) error {
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err == nil && d.Type()&os.ModeSymlink == 0 {

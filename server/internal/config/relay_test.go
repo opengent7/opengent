@@ -27,7 +27,6 @@ limits:
 	t.Setenv("OPENGENT_RELAY_LISTEN__CREDENTIAL", ":9446")
 	t.Setenv("OPENGENT_RELAY_ALLOW_CIDRS", "203.0.113.0/24, 2001:db8::/32")
 	t.Setenv("OPENGENT_RELAY_LIMITS__OPEN_TIMEOUT", "3s")
-	// 平台其他组件的变量不影响中继。
 	t.Setenv("OPENGENT_SERVER_NAME", "other.example.com")
 	cfg, err := LoadRelay(file)
 	if err != nil {
@@ -95,7 +94,6 @@ func TestLoadGatewayRelayPeers(t *testing.T) {
 		t.Fatalf("relay defaults: %+v", cfg.Relay)
 	}
 
-	// Compose 默认传空字符串：不启用。
 	t.Setenv("OPENGENT_RELAY__PEERS", "")
 	if cfg, err = LoadGateway(""); err != nil || cfg.Relay.Enabled() {
 		t.Fatalf("empty peers: %+v %v", cfg, err)

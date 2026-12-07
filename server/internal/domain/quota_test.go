@@ -24,7 +24,6 @@ func TestParseQuotas(t *testing.T) {
 	}
 }
 
-// 已保存的配额中出现较新版本增加的键（滚动升级窗口、回退后）时照常读取，只忽略该键（待确认第 94 项）。
 func TestStoredQuotasIgnoreUnknownKeys(t *testing.T) {
 	const stored = `{"instances": 5, "custom_images": 10, "future_quota": 7, "future_nested": {"a": [1, 2]}}`
 	q, err := ParseQuotas([]byte(stored))
@@ -59,11 +58,9 @@ func TestPlanQuotaColumns(t *testing.T) {
 	if err != nil || string(back.JSON()) != string(q.JSON()) {
 		t.Fatalf("round trip: %s %v", back.JSON(), err)
 	}
-	// 不限制的镜像配额：image_quotas 为空对象。
 	if d, i := (Quotas{Instances: i64(1)}).PlanColumns(); string(d) != `{"instances":1}` || string(i) != `{}` {
 		t.Fatalf("no image quotas: %s %s", d, i)
 	}
-	// image_quotas 中已设置的项优先；只有镜像三项从 image_quotas 读取。
 	got, err := ParsePlanQuotas([]byte(`{"custom_images": 1, "image_storage_gib": 2}`), []byte(`{"custom_images": 5, "instances": 9}`))
 	if err != nil || *got.CustomImages != 5 || *got.ImageStorageGiB != 2 || got.Instances != nil {
 		t.Fatalf("overlay: %s %v", got.JSON(), err)
@@ -292,7 +289,6 @@ func TestCheckSnapshotQuota(t *testing.T) {
 	}
 }
 
-// TestCustomImageQuotaLimits：custom_images 是租户与项目的配额（plan-custom-images.md 5.3），成员配额不接受。
 func TestCustomImageQuotaLimits(t *testing.T) {
 	l, err := ParseLimits([]byte(`{"custom_images": 3, "instances": 5}`))
 	if err != nil || l.CustomImages == nil || *l.CustomImages != 3 {
@@ -325,7 +321,6 @@ func TestCustomImageQuotaLimits(t *testing.T) {
 	if got := (Quotas{CustomImages: i64(10), Instances: i64(4)}).TenantLimits(); got.CustomImages == nil || *got.CustomImages != 10 {
 		t.Fatalf("tenant limits must carry custom_images: %+v", got)
 	}
-	// 项目配额覆盖租户上限之外的项；Overlay 保留 custom_images。
 	if got := (Limits{Instances: i64(1)}).Overlay(Limits{CustomImages: i64(2)}); got.CustomImages == nil || *got.CustomImages != 2 {
 		t.Fatalf("overlay: %+v", got)
 	}

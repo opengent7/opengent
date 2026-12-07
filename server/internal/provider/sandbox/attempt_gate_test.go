@@ -30,7 +30,6 @@ func TestAttemptGateBoundsCompletedAfterConcurrentBurst(t *testing.T) {
 	for range burst {
 		<-started
 	}
-	// While the burst is still in-flight, fill the completed cache up to maxTrackedAttempts.
 	for i := range maxTrackedAttempts {
 		key := fmt.Sprintf("fill-%d", i)
 		if err := g.Do(context.Background(), key, func() error { return nil }); err != nil {
@@ -40,7 +39,6 @@ func TestAttemptGateBoundsCompletedAfterConcurrentBurst(t *testing.T) {
 	close(release)
 	wg.Wait()
 
-	// Insert another full cycle of maxTrackedAttempts distinct keys after the burst ends.
 	for i := range maxTrackedAttempts {
 		key := fmt.Sprintf("post-%d", i)
 		if err := g.Do(context.Background(), key, func() error { return nil }); err != nil {

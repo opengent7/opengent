@@ -1,6 +1,4 @@
 // 来源：yetone/magpie internal/gateway/sse.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：导出名称；sseWriter 的 time.Now 改为注入的 pkg/clock；写入错误显式忽略（客户端断开由调用方的 ctx 处理）；
-// 合入 8c733bb36 的流内裸 JSON 错误行识别。
 
 package wire
 
@@ -18,27 +16,18 @@ import (
 )
 
 const (
-	// maxSSELine 是 ReadSSE 接受的单行上限（与上游相同）。
-	maxSSELine = 32 << 20
-	// maxSSEEvent 限制合并后的 data（含行间换行），不缩小现有单行的可接受范围。
-	maxSSEEvent = 32 << 20
-	// maxBareError 限制流内裸 JSON 错误对象（无 data: 前缀）的累积上限。
+	maxSSELine   = 32 << 20
+	maxSSEEvent  = 32 << 20
 	maxBareError = 1 << 20
 )
 
-// ErrSSEEventTooLarge 表示多行事件超过上限；固定文案不包含上游正文。
 var ErrSSEEventTooLarge = errors.New("SSE event exceeds gateway limit")
 
-// ReadSSE walks a server-sent event stream, calling fn with each event's
-// name and data. Data lines of one event are joined with newlines; an event
-// exceeding maxSSEEvent returns ErrSSEEventTooLarge without calling fn for it.
 func ReadSSE(r io.Reader, fn func(event, data string) error) error {
 	return ReadSSEAlive(r, fn, nil)
 }
 
-// scanSSELines returns a stateful bufio.SplitFunc supporting LF, CRLF, and standalone CR line
-// endings per WHATWG SSE §9.2.6 in O(N) time. A trailing CR emits its line immediately and sets
-// skipLF so an optional leading LF on the next chunk is absorbed as part of CRLF without stalling.
+// O(N) LF/CRLF/CR SSE splitter; emits trailing CR immediately and sets skipLF to absorb split CRLF.
 func scanSSELines() bufio.SplitFunc {
 	skipLF := false
 	scanned := 0
@@ -89,9 +78,6 @@ func scanSSELines() bufio.SplitFunc {
 	}
 }
 
-// ReadSSEAlive is ReadSSE that also calls alive, when not nil, after each
-// event and each comment: every sign that the stream is alive, a
-// keepalive (": keepalive") as much as an answer.
 func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxSSELine)
@@ -202,16 +188,14 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 	return sc.Err()
 }
 
-// SSEWriter writes events to a client and flushes each one.
 type SSEWriter struct {
 	w     http.ResponseWriter
 	f     http.Flusher
 	clock clock.Clock
 	begun bool
-	wrote time.Time // when the client was last written to
+	wrote time.Time
 }
 
-// NewSSEWriter 创建 SSEWriter；clk 为 nil 时用系统时钟。
 func NewSSEWriter(w http.ResponseWriter, clk clock.Clock) *SSEWriter {
 	if clk == nil {
 		clk = clock.Real{}
@@ -220,7 +204,6 @@ func NewSSEWriter(w http.ResponseWriter, clk clock.Clock) *SSEWriter {
 	return &SSEWriter{w: w, f: f, clock: clk}
 }
 
-// Begin writes the event-stream headers and status once.
 func (s *SSEWriter) Begin() {
 	if s.begun {
 		return
@@ -242,8 +225,6 @@ func (s *SSEWriter) flush() {
 	}
 }
 
-// Quiet is how long the client has had nothing from s; a stream not yet
-// begun has been quiet for ever.
 func (s *SSEWriter) Quiet() time.Duration {
 	if !s.begun {
 		return 1<<63 - 1
@@ -251,10 +232,7 @@ func (s *SSEWriter) Quiet() time.Duration {
 	return s.clock.Now().Sub(s.wrote)
 }
 
-// Comment writes an SSE comment, which every event stream reader skips:
-// no event, only the news that the stream is alive. No blank line after
-// it: openai-go v2 (Crush) reads a blank line as an event even with no
-// data, and fails on it ("unexpected end of JSON input").
+// No blank line after SSE comment: openai-go v2 (Crush) parses empty-data blank lines as events and fails JSON decode.
 func (s *SSEWriter) Comment(text string) {
 	s.Begin()
 	_, _ = io.WriteString(s.w, ": "+text+"\n")
@@ -262,7 +240,6 @@ func (s *SSEWriter) Comment(text string) {
 	s.wrote = s.clock.Now()
 }
 
-// Event writes one event; a JSON-marshallable value or a raw string.
 func (s *SSEWriter) Event(name string, v any) {
 	s.Begin()
 	var b bytes.Buffer

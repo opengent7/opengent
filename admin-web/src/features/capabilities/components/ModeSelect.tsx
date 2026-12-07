@@ -14,12 +14,10 @@ type ModeSelectProps = {
   id: string;
   name: string;
   value: Mode;
-  /** 可选的下发方式：租户层为 default / optional；项目覆盖还有 disabled 与 inherit。 */
   options: Mode[];
   projectId?: string;
 };
 
-/** 下发方式（需求文档 §9.8）：租户层或项目覆盖。 */
 export function ModeSelect({ tenant, kind, id, name, value, options, projectId }: ModeSelectProps) {
   const { t } = useTranslation("capabilities");
   const set = useApiMutation({

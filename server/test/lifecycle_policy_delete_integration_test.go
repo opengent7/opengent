@@ -23,19 +23,14 @@ func TestLifecyclePoliciesFollowAuthorizedResourceDeletion(t *testing.T) {
 			map[string]any{"idle_timeout_minutes": 60}, bearer(token), h)
 	}
 
-	// A project administrator cannot delete the project or clear a policy set by
-	// the tenant administrator as a side effect of the rejected request.
 	expect(t, put(w.adminA, hA, "project", w.p2), http.StatusOK, "")
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p2, nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/lifecycle-policies/project/"+w.p2, nil, bearer(w.memberA), hA), http.StatusOK, "")
 
-	// A project and its policy in another tenant remain hidden and untouched.
 	expect(t, put(w.memberB, hB, "project", w.pB), http.StatusOK, "")
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.pB, nil, bearer(w.adminA), hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/lifecycle-policies/project/"+w.pB, nil, bearer(w.memberB), hB), http.StatusOK, "")
 
-	// A purged instance remains as a physical row until its project is deleted.
-	// Project deletion must cascade both project- and instance-level policies.
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "purged-policy", "project_id": w.p1}, bearer(w.memberA), hA)
 	expect(t, r, http.StatusAccepted, "")

@@ -23,10 +23,6 @@ type PlatformEntryMigrationEditorProps = {
   current: Migration;
 };
 
-/**
- * 修改平台入口后已有实例的处理（确认事项 54，租户管理员）：默认重建前沿用原入口；也可以在下一次启动或唤醒时自动重建到新入口
- * （先做重建前快照，数据从快照恢复）。
- */
 export function PlatformEntryMigrationEditor({
   tenant,
   targetId,

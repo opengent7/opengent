@@ -47,7 +47,6 @@ type InviteMemberDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-/** 邀请成员：已注册的邮箱直接加入；未注册时由服务端发送一次性邀请。 */
 export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberDialogProps) {
   const { t } = useTranslation(["users", "common"]);
   const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: open });

@@ -16,7 +16,6 @@ import { THEME_MODES, type ThemeMode } from "~/theme/theme";
 
 const MODE_ICONS = { light: SunIcon, dark: MoonIcon, system: MonitorIcon } as const;
 
-/** 顶栏与登录页的语言、明暗模式快速切换。 */
 export function LocaleThemeToggles() {
   const { t, i18n } = useTranslation();
   const mode = useThemeStore((s) => s.mode);

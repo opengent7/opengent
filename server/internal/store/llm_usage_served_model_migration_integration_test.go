@@ -13,8 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 小时汇总的服务模型维度：旧行保留（served_model 为空）；新唯一键允许只在服务模型上不同的行；回退把它们合并回旧键（合计与
-// 费用相加），并能再次前进。
 func TestLLMUsageServedModelMigration(t *testing.T) {
 	const previousVersion, version = int64(20261022200000), int64(20261023100000)
 	ctx := context.Background()
@@ -38,7 +36,6 @@ func TestLLMUsageServedModelMigration(t *testing.T) {
 	}
 	defer s.Close()
 	tenant, _, _ := seed(t, s)
-	// platform scope: the tables force row level security even for their owner
 	exec := func(query string, args ...any) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -69,7 +66,6 @@ func TestLLMUsageServedModelMigration(t *testing.T) {
 	if _, err := migrator.UpTo(ctx, version); err != nil {
 		t.Fatal(err)
 	}
-	// 同一旧键、不同服务模型：新键下是两行。
 	must(exec(`INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model,
 		route_group_id, cost_currency, cost_status, target_scope, period_start, request_count, failed_count, denied_count,
 		aborted_count, latency_ms, bytes_in, bytes_out, input_tokens, cost_amount)

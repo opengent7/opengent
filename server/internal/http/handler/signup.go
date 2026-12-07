@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// SignupService 是租户自助注册接口依赖的用例（*service.SignupService 满足该接口）。
 type SignupService interface {
 	Mode() string
 	Request(ctx context.Context, in service.SignupInput) error
@@ -18,12 +17,10 @@ type SignupService interface {
 	Reject(ctx context.Context, requestID, reason string) (service.SignupRequestView, error)
 }
 
-// GetSignupOptions 返回自助注册方式（公开）。
 func (a *API) GetSignupOptions(_ context.Context, _ gen.GetSignupOptionsRequestObject) (gen.GetSignupOptionsResponseObject, error) {
 	return gen.GetSignupOptions200JSONResponse{Mode: gen.GetSignupOptions200JSONResponseBodyMode(a.Signups.Mode())}, nil
 }
 
-// Signup 提交注册申请（公开）。
 func (a *API) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.SignupResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -41,7 +38,6 @@ func (a *API) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.Sign
 	return gen.Signup202Response{}, nil
 }
 
-// VerifySignup 兑换注册验证令牌（公开）。approved 时与登录相同：默认以 Cookie 下发 Refresh Token。
 func (a *API) VerifySignup(ctx context.Context, req gen.VerifySignupRequestObject) (gen.VerifySignupResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -66,7 +62,6 @@ func (a *API) VerifySignup(ctx context.Context, req gen.VerifySignupRequestObjec
 	return out, nil
 }
 
-// ListSignupRequests 返回注册申请（超级管理员）。
 func (a *API) ListSignupRequests(ctx context.Context, req gen.ListSignupRequestsRequestObject) (gen.ListSignupRequestsResponseObject, error) {
 	page, err := a.Signups.List(ctx, string(deref(req.Params.Status)), deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -82,7 +77,6 @@ func (a *API) ListSignupRequests(ctx context.Context, req gen.ListSignupRequests
 	return out, nil
 }
 
-// ApproveSignupRequest 批准注册申请（超级管理员）。
 func (a *API) ApproveSignupRequest(ctx context.Context, req gen.ApproveSignupRequestRequestObject) (gen.ApproveSignupRequestResponseObject, error) {
 	r, err := a.Signups.Approve(ctx, req.SignupRequest)
 	if err != nil {
@@ -91,7 +85,6 @@ func (a *API) ApproveSignupRequest(ctx context.Context, req gen.ApproveSignupReq
 	return gen.ApproveSignupRequest200JSONResponse(signupDTO(r)), nil
 }
 
-// RejectSignupRequest 拒绝注册申请（超级管理员）。
 func (a *API) RejectSignupRequest(ctx context.Context, req gen.RejectSignupRequestRequestObject) (gen.RejectSignupRequestResponseObject, error) {
 	reason := ""
 	if req.Body != nil {
@@ -104,7 +97,6 @@ func (a *API) RejectSignupRequest(ctx context.Context, req gen.RejectSignupReque
 	return gen.RejectSignupRequest200JSONResponse(signupDTO(r)), nil
 }
 
-// ListAvailablePlans 返回可自选的套餐（租户管理员）。
 func (a *API) ListAvailablePlans(ctx context.Context, _ gen.ListAvailablePlansRequestObject) (gen.ListAvailablePlansResponseObject, error) {
 	plans, err := a.Tenants.SelfServicePlans(ctx)
 	if err != nil {
@@ -117,7 +109,6 @@ func (a *API) ListAvailablePlans(ctx context.Context, _ gen.ListAvailablePlansRe
 	return out, nil
 }
 
-// ChangeTenantPlan 切换到自助套餐（租户管理员）。
 func (a *API) ChangeTenantPlan(ctx context.Context, req gen.ChangeTenantPlanRequestObject) (gen.ChangeTenantPlanResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

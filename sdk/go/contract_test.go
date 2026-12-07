@@ -1,7 +1,6 @@
 package opengent
 
-// 契约测试：对运行中的平台执行 sdk/testdata/contract.json 中的用例（AGENTS.md §7）。需要环境变量 OPENGENT_BASE_URL 与
-// OPENGENT_CONTRACT_STATE（e2e 状态文件路径，scripts/e2e-m1a.sh 生成）；未设置时跳过。
+// 需设置 OPENGENT_BASE_URL 与 OPENGENT_CONTRACT_STATE（未设时跳过），执行 sdk/testdata/contract.json。
 
 import (
 	"context"
@@ -53,7 +52,7 @@ func TestContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.SetTokens(Tokens{}) // 不使用环境变量中的 API Key，以用户身份登录
+		c.SetTokens(Tokens{})
 		if _, err := c.Login(ctx, state[who+"_email"], state[who+"_password"]); err != nil {
 			t.Fatalf("login %s: %v", who, err)
 		}

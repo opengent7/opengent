@@ -28,7 +28,6 @@ func zipOf(t *testing.T, files map[string]string) []byte {
 	return buf.Bytes()
 }
 
-// fakeRunner 记录执行的命令。
 type fakeRunner struct {
 	calls        []string
 	missing      bool
@@ -66,7 +65,6 @@ func TestApplyCapabilities(t *testing.T) {
 	rep := &capsync.Report{}
 	e := capsync.Env{Home: home, Runner: run, Report: rep}
 	ctx := context.Background()
-	// 成员自己的配置与 Skill：必须保留。
 	_ = os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"userID":"u","mcpServers":{"mine":{"type":"stdio","command":"x"},"jira":{"command":"member"}}}`), 0o600)
 	_ = os.MkdirAll(filepath.Join(home, ".claude/skills/own"), 0o750)
 
@@ -98,7 +96,6 @@ func TestApplyCapabilities(t *testing.T) {
 	if err := ApplyCapabilities(ctx, e, plan); err != nil {
 		t.Fatal(err)
 	}
-	// Skill：托管目录只读、带标记；只适用于 Codex 的不安装；与成员目录冲突的跳过。
 	if b, _ := os.ReadFile(filepath.Join(home, ".claude/skills/review/SKILL.md")); string(b) != "v1" { //nolint:gosec // 测试临时目录
 		t.Fatalf("skill content: %q", b)
 	}
@@ -111,7 +108,6 @@ func TestApplyCapabilities(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".claude/skills/own", capsync.MarkerFile)); err == nil {
 		t.Fatal("the member's own skill directory must not be replaced")
 	}
-	// MCP：托管条目引用环境变量；成员的条目保留，同名的不覆盖。
 	cfg := readJSON(t, filepath.Join(home, ".claude.json"))
 	servers := cfg["mcpServers"].(map[string]any)
 	if cfg["userID"] != "u" || servers["mine"] == nil || servers["jira"].(map[string]any)["command"] != "member" {
@@ -124,10 +120,9 @@ func TestApplyCapabilities(t *testing.T) {
 	if servers["remote"].(map[string]any)["headers"].(map[string]any)["Authorization"] != "${OG_MCP_REMOTE_AUTHORIZATION}" {
 		t.Fatalf("remote server: %v", servers["remote"])
 	}
-	if len(rep.Warnings) != 2 { // own skill + member's jira
+	if len(rep.Warnings) != 2 {
 		t.Fatalf("warnings: %v", rep.Warnings)
 	}
-	// 插件：本地市场（版本改写）+ claude 命令。
 	mp := readJSON(t, filepath.Join(home, MarketplaceDir, ".claude-plugin/marketplace.json"))
 	if mp["name"] != "opengent" || len(mp["plugins"].([]any)) != 1 {
 		t.Fatalf("marketplace: %v", mp)
@@ -146,13 +141,11 @@ func TestApplyCapabilities(t *testing.T) {
 		t.Fatalf("commands:\n%s", strings.Join(run.calls, "\n"))
 	}
 
-	// 第二次同步没有变化：不执行命令。
 	run.calls = nil
 	if err := ApplyCapabilities(ctx, e, plan); err != nil || len(run.calls) != 0 {
 		t.Fatalf("unchanged plan ran commands: %v %v", run.calls, err)
 	}
 
-	// 版本变化、移除 Skill 与 MCP、移除插件。
 	plan.Plugins[0].Tag = "0.3.0-og.2"
 	plan.Skills = plan.Skills[:1]
 	plan.Skills[0].Tag, plan.Skills[0].Zip = "2", zipOf(t, map[string]string{"SKILL.md": "v2"})

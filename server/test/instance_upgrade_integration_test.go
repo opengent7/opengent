@@ -1,7 +1,5 @@
 //go:build integration
 
-// 实例升级（M5 V1，需求文档 §5.2.1、§9.6）：运行中的实例以重启立即换到新 Runtime；停止的实例记录待生效版本，下次启动时生效；
-// 未发布、已是该版本或其他租户的请求被拒绝。
 package test
 
 import (
@@ -31,14 +29,12 @@ func TestInstanceUpgrade(t *testing.T) {
 		return c.do(http.MethodPost, "/instances/"+id+":upgrade", body, append([]opt{bearer(token), h}, hdr...)...)
 	}
 
-	// 已是默认版本；其他租户 404；未发布的版本 400。
 	expect(t, upgrade(w.memberA, running, nil), http.StatusConflict, "INVALID_STATE")
 	expect(t, c.do(http.MethodPost, "/instances/"+running+":upgrade", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 	draft := c.do(http.MethodPost, "/runtimes", map[string]any{"version": "test-draft-" + oldRuntime[4:12], "image": fakeDigestImage(), "t3_version": "test"}, bearer(w.super))
 	expect(t, draft, http.StatusCreated, "")
 	expect(t, upgrade(w.memberA, running, map[string]any{"runtime_version_id": draft.str("id")}), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 新的默认版本：运行中的实例重启后换镜像。
 	newImage := fakeDigestImage()
 	newRuntime := useDefaultRuntime(t, c, w.super, newImage)
 	r = upgrade(w.memberA, running, nil)
@@ -58,7 +54,6 @@ func TestInstanceUpgrade(t *testing.T) {
 		t.Fatalf("ensure image = %s, want %s", image, newImage)
 	}
 
-	// 停止的实例：只记录待生效版本（200，没有操作），启动时生效。
 	r = upgrade(w.adminA, stopped, map[string]any{"runtime_version_id": newRuntime})
 	expect(t, r, http.StatusOK, "")
 	if r.body["operation"] != nil || r.body["instance"].(map[string]any)["runtime_version_id"] != oldRuntime {

@@ -53,7 +53,6 @@ type BlocksProps = {
   set: (patch: Partial<EgressSearch>) => void;
 };
 
-/** 网络出站策略（需求文档 §8.6.7）：白名单规则、内置预设、项目申请审批队列、拦截记录。 */
 export function EgressPage({ tenant, search }: EgressPageProps) {
   const { t } = useTranslation(["config", "nav"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/config/egress" });

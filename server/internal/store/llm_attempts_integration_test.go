@@ -15,8 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 模型网关尝试记录（llm_attempts，M6 L 阶段 1）：ENABLE + FORCE RLS，跨租户与无作用域写入被拒绝；状态与终态字段的
-// CHECK 约束拒绝不一致的组合（例如 succeeded 却没有结束时间）。
 func TestRLSLLMAttempts(t *testing.T) {
 	s, _ := startPostgres(t)
 	ctx := context.Background()

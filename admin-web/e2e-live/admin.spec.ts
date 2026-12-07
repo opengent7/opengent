@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
 
-/** ogctl e2e-m1a prepare 写入的状态（含测试账号的密码，只在测试环境中存在）。 */
 type E2EState = {
   super_email: string;
   super_password: string;
@@ -15,7 +14,6 @@ const statePath = process.env.OPENGENT_E2E_STATE;
 const state = statePath ? (JSON.parse(readFileSync(statePath, "utf8")) as E2EState) : undefined;
 test.skip(!state, "OPENGENT_E2E_STATE is not set");
 
-/** 收集页面问题：CSP 违规、未捕获异常、控制面 5xx。 */
 function watch(page: Page): string[] {
   const problems: string[] = [];
   page.on("console", (m) => {
@@ -38,7 +36,6 @@ async function login(page: Page, email: string, password: string) {
   await expect(page).not.toHaveURL(/\/login/);
 }
 
-/** 依次打开页面：每页都渲染出标题，且没有错误提示。 */
 async function visit(page: Page, paths: string[]) {
   for (const path of paths) {
     await page.goto(`./${path}`);
@@ -68,7 +65,6 @@ test("tenant admin walks through the tenant area", async ({ page }) => {
     `${t}/audit`,
     `${t}/settings`,
   ]);
-  // 列表中有 prepare 创建的项目与机器。
   await page.goto(`./${t}/projects`);
   await expect(page.getByRole("link", { name: "Payments" })).toBeVisible();
   await page.goto(`./${t}/targets`);

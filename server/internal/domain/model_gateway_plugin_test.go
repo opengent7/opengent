@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// TestGatewayPluginAvailability 覆盖平台状态 × 租户状态（含未设置）× 插件种类的全部组合：可用性、原因、CheckAvailable 的错误
-// 与 CanEnable。
 func TestGatewayPluginAvailability(t *testing.T) {
 	for _, tc := range []struct {
 		kind, platform, tenant string
@@ -27,7 +25,6 @@ func TestGatewayPluginAvailability(t *testing.T) {
 		{GatewayKindExternal, GatewayPluginDenied, "", false, GatewayPluginReasonPlatformDenied, ErrGatewayPluginNotAllowed, ErrGatewayPluginNotAllowed},
 		{GatewayKindExternal, GatewayPluginDenied, GatewayPluginEnabled, false, GatewayPluginReasonPlatformDenied, ErrGatewayPluginNotAllowed, ErrGatewayPluginNotAllowed},
 		{GatewayKindExternal, GatewayPluginDenied, GatewayPluginDisabled, false, GatewayPluginReasonPlatformDenied, ErrGatewayPluginNotAllowed, ErrGatewayPluginNotAllowed},
-		// 未知的平台状态按禁止处理（fail closed）
 		{GatewayKindNative, "", "", false, GatewayPluginReasonPlatformDenied, ErrGatewayPluginNotAllowed, ErrGatewayPluginNotAllowed},
 	} {
 		s := GatewayPluginState{Kind: tc.kind, PlatformStatus: tc.platform, TenantStatus: tc.tenant}
@@ -47,8 +44,6 @@ func TestGatewayPluginAvailability(t *testing.T) {
 	}
 }
 
-// TestEffectiveGatewayCapabilities：有效能力 = 声明 ∩ 已验证 ∩ 租户可用；未验证的能力始终 unsupported / not_verified，
-// 插件不可用时已验证的能力也是 unsupported（带插件不可用的原因），已验证但未声明的能力不出现。
 func TestEffectiveGatewayCapabilities(t *testing.T) {
 	declared := []string{"inference", "health", "models", "accounts.read", "models"}
 	verified := []string{"inference", "health", "models", "usage.read"}

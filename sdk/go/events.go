@@ -13,31 +13,23 @@ import (
 	"time"
 )
 
-// Event 是事件流中的一个事件（GET /events/stream，见 docs/runtime/spec-instance-state-machine.md"事件流"）。
 type Event struct {
 	// ID 是续传位置；resync 事件没有 ID。
 	ID string
 	// Type 是 instance.updated、instance.warning、operation.updated 或 resync。
 	Type string
-	// Data 是服务端事件的 JSON 对象，由事件类型决定字段。
 	Data map[string]any
 }
 
-// StreamOptions 是 StreamEvents 的参数。
 type StreamOptions struct {
 	// Scope 是 mine（默认）或 tenant。
-	Scope string
-	// LastEventID 从该位置之后续传。
-	LastEventID string
-	// MaxRetryDelay 是断线重连的最大间隔，默认 30 秒。
+	Scope         string
+	LastEventID   string
 	MaxRetryDelay time.Duration
 }
 
-// StreamEvents 订阅实例事件：断线后自动重连并用 Last-Event-ID 续传；收到 resync 时应重新拉取实例列表，
-// 如展示实例告警还应按游标分页重载事件历史（GET /instances/{instance}/events）直至恢复当前运行边界，遇 403/404 时清空已缓存告警。
-// 认证或权限错误（4xx，429 除外）不重连，产出 (Event{}, *APIError) 后结束。取消 ctx 结束订阅。
-//
-//	for e, err := range c.StreamEvents(ctx, opengent.StreamOptions{}) { … }
+// StreamEvents 订阅实例事件并按 Last-Event-ID 自动续传；收到 resync 须重拉列表并分页重载告警（遇 403/404 清空缓存）。
+// 非 429 的 4xx 不重连，产出 *APIError 后结束；取消 ctx 结束订阅。
 func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Event, error] {
 	if o.Scope == "" {
 		o.Scope = "mine"
@@ -112,8 +104,7 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 			if stop {
 				return
 			}
-			// 至少收到一条有效事件或稳定保持的连接才重置退避；瞬间关闭的空流或仅含注释的响应继续退避。
-			// 收到事件但连接瞬间关闭（如代理发完单条事件后立即断开）时仍等待 initialDelay，避免 0ms 紧循环。
+			// 收到有效事件或稳定连接才重置退避；瞬断即使收到事件也至少等待 initialDelay，防 0ms 紧循环。
 			elapsed := time.Since(connectedAt)
 			if receivedEvent || elapsed >= initialDelay {
 				delay = initialDelay
@@ -137,7 +128,6 @@ func isEventStream(resp *http.Response) bool {
 	return err == nil && strings.EqualFold(mediaType, "text/event-stream")
 }
 
-// parseSSE 解析 text/event-stream：忽略注释（心跳），按空行分隔事件。
 func parseSSE(r io.Reader) iter.Seq[Event] {
 	return func(yield func(Event) bool) {
 		sc := bufio.NewScanner(r)

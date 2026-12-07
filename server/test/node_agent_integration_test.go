@@ -1,8 +1,5 @@
 //go:build integration
 
-// Node Agent（Docker 模式）的端到端集成测试（M1a 任务 B3）：控制面 + 注册服务 + Tunnel Hub + 真实的
-// opengent-node 运行逻辑 + 本机 Docker。平台经隧道下发 EnsureInstance 创建容器，数据流经隧道到达容器端口，
-// Node Agent 重启后实例不受影响并自动对账，随后停止与删除实例。
 package test
 
 import (
@@ -26,14 +23,12 @@ import (
 
 const echoImage = "opengent-test-echo:latest"
 
-// testSubnetPool 固定租户网络的地址池：Docker 默认池在部分开发机（macOS 上的 OrbStack 等）分配到宿主机无法路由的网段。
+// 固定地址池：Docker 默认池在 macOS/OrbStack 等环境可能分配宿主机不可路由网段。
 var testSubnetPool = netip.MustParsePrefix("10.213.0.0/16")
 
-// testNodeScope 返回测试 Node Agent 独有的 Docker Scope（docker.Options.Scope）：同一主机上其他实例容器（测试超时中断时
-// 没有清理的遗留容器、本机开发环境的实例）不计入本节点的实例列表与已分配量。
+// 独有 Docker Scope，避免宿主机残留容器或开发实例混入节点列表与配额统计。
 func testNodeScope() string { return "it-" + ids.New(ids.Node) }
 
-// buildEchoImage 在本机构建测试镜像：默认命令在 7443 端口回显（模拟 Runtime Agent 的转发端口）。
 func buildEchoImage(t *testing.T, cli *dockerclient.Client) {
 	t.Helper()
 	var buf bytes.Buffer
@@ -50,7 +45,6 @@ func buildEchoImage(t *testing.T, cli *dockerclient.Client) {
 	_ = resp.Body.Close()
 }
 
-// teeHandler 把节点事件转给 NodeService，并把消息复制给测试。
 type teeHandler struct {
 	tunnel.NodeHandler
 	msgs chan *tunnelv1.AgentMessage
@@ -97,7 +91,6 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "local-docker", "type": "docker"}, bearer(w.adminA), h).str("id")
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
 
-	// 注册：与安装脚本执行的 `opengent-node register` 相同。
 	stateDir := t.TempDir()
 	ctx := context.Background()
 	nodeID, err := app.RegisterNode(ctx, app.NodeRegistration{
@@ -108,7 +101,6 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 运行：与 systemd 单元执行的 `opengent-node run` 相同。
 	scope := testNodeScope()
 	var runMu sync.Mutex
 	var stopRun func()
@@ -146,7 +138,6 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 		t.Fatalf("node must report real docker capabilities: %v", node)
 	}
 
-	// 平台经隧道下发 EnsureInstance。
 	instanceID := ids.New(ids.Instance)
 	t.Cleanup(func() {
 		_, _ = cli.ContainerRemove(ctx, "og-"+instanceID, dockerclient.ContainerRemoveOptions{Force: true})
@@ -174,14 +165,12 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 		return m.GetStatus().GetInstanceId() == instanceID && m.GetStatus().GetState() == "running"
 	})
 
-	// 数据流：Hub → 隧道 → 节点 → 租户网络 → 容器端口。
 	tunnelEcho(t, np, nodeID, instanceID)
 	eventually(t, "heartbeat reports the running instance", func() bool {
 		items := c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.adminA), h).body["items"].([]any)
 		return items[0].(map[string]any)["running_instances"] == float64(1)
 	})
 
-	// Node Agent 重启：实例不受影响，重连后的全量对账报告该实例。
 	runMu.Lock()
 	s := stopRun
 	runMu.Unlock()
@@ -202,7 +191,6 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 	eventually(t, "hub reconnected", func() bool { return np.hub.Connected(nodeID) })
 	tunnelEcho(t, np, nodeID, instanceID)
 
-	// 停止与删除。
 	send(&tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: "op_stop", InstanceId: instanceID, GraceSeconds: 2,
 	}}})
@@ -220,7 +208,6 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 	}
 }
 
-// tunnelEcho 经 Hub 打开到实例端口的数据流并验证回显。
 func tunnelEcho(t *testing.T, np *nodePlatform, nodeID, instanceID string) {
 	t.Helper()
 	var lastErr error

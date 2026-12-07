@@ -25,15 +25,10 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type WaiveScanDialogProps = {
   tenant: string;
   build: CustomImageBuild;
-  /** 触发阻断的新增层漏洞数。 */
   blocking: number;
   onClose: () => void;
 };
 
-/**
- * 豁免扫描阻断（plan-custom-images.md 6.1）：原因必填（1–500 字）并写审计，只对这一个构建有效；豁免后构建继续在线验证或
- * 直接成功。是否可以豁免由调用方按 waiveState 判断，服务端同样校验（策略禁止时返回 PERMISSION_DENIED）。
- */
 export function WaiveScanDialog({ tenant, build, blocking, onClose }: WaiveScanDialogProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const [error, setError] = useState<unknown>(null);

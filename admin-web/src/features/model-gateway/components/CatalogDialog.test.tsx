@@ -158,7 +158,6 @@ it("fills the backend model, display name and context length from an upstream mo
   await user.click(models.getByRole("button", { name: /claude-sonnet-5/ }));
 
   expect(dialog.getByLabelText("后端模型")).toHaveValue("claude-sonnet-5");
-  // 已填写的显示名称不被覆盖，空着的上下文长度补上。
   expect(dialog.getByLabelText("显示名称")).toHaveValue("我的 Sonnet");
   expect(dialog.getByLabelText("上下文长度")).toHaveValue("200000");
   expect(dialog.queryByRole("list", { name: "上游模型" })).toBeNull();

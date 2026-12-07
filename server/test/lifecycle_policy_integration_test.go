@@ -1,7 +1,5 @@
 //go:build integration
 
-// 生命周期策略（M1b 任务 G2，需求文档 §5.3.6、§10.2.7）：各层的读写权限、上级封顶、生效策略预览，以及策略对
-// 保持唤醒上限、成员钉住与删除宽限期的影响。
 package test
 
 import (
@@ -25,20 +23,17 @@ func TestLifecyclePolicies(t *testing.T) {
 		return r
 	}
 
-	// 默认值：存活时间 120 分钟，来源平台默认。
 	r := effective(w.memberA, "project_id="+w.p1)
 	if v := r.body["values"].(map[string]any); v["idle_timeout_minutes"] != float64(120) || v["keep_awake_max_hours"] != float64(49) {
 		t.Fatalf("defaults: %v", r.body)
 	}
 
-	// 租户层：只有租户管理员；scope_id 必须是当前租户。
 	expect(t, put(w.adminA, "tenant", w.tenantA, map[string]any{"idle_timeout_minutes": 240, "keep_awake_max_hours": 12, "member_pin_allowed": true}), http.StatusOK, "")
 	expect(t, put(w.memberA, "tenant", w.tenantA, map[string]any{"idle_timeout_minutes": 60}), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, put(w.adminA, "tenant", w.tenantB, map[string]any{"idle_timeout_minutes": 60}), http.StatusNotFound, "NOT_FOUND")
 	expect(t, put(w.adminA, "tenant", w.tenantA, map[string]any{"idle_timeout_minutes": 5}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodGet, "/lifecycle-policies", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 项目层：memberA 是 p2 的项目管理员——不能超过租户值，不能设置租户专属字段；p1 中只是成员不能写。
 	expect(t, put(w.memberA, "project", w.p2, map[string]any{"idle_timeout_minutes": 60}), http.StatusOK, "")
 	expect(t, put(w.memberA, "project", w.p2, map[string]any{"idle_timeout_minutes": 600}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, put(w.memberA, "project", w.p2, map[string]any{"deletion_grace_hours": 1}), http.StatusForbidden, "PERMISSION_DENIED")
@@ -50,10 +45,8 @@ func TestLifecyclePolicies(t *testing.T) {
 	if r.body["bounded"] != true || r.body["settings"].(map[string]any)["idle_timeout_minutes"] != float64(60) {
 		t.Fatalf("project policy: %v", r.body)
 	}
-	// 项目管理员不能整体覆盖租户管理员在项目层设置的策略。
 	expect(t, put(w.adminA, "project", w.p2, map[string]any{"idle_timeout_minutes": 120, "member_pin_allowed": true}), http.StatusOK, "")
 	expect(t, put(w.memberA, "project", w.p2, map[string]any{"idle_timeout_minutes": 60}), http.StatusForbidden, "PERMISSION_DENIED")
-	// 租户管理员可以把项目设得比租户更长（压测项目）。
 	expect(t, put(w.adminA, "project", w.p1, map[string]any{"idle_timeout_minutes": 1440}), http.StatusOK, "")
 	r = effective(w.memberA, "project_id="+w.p1)
 	if v, s := r.body["values"].(map[string]any), r.body["sources"].(map[string]any); v["idle_timeout_minutes"] != float64(1440) ||
@@ -64,7 +57,6 @@ func TestLifecyclePolicies(t *testing.T) {
 		t.Fatalf("member range: %v", r.body)
 	}
 
-	// 实例层：所有者在上级范围内调整；超过上级 400；不可调整时 403；其他租户 404。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "pol", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
@@ -83,7 +75,6 @@ func TestLifecyclePolicies(t *testing.T) {
 		t.Fatalf("instance value must be ignored when not adjustable: %v", v)
 	}
 
-	// 策略生效：保持唤醒上限 12 小时（租户层）；成员可以钉住；删除宽限期按策略。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":keep-awake", map[string]any{"hours": 13}, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":keep-awake", map[string]any{"hours": 12}, bearer(w.memberA), h), http.StatusAccepted, "")
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":pin", nil, bearer(w.memberA), h), http.StatusOK, "")
@@ -97,7 +88,6 @@ func TestLifecyclePolicies(t *testing.T) {
 		t.Fatalf("deletion grace from the class policy: %v %v", after, err)
 	}
 
-	// 列表与删除；删除写审计。
 	r = c.do(http.MethodGet, "/lifecycle-policies", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if n := len(r.body["items"].([]any)); n != 5 {
@@ -117,7 +107,6 @@ func TestLifecyclePolicies(t *testing.T) {
 	}
 }
 
-// classID 返回租户 A 中某个规格的 ID。
 func classID(t *testing.T, c *client, w world, key string) string {
 	t.Helper()
 	r := c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), tenantHeader(w.slugA))

@@ -12,9 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 )
 
-// relayCommand 实现 opengent-server relay sign：读取 opengent-relay init 生成的 CSR，用平台 CA 签发只有
-// URI SAN opengent://relay/<名称> 的中继证书（写平台范围审计），证书输出到 stdout 或 --out，SPKI 指纹与平台 CA 指纹
-// 输出到 stderr。返回进程退出码。
 func relayCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "sign" {
 		_, _ = fmt.Fprintln(stderr, "usage: opengent-server relay sign --name NAME [--csr-file FILE|-] [--out FILE|-] [--ca-out FILE] [--ttl 2160h] [--config FILE]")

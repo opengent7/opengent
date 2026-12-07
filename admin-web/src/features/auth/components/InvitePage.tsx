@@ -20,7 +20,6 @@ import { formatDateTime } from "~/lib/format";
 
 type InvitationPreview = components["schemas"]["InvitationPreview"];
 
-/** Public invitation acceptance page. The token is read from the URL fragment and kept in memory. */
 export function InvitePage() {
   const { t } = useTranslation("auth");
   const [token] = useState(() => tokenFromHash(window.location.hash));

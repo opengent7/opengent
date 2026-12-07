@@ -1,8 +1,5 @@
 // 来源：yetone/magpie internal/gateway/concurrency.go（lanes / take / free / laneMate / grant / drop）与
 // internal/provider/concurrency.go（MaxLimit 等上限）@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：lanes 从 Server 字段移到租户 State；上限来自 Host 注入的 Limits（上游读 providers.json 的
-// MaxConcurrency / AccountConcurrency / QueueLimit / QueueWait）；去掉本机 /concurrency 管理接口与按插件读取的上限；
-// 被拒绝的错误不带账户名称与数量（不进入写给客户端的文案）。
 
 package route
 
@@ -14,23 +11,14 @@ import (
 )
 
 const (
-	// MaxLimit 是每个账户同时请求数上限的最大取值。
-	MaxLimit = 1000
-	// MaxRPMLimit 是每个账户每分钟请求数上限的最大取值。
+	MaxLimit    = 1000
 	MaxRPMLimit = 10000
 )
 
-// An account's MaxConcurrency is how many requests may be out at the vendor at once on it. One more waits in
-// its queue, in the order it came, and is sent when one out is done: its reply read to the end, or the client
-// gone. A request whose client goes away while it waits leaves the queue and is never sent. Waiting is not
-// failing: the account it waits for doesn't rest. A full queue, or a wait as long as it may, turns the request
-// away from that account (ErrQueueFull / ErrQueueWait): the next candidate is tried, and the account rests
-// nobody.
+// 队满或等待超时不触发账户冷却，仅切换下一候选。
 
 var (
-	// ErrQueueFull 表示账户的同时请求数与排队人数均已达到上限。
 	ErrQueueFull = errors.New("model gateway: account queue full")
-	// ErrQueueWait 表示等待账户并发空位已达到排队时限。
 	ErrQueueWait = errors.New("model gateway: account queue wait exceeded")
 )
 
@@ -39,18 +27,13 @@ type lanes struct {
 	m  map[string]*lane
 }
 
-// lane is one account's: how many are out, and who waits, first first.
 type lane struct {
 	limit int
 	busy  int
 	queue []chan struct{}
 }
 
-// take waits for one of who's limit slots, in turn, with at most queue waiting (0: no bound) for at most wait
-// (0: as long as it takes). It answers the release, to call once the request is done with the vendor;
-// ErrQueueFull, ErrQueueWait, or ctx's error when it ended first, with no slot taken. A limit of 0 never waits
-// or rejects, while still tracking active inflight requests (cleaned up on release via drop) so health views
-// report live concurrency accurately (D-125).
+// limit==0 不阻塞但仍计入在途并发（释放时由 drop 清理），保证健康视图准确。
 func (l *lanes) take(ctx context.Context, who string, limit, queue int, wait time.Duration) (release func(), err error) {
 	l.mu.Lock()
 	if l.m == nil {
@@ -62,7 +45,6 @@ func (l *lanes) take(ctx context.Context, who string, limit, queue int, wait tim
 			ln = &lane{}
 			l.m[who] = ln
 		}
-		// the limit was lifted: whoever waits goes now
 		ln.limit = 0
 		ln.grant()
 		ln.busy++
@@ -74,7 +56,7 @@ func (l *lanes) take(ctx context.Context, who string, limit, queue int, wait tim
 		l.m[who] = ln
 	}
 	ln.limit = limit
-	ln.grant() // a limit raised lets more of those waiting go
+	ln.grant()
 	if ln.busy < limit && len(ln.queue) == 0 {
 		ln.busy++
 		l.mu.Unlock()
@@ -117,7 +99,6 @@ func (l *lanes) take(ctx context.Context, who string, limit, queue int, wait tim
 	return nil, err
 }
 
-// free says whether a request for who would be sent at once: no limit, or a slot free and nobody waiting.
 func (l *lanes) free(who string, limit int) bool {
 	if limit <= 0 {
 		return true
@@ -128,7 +109,6 @@ func (l *lanes) free(who string, limit int) bool {
 	return ln == nil || ln.busy < limit && len(ln.queue) == 0
 }
 
-// busy is how many of who's requests are out now.
 func (l *lanes) busy(who string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -138,7 +118,6 @@ func (l *lanes) busy(who string) int {
 	return 0
 }
 
-// releaser gives the slot back, once however often it is called.
 func (l *lanes) releaser(who string, ln *lane) func() {
 	var once sync.Once
 	return func() {
@@ -152,7 +131,6 @@ func (l *lanes) releaser(who string, ln *lane) func() {
 	}
 }
 
-// grant lets those first in the queue go while there is room.
 func (ln *lane) grant() {
 	for len(ln.queue) > 0 && (ln.limit <= 0 || ln.busy < ln.limit) {
 		ln.busy++
@@ -161,22 +139,17 @@ func (ln *lane) grant() {
 	}
 }
 
-// drop forgets a lane nobody holds or waits on.
 func (l *lanes) drop(who string, ln *lane) {
 	if ln.busy <= 0 && len(ln.queue) == 0 && l.m[who] == ln {
 		delete(l.m, who)
 	}
 }
 
-// ready is whether c's request would go at once: a slot free in its lane, and room in its minute.
 func (s *State) ready(c Candidate) bool {
 	return s.lanes.free(c.Who(), c.Limits.MaxConcurrency) && s.rpms.free(c.Who(), c.Limits.MaxRPM, s.now())
 }
 
-// laneMate is where, after i, the first candidate is whose request would go at once, when cs[i]'s account is
-// full or has sent its MaxRPM in the last minute; -1 when it isn't, gave way once already, or none would.
-// A full one gives way first: the group spreads its requests over members with room before any waits.
-// When cs[i] fits reqTokens, laneMate never promotes a known-too-small candidate (ContextTokens < reqTokens) ahead of it.
+// cs[i] 满载/达 RPM 时找后方首个立即可用候选让位（每账户仅让一次）；cs[i] 放得下请求时绝不提拔已知过小窗口候选。
 func (s *State) laneMate(cs []Candidate, i int, gave map[string]bool, reqTokens int64) int {
 	who := cs[i].Who()
 	if gave[who] || s.ready(cs[i]) {
@@ -194,8 +167,6 @@ func (s *State) laneMate(cs []Candidate, i int, gave map[string]bool, reqTokens 
 	return -1
 }
 
-// acquire takes a slot of c's account and its place in the minute, waiting as Options allow. The release
-// gives the slot back (the minute's place is spent once the request goes).
 func (s *State) acquire(ctx context.Context, c Candidate) (func(), error) {
 	release, err := s.lanes.take(ctx, c.Who(), min(c.Limits.MaxConcurrency, MaxLimit), s.opt.QueueLimit, s.opt.QueueWait)
 	if err != nil {

@@ -22,7 +22,6 @@ type BoolKey =
   | "personal_tokens_manage_model_keys"
   | "audit_virtual_key_requests";
 
-/** 模型网关的平台设置（不属于任何租户）。 */
 export const modelGatewaySettingsKey = () =>
   [...platformKeys.all, "model-gateway-settings"] as const;
 
@@ -38,10 +37,6 @@ const SWITCHES = [
   { key: "audit_virtual_key_requests", label: "auditRequests" },
 ] as const satisfies readonly { key: BoolKey; label: string }[];
 
-/**
- * 模型网关的平台设置（D-084 第 148、150、152、155 项）：新租户的模型 API Key 默认值、个人 API Token 能否管理模型 API Key、
- * 虚拟 Key 推理请求审计与推理强度的取舍方向。默认值与开关出现之前相同。
- */
 export function ModelGatewaySettingsCard() {
   const { t } = useTranslation("gatewaySwitches");
   const query = useQuery(modelGatewaySettingsQuery());

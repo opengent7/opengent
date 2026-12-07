@@ -19,7 +19,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Settings = components["schemas"]["SandboxInstanceSettings"];
 type SandboxInstanceFormProps = { settings: Settings };
 
-/** 平台的沙箱实例设置（不属于任何租户）。 */
 export const sandboxInstanceSettingsKey = () =>
   [...platformKeys.all, "sandbox-instance-settings"] as const;
 
@@ -29,15 +28,10 @@ export const sandboxInstanceSettingsQuery = () =>
     queryFn: () => api.platform.getSandboxInstanceSettings(),
   });
 
-/** 提前提醒分钟数的前端校验（服务端另有校验）：0–240 的整数。 */
 export function warningMinutesValid(v: string): boolean {
   return /^\d+$/.test(v) && Number(v) <= 240;
 }
 
-/**
- * 沙箱实例设置（D-084，确认事项 106、137）：强制重启是否同时通知租户管理员、强制重启前的提前提醒，以及控制面启动时是否对
- * 已有沙箱重新下发出站规则。默认值与开关出现之前的行为相同。
- */
 export function SandboxInstanceSettingsCard() {
   const { t } = useTranslation("sandboxSwitches");
   const query = useQuery(sandboxInstanceSettingsQuery());

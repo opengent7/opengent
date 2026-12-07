@@ -12,7 +12,6 @@ import (
 	"github.com/moby/moby/client"
 )
 
-// fakeDockerAPI 记录 Docker Engine API 的请求：删除容器返回 204，其余返回 404（对 CleanupBuild 而言即"已不存在"）。
 type fakeDockerAPI struct {
 	mu       sync.Mutex
 	requests []*http.Request
@@ -44,8 +43,6 @@ func newFakeProvider(t *testing.T) (*Provider, *fakeDockerAPI) {
 	return &Provider{cli: cli}, api
 }
 
-// TestCleanupBuildRemovesAnonymousVolumes：构建、冒烟与扫描容器删除时连同匿名卷一起删除（v=1）。否则产物卷、扫描卷与
-// BuildKit 镜像声明的缓存卷（可达数 GB）在每次构建后都留在主机上（CI7 测试机验收发现）。
 func TestCleanupBuildRemovesAnonymousVolumes(t *testing.T) {
 	p, api := newFakeProvider(t)
 	if err := p.CleanupBuild(context.Background(), "cib_x"); err != nil {
@@ -69,8 +66,6 @@ func TestCleanupBuildRemovesAnonymousVolumes(t *testing.T) {
 	}
 }
 
-// TestBuildAndScanOutputsAreVolumes：BuildKit 的产物目录与 Trivy 的 /scan 是卷而不是容器根文件系统。gVisor 把根文件
-// 系统的写入放在沙箱内的覆盖层中，容器退出后 docker cp 读不到（构建以 BUILD_FAILED 结束）；卷写到主机，两种运行时都能读到。
 func TestBuildAndScanOutputsAreVolumes(t *testing.T) {
 	resolv := mount.Mount{Type: mount.TypeBind, Source: "/x/resolv.conf", Target: "/etc/resolv.conf", ReadOnly: true}
 	bm := buildMounts([]mount.Mount{resolv})

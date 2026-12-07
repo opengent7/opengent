@@ -35,10 +35,6 @@ const tabsListVariants = cva(
 
 type ScrollFadeState = { start: boolean; end: boolean };
 
-/**
- * 横向滚动的页签栏：还有内容没显示的一侧渐隐并显示可点击的滚动箭头；当前页签不在可视范围内时滚到可见处。
- * 只在浏览器里测量（jsdom 没有 ResizeObserver）。
- */
 function useScrollFade(
   ref: React.RefObject<HTMLElement | null>,
   enabled: boolean,

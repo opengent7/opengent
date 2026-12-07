@@ -29,10 +29,6 @@ type EgressModeEditorProps = {
   pending: number;
 };
 
-/**
- * 沙箱目标的出站方式（M7-6）：tunnel 经实例隧道交给平台判定；platform 把出站规则翻译为沙箱平台的原生策略直连。只对支持的
- * 驱动可选；选择 platform 时展示翻译结果与损失，需要确认后才能保存。
- */
 export function EgressModeEditor({
   tenant,
   targetId,
@@ -142,7 +138,6 @@ type EgressTranslationPreviewProps = {
   onRetry: () => void;
 };
 
-/** 翻译预览的三态：加载（Skeleton）、错误（可重试）、结果（放行数量、整体错误与逐类损失）。 */
 export function EgressTranslationPreview({
   loading,
   error,

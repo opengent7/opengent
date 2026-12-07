@@ -26,11 +26,6 @@ import { formatDateTime } from "~/lib/format";
 
 type KeyRotationCardProps = { tenant: string; provider: GatewayProvider };
 
-/**
- * 外部连接的托管推理 Key 轮换（tokens.issue，plan §6.1.1 PR E.7）：平台在后端创建新的推理 Key，以推理探测验证后保存，再删除旧 Key；
- * 任何一步失败时旧 Key 照常可用，半途创建的 Key 会被清理。新 Key 从不显示。轮换是异步操作：受理后每 2 秒查询进度，结束后刷新连接
- * （推理凭据的末 4 位）与操作列表。能力不可用时按钮停用并说明原因。
- */
 export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const qc = useQueryClient();
@@ -40,7 +35,6 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
   const ops = useQuery(providerOperationsQuery(tenant, provider.id));
   const latest = ops.data?.items.find((o) => o.type === "rotate_inference_key");
   const [activeId, setActiveId] = useState<string | null>(null);
-  // 本页发起的轮换，或打开页面时仍在进行的轮换：轮询它的进度。
   const watchId = activeId ?? (latest && operationInProgress(latest.status) ? latest.id : null);
   const op = useQuery({ ...gatewayOperationQuery(tenant, watchId ?? ""), enabled: !!watchId });
   const current = (watchId ? op.data : undefined) ?? latest;
@@ -158,7 +152,6 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
   );
 }
 
-/** 一次轮换的状态、时间、失败原因与警告。 */
 function OperationView({ operation: o }: { operation: GatewayOperation }) {
   const { t, i18n } = useTranslation("modelGateway");
   const running = operationInProgress(o.status);

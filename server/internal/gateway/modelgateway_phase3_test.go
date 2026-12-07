@@ -40,8 +40,6 @@ func (r *phase3Routes) ModelCredential(_ context.Context, _, _, accountID string
 	return modelgateway.Credential{}, ErrCredentialDenied
 }
 
-// TestModelGatewayPhase3PIIMaskingAndRestoration verifies end-to-end rules-only PII masking
-// (skipping historical thinking blocks), split-chunk SSE restoration, and zero PII/count leakage.
 func TestModelGatewayPhase3PIIMaskingAndRestoration(t *testing.T) {
 	var mu sync.Mutex
 	var upstreamSawBody string
@@ -50,7 +48,6 @@ func TestModelGatewayPhase3PIIMaskingAndRestoration(t *testing.T) {
 		mu.Lock()
 		upstreamSawBody = string(raw)
 		mu.Unlock()
-		// Find the email placeholder in the masked user message and echo it split across two deltas.
 		idx := strings.Index(string(raw), "__OG_PII_EMAIL_")
 		if idx < 0 {
 			t.Errorf("expected masked email placeholder in upstream body: %s", string(raw))
@@ -124,8 +121,6 @@ func TestModelGatewayPhase3PIIMaskingAndRestoration(t *testing.T) {
 	}
 }
 
-// TestModelGatewayPhase3ContentRoutingAndDecisionModel verifies rule routing, native-only
-// decision model routing with independent billing, and D-085 continuation mutual exclusion.
 func TestModelGatewayPhase3ContentRoutingAndDecisionModel(t *testing.T) {
 	var mu sync.Mutex
 	var gotModel, gotEffort string
@@ -193,7 +188,6 @@ func TestModelGatewayPhase3ContentRoutingAndDecisionModel(t *testing.T) {
 	}
 	e.proxy.Usage, e.proxy.Clock = sink, clock.Real{}
 
-	// 1. Request matching tool-rule routes to member 1 with medium effort (zero decision model calls).
 	code, _ := mgPost(t, e, "/m/anthropic/v1/messages", `{"model":"claude-slug","max_tokens":32,"tools":[{"name":"ls","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"list files"}]}`)
 	if code != http.StatusOK {
 		t.Fatalf("rule route failed: %d", code)
@@ -206,7 +200,6 @@ func TestModelGatewayPhase3ContentRoutingAndDecisionModel(t *testing.T) {
 	}
 	_ = nextEvent(t, sink)
 
-	// 2. Request NOT matching tool-rule invokes native decision model -> billed independently -> routes to member 1 with high effort!
 	code, _ = mgPost(t, e, "/m/anthropic/v1/messages", `{"model":"claude-slug","max_tokens":32,"messages":[{"role":"user","content":"design distributed consensus"}]}`)
 	if code != http.StatusOK {
 		t.Fatalf("decision route failed: %d", code)
@@ -288,7 +281,6 @@ func TestModelGatewayPhase3ContinuationMutualExclusion(t *testing.T) {
 	}
 	e.proxy.Usage, e.proxy.Clock = sink, clock.Real{}
 
-	// 1. Fresh stored Responses reply must NOT be bound when PIIMasking is enabled.
 	code, _ := mgPost(t, e, "/m/responses/v1/responses", `{"model":"claude-slug","store":true,"input":"hello"}`)
 	if code != http.StatusOK {
 		t.Fatalf("fresh responses call failed: %d", code)
@@ -298,7 +290,6 @@ func TestModelGatewayPhase3ContinuationMutualExclusion(t *testing.T) {
 	}
 	_ = nextEvent(t, sink)
 
-	// 2. Request with previous_response_id must be rejected with 400 when PIIMasking is enabled.
 	code, body := mgPost(t, e, "/m/responses/v1/responses", `{"model":"claude-slug","previous_response_id":"resp_prev_1","input":"continue"}`)
 	if code != http.StatusBadRequest || !strings.Contains(body, "PII masking") {
 		t.Fatalf("expected 400 conflict on continuation with PII masking, got code=%d body=%s", code, body)

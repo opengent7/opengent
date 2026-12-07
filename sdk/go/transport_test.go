@@ -44,7 +44,6 @@ func TestRedirectRejectsOtherOrigins(t *testing.T) {
 			defer source.Close()
 			c, err := New(Options{
 				BaseURL: source.URL, APIKey: "review-token", Tenant: "tenant-a",
-				// The transport guard must hold even with a permissive caller policy.
 				HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return nil }},
 			})
 			if err != nil {

@@ -1,7 +1,5 @@
 //go:build integration
 
-// OpenAPI 中声明的上限由服务端执行（直接调用 API 也不能绕过）：邀请的项目数、出站规则的端口数与说明长度、
-// 出站申请与批准的范围字段、沙箱目标的地域与数据处理方。长度按字符计，多字节字符算一个字符。
 package test
 
 import (
@@ -13,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// expectInvalidField 断言返回 INVALID_ARGUMENT 且 details.field 为 field。
 func expectInvalidField(t *testing.T, r response, field string) {
 	t.Helper()
 	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -45,10 +42,8 @@ func TestInviteMemberProjectLimit(t *testing.T) {
 	members := "/tenants/" + w.slugA + "/members"
 	emailB := "memberb-" + w.slugA + "@example.com"
 
-	// 超过 50 个条目：拒绝（在项目存在性检查之前）。
 	r := c.do(http.MethodPost, members, map[string]any{"email": emailB, "role": "member", "project_ids": repeated(w.p1, 51)}, bearer(w.adminA))
 	expectInvalidField(t, r, "project_ids")
-	// 恰好 50 个条目：通过（重复的项目去重后加入）。
 	r = c.do(http.MethodPost, members, map[string]any{"email": emailB, "role": "member", "project_ids": repeated(w.p1, 50)}, bearer(w.adminA))
 	expect(t, r, http.StatusCreated, "")
 	if r.str("status") != "joined" {
@@ -64,15 +59,12 @@ func TestEgressSpecLimits(t *testing.T) {
 		return c.do(http.MethodPost, "/egress-rules", body, bearer(w.adminA), h)
 	}
 
-	// 规则说明：500 个汉字（1500 字节）通过，501 个拒绝。
 	expect(t, rule(map[string]any{"domain": "a.example.com", "action": "allow", "description": strings.Repeat("规", 500)}), http.StatusCreated, "")
 	expectInvalidField(t, rule(map[string]any{"domain": "b.example.com", "action": "allow", "description": strings.Repeat("规", 501)}), "description")
-	// 端口：32 个通过，33 个拒绝。
 	expect(t, rule(map[string]any{"domain": "c.example.com", "action": "allow", "ports": portRange(32)}), http.StatusCreated, "")
 	expectInvalidField(t, rule(map[string]any{"domain": "d.example.com", "action": "allow", "ports": portRange(33)}), "ports")
 	expectInvalidField(t, rule(map[string]any{"domain": "*." + strings.Repeat("a.", 126) + "io", "action": "allow"}), "domain")
 
-	// 申请（memberA 是 p2 的项目管理员）：端口上限与规则相同。
 	submit := func(body map[string]any) response {
 		return c.do(http.MethodPost, "/egress-rule-requests", body, bearer(w.memberA), h)
 	}
@@ -81,7 +73,6 @@ func TestEgressSpecLimits(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	reqID := r.str("id")
 
-	// 批准：范围字段的上限与规则相同；超限时申请保持待处理。
 	approve := func(body map[string]any) response {
 		return c.do(http.MethodPost, "/egress-rule-requests/"+reqID+":approve", body, bearer(w.adminA), h)
 	}

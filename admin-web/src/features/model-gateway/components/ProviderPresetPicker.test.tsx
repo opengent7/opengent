@@ -126,24 +126,20 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     const user = userEvent.setup();
     const { create } = setup();
 
-    // Wait for presets gallery to render
     const picker = await screen.findByTestId("provider-preset-picker");
     expect(within(picker).getByRole("button", { name: /Anthropic/ })).toBeInTheDocument();
     expect(within(picker).getByRole("button", { name: /火山方舟/ })).toBeInTheDocument();
     expect(within(picker).getByRole("button", { name: /OpenRouter/ })).toBeInTheDocument();
 
-    // Filter to relays only
     await user.click(within(picker).getByRole("button", { name: "聚合中转" }));
     expect(within(picker).queryByRole("button", { name: /Anthropic/ })).not.toBeInTheDocument();
     expect(within(picker).getByRole("button", { name: /OpenRouter/ })).toBeInTheDocument();
 
-    // Switch back to all and search for volcengine
     await user.click(within(picker).getByRole("button", { name: "全部" }));
     await user.type(within(picker).getByPlaceholderText("搜索厂商或中转站…"), "volc");
     expect(within(picker).getByRole("button", { name: /火山方舟/ })).toBeInTheDocument();
     expect(within(picker).queryByRole("button", { name: /OpenRouter/ })).not.toBeInTheDocument();
 
-    // Select Volcengine Ark (default plan: Coding Plan, fetch_models: false, pre-selected recommended models)
     await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
     expect(screen.getByLabelText("名称")).toHaveValue("Volcengine Ark");
     expect(screen.getByLabelText("Base URL")).toHaveValue(
@@ -155,14 +151,12 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       "https://ark.volcengine.com/region:cn-beijing/apikey",
     );
 
-    // Switch plan to Pay as you go -> updates URL & enables fetch_models & clears Coding Plan recommended models
     await user.click(within(picker).getByRole("button", { name: "Pay as you go" }));
     expect(screen.getByLabelText("Base URL")).toHaveValue(
       "https://ark.cn-beijing.volces.com/api/v3",
     );
     expect(within(picker).queryByText(/已预填 2 个套餐推荐模型/)).not.toBeInTheDocument();
 
-    // Switch back to Coding Plan, paste key, and submit -> payload carries all 3 protocol URLs, fetch_models=false, and both recommended models
     await user.click(within(picker).getByRole("button", { name: "Coding Plan" }));
     await user.type(screen.getByLabelText("API Key 1"), "sk-volc-test-123456");
     await user.click(screen.getByRole("button", { name: "添加" }));
@@ -199,7 +193,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.click(within(picker).getByRole("button", { name: /Anthropic/ }));
     expect(screen.getByLabelText("Base URL")).toHaveValue("https://api.anthropic.com");
 
-    // Manually replace URL with custom relay host -> must drop official upstream_provider="anthropic"
     const urlInput = screen.getByLabelText("Base URL");
     await user.clear(urlInput);
     await user.type(urlInput, "https://relay.example.com");
@@ -221,7 +214,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.type(keyInput, "sk-ant-SECRET-MUST-NOT-LEAK");
     expect(keyInput).toHaveValue("sk-ant-SECRET-MUST-NOT-LEAK");
 
-    // Switch to OpenRouter -> draft API key MUST be cleared immediately before probe/save
     await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
     expect(screen.getByLabelText("API Key 1")).toHaveValue("");
 
@@ -251,10 +243,8 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.click(within(picker).getByRole("button", { name: /Anthropic/ }));
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
 
-    // Switch to OpenRouter before Anthropic fetch resolves
     await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
 
-    // Late response from Anthropic must be dropped
     resolveAnthropicFetch({
       items: [{ id: "claude-stale-from-anthropic" }],
       truncated: false,
@@ -285,11 +275,9 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     const picker = await screen.findByTestId("provider-preset-picker");
     await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
 
-    // Coding Plan has fetch_models=false -> Fetch Models button is disabled and hint is shown
     expect(screen.getByRole("button", { name: "获取模型列表" })).toBeDisabled();
     expect(screen.getByText(/已关闭上游 \/models 拉取/)).toBeInTheDocument();
 
-    // Detect protocols with empty probeModel passes fetch_models=false and falls back to recommended model
     await user.type(screen.getByLabelText("API Key 1"), "sk-volc-probe-key");
     await user.click(screen.getByRole("button", { name: "检测协议" }));
 
@@ -307,7 +295,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     setup();
     await screen.findByTestId("provider-preset-picker");
 
-    // 1. Fresh editor: fill Models URL BEFORE any protocol URL, enter dummy key, then replace Models URL with another origin
     await user.click(screen.getByRole("button", { name: /更多端点/ }));
     const modelsInput = screen.getByLabelText("模型列表地址");
     await user.type(modelsInput, "https://alpha.example.com/v1/models");
@@ -319,7 +306,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.type(modelsInput, "https://beta.example.com/v1/models");
     expect(keyInput).toHaveValue("");
 
-    // 2. Multiple configured origins: Chat on gamma.example + Models URL on beta.example -> enter dummy key -> clear Models URL exposing fallback -> key cleared
     const baseUrlInput = screen.getByLabelText("Base URL");
     await user.type(baseUrlInput, "https://gamma.example.com/v1");
     await user.type(keyInput, "sk-multi-origin-dummy");
@@ -352,14 +338,11 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     setup();
 
     const picker = await screen.findByTestId("provider-preset-picker");
-    // OpenRouter configures both Chat and Anthropic tabs independently
     await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
 
-    // Switch to Anthropic protocol tab while Chat fetch is still pending
     await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
 
-    // Late Chat success must be ignored
     resolveChatFetch({
       items: [{ id: "chat-only-stale-model" }],
       truncated: false,
@@ -369,7 +352,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       expect(screen.queryByText("chat-only-stale-model")).not.toBeInTheDocument();
     });
 
-    // Start fetch on Anthropic tab, switch back to Chat tab, then reject Anthropic fetch -> no error alert shown on Chat tab
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
     await user.click(screen.getByRole("button", { name: "OpenAI 兼容" }));
     rejectAnthFetch(new Error("stale anthropic failure"));
@@ -383,24 +365,20 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     setup();
     const picker = await screen.findByTestId("provider-preset-picker");
 
-    // Enter manual Volcengine Pay-as-you-go URL (same origin as Coding Plan!) and a dummy key
     const baseUrlInput = screen.getByLabelText("Base URL");
     await user.type(baseUrlInput, "https://ark.cn-beijing.volces.com/api/v3");
     const keyInput = screen.getByLabelText("API Key 1");
     await user.type(keyInput, "sk-manual-same-origin");
     expect(keyInput).toHaveValue("sk-manual-same-origin");
 
-    // Switching from manual config into Volcengine Coding Plan must clear the manual key even on the same origin
     await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
     expect(keyInput).toHaveValue("");
 
-    // Entering a Coding Plan key and switching to Pay as you go must clear the key
     await user.type(keyInput, "sk-coding-plan-key");
     expect(keyInput).toHaveValue("sk-coding-plan-key");
     await user.click(within(picker).getByRole("button", { name: "Pay as you go" }));
     expect(keyInput).toHaveValue("");
 
-    // Entering a Pay-as-you-go key and exiting the preset via "取消预设" must also clear the key
     await user.type(keyInput, "sk-payg-key");
     expect(keyInput).toHaveValue("sk-payg-key");
     await user.click(within(picker).getByRole("button", { name: "取消预设" }));
@@ -423,7 +401,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     const modelChip = await screen.findByRole("button", { name: /openai\/gpt-5/ });
     await user.click(modelChip);
 
-    // Switch tab from Chat to Anthropic BEFORE saving
     await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
     await user.click(screen.getByRole("button", { name: "添加" }));
 
@@ -445,16 +422,13 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     const { create } = setup();
 
     const picker = await screen.findByTestId("provider-preset-picker");
-    // Select Volcengine Ark Coding Plan (auto-populates Coding Plan recommended models with defaultSelected=true)
     await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
     expect(screen.getByText("ark-code-latest")).toBeInTheDocument();
 
-    // Explicitly add a manual model before changing the endpoint URL
     const manualModelInput = screen.getByPlaceholderText("添加模型 ID...");
     await user.type(manualModelInput, "my-explicit-model{Enter}");
     expect(screen.getByText("my-explicit-model")).toBeInTheDocument();
 
-    // Manually replace Base URL with another provider -> Volcengine preset models must be cleared, manual model kept
     const baseUrlInput = screen.getByLabelText("Base URL");
     await user.clear(baseUrlInput);
     await user.type(baseUrlInput, "https://api.other-vendor.example/v1");
@@ -492,8 +466,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.click(modelChip);
     expect(screen.getByText("已选 1 个")).toBeInTheDocument();
 
-    // Switching single-endpoint Anthropic preset to OpenAI-compatible respells & removes anthropic_base_url:
-    // the discovered Anthropic model must be dropped so saving cannot submit unroutable protocols: ["anthropic"].
     await user.click(screen.getByRole("button", { name: "OpenAI 兼容" }));
     expect(screen.queryByRole("button", { name: /claude-sonnet-5/ })).not.toBeInTheDocument();
 
@@ -514,7 +486,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     });
     const { create } = setup();
 
-    // Case 1: Manual Provider A -> fetch & select -> replace URL with Provider B -> discovered model dropped
     await user.type(screen.getByLabelText("名称"), "Custom Vendor");
     const baseUrlInput = screen.getByLabelText("Base URL");
     await user.type(baseUrlInput, "https://vendor-a.example.com/v1");
@@ -550,7 +521,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.click(chip);
     expect(screen.getByText("已选 1 个")).toBeInTheDocument();
 
-    // Switch to Anthropic tab and clear anthropic_base_url ONLY; chat_base_url stays intact -> model kept & base_api falls back to chat
     await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
     const baseUrlInput = screen.getByLabelText("Base URL");
     await user.clear(baseUrlInput);
@@ -623,7 +593,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     });
     const { create } = setup();
 
-    // Case A: OpenRouter -> switch to empty Responses tab -> fetch (Gateway falls back to chat) -> select -> save
     const picker = await screen.findByTestId("provider-preset-picker");
     await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
     await user.click(screen.getByRole("button", { name: "OpenAI Responses" }));
@@ -643,7 +612,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       }),
     ]);
 
-    // Case B: Manual chat model added BEFORE selecting Anthropic-only preset -> remapped to anthropic and submitted
     const manualInput = screen.getByPlaceholderText("添加模型 ID...");
     await user.type(manualInput, "my-custom-claude{Enter}");
     await user.click(within(picker).getByRole("button", { name: /Anthropic/ }));
@@ -701,7 +669,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.click(chip);
     expect(chip).toHaveAttribute("aria-pressed", "true");
 
-    // Clear ONLY Anthropic URL -> Chat URL & discovered model remain intact, and selection stays pressed!
     await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
     await user.clear(screen.getByLabelText("Base URL"));
 
@@ -876,7 +843,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     const arkChip = await screen.findByRole("button", { name: /ark-code-latest/ });
     expect(arkChip).toHaveAttribute("aria-pressed", "true");
 
-    // Deselect ark-code-latest, then click the already-active Volcengine card again
     await user.click(arkChip);
     expect(arkChip).toHaveAttribute("aria-pressed", "false");
     await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
@@ -930,16 +896,12 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     const urlInput = screen.getByLabelText("Base URL");
     await user.clear(urlInput);
 
-    // Clearing the last custom URL must drop inherited upstream_provider="anthropic" so Save never
-    // falls back to official https://api.anthropic.com with the proxy key.
     await user.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0]?.[0]?.body?.upstream_provider).toBeUndefined();
     expect(create.mock.calls[0]?.[0]?.body?.anthropic_base_url).toBeUndefined();
     unmount();
 
-    // Pure official duplicate (empty URLs): key binds to official Anthropic origin, so typing a
-    // custom URL clears both the draft key and upstream_provider.
     render(
       <QueryClientProvider client={qc}>
         <ProviderEditorSheet
@@ -1086,12 +1048,9 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await screen.findByRole("button", { name: /gpt-5-codex/ });
     await user.click(screen.getByRole("button", { name: "复制" }));
     expect(capturedTemplate).not.toBeNull();
-    // Under versioned joinEndpoint, /api/v1 + v1/responses -> /api/v1/responses (matching legacy joinUnder(/api)),
-    // while Anthropic keeps /api so /api + v1/messages -> /api/v1/messages.
     expect(capturedTemplate!.responsesBaseUrl).toBe("https://legacy.example.com/api/v1");
     expect(capturedTemplate!.anthropicBaseUrl).toBe("https://legacy.example.com/api");
     expect(capturedTemplate!.chatBaseUrl).toBe("");
-    // Custom URL duplicate must not inherit official upstream_provider.
     expect(capturedTemplate!.upstreamProvider).toBeUndefined();
   });
 
@@ -1106,7 +1065,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       "https://ark.cn-beijing.volces.com/api/v3",
     );
 
-    // Re-clicking the selected Volcengine card must NOT reset back to Coding Plan (/api/coding/v3).
     await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
     expect(screen.getByLabelText("Base URL")).toHaveValue(
       "https://ark.cn-beijing.volces.com/api/v3",
@@ -1123,12 +1081,10 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.type(keyInput, "sk-keep-during-version-edit");
     expect(keyInput).toHaveValue("sk-keep-during-version-edit");
 
-    // Append /v1 one character at a time (passes through intermediate /api/v) -> key must survive
     await user.type(baseUrlInput, "/v1");
     expect(baseUrlInput).toHaveValue("https://relay.example.com/api/v1");
     expect(keyInput).toHaveValue("sk-keep-during-version-edit");
 
-    // Backspace "1" leaving "/api/v" and blur -> strict check clears key so it cannot target /api/v
     await user.type(baseUrlInput, "{Backspace}");
     expect(baseUrlInput).toHaveValue("https://relay.example.com/api/v");
     await user.tab();
@@ -1200,12 +1156,10 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.type(baseUrlInput, "https://relay.example.com/api");
     await user.type(keyInput, "sk-abort-on-v");
     await user.type(baseUrlInput, "/v");
-    // Direct click on Detect without separate blur -> blur clears key, click must abort
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     expect(keyInput).toHaveValue("");
     expect(detectSpy).not.toHaveBeenCalled();
 
-    // Repeat for Fetch
     await user.clear(baseUrlInput);
     await user.type(baseUrlInput, "https://relay.example.com/api");
     await user.type(keyInput, "sk-abort-on-v-fetch");
@@ -1214,7 +1168,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     expect(keyInput).toHaveValue("");
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Repeat for Save ("添加")
     await user.clear(baseUrlInput);
     await user.type(baseUrlInput, "https://relay.example.com/api");
     await user.type(keyInput, "sk-abort-on-v-save");
@@ -1532,12 +1485,10 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.type(keyInput, "sk-leave-for-name");
     await user.type(baseUrlInput, "/v");
 
-    // Leave URL input by focusing & editing Name -> blur clears key, does NOT arm stale guard
     await user.click(nameInput);
     expect(keyInput).toHaveValue("");
     await user.type(nameInput, "Relay v");
 
-    // Deliberate first click on Save must submit immediately
     await user.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0]?.[0]?.body?.name).toBe("Relay v");
@@ -1576,7 +1527,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       </QueryClientProvider>,
     );
 
-    // Switch tab to Responses and manually add a model without entering any custom URL
     await user.click(screen.getByRole("button", { name: "OpenAI Responses" }));
     await user.type(screen.getByPlaceholderText("添加模型 ID..."), "gemini-2.5-pro");
     await user.click(screen.getByRole("button", { name: "添加模型" }));
@@ -1613,12 +1563,10 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.type(keyInput, "sk-tab-enter-key");
     await user.type(baseUrlInput, "/v");
 
-    // Keyboard Tab blurs URL input (clearing draft key) and focuses Detect button
     await user.tab();
     expect(keyInput).toHaveValue("");
     expect(screen.getByRole("button", { name: "检测协议" })).toHaveFocus();
 
-    // Deliberate Enter must trigger Detect on the first try (without sending cleared key)
     await user.keyboard("{Enter}");
     await waitFor(() => expect(detectSpy).toHaveBeenCalledTimes(1));
     expect(detectSpy.mock.calls[0]?.[0]?.body?.api_key).toBeUndefined();
@@ -1791,7 +1739,6 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
 
     const picker = await screen.findByTestId("provider-preset-picker");
     expect(within(picker).getByRole("alert")).toBeInTheDocument();
-    // Manual fields stay usable while presets are errored
     expect(screen.getByLabelText("名称")).toBeInTheDocument();
 
     await user.click(within(picker).getByRole("button", { name: "重试" }));

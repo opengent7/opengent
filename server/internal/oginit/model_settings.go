@@ -5,8 +5,7 @@ import (
 	"fmt"
 )
 
-// T3 settings fields whose values select a model. The provider instance is
-// carried by instanceId (provider is accepted for older settings files).
+// provider is accepted alongside instanceId for older T3 settings files.
 var modelSelectionFields = [...]string{
 	"defaultModelSelection",
 	"textGenerationModelSelection",
@@ -14,9 +13,7 @@ var modelSelectionFields = [...]string{
 	"reviewGuideModelSelection",
 }
 
-// T3 decodes an absent textGenerationModelSelection as this Codex default
-// (t3code packages/contracts settings.ts, DEFAULT_TEXT_GENERATION_MODEL), so a
-// fresh instance would ask the platform for a model it did not deliver.
+// Absent textGenerationModelSelection defaults to this in T3 (contracts settings.ts), so materialize before checking.
 const (
 	t3TextGenerationField     = "textGenerationModelSelection"
 	t3TextGenerationInstance  = "codex"
@@ -24,12 +21,7 @@ const (
 	t3TextGenerationReasoning = "low"
 )
 
-// normalizeModelSelections changes only selections whose provider instance has
-// a non-empty platform model list and whose selected model is absent from it.
-// This runs after the settings patch is merged, so existing user settings are
-// preserved when they already point at an available model. An absent
-// textGenerationModelSelection is materialized as T3's default first, so it is
-// written only when that default is outside the delivered Codex models.
+// Runs post-merge to preserve valid user choices; repairs only selections missing from a non-empty platform model list.
 func normalizeModelSelections(content []byte, modelLists map[string][]string) ([]byte, error) {
 	var settings map[string]any
 	if err := json.Unmarshal(content, &settings); err != nil {

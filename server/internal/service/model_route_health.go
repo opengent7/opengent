@@ -27,32 +27,24 @@ import (
 )
 
 const (
-	// maxRouteHealthBatchSize 是控制面单次向 Gateway 发送健康查询或冷却重置的候选数分片上限（与 Gateway maxRouteHealthCandidates 对齐，D-125）。
+	// 须与 Gateway maxRouteHealthCandidates 对齐。
 	maxRouteHealthBatchSize = 2000
-	// maxRouteHealthBatchBytes 是单个分片编码为 JSON 后的体积上限（1.5 MiB，低于 Gateway 2 MiB 解码上限，避免超长模型名超限，D-125）。
-	maxRouteHealthBatchBytes = 1536 << 10
-	// routeHealthBatchEnvelopeBytes 为每批请求的固定外层 JSON 字段（tenant_id、revision_id、actor_user_id 等）预留字节。
+	// 单个分片 JSON 体积上限（1.5 MiB，低于 Gateway 2 MiB 解码上限，防超长模型名超限）。
+	maxRouteHealthBatchBytes      = 1536 << 10
 	routeHealthBatchEnvelopeBytes = 512
-	// resetCooldownPrepareTimeout 限制获取会话级 advisory lock 与执行派发前校验及预派发审计的总时限，
-	// 避免发布方停滞时等待方长期占用共享数据库连接池（D-125）。
-	resetCooldownPrepareTimeout = 10 * time.Second
-	// resetCooldownDispatchTimeout 是派发前审计提交后调用 Gateway 执行清理的有界超时（脱离客户端断连取消，避免已完成变更却误记失败审计，D-125）。
-	resetCooldownDispatchTimeout = 15 * time.Second
-	// resetCooldownAuditTimeout 是 Gateway 变更后追记终态审计的独立超时（脱离客户端取消，防止断连丢结果审计，D-125）。
-	resetCooldownAuditTimeout = 5 * time.Second
-	// OpenAPI 声明的重置筛选字段长度上限（server/api/openapi.yaml ResetModelRouteGroupCooldownRequest）。
-	maxResetFilterIDLength    = 64
-	maxResetFilterModelLength = 256
-	maxResetFilterProtoLength = 32
+	resetCooldownPrepareTimeout   = 10 * time.Second
+	resetCooldownDispatchTimeout  = 15 * time.Second
+	resetCooldownAuditTimeout     = 5 * time.Second
+	maxResetFilterIDLength        = 64
+	maxResetFilterModelLength     = 256
+	maxResetFilterProtoLength     = 32
 )
 
-// ModelRouteHealthClient 经 Gateway mTLS 通道读取与清理路由组的内存运行态（*gateway.ConnectionTestClient 满足，D-125）。
 type ModelRouteHealthClient interface {
 	RouteGroupHealth(ctx context.Context, req gateway.RouteHealthRequest) (gateway.RouteHealthResponse, error)
 	ResetRouteGroupCooldown(ctx context.Context, req gateway.RouteResetCooldownRequest) (gateway.RouteResetCooldownResponse, error)
 }
 
-// RouteCooldownView 是账户当前生效的内存冷却视图（仅固定枚举与时间计数，D-076 / D-125）。
 type RouteCooldownView struct {
 	Scope            string
 	Reason           string
@@ -63,7 +55,6 @@ type RouteCooldownView struct {
 	Failures         int32
 }
 
-// RouteAccountHealthView 是路由成员下单个账户（或外部连接级推理凭据）的运行态视图。
 type RouteAccountHealthView struct {
 	AccountID      string
 	AccountLabel   string
@@ -83,7 +74,6 @@ type RouteAccountHealthView struct {
 	Cooldown       *RouteCooldownView
 }
 
-// RouteMemberHealthView 是已发布路由组单个成员的健康状态与账户明细。
 type RouteMemberHealthView struct {
 	MemberIndex         int32
 	MemberID            string
@@ -105,7 +95,6 @@ type RouteMemberHealthView struct {
 	Accounts            []RouteAccountHealthView
 }
 
-// RouteGroupHealthView 是路由组实时健康快照。
 type RouteGroupHealthView struct {
 	RouteGroupID      string
 	Published         bool
@@ -119,8 +108,7 @@ type RouteGroupHealthView struct {
 	Members           []RouteMemberHealthView
 }
 
-// ResetRouteCooldownInput 是手动重置路由组冷却或 Drain 游标的可选筛选参数。
-// 筛选字段使用指针保留“未提供”与“显式提供空白”的区分，防止空白筛选误扩展为整组重置（D-125）。
+// 筛选字段使用指针以区分"未提供"与"显式空白"，防止空白筛选误扩展为整组重置。
 type ResetRouteCooldownInput struct {
 	ExpectedRevisionID        *string
 	ExpectedGatewayInstanceID *string
@@ -134,7 +122,6 @@ type ResetRouteCooldownInput struct {
 	DrainOnly                 bool
 }
 
-// ResetRouteCooldownView 是重置路由组冷却的结果。
 type ResetRouteCooldownView struct {
 	RouteGroupID      string
 	RevisionID        string
@@ -145,20 +132,16 @@ type ResetRouteCooldownView struct {
 	ResetAt           time.Time
 }
 
-// WithHealthClient 注入用于查询与清理路由组运行态的 Gateway mTLS 客户端。
 func (s *ModelRouteGroupService) WithHealthClient(c ModelRouteHealthClient) *ModelRouteGroupService {
 	s.healthClient = c
 	return s
 }
 
-// WithPluginIntegrityFailures 设置本进程摘要校验失败而停用的插件列表，供成员健康诊断准确标记 plugin_disabled。
 func (s *ModelRouteGroupService) WithPluginIntegrityFailures(keys []string) *ModelRouteGroupService {
 	s.failedPlugins = slices.Clone(keys)
 	return s
 }
 
-// GetHealth 返回路由组当前发布版本的成员与账户实时运行态（租户管理员，D-125）。
-// 未发布路由组返回 published=false 与空成员列表；Gateway 未启用或不可达时返回 gateway_reachable=false 并保留静态配置与停用诊断。
 func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*RouteGroupHealthView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -304,9 +287,8 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 			mv.ProviderStatus = pr.Status
 		}
 
-		// 与 buildModelRoute 对齐计算成员是否参与实际路由及停用原因；SnapshotIndex 始终使用发布快照下标 i，
-		// 即使其他成员因项目可见范围被过滤，drain 游标键仍与运行时 Candidate.key() 一一对应（D-125）。
-		// 须在构造 Gateway 候选之前先完成所有停用判定（含项目可见交集与路由组停用），避免停用成员或无交集供应商命中/回退为 drain_active。
+		// SnapshotIndex 须始终使用发布快照下标 i，确保 drain 游标键与运行时 Candidate.key() 一一对应；
+		// 须在构造 Gateway 候选前完成全部停用判定，避免停用或无交集成员误命中/回退为 drain_active。
 		switch {
 		case !m.IsEnabled():
 			mv.DisabledReason = "member_disabled"
@@ -375,8 +357,7 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 				}
 				acctIdx := len(mv.Accounts)
 				mv.Accounts = append(mv.Accounts, acctView)
-				// 停用或无凭据账户也向 Gateway 查询内存状态，使仍在生效的冷却与沉底在界面可见并可手动清理（D-125）；
-				// Usable 置为 false，防止参与 drain 活动位匹配或成员活跃路由汇总。
+				// 停用或无凭据账户仍查内存状态以便界面展示与清理残留冷却，但 Usable 置为 false 防止参与 drain 匹配或活跃汇总。
 				queryCands = append(queryCands, gateway.RouteHealthCandidateQuery{
 					SnapshotIndex:  i,
 					Priority:       m.Priority,
@@ -406,7 +387,6 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 			if !gwCheckedAt.IsZero() {
 				checkedAt = gwCheckedAt.UTC()
 			}
-			// 无论因候选数还是 JSON 字节体积触发分片（batchCount > 1），在 drain 策略下跨分片统一计算唯一的 DrainActive 候选。
 			if batchCount > 1 && strategy.Strategy == domain.RouteStrategyDrain {
 				reconcileBatchedDrainActive(queryCands, snaps, drainActiveKey)
 			}
@@ -455,7 +435,6 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 		}
 	}
 
-	// 汇总每个成员的状态、测速与冷却截止时间。
 	for i := range outMembers {
 		mv := &outMembers[i]
 		var (
@@ -631,7 +610,7 @@ func splitByCountAndJSONBytes[T any](items []T, maxCount, maxBytes int) [][]T {
 	)
 	for i := range items {
 		raw, err := json.Marshal(items[i])
-		itemBytes := len(raw) + 1 // comma separator
+		itemBytes := len(raw) + 1
 		if err != nil {
 			itemBytes = 256
 		}
@@ -735,7 +714,6 @@ func (s *ModelRouteGroupService) withRouteGroupLock(ctx context.Context, lockKey
 	return fn(s.store)
 }
 
-// WithResetPrepareTimeout 覆盖冷却重置的锁等待与派发前校验时限（≤ 0 时使用默认值 resetCooldownPrepareTimeout）。
 func (s *ModelRouteGroupService) WithResetPrepareTimeout(d time.Duration) *ModelRouteGroupService {
 	s.prepareTimeout = d
 	return s
@@ -748,8 +726,7 @@ func (s *ModelRouteGroupService) resetPrepareTimeout() time.Duration {
 	return resetCooldownPrepareTimeout
 }
 
-// ResetCooldown 手动清除路由组当前发布版本中成员与账户的内存冷却、慢启动与沉底状态（租户管理员，写审计，D-125）。
-// 筛选条件必须命中当前路由组已发布版本的成员与账户，禁止借道清理未引用连接或其他租户的运行态。
+// 筛选条件须命中当前已发布版本的成员与账户，禁止借道清理未引用连接或其他租户的运行态。
 func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, in ResetRouteCooldownInput) (*ResetRouteCooldownView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -818,10 +795,8 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
 	}
 
-	// 单连接会话级 advisory lock 跨越“版本校验+预派发审计事务 → Gateway 派发（无未提交事务）→ 终态审计事务”：
-	// 1. 获取锁与派发前数据库校验受独立的 prepareCtx 服务时限约束，防止发布方停滞时等待方长期占用共享连接池；
-	// 2. 与并发 Publish / Update / Delete 串行化，同时 Gateway 侧在施加内存清理的瞬间加 FOR SHARE 校验当前已发布版本作为终极护栏；
-	// 3. 两次短事务复用同一物理连接顺序提交，即使 max_conns=1 也绝不自锁；终态审计固定 ULID，断连补记幂等无重复（D-125）。
+	// 单连接会话级 advisory lock 串行化"预审事务 -> 无事务 Gateway 派发(FOR SHARE 护栏) -> 终态审计事务"：
+	// 两段短事务复用同物理连接避免 max_conns=1 自锁；固定终态审计 ULID 供断连后幂等补记。
 	prepareCtx, prepareCancel := context.WithTimeout(ctx, s.resetPrepareTimeout())
 	defer prepareCancel()
 
@@ -875,7 +850,6 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			return pMap
 		}
 
-		// 事务 1：校验已发布版本、expected_revision_id、筛选目标，并在实际派发到 Gateway 之前提交派发前审计（fail-closed）。
 		if err := runner.WithScope(prepareCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 			var loadErr error
 			group, loadErr = loadRouteGroup(prepareCtx, q, sc.TenantID, id, false)
@@ -1018,7 +992,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			if !needDispatch {
 				return nil
 			}
-			// 派发前审计随事务 1 提交：若数据库不可用或请求已取消则直接回滚，绝不向 Gateway 施加内存副作用（D-125）。
+			// 预派发审计随事务 1 提交：库不可用或取消即回滚，绝不向 Gateway 施加副作用。
 			return s.audit.Record(prepareCtx, q, audit.Entry{
 				Action:       "resetModelRouteGroupCooldownDispatch",
 				ResourceType: "model_route_group",
@@ -1031,7 +1005,6 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		}
 		prepared = true
 
-		// 事务 1 已提交且仍持有会话级 advisory lock（无未提交事务）：脱离客户端断连取消、使用独立有界超时执行 Gateway 变更（D-125）。
 		var gwResp gateway.RouteResetCooldownResponse
 		if needDispatch {
 			dispatchCtx, dispatchCancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownDispatchTimeout)
@@ -1066,7 +1039,7 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				return mapped
 			}
 		} else {
-			// 零目标已发布组（例如尚未添加账户）：仍探测 Gateway 可达性，保证 Gateway 离线时一致返回 503 UNAVAILABLE（D-125）。
+			// 零目标已发布组仍探测 Gateway 可达性，保证网关离线时一致返回 503。
 			pingResp, pingErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
 				TenantID:   sc.TenantID,
 				RevisionID: rev.ID,
@@ -1100,7 +1073,6 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			Result:       audit.ResultSuccess,
 			Params:       params,
 		}
-		// 事务 2：仍在同一条物理连接上提交终态成功审计，确保执行结果与派发记录可关联闭环（D-125）。
 		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
 		auditErr := runner.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
 			return s.audit.Record(auditCtx, aq, entry)
@@ -1128,7 +1100,6 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		return nil
 	})
 	if deferredAudit != nil {
-		// 此时 advisory lock 连接已释放（若断连已关闭），在连接池空闲后按同一 ID 幂等补记一次终态审计（ON CONFLICT DO NOTHING）。
 		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resetCooldownAuditTimeout)
 		retryErr := s.store.WithScope(auditCtx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(aq *sqlc.Queries) error {
 			return s.audit.Record(auditCtx, aq, *deferredAudit)
@@ -1195,8 +1166,7 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 			ResetDrain:                resetDrain && i == 0,
 		})
 		if err != nil {
-			// 第 0 批已施加变更后，后续批次遇到任何失败（如命中旧版副本返回 403、其他副本返回 409 或网络错误）
-			// 均归类为跨副本/中途失败（ErrGatewayReplicaMismatch -> 503 + outcome_unknown=true + 保留已清部分计数）。
+			// 首批已产生副作用后，后续批任何失败均归为 ErrGatewayReplicaMismatch（outcome_unknown=true，保留已清计数）。
 			if i > 0 {
 				return total, fmt.Errorf("%w: batch %d failed after batch 0 succeeded: %w",
 					gateway.ErrGatewayReplicaMismatch, i, err)

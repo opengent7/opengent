@@ -88,8 +88,7 @@ export function readProviders(): ModelProvider[] {
   return value as ModelProvider[];
 }
 
-// Native fetch deliberately keeps credential bodies/headers out of Playwright API steps.
-// Each API role logs in once and refreshes that session; auth failures fail fast.
+// Use native fetch so credential bodies/headers never appear in Playwright API traces.
 export class RecoveryAPI {
   private readonly tokens = new Map<Role, Token>();
   private readonly authenticating = new Map<Role, Promise<Token>>();
@@ -164,7 +163,6 @@ export class RecoveryAPI {
     return response;
   }
 
-  /** POSTs a raw body (for example a Skill zip) as the given role; returns the parsed JSON. */
   async upload<T>(
     path: string,
     contentType: string,
@@ -271,8 +269,6 @@ export class RecoveryAPI {
   }
 
   async purgeOwnedInstances() {
-    // The core UI scenario needs the recovery fixture's quota slot. This list
-    // contains only IDs returned by creates in this worker, never discovered IDs.
     for (const id of this.ownedInstances) await this.purge(id);
   }
 
@@ -287,7 +283,6 @@ export class RecoveryAPI {
       !/^e2e-m3-(?:recovery-)?\d+$/.test(instance.name)
     )
       throw new Error("Refusing to purge an instance not created by the M3 suite");
-    // A lifecycle action can still be finishing after a failed UI assertion.
     let result: InstanceOperation | undefined;
     await expect
       .poll(
@@ -326,7 +321,6 @@ export class RecoveryAPI {
 
   async configureProviders(providers: ModelProvider[]) {
     if (!providers.length) return;
-    // Legacy single-connection model providers only apply when instance_model_gateway is off (D-123).
     const tenant = await this.call<{ security_policy: Record<string, unknown> }>(
       `/tenants/${this.state.tenant}`,
       "GET",
@@ -361,8 +355,6 @@ export class RecoveryAPI {
         "admin",
       );
     }
-    // A type is unique per tenant: update it in place (including a fake of that type).
-    // Remove the unused prepare fixture after all requested providers exist.
     for (const fake of items.filter(
       (p) =>
         p.base_url === "https://llm.e2e.invalid" &&
@@ -374,7 +366,6 @@ export class RecoveryAPI {
   }
 
   async makeRoom() {
-    // Names are not proof of ownership. Existing instances are never reclaimed.
     const countsAsRunning = new Set([
       "pending",
       "provisioning",
@@ -410,8 +401,7 @@ export async function closeClientPage(page: Page) {
   if (page.isClosed()) return;
   const closed = page.waitForEvent("close", { timeout: 30_000 });
   await page.close({ runBeforeUnload: true });
-  // runBeforeUnload returns before the tab actually closes. No old transport
-  // should remain alive when the test next hibernates or reopens the instance.
+  // runBeforeUnload returns before the tab closes; await close so no old transport stays alive.
   await closed;
 }
 
@@ -458,51 +448,31 @@ export async function newWorkspace(page: Page) {
   try {
     await expect(dialog).toBeHidden({ timeout: 60_000 });
   } catch (error) {
-    // Surface what the palette shows (for example a creation error) instead of a bare timeout.
     const shown = (await dialog.innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
     throw new Error(`New workspace dialog stayed open: ${shown}`, { cause: error });
   }
-  // New workspace opens a draft; explicitly open its composer if it is collapsed.
   if (!(await composer(page).isVisible()))
     await page.getByRole("button", { name: `New thread in ${name}` }).click();
   await expect(composer(page)).toBeVisible({ timeout: 30_000 });
   return name;
 }
 
-/**
- * T3 provider instance (agent) IDs the platform writes into settings.json `providerInstances`
- * (runtimeagent.Expand: the adapter's T3 driver is the instance key). Claude Code speaks
- * Anthropic Messages, Codex speaks OpenAI Responses.
- */
 export type AgentInstance = "claudeAgent" | "codex";
 
-/** The agent that uses a model provider of this type natively (no protocol translation). */
 export function agentFor(type: ModelProvider["type"]): AgentInstance {
   return type === "anthropic" ? "claudeAgent" : "codex";
 }
 
-/**
- * Selects provider.models[0] in the given provider instance (default: the agent that speaks the
- * provider's protocol). The same slug can be offered by several instances — a published model
- * gateway route group is listed for Claude Code and Codex alike (D-078 translation) — so the
- * picker is always scoped to the instance through its sidebar entry
- * (`data-model-picker-provider=<instance id>`); neither the search order nor the trigger label
- * tells which instance a model belongs to.
- */
 export async function pickModel(
   page: Page,
   provider: ModelProvider,
   instance: AgentInstance = agentFor(provider.type),
 ) {
   const slug = provider.models[0]!;
-  // Match the configured slug, never an upstream default such as GPT-6-Astra. The platform
-  // writes provider models as T3 custom models whose display name is the slug.
   const slugLabel = new RegExp(slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
   const trigger = page.locator('[data-chat-provider-model-picker="true"]').first();
   const picker = page.locator('[data-model-picker-content="true"]');
   await expect(trigger).toBeVisible();
-  // Opens the picker on the instance's own list (search empty, so the sidebar is shown and the
-  // list holds only that instance's models) and returns the slug's row there.
   const openOnInstance = async () => {
     await trigger.click();
     await expect(picker).toBeVisible();
@@ -524,8 +494,6 @@ export async function pickModel(
     await expect(picker).toBeHidden();
   };
   let option = await openOnInstance();
-  // Base UI marks the selected row; its value is the (instance, model) pair, so this is only set
-  // when this very instance already has the model selected.
   if ((await option.getAttribute("data-selected")) === null) {
     await option.click();
     // T3 v0.1.7 keeps the picker open after choosing a model of another provider instance.
@@ -546,9 +514,7 @@ export async function send(page: Page, text: string) {
 }
 
 export async function waitReply(page: Page, marker: string, timeout = 240_000) {
-  // The expected marker is assembled from two separate words in the prompt, so
-  // finding it cannot accidentally match the user's request or shell command.
-  // Report only booleans on failure, never the whole conversation or page state.
+  // Report only booleans on failure, never conversation or page state.
   await expect
     .poll(
       async () => ({
@@ -572,8 +538,6 @@ export function marker(prefix: string) {
 }
 
 export async function fullAccess(page: Page) {
-  // The permissions chip names its mode in its accessible name; the menu lists
-  // the modes as icon-only radio items, so text lookups no longer match them.
   const chip = page.getByRole("button", { name: /^Permissions: / }).first();
   if (!(await chip.isVisible().catch(() => false))) return;
   if ((await chip.getAttribute("aria-label")) === "Permissions: Full access") return;

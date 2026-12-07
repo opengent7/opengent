@@ -11,14 +11,11 @@ import (
 	"time"
 )
 
-// Client 是平台仓库的最小 HTTP 客户端（回收任务删除 manifest）。BaseURL 是控制面访问仓库的内部地址
-// （例如 http://image-registry:5000），令牌由调用方按单个仓库签发。
 type Client struct {
 	BaseURL *url.URL
 	HTTP    *http.Client
 }
 
-// NewClient 创建 Client；HTTP 为 nil 时使用 30 秒超时的默认客户端。
 func NewClient(base *url.URL, hc *http.Client) *Client {
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
@@ -26,7 +23,7 @@ func NewClient(base *url.URL, hc *http.Client) *Client {
 	return &Client{BaseURL: base, HTTP: hc}
 }
 
-// DeleteManifest 删除 repo 中按 digest 引用的 manifest；已不存在视为成功（幂等）。blob 由仓库的 garbage-collect 回收。
+// 幂等（不存在视为成功）；blob 由仓库 GC 回收。
 func (c *Client) DeleteManifest(ctx context.Context, repo, digest, token string) error {
 	if !strings.HasPrefix(digest, "sha256:") {
 		return fmt.Errorf("invalid digest %q", digest)
@@ -51,17 +48,13 @@ func (c *Client) DeleteManifest(ctx context.Context, repo, digest, token string)
 	}
 }
 
-// manifestAccept 是读取 manifest 时接受的媒体类型（OCI 与 Docker v2）。
 var manifestAccept = strings.Join([]string{
 	"application/vnd.oci.image.manifest.v1+json", "application/vnd.oci.image.index.v1+json",
 	"application/vnd.docker.distribution.manifest.v2+json", "application/vnd.docker.distribution.manifest.list.v2+json",
 }, ", ")
 
-// maxManifest 是 manifest 的大小上限。
 const maxManifest = 4 << 20
 
-// TagManifest 把 repo 中按 digest 引用的 manifest 再打一个标签（读取原文后按相同媒体类型写到标签上；幂等）。令牌需要
-// 该仓库的 pull 与 push。
 func (c *Client) TagManifest(ctx context.Context, repo, digest, tag, token string) error {
 	if !strings.HasPrefix(digest, "sha256:") {
 		return fmt.Errorf("invalid digest %q", digest)

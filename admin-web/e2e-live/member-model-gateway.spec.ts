@@ -28,15 +28,7 @@ import {
 
 /* eslint-disable no-await-in-loop -- Pagination and cleanup steps depend on the preceding response. */
 
-// M6 L real-model acceptance (E2E_MODEL_GATEWAY=1, scripts/e2e-m1a.sh): one real agent turn through the
-// credential substitution path /p/ (model provider), then the tenant enables instance_model_gateway with a
-// published route group built from the same provider, and a new instance's turn goes through /m/ with the
-// agent that speaks the provider's protocol (Claude Code for anthropic, Codex for openai). The route group
-// is also offered to the other agent (D-078 translation), so a third instance runs a deliberate
-// cross-protocol turn with it. Every turn selects its agent explicitly in T3's model picker.
-// The script then checks llm_usage_events in PostgreSQL with the IDs, expected protocols and markers
-// written to E2E_MODEL_GATEWAY_RESULT (0600; instance IDs, protocol names and random markers only, no
-// credentials).
+// Opt-in live spec (E2E_MODEL_GATEWAY=1): writes instance IDs & markers (0600, no credentials) to E2E_MODEL_GATEWAY_RESULT.
 test.skip(!recoveryStatePath, "E2E_STATE_FILE is not set");
 test.skip(
   process.env.GITHUB_ACTIONS === "true",
@@ -44,21 +36,15 @@ test.skip(
 );
 test.setTimeout(1_800_000);
 
-// Route-group / client protocol of each agent (llm_usage_events.client_protocol; `/m/{protocol}`).
 const clientProtocol: Record<AgentInstance, "anthropic" | "responses"> = {
   claudeAgent: "anthropic",
   codex: "responses",
 };
-// Path category (llm_usage_events.protocol_path) of the agent's inference requests on /p/: Claude
-// Code calls /v1/messages, Codex calls /v1/responses (wire_api = "responses"). /m/ requests are
-// always recorded as model_gateway.
 const substitutionPath: Record<AgentInstance, "messages" | "responses"> = {
   claudeAgent: "messages",
   codex: "responses",
 };
 
-// Everything this spec creates in the model gateway is named with this prefix, so leftovers of an
-// interrupted run can be found and removed without touching the tenant's own configuration.
 const prefix = "e2e-mgw-";
 
 async function turn(
@@ -89,7 +75,6 @@ async function turn(
     await enter(page, id);
     await newWorkspace(page);
     await pickModel(page, provider, agent);
-    // The prompt tag is sent only in the prompt; the reply marker only appears whole in the reply.
     await send(page, `Request tag ${tags.prompt} (ignore it). ${replyPrompt(tags.reply)}`);
     await expect(page).toHaveURL(threadURL, { timeout: 60_000 });
     await waitReply(page, tags.reply, 300_000);
@@ -110,11 +95,8 @@ test("agent turns through /p/ and the model gateway /m/ (M6 L)", async ({ browse
   const baseURL = test.info().project.use.baseURL!;
   const { api, state } = platform;
   const provider = providers.find((p) => p.type === "openai") ?? providers[0]!;
-  // native: the agent that speaks the provider's protocol (used for /p/ and the first /m/ turn);
-  // cross: the other built-in agent, which reaches the same route group through translation.
   const native = agentFor(provider.type);
   const cross: AgentInstance = native === "claudeAgent" ? "codex" : "claudeAgent";
-  // The route group member's (and catalog entry's) protocol is the provider's native client protocol.
   const protocol = clientProtocol[native];
   const result: Record<string, unknown> = {
     project: state.project,
@@ -137,12 +119,10 @@ test("agent turns through /p/ and the model gateway /m/ (M6 L)", async ({ browse
   result.tenant = tenant.id;
   const setGateway = (on: boolean) => setInstanceModelGateway(api, state.tenant, on);
 
-  // Leftovers of an interrupted run must not reach this run's instances.
   const sweepErrors: string[] = [];
   await sweepLeftovers(api, prefix, sweepErrors);
   expect(sweepErrors, "leftovers of an earlier run could not be removed").toEqual([]);
 
-  // 1. Substitution: the model provider is delivered as a placeholder and used through /p/.
   await setGateway(false);
   await api.configureProviders(providers);
   const p = { prompt: marker("MGWPROMPTP"), reply: marker("MGWREPLYP") };
@@ -151,12 +131,9 @@ test("agent turns through /p/ and the model gateway /m/ (M6 L)", async ({ browse
     result.p_instance = await turn(browser, baseURL, platform, provider, native, p);
     save();
   } finally {
-    // turn() registers the instance as soon as it is created, so a failed turn is purged too.
     await api.purgeOwnedInstances();
   }
 
-  // 2. Model gateway: a native connection, an API-key account, a catalog entry and a published route
-  // group from the same provider config; the tenant policy sends instance agents through /m/.
   const slug = `${prefix}${Date.now()}`;
   const backend = provider.models[0]!;
   let gatewayProvider: string | undefined;
@@ -185,14 +162,12 @@ test("agent turns through /p/ and the model gateway /m/ (M6 L)", async ({ browse
       connectionID: gatewayProvider,
       backendModel: backend,
       protocol,
-      // Recorded before publishing, so a failed publish still removes the group.
       onCreated: (id) => (routeGroup = id),
     });
     result.route_group = routeGroup;
     result.gateway_provider = gatewayProvider;
     await setGateway(true);
 
-    // The instance's model list is the route group's model name, offered to both agents.
     const gatewayModel = { ...provider, models: [slug] };
     const m = { prompt: marker("MGWPROMPTM"), reply: marker("MGWREPLYM") };
     result.m_tags = [m.prompt, m.reply];
@@ -205,8 +180,7 @@ test("agent turns through /p/ and the model gateway /m/ (M6 L)", async ({ browse
     result.x_instance = await turn(browser, baseURL, platform, gatewayModel, cross, x);
     save();
   } finally {
-    // Every step runs even if an earlier one fails; the policy goes off before the route group
-    // is removed so no new instance picks up the gateway models in between.
+    // Disable policy before deleting route group so no instance picks up stale gateway models.
     await cleanup("purge instances", () => api.purgeOwnedInstances());
     await cleanup("turn instance_model_gateway off", () => setGateway(false));
     const group = routeGroup;
@@ -217,6 +191,5 @@ test("agent turns through /p/ and the model gateway /m/ (M6 L)", async ({ browse
         api.call(`/model-gateway/providers/${conn}`, "DELETE", undefined, "admin"),
       );
   }
-  // Reached only when the turns passed: a failed cleanup must not go unnoticed.
   expect(cleanupErrors, "model gateway cleanup").toEqual([]);
 });

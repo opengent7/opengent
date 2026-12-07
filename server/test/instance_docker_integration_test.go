@@ -1,8 +1,5 @@
 //go:build integration
 
-// 真实 Docker 节点上的实例生命周期端到端测试（M1a 任务 B5）：控制面 + River 控制器 + Gateway（Hub 与
-// NodeControlService）+ 真实的 opengent-node 运行逻辑 + 本机 Docker + 最小 Runtime 镜像（og-init、runtime-agent、
-// T3 替身）。镜像推送到临时本地仓库，以固定 digest 的引用登记为默认 Runtime 版本。
 package test
 
 import (
@@ -31,7 +28,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// pushToLocalRegistry 启动临时镜像仓库，推送镜像并返回固定 digest 的引用。
 func pushToLocalRegistry(t *testing.T, image string) string {
 	t.Helper()
 	ctx := context.Background()
@@ -93,9 +89,7 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	buildRuntimeTestImage(t, cli, goarch)
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
-	// 实例证书（M2 V1）：注册服务监听所有地址，实例经宿主机在 Docker 默认网桥上的地址访问（开放出站模式）。
 	enrollListen, enrollPublic := reachableFromContainers(t)
-	// 模型凭据代换（M2 V3）：代换端点同样监听所有地址；供应商是测试进程中的假模型服务。
 	credListen, credPublic := reachableFromContainers(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.Tunnel.EnrollListenAddr, cfg.Tunnel.EnrollPublicAddr = enrollListen, enrollPublic
@@ -154,7 +148,6 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		return len(items) == 1 && items[0].(map[string]any)["status"] == "ready"
 	})
 
-	// 创建：调度到该节点，拉取固定 digest 的镜像，下发配置后 Runtime 就绪。
 	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "e2e", "project_id": w.p1, "instance_class": "small-1c2g"}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
@@ -172,7 +165,6 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	})
 	lp.waitState(t, id, "running")
 
-	// 实例持有实例证书：保存在 og-runtime 的 0700 目录，agent 用户读不到；控制面登记了证书序列号（M2 V1）。
 	eventually(t, "instance certificate issued", func() bool {
 		return strings.TrimSpace(dockerExec(t, "10002", name, "stat", "-c", "%a %u", "/var/lib/opengent-runtime/identity")) == "700 10002"
 	})
@@ -183,7 +175,6 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		t.Fatal("the control plane must record the instance certificate")
 	}
 
-	// 模型凭据代换（M2 V3）：T3 的环境中只有本地端点与占位值；经本地端点的请求由 Gateway 写入真实 Key 后到达供应商。
 	t3env := dockerExec(t, "10001", name, "sh", "-c", `tr '\0' '\n' < /proc/$(pgrep -f /usr/local/bin/t3 | head -1)/environ`)
 	if strings.Contains(t3env, realKey) || !strings.Contains(t3env, "OPENAI_API_KEY=og-ph-") {
 		t.Fatalf("T3 environment must hold only the placeholder:\n%s", t3env)
@@ -200,7 +191,6 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		t.Fatalf("container must run the pinned image: %v", err)
 	}
 
-	// 经 Gateway 访问实例：隧道 → Runtime Agent 转发端口（mTLS）→ 回环上的 T3（替身），平台层凭据不进入实例。
 	gw := startGateway(t, lp)
 	resp, body := gwRequest(t, gw, http.MethodGet, id+"."+envDomain, "/api/ping",
 		map[string]string{"X-OpenGent-Authorization": "Bearer " + w.memberA})
@@ -208,7 +198,6 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		t.Fatalf("request through the gateway: %d %v", resp.StatusCode, body)
 	}
 
-	// 隧道保持连接时容器异常退出：下一次周期全量对账发现 stopped，控制面沿用节点恢复流程重启实例。
 	startedAt := insp.Container.State.StartedAt
 	if _, err := cli.ContainerKill(ctx, name, dockerclient.ContainerKillOptions{Signal: "SIGKILL"}); err != nil {
 		t.Fatalf("kill instance container: %v", err)
@@ -218,12 +207,9 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		return err == nil && current.Container.State.Running && current.Container.State.StartedAt != startedAt &&
 			lp.hub.Connected(nodeID) && auditCount(t, "restartInstance", id, "success") == 1
 	})
-	// Docker is running before the lifecycle controller has necessarily finished
-	// Runtime configuration and readiness. Wait for the control-plane operation so
-	// the next user action does not race the system restart.
+	// Wait for the control-plane operation so the next user action does not race post-start Runtime setup.
 	lp.waitState(t, id, "running")
 
-	// 停止与启动。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "stopped")
 	if insp, err = cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{}); err != nil || insp.Container.State.Running {
@@ -232,7 +218,6 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
 
-	// 休眠与唤醒（M1b L1）：休眠停止容器、保留卷；唤醒后经 Gateway 仍可访问。重启后同样可访问。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "hibernated")
 	if insp, err = cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{}); err != nil || insp.Container.State.Running {
@@ -251,7 +236,6 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		t.Fatalf("request after wake and restart: %d %v", resp.StatusCode, body)
 	}
 
-	// 管理员立即删除：容器与卷都被删除。
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })
 	if _, err := cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{}); err == nil {
@@ -262,13 +246,10 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	}
 }
 
-// reachableSubnetPool 是需要访问测试进程（实例注册服务、凭据代换端点）的实例使用的地址池：与默认地址池（10.213.0.0/16）
-// 分开，同一台宿主机上运行的其他节点（例如本机开发环境）的主机防火墙会丢弃默认地址池访问宿主机的流量。
+// 与默认池（10.213.0.0/16）隔离，避免宿主机其他节点的防火墙丢弃访问测试进程的流量。
 var reachableSubnetPool = netip.MustParsePrefix("10.218.0.0/16")
 
-// reachableFromContainers 选一个空闲端口，返回注册服务的监听地址与实例容器访问它的地址。Linux 上是宿主机在 Docker 默认
-// 网桥上的地址（测试进程以 host 网络运行）；macOS 上 Docker 运行在虚拟机里（Docker Desktop、OrbStack），网桥网关是虚拟机
-// 而不是宿主机，容器经 host.docker.internal 访问宿主机。
+// Linux 走 Docker 默认网桥宿主机地址；macOS（Docker Desktop/OrbStack）运行在 VM 中，容器须经 host.docker.internal 访问宿主机。
 func reachableFromContainers(t *testing.T) (listen, public string) {
 	t.Helper()
 	host := "host.docker.internal"
@@ -284,7 +265,7 @@ func reachableFromContainers(t *testing.T) (listen, public string) {
 	return fmt.Sprintf("0.0.0.0:%d", port), net.JoinHostPort(host, strconv.Itoa(port))
 }
 
-// dockerBridgeGateway 返回 Docker 默认网桥的网关地址。容器发布的端口在这个地址上对宿主机与容器都可达（macOS 上也是）。
+// 容器发布端口在 Docker 默认网桥网关上对宿主机与容器均可达（含 macOS）。
 func dockerBridgeGateway(t *testing.T) string {
 	t.Helper()
 	out, err := exec.Command("docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").Output()

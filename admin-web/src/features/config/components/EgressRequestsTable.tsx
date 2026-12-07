@@ -48,12 +48,10 @@ type EgressRequestsTableProps = {
   tenant: string;
   status: RequestStatus;
   onStatusChange: (s: RequestStatus) => void;
-  /** 只看某个项目的申请（项目详情）；租户管理员才能审批。 */
   projectId?: string;
   canDecide: boolean;
 };
 
-/** 项目放行申请与审批队列（需求文档 §8.6.7）。 */
 export function EgressRequestsTable(props: EgressRequestsTableProps) {
   const scopeKey = `${props.tenant}\u0000${props.projectId ?? ""}\u0000${props.status}`;
   return <EgressRequestsTableContent key={scopeKey} {...props} />;

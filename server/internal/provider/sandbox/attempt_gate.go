@@ -13,11 +13,8 @@ type attemptEntry struct {
 	err  error
 }
 
-// AttemptGate 按调用方提供的非空 AttemptID 在执行边界抑制重复执行（D-126）：
-// 同一 AttemptID 在途或已完成后再次进入时直接等待并复用首次结果，绝不向外部沙箱平台重复发出第二次 /pause 或 /stop，
-// 防止迟到的重复 Stop 把随后 Ensure 已恢复的沙箱再次暂停。
-// 在途集合（inFlight）与已完成缓存（completed）分离维护，已完成缓存严格按 maxTrackedAttempts 上限做 FIFO 淘汰，
-// 并发高峰结束后不会永久抬高缓存条目数。
+// 按非空 AttemptID 抑制重复 /pause 或 /stop，防迟到重试暂停随后已恢复的沙箱；
+// inFlight 与 completed 分离，completed 按 maxTrackedAttempts 做 FIFO 淘汰防峰值后常驻膨胀。
 type AttemptGate struct {
 	mu             sync.Mutex
 	inFlight       map[string]*attemptEntry
@@ -25,8 +22,6 @@ type AttemptGate struct {
 	completedOrder []string
 }
 
-// Do 保证同一非空 key 最多执行一次 fn；若已有相同 key 在途则等待其完成并复用结果，已完成则直接返回缓存结果。
-// key 为空时直接执行 fn 不做去重。
 func (g *AttemptGate) Do(ctx context.Context, key string, fn func() error) error {
 	if g == nil || key == "" {
 		return fn()

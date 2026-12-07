@@ -9,12 +9,10 @@ export type BinaryPlatform = (typeof BINARY_PLATFORMS)[number];
 
 export type BinaryRow = { url: string; sha256: string; command: string };
 
-/** ACP 版本制品表单（M6 A1）：npm 与 binary 二选一。 */
 export type PackagesForm =
   | { kind: "npm"; npm: string; integrity: string }
   | { kind: "binary"; binary: Partial<Record<BinaryPlatform, BinaryRow>> };
 
-/** 校验失败时返回的错误 key（platform:agents.packages.errors.*）。 */
 export type PackagesError =
   | "npmSpec"
   | "integrity"
@@ -46,10 +44,6 @@ function validHttpsURL(raw: string): boolean {
   }
 }
 
-/**
- * 按表单生成 createAgentVersion 的 packages，规则与后端 domain.NormalizeAgentPackages 一致，只用于提前提示，
- * 以服务端结果为准。npm 规格必须是条目的包名加上本版本号。
- */
 export function buildPackages(
   form: PackagesForm,
   version: string,
@@ -89,7 +83,6 @@ export function buildPackages(
   return { ok: true, value: { binary } };
 }
 
-/** 版本表中制品列的简短描述。 */
 export function describePackages(p: AgentPackages | undefined): string | undefined {
   if (!p) return undefined;
   if (p.npm) return p.npm;
@@ -97,12 +90,10 @@ export function describePackages(p: AgentPackages | undefined): string | undefin
   return platforms.length > 0 ? platforms.join(", ") : undefined;
 }
 
-/** 租户可以固定的版本：只有已发布的版本（与后端 domain.ValidateTenantAgentChange 一致）。 */
 export function pinnableVersions(versions: readonly AgentVersion[] | undefined): AgentVersion[] {
   return (versions ?? []).filter((v) => v.status === "published");
 }
 
-/** 租户区 ACP Agent 的提示（agents:tenant.hints.*）；按严重程度只返回一条。 */
 export type TenantAgentHint = "noProvider" | "pinnedBlocked" | "noVersion";
 
 export function tenantAgentHint(a: TenantAgent): TenantAgentHint | undefined {

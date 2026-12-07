@@ -11,21 +11,17 @@ import type { InstanceAction } from "~/features/instances/actions";
 import { instanceKeys } from "~/features/instances/api";
 
 type Target = { id: string; name: string };
-/** 操作专用参数：保持唤醒时长、重建快照、归档原因或转移后的所有者。 */
 export type RunOptions = {
   runtimeVersionId?: string;
   hours?: number;
   snapshotId?: string;
   reason?: string;
   ownerId?: string;
-  /** 重建：确认做不出重建前快照时可以从更早的快照恢复（租户要求确认时，待确认第 30 项）。 */
   confirmSnapshotFallback?: boolean;
 };
 
-/** 租户要求确认后才从更早的快照恢复时，重建操作的失败原因。 */
 export const SNAPSHOT_FALLBACK_NOT_CONFIRMED = "SNAPSHOT_FALLBACK_NOT_CONFIRMED";
 
-/** 实例状态同时出现在实例页与概览卡片；操作后精确失效这两组缓存。 */
 export async function invalidateInstanceViews(
   queryClient: QueryClient,
   tenant: string,
@@ -36,10 +32,6 @@ export async function invalidateInstanceViews(
   ]);
 }
 
-/**
- * 执行实例操作：202 操作以 toast 展示进度并等待完成（AGENTS.md §4.3）；同步完成的操作（钉住等）直接提示。
- * 每个请求带 Idempotency-Key，网络重试不会重复执行。
- */
 export function useInstanceAction(tenant: string) {
   const { t } = useTranslation("instances");
   const queryClient = useQueryClient();
@@ -75,7 +67,6 @@ export function useInstanceAction(tenant: string) {
           body: {
             skip_snapshot: false,
             snapshot_id: opts.snapshotId,
-            // 只在确认时携带，其余请求与之前相同。
             ...(opts.confirmSnapshotFallback ? { confirm_snapshot_fallback: true } : {}),
           },
         });
@@ -119,7 +110,6 @@ export function useInstanceAction(tenant: string) {
       | { operation?: { id: string; status: string }; waiting_image?: boolean }
       | undefined;
     const op = res?.operation;
-    // 租户镜像策略 upgrade_when_image_not_ready=wait（第 76 项）：镜像在目标版本上的构建就绪后，变更在下次启动时生效。
     if (action === "upgrade" && res?.waiting_image) {
       toast.add({
         type: "info",
@@ -164,7 +154,6 @@ export function useInstanceAction(tenant: string) {
         err instanceof OpenGentOperationError &&
         err.code === SNAPSHOT_FALLBACK_NOT_CONFIRMED
       ) {
-        // 没有删除任何数据：说明情况，并让管理员确认后再次重建（从更早的快照恢复到新卷）。
         toast.update(progress, {
           type: "warning",
           title: t("rebuildFallback.failed", { name: inst.name }),

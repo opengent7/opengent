@@ -11,10 +11,7 @@ import { detectLocale, isLocale, LOCALE_STORAGE_KEY, setLocale } from "~/i18n";
 import { setCurrentTimeZone } from "~/lib/format";
 import { useThemeStore } from "~/stores/theme";
 
-/**
- * 租户作用域：加载租户与调用者可见的项目，计算访问上下文；没有管理功能时去"无权访问"页。
- * 跨租户或不存在的租户同样去"无权访问"页，不区分两者（AGENTS.md §3.3）。
- */
+/** 跨租户与不存在的租户统一跳转无权访问页，不泄露租户存在性。 */
 export const Route = createFileRoute("/_app/t/$tenantSlug")({
   beforeLoad: async ({ context, params }) => {
     const slug = params.tenantSlug;
@@ -71,7 +68,6 @@ function TenantLayout() {
     return () => setBrandColor(undefined);
   }, [brandColor, setBrandColor]);
 
-  // 语言顺序：用户设置 → 租户默认 → 浏览器（AGENTS.md §5）。用户没有设置、本机也没有选择过时使用租户默认语言。
   const defaultLocale = tenant.default_locale;
   const userLocale = me.user.locale;
   useEffect(() => {

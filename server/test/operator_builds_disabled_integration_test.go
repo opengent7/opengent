@@ -37,17 +37,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// TestOperatorDefaultInstallWithoutBuilds 复现 CI7a 的默认安装故障：Operator Chart 总是安装 ImageBuild CRD，但默认
-// builds.enabled=false 时没有 opengent-builds 命名空间与其中的 Role。旧实现只看 CRD 就监视 ImageBuild，informer 被拒绝、
-// 缓存永远不能同步，Operator 不注册并在缓存同步超时后退出。这里以 Chart 默认的 RBAC（从 templates/rbac.yaml 读取）作为
-// Operator 的 ServiceAccount 运行真实的 Operator：
-//   - builds.enabled=false（Chart 默认，OPENGENT_OPERATOR_BUILDS_ENABLED=0）与 builds.enabled=true 但命名空间缺失两种情况
-//     下 Operator 都保持健康（/healthz、/readyz）、注册并连上 Tunnel Hub；
-//   - 隧道组件写入构建时得到"构建未开启"的明确错误，且不创建 opengent-builds（否则之后以 builds.enabled=true 升级 Chart
-//     会因命名空间缺少 Helm 归属标签而失败）。
-//
-// 需要 OPENGENT_TEST_KUBECONTEXT 指向一次性集群（例如 OrbStack）且集群中没有 opengent-builds 命名空间。测试只创建带随机
-// 后缀的命名空间、ClusterRole 与绑定，结束后删除；本次安装的 CRD 也会删除。
+// 需 OPENGENT_TEST_KUBECONTEXT 指向无 opengent-builds 的一次性集群。
 func TestOperatorDefaultInstallWithoutBuilds(t *testing.T) {
 	kubeContext := os.Getenv("OPENGENT_TEST_KUBECONTEXT")
 	if kubeContext == "" {
@@ -168,7 +158,6 @@ func TestOperatorDefaultInstallWithoutBuilds(t *testing.T) {
 				}
 			}
 
-			// 隧道组件写入构建（与 Operator 内的 BuildClient 相同的账号）：明确的"未开启"错误，不创建构建命名空间。
 			scheme := kruntime.NewScheme()
 			if err := clientgoscheme.AddToScheme(scheme); err != nil {
 				t.Fatal(err)
@@ -195,7 +184,7 @@ func TestOperatorDefaultInstallWithoutBuilds(t *testing.T) {
 				t.Fatalf("namespace %s must not be created: %v", k8s.BuildNamespace, err)
 			}
 
-			// 仍在运行（第一种情况等过 controller-runtime 的缓存同步超时 2 分钟：旧实现在此时退出），ctx 取消后正常退出。
+			// 须等过 controller-runtime 2 分钟 informer 同步超时（旧实现在此退出）。
 			select {
 			case err := <-exited:
 				t.Fatalf("the operator exited: %v", err)
@@ -211,8 +200,6 @@ func TestOperatorDefaultInstallWithoutBuilds(t *testing.T) {
 	}
 }
 
-// chartOperatorRules 从 Operator Chart 的 templates/rbac.yaml 读取默认安装的 ClusterRole 与（Operator 命名空间中的）Role
-// 规则，使测试中的权限与 Chart 一致（templates/builds.yaml 只在 builds.enabled=true 时渲染，不读取）。
 func chartOperatorRules(t *testing.T) (cluster, namespaced []rbacv1.PolicyRule) {
 	t.Helper()
 	raw, err := os.ReadFile("../../deploy/helm/opengent-operator/templates/rbac.yaml")
@@ -251,7 +238,6 @@ func chartOperatorRules(t *testing.T) (cluster, namespaced []rbacv1.PolicyRule) 
 	return cluster, namespaced
 }
 
-// operatorServiceAccount 在 ns 中创建 ServiceAccount，按 Chart 的规则授予权限，返回以它的令牌连接集群的配置。
 func operatorServiceAccount(t *testing.T, admin kubernetes.Interface, adminCfg *rest.Config, ns, clusterRole string,
 	clusterRules, nsRules []rbacv1.PolicyRule,
 ) *rest.Config {
@@ -307,7 +293,6 @@ func operatorServiceAccount(t *testing.T, admin kubernetes.Interface, adminCfg *
 	return &rest.Config{Host: adminCfg.Host, BearerToken: tok.Status.Token, TLSClientConfig: rest.TLSClientConfig{CAData: caData}}
 }
 
-// freeLocalAddr 返回一个当前空闲的本地 TCP 地址。
 func freeLocalAddr(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")

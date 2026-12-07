@@ -28,7 +28,6 @@ type TransferInstanceDialogProps = {
   onConfirm: (ownerId: string) => Promise<void>;
 };
 
-/** 转移只可选择实例所属项目的其他成员。 */
 export function TransferInstanceDialog({
   tenant,
   instance,

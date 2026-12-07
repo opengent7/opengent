@@ -10,7 +10,6 @@ import type { InstanceAction } from "~/features/instances/actions";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 
 beforeAll(() => {
-  // 转移对话框的成员搜索列表（cmdk）依赖 ResizeObserver，jsdom 没有。
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}

@@ -15,16 +15,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
-// Agent 是 Claude Code 在平台中的 Agent 名称。
 const Agent = "claude-code"
 
-// Claude Code 的路径（M1b S2 实测：claude 2.1.x）。
 const (
-	// SkillsDir 是用户级 Skill 目录。
-	SkillsDir = ".claude/skills"
-	// UserConfig 是用户级配置（mcpServers 为用户作用域的 MCP Server，值中的 ${VAR} 在连接时展开）。
-	UserConfig = ".claude.json"
-	// MarketplaceDir 是平台本地插件市场。
+	SkillsDir      = ".claude/skills"
+	UserConfig     = ".claude.json"
 	MarketplaceDir = ".opengent/marketplaces/claude"
 )
 
@@ -38,7 +33,6 @@ var marketplace = capsync.Marketplace{
 	},
 }
 
-// ApplyCapabilities 把计划写入 Claude Code：Skill 目录、~/.claude.json 中的托管 MCP Server、本地插件市场与插件安装。
 func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error {
 	if p.ManagedOnly {
 		if err := capsync.RemoveUnmanagedSkills(e, SkillsDir, Agent); err != nil {
@@ -79,7 +73,7 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 	return syncPlugins(ctx, e, plugins)
 }
 
-// value 生成配置中的值：密钥只以 ${VAR} 引用（Claude Code 在连接 MCP Server 时从进程环境展开）。
+// 密钥仅以 ${VAR} 引用，由 Claude Code 连接 MCP 时从进程环境展开。
 func value(v capsync.Value) string {
 	if v.Var != "" {
 		return "${" + v.Var + "}"
@@ -127,8 +121,6 @@ func nonNil(s []string) []string {
 
 const pluginState = "claude-plugins.json"
 
-// syncPlugins 重建本地插件市场并用 claude 命令安装、更新或卸载插件（与 `claude plugin marketplace add` +
-// `claude plugin install <插件>@opengent` 的效果相同）。插件版本没有变化时不执行命令。
 func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) error {
 	prev := capsync.LoadPluginState(e, pluginState)
 	if len(plugins) == 0 && len(prev.Installed) == 0 {
@@ -209,8 +201,7 @@ func enablePlugin(ctx context.Context, e capsync.Env, id string) bool {
 	return false
 }
 
-// Claude records installed plugins separately from their enablement preferences.
-// Explicit false entries also disable installed plugins with no existing setting.
+// Claude separates installed vs enabled state; explicit false disables plugins lacking a preference.
 func disableUnmanagedPlugins(e capsync.Env, plugins []capsync.Plugin) error {
 	var managed []string
 	for _, plugin := range plugins {
@@ -233,8 +224,7 @@ func disableUnmanagedPlugins(e capsync.Env, plugins []capsync.Plugin) error {
 	if err := capsync.DisableUnmanagedPlugins(e, ".claude/settings.json", "json", "enabledPlugins", "", Agent, slices.Sorted(maps.Keys(state.Plugins)), managed); err != nil {
 		return err
 	}
-	// Project and local enablement overrides user settings. Visit only project roots
-	// recorded by Claude; do not scan workspace files or interpret their contents.
+	// Visit only Claude-recorded project roots (overrides user settings); never scan workspace files.
 	projects := map[string]bool{}
 	for _, records := range state.Plugins {
 		for _, record := range records {

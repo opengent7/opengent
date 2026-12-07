@@ -3,11 +3,6 @@ import { z } from "zod";
 import type { CustomImageSpec } from "~/features/custom-images/api";
 import { i18n } from "~/i18n";
 
-/**
- * 结构化规范 v1 的表单（plan-custom-images.md 2.2）。包列表与 PATH 每行一项；环境变量、文件与构建命令按行编辑。
- * 这里的校验与服务端 domain/custom_image.go 的格式与数量上限一致，用于即时提示；保留名、受保护路径与疑似密钥等
- * 规则只在服务端判断，结果在渲染预览中按位置列出。
- */
 export const LIMITS = {
   apt: 100,
   npm: 50,
@@ -51,7 +46,6 @@ export const EMPTY_SPEC_FORM: SpecFormValues = {
   run: [],
 };
 
-/** 多行文本 → 非空的行（去掉首尾空白）。 */
 export function lines(text: string): string[] {
   return text
     .split("\n")
@@ -63,7 +57,6 @@ const bytes = (s: string) => new TextEncoder().encode(s).length;
 const msg = (key: string, values: Record<string, unknown> = {}): string =>
   String(i18n.t(`customImages:validation.${key}` as never, values));
 
-/** 校验一个按行填写的列表：格式与数量上限。 */
 function checkList(
   ctx: z.RefinementCtx,
   path: keyof SpecFormValues,
@@ -80,7 +73,6 @@ function checkList(
   }
 }
 
-/** 规范部分的表单 schema（新建镜像与新修订共用）。 */
 export function specFormSchema() {
   return z
     .object({
@@ -156,7 +148,6 @@ export function specFormSchema() {
     });
 }
 
-/** 表单 → 规范：省略空的部分，与服务端的规范化结果一致（空列表与缺省等价）。 */
 export function toSpec(v: SpecFormValues): CustomImageSpec {
   const spec: CustomImageSpec = { version: 1 };
   const apt = lines(v.apt);
@@ -182,7 +173,6 @@ export function toSpec(v: SpecFormValues): CustomImageSpec {
   return spec;
 }
 
-/** 规范 → 表单（编辑新修订时以当前修订为起点）。 */
 export function fromSpec(spec: CustomImageSpec | undefined): SpecFormValues {
   if (!spec) return EMPTY_SPEC_FORM;
   return {

@@ -17,13 +17,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// IDEStarter 经实例内 Runtime Agent 按需启动 code-server（*lifecycle.Controller 满足）。
 type IDEStarter interface {
-	// StartIDE 确保实例内的 IDE 按租户选项运行，返回仅供授权预览使用的端口。
 	StartIDE(ctx context.Context, inst sqlc.AgentInstance, opts runtimeagent.IDEOptions) (runtimeagent.IDEStatus, error)
 }
 
-// ideOptions 是租户安全策略中的 IDE 设置（待确认第 29 项①③），在每次打开 IDE 时读取。
 func ideOptions(p domain.SecurityPolicy) runtimeagent.IDEOptions {
 	o := runtimeagent.IDEOptions{TerminalEnv: p.IDETerminalEnv, ExtensionMarketplace: p.IDEExtensionMarketplace}
 	if o.ExtensionMarketplace == domain.IDEMarketplaceCustom {
@@ -35,16 +32,13 @@ func ideOptions(p domain.SecurityPolicy) runtimeagent.IDEOptions {
 	return o
 }
 
-// InstanceIDE 是 :open-ide 的结果：code-server 的端口预览地址（带一次性票据）。
 type InstanceIDE struct {
 	URL       string
 	Port      int
 	ExpiresAt time.Time
 }
 
-// OpenIDE 为实例所有者在浏览器中打开 IDE（M6 C17）：确认 Runtime 声明了 ide:code-server、实例在运行中，经 Runtime Agent
-// 让 og-init 以 agent 身份启动 code-server（只监听回环），再按端口预览签发票据与地址。外部访问只经 Gateway 的端口预览，
-// 只有所有者能打开，受控访问与只读分享的持有人不能（与端口预览一致）。
+// 仅允许实例所有者打开，受控访问与只读分享不可使用。
 func (s *InstanceService) OpenIDE(ctx context.Context, instanceID string) (*InstanceIDE, error) {
 	if s.conn.PreviewDomain == "" {
 		return nil, errs.New(errs.CodeUnavailable, "the IDE is opened through port previews, which are not enabled on this platform")
@@ -108,7 +102,6 @@ func (s *InstanceService) OpenIDE(ctx context.Context, instanceID string) (*Inst
 	return &InstanceIDE{URL: pv.URL, Port: st.Port, ExpiresAt: pv.ExpiresAt}, nil
 }
 
-// runtimeSupportsIDE 判断实例当前的 Runtime 版本是否声明了 ide:code-server。
 func runtimeSupportsIDE(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
 	if inst.RuntimeVersionID == "" {
 		return false, nil

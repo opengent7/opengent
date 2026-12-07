@@ -8,9 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// 沙箱目标的管理员开关（D-083；用户待确认第 99、119 / 126、121 / 130 / 143、129、140 项）。
-
-// sandboxSettingsIn 把请求中的设置转为补丁（省略的项不修改）。
 func sandboxSettingsIn(s *gen.SandboxTargetSettings) domain.SandboxTargetSettingsPatch {
 	if s == nil {
 		return domain.SandboxTargetSettingsPatch{}
@@ -26,7 +23,6 @@ func sandboxSettingsIn(s *gen.SandboxTargetSettings) domain.SandboxTargetSetting
 	return p
 }
 
-// sandboxSettingsDTO 返回目标的设置：Vercel 专有的项只对 vercel 目标给出。
 func sandboxSettingsDTO(driver string, s domain.SandboxTargetSettings) gen.SandboxTargetSettings {
 	strict, custom := s.StrictAccountChecks, s.CustomImages
 	out := gen.SandboxTargetSettings{StrictAccountChecks: &strict, CustomImages: &custom}
@@ -48,7 +44,6 @@ func sandboxDriverSettingsDTO(v service.SandboxDriverSettingsView) gen.SandboxDr
 	return out
 }
 
-// GetSandboxDriverSettings 返回平台提供哪些沙箱驱动。
 func (a *API) GetSandboxDriverSettings(ctx context.Context, _ gen.GetSandboxDriverSettingsRequestObject) (gen.GetSandboxDriverSettingsResponseObject, error) {
 	v, err := a.Platform.GetSandboxDriverSettings(ctx)
 	if err != nil {
@@ -57,7 +52,6 @@ func (a *API) GetSandboxDriverSettings(ctx context.Context, _ gen.GetSandboxDriv
 	return gen.GetSandboxDriverSettings200JSONResponse(sandboxDriverSettingsDTO(v)), nil
 }
 
-// UpdateSandboxDriverSettings 修改平台提供哪些沙箱驱动。
 func (a *API) UpdateSandboxDriverSettings(ctx context.Context, req gen.UpdateSandboxDriverSettingsRequestObject) (gen.UpdateSandboxDriverSettingsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

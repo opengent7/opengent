@@ -11,7 +11,6 @@ import (
 
 const maxRestoreJSON = 8 << 20
 
-// RestoreText replaces every known placeholder in s with its original value from sess.
 func RestoreText(s string, sess *Session) string {
 	if !sess.HasReplacements() || !strings.Contains(s, placeholderPrefix) {
 		return s
@@ -47,9 +46,7 @@ func RestoreText(s string, sess *Session) string {
 	return out.String()
 }
 
-// streamReplacer incrementally restores placeholders that may be split across arbitrary
-// SSE text deltas, holding back only a possible incomplete placeholder prefix (at most
-// maxPlaceholderLen bytes).
+// Holds back at most maxPlaceholderLen bytes so placeholders split across SSE deltas restore cleanly.
 type streamReplacer struct {
 	sess *Session
 	hold string
@@ -62,7 +59,6 @@ func (r *streamReplacer) push(delta string) string {
 	buf := r.hold + delta
 	r.hold = ""
 	if !strings.Contains(buf, placeholderPrefix) {
-		// Check if buf ends with a partial prefix of "__OG_PII_".
 		keep := trailingPrefixOverlap(buf, placeholderPrefix)
 		if keep > 0 {
 			r.hold = buf[len(buf)-keep:]
@@ -70,7 +66,6 @@ func (r *streamReplacer) push(delta string) string {
 		}
 		return buf
 	}
-	// Resolve all complete placeholders first.
 	var out strings.Builder
 	i := 0
 	for i < len(buf) {
@@ -91,7 +86,6 @@ func (r *streamReplacer) push(delta string) string {
 		rest := buf[start+len(placeholderPrefix):]
 		endRel := strings.Index(rest, placeholderSuffix)
 		if endRel < 0 {
-			// Incomplete placeholder starting at start: hold if within maxPlaceholderLen.
 			if len(buf)-start < maxPlaceholderLen {
 				r.hold = buf[start:]
 				return out.String()
@@ -134,9 +128,7 @@ func trailingPrefixOverlap(s, prefix string) int {
 	return 0
 }
 
-// ResponseWriter wraps an http.ResponseWriter to losslessly restore PII placeholders in
-// both JSON and SSE model responses before bytes reach the client (D-122).
-// Callers must call Finish() after the plugin call completes to flush buffered bytes.
+// Callers must call Finish() after the plugin call completes to flush buffered SSE tails.
 type ResponseWriter struct {
 	w          http.ResponseWriter
 	proto      wire.Protocol
@@ -152,7 +144,6 @@ type ResponseWriter struct {
 	lastTextEv []byte // template SSE line used only if a dangling partial prefix must be flushed
 }
 
-// NewResponseWriter returns a PII-restoring http.ResponseWriter for proto.
 func NewResponseWriter(w http.ResponseWriter, proto wire.Protocol, sess *Session) *ResponseWriter {
 	return &ResponseWriter{
 		w:       w,
@@ -164,10 +155,8 @@ func NewResponseWriter(w http.ResponseWriter, proto wire.Protocol, sess *Session
 	}
 }
 
-// Header implements http.ResponseWriter.
 func (rw *ResponseWriter) Header() http.Header { return rw.w.Header() }
 
-// WriteHeader implements http.ResponseWriter and detects SSE streams before writing headers.
 func (rw *ResponseWriter) WriteHeader(code int) {
 	if rw.wroteHdr {
 		return
@@ -187,7 +176,6 @@ func (rw *ResponseWriter) Write(b []byte) (int, error) {
 	}
 	if !rw.sess.HasReplacements() {
 		if !rw.sse {
-			// Pass through directly if session has no replacements.
 			rw.w.WriteHeader(rw.status)
 		}
 		return rw.w.Write(b)
@@ -222,7 +210,6 @@ func (rw *ResponseWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// Flush forwards flushes to the underlying ResponseWriter on SSE streams.
 func (rw *ResponseWriter) Flush() {
 	if rw.sse {
 		if fl, ok := rw.w.(http.Flusher); ok {
@@ -231,7 +218,6 @@ func (rw *ResponseWriter) Flush() {
 	}
 }
 
-// FlushError implements http.ResponseController's flush interface.
 func (rw *ResponseWriter) FlushError() error {
 	if !rw.sse {
 		return nil
@@ -239,7 +225,6 @@ func (rw *ResponseWriter) FlushError() error {
 	return http.NewResponseController(rw.w).Flush()
 }
 
-// Finish flushes any buffered JSON body or trailing SSE bytes to the underlying writer.
 func (rw *ResponseWriter) Finish() error {
 	if !rw.wroteHdr {
 		return nil
@@ -295,7 +280,6 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 		return err
 	}
 	if rewritten == nil {
-		// Delta was fully buffered while waiting for the rest of a split placeholder.
 		return nil
 	}
 	out := append([]byte("data: "), rewritten...)
@@ -342,9 +326,7 @@ func (rw *ResponseWriter) emitSyntheticText(text string) []byte {
 	return encodeJSON(m)
 }
 
-// rewriteSSEData applies streaming placeholder restoration to text/tool-argument delta events.
-// Returns (rewrittenJSON, handled, isTerminal). If handled && rewrittenJSON == nil, the delta
-// was held back pending completion of a split placeholder.
+// Returns (rewrittenJSON, handled, isTerminal); handled && rewrittenJSON == nil means held back for a split placeholder.
 func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, bool) {
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	dec.UseNumber()

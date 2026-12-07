@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// InstanceClassService 是实例规格接口依赖的用例。
 type InstanceClassService interface {
 	List(ctx context.Context, projectID string) ([]service.InstanceClassView, error)
 	Create(ctx context.Context, in service.InstanceClassInput) (service.InstanceClassView, error)
@@ -15,7 +14,6 @@ type InstanceClassService interface {
 	Delete(ctx context.Context, id string) error
 }
 
-// ListInstanceClasses 返回实例规格。
 func (a *API) ListInstanceClasses(ctx context.Context, req gen.ListInstanceClassesRequestObject) (gen.ListInstanceClassesResponseObject, error) {
 	cs, err := a.InstanceClasses.List(ctx, deref(req.Params.ProjectId))
 	if err != nil {
@@ -28,7 +26,6 @@ func (a *API) ListInstanceClasses(ctx context.Context, req gen.ListInstanceClass
 	return resp, nil
 }
 
-// CreateInstanceClass 新建实例规格。
 func (a *API) CreateInstanceClass(ctx context.Context, req gen.CreateInstanceClassRequestObject) (gen.CreateInstanceClassResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -40,7 +37,6 @@ func (a *API) CreateInstanceClass(ctx context.Context, req gen.CreateInstanceCla
 	return gen.CreateInstanceClass201JSONResponse(instanceClassDTO(c)), nil
 }
 
-// UpdateInstanceClass 修改实例规格。
 func (a *API) UpdateInstanceClass(ctx context.Context, req gen.UpdateInstanceClassRequestObject) (gen.UpdateInstanceClassResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -52,7 +48,6 @@ func (a *API) UpdateInstanceClass(ctx context.Context, req gen.UpdateInstanceCla
 	return gen.UpdateInstanceClass200JSONResponse(instanceClassDTO(c)), nil
 }
 
-// DeleteInstanceClass 删除实例规格。
 func (a *API) DeleteInstanceClass(ctx context.Context, req gen.DeleteInstanceClassRequestObject) (gen.DeleteInstanceClassResponseObject, error) {
 	if err := a.InstanceClasses.Delete(ctx, req.Class); err != nil {
 		return nil, err

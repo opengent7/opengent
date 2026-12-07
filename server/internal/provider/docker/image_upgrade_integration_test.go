@@ -19,8 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 换镜像（自定义镜像 CI5 的 :upgrade / Runtime 升级）：容器按新镜像重建，家目录与工作区的持久卷保持；之后旧镜像不再被
-// 使用，按 LRU 回收（只回收本测试创建的镜像）。
 func TestCustomImageUpgradeKeepsVolumes(t *testing.T) {
 	ctx := context.Background()
 	p := newProvider(t)
@@ -77,7 +75,6 @@ func TestCustomImageUpgradeKeepsVolumes(t *testing.T) {
 		t.Fatalf("persistent volumes must survive the image change: exit %d", code)
 	}
 
-	// v1 不再被任何容器使用：回收；v2 正在使用：保留。
 	p.imageFilter = func(refs []string) bool {
 		return slices.ContainsFunc(refs, func(r string) bool { return strings.HasPrefix(r, repo+":") })
 	}
@@ -97,7 +94,6 @@ func TestCustomImageUpgradeKeepsVolumes(t *testing.T) {
 	}
 }
 
-// buildVersionImage 构建一个带版本文件的小镜像（FROM busybox）。
 func buildVersionImage(t *testing.T, p *Provider, tag, version string) {
 	t.Helper()
 	var buf bytes.Buffer

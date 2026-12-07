@@ -14,7 +14,6 @@ test.describe("skills, MCP and plugins", () => {
     await dialog.getByRole("checkbox", { name: "Claude Code" }).click();
     await dialog.getByRole("button", { name: "保存" }).click();
 
-    // 创建后直接进入上传版本。
     await expect(dialog.getByText("上传 code-review 的新版本")).toBeVisible();
     await dialog.getByLabel("选择 zip 文件").setInputFiles(ZIP);
     await dialog.getByRole("button", { name: "上传", exact: true }).click();
@@ -115,7 +114,6 @@ test.describe("skills, MCP and plugins", () => {
     await dialog.getByLabel("请求头第 1 行的前缀").fill("Bearer ");
     await dialog.getByRole("button", { name: "保存" }).click();
 
-    // Gateway 代理型不弹出出站域名确认框，列表中展示 Gateway 代理标识。
     await expect(page.getByText("linear 的远程域名")).toHaveCount(0);
     const row = page.getByRole("row", { name: /linear/ });
     await expect(row.getByText("Gateway 代理")).toBeVisible();
@@ -126,12 +124,10 @@ test.describe("skills, MCP and plugins", () => {
       },
     });
 
-    // 触发连通性测试
     await row.getByLabel("linear 的操作").click();
     await page.getByRole("menuitem", { name: "测试连通性" }).click();
     await expect(page.getByText("Gateway 可访问 linear（42 ms）")).toBeVisible();
 
-    // 打开元数据审计抽屉
     await row.getByLabel("linear 的操作").click();
     await page.getByRole("menuitem", { name: "代理审计" }).click();
     const sheet = page.getByRole("dialog");

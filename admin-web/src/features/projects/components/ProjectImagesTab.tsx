@@ -43,13 +43,8 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Project = components["schemas"]["Project"];
 type ProjectImagesTabProps = { tenant: string; project: Project };
 
-/** 默认镜像下拉中"不设置"的取值（清除项目默认，沿用租户默认或平台标准镜像）。 */
 export const NO_DEFAULT = "__none__";
 
-/**
- * 项目详情的"镜像"标签（plan-custom-images.md 第九节）：项目可选的镜像、项目默认镜像与是否允许成员选择（项目管理员与
- * 租户管理员可改），以及本项目的项目自用镜像（含未发布与待审批的修订）。
- */
 export function ProjectImagesTab({ tenant, project }: ProjectImagesTabProps) {
   const { t } = useTranslation(["customImages", "projects"]);
   const query = useQuery(projectImagesQuery(tenant, project.id));
@@ -70,7 +65,6 @@ export function ProjectImagesTab({ tenant, project }: ProjectImagesTabProps) {
           </CardContent>
         ) : (
           <DefaultImageForm
-            // 表单的初值来自镜像列表，保存后以重新读取的列表为准。
             key={JSON.stringify([
               query.data.project_default_custom_image_id,
               query.data.member_image_choice,
@@ -249,7 +243,6 @@ type AvailableImagesProps = {
   query: UseQueryResult<ProjectImageList>;
 };
 
-/** 本项目可选的镜像（已发布、未弃用、对本项目可用），标出项目默认与租户默认。 */
 function AvailableImages({ tenant, query }: AvailableImagesProps) {
   const { t } = useTranslation("customImages");
   const list = query.data;
@@ -317,7 +310,6 @@ function AvailableImages({ tenant, query }: AvailableImagesProps) {
 
 type ProjectOwnImagesProps = { tenant: string; project: Project };
 
-/** 本项目的项目自用镜像（项目管理员维护，修订按租户策略审批）。 */
 function ProjectOwnImages({ tenant, project }: ProjectOwnImagesProps) {
   const { t } = useTranslation("customImages");
   const query = useQuery(customImagesQuery(tenant, project.id));

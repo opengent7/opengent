@@ -69,8 +69,6 @@ func TestUnpackSubprocessRequiresVerifiedStreamEnd(t *testing.T) {
 				}
 				return runFramedInput(cmd, input)
 			}
-			// All archive bytes arrived, but authentication/transport failed afterward.
-			// A normal stdin copier would hide this failure behind EOF in the child.
 			lateErr := errors.New("snapshot authentication failed")
 			for range 3 {
 				err := run(io.MultiReader(bytes.NewReader(archive.Bytes()), failedStreamEnd{lateErr}))

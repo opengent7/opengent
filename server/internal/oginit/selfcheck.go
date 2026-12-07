@@ -17,7 +17,6 @@ type Check struct {
 	Detail string `json:"detail"`
 }
 
-// SelfCheck runs the fixed checks in an agent-user subprocess; root cannot write the agent home.
 func (a *AgentExec) SelfCheck(ctx context.Context) ([]Check, error) {
 	out, err := a.runFor(ctx, 45*time.Second, nil, a.Self, "selfcheck", a.T3Bin)
 	if err != nil {
@@ -28,7 +27,6 @@ func (a *AgentExec) SelfCheck(ctx context.Context) ([]Check, error) {
 	return checks, err
 }
 
-// RunSelfCheck is the internal og-init subcommand, already running as the agent user.
 func RunSelfCheck(ctx context.Context, home, t3 string) []Check {
 	return selfCheck(ctx, home, t3, func(ctx context.Context, bin string) ([]byte, error) {
 		path, err := exec.LookPath(bin)

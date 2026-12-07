@@ -36,8 +36,8 @@ func TestNodeReconcileRecoversOnlyUnexpectedlyStoppedInstances(t *testing.T) {
 		ids.New(ids.Instance): {state: "hibernated", desired: "hibernated"},
 		ids.New(ids.Instance): {state: "delete_pending", desired: "stopped"},
 		ids.New(ids.Instance): {state: "failed", desired: "running"},
-		ids.New(ids.Instance): {state: "running", desired: "running"}, // absent from the report becomes missing
-		ids.New(ids.Instance): {state: "running", desired: "running"}, // active operation blocks recovery
+		ids.New(ids.Instance): {state: "running", desired: "running"},
+		ids.New(ids.Instance): {state: "running", desired: "running"},
 	}
 	var missingID, activeID string
 	for id, state := range states {
@@ -90,8 +90,6 @@ func TestNodeReconcileRecoversOnlyUnexpectedlyStoppedInstances(t *testing.T) {
 	msg := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
 		Reconcile: &tunnelv1.ReconcileReport{Instances: reported},
 	}}
-	// A single stopped snapshot is only recorded. Recovery waits for a later
-	// confirmation so an operation/status race cannot restart a healthy instance.
 	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, msg); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +105,7 @@ func TestNodeReconcileRecoversOnlyUnexpectedlyStoppedInstances(t *testing.T) {
 	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, msg); err != nil {
 		t.Fatal(err)
 	}
-	// Workers are deliberately not started yet: identical consecutive reports must create one operation.
+	// Keep workers stopped here so consecutive reports test op deduplication before execution.
 	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, msg); err != nil {
 		t.Fatal(err)
 	}
@@ -159,8 +157,6 @@ func TestNodeRecoveryBackoffPersistsUntilStableRunning(t *testing.T) {
 	}
 	assertRecoveryBackoff(t, w.tenantA, instanceID, 1, 25*time.Second, 35*time.Second)
 
-	// A short healthy interval must not reset the episode. Only a running
-	// observation stable for the configured window clears the backoff.
 	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, running); err != nil {
 		t.Fatal(err)
 	}

@@ -33,43 +33,28 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 自定义镜像构建（CI3，plan-custom-images.md 4.3）：控制面下发 RunImageBuild，本节点依次执行
-//   - prepare（受信，在本进程内）：按规范渲染构建上下文并核对 Dockerfile 摘要；按 digest 拉取基础镜像为 OCI layout（本地按
-//     digest 缓存，只读平台内容，跨租户共享无风险）；
-//   - build（不可信）：Builder 在一次性容器中运行 rootless BuildKit，不持有任何凭据，出站只经出站代理并套用租户规则；
-//   - scan（受信，CI4）：结构检查与规范化（plan 2.3）在本进程内，冒烟与 Trivy 扫描在一次性无网络容器中；
-//   - publish（受信，在本进程内）：校验产物以基础镜像的层开头、新增层不超过上限与存储配额，以单仓库推送令牌推送到 staging 标签。
-// 重新扫描（rescan_image）只拉取已推送的产物并扫描。
-// 推送令牌与基础镜像的拉取令牌只在本进程内存中，不进入任何容器、不写日志（日志另做掩码）。
+// 构建信任边界：prepare/scan(结构检查)/publish 在本进程受信执行，build(rootless BuildKit) 与冒烟/Trivy 扫描在一次性容器中执行。
+// 推拉令牌只留在本进程内存，不进任何容器、不写日志。
 
-// Builder 执行不可信的 build 步骤（*docker.Provider 满足）。
 type Builder interface {
 	RunBuild(ctx context.Context, spec docker.BuildSpec, log io.Writer) error
 	CleanupBuild(ctx context.Context, buildID string) error
 	ListBuilds(ctx context.Context) ([]string, error)
 }
 
-// BuildOptions 是构建机的配置。
 type BuildOptions struct {
-	Builder Builder
-	// WorkDir 存放构建上下文、产物与基础镜像缓存（Node Agent 的状态目录下）。
-	WorkDir string
-	// BuildKitImage 是 rootless BuildKit 镜像（digest 固定）。
+	Builder       Builder
+	WorkDir       string
 	BuildKitImage string
-	// EgressSettle 是写入出站策略后等待代理加载的时间（代理每 5 秒检查一次策略文件），默认 6 秒。
+	// 写策略后等待代理重载时长（代理每 5s 轮询，默认 6s）。
 	EgressSettle time.Duration
-	// Transport 用于访问镜像仓库（测试注入）；为空时使用默认传输。
-	Transport http.RoundTripper
-	// Scanner 运行冒烟与 Trivy 扫描（CI4）；为空时构建以 PUBLISH_FAILED 结束。
-	Scanner Scanner
-	// TrivyImage 是扫描使用的 Trivy 镜像（digest 固定），为空时使用 DefaultTrivyImage。
-	TrivyImage string
+	Transport    http.RoundTripper
+	Scanner      Scanner
+	TrivyImage   string
 }
 
-// DefaultBuildKitImage 是构建使用的 rootless BuildKit 镜像（与 K8s 构建机相同，见 imagebuild.DefaultBuildKitImage）。
 const DefaultBuildKitImage = imagebuild.DefaultBuildKitImage
 
-// 取消原因（context.Cause）。
 var (
 	errBuildCancelled = errors.New("build cancelled")
 	errBuildTimeout   = errors.New("build timed out")
@@ -91,7 +76,6 @@ type buildEgressEntry struct {
 	addr     netip.Addr
 }
 
-// SetBuilder 让本节点执行自定义镜像构建（构建机）。
 func (a *Agent) SetBuilder(opts BuildOptions) {
 	if opts.BuildKitImage == "" {
 		opts.BuildKitImage = DefaultBuildKitImage
@@ -105,7 +89,6 @@ func (a *Agent) SetBuilder(opts BuildOptions) {
 	a.builds = &buildRunner{opts: opts, running: map[string]context.CancelCauseFunc{}, bases: map[string]*sync.Mutex{}, logger: a.logger}
 }
 
-// CleanupOrphanBuilds 删除上次退出时遗留的构建容器、网络与工作目录（启动时调用；控制面会把这些构建按失联结束）。
 func (a *Agent) CleanupOrphanBuilds(ctx context.Context) {
 	if a.builds == nil {
 		return
@@ -153,7 +136,6 @@ func (a *Agent) cancelBuild(buildID, reason string) {
 	}
 }
 
-// startBuild 受理 RunImageBuild：同一构建重复下发时忽略；不是构建机时立即回报失败。
 func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild) {
 	if a.builds == nil {
 		a.sendBuildStatus(&tunnelv1.ImageBuildStatus{
@@ -186,19 +168,16 @@ func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild
 	}()
 }
 
-// buildFailure 是构建失败的结果。
 type buildFailure struct {
 	phase, code, message string
 }
 
-// Error 返回构建阶段的失败代码与诊断信息。
 func (f *buildFailure) Error() string { return f.code + ": " + f.message }
 
 func fail(phase, code, format string, args ...any) error {
 	return &buildFailure{phase: phase, code: code, message: fmt.Sprintf(format, args...)}
 }
 
-// buildSecrets 是构建消息中的令牌，日志与状态消息都要对它们掩码。
 func buildSecrets(m *tunnelv1.RunImageBuild) []string {
 	return []string{m.GetPushToken(), m.GetBaseAuth().GetToken(), m.GetRescanAuth().GetToken(), m.GetScan().GetDbAuth().GetToken()}
 }
@@ -247,7 +226,6 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, dir
 	if m.GetRescanImage() != "" {
 		return a.executeRescan(ctx, m, dir, log)
 	}
-	// prepare
 	_, _ = fmt.Fprintf(log, "[prepare] rendering the build context\n")
 	ctxDir, outDir := filepath.Join(dir, "context"), filepath.Join(dir, "out")
 	if err := os.RemoveAll(dir); err != nil {
@@ -264,7 +242,6 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, dir
 		}
 		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "pull base image: %v", err)
 	}
-	// build
 	a.sendBuildStatus(&tunnelv1.ImageBuildStatus{BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: domain.BuildBuilding})
 	_, _ = fmt.Fprintf(log, "[build] starting the builder (runtime %s)\n", runtimeName(m.GetSandboxRuntime()))
 	timeout := time.Duration(m.GetTimeoutSeconds()) * time.Second
@@ -296,10 +273,8 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, dir
 	case errors.Is(err, docker.ErrBuildOutputTooLarge):
 		return nil, fail(domain.BuildRejected, domain.BuildErrImageTooLarge, "the image is larger than the build disk limit")
 	default:
-		// 构建器没能跑起来（拉取构建器或出站代理镜像、创建容器、网络），不是构建命令失败：把原因交给管理员。
 		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the build machine could not run the build: %v", redact(err.Error(), buildSecrets(m)...))
 	}
-	// scan（结构检查、规范化、冒烟与漏洞扫描）→ publish
 	phase := func(p string) {
 		a.sendBuildStatus(&tunnelv1.ImageBuildStatus{BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: p})
 	}
@@ -307,7 +282,6 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, dir
 	return r.publish(ctx, m, base, outDir, dir, log, phase)
 }
 
-// executeRescan 重新扫描已推送的产物：按 digest 拉取（单仓库拉取令牌），扫描后回报 built（digest 与层不变，不推送）。
 func (a *Agent) executeRescan(ctx context.Context, m *tunnelv1.RunImageBuild, dir string, log *buildLog) (*tunnelv1.ImageBuildStatus, error) {
 	r := a.builds
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -359,11 +333,10 @@ func (a *Agent) executeRescan(ctx context.Context, m *tunnelv1.RunImageBuild, di
 }
 
 func smokeTag(buildID string) name.Tag {
-	t, _ := name.NewTag(docker.SmokeImageRef(buildID)) // 固定格式，构建 ID 已校验
+	t, _ := name.NewTag(docker.SmokeImageRef(buildID))
 	return t
 }
 
-// builtStatus 返回产物的层信息（基础层标记、新增层大小），并检查产物以基础镜像的层开头。
 func builtStatus(img v1.Image, base baseImage) (*tunnelv1.ImageBuildStatus, int, error) {
 	mf, err := img.Manifest()
 	if err != nil {
@@ -395,13 +368,12 @@ func runtimeName(rt string) string {
 	return rt
 }
 
-// renderBuildContext 用与控制面相同的渲染函数写出构建上下文，并核对 Dockerfile 摘要（规范与修订一致）。
 func renderBuildContext(m *tunnelv1.RunImageBuild, dir string) error {
 	spec, err := domain.ParseCustomImageSpec(m.GetSpec())
 	if err != nil {
 		return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "invalid spec: %v", err)
 	}
-	// 疑似密钥只按总要检测的范围（文件内容）核对：环境变量值与构建命令的检测是租户策略（第 52 项），已由控制面执行。
+	// 此处仅按文件内容做密钥扫描；环境变量与构建命令扫描属租户策略，已由控制面执行。
 	rendered, _, err := domain.RenderCustomImageWith(spec, domain.SecretScanFilesOnly)
 	if err != nil {
 		return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "render spec: %v", err)
@@ -446,7 +418,6 @@ func (r *buildRunner) remoteOptions(ctx context.Context, token string) []remote.
 	return opts
 }
 
-// ensureBase 按 digest 拉取基础镜像（指定架构）为 OCI layout，本地缓存（同一 digest 串行拉取一次）。
 func (r *buildRunner) ensureBase(ctx context.Context, ref, platform, token string) (baseImage, error) {
 	digestRef, err := name.NewDigest(ref)
 	if err != nil {
@@ -506,7 +477,6 @@ func (r *buildRunner) ensureBase(ctx context.Context, ref, platform, token strin
 	return out, nil
 }
 
-// publish 检查与规范化产物、冒烟、扫描，检查新增层上限与存储配额后推送到 staging 标签，返回 built 结果（含扫描结果）。
 func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, base baseImage, outDir, workDir string, log io.Writer,
 	phase func(string),
 ) (*tunnelv1.ImageBuildStatus, error) {
@@ -526,7 +496,6 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 	if err != nil {
 		return nil, err
 	}
-	// 结构检查与规范化（plan 2.3）。
 	_, _ = fmt.Fprintf(log, "[check] checking the image configuration, platform components and accounts\n")
 	cr, err := r.checkImage(ctx, base, img, first, workDir, log)
 	var rej *imageRejected
@@ -558,8 +527,7 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 		}
 		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "write the image archive: %v", err)
 	}
-	// 冒烟（plan 2.3 第 6 点）。
-	spec, _ := domain.ParseCustomImageSpec(m.GetSpec()) // prepare 已校验
+	spec, _ := domain.ParseCustomImageSpec(m.GetSpec())
 	envNames := make([]string, 0, len(spec.Env))
 	for k := range spec.Env {
 		envNames = append(envNames, k)
@@ -579,7 +547,7 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 		r.logWarn("run smoke checks", m.GetBuildId(), err)
 		return nil, fail(domain.BuildFailed, domain.BuildErrSmokeFailed, "the smoke checks could not run")
 	}
-	// 漏洞扫描（扫描失败不在这里结束构建：结果上报后由控制面按扫描失败阻断，可重新扫描）。
+	// 扫描失败不在此中止：上报后由控制面阻断并支持重扫。
 	diffs, err := diffIDs(img)
 	if err != nil {
 		return nil, err
@@ -587,7 +555,6 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 	if st.Scan, err = r.scanImage(ctx, m, tarPath, diffs[:min(first, len(diffs))], log); err != nil {
 		return nil, err
 	}
-	// publish：存储配额（新增层中租户尚未存放的部分，按 digest 去重）与推送。
 	phase(domain.BuildPublishing)
 	if m.GetStorageLimited() {
 		layers := make([]imagebuild.Layer, 0, len(st.Layers))
@@ -629,7 +596,6 @@ func redact(s string, secrets ...string) string {
 	return s
 }
 
-// setBuildEgress 登记构建容器的出站规则（固定地址）并重新生成策略文件，等待代理加载后再启动构建。
 func (a *Agent) setBuildEgress(ctx context.Context, buildID, tenantID string, rules *tunnelv1.EgressRules, addr netip.Addr) error {
 	if a.egress == nil || !addr.IsValid() {
 		return nil
@@ -666,10 +632,8 @@ func (a *Agent) clearBuildEgress(ctx context.Context, buildID string) {
 	}
 }
 
-// buildPolicyKey 是构建在策略文件中的策略名。
 func buildPolicyKey(buildID string) string { return "build:" + buildID }
 
-// mergeBuildEgress 返回实例策略加上进行中构建的策略（构建以构建 ID 作为客户端 ID）与构建的固定地址。
 func mergeBuildEgress(p *tunnelv1.EgressPolicy, builds map[string]buildEgressEntry) (*tunnelv1.EgressPolicy, map[string]netip.Addr) {
 	out := &tunnelv1.EgressPolicy{Policies: map[string]*tunnelv1.EgressRules{}}
 	if p != nil {
@@ -697,10 +661,8 @@ func mergeBuildEgress(p *tunnelv1.EgressPolicy, builds map[string]buildEgressEnt
 	return out, static
 }
 
-// buildLog 复用受信构建步骤的日志分块与掩码规则，避免节点和 Operator 的凭据保护出现差异。
 type buildLog struct {
-	chunker *imagebuild.LogChunker
-	// networkErr 记录构建输出里出现过名称解析或连接失败：构建命令失败时据此提示检查出站规则。
+	chunker    *imagebuild.LogChunker
 	networkErr atomic.Bool
 }
 
@@ -711,7 +673,6 @@ func newBuildLog(a *Agent, buildID, tenantID string, limit int64, secrets []stri
 		})}
 }
 
-// Write 缓冲输出；缓冲超过一个分块时立即发送完整的行。
 func (l *buildLog) Write(p []byte) (int, error) {
 	if !l.networkErr.Load() && hasNetworkError(p) {
 		l.networkErr.Store(true)
@@ -719,7 +680,6 @@ func (l *buildLog) Write(p []byte) (int, error) {
 	return l.chunker.Write(p)
 }
 
-// networkErrorMarkers 是构建输出中名称解析被拒或连接失败的常见字样（apt、npm、pip、curl、Go 等）。
 var networkErrorMarkers = [][]byte{
 	[]byte("Could not resolve"), []byte("Temporary failure in name resolution"), []byte("Name or service not known"),
 	[]byte("getaddrinfo"), []byte("ENOTFOUND"), []byte("no such host"), []byte("connection refused"),
@@ -735,15 +695,12 @@ func hasNetworkError(p []byte) bool {
 	return false
 }
 
-// Close 发送剩余的输出并停止。
 func (l *buildLog) Close() { l.chunker.Close() }
 
 func (a *Agent) sendBuildStatus(st *tunnelv1.ImageBuildStatus) {
 	a.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildStatus{ImageBuildStatus: st}})
 }
 
-// sendReliable 发送构建消息，隧道短暂中断时最多尝试 10 次，每次限时 10 秒、间隔 3 秒；
-// 仍未送达的结果由控制面按构建机失联处理。
 func (a *Agent) sendReliable(msg *tunnelv1.AgentMessage) {
 	a.mu.Lock()
 	s := a.sender

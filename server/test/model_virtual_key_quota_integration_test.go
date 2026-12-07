@@ -74,8 +74,7 @@ func TestModelVirtualKeyConcurrentQuota(t *testing.T) {
 			}()
 			results := []chan response{make(chan response, 1), make(chan response, 1)}
 			err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-				// SHARE 允许 COUNT 和身份校验，阻塞 INSERT / UPDATE。在第一个请求读完
-				// 配额、等待写入后再启动第二个，稳定复现原先两个事务都通过检查的窗口。
+				// SHARE 放行 COUNT/校验但阻塞写入，稳定复现双事务同时过配额检查的竞争窗口。
 				if _, err := tx.Exec(ctx, `LOCK TABLE model_virtual_keys IN SHARE MODE`); err != nil {
 					return err
 				}
@@ -129,8 +128,7 @@ func waitModelKeyWrites(ctx context.Context, blockerPID int32, want int) error {
 	defer ticker.Stop()
 	for {
 		var n int
-		// 修复后第二个请求等待第一个请求持有的配额锁；修复前两个都等待表锁。
-		// 递归检查阻塞链，两种实现都不需要依赖固定延时或生产代码测试钩子。
+		// 递归查阻塞链（修复后等配额锁、修复前等表锁），避免固定延时或测试钩子。
 		if err := db.Pool().QueryRow(ctx, `WITH RECURSIVE blocked(pid) AS (
 			SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
 			UNION
@@ -165,7 +163,6 @@ func TestModelVirtualKeyRotationQuota(t *testing.T) {
 		"min_sandbox_level": "standard", "allow_member_capabilities": true,
 		"allow_model_virtual_keys": true, "model_virtual_key_member_limit": 1,
 	}, bearer(w.adminA)), http.StatusOK, "")
-	// 已有效的 Key 轮换不新增名额；过期 Key 恢复有效则必须重新检查。
 	expect(t, c.do(http.MethodPost, "/me/model-keys/"+active+":rotate", nil, bearer(w.memberA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/me/model-keys/"+expired+":rotate", nil, bearer(w.memberA), h), http.StatusUnprocessableEntity, "QUOTA_EXCEEDED")
 	expect(t, c.do(http.MethodPost, "/me/model-keys/"+active+":revoke", nil, bearer(w.memberA), h), http.StatusOK, "")

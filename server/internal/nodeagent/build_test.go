@@ -37,18 +37,15 @@ import (
 
 const testPushToken = "push-token-0123456789abcdef"
 
-// fakeBuildKit 模拟不可信的 build 步骤：读取基础镜像的 OCI layout，追加一层后写出产物（不运行容器）。
 type fakeBuildKit struct {
-	mode string // ok / fail / block / modify / leak / entrypoint
-	// entries 非空时追加的层由这些 tar 条目组成（结构检查用例），否则是随机内容。
+	mode    string
 	entries []tarEntry
 
-	mu       sync.Mutex
-	specs    []docker.BuildSpec
-	cleaned  []string
-	dockerfi string
-	policy   []byte
-	// policyPath 是出站策略文件，构建期间读取以核对构建的规则。
+	mu         sync.Mutex
+	specs      []docker.BuildSpec
+	cleaned    []string
+	dockerfi   string
+	policy     []byte
 	policyPath string
 }
 
@@ -99,7 +96,7 @@ func (f *fakeBuildKit) RunBuild(ctx context.Context, spec docker.BuildSpec, log 
 		return err
 	}
 	if f.mode == "modify" {
-		base = empty.Image // 丢掉基础层
+		base = empty.Image
 	}
 	if f.mode == "entrypoint" {
 		cfg, _ := base.ConfigFile()
@@ -140,7 +137,6 @@ func (f *fakeBuildKit) ListBuilds(context.Context) ([]string, error) {
 	return []string{"cib_leftover"}, nil
 }
 
-// recorder 收集节点发出的消息。
 type recorder struct {
 	mu   sync.Mutex
 	msgs []*tunnelv1.AgentMessage
@@ -271,7 +267,6 @@ func TestBuildRunnerBuildsAndPublishes(t *testing.T) {
 	env := newBuildEnv(t, "leak")
 	m := buildMsg(t, env, "cib_ok", testSpec)
 	env.agent.HandleControl(context.Background(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_RunImageBuild{RunImageBuild: m}})
-	// 重复下发被忽略。
 	env.agent.HandleControl(context.Background(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_RunImageBuild{RunImageBuild: m}})
 	st := env.rec.final(t)
 	env.agent.Wait()
@@ -285,7 +280,6 @@ func TestBuildRunnerBuildsAndPublishes(t *testing.T) {
 	if strings.Join(phases, ",") != "building,scanning,publishing,built" {
 		t.Fatalf("phases: %v", phases)
 	}
-	// 产物在 staging 标签上，digest 与回报一致；只追加了一层。
 	tag, _ := name.NewTag(env.repo + ":" + domain.StagingTag("cib_ok"))
 	desc, err := remote.Head(tag)
 	if err != nil || desc.Digest.String() != st.GetImageDigest() {
@@ -298,7 +292,6 @@ func TestBuildRunnerBuildsAndPublishes(t *testing.T) {
 	if _, ok := env.auth.Load("Bearer " + testPushToken); !ok {
 		t.Fatal("publish must push with the build's push token")
 	}
-	// 构建上下文由同一个渲染函数生成；构建容器参数。
 	if len(env.kit.specs) != 1 {
 		t.Fatalf("builder runs: %d", len(env.kit.specs))
 	}
@@ -310,7 +303,6 @@ func TestBuildRunnerBuildsAndPublishes(t *testing.T) {
 	if !strings.Contains(env.kit.dockerfi, "FROM base") || !strings.Contains(env.kit.dockerfi, "'postgresql-client'") {
 		t.Fatalf("dockerfile: %s", env.kit.dockerfi)
 	}
-	// 出站：构建期间策略文件中有构建的固定地址与租户规则，结束后移除。
 	var pf egress.PolicyFile
 	if err := json.Unmarshal(env.kit.policy, &pf); err != nil || len(pf.Instances) != 1 || pf.Instances[0].InstanceID != "cib_ok" ||
 		pf.Instances[0].IP != netip.MustParseAddr("10.213.9.2") || len(pf.Policies["build:cib_ok"].Rules) == 0 {
@@ -320,7 +312,6 @@ func TestBuildRunnerBuildsAndPublishes(t *testing.T) {
 	if strings.Contains(string(after), "cib_ok") {
 		t.Fatalf("build egress entry must be removed: %s", after)
 	}
-	// 日志：各步骤都有输出，令牌被掩码。
 	logs, trunc := env.rec.logs()
 	for _, want := range []string{"[prepare] rendering", "[prepare] pulling base image", "RUN apt-get install", "[check] checking", "[smoke] running", "[scan] scanning", "[publish] pushed", "token=[redacted]"} {
 		if !strings.Contains(logs, want) {
@@ -330,7 +321,6 @@ func TestBuildRunnerBuildsAndPublishes(t *testing.T) {
 	if strings.Contains(logs, testPushToken) || trunc {
 		t.Fatalf("token leaked or truncated:\n%s", logs)
 	}
-	// 清理：构建容器与工作目录。
 	if len(env.kit.cleaned) != 1 || env.kit.cleaned[0] != "cib_ok" {
 		t.Fatalf("cleanup: %v", env.kit.cleaned)
 	}
@@ -340,7 +330,6 @@ func TestBuildRunnerBuildsAndPublishes(t *testing.T) {
 	if len(env.agent.activeBuilds()) != 0 {
 		t.Fatal("no active builds")
 	}
-	// 第二次构建复用基础镜像缓存。
 	env.rec.msgs = nil
 	m2 := buildMsg(t, env, "cib_ok2", testSpec)
 	env.agent.HandleControl(context.Background(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_RunImageBuild{RunImageBuild: m2}})
@@ -387,8 +376,6 @@ func TestBuildRunnerFailures(t *testing.T) {
 	}
 }
 
-// 构建命令因出站被拒失败时，状态消息提示检查出站规则；构建器自己没跑起来（拉取镜像失败等）是准备失败并带上原因，
-// 而不是笼统的内部错误。
 func TestBuildRunnerFailureMessages(t *testing.T) {
 	cases := []struct {
 		name, mode, code, want, notWant string
@@ -454,7 +441,6 @@ func (f *fakeBuildKit) specsLen() []docker.BuildSpec {
 	return append([]docker.BuildSpec(nil), f.specs...)
 }
 
-// Heartbeat0 返回心跳中的进行中构建（测试中 Provider 为空，不读取用量）。
 func (a *Agent) Heartbeat0() []string { return a.activeBuilds() }
 
 func TestBuildRunnerNotABuilder(t *testing.T) {
@@ -475,7 +461,7 @@ func TestBuildLogChunksAndTruncation(t *testing.T) {
 	rec := &recorder{}
 	a.SetSender(rec)
 	l := newBuildLog(a, "cib_l", "tnt_a", 100<<10, []string{"secret-value-123"})
-	line := strings.Repeat("é", 1000) + " secret-value-123\n" // 多字节字符，分块不能截断字符
+	line := strings.Repeat("é", 1000) + " secret-value-123\n"
 	for range 80 {
 		_, _ = l.Write([]byte(line))
 	}

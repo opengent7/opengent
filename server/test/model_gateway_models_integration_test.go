@@ -1,9 +1,5 @@
 //go:build integration
 
-// 模型网关的模型发现（`GET /model-gateway/providers/{id}/upstream-models`）：与连接测试一样经 Gateway 代换监听的内部端点
-// `/internal/model-gateway/models`（只接受控制面证书）执行，Gateway 在租户作用域内读取连接与凭据并调用插件的 models 能力；控制面
-// 只拿到模型的公开元数据与分类并写审计。覆盖：自有供应商（Anthropic Models API）与 CLIProxyAPI 外部连接成功、凭据错误（auth）、
-// 跨租户 404、成员 403、Gateway 不可达 UNAVAILABLE；凭据与上游的其他字段不进入响应、审计与日志。
 package test
 
 import (
@@ -72,7 +68,6 @@ func TestModelGatewayUpstreamModels(t *testing.T) {
 		map[string]any{"account_label": "a", "auth_kind": "api_key", "api_key": nativeKey}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusCreated, "")
 	accountID := r.str("id")
-	// 外部 connector 默认不对租户启用（插件目录），先由租户管理员启用。
 	enableGatewayPlugin(t, c, w.adminA, hA, "cliproxyapi")
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "cliproxyapi", "name": "cpa-models", "backend_version": "v8.0.36", "inference_base_url": "https://cpa.example.com",
@@ -85,7 +80,6 @@ func TestModelGatewayUpstreamModels(t *testing.T) {
 	}, bearer(w.super), hB)
 	expect(t, r, http.StatusCreated, "")
 	otherTenantID := r.str("id")
-	// 管理接口拒绝回环地址；测试把连接地址指向本机的假服务。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
 			w.tenantA, upstream.URL, nativeID); err != nil {
@@ -102,7 +96,6 @@ func TestModelGatewayUpstreamModels(t *testing.T) {
 		return c.do(http.MethodGet, "/model-gateway/providers/"+id+"/upstream-models", nil, bearer(token), h)
 	}
 
-	// Gateway 还没有启动：UNAVAILABLE。
 	expect(t, list(nativeID, w.adminA, hA), http.StatusServiceUnavailable, "UNAVAILABLE")
 
 	logs := &syncBuffer{}
@@ -151,28 +144,22 @@ func TestModelGatewayUpstreamModels(t *testing.T) {
 			}
 		}
 	}
-	// 1. 成功：自有供应商（第一个启用的账户，Anthropic Models API）与 CLIProxyAPI（推理 Key）。
 	check(nativeID, []string{"claude-sonnet-5", "claude-haiku-5"}, "")
 	if !strings.Contains(bodies[0], `"display_name":"Claude Sonnet 5"`) {
 		t.Fatalf("display name: %s", bodies[0])
 	}
 	check(cpaID, []string{"cpa-claude", "cpa-gpt"}, "")
-	// 2. 凭据错误：账户 Key 轮换为错误值后为 auth，items 为空；上游错误正文不回显。
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+nativeID+"/accounts/"+accountID,
 		map[string]any{"api_key": wrongKey}, bearer(w.adminA), hA), http.StatusOK, "")
 	check(nativeID, nil, "auth")
-	// 3. 跨租户：租户 A 的管理员看不到租户 B 的连接（404）；成员没有权限（403）。
 	expect(t, list(otherTenantID, w.adminA, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, list(nativeID, w.memberA, hA), http.StatusForbidden, "PERMISSION_DENIED")
-	// 结果不写入模型目录。
 	r = c.do(http.MethodGet, "/model-gateway/providers/"+nativeID+"/models", nil, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
 	if items, _ := r.body["items"].([]any); len(items) != 0 {
 		t.Fatalf("discovery wrote the catalog: %s", r.raw())
 	}
 
-	// 4. 审计：每次完成的读取一条成功的 listModelGatewayProviderUpstreamModels（只有数量、是否截断与分类），没有凭据、模型 ID 与
-	// 上游信息。
 	auditTx, err := db.DB().BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +203,6 @@ func TestModelGatewayUpstreamModels(t *testing.T) {
 		}
 	}
 
-	// 5. Gateway 停止后：UNAVAILABLE。
 	stop()
 	stopped = true
 	expect(t, list(nativeID, w.adminA, hA), http.StatusServiceUnavailable, "UNAVAILABLE")

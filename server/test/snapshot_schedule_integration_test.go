@@ -1,7 +1,5 @@
 //go:build integration
 
-// 定时快照（M5 P1，需求文档 §5.3.7）：按生命周期策略的间隔创建 scheduled 快照；没有新的访问不重复；运行中的实例空闲才快照；
-// 超出保留份数时删除最旧的定时快照，手动快照不受影响；项目管理员不能设置这两个字段。
 package test
 
 import (
@@ -87,7 +85,6 @@ func TestScheduledSnapshots(t *testing.T) {
 		}
 	}
 
-	// 关闭时不快照；项目管理员不能设置定时快照字段，租户管理员可以。
 	sweep(start.Add(48 * time.Hour))
 	if n := count("scheduled", ""); n != 0 {
 		t.Fatalf("scheduled snapshots are off by default: %d", n)
@@ -100,11 +97,9 @@ func TestScheduledSnapshots(t *testing.T) {
 		t.Fatalf("effective policy: %v", e.body)
 	}
 
-	// 手动快照不计入保留份数，也不会被删除。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":snapshot", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	waitIdle()
 
-	// 运行中、刚被访问的实例不快照；空闲 30 分钟后快照。
 	t1 := start.Add(25 * time.Hour)
 	setActive(t1.Add(-10 * time.Minute))
 	sweep(t1)
@@ -121,14 +116,12 @@ func TestScheduledSnapshots(t *testing.T) {
 		t.Fatal("scheduled snapshots must be audited")
 	}
 
-	// 没有新的访问（最近访问早于快照）：不重复快照。
 	setActive(start)
 	sweep(t1.Add(48 * time.Hour))
 	if n := count("scheduled", ""); n != 1 {
 		t.Fatalf("an unchanged instance must not be snapshotted again: %v", snapshots())
 	}
 
-	// 再快照两次（每次之前都有访问），第三份完成后按保留 2 份删除最旧的定时快照。
 	for i, at := range []time.Time{start.Add(30 * 24 * time.Hour), start.Add(40 * 24 * time.Hour)} {
 		setActive(time.Now().Add(time.Hour))
 		sweep(at)

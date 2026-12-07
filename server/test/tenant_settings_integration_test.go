@@ -1,6 +1,5 @@
 //go:build integration
 
-// 租户设置（M1b 任务 G6）：品牌、品牌素材、安全策略。
 package test
 
 import (
@@ -19,7 +18,6 @@ func TestTenantBranding(t *testing.T) {
 	w := setupWorld(t, c)
 	base := "/tenants/" + w.slugA
 
-	// 未设置时品牌为空、安全策略为默认值。
 	r := c.do(http.MethodGet, base, nil, bearer(w.memberA))
 	expect(t, r, http.StatusOK, "")
 	if b := r.body["branding"].(map[string]any); len(b) != 0 {
@@ -29,7 +27,6 @@ func TestTenantBranding(t *testing.T) {
 		t.Fatalf("default security policy: %v", p)
 	}
 
-	// 上传素材：租户管理员；成员 403；其他租户 404；SVG 与类型不符 400。
 	png := map[string]any{"content_type": "image/png", "data": tinyPNGBase64}
 	r = c.do(http.MethodPost, base+"/brand-assets", png, bearer(w.adminA))
 	expect(t, r, http.StatusCreated, "")
@@ -51,7 +48,6 @@ func TestTenantBranding(t *testing.T) {
 	expect(t, c.do(http.MethodPost, base+"/brand-assets", map[string]any{"content_type": "image/png", "data": huge}, bearer(w.adminA)),
 		http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE")
 
-	// 素材公开读取，不可变缓存，禁止嗅探。
 	rec := httptest.NewRecorder()
 	c.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, assetURL, nil))
 	resp := rec.Result()
@@ -63,7 +59,6 @@ func TestTenantBranding(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/brand-assets/ast_missing", nil), http.StatusNotFound, "NOT_FOUND")
 
-	// 设置品牌：租户管理员；主色规范为小写；只能引用本租户的素材。
 	r = c.do(http.MethodPut, base+"/branding", map[string]any{
 		"display_name": " Acme Dev ", "primary_color": "#4F46E5", "logo_light_asset_id": assetID,
 	}, bearer(w.adminA))
@@ -91,7 +86,6 @@ func TestTenantSecurityPolicy(t *testing.T) {
 	if p := r.body["security_policy"].(map[string]any); p["allow_member_capabilities"] != false {
 		t.Fatalf("policy: %v", p)
 	}
-	// 默认规格都是 standard（允许 Docker），提高最低等级被拒绝并列出这些规格。
 	r = c.do(http.MethodPut, base, map[string]any{"min_sandbox_level": "gvisor", "allow_member_capabilities": true}, bearer(w.adminA))
 	expect(t, r, http.StatusConflict, "INVALID_STATE")
 	if cls, _ := r.body["error"].(map[string]any)["details"].(map[string]any)["instance_classes"].([]any); len(cls) != 3 {
@@ -112,7 +106,6 @@ func TestTenantSecurityPolicy(t *testing.T) {
 	}
 }
 
-// 用户偏好（需求文档 §10.4）：只修改本人资料，因此没有 403 / 跨租户场景；未认证 401。
 func TestUpdateMe(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -139,7 +132,6 @@ func TestUpdateMe(t *testing.T) {
 		t.Fatal("response must include tenants like GET /me")
 	}
 
-	// 偏好按项合并；只改姓名时不更新偏好时间；空字符串清除语言。
 	r = c.do(http.MethodPatch, "/me", map[string]any{"preferences": map[string]any{"color_theme": "green"}}, bearer(w.memberA))
 	expect(t, r, http.StatusOK, "")
 	if p := r.body["user"].(map[string]any)["preferences"].(map[string]any); p["theme"] != "dark" || p["color_theme"] != "green" {

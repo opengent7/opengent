@@ -83,7 +83,6 @@ it("shows the last sync and the upstream models missing from the catalog", async
   const list = screen.getByRole("list", { name: "上游有、目录中没有的模型" });
   expect(within(list).getAllByRole("listitem")).toHaveLength(2);
   expect(within(list).getByText("Claude Opus 5 · 上下文 200,000")).toBeInTheDocument();
-  // 一键带入"添加模型"对话框（不直接写目录）。
   await user.click(screen.getByRole("button", { name: "添加 claude-opus-5 到模型目录" }));
   expect(onAdd).toHaveBeenCalledWith(STATE.addable[0]);
 });

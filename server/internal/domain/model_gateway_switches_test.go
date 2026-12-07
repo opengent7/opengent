@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// TestModelKeySwitchesParse: stored policies without the keys read the defaults (all_members, 20); both values of
-// the issuers switch round-trip; an unknown value reads as the stricter project_admins and an out-of-range limit
-// as the default (lenient reads, D-084).
 func TestModelKeySwitchesParse(t *testing.T) {
 	for raw, want := range map[string]ModelKeySwitches{
 		``:   DefaultModelKeySwitches(),
@@ -54,7 +51,6 @@ func TestModelKeySwitchesValidate(t *testing.T) {
 	}
 }
 
-// TestCanIssueModelKey covers the issuers switch for every issuer kind and the project override.
 func TestCanIssueModelKey(t *testing.T) {
 	member := ModelKeyIssuer{ProjectRole: "project_member"}
 	padmin := ModelKeyIssuer{ProjectRole: "project_admin"}
@@ -96,8 +92,6 @@ func TestCanIssueModelKey(t *testing.T) {
 	}
 }
 
-// TestModelGatewaySettings: '{}' and missing keys are the defaults (everything off, rounding up); both values of
-// every switch round-trip; unknown keys are ignored and an unknown rounding reads as up; input is validated.
 func TestModelGatewaySettings(t *testing.T) {
 	def := DefaultModelGatewaySettings()
 	if def != (ModelGatewaySettings{EffortRounding: EffortRoundUp}) {
@@ -152,9 +146,6 @@ func TestEffectiveEffortRounding(t *testing.T) {
 	}
 }
 
-// TestGatewayPluginTenantDefault: the platform's per-plugin default replaces the built-in one for tenants that
-// never set the plugin (both values), a tenant's own setting still wins, and a digest mismatch makes the
-// plugin unavailable to every tenant ahead of the platform's deny.
 func TestGatewayPluginTenantDefault(t *testing.T) {
 	for _, tc := range []struct {
 		state     GatewayPluginState
@@ -183,8 +174,6 @@ func TestGatewayPluginTenantDefault(t *testing.T) {
 	}
 }
 
-// TestCanLoosenModelKeyIssuers（第 151、157 项）：租户管理员总是可以；租户策略不是 project_admins 时设为 all_members 不算放宽；
-// 租户策略为 project_admins 时项目管理员只有在开关开启后可以（默认关闭）。不认识的租户取值按 project_admins。
 func TestCanLoosenModelKeyIssuers(t *testing.T) {
 	for _, tc := range []struct {
 		issuers     string
@@ -207,8 +196,6 @@ func TestCanLoosenModelKeyIssuers(t *testing.T) {
 	}
 }
 
-// TestModelContinuationSwitches（第 191 项）：缺少或不认识的取值读作更严的 reject（默认）；两个取值都能保存与读取；API 输入只接受
-// reject / ignore（空为默认值）。
 func TestModelContinuationSwitches(t *testing.T) {
 	for raw, ignore := range map[string]bool{
 		``: false, `{}`: false, `{"continuation_model_mismatch":"reject"}`: false, `{"continuation_model_mismatch":"ignore"}`: true,
@@ -233,7 +220,6 @@ func TestModelContinuationSwitches(t *testing.T) {
 	}
 }
 
-// TestSingleUpstreamAccountPlugin（第 195 项）：只有 New API 与 Sub2API 把 previous_response_id 原样转给上游。
 func TestSingleUpstreamAccountPlugin(t *testing.T) {
 	for key, want := range map[string]bool{
 		GatewayPluginNewAPI: true, GatewayPluginSub2API: true, GatewayPluginCLIProxyAPI: false, GatewayPluginOpenGent: false, "": false,

@@ -95,7 +95,6 @@ func TestPaginateLLMRows(t *testing.T) {
 	}
 }
 
-// TestUsageMetricsAdd：报表合计包含自定义镜像的构建耗时与镜像存储（第 82 项），未知指标忽略。
 func TestUsageMetricsAdd(t *testing.T) {
 	var m UsageMetrics
 	for _, r := range []struct {

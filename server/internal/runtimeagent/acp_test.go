@@ -103,14 +103,12 @@ func TestExpandACPAgents(t *testing.T) {
 					cfg["commandPath"] != "/opt/opengent/bin/qwen" || cfg["authMethodId"] != "openai" {
 					t.Fatalf("qwen instance: %+v", q)
 				}
-				// Qwen Code 只能用经 OPENAI_MODEL 指定的第一个模型，customModels 是它在 ACP 中的模型 ID。
 				if models := cfg["customModels"].([]any); len(models) != 1 || models[0] != "$runtime|openai|qwen3-coder-plus(openai)" {
 					t.Fatalf("customModels must be Qwen Code's ACP id of the first model: %v", models)
 				}
 				if ex.Env["OPENGENT_QWEN_API_KEY"] != "og-ph-1" || ex.Env["OPENGENT_QWEN_BASE_URL"] != "http://127.0.0.1:7447/p/mp_o" {
 					t.Fatalf("qwen env: %v", ex.Env)
 				}
-				// Codex 的条目保持原样（没有 enabled 等新字段）。
 				if _, ok := s.ProviderInstances["codex"]["enabled"]; ok {
 					t.Fatal("builtin entries must keep their shape")
 				}
@@ -119,7 +117,6 @@ func TestExpandACPAgents(t *testing.T) {
 	}
 }
 
-// acpInit 模拟 og-init 的 install_acp 与 start_runtime。
 type acpInit struct {
 	mu       sync.Mutex
 	results  []oginit.ACPInstallResult
@@ -205,7 +202,6 @@ func TestPutConfigInstallsACPAgents(t *testing.T) {
 					t.Fatalf("install env must only carry the proxy: %v", in.Env)
 				}
 			}
-			// 启动请求总是发出（失败不阻止实例启动）；只有安装成功的 Agent 写入 T3 设置。
 			if tc.init.start == nil {
 				t.Fatal("the runtime must start even when the install fails")
 			}
@@ -227,9 +223,6 @@ func TestPutConfigInstallsACPAgents(t *testing.T) {
 	}
 }
 
-// TestPutConfigBaselineEntropyFailureDoesNotInstallACPOrPublishStatus 验证 PUT /v1/config 在基线随机盐熵源失败时
-// 必须在调用 OpInstallACP 与发布新 ACP / Agent 制品状态前 fail closed 返回 500，且在 OpStartRuntime 被拒绝或判定 stale 时
-// 也不得覆写既有 GET /v1/status 报告的已接受状态（D-126 P3 回归）。
 func TestPutConfigBaselineEntropyFailureDoesNotInstallACPOrPublishStatus(t *testing.T) {
 	openai := adapter.ModelProvider{Type: "openai", APIKey: "sk-direct", BaseURL: "https://llm.example.com/v1", Models: []adapter.Model{{Slug: "qwen3-coder-plus"}}}
 	init := &acpInit{results: []oginit.ACPInstallResult{{Key: "qwen-code", Version: "0.25.3", OK: true}}}
@@ -278,7 +271,6 @@ func TestPutConfigBaselineEntropyFailureDoesNotInstallACPOrPublishStatus(t *test
 		t.Fatalf("GET /v1/status agent packages mutated on entropy failure: %+v", st.AgentPackages)
 	}
 
-	// 恢复熵源，验证 OpStartRuntime 返回 Stale=true 时也不得发布未接受的 ACP / 制品状态。
 	baselineRandReader = origRand
 	staleInit := &staleStartACPInit{acpInit: &acpInit{results: []oginit.ACPInstallResult{{Key: "qwen-code", Version: "0.25.3", OK: true}}}}
 	agent.cfg.Init = staleInit

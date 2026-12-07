@@ -48,7 +48,6 @@ it("saves who may choose the platform entry and the renewal mode", async () => {
   const user = userEvent.setup();
   setup();
   expect(await screen.findByText("公网中继")).toBeVisible();
-  // 自动续期且没有申请时不显示申请列表。
   expect(screen.queryByText("中继证书续期申请")).toBeNull();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.click(screen.getByRole("combobox", { name: "谁可以选择平台入口" }));

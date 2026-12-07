@@ -12,14 +12,11 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// Servers 是探测测试用的本地对端：HTTP 应答、TLS 握手、只接受连接不应答（模拟"被拒绝的连接也会先握手"的平台）、
-// 有答案与无答案的 DNS 解析器。
 type Servers struct {
 	HTTP, TLS, Silent, Closed int
 	DNSAnswer, DNSNXDomain    int
 }
 
-// StartServers 启动本地对端（测试结束时关闭）。
 func StartServers(t *testing.T) Servers {
 	t.Helper()
 	port := func(addr string) int {

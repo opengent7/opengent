@@ -32,7 +32,6 @@ func TestInitGeneratesThenReusesKey(t *testing.T) {
 	if strings.Contains(out.String(), "PRIVATE KEY") || strings.Contains(errOut.String(), "PRIVATE KEY") {
 		t.Fatal("the private key must never be printed")
 	}
-	// 控制面签发后，证书的 SPKI 指纹与 init 输出的一致。
 	ca, _, _, err := pki.GenerateCA("test", clocktest.New(time.Now()))
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +44,6 @@ func TestInitGeneratesThenReusesKey(t *testing.T) {
 		t.Fatalf("stderr: %q", errOut.String())
 	}
 
-	// 再次运行复用私钥，指纹不变。
 	csrFile := filepath.Join(dir, "hk-1.csr")
 	var errOut2 bytes.Buffer
 	if err := runInit("hk-1", keyFile, csrFile, &bytes.Buffer{}, &errOut2); err != nil {

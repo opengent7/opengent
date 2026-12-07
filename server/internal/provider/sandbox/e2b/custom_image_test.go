@@ -20,8 +20,6 @@ func robot() *provider.RegistryAuth {
 	}
 }
 
-// 自定义镜像（M7-8）：E2B 的模板构建请求带 fromImageRegistry（type registry），每个"构建 × 规格"一个模板；构建被回收后
-// 删除模板，仍有沙箱由它创建时不删除。
 func TestCustomImageTemplateCarriesRegistryCredentials(t *testing.T) {
 	f, d, tgt, rec := setup(t)
 	ctx := context.Background()
@@ -39,11 +37,9 @@ func TestCustomImageTemplateCarriesRegistryCredentials(t *testing.T) {
 		assert.NotContains(t, c, "fromImageRegistry", "credentials only go to the template build")
 	}
 
-	// 标准镜像（Runtime）不带凭据。
 	require.NoError(t, d.Prepare(ctx, tgt, "registry.example.com/opengent/runtime:1.2.3", req.Resources))
 	assert.NotContains(t, f.buildStarts[len(f.buildStarts)-1], "fromImageRegistry")
 
-	// 回收：沙箱仍在（运行或暂停）时不删除。
 	require.ErrorIs(t, d.RemoveTemplate(ctx, tgt, tpl), sandbox.ErrTemplateInUse)
 	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}))
 	require.NoError(t, d.RemoveTemplate(ctx, tgt, tpl))
@@ -61,7 +57,6 @@ func TestCustomImageTemplateFailureIsAnImagePrepareError(t *testing.T) {
 	assert.True(t, strings.HasPrefix(err.Error(), provider.CodeImagePrepareFailed+":"), err.Error())
 }
 
-// CubeSandbox 的模板接口用 registryUsername / registryPassword（v0.7.3 起）。
 func TestCubeSandboxCustomImageTemplateCarriesRegistryCredentials(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	f.cube = true

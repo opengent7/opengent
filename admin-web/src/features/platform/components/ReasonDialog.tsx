@@ -25,7 +25,6 @@ type ReasonDialogProps = {
   maxLength?: number;
 };
 
-/** 需要填写原因的破坏性操作（拉黑版本等，原因会记录并展示给租户）。 */
 export function ReasonDialog({
   title,
   description,

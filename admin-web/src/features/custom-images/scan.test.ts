@@ -31,7 +31,6 @@ const vuln = (over: Partial<Vulnerability>): Vulnerability => ({
 });
 
 describe("thresholdAllowed", () => {
-  // 下限 → 允许的租户阈值（越往左越严格）。
   it.each([
     ["CRITICAL", ["LOW", "MEDIUM", "HIGH", "CRITICAL"]],
     ["HIGH", ["LOW", "MEDIUM", "HIGH"]],
@@ -117,7 +116,6 @@ describe("rescanAllowed", () => {
     ["built", "pending", "img", true],
     ["rejected", "blocked", "img", true],
     ["rejected", "failed", "img", true],
-    // 结构检查拒绝的构建没有可扫描的产物。
     ["rejected", "pending", "img", false],
     ["succeeded", "passed", "", false],
     ["pruned", "passed", "img", false],
@@ -264,7 +262,6 @@ describe("revisionTargets", () => {
         b({ id: "b4", runtime_version_id: "rtv_2" }),
         b({ id: "b3", runtime_version_id: "rtv_1", platform: "linux/arm64", status: "failed" }),
         b({ id: "b2", runtime_version_id: "rtv_1" }),
-        // 不是已发布的 Runtime 版本，或不是该修订。
         b({ id: "b1", runtime_version_id: "rtv_9" }),
         b({ id: "b0", revision: 2, runtime_version_id: "rtv_3" }),
       ],
@@ -275,7 +272,6 @@ describe("revisionTargets", () => {
       targets.map((x) => [x.runtime, x.platform, x.latest?.id, x.succeeded?.id, x.isDefault]),
     ).toEqual([
       ["rt-1.10.0", "linux/amd64", "b5", "b4", true],
-      // 版本号按数字比较：1.10.1 在 1.9.0 之前。
       ["rt-1.10.1", undefined, undefined, undefined, false],
       ["rt-1.9.0", "linux/amd64", "b2", "b2", false],
       ["rt-1.9.0", "linux/arm64", "b3", undefined, false],

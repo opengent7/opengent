@@ -6,12 +6,10 @@ import (
 )
 
 func TestBuildConfig(t *testing.T) {
-	// Docker 节点：策略文件、固定代理地址、直接监听。
 	cfg, err := buildConfig("/etc/opengent-egress/policy.json", "", "0.0.0.0", "172.30.0.2", "80,443", 3128, 53, "", 5*time.Second)
 	if err != nil || cfg.ProxyIP.String() != "172.30.0.2" || len(cfg.ListenPorts) != 0 {
 		t.Fatalf("docker config: %+v %v", cfg, err)
 	}
-	// K8s DaemonSet：策略 ConfigMap、Service 地址、映射到非特权端口。
 	cfg, err = buildConfig("", "opengent-system/opengent-egress-policy", "0.0.0.0", "service:opengent-system/opengent-egress",
 		"80=8080,443=8443", 3128, 5353, "", 5*time.Second)
 	if err != nil {

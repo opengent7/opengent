@@ -1,9 +1,5 @@
 //go:build integration
 
-// 外部连接的管理通道（plan-model-gateway-plugins.md §6.1.1，PR E.2：框架与 inference 级别）：连接的有效能力、经 Gateway 内部端点
-// `/internal/model-gateway/manage` 读取后端上报的额度 / 用量 / 倍率（New API、Sub2API 的假后端）；能力不可用时不调用 Gateway；
-// 成员 403、跨租户 404；审计只有能力、分类与数量；读取结果不进入 OpenGent 账本；后端的敏感字段与凭据不进入响应、审计、Gateway 日志与
-// 数据库。另覆盖管理凭据的解析：只有 ModelManagementCredential 解密 backend_management 用途的密钥，推理路径的 ModelCredential 拿不到它。
 package test
 
 import (
@@ -31,8 +27,7 @@ import (
 
 func TestModelGatewayManagementReads(t *testing.T) {
 	ctx := context.Background()
-	// other tests in the shared database audit catalog entries of the same public model names: only entries this
-	// test adds count
+	// 共享库中其他测试也会审计同名公共模型，只比较本测试增量。
 	auditBaseline := map[string]int{}
 	for _, s := range []string{"claude-sonnet-5", "37.5"} {
 		auditBaseline[s] = auditParamsContaining(t, s)
@@ -91,7 +86,6 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	}, bearer(w.super), hB)
 	expect(t, r, http.StatusCreated, "")
 	otherTenantID := r.str("id")
-	// the management API refuses loopback addresses; point the connections at the local fakes
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		for id, u := range map[string]string{napiID: napi.URL + "/v1", s2aID: s2a.URL} {
 			if _, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET inference_base_url = $3 WHERE tenant_id = $1 AND id = $2`, w.tenantA, id, u); err != nil {
@@ -103,7 +97,6 @@ func TestModelGatewayManagementReads(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. capabilities: control-plane data only (no Gateway needed)
 	r = c.do(http.MethodGet, "/model-gateway/providers/"+s2aID+"/capabilities", nil, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
 	caps := map[string]map[string]any{}
@@ -111,7 +104,6 @@ func TestModelGatewayManagementReads(t *testing.T) {
 		m := it.(map[string]any)
 		caps[m["capability"].(string)] = m
 	}
-	// the dedicated-tier capabilities are implemented (PR E.5) but the connection has no dedicated scope
 	if r.str("plugin_version") != "1.2.2" || len(caps) != 12 || caps["quota.read"]["status"] != "supported" || caps["quota.read"]["tier"] != "inference" ||
 		caps["usage.read"]["status"] != "supported" || caps["pricing.read"]["status"] != "supported" ||
 		caps["accounts.read"]["reason"] != "tier_unavailable" || caps["accounts.read"]["tier"] != "dedicated" ||
@@ -131,11 +123,9 @@ func TestModelGatewayManagementReads(t *testing.T) {
 		t.Helper()
 		return c.do(http.MethodGet, "/model-gateway/providers/"+id+"/"+path, nil, bearer(w.adminA), hA)
 	}
-	// 2. a supported read needs the Gateway: UNAVAILABLE before it runs; an unsupported one answers without it
 	expect(t, read(s2aID, "external-quota"), http.StatusServiceUnavailable, "UNAVAILABLE")
 	r = read(cpaID, "external-quota")
 	expect(t, r, http.StatusOK, "")
-	// CLIProxyAPI's quota is dedicated-tier (PR E.5); the connection has no management connection at all
 	if r.body["ok"] != false || r.str("error_class") != "management_not_configured" {
 		t.Fatalf("cliproxyapi quota %s", r.raw())
 	}
@@ -191,8 +181,6 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	if r.body["ok"] != true || !strings.Contains(r.raw(), `"kind":"effective"`) {
 		t.Fatalf("sub2api pricing %s", r.raw())
 	}
-	// New API usage, pricing and routes need the self tier, which this connection (management scope none) lacks:
-	// isolation_required without a Gateway call
 	before := len(napi.Requests())
 	for _, p := range []string{"external-usage", "external-pricing", "external-routes"} {
 		r = read(napiID, p)
@@ -204,7 +192,6 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	if len(napi.Requests()) != before {
 		t.Fatal("an unsupported read reached New API")
 	}
-	// the backend rejects the key: management_forbidden, then the breaker holds until the key changes
 	s2a.FailManagement(sub2apitest.UsagePath, http.StatusUnauthorized)
 	r = read(s2aID, "external-quota")
 	if r.str("error_class") != "management_forbidden" {
@@ -214,13 +201,11 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	if r = read(s2aID, "external-quota"); r.str("error_class") != "management_forbidden" {
 		t.Fatalf("breaker %s", r.raw())
 	}
-	// role and tenant checks
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+s2aID+"/external-quota", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+s2aID+"/external-quota", nil, bearer(w.memberB), hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, read(otherTenantID, "external-quota"), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+s2aID+"/external-pricing", nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 
-	// 3. the backends saw only allowlisted management calls; New API's PAT was never used
 	for _, req := range napi.ManagementRequests() {
 		if req.Method != http.MethodGet || req.Path != newapitest.TokenUsagePath || strings.Contains(req.Authorization, napiMgmt) {
 			t.Fatalf("New API saw %+v", req)
@@ -234,11 +219,9 @@ func TestModelGatewayManagementReads(t *testing.T) {
 			t.Fatalf("Sub2API saw an admin key: %+v", req)
 		}
 	}
-	// 4. never in the ledger
 	if after := llmLedgerRows(t, w.tenantA); after != ledgerBefore {
 		t.Fatalf("ledger rows %d → %d", ledgerBefore, after)
 	}
-	// 5. audit: one entry per completed read, capability and class only; nothing sensitive in responses, audit, logs or the database
 	var audited int
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND result = 'success' AND action IN
@@ -264,7 +247,6 @@ func TestModelGatewayManagementReads(t *testing.T) {
 		t.Fatalf("a backend marker reached %d database rows", n)
 	}
 
-	// 6. the management credential resolver: only ModelManagementCredential opens the backend_management secret
 	key, _ := secret.ParseMasterKey(masterKey)
 	box, err := secret.New(key)
 	if err != nil {
@@ -285,7 +267,6 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	if _, err := creds.ModelManagementCredential(ctx, w.tenantB, napiID); err != gateway.ErrManagementNotConfigured {
 		t.Fatalf("other tenant: %v", err)
 	}
-	// a connection whose inference slot pointed at the management secret would still not hand it to /m/
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET status = 'disabled' WHERE tenant_id = $1 AND id = $2`, w.tenantA, napiID)
 		return err
@@ -297,7 +278,6 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	}
 }
 
-// llmLedgerRows counts the tenant's LLM ledger rows (events, attempts, hourly rollups).
 func llmLedgerRows(t *testing.T, tenantID string) int {
 	t.Helper()
 	ctx := context.Background()
@@ -311,8 +291,6 @@ func llmLedgerRows(t *testing.T, tenantID string) int {
 	return n
 }
 
-// databaseRowsContaining counts the tenant's model gateway rows (connections, catalog) and audit entries whose
-// text contains s.
 func databaseRowsContaining(t *testing.T, tenantID, s string) int {
 	t.Helper()
 	ctx := context.Background()

@@ -18,29 +18,23 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 )
 
-// Activity 是实例内的活跃度（需求文档 §5.3.1 条件 2、3、4），由控制面在判定空闲前查询。
 type Activity struct {
-	// Known 为 false 表示无法读取 T3 编排状态或 /proc 活跃进程；控制面按"活跃"处理，避免误休眠。
-	Known bool `json:"known"`
-	// ActiveRuns 是进行中的 Agent 回合数（含准备、等待中的回合）。
-	ActiveRuns int `json:"active_runs"`
-	// PendingApprovalSince 是最早一个待用户处理的权限确认的创建时间；没有时为空。
+	// false 表示探测失败，控制面按活跃处理以防误休眠。
+	Known                bool       `json:"known"`
+	ActiveRuns           int        `json:"active_runs"`
 	PendingApprovalSince *time.Time `json:"pending_approval_since,omitempty"`
-	// TerminalProcesses 是终端中运行的前台进程数（不含交互式 shell 本身）。
-	TerminalProcesses int `json:"terminal_processes"`
-	// IDEConnections 是经转发端口（端口预览）连到实例内 code-server 的连接数（M6 C17）；旧版 Runtime Agent 不报告。
-	IDEConnections int `json:"ide_connections,omitempty"`
-	// NextScheduledRunAt 是 T3 定时任务的最早下次运行时间（M6 J）；没有或读取失败时为空，不影响 Known。
+	TerminalProcesses    int        `json:"terminal_processes"`
+	IDEConnections       int        `json:"ide_connections,omitempty"`
+	// 缺失或读取失败时为 nil，不影响 Known。
 	NextScheduledRunAt *time.Time `json:"next_scheduled_run_at,omitempty"`
 }
 
-// orchestrationProtocolHeader 与版本来自 T3 的 contracts（ORCHESTRATION_PROTOCOL_HEADER / _VERSION_TEXT）。
+// 须与 t3code contracts ORCHESTRATION_PROTOCOL_HEADER / _VERSION_TEXT 一致。
 const (
 	orchestrationProtocolHeader  = "x-t3-orchestration-protocol"
 	orchestrationProtocolVersion = "2"
 )
 
-// shellSnapshot 是 T3 `GET /api/orchestration/shell` 响应中判定活跃度所需的字段。
 type shellSnapshot struct {
 	Threads []struct {
 		ActiveRunID           *string `json:"activeRunId"`
@@ -50,7 +44,6 @@ type shellSnapshot struct {
 	} `json:"threads"`
 }
 
-// activityReader 读取 T3 编排状态与终端前台进程。读取编排状态使用只读会话（og-init 签发，失效时重新签发）。
 type activityReader struct {
 	init        InitClient
 	runtimeAddr string
@@ -62,7 +55,6 @@ type activityReader struct {
 	token string
 }
 
-// interactiveShells 是终端中视为"空闲"的前台进程：只有提示符的交互式 shell。
 var interactiveShells = map[string]bool{
 	"bash": true, "sh": true, "zsh": true, "fish": true, "dash": true, "login": true, "tmux": true, "screen": true,
 }
@@ -78,7 +70,6 @@ func (r *activityReader) read(ctx context.Context) Activity {
 	if procErr != nil {
 		out.Known = false
 	}
-	// 定时任务由 T3 自己执行；平台只需要知道下一次时间，以便到期前唤醒休眠的实例。旧版 og-init 不认识该操作时忽略。
 	if resp, err := r.init.Do(ctx, oginit.Request{Op: oginit.OpNextScheduledRun}); err == nil && resp.OK {
 		out.NextScheduledRunAt = resp.NextScheduledRun
 	}
@@ -146,8 +137,6 @@ func (r *activityReader) readerToken(ctx context.Context, renew bool) (string, e
 	return r.token, nil
 }
 
-// terminalProcesses 统计 agent 用户在伪终端上的前台进程（不含交互式 shell）：终端中正在运行的命令
-// （编译、测试、服务进程）使实例保持活跃（需求文档 §5.3.1 条件 4）。
 func (r *activityReader) terminalProcesses() (int, error) {
 	entries, err := os.ReadDir(r.procRoot)
 	if err != nil {
@@ -190,7 +179,6 @@ func (r *activityReader) terminalProcesses() (int, error) {
 	return n, nil
 }
 
-// procStat 解析 /proc/<pid>/stat：comm、tty_nr、pgrp 与 tpgid（前台进程组）。
 func procStat(dir string) (comm string, ttyNr, pgrp, tpgid int, ok bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, "stat")) //nolint:gosec // /proc 下的固定文件
 	if err != nil {
@@ -213,7 +201,6 @@ func procStat(dir string) (comm string, ttyNr, pgrp, tpgid int, ok bool) {
 	return comm, ttyNr, pgrp, tpgid, true
 }
 
-// procUID 返回进程的真实 uid；读取失败时返回 -1。
 func procUID(dir string) int {
 	f, err := os.Open(filepath.Join(dir, "status")) //nolint:gosec // /proc 下的固定文件
 	if err != nil {

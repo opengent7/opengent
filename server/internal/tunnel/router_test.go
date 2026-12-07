@@ -15,7 +15,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// replica 是一个 Gateway 副本：Hub、NodeControlService 与 Router，与其他副本共用归属表。
 type replica struct {
 	hub     *Hub
 	router  *Router
@@ -61,7 +60,6 @@ func (p *platform) startReplica(owners OwnerStore) *replica {
 	return r
 }
 
-// runAgent 连接到指定副本，返回停止函数。
 func (p *platform) runAgent(e *Enrollment, hubAddr string, dial Dialer) (controls, func()) {
 	p.t.Helper()
 	ctl := make(controls, 16)
@@ -137,7 +135,6 @@ func TestRouterReachesNodesOnAnotherReplica(t *testing.T) {
 	})
 
 	t.Run("forwarded requests are never forwarded again", func(t *testing.T) {
-		// 其他副本转发来的请求（带转发标记）只在本地 Hub 处理：节点不在 B 上就返回离线，不会再转发出去。
 		fwd := metadata.NewIncomingContext(ctx, metadata.Pairs(forwardedKey, "1"))
 		if err := b.router.Send(markForwarded(fwd), e.NodeID, stop); !errors.Is(err, ErrNodeOffline) {
 			t.Fatalf("forwarded request handled remotely: %v", err)
@@ -150,7 +147,7 @@ func TestRouterReachesNodesOnAnotherReplica(t *testing.T) {
 	t.Run("the record follows the node to another replica", func(t *testing.T) {
 		stopAgent()
 		waitFor(t, p.rec.gone, "disconnect from A")
-		waitOwner(t, owners, e.NodeID, "") // A 删除了自己写入的记录
+		waitOwner(t, owners, e.NodeID, "")
 		ctl2, _ := p.runAgent(e, b.hubAddr, dial)
 		waitFor(t, p.rec.connected, "connect to replica B")
 		waitOwner(t, owners, e.NodeID, b.ctlAddr)
@@ -181,10 +178,8 @@ func TestOwnerRecordIsRenewedAndRestored(t *testing.T) {
 	p.runAgent(e, a.hubAddr, nil)
 	waitFor(t, p.rec.connected, "connect")
 	waitOwner(t, owners, e.NodeID, a.ctlAddr)
-	// 续期：超过一个有效期后记录仍在。
 	time.Sleep(4 * time.Second)
 	waitOwner(t, owners, e.NodeID, a.ctlAddr)
-	// 记录丢失（例如 Redis 重启）后，下一次续期时重新写入。
 	if ok, _ := owners.CompareAndDelete(context.Background(), ownerKey(e.NodeID), a.ctlAddr); !ok {
 		t.Fatal("delete record")
 	}

@@ -26,11 +26,9 @@ type ProjectDetailPageProps = {
   tenant: string;
   projectId: string;
   tab: ProjectTab;
-  /** 实例标签页的筛选（与实例页相同的 URL 参数）。 */
   instanceFilters: InstanceFilters;
 };
 
-/** 项目详情（需求文档 §10.2.15）：概要与设置、成员、可用机器、实例、配额、生命周期策略、项目级密钥、出站规则与申请、Skill / MCP / 插件、镜像。 */
 export function ProjectDetailPage({
   tenant,
   projectId,

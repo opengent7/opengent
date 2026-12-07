@@ -6,8 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 )
 
-// TestAgentProxyFollowsEgressMode：egress=platform（M7-6）时 Agent 进程不设代理、出站入口只保留 CONNECT；对象存储仍经
-// 隧道的 CONNECT 入口。其余情况与之前相同。
 func TestAgentProxyFollowsEgressMode(t *testing.T) {
 	for _, tc := range []struct {
 		name           string

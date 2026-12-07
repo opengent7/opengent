@@ -21,7 +21,6 @@ import (
 
 const testVirtualKey = "ogvk.mvk_01jbz3k6x8q2w5e7r9t1y3u5i7.SECRET_VK_0000000000000000000000000000000"
 
-// fakeKeys accepts exactly one token; everything else is denied.
 type fakeKeys struct {
 	mu      sync.Mutex
 	tokens  []string
@@ -44,9 +43,6 @@ func (f *fakeKeys) TouchVirtualKey(_ context.Context, _, keyID string, _ time.Ti
 	return nil
 }
 
-// TestModelKeyEntry 覆盖实例外推理入口：令牌取自 Bearer 或 x-api-key；未知、格式错误与缺少令牌一律同一个 401（不泄露原因）；
-// 认证后经与实例相同的路由与账本（caller_kind = virtual_key，带 Key ID），调用方凭据不到达上游，正文与 Key 不进入日志与事件；
-// Key 的模型名限制与不存在的模型一样 404；最近使用时间异步更新且节流。
 func TestModelKeyEntry(t *testing.T) {
 	e, _, seen, sink := newModelGatewayEnv(t, wire.Anthropic, nil)
 	keys := &fakeKeys{touched: make(chan string, 8), caller: ModelCaller{
@@ -131,7 +127,6 @@ func TestModelKeyEntry(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 
-	// the key's model patterns restrict the models it can use: anything else is an unknown model
 	keys.caller.ModelPatterns = []string{"gpt-*"}
 	if code, _, _ := post("/m/anthropic/v1/messages", map[string]string{"Authorization": "Bearer " + testVirtualKey}); code != http.StatusNotFound {
 		t.Fatalf("model outside the key's patterns: %d", code)
@@ -189,9 +184,6 @@ func TestGatewayRoutesModelKeyHost(t *testing.T) {
 	}
 }
 
-// TestModelGatewayEndpointAllowlist: both entry points (instance certificate `/m/` and the virtual key entry)
-// refuse every method + path but the inference endpoints before authenticating or calling the upstream — the
-// tenant's shared upstream account must not expose batches, files, fine-tuning or stored responses.
 func TestModelGatewayEndpointAllowlist(t *testing.T) {
 	e, routes, seen, _ := newModelGatewayEnv(t, wire.Anthropic, nil)
 	keys := &fakeKeys{touched: make(chan string, 64), caller: ModelCaller{
@@ -243,7 +235,6 @@ func TestModelGatewayEndpointAllowlist(t *testing.T) {
 	if len(seen) != 0 || len(routes.calls) != 0 || len(keys.tokens) != 0 {
 		t.Fatalf("denied endpoints reached the upstream (%d), routing (%d) or key authentication (%d)", len(seen), len(routes.calls), len(keys.tokens))
 	}
-	// the inference endpoint itself still works on both
 	if code := send(e.client, e.srv.URL, http.MethodPost, "/m/anthropic/v1/messages", map[string]string{"X-Api-Key": "og-ph-placeholder"}); code != http.StatusOK {
 		t.Fatalf("instance inference: %d", code)
 	}
@@ -252,9 +243,6 @@ func TestModelGatewayEndpointAllowlist(t *testing.T) {
 	}
 }
 
-// TestModelKeyEntryLimitsUnauthenticatedLoad: before any key lookup the entry limits requests per client IP and,
-// after too many failed authentications from an IP, answers 429 without touching the database until the window
-// ends. Both apply to any key alike (nothing about a key's existence leaks); other IPs are unaffected.
 func TestModelKeyEntryLimitsUnauthenticatedLoad(t *testing.T) {
 	e, _, _, _ := newModelGatewayEnv(t, wire.Anthropic, nil)
 	keys := &fakeKeys{touched: make(chan string, 64), caller: ModelCaller{
@@ -286,21 +274,18 @@ func TestModelKeyEntryLimitsUnauthenticatedLoad(t *testing.T) {
 		}
 	}
 	tried := len(keys.tokens)
-	// the IP used up its failure budget: even a valid key gets 429 without a lookup
 	if code := call("203.0.113.7", "", testVirtualKey); code != http.StatusTooManyRequests {
 		t.Fatalf("blocked IP: %d", code)
 	}
 	if len(keys.tokens) != tried {
 		t.Fatal("a blocked IP must not reach key authentication")
 	}
-	// another client behind the trusted proxy is its own IP; a spoofed left-most hop is ignored
 	if code := call("10.1.2.3", "203.0.113.7, 198.51.100.9", testVirtualKey); code != http.StatusOK {
 		t.Fatalf("other client behind the proxy: %d", code)
 	}
 	if code := call("10.1.2.3", "198.51.100.9, 203.0.113.7", testVirtualKey); code != http.StatusTooManyRequests {
 		t.Fatalf("the blocked client behind the proxy: %d", code)
 	}
-	// an untrusted peer's X-Forwarded-For is ignored
 	if code := call("198.51.100.20", "203.0.113.7", testVirtualKey); code != http.StatusOK {
 		t.Fatalf("untrusted forwarded-for: %d", code)
 	}
@@ -308,7 +293,6 @@ func TestModelKeyEntryLimitsUnauthenticatedLoad(t *testing.T) {
 	if code := call("203.0.113.7", "", testVirtualKey); code != http.StatusOK {
 		t.Fatalf("after the window: %d", code)
 	}
-	// the per-IP request limit applies before authentication too (failures not counted here)
 	entry.Failures = nil
 	for range 10 {
 		call("192.0.2.1", "", wrong)

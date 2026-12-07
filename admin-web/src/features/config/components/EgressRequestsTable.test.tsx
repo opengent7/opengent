@@ -113,7 +113,6 @@ describe("EgressRequestsTable", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("common:table.next") }));
     await waitFor(() => expect(screen.getByText("page2.example.com")).toBeVisible());
 
-    // Switch pending -> approved (without paging), then back to pending: must return to page 1, not page 2!
     await user.click(
       screen.getByRole("button", { name: i18n.t("config:egress.statuses.approved") }),
     );

@@ -54,7 +54,6 @@ func newEnv(t *testing.T) *env {
 }
 
 func (e *env) upstream(proto wire.Protocol, key string) modelgateway.Upstream {
-	// the Host's header choice is ignored: CLIProxyAPI takes the inference key as a Bearer token
 	return modelgateway.Upstream{BaseURL: e.base, Protocol: proto, Model: backendModel, Credential: modelgateway.Credential{Header: "x-api-key", Value: key}}
 }
 
@@ -93,7 +92,6 @@ func path(p wire.Protocol) string {
 	return map[wire.Protocol]string{wire.Anthropic: "v1/messages", wire.Chat: "v1/chat/completions", wire.Responses: "v1/responses"}[p]
 }
 
-// assertNoLeak checks that no content marker and no key reached the logs, the result or the error.
 func (e *env) assertNoLeak(t *testing.T, values ...any) {
 	t.Helper()
 	all := e.logs.String()
@@ -126,9 +124,7 @@ func TestManifest(t *testing.T) {
 			t.Errorf("%s: %s, want %s", c, got, want)
 		}
 	}
-	// one global management key: every management capability is dedicated; pricing, reconciliation and routes are not offered
 	if m.Version != "1.3.2" || len(m.CapabilityTiers) != 5 || len(m.OptionalCapabilities) != 1 ||
-		// OpenAI-compatible upstreams get Chat Completions: no stored Responses to continue (real upstream, 2026-10-25)
 		m.CapabilityStatus(modelgateway.CapabilityResponsesContinuation) != modelgateway.CapabilityUnsupported {
 		t.Fatalf("version %s tiers %v optional %v", m.Version, m.CapabilityTiers, m.OptionalCapabilities)
 	}
@@ -147,8 +143,6 @@ func TestManifest(t *testing.T) {
 	}
 }
 
-// TestCallProtocols 覆盖三种协议的流式与非流式：请求发到对应的推理路径，推理 Key 只以 Bearer 发出（不发客户端的占位
-// 凭据、Cookie 与 X-Api-Key），model 改写为后端模型，带请求与尝试的关联头；答复原样到达客户端，用量由 meter 提取。
 func TestCallProtocols(t *testing.T) {
 	cases := []struct {
 		proto  wire.Protocol
@@ -196,7 +190,6 @@ func TestCallProtocols(t *testing.T) {
 	}
 }
 
-// TestCallTranslated 覆盖成员协议与客户端协议不同：connector 按成员协议调用后端，正文转换在 translate 中完成。
 func TestCallTranslated(t *testing.T) {
 	for _, stream := range []bool{true, false} {
 		e := newEnv(t)
@@ -218,7 +211,6 @@ func TestCallTranslated(t *testing.T) {
 	}
 }
 
-// TestCallErrors 覆盖 CLIProxyAPI 的错误回复到错误类别的映射：首字节之前失败时什么都不写，错误不带正文与 Key。
 func TestCallErrors(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -267,8 +259,6 @@ func TestCallErrors(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
-// TestCallStreamCut 覆盖首字节之后后端中断（CLIProxyAPI 写出的流内错误事件，或连接断开）：已写出、用量不完整、类别
-// upstream_stream（Host 不再切换）。流内错误事件的正文只到达客户端。
 func TestCallStreamCut(t *testing.T) {
 	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses} {
 		for _, f := range []cliproxyapitest.Failure{{CutAfterFirstEvent: true}, {DropAfterFirstEvent: true}} {
@@ -283,10 +273,6 @@ func TestCallStreamCut(t *testing.T) {
 	}
 }
 
-// TestCallStreamEndsWithoutTerminal 覆盖上游在回答中途正常结束、没有终止事件（不追加错误、不断开连接），同协议与跨协议，
-// 按上游协议判断：Anthropic 缺 message_stop、Responses 缺 response.completed 为流中断（upstream_stream，已写出，Host 不再
-// 切换；已读到的用量为 partial，Complete=false）；Chat 缺 [DONE] 保持现状（已知限制）：同协议直通是没有完整结束的成功回复，
-// 跨协议时 finish_reason 已结束回复。错误、结果与日志中都没有正文。
 func TestCallStreamEndsWithoutTerminal(t *testing.T) {
 	for _, client := range wire.Protocols() {
 		for _, upstream := range wire.Protocols() {
@@ -308,8 +294,6 @@ func TestCallStreamEndsWithoutTerminal(t *testing.T) {
 	}
 }
 
-// TestCallCancelAndDeadline 覆盖客户端取消（流已开始，尽快返回 client_aborted）与期限（后端未回任何字节，upstream_unreachable，
-// Host 可以换下一个候选）。
 func TestCallCancelAndDeadline(t *testing.T) {
 	e := newEnv(t)
 	e.fake.Fail(backendModel, cliproxyapitest.Failure{StallAfterFirstEvent: true})
@@ -331,7 +315,6 @@ func TestCallCancelAndDeadline(t *testing.T) {
 	e.assertNoLeak(t, res, err)
 }
 
-// TestCallUnsupported 覆盖后端未验证的协议与连接配置错误：返回 unsupported，不发请求。
 func TestCallUnsupported(t *testing.T) {
 	e := newEnv(t)
 	w := httptest.NewRecorder()
@@ -340,7 +323,6 @@ func TestCallUnsupported(t *testing.T) {
 	if !errors.Is(err, modelgateway.ErrUnsupported) || len(e.fake.Requests()) != 0 {
 		t.Fatalf("unsupported protocol: %v, %d requests", err, len(e.fake.Requests()))
 	}
-	// count_tokens is not translated across protocols
 	b := body(wire.Chat, false)
 	meta, _ := meter.ReadRequestMeta(b)
 	_, err = e.conn.Call(context.Background(), modelgateway.CallRequest{
@@ -351,7 +333,6 @@ func TestCallUnsupported(t *testing.T) {
 	}
 }
 
-// TestHealthAndValidate 覆盖 ValidateConnection / Health：用推理 Key 读取 /v1/models（不用管理通道）。
 func TestHealthAndValidate(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

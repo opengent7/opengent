@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// M5 的真实 Runtime 检查（B4、R9）：成员与受控访问的连接凭据在实例内的 T3 上兑换，受控访问只得到只读权限，
-// 吊销后 Gateway 拒绝、T3 会话按标签吊销。凭据可能是 og-init 签发的配对凭据，也可能是平台签发的连接断言
-// （Runtime 声明 trusted_issuer 时）；两种都必须能兑换。
 func m5(c *client, s *e2eState, expectAssertion bool) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -107,7 +104,6 @@ func m5(c *client, s *e2eState, expectAssertion bool) error {
 	if err := expect("gateway refuses after revoke", sessionAs(admin, bg.token), http.StatusNotFound, "NOT_FOUND"); err != nil {
 		return err
 	}
-	// 按标签吊销是尽力而为的后台动作：用所有者的平台身份过 Gateway，携带管理员的 T3 令牌，等它在 T3 中失效。
 	if err := wait("labelled T3 session revoked", 2*time.Minute, func() (bool, string) {
 		r := sessionAs(member, bg.token)
 		return r.status == http.StatusUnauthorized || (r.status == http.StatusOK && r.body["authenticated"] == false), fmt.Sprint(r.status)
@@ -131,7 +127,6 @@ func connectTarget(r response) (string, string, error) {
 	return envURL.Host, cred, nil
 }
 
-// checkCredentialKind 确认凭据来源：声明了 trusted_issuer 的 Runtime 得到平台签发的 JWT 断言。
 func checkCredentialKind(cred string, expectAssertion bool) error {
 	isJWT := strings.Count(cred, ".") == 2 && strings.HasPrefix(cred, "eyJ")
 	if isJWT != expectAssertion {

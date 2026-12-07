@@ -17,12 +17,8 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// defaultStorageClassAnnotation 标记集群默认的 StorageClass。
 const defaultStorageClassAnnotation = "storageclass.kubernetes.io/is-default-class"
 
-// ClusterInfo 汇总 Hello 中上报的集群信息（需求文档 §8.7"能力上报"）：集群作为一个节点，容量为各就绪节点可分配
-// 资源之和（磁盘由 StorageClass 提供，不计入），外部占用为这些节点上实例 Pod 以外的 Pod 的资源请求之和；每个节点另报
-// 全部 Pod 的资源请求，供控制面判断单个节点能否放下实例。可用的沙箱运行时为 runc 加上各 RuntimeClass 的 handler。
 type ClusterInfo struct {
 	Reader        client.Reader
 	ServerVersion func() (string, error)
@@ -31,7 +27,6 @@ type ClusterInfo struct {
 	Logger        *slog.Logger
 }
 
-// NodeInfo 读取集群信息；单项读取失败时记录日志并留空，不影响接入。
 func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 	n := &tunnelv1.NodeInfo{
 		Hostname: c.ClusterName, AgentVersion: c.AgentVersion, Os: "linux", FormFactor: "kubernetes",
@@ -106,8 +101,7 @@ func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 			n.SandboxRuntimes = append(n.SandboxRuntimes, rc.Handler)
 		}
 	}
-	// kata 沙箱等级统一以 kata-runtime 调度（domain.SandboxRuntimeFor）；集群只有 kata-deploy 的 kata-qemu 等 handler
-	// 时补上这个名字，创建实例时再映射到实际的 RuntimeClass（k8s.Cluster.runtimeClassFor）。
+	// 调度统一识别 kata-runtime，集群仅有 kata-qemu 等 handler 时补报并在建实例时映射。
 	if !seen["kata-runtime"] && domain.PreferredKataHandler(n.SandboxRuntimes) != "" {
 		n.SandboxRuntimes = append(n.SandboxRuntimes, "kata-runtime")
 	}
@@ -115,8 +109,6 @@ func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 	return n
 }
 
-// podRequests 按节点汇总已绑定、尚未结束的 Pod 的资源请求：requested 含全部 Pod，external 不含实例 Pod。读取失败时
-// 记录日志并返回空结果（各成员节点的 requested 与集群 external 暂按 0 上报，仍保留单成员可分配容量与架构检查）。
 func (c *ClusterInfo) podRequests(ctx context.Context) (requested, external map[string]*tunnelv1.Resources) {
 	requested, external = map[string]*tunnelv1.Resources{}, map[string]*tunnelv1.Resources{}
 	pods := &corev1.PodList{}
@@ -145,8 +137,7 @@ func (c *ClusterInfo) podRequests(ctx context.Context) (requested, external map[
 	return requested, external
 }
 
-// podRequest 按调度器的口径计算 Pod 的资源请求：各容器（含边车式 init 容器）之和、普通 init 容器峰值与 Pod 级 Spec.Resources.Requests 取大，
-// 再加上 RuntimeClass 的 overhead。
+// 按 K8s 调度口径：max(容器+边车 init 之和, 普通 init 峰值, Pod 级请求) + RuntimeClass overhead。
 func podRequest(p *corev1.Pod) (cpuMillis, memoryBytes int64) {
 	var initCPU, initMem int64
 	for _, c := range p.Spec.InitContainers {

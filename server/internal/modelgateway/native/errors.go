@@ -18,13 +18,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
-// maxErrorBody 是在内存中分类上游错误、以及首字节前窥探伪 200 错误时最多读取的字节数（D-078 / D-122）。
 const maxErrorBody = 64 << 10
 
-// upstreamError classifies a failed upstream reply (status ≥ 400): by its status (modelgateway.ClassifyStatus),
-// refined in memory by the error type/code and allow-listed error patterns — never copying, storing, logging
-// or echoing any message text — and its Retry-After header. The body is read up to maxErrorBody, wiped with
-// clear(body) before returning, and never passed to the client or into the error.
+// Privacy invariant: classifies >=400 body in memory only, wipes body with clear(), never echoes or logs it.
 func upstreamError(res *http.Response, clk clock.Clock) *modelgateway.Error {
 	body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
 	return classifyBodyError(res.StatusCode, body, res.Header.Get("Retry-After"), clk)
@@ -50,8 +46,7 @@ type decodedUpstreamError struct {
 	namedStatus int
 }
 
-// parseUpstreamError extracts structured error fields in memory solely for fixed-enum classification.
-// Callers must never retain, log, or return the decoded message.
+// Callers must never retain, log, or return decoded error messages.
 func parseUpstreamError(body []byte) (decodedUpstreamError, bool) {
 	if !bytes.Contains(body, []byte(`"error"`)) {
 		return decodedUpstreamError{}, false
@@ -126,10 +121,6 @@ func parseUpstreamError(body []byte) (decodedUpstreamError, bool) {
 	return out, true
 }
 
-// classifyError maps an upstream failure status + body (read only in memory) to a fixed
-// ErrorClass, whether the cooldown should be scoped to (account × model) rather than the
-// entire account, whether quota/credits are exhausted (D-124), and any embedded HTTP status
-// named inside a pseudo-200 error payload (#4855).
 func classifyError(status int, body []byte) (class modelgateway.ErrorClass, modelScoped, quotaExhausted bool, namedStatus int) {
 	parsed, hasErr := parseUpstreamError(body)
 	namedStatus = parsed.namedStatus
@@ -206,7 +197,6 @@ func classifyError(status int, body []byte) (class modelgateway.ErrorClass, mode
 	return class, modelScoped, quotaExhausted, namedStatus
 }
 
-// isQuotaExhaustedMessage distinguishes permanent quota/credit exhaustion from transient rate limits (D-124).
 func isQuotaExhaustedMessage(msg string) bool {
 	if msg == "" {
 		return false
@@ -219,8 +209,6 @@ func isQuotaExhaustedMessage(msg string) bool {
 	)
 }
 
-// isModelScopedMessage checks whether an error message points to a single model's
-// limit/overload/channel shortage rather than an account-wide failure (D-122).
 func isModelScopedMessage(msg string) bool {
 	if msg == "" {
 		return false
@@ -242,10 +230,7 @@ func containsAny(s string, subs ...string) bool {
 	return false
 }
 
-// pseudo200JSONError inspects a non-streaming HTTP 200 body (already buffered up to maxErrorBody)
-// and returns a classified *modelgateway.Error when the payload is an error envelope rather than
-// a completion reply (#4855, D-122). Returns nil for normal replies. The caller must wipe body
-// when an error is returned.
+// Detects error envelopes returned with HTTP 200; caller must clear(body) on non-nil error.
 func pseudo200JSONError(body []byte, retryHdr string, clk clock.Clock) *modelgateway.Error {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' || !bytes.Contains(trimmed, []byte(`"error"`)) {
@@ -278,8 +263,6 @@ func hasJSONValue(raw json.RawMessage) bool {
 	return len(b) > 0 && !bytes.Equal(b, []byte("null")) && !bytes.Equal(b, []byte("[]"))
 }
 
-// isInferencePath reports whether method + path is a primary inference endpoint where
-// pre-first-byte empty-reply detection applies (excluding count_tokens, models, GET, etc.).
 func isInferencePath(proto wire.Protocol, method, path string) bool {
 	if method != "" && method != http.MethodPost {
 		return false
@@ -287,10 +270,7 @@ func isInferencePath(proto wire.Protocol, method, path string) bool {
 	return strings.Trim(path, "/") == translate.Path(proto)
 }
 
-// isEmptyReplyJSON reports whether a complete non-streaming HTTP 200 JSON body on an inference
-// endpoint carries no assistant output (empty body, empty content/choices/output with no text,
-// reasoning, or tool calls), so the gateway can retry another candidate before writing to the
-// client (D-122). Returns false on non-JSON or unrecognized payloads.
+// Fail-open (returns false) for non-JSON or unrecognized shapes to avoid rejecting valid non-standard replies.
 func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -420,9 +400,6 @@ func hasNonEmptyContent(raw json.RawMessage) bool {
 	return true
 }
 
-// isEmptyFirstChatChunk reports whether the very first SSE data payload on a Chat stream already
-// terminates with a non-empty finish_reason while carrying an empty delta (no text, reasoning, or
-// tool calls), indicating an immediate empty reply before first byte (D-122).
 func isEmptyFirstChatChunk(payload []byte) bool {
 	if !bytes.Contains(payload, []byte(`"finish_reason"`)) {
 		return false
@@ -466,8 +443,7 @@ const (
 	sseDecisionError
 )
 
-// jsonObjTracker incrementally tracks brace balance of a top-level JSON object ({...}) in O(N)
-// with zero allocations, so fragmented first SSE events never trigger quadratic json.Valid rescans.
+// Incremental O(N) brace tracker avoiding quadratic json.Valid rescans on fragmented first SSE events.
 type jsonObjTracker struct {
 	started   bool
 	done      bool
@@ -544,8 +520,7 @@ const (
 	sseTrailOther
 )
 
-// ssePeekParser incrementally parses the first SSE event across chunk reads in O(N) time and memory,
-// supporting LF, CRLF, and standalone CR line endings per WHATWG SSE §9.2.6.
+// Incremental O(N) parser for the first SSE event supporting LF, CRLF, and standalone CR line endings.
 type ssePeekParser struct {
 	scanPos      int
 	searchPos    int
@@ -566,8 +541,6 @@ func nonNilCopy(b []byte) []byte {
 	return out
 }
 
-// indexSSEBreak finds the earliest '\r' or '\n' in b in a single O(distance) pass,
-// treating CR and LF symmetrically so multi-line CR buffers never rescan their suffix.
 func indexSSEBreak(b []byte) int {
 	for i, c := range b {
 		if c == '\n' || c == '\r' {
@@ -610,8 +583,7 @@ func (p *ssePeekParser) processLine(line []byte, terminated bool) (sseDecision, 
 				return sseDecisionError, nonNilCopy(payload)
 			}
 			if len(payload) == 0 {
-				// Empty data: field (e.g. "event: message_start\ndata:\n\n") carries no deliverable
-				// payload; reset and wait for a real event (or fail over if EOF follows).
+				// Empty data: carries no payload; wait for a real event (or fail over on EOF).
 				p.resetEvent()
 				return sseDecisionContinue, nil
 			}
@@ -619,8 +591,7 @@ func (p *ssePeekParser) processLine(line []byte, terminated bool) (sseDecision, 
 		}
 		p.eventName = ""
 	case line[0] == ':':
-		// Flush keepalive comments immediately ONLY when terminated by a line ending; an unterminated
-		// partial comment hitting clean EOF must fail over instead of committing the response.
+		// Flush keepalive only when newline-terminated; unterminated partial comment at EOF must fail over.
 		if terminated {
 			return sseDecisionDeliver, nil
 		}
@@ -641,14 +612,13 @@ func (p *ssePeekParser) processLine(line []byte, terminated bool) (sseDecision, 
 		if payload := bytes.TrimSpace(p.data.Bytes()); bytes.Equal(payload, []byte("[DONE]")) || (p.dataTracker.done && !p.dataTracker.malformed && json.Valid(payload)) {
 			return p.classifyPayload(payload)
 		}
-		// Fallback for valid non-object JSON data: lines (e.g. arrays/strings) when a line completes.
 		if p.dataTracker.malformed {
 			if payload := bytes.TrimSpace(p.data.Bytes()); len(payload) > 0 && json.Valid(payload) {
 				return p.classifyPayload(payload)
 			}
 		}
 	default:
-		// Bare JSON error line without data: prefix (8c733bb36).
+		// Bare JSON error line without data: prefix.
 		if !p.hasData {
 			t := bytes.TrimSpace(line)
 			if len(t) > 0 && t[0] == '{' && bytes.Contains(t, []byte(`"error"`)) && json.Valid(t) && isSSEErrorPayload("error", t) {
@@ -659,9 +629,7 @@ func (p *ssePeekParser) processLine(line []byte, terminated bool) (sseDecision, 
 	return sseDecisionContinue, nil
 }
 
-// advance consumes any newly completed lines (LF, CRLF, or standalone CR) in buf starting at scanPos
-// using a monotonic searchPos cursor (O(N) total delimiter scanning), then incrementally tracks an
-// unterminated trailing data: line so a flushed complete JSON object delivers immediately without waiting for '\n'.
+// Monotonic searchPos avoids O(N^2) scans; tracks trailing unterminated data: so flushed JSON delivers without '\n'.
 func (p *ssePeekParser) advance(buf []byte, final bool) (sseDecision, []byte) {
 	if p.skipLF && p.scanPos < len(buf) {
 		p.skipLF = false
@@ -692,9 +660,7 @@ func (p *ssePeekParser) advance(buf []byte, final bool) (sseDecision, []byte) {
 					nextPos = termPos + 2
 				}
 			} else {
-				// Emit CR-terminated lines immediately so flushed CR events (e.g. "event: error\rdata:\r\r")
-				// never stall waiting for an optional '\n' and hit FirstTokenTimeout; skipLF absorbs a
-				// leading '\n' if the next chunk completes a split CRLF.
+				// Emit CR lines immediately to avoid FirstTokenTimeout stall; skipLF absorbs split CRLF.
 				p.skipLF = true
 			}
 		}
@@ -718,7 +684,6 @@ func (p *ssePeekParser) advance(buf []byte, final bool) (sseDecision, []byte) {
 		return p.processLine(line, false)
 	}
 
-	// Incrementally inspect an unterminated trailing data: line (without rescanning prior bytes).
 	rem := buf[p.scanPos:]
 	if p.trailKind == sseTrailUnknown {
 		if len(rem) < 6 {
@@ -774,13 +739,7 @@ func (p *ssePeekParser) advance(buf []byte, final bool) (sseDecision, []byte) {
 	return sseDecisionContinue, nil
 }
 
-// peekSSEFirstEvent buffers only the first non-comment SSE event (or bare JSON error line) up to
-// maxErrorBody bytes so that a pseudo-200 stream whose very first event is an error, an immediate
-// empty stream (0 events, bare [DONE], bare message_stop, or immediate empty finish), or a truncated
-// preamble/event ending in EOF or read error can be caught before any byte is written to the client
-// (Wrote: false), allowing route.Dispatch to fail over (D-122). Normal streams flush the buffered bytes
-// immediately via io.MultiReader — including when a complete JSON data: object is flushed before its
-// trailing newline.
+// Buffers only the first non-comment SSE event (<=maxErrorBody) so pseudo-200/empty streams fail over with Wrote=false.
 func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, empty bool, readErr error) {
 	var raw bytes.Buffer
 	var parser ssePeekParser
@@ -795,9 +754,7 @@ func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, empty b
 		atEOF := errors.Is(err, io.EOF)
 		hasReadErr := err != nil && !atEOF
 
-		// Always inspect bytes returned alongside err before surfacing a read error so a complete
-		// upstream error event (e.g. rate_limit_error before a truncated gzip trailer) retains its
-		// classification and Retry-After delay.
+		// Inspect bytes read alongside err first so a complete error event before a truncated gzip trailer keeps its classification/Retry-After.
 		if n > 0 || atEOF {
 			dec, errPay := parser.advance(raw.Bytes(), atEOF || hasReadErr)
 			switch dec {
@@ -865,8 +822,7 @@ func isSSEErrorPayload(eventName string, payload []byte) bool {
 	return env.Type == "" && len(env.Error) > 0 && !bytes.Equal(env.Error, []byte("null"))
 }
 
-// isAdaptiveThinkingRefusal reports whether an Anthropic 400 error body refused
-// thinking.type="enabled" because the upstream model only accepts adaptive thinking (be55c4542).
+// Detects Anthropic 400 refusing thinking.type="enabled" on adaptive-only models (e.g. Claude 4.7).
 func isAdaptiveThinkingRefusal(status int, body []byte) bool {
 	if status != http.StatusBadRequest {
 		return false
@@ -881,9 +837,6 @@ func isAdaptiveThinkingRefusal(status int, body []byte) bool {
 		(strings.Contains(m, "adaptive") && strings.Contains(m, "thinking") && strings.Contains(m, "not supported"))
 }
 
-// rewriteThinkingAdaptive rewrites a Messages request body whose thinking.type is "enabled"
-// to {"type":"adaptive","display":"summarized"}, mapping budget_tokens to output_config.effort
-// when no effort is already present (be55c4542). Returns (nil, false) if unchanged.
 func rewriteThinkingAdaptive(body []byte) ([]byte, bool) {
 	if !bytes.Contains(body, []byte(`"thinking"`)) {
 		return nil, false
@@ -948,7 +901,6 @@ func rewriteThinkingAdaptive(body []byte) ([]byte, bool) {
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
 }
 
-// retryAfter reads Retry-After as seconds or an HTTP date; 0 when absent or unreadable.
 func retryAfter(v string, clk clock.Clock) time.Duration {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -969,10 +921,7 @@ func retryAfter(v string, clk clock.Clock) time.Duration {
 	return 0
 }
 
-// WriteError writes err, a plugin error that left nothing written (CallResult.Wrote false), to the client in
-// its protocol: the upstream's status where it says something to the client (400, 429, 5xx), OpenGent's own
-// error code and fixed message. Hosts call it once they give up switching upstreams; the upstream's error body
-// was never kept to be echoed.
+// Writes fixed protocol error messages for Wrote=false failures; never echoes upstream bodies.
 func WriteError(w http.ResponseWriter, proto wire.Protocol, err error) {
 	status := 0
 	var e *modelgateway.Error

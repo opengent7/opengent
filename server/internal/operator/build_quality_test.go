@@ -84,7 +84,7 @@ func TestExecuteBuildWaitsForLogsOnCancellation(t *testing.T) {
 		t.Fatalf("build returned before log reader stopped: %v", err)
 	case <-time.After(20 * time.Millisecond):
 	}
-	// 释放后仍要等待返回，防止测试结束时留下执行中的 goroutine。
+	// 等返回防泄漏 goroutine。
 	c.release <- struct{}{}
 	select {
 	case err := <-done:

@@ -43,7 +43,6 @@ func TestBuildPolicyFile(t *testing.T) {
 		t.Fatal("instance address not in the table")
 	}
 
-	// 代理会拒绝加载的策略（例如放行云元数据地址）不能写出。
 	bad := &tunnelv1.EgressPolicy{
 		Instances: []*tunnelv1.EgressInstance{{InstanceId: "ins_a", Policy: "x"}},
 		Policies:  map[string]*tunnelv1.EgressRules{"x": {Rules: []*tunnelv1.EgressRule{{Cidr: "169.254.169.254/32", Action: "allow"}}}},

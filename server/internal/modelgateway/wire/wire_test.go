@@ -47,7 +47,7 @@ func TestReadSSE(t *testing.T) {
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("events %+v", got)
 	}
-	if alive != 3 { // 一条注释 + 两个事件
+	if alive != 3 {
 		t.Fatalf("alive %d", alive)
 	}
 	stop := errors.New("stop")
@@ -119,7 +119,6 @@ func TestWriteError(t *testing.T) {
 	}
 }
 
-// TestEndsWithEvent: only Anthropic and Responses streams always end with a terminal event of their own.
 func TestEndsWithEvent(t *testing.T) {
 	for p, want := range map[Protocol]bool{Anthropic: true, Responses: true, Chat: false, "gemini": false} {
 		if p.EndsWithEvent() != want {

@@ -39,11 +39,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// TestCheckRestartOperationPersistedRequiresInstanceRowLock 直接驱动同步对账路径 checkRestartOperationPersisted，
-// 验证必须先获取与原重启事务相同的实例行锁（LockInstance），再查询 operation ID（D-126）：
-//  1. 原事务持续持锁且同步对账上下文超时时，必须返回 persisted=false, known=false（绝不把在途 COMMIT 误判为已回滚）；
-//  2. 原事务持锁并在对账等待期间 COMMIT 后，必须返回 persisted=true, known=true；
-//  3. 原事务持锁并在对账等待期间 ROLLBACK 后，必须返回 persisted=false, known=true。
 func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
@@ -105,7 +100,6 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 		return held, fin
 	}
 
-	// 1) 行锁等待超时：原事务仍在执行 COMMIT（持有 LockInstance），同步对账必须超时返回 persisted=false, known=false。
 	opTimeout := ids.New(ids.Operation)
 	held1, done1 := holdAndFinish(opTimeout, true, 700*time.Millisecond)
 	select {
@@ -122,13 +116,11 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 	if err := <-done1; err != nil {
 		t.Fatalf("tx1 commit failed: %v", err)
 	}
-	// 原事务提交后再次对账，必须看到 persisted=true, known=true。
 	persistedAfter, knownAfter := c.checkRestartOperationPersisted(ctx, tntID, instID, opTimeout)
 	if !persistedAfter || !knownAfter {
 		t.Fatalf("after tx1 committed: got persisted=%v known=%v, want true/true", persistedAfter, knownAfter)
 	}
 
-	// 2) 原事务在同步对账等待期间提交：必须阻塞等待直到锁释放并看到新操作（persisted=true, known=true）。
 	opCommit := ids.New(ids.Operation)
 	held2, done2 := holdAndFinish(opCommit, true, 350*time.Millisecond)
 	select {
@@ -146,7 +138,6 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 		t.Fatalf("wait-for-commit: persisted=%v known=%v elapsed=%v, want true/true and waited for lock", persisted2, known2, elapsed2)
 	}
 
-	// 3) 原事务在同步对账等待期间回滚：必须等待锁释放并确认操作不存在（persisted=false, known=true）。
 	opRollback := ids.New(ids.Operation)
 	held3, done3 := holdAndFinish(opRollback, false, 350*time.Millisecond)
 	select {
@@ -162,8 +153,6 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 		t.Fatalf("wait-for-rollback: persisted=%v known=%v elapsed=%v, want false/true and waited for lock", persisted3, known3, elapsed3)
 	}
 
-	// 4) 未跟踪实例经旧控制面重启（新 op_*）后，旧 erun_* 快照的同步结果必须被丢弃：
-	// 绝不得清空 capability_restart_required_at 或推进 capability_sync_revision（P2 回归）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			UPDATE agent_instances
@@ -202,8 +191,6 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 			curInst.CapabilityRestartRequiredAt.Valid, curInst.CapabilitySyncRevision, curInst.RuntimeRunOpID.String)
 	}
 
-	// 5) 条件排空收到 RuntimeRunning=false, Settled=true（T3 未运行、未关闭排空门闸）时必须拒绝判定为已排空，
-	// 立即清理预写记录并推迟自动重启，绝不让随后被 og-init 拉起的新 T3 在无门闸状态下接收回合（P2 回归）。
 	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
 	if err != nil {
 		t.Fatal(err)
@@ -271,9 +258,6 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 		t.Fatalf("not-running conditional drain must clean up pre-written holder, leftover=%d", leftover)
 	}
 
-	// 6) 早于 environment_id 迁移的存量运行实例（runtime_run_op_id 与 environment_id_run_op_id 均为 NULL）：
-	// 未发生重启时必须允许写入 capability_restart_required_at 与同步版本，保留手动恢复信号；
-	// 一旦 state_changed_at 推进（重启），旧快照必须被丢弃（P2 回归）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			UPDATE agent_instances
@@ -311,7 +295,6 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 	if !afterNullBoth.CapabilityRestartRequiredAt.Valid || afterNullBoth.CapabilitySyncRevision != 7 {
 		t.Fatalf("legacy NULL-IDs row missing restart marker or revision: marker=%v rev=%d", afterNullBoth.CapabilityRestartRequiredAt.Valid, afterNullBoth.CapabilitySyncRevision)
 	}
-	// 推进 state_changed_at 后，旧快照不得再清空标记或推进版本。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state_changed_at = state_changed_at + interval '5 seconds' WHERE tenant_id = $1 AND id = $2`, tntID, instID)
 		return err
@@ -323,8 +306,6 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 		t.Fatalf("stale snapshot after state_changed_at advance must be rejected: applied=%v err=%v", appliedStaleNull, errStaleNull)
 	}
 
-	// 7) 混部回归（P1）：旧版控制面（省略 run_op_id）启动真实 v20 Runtime + og-init，数据库记录 op_old_cp_boot_1；
-	// 新版控制面从 GET /v1/status 拿到 boot:* 围栏，条件排空与释放均成功（绝不返回 409 卡死清理重启）。
 	var liveT3Draining atomic.Bool
 	liveT3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -373,7 +354,6 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 			return d.DialContext(ctx, "tcp", raCtl)
 		},
 	}
-	// 模拟 f9d5b303 旧控制面启动（RunOpID 为空）。
 	if err := raClient.PutConfig(ctx, runtimeagent.ConfigRequest{}); err != nil {
 		t.Fatalf("legacy PutConfig on real runtimeagent: %v", err)
 	}
@@ -472,13 +452,6 @@ func (c testDirectOGInitClient) Do(ctx context.Context, req oginit.Request) (*og
 	return &resp, nil
 }
 
-// TestCapabilityDrainHolderCompetitionAndPreStopDefer 在真实 PostgreSQL 18 与 River 队列上验证两项 D-126 P2 并发与排空不变量：
-//  1. P2-1（holder 原子竞争）：当能力同步在复核空闲后、获取实例行锁前被延迟，超时清扫释放任务先在实例行锁下认领并释放
-//     （或标记待释放但 DELETE 暂时返回 503）同一 holder 后，迟到的同步任务必须放弃提交 OpRestart、保持运行态不中断新回合；
-//  2. P2-2（停机前复核排空与活跃回合）：自动能力重启排队期间若 T3 排空租约过期或被 og-init 重启并开始了新回合，
-//     drainBeforeStop 必须通过原 holder/run_op_id 重新排空并复核 Activity：
-//     - 发现活跃回合时绝不下发 Stop，原子将实例回退 running、清空 24h 冷却计时、保留重启标记并发出告警、释放门闸；
-//     - 确认无活跃回合时重新关闸、原子删除 holder 记录并进入 phaseStop（Stop 下发时门闸保持关闭）。
 func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
@@ -689,8 +662,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		return n
 	}
 
-	// 1a) P2-1：同步任务在复核空闲后停顿；超时清扫释放任务先在实例行锁下认领并释放 holder，
-	// 随后新回合开始。原同步任务恢复进入重启事务时必须发现 holder 已被抢占，放弃提交 OpRestart。
 	postDrainArrived := make(chan struct{})
 	resumeSync := make(chan struct{})
 	activityCount.Store(0)
@@ -719,7 +690,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal("timed out waiting for delayed sync post-drain activity check")
 	}
 
-	// 读取正在使用的 holder 并回拨 created_at 超过 staleCapabilityDrainHolderAge，驱动清扫释放路径。
 	var liveHolder string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, tntID, instID).Scan(&liveHolder); err != nil {
@@ -740,7 +710,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		mu.Unlock()
 		t.Fatal("stale release worker must open T3 drain gate")
 	}
-	// 门闸重新开放后新回合立即进入，但原同步任务已停在 2nd activity 返回 idle 之前。
 	mu.Unlock()
 
 	close(resumeSync)
@@ -760,8 +729,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 1b) P2-1 变体：释放任务已认领 holder（标记 release_requested_at）但首次 DELETE /v1/drain 返回 503，
-	// 此时 holder 记录仍在表中；迟到的同步任务同样必须拒绝提交 OpRestart，并保留 releasing 记录供后续重试释放。
 	postDrainArrived2 := make(chan struct{})
 	resumeSync2 := make(chan struct{})
 	activityCount.Store(0)
@@ -802,7 +769,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if out2.err != nil || out2.restarted || !out2.applied || countRestarts() != 0 {
 		t.Fatalf("delayed sync must not commit OpRestart once holder is marked releasing: out=%+v restarts=%d", out2, countRestarts())
 	}
-	// 恢复 503 并重试释放，确认原 holder 正常完成清理。
 	mu.Lock()
 	undrainFail503 = false
 	onActivity = nil
@@ -813,9 +779,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("retry release after 503 failed: %v", err)
 	}
 
-	// 1c) P2-3（v23 回归）：清扫早于首次 DrainFor —— holder 落库后、首次 POST /v1/drain 到达前同步任务暂停，
-	// 超时清扫释放并删除了数据库记录；随后同步任务恢复才关闭 T3 门闸并发现失去所有权。
-	// 必须按原 holder 幂等释放门闸；且当首次释放返回 503 时通过 UPSERT 重新落库待释放记录，绝不留下关闭门闸 + 0 记录。
 	for _, inject503 := range []bool{false, true} {
 		rev := int64(110)
 		if inject503 {
@@ -845,7 +808,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("timed out waiting for pre-drain pause")
 		}
-		// 在同步任务尚未真正关闭 T3 门闸前，由清扫任务提前释放并删除数据库记录。
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE capability_drain_holders SET created_at = now() - interval '10 minutes' WHERE tenant_id = $1 AND holder = $2`, tntID, sweptHolder)
 			return err
@@ -909,9 +871,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		}
 	}
 
-	// 2a) P2-2：自动能力重启合法提交后，排队期间 T3 租约过期或被 og-init 拉起并开始新回合（ActiveRuns=1）：
-	// drainBeforeStop 必须以原 holder/run_op_id 重新排空并复核 Activity，发现忙碌时绝不下发 Stop，
-	// 原子回退 running、清空 24h 冷却计时、保留重启标记并发出告警、释放门闸。
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
@@ -931,7 +890,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("expected active restart to own holder row: %v", err)
 	}
-	// 验证 P2-2（队列隔离）：自动能力重启必须投入专用队列 QueueCapabilityAutoRestart，而非旧版消费的 default / instance_operation_v2。
 	var capQueueJobs, v2QueueJobs int
 	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE queue = $1 AND kind = $2 AND args->>'operation_id' = $3`,
 		QueueCapabilityAutoRestart, CapabilityAutoRestartOpArgs{}.Kind(), autoOpID).Scan(&capQueueJobs); err != nil {
@@ -944,7 +902,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if capQueueJobs != 1 || v2QueueJobs != 0 {
 		t.Fatalf("auto capability restart must enqueue ONLY on %s: capQueue=%d oldQueues=%d", QueueCapabilityAutoRestart, capQueueJobs, v2QueueJobs)
 	}
-	// 排队超过 155 秒（甚至 1 小时）时，归属活跃自动重启的 holder 绝不能被超时清扫扫出。
 	var pendingOwned []sqlc.CapabilityDrainHolder
 	if err := db.WithScope(ctx, store.Scope{TenantID: tntID}, func(q *sqlc.Queries) error {
 		var qerr error
@@ -959,7 +916,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("queued auto-restart holder must not be swept as stale, got %+v", pendingOwned)
 	}
 
-	// 模拟 T3 15 分钟租约失效（或 og-init 重启 T3）导致门闸重置并开始了一个新的活跃回合。
 	mu.Lock()
 	t3Draining = false
 	activeRuns = 1
@@ -1010,9 +966,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 2b) P2-1（v23 回归）：控制器在 phaseDrainBeforeStop 写入 phaseStop 之后、调用 Provider.Stop 之前中断；
-	// 期间 T3 排空租约失效且开始新回合（activeRuns=1）。恢复推进 phaseStop 时，holder 仍在库中，
-	// sendStopCommand 必须重新关闸并复检活跃度，发现活跃回合后延期且绝不下发 Stop。
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
@@ -1032,7 +985,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 仅推进 2 步（begin -> phaseDrainBeforeStop -> phaseStop），在 sendStopCommand 调用 Provider.Stop 前模拟控制器中断。
 	for i := range 2 {
 		if _, err := ctrl.step(ctx, tntID, crashOpID); err != nil {
 			t.Fatalf("step %d before crash: %v", i, err)
@@ -1051,7 +1003,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if crashPhase != phaseStop || crashHolderStillAlive != 1 {
 		t.Fatalf("expected op at %s with holder still alive before Stop dispatch, got phase=%q holderCount=%d", phaseStop, crashPhase, crashHolderStillAlive)
 	}
-	// 模拟中断期间 T3 租约失效并进入活跃回合，随后新控制器从 phaseStop 恢复执行。
 	mu.Lock()
 	t3Draining = false
 	activeRuns = 1
@@ -1088,8 +1039,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 2c) 滚动升级队列隔离（v23 P2-2 回归）：启动仅消费 default + instance_operation_v2 的模拟旧版（f9d5b303）River worker，
-	// 确认其绝不领取自动能力重启任务；随后启动新版 worker，确认其从 QueueCapabilityAutoRestart 领取并在发现活跃回合时安全延期。
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
@@ -1106,7 +1055,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 模拟排队期间 T3 租约失效并进入活跃回合。
 	mu.Lock()
 	t3Draining = false
 	activeRuns = 1
@@ -1135,7 +1083,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if oldWorkerClaimed.Load() != 0 || stopCalls.Load() != 0 {
 		t.Fatalf("legacy (f9d5b303) worker MUST NOT claim auto capability restart: claimed=%d stops=%d", oldWorkerClaimed.Load(), stopCalls.Load())
 	}
-	// 启动新版 River worker：自动从 QueueCapabilityAutoRestart 领取并在活跃回合下安全延期、不调 Stop。
 	_, newRunner, err := NewQueue(db.Pool(), ctrl, 4, logger)
 	if err != nil {
 		t.Fatal(err)
@@ -1167,9 +1114,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("v24 worker must defer without calling Stop: stops=%d state=%s", stopCalls.Load(), loadInst().State)
 	}
 
-	// 2d) P2-2 空闲路径：回合结束后因冷却计时已清空可立即再次提交自动重启；
-	// 即使排队期间 T3 租约失效（t3Draining=false），只要仍空闲，drainBeforeStop 与 sendStopCommand 重新关闸并核对空闲后推进到 Stop，
-	// 且 holder 一直保留至节点回报 Stop 确认（stopped()）进入 phaseEnsure 时原子删除。
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
@@ -1189,7 +1133,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 模拟排队期间 T3 排空租约失效，但无新回合启动。
 	mu.Lock()
 	t3Draining = false
 	drainCalls = nil
@@ -1210,7 +1153,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if holderDuringAwaitStop != 1 {
 		t.Fatalf("holder row must remain alive during phaseAwaitStop so retries can re-verify, got %d", holderDuringAwaitStop)
 	}
-	// 模拟节点确认旧容器已停止（node_result = 'ok'），驱动 stopped() 推进到 phaseEnsure 并原子清理 holder。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operations SET node_result = 'ok' WHERE tenant_id = $1 AND id = $2`, tntID, autoOpID2)
 		return err
@@ -1240,8 +1182,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 2e) v24 P1 回归：数据库残留过期 actual_state='stopped'，但活体 T3 已恢复并正在执行活跃回合（activeRuns=1）：
-	// verifyAutoCapabilityRestartBeforeStop 绝不可因 actual_state='stopped' 跳过活体复核，必须探测到活跃回合后延期且 0 次下发 Stop。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, autoOpID2); err != nil {
 			return err
@@ -1288,8 +1228,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal("stale actual_state defer must release drain gate")
 	}
 
-	// 2f) v24 P2 回归（丢失 Stop 异步确认）：首次 Provider.Stop 已下发（op.Attempts=1）并暂停沙箱（Runtime 不可达），
-	// 但异步确认丢失，等待超时后回到 phaseStop 重试：绝不可误将已暂停沙箱写回 running，必须继续重发幂等 Stop 并收敛到 stopped() -> phaseEnsure。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET actual_state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
 		return err
@@ -1320,9 +1258,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if stopCalls.Load() != stopsBeforeLostAck+1 {
 		t.Fatalf("expected 1 Stop call on first attempt, got %d", stopCalls.Load()-stopsBeforeLostAck)
 	}
-	// 沙箱已被第一次 Stop 暂停（Runtime 不可达），且当前 Provider 经只读接口明确确认沙箱已暂停，
-	// 异步结果丢失导致回退到 phaseStop（attempts=1, phase_attempts=1）：
-	// v32 直接通过只读确认收敛到 stopped() -> phaseEnsure 并释放排空持有者，不再叠加第二次多余的 Stop（D-126）。
 	runtimePaused.Store(true)
 	inspectKnown.Store(true)
 	inspectStopped.Store(true)
@@ -1372,9 +1307,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2g) v24 P2 回归（迟到 204 ABA 删除保护）：旧清扫任务的 DELETE 已生效但 204 响应延迟在途；
-	// 期间迟到同步写入新 release_token 且其 DELETE 返回 503；旧 204 到达后按 release_token 删除不得删掉新补偿记录，
-	// 随后重放释放必须找到该记录并打开 T3 门闸。
 	abaHolder := "cap:" + runOpID + ":aba_late_204"
 	if err := ctrl.persistCapabilityDrainHolder(ctx, loadInst(), runOpID, abaHolder); err != nil {
 		t.Fatal(err)
@@ -1402,7 +1334,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for delayed 204 barrier")
 	}
-	// 旧 204 在途期间：迟到同步再次关闸（t3Draining=true），且其补偿释放遇到 503 并写入新 release_token。
 	mu.Lock()
 	onAfterUndrain = nil
 	t3Draining = true
@@ -1411,7 +1342,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if err := ctrl.releaseOrScheduleDrainHolder(ctx, loadInst(), runOpID, abaHolder, ""); err != nil {
 		t.Fatalf("releaseOrScheduleDrainHolder on 503: %v", err)
 	}
-	// 放行旧清扫的 204 响应：旧 release_token 与新行不匹配，不得删除新补偿记录。
 	close(release204)
 	if err := <-sweepDone; err != nil {
 		t.Fatalf("delayed sweep returned error: %v", err)
@@ -1426,8 +1356,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("late 204 MUST NOT delete newer releasing holder record: durable_rows=%d, want 1", abaRowsAfterLate204)
 	}
 
-	// 2h) v24 P2 回归（DrainV2Only 回滚排空消费释放补偿）：验证上述 503 入队的 capability_drain_release 位于
-	// QueueCapabilityAutoRestart（而非 default），且开启 DrainV2Only=true 的回滚排空副本能消费它、打开门闸并清零 capability_drain_holders。
 	var relInCapQueue, relInDefault int
 	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND queue = $2 AND args->>'holder' = $3 AND state IN ('available', 'retryable', 'scheduled')`,
 		CapabilityDrainReleaseArgs{}.Kind(), QueueCapabilityAutoRestart, abaHolder).Scan(&relInCapQueue); err != nil {
@@ -1481,8 +1409,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2i) v25 P1a 回归：首次 Provider.Stop 失败（op.Attempts=1），活体 Runtime 报告 active_runs=1 且 POST /v1/drain 返回 HTTP 502：
-	// 控制器绝不可仅凭 op.Attempts>0 再次调用 Provider.Stop 中断活跃回合，必须安全延期回 running 并释放门闸。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', actual_state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
 		return err
@@ -1513,7 +1439,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if stopCalls.Load() != stopsBefore502+1 {
 		t.Fatalf("expected 1 failed Stop attempt, got %d", stopCalls.Load()-stopsBefore502)
 	}
-	// 首次 Stop 失败后：新回合正在执行（activeRuns=1），且 POST /v1/drain 返回 HTTP 502。
 	mu.Lock()
 	stopErr = nil
 	activeRuns = 1
@@ -1533,8 +1458,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("HTTP 502 drain retry must defer cleanly to running and release gate: state=%s draining=%v", st, stillDraining502)
 	}
 
-	// 2j) v25 P1b 回归：首次 Stop 派发后 Runtime 遭遇传输层不可达且 Provider 状态未知（known=false）：
-	// 控制器既不可下发 Stop 也不可误写 running，必须保持 restarting 并退避重试探测；待隧道恢复并发现活跃回合时安全延期。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
 		return err
@@ -1579,7 +1502,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if st := loadInst().State; st != "restarting" {
 		t.Fatalf("unknown provider state must keep state=restarting (not running), got %s", st)
 	}
-	// 隧道恢复且 T3 已有活跃回合 -> 下一次探测必须安全延期而非调用 Stop。
 	runtimePaused.Store(false)
 	mu.Lock()
 	activeRuns = 1
@@ -1591,9 +1513,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("after tunnel recovery must defer without Stop: stops=%d state=%s", stopCalls.Load()-stopsBeforeUnk, loadInst().State)
 	}
 
-	// 2k) v25 P2-1 回归：Provider 持续报告 Stop 失败直至重试耗尽（failWith -> StateFailed），同时 T3 仍在运行且处于排空状态：
-	// failWith 绝不可删除仍在生效的 holder，必须转为待释放并同事务入队补偿任务；reconcileCapabilityDrainRelease 在 StateFailed
-	// 下按原 run_op_id 解除 T3 排空门闸并清理 holder 记录。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
 		return err
@@ -1678,8 +1597,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			failHolderAfter, stillDrainingAfterFail)
 	}
 
-	// 2l) v25 P2-2 回归：DrainV2Only 回滚副本启动时存在尚未到期的预写 holder（无释放任务），
-	// 该记录在回滚副本启动后到期：回滚副本必须持续扫描并在到期后自动补调度释放、打开门闸并清零 capability_drain_holders。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running' WHERE tenant_id = $1 AND id = $2`, tntID, instID)
 		return err
@@ -1713,7 +1630,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = drainOnlyRunner2.Stop(context.Background()) }()
-	// 启动瞬间尚未到期，不应提前误删或误释放。
 	time.Sleep(250 * time.Millisecond)
 	var unexpiredLeft int
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -1724,7 +1640,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if unexpiredLeft != 1 {
 		t.Fatalf("unexpired pre-written holder must not be prematurely swept before stale age, left=%d", unexpiredLeft)
 	}
-	// 推进记录创建时间使其在 DrainV2Only 启动后到期：回滚副本必须在无重启的情况下自动调度并清零。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE capability_drain_holders SET created_at = now() - interval '200 seconds' WHERE tenant_id = $1 AND holder = $2`, tntID, postStartHolder)
 		return err
@@ -1754,10 +1669,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2m) v26 P1-1 回归（已受理异步 Stop 超时后绝不提前重开门闸或丢弃迟到回报）：
-	// 模拟无节点沙箱目标（node_id IS NULL），首次 Stop 返回 nil（异步执行中），等待超时且排空接口返回 HTTP 502 时：
-	// 控制器必须保持操作处于 await_stop 与实例处于 restarting、绝不回写 running 或打开排空门闸；
-	// 随后迟到的 RecordProviderResult(nil) 必须被写入 node_result='ok' 并顺利推进 stopped() -> phaseEnsure。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', node_id = NULL, capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
 		return err
@@ -1806,7 +1717,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if lateAttemptID == "" {
 		t.Fatal("expected recorded Stop attempt ID")
 	}
-	// 让 await_stop 超过 StopTimeout，同时 Runtime /v1/drain 返回 HTTP 502。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operations SET phase_started_at = now() - interval '10 minutes' WHERE tenant_id = $1 AND id = $2`, tntID, opLateID)
 		return err
@@ -1834,7 +1744,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("unacked Stop timeout must NOT defer, reopen gate, leave await_stop, or re-send Stop: status=%s phase=%s state=%s draining=%v stops=%d",
 			lateStatus, latePhase, loadInst().State, drainingDuringUnacked, stopCalls.Load()-stopsBeforeLate)
 	}
-	// 迟到的异步 Stop 成功回报抵达：因仍处于 running + await_stop，RecordProviderResult 必须被接受且推进到 phaseEnsure。
 	if err := ctrl.RecordProviderResult(ctx, lateAttemptID, nil); err != nil {
 		t.Fatalf("RecordProviderResult late ok: %v", err)
 	}
@@ -1863,7 +1772,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("late Stop ok must transition cleanly to %s and delete holder: phase=%q holderLeft=%d", phaseEnsure, latePhaseAfter, lateHolderLeft)
 	}
 
-	// 2n) 迟到异步 Stop 回报 error 路径：收到 error 后清除 unacked_stop_attempt，随后在排空返回 HTTP 502 + active_runs=1 时安全延期并重开门闸。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opLateID); err != nil {
 			return err
@@ -1896,7 +1804,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Lock()
 	lateErrAttemptID := lastStopAttemptID
 	mu.Unlock()
-	// 迟到的异步 Stop 明确回报未受理（CodeStopNotDispatched）-> 先进入 phaseStop，再由下一次探测在 HTTP 502 + active_runs=1 下安全延期并打开门闸。
 	if err := ctrl.RecordProviderResult(ctx, lateErrAttemptID, fmt.Errorf("%w: sandbox rejected before pause", provider.ErrStopNotDispatched)); err != nil {
 		t.Fatalf("RecordProviderResult late error: %v", err)
 	}
@@ -1919,10 +1826,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			stopCalls.Load()-stopsBeforeLateErr, loadInst().State, drainingAfterLateErr)
 	}
 
-	// 2o) v27 P1-1a 回归（不确定同步错误如 RPC 回执超时绝不清 unacked_stop_attempt）：
-	// Provider.Stop 返回不携带 ErrStopNotDispatched 的超时错误（模拟 Gateway 已投递 Stop 但 RPC 回执超时）：
-	// 控制器必须留在 await_stop、保持 restarting 与排空门闸关闭；即使下一次排空返回 HTTP 502 也不得提前重开门闸，
-	// 随后迟到的 RecordProviderResult(nil) 必须写入 node_result='ok' 并收敛到 phaseEnsure。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
 		return err
@@ -1957,7 +1860,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	drainFail502 = true
 	activeRuns = 1
 	mu.Unlock()
-	// 模拟超时后排空返回 HTTP 502：不得提前重开门闸或离开 await_stop。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operations SET phase_started_at = now() - interval '10 minutes' WHERE tenant_id = $1 AND id = $2`, tntID, opAmbSyncID)
 		return err
@@ -1990,8 +1892,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("step stopped() after late ok on ambiguous sync timeout: %v", err)
 	}
 
-	// 2p) v27 P1-1b 回归（不确定异步错误如 E2B /pause 后查状态报错，绝不清 unacked_stop_attempt）：
-	// 异步回报不含 CodeStopNotDispatched 的错误后，HTTP 502 绝不得提前重开门闸；下一次只读探测确认原沙箱已暂停即收敛至 phaseEnsure。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opAmbSyncID); err != nil {
 			return err
@@ -2026,7 +1926,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if err := ctrl.RecordProviderResult(ctx, ambAsyncAttemptID, errors.New("e2b: status poll failed after pause")); err != nil {
 		t.Fatalf("RecordProviderResult ambiguous async error: %v", err)
 	}
-	// 推进 awaitNode -> phaseStop（但 unacked_stop_attempt 保持非零）。
 	if err := ctrl.Advance(ctx, tntID, opAmbAsyncID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("Advance after ambiguous async error: %v", err)
 	}
@@ -2044,7 +1943,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if loadInst().State != string(domain.StateRestarting) || !drainingAmbAsync {
 		t.Fatalf("ambiguous async Stop error MUST NOT reopen gate or mark running: state=%s draining=%v", loadInst().State, drainingAmbAsync)
 	}
-	// 下一次只读探测确认原沙箱已暂停 -> 继续幂等 Stop 并推进到 stopped() -> phaseEnsure。
 	inspectKnown.Store(true)
 	inspectStopped.Store(true)
 	if err := ctrl.Advance(ctx, tntID, opAmbAsyncID); err != nil && !errors.As(err, &snoozeErr) {
@@ -2062,9 +1960,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("step stopped() after ambiguous async error recovery: %v", err)
 	}
 
-	// 2q) v27 P1-2 回归（控制面在持久化 BeginOperationCommand + unacked_stop_attempt=1 后、实际派发 Stop 前退出）：
-	// 恢复时 Provider 报告实例仍在运行且活体 Runtime 已排空空闲，awaitNode 超时后必须按原 AttemptID 补发 Stop（0 -> 1 次调用），
-	// 避免永久卡在 await_stop。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opAmbAsyncID); err != nil {
 			return err
@@ -2089,7 +1984,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opCrashID); err != nil {
 			return err
 		}
-		// 精确模拟 BeginOperationCommand + SetCapabilityDrainHolderUnackedStopAttempt(1) 已提交，但在调用 p.Stop 之前进程退出（0 次 Stop 调用）。
 		if _, err := tx.Exec(ctx, `
 			UPDATE operations
 			SET phase = $3, status = 'running', attempts = 1, max_dispatched_attempt = 1, phase_attempts = 1,
@@ -2134,7 +2028,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("crash-before-dispatch recovery must converge to %s, got %q", phaseEnsure, crashPhaseAfter)
 	}
 
-	// 2r) v28 P1-2 回归（未决 Stop 在最后一次重试遇到不确定异步错误且 Provider 状态未知时，绝不可因重试耗尽转入 failed 并重开排空门闸）：
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opCrashID); err != nil {
 			return err
@@ -2172,7 +2065,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Lock()
 	exhaustAmbAttemptID := lastStopAttemptID
 	mu.Unlock()
-	// 设为最后一次重试（phase_attempts = MaxAttempts），回报不确定异步错误，Provider 状态未知。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operations SET phase_attempts = $3 WHERE tenant_id = $1 AND id = $2`, tntID, opExhaustAmbID, ctrl.o.MaxAttempts)
 		return err
@@ -2200,9 +2092,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			loadInst().State, drainingAfterExhaustAmb, exhaustHolderRestartOp, exhaustHolderUnacked)
 	}
 
-	// 2s) v28 P1-3 回归（第 1 次 Stop 不确定失败后，第 2 次重试被明确拒绝 ErrStopNotDispatched，绝不可抹去第 1 次的不确定性）：
-	// 当前 opExhaustAmbID 已处于 phaseStop 且 unacked_stop_attempt = 1；让第 2 次派发返回 ErrStopNotDispatched，
-	// 再在排空接口返回 HTTP 502 时推进：必须保持 restarting 且 gate 关闭（绝不可回写 running 或打开门闸）。
 	mu.Lock()
 	activeRuns = 0
 	stopErr = fmt.Errorf("%w: gateway explicitly offline on retry 2", provider.ErrStopNotDispatched)
@@ -2236,7 +2125,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			loadInst().State, drainingAfterRejectedRetry)
 	}
 
-	// 2t) v28 P1-4a 回归（超时恢复的活体空闲探测期间并发到达成功回报 ok：TouchOperationPhaseStartedAt 返回 0 行，绝不补发第二次 Stop）：
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, exhaustAmbHolder); err != nil {
 			return err
@@ -2283,7 +2171,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Lock()
 	onBeforeDrain = func(string) {
 		injectedAckOnce.Do(func() {
-			// 在 timeout 空闲探测期间并发写入迟到的 Stop 成功回报。
 			_ = ctrl.RecordProviderResult(ctx, raceAckAttemptID, nil)
 		})
 	}
@@ -2293,8 +2180,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		onBeforeDrain = nil
 		mu.Unlock()
 	})
-	// Advance 先执行 awaitNode（TouchOperationPhaseStartedAt 返回 0 行 -> proceed，绝不补发 Stop），
-	// 随后紧接的下一次 step 读到 node_result='ok' 进入 stopped() -> phaseEnsure。
 	if _, err := ctrl.step(ctx, tntID, opRaceAckID); err != nil {
 		t.Fatalf("step timeout probe with concurrent ok ack: %v", err)
 	}
@@ -2317,8 +2202,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("after concurrent ok ack must transition to %s, got %q", phaseEnsure, raceAckPhase)
 	}
 
-	// 2u) v29 P1-1 回归（首次 Stop op.1 未获回执，超时恢复递增分配新编号 op.2 补发；
-	// 当 op.2 异步回报 STOP_NOT_DISPATCHED 时，unacked_stop_attempt 必须保持为 1，绝不可清零并在随后排空 502 时重开 T3 门闸）：
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opRaceAckID); err != nil {
 			return err
@@ -2350,15 +2233,12 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 首次派发 op.1（无回执）。
 	if err := ctrl.Advance(ctx, tntID, opRedispatchID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch initial Stop op.1: %v", err)
 	}
-	// 验证跨副本 Stop 围栏 IsStopAttemptActive 在活跃 await_stop 期间为 true。
 	if active, err := ctrl.IsStopAttemptActive(ctx, tntID, opRedispatchID+".1"); err != nil || !active {
 		t.Fatalf("IsStopAttemptActive(op.1) = (%v, %v), want (true, nil)", active, err)
 	}
-	// 超时恢复补发新尝试 op.2。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operations SET phase_started_at = now() - interval '10 minutes' WHERE tenant_id = $1 AND id = $2`, tntID, opRedispatchID)
 		return err
@@ -2374,11 +2254,9 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if redispatchedAttemptID != opRedispatchID+".2" {
 		t.Fatalf("timeout recovery must allocate fresh AttemptID %s.2, got %q", opRedispatchID, redispatchedAttemptID)
 	}
-	// 旧 op.1 在跨副本围栏下立即失效（attempts 已推进至 2）。
 	if active, err := ctrl.IsStopAttemptActive(ctx, tntID, opRedispatchID+".1"); err != nil || active {
 		t.Fatalf("IsStopAttemptActive(stale op.1) = (%v, %v), want (false, nil)", active, err)
 	}
-	// 第二次补发 op.2 异步回报 STOP_NOT_DISPATCHED：绝不可清除首次 op.1 的 unacked_stop_attempt=1！
 	if err := ctrl.RecordProviderResult(ctx, redispatchedAttemptID, fmt.Errorf("%w: second executor offline", provider.ErrStopNotDispatched)); err != nil {
 		t.Fatalf("RecordProviderResult STOP_NOT_DISPATCHED for op.2: %v", err)
 	}
@@ -2410,8 +2288,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			loadInst().State, drainingAfterRedispatch502)
 	}
 
-	// 2v) v29 P1-3 回归（节点实际停机但 OperationResult 丢失且 Provider 无 StopStateInspector）：
-	// 无标签 actual_state='stopped' 不会盲目跳过确认，而节点对账写入与本次 Stop 绑定的 [stopped_attempt=<op>.1] 后必须立即收敛至 phaseEnsure。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, redispatchHolder); err != nil {
 			return err
@@ -2446,7 +2322,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if err := ctrl.Advance(ctx, tntID, opNodeTagID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch Stop for node-tag test: %v", err)
 	}
-	// 容器已停机导致 Runtime 不可达（用 drainFail502 阻止空闲补发），先写入无标签 stopped：仍停在 await_stop。
 	mu.Lock()
 	drainFail502 = true
 	mu.Unlock()
@@ -2471,7 +2346,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if nodeTagPhaseUntagged != phaseAwaitStop {
 		t.Fatalf("untagged actual_state=stopped must remain in %s, got %q", phaseAwaitStop, nodeTagPhaseUntagged)
 	}
-	// 节点重连对账上报与本次 Stop 绑定的标签 Stopped: [stopped_attempt=<op>.1] -> 立即收敛至 phaseEnsure。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET actual_state = 'stopped', actual_detail = $3, actual_state_changed_at = now() WHERE tenant_id = $1 AND id = $2`,
 			tntID, instID, provider.FormatStopAttemptDetail(opNodeTagID+".1", ""))
@@ -2492,8 +2366,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("attempt-tagged stopped reconcile must converge to %s, got %q", phaseEnsure, nodeTagPhaseAfter)
 	}
 
-	// 2w) v30 P1-2 回归（同一 operation 的 Stop .1 → Ensure .2 → Stop .3）：
-	// Ensure 已派发过（ensure_dispatched=true）后，数据库里残留的 .1 标签绝不可确认 .3 并将操作置为 succeeded。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 			UPDATE operations
@@ -2525,7 +2397,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("stale .1 tag after Ensure .2 MUST NOT confirm Stop .3: status=%q phase=%q, want running/%s",
 			opAfterStaleTagStatus, opAfterStaleTagPhase, phaseAwaitStop)
 	}
-	// 2x) v30 P1-4 回归（await_stop_with_pending_session_revoke 阶段下 IsStopAttemptActive 必须返回 true）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operations SET phase = $3 WHERE tenant_id = $1 AND id = $2`, tntID, opNodeTagID, phaseAwaitStopPendingRevoke)
 		return err
@@ -2536,8 +2407,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("IsStopAttemptActive in %s = (%v, %v), want (true, nil)", phaseAwaitStopPendingRevoke, active, err)
 	}
 
-	// 2y) v30 P1-7 回归（首次 Stop 派发前因运行已更换返回 STALE_STOP）：
-	// 必须精确清除当前 attempt 对应的 unacked_stop_attempt（1 -> 0），避免永久卡在 phase=stop, unacked_stop_attempt=1。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opNodeTagID); err != nil {
 			return err
@@ -2588,7 +2457,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("pre-mutation STALE_STOP on attempt 1 MUST clear unacked_stop_attempt to 0, got %d", unackedAfterStaleStop)
 	}
 
-	// 2z) v30 P1-1b 回归（支持 RunInspector 的 Provider 在读取 CurrentRunID 超时时，控制器绝不可派发 ExpectedRunID 为空的 Stop）。
 	prov.setRunInspector(func() (string, bool, bool, error) {
 		return "", true, false, context.DeadlineExceeded
 	})
@@ -2601,7 +2469,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("CurrentRunID timeout MUST NOT dispatch unfenced Stop: stops=%d->%d", stopsBeforeRunErr, stopCalls.Load())
 	}
 
-	// 2aa) v31 P1-2a 回归（Router.CurrentRunID 在查找目标失败返回 supported=false, err!=nil 时，同样必须拒绝无围栏 Stop）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operations SET phase_attempts = 0 WHERE tenant_id = $1 AND id = $2`, tntID, opStaleStopID)
 		return err
@@ -2620,12 +2487,10 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	prov.setRunInspector(nil)
 
-	// 2ab) v31 P2-1 回归（unacked_stop_attempt=0 且 CurrentRunID 连续失败达 MaxAttempts 次时，必须安全延期并释放排空门闸，绝不让健康 T3 永久停在排空态）。
 	prov.setRunInspector(func() (string, bool, bool, error) {
 		return "", true, false, errors.New("e2b api 503 unavailable")
 	})
 	stopsBeforeDeferRunErr := stopCalls.Load()
-	// opStaleStopID 此时 phase_attempts 经过前两次失败已累加，直接推进至耗尽 MaxAttempts。
 	for range ctrl.o.MaxAttempts + 1 {
 		n, serr := ctrl.step(ctx, tntID, opStaleStopID)
 		if serr != nil {
@@ -2662,9 +2527,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	prov.setRunInspector(nil)
 
-	// 2ac) v31 P1-1 + P3 回归（运行中实例完成快照后 runtime_run_op_id 更新为快照操作，但 last_ensure_op_id 保持上次 Ensure 的操作 ID；
-	// 随后普通 OpStop 必须跳过 CurrentRunID 调用，并以 last_ensure_op_id 作为 ExpectedRunOpId 被真实 nodeagent.Agent 接受；
-	// 同时验证无节点沙箱实例的普通 OpStop 不传 op_* 作为 ExpectedRunID）。
 	opBoot := ids.New(ids.Operation)
 	time.Sleep(2 * time.Millisecond)
 	opSnap := ids.New(ids.Operation)
@@ -2685,14 +2547,12 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 通过真实 controller.sendEnsure 派发 Ensure，验证自动原子持久化 last_ensure_op_id = opBoot。
 	if _, err := ctrl.step(ctx, tntID, opBoot); err != nil {
 		t.Fatalf("step sendEnsure for opBoot: %v", err)
 	}
 	if got := loadInst(); !got.LastEnsureOpID.Valid || got.LastEnsureOpID.String != opBoot {
 		t.Fatalf("sendEnsure must persist last_ensure_op_id=%q, got %+v", opBoot, got.LastEnsureOpID)
 	}
-	// 真实 nodeagent.Agent 执行 Ensure(opBoot.1)，记录 LastEnsureOpBase = opBoot。
 	nodeFake := &integrationFakeDocker{instances: map[string]string{}}
 	realNode := nodeagent.New(nodeFake, "test", logger)
 	realNode.SetStateDir(t.TempDir())
@@ -2705,7 +2565,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	for len(nodeCh) > 0 {
 		<-nodeCh
 	}
-	// 模拟运行中快照完成（phaseConfigure 推进 runtime_run_op_id = opSnap，但绝不改写 last_ensure_op_id）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND id = $2`, tntID, opBoot); err != nil {
 			return err
@@ -2738,7 +2597,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("ordinary OpStop after snapshot sent ExpectedRunID=%q, want last_ensure_op_id=%q (NOT snapshot op %q)",
 			gotStopReq.ExpectedRunID, opBoot, opSnap)
 	}
-	// 把控制器实际发出的 Stop 请求交付真实 nodeagent.Agent：必须返回 Ok=true 并停掉容器，绝不报 STALE_STOP。
 	realNode.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: gotStopReq.AttemptID, InstanceId: instID, GraceSeconds: 5, ExpectedRunOpId: gotStopReq.ExpectedRunID,
 	}}})
@@ -2750,7 +2608,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if nodeFake.stateOf(instID) != docker.StateStopped {
 		t.Fatalf("container after post-snapshot Stop = %q, want stopped", nodeFake.stateOf(instID))
 	}
-	// 同时验证云沙箱实例（node_id IS NULL）普通 OpStop 既不调用 CurrentRunID，也不把 op_* 传给 ExpectedRunID。
 	opSandboxStop := ids.New(ids.Operation)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND id = $2`, tntID, opUserStop); err != nil {
@@ -2775,10 +2632,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}
 	prov.setRunInspector(nil)
 
-	// 2ad) v32 P1-3 + v31 P1-4 回归（非代次隔离沙箱 StopGenerationFenced=false 模拟 E2B/Daytona/OpenSandbox）：
-	//   - 新入口 applyCapabilitySyncResult 绝不为非代次隔离沙箱排空或自动重启（避免崩溃前派发卡死与延迟 /pause 冲突），只标记 capability_restart_required_at；
-	//   - 若存在历史遗留的 unacked_stop_attempt=1（例如旧版本遗留或中途降级）并收到 E2B 独立错误 ErrPauseSupersededRun，
-	//     仍保留 unacked_stop_attempt=1、绝不叠加 Stop #2，待只读 IsStopped 确认 paused 后直接收敛至 phaseEnsure。
 	prov.stopGenerationFenced.Store(false)
 	inspectKnown.Store(true)
 	inspectStopped.Store(false)
@@ -2819,8 +2672,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if drainingUnfenced {
 		t.Fatal("non-generation-fenced sandbox must NOT drain T3")
 	}
-	// 验证在代次隔离沙箱（如 Vercel，StopGenerationFenced=true）上创建后若中途失去代次围栏并遗留 unacked=1，
-	// 收到 ErrPauseSupersededRun 仍保持 unacked_stop_attempt=1、拒绝叠加 Stop #2，并在 IsStopped=paused 后直接收敛。
 	prov.stopGenerationFenced.Store(true)
 	restartedFenced, appliedFenced, errFenced := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 202, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
 	if errFenced != nil || !restartedFenced || !appliedFenced {
@@ -2842,7 +2693,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if stopCalls.Load() != stopsBeforeUnfenced+1 {
 		t.Fatalf("expected 1 Stop call on fenced sandbox, got %d", stopCalls.Load()-stopsBeforeUnfenced)
 	}
-	// 切换为非代次隔离状态以验证遗留 unacked=1 下的 ErrPauseSupersededRun 与防叠发保底路径。
 	prov.stopGenerationFenced.Store(false)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE operations SET phase_started_at = now() - interval '1 hour' WHERE tenant_id = $1 AND id = $2`, tntID, opUnfencedID)
@@ -2896,8 +2746,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	inspectStopped.Store(false)
 	prov.stopGenerationFenced.Store(true)
 
-	// 2ae) v31 P1-6 回归（滚动升级混跑旧版 Node Agent：target_nodes.durable_stop_ack = false 时，
-	// 绝不向旧节点调度自动能力重启，而是保留 capability_restart_required_at 提示）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
 			return err
@@ -2933,9 +2781,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			got.State, got.CapabilityRestartRequiredAt.Valid)
 	}
 
-	// 2af) v32 P1-1 回归（滚动升级混跑 N-1 worker 仅执行旧版 BeginOperationCommand 启动代次 B，未调用 SetInstanceLastEnsureOpID）：
-	// PostgreSQL 触发器 og_operations_sync_last_ensure_op_trg 必须在同事务内自动将 agent_instances.last_ensure_op_id 推进到 B，
-	// 随后新版用户 OpStop 携带 ExpectedRunID=B，被真实 nodeagent.Agent 正常接受（绝不因残留旧代次 A 报 STALE_STOP）。
 	opGenA := ids.New(ids.Operation)
 	time.Sleep(2 * time.Millisecond)
 	opGenB := ids.New(ids.Operation)
@@ -2954,7 +2799,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		if _, err := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type) VALUES ($1, $2, $3, $4, 'start', 'running', 'ensure', 'user')`, opGenB, tntID, prjID, instID); err != nil {
 			return err
 		}
-		// 精确执行 N-1（f9d5b303）原版 BeginOperationCommand SQL（不触碰 agent_instances 表）：
 		_, err := tx.Exec(ctx, `
 			UPDATE operations
 			SET phase = 'await_ensure', status = 'running', worker_version = 2,
@@ -3017,9 +2861,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("container state after post-N-1 Stop = %q, want stopped", nodeFakeB.stateOf(instID))
 	}
 
-	// 2ag) v32 P1-2 回归（自动重启排队后、首次派发前节点降级 durable_stop_ack=false；以及 Gateway 在线会话实时拒收）：
-	//   a) 节点在排入自动重启后、首次派发前把 target_nodes.durable_stop_ack 降为 false -> verifyAutoCapabilityRestartBeforeStop 立即延期并解除排空，0 次 Stop；
-	//   b) 即使 PG 短暂仍为 true，但 Gateway 在线会话返回 ErrStopNotDispatched + ErrDurableStopAckRequired -> c.send 立即清空 unacked_stop_attempt、延期并解除排空。
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
@@ -3072,7 +2913,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal("pre-dispatch downgrade defer must undrain T3")
 	}
 
-	// b) PG 仍为 true 但 Gateway 在线会话已降级返回 ErrStopNotDispatched + ErrDurableStopAckRequired：
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET durable_stop_ack = true WHERE id = $1`, nodID); err != nil {
 			return err
@@ -3112,11 +2952,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("instance after live session rejection defer: state=%q restart_required=%v", got.State, got.CapabilityRestartRequiredAt.Valid)
 	}
 
-	// 2ah) v33 P1-1 (PG18) + P1-3 (PG18) 回归：
-	//   a) N-1 旧版控制面执行 f9d5b303 UpdateNodeOnConnect 重连旧节点（更新 connected_at 但不写 durable_stop_ack_connected_at）：
-	//      PG 触发器 og_target_nodes_sync_durable_stop_ack_trg 必须自动把 target_nodes.durable_stop_ack 复位为 false；
-	//   b) 普通平台空闲重启（RestartIfIdle：无 capability_drain_holders 记录）在 durable_stop_ack=false 的旧节点上执行 Stop 时，
-	//      StopRequest.RequireDurableStopAck 必须为 false（不触发能力清理重启的强制拒收，绝不把健康实例标为 failed）。
 	t1 := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
 	t2 := time.Now().UTC().Truncate(time.Microsecond)
 	var durableAfterV34, durableAfterNMinus1 bool
@@ -3132,7 +2967,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		if err := tx.QueryRow(ctx, `SELECT durable_stop_ack FROM target_nodes WHERE id = $1`, nodID).Scan(&durableAfterV34); err != nil {
 			return err
 		}
-		// 精确执行 f9d5b303 原版 UpdateNodeOnConnect SQL（不含 durable_stop_ack 与 durable_stop_ack_connected_at）：
 		if _, err := tx.Exec(ctx, `
 			UPDATE target_nodes
 			SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
@@ -3153,7 +2987,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			durableAfterV34, durableAfterNMinus1)
 	}
 
-	// b) 普通平台空闲重启（RestartIfIdle，无 capability_drain_holders）在旧节点上必须设 RequireDurableStopAck=false。
 	var idleRestartOpID string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
@@ -3195,13 +3028,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("ordinary platform RestartIfIdle on legacy node must NOT mark instance failed, got state=%q", got.State)
 	}
 
-	// 2ai) v34 P1-3 (PG18) + P2-7 (PG18) + P2-9 (PG18) 回归：
-	//   a) 升级前已运行的存量实例（last_ensure_op_id IS NULL，但 runtime_run_op_id 非空且节点已声明 durable_stop_ack=true）：
-	//      providerStopGenerationFenced 必须返回 false，applyCapabilitySyncResult 保留手动重启提示且绝不派发 ExpectedRunID="" 的自动 Stop；
-	//      即使已存在排队中的自动能力重启，进入 phaseStop 也必须安全延期且 0 次 Stop 派发；
-	//   b) 旧连接 t1 迟到的 UpdateNodeInfo(session_connected_at=t1, durable_stop_ack=true) 以及无会话上下文的 UpdateNodeInfo
-	//      均不可把新连接 t2 已清除的 durable_stop_ack 覆写回 true；
-	//   c) PostgreSQL 触发器按实例单调递增 node_fence_seq，Ensure -> Stop -> Delete 派发的 FenceSeq 严格递增。
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded' WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending','running')`, tntID, instID); err != nil {
 			return err
@@ -3248,7 +3074,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("pre-upgrade running instance must NOT dispatch unfenced protected Stop: stop_calls=%d want %d",
 			stopCalls.Load(), stopsBeforePreUpgrade)
 	}
-	// 同时直接验证若已有排队中的自动能力重启（holder 存在），在 last_ensure_op_id IS NULL 时进入 phaseStop 也必须安全延期、0 次 Stop 派发。
 	opQueuedPre := ids.New(ids.Operation)
 	holderQueuedPre := "cap-pre-" + ids.New(ids.Operation)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -3281,7 +3106,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			got.State, got.CapabilityRestartRequiredAt.Valid)
 	}
 
-	// b) PG18 UpdateNodeInfo 连接代次围栏（旧会话 t1 迟到的 NodeInfo 绝不恢复新会话 t2 的 durable_stop_ack=true）。
 	var durableAfterStaleNodeInfo, durableAfterContextlessNodeInfo bool
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
@@ -3292,11 +3116,9 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		// 模拟 N-1 旧节点于 t2 重连（触发器将 durable_stop_ack 置为 false）。
 		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET connected_at = $2, updated_at = now() WHERE id = $1`, nodID, t2); err != nil {
 			return err
 		}
-		// 旧会话 t1 迟到的 NodeInfo：必须更新 0 行，durable_stop_ack 保持 false。
 		rows, err := q.UpdateNodeInfo(ctx, sqlc.UpdateNodeInfoParams{
 			ID: nodID, Hostname: "nod-1", AgentVersion: "0.2.0", Os: "linux", Arch: "amd64",
 			Kernel: "6.8", FormFactor: "vm", Kvm: false, SandboxRuntimes: []string{"runc"},
@@ -3313,7 +3135,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		if err := tx.QueryRow(ctx, `SELECT durable_stop_ack FROM target_nodes WHERE id = $1`, nodID).Scan(&durableAfterStaleNodeInfo); err != nil {
 			return err
 		}
-		// 无会话上下文的 UpdateNodeInfo：可以更新非能力字段，但绝不把 durable_stop_ack 翻回 true。
 		if _, err := q.UpdateNodeInfo(ctx, sqlc.UpdateNodeInfoParams{
 			ID: nodID, Hostname: "nod-1", AgentVersion: "0.1.0", Os: "linux", Arch: "amd64",
 			Kernel: "6.8", FormFactor: "vm", Kvm: false, SandboxRuntimes: []string{"runc"},
@@ -3330,14 +3151,12 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("stale/contextless UpdateNodeInfo restored durable_stop_ack=true: stale=%v contextless=%v",
 			durableAfterStaleNodeInfo, durableAfterContextlessNodeInfo)
 	}
-	// 同时确认控制器读取到的 providerStopGenerationFenced 仍为 false（即使 last_ensure_op_id 非空）。
 	instWithEnsure := loadInst()
 	instWithEnsure.LastEnsureOpID = pgtype.Text{String: runOpID, Valid: true}
 	if ctrl.providerStopGenerationFenced(ctx, instWithEnsure) {
 		t.Fatal("controller providerStopGenerationFenced must remain false after stale NodeInfo on N-1 reconnected node")
 	}
 
-	// c) PG18 per-instance node_fence_seq 触发器：Ensure -> Stop -> Delete 派发序号严格递增。
 	opSeqEnsure := ids.New(ids.Operation)
 	opSeqStop := ids.New(ids.Operation)
 	opSeqDel := ids.New(ids.Operation)
@@ -3396,8 +3215,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			seqEnsure, seqStop, seqDel)
 	}
 
-	// d) v35 P1-3 (PG18): 当受保护自动重启 Stop 收到 STALE_STOP（如 K8s 409 冲突重读发现新一代 CR 后）时，
-	// 控制器精确清除当前 attempts 对应的 unacked_stop_attempt 标记（设为 0），绝不卡死在无休止等待中。
 	opStaleClear := ids.New(ids.Operation)
 	holderStaleClear := "cap-stale-clear-" + ids.New(ids.Operation)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -3424,8 +3241,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// v37 P1-2 SQL 守卫：同一 attempt 已写入明确拒收（node_result='error', STALE_STOP）时，
-	// 后续重放或竞态抵达的 ok 回执绝不可通过 RecordOperationNodeResult 覆盖已有结果（影响行数必须为 0）。
 	var overwriteRows int64
 	if err := db.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
@@ -3448,8 +3263,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if preservedRes != "error" || !strings.HasPrefix(preservedErr, "STALE_STOP:") {
 		t.Fatalf("recorded STALE_STOP was overwritten: node_result=%q node_error=%q", preservedRes, preservedErr)
 	}
-	// v38 P2-6 滚动升级数据库触发器守卫：模拟 Phase 2（N-1）副本执行不含 WHERE o.node_result = '' 的旧版 RecordOperationNodeResult SQL，
-	// og_operations_guard_node_result_overwrite_trg 必须静默拦截覆写（0 行受影响）并保持已记录的 STALE_STOP。
 	var legacyOverwriteRows int64
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
@@ -3493,9 +3306,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("unacked_stop_attempt after pre-patch STALE_STOP = %d, want 0", unackedAfterStale)
 	}
 
-	// v38 P2-7：用户手动 Stop 在最后一次重试（phase_attempts=MaxAttempts=3）回报含糊 TIMEOUT，
-	// 但节点已通过 actual_state=stopped + [stopped_attempt=<op>.3] 确认该精确尝试停机：
-	// 控制器必须收敛为 operation=succeeded、instance=stopped，绝不能误判为 failed / NODE_OPERATION_FAILED。
 	opUserStopConfirmed := ids.New(ids.Operation)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND instance_id = $2`, tntID, instID); err != nil {

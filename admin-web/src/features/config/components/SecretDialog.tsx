@@ -24,25 +24,19 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Secret = components["schemas"]["Secret"];
 type SecretType = Secret["type"];
 
-/** 与后端 domain/secret.go 一致的名称规则；保留名与前缀由后端校验（返回 INVALID_ARGUMENT）。 */
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const ENV = /^[A-Z_][A-Z0-9_]{0,127}$/;
-/** 值最多 64 KiB（UTF-8 字节），描述最多 500 个字符。 */
 const MAX_VALUE_BYTES = 64 * 1024;
 const MAX_DESCRIPTION = 500;
 
 type SecretDialogProps = {
   tenant: string;
-  /** 新建时的作用域；项目级密钥需要 projectId。 */
   scope: "tenant" | "project";
   projectId?: string;
   initial: Secret | null;
   onClose: () => void;
 };
 
-/**
- * 新建或修改密钥（需求文档 §6.5）：值只写不读，修改时留空表示不轮换。租户级密钥可以限定项目；api_key 类型给模型供应商使用。
- */
 export function SecretDialog({ tenant, scope, projectId, initial, onClose }: SecretDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const [type, setType] = useState<SecretType>(initial?.type ?? "env");

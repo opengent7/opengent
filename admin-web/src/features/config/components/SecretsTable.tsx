@@ -20,7 +20,6 @@ type Secret = components["schemas"]["Secret"];
 
 type SecretsTableProps = { tenant: string; scope: "tenant" | "project"; projectId?: string };
 
-/** 租户级或项目级密钥（只写不读，只显示末 4 位）。 */
 export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
   const { t } = useTranslation(["config", "common"]);
   const query = useQuery(secretsQuery(tenant, { scope, project_id: projectId }));

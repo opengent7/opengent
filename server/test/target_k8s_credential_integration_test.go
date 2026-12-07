@@ -22,9 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestTargetK8sCredential 覆盖 K8s API 直连凭据（M2 B1，需求文档 §8.3.1 模式 B）：只有 API 直连的 kubernetes 目标能填写，
-// 不能生成注册令牌；凭据加密保存、只返回地址与末 4 位；校验逐项列出缺少的权限，补齐后重新校验通过；成员 403、其他租户
-// 404；生产模式拒绝跳过 TLS 校验；RLS。
 func TestTargetK8sCredential(t *testing.T) {
 	const token = "eyJhbGciOiJSUzI1NiJ9.secret-service-account-token-Wq7Z"
 	var allowAll atomic.Bool
@@ -62,7 +59,6 @@ func TestTargetK8sCredential(t *testing.T) {
 	w := setupWorld(t, c)
 	h := tenantHeader(w.slugA)
 
-	// 接入方式：api 只适用于 kubernetes；API 直连的目标不生成注册令牌；agent 目标不能填写凭据。
 	expect(t, c.do(http.MethodPost, "/targets", map[string]any{"name": "d", "type": "docker", "access_mode": "api"}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	r := c.do(http.MethodPost, "/targets", map[string]any{"name": "k8s-api", "type": "kubernetes", "access_mode": "api"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
@@ -76,15 +72,12 @@ func TestTargetK8sCredential(t *testing.T) {
 	expect(t, c.do(http.MethodPut, "/targets/"+agent+"/k8s-credential", cred, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 	expect(t, c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 
-	// 权限：成员 403，其他租户 404。
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", cred, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", cred, bearer(w.adminA), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
-	// 生产模式拒绝跳过 TLS 校验；kubeconfig 的 exec 插件被拒绝。
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
 		"kind": "token", "api_server": api.URL, "token": token, "insecure_skip_tls_verify": true,
 	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 保存并校验：缺少的权限逐项列出；响应与存储中都没有 Token。
 	r = c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", cred, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	check := r.body["check"].(map[string]any)
@@ -108,7 +101,6 @@ func TestTargetK8sCredential(t *testing.T) {
 		t.Fatal("the credential must be stored encrypted")
 	}
 
-	// 管理员补齐权限后重新校验通过。
 	allowAll.Store(true)
 	r = c.do(http.MethodPost, "/targets/"+target+"/k8s-credential:verify", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
@@ -119,7 +111,6 @@ func TestTargetK8sCredential(t *testing.T) {
 		t.Fatalf("get: %v", g.body)
 	}
 
-	// RBAC 清单。
 	m := c.do(http.MethodGet, "/targets/"+target+"/k8s-rbac", nil, bearer(w.adminA), h)
 	expect(t, m, http.StatusOK, "")
 	if !strings.Contains(m.str("manifest"), "kind: ClusterRole") || !strings.Contains(m.str("manifest"), "opengent-platform") {
@@ -131,7 +122,6 @@ func TestTargetK8sCredential(t *testing.T) {
 		}
 	}
 
-	// RLS：其他租户与无作用域读不到凭据。
 	count := func(scope store.Scope) int {
 		var n int
 		if err := db.WithScopeTx(context.Background(), scope, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -146,9 +136,6 @@ func TestTargetK8sCredential(t *testing.T) {
 	}
 }
 
-// TestTargetK8sCredentialWarnings 覆盖凭据告警（待确认第 86 项）：缺少隧道组件 og-registry 权限时凭据仍健康，
-// check.warnings 列出 custom_image_pull_secret，message 按 Accept-Language 本地化、原文在 detail；告警变化写审计；
-// 通知租户管理员只在平台开启构建服务时进行；成员 403、其他租户 404。
 func TestTargetK8sCredentialWarnings(t *testing.T) {
 	const token = "eyJhbGciOiJSUzI1NiJ9.warning-test-service-account-token"
 	var tunnelSecret atomic.Bool
@@ -199,7 +186,6 @@ func TestTargetK8sCredentialWarnings(t *testing.T) {
 		t.Fatalf("healthy credential without warnings: %v", check)
 	}
 
-	// 定期校验（直接调用，与 K8sAPIRunner 相同的入口）。
 	recheck := func() {
 		t.Helper()
 		var rows []sqlc.ListK8sAPITargetsRow
@@ -237,7 +223,6 @@ func TestTargetK8sCredentialWarnings(t *testing.T) {
 		return n
 	}
 
-	// 构建服务关闭（测试默认）：告警出现时写审计，但不通知。
 	warningsAudit := auditCount(t, "k8sCredentialWarningsChanged", target, "success")
 	tunnelSecret.Store(false)
 	recheck()
@@ -247,7 +232,6 @@ func TestTargetK8sCredentialWarnings(t *testing.T) {
 	if n := notified(); n != 0 {
 		t.Fatalf("notifications without the build service = %d, want 0", n)
 	}
-	// 告警消除后，开启构建服务再出现：通知一次（每次出现一次）。
 	tunnelSecret.Store(true)
 	recheck()
 	built.Targets.SetCustomImagesEnabled(true)
@@ -261,7 +245,6 @@ func TestTargetK8sCredentialWarnings(t *testing.T) {
 		t.Fatalf("a persisting warning must not notify again: %d", n)
 	}
 
-	// 接口：告警按 Accept-Language 本地化，凭据仍健康。
 	for _, tc := range []struct{ lang, want string }{{"en-US", "re-apply it"}, {"zh-CN", "重新获取并执行"}} {
 		g := c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), h, lang(tc.lang))
 		expect(t, g, http.StatusOK, "")
@@ -284,12 +267,9 @@ func TestTargetK8sCredentialWarnings(t *testing.T) {
 	if g := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h); g.str("status") == "not_ready" {
 		t.Fatalf("a warning must not make the target not ready: %v", g.body)
 	}
-	// 权限：成员 403，其他租户 404。
 	expect(t, c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.super), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
-	// 第 88 项：构建服务由关闭变为开启时，对已存在的告警补发一次通知。默认不补发；平台设置开启后补发一次，同一状态重复启动
-	// 不再补发。
 	preserveImageBuildSettings(t)
 	record := func(on bool) int {
 		t.Helper()
@@ -312,7 +292,6 @@ func TestTargetK8sCredentialWarnings(t *testing.T) {
 		t.Fatalf("an unchanged build service state must not notify again: %d", n)
 	}
 
-	// 补齐权限后重新校验：告警消失。
 	tunnelSecret.Store(true)
 	v = c.do(http.MethodPost, "/targets/"+target+"/k8s-credential:verify", nil, bearer(w.adminA), h)
 	if ws := v.body["check"].(map[string]any)["warnings"].([]any); len(ws) != 0 {

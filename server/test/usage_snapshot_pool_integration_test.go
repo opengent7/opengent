@@ -1,7 +1,5 @@
 //go:build integration
 
-// 快照存储计量（M5 P3 遗留）与平台资源池维度（M6 R）：汇总任务按对象存储中的快照占用采样，按实例去重；资源池机器上的
-// 用量记为 target_scope = platform，报表可按它分组；其他租户看不到。
 package test
 
 import (
@@ -29,13 +27,11 @@ func TestSnapshotStorageAndPoolUsage(t *testing.T) {
 	usage := service.NewUsageService(db, slog.New(slog.DiscardHandler))
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 
-	// 实例行（没有控制器，停在 pending）用来挂快照。
 	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "snapped", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	inst := instOf(r)["id"].(string)
 	owner := instOf(r)["owner_id"].(string)
 
-	// 资源池机器：用量记为 platform。
 	pool := c.do(http.MethodPost, "/targets", map[string]any{"name": "pool-" + ids.New(ids.Target)[4:12], "type": "docker"}, bearer(w.super), tenantHeader("platform-pool"))
 	expect(t, pool, http.StatusCreated, "")
 	poolTarget := pool.str("id")
@@ -58,17 +54,16 @@ func TestSnapshotStorageAndPoolUsage(t *testing.T) {
 			return err
 		}
 		for _, err := range []error{
-			snap(1, "available", 2*gib, 0),     // v1：整体包
-			snap(2, "available", 3*gib, 1<<20), // v2：只计索引（size_bytes 是新增字节，已含在 pack 里）
-			snap(1, "pending", 5*gib, 0),       // 尚未上传，不计
-			pack(gib, false), pack(gib, false), // v2 的 pack 按实例计一次
-			pack(7*gib, true), // 正在删除，不计
+			snap(1, "available", 2*gib, 0),
+			snap(2, "available", 3*gib, 1<<20),
+			snap(1, "pending", 5*gib, 0),
+			pack(gib, false), pack(gib, false),
+			pack(7*gib, true),
 		} {
 			if err != nil {
 				return err
 			}
 		}
-		// 一段资源池机器上的运行区间（与快照无关的另一个实例）。
 		_, err := tx.Exec(ctx, `INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, instance_class,
 			sandbox_level, kind, started_at, ended_at, cpu_millis, memory_bytes)
 			VALUES ($1, $2, $3, $4, $5, 'standard-2c4g', 'gvisor', 'running', $6, $7, 2000, 4294967296)`,
@@ -78,7 +73,7 @@ func TestSnapshotStorageAndPoolUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 汇总任务采样后汇总当前小时（RollupUsage 只汇总已结束的小时，这里直接汇总当前小时）。
+	// RollupUsage 仅汇总已结束小时，采样后需手动调 RollupPeriod 汇总当前小时。
 	if err := usage.RollupUsage(ctx, now); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +92,6 @@ func TestSnapshotStorageAndPoolUsage(t *testing.T) {
 		t.Fatalf("pool usage must be recorded with target_scope=platform: %q %v", scope, err)
 	}
 
-	// 报表：快照存储出现在指标中；按 target_scope 分组区分资源池；CSV 带新列。
 	day := hour.Format(time.DateOnly)
 	rep := c.do(http.MethodGet, "/usage/report?group_by=target_scope&from="+day+"&to="+day, nil, bearer(w.adminA), h)
 	expect(t, rep, http.StatusOK, "")
@@ -117,7 +111,6 @@ func TestSnapshotStorageAndPoolUsage(t *testing.T) {
 		t.Fatalf("csv header: %d %q", csvResp.status, csvResp.text)
 	}
 
-	// 其他租户：看不到租户 A 的用量。
 	other := c.do(http.MethodGet, "/usage/report?group_by=target_scope&from="+day+"&to="+day, nil, bearer(w.memberB), tenantHeader(w.slugB))
 	if other.status == http.StatusOK && len(other.body["items"].([]any)) != 0 {
 		t.Fatalf("cross-tenant usage leaked: %v", other.body)

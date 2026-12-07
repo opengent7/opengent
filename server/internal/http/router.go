@@ -1,4 +1,3 @@
-// Package http 组装控制面的 HTTP 处理链：路径改写、中间件、生成的路由与统一错误格式。
 package http
 
 import (
@@ -28,40 +27,26 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 )
 
-// BaseURL 是平台 API 前缀（需求文档 §15.1）。
 const BaseURL = "/api/v1"
 
 const requestIDHeader = "X-Request-Id"
 
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
-// Options 是 HTTP 处理链的可选配置。
 type Options struct {
-	// Authenticator 校验 Access Token；为 nil 时所有需要认证的接口返回 UNAUTHENTICATED。
-	Authenticator Authenticator
-	// ServiceAccountLimiter 按服务账号限流；为 nil 时不限流。
-	ServiceAccountLimiter RateLimiter
-	// Tenants 解析租户作用域接口的当前租户。
-	Tenants TenantResolver
-	// Audit 记录写操作的失败审计。
-	Audit FailureRecorder
-	// Idempotency 为认证写请求持久化 Idempotency-Key 与加密响应。
-	Idempotency IdempotencyStore
-	// IdempotencyFingerprintKey 是 Idempotency-Key 请求指纹的 HMAC 密钥（由主密钥以 IdempotencyFingerprintLabel 派生）；
-	// 为空时带 Idempotency-Key 的通用写请求返回 UNAVAILABLE。
+	Authenticator             Authenticator
+	ServiceAccountLimiter     RateLimiter
+	Tenants                   TenantResolver
+	Audit                     FailureRecorder
+	Idempotency               IdempotencyStore
 	IdempotencyFingerprintKey []byte
-	// Translator 按 Accept-Language 本地化错误 message；为 nil 时使用内置文案。
-	Translator *i18n.Translator
-	// TrustedProxies 是可信反向代理的 IP 或 CIDR，只有来自它们的 X-Forwarded-For 才被采信；为空表示不信任任何代理。
-	TrustedProxies []string
-	// MaxBodyBytes 是请求体大小上限；超过时返回 413 PAYLOAD_TOO_LARGE。0 表示 DefaultMaxBodyBytes。
-	MaxBodyBytes int64
+	Translator                *i18n.Translator
+	TrustedProxies            []string
+	MaxBodyBytes              int64
 }
 
-// DefaultMaxBodyBytes 是请求体大小的默认上限（最大的请求是 256 KiB 品牌图片的 Base64）。
 const DefaultMaxBodyBytes = 1 << 20
 
-// NewHandler 返回控制面的 http.Handler。
 func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options) (http.Handler, error) {
 	gin.SetMode(gin.ReleaseMode)
 	tr := opts.Translator
@@ -162,7 +147,6 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	})
 	engine.NoRoute(func(c *gin.Context) { writeError(c, logger, errs.New(errs.CodeNotFound, "route not found")) })
 
-	// ":action" 路径在路由之前改写为内部路径（见 actionpath 包）。
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.URL.Path = actionpath.ToInternal(r.URL.Path)
 		r.URL.RawPath = ""
@@ -187,11 +171,7 @@ func allowedJSONFields[T any]() map[string]struct{} {
 	return allowed
 }
 
-// strictJSONObject 在 HTTP 绑定边界对指定操作的 JSON 请求体执行严格对象校验：
-//   - 允许省略正文（空体）或空对象 {}；
-//   - 拒绝顶层非对象（如 null、数组、字面量）与尾随非空白令牌；
-//   - 按结构体 T 的精确 JSON 字段名（区分大小写）拒绝未知字段与重复键，防止筛选字段拼写错误静默退化为全量重置；
-//   - 拒绝任意字段的显式 JSON null（如 {"member_id": null}），防止指针字段静默解码为空筛选（D-125）。
+// 拒绝非对象、未知/重复/错大小写键及显式 null，防止拼写错误静默退化为全量重置。
 func strictJSONObject[T any](
 	ops map[string]operation,
 	opName string,
@@ -302,9 +282,7 @@ func validateStrictJSONObject[T any](trimmed []byte, allowed map[string]struct{}
 
 var timeType = reflect.TypeFor[time.Time]()
 
-// strictNestedJSONObject 对指定操作的嵌套 JSON 请求体执行递归严格对象校验（D-127）：
-//   - 拒绝顶层非对象、尾随令牌、各层未知字段/错误大小写/重复键、各层显式 null（含数组中的 null 元素）；
-//   - 对 requiredFields 声明的路径检查必需字段是否存在（防止 Go 非指针结构体零值静默补全，例如 time_window_utc 缺省为 0）。
+// 递归拒绝未知/重复键与显式 null，并校验 requiredFields 防 Go 零值静默补全。
 func strictNestedJSONObject[T any](
 	ops map[string]operation,
 	opName string,
@@ -528,8 +506,7 @@ func validateStrictJSONSlice(raw []byte, elemType reflect.Type, path string, req
 	return nil
 }
 
-// validateMCPDeliveryModeJSON 在旧版与版本化 MCP 写接口的 HTTP 边界区分省略 delivery_mode 与显式 null，
-// 并阻止把 delivery_mode 误写在嵌套 remote 对象内静默丢弃（D-126）。
+// 区分省略与显式 null，并拦截误写在嵌套 remote 内导致静默丢弃的 delivery_mode。
 func validateMCPDeliveryModeJSON(
 	ops map[string]operation,
 	logger *slog.Logger,
@@ -637,8 +614,6 @@ func objectHasFoldKey(obj []byte, target string) bool {
 	return false
 }
 
-// writeLocalizedError 输出统一错误响应。message 按 Accept-Language 本地化（错误码不翻译，AGENTS.md §5）；
-// 内部错误记录原因，响应中只包含通用文案。
 func writeLocalizedError(c *gin.Context, logger *slog.Logger, tr *i18n.Translator, e *errs.Error) {
 	status := e.Status()
 	if v, ok := e.Details["retry_after_seconds"].(int); ok && v > 0 {
@@ -669,7 +644,6 @@ func requestID() gin.HandlerFunc {
 	}
 }
 
-// clientInfo 把客户端 IP（按可信代理解析）与 User-Agent 写入 request context，供审计与会话记录使用。
 func clientInfo() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request = c.Request.WithContext(clientinfo.With(c.Request.Context(),
@@ -682,7 +656,7 @@ func accessLog(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
-		// 只记录路径，不记录查询串，避免泄露其中的凭据（需求文档 §7.6）。
+		// 只记录路径，不记录查询串，避免泄露其中的凭据。
 		logger.InfoContext(c.Request.Context(), "http request",
 			"method", c.Request.Method, "path", c.Request.URL.Path,
 			"status", c.Writer.Status(), "duration_ms", time.Since(start).Milliseconds(),
@@ -702,8 +676,6 @@ func recovery(logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *
 	}
 }
 
-// limitBody 按匹配路由应用契约声明的 x-max-body-bytes，未声明时使用默认上限。
-// Content-Length 超限时直接拒绝，其余情况在读取时截断并将解码错误映射为 413。
 func limitBody(def int64, perRoute map[string]int64, logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *errs.Error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		limit := def

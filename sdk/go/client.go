@@ -1,12 +1,5 @@
-// Package opengent 是 OpenGent 平台 API 的 Go 客户端（AGENTS.md §7）。
-//
-// 生成层在 gen 包（oapi-codegen，来自 server/api/openapi.yaml，不要手改）；本包是封装层：认证与令牌刷新、租户头、
-// 重试与幂等、错误类型、分页、等待操作完成与事件流重连。资源命名空间取 OpenAPI 的 tag，方法名取 operationId 去掉
-// 资源名词（createInstance → client.Instances.Create）。
-//
-//	c, err := opengent.New(opengent.Options{}) // 读取 OPENGENT_BASE_URL、OPENGENT_API_KEY、OPENGENT_TENANT
-//	op, err := c.Instances.Create(ctx, gen.CreateInstanceRequest{Name: "dev", ProjectId: "prj_…"})
-//	done, err := c.WaitForOperation(ctx, op.Operation.Id, opengent.WaitOptions{})
+// Package opengent 是 OpenGent 平台 API 的 Go 客户端，封装认证刷新、租户头、重试幂等、分页与事件流。
+// 生成层在 gen 包（由 openapi.yaml 生成，勿手改）；方法按 tag 分组（如 createInstance → client.Instances.Create）。
 package opengent
 
 import (
@@ -28,7 +21,6 @@ import (
 	"github.com/opengent7/opengent/sdk/go/gen"
 )
 
-// APIPrefix 是平台 API 的路径前缀。
 const APIPrefix = "/api/v1"
 
 // Options 是客户端配置；BaseURL、APIKey 与 Tenant 未设置时读取对应环境变量。
@@ -49,8 +41,7 @@ type Options struct {
 	Retry RetryOptions
 	// DisableAutoIdempotency 关闭为服务端支持幂等的认证写请求自动生成 Idempotency-Key。
 	DisableAutoIdempotency bool
-	// OnTokens 在 SetTokens（包括 Login）或刷新得到新令牌时调用，用于持久化。
-	// 回调可能并发执行，持久化实现须自行同步。
+	// OnTokens 在 SetTokens、Login 或刷新得到新令牌时调用（可能并发，持久化须自行同步）。
 	OnTokens func(Tokens)
 }
 
@@ -64,9 +55,7 @@ type RetryOptions struct {
 	MaxDelay time.Duration
 }
 
-// Tokens 是登录或刷新得到的令牌。
 type Tokens struct {
-	// AccessToken 用于后续请求的 Bearer 认证。
 	AccessToken string
 	// RefreshToken 用于 AccessToken 过期后的刷新，不作为普通请求的认证头。
 	RefreshToken string
@@ -93,8 +82,7 @@ type Client struct {
 	refreshTask  *tokenRefresh
 }
 
-// A refresh outlives any single waiter, but is bounded and canceled when nobody
-// needs it. All fields except done are protected by Client.mu.
+// 刷新脱离单个等待者且无人等待时取消；除 done 外均受 Client.mu 保护。
 type tokenRefresh struct {
 	done    chan struct{}
 	cancel  context.CancelFunc
@@ -102,7 +90,6 @@ type tokenRefresh struct {
 	success bool
 }
 
-// New 创建客户端。
 func New(opts Options) (*Client, error) {
 	base := firstNonEmpty(opts.BaseURL, os.Getenv("OPENGENT_BASE_URL"))
 	if base == "" {
@@ -153,15 +140,13 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// SetTenant 切换当前租户。
 func (c *Client) SetTenant(tenant string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.tenant = tenant
 }
 
-// SetTokens 设置令牌（例如从持久化存储恢复），取消旧刷新并调用 OnTokens。
-// RefreshToken 为空时保留已有刷新令牌。
+// SetTokens 设置令牌、取消旧刷新并触发 OnTokens；RefreshToken 为空时保留已有刷新令牌。
 func (c *Client) SetTokens(t Tokens) {
 	c.mu.Lock()
 	c.tokenVersion++
@@ -185,7 +170,6 @@ func (c *Client) state() (access, refresh, tenant string) {
 	return c.accessToken, c.refreshToken, c.tenant
 }
 
-// Login 以邮箱与密码登录，令牌保存在客户端中（Refresh Token 以响应体下发）。
 func (c *Client) Login(ctx context.Context, email, password string) (Tokens, error) {
 	delivery := gen.LoginRequestRefreshTokenDelivery("body")
 	device := "opengent-sdk-go"
@@ -206,8 +190,7 @@ func (c *Client) Login(ctx context.Context, email, password string) (Tokens, err
 	return t, nil
 }
 
-// refresh coalesces concurrent 401 responses without holding state locks during
-// network I/O. Each caller can stop waiting independently of the shared request.
+// 合并并发 401 刷新，网络 I/O 期间不持锁；各调用方可独立取消等待。
 func (c *Client) refresh(ctx context.Context, used string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -316,7 +299,6 @@ func (c *Client) fetchRefreshedTokens(ctx context.Context, refreshToken string) 
 	return Tokens{AccessToken: t.AccessToken, RefreshToken: t.RefreshToken}, false
 }
 
-// checkResponse 把非 2xx 响应转换为 *APIError。
 func checkResponse(resp *http.Response, body []byte) error {
 	if resp == nil {
 		return errors.New("opengent: no response")
@@ -327,8 +309,7 @@ func checkResponse(resp *http.Response, body []byte) error {
 	return newAPIError(resp, body)
 }
 
-// Do 发送任意请求（路径相对 /api/v1，例如 "/instances"）。body 非 nil 时编码为 JSON，out 非 nil 时解码响应。
-// 非 2xx 返回 *APIError。
+// Do 发送相对 /api/v1 的 JSON 请求；非 2xx 返回 *APIError。
 func (c *Client) Do(ctx context.Context, method, path string, query url.Values, body, out any) error {
 	u := c.baseURL + APIPrefix + path
 	if len(query) > 0 {
@@ -369,7 +350,6 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 	return nil
 }
 
-// OperationPath 返回 operationId 对应的 HTTP 方法与路径模板（例如 "POST", "/instances/{instance}:start"）。
 func OperationPath(operationID string) (method, path string, ok bool) {
 	o, ok := operationTable[operationID]
 	return o.Method, o.Path, ok

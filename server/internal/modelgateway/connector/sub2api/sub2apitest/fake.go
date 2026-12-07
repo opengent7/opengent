@@ -1,27 +1,3 @@
-// Package sub2apitest 是 Sub2API 0.2.16 推理 API 的 httptest 假后端，供 connector 单元测试、Gateway 测试与集成测试共用。
-// 它按固定版本（01842576b3d5）的源码模拟 connector 用到的接口面，不含真实凭据：
-//
-//   - 推理：POST /v1/messages、/v1/chat/completions、/v1/responses（流式 SSE 与非流式 JSON），GET /v1/models
-//     （`{"object":"list","data":[…]}`）；未登记的模型 404（group 模型白名单 / 没有账户支持该模型）。
-//   - 推理鉴权（server/middleware/api_key_auth.go）：依次取 Authorization: Bearer、x-api-key、x-goog-api-key；
-//     ?key= / ?api_key= 400 `api_key_in_query_deprecated`；都没有 401 `API_KEY_REQUIRED`，不认识 401
-//     `INVALID_API_KEY`。鉴权中间件的错误体是顶层 `{"code","message"}`。
-//   - /api/v1/admin/* 只接受 Admin API Key（x-api-key，server/middleware/admin_auth.go；不匹配或没有配置 401 `INVALID_ADMIN_KEY`）或
-//     admin JWT（Authorization: Bearer，这里一律 401 `UNAUTHORIZED`）；之后经 AdminComplianceGuard：Options.ComplianceRequired 时
-//     423 `ADMIN_COMPLIANCE_ACK_REQUIRED`。dedicated 级别用到的三个只读端点按源码回复（`{"code":0,"message":"success","data":…}`）：
-//     GET /api/v1/admin/accounts（group、lite、page / page_size 分页）、GET /api/v1/admin/groups/:id（不存在 404）、
-//     GET /api/v1/admin/usage（group_id、request_id、start_date / end_date、page_size，最近的在前）；notes、credentials、
-//     credentials_status、extra、error_message、temp_unschedulable_reason、proxy、ip_address、user_agent、上游请求 ID、利润控制等带
-//     SECRET_ 标记。公开设置另有 api_base_url（Options.APIBaseURL）。
-//   - 推理 Key 可读的管理端点（handler/gateway_handler.go 的 Usage、gateway_key_billing.go 的 KeyBillingInfo）：GET /v1/usage
-//     按 Options.UsageMode 回 quota_limited / 订阅 / 钱包余额三种形状，带 usage{today,total}、daily_usage（按 days）与
-//     model_stats（每项带 account_cost）；GET /v1/sub2api/billing 回 sub2api.key_billing（schema_version 1）。planName 带
-//     SECRET_ 标记（分组名，connector 必须丢弃）。GET /api/v1/settings/public 无需认证，回 data.version（Options.Version）。
-//   - 错误与流内失败用 Fail 按模型注入：Failure 的构造函数给出 Sub2API 各类错误的状态码、type / code 与错误体格式
-//     （/v1/messages 为 Anthropic 格式，/v1/chat/completions 为 `{"error":{"type","message"}}`，/v1/responses 为
-//     `{"error":{"code","message"}}`）；流式的失败包括等待并发槽位时先回 200 + ping 再以流内错误结束、首字节后中断与停住。
-//
-// 答复正文带 SECRET_ 标记，用来断言正文只到达客户端，不进入日志、事件与错误。
 package sub2apitest
 
 import (
@@ -43,116 +19,81 @@ import (
 //go:embed testdata/*.sse
 var fixtures embed.FS
 
-// Failure 是注入到某个模型上的失败。
 type Failure struct {
-	// Status 是首字节之前的错误回复的状态码；为 0 时不回错误。
-	Status int
-	// Code 不为空时错误体是鉴权 / 计费中间件的顶层 `{"code","message"}`；否则按路径的协议格式以 Type 作为错误类型。
-	Code       string
-	Type       string
-	RetryAfter string
-	// PingThenError 表示流式请求先回 200 与 ping（等待并发槽位），之后以流内错误事件（Type）结束。
-	PingThenError bool
-	// CutAfterFirstEvent 表示写出第一个 SSE 事件后上游失败：Sub2API 写一个流内错误事件后结束。
-	CutAfterFirstEvent bool
-	// DropAfterFirstEvent 表示写出第一个 SSE 事件后连接直接断开（分块传输没有结束块）。
-	DropAfterFirstEvent bool
-	// EndWithoutTerminal 表示上游在回答中途结束：写出终止事件（message_stop、response.completed、Chat 的 [DONE]）之前的
-	// 全部事件后正常结束——不追加错误、不断开连接（New API connector 真实冒烟中上游流中途断开时的形态）。
-	EndWithoutTerminal bool
-	// StallAfterFirstEvent 表示写出第一个 SSE 事件后停住，直到客户端断开（取消测试）。
+	Status               int
+	Code                 string
+	Type                 string
+	RetryAfter           string
+	PingThenError        bool
+	CutAfterFirstEvent   bool
+	DropAfterFirstEvent  bool
+	EndWithoutTerminal   bool
 	StallAfterFirstEvent bool
-	// StallBeforeHeaders 表示不回任何字节，直到客户端断开（期限测试）。
-	StallBeforeHeaders bool
-	// Path 不为空时失败只作用于这个推理路径（如 "/v1/messages"），其他路径照常回答。
-	Path string
+	StallBeforeHeaders   bool
+	Path                 string
 }
 
-// KeyDisabled 是推理 Key 被停用时的 401（api_key_auth.go）。
 func KeyDisabled() Failure {
 	return Failure{Status: http.StatusUnauthorized, Code: "API_KEY_DISABLED"}
 }
 
-// InsufficientBalance 是用户余额不足时的 403（api_key_auth.go）。
 func InsufficientBalance() Failure {
 	return Failure{Status: http.StatusForbidden, Code: "INSUFFICIENT_BALANCE"}
 }
 
-// KeyQuotaExhausted 是推理 Key 额度用完时的 429（abortWithAPIKeyQuotaError）。
 func KeyQuotaExhausted() Failure {
 	return Failure{Status: http.StatusTooManyRequests, Code: "API_KEY_QUOTA_EXHAUSTED"}
 }
 
-// WindowRateLimited 是订阅窗口 / RPM 超限时的 429（billingErrorDetails，带 Retry-After）。
 func WindowRateLimited(retryAfter string) Failure {
 	return Failure{Status: http.StatusTooManyRequests, Type: "rate_limit_exceeded", RetryAfter: retryAfter}
 }
 
-// NoAvailableAccounts 是 group 里没有可调度账户时的 503（gateway_handler.go）。
 func NoAvailableAccounts() Failure {
 	return Failure{Status: http.StatusServiceUnavailable, Type: "api_error"}
 }
 
-// UpstreamRateLimited 是 Sub2API 的上游账户全部被限流时的 429（mapUpstreamError）。
 func UpstreamRateLimited(retryAfter string) Failure {
 	return Failure{Status: http.StatusTooManyRequests, Type: "rate_limit_error", RetryAfter: retryAfter}
 }
 
-// MessagesDispatchDisabled 是 openai 平台分组未打开 allow_messages_dispatch 时 /v1/messages 的 403 permission_error
-// （2026-10-25 真实上游验收）；Chat 与 Responses 照常回答。
 func MessagesDispatchDisabled() Failure {
 	return Failure{Status: http.StatusForbidden, Type: "permission_error", Path: "/v1/messages"}
 }
 
-// UpstreamFailed 是 Sub2API 的上游 401 / 403 / 5xx 切换耗尽后的 502（mapUpstreamError）。
 func UpstreamFailed() Failure {
 	return Failure{Status: http.StatusBadGateway, Type: "upstream_error"}
 }
 
-// SlotWaitThenNoAccounts 是流式请求等待并发槽位（已回 200 与 ping）后没有可用账户。
 func SlotWaitThenNoAccounts() Failure {
 	return Failure{PingThenError: true, Type: "api_error"}
 }
 
-// Request 是假后端收到的一个请求（只有测试需要断言的元数据）。
 type Request struct {
-	Method, Path, Query string
-	// Authorization、XAPIKey 是收到的认证头原值。
+	Method, Path, Query    string
 	Authorization, XAPIKey string
 	RequestID, AttemptID   string
 	UserAgent              string
 	Model                  string
 	Stream                 bool
-	// Body 是收到的正文（只用于断言 connector 没有改写正文之外的内容）。
-	Body []byte
+	Body                   []byte
 }
 
-// Options 配置假后端。
 type Options struct {
-	// InferenceKeys 是有效的推理 API Key。
-	InferenceKeys []string
-	// AdminKey 是 Admin API Key（为空时管理接口一律 401）。
-	AdminKey string
-	// Models 是推理 Key 所属 group 可用的模型；为空时接受任何模型。
-	Models []string
-	// Addr 是监听地址；为空时监听回环的随机端口（冒烟测试用它让容器里的真实 Sub2API 把它当作上游）。
-	Addr string
-	// UsageMode 选择 GET /v1/usage 的回复：UsageQuotaLimited（默认）、UsageSubscription、UsageBalance。
-	UsageMode string
-	// Version 是公开设置报告的版本；为空时为 0.2.16。
-	Version string
-	// SimpleMode 模拟简单模式：GET /v1/sub2api/billing 404。
-	SimpleMode bool
-	// ComplianceRequired 模拟管理员尚未接受合规承诺：/api/v1/admin/* 一律 423。
+	InferenceKeys      []string
+	AdminKey           string
+	Models             []string
+	Addr               string
+	UsageMode          string
+	Version            string
+	SimpleMode         bool
 	ComplianceRequired bool
-	// Groups、Accounts 与 UsageLogs 是管理员端点的数据；APIBaseURL 是公开设置的 api_base_url。
-	Groups     []AdminGroup
-	Accounts   []AdminAccount
-	UsageLogs  []AdminUsage
-	APIBaseURL string
+	Groups             []AdminGroup
+	Accounts           []AdminAccount
+	UsageLogs          []AdminUsage
+	APIBaseURL         string
 }
 
-// AdminGroup 是一个分组（dto.AdminGroup 的白名单之外字段由假后端填入 SECRET_ 标记）。
 type AdminGroup struct {
 	ID             int64
 	Name, Platform string
@@ -160,7 +101,6 @@ type AdminGroup struct {
 	Models         []string
 }
 
-// AdminAccount 是一个上游账户（dto.AccountListItem）。
 type AdminAccount struct {
 	ID                   int64
 	Name, Platform, Type string
@@ -170,7 +110,6 @@ type AdminAccount struct {
 	GroupIDs             []int64
 }
 
-// AdminUsage 是一条用量记录（dto.AdminUsageLog）。RequestID 是 X-Client-Request-ID（假后端按源码加上 `client:` 前缀）。
 type AdminUsage struct {
 	RequestID                    string
 	CreatedAt                    time.Time
@@ -183,27 +122,18 @@ type AdminUsage struct {
 	Stream                       bool
 }
 
-// GET /v1/usage 的三种回复。
 const (
-	// UsageQuotaLimited 选择设有 Key 额度或速率限制的用量回复。
 	UsageQuotaLimited = "quota_limited"
-	// UsageSubscription 选择订阅额度模式的用量回复。
 	UsageSubscription = "subscription"
-	// UsageBalance 选择钱包余额模式的用量回复。
-	UsageBalance = "balance"
+	UsageBalance      = "balance"
 )
 
-// 推理 Key 可读的管理端点与公开设置。
 const (
-	// UsagePath 是模拟推理 Key 读取自身额度与用量的端点。
-	UsagePath = "/v1/usage"
-	// BillingPath 是模拟推理 Key 读取计费倍率的端点。
-	BillingPath = "/v1/sub2api/billing"
-	// PublicSettingsPath 是模拟无需认证的版本与对外地址读取的端点。
+	UsagePath          = "/v1/usage"
+	BillingPath        = "/v1/sub2api/billing"
 	PublicSettingsPath = "/api/v1/settings/public"
 )
 
-// Server 是假 Sub2API。
 type Server struct {
 	*httptest.Server
 	opt      Options
@@ -213,7 +143,6 @@ type Server struct {
 	requests []Request
 }
 
-// New 启动假后端；测试结束时关闭。
 func New(t testing.TB, opt Options) *Server {
 	t.Helper()
 	s := &Server{opt: opt, fail: map[string]Failure{}, mfail: map[string]int{}}
@@ -231,21 +160,18 @@ func New(t testing.TB, opt Options) *Server {
 	return s
 }
 
-// Fail 让请求 model 的推理调用按 f 失败；model 为 "*" 时对所有模型生效。
 func (s *Server) Fail(model string, f Failure) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fail[model] = f
 }
 
-// FailManagement 让管理端点 path（UsagePath、BillingPath 或 PublicSettingsPath）以 status 失败（错误体带 SECRET_ 标记）。
 func (s *Server) FailManagement(path string, status int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.mfail[path] = status
 }
 
-// Recover 清除所有注入的失败。
 func (s *Server) Recover() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -253,8 +179,6 @@ func (s *Server) Recover() {
 	clear(s.mfail)
 }
 
-// ManagementRequests 返回收到的非推理请求（推理的三个 POST 与 GET /v1/models 之外的全部），供测试断言 connector 只调用它允许
-// 列表中的端点。
 func (s *Server) ManagementRequests() []Request {
 	var out []Request
 	for _, r := range s.Requests() {
@@ -266,24 +190,20 @@ func (s *Server) ManagementRequests() []Request {
 	return out
 }
 
-// Requests 返回收到的请求（按到达顺序）。
 func (s *Server) Requests() []Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]Request(nil), s.requests...)
 }
 
-// Reset 清空已记录的请求。
 func (s *Server) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.requests = nil
 }
 
-// ClientRequestIDHeader 是 Sub2API 在每个回复上报告请求 ID 的响应头（middleware/client_request_id.go）。
 const ClientRequestIDHeader = "X-Client-Request-ID"
 
-// ClientRequestID 是假后端第 n 个请求（从 1 开始）的请求 ID。
 func ClientRequestID(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +222,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	})
 	n := len(s.requests)
 	s.mu.Unlock()
-	// middleware.ClientRequestID: every reply carries its client request ID (a UUID in Sub2API)
 	w.Header().Set(ClientRequestIDHeader, ClientRequestID(n))
 
 	path := r.URL.Path
@@ -338,8 +257,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// authenticate follows middleware.APIKeyAuth: query keys are rejected, then the first of Authorization
-// (Bearer), x-api-key, x-goog-api-key must be a known key.
 func (s *Server) authenticate(r *http.Request) (int, string) {
 	q := r.URL.Query()
 	if q.Get("key") != "" || q.Get("api_key") != "" {
@@ -409,7 +326,6 @@ func paginated(r *http.Request, total int) (int, int, int) {
 	return page, size, from
 }
 
-// adminAccounts follows AccountHandler.List with lite=true: the group filter, pagination, every list item field.
 func (s *Server) adminAccounts(w http.ResponseWriter, r *http.Request) {
 	group, _ := strconv.ParseInt(r.URL.Query().Get("group"), 10, 64)
 	var match []AdminAccount
@@ -436,7 +352,6 @@ func (s *Server) adminAccounts(w http.ResponseWriter, r *http.Request) {
 	adminData(w, map[string]any{"items": items, "total": len(match), "page": page, "page_size": size, "pages": 1})
 }
 
-// adminGroup follows GroupHandler.GetByID (dto.GroupFromServiceAdmin); a missing group is 404.
 func (s *Server) adminGroup(w http.ResponseWriter, raw string) {
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
@@ -459,7 +374,6 @@ func (s *Server) adminGroup(w http.ResponseWriter, raw string) {
 	writeJSON(w, http.StatusNotFound, `{"code":"GROUP_NOT_FOUND","message":"group not found"}`)
 }
 
-// adminUsage follows UsageHandler.List: group_id / request_id / date filters, newest first, every AdminUsageLog field.
 func (s *Server) adminUsage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	group, _ := strconv.ParseInt(q.Get("group_id"), 10, 64)
@@ -563,7 +477,6 @@ func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model strin
 		}
 	}
 	if failing && f.PingThenError {
-		// handler/gateway_helper.go: the slot wait commits 200 and pings; the failure can only be an in-stream frame
 		_, _ = io.WriteString(w, ping[name])
 		flush()
 		_, _ = io.WriteString(w, streamError(name, f.Type))
@@ -612,8 +525,6 @@ func (s *Server) managementFailure(w http.ResponseWriter, path string) bool {
 	return true
 }
 
-// publicSettings follows SettingHandler.GetPublicSettings (response.Success): only the fields a client may read
-// without logging in; OpenGent reads data.version.
 func (s *Server) publicSettings(w http.ResponseWriter) {
 	if s.managementFailure(w, PublicSettingsPath) {
 		return
@@ -628,7 +539,6 @@ func (s *Server) publicSettings(w http.ResponseWriter) {
 	writeJSON(w, http.StatusOK, string(b))
 }
 
-// usageFigures is one usage block of GET /v1/usage (cost: standard, actual_cost: after multipliers).
 func usageFigures(requests int64, cost, actual float64) map[string]any {
 	return map[string]any{
 		"requests": requests, "input_tokens": requests * 100, "output_tokens": requests * 10, "cache_creation_tokens": requests * 5,
@@ -636,8 +546,6 @@ func usageFigures(requests int64, cost, actual float64) map[string]any {
 	}
 }
 
-// usage follows GatewayHandler.Usage: the mode's quota fields plus usage, daily_usage (days, ending today in the
-// timezone) and model_stats.
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	if s.managementFailure(w, UsagePath) {
 		return
@@ -693,7 +601,6 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, string(b))
 }
 
-// billing follows KeyBillingInfo (schema_version 1); simple mode 404.
 func (s *Server) billing(w http.ResponseWriter) {
 	if s.managementFailure(w, BillingPath) {
 		return
@@ -712,15 +619,11 @@ func (s *Server) billing(w http.ResponseWriter) {
 	writeJSON(w, http.StatusOK, string(b))
 }
 
-// codeBody is the auth / billing middleware's error body (middleware.AbortWithError).
 func codeBody(code string) string {
 	b, _ := json.Marshal(map[string]string{"code": code, "message": "SECRET_UPSTREAM_ERROR " + code})
 	return string(b)
 }
 
-// errorBody is the handler's error body in the protocol of the path: Anthropic for /v1/messages
-// (GatewayHandler.errorResponse), {"error":{"type","message"}} for Chat Completions, {"error":{"code","message"}}
-// for Responses. The message names the account pool and the model, as Sub2API's do.
 func errorBody(name, errType string) string {
 	msg := "SECRET_UPSTREAM_ERROR No available accounts in SECRET_GROUP for SECRET_MODEL"
 	var v any
@@ -743,15 +646,12 @@ func errorBody(name, errType string) string {
 	return string(b)
 }
 
-// ping is the heartbeat Sub2API writes while a streaming request waits for an account slot.
 var ping = map[string]string{
 	"messages":  "data: {\"type\": \"ping\"}\n\n",
 	"chat":      ": ping\n\n",
 	"responses": ": ping\n\n",
 }
 
-// streamError is the terminal frame Sub2API writes once a stream has started (handleStreamingAwareError;
-// writeResponsesFailedSSE for Responses).
 func streamError(name, errType string) string {
 	msg := "SECRET_UPSTREAM_ERROR stream failed for SECRET_ACCOUNT"
 	var b []byte
@@ -766,7 +666,6 @@ func streamError(name, errType string) string {
 	return "data: " + string(b) + "\n\n"
 }
 
-// whole is the non-streaming reply of each protocol.
 var whole = map[string]string{
 	"chat": `{"id":"chatcmpl-S2AFAKE","object":"chat.completion","created":1761000000,"model":"{{MODEL}}","choices":[{"index":0,` +
 		`"message":{"role":"assistant","content":"SECRET_ANSWER_TEXT"},"finish_reason":"stop"}],` +
@@ -778,7 +677,6 @@ var whole = map[string]string{
 		`"text":"SECRET_ANSWER_TEXT"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":19,"output_tokens":5}}`,
 }
 
-// terminal reports whether ev is the event that ends a fixture stream (EndWithoutTerminal leaves it out).
 func terminal(ev string) bool {
 	return strings.Contains(ev, "event: message_stop") || strings.Contains(ev, "event: response.completed") ||
 		strings.Contains(ev, "data: [DONE]")

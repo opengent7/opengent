@@ -23,26 +23,17 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// LLM 用量报表（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§8、§11 第 5、7 项）的分组维度。day 按报表时区划分日期。
 const (
-	// LLMGroupMember 按请求所属成员汇总用量。
-	LLMGroupMember = "member"
-	// LLMGroupProject 按请求所属项目汇总用量。
-	LLMGroupProject = "project"
-	// LLMGroupProvider 按供应商连接汇总用量，不包含连接内的账户维度。
-	LLMGroupProvider = "provider"
-	// LLMGroupModel 按请求模型汇总用量，可能包含多个实际服务模型。
-	LLMGroupModel = "model"
-	// LLMGroupRouteGroup 按模型网关路由组汇总用量。
+	LLMGroupMember     = "member"
+	LLMGroupProject    = "project"
+	LLMGroupProvider   = "provider"
+	LLMGroupModel      = "model"
 	LLMGroupRouteGroup = "route_group"
-	// LLMGroupDay 按报表时区的自然日汇总用量。
-	LLMGroupDay = "day"
+	LLMGroupDay        = "day"
 )
 
 var llmUsageGroups = []string{LLMGroupMember, LLMGroupProject, LLMGroupProvider, LLMGroupModel, LLMGroupRouteGroup, LLMGroupDay}
 
-// LLMUsageMetrics 是一组 LLM 请求的合计。Token 来自报告了用量的请求（UsageReportedCount 条）与失败切换中被替换、报告了用量的
-// 尝试，其余的 Token 未知。AttemptCount 是上游尝试数（失败切换的每次尝试都计），不影响请求数。
 type LLMUsageMetrics struct {
 	RequestCount, FailedCount, DeniedCount, AbortedCount int64
 	AttemptCount                                         int64
@@ -50,8 +41,7 @@ type LLMUsageMetrics struct {
 	InputTokens, OutputTokens                            int64
 	CacheReadTokens, CacheWriteTokens                    int64
 	WebSearchRequests                                    int64
-	// LatencyMS 是耗时之和（平均值 = LatencyMS / RequestCount）。
-	LatencyMS int64
+	LatencyMS                                            int64
 }
 
 func (m *LLMUsageMetrics) add(r sqlc.LLMUsageReportRow) {
@@ -69,7 +59,6 @@ func (m *LLMUsageMetrics) add(r sqlc.LLMUsageReportRow) {
 	m.LatencyMS += r.LatencyMs
 }
 
-// AvgLatencyMS 是平均耗时（毫秒）；没有请求时为 0。
 func (m LLMUsageMetrics) AvgLatencyMS() float64 {
 	if m.RequestCount == 0 {
 		return 0
@@ -77,17 +66,12 @@ func (m LLMUsageMetrics) AvgLatencyMS() float64 {
 	return float64(m.LatencyMS) / float64(m.RequestCount)
 }
 
-// LLMCostTotal 是一个币种的估算费用合计（内部估算，不是供应商账单）。
 type LLMCostTotal struct {
-	Currency string
-	// Amount 是十进制金额（最多 domain.LLMCostScale 位小数）。
-	Amount string
-	// RequestCount 是有估算费用的请求数。
+	Currency     string
+	Amount       string
 	RequestCount int64
 }
 
-// LLMCosts 是一组请求的美元费用，UnpricedRequestCount 是没有估算费用的请求（没有价格、没有报告
-// 用量、缺少缓存价格或代换路径），它们的费用未知、不是 0。
 type LLMCosts struct {
 	Estimated            []LLMCostTotal
 	UnpricedRequestCount int64
@@ -134,7 +118,6 @@ func (c *costAcc) costs() *LLMCosts {
 	return out
 }
 
-// LLMUsageReportRow 是报表的一行。模型分组时同时返回请求模型与服务模型。
 type LLMUsageReportRow struct {
 	Key, Label                  string
 	RequestedModel, ServedModel string
@@ -142,7 +125,6 @@ type LLMUsageReportRow struct {
 	Cost                        *LLMCosts
 }
 
-// LLMUsageReport 是一份 LLM 用量报表。From、To 是按 TZ 划分的日期（含两端）。
 type LLMUsageReport struct {
 	GroupBy       string
 	From, To      time.Time
@@ -154,7 +136,6 @@ type LLMUsageReport struct {
 	NextPageToken string
 }
 
-// LLMUsageReportInput 是报表的参数；From、To 为零时取默认（最近 30 天）。
 type LLMUsageReportInput struct {
 	GroupBy   string
 	From, To  time.Time
@@ -164,18 +145,14 @@ type LLMUsageReportInput struct {
 	PageToken string
 }
 
-// SetAudit 设置审计（导出报表写审计）。
 func (s *LLMUsageService) SetAudit(a *audit.Recorder) { s.audit = a }
 
-// llmView 是调用者能看到的范围：projects 非 nil 时只看这些项目，userID 非空时只看该成员。
 type llmView struct {
 	projects []string
 	userID   string
 	cost     bool
 }
 
-// llmUsageView 按 §11 第 5、7 项决定调用者的范围：租户管理员（含超级管理员）与审计员看全租户，项目管理员看所管理的项目；
-// 成员只能经 self（/me）看自己的用量。所有可见范围都返回内部估算费用。不是租户成员时 404（由租户解析保证）。
 func llmUsageView(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, p authz.Principal, self bool) (llmView, error) {
 	switch {
 	case self:
@@ -220,7 +197,6 @@ func llmUsageView(ctx context.Context, q *sqlc.Queries, tenantID, projectID stri
 	return llmView{projects: projects, cost: true}, nil
 }
 
-// projectExists 校验项目属于当前租户（不存在时 404）。用于能看全租户用量的角色（审计员不是项目成员，也能按项目筛选）。
 func projectExists(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) error {
 	if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID}); errors.Is(err, pgx.ErrNoRows) {
 		return errs.NotFound("project")
@@ -230,13 +206,11 @@ func projectExists(ctx context.Context, q *sqlc.Queries, tenantID, projectID str
 	return nil
 }
 
-// Report 返回 LLM 用量报表：按成员、项目、供应商（连接）、模型、路由组或日期汇总一段日期内的小时汇总（最近一小时可能
-// 尚未汇总）。范围见 llmUsageView。不含账户维度与外部账户标识。
+// 严禁暴露账户维度与外部账户标识。
 func (s *LLMUsageService) Report(ctx context.Context, in LLMUsageReportInput, now time.Time) (*LLMUsageReport, error) {
 	return s.report(ctx, in, now, false)
 }
 
-// MyUsage 返回调用者本人在当前租户的 LLM 用量（按日期），包含内部估算费用。
 func (s *LLMUsageService) MyUsage(ctx context.Context, in LLMUsageReportInput, now time.Time) (*LLMUsageReport, error) {
 	in.GroupBy = LLMGroupDay
 	return s.report(ctx, in, now, true)
@@ -296,7 +270,6 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 			}
 		}
 		if in.GroupBy == LLMGroupDay {
-			// 没有请求的日期也列出（全为 0），便于画趋势图。
 			for d := win.From; !d.After(win.To); d = d.AddDate(0, 0, 1) {
 				k := d.Format(time.DateOnly)
 				if _, ok := byKey[k]; !ok {
@@ -347,8 +320,6 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 	return out, nil
 }
 
-// paginateLLMRows 对已排序的报表行分页。游标是上一页最后一行的排序键：按日期分组时是日期（升序），其他分组是请求数（降序）
-// 加分组键（升序）。
 func paginateLLMRows(items []LLMUsageReportRow, groupBy string, requested int, token string) ([]LLMUsageReportRow, string, error) {
 	if groupBy == LLMGroupDay {
 		return pageReportRows(items, requested, token,
@@ -368,8 +339,6 @@ func paginateLLMRows(items []LLMUsageReportRow, groupBy string, requested int, t
 		})
 }
 
-// ExportCSV 返回报表的 CSV（第一行是表头）并写审计。不导出账户维度与外部账户标识；能看费用时每个出现的币种一列
-// `estimated_cost_<币种>`，另有 `unpriced_request_count`。
 func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput, now time.Time) ([]byte, *LLMUsageReport, error) {
 	r, err := s.Report(ctx, in, now)
 	if err != nil {
@@ -450,8 +419,6 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 	return buf.Bytes(), r, nil
 }
 
-// llmUsageLabels 查询分组键的显示名：成员（名字 <邮箱>）、项目名、供应商 / 连接名、路由组名（slug）。模型与日期的键就是
-// 显示名；已删除的对象没有显示名（调用方显示 ID）；空键（未路由、没有供应商）保持为空。
 func llmUsageLabels(ctx context.Context, q *sqlc.Queries, tenantID, group string, keys []string) (map[string]string, error) {
 	switch group {
 	case LLMGroupMember, LLMGroupProject:

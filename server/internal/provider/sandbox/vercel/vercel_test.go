@@ -51,7 +51,6 @@ func (r *recorder) statuses() []string {
 	return out
 }
 
-// pushSource 把一个随机镜像推送到源仓库（模拟平台发布的 Runtime 镜像），返回按 digest 的引用与 digest。
 func pushSource(t *testing.T, f *verceltest.Server) (ref, digest string) {
 	t.Helper()
 	img, err := random.Image(512, 2)
@@ -179,7 +178,6 @@ func countCalls(f *verceltest.Server, prefix string) int {
 	return n
 }
 
-// router 返回经 sandbox.Router 调用驱动的 Provider（覆盖 Hibernate=stop 的令牌重投）与回报通道。
 func (x *fixture) router() (*sandbox.Router, chan error) {
 	results := make(chan error, 8)
 	return &sandbox.Router{
@@ -204,7 +202,6 @@ func TestStopAndStartIsAColdStartWithTokenRedelivery(t *testing.T) {
 	first, _ := x.f.Session("og-01ABC")
 	assert.Equal(t, []string{"ogi_1"}, first.Tokens, "the router delivers the token to the tmpfs identity directory")
 
-	// 以 agent 写入文件（rootfs，随快照保留）。
 	writeAsAgent(t, x, first.ID, "/home/agent/notes", "kept")
 
 	require.NoError(t, r.Stop(ctx, provider.StopRequest{Instance: req.Instance}))
@@ -227,7 +224,6 @@ func TestStopAndStartIsAColdStartWithTokenRedelivery(t *testing.T) {
 	assert.Equal(t, 1, x.f.Resumes())
 	assert.Equal(t, "kept", x.f.Get("og-01ABC").Files["/home/agent/notes"])
 
-	// 再停一次：只保留最近 1 份快照。
 	require.NoError(t, r.Stop(ctx, provider.StopRequest{Instance: req.Instance}))
 	require.NoError(t, <-results)
 	assert.Len(t, x.f.Snapshots("og-01ABC"), 1)
@@ -288,7 +284,6 @@ func TestEnsureRestoresTheSnapshotRetention(t *testing.T) {
 	ctx := context.Background()
 	req := x.req("ins_01ABC", "ogi_1")
 	require.NoError(t, x.d.Ensure(ctx, x.target, req))
-	// 有人在 Vercel 控制台把快照改为 30 天过期、保留 5 份。
 	patch, _ := json.Marshal(map[string]any{"snapshotExpiration": 30 * 24 * 3600 * 1000, "keepLastSnapshots": map[string]any{"count": 5}})
 	hreq, _ := http.NewRequest(http.MethodPatch, x.f.API.URL+"/v2/sandboxes/og-01ABC?teamId="+x.f.TeamID+"&projectId="+x.f.ProjectID, bytes.NewReader(patch))
 	hreq.Header.Set("Authorization", "Bearer "+x.f.Token)
@@ -327,7 +322,6 @@ func TestDeleteReportsCleanupRequiredWhenSnapshotsRemain(t *testing.T) {
 	req := x.req("ins_01ABC", "ogi_1")
 	require.NoError(t, x.d.Ensure(ctx, x.target, req))
 	require.NoError(t, x.d.Stop(ctx, x.target, provider.StopRequest{Instance: req.Instance}))
-	// 删除沙箱时快照不级联删除，且快照删除接口一直失败。
 	x.f.KeepOrphans = true
 	x.f.Fail(http.MethodDelete, "/v2/sandboxes/snapshots/", http.StatusInternalServerError, "internal_error", 100)
 	err := x.d.Delete(ctx, x.target, provider.DeleteRequest{Instance: req.Instance})
@@ -336,7 +330,6 @@ func TestDeleteReportsCleanupRequiredWhenSnapshotsRemain(t *testing.T) {
 	assert.Nil(t, x.f.Get("og-01ABC"))
 	assert.Len(t, x.f.Snapshots("og-01ABC"), 1, "the snapshot still holds data and the purge is not reported as done")
 
-	// 控制器重试：快照删除恢复后清除完成。
 	x.f.ClearFailures()
 	require.NoError(t, x.d.Delete(ctx, x.target, provider.DeleteRequest{Instance: req.Instance}))
 	assert.Empty(t, x.f.Snapshots("og-01ABC"))
@@ -372,7 +365,6 @@ func TestRenewExtendsUpToTheSessionCap(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, t0.Add(SessionCap), deadline)
 
-	// 到达上限后平台停止沙箱；下一次 Ensure 冷启动恢复，数据保留。
 	x.f.Expire("og-01ABC")
 	require.NoError(t, x.d.Ensure(ctx, x.target, req))
 	assert.Equal(t, 1, x.f.Resumes())
@@ -467,7 +459,6 @@ func TestPlatformEgressIsAppliedOnCreateResumeAndAtRuntime(t *testing.T) {
 	}, []string{"enroll.example.net:7445", "hub.example.net:7446"}, x.d.EgressSpec())
 	require.NoError(t, err)
 	for _, l := range losses {
-		// 默认端口 80 / 443：Vercel 只按 SNI 匹配（任意端口），明文 HTTP 不可用；规则仍下发。
 		assert.False(t, l.Dropped, "%+v", l)
 	}
 	req := x.req("ins_01ABC", "ogi_1")
@@ -476,7 +467,6 @@ func TestPlatformEgressIsAppliedOnCreateResumeAndAtRuntime(t *testing.T) {
 	pol := policyOf(t, x.f.Get("og-01ABC").CreateBody["networkPolicy"])
 	assert.ElementsMatch(t, []string{"enroll.example.net", "hub.example.net", "gw.example.net", "github.com", "*.npmjs.org"}, pol.Allow)
 
-	// 运行时收紧：会话与保存的配置都更新。
 	minimal := domain.MinimalPlatformEgress([]string{"enroll.example.net:7445", "hub.example.net:7446"}, x.d.EgressSpec())
 	require.NoError(t, x.d.ApplyEgress(ctx, x.target, req.Instance, minimal))
 	st, _ := x.f.Session("og-01ABC")
@@ -487,7 +477,6 @@ func TestPlatformEgressIsAppliedOnCreateResumeAndAtRuntime(t *testing.T) {
 	st, _ = x.f.Session("og-01ABC")
 	assert.Equal(t, 1, st.PolicyUpdates, "an unchanged policy is not sent again")
 
-	// 停止后以放宽的策略恢复：先保存到沙箱，再恢复（新会话直接带上，不存在先放开的窗口）。
 	require.NoError(t, x.d.Stop(ctx, x.target, provider.StopRequest{Instance: req.Instance}))
 	req.Env[sandbox.TokenEnv] = "ogi_2"
 	require.NoError(t, x.d.Ensure(ctx, x.target, req))
@@ -603,8 +592,6 @@ func TestSandboxName(t *testing.T) {
 	assert.Equal(t, "og-01JABCDEF", SandboxName("ins_01JABCDEF"))
 }
 
-// TestSnapshotRetentionFollowsTargetSettings 覆盖第 99 项的开关：保留份数与过期时间按目标设置创建；设置修改后，下一次 Ensure
-// 把已有沙箱改为新设置；改回默认（永不过期、1 份）同样生效。
 func TestSnapshotRetentionFollowsTargetSettings(t *testing.T) {
 	x := setup(t)
 	ctx := context.Background()
@@ -619,20 +606,17 @@ func TestSnapshotRetentionFollowsTargetSettings(t *testing.T) {
 	assert.Equal(t, 3, sb.KeepLast)
 	assert.Equal(t, int64(week), sb.SnapshotExpiration)
 
-	// 管理员改回默认：下一次启动时核对并改回。
 	x.target.Settings = sandbox.Settings{}
 	require.NoError(t, x.d.Ensure(ctx, x.target, req))
 	sb = x.f.Get("og-01ABC")
 	assert.Equal(t, int64(0), sb.SnapshotExpiration)
 	assert.Equal(t, 1, sb.KeepLast)
 
-	// 默认值下再次启动不再 PATCH。
 	before := countCalls(x.f, "PATCH /v2/sandboxes/og-01ABC")
 	require.NoError(t, x.d.Ensure(ctx, x.target, req))
 	assert.Equal(t, before, countCalls(x.f, "PATCH /v2/sandboxes/og-01ABC"))
 }
 
-// TestShapeMismatch 覆盖第 129 项：默认 round_up 时不排除任何规格；reject 时只接受整数 vCPU（1 或偶数）且每 vCPU 2 GB 的规格。
 func TestShapeMismatch(t *testing.T) {
 	d := &Driver{}
 	reject := sandbox.Target{Settings: sandbox.Settings{RejectResourceShape: true}}
@@ -657,7 +641,6 @@ func TestShapeMismatch(t *testing.T) {
 	}
 }
 
-// TestStrictPlanCheck 覆盖第 130 项：读不到套餐默认只提示；严格账号校验时为校验失败，原因代码 vercel_plan_unknown。
 func TestStrictPlanCheck(t *testing.T) {
 	x := setup(t)
 	x.f.Plan = ""
@@ -674,10 +657,6 @@ func TestStrictPlanCheck(t *testing.T) {
 	assert.True(t, sandbox.StrictCheck(x.d, sandbox.Settings{StrictAccountChecks: true}, res).OK(), "a known plan passes strict checks")
 }
 
-// TestStopPinsSessionAndRespectsAllowAbsent 覆盖 v29 P1-5 与 P1-6：
-//  1. 首次定位后固定要停止的 session ID，若轮询期间原会话已停且 Ensure 启动了新会话，绝不向新会话发送第二次 /stop；
-//  2. AllowAbsent=false 遇到 404 时返回 ErrSandboxMissing + ErrStopNotDispatched（绝不误报 nil）；AllowAbsent=true 才返回 nil；
-//  3. ExpectedRunID 与当前会话不一致时拒绝停止并返回 ErrStaleStop。
 func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	var (
 		mu             sync.Mutex
@@ -707,7 +686,6 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v2/sandboxes/sessions/") && strings.HasSuffix(r.URL.Path, "/stop"):
 			sess := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v2/sandboxes/sessions/"), "/stop")
 			stoppedSess = append(stoppedSess, sess)
-			// 模拟 sess_1 停机后控制面通过 IsStopped 确认并立刻 Ensure 启动了新会话 sess_2。
 			status = "running"
 			currentSession = "sess_2"
 			w.WriteHeader(http.StatusNoContent)
@@ -724,8 +702,6 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	}
 	inst := provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1", TargetID: "tgt_v"}
 
-	// 1) 单次 Stop 在 sess_1 停机并切到 sess_2（running）后绝不对 sess_2 发第二次 /stop，且绝不返回 nil 把运行中沙箱误标为 stopped，
-	//    必须返回 ErrStopSupersededSession（非 ErrStaleStop / ErrStopNotDispatched）。
 	err := d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_pin.1", Instance: inst})
 	require.ErrorIs(t, err, ErrStopSupersededSession, "running newer session after stop dispatch must return ErrStopSupersededSession")
 	require.False(t, errors.Is(err, provider.ErrStaleStop))
@@ -736,15 +712,12 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	assert.Equal(t, "running", status)
 	mu.Unlock()
 
-	// 2) 携带旧会话 ExpectedRunID=sess_1 的迟到 Stop 必须被拒绝，且仍不向 sess_2 发 /stop。
 	err = d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_stale.1", Instance: inst, ExpectedRunID: "sess_1"})
 	require.ErrorIs(t, err, provider.ErrStaleStop)
 	mu.Lock()
 	assert.Equal(t, []string{"sess_1"}, stoppedSess)
 	mu.Unlock()
 
-	// 2b) 线程 2 B2：POST /sessions/sess_old/stop 返回 404/410（原会话已被 sess_new 替代）时绝不能标记 stopDispatched=true，
-	//     下一次 GET 看到 sess_new running 时必须按未派发返回 ErrStaleStop（绝不返回 nil）。
 	var (
 		mu404   sync.Mutex
 		cur404  = "sess_old"
@@ -782,9 +755,6 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	assert.Equal(t, []string{"sess_old"}, stop404)
 	mu404.Unlock()
 
-	// 2c) 第二轮 T2-P1-4 & T2-P2-5：
-	//     a) POST /stop 返回 422 sandbox_snapshotting 时绝不能将 stopDispatched 设为 true：若随后切到新会话须返回 ErrStaleStop，若上下文取消须返回 ErrStopNotDispatched；
-	//     b) POST /stop 持续返回 404 时按 PollInterval 退避，绝不零延迟空转打爆 Vercel API 限流。
 	var (
 		muBusy   sync.Mutex
 		busyMode = "switch"
@@ -850,7 +820,6 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	muBusy.Unlock()
 	assert.LessOrEqual(t, gotHits, 5, "404 on /stop must sleep PollInterval instead of zero-delay spin-looping (got %d hits in 70ms)", gotHits)
 
-	// 3) 404 缺失在 AllowAbsent=false 时绝不返回 nil，且携带 ErrStopNotDispatched；AllowAbsent=true 返回 nil。
 	mu.Lock()
 	missing = true
 	mu.Unlock()

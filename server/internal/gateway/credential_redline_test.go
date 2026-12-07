@@ -17,9 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/egress"
 )
 
-// TestCredentialProxyRefusesForbiddenProviderAddresses 覆盖代换路径 `/p/` 的红线（AGENTS.md §3.6）：供应商地址是云元数据、
-// 链路本地等地址（此前保存的记录）时 403 且不连接；域名在连接时解析到这些地址（DNS 重绑定）同样 403；账本记为 denied。
-// 解析到回环的域名照常转发（私有化部署的内网供应商）。
 func TestCredentialProxyRefusesForbiddenProviderAddresses(t *testing.T) {
 	var hits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

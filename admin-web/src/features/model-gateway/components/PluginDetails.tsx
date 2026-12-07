@@ -14,7 +14,6 @@ import { cn } from "~/lib/utils";
 
 type PluginKindBadgeProps = { kind: PluginManifest["plugin_kind"] };
 
-/** 一方内置与外部服务：样式不同，文案同时说明（不只靠样式区分）。 */
 export function PluginKindBadge({ kind }: PluginKindBadgeProps) {
   const { t } = useTranslation("modelGateway");
   return (
@@ -24,10 +23,6 @@ export function PluginKindBadge({ kind }: PluginKindBadgeProps) {
   );
 }
 
-/**
- * 平台视图没有租户状态：能力按 manifest 声明与锁定版本已验证的交集计算（未验证的为 unsupported / not_verified），
- * 与服务端 domain.EffectiveGatewayCapabilities 在"插件可用"时的结果一致。
- */
 export function declaredCapabilities(
   manifest: PluginManifest,
   compatibility: PluginCompatibility,
@@ -47,10 +42,6 @@ type PluginDetailsProps = {
   capabilities: PluginCapability[];
 };
 
-/**
- * 插件的 manifest 与兼容性记录（plan-model-gateway-plugins.md §6.1）：版本、契约、构建期摘要、协议、凭据用途、锁定的后端版本、
- * 来源、能力（不支持的项及原因明确列出，不显示为可用）与已知情况。
- */
 export function PluginDetails({
   pluginKey,
   manifest,

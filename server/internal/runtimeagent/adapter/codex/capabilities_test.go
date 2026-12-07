@@ -64,7 +64,6 @@ func TestApplyCapabilities(t *testing.T) {
 	rep := &capsync.Report{}
 	e := capsync.Env{Home: home, Runner: run, Report: rep}
 	ctx := context.Background()
-	// M1a 写入的整份 config.toml（平台供应商）加上成员自己的设置与 MCP。
 	_ = os.MkdirAll(filepath.Join(home, ".codex"), 0o700)
 	_ = os.WriteFile(filepath.Join(home, ConfigPath), []byte(`model = "old"
 model_provider = "opengent"
@@ -144,7 +143,6 @@ enabled = true
 		t.Fatalf("marketplace:\n%s\n%s", mp, pj)
 	}
 
-	// 成员可编辑整份配置；下一次同步恢复被修改的平台条目，同时保留成员新加的条目。
 	servers["scanner"] = map[string]any{"command": "member-overwrite"}
 	servers["personal"] = map[string]any{"command": "personal-server"}
 	b, err := toml.Marshal(cfg)
@@ -173,7 +171,6 @@ enabled = true
 		t.Fatalf("managed source metadata: %v", origin)
 	}
 
-	// 去掉供应商、MCP 与插件：托管键删除，成员设置保留。
 	run.calls = nil
 	if err := ApplyCapabilities(ctx, e, capsync.Plan{}); err != nil {
 		t.Fatal(err)

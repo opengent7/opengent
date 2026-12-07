@@ -1,6 +1,5 @@
 //go:build integration
 
-// Agent 目录与 Runtime 版本的端到端集成测试（M1a 任务 B7）。
 package test
 
 import (
@@ -13,7 +12,6 @@ func TestAgentCatalog(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
 
-	// 所有已登录用户可读，内置 4 个 P0 预设。
 	list := c.do(http.MethodGet, "/agents", nil, bearer(w.memberA))
 	expect(t, list, http.StatusOK, "")
 	keys := map[string]map[string]any{}
@@ -33,7 +31,6 @@ func TestAgentCatalog(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/agents/no-such-agent", nil, bearer(w.memberA)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/agents", nil), http.StatusUnauthorized, "UNAUTHENTICATED")
 
-	// 写操作只允许超级管理员（租户管理员也不行）。
 	expect(t, c.do(http.MethodPatch, "/agents/opencode", map[string]any{"enabled_by_default": true}, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	r := c.do(http.MethodPatch, "/agents/opencode", map[string]any{"display_name": "OpenCode CLI"}, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
@@ -41,7 +38,6 @@ func TestAgentCatalog(t *testing.T) {
 		t.Fatalf("update agent: %v", r.body)
 	}
 
-	// 版本生命周期：discovered → verified → published(stable → beta) → deprecated → blocked。
 	ver := strings.ReplaceAll(uniqueSlug("2.1"), "-", ".")
 	base := "/agents/claude-code/versions"
 	expect(t, c.do(http.MethodPost, base, map[string]any{"version": ver}, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
@@ -58,7 +54,7 @@ func TestAgentCatalog(t *testing.T) {
 	act := func(op string, body map[string]any) response {
 		return c.do(http.MethodPost, base+"/"+ver+":"+op, body, bearer(w.super))
 	}
-	expect(t, act("publish", map[string]any{"channel": "stable"}), http.StatusConflict, "INVALID_STATE") // 未验证不能发布
+	expect(t, act("publish", map[string]any{"channel": "stable"}), http.StatusConflict, "INVALID_STATE")
 	expect(t, act("verify", nil), http.StatusOK, "")
 	expect(t, act("publish", map[string]any{"channel": "nightly"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	r = act("publish", map[string]any{"channel": "stable"})
@@ -129,7 +125,6 @@ func TestRuntimeVersions(t *testing.T) {
 	rt1 := r.str("id")
 	expect(t, create(w.super, v1, nil), http.StatusConflict, "CONFLICT")
 
-	// 只有已发布的版本可以设为默认；默认版本唯一。
 	expect(t, act(w.super, v1, "set-default", nil), http.StatusConflict, "INVALID_STATE")
 	expect(t, act(w.adminA, v1, "publish", nil), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, act(w.super, v1, "publish", nil), http.StatusOK, "")
@@ -153,7 +148,6 @@ func TestRuntimeVersions(t *testing.T) {
 		t.Fatalf("expected exactly one default runtime, got %d", defaults)
 	}
 
-	// 默认版本不能弃用或拉黑；非默认版本可以。
 	expect(t, act(w.super, v2, "block", map[string]any{"reason": "bad"}), http.StatusConflict, "INVALID_STATE")
 	expect(t, act(w.super, v2, "deprecate", nil), http.StatusConflict, "INVALID_STATE")
 	expect(t, act(w.super, v1, "deprecate", nil), http.StatusOK, "")

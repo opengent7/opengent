@@ -28,7 +28,6 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 type Target = components["schemas"]["Target"];
 type TargetsPageProps = { tenant: string };
 
-/** 执行目标列表（需求文档 §10.2.2）。 */
 export function TargetsPage({ tenant }: TargetsPageProps) {
   const { t } = useTranslation(["machines", "nav", "common"]);
   const canConfig = useCan("config.view");
@@ -161,7 +160,6 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
   );
 }
 
-/** 机器列表的列（机器页与项目详情的"可用机器"共用）。 */
 export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation("machines");

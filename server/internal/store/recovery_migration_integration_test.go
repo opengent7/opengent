@@ -19,8 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestRecoveryMigrationPreservesHistoricalSources upgrades a populated old schema,
-// including actions the old controller allowed after an incomplete restore.
 func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
 	const previousVersion, recoveryVersion = int64(20261020010000), int64(20261020020000)
 	ctx := context.Background()
@@ -43,8 +41,6 @@ func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Close()
-	// 旧 schema 上的数据一律用该版本已有的列以 SQL 写入与读取：sqlc 查询跟随最新 schema（例如之后才加的 tenants.system、
-	// runtime_versions.features），在旧 schema 上会失败。
 	tenant, owner := ids.New(ids.Tenant), ids.New(ids.User)
 	project, runtime := ids.New(ids.Project), ids.New(ids.RuntimeVersion)
 	image := "registry.test/runtime@sha256:" + strings.Repeat("a", 64)
@@ -82,7 +78,7 @@ func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
 		id                     string
 		snapshots              [2]string
 	}
-	// -1 means no recovery marker; -2 means an explicit marker with an unknown source.
+	// -1: 无恢复标记；-2: 未知来源标记。
 	cases := []fixture{
 		{name: "failed", state: "failed", history: []history{failed}, wantSource: 0, wantBackup: 1},
 		{name: "stopped", state: "stopped", history: []history{failed, {"stop", "succeeded", "await_stop", -1, -1}}, wantSource: 0, wantBackup: 1},
@@ -190,7 +186,6 @@ func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify()
-	// Down/Up must leave all original snapshots available and reconstruct the same protection.
 	if _, err := migrator.DownTo(ctx, previousVersion); err != nil {
 		t.Fatal(err)
 	}

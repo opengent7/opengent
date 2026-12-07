@@ -95,7 +95,6 @@ func TestTenantDomainVerificationAndLogin(t *testing.T) {
 	details := fail.body["error"].(map[string]any)["details"].(map[string]any)
 	require.Equal(t, d.str("txt_record_name"), details["expected_name"])
 	require.Equal(t, d.str("txt_record_value"), details["expected_value"])
-	// A TXT containing the token as a substring does not prove ownership.
 	dns.records[d.str("txt_record_name")] = []string{"prefix" + d.str("txt_record_value")}
 	expect(t, c.do(http.MethodPost, path+":verify", nil, admin...), http.StatusConflict, "INVALID_STATE")
 	dns.set(d)
@@ -106,7 +105,6 @@ func TestTenantDomainVerificationAndLogin(t *testing.T) {
 	again := c.do(http.MethodPost, path+":verify", nil, admin...)
 	expect(t, again, http.StatusOK, "")
 	require.Equal(t, verified.str("verified_at"), again.str("verified_at"))
-	// Pending claims can coexist; only verified ownership is globally exclusive.
 	other := createDomain(t, c, w.super, w.tenantB, name)
 	dns.set(other)
 	expect(t, c.do(http.MethodPost, "/tenant-domains/"+other.str("id")+":verify", nil,
@@ -132,7 +130,6 @@ func TestTenantDomainVerificationAndLogin(t *testing.T) {
 	expect(t, changed, http.StatusOK, "")
 	require.Equal(t, true, changed.body["auto_join"])
 	require.Equal(t, true, changed.body["require_sso"])
-	// Omitted flags retain their current values; false remains an explicit update.
 	changed = c.do(http.MethodPatch, path, map[string]any{"auto_join": false}, admin...)
 	expect(t, changed, http.StatusOK, "")
 	require.Equal(t, false, changed.body["auto_join"])
@@ -156,7 +153,6 @@ func TestTenantDomainVerificationAndLogin(t *testing.T) {
 	require.NoError(t, err)
 	expect(t, c.login("super@"+name, "super-password-1"), http.StatusOK, "")
 
-	// Read/write isolation is enforced by PostgreSQL even with a mismatched SQL tenant argument.
 	ctx := context.Background()
 	require.ErrorIs(t, db.WithTenant(ctx, w.tenantB, "", func(q *sqlc.Queries) error {
 		_, err := q.GetTenantDomain(ctx, sqlc.GetTenantDomainParams{TenantID: w.tenantA, ID: d.str("id")})
@@ -214,8 +210,6 @@ func TestTenantDomainSSORouteRateLimit(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/auth/sso-route?email=x@unknown.example", nil, fromIP("192.0.2.72")), http.StatusNotFound, "NOT_FOUND")
 }
 
-// domainIDP uses the existing browser/putSSO fixtures with configurable claims,
-// so every auto-join scenario has a genuinely new platform email and subject.
 type domainIDP struct {
 	server         *httptest.Server
 	key            *rsa.PrivateKey
@@ -322,21 +316,17 @@ func TestTenantDomainSSOAutoJoin(t *testing.T) {
 	var messages struct{ Messages []any }
 	require.True(t, getJSON(t, mp.apiURL+"/api/v1/messages", &messages))
 	require.Empty(t, messages.Messages, "auto-join must not send an email verification")
-	// Subsequent logins use the bound identity and do not repeat auto-join.
 	require.Equal(t, ssoPublicURL+"/", b.login(w.slugA, "/").Header().Get("Location"))
 	require.Equal(t, 1, auditCount(t, "autoJoinTenantDomain", d.str("id"), "success"))
 
-	// A different IdP subject asserting an existing account must still prove mailbox ownership.
 	existingEmail := "existing@" + name
 	existingID := createUser(t, existingEmail, "existing-password-1")
 	idp.claims(existingEmail, "existing-subject")
 	verified, _ := b.verifyFirstLogin(w.slugA, "/admin", existingEmail)
 	require.Equal(t, existingID, mustUserID(t, c, verified.str("access_token")))
 	require.Equal(t, 1, auditCount(t, "autoJoinTenantDomain", d.str("id"), "success"))
-	// Ownership in tenant A grants no auto-join authority to tenant B.
 	idp.claims("other-tenant@"+name, "other-tenant-subject")
 	b.verifyFirstLogin(w.slugB, "/", "other-tenant@"+name)
-	// The switch is opt-in even after ownership has been verified.
 	expect(t, c.do(http.MethodPatch, path, map[string]any{"auto_join": false}, opts...), http.StatusOK, "")
 	idp.claims("opt-out@"+name, "opt-out-subject")
 	b.verifyFirstLogin(w.slugA, "/", "opt-out@"+name)

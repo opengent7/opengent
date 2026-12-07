@@ -23,14 +23,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// ModelGatewayPolicyService 管理租户级声明式模型网关策略规则与干跑模拟（D-127）。
 type ModelGatewayPolicyService struct {
 	store Store
 	audit *audit.Recorder
 	clock clock.Clock
 }
 
-// NewModelGatewayPolicyService 创建 ModelGatewayPolicyService。
 func NewModelGatewayPolicyService(s Store, rec *audit.Recorder, clk clock.Clock) *ModelGatewayPolicyService {
 	if clk == nil {
 		clk = clock.Real{}
@@ -38,7 +36,6 @@ func NewModelGatewayPolicyService(s Store, rec *audit.Recorder, clk clock.Clock)
 	return &ModelGatewayPolicyService{store: s, audit: rec, clock: clk}
 }
 
-// ModelGatewayPolicyInput 表示创建或局部更新策略规则的请求字段。
 type ModelGatewayPolicyInput struct {
 	Name        *string
 	Description *string
@@ -49,7 +46,6 @@ type ModelGatewayPolicyInput struct {
 	Actions     *domain.ModelGatewayPolicyActions
 }
 
-// EvaluatePolicyInput 表示干跑模拟器的合成元数据与可选瞬态结构特征输入。
 type EvaluatePolicyInput struct {
 	CallerKind   string
 	ProjectID    string
@@ -64,13 +60,11 @@ type EvaluatePolicyInput struct {
 	MessageChars int
 }
 
-// EvaluatePolicyResult 是干跑模拟器的结构化输出。
 type EvaluatePolicyResult struct {
 	ContentInspectionEnabled bool
 	Result                   mgpolicy.Result
 }
 
-// List 按评估优先级（priority ASC, id ASC）游标分页返回本租户的策略规则（租户管理员与审计员只读）。
 func (s *ModelGatewayPolicyService) List(ctx context.Context, pageSize int, pageToken string) (*Page[*domain.ModelGatewayPolicy], error) {
 	limit := pagination.PageSize(pageSize)
 	var afterPriority pgtype.Int4
@@ -122,7 +116,6 @@ func (s *ModelGatewayPolicyService) List(ctx context.Context, pageSize int, page
 	return out, err
 }
 
-// Get 返回本租户的单条策略规则；跨租户或不存在返回 404（租户管理员与审计员只读）。
 func (s *ModelGatewayPolicyService) Get(ctx context.Context, id string) (*domain.ModelGatewayPolicy, error) {
 	if !ids.Valid(ids.ModelGatewayPolicy, id) {
 		return nil, errs.NotFound("model_gateway_policy")
@@ -146,7 +139,6 @@ func (s *ModelGatewayPolicyService) Get(ctx context.Context, id string) (*domain
 	return out, err
 }
 
-// Create 创建一条声明式策略规则（仅租户管理员）。
 func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayPolicyInput) (*domain.ModelGatewayPolicy, error) {
 	if in.Name == nil || in.Actions == nil {
 		return nil, errs.New(errs.CodeInvalidArgument, "name and actions are required")
@@ -252,7 +244,6 @@ func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayP
 	return out, err
 }
 
-// Update 修改一条策略规则（仅租户管理员）；跨租户或不存在返回 404。
 func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in ModelGatewayPolicyInput) (*domain.ModelGatewayPolicy, error) {
 	if !ids.Valid(ids.ModelGatewayPolicy, id) {
 		return nil, errs.NotFound("model_gateway_policy")
@@ -359,7 +350,6 @@ func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in Mo
 	return out, err
 }
 
-// Delete 删除一条策略规则（仅租户管理员）；跨租户或不存在返回 404。
 func (s *ModelGatewayPolicyService) Delete(ctx context.Context, id string) error {
 	if !ids.Valid(ids.ModelGatewayPolicy, id) {
 		return errs.NotFound("model_gateway_policy")
@@ -384,7 +374,7 @@ func (s *ModelGatewayPolicyService) Delete(ctx context.Context, id string) error
 	})
 }
 
-// Evaluate 使用合成元数据在纯内存中干跑本租户当前启用的全部策略规则（租户管理员与审计员只读，不发上游请求、不落盘输入）。
+// 纯内存干跑启用中的策略规则，不发上游请求、不落盘输入。
 func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePolicyInput) (EvaluatePolicyResult, error) {
 	callerKind := strings.TrimSpace(in.CallerKind)
 	if callerKind == "" {

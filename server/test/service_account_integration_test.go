@@ -1,7 +1,5 @@
 //go:build integration
 
-// 服务账号（M5 A2，需求文档 §6.2、§10.2.16）：租户管理员以登录会话管理；角色与项目范围限制；scope；不能进入实例；
-// 创建实例必须指定归属成员；停用、轮换与吊销；审计主体为 service_account；不出现在成员列表中。
 package test
 
 import (
@@ -30,7 +28,6 @@ func TestServiceAccounts(t *testing.T) {
 	expect(t, me, http.StatusOK, "")
 	memberID, _ := me.body["user"].(map[string]any)["id"].(string)
 
-	// 创建：只有租户管理员；参数校验。
 	body := map[string]any{"name": "ci-bot", "role": "project_admin", "project_ids": []string{w.p1}, "scopes": []string{"read", "write"}}
 	expect(t, post(w.memberA, "/service-accounts", body), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/service-accounts", body, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
@@ -46,12 +43,10 @@ func TestServiceAccounts(t *testing.T) {
 	expect(t, post(w.adminA, "/service-accounts", body), http.StatusConflict, "CONFLICT")
 	expect(t, c.do(http.MethodGet, "/service-accounts/"+saID, nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 
-	// 管理员的个人 API Token 不能管理服务账号。
 	tr := c.do(http.MethodPost, "/me/api-tokens", map[string]any{"name": "adm", "scopes": []string{"read", "write"}, "expires_in_days": 1}, bearer(w.adminA))
 	expect(t, tr, http.StatusCreated, "")
 	expect(t, post(tr.str("token"), "/service-accounts/"+saID+"/keys", map[string]any{"name": "k", "expires_in_days": 1}), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// Key：只显示一次，ogsa_ 前缀。
 	r = post(w.adminA, "/service-accounts/"+saID+"/keys", map[string]any{"name": "prod", "expires_in_days": 30})
 	expect(t, r, http.StatusCreated, "")
 	key, keyID := r.str("token"), r.str("id")
@@ -62,14 +57,12 @@ func TestServiceAccounts(t *testing.T) {
 		t.Fatalf("key list: %v", l.body)
 	}
 
-	// 角色与项目范围：项目管理员只看到 p1；其他租户 404；租户管理员接口 403。
 	expect(t, get(key, "/projects/"+w.p1), http.StatusOK, "")
 	expect(t, get(key, "/projects/"+w.p3), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/instances", nil, bearer(key), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, get(key, "/audit-logs"), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, get(key, "/service-accounts"), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 创建实例：必须给出归属成员，且该成员能在项目中创建实例；用户不能替他人创建。
 	expect(t, post(key, "/instances", map[string]any{"name": "sa-dev", "project_id": w.p1}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, post(key, "/instances", map[string]any{"name": "sa-dev", "project_id": w.p1, "owner_id": saID}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, post(w.adminA, "/instances", map[string]any{"name": "adm-dev", "project_id": w.p1, "owner_id": memberID}), http.StatusForbidden, "PERMISSION_DENIED")
@@ -80,16 +73,13 @@ func TestServiceAccounts(t *testing.T) {
 	if inst["owner_id"] != memberID {
 		t.Fatalf("instance owner: %v", inst)
 	}
-	// 不能进入实例；项目管理员可以管理实例生命周期。
 	expect(t, post(key, "/instances/"+instID+":connect", nil), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, get(key, "/instances/"+instID), http.StatusOK, "")
 
-	// 审计主体为 service_account，参数带 Key ID。
 	if typ, params := auditActor(t, "createInstance", instID); typ != "service_account" || !strings.Contains(params, keyID) {
 		t.Fatalf("audit actor %q params %s", typ, params)
 	}
 
-	// 服务账号不出现在成员列表与项目成员中，也不能被当作成员管理。
 	if l := get(w.adminA, "/tenants/"+w.slugA+"/members"); strings.Contains(fmt.Sprint(l.body), saID) {
 		t.Fatalf("members must not list service accounts: %v", l.body)
 	}
@@ -98,19 +88,16 @@ func TestServiceAccounts(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPatch, "/tenants/"+w.slugA+"/members/"+saID, map[string]any{"role": "tenant_admin"}, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 
-	// scope 收窄对已有 Key 立即生效。
 	expect(t, patch(saID, map[string]any{"scopes": []string{"read"}}), http.StatusOK, "")
 	expect(t, post(key, "/instances", map[string]any{"name": "sa-dev2", "project_id": w.p1, "owner_id": memberID}), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, get(key, "/instances/"+instID), http.StatusOK, "")
 
-	// 停用：Key 立即失效，恢复后重新可用。
 	expect(t, patch(saID, map[string]any{"status": "disabled"}), http.StatusOK, "")
 	expect(t, get(key, "/instances"), http.StatusForbidden, "ACCOUNT_DISABLED")
 	expect(t, post(w.adminA, "/service-accounts/"+saID+"/keys", map[string]any{"name": "k2", "expires_in_days": 1}), http.StatusConflict, "INVALID_STATE")
 	expect(t, patch(saID, map[string]any{"status": "active"}), http.StatusOK, "")
 	expect(t, get(key, "/instances"), http.StatusOK, "")
 
-	// 轮换（重叠 0 小时）：旧 Key 立即失效，新 Key 可用；吊销后失效。
 	r = post(w.adminA, "/service-accounts/"+saID+"/keys", map[string]any{"name": "prod-2", "expires_in_days": 30, "rotate_from": keyID, "overlap_hours": 0})
 	expect(t, r, http.StatusCreated, "")
 	key2, key2ID := r.str("token"), r.str("id")
@@ -119,7 +106,6 @@ func TestServiceAccounts(t *testing.T) {
 	expect(t, c.do(http.MethodDelete, "/service-accounts/"+saID+"/keys/"+key2ID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	expect(t, get(key2, "/instances"), http.StatusUnauthorized, "UNAUTHENTICATED")
 
-	// 改为租户管理员：项目范围清空，可以看到全部项目。
 	r = patch(saID, map[string]any{"role": "tenant_admin", "project_ids": []string{}})
 	expect(t, r, http.StatusOK, "")
 	if len(r.body["project_ids"].([]any)) != 0 {
@@ -149,7 +135,6 @@ func auditActor(t *testing.T, action, resourceID string) (actorType, params stri
 	return actorType, params
 }
 
-// 按服务账号单独限流：超过后 429 并带 Retry-After，不影响其他调用者。
 func TestServiceAccountRateLimit(t *testing.T) {
 	c := newClient(t, func(cfg *config.Server) { cfg.Auth.ServiceAccountRateLimit = 3 })
 	w := setupWorld(t, c)

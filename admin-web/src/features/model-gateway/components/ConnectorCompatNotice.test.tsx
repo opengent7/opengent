@@ -9,7 +9,6 @@ import { CONNECTOR_COMPAT, type ExternalPluginKey } from "~/features/model-gatew
 
 afterEach(() => vi.restoreAllMocks());
 
-// the known issues of each connector's compatibility record (server catalog/compatibility/<plugin_key>.json)
 const ISSUES: Record<ExternalPluginKey, string[]> = {
   cliproxyapi: [
     "upstream_error_text_logged",
@@ -68,7 +67,6 @@ it.each(Object.keys(CONNECTOR_COMPAT) as ExternalPluginKey[])(
         .getAllByRole("listitem")
         .map((li) => li.dataset.issue),
     ).toEqual(ISSUES[key]);
-    // every code of the records has a localized text: no English summary shown
     expect(notice).not.toHaveTextContent("SUMMARY_");
   },
 );

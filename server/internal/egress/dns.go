@@ -15,12 +15,9 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// DNSServer 是实例的 DNS（需求文档 §8.6.7"DNS 引流"）：只为允许的域名应答，应答地址是代理自身；
-// 允许的域名只应答 A 记录，AAAA 等其他类型返回空结果；不允许的域名返回 NXDOMAIN，未知来源返回 REFUSED。
+// 实例 DNS 引流服务：允许域名仅应答代理 IPv4 的 A 记录（AAAA 等返回空），拒绝域名返回 NXDOMAIN，未知来源返回 REFUSED。
 type DNSServer struct {
-	Tables *Tables
-	// ProxyIP 是应答给实例的代理地址；ProxyIPFor 非空时按来源地址选择（代理同时接入多个租户网络时，
-	// 应答与来源同一网段的本机地址）。
+	Tables     *Tables
 	ProxyIP    netip.Addr
 	ProxyIPFor func(client netip.Addr) netip.Addr
 	TTL        uint32
@@ -29,7 +26,6 @@ type DNSServer struct {
 	Logger     *slog.Logger
 }
 
-// Answer 处理一个 DNS 请求并返回应答。无法解析的请求返回错误（调用方丢弃）。
 func (s *DNSServer) Answer(client netip.Addr, req []byte) ([]byte, error) {
 	var p dnsmessage.Parser
 	h, err := p.Start(req)
@@ -81,7 +77,6 @@ func (s *DNSServer) Answer(client netip.Addr, req []byte) ([]byte, error) {
 	return b.Finish()
 }
 
-// ServeUDP 在 conn 上应答 DNS 请求，直到 ctx 结束。
 func (s *DNSServer) ServeUDP(ctx context.Context, conn *net.UDPConn) error {
 	stop := context.AfterFunc(ctx, func() {
 		_ = conn.Close()
@@ -105,7 +100,6 @@ func (s *DNSServer) ServeUDP(ctx context.Context, conn *net.UDPConn) error {
 	}
 }
 
-// ServeTCP 在 l 上应答 DNS over TCP（长度前缀）；退出前关闭并等待已接入的连接。
 func (s *DNSServer) ServeTCP(ctx context.Context, l net.Listener) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(runCtx, func() {

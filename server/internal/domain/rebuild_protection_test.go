@@ -16,7 +16,6 @@ func TestDecideRebuildCapture(t *testing.T) {
 		{"failed sandbox without a snapshot is refused", RebuildCaptureInput{StateFailed, true, false, false}, RebuildCaptureRefuse},
 		{"failed node instance keeps the old behaviour", RebuildCaptureInput{StateFailed, false, true, false}, RebuildCaptureFail},
 		{"failed node instance without snapshot", RebuildCaptureInput{StateFailed, false, false, false}, RebuildCaptureFail},
-		// 租户要求确认（待确认第 30 项）：只在本来会回退时才需要确认；没有快照、不能保留卷时的结果不变。
 		{"fallback that needs confirmation", RebuildCaptureInput{StateFailed, true, true, true}, RebuildCaptureNeedsConfirmation},
 		{"no snapshot is refused even when confirmation is required", RebuildCaptureInput{StateFailed, true, false, true}, RebuildCaptureRefuse},
 		{"node instance ignores the confirmation setting", RebuildCaptureInput{StateFailed, false, true, true}, RebuildCaptureFail},
@@ -43,8 +42,6 @@ func TestDecideRebuildCapture(t *testing.T) {
 	}
 }
 
-// TestRebuildWarningRoundTrip 覆盖 t3code#57：保存的重建保护结果可以读回（时间为 UTC，快照时间可选），空值与没有代码的值
-// 读成 nil，未知键被忽略。
 func TestRebuildWarningRoundTrip(t *testing.T) {
 	at := time.Date(2026, 10, 24, 9, 30, 0, 0, time.FixedZone("CST", 8*3600))
 	snapAt := at.Add(-time.Hour)

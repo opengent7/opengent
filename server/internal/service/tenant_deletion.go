@@ -24,11 +24,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// DefaultTenantDeletionGrace 是租户删除宽限期（需求文档 §6.8.2，默认 30 天）。
 const DefaultTenantDeletionGrace = 30 * 24 * time.Hour
 
-// TenantDeletionService 实现租户删除（需求文档 §6.8.2，P1；M5 T1）：进入宽限期（停止全部实例、成员不能进入，租户管理员与超级管理员
-// 可以撤销），到期后由清除任务删除实例、快照与对象存储中的数据，最后删除租户记录（其余租户数据随之级联删除）；审计日志保留。
 type TenantDeletionService struct {
 	store     Store
 	audit     *audit.Recorder
@@ -42,7 +39,6 @@ type TenantDeletionService struct {
 	logger    *slog.Logger
 }
 
-// NewTenantDeletionService 创建 TenantDeletionService。objects 为 nil 时没有对象存储需要清理；grace 非正时取默认值。
 func NewTenantDeletionService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue, instances *InstanceService,
 	snapshots *SnapshotService, objects SnapshotObjects, n *notify.Notifier, grace time.Duration, logger *slog.Logger,
 ) *TenantDeletionService {
@@ -55,8 +51,6 @@ func NewTenantDeletionService(s Store, rec *audit.Recorder, c clock.Clock, q *li
 	}
 }
 
-// RequestDeletion 让当前租户进入删除宽限期：租户管理员或超级管理员，必须输入租户的 slug 确认。全部实例转为停止，
-// 普通成员不能进入该租户；租户管理员仍可登录并撤销删除。
 func (s *TenantDeletionService) RequestDeletion(ctx context.Context, confirmSlug, reason string) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -111,7 +105,6 @@ func (s *TenantDeletionService) RequestDeletion(ctx context.Context, confirmSlug
 	return v, nil
 }
 
-// Restore 取消删除，租户回到删除前的状态（租户管理员或超级管理员；实例保持停止，由成员手动启动）。
 func (s *TenantDeletionService) Restore(ctx context.Context) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -165,8 +158,6 @@ func validateTenantDeletionRestore(t sqlc.Tenant, now time.Time) error {
 	return nil
 }
 
-// SweepDeletions 清除宽限期已到的租户（周期任务，平台作用域）。每个租户分步进行，任何一步没有完成时下次继续：
-// 1. 强制删除全部实例（实例上有进行中的操作时等待）；2. 删除快照与租户前缀下的全部对象；3. 删除租户记录。
 func (s *TenantDeletionService) SweepDeletions(ctx context.Context, now time.Time) error {
 	var tenants []sqlc.Tenant
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -245,7 +236,6 @@ func (s *TenantDeletionService) purge(ctx context.Context, t sqlc.Tenant) error 
 	})
 }
 
-// purgeInstances 为每个尚未清除的实例发起强制删除；实例上有进行中的操作或处于过渡状态时跳过，下次再试。
 func (s *TenantDeletionService) purgeInstances(ctx context.Context, t sqlc.Tenant) error {
 	var insts []sqlc.AgentInstance
 	if err := s.store.WithScope(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries) error {
@@ -263,7 +253,7 @@ func (s *TenantDeletionService) purgeInstances(ctx context.Context, t sqlc.Tenan
 			}
 			if cur.State == string(domain.StateDeleting) ||
 				domain.CheckAction(domain.InstanceState(cur.State), domain.ActionForceDelete, true) != nil {
-				return nil // 过渡状态或清除中：等待
+				return nil
 			}
 			_, _, err = s.instances.delete(ctx, q, tx, cur, true, lifecycle.Actor{System: true}, "")
 			if errors.Is(err, domain.ErrOperationInProgress) {

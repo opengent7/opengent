@@ -1,7 +1,5 @@
 //go:build integration
 
-// 执行目标与节点的端到端集成测试（M1a 任务 B2）：机器 CRUD 与可见范围、注册令牌换证书、
-// 节点经真实的 mTLS 隧道连上 Hub 后上报能力与心跳、封锁 / 排空，以及移除节点后无法再连上隧道。
 package test
 
 import (
@@ -32,13 +30,11 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// newNodeClient 组装带平台 CA 的控制面，返回测试客户端与组件（注册服务、Hub 使用其中的 NodeService 与 CA）。
 func newNodeClient(t *testing.T) (*client, *app.Server) {
 	t.Helper()
 	return newNodeClientWith(t, nil)
 }
 
-// newNodeClientWith 同 newNodeClient，mutate 在组装前修改配置。
 func newNodeClientWith(t *testing.T, mutate func(*config.Server)) (*client, *app.Server) {
 	t.Helper()
 	dir := t.TempDir()
@@ -71,7 +67,6 @@ func newNodeClientWith(t *testing.T, mutate func(*config.Server)) (*client, *app
 	return &client{t: t, h: built.Handler}, built
 }
 
-// nodePlatform 是测试中运行的注册服务与 Tunnel Hub（生产中 Hub 由 Gateway 承载）。
 type nodePlatform struct {
 	t          *testing.T
 	built      *app.Server
@@ -86,13 +81,11 @@ func startNodePlatform(t *testing.T, built *app.Server) *nodePlatform {
 	return startNodePlatformWith(t, built, built.Nodes)
 }
 
-// startNodePlatformWith 与 startNodePlatform 相同，但 Hub 使用指定的节点事件处理器。
 func startNodePlatformWith(t *testing.T, built *app.Server, handler tunnel.NodeHandler) *nodePlatform {
 	t.Helper()
 	return startNodePlatformListen(t, built, handler, "127.0.0.1:0")
 }
 
-// startNodePlatformListen 与 startNodePlatformWith 相同，注册服务监听在 enrollListen（实例容器需要访问时监听所有地址）。
 func startNodePlatformListen(t *testing.T, built *app.Server, handler tunnel.NodeHandler, enrollListen string) *nodePlatform {
 	t.Helper()
 	np := &nodePlatform{t: t, built: built}
@@ -108,8 +101,7 @@ func startNodePlatformListen(t *testing.T, built *app.Server, handler tunnel.Nod
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 监听所有地址时 Addr() 是未指定地址（[::]）。连接未指定地址在 macOS 上不可靠：装有网络扩展（代理、VPN）时握手被重置，
-	// 而连接 127.0.0.1 正常，因此节点连接回环地址。
+	// macOS 装有 VPN/代理扩展时连未指定地址 [::] 会被重置，节点须改连 127.0.0.1。
 	enrollAddr := lis.Addr().(*net.TCPAddr)
 	if enrollAddr.IP.IsUnspecified() {
 		enrollAddr = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: enrollAddr.Port}
@@ -148,7 +140,6 @@ func (np *nodePlatform) serveHub(addr string) {
 	go func() { _ = np.hubSrv.Serve(lis) }()
 }
 
-// runNode 用注册令牌注册节点并保持隧道连接，返回节点 ID 与停止函数。
 func (np *nodePlatform) runNode(token string) (string, func()) {
 	np.t.Helper()
 	fp := tunnel.CertificateFingerprint(np.built.CA.Certificate())
@@ -181,7 +172,6 @@ func (np *nodePlatform) runNode(token string) (string, func()) {
 	return e.NodeID, stop
 }
 
-// eventually 在超时前反复检查条件。
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -218,7 +208,6 @@ func TestTargetsAndVisibility(t *testing.T) {
 	}
 	expect(t, create(w.memberA, map[string]any{"name": "x", "type": "docker"}), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/targets", map[string]any{"name": "x", "type": "docker"}, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
-	// SSH 主机只有 L1 隔离：不能声明更高的沙箱等级（M4 S4）；未知类型 400。
 	expect(t, create(w.adminA, map[string]any{"name": "ssh", "type": "ssh", "min_sandbox_level": "gvisor"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, create(w.adminA, map[string]any{"name": "lambda", "type": "lambda"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, create(w.adminA, map[string]any{"name": "host-a", "type": "docker"}), http.StatusConflict, "CONFLICT")
@@ -231,7 +220,6 @@ func TestTargetsAndVisibility(t *testing.T) {
 		t.Fatalf("tenant-shared targets are visible to members: %v", ids)
 	}
 
-	// 只指定给 p3（memberA 不在其中）：成员看不到，管理员看得到。
 	vis := func(token, target string, body map[string]any) response {
 		return c.do(http.MethodPut, "/targets/"+target+"/visibility", body, bearer(token), h)
 	}
@@ -255,7 +243,6 @@ func TestTargetsAndVisibility(t *testing.T) {
 		t.Fatalf("targets available to p1: %v", ids)
 	}
 	expect(t, list(w.memberA, "?project_id="+w.p3), http.StatusNotFound, "NOT_FOUND")
-	// 第 334 项：生效的生命周期策略要求机器对项目可见（与调度器同一个可见范围），否则与不存在的机器相同。
 	effective := func(token, project, target string) response {
 		return c.do(http.MethodGet, "/lifecycle-policies:effective?project_id="+project+"&target_id="+target, nil, bearer(token), h)
 	}
@@ -267,7 +254,6 @@ func TestTargetsAndVisibility(t *testing.T) {
 	expect(t, effective(w.adminA, w.p3, hostB), http.StatusOK, "")
 	expect(t, effective(w.memberA, w.p1, hostA), http.StatusOK, "")
 
-	// 改为指定给 p1 与 p3：memberA 可见，但机器详情与列表只列出 memberA 所属的项目（第 334 项）；管理员看到全部。
 	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "projects", "project_ids": []string{w.p1, w.p3}}), http.StatusOK, "")
 	projectsOf := func(r response) []any {
 		t.Helper()
@@ -287,15 +273,12 @@ func TestTargetsAndVisibility(t *testing.T) {
 		t.Fatalf("an admin sees all assigned projects: %v", got)
 	}
 
-	// 改为只指定给 p1：memberA 可见。
 	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "projects", "project_ids": []string{w.p1}}), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/targets/"+hostB, nil, bearer(w.memberA), h), http.StatusOK, "")
-	// 跨租户项目、空项目列表。
 	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "projects", "project_ids": []string{w.pB}}), http.StatusNotFound, "NOT_FOUND")
 	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "projects"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "tenant"}), http.StatusOK, "")
 
-	// 修改与删除。
 	r = c.do(http.MethodPatch, "/targets/"+hostA, map[string]any{"name": "host-a2", "min_sandbox_level": "gvisor"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if r.str("name") != "host-a2" || r.str("min_sandbox_level") != "gvisor" {
@@ -315,7 +298,6 @@ func TestTargetsAndVisibility(t *testing.T) {
 		t.Errorf("setTargetVisibility audits: %d", n)
 	}
 
-	// K8s / K3s 目标（M2 K2）：可以创建，注册令牌的安装命令是安装 Operator 的 Helm 命令，令牌不出现在命令参数中。
 	r = create(w.adminA, map[string]any{"name": "k8s", "type": "kubernetes"})
 	expect(t, r, http.StatusCreated, "")
 	k8sTarget := r.str("id")
@@ -435,7 +417,6 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	np := startNodePlatform(t, built)
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "host", "type": "docker"}, bearer(w.adminA), h).str("id")
 
-	// 注册令牌只经临时文件交给安装器，不放进安装器进程参数。
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	rt := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h)
 	expect(t, rt, http.StatusCreated, "")
@@ -448,7 +429,6 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	}
 
 	nodeID, stopNode := np.runNode(token)
-	// 令牌只能使用一次。
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := tunnel.Enroll(ctx, np.enrollAddr, "localhost", fp, token, &tunnelv1.NodeInfo{}); err == nil {
@@ -479,10 +459,8 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	if tg.str("status") != "ready" || tg.body["nodes_ready"] != float64(1) {
 		t.Fatalf("target: %v", tg.body)
 	}
-	// 成员能看到租户共享机器的节点，但不能运维。
 	expect(t, c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.memberA), h), http.StatusOK, "")
 
-	// 封锁 / 解除 / 排空。
 	op := func(token, name string) response {
 		return c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":"+name, nil, bearer(token), h)
 	}
@@ -494,7 +472,6 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 		t.Fatalf("target with only a cordoned node must not be schedulable, got %s", s)
 	}
 	expect(t, op(w.adminA, "uncordon"), http.StatusOK, "")
-	// 排空会休眠运行中实例；已有操作的实例记录期望状态，由控制器在当前操作完成后继续休眠。
 	dbCtx := context.Background()
 	if err := db.WithScopeTx(dbCtx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(dbCtx, `
@@ -524,7 +501,6 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	if r := op(w.adminA, "drain"); r.body["cordoned"] != true || r.body["draining"] != true {
 		t.Fatalf("drain: %v", r.body)
 	}
-	// 重复排空幂等：不会为同一实例创建第二个休眠操作。
 	expect(t, op(w.adminA, "drain"), http.StatusOK, "")
 	var runningState, runningDesired, startingDesired, stoppingDesired string
 	var hibernateOps, stoppingHibernateOps int
@@ -546,7 +522,6 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 		t.Fatalf("drain states: running=%s/%s starting=%s stopping=%s hibernate_ops=%d/%d",
 			runningState, runningDesired, startingDesired, stoppingDesired, hibernateOps, stoppingHibernateOps)
 	}
-	// 排空中的节点不接受唤醒或启动：已放置实例只能回到原节点，放行会让排空无法完成。
 	if err := db.WithScopeTx(dbCtx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(dbCtx, `
 		INSERT INTO agent_instances
@@ -575,10 +550,8 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/nod_01m4mc4g1cr0jdvt99tx5k8mtn:cordon", nil, bearer(w.adminA), h),
 		http.StatusNotFound, "NOT_FOUND")
 
-	// 有节点时不能删除机器。
 	expect(t, c.do(http.MethodDelete, "/targets/"+target, nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 
-	// 在线时移除节点：下一次心跳时 Hub 断开会话，之后的重连被拒绝（不会以已删除的身份重新上线）。
 	tok2 := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
 	liveID, stopLive := np.runNode(tok2)
 	eventually(t, "second node connected", func() bool { return np.hub.Connected(liveID) })
@@ -590,7 +563,6 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	}
 	stopLive()
 
-	// 节点承载未清除实例时不能移除，避免清空 node_id 后把本地卷误迁移到其他机器。
 	if err := db.WithScopeTx(dbCtx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(dbCtx, `
 		INSERT INTO agent_instances
@@ -611,14 +583,12 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 心跳中断超过宽限期：not_ready。
 	stopNode()
 	execPlatform(t, `UPDATE target_nodes SET last_heartbeat_at = now() - interval '3 minutes' WHERE id = $1`, nodeID)
 	if s := nodes()[0].(map[string]any)["status"]; s != "not_ready" {
 		t.Fatalf("stale node status: %v", s)
 	}
 
-	// 移除节点后，即使证书仍有效也连不上隧道。
 	expect(t, c.do(http.MethodDelete, "/targets/"+target+"/nodes/"+nodeID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	if len(nodes()) != 0 {
 		t.Fatal("node must be removed")
@@ -638,8 +608,6 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	}
 }
 
-// TestNodeCapabilitiesRefresh：节点在连接期间重新上报能力（例如注册 runsc、删除 Kata RuntimeClass）后，控制面更新
-// 沙箱运行时与容量，不需要重连；校验与连接时相同，已移除的节点被拒绝。
 func TestNodeCapabilitiesRefresh(t *testing.T) {
 	c, built := newNodeClient(t)
 	w := setupWorld(t, c)
@@ -704,7 +672,6 @@ func TestRegistrationTokenExpiry(t *testing.T) {
 	}
 }
 
-// TestSSHTargetInstallCommand：SSH 主机目标（M4 S4）的安装命令以 --mode ssh 调用安装脚本。
 func TestSSHTargetInstallCommand(t *testing.T) {
 	c, _ := newNodeClient(t)
 	w := setupWorld(t, c)

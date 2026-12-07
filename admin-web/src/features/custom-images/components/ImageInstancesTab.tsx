@@ -21,10 +21,6 @@ import { formatRelative } from "~/lib/format";
 
 type ImageInstancesTabProps = { tenant: string; image: CustomImage };
 
-/**
- * 使用中的实例（plan-custom-images.md 第九节）：当前使用该镜像，或有换到该镜像的待生效变更的实例，范围与实例列表相同
- * （租户管理员为全部，项目管理员为所管理的项目）。实例列表按镜像筛选，服务端游标分页。
- */
 export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
   const { t } = useTranslation(["customImages", "instances"]);
   const [cursor, setCursor] = useState<string | undefined>();
@@ -103,7 +99,6 @@ export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
 
 type UsageCellProps = { tenant: string; image: CustomImage; instance: Instance };
 
-/** 当前构建，或"待生效"（下次启动换到该镜像 / 换走）。 */
 function UsageCell({ tenant, image, instance }: UsageCellProps) {
   const { t } = useTranslation("customImages");
   const pending = pendingImageId(instance);

@@ -22,26 +22,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/imagebuild"
 )
 
-// 自定义镜像的冒烟与漏洞扫描（CI4，plan-custom-images.md 2.3 第 6 点、6.1）。两者都在构建机上运行、都没有网络：
-//   - 冒烟：把规范化后的产物载入本机 Docker，以 agent 用户（10001）在一次性容器中运行固定检查。产物内容来自租户，
-//     与构建容器一样使用沙箱运行时（gVisor），去掉全部能力并设置 no-new-privileges；
-//   - 扫描：平台固定 digest 的 Trivy 容器（受信代码，解析不可信内容），漏洞库以只读卷挂载，产物 tar 复制进容器，
-//     报告复制出来后由 Node Agent 解析。
-// 容器、载入的镜像与漏洞库卷都带 OpenGent 标签或固定前缀，只清理自己创建的对象。
-
-// LabelTrivyDB 标记漏洞库卷（值为库的种类 db / java-db）。
 const LabelTrivyDB = "opengent.trivy_db"
 
-// SmokeImagePrefix 是冒烟时载入的产物镜像的仓库名前缀（opengent-build-smoke/<构建 ID>:latest）。
 const SmokeImagePrefix = "opengent-build-smoke/"
 
-// smokeUser 是冒烟检查使用的用户（Runtime 镜像中的 agent）。
 const smokeUser = "10001:10001"
 
-// ErrSmokeFailed 表示冒烟检查以非零状态退出。
 var ErrSmokeFailed = errors.New("smoke checks failed")
 
-// SmokeImageRef 返回构建的冒烟镜像引用（Node Agent 写 tarball 时用它作为标签）。
 func SmokeImageRef(buildID string) string {
 	return SmokeImagePrefix + strings.ToLower(buildID) + ":latest"
 }
@@ -49,20 +37,16 @@ func SmokeImageRef(buildID string) string {
 func smokeContainer(buildID string) string { return containerName(buildID) + "-smoke" }
 func scanContainer(buildID string) string  { return containerName(buildID) + "-scan" }
 
-// SmokeSpec 是一次冒烟检查。
 type SmokeSpec struct {
 	BuildID, TenantID string
-	// ImageTar 是 docker-archive 格式的产物（标签为 SmokeImageRef）。
-	ImageTar       string
-	SandboxRuntime string
-	CPUMillis      int64
-	MemoryBytes    int64
-	// Script 由 /bin/sh -c 执行；非零退出表示失败。
-	Script  string
-	Timeout time.Duration
+	ImageTar          string
+	SandboxRuntime    string
+	CPUMillis         int64
+	MemoryBytes       int64
+	Script            string
+	Timeout           time.Duration
 }
 
-// RunSmoke 载入产物并运行冒烟检查，输出写入 log。容器与载入的镜像在返回前删除。
 func (p *Provider) RunSmoke(ctx context.Context, spec SmokeSpec, log io.Writer) error {
 	ref := SmokeImageRef(spec.BuildID)
 	defer p.removeSmoke(context.WithoutCancel(ctx), spec.BuildID)
@@ -119,7 +103,6 @@ func (p *Provider) removeSmoke(ctx context.Context, buildID string) {
 	_, _ = p.cli.ImageRemove(ctx, SmokeImageRef(buildID), client.ImageRemoveOptions{Force: true, PruneChildren: true})
 }
 
-// runToCompletion 启动容器、把输出写入 log 并等待退出（超时或 ctx 取消时终止容器）。
 func (p *Provider) runToCompletion(ctx context.Context, name string, timeout time.Duration, log io.Writer) (int64, error) {
 	if err := p.startContainer(ctx, name); err != nil {
 		return 0, fmt.Errorf("start %s: %w", name, err)
@@ -136,7 +119,7 @@ func (p *Provider) runToCompletion(ctx context.Context, name string, timeout tim
 	return exit, err
 }
 
-// waitContainer 让等待请求与日志流共享取消信号；终止容器失败也不能阻塞调用者退出。
+// 等待与日志流共享取消信号；ContainerKill 失败不得阻塞调用者退出。
 func (p *Provider) waitContainer(ctx context.Context, name string, log io.Writer) (int64, error) {
 	ioctx, cancel := context.WithCancel(ctx)
 	logsDone := make(chan struct{})
@@ -186,32 +169,24 @@ func (p *Provider) waitContainer(ctx context.Context, name string, log io.Writer
 	return exit, nil
 }
 
-// ScanSpec 是一次 Trivy 扫描。
 type ScanSpec struct {
-	BuildID, TenantID string
-	// Image 是 Trivy 镜像（digest 固定）。
-	Image string
-	// ImageTar 是 docker-archive 格式的产物。
-	ImageTar string
-	// DBVolume / JavaDBVolume 是漏洞库卷（EnsureScanDB 返回）；JavaDBVolume 为空时跳过 Java 归档。
+	BuildID, TenantID      string
+	Image                  string
+	ImageTar               string
 	DBVolume, JavaDBVolume string
 	SandboxRuntime         string
 	CPUMillis, MemoryBytes int64
 	Timeout                time.Duration
 }
 
-// maxScanReport 是读取的报告大小上限。
 const maxScanReport = 256 << 20
 
-// trivyCacheDir 是容器内的缓存目录：db 与 java-db 由只读卷挂载，其余（分析缓存）写在容器内。
 const trivyCacheDir = "/tmp/trivy"
 
-// TrivyArgs 返回扫描命令（离线；与 K8s 构建机相同，见 imagebuild.TrivyArgs）。
 func TrivyArgs(timeout time.Duration, javaDB bool) []string {
 	return imagebuild.TrivyArgs("/scan/image.tar", "/scan/report.json", trivyCacheDir, timeout, javaDB)
 }
 
-// RunScan 在一次性容器中运行 Trivy，返回 JSON 报告。
 func (p *Provider) RunScan(ctx context.Context, spec ScanSpec, _ io.Writer) ([]byte, error) {
 	if spec.Image == "" || spec.DBVolume == "" {
 		return nil, errors.New("scanner image and vulnerability database are required")
@@ -285,8 +260,7 @@ func (p *Provider) RunScan(ctx context.Context, spec ScanSpec, _ io.Writer) ([]b
 	}
 }
 
-// scanMounts 返回扫描容器的挂载：/scan（产物与报告）是匿名卷，原因与构建容器的产物卷相同（见 buildMounts）——
-// gVisor 中写入容器根文件系统的报告在容器退出后 docker cp 读不到；漏洞库卷只读。
+// /scan 须用匿名卷（gVisor 退出后无法 docker cp 根文件系统）。
 func scanMounts(dbVolume, javaDBVolume string) []mount.Mount {
 	mounts := []mount.Mount{
 		{Type: mount.TypeVolume, Target: "/scan"},
@@ -326,7 +300,6 @@ type limitedWriter struct {
 	n int
 }
 
-// Write 只保留剩余额度内的输出，超出部分丢弃以限制扫描诊断的内存占用。
 func (l *limitedWriter) Write(p []byte) (int, error) {
 	if l.n > 0 {
 		k := min(len(p), l.n)
@@ -347,15 +320,11 @@ func lastLine(s string) string {
 	return s
 }
 
-// ScanDBSpec 描述一份本机缓存的漏洞库：Dir 中的文件复制进名为 Volume 的卷（同名卷已存在时直接使用）。
 type ScanDBSpec struct {
-	// Kind 是 db 或 java-db；Volume 按库的内容命名（库更新后换新卷）。
 	Kind, Volume, Dir string
-	// HelperImage 用于把文件复制进卷（不启动），使用 Trivy 镜像即可。
-	HelperImage string
+	HelperImage       string
 }
 
-// EnsureScanDB 准备只读挂载用的漏洞库卷，并删除同种类的旧卷（仍被扫描容器使用的旧卷删除失败时留到下次）。
 func (p *Provider) EnsureScanDB(ctx context.Context, spec ScanDBSpec) error {
 	if _, err := p.cli.VolumeInspect(ctx, spec.Volume, client.VolumeInspectOptions{}); err == nil {
 		p.removeOldScanDBs(ctx, spec.Kind, spec.Volume)
@@ -418,7 +387,6 @@ func (p *Provider) removeOldScanDBs(ctx context.Context, kind, keep string) {
 	}
 }
 
-// writeDirTar 写出目录中的普通文件（不递归，漏洞库目录只有库文件与 metadata.json）。
 func writeDirTar(w io.Writer, dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

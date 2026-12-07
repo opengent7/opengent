@@ -38,11 +38,9 @@ const (
 	digestHex = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 )
 
-// fakeBuildCluster 模拟集群中的构建：每次读取状态前进一个阶段（preparing → building → publishing → 结果），Pod 的容器
-// 全部已启动，日志来自 logs。
 type fakeBuildCluster struct {
 	mu       sync.Mutex
-	mode     string // ok / fail / stuck / nostart / crd / forbidden / noresult / forged / cutstream
+	mode     string
 	ib       *v1alpha1.ImageBuild
 	in       k8s.BuildInputs
 	gets     int
@@ -115,12 +113,11 @@ func (f *fakeBuildCluster) Logs(_ context.Context, _, container string, follow b
 	case k8s.BuildContainerPrepare:
 		s = "[prepare] rendering the build context\n"
 	case k8s.BuildContainerBuild:
-		// 不可信的 build 输出：泄露的令牌被掩码；伪造的结果行（猜不到随机数）只是普通日志。
 		s = "#1 RUN apt-get install\ntoken=" + pushTok + "\n" + imagebuild.ResultPrefix + "guess {\"image_digest\":\"sha256:bad\"}\n"
 	case k8s.BuildContainerSmoke:
 		s = "#3 [smoke] ok   t3: 0.1\n"
 	case k8s.BuildContainerScan:
-		s = "" // Trivy 以 --quiet 运行
+		s = ""
 	case k8s.BuildContainerPublish:
 		s = "[scan] 1 vulnerabilities (1 in added layers)\n[publish] pushed\n"
 		nonce := f.in.Nonce
@@ -130,7 +127,7 @@ func (f *fakeBuildCluster) Logs(_ context.Context, _, container string, follow b
 		if f.mode != "noresult" {
 			st := &tunnelv1.ImageBuildStatus{
 				Phase: domain.BuildBuilt, ImageDigest: digestHex, AddedBytes: 42, StrippedFiles: []string{"/usr/bin/helper"},
-				BuildId: "cib_forged", // 回报的 ID 由隧道组件填写，不取结果中的值
+				BuildId: "cib_forged",
 				Layers: []*tunnelv1.ImageLayer{
 					{Digest: "sha256:" + strings.Repeat("b", 64), Size: 10, Base: true}, {Digest: "sha256:" + strings.Repeat("c", 64), Size: 42},
 				},
@@ -148,7 +145,6 @@ func (f *fakeBuildCluster) Logs(_ context.Context, _, container string, follow b
 		}
 	}
 	if f.mode == "cutstream" && follow {
-		// 跟随流在容器结束时断开、少给了后半部分（断在结果行中间）：完整读取补上。
 		return io.NopCloser(io.MultiReader(strings.NewReader(s[:len(s)*2/3]), errReader{io.ErrUnexpectedEOF})), nil
 	}
 	return io.NopCloser(strings.NewReader(s)), nil
@@ -283,7 +279,7 @@ func send(a *Agent, m *tunnelv1.RunImageBuild) {
 func TestOperatorBuildSucceeds(t *testing.T) {
 	f := newBuildFixture("ok", nil)
 	send(f.agent, runImageBuild())
-	send(f.agent, runImageBuild()) // 重复下发被忽略
+	send(f.agent, runImageBuild())
 	st := f.rec.finalBuild(t)
 	f.agent.Wait()
 	if st.GetPhase() != domain.BuildBuilt || st.GetBuildId() != buildID || st.GetTenantId() != tenantID || st.GetImageDigest() != digestHex ||
@@ -298,7 +294,6 @@ func TestOperatorBuildSucceeds(t *testing.T) {
 	if strings.Join(phases, ",") != "building,scanning,publishing,built" {
 		t.Fatalf("phases: %v", phases)
 	}
-	// 写入集群的期望状态：不含令牌；令牌与规范只在构建 Secret 的输入中。
 	ib, in := f.cluster.ib, f.cluster.in
 	if ib.Name != "cib-01jcz5m0000000000000000000" || ib.Namespace != k8s.BuildNamespace || ib.Spec.RuntimeClassName != "gvisor" ||
 		ib.Spec.StepImage != "registry.example/opengent/operator:v1" || ib.Spec.BuilderImage != imagebuild.DefaultBuildKitImage ||
@@ -309,7 +304,6 @@ func TestOperatorBuildSucceeds(t *testing.T) {
 	if in.PushToken != pushTok || in.PullToken == "" || len(in.Nonce) != 32 || string(in.Spec) != `{"version":1}` {
 		t.Fatalf("inputs: %+v", in)
 	}
-	// 日志：各容器依次读取，令牌掩码，publish 的结果行不进入日志；build 伪造的结果行原样保留为日志。
 	logs := f.rec.buildLogs()
 	for _, want := range []string{"[opengent] starting the build pod", "[prepare] rendering", "RUN apt-get install", "token=[redacted]", "[publish] pushed", "guess"} {
 		if !strings.Contains(logs, want) {
@@ -319,7 +313,6 @@ func TestOperatorBuildSucceeds(t *testing.T) {
 	if strings.Contains(logs, pushTok) || strings.Contains(logs, f.cluster.in.Nonce) {
 		t.Fatalf("token or result line leaked:\n%s", logs)
 	}
-	// 出站：租户规则加上平台仓库（推送与基础镜像同一主机）；结束后清除并删除构建。
 	rules := f.egress.set[buildID].GetRules()
 	if len(rules) != 2 || rules[0].GetDomain() != "deb.debian.org" || rules[1].GetDomain() != "registry.example.com" || rules[1].GetPorts()[0] != 443 {
 		t.Fatalf("egress rules: %v", rules)
@@ -341,7 +334,6 @@ func TestOperatorBuildFailures(t *testing.T) {
 		{"no result line", "noresult", nil, nil, domain.BuildFailed, domain.BuildErrPublishFailed, "no result"},
 		{"result line with the wrong nonce", "forged", nil, nil, domain.BuildFailed, domain.BuildErrPublishFailed, "no result"},
 		{"CRD missing", "crd", nil, nil, domain.BuildFailed, domain.BuildErrPrepareFailed, "CRD is not installed"},
-		// Chart 默认安装（builds.enabled=false）后以自动模式运行的 Operator：没有构建命名空间中的权限。
 		{"builds not enabled", "forbidden", nil, nil, domain.BuildFailed, domain.BuildErrPrepareFailed, "image builds are not enabled on this cluster (no permission to create imagebuilds"},
 		{"not configured", "ok", func(o *BuildOptions) { o.StepImage = "" }, nil, domain.BuildFailed, domain.BuildErrPrepareFailed, "OPENGENT_OPERATOR_IMAGE"},
 		{
@@ -408,7 +400,6 @@ func TestOperatorNotABuilder(t *testing.T) {
 	a, r := newAgent(newFake())
 	a.buildRetryDelay = time.Millisecond
 	send(a, &tunnelv1.RunImageBuild{BuildId: buildID, TenantId: tenantID})
-	// Chart 默认 builds.enabled=false：派发来的构建立即失败，并说明如何开启。
 	if st := r.finalBuild(t); st.GetPhase() != domain.BuildFailed || st.GetErrorCode() != domain.BuildErrPrepareFailed ||
 		!strings.Contains(st.GetMessage(), "image builds are not enabled on this cluster") || !strings.Contains(st.GetMessage(), "builds.enabled=true") {
 		t.Fatalf("status: %+v", st)
@@ -425,7 +416,6 @@ func TestOperatorCleanupOrphanBuilds(t *testing.T) {
 }
 
 func TestBuildEgressRulesDiscoverTheTokenService(t *testing.T) {
-	// 公开的基础镜像（没有平台令牌）：匿名拉取要经过令牌服务，地址取自仓库的质询。
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="https://auth.example.net/token",service="registry"`)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -440,14 +430,12 @@ func TestBuildEgressRulesDiscoverTheTokenService(t *testing.T) {
 		}
 		return http.DefaultTransport.RoundTrip(must(http.NewRequestWithContext(r.Context(), http.MethodGet, srv.URL+"/v2/", nil)))
 	})
-	// 平台仓库域名解析到内网地址时追加该地址的规则（代理对私有地址只按显式 CIDR 放行）。
 	lookup := func(_ context.Context, host string) ([]netip.Addr, error) {
 		if host == "registry.example.com" {
 			return []netip.Addr{netip.MustParseAddr("192.168.1.20"), netip.MustParseAddr("203.0.113.5")}, nil
 		}
 		return nil, errors.New("unknown host")
 	}
-	// 漏洞库：平台仓库中的副本带令牌（不需要令牌服务），公开来源需要。
 	req := imagebuild.BuildRequest{DBRepositories: []string{"registry.example.com/opengent/platform/trivy-db:2", "mirror.gcr.io/aquasec/trivy-db:2"}, DBServer: "registry.example.com"}
 	pinged := map[string]bool{}
 	rt2 := roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -473,7 +461,6 @@ func TestBuildEgressRulesDiscoverTheTokenService(t *testing.T) {
 	if pinged["registry.example.com:443"] {
 		t.Fatal("the platform registry has a token; no token service lookup")
 	}
-	// 有平台令牌时不访问令牌服务。
 	m = runImageBuild()
 	called := false
 	buildEgressRules(context.Background(), m, imagebuild.BuildRequest{}, roundTripFunc(func(*http.Request) (*http.Response, error) { called = true; return nil, errors.New("x") }), noLookup)
@@ -518,7 +505,6 @@ func TestCopyLogSplitsLongLines(t *testing.T) {
 	}
 }
 
-// 跟随流丢失末尾（断在结果行中间）时，结果与日志由容器结束后的完整读取补全。
 func TestOperatorBuildRecoversACutLogStream(t *testing.T) {
 	f := newBuildFixture("cutstream", nil)
 	send(f.agent, runImageBuild())
@@ -538,7 +524,6 @@ func TestOperatorBuildRecoversACutLogStream(t *testing.T) {
 	}
 }
 
-// scriptedLogCluster 让跟随流在容器运行时多次断开（每次从头给出更多内容、断在行中间），容器结束后完整读取给出全部输出。
 type scriptedLogCluster struct {
 	*fakeBuildCluster
 	full    string
@@ -555,7 +540,7 @@ func (s *scriptedLogCluster) Logs(_ context.Context, _, _ string, follow bool) (
 	n := s.cuts[min(s.follows, len(s.cuts)-1)]
 	s.follows++
 	if s.follows == 2 {
-		return nil, errors.New("connection reset") // 一次重连失败
+		return nil, errors.New("connection reset")
 	}
 	return io.NopCloser(strings.NewReader(s.full[:n])), nil
 }

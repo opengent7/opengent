@@ -1,7 +1,5 @@
 //go:build integration
 
-// 用量报表（M5 P3，需求文档 §6.9、§10.2）：按项目 / 成员 / 实例 / 执行目标 / 规格汇总；租户管理员看全部，项目管理员只看
-// 所管理的项目；日期按时区划分；CSV 导出写审计并防止公式注入。
 package test
 
 import (
@@ -44,7 +42,6 @@ func TestUsageReport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// p1：成员的实例 2 小时；p2：管理员的实例 1 小时与 1 次唤醒；p2 前一天（UTC 17 日 20:00，上海 18 日 04:00）再 1 小时。
 	seed(w.p1, memberID, insA, "instance_running_seconds", 7200, day.Add(9*time.Hour))
 	seed(w.p1, memberID, insA, "vcpu_seconds", 14400, day.Add(9*time.Hour))
 	seed(w.p2, adminID, insB, "instance_running_seconds", 3600, day.Add(10*time.Hour))
@@ -63,7 +60,6 @@ func TestUsageReport(t *testing.T) {
 	}
 	metric := func(row map[string]any, name string) float64 { return row["metrics"].(map[string]any)[name].(float64) }
 
-	// 按项目（UTC 18 日）：p1 7200 秒，p2 3600 秒；按运行时长降序；带项目名。
 	r := report(w.adminA, "group_by=project&from=2026-10-18&to=2026-10-18")
 	expect(t, r, http.StatusOK, "")
 	rows := items(r)
@@ -85,11 +81,9 @@ func TestUsageReport(t *testing.T) {
 	if len(page2.body["items"].([]any)) != 1 || page2.body["next_page_token"] != nil {
 		t.Fatalf("resource second page: %v", page2.body)
 	}
-	// 上海时区的 18 日包含 UTC 17 日 20:00 那一小时。
 	if rows := items(report(w.adminA, "group_by=project&from=2026-10-18&to=2026-10-18&tz=Asia/Shanghai")); metric(rows[w.p2], "instance_running_seconds") != 7200 {
 		t.Fatalf("time zone: %v", rows)
 	}
-	// 按成员：显示名带邮箱；按实例：实例已不存在时显示 ID。
 	if rows := items(report(w.adminA, "group_by=member&from=2026-10-18&to=2026-10-18")); !strings.Contains(rows[memberID]["label"].(string), "@") {
 		t.Fatalf("by member: %v", rows)
 	}
@@ -100,7 +94,6 @@ func TestUsageReport(t *testing.T) {
 		t.Fatalf("by class: %v", rows)
 	}
 
-	// 项目管理员（成员是 p2 的项目管理员）只看到 p2；指定不管理的项目 403；审计员 403；其他租户 404。
 	if rows := items(report(w.memberA, "group_by=project&from=2026-10-18&to=2026-10-18")); len(rows) != 1 || rows[w.p2] == nil {
 		t.Fatalf("project admin view: %v", rows)
 	}
@@ -108,13 +101,11 @@ func TestUsageReport(t *testing.T) {
 	expect(t, report(w.auditorA, "group_by=project"), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/usage/report?group_by=project", nil, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
 
-	// 参数校验。
 	expect(t, report(w.adminA, "group_by=tenant"), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, report(w.adminA, "group_by=project&from=2026-10-19&to=2026-10-18"), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, report(w.adminA, "group_by=project&from=2025-01-01&to=2026-10-18"), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, report(w.adminA, "group_by=project&tz=Mars/Base"), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// CSV 导出：表头、行与文件名；显示名中的公式前缀被转义；写审计。
 	raw := c.raw(http.MethodGet, "/usage/report/export?group_by=project&from=2026-10-18&to=2026-10-18", bearer(w.adminA), h)
 	if raw.status != http.StatusOK || !strings.HasPrefix(raw.header.Get("Content-Type"), "text/csv") ||
 		!strings.Contains(raw.header.Get("Content-Disposition"), "usage-project-2026-10-18-2026-10-18.csv") {
@@ -129,7 +120,6 @@ func TestUsageReport(t *testing.T) {
 	}
 }
 
-// rawResponse 是非 JSON 的响应（例如 CSV 导出）。
 type rawResponse struct {
 	status int
 	header http.Header

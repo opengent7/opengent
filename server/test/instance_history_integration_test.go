@@ -10,8 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 实例事件与操作记录（需求文档 §10.2.3"事件时间线、操作记录"）：所有者与管理员可以查看，看不到实例的同租户成员、
-// 其他租户一律 404；事件可按类型筛选，两者都是游标分页、最新的在前。
 func TestInstanceEventsAndOperations(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -26,7 +24,6 @@ func TestInstanceEventsAndOperations(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "hibernated")
 
-	// 操作记录：最新的在前，带发起方。
 	ops := c.do(http.MethodGet, "/instances/"+id+"/operations", nil, bearer(w.memberA), h)
 	expect(t, ops, http.StatusOK, "")
 	items, _ := ops.body["items"].([]any)
@@ -49,7 +46,6 @@ func TestInstanceEventsAndOperations(t *testing.T) {
 		t.Fatalf("operations page 2: %v", page.body)
 	}
 
-	// 事件：保留期内的状态变化与操作进度；按类型筛选。
 	ev := c.do(http.MethodGet, "/instances/"+id+"/events", nil, bearer(w.memberA), h)
 	expect(t, ev, http.StatusOK, "")
 	all, _ := ev.body["items"].([]any)
@@ -95,7 +91,6 @@ func TestInstanceEventsAndOperations(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/instances/"+id+"/events?type=bogus", nil, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodGet, "/instances/"+id+"/events?page_token=bad", nil, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 看不到实例的同租户成员、其他租户、不存在的实例：404。
 	for _, path := range []string{"/events", "/operations"} {
 		expect(t, c.do(http.MethodGet, "/instances/"+id+path, nil, bearer(w.auditorA), h), http.StatusNotFound, "NOT_FOUND")
 		expect(t, c.do(http.MethodGet, "/instances/"+id+path, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
@@ -103,8 +98,6 @@ func TestInstanceEventsAndOperations(t *testing.T) {
 	}
 }
 
-// :revoke-sessions（需求文档 §7.3）：运行中的实例立即经 Runtime Agent 吊销；未运行时记下标记，下次启动配置 T3 前吊销；
-// Runtime Agent 不可达时 INSTANCE_UNAVAILABLE 并保留标记；只读 API Token 403；看不到实例与其他租户 404；每次都写审计。
 func TestRevokeInstanceSessions(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -130,7 +123,6 @@ func TestRevokeInstanceSessions(t *testing.T) {
 		t.Fatalf("denied requests revoked sessions %d times", n)
 	}
 
-	// 所有者：立即吊销。
 	r = revoke(w.memberA, h)
 	expect(t, r, http.StatusOK, "")
 	if r.str("status") != "revoked" || r.body["revoked_count"] != float64(1) || f.rt.revokeCalls.Load() != 1 {
@@ -140,7 +132,6 @@ func TestRevokeInstanceSessions(t *testing.T) {
 		t.Fatal("an immediate revocation must clear the pending marker")
 	}
 
-	// Runtime Agent 不可达：409，标记保留，审计记失败。
 	failures := auditCount(t, "revokeInstanceSessions", id, "failure")
 	f.rt.revokeFailures.Store(1)
 	expect(t, revoke(w.adminA, h), http.StatusConflict, "INSTANCE_UNAVAILABLE")
@@ -151,7 +142,6 @@ func TestRevokeInstanceSessions(t *testing.T) {
 		t.Fatal("revocations must be audited with their result")
 	}
 
-	// 休眠中：只记下标记；唤醒时在配置 T3 之前吊销。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "hibernated")
 	calls := f.rt.revokeCalls.Load()
@@ -170,11 +160,8 @@ func TestRevokeInstanceSessions(t *testing.T) {
 	}
 }
 
-// fakeLogToken 是假 Runtime 日志中的 OpenGent API Token 格式的令牌（第 228 项）。
 const fakeLogToken = "ogt_LOGREDACTIONTESTTOKEN000000000001"
 
-// GET /instances/{id}/logs（需求文档 §10.2.3）：只有项目管理员与租户管理员；所有者 403，看不到实例与其他租户 404；
-// 实例须在运行中；旧版 Runtime 没有日志接口时 runtime_unsupported；读取写审计。
 func TestInstanceLogs(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -203,7 +190,6 @@ func TestInstanceLogs(t *testing.T) {
 	if len(lines) != 3 || r.body["truncated"] != false || r.str("collected_at") == "" || f.rt.lastLogTail.Load() != 200 {
 		t.Fatalf("logs: %v (tail %d)", r.body, f.rt.lastLogTail.Load())
 	}
-	// 第 228 项默认：不替换（依赖 R12），没有 redactions。
 	if !strings.Contains(r.raw(), fakeLogToken) || r.body["redactions"] != nil {
 		t.Fatalf("default logs must be returned as is: %s", r.raw())
 	}
@@ -212,7 +198,6 @@ func TestInstanceLogs(t *testing.T) {
 		t.Fatal("logs must pass tail through and be audited")
 	}
 
-	// 平台设置 redact_secrets（超级管理员，写审计）开启后替换格式已知的令牌并返回替换次数。
 	logSettings := func(token string, on bool) response {
 		t.Helper()
 		return c.do(http.MethodPut, "/platform/instance-log-settings", map[string]any{"redact_secrets": on}, bearer(token))

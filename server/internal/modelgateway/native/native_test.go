@@ -42,7 +42,6 @@ const responsesSSE = "event: response.created\ndata: {\"type\":\"response.create
 	"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"SECRET_ANSWER_TEXT\"}\n\n" +
 	"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_FAKE\",\"model\":\"gpt-5-served\",\"status\":\"completed\",\"usage\":{\"input_tokens\":50,\"output_tokens\":7,\"input_tokens_details\":{\"cached_tokens\":10}}}}\n\n"
 
-// seen is what the fake upstream was asked.
 type seen struct {
 	mu      sync.Mutex
 	path    string
@@ -58,7 +57,6 @@ func (s *seen) get() (string, http.Header, map[string]any) {
 	return s.path, s.header, s.body
 }
 
-// fakeUpstream answers every request with status, contentType and reply, recording what it was asked.
 func fakeUpstream(t *testing.T, status int, contentType, reply string, extra http.Header) (*httptest.Server, *seen) {
 	t.Helper()
 	s := &seen{}
@@ -89,12 +87,10 @@ func upstream(t *testing.T, srv *httptest.Server, proto wire.Protocol, header st
 	return modelgateway.Upstream{BaseURL: base, Protocol: proto, Model: "routed-model", Credential: modelgateway.Credential{Header: header, Value: fakeKey}}
 }
 
-// newPlugin returns a plugin logging every level to logs.
 func newPlugin(logs *bytes.Buffer) *Plugin {
 	return New(Options{Logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 }
 
-// clientHeader is what an instance's agent sends: its placeholder credential, a cookie, a client fingerprint.
 func clientHeader() http.Header {
 	h := http.Header{}
 	h.Set("Authorization", "Bearer SECRET_PLACEHOLDER")
@@ -116,7 +112,6 @@ func call(ctx context.Context, t *testing.T, p *Plugin, req modelgateway.CallReq
 	return p.Call(ctx, req, w)
 }
 
-// assertNoLeak 断言结果、错误与日志里没有正文标记与凭据。
 func assertNoLeak(t *testing.T, logs string, values ...any) {
 	t.Helper()
 	dumps := []string{logs}
@@ -208,7 +203,6 @@ func TestPassthroughSameProtocol(t *testing.T) {
 			if !strings.Contains(string(asked.rawBody), "SECRET_PROMPT") {
 				t.Fatal("the rest of the body must go on as it came")
 			}
-			// one credential header, the real one; nothing of the client's identity
 			switch tc.proto {
 			case wire.Anthropic:
 				if h.Get("x-api-key") != fakeKey || h.Get("Authorization") != "" || h.Get("anthropic-version") != "2023-06-01" ||
@@ -248,7 +242,6 @@ func TestAuthHeaderChoice(t *testing.T) {
 		{proto: wire.Anthropic, host: "api.anthropic.com", choice: "authorization", header: "x-api-key", value: fakeKey, absent: []string{"Authorization"}},
 		{proto: wire.Chat, host: "api.openai.com", header: "Authorization", value: "Bearer " + fakeKey, absent: []string{"x-api-key"}},
 		{proto: wire.Chat, host: "x.openai.azure.com", choice: "api-key", header: "api-key", value: fakeKey, absent: []string{"Authorization"}},
-		// Matching Magpie AuthHeaders: x-api-key / both overrides apply to Anthropic only; Chat & Responses keep Bearer.
 		{proto: wire.Responses, host: "relay.example.com", choice: "X-API-Key", header: "Authorization", value: "Bearer " + fakeKey, absent: []string{"x-api-key"}},
 		{proto: wire.Chat, host: "relay.example.com", choice: "both", header: "Authorization", value: "Bearer " + fakeKey, absent: []string{"x-api-key"}},
 		{proto: wire.Chat, host: "relay.example.com", choice: "x-goog-api-key", wantErr: modelgateway.ErrorUnsupported},
@@ -277,8 +270,6 @@ func TestAuthHeaderChoice(t *testing.T) {
 	}
 }
 
-// TestTranslatedCalls: the three P1b directions, streamed and not, with a tool call, against a fake upstream
-// of the other protocol.
 func TestTranslatedCalls(t *testing.T) {
 	anthropicReply := fixture(t, "anthropic_messages.sse")
 	chatReply := fixture(t, "openai_chat_completions.sse")
@@ -354,8 +345,6 @@ func TestTranslatedCalls(t *testing.T) {
 	}
 }
 
-// TestUpstreamErrors: a failed upstream reply is classified by its status and, in memory, the error type its
-// body names; nothing is written to the client, and the body goes nowhere (result, error, logs, WriteError).
 func TestUpstreamErrors(t *testing.T) {
 	for _, tc := range []struct {
 		status     int
@@ -409,7 +398,6 @@ func TestUpstreamErrors(t *testing.T) {
 	}
 }
 
-// cancelOnWrite is a client that goes away once the first bytes of the reply reach it.
 type cancelOnWrite struct {
 	*httptest.ResponseRecorder
 	cancel context.CancelFunc
@@ -421,8 +409,6 @@ func (c *cancelOnWrite) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// TestClientCancelAbortsUpstream: the client going away ends the upstream's request at once (passthrough and
-// translated), with the usage seen so far.
 func TestClientCancelAbortsUpstream(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -480,7 +466,7 @@ func TestUnreachableAndUnsupported(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	for _, req := range []modelgateway.CallRequest{
-		{Upstream: up, Protocol: wire.Anthropic, Path: "v1/messages/count_tokens", Body: body}, // only inference is translated
+		{Upstream: up, Protocol: wire.Anthropic, Path: "v1/messages/count_tokens", Body: body},
 		{Upstream: up, Protocol: wire.Anthropic, Method: http.MethodGet, Path: "v1/messages", Body: body},
 		{Upstream: modelgateway.Upstream{Protocol: "gemini", BaseURL: up.BaseURL}, Path: "v1/x", Body: body},
 	} {
@@ -630,7 +616,6 @@ func TestJoinUnderBaseWithV1(t *testing.T) {
 	cases := []struct{ base, rest, query, want string }{
 		{"https://llm.example.com", "v1/responses", "", "https://llm.example.com/v1/responses"},
 		{"https://llm.example.com/", "/v1/messages", "", "https://llm.example.com/v1/messages"},
-		// a base configured like a model provider (with /v1) is not doubled
 		{"https://llm.example.com/v1", "v1/responses", "", "https://llm.example.com/v1/responses"},
 		{"https://llm.example.com/proxy/v1/", "v1/chat/completions", "a=1", "https://llm.example.com/proxy/v1/chat/completions?a=1"},
 		{"https://llm.example.com/v1", "v2/x", "", "https://llm.example.com/v1/v2/x"},
@@ -651,8 +636,6 @@ func TestJoinUnderBaseWithV1(t *testing.T) {
 	}
 }
 
-// cutBefore is reply up to (not including) the first line that starts with marker: a stream that ends there
-// cleanly, its connection closed as at a normal end.
 func cutBefore(t *testing.T, reply, marker string) string {
 	t.Helper()
 	i := strings.Index(reply, "\n"+marker)
@@ -662,12 +645,6 @@ func cutBefore(t *testing.T, reply, marker string) string {
 	return reply[:i+1]
 }
 
-// TestStreamTerminalEvent: whether an upstream stream that ended cleanly was whole is judged by the upstream's
-// protocol, on the passthrough and the translated path alike. Anthropic without message_stop and Responses
-// without a response.completed / incomplete / failed were cut mid-answer: upstream_stream (written, so the Host
-// does not switch), the tokens read kept as partial (Complete false). An error event is a failure as before.
-// Chat has only [DONE] to tell (a known limit): a stream without it is a success that did not end whole. No
-// content reaches the result, the error or the logs.
 func TestStreamTerminalEvent(t *testing.T) {
 	anthropicReply := fixture(t, "anthropic_messages.sse")
 	chatReply := fixture(t, "openai_chat_completions.sse")
@@ -686,13 +663,11 @@ func TestStreamTerminalEvent(t *testing.T) {
 	cut := want{class: modelgateway.ErrorUpstreamStream}
 	failed := want{class: modelgateway.ErrorUpstreamStream, failed: true}
 	cases := []struct {
-		name  string
-		up    wire.Protocol
-		reply string
-		// same is the outcome on the passthrough, other on the translated path (to otherClient)
+		name        string
+		up          wire.Protocol
+		reply       string
 		same, other want
-		// input is the input tokens the reply reported before it ended (kept, partial or not)
-		input int
+		input       int
 	}{
 		{"anthropic whole", wire.Anthropic, anthropicReply, ok, ok, 1203},
 		{"anthropic without message_stop", wire.Anthropic, cutBefore(t, anthropicReply, "event: message_stop"), cut, cut, 1203},
@@ -702,7 +677,6 @@ func TestStreamTerminalEvent(t *testing.T) {
 		{"responses without terminal", wire.Responses, cutBefore(t, responsesSSE, "event: response.completed"), cut, cut, 0},
 		{"responses failed", wire.Responses, responsesErr, failed, failed, 0},
 		{"chat whole", wire.Chat, chatReply, ok, ok, 1024},
-		// Chat: no [DONE] is no sign of a cut; translated, the finish_reason ended the reply
 		{"chat without [DONE]", wire.Chat, cutBefore(t, chatReply, "data: [DONE]"), want{}, want{}, 1024},
 		{"chat error", wire.Chat, chatErr, failed, failed, 0},
 	}
@@ -721,7 +695,6 @@ func TestStreamTerminalEvent(t *testing.T) {
 					Upstream: upstream(t, srv, tc.up, ""), Protocol: client, Path: translate.Path(client),
 					Body: []byte(streamBody(client)),
 				}, rec)
-				// an error event's Complete is not asserted: StreamFailed already makes the ledger's usage partial
 				if modelgateway.Classify(err) != w.class || !w.failed && res.Complete != w.complete || res.StreamFailed != w.failed ||
 					!res.Wrote || res.Usage.Input != tc.input {
 					t.Fatalf("%+v %v, want %+v", res, err, w)
@@ -735,8 +708,6 @@ func TestStreamTerminalEvent(t *testing.T) {
 	}
 }
 
-// TestCollectTerminalEvent: a non-streaming client served from a stream (translated) gets nothing when the
-// upstream's stream ended without its terminal event; nothing written, so the Host may still switch.
 func TestCollectTerminalEvent(t *testing.T) {
 	anthropicReply := fixture(t, "anthropic_messages.sse")
 	for _, tc := range []struct {
@@ -761,7 +732,6 @@ func TestCollectTerminalEvent(t *testing.T) {
 	}
 }
 
-// streamBody is a streaming request of the client's protocol.
 func streamBody(client wire.Protocol) string {
 	switch client {
 	case wire.Responses:
@@ -772,8 +742,6 @@ func streamBody(client wire.Protocol) string {
 	return `{"model":"m","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
 }
 
-// TestTraceHeader：声明了 TraceHeader 时优先采集该响应头；未声明或缺失时按 D-076 / D-122 回退采集标准
-// request-id / x-request-id；未声明的自定义头不采集；不合法的值（含空格、过长）丢弃。成功、错误回复与跨协议转换都采集。
 func TestTraceHeader(t *testing.T) {
 	const customHeader = "X-Oneapi-Request-Id"
 	body := []byte(`{"model":"m","max_tokens":5,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`)

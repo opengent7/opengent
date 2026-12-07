@@ -116,7 +116,6 @@ it("rotates after confirmation, polls the operation and shows the result", async
   expect(within(latest).getByText(/排队中|进行中/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "轮换推理 Key" })).toBeDisabled();
 
-  // polled every 2 s until it finishes
   await waitFor(() => expect(within(latest).getByText("成功")).toBeInTheDocument(), {
     timeout: 5000,
   });
@@ -125,7 +124,6 @@ it("rotates after confirmation, polls the operation and shows the result", async
   expect(latest).toHaveTextContent("新 Key 已生效");
   expect(latest).toHaveTextContent("旧 Key 没能删除");
   expect(screen.getByRole("button", { name: "轮换推理 Key" })).toBeEnabled();
-  // never shows a key
   expect(document.body.textContent).not.toMatch(/sk-/);
 });
 
@@ -147,7 +145,6 @@ it("shows a failed rotation with the error code text", async () => {
   expect(latest).toHaveTextContent("失败");
   expect(latest).toHaveTextContent("轮换失败：新 Key 没有通过推理探测。旧 Key 照常可用。");
   expect(latest).toHaveTextContent("下次轮换时重试清理");
-  // a finished operation is not polled
   expect(get).not.toHaveBeenCalled();
 });
 

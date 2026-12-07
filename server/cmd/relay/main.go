@@ -1,9 +1,3 @@
-// Command relay：公网中继 opengent-relay（D-080）。运行在平台集群之外的公网主机上，只透传沙箱到平台三个服务的 TCP。
-//
-//	opengent-relay init --name hk-1      生成私钥（不离开本机）与 CSR；CSR 交给控制面签发证书
-//	opengent-relay serve [--config FILE] 运行中继（配置也可用环境变量 OPENGENT_RELAY_* 提供）
-//	opengent-relay health [--addr ADDR]  请求本机 /healthz（容器健康检查用），有连接器会话时退出码 0
-//	opengent-relay version
 package main
 
 import (
@@ -76,8 +70,7 @@ func usage() {
 	os.Exit(2)
 }
 
-// runInit 生成（或复用）私钥并输出 CSR。已有私钥时复用它：换证书不换私钥，连接器固定的 SPKI 指纹不变。
-// 指纹写到 stderr，管理员签发后可与 opengent-server relay sign 输出的指纹核对。
+// 已有私钥时直接复用以保持连接器固定的 SPKI 指纹不变；指纹输出到 stderr 供签发时核对。
 func runInit(name, keyFile, csrFile string, stdout, stderr io.Writer) error {
 	res, err := initRelay(name, keyFile)
 	if err != nil {

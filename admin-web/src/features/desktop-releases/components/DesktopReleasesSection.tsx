@@ -30,7 +30,6 @@ type Release = components["schemas"]["DesktopRelease"];
 type Policy = components["schemas"]["DesktopChannelPolicy"];
 type PolicyUpdate = components["schemas"]["DesktopChannelPolicyUpdate"];
 
-/** 系统设置中的桌面端版本与更新策略（仅超级管理员）。 */
 export function DesktopReleasesSection() {
   const { t } = useTranslation(["platform", "common"]);
   const releases = useQuery(desktopReleasesQuery());

@@ -20,7 +20,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// fakeTemplateDriver 是需要模板的沙箱驱动：Prepare 记录请求并把模板记为就绪。
 type fakeTemplateDriver struct {
 	fakeSandboxDriver
 	rec      sandbox.TemplateRecorder
@@ -40,8 +39,6 @@ func (f *fakeTemplateDriver) Prepare(ctx context.Context, t sandbox.Target, imag
 	return err
 }
 
-// TestE2BSandboxTarget 覆盖 E2B 协议目标（M2 U7）：sandbox_url 只用于 e2b，明文 HTTP 只允许私有 / 回环 IP；凭据校验通过后
-// 预先构建默认 Runtime 版本 × 默认规格的模板，构建记录出现在目标详情中；sandbox_templates 的 RLS。
 func TestE2BSandboxTarget(t *testing.T) {
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
@@ -70,7 +67,6 @@ func TestE2BSandboxTarget(t *testing.T) {
 	expect(t, create("osb-sandbox-url", map[string]any{
 		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8090", "sandbox_url": "http://10.0.0.5:3002", "max_concurrency": 1,
 	}), http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 由集群限制出站只用于 OpenSandbox（M2 U6）。
 	expect(t, create("e2b-cluster-egress", with("egress_policy", "cluster")), http.StatusBadRequest, "INVALID_ARGUMENT")
 	r := create("osb-cluster-egress", map[string]any{
 		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8090", "max_concurrency": 1, "egress_policy": "cluster",
@@ -87,7 +83,6 @@ func TestE2BSandboxTarget(t *testing.T) {
 		t.Fatalf("created e2b target: %v", r.body)
 	}
 
-	// 凭据校验通过后预先构建模板（默认 Runtime 版本 × 默认规格）。
 	image := fakeDigestImage()
 	useDefaultRuntime(t, c, w.super, image)
 	waitPrepared := func() {
@@ -113,11 +108,9 @@ func TestE2BSandboxTarget(t *testing.T) {
 	if tp := tpls[0].(map[string]any); tp["name"] != "opengent-test" || tp["status"] != "ready" || tp["cpu_count"].(float64) < 1 || tp["image"] != image {
 		t.Fatalf("template: %v", tp)
 	}
-	// 重新校验通过时再次确认模板（已就绪时驱动直接返回）。
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/sandbox-credential:verify", nil, bearer(w.adminA), h), http.StatusOK, "")
 	waitPrepared()
 
-	// RLS：其他租户与无作用域读不到模板记录，也不能为其他租户写入。
 	count := func(scope store.Scope) int {
 		var n int
 		if err := db.WithScopeTx(ctx, scope, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -140,9 +133,6 @@ func TestE2BSandboxTarget(t *testing.T) {
 	}
 }
 
-// TestE2BSessionCapByHosting 覆盖第 136 项：单次运行上限只默认用于 E2B 云（hosting=saas，部署配置 sandbox.e2b_session_cap，
-// 默认 24 小时）；自托管目标（E2B Embed、CubeSandbox）默认不限，不做计划内重启、读取会话上限时不访问平台；目标的
-// session_cap 选项覆盖两者，格式与"长于重启窗口"在创建时校验。用注册的真实 e2b 驱动（平台地址不可达）。
 func TestE2BSessionCapByHosting(t *testing.T) {
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
@@ -162,7 +152,6 @@ func TestE2BSessionCapByHosting(t *testing.T) {
 		c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": false}, bearer(w.super))
 	})
 
-	// 驱动列表中的默认能力按自托管计算：不限。
 	r := c.do(http.MethodGet, "/sandbox-drivers", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	for _, it := range r.body["items"].([]any) {
@@ -175,7 +164,6 @@ func TestE2BSessionCapByHosting(t *testing.T) {
 		t.Helper()
 		sb := map[string]any{"driver": "e2b", "hosting": hosting, "max_concurrency": 2}
 		if hosting == "saas" {
-			// 本机不可达的 https 地址：凭据校验立即失败，不构建模板。
 			sb["endpoint"], sb["region"], sb["data_processor"], sb["acknowledge_data_processing"] = "https://127.0.0.1:1", "us", "E2B", true
 		} else {
 			sb["endpoint"], sb["sandbox_url"] = "http://127.0.0.1:1", "http://127.0.0.1:1"
@@ -217,7 +205,6 @@ func TestE2BSessionCapByHosting(t *testing.T) {
 		}
 	}
 
-	// 校验：时长格式、范围，非 0 时必须长于重启窗口（默认 30 分钟）；其他驱动不接受该选项。
 	for _, v := range []string{"30m", "10m", "1d", "721h", "abc"} {
 		r := create("bad-"+v, "self-hosted", map[string]any{"session_cap": v})
 		expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -229,8 +216,6 @@ func TestE2BSessionCapByHosting(t *testing.T) {
 		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8090", "max_concurrency": 1, "options": map[string]any{"session_cap": "1h"},
 	}}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 计划内重启读取会话上限（sandbox_session_sweep 经 Router）：没有上限的目标直接返回"没有会话上限"、不访问平台；有上限的
-	// 目标访问平台（这里不可达，返回错误，周期任务下一轮重试）。
 	for name, id := range targets {
 		expect(t, c.do(http.MethodPut, "/targets/"+id+"/sandbox-credential", map[string]any{"api_key": "key"}, bearer(w.adminA), h), http.StatusOK, "")
 		_, ok, err := built.Lifecycle.Sandboxes.SessionDeadline(ctx, provider.Instance{ID: "ins_missing", TenantID: w.tenantA, TargetID: id})

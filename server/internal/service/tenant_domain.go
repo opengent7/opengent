@@ -24,12 +24,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TXTResolver resolves the domain ownership proof; tests can inject DNS responses.
 type TXTResolver interface {
 	LookupTXT(ctx context.Context, name string) ([]string, error)
 }
 
-// TenantDomainService manages DNS ownership and tenant SSO policy.
 type TenantDomainService struct {
 	store    Store
 	audit    *audit.Recorder
@@ -38,12 +36,10 @@ type TenantDomainService struct {
 	resolver TXTResolver
 }
 
-// NewTenantDomainService creates a domain service using the system DNS resolver.
 func NewTenantDomainService(s Store, rec *audit.Recorder, c clock.Clock) *TenantDomainService {
 	return &TenantDomainService{store: s, audit: rec, clock: c, resolver: net.DefaultResolver}
 }
 
-// SetTXTResolver replaces DNS lookup, for example with a deterministic test resolver.
 func (s *TenantDomainService) SetTXTResolver(r TXTResolver) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -82,13 +78,11 @@ func (s *TenantDomainService) record(ctx context.Context, q *sqlc.Queries, actio
 	})
 }
 
-// TenantDomainPage is a cursor page of tenant domains.
 type TenantDomainPage struct {
 	Items         []TenantDomainView
 	NextPageToken string
 }
 
-// List returns domains administered in the current tenant.
 func (s *TenantDomainService) List(ctx context.Context, pageSize int, pageToken string) (*TenantDomainPage, error) {
 	var out TenantDomainPage
 	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -122,7 +116,6 @@ func (s *TenantDomainService) List(ctx context.Context, pageSize int, pageToken 
 	return &out, err
 }
 
-// Create registers a pending domain and a random TXT proof.
 func (s *TenantDomainService) Create(ctx context.Context, name string) (TenantDomainView, error) {
 	var out sqlc.TenantDomain
 	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
@@ -146,12 +139,10 @@ func (s *TenantDomainService) Create(ctx context.Context, name string) (TenantDo
 	return newTenantDomainView(out), err
 }
 
-// tenantDomainTXT returns the exact ownership proof instructions.
 func tenantDomainTXT(d sqlc.TenantDomain) (name, value string) {
 	return "_opengent-verification." + d.Domain, "opengent-verification=" + d.VerificationToken
 }
 
-// Verify checks TXT ownership before atomically claiming the globally unique domain.
 func (s *TenantDomainService) Verify(ctx context.Context, id string) (TenantDomainView, error) {
 	var out sqlc.TenantDomain
 	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -194,7 +185,6 @@ func (s *TenantDomainService) Verify(ctx context.Context, id string) (TenantDoma
 	return newTenantDomainView(out), err
 }
 
-// Update sets policy only on a verified domain; SSO enforcement needs an enabled provider.
 func (s *TenantDomainService) Update(ctx context.Context, id string, autoJoin, requireSSO *bool) (TenantDomainView, error) {
 	var out sqlc.TenantDomain
 	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -230,7 +220,6 @@ func (s *TenantDomainService) Update(ctx context.Context, id string, autoJoin, r
 	return newTenantDomainView(out), err
 }
 
-// Delete removes the domain and its login policies immediately.
 func (s *TenantDomainService) Delete(ctx context.Context, id string) error {
 	return s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		d, err := q.DeleteTenantDomain(ctx, sqlc.DeleteTenantDomainParams{TenantID: tenantID, ID: id})
@@ -255,7 +244,6 @@ func lookupSSORoute(ctx context.Context, db Store, email string, requiredOnly bo
 	return route, err
 }
 
-// SSORoute discovers an enabled tenant SSO provider with the same IP rate policy as login.
 func (s *AuthService) SSORoute(ctx context.Context, email string) (SSORouteView, error) {
 	if ok, retry := s.limiter.Allow("sso-route:ip:" + clientinfo.From(ctx).IP); !ok {
 		return SSORouteView{}, rateLimited(retry)

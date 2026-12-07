@@ -24,9 +24,6 @@ export async function listAll<T>(api: RecoveryAPI, path: string): Promise<T[]> {
   return items;
 }
 
-// removeRouteGroup deactivates a published route group first: deleting a published one is
-// rejected (409 INVALID_STATE). Its members and revisions go with it, which releases the
-// connection for deletion.
 export async function removeRouteGroup(api: RecoveryAPI, group: { id: string; status?: string }) {
   const status =
     group.status ??
@@ -37,9 +34,6 @@ export async function removeRouteGroup(api: RecoveryAPI, group: { id: string; st
   await api.call(`/model-route-groups/${group.id}`, "DELETE", undefined, "admin");
 }
 
-// sweepLeftovers removes route groups and connections whose names start with prefix, left by an
-// interrupted run. A leftover published route group would otherwise stay in the model list of
-// every later instance once instance_model_gateway is on (and could become its default model).
 export async function sweepLeftovers(api: RecoveryAPI, prefix: string, errors: string[]) {
   const attempt = async (what: string, run: () => Promise<unknown>) => {
     try {
@@ -58,7 +52,6 @@ export async function sweepLeftovers(api: RecoveryAPI, prefix: string, errors: s
       );
 }
 
-/** Turns the tenant policy instance_model_gateway on or off, keeping the rest of the policy. */
 export async function setInstanceModelGateway(api: RecoveryAPI, tenant: string, on: boolean) {
   const current = await api.call<{ security_policy: Policy }>(
     `/tenants/${tenant}`,
@@ -74,10 +67,6 @@ export async function setInstanceModelGateway(api: RecoveryAPI, tenant: string, 
   );
 }
 
-/**
- * Creates an own ("opengent" plugin) connection to the provider's upstream with an API-key account
- * and a catalog entry for backendModel; returns the connection ID.
- */
 export async function createConnection(
   api: RecoveryAPI,
   input: {
@@ -98,7 +87,6 @@ export async function createConnection(
         plugin_key: "opengent",
         name: input.name,
         upstream_provider: input.upstreamProvider,
-        // The provider's own base URL as configured for /p/ (an OpenAI-compatible one ends in /v1).
         upstream_base_url: input.baseURL,
         allowed_project_ids: [input.projectID],
       },
@@ -124,7 +112,6 @@ export async function createConnection(
   return id;
 }
 
-/** Creates and publishes a route group named slug (also its model_slug) with a single member. */
 export async function publishRouteGroup(
   api: RecoveryAPI,
   input: {

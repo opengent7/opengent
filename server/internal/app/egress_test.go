@@ -49,7 +49,6 @@ func writePolicy(t *testing.T, path string, domains ...string) {
 	}
 }
 
-// 经真实的 UDP / TCP 监听查询：白名单内应答代理地址；策略文件修改后在重载间隔内生效。
 func TestRunEgressDNSAndReload(t *testing.T) {
 	dir := t.TempDir()
 	policy := filepath.Join(dir, "policy.json")
@@ -164,7 +163,6 @@ func TestRunEgressCleansUpAfterListenFailure(t *testing.T) {
 	_ = tcp.Close()
 }
 
-// queryA 直接发送 A 查询（不经过系统解析器）；NXDOMAIN 等返回错误。
 func queryA(network, server, host string) ([]netip.Addr, error) {
 	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 1, RecursionDesired: true})
 	_ = b.StartQuestions()

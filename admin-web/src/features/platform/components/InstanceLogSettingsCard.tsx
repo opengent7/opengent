@@ -26,7 +26,6 @@ export const instanceLogSettingsQuery = () =>
     queryFn: () => api.platform.getInstanceLogSettings(),
   });
 
-/** 实例日志（第 228 项）：超级管理员决定返回实例日志前是否替换格式已知的 Key 与令牌，默认不替换。 */
 export function InstanceLogSettingsCard() {
   const { t } = useTranslation("visibilitySwitches");
   const query = useQuery(instanceLogSettingsQuery());

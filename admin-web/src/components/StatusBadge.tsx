@@ -15,7 +15,6 @@ const TONE_CLASS: Record<Tone, string> = {
 
 type StatusBadgeProps = { kind: StatusKind; status: string; className?: string };
 
-/** 统一的状态徽标：颜色 + 图标 + 文案，映射集中在 lib/status.ts。 */
 export function StatusBadge({ kind, status, className }: StatusBadgeProps) {
   const { t, i18n } = useTranslation("status");
   const style = statusStyle(kind, status);

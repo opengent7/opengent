@@ -60,7 +60,6 @@ export const test = base.extend<{ client: Client }, { platform: Platform; recove
         instanceID = created.instance.id;
         api.registerInstance(instanceID);
         await api.waitState(instanceID, "running");
-        // Avoid idle hibernation during the opt-in access-token lifetime check.
         await api.call(`/instances/${instanceID}:keep-awake`, "POST", { hours: 1 });
         context = await browser.newContext({
           baseURL,
@@ -95,8 +94,6 @@ export const test = base.extend<{ client: Client }, { platform: Platform; recove
     { scope: "worker", timeout: 600_000 },
   ],
   client: async ({ recovery }, use) => {
-    // Each test has a fresh workspace/page but reuses one authenticated context.
-    // No serial dependency on a preceding model turn, and no login per API poll.
     let page = await recovery.context.newPage();
     armTerminal(page);
     await page.goto("/");

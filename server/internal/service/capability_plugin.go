@@ -19,7 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// PluginSecretRef 是插件需要的环境变量与选择的平台密钥。
 type PluginSecretRef struct {
 	EnvName  string `json:"env_name"`
 	SecretID string `json:"secret_id"`
@@ -49,7 +48,6 @@ func pluginViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID strin
 	return out, nil
 }
 
-// ListAgentPlugins 返回插件：租户管理员看到全部；其他成员只看到已发布且启用的插件。
 func (s *CapabilityService) ListAgentPlugins(ctx context.Context, projectID string) ([]PluginView, error) {
 	var out []PluginView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -85,7 +83,6 @@ func pluginVisible(a capAccess, r sqlc.AgentPlugin) bool {
 	return a.tenantAdmin || (r.Status == domain.CapabilityActive && r.CurrentVersionID.Valid)
 }
 
-// PluginInput 是新建或修改插件的参数。
 type PluginInput struct {
 	Name, Agent, Mode string
 	Description       *string
@@ -93,7 +90,6 @@ type PluginInput struct {
 	SecretRefs        *[]PluginSecretRef
 }
 
-// CreateAgentPlugin 新建插件（租户管理员；插件只有租户公用一级）。
 func (s *CapabilityService) CreateAgentPlugin(ctx context.Context, in PluginInput) (PluginView, error) {
 	mode, err := validMode(in.Mode)
 	if err != nil {
@@ -136,7 +132,6 @@ func (s *CapabilityService) CreateAgentPlugin(ctx context.Context, in PluginInpu
 	return out, nil
 }
 
-// loadPlugin 读取插件：manage 时要求租户管理员并加行锁；其他人只能看到已发布且启用的插件。
 func loadPlugin(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manage bool) (sqlc.AgentPlugin, error) {
 	var r sqlc.AgentPlugin
 	var err error
@@ -167,7 +162,6 @@ func loadPlugin(ctx context.Context, q *sqlc.Queries, a capAccess, id string, ma
 	return r, nil
 }
 
-// GetAgentPlugin 返回插件。
 func (s *CapabilityService) GetAgentPlugin(ctx context.Context, id string) (PluginView, error) {
 	var out PluginView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -187,7 +181,6 @@ func (s *CapabilityService) GetAgentPlugin(ctx context.Context, id string) (Plug
 	return out, nil
 }
 
-// checkPluginSecrets 校验插件的密钥选择：环境变量名合法且不重复，密钥是对全部项目开放的租户级 env / file 密钥。
 func checkPluginSecrets(ctx context.Context, q *sqlc.Queries, tenantID string, refs []PluginSecretRef) ([]string, error) {
 	seen := map[string]bool{}
 	var secretIDs []string
@@ -219,7 +212,6 @@ func checkPluginSecrets(ctx context.Context, q *sqlc.Queries, tenantID string, r
 	return secretIDs, nil
 }
 
-// UpdateAgentPlugin 修改插件的描述、状态与密钥选择（租户管理员）。
 func (s *CapabilityService) UpdateAgentPlugin(ctx context.Context, id string, in PluginInput) (PluginView, error) {
 	if in.Description != nil && utf8.RuneCountInString(*in.Description) > 500 {
 		return PluginView{}, invalidArgument("description", errors.New("must be at most 500 characters"))
@@ -285,7 +277,6 @@ func (s *CapabilityService) UpdateAgentPlugin(ctx context.Context, id string, in
 	return out, nil
 }
 
-// DeleteAgentPlugin 删除插件及其版本、下发方式与实例开关（租户管理员）。
 func (s *CapabilityService) DeleteAgentPlugin(ctx context.Context, id string) error {
 	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadPlugin(ctx, q, a, id, true)
@@ -309,7 +300,6 @@ func (s *CapabilityService) DeleteAgentPlugin(ctx context.Context, id string) er
 	return nil
 }
 
-// ListAgentPluginVersions 返回插件的版本与审查摘要（租户管理员）。
 func (s *CapabilityService) ListAgentPluginVersions(ctx context.Context, id string) ([]PluginVersionView, error) {
 	var out []PluginVersionView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -338,7 +328,6 @@ func (s *CapabilityService) ListAgentPluginVersions(ctx context.Context, id stri
 	return out, nil
 }
 
-// CreateAgentPluginVersion 登记新版本：读取包、按插件格式解析审查摘要；确认之前不会下发。
 func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id string, in PackageInput) (PluginVersionView, error) {
 	var token, agent string
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -410,8 +399,6 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 	return out, nil
 }
 
-// ApproveAgentPluginVersion 确认审查摘要并发布版本（租户管理员）：摘要中需要的环境变量必须都选择了密钥；
-// 被拉黑的插件不能发布。
 func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, pluginID, versionID string, allowDomains []string) (PluginView, error) {
 	if len(allowDomains) > 0 {
 		if err := s.egressReady(); err != nil {
@@ -440,7 +427,7 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 		}
 		targets, err := selectTargets(manifestTargets(manifest), allowDomains)
 		if err != nil {
-			return err // 在发布前校验要一并放行的域名
+			return err
 		}
 		var refs []PluginSecretRef
 		if err := json.Unmarshal(cur.SecretRefs, &refs); err != nil {

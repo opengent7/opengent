@@ -19,10 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestVercelSandboxTarget 覆盖 Vercel 驱动的接入与实例生命周期（M7-4，替身 verceltest）：驱动列表带 stop / snapshot 能力、
-// 24 小时会话上限与单沙箱上限；只能以 SaaS 创建，选项含可选的区域；凭据校验报告 Pro 的上限、Hobby 不通过；校验通过后
-// Runtime 镜像同步到 VCR（机器详情的镜像同步记录）；实例以持久沙箱创建（快照永不过期、只保留 1 份）、经实例主动隧道就绪；
-// 休眠为停止（快照），唤醒为冷启动并以新令牌重新注册；清除删除沙箱与快照。
 func TestVercelSandboxTarget(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		// Vercel 只能按域名放行平台地址：测试平台以主机名公布（替身中的 Runtime Agent 连接实际的监听地址）。
@@ -76,7 +72,6 @@ func TestVercelSandboxTarget(t *testing.T) {
 	r = c.do(http.MethodPost, "/targets", body(map[string]any{"team_id": f.TeamID, "project_id": f.ProjectID, "region": "fra1"}), bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	target := r.str("id")
-	// 替身的 API 地址是明文的本地地址（创建时只接受 https）：直接改写保存的 Endpoint。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE target_sandbox_configs SET endpoint = $1 WHERE target_id = $2`, f.API.URL, target)
 		return err

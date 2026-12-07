@@ -1,7 +1,5 @@
 //go:build integration
 
-// 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项，产品负责人 2026-10-24）：默认不放行；超级管理员只能从候选列表中放行，
-// 写审计；放行后成员可以新建、绑定并注入 T3CODE_CODEX_LAUNCH_ARGS；撤销后不能再新建与绑定，已绑定的在下发时跳过。
 package test
 
 import (
@@ -29,7 +27,6 @@ func TestSecretEnvSettingsT3CodeAllowList(t *testing.T) {
 	h := tenantHeader(w.slugA)
 	ctx := context.Background()
 
-	// 只有超级管理员能读写；默认不放行任何变量名。
 	expect(t, c.do(http.MethodGet, "/platform/secret-env-settings", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	r := c.do(http.MethodGet, "/platform/secret-env-settings", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
@@ -39,7 +36,6 @@ func TestSecretEnvSettingsT3CodeAllowList(t *testing.T) {
 	codexArgs := map[string]any{"scope": "user", "name": "codex-args", "type": "env", "env_name": "T3CODE_CODEX_LAUNCH_ARGS", "value": "--enable web_search"}
 	expect(t, c.do(http.MethodPost, "/secrets", codexArgs, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 候选列表之外的名字（平台下发或能改变 T3 鉴权的变量）不能放行。
 	put := func(token string, names []string) response {
 		t.Helper()
 		return c.do(http.MethodPut, "/platform/secret-env-settings", map[string]any{"bindable_t3code_env_names": names}, bearer(token))
@@ -61,11 +57,9 @@ func TestSecretEnvSettingsT3CodeAllowList(t *testing.T) {
 		t.Fatal("the change must be audited")
 	}
 
-	// 放行后：成员可以新建并绑定，下发时注入。
 	r = c.do(http.MethodPost, "/secrets", codexArgs, bearer(w.memberA), h)
 	expect(t, r, http.StatusCreated, "")
 	argsID := r.str("id")
-	// 其他 T3CODE_ 名字仍然保留。
 	expect(t, c.do(http.MethodPost, "/secrets", map[string]any{"scope": "user", "name": "t3-home", "type": "env", "env_name": "T3CODE_HOME", "value": "/x"}, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
@@ -103,7 +97,6 @@ func TestSecretEnvSettingsT3CodeAllowList(t *testing.T) {
 		t.Fatal("an allowed T3CODE_ secret must be delivered")
 	}
 
-	// 撤销放行：已绑定的密钥在下发时跳过；不能再绑定与新建；变量名不变时仍可修改描述。
 	expect(t, put(w.super, []string{}), http.StatusOK, "")
 	if injected() {
 		t.Fatal("a revoked T3CODE_ secret must be skipped")

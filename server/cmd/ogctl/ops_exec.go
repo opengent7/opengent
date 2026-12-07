@@ -282,7 +282,6 @@ func prepareCall(op opSpec, ac authContext, opts callOptions, stdin io.Reader) (
 	used := map[string]bool{}
 	path := op.Path
 
-	// Resolve path parameters.
 	for _, p := range op.PathParams {
 		vals := params[p.Name]
 		var val string
@@ -307,7 +306,6 @@ func prepareCall(op opSpec, ac authContext, opts callOptions, stdin io.Reader) (
 		path = strings.ReplaceAll(path, "{"+p.Name+"}", url.PathEscape(val))
 	}
 
-	// Resolve query parameters.
 	q := url.Values{}
 	knownQuery := map[string]paramSpec{}
 	for _, qp := range op.QueryParams {
@@ -324,14 +322,12 @@ func prepareCall(op opSpec, ac authContext, opts callOptions, stdin io.Reader) (
 		}
 	}
 
-	// Reject unknown parameters so typos never silently drop filters or IDs.
 	for k := range params {
 		if !used[k] {
 			return preparedRequest{}, fmt.Errorf("unknown parameter %q for %s (run `ogctl %s describe %s` to see valid parameters)", k, op.ID, ac.Plane, op.ID)
 		}
 	}
 
-	// Tenant header binding.
 	tenantHeader := ""
 	switch op.TenantBind {
 	case tenantBindHeader:
@@ -340,7 +336,6 @@ func prepareCall(op opSpec, ac authContext, opts callOptions, stdin io.Reader) (
 		tenantHeader = ids.PoolTenant
 	}
 
-	// Request body.
 	var body any
 	var preview any
 	ct := ""
@@ -460,8 +455,7 @@ func executeCall(c *client, ac authContext, op opSpec, opts callOptions, stdin i
 		return executePaginated(c, ac, prep, opts, stdout)
 	}
 
-	// Non-JSON responses (CSV, ZIP, image): stream directly to --out when specified so large exports
-	// (such as exportTenantData ZIP or large CSV reports) are not capped by client.do's 4MB JSON buffer.
+	// 非 JSON 响应直写 --out，避开 client.do 的 4MB JSON 缓冲上限。
 	if op.ResponseContentType != "" && op.ResponseContentType != "application/json" {
 		if opts.OutFile != "" {
 			return executeDownload(c, ac, prep, opts, stdout)

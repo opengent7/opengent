@@ -41,7 +41,6 @@ type CreateModelKeyDialogProps = {
 
 type FormValues = { project_id: string; name: string; ttl_days: number; model_patterns: string };
 
-/** 签发模型 API Key：项目（必选，本人所在的活动项目）、名称、有效期（不超过租户上限）与可选的模型名模式。 */
 export function CreateModelKeyDialog({
   tenant,
   maxTTLDays,

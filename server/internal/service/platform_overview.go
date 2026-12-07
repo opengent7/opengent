@@ -17,7 +17,6 @@ import (
 
 const platformTopTenantsLimit = 6
 
-// PlatformComponentConfig 是平台概览展示的底层组件探测与部署开关状态。
 type PlatformComponentConfig struct {
 	DB                   DBPinger
 	Queue                QueueChecker
@@ -29,7 +28,6 @@ type PlatformComponentConfig struct {
 	ImageBuildEnabled    bool
 }
 
-// PlatformOverviewCountsView 是跨租户基础计数。
 type PlatformOverviewCountsView struct {
 	TenantsTotal          int
 	TenantsActive         int
@@ -42,7 +40,6 @@ type PlatformOverviewCountsView struct {
 	UsersActive           int
 }
 
-// PlatformOverviewInstancesView 是跨租户实例状态与运行计算占用。
 type PlatformOverviewInstancesView struct {
 	Total              int
 	ByState            map[string]int
@@ -50,7 +47,6 @@ type PlatformOverviewInstancesView struct {
 	RunningMemoryBytes int64
 }
 
-// PlatformOverviewTargetsView 是跨租户与平台资源池的执行目标及节点就绪数。
 type PlatformOverviewTargetsView struct {
 	TenantTargetsTotal int
 	TenantTargetsReady int
@@ -62,13 +58,11 @@ type PlatformOverviewTargetsView struct {
 	PoolNodesReady     int
 }
 
-// PlatformOverviewImageBuildsView 是自定义镜像构建队列摘要。
 type PlatformOverviewImageBuildsView struct {
 	Active    int
 	Failed24h int
 }
 
-// PlatformTenantUsageView 是平台概览中单个租户的实例与资源摘要。
 type PlatformTenantUsageView struct {
 	ID                 string
 	Slug               string
@@ -82,7 +76,6 @@ type PlatformTenantUsageView struct {
 	CreatedAt          time.Time
 }
 
-// PlatformOverviewView 是超级管理员平台概览接口（GET /platform/overview）的返回模型。
 type PlatformOverviewView struct {
 	Counts       PlatformOverviewCountsView
 	Instances    PlatformOverviewInstancesView
@@ -93,8 +86,7 @@ type PlatformOverviewView struct {
 	SystemStatus SystemStatusView
 }
 
-// Overview 返回跨全部非系统租户的只读聚合统计与底层组件状态（PRD §10.2.14）。
-// 使用 ReadOnly 平台作用域事务，只返回聚合统计与租户级数字，不写跨租户列表审计。
+// 使用只读平台事务返回聚合统计，不涉及租户明细故不写跨租户列表审计。
 func (s *PlatformService) Overview(ctx context.Context, days int, tz string, now time.Time) (*PlatformOverviewView, error) {
 	id, ok := auth.FromContext(ctx)
 	if !ok {

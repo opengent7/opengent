@@ -33,19 +33,8 @@ import {
   type RecoveryState,
 } from "./memberRecoverySupport";
 
-// M3 E1 desktop: the OpenGent desktop app (t3code apps/desktop, OPENGENT_REMOTE=1 build) driven by
-// Playwright's Electron support against a live platform. Selected by E2E_M3=1 and skipped unless
-// E2E_DESKTOP_ROOT points at a t3code checkout with built apps/server (client) and apps/desktop.
-//
-// The app runs in development mode ("OpenGent Dev", origin t3code-dev://app; the platform must allow
-// that origin), so it uses its own Electron user data (~/Library/Application Support/opengent-dev on
-// macOS) and keychain item, never an installed OpenGent's. T3CODE_HOME points at a temporary directory
-// for the backend and desktop state. HOME is left alone: macOS finds the login keychain through it, and
-// overriding it makes safeStorage show a blocking "keychain not found" dialog. The first-run checks
-// expect no earlier development state in that user data directory. The renderer is the built client
-// served by a small static server here.
-// Native sign-in uses the real PKCE path: shell.openExternal is captured, the member signs in to
-// /admin/native-login in Chromium, and the opengent:// callback is delivered with app.emit("open-url").
+// Opt-in Electron spec (E2E_M3=1 + E2E_DESKTOP_ROOT; dev origin t3code-dev://app; clean ~/Library/Application Support/opengent-dev).
+// Isolates T3CODE_HOME only — never override HOME (macOS safeStorage needs login keychain).
 const desktopRoot = process.env.E2E_DESKTOP_ROOT;
 const statePath = process.env.E2E_STATE_FILE ?? process.env.OPENGENT_E2E_STATE;
 test.skip(!statePath, "E2E_STATE_FILE is not set");
@@ -71,7 +60,6 @@ const MIME: Record<string, string> = {
   ".map": "application/json",
 };
 
-/** Serves the built client with an index.html fallback, like the production asset protocol. */
 async function serveClient(root: string): Promise<Server> {
   const base = resolve(root);
   const server = createServer((req, res) => {
@@ -91,7 +79,6 @@ async function serveClient(root: string): Promise<Server> {
 
 type Desktop = { app: ElectronApplication; window: Page };
 
-/** A free loopback port for the app's local backend, so a leftover run cannot block this one. */
 async function freePort(): Promise<number> {
   const server = createServer();
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -100,7 +87,6 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-/** Closes the app, and kills it if it does not exit, so no Electron process outlives the run. */
 async function closeDesktop(desktop: Desktop | undefined) {
   if (!desktop) return;
   const child = desktop.app.process();
@@ -125,17 +111,12 @@ async function closeDesktop(desktop: Desktop | undefined) {
   if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
 }
 
-/**
- * The first switch to local mode starts T3's local first-run wizard (Connect, Agents, Projects), a
- * modal over the sidebar. Walk through it like a user until the sidebar is usable again.
- */
 /* eslint-disable no-await-in-loop -- Wizard steps must be clicked one after another. */
 async function finishLocalFirstRun(page: Page) {
   const next = page.getByRole("button", {
     name: /^(Continue|Do not import projects|Skip|Done|Finish|Start)$/,
   });
-  // The welcome page offers to import the member's own Claude Code / Codex history (HOME is the real
-  // one, see above); start without importing it.
+  // HOME is real, so decline importing the developer's local Claude Code / Codex history.
   const importHistory = page.getByRole("checkbox", { name: /^Import .* and their threads/ });
   for (let step = 0; step < 10; step++) {
     if (await modeSwitch(page, "platform").isVisible()) {
@@ -215,7 +196,6 @@ test.describe("member desktop on a real Runtime (§11.4.4, C20)", () => {
       app.windows().find(isAppWindow) ??
       (await app.waitForEvent("window", { predicate: isAppWindow, timeout: 90_000 }));
     window.setDefaultTimeout(30_000);
-    // Development mode detaches DevTools next to the app; close it so the run matches a normal window.
     await app.evaluate(({ BrowserWindow }) => {
       for (const browserWindow of BrowserWindow.getAllWindows())
         browserWindow.webContents.closeDevTools();
@@ -223,7 +203,6 @@ test.describe("member desktop on a real Runtime (§11.4.4, C20)", () => {
     return { app, window };
   }
 
-  /** Completes the system-browser half of native sign-in and hands the callback to the app. */
   async function completeBrowserSignIn(app: ElectronApplication) {
     let opened: string | undefined;
     await expect
@@ -264,7 +243,6 @@ test.describe("member desktop on a real Runtime (§11.4.4, C20)", () => {
     } finally {
       await page.close();
     }
-    // Deliver the callback the way macOS hands an app link to the running app.
     await app.evaluate(
       ({ app: electronApp }, url) => electronApp.emit("open-url", { preventDefault() {} }, url),
       callback!,
@@ -294,8 +272,7 @@ test.describe("member desktop on a real Runtime (§11.4.4, C20)", () => {
     desktop = await launch();
   });
 
-  // Opt-in failure screenshot for local debugging (screenshots are off by default: they can show
-  // account details). E2E_DESKTOP_DEBUG_SCREENSHOT is a file path outside the repository.
+  // Opt-in local debug screenshot (off by default to avoid leaking account details); path must be outside the repo.
   // eslint-disable-next-line no-empty-pattern -- Playwright fixture callbacks require object destructuring.
   test.afterEach(async ({}, testInfo) => {
     const path = process.env.E2E_DESKTOP_DEBUG_SCREENSHOT;
@@ -357,7 +334,6 @@ test.describe("member desktop on a real Runtime (§11.4.4, C20)", () => {
     await modeSwitch(window, "platform").click();
     await expect(instanceRow(window, instanceID)).toBeVisible({ timeout: 60_000 });
     expect(app.process().pid).toBe(pid);
-    // The renderer was not reloaded either.
     expect(await window.evaluate(() => performance.timeOrigin)).toBe(origin);
   });
 

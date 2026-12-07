@@ -196,7 +196,6 @@ it("labels a stop-hibernating target with its cold start, limits and driver opti
   expect(screen.getByText("8 vCPU · 16 GiB · 64 GiB")).toBeVisible();
   expect(screen.getByText("team_abc")).toBeVisible();
   expect(screen.getByText("prj_def")).toBeVisible();
-  // M7-8：自定义镜像经 VCR 同步。
   expect(screen.getByText(i18n.t("machines:sandbox.customImage"))).toBeVisible();
   expect(screen.getByText(i18n.t("machines:sandbox.customImages.supported"))).toBeVisible();
   expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.vercel"))).toBeVisible();

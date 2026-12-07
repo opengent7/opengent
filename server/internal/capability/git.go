@@ -33,22 +33,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/egress"
 )
 
-// GitSource 是包的 Git 来源。Ref 为分支或标签，Commit 固定提交（40 位十六进制）；Path 为仓库内子目录；
-// Plugin 从仓库的插件市场清单中按名称选择插件（与 Path 二选一）；Token 是私有仓库的访问令牌。
 type GitSource struct {
 	URL, Ref, Commit, Path, Plugin string
 	Token                          string
 }
 
-// ErrFetch 表示拉取失败（网络、认证、引用不存在等；对外为 UNAVAILABLE 或 INVALID_ARGUMENT）。
 var ErrFetch = errors.New("git fetch failed")
 
-// Fetcher 从 Git 仓库拉取包内容。只允许 HTTPS，并且连接时校验解析出的地址：内网、回环、链路本地与云元数据地址一律拒绝
-// （控制面代租户访问外部地址，防止 SSRF 与 DNS 重绑定）。
+// 仅允许 HTTPS 并在建连时校验解析 IP（拒绝私网/回环/元数据），防 SSRF 与 DNS 重绑定。
 type Fetcher struct {
-	// Timeout 是一次拉取的总时长，默认 2 分钟。
-	Timeout time.Duration
-	// allowLocal 只供测试使用：允许 file:// 与内网地址。
+	Timeout    time.Duration
 	allowLocal bool
 }
 
@@ -71,25 +65,22 @@ func newQuotaFilesystem(fs billy.Filesystem, limit int64) *quotaFilesystem {
 	return &quotaFilesystem{Filesystem: fs, quota: &filesystemQuota{limit: limit, remaining: limit}}
 }
 
-// Create 将新建文件的写入计入整个仓库共享的字节配额。
 func (f *quotaFilesystem) Create(name string) (billy.File, error) {
 	file, err := f.Filesystem.Create(name)
 	return f.wrap(file, err)
 }
 
-// OpenFile 将打开文件的后续写入计入仓库配额，包含对已有文件的覆盖。
 func (f *quotaFilesystem) OpenFile(name string, flag int, perm os.FileMode) (billy.File, error) {
 	file, err := f.Filesystem.OpenFile(name, flag, perm)
 	return f.wrap(file, err)
 }
 
-// TempFile 让 Git 的临时文件与持久对象共用仓库写入配额。
 func (f *quotaFilesystem) TempFile(dir, prefix string) (billy.File, error) {
 	file, err := f.Filesystem.TempFile(dir, prefix)
 	return f.wrap(file, err)
 }
 
-// Chroot 保持子目录与原文件系统共享配额，防止通过切换根目录重置限制。
+// 子目录与原文件系统共享配额，防止 Chroot 重置容量限制。
 func (f *quotaFilesystem) Chroot(path string) (billy.Filesystem, error) {
 	fs, err := f.Filesystem.Chroot(path)
 	if err != nil {
@@ -119,7 +110,6 @@ type quotaFile struct {
 	quota *filesystemQuota
 }
 
-// Write 在写入前检查剩余配额，并按底层实际写入的字节扣减。
 func (f *quotaFile) Write(p []byte) (int, error) {
 	f.quota.mu.Lock()
 	defer f.quota.mu.Unlock()
@@ -131,7 +121,6 @@ func (f *quotaFile) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// publicDialer 只连接公网地址（在建立连接时检查，覆盖 DNS 重绑定）。
 func publicDialer() func(ctx context.Context, network, addr string) (net.Conn, error) {
 	d := &net.Dialer{Timeout: 15 * time.Second}
 	d.Control = func(_, address string, _ syscall.RawConn) error {
@@ -147,7 +136,7 @@ func publicDialer() func(ctx context.Context, network, addr string) (net.Conn, e
 	return d.DialContext
 }
 
-// installHTTPS 让 go-git 的 https 传输使用只连公网地址的 HTTP 客户端（进程内只有本包使用 go-git）。
+// 覆写 go-git 全局 https 传输（进程内仅本包使用 go-git）。
 func installHTTPS() {
 	installClient.Do(func() {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -163,7 +152,6 @@ func installHTTPS() {
 	})
 }
 
-// ValidateGitURL 校验仓库地址：只允许 HTTPS，不能带凭据，主机不能是 IP 字面量的内网地址。
 func ValidateGitURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -177,7 +165,6 @@ func ValidateGitURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// Fetch 拉取仓库并返回选中目录的文件与实际的提交。agent 用于按插件市场清单选择插件（Plugin 非空时）。
 func (f *Fetcher) Fetch(ctx context.Context, src GitSource, agent string) (Files, string, error) {
 	return f.fetch(ctx, src, agent, 0)
 }
@@ -244,7 +231,7 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 	var repo *git.Repository
 	switch {
 	case src.Commit != "":
-		// 固定提交：拉取全部分支后读取该提交（远端不一定允许按 SHA 拉取）。
+		// 远端不一定支持按 SHA 直接拉取，固定提交须拉取全部分支。
 		opts.Tags = git.AllTags
 		repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
 	case src.Ref != "":
@@ -274,7 +261,7 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 			return nil, "", nil, fetchErr(err)
 		}
 		hash = head.Hash()
-		if obj, err := repo.TagObject(hash); err == nil { // 带注释的标签
+		if obj, err := repo.TagObject(hash); err == nil {
 			if c, err := obj.Commit(); err == nil {
 				hash = c.Hash
 			}
@@ -323,7 +310,6 @@ func isHexSHA(s string) bool {
 	return true
 }
 
-// treeFiles 读取树中 dir 下的普通文件（受包大小上限约束）。目录内的符号链接与子模块拒绝。
 func treeFiles(tree *object.Tree, dir string) (Files, error) {
 	if dir != "" {
 		if _, err := cleanPath(dir); err != nil {
@@ -373,8 +359,7 @@ func treeFiles(tree *object.Tree, dir string) (Files, error) {
 	return out, nil
 }
 
-// marketplaceEntry 在仓库的插件市场清单中查找插件：本仓库内的路径返回子目录；指向其他仓库（git-subdir / github / url）
-// 时返回新的来源（只跟随一次）。
+// 指向外部仓库时最多跟随一次。
 func marketplaceEntry(tree *object.Tree, agent, name string) (*GitSource, string, error) {
 	candidates := []string{".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"}
 	if agent == "codex" {

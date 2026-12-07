@@ -66,7 +66,6 @@ func TestRestoreReplacesRetainedTrees(t *testing.T) {
 		if err := os.Chmod(filepath.Join(dir, "readonly"), 0o500); err != nil {
 			t.Fatal(err)
 		}
-		// Both file/directory changes and an existing symlink must be replaced.
 		restoreFile(t, filepath.Join(dir, "directory"), "used to be a file")
 		restoreFile(t, filepath.Join(dir, "file", "nested"), "used to be a directory")
 		if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
@@ -135,7 +134,6 @@ func TestRestoreValidationFailureKeepsBothVolumes(t *testing.T) {
 			dst := restoreRoots(t)
 			for _, dir := range dst {
 				restoreFile(t, filepath.Join(dir, "state"), "original")
-				// A user's similarly named file must survive failed staging cleanup.
 				restoreFile(t, filepath.Join(dir, ".opengent-restore-user"), "user")
 			}
 			for range 3 {
@@ -246,8 +244,7 @@ func TestEncryptedRestoreSourceFailurePreservesExistingData(t *testing.T) {
 }
 
 func TestRestoreSyncErrorIsReturned(t *testing.T) {
-	// Pipes cannot be fsynced on Linux or macOS. Use a real kernel I/O error,
-	// without adding fault-injection configuration to the restore API.
+	// 利用 Linux/macOS 无法对 pipe 执行 fsync 构造真实内核 I/O 错误。
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +272,6 @@ func TestRestoreDirectorySyncCannotFollowOutsideSymlink(t *testing.T) {
 	if err := syncRestoreDirectory(root, "link"); err == nil {
 		t.Fatal("directory sync escaped the restore root")
 	}
-	// Real directory fsync must work on both supported development/test hosts.
 	if err := syncRestoreDirectory(root, "."); err != nil {
 		t.Fatal(err)
 	}

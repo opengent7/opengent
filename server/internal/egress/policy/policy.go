@@ -1,4 +1,3 @@
-// Package policy 定义纯 Go 出站规则与目标地址校验，不依赖代理或 HTTP 传输。
 package policy
 
 import (
@@ -11,30 +10,22 @@ import (
 )
 
 const (
-	// ActionAllow 放行匹配的目标，但不能覆盖拒绝规则或云元数据红线。
 	ActionAllow = "allow"
-	// ActionDeny 拒绝匹配的目标，优先于允许规则。
-	ActionDeny = "deny"
+	ActionDeny  = "deny"
 )
 
-// DefaultPorts 是规则未指定端口时的默认端口。
 var DefaultPorts = []uint16{80, 443}
 
-// Rule 是一条出站规则：域名（精确或 `*.` 通配）或 IP / CIDR，加端口与动作。ExpiresAt 为零表示永久。
 type Rule struct {
 	Domain    string       `json:"domain,omitempty"`
 	CIDR      netip.Prefix `json:"cidr,omitzero"`
 	Ports     []uint16     `json:"ports,omitempty"`
 	Action    string       `json:"action"`
 	ExpiresAt time.Time    `json:"expires_at,omitzero"`
-	// Platform marks an endpoint the platform itself serves (instance enrollment, credential substitution, object
-	// storage). Its domain may resolve to a private address: private deployments name these endpoints with internal
-	// hostnames. Only the control plane sets it; older proxies ignore the field and keep blocking private addresses.
+	// 仅控制面标记平台自有端点（允许解析到私网）；旧版代理忽略该字段并继续拒绝私网。
 	Platform bool `json:"platform,omitempty"`
 }
 
-// Validate 校验规则。云元数据地址不能被任何允许规则覆盖；元数据域名不能被精确规则或落在其名下的通配规则放行，
-// 更宽的通配（如 `*.com`）可以放行，元数据域名由 DomainAllowed 在匹配时排除。
 func (r Rule) Validate() error {
 	hasDomain, hasCIDR := r.Domain != "", r.CIDR.IsValid()
 	if hasDomain == hasCIDR {
@@ -69,8 +60,7 @@ func (r Rule) ports() []uint16 {
 
 func (r Rule) active(now time.Time) bool { return r.ExpiresAt.IsZero() || now.Before(r.ExpiresAt) }
 
-// matchDomain 报告规则的域名模式是否匹配 host（host 已规范化为小写、无结尾点）。
-// `*.example.com` 匹配任意层级的子域名，不匹配 example.com 本身。
+// *.example.com 仅匹配子域名，不匹配 example.com 本身。
 func (r Rule) matchDomain(host string) bool {
 	if r.Domain == "" {
 		return false
@@ -82,12 +72,10 @@ func (r Rule) matchDomain(host string) bool {
 	return host == p
 }
 
-// Policy 是一个实例适用的规则集合（租户级 + 项目级，由控制面合并后下发）。
 type Policy struct {
 	Rules []Rule `json:"rules"`
 }
 
-// Validate 校验全部规则。
 func (p Policy) Validate() error {
 	for i, r := range p.Rules {
 		if err := r.Validate(); err != nil {
@@ -97,8 +85,7 @@ func (p Policy) Validate() error {
 	return nil
 }
 
-// DomainAllowed 报告 host 在 port 上是否允许访问：至少一条生效的允许规则匹配，且没有拒绝规则匹配（拒绝优先）。
-// port 为 0 时只看域名（DNS 应答时尚不知道端口）。
+// 拒绝优先；port==0 仅匹配域名（DNS 阶段）。
 func (p Policy) DomainAllowed(host string, port uint16, now time.Time) bool {
 	host = NormalizeHost(host)
 	if host == "" || IsMetadataHost(host) {
@@ -117,8 +104,7 @@ func (p Policy) DomainAllowed(host string, port uint16, now time.Time) bool {
 	return allowed
 }
 
-// AddressAllowed 报告目标地址能否连接：云元数据地址永不放行；拒绝规则优先；私有地址段只有被允许规则显式覆盖时才放行；
-// 公网地址在 viaDomain（已通过域名规则）时放行，否则需要 CIDR 允许规则。
+// 云元数据永不放行；拒绝优先；私网须显式 CIDR 允许；公网在 viaDomain 或命中 CIDR 允许时放行。
 func (p Policy) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now time.Time) bool {
 	if !addr.IsValid() {
 		return false
@@ -146,9 +132,7 @@ func (p Policy) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now
 	return viaDomain
 }
 
-// PlatformAddressAllowed 报告 host 已被平台端点规则（Rule.Platform）在 port 上放行时，它解析到的私有地址能否连接：
-// 只放行 RFC 1918 / CGNAT / ULA 这类内网地址；云元数据、回环、链路本地、未指定（含 0.0.0.0/8）与组播地址照常拒绝，
-// 拒绝规则照常优先。公网地址仍由 AddressAllowed 判定。
+// 仅放行平台端点解析出的 RFC1918/CGNAT/ULA 私网地址；红线/回环/链路本地与拒绝规则仍拒绝，公网走 AddressAllowed。
 func (p Policy) PlatformAddressAllowed(host string, addr netip.Addr, port uint16, now time.Time) bool {
 	if !addr.IsValid() {
 		return false
@@ -176,7 +160,6 @@ func (p Policy) PlatformAddressAllowed(host string, addr netip.Addr, port uint16
 	return platform
 }
 
-// NormalizeHost 把主机名规范化为小写、去掉结尾的点与端口；不是合法主机名时返回空字符串。
 func NormalizeHost(h string) string {
 	h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
 	if host, _, ok := strings.Cut(h, ":"); ok && !strings.Contains(host, ":") {
@@ -206,7 +189,6 @@ func validDomainPattern(p string) error {
 	return nil
 }
 
-// 云元数据地址：任何规则都不能放行（需求文档 §8.6.7）。
 var metadataPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("169.254.0.23/32"),    // 腾讯云
 	netip.MustParsePrefix("169.254.169.254/32"), // AWS / GCP / Azure / OpenStack
@@ -232,10 +214,7 @@ func coversMetadataHost(pattern string) bool {
 		if !wildcard && isMetadataHostNormalized(pattern, host) {
 			return true
 		}
-		// Only wildcards that live entirely inside a metadata namespace are
-		// rejected. Broader wildcards such as *.com or *.google.internal are
-		// accepted because DomainAllowed excludes metadata hostnames at match
-		// time, so they can never reach a metadata name.
+		// 仅拒绝落在元数据命名空间内的通配；更宽通配（如 *.com）允许，由 DomainAllowed 在匹配时排除元数据域名。
 		if wildcard && isMetadataHostNormalized(suffix, host) {
 			return true
 		}
@@ -243,8 +222,6 @@ func coversMetadataHost(pattern string) bool {
 	return false
 }
 
-// IsMetadataHost reports whether host is a cloud metadata hostname or one of
-// its subdomains. It accepts the same case and trailing-dot forms as DNS.
 func IsMetadataHost(host string) bool {
 	host = NormalizeHost(host)
 	if host == "" {
@@ -262,7 +239,6 @@ func isMetadataHostNormalized(host, metadataHost string) bool {
 	return host == metadataHost || strings.HasSuffix(host, "."+metadataHost)
 }
 
-// 私有与特殊地址段：默认拒绝，只能被 CIDR 允许规则显式放行。
 var privatePrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("10.0.0.0/8"),
@@ -280,7 +256,6 @@ var privatePrefixes = []netip.Prefix{
 	netip.MustParsePrefix("ff00::/8"),
 }
 
-// IsMetadata 报告地址是否是云元数据地址（含 IPv4 映射、IPv4 兼容、NAT64 含本地 NAT64 64:ff9b:1::/48 与 6to4 内嵌的云元数据 IPv4 地址）。
 func IsMetadata(a netip.Addr) bool {
 	if !a.IsValid() {
 		return false
@@ -308,7 +283,6 @@ func isMetadataUnmapped(a netip.Addr) bool {
 	return false
 }
 
-// IsPrivate 报告地址是否属于私有或特殊地址段，包含以 IPv4 映射 / 兼容、NAT64（含本地 NAT64 64:ff9b:1::/48）与 6to4 形式内嵌私有 IPv4 的 IPv6 地址。
 func IsPrivate(a netip.Addr) bool {
 	if !a.IsValid() {
 		return false
@@ -361,8 +335,6 @@ func overlapsAnyIPv4(v4Prefix netip.Prefix, targets []netip.Prefix) bool {
 	return false
 }
 
-// embeddedIPv4Overlaps 报告 IPv6 前缀 p 在各内嵌 IPv4 过渡前缀（含 RFC 8215 / RFC 6052 本地 NAT64 /48、/56、/64、/96）
-// 中覆盖的 IPv4 地址范围是否与 targets 中的任一 IPv4 前缀相交。
 func embeddedIPv4Overlaps(p netip.Prefix, targets []netip.Prefix) bool {
 	if !p.Addr().Is6() {
 		return false
@@ -435,9 +407,7 @@ func overlapsMetadata(p netip.Prefix) bool {
 	return embeddedIPv4Overlaps(p, metadataPrefixes)
 }
 
-// WildcardMatchesMetadataHost 报告通配 `*.suffix` 在平台侧是否可能匹配云元数据主机名（M7-6）：平台按域名放行时不能像出站
-// 代理那样在匹配时排除元数据主机名，因此覆盖任何元数据主机名（或其子域名）的通配都不能翻译。includeApex 表示平台的
-// 通配同时匹配顶级的 suffix 本身（Daytona）。
+// 沙箱平台无法在匹配时排除元数据域名，故覆盖元数据或其子域名的通配不可翻译；includeApex 表示平台通配含顶级域（如 Daytona）。
 func WildcardMatchesMetadataHost(suffix string, includeApex bool) bool {
 	suffix = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(suffix)), ".")
 	for _, host := range metadataHosts {
@@ -448,7 +418,6 @@ func WildcardMatchesMetadataHost(suffix string, includeApex bool) bool {
 	return false
 }
 
-// OverlapsPrivate 报告网段是否与私有或特殊地址段（含云元数据地址及 IPv6 过渡前缀内嵌的私有/元数据 IPv4）有交集。
 func OverlapsPrivate(p netip.Prefix) bool {
 	p = p.Masked()
 	if p.Addr().Is4In6() && p.Bits() >= 96 {
@@ -465,9 +434,7 @@ func OverlapsPrivate(p netip.Prefix) bool {
 	return overlapsMetadata(p)
 }
 
-// WithinPrivate 报告网段是否完全落在某个私有或特殊地址段（或云元数据地址）内。
-// 刻意不把 IPv6 过渡前缀（NAT64 / 6to4 / IPv4-compatible）判为 WithinPrivate：
-// 沙箱平台翻译（TranslatePlatformEgress）会省略 WithinPrivate 的显式拒绝规则，而平台默认红线网段不覆盖这些过渡前缀。
+// 刻意不将 IPv6 过渡前缀判为 WithinPrivate：沙箱平台翻译会省略 WithinPrivate 拒绝规则，而平台红线不覆盖过渡前缀。
 func WithinPrivate(p netip.Prefix) bool {
 	p = p.Masked()
 	if p.Addr().Is4In6() && p.Bits() >= 96 {
@@ -481,5 +448,4 @@ func WithinPrivate(p netip.Prefix) bool {
 	return false
 }
 
-// MetadataPrefixes 返回云元数据地址（副本）。
 func MetadataPrefixes() []netip.Prefix { return slices.Clone(metadataPrefixes) }

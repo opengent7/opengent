@@ -31,7 +31,6 @@ func TestAssertionSigner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 断言密钥由种子派生，与 Access Token 的签名密钥不同。
 	tokenKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 	if pub.(ed25519.PublicKey).Equal(tokenKey) {
 		t.Fatal("the assertion key must differ from the access token key")
@@ -56,7 +55,6 @@ func TestAssertionSigner(t *testing.T) {
 		t.Fatalf("claims %v header %v", claims, tok.Header)
 	}
 
-	// MCP 连接断言：typ 不同，带 access 与 label，没有 scope。
 	m, err := s.SignMCP("ins_1", "opengent:usr_1", "approval-required", "Claude Desktop")
 	if err != nil {
 		t.Fatal(err)

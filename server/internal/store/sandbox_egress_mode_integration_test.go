@@ -17,8 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestInstancePlatformEgressRLS 覆盖 M7-6 的迁移：沙箱目标的 egress_mode 默认 tunnel、只接受 tunnel / platform；
-// instance_platform_egress 强制 RLS，其他租户读不到、改不了、删不掉，失败记录保持第一次失败的时间。
 func TestInstancePlatformEgressRLS(t *testing.T) {
 	s, _ := startPostgres(t)
 	ctx := context.Background()
@@ -55,7 +53,6 @@ func TestInstancePlatformEgressRLS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// egress_mode：默认 tunnel，CHECK 拒绝其他取值。
 	if err := s.WithScope(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries) error {
 		cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: tenantA, TargetID: target})
 		if err != nil {
@@ -107,7 +104,6 @@ func TestInstancePlatformEgressRLS(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 同一目标策略的失败累计、保持第一次失败的时间；换了目标策略重新计时。
 	for _, f := range []struct {
 		digest string
 		sec    int
@@ -140,7 +136,6 @@ func TestInstancePlatformEgressRLS(t *testing.T) {
 		t.Fatalf("applied clears the pending update: %+v", row)
 	}
 
-	// 跨租户：读不到、写不进、删不掉。
 	if _, err := get(scopeB); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("tenant B read: %v", err)
 	}
@@ -158,7 +153,6 @@ func TestInstancePlatformEgressRLS(t *testing.T) {
 	if _, err := get(Scope{}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("no scope must read nothing: %v", err)
 	}
-	// 同步任务的列表（平台作用域）只含 platform 目标上运行中的实例。
 	if err := s.WithScope(ctx, Scope{Platform: true}, func(q *sqlc.Queries) error {
 		rows, err := q.ListPlatformEgressInstances(ctx)
 		if err != nil {
@@ -173,7 +167,6 @@ func TestInstancePlatformEgressRLS(t *testing.T) {
 	}
 }
 
-// TestSandboxEgressModeMigrationDownUp：20261024040000 可以回退并重新执行（回退删除列与表）。
 func TestSandboxEgressModeMigrationDownUp(t *testing.T) {
 	const version = int64(20261024040000)
 	ctx := context.Background()

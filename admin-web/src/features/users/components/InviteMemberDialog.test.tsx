@@ -57,13 +57,11 @@ it("adds a registered account to the selected active projects and closes", async
   const user = userEvent.setup();
   const { invite, add, onOpenChange, invalidate } = setup({ status: "joined", email_sent: false });
 
-  // 默认角色是成员，说明随角色变化。
   expect(screen.getByText(/使用所属项目中的实例/)).toBeVisible();
   await user.click(screen.getByRole("combobox", { name: "租户角色" }));
   await user.click(await screen.findByRole("option", { name: "审计员" }));
   expect(screen.getByText("只读查看本租户的审计日志。")).toBeVisible();
 
-  // 已归档的项目不能加入。
   await user.click(await screen.findByRole("checkbox", { name: "Web" }));
   expect(screen.queryByRole("checkbox", { name: "Legacy" })).not.toBeInTheDocument();
   await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
@@ -100,14 +98,12 @@ it("stays open to warn that the invitation e-mail was not delivered", async () =
 
   expect(await screen.findByRole("alert")).toHaveTextContent("邀请邮件未发出");
   expect(screen.getByRole("alert")).toHaveTextContent("请检查邮件服务后撤销并重新邀请。");
-  // 邀请已创建但对方收不到：不提示成功，也不自动关闭。
   expect(add).not.toHaveBeenCalled();
   expect(onOpenChange).not.toHaveBeenCalled();
   expect(screen.queryByLabelText("邮箱")).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "完成" }));
   expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
-  // 下次打开是一张空表单，不再停在警告上。
   expect(await screen.findByLabelText("邮箱")).toHaveValue("");
 });
 

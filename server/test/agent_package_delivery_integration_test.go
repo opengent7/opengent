@@ -1,7 +1,5 @@
 //go:build integration
 
-// Agent 制品的下发（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1）：平台开关、租户通道与固定版本、发布时自动拉取，
-// 以及实例启动时的版本解析（兼容性、就绪制品、目标与 Runtime 能力）。
 package test
 
 import (
@@ -31,14 +29,12 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	w := setupWorld(t, c)
 	ctx := context.Background()
 
-	// 平台开关：只有超级管理员；默认 image；修改写审计。测试结束恢复默认，避免影响其他测试。
 	expect(t, c.do(http.MethodGet, "/platform/agent-package-settings", nil, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 	r := c.do(http.MethodGet, "/platform/agent-package-settings", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if r.str("cli_source") != "image" || r.body["auto_fetch_on_publish"] != false || r.body["effective"] != true {
 		t.Fatalf("default settings: %v", r.body)
 	}
-	// 第 276 项：部署没有对象存储时不能改为 package（409 OBJECT_STORAGE_NOT_CONFIGURED），image 照常可以保存。
 	bare := newClient(t, nil)
 	expect(t, bare.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{"cli_source": "package", "auto_fetch_on_publish": false}, bearer(w.super)),
 		http.StatusConflict, "OBJECT_STORAGE_NOT_CONFIGURED")
@@ -56,7 +52,6 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	if r.str("cli_source") != "package" || r.body["auto_fetch_on_publish"] != true || r.body["effective"] != true || r.body["ineffective_reason"] != nil {
 		t.Fatalf("updated settings: %v", r.body)
 	}
-	// 对象存储之后去掉了：设置仍是 package，但响应标明不生效；仍可保存其他设置。
 	r = bare.do(http.MethodGet, "/platform/agent-package-settings", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if r.str("cli_source") != "package" || r.body["effective"] != false || r.str("ineffective_reason") != "object_storage_not_configured" {
@@ -71,7 +66,6 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 		t.Fatalf("settings audits: %d", n)
 	}
 
-	// 版本：claude-code 两个发布版本（stable 与 beta），codex 一个 stable 版本（发布时自动请求拉取，但不在这里拉取）。
 	newVersion := func(agent, channel, compat string) (string, string) {
 		v := strings.ReplaceAll(uniqueSlug("9"), "-", ".")
 		r := c.do(http.MethodPost, "/agents/"+agent+"/versions", map[string]any{"version": v, "compatible_runtime": compat}, bearer(w.super))
@@ -94,7 +88,6 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 		}
 	}
 
-	// 租户：内置 Agent 不能停用，可以选择通道与固定版本；ACP Agent 不能选择通道。
 	patch := func(agent string, body map[string]any) response {
 		return c.do(http.MethodPatch, "/tenant-agents/"+agent, body, bearer(w.adminA), tenantHeader(w.tenantA))
 	}
@@ -109,7 +102,6 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 		t.Fatalf("stable channel: %v", r.body)
 	}
 
-	// 解析：Runtime 声明 agent-packages，Codex 的版本被 Runtime 约束挡住。
 	rt := uniqueSlug("rt")
 	r = c.do(http.MethodPost, "/runtimes", map[string]any{
 		"version": rt, "image": "ghcr.io/opengent7/runtime@sha256:" + strings.Repeat("cd", 32), "t3_version": "0.0.46",
@@ -120,7 +112,6 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	targetType := "docker"
 	d := service.NewAgentPackageDelivery(db, objects, func(context.Context, sqlc.AgentInstance) string { return targetType }, slog.New(slog.DiscardHandler))
 	pkgs, opts := d.EnsurePackages(ctx, inst)
-	// 第 248、262 项的默认值：有限等待 180 秒，镜像结构不合规时跳过制品。
 	if opts != (provider.AgentPackageOptions{Wait: "bounded", WaitSeconds: 180}) {
 		t.Fatalf("default package options: %+v", opts)
 	}
@@ -135,12 +126,10 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 		t.Fatalf("skips: %+v", skips)
 	}
 
-	// beta 通道的版本要求更新的 Runtime：不兼容，使用镜像 CLI 并说明原因。
 	expect(t, patch("claude-code", map[string]any{"channel": "beta"}), http.StatusOK, "")
 	if _, skips := d.ConfigPackages(ctx, inst); len(skips) != 2 || skips[0].Reason != domain.AgentPackageIncompatible {
 		t.Fatalf("beta skips: %+v", skips)
 	}
-	// 固定到 stable 的版本；被拉黑后退回通道推荐版本（这里仍是不兼容的 beta 版本）。
 	r = patch("claude-code", map[string]any{"pinned_version": stable})
 	expect(t, r, http.StatusOK, "")
 	if want, _ := d.ConfigPackages(ctx, inst); len(want) != 1 || want[0].Version != stable {
@@ -154,7 +143,6 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 		t.Fatalf("publish audits: %d", n)
 	}
 
-	// 目标不支持、Runtime 没有声明能力、平台开关为 image 时都不下发，也没有警告。
 	expect(t, patch("claude-code", map[string]any{"pinned_version": "", "channel": "stable"}), http.StatusOK, "")
 	targetType = "kubernetes"
 	if pkgs, _ := d.EnsurePackages(ctx, inst); len(pkgs) != 0 {
@@ -169,8 +157,6 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 		t.Fatalf("runtime without the feature: %v %v", want, skips)
 	}
 
-	// 第 271 项：Agent 没有任何发布版本、租户也没有固定版本时静默使用镜像 CLI（没有 skip，因而没有实例警告）；
-	// 有发布版本却不能用（这里 Codex 不兼容）时照常提示。
 	codexSkip := func() string {
 		_, skips := d.ConfigPackages(ctx, inst)
 		for _, s := range skips {
@@ -195,8 +181,7 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	}
 }
 
-// hidePublishedAgentVersions 把一个 Agent 的全部发布版本临时改为已弃用（通道不再推荐它们），返回的函数（也在测试结束时）
-// 恢复。版本目录是全平台共用的，测试之间串行运行。
+// 临时弃用共享目录中的发布版本并在 Cleanup 恢复（测试间串行共享数据库）。
 func hidePublishedAgentVersions(t *testing.T, agentKey string) func() {
 	t.Helper()
 	ctx := context.Background()
@@ -232,8 +217,6 @@ func hidePublishedAgentVersions(t *testing.T, agentKey string) func() {
 	return restore
 }
 
-// TestAgentPackagesInstanceFlow 走完整的启动链路：Ensure 带上制品与预签名地址，配置带上期望的制品，没有改用制品的 Agent
-// 与节点没有挂载的制品发出 instance.warning（agent_package_unavailable），实例照常运行。
 func TestAgentPackagesInstanceFlow(t *testing.T) {
 	storeCfg, _ := startArtifactStore(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.ObjectStore = storeCfg })
@@ -303,7 +286,6 @@ func TestAgentPackagesInstanceFlow(t *testing.T) {
 		t.Fatalf("warnings after start: %v", ws)
 	}
 
-	// 节点没有挂载制品（下载失败或超时）：Runtime Agent 报告缺失，控制面告警，实例照常运行。
 	node.rt.agentPackagesMissing.Store(true)
 	expect(t, c.do(http.MethodPost, "/instances/"+instID+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	eventually(t, "not_installed warning", func() bool {
@@ -317,7 +299,6 @@ func TestAgentPackagesInstanceFlow(t *testing.T) {
 	lp.waitState(t, instID, "running")
 }
 
-// instanceWarnings 返回实例的 instance.warning 事件数据（按顺序）。
 func instanceWarnings(ctx context.Context, t *testing.T, tenantID, instID string) []map[string]any {
 	t.Helper()
 	var out []map[string]any

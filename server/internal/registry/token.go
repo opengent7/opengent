@@ -1,6 +1,3 @@
-// Package registry 是平台镜像仓库（CNCF Distribution，token 鉴权）的控制面侧实现（PRD §9.6，D-081，
-// plan-custom-images.md 第五节）：签发 Docker Registry v2 token（JWT，头部带 x5c 证书链，仓库以 rootcertbundle
-// 校验），以及回收任务使用的最小 HTTP 客户端。谁能得到哪些权限由 domain.GrantRegistryPull 等决定。
 package registry
 
 import (
@@ -27,14 +24,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// Claims 是仓库令牌的声明（Docker token 协议）：标准声明 + access。
 type Claims struct {
 	jwt.RegisteredClaims
 	Access []domain.RegistryAccess `json:"access"`
 }
 
-// Signer 签发仓库令牌。令牌头部带签名证书（x5c），仓库只信任 rootcertbundle 中的这张证书；它与平台内部 CA 无关，
-// 节点或实例持有的 CA 签发证书不能用来伪造仓库令牌。
+// 令牌独立于平台内部 CA（仓库仅信任 rootcertbundle），节点/实例 CA 证书无法伪造仓库令牌。
 type Signer struct {
 	key     crypto.Signer
 	method  jwt.SigningMethod
@@ -44,7 +39,6 @@ type Signer struct {
 	clk     clock.Clock
 }
 
-// NewSigner 从 PEM 私钥（PKCS#1 / PKCS#8 / SEC 1，ECDSA P-256 或 RSA）与对应的证书创建 Signer。
 func NewSigner(keyPEM, certPEM []byte, issuer, service string, clk clock.Clock) (*Signer, error) {
 	if issuer == "" || service == "" {
 		return nil, errors.New("registry token issuer and service are required")
@@ -86,10 +80,9 @@ func NewSigner(keyPEM, certPEM []byte, issuer, service string, clk clock.Clock) 
 	}, nil
 }
 
-// Service 是令牌的受众（仓库配置 auth.token.service）。
 func (s *Signer) Service() string { return s.service }
 
-// Issue 为 subject 签发包含 access 的令牌，有效期 ttl。access 为空时令牌不授予任何仓库权限（仓库返回 denied）。
+// access 为空时签发无权限令牌（仓库返回 denied）。
 func (s *Signer) Issue(subject string, access []domain.RegistryAccess, ttl time.Duration) (string, time.Time, error) {
 	if ttl <= 0 {
 		return "", time.Time{}, errors.New("registry token ttl must be positive")
@@ -121,7 +114,6 @@ func (s *Signer) Issue(subject string, access []domain.RegistryAccess, ttl time.
 	return signed, exp, nil
 }
 
-// Verify 校验令牌签名、签发方、受众与有效期并返回声明（测试与排障用；仓库自己校验令牌）。
 func (s *Signer) Verify(token string) (*Claims, error) {
 	claims := &Claims{}
 	_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) { return s.key.Public(), nil },
@@ -157,7 +149,6 @@ func parsePrivateKey(keyPEM []byte) (crypto.Signer, error) {
 	return nil, fmt.Errorf("registry token key: unsupported PEM type %q", block.Type)
 }
 
-// GenerateKeyPair 生成 ECDSA P-256 私钥与自签名证书（仓库 rootcertbundle 只包含它）。
 func GenerateKeyPair(commonName string, validity time.Duration, now time.Time) (keyPEM, certPEM []byte, err error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -183,8 +174,7 @@ func GenerateKeyPair(commonName string, validity time.Duration, now time.Time) (
 	return pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: raw}), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
 
-// LoadKeyPair 读取签名私钥与证书；两个文件都不存在且 generate 为 true 时生成并写入（单机部署：与仓库共享的卷中，
-// 仓库只读挂载证书）。只存在其中一个时报错，避免静默替换已被仓库信任的证书。
+// 仅两文件均不存在且 generate=true 时生成；仅缺其一时报错，防静默替换仓库已信任的证书。
 func LoadKeyPair(keyFile, certFile string, generate bool, now time.Time) (keyPEM, certPEM []byte, err error) {
 	keyPEM, kerr := os.ReadFile(keyFile)   //nolint:gosec // 部署配置给出的路径
 	certPEM, cerr := os.ReadFile(certFile) //nolint:gosec // 部署配置给出的路径

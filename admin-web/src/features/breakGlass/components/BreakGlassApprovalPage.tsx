@@ -26,7 +26,6 @@ type BreakGlassApprovalPageProps = {
   currentUser: { id: string; name: string };
 };
 
-/** Standalone owner approval, without the admin shell's role restrictions. */
 export function BreakGlassApprovalPage({
   tenantId,
   grantId,

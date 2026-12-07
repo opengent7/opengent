@@ -115,7 +115,6 @@ describe("BuildImageDialog", () => {
     await user.click(screen.getByRole("option", { name: "rt-1.1.0" }));
     await user.click(within(dialog).getByRole("combobox", { name: "修订" }));
     const r1 = await screen.findByRole("option", { name: "r1" });
-    // 被驳回的修订不能构建。
     expect(screen.queryByRole("option", { name: "r2" })).not.toBeInTheDocument();
     expect(r1).toBeVisible();
     await user.click(await screen.findByRole("option", { name: "r3" }));

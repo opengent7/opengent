@@ -1,9 +1,4 @@
 // 来源：yetone/magpie internal/gateway/anthropic.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
-// OpenGent 改动（D-078）：只保留跨协议编解码——parseAnthropic、buildAnthropic（anthropicBody）、anthropicDecoder /
-// decodeAnthropic、anthropicEncoder、renderAnthropic 与工具调用 ID 编码；去掉直通路径上的正文改写（thinking 关闭、
-// 自适应 thinking、采样参数、按上游错误正文学习等）、redacted_thinking、网页搜索、auto mode 安全审查与 fast 模式；
-// 解析错误改为固定哨兵错误（不带 JSON 解码器的错误文本）；错误事件不读取、不回显上游的 error.message / error.type；
-// 合入 91e814672（blocksCallsLast）与 fee33668d / 7a9c40413（PDF document 转换）。
 
 package translate
 
@@ -18,8 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// Anthropic Messages
-
 type aSource struct {
 	Type      string `json:"type"`
 	MediaType string `json:"media_type,omitempty"`
@@ -28,29 +21,21 @@ type aSource struct {
 }
 
 type aBlock struct {
-	Type string `json:"type"`
-	// text
-	Text string `json:"text,omitempty"`
-	// image
-	Source *aSource `json:"source,omitempty"`
-	// tool_use
-	ID    string          `json:"id,omitempty"`
-	Name  string          `json:"name,omitempty"`
-	Input json.RawMessage `json:"input,omitempty"`
-	// tool_result
-	ToolUseID string          `json:"tool_use_id,omitempty"`
-	Content   json.RawMessage `json:"content,omitempty"`
-	IsError   bool            `json:"is_error,omitempty"`
-	// thinking
-	Thinking  string `json:"thinking,omitempty"`
-	Signature string `json:"signature,omitempty"`
-	// a prompt-cache breakpoint: the prompt up to here is cached
+	Type         string            `json:"type"`
+	Text         string            `json:"text,omitempty"`
+	Source       *aSource          `json:"source,omitempty"`
+	ID           string            `json:"id,omitempty"`
+	Name         string            `json:"name,omitempty"`
+	Input        json.RawMessage   `json:"input,omitempty"`
+	ToolUseID    string            `json:"tool_use_id,omitempty"`
+	Content      json.RawMessage   `json:"content,omitempty"`
+	IsError      bool              `json:"is_error,omitempty"`
+	Thinking     string            `json:"thinking,omitempty"`
+	Signature    string            `json:"signature,omitempty"`
 	CacheControl map[string]string `json:"cache_control,omitempty"`
 }
 
-// MarshalJSON writes a thinking block's text even when it is empty.
-// Messages requires the field: a signed block with no text sent without it
-// is refused (#1447). Every other block keeps its omitempty fields.
+// Messages 要求 thinking 块即使为空也必须输出 "thinking":""，否则带签名的空思考块会被拒。
 func (b aBlock) MarshalJSON() ([]byte, error) {
 	type plain aBlock
 	if b.Type != "thinking" {
@@ -62,7 +47,6 @@ func (b aBlock) MarshalJSON() ([]byte, error) {
 	}{plain(b), b.Thinking})
 }
 
-// ephemeral marks a prompt-cache breakpoint.
 func ephemeral() map[string]string { return map[string]string{"type": "ephemeral"} }
 
 type aRequest struct {
@@ -143,7 +127,6 @@ func parseAnthropic(body []byte) (*Request, error) {
 						msg.Parts = append(msg.Parts, Part{Kind: Image, MediaType: b.Source.MediaType, Data: b.Source.Data, URL: b.Source.URL})
 					}
 				case "document":
-					// PDF 或文本 document 保留到中间表示（fee33668d / 7a9c40413）
 					switch {
 					case b.Source == nil:
 					case b.Source.Type == "text":
@@ -161,7 +144,7 @@ func parseAnthropic(body []byte) (*Request, error) {
 				case "thinking":
 					msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: b.Thinking, Signature: b.Signature})
 				}
-				// redacted_thinking is sealed for Anthropic's own API: nothing to another one (#1445)
+				// redacted_thinking 仅对 Anthropic 自身有效，跨协议不可复用。
 			}
 		}
 		r.Messages = append(r.Messages, msg)
@@ -190,8 +173,7 @@ func parseAnthropic(body []byte) (*Request, error) {
 			r.Parallel = &f
 		}
 	}
-	// output_config's effort sets how hard the model thinks only when it
-	// was asked to think; between_tools is Sonnet 5.5's thinking off (#1454)
+	// between_tools 等同关闭思考；关闭思考时忽略 output_config.effort。
 	if th := a.Thinking; th != nil && (th.Type == "disabled" || th.Type == "between_tools") {
 		r.ThinkOff = true
 	} else if th != nil && (th.Type == "enabled" || th.Type == "adaptive") {
@@ -206,21 +188,14 @@ func parseAnthropic(body []byte) (*Request, error) {
 	return r, nil
 }
 
-// claudeVersion finds the family's version in a Claude model id however a
-// relay spells it: claude-opus-4-6, claude-opus-5, anthropic.claude-sonnet-4.6-v1,
-// a relay's opus-5.5, claude-fable-5-1, or the old order, claude-3-7-sonnet.
 var claudeVersion = regexp.MustCompile(`(?:^|[^a-z0-9])(?:claude-)?(?:opus|sonnet|haiku|fable|mythos)-(\d{1,2})(?:[-.](\d{1,2}))?(?:[^0-9]|$)|claude-(\d+)(?:[-.](\d))?-(?:opus|sonnet|haiku)`)
 
-// adaptiveOnly is a Claude model from 4.6 on, which thinks adaptively and
-// refuses thinking.type=enabled with a budget, so how hard it thinks goes in
-// output_config.effort.
+// Claude 4.6+ 仅支持 adaptive thinking，拒绝 thinking.type=enabled + budget，须用 output_config.effort。
 func adaptiveOnly(model string) bool {
 	major, minor, ok := claudeVersionOf(model)
 	return ok && (major > 4 || major == 4 && minor >= 6)
 }
 
-// claudeVersionOf is a Claude model's version as claudeVersion reads it;
-// ok is false for a model it doesn't read as a Claude.
 func claudeVersionOf(model string) (major, minor int, ok bool) {
 	m := claudeVersion.FindStringSubmatch(strings.ToLower(model))
 	if m == nil {
@@ -235,12 +210,9 @@ func claudeVersionOf(model string) (major, minor int, ok bool) {
 	return major, minor, true
 }
 
-// effortInOutputConfig is a model that takes how hard it thinks from
-// output_config.effort, beside thinking turned on: Z.ai's GLM-5.2 and
-// GLM-5.3 on their Anthropic endpoints.
+// Z.ai GLM-5.2/5.3 的 Anthropic 端点同时开启 thinking 并用 output_config.effort 控制强度。
 var effortInOutputConfig = regexp.MustCompile(`(?i)glm-5\.[23](?:$|[-.:/\[])`)
 
-// imageBlock is an image as an Anthropic block: inline, or by its URL.
 func imageBlock(p Part) aBlock {
 	b := aBlock{Type: "image", Source: &aSource{}}
 	if p.URL != "" && p.Data == "" {
@@ -251,7 +223,6 @@ func imageBlock(p Part) aBlock {
 	return b
 }
 
-// buildAnthropic renders a request for an Anthropic-style upstream.
 func buildAnthropic(r *Request, model string) []byte {
 	if r.Format != nil && r.Format.schema() == nil {
 		// output_config.format takes a schema only: any JSON object is asked for in words
@@ -278,7 +249,7 @@ func buildAnthropic(r *Request, model string) []byte {
 				}
 			case File:
 				if p.MediaType == "application/pdf" && p.Data != "" {
-					// Anthropic base64 document 仅支持 PDF（7a9c40413）
+					// Anthropic base64 document 仅支持 PDF。
 					rest = append(rest, aBlock{Type: "document", Source: &aSource{Type: "base64", MediaType: p.MediaType, Data: p.Data}})
 				} else {
 					rest = append(rest, aBlock{Type: "text", Text: attachmentText(p)})
@@ -286,13 +257,10 @@ func buildAnthropic(r *Request, model string) []byte {
 			case Image:
 				rest = append(rest, imageBlock(p))
 			case ToolCall:
-				// Anthropic takes a tool_use id only of [A-Za-z0-9_-]:
-				// another vendor's call goes as anthropicOutID makes it, its result named the same
 				rest = append(rest, aBlock{Type: "tool_use", ID: anthropicOutID(p.ID), Name: p.Name, Input: argsOf(p)})
 			case ToolResult:
 				c, _ := json.Marshal(p.Text)
 				if len(p.Images) > 0 {
-					// a tool_result holds images beside its text
 					var blocks []aBlock
 					if strings.TrimSpace(p.Text) != "" {
 						blocks = append(blocks, aBlock{Type: "text", Text: p.Text})
@@ -304,7 +272,7 @@ func buildAnthropic(r *Request, model string) []byte {
 				}
 				results = append(results, aBlock{Type: "tool_result", ToolUseID: anthropicOutID(p.CallID), Content: c, IsError: p.IsError})
 			case Thinking:
-				// only Anthropic's own signed thinking goes back; another API's reasoning is nothing to it
+				// Anthropic 仅接受带签名的自身 thinking 块，丢弃其他协议的推理文本。
 				if p.Signature != "" {
 					rest = append(rest, aBlock{Type: "thinking", Thinking: p.Text, Signature: p.Signature})
 				}
@@ -317,10 +285,7 @@ func buildAnthropic(r *Request, model string) []byte {
 		push(role, append(results, rest...))
 	}
 	msgs = pairToolBlocks(msgs)
-	// Anthropic caches a prompt only up to a block marked for it, which a
-	// request from another API never has: the conversation so far is marked
-	// at its last block, so the next turn, which only adds to it, reads it
-	// from the cache; thinking can't be marked.
+	// 跨协议请求无缓存断点：在最后一个非 thinking 块补打 cache_control（thinking 不可标记）以复用提示缓存。
 	if n := len(msgs); n > 0 {
 		c := msgs[n-1].Content
 		for i := len(c) - 1; i >= 0; i-- {
@@ -332,42 +297,33 @@ func buildAnthropic(r *Request, model string) []byte {
 	}
 	out := map[string]any{"model": model, "messages": msgs, "stream": r.Stream}
 	if r.System != "" {
-		// the tools and system prompt, the same every turn, are cached apart from the conversation
 		out["system"] = []aBlock{{Type: "text", Text: r.System, CacheControl: ephemeral()}}
 	}
 	maxTokens := r.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = 16384
 	}
-	// OpenGent: the effort a model takes in output_config.effort is its
-	// family's (effort.go); one it doesn't take is never sent
 	fam := anthropicEffortFamily(model)
 	effort, thinkOff := r.Effort, r.ThinkOff
 	if thinkOff && fam != nil && fam.alwaysThinks {
-		// a model that always thinks can't be turned off: it is asked to think least
 		effort, thinkOff = fam.levels[0], false
 	}
 	if fam != nil {
 		// the thinking budget follows the level sent, not the one asked
 		effort = fam.fit(effort, r.EffortRoundDown)
 	}
-	// a client that turned reasoning off is sent thinking off, not a low budget (#1636)
 	think := (r.Thinking || effort != "") && !thinkOff
 	if thinkOff {
 		out["thinking"] = map[string]any{"type": "disabled"}
 	}
 	if think && adaptiveOnly(model) {
-		// Opus 4.7 and later leave the thinking text out unless asked
-		// (display "omitted" by default), and a Chat or Responses client
-		// that asked to reason would see none of it
+		// Opus 4.7+ 默认 display="omitted" 隐藏思考文本，须显式设 "summarized" 供跨协议客户端可见。
 		out["thinking"] = map[string]any{"type": "adaptive", "display": "summarized"}
 		if effort != "" && fam != nil {
 			out["output_config"] = map[string]any{"effort": effort}
 		}
 	} else if budget := budgetOf(effort); think && (r.MaxTokens <= 0 || r.MaxTokens > 2048) {
 		if r.MaxTokens > 0 {
-			// the client's cap is what the model can write: the budget fits
-			// under it, leaving room for the answer
 			budget = min(budget, maxTokens-1024)
 		} else if maxTokens < budget+4096 {
 			maxTokens = budget + 4096
@@ -434,14 +390,10 @@ func buildAnthropic(r *Request, model string) []byte {
 	return marshal(out)
 }
 
-// anthropicDecoder leaves out the blocks of Anthropic's own server tools —
-// a web search it ran — whose input is no call of the client's. A
-// tool_use block whose start carries its whole input, as a relay in front
-// of another vendor's model may send it with no input_json_delta after,
-// keeps that input; Anthropic's own start has an empty one, its deltas after.
+// 忽略 Anthropic 服务端工具块；部分中转在 content_block_start 直接给全量 tool_use input（无后续 delta），须保留。
 type anthropicDecoder struct {
 	server map[int]bool
-	whole  map[int]bool // the tool_use blocks whose start carried their input
+	whole  map[int]bool
 }
 
 func newAnthropicDecoder() *anthropicDecoder {
@@ -481,21 +433,18 @@ func (d *anthropicDecoder) decode(data string, emit func(Event)) error {
 				return nil
 			}
 			if d.whole[ev.Index] && ev.Delta.Type == "input_json_delta" {
-				return nil // the input came whole already
+				return nil
 			}
 		}
 	}
 	return decodeAnthropic(data, emit)
 }
 
-// fullInput says whether a tool_use start's input is the call's own: an
-// object with something in it.
 func fullInput(in json.RawMessage) bool {
 	var m map[string]any
 	return json.Unmarshal(in, &m) == nil && len(m) > 0
 }
 
-// decodeAnthropic turns an Anthropic event stream into events.
 func decodeAnthropic(data string, emit func(Event)) error {
 	var ev struct {
 		Type    string `json:"type"`
@@ -506,11 +455,10 @@ func decodeAnthropic(data string, emit func(Event)) error {
 		} `json:"message"`
 		Index        int `json:"index"`
 		ContentBlock struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
-			Name string `json:"name"`
-			Text string `json:"text"`
-			// thinking
+			Type      string `json:"type"`
+			ID        string `json:"id"`
+			Name      string `json:"name"`
+			Text      string `json:"text"`
 			Thinking  string `json:"thinking"`
 			Signature string `json:"signature"`
 		} `json:"content_block"`
@@ -525,7 +473,7 @@ func decodeAnthropic(data string, emit func(Event)) error {
 		Usage aUsage `json:"usage"`
 	}
 	if json.Unmarshal([]byte(data), &ev) != nil {
-		return nil // keep going: pings and unknown shapes are harmless
+		return nil
 	}
 	switch ev.Type {
 	case "message_start":
@@ -539,7 +487,7 @@ func decodeAnthropic(data string, emit func(Event)) error {
 				emit(Event{Kind: KText, Text: ev.ContentBlock.Text})
 			}
 		case "thinking":
-			// a block of its own, even signed with no text in it (#1445)
+			// 即使无文本的签名思考块也须独立成块
 			emit(Event{Kind: KThinkStart})
 			if ev.ContentBlock.Thinking != "" {
 				emit(Event{Kind: KThink, Text: ev.ContentBlock.Thinking})
@@ -565,7 +513,7 @@ func decodeAnthropic(data string, emit func(Event)) error {
 		}
 		emit(Event{Kind: KUsage, Usage: ev.Usage.usage()})
 	case "error":
-		// OpenGent: the upstream's error text and type are not read (D-078)
+		// upstream error text and type are not read or echoed
 		emit(Event{Kind: KError})
 	}
 	return nil
@@ -593,8 +541,6 @@ func (u aUsage) usage() Usage {
 	return out
 }
 
-// anthropic is the usage as Anthropic says it, the cache writes split by
-// how long they are kept where some were for an hour.
 func (u Usage) anthropic() aUsage {
 	out := aUsage{InputTokens: u.Input, OutputTokens: u.Output, CacheReadInputTokens: u.CacheRead, CacheCreationInputTokens: u.CacheWrite}
 	if h := min(u.CacheWrite1h, u.CacheWrite); h > 0 {
@@ -606,12 +552,10 @@ func (u Usage) anthropic() aUsage {
 func stopFromAnthropic(s string) string {
 	switch s {
 	case "max_tokens", "model_context_window_exceeded":
-		// the second is Claude 4.5+ running into its context window
-		// before max_tokens: the reply is cut short all the same
+		// Claude 4.5+ 撞上下文上限时返 model_context_window_exceeded，等同截断。
 		return "length"
 	case "tool_use",
-		// an Anthropic-shaped relay in front of another vendor's model,
-		// passing on OpenAI's reasons as they came
+		// 兼容 Anthropic 外壳中转直接透传 OpenAI stop_reason 的情况。
 		"tool_calls", "function_call":
 		return "tool"
 	case "length":
@@ -634,23 +578,18 @@ func stopToAnthropic(s string) string {
 	return "end_turn"
 }
 
-// anthropicEncoder writes events as an Anthropic event stream.
 type anthropicEncoder struct {
-	id    string
-	w     *wire.SSEWriter
-	model string
-	index int
-	open  Kind // kind of the open content block, "" when none
-	args  bool // the open tool block got arguments
-	// fresh: a thinking block began upstream (KThinkStart), to be opened
-	// apart from the one open with what it says first
+	id      string
+	w       *wire.SSEWriter
+	model   string
+	index   int
+	open    Kind
+	args    bool
 	fresh   bool
 	started bool
 	col     collector
 }
 
-// anthropicID is a reply's id as Anthropic's API gives one, msg_…: an
-// OpenAI-shaped upstream's chatcmpl-… reads as a built-in's does.
 func anthropicID(id string) string {
 	if id == "" {
 		return "msg_" + newID()
@@ -661,12 +600,7 @@ func anthropicID(id string) string {
 	return "msg_" + strings.TrimPrefix(id, "chatcmpl-")
 }
 
-// Anthropic's Messages API, and Claude Code with it, takes a tool_use id
-// only of [A-Za-z0-9_-] (#1304). Other vendors' ids can have another
-// character, so a call's id goes to an Anthropic client as anthropicOutID
-// makes it, and an id that comes back in the client's request is turned
-// back by anthropicInID, so the upstream that made the call gets its own
-// id on the next turn. An id that is already safe goes both ways byte for byte.
+// Anthropic/Claude Code 仅允许 tool_use id 含 [A-Za-z0-9_-]；非法或撞前缀 ID 用无状态 base64url 往返编解码。
 const anthropicIDMark = "mp_"
 
 func anthropicOutID(id string) string {
@@ -678,9 +612,6 @@ func anthropicOutID(id string) string {
 
 func anthropicInID(id string) string { return rawCallID(anthropicIDMark, id) }
 
-// safeCallID is id as one of [A-Za-z0-9_-] only: an id with another
-// character, or one beginning with mark, is mark and its base64url, which
-// rawCallID turns back; any other id is itself. It keeps no state.
 func safeCallID(mark, id string) string {
 	if safeIDChars.MatchString(id) && !strings.HasPrefix(id, mark) {
 		return id
@@ -688,8 +619,6 @@ func safeCallID(mark, id string) string {
 	return mark + base64.RawURLEncoding.EncodeToString([]byte(id))
 }
 
-// rawCallID is the id safeCallID was given for id, or id itself when
-// safeCallID didn't make it.
 func rawCallID(mark, id string) string {
 	if !strings.HasPrefix(id, mark) || !safeIDChars.MatchString(id) {
 		return id
@@ -746,8 +675,6 @@ func (e *anthropicEncoder) openBlock(k Kind, block map[string]any) {
 	e.open = k
 }
 
-// thinking makes the open block a thinking block: the one open, unless a
-// new one has begun since (KThinkStart).
 func (e *anthropicEncoder) thinking() {
 	if e.fresh {
 		e.close()
@@ -774,7 +701,6 @@ func (e *anthropicEncoder) event(ev Event) {
 		e.openBlock(Text, map[string]any{"text": ""})
 		e.delta(map[string]any{"type": "text_delta", "text": ev.Text})
 	case KThinkStart:
-		// opened with what it says first: one that says nothing isn't
 		e.fresh = true
 		e.col.add(ev)
 		return
@@ -785,7 +711,7 @@ func (e *anthropicEncoder) event(ev Event) {
 		e.thinking()
 		e.delta(map[string]any{"type": "thinking_delta", "thinking": ev.Text})
 	case KSig:
-		// a block signed with no text goes as it came, signed (#1445)
+		// 无文本但带签名的思考块仍须发出。
 		if e.open == Thinking || e.fresh {
 			e.thinking()
 			e.delta(map[string]any{"type": "signature_delta", "signature": ev.Text})
@@ -803,14 +729,13 @@ func (e *anthropicEncoder) event(ev Event) {
 		}
 	case KError:
 		e.close()
-		// OpenGent's own fixed text: the upstream's error is not passed on (D-078)
+		// fixed error text: upstream error body is never passed on
 		e.w.Event("error", map[string]any{"type": "error", "error": map[string]any{"type": "api_error", "message": errorEventText(ev)}})
 	}
 	e.col.add(ev)
 }
 
-// keepalive is Anthropic's own: a ping event, which its SDKs skip and
-// Claude Code's stream watchdog counts.
+// 发 Anthropic ping 事件：SDK 自动跳过，且能重置 Claude Code 流式 watchdog。
 func (e *anthropicEncoder) keepalive() {
 	e.w.Event("ping", map[string]any{"type": "ping"})
 }
@@ -831,9 +756,7 @@ func (e *anthropicEncoder) finish() {
 
 const interruptedToolResult = "[The result of this tool call is unavailable: the turn was interrupted.]"
 
-// pairToolBlocks repairs an interrupted or out-of-order tool exchange before
-// sending it to a strict Messages upstream. The repair stays in memory and
-// preserves orphaned tool output as text without inventing a call id.
+// 内存修复乱序/中断的工具交互：孤儿 tool_result 转为文本，绝不伪造 call id。
 func pairToolBlocks(msgs []aMessage) []aMessage {
 	out := make([]aMessage, 0, len(msgs))
 	var pending []string
@@ -863,8 +786,7 @@ func pairToolBlocks(msgs []aMessage) []aMessage {
 					open[b.ID] = true
 				}
 			}
-			// words written after a call go before it (91e814672): strict upstreams
-			// (DeepSeek Anthropic API) refuse text blocks after tool_use.
+			// strict upstreams (DeepSeek Anthropic API) refuse text blocks after tool_use
 			m.Content = blocksCallsLast(m.Content)
 			out = append(out, m)
 			continue
@@ -913,9 +835,6 @@ func toolResultText(b aBlock) string {
 	return "Tool result received."
 }
 
-// blocksCallsLast moves non-thinking blocks that appeared after an assistant
-// message's first tool_use to before that call, dropping whitespace-only text
-// blocks (91e814672). Messages without such trailing blocks are returned as is.
 func blocksCallsLast(blocks []aBlock) []aBlock {
 	var head, calls []aBlock
 	called, moved := false, false
@@ -942,7 +861,6 @@ func blocksCallsLast(blocks []aBlock) []aBlock {
 	return append(head, calls...)
 }
 
-// renderAnthropic is the non-streaming reply.
 func renderAnthropic(res Result, model string) []byte {
 	content := []any{}
 	for _, p := range res.Parts {

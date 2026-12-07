@@ -17,14 +17,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// InstancePreview 是打开端口预览的地址：带一次性票据，60 秒内打开后由 Gateway 建立预览 Cookie。
 type InstancePreview struct {
 	URL       string
 	ExpiresAt time.Time
 }
 
-// OpenPreview 为实例所有者生成端口预览地址（需求文档 §7.2，M6 P）：https://{port}-{instanceId}.{preview_domain}/。
-// 只有所有者可以预览；受控访问与只读分享不能打开实例内的任意服务。
+// 仅实例所有者可用，受控访问与只读分享禁止访问任意端口。
 func (s *InstanceService) OpenPreview(ctx context.Context, instanceID string, port int) (*InstancePreview, error) {
 	if s.conn.PreviewDomain == "" {
 		return nil, errs.New(errs.CodeUnavailable, "port previews are not enabled on this platform")
@@ -39,8 +37,6 @@ func (s *InstanceService) OpenPreview(ctx context.Context, instanceID string, po
 	return out, nil
 }
 
-// issuePreview 在一个事务中确认调用者是所有者、实例可连接，签发绑定当前登录会话的一次性票据并写审计，返回预览地址。
-// 端口预览与 IDE（M6 C17）共用：两者在 Gateway 上是同一种预览，票据、Cookie 与所有者校验完全相同。
 func (s *InstanceService) issuePreview(ctx context.Context, instanceID string, port int, action string, params map[string]any) (*InstancePreview, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

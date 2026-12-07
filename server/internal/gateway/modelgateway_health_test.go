@@ -66,7 +66,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		return rec
 	}
 
-	// 1. Instance cert rejected with 403 on both internal endpoints.
 	if rec := doReq(http.MethodPost, RouteHealthPath, instLeaf, RouteHealthRequest{TenantID: "tnt_1", RevisionID: "mrr_1"}); rec.Code != http.StatusForbidden {
 		t.Fatalf("instance cert on RouteHealthPath = %d, want 403", rec.Code)
 	}
@@ -74,7 +73,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("instance cert on RouteResetCooldownPath = %d, want 403", rec.Code)
 	}
 
-	// 2. Non-POST rejected with 405.
 	if rec := doReq(http.MethodGet, RouteHealthPath, cpLeaf, nil); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET RouteHealthPath = %d, want 405", rec.Code)
 	}
@@ -82,7 +80,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("GET RouteResetCooldownPath = %d, want 405", rec.Code)
 	}
 
-	// 3. Invalid request body rejected with 400.
 	if rec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{TenantID: "tnt_1", RevisionID: "mrr_1", Candidates: []RouteHealthCandidateQuery{{ProviderID: "mgw_1", Protocol: "bad"}}}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad protocol on RouteHealthPath = %d, want 400", rec.Code)
 	}
@@ -90,7 +87,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("empty targets without reset_drain = %d, want 400", rec.Code)
 	}
 
-	// 4. Idle tenant check does not allocate in Registry and returns gateway default limits.
 	overrideConc := int32(4)
 	rec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{
 		TenantID:   "tnt_idle",
@@ -113,7 +109,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 	if len(idleResp.Candidates) != 1 || idleResp.Candidates[0].MaxConcurrency != 4 || idleResp.Candidates[0].MaxRPM != 120 || idleResp.Candidates[0].RecentRPM == nil {
 		t.Fatalf("effective limits/recent_rpm mismatch: %+v", idleResp.Candidates)
 	}
-	// P2-14: MaxRPM == 0 must omit recent_rpm (nil).
 	zeroRPM := int32(0)
 	unlimRec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{
 		TenantID:   "tnt_idle",
@@ -129,13 +124,11 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("unlimited max_rpm=0 must omit recent_rpm, got %+v", unlimResp.Candidates)
 	}
 
-	// 5. Populate live cooldown & speed in tnt_1, ensure tnt_2 stays isolated, then reset via RouteResetCooldownPath.
 	st1 := reg.Tenant("tnt_1")
 	cand := route.Candidate{Member: 0, ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: wire.Anthropic}
 	st1.Failed(cand, modelgateway.ErrorRateLimited, 2*time.Minute)
 	st1.RecordSpeed(cand, 250*time.Millisecond, 80, time.Second)
 
-	// Cross-tenant query on tnt_2 must NOT see tnt_1's cooldown or speed!
 	otherRec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{
 		TenantID:   "tnt_2",
 		RevisionID: "mrr_1",
@@ -153,7 +146,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("tenant isolation violated: tnt_2 saw %+v", otherResp.Candidates[0])
 	}
 
-	// tnt_1 sees cooldown + speed.
 	rec1 := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{
 		TenantID:   "tnt_1",
 		RevisionID: "mrr_1",
@@ -168,7 +160,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("tnt_1 expected cooldown + speed, got %+v", resp1.Candidates[0])
 	}
 
-	// Reset cooldown in tnt_1 via ConnectionTestClient over real mTLS httptest server!
 	srvCert, err := ca.IssueServer([]string{"credentials.test"}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +194,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("gateway reset log must record actor_user_id and correlation_id, got: %s", logBuf.String())
 	}
 
-	// P2-8: 20 members x 100 accounts = 2,000 candidates (~350 KB JSON) must succeed cleanly over mTLS.
 	largeCands := make([]RouteHealthCandidateQuery, 0, maxRouteHealthCandidates)
 	largeTargets := make([]RouteResetCooldownTarget, 0, maxRouteHealthCandidates)
 	for m := range 20 {
@@ -249,19 +239,16 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("cooldown/sunk not cleared: %+v", afterResp.Candidates[0])
 	}
 
-	// 5b. P1 RevisionFencer: enforces route_group_id and rejects stale revisions with 409 without mutating state.
 	st1.Failed(cand, modelgateway.ErrorRateLimited, 90*time.Second)
 	fencer := &fakeRevisionFencer{published: map[string]string{"mrg_1": "mrr_2"}}
 	proxy.ModelGateway.RevisionFencer = fencer
 
-	// Missing route_group_id when fencer is enabled -> 400 Bad Request, cooldown untouched.
 	if rec := doReq(http.MethodPost, RouteResetCooldownPath, cpLeaf, RouteResetCooldownRequest{
 		TenantID: "tnt_1", RevisionID: "mrr_2",
 		Targets: []RouteResetCooldownTarget{{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
 	}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("missing route_group_id with fencer = %d, want 400", rec.Code)
 	}
-	// Stale revision mrr_1 (published is mrr_2) -> 409 Conflict decoded as ErrRouteRevisionConflict, cooldown untouched!
 	_, err = client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
 		TenantID: "tnt_1", RouteGroupID: "mrg_1", RevisionID: "mrr_1",
 		Targets: []RouteResetCooldownTarget{{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
@@ -276,7 +263,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 	if err != nil || stillCooling.Candidates[0].Cooldown == nil {
 		t.Fatalf("stale revision reset unexpectedly cleared cooldown: err=%v cand=%+v", err, stillCooling)
 	}
-	// Matching revision mrr_2 succeeds inside the fence and clears the cooldown.
 	fencedResp, err := client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
 		TenantID: "tnt_1", RouteGroupID: "mrg_1", RevisionID: "mrr_2",
 		Targets: []RouteResetCooldownTarget{{ProviderID: "mgw_1", AccountID: "mga_1", BackendModel: "claude-sonnet", Protocol: "anthropic"}},
@@ -285,7 +271,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("matching fenced reset failed: err=%v resp=%+v", err, fencedResp)
 	}
 
-	// 5c. P2-1 ExpectedGatewayInstanceID: mismatch rejects with 409 (ErrGatewayInstanceConflict) before mutating state.
 	st1.Failed(cand, modelgateway.ErrorRateLimited, 90*time.Second)
 	_, err = client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
 		TenantID: "tnt_1", RouteGroupID: "mrg_1", RevisionID: "mrr_2",
@@ -311,7 +296,6 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 		t.Fatalf("matching gateway instance reset failed: err=%v resp=%+v", err, instMatchedResp)
 	}
 
-	// 6. Disabled model gateway returns 404.
 	proxy.ModelGateway = nil
 	if rec := doReq(http.MethodPost, RouteHealthPath, cpLeaf, RouteHealthRequest{TenantID: "tnt_1", RevisionID: "mrr_1"}); rec.Code != http.StatusNotFound {
 		t.Fatalf("disabled gateway RouteHealthPath = %d, want 404", rec.Code)

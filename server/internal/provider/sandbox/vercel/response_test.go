@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// 即使已经读到合法 JSON，后续传输失败也不能被当作平台操作成功。
 func TestResponseReadFailure(t *testing.T) {
 	for _, decode := range []bool{false, true} {
 		t.Run(map[bool]string{false: "discard response", true: "decode response"}[decode], func(t *testing.T) {

@@ -1,6 +1,5 @@
 // 来源：yetone/magpie internal/provider/grok.go 的 ObjectRoot / objectRootIn / nestedUnion / appendDistinct / grokRef /
 // FlatName 与 internal/gateway/anthropic.go 的 objectSchema、newID@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：grokRef 改名 schemaRef；newID 不再用包级计数器与时钟（禁止全局可变状态），改为 crypto/rand 的随机 ID。
 
 package translate
 
@@ -15,15 +14,12 @@ import (
 	"strings"
 )
 
-// newID is a fresh id for a reply, item or call the upstream named none of.
 func newID() string {
 	var b [12]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
 
-// flatName is the name a namespaced tool is offered to a model under,
-// namespace__name, cut to the 64 characters function names may have.
 func flatName(namespace, name string) string {
 	flat := namespace + "__" + name
 	if len(flat) <= 64 {
@@ -33,10 +29,7 @@ func flatName(namespace, name string) string {
 	return flat[:55] + "_" + hex.EncodeToString(sum[:4])
 }
 
-// objectSchema is a tool's input schema with no anyOf, oneOf or allOf at
-// its root, which Anthropic's API refuses ("input_schema does not support
-// oneOf, allOf, or anyOf at the top level"): Codex's codex_app
-// automation_update has one (#646). A schema that has none is sent as it came.
+// 拍平顶层 anyOf/oneOf/allOf：Anthropic 拒绝工具 input_schema 根节点包含联合类型。
 func objectSchema(schema json.RawMessage) json.RawMessage {
 	if !bytes.Contains(schema, []byte(`Of"`)) {
 		return schema
@@ -52,19 +45,10 @@ func objectSchema(schema json.RawMessage) json.RawMessage {
 	return b
 }
 
-// objectRoot makes a tool's input schema a plain object at the root, with
-// no anyOf, oneOf or allOf there. allOf's branches are all merged,
-// properties and required alike. Of anyOf's and oneOf's object branches the
-// properties are merged, a field each of them requires stays required, and
-// the other branches go. A branch that is a union itself is folded the same
-// way first, so its fields are kept; a field the branches give different
-// schemas takes any of them. It reports whether it changed anything.
 func objectRoot(ps map[string]any) bool {
 	return objectRootIn(ps, ps, 0)
 }
 
-// objectRootIn is objectRoot on ps, a schema whose local $refs name root's
-// $defs; depth bounds how far unions inside unions are followed.
 func objectRootIn(root, ps map[string]any, depth int) bool {
 	_, any1 := ps["anyOf"]
 	_, one := ps["oneOf"]
@@ -116,10 +100,7 @@ func objectRootIn(root, ps map[string]any, depth int) bool {
 		}
 		delete(ps, k)
 	}
-	// a field every branch requires stays required, beside the root's and
-	// allOf's own, which no branch can drop
 	var common []any
-	// the schemas the branches give a field the root doesn't define
 	from := map[string][]any{}
 	var order []string
 	for i, b := range branches {
@@ -138,8 +119,7 @@ func objectRootIn(root, ps map[string]any, depth int) bool {
 			common = append(common, br...)
 			continue
 		}
-		// Required entries come from the client's schema; malformed objects or
-		// arrays must not become map keys while intersecting property names.
+		// 仅取字符串项：客户端畸形 schema 中非字符串 required 项不可直接作 map key 以防 panic。
 		in := map[string]bool{}
 		for _, r := range br {
 			if name, ok := r.(string); ok {
@@ -183,7 +163,6 @@ func objectRootIn(root, ps map[string]any, depth int) bool {
 	return true
 }
 
-// nestedUnion reports whether a branch of a union is a union itself.
 func nestedUnion(b map[string]any) bool {
 	for _, k := range []string{"anyOf", "oneOf", "allOf"} {
 		if _, ok := b[k]; ok {
@@ -193,7 +172,6 @@ func nestedUnion(b map[string]any) bool {
 	return false
 }
 
-// appendDistinct adds v to vs unless one there is the same schema.
 func appendDistinct(vs []any, v any) []any {
 	vb, _ := json.Marshal(v)
 	for _, w := range vs {
@@ -204,8 +182,6 @@ func appendDistinct(vs []any, v any) []any {
 	return append(vs, v)
 }
 
-// schemaRef is a branch of a schema, or what its local $ref names in the
-// schema's $defs or definitions.
 func schemaRef(root, b map[string]any) map[string]any {
 	ref, _ := b["$ref"].(string)
 	if ref == "" {

@@ -1,9 +1,5 @@
 //go:build integration
 
-// 模型供应商连通性测试（`POST /model-providers/{id}:test`，需求文档 §10.2.9）：控制面没有到供应商的出站路径，经 Gateway 代换监听
-// 的内部端点 `/internal/model-providers/test`（只接受控制面证书）执行，Gateway 解密 Key 并以代换路径相同的认证方式请求模型列表。
-// 覆盖：Anthropic 兼容地址（Bearer）与 OpenAI 成功、Key 错误（auth）、云元数据地址不发请求（no_address）、跨租户 404、成员 403、
-// Gateway 未启动 UNAVAILABLE；Key、上游地址与上游正文不进入响应、审计与日志。
 package test
 
 import (
@@ -77,7 +73,6 @@ func TestModelProviderConnectivityTest(t *testing.T) {
 		return c.do(http.MethodPost, "/model-providers/"+id+":test", nil, bearer(token), h)
 	}
 
-	// Gateway 还没有启动：UNAVAILABLE；权限检查不依赖 Gateway。
 	expect(t, test(antID, w.adminA, hA), http.StatusServiceUnavailable, "UNAVAILABLE")
 	expect(t, test(antID, w.memberA, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, test(otherID, w.adminA, hA), http.StatusNotFound, "NOT_FOUND")
@@ -111,7 +106,6 @@ func TestModelProviderConnectivityTest(t *testing.T) {
 			t.Fatalf("%s: %s", id, r.raw())
 		}
 	}
-	// 1. 成功：Anthropic 兼容地址（自定义地址用 Bearer，带 anthropic-version）与 OpenAI。
 	check(antID, true, "")
 	check(oaiID, true, "")
 	mu.Lock()
@@ -119,10 +113,8 @@ func TestModelProviderConnectivityTest(t *testing.T) {
 		t.Fatalf("upstream requests: %q", seen)
 	}
 	mu.Unlock()
-	// 2. Key 错误：auth，上游正文不回显。
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+antID, map[string]any{"api_key": wrongKey}, bearer(w.adminA), hA), http.StatusOK, "")
 	check(antID, false, "auth")
-	// 3. 云元数据地址：不发请求（地址保存时只做格式校验，这里直接改库）。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE model_providers SET base_url = 'http://169.254.169.254/v1' WHERE tenant_id = $1 AND id = $2`, w.tenantA, oaiID)
 		return err
@@ -138,10 +130,8 @@ func TestModelProviderConnectivityTest(t *testing.T) {
 		t.Fatal("a metadata address was probed")
 	}
 	mu.Unlock()
-	// 4. 跨租户仍为 404。
 	expect(t, test(otherID, w.adminA, hA), http.StatusNotFound, "NOT_FOUND")
 
-	// 5. 审计：每次完成的测试一条成功的 testModelProvider；Key、上游地址与正文不进入响应、审计与 Gateway 日志。
 	if n := auditCount(t, "testModelProvider", antID, "success"); n != 2 {
 		t.Fatalf("audits for %s: %d", antID, n)
 	}

@@ -3,7 +3,6 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 
-/** 租户作用域的 query key 一律以租户开头，切换租户后不串用缓存（AGENTS.md §4.5）。 */
 export const tenantKeys = {
   all: (tenant: string) => ["tenant", tenant] as const,
   detail: (tenant: string) => [...tenantKeys.all(tenant), "detail"] as const,
@@ -31,7 +30,6 @@ export const tenantProjectsQuery = (slug: string) =>
     staleTime: 60_000,
   });
 
-/** 超级管理员租户切换器的服务端搜索（按名称或标识，前 20 个；完整列表在平台区的租户管理中）。 */
 export const platformTenantSearchQuery = (q: string) =>
   queryOptions({
     queryKey: ["platform", "tenants", "switcher", q] as const,

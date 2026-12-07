@@ -13,19 +13,11 @@ import (
 )
 
 const (
-	// MaxStreamContinuations caps how many prefill continuation rounds may follow an
-	// interrupted translated stream within the same upstream account (D-122).
-	MaxStreamContinuations = 2
-	// MaxContinuationInputTokens caps the prompt token budget above which stream
-	// interruption continuation is skipped to avoid excessive token spend (D-122).
+	MaxStreamContinuations     = 2
 	MaxContinuationInputTokens = 128_000
-	// maxOverlapCheck caps how many trailing bytes of accumulated text are checked for
-	// echo overlap at the start of a continuation round.
-	maxOverlapCheck = 64
+	maxOverlapCheck            = 64
 )
 
-// SupportsPrefill reports whether an upstream protocol + model + host pair supports
-// assistant-message prefill continuation cleanly (D-122 capability table).
 func SupportsPrefill(proto wire.Protocol, model, host string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
 	h := strings.ToLower(strings.TrimSpace(host))
@@ -40,8 +32,7 @@ func SupportsPrefill(proto wire.Protocol, model, host string) bool {
 		}
 		return true
 	case wire.Chat:
-		// OpenAI official API does not support assistant-prefix continuation; DeepSeek, Qwen,
-		// Moonshot/Kimi, GLM and MiniMax accept trailing assistant prefill messages.
+		// OpenAI 官方不支持 trailing assistant prefill；DeepSeek/Qwen/Kimi/GLM/MiniMax 支持。
 		if h == "api.openai.com" {
 			return false
 		}
@@ -56,8 +47,6 @@ func SupportsPrefill(proto wire.Protocol, model, host string) bool {
 	}
 }
 
-// WithPrefill returns a shallow copy of r whose Messages end with an assistant message
-// holding partialText, for bounded stream-interruption continuation (D-122).
 func WithPrefill(r *Request, partialText string) *Request {
 	cp := *r
 	msgs := make([]Message, len(r.Messages)+1)
@@ -70,10 +59,6 @@ func WithPrefill(r *Request, partialText string) *Request {
 	return &cp
 }
 
-// StreamContinued translates an upstream SSE stream to the client just like Stream, and when
-// the upstream stream drops mid-text without tool calls or upstream error events, calls
-// resume(partialText) up to MaxStreamContinuations times on the same account to finish the
-// reply seamlessly on the open client SSE stream (D-122).
 func StreamContinued(
 	client, upstream wire.Protocol,
 	r *Request,
@@ -110,7 +95,6 @@ func StreamContinued(
 				return
 			}
 			if round > 0 && ev.Kind == KStart {
-				// Client stream already started in round 0.
 				return
 			}
 			if ev.Kind == KToolStart || ev.Kind == KToolArgs {
@@ -208,8 +192,6 @@ func StreamContinued(
 	return out, nil
 }
 
-// trimContinuationOverlap removes any suffix of prev that was echoed as a prefix of next
-// (up to maxOverlapCheck bytes), preventing duplicate words at the continuation seam.
 func trimContinuationOverlap(prev, next string) string {
 	limit := min(len(prev), len(next), maxOverlapCheck)
 	for k := limit; k >= 4; k-- {

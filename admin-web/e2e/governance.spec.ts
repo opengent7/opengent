@@ -60,7 +60,6 @@ test.describe("dashboard, audit and settings", () => {
         role_mappings: [{ group: "platform-admins", role: "member" }],
       });
 
-    // 国内身份提供方：没有 Issuer 与组映射，只有默认角色。
     await page.getByRole("combobox", { name: "身份提供方" }).click();
     await page.getByRole("option", { name: "飞书" }).click();
     await expect(page.getByLabel("Issuer")).toHaveCount(0);

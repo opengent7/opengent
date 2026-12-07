@@ -62,7 +62,6 @@ func TestScanDBSourceFailure(t *testing.T) {
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
-	// 最后一个来源没有"trying"；令牌脱敏，多行详情合成一行并截断。
 	token := "db-token-0123456789"
 	long := errors.New("unexpected response:\n" + token + "\n" + strings.Repeat("é", 400))
 	got = ScanDBSourceFailure("prepare", JavaDB, "registry.example.com/trivy-java-db:1", "", long, token)

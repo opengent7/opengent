@@ -45,7 +45,6 @@ func TestRenderComponents(t *testing.T) {
 		env["OPENGENT_OPERATOR_IMAGE"] != spec.OperatorImage {
 		t.Fatalf("tunnel deployment: %+v %v", pod, env)
 	}
-	// 实例的 NetworkPolicy 按 app.kubernetes.io/name=opengent-egress 放行代理 Pod；Service 与 DaemonSet 必须一致。
 	if egress.Spec.Template.Labels["app.kubernetes.io/name"] != EgressProxyApp || svc.Spec.Selector["app.kubernetes.io/name"] != EgressProxyApp ||
 		egress.Spec.Template.Spec.ServiceAccountName != EgressServiceAccount || egress.Spec.Template.Spec.Containers[0].Image != spec.EgressImage {
 		t.Fatalf("egress: %+v", egress.Spec.Template)

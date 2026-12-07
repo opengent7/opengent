@@ -55,7 +55,6 @@ type LlmUsagePageProps = {
   access: TenantAccess;
   search: UsageSearch;
   onSearch: (search: UsageSearch) => void;
-  /** 资源用量 / 模型用量切换（只有一种可见时为空）。 */
   tabs?: ReactNode;
 };
 
@@ -69,9 +68,6 @@ function estimatedUSD(cost: LlmCost | undefined) {
   return cost?.estimated.find((item) => item.currency === "USD");
 }
 
-/**
- * 模型网关用量：日期范围、时区、项目、分组与报表游标同步到 URL。费用以接口返回为准（各角色在可见范围内都能看到内部估算费用）。
- */
 export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePageProps) {
   const { t, i18n } = useTranslation("llmUsage");
   const locale = i18n.language;
@@ -86,7 +82,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   };
   const { from, to } = filters;
   const groupBy = search.llm_group_by;
-  // 后端实际费用（第 202 项）只对租户管理员显示；其他角色打开该视图的链接时显示汇总。
   const backendCostsVisible = isTenantAdmin(access);
   const views = LLM_VIEWS.filter((v) => v !== "backend_costs" || backendCostsVisible);
   const llmView =
@@ -100,7 +95,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     }
   }, [search, from, to, tz, onSearch]);
 
-  // 筛选条件或分组变化时回到第一页（汇总报表与请求明细的游标都清空）。
   const set = (patch: Partial<UsageSearch>) =>
     onSearch({
       ...search,

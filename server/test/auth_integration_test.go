@@ -1,7 +1,5 @@
 //go:build integration
 
-// 认证的端到端集成测试（M1a 任务 A3）：经与生产一致的 HTTP 处理链，在真实 PostgreSQL 上验证
-// 首次启动创建超级管理员、登录、刷新轮换、重放检测、登出吊销、账号锁定、登录限流与登录设备管理。
 package test
 
 import (
@@ -31,22 +29,17 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
-// fastArgon 降低 Argon2 开销，只用于测试。
 var fastArgon = auth.Argon2Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
 
 var (
-	db *store.Store
-	// bootstrapLog 是首次组装处理链时的日志输出，用于验证初始密码不进入日志。
-	bootstrapLog bytes.Buffer
-	// initialPasswordFile 是首次启动写入超级管理员初始密码的文件。
+	db                  *store.Store
+	bootstrapLog        bytes.Buffer
 	initialPasswordFile string
 	discard             = slog.New(slog.NewTextHandler(io.Discard, nil))
-	// dbURL 是测试数据库的连接串（超级用户，绕过 RLS；红线测试据此逐表扫描整个数据库）。
-	dbURL string
-	// testLogLevel 是测试处理链的日志级别；红线测试临时调为 Debug。
+	// 超级用户连接串（绕过 RLS），供红线测试全库扫描。
+	dbURL        string
 	testLogLevel = new(slog.LevelVar)
-	// testLogTee 不为 nil 时，测试处理链的日志同时写入它（红线测试收集全部日志）。
-	testLogTee *syncBuffer
+	testLogTee   *syncBuffer
 )
 
 func TestMain(m *testing.M) {
@@ -78,7 +71,7 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer db.Close()
-	// 首次组装：没有超级管理员，应生成初始密码并写入文件（不进入日志）。
+	// 首次组装触发超管初始化，bootstrapLog 供后续启动测试断言。
 	if _, err := app.NewServerHandler(ctx, testConfig(), db, fastArgon, slog.New(slog.NewJSONHandler(&bootstrapLog, nil))); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -97,7 +90,7 @@ func testConfig() *config.Server {
 			NativeRedirectURIs: []string{"opengent://auth/callback"},
 		},
 		Signup: config.Signup{Mode: config.SignupDisabled, RateLimit: 1000},
-		// 没有容量时等待的时间（D-115）：缩短后期望 NO_CAPACITY 的用例不必等默认的 10 分钟。
+		// 缩短默认 10 分钟等待，避免 NO_CAPACITY 用例超时。
 		Lifecycle: config.Lifecycle{ScheduleTimeout: 3 * time.Second},
 		Bootstrap: config.Bootstrap{
 			AdminEmail: "admin@opengent.test", AdminName: "Admin", InitialPasswordFile: initialPasswordFile,
@@ -105,7 +98,6 @@ func testConfig() *config.Server {
 	}
 }
 
-// client 是绑定到一个处理链的测试客户端。
 type client struct {
 	t *testing.T
 	h http.Handler
@@ -134,8 +126,6 @@ func newTestLogger(buf *syncBuffer) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: testLogLevel}))
 }
 
-// checkAuditLogs 断言日志中没有审计遗漏：每个成功的写操作都必须写审计（AGENTS.md §3.6），
-// 审计中间件发现遗漏时记错误日志。
 func checkAuditLogs(t *testing.T, logs *syncBuffer) {
 	t.Helper()
 	if out := logs.String(); strings.Contains(out, "without an audit record") || strings.Contains(out, "record failure audit") {
@@ -143,7 +133,6 @@ func checkAuditLogs(t *testing.T, logs *syncBuffer) {
 	}
 }
 
-// syncBuffer 是并发安全的日志缓冲。
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -178,7 +167,6 @@ func (r response) str(key string) string {
 	return s
 }
 
-// refreshCookie 返回响应中 __Host-og_refresh 的值；没有该 Cookie 时返回空串。
 func (r response) refreshCookie() string {
 	for _, c := range (&http.Response{Header: r.header}).Cookies() {
 		if c.Name == "__Host-og_refresh" {
@@ -254,7 +242,6 @@ func expect(t *testing.T, r response, status int, code string) {
 	}
 }
 
-// createUser 直接写库创建一个本地账号。
 func createUser(t *testing.T, email, password string) string {
 	t.Helper()
 	h, err := auth.NewHasher(fastArgon)
@@ -380,15 +367,15 @@ func TestBootstrapSuperAdminAndForcedPasswordChange(t *testing.T) {
 		}
 		return n
 	}
-	// 其他测试的夹具也会创建超级管理员，因此比较再次组装前后的数量，而不是假定只有一个。
+	// 共享库中其他测试也会建超管，只断言增量而非绝对数量。
 	before := countSuperAdmins()
-	c := newClient(t, nil) // 再次组装不应创建第二个超级管理员。
+	c := newClient(t, nil)
 	if n := countSuperAdmins(); before < 1 || n != before {
 		t.Fatalf("re-assembling created a super admin: before %d, after %d", before, n)
 	}
 
 	initial := initialPassword(t)
-	r := c.login("ADMIN@opengent.test", initial) // 邮箱大小写不敏感
+	r := c.login("ADMIN@opengent.test", initial)
 	expect(t, r, http.StatusOK, "")
 	if r.body["must_change_password"] != true || r.refreshCookie() == "" || r.body["refresh_token"] != nil {
 		t.Fatalf("login response: %v, cookie %q", r.body, r.refreshCookie())
@@ -441,14 +428,12 @@ func TestRefreshRotationAndReuseDetection(t *testing.T) {
 		t.Fatalf("refresh audit leaked token or has wrong attribution: %+v", a)
 	}
 
-	// 宽限期为 0：旧令牌再次出现即视为泄露，整次登录被吊销，新令牌与 Access Token 一并失效。
 	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(first)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(second)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(access)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	if n := auditCount(t, "refreshTokenReuse", familyID, "failure"); n != 1 {
 		t.Fatalf("expected one reuse audit record, got %d", n)
 	}
-	// 第二次请求看到已整体吊销的会话，只记普通拒绝，不能重复制造 reuse 事件。
 	if n := auditCount(t, "refreshToken", familyID, "failure"); n != 1 {
 		t.Fatalf("rejected refresh audits = %d, want 1", n)
 	}
@@ -496,7 +481,6 @@ func TestRejectedRefreshesAreAuditedWithoutTokens(t *testing.T) {
 	}
 }
 
-// sessionIDOf 从 Access Token 中取出会话 ID（不校验签名，只用于断言）。
 func sessionIDOf(t *testing.T, access, wantUser string) string {
 	t.Helper()
 	parts := strings.Split(access, ".")
@@ -527,7 +511,6 @@ func TestRefreshReuseWithinGraceKeepsSession(t *testing.T) {
 	if second == "" || second == first {
 		t.Fatalf("body refresh must return a rotated token: %v", r.body)
 	}
-	// 宽限期内的并发重放：拒绝旧令牌，但不吊销整次登录。
 	expect(t, c.do(http.MethodPost, "/auth/refresh", map[string]any{"refresh_token": first}), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodPost, "/auth/refresh", map[string]any{"refresh_token": second}), http.StatusOK, "")
 }
@@ -544,7 +527,6 @@ func TestLogoutRevokesSession(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(access)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(refresh)), http.StatusUnauthorized, "UNAUTHENTICATED")
-	// 幂等：重复登出、无令牌登出都返回 204。
 	if r := c.do(http.MethodPost, "/auth/logout", nil, cookie(refresh)); r.status != http.StatusNoContent {
 		t.Fatalf("repeated logout: %d", r.status)
 	}
@@ -564,7 +546,6 @@ func TestAccountLockout(t *testing.T) {
 	if r.header.Get("Retry-After") == "" {
 		t.Fatal("locked response must carry Retry-After")
 	}
-	// 锁定期间即使密码正确也拒绝。
 	expect(t, c.login("lock@example.com", "lock-password-12"), http.StatusForbidden, "ACCOUNT_LOCKED")
 	if n := auditCount(t, "login", uid, "failure"); n != 6 {
 		t.Fatalf("expected 6 failed login audit records, got %d", n)
@@ -589,7 +570,6 @@ func TestDisabledAccount(t *testing.T) {
 		t.Fatalf("disabled refresh audit = %+v", a)
 	}
 	expect(t, c.login("disabled@example.com", "disabled-password"), http.StatusForbidden, "ACCOUNT_DISABLED")
-	// 密码错误时不暴露账号已停用。
 	expect(t, c.login("disabled@example.com", "wrong-password"), http.StatusUnauthorized, "INVALID_CREDENTIALS")
 }
 
@@ -606,7 +586,6 @@ func TestLoginRateLimitPerIP(t *testing.T) {
 	expect(t, c.login("nobody@example.com", "x", fromIP("198.51.100.2")), http.StatusUnauthorized, "INVALID_CREDENTIALS")
 }
 
-// 修改密码的旧密码校验也是一次 Argon2 计算：锁定期间不校验直接拒绝，并按用户限流。
 func TestChangePasswordLockoutAndRateLimit(t *testing.T) {
 	c := newClient(t, nil)
 	uid := createUser(t, "change-lock@example.com", "change-password-12")
@@ -619,7 +598,6 @@ func TestChangePasswordLockoutAndRateLimit(t *testing.T) {
 	for range 5 {
 		expect(t, change("wrong-password"), http.StatusBadRequest, "INVALID_CURRENT_PASSWORD")
 	}
-	// 第 5 次错误触发锁定：之后即使旧密码正确也拒绝，且不再计入失败。
 	r := change("change-password-12")
 	expect(t, r, http.StatusForbidden, "ACCOUNT_LOCKED")
 	if r.header.Get("Retry-After") == "" {
@@ -649,7 +627,6 @@ func TestChangePasswordLockoutAndRateLimit(t *testing.T) {
 		expect(t, limited.do(http.MethodPut, "/me/password", map[string]any{"current_password": "wrong-password", "new_password": "another-password-12"},
 			bearer(access), fromIP("198.51.100.30")), http.StatusBadRequest, "INVALID_CURRENT_PASSWORD")
 	}
-	// 按用户计数：换一个来源 IP 仍被限流，且限流与幂等重放都不继续刷写审计表。
 	r = limited.do(http.MethodPut, "/me/password", map[string]any{"current_password": "wrong-password", "new_password": "another-password-12"},
 		bearer(access), fromIP("198.51.100.31"), idempotencyKey("rate-limit-idem"))
 	expect(t, r, http.StatusTooManyRequests, "RATE_LIMITED")
@@ -690,7 +667,6 @@ func TestAnonymousRefreshFailuresAreRateLimitedPerIP(t *testing.T) {
 	if n := auditCount(t, "refreshToken", "", "failure"); n != before+3 {
 		t.Fatalf("anonymous refresh audits = %d, want %d", n, before+3)
 	}
-	// 有效令牌不受同一 IP 的失败额度影响。
 	createUser(t, "refresh-limit@example.com", "refresh-limit-password")
 	login := c.login("refresh-limit@example.com", "refresh-limit-password", fromIP("198.51.100.8"))
 	expect(t, login, http.StatusOK, "")
@@ -736,7 +712,6 @@ func TestSessionManagement(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(accessB)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(accessA)), http.StatusOK, "")
 
-	// 他人的会话：返回 404，不能注销。
 	createUser(t, "intruder@example.com", "intruder-password")
 	intruder := c.login("intruder@example.com", "intruder-password").str("access_token")
 	sid := sessionIDOf(t, accessA, mustUserID(t, c, accessA))

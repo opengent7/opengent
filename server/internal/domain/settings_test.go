@@ -45,11 +45,11 @@ func TestSecurityPolicy(t *testing.T) {
 			InstanceModelGateway: true, AllowModelVirtualKeys: true, ModelVirtualKeyMaxTTLDays: 30,
 		},
 	} {
-		want.RuntimeSwitches = DefaultRuntimeSwitches()   // 缺少的开关取默认值（policy_switches_test.go）
-		want.SandboxSwitches = DefaultSandboxSwitches()   // sandbox_switches_test.go
-		want.ModelKeySwitches = DefaultModelKeySwitches() // model_gateway_switches_test.go
+		want.RuntimeSwitches = DefaultRuntimeSwitches()
+		want.SandboxSwitches = DefaultSandboxSwitches()
+		want.ModelKeySwitches = DefaultModelKeySwitches()
 		want.ModelContinuationSwitches = DefaultModelContinuationSwitches()
-		want.ModelRestartSwitches = DefaultModelRestartSwitches() // model_gateway_restart_test.go
+		want.ModelRestartSwitches = DefaultModelRestartSwitches()
 		got, err := ParseSecurityPolicy([]byte(raw))
 		if err != nil || got != want {
 			t.Errorf("ParseSecurityPolicy(%q) = %+v, %v", raw, got, err)
@@ -84,8 +84,6 @@ func TestPreferences(t *testing.T) {
 	}
 }
 
-// TestInstanceModelSourceFor 覆盖实例模型来源（M6 L、D-123）：策略默认开启（只走模型网关），部署与 Runtime
-// 都就绪才走网关，否则不下发模型（不回退到模型供应商）；策略显式关闭时回退到单连接模型供应商。
 func TestInstanceModelSourceFor(t *testing.T) {
 	if !DefaultSecurityPolicy().InstanceModelGateway {
 		t.Fatal("instance_model_gateway must default to on")
@@ -117,7 +115,7 @@ func TestInstanceModelSourceFor(t *testing.T) {
 
 func TestCapabilitiesManagedOnly(t *testing.T) {
 	for raw, want := range map[string]bool{
-		"":                                    false, // 默认允许成员条目
+		"":                                    false,
 		"{}":                                  false,
 		`{"allow_member_capabilities":true}`:  false,
 		`{"allow_member_capabilities":false}`: true,

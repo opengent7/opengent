@@ -223,7 +223,6 @@ func TestProviderLifecycle(t *testing.T) {
 	if chowned[0] != 200000 || host.count("useradd") != 4 {
 		t.Fatalf("chown %v, useradd %d", chowned, host.count("useradd"))
 	}
-	// 运行中再次 Ensure 不重启；停止后再次 Ensure 启动。
 	starts := host.count("systemctl start")
 	if err := p.Ensure(ctx, spec); err != nil || host.count("systemctl start") != starts {
 		t.Fatalf("ensure on a running instance must not restart: %v", err)
@@ -241,7 +240,6 @@ func TestProviderLifecycle(t *testing.T) {
 	if err != nil || n != 2 || cpu != 2000 || mem != 2<<30 {
 		t.Fatalf("usage %d %d %d %v", cpu, mem, n, err)
 	}
-	// 分配持久化：重新创建 Provider 后保持槽位。
 	o.NetNS, o.Egress = nsf, eg
 	p2, err := New(o)
 	if err != nil {
@@ -250,7 +248,6 @@ func TestProviderLifecycle(t *testing.T) {
 	if list, _ := p2.List(ctx); len(list) != 2 {
 		t.Fatalf("list after reload: %v", list)
 	}
-	// 删除：单元、目录、用户与分配都移除，槽位可以复用。
 	if err := p2.Delete(ctx, "ins_01AAA", false); err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +291,6 @@ func TestEnsureRejectsAccountsOutsideRootfs(t *testing.T) {
 			if err := os.Symlink(outside, filepath.Join(rootfs, "etc", account)); err != nil {
 				t.Fatal(err)
 			}
-			// 叶子符号链接作为挂载点可以保留，但不能用于读取宿主机内容。
 			if err := ensureMountPoints(rootfs); err != nil {
 				t.Fatal(err)
 			}

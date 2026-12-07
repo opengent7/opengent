@@ -1,13 +1,6 @@
-// Package meter 是模型网关中唯一读取正文元数据的地方（D-076）：在内存中读取固定白名单——请求的 `model`、`stream`
-// （Responses 请求另有 `previous_response_id`、`store` 与 `conversation` 是否存在，D-085）；
-// 响应（含流式事件）的 `id`、`model`、`usage` 中的各 Token 计数、`stop_reason` / `finish_reason`——只用于路由与用量
-// 统计。其余请求与响应内容不进入任何返回值、日志或错误；白名单的增减需要追加决策。
-//
 // 来源：yetone/magpie@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。本文件的 Usage / add / promptCount 取自
 // internal/gateway/ir.go，aUsage / aCacheCreation 取自 anthropic.go，cUsage 取自 chat.go，rUsage 取自 responses.go，
-// upstreamStop 取自 upstream.go。OpenGent 改动：Usage 删掉 Upstream（OpenRouter 的 provider 字段）、RequestID
-// （Host 从响应头取）与 ErrType（上游 error.type）；upstreamStop 不再读取 Responses 的 status / incomplete_details；
-// 合入 df26923a1（promptCount 避免多 chunk 重复计缓存）、cbc9dd7f0（num_cached_tokens）与 ab60a229c（顶层 reasoning_tokens）。
+// upstreamStop 取自 upstream.go（移除 Upstream / RequestID / ErrType 与 Responses status 字段）。
 package meter
 
 import (
@@ -15,30 +8,18 @@ import (
 	"encoding/json"
 )
 
-// Usage 是一次回复报告的用量，只有 D-076 白名单内的值。
 type Usage struct {
 	Input      int `json:"input"`
 	Output     int `json:"output"`
 	CacheRead  int `json:"cache_read"`
 	CacheWrite int `json:"cache_write"`
-	// CacheWrite1h is how many of the CacheWrite tokens were written to
-	// be kept for an hour, which Anthropic bills at 2× input where a
-	// 5-minute write is 1.25×, when its usage says so (cache_creation's
-	// ephemeral_1h_input_tokens)
-	CacheWrite1h int `json:"cache_write_1h,omitempty"`
-	Reasoning    int `json:"reasoning"`
-	// WebSearchRequests is the count of upstream provider-native server-side web search
-	// requests (usage.server_tool_use.web_search_requests, D-076 / D-122).
-	WebSearchRequests int `json:"web_search_requests,omitempty"`
-	// Served: the model the vendor's reply says answered, when it named
-	// one — which may not be the one it was asked for
-	Served string `json:"served,omitempty"`
-	// ResponseID is the response's own id (message / chat completion / response id).
-	ResponseID string `json:"response_id,omitempty"`
-	// Stop is why the upstream said its reply ended, in its own words
-	// (stop_reason, finish_reason): "" when it said none, as a stream that
-	// just stops does (upstreamStop)
-	Stop string `json:"stop,omitempty"`
+	// Subset of CacheWrite billed at Anthropic's 1h tier (2x vs 1.25x for 5m); do not add on top of CacheWrite.
+	CacheWrite1h      int    `json:"cache_write_1h,omitempty"`
+	Reasoning         int    `json:"reasoning"`
+	WebSearchRequests int    `json:"web_search_requests,omitempty"`
+	Served            string `json:"served,omitempty"`
+	ResponseID        string `json:"response_id,omitempty"`
+	Stop              string `json:"stop,omitempty"`
 }
 
 func (u *Usage) add(v Usage) {
@@ -74,8 +55,6 @@ func (u *Usage) add(v Usage) {
 	}
 }
 
-// Accumulate sums token and web-search counts from another upstream call (e.g. a bounded
-// stream-interruption continuation round, D-122) into u while preserving latest metadata.
 func (u *Usage) Accumulate(v Usage) {
 	u.Input += v.Input
 	u.Output += v.Output
@@ -95,17 +74,13 @@ func (u *Usage) Accumulate(v Usage) {
 	}
 }
 
-// aUsage is Anthropic Messages' usage block.
 type aUsage struct {
-	InputTokens              int `json:"input_tokens"`
-	OutputTokens             int `json:"output_tokens"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-	// CacheCreation splits the cache writes by how long they are kept,
-	// which Anthropic bills apart: 1.25× input for 5 minutes, 2× for an
-	// hour
-	CacheCreation *aCacheCreation `json:"cache_creation,omitempty"`
-	ServerToolUse *serverToolUse  `json:"server_tool_use,omitempty"`
+	InputTokens              int             `json:"input_tokens"`
+	OutputTokens             int             `json:"output_tokens"`
+	CacheReadInputTokens     int             `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int             `json:"cache_creation_input_tokens"`
+	CacheCreation            *aCacheCreation `json:"cache_creation,omitempty"`
+	ServerToolUse            *serverToolUse  `json:"server_tool_use,omitempty"`
 }
 
 type serverToolUse struct {
@@ -129,35 +104,29 @@ func (u aUsage) usage() Usage {
 	return out
 }
 
-// cUsage is OpenAI Chat Completions' usage block, with the cache counts
-// other vendors and relays give under their own names.
 type cUsage struct {
 	PromptTokens        int `json:"prompt_tokens"`
 	CompletionTokens    int `json:"completion_tokens"`
 	TotalTokens         int `json:"total_tokens"`
 	PromptTokensDetails *struct {
 		CachedTokens     int `json:"cached_tokens"`
-		CacheWriteTokens int `json:"cache_write_tokens"` // OpenRouter's
+		CacheWriteTokens int `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details,omitempty"`
 	CompletionTokensDetails *struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details,omitempty"`
-	// what others say was read from their cache, when prompt_tokens_details
-	// doesn't: DeepSeek's hits, Moonshot's cached_tokens, Mistral's
-	// num_cached_tokens, and Anthropic's own names from relays in front of Claude
+	// Vendor cache-read aliases: DeepSeek, Moonshot, Mistral, and Claude relays.
 	PromptCacheHitTokens     int `json:"prompt_cache_hit_tokens"`
 	CachedTokens             int `json:"cached_tokens"`
 	NumCachedTokens          int `json:"num_cached_tokens"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-	// top-level reasoning_tokens sent by some relays/providers (ab60a229c)
+	// Top-level reasoning_tokens sent by some relays.
 	ReasoningTokens int            `json:"reasoning_tokens"`
 	ServerToolUse   *serverToolUse `json:"server_tool_use,omitempty"`
 }
 
-// promptCount is a stream's prompt as one count, for a wire whose prompt
-// count takes in what was read from the cache and written to it (Chat's
-// prompt_tokens), when its chunks count it more than once (df26923a1).
+// Deduplicates Chat streams whose chunks repeat prompt_tokens (which includes cached tokens).
 type promptCount struct{ prompt, read, write int }
 
 func (p *promptCount) fit(u Usage, prompt int) Usage {
@@ -190,11 +159,10 @@ func (u cUsage) counted() (Usage, bool) {
 			out.CacheRead = n
 		}
 	}
-	whole := true // prompt_tokens counts what was cached too, as OpenAI's does
+	whole := true
 	if out.CacheRead == 0 && out.CacheWrite == 0 {
 		out.CacheRead, out.CacheWrite = u.CacheReadInputTokens, u.CacheCreationInputTokens
-		// Anthropic's names, and less than they come to: counted as
-		// Anthropic counts, only what was neither read nor written
+		// Relays forwarding Anthropic fields exclude cached tokens from prompt_tokens when prompt_tokens < cache_read+cache_write.
 		whole = u.PromptTokens >= out.CacheRead+out.CacheWrite
 	}
 	out.Input = u.PromptTokens
@@ -221,14 +189,12 @@ func (u cUsage) streamed(p *promptCount) Usage {
 	return p.fit(out, u.PromptTokens)
 }
 
-// rUsage is OpenAI Responses' usage block.
 type rUsage struct {
 	InputTokens        int `json:"input_tokens"`
 	OutputTokens       int `json:"output_tokens"`
 	TotalTokens        int `json:"total_tokens"`
 	InputTokensDetails struct {
-		CachedTokens int `json:"cached_tokens"`
-		// what was written to the cache, which Codex reads too (#589)
+		CachedTokens     int `json:"cached_tokens"`
 		CacheWriteTokens int `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
 	OutputTokensDetails struct {
@@ -237,8 +203,7 @@ type rUsage struct {
 	ServerToolUse *serverToolUse `json:"server_tool_use,omitempty"`
 }
 
-// usage: input_tokens is the whole prompt, what was read from the cache and
-// what was written to it among it.
+// Responses input_tokens includes both cache_read and cache_write.
 func (u rUsage) usage() Usage {
 	d := u.InputTokensDetails
 	out := Usage{
@@ -251,10 +216,7 @@ func (u rUsage) usage() Usage {
 	return out
 }
 
-// upstreamStop is why an upstream said its reply ended: Anthropic's
-// stop_reason (top level or in message_delta's delta) or a Chat choice's
-// finish_reason. OpenGent: Responses' status / incomplete_details are not
-// in the D-076 allow-list and are not read.
+// Intentionally ignores Responses status/incomplete_details (outside metadata allow-list).
 func upstreamStop(b []byte) string {
 	if !bytes.Contains(b, []byte(`stop_reason"`)) && !bytes.Contains(b, []byte(`finish_reason"`)) {
 		return ""

@@ -31,15 +31,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// bootstrapToken 是测试用的一次性引导令牌；它不能出现在 AgentInstance 中。
 const bootstrapToken = "ogit_bootstrap-token-must-stay-in-the-secret" //nolint:gosec // test fixture, not a credential
 
 func bootstrapEnv() map[string]string {
 	return map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": bootstrapToken}
 }
 
-// fakeCluster 是支持 server-side apply 与状态子资源的 fake 客户端；forbidSecrets 时写入 Secret 返回 403（模拟模式 B 隧道组件的
-// RBAC）。
 func fakeCluster(t *testing.T, forbidSecrets bool, objs ...client.Object) client.Client {
 	t.Helper()
 	s := runtime.NewScheme()
@@ -49,7 +46,7 @@ func fakeCluster(t *testing.T, forbidSecrets bool, objs ...client.Object) client
 	if err := v1alpha1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	// fake 客户端不能对 NetworkPolicy 做 server-side apply（与 fakeBuildClient 相同的处理）：改为创建。
+	// fake client 不支持 NetworkPolicy 的 server-side apply，改为 Create。
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(&v1alpha1.AgentInstance{}).
 		WithInterceptorFuncs(interceptor.Funcs{Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
 			if u, ok := obj.(interface{ UnstructuredContent() map[string]any }); ok && u.UnstructuredContent()["kind"] == "NetworkPolicy" {
@@ -70,7 +67,6 @@ func fakeCluster(t *testing.T, forbidSecrets bool, objs ...client.Object) client
 	return c
 }
 
-// withoutSecrets 以另一身份访问同一个 fake 集群：写入 Secret 返回 403（模式 B 隧道组件的 RBAC）。
 func withoutSecrets(c client.WithWatch) client.Client {
 	return interceptor.NewClient(c, interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
@@ -120,7 +116,6 @@ func getBootstrapSecret(t *testing.T, c client.Client) (*corev1.Secret, error) {
 	return sec, c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, sec)
 }
 
-// assertNoToken 序列化整个 AgentInstance（spec、status、metadata 含 managedFields），断言其中没有引导令牌。
 func assertNoToken(t *testing.T, ai *v1alpha1.AgentInstance) {
 	t.Helper()
 	raw, err := json.Marshal(ai)
@@ -186,9 +181,6 @@ func keys(m map[string][]byte) []string {
 	return out
 }
 
-// TestEnsureKeepsTheBootstrapTokenOutOfTheAgentInstance（待确认第 199 项回归）：模式 A 的 Operator 把引导变量写进引导
-// Secret，AgentInstance 只带 Secret 名称；调和后 Pod 以 envFrom 引用 Secret，Secret 归 AgentInstance 所有，任何一步都不把
-// 令牌写进 AgentInstance。
 func TestEnsureKeepsTheBootstrapTokenOutOfTheAgentInstance(t *testing.T) {
 	c := fakeCluster(t, false)
 	spec := ensureSpec("", false)
@@ -212,7 +204,6 @@ func TestEnsureKeepsTheBootstrapTokenOutOfTheAgentInstance(t *testing.T) {
 	assertPodUsesTheSecret(t, c)
 	assertOwnedSecretWithToken(t, c)
 
-	// 下一次启动换新令牌：Secret 更新，AgentInstance 仍不带令牌。
 	spec.AttemptID, spec.Env = "op_2.1", map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": bootstrapToken + "-2"}
 	if _, err := NewCluster(c).Ensure(context.Background(), spec); err != nil {
 		t.Fatal(err)
@@ -223,8 +214,6 @@ func TestEnsureKeepsTheBootstrapTokenOutOfTheAgentInstance(t *testing.T) {
 	assertNoToken(t, getInstance(t, c))
 }
 
-// TestEnsureWithoutEnvLeavesTheSecretToTheControlPlane：模式 B 的控制面已直接写入 Secret、Ensure 不带引导变量时，隧道组件
-// 不写 Secret（它没有这个权限），只在 AgentInstance 中引用它。
 func TestEnsureWithoutEnvLeavesTheSecretToTheControlPlane(t *testing.T) {
 	c := fakeCluster(t, true)
 	if _, err := NewCluster(c).Ensure(context.Background(), ensureSpec("", false)); err != nil {
@@ -239,8 +228,6 @@ func TestEnsureWithoutEnvLeavesTheSecretToTheControlPlane(t *testing.T) {
 	}
 }
 
-// TestEnsureFallsBackToBootstrapEnvWhenSecretsAreForbidden（兼容一个版本）：旧控制面仍把引导变量随 Ensure 下发给模式 B 的
-// 新隧道组件时，隧道组件退回旧做法写进 spec.bootstrapEnv；新调和器随即把它移入 Secret 并从 AgentInstance 中清除。
 func TestEnsureFallsBackToBootstrapEnvWhenSecretsAreForbidden(t *testing.T) {
 	reconciler := fakeCluster(t, false).(client.WithWatch)
 	spec := ensureSpec("", false)
@@ -252,15 +239,12 @@ func TestEnsureFallsBackToBootstrapEnvWhenSecretsAreForbidden(t *testing.T) {
 	if ai.Spec.BootstrapEnv["OPENGENT_TUNNEL_TOKEN"] != bootstrapToken {
 		t.Fatalf("fallback spec: %+v", ai.Spec)
 	}
-	// 调和器（模式 B 的控制面）有写入 Secret 的权限。
 	reconcileInstance(t, reconciler)
 	assertNoToken(t, getInstance(t, reconciler))
 	assertOwnedSecretWithToken(t, reconciler)
 	assertPodUsesTheSecret(t, reconciler)
 }
 
-// TestReconcilerMovesLegacyBootstrapEnvIntoTheSecret：旧版本写入的 AgentInstance 带 spec.bootstrapEnv（含令牌）；新调和器把
-// 它写进引导 Secret 并从 AgentInstance 中清除，Pod 照常引用 Secret。
 func TestReconcilerMovesLegacyBootstrapEnvIntoTheSecret(t *testing.T) {
 	ns, _ := NamespaceName(tenant, project)
 	name, _ := InstanceName(instance)
@@ -281,12 +265,10 @@ func TestReconcilerMovesLegacyBootstrapEnvIntoTheSecret(t *testing.T) {
 	}
 	assertOwnedSecretWithToken(t, c)
 	assertPodUsesTheSecret(t, c)
-	// 再次调和走新路径（只补属主引用），不改动 Secret 内容。
 	reconcileInstance(t, c)
 	assertOwnedSecretWithToken(t, c)
 }
 
-// TestReconcilerToleratesAMissingBootstrapSecret：引导 Secret 不存在时调和照常进行（Pod 以配置错误失败并回报）。
 func TestReconcilerToleratesAMissingBootstrapSecret(t *testing.T) {
 	c := fakeCluster(t, true)
 	if _, err := NewCluster(c).Ensure(context.Background(), ensureSpec("", false)); err != nil {
@@ -296,14 +278,13 @@ func TestReconcilerToleratesAMissingBootstrapSecret(t *testing.T) {
 	assertPodUsesTheSecret(t, c)
 }
 
-// TestRenderRejectsAForeignBootstrapSecret：AgentInstance 只能引用自己的引导 Secret，不能借它把同命名空间的其他 Secret 注入实例。
 func TestRenderRejectsAForeignBootstrapSecret(t *testing.T) {
 	ai := sample()
 	ai.Spec.BootstrapSecretName = RegistrySecretName
 	if _, err := RenderInstance(ai); err == nil {
 		t.Fatal("a foreign bootstrap secret must be rejected")
 	}
-	ai.Spec.BootstrapSecretName = "" // CRD 早于该字段时被裁剪：使用约定的名字
+	ai.Spec.BootstrapSecretName = ""
 	out, err := RenderInstance(ai)
 	if err != nil {
 		t.Fatal(err)
@@ -328,8 +309,6 @@ func (r *recordingNodes) Dial(context.Context, provider.Instance, uint32) (net.C
 }
 func (r *recordingNodes) Capabilities() provider.Capabilities { return provider.Capabilities{} }
 
-// TestAPIBootstrapWritesTheSecretBeforeEnsure：模式 B 的控制面先以平台凭据写入引导 Secret，经隧道下发的 Ensure 不再带引导
-// 变量（令牌不经过隧道组件）；其他目标原样转发；取不到集群客户端时不下发。
 func TestAPIBootstrapWritesTheSecretBeforeEnsure(t *testing.T) {
 	ctx := context.Background()
 	req := provider.EnsureRequest{
@@ -358,7 +337,6 @@ func TestAPIBootstrapWritesTheSecretBeforeEnsure(t *testing.T) {
 		t.Fatal("the caller's request must not be modified")
 	}
 
-	// 其他目标（模式 A、Docker、SSH）：原样转发。
 	other := req
 	other.Instance.TargetID = "tgt_agent"
 	if err := p.Ensure(ctx, other); err != nil {
@@ -368,7 +346,6 @@ func TestAPIBootstrapWritesTheSecretBeforeEnsure(t *testing.T) {
 		t.Fatal("ensure for other targets must keep the env")
 	}
 
-	// 取不到客户端（凭据无法解密等）：报错，不下发。
 	failing := &APIBootstrap{NodeProvider: nodes, Client: func(context.Context, string, string) (client.Client, error) {
 		return nil, errors.New("decrypt failed")
 	}}
@@ -377,9 +354,6 @@ func TestAPIBootstrapWritesTheSecretBeforeEnsure(t *testing.T) {
 	}
 }
 
-// TestEnsureWorksWithACRDThatPredatesTheSecretReference：集群中的 CRD 早于 bootstrapSecretName（Operator Chart 升级不更新
-// crds/）时，默认字段校验下 API Server 裁剪未知字段并接受 Create / Merge Patch，严格字段校验拒绝时 Ensure 清空该字段重试；
-// 两种情形下调和器均按约定的名字引用 Secret。
 func TestEnsureWorksWithACRDThatPredatesTheSecretReference(t *testing.T) {
 	t.Run("default API server silently prunes unknown bootstrapSecretName", func(t *testing.T) {
 		base := fakeCluster(t, false).(client.WithWatch)
@@ -396,7 +370,6 @@ func TestEnsureWorksWithACRDThatPredatesTheSecretReference(t *testing.T) {
 					return err
 				}
 				if ai, ok := obj.(*v1alpha1.AgentInstance); ok && ai.Spec.BootstrapSecretName != "" {
-					// 模拟默认字段校验下未知字段在服务端落盘时被裁剪。
 					withBlank := ai.DeepCopy()
 					withBlank.Spec.BootstrapSecretName = ""
 					if uerr := c.Update(ctx, withBlank); uerr != nil {
@@ -661,8 +634,6 @@ func (n *tunnelForwardingNodes) Ensure(ctx context.Context, req provider.EnsureR
 }
 
 func TestAPIBootstrapEnsureWithProductionClientSchemeOnRealRESTServer(t *testing.T) {
-	// 使用与生产 TargetService.K8sAPIClient 完全一致的 ClientScheme() + controller-runtime client.New 构造客户端，
-	// 调用 APIBootstrap.Ensure(op_1.1) 必须能正常读取 AgentInstance、写入引导 Secret 并向隧道下发 1 次不带 Env 的 Ensure。
 	nsName, _ := NamespaceName(tenant, project)
 	instName, _ := InstanceName(instance)
 	secName, _ := BootstrapSecretName(instance)
@@ -751,8 +722,6 @@ func TestAPIBootstrapEnsureWithProductionClientSchemeOnRealRESTServer(t *testing
 }
 
 func TestStaleReconcilerWithLegacyBootstrapEnvCannotOverwriteNewerSecretOrCR(t *testing.T) {
-	// 调和器先从缓存读到带 spec.bootstrapEnv 的旧尝试 op_x.1，暂停期间同一操作的 op_x.2 或下一次操作的 op_y.1
-	// 已写入引导 Secret 与 CR，随后旧调和恢复执行：Secret 注解与凭据、实时 CR 均必须保持最新尝试 / two，不能退回 op_x.1 / one。
 	ctx := context.Background()
 	ns, _ := NamespaceName(tenant, project)
 	name, _ := InstanceName(instance)

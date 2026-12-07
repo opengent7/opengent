@@ -82,16 +82,11 @@ export function rememberPrev(nextToken: string, cursor: string | undefined, scop
   writeMap(map);
 }
 
-/** 当前列表与筛选条件下 cursor 的上一页；没有记录或记录指向自身时为第一页（undefined）。 */
 export function prevOf(cursor: string, scope?: unknown): string | undefined {
   const prev = readMap()[entryKey(cursor, scope)];
   return prev === undefined || prev === FIRST_PAGE || prev === cursor ? undefined : prev;
 }
 
-/**
- * 游标分页状态：当前页的 page_token 由页面放在 URL search params 中（可分享）。“上一页”关系按“列表路径 + 筛选参数 + 页 token”
- * 记在 sessionStorage 中，切换筛选条件不会覆盖同一页边界 token 在另一筛选视图下的上一页记录；直接打开别人分享的链接时回到第一页。
- */
 export function useCursorPage(
   cursor: string | undefined,
   setCursor: (cursor: string | undefined) => void,

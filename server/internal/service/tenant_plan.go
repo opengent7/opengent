@@ -14,7 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SelfServicePlans 返回租户管理员可以自选的套餐（需求文档 §6.8.4 多套餐与自助升级，P1；M5 T4）。
 func (s *TenantService) SelfServicePlans(ctx context.Context) ([]PlanView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -34,7 +33,6 @@ func (s *TenantService) SelfServicePlans(ctx context.Context) ([]PlanView, error
 	return newPlanViews(rows)
 }
 
-// ChangePlan 由租户管理员把当前租户切换到一个自助套餐；超级管理员设置的配额覆盖保持不变。不涉及计费。
 func (s *TenantService) ChangePlan(ctx context.Context, planID string) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

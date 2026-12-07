@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// GetTenantSSO 返回租户 OIDC 配置。
 func (a *API) GetTenantSSO(ctx context.Context, _ gen.GetTenantSSORequestObject) (gen.GetTenantSSOResponseObject, error) {
 	c, err := a.SSO.Get(ctx)
 	if err != nil {
@@ -20,7 +19,6 @@ func (a *API) GetTenantSSO(ctx context.Context, _ gen.GetTenantSSORequestObject)
 	return gen.GetTenantSSO200JSONResponse(ssoDTO(c)), nil
 }
 
-// PutTenantSSO 保存租户 OIDC 配置。
 func (a *API) PutTenantSSO(ctx context.Context, req gen.PutTenantSSORequestObject) (gen.PutTenantSSOResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -46,7 +44,6 @@ func (a *API) PutTenantSSO(ctx context.Context, req gen.PutTenantSSORequestObjec
 	return gen.PutTenantSSO200JSONResponse(ssoDTO(c)), nil
 }
 
-// TestTenantSSO 测试租户 OIDC。
 func (a *API) TestTenantSSO(ctx context.Context, _ gen.TestTenantSSORequestObject) (gen.TestTenantSSOResponseObject, error) {
 	r, err := a.SSO.Test(ctx)
 	if err != nil {
@@ -62,7 +59,6 @@ func (a *API) TestTenantSSO(ctx context.Context, _ gen.TestTenantSSORequestObjec
 	return resp, nil
 }
 
-// OidcAuthorize 发起 SSO 登录：跳转到身份提供方，失败时跳转回登录页。User-Agent 原样交给 service 选择登录入口。
 func (a *API) OidcAuthorize(ctx context.Context, req gen.OidcAuthorizeRequestObject) (gen.OidcAuthorizeResponseObject, error) {
 	target, err := a.SSO.Authorize(ctx, req.TenantSlug, deref(req.Params.ReturnTo), clientinfo.From(ctx).UserAgent)
 	if err != nil {
@@ -71,7 +67,6 @@ func (a *API) OidcAuthorize(ctx context.Context, req gen.OidcAuthorizeRequestObj
 	return gen.OidcAuthorize302Response{Headers: gen.OidcAuthorize302ResponseHeaders{Location: target}}, nil
 }
 
-// OidcCallback 完成 SSO 登录：下发 Refresh Token Cookie 并跳转回客户端。
 func (a *API) OidcCallback(ctx context.Context, req gen.OidcCallbackRequestObject) (gen.OidcCallbackResponseObject, error) {
 	p := req.Params
 	code := deref(p.Code)
@@ -88,7 +83,7 @@ func (a *API) OidcCallback(ctx context.Context, req gen.OidcCallbackRequestObjec
 	}}, nil
 }
 
-// ssoErrorURL 返回带失败原因的登录页地址；原因只取预定义的枚举值，不包含内部错误细节。
+// 仅传预定义错误枚举，不向跳转 URL 泄露内部错误细节。
 func (a *API) ssoErrorURL(err error) string {
 	reason := "internal"
 	var se *service.SSOError
@@ -116,7 +111,6 @@ func ssoDTO(c *service.SSOConfig) gen.SSOConfig {
 	return out
 }
 
-// GetOIDCVerificationInfo 返回确认页面所需的租户信息，不消费令牌。
 func (a *API) GetOIDCVerificationInfo(
 	ctx context.Context,
 	req gen.GetOIDCVerificationInfoRequestObject,
@@ -131,7 +125,6 @@ func (a *API) GetOIDCVerificationInfo(
 	return gen.GetOIDCVerificationInfo200JSONResponse{TenantName: info.TenantName}, nil
 }
 
-// VerifyOIDCEmail 确认独立邮件中的令牌后签发登录会话。
 func (a *API) VerifyOIDCEmail(ctx context.Context, req gen.VerifyOIDCEmailRequestObject) (gen.VerifyOIDCEmailResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

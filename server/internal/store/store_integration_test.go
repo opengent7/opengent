@@ -31,8 +31,6 @@ func testPostgresImage() string {
 	return "postgres:18-alpine"
 }
 
-// startPostgres 启动临时 PostgreSQL，执行迁移，并以应用角色打开 Store。
-// 容器默认用户是超级用户（会绕过 RLS），因此必须切换到 opengent_app 才能验证 RLS。
 func startPostgres(t *testing.T) (*Store, string) {
 	t.Helper()
 	ctx := context.Background()
@@ -103,8 +101,6 @@ func TestWithTxCommitAndRollback(t *testing.T) {
 	}
 }
 
-// seed 在平台作用域内创建两个租户、一个跨两个租户的用户，以及每个租户一个项目。租户与项目用只列出必需列的 SQL 插入
-// （不用 sqlc 的 RETURNING *），迁移测试在较早的版本上调用时不受之后新增列的影响。
 func seed(t *testing.T, s *Store) (tenantA, tenantB, user string) {
 	t.Helper()
 	ctx := context.Background()
@@ -157,14 +153,12 @@ func TestRLSTenantIsolation(t *testing.T) {
 	if n := count(Scope{TenantID: tenantA}, tenantA); n != 1 {
 		t.Fatalf("tenant A scope: expected 1 project, got %d", n)
 	}
-	// 即使查询参数指向租户 B，租户 A 作用域下也读不到（RLS 兜底）。
 	if n := count(Scope{TenantID: tenantA}, tenantB); n != 0 {
 		t.Fatalf("tenant A scope reading tenant B: expected 0, got %d", n)
 	}
 	if n := count(Scope{Platform: true}, tenantB); n != 1 {
 		t.Fatalf("platform scope: expected 1 project, got %d", n)
 	}
-	// 租户 A 作用域下不能向租户 B 写入。
 	err := s.WithTenant(ctx, tenantA, "", func(q *sqlc.Queries) error {
 		_, err := q.CreateProject(ctx, sqlc.CreateProjectParams{ID: ids.New(ids.Project), TenantID: tenantB, Name: "x", Slug: "x"})
 		return err
@@ -213,8 +207,6 @@ func TestRLSUserScopeCannotWriteTenantsOrMemberships(t *testing.T) {
 	ctx := context.Background()
 	tenantA, tenantB, user := seed(t, s)
 
-	// /me needs a user-only scope to read all of the caller's memberships, but that
-	// broad read scope must not allow the caller to promote themselves or rename a tenant.
 	err := s.WithScope(ctx, Scope{UserID: user}, func(q *sqlc.Queries) error {
 		if err := q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{
 			TenantID: tenantA, UserID: user, Role: "tenant_admin", Status: "active",
@@ -263,7 +255,6 @@ func TestRLSUserScopeCannotWriteTenantsOrMemberships(t *testing.T) {
 		t.Fatalf("verify rejected user writes: %v", err)
 	}
 
-	// Legitimate tenant-scoped writes remain available.
 	if err := s.WithScope(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries) error {
 		if _, err := q.UpdateTenant(ctx, sqlc.UpdateTenantParams{
 			ID: tenantA, Name: pgtype.Text{String: "tenant-a-updated", Valid: true},
@@ -296,7 +287,6 @@ func TestRLSUserScopeCannotWriteTenantsOrMemberships(t *testing.T) {
 		t.Fatalf("verify tenant-scoped writes: %v", err)
 	}
 
-	// Platform scope can still create tenants.
 	if err := s.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
 		_, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
 			ID: insertedTenant, Name: "platform-created", Slug: "platform-created", PlanID: "pln_default",
@@ -328,7 +318,6 @@ func TestAuditLogsAreAppendOnly(t *testing.T) {
 	}
 }
 
-// 品牌素材公开读取，但写入受作用域限制：租户作用域不能为其他租户或平台写入素材。
 func TestRLSBrandAssets(t *testing.T) {
 	s, _ := startPostgres(t)
 	ctx := context.Background()
@@ -363,7 +352,6 @@ func TestRLSBrandAssets(t *testing.T) {
 	if _, err := insert(Scope{Platform: true}, ""); err != nil {
 		t.Fatalf("platform insert: %v", err)
 	}
-	// 读取不受作用域限制（素材公开）。
 	if err := s.WithScope(ctx, Scope{TenantID: tenantB}, func(q *sqlc.Queries) error {
 		_, err := q.GetBrandAsset(ctx, own)
 		return err
@@ -372,7 +360,6 @@ func TestRLSBrandAssets(t *testing.T) {
 	}
 }
 
-// 实例事件：租户作用域只能读写本租户的事件，删除（过期清理）只允许平台作用域。
 func TestRLSInstanceEvents(t *testing.T) {
 	s, _ := startPostgres(t)
 	ctx := context.Background()
@@ -420,7 +407,6 @@ func TestRLSInstanceEvents(t *testing.T) {
 	}
 }
 
-// startEmptyPostgres 启动一个未迁移的数据库，返回连接串。
 func startEmptyPostgres(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
@@ -439,7 +425,6 @@ func startEmptyPostgres(t *testing.T) string {
 	return url
 }
 
-// 多个控制面副本同时启动（Helm 部署）时迁移由 advisory lock 串行化：全部成功，库只迁移一次。
 func TestConcurrentMigrationsFromSeveralReplicas(t *testing.T) {
 	url := startEmptyPostgres(t)
 	errs := make(chan error, 3)
@@ -458,7 +443,6 @@ func TestConcurrentMigrationsFromSeveralReplicas(t *testing.T) {
 	s.Close()
 }
 
-// 模型请求账本（M6 L 阶段 0）：llm_usage_events 与 llm_usage_hourly 开启 FORCE RLS，跨租户读写被拒绝；事件只追加。
 func TestRLSLLMUsage(t *testing.T) {
 	s, _ := startPostgres(t)
 	ctx := context.Background()
@@ -533,7 +517,6 @@ func TestRLSLLMUsage(t *testing.T) {
 		}
 		return n
 	}
-	// 只追加：应用角色不能改写事件。
 	err := s.WithScopeTx(ctx, Scope{TenantID: tenantB}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE llm_usage_events SET status = 'failed' WHERE tenant_id = $1`, tenantB)
 		return err

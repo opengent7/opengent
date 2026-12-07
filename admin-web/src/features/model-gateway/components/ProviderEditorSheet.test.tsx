@@ -114,23 +114,19 @@ describe("ProviderEditorSheet", () => {
     expect(keyInput).toHaveAttribute("type", "password");
     await user.type(keyInput, "sk-tr-secret-09DI");
 
-    // 1. Live protocol detection
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
     expect(await screen.findByTestId("protocol-probe-results")).toBeVisible();
     expect(screen.getByText("902 毫秒")).toBeVisible();
 
-    // 2. Apply detected results
     await user.click(screen.getByRole("button", { name: "使用检测结果" }));
 
-    // 3. Fetch upstream models and select a chip
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
     await waitFor(() => expect(fetchUpstream).toHaveBeenCalledTimes(1));
     const chip = await screen.findByRole("button", { name: /deepseek-v4\.1-flash-1017/i });
     await user.click(chip);
     expect(chip).toHaveAttribute("aria-pressed", "true");
 
-    // 4. Atomic create sends provider + accounts + models + per-protocol URLs
     await user.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     const payload = create.mock.calls[0]![0].body;
@@ -298,8 +294,6 @@ describe("ProviderEditorSheet", () => {
     await user.click(screen.getByRole("button", { name: "添加" }));
 
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
-    // First key succeeded and was removed; second and third keys stay comma-separated for retry
-    // (password <input> strips "\n", so "," keeps the remaining keys intact in the DOM).
     expect((keyInput as HTMLInputElement).value).toBe("sk-second-key-2222,sk-third-key-3333");
     const firstAttemptForSecondKey = createAccount.mock.calls[1]![0] as {
       headers?: Record<string, string>;
@@ -308,8 +302,6 @@ describe("ProviderEditorSheet", () => {
     expect(firstAttemptForSecondKey.headers?.["Idempotency-Key"]).toBeTruthy();
     expect(firstAttemptForSecondKey.body.account_label).toBe("Key 2");
 
-    // Retry immediately (before accountsQuery refreshes): key 2 keeps "Key 2" + same Idempotency-Key,
-    // and key 3 gets its pre-locked "Key 3" instead of colliding on "Key 2".
     await user.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(4));
     const retrySecond = createAccount.mock.calls[2]![0] as {
@@ -335,7 +327,6 @@ describe("ProviderEditorSheet", () => {
     vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockImplementation(async () => {
       listCalls += 1;
       if (listCalls === 1) return { items: [] };
-      // Concurrent admin created claude-sonnet-4-5 disabled with only ["chat"]
       return {
         items: [
           {
@@ -400,7 +391,6 @@ describe("ProviderEditorSheet", () => {
     await user.keyboard("{Enter}");
     await user.click(screen.getByRole("button", { name: "保存" }));
 
-    // First save hits 409, reconciles with ["anthropic"], and its PATCH fails transiently.
     await waitFor(() => expect(updateEntry).toHaveBeenCalledTimes(1));
     expect(updateEntry.mock.calls[0]![0]).toMatchObject({
       path: { provider: CREATED_PROVIDER.id, model: "mce_concurrent" },
@@ -408,7 +398,6 @@ describe("ProviderEditorSheet", () => {
     });
     expect(onClose).not.toHaveBeenCalled();
 
-    // Even after catalogQuery refetched the server's ["chat"] row, clicking Save again MUST preserve ["anthropic"]!
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateEntry).toHaveBeenCalledTimes(2));
     expect(updateEntry.mock.calls[1]![0]).toMatchObject({
@@ -458,7 +447,6 @@ describe("ProviderEditorSheet", () => {
       </QueryClientProvider>,
     );
 
-    // Wait for saved "Key 2" account to load before opening the inline add form.
     expect(await screen.findByText("Key 2")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "添加另一个密钥" }));
     const keyInput = screen.getByPlaceholderText(/输入 API Key/);
@@ -504,7 +492,6 @@ describe("ProviderEditorSheet", () => {
     vi.spyOn(api.modelGateway, "listAccounts").mockImplementation(async () => {
       listCalls += 1;
       if (listCalls <= 1) return { items: [] };
-      // Even if the original account shows up after refresh, retry must replay the original Idempotency-Key.
       return {
         items: [
           {
@@ -643,12 +630,10 @@ describe("ProviderEditorSheet", () => {
     await user.type(screen.getByPlaceholderText(/输入 API Key/), "sk-team-a-1111,sk-team-b-2222");
     await user.click(screen.getByRole("button", { name: "添加" }));
 
-    // Key 1 gets "Team 2" (201), Key 2 gets "Team 3" (409 account_label).
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
     expect(createAccount.mock.calls[0]![0].body.account_label).toBe("Team 2");
     expect(createAccount.mock.calls[1]![0].body.account_label).toBe("Team 3");
 
-    // Wait for refreshed list to render Team 3, then retry: must allocate "Team 4" (NOT bare "Team").
     expect(await screen.findByText("Team 3")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(3));
@@ -695,7 +680,6 @@ describe("ProviderEditorSheet", () => {
     await user.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
 
-    // Clicking Cancel abandons the form and clears the unsaved secret draft.
     await user.click(screen.getByRole("button", { name: "取消" }));
     await user.click(screen.getByRole("button", { name: "添加另一个密钥" }));
     expect((screen.getByPlaceholderText(/输入 API Key/) as HTMLInputElement).value).toBe("");
@@ -795,7 +779,6 @@ describe("ProviderEditorSheet", () => {
     );
     expect(screen.getByRole("button", { name: "添加" })).toBeEnabled();
 
-    // Start provider save first and hold it open: inline Add + Cancel MUST be disabled.
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "添加" })).toBeDisabled());
     expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();

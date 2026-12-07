@@ -41,10 +41,6 @@ function safeHttpsUrl(raw?: string): string | undefined {
   return trimmed.startsWith("https://") ? trimmed : undefined;
 }
 
-/**
- * Built-in provider & aggregator preset selector shown in create mode of ProviderEditorSheet (D-125).
- * Fetches the curated HTTPS-only catalog from GET /model-gateway/presets so every field stays editable.
- */
 export function ProviderPresetPicker({
   tenant,
   selectedPresetId,
@@ -96,7 +92,6 @@ export function ProviderPresetPicker({
     );
   }
 
-  // Non-blocking error recovery: let admins see why presets failed and retry without blocking manual setup.
   if (presetsQuery.isError) {
     return (
       <div

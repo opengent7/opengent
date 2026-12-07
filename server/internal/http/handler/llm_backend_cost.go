@@ -10,7 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// SyncModelGatewayProviderBackendCosts 同步连接的后端实际费用（第 202 项，租户管理员，租户策略 record_backend_cost 开启时）。
 func (a *API) SyncModelGatewayProviderBackendCosts(ctx context.Context, req gen.SyncModelGatewayProviderBackendCostsRequestObject) (gen.SyncModelGatewayProviderBackendCostsResponseObject, error) {
 	var from, to *time.Time
 	if req.Body != nil {
@@ -42,7 +41,6 @@ func backendCostSyncDTO(res *service.BackendCostSync) gen.ModelGatewayBackendCos
 	return out
 }
 
-// ListLlmUsageBackendCosts 列出记录的后端实际费用（第 202 项，只有租户管理员）。
 func (a *API) ListLlmUsageBackendCosts(ctx context.Context, req gen.ListLlmUsageBackendCostsRequestObject) (gen.ListLlmUsageBackendCostsResponseObject, error) {
 	p := req.Params
 	var from, to *time.Time

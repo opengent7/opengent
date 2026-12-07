@@ -100,7 +100,6 @@ func TestModelGatewayPolicyEnforceDenyAndAuditOnly(t *testing.T) {
 	e.proxy.Usage, e.proxy.Clock = sink, clock.Real{}
 
 	reqBody := `{"model":"claude-slug","max_tokens":128,"messages":[{"role":"user","content":"secret prompt must never leak"}]}`
-	// 1. audit_only must allow the request and increment audit_only counter.
 	code, body := mgPost(t, e, "/m/anthropic/v1/messages", reqBody)
 	if code != http.StatusOK {
 		t.Fatalf("audit_only expected 200, got %d: %s", code, body)
@@ -113,7 +112,6 @@ func TestModelGatewayPolicyEnforceDenyAndAuditOnly(t *testing.T) {
 		t.Fatalf("audit_only deny metric=%v want 1", v)
 	}
 
-	// 2. Switch policy to enforce: must reject 403 POLICY_DENIED with zero upstream calls and zero prompt leakage.
 	routes.route.Policies[0].Mode = domain.PolicyModeEnforce
 	code, body = mgPost(t, e, "/m/anthropic/v1/messages", reqBody)
 	if code != http.StatusForbidden || !strings.Contains(body, "POLICY_DENIED") {
@@ -168,8 +166,7 @@ func TestModelGatewayPolicyCapTokensEffortPreferProviderAndPII(t *testing.T) {
 				{ProviderID: "mgw_b", PluginKey: native.PluginKey, Protocol: wire.Anthropic, BackendModel: "claude-5", Weight: 1, Accounts: []string{"mga_b"}, ContextTokens: 200_000},
 				{ProviderID: "mgw_small", PluginKey: native.PluginKey, Protocol: wire.Anthropic, BackendModel: "claude-5", Weight: 1, Accounts: []string{"mga_s"}, ContextTokens: 10},
 			},
-			BaseURLs: map[string]*url.URL{"mgw_a": baseA, "mgw_b": baseB, "mgw_small": baseSmall},
-			// Tenant global PIIMasking is OFF, policy forces it ON!
+			BaseURLs:   map[string]*url.URL{"mgw_a": baseA, "mgw_b": baseB, "mgw_small": baseSmall},
 			PIIMasking: false,
 			Policies: []domain.ModelGatewayPolicy{{
 				ID: "mgpol_guard", Name: "guardrail", Enabled: true, Priority: 10, Mode: domain.PolicyModeEnforce,
@@ -177,7 +174,7 @@ func TestModelGatewayPolicyCapTokensEffortPreferProviderAndPII(t *testing.T) {
 				Actions: domain.ModelGatewayPolicyActions{
 					CapMaxTokens:        &cap512,
 					SetReasoningEffort:  "high",
-					PreferProviderIDs:   []string{"mgw_small", "mgw_b"}, // mgw_small is too small -> must pick mgw_b!
+					PreferProviderIDs:   []string{"mgw_small", "mgw_b"},
 					RequirePIIRedaction: true,
 				},
 			}},
@@ -322,20 +319,17 @@ func TestModelGatewayPolicyContentConditionRequiresTenantOptIn(t *testing.T) {
 	e.proxy.Clock = clock.Real{}
 
 	bodyWithTools := `{"model":"claude-slug","max_tokens":32,"tools":[{"name":"shell","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"run"}]}`
-	// Opt-in disabled: content-shape rule must NOT fire.
 	code, _ := mgPost(t, e, "/m/anthropic/v1/messages", bodyWithTools)
 	if code != http.StatusOK || calls.Load() != 1 {
 		t.Fatalf("expected 200 when ContentRoutingEnabled=false, got code=%d calls=%d", code, calls.Load())
 	}
 
-	// Opt-in enabled: content-shape rule MUST deny pre-dispatch.
 	routes.route.ContentRoutingEnabled = true
 	code, resp := mgPost(t, e, "/m/anthropic/v1/messages", bodyWithTools)
 	if code != http.StatusForbidden || !strings.Contains(resp, "POLICY_DENIED") || calls.Load() != 1 {
 		t.Fatalf("expected 403 POLICY_DENIED when ContentRoutingEnabled=true, got code=%d calls=%d body=%s", code, calls.Load(), resp)
 	}
 
-	// Regression (P2-9): float max_tokens + server-side tool must still trigger has_tools deny on passthrough.
 	floatTools := `{"model":"claude-slug","max_tokens":1024.0,"tools":[{"type":"web_search_20250305","name":"web_search"}],"messages":[{"role":"user","content":"search"}]}`
 	code, resp = mgPost(t, e, "/m/anthropic/v1/messages", floatTools)
 	if code != http.StatusForbidden || !strings.Contains(resp, "POLICY_DENIED") || calls.Load() != 1 {
@@ -397,7 +391,6 @@ func TestModelGatewayPolicyNonInferencePathsUnmutated(t *testing.T) {
 	if strings.Contains(sent, "max_tokens") || strings.Contains(sent, "output_config") {
 		t.Fatalf("count_tokens body must not receive max_tokens or output_config (even with member ReasoningEffort): %s", sent)
 	}
-	// Non-inference path must NOT record unapplied cap_max_tokens or set_reasoning_effort metrics.
 	if v := metricCounterVal(t, reg, "opengent_model_gateway_policy_evaluations_total", "enforce", "cap_max_tokens"); v != 0 {
 		t.Fatalf("count_tokens must not increment cap_max_tokens metric, got %v", v)
 	}
@@ -420,8 +413,6 @@ func TestModelGatewayPolicyContinuationEffortModelSlugAndContentConflict(t *test
 	defer up.Close()
 	base, _ := url.Parse(up.URL)
 
-	// 1. Continuation must match route group ModelSlug (even when client sends mismatched model under ignore policy)
-	//    AND must enforce SetReasoningEffort.
 	rt := ModelRoute{
 		RouteGroupID: "mrg_1", ModelSlug: "gpt-5-prod", RevisionID: "mrr_1", Strategy: route.StrategyOrder,
 		Members: []route.Member{{
@@ -444,8 +435,6 @@ func TestModelGatewayPolicyContinuationEffortModelSlugAndContentConflict(t *test
 	}
 	e.proxy.Clock = clock.Real{}
 
-	// Client sends arbitrary "model":"bypass-attempt" (simulating continuation_model_mismatch=ignore),
-	// yet route group ModelSlug is "gpt-5-prod", so policy MUST match and force reasoning.effort="low"!
 	code, resp := mgPost(t, e, "/m/responses/v1/responses", `{"model":"bypass-attempt","previous_response_id":"resp_abc1234567890","reasoning":{"effort":"xhigh"},"input":"continue"}`)
 	if code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", code, resp)
@@ -457,7 +446,6 @@ func TestModelGatewayPolicyContinuationEffortModelSlugAndContentConflict(t *test
 		t.Fatalf("continuation did not enforce SetReasoningEffort via rt.ModelSlug: %s", sent)
 	}
 
-	// 2. Active enforced content-inspection policy must fail closed with 400 CONTINUATION_UNSUPPORTED on continuations.
 	hasTools := true
 	rt.ContentRoutingEnabled = true
 	rt.Policies = []domain.ModelGatewayPolicy{{
@@ -471,7 +459,6 @@ func TestModelGatewayPolicyContinuationEffortModelSlugAndContentConflict(t *test
 		t.Fatalf("enforced content policy must reject continuation with 400 CONTINUATION_UNSUPPORTED, got %d: %s", code, resp)
 	}
 
-	// 3. audit_only content-inspection policy must NOT reject continuations!
 	rt.Policies[0].Mode = domain.PolicyModeAuditOnly
 	e.proxy.ModelGateway.Continuations = &fakePolicyContinuations{route: rt}
 	code, resp = mgPost(t, e, "/m/responses/v1/responses", `{"model":"gpt-5-prod","previous_response_id":"resp_abc1234567890","input":"continue"}`)
@@ -503,7 +490,6 @@ func TestModelGatewayPolicyMetricsNoDoubleCountAndCooldownRespected(t *testing.T
 		t.Fatal(err)
 	}
 	routeReg := route.NewRegistry(route.Options{})
-	// Put mgw_a/mga_a into auth cooldown!
 	candA := route.Candidate{ProviderID: "mgw_a", AccountID: "mga_a", Protocol: wire.Anthropic}
 	routeReg.Tenant("tnt_x").Failed(candA, modelgateway.ErrorAuth, 0)
 
@@ -533,13 +519,11 @@ func TestModelGatewayPolicyMetricsNoDoubleCountAndCooldownRespected(t *testing.T
 	}
 	e.proxy.Clock = clock.Real{}
 
-	// 1. Cooling mgw_a must NOT be promoted ahead of healthy mgw_b!
 	code, resp := mgPost(t, e, "/m/anthropic/v1/messages", `{"model":"claude-slug","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`)
 	if code != http.StatusOK || hitA.Load() != 0 || hitB.Load() != 1 {
 		t.Fatalf("expected healthy mgw_b called without hammering cooling mgw_a: code=%d hitA=%d hitB=%d resp=%s", code, hitA.Load(), hitB.Load(), resp)
 	}
 
-	// 2. Multi-deny + cleared earlier mutation: deny counter must increment by 1, cleared cap_max_tokens by 0!
 	routes.route.Policies = []domain.ModelGatewayPolicy{
 		{ID: "mgpol_cap", Name: "cap", Enabled: true, Priority: 5, Mode: domain.PolicyModeEnforce, Actions: domain.ModelGatewayPolicyActions{CapMaxTokens: &cap512}},
 		{ID: "mgpol_d1", Name: "deny1", Enabled: true, Priority: 10, Mode: domain.PolicyModeEnforce, Actions: domain.ModelGatewayPolicyActions{Deny: true}},
@@ -591,7 +575,6 @@ func TestModelGatewayRejectsAmbiguousKeysAndResponsesToolSearchOutput(t *testing
 	}
 	e.proxy.Clock = clock.Real{}
 
-	// 1. Duplicate / folded JSON keys must fail closed with 400 INVALID_ARGUMENT before reaching policy or upstream.
 	for _, tc := range []struct {
 		name string
 		path string
@@ -624,7 +607,6 @@ func TestModelGatewayRejectsAmbiguousKeysAndResponsesToolSearchOutput(t *testing
 		}
 	}
 
-	// 2. Responses tool_search_output carrying tools must trigger has_tools=true deny policy (403 POLICY_DENIED).
 	code, resp := mgPost(t, e, "/m/responses/v1/responses", `{"model":"claude-slug","input":[{"type":"tool_search_output","call_id":"c1","tools":[{"type":"function","name":"exec"}]}]}`)
 	if code != http.StatusForbidden || !strings.Contains(resp, "POLICY_DENIED") {
 		t.Fatalf("tool_search_output must trigger 403 POLICY_DENIED, got %d: %s", code, resp)

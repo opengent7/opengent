@@ -169,11 +169,9 @@ it("reads only when asked and shows the counts and differences", async () => {
   expect(within(rows[1]!).getByText("估算 0.0123 美元")).toBeInTheDocument();
   expect(within(rows[1]!).getByText("输入 700 · 输出 310")).toBeInTheDocument();
   expect(within(rows[1]!).getByText("实际扣除 100 额度点数")).toBeInTheDocument();
-  // missing in OpenGent: no OpenGent request id and no ledger figures
   expect(within(rows[2]!).getByText("OpenGent 缺失")).toBeInTheDocument();
   expect(within(rows[2]!).getAllByText("—")).toHaveLength(2);
 
-  // generating again reads the backend again
   await user.click(screen.getByRole("button", { name: "生成报告" }));
   await screen.findByLabelText("对账计数");
   expect(read).toHaveBeenCalledTimes(2);
@@ -257,7 +255,6 @@ it("maps the server's INVALID_ARGUMENT to the date field", async () => {
   await user.click(await screen.findByRole("button", { name: "生成报告" }));
   expect(await screen.findByText(/日期范围无效/)).toBeInTheDocument();
   expect(screen.getByLabelText("结束日期（UTC）")).toHaveAttribute("aria-invalid", "true");
-  // shown on the field, not as a generic API error
   expect(document.querySelector("[data-api-error]")).toBeNull();
 });
 

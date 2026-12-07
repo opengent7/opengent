@@ -25,7 +25,6 @@ const KNOWN_DRIVERS = [
   "daytona",
 ] as const satisfies readonly HiddenDriver[];
 
-/** 只在替身上验证过、真实一致性测试待运行的驱动（第 119、126 项）。 */
 const UNVERIFIED_DRIVERS: ReadonlySet<HiddenDriver> = new Set(["vercel", "daytona"]);
 
 export const sandboxDriverSettingsKey = () =>
@@ -41,10 +40,6 @@ function isKnown(d: string): d is HiddenDriver {
   return (KNOWN_DRIVERS as readonly string[]).includes(d);
 }
 
-/**
- * 平台提供的沙箱驱动（D-083；用户待确认第 119、126 项）：超级管理员关闭的驱动不能用于新的沙箱目标，已有目标照常工作。默认提供
- * 全部已注册的驱动。
- */
 export function SandboxDriverSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(sandboxDriverSettingsQuery());

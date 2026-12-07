@@ -75,8 +75,7 @@ type opSpec struct {
 type opsCatalog struct {
 	platform map[string]opSpec
 	tenant   map[string]opSpec
-	// unclassified records any non-public/non-account OpenAPI operation that was not placed on a plane,
-	// so unit tests fail immediately if a new endpoint is added without classifying it.
+	// 记录未归类到平面的非公开操作，单测据此阻断漏分类的新接口。
 	unclassified []string
 }
 
@@ -133,7 +132,7 @@ var domainDescriptions = map[opsPlane]map[string]string{
 	},
 }
 
-// sessionOnlyOps mirrors server/internal/http/auth.go sessionOnlyOperations (camelCase operationId).
+// 须与 server/internal/http/auth.go 的 sessionOnlyOperations 同步。
 var sessionOnlyOps = map[string]bool{
 	"createMyAPIToken":          true,
 	"revokeMyAPIToken":          true,
@@ -158,9 +157,7 @@ var sessionOnlyOps = map[string]bool{
 	"openInstancePreview":       true,
 }
 
-// highRiskOps marks destructive or global-impact writes that require explicit --yes.
 var highRiskOps = map[string]bool{
-	// Platform high-risk
 	"suspendTenant":                            true,
 	"deleteTenant":                             true,
 	"restoreTenant":                            true,
@@ -191,65 +188,63 @@ var highRiskOps = map[string]bool{
 	"updateImageBuildSettings":                 true,
 	"updateRelaySettings":                      true,
 	"updateDesktopReleasePolicy":               true,
-	// Tenant high-risk
-	"changeTenantPlan":                       true,
-	"setTenantSecurityPolicy":                true,
-	"setTenantImagePolicy":                   true,
-	"putTenantSSO":                           true,
-	"deleteTenantDomain":                     true,
-	"deleteProject":                          true,
-	"archiveProject":                         true,
-	"disableTenantMember":                    true,
-	"removeProjectMember":                    true,
-	"deleteTarget":                           true,
-	"deleteTargetNode":                       true,
-	"drainNode":                              true,
-	"setTargetVisibility":                    true,
-	"setTargetK8sCredential":                 true,
-	"setTargetSandboxCredential":             true,
-	"reapplyTargetSandboxEgress":             true,
-	"deleteInstance":                         true,
-	"rebuildInstance":                        true,
-	"restoreInstance":                        true,
-	"archiveInstance":                        true,
-	"transferInstance":                       true,
-	"createInstanceShare":                    true,
-	"revokeInstanceSessions":                 true,
-	"deleteInstanceSnapshot":                 true,
-	"deleteInstanceClass":                    true,
-	"deleteSecret":                           true,
-	"deleteSkill":                            true,
-	"deleteMcpServer":                        true,
-	"deleteAgentPlugin":                      true,
-	"deleteEgressRule":                       true,
-	"setEgressPreset":                        true,
-	"deleteLifecyclePolicy":                  true,
-	"deleteCustomImage":                      true,
-	"deprecateCustomImage":                   true,
-	"cancelCustomImageBuild":                 true,
-	"waiveCustomImageBuildScan":              true,
-	"deleteModelProvider":                    true,
-	"updateModelProviderSettings":            true,
-	"deleteModelGatewayProvider":             true,
-	"deleteModelGatewayAccount":              true,
-	"deleteModelCatalogEntry":                true,
-	"rotateModelGatewayProviderInferenceKey": true,
-	"disableModelGatewayPlugin":              true,
-	"deleteModelGatewayPolicy":               true,
-	"deleteModelRouteGroup":                  true,
-	"publishModelRouteGroup":                 true,
-	"revokeModelVirtualKey":                  true,
-	"revokeMyModelKey":                       true,
-	"rotateMyModelKey":                       true,
-	"updateTenantAgent":                      true,
-	"updateTenantAgentPackagePolicy":         true,
-	"setMemberQuotaDefaults":                 true,
-	"setProjectQuota":                        true,
-	"setMemberQuota":                         true,
+	"changeTenantPlan":                         true,
+	"setTenantSecurityPolicy":                  true,
+	"setTenantImagePolicy":                     true,
+	"putTenantSSO":                             true,
+	"deleteTenantDomain":                       true,
+	"deleteProject":                            true,
+	"archiveProject":                           true,
+	"disableTenantMember":                      true,
+	"removeProjectMember":                      true,
+	"deleteTarget":                             true,
+	"deleteTargetNode":                         true,
+	"drainNode":                                true,
+	"setTargetVisibility":                      true,
+	"setTargetK8sCredential":                   true,
+	"setTargetSandboxCredential":               true,
+	"reapplyTargetSandboxEgress":               true,
+	"deleteInstance":                           true,
+	"rebuildInstance":                          true,
+	"restoreInstance":                          true,
+	"archiveInstance":                          true,
+	"transferInstance":                         true,
+	"createInstanceShare":                      true,
+	"revokeInstanceSessions":                   true,
+	"deleteInstanceSnapshot":                   true,
+	"deleteInstanceClass":                      true,
+	"deleteSecret":                             true,
+	"deleteSkill":                              true,
+	"deleteMcpServer":                          true,
+	"deleteAgentPlugin":                        true,
+	"deleteEgressRule":                         true,
+	"setEgressPreset":                          true,
+	"deleteLifecyclePolicy":                    true,
+	"deleteCustomImage":                        true,
+	"deprecateCustomImage":                     true,
+	"cancelCustomImageBuild":                   true,
+	"waiveCustomImageBuildScan":                true,
+	"deleteModelProvider":                      true,
+	"updateModelProviderSettings":              true,
+	"deleteModelGatewayProvider":               true,
+	"deleteModelGatewayAccount":                true,
+	"deleteModelCatalogEntry":                  true,
+	"rotateModelGatewayProviderInferenceKey":   true,
+	"disableModelGatewayPlugin":                true,
+	"deleteModelGatewayPolicy":                 true,
+	"deleteModelRouteGroup":                    true,
+	"publishModelRouteGroup":                   true,
+	"revokeModelVirtualKey":                    true,
+	"revokeMyModelKey":                         true,
+	"rotateMyModelKey":                         true,
+	"updateTenantAgent":                        true,
+	"updateTenantAgentPackagePolicy":           true,
+	"setMemberQuotaDefaults":                   true,
+	"setProjectQuota":                          true,
+	"setMemberQuota":                           true,
 }
 
-// poolTargetAliases maps pool-allowed target/node operations (server/internal/http/scope.go poolTenantOperations)
-// to explicit platform-plane operation IDs that inject X-OpenGent-Tenant=ids.PoolTenant.
+// 须与 server/internal/http/scope.go 的 poolTenantOperations 同步，自动注入 X-OpenGent-Tenant=ids.PoolTenant。
 var poolTargetAliases = map[string]string{
 	"listTargets":             "listPoolTargets",
 	"createTarget":            "createPoolTarget",
@@ -264,7 +259,6 @@ var poolTargetAliases = map[string]string{
 	"drainNode":               "drainPoolNode",
 }
 
-// nonAdminTags are public auth / self-account / registry endpoints outside platform & tenant admin ops.
 var nonAdminTags = map[string]bool{
 	"auth":        true,
 	"invitations": true,
@@ -308,7 +302,6 @@ func buildOpsCatalog() (*opsCatalog, error) {
 			}
 			base := extractOpSpec(spec, opID, method, extPath, item, op)
 
-			// Skip public / self-account flows (except getHealth & getDesktopReleasePolicy which are useful in ops).
 			if nonAdminTags[tag] || opID == "getBrandAsset" || opID == "getPublicBranding" {
 				continue
 			}

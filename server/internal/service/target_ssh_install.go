@@ -22,7 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SSH 代为安装的上限（需求文档 §8.5.2；M4 S4）。
 const (
 	sshInstallTimeout       = 15 * time.Minute
 	sshInstallStale         = 30 * time.Minute
@@ -30,7 +29,6 @@ const (
 	sshInstallFinishTimeout = 10 * time.Second
 )
 
-// SSHInstallInput 是 StartSSHInstall 的参数。PrivateKey 与 Password 二选一，只写不读。
 type SSHInstallInput struct {
 	Host, Username       string
 	Port                 int
@@ -39,18 +37,16 @@ type SSHInstallInput struct {
 	KeepCredential       bool
 }
 
-// SSHDialer 建立 SSH 连接（测试中替换）。
 type SSHDialer func(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error)
 
 func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
-	// NewClientConn does not apply ClientConfig.Timeout. Bound both TCP setup and
-	// authentication, including peers that accept TCP but never send an SSH banner.
+	// ssh.NewClientConn ignores ClientConfig.Timeout; bound TCP + banner/auth handshake manually.
 	if cfg.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, cfg.Timeout)
 		defer cancel()
 	}
-	// 红线（AGENTS.md §3.6）：连接前检查解析出的地址，云元数据、链路本地等地址一律不连接；私有地址照常允许。
+	// 连接前校验解析地址：拒绝云元数据与链路本地地址，允许私网地址。
 	d := egress.GuardedDialer{}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
@@ -62,8 +58,7 @@ func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Clie
 		close(closed)
 	})
 	c, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
-	// Detach cancellation after the handshake; installation sessions own the
-	// established client. No temporary handshake deadline remains on the socket.
+	// Detach handshake cancellation & deadline once established; install session owns the client.
 	if !stop() {
 		<-closed
 	}
@@ -78,7 +73,6 @@ func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Clie
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
-// SetSSHDialer 替换 SSH 拨号（测试）。
 func (s *TargetService) SetSSHDialer(d SSHDialer) { s.sshDial = d }
 
 func sshCredentialPurpose(tenantID, installID string) string {
@@ -112,8 +106,7 @@ func (in *SSHInstallInput) validate() error {
 	return nil
 }
 
-// StartSSHInstall 用管理员提供的 SSH 凭据登录 SSH 主机，预检后执行安装（异步）。凭据以主密钥加密保存到安装结束；
-// 一次性注册令牌只在内存中，经 SSH 会话的标准输入交给远端 shell。
+// 凭据加密暂存至安装结束；一次性注册令牌仅在内存中经 SSH stdin 传入，不落盘不进参数。
 func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in SSHInstallInput) (SSHInstallView, error) {
 	if err := in.validate(); err != nil {
 		return SSHInstallView{}, err
@@ -191,12 +184,10 @@ func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in
 	if err != nil {
 		return SSHInstallView{}, err
 	}
-	// 安装在请求结束后继续（最长 sshInstallTimeout），不随请求的 ctx 取消。
 	go s.runSSHInstall(context.WithoutCancel(ctx), rec, in, token.Token, t.Type)
 	return newSSHInstallView(rec), nil
 }
 
-// GetSSHInstall 返回安装记录（超过时限仍未结束的先标记为失败）。
 func (s *TargetService) GetSSHInstall(ctx context.Context, targetID, installID string) (SSHInstallView, error) {
 	_ = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		return q.FailStaleSSHInstalls(ctx, ts(s.clock.Now().Add(-sshInstallStale)))
@@ -216,7 +207,6 @@ func (s *TargetService) GetSSHInstall(ctx context.Context, targetID, installID s
 	return newSSHInstallView(out), nil
 }
 
-// runSSHInstall 执行预检与安装并记录结果。输出中的令牌被替换，只保存末尾。
 func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSshInstall, in SSHInstallInput, token, targetType string) {
 	ctx, cancel := context.WithTimeout(parent, sshInstallTimeout)
 	defer cancel()
@@ -229,7 +219,6 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 	update(ctx, func(q *sqlc.Queries) error {
 		return q.StartSSHInstall(ctx, sqlc.StartSSHInstallParams{TenantID: rec.TenantID, ID: rec.ID})
 	})
-	// 标准输出与标准错误由两个 goroutine 写入同一个缓冲区：加锁。
 	out := &lockedBuffer{token: token}
 	finish := func(err error) {
 		// 安装超时后仍需记录失败并清除不保留的凭据；收尾使用独立、有界的上下文。
@@ -320,7 +309,6 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 	finish(nil)
 }
 
-// sshPreflight 报告主机的发行版、systemd、cgroup、架构与磁盘，并确认可以提权（安装脚本自己还会做完整检查）。
 const sshPreflight = `set -e
 . /etc/os-release 2>/dev/null && echo "os: $PRETTY_NAME"
 echo "arch: $(uname -m)"
@@ -340,7 +328,6 @@ type lockedBuffer struct {
 	pending string
 }
 
-// Write 串行化 SSH 标准输出与标准错误的并发写入。
 func (b *lockedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -375,7 +362,7 @@ func (b *lockedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// appendTail 只保留已经脱敏的输出；调用方持有 mu。
+// 须持有 mu，且入参须已脱敏。
 func (b *lockedBuffer) appendTail(s string) {
 	if len(s) >= sshInstallOutputMB {
 		b.buf.Reset()
@@ -386,10 +373,8 @@ func (b *lockedBuffer) appendTail(s string) {
 	_, _ = b.buf.WriteString(s)
 }
 
-// WriteString 将安装阶段标记与远端输出写入同一并发安全缓冲区。
 func (b *lockedBuffer) WriteString(s string) { _, _ = b.Write([]byte(s)) }
 
-// String 返回输出快照，避免读取与 SSH 写入发生竞态。
 func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()

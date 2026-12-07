@@ -32,10 +32,6 @@ export type ProjectStatusFilter = "all" | "active" | "archived";
 
 type ProjectsPageProps = { q: string; status: ProjectStatusFilter };
 
-/**
- * 项目列表（需求文档 §10.2.15）：租户管理员看到全部项目并可创建、归档、删除；项目管理员只看到自己管理的项目。
- * 搜索与状态筛选同步到 URL。
- */
 export function ProjectsPage({ q, status }: ProjectsPageProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["projects", "nav", "common", "shell"]);

@@ -10,7 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider"
 )
 
-// accountDriver 声明两个账号提示（AccountChecker）。
 type accountDriver struct{ plainDriver }
 
 func (*accountDriver) Capabilities() provider.Capabilities {
@@ -21,7 +20,6 @@ func (*accountDriver) AccountWarnings() map[string]string {
 	return map[string]string{"z_unknown": "cannot confirm z", "a_unknown": "cannot confirm a"}
 }
 
-// shapeDriver 只接受整数个 vCPU（ShapeFitter）。
 type shapeDriver struct{ plainDriver }
 
 func (*shapeDriver) ShapeMismatch(t Target, res provider.Resources) (string, bool) {
@@ -49,11 +47,9 @@ func TestSettingsFrom(t *testing.T) {
 
 func TestStrictCheck(t *testing.T) {
 	warned := provider.SandboxCheck{Reachable: true, Authorized: true, Warnings: []string{"other", "z_unknown", "a_unknown"}}
-	// 默认（关闭）：只提示。
 	if got := StrictCheck(&accountDriver{}, Settings{}, warned); !got.OK() || len(got.Warnings) != 3 {
 		t.Fatalf("strict off: %+v", got)
 	}
-	// 开启：第一个（按代码排序）账号提示成为失败原因，并从提示中移除；其余提示保留。
 	got := StrictCheck(&accountDriver{}, Settings{StrictAccountChecks: true}, warned)
 	if got.OK() || !strings.HasPrefix(got.Error, "a_unknown: ") || !strings.Contains(got.Error, "cannot confirm a") ||
 		!slices.Equal(got.Warnings, []string{"other", "z_unknown"}) {
@@ -62,7 +58,6 @@ func TestStrictCheck(t *testing.T) {
 	if !slices.Equal(warned.Warnings, []string{"other", "z_unknown", "a_unknown"}) {
 		t.Fatal("the input must not be modified")
 	}
-	// 没有账号提示、驱动没有声明、或已经失败时不变。
 	clean := provider.SandboxCheck{Reachable: true, Authorized: true, Warnings: []string{"other"}}
 	if got := StrictCheck(&accountDriver{}, Settings{StrictAccountChecks: true}, clean); !got.OK() {
 		t.Fatalf("no account warnings: %+v", got)

@@ -1,6 +1,5 @@
 //go:build integration
 
-// Agent 制品（Agent Package，需求文档 §9.3，plan-execution-runtime.md 6.1）：拉取制品、拉取任务、手动上传与权限。
 package test
 
 import (
@@ -31,7 +30,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// startArtifactStore 启动 S3 兼容的对象存储（测试进程经映射端口访问）。
 func startArtifactStore(t *testing.T) (config.ObjectStore, *objectstore.Store) {
 	t.Helper()
 	ctx := context.Background()
@@ -70,7 +68,6 @@ func startArtifactStore(t *testing.T) (config.ObjectStore, *objectstore.Store) {
 	return cfg, objects
 }
 
-// artifactTarball 是一个最小的合法制品。
 func artifactTarball(t *testing.T, agent, version, platform string) []byte {
 	t.Helper()
 	b, err := makeArtifact(agent, version, platform)
@@ -109,7 +106,6 @@ func makeArtifact(agent, version, platform string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// putGzip 以 application/gzip 上传制品。
 func (c *client) putGzip(path string, data []byte, opts ...opt) response {
 	c.t.Helper()
 	req := httptest.NewRequest(http.MethodPut, "/api/v1"+path, bytes.NewReader(data))
@@ -128,7 +124,6 @@ func (c *client) putGzip(path string, data []byte, opts ...opt) response {
 	return out
 }
 
-// fakeArtifactBuilder 代替 npm 源：按请求生成合法制品；fail 中的 "<版本>/<平台>" 返回错误。
 type fakeArtifactBuilder struct{ fail map[string]bool }
 
 func (b fakeArtifactBuilder) Build(_ context.Context, req agentartifact.BuildRequest, out io.Writer) (agentartifact.BuildResult, error) {
@@ -192,7 +187,6 @@ func TestAgentArtifacts(t *testing.T) {
 		return c.do(http.MethodPost, "/agents/"+agent+"/versions/"+version+":fetch", body, bearer(token))
 	}
 
-	// 权限与参数。
 	expect(t, fetch(w.adminA, "claude-code", ver, nil), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, fetch(w.memberA, "claude-code", ver, nil), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, fetch(w.super, "claude-code", "0.0.0-none", nil), http.StatusNotFound, "NOT_FOUND")
@@ -210,7 +204,6 @@ func TestAgentArtifacts(t *testing.T) {
 		t.Fatalf("fetch audits: %d", n)
 	}
 
-	// 拉取任务：一个平台成功，一个平台连续失败 3 次后置为 failed。
 	clk := clocktest.New(time.Now())
 	fetcher := service.NewAgentArtifactFetcher(db, audit.NewRecorder(clk), clk, objects,
 		fakeArtifactBuilder{fail: map[string]bool{ver + "/linux-arm64": true}}, slog.New(slog.DiscardHandler))
@@ -245,7 +238,6 @@ func TestAgentArtifacts(t *testing.T) {
 	if n := auditCount(t, "agentArtifactFailed", versionID, "failure"); n != 1 {
 		t.Fatalf("failed audits: %d", n)
 	}
-	// 失败的平台可以再次请求；已就绪的平台只有 force 时重新拉取。
 	expect(t, fetch(w.super, "claude-code", ver, nil), http.StatusAccepted, "")
 	arts = artifactsOf(t, c, w.memberA, "claude-code", ver)
 	if arts["linux-arm64"]["status"] != "pending" || arts["linux-x64"]["status"] != "ready" {
@@ -256,7 +248,6 @@ func TestAgentArtifacts(t *testing.T) {
 		t.Fatalf("refetch with force: %v", arts)
 	}
 
-	// 手动上传（Cursor 没有 npm 来源，只能上传）。
 	cursorVer := newVersion("cursor", nil)
 	expect(t, fetch(w.super, "cursor", cursorVer, nil), http.StatusConflict, "INVALID_STATE")
 	path := "/agents/cursor/versions/" + cursorVer + "/artifacts/linux-x64"
@@ -282,7 +273,6 @@ func TestAgentArtifacts(t *testing.T) {
 		t.Fatalf("upload audits: %d", n)
 	}
 
-	// 拉黑的版本不能拉取或上传；ACP Agent 没有制品。
 	expect(t, c.do(http.MethodPost, "/agents/cursor/versions/"+cursorVer+":block", map[string]any{"reason": "CVE"}, bearer(w.super)), http.StatusOK, "")
 	expect(t, c.putGzip(path, good, bearer(w.super)), http.StatusConflict, "INVALID_STATE")
 	expect(t, fetch(w.super, "cursor", cursorVer, nil), http.StatusConflict, "INVALID_STATE")

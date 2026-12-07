@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/gen"
 )
 
-// GetSecretEnvSettings 返回平台放行的 T3CODE_ 密钥变量名（待确认第 46 项）。
 func (a *API) GetSecretEnvSettings(ctx context.Context, _ gen.GetSecretEnvSettingsRequestObject) (gen.GetSecretEnvSettingsResponseObject, error) {
 	s, err := a.Platform.GetSecretEnvSettings(ctx)
 	if err != nil {
@@ -17,7 +16,6 @@ func (a *API) GetSecretEnvSettings(ctx context.Context, _ gen.GetSecretEnvSettin
 	return gen.GetSecretEnvSettings200JSONResponse(secretEnvSettingsDTO(s)), nil
 }
 
-// UpdateSecretEnvSettings 修改平台放行的 T3CODE_ 密钥变量名。
 func (a *API) UpdateSecretEnvSettings(ctx context.Context, req gen.UpdateSecretEnvSettingsRequestObject) (gen.UpdateSecretEnvSettingsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

@@ -38,7 +38,6 @@ const LIMIT = 6;
 const byUpdated = (a: { updated_at: string }, b: { updated_at: string }) =>
   b.updated_at.localeCompare(a.updated_at);
 
-/** 概览底部三栏：最近任务、最近更新的能力条目、最新动态；无权限的栏目不显示。 */
 export function DashboardFeeds({ tenant }: FeedsProps) {
   const canInstances = useCan("instances.view");
   const canCaps = useCan("capabilities.view");

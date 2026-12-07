@@ -41,7 +41,6 @@ const EXTERNAL: GatewayProvider = {
 
 function setup(initial: GatewayProvider | null = null, allowDedicated: string[] = []) {
   vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
-  // the tenant plugin view: the platform's "allow dedicated management" per plugin
   vi.spyOn(api.modelGatewayPlugins, "list").mockResolvedValue({
     items: allowDedicated.map((k) => ({
       plugin_key: k,
@@ -287,7 +286,6 @@ it("clears the refinements when auto-disable is turned off", async () => {
   );
 });
 
-// 推理强度取舍方向（D-084 第 155 项）：默认跟随平台设置，只在改动时提交。
 it("overrides the reasoning effort rounding of a connection only when changed", async () => {
   const user = userEvent.setup();
   const { update } = setup({ ...EXTERNAL, effort_rounding: "inherit" });
@@ -321,7 +319,6 @@ it("offers the single-user management level for New API only and requires the ba
 
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
-  // CLIProxyAPI offers no single-user level; the dedicated level is offered but not allowed by the platform here
   await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
   expect(screen.queryByRole("option", { name: /单用户凭据/ })).toBeNull();
   expect(await screen.findByRole("option", { name: "专属后端" })).toHaveAttribute(
@@ -548,12 +545,10 @@ it("hides management fields for LiteLLM and clears prior management inputs on pl
   const { create } = setup(null);
   const dialog = within(await screen.findByRole("dialog"));
 
-  // First pick New API and enter an incomplete management URL (leaving key blank).
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "New API" }));
   await user.type(dialog.getByLabelText("管理地址"), "https://mgmt.example.com");
 
-  // Switch to LiteLLM Proxy: management inputs hide and must NOT trap submission.
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "LiteLLM Proxy" }));
   expect(dialog.queryByLabelText("管理地址")).toBeNull();

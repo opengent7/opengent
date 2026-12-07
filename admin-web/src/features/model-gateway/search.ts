@@ -1,5 +1,4 @@
-// 标签页取值（URL search params）。放在不含组件的模块里：路由的 validateSearch 属于入口包，从页面组件模块导入这些常量
-// 会把整个页面连同它的依赖一起打进入口。
+// 放纯常量模块：路由 validateSearch 在入口包内，若从页面模块导入会把整页打进首屏。
 
 export const PROVIDER_TABS = ["accounts", "models", "externalAccounts", "reconciliation"] as const;
 export type ProviderTab = (typeof PROVIDER_TABS)[number];

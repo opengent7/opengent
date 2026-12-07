@@ -37,16 +37,12 @@ export type { AuditSearch } from "~/features/audit/api";
 const ALL = "__all__";
 
 type AuditPageProps = {
-  /** 租户 slug；不传时是超级管理员的跨租户审计。 */
   tenant?: string;
   search: AuditSearch;
   onSearch: (search: AuditSearch) => void;
 };
 
-/**
- * 审计日志（需求文档 §10.2.11、§10.2.14）：时间范围、操作者、动作、资源类型、结果筛选（同步到 URL），详情抽屉。
- * 跨租户审计可以按租户筛选，操作者按 ID 输入（每次查询本身也写审计，不为了显示名称去拉全部用户）。
- */
+/** 操作者按 ID 输入：每次查询本身也写审计，不为了显示名称去拉全部用户。 */
 export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t, i18n } = useTranslation(["audit", "nav", "common", "platform", "shell"]);

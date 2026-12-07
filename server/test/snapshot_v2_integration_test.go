@@ -14,8 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestSnapshotV2Accounting 覆盖格式 v2 的存储计量与隔离（M2 S6，D-058）：多份快照共享的 pack 只计一次，加上各自的索引；
-// v1 快照照常计密文大小；不再被引用的 pack 才能删除；pack 与引用表受 RLS 保护。
 func TestSnapshotV2Accounting(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -38,13 +36,12 @@ func TestSnapshotV2Accounting(t *testing.T) {
 			}); err != nil {
 				return err
 			}
-			if i == 2 { // v1 快照：1000 字节密文
+			if i == 2 {
 				if _, err := q.CompleteSnapshot(ctx, sqlc.CompleteSnapshotParams{TenantID: w.tenantA, ID: id, SizeBytes: 1000, Segments: 1}); err != nil {
 					return err
 				}
 			}
 		}
-		// 两份 v2 快照：第一份写入 pack a（100）与 b（200），第二份新写 c（50）并引用 b、c；索引各 10 字节。
 		for _, p := range []struct {
 			name string
 			size int64
@@ -82,12 +79,10 @@ func TestSnapshotV2Accounting(t *testing.T) {
 		}
 		return u
 	}
-	// 去重后：pack 100+200+50，两份索引 10+10，v1 1000。
 	if u := usage(); u.TenantBytes != 1370 || u.ProjectBytes != 1370 || u.MemberBytes != 1370 {
 		t.Fatalf("usage = %+v, want 1370 at every level", u)
 	}
 
-	// 删除第一份快照：pack a 不再被引用，b 仍被第二份引用。
 	if err := db.WithScope(ctx, tenant, func(q *sqlc.Queries) error {
 		if err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: w.tenantA, ID: snaps[0]}); err != nil {
 			return err
@@ -105,7 +100,6 @@ func TestSnapshotV2Accounting(t *testing.T) {
 		if _, err := q.ClaimOrphanSnapshotPacks(ctx, sqlc.ClaimOrphanSnapshotPacksParams{TenantID: w.tenantA, InstanceID: inst}); err != nil {
 			return err
 		}
-		// 仍被引用的 pack 不会被删除。
 		if err := q.DeleteSnapshotPack(ctx, sqlc.DeleteSnapshotPackParams{TenantID: w.tenantA, ID: snaps[0] + "-b"}); err != nil {
 			return err
 		}
@@ -117,7 +111,6 @@ func TestSnapshotV2Accounting(t *testing.T) {
 		t.Fatalf("usage after deleting the first snapshot = %+v", u)
 	}
 
-	// RLS：其他租户与无作用域读不到 pack 与引用，也不能写入。
 	count := func(scope store.Scope, table string) int {
 		var n int
 		if err := db.WithScopeTx(ctx, scope, func(_ *sqlc.Queries, tx pgx.Tx) error {

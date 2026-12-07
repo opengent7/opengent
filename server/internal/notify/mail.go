@@ -1,4 +1,3 @@
-// Package notify 发送邮件并渲染通知文案（需求文档 §6.8.3；M1a 任务 A8）。
 package notify
 
 import (
@@ -18,38 +17,31 @@ import (
 	"time"
 )
 
-// Message 是一封纯文本邮件。
 type Message struct {
 	To      string
 	Subject string
 	Body    string
 }
 
-// Mailer 发送邮件。
 type Mailer interface {
 	Send(ctx context.Context, msg Message) error
 }
 
-// SMTPConfig 是 SMTP 配置。
 type SMTPConfig struct {
-	// Addr 是 host:port。
-	Addr     string
-	From     string
-	Username string
-	Password string
-	// RequireTLS 为 true 时服务器不支持 STARTTLS 即失败；本地开发（Mailpit）设为 false。
+	Addr       string
+	From       string
+	Username   string
+	Password   string
 	RequireTLS bool
 	Timeout    time.Duration
 }
 
-// SMTPMailer 经 SMTP 发送邮件。服务器支持 STARTTLS 时总是启用。
 type SMTPMailer struct {
 	cfg  SMTPConfig
 	host string
 	from *mail.Address
 }
 
-// NewSMTPMailer 创建 SMTPMailer。
 func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 	host, _, err := net.SplitHostPort(cfg.Addr)
 	if err != nil {
@@ -67,7 +59,6 @@ func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 
 var errHeaderInjection = errors.New("header value contains a line break")
 
-// Send 发送邮件，遵守 ctx 的取消与超时。
 func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	to, err := mail.ParseAddress(msg.To)
 	if err != nil {
@@ -87,8 +78,7 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
-	// smtp.Client has no context-aware methods. Closing the connection on cancellation
-	// interrupts a blocked handshake or command immediately.
+	// smtp.Client 不支持 context，取消时直接关连接以中断阻塞握手或命令。
 	stopCancel := make(chan struct{})
 	go func() {
 		select {
@@ -134,7 +124,6 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	return c.Quit()
 }
 
-// compose 生成 RFC 5322 邮件：主题按 RFC 2047 编码，正文 UTF-8 + base64。
 func (m *SMTPMailer) compose(to *mail.Address, msg Message) []byte {
 	var b bytes.Buffer
 	var id [12]byte

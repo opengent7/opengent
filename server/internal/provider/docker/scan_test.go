@@ -60,7 +60,6 @@ func TestWaitContainerCancelsDockerRequests(t *testing.T) {
 					}
 					<-r.Context().Done()
 				case strings.HasSuffix(r.URL.Path, "/kill"):
-					// Kill 失败时 Docker 日志仍可能保持打开，退出必须由 context 保证。
 					w.WriteHeader(http.StatusInternalServerError)
 					_, _ = io.WriteString(w, `{"message":"kill failed"}`)
 				default:

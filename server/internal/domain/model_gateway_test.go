@@ -80,7 +80,7 @@ func TestNormalizeGatewayURL(t *testing.T) {
 	for raw, ok := range map[string]bool{
 		"":                                  true,
 		"https://api.anthropic.com":         true,
-		"http://10.0.0.5:8317/v1":           true, // 企业内网网关：私有地址允许（出站策略另行控制）
+		"http://10.0.0.5:8317/v1":           true,
 		"http://169.254.169.254/":           false,
 		"http://[fd00:ec2::254]/":           false,
 		"http://metadata.google.internal/x": false,
@@ -94,7 +94,6 @@ func TestNormalizeGatewayURL(t *testing.T) {
 			t.Errorf("%q: err=%v, want ok=%v", raw, err, ok)
 		}
 	}
-	// 红线地址的错误可判定（服务层映射为 ADDRESS_NOT_ALLOWED），回环仍是普通的校验错误。
 	for raw, forbidden := range map[string]bool{
 		"http://169.254.169.254/":    true,
 		"http://[::ffff:a9fe:a9fe]/": true,
@@ -287,7 +286,7 @@ func TestValidatePublish(t *testing.T) {
 		status   string
 		allowed  []string
 		cands    []PublishCandidate
-		index    int // -1：路由组级错误；-2：成功
+		index    int
 		strategy string
 	}{
 		{"ok", RouteGroupDraft, nil, []PublishCandidate{ok}, -2, ""},

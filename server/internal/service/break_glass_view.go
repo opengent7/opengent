@@ -6,8 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// BreakGlassGrantView 是 BreakGlassService 返回给 HTTP 层的受控访问授权或只读分享（AGENTS.md §3.2）。
-// 时间为 UTC；可空的时间为 nil，可空的用户 ID 以空字符串表示没有。
 type BreakGlassGrantView struct {
 	ID                string
 	Kind              string

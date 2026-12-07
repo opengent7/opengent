@@ -31,7 +31,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// tarLayer 返回由 entries 组成的层（name → 内容；mode 为 0 时使用 0644）。
 func tarLayer(t *testing.T, entries ...tar.Header) v1.Layer {
 	t.Helper()
 	var buf bytes.Buffer
@@ -57,7 +56,6 @@ func tarLayer(t *testing.T, entries ...tar.Header) v1.Layer {
 	return l
 }
 
-// fakeBuild 模拟不可信的 build 步骤：读取 prepare 写出的基础镜像，按 mode 追加一层并写出产物 tar（BuildKit 的 --output type=oci）。
 func fakeBuild(t *testing.T, e *stepEnv, mode string) {
 	t.Helper()
 	base, err := openLayoutImage(filepath.Join(e.base, Layout), filepath.Join(e.base, Digest))
@@ -144,7 +142,6 @@ func TestBaseCacheStoreAndReuse(t *testing.T) {
 	}
 }
 
-// fakeScan 模拟 scan 容器：exit 为退出状态（nodb 表示没有漏洞库）；report 为报告。
 func fakeScan(t *testing.T, e *stepEnv, exit string, report any) {
 	t.Helper()
 	if exit != "nodb" {
@@ -163,7 +160,6 @@ func fakeScan(t *testing.T, e *stepEnv, exit string, report any) {
 	}
 }
 
-// trivyReportFor 返回在新增层（diffID）中有一个 CRITICAL 漏洞、在基础层中有一个 HIGH 漏洞的报告。
 func trivyReportFor(t *testing.T, e *stepEnv) map[string]any {
 	t.Helper()
 	var meta CheckMeta
@@ -191,7 +187,6 @@ type stepEnv struct {
 	request                                   BuildRequest
 }
 
-// pushScanDB 推送一个漏洞库制品（单层：trivy.db 与 metadata.json）。
 func (r *testRegistry) pushScanDB(t *testing.T) string {
 	t.Helper()
 	var buf bytes.Buffer
@@ -265,7 +260,6 @@ func (e *stepEnv) run(t *testing.T, step string, extra ...string) (int, string, 
 	return code, out.String(), o
 }
 
-// pipeline 依次运行 prepare、fake build、check、fake scan、publish，返回 publish 的输出与回报的状态。
 func (e *stepEnv) pipeline(t *testing.T, mode, scanExit string) (string, *tunnelv1.ImageBuildStatus) {
 	t.Helper()
 	if code, out, o := e.run(t, "prepare"); code != 0 {
@@ -332,7 +326,6 @@ func TestStepsBuildPipeline(t *testing.T) {
 	if strings.Contains(out, pullToken) || strings.Contains(out, pushToken) {
 		t.Fatalf("tokens in the step output:\n%s", out)
 	}
-	// check 写出的冒烟上下文与 BuildKit 只读读取 layout 需要的 ingest 目录。
 	df, _ := os.ReadFile(filepath.Join(e.checked, SmokeDir, "Dockerfile")) //nolint:gosec // 测试临时目录
 	sh, _ := os.ReadFile(filepath.Join(e.checked, SmokeDir, "smoke.sh"))   //nolint:gosec // 测试临时目录
 	if !strings.Contains(string(df), "USER 10001:10001") || !strings.Contains(string(df), "--network=none") || !strings.Contains(string(sh), "env.JAVA_HOME") {
@@ -389,7 +382,6 @@ func TestStepsScanFailures(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("prepare: %+v\n%s", o, out)
 		}
-		// 切换来源的原因写进构建日志。
 		want := "[prepare] could not download the db vulnerability database from " + missing + " (not found): "
 		if !strings.Contains(out, want) || !strings.Contains(out, "; trying "+e.dbArtRepo+"\n") {
 			t.Fatalf("log lacks the fallback reason:\n%s", out)
@@ -410,7 +402,6 @@ func TestStepsScanFailures(t *testing.T) {
 
 func TestStepsRescan(t *testing.T) {
 	e := newStepEnv(t)
-	// 先构建一次得到已推送的产物，再按 digest 重新扫描（不构建、不推送）。
 	_, built := e.pipeline(t, "ok", "0")
 	pushed := e.reg.host + "/opengent/t-tnt/java@" + built.GetImageDigest()
 	e2 := newStepEnv(t)
@@ -516,7 +507,6 @@ func TestStepFailures(t *testing.T) {
 		if code != 1 || o.Phase != domain.BuildRejected || o.Code != domain.BuildErrQuotaExceeded || strings.Contains(out, "[publish] pushing") {
 			t.Fatalf("%d %+v\n%s", code, o, out)
 		}
-		// 已存放的层不计入：配额足够时推送。
 		var meta CheckMeta
 		raw, _ := os.ReadFile(filepath.Join(e.checked, CheckedMeta)) //nolint:gosec // 测试临时目录
 		_ = json.Unmarshal(raw, &meta)
@@ -552,7 +542,7 @@ func TestResultLinesRoundTrip(t *testing.T) {
 		}
 	}
 	c := NewResultCollector("n1")
-	for i := len(lines) - 1; i >= 1; i-- { // 顺序无关
+	for i := len(lines) - 1; i >= 1; i-- {
 		if !c.Add(lines[i]) {
 			t.Fatal("a result line must be consumed")
 		}

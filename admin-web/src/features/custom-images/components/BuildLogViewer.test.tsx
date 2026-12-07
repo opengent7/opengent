@@ -18,7 +18,6 @@ function page(items: Chunk[], complete: boolean, status = "building") {
   };
 }
 
-/** 可以逐步推送事件的 SSE 响应体。 */
 function sseStream() {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   const body = new ReadableStream<Uint8Array>({
@@ -111,14 +110,13 @@ it("follows a running build over SSE, reconnects from the last seq and stops at 
   });
   await waitFor(() => expect(logArea()).toHaveTextContent("step 2"));
 
-  // 连接断开（没有 end）：显示重新连接中，并从 seq 2 之后续传。
   act(() => first.close());
   expect(await screen.findByText("重新连接中")).toBeVisible();
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2), { timeout: 2000 });
   expect(get.mock.calls[1]?.[1]).toMatchObject({ params: { query: { after_seq: 2 } } });
 
   act(() => {
-    second.log({ seq: 2, text: "[build] step 2\n" }); // 重复送达的分块被丢弃
+    second.log({ seq: 2, text: "[build] step 2\n" });
     second.log({ seq: 3, text: "[publish] pushed\n" });
     second.end("built");
   });

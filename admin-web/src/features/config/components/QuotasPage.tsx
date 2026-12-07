@@ -38,7 +38,6 @@ import { useCursorPage } from "~/hooks/useCursorPage";
 type Usage = components["schemas"]["QuotaUsage"];
 type TenantScopedProps = { tenant: string };
 
-/** 配额（需求文档 §10.2.8、§6.6）：租户上限与用量、自定义镜像配额、成员默认配额、项目配额、成员单独配额。 */
 export function QuotasPage({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "nav"]);
   return (

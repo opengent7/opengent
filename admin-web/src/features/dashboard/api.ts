@@ -15,7 +15,6 @@ export const dashboardKeys = {
   systemStatus: (tenant: string) => [...dashboardKeys.all(tenant), "system-status"] as const,
 };
 
-/** 全租户实例按状态的计数（服务端聚合，不再拉取全部实例）。 */
 export const dashboardInstanceStatsQuery = (tenant: string) =>
   queryOptions({
     queryKey: dashboardKeys.instanceStats(tenant),

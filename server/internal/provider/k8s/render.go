@@ -1,5 +1,3 @@
-// Package k8s 把 OpenGent 实例映射为 Kubernetes 资源（需求文档 §8.3.2；plan-execution-runtime.md 第 3 节）。渲染是纯函数：
-// Operator（模式 A）与控制面（模式 B）用同一份结果调和集群，调和代码只负责把它应用到集群并回报状态。
 package k8s
 
 import (
@@ -22,56 +20,35 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// 标签与常量。
 const (
-	// LabelManagedBy 标识资源的管理者，用于缓存筛选和资源归属检查。
-	LabelManagedBy = "app.kubernetes.io/managed-by"
-	// ManagedBy 是 OpenGent 管理资源使用的标签值。
-	ManagedBy = "opengent"
-	// LabelInstance 把实例资源关联到平台实例 ID。
-	LabelInstance = "opengent.io/instance-id"
-	// LabelTenant 标识资源所属的租户。
-	LabelTenant = "opengent.io/tenant-id"
-	// LabelProject 标识资源所属的项目。
-	LabelProject = "opengent.io/project-id"
-	// LabelComponent 区分实例、镜像构建与集群组件。
-	LabelComponent = "app.kubernetes.io/component"
-	// AnnotationBootstrapAttempt 记录最近一次写入引导 Secret 的命令序号（<操作 ID>.<发送次数>），防止迟到的旧尝试覆盖新令牌。
+	LabelManagedBy             = "app.kubernetes.io/managed-by"
+	ManagedBy                  = "opengent"
+	LabelInstance              = "opengent.io/instance-id"
+	LabelTenant                = "opengent.io/tenant-id"
+	LabelProject               = "opengent.io/project-id"
+	LabelComponent             = "app.kubernetes.io/component"
 	AnnotationBootstrapAttempt = "opengent.io/attempt-id"
-	// AnnotationFenceSeq 记录最近一次写入 AgentInstance / 引导 Secret 的 PostgreSQL 事务单调围栏序号，
-	// 供 K8s Operator 在多副本时钟偏差下按因果顺序判定 Ensure / Stop / Delete 先后，无需修改 CRD Schema（D-126）。
+	// 记录数据库单调围栏序号（放注解免改 CRD Schema），供多副本时钟偏差下判因果先后。
 	AnnotationFenceSeq = "opengent.io/fence-seq"
 
-	// SystemNamespace 是集群级组件（Operator、隧道、出站代理）所在的命名空间。
 	SystemNamespace = "opengent-system"
-	// EgressProxyApp 是出站代理 DaemonSet 的 Pod 标签值（app.kubernetes.io/name）。
-	EgressProxyApp = "opengent-egress"
+	EgressProxyApp  = "opengent-egress"
 
-	// 出站代理 Pod 实际监听的端口（M2 N1）。实例经 Service opengent-egress 的 53 / 80 / 443 / 3128 访问，Service 映射到
-	// 这些非特权端口；NetworkPolicy 按目标 Pod 的端口匹配，因此放行的是这些端口。
-	// EgressDNSPort 是出站代理 Pod 的 DNS 监听端口。
-	EgressDNSPort = 5353
-	// EgressHTTPPort 是出站代理 Pod 的 HTTP 透明入口端口。
-	EgressHTTPPort = 8080
-	// EgressHTTPSPort 是出站代理 Pod 的 HTTPS 透明入口端口。
-	EgressHTTPSPort = 8443
-	// EgressConnectPort 是出站代理 Pod 的显式 CONNECT 端口。
-	EgressConnectPort = 3128
-	// EgressService 是出站代理的 Service（位于 SystemNamespace），实例 Pod 的 DNS 指向它的 ClusterIP。
-	EgressService = "opengent-egress"
-	// EgressPolicyConfigMap 保存代理读取的策略文件（键 policy.json），由 Operator 写入。
+	// 代理 Pod 实际监听的非特权端口；NetworkPolicy 须按 Pod 端口而非 Service 端口匹配。
+	EgressDNSPort         = 5353
+	EgressHTTPPort        = 8080
+	EgressHTTPSPort       = 8443
+	EgressConnectPort     = 3128
+	EgressService         = "opengent-egress"
 	EgressPolicyConfigMap = "opengent-egress-policy"
 
-	// ForwardPort 是 Runtime Agent 的 mTLS 转发端口。
 	ForwardPort = 7443
-	// ControlPort 是 Runtime Agent 的 mTLS 控制端口。
 	ControlPort = 7444
 
 	agentUID = 10001
 )
 
-// NamespaceName 返回租户 + 项目的命名空间名 og-<租户 ULID>-<项目 ULID>（D-047）：去掉类型前缀后共 56 个字符，
-// 低于 K8s 名称上限 63；ULID 为小写，符合 DNS-1123。
+// 去前缀拼为 56 字符（< K8s 63 字符 DNS-1123 上限）。
 func NamespaceName(tenantID, projectID string) (string, error) {
 	t, err := ulidOf(tenantID, "tnt_")
 	if err != nil {
@@ -84,7 +61,6 @@ func NamespaceName(tenantID, projectID string) (string, error) {
 	return "og-" + t + "-" + p, nil
 }
 
-// InstanceName 返回实例资源的名称 ins-<ULID>（K8s 名称不允许下划线）。
 func InstanceName(instanceID string) (string, error) {
 	u, err := ulidOf(instanceID, "ins_")
 	if err != nil {
@@ -101,7 +77,6 @@ func ulidOf(id, prefix string) (string, error) {
 	return u, nil
 }
 
-// BootstrapSecretName 返回实例引导 Secret 的名称 ins-<ULID>-bootstrap。
 func BootstrapSecretName(instanceID string) (string, error) {
 	name, err := InstanceName(instanceID)
 	if err != nil {
@@ -110,10 +85,7 @@ func BootstrapSecretName(instanceID string) (string, error) {
 	return name + "-bootstrap", nil
 }
 
-// Instance 是调和器为一个实例渲染的 K8s 资源（命名空间级资源见 RenderNamespace）。引导 Secret 不在其中：它由写入期望状态的
-// 一方在写入 AgentInstance 之前写入（RenderBootstrapSecret），调和器只引用它。
 type Instance struct {
-	// BootstrapSecret 是 Pod 以 envFrom 引用的引导 Secret 的名称。
 	BootstrapSecret string
 	PVC             *corev1.PersistentVolumeClaim
 	Service         *corev1.Service
@@ -121,7 +93,6 @@ type Instance struct {
 	StatefulSet     *appsv1.StatefulSet
 }
 
-// RenderInstance 把 AgentInstance 渲染为实例资源。资源位于 AgentInstance 的命名空间，名称与它相同。
 func RenderInstance(ai *v1alpha1.AgentInstance) (*Instance, error) {
 	secretName, err := bootstrapSecretRef(ai.Spec)
 	if err != nil {
@@ -171,7 +142,6 @@ func RenderInstance(ai *v1alpha1.AgentInstance) (*Instance, error) {
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Service"},
 		ObjectMeta: meta(""),
 		Spec: corev1.ServiceSpec{
-			// Headless：Operator / 隧道组件按 Pod 地址访问 Runtime Agent，不暴露 T3 端口。
 			ClusterIP: corev1.ClusterIPNone,
 			Selector:  selector,
 			Ports:     ports,
@@ -183,8 +153,7 @@ func RenderInstance(ai *v1alpha1.AgentInstance) (*Instance, error) {
 	return &Instance{BootstrapSecret: secretName, PVC: pvc, Service: svc, NetworkPolicy: np, StatefulSet: sts}, nil
 }
 
-// bootstrapSecretRef 返回 AgentInstance 引用的引导 Secret。只接受约定的名字：spec 由集群用户可写的自定义资源承载，不能借它
-// 把同命名空间的其他 Secret（例如 og-registry）注入实例。CRD 早于 bootstrapSecretName 时该字段被裁剪，为空即约定的名字。
+// 仅接受约定名字（为空时亦然），防集群用户借 CR spec 将 og-registry 等其他 Secret 注入实例。
 func bootstrapSecretRef(s v1alpha1.AgentInstanceSpec) (string, error) {
 	want, err := BootstrapSecretName(s.InstanceID)
 	if err != nil {
@@ -196,13 +165,11 @@ func bootstrapSecretRef(s v1alpha1.AgentInstanceSpec) (string, error) {
 	return want, nil
 }
 
-// RenderBootstrapSecret 渲染实例的引导 Secret：启动引导变量（平台 CA、实例 ID、实例证书的一次性引导令牌等），Pod 以
-// envFrom 注入。它只出现在 Secret 中，不写进 AgentInstance（待确认第 199 项）。
 func RenderBootstrapSecret(tenantID, projectID, instanceID string, env map[string]string) (*corev1.Secret, error) {
 	return RenderBootstrapSecretForAttempt(tenantID, projectID, instanceID, "", env)
 }
 
-// RenderBootstrapSecretForAttempt 渲染带命令序号注解的实例引导 Secret（序号只写入 metadata.annotations，不写入 Data）。
+// 序号仅写入 metadata.annotations，不写入 Data（避免注入容器环境变量）。
 func RenderBootstrapSecretForAttempt(tenantID, projectID, instanceID, attemptID string, env map[string]string) (*corev1.Secret, error) {
 	name, err := BootstrapSecretName(instanceID)
 	if err != nil {
@@ -240,8 +207,6 @@ func instanceLabels(s v1alpha1.AgentInstanceSpec) map[string]string {
 	}
 }
 
-// renderNetworkPolicy：入站只允许 opengent-system 中的组件访问 Runtime Agent 端口；出站只允许出站代理（DNS、CONNECT、
-// HTTP / HTTPS 透明入口，按代理 Pod 实际监听的端口）。同命名空间的其他实例没有放行规则，因此实例之间不能互访（需求文档 §8.6.7）。
 func renderNetworkPolicy(meta metav1.ObjectMeta, selector map[string]string) *networkingv1.NetworkPolicy {
 	tcp, udp := corev1.ProtocolTCP, corev1.ProtocolUDP
 	port := func(p int32, proto *corev1.Protocol) networkingv1.NetworkPolicyPort {
@@ -273,8 +238,6 @@ func renderNetworkPolicy(meta metav1.ObjectMeta, selector map[string]string) *ne
 	}
 }
 
-// renderStatefulSet 与 Docker 目标的加固一致（plan-execution-runtime 第 2 节）：只保留 og-init 切换用户所需的 SETUID /
-// SETGID，禁止提权，只读根文件系统，可写目录为内存卷，持久数据在一个 PVC 中（home 与 workspace 两个子目录）。
 func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1alpha1.AgentInstanceSpec, replicas int32,
 	secretName, pvcName string,
 ) *appsv1.StatefulSet {
@@ -327,7 +290,6 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 		TerminationGracePeriodSeconds: &grace,
 		Hostname:                      meta.Name,
 		SecurityContext: &corev1.PodSecurityContext{
-			// 卷归 agent 组所有，og-init 以 agent / og-runtime 身份写入家目录与密钥目录。
 			FSGroup:        &fsGroup,
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
@@ -344,10 +306,8 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 		pod.ImagePullSecrets = []corev1.LocalObjectReference{{Name: s.ImagePullSecret}}
 	}
 	if s.EgressProxy != "" {
-		// DNS 直接指向出站代理：只为允许的域名应答，应答地址是代理自身（需求文档 §8.6.7）。
 		pod.DNSPolicy = corev1.DNSNone
 		pod.DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{s.EgressProxy}, Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: ptr("1")}}}
-		// 显式代理地址供 Runtime Agent 上传 / 下载快照与 SSH 等使用（与 Docker 目标一致，D-027）。
 		pod.Containers[0].Env = append(pod.Containers[0].Env, corev1.EnvVar{
 			Name: "OPENGENT_EGRESS_PROXY", Value: "http://" + net.JoinHostPort(s.EgressProxy, strconv.Itoa(EgressConnectPort)),
 		})
@@ -367,7 +327,6 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 
 func ptr[T any](v T) *T { return &v }
 
-// NamespaceQuota 是项目配额映射到命名空间的集群侧兜底（控制面仍按租户、项目、成员三级校验）。零值表示不限制该项。
 type NamespaceQuota struct {
 	Instances   int64
 	CPUMillis   int64
@@ -375,14 +334,12 @@ type NamespaceQuota struct {
 	DiskBytes   int64
 }
 
-// Namespace 是租户 + 项目命名空间的资源。
 type Namespace struct {
 	Namespace     *corev1.Namespace
 	ResourceQuota *corev1.ResourceQuota
 }
 
-// RenderNamespace 渲染租户 + 项目的命名空间与 ResourceQuota。Pod Security 标签要求 baseline（og-init 需要 SETUID /
-// SETGID，不满足 restricted）。
+// Pod Security 须为 baseline：og-init 需 SETUID/SETGID，不满足 restricted。
 func RenderNamespace(tenantID, projectID string, q NamespaceQuota) (*Namespace, error) {
 	name, err := NamespaceName(tenantID, projectID)
 	if err != nil {
@@ -420,12 +377,8 @@ func RenderNamespace(tenantID, projectID string, q NamespaceQuota) (*Namespace, 
 	return out, nil
 }
 
-// RegistrySecretName 是命名空间中平台仓库拉取凭据的 Secret（plan-custom-images 5.2）。命名空间按租户 + 项目划分，
-// 凭据按"目标 × 租户"签发，因此同一命名空间的实例共用它。
 const RegistrySecretName = "og-registry"
 
-// RenderRegistrySecret 渲染平台仓库的 kubernetes.io/dockerconfigjson Secret（机器人凭据，kubelet 向仓库的 token 接口
-// 换取拉取令牌）。
 func RenderRegistrySecret(tenantID, projectID, server, username, password string) (*corev1.Secret, error) {
 	ns, err := NamespaceName(tenantID, projectID)
 	if err != nil {

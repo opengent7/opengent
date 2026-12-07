@@ -31,7 +31,6 @@ type SkillDialogProps = {
   onCreated?: (s: Skill) => void;
 };
 
-/** 新建或修改 Skill 的元数据；内容通过上传版本提供。 */
 export function SkillDialog({ tenant, projectId, initial, onClose, onCreated }: SkillDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const [name, setName] = useState(initial?.name ?? "");

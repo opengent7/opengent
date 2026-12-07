@@ -22,10 +22,8 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// ErrNotConnected 表示 Agent 当前没有控制通道。
 var ErrNotConnected = errors.New("tunnel is not connected")
 
-// keepalive 参数：连接静默 30 秒后探测，10 秒无响应即判定断开，比等待 TCP 超时快得多。
 var (
 	clientKeepalive = keepalive.ClientParameters{Time: 30 * time.Second, Timeout: 10 * time.Second, PermitWithoutStream: true}
 	serverKeepalive = keepalive.EnforcementPolicy{MinTime: 20 * time.Second, PermitWithoutStream: true}
@@ -33,7 +31,6 @@ var (
 
 const reconcileSendTimeout = 10 * time.Second
 
-// ServerOptions 返回 Tunnel Hub gRPC 服务器的选项（mTLS 与 keepalive 策略）。
 func ServerOptions(tlsCfg *tls.Config) []grpc.ServerOption {
 	return []grpc.ServerOption{
 		grpc.Creds(credentials.NewTLS(tlsCfg)),
@@ -42,33 +39,25 @@ func ServerOptions(tlsCfg *tls.Config) []grpc.ServerOption {
 	}
 }
 
-// ControlHandler 处理 Hub 下发的控制消息（OpenStream 由 Agent 自行处理，不经过这里）。
-// 消息按到达顺序逐条调用；耗时操作（拉镜像等）应由实现方异步执行，再通过 Agent.Send 回报结果。
+// 按到达顺序串行调用（不含 OpenStream）；耗时操作须异步执行并经 Agent.Send 回报。
 type ControlHandler interface {
 	HandleControl(ctx context.Context, msg *tunnelv1.ControlMessage)
 }
 
-// Dialer 打开到实例端口的连接（Node Agent 中连接实例内 Runtime Agent 的转发端口）。
 type Dialer func(ctx context.Context, instanceID string, port uint32) (net.Conn, error)
 
-// CertStore 保存节点当前的客户端证书；证书轮换后由实现方持久化。
 type CertStore interface {
-	// Certificate 返回后续 TLS 握手使用的当前客户端证书。
 	Certificate() (*tls.Certificate, error)
-	// Replace 保存续期证书，成功后新会话必须使用该身份。
 	Replace(cert tls.Certificate) error
 }
 
-// MemoryCertStore 是只在内存中保存证书的 CertStore。
 type MemoryCertStore struct {
 	mu   sync.Mutex
 	cert tls.Certificate
 }
 
-// NewMemoryCertStore 创建 MemoryCertStore。
 func NewMemoryCertStore(cert tls.Certificate) *MemoryCertStore { return &MemoryCertStore{cert: cert} }
 
-// Certificate 返回当前证书。
 func (m *MemoryCertStore) Certificate() (*tls.Certificate, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -76,7 +65,6 @@ func (m *MemoryCertStore) Certificate() (*tls.Certificate, error) {
 	return &c, nil
 }
 
-// Replace 替换当前证书。
 func (m *MemoryCertStore) Replace(cert tls.Certificate) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -84,38 +72,26 @@ func (m *MemoryCertStore) Replace(cert tls.Certificate) error {
 	return nil
 }
 
-// DefaultNodeRefresh 是 Node Agent 与 Operator 重新读取节点能力的周期（ops-k8s-target：新建 RuntimeClass 后 1 分钟内上报）。
 const DefaultNodeRefresh = time.Minute
 
-// AgentConfig 是 Agent 的配置。
 type AgentConfig struct {
-	// Address 是 Tunnel Hub 的 host:port，ServerName 用于校验其证书。
-	Address    string
-	ServerName string
-	// CA 是平台内部 CA（注册时下发），用于校验 Hub 证书。
-	CA    *x509.Certificate
-	Certs CertStore
-	// Node 返回 Hello 中上报的节点信息，每次连接时调用。
-	Node func() *tunnelv1.NodeInfo
-	// NodeRefresh 大于 0 时，连接期间按该周期重新调用 Node，内容与上一次上报的不同时发送 NodeInfo 消息（沙箱运行时、
-	// RuntimeClass 等能力在节点运行中变化后，控制面不必等到重连才知道）。0 表示只在连接时上报。
+	Address     string
+	ServerName  string
+	CA          *x509.Certificate
+	Certs       CertStore
+	Node        func() *tunnelv1.NodeInfo
 	NodeRefresh time.Duration
-	// Reconcile 返回启动、重连及每个心跳周期上报的全量实例状态；为 nil 时不上报。
-	Reconcile func(ctx context.Context) *tunnelv1.ReconcileReport
-	// ReconcileGuard 在取得快照到写入控制流期间持有。Node Agent 用它与操作结果/状态的发送互斥，
-	// 防止操作后的新状态先发送、随后又被更早取得的快照覆盖。
+	Reconcile   func(ctx context.Context) *tunnelv1.ReconcileReport
+	// 保护取快照到写控制流期间与操作结果上报互斥，防旧快照覆盖操作后的新状态。
 	ReconcileGuard sync.Locker
-	// Heartbeat 返回心跳内容；为 nil 时发送空心跳。
-	Heartbeat func() *tunnelv1.Heartbeat
-	Handler   ControlHandler
-	Dial      Dialer
-	Backoff   Backoff
-	Logger    *slog.Logger
-	// OnConnected 在每次收到 HelloAck 后调用（可选，用于测试与指标）。
-	OnConnected func()
+	Heartbeat      func() *tunnelv1.Heartbeat
+	Handler        ControlHandler
+	Dial           Dialer
+	Backoff        Backoff
+	Logger         *slog.Logger
+	OnConnected    func()
 }
 
-// Agent 维护到 Tunnel Hub 的连接：断线后按指数退避重连。
 type Agent struct {
 	cfg AgentConfig
 
@@ -124,19 +100,18 @@ type Agent struct {
 	client  tunnelv1.TunnelServiceClient
 }
 
-// agentSession 是一次控制通道。done 在会话结束时关闭，使排队中或等待写入结果的 Send 立即返回 ErrNotConnected。
+// 会话结束关闭 done，使排队或等待结果的 Send 立即返回 ErrNotConnected。
 type agentSession struct {
 	send chan outbound
 	done chan struct{}
 }
 
-// outbound 是待发送的消息；result 收到写入流的结果，Send 据此确认消息已交给连接，而不是只进了内存队列。
+// result 回传流写入结果，确保 Send 确认消息已交付连接而非仅入内存队列。
 type outbound struct {
 	msg    *tunnelv1.AgentMessage
 	result chan error
 }
 
-// NewAgent 创建 Agent。
 func NewAgent(cfg AgentConfig) *Agent {
 	if cfg.Backoff.Initial <= 0 {
 		cfg.Backoff = DefaultBackoff()
@@ -144,8 +119,6 @@ func NewAgent(cfg AgentConfig) *Agent {
 	return &Agent{cfg: cfg}
 }
 
-// Send 经当前控制通道发送消息，并等待消息写入连接。未连接，或会话在写入前结束时返回 ErrNotConnected
-// （消息未送达，调用方可重试或等待重连后的全量对账）；不会因会话结束而永久阻塞。
 func (a *Agent) Send(ctx context.Context, msg *tunnelv1.AgentMessage) error {
 	a.mu.Lock()
 	s := a.current
@@ -156,7 +129,6 @@ func (a *Agent) Send(ctx context.Context, msg *tunnelv1.AgentMessage) error {
 	return sendOn(ctx, s, msg)
 }
 
-// sendOn 把消息交给指定的会话并等待写入结果。
 func sendOn(ctx context.Context, s *agentSession, msg *tunnelv1.AgentMessage) error {
 	o := outbound{msg: msg, result: make(chan error, 1)}
 	select {
@@ -179,8 +151,6 @@ func sendOn(ctx context.Context, s *agentSession, msg *tunnelv1.AgentMessage) er
 	}
 }
 
-// OpenEgress 经当前连接打开一条出站流（实例主动隧道，D-061）：mode 为 connect 或 transparent:<端口>。返回的连接
-// 在 ctx 结束或 Close 时中止；控制通道未连接时返回 ErrNotConnected。
 func (a *Agent) OpenEgress(ctx context.Context, mode string) (net.Conn, error) {
 	a.mu.Lock()
 	client, connected := a.client, a.current != nil
@@ -197,7 +167,6 @@ func (a *Agent) OpenEgress(ctx context.Context, mode string) (net.Conn, error) {
 	return tunnelstream.NewConn(newStreamID(), stream, cancel, func() { _ = stream.CloseSend() }), nil
 }
 
-// Run 连接 Hub 并保持连接，直到 ctx 取消。
 func (a *Agent) Run(ctx context.Context) error {
 	pool := x509.NewCertPool()
 	pool.AddCert(a.cfg.CA)
@@ -229,8 +198,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
-// connect gives each control session its own TLS connection. Closing it also
-// terminates data streams that were authenticated with the previous certificate.
+// 每次会话使用独立 TLS 连接，关闭时一并终止以旧证书认证的数据流。
 func (a *Agent) connect(ctx context.Context, tlsCfg *tls.Config) (bool, error) {
 	conn, err := grpc.NewClient(a.cfg.Address,
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
@@ -251,7 +219,6 @@ func (a *Agent) connect(ctx context.Context, tlsCfg *tls.Config) (bool, error) {
 	return a.session(ctx, client)
 }
 
-// session 运行一次控制通道，返回是否曾成功建立（收到 HelloAck）。
 func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient) (bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -304,7 +271,7 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 		}
 		return stream.Send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: hb}})
 	}
-	// 防火墙健康状态必须先于全量实例状态到达控制面，避免重连时按旧健康状态排队恢复。
+	// 防火墙健康状态须先于全量对账到达控制面，避免重连时按旧健康状态排队恢复。
 	if err := sendHeartbeat(); err != nil {
 		return true, err
 	}
@@ -386,8 +353,7 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	}
 }
 
-// reconcileLoop 在连接建立时及每个心跳周期上报全量实例状态。容器在隧道保持连接期间异常退出时，
-// 控制面也能沿用重连时的同一对账与恢复路径，而不必等待 Node Agent 重启。
+// 周期全量对账，确保隧道不断时异常退出的容器也能走同一恢复路径。
 func (a *Agent) reconcileLoop(ctx context.Context, reconcileNow <-chan struct{}) {
 	for {
 		a.sendReconcile(ctx)
@@ -414,8 +380,7 @@ func (a *Agent) sendReconcile(ctx context.Context) {
 	}
 }
 
-// openData 打开到实例端口的连接，并以 OpenData 流回连 Hub。数据流使用可取消的 context，
-// 连接关闭或超时时取消它来中止流（解除阻塞在流控上的发送）。
+// 数据流使用独立可取消 ctx，关闭或超时时取消以解除阻塞在流控上的发送。
 func (a *Agent) openData(ctx context.Context, client tunnelv1.TunnelServiceClient, open *tunnelv1.OpenStream) {
 	log := a.cfg.Logger.With("stream_id", open.GetStreamId(), "instance_id", open.GetInstanceId())
 	dialCtx, cancelDial := context.WithTimeout(ctx, 10*time.Second)
@@ -447,8 +412,7 @@ func (a *Agent) openData(ctx context.Context, client tunnelv1.TunnelServiceClien
 	tunnelstream.Pipe(tunnelstream.NewConn(open.GetStreamId(), stream, cancel, func() { _ = stream.CloseSend() }), target)
 }
 
-// renewLoop waits until renewal is due and retries transient failures while the
-// session is alive. True means the caller must reconnect with the saved identity.
+// 返回 true 表示证书已保存，调用方须以新身份重连。
 func (a *Agent) renewLoop(ctx context.Context, client tunnelv1.TunnelServiceClient) bool {
 	for {
 		cur, err := a.cfg.Certs.Certificate()
@@ -477,7 +441,6 @@ func (a *Agent) renewLoop(ctx context.Context, client tunnelv1.TunnelServiceClie
 	}
 }
 
-// renewIfNeeded stores a renewed certificate before asking the caller to reconnect.
 func (a *Agent) renewIfNeeded(ctx context.Context, client tunnelv1.TunnelServiceClient) bool {
 	cur, err := a.cfg.Certs.Certificate()
 	if err != nil || cur.Leaf == nil {
@@ -510,8 +473,6 @@ func (a *Agent) renewIfNeeded(ctx context.Context, client tunnelv1.TunnelService
 	return true
 }
 
-// refreshNodeInfo 在会话期间按 NodeRefresh 周期重新读取节点信息，与上一次上报的不同时发送一次 NodeInfo；
-// 发送失败时下一个周期重试。会话结束（ctx 取消）时退出。
 func (a *Agent) refreshNodeInfo(ctx context.Context, sess *agentSession, last *tunnelv1.NodeInfo) {
 	t := time.NewTicker(a.cfg.NodeRefresh)
 	defer t.Stop()

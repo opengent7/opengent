@@ -20,24 +20,17 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 托管轮换推理 Key（plan-model-gateway-plugins.md §6.1.1，PR E.7）的控制面：`POST …:rotate-inference-key` 写入操作（202）并在同一事务中放入
-// River 任务；任务（AdvanceModelGatewayOperation）在执行时再确认能力与隔离条件，经 Gateway 内部端点（op tokens.rotate）执行一次轮换，
-// 记录结果并写审计。新 Key 只在 Gateway 中出现，控制面只看到分类、警告与数量。
+// 托管轮换控制面：新 Key 仅在 Gateway 内生成与落库，控制面仅感知结果分类、警告与数量。
 
-// ModelGatewayOperationQueue 在业务事务中放入推进模型网关操作的任务（*lifecycle.Queue 满足）。
 type ModelGatewayOperationQueue interface {
-	// EnqueueModelGatewayOperation 将操作的推进任务与业务变更放入同一事务，避免提交后丢失任务。
 	EnqueueModelGatewayOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error
 }
 
-// WithOperationQueue 设置模型网关操作的任务队列；未设置时轮换接口返回 UNAVAILABLE。组装时调用一次。
 func (s *ModelGatewayService) WithOperationQueue(q ModelGatewayOperationQueue) *ModelGatewayService {
 	s.opQueue = q
 	return s
 }
 
-// tokensIssue is the connection's tokens.issue capability, whether using it means the global (dedicated)
-// credential, and the connection's inference secret.
 func (s *ModelGatewayService) tokensIssue(ctx context.Context, q *sqlc.Queries, tenantID string, p sqlc.ModelGatewayProvider) (domain.ConnectionCapability, bool, []string, error) {
 	caps, err := s.connectionCapabilities(ctx, q, tenantID, p)
 	if err != nil {
@@ -59,9 +52,6 @@ func capabilityUnavailable(reason string) error {
 		WithDetails(map[string]any{"capability": domain.GatewayCapabilityTokensIssue, "reason": reason})
 }
 
-// RotateInferenceKey 请求托管轮换连接的推理 Key（租户管理员，`:rotate-inference-key`）：连接必须具备 tokens.issue（否则
-// MODEL_GATEWAY_CAPABILITY_UNAVAILABLE，details.reason 为能力不可用的原因或 shared_backend），同一连接同时只有一个进行中的操作
-// （OPERATION_IN_PROGRESS）。写入操作、放入任务并写审计，返回 pending 的操作。
 func (s *ModelGatewayService) RotateInferenceKey(ctx context.Context, id string) (GatewayOperationView, error) {
 	op, err := s.rotateInferenceKey(ctx, id)
 	if err != nil {
@@ -110,8 +100,7 @@ func (s *ModelGatewayService) rotateInferenceKey(ctx context.Context, id string)
 	var op sqlc.ModelGatewayOperation
 	var inProgress bool
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
-		// the connection again, locked: deleted meanwhile is 404, and concurrent requests serialize on it; disabled
-		// meanwhile (a deletion with delete_managed_keys disables it before deleting its keys, item 331) is refused
+		// Re-read under FOR UPDATE to serialize concurrent rotations and reject connections disabled for deletion meanwhile.
 		p, err := loadGatewayProvider(ctx, q, sc.TenantID, id, true)
 		if err != nil {
 			return err
@@ -120,8 +109,7 @@ func (s *ModelGatewayService) rotateInferenceKey(ctx context.Context, id string)
 			return capabilityUnavailable(domain.GatewayCapabilityReasonConnectionDisabled)
 		}
 		if active, err := q.GetActiveModelGatewayOperation(ctx, sqlc.GetActiveModelGatewayOperationParams{TenantID: sc.TenantID, ProviderID: id}); err == nil {
-			// the operation's job again: a no-op while it is queued or retrying (unique by args), and it revives an
-			// operation whose job was discarded after its last attempt (it would otherwise block the connection for good)
+			// Re-enqueue revives a discarded job (no-op if active via unique args), preventing permanent connection lockup.
 			inProgress = true
 			return s.opQueue.EnqueueModelGatewayOperation(ctx, tx, sc.TenantID, active.ID)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -151,7 +139,6 @@ func (s *ModelGatewayService) rotateInferenceKey(ctx context.Context, id string)
 	return op, nil
 }
 
-// GetOperation 返回模型网关的一个操作（租户管理员）；不在本租户为 404。
 func (s *ModelGatewayService) GetOperation(ctx context.Context, id string) (GatewayOperationView, error) {
 	var op sqlc.ModelGatewayOperation
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -168,7 +155,6 @@ func (s *ModelGatewayService) GetOperation(ctx context.Context, id string) (Gate
 	return newGatewayOperationView(op), nil
 }
 
-// ListProviderOperations 列出连接的操作（租户管理员），最近的在前，游标分页。
 func (s *ModelGatewayService) ListProviderOperations(ctx context.Context, providerID string, pageSize int, pageToken string) (*Page[GatewayOperationView], error) {
 	at, after, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
@@ -195,9 +181,8 @@ func (s *ModelGatewayService) ListProviderOperations(ctx context.Context, provid
 	return out, err
 }
 
-// AdvanceModelGatewayOperation 推进一个操作（River 任务，lifecycle.ModelGatewayOperator）：pending 的操作标为执行中，再次确认能力与
-// 隔离条件，经 Gateway 执行一次轮换并记录结果；停在执行中的操作（之前的执行中断）按托管对象判断——有本操作登记为 active 的 Key 即成功，
-// 否则以 interrupted 失败（遗留对象下次轮换清理），不会再次轮换。返回错误时任务重试（只用于数据库等意外错误）。
+// 中断后仍为 running 的操作绝不重放轮换，仅按托管对象现状收口终态。
+// 返回非 nil error 会触发 River 重试，仅用于 DB 等意外错误。
 func (s *ModelGatewayService) AdvanceModelGatewayOperation(ctx context.Context, tenantID, operationID string) error {
 	scope := store.Scope{TenantID: tenantID}
 	var op sqlc.ModelGatewayOperation
@@ -231,7 +216,7 @@ func (s *ModelGatewayService) AdvanceModelGatewayOperation(ctx context.Context, 
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows), isNotFound(err):
-		return nil // deleted with its connection, or started elsewhere
+		return nil
 	case err != nil:
 		return fmt.Errorf("advance model gateway operation %s: %w", operationID, err)
 	case op.Status == domain.GatewayOperationSucceeded || op.Status == domain.GatewayOperationFailed:
@@ -241,7 +226,6 @@ func (s *ModelGatewayService) AdvanceModelGatewayOperation(ctx context.Context, 
 	case interrupted:
 		return s.finishOperation(ctx, op, p, gateway.KeyRotationOutcome{Code: domain.RotationInterrupted}, domain.RotationInterrupted)
 	}
-	// the capability and the isolation conditions again, now
 	var capability domain.ConnectionCapability
 	var dedicated bool
 	var keys []string
@@ -270,7 +254,6 @@ func (s *ModelGatewayService) AdvanceModelGatewayOperation(ctx context.Context, 
 	res, err := s.manager.ManageModelConnection(ctx, gateway.ManagementRequest{
 		ConnectionTestRequest: gateway.ConnectionTestRequest{TenantID: tenantID, ProviderID: op.ProviderID},
 		Op:                    domain.GatewayManageTokensRotate, OperationID: operationID, Dedicated: dedicated,
-		// the connection's choice to keep the admin's original key (item 182), as of now
 		KeepOriginalKey: !p.RotationDeleteOriginalKey,
 	})
 	if err != nil {
@@ -306,8 +289,6 @@ func (s *ModelGatewayService) AdvanceModelGatewayOperation(ctx context.Context, 
 	return s.finishOperation(ctx, op, p, outcome, code)
 }
 
-// finishOperation records an operation's end (failed with code, or succeeded) and its audit entries: the
-// completion (system actor; class, warnings and counts only) and, on success, the inference secret's rotation.
 func (s *ModelGatewayService) finishOperation(ctx context.Context, op sqlc.ModelGatewayOperation, p sqlc.ModelGatewayProvider, outcome gateway.KeyRotationOutcome, code string) error {
 	status := domain.GatewayOperationSucceeded
 	if code != "" {
@@ -322,7 +303,7 @@ func (s *ModelGatewayService) finishOperation(ctx context.Context, op sqlc.Model
 			TenantID: op.TenantID, ID: op.ID, Status: status, ErrorCode: code, Warnings: warnings, FinishedAt: ts(s.now().UTC()),
 		}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return nil // finished meanwhile
+				return nil
 			}
 			return err
 		}
@@ -354,7 +335,6 @@ func (s *ModelGatewayService) finishOperation(ctx context.Context, op sqlc.Model
 	return nil
 }
 
-// isNotFound reports a NOT_FOUND domain error (the connection deleted meanwhile).
 func isNotFound(err error) bool {
 	var e *errs.Error
 	return errors.As(err, &e) && e.Code == errs.CodeNotFound

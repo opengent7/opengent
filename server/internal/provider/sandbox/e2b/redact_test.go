@@ -53,8 +53,6 @@ func TestStartProcessRedactsEnvdAccessToken(t *testing.T) {
 	}
 }
 
-// TestCheckDoesNotEchoTheAPIKey 覆盖密钥红线（AGENTS.md §3.6）：平台在错误应答中回显请求里的 API Key 时，校验结果（返回给
-// 管理员并保存在数据库中）不含该 Key。
 func TestCheckDoesNotEchoTheAPIKey(t *testing.T) {
 	const key = "sk-REDLINE-sandbox-api-key-0001"
 	for _, status := range []int{http.StatusUnauthorized, http.StatusBadRequest} {

@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// LISTEN 没有生效之前 Subscribe 不能返回：否则调用方读取积压之后、LISTEN 生效之前的事件会丢失。
 func TestPostgresSubscribeWaitsForListen(t *testing.T) {
 	pool, err := pgxpool.New(t.Context(), "postgres://localhost:1/test?sslmode=disable&connect_timeout=1")
 	if err != nil {
@@ -29,7 +28,6 @@ func TestPostgresSubscribeWaitsForListen(t *testing.T) {
 }
 
 func TestPostgresCloseConcurrentWithFirstSubscription(t *testing.T) {
-	// 不启动数据库：连接按需建立，关闭 Bus 必须取消等待连接的监听者。
 	pool, err := pgxpool.New(t.Context(), "postgres://localhost:1/test?sslmode=disable&connect_timeout=1")
 	if err != nil {
 		t.Fatal(err)

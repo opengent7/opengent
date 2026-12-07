@@ -23,18 +23,12 @@ import { formatDateTime, formatNumber } from "~/lib/format";
 type ModelSyncCardProps = {
   tenant: string;
   provider: GatewayProvider;
-  /** 把"上游有、目录没有"的模型带入"添加模型"对话框（仍需管理员确认保存）。 */
   onAdd: (model: UpstreamModel) => void;
 };
 
-/**
- * 模型同步（产品决策 2026-10-23）：上次同步的时间与结果、"立即同步"，以及上游有、目录中没有的模型。同步从不新增目录条目，
- * 列表中的模型由管理员逐个确认添加；开启"上游下线自动停用"时，上游已没有的模型对应的条目会被停用（目录中显示原因）。
- */
 export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const query = useQuery(modelSyncQuery(tenant, provider.id));
-  // 同步结果的文案：成功、Gateway 不可达，其余与连接测试的失败分类相同。
   const resultText = (result: SyncResult) => {
     if (result === "ok") return t("modelGateway:modelSync.resultOk");
     if (result === "gateway_unavailable") return t("modelGateway:modelSync.gatewayUnavailable");

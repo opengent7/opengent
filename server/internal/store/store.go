@@ -1,6 +1,3 @@
-// Package store 封装 PostgreSQL 访问：连接池、内嵌迁移与事务边界（AGENTS.md §3.2、§3.8）。
-//
-// 查询代码由 sqlc 生成在 internal/store/sqlc；service 层通过 WithTx 获取事务内的查询对象。
 package store
 
 import (
@@ -28,23 +25,21 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-// Store 持有连接池。
 type Store struct {
 	pool *pgxpool.Pool
 }
 
-// Open 创建连接池并验证连通性。appRole 非空时，每个连接建立后执行 SET ROLE，
-// 使应用以受行级安全约束的角色查询（超级用户与表所有者以外的身份）。
+// appRole 非空时每连接执行 SET ROLE，使查询受行级安全（RLS）约束。
 func Open(ctx context.Context, url string, maxConns int32, appRole string) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		// pgx 对格式错误的连接串只能尽力脱敏；未闭合的密码引号可能把密码尾部带入错误文本。
+		// pgx 报错在未闭合密码引号时可能泄漏密码尾部，禁止透传原始错误。
 		return nil, errors.New("parse database url: invalid connection string")
 	}
 	if maxConns > 0 {
 		cfg.MaxConns = maxConns
 	}
-	// 会话时区固定为 UTC：API 时间一律为 RFC 3339 UTC（AGENTS.md §3.3），不随数据库服务器的时区设置变化。
+	// 会话时区固定为 UTC，避免受数据库服务器时区影响。
 	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	setRole := ""
 	if appRole != "" {
@@ -73,26 +68,22 @@ func Open(ctx context.Context, url string, maxConns int32, appRole string) (*Sto
 	return &Store{pool: pool}, nil
 }
 
-// Close 关闭连接池。
 func (s *Store) Close() { s.pool.Close() }
 
-// Ping 检查数据库连通性。
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
-// Queries 返回不在事务中的查询对象。
 func (s *Store) Queries() *sqlc.Queries { return sqlc.New(s.pool) }
 
-// Migrate 执行内嵌的 goose 迁移到最新版本。迁移使用独立连接，以连接串中的用户
-// （表所有者）身份执行，不切换到应用角色。应用角色由迁移创建，因此必须先迁移再 Open。
+// 以表所有者独立连接执行 goose 迁移；应用角色由迁移创建，须先 Migrate 再 Open。
 func Migrate(ctx context.Context, url string, logger *slog.Logger) error {
 	connCfg, err := pgx.ParseConfig(url)
 	if err != nil {
-		// 与 Open 相同，解析错误不能携带原始连接串或底层错误，避免泄漏数据库密码。
+		// 禁止透传底层解析错误，防泄漏数据库密码。
 		return errors.New("parse database url: invalid connection string")
 	}
 	db := stdlib.OpenDB(*connCfg)
 	defer func() { _ = db.Close() }()
-	// 多副本同时启动时（Helm 部署），PostgreSQL advisory lock 保证只有一个副本执行迁移，其余等待后发现已是最新。
+	// PG advisory lock 保证多副本同时启动时仅一副本执行迁移。
 	locker, err := lock.NewPostgresSessionLocker()
 	if err != nil {
 		return fmt.Errorf("create migration lock: %w", err)
@@ -111,44 +102,35 @@ func Migrate(ctx context.Context, url string, logger *slog.Logger) error {
 	return nil
 }
 
-// Scope 是一次数据库访问的作用域，对应行级安全策略读取的事务级设置
-// （app.tenant_id、app.user_id、app.platform_scope，见 00002_core.sql）。
-// 零值表示不访问任何租户数据：租户表在未设置作用域时读不到任何行。
+// 对应 RLS 事务级设置（app.tenant_id/user_id/platform_scope）；零值读不到任何租户行。
 type Scope struct {
 	TenantID string
 	UserID   string
-	// Platform 表示超级管理员的跨租户操作，必须显式使用并写审计（AGENTS.md §3.5）。
+	// 跨租户作用域，调用方须记审计日志。
 	Platform bool
-	// ReadOnly 以只读事务执行（BEGIN READ ONLY）：任何写入都会失败。用于只需要读取的平台作用域查询，例如虚拟 Key 的定位。
 	ReadOnly bool
-	// RepeatableRead 使用 PostgreSQL REPEATABLE READ 隔离级别，使事务内的多次查询共享同一 MVCC 快照。
-	// 该标志不会自动开启 ReadOnly（只读快照查询应同时设置 ReadOnly: true）；用于读写事务时调用方需自行处理并发序列化冲突（SQLSTATE 40001）。
+	// REPEATABLE READ 不自动开启 ReadOnly；读写事务须自行处理序列化冲突（SQLSTATE 40001）。
 	RepeatableRead bool
 }
 
-// WithTx 在无租户作用域的事务中执行 fn，用于用户、会话等非租户表。
 func (s *Store) WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error {
 	return s.WithScope(ctx, Scope{}, fn)
 }
 
-// WithTenant 在指定租户（与可选用户）的作用域内执行 fn。
 func (s *Store) WithTenant(ctx context.Context, tenantID, userID string, fn func(q *sqlc.Queries) error) error {
 	return s.WithScope(ctx, Scope{TenantID: tenantID, UserID: userID}, fn)
 }
 
-// WithPlatformScope 在跨租户作用域内执行 fn。调用方负责写审计。
+// 跨租户作用域，调用方须记审计日志。
 func (s *Store) WithPlatformScope(ctx context.Context, fn func(q *sqlc.Queries) error) error {
 	return s.WithScope(ctx, Scope{Platform: true}, fn)
 }
 
-// WithScope 在一个事务中设置作用域后执行 fn；fn 返回错误或 panic 时回滚。
 func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error {
 	return s.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
 }
 
-// SessionTxRunner 在已租借的单条会话连接上按顺序开启独立作用域事务。
-// 每次调用 WithScope 都复用同一条物理连接（BEGIN → set_config → fn → COMMIT/ROLLBACK），
-// 不向连接池申请额外连接，避免在持有会话级 advisory lock 期间因连接池耗尽（例如 max_conns=1）而自锁。
+// 复用同一租借物理连接开启独立事务，避免持会话级 advisory lock 期间在 max_conns=1 时自锁。
 type SessionTxRunner interface {
 	WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error
 }
@@ -165,8 +147,6 @@ func (r *sessionTxRunner) WithScope(ctx context.Context, scope Scope, fn func(q 
 	return runScopeTx(ctx, r.conn, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
 }
 
-// ParsePGLockTimeoutMS 解析 PostgreSQL current_setting('lock_timeout') 返回值（如 "0"、"80ms"、"5s"、"2min"）为毫秒数；
-// "0" 或无法识别的非正值返回 0（表示未限制）。
 func ParsePGLockTimeoutMS(raw string) int64 {
 	s := strings.TrimSpace(raw)
 	if s == "" || s == "0" {
@@ -196,9 +176,7 @@ func ParsePGLockTimeoutMS(raw string) int64 {
 	return v * mult
 }
 
-// WithAdvisoryLock 从连接池租借一条连接并获取会话级 PostgreSQL advisory lock
-// （键为 hashtextextended(lockKey, 0)），随后执行 fn(runner)；返回或 panic 时解锁并归还连接。
-// 若加锁或解锁阶段出错，会强制关闭底层物理连接再归还，绝不将可能持有会话锁的连接放回池中。
+// 租借连接持有会话级 advisory lock；加锁或解锁失败时强制关闭物理连接，绝不将可能持锁的连接放回池中。
 func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(runner SessionTxRunner) error) error {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
@@ -226,8 +204,7 @@ func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(ru
 			closeOnRelease = true
 			return fmt.Errorf("read advisory lock timeout: %w", err)
 		}
-		// 将剩余时间透传给 PostgreSQL lock_timeout（留少量裕度使服务端先于客户端断连同步中止等待），
-		// 若会话原有 lock_timeout 更短则保留原值，并在加锁后恢复原会话设置。
+		// 将剩余截止时间透传为 PG lock_timeout（不放大原会话上限），使服务端同步中止等待；获锁后恢复。
 		ms := max(remaining.Milliseconds(), 1)
 		if ms > 50 {
 			ms -= 10
@@ -257,7 +234,7 @@ func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(ru
 			// 服务端已同步中止锁等待并保证未获锁，无需销毁连接，直接映射为 DeadlineExceeded。
 			return fmt.Errorf("acquire advisory lock: %w: %w", context.DeadlineExceeded, err)
 		}
-		// 请求取消与服务端授锁可能竞态：其他错误一律关闭物理连接，让服务端会话结束时释放任何可能已获得的锁。
+		// 请求取消与服务端授锁存在竞态：其他错误一律关闭物理连接以释放可能已获的锁。
 		closeOnRelease = true
 		return fmt.Errorf("acquire advisory lock: %w", err)
 	}
@@ -270,7 +247,7 @@ func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(ru
 			closeOnRelease = true
 		}
 	}()
-	// 加锁成功后立即恢复原会话 lock_timeout，避免影响后续事务内正常 SQL。
+	// 立即恢复原会话 lock_timeout，避免影响后续事务 SQL。
 	if changedLockTimeout {
 		if _, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', $1, false)", prevLockTimeout); err != nil {
 			closeOnRelease = true
@@ -280,7 +257,6 @@ func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(ru
 	return fn(&sessionTxRunner{conn: conn})
 }
 
-// WithScopeTx 同 WithScope，同时把事务交给 fn，用于在同一事务中写入任务队列（River 的 InsertTx）。
 func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	return runScopeTx(ctx, s.pool, scope, fn)
 }
@@ -322,7 +298,7 @@ func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q
 	if scope.Platform {
 		platform = "on"
 	}
-	// set_config 的第三个参数 true 表示只在当前事务内生效。
+	// 第三参数 true 限定仅当前事务生效。
 	if _, err = tx.Exec(ctx,
 		"SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.platform_scope', $3, true)",
 		scope.TenantID, scope.UserID, platform); err != nil {
@@ -337,8 +313,6 @@ func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q
 	return nil
 }
 
-// Pool 返回连接池（以应用角色查询），供任务队列使用。
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
-// DB 返回 database/sql 句柄，仅供测试与工具使用。
 func (s *Store) DB() *sql.DB { return stdlib.OpenDBFromPool(s.pool) }

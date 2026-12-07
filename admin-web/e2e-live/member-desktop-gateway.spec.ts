@@ -44,23 +44,8 @@ import {
 
 /* eslint-disable no-await-in-loop -- Polling steps depend on the preceding UI state. */
 
-// Packaged OpenGent desktop app (OPENGENT_REMOTE=1 electron-builder output, for example the Linux
-// AppImage — with APPIMAGE_EXTRACT_AND_RUN=1 where FUSE is unavailable — or linux-unpacked/opengent) in platform mode against a live platform with the model gateway
-// enabled (model_gateway.enabled). Selected by E2E_DESKTOP_APP (path to the packaged executable);
-// needs E2E_STATE_FILE and E2E_MODEL_PROVIDERS (a real provider: its OpenAI one, or the first, becomes a
-// gateway connection and route groups). Checks: first run in platform mode and sign-in through the
-// system browser, with the opengent:// callback delivered the way the OS does it (Linux: gio open hands
-// it to the URL handler the app registered, which starts a second instance that forwards it); the
-// instance list; entering a running instance whose descriptor reports organization-managed models
-// (`capabilities.opengent`); a real turn through the model gateway with a published route group; a new
-// route group appearing in the connected app's model picker without a restart or reload, then used for a
-// turn; hibernate and wake back to the same thread.
-//
-// The app runs with temporary XDG_CONFIG_HOME / XDG_DATA_HOME / XDG_CACHE_HOME and T3CODE_HOME, so its
-// Electron profile, URL handler entry and local backend state never touch the user's own. On Linux the
-// refresh token is kept by safeStorage through the Secret Service; without one (no keyring daemon) it stays
-// in memory, which this spec does not depend on. Run it on a Linux host or a disposable container under
-// xvfb-run with a D-Bus session; never on a developer's desktop session (the app registers URL handlers).
+// Opt-in live spec (E2E_DESKTOP_APP + E2E_STATE_FILE + E2E_MODEL_PROVIDERS).
+// Run on Linux/disposable container under xvfb-run + D-Bus — registers opengent:// handlers.
 const appPath = process.env.E2E_DESKTOP_APP;
 const statePath = process.env.E2E_STATE_FILE ?? process.env.OPENGENT_E2E_STATE;
 test.skip(!statePath, "E2E_STATE_FILE is not set");
@@ -73,7 +58,6 @@ test.describe.configure({ mode: "serial" });
 test.setTimeout(600_000);
 
 const run = promisify(execFile);
-// Everything this spec creates in the model gateway is named with this prefix (leftover sweep).
 const prefix = "e2e-dgw-";
 const routeProtocol: Record<AgentInstance, "anthropic" | "responses"> = {
   claudeAgent: "anthropic",
@@ -107,7 +91,6 @@ async function closeDesktop(desktop: Desktop | undefined) {
   if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
 }
 
-/** Whether the model picker lists slug under the given provider instance (picker left closed). */
 async function pickerLists(page: Page, instance: AgentInstance, slug: string): Promise<boolean> {
   const trigger = page.locator('[data-chat-provider-model-picker="true"]').first();
   const picker = page.locator('[data-model-picker-content="true"]');
@@ -119,7 +102,6 @@ async function pickerLists(page: Page, instance: AgentInstance, slug: string): P
     );
     if (!(await entry.isVisible())) return false;
     await entry.click();
-    // Slugs carry a unique timestamp, so a plain substring cannot match another route group.
     return (await picker.getByRole("option").filter({ hasText: slug }).count()) > 0;
   } finally {
     await picker.getByPlaceholder("Search models...").press("Escape");
@@ -154,7 +136,6 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
       env,
       timeout: 120_000,
     });
-    // The member signs in through Chromium below; the app must not start the host's browser.
     await app.evaluate(({ shell }) => {
       const opened: string[] = [];
       (globalThis as { opengentOpenedUrls?: string[] }).opengentOpenedUrls = opened;
@@ -170,11 +151,6 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     return { app, window };
   }
 
-  /**
-   * Hands the opengent:// callback to the app like the OS does. Linux: the URL handler entry the
-   * app registered is the scheme's default and gio open runs it, which starts a second instance
-   * with the URL; that instance forwards it to the running app and exits. Elsewhere: open-url.
-   */
   async function deliver(app: ElectronApplication, callback: string) {
     if (process.platform !== "linux") {
       await app.evaluate(
@@ -193,8 +169,7 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     expect(content, `${entry} must handle x-scheme-handler/opengent`).toMatch(
       /^MimeType=.*x-scheme-handler\/opengent;/m,
     );
-    // GIO (gio open) is what GNOME and most desktops use to launch scheme handlers; xdg-open without
-    // a detected desktop falls back to its own Exec parsing, which cannot run a quoted Exec path.
+    // Prefer gio open: xdg-open without a desktop session fails on quoted Exec paths.
     const opener = (await run("sh", ["-c", "command -v gio"], { env }).catch(() => undefined))
       ? ["gio", "open"]
       : ["xdg-open"];
@@ -343,7 +318,6 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     } finally {
       await page.close();
     }
-    // The link carries a one-time code and state, never a token.
     expect(callback).toMatch(/^opengent:\/\/auth\/callback\?/);
     expect(callback).not.toMatch(/token/i);
     const pid = app.process().pid;
@@ -351,7 +325,6 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     test.info().annotations.push({ type: "callback delivery", description: via });
     await expect(instanceRow(window, instanceID)).toBeVisible({ timeout: 60_000 });
     await expect(instanceRow(window, instanceID)).toContainText("运行中");
-    // The second instance handed the link over and exited; the signed-in app is the first one.
     expect(app.process().pid).toBe(pid);
     expect(app.process().exitCode).toBeNull();
   });
@@ -376,7 +349,6 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
       modelsManaged: true,
       modelGatewayStatus: "ready",
     });
-    // The route group is offered to both agents (D-078 translation for the other one).
     for (const instance of ["codex", "claudeAgent"] as const)
       await expect.poll(() => pickerLists(window, instance, slugA), { timeout: 30_000 }).toBe(true);
     const reply = marker("DGWA");
@@ -412,7 +384,6 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     expect(app.process().pid).toBe(pid);
     expect(await window.evaluate(() => performance.timeOrigin)).toBe(origin);
     expect(window.url()).toBe(lastThread);
-    // The new model works in the same thread.
     const reply = marker("DGWB");
     await pickModel(window, { ...provider, models: [slugB] }, agent);
     await send(window, replyPrompt(reply));
@@ -425,8 +396,7 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     const { window } = desktop;
     const row = instanceRow(window, instanceID);
     await api.action(instanceID, "hibernate");
-    // The connected app may wake the instance again on its own when it reconnects; record what the
-    // row showed instead of requiring the transient labels.
+    // Reconnect may auto-wake immediately; record observed phases instead of requiring transient labels.
     const phases = new Set<string>();
     await expect
       .poll(
@@ -447,7 +417,6 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
       .poll(() => threadID(window.url()), { timeout: 120_000 })
       .toBe(threadID(lastThread));
     await expect(composer(window)).toBeVisible({ timeout: 120_000 });
-    // The thread's history came back with it.
     await expect(window.locator("main")).toContainText(lastReply, { timeout: 120_000 });
   });
 });

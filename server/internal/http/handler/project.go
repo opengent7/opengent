@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ListProjects 返回调用者可见的项目。
 func (a *API) ListProjects(ctx context.Context, req gen.ListProjectsRequestObject) (gen.ListProjectsResponseObject, error) {
 	size, token := 0, ""
 	if req.Params.PageSize != nil {
@@ -31,7 +30,6 @@ func (a *API) ListProjects(ctx context.Context, req gen.ListProjectsRequestObjec
 	return resp, nil
 }
 
-// GetProject 返回项目详情。
 func (a *API) GetProject(ctx context.Context, req gen.GetProjectRequestObject) (gen.GetProjectResponseObject, error) {
 	p, role, err := a.Projects.Get(ctx, req.Project)
 	if err != nil {
@@ -44,7 +42,6 @@ func (a *API) GetProject(ctx context.Context, req gen.GetProjectRequestObject) (
 	return gen.GetProject200JSONResponse(projectDTO(p, role, members, instances)), nil
 }
 
-// UpdateProject 修改项目。
 func (a *API) UpdateProject(ctx context.Context, req gen.UpdateProjectRequestObject) (gen.UpdateProjectResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -68,7 +65,6 @@ func (a *API) UpdateProject(ctx context.Context, req gen.UpdateProjectRequestObj
 	return gen.UpdateProject200JSONResponse(projectDTO(p, "", members, instances)), nil
 }
 
-// projectDTO 转换项目；role 是调用者在项目中的角色（空表示不是成员）。
 func projectDTO(p service.ProjectView, role string, memberCount, instanceCount int64) gen.Project {
 	out := gen.Project{
 		Id: p.ID, Slug: p.Slug, Name: p.Name, Description: p.Description,
@@ -84,7 +80,6 @@ func projectDTO(p service.ProjectView, role string, memberCount, instanceCount i
 	return out
 }
 
-// CreateProject 创建项目。
 func (a *API) CreateProject(ctx context.Context, req gen.CreateProjectRequestObject) (gen.CreateProjectResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -98,7 +93,6 @@ func (a *API) CreateProject(ctx context.Context, req gen.CreateProjectRequestObj
 	return gen.CreateProject201JSONResponse(projectDTO(p, "", 0, 0)), nil
 }
 
-// DeleteProject 删除项目。
 func (a *API) DeleteProject(ctx context.Context, req gen.DeleteProjectRequestObject) (gen.DeleteProjectResponseObject, error) {
 	if err := a.Projects.Delete(ctx, req.Project); err != nil {
 		return nil, err
@@ -106,7 +100,6 @@ func (a *API) DeleteProject(ctx context.Context, req gen.DeleteProjectRequestObj
 	return gen.DeleteProject204Response{}, nil
 }
 
-// ArchiveProject 归档项目。
 func (a *API) ArchiveProject(ctx context.Context, req gen.ArchiveProjectRequestObject) (gen.ArchiveProjectResponseObject, error) {
 	p, err := a.Projects.ChangeStatus(ctx, req.Project, "archive")
 	if err != nil {
@@ -119,7 +112,6 @@ func (a *API) ArchiveProject(ctx context.Context, req gen.ArchiveProjectRequestO
 	return gen.ArchiveProject200JSONResponse(projectDTO(p, "", members, instances)), nil
 }
 
-// UnarchiveProject 恢复项目。
 func (a *API) UnarchiveProject(ctx context.Context, req gen.UnarchiveProjectRequestObject) (gen.UnarchiveProjectResponseObject, error) {
 	p, err := a.Projects.ChangeStatus(ctx, req.Project, "unarchive")
 	if err != nil {
@@ -132,7 +124,6 @@ func (a *API) UnarchiveProject(ctx context.Context, req gen.UnarchiveProjectRequ
 	return gen.UnarchiveProject200JSONResponse(projectDTO(p, "", members, instances)), nil
 }
 
-// ListProjectMembers 返回项目成员。
 func (a *API) ListProjectMembers(ctx context.Context, req gen.ListProjectMembersRequestObject) (gen.ListProjectMembersResponseObject, error) {
 	userIDs := deref(req.Params.UserId)
 	if len(userIDs) > 200 {
@@ -152,7 +143,6 @@ func (a *API) ListProjectMembers(ctx context.Context, req gen.ListProjectMembers
 	return resp, nil
 }
 
-// AddProjectMember 添加项目成员。
 func (a *API) AddProjectMember(ctx context.Context, req gen.AddProjectMemberRequestObject) (gen.AddProjectMemberResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -164,7 +154,6 @@ func (a *API) AddProjectMember(ctx context.Context, req gen.AddProjectMemberRequ
 	return gen.AddProjectMember201JSONResponse(projectMemberDTO(*m)), nil
 }
 
-// UpdateProjectMember 修改项目内角色。
 func (a *API) UpdateProjectMember(ctx context.Context, req gen.UpdateProjectMemberRequestObject) (gen.UpdateProjectMemberResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -175,7 +164,6 @@ func (a *API) UpdateProjectMember(ctx context.Context, req gen.UpdateProjectMemb
 	return gen.UpdateProjectMember204Response{}, nil
 }
 
-// RemoveProjectMember 移出项目。
 func (a *API) RemoveProjectMember(ctx context.Context, req gen.RemoveProjectMemberRequestObject) (gen.RemoveProjectMemberResponseObject, error) {
 	if err := a.Projects.RemoveMember(ctx, req.Project, req.User); err != nil {
 		return nil, err

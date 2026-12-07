@@ -27,21 +27,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// fakeContinuations keeps bindings in memory, keyed by the caller's identity and the response hash (the
-// service does the same in SQL); revoked makes every bound route unavailable.
 type fakeContinuations struct {
 	mu       sync.Mutex
 	bindings map[string]ContinuationBinding
 	lookups  []string
 	revoked  bool
-	// protocol is the bound member's protocol (Responses unless a test binds a translated member)
 	protocol wire.Protocol
 	base     *url.URL
-	// external binds to an external connection (Sub2API, credential on the connection) instead of a native one
 	external bool
-	// single is the external connection's single_upstream_account attestation (item 195); plugin overrides Sub2API
-	single bool
-	plugin string
+	single   bool
+	plugin   string
 }
 
 func contKey(c ContinuationCaller, hash string) string {
@@ -105,22 +100,15 @@ func (f *fakeContinuations) all() []ContinuationBinding {
 	return out
 }
 
-// respSeen is what the fake Responses upstream saw: the account key and the continuation it was asked for.
 type respSeen struct{ key, previous string }
 
-// respOptions shape the fake Responses upstream.
 type respOptions struct {
-	// fail: the accounts (by key) that answer 429
 	fail map[string]bool
-	// id is the nth reply's response ID; resp_FAKE%04d when nil
-	id func(n int64) string
-	// hold keeps a stream open after response.completed until the Gateway's request to it ends: the relay's
-	// [DONE] and EOF are never read before the client goes
+	id   func(n int64) string
+	// 阻塞至请求结束以复现客户端收到 response.completed 即断连、未读到 [DONE]/EOF 的竞态。
 	hold bool
 }
 
-// respUpstream is a fake OpenAI Responses upstream: every reply has a new response ID (resp_N, or opt.id); the
-// account whose key is in opt.fail answers 429. Streams end with response.completed, JSON bodies are whole responses.
 func respUpstream(t *testing.T, opt respOptions) (*httptest.Server, chan respSeen) {
 	t.Helper()
 	fail := opt.fail
@@ -169,7 +157,6 @@ func respUpstream(t *testing.T, opt respOptions) (*httptest.Server, chan respSee
 	return srv, seen
 }
 
-// respRoutes publishes gpt-slug: one Responses connection with two accounts (revision mrr_new).
 type respRoutes struct {
 	base     *url.URL
 	protocol wire.Protocol
@@ -233,7 +220,6 @@ func (e contEnv) caller() ContinuationCaller {
 	return ContinuationCaller{TenantID: "tnt_x", ProjectID: "prj_x", UserID: "usr_x", CallerKind: domain.LLMCallerInstance, InstanceID: e.instance}
 }
 
-// bind seeds a binding of responseID to account acct of mgw_1 under revision mrr_old.
 func (e contEnv) bind(responseID, acct string) {
 	now := time.Now().UTC()
 	_ = e.conts.RecordContinuation(context.Background(), e.caller(), ContinuationBinding{
@@ -259,8 +245,6 @@ func errorCode(t *testing.T, raw string) string {
 	return b.Error.Code
 }
 
-// TestModelGatewayRecordsContinuationBindings：被上游保存的 Responses 回复（store 缺省）登记绑定——只有响应 ID 的哈希，连接、账户与
-// 当前发布版本、成员序号与有效期；流式与非流式都登记。store=false 的回复不登记；账本的 backend_request_id 对 Responses 回复只保留哈希。
 func TestModelGatewayRecordsContinuationBindings(t *testing.T) {
 	e := newContinuationEnv(t, wire.Responses, nil)
 	if s, raw := mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody("")); s != http.StatusOK || !strings.Contains(raw, "response.completed") {
@@ -300,9 +284,6 @@ func TestModelGatewayRecordsContinuationBindings(t *testing.T) {
 	assertNoLeak(t, e.credEnv, got)
 }
 
-// TestModelGatewayContinuationRoutesToTheBinding：带 previous_response_id 的请求按调用方的绑定只发往绑定的账户与发布版本（当前发布版本
-// 是 mrr_new，绑定是 mrr_old）；绑定的账户 429 时不切换到另一个账户（只尝试一次），尝试记录 continuation 与绑定的版本；继续得到的回复
-// 再登记到同一版本。
 func TestModelGatewayContinuationRoutesToTheBinding(t *testing.T) {
 	e := newContinuationEnv(t, wire.Responses, map[string]bool{mgKeyA: true})
 	e.bind("resp_OLD", "mga_b")
@@ -320,7 +301,6 @@ func TestModelGatewayContinuationRoutesToTheBinding(t *testing.T) {
 	if len(starts) != 1 || !starts[0].Continuation || starts[0].RevisionID != "mrr_old" || starts[0].AccountID != "mga_b" {
 		t.Fatalf("attempts %+v", starts)
 	}
-	// the continuation's own reply is bound to the old revision as well
 	var chained bool
 	for _, b := range e.conts.all() {
 		if b.ResponseHash == domain.ContinuationHash("resp_FAKE0001") {
@@ -331,7 +311,6 @@ func TestModelGatewayContinuationRoutesToTheBinding(t *testing.T) {
 		t.Fatalf("the continued reply is not bound to the old revision: %+v", e.conts.all())
 	}
 
-	// bound to the failing account: one attempt, no failover to mga_b
 	e.bind("resp_ON_A", "mga_a")
 	if s, raw := mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody(`,"previous_response_id":"resp_ON_A"`)); s != http.StatusTooManyRequests {
 		t.Fatalf("bound account rate limited: %d %s", s, raw)
@@ -351,9 +330,6 @@ func TestModelGatewayContinuationRoutesToTheBinding(t *testing.T) {
 	assertNoLeak(t, e.credEnv)
 }
 
-// TestModelGatewayContinuationRefusals：查不到绑定（未知、过期、其他实例的）一律 400 CONTINUATION_EXPIRED，绑定不可用 403
-// CONTINUATION_REVOKED，模型不同 400 INVALID_ARGUMENT，conversation 400 CONTINUATION_UNSUPPORTED，绑定的成员需要协议转换 403；都不调用
-// 上游、不回退到当前发布版本。查找只用响应 ID 的哈希。
 func TestModelGatewayContinuationRefusals(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -434,8 +410,6 @@ func TestModelGatewayContinuationRefusals(t *testing.T) {
 	}
 }
 
-// TestModelGatewayContinuationStatelessProtocols：Anthropic / Chat 没有服务端状态——请求体里同名的字段不触发绑定查找，照常路由；协议转换得到的
-// Responses 回复不登记绑定（上游没有以 Responses 保存它）。
 func TestModelGatewayContinuationStatelessProtocols(t *testing.T) {
 	e := newContinuationEnv(t, wire.Responses, nil)
 	body := `{"model":"gpt-slug","stream":true,"previous_response_id":"resp_X","messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
@@ -448,7 +422,6 @@ func TestModelGatewayContinuationStatelessProtocols(t *testing.T) {
 	}
 
 	tr := newContinuationEnv(t, wire.Chat, nil)
-	// the upstream answers Responses events to anything; with a Chat member the reply is translated and never bound
 	if s, _ := mgPost(t, tr.credEnv, "/m/responses/v1/responses", respBody("")); s == 0 {
 		t.Fatal("no answer")
 	}
@@ -458,7 +431,6 @@ func TestModelGatewayContinuationStatelessProtocols(t *testing.T) {
 	}
 }
 
-// TestContinuationWriterBindsBeforeTheLastEvent：终止事件写给客户端之前绑定已经登记；错误结束的流不登记；非流式回复不在写入时读取。
 func TestContinuationWriterBindsBeforeTheLastEvent(t *testing.T) {
 	rec := httptest.NewRecorder()
 	rec.Header().Set("Content-Type", "text/event-stream")
@@ -486,9 +458,6 @@ func TestContinuationWriterBindsBeforeTheLastEvent(t *testing.T) {
 	}
 }
 
-// TestModelGatewayClientLeavesAfterResponseCompleted 复现 2026-10-25 真实模型运行中的竞态：Codex 收到 response.completed 后立即关闭
-// 流，而中继在其后才发出 [DONE] 并关闭（这里上游一直保持到 Gateway 放弃对它的请求，Gateway 必然在读到上游结尾之前看到客户端
-// 断开）。完整的回复与用量已经送达：账本与尝试都是 succeeded、用量 complete（不是 aborted / partial），绑定照常登记。
 func TestModelGatewayClientLeavesAfterResponseCompleted(t *testing.T) {
 	e := newContinuationEnvWith(t, wire.Responses, respOptions{hold: true})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -507,7 +476,7 @@ func TestModelGatewayClientLeavesAfterResponseCompleted(t *testing.T) {
 		}
 		completed = completed || strings.HasPrefix(line, "event: response.completed")
 		if completed && line == "\n" {
-			break // the whole terminal event is here: leave, as Codex does
+			break
 		}
 	}
 	cancel()
@@ -525,9 +494,6 @@ func TestModelGatewayClientLeavesAfterResponseCompleted(t *testing.T) {
 	assertNoLeak(t, e.credEnv, ev)
 }
 
-// TestModelGatewayLongResponseIDs：中继的 Responses ID 可以很长（实测 425 字符）。这样的回复（流式与非流式）照常登记绑定，带它的
-// previous_response_id 能继续、只发往绑定的账户；账本只有哈希。超过 domain.MaxResponseIDLen 的回复 ID 不登记，只记一条 Debug
-// 日志（只有长度，不含 ID 与哈希）。
 func TestModelGatewayLongResponseIDs(t *testing.T) {
 	long := func(n int64) string { return fmt.Sprintf("resp_%s%04d", strings.Repeat("A", 416), n) }
 	if len(long(1)) != 425 {
@@ -581,15 +547,12 @@ func TestModelGatewayLongResponseIDs(t *testing.T) {
 	}
 }
 
-// extRespRoutes publishes gpt-slug as one Sub2API connection (mgw_ext, inference key on the connection) whose
-// member protocol is protocol and whose conversion location is conversion.
 type extRespRoutes struct {
 	base       *url.URL
 	protocol   wire.Protocol
 	conversion string
-	// single is the connection's single_upstream_account attestation (item 195); plugin overrides Sub2API
-	single bool
-	plugin string
+	single     bool
+	plugin     string
 }
 
 func (f *extRespRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model string) (ModelRoute, error) {
@@ -618,11 +581,6 @@ func (f *extRespRoutes) ModelCredential(_ context.Context, tenantID, providerID,
 	return modelgateway.Credential{Value: mgKeyA}, nil
 }
 
-// TestModelGatewayExternalConnectorsOfferNoContinuation：外部后端不保证把 continuation 发回保存回复的上游账户（2026-10-25 真实上游实测：
-// New API 按渠道亲和缓存、Sub2API 按 1 小时的粘性会话调度，被绑定的渠道 / 账户不可用时改发到别处；CLIProxyAPI 把 Responses 转成 Chat），
-// connector 不声明 responses.continuation：经外部连接的 store=true 回复（成员协议 Responses 的同协议直通与 conversion=backend 直通，流式与
-// 非流式）照常返回但不登记绑定，继续它们得到 400 CONTINUATION_EXPIRED、不调用后端；此前登记到外部连接的绑定继续时 400
-// CONTINUATION_UNSUPPORTED（账本 failed / bad_request），不发往后端。自有内核声明该能力。
 func TestModelGatewayExternalConnectorsOfferNoContinuation(t *testing.T) {
 	if !keepsContinuations(native.New(native.Options{}), false) {
 		t.Fatal("the native kernel does not declare responses.continuation")
@@ -661,7 +619,6 @@ func TestModelGatewayExternalConnectorsOfferNoContinuation(t *testing.T) {
 			}
 			_ = nextEvent(t, e.sink)
 
-			// a binding recorded before the connector stopped offering the capability
 			e.conts.external = true
 			now := time.Now().UTC()
 			_ = e.conts.RecordContinuation(context.Background(), e.caller(), ContinuationBinding{
@@ -691,10 +648,6 @@ func TestModelGatewayExternalConnectorsOfferNoContinuation(t *testing.T) {
 	}
 }
 
-// TestModelGatewaySingleUpstreamAccountContinuation（第 195 项）：租户管理员确认 New API / Sub2API 连接的模型在后端只有一个上游账户
-// 后，经该连接同协议直通的 store=true 回复与自有连接一样登记绑定（只有哈希、按调用方、没有账户），continuation 只发往这个连接一次并带上
-// previous_response_id；模型名不同照样拒绝（调用方隔离、哈希与有效期由 service 实现，见集成测试）。撤销确认后不再登记，已有的绑定继续时 CONTINUATION_UNSUPPORTED、不调用后端。
-// CLIProxyAPI 即使带着确认也不登记（它把 Responses 转成 Chat）。
 func TestModelGatewaySingleUpstreamAccountContinuation(t *testing.T) {
 	if keepsContinuations(sub2api.New(connector.Options{}), true) != true ||
 		keepsContinuations(cliproxyapi.New(connector.Options{}), true) || keepsContinuations(sub2api.New(connector.Options{}), false) {
@@ -725,10 +678,9 @@ func TestModelGatewaySingleUpstreamAccountContinuation(t *testing.T) {
 				got[0].AccountID != "" || got[0].RevisionID != "mrr_new" {
 				t.Fatalf("binding %+v", got)
 			}
-			if ttl := got[0].ExpiresAt.Sub(got[0].CreatedAt); ttl != time.Hour { // the configured TTL, as for native bindings
+			if ttl := got[0].ExpiresAt.Sub(got[0].CreatedAt); ttl != time.Hour {
 				t.Fatalf("binding TTL %s", ttl)
 			}
-			// the continuation goes to the bound connection once, with previous_response_id
 			s, raw = mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody(`,"previous_response_id":"resp_FAKE0001"`))
 			if s != http.StatusOK {
 				t.Fatalf("continuation: %d %s", s, raw)
@@ -737,7 +689,6 @@ func TestModelGatewaySingleUpstreamAccountContinuation(t *testing.T) {
 				t.Fatalf("backend saw %+v", seen)
 			}
 			_ = nextEvent(t, e.sink)
-			// another model name: refused like a native continuation (the fake resolver applies the default)
 			s, raw = mgPost(t, e.credEnv, "/m/responses/v1/responses",
 				strings.Replace(respBody(`,"previous_response_id":"resp_FAKE0001"`), "gpt-slug", "gpt-other", 1))
 			if s != http.StatusBadRequest || errorCode(t, raw) != "INVALID_ARGUMENT" {
@@ -745,7 +696,6 @@ func TestModelGatewaySingleUpstreamAccountContinuation(t *testing.T) {
 			}
 			_ = nextEvent(t, e.sink)
 
-			// the attestation is withdrawn: no new bindings, and existing ones are refused without a call
 			routes.single, e.conts.single = false, false
 			before := len(e.conts.all())
 			s, _ = mgPost(t, e.credEnv, "/m/responses/v1/responses", respBody(""))

@@ -8,9 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// 沙箱实例的管理开关（D-084，确认事项 106、117、137、145）。
-
-// GetSandboxInstanceSettings 返回平台的沙箱实例设置。
 func (a *API) GetSandboxInstanceSettings(ctx context.Context, _ gen.GetSandboxInstanceSettingsRequestObject) (gen.GetSandboxInstanceSettingsResponseObject, error) {
 	s, err := a.Platform.GetSandboxInstanceSettings(ctx)
 	if err != nil {
@@ -19,7 +16,6 @@ func (a *API) GetSandboxInstanceSettings(ctx context.Context, _ gen.GetSandboxIn
 	return gen.GetSandboxInstanceSettings200JSONResponse(sandboxInstanceSettingsDTO(s)), nil
 }
 
-// UpdateSandboxInstanceSettings 修改平台的沙箱实例设置（省略的字段保持当前值）。
 func (a *API) UpdateSandboxInstanceSettings(ctx context.Context, req gen.UpdateSandboxInstanceSettingsRequestObject) (gen.UpdateSandboxInstanceSettingsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -43,7 +39,6 @@ func sandboxInstanceSettingsDTO(s domain.SandboxInstanceSettings) gen.SandboxIns
 	}
 }
 
-// ReapplyTargetSandboxEgress 对沙箱目标上已有的沙箱重新下发 tunnel 方式的出站规则。
 func (a *API) ReapplyTargetSandboxEgress(ctx context.Context, req gen.ReapplyTargetSandboxEgressRequestObject) (gen.ReapplyTargetSandboxEgressResponseObject, error) {
 	v, err := a.Targets.ReapplySandboxEgress(ctx, req.Target)
 	if err != nil {
@@ -60,7 +55,6 @@ func (a *API) ReapplyTargetSandboxEgress(ctx context.Context, req gen.ReapplyTar
 	return gen.ReapplyTargetSandboxEgress200JSONResponse(out), nil
 }
 
-// withSandboxSwitches 填入实例上保存的出站策略警告（第 117 项）与"待重建后生效"（第 145 项）。
 func withSandboxSwitches(out gen.Instance, t service.InstanceTimes) gen.Instance {
 	if t.SandboxUpgrade != nil && out.Sandbox != nil {
 		u := &gen.InstanceSandboxUpgrade{Apply: gen.InstanceSandboxUpgradeApply(t.SandboxUpgrade.Apply)}
@@ -72,7 +66,6 @@ func withSandboxSwitches(out gen.Instance, t service.InstanceTimes) gen.Instance
 	return out
 }
 
-// egressWarningDTO 返回实例的出站策略警告（没有或无法解析时为 nil）。
 func egressWarningDTO(w *domain.InstanceEgressWarning) *gen.InstanceEgressWarning {
 	if w == nil {
 		return nil

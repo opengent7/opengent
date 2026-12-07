@@ -28,10 +28,8 @@ type UploadArtifactDialogProps = {
 };
 
 const PLATFORMS: Platform[] = ["linux-x64", "linux-arm64"];
-/** 与服务端上限一致（agentartifact.MaxArchiveBytes）。 */
 const MAX_ARTIFACT_BYTES = 1 << 30;
 
-/** 手动上传制品（离线环境，或没有 npm 来源的 Agent，例如 Cursor）。 */
 export function UploadArtifactDialog({
   agentKey,
   agentName,

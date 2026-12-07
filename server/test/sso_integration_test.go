@@ -1,7 +1,5 @@
 //go:build integration
 
-// 租户 OIDC 的端到端集成测试（M1a 任务 A6）：真实的 Dex 身份提供方（mockCallback 连接器，
-// 身份 kilgore@kilgore.trout、组 authors），走完授权码 + PKCE 登录、组到角色映射与失败路径。
 package test
 
 import (
@@ -35,7 +33,6 @@ const (
 	dexEmail        = "kilgore@kilgore.trout"
 )
 
-// startDex 启动 Dex，issuer 固定为 http://127.0.0.1:<端口>/dex，并登记各 slug 的回调地址。
 func startDex(t *testing.T, slugs ...string) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -89,14 +86,12 @@ staticClients:
 	return issuer
 }
 
-// browser 模拟浏览器：平台接口经测试处理链调用，访问身份提供方时走真实网络，直到被重定向回平台为止。
 type browser struct {
 	t       *testing.T
 	c       *client
 	mailbox *mailpit
 }
 
-// get 访问平台路径并返回响应（不跟随重定向）。
 func (b *browser) get(pathAndQuery string) *httptest.ResponseRecorder {
 	b.t.Helper()
 	req := httptest.NewRequest(http.MethodGet, pathAndQuery, nil)
@@ -105,7 +100,6 @@ func (b *browser) get(pathAndQuery string) *httptest.ResponseRecorder {
 	return rec
 }
 
-// followIDP 从身份提供方地址开始跟随重定向，返回回到平台时的 URL。
 func (b *browser) followIDP(start string) *url.URL {
 	b.t.Helper()
 	var back *url.URL
@@ -127,7 +121,6 @@ func (b *browser) followIDP(start string) *url.URL {
 	return back
 }
 
-// login 走完整个 SSO 登录，返回回调响应。
 func (b *browser) login(slug, returnTo string) *httptest.ResponseRecorder {
 	b.t.Helper()
 	auth := b.get("/api/v1/auth/oidc/" + slug + "/authorize?return_to=" + url.QueryEscape(returnTo))
@@ -145,8 +138,6 @@ func (b *browser) login(slug, returnTo string) *httptest.ResponseRecorder {
 	return b.get(back.RequestURI())
 }
 
-// verifyFirstLogin proves that an unbound IdP identity cannot create a session before the
-// independently delivered e-mail token is explicitly redeemed.
 func (b *browser) verifyFirstLogin(slug, returnTo, email string, previous ...string) (response, string) {
 	b.t.Helper()
 	tenantID := mustTenantIDBySlug(b.t, slug)
@@ -189,7 +180,6 @@ func ssoClient(t *testing.T) (*client, *mailpit) {
 	return newSSOClient(t, config.Mail{SMTPAddr: mp.smtpAddr, From: "OpenGent <noreply@opengent.test>", Timeout: 10 * time.Second}), mp
 }
 
-// newSSOClient 创建 SSO 测试用处理链；mail 为零值表示未配置 SMTP。
 func newSSOClient(t *testing.T, mail config.Mail) *client {
 	t.Helper()
 	return newClient(t, func(cfg *config.Server) {
@@ -215,7 +205,7 @@ func TestSSOConfiguration(t *testing.T) {
 	expect(t, c.do(http.MethodGet, path, nil, bearer(w.adminA)), http.StatusNotFound, "NOT_FOUND")
 
 	body := map[string]any{"issuer": "https://login.acme.example", "client_id": "opengent", "role_mappings": []any{}, "enabled": true}
-	expect(t, c.do(http.MethodPut, path, body, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT") // 首次必须提供 secret
+	expect(t, c.do(http.MethodPut, path, body, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT")
 	body["client_secret"] = "super-secret-1234"
 	expect(t, c.do(http.MethodPut, path, body, bearer(w.memberA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPut, path, body, bearer(w.memberB)), http.StatusNotFound, "NOT_FOUND")
@@ -227,13 +217,11 @@ func TestSSOConfiguration(t *testing.T) {
 	if r.str("client_secret_last4") != "1234" || r.body["client_secret"] != nil || r.str("callback_url") != ssoPublicURL+"/api/v1/auth/oidc/"+w.slugA+"/callback" {
 		t.Fatalf("sso config: %v", r.body)
 	}
-	// 省略 secret 表示沿用。
 	delete(body, "client_secret")
 	body["client_id"] = "opengent-2"
 	if r = c.do(http.MethodPut, path, body, bearer(w.adminA)); r.str("client_secret_last4") != "1234" || r.str("client_id") != "opengent-2" {
 		t.Fatalf("update without secret: %v", r.body)
 	}
-	// 数据库中不存明文。
 	var raw []byte
 	tx, _ := db.DB().Begin()
 	_, _ = tx.Exec(`SELECT set_config('app.platform_scope', 'on', true)`)
@@ -242,11 +230,9 @@ func TestSSOConfiguration(t *testing.T) {
 	if len(raw) == 0 || strings.Contains(string(raw), "super-secret-1234") {
 		t.Fatalf("client secret must be stored encrypted, got %d bytes", len(raw))
 	}
-	// 审计参数不含 secret。
 	if n := auditCount(t, "putTenantSSO", w.tenantA, "success"); n != 2 {
 		t.Fatalf("putTenantSSO audits: %d", n)
 	}
-	// Issuer 不可达：测试结果为失败，但接口本身成功。
 	test := c.do(http.MethodPost, path+":test", nil, bearer(w.adminA))
 	expect(t, test, http.StatusOK, "")
 	if test.body["ok"] != false || test.str("error") == "" {
@@ -264,7 +250,6 @@ func TestSSOLoginEndToEnd(t *testing.T) {
 	}
 	b := &browser{t: t, c: c, mailbox: mp}
 
-	// 首次登录只发验证邮件；显式兑换邮件令牌后才创建账号、绑定身份并开始会话。
 	verified, tenantAToken := b.verifyFirstLogin(w.slugA, "/admin/t/"+w.slugA+"/projects", dexEmail)
 	me := c.do(http.MethodGet, "/me", nil, bearer(verified.str("access_token")))
 	if me.body["user"].(map[string]any)["email"] != dexEmail {
@@ -285,10 +270,8 @@ func TestSSOLoginEndToEnd(t *testing.T) {
 	if roles[w.slugA] != "member" {
 		t.Fatalf("mapped role: %v", roles)
 	}
-	// SSO 账号没有本地密码。
 	expect(t, c.login(dexEmail, "anything-at-all"), http.StatusUnauthorized, "INVALID_CREDENTIALS")
 
-	// 同一 tenant + issuer + subject 再次登录不再按邮箱匹配或要求验证，并保留站内 return_to。
 	expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, []map[string]any{{"group": "authors", "role": "tenant_admin"}}, ""), http.StatusOK, "")
 	returnTo := "/admin/t/" + w.slugA + "/projects?view=mine"
 	againCallback := b.login(w.slugA, returnTo)
@@ -306,8 +289,7 @@ func TestSSOLoginEndToEnd(t *testing.T) {
 		}
 	}
 
-	// 相同邮箱在另一个租户没有身份绑定：超级管理员身份不能绑定；恢复普通账号后仍须单独验证。
-	expect(t, putSSO(t, c, w.adminA, w.slugB, issuer, nil, ""), http.StatusNotFound, "NOT_FOUND") // adminA 不是租户 B 的成员
+	expect(t, putSSO(t, c, w.adminA, w.slugB, issuer, nil, ""), http.StatusNotFound, "NOT_FOUND")
 	superCfg := putSSO(t, c, w.super, w.slugB, issuer, nil, "member")
 	expect(t, superCfg, http.StatusOK, "")
 	execPlatform(t, `UPDATE users SET is_super_admin = true, updated_at = now() WHERE lower(email) = lower($1)`, dexEmail)
@@ -325,7 +307,6 @@ func TestSSOLoginEndToEnd(t *testing.T) {
 	restoreSuper = false
 	_, _ = b.verifyFirstLogin(w.slugB, "/admin/t/"+w.slugB, dexEmail, tenantAToken)
 
-	// 没有匹配的映射且没有默认角色：已绑定身份也拒绝登录。
 	expect(t, putSSO(t, c, w.super, w.slugB, issuer, []map[string]any{{"group": "editors", "role": "member"}}, ""), http.StatusOK, "")
 	denied := b.login(w.slugB, "/admin")
 	if denied.Header().Get("Location") != ssoPublicURL+"/admin/login?sso_error=no_role" {
@@ -343,7 +324,6 @@ func TestSSOLoginFailures(t *testing.T) {
 	expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, nil, "member"), http.StatusOK, "")
 	b := &browser{t: t, c: c, mailbox: mp}
 
-	// 未配置 SSO 的租户与不存在的租户：同样的提示，不区分。
 	for _, slug := range []string{w.slugB, "no-such-tenant"} {
 		r := b.get("/api/v1/auth/oidc/" + slug + "/authorize")
 		if r.Code != http.StatusFound || r.Header().Get("Location") != ssoPublicURL+"/admin/login?sso_error=not_configured" {
@@ -352,7 +332,6 @@ func TestSSOLoginFailures(t *testing.T) {
 	}
 	b.verifyFirstLogin(w.slugA, "/admin", dexEmail)
 
-	// 开放重定向：外部 return_to 一律改为 /。
 	auth := b.get("/api/v1/auth/oidc/" + w.slugA + "/authorize?return_to=" + url.QueryEscape("//evil.example/x"))
 	back := b.followIDP(auth.Header().Get("Location"))
 	cb := b.get(back.RequestURI())
@@ -360,23 +339,19 @@ func TestSSOLoginFailures(t *testing.T) {
 		t.Fatalf("external return_to must be dropped: %v", cb.Header())
 	}
 
-	// state 只能使用一次：重放回调被拒绝。
 	replay := b.get(back.RequestURI())
 	if replay.Header().Get("Location") != ssoPublicURL+"/admin/login?sso_error=invalid_state" {
 		t.Fatalf("replayed callback: %v", replay.Header())
 	}
-	// 伪造的 state。
 	forged := b.get("/api/v1/auth/oidc/" + w.slugA + "/callback?code=x&state=forged")
 	if forged.Header().Get("Location") != ssoPublicURL+"/admin/login?sso_error=invalid_state" {
 		t.Fatalf("forged state: %v", forged.Header())
 	}
-	// 身份提供方返回错误。
 	idpErr := b.get("/api/v1/auth/oidc/" + w.slugA + "/callback?error=access_denied")
 	if idpErr.Header().Get("Location") != ssoPublicURL+"/admin/login?sso_error=idp_denied" {
 		t.Fatalf("idp error: %v", idpErr.Header())
 	}
 
-	// 成员关系被停用后不能经 SSO 重新进入。
 	uid := mustUserIDByEmail(t, dexEmail)
 	expect(t, c.do(http.MethodDelete, "/tenants/"+w.slugA+"/members/"+uid, nil, bearer(w.adminA)), http.StatusNoContent, "")
 	if r := b.login(w.slugA, "/admin"); r.Header().Get("Location") != ssoPublicURL+"/admin/login?sso_error=membership_disabled" {
@@ -438,8 +413,6 @@ func TestSSOVerificationDoesNotCrossEmail(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPost, "/auth/oidc:verify", map[string]any{"token": attackerToken}), http.StatusUnauthorized, "UNAUTHENTICATED")
 
-	// Defense in depth for a challenge left by an older deployment: a bound subject can only
-	// redeem a token for the bound user's current e-mail.
 	legacyToken := "ogv_attacker_legacy_" + w.slugA
 	seedOIDCVerification(t, w.tenantA, issuer, subject, attackerEmail, legacyToken)
 	legacy := c.do(http.MethodPost, "/auth/oidc:verify", map[string]any{"token": legacyToken})
@@ -675,7 +648,6 @@ func TestSSORoleSyncDoesNotResurrectDisabledMembership(t *testing.T) {
 	issuer := startDex(t, w.slugA)
 	b := &browser{t: t, c: c, mailbox: mp}
 
-	// 首次 SSO 登录创建 tenant_admin 成员，随后把 IdP 映射改为普通成员。
 	expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, []map[string]any{{"group": "authors", "role": "tenant_admin"}}, ""), http.StatusOK, "")
 	b.verifyFirstLogin(w.slugA, "/admin", dexEmail)
 	expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, []map[string]any{{"group": "authors", "role": "member"}}, ""), http.StatusOK, "")
@@ -733,7 +705,6 @@ func TestSSORoleSyncDoesNotResurrectDisabledMembership(t *testing.T) {
 		}
 	}
 
-	// 先让后台成员更新排队，再让 SSO 读取旧成员并排队等待同一把锁。
 	disableDone := make(chan error, 1)
 	go func() {
 		tx, err := db.DB().BeginTx(ctx, nil)

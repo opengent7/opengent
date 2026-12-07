@@ -18,7 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 )
 
-// syncBuffer is a log sink safe for the handlers' goroutines.
 type syncBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -62,9 +61,6 @@ func TestEndpointBucket(t *testing.T) {
 	}
 }
 
-// TestModelGatewayEndpointBlockedObservability: a refused endpoint on either entry is counted with bounded labels and
-// logged at most once a minute per kind (the next line says how many were left out); the log carries no ID from the
-// path, header, body or key.
 func TestModelGatewayEndpointBlockedObservability(t *testing.T) {
 	e, _, _, _ := newModelGatewayEnv(t, wire.Anthropic, nil)
 	clk := clocktest.New(time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC))
@@ -98,7 +94,6 @@ func TestModelGatewayEndpointBlockedObservability(t *testing.T) {
 	}
 	send(http.MethodPost, "/m/anthropic/v1/messages/batches")
 	send(http.MethodPost, "/m/responses/SECRET_SEGMENT/x")
-	// the virtual key entry, refused before the key is looked at
 	req := httptest.NewRequest(http.MethodDelete, "/m/responses/v1/responses/resp_SECRET_ID", strings.NewReader(mgPrompt))
 	req.Header.Set("Authorization", "Bearer "+testVirtualKey)
 	rec := httptest.NewRecorder()
@@ -134,7 +129,6 @@ func TestModelGatewayEndpointBlockedObservability(t *testing.T) {
 	if !strings.Contains(out, `"path_bucket":"v1/files"`) || !strings.Contains(out, `"entry":"virtual_key"`) {
 		t.Fatalf("log lacks the bucket or entry:\n%s", out)
 	}
-	// a minute later the next one is logged with the count left out
 	clk.Advance(time.Minute)
 	send(http.MethodGet, "/m/chat/v1/files/file_SECRET_ID")
 	out = logs.String()

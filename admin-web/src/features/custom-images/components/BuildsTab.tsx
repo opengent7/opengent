@@ -23,14 +23,10 @@ import { formatBytes } from "~/lib/format";
 type BuildsTabProps = {
   tenant: string;
   image: CustomImage;
-  /** 能否构建与取消（超级管理员只读时为 false，第 64 项）。 */
   canManage?: boolean;
   onBuild: () => void;
 };
 
-/**
- * 构建列表（新的在前，游标分页）：状态、扫描结果、修订、Runtime 版本、触发方式、新增大小与耗时；进行中的构建可以取消。
- */
 export function BuildsTab({ tenant, image, canManage = true, onBuild }: BuildsTabProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const { formatDateTime } = useTimeZoneFormats();

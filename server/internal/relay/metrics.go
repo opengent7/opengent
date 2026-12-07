@@ -10,7 +10,6 @@ import (
 	relayv1 "github.com/opengent7/opengent/server/proto/gen/relay/v1"
 )
 
-// 转发结果（opengent_relay_connections_total 的 result 标签）。
 const (
 	resultForwarded           = "forwarded"
 	resultSNIMismatch         = "sni_mismatch"
@@ -20,7 +19,6 @@ const (
 	resultRejectedByConnector = "rejected_by_connector"
 )
 
-// metrics 是中继的 Prometheus 指标（plan-e2b-public-relay.md 第七节），使用独立的 Registry。
 type metrics struct {
 	reg        *prometheus.Registry
 	sessions   *prometheus.GaugeVec
@@ -56,7 +54,7 @@ func newMetrics(certExpirySeconds func() float64) *metrics {
 	}
 	m.reg.MustRegister(m.sessions, m.conns, m.active, m.bytes, m.openTime, m.certExpiry,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	// 预先生成所有服务与结果的序列，告警规则不必处理"序列不存在"。
+	// 预初始化所有服务×结果序列，避免告警规则处理缺失序列。
 	for _, svc := range publicServices {
 		label := serviceLabel(svc)
 		for _, r := range []string{
@@ -76,7 +74,6 @@ func (m *metrics) handler() http.Handler {
 	return promhttp.HandlerFor(m.reg, promhttp.HandlerOpts{Registry: m.reg})
 }
 
-// publicServices 是中继转发的三个服务。
 var publicServices = []relayv1.Service{relayv1.Service_SERVICE_ENROLL, relayv1.Service_SERVICE_HUB, relayv1.Service_SERVICE_CREDENTIAL}
 
 func serviceLabel(s relayv1.Service) string {
@@ -92,7 +89,6 @@ func serviceLabel(s relayv1.Service) string {
 	}
 }
 
-// HTTPHandler 返回指标端口的处理器：/metrics（Prometheus）与 /healthz（至少有一条连接器会话时 200，否则 503）。
 func (s *Server) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", s.metrics.handler())

@@ -3,7 +3,6 @@ import { queryOptions } from "@tanstack/react-query";
 import { api } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
 
-/** 配置类页面（需求文档 §10.2.6 – §10.2.9）的 query key 与查询。 */
 export const configKeys = {
   classes: (tenant: string) => [...tenantKeys.all(tenant), "instance-classes"] as const,
   lifecycle: (tenant: string) => [...tenantKeys.all(tenant), "lifecycle"] as const,
@@ -62,7 +61,6 @@ export const providersQuery = (tenant: string) =>
     queryFn: () => api.modelProviders.list({}),
   });
 
-/** 模型供应商设置：是否记住测试结果并定期自动测试（第 233 项）。 */
 export const providerSettingsQuery = (tenant: string) =>
   queryOptions({
     queryKey: configKeys.providerSettings(tenant),
@@ -101,7 +99,6 @@ export const egressRequestsQuery = (
       api.egress.listRuleRequests({ query: { ...filter, page_size: 50, page_token: cursor } }),
   });
 
-/** 租户待审批申请的总数（只取总数，不拉取全部申请）。 */
 export const egressPendingCountQuery = (tenant: string) =>
   queryOptions({
     queryKey: [...configKeys.egress(tenant), "requests", "pending-count"],

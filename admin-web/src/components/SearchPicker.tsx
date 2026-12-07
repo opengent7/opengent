@@ -18,23 +18,19 @@ export type SearchPickerOption = { value: string; label: string };
 
 type SearchPickerProps = {
   id?: string;
-  /** 可访问名称（与字段标签一致）。 */
   label: string;
   placeholder: string;
   value: SearchPickerOption | null;
-  /** 当前搜索词对应的候选（由调用方按搜索词向服务端查询，已去抖）。 */
   options: SearchPickerOption[];
   search: string;
   onSearchChange: (search: string) => void;
   onChange: (option: SearchPickerOption) => void;
   loading?: boolean;
-  /** 结果被截断（还有下一页）时提示继续输入缩小范围。 */
   truncated?: boolean;
   emptyText: string;
   disabled?: boolean;
 };
 
-/** 服务端搜索的单选器：候选可能有成千上万个，不一次拉全量，输入时按搜索词请求前几十个。 */
 export function SearchPicker({
   id,
   label,

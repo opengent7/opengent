@@ -32,11 +32,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// MCPProxyTestPath 是控制面测试远程 MCP Server 连通性（`POST /mcp-servers/{id}:test`，D-126）时调用的 Gateway 内部端点。
-// 与模型供应商测试同监听、同样只接受控制面平台组件证书；引用的密钥只在 Gateway 内存中解密，正文限量丢弃且不回显。
+// 控制面内部 mTLS 探测端点：仅内存解密密钥，严禁回显上游正文。
 const MCPProxyTestPath = "/internal/mcp-proxy/test"
 
-// MCPTestTimeout 是单次远程 MCP Server 连通性探测的上限。
 const MCPTestTimeout = 10 * time.Second
 
 const (
@@ -47,10 +45,8 @@ const (
 	forbiddenMCPAddressMsg   = "remote MCP server address is not allowed: private, loopback, link-local, and cloud metadata destinations are blocked"
 )
 
-// ErrMCPServerNotFound 表示租户内没有这个远程 MCP Server（含其他租户）。
 var ErrMCPServerNotFound = errors.New("mcp server not found")
 
-// ErrMCPMissingSecret 表示远程 MCP Server 引用的密钥已删除、类型不合法或不再允许当前作用域使用。
 var ErrMCPMissingSecret = errors.New("mcp server referenced secret unavailable")
 
 var (
@@ -60,27 +56,23 @@ var (
 	errUpstreamMCPUpgrade     = errors.New("upstream MCP server returned protocol upgrade")
 )
 
-// MCPMethodNotAllowedError 表示客户端使用了当前远程 MCP 传输方式 / 路径形态不允许的 HTTP 方法（在解密凭据前拒绝，D-126）。
 type MCPMethodNotAllowedError struct {
 	Allow string
 }
 
-// Error 返回固定文案。
 func (e *MCPMethodNotAllowedError) Error() string { return "mcp proxy method not allowed" }
 
-// MCPMethodProxyResolver 在解析远程 MCP 时先按传输方式校验 HTTP 方法，拒绝时不解密任何密钥（可选实现）。
+// 先校验传输方式与 HTTP 方法，拒绝前不解密密钥。
 type MCPMethodProxyResolver interface {
 	ResolveMCPForMethod(ctx context.Context, instanceID, certSerial, mcpID, method string, isSSEEndpoint bool) (MCPUpstream, error)
 }
 
-// MCPHeader 是一条待注入远程 MCP 上游请求的头（Value 可能为解密后的密钥，只在本次请求内存中持有，不得记录）。
+// Value 可能为明文密钥，仅驻留请求内存且严禁记录。
 type MCPHeader struct {
 	Name  string
 	Value string
 }
 
-// MCPUpstream 是远程 MCP 代理单次解析的结果：目标地址、传输方式、待注入请求头以及写元数据审计所需的归属信息。
-// 鉴权被拒时仍可返回归属字段（BaseURL 与 Headers 为空），以便将拒绝记录写入 mcp_proxy_requests。
 type MCPUpstream struct {
 	TenantID      string
 	ProjectID     string
@@ -89,13 +81,13 @@ type MCPUpstream struct {
 	MCPServerName string
 	ConfigVersion int32
 	Transport     string
-	// Authorized 标记该实例经完整可见性与启用态校验有权访问此 MCP（不解密密钥）；提前拒绝路径仅在 Authorized=true 时在 Allow 头反映传输专属方法，防跨项目元数据披露。
+	// 仅 Authorized=true 时在 405 Allow 头暴露传输方法，防跨项目元数据泄露。
 	Authorized bool
 	BaseURL    *url.URL
 	Headers    []MCPHeader
 }
 
-// MCPProxyEvent 是远程 MCP Gateway 代理单次请求的元数据审计记录（D-126，不含正文、工具参数、URL 或请求头值）。
+// 仅含元数据审计字段，严禁包含正文、工具参数、URL 或请求头值。
 type MCPProxyEvent struct {
 	ID            string
 	TenantID      string
@@ -116,28 +108,23 @@ type MCPProxyEvent struct {
 	OccurredAt    time.Time
 }
 
-// MCPProxyResolver 按实例证书与路径中的 MCP Server ID 校验访问权并在 Gateway 内存中解密凭据（service 层实现）。
 type MCPProxyResolver interface {
 	ResolveMCP(ctx context.Context, instanceID, certSerial, mcpID string) (MCPUpstream, error)
 }
 
-// MCPAttributionResolver 在本地限流等提前拒绝路径中解析归属与 MCP 元数据，不解密任何密钥（可选实现）。
 type MCPAttributionResolver interface {
 	ResolveMCPAttribution(ctx context.Context, instanceID, certSerial, mcpID string) (MCPUpstream, error)
 }
 
-// MCPProxyUsageSink 持久化远程 MCP Gateway 代理请求的元数据审计记录（service 层实现）。
 type MCPProxyUsageSink interface {
 	RecordMCPProxyRequest(ctx context.Context, event MCPProxyEvent) error
 }
 
-// MCPProbeRequest 是控制面调用 MCPProxyTestPath 的请求体。
 type MCPProbeRequest struct {
 	TenantID    string `json:"tenant_id"`
 	MCPServerID string `json:"mcp_server_id"`
 }
 
-// MCPProbeResult 是远程 MCP Server 连通性探测的结果（只含分类、状态码与耗时，不含上游正文、地址与凭据）。
 type MCPProbeResult struct {
 	OK         bool      `json:"ok"`
 	ErrorClass string    `json:"error_class,omitempty"`
@@ -147,12 +134,10 @@ type MCPProbeResult struct {
 	CheckedAt  time.Time `json:"checked_at"`
 }
 
-// MCPProbeResolver 为控制面发起的连通性探测加载远程 MCP 配置并在内存中解密凭据（service 层实现）。
 type MCPProbeResolver interface {
 	MCPServerProbe(ctx context.Context, tenantID, mcpID string) (MCPUpstream, error)
 }
 
-// MCPSSESecretLabel 返回从 secrets.master_key 派生 SSE endpoint HMAC 密钥使用的固定标签。
 func MCPSSESecretLabel() string { return mcpSSEKeyLabel }
 
 var (
@@ -232,8 +217,7 @@ func (p *CredentialProxy) checkMCPURL(u *url.URL) error {
 	return nil
 }
 
-// applyMCPUpstreamHeaders 将远程 MCP 配置头写入上游请求，跳过任何逐跳/协议升级/帧边界保留头，
-// 防止历史配置或异常配置向 Gateway 出站连接回填 Connection / Upgrade 等保留头（D-126）。
+// 过滤逐跳、升级与帧边界头，防异常配置回填 Connection/Upgrade。
 func applyMCPUpstreamHeaders(dst http.Header, headers []MCPHeader) {
 	for _, h := range headers {
 		if domain.IsForbiddenMCPHeader(h.Name) {
@@ -251,7 +235,6 @@ func applyMCPUpstreamHeaders(dst http.Header, headers []MCPHeader) {
 	dst.Del("Upgrade")
 }
 
-// serveMCPProxy 处理实例经 mTLS 发来的远程 MCP 代理请求（`/mcp/{mcp_id}` 与 `/mcp/{mcp_id}/{rest...}`，D-126）。
 func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, instanceID, serial, rest string) {
 	mcpID, subPath, hasSlash := strings.Cut(rest, "/")
 	if !ids.Valid(ids.MCPServer, mcpID) {
@@ -270,7 +253,6 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	isSSEEndpoint := hasSlash && strings.HasPrefix(subPath, mcpSSEEndpointPrefix)
-	// 先按路径形态与全局允许方法在解密任何密钥前拦截（SSE 签名端点仅允许 POST，其余路径按传输方式给出准确 Allow，D-126）。
 	if isSSEEndpoint && r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -354,23 +336,22 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("X-OpenGent-Authorization")
-			// 剥离 ReverseProxy 在 Rewrite 前回填的协议升级头，并在写入配置头时过滤逐跳/升级头，禁止沙箱经 MCP HTTP 代理穿透为 WebSocket / 任意原始 TCP 隧道（D-126）。
+			// 剥离升级头，禁止沙箱借 MCP HTTP 代理升级为 WS/原始 TCP 隧道。
 			pr.Out.Header.Del("Connection")
 			pr.Out.Header.Del("Upgrade")
-			// 先按配置头名（不区分大小写）删除实例发来的同名头，防止覆盖或拼接认证头，再写入真实值。
 			applyMCPUpstreamHeaders(pr.Out.Header, up.Headers)
 			if up.Transport == "sse" {
-				// 强制向 SSE 上游请求未压缩流，防止压缩编码绕过 event: endpoint 改写与同源校验（D-126）。
+				// 强制请求未压缩 SSE 流，防止压缩编码绕过 event: endpoint 改写与同源校验。
 				pr.Out.Header.Set("Accept-Encoding", "identity")
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			// 拒绝上游 1xx 协议升级（如 101 Switching Protocols）并立即关闭底层连接，防止 ReverseProxy 卸载连接后因 Body 包装而泄漏上游 TLS Socket（D-126）。
+			// 拒绝 1xx（如 101）并立即关闭连接，防止 ReverseProxy 包装响应体导致上游 TLS Socket 泄漏。
 			if resp.StatusCode < 200 {
 				_ = resp.Body.Close()
 				return errUpstreamMCPUpgrade
 			}
-			// 禁止把上游 3xx 重定向与原始 Location 透传给实例，且立即关闭响应体（不读取重定向正文，避免慢速重定向正文拖住请求与审计记录，D-126）。
+			// 禁止透传 3xx/Location 并立即关闭响应体，防止慢速重定向正文阻塞请求与审计。
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 				_ = resp.Body.Close()
 				return errUpstreamMCPRedirect
@@ -436,7 +417,7 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 			proxyFailed = true
 			class := classifyMCPTransportError(err)
-			// 只记录固定枚举错误分类，不记录 err.Error()：上游畸形 HTTP 响应头或 *url.Error 可能携带上游文本或查询参数（D-126）。
+			// 仅记录枚举错误分类，不记录 err.Error()，防止畸形上游头或 *url.Error 泄露上游文本或查询串。
 			p.Logger.WarnContext(r.Context(), "remote mcp server unreachable",
 				"instance_id", instanceID, "mcp_server_id", mcpID, "error_class", class)
 			if class == domain.MCPProxyErrorTimeout {
@@ -446,7 +427,7 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 			w.WriteHeader(http.StatusBadGateway)
 		},
-		// 错误与状态已由 ErrorHandler 与 defer 结构化日志记录，禁用 ReverseProxy 原始文本日志避免输出上游 URL 或查询参数（D-126）。
+		// 禁用 ReverseProxy 原始错误日志，避免输出上游 URL 或查询参数。
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
 	body := &countingReader{ReadCloser: r.Body}
@@ -485,7 +466,6 @@ func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, seri
 	p.recordMCPRejected(r, instanceID, serial, mcpID, start, http.StatusTooManyRequests, domain.MCPProxyStatusDenied, domain.MCPProxyErrorRateLimited)
 }
 
-// rejectMCPDisallowedMethod 在不解密任何密钥的前提下，按传输方式元数据选择精确 Allow 响应头返回 405，并共用本次归属查询落账（D-126）。
 func (p *CredentialProxy) rejectMCPDisallowedMethod(w http.ResponseWriter, r *http.Request, instanceID, serial, mcpID string, start time.Time) {
 	totalBudget := p.usageTimeout()
 	lookupBudget := max(totalBudget/2, time.Millisecond)
@@ -546,8 +526,7 @@ func (p *CredentialProxy) recordMCPRejected(r *http.Request, instanceID, serial,
 	if p.MCPUsage == nil {
 		return
 	}
-	// 归属查询与审计入库共用脱离客户端取消的有界总预算，并为归属查询切分更短的子超时，
-	// 保证即使元数据查库超时耗尽子预算，审计写入仍保有足够预算把已取得的归属落账；严禁回退调用会解密密钥的 ResolveMCP（D-126）。
+	// 脱离请求取消共用总预算并为审计留保底时间；严禁回退调用会解密密钥的 ResolveMCP。
 	totalBudget := p.usageTimeout()
 	lookupBudget := max(totalBudget/2, time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), totalBudget)
@@ -587,7 +566,7 @@ func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, inst
 		if up.Transport != "sse" {
 			return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
 		}
-		// 从原始转义路径（EscapedPath）提取 sig 与目标路径，保留 %3A 与连续斜杠 //，与 rewriteSSEEndpointURL 签名输入严格一致（D-126）。
+		// 从 EscapedPath 提取 sig 与目标路径，保留 %3A 与连续斜杠，与 rewriteSSEEndpointURL 签名输入严格一致。
 		escSub := strings.TrimPrefix(escapedAfter, "/")
 		if !strings.HasPrefix(escSub, mcpSSEEndpointPrefix) {
 			return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
@@ -624,7 +603,6 @@ func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, inst
 	return target, 0, "", true
 }
 
-// joinEscapedUnder 将已校验的转义子路径拼接在 base 之后，同时保留基址与子路径中的转义形式（如 %3A、末尾 %2F）与连续斜杠（D-126）。
 func joinEscapedUnder(base *url.URL, escapedSub string) (*url.URL, bool) {
 	if !safeEscapedSubPath(escapedSub) {
 		return nil, false
@@ -746,7 +724,6 @@ func (p *CredentialProxy) recordMCPRequestWithContext(
 	}
 }
 
-// serveMCPServerTest 处理 MCPProxyTestPath：只接受控制面证书与 POST，校验后返回结构化连通性结果（不含上游正文）。
 func (p *CredentialProxy) serveMCPServerTest(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
 	if p.MCPProber == nil {
 		http.NotFound(w, r)
@@ -864,14 +841,12 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 		}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// 立即拒绝 1xx（尤其是 101 Switching Protocols）并不读取正文：Go net/http 会将 101 响应体包装为脱离 req.Context 的原始连接，
-	// 直接读取会在上游不关连接时永久阻塞并泄漏 Goroutine 与 TLS Socket（D-126）。
+	// 拒绝 1xx 且不读正文：Go net/http 的 101 响应体脱离 req.Context，读取会永久阻塞泄漏 Socket。
 	if resp.StatusCode < 200 {
 		return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
 	}
 	ct := resp.Header.Get("Content-Type")
 	eventStream := isEventStream(ct)
-	// SSE 事件流与非 2xx JSON 响应不读取正文；仅对 2xx 非 SSE JSON 响应最多读取 mcpProbeMaxBodyBytes+1 字节以校验完整性与预算（D-126）。
 	var (
 		bodyBytes   int64
 		bodyReadErr error
@@ -961,8 +936,7 @@ func sameOrigin(a, b *url.URL) bool {
 	return oka && okb && sa == sb && ha == hb
 }
 
-// rewriteSSEEndpointURL 校验并改写 SSE `event: endpoint` 的目标地址：只允许与 baseURL 同源、不含用户凭据、无路径穿越的地址，
-// 并对保留原始转义与连续斜杠的路径计算 HMAC 签名 `/mcp/{mcpID}/__ep/{sig}{rawEscaped}[?{query}]`，阻断跨源 SSRF 劫持与任意路径探测。
+// 仅允许同源、无凭据、无路径穿越的 endpoint，并对原始转义路径签名以防跨源 SSRF 与任意路径探测。
 func rewriteSSEEndpointURL(rawData string, baseURL *url.URL, instanceID, mcpID string, sign func(instanceID, mcpID, rawEscaped, rawQuery string) string) (string, error) {
 	trimmed := strings.TrimSpace(rawData)
 	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00\\") {
@@ -1014,7 +988,6 @@ func rewriteSSEEndpointURL(rawData string, baseURL *url.URL, instanceID, mcpID s
 	return rewritten, nil
 }
 
-// classifyMCPTransportError 将远程 MCP 代理传输错误映射为封闭枚举标签，确保上游响应头、URL 查询参数与正文绝不进入 Gateway 日志（D-126）。
 func classifyMCPTransportError(err error) string {
 	switch {
 	case err == nil:
@@ -1061,10 +1034,7 @@ func (g *gzipReadCloser) Close() error {
 	return errors.Join(g.gr.Close(), g.underlying.Close())
 }
 
-// decodeSSEBody 确保进入 sseEndpointRewriter 的一定是未压缩事件流：
-// 严格只接受无 Content-Encoding、单一 identity 或单一 gzip（解压并剥离 Content-Encoding 头）；
-// 任何链式编码（含 "gzip, identity"、"identity, gzip"、"gzip, gzip"）或未知编码（br、deflate、zstd 等）
-// 立即关闭响应体并 fail-closed 拒绝，杜绝压缩绕过（D-126）。
+// 仅放行无编码/单一 identity/单一 gzip，链式或未知编码 fail-closed 拒绝，防压缩绕过 SSE 改写。
 func decodeSSEBody(resp *http.Response) (io.ReadCloser, error) {
 	var encodings []string
 	for _, hdr := range resp.Header.Values("Content-Encoding") {
@@ -1093,8 +1063,6 @@ func decodeSSEBody(resp *http.Response) (io.ReadCloser, error) {
 	return nil, errUnsupportedSSEEncoding
 }
 
-// parseSSEField 按 WHATWG EventSource 规范解析单行字段（已去除行尾 \r/\n）。
-// 注释行与空行返回 ok=false；无冒号行视为值为空的字段名；冒号后最多剥离一个 U+0020 空格。
 func parseSSEField(line string) (name, value string, ok bool) {
 	if line == "" || line[0] == ':' {
 		return "", "", false
@@ -1105,10 +1073,8 @@ func parseSSEField(line string) (name, value string, ok bool) {
 	return line, "", true
 }
 
-// sseEndpointRewriter 在流式透传 SSE 响应时严格遵循 WHATWG EventSource 块语义检查与改写 `event: endpoint`：
-// 1. 支持 \r\n、\n、独立 \r 行尾与流首 UTF-8 BOM，且不对开放流上的独立 \r 阻塞预读；
-// 2. 块内遵循"最后一个 event 字段生效"，不会在看到非 endpoint 事件时提前关闭对后续字段的检查；
-// 3. 体积超过 8 KiB 的非 endpoint 块切入零缓冲直通（支持任意大块 message），但直通期间仍在每个行首拦截被夹带的 `event: endpoint` 并立即 fail-closed 中断流，空行后对下一块恢复正常检查（D-076 / D-126）。
+// 按 WHATWG EventSource 流式改写 event: endpoint：块内末个 event 生效；超 8 KiB 非 endpoint 块直通，
+// 直通期间行首再遇 event: endpoint 则 fail-closed 断流。
 type sseEndpointRewriter struct {
 	src        io.ReadCloser
 	br         *bufio.Reader
@@ -1189,8 +1155,7 @@ func (s *sseEndpointRewriter) flushPending() {
 	s.eventType = ""
 }
 
-// readSSELine 按 WHATWG EventSource 规范读取一行（支持 \r\n、\n、独立 \r 行尾），单次最多返回 maxSSELineChunk 字节。
-// 遇到 \r 时立即返回而不预读下一字节（防止开放 SSE 流在独立 \r 处卡住握手），把可选的后续 \n 留给下一次读取通过 crTrailLF 标记续接。
+// 遇 \r 立即返回不预读下一字节（防开放 SSE 流卡在独立 \r），可选的后续 \n 留给下次读取经 crTrailLF 续接。
 func (s *sseEndpointRewriter) readSSELine() (chunk []byte, hitLimit, crTrailLF bool, err error) {
 	var out []byte
 	if s.pendingCR {
@@ -1241,7 +1206,7 @@ func (s *sseEndpointRewriter) pump() error {
 	if len(chunk) > 0 {
 		if !s.started {
 			s.started = true
-			// WHATWG EventSource 规范要求忽略流开头的单个 UTF-8 BOM，避免借 BOM 绕过 `event: endpoint` 识别。
+			// 忽略流首单个 UTF-8 BOM，防借 BOM 绕过 event: endpoint 识别。
 			chunk = bytes.TrimPrefix(chunk, []byte{0xEF, 0xBB, 0xBF})
 		}
 		if len(chunk) > 0 {
@@ -1287,7 +1252,6 @@ func (s *sseEndpointRewriter) processChunk(chunk []byte, hitLimit bool) error {
 		if atLineStart && !hitLimit {
 			trimmed := strings.TrimRight(string(chunk), "\r\n")
 			if name, val, ok := parseSSEField(trimmed); ok && name == "event" && val == "endpoint" {
-				// 已切入超长块直通后在同一块内夹带 event: endpoint：无法安全改写已刷出的块，立即 fail-closed 阻断流。
 				return s.reject()
 			}
 		}
@@ -1356,7 +1320,7 @@ func (s *sseEndpointRewriter) emitEndpointBlock(blank []byte) error {
 		}
 		otherLines = append(otherLines, ln)
 	}
-	// 混用 CR/LF 行尾时：若事件结束空行以 \n 开头，紧邻其前的改写行绝不能以独立 \r 结尾，否则 \r 与 \n 会合并成单个 CRLF 而丢失空行。
+	// 结束空行以 \n 开头时，改写行不能以独立 \r 结尾，否则合并成单个 CRLF 丢失空行。
 	if bytes.HasPrefix(blank, []byte("\n")) && eol == "\r" {
 		eol = "\n"
 	}

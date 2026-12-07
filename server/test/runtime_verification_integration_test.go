@@ -53,7 +53,6 @@ func TestRuntimeVerificationGate(t *testing.T) {
 	r := lp.c.do(http.MethodPut, "/settings", settings, bearer(lp.w.super))
 	expect(t, r, http.StatusOK, "")
 	require.Equal(t, owner, r.body["verification"].(map[string]any)["owner_id"])
-	// Old settings clients omit the new field, preserving the configured verifier.
 	expect(t, lp.c.do(http.MethodPut, "/settings", map[string]any{"branding": map[string]any{}, "default_locale": "zh-CN", "default_timezone": "Asia/Shanghai"}, bearer(lp.w.super)), http.StatusOK, "")
 	require.NotNil(t, lp.c.do(http.MethodGet, "/settings", nil, bearer(lp.w.super)).body["verification"])
 	expect(t, verify(candidate, lp.w.adminA), http.StatusForbidden, "PERMISSION_DENIED")
@@ -102,7 +101,6 @@ func TestRuntimeVerificationGate(t *testing.T) {
 		v = load(id)
 		require.True(t, v.FinishedAt.Valid)
 		if timeout {
-			// Transitional instances cannot yet be force-deleted. A later sweep must retry cleanup.
 			require.NoError(t, db.WithTenant(ctx, v.TenantID, "", func(q *sqlc.Queries) error {
 				_, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{TenantID: v.TenantID, ID: v.InstanceID.String, State: "running"})
 				return err
@@ -124,7 +122,6 @@ func TestRuntimeVerificationGate(t *testing.T) {
 	}
 	passed := run(candidate, false, false, false)
 	require.Equal(t, "passed", passed.Status)
-	// Verification works before a default exists, and before publication.
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+candidate+":publish", nil, bearer(lp.w.super)), http.StatusOK, "")
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+candidate+":set-default", nil, bearer(lp.w.super)), http.StatusOK, "")
 	latest := lp.c.do(http.MethodGet, "/runtimes/"+candidate+"/verifications?page_size=1", nil, bearer(lp.w.super))
@@ -169,7 +166,6 @@ func TestRuntimeVerificationGate(t *testing.T) {
 	expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+r.str("id")+":cancel", nil, bearer(lp.w.super)), http.StatusOK, "")
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+candidate+":block", map[string]any{"reason": "failed re-verification"}, bearer(lp.w.super)), http.StatusOK, "")
 	expect(t, verify(candidate, lp.w.super), http.StatusConflict, "INVALID_STATE")
-	// Completion and cleanup sweeps are idempotent.
 	sweep(time.Now().UTC())
 	require.Equal(t, 1, auditCount(t, "runtimeVerificationFinished", failed.ID, "success"))
 }

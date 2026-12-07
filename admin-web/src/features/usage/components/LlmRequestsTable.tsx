@@ -39,16 +39,12 @@ const ALL = "__all__";
 
 type LlmRequestsTableProps = {
   access: TenantAccess;
-  /** 与汇总报表共用的日期、时区与项目筛选。 */
   filters: LlmUsageFilters;
   search: UsageSearch;
   onSearch: (search: UsageSearch) => void;
 };
 
-/**
- * LLM 请求明细（每个终态请求一行，按时间倒序）：成员 / 模型 / 状态筛选与游标都在 URL 中，筛选变化时回到第一页。
- * 只有元数据；Token、费用、速度与首字未知时显示"—"，不当作 0。
- */
+/** Token、费用、速度与首字缺失时显示 "—"，不按 0 处理。 */
 export function LlmRequestsTable({ access, filters, search, onSearch }: LlmRequestsTableProps) {
   const { t, i18n } = useTranslation(["llmUsage", "status"]);
   const locale = i18n.language;
@@ -67,7 +63,6 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       req_cursor: undefined,
       ...patch,
     });
-  // 租户管理员与审计员能列出租户成员；项目管理员按项目筛选。
   const memberFilter = isTenantAdmin(access) || access.tenantRole === "auditor";
   const requests = useQuery(
     llmUsageRequestsQuery(access.tenant.id, requestFilters, search.req_cursor),

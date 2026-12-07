@@ -17,7 +17,6 @@ type OptionSelectProps = {
   className?: string;
 };
 
-/** 简单的单选下拉：选项与文案由调用方提供。 */
 export function OptionSelect({
   label,
   value,

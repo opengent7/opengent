@@ -1,11 +1,5 @@
 // 来源：yetone/magpie internal/gateway/responses.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），
 // 以及 codex_backend.go 的 openaiItemPrefix。
-// OpenGent 改动（D-078）：只保留跨协议编解码——parseResponses、buildResponses、responsesDecoder、responsesEncoder、
-// renderResponses 与 Codex 的命名空间 / custom / tool_search 工具映射；去掉 Responses Lite 的 additional_tools、
-// 密封推理（encrypted_content，只在同协议直通时原样转发）、无 call_id 的独立通知、网页搜索、按主机的 service_tier
-// 与 DeepSeek 推理回放；时间改为注入的 pkg/clock；解析错误改为固定哨兵错误；错误事件不读取、不回显上游的
-// error 内容（status / incomplete_details 只在内存中映射为停止原因）；合入 9698622e0（joinToolRuns）、
-// a0ff869ba（searchCallArgs 整数归一化）与 fee33668d / 7a9c40413（PDF input_file 转换）。
 
 package translate
 
@@ -20,36 +14,28 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// OpenAI Responses
-
 type rItem struct {
-	Type    string          `json:"type,omitempty"`
-	Role    string          `json:"role,omitempty"`
-	Content json.RawMessage `json:"content,omitempty"`
-	// function_call / function_call_output
+	Type      string          `json:"type,omitempty"`
+	Role      string          `json:"role,omitempty"`
+	Content   json.RawMessage `json:"content,omitempty"`
 	ID        string          `json:"id,omitempty"`
 	CallID    string          `json:"call_id,omitempty"`
 	Name      string          `json:"name,omitempty"`
 	Namespace string          `json:"namespace,omitempty"`
 	Arguments rArgs           `json:"arguments,omitempty"`
-	Input     string          `json:"input,omitempty"` // custom_tool_call's
+	Input     string          `json:"input,omitempty"`
 	Output    json.RawMessage `json:"output,omitempty"`
 	Status    string          `json:"status,omitempty"`
-	// tool_search_output: the tools Codex's search found
-	Tools []rTool `json:"tools,omitempty"`
-	// input_file as a standalone item (fee33668d)
-	FileData string `json:"file_data,omitempty"`
-	FileID   string `json:"file_id,omitempty"`
-	Filename string `json:"filename,omitempty"`
-	// reasoning
-	Summary []rText `json:"summary,omitempty"`
+	Tools     []rTool         `json:"tools,omitempty"`
+	FileData  string          `json:"file_data,omitempty"`
+	FileID    string          `json:"file_id,omitempty"`
+	Filename  string          `json:"filename,omitempty"`
+	Summary   []rText         `json:"summary,omitempty"`
 }
 
-// rArgs is a call's arguments: a JSON string on a function_call, an object
-// on Codex's tool_search_call.
+// function_call 参数为 JSON 字符串，Codex tool_search_call 为 JSON 对象。
 type rArgs string
 
-// UnmarshalJSON accepts function-call strings and tool-search objects without changing their argument payload.
 func (a *rArgs) UnmarshalJSON(b []byte) error {
 	var s string
 	if json.Unmarshal(b, &s) == nil {
@@ -71,26 +57,19 @@ type rTool struct {
 	Description string          `json:"description,omitempty"`
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 	Strict      *bool           `json:"strict,omitempty"`
-	Tools       []rTool         `json:"tools,omitempty"` // a namespace's
+	Tools       []rTool         `json:"tools,omitempty"`
 	Execution   string          `json:"execution,omitempty"`
-	Format      *rFormat        `json:"format,omitempty"` // a custom tool's
+	Format      *rFormat        `json:"format,omitempty"`
 }
 
-// rFormat is what a custom (freeform) tool's input is: "text", or a
-// "grammar" in a syntax ("lark", "regex") with its definition.
 type rFormat struct {
 	Type       string `json:"type"`
 	Syntax     string `json:"syntax,omitempty"`
 	Definition string `json:"definition,omitempty"`
 }
 
-// customSchema is the arguments a custom tool is offered as taking: a model
-// that is translated for is offered it as a function taking the text as its
-// one argument, and its call goes back to Codex as the custom_tool_call Codex runs.
 var customSchema = json.RawMessage(`{"type":"object","properties":{"input":{"type":"string","description":"The tool's free-form input, the whole of it, exactly as it is to be run."}},"required":["input"],"additionalProperties":false}`)
 
-// customDescription is a custom tool's description as a function's: its
-// own, what its input is, and the grammar the input follows.
 func customDescription(t rTool) string {
 	d := strings.TrimSpace(t.Description)
 	if d != "" {
@@ -107,8 +86,6 @@ func customDescription(t rTool) string {
 	return d
 }
 
-// customInput is the free-form input of a call the model made to a custom
-// tool offered as a function: its input argument, else what it gave.
 func customInput(args string) string {
 	var a struct {
 		Input *string `json:"input"`
@@ -123,13 +100,8 @@ func customInput(args string) string {
 	return args
 }
 
-// toolSearch is Codex's tool search, which Codex runs itself ("execution":
-// "client"): a model that is translated for is offered it as the function it
-// is, and its call goes back to Codex as the tool_search_call Codex runs.
 const toolSearch = "tool_search"
 
-// searchFound is what a model reads of a tool search's result: the tools it
-// may call now, by the names it is offered them under.
 func searchFound(tools []rTool) string {
 	var names []string
 	for _, t := range tools {
@@ -150,9 +122,7 @@ func searchFound(tools []rTool) string {
 	return "These tools are now available to call: " + strings.Join(names, ", ")
 }
 
-// unsealed is a tool's parameters without the "encrypted" marks Codex puts
-// on some (spawn_agent's message): a translated request's calls go back to
-// Codex as unsealed, so an upstream that honours the mark must not seal them (#613).
+// 剥离 Codex 参数中的 encrypted 标记：跨协议调用以明文回传，须防上游据此加密参数。
 func unsealed(schema json.RawMessage) json.RawMessage {
 	if !bytes.Contains(schema, []byte(`"encrypted"`)) {
 		return schema
@@ -202,9 +172,6 @@ type rRequest struct {
 	} `json:"reasoning,omitempty"`
 }
 
-// textFormat splits a Responses client's text into the rest of it and
-// the format it asks the answer in (text.format), which is asked for again
-// in each upstream's own words. A format of plain text stays where it was.
 func textFormat(text json.RawMessage) (json.RawMessage, *Format) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(text, &fields) != nil {
@@ -237,7 +204,7 @@ func parseResponses(body []byte) (*Request, error) {
 		r.Thinking = true
 		r.ThinkOff = strings.EqualFold(strings.TrimSpace(q.Reasoning.Effort), "none")
 	}
-	var found []rTool // what Codex's tool searches found
+	var found []rTool
 	var s string
 	if json.Unmarshal(q.Input, &s) == nil {
 		r.Messages = append(r.Messages, Message{Role: "user", Parts: []Part{{Kind: Text, Text: s}}})
@@ -246,8 +213,7 @@ func parseResponses(body []byte) (*Request, error) {
 		if json.Unmarshal(q.Input, &items) != nil {
 			return nil, ErrInvalidRequest
 		}
-		// replied: the conversation has had a turn answered. A developer
-		// message after that stays in place, told as the system's (#502)
+		// 已有回复后的 developer 消息须留在原位，不回写到顶层 system 以免破坏缓存前缀。
 		replied := false
 		for _, it := range items {
 			if it.Role == "assistant" || strings.HasPrefix(it.Type, "function_call") || strings.HasPrefix(it.Type, "custom_tool_call") || strings.HasPrefix(it.Type, "tool_search") || it.Type == "reasoning" {
@@ -306,8 +272,7 @@ func parseResponses(body []byte) (*Request, error) {
 				out, images := toolOutput(it.Output)
 				r.Messages = append(r.Messages, Message{Role: "user", Parts: []Part{{Kind: ToolResult, CallID: it.CallID, Text: out, Images: images}}})
 			case it.Type == "reasoning":
-				// the reasoning itself when the item carries it, else its summary;
-				// encrypted_content is sealed for the Responses API that wrote it
+				// 优先取明文 reasoning 否则取 summary；encrypted_content 仅对原 Responses API 有效。
 				var b strings.Builder
 				var content []rText
 				_ = json.Unmarshal(it.Content, &content)
@@ -330,7 +295,6 @@ func parseResponses(body []byte) (*Request, error) {
 	r.Messages = mergeTurns(r.Messages)
 	sent := len(q.Tools)
 	offer := func(i int, t Tool, ns nsTool) {
-		// a tool searched for twice, or sent as well, is offered once
 		if i >= sent && slices.ContainsFunc(r.Tools, func(o Tool) bool { return o.Name == t.Name }) {
 			return
 		}
@@ -342,7 +306,6 @@ func parseResponses(body []byte) (*Request, error) {
 		}
 		r.Tools = append(r.Tools, t)
 	}
-	// the tools Codex's searches found are offered after those it sent
 	for i, t := range append(q.Tools, found...) {
 		switch t.Type {
 		case "function":
@@ -350,8 +313,6 @@ func parseResponses(body []byte) (*Request, error) {
 		case "custom":
 			offer(i, Tool{Name: t.Name, Description: customDescription(t), Schema: customSchema}, nsTool{Name: t.Name, Custom: true})
 		case "namespace":
-			// offered flat, as few models know namespaces; a call is given
-			// its namespace back on the way out
 			for _, nt := range t.Tools {
 				flat := flatName(t.Name, nt.Name)
 				switch nt.Type {
@@ -420,8 +381,6 @@ func parseResponses(body []byte) (*Request, error) {
 	return r, nil
 }
 
-// mergeTurns joins consecutive messages of the same role, since the
-// Responses API splits an assistant turn into one item per part.
 func mergeTurns(msgs []Message) []Message {
 	var out []Message
 	for _, m := range msgs {
@@ -478,8 +437,6 @@ func responsesParts(raw json.RawMessage) []Part {
 	return out
 }
 
-// buildResponses renders a request for a Responses upstream. host is the
-// upstream's host; rejectTemp leaves the sampling parameters out.
 func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 	var input []any
 	for _, m := range r.Messages {
@@ -501,7 +458,6 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 				content = append(content, map[string]any{"type": t, "text": p.Text})
 			case File:
 				if m.Role != "assistant" && p.MediaType == "application/pdf" && p.Data != "" {
-					// Responses input_file takes a filename and PDF data URI (7a9c40413).
 					content = append(content, map[string]any{"type": "input_file", "filename": "document.pdf", "file_data": "data:" + p.MediaType + ";base64," + p.Data})
 				} else {
 					t := "input_text"
@@ -525,7 +481,6 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 				flushMsg()
 				var output any = p.Text
 				if len(p.Images) > 0 {
-					// an output can be a list of text and images
 					var items []map[string]any
 					if strings.TrimSpace(p.Text) != "" {
 						items = append(items, map[string]any{"type": "input_text", "text": p.Text})
@@ -537,15 +492,14 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 				}
 				input = append(input, map[string]any{"type": "function_call_output", "call_id": p.CallID, "output": output})
 			}
-			// another API's reasoning is nothing to a Responses API, which reads only its own sealed items
+			// Responses API 仅认自身加密 reasoning 项，跨协议推理文本不转发。
 		}
 		flushMsg()
 	}
 	if input == nil {
 		input = []any{}
 	} else {
-		// Move steer/notice items placed inside a tool call/output run to after
-		// the run so strict Responses upstreams do not reject the call's output (9698622e0).
+		// 将工具调用与输出之间的 steer/notice 项后移，避免严格 Responses 上游拒收。
 		input = joinResponsesToolRuns(input)
 	}
 	out := map[string]any{"model": model, "input": input, "stream": r.Stream, "store": false}
@@ -578,13 +532,11 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 		}
 	}
 	if r.Effort != "" && !r.ThinkOff {
-		// OpenGent: only a level the model's family takes (effort.go)
 		out["reasoning"] = map[string]any{"effort": openAIEffortFamily(model).fit(r.Effort, r.EffortRoundDown), "summary": "auto"}
 	} else if r.Thinking && !r.ThinkOff {
 		out["reasoning"] = map[string]any{"summary": "auto"}
 	}
-	// Sealed reasoning is asked for only with reasoning: OpenAI refuses it
-	// of a model that doesn't reason.
+	// 仅开启推理时请求 encrypted_content，OpenAI 对非推理模型会拒收该 include。
 	var include []string
 	for _, v := range r.Include {
 		if v == "" || slices.Contains(include, v) || (v == "reasoning.encrypted_content" && out["reasoning"] == nil) {
@@ -598,8 +550,7 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 	if len(r.Tools) > 0 {
 		var tools []map[string]any
 		for _, t := range r.Tools {
-			// strict is said, as Codex says it: left out, the ChatGPT
-			// backend holds the schema to strict mode's rules (#383)
+			// 必须显式传 strict：省略时 ChatGPT 后端会默认按严格模式校验 schema。
 			tool := map[string]any{"type": "function", "name": t.Name, "description": t.Description, "strict": t.Strict}
 			if len(t.Schema) > 0 {
 				tool["parameters"] = t.Schema
@@ -633,8 +584,6 @@ type rUsage struct {
 	} `json:"output_tokens_details"`
 }
 
-// usage: input_tokens is the whole prompt, what was read from the cache and
-// what was written to it among it.
 func (u rUsage) usage() Usage {
 	d := u.InputTokensDetails
 	return Usage{
@@ -652,25 +601,18 @@ func (u Usage) responses() map[string]any {
 	}
 }
 
-// responsesDecoder turns a Responses stream into events.
-//
-// A function call's arguments are given once the call is done, not as
-// their deltas come: the deltas can leave out what the finished call holds
-// (#613), and what was sent of a call's arguments can't be taken back.
+// 函数参数须等调用完成再一次性发出：增量 delta 可能遗漏 done 事件中的完整参数，且已发分片无法撤回。
 type responsesDecoder struct {
 	started bool
-	called  bool            // a function call was streamed
-	calling bool            // a function call is open
-	args    strings.Builder // the open call's argument deltas
-	full    string          // the open call's arguments as its done events give them
-	waiting []*rCall        // calls added before their argument events arrive
-	giving  *rCall          // the waiting call currently being replayed
+	called  bool
+	calling bool
+	args    strings.Builder
+	full    string
+	waiting []*rCall
+	giving  *rCall
 }
 
-// rCall keeps a function-call item's events until its own argument stream can
-// be replayed. Responses providers may add several calls before sending any
-// arguments; retaining the events prevents one call from consuming another's
-// arguments.
+// 上游可能先连发多个 output_item.added 再发参数，暂存调用队列以防参数串台。
 type rCall struct {
 	itemID string
 	index  int
@@ -727,8 +669,6 @@ func (d *responsesDecoder) giveWaiting(all bool, emit func(Event)) error {
 	return nil
 }
 
-// endCall gives the open call's arguments: the deltas, or what its done
-// events give where that holds more.
 func (d *responsesDecoder) endCall(emit func(Event)) {
 	if !d.calling {
 		return
@@ -742,8 +682,6 @@ func (d *responsesDecoder) endCall(emit func(Event)) {
 	}
 }
 
-// pickArgs is the fuller of a call's arguments as streamed and as its done
-// events give them, JSON first.
 func pickArgs(streamed, done string) string {
 	s, f := strings.TrimSpace(streamed), strings.TrimSpace(done)
 	switch sv, fv := json.Valid([]byte(s)), json.Valid([]byte(f)); {
@@ -763,9 +701,8 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		Item        rItem  `json:"item"`
 		ItemID      string `json:"item_id"`
 		OutputIndex *int   `json:"output_index"`
-		// function_call_arguments.done's
-		Arguments string `json:"arguments"`
-		Response  struct {
+		Arguments   string `json:"arguments"`
+		Response    struct {
 			ID                string `json:"id"`
 			Model             string `json:"model"`
 			Status            string `json:"status"`
@@ -859,7 +796,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.completed", "response.incomplete", "response.failed":
 		d.endCall(emit)
 		if ev.Type == "response.failed" || len(ev.Response.Error) > 0 && string(ev.Response.Error) != "null" {
-			// OpenGent: the upstream's error is not read (D-078)
+			// upstream error text is not read or echoed
 			emit(Event{Kind: KError})
 			return nil
 		}
@@ -891,47 +828,39 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	return nil
 }
 
-// openaiItemPrefix is the prefix of a call item's id, by its type: OpenAI
-// turns away a tool_search_call or custom_tool_call whose id isn't its own kind.
+// OpenAI 校验 tool_search_call / custom_tool_call 的 item id 前缀必须匹配类型。
 var openaiItemPrefix = map[string]string{
 	"tool_search_call": "tsc_",
 	"custom_tool_call": "ctc_",
 }
 
-// responsesEncoder writes events as a Responses stream. Codex reads the
-// full item from output_item.done and usage from response.completed.
+// Codex 从 output_item.done 读完整项、从 response.completed 读用量。
 type responsesEncoder struct {
-	w       *wire.SSEWriter
-	clk     clock.Clock
-	model   string
-	id      string
-	created int64
-	seq     int
-	started bool
-	item    int             // index of the open output item
-	open    Kind            // kind of the open item
-	itemID  string          // id of the open item
-	text    strings.Builder // text of the open message / reasoning
-	// a reasoning item began upstream (KThinkStart): the next thinking
-	// opens an item of its own, by thinkID when the upstream named it
+	w        *wire.SSEWriter
+	clk      clock.Clock
+	model    string
+	id       string
+	created  int64
+	seq      int
+	started  bool
+	item     int
+	open     Kind
+	itemID   string
+	text     strings.Builder
 	thinkNew bool
 	thinkID  string
 	output   []any
 	col      collector
-	named    map[string]nsTool // the request's namespaced tools
-	call     Part              // open function call, even after hidden thinking
+	named    map[string]nsTool
+	call     Part
 }
 
-// callTo names the tool a function_call item is to as the client knows it:
-// a namespaced tool by its name and namespace, not the flat name the model used.
 func callTo(item map[string]any, name string, named map[string]nsTool) map[string]any {
 	if q := named[name]; q.Search {
-		// Codex runs its tool search itself, from the item it knows it by
 		args, _ := item["arguments"].(string)
 		delete(item, "name")
 		item["type"], item["execution"], item["arguments"] = "tool_search_call", "client", searchCallArgs(args)
 	} else if q.Custom {
-		// a custom tool's call carries its free-form input, not arguments
 		args, _ := item["arguments"].(string)
 		delete(item, "arguments")
 		item["type"], item["name"], item["input"] = "custom_tool_call", q.Name, ""
@@ -943,8 +872,7 @@ func callTo(item map[string]any, name string, named map[string]nsTool) map[strin
 		}
 	} else if q, ok := named[name]; ok {
 		item["name"], item["namespace"] = q.Name, q.Namespace
-		// nothing here seals arguments; Codex reads a namespaced call
-		// without this list as sealed
+		// 必须置空数组：Codex 将缺少 encrypted_function_args 的命名空间调用视为已加密。
 		item["encrypted_function_args"] = []any{}
 	} else {
 		item["name"] = name
@@ -952,7 +880,6 @@ func callTo(item map[string]any, name string, named map[string]nsTool) map[strin
 	return item
 }
 
-// itemPrefix is the prefix of a call item's id, by its type.
 func itemPrefix(item map[string]any) string {
 	if t, _ := item["type"].(string); openaiItemPrefix[t] != "" {
 		return openaiItemPrefix[t]
@@ -1002,7 +929,6 @@ func (e *responsesEncoder) start(ev Event) {
 	e.send("response.in_progress", map[string]any{"response": e.response("in_progress", nil)})
 }
 
-// closeItem closes the open item.
 func (e *responsesEncoder) closeItem() {
 	if e.open == "" {
 		return
@@ -1092,8 +1018,7 @@ func (e *responsesEncoder) event(ev Event) {
 		if ev.ID == "" {
 			ev.ID = "call_" + newID()
 		}
-		// Open (and so close the previous item) before recording this call:
-		// closeItem reads the call ID from e.call.
+		// 须先开新项（触发关闭旧项）再覆写 e.call，因 closeItem 会读取旧 e.call。
 		item := callTo(map[string]any{"type": "function_call", "call_id": ev.ID, "arguments": ""}, ev.Name, e.named)
 		e.openItem(ToolCall, itemPrefix(item), item)
 		e.call = Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name}
@@ -1109,17 +1034,16 @@ func (e *responsesEncoder) event(ev Event) {
 		}
 	case KError:
 		e.closeItem()
-		// OpenGent's own fixed text: the upstream's error is not passed on (D-078)
+		// fixed error text: upstream error body is never passed on
 		e.send("response.failed", map[string]any{"response": e.response("failed", map[string]any{"error": map[string]any{"code": "server_error", "message": errorEventText(ev)}})})
 	}
 	e.col.add(ev)
 }
 
-// keepalive is response.in_progress again: Codex's idle timeout counts
-// events only, an SSE comment never reaching it.
+// 必须重发 response.in_progress 事件：Codex 空闲超时仅计事件，忽略 SSE 注释。
 func (e *responsesEncoder) keepalive() {
 	if !e.started {
-		e.start(Event{}) // response.created and response.in_progress
+		e.start(Event{})
 		return
 	}
 	e.send("response.in_progress", map[string]any{"response": e.response("in_progress", nil)})
@@ -1144,7 +1068,6 @@ func (e *responsesEncoder) finish() {
 	e.send(typ, map[string]any{"response": e.response(status, extra)})
 }
 
-// renderResponses is the non-streaming reply.
 func renderResponses(res Result, model string, named map[string]nsTool, clk clock.Clock) []byte {
 	output := []any{}
 	for _, p := range res.Parts {
@@ -1156,7 +1079,7 @@ func renderResponses(res Result, model string, named map[string]nsTool, clk cloc
 			})
 		case Thinking:
 			if p.Text == "" {
-				continue // another API's sealed thinking, or only its signature
+				continue
 			}
 			output = append(output, map[string]any{
 				"id": "rs_" + newID(), "type": "reasoning", "status": "completed",
@@ -1200,9 +1123,6 @@ func renderResponses(res Result, model string, named map[string]nsTool, clk cloc
 	})
 }
 
-// joinResponsesToolRuns moves items that a steer or notice placed inside a run
-// of function_call / function_call_output items to after the run so strict
-// Responses upstreams do not reject the call's output (9698622e0).
 func joinResponsesToolRuns(input []any) []any {
 	type kind struct {
 		typ, role, callID string
@@ -1292,9 +1212,7 @@ func joinResponsesToolRuns(input []any) []any {
 	return out
 }
 
-// searchCallArgs parses a tool_search_call's JSON arguments and normalizes
-// whole-number floats such as 8.0 to integers such as 8 so Codex accepts
-// usize fields like limit (a0ff869ba). Strings and non-integers stay as sent.
+// 将整数型浮点（如 8.0）规整为整数（8），避免 Codex 校验 usize 字段（如 limit）失败。
 func searchCallArgs(args string) json.RawMessage {
 	raw := parseArgs(args)
 	dec := json.NewDecoder(bytes.NewReader(raw))

@@ -9,11 +9,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// RefreshCookieName 是 Web 端保存 Refresh Token 的 Cookie。__Host- 前缀要求 Secure、Path=/ 且不带 Domain，
-// 子域名（实例域名）无法覆盖它（需求文档 §7.7）。
+// __Host- 前缀强制 Secure、Path=/ 且无 Domain，防止实例子域名覆盖 Refresh Token Cookie。
 const RefreshCookieName = "__Host-og_refresh"
 
-// Login 账号密码登录。
 func (a *API) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -41,7 +39,6 @@ func (a *API) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginR
 	return gen.Login200JSONResponse{Body: body, Headers: gen.Login200ResponseHeaders{SetCookie: cookie}}, nil
 }
 
-// RefreshToken 刷新令牌。请求体中的令牌优先于 Cookie，新令牌按原方式下发。
 func (a *API) RefreshToken(ctx context.Context, req gen.RefreshTokenRequestObject) (gen.RefreshTokenResponseObject, error) {
 	token, fromCookie := refreshTokenFrom(req.Body, req.Params.UnderscoreUnderscoreHostOgRefresh)
 	if token == "" {
@@ -55,7 +52,6 @@ func (a *API) RefreshToken(ctx context.Context, req gen.RefreshTokenRequestObjec
 	return gen.RefreshToken200JSONResponse{Body: body, Headers: gen.RefreshToken200ResponseHeaders{SetCookie: cookie}}, nil
 }
 
-// Logout 登出并清除 Cookie。
 func (a *API) Logout(ctx context.Context, req gen.LogoutRequestObject) (gen.LogoutResponseObject, error) {
 	token, _ := refreshTokenFrom(req.Body, req.Params.UnderscoreUnderscoreHostOgRefresh)
 	if token != "" {
@@ -77,7 +73,6 @@ func refreshTokenFrom(body *gen.RefreshRequest, cookie *string) (token string, f
 	return "", false
 }
 
-// tokenResponse 构造令牌响应；useCookie 为 true 时 Refresh Token 只经 Cookie 下发，不出现在响应体中。
 func (a *API) tokenResponse(t *service.Tokens, useCookie bool) (gen.TokenResponse, *string) {
 	now := a.Clock.Now()
 	body := gen.TokenResponse{
@@ -94,8 +89,7 @@ func (a *API) tokenResponse(t *service.Tokens, useCookie bool) (gen.TokenRespons
 	return body, &c
 }
 
-// refreshCookie 返回 Set-Cookie 值。maxAge < 0 表示删除。
-// SameSite=Strict：跨站请求不携带，刷新与登出接口因此不受 CSRF 影响。
+// SameSite=Strict 防跨站携带，使刷新与登出端点免受 CSRF 攻击。
 func refreshCookie(value string, maxAge int) string {
 	c := http.Cookie{
 		Name: RefreshCookieName, Value: value, Path: "/", MaxAge: maxAge,
@@ -104,7 +98,6 @@ func refreshCookie(value string, maxAge int) string {
 	return c.String()
 }
 
-// CreateNativeAuthorization 为桌面端签发一次性授权码（浏览器中已登录的身份）。
 func (a *API) CreateNativeAuthorization(ctx context.Context, req gen.CreateNativeAuthorizationRequestObject) (gen.CreateNativeAuthorizationResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -123,7 +116,6 @@ func (a *API) CreateNativeAuthorization(ctx context.Context, req gen.CreateNativ
 	return gen.CreateNativeAuthorization201JSONResponse{RedirectUrl: res.RedirectURL, ExpiresAt: res.ExpiresAt}, nil
 }
 
-// ExchangeNativeAuthorization 用授权码与 code_verifier 换取令牌；Refresh Token 总是在响应体中返回。
 func (a *API) ExchangeNativeAuthorization(ctx context.Context, req gen.ExchangeNativeAuthorizationRequestObject) (gen.ExchangeNativeAuthorizationResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

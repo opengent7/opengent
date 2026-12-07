@@ -15,8 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
-// testOnlyGateway implements only TestProvider and ListUpstreamModels (the embedded interface panics on
-// anything else).
 type testOnlyGateway struct {
 	ModelGatewayService
 	id     string
@@ -35,8 +33,6 @@ func (f *testOnlyGateway) TestProvider(_ context.Context, id string) (gateway.Co
 	return f.res, f.err
 }
 
-// TestTestModelGatewayProvider 覆盖 `:test` 的响应映射：成功时不带 error_class；失败时带分类，未知分类按 internal；响应只有
-// ok、error_class、latency_ms、checked_at；服务层错误原样返回（由 http 层统一映射）。
 func TestTestModelGatewayProvider(t *testing.T) {
 	at := time.Date(2026, 10, 22, 8, 0, 0, 0, time.FixedZone("CST", 8*3600))
 	cases := []struct {
@@ -82,8 +78,6 @@ func TestTestModelGatewayProvider(t *testing.T) {
 	}
 }
 
-// TestListModelGatewayProviderUpstreamModels 覆盖 `…/upstream-models` 的响应映射：模型只有 id、display_name、context_tokens（为空的
-// 省略）；没有模型时 items 是空数组；失败时带分类，未知分类按 internal；服务层错误原样返回。
 func TestListModelGatewayProviderUpstreamModels(t *testing.T) {
 	at := time.Date(2026, 10, 22, 8, 0, 0, 0, time.FixedZone("CST", 8*3600))
 	n := int64(200000)

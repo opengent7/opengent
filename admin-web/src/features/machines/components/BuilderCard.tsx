@@ -27,20 +27,14 @@ type Role = NonNullable<Target["role"]>;
 type BuilderCardProps = {
   tenant: string;
   target: Target;
-  /** 资源池机器（平台区）：设置构建机角色；租户机器：设置兼作本租户构建机。 */
   pool: boolean;
 };
 
-/** 构建机设置的错误文案：INVALID_STATE 在设为构建机时表示机器上仍有实例。 */
 function builderErrorMessage(err: unknown): string {
   if (isApiError(err, "INVALID_STATE")) return i18n.t("machines:builder.errors.INVALID_STATE");
   return errorMessage(err);
 }
 
-/**
- * 自定义镜像构建机（plan-custom-images.md 4.2，只限超级管理员）：资源池中的 Docker 机器与 K8s / K3s 集群可设为构建机
- * （之后只执行构建、不再运行实例）；单租户部署可让租户的这类机器兼作本租户的构建机（需要部署允许租户构建机）。
- */
 export function BuilderCard({ tenant, target, pool }: BuilderCardProps) {
   const { t } = useTranslation(["machines", "common"]);
   const [role, setRole] = useState<Role>(target.role ?? "instances");

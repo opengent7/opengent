@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// GetPlatformOverview 返回超级管理员的跨租户平台概览统计与底层组件状态。
 func (a *API) GetPlatformOverview(ctx context.Context, req gen.GetPlatformOverviewRequestObject) (gen.GetPlatformOverviewResponseObject, error) {
 	now := time.Now().UTC()
 	if a.Clock != nil {
@@ -72,7 +71,6 @@ func (a *API) GetPlatformOverview(ctx context.Context, req gen.GetPlatformOvervi
 	}, nil
 }
 
-// GetSystemSettings 返回系统设置。
 func (a *API) GetSystemSettings(ctx context.Context, _ gen.GetSystemSettingsRequestObject) (gen.GetSystemSettingsResponseObject, error) {
 	st, err := a.Platform.Settings(ctx)
 	if err != nil {
@@ -81,7 +79,6 @@ func (a *API) GetSystemSettings(ctx context.Context, _ gen.GetSystemSettingsRequ
 	return gen.GetSystemSettings200JSONResponse(systemSettingsDTO(st)), nil
 }
 
-// UpdateSystemSettings 修改系统设置。
 func (a *API) UpdateSystemSettings(ctx context.Context, req gen.UpdateSystemSettingsRequestObject) (gen.UpdateSystemSettingsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -95,7 +92,6 @@ func (a *API) UpdateSystemSettings(ctx context.Context, req gen.UpdateSystemSett
 	return gen.UpdateSystemSettings200JSONResponse(systemSettingsDTO(st)), nil
 }
 
-// GetPublicBranding 公开返回平台品牌。
 func (a *API) GetPublicBranding(ctx context.Context, _ gen.GetPublicBrandingRequestObject) (gen.GetPublicBrandingResponseObject, error) {
 	b, locale, err := a.Platform.PublicBranding(ctx)
 	if err != nil {
@@ -104,7 +100,6 @@ func (a *API) GetPublicBranding(ctx context.Context, _ gen.GetPublicBrandingRequ
 	return gen.GetPublicBranding200JSONResponse{Branding: brandingDTO(b), DefaultLocale: gen.PublicBrandingDefaultLocale(locale)}, nil
 }
 
-// CreatePlatformBrandAsset 上传平台品牌素材。
 func (a *API) CreatePlatformBrandAsset(ctx context.Context, req gen.CreatePlatformBrandAssetRequestObject) (gen.CreatePlatformBrandAssetResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -116,7 +111,6 @@ func (a *API) CreatePlatformBrandAsset(ctx context.Context, req gen.CreatePlatfo
 	return gen.CreatePlatformBrandAsset201JSONResponse(brandAssetDTO(asset)), nil
 }
 
-// UpdatePlan 修改套餐。
 func (a *API) UpdatePlan(ctx context.Context, req gen.UpdatePlanRequestObject) (gen.UpdatePlanResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -137,7 +131,6 @@ func (a *API) UpdatePlan(ctx context.Context, req gen.UpdatePlanRequestObject) (
 	return gen.UpdatePlan200JSONResponse(planDTO(p)), nil
 }
 
-// ListPlatformProjects 跨租户列出项目。
 func (a *API) ListPlatformProjects(ctx context.Context, req gen.ListPlatformProjectsRequestObject) (gen.ListPlatformProjectsResponseObject, error) {
 	p := req.Params
 	page, err := a.Platform.ListProjects(ctx, deref(p.TenantId), deref(p.Q), deref(p.PageSize), deref(p.PageToken))
@@ -158,7 +151,6 @@ func (a *API) ListPlatformProjects(ctx context.Context, req gen.ListPlatformProj
 	return resp, nil
 }
 
-// ListPlatformUsers 跨租户列出用户。
 func (a *API) ListPlatformUsers(ctx context.Context, req gen.ListPlatformUsersRequestObject) (gen.ListPlatformUsersResponseObject, error) {
 	p := req.Params
 	page, err := a.Platform.ListUsers(ctx, deref(p.Q), deref(p.PageSize), deref(p.PageToken))
@@ -182,7 +174,6 @@ func (a *API) ListPlatformUsers(ctx context.Context, req gen.ListPlatformUsersRe
 	return resp, nil
 }
 
-// ListPlatformImageBuilds 跨租户列出自定义镜像构建（构建队列）。
 func (a *API) ListPlatformImageBuilds(ctx context.Context, req gen.ListPlatformImageBuildsRequestObject) (gen.ListPlatformImageBuildsResponseObject, error) {
 	p := req.Params
 	f := service.PlatformImageBuildFilter{TenantID: deref(p.TenantId), BuilderTargetID: deref(p.BuilderTargetId)}
@@ -214,7 +205,6 @@ func (a *API) ListPlatformImageBuilds(ctx context.Context, req gen.ListPlatformI
 	return resp, nil
 }
 
-// EnterTenantView 记录超级管理员进入租户视图。
 func (a *API) EnterTenantView(ctx context.Context, _ gen.EnterTenantViewRequestObject) (gen.EnterTenantViewResponseObject, error) {
 	if err := a.Platform.EnterTenantView(ctx); err != nil {
 		return nil, err

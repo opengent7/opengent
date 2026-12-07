@@ -34,8 +34,6 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 植入两个租户的旧版在途行（含 await_stop、await_stop_with_pending_session_revoke 与 restart），
-	// 随后把表所有者角色降权为 NOSUPERUSER NOBYPASSRLS 并换新连接执行 20261202120000，验证 FORCE RLS 下跨租户回填生效。
 	if _, err := bootDB.ExecContext(ctx, `
 		INSERT INTO users (id, email, name) VALUES
 			('usr_mig_a', 'miga@example.com', 'MA'),
@@ -190,8 +188,6 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 			t.Fatalf("backfill for %s under NOSUPERUSER NOBYPASSRLS = %+v, want %+v", id, got, exp)
 		}
 	}
-	// 迁移前处于 schedule(attempts=0) 的 create 在升级后以 NO_CAPACITY 结束，即使 max_dispatched_attempt=100000，
-	// 生产 InstanceHasEnsureHistory 查询仍必须返回 false，使首次 :retry 保留 AllowCreateData=true。
 	if _, err := verifyTx.ExecContext(ctx, `
 		UPDATE operations SET status = 'failed', error_code = 'NO_CAPACITY', finished_at = now()
 		WHERE tenant_id = 'tnt_mig_a' AND id = 'op_mig_sched'
@@ -228,7 +224,6 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 		_ = verifyTx.Rollback()
 		t.Fatal("operation that already entered await_stop after Ensure must have ensure_dispatched=true")
 	}
-	// 验证：迁移前已在途的 await_stop 仍按原 attempts=2 接受回报；迁移前已清零的 op_mig_reset 下一次分配新命令号 100001（不复用 op.1）。
 	var nextAttempts, nextPhase int
 	if err := verifyTx.QueryRowContext(ctx, `
 		UPDATE operations
@@ -261,9 +256,6 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 		_ = verifyTx.Rollback()
 		t.Fatalf("in-flight await_stop result rows affected = %d, want 1", rows)
 	}
-	// 运行中实例的快照操作（attempts=0, resume_state=running）在迁移后按控制器完整推进至
-	// drain_before_snapshot -> snapshot_upload -> await_snapshot -> snapshot_resume -> revoke_sessions_before_configure -> configure -> await_ready -> succeeded，
-	// 触发器在任何阶段都不能把它误标为 ensure_dispatched=true。
 	var preSnapDone bool
 	if err := verifyTx.QueryRowContext(ctx,
 		`UPDATE operations SET status = 'succeeded', finished_at = now() WHERE id = 'op_mig_snap_run' RETURNING ensure_dispatched`,
@@ -311,7 +303,6 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 	}
 	_ = verifyTx.Commit()
 
-	// 直接调用生产生成的 sqlc.Queries.InstanceHasEnsureHistory 核验首次建卷资格。
 	appConn, err := pgx.ConnectConfig(ctx, &ownerCfg)
 	if err != nil {
 		t.Fatal(err)
@@ -371,8 +362,6 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 	_ = pgTx.Rollback(ctx)
 	_ = appConn.Close(ctx)
 
-	// 验证交错事务下（先开启的事务后提交，其 PostgreSQL now() 早于已提交事务）revision 与 updated_at 均严格单调递增，
-	// 且 instance_events 中的 instance.updated 事件携带一致的单调 revision。
 	earlyConn, err := pgx.ConnectConfig(ctx, &ownerCfg)
 	if err != nil {
 		t.Fatal(err)

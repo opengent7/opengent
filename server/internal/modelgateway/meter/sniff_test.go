@@ -1,5 +1,4 @@
 // 来源：yetone/magpie internal/gateway/sniff_test.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：改包名与协议常量（wire），write / usage 改为导出的 Write / Usage；去掉 gemini 用例（首批不开放）。
 
 package meter
 
@@ -48,8 +47,6 @@ func TestSniffResponsesJSON(t *testing.T) {
 	}
 }
 
-// SSE permits data to be split over multiple data lines, and the final event
-// need not end with a newline. Both shapes occur in proxy streams.
 func TestSniffResponsesMultilineAndUnterminatedSSE(t *testing.T) {
 	for _, payload := range []string{
 		"event: response.completed\ndata: {\"response\":\ndata: {\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}}\n\n",
@@ -69,8 +66,6 @@ func TestSniffResponsesMultilineAndUnterminatedSSE(t *testing.T) {
 	}
 }
 
-// Some relays separate complete events with a single newline, not a blank line.
-// This case worked on main and must remain counted after multiline support.
 func TestSniffSingleNewlineEvents(t *testing.T) {
 	payload := "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7}}}\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":3}}\n"
 	s := NewSniffer(wire.Anthropic, "text/event-stream")

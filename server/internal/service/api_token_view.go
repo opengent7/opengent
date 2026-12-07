@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// APITokenView 是返回给 HTTP 层的个人 API Token 或服务账号 API Key。不包含令牌哈希，只有前缀与 last4。时间为 UTC。
 type APITokenView struct {
 	ID         string
 	Name       string

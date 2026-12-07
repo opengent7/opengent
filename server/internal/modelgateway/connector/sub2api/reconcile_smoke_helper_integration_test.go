@@ -10,9 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 )
 
-// smokeReconcile reads the reconciliation report's backend records of the last hour from the real backend (PR E.6)
-// and matches them against a ledger holding one succeeded attempt with the smoke call's trace ID: the call is
-// matched; the backend's other records of the hour (earlier smoke runs) are missing in that one-attempt ledger.
 func smokeReconcile(t *testing.T, read func(modelgateway.ReconcileRange) (modelgateway.BackendRequests, error), trace string, usd bool) {
 	t.Helper()
 	now := time.Now().UTC()

@@ -15,23 +15,15 @@ import (
 	"time"
 )
 
-// HostFirewall 在宿主机上维护 nftables 表 inet opengent，是路由实例网络的主隔离边界（需求文档 §8.6.7；M1b N2）：
-// 路由实例网络只允许实例与本网络中的出站代理通信；实例不能主动连接宿主机上的任何端口
-// （否则可经网关地址访问 SSH、数据库等宿主机服务）。宿主机发起的连接（Node Agent 访问实例）不受影响。
+// 维护宿主机 inet opengent 表：路由实例仅可与同网出站代理互通，禁主动访问宿主机，宿主机发起连接不受限。
 type HostFirewall struct {
-	// Pool 是实例网络的地址池（Node Agent 的 --subnet-pool）。
 	Pool netip.Prefix
-	// Pools 是启动时发现的既有路由实例子网。修改 --subnet-pool 后，旧子网会继续保持默认拒绝，
-	// 直到相应 Docker 网络被删除。
-	Pools []netip.Prefix
-	// Table 是 nftables 表名；为空时使用 opengent。它主要用于独立内核集成测试。
-	Table string
-	// Run 执行 nft 脚本；为空时运行 `nft -f -`。
-	Run func(ctx context.Context, script string) error
-	// ReadCounters 读取 nft JSON 表；为空时运行 `nft -j list table inet opengent`。
+	// 启动时发现的既有子网；改 --subnet-pool 后旧子网仍默认拒绝直至网络删除。
+	Pools        []netip.Prefix
+	Table        string
+	Run          func(ctx context.Context, script string) error
 	ReadCounters func(ctx context.Context) ([]byte, error)
-	// Check 覆盖规则健康检查；只用于不运行真实 nft 的单元测试。
-	Check func(ctx context.Context) error
+	Check        func(ctx context.Context) error
 
 	mu         sync.Mutex
 	last       string
@@ -41,13 +33,11 @@ type HostFirewall struct {
 	pending    []blockLine
 }
 
-// Pair 是允许互通的实例地址与其出站代理地址；实例与租户 ID 用于把拦截计数归入 egress_blocks。
 type Pair struct {
 	Instance, Proxy      netip.Addr
 	InstanceID, TenantID string
 }
 
-// Apply 原子地替换规则（同一个 nft 事务中删除并重建表）；内容未变化时不重复执行。
 func (f *HostFirewall) Apply(ctx context.Context, pairs []Pair) error {
 	table, err := f.tableName()
 	if err != nil {
@@ -86,8 +76,7 @@ func (f *HostFirewall) Apply(ctx context.Context, pairs []Pair) error {
 	return nil
 }
 
-// Ensure 验证当前规则仍在内核中，并在表或关键规则丢失时原子重放最近一次成功应用的规则。
-// 实例启动路径必须在调用 Provider.Ensure 前调用它。
+// 核验内核规则并在丢失时原子重放；实例启动路径必须在 Provider.Ensure 前调用。
 func (f *HostFirewall) Ensure(ctx context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -97,8 +86,7 @@ func (f *HostFirewall) Ensure(ctx context.Context) error {
 	return f.ensureHealthyLocked(ctx)
 }
 
-// Remove 删除 nftables 表（不存在时什么也不做）。host-firewall=off 且没有路由实例网络时，Node Agent 用它清理
-// 之前 nftables 模式或应急保护留下的表：表中对整个地址池的默认拒绝会挡住 internal 网络中实例与出站代理的通信。
+// 切回 host-firewall=off 时清理残留表，否则其默认拒绝会阻断 internal 网络中实例与出站代理通信。
 func (f *HostFirewall) Remove(ctx context.Context) error {
 	table, err := f.tableName()
 	if err != nil {
@@ -159,9 +147,8 @@ func counterPairs(pairs []Pair) map[string]Pair {
 	return out
 }
 
-// RenderNftables 生成 inet opengent 表。forward 链只放行实例与其代理之间的流量（启用 br_netfilter 时同一网桥内的
-// 流量也经过 forward），其余进出地址池的转发流量一律丢弃；input 链只接受地址池对宿主机已建立连接的回包。
-// 链的优先级高于 Docker 的规则（filter - 10），丢弃不会被 Docker 的放行规则覆盖。
+// 优先级 filter - 10 高于 Docker，防止放行规则覆盖丢弃；启 br_netfilter 时同桥流量也经 forward。
+// forward 仅放行实例与代理互通，input 仅接受地址池对宿主机已建连接的回包。
 func RenderNftables(pool netip.Prefix, pairs []Pair) string {
 	return renderNftables(pool, pairs, "opengent")
 }
@@ -185,9 +172,7 @@ func firewallPools(primary netip.Prefix, existing []netip.Prefix) ([]netip.Prefi
 	if len(pools) == 0 {
 		return nil, errors.New("at least one IPv4 firewall pool is required")
 	}
-	// 同一起始地址时较大的前缀排在前面。CIDR 前缀之间只有包含或不相交两种关系，按此排序后被包含的前缀
-	// 一定紧跟在包含它的前缀（或同样被它包含的前缀）之后，只需与上一个保留的前缀比较。nft 也会自行合并
-	// 匿名集合中的重叠区间，这里先合并，让渲染出的规则与内核中实际生效的规则一致，不依赖 nft 版本行为。
+	// 同起始地址大前缀在前，一次线性扫描合并重叠 CIDR，不依赖不同 nft 版本对匿名集合的合并行为。
 	slices.SortFunc(pools, func(a, b netip.Prefix) int {
 		if c := a.Addr().Compare(b.Addr()); c != 0 {
 			return c
@@ -214,7 +199,7 @@ func renderNftablesPools(pools []netip.Prefix, pairs []Pair, table string) strin
 	slices.Sort(elems)
 	elems = slices.Compact(elems)
 	var b strings.Builder
-	// 先声明再删除：表不存在时 delete 也不会失败，整个脚本在一个事务中生效。
+	// 先声明空表再删除，确保表不存在时原子替换事务不报错。
 	fmt.Fprintf(&b, "table inet %[1]s\ndelete table inet %[1]s\ntable inet %[1]s {\n", table)
 	b.WriteString("\tset instance_proxy {\n\t\ttype ipv4_addr . ipv4_addr\n")
 	if len(elems) > 0 {
@@ -279,7 +264,6 @@ func writeBlockRules(b *strings.Builder, instance netip.Addr, set string) {
 	fmt.Fprintf(b, "\t\tip saddr %s update @%s { ip daddr . 0 timeout 1h counter } drop\n", instance, set)
 }
 
-// blocked 返回自上次读取以来由宿主机防火墙拦截的实例直连次数。
 func (f *HostFirewall) blocked(ctx context.Context) ([]blockLine, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -309,7 +293,6 @@ func (f *HostFirewall) blocked(ctx context.Context) ([]blockLine, error) {
 	return append(out, lines...), nil
 }
 
-// ensureHealthyLocked 检测 nft reload/flush 导致的规则丢失，并按最后一次成功 Apply 的期望状态恢复。
 func (f *HostFirewall) ensureHealthyLocked(ctx context.Context) error {
 	if f.last == "" {
 		return nil

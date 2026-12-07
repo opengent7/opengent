@@ -13,12 +13,6 @@ import (
 	"time"
 )
 
-// TestT3ArchiveWriterCancellationAndAtomicSwap 覆盖 scripts/t3-version.sh 与 scripts/fetch-t3-runtime.sh 的关键不变量：
-//  1. 排队等待 LOCK_EX 期间（含慢启动延迟，经显式就绪握手确认已安装信号处理器并进入等锁分支）收到 SIGTERM 时立即以 143 退出，不启动子进程也不遗留暂存目录；
-//  2. 启动截止点前记录到 SIGTERM 时阻止 subprocess.Popen 并以 143 退出；
-//  3. 子进程成功后、发布目录交换截止点前记录到 SIGTERM 时阻止目录交换，保留原缓存并以 143 退出；
-//  4. 已有缓存目录存在时，正常再次拉取能够原子替换旧归档并清理旧目录与临时目录；
-//  5. 镜像提交标签与归档文件名中的 -og-<rev> / .og-<rev> 指向不同提交时一律拒绝且保留原缓存。
 func TestT3ArchiveWriterCancellationAndAtomicSwap(t *testing.T) {
 	repoRoot, err := filepath.Abs("../../..")
 	if err != nil {
@@ -108,9 +102,6 @@ sys.exit(1)
 		t.Fatal(err)
 	}
 
-	// sitecustomize.py 提供两类确定性测试钩子（仅在监督父进程生效）：
-	//  1. TEST_LOCK_WAIT_READY_FILE：模拟慢启动（250ms）并在监督进程首次进入 BlockingIOError 等锁 select.select 时写出就绪握手文件；
-	//  2. TEST_TRACE_TARGET_FUNC：在进入 launch_child 或 publish_stage 首行（屏蔽信号前）精确投递真实 SIGTERM。
 	siteCustomize := `import os, select, signal, sys, time
 
 if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
@@ -168,7 +159,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		}
 	}
 
-	// 1. 排队等锁期间（叠加 250ms 慢启动延迟）收到 SIGTERM：经就绪握手确认已安装信号处理器并进入等锁分支后再发信号，必须以 143 快速退出且不启动 docker。
 	lockPath := filepath.Join(tmp, "runtime", ".build", ".t3-archive.lock")
 	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -223,7 +213,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 	}
 	assertNoStrayBuildFiles(t)
 
-	// 2. 启动截止点前（进入 launch_child 时尚未调用 Popen）记录到 SIGTERM：必须阻止 Popen 并以 143 退出。
 	prePopen := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
 	prePopen.Dir = tmp
 	prePopen.Env = append(append([]string{}, baseEnv...),
@@ -240,7 +229,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 	}
 	assertNoStrayBuildFiles(t)
 
-	// 3. 正常发布初始基线归档 bbbbbbbbbb。
 	initRun := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
 	initRun.Dir = tmp
 	initRun.Env = append(append([]string{}, baseEnv...), "T3_REV=bbbbbbbbbb")
@@ -254,7 +242,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		t.Fatalf("initial archive rev = %q (%v), want bbbbbbbbbb", gotRev, err)
 	}
 
-	// 4. 发布截止点前（子进程已完成，进入 publish_stage 时尚未执行目录交换）记录到 SIGTERM：必须阻止目录交换、保留 bbbbbbbbbb 并以 143 退出。
 	preSwap := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
 	preSwap.Dir = tmp
 	preSwap.Env = append(append([]string{}, baseEnv...),
@@ -272,7 +259,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 	}
 	assertNoStrayBuildFiles(t)
 
-	// 5. 已有缓存目录存在时再次正常发布 dddddddddd：原子替换旧目录、更新内容并清理旧归档与暂存目录。
 	swapRun := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
 	swapRun.Dir = tmp
 	swapRun.Env = append(append([]string{}, baseEnv...), "T3_REV=dddddddddd")
@@ -291,7 +277,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 	}
 	assertNoStrayBuildFiles(t)
 
-	// 6. 镜像标签声明 bbbbbbbbbb… 但归档文件名携带 0.1.7-og-cccccccccc（或 .og-cccccccccc）时一律拒绝，原 dddddddddd 归档保持不变。
 	for _, badVer := range []string{"0.1.7-og-cccccccccc", "0.1.7-rc.1.og-cccccccccc"} {
 		mismatchRun := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
 		mismatchRun.Dir = tmp
@@ -310,7 +295,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		assertNoStrayBuildFiles(t)
 	}
 
-	// 7. 精确发布标签产生的纯版本号（不含 og- 后缀）：有匹配镜像提交标签时放行，无镜像提交标签时拒绝。
 	noLabelTagRun := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
 	noLabelTagRun.Dir = tmp
 	noLabelTagRun.Env = append(append([]string{}, baseEnv...),
@@ -337,9 +321,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 	}
 	assertNoStrayBuildFiles(t)
 
-	// 8. fetch 与 build-runtime-multiarch.sh 共用末尾 -og-<rev> / .og-<rev> 精确解析规则：
-	//   - 伪造包含 buildlog-bbbbbbbbbb 的 0.1.7-og-cccccccccc+buildlog-bbbbbbbbbb（以及 +buildlog.og-bbbbbbbbbb）在无子模块提交且无归档元数据时仍被拒绝；
-	//   - 合法预发布段版本 0.1.7-og-preview.og-bbbbbbbbbb 在 fetch、带元数据多架构构建以及无子模块/无元数据多架构构建中全部通过。
 	if err := os.WriteFile(filepath.Join(tmp, "runtime", "Dockerfile"), []byte("FROM scratch\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +354,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 			t.Fatalf("fetch unexpectedly accepted bogus archive version %s", bogusVer)
 		}
 
-		// 直接在无子模块提交且无 .t3code-rev / .t3code-version 元数据的目录中植入该伪造归档，直接跑 build-runtime-multiarch.sh。
 		if err := os.RemoveAll(archiveDir); err != nil {
 			t.Fatal(err)
 		}
@@ -421,7 +401,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		t.Fatalf("build-runtime-multiarch.sh rejected valid pre-release version %s without metadata: %v (%s)", previewVer, err, out)
 	}
 
-	// 场景 7：本地检出了 t3code 提交但未拉取发布标签 v1.2.3 时，已校验的发布版归档（1.2.3 + 匹配 .t3code-rev/.t3code-version）仍能直接通过构建检查。
 	t3RepoDir := filepath.Join(tmp, "t3code")
 	if err := os.MkdirAll(filepath.Join(t3RepoDir, "apps", "server"), 0o750); err != nil {
 		t.Fatal(err)
@@ -465,8 +444,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		t.Fatalf("build-runtime-multiarch.sh failed on verified release archive without local git tag: %v (%s)", err, out)
 	}
 
-	// 11) publish-t3-runtime.sh 发布前必须校验全部三份暂存归档的内容完整性：
-	//     即使修订元数据与其余两份归档完好，只要 linux-x64 为 0 字节（或损坏），必须在调用 docker build / push 之前失败退出。
 	pubVer := "1.2.3-og-" + shortRev
 	publishDir := filepath.Join(tmp, "runtime", ".build", "t3-archive")
 	if err := os.RemoveAll(publishDir); err != nil {
@@ -500,11 +477,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		t.Fatalf("publish-t3-runtime.sh invoked docker despite zero-byte linux-x64 archive")
 	}
 
-	// 补齐合法 linux-x64 归档后，分别验证：
-	//   - 非可执行 0600 CLI 与仅 root 可执行的 0700 CLI（UID 10001 无法执行）；
-	//   - 截断 8 字节 gzip 尾；
-	//   - Web 归档中重复的 index.html（先 4 字节后 0 字节覆盖）；
-	//   - fetch-t3-runtime.sh 对上述全部坏归档一律拒绝。
 	x64Path := filepath.Join(publishDir, "t3-"+pubVer+"-linux-x64.tar.gz")
 	webPath := filepath.Join(publishDir, "t3-web-opengent-"+pubVer+".tar.gz")
 	for _, badMode := range []int64{0o600, 0o700} {
@@ -550,7 +522,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		t.Fatalf("publish-t3-runtime.sh invoked docker despite truncated gzip trailer")
 	}
 
-	// fetch-t3-runtime.sh 同样必须拒绝全 0 字节成员、非可执行/0700 CLI、重复覆盖的 web index.html、以及截断的 gzip 尾。
 	for _, tc := range []struct {
 		name string
 		env  string
@@ -571,7 +542,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 
 	_ = os.Remove(invokedMarker)
 	writeValidTarGz(t, x64Path)
-	// 验证符号链接、./ 前缀、非目录/不可遍历父路径与不一致顶层目录均被拒绝（publish 与 build-runtime-multiarch --dry-run 均覆盖）。
 	for _, tc := range []struct {
 		name  string
 		write func(string)

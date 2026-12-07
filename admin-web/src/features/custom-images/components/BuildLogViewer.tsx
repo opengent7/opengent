@@ -16,7 +16,6 @@ import { type LogPhase, useBuildLog } from "~/features/custom-images/useBuildLog
 type BuildLogViewerProps = {
   tenant: string;
   buildId: string;
-  /** 日志读完且构建已结束（收到 end）时回调，页面据此立即刷新构建状态。 */
   onEnded?: () => void;
 };
 
@@ -28,10 +27,6 @@ const PHASE_VARIANT: Record<LogPhase, "outline" | "secondary" | "destructive"> =
   error: "destructive",
 };
 
-/**
- * 构建日志查看器：等宽字体，实时跟随时自动滚动到底部（可关闭），连接状态可见；构建结束后可以下载全文。
- * 日志是租户数据（构建命令输出），只对能管理该镜像的角色可见，读取写审计（plan-custom-images.md 4.6）。
- */
 export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps) {
   const { t } = useTranslation("customImages");
   const log = useBuildLog(tenant, buildId);
@@ -45,7 +40,6 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
     if (ended) notifyEnded();
   }, [ended]);
 
-  // 新日志到达时滚动到底部（自动滚动开启时）。
   useEffect(() => {
     const el = viewport.current;
     if (!autoScroll || !el || text === "") return;

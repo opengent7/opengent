@@ -31,7 +31,6 @@ func TestDialSSHInterruptsSilentHandshake(t *testing.T) {
 				}
 				defer func() { _ = conn.Close() }()
 				close(accepted)
-				// Consume the client banner but deliberately never answer it.
 				_, _ = io.Copy(io.Discard, conn)
 			}()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -133,7 +132,6 @@ func TestDialSSHSuccessDetachesHandshakeCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = client.Close() }()
-	// Both the ClientConfig timeout and caller deadline have elapsed before reuse.
 	<-ctx.Done()
 	result := make(chan error, 1)
 	go func() {

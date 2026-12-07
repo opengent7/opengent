@@ -1,7 +1,5 @@
 //go:build integration
 
-// 环境 ID 采用确认与发布闸门（plan-client-instance-environment §6.2）：pending 时接口一律返回 confirming、写回丢弃；
-// 发布命令幂等并写审计；运行标识不一致的迟到写回被丢弃。
 package test
 
 import (
@@ -113,7 +111,6 @@ func TestEnvironmentIDRolloutAndWriteback(t *testing.T) {
 		return inst
 	}
 
-	// pending：行上是 applied，接口仍返回 confirming / pending；写回丢弃。
 	body := get()
 	if body["environment_id"] != envid.ForInstance(instID) || body["environment_id_status"] != "confirming" || body["environment_id_pending"] != true {
 		t.Fatalf("pending gate: %v", body)
@@ -122,7 +119,6 @@ func TestEnvironmentIDRolloutAndWriteback(t *testing.T) {
 		t.Fatalf("pending writeback: written=%v err=%v", written, err)
 	}
 
-	// complete：重置所有实例并更换运行标识；重复执行为 noop。
 	first := rollout(domain.EnvironmentIDRolloutComplete)
 	if !first.Changed || first.Before != "pending" || first.Affected < 1 {
 		t.Fatalf("first complete: %+v", first)
@@ -136,18 +132,15 @@ func TestEnvironmentIDRolloutAndWriteback(t *testing.T) {
 	}
 	newRun := cur.EnvironmentIDRunOpID.String
 
-	// 旧运行标识的迟到写回丢弃。
 	if _, written, err := lifecycle.RecordEnvironmentObservation(ctx, db, w.tenantA, instID, runID, envid.ForInstance(instID)); err != nil || written {
 		t.Fatalf("stale writeback: written=%v err=%v", written, err)
 	}
-	// 本次运行：不同的 ID 为 outdated。
 	if status, written, err := lifecycle.RecordEnvironmentObservation(ctx, db, w.tenantA, instID, newRun, "00000000-0000-5000-8000-000000000000"); err != nil || !written || status != "outdated" {
 		t.Fatalf("outdated writeback: status=%s written=%v err=%v", status, written, err)
 	}
 	if body := get(); body["environment_id_status"] != "outdated" || body["environment_id_pending"] != true {
 		t.Fatalf("outdated: %v", body)
 	}
-	// 新一次运行匹配后为 applied。
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		return q.StartInstanceEnvironmentRun(ctx, sqlc.StartInstanceEnvironmentRunParams{TenantID: w.tenantA, ID: instID, RunID: pgtype.Text{String: "op_envtest2", Valid: true}})
 	}); err != nil {
@@ -160,7 +153,6 @@ func TestEnvironmentIDRolloutAndWriteback(t *testing.T) {
 		t.Fatalf("applied: %v", body)
 	}
 
-	// 写回与发布命令串行：发布命令持有 platform_settings 行锁期间写回等待，切到 pending 提交后写回读到新值并丢弃。
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		return q.StartInstanceEnvironmentRun(ctx, sqlc.StartInstanceEnvironmentRunParams{TenantID: w.tenantA, ID: instID, RunID: pgtype.Text{String: "op_envtest3", Valid: true}})
 	}); err != nil {
@@ -209,7 +201,6 @@ func TestEnvironmentIDRolloutAndWriteback(t *testing.T) {
 		t.Fatalf("re-apply after complete: status=%s written=%v err=%v", status, written, err)
 	}
 
-	// complete 期间：幂等写请求重放保守返回 confirming/true，而随后同 revision 的新鲜 GET 立即返回 applied/false。
 	idemHdr := func(r *http.Request) { r.Header.Set("Idempotency-Key", "env-rollout-pin-replay") }
 	pinFirst := c.do(http.MethodPost, "/instances/"+instID+":pin", nil, bearer(w.adminA), tenantHeader(w.slugA), idemHdr)
 	expect(t, pinFirst, http.StatusOK, "")
@@ -225,8 +216,6 @@ func TestEnvironmentIDRolloutAndWriteback(t *testing.T) {
 		t.Fatalf("fresh GET after replay should return applied at same revision: %v", fresh)
 	}
 
-	// 即使 TouchInstanceActivity 刚递增过 revision 且不改 updated_at，回到 pending 也会推进实例的 revision 与 updated_at（同时保持 Affected == 0 且不修改行上的 environment_id_status），
-	// 使回滚前的在途响应或省略 revision 的旧副本响应都无法覆盖回滚后的 confirming/true。
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		return q.TouchInstanceActivity(ctx, sqlc.TouchInstanceActivityParams{
 			TenantID: w.tenantA, ID: instID, At: pgtype.Timestamptz{Time: time.Now().UTC().Add(time.Minute), Valid: true},
@@ -236,7 +225,6 @@ func TestEnvironmentIDRolloutAndWriteback(t *testing.T) {
 	}
 	beforePending := row()
 
-	// 回到 pending：接口重新一律 pending；重复执行为 noop。审计记下 changed 与 noop。
 	if res := rollout(domain.EnvironmentIDRolloutPending); !res.Changed || res.Affected != 0 {
 		t.Fatalf("pending: %+v", res)
 	}
@@ -305,7 +293,6 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 		t.Fatalf("open stream status = %d", code)
 	}
 
-	// pending -> complete：在线流收到 resync。
 	rollout(domain.EnvironmentIDRolloutComplete)
 	nextEvent(t, stream, 3*time.Second, func(e sseEvent) bool { return e.typ == "resync" })
 
@@ -324,7 +311,6 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 	}
 	time.Sleep(5 * time.Millisecond)
 
-	// 确认写回推进 updated_at 并推送携带 applied / pending=false 的 instance.updated。
 	if status, written, err := lifecycle.RecordEnvironmentObservation(ctx, db, w.tenantA, instID, runID, envid.ForInstance(instID)); err != nil || !written || status != "applied" {
 		t.Fatalf("writeback: status=%s written=%v err=%v", status, written, err)
 	}
@@ -346,8 +332,6 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 		t.Fatalf("updated_at did not advance: before=%v after=%v", beforeUpdated, afterUpdated)
 	}
 
-	// complete -> pending -> complete：在线流收到 resync；携带切换前 Last-Event-ID 重连收到 resync；
-	// 实例历史 API 对切换前的旧 applied 事件收口为 confirming / pending=true。
 	rollout(domain.EnvironmentIDRolloutPending)
 	nextEvent(t, stream, 3*time.Second, func(e sseEvent) bool { return e.typ == "resync" })
 	rollout(domain.EnvironmentIDRolloutComplete)
@@ -359,8 +343,6 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 	}
 	nextEvent(t, reconn, 3*time.Second, func(e sseEvent) bool { return e.typ == "resync" })
 
-	// 先 Open（装载携带 applied 的积压）、再将闸门切回 pending、再调用 Next：
-	// 第一步 Next 必须立即中断积压回放并发出 resync，绝不把已失效的 applied 积压发给慢客户端。
 	var preSeq int64
 	if err := platformRow(`SELECT coalesce(max(seq), 0) FROM instance_events WHERE tenant_id = $1`, w.tenantA).Scan(&preSeq); err != nil {
 		t.Fatal(err)
@@ -396,7 +378,6 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 	}
 	rollout(domain.EnvironmentIDRolloutComplete)
 
-	// 实例历史 API 对切换前的旧 applied 事件收口为 confirming / pending=true。
 	eventsResp := c.do(http.MethodGet, "/instances/"+instID+"/events?type=instance.updated", nil, bearer(w.memberA), tenantHeader(w.slugA))
 	expect(t, eventsResp, http.StatusOK, "")
 	for _, raw := range eventsResp.body["items"].([]any) {
@@ -406,8 +387,6 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 		}
 	}
 
-	// 实例转移：先把 adminA 加入同一项目作为新所有者，停止实例后在转移前同时打开原所有者与新所有者两条 scope=mine 流，
-	// 转移后新所有者收到 instance.updated，原所有者在线流收到 resync，且携带转移前 Last-Event-ID 重连的原所有者也收到 resync。
 	adminID := userIDOf(t, c, w.adminA)
 	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{"user_id": adminID, "role": "project_member"}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusCreated, "")
 	expect(t, c.do(http.MethodPost, "/instances/"+instID+":stop", nil, bearer(w.memberA), tenantHeader(w.slugA)), http.StatusAccepted, "")
@@ -549,8 +528,6 @@ func TestEnvironmentIDGateRecheckAcrossABARollout(t *testing.T) {
 	}), auth.Identity{UserID: adminID})
 	baseSvc := service.NewInstanceService(db, rec, clock.Real{}, nil, service.ConnectOptions{})
 
-	// 1) ABA 窗口：GetInstance 先读到 complete，期间切回 pending 后读取实例行，再于第二次 complete 提交后复核。
-	// 两次闸门取值同为 complete 但 environment_id_resync_seq 不同，必须收口为 confirming/true。
 	markApplied()
 	hooked := &hookedGateInstanceService{
 		InstanceService: baseSvc,
@@ -567,7 +544,6 @@ func TestEnvironmentIDGateRecheckAcrossABARollout(t *testing.T) {
 		t.Fatalf("ABA GetInstance leaked applied: status=%v pending=%v rev=%v", got.EnvironmentIdStatus, got.EnvironmentIdPending, got.Revision)
 	}
 
-	// 2) ListInstances 跨 complete → pending 切换时同样收口为 confirming/true。
 	markApplied()
 	hooked = &hookedGateInstanceService{
 		InstanceService: baseSvc,
@@ -590,7 +566,6 @@ func TestEnvironmentIDGateRecheckAcrossABARollout(t *testing.T) {
 		t.Fatalf("rollback ListInstances leaked applied: %+v", found)
 	}
 
-	// 3) PinInstance 复核遇数据库错误时按 pending 收口（fail-closed）；无切换且复核正常时返回 applied/false。
 	markApplied()
 	hooked = &hookedGateInstanceService{InstanceService: baseSvc, failSecond: true}
 	api = &handler.API{Instances: hooked}
@@ -640,7 +615,6 @@ func (h *hookedHistoryStore) WithScope(ctx context.Context, sc store.Scope, fn f
 	})
 }
 
-// hookedOpenDBTX 在 EventService.Open 执行 MaxTenantEventSeq 前瞬间执行回调，验证 REPEATABLE READ 快照一致性。
 type hookedOpenDBTX struct {
 	pgx.Tx
 	beforeMaxSeq func()
@@ -729,7 +703,6 @@ func TestInstanceHistorySanitizesAcrossRolloutSwitch(t *testing.T) {
 		TenantID: w.tenantA, Slug: w.slugA, Status: "active", Role: "member",
 	}), auth.Identity{UserID: owner})
 
-	// 1) 第一轮 complete 并写入 applied 事件。
 	markApplied()
 	baseSvc := service.NewInstanceService(db, rec, clock.Real{}, nil, service.ConnectOptions{})
 	beforePage, err := baseSvc.ListEvents(memberCtx, instID, []string{"instance.updated"}, 50, "")
@@ -741,8 +714,6 @@ func TestInstanceHistorySanitizesAcrossRolloutSwitch(t *testing.T) {
 		t.Fatalf("before applied seqs = %v, want 1", beforeApplied)
 	}
 
-	// 2) 在 ListInstanceEventsPage 执行前瞬间完成 complete → pending → complete 并写入新一轮 applied：
-	//    本次横跨切换的历史查询只能保留新一轮 seq，旧一轮 seq 必须收口为 confirming/true。
 	hs := &hookedHistoryStore{
 		Store: db,
 		beforeEventsPage: func() {
@@ -826,7 +797,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	srv := httptest.NewServer(c.h)
 	t.Cleanup(srv.Close)
 
-	// 1) 转移同项目实例 A 后，旧所有者续传重连必须先收到 resync，并保留同项目自有实例 B 的未读 warning（不能因按 project_id 剪裁而丢弃）。
 	var beforeTransferSeq int64
 	if err := platformRow(`SELECT coalesce(max(seq), 0) FROM instance_events WHERE tenant_id = $1`, w.tenantA).Scan(&beforeTransferSeq); err != nil {
 		t.Fatal(err)
@@ -847,7 +817,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		t.Fatalf("second event after transfer reconnect = %+v, want sibling warning seq=%d", ev2, warnB1)
 	}
 
-	// 2) 断线期间跨越 environment_id_rollout 切换并提交新 warning：续传重连必须先收到 resync，随后仍补发切换后提交的 warning。
 	beforeRolloutSeq := warnB1
 	rollout(domain.EnvironmentIDRolloutComplete)
 	warnAfterRollout := emitWarning(instB, "warn_b_after_rollout")
@@ -870,7 +839,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		t.Fatalf("third event after rollout reconnect = %+v, want live warning seq=%d", r3, warnLive)
 	}
 
-	// 3) 其他所有者在闸门切换后写入超过 maxBacklog (1000) 条事件时，不应挤占当前成员唯一可见的持久化 warning。
 	beforeFloodSeq := warnLive
 	rollout(domain.EnvironmentIDRolloutPending)
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -895,8 +863,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		t.Fatalf("second event after flood reconnect = %+v, want visible warning seq=%d", f2, warnAfterFlood)
 	}
 
-	// 4) 切换前的 model_restart_required 在实例经历 restarting → running 并切换闸门后重连，服务端不得只回放孤立的旧告警；
-	//    先发 resync（客户端据此重载完整历史恢复运行边界），随后只推送切换后的新事件。
 	beforeRestartSeq := warnAfterFlood
 	_ = emitWarning(instB, "model_restart_required")
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -925,8 +891,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		t.Fatalf("second event after restart+rollout reconnect = %+v, want post-rollout warning seq=%d (must not replay stale pre-switch model_restart_required)", rs2, warnPostRestart)
 	}
 
-	// 5) 先 Open（装入 model_restart_required → restarting → running 积压）、再在首次 Next 前切换发布闸门：
-	//    首次 Next 返回 resync 且清空切换前的旧告警，绝不孤立回放已被重启清掉的 model_restart_required。
 	beforeMidOpenSeq := warnPostRestart
 	_ = emitWarning(instB, "model_restart_required")
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -955,15 +919,12 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	if !ok || m1.Type != service.EventResync {
 		t.Fatalf("mid-rollout first Next = ok:%v ev:%+v, want resync", ok, m1)
 	}
-	// 第二次 Next 若还有残留积压会立即返回旧告警；传入短超时 ctx 确认队列已空且不输出孤立告警。
 	pollCtx, cancelPoll := context.WithTimeout(streamCtx, 80*time.Millisecond)
 	defer cancelPoll()
 	if m2, ok := midStream.Next(pollCtx, nil, nil); ok {
 		t.Fatalf("mid-rollout second Next unexpectedly leaked stale queued event: %+v", m2)
 	}
 
-	// 6) Open 订阅 LISTEN 之后、查库回放之前，若发生发布闸门切换并紧接着提交一条切换后的 warning，
-	//    随后消费缓冲在 st.live 中的 environment.resync 时不得把已入队的切换后 warning 清空，客户端必须仍能收到该 warning。
 	var beforeOpenWindowSeq int64
 	if err := platformRow(`SELECT coalesce(max(seq), 0) FROM instance_events WHERE tenant_id = $1`, w.tenantA).Scan(&beforeOpenWindowSeq); err != nil {
 		t.Fatal(err)
@@ -1019,11 +980,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		break
 	}
 
-	// 7) 事务与发布闸门切换并发时的全链路保障：
-	//    7a) 警告事务（EmitInstanceWarning）因 og_emit_event 持 FOR NO KEY UPDATE 与 SetEnvironmentIDRollout 互斥，
-	//        发布切换等待警告事务提交后再推进水位，因此警告严格排在水位之前并在切换后立即对历史接口可见；
-	//    7b) 实例创建与操作阶段更新事务可在切换前分配较小 seq 并在切换后提交，EventStream 不把 st.last 抬升到 resyncSeq，
-	//        因此这两类晚提交事件的实时通知照常送达而不被吞掉。
 	waitBlockedBy := func(ctx context.Context, holderPID int32) {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)
@@ -1094,7 +1050,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 			_, err := service.SetEnvironmentIDRollout(warnCtx, db, rec, domain.EnvironmentIDRolloutPending, "cli:test@r41-warn-fence")
 			rolloutErrCh <- err
 		}()
-		// 观测 SetEnvironmentIDRollout 在 pg_locks 中被警告事务（FOR NO KEY UPDATE）阻塞。
 		waitBlockedBy(warnCtx, held.pid)
 		doReleaseWarn()
 		for i, ch := range []chan error{warnErrCh, rolloutErrCh} {
@@ -1328,10 +1283,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		}
 	}
 
-	// 8) 并发锁序测试（带显式屏障与有界超时，并观测 pg_locks + pg_blocking_pids 确认真实竞争）：
-	//    8a) 模拟 N-1 副本先调用 EmitInstanceWarning 再调用 SetInstanceEgressWarning，与并发实例重命名竞争，不得死锁（SQLSTATE 40P01）；
-	//    8b) 并发 warnEgress 与另一个 EmitInstanceWarning 竞争同一实例，不得死锁。
-
 	runConcurrentNoDeadlock := func(name string, first func(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, ready func()) error, second func(ctx context.Context, q *sqlc.Queries, tx pgx.Tx) error) {
 		t.Helper()
 		lockCtx, cancelLock := context.WithTimeout(ctx, 10*time.Second)
@@ -1403,7 +1354,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 			if err != nil {
 				return err
 			}
-			// N-1 副本顺序：先 EmitInstanceWarning，阻塞等待并发 RenameInstance 进入锁等待后再 SetInstanceEgressWarning。
 			if err := lifecycle.EmitInstanceWarning(ctx, q, instRow, map[string]any{"code": "egress_policy_fallback"}); err != nil {
 				return err
 			}
@@ -1441,8 +1391,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		},
 	)
 
-	// 8c) EventService.Open 在 ListVisibleInstanceEventsAfter 与 MaxTenantEventSeq 之间新提交一条可见 warning：
-	//     REPEATABLE READ 快照保证 MaxTenantEventSeq 不会把回放查询之后才提交的 warning 吞进 st.last，客户端必须仍通过实时流收到该 warning。
 	var beforeSnapSeq int64
 	if err := platformRow(`SELECT coalesce(max(seq), 0) FROM instance_events WHERE tenant_id = $1`, w.tenantA).Scan(&beforeSnapSeq); err != nil {
 		t.Fatal(err)
@@ -1477,8 +1425,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		t.Fatalf("snapshot boundary second event = ok:%v ev:%+v, want instance.warning seq=%d", ok, s2, warnBetweenQueries)
 	}
 
-	// 9) Open 已针对本轮发布切换发出过 resync，随后在消费缓冲的 environment.resync 前又授予新的项目成员权限：
-	//    drainLive 去重本轮发布切换时不得吞掉 recheck 发现的权限变化（filterChanged），必须再发出 resync。
 	var beforeGrantWindowSeq int64
 	if err := platformRow(`SELECT coalesce(max(seq), 0) FROM instance_events WHERE tenant_id = $1`, w.tenantA).Scan(&beforeGrantWindowSeq); err != nil {
 		t.Fatal(err)
@@ -1510,7 +1456,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	if !ok || g1.Type != service.EventResync {
 		t.Fatalf("grant test first event = ok:%v ev:%+v, want initial resync", ok, g1)
 	}
-	// 在消费 st.live 中的 environment.resync 之前向成员授予 p2 成员身份。
 	expect(t, c.do(http.MethodPost, "/projects/"+p2ID+"/members", map[string]any{"user_id": owner, "role": "project_member"}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusCreated, "")
 	grantReadCtx, cancelGrantRead := context.WithTimeout(grantCtx, 3*time.Second)
 	g2, ok := grantStream.Next(grantReadCtx, nil, nil)
@@ -1519,7 +1464,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		t.Fatalf("grant test second event = ok:%v ev:%+v, want resync for new project membership (must not be suppressed by rollout dedup)", ok, g2)
 	}
 
-	// 10) 使用转移前的旧快照 owner 调用 EmitInstanceWarning 时，og_emit_event 必须按当前实例所有者路由，不得发给旧所有者。
 	var staleInstA sqlc.AgentInstance
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		var err error
@@ -1528,7 +1472,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// instA 当前所有者已是 adminID；故意传入旧所有者 owner，验证落库 owner_id 为最新所有者 adminID。
 	staleInstA.OwnerID = owner
 	var routedOwner string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -1544,8 +1487,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		t.Fatalf("warning routed owner_id = %q, want current owner %q (not stale %q)", routedOwner, adminID, owner)
 	}
 
-	// 11) 传入超前于当前数据库序列的 Last-Event-ID（例如恢复旧备份后）：
-	//     Open 发出 resync 并把内部续传位置重置为库内最大 seq，随后新提交的 warning 必须能被正常推送而不会被误判为重复丢弃。
 	restoreCtx, cancelRestore := context.WithCancel(openCtx)
 	defer cancelRestore()
 	restoreStream, err := service.NewEventService(db, pgBus, slog.New(slog.DiscardHandler)).Open(restoreCtx, "mine", "1000000")

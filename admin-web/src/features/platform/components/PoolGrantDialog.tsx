@@ -28,12 +28,10 @@ const KINDS: GrantKind[] = ["tenant", "plan"];
 
 type PoolGrantDialogProps = {
   targets: Target[];
-  /** 从机器行打开时预选的机器。 */
   defaultTargetId?: string;
   onClose: () => void;
 };
 
-/** 新增资源池分配：选择机器，再选择租户或套餐（二选一；分配给套餐时该套餐下的全部租户可用）。 */
 export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrantDialogProps) {
   const { t } = useTranslation(["platform", "common"]);
   const [targetId, setTargetId] = useState(defaultTargetId ?? targets[0]?.id);

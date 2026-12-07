@@ -20,7 +20,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 )
 
-// assertAllowlisted fails the test on any management request the fake received outside the connector's allowlist.
 func assertAllowlisted(t *testing.T, fake *newapitest.Server, conn *connector.Connector) {
 	t.Helper()
 	for _, r := range fake.ManagementRequests() {
@@ -30,9 +29,6 @@ func assertAllowlisted(t *testing.T, fake *newapitest.Server, conn *connector.Co
 	}
 }
 
-// TestReadQuota 覆盖 inference 级别的 quota.read：推理令牌以 Bearer 原样读 GET /api/usage/token/，结果只有额度点数、是否无限与
-// 过期时间（令牌名称与模型限制丢弃），带来源、读取时间与后端版本；无限额度不给出上限与剩余；被停用的令牌 401 →
-// management_forbidden；200 success:false（带渠道后缀的令牌）与非 token_usage 回复为 upstream_http；版本不同带警告。只调用允许列表。
 func TestReadQuota(t *testing.T) {
 	const token, disabled, suffixed = "sk-napiQUOTA", "sk-napiDISABLED", "sk-napiQUOTA-7" //nolint:gosec // G101: fake test tokens
 	var logs bytes.Buffer
@@ -59,7 +55,6 @@ func TestReadQuota(t *testing.T) {
 	if len(reqs) != 1 || reqs[0].Authorization != "Bearer "+token || reqs[0].NewAPIUser != "" {
 		t.Fatalf("requests %+v", reqs)
 	}
-	// an unlimited token reports no limit or remainder
 	fake2 := newapitest.New(t, newapitest.Options{Tokens: []string{token}, Version: "v1.0.1"})
 	base2, _ := url.Parse(fake2.URL)
 	q2, err := conn.ReadQuota(ctx, modelgateway.ManagementTarget{BaseURL: base2, Tier: modelgateway.TierInference, Credential: modelgateway.Credential{Value: token}})
@@ -85,14 +80,12 @@ func TestReadQuota(t *testing.T) {
 		}
 	}
 	fake.Recover()
-	// usage and pricing are self-tier on New API: not implemented, not at the inference tier
 	if _, err := conn.ReadUsage(ctx, target(token), modelgateway.UsageRange{}); !errors.Is(err, modelgateway.ErrUnsupported) {
 		t.Fatalf("usage: %v", err)
 	}
 	if _, err := conn.ReadPricing(ctx, target(token)); !errors.Is(err, modelgateway.ErrUnsupported) {
 		t.Fatalf("pricing: %v", err)
 	}
-	// a self / dedicated target for the inference-tier read is refused before any request
 	n := len(fake.ManagementRequests())
 	if _, err := conn.ReadQuota(ctx, modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierDedicated, Credential: modelgateway.Credential{Value: token}}); !errors.Is(err, modelgateway.ErrUnsupported) {
 		t.Fatalf("dedicated target: %v", err)
@@ -102,7 +95,6 @@ func TestReadQuota(t *testing.T) {
 	}
 	assertAllowlisted(t, fake, conn)
 
-	// the result, errors and logs carry none of the backend's sensitive fields nor the token
 	raw, _ := json.Marshal(q)
 	all := string(raw) + logs.String() + fmt.Sprintf("%v %+v", q, q)
 	for _, s := range []string{"SECRET_", token, "napiQUOTA"} {
@@ -112,8 +104,6 @@ func TestReadQuota(t *testing.T) {
 	}
 }
 
-// selfFake is a New API with a common user (42, PAT with the personal scopes), an administrator (1), a PAT
-// without profile:read, an expired PAT and a disabled user; the users' sensitive fields carry SECRET_ markers.
 func selfFake(t *testing.T) *newapitest.Server {
 	t.Helper()
 	personal := []string{"profile:read", "api_key:read", "usage:read", "wallet:read"}
@@ -133,9 +123,6 @@ func selfFake(t *testing.T) *newapitest.Server {
 	})
 }
 
-// TestProbeScope 覆盖 self 级别的级别探测：管理 PAT 以 Bearer 读 GET /api/user/self（不带 New-Api-User），只取用户 ID、用户名与是否
-// 管理员；管理员 / root 的 PAT 标为特权；无效 / 过期 PAT、停用用户（401）与缺少 profile:read（403）为 management_forbidden；inference
-// 级别与后端不提供的级别不探测。结果与日志中没有邮箱等敏感字段，也没有 PAT；只调用允许列表。
 func TestProbeScope(t *testing.T) {
 	var logs bytes.Buffer
 	fake := selfFake(t)
@@ -149,7 +136,6 @@ func TestProbeScope(t *testing.T) {
 	if err != nil || id.ID != "42" || id.Name != "og-acme" || id.Privileged {
 		t.Fatalf("common user: %+v %v", id, err)
 	}
-	// the identity, then the api_key:reveal check (token ID 0; the personal scopes lack it: no grant)
 	reqs := fake.ManagementRequests()
 	if len(reqs) != 2 || reqs[0].Path != newapi.SelfPath || reqs[0].Authorization != "Bearer nap_SELF42" || reqs[0].NewAPIUser != "" ||
 		reqs[1].Method != http.MethodPost || reqs[1].Path != "/api/token/0/key" || len(id.Grants) != 0 {
@@ -189,8 +175,6 @@ func TestProbeScope(t *testing.T) {
 	}
 }
 
-// richFake is selfFake with usage, logs, groups, models and pricing for user 42 (and one other user's rows that
-// must never show).
 func richFake(t *testing.T, mutate func(*newapitest.Options)) (*newapitest.Server, time.Time) {
 	t.Helper()
 	personal := []string{"profile:read", "api_key:read", "usage:read", "wallet:read"}
@@ -210,13 +194,13 @@ func richFake(t *testing.T, mutate func(*newapitest.Options)) (*newapitest.Serve
 			{UserID: 42, Model: "gpt-5", CreatedAt: at(0, 9), Count: 3, Quota: 300, TokenUsed: 1200},
 			{UserID: 42, Model: "gpt-5", CreatedAt: at(1, 10), Count: 1, Quota: 100, TokenUsed: 400},
 			{UserID: 42, Model: "claude-sonnet-5", CreatedAt: at(1, 11), Count: 5, Quota: 900, TokenUsed: 5000},
-			{UserID: 42, Model: "gpt-5", CreatedAt: at(9, 1), Count: 9, Quota: 9, TokenUsed: 9}, // outside the range
+			{UserID: 42, Model: "gpt-5", CreatedAt: at(9, 1), Count: 9, Quota: 9, TokenUsed: 9},
 			{UserID: 43, Model: "gpt-5", CreatedAt: at(0, 9), Count: 99, Quota: 99, TokenUsed: 99},
 		},
 		Logs: []newapitest.LogEntry{
 			{UserID: 42, RequestID: "20261020090000AAAA", CreatedAt: at(0, 9), Type: 2, Model: "gpt-5", Group: "default", TokenName: "og-conn", TokenID: 7, PromptTokens: 800, CompletionTokens: 400, Quota: 100, UseTime: 3, Stream: true},
 			{UserID: 42, RequestID: "20261021110000BBBB", CreatedAt: at(1, 11), Type: 2, Model: "claude-sonnet-5", Group: "vip", TokenName: "other-token", TokenID: 8, PromptTokens: 900, CompletionTokens: 100, Quota: 180, UseTime: 5},
-			{UserID: 42, RequestID: "20261021120000CCCC", CreatedAt: at(1, 12), Type: 1, Model: "", TokenName: "og-conn"}, // a top-up, not consumption
+			{UserID: 42, RequestID: "20261021120000CCCC", CreatedAt: at(1, 12), Type: 1, Model: "", TokenName: "og-conn"},
 			{UserID: 43, RequestID: "20261020090000ZZZZ", CreatedAt: at(0, 9), Type: 2, Model: "gpt-5", TokenName: "og-conn"},
 		},
 		Groups:      map[string]newapitest.GroupRatio{"default": {Ratio: 1}, "vip": {Ratio: 1.5}, "auto": {Auto: true}},
@@ -232,10 +216,6 @@ func richFake(t *testing.T, mutate func(*newapitest.Options)) (*newapitest.Serve
 	return newapitest.New(t, opt), day
 }
 
-// TestSelfReads 覆盖 self 级别的读取（普通用户 PAT）：钱包额度（/api/user/self）；用量（/api/data/self 的按小时聚合折成范围合计、UTC
-// 日与模型，只有 Token 总数）与最近的消费日志（/api/log/self，type=2，按 request_id / token_name 筛选，只保留白名单字段）；分组与模型
-// （/api/user/self/groups、/api/user/models）；价格（/api/pricing 的模型参数与分组倍率；定价模块关闭为 unsupported）。其他用户的数据、
-// 日志的 content / other / ip / username、分组与模型的描述都不出现在结果与日志中；缺少 scope 为 management_forbidden（403）；只调用允许列表。
 func TestSelfReads(t *testing.T) {
 	var logs bytes.Buffer
 	fake, day := richFake(t, nil)
@@ -280,7 +260,6 @@ func TestSelfReads(t *testing.T) {
 	if len(u.Requests) != 2 || !reflect.DeepEqual(u.Requests[0], want) || u.Requests[1].RequestID != "20261020090000AAAA" || !u.Requests[1].Stream || u.RequestsTruncated {
 		t.Fatalf("requests %+v", u.Requests)
 	}
-	// filters: one request ID (reconciling an attempt's backend_trace_id), one token name
 	r.RequestID = "20261020090000AAAA"
 	if u, err := conn.ReadUsage(ctx, self("nap_SELF42"), r); err != nil || len(u.Requests) != 1 || u.Requests[0].TokenID != 7 {
 		t.Fatalf("by request ID: %+v %v", u.Requests, err)
@@ -322,7 +301,6 @@ func TestSelfReads(t *testing.T) {
 	}
 	results = append(results, p)
 
-	// scopes: a PAT with profile:read only cannot read usage (403 → management_forbidden), but reads routes
 	if _, err := conn.ReadUsage(ctx, self("nap_PROFILE"), modelgateway.UsageRange{From: day, To: day}); modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden {
 		t.Fatalf("usage without usage:read: %v", err)
 	} else if me := (*modelgateway.Error)(nil); !errors.As(err, &me) || me.StatusCode != http.StatusForbidden {
@@ -331,7 +309,6 @@ func TestSelfReads(t *testing.T) {
 	if _, err := conn.ReadRoutes(ctx, self("nap_PROFILE")); err != nil {
 		t.Fatalf("routes with profile:read: %v", err)
 	}
-	// self-tier reads are refused at the inference tier before any request
 	n := len(fake.ManagementRequests())
 	inf := modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierInference, Credential: modelgateway.Credential{Value: "nap_SELF42"}}
 	if _, err := conn.ReadRoutes(ctx, inf); !errors.Is(err, modelgateway.ErrUnsupported) {
@@ -354,8 +331,6 @@ func TestSelfReads(t *testing.T) {
 	}
 }
 
-// TestSelfReadLimits 覆盖上限：日志多于 100 条时只取最近的 100 条并标 truncated；定价模块关闭时 pricing.read 为 unsupported（403 不是
-// 凭据被拒）；分组中的模型多于 500 个时截断。
 func TestSelfReadLimits(t *testing.T) {
 	day := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
 	fake, _ := richFake(t, func(o *newapitest.Options) {

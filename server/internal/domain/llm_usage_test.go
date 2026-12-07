@@ -55,7 +55,6 @@ func TestLLMOutcome(t *testing.T) {
 		{"stream broken", 200, false, true, false, LLMStatusFailed, LLMErrorUpstreamStream},
 		{"client gone before headers", 502, true, false, true, LLMStatusAborted, LLMErrorClientAborted},
 		{"client gone mid-stream", 200, false, true, true, LLMStatusAborted, LLMErrorClientAborted},
-		// 响应已经完整写出后客户端才断开：不算中止。
 		{"client gone after completion", 200, false, false, true, LLMStatusSucceeded, LLMErrorNone},
 	}
 	for _, tc := range cases {
@@ -106,7 +105,7 @@ func TestValidateLLMUsage(t *testing.T) {
 	}{
 		{"", []int64{0, 0}, true},
 		{LLMUsageUnknown, []int64{0}, true},
-		{LLMUsageUnknown, []int64{5}, false}, // unknown is written as NULL, never as a count
+		{LLMUsageUnknown, []int64{5}, false},
 		{LLMUsageComplete, []int64{1203, 87}, true},
 		{LLMUsagePartial, []int64{0, 3}, true},
 		{LLMUsageComplete, []int64{-1}, false},

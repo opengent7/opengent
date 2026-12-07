@@ -19,8 +19,6 @@ func TestRefreshWithoutTokenDoesNotOpenAuditTransaction(t *testing.T) {
 }
 
 func TestRandomPasswordFromUsesUnbiasedSampling(t *testing.T) {
-	// alphabet 长度为 56，0xff 会在 crypto/rand.Int 清除高两位后得到 63，必须被拒绝；
-	// 随后的 0..23 应逐个映射到字符集前 24 个字符。
 	entropy := append([]byte{0xff}, []byte{
 		0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
 		12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,

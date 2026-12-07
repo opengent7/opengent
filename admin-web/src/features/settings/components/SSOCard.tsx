@@ -21,7 +21,6 @@ import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Tenant = components["schemas"]["Tenant"];
-// 表单总是带上协议（请求中可省略，省略时为 `oidc`）。
 type Input_ = components["schemas"]["SSOConfigInput"] & { protocol: Protocol };
 type Mapping = components["schemas"]["RoleMapping"];
 type Role = Mapping["role"];
@@ -36,10 +35,6 @@ type SSOFormProps = {
   queryKey: readonly unknown[];
 };
 
-/**
- * 单点登录（需求文档 §10.2.13）：OIDC（Issuer、组声明到角色的映射）或飞书 / 钉钉 / 企业微信（M5 T5，只有默认角色），
- * Client ID / Secret（只写不读）、默认角色、测试连接。
- */
 export function SSOCard({ tenant }: SSOCardProps) {
   const key = [...tenantKeys.all(tenant.slug), "sso"];
   const query = useQuery({
@@ -48,7 +43,7 @@ export function SSOCard({ tenant }: SSOCardProps) {
       try {
         return await api.tenants.getSSO({ path: { tenant: tenant.slug } });
       } catch (err) {
-        if (isApiError(err) && err.status === 404) return null; // 未配置
+        if (isApiError(err) && err.status === 404) return null;
         throw err;
       }
     },

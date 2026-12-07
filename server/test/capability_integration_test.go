@@ -1,7 +1,5 @@
 //go:build integration
 
-// Skill、MCP 与 Agent 插件（M1b 任务 S1，需求文档 §9.8）：两级条目的维护权限与可见范围、版本包（zip / 校验）、
-// 插件审查与发布确认、下发方式（租户层、项目层覆盖与停用）与成员的实例开关、拉黑。
 package test
 
 import (
@@ -17,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// upload 以 application/zip 上传包。
 func (c *client) upload(path string, data []byte, opts ...opt) response {
 	c.t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1"+path, bytes.NewReader(data))
@@ -63,12 +60,10 @@ func TestCapabilities(t *testing.T) {
 		t.Helper()
 		return c.do(http.MethodPost, path, body, bearer(token), h)
 	}
-	// auditorA 以普通项目成员身份加入 p1、p3，用于验证无项目筛选时按多个项目合并可见性。
 	auditorID := mustUserID(t, c, w.auditorA)
 	expect(t, post(w.adminA, "/projects/"+w.p1+"/members", map[string]any{"user_id": auditorID, "role": "project_member"}), http.StatusCreated, "")
 	expect(t, post(w.adminA, "/projects/"+w.p3+"/members", map[string]any{"user_id": auditorID, "role": "project_member"}), http.StatusCreated, "")
 
-	// Skill：租户公用由租户管理员维护，项目自用由项目管理员维护（memberA 是 p2 的项目管理员、p1 的成员）。
 	skillBody := map[string]any{"scope": "tenant", "name": "code-review", "applicable_agents": []string{"claude-code"}}
 	expect(t, post(w.memberA, "/skills", skillBody), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/skills", skillBody, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
@@ -89,7 +84,6 @@ func TestCapabilities(t *testing.T) {
 	expect(t, post(w.memberA, "/skills", projSkill(w.p1)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, post(w.memberA, "/skills", projSkill(w.p3)), http.StatusNotFound, "NOT_FOUND")
 
-	// 版本包：去掉包装目录、根目录需要 SKILL.md、拒绝路径穿越、超过路由上限返回 413。
 	r = c.upload("/skills/"+tenantSkill+"/versions", zipOf(t, map[string]string{"code-review/SKILL.md": "# review", "code-review/check.sh": "echo"}), bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	if r.body["version"] != float64(1) || len(r.str("sha256")) != 64 || r.body["source"].(map[string]any)["type"] != "upload" {
@@ -109,7 +103,6 @@ func TestCapabilities(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/skills/"+tenantSkill, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// MCP：引用密钥只能是对该层级可用的 env / file 密钥；被引用的密钥不能撤销。
 	sec := func(token string, body map[string]any) string {
 		t.Helper()
 		r := post(token, "/secrets", body)
@@ -161,7 +154,6 @@ func TestCapabilities(t *testing.T) {
 		t.Fatalf("config version must increase: %v", r.body)
 	}
 
-	// Agent 插件：只有租户管理员；上传后解析审查摘要；未发布前成员看不到；缺少密钥选择不能发布。
 	expect(t, post(w.memberA, "/agent-plugins", map[string]any{"name": "sec", "agent": "claude-code"}), http.StatusForbidden, "PERMISSION_DENIED")
 	r = post(w.adminA, "/agent-plugins", map[string]any{"name": "sec", "agent": "claude-code"})
 	expect(t, r, http.StatusCreated, "")
@@ -192,14 +184,12 @@ func TestCapabilities(t *testing.T) {
 		bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPatch, "/agent-plugins/"+plugin, map[string]any{"secret_refs": []map[string]any{{"env_name": "SCANNER_TOKEN", "secret_id": scanner}}},
 		bearer(w.adminA), h), http.StatusOK, "")
-	// 未发布的插件对成员不可见（不泄露是否存在）。
 	expect(t, post(w.memberA, "/agent-plugins/"+plugin+"/versions/"+version+":approve", nil), http.StatusNotFound, "NOT_FOUND")
 	r = post(w.adminA, "/agent-plugins/"+plugin+"/versions/"+version+":approve", nil)
 	expect(t, r, http.StatusOK, "")
 	if r.body["current_version"] != float64(1) {
 		t.Fatalf("approved plugin: %v", r.body)
 	}
-	// 已发布版本的必需密钥不能通过修改引用绕过审批；失败不能改变原有引用。
 	for _, refs := range [][]map[string]any{
 		{},
 		{{"env_name": "WRONG_TOKEN", "secret_id": scanner}},
@@ -223,7 +213,6 @@ func TestCapabilities(t *testing.T) {
 	expect(t, post(w.memberA, "/agent-plugins/"+plugin+"/versions/"+version+":approve", nil), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/agent-plugins/"+plugin+"/versions", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 下发方式：项目管理员可以在本项目停用租户公用条目；成员不能设置；租户层只有租户管理员。
 	assign := func(token, project, typ, id, mode string) response {
 		t.Helper()
 		return c.do(http.MethodPut, "/capability-assignments", map[string]any{"project_id": project, "capability_type": typ, "capability_id": id, "mode": mode}, bearer(token), h)
@@ -239,8 +228,6 @@ func TestCapabilities(t *testing.T) {
 	expect(t, assign(w.adminA, w.p1, "skill", p2Skill, "default"), http.StatusNotFound, "NOT_FOUND")
 	expect(t, assign(w.adminA, "", "mcp", tenantMcp, "optional"), http.StatusOK, "")
 
-	// 项目停用：普通成员的项目筛选、跨项目汇总、详情与 Skill 版本入口都隐藏；项目管理员仍能在管理视图
-	// 中看到并恢复条目。memberA 是 p2 管理员，auditorA 在 p1、p3 都只是普通成员。
 	for _, item := range []struct {
 		typ, id string
 	}{
@@ -326,7 +313,7 @@ func TestCapabilities(t *testing.T) {
 			t.Fatalf("assignment audit for %s did not use capability_assignment resource type", id)
 		}
 	}
-	// p1 后续实例开关断言依赖条目恢复为租户层方式；p2 保持停用以覆盖多项目汇总与管理视图。
+	// 后续断言依赖 p1 恢复为租户层方式、p2 保持停用。
 	for _, item := range []struct {
 		typ, id string
 	}{
@@ -337,7 +324,6 @@ func TestCapabilities(t *testing.T) {
 		expect(t, assign(w.adminA, w.p1, item.typ, item.id, "inherit"), http.StatusOK, "")
 	}
 
-	// 实例开关：p1 的实例看到租户公用条目（不含 p2 的项目条目）；成员可以打开可选、关闭默认；管理员 403。
 	r = post(w.memberA, "/instances", map[string]any{"name": "caps", "project_id": w.p1})
 	expect(t, r, http.StatusAccepted, "")
 	inst := instOf(r)["id"].(string)
@@ -377,7 +363,6 @@ func TestCapabilities(t *testing.T) {
 	}}, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodGet, "/instances/"+inst+"/capabilities", nil, bearer(w.adminA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/instances/"+inst+"/capabilities", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
-	// 恢复默认：enabled 缺省。
 	expect(t, c.do(http.MethodPatch, "/instances/"+inst+"/capabilities", map[string]any{"items": []map[string]any{
 		{"capability_type": "skill", "capability_id": tenantSkill},
 	}}, bearer(w.memberA), h), http.StatusOK, "")
@@ -385,7 +370,6 @@ func TestCapabilities(t *testing.T) {
 		t.Fatalf("reset to default: %v", got[tenantSkill])
 	}
 
-	// 拉黑：只有租户管理员；拉黑后实例上不再出现。
 	expect(t, c.do(http.MethodPatch, "/skills/"+p2Skill, map[string]any{"status": "blocked"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPatch, "/skills/"+tenantSkill, map[string]any{"status": "blocked"}, bearer(w.adminA), h), http.StatusOK, "")
 	if _, ok := list()[tenantSkill]; ok {
@@ -393,7 +377,6 @@ func TestCapabilities(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/skills/"+tenantSkill, nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
 
-	// 删除插件后实例开关一并删除；被插件引用的密钥在删除插件后可以撤销。
 	expect(t, c.do(http.MethodDelete, "/secrets/"+scanner, nil, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
 	expect(t, c.do(http.MethodDelete, "/agent-plugins/"+plugin, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	if _, ok := list()[plugin]; ok {
@@ -402,8 +385,6 @@ func TestCapabilities(t *testing.T) {
 	expect(t, c.do(http.MethodDelete, "/secrets/"+scanner, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 }
 
-// TestCapabilityDelivery（M1b 任务 S2）：实例启动时随配置下发启用的 Skill、MCP 与插件（含密钥的值，只在内存中经过）；
-// 成员开关、拉黑与新版本推送到运行中的实例。
 func TestCapabilityDelivery(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -438,7 +419,6 @@ func TestCapabilityDelivery(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/agent-plugins/"+plugin, map[string]any{"secret_refs": []map[string]any{{"env_name": "SCANNER_TOKEN", "secret_id": scanner}}}, bearer(w.adminA), h), http.StatusOK, "")
 	post("/agent-plugins/"+plugin+"/versions/"+r.str("id")+":approve", nil)
 
-	// 启动时随配置下发：Skill（默认启用）与 MCP（密钥的值拼上前缀）；可选的插件不下发。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "deliver", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	inst := instOf(r)["id"].(string)
@@ -455,7 +435,6 @@ func TestCapabilityDelivery(t *testing.T) {
 		t.Fatal("decrypting capability secrets must be audited")
 	}
 
-	// 成员打开插件：推送到运行中的实例（含插件需要的密钥）。
 	pushes := f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/instances/"+inst+"/capabilities", map[string]any{"items": []map[string]any{
 		{"capability_type": "plugin", "capability_id": plugin, "enabled": true},
@@ -466,7 +445,6 @@ func TestCapabilityDelivery(t *testing.T) {
 		t.Fatalf("plugin push: %+v", got.Plugins)
 	}
 
-	// 模拟旧服务留下的无效已发布配置；下次同步移除插件并审计，不下发缺密钥的包。
 	ctx := context.Background()
 	if err := db.WithTenant(ctx, w.tenantA, "", func(q *sqlc.Queries) error {
 		_, err := q.UpdateAgentPlugin(ctx, sqlc.UpdateAgentPluginParams{TenantID: w.tenantA, ID: plugin, SecretRefs: []byte("[]"), SecretIds: []string{}})
@@ -492,12 +470,10 @@ func TestCapabilityDelivery(t *testing.T) {
 		return f.rt.pushes.Load() > pushes && len(ps) == 1 && ps[0].Env["SCANNER_TOKEN"] == "scan-secret"
 	})
 
-	// 拉黑 Skill：推送后不再包含。
 	pushes = f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/skills/"+skill, map[string]any{"status": "blocked"}, bearer(w.adminA), h), http.StatusOK, "")
 	eventually(t, "push after block", func() bool { return f.rt.pushes.Load() > pushes && len(f.rt.lastCapabilities().Skills) == 0 })
 
-	// 新的插件版本确认后推送新版本号。
 	pushes = f.rt.pushes.Load()
 	r = c.upload("/agent-plugins/"+plugin+"/versions", zipOf(t, map[string]string{".claude-plugin/plugin.json": `{"name":"sec","version":"0.4.0"}`}), bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
@@ -508,8 +484,6 @@ func TestCapabilityDelivery(t *testing.T) {
 	})
 }
 
-// TestManagedOnlyCapabilities covers the tenant policy update through River delivery
-// and the system audit of names returned by the runtime agent.
 func TestManagedOnlyCapabilities(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -523,7 +497,6 @@ func TestManagedOnlyCapabilities(t *testing.T) {
 	if caps := f.rt.lastConfig().Capabilities; caps == nil || caps.ManagedOnly {
 		t.Fatalf("default policy must allow personal capabilities: %+v", caps)
 	}
-	// 实例条目列表的 managed_only 与同步计划同一规则（t3code#52）：所有者可见；跨租户 404。
 	listManagedOnly := func(want bool) {
 		t.Helper()
 		r := c.do(http.MethodGet, "/instances/"+instanceID+"/capabilities", nil, bearer(w.memberA), h)
@@ -576,7 +549,6 @@ func TestManagedOnlyCapabilities(t *testing.T) {
 		}
 	}
 
-	// Relaxing the policy also resynchronizes the running instance without a removal audit.
 	pushes = f.rt.pushes.Load()
 	expect(t, updatePolicy(true), http.StatusOK, "")
 	eventually(t, "personal capabilities allowed again", func() bool {
@@ -615,8 +587,6 @@ func TestManagedOnlyCapabilitiesAtStartup(t *testing.T) {
 	})
 }
 
-// TestCapabilityEgress（M1b 任务 S3）：启用远程 MCP 或发布需要远程域名的插件时，平台列出未放行的域名；管理员确认后才加入
-// 出站白名单（租户公用 → 租户级规则；项目管理员确认项目自用 MCP → 放行申请，租户管理员审批后生效）。
 func TestCapabilityEgress(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -639,7 +609,6 @@ func TestCapabilityEgress(t *testing.T) {
 		return out
 	}
 
-	// 租户公用的远程 MCP：新建时提示未放行的域名；成员不能查看或确认。
 	r := c.do(http.MethodPost, "/mcp-servers", remote("tenant", "", "jira", "https://mcp.acme.example/jira"), bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	jira := r.str("id")
@@ -655,7 +624,6 @@ func TestCapabilityEgress(t *testing.T) {
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodGet, "/mcp-servers/"+jira+"/egress", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 确认后加入租户级规则（来源 capability）；规则下发到节点由出站测试覆盖。
 	r = c.do(http.MethodPost, "/mcp-servers/"+jira+"/egress:allow", map[string]any{}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if st := r.body["items"].([]any)[0].(map[string]any); st["status"] != "allowed" {
@@ -675,21 +643,18 @@ func TestCapabilityEgress(t *testing.T) {
 	if r = c.do(http.MethodGet, "/mcp-servers/"+jira, nil, bearer(w.adminA), h); len(r.body["uncovered_domains"].([]any)) != 0 {
 		t.Fatalf("no uncovered domains after allow: %v", r.body)
 	}
-	// 再次确认不会重复添加规则。
 	before := len(rules.body["items"].([]any))
 	expect(t, c.do(http.MethodPost, "/mcp-servers/"+jira+"/egress:allow", map[string]any{}, bearer(w.adminA), h), http.StatusOK, "")
 	if after := len(c.do(http.MethodGet, "/egress-rules", nil, bearer(w.adminA), h).body["items"].([]any)); after != before {
 		t.Fatalf("rules duplicated: %d → %d", before, after)
 	}
 
-	// 预设已覆盖的域名不需要确认。
 	r = c.do(http.MethodPost, "/mcp-servers", remote("tenant", "", "gh", "https://github.com/mcp"), bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	if d := r.body["uncovered_domains"].([]any); len(d) != 0 {
 		t.Fatalf("preset domains are already allowed: %v", d)
 	}
 
-	// 拒绝规则优先：确认后仍为 denied，不添加规则。
 	expect(t, c.do(http.MethodPost, "/egress-rules", map[string]any{"domain": "blocked.example.org", "action": "deny"}, bearer(w.adminA), h), http.StatusCreated, "")
 	blocked := c.do(http.MethodPost, "/mcp-servers", remote("tenant", "", "blocked", "https://blocked.example.org"), bearer(w.adminA), h).str("id")
 	r = c.do(http.MethodPost, "/mcp-servers/"+blocked+"/egress:allow", map[string]any{}, bearer(w.adminA), h)
@@ -698,7 +663,6 @@ func TestCapabilityEgress(t *testing.T) {
 		t.Fatalf("deny rule wins: %v", st)
 	}
 
-	// 项目自用 MCP：项目管理员确认 → 放行申请（pending）；租户管理员批准后 allowed。
 	r = c.do(http.MethodPost, "/mcp-servers", remote("project", w.p2, "wiki", "https://wiki.p2.example:8443/mcp"), bearer(w.memberA), h)
 	expect(t, r, http.StatusCreated, "")
 	wiki := r.str("id")
@@ -713,7 +677,6 @@ func TestCapabilityEgress(t *testing.T) {
 		t.Fatalf("after approval: %v", st)
 	}
 
-	// 插件：上传后提示未放行的域名；发布时一并确认（只能是插件需要的域名）。
 	plugin := c.do(http.MethodPost, "/agent-plugins", map[string]any{"name": "sec", "agent": "claude-code"}, bearer(w.adminA), h).str("id")
 	r = c.upload("/agent-plugins/"+plugin+"/versions", zipOf(t, map[string]string{
 		".claude-plugin/plugin.json": `{"name":"sec","version":"1.0.0"}`,
@@ -737,7 +700,6 @@ func TestCapabilityEgress(t *testing.T) {
 	if st := egress(w.adminA, "/agent-plugins/"+plugin+"/egress")["scanner.example.com"]; st["status"] != "allowed" {
 		t.Fatalf("plugin domain allowed on approval: %v", st)
 	}
-	// 自动放行失败必须回滚版本发布；元数据主机名永远不能加入白名单。
 	r = c.upload("/agent-plugins/"+plugin+"/versions", zipOf(t, map[string]string{
 		".claude-plugin/plugin.json": `{"name":"sec","version":"2.0.0"}`,
 		".mcp.json":                  `{"mcpServers":{"metadata":{"type":"http","url":"http://metadata.google.internal/"}}}`,

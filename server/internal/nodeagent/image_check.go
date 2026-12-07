@@ -15,13 +15,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/imagebuild"
 )
 
-// 产物的结构检查与规范化（CI4，plan-custom-images.md 2.3），在 Node Agent 进程内执行（受信）。规则在 domain，实现与 K8s
-// 构建机共用 internal/imagebuild；这里只负责打开本机缓存的基础镜像，并把基础镜像的路径索引按 digest 缓存。
-
-// imageRejected 是结构检查不通过（含第一处违规）。
 type imageRejected = imagebuild.ImageRejected
 
-// checkResult 是结构检查与规范化的结果。
 type checkResult struct {
 	img      v1.Image
 	stripped []string
@@ -39,7 +34,6 @@ func (r *buildRunner) baseImageOf(base baseImage) (v1.Image, error) {
 	return idx.Image(h)
 }
 
-// baseIndex 返回基础镜像中与检查有关的路径，缓存在 <base>/<hex>.index.json（只读平台内容）。
 func (r *buildRunner) baseIndex(ctx context.Context, base baseImage, img v1.Image) (domain.ImageBaseIndex, error) {
 	cache := base.dir + ".index.json"
 	if raw, err := os.ReadFile(cache); err == nil { //nolint:gosec // Node Agent 状态目录
@@ -58,7 +52,6 @@ func (r *buildRunner) baseIndex(ctx context.Context, base baseImage, img v1.Imag
 	return idx, nil
 }
 
-// checkImage 对产物执行 plan 2.3 的检查并规范化新增层（imagebuild.CheckImage）。
 func (r *buildRunner) checkImage(ctx context.Context, base baseImage, built v1.Image, first int, workDir string, log io.Writer) (checkResult, error) {
 	baseImg, err := r.baseImageOf(base)
 	if err != nil {

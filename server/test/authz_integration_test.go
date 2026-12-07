@@ -1,7 +1,5 @@
 //go:build integration
 
-// 授权与审计的端到端集成测试（M1a 任务 A4、A9）：租户解析（ID / slug / 头 / 路径）、
-// 四种角色在租户与项目接口上的成功 / 无权限（403）/ 跨租户（404）三类结果，以及写操作的审计。
 package test
 
 import (
@@ -14,14 +12,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// world 是两个租户的测试数据。
 type world struct {
 	tenantA, tenantB, slugA, slugB string
-	// 租户 A 中的项目：成员是 p1 的项目成员、p2 的项目管理员，不在 p3 中。
-	p1, p2, p3 string
-	// 租户 B 中的项目。
-	pB string
-	// 各角色的 Access Token。
+	// 租户 A 项目：memberA 在 p1 为成员、p2 为管理员、不在 p3。
+	p1, p2, p3                                string
+	pB                                        string
 	super, adminA, memberA, auditorA, memberB string
 }
 
@@ -100,7 +95,6 @@ func TestTenantResolution(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
 
-	// 路径参数可以是 ID 或 slug。
 	for _, ref := range []string{w.tenantA, w.slugA} {
 		r := c.do(http.MethodGet, "/tenants/"+ref, nil, bearer(w.memberA))
 		expect(t, r, http.StatusOK, "")
@@ -108,20 +102,15 @@ func TestTenantResolution(t *testing.T) {
 			t.Fatalf("tenant %s: %v", ref, r.body)
 		}
 	}
-	// 请求头同样接受 ID 或 slug。
 	for _, ref := range []string{w.tenantA, w.slugA} {
 		expect(t, c.do(http.MethodGet, "/projects", nil, bearer(w.memberA), tenantHeader(ref)), http.StatusOK, "")
 	}
-	// 缺少请求头。
 	expect(t, c.do(http.MethodGet, "/projects", nil, bearer(w.memberA)), http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 跨租户、不存在的租户：一律 404，不泄露租户是否存在。
 	for _, ref := range []string{w.tenantB, w.slugB, ids.New(ids.Tenant), "no-such-tenant"} {
 		expect(t, c.do(http.MethodGet, "/tenants/"+ref, nil, bearer(w.memberA)), http.StatusNotFound, "NOT_FOUND")
 		expect(t, c.do(http.MethodGet, "/projects", nil, bearer(w.memberA), tenantHeader(ref)), http.StatusNotFound, "NOT_FOUND")
 	}
-	// 超级管理员不是成员也能进入任一租户。
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugB, nil, bearer(w.super)), http.StatusOK, "")
-	// 未认证。
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA, nil), http.StatusUnauthorized, "UNAUTHENTICATED")
 }
 
@@ -136,13 +125,11 @@ func TestSuspendedTenant(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.adminA)), http.StatusForbidden, "TENANT_SUSPENDED")
 	expect(t, c.do(http.MethodGet, "/projects", nil, bearer(w.memberA), tenantHeader(w.slugA)), http.StatusForbidden, "TENANT_SUSPENDED")
-	// 超级管理员仍可进入，以便恢复或排查。
 	r := c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if r.str("status") != "suspended" {
 		t.Fatalf("status: %v", r.body)
 	}
-	// 非成员访问停用租户仍是 404，不暴露停用状态。
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.memberB)), http.StatusNotFound, "NOT_FOUND")
 }
 
@@ -153,13 +140,11 @@ func TestTenantEndpointsAuthorization(t *testing.T) {
 		return c.do(http.MethodPatch, "/tenants/"+ref, body, bearer(token))
 	}
 
-	// getTenant：所有租户角色可读；跨租户 404。
 	for _, tok := range []string{w.super, w.adminA, w.memberA, w.auditorA} {
 		expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(tok)), http.StatusOK, "")
 	}
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.memberB)), http.StatusNotFound, "NOT_FOUND")
 
-	// updateTenant：成功 / 无权限 / 跨租户 / 参数错误。
 	r := patch(w.adminA, w.slugA, map[string]any{"name": "  Acme Inc.  ", "default_locale": "en-US", "default_timezone": "Europe/Berlin"})
 	expect(t, r, http.StatusOK, "")
 	if r.str("name") != "Acme Inc." || r.str("default_locale") != "en-US" || r.str("default_timezone") != "Europe/Berlin" {
@@ -173,7 +158,6 @@ func TestTenantEndpointsAuthorization(t *testing.T) {
 	expect(t, patch(w.adminA, w.slugA, map[string]any{"name": "   "}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, patch(w.adminA, w.slugA, map[string]any{"default_locale": "fr-FR"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 审计：成功记录带租户与角色；超级管理员记为 super_admin；失败（含跨租户）由中间件补记。
 	type row struct{ tenantID, actorRole, result, code string }
 	rows := auditRows(t, "updateTenant", w.tenantA, w.slugA)
 	want := []row{
@@ -219,7 +203,6 @@ func TestProjectEndpointsAuthorization(t *testing.T) {
 		return out
 	}
 
-	// listProjects：租户管理员与超级管理员看到全部，成员只看到所属项目，审计员不属于任何项目。
 	if got := list(w.adminA); len(got) != 3 {
 		t.Fatalf("tenant admin sees %v", got)
 	}
@@ -233,7 +216,6 @@ func TestProjectEndpointsAuthorization(t *testing.T) {
 		t.Fatalf("auditor sees %v", got)
 	}
 
-	// my_role：调用者在各项目中的角色；租户管理员不是项目成员时缺省。
 	roles := func(token string) map[string]any {
 		r := c.do(http.MethodGet, "/projects", nil, bearer(token), tenantHeader(w.slugA))
 		expect(t, r, http.StatusOK, "")
@@ -256,14 +238,12 @@ func TestProjectEndpointsAuthorization(t *testing.T) {
 		t.Fatalf("get my_role: %v", r.body)
 	}
 
-	// getProject：成功 / 不可见 404 / 跨租户 404（经租户 A 的头访问租户 B 的项目，或以 B 的成员访问 A）。
 	expect(t, get(w.memberA, w.p1), http.StatusOK, "")
 	expect(t, get(w.adminA, w.p3), http.StatusOK, "")
 	expect(t, get(w.memberA, w.p3), http.StatusNotFound, "NOT_FOUND")
 	expect(t, get(w.adminA, w.pB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, get(w.memberB, w.p1), http.StatusNotFound, "NOT_FOUND")
 
-	// updateProject：项目管理员可改；项目成员 403；不可见 404；跨租户 404。
 	r := patch(w.memberA, w.p2, map[string]any{"description": "frontend"})
 	expect(t, r, http.StatusOK, "")
 	if r.str("description") != "frontend" || r.str("name") != "p2" {
@@ -274,7 +254,6 @@ func TestProjectEndpointsAuthorization(t *testing.T) {
 	expect(t, patch(w.memberA, w.p3, map[string]any{"name": "x"}), http.StatusNotFound, "NOT_FOUND")
 	expect(t, patch(w.adminA, w.pB, map[string]any{"name": "x"}), http.StatusNotFound, "NOT_FOUND")
 	expect(t, patch(w.memberB, w.p2, map[string]any{"name": "x"}), http.StatusNotFound, "NOT_FOUND")
-	// 租户 B 中的项目内容未被修改。
 	pb := c.do(http.MethodGet, "/projects/"+w.pB, nil, bearer(w.memberB), tenantHeader(w.slugB))
 	expect(t, pb, http.StatusOK, "")
 	if pb.str("name") != "pb" {
@@ -308,7 +287,6 @@ func TestProjectPagination(t *testing.T) {
 			break
 		}
 	}
-	// 测试数据在同一事务中写入，created_at 相同，分页依赖 id 作为第二排序键。
 	if !sameSet(seen, w.p1, w.p2, w.p3) {
 		t.Fatalf("paged projects: %v", seen)
 	}
@@ -320,7 +298,6 @@ type auditRow struct {
 	tenantID, actorRole, result, code, requestedTenant string
 }
 
-// auditRows 返回资源的某个动作的审计记录（按时间顺序）。
 func auditRows(t *testing.T, action, resourceID, altResourceID string) []auditRow {
 	t.Helper()
 	ctx := context.Background()
@@ -352,7 +329,6 @@ func auditRows(t *testing.T, action, resourceID, altResourceID string) []auditRo
 	return out
 }
 
-// sameSet 判断 got 与 want 元素相同且无重复（不计顺序）。
 func sameSet(got []string, want ...string) bool {
 	if len(got) != len(want) {
 		return false

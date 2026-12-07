@@ -23,27 +23,20 @@ import (
 
 const runtimeRolloutBatch = 200
 
-// RuntimeRolloutService manages platform Runtime releases and their periodic reconciliation.
 type RuntimeRolloutService struct {
-	store    Store
-	queue    *lifecycle.Queue
-	notifier *notify.Notifier
-	audit    *audit.Recorder
-	logger   *slog.Logger
-	// buildEnabled 与 enqueueBuild 由 SetImageBuilds 注入（构建服务开启时）：使用自定义镜像的实例在目标版本上没有构建时
-	// 排队构建（CI5）。
+	store        Store
+	queue        *lifecycle.Queue
+	notifier     *notify.Notifier
+	audit        *audit.Recorder
+	logger       *slog.Logger
 	buildEnabled bool
 	enqueueBuild func(context.Context) error
-	// activity 读取实例内活跃度（SetActivity 注入）：when_idle 的平台重启前检查，未注入或读取失败按仍在使用处理（第 329 项）。
-	activity ActivityReader
+	activity     ActivityReader
 }
 
-// SetActivity 注入实例内活跃度的来源（生命周期控制器）。
 func (s *RuntimeRolloutService) SetActivity(a ActivityReader) { s.activity = a }
 
-// inUse 在事务外（网络调用不持有行锁）判断候选实例是否不能被空闲重启：按记录不是空闲候选（lifecycle.IdleCandidate），或实例内仍有
-// 进行中的回合、待处理的权限确认、终端前台进程、打开的 IDE；读取失败、未知或没有活跃度来源都按仍在使用处理（与 idle_restart、空闲
-// 休眠相同，D-030，第 329 项）。
+// 须在事务外调用（含网络 I/O，避免持行锁）；读取失败、未知或无活跃度来源均按仍在使用处理。
 func (s *RuntimeRolloutService) inUse(ctx context.Context, inst sqlc.AgentInstance, now time.Time) bool {
 	if !lifecycle.IdleCandidate(inst, now) {
 		return true
@@ -55,23 +48,19 @@ func (s *RuntimeRolloutService) inUse(ctx context.Context, inst sqlc.AgentInstan
 	return lifecycle.ActivityInUse(a, err)
 }
 
-// SetImageBuilds 开启系统触发的自定义镜像构建（Runtime 发布后的自动重建、发布计划与拉黑升级时按需构建）。
 func (s *RuntimeRolloutService) SetImageBuilds(enabled bool, enqueue func(context.Context) error) {
 	s.buildEnabled, s.enqueueBuild = enabled, enqueue
 }
 
-// NewRuntimeRolloutService creates the rollout service; no provider-specific upgrade path is needed.
 func NewRuntimeRolloutService(s Store, q *lifecycle.Queue, n *notify.Notifier, rec *audit.Recorder, logger *slog.Logger) *RuntimeRolloutService {
 	return &RuntimeRolloutService{store: s, queue: q, notifier: n, audit: rec, logger: logger}
 }
 
-// RuntimeRolloutPage is an ID-cursor page of releases.
 type RuntimeRolloutPage struct {
 	Items         []RuntimeRolloutView
 	NextPageToken string
 }
 
-// CreateRuntimeRolloutInput controls a release; nil percentages use their defaults.
 type CreateRuntimeRolloutInput struct {
 	Force                                  bool
 	Reason                                 string
@@ -84,7 +73,6 @@ func (s *RuntimeRolloutService) platform(ctx context.Context, fn func(*sqlc.Quer
 	return p.platform(ctx, authz.PlatformManageCatalog, fn)
 }
 
-// Create atomically creates the only open rollout and switches the platform default.
 func (s *RuntimeRolloutService) Create(ctx context.Context, in CreateRuntimeRolloutInput) (RuntimeRolloutView, error) {
 	var out RuntimeRolloutView
 	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
@@ -142,7 +130,6 @@ func (s *RuntimeRolloutService) Create(ctx context.Context, in CreateRuntimeRoll
 	return out, err
 }
 
-// Get returns a platform release and audits its cross-tenant progress read.
 func (s *RuntimeRolloutService) Get(ctx context.Context, id string) (RuntimeRolloutView, error) {
 	var out RuntimeRolloutView
 	err := s.platform(ctx, func(q *sqlc.Queries, _ string) error {
@@ -161,7 +148,6 @@ func (s *RuntimeRolloutService) Get(ctx context.Context, id string) (RuntimeRoll
 	return out, err
 }
 
-// List returns releases with cursor pagination and cross-tenant progress.
 func (s *RuntimeRolloutService) List(ctx context.Context, pageSize int, token string) (RuntimeRolloutPage, error) {
 	out := RuntimeRolloutPage{Items: []RuntimeRolloutView{}}
 	err := s.platform(ctx, func(q *sqlc.Queries, _ string) error {
@@ -194,7 +180,6 @@ func (s *RuntimeRolloutService) List(ctx context.Context, pageSize int, token st
 	return out, err
 }
 
-// Change serializes pause/resume/cancel/promote with the sweeper on the rollout row.
 func (s *RuntimeRolloutService) Change(ctx context.Context, id, action string, percent int) (RuntimeRolloutView, error) {
 	var out RuntimeRolloutView
 	err := s.platform(ctx, func(q *sqlc.Queries, _ string) error {
@@ -289,7 +274,6 @@ func (s *RuntimeRolloutService) record(ctx context.Context, q *sqlc.Queries, r s
 	return s.audit.Record(ctx, q, entry)
 }
 
-// Sweep reconciles blocked runtimes independently, then advances the open rollout.
 func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error {
 	if err := s.sweepBlocked(ctx, now); err != nil {
 		return err
@@ -297,7 +281,6 @@ func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error 
 	if err := s.notifyFailedAutoBuilds(ctx, now); err != nil {
 		return err
 	}
-	// 修订发布的 when_idle（第 78 项）与发布计划共用空闲判断与重启路径。
 	if err := s.sweepWhenIdleImages(ctx, now); err != nil {
 		return err
 	}
@@ -398,7 +381,6 @@ func (s *RuntimeRolloutService) refresh(ctx context.Context, id string, now time
 	})
 }
 
-// advance 推进一个候选实例；mayRestart 为假（on_next_start）时不会重启，不读取实例内活跃度。
 func (s *RuntimeRolloutService) advance(ctx context.Context, rolloutID string, mayRestart bool, candidate sqlc.AgentInstance, now time.Time) error {
 	inUse := true
 	if mayRestart {
@@ -431,7 +413,7 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rolloutID string, m
 			return nil
 		}
 		if !inst.PendingRuntimeVersionID.Valid && inst.CustomImageID.Valid {
-			// 自定义镜像在目标版本上还没有可用构建：记为 waiting_image 并按需排队构建，不设置待生效版本；构建成功后继续（CI5）。
+			// 目标版本尚无自定义镜像构建时置为 waiting_image 并排队构建，不提前写待生效版本。
 			ready, err := s.imageReady(ctx, q, inst, r.RuntimeVersionID, false, time.Time{}, now)
 			if err != nil {
 				return err
@@ -495,7 +477,7 @@ func runtimeRolloutEligible(inst sqlc.AgentInstance, target string) bool {
 	return inst.RuntimeVersionID != target && (inst.State == "running" || inst.State == "hibernated" || inst.State == "stopped")
 }
 
-// restartIdle 在 q 的事务中重启空闲的实例；inUse 是事务外读取的实例内活跃度（RuntimeRolloutService.inUse），为真时不重启。
+// inUse 须在事务外预先读取，避免事务内网络调用持锁。
 func (s *RuntimeRolloutService) restartIdle(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, inUse bool, now time.Time) (*sqlc.Operation, error) {
 	if inUse {
 		return nil, nil

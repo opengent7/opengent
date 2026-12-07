@@ -26,20 +26,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-// SandboxDriver 是沙箱平台驱动在目标管理中需要的能力（M2 U5；M7-1）：驱动的默认能力，以及用目标的 Endpoint、选项与
-// 平台账号的 API Key 校验连通性、授权与账号条件。只有通过 Provider 一致性测试的驱动才注册（需求文档 §8.8.3 第 8 点）。
-// 驱动可以另外实现 sandbox.Limits（单实例资源上限）。
 type SandboxDriver interface {
 	Capabilities() provider.Capabilities
 	Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck
 }
 
-// SetSandboxDrivers 注册可用的沙箱平台驱动（应用组装时注入；键为驱动名）。
 func (s *TargetService) SetSandboxDrivers(drivers map[string]SandboxDriver) {
 	s.sandboxDrivers = drivers
 }
 
-// SandboxTargetView 是沙箱目标的配置摘要（不含 API Key，只有末 4 位）。SandboxURL 为空表示驱动的默认地址。
+// 严禁含 API Key（仅末 4 位）。
 type SandboxTargetView struct {
 	Driver                 string
 	Hosting                string
@@ -55,31 +51,20 @@ type SandboxTargetView struct {
 	PlatformEntryMigration string
 	RunningInstances       int64
 	Check                  *provider.SandboxCheck
-	// Templates 是目标上的模板构建记录（需要模板的驱动，M2 U7）。
-	Templates []SandboxTemplateView
-	// RelayAvailable 表示部署配置了公网中继地址，目标可以选择 platform_entry=relay（D-080）。
-	RelayAvailable bool
-	// InstancesOnOtherEntry 是仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）。
-	InstancesOnOtherEntry int64
-	// PlatformEntryEditable / RelaySelectable 是当前调用者能否修改入口、能否选择中继（中继设置 platform_entry_chooser）。
-	PlatformEntryEditable bool
-	RelaySelectable       bool
-	// Options 是按驱动校验的非机密选项（M7-1）。
-	Options map[string]string
-	// Capabilities 是目标的能力（sandbox.CapabilitiesFor；驱动未注册时为沙箱家族的默认能力）。
-	Capabilities provider.Capabilities
-	// Limits 是目标上单个实例的资源上限（驱动声明与最近一次校验读到的账号上限中较严者；0 为不限）。
-	Limits provider.ResourceLimits
-	// EgressModes 是驱动支持的出站方式（M7-6）；EgressPending 是原生出站策略未能下发的运行中实例数。
-	EgressModes   []string
-	EgressPending int64
-	// Settings 是目标创建后可以修改的设置（D-083，已补齐默认值）。
-	Settings domain.SandboxTargetSettings
-	// DriverOffered 为 false 表示超级管理员已不再提供该驱动（第 119 / 126 项）：不能再用它新建目标，这个目标照常工作。
-	DriverOffered bool
+	Templates              []SandboxTemplateView
+	RelayAvailable         bool
+	InstancesOnOtherEntry  int64
+	PlatformEntryEditable  bool
+	RelaySelectable        bool
+	Options                map[string]string
+	Capabilities           provider.Capabilities
+	Limits                 provider.ResourceLimits
+	EgressModes            []string
+	EgressPending          int64
+	Settings               domain.SandboxTargetSettings
+	DriverOffered          bool
 }
 
-// SandboxDriverView 是可用的驱动、当前租户可用的托管方式，以及驱动的默认能力与声明的资源上限（接入向导据此标注）。
 type SandboxDriverView struct {
 	Driver       string
 	Hosting      []string
@@ -88,13 +73,10 @@ type SandboxDriverView struct {
 	EgressModes  []string
 }
 
-// unregisteredDriver 代替未注册驱动计算能力（例如驱动被下线后的旧目标）：只有沙箱家族的默认能力。
 type unregisteredDriver struct{ sandbox.Driver }
 
-// Capabilities 不声明驱动特有能力，由调用方补齐沙箱家族的默认能力。
 func (unregisteredDriver) Capabilities() provider.Capabilities { return provider.Capabilities{} }
 
-// sandboxDriverFor 返回目标驱动在 sandbox 包中的形态，用于计算能力与上限。
 func (s *TargetService) sandboxDriverFor(driver string) sandbox.Driver {
 	if d, ok := s.sandboxDrivers[driver].(sandbox.Driver); ok {
 		return d
@@ -105,25 +87,20 @@ func (s *TargetService) sandboxDriverFor(driver string) sandbox.Driver {
 	return unregisteredDriver{}
 }
 
-// capsOnly 让只实现 SandboxDriver 的驱动（测试替身）参与能力计算；资源上限按 sandbox.Limits 判断。
 type capsOnly struct{ SandboxDriver }
 
-// Ensure 拒绝实例操作，因为此包装仅供目标能力计算使用。
 func (c capsOnly) Ensure(context.Context, sandbox.Target, provider.EnsureRequest) error {
 	return errors.ErrUnsupported
 }
 
-// Stop 拒绝实例操作，因为此包装仅供目标能力计算使用。
 func (c capsOnly) Stop(context.Context, sandbox.Target, provider.StopRequest) error {
 	return errors.ErrUnsupported
 }
 
-// Delete 拒绝实例操作，因为此包装仅供目标能力计算使用。
 func (c capsOnly) Delete(context.Context, sandbox.Target, provider.DeleteRequest) error {
 	return errors.ErrUnsupported
 }
 
-// Limits 转发到被包装驱动的 sandbox.Limits（没有时不限）。
 func (c capsOnly) Limits(t sandbox.Target) provider.ResourceLimits {
 	if l, ok := c.SandboxDriver.(sandbox.Limits); ok {
 		return l.Limits(t)
@@ -131,9 +108,6 @@ func (c capsOnly) Limits(t sandbox.Target) provider.ResourceLimits {
 	return provider.ResourceLimits{}
 }
 
-// SandboxCapabilities 返回沙箱目标的能力（sandbox.CapabilitiesFor；驱动未注册时为沙箱家族的默认能力）。q 在调用方的租户
-// 作用域中；目标不是本租户的沙箱目标时 ok 为 false（资源池目标只有 Docker 与 K8s，也读不到）。供实例服务判断自定义镜像
-// （M7-8）与实例响应的唤醒方式（sandbox.wake）。
 func (s *TargetService) SandboxCapabilities(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (caps provider.Capabilities, ok bool, err error) {
 	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: tenantID, TargetID: targetID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -145,8 +119,6 @@ func (s *TargetService) SandboxCapabilities(ctx context.Context, q *sqlc.Queries
 	return sandbox.CapabilitiesFor(s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")), true, nil
 }
 
-// SandboxWakeKind 返回沙箱目标已核实的唤醒方式（domain.WakeKind，6.13 W2）：驱动已注册时按目标能力计算；驱动未注册
-// 或目标不是本租户的沙箱目标时返回空串（不能确认唤醒方式，唤醒耗时估计跳过）。
 func (s *TargetService) SandboxWakeKind(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error) {
 	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: tenantID, TargetID: targetID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -161,7 +133,6 @@ func (s *TargetService) SandboxWakeKind(ctx context.Context, q *sqlc.Queries, te
 	return domain.WakeKind(sandbox.CapabilitiesFor(s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, ""))), nil
 }
 
-// sandboxConfigTarget 把目标配置转换为驱动使用的 sandbox.Target（apiKey 可为空：只计算能力与上限时不需要）。
 func sandboxConfigTarget(cfg sqlc.TargetSandboxConfig, apiKey string) sandbox.Target {
 	return sandbox.Target{
 		ID: cfg.TargetID, TenantID: cfg.TenantID, Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint, APIKey: apiKey,
@@ -170,14 +141,12 @@ func sandboxConfigTarget(cfg sqlc.TargetSandboxConfig, apiKey string) sandbox.Ta
 	}
 }
 
-// sandboxOptions 解码保存的选项（无法解码时视为没有选项：写入前已按驱动校验）。
 func sandboxOptions(raw []byte) map[string]string {
 	opts := map[string]string{}
 	_ = json.Unmarshal(raw, &opts)
 	return opts
 }
 
-// checkedLimits 返回最近一次校验从平台账号读到的资源上限（没有时为 nil）。
 func checkedLimits(raw []byte) *provider.ResourceLimits {
 	var c provider.SandboxCheck
 	if json.Unmarshal(raw, &c) != nil {
@@ -186,7 +155,6 @@ func checkedLimits(raw []byte) *provider.ResourceLimits {
 	return c.Limits
 }
 
-// SandboxCredentialView 是沙箱平台凭据摘要。
 type SandboxCredentialView struct {
 	KeyLast4  string
 	Check     provider.SandboxCheck
@@ -197,8 +165,6 @@ func sandboxCredentialPurpose(tenantID, targetID string) string {
 	return "target_sandbox_credential:" + tenantID + ":" + targetID
 }
 
-// ListSandboxDrivers 返回已注册且平台提供的驱动（超级管理员隐藏的驱动不列出，第 119 / 126 项）；套餐未开放 SaaS 时不列出
-// saas 托管方式（租户管理员）。
 func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriverView, error) {
 	var out []SandboxDriverView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
@@ -235,7 +201,6 @@ func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriver
 	return out, err
 }
 
-// createSandboxConfig 在创建目标的事务中保存沙箱配置：驱动必须已注册；SaaS 托管需要套餐开放（§8.8.4）。
 func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries, sc tenantScope, targetID string, in domain.SandboxTarget) error {
 	if err := checkDriverOffered(ctx, q, in.Driver); err != nil {
 		return err
@@ -282,7 +247,6 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 		}
 	}
 	if !in.Settings.Empty() {
-		// 新目标还没有凭据（healthy 为 false），只保存设置。
 		body, err := json.Marshal(in.ResolvedSettings())
 		if err != nil {
 			return err
@@ -293,16 +257,13 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 	return nil
 }
 
-// SetSessionRestartWindow 设置计划内重启的窗口（部署配置 sandbox.session_restart_window，M7-5）：e2b 目标的 session_cap
-// 非 0 时必须长于它，否则实例每次运行一开始就进入重启窗口。未设置时只做 domain 的格式校验。
+// e2b 的非零 session_cap 必须长于该窗口，否则实例启动即进入重启窗口。
 func (s *TargetService) SetSessionRestartWindow(d time.Duration) { s.sessionWindow = d }
 
-// validateSandboxInput 校验沙箱目标配置并确认驱动可用。
 func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
 	return s.validateSandboxConfig(in, true)
 }
 
-// validateSandboxConfig 校验沙箱目标配置；requireDriver 为 true 时要求驱动已在当前部署注册。
 func (s *TargetService) validateSandboxConfig(in *domain.SandboxTarget, requireDriver bool) error {
 	if in == nil {
 		return invalidArgument("sandbox", errors.New("sandbox configuration is required for sandbox targets"))
@@ -345,7 +306,6 @@ func (s *TargetService) validateSandboxConfig(in *domain.SandboxTarget, requireD
 	return nil
 }
 
-// SandboxTargetUpdate 是沙箱目标配置的部分修改；nil 字段表示保持不变。
 type SandboxTargetUpdate struct {
 	Driver                    *string
 	Hosting                   *string
@@ -356,8 +316,7 @@ type SandboxTargetUpdate struct {
 	DataProcessor             *string
 	MaxConcurrency            *int32
 	AcknowledgeDataProcessing bool
-	// Options 非 nil 时替换驱动选项（空 map 表示清空）；nil 表示保持不变（切换驱动时若省略则重置为空）。
-	Options map[string]string
+	Options                   map[string]string
 }
 
 func addressingOptionsChanged(prev, next map[string]string) bool {
@@ -369,8 +328,6 @@ func addressingOptionsChanged(prev, next map[string]string) bool {
 	return false
 }
 
-// updateSandboxConfig 在修改目标的事务中更新沙箱目标配置（租户管理员）。修改驱动、托管方式或寻址选项要求目标上没有未清除的
-// 实例；修改连接相关字段且已保存 API Key 时用已保存的 Key 重新校验并更新目标健康状态。
 func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries, sc tenantScope, t sqlc.ExecutionTarget,
 	in SandboxTargetUpdate, changed map[string]any,
 ) (bool, error) {
@@ -576,7 +533,6 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 	return prepareTemplate, nil
 }
 
-// fillSandbox 为沙箱目标加载配置、并发占用与状态（没有节点，按凭据健康判断）。
 func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *TargetView) error {
 	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: v.row.TenantID, TargetID: v.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -635,7 +591,6 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	return nil
 }
 
-// sandboxTarget 读取沙箱目标的配置（目标不存在为 404，不是沙箱目标为 INVALID_STATE）。
 func sandboxTarget(ctx context.Context, q *sqlc.Queries, tenantID, targetID string, lock bool) (sqlc.TargetSandboxConfig, error) {
 	t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -665,13 +620,11 @@ func (s *TargetService) checkSandbox(ctx context.Context, cfg sqlc.TargetSandbox
 	defer cancel()
 	res := d.Check(cctx, sandboxConfigTarget(cfg, apiKey))
 	res.CheckedAt = s.clock.Now()
-	// 驱动报告的提示（例如 Daytona 读不到组织的网络分级）在前，入口提示在后。
 	res.Warnings = append(res.Warnings, s.entryWarnings(ctx, cfg)...)
 	return res
 }
 
-// SetSandboxCredential 保存（或更换）沙箱平台的 API Key 并立即校验（租户管理员）。首次保存时校验未通过也保存；
-// 更换健康的 Key 时新 Key 必须通过校验（与 K8s 凭据的在线轮换一致）。
+// 首次保存校验失败仍允许落库；替换健康 Key 时新 Key 须先通过校验。
 func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiKey string) (*SandboxCredentialView, error) {
 	if s.box == nil || !s.box.Configured() {
 		return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
@@ -719,7 +672,6 @@ func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiK
 	return out, err
 }
 
-// GetSandboxCredential 返回凭据摘要（租户管理员）。
 func (s *TargetService) GetSandboxCredential(ctx context.Context, targetID string) (*SandboxCredentialView, error) {
 	var out *SandboxCredentialView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
@@ -738,7 +690,6 @@ func (s *TargetService) GetSandboxCredential(ctx context.Context, targetID strin
 	return out, err
 }
 
-// VerifySandboxCredential 用已保存的 API Key 重新校验（租户管理员）。
 func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID string) (*SandboxCredentialView, error) {
 	var out *SandboxCredentialView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
@@ -776,11 +727,8 @@ func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID st
 	return out, err
 }
 
-// sandboxPrepareTimeout 是预先构建模板的上限（首次拉取 Runtime 镜像并转换为模板较慢）。
 const sandboxPrepareTimeout = 30 * time.Minute
 
-// prepareSandboxTemplate 在凭据校验通过后，后台为默认 Runtime 版本 × 租户默认规格构建模板（需要模板的驱动，M2 U7；
-// 计划第六节第 8 项）。已就绪时驱动直接返回；失败只记录，实例首次启动时会再次构建。
 func (s *TargetService) prepareSandboxTemplate(ctx context.Context, targetID string) {
 	sc, ok := tenant.FromContext(ctx)
 	if !ok {
@@ -796,7 +744,6 @@ func (s *TargetService) prepareSandboxTemplate(ctx context.Context, targetID str
 	}()
 }
 
-// PrepareSandboxTemplate 为默认 Runtime 版本 × 租户默认规格构建模板（驱动不需要模板时什么也不做）。同步执行。
 func (s *TargetService) PrepareSandboxTemplate(ctx context.Context, tenantID, targetID string) error {
 	t, err := s.SandboxTarget(ctx, tenantID, targetID)
 	if err != nil {
@@ -829,7 +776,6 @@ func (s *TargetService) PrepareSandboxTemplate(ctx context.Context, tenantID, ta
 	return p.Prepare(ctx, t, image, res)
 }
 
-// RecordSandboxTemplate 实现 sandbox.TemplateRecorder：保存模板的构建状态（平台组件调用）。
 func (s *TargetService) RecordSandboxTemplate(ctx context.Context, t sandbox.Target, tpl sandbox.Template) error {
 	return s.store.WithScope(ctx, store.Scope{TenantID: t.TenantID}, func(q *sqlc.Queries) error {
 		return q.UpsertSandboxTemplate(ctx, sqlc.UpsertSandboxTemplateParams{
@@ -851,7 +797,7 @@ func last4(s string) string {
 	return string(r[max(0, len(r)-4):])
 }
 
-// SandboxTarget 读取沙箱目标的连接配置与解密后的 API Key（平台组件调用：API 型 Provider 每次调用平台前读取，不缓存 Key）。
+// 每次平台调用前实时解密读取 API Key，不缓存明文。
 func (s *TargetService) SandboxTarget(ctx context.Context, tenantID, targetID string) (sandbox.Target, error) {
 	var cfg sqlc.TargetSandboxConfig
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -872,16 +818,10 @@ func (s *TargetService) SandboxTarget(ctx context.Context, tenantID, targetID st
 	return sandboxConfigTarget(cfg, string(key)), nil
 }
 
-// sandboxTemplateCleanupRetry 是删除沙箱平台上的模板失败（或模板仍被使用）后再次尝试的间隔。
 const sandboxTemplateCleanupRetry = 24 * time.Hour
 
-// sandboxTemplateCleanupBatch 是一次清理处理的模板数上限。
 const sandboxTemplateCleanupBatch = 50
 
-// SweepSandboxTemplates 删除自定义镜像的构建被回收（pruned）后仍留在沙箱目标上的模板 / snapshot / 镜像副本（M7-8，
-// plan-custom-images 5.3"E2B 模板随构建回收删除"），由构建产物回收任务在每次回收后调用。驱动实现 sandbox.TemplateRemover
-// 时经平台删除，成功后删除记录并写审计；驱动没有该能力、目标已没有凭据时只删除记录（平台上的副本由租户自行清理）。删除失败
-// 或模板仍被沙箱使用时记录原因（机器详情显示），24 小时后重试。
 func (s *TargetService) SweepSandboxTemplates(ctx context.Context, now time.Time) error {
 	var rows []sqlc.ListPrunedSandboxTemplatesRow
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {

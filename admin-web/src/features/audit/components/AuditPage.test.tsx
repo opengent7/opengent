@@ -100,7 +100,6 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
     const user = userEvent.setup();
     accessRef.current = pureAuditorAccess;
 
-    // 真实路由守卫核验：纯租户审计员无法访问 /capabilities，但可以进入 /audit。
     const capsGuard = CapabilitiesRoute.options.beforeLoad as (args: {
       context: { access: TenantAccess };
     }) => void;
@@ -276,7 +275,6 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
     expect(mcpListSpy).toHaveBeenCalled();
     expect(auditListSpy).toHaveBeenCalledTimes(0);
 
-    // 切回普通审计页签时才触发一次 auditLogs.list。
     await user.click(screen.getByRole("tab", { name: /操作日志|Operation logs/ }));
     await waitFor(() => expect(auditListSpy).toHaveBeenCalledTimes(1));
   });

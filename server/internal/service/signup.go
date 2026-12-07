@@ -29,32 +29,23 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 自助注册（需求文档 §6.8.2，P1；M5 T4）。
 const (
 	signupTokenPrefix = "ogs_"
 	signupTokenTTL    = 24 * time.Hour
 )
 
-// 申请的状态。
 const (
-	// SignupPendingEmail 表示申请仍需通过邮件验证邮箱所有权。
-	SignupPendingEmail = "pending_email"
-	// SignupPendingApproval 表示邮箱已验证，等待超级管理员审批。
+	SignupPendingEmail    = "pending_email"
 	SignupPendingApproval = "pending_approval"
-	// SignupApproved 表示申请已获批准并完成租户创建。
-	SignupApproved = "approved"
-	// SignupRejected 表示超级管理员已拒绝申请。
-	SignupRejected = "rejected"
-	// SignupExpired 表示申请的邮箱验证期限已过。
-	SignupExpired = "expired"
+	SignupApproved        = "approved"
+	SignupRejected        = "rejected"
+	SignupExpired         = "expired"
 )
 
-// SignupLimiter 按键限流（*ratelimit.Memory 满足）。
 type SignupLimiter interface {
 	Allow(key string) (bool, time.Duration)
 }
 
-// SignupService 实现租户自助注册：邮箱验证后按配置立即创建租户，或等待超级管理员审批。
 type SignupService struct {
 	store    Store
 	hasher   PasswordHasher
@@ -67,22 +58,18 @@ type SignupService struct {
 	logger   *slog.Logger
 }
 
-// NewSignupService 创建 SignupService。
 func NewSignupService(s Store, h PasswordHasher, rec *audit.Recorder, c clock.Clock, n *notify.Notifier, limiter SignupLimiter,
 	authSvc *AuthService, cfg config.Signup, logger *slog.Logger,
 ) *SignupService {
 	return &SignupService{store: s, hasher: h, audit: rec, clock: c, notifier: n, limiter: limiter, auth: authSvc, cfg: cfg, logger: logger}
 }
 
-// Mode 返回注册方式（disabled、open、approval）。
 func (s *SignupService) Mode() string { return s.cfg.Mode }
 
-// SignupInput 是注册申请。
 type SignupInput struct {
 	Email, Name, Password, TenantName, TenantSlug, Locale string
 }
 
-// SignupResult 是验证邮箱后的结果：open 模式下租户已创建并登录（Tokens 非 nil），approval 模式下等待审批。
 type SignupResult struct {
 	Status     string
 	TenantSlug string
@@ -93,7 +80,7 @@ func errSignupDisabled() error {
 	return errs.New(errs.CodePermissionDenied, "self-service signup is disabled")
 }
 
-// Request 提交注册申请并发送验证邮件。邮箱已注册时只发送"已有账号"的邮件，响应相同，不暴露注册状态。
+// 邮箱已注册时仅发提醒邮件并返回相同响应，防账号枚举。
 func (s *SignupService) Request(ctx context.Context, in SignupInput) error {
 	if s.cfg.Mode == config.SignupDisabled {
 		return errSignupDisabled()
@@ -167,7 +154,6 @@ func (s *SignupService) Request(ctx context.Context, in SignupInput) error {
 	return nil
 }
 
-// Verify 兑换邮件中的令牌：open 模式立即创建租户并登录，approval 模式转为待审批并通知超级管理员。
 func (s *SignupService) Verify(ctx context.Context, token string) (*SignupResult, error) {
 	if s.cfg.Mode == config.SignupDisabled {
 		return nil, errSignupDisabled()
@@ -229,7 +215,6 @@ func (s *SignupService) Verify(ctx context.Context, token string) (*SignupResult
 	return out, nil
 }
 
-// provision 创建用户、租户、租户管理员身份、默认规格与默认项目。邮箱在申请后被注册时 CONFLICT。
 func (s *SignupService) provision(ctx context.Context, q *sqlc.Queries, r sqlc.SignupRequest, now time.Time, decidedBy string) (sqlc.User, error) {
 	if _, err := q.GetUserByEmail(ctx, r.Email); err == nil {
 		return sqlc.User{}, errs.New(errs.CodeConflict, "an account with this email already exists").WithDetails(map[string]any{"field": "email"})
@@ -277,13 +262,11 @@ func (s *SignupService) provision(ctx context.Context, q *sqlc.Queries, r sqlc.S
 	})
 }
 
-// SignupPage 是一页申请。
 type SignupPage struct {
 	Items         []SignupRequestView
 	NextPageToken string
 }
 
-// List 返回注册申请（超级管理员）。
 func (s *SignupService) List(ctx context.Context, status string, pageSize int, pageToken string) (*SignupPage, error) {
 	if err := s.platform(ctx); err != nil {
 		return nil, err
@@ -319,7 +302,6 @@ func (s *SignupService) List(ctx context.Context, status string, pageSize int, p
 	return page, nil
 }
 
-// Approve 批准待审批的申请并创建租户（超级管理员），邮件通知申请人。
 func (s *SignupService) Approve(ctx context.Context, requestID string) (SignupRequestView, error) {
 	r, err := s.decide(ctx, requestID, true, "")
 	if err != nil {
@@ -328,7 +310,6 @@ func (s *SignupService) Approve(ctx context.Context, requestID string) (SignupRe
 	return newSignupRequestView(r), nil
 }
 
-// Reject 拒绝待审批的申请（超级管理员），邮件通知申请人。
 func (s *SignupService) Reject(ctx context.Context, requestID, reason string) (SignupRequestView, error) {
 	r, err := s.decide(ctx, requestID, false, strings.TrimSpace(reason))
 	if err != nil {
@@ -362,7 +343,6 @@ func (s *SignupService) decide(ctx context.Context, requestID string, approve bo
 			if _, err := s.provision(ctx, q, r, now, id.UserID); err != nil {
 				return err
 			}
-			// 审批本身也以 operationId 记录（与拒绝对称、与失败记录对应）；创建出的租户另有 signupTenant。
 			if err := s.audit.Record(ctx, q, audit.Entry{
 				Action: "approveSignupRequest", ResourceType: "signup_request", ResourceID: r.ID,
 				Params: map[string]any{"slug": r.TenantSlug},

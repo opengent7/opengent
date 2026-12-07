@@ -10,9 +10,9 @@ func TestToInternal(t *testing.T) {
 		{"/instances/{id}:rebuild", "/instances/{id}/_actions/rebuild"},
 		{"/api/v1/instances/ins_01", "/api/v1/instances/ins_01"},
 		{"/api/v1/instances", "/api/v1/instances"},
-		{"/api/v1/files/a:B", "/api/v1/files/a:B"}, // 操作名必须小写
-		{"/api/v1/:start", "/api/v1/:start"},       // 冒号前必须有资源
-		{"/api/v1/x:1start", "/api/v1/x:1start"},   // 操作名必须以字母开头
+		{"/api/v1/files/a:B", "/api/v1/files/a:B"},
+		{"/api/v1/:start", "/api/v1/:start"},
+		{"/api/v1/x:1start", "/api/v1/x:1start"},
 		{"/", "/"},
 	}
 	for _, c := range cases {

@@ -1,12 +1,5 @@
 //go:build integration
 
-// Phase 2 预设模板库与路由组成员实时健康/冷却面板端到端集成测试（D-125）：
-// 覆盖 GET /model-gateway/presets、GET /model-route-groups/{id}/health 与 POST /model-route-groups/{id}:reset-cooldown：
-//   - 真实 PostgreSQL 18 + 控制面 + mTLS Gateway + 真实 `/m/anthropic/v1/messages` 触发 429 冷却与故障切换；
-//   - 验证健康接口返回实时冷却原因/范围/倒计时、沉底标记、测速与衰减用量，且绝不泄露上游错误正文或凭据；
-//   - 验证按账户局部重置冷却与整组重置冷却均生效并写入审计 `resetModelRouteGroupCooldown`；
-//   - 验证越权筛选（路由组外 provider_id/account_id）返回 404、未发布路由组 409、成员/审计员 403、跨租户 404；
-//   - 验证 Gateway 停止后健康接口降级为 `gateway_reachable=false` + `status=unknown`，重置接口返回 503 UNAVAILABLE。
 package test
 
 import (
@@ -67,7 +60,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	c, w := lp.c, lp.w
 	hA, hB := tenantHeader(w.slugA), tenantHeader(w.slugB)
 
-	// 1. 预设模板库：租户管理员 200；成员/审计员 403；跨租户 404。
 	expect(t, c.do(http.MethodGet, "/model-gateway/presets", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/model-gateway/presets", nil, bearer(w.auditorA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/model-gateway/presets", nil, bearer(w.memberB), hA), http.StatusNotFound, "NOT_FOUND")
@@ -99,7 +91,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("presets leaked loopback or affiliate URL: %s", presetResp.raw())
 	}
 
-	// 2. 启动模拟 Anthropic 上游与真实 mTLS Gateway。
 	fixture, err := os.ReadFile("../internal/modelgateway/testdata/anthropic_messages.sse")
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +110,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	// 在租户 A 创建两个供应商：pMain 加入路由组，pUnrelated 不加入路由组（测试防越权重置）。
 	r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "Anthropic Health Primary", "upstream_provider": "anthropic",
 		"upstream_base_url": "https://upstream.example.com", "allowed_project_ids": []string{w.p1},
@@ -152,7 +142,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	acctUnrelated := r.str("id")
 
-	// 创建路由组（先保持草稿状态）。
 	r = c.do(http.MethodPost, "/model-route-groups", map[string]any{
 		"name": "Claude Health Group", "model_slug": "claude-health", "allowed_project_ids": []string{w.p1},
 		"members": []any{map[string]any{"provider_id": pMain, "backend_model": "claude-health-5", "protocol": "anthropic"}},
@@ -160,7 +149,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	gid := r.str("id")
 
-	// 权限校验：成员/审计员 403，跨租户 404。
 	for _, path := range []string{"/model-route-groups/" + gid + "/health"} {
 		expect(t, c.do(http.MethodGet, path, nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 		expect(t, c.do(http.MethodGet, path, nil, bearer(w.auditorA), hA), http.StatusForbidden, "PERMISSION_DENIED")
@@ -171,7 +159,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{}, bearer(w.auditorA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{}, bearer(w.super), hB), http.StatusNotFound, "NOT_FOUND")
 
-	// 草稿态健康返回 published=false、重置冷却返回 409 INVALID_STATE。
 	draftHealth := c.do(http.MethodGet, "/model-route-groups/"+gid+"/health", nil, bearer(w.adminA), hA)
 	expect(t, draftHealth, http.StatusOK, "")
 	if draftHealth.body["published"] != false {
@@ -180,7 +167,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{}, bearer(w.adminA), hA),
 		http.StatusConflict, "INVALID_STATE")
 
-	// 发布路由组并将上游地址改为本机测试服务器。
 	pubResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), hA)
 	expect(t, pubResp, http.StatusOK, "")
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -191,7 +177,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 启动 mTLS Gateway。
 	gwLogs := &syncBuffer{}
 	stopGW, _, err := app.ServeCredentials(&config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
@@ -218,7 +203,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		return err == nil
 	})
 
-	// 注册运行中实例并发起一次真实 `/m/anthropic/v1/messages` 请求：acctA 触发 429 冷却，故障切换到 acctB 成功。
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	instID := ids.New(ids.Instance)
 	memberID := mustUserID(t, c, w.memberA)
@@ -263,7 +247,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("expected failover 200 on /m/anthropic/v1/messages, got %d", mResp.StatusCode)
 	}
 
-	// 3. 查询实时健康：acctA 处于冷却且沉底，acctB 健康且有测速/用量，成员状态 degraded，且不含任何密钥或上游错误正文。
 	hResp := c.do(http.MethodGet, "/model-route-groups/"+gid+"/health", nil, bearer(w.adminA), hA)
 	expect(t, hResp, http.StatusOK, "")
 	if strings.Contains(hResp.raw(), "SECRET_HEALTH_UPSTREAM_BODY") || strings.Contains(hResp.raw(), keyA) || strings.Contains(hResp.raw(), keyB) {
@@ -301,7 +284,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("acctB should be healthy with gateway defaults (12/60): %v", bView)
 	}
 
-	// 4. 重置冷却参数校验、显式 JSON null / 未知字段 / 重复键 / 空白正文 / 类型错误 / 长度超限拒绝、空白筛选拒绝、版本前置校验与越权防护。
 	for _, rawBadBody := range []string{
 		`   `,
 		"\n\t",
@@ -364,7 +346,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{"provider_id": pUnrelated, "account_id": acctUnrelated}, bearer(w.adminA), hA),
 		http.StatusNotFound, "NOT_FOUND")
 
-	// 4b. P1-2: drain_only=true（携带当前 revision_id 与 gateway_instance_id）仅重置游标，绝不能清除 acctA 正在生效的 429 冷却与沉底。
 	drainOnlyResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{
 		"expected_revision_id": pubRevID, "expected_gateway_instance_id": sampledGWInstanceID, "reset_drain": true, "drain_only": true,
 	}, bearer(w.adminA), hA)
@@ -381,8 +362,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		}
 	}
 
-	// 4c. P2-9: 停用处于冷却中的 acctA 后，健康面板必须保留其 Gateway 内存冷却与沉底状态（配置状态仍为 disabled），
-	// 且可通过 reset-cooldown 清理；再恢复启用。
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pMain+"/accounts/"+acctA, map[string]any{"status": "disabled"}, bearer(w.adminA), hA), http.StatusOK, "")
 	disabledHealth := c.do(http.MethodGet, "/model-route-groups/"+gid+"/health", nil, bearer(w.adminA), hA)
 	expect(t, disabledHealth, http.StatusOK, "")
@@ -399,7 +378,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pMain+"/accounts/"+acctA, map[string]any{"status": "active"}, bearer(w.adminA), hA), http.StatusOK, "")
 
-	// 5. 局部重置 acctA 冷却（附带 expected_revision_id + member_id + protocol），验证清除计数、健康恢复、派发前与终态双审计及 Gateway 日志操作者。
 	m0ID, _ := m0["member_id"].(string)
 	resetResp := c.do(http.MethodPost, "/model-route-groups/"+gid+":reset-cooldown", map[string]any{
 		"expected_revision_id": pubRevID, "member_id": m0ID, "provider_id": pMain, "account_id": acctA, "backend_model": "claude-health-5", "protocol": "anthropic",
@@ -425,7 +403,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("expected member healthy after reset, got %v", mAfter["status"])
 	}
 
-	// 5b. P2-15: 手动固定策略（manual）发布后，健康接口必须返回 strategy="manual" 而非编译后的 "order"。
 	manualCreate := c.do(http.MethodPost, "/model-route-groups", map[string]any{
 		"name": "Manual Health Group", "model_slug": "claude-manual-health", "strategy": "manual",
 		"allowed_project_ids": []string{w.p1},
@@ -440,7 +417,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("manual route group health strategy = %v, want manual", manualHealth.body["strategy"])
 	}
 
-	// 5c. P1-3: 同一供应商、同一后端模型发布 Chat 与 Anthropic 两个成员时，按 member_id/protocol 重置只命中单个成员。
 	r = c.do(http.MethodPost, "/model-gateway/providers/"+pMain+"/models", map[string]any{
 		"backend_model": "dual-proto-model", "model_slug": "dual-proto-model", "protocols": []string{"chat", "anthropic"},
 	}, bearer(w.adminA), hA)
@@ -469,7 +445,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
 		"member_id": chatMemberID, "protocol": "chat",
 	}, bearer(w.adminA), hA), http.StatusOK, "")
-	// v15 P2-1: member_index 独立于 protocol 冷却范围精确定位旧版无 member_id 快照中的单个成员。
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
 		"member_index": -1,
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -485,7 +460,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+dualGID+":reset-cooldown", map[string]any{
 		"member_index": 0, "provider_id": pMain, "account_id": acctA, "backend_model": "dual-proto-model",
 	}, bearer(w.adminA), hA), http.StatusOK, "")
-	// 验证按 member_index=0 + account_id 重置时只派发了 1 个目标（未误伤同供应商同模型的 Anthropic 兄弟成员）。
 	var dualTargets int
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
@@ -499,7 +473,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("member_index=0 dispatch targets = %d (err=%v), want 1", dualTargets, err)
 	}
 
-	// 5d. P2-11: 项目范围不重叠与停用路由组绝不可标注 drain_active=true。
 	scopeProv := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "Scope Drain Provider", "upstream_provider": "anthropic",
 		"upstream_base_url": "https://scope-drain.example.com", "allowed_project_ids": []string{w.p1},
@@ -519,7 +492,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}, bearer(w.adminA), hA)
 	expect(t, drainCreate, http.StatusCreated, "")
 	drainGID := drainCreate.str("id")
-	// 停用路由组后 drain_active 必须为 false，disabled_reason 为 route_group_disabled。
 	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+drainGID, map[string]any{"status": "disabled"}, bearer(w.adminA), hA), http.StatusOK, "")
 	disabledGroupHealth := c.do(http.MethodGet, "/model-route-groups/"+drainGID+"/health", nil, bearer(w.adminA), hA)
 	expect(t, disabledGroupHealth, http.StatusOK, "")
@@ -527,7 +499,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	if dm["status"] != "disabled" || dm["disabled_reason"] != "route_group_disabled" || dm["drain_active"] == true {
 		t.Fatalf("disabled drain group must not be drain_active: %v", dm)
 	}
-	// 恢复路由组但将供应商可见项目改为仅 p2（与路由组 p1 无交集）-> project_scope_mismatch 且不可为 drain_active。
 	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+drainGID, map[string]any{"status": "published"}, bearer(w.adminA), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pScope, map[string]any{"allowed_project_ids": []string{w.p2}}, bearer(w.adminA), hA), http.StatusOK, "")
 	mismatchHealth := c.do(http.MethodGet, "/model-route-groups/"+drainGID+"/health", nil, bearer(w.adminA), hA)
@@ -537,7 +508,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("project-scope-mismatched provider must be disabled & not drain_active: %v", mm)
 	}
 
-	// 5e. 准备一个草稿组和一个零账户已发布组，用于验证 Gateway 停止后的空态可达性契约。
 	draftOnlyCreate := c.do(http.MethodPost, "/model-route-groups", map[string]any{
 		"name": "Draft Reachability Group", "model_slug": "claude-draft-reach", "strategy": "order",
 		"allowed_project_ids": []string{w.p1},
@@ -564,7 +534,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	expect(t, zeroGroupCreate, http.StatusCreated, "")
 	zeroGID := zeroGroupCreate.str("id")
 
-	// 5f. P1-4: 客户端在预派发审计提交后、Gateway 执行期间断开连接，仍必须完成 Gateway 清理并在 PG 记下 result=success 且 cleared_cooldowns=1 的终态审计。
 	reqBody2 := `{"model":"claude-health","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"fresh-session-for-disconnect-test"}]}`
 	mReq2, _ := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/anthropic/v1/messages", strings.NewReader(reqBody2))
 	mReq2.Header.Set("X-Api-Key", "og-ph-placeholder")
@@ -607,8 +576,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("expected 3 success terminal audits (drain_only + acctA + disconnect-surviving acctA), got %d", auditCount(t, "resetModelRouteGroupCooldown", gid, "success"))
 	}
 
-	// 5g. P2-10: 条件重置（expected_revision_id=R1）在 PG 行锁保护下与并发 Publish(R2) 严格串行化，
-	// R2 发布完成后 R1 的过时重置返回 409 CONFLICT 且绝不能误清 R2 刚产生的 429 冷却。
 	reqBody3 := `{"model":"claude-health","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"fresh-session-r1-before-publish"}]}`
 	mReq3, _ := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/anthropic/v1/messages", strings.NewReader(reqBody3))
 	mReq3.Header.Set("X-Api-Key", "og-ph-placeholder")
@@ -637,7 +604,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}()
 	<-enteredGW
 
-	// R1 reset holds FOR UPDATE across Gateway dispatch: concurrent Publish(R2) must block until R1 reset finishes!
 	curDraftVer := pubResp.body["route_group"].(map[string]any)["draft_version"]
 	pubDone := make(chan response, 1)
 	go func() {
@@ -655,7 +621,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	r2Resp := <-pubDone
 	expect(t, r2Resp, http.StatusOK, "")
 
-	// Trigger a fresh 429 on R2, then submit a stale R1 reset -> must return 409 CONFLICT and leave R2's cooldown intact!
 	reqBodyR2 := `{"model":"claude-health","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"fresh-session-r2-after-publish"}]}`
 	mReqR2, _ := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/anthropic/v1/messages", strings.NewReader(reqBodyR2))
 	mReqR2.Header.Set("X-Api-Key", "og-ph-placeholder")
@@ -683,8 +648,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("stale R1 reset must preserve R2 cooldown, got: %v", r2AcctA)
 	}
 
-	// 5h. P1: database.max_conns=1 连接池约束下，ResetCooldown（成功路径 + Gateway 失败路径）不得因嵌套事务耗尽连接池而自锁，
-	// 且退出后不得残留任何已授予的 PostgreSQL advisory lock。
 	oneConnDB, err := store.Open(ctx, db.Pool().Config().ConnString(), 1, "opengent_app")
 	if err != nil {
 		t.Fatalf("open max_conns=1 store: %v", err)
@@ -741,8 +704,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("expected 0 leaked advisory locks after ResetCooldown, got %d", heldAdvisory)
 	}
 
-	// 5i. P1 终极护栏回归：即使控制面丢锁或滚动升级期间旧副本绕过 advisory lock 仅持行锁发布 R3，
-	// 并在 R3 上触发新 429 冷却，已在途的 R2 重置到达 Gateway 时仍被 FOR SHARE 版本护栏拒绝（409 CONFLICT），绝不误清 R3 冷却。
 	enteredFence := make(chan struct{})
 	releaseFence := make(chan struct{})
 	fencedSvc := service.NewModelRouteGroupService(db, audit.NewRecorder(clock.Real{}), clock.Real{}).
@@ -760,7 +721,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}()
 	<-enteredFence
 
-	// 模拟旧副本 / 控制面断连丢锁场景：不取 advisory lock，直接通过 FOR UPDATE 切换 published_revision_id 为 R3。
 	var r3RevID string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		gRow, err := q.GetModelRouteGroupForUpdate(ctx, sqlc.GetModelRouteGroupForUpdateParams{TenantID: w.tenantA, ID: gid})
@@ -793,7 +753,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("simulate legacy publish R3: %v", err)
 	}
 
-	// 在 R3 上触发一次真实 429，使 acctA 进入冷却。
 	reqBodyR3 := `{"model":"claude-health","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"fresh-session-r3-fence-check"}]}`
 	mReqR3, _ := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/anthropic/v1/messages", strings.NewReader(reqBodyR3))
 	mReqR3.Header.Set("X-Api-Key", "og-ph-placeholder")
@@ -804,7 +763,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	_, _ = io.ReadAll(mRespR3.Body)
 	_ = mRespR3.Body.Close()
 
-	// 放行已在途的 R2 重置：Gateway FOR SHARE 护栏必须返回 409 CONFLICT，且 R3 的 acctA 冷却完好无损。
 	close(releaseFence)
 	fencedErr := <-fencedDone
 	if fencedErr == nil || errs.From(fencedErr).Code != errs.CodeConflict {
@@ -824,7 +782,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("Gateway revision fence failed: R3 acctA cooldown was cleared: %v", r3AcctA)
 	}
 
-	// 5j. P2-3（审计固定 ID 幂等补记）与 P2-4（无请求截止时间时锁等待受服务时限约束返回 503 UNAVAILABLE）。
 	fixedAuditID := ids.New(ids.AuditLog)
 	rec := audit.NewRecorder(clock.Real{})
 	for range 2 {
@@ -853,8 +810,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("idempotent audit insert created %d rows, want 1", dupCount)
 	}
 
-	// 外部连接占住路由组 advisory lock，验证无 caller deadline 的 ResetCooldown 与 Publish/Update/Delete
-	// 均在服务时限后快速返回 503 UNAVAILABLE，且在外部锁仍持有期间 pg_locks 中已无等待队列残留（NOT granted == 0）。
 	lockHolder, err := db.Pool().Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire lock holder: %v", err)
@@ -895,7 +850,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}
 	assertNoWaitingAdvisoryLocks("ResetCooldown")
 
-	// Publish、Update、Delete 同样走事务级 lock_timeout，竞争锁超时必须返回 503 UNAVAILABLE 且退出锁等待队列。
 	newName := "Contended Name"
 	for _, tc := range []struct {
 		name string
@@ -930,8 +884,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("expected 0 leaked advisory locks after lock wait timeout, got %d", heldAdvisory)
 	}
 
-	// 5k. P2-3: 当连接/会话配置了更短的 PostgreSQL lock_timeout（例如 80ms）时，loadRouteGroupForUpdate 不得在取锁后将其清零，
-	// 事务内后续语句仍遵守原 80ms 超时（不会退化为无限等待或等待调用方 900ms 截止时间）。
 	shortTimeoutDSN := db.Pool().Config().ConnString()
 	sep := "?"
 	if strings.Contains(shortTimeoutDSN, "?") {
@@ -943,8 +895,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}
 	defer shortTimeoutDB.Close()
 
-	// 在独立事务中锁住 model_route_members 表（ACCESS EXCLUSIVE / SHARE ROW EXCLUSIVE 会阻塞 DELETE FROM model_route_members），
-	// 使 Update 在成功拿到 model_route_groups 锁之后、执行 replaceMembers 的 DELETE 时触发锁竞争。
 	memberBlocker, err := db.Pool().Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire memberBlocker: %v", err)
@@ -959,7 +909,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		memberBlocker.Release()
 		t.Fatalf("set scope on memberBlocker: %v", err)
 	}
-	// 锁住本路由组的现有成员行（FOR UPDATE），阻塞 Update 中 replaceMembers 的 DELETE FROM model_route_members。
 	if _, err := blockerTx.Exec(ctx, `SELECT id FROM model_route_members WHERE tenant_id = $1 AND route_group_id = $2 FOR UPDATE`, w.tenantA, gid); err != nil {
 		_ = blockerTx.Rollback(ctx)
 		memberBlocker.Release()
@@ -987,7 +936,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("Update disabled session 80ms lock_timeout after acquiring route group lock: took %v (err=%v)", updElapsed, updErr)
 	}
 
-	// 6. 停止 Gateway：草稿与已发布组健康读接口均返回 gateway_reachable=false；含零账户组在内重置接口均返回 503 UNAVAILABLE。
 	stopGW()
 	gwStopped = true
 
@@ -1011,8 +959,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+zeroGID+":reset-cooldown", map[string]any{}, bearer(w.adminA), hA),
 		http.StatusServiceUnavailable, "UNAVAILABLE")
 
-	// 8. v11 P2-2: 清空 openai_compatible 最后一个按协议基址时必须同时清空回写的 upstream_base_url 并拒绝空地址（400 INVALID_ARGUMENT），
-	// 绝不能返回 200 却保留已删除的旧地址继续生效。
 	pSingleURL := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"name":              "Single Chat URL Provider",
 		"plugin_key":        "opengent",
@@ -1032,8 +978,6 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}
 }
 
-// cancelMidResetHealthClient simulates a browser/client disconnect right as the Gateway reset executes,
-// proving ResetCooldown detaches Gateway dispatch & terminal audit from client cancellation (D-125).
 type cancelMidResetHealthClient struct {
 	inner  service.ModelRouteHealthClient
 	cancel context.CancelFunc

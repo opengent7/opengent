@@ -1,9 +1,5 @@
 //go:build integration
 
-// 模型目录的定期同步（产品决策 2026-10-23）：连接开启 model_sync 后，River 周期任务按 model_gateway.model_sync_interval 经 Gateway
-// 内部端点读取上游模型列表；同步不新增目录条目，只计算"上游有、目录没有"；开启 auto_disable_missing 时把上游已没有的模型对应的
-// 目录条目自动停用（系统审计 + 租户管理员站内通知），上游重新出现时不自动启用；读取失败不改动任何条目。覆盖：周期同步与间隔、
-// 自动停用、审计与通知、重新出现、失败、手动触发、管理员启用后清除原因、跨租户 404、成员 403。
 package test
 
 import (
@@ -44,7 +40,6 @@ func TestModelGatewayModelSync(t *testing.T) {
 	w := setupWorld(t, c)
 	hA, hB := tenantHeader(w.slugA), tenantHeader(w.slugB)
 
-	// 假的 Anthropic Models API：模型列表与失败状态可在测试中切换。
 	var mu sync.Mutex
 	models, failing := []string{"model-a", "model-new"}, false
 	setUpstream := func(ids []string, fail bool) {
@@ -79,7 +74,6 @@ func TestModelGatewayModelSync(t *testing.T) {
 	providerID := r.str("id")
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+providerID+"/accounts",
 		map[string]any{"account_label": "a", "auth_kind": "api_key", "api_key": nativeKey}, bearer(w.adminA), hA), http.StatusCreated, "")
-	// 同步关闭的连接不被周期任务处理。
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "sync-off", "upstream_provider": "anthropic",
 	}, bearer(w.adminA), hA)
@@ -140,7 +134,6 @@ func TestModelGatewayModelSync(t *testing.T) {
 		return n
 	}
 
-	// 从未同步：没有结果与可添加模型。
 	if r := syncState(); r.body["result"] != nil || addable(r) != "" || r.str("model_sync") != "on" {
 		t.Fatalf("initial state: %s", r.raw())
 	}
@@ -165,8 +158,6 @@ func TestModelGatewayModelSync(t *testing.T) {
 		return err == nil
 	})
 
-	// 1. 周期同步：上游只有 model-a 与 model-new。model-b 被自动停用（原因 upstream_missing），手工停用的 model-c 不变，model-new
-	// 只列为可添加（不新增目录条目）。
 	if err := built.ModelSync.SweepModelSync(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +188,6 @@ func TestModelGatewayModelSync(t *testing.T) {
 	if r.body["last_synced_at"] != nil {
 		t.Fatalf("connection with sync off was synced: %s", r.raw())
 	}
-	// 审计：自动停用一条（系统主体），同步一条（系统主体，参数只有结果与数量）。
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		var actorType, actorID, resource, params string
 		if err := tx.QueryRow(ctx, `SELECT actor_type, actor_id, resource_id, params_digest::text FROM audit_logs
@@ -215,7 +205,6 @@ func TestModelGatewayModelSync(t *testing.T) {
 			strings.Contains(params, "model-new") {
 			t.Fatalf("sync audit %s %s", actorType, params)
 		}
-		// 站内通知：租户 A 的管理员收到一条，列出被停用的模型；租户 B 没有。
 		var n int
 		var title, body string
 		if err := tx.QueryRow(ctx, `SELECT count(*), min(title), min(body) FROM notifications
@@ -237,7 +226,6 @@ func TestModelGatewayModelSync(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. 间隔：未到期的连接不再同步；超过间隔后再次同步。上游重新提供 model-b 时不自动启用。
 	if err := built.ModelSync.SweepModelSync(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +243,6 @@ func TestModelGatewayModelSync(t *testing.T) {
 		t.Fatalf("reappeared model-b was enabled: %s", r.raw())
 	}
 
-	// 3. 手动触发：读取失败（凭据被拒）时只记录结果，不改动任何条目；可添加列表仍基于上次成功的读取。
 	setUpstream(nil, true)
 	syncNow := func(id, token string, h opt) response {
 		t.Helper()
@@ -272,7 +259,6 @@ func TestModelGatewayModelSync(t *testing.T) {
 	if r := getEntry(entryA); r.body["enabled"] != true {
 		t.Fatalf("failed sync changed model-a: %s", r.raw())
 	}
-	// 上游移除 model-a：手动同步立即停用并在响应中列出。
 	setUpstream([]string{"model-b", "model-new"}, false)
 	r = syncNow(providerID, w.adminA, hA)
 	expect(t, r, http.StatusOK, "")
@@ -283,18 +269,15 @@ func TestModelGatewayModelSync(t *testing.T) {
 	if n := countAudits("autoDisableModelCatalogEntry"); n != 2 {
 		t.Fatalf("auto-disable audits: %d", n)
 	}
-	// 管理员添加 model-new 后，它不再是可添加的模型（实时计算，不需要重新同步）。
 	entry("model-new", true)
 	if r := syncState(); addable(r) != "" {
 		t.Fatalf("addable after adding: %s", r.raw())
 	}
-	// 管理员手工启用 model-b：清除停用原因。
 	r = c.do(http.MethodPatch, "/model-gateway/providers/"+providerID+"/models/"+entryB, map[string]any{"enabled": true}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
 	if r.body["enabled"] != true || r.body["disabled_reason"] != nil || r.body["disabled_at"] != nil {
 		t.Fatalf("enabled model-b: %s", r.raw())
 	}
-	// 修改开关（指向本机假服务的连接不能经接口修改，用另一个连接）。
 	r = c.do(http.MethodPatch, "/model-gateway/providers/"+offID, map[string]any{"model_sync": "on", "auto_disable_missing": true}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
 	if r.str("model_sync") != "on" || r.body["auto_disable_missing"] != true {
@@ -303,13 +286,11 @@ func TestModelGatewayModelSync(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+offID, map[string]any{"model_sync": "daily"}, bearer(w.adminA), hA),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 4. 跨租户 404、成员 403。
 	expect(t, syncNow(otherTenantID, w.adminA, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, syncNow(providerID, w.memberA, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+otherTenantID+"/model-sync", nil, bearer(w.adminA), hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+providerID+"/model-sync", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 凭据与上游正文不进入审计与 Gateway 日志。
 	if n := auditParamsContaining(t, nativeKey); n != 0 {
 		t.Fatalf("key in %d audit entries", n)
 	}

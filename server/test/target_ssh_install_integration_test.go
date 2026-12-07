@@ -1,7 +1,5 @@
 //go:build integration
 
-// 经 SSH 代为安装 Node Agent（M4 S4，需求文档 §8.5.2）：进程内的 SSH 服务端记录收到的脚本；预检与安装都经标准输入传入，
-// 输出中的令牌被替换，凭据安装后删除，主机密钥首次信任后固定。
 package test
 
 import (
@@ -41,7 +39,6 @@ func startFakeSSH(t *testing.T) *fakeSSHServer {
 	return startFakeSSHWithPassword(t, "pw")
 }
 
-// startFakeSSHWithPassword 与 startFakeSSH 相同，只接受用户 ubuntu 与给定的密码。
 func startFakeSSHWithPassword(t *testing.T, password string) *fakeSSHServer {
 	t.Helper()
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
@@ -97,7 +94,6 @@ func (f *fakeSSHServer) serve(conn net.Conn, cfg *ssh.ServerConfig) {
 				f.mu.Lock()
 				f.scripts = append(f.scripts, string(script))
 				f.mu.Unlock()
-				// 回显脚本，验证输出中的令牌被替换。
 				_, _ = ch.Write(script)
 				status := make([]byte, 4)
 				binary.BigEndian.PutUint32(status, 0)
@@ -130,7 +126,6 @@ func TestSSHInstall(t *testing.T) {
 	expect(t, install(w.memberB, target, body, h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, install(w.adminA, docker, body, h), http.StatusConflict, "INVALID_STATE")
 	expect(t, install(w.adminA, target, map[string]any{"host": host, "username": "ubuntu"}, h), http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 非开发模式不做首次信任：主机密钥指纹必填（之前没有为该主机记录过指纹）。
 	if r := install(w.adminA, target, body, h); r.status != http.StatusBadRequest ||
 		r.body["error"].(map[string]any)["details"].(map[string]any)["field"] != "host_key_fingerprint" {
 		t.Fatalf("install without a fingerprint in production mode: %d %v", r.status, r.body)
@@ -156,7 +151,6 @@ func TestSSHInstall(t *testing.T) {
 	if out := got.str("output"); strings.Contains(out, "ogn_") || !strings.Contains(out, "[token]") {
 		t.Fatalf("the token must be redacted from the output: %q", out)
 	}
-	// 凭据安装后删除；审计不含密码。
 	var enc []byte
 	if err := db.WithScope(context.Background(), store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		rec, err := q.GetSSHInstall(context.Background(), sqlc.GetSSHInstallParams{TenantID: w.tenantA, TargetID: target, ID: id})
@@ -172,7 +166,6 @@ func TestSSHInstall(t *testing.T) {
 		t.Fatal("createSSHInstall must be audited")
 	}
 
-	// 主机密钥与给出的指纹不一致：失败，不执行任何脚本。
 	r = install(w.adminA, target, map[string]any{
 		"host": host, "port": port, "username": "ubuntu", "password": "pw",
 		"host_key_fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",

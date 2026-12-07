@@ -16,42 +16,27 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 成员选择版本的界面数据（PRD §9.5"成员选择"，待确认第 249、321 项）：T3 客户端据此在实例详情中显示每个内置 Agent 的版本选择。
-
-// AgentVersionChoice 是实例可选的 Agent 版本。
 type AgentVersionChoice struct {
-	// MemberVersionChoice 是租户策略 member_version_choice。
 	MemberVersionChoice bool
-	// NotApplied 是选择对实例不起作用的原因（domain.MemberVersionNotApplied），起作用时为空。
-	NotApplied string
-	// RuntimeVersion 是判断兼容性所用的 Runtime 版本（下次启动使用的版本），读取不到时为空。
-	RuntimeVersion string
-	// Agents 只在 MemberVersionChoice 为 true 时给出。
-	Agents []AgentVersionChoiceAgent
+	NotApplied          string
+	RuntimeVersion      string
+	Agents              []AgentVersionChoiceAgent
 }
 
-// AgentVersionChoiceAgent 是一个内置 Agent 的选择。
 type AgentVersionChoiceAgent struct {
-	Key, DisplayName string
-	// Selected 是成员当前的选择；Default 是不选择时使用的版本（租户固定版本或通道，按不兼容回退设置）。
+	Key, DisplayName  string
 	Selected, Default string
 	Versions          []AgentVersionChoiceOption
 }
 
-// AgentVersionChoiceOption 是一个可选的版本。
 type AgentVersionChoiceOption struct {
 	Version, Channel string
-	// ReleasedAt 是发布时间（UTC）；没有发布过时为 nil。
-	ReleasedAt *time.Time
-	// Ready 表示已有就绪的制品。
-	Ready bool
+	ReleasedAt       *time.Time
+	Ready            bool
 }
 
-// SetAgentPackageDelivery 设置制品解析（应用组装时注入）：getInstanceAgentVersions 据此判断选择是否起作用。为空时视为没有配置
-// 对象存储（选择不起作用）。
 func (s *InstanceService) SetAgentPackageDelivery(d *AgentPackageDelivery) { s.agentPackages = d }
 
-// AgentVersionChoice 返回实例可选的 Agent 版本（getInstanceAgentVersions）。所有者与管理员可以读取，其他人 NOT_FOUND。
 func (s *InstanceService) AgentVersionChoice(ctx context.Context, instanceID string) (AgentVersionChoice, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -78,14 +63,12 @@ func (s *InstanceService) AgentVersionChoice(ctx context.Context, instanceID str
 	return out, nil
 }
 
-// versionChoice 按与 resolve 相同的规则计算实例可选的版本。d 为空（没有配置对象存储）时选择不起作用。
 func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (AgentVersionChoice, error) {
 	settings, tenant, err := loadAgentPackagePolicies(ctx, q, inst.TenantID)
 	if err != nil {
 		return AgentVersionChoice{}, err
 	}
 	out := AgentVersionChoice{MemberVersionChoice: tenant.MemberVersionChoice}
-	// 下次启动使用的 Runtime 版本：有待生效的版本（:upgrade 后）时取它。
 	rvID := inst.RuntimeVersionID
 	if inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String != "" {
 		rvID = inst.PendingRuntimeVersionID.String

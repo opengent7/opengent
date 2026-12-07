@@ -32,8 +32,7 @@ var (
 	aiGVR  = schema.GroupVersionResource{Group: "opengent.io", Version: "v1alpha1", Resource: "agentinstances"}
 )
 
-// TestRenderedResourcesOnARealAPIServer 在真实集群上验证 CRD 与渲染结果（M2 K1）：设置 OPENGENT_TEST_KUBECONTEXT 时运行。
-// 只创建 og- 前缀的命名空间并在结束时删除；CRD 若由本测试安装则一并删除。StatefulSet 保持 0 副本，不拉取镜像。
+// 需设置 OPENGENT_TEST_KUBECONTEXT 在真实集群运行。
 func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
 	cfg := testClusterConfig(t)
 	kube := kubernetes.NewForConfigOrDie(cfg)
@@ -103,7 +102,6 @@ func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
 		}
 	})
 	t.Run("the pod passes the namespace's Pod Security level", func(t *testing.T) {
-		// Pod Security 在 Pod 创建时执行；以 server-side dry-run 创建模板中的 Pod 来验证，不真正运行。
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: name + "-0", Namespace: ns, Labels: out.StatefulSet.Spec.Template.Labels},
 			Spec:       out.StatefulSet.Spec.Template.Spec,
@@ -120,14 +118,12 @@ func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got *appsv1.StatefulSet
-		// StatefulSet 控制器刚创建后会更新状态，读取与更新之间可能冲突。
 		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			cur, err := kube.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
 			if err != nil {
 				return err
 			}
 			cur.Spec.Replicas = next.StatefulSet.Spec.Replicas
-			// 只做 dry-run：不在测试集群中真正拉起 Pod。
 			got, err = kube.AppsV1().StatefulSets(ns).Update(ctx, cur, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
 			return err
 		})
@@ -137,7 +133,6 @@ func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
 	})
 }
 
-// testClusterConfig 返回 OPENGENT_TEST_KUBECONTEXT 指向的一次性集群的连接，并确保 CRD 已安装（由本次测试安装时结束后删除）。
 func testClusterConfig(t *testing.T) *rest.Config {
 	t.Helper()
 	kubeContext := os.Getenv("OPENGENT_TEST_KUBECONTEXT")
@@ -152,7 +147,6 @@ func testClusterConfig(t *testing.T) *rest.Config {
 	dyn := dynamic.NewForConfigOrDie(cfg)
 	ctx := context.Background()
 
-	// CRD：读取 controller-gen 生成的文件安装；集群中已有时保留原样。
 	raw, err := os.ReadFile("crd/opengent.io_agentinstances.yaml")
 	if err != nil {
 		t.Fatal(err)

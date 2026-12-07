@@ -66,7 +66,6 @@ function CardContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-content"
-      // 卡片与页面内容等宽；表单字段限制在可读宽度内，表格与说明文字不受限。
       className={cn(
         "px-(--card-spacing) *:data-[slot=field]:max-w-2xl *:data-[slot=field-group]:max-w-2xl *:data-[slot=field-set]:max-w-2xl",
         className,

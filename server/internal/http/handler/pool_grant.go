@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ListPoolGrants 列出平台资源池分配（M6 R）。
 func (a *API) ListPoolGrants(ctx context.Context, req gen.ListPoolGrantsRequestObject) (gen.ListPoolGrantsResponseObject, error) {
 	rows, err := a.Platform.ListPoolGrants(ctx, deref(req.Params.TargetId))
 	if err != nil {
@@ -20,7 +19,6 @@ func (a *API) ListPoolGrants(ctx context.Context, req gen.ListPoolGrantsRequestO
 	return resp, nil
 }
 
-// CreatePoolGrant 把资源池机器分配给租户或套餐。
 func (a *API) CreatePoolGrant(ctx context.Context, req gen.CreatePoolGrantRequestObject) (gen.CreatePoolGrantResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -34,7 +32,6 @@ func (a *API) CreatePoolGrant(ctx context.Context, req gen.CreatePoolGrantReques
 	return gen.CreatePoolGrant201JSONResponse(poolGrantDTO(g)), nil
 }
 
-// DeletePoolGrant 撤销资源池分配。
 func (a *API) DeletePoolGrant(ctx context.Context, req gen.DeletePoolGrantRequestObject) (gen.DeletePoolGrantResponseObject, error) {
 	if err := a.Platform.DeletePoolGrant(ctx, req.PoolGrant); err != nil {
 		return nil, err

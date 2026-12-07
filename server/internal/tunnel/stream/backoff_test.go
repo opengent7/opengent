@@ -21,7 +21,6 @@ func TestBackoffGrowsAndCaps(t *testing.T) {
 		prevMax = want
 		total += d
 	}
-	// 任何时刻距离下一次重试都不超过 30 秒，平台恢复后 2 分钟内必定重连。
 	if b.Next() > 30*time.Second {
 		t.Fatal("backoff must be capped at 30s")
 	}

@@ -1,6 +1,5 @@
 //go:build integration
 
-// 实例事件流（M1b 任务 K2）：状态变化在 1 秒内推送；可见范围与实例列表一致；跨租户不可见；按 Last-Event-ID 续传。
 package test
 
 import (
@@ -20,7 +19,6 @@ type sseEvent struct {
 	data    map[string]any
 }
 
-// openStream 以真实 HTTP 连接打开事件流，事件写入返回的通道。
 func openStream(t *testing.T, srv *httptest.Server, token, tenant, query, lastID string) (<-chan sseEvent, int) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -68,7 +66,6 @@ func openStream(t *testing.T, srv *httptest.Server, token, tenant, query, lastID
 	return out, http.StatusOK
 }
 
-// nextEvent 等待满足条件的事件。
 func nextEvent(t *testing.T, ch <-chan sseEvent, within time.Duration, match func(sseEvent) bool) sseEvent {
 	t.Helper()
 	deadline := time.After(within)
@@ -87,7 +84,6 @@ func nextEvent(t *testing.T, ch <-chan sseEvent, within time.Duration, match fun
 	}
 }
 
-// noEvent 断言一段时间内没有满足条件的事件。
 func noEvent(t *testing.T, ch <-chan sseEvent, within time.Duration, match func(sseEvent) bool) {
 	t.Helper()
 	deadline := time.After(within)
@@ -129,14 +125,12 @@ func TestEventStream(t *testing.T) {
 		}
 	}
 
-	// 1 秒内推送创建事件；随后推送到 running 与操作完成。
 	nextEvent(t, mine, time.Second, forInstance("pending"))
 	nextEvent(t, mine, 30*time.Second, forInstance("running"))
 	nextEvent(t, adminAll, 30*time.Second, forInstance("running"))
 	noEvent(t, adminMine, 500*time.Millisecond, forInstance(""))
 	noEvent(t, other, 500*time.Millisecond, func(e sseEvent) bool { return e.data["id"] == id || e.data["instance_id"] == id })
 
-	// 另一客户端目录用对象展开合并（{...previous, ...event.data}）：设置再取消保持唤醒时，instance.updated 必须发送显式 JSON null 以清除旧的 keep_awake_until。
 	clientDirectory := map[string]any{}
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":keep-awake", map[string]any{"hours": 2}, bearer(w.memberA), h), http.StatusAccepted, "")
 	keepSet := nextEvent(t, mine, 2*time.Second, func(e sseEvent) bool {
@@ -163,7 +157,6 @@ func TestEventStream(t *testing.T) {
 		t.Fatalf("object-spread merge must clear keep_awake_until to nil, got %#v", clientDirectory["keep_awake_until"])
 	}
 
-	// 续传：记下位置后断开，期间停止实例；带 Last-Event-ID 重连后补发。
 	r = c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	stopOp := opOf(r)["id"].(string)
@@ -177,11 +170,9 @@ func TestEventStream(t *testing.T) {
 		return sawOp && sawStopped
 	})
 
-	// 续传位置不在保留期内：resync。
 	gone, _ := openStream(t, srv, w.memberA, w.slugA, "?last_event_id=999999999999", "")
 	nextEvent(t, gone, 2*time.Second, func(e sseEvent) bool { return e.typ == "resync" })
 
-	// 参数错误 400；不是租户成员 404。
 	if _, code := openStream(t, srv, w.memberA, w.slugA, "?last_event_id=abc", ""); code != http.StatusBadRequest {
 		t.Fatalf("invalid last_event_id: %d", code)
 	}
@@ -189,7 +180,6 @@ func TestEventStream(t *testing.T) {
 		t.Fatalf("cross-tenant stream: %d", code)
 	}
 
-	// 已建立的流必须重新校验项目角色：项目管理员降级后，不再收到他人实例事件。
 	projectAdmin, _ := openStream(t, srv, w.memberA, w.slugA, "?scope=tenant", "")
 	memberID := mustUserID(t, c, w.memberA)
 	expect(t, c.do(http.MethodPatch, "/projects/"+w.p2+"/members/"+memberID,
@@ -201,7 +191,6 @@ func TestEventStream(t *testing.T) {
 		return e.data["id"] == revokedProjectID || e.data["instance_id"] == revokedProjectID
 	})
 
-	// 已建立的租户级流也不能保留旧的 tenant_admin 权限。
 	tenantAdmin, _ := openStream(t, srv, w.adminA, w.slugA, "?scope=tenant", "")
 	adminID := mustUserID(t, c, w.adminA)
 	expect(t, c.do(http.MethodPatch, "/tenants/"+w.slugA+"/members/"+memberID,
@@ -215,18 +204,15 @@ func TestEventStream(t *testing.T) {
 		return e.data["id"] == revokedTenantID || e.data["instance_id"] == revokedTenantID
 	})
 
-	// 所有者被移出项目后，不再收到该项目中自己实例的事件（实例访问规则要求仍是项目成员）。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "owner-removed", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	ownedID := instOf(r)["id"].(string)
 	owner, _ := openStream(t, srv, w.memberA, w.slugA, "", "")
-	// 创建后仍在推进（provisioning → running），移出项目后这些事件都不应再推送。
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.memberA), h), http.StatusNoContent, "")
 	nextEvent(t, owner, 2*time.Second, func(e sseEvent) bool { return e.typ == "resync" })
 	noEvent(t, owner, 3*time.Second, func(e sseEvent) bool { return e.data["id"] == ownedID || e.data["instance_id"] == ownedID })
 }
 
-// A later transaction cannot publish an event ahead of an already allocated cursor.
 func TestEventCursorCommitOrder(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)

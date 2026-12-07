@@ -12,10 +12,10 @@ func TestMemberLimitsMergeAccountOverrides(t *testing.T) {
 	g := &ModelGateway{AccountLimits: route.Limits{MaxConcurrency: 8, MaxRPM: 120}}
 	m := route.Member{ProviderID: "mgw_a", Accounts: []string{"a1", "a2", "a3", "a4"}}
 	got := g.memberLimits(m, map[string]domain.AccountLimits{
-		"a2": {MaxConcurrency: n(1)},               // only concurrency set: rpm from config
-		"a3": {MaxConcurrency: n(0), MaxRPM: n(0)}, // explicitly unlimited
-		"a4": {MaxRPM: n(10)},                      // only rpm set
-		"zz": {MaxConcurrency: n(2), MaxRPM: n(2)}, // another provider's account: ignored
+		"a2": {MaxConcurrency: n(1)},
+		"a3": {MaxConcurrency: n(0), MaxRPM: n(0)},
+		"a4": {MaxRPM: n(10)},
+		"zz": {MaxConcurrency: n(2), MaxRPM: n(2)},
 	})
 	if got.Limits != g.AccountLimits {
 		t.Fatalf("member default %+v", got.Limits)

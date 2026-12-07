@@ -46,11 +46,6 @@ type InstanceClassDialogProps = {
   onClose: () => void;
 };
 
-/**
- * 新建 / 修改实例规格。取值范围与后端 domain.ValidateInstanceClass 一致：允许 Docker 的规格不能是 kata，允许 SSH
- * 的规格只能是 standard（SSH 与宿主机共享内核）；gvisor / kata 提示当前可能支持该等级的机器数量
- * （需求文档 §10.2.6）。
- */
 export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const targets = useQuery(targetsQuery(tenant));
@@ -141,7 +136,6 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
   const level = useWatch({ control: form.control, name: "sandbox_level" });
   const allowedTargetTypes = useWatch({ control: form.control, name: "allowed_target_types" });
   const sshAllowed = allowedTargetTypes.includes("ssh");
-  // 能运行 gvisor 的是就绪的 Kubernetes 与 Docker 目标（节点需安装 runsc），kata 只有 Kubernetes；SSH 只支持 standard。
   const capable = (targets.data?.items ?? []).filter(
     (x) =>
       x.status === "ready" &&

@@ -40,9 +40,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// vercelHarness 把 Vercel 驱动（经 sandbox.Router）接入 Provider 一致性测试（M7-4）：只用不恢复的读取观察沙箱（沙箱或它的
-// 快照还在即"存在"，最终清除必须确认快照已删除），经命令接口以 agent 身份读写文件。真实 Vercel 与替身共用；出站检查只在
-// 真实平台上（vercelEgressHarness）。
+// 仅用只读接口观察沙箱与快照，避免探测本身唤醒休眠沙箱。
 type vercelHarness struct {
 	p          lifecycle.Provider
 	target     sandbox.Target
@@ -60,7 +58,6 @@ func (h *vercelHarness) Provider() lifecycle.Provider  { return h.p }
 func (h *vercelHarness) PlatformCert() tls.Certificate { return h.cert }
 func (h *vercelHarness) Timeout() time.Duration        { return h.timeout }
 
-// RefreshEnv 实现 providertest.EnvRefresher：休眠为停止，恢复是冷启动，需要这次启动签发的令牌。
 func (h *vercelHarness) RefreshEnv(t *testing.T, inst provider.Instance) map[string]string {
 	return h.refreshEnv(t, inst.ID)
 }
@@ -74,7 +71,6 @@ func (h *vercelHarness) NewInstance(t *testing.T) provider.EnsureRequest {
 	}
 }
 
-// api 调用 Vercel REST（不经驱动）。
 func (h *vercelHarness) api(ctx context.Context, method, path string, q url.Values, body any) (*http.Response, error) {
 	if q == nil {
 		q = url.Values{}
@@ -108,7 +104,6 @@ type vercelView struct {
 	} `json:"session"`
 }
 
-// sandboxOf 读取沙箱（不带 resume，不会唤醒）。
 func (h *vercelHarness) sandboxOf(ctx context.Context, inst provider.Instance) (*vercelView, error) {
 	resp, err := h.api(ctx, http.MethodGet, "/v2/sandboxes/"+vercel.SandboxName(inst.ID), url.Values{"projectId": {h.target.Options[vercel.OptionProjectID]}}, nil)
 	if err != nil {
@@ -161,7 +156,6 @@ func (h *vercelHarness) Observe(ctx context.Context, inst provider.Instance) (pr
 	return providertest.Observation{Exists: n > 0}, err
 }
 
-// runAsAgent 以 agent 身份执行脚本并返回标准输出（runuser，经 sudo；替身识别 AgentWriteScript / AgentReadScript）。
 func (h *vercelHarness) runAsAgent(ctx context.Context, inst provider.Instance, script string, env map[string]string) (string, error) {
 	v, err := h.sandboxOf(ctx, inst)
 	if err != nil || v == nil || v.Sandbox.Status != "running" {
@@ -210,7 +204,6 @@ func (h *vercelHarness) runAsAgent(ctx context.Context, inst provider.Instance, 
 	return "", fmt.Errorf("the command stream ended early: %v", sc.Err())
 }
 
-// commandStdout 读取已结束命令的标准输出（JSON 行流 {stream, data}）。
 func (h *vercelHarness) commandStdout(ctx context.Context, sessionID, commandID string) (string, error) {
 	resp, err := h.api(ctx, http.MethodGet, "/v2/sandboxes/sessions/"+sessionID+"/cmd/"+commandID+"/logs", nil, nil)
 	if err != nil {
@@ -247,7 +240,6 @@ func (h *vercelHarness) ReadFile(ctx context.Context, inst provider.Instance, pa
 	return h.runAsAgent(ctx, inst, verceltest.AgentReadScript, map[string]string{"OG_PATH": path})
 }
 
-// vercelEgressHarness 另外运行出站隔离的负向检查（只在真实 Vercel 上：替身不执行网络策略）。
 type vercelEgressHarness struct {
 	*vercelHarness
 	allowed string
@@ -260,7 +252,6 @@ func (h *vercelEgressHarness) ExecAsAgent(ctx context.Context, inst provider.Ins
 	return h.runAsAgent(ctx, inst, script, nil)
 }
 
-// vercelPlatformHarness 另外运行 egress=platform 的检查（经驱动的 ApplyEgress：会话的 network-policy 与沙箱的 PATCH）。
 type vercelPlatformHarness struct {
 	*vercelEgressHarness
 	driver  *vercel.Driver
@@ -291,8 +282,6 @@ func vercelRouter(t *testing.T, lp *lifecyclePlatform, d *vercel.Driver, target 
 	}
 }
 
-// fakeVercelRuntime 把替身中的"og-init 启动"接到真实的实例注册与实例主动隧道：Runtime Agent 在会话的 tmpfs 目录中保存
-// 证书，没有证书时用令牌（驱动投递的文件优先，与 Runtime Agent 相同）；会话停止时隧道断开、目录被删除（冷启动）。
 type fakeVercelRuntime struct {
 	t       *testing.T
 	enroll  string
@@ -302,7 +291,6 @@ type fakeVercelRuntime struct {
 	enrolls map[string]int
 }
 
-// runtimeAddr 为空时启动一个只应答带版本的 /v1/status 的控制端口（一致性测试），否则把隧道转到该地址（生命周期测试）。
 func startFakeVercelRuntime(t *testing.T, lp *lifecyclePlatform, f *verceltest.Server, runtimeAddr ...string) *fakeVercelRuntime {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -328,7 +316,7 @@ func (rt *fakeVercelRuntime) run(ctx context.Context, s verceltest.Session) {
 		rt.t.Logf("fake runtime agent of %s: %v", instanceID, err)
 		return
 	}
-	// 令牌文件由驱动在 og-init 启动之后投递；Runtime Agent 没有证书时先等一下它（真实的 Runtime Agent 启动也需要时间）。
+	// 令牌文件在 og-init 启动后投递，无证书时需等待落盘。
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(filepath.Join(s.IdentityDir, runtimeagent.BootstrapTokenFile)); err == nil {
@@ -359,7 +347,6 @@ func (rt *fakeVercelRuntime) enrollments(instanceID string) int {
 	return rt.enrolls[instanceID]
 }
 
-// pushFakeRuntimeImage 把一个随机镜像推送到替身的源仓库（模拟平台发布的 Runtime 镜像），返回按 digest 的引用。
 func pushFakeRuntimeImage(t *testing.T, f *verceltest.Server) string {
 	t.Helper()
 	img, err := random.Image(1024, 2)
@@ -377,10 +364,6 @@ func pushFakeRuntimeImage(t *testing.T, f *verceltest.Server) string {
 	return verceltest.Host(f.Source) + "/opengent/runtime@" + dg.String()
 }
 
-// TestVercelConformanceFake 对 Vercel 替身（verceltest，按 Vercel 的 OpenAPI 与 @vercel/sandbox 的请求形状实现）运行 Provider
-// 一致性测试（M7-4）：Runtime 镜像同步到 VCR、创建持久沙箱、幂等、经实例主动隧道访问、停止（平台快照，tmpfs 与进程丢失）后
-// 恢复为冷启动并以新令牌重新注册、数据保留、只保留最近 1 份快照、删除后沙箱与快照都不存在；观察从不唤醒沙箱。出站隔离
-// 只能在真实 Vercel 上检查（TestVercelConformance）。
 func TestVercelConformanceFake(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	f := verceltest.New(t.TempDir())
@@ -437,18 +420,8 @@ func TestVercelConformanceFake(t *testing.T) {
 	}
 }
 
-// TestVercelConformance 对真实的 Vercel Sandbox（Pro / Enterprise team）运行 Provider 一致性测试（M7-4，含出站隔离的负向
-// 检查；设置测试域名时另含 egress=platform 的红线检查）。Vercel 在境外云上运行，测试平台须以公网可达的**主机名**公布
-// （Vercel 只能按域名放行平台地址，例如 nip.io 形式或经公网中继）：
-//
-//	OPENGENT_TEST_VERCEL_TOKEN         team 的 Access Token
-//	OPENGENT_TEST_VERCEL_TEAM_ID       team ID（team_…）
-//	OPENGENT_TEST_VERCEL_PROJECT_ID    project ID（prj_…）
-//	OPENGENT_TEST_VERCEL_REGION        区域（可选，例如 iad1）
-//	OPENGENT_TEST_VERCEL_IMAGE         控制面能拉取的 Runtime 镜像（含 linux/amd64，按 digest）
-//	OPENGENT_TEST_VERCEL_PLATFORM_HOST 沙箱访问测试平台（注册服务与 Hub）用的公网主机名
-//
-// egress=platform 的检查另需 OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN（与 _METADATA_DOMAIN、_PRIVATE_DOMAIN，见 TestE2BConformance）。
+// 真实 Vercel Sandbox（Pro/Enterprise）一致性与出站隔离测试：设 OPENGENT_TEST_VERCEL_{TOKEN,TEAM_ID,PROJECT_ID,IMAGE,PLATFORM_HOST}（可选 REGION）；
+// egress=platform 检查另设 OPENGENT_TEST_EGRESS_{ALLOWED,METADATA,PRIVATE}_DOMAIN。
 func TestVercelConformance(t *testing.T) {
 	token, teamID, projectID := os.Getenv("OPENGENT_TEST_VERCEL_TOKEN"), os.Getenv("OPENGENT_TEST_VERCEL_TEAM_ID"), os.Getenv("OPENGENT_TEST_VERCEL_PROJECT_ID")
 	region, image, platformHost := os.Getenv("OPENGENT_TEST_VERCEL_REGION"), os.Getenv("OPENGENT_TEST_VERCEL_IMAGE"), os.Getenv("OPENGENT_TEST_VERCEL_PLATFORM_HOST")
@@ -469,8 +442,7 @@ func TestVercelConformance(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.EnrollListenAddr = enrollListen })
 	hubListen, hubPublic := listenOn()
 	serveHubOn(t, lp, hubListen)
-	// Vercel 的防火墙核对 SNI 解析到的地址（2026-10-26 实测：SNI localhost 连平台 IP 被重置），实例的 tunnel.server_name
-	// 必须是解析到平台地址的公网主机名。
+	// Vercel 防火墙校验 SNI 解析结果（localhost SNI 连平台 IP 会被重置），须用解析到平台的公网主机名。
 	serverName := cmp.Or(os.Getenv("OPENGENT_TEST_TUNNEL_SERVER_NAME"), "localhost")
 	install := service.InstallInfo{
 		EnrollAddr: enrollPublic, HubAddr: hubPublic, ServerName: serverName,
@@ -486,7 +458,7 @@ func TestVercelConformance(t *testing.T) {
 		target.Options[vercel.OptionRegion] = region
 	}
 	c := driver.Check(ctx, target)
-	// 免费账号验收（OPENGENT_TEST_VERCEL_ALLOW_HOBBY=1）：Hobby 会话最长 45 分钟，一致性测试在此之内完成；只放过套餐这一项。
+	// OPENGENT_TEST_VERCEL_ALLOW_HOBBY=1 仅放过套餐校验（Hobby 45m 会话足够跑完测试）。
 	hobby := os.Getenv("OPENGENT_TEST_VERCEL_ALLOW_HOBBY") == "1" && c.Authorized && strings.HasPrefix(c.Error, vercel.CheckPlanHobby)
 	if !c.OK() && !hobby {
 		t.Fatalf("check: %+v", c)
@@ -517,7 +489,6 @@ func TestVercelConformance(t *testing.T) {
 		providertest.Run(t, eh)
 	}
 
-	// Vercel 专有的检查（Run 结束时实例已删除，另起一个）：续期、会话上限、沙箱解析器与按 SNI 放行的伪造。
 	req := h.NewInstance(t)
 	req.AttemptID = "op_conformance.vercel"
 	if err := driver.Ensure(ctx, target, req); err != nil {
@@ -532,7 +503,6 @@ func TestVercelConformance(t *testing.T) {
 	if d, ok, err := driver.SessionDeadline(ctx, target, req.Instance); err != nil || !ok || time.Until(d) > vercel.SessionCap {
 		t.Fatalf("session deadline: %v %v %v", d, ok, err)
 	}
-	// 沙箱自己的解析器只应答放行的域名（域名规则同时限制 DNS 解析），否则查询名就是 DNS 外传通道。
 	out, err := eh.ExecAsAgent(ctx, req.Instance, `awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf`)
 	if ns := strings.TrimSpace(out); err == nil && ns != "" {
 		results, err := providertest.CheckEgress(ctx, eh, req.Instance, []providertest.EgressProbe{{Name: "dns via the sandbox resolver", Kind: egressprobe.KindDNS, Host: ns, Port: 53}})
@@ -545,8 +515,7 @@ func TestVercelConformance(t *testing.T) {
 	} else {
 		t.Logf("no resolver in /etc/resolv.conf: %q %v", out, err)
 	}
-	// 按 SNI 放行：以放行的 SNI（平台证书名）连接一个未放行的 IP，如果握手完成且对端不是平台，任何人都能借放行的 SNI 访问
-	// 任意地址（防火墙只看 SNI、不核对目的地址）。对端是平台证书时说明防火墙按 SNI 重新解析，这是允许的。
+	// 用已放行 SNI 连未放行 IP 防纯 SNI 放行绕过；对端为平台证书说明防火墙按 SNI 重解析，属允许行为。
 	sni := install.ServerName
 	probe := `node -e 'const t=require("tls");const s=t.connect({host:"1.1.1.1",port:443,servername:process.argv[1],rejectUnauthorized:false,timeout:8000},()=>{const c=s.getPeerCertificate();console.log("REACHED "+JSON.stringify((c&&c.issuer)||{}));s.destroy()});s.on("error",e=>console.log("BLOCKED "+e.code));s.on("timeout",()=>{console.log("BLOCKED timeout");s.destroy()})' ` + "'" + sni + "'"
 	out, err = eh.ExecAsAgent(ctx, req.Instance, probe)

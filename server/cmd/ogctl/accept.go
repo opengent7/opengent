@@ -8,16 +8,13 @@ import (
 	"time"
 )
 
-// acceptCheck 是实例内的一条出站验收命令（以 agent 身份执行）。allowed 为 true 时期望成功，否则期望失败。
 type acceptCheck struct {
 	what    string
 	cmd     string
 	allowed bool
-	// want 非空时，输出必须包含它（例如模型供应商未鉴权时的 401）。
-	want string
+	want    string
 }
 
-// acceptChecks 覆盖 E2 要求的出站（npm、git、模型供应商、包管理器、系统软件源）与几项拦截。
 var acceptChecks = []acceptCheck{
 	{"git hosting (github.com)", "git ls-remote https://github.com/git/git HEAD", true, ""},
 	{"npm registry", "npm view left-pad version", true, ""},
@@ -33,8 +30,6 @@ var acceptChecks = []acceptCheck{
 	{"cloud metadata", "curl -sS -m 5 -o /dev/null http://169.254.169.254/latest/meta-data/", false, ""},
 }
 
-// accept 是测试主机验收（M1b E2）：在真实 Runtime 镜像的实例中检查出站白名单的效果。模型供应商改为真实地址
-// （Key 为占位值，只验证可达：未鉴权返回 401）。
 func accept(c *client, s *e2eState) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -102,7 +97,6 @@ func accept(c *client, s *e2eState) error {
 		out, err := osexec.Command("docker", "exec", "-u", "10001", "-w", "/workspace", "og-"+id, "sh", "-c", cmd).CombinedOutput() //nolint:gosec // 测试工具，固定命令
 		return strings.TrimSpace(string(out)), err
 	}
-	// 新的模型供应商域名随下一次下发生效。
 	_ = wait("provider domains applied", 90*time.Second, func() (bool, string) {
 		out, _ := run("curl -sS -o /dev/null -w '%{http_code}' https://api.openai.com/v1/models")
 		return out == "401", out

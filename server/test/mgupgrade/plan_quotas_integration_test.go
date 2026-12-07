@@ -12,10 +12,7 @@ import (
 	"time"
 )
 
-// TestPlanQuotasRollingUpgrade 验证滚动升级窗口内早于 20261023150000_custom_images 的 server（preimg）在完全迁移的数据库上
-// 照常读取套餐配额（待确认第 94 项）：自定义镜像的三项套餐配额存放在 plans.image_quotas（20261024020000_plan_image_quotas），
-// preimg 严格解析的 plans.default_quotas 中没有它不认识的键。新版本的生效配额与修复前相同，新版本修改套餐不影响 preimg；
-// 回退到 preimg 的最后一个迁移后 preimg 照常运行。由 scripts/verify-model-gateway-upgrade.sh 构建 preimg 并调用。
+// 由 scripts/verify-model-gateway-upgrade.sh 调用，验证 preimg 二进制在完全迁移库上可正常读取套餐配额。
 func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_MG_UPGRADE") != "1" {
 		t.Skip("set OPENGENT_TEST_MG_UPGRADE=1 (run scripts/verify-model-gateway-upgrade.sh)")
@@ -42,7 +39,6 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	d := sqlDB{t: t, url: dbURL}
 	step := func(format string, args ...any) { t.Logf("STEP "+format, args...) }
 
-	// 1. preimg：迁移到它的最后一个迁移，建租户
 	h := newHarness(t, binDir, dbURL)
 	h.startServer("preimg", nil)
 	h.startGateway("preimg", nil)
@@ -57,7 +53,6 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	planBefore := pre.must(http.StatusOK, http.MethodGet, "/plans", nil, super, "")
 	step("1: preimg server+gateway on schema %s, tenant acme created; GET /plans %s", preVersion, compact(planBefore.body["items"]))
 
-	// 2. 新版本控制面迁移，preimg 仍在运行
 	h2 := *h
 	h2.server, h2.gw = nil, nil
 	h2.ports.serverHTTP, h2.ports.enroll = freeAddr(t), freeAddr(t)
@@ -81,9 +76,7 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	}
 	preWindow("migrated schema")
 
-	// 新版本（直接访问控制面）：生效配额与修复前相同。
 	nw := api{t: t, base: "http://" + h2.ports.serverHTTP}
-	// 两个版本共用签名密钥，preimg 签发的 Access Token 在新版本上同样有效。
 	superNew, adminNew := super, adminTok
 	wantImages := map[string]float64{"custom_images": 10, "image_storage_gib": 20, "image_build_minutes": 600}
 	checkNew := func(when string, want map[string]float64) {
@@ -113,7 +106,6 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	step("2: new server migrated %s -> %s while preimg ran; pln_default default_quotas has no image keys; preimg GET /tenants/acme, /plans, /quotas 200 and POST /projects 201; new server tenant/plan/GET /quotas show custom_images 10, image_storage_gib 20, image_build_minutes 600",
 		preVersion, newVersion)
 
-	// 新版本修改套餐配额：镜像三项写入 image_quotas，preimg 照常读取；preimg 修改套餐不影响镜像配额。
 	nw.must(http.StatusOK, http.MethodPatch, "/plans/pln_default", map[string]any{"default_quotas": map[string]any{
 		"member_instances": 3, "member_running_instances": 2, "custom_images": 12, "image_storage_gib": 20, "image_build_minutes": 600,
 	}}, superNew, "")
@@ -137,7 +129,6 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	h.stopAll()
 	newServer.stop()
 
-	// 3. 回退：down 合并回 default_quotas，再次升级恢复
 	out := gooseDownTo(t, serverDir, dbURL, beforePlanImageQuotas)
 	if d.columnExists("plans", "image_quotas") {
 		t.Fatalf("plans.image_quotas survived down-to %s", beforePlanImageQuotas)
@@ -155,7 +146,6 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 		beforePlanImageQuotas, len(lines(out, "OK")))
 	h.stopServer()
 
-	// 4. 回退到 preimg 的最后一个迁移并运行 preimg
 	gooseDownTo(t, serverDir, dbURL, preVersion)
 	h.startServer("preimg", nil)
 	h.startGateway("preimg", nil)
@@ -165,7 +155,6 @@ func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	reportErrors(t, h.server, h.gw)
 }
 
-// beforePlanImageQuotas 是 20261024020000_plan_image_quotas 之前的最后一个迁移。
 const beforePlanImageQuotas = "20261024010000"
 
 func quotaMap(t *testing.T, v any) map[string]any {

@@ -21,8 +21,7 @@ func (s *NodeService) recordNodeFirewall(
 	}
 	incident := status.GetIncidentId()
 	if status.GetHealthy() && incident == "" {
-		// A fresh Node process starts its sequence at one and has no previous
-		// incident in memory. Keep the database incident as the recovery event ID.
+		// Fresh Node processes start at sequence 1 without memory of prior incidents; reuse DB incident ID for recovery.
 		incident = node.FirewallIncidentID
 	}
 	reportedStatus := "unhealthy"
@@ -34,9 +33,7 @@ func (s *NodeService) recordNodeFirewall(
 		incident == node.FirewallIncidentID {
 		return nil
 	}
-	// Sequenced reports cannot change meaning without advancing their sequence.
-	// The only exception is restoring an explicit snapshot after a heartbeat
-	// without HostFirewall temporarily moved the node to unknown.
+	// Same-sequence reports are ignored unless restoring an explicit snapshot after a heartbeat without HostFirewall.
 	if status.GetTransitionSequence() == node.FirewallSequence && status.GetTransitionSequence() > 0 &&
 		node.FirewallStatus != "unknown" {
 		return nil
@@ -67,8 +64,7 @@ func (s *NodeService) recordNodeFirewall(
 			return err
 		}
 	} else if newer {
-		// Establish the connection's sequence baseline even when its current
-		// episode was already closed, without replaying that historical state.
+		// Establish sequence baseline even if episode is already closed, without replaying historical state.
 		if err := q.UpdateNodeFirewallHealth(ctx, sqlc.UpdateNodeFirewallHealthParams{
 			TenantID: node.TenantID, ID: node.ID, FirewallHealthy: node.FirewallHealthy,
 			FirewallStatus:     node.FirewallStatus,
@@ -82,9 +78,7 @@ func (s *NodeService) recordNodeFirewall(
 		return s.recordNodeFirewallEvent(ctx, q, node, incident, false, true)
 	}
 	if status.GetHealthy() && failedSeen && !recoveredSeen {
-		// A late recovery closes its historical episode for durable deduplication,
-		// but only a transition accepted as the current recovery may tell admins
-		// that the node is healthy now.
+		// Late recoveries close their historical episode for dedup, but only the current recovery notifies admins.
 		return s.recordNodeFirewallEvent(ctx, q, node, incident, true, applyState && !node.FirewallHealthy)
 	}
 	return nil
@@ -113,7 +107,6 @@ func (s *NodeService) recordNodeFirewallEvent(
 			return err
 		}
 		if node.TenantID == ids.PoolTenant {
-			// 平台资源池的节点由超级管理员维护（M6 R）。
 			supers, err := q.ListSuperAdmins(ctx)
 			if err != nil {
 				return err

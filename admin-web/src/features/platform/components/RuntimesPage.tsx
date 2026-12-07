@@ -55,10 +55,8 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
-/** 与后端 domain.ValidateImageRef 一致：镜像必须固定 digest（需求文档 §9.6）。 */
 const IMAGE = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
 
-/** Runtime 版本（需求文档 §10.2.5）：登记、发布、设为默认、弃用、拉黑；默认版本不能弃用或拉黑。 */
 export function RuntimesPage() {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "common"]);
@@ -373,7 +371,6 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
           t3_version: v.t3_version.trim(),
           runtime_agent_version: v.runtime_agent_version || undefined,
           min_client_version: v.min_client_version || undefined,
-          // 按枚举顺序提交，与勾选顺序无关。
           features: RUNTIME_FEATURES.filter((f) => features.includes(f)),
         },
       });
@@ -496,7 +493,6 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
 
 type RuntimeFeatureBadgesProps = { features: RuntimeFeature[] };
 
-/** 只读展示已声明的能力；features 登记后没有修改接口。 */
 function RuntimeFeatureBadges({ features }: RuntimeFeatureBadgesProps) {
   const { t } = useTranslation("platform");
   if (features.length === 0)

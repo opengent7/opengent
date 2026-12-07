@@ -16,12 +16,10 @@ import (
 
 var desktopDownloadName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// DesktopObjects 读取对象存储中的桌面端更新源（*objectstore.Store 满足该接口）。
 type DesktopObjects interface {
 	Get(ctx context.Context, scope objectstore.Scope, key string) (io.ReadCloser, objectstore.ObjectInfo, error)
 }
 
-// desktopObjectKey 是更新清单与安装包在对象存储中的位置（平台作用域，M2 S5）。
 func desktopObjectKey(channel, name string) (string, error) {
 	return objectstore.PlatformScope().Key("downloads", "desktop", channel, name)
 }
@@ -32,7 +30,6 @@ func (o Options) desktopDownload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// 对象存储优先；没有该对象时回退到本地目录（迁移期间两处并存）。
 	if o.DesktopObjects != nil {
 		served, err := o.serveDesktopObject(w, r, channel, name)
 		if served {
@@ -70,8 +67,7 @@ func (o Options) desktopDownload(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, name, st.ModTime(), f)
 }
 
-// serveDesktopObject 从对象存储返回文件；对象不存在时返回 false 与 nil（由调用方回退到本地目录）。经 Gateway 转发而不是
-// 重定向到预签名地址：URL 与缓存行为不变，对象存储也不必对客户端可达。支持 Range（差量更新读取安装包的分块）。
+// 经 Gateway 代理对象而非重定向预签名 URL，保持内网隔离与缓存策略。
 func (o Options) serveDesktopObject(w http.ResponseWriter, r *http.Request, channel, name string) (bool, error) {
 	key, err := desktopObjectKey(channel, name)
 	if err != nil {
@@ -98,7 +94,6 @@ func (o Options) serveDesktopObject(w http.ResponseWriter, r *http.Request, chan
 	return true, nil
 }
 
-// setDesktopHeaders 设置更新源的缓存策略：清单不缓存，安装包按版本命名、长期缓存。
 func setDesktopHeaders(w http.ResponseWriter, name string) {
 	if strings.HasSuffix(name, ".yml") {
 		w.Header().Set("Cache-Control", "no-cache")

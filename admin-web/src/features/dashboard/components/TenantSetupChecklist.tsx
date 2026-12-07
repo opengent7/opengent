@@ -33,7 +33,6 @@ type CheckItem = {
   to: SetupRoute;
 };
 
-/** 租户冷启动就绪度检查：机器、实例规格匹配、项目成员与模型（默认 Magpie 模型网关路由组）全部就绪后自动隐藏。 */
 export function TenantSetupChecklist({ tenant, targets }: TenantSetupChecklistProps) {
   const { t } = useTranslation("dashboard");
   const canConfig = useCan("config.view");

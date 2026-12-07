@@ -25,7 +25,6 @@ func TestStreamPipeCancellationUnblocksWriter(t *testing.T) {
 		written <- err
 	}()
 
-	// 客户端不再读取时，生产者不能依赖下一次读或下一次循环才能响应取消。
 	cancel()
 	select {
 	case err := <-written:

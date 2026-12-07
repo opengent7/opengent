@@ -21,14 +21,11 @@ const (
 	napModel = "nap-claude"
 )
 
-// napRoutes is a published group of a native connection (mgw_1, account a) and a New API connection
-// (mgw_nap, token on the connection); napFirst puts the New API member first.
 type napRoutes struct {
 	native, nap *url.URL
 	napProtocol wire.Protocol
 	napFirst    bool
-	// conversion is the New API connection's conversion location (empty: opengent).
-	conversion string
+	conversion  string
 }
 
 func (f *napRoutes) ResolveModelRoute(_ context.Context, caller Upstream, model string) (ModelRoute, error) {
@@ -84,8 +81,6 @@ func newNewAPIEnv(t *testing.T, napProtocol wire.Protocol, napFirst bool, failNa
 	return e, fake, seen, attempts, sink
 }
 
-// TestModelGatewayMixedGroupFailsOverToNewAPI：自有成员（账户 a）429 时在首字节之前切换到 New API 成员；New API 只收到
-// 连接的推理令牌（Bearer）、后端模型名与本次请求 / 尝试的关联头；账本事件记录 New API 连接（没有账户）与它报告的 Token。
 func TestModelGatewayMixedGroupFailsOverToNewAPI(t *testing.T) {
 	e, fake, seen, attempts, sink := newNewAPIEnv(t, wire.Anthropic, false, true)
 	status, raw := mgPost(t, e, "/m/anthropic/v1/messages", mgPrompt)
@@ -114,15 +109,12 @@ func TestModelGatewayMixedGroupFailsOverToNewAPI(t *testing.T) {
 		ev.ServedModel != napModel || ev.BackendRequestID != "msg_NAPIFAKE" || ev.RouteGroupID != "mrg_nap" {
 		t.Fatalf("event %+v", ev)
 	}
-	// the final attempt keeps New API's request ID (X-Oneapi-Request-Id) for reconciliation
 	if ev.FinalAttempt == nil || ev.FinalAttempt.BackendTraceID != newapitest.RequestID(1) {
 		t.Fatalf("final attempt %+v", ev.FinalAttempt)
 	}
 	assertNoLeak(t, e, ev, started)
 }
 
-// TestModelGatewayMixedGroupFailsOverFromNewAPI：New API 成员在前，令牌无效（401）、额度不足（403）、没有可用渠道（503）
-// 或渠道上游限流（429）时都在首字节之前切换到自有成员；New API 的错误正文（模型名、额度、上游原文）不回显、不进入日志与事件。
 func TestModelGatewayMixedGroupFailsOverFromNewAPI(t *testing.T) {
 	for _, f := range []newapitest.Failure{
 		newapitest.InvalidToken(), newapitest.InsufficientQuota(), newapitest.NoAvailableChannel(), newapitest.UpstreamRateLimited("5"),
@@ -156,8 +148,6 @@ func TestModelGatewayMixedGroupFailsOverFromNewAPI(t *testing.T) {
 	}
 }
 
-// TestModelGatewayNewAPITranslated：成员协议与客户端不同时由 translate 转换——Chat 客户端到 Anthropic 成员，Anthropic
-// 客户端到 Chat 成员——都由 New API 回答。
 func TestModelGatewayNewAPITranslated(t *testing.T) {
 	e, fake, _, _, sink := newNewAPIEnv(t, wire.Anthropic, true, false)
 	status, raw := mgPost(t, e, "/m/chat/v1/chat/completions",
@@ -187,8 +177,6 @@ func TestModelGatewayNewAPITranslated(t *testing.T) {
 	assertNoLeak(t, e)
 }
 
-// TestModelGatewayNewAPIStreamFailureDoesNotSwitch：New API 的流在首字节之后断开时不再切换到自有成员（不重放），请求以
-// upstream_stream 结束。
 func TestModelGatewayNewAPIStreamFailureDoesNotSwitch(t *testing.T) {
 	e, fake, seen, _, sink := newNewAPIEnv(t, wire.Anthropic, true, false)
 	fake.Fail(napModel, newapitest.Failure{DropAfterFirstEvent: true})
@@ -208,9 +196,6 @@ func TestModelGatewayNewAPIStreamFailureDoesNotSwitch(t *testing.T) {
 	assertNoLeak(t, e, ev)
 }
 
-// TestModelGatewayNewAPIStreamWithoutTerminal：New API 的流在回答中途正常结束、没有终止事件时（真实冒烟的形态），按上游协议
-// 判断：Anthropic 缺 message_stop 为流中断——账本 failed / upstream_stream、已读到的 Token 记为 partial，不切换到自有成员；
-// 跨协议（chat 客户端、Anthropic 上游）同样。Chat 上游缺 [DONE] 保持现状（已知限制）：succeeded、usage partial。
 func TestModelGatewayNewAPIStreamWithoutTerminal(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

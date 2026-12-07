@@ -49,10 +49,6 @@ type TenantAgentControlsProps = {
 /** 跟随 stable 通道的选项值（不是合法版本号，不会与版本冲突）。 */
 const FOLLOW_STABLE = " stable";
 
-/**
- * Agent 版本（需求文档 §10.2.4 租户管理员视图）：查看平台目录中各 Agent 的版本、状态与通道。
- * 经审核的 ACP Agent（M6 A1，D-074）默认未启用，租户管理员在这里启用并可固定到已发布的版本；变更在实例下次启动时生效。
- */
 export function AgentsPage({ tenant }: AgentsPageProps) {
   const { t } = useTranslation(["agents", "nav"]);
   const agents = useQuery(agentsQuery());
@@ -269,10 +265,6 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
   );
 }
 
-/**
- * 内置 Agent 的通道与固定版本（需求文档 §9.5"租户默认"，待确认第 249 项）：只在平台的 Agent CLI 来源为"制品"时影响实例，
- * 否则实例使用 Runtime 镜像预装的版本。
- */
 function BuiltinAgentControls({ tenant, agent, setting, versions }: TenantAgentControlsProps) {
   const { t } = useTranslation("agents");
   const update = useApiMutation({

@@ -21,21 +21,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 )
 
-// rotStore is an in-memory ModelKeyRotationStore holding each connection's inference key and managed refs; it
-// also answers the inference credential (the Routes resolver) from the stored key.
 type rotStore struct {
 	*probeFake
-	mu      sync.Mutex
-	keys    map[string]string
-	version map[string]time.Time
-	refs    map[string][]ManagedRef
-	seq     int
-	// afterStore runs once a rotated key was stored (to inject a later failure)
-	afterStore func()
-	// changeDuring changes the stored key right before the rotated key is stored (an admin edit)
-	changeDuring bool
-	// changeBeforeState replaces the stored key once, after the credential read and before the state read (an
-	// admin edit between the two)
+	mu                sync.Mutex
+	keys              map[string]string
+	version           map[string]time.Time
+	refs              map[string][]ManagedRef
+	seq               int
+	afterStore        func()
+	changeDuring      bool
 	changeBeforeState string
 }
 
@@ -136,12 +130,6 @@ func (s *rotStore) statuses(provider string) []string {
 	return out
 }
 
-// TestManagementRotate 覆盖 Gateway 上的托管轮换（op tokens.rotate，PR E.7）：CLIProxyAPI（dedicated）与 New API（self，PAT 有
-// api_key:reveal）的完整轮换——当前 Key 登记为 adopted 并在新 Key 验证、存入之后删除，新 Key 为 issued / active；第二次轮换以上一次的
-// 新 Key 为当前 Key。中途失败都保持旧 Key 可用并清理新 Key：推理探测不通过（verification_failed）、ETag 一直漂移（backend_precondition）、
-// 轮换期间 Key 被修改（connection_changed）、后端版本不是锁定版本（version_mismatch，没有写入）、PAT 没有 reveal（management_forbidden）、
-// 找不到当前 Key（old_key_not_found，没有新建）、没有隔离确认（isolation_required，不解密凭据）。删除旧 Key 失败时成功并带警告，下次
-// 轮换清理。结果与日志中没有任何 Key。
 func TestManagementRotate(t *testing.T) {
 	e := newProbeEnv(t)
 	const cpaMgmt, cpaOld = "SECRET-ROT-CPA-MGMT", "sk-SECRET-ROT-CPA-OLD" //nolint:gosec // G101: fake test keys
@@ -189,7 +177,6 @@ func TestManagementRotate(t *testing.T) {
 		return res
 	}
 
-	// 1. CLIProxyAPI: without the control plane's isolation confirmation nothing is decrypted
 	if res := rotate("mgw_cpa", false); res.OK || res.ErrorClass != domain.GatewayIsolationRequired || cpaMgmtRes.calls != 0 {
 		t.Fatalf("no isolation: %+v", res)
 	}
@@ -200,14 +187,12 @@ func TestManagementRotate(t *testing.T) {
 		!slices.Equal(store.statuses("mgw_cpa"), []string{"adopted:revoked", "issued:active"}) {
 		t.Fatalf("cpa rotation %+v keys %d statuses %v", res, len(cpa.APIKeys()), store.statuses("mgw_cpa"))
 	}
-	// a second rotation starts from the first one's key
 	if res := rotate("mgw_cpa", true); !res.OK || store.key("mgw_cpa") == newKey || slices.Contains(cpa.APIKeys(), newKey) ||
 		!slices.Equal(store.statuses("mgw_cpa"), []string{"adopted:revoked", "issued:revoked", "issued:active"}) {
 		t.Fatalf("second rotation %+v statuses %v", res, store.statuses("mgw_cpa"))
 	}
 	current := store.key("mgw_cpa")
 
-	// 2. failures keep the current key and clean up the new one
 	before := cpa.APIKeys()
 	cpa.ConflictWrites(3)
 	if res := rotate("mgw_cpa", true); res.OK || res.Rotation.Code != domain.GatewayBackendPrecondition || store.key("mgw_cpa") != current ||
@@ -221,7 +206,6 @@ func TestManagementRotate(t *testing.T) {
 		t.Fatalf("connection changed %+v", res)
 	}
 	store.changeDuring = false
-	// the key edited between the credential read and the state read: the version matches, the key does not
 	store.changeBeforeState = "sk-SECRET-admin-edit"
 	if res := rotate("mgw_cpa", true); res.OK || res.Rotation.Code != domain.RotationConnectionChanged || store.key("mgw_cpa") != "sk-SECRET-admin-edit" ||
 		!slices.Equal(cpa.APIKeys(), before) {
@@ -239,7 +223,6 @@ func TestManagementRotate(t *testing.T) {
 		!slices.Equal(slow.APIKeys(), []string{cpaOld}) || !slices.Contains(store.statuses("mgw_cpa_slow"), "issued:failed") {
 		t.Fatalf("verification %+v keys %v statuses %v", res, len(slow.APIKeys()), store.statuses("mgw_cpa_slow"))
 	}
-	// removing the old key fails: the rotation still succeeds, with a warning; the next rotation cleans it up
 	store.afterStore = func() { cpa.FailConfigWrite(http.StatusInternalServerError) }
 	res = rotate("mgw_cpa", true)
 	if !res.OK || !slices.Equal(res.Rotation.Warnings, []string{domain.RotationWarnOldKeyNotRevoked}) || !slices.Contains(cpa.APIKeys(), current) {
@@ -248,8 +231,6 @@ func TestManagementRotate(t *testing.T) {
 	if res := rotate("mgw_cpa", true); !res.OK || res.Rotation.Cleaned != 1 || slices.Contains(cpa.APIKeys(), current) || len(cpa.APIKeys()) != 2 {
 		t.Fatalf("cleanup on the next rotation %+v (%d keys)", res, len(cpa.APIKeys()))
 	}
-	// the old key's removal fails again and it is put back in use: the next rotation takes it as the current key
-	// (never removed before its successor is stored), then removes it
 	prev := store.key("mgw_cpa")
 	store.afterStore = func() { cpa.FailConfigWrite(http.StatusInternalServerError) }
 	if res := rotate("mgw_cpa", true); !res.OK || !slices.Contains(cpa.APIKeys(), prev) {
@@ -261,13 +242,11 @@ func TestManagementRotate(t *testing.T) {
 		len(store.statuses("mgw_cpa")) != refs+1 || !slices.Contains(store.statuses("mgw_cpa"), "issued:detached") {
 		t.Fatalf("reinstated key %+v statuses %v", res, store.statuses("mgw_cpa"))
 	}
-	// a key the backend does not have: nothing is created
 	store.keys["mgw_cpa"] = "sk-not-on-the-backend"
 	n := len(store.statuses("mgw_cpa"))
 	if res := rotate("mgw_cpa", true); res.OK || res.Rotation.Code != domain.RotationOldKeyNotFound || len(store.statuses("mgw_cpa")) != n {
 		t.Fatalf("old key not found %+v", res)
 	}
-	// a backend reporting another version: no write at all
 	other := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{cpaOld}, ManagementKey: cpaMgmt, Version: "v8.0.37"})
 	e.fake.conns["mgw_cpa_v"] = ModelConnectionProbe{PluginKey: cliproxyapi.PluginKey, External: true, Active: true, BaseURL: parse(other.URL), ManagementScope: "dedicated"}
 	store.keys["mgw_cpa_v"] = cpaOld
@@ -281,7 +260,6 @@ func TestManagementRotate(t *testing.T) {
 		}
 	}
 
-	// 3. New API: the PAT with api_key:reveal rotates; the old token is deleted, the new one copies its settings
 	res = rotate("mgw_napi", false)
 	if !res.OK || store.key("mgw_napi") == "sk-"+napiOld || !slices.Equal(store.statuses("mgw_napi"), []string{"adopted:revoked", "issued:active"}) {
 		t.Fatalf("new api rotation %+v statuses %v", res, store.statuses("mgw_napi"))
@@ -296,8 +274,6 @@ func TestManagementRotate(t *testing.T) {
 	if !slices.Equal(names, []string{"opengent-mgw_napi-2/default"}) {
 		t.Fatalf("tokens %v", names)
 	}
-	// the current token recorded by ID only (its key never revealed) and left for cleanup: it is the current key,
-	// not cleaned up before its successor is stored
 	store.mu.Lock()
 	for i, r := range store.refs["mgw_napi"] {
 		if r.Status == domain.ManagedRefActive {
@@ -309,7 +285,6 @@ func TestManagementRotate(t *testing.T) {
 	if res := rotate("mgw_napi", false); !res.OK || res.Rotation.Cleaned != 0 || len(store.statuses("mgw_napi")) != refs+1 || len(napi.TokenRecords()) != 1 {
 		t.Fatalf("token recorded by ID %+v statuses %v", res, store.statuses("mgw_napi"))
 	}
-	// without api_key:reveal: the new token is created, the reveal refused, the token removed; the old key stays
 	store.keys["mgw_napi_noreveal"] = store.key("mgw_napi")
 	res = rotate("mgw_napi_noreveal", false)
 	if res.OK || res.Rotation.Code != domain.GatewayManagementForbidden || len(napi.TokenRecords()) != 1 || store.key("mgw_napi_noreveal") != store.key("mgw_napi") {
@@ -336,7 +311,6 @@ func TestManagementRotate(t *testing.T) {
 	}
 }
 
-// resolverByProvider dispatches the management credential by connection.
 type resolverByProvider map[string]*mapManagement
 
 func (r resolverByProvider) ModelManagementCredential(ctx context.Context, tenantID, providerID string) (ManagementCredential, error) {
@@ -347,8 +321,6 @@ func (r resolverByProvider) ModelManagementCredential(ctx context.Context, tenan
 	return m.ModelManagementCredential(ctx, tenantID, providerID)
 }
 
-// TestManagedRefHolds 覆盖托管对象与后端当前 Key 的对应：Key 摘要相同；登记时还没有摘要的按后端 ID 且名称相同（只有 ID 相同可能是
-// 连接改指向的另一个后端上的对象）。
 func TestManagedRefHolds(t *testing.T) {
 	cur := modelgateway.BackendTokenRef{ExternalID: "7", KeyHash: "h1", Name: "opengent-mgw_x-2"}
 	for _, tc := range []struct {
@@ -372,10 +344,6 @@ func TestManagedRefHolds(t *testing.T) {
 	}
 }
 
-// TestManagementRotateKeepOriginalAndCleanup 覆盖第 182、186 项：连接选择保留原有的推理 Key 时，第一次轮换不删除管理员原有的令牌
-// （adopted 标为 detached，警告 original_key_kept），之前删除失败留下的原 Key 也不再删除；之后的轮换只删除 OpenGent 新建的 Key。删除
-// 连接前的清理（op tokens.cleanup）只删除登记过的 issued 对象（含连接当前在用的），不碰原有的令牌与其他从未登记的令牌；后端版本不符时
-// 不写入（version_mismatch，全部计为未删除）；没有可删的对象时不解密凭据、不访问后端；dedicated 没有隔离确认时不解密凭据。
 func TestManagementRotateKeepOriginalAndCleanup(t *testing.T) {
 	e := newProbeEnv(t)
 	const napiOld = "napiKEEPOLDKEY000000000000000000000000000000SECR"   //nolint:gosec // G101: a fake test token
@@ -432,21 +400,18 @@ func TestManagementRotateKeepOriginalAndCleanup(t *testing.T) {
 		return res
 	}
 
-	// 1. keep the original key: the admin's token stays on the backend and is usable
 	res := rotate("mgw_keep", true)
 	if !res.OK || !slices.Equal(res.Rotation.Warnings, []string{domain.RotationWarnOriginalKeyKept}) ||
 		!slices.Equal(store.statuses("mgw_keep"), []string{"adopted:detached", "issued:active"}) ||
 		!slices.Equal(names(), []string{"admin-other", "og-keep-conn", "opengent-mgw_keep-2"}) {
 		t.Fatalf("keep: %+v statuses %v tokens %v", res, store.statuses("mgw_keep"), names())
 	}
-	// the next rotation deletes only what OpenGent created
 	if res := rotate("mgw_keep", true); !res.OK || len(res.Rotation.Warnings) != 0 ||
 		!slices.Equal(store.statuses("mgw_keep"), []string{"adopted:detached", "issued:revoked", "issued:active"}) ||
 		!slices.Equal(names(), []string{"admin-other", "og-keep-conn", "opengent-mgw_keep-3"}) {
 		t.Fatalf("second: %+v statuses %v tokens %v", res, store.statuses("mgw_keep"), names())
 	}
 
-	// 2. an original key left behind by a failed deletion (default) is no longer deleted once the connection keeps it
 	store.keys["mgw_del"] = "sk-" + napiOther
 	napi.FailTokenOp("delete", http.StatusInternalServerError)
 	if res := rotate("mgw_del", false); !res.OK || !slices.Equal(res.Rotation.Warnings, []string{domain.RotationWarnOldKeyNotRevoked}) ||
@@ -458,7 +423,6 @@ func TestManagementRotateKeepOriginalAndCleanup(t *testing.T) {
 		t.Fatalf("kept after all: %+v statuses %v tokens %v", res, store.statuses("mgw_del"), names())
 	}
 
-	// 3. cleanup before deleting a connection: only the issued keys, the current one included
 	napi.SetVersion("v1.0.0-rc.99")
 	before, mark := names(), len(napi.ManagementRequests())
 	if res := cleanup("mgw_keep", false); res.OK || res.Cleanup.Code != domain.RotationVersionMismatch || res.Cleanup.Failed != 1 ||
@@ -471,7 +435,6 @@ func TestManagementRotateKeepOriginalAndCleanup(t *testing.T) {
 		}
 	}
 	napi.SetVersion("")
-	// the control plane disables the connection before deleting its keys (item 331): the cleanup still runs
 	disabled := e.fake.conns["mgw_keep"]
 	disabled.Active = false
 	e.fake.conns["mgw_keep"] = disabled
@@ -480,18 +443,15 @@ func TestManagementRotateKeepOriginalAndCleanup(t *testing.T) {
 		!slices.Equal(store.statuses("mgw_keep"), []string{"adopted:detached", "issued:revoked", "issued:revoked"}) {
 		t.Fatalf("cleanup: %+v statuses %v tokens %v", res.Cleanup, store.statuses("mgw_keep"), names())
 	}
-	// nothing left: no credential, no backend call
 	calls, mcalls := len(napi.Requests()), mgmt.calls
 	if res := cleanup("mgw_keep", false); !res.OK || res.Cleanup.Deleted != 0 || len(napi.Requests()) != calls || mgmt.calls != mcalls {
 		t.Fatalf("nothing to clean: %+v", res.Cleanup)
 	}
-	// a failure leaves the key registered for nothing else (the connection goes); best effort, counted
 	napi.FailTokenOp("delete", http.StatusInternalServerError)
 	if res := cleanup("mgw_del", false); res.OK || res.Cleanup.Failed != 1 || res.Cleanup.Code == "" || !slices.Contains(names(), "opengent-mgw_del-3") {
 		t.Fatalf("delete failure: %+v tokens %v", res.Cleanup, names())
 	}
 
-	// 4. a dedicated connection without the control plane's isolation confirmation: nothing is decrypted
 	const cpaMgmt, cpaKey = "SECRET-KEEP-CPA-MGMT", "sk-SECRET-KEEP-CPA" //nolint:gosec // G101: fake test keys
 	cpa := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{"sk-unrelated-client", cpaKey}, ManagementKey: cpaMgmt, ReloadDelay: 50 * time.Millisecond})
 	cpaRes := &mapManagement{base: parse(cpa.URL), keys: map[string]string{"mgw_cpa": cpaMgmt}}

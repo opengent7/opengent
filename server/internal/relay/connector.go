@@ -24,28 +24,23 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 连接器的默认值（plan-e2b-public-relay.md 第四、五节）。
 const (
 	defaultConnectionsPerPeer = 2
 	defaultConnectorStreams   = 2048
 	defaultClientCertTTL      = 24 * time.Hour
-	// DefaultRelayCertTTL 是中继证书的有效期（首次签发与续期相同）。
-	DefaultRelayCertTTL   = 90 * 24 * time.Hour
-	defaultDrainGrace     = 5 * time.Second
-	defaultNoSessionAlert = 5 * time.Minute
-	// relayHelloTimeout 是连接器发出 ConnectorHello 后等待 RelayHello 的上限。
-	relayHelloTimeout = 10 * time.Second
-	// enrollDialTimeout 是连接控制面注册服务的上限，必须小于中继的 open_timeout（默认 10 秒）。
-	enrollDialTimeout = 5 * time.Second
-	// renewalExpiryAlert 是续期等待批准时记 Error 日志的剩余有效期（与运维告警阈值一致）。
+	DefaultRelayCertTTL       = 90 * 24 * time.Hour
+	defaultDrainGrace         = 5 * time.Second
+	defaultNoSessionAlert     = 5 * time.Minute
+	relayHelloTimeout         = 10 * time.Second
+	// 须小于中继的 open_timeout（默认 10s）。
+	enrollDialTimeout  = 5 * time.Second
 	renewalExpiryAlert = 14 * 24 * time.Hour
-	// minRenewInterval 是同一中继两次签发之间的最短间隔：被攻破的中继不能无限请求签发。
+	// 限制同一中继签发频率，防被攻破中继无限请求签发。
 	minRenewInterval = 10 * time.Minute
-	// maxClientAddrLen 限制中继声明的沙箱地址（不可信）进入日志的长度。
+	// 截断中继声明的不可信沙箱地址，防日志膨胀/注入。
 	maxClientAddrLen = 64
 )
 
-// 连接器处理 Open 的结果（opengent_gateway_relay_open_total 的 result 标签）。
 const (
 	openForwarded           = "forwarded"
 	openMaxStreams          = "max_streams"
@@ -54,16 +49,12 @@ const (
 	openStreamFailed        = "stream_failed"
 )
 
-// Peer 是连接器要连接的一个中继：名称与 SPKI 指纹都必须与中继证书一致（D-080）。
 type Peer struct {
-	Name string
-	// Addr 是中继连接器端口（host:port）。
-	Addr string
-	// SPKISHA256 是中继证书公钥的 SHA-256（opengent-server relay sign 输出），续期时不变。
+	Name       string
+	Addr       string
 	SPKISHA256 string
 }
 
-// CertificateIssued 描述一次中继证书签发（写审计用，不含私钥或证书内容）。
 type CertificateIssued struct {
 	Name       string
 	SPKISHA256 string
@@ -71,64 +62,44 @@ type CertificateIssued struct {
 	NotAfter   time.Time
 }
 
-// RenewalRequest 描述中继的一次续期请求（交给 AuthorizeRenewal，不含 CSR 内容）。
 type RenewalRequest struct {
-	Name       string
-	SPKISHA256 string
-	// CurrentNotAfter 是中继当前证书的到期时间（握手时取得；未知时为零值）。
+	Name            string
+	SPKISHA256      string
 	CurrentNotAfter time.Time
 }
 
-// ErrRenewalAwaitingApproval 表示续期需要超级管理员批准、尚未批准（中继设置 cert_renewal=manual）。中继继续使用当前证书，
-// 每小时重新请求。
 var ErrRenewalAwaitingApproval = errors.New("relay certificate renewal awaits approval by a super administrator")
 
-// 续期结果（指标 opengent_gateway_relay_renewals_total 的 result 标签）。
 const (
 	renewalIssued   = "issued"
 	renewalRefused  = "refused"
 	renewalAwaiting = "awaiting_approval"
 )
 
-// ConnectorConfig 是 Gateway 内中继连接器的配置。
 type ConnectorConfig struct {
-	Peers []Peer
-	// ConnectionsPerPeer 是每个中继的连接（会话）数，默认 2。
+	Peers              []Peer
 	ConnectionsPerPeer int
-	// MaxStreams 是每条会话同时承载的数据流上限（ConnectorHello.max_streams），默认 2048；超出时拒绝 Open。
-	MaxStreams int
-	// Replica 是本 Gateway 副本的名称（只用于中继的日志与指标标签）。
-	Replica string
-	// CA 是平台 CA：就地签发连接器自己的 relay-connector 证书（只在内存中）、校验中继证书、为中继续期。
-	CA *pki.CA
-	// ClientCertTTL 是连接器证书的有效期，默认 24 小时；剩余不到三分之一时下次连接换新证书。
-	ClientCertTTL time.Duration
-	// RelayCertTTL 是续期签发的中继证书有效期，默认 90 天。
-	RelayCertTTL time.Duration
-	// Hub / Credential 是 Tunnel Hub 与凭据代换端点的进程内 listener；为 nil 时拒绝该服务的 Open。
-	Hub        *Listener
-	Credential *Listener
-	// EnrollUpstream 是控制面注册服务的地址（host:port），注册流量原样透传；为空时拒绝注册的 Open。
-	EnrollUpstream string
-	// AuthorizeRenewal 在校验 CSR 之后、签发之前调用（确认事项 49）：返回 ErrRenewalAwaitingApproval 时登记待批准、不签发；
-	// 返回其他错误时同样不签发。为 nil 时直接签发（auto）。
+	MaxStreams         int
+	Replica            string
+	CA                 *pki.CA
+	ClientCertTTL      time.Duration
+	RelayCertTTL       time.Duration
+	Hub                *Listener
+	Credential         *Listener
+	EnrollUpstream     string
+	// 校验 CSR 后、签发前调用；返回任一错误均不签发。
 	AuthorizeRenewal func(ctx context.Context, r RenewalRequest) error
-	// OnRenewed 在续期签发之后、把证书交给中继之前调用（写审计）；返回错误时不交付证书。
-	OnRenewed func(ctx context.Context, c CertificateIssued) error
-	// Registerer 注册连接器指标；为空时使用私有的 Registry。
-	Registerer prometheus.Registerer
-	Logger     *slog.Logger
-	Clock      clock.Clock
-	// Backoff 是会话断开后的重连退避，默认 1 秒起、上限 30 秒。
-	Backoff stream.Backoff
-	// DrainGrace 是退出时发送 Drain 并等待已有数据流结束的总上限，默认 5 秒。
-	DrainGrace time.Duration
-	// NoSessionAlert 是连续没有任何会话多久后记一条 Error 日志，默认 5 分钟。
+	// 签发后、交付前调用（写审计）；返回错误时不交付证书。
+	OnRenewed      func(ctx context.Context, c CertificateIssued) error
+	Registerer     prometheus.Registerer
+	Logger         *slog.Logger
+	Clock          clock.Clock
+	Backoff        stream.Backoff
+	DrainGrace     time.Duration
 	NoSessionAlert time.Duration
 }
 
-// Connector 是 Gateway 内的中继连接器：向外连接每个中继，按中继的 Open 把沙箱连接接到本进程的 Hub、代换端点，或透传到
-// 控制面注册服务。中继只能请求三种服务的枚举，上游地址只在这里配置。
+// Gateway 中继连接器：中继只能按枚举请求三类固定服务，上游目标仅由连接器决定。
 type Connector struct {
 	cfg     ConnectorConfig
 	metrics *connectorMetrics
@@ -159,7 +130,6 @@ func (s *connectorSession) send(m *relayv1.ConnectorMessage) error {
 	return s.ctrl.Send(m)
 }
 
-// NewConnector 创建连接器。
 func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 	if cfg.CA == nil {
 		return nil, errors.New("relay connector requires the platform CA")
@@ -212,9 +182,8 @@ func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 	}, nil
 }
 
-// Run 维持到每个中继的会话直到 ctx 结束；结束时先在所有会话上发 Drain，等已有数据流结束（最多 DrainGrace）再断开。
 func (c *Connector) Run(ctx context.Context) {
-	// 会话与数据流在 ctx 结束后还要保持到排空结束，所以用独立的 context。
+	// 会话与数据流须在 ctx 结束后存活至排空完成，使用独立 context。
 	streamCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	var wg sync.WaitGroup
@@ -227,7 +196,7 @@ func (c *Connector) Run(ctx context.Context) {
 	c.cfg.Logger.InfoContext(ctx, "relay connector started", "peers", len(c.cfg.Peers),
 		"connections_per_peer", c.cfg.ConnectionsPerPeer, "max_streams", c.cfg.MaxStreams)
 	<-ctx.Done()
-	// 排空上限也必须覆盖 Drain 的发送：流控或发送锁阻塞时，取消会话才能解除等待。
+	// 排空超时须覆盖 Drain 发送本身，防流控或发送锁阻塞。
 	drainTimer := time.AfterFunc(c.cfg.DrainGrace, cancel)
 	c.drain(streamCtx)
 	drainTimer.Stop()
@@ -236,7 +205,6 @@ func (c *Connector) Run(ctx context.Context) {
 	c.cfg.Logger.Info("relay connector stopped")
 }
 
-// drain 在所有会话上发 Drain（中继不再分配新连接），然后等已有数据流结束，最多 DrainGrace。
 func (c *Connector) drain(ctx context.Context) {
 	c.mu.Lock()
 	sessions := make([]*connectorSession, 0, len(c.sessions))
@@ -262,7 +230,6 @@ func (c *Connector) drain(ctx context.Context) {
 	}
 }
 
-// maintain 维持到一个中继的一条会话：断开后按退避重连，直到 ctx 结束。
 func (c *Connector) maintain(ctx, streamCtx context.Context, p Peer, idx int) {
 	b := c.cfg.Backoff
 	log := c.cfg.Logger.With("relay", p.Name, "relay_addr", p.Addr, "connection", idx)
@@ -275,7 +242,6 @@ func (c *Connector) maintain(ctx, streamCtx context.Context, p Peer, idx int) {
 			b.Reset()
 			log.WarnContext(ctx, "relay session ended", "error", err)
 		} else {
-			// 中继证书的名称、指纹或链不符时，错误中写明原因（TLS 握手阶段由 verifyRelay 返回）。
 			log.WarnContext(ctx, "relay connection failed", "error", err)
 		}
 		select {
@@ -286,12 +252,10 @@ func (c *Connector) maintain(ctx, streamCtx context.Context, p Peer, idx int) {
 	}
 }
 
-// session 建立一条会话并处理控制流，直到会话结束；established 表示收到过 RelayHello。
 func (c *Connector) session(ctx, streamCtx context.Context, p Peer, log *slog.Logger) (bool, error) {
 	var leaf atomic.Pointer[x509.Certificate]
 	cc, err := grpc.NewClient(p.Addr,
 		grpc.WithTransportCredentials(credentials.NewTLS(c.tlsConfig(p, &leaf))),
-		// 与节点隧道一致：30 秒探测、10 秒超时（tunnel/agent.go）。
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 30 * time.Second, Timeout: 10 * time.Second, PermitWithoutStream: true}),
 		// 调大窗口（流 1 MiB、连接 16 MiB），减轻 T3 交互与快照传输之间的队头阻塞。
 		grpc.WithInitialWindowSize(1<<20), grpc.WithInitialConnWindowSize(16<<20),
@@ -302,7 +266,6 @@ func (c *Connector) session(ctx, streamCtx context.Context, p Peer, log *slog.Lo
 	defer func() { _ = cc.Close() }()
 	sctx, cancel := context.WithCancel(streamCtx)
 	defer cancel()
-	// ctx 结束（Gateway 退出）时不立即断开：Run 先排空，再取消 streamCtx。
 	s := &connectorSession{peer: p, client: relayv1.NewRelayServiceClient(cc), leaf: leaf.Load}
 	ctrl, err := s.client.Connect(sctx)
 	if err != nil {
@@ -372,14 +335,12 @@ func (c *Connector) removeSession(s *connectorSession) {
 	c.metrics.sessions.WithLabelValues(s.peer.Name).Dec()
 }
 
-// Sessions 返回当前的会话数（全部中继）。
 func (c *Connector) Sessions() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.sessions)
 }
 
-// watchSessions 在连续 NoSessionAlert 没有任何会话时记一条 Error 日志（需要人工处理：中继宕机、平台出口故障或指纹不符）。
 func (c *Connector) watchSessions(ctx context.Context) {
 	interval := min(30*time.Second, c.cfg.NoSessionAlert/5)
 	t := time.NewTicker(interval)
@@ -404,8 +365,7 @@ func (c *Connector) watchSessions(ctx context.Context) {
 	}
 }
 
-// tlsConfig 返回连接中继的 TLS 配置：TLS 1.3；客户端证书是就地签发的 relay-connector 证书；中继证书必须由平台 CA 签发、
-// 名称等于配置、SPKI 等于固定的指纹。中继证书没有 DNS SAN，所以不做主机名校验，三项在 VerifyConnection 中完成。
+// 中继证书无 DNS SAN，在 VerifyConnection 中统一校验 CA 链、URI 名称与固定 SPKI 指纹。
 func (c *Connector) tlsConfig(p Peer, leaf *atomic.Pointer[x509.Certificate]) *tls.Config {
 	pin := normalizeFingerprint(p.SPKISHA256)
 	return &tls.Config{
@@ -423,7 +383,6 @@ func (c *Connector) tlsConfig(p Peer, leaf *atomic.Pointer[x509.Certificate]) *t
 	}
 }
 
-// verifyRelay 校验中继的服务端证书：平台 CA 签发且可用于 ServerAuth、URI SAN 是 opengent://relay/<name>、SPKI 等于 pin。
 func verifyRelay(cs tls.ConnectionState, ca *pki.CA, name, pin string, now time.Time) (*x509.Certificate, error) {
 	if len(cs.PeerCertificates) == 0 {
 		return nil, errors.New("no relay certificate")
@@ -447,7 +406,7 @@ func verifyRelay(cs tls.ConnectionState, ca *pki.CA, name, pin string, now time.
 	return leaf, nil
 }
 
-// clientCertificate 返回连接器证书；剩余有效期不到三分之一时重新签发（只在内存中，不落盘）。
+// 剩余有效期不足 1/3 时在内存中换发，不落盘。
 func (c *Connector) clientCertificate() (*tls.Certificate, error) {
 	c.certMu.Lock()
 	defer c.certMu.Unlock()
@@ -468,11 +427,9 @@ func (c *Connector) clientCertificate() (*tls.Certificate, error) {
 	return c.clientCert, nil
 }
 
-// handleOpen 处理一个 Open：超出 max_streams 时拒绝，否则在新 goroutine 中回连 OpenData 并接到上游。
 func (c *Connector) handleOpen(ctx context.Context, s *connectorSession, open *relayv1.Open, log *slog.Logger) {
 	switch svc := open.GetService(); {
 	case svc != relayv1.Service_SERVICE_ENROLL && svc != relayv1.Service_SERVICE_HUB && svc != relayv1.Service_SERVICE_CREDENTIAL:
-		// 中继只能请求三种服务的枚举；其他值一律拒绝，不形成任意地址的转发。
 		go c.refuse(ctx, s, open, openUnknownService, "unknown service")
 		return
 	case !c.serves(svc):
@@ -490,7 +447,6 @@ func (c *Connector) handleOpen(ctx context.Context, s *connectorSession, open *r
 	}()
 }
 
-// serves 表示本 Gateway 是否提供该服务（代换端点、注册透传都是可选的）。
 func (c *Connector) serves(svc relayv1.Service) bool {
 	switch svc {
 	case relayv1.Service_SERVICE_HUB:
@@ -503,7 +459,6 @@ func (c *Connector) serves(svc relayv1.Service) bool {
 	return false
 }
 
-// refuse 回连一条只带 error 的 OpenData，中继随即关闭沙箱连接。
 func (c *Connector) refuse(ctx context.Context, s *connectorSession, open *relayv1.Open, result, reason string) {
 	c.metrics.opens.WithLabelValues(serviceLabel(open.GetService()), result).Inc()
 	octx, cancel := context.WithTimeout(ctx, relayHelloTimeout)
@@ -514,10 +469,9 @@ func (c *Connector) refuse(ctx context.Context, s *connectorSession, open *relay
 	}
 	_ = ds.Send(&tunnelv1.DataFrame{StreamId: open.GetStreamId(), Error: reason})
 	_ = ds.CloseSend()
-	_, _ = ds.Recv() // 等中继结束这条流
+	_, _ = ds.Recv()
 }
 
-// serveOpen 连接上游、回连 OpenData，然后双向复制直到任一方向结束。
 func (c *Connector) serveOpen(ctx context.Context, s *connectorSession, open *relayv1.Open, log *slog.Logger) {
 	svc := open.GetService()
 	label := serviceLabel(svc)
@@ -542,7 +496,7 @@ func (c *Connector) serveOpen(ctx context.Context, s *connectorSession, open *re
 		}
 		upstream = conn
 	}
-	if target == nil && upstream == nil { // handleOpen 已检查，这里只是防御
+	if target == nil && upstream == nil {
 		c.refuse(ctx, s, open, openUpstreamUnavailable, "service not available")
 		return
 	}
@@ -567,7 +521,7 @@ func (c *Connector) serveOpen(ctx context.Context, s *connectorSession, open *re
 	}
 	conn := stream.NewConn(open.GetStreamId(), ds, cancel, func() { _ = ds.CloseSend() })
 	if target != nil {
-		// 交给本进程的 TLS 服务：net.Pipe 支持服务端反复设置的读写超时（数据流适配器的超时是终结性的）。
+		// net.Pipe 支持 TLS 服务端反复设读写超时（数据流适配器的超时是终结性的）。
 		a, b := net.Pipe()
 		remote := relayAddr("relay/" + s.peer.Name + "/" + clientAddrLabel(open.GetClientAddr()))
 		if err := target.deliver(sctx, &relayedConn{Conn: b, remote: remote}); err != nil {
@@ -593,7 +547,6 @@ func (c *Connector) serveOpen(ctx context.Context, s *connectorSession, open *re
 		"duration", time.Since(start))
 }
 
-// clientAddrLabel 把中继声明的沙箱地址（不可信）限制为短的可打印字符串，只用于日志。
 func clientAddrLabel(s string) string {
 	if len(s) > maxClientAddrLen {
 		s = s[:maxClientAddrLen]
@@ -609,8 +562,7 @@ func clientAddrLabel(s string) string {
 	return s
 }
 
-// renew 处理中继的续期请求：CSR 的公钥必须是固定的那把（SPKI 不变），名称取配置而不是 CSR；当前证书剩余有效期
-// 不到一半、且距上次签发超过 minRenewInterval 时才签发。签发写审计，失败时不交付证书。
+// 要求 CSR 公钥与固定 SPKI 一致、名称取配置，仅剩余不足一半且距上次超 minRenewInterval 时签发；审计失败不交付。
 func (c *Connector) renew(ctx context.Context, s *connectorSession, csrDER []byte, log *slog.Logger) *relayv1.RenewResponse {
 	refuse := func(reason string) *relayv1.RenewResponse {
 		log.WarnContext(ctx, "relay certificate renewal refused", "reason", reason)
@@ -644,7 +596,6 @@ func (c *Connector) renew(ctx context.Context, s *connectorSession, csrDER []byt
 				return refuse("renewal could not be authorized")
 			}
 			c.metrics.renewals.WithLabelValues(s.peer.Name, renewalAwaiting).Inc()
-			// 批准前中继继续使用当前证书；临近到期时提高日志级别，提醒超级管理员在 Admin Web 中批准。
 			if leaf != nil && leaf.NotAfter.Sub(now) < renewalExpiryAlert {
 				log.ErrorContext(ctx, "relay certificate expires soon and its renewal awaits approval", "expires_at", leaf.NotAfter)
 			} else {
@@ -679,12 +630,10 @@ func (c *Connector) renew(ctx context.Context, s *connectorSession, csrDER []byt
 	return &relayv1.RenewResponse{CertificateDer: cert.Raw}
 }
 
-// connectorMetrics 是 Gateway 侧的中继指标（plan-e2b-public-relay.md 第七节）。
 type connectorMetrics struct {
-	sessions *prometheus.GaugeVec
-	streams  *prometheus.GaugeVec
-	opens    *prometheus.CounterVec
-	// renewals 是中继证书续期请求的结果；certExpiry 是连接器看到的中继证书剩余有效期（握手与续期时更新）。
+	sessions   *prometheus.GaugeVec
+	streams    *prometheus.GaugeVec
+	opens      *prometheus.CounterVec
 	renewals   *prometheus.CounterVec
 	certExpiry *prometheus.GaugeVec
 }

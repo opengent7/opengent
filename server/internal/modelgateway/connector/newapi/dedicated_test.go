@@ -19,9 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 )
 
-// TestDedicatedReads 覆盖 dedicated 级别（管理员 PAT，PR E.5）：级别探测读到管理员身份与后端报告的对外地址；accounts.read 分页读渠道，
-// 只保留摘要 ID、脱敏名称、类型、状态与分组；routes.read 读全部分组与启用的模型；usage.read 读全部用户的聚合与日志；普通用户的 PAT
-// 读这些为 403（权限不足，management_forbidden）；缺少 scope 为 403；被丢弃字段的 SECRET_ 标记不出现在结果与日志中；只调用允许列表。
 func TestDedicatedReads(t *testing.T) {
 	const adminPAT, commonPAT, noScopePAT = "nap_DEDICATED-ADMIN", "nap_DEDICATED-COMMON", "nap_DEDICATED-NOSCOPE" //nolint:gosec // G101: fake test tokens
 	admin := []string{"profile:read", "channel:read", "group:read", "log:read"}
@@ -93,7 +90,6 @@ func TestDedicatedReads(t *testing.T) {
 	}
 	results = append(results, u)
 
-	// a self-tier target never reaches the admin endpoints; a common user's PAT and a PAT without the scope are refused
 	if _, err := conn.ListAccounts(ctx, modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierSelf, Credential: modelgateway.Credential{Value: adminPAT}}); !errors.Is(err, modelgateway.ErrUnsupported) {
 		t.Fatalf("self target: %v", err)
 	}

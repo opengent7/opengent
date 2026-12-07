@@ -19,7 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// relayEntry 是测试部署公布的公网中继地址（D-080）。
 var relayEntry = config.RelayEntry{EnrollAddr: "relay.opengent.test:18443", HubAddr: "relay.opengent.test:18444"}
 
 func errorReason(r response) any {
@@ -28,13 +27,9 @@ func errorReason(r response) any {
 	return d["reason"]
 }
 
-// TestSandboxPlatformEntry 覆盖沙箱目标的平台入口（D-080，PR3）：部署未配置中继时不能选择 relay（INVALID_STATE，
-// relay_not_configured）；配置后租户管理员可以修改（写审计），成员 403、跨租户 404、非沙箱目标 400；E2B 目标直连而平台
-// 地址是私有地址时凭据校验给出 platform_entry_private 提示（不影响结果，改用中继后不再显示）。
 func TestSandboxPlatformEntry(t *testing.T) {
 	osb := map[string]any{"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8090", "max_concurrency": 3}
 
-	// 没有中继的部署。
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 	})
@@ -65,7 +60,6 @@ func TestSandboxPlatformEntry(t *testing.T) {
 		t.Fatalf("drivers without relay: %v", r.body)
 	}
 
-	// 配置了中继、平台地址是私有地址的部署。
 	c, built = newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		cfg.Tunnel.EnrollPublicAddr, cfg.Tunnel.HubPublicAddr = "10.1.6.6:8443", "10.1.6.6:8444"
@@ -88,7 +82,6 @@ func TestSandboxPlatformEntry(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	e2b := r.str("id")
 
-	// 凭据校验：直连入口、平台地址为私有地址时提示，但校验通过。
 	r = c.do(http.MethodPut, "/targets/"+e2b+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	check := r.body["check"].(map[string]any)
@@ -96,7 +89,6 @@ func TestSandboxPlatformEntry(t *testing.T) {
 		t.Fatalf("private platform address on a direct e2b target: %v", check)
 	}
 
-	// 修改入口：成员 403、跨租户 404、非沙箱目标与无效取值 400。
 	expect(t, c.do(http.MethodPatch, "/targets/"+e2b, map[string]any{"platform_entry": "relay"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPatch, "/targets/"+e2b, map[string]any{"platform_entry": "relay"}, bearer(w.super), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 	docker := c.do(http.MethodPost, "/targets", map[string]any{"name": "docker", "type": "docker"}, bearer(w.adminA), h).str("id")
@@ -127,8 +119,6 @@ func anyStrings(v any) []string {
 	return out
 }
 
-// TestSandboxPlatformEntryLifecycle：沙箱按创建时的入口注入地址——修改目标入口后新建的实例拿到中继地址（驱动按注入的
-// 地址放行出站），已有实例暂停后恢复仍沿用直连地址，直到重建清除放置。
 func TestSandboxPlatformEntryLifecycle(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.RelayEntry = relayEntry })
 	c, w := lp.c, lp.w
@@ -176,7 +166,6 @@ func TestSandboxPlatformEntryLifecycle(t *testing.T) {
 	direct := []string{"opengent.test:8443", "opengent.test:8444"}
 	relay := []string{relayEntry.EnrollAddr, relayEntry.HubAddr}
 
-	// 直连入口创建的实例。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "direct", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	first := instOf(r)["id"].(string)
@@ -185,7 +174,6 @@ func TestSandboxPlatformEntryLifecycle(t *testing.T) {
 		t.Fatalf("direct instance: addrs %v, entry %v", got, entryOf(first))
 	}
 
-	// 改用中继：已有实例不受影响，界面显示 1 个实例仍使用原入口。
 	expect(t, c.do(http.MethodPatch, "/targets/"+target, map[string]any{"platform_entry": "relay"}, bearer(w.adminA), h), http.StatusOK, "")
 	if got := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).body["sandbox"].(map[string]any)["instances_on_other_entry"]; got != float64(1) {
 		t.Fatalf("instances on the previous entry: %v", got)
@@ -198,7 +186,6 @@ func TestSandboxPlatformEntryLifecycle(t *testing.T) {
 		t.Fatalf("resumed sandbox must keep its entry: %v", got)
 	}
 
-	// 之后新建的实例经中继。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "relay", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	second := instOf(r)["id"].(string)
@@ -211,7 +198,6 @@ func TestSandboxPlatformEntryLifecycle(t *testing.T) {
 		t.Fatalf("server name and CA pin are unchanged through the relay: %v", env)
 	}
 
-	// 重建清除放置时一并清除入口记录，新沙箱按目标当前的入口创建。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		return q.ClearInstancePlacement(ctx, sqlc.ClearInstancePlacementParams{TenantID: w.tenantA, ID: first})
 	}); err != nil {

@@ -17,7 +17,6 @@ type Branding = components["schemas"]["Branding"];
 const MAX_LOGO = 256 * 1024;
 const TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 
-/** 读文件为 base64（不含 data: 前缀）。 */
 function toBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -47,7 +46,6 @@ type LogoFieldProps = {
   upload: (body: BrandAssetUpload) => Promise<{ id: string }>;
 };
 
-/** 品牌字段（租户品牌与平台品牌共用）：upload 把图片保存为品牌素材并返回素材 ID。 */
 export function BrandingFields({
   value: b,
   onChange: setB,
@@ -135,7 +133,6 @@ export function BrandingFields({
   );
 }
 
-/** 在浅色与深色两种背景上预览主色按钮（回退时显示默认色）。 */
 function Preview({ color }: PreviewProps) {
   const { t } = useTranslation("settings");
   return (

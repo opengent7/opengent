@@ -110,9 +110,7 @@ export type ProviderEditorDuplicate = {
 
 type ProviderEditorSheetProps = {
   tenant: string;
-  /** Null when creating a new provider; existing native provider when editing. */
   initial: GatewayProvider | null;
-  /** Optional non-secret template when clicking Duplicate on an existing provider. */
   duplicateFrom?: ProviderEditorDuplicate | null;
   onClose: () => void;
   onSaved?: (provider: GatewayProvider) => void;
@@ -157,26 +155,14 @@ function protoShortTag(p: Protocol): string {
   return "A";
 }
 
-/**
- * Unified Magpie-style provider editor for OpenGent built-in providers (D-124):
- * per-protocol base URL tabs, live protocol detection & per-model probe matrix,
- * inline write-only API key management (with bulk paste), family-grouped model chips,
- * and collapsible Advanced / More Endpoints sections.
- * When creating new, also provides a top switch to open the External Connector form.
- */
 function urlDestinationKey(raw: string, allowPendingVersionPrefix = false): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   try {
     const u = new URL(trimmed);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    // Strip trailing slashes and trailing API version segment (/v1, /v1beta, /v3, etc.) so
-    // sibling protocol paths on the same backend stay grouped (/api/v1 vs /api) while
-    // distinct billing-plan or tenant prefixes on the same host (/api/coding/v3 vs /api/v3)
-    // produce distinct keys and clear unsaved draft API keys (D-125).
-    // During active typing, also tolerate incomplete version prefixes (/v, /v1b, /v1be, /v1bet)
-    // so typing `/v1` or `/v1beta` character-by-character does not wipe keys mid-keystroke;
-    // strict reconciliation runs on blur and before any probe/fetch/save action.
+    // Strip trailing version segments so sibling paths share a key while distinct plan prefixes (/api/coding vs /api) wipe draft keys.
+    // Allow partial version prefixes (/v, /v1b…) while typing; strict reconciliation runs on blur and before actions.
     const versionRe = allowPendingVersionPrefix
       ? /\/v(?:\d+(?:b(?:e(?:t(?:a)?)?)?)?)?$/i
       : /\/v\d+(?:beta)?$/i;
@@ -241,9 +227,7 @@ function configuredProtocolsForUrls(urls: DraftUrls): Protocol[] {
   return out;
 }
 
-// Mirrors domain.OfficialProviderURL: when no custom per-protocol URLs are configured, official
-// Gemini only resolves the OpenAI-compatible Chat endpoint so manual models & saves never emit
-// unpublishable Responses/Anthropic entries (v15 P2-2).
+// Official Gemini without custom URLs only resolves OpenAI Chat; avoid emitting unpublishable Responses/Anthropic entries.
 function effectiveConfiguredProtocols(
   urls: DraftUrls,
   upstreamProvider?: GatewayPreset["upstream_provider"],
@@ -260,8 +244,7 @@ function protocolUrlFromDraft(urls: DraftUrls, proto: Protocol): string {
   return urls.anthropic.trim();
 }
 
-// Match Gateway fetchTransientModels fallback order so discovered models are always tagged with
-// the real protocol & URL that Gateway used to fetch them (D-125).
+// Match Gateway fetchTransientModels fallback order so discovered models keep their actual fetch protocol.
 function effectiveFetchProtocol(
   preferred: Protocol,
   urls: DraftUrls,
@@ -320,7 +303,6 @@ export function ProviderEditorSheet({
 }: ProviderEditorSheetProps) {
   const [createExternal, setCreateExternal] = useState(false);
 
-  // External connections keep their dedicated connector dialog with management tiers & reconciliation options.
   if ((initial && initial.provider_kind === "external_connector") || (!initial && createExternal)) {
     return <ProviderDialog tenant={tenant} initial={initial} onClose={onClose} onSaved={onSaved} />;
   }
@@ -374,7 +356,6 @@ function NativeProviderEditor({
       }
     : initialProtocolUrls(initial, initApi);
 
-  // Core provider fields
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
   const [presetUpstreamProvider, setPresetUpstreamProvider] = useState<
@@ -411,7 +392,6 @@ function NativeProviderEditor({
   );
   const [notifyEmail, setNotifyEmail] = useState(initial?.notify_email ?? false);
 
-  // Collapsible sections (matching Magpie: Advanced collapsed, More Endpoints expandable)
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showMoreEndpoints, setShowMoreEndpoints] = useState(
     Boolean(
@@ -419,18 +399,15 @@ function NativeProviderEditor({
     ),
   );
 
-  // Live protocol detection state
   const [probeModel, setProbeModel] = useState("");
   const [probeResult, setProbeResult] = useState<DetectProtocolsResponse | null>(null);
   const [probeResultSig, setProbeResultSig] = useState<string | null>(null);
   const [probeError, setProbeError] = useState<unknown>(null);
 
-  // Draft accounts (create mode)
   const [draftAccounts, setDraftAccounts] = useState<DraftAccount[]>([
     { tempId: "k1", label: "Key 1", apiKey: "", maxConcurrency: "", maxRpm: "" },
   ]);
 
-  // Existing accounts & catalog entries (edit mode)
   const accountsQuery = useQuery({
     ...allGatewayAccountsQuery(tenant, initial?.id ?? ""),
     enabled: editing,
@@ -442,24 +419,17 @@ function NativeProviderEditor({
 
   const catalogReady = !editing || catalogQuery.isSuccess;
 
-  // Track newly created catalog entries across retries so partial failure never 409s on retry.
   const committedCatalogRef = useRef<Set<string>>(new Set());
-  // Retain per-key Idempotency-Key + computed payload metadata across manual retries after a lost response.
   const pendingKeyAttemptsRef = useRef<
     Map<
       string,
       { idempotencyKey: string; label: string; labelInput: string; conc?: number; rpm?: number }
     >
   >(new Map());
-  // Remember keys that originated from a multi-key batch so if earlier keys commit and the last remaining
-  // key hits an account_label conflict, retrying keeps numbered prefix allocation ("Team 4") instead of
-  // collapsing back to the bare prefix ("Team").
+  // Keep numbered label allocation when a multi-key batch retries down to its last remaining key.
   const batchPrefixedKeysRef = useRef<Set<string>>(new Set());
-  // Remember labels confirmed occupied by a server 409 (details.field === "account_label") even before
-  // accountsQuery finishes refetching.
   const knownOccupiedLabelsRef = useRef<Set<string>>(new Set());
 
-  // Inline add / rotate / delete account state (edit mode)
   const [addingAccount, setAddingAccount] = useState(false);
   const [newAccLabel, setNewAccLabel] = useState("");
   const [newAccKey, setNewAccKey] = useState("");
@@ -473,7 +443,6 @@ function NativeProviderEditor({
   const [deletingAccount, setDeletingAccount] = useState<GatewayAccount | null>(null);
   const [deleteAccountError, setDeleteAccountError] = useState<unknown>(null);
 
-  // Models state (fetched + manual + catalog merged)
   const [discoveredModels, setDiscoveredModels] = useState<DiscoveredDraftModel[]>([]);
   const [manualModels, setManualModels] = useState<
     { id: string; displayName?: string; contextTokens?: number; protocols: Protocol[] }[]
@@ -487,7 +456,6 @@ function NativeProviderEditor({
   const [fetchError, setFetchError] = useState<unknown>(null);
   const [saveError, setSaveError] = useState<unknown>(null);
 
-  // Active primary URL accessor
   const activeBaseUrl =
     baseApi === "chat"
       ? chatBaseUrl
@@ -495,14 +463,9 @@ function NativeProviderEditor({
         ? responsesBaseUrl
         : anthropicBaseUrl;
 
-  // Monotonic context epoch to drop stale async fetch/detect responses after preset, tab, or endpoint switches (D-125).
   const contextEpochRef = useRef(0);
-  // Destination origins & preset/plan bound to unsaved draft API keys in create mode (D-125).
   const keyBoundOriginsRef = useRef<Set<string> | null>(null);
   const keyBoundPresetPlanRef = useRef<string | null>(null);
-  // Set when a URL input blur triggered by a pointer click onto a button immediately cleared a
-  // mismatched draft API key (e.g. clicking Save/Detect directly from `/api/v`), so only that
-  // pointer click aborts while keyboard Tab + Enter stays deliberate (v15 P3-3).
   const blurClearedKeysRef = useRef(false);
   const blurClearedTargetRef = useRef<HTMLButtonElement | null>(null);
   const pointerDownButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -527,7 +490,6 @@ function NativeProviderEditor({
   ) => {
     if (editing) return;
     const origins = effectiveDestinationOrigins(urls, upstreamProvider);
-    // Keep refs null when the editor has neither a preset nor any URL/official fallback configured yet.
     if (origins.size === 0 && !presetId) return;
     if (origins.size > 0) {
       keyBoundOriginsRef.current = origins;
@@ -579,7 +541,6 @@ function NativeProviderEditor({
     if (planChanged || originsChanged) {
       return clearDraftKeysIfPresent();
     }
-    // If key was typed while all URLs were empty and unbound, bind it to the first selected preset/plan.
     if (
       boundOrigins === null &&
       keyBoundPresetPlanRef.current === null &&
@@ -615,9 +576,7 @@ function NativeProviderEditor({
         upstreamProvider: presetUpstreamProvider,
       })
     ) {
-      // Only arm the one-shot click guard when a pointer press on a button caused this blur
-      // (direct mouse/touch click from `/api/v` -> button). Keyboard Tab blurs clear the key
-      // immediately without swallowing a subsequent deliberate Enter/Space press (v15 P3-3).
+      // Arm one-shot click guard only for pointer-caused blur; keyboard Tab clears the key without swallowing Enter.
       if (clickedBtn) {
         blurClearedTargetRef.current = clickedBtn;
         blurClearedKeysRef.current = true;
@@ -627,8 +586,6 @@ function NativeProviderEditor({
     }
   };
 
-  // Strict pre-action guard: aborts Detect/Fetch/Save if a pending URL mismatch just wiped draft keys
-  // (either on the preceding blur into that button or synchronously before the action).
   const consumeKeyClearGuard = (clickedBtn?: HTMLButtonElement | null): boolean => {
     if (blurClearedKeysRef.current) {
       const expectedBtn = blurClearedTargetRef.current;
@@ -682,8 +639,6 @@ function NativeProviderEditor({
     if (removedDiscoveredIds.size > 0) {
       setDiscoveredModels(keptDiscovered);
     }
-    // Preserve overrides for any model still backed by catalog, manual models, surviving preset models,
-    // or discovered models whose endpoint remains intact (e.g. a discovered model that also appeared in a preset).
     const staleIds = new Set<string>();
     for (const id of [...removedDiscoveredIds, ...clearedPresetIds]) {
       if (
@@ -755,8 +710,7 @@ function NativeProviderEditor({
       setSelectedPresetId(null);
       setSelectedRegionId(null);
     }
-    // Any manual URL edit clears inherited preset/duplicate upstream_provider so clearing the last
-    // custom endpoint can never silently fall back to an official vendor URL (v12 P1).
+    // Clear inherited upstream_provider on manual URL edit so removing all URLs never falls back to an official endpoint.
     if (presetUpstreamProvider !== undefined) {
       setPresetUpstreamProvider(undefined);
     }
@@ -781,7 +735,6 @@ function NativeProviderEditor({
     resetBlurKeyGuard();
     const switchingPreset = selectedPresetId !== preset.id;
     const nextRegionId = region?.id ?? null;
-    // Re-clicking the already-selected preset + plan card is a no-op so user model toggles are preserved.
     if (!switchingPreset && selectedRegionId === nextRegionId) {
       return;
     }
@@ -946,7 +899,6 @@ function NativeProviderEditor({
         : nextApi === "responses"
           ? responsesBaseUrl
           : anthropicBaseUrl;
-    // Magpie behavior: if user only typed one Base URL and switches tabs, respell it automatically.
     const otherFilledCount = [chatBaseUrl, responsesBaseUrl, anthropicBaseUrl].filter(
       (u) => u.trim() !== "",
     ).length;
@@ -981,7 +933,6 @@ function NativeProviderEditor({
     setBaseApi(nextApi);
   };
 
-  // Merge catalog entries + preset models + discovered upstream models + manual models into a unified view
   const mergedModelsMap = new Map<string, DraftModel>();
 
   for (const entry of catalogQuery.data ?? []) {
@@ -1013,7 +964,6 @@ function NativeProviderEditor({
         id: m.id,
         displayName: m.display_name || undefined,
         contextTokens: m.context_tokens ?? undefined,
-        // Preserve the protocol that discovered this model so switching tabs never mutates its saved protocol (D-125).
         protocols: protocolOverrides[m.id] ?? [m.discoveredProtocol],
         selected: selectedOverrides[m.id] ?? false,
       });
@@ -1055,7 +1005,6 @@ function NativeProviderEditor({
 
   const familyGroups = groupByModelFamily(filteredModels, (m) => m.id);
 
-  // First transient API key for pre-save probe / fetch
   const firstDraftKey = draftAccounts.map((a) => a.apiKey.trim()).find(Boolean) ?? "";
 
   const headerHost = displayHost(
@@ -1083,7 +1032,6 @@ function NativeProviderEditor({
     initial?.responses_base_url ||
     initial?.anthropic_base_url;
 
-  // Protocol detect mutation (epoch-guarded so stale responses from a prior preset never overwrite current state)
   const officialUpstreamForDefaults: GatewayPreset["upstream_provider"] | undefined = editing
     ? !initialAnyBaseUrl
       ? ((initial.upstream_provider || undefined) as GatewayPreset["upstream_provider"] | undefined)
@@ -1148,7 +1096,6 @@ function NativeProviderEditor({
     },
   });
 
-  // Fetch upstream models mutation (pre-save or post-save; epoch-guarded and tagged with discovery protocol/endpoint)
   const fetchModelsMutation = useMutation({
     mutationFn: (vars: {
       epoch: number;
@@ -1216,7 +1163,6 @@ function NativeProviderEditor({
     },
   });
 
-  // Apply detected protocol URLs + per-model supported protocols
   const handleUseDetected = () => {
     if (!probeResult || probeStale) return;
     let firstWorking: Protocol | null = null;
@@ -1265,7 +1211,6 @@ function NativeProviderEditor({
     if (probeResult.results.filter((r) => r.ok).length > 1) {
       setShowMoreEndpoints(true);
     }
-    // Apply per-model supported protocols from model_matrix, or group single-probe successes strictly by each result's own model.
     if (probeResult.model_matrix && probeResult.model_matrix.length > 0) {
       setProtocolOverrides((prev) => {
         const next = { ...prev };
@@ -1299,7 +1244,6 @@ function NativeProviderEditor({
     toast.add({ type: "success", title: t("modelGateway:providerEditor.appliedDetected") });
   };
 
-  // Inline existing account mutations (edit mode)
   const addExistingAccount = useApiMutation({
     mutationFn: async () => {
       if (!initial) return;
@@ -1308,7 +1252,6 @@ function NativeProviderEditor({
       if (keys.length > MAX_BULK_KEYS) {
         throw new Error(t("modelGateway:providerEditor.maxBulkKeys", { max: MAX_BULK_KEYS }));
       }
-      // Pre-validate every key and limit before sending any request so bad input never partially commits.
       for (const key of keys) {
         if (!API_KEY_RE.test(key)) throw new Error(t("modelGateway:validation.apiKeyFormat"));
       }
@@ -1325,7 +1268,6 @@ function NativeProviderEditor({
       }
       const existingCount = accountsQuery.data?.length ?? 0;
       const trimmedLabelInput = newAccLabel.trim();
-      // Prune stale pending entries no longer in the input, and record multi-key batches.
       const keySet = new Set(keys);
       for (const k of pendingKeyAttemptsRef.current.keys()) {
         if (!keySet.has(k)) pendingKeyAttemptsRef.current.delete(k);
@@ -1336,10 +1278,7 @@ function NativeProviderEditor({
       if (keys.length > 1) {
         for (const k of keys) batchPrefixedKeysRef.current.add(k);
       }
-      // Lock labels and Idempotency-Keys for the entire batch BEFORE the first write so retrying after
-      // a lost response (before or after accountsQuery refreshes) never collides labels across remaining keys.
-      // Seed reservedLabels with actual saved account labels and any label confirmed occupied by 409 so
-      // deleting an earlier key or concurrent creation never loops on an occupied label.
+      // Pre-lock batch labels and Idempotency-Keys before the first write so retries never collide or duplicate.
       const reservedLabels = new Set<string>(knownOccupiedLabelsRef.current);
       for (const a of accountsQuery.data ?? []) {
         const norm = a.account_label.trim().toLowerCase();
@@ -1423,8 +1362,7 @@ function NativeProviderEditor({
                 ("status" in err && (err as { status?: unknown }).status === 409)) &&
               details?.field === "account_label";
             if (isLabelConflict) {
-              // Release ONLY on account_label conflict (never on Idempotency-Key status=pending 409,
-              // which MUST keep the original Idempotency-Key so retry replays instead of duplicating).
+              // Release only on account_label 409; keep Idempotency-Key on pending 409 so retries replay instead of duplicating.
               knownOccupiedLabelsRef.current.add(attempt.label.trim().toLowerCase());
               pendingKeyAttemptsRef.current.delete(key);
               labelConflict = true;
@@ -1434,8 +1372,7 @@ function NativeProviderEditor({
           pendingKeyAttemptsRef.current.delete(key);
           batchPrefixedKeysRef.current.delete(key);
           created += 1;
-          // Drop each committed key immediately so a mid-batch failure leaves only uncommitted keys for safe retry.
-          // Join with "," rather than "\n" because HTML <input type="password"> strips newline characters.
+          // Remove committed key immediately; join remaining keys with "," because <input type="password"> strips newlines.
           setNewAccKey(keys.slice(idx + 1).join(","));
         }
       } finally {
@@ -1514,7 +1451,6 @@ function NativeProviderEditor({
     error: (err) => gatewayErrorMessage(err, "accountSave"),
   });
 
-  // Main Save / Create mutation
   const saveMutation = useApiMutation({
     mutationFn: async () => {
       const trimmedName = name.trim();
@@ -1545,7 +1481,6 @@ function NativeProviderEditor({
       };
 
       if (!initial) {
-        // Atomic create: provider + draft accounts + selected models
         const accountsPayload = draftAccounts
           .filter((a) => a.apiKey.trim() !== "")
           .map((a, idx) => {
@@ -1607,8 +1542,7 @@ function NativeProviderEditor({
         });
       }
 
-      // Edit existing native provider: only send changed URL fields to preserve in-use conflict guard
-      // and avoid overwriting legacy upstream_base_url when endpoints were not edited.
+      // Send URL fields only when edited to preserve in-use 409 guards and untouched legacy upstream_base_url.
       const sendPerProtocolUrls = !isLegacyUpstreamOnly || urlsTouched;
       const changedStr = (next: string, orig: string | undefined) =>
         next.trim() !== (orig ?? "") ? next.trim() : undefined;
@@ -1618,9 +1552,7 @@ function NativeProviderEditor({
         body: {
           name: trimmedName,
           status: enabled ? "active" : "disabled",
-          // When a legacy upstream_base_url-only provider's URL is edited or cleared, explicitly
-          // clear upstream_base_url so clearing the last URL fails validation instead of silently
-          // retaining the old legacy address (and replacing it re-synthesizes cleanly on save).
+          // Explicitly clear legacy upstream_base_url on URL edit so emptying all URLs fails validation instead of keeping the old URL.
           upstream_base_url: isLegacyUpstreamOnly && urlsTouched ? "" : undefined,
           base_api:
             sendPerProtocolUrls && effectiveBaseApi !== (initial.base_api ?? "")
@@ -1648,7 +1580,6 @@ function NativeProviderEditor({
         },
       });
 
-      // Sync catalog model toggles & protocol updates made in the chip grid
       let catalogAttempted = false;
       try {
         for (const m of mergedModels) {
@@ -1685,16 +1616,14 @@ function NativeProviderEditor({
               });
               committedCatalogRef.current.add(m.id);
             } catch (err) {
-              // On 409 CONFLICT, verify the server's existing row for this backend_model instead of blindly
-              // swallowing it: reconcile enabled/protocols if a concurrent admin created it with different state.
+              // Reconcile server state on 409 instead of swallowing it in case a concurrent admin created it differently.
               if (
                 typeof err === "object" &&
                 err !== null &&
                 "code" in err &&
                 (err as { code?: unknown }).code === "CONFLICT"
               ) {
-                // Persist desired selection/protocols in local override state BEFORE attempting reconciliation
-                // so a failed PATCH + catalog refetch never reverts the user's chosen protocols on the next save.
+                // Save local overrides before reconciliation PATCH so a failed PATCH + refetch cannot revert chosen protocols.
                 setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
                 setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
                 const freshEntries = await queryClient.fetchQuery({
@@ -1839,10 +1768,6 @@ function NativeProviderEditor({
     let dupChat = chatBaseUrl;
     let dupResponses = responsesBaseUrl;
     let dupAnthropic = anthropicBaseUrl;
-    // When duplicating a legacy upstream_base_url-only provider, convert its base URL via
-    // legacyBaseToVersionedUrl across baseApi and every protocol used by selected catalog models
-    // so both routability AND exact wire paths (/api -> /api/v1 for Chat/Responses, /api for
-    // Anthropic) stay identical after saving in per-protocol versioned mode (v12 P2-4).
     if (isLegacyUpstreamOnly && !urlsTouched && initial.upstream_base_url) {
       const legacyUrl = initial.upstream_base_url;
       const needed = new Set<Protocol>([baseApi]);
@@ -1864,9 +1789,7 @@ function NativeProviderEditor({
     );
     onRequestDuplicate({
       name: `${name.trim() || initial.name} (copy)`,
-      // Only carry official upstream_provider when neither the source provider nor the copy
-      // has any custom endpoint URLs, preventing clearing a relay URL before clicking Duplicate
-      // from restoring an official vendor fallback (v13 P1).
+      // Carry official upstream_provider only when no custom URL exists, preventing relay-to-official fallback on duplicate.
       upstreamProvider: hasCustomUrl ? undefined : initial.upstream_provider || undefined,
       baseApi,
       chatBaseUrl: dupChat,
@@ -1917,7 +1840,6 @@ function NativeProviderEditor({
           }
         }}
       >
-        {/* Header: Magpie-style title + host link + top-right enable switch */}
         <SheetHeader className="border-b px-6 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -1968,7 +1890,6 @@ function NativeProviderEditor({
           </div>
         </SheetHeader>
 
-        {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-6 py-5">
           <div className="flex flex-col gap-6">
             {saveError ? (
@@ -1993,7 +1914,6 @@ function NativeProviderEditor({
               />
             ) : null}
 
-            {/* Name row */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-center sm:gap-4">
               <Label htmlFor="mgw-editor-name" className="text-muted-foreground">
                 {t("modelGateway:providers.fields.name")}
@@ -2010,7 +1930,6 @@ function NativeProviderEditor({
               />
             </div>
 
-            {/* Base URL & Live Protocol Detection */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
               <Label className="text-muted-foreground sm:pt-2">
                 {t("modelGateway:providerEditor.baseUrl")}
@@ -2043,7 +1962,6 @@ function NativeProviderEditor({
                   onBlur={handleUrlInputBlur}
                 />
 
-                {/* Probe toolbar */}
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
@@ -2104,7 +2022,6 @@ function NativeProviderEditor({
                   />
                 ) : null}
 
-                {/* Probe Results Box */}
                 {probeResult ? (
                   <div
                     data-testid="protocol-probe-results"
@@ -2235,7 +2152,6 @@ function NativeProviderEditor({
               </div>
             </div>
 
-            {/* Accounts / API Keys Section (write-only, masked last4 only) */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
               <Label className="text-muted-foreground sm:pt-2">
                 {t("modelGateway:providerEditor.accountsTitle")}
@@ -2349,7 +2265,6 @@ function NativeProviderEditor({
                               </div>
                             </div>
 
-                            {/* Inline write-only key rotation */}
                             {rotatingAccountId === acc.id ? (
                               <div className="flex items-center gap-2 pl-6">
                                 <Input
@@ -2386,7 +2301,6 @@ function NativeProviderEditor({
                               </div>
                             ) : null}
 
-                            {/* Inline limits editor */}
                             {editingLimitsId === acc.id ? (
                               <div className="flex flex-wrap items-center gap-2 pl-6">
                                 <Input
@@ -2427,7 +2341,6 @@ function NativeProviderEditor({
                         );
                       })}
 
-                      {/* Inline "+ Add another key" for existing provider */}
                       {addingAccount ? (
                         <div className="flex flex-col gap-2 px-3 py-2.5">
                           <div className="flex flex-wrap gap-2">
@@ -2631,13 +2544,11 @@ function NativeProviderEditor({
               </div>
             </div>
 
-            {/* Models Section: Magpie family-grouped chips */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
               <Label className="text-muted-foreground sm:pt-2">
                 {t("modelGateway:providerEditor.modelsTitle")}
               </Label>
               <div className="flex flex-col gap-3">
-                {/* Filter tabs + selected count */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <ToggleGroup
                     value={[modelTab]}
@@ -2668,7 +2579,6 @@ function NativeProviderEditor({
                   ) : null}
                 </div>
 
-                {/* Search + select all / none */}
                 {mergedModels.length > 0 ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="relative min-w-44 flex-1">
@@ -2742,7 +2652,6 @@ function NativeProviderEditor({
                   />
                 ) : null}
 
-                {/* Family-grouped model chips */}
                 {familyGroups.length > 0 ? (
                   <div className="flex flex-col gap-3 rounded-lg border bg-muted/15 p-3">
                     {familyGroups.map((group) => {
@@ -2836,7 +2745,6 @@ function NativeProviderEditor({
                   </p>
                 )}
 
-                {/* Manual model add + Fetch models toolbar */}
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     className="h-8 min-w-44 flex-1 font-mono text-xs"
@@ -2905,7 +2813,6 @@ function NativeProviderEditor({
                   ) : null}
                 </div>
 
-                {/* Fetch models checkbox + honest route-group-only notice */}
                 <div className="flex flex-col gap-1.5 pt-1">
                   <label className="inline-flex w-fit cursor-pointer items-center gap-2 text-xs">
                     <Checkbox
@@ -2927,7 +2834,6 @@ function NativeProviderEditor({
                   </p>
                 </div>
 
-                {/* Collapsible Advanced > */}
                 <div className="border-t pt-2">
                   <button
                     type="button"
@@ -3034,7 +2940,6 @@ function NativeProviderEditor({
                   ) : null}
                 </div>
 
-                {/* Collapsible More Endpoints v */}
                 <div className="border-t pt-2">
                   <button
                     type="button"
@@ -3104,9 +3009,7 @@ function NativeProviderEditor({
                               setSelectedPresetId(null);
                               setSelectedRegionId(null);
                             }
-                            // Only clear presetUpstreamProvider when inference endpoints are already
-                            // explicitly configured; editing models_url on an official duplicate with
-                            // default inference endpoints must keep its official upstream_provider (v14 P2-2).
+                            // Keep official upstream_provider when only models_url is edited and inference endpoints remain default.
                             const hasInferenceUrl = Boolean(
                               chatBaseUrl.trim() ||
                               responsesBaseUrl.trim() ||
@@ -3145,7 +3048,6 @@ function NativeProviderEditor({
           </div>
         </div>
 
-        {/* Sticky Footer matching Magpie: Left Remove/Duplicate; Right Close/Save */}
         <SheetFooter className="flex-row items-center justify-between border-t px-6 py-3.5">
           <div className="flex items-center gap-1">
             {editing && onRequestDelete ? (

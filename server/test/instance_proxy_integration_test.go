@@ -1,7 +1,5 @@
 //go:build integration
 
-// 实例代理（M1a 任务 C2）：Gateway 按实例域名鉴权后经隧道转发到实例转发端口；只有所有者能进入；
-// 平台层凭据不会到达 Runtime；WebSocket 透传；CORS 预检。实例内的 T3 Runtime 用替身模拟。
 package test
 
 import (
@@ -28,8 +26,6 @@ const (
 	previewDomain = "preview.opengent.test"
 )
 
-// startFakeForward 模拟实例内的转发端口：mTLS（只接受平台 CA 签发的证书），回显收到的请求；
-// WebSocket 升级后逐字节回显。
 func startFakeForward(t *testing.T, np *nodePlatform) string {
 	addr, _ := startClosableFakeForward(t, np)
 	return addr
@@ -74,12 +70,11 @@ func startClosableFakeForward(t *testing.T, np *nodePlatform) (string, func()) {
 			"sni": r.TLS.ServerName, "alpn": r.TLS.NegotiatedProtocol, "forwarded_host": r.Header.Get("X-Forwarded-Host"),
 		})
 	}))
-	// 与 Runtime Agent 一样协商端口预览的 ALPN（M6 P）；未声明预览的连接不协商任何协议，照常按 HTTP/1.1 处理。
 	srv.TLS = &tls.Config{
 		MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: np.built.CA.Pool(),
 		NextProtos: []string{runtimeagent.PreviewALPN, "http/1.1"},
 	}
-	// net/http 对协商出非 HTTP 的 ALPN 默认关闭连接；Runtime Agent 解密后原样转发 TCP，这里在同一连接上继续按 HTTP/1.1 服务。
+	// net/http 默认关闭非 HTTP ALPN 连接，需接管并复用该连接提供 HTTP/1.1。
 	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
 		runtimeagent.PreviewALPN: func(_ *http.Server, c *tls.Conn, h http.Handler) {
 			_ = (&http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}).Serve(&oneConnListener{conn: c})
@@ -97,7 +92,6 @@ func startClosableFakeForward(t *testing.T, np *nodePlatform) (string, func()) {
 	return srv.Listener.Addr().String(), closeActive
 }
 
-// startGateway 运行 Gateway 的 HTTP 入口（与 app.RunGateway 相同的组装），实例域名为 env.opengent.test。
 func startGateway(t *testing.T, lp *lifecyclePlatform) *httptest.Server {
 	return startGatewayWithReauthorizeInterval(t, lp, 0)
 }
@@ -164,7 +158,6 @@ func TestInstanceProxy(t *testing.T) {
 		return map[string]string{"X-OpenGent-Authorization": "Bearer " + token}
 	}
 
-	// 所有者：原样转发，平台层凭据全部移除，T3 自己的凭据与其他 Cookie 保留。
 	hdr := platform(w.memberA)
 	hdr["Authorization"] = "Bearer t3-session"
 	hdr["Cookie"] = "og_gw=platform-cookie; t3_pref=dark"
@@ -180,10 +173,8 @@ func TestInstanceProxy(t *testing.T) {
 	if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("instance responses must carry nosniff")
 	}
-	// 经 Gateway 的访问记录为实例的最近活跃时间（空闲判定的条件 1）。
 	eventually(t, "last_active_at recorded", func() bool { return lp.instance(w.memberA, id).str("last_active_at") != "" })
 
-	// 成员私有：租户管理员、超级管理员与其他租户成员都看不到实例；缺少或伪造凭据 401。
 	for name, token := range map[string]string{"tenant admin": w.adminA, "super admin": w.super, "other tenant": w.memberB, "auditor": w.auditorA} {
 		if resp, body := gwRequest(t, gw, http.MethodGet, host, "/", platform(token)); resp.StatusCode != http.StatusNotFound || errCode(body) != "NOT_FOUND" {
 			t.Fatalf("%s must not enter the instance: %d %v", name, resp.StatusCode, body)
@@ -199,7 +190,6 @@ func TestInstanceProxy(t *testing.T) {
 		t.Fatalf("unknown instance: %d", resp.StatusCode)
 	}
 
-	// CORS 预检：白名单来源放行（含平台层凭据头），其他来源拒绝。
 	pre := map[string]string{"Origin": "t3code://app", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "x-opengent-authorization"}
 	resp, _ = gwRequest(t, gw, http.MethodOptions, host, "/api/rpc", pre)
 	allowed := resp.Header.Get("Access-Control-Allow-Headers")
@@ -207,7 +197,6 @@ func TestInstanceProxy(t *testing.T) {
 		!strings.Contains(allowed, "X-OpenGent-Authorization") {
 		t.Fatalf("preflight: %d %v", resp.StatusCode, resp.Header)
 	}
-	// 改造版客户端跨域访问实例时带 T3 自身的请求头（链路追踪、编排协议版本）。
 	for _, h := range []string{"traceparent", "b3", "X-T3-Orchestration-Protocol", "DPoP"} {
 		if !strings.Contains(allowed, h) {
 			t.Fatalf("preflight must allow %s: %q", h, allowed)
@@ -219,7 +208,6 @@ func TestInstanceProxy(t *testing.T) {
 	}
 	hdr = platform(w.memberA)
 	hdr["Origin"] = "https://opengent.test"
-	// 浏览器拒绝重复的 Access-Control-Allow-Origin：转发的响应只能带一个值。
 	if resp, _ := gwRequest(t, gw, http.MethodGet, host, "/", hdr); resp.Header.Get("Access-Control-Allow-Origin") != "https://opengent.test" ||
 		len(resp.Header.Values("Access-Control-Allow-Origin")) != 1 ||
 		len(resp.Header.Values("Access-Control-Allow-Credentials")) != 1 ||
@@ -227,7 +215,6 @@ func TestInstanceProxy(t *testing.T) {
 		t.Fatalf("cors headers must replace the runtime's wildcard: %v", resp.Header)
 	}
 
-	// WebSocket：升级请求透传，之后双向转发。
 	conn, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +240,6 @@ func TestInstanceProxy(t *testing.T) {
 		t.Fatalf("websocket echo: %q %v", buf, err)
 	}
 
-	// 停止的实例：INSTANCE_STOPPED；所有者被移出项目后：403。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "stopped")
 	if resp, body := gwRequest(t, gw, http.MethodGet, host, "/", platform(w.memberA)); resp.StatusCode != http.StatusConflict || errCode(body) != "INSTANCE_STOPPED" {
@@ -265,7 +251,6 @@ func TestInstanceProxy(t *testing.T) {
 	}
 }
 
-// oneConnListener 把一条已建立的连接包装成只返回一次的监听器。
 type oneConnListener struct {
 	conn net.Conn
 	once sync.Once
@@ -304,7 +289,6 @@ func (c *closeNotifyConn) Close() error {
 	return c.Conn.Close()
 }
 
-// expectConnClosed 断言 Gateway 在读超时前关闭了连接。读超时说明连接仍然打开，不能当作已关闭。
 func expectConnClosed(t *testing.T, conn net.Conn, r *bufio.Reader, wait time.Duration, msg string) {
 	t.Helper()
 	_ = conn.SetDeadline(time.Now().Add(wait))

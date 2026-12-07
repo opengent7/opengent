@@ -6,8 +6,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SecretView 是 SecretService 返回给 HTTP 层的密钥元数据。只写不读：不包含密文，值只以末 4 位给出。
-// 时间为 UTC；没有创建者时 CreatedBy 为空。
+// 严禁含密文或明文（仅返末 4 位）。
 type SecretView struct {
 	ID                string
 	Scope             string

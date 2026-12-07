@@ -14,20 +14,17 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// forwardedKey 是副本之间转发请求时附带的 gRPC 元数据：收到它的副本只在本地 Hub 上处理，避免归属记录过期或
-// 不一致时在副本之间循环转发。
+// 跨副本转发标记：收到后仅在本地 Hub 处理，防止归属过期/不一致时循环转发。
 const forwardedKey = "x-opengent-forwarded"
 
 type forwardedCtxKey struct{}
 
-// localOnly 标记请求只能由本地 Hub 处理（ControlServer 在收到其他副本转发的请求时设置）。
 func localOnly(ctx context.Context) context.Context {
 	return context.WithValue(ctx, forwardedCtxKey{}, true)
 }
 
 func isLocalOnly(ctx context.Context) bool { v, _ := ctx.Value(forwardedCtxKey{}).(bool); return v }
 
-// markForwarded 根据收到的元数据设置 localOnly。
 func markForwarded(ctx context.Context) context.Context {
 	if md, ok := metadata.FromIncomingContext(ctx); ok && len(md.Get(forwardedKey)) > 0 {
 		return localOnly(ctx)
@@ -35,11 +32,8 @@ func markForwarded(ctx context.Context) context.Context {
 	return ctx
 }
 
-// Router 让 Gateway 的任一副本都能到达任意节点（需求文档 §7.5；M2 H2）：节点连在本副本时直接经 Hub，否则按隧道归属表
-// 把请求转发到持有该节点隧道的副本的 NodeControlService。单副本（没有归属表）时等同于 Hub。
 type Router struct {
-	Hub *Hub
-	// Peers 返回到另一个副本 NodeControlService 的客户端（通常是 PeerClients.Get）。
+	Hub    *Hub
 	Peers  func(addr string) (NodeControl, error)
 	Self   string
 	Logger *slog.Logger
@@ -47,7 +41,6 @@ type Router struct {
 
 var _ NodeControl = (*Router)(nil)
 
-// Send 实现 NodeControl。
 func (r *Router) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
 	if r.Hub.Connected(nodeID) || isLocalOnly(ctx) {
 		return r.Hub.Send(ctx, nodeID, msg)
@@ -59,7 +52,6 @@ func (r *Router) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlM
 	return peer.Send(metadata.AppendToOutgoingContext(ctx, forwardedKey, "1"), nodeID, msg)
 }
 
-// OpenStream 实现 NodeControl。
 func (r *Router) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
 	if r.Hub.Connected(nodeID) || isLocalOnly(ctx) {
 		return r.Hub.OpenStream(ctx, nodeID, instanceID, port)
@@ -71,8 +63,7 @@ func (r *Router) OpenStream(ctx context.Context, nodeID, instanceID string, port
 	return peer.OpenStream(metadata.AppendToOutgoingContext(ctx, forwardedKey, "1"), nodeID, instanceID, port)
 }
 
-// peer 返回持有节点隧道的其他副本；没有记录、记录指向本副本（会话刚结束）或归属表不可用时返回 ErrNodeOffline，
-// 调用方按节点离线处理并重试。
+// 无记录、指向自身或归属表不可用均返回 ErrNodeOffline 供调用方重试。
 func (r *Router) peer(ctx context.Context, nodeID string) (NodeControl, error) {
 	if r.Peers == nil {
 		return nil, fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
@@ -92,7 +83,6 @@ func (r *Router) peer(ctx context.Context, nodeID string) (NodeControl, error) {
 	return p, nil
 }
 
-// PeerClients 缓存到其他副本的 NodeControlService 客户端（以平台组件证书做 mTLS，服务端证书按 serverName 校验）。
 type PeerClients struct {
 	ServerName string
 	Cert       tls.Certificate
@@ -102,7 +92,6 @@ type PeerClients struct {
 	clients map[string]*ControlClient
 }
 
-// Get 返回到 addr 的客户端（连接按需建立并复用）。
 func (p *PeerClients) Get(addr string) (NodeControl, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -120,7 +109,6 @@ func (p *PeerClients) Get(addr string) (NodeControl, error) {
 	return c, nil
 }
 
-// Close 关闭全部客户端。
 func (p *PeerClients) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()

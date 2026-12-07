@@ -19,7 +19,6 @@ export const instanceKeys = {
   detail: (tenant: string, id: string) => [...instanceKeys.all(tenant), "detail", id] as const,
 };
 
-/** 有实例处于过渡状态时每 3 秒刷新，直到稳定。 */
 const pollWhileTransitional = (states: string[]) =>
   states.some((s) => isTransitional(s as never)) ? 3000 : false;
 
@@ -43,7 +42,6 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
     refetchInterval: (q) => pollWhileTransitional((q.state.data?.items ?? []).map((i) => i.state)),
   });
 
-/** 实例的快照（最新的在前）；有快照在创建或删除中时每 3 秒刷新。 */
 export const instanceSnapshotsQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "snapshots"] as const,
@@ -63,14 +61,12 @@ export const instanceQuery = (tenant: string, id: string) =>
     refetchInterval: (q) => pollWhileTransitional(q.state.data ? [q.state.data.state] : []),
   });
 
-/** Readable runtime catalog scoped to the current tenant cache. */
 export const instanceRuntimesQuery = (tenantId: string) =>
   queryOptions({
     queryKey: [...tenantKeys.all(tenantId), "instances", "runtimes"] as const,
     queryFn: ({ signal }) => api.runtimes.list({ signal }),
   });
 
-/** 实例的操作记录（最新的在前，游标分页）；实例处于过渡状态时每 3 秒刷新。 */
 export const instanceOperationsQuery = (tenant: string, id: string, transitional: boolean) =>
   infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "operations"] as const,
@@ -84,7 +80,6 @@ export const instanceOperationsQuery = (tenant: string, id: string, transitional
     refetchInterval: transitional ? 3000 : false,
   });
 
-/** 实例的事件（保留 24 小时，最新的在前）：只取状态变化与警告，操作进度见操作记录。 */
 export const instanceEventsQuery = (tenant: string, id: string, transitional: boolean) =>
   infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "events"] as const,
@@ -102,7 +97,7 @@ export const instanceEventsQuery = (tenant: string, id: string, transitional: bo
     refetchInterval: transitional ? 3000 : false,
   });
 
-/** 运行中实例的 Runtime 系统日志（最近 tail 行，只含系统日志）；读取写审计，所以只在用户请求时加载。 */
+/** 读取会写审计日志，调用方须仅在用户主动请求时启用查询。 */
 export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>
   queryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "logs", tail] as const,

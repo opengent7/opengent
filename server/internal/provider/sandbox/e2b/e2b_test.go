@@ -26,40 +26,29 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// fakeE2B 是最小的 E2B API 与 envd：模板别名、构建与状态、沙箱的创建 / 列出 / connect / 暂停 / 续期 / 删除，以及
-// envd 的进程启动流。
 type fakeE2B struct {
-	mu         sync.Mutex
-	templates  map[string]*fakeTemplate // 按名称
-	sandboxes  map[string]*fakeSandbox
-	created    []map[string]any
-	starts     []fakeStart
-	renewed    []string
-	seq        int
-	buildPolls int // 构建在第几次查询状态时完成
-	buildFails bool
-	exitCode   int
-	// cube 模拟 CubeSandbox 的方言：没有 /v3/templates，用 POST /templates 构建，模板详情只有 status。
-	cube      bool
-	cubeBuild map[string]any
-	// space 模拟 Perplexity SPACE 的 ECW：没有模板详情、模板删除与网络更新接口（501），别名只在模板就绪后可查；
-	// 数据面只按 Host <端口>-<沙箱>.<域名> 路由，只有请求头时返回 404。
-	space bool
-	// networks 是 PUT /sandboxes/{id}/network 的请求（M7-6）；networkFails 让它返回 500。events 记录网络更新与进程启动的顺序。
+	mu           sync.Mutex
+	templates    map[string]*fakeTemplate
+	sandboxes    map[string]*fakeSandbox
+	created      []map[string]any
+	starts       []fakeStart
+	renewed      []string
+	seq          int
+	buildPolls   int
+	buildFails   bool
+	exitCode     int
+	cube         bool
+	cubeBuild    map[string]any
+	space        bool
 	networks     []fakeNetwork
 	networkFails bool
 	events       []string
-	// now 是替身的时钟（startedAt）；为空时用系统时钟。
-	now func() time.Time
-	// buildStarts 是模板构建的启动请求（M7-8：fromImageRegistry）；deleted 是删除的模板 ID。
-	buildStarts []map[string]any
-	deleted     []string
-	// lists 是列表接口（GET /v2/sandboxes）的调用次数。
-	lists int
-	// pauseBusy 让 pause 在暂停后返回 503（SPACE：暂停已提交、旧 Pod 还在回收）；hiddenLists 是之后列表中暂时
-	// 看不到该沙箱的次数。
-	pauseBusy   bool
-	hiddenLists int
+	now          func() time.Time
+	buildStarts  []map[string]any
+	deleted      []string
+	lists        int
+	pauseBusy    bool
+	hiddenLists  int
 }
 
 func (f *fakeE2B) clock() time.Time {
@@ -82,8 +71,7 @@ type fakeTemplate struct {
 
 type fakeSandbox struct {
 	id, instance, state, template string
-	// started 是这次运行的开始时间（创建或恢复时设为 now）。
-	started time.Time
+	started                       time.Time
 }
 
 type fakeStart struct {
@@ -326,7 +314,6 @@ func (f *fakeE2B) serveStart(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(raw[5:], &req)
 	id := r.Header.Get("E2b-Sandbox-Id")
 	if f.cube {
-		// CubeProxy：请求头路由返回 400，只认 Host <端口>-<沙箱>.<域名>。
 		host, _, _ := strings.Cut(r.Host, ".")
 		port, sid, ok := strings.Cut(host, "-")
 		if !ok || port != "49983" {
@@ -337,7 +324,6 @@ func (f *fakeE2B) serveStart(w http.ResponseWriter, r *http.Request) {
 		id = sid
 	}
 	if f.space {
-		// SPACE 数据面：只认 Host 路由；请求头与 Host 不一致时 400。
 		host, _, _ := strings.Cut(r.Host, ".")
 		port, sid, ok := strings.Cut(host, "-")
 		if !ok || port != "49983" || !strings.HasSuffix(r.Host, ".local.e2b.test") {
@@ -448,7 +434,6 @@ func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
 	assert.Equal(t, "building", rec.recs[0].Status)
 	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
 
-	// 同一镜像与规格的第二个实例复用就绪的模板。
 	builds := len(f.templates)
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_b")))
 	assert.Len(t, f.templates, builds)
@@ -488,8 +473,6 @@ func TestRenewOnlyRunning(t *testing.T) {
 	assert.Len(t, f.renewed, 1, "a paused sandbox is not renewed")
 }
 
-// TestSessionDeadline 覆盖 M7-5 的会话上限：运行中的沙箱为 startedAt + 目标的上限，恢复后从恢复时间重新计算；暂停、
-// 不存在或没有上限时不报告。
 func TestSessionDeadline(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()
@@ -525,7 +508,6 @@ func TestSessionDeadline(t *testing.T) {
 	assert.Equal(t, now.Add(24*time.Hour), deadline, "resuming starts a new session")
 	assert.Len(t, f.created, 1, "reading the deadline never creates or resumes a sandbox")
 
-	// 同一沙箱：目标选项覆盖部署默认值；自托管目标默认不限，也不访问平台。
 	tgt.Options = map[string]string{OptionSessionCap: "1h"}
 	deadline, ok, err = d.SessionDeadline(ctx, tgt, inst)
 	require.NoError(t, err)
@@ -549,8 +531,6 @@ func TestSessionDeadline(t *testing.T) {
 	assert.Equal(t, now.Add(6*time.Hour), deadline, "a self-hosted target can set its own cap")
 }
 
-// TestMaxRunFor 覆盖第 136 项：单次运行上限只默认用于 E2B 云（部署配置 sandbox.e2b_session_cap）；自托管（E2B Embed、
-// CubeSandbox）默认不限；目标的 session_cap 选项覆盖两者（0 为不限）。机器详情的能力与驱动的默认能力随之计算。
 func TestMaxRunFor(t *testing.T) {
 	d := &Driver{SessionCap: 24 * time.Hour}
 	for _, tc := range []struct {
@@ -593,7 +573,6 @@ func TestTemplateBuildFailure(t *testing.T) {
 	assert.Empty(t, f.created)
 	assert.Equal(t, "failed", rec.recs[len(rec.recs)-1].Status)
 
-	// 最近一次构建失败时重新构建。
 	f.buildFails = false
 	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_a")))
 	assert.Len(t, f.created, 1)
@@ -659,7 +638,6 @@ func TestCubeSandboxDialectBuildsTemplatesThroughItsOwnAPI(t *testing.T) {
 	assert.Len(t, f.starts, 1)
 	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
 
-	// 已就绪的模板（详情只有 status）直接复用。
 	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_b")))
 	assert.Len(t, f.templates, 2, "ins_b has a different image, so a second template")
 	req.Instance.ID = "ins_c"
@@ -675,7 +653,6 @@ func TestSpaceDialect(t *testing.T) {
 	require.Len(t, f.starts, 1, "og-init is started through Host routing after the header-routed 404")
 	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
 
-	// 别名可查即已发布：没有模板详情接口（501）时直接复用，不再构建。
 	n := len(f.templates)
 	builds := len(f.buildStarts)
 	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_b")))
@@ -683,7 +660,6 @@ func TestSpaceDialect(t *testing.T) {
 	assert.Len(t, f.buildStarts, builds, "the published template is reused")
 	assert.Len(t, f.starts, 2)
 
-	// pause 返回 503 而暂停随后完成：等待进入 paused，不算失败；恢复后数据仍在。
 	f.pauseBusy = true
 	require.NoError(t, d.Stop(context.Background(), tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_a"}}))
 	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_a")))
@@ -691,14 +667,12 @@ func TestSpaceDialect(t *testing.T) {
 	assert.Zero(t, f.hiddenLists)
 	assert.Len(t, f.created, 2, "the paused sandbox is resumed, not recreated")
 
-	// 容忍次数用完仍看不到沙箱时报错。
 	f.hiddenLists = missingPolls + 5
 	require.ErrorContains(t, d.waitState(context.Background(), tgt, "ins_a", "paused", missingPolls), "disappeared")
 	f.hiddenLists = 1
 	require.ErrorContains(t, d.waitState(context.Background(), tgt, "ins_a", "paused", 0), "disappeared")
 	f.pauseBusy, f.hiddenLists = false, 0
 
-	// 没有网络更新接口：platform 出站的下发失败（启动失败），不会静默成功。
 	err := d.ApplyEgress(context.Background(), tgt, provider.Instance{ID: "ins_b"}, *platformPolicy())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "501")
@@ -709,8 +683,6 @@ func TestCubeImageRef(t *testing.T) {
 	assert.Equal(t, "registry.example.com/a/b@sha256:1", cubeImageRef("registry.example.com/a/b@sha256:1"))
 }
 
-// TestEnsureAllowsInjectedPlatformAddrs：放行的是本次注入实例的平台地址（按目标的平台入口选择，D-080），驱动配置的地址只是
-// 回退；已有沙箱恢复时不重新下发出站规则。
 func TestEnsureAllowsInjectedPlatformAddrs(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()
@@ -724,7 +696,6 @@ func TestEnsureAllowsInjectedPlatformAddrs(t *testing.T) {
 	assert.Len(t, f.created, 1, "resuming keeps the sandbox and its egress rules")
 }
 
-// fakeResolve 是测试用的解析器：localhost 与 relay.example.com 有 IPv4 地址，v6only.example.com 只有 IPv6。
 func fakeResolve(_ context.Context, host string) ([]netip.Addr, error) {
 	switch host {
 	case "localhost":
@@ -737,9 +708,6 @@ func fakeResolve(_ context.Context, host string) ([]netip.Addr, error) {
 	return nil, fmt.Errorf("lookup %s: no such host", host)
 }
 
-// TestPlatformEgressNeverListsDomains 覆盖 M7-1 的 E2B DNS 外传修复：E2B 的 allowOut 只要列出域名，平台就自动放行
-// 8.8.8.8 的全部流量（DNS 与 DoH），denyOut 去不掉；所以创建请求只放行 IP，主机名在控制面解析后固定到 /etc/hosts，
-// 解析不出 IPv4 时不创建沙箱。
 func TestPlatformEgressNeverListsDomains(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -783,7 +751,6 @@ func TestPlatformEgressNeverListsDomains(t *testing.T) {
 	}
 }
 
-// TestEnsureFailsWithoutPlatformAddress：主机名解析不出 IPv4 时不创建沙箱（不能退回到放行域名）。
 func TestEnsureFailsWithoutPlatformAddress(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	req := ensureReq("ins_nodns")
@@ -792,7 +759,6 @@ func TestEnsureFailsWithoutPlatformAddress(t *testing.T) {
 	assert.Empty(t, f.created)
 }
 
-// TestResumeKeepsPinsBestEffort：恢复已有沙箱时解析失败不阻止恢复（出站规则与 /etc/hosts 在创建时已确定）。
 func TestResumeKeepsPinsBestEffort(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()
@@ -803,8 +769,6 @@ func TestResumeKeepsPinsBestEffort(t *testing.T) {
 	assert.Equal(t, []string{"-c", startScript, "og-start"}, f.starts[1].args)
 }
 
-// TestEgressSpecGuaranteesRedLine：E2B 声明固定拒绝私有段（红线由平台保证），放行优先于拒绝（不能挖洞），列出域名时放行
-// 8.8.8.8（M7-6）。
 func TestEgressSpecGuaranteesRedLine(t *testing.T) {
 	spec := (&Driver{}).EgressSpec()
 	assert.True(t, spec.PrivateDenied)
@@ -819,7 +783,6 @@ func platformPolicy() *provider.NativeEgress {
 	return &provider.NativeEgress{Platform: []string{"relay.example.com:8443", "198.51.100.4:8446"}, AllowDomains: []string{"*.github.com", "registry.npmjs.org"}}
 }
 
-// TestEnsureCreatesWithPlatformPolicy：platform 方式创建时就带上原生策略（域名放行 + 平台地址的 IP），没有先放开再收紧的窗口。
 func TestEnsureCreatesWithPlatformPolicy(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	req := ensureReq("ins_p")
@@ -834,7 +797,6 @@ func TestEnsureCreatesWithPlatformPolicy(t *testing.T) {
 	assert.Equal(t, []string{"-c", startScript, "og-start", "203.0.113.7 relay.example.com"}, f.starts[0].args)
 }
 
-// TestResumeAppliesPolicyBeforeInit：恢复暂停的沙箱后先整体替换出站规则再启动 og-init；替换失败时启动失败（fail closed）。
 func TestResumeAppliesPolicyBeforeInit(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()
@@ -856,14 +818,12 @@ func TestResumeAppliesPolicyBeforeInit(t *testing.T) {
 	require.ErrorContains(t, d.Ensure(ctx, tgt, req), "update the network")
 	assert.Len(t, f.starts, starts, "og-init must not start with a stale policy")
 
-	// tunnel 方式（没有策略）的恢复不调用网络更新（兼容实现可能不支持）。
 	f.networkFails = false
 	f.networks = nil
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_r")))
 	assert.Empty(t, f.networks)
 }
 
-// TestApplyEgress：运行中的沙箱整体替换出站规则；暂停或不存在时返回 ErrNoRunningSandbox；平台主机名解析失败时不下发。
 func TestApplyEgress(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()
@@ -890,8 +850,6 @@ func TestApplyEgress(t *testing.T) {
 	require.ErrorIs(t, d.ApplyEgress(ctx, tgt, inst, *platformPolicy()), sandbox.ErrNoRunningSandbox)
 }
 
-// TestAccountScript 在临时目录中运行账号补齐脚本（/etc 换成临时目录，getent 换成按文件查找的替身）：缺少时追加，已存在或
-// UID 被占用时不改动，重复执行不重复追加。
 func TestAccountScript(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -913,26 +871,21 @@ func TestAccountScript(t *testing.T) {
 		return string(p), string(g)
 	}
 
-	// SPACE：基础系统的账号替换了镜像的账号。
 	p, g := run("root:x:0:0:root:/root:/bin/bash\nuser:x:2000:2000::/home/user:/bin/bash\n", "root:x:0:\nuser:x:2000:\n")
 	assert.Equal(t, "root:x:0:0:root:/root:/bin/bash\nuser:x:2000:2000::/home/user:/bin/bash\n"+
 		"agent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n", p)
 	assert.Equal(t, "root:x:0:\nuser:x:2000:\nagent:x:10001:\nog-runtime:x:10002:\n", g)
 
-	// E2B / CubeSandbox：镜像的账号都在，不改动。
 	full := "root:x:0:0:root:/root:/bin/bash\nagent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n"
 	p, g = run(full, "root:x:0:\nagent:x:10001:\nog-runtime:x:10002:\n")
 	assert.Equal(t, full, p)
 	assert.Equal(t, "root:x:0:\nagent:x:10001:\nog-runtime:x:10002:\n", g)
 
-	// UID 已被其他名称占用：不追加同 UID 的第二个条目。
 	p, _ = run("root:x:0:0:root:/root:/bin/bash\nother:x:10001:10001::/home/other:/bin/sh\n", "root:x:0:\nother:x:10001:\n")
 	assert.NotContains(t, p, "agent:")
 	assert.Contains(t, p, "og-runtime:x:10002:")
 }
 
-// TestIsStoppedTransientEmptyListingIsUnknown 验证 E2B / SPACE 暂停过渡期间沙箱短暂从 running,paused 列表消失时，
-// IsStopped 必须返回 known=false（未知）而非 stopped=true，防止误判已停止后触发 Ensure 重复创建第二个沙箱（D-126）。
 func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	ctx := context.Background()
 	f := newFake()
@@ -951,7 +904,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	assert.False(t, stopped)
 	assert.True(t, known)
 
-	// 模拟暂停过渡期连续三次从 running,paused 列表暂时消失：每次都必须返回 known=false，绝不能当作已停止确认。
 	f.mu.Lock()
 	f.hiddenLists = 3
 	f.mu.Unlock()
@@ -962,7 +914,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		assert.False(t, known, "empty listing %d must report unknown", i+1)
 	}
 
-	// 列表恢复并明确呈现 paused 终态后，IsStopped 才返回 stopped=true, known=true。
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
 	stopped, known, err = d.IsStopped(ctx, tgt, inst)
 	require.NoError(t, err)
@@ -970,8 +921,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	assert.True(t, known)
 	assert.Len(t, f.sandboxes, 1, "must not duplicate sandbox")
 
-	// v27 P1-3 回归：真实 Stop -> Ensure(AllowCreateData=false) 路径中连续两次隐藏同一实例，
-	// Stop 必须复查直至沙箱重新可见并真正暂停它，且 Ensure 在 AllowCreateData=false 时绝不创建第二个沙箱。
 	resumeReq := ensureReq(inst.ID)
 	resumeReq.AllowCreateData = false
 	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
@@ -985,7 +934,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		assert.Equal(t, "paused", s.state, "Stop must wait out transient empty listings and actually pause the sandbox")
 	}
 
-	// 即使 Ensure 遇到暂态空列表（hiddenLists=1），AllowCreateData=false 必须返回 ErrSandboxMissing 而绝不新建第二个沙箱。
 	f.mu.Lock()
 	f.hiddenLists = 1
 	f.mu.Unlock()
@@ -993,12 +941,9 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	require.ErrorIs(t, err, ErrSandboxMissing)
 	assert.Len(t, f.sandboxes, 1, "Ensure with AllowCreateData=false must never create a duplicate sandbox")
 
-	// 列表恢复后再次 Ensure 正常恢复原沙箱，全程保持唯一沙箱。
 	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
 	assert.Len(t, f.sandboxes, 1)
 
-	// v28 P1-4 回归：同一 AttemptID 的重复 Stop 在执行边界必须被 stopGate 抑制，
-	// 即使中间 Ensure 已恢复运行，迟到的同 AttemptID Stop 绝不再次暂停沙箱。
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_dedup.1", Instance: inst}))
 	for _, s := range f.sandboxes {
 		assert.Equal(t, "paused", s.state)
@@ -1012,8 +957,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		assert.Equal(t, "running", s.state, "delayed duplicate Stop with same AttemptID must NOT pause resumed sandbox")
 	}
 
-	// v28 P1-5 回归：运行中沙箱连续隐藏 4 次时，Stop（AllowAbsent=false）必须持续复查直至可见并真正暂停它；
-	// 若连续隐藏超过 missingPolls 次，则必须返回 ErrSandboxMissing 而绝不返回虚假的 nil 成功。
 	f.mu.Lock()
 	f.hiddenLists = 4
 	f.mu.Unlock()
@@ -1035,7 +978,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		assert.Equal(t, "running", s.state)
 	}
 
-	// v29 P2 回归：空列表复查期间上下文取消也未发出 /pause，必须携带 ErrStopNotDispatched 且保留 context.Canceled。
 	f.mu.Lock()
 	f.hiddenLists = missingPolls + 5
 	f.mu.Unlock()
@@ -1048,8 +990,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	f.hiddenLists = 0
 	f.mu.Unlock()
 
-	// v29 P1-4 回归：两个独立 E2B Driver 对象连接同一后端，Driver A 完成 Stop + Ensure（startedAt 推进）后，
-	// Driver B 携带原轮次 ExpectedRunID 的迟到 Stop 必须返回 ErrStaleStop，绝不能暂停已恢复的沙箱。
 	f.mu.Lock()
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	f.now = func() time.Time { return now }
@@ -1071,7 +1011,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	for _, s := range f.sandboxes {
 		assert.Equal(t, "running", s.state, "resumed sandbox must remain running after stale second-driver Stop")
 	}
-	// 同时验证跨副本 AllowStop 围栏返回 false 时同样拒绝暂停（即使无 ExpectedRunID）。
 	err = drvB.Stop(ctx, tgt, provider.StopRequest{
 		AttemptID: "op_cross_fence.1",
 		Instance:  inst,
@@ -1082,9 +1021,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		assert.Equal(t, "running", s.state, "AllowStop=false must prevent pausing resumed sandbox")
 	}
 
-	// v31 P1-4 回归：即使旧 /pause 在通过前置检查后被延迟、等新运行恢复后才命中并暂停了新运行，
-	// waitStateSince 读到 s.StartedAt > targetStartedAt 时绝不可返回 nil、ErrStaleStop 或 ErrStopNotDispatched，
-	// 必须返回独立错误 ErrPauseSupersededRun，保留已派发语义交由控制面通过停机对账收敛。
 	f.mu.Lock()
 	tOld := now.Add(10 * time.Second)
 	for _, s := range f.sandboxes {
@@ -1097,8 +1033,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	require.False(t, errors.Is(err, provider.ErrStaleStop), "post-pause supersession must NOT return pre-mutation ErrStaleStop")
 	require.False(t, errors.Is(err, provider.ErrStopNotDispatched), "post-pause supersession must NOT return ErrStopNotDispatched")
 
-	// 线程 2 B2 回归：即使新运行代次（startedAt > stopStartedAt）处于 running（例如 OpStop/RequestStop 期间被旧 Ensure 恢复），
-	// waitStateSince 也绝不能返回 nil 误报停机成功，必须返回 ErrPauseSupersededRun。
 	f.mu.Lock()
 	for _, s := range f.sandboxes {
 		s.started = tOld
@@ -1110,8 +1044,6 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	require.False(t, errors.Is(err, provider.ErrStaleStop))
 	require.False(t, errors.Is(err, provider.ErrStopNotDispatched))
 
-	// v31 P1-2b 回归：当列表响应缺少 startedAt（sandboxRunID 返回空串）且请求携带 ExpectedRunID 时，
-	// 必须拒绝派发 /pause 并返回 ErrStopNotDispatched，避免跳过代次核验。
 	f.mu.Lock()
 	for _, s := range f.sandboxes {
 		s.started = time.Time{}

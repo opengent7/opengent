@@ -14,18 +14,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// EnvironmentRolloutResult 是发布命令的结果。
 type EnvironmentRolloutResult struct {
 	Before, After string
-	// Changed 为 false 表示闸门已是目标值（幂等的 noop）。
-	Changed bool
-	// Affected 是重置为待确认的实例数（只有 complete 且 changed 时非零）。
-	Affected int64
+	Changed       bool
+	Affected      int64
 }
 
-// SetEnvironmentIDRollout 执行 opengent-server rollout environment-id complete|pending（plan-client-instance-environment
-// §6.2）：在 LockPlatformSettings 行锁下切换发布闸门，可重试、幂等。complete 在同一事务里把所有实例行重置为 confirming 并更换
-// 运行标识，混跑期间写下的确认结果因此作废。两种结果都写审计；source 是执行来源（运维身份 / 主机）。
+// 切到 complete 时在行锁事务内重置所有实例为 confirming 并更新水位，作废混跑期确认结果。
 func SetEnvironmentIDRollout(ctx context.Context, db *store.Store, rec *audit.Recorder, target, source string) (EnvironmentRolloutResult, error) {
 	if target != domain.EnvironmentIDRolloutComplete && target != domain.EnvironmentIDRolloutPending {
 		return EnvironmentRolloutResult{}, fmt.Errorf("unknown rollout state %q", target)

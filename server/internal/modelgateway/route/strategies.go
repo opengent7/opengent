@@ -1,7 +1,5 @@
 // 来源：yetone/magpie internal/routes/{strategies,fastest,round}.go 与 internal/gateway/routing.go
 // （MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）。
-// OpenGent 改动（D-124）：全部动态路由状态（轮询、衰减用量、测速、耗尽游标、慢启动计数）按租户隔离在 route.State 中
-// 并设容量上限，纯内存不落盘；时间来自注入时钟；去掉本地个人订阅窗口（pace / expiring）。
 
 package route
 
@@ -17,16 +15,11 @@ import (
 )
 
 const (
-	// usageHalfLife 是 least_used 策略的 Token 衰减半衰期（与 Magpie usageHalfLife 对齐）。
-	usageHalfLife = time.Hour
-	// speedHalfLife 是 fastest 策略的延迟/吞吐 EMA 半衰期。
-	speedHalfLife = time.Hour
-	// speedRefTokens 是 fastest 估算一次短回复耗时的参考输出 Token 数（与 Magpie RefTokens 对齐）。
-	speedRefTokens = 200.0
-	// speedProbeEvery 是 fastest 每 N 次请求探测 1 次近期未测速候选的周期（与 Magpie ProbeEvery 对齐）。
+	usageHalfLife   = time.Hour
+	speedHalfLife   = time.Hour
+	speedRefTokens  = 200.0
 	speedProbeEvery = 5
-	// speedAlikeBand 是 fastest 视为同档速度（保持原顺序）的 10% 容差（与 Magpie alike 对齐）。
-	speedAlikeBand = 1.1
+	speedAlikeBand  = 1.1
 )
 
 type turnCursors struct {
@@ -73,10 +66,9 @@ func (u tokenUse) decayed(now time.Time) float64 {
 
 type usageTrack struct {
 	mu sync.Mutex
-	m  map[string]tokenUse // candidate Who() → decayed tokens
+	m  map[string]tokenUse
 }
 
-// RecordUsage 记录候选本次回答消耗的 Token 数，供 least_used 策略使用（D-124）。
 func (s *State) RecordUsage(c Candidate, tokens int64) {
 	if tokens <= 0 {
 		tokens = 1
@@ -89,7 +81,6 @@ func (s *State) RecordUsage(c Candidate, tokens int64) {
 		s.usage.m = map[string]tokenUse{}
 	}
 	if _, ok := s.usage.m[who]; !ok && len(s.usage.m) >= maxStatEntries {
-		// 淘汰最久未更新的一半条目，保持有界内存。
 		evictOldestUsage(s.usage.m, now)
 	}
 	cur := s.usage.m[who].decayed(now)
@@ -117,8 +108,8 @@ func (s *State) usageOf(c Candidate, now time.Time) float64 {
 }
 
 type speedSample struct {
-	ttftMS float64 // decayed EMA first-content latency in ms
-	tps    float64 // decayed EMA output tokens per second
+	ttftMS float64
+	tps    float64
 	at     time.Time
 }
 
@@ -129,11 +120,10 @@ type speedProbe struct {
 
 type speedTrack struct {
 	mu     sync.Mutex
-	m      map[string]speedSample // modelKey(Who, BackendModel) → speed
-	probes map[string]speedProbe  // group → probe rotation
+	m      map[string]speedSample
+	probes map[string]speedProbe
 }
 
-// RecordSpeed 记录一次成功回答的首内容耗时与输出速率，供 fastest 策略排序（D-124）。
 func (s *State) RecordSpeed(c Candidate, ttft time.Duration, outputTokens int64, streamDur time.Duration) {
 	if ttft <= 0 {
 		return
@@ -170,7 +160,6 @@ func (s *State) RecordSpeed(c Candidate, ttft time.Duration, outputTokens int64,
 		s.speeds.m[key] = speedSample{ttftMS: ttftMS, tps: tps, at: now}
 		return
 	}
-	// EMA alpha = 0.4 favors recent speed while smoothing single-request jitter.
 	const alpha = 0.4
 	nextTTFT := alpha*ttftMS + (1-alpha)*prev.ttftMS
 	nextTPS := prev.tps
@@ -199,11 +188,10 @@ func (s *State) speedOf(c Candidate, now time.Time) (ttftMS, tps float64, ok boo
 
 type drainCursors struct {
 	mu sync.Mutex
-	m  map[string]string // group → current active candidate key
+	m  map[string]string
 }
 
-// MarkQuotaExhausted 在 drain 策略下于候选明确额度耗尽时推进游标到下一个候选（D-124）；
-// 临时 429 或 5xx 不推进游标（仅冷却），与 Magpie Drain 语义一致。
+// 仅永久额度耗尽推进 drain 游标，临时 429/5xx 只冷却不推进。
 func (s *State) MarkQuotaExhausted(group string, c Candidate, ordered []Candidate) {
 	if group == "" || len(ordered) < 2 {
 		return
@@ -241,11 +229,10 @@ func (s *State) drainKey(group string) string {
 
 type slowRunTrack struct {
 	mu sync.Mutex
-	m  map[string]int // modelKey(Who, BackendModel) → consecutive slow starts
+	m  map[string]int
 }
 
-// recordSlowStart 记录一次首内容超时慢启动（D-124）：首次不冷却，连续第二次按模型冷却并清零计数。
-// 遵循 rests.mu → slowRuns.mu 固定锁序，保证第二次慢启动的清零计数与写入冷却对并发 ResetCooldowns 原子不可分割（D-125）。
+// 连续两次慢启动按模型冷却；锁序 rests.mu → slowRuns.mu 保证与并发 ResetCooldowns 原子不可分割。
 func (s *State) recordSlowStart(c Candidate) {
 	key := modelKey(c.Who(), c.BackendModel)
 	s.rests.mu.Lock()
@@ -279,14 +266,7 @@ func (s *State) clearSlowStart(c Candidate) {
 	}
 }
 
-// OrderWithPolicy 按完整策略（D-124）排列候选顺序（不修改 cs）：
-//  1. 确定性基础序：priority → member → account rank；
-//  2. 执行主路由策略（order / weighted / rotate / least_used / fastest / cheapest / free_first / free_cheapest /
-//     small_context_first / drain / manual）；
-//  3. 限流沉底（sink_mode != keep 且策略允许沉底时）；
-//  4. 通用上下文窗口过滤（roomy）：当已知请求估算 Token 超过某候选窗口且存在其他可容纳候选时，将过小候选移到末尾兜底；
-//  5. 冷却中的候选排到可用候选之后；
-//  6. 会话粘连（auto / session / turn / off / strict）；strict 模式下已粘连会话只返回粘连候选，不做跨候选切换。
+// 排序管线（不修改 cs）：基础序 → 拆出过小窗口兜底 → 主策略 → sink 沉底 → 冷却后置 → 会话粘连（strict 仅返回单候选）。
 func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, policy Policy) []Candidate {
 	if len(cs) == 0 {
 		return nil
@@ -300,8 +280,7 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 		return cmp.Or(cmp.Compare(a.Priority, b.Priority), cmp.Compare(a.Member, b.Member), cmp.Compare(a.Rank, b.Rank))
 	})
 
-	// 先将明确容纳不下本次请求的小窗口候选拆分到末尾兜底（若存在可容纳或窗口未知的候选），确保主策略排序与会话粘连
-	// 不会把过小候选拉到首位；同时保留 tooSmall 作为最终兜底（与 Magpie roomy 对齐，避免全员限流时丢失上下文超长提示）。
+	// 先拆分过小窗口防主策略/粘连提至首位，同时保留作最终兜底以防全员限流时丢失超长提示。
 	var tooSmall []Candidate
 	if policy.RequestTokens > 0 {
 		out, tooSmall = RoomySplit(out, policy.RequestTokens)
@@ -327,7 +306,6 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 	case StrategyDrain:
 		out = s.drainOrder(group, out)
 	case StrategyOrder, StrategyManual:
-		// 保持 priority → rank 顺序
 	}
 
 	if policy.SinkMode != SinkKeep && strategy != StrategyWeighted && strategy != StrategyRotate && strategy != StrategyManual {
@@ -348,11 +326,9 @@ func (s *State) rotateOrder(group string, cs []Candidate, sticky string, policy 
 	if len(cs) < 2 {
 		return cs
 	}
-	// 当前会话会由粘连保留（且目标候选仍在列表中且未冷却）时，不推进轮询游标，避免浪费轮次。
 	if s.willKeepSticky(sticky, policy, cs) {
 		return cs
 	}
-	// 只在未冷却候选中轮转，冷却中的保持在末尾。
 	awake := make([]Candidate, 0, len(cs))
 	var resting []Candidate
 	for _, c := range cs {
@@ -490,7 +466,6 @@ func (s *State) fastestOrder(group string, cs []Candidate) []Candidate {
 	return out
 }
 
-// sameCost 复刻 Magpie 的价格近似相等判定（差值在 1e-6 绝对或相对容差内视为同价，避免汇率/浮点舍入抖动）。
 func sameCost(a, b float64) bool {
 	d := a - b
 	if d < 0 {
@@ -546,7 +521,6 @@ func smallContextOrder(cs []Candidate, reqTokens int64) []Candidate {
 		return cs
 	}
 	if reqTokens <= 0 {
-		// 未知或极短请求：按已知窗口从小到大，未知窗口排后。
 		out := slices.Clone(cs)
 		sort.SliceStable(out, func(i, j int) bool {
 			a, b := out[i].ContextTokens, out[j].ContextTokens
@@ -572,7 +546,7 @@ func smallContextOrder(cs []Candidate, reqTokens int64) []Candidate {
 		}
 	}
 	sort.SliceStable(fits, func(i, j int) bool { return fits[i].ContextTokens < fits[j].ContextTokens })
-	// 若全员窗口都小于估算值，兜底按最大窗口优先（而非拒绝），让最大模型尽量承接或触发客户端压缩。
+	// 全员过小时按最大窗口优先兜底（而非拒绝），让最大模型承接或触发客户端压缩。
 	sort.SliceStable(tooSmall, func(i, j int) bool { return tooSmall[i].ContextTokens > tooSmall[j].ContextTokens })
 	out := make([]Candidate, 0, len(cs))
 	out = append(out, fits...)
@@ -580,8 +554,7 @@ func smallContextOrder(cs []Candidate, reqTokens int64) []Candidate {
 	return append(out, tooSmall...)
 }
 
-// RoomySplit 将候选拆分为“可容纳或上下文窗口未知”与“明确小于估算请求 Token 数”两部分；
-// 若全部过小或全部可容纳则返回 (cs, nil)，由调用方保留原列表作为兜底。
+// 全部过小或全部可容纳时返回 (cs, nil)，保留原列表兜底。
 func RoomySplit(cs []Candidate, reqTokens int64) ([]Candidate, []Candidate) {
 	if len(cs) < 2 || reqTokens <= 0 {
 		return cs, nil

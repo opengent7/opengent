@@ -10,19 +10,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
-// Agent 是 Codex 在平台中的 Agent 名称。
 const Agent = "codex"
 
-// Codex 的路径（M1b S2 实测：codex 0.162）。
 const (
-	// SkillsDir 是用户级 Skill 目录（$CODEX_HOME/skills）。
 	SkillsDir = ".codex/skills"
 	// SharedSkillsDir is the additional user skill root recognized by Codex.
 	SharedSkillsDir = ".agents/skills"
-	// MarketplaceDir 是平台本地插件市场。
-	MarketplaceDir = ".opengent/marketplaces/codex"
-	// ProviderName 是平台模型供应商在 config.toml 中的名称（平台保留）。
-	ProviderName = "opengent"
+	MarketplaceDir  = ".opengent/marketplaces/codex"
+	ProviderName    = "opengent"
 )
 
 var marketplace = capsync.Marketplace{
@@ -40,8 +35,6 @@ var marketplace = capsync.Marketplace{
 	},
 }
 
-// ApplyCapabilities 把计划写入 Codex：Skill 目录、config.toml 中的托管段（平台模型供应商与 MCP Server，保留成员的其他设置）、
-// 本地插件市场与插件安装。
 func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error {
 	if p.ManagedOnly {
 		var managed []string
@@ -98,8 +91,7 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 	return syncPlugins(ctx, e, plugins)
 }
 
-// mcpServer 生成 config.toml 中的 MCP Server：密钥类环境变量用 env_vars 从进程环境透传，请求头用 env_http_headers 引用环境变量。
-// Codex 的远程 MCP 只支持 Streamable HTTP，SSE 跳过并警告。
+// 密钥经 env_vars/env_http_headers 引用进程环境；Codex 远程 MCP 仅支持 Streamable HTTP（跳过 SSE）。
 func mcpServer(e capsync.Env, m capsync.MCP) (map[string]any, bool) {
 	switch m.Kind {
 	case "stdio":
@@ -140,7 +132,6 @@ func mcpServer(e capsync.Env, m capsync.MCP) (map[string]any, bool) {
 	return nil, false
 }
 
-// split 把值分成字面值与"名称 → 环境变量名"。
 func split(vals map[string]capsync.Value) (map[string]any, map[string]string) {
 	literal, vars := map[string]any{}, map[string]string{}
 	for k, v := range vals {
@@ -155,8 +146,6 @@ func split(vals map[string]capsync.Value) (map[string]any, map[string]string) {
 
 const pluginState = "codex-plugins.json"
 
-// syncPlugins 重建本地插件市场并用 codex 命令安装或移除插件（与 `codex plugin marketplace add` + `codex plugin add
-// <插件>@opengent` 的效果相同）。插件版本没有变化时不执行命令；版本变化时重新 add（Codex 按版本缓存插件）。
 func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) error {
 	prev := capsync.LoadPluginState(e, pluginState)
 	if len(plugins) == 0 && len(prev.Installed) == 0 {

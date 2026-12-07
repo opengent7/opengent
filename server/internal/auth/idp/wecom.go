@@ -9,14 +9,7 @@ import (
 	"strings"
 )
 
-// wecom 实现企业微信登录（自建应用）：用应用凭据取得 access_token，用授权码换取成员 userid，再读取成员的邮箱。
-//
-// 两种入口共用同一个回调与 Exchange：
-//   - 扫码登录（login_type=CorpApp），浏览器中使用；
-//   - 企业微信客户端内的网页授权（scope=snsapi_privateinfo，D-075），回调中带 user_ticket。
-//
-// 2022 年 6 月之后新建的自建应用调用"读取成员"不再返回邮箱，只能经 user_ticket 调用 auth/getuserdetail 读取
-// 成员同意授权的邮箱；两种方式都取不到邮箱时登录失败。
+// 2022-06 后新建自建应用“读取成员”不返回邮箱，须凭 user_ticket 调 auth/getuserdetail 获取。
 type wecom struct {
 	cfg Config
 	c   httpClient
@@ -30,16 +23,14 @@ type wecomStatus struct {
 
 func (s wecomStatus) err(api string) error {
 	if s.ErrCode != 0 {
-		// errmsg 可能回显凭据，不能进入会记录到日志的错误链。
+		// errmsg 可能回显凭据，不得进入日志错误链。
 		return fmt.Errorf("wecom %s: errcode %d", api, s.ErrCode)
 	}
 	return nil
 }
 
-// AuthEndpoint 返回企业微信扫码授权页地址，供连接测试展示。
 func (w *wecom) AuthEndpoint() string { return w.ep.WeComLogin + "/wwlogin/sso/login" }
 
-// AuthURL 构造企业微信扫码登录地址；该协议不支持 PKCE。
 func (w *wecom) AuthURL(state, _ string) string {
 	return withQuery(w.AuthEndpoint(), url.Values{
 		"login_type": {"CorpApp"}, "appid": {w.cfg.ClientID}, "agentid": {w.cfg.AgentID},
@@ -47,14 +38,12 @@ func (w *wecom) AuthURL(state, _ string) string {
 	})
 }
 
-// InAppClient 判断是否在企业微信客户端内：其内置浏览器的 User-Agent 含 "wxwork"（个人微信只有 MicroMessenger）。
+// 企业微信内置浏览器 UA 含 "wxwork"，个人微信仅有 MicroMessenger。
 func (w *wecom) InAppClient(userAgent string) bool {
 	return strings.Contains(strings.ToLower(userAgent), "wxwork")
 }
 
-// InAppAuthURL 返回企业微信内的网页授权地址。snsapi_privateinfo 需要成员手动同意，回调的授权码兑换时返回 user_ticket；
-// 地址必须以 #wechat_redirect 结尾，redirect_uri 的域名须是应用配置的可信域名。参数按文档顺序拼接
-// （url.Values.Encode 会按键名排序），避免客户端对授权链接的格式校验失败。
+// 参数须按文档顺序手动拼接（url.Values 会排序导致客户端校验失败），且须以 #wechat_redirect 结尾。
 func (w *wecom) InAppAuthURL(state string) string {
 	params := [][2]string{
 		{"appid", w.cfg.ClientID},
@@ -94,7 +83,6 @@ func (w *wecom) token(ctx context.Context) (string, error) {
 	return out.AccessToken, nil
 }
 
-// Exchange 兑换企业成员身份，邮箱缺失时尝试已授权的 user_ticket。
 func (w *wecom) Exchange(ctx context.Context, code, _ string) (Identity, error) {
 	token, err := w.token(ctx)
 	if err != nil {
@@ -155,7 +143,6 @@ func (w *wecom) Exchange(ctx context.Context, code, _ string) (Identity, error) 
 	return id, nil
 }
 
-// CheckCredentials 验证应用凭据，不向调用方返回取得的应用令牌。
 func (w *wecom) CheckCredentials(ctx context.Context) error {
 	_, err := w.token(ctx)
 	return err

@@ -20,13 +20,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// GitFetcher 拉取 Git 来源的包（*capability.Fetcher 满足）。
 type GitFetcher interface {
 	Fetch(ctx context.Context, src capability.GitSource, agent string) (capability.Files, string, error)
 }
 
-// CapabilityService 管理 Skill、MCP Server 与 Agent 插件（需求文档 §9.8；M1b S1，D-033）：租户公用 / 项目自用条目
-// （插件只有租户公用）、版本包、下发方式与成员的实例开关，并生成实例同步所需的配置。
 type CapabilityService struct {
 	store     Store
 	audit     *audit.Recorder
@@ -38,12 +35,10 @@ type CapabilityService struct {
 	logger    *slog.Logger
 }
 
-// NewCapabilityService 创建 CapabilityService。
 func NewCapabilityService(s Store, rec *audit.Recorder, box *secret.Box, git GitFetcher, logger *slog.Logger) *CapabilityService {
 	return &CapabilityService{store: s, audit: rec, box: box, git: git, logger: logger}
 }
 
-// capAccess 是调用者对条目的可见与维护范围。
 type capAccess struct {
 	tenantID    string
 	tx          pgx.Tx
@@ -74,8 +69,6 @@ func (s *CapabilityService) withAccess(ctx context.Context, fn func(q *sqlc.Quer
 	})
 }
 
-// visible 判定条目元数据对调用者是否可见：租户管理员看到全部；其他人看到租户公用条目与所在项目的项目自用条目，
-// 被拉黑的条目只对能维护它的人可见。
 func (a capAccess) visible(scope, projectID, status string) bool {
 	if a.tenantAdmin {
 		return true
@@ -89,7 +82,6 @@ func (a capAccess) visible(scope, projectID, status string) bool {
 	return true
 }
 
-// canManage 判定调用者能否维护某个层级的条目：租户公用由租户管理员，项目自用由租户管理员或该项目的项目管理员。
 func (a capAccess) canManage(scope, projectID string) error {
 	if scope == "tenant" {
 		return authz.CanTenant(a.p, authz.CapabilityManage)
@@ -97,10 +89,8 @@ func (a capAccess) canManage(scope, projectID string) error {
 	return authz.CanProject(a.p, a.roles[projectID], authz.ProjectManageCapabilities)
 }
 
-// capModes 是条目在租户层与某个项目层的下发方式。
 type capModes map[string]domain.CapabilityModes
 
-// capProjectModes 是调用者各项目中的条目下发方式。租户层只保存一份，避免项目数与租户条目数相乘的复制。
 type capProjectModes struct {
 	tenant   capModes
 	projects map[string]capModes
@@ -115,7 +105,6 @@ func (m capProjectModes) get(projectID, key string) domain.CapabilityModes {
 
 func capKey(typ, id string) string { return typ + ":" + id }
 
-// loadModes 读取租户层与 projectID 项目层的下发方式。
 func loadModes(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) (capModes, error) {
 	rows, err := q.ListCapabilityAssignments(ctx, sqlc.ListCapabilityAssignmentsParams{TenantID: tenantID, ProjectID: projectID})
 	if err != nil {
@@ -135,8 +124,6 @@ func loadModes(ctx context.Context, q *sqlc.Queries, tenantID, projectID string)
 	return out, nil
 }
 
-// loadMemberProjectModes 读取普通调用者有权访问项目中的下发方式。租户管理员不需要这些数据，因为其管理
-// 视图始终能看到全部条目。
 func loadMemberProjectModes(ctx context.Context, q *sqlc.Queries, a capAccess, projectID string) (capProjectModes, error) {
 	out := capProjectModes{tenant: capModes{}, projects: map[string]capModes{}}
 	if a.tenantAdmin {
@@ -178,8 +165,6 @@ func loadMemberProjectModes(ctx context.Context, q *sqlc.Queries, a capAccess, p
 	return out, nil
 }
 
-// capabilityVisible 将条目本身的可见规则与项目下发方式合并。没有项目筛选时，只要条目在调用者任一项目中
-// 可用即可见；项目管理员仍可在其管理范围看到已停用条目。租户管理员始终使用完整管理视图。
 func (a capAccess) capabilityVisible(e domain.CapabilityEntry, id, projectID string, byProject capProjectModes) bool {
 	if !a.visible(e.Scope, e.ProjectID, e.Status) {
 		return false
@@ -201,7 +186,6 @@ func (a capAccess) capabilityVisible(e domain.CapabilityEntry, id, projectID str
 	return false
 }
 
-// ownMode 返回条目在列表中显示的下发方式：指定项目时为该项目生效的方式；否则为条目所在层级的方式。
 func ownMode(e domain.CapabilityEntry, projectID string, m domain.CapabilityModes) string {
 	if projectID != "" {
 		return domain.EffectiveMode(e, projectID, m)
@@ -212,7 +196,6 @@ func ownMode(e domain.CapabilityEntry, projectID string, m domain.CapabilityMode
 	return domain.EffectiveMode(e, "", domain.CapabilityModes{Tenant: m.Tenant})
 }
 
-// newEntryChecks 校验新条目的公共字段并检查维护权限。
 func newEntryChecks(ctx context.Context, q *sqlc.Queries, a capAccess, scope, projectID, name, desc string) error {
 	switch {
 	case scope != "tenant" && scope != "project":
@@ -244,7 +227,6 @@ func validMode(m string) (string, error) {
 	return "", invalidArgument("mode", errors.New("must be default or optional"))
 }
 
-// setOwnMode 保存新条目在所在层级的下发方式（缺省值不保存）。
 func setOwnMode(ctx context.Context, q *sqlc.Queries, tenantID, typ, id, projectID, mode string) error {
 	if mode == "" || mode == domain.DefaultMode(typ) {
 		return nil
@@ -254,7 +236,6 @@ func setOwnMode(ctx context.Context, q *sqlc.Queries, tenantID, typ, id, project
 	})
 }
 
-// statusChange 校验状态修改：拉黑与解除拉黑只有租户管理员可以操作（需求文档 §9.8"拉黑"）。
 func statusChange(a capAccess, current string, next *string) error {
 	if next == nil {
 		return nil
@@ -271,8 +252,6 @@ func statusChange(a capAccess, current string, next *string) error {
 	return nil
 }
 
-// referencedSecret 校验条目引用的密钥：必须是 env / file 类型；租户公用条目只能引用对全部项目开放的租户级密钥，
-// 项目自用条目还可以引用本项目可用的租户级密钥与本项目的项目级密钥。
 func referencedSecret(ctx context.Context, q *sqlc.Queries, tenantID, scope, projectID, secretID string) (sqlc.Secret, error) {
 	sec, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: tenantID, ID: secretID})
 	bad := invalidArgument("secret_id", fmt.Errorf("secret %s cannot be used here", secretID))
@@ -295,7 +274,7 @@ func referencedSecret(ctx context.Context, q *sqlc.Queries, tenantID, scope, pro
 	return sec, nil
 }
 
-// gitToken 解密拉取私有仓库用的令牌：调用者必须能看到该密钥，且它对条目所在层级可用（不接受他人的成员级密钥）。
+// 校验密钥对条目所在层级可用（拒绝他人的成员级密钥）后再解密。
 func (s *CapabilityService) gitToken(ctx context.Context, q *sqlc.Queries, a capAccess, scope, projectID, secretID string) (string, error) {
 	if secretID == "" {
 		return "", nil
@@ -317,18 +296,15 @@ func (s *CapabilityService) gitToken(ctx context.Context, q *sqlc.Queries, a cap
 	return string(v), nil
 }
 
-// PackageInput 是新版本的内容：Zip 或 Git 二选一。
 type PackageInput struct {
 	Zip []byte
 	Git *GitPackageInput
 }
 
-// GitPackageInput 是 Git 来源。
 type GitPackageInput struct {
 	URL, Ref, Commit, Path, Plugin, SecretID string
 }
 
-// packageSource 是保存在版本中的来源（不含令牌）。
 type packageSource struct {
 	Type   string `json:"type"`
 	URL    string `json:"url,omitempty"`
@@ -338,7 +314,6 @@ type packageSource struct {
 	Plugin string `json:"plugin,omitempty"`
 }
 
-// loadPackage 读取上传的 zip 或从 Git 拉取（在数据库事务之外进行），去掉包装目录（以 marker 判断）。
 func (s *CapabilityService) loadPackage(ctx context.Context, in PackageInput, token, agent, marker string) (capability.Files, packageSource, string, error) {
 	switch {
 	case in.Git != nil && in.Zip != nil:
@@ -375,7 +350,6 @@ func packageErr(err error) error {
 	return err
 }
 
-// AssignmentView 是一个条目的下发方式。
 type AssignmentView struct {
 	Type, ID, Name, Scope string
 	TenantMode            string
@@ -383,14 +357,12 @@ type AssignmentView struct {
 	Mode                  string
 }
 
-// capItem 是条目的公共信息。
 type capItem struct {
 	entry    domain.CapabilityEntry
 	id, name string
 	version  int32
 }
 
-// tenantItems 读取租户内全部条目（三类）。
 func tenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capItem, error) {
 	var out []capItem
 	skills, err := q.ListSkills(ctx, tenantID)
@@ -455,8 +427,6 @@ func findItem(items []capItem, typ, id string) (capItem, bool) {
 	return items[i], true
 }
 
-// ListAssignments 返回下发方式：不指定项目时为租户公用条目的租户层（租户管理员）；指定项目时为该项目可见的全部条目
-// （租户管理员或项目管理员）。
 func (s *CapabilityService) ListAssignments(ctx context.Context, projectID string) ([]AssignmentView, error) {
 	var out []AssignmentView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -510,12 +480,10 @@ func (s *CapabilityService) assignmentAccess(ctx context.Context, q *sqlc.Querie
 	return authz.CanProject(a.p, a.roles[projectID], authz.ProjectManageCapabilities)
 }
 
-// AssignmentInput 是设置下发方式的参数。
 type AssignmentInput struct {
 	ProjectID, Type, ID, Mode string
 }
 
-// SetAssignment 设置下发方式（租户层或项目层），inherit 取消项目层覆盖。
 func (s *CapabilityService) SetAssignment(ctx context.Context, in AssignmentInput) (AssignmentView, error) {
 	var out AssignmentView
 	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
@@ -561,14 +529,12 @@ func (s *CapabilityService) SetAssignment(ctx context.Context, in AssignmentInpu
 	return out, nil
 }
 
-// InstanceCapability 是实例上的一个条目。
 type InstanceCapability struct {
 	Type, ID, Name, Source, Mode string
 	Enabled, MemberSet           bool
 	Version                      int32
 }
 
-// instanceCapabilities 计算实例可见的条目及是否启用（成员设置优先，否则跟随下发方式；需求文档 §9.8）。
 func instanceCapabilities(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]InstanceCapability, error) {
 	items, err := tenantItems(ctx, q, inst.TenantID)
 	if err != nil {
@@ -606,13 +572,11 @@ func instanceCapabilities(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentI
 	return out, nil
 }
 
-// InstanceCapabilityList 是实例上的条目，以及实例是否只保留平台托管条目（与同步计划的 managed_only 同一规则）。
 type InstanceCapabilityList struct {
 	Items       []InstanceCapability
 	ManagedOnly bool
 }
 
-// instanceCapabilityList 计算实例的条目列表与仅托管标记。
 func instanceCapabilityList(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (InstanceCapabilityList, error) {
 	items, err := instanceCapabilities(ctx, q, inst)
 	if err != nil {
@@ -625,7 +589,6 @@ func instanceCapabilityList(ctx context.Context, q *sqlc.Queries, inst sqlc.Agen
 	return InstanceCapabilityList{Items: items, ManagedOnly: managedOnly}, nil
 }
 
-// ListInstance 返回实例可见的条目（实例所有者）。
 func (s *CapabilityService) ListInstance(ctx context.Context, instanceID string) (InstanceCapabilityList, error) {
 	var out InstanceCapabilityList
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -642,13 +605,11 @@ func (s *CapabilityService) ListInstance(ctx context.Context, instanceID string)
 	return out, nil
 }
 
-// InstanceToggle 是成员对一个条目的设置；Enabled 为 nil 表示恢复为下发方式的默认值。
 type InstanceToggle struct {
 	Type, ID string
 	Enabled  *bool
 }
 
-// SetInstance 设置实例上的条目开关（实例所有者；只能设置可见的条目）。
 func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, toggles []InstanceToggle) (InstanceCapabilityList, error) {
 	var out InstanceCapabilityList
 	err := s.withChange(ctx, instanceID, func(q *sqlc.Queries, a capAccess) error {

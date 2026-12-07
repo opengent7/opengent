@@ -14,8 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 模型网关迁移（M6 L 阶段 1）：新表都开启 ENABLE + FORCE RLS；回退迁移删除模型网关用途的密钥（避免回退后以普通 api_key
-// 密钥出现在密钥列表中），并能再次前进。
 func TestModelGatewayMigration(t *testing.T) {
 	const previousVersion, gatewayVersion = int64(20261021150000), int64(20261021180000)
 	ctx := context.Background()
@@ -60,7 +58,6 @@ func TestModelGatewayMigration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 模型网关用途只允许租户级 api_key 密钥。
 	err = s.WithScopeTx(ctx, Scope{TenantID: tenant}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO secrets (id, tenant_id, scope, name, type, env_name, value_enc, last4, purpose)
 			VALUES ($1, $2, 'tenant', 'bad', 'env', 'BAD', '\x01', 'abcd', 'backend_inference')`, ids.New(ids.Secret), tenant)

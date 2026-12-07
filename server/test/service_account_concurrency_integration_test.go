@@ -40,8 +40,6 @@ func TestServiceAccountConcurrentScopeReduction(t *testing.T) {
 					WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, w.tenantA, saID).Scan(&blockerPID); err != nil {
 					return err
 				}
-				// Simulate a scope reduction already holding the account lock but
-				// not yet committed. The competing API must read after this commit.
 				go func() {
 					opts := []opt{bearer(w.adminA), h, func(r *http.Request) { *r = *r.WithContext(ctx) }}
 					if action == "create-key" {

@@ -207,7 +207,6 @@ func TestEmptyReplyFailoverToSecondCandidate(t *testing.T) {
 }
 
 func TestTranslatedCollectEmptyReplyRetryable(t *testing.T) {
-	// Anthropic upstream streams only thinking and stops without any text/tool_use.
 	thinkingOnly := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_th\",\"model\":\"claude\",\"usage\":{\"input_tokens\":12}}}\n\n" +
 		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n" +
 		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hmm\"}}\n\n" +
@@ -262,7 +261,6 @@ func TestLoopGuardPassthroughAndTranslated(t *testing.T) {
 			}
 		}
 		if r.URL.Query().Get("hang") == "1" {
-			// Hold the stream open like a runaway model until the gateway cancels it.
 			<-r.Context().Done()
 			upstreamCanceled.Store(true)
 			return
@@ -304,7 +302,6 @@ func TestLoopGuardPassthroughAndTranslated(t *testing.T) {
 		if strings.Contains(err.Error(), "SECRET_") {
 			t.Fatalf("error leaked secret: %v", err)
 		}
-		// Give handler goroutine a brief moment to observe ctx cancellation.
 		deadline := time.Now().Add(time.Second)
 		for !upstreamCanceled.Load() && time.Now().Before(deadline) {
 			time.Sleep(5 * time.Millisecond)
@@ -369,7 +366,6 @@ func TestLoopGuardPassthroughAndTranslated(t *testing.T) {
 		if res.Usage.Input != 150 {
 			t.Fatalf("expected pre-cutoff input tokens 150 preserved, got %+v", res.Usage)
 		}
-		// WriteError renders 502 with fixed loop message.
 		WriteError(rec, wire.Chat, err)
 		if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), loopDetectedMessage) {
 			t.Fatalf("WriteError: code=%d body=%s", rec.Code, rec.Body.String())

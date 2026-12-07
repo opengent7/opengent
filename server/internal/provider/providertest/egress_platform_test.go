@@ -10,8 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider"
 )
 
-// fakePlatformHarness 模拟一个按策略放行域名的沙箱平台：探测脚本中的主机在当前策略的放行列表中时 REACHED（解析到元数据
-// 或私有地址的测试域名只在 leak 为 true 时 REACHED）；收紧在 lag 次探测之后才生效。
 type fakePlatformHarness struct {
 	mu       sync.Mutex
 	allowed  []string
@@ -76,8 +74,6 @@ func newFakePlatformHarness() *fakePlatformHarness {
 	}}
 }
 
-// TestCheckPlatformEgress 覆盖 platform 模式的一致性检查（M7-6）：放行后可达、红线域名不可达、删除规则后（延迟生效）不可达；
-// 红线域名可达或收紧不生效时失败；没有测试域名时跳过。
 func TestCheckPlatformEgress(t *testing.T) {
 	ctx := context.Background()
 	h := newFakePlatformHarness()

@@ -30,17 +30,12 @@ type CustomImagesPageProps = {
   onFiltersChange: (f: CustomImageFilters) => void;
 };
 
-/** 名称或 key 包含关键字（不区分大小写）。 */
 function matches(img: CustomImage, q: string | undefined): boolean {
   if (!q) return true;
   const needle = q.trim().toLowerCase();
   return img.name.toLowerCase().includes(needle) || img.key.includes(needle);
 }
 
-/**
- * 自定义镜像列表（plan-custom-images.md 第九节）：租户公用与项目自用镜像，按项目（服务端）、范围、状态与名称筛选，
- * 筛选状态同步到 URL。接口按可见范围返回全部镜像（每租户默认上限 10 个），因此不分页。
- */
 export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomImagesPageProps) {
   const { t } = useTranslation(["customImages", "nav", "common"]);
   const { formatDateTime } = useTimeZoneFormats();

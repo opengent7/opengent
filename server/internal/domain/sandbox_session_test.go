@@ -16,9 +16,9 @@ func TestDecideSessionRestart(t *testing.T) {
 	later := deadline.Add(time.Hour)
 	cases := []struct {
 		name       string
-		before     time.Duration // now = deadline - before
+		before     time.Duration
 		deadline   time.Time
-		lastAccess time.Duration // lastAccess = now - lastAccess
+		lastAccess time.Duration
 		activity   *SessionActivity
 		want       SessionRestartAction
 		reason     string
@@ -62,7 +62,6 @@ func TestDecideSessionRestart(t *testing.T) {
 	}
 }
 
-// TestSessionRestartFollowsTheClock 推进注入的时钟：窗口前不重启、窗口内忙则等待、空闲即重启、到强制时间不论是否忙都重启。
 func TestSessionRestartFollowsTheClock(t *testing.T) {
 	deadline := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	p := DefaultSessionRestartPolicy()
@@ -75,11 +74,11 @@ func TestSessionRestartFollowsTheClock(t *testing.T) {
 	if at(nil) != SessionRestartNone {
 		t.Fatal("restart a day before the deadline")
 	}
-	clk.Advance(23*time.Hour + 30*time.Minute) // 窗口起点
+	clk.Advance(23*time.Hour + 30*time.Minute)
 	if at(busy) != SessionRestartNone || at(&SessionActivity{Known: true}) != SessionRestartWhenIdle {
 		t.Fatal("window start")
 	}
-	clk.Advance(25 * time.Minute) // 强制时间
+	clk.Advance(25 * time.Minute)
 	if at(busy) != SessionRestartForce {
 		t.Fatal("forced restart")
 	}
@@ -103,7 +102,6 @@ func TestSessionRestartPlanJitter(t *testing.T) {
 	if len(seen) < 2 {
 		t.Fatal("jitter does not spread instances")
 	}
-	// 错开不能越过强制时间（参数被直接构造、未经校验时也成立）。
 	odd := SessionRestartPolicy{IdleWindow: 6 * time.Minute, ForceMargin: 5 * time.Minute, Jitter: time.Hour}
 	for _, key := range []string{"a", "b", "c", "d"} {
 		if planned, forced := odd.Plan(deadline, key); planned.After(forced) {

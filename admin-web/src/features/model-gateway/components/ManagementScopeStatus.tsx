@@ -9,7 +9,6 @@ import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatDateTime } from "~/lib/format";
 
-/** 有自己文案的探测结果；其余（管理读取的失败分类）显示为 failed，并说明原因。 */
 const PROBE_STATES = new Set([
   "pending",
   "ok",
@@ -23,10 +22,6 @@ const PROBE_STATES = new Set([
 
 type ManagementScopeStatusProps = { tenant: string; provider: GatewayProvider };
 
-/**
- * 外部连接的管理级别与最近一次级别探测（plan §6.1.1）：级别、探测结果、读到的后端身份（用户 ID）与时间；申请了级别的连接可以
- * "重新核对"（`:check-management`）。只有结果为 ok 时连接具备申请的级别；dedicated 另显示租户管理员的确认（谁、何时）。
- */
 export function ManagementScopeStatus({ tenant, provider: p }: ManagementScopeStatusProps) {
   const { t } = useTranslation("modelGateway");
   const recheck = useApiMutation({

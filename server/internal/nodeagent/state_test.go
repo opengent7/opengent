@@ -32,8 +32,6 @@ func TestFileCertStoreReplaceFailurePreservesIdentity(t *testing.T) {
 				require.NoError(t, store.Replace(oldCert))
 			}
 
-			// 用目录阻止提交（证书 rename），保存原文件以模拟失败后仍在磁盘上的旧身份。
-			// 旧实现会先替换私钥，再在第二步失败；新实现写好整个临时文件后在 rename 失败。
 			path := filepath.Join(dir, certFile)
 			backup := path + ".saved"
 			require.NoError(t, os.Rename(path, backup))
@@ -42,7 +40,6 @@ func TestFileCertStoreReplaceFailurePreservesIdentity(t *testing.T) {
 			require.NoError(t, os.Remove(path))
 			require.NoError(t, os.Rename(backup, path))
 
-			// 新建 store 模拟进程重启，不借助内存中的旧身份恢复。
 			got, err := (&FileCertStore{dir: dir}).Certificate()
 			require.NoError(t, err)
 			require.Equal(t, oldCert.Certificate, got.Certificate)
@@ -69,7 +66,6 @@ func TestFileCertStoreLegacyUpgrade(t *testing.T) {
 	info, err := os.Stat(filepath.Join(dir, certFile))
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-	// 升级后的身份不依赖旧私钥文件，并且完整保留证书链。
 	require.NoError(t, os.Remove(filepath.Join(dir, keyFile)))
 	got, err = (&FileCertStore{dir: dir}).Certificate()
 	require.NoError(t, err)

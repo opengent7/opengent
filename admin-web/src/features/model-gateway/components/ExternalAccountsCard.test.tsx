@@ -100,7 +100,6 @@ it("lists only the masked label, provider and status of each backend account", a
   expect(within(rows[1]!).getByText("codex")).toBeInTheDocument();
   expect(within(rows[1]!).getByText("可用")).toBeInTheDocument();
   expect(within(rows[2]!).getByText("被限流")).toBeInTheDocument();
-  // only the three columns: no IDs, types or request counts
   const text = table.textContent ?? "";
   for (const hidden of ["3f2a9c0d1e4b5a67", "oauth", "7", "09:00"]) {
     expect(text).not.toContain(hidden);

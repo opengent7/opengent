@@ -18,13 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi"
 )
 
-// TestRealCLIProxyAPIRotationSmoke 是托管轮换推理 Key（tokens.issue，PR E.7）对真实 CLIProxyAPI v8.0.36 的冒烟（默认跳过）。容器同
-// TestRealCLIProxyAPIManagementSmoke，但配置文件必须可写（轮换经 PUT /v8/management/config/access/api-keys 改写它）：把
-// testdata/smoke-config.yaml 复制到临时目录再挂载（不加 :ro）。
-//
-// 依次核对：CurrentToken 在 access.api-keys 中找到推理 Key（X-CPA-VERSION 为锁定版本，版本门放行）；真实后端对过期的 If-Match 回 412
-// 且不写入；IssueToken 追加新 Key（其余 Key 原样保留），新 Key 在异步重新加载后可用于推理（GET /v1/models）；RevokeToken 只删旧 Key，
-// 旧 Key 随后被推理接口拒绝（401）；再删一次不写入。冒烟之后容器中的配置只剩新 Key，重跑前重建容器（或恢复配置副本）。
+// 托管轮换手动冒烟（默认跳过）：config.yaml 需可写挂载（不加 :ro），跑完会移除旧 Key，重跑前须恢复副本。
 func TestRealCLIProxyAPIRotationSmoke(t *testing.T) {
 	raw, mgmt := os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_URL"), os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_MANAGEMENT_KEY")
 	if raw == "" || mgmt == "" || os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_ROTATE") == "" {
@@ -80,7 +74,6 @@ func TestRealCLIProxyAPIRotationSmoke(t *testing.T) {
 	if !slices.Contains(before, oldKey) || !strings.HasPrefix(etag, `"`) {
 		t.Fatalf("api-keys %d etag %q", len(before), etag)
 	}
-	// a stale If-Match is refused (412) without a write
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPut, raw+cliproxyapi.APIKeysPath, strings.NewReader(`["sk-should-not-be-written"]`))
 	req.Header.Set("Authorization", "Bearer "+mgmt)
 	req.Header.Set("If-Match", `"stale"`)

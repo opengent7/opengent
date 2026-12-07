@@ -1,6 +1,5 @@
 //go:build integration
 
-// Package storetest 为集成测试启动临时 PostgreSQL（testcontainers）。
 package storetest
 
 import (
@@ -17,7 +16,7 @@ import (
 
 const defaultPostgresImage = "postgres:18-alpine"
 
-// PostgresImage 返回集成测试使用的 PostgreSQL 镜像，可通过 OPENGENT_TEST_PG_IMAGE 覆盖（例如回归验证 PG 15/16）。
+// 可用 OPENGENT_TEST_PG_IMAGE 覆盖（如回归 PG 15/16）。
 func PostgresImage() string {
 	if v := strings.TrimSpace(os.Getenv("OPENGENT_TEST_PG_IMAGE")); v != "" {
 		return v
@@ -25,8 +24,7 @@ func PostgresImage() string {
 	return defaultPostgresImage
 }
 
-// StartPostgres 启动 PostgreSQL 容器，返回超级用户连接串与清理函数。
-// 迁移以该连接执行；应用查询须通过 store.Open 切换到 opengent_app，RLS 才会生效。
+// 返回超级用户连接串供迁移；应用查询须经 store.Open 切换 opengent_app 才触发 RLS。
 func StartPostgres(ctx context.Context) (url string, terminate func(), err error) {
 	ctr, err := postgres.Run(ctx, PostgresImage(),
 		postgres.WithDatabase("opengent"), postgres.WithUsername("opengent"), postgres.WithPassword("opengent"),

@@ -19,15 +19,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 执行目标的接入方式（需求文档 §8.3.1）。
 const (
-	// AccessModeAgent 表示由目标上的 Node Agent 或 Operator 接入平台。
 	AccessModeAgent = "agent"
-	// AccessModeAPI 表示控制面通过集群凭据直接访问 Kubernetes API。
-	AccessModeAPI = "api"
+	AccessModeAPI   = "api"
 )
 
-// K8sCredentialInput 是 K8s API 直连（模式 B）的凭据（明文，只在本次请求中使用）。
 type K8sCredentialInput struct {
 	Kind       string
 	Kubeconfig string
@@ -37,10 +33,8 @@ type K8sCredentialInput struct {
 	Insecure   bool
 }
 
-// K8sCheckWarning 是集群凭据校验告警，供 handler 层在不依赖具体 provider 包的情况下映射。
 type K8sCheckWarning = k8s.CheckWarning
 
-// K8sCredentialView 是凭据摘要：不含凭据本身。
 type K8sCredentialView struct {
 	Kind       string
 	APIServer  string
@@ -50,10 +44,8 @@ type K8sCredentialView struct {
 	UpdatedAt  time.Time
 }
 
-// K8sChecker 以凭据校验集群（默认 k8s.Check）。
 type K8sChecker func(ctx context.Context, p *k8s.Parsed, now time.Time) k8s.CheckResult
 
-// SetK8sCredentials 启用 K8s API 直连凭据（应用组装时注入主密钥）。
 func (s *TargetService) SetK8sCredentials(box *secret.Box) { s.box = box }
 
 func k8sCredentialPurpose(tenantID, targetID string) string {
@@ -69,7 +61,6 @@ func (s *TargetService) checkK8s(ctx context.Context, p *k8s.Parsed) k8s.CheckRe
 	return k8s.Check(cctx, p.Config, s.clock.Now())
 }
 
-// apiTarget 读取 access_mode=api 的 kubernetes 目标。
 func apiTarget(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (sqlc.ExecutionTarget, error) {
 	t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -85,9 +76,7 @@ func apiTarget(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) 
 	return t, nil
 }
 
-// K8sAPIClient 返回模式 B（API 直连）目标的集群客户端，供控制面在下发 Ensure 前写入实例的引导 Secret（k8s.APIBootstrap，
-// 待确认第 199 项）。目标不是 API 直连的 K8s 目标（或已不存在）时返回 nil。客户端每次按当前凭据创建（与组件部署相同），
-// 凭据更换后立即生效。
+// 每次按最新凭据现建客户端，不缓存以保证换密即时生效；非 API 目标返回 nil。
 func (s *TargetService) K8sAPIClient(ctx context.Context, tenantID, targetID string) (client.Client, error) {
 	var row *sqlc.TargetK8sCredential
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -119,8 +108,7 @@ func (s *TargetService) K8sAPIClient(ctx context.Context, tenantID, targetID str
 	return client.New(p.Config, client.Options{Scheme: scheme})
 }
 
-// SetK8sCredential 保存（或更换）模式 B 的集群凭据并立即校验（租户管理员，需求文档 §8.3.1）。生产模式拒绝跳过 TLS 校验；
-// 首次保存时校验未通过也保存，管理员补齐权限后可以重新校验；更换健康的凭据时新凭据必须通过校验。
+// 生产禁跳 TLS；首存失败可落库以便补权限，替换健康凭据须先通过校验。
 func (s *TargetService) SetK8sCredential(ctx context.Context, targetID string, in K8sCredentialInput) (*K8sCredentialView, error) {
 	if s.box == nil || !s.box.Configured() {
 		return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
@@ -161,7 +149,6 @@ func (s *TargetService) SetK8sCredential(ctx context.Context, targetID string, i
 		}
 		// 校验访问外部集群，可能较慢；在事务中进行，保证保存的结果与凭据一致。
 		res := s.checkK8s(ctx, parsed)
-		// 在线轮换（M2 B3）：当前凭据健康时，新凭据必须先通过校验才替换，避免一次填错让集群停止调和。
 		if err == nil && current.Healthy && !res.OK() {
 			return errs.New(errs.CodeInvalidArgument, "the new credential failed the check; the current credential is kept").
 				WithDetails(map[string]any{"field": "credential", "check": res})
@@ -187,7 +174,6 @@ func (s *TargetService) SetK8sCredential(ctx context.Context, targetID string, i
 	return out, err
 }
 
-// GetK8sCredential 返回凭据摘要（租户管理员）。
 func (s *TargetService) GetK8sCredential(ctx context.Context, targetID string) (*K8sCredentialView, error) {
 	var out *K8sCredentialView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
@@ -204,7 +190,6 @@ func (s *TargetService) GetK8sCredential(ctx context.Context, targetID string) (
 	return out, err
 }
 
-// VerifyK8sCredential 用已保存的凭据重新校验（租户管理员；定期健康检查见 K8sAPIRunner）。
 func (s *TargetService) VerifyK8sCredential(ctx context.Context, targetID string) (*K8sCredentialView, error) {
 	var out *K8sCredentialView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
@@ -237,7 +222,6 @@ func (s *TargetService) VerifyK8sCredential(ctx context.Context, targetID string
 	return out, err
 }
 
-// openK8sCredential 解密并解析已保存的凭据（保存时已校验过 TLS 策略）。
 func (s *TargetService) openK8sCredential(row sqlc.TargetK8sCredential) (*k8s.Parsed, error) {
 	if s.box == nil {
 		return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
@@ -255,7 +239,6 @@ func (s *TargetService) openK8sCredential(row sqlc.TargetK8sCredential) (*k8s.Pa
 	}, true)
 }
 
-// K8sRBACManifest 返回模式 B 的最小权限 RBAC 清单（租户管理员；目标必须是 API 直连的 K8s 目标）。
 func (s *TargetService) K8sRBACManifest(ctx context.Context, targetID string) (string, error) {
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		_, err := apiTarget(ctx, q, sc.tenantID, targetID)

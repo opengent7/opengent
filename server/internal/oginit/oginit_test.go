@@ -40,26 +40,23 @@ func (f *fakeRuntime) Stop() {
 }
 
 type fakeAgent struct {
-	files        []File
-	nextRun      *time.Time
-	secrets      []SecretFile
-	plan         json.RawMessage
-	plans        []json.RawMessage
-	scopes       []string
-	label        string
-	revokedLabel string
-	syncErr      error
-	removed      []string
-	fileWrites   int
-	secretWrites int
-	// reloads 是 SignalProviderReload 收到的版本；reloadErr 让它失败。
-	reloads   []int64
-	reloadErr error
-	// packed 是 PackVolumes 写出的内容，unpacked 是 UnpackVolumes 读到的内容。
-	packed   []byte
-	packErr  error
-	unpacked []byte
-	// subscriptions 是家目录中残留的订阅凭据文件；scrubCalls 记录 ScrubSubscriptions 的 dryRun 参数，scrubErr 让删除失败。
+	files         []File
+	nextRun       *time.Time
+	secrets       []SecretFile
+	plan          json.RawMessage
+	plans         []json.RawMessage
+	scopes        []string
+	label         string
+	revokedLabel  string
+	syncErr       error
+	removed       []string
+	fileWrites    int
+	secretWrites  int
+	reloads       []int64
+	reloadErr     error
+	packed        []byte
+	packErr       error
+	unpacked      []byte
 	subscriptions []string
 	scrubCalls    []bool
 	scrubErr      error
@@ -172,9 +169,6 @@ func TestValidateFiles(t *testing.T) {
 	}
 }
 
-// TestStartRuntimeMigratesSubscriptionState 覆盖 start_runtime 的 managed 状态迁移（plan-model-gateway-plugins §7.1）：有残留
-// 的订阅凭据时先停止 T3 再删除、之后才写配置与启动；没有残留时不停止 T3（重复应用、重启与唤醒为空操作）；删除失败时
-// start_runtime 失败且 T3 不启动。
 func TestStartRuntimeMigratesSubscriptionState(t *testing.T) {
 	ctx := context.Background()
 	rt, ag := &fakeRuntime{running: true}, &fakeAgent{subscriptions: []string{".t3/userdata/secrets/provider-auth-x.bin"}}
@@ -219,7 +213,6 @@ func TestHandle(t *testing.T) {
 	if r := s.Handle(ctx, Request{Op: OpStartRuntime, Secrets: []SecretFile{{Name: "gh-token", Content: "x"}}}); !r.OK || len(ag.secrets) != 1 {
 		t.Fatalf("secrets: %+v", r)
 	}
-	// Skill、MCP 与插件：启动时同步并返回警告；单独同步不重启 T3。
 	starts := rt.starts
 	r = s.Handle(ctx, Request{Op: OpStartRuntime, Capabilities: json.RawMessage(`{"skills":[]}`)})
 	if !r.OK || len(r.Warnings) != 1 || string(ag.plan) != `{"skills":[]}` {
@@ -237,7 +230,6 @@ func TestHandle(t *testing.T) {
 			t.Fatalf("secret file name %q must be rejected", name)
 		}
 	}
-	// 调用方不能指定权限范围：始终签发固定的成员权限。
 	r = s.Handle(ctx, Request{Op: OpIssuePairing})
 	if !r.OK || r.Pairing.Credential != "secret-cred" || len(ag.scopes) != 12 {
 		t.Fatalf("pairing: %+v scopes=%v", r, ag.scopes)
@@ -250,7 +242,6 @@ func TestHandle(t *testing.T) {
 	if ag.label != "opengent" {
 		t.Fatalf("member pairing label = %q", ag.label)
 	}
-	// 受控访问（M5 B1）：只能取只读范围，标签必须是 opengent-break-glass-<授权 ID>。
 	const label = "opengent-break-glass-bkg_01m5abcdefghjkmnpqrstvwxyz"
 	r = s.Handle(ctx, Request{Op: OpIssuePairing, Scopes: []string{"orchestration:read", "filesystem:read"}, Label: label})
 	if !r.OK || ag.label != label || len(ag.scopes) != 2 || ag.scopes[1] != "filesystem:read" {
@@ -486,7 +477,6 @@ func TestSyncCapabilitiesSignalsProviderReload(t *testing.T) {
 		return server.Handle(ctx, Request{Op: OpSyncCapabilities, Capabilities: json.RawMessage(plan)})
 	}
 
-	// 启动时 T3 随后（重新）启动，本来就读取新配置，不需要信号；相同内容的后续同步（周期补偿）也不通知。
 	if r := server.Handle(ctx, Request{Op: OpStartRuntime, Capabilities: json.RawMessage(`{"revision":1,"skills":[]}`)}); !r.OK {
 		t.Fatalf("start: %+v", r)
 	}
@@ -502,12 +492,10 @@ func TestSyncCapabilitiesSignalsProviderReload(t *testing.T) {
 		t.Fatalf("the same content under a new revision must not signal again: %+v reloads=%v", r, agent.reloads)
 	}
 
-	// 过期计划没有改动任何文件，不通知。
 	if r := sync(`{"revision":1,"skills":[{"tag":"old"}]}`); !r.OK || !r.Stale || len(agent.reloads) != 1 {
 		t.Fatalf("a stale plan must not signal a reload: %+v reloads=%v", r, agent.reloads)
 	}
 
-	// 信号失败只是警告，同步本身成功；下一次同步（即使内容相同）重试通知。
 	agent.reloadErr = errors.New("write-files: permission denied")
 	r = sync(`{"revision":5,"skills":[{"tag":"b"}]}`)
 	if !r.OK || len(r.Warnings) != 2 || !strings.Contains(r.Warnings[1], "reload was not signalled") {
@@ -518,7 +506,6 @@ func TestSyncCapabilitiesSignalsProviderReload(t *testing.T) {
 		t.Fatalf("a failed signal must be retried by the next sync: %+v reloads=%v", r, agent.reloads)
 	}
 
-	// 适配器部分失败时其余文件已更新：仍然通知，同步返回失败以便重试；重试成功（内容相同）再通知一次。
 	agent.syncErr = &CapabilityApplyError{Failures: []string{"plugin install failed"}}
 	if r := sync(`{"revision":7,"plugins":[{"name":"p"}]}`); r.OK {
 		t.Fatalf("adapter failure must fail the sync: %+v", r)
@@ -528,7 +515,6 @@ func TestSyncCapabilitiesSignalsProviderReload(t *testing.T) {
 		t.Fatalf("partially applied plans must signal before and after the retry: %+v reloads=%v", r, agent.reloads)
 	}
 
-	// 计划无法执行时什么都没写，不通知。
 	agent.syncErr = errors.New("decode plan")
 	if r := sync(`{"revision":8,"skills":[]}`); r.OK || len(agent.reloads) != 5 {
 		t.Fatalf("a failed sync must not signal a reload: %+v reloads=%v", r, agent.reloads)
@@ -543,7 +529,7 @@ func TestPeerUIDIsEnforced(t *testing.T) {
 	defer func() { _ = lis.Close() }()
 	s := &Server{
 		Runtime: &fakeRuntime{}, Agent: &fakeAgent{}, Logger: quiet, AllowedUID: 10002,
-		PeerUID: func(net.Conn) (uint32, error) { return 10001, nil }, // agent 用户尝试连接
+		PeerUID: func(net.Conn) (uint32, error) { return 10001, nil },
 	}
 	go func() { _ = s.Serve(lis) }()
 	conn, err := net.Dial("tcp", lis.Addr().String())
@@ -584,14 +570,12 @@ func TestWriteSecrets(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "id_ed25519")); string(b) != "KEY" { //nolint:gosec // 测试临时目录
 		t.Fatalf("content: %q", b)
 	}
-	// 轮换：覆盖只读文件。
 	if err := write(`[{"name":"gh-token","content":"ghp_y"}]`); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "gh-token")); string(b) != "ghp_y" { //nolint:gosec // 测试临时目录
 		t.Fatalf("rotated content: %q", b)
 	}
-	// 没有挂载 tmpfs：没有密钥时什么也不做，有密钥时报错（不会写到别处）。
 	missing := filepath.Join(dir, "missing")
 	if err := writeSecrets(strings.NewReader(`[]`), missing); err != nil {
 		t.Fatal(err)
@@ -601,7 +585,6 @@ func TestWriteSecrets(t *testing.T) {
 	}
 }
 
-// 排空会话只带 environment:maintain，调用方不能指定其他范围（M3 R6）。
 func TestIssueDrainSession(t *testing.T) {
 	s := &Server{Runtime: &fakeRuntime{}, Agent: &fakeAgent{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	r := s.Handle(context.Background(), Request{Op: OpIssueDrainSession})
@@ -700,7 +683,6 @@ func TestSyncModelsWritesOnlyProviderInstances(t *testing.T) {
 	}
 }
 
-// start_runtime 把环境 ID 文件交给 Runtime，在每次启动 T3 前重写（plan-client-instance-environment §6.2）。
 func TestStartRuntimePassesEnvironmentIDAsPrelaunch(t *testing.T) {
 	runtime, agent := &fakeRuntime{}, &fakeAgent{}
 	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}

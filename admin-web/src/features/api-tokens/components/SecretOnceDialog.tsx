@@ -22,7 +22,6 @@ import {
 
 type SecretOnceDialogProps = { value: string; onClose: () => void };
 
-/** The caller clears its ephemeral credential when this dialog is dismissed. */
 export function SecretOnceDialog({ value, onClose }: SecretOnceDialogProps) {
   const { t } = useTranslation(["apiTokens", "common"]);
   const id = useId();

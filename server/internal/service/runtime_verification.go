@@ -20,7 +20,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// VerificationSettings selects the tenant project and member used for platform verification.
 type VerificationSettings struct {
 	TenantID      string `json:"tenant_id"`
 	ProjectID     string `json:"project_id"`
@@ -70,14 +69,11 @@ func validateVerificationSettings(ctx context.Context, q *sqlc.Queries, v Verifi
 	return err
 }
 
-// RuntimeSelfChecker invokes checks through the lifecycle controller.
 type RuntimeSelfChecker interface {
-	// SelfCheck returns the instance checks used to decide whether its runtime can be released.
 	SelfCheck(context.Context, sqlc.AgentInstance) ([]runtimeagent.Check, error)
 }
 
-// RuntimeVerificationReport records checks and timings. Settings are snapshotted for crash-safe creation
-// and are omitted by the public response mapper.
+// Settings are snapshotted for crash-safe creation and omitted from public responses.
 type RuntimeVerificationReport struct {
 	Checks     []runtimeagent.Check  `json:"checks"`
 	StartedAt  *time.Time            `json:"started_at,omitempty"`
@@ -85,7 +81,6 @@ type RuntimeVerificationReport struct {
 	Settings   *VerificationSettings `json:"settings,omitempty"`
 }
 
-// RuntimeVerificationService runs platform verification instances and enforces report persistence.
 type RuntimeVerificationService struct {
 	store     Store
 	audit     *audit.Recorder
@@ -93,12 +88,10 @@ type RuntimeVerificationService struct {
 	checker   RuntimeSelfChecker
 }
 
-// NewRuntimeVerificationService creates the platform verification reconciler.
 func NewRuntimeVerificationService(s Store, rec *audit.Recorder, instances *InstanceService, checker RuntimeSelfChecker) *RuntimeVerificationService {
 	return &RuntimeVerificationService{store: s, audit: rec, instances: instances, checker: checker}
 }
 
-// Create starts a verification, serialized against runtime status/default changes.
 func (s *RuntimeVerificationService) Create(ctx context.Context, ref string) (RuntimeVerificationView, error) {
 	var out sqlc.RuntimeVerification
 	platform := NewPlatformService(s.store, s.audit, DeploymentInfo{})
@@ -143,13 +136,11 @@ func (s *RuntimeVerificationService) Create(ctx context.Context, ref string) (Ru
 	return newRuntimeVerificationView(out)
 }
 
-// RuntimeVerificationPage lists reports latest first.
 type RuntimeVerificationPage struct {
 	Items         []RuntimeVerificationView
 	NextPageToken string
 }
 
-// List returns verification history to super administrators.
 func (s *RuntimeVerificationService) List(ctx context.Context, ref string, size int, token string) (RuntimeVerificationPage, error) {
 	out := RuntimeVerificationPage{Items: []RuntimeVerificationView{}}
 	var rows []sqlc.RuntimeVerification
@@ -189,7 +180,7 @@ func (s *RuntimeVerificationService) List(ctx context.Context, ref string, size 
 	return out, nil
 }
 
-// SweepVerifications advances each record once; completed rows remain candidates until cleanup finishes.
+// Completed rows remain candidates until cleanup finishes.
 func (s *RuntimeVerificationService) SweepVerifications(ctx context.Context, now time.Time) error {
 	after := ""
 	var failures []error
@@ -237,8 +228,7 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 			}
 			cfg := *report.Settings
 			var op *InstanceOp
-			// A savepoint rolls back partial instance/operation writes on a validation or queue failure,
-			// while allowing the failed verification to be stored in this same transaction.
+			// Savepoint rolls back partial instance/op writes on failure while still persisting the failed verification.
 			nested, err := tx.Begin(ctx)
 			if err != nil {
 				return err
@@ -249,7 +239,6 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 				m, memberErr := nq.GetMember(ctx, sqlc.GetMemberParams{TenantID: cfg.TenantID, UserID: cfg.OwnerID})
 				err = memberErr
 				if err == nil && v.CustomImageBuildID.Valid {
-					// 镜像验证（自定义镜像 CI4）：实例使用构建产物（verifying 状态的构建）。
 					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass}
 					var b sqlc.CustomImageBuild
 					b, err = nq.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: v.TenantID, ID: v.CustomImageBuildID.String})

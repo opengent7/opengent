@@ -6,8 +6,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SnapshotView 是 SnapshotService 返回给 HTTP 层的快照。不包含对象键与被封装的数据密钥（只在控制面与实例之间使用）。
-// 时间为 UTC；可空的 ID 以空字符串表示没有。
+// 严禁暴露对象键与封装数据密钥。
 type SnapshotView struct {
 	ID               string
 	InstanceID       string

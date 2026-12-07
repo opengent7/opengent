@@ -13,7 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// LLMUsageService 是 LLM 用量查询（M6 L 阶段 3）。
 type LLMUsageService interface {
 	Report(ctx context.Context, in service.LLMUsageReportInput, now time.Time) (*service.LLMUsageReport, error)
 	MyUsage(ctx context.Context, in service.LLMUsageReportInput, now time.Time) (*service.LLMUsageReport, error)
@@ -74,7 +73,6 @@ func llmOverviewDTO(r *service.LLMUsageReport) gen.LlmUsageOverview {
 	return out
 }
 
-// GetLlmUsageOverview 返回 LLM 用量总览（合计与按天）。
 func (a *API) GetLlmUsageOverview(ctx context.Context, req gen.GetLlmUsageOverviewRequestObject) (gen.GetLlmUsageOverviewResponseObject, error) {
 	p := req.Params
 	r, err := a.LLMUsage.Report(ctx, llmUsageInput(service.LLMGroupDay, p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
@@ -84,7 +82,6 @@ func (a *API) GetLlmUsageOverview(ctx context.Context, req gen.GetLlmUsageOvervi
 	return gen.GetLlmUsageOverview200JSONResponse(llmOverviewDTO(r)), nil
 }
 
-// GetMyLlmUsage 返回调用者本人的 LLM 用量（包含内部估算费用）。
 func (a *API) GetMyLlmUsage(ctx context.Context, req gen.GetMyLlmUsageRequestObject) (gen.GetMyLlmUsageResponseObject, error) {
 	p := req.Params
 	r, err := a.LLMUsage.MyUsage(ctx, llmUsageInput(service.LLMGroupDay, p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
@@ -94,7 +91,6 @@ func (a *API) GetMyLlmUsage(ctx context.Context, req gen.GetMyLlmUsageRequestObj
 	return gen.GetMyLlmUsage200JSONResponse(llmOverviewDTO(r)), nil
 }
 
-// GetLlmUsageReport 返回分组的 LLM 用量报表。
 func (a *API) GetLlmUsageReport(ctx context.Context, req gen.GetLlmUsageReportRequestObject) (gen.GetLlmUsageReportResponseObject, error) {
 	p := req.Params
 	pageSize := pagination.DefaultPageSize
@@ -122,7 +118,6 @@ func (a *API) GetLlmUsageReport(ctx context.Context, req gen.GetLlmUsageReportRe
 	}, nil
 }
 
-// ExportLlmUsageReport 以 CSV 导出 LLM 用量报表。
 func (a *API) ExportLlmUsageReport(ctx context.Context, req gen.ExportLlmUsageReportRequestObject) (gen.ExportLlmUsageReportResponseObject, error) {
 	p := req.Params
 	body, r, err := a.LLMUsage.ExportCSV(ctx, llmUsageInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
@@ -199,7 +194,6 @@ func llmRequestsDTO(r *service.LLMUsageRequests) gen.LlmUsageRequestList {
 	return out
 }
 
-// ListLlmUsageRequests 返回 LLM 请求明细（原始事件，保留 30 天）。
 func (a *API) ListLlmUsageRequests(ctx context.Context, req gen.ListLlmUsageRequestsRequestObject) (gen.ListLlmUsageRequestsResponseObject, error) {
 	p := req.Params
 	status := ""
@@ -213,7 +207,6 @@ func (a *API) ListLlmUsageRequests(ctx context.Context, req gen.ListLlmUsageRequ
 	return gen.ListLlmUsageRequests200JSONResponse(llmRequestsDTO(r)), nil
 }
 
-// ListMyLlmUsageRequests 返回调用者本人的 LLM 请求明细。
 func (a *API) ListMyLlmUsageRequests(ctx context.Context, req gen.ListMyLlmUsageRequestsRequestObject) (gen.ListMyLlmUsageRequestsResponseObject, error) {
 	p := req.Params
 	status := ""

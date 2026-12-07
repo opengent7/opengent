@@ -1,9 +1,5 @@
 //go:build integration
 
-// 实例内进程（og-init + Runtime Agent）的容器集成测试（M1a 任务 B4）。用真实的 og-init、runtime-agent 与
-// T3 CLI 替身构建最小镜像，按生产的加固参数（cap-drop ALL + SETUID/SETGID、只读根文件系统等）运行，验证：
-// 进程身份、T3 只监听回环、入站只经 Runtime Agent 的 mTLS 端口、配置写入家目录、密钥不出现在进程参数与日志中、
-// 配对凭据只经 og-init 以 agent 身份签发、agent 用户无法使用 init.sock、实例就绪状态。
 package test
 
 import (
@@ -35,7 +31,6 @@ import (
 
 const runtimeTestImage = "opengent-test-runtime:latest"
 
-// buildRuntimeTestImage 交叉编译 og-init、runtime-agent 与 T3 替身，构建最小 Runtime 镜像。
 func buildRuntimeTestImage(t *testing.T, cli *dockerclient.Client, goarch string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -147,8 +142,7 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 控制面经隧道访问控制端口；测试中由 Provider 直接拨到容器（与 Node Agent 的数据路径相同）。
-	// 每次连接使用短超时：新建网络的宿主机路由可能稍后才生效，单次连接不应挂满整个等待时间。
+	// 单次拨号使用短超时：新建 Docker 网络的宿主机路由可能稍后生效，避免一次尝试耗尽等待时间。
 	api := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -177,7 +171,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 		t.Fatalf("runtime must not be ready before config is applied: %+v", st)
 	}
 
-	// 下发配置：密钥只进入 T3 进程环境，配置文件以 agent 身份写入家目录。
 	body, _ := json.Marshal(map[string]any{
 		"env":   map[string]string{"OPENAI_API_KEY": "sk-test-secret-value"},
 		"files": []map[string]any{{"path": ".codex/config.toml", "content": "model = \"test\"\n", "mode": 0o600}},
@@ -193,7 +186,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	}
 	eventually(t, "runtime ready", func() bool { return status().Ready })
 
-	// The actual og-init subprocess must check the 0700 home as agent, with no installed Agent CLIs.
 	resp, err = api.Get("https://instance/v1/selfcheck")
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +212,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 		t.Fatalf("selfcheck must run as agent: %q", got)
 	}
 
-	// 进程身份：og-init 是 root，Runtime Agent 是 og-runtime，T3 是 agent；密钥不在任何进程参数中。
 	ps := dockerExec(t, "", name, "ps", "-o", "user,args")
 	// busybox ps 把用户名截断为 8 个字符（og-runtime → og-runti）。
 	for _, want := range []string{"root ", "og-runti", "agent "} {
@@ -254,12 +245,10 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	if got := strings.TrimSpace(dockerExec(t, "agent", name, "stat", "-c", "%u:%g:%a", "/home/agent/.codex/config.toml")); got != "10001:10001:600" {
 		t.Fatalf("config file must be private and owned by agent: %q", got)
 	}
-	// root（没有 DAC 能力）也进不了 agent 的 0700 家目录。
 	if got := dockerExec(t, "", name, "ls", "/home/agent/.t3"); !strings.Contains(strings.ToLower(got), "permission denied") {
 		t.Fatalf("root without CAP_DAC_OVERRIDE must not read the agent home: %q", got)
 	}
 
-	// 入站：T3 只监听回环，宿主侧不可达；经 Runtime Agent 的 mTLS 转发端口可达。
 	if c, err := prov.Dial(ctx, spec.InstanceID, 3773); err == nil {
 		_ = c.Close()
 		t.Fatal("t3 must not be reachable from outside the sandbox")
@@ -277,7 +266,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	}
 	_ = fwd.Close()
 
-	// 配对凭据：经控制端口 → og-init → 以 agent 身份执行 t3，固定 12 项成员权限。
 	resp, err = api.Post("https://instance/v1/pairing", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -291,11 +279,9 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	if got := dockerExec(t, "agent", name, "cat", "/home/agent/.t3/pairing.log"); !strings.Contains(got, "uid=10001 scopes=12") {
 		t.Fatalf("pairing must be issued by t3 running as agent with 12 scopes: %q", got)
 	}
-	// agent 用户（成员可控）不能使用 init.sock 签发凭据。
 	if got := dockerExec(t, "agent", name, "t3", "probe-init"); !strings.Contains(got, "forbidden") || strings.Contains(got, "credential") {
 		t.Fatalf("init.sock must reject the agent user: %q", got)
 	}
-	// 吊销会话。
 	resp, err = api.Post("https://instance/v1/sessions:revoke", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -307,8 +293,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 		t.Fatalf("revoke: %v", revoked)
 	}
 
-	// 热同步 Skill / MCP / 插件后，og-init 以 agent 身份写入重载信号，T3（平台模式）据此在空闲时重建 Provider 会话（M3 R13）。
-	// 启动时的计划为空，这里推送一个 MCP Server 使内容变化；内容相同（只有版本号不同）的补偿同步不通知。
 	putCaps := func(caps runtimeagent.Capabilities) {
 		t.Helper()
 		body, _ := json.Marshal(caps)
@@ -338,7 +322,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 		t.Fatalf("reload signal must be private and owned by agent: %q", got)
 	}
 
-	// 日志：T3 启动时打印的凭据被过滤，密钥不进入容器日志。
 	logs, _ := exec.Command("docker", "logs", name).CombinedOutput() //nolint:gosec // name is derived from the generated instance ID
 	if bytes.Contains(logs, []byte("fake-startup-secret-token")) || bytes.Contains(logs, []byte("sk-test-secret-value")) ||
 		bytes.Contains(logs, []byte("fake-pairing-credential")) {
@@ -348,7 +331,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 		t.Fatalf("expected runtime agent logs:\n%s", logs)
 	}
 
-	// 系统日志缓冲（GET /v1/logs）：与容器日志相同的系统日志（og-init、Runtime Agent、T3），同样不含凭据与密钥。
 	resp, err = api.Get("https://instance/v1/logs?tail=1000")
 	if err != nil {
 		t.Fatal(err)
@@ -367,7 +349,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 		}
 	}
 
-	// 优雅停止：og-init 先停 T3 再停 Runtime Agent，容器正常退出。
 	if err := prov.Stop(ctx, spec.InstanceID, 15*time.Second); err != nil {
 		t.Fatal(err)
 	}

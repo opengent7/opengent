@@ -166,7 +166,6 @@ func TestRenderRegistrySecret(t *testing.T) {
 	if _, err := RenderRegistrySecret(tenant, project, "registry.example", "", "x"); err == nil {
 		t.Fatal("empty username accepted")
 	}
-	// 镜像不在平台仓库时 Pod 不带 imagePullSecrets。
 	ai := sample()
 	ai.Spec.ImagePullSecret = ""
 	out, err := RenderInstance(ai)

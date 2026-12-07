@@ -29,12 +29,10 @@ const TENANT = "__tenant__";
 
 type EgressRuleDialogProps = {
   tenant: string;
-  /** 固定为某个项目的规则（项目详情）。 */
   projectId?: string;
   onClose: () => void;
 };
 
-/** 新增出站规则（需求文档 §8.6.7）：租户级或项目级，域名或 CIDR，放行或拒绝，可设到期时间。 */
 export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const projects = useQuery(tenantProjectsQuery(tenant));

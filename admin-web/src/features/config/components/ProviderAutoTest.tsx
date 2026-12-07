@@ -22,7 +22,6 @@ type ErrorClass = NonNullable<
   components["schemas"]["ModelGatewayConnectionTestResult"]["error_class"]
 >;
 
-/** 保存的失败分类与连接测试相同；不认识的取 internal。 */
 const ERROR_CLASSES: readonly string[] = [
   "auth",
   "rate_limited",
@@ -47,10 +46,6 @@ type ProviderAutoTestCardProps = { tenant: string };
 type AutoTestFormProps = { tenant: string; settings: Settings };
 type ProviderStatusProps = { provider: Provider };
 
-/**
- * 模型供应商的连通性状态（第 233 项）：默认测试结果只在提示中显示；租户管理员开启后保存最近一次结果、在列表中显示，并定期
- * 经 Gateway 自动测试。
- */
 export function ProviderAutoTestCard({ tenant }: ProviderAutoTestCardProps) {
   const { t } = useTranslation("visibilitySwitches");
   const query = useQuery(providerSettingsQuery(tenant));
@@ -113,7 +108,6 @@ function AutoTestForm({ tenant, settings }: AutoTestFormProps) {
   );
 }
 
-/** 列表中的状态：最近一次测试的结果、时间与耗时；失败时显示原因（分类文案与模型网关连接测试共用）。 */
 export function ProviderStatus({ provider }: ProviderStatusProps) {
   const { t } = useTranslation(["visibilitySwitches", "modelGateway"]);
   const { formatDateTime } = useTimeZoneFormats();

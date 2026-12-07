@@ -21,25 +21,19 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// K8sAPIRunner 在控制面驱动模式 B 的集群（需求文档 §8.3.1；M2 B2、B3）：定期重新校验凭据，为每个凭据健康的集群运行 AgentInstance 的调和
-// （与 Operator 共用 Reconciler，在集群中以 Lease 选主，多个控制面副本只有一个在调和），并部署 / 升级集群内组件
-// （隧道组件与出站代理）。隧道组件尚未注册时为它签发注册令牌。
 type K8sAPIRunner struct {
 	targets         *TargetService
 	images          K8sComponentImages
 	scheduleTimeout time.Duration
 	interval        time.Duration
-	// recheck 是凭据健康检查的间隔（M2 B3：吊销后 5 分钟内 NotReady）。
-	recheck time.Duration
-	logger  *slog.Logger
-	// reconcile 运行一个集群的调和直到 ctx 取消（默认 k8s.RunPlatformReconciler）。
-	reconcile func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error
+	recheck         time.Duration
+	logger          *slog.Logger
+	reconcile       func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error
 
 	mu      sync.Mutex
 	running map[string]*apiCluster
 }
 
-// K8sComponentImages 是集群内组件的镜像。
 type K8sComponentImages struct {
 	Operator string
 	Egress   string
@@ -51,10 +45,8 @@ type apiCluster struct {
 	done        chan struct{}
 }
 
-// registrationRetry 是隧道组件未能使用注册令牌（令牌过期、组件未能启动）时重新签发的间隔。
 const registrationRetry = 30 * time.Minute
 
-// NewK8sAPIRunner 创建 K8sAPIRunner。scheduleTimeout 是实例 Pod 无法调度时等待的时间（lifecycle.schedule_timeout）。
 func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, scheduleTimeout time.Duration, logger *slog.Logger) *K8sAPIRunner {
 	return &K8sAPIRunner{
 		targets:         targets,
@@ -70,12 +62,11 @@ func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, schedule
 	}
 }
 
-// SetIntervals 调整同步与凭据健康检查的间隔（在 Run 之前调用；测试用）。
+// 须在 Run 之前调用（测试用）。
 func (r *K8sAPIRunner) SetIntervals(sync, recheck time.Duration) {
 	r.interval, r.recheck = sync, recheck
 }
 
-// Run 定期同步直到 ctx 取消，退出前停止全部调和。
 func (r *K8sAPIRunner) Run(ctx context.Context) {
 	t := time.NewTicker(r.interval)
 	defer t.Stop()
@@ -92,7 +83,6 @@ func (r *K8sAPIRunner) Run(ctx context.Context) {
 	}
 }
 
-// Sync 对齐正在调和的集群并部署集群内组件（导出供测试调用）。
 func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 	var rows []sqlc.ListK8sAPITargetsRow
 	if err := r.targets.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -102,8 +92,7 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("list kubernetes api targets: %w", err)
 	}
-	// 凭据到期重新校验（并发进行，每个集群最多 30 秒），再为健康的集群运行调和与部署组件。凭据失效时停止调和，
-	// 已运行的 Pod 与隧道组件不受影响。
+	// 凭据失效时仅停止调和，不影响已运行的 Pod 与隧道组件。
 	parsed := make([]*k8s.Parsed, len(rows))
 	healthy := make([]bool, len(rows))
 	g, gctx := errgroup.WithContext(ctx)
@@ -151,7 +140,6 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 	return nil
 }
 
-// ensureReconciling 为集群运行调和；凭据变化时以新凭据重启。
 func (r *K8sAPIRunner) ensureReconciling(targetID, fingerprint string, p *k8s.Parsed) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -194,7 +182,6 @@ func (r *K8sAPIRunner) stopAll() {
 	}
 }
 
-// deploy 部署或升级集群内组件；隧道组件尚未注册且没有有效的注册令牌时签发一个。
 func (r *K8sAPIRunner) deploy(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) error {
 	scheme, err := k8s.ClientScheme()
 	if err != nil {
@@ -228,7 +215,6 @@ func (r *K8sAPIRunner) deploy(ctx context.Context, row sqlc.ListK8sAPITargetsRow
 	return k8s.DeployComponents(ctx, c, spec)
 }
 
-// issueSystemRegistrationToken 为模式 B 的隧道组件签发注册令牌（平台自身发起，写审计）。
 func (s *TargetService) issueSystemRegistrationToken(ctx context.Context, tenantID, targetID string) (string, error) {
 	if s.install.CAFingerprint == "" {
 		return "", errors.New("node enrollment is not configured on this platform")

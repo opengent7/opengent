@@ -127,7 +127,6 @@ describe("PoliciesPage", () => {
       }),
     );
 
-    // Invalid evaluated_at clears previous result and shows validation error instead of calling API.
     expect(await screen.findByTestId("simulator-result")).toBeVisible();
     fireEvent.change(screen.getByLabelText("模拟 UTC 时间（ISO-8601，留空取当前时间）"), {
       target: { value: "2026-12-07 23:00:00" },

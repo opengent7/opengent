@@ -12,8 +12,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// PinRecovery protects the original restore source and pre-rebuild backup until data restoration succeeds.
-// The caller must hold the instance lock; retries may never replace an existing recovery source.
+// 保护原始恢复来源直至数据恢复完成；调用方须持有实例行锁，重试绝不覆盖已有来源。
 func PinRecovery(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, snapshotID string, backupID pgtype.Text) error {
 	if snapshotID == "" {
 		return fmt.Errorf("recovery source is missing: %w", domain.ErrInvalidState)

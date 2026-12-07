@@ -251,7 +251,6 @@ it("connects a resource pool machine in the platform-pool tenant without SSH or 
   expect(screen.queryByRole("button", { name: /SSH 主机/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /沙箱平台/ })).toBeNull();
   expect(screen.queryByText(i18n.t("machines:wizard.steps.visibility.title"))).toBeNull();
-  // 资源池只接入 Agent 模式的 K8s：不提供 API 直连选项。
   await user.click(screen.getByRole("button", { name: /Kubernetes/ }));
   expect(screen.queryByText(i18n.t("machines:k8sApi.accessMode"))).toBeNull();
   await user.click(screen.getByRole("button", { name: /Docker 主机/ }));

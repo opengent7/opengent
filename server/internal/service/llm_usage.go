@@ -21,15 +21,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// llmUsageRecompute 是汇总时在最近已汇总小时之前额外重算的小时数：覆盖整点附近才提交的事件。
 const llmUsageRecompute = time.Hour
 
-// LLMAttemptUnknownAfter 是默认的模型网关尝试未知阈值。
 const LLMAttemptUnknownAfter = time.Hour
 
-// LLMUsageService 是模型请求账本（M6 L 阶段 0，plan-model-gateway-plugins.md §5.4）：Gateway 代换端点每个请求结束后
-// 写一条元数据事件，River 选主节点按小时汇总到 llm_usage_hourly。与资源用量（usage_events / usage_records）分开存放。
-// 事件只有归属、状态、耗时与字节数，不含正文与请求头值（D-057）；模型网关路径另有路由、账户、模型与 Token（D-076 白名单）。
+// 仅记录元数据白名单字段，严禁含正文与请求头值。
 type LLMUsageService struct {
 	store               Store
 	logger              *slog.Logger
@@ -37,12 +33,10 @@ type LLMUsageService struct {
 	attemptUnknownAfter time.Duration
 }
 
-// NewLLMUsageService 创建 LLMUsageService。
 func NewLLMUsageService(s Store, logger *slog.Logger) *LLMUsageService {
 	return NewLLMUsageServiceWithUnknownAfter(s, logger, LLMAttemptUnknownAfter)
 }
 
-// NewLLMUsageServiceWithUnknownAfter 创建带有可配置尝试未知阈值的 LLM 用量服务。
 func NewLLMUsageServiceWithUnknownAfter(s Store, logger *slog.Logger, after time.Duration) *LLMUsageService {
 	if after <= 0 {
 		after = LLMAttemptUnknownAfter
@@ -55,8 +49,6 @@ var (
 	_ gateway.AttemptRecorder = (*LLMUsageService)(nil)
 )
 
-// StartAttempt 实现 gateway.AttemptRecorder：在尝试所属租户的作用域内写入一条 dispatching 记录（调用上游之前）。外部连接的
-// 尝试没有 OpenGent 账户，account_id 写为空字符串。
 func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttempt) error {
 	callerKind, ok := llmCallerKind(a.CallerKind, a.InstanceID, a.VirtualKeyID)
 	if !ok || a.TenantID == "" || a.ProjectID == "" || a.UserID == "" || a.RequestID == "" || a.AttemptID == "" ||
@@ -80,7 +72,6 @@ func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttem
 	return nil
 }
 
-// FinishAttempt 实现 gateway.AttemptRecorder：把尝试改为终态。已是终态（或已被清理）的尝试不改写，不报错。
 func (s *LLMUsageService) FinishAttempt(ctx context.Context, r gateway.ModelAttemptResult) error {
 	if err := validAttemptResult(r); err != nil {
 		return err
@@ -106,8 +97,7 @@ func validAttemptResult(r gateway.ModelAttemptResult) error {
 	return domain.ValidateLLMAttemptResult(r.Status, r.ErrorClass, r.StatusCode, r.LatencyMS, r.FirstByteMS)
 }
 
-// finishAttempt 写入尝试的终态；尝试被失败切换替换（r.Usage 不为空）时在同一事务中写入它的尝试用量事件（归属从尝试记录复制），
-// 重复写入（重试）按 (tenant_id, request_id, attempt_id) 忽略。事件落在汇总不会自动重算的小时时标记该小时（跨小时更正）。
+// 失败切换中带用量的被替换尝试同事务记账（幂等去重），跨已汇总小时则标记重算。
 func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptResult) error {
 	if _, err := q.FinishLLMAttempt(ctx, sqlc.FinishLLMAttemptParams{
 		TenantID: r.TenantID, RequestID: r.RequestID, AttemptID: r.AttemptID, Status: r.Status,
@@ -148,14 +138,11 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 	return markLateHour(ctx, q, r.TenantID, at)
 }
 
-// markLateHour 标记账本行所在的小时：只有它早于汇总自动重算的范围（数据库时间两小时之前开始的小时）时才写入标记，汇总任务随后
-// 重算（保留期之外的只报告、不改写）。与账本行同一事务。
+// 须与账本写入在同一事务内调用（仅事件早于 2h 自动重算窗口时标记）。
 func markLateHour(ctx context.Context, q *sqlc.Queries, tenantID string, at time.Time) error {
 	return q.MarkLateModelUsageHour(ctx, sqlc.MarkLateModelUsageHourParams{TenantID: tenantID, PeriodStart: ts(at.UTC().Truncate(time.Hour))})
 }
 
-// llmCallerKind 校验账本的调用方：实例调用（caller_kind 为空或 instance）必须有实例、不能有虚拟 Key；虚拟 Key 调用必须有
-// Key（实例可选，没有绑定时为空字符串）。
 func llmCallerKind(kind, instanceID, virtualKeyID string) (string, bool) {
 	switch kind {
 	case "", domain.LLMCallerInstance:
@@ -166,8 +153,7 @@ func llmCallerKind(kind, instanceID, virtualKeyID string) (string, bool) {
 	return "", false
 }
 
-// MarkUnknownAttempts 把各租户开始早于 now - attempt_unknown_after 仍为 dispatching 的尝试标为 unknown（崩溃恢复，
-// plan §5.4：无法确认结果的尝试待对账，不自动重放），返回标记的条数。由用量汇总的 River 周期任务执行（启动时也执行一次）。
+// 崩溃恢复：将超时仍为 dispatching 的尝试标为 unknown（待对账，不自动重放）。
 func (s *LLMUsageService) MarkUnknownAttempts(ctx context.Context, now time.Time) (int64, error) {
 	tenants, err := s.tenants(ctx)
 	if err != nil {
@@ -195,7 +181,6 @@ func (s *LLMUsageService) MarkUnknownAttempts(ctx context.Context, now time.Time
 	return total, errors.Join(errs...)
 }
 
-// RecordModelRequest 实现 gateway.UsageSink：在事件所属租户的作用域内追加一条终态事件。
 func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.ModelRequestEvent) error {
 	callerKind, ok := llmCallerKind(e.CallerKind, e.InstanceID, e.VirtualKeyID)
 	if !ok || e.TenantID == "" || e.ProjectID == "" || e.UserID == "" || e.RequestID == "" {
@@ -231,7 +216,6 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 	if err != nil {
 		return err
 	}
-	// 最后一条尝试的终态与请求终态事件同一事务提交（plan §5.4）。
 	err = s.store.WithScope(ctx, store.Scope{TenantID: e.TenantID}, func(q *sqlc.Queries) error {
 		if e.FinalAttempt != nil {
 			if err := finishAttempt(ctx, q, *e.FinalAttempt); err != nil {
@@ -266,16 +250,13 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 	return nil
 }
 
-// eventCost 是一条终态事件的费用列。
 type eventCost struct {
 	domain.LLMCost
 	snapshot []byte
 	amount   pgtype.Numeric
 }
 
-// llmCost 估算终态事件的费用（M6 L 阶段 3）：模型网关路径（有路由组）的请求按最后一条尝试所用目录条目的价格快照估算
-// （domain.EstimateLLMCost），没有价格或没有报告用量时为 unpriced（金额为空）；代换路径不计费，费用列都为空。价格快照
-// 随事件保存（含目录条目 ID），看板不追溯修改历史价格。
+// 价格快照随事件落库（不追溯历史价格）；代换路径不计费。
 func llmCost(e gateway.ModelRequestEvent, usage string) (eventCost, error) {
 	if e.RouteGroupID == "" {
 		return eventCost{}, nil
@@ -285,7 +266,6 @@ func llmCost(e gateway.ModelRequestEvent, usage string) (eventCost, error) {
 	})
 }
 
-// estimateCost 按价格快照估算一组 Token 的费用（终态事件与尝试用量事件共用），并带上要保存的价格快照（含目录条目 ID）。
 func estimateCost(p *gateway.ModelPriceSnapshot, usage string, tokens domain.LLMTokens) (eventCost, error) {
 	var price *domain.ModelPrice
 	out := eventCost{}
@@ -313,10 +293,6 @@ func estimateCost(p *gateway.ModelPriceSnapshot, usage string, tokens domain.LLM
 	return out, nil
 }
 
-// RollupUsage 汇总各租户 now 之前的完整小时：从租户最近已汇总小时的前一小时开始重算（首次汇总从保留期起点开始），
-// 只处理有事件的小时。汇总是幂等的（同一小时重跑覆盖，不放大）。由 River 的选主节点周期执行。
-//
-// 汇总之前先把陈旧的 dispatching 尝试标为 unknown（MarkUnknownAttempts，同一个周期任务）。
 func (s *LLMUsageService) RollupUsage(ctx context.Context, now time.Time) error {
 	var errs []error
 	if _, err := s.MarkUnknownAttempts(ctx, now); err != nil {
@@ -337,9 +313,6 @@ func (s *LLMUsageService) RollupUsage(ctx context.Context, now time.Time) error 
 	return errors.Join(errs...)
 }
 
-// rollupTenant 重算租户最近的小时，以及被跨小时更正标记的小时（llm_usage_rollup_marks）：账本行落在已汇总的旧小时时由写入方标记。
-// 保留期之内的标记小时整体重算；保留期起点之前的标记（原始事件已部分清理，重算会把合计改小）只记 Warn 报告差异并删除标记，
-// 不改写小时汇总（plan §5.4：窗口外只报告差异）。
 func (s *LLMUsageService) rollupTenant(ctx context.Context, tenantID string, floor, until time.Time) error {
 	var periods, marks []pgtype.Timestamptz
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -386,7 +359,6 @@ func (s *LLMUsageService) rollupTenant(ctx context.Context, tenantID string, flo
 	return nil
 }
 
-// dropOutsideWindowMark 处理保留期之外的跨小时更正标记：不重算该小时（原始事件已部分清理），记 Warn 报告差异并删除标记。
 func (s *LLMUsageService) dropOutsideWindowMark(ctx context.Context, tenantID string, start time.Time) error {
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		_, err := q.DeleteModelUsageRollupMark(ctx, sqlc.DeleteModelUsageRollupMarkParams{TenantID: tenantID, PeriodStart: ts(start)})
@@ -400,13 +372,11 @@ func (s *LLMUsageService) dropOutsideWindowMark(ctx context.Context, tenantID st
 	return nil
 }
 
-// RollupPeriod 重算租户从 start 开始的一小时，返回写入的汇总行数。
 func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, start time.Time) (int, error) {
 	start = start.UTC().Truncate(time.Hour)
 	var n int
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		// 先删除跨小时更正的标记再读取事件：并发写入的标记持有行锁，删除会等它提交，之后的读取就包含那次写入；删除之后才写入的
-		// 标记留到下一次汇总。
+		// 先删标记再读事件：并发写标记持行锁会阻塞删除直至提交，确保本次读到该写入，之后的新标记留待下轮。
 		if _, err := q.DeleteModelUsageRollupMark(ctx, sqlc.DeleteModelUsageRollupMarkParams{TenantID: tenantID, PeriodStart: ts(start)}); err != nil {
 			return err
 		}
@@ -416,7 +386,7 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 		if err != nil {
 			return err
 		}
-		// 整小时替换：删除该小时的全部汇总行后写入新的合计（同一事务），重跑与维度变化都不会放大或留下旧行。
+		// 同事务删整小时后重写，防止重跑或维度变化残留旧行。
 		if _, err := q.DeleteModelUsageHour(ctx, sqlc.DeleteModelUsageHourParams{TenantID: tenantID, PeriodStart: ts(start)}); err != nil {
 			return err
 		}
@@ -448,7 +418,6 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 	return n, nil
 }
 
-// PruneUsage 删除超过保留期的模型请求事件、尝试用量事件与尝试记录（30 天）、小时汇总（13 个月）与已过期的 continuation 绑定，返回删除的行数。
 func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64, error) {
 	tenants, err := s.tenants(ctx)
 	if err != nil {
@@ -475,13 +444,11 @@ func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64,
 				return err
 			}
 			c += au
-			// 后端实际费用（第 202 项）与尝试记录同样保留 30 天
 			bc, err := q.PruneLLMBackendCosts(ctx, sqlc.PruneLLMBackendCostsParams{TenantID: tenantID, Before: ts(now.Add(-UsageEventRetention))})
 			if err != nil {
 				return err
 			}
 			c += bc
-			// continuation 绑定过期即删除（Gateway 查询时也按失效时间判断，这里只回收存储）
 			d, err := q.PruneModelContinuationBindings(ctx, sqlc.PruneModelContinuationBindingsParams{TenantID: tenantID, Before: ts(now)})
 			n = a + b + c + d
 			return err

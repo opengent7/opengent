@@ -1,8 +1,3 @@
-// Command operator：K8s / K3s Operator（模式 A，需求文档 §8.3；M2 K2）。配置来自环境变量（Helm Chart 注入）。
-//
-//	opengent-operator run
-//	opengent-operator build-step prepare|publish [flags]   （K8s 构建 Pod 中的受信步骤，自定义镜像 CI7a）
-//	opengent-operator version
 package main
 
 import (

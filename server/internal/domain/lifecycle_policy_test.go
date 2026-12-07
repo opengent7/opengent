@@ -8,7 +8,6 @@ import (
 
 func bp(v bool) *bool { return &v }
 
-// 五个可保存的层级的全部 32 种组合：存活时间取最后一个设置了的层级（实例层不超过上级生效值）。
 func TestMergeLifecycleAllLevelCombinations(t *testing.T) {
 	values := map[PolicyLevel]int64{PolicyTenant: 60, PolicyProject: 240, PolicyTarget: 30, PolicyInstanceClass: 480, PolicyInstance: 90}
 	for mask := 0; mask < 1<<len(PolicyLevels); mask++ {
@@ -23,7 +22,7 @@ func TestMergeLifecycleAllLevelCombinations(t *testing.T) {
 			if lv == PolicyInstance {
 				v = min(v, want)
 				if v == want {
-					continue // 被上级封顶，来源仍是上级
+					continue
 				}
 			}
 			want, wantSrc = v, lv

@@ -1,13 +1,6 @@
-// Package loopguard detects runaway repetition loops in model replies (D-122).
-//
 // Source: rewritten from yetone/magpie internal/gateway/loop_guard.go@588ad98b8aa48abc55f40be551b080d777732a10
 // (MIT, see ../LICENSE.magpie and ../UPSTREAM.md).
-//
-// OpenGent privacy boundary (D-078 / D-122):
-//   - Only enabled when the tenant explicitly enables model_gateway_loop_guard (default off).
-//   - Retains NO reply text snippets in its state or return values: the sliding window stores
-//     only 64-bit FNV-1a hashes and integer counts, and detection returns only a boolean.
-//   - Runs purely in memory per request with bounded buffers; nothing is persisted or logged.
+// Privacy invariant: sliding window stores only 64-bit FNV-1a hashes and counts; never retains, logs, or persists reply text.
 package loopguard
 
 import (
@@ -19,28 +12,15 @@ import (
 )
 
 const (
-	// loopWindow is the sliding window of units examined per channel (~600 tokens of short
-	// repeated lines).
-	loopWindow = 256
-	// loopDistinct is the maximum number of distinct unit hashes in a full window that still
-	// counts as a low-diversity loop.
-	loopDistinct = 24
-	// unitMost caps how long a single unit grows without a line/sentence break before it is
-	// split and checked for run-on repetition.
-	unitMost = 4096
-	// unitKept caps the normalized prefix hashed for low-diversity comparison.
-	unitKept = 256
-	// pendingMost caps the incomplete SSE line/event buffer on passthrough streams.
-	pendingMost = 1 << 20
-	// runOnUnits is how many consecutive unitMost chunks repeating the same few words trip
-	// the run-on detector (~2,000 tokens).
-	runOnUnits = 2
-	// runOnDistinct is the maximum distinct words allowed in a run-on repetition unit.
+	loopWindow    = 256
+	loopDistinct  = 24
+	unitMost      = 4096
+	unitKept      = 256
+	pendingMost   = 1 << 20
+	runOnUnits    = 2
 	runOnDistinct = 8
 )
 
-// Guard watches a single reply's reasoning and text channels and reports when either enters
-// a runaway repetition loop. All state is bounded, in-memory, and retains no reply text.
 type Guard struct {
 	pending []byte
 	think   unitRun
@@ -48,13 +28,10 @@ type Guard struct {
 	tripped bool
 }
 
-// New returns a fresh per-request loop guard.
 func New() *Guard { return &Guard{} }
 
-// Tripped reports whether the guard has already detected a loop.
 func (g *Guard) Tripped() bool { return g.tripped }
 
-// FeedThink feeds a chunk of reasoning/thinking text and returns true if a loop is detected.
 func (g *Guard) FeedThink(s string) bool {
 	if g.tripped || s == "" {
 		return g.tripped
@@ -65,7 +42,6 @@ func (g *Guard) FeedThink(s string) bool {
 	return g.tripped
 }
 
-// FeedText feeds a chunk of assistant output text and returns true if a loop is detected.
 func (g *Guard) FeedText(s string) bool {
 	if g.tripped || s == "" {
 		return g.tripped
@@ -76,8 +52,6 @@ func (g *Guard) FeedText(s string) bool {
 	return g.tripped
 }
 
-// FeedSSE feeds raw SSE bytes from a passthrough stream (Anthropic, Chat Completions, or
-// Responses), extracting thinking and text deltas in memory and returning true on loop trip.
 func (g *Guard) FeedSSE(b []byte) bool {
 	if g.tripped || len(b) == 0 {
 		return g.tripped
@@ -116,8 +90,6 @@ func sseLineEnd(b []byte) int {
 	return i + 1
 }
 
-// sseLineDeltas extracts thinking and text deltas from a single SSE `data:` line across
-// Anthropic Messages, OpenAI Chat Completions, and OpenAI Responses.
 func sseLineDeltas(line []byte) (think, text string) {
 	rest, ok := bytes.CutPrefix(line, []byte("data:"))
 	if !ok {
@@ -143,7 +115,7 @@ func sseLineDeltas(line []byte) (think, text string) {
 		return "", ""
 	}
 	switch v.Type {
-	case "content_block_delta": // Anthropic
+	case "content_block_delta":
 		var d struct {
 			Type     string `json:"type"`
 			Text     string `json:"text"`
@@ -158,16 +130,16 @@ func sseLineDeltas(line []byte) (think, text string) {
 			}
 		}
 		return "", ""
-	case "response.output_text.delta": // Responses
+	case "response.output_text.delta":
 		return "", jsonString(v.Delta)
-	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta": // Responses
+	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
 		return jsonString(v.Delta), ""
 	case "":
 	default:
 		return "", ""
 	}
 	var th, tx strings.Builder
-	for _, c := range v.Choices { // Chat Completions
+	for _, c := range v.Choices {
 		th.WriteString(firstNonEmpty(
 			jsonString(c.Delta.ReasoningContent),
 			jsonString(c.Delta.Reasoning),
@@ -195,7 +167,6 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// unitRun tracks one channel's (thinking or text) sliding window of unit hashes.
 type unitRun struct {
 	cur      strings.Builder
 	stop     bool
@@ -294,9 +265,7 @@ func (r *unitRun) end() bool {
 	return r.n >= loopWindow
 }
 
-// unitCycle detects exact repeating multi-unit blocks (at least 128 units repeating a block
-// at least 4 times, with at least half being word-bearing units so numeric/code/delimiter
-// lines do not false-positive).
+// Requires >=128 units (>=4 rounds) with >=50% word-bearing units to avoid false positives on code/tables.
 type unitCycle struct {
 	ring  [loopWindow]uint64
 	words [loopWindow]bool
@@ -343,15 +312,11 @@ func (c *unitCycle) hasPeriod() bool {
 	return false
 }
 
-// isRunOnLoop reports whether a long unbroken unit consists of either an exact byte-level
-// periodic repeat (at least 4 rounds, checked in O(n) via KMP prefix function) or at most
-// runOnDistinct distinct words repeated densely.
 func isRunOnLoop(s string) bool {
 	if !hasWord(s) {
 		return false
 	}
 	if n := len(s); n >= 4 {
-		// KMP prefix function finds the shortest period p where s[i] == s[i-p] for all i >= p.
 		pi := make([]int, n)
 		for i := 1; i < n; i++ {
 			j := pi[i-1]
@@ -381,8 +346,6 @@ func isRunOnLoop(s string) bool {
 	return words*32 >= len(s)
 }
 
-// unitKey normalizes a unit for low-diversity hashing and returns false for non-word units
-// (braces, rules, hex dumps, numeric rows).
 func unitKey(raw string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	s = strings.TrimRightFunc(s, func(c rune) bool {
@@ -398,8 +361,7 @@ func unitKey(raw string) (string, bool) {
 	return s, true
 }
 
-// hasWord reports whether s contains at least one word made of letters/underscores without
-// digits (e.g. "Now", "Writing", "好"), skipping hex/numeric/version tokens like 0x00 or v2.
+// Skips tokens containing digits (e.g. hex 0x00, v2) to avoid false positives on dumps/tables.
 func hasWord(s string) bool {
 	letters, digits := false, false
 	for _, c := range s {

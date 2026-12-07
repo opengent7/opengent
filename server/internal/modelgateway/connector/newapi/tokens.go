@@ -14,38 +14,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 )
 
-// 托管轮换推理令牌（tokens.issue，self 级别，PR E.7；产品决定 159：PAT 必须另勾 api_key:reveal）。依据 v1.0.0-rc.44（633b4c5b190d）的
-// 源码（router/api-router.go 的 tokenRoute：UserAuth + TokenOperationAudit；controller/token.go；middleware/access_token_routes.go）：
-//
-//   - GET /api/token/search?keyword=<名称>&p=&page_size=（api_key:read，SearchRateLimit）：PAT 所属用户的令牌，name 按 LIKE 精确匹配
-//     （不含 % 时），按 id 倒序；每项是 model.Token 去掉 Key 原文（key 为 MaskTokenKey：前 4 位 + 10 个 * + 后 4 位）。
-//   - POST /api/token/（api_key:write）：正文是 model.Token 的字段与 auto_groups；成功只回 {"success":true}，不回 ID 与 Key——新令牌的 ID 按
-//     名称搜索得到。名称最长 50 个字符；用户的令牌数达到上限、额度超出范围等为 200 {"success":false}。
-//   - POST /api/token/:id/key（api_key:reveal，CriticalRateLimit）：回 {"data":{"key":<不带 sk- 的 Key>}}；令牌不存在为 200
-//     {"success":false}。缺少 scope 时 UserAuth 在进入 handler 之前 403 ACCESS_TOKEN_SCOPE_DENIED。
-//   - DELETE /api/token/:id（api_key:write）：只删 PAT 所属用户的令牌（GetTokenByIds）。
-//   - 连接当前推理令牌的名称从推理令牌自己的 GET /api/usage/token/ 读取（data.name），不在查询串中发送 Key。
-//
-// 只在本次调用的内存中处理 Key（新令牌的明文与当前令牌用于比对脱敏值）；名称、ID 与设置之外的字段丢弃。每次写入前检查
-// X-New-Api-Version（D7）。
-
-// 令牌端点。
 const (
-	// TokenSearchPath 是按名称搜索 PAT 所属用户令牌的端点。
 	TokenSearchPath = "/api/token/search" //nolint:gosec // G101: an endpoint path, not a credential
-	// TokenCreatePath 是创建继任推理令牌的端点。
-	TokenCreatePath = "/api/token/" //nolint:gosec // G101: an endpoint path, not a credential
-	// TokenKeyPath 是读取单个令牌明文的路径模板，要求 api_key:reveal scope。
-	TokenKeyPath = "/api/token/" + connector.IDSegment + "/key"
-	// TokenDeletePath 是撤销单个托管令牌的路径模板。
+	TokenCreatePath = "/api/token/"       //nolint:gosec // G101: an endpoint path, not a credential
+	TokenKeyPath    = "/api/token/" + connector.IDSegment + "/key"
 	TokenDeletePath = "/api/token/" + connector.IDSegment
 )
 
-// maxTokenName 是 New API 令牌名称的长度上限（AddToken）。
+// New API AddToken 令牌名称长度上限。
 const maxTokenName = 50
 
-// tokenItem is the part of a searched token OpenGent keeps: the identifiers, the masked key (to find the
-// connection's own token) and the settings a successor copies.
 type tokenItem struct {
 	ID                 int64           `json:"id"`
 	Name               string          `json:"name"`
@@ -61,7 +39,6 @@ type tokenItem struct {
 	AutoGroups         json.RawMessage `json:"auto_groups"`
 }
 
-// template is the creation body a successor of the token gets (everything but the name).
 func (it tokenItem) template() []byte {
 	body := map[string]any{
 		"expired_time": it.ExpiredTime, "remain_quota": it.RemainQuota, "unlimited_quota": it.UnlimitedQuota,
@@ -78,7 +55,7 @@ func (it tokenItem) template() []byte {
 	return b
 }
 
-// maskKey follows model.MaskTokenKey on a key without its "sk-" prefix.
+// 复现 New API model.MaskTokenKey（输入不含 sk- 前缀）。
 func maskKey(key string) string {
 	switch {
 	case key == "":
@@ -91,10 +68,8 @@ func maskKey(key string) string {
 	return key[:4] + "**********" + key[len(key)-4:]
 }
 
-// rawKey is the token key as New API stores it (no "sk-" prefix).
 func rawKey(v string) string { return strings.TrimPrefix(strings.TrimSpace(v), "sk-") }
 
-// searchTokens reads the PAT's user's tokens named name (exact match) and the backend version.
 func searchTokens(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, name string) ([]tokenItem, string, error) {
 	dec, version, err := selfGet(ctx, c, t, TokenSearchPath, url.Values{"keyword": {name}, "p": {"1"}, "page_size": {"100"}})
 	if err != nil {
@@ -115,7 +90,6 @@ func searchTokens(ctx context.Context, c *connector.ManagementClient, t modelgat
 	return out, version, nil
 }
 
-// apiWrite sends a JSON write with the PAT and checks {"success":true}; a 200 success:false is upstream_http.
 func apiWrite(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, method, path string, body []byte) (json.RawMessage, string, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: method, Path: path, Header: connector.BearerHeader(t.Credential), Body: body})
 	if err != nil {
@@ -131,8 +105,7 @@ func apiWrite(ctx context.Context, c *connector.ManagementClient, t modelgateway
 	return env.Data, res.Header.Get(VersionHeader), nil
 }
 
-// tokenName reads the name of the inference token current from its own usage read (GET /api/usage/token/, the
-// token's credential; the key never goes into a query string) and the backend version of that reply.
+// 通过推理令牌自身调 /api/usage/token/ 取名称，绝不将令牌明文放入查询串。
 func tokenName(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, current modelgateway.Credential) (string, string, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{
 		Method: http.MethodGet, Path: "/api/usage/token/", Header: connector.BearerHeader(modelgateway.Credential{Value: current.Value}),
@@ -140,7 +113,6 @@ func tokenName(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	if err != nil {
 		var me *modelgateway.Error
 		if errors.As(err, &me) && me.StatusCode == http.StatusUnauthorized {
-			// the inference token itself is unknown or disabled on this backend
 			return "", "", modelgateway.NewError(modelgateway.ErrorBadRequest, 0, modelgateway.ErrBackendTokenNotFound)
 		}
 		return "", "", err
@@ -157,8 +129,6 @@ func tokenName(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	return usage.Data.Name, res.Header.Get(VersionHeader), nil
 }
 
-// currentToken finds the connection's inference token: its name from the token's own usage read, then the PAT's
-// user's token with that name whose masked key matches. Read only; the version gate first.
 func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, current modelgateway.Credential) (modelgateway.BackendTokenRef, error) {
 	name, version, err := tokenName(ctx, c, t, current)
 	if version != "" || err == nil {
@@ -196,9 +166,8 @@ func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgat
 	}, nil
 }
 
-// issueToken creates the successor token (like's settings, the given name), finds its ID by name and has the Host
-// record it, then reveals its key (api_key:reveal). A token already carrying the name (an interrupted creation of
-// the same managed ref) is used instead of creating another; extra ones with the reserved name are deleted.
+// 复用同名既有令牌（上次中断遗留）或按原配置新建，先由 Host 记录 ID 再 reveal 明文，
+// 并清理同保留名的多余残留令牌。
 func issueToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, name string, like modelgateway.BackendTokenRef, record func(modelgateway.BackendTokenRef) error) (modelgateway.BackendTokenRef, modelgateway.Credential, error) {
 	fail := func(err error) (modelgateway.BackendTokenRef, modelgateway.Credential, error) {
 		return modelgateway.BackendTokenRef{Name: name}, modelgateway.Credential{}, err
@@ -266,10 +235,8 @@ func issueToken(ctx context.Context, c *connector.ManagementClient, t modelgatew
 	return ref, modelgateway.Credential{Value: "sk-" + revealed.Key}, nil
 }
 
-// revokeToken deletes the managed token: it looks the name up first (the token must still carry the recorded
-// name and ID; a ref without an ID — an interrupted creation — deletes every token with its reserved name). A
-// recorded ID no longer under the name is read by ID: gone is revoked; renamed on the backend, it is deleted only
-// when its key is the recorded one, else backend_precondition (the ref stays pending for the next rotation).
+// 无 ID（中断残留）时按保留名全删；有 ID 须名与 ID 匹配，若后端改名则须按 ID 验明密钥摘要一致方可删除，
+// 否则返回 backend_precondition 避免误删他人令牌。
 func revokeToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, ref modelgateway.BackendTokenRef) error {
 	if ref.Name == "" {
 		return modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
@@ -298,10 +265,7 @@ func revokeToken(ctx context.Context, c *connector.ManagementClient, t modelgate
 	return revokeRenamed(ctx, c, t, ref)
 }
 
-// revokeRenamed handles a recorded token not found under its name: POST /api/token/:id/key answers 200
-// success:false with GORM's "record not found" when the PAT's user has no token with that ID (revoked; any other
-// failure, e.g. a database error, also comes as 200 success:false and is upstream_http), else its key, which must
-// hash to the recorded one before the token is deleted.
+// New API 对不存在或 DB 错误均返 200 success:false：仅 GORM "record not found" 视作已吊销，其余按 upstream_http 报错。
 func revokeRenamed(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, ref modelgateway.BackendTokenRef) error {
 	if _, err := strconv.ParseInt(ref.ExternalID, 10, 64); err != nil {
 		return modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
@@ -333,12 +297,9 @@ func revokeRenamed(ctx context.Context, c *connector.ManagementClient, t modelga
 	return err
 }
 
-// ErrTokenRenamed 表示登记的令牌在 New API 上已改名，且无法确认它仍是登记的 Key，撤销不删除它。
 var ErrTokenRenamed = errors.New("the recorded token was renamed on the backend and its key cannot be confirmed")
 
-// probeReveal reports whether the PAT has api_key:reveal: POST /api/token/0/key never reveals anything (no token
-// has ID 0; the handler answers 200 success:false) while a PAT without the scope is refused before it (403). Any
-// other failure is returned: a transient one must not be recorded as a missing grant.
+// 用不存在的 ID 0 探测 api_key:reveal（不会泄露真实密钥）：403 为缺权，200 success:false 为有权，瞬时错误直接上抛。
 func probeReveal(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (bool, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodPost, Path: "/api/token/0/key", Header: connector.BearerHeader(t.Credential)})
 	if err != nil {

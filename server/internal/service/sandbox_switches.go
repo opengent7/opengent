@@ -14,16 +14,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 沙箱目标上 :upgrade 的生效方式（D-084，第 145 项；domain/sandbox_switches.go）。沙箱只在创建时确定镜像，之后的启动只
-// 恢复它：:upgrade 换的 Runtime 版本或镜像在实例记录中生效，沙箱却仍运行原镜像。租户策略 sandbox_upgrade_apply 为
-// on_rebuild（默认）时保持这一行为，实例接口给出"待重建后生效"（sandbox.upgrade_pending）；为 auto_rebuild 时，有待生效
-// 变更的沙箱实例在下一次启动、唤醒或重启（含运行中实例的 :upgrade）时改为受保护的重建（beginAutoRebuild）。
+// 沙箱镜像创建时固化：on_rebuild 待重建生效，auto_rebuild 下次启动/唤醒/重启转为受保护重建。
 
-// WarningSandboxUpgradeRebuildSkipped 是"应当重建以运行新的 Runtime 版本或镜像、但本次按原沙箱启动"的实例警告代码
-// （data.reason 与 platform_entry_rebuild_skipped 相同：snapshots_unavailable / unfinished_recovery / snapshot_quota_exceeded）。
 const WarningSandboxUpgradeRebuildSkipped = "sandbox_upgrade_rebuild_skipped"
 
-// applySandboxSwitches 把设置了的项覆盖到当前值上并校验；参数写入审计。
 func applySandboxSwitches(upgradeApply *string, cur domain.SandboxSwitches, params map[string]any) (domain.SandboxSwitches, error) {
 	out := cur
 	if upgradeApply != nil {
@@ -39,7 +33,6 @@ func applySandboxSwitches(upgradeApply *string, cur domain.SandboxSwitches, para
 	return out, nil
 }
 
-// sandboxImageOf 返回实例的沙箱镜像状态。
 func sandboxImageOf(inst sqlc.AgentInstance) domain.SandboxImage {
 	return domain.SandboxImage{
 		Image: inst.Image, RuntimeVersionID: inst.RuntimeVersionID,
@@ -48,7 +41,6 @@ func sandboxImageOf(inst sqlc.AgentInstance) domain.SandboxImage {
 	}
 }
 
-// tenantSandboxUpgradeApply 返回租户策略 sandbox_upgrade_apply（读取时已规范化）。
 func tenantSandboxUpgradeApply(ctx context.Context, q *sqlc.Queries, tenantID string) (string, error) {
 	raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 	if err != nil {
@@ -61,9 +53,6 @@ func tenantSandboxUpgradeApply(ctx context.Context, q *sqlc.Queries, tenantID st
 	return p.SandboxUpgradeApply, nil
 }
 
-// sandboxUpgradeRebuildDue 报告实例的下一次启动是否应因沙箱镜像落后而改为重建：实例已有沙箱（sandbox_image 只在沙箱目标上
-// 记录），租户策略为 auto_rebuild，且沙箱运行的镜像与实例记录不同，或有这次启动会实际应用的待生效变更（自定义镜像在目标版本
-// 上还没有可用构建时启动会保留当前镜像，不必重建；待生效的 Runtime 版本已不可用时同样只清除标记）。
 func sandboxUpgradeRebuildDue(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
 	img := sandboxImageOf(inst)
 	if !img.UpgradePending() {
@@ -79,7 +68,6 @@ func sandboxUpgradeRebuildDue(ctx context.Context, q *sqlc.Queries, inst sqlc.Ag
 	return pendingChangeApplies(ctx, q, inst)
 }
 
-// pendingChangeApplies 报告下一次启动（lifecycle.ApplyPending）是否会把待生效的 Runtime 版本或镜像写入实例。
 func pendingChangeApplies(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
 	pending, err := domain.ParsePendingImage(inst.PendingImage)
 	if err != nil {
@@ -101,8 +89,7 @@ func pendingChangeApplies(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentI
 	return rv.Status == domain.RuntimePublished || rv.Status == domain.RuntimeDeprecated, nil
 }
 
-// restartAsRebuild 在重启（成员 :restart、运行中实例的 :upgrade）的事务中检查沙箱上的升级是否要求改为受保护的重建
-// （第 145 项）；应当且可以时开始重建并返回 rebuilt=true，否则调用方照常重启。平台入口的迁移只在启动与唤醒时生效，这里不检查。
+// 平台入口迁移仅在启动与唤醒时触发，重启路径不检查。
 func (s *InstanceService) restartAsRebuild(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, actor lifecycle.Actor,
 	idempotencyKey string,
 ) (sqlc.Operation, sqlc.AgentInstance, bool, error) {
@@ -116,16 +103,11 @@ func (s *InstanceService) restartAsRebuild(ctx context.Context, q *sqlc.Queries,
 	return s.beginAutoRebuild(ctx, q, tx, inst, project, actor, idempotencyKey, false)
 }
 
-// SandboxUpgradeView 是实例响应 sandbox.upgrade_pending（第 145 项）：沙箱仍运行原来的 Runtime 版本或镜像。Apply 是租户
-// 策略（on_rebuild：重建后生效；auto_rebuild：下一次启动改为重建）。
 type SandboxUpgradeView struct {
 	Apply                   string
 	SandboxRuntimeVersionID string
 }
 
-// 平台的沙箱实例设置（第 106、137 项）
-
-// sandboxInstanceSettings 读取平台的沙箱实例设置（platform_settings 没有租户 RLS，任何作用域都能读取）。
 func sandboxInstanceSettings(ctx context.Context, q *sqlc.Queries) (domain.SandboxInstanceSettings, error) {
 	ps, err := q.GetPlatformSettings(ctx)
 	if err != nil {
@@ -134,7 +116,6 @@ func sandboxInstanceSettings(ctx context.Context, q *sqlc.Queries) (domain.Sandb
 	return domain.ParseSandboxInstanceSettings(ps.SandboxInstance)
 }
 
-// GetSandboxInstanceSettings 返回平台的沙箱实例设置（超级管理员）。
 func (s *PlatformService) GetSandboxInstanceSettings(ctx context.Context) (domain.SandboxInstanceSettings, error) {
 	var out domain.SandboxInstanceSettings
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
@@ -148,18 +129,15 @@ func (s *PlatformService) GetSandboxInstanceSettings(ctx context.Context) (domai
 	return out, nil
 }
 
-// SandboxInstanceSettingsInput 是修改平台沙箱实例设置的输入，nil 的项保持当前值。
 type SandboxInstanceSettingsInput struct {
 	SessionRestartNotifyTenantAdmins *bool
 	SessionRestartWarningMinutes     *int
 	EgressReapplyOnStartup           *bool
 }
 
-// UpdateSandboxInstanceSettings 修改平台的沙箱实例设置（超级管理员），写审计（修改前后的取值）。
 func (s *PlatformService) UpdateSandboxInstanceSettings(ctx context.Context, in SandboxInstanceSettingsInput) (domain.SandboxInstanceSettings, error) {
 	var out domain.SandboxInstanceSettings
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
-		// 省略的字段保持当前值：加行锁后读取（第 330 项）。
 		if err := q.LockPlatformSettings(ctx); err != nil {
 			return err
 		}

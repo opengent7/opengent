@@ -1,8 +1,5 @@
 //go:build integration
 
-// 运行中实例的模型变更需要重启时的租户策略 model_gateway_restart_changes（`用户待确认下.md` 第 219、220、239 项，D-083 / D-084：确认的
-// 做法为默认）：on_next_start（默认）只记日志、不写库、不通知；warn 给所有者发一次实例警告 model_restart_required；idle_restart 在实例
-// 空闲时由平台重启（审计 restartInstanceForModelChange），启动类操作完成后清空标记；后两种取值的模型推送带 apply_removals。
 package test
 
 import (
@@ -76,7 +73,6 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 		}
 		return n
 	}
-	// pushAfter changes the policy (which reconciles the running instances) and waits for the next model push.
 	pushAfter := func(mode string) runtimeagent.ModelsRequest {
 		t.Helper()
 		before := len(f.rt.modelPushes())
@@ -89,7 +85,6 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 		return pushes[len(pushes)-1]
 	}
 
-	// 默认：推送不带 apply_removals，Runtime Agent 报告需要重启时只记日志——不标记、不发警告、不重启。
 	if push := pushAfter("on_next_start"); push.ApplyRemovals {
 		t.Fatalf("the default must not apply removals: %+v", push)
 	}
@@ -98,7 +93,6 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 		t.Fatalf("on_next_start must not mark or warn: marked=%v warnings=%d", marker(), warnings())
 	}
 
-	// warn：标记一次、只发一次警告；再次对账不重复。
 	if push := pushAfter("warn"); !push.ApplyRemovals {
 		t.Fatalf("warn must apply removals: %+v", push)
 	}
@@ -112,7 +106,6 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 		t.Fatalf("the warning must be sent once until the next start: %d", n)
 	}
 
-	// idle_restart：实例最近有活动时不重启；空闲后由平台重启，启动类操作完成后清空标记。
 	setActive := func(ago time.Duration) {
 		t.Helper()
 		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -129,7 +122,6 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 		t.Fatalf("a busy instance must not be restarted: %d", n)
 	}
 	setActive(time.Hour)
-	// no recent access, but an Agent turn still runs in the instance (the browser was closed): not idle
 	f.rt.activity.Store(&runtimeagent.Activity{Known: true, ActiveRuns: 1})
 	pushAfter("idle_restart")
 	time.Sleep(500 * time.Millisecond)
@@ -150,8 +142,6 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 	lp.waitState(t, id, "running")
 	eventually(t, "marker cleared", func() bool { return !marker() })
 
-	// 重启上限（第 327 项）：重启后 Runtime Agent 仍报告需要重启（例如较旧的 Runtime）时，24 小时内不再重启，改为按 warn 提醒一次
-	// 并写失败审计（原因 restart_limit）；再次对账不重复提醒。
 	setActive(time.Hour)
 	warned := warnings()
 	pushAfter("idle_restart")
@@ -174,7 +164,6 @@ AND data->>'code' = 'model_restart_required' ORDER BY seq DESC LIMIT 1`, id).Sca
 	if n := auditCount(t, "restartInstanceForModelChange", id, "success"); n != 1 || warnings() != warned+1 {
 		t.Fatalf("no second restart or warning within the interval: restarts=%d warnings=%d", n, warnings())
 	}
-	// 上一次平台重启已满 24 小时：再次重启。
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET model_platform_restarted_at = now() - interval '25 hours' WHERE id = $1`, id)
 		return err
@@ -184,7 +173,7 @@ AND data->>'code' = 'model_restart_required' ORDER BY seq DESC LIMIT 1`, id).Sca
 	setActive(time.Hour)
 	pushAfter("idle_restart")
 	eventually(t, "restart after the interval", func() bool { return auditCount(t, "restartInstanceForModelChange", id, "success") == 2 })
-	f.rt.modelsRestart.Store(false) // the new start applied the change
+	f.rt.modelsRestart.Store(false)
 	lp.waitState(t, id, "running")
 	eventually(t, "marker cleared", func() bool { return !marker() })
 }

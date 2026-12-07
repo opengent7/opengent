@@ -48,7 +48,6 @@ test.describe("machines", () => {
     await dialog.getByRole("button", { name: "查看机器" }).click({ timeout: 15_000 });
     await expect(page).toHaveURL(/\/t\/acme\/targets\/tgt_prod$/);
 
-    // 集群作为一个节点接入；集群明细展示版本、节点、StorageClass 与 RuntimeClass，不再提供添加节点。
     await expect(page.getByText("prod-cluster")).toBeVisible();
     await expect(page.getByText(/Kubernetes v1\.36\.2\+k3s1，1 \/ 2 个节点就绪/)).toBeVisible();
     await expect(page.getByRole("row", { name: /k3s-b/ }).getByText("未就绪")).toBeVisible();
@@ -89,17 +88,14 @@ test.describe("machines", () => {
     });
     await dialog.getByRole("button", { name: "稍后完成" }).click();
 
-    // 详情页：凭据摘要不含 Token，重新校验后通过；API 直连的机器不生成安装命令。
     await page.goto("./t/acme/targets/tgt_direct");
     await expect(page.getByText("••••9xYz")).toBeVisible();
     await expect(page.getByRole("button", { name: "生成安装命令" })).toHaveCount(0);
     await page.getByRole("button", { name: "重新校验" }).click();
     await expect(page.getByText("校验通过（v1.31.2）")).toBeVisible();
-    // 不影响健康的告警：隧道组件缺少 og-registry 权限，提示重新执行 RBAC 清单（第 86 项）。
     await expect(page.getByText("自定义镜像的实例无法在该集群启动")).toBeVisible();
     await expect(page.getByText(/重新获取 RBAC 清单并在集群中执行/)).toBeVisible();
 
-    // 在线轮换：新凭据未通过校验时继续使用原凭据，并列出新凭据缺少的权限。
     await page.getByRole("button", { name: "更换凭据" }).click();
     await page.getByLabel("API Server 地址").fill("https://203.0.113.10:6443");
     await page.getByLabel("CA 证书（PEM）").fill("-----BEGIN CERTIFICATE-----");
@@ -144,7 +140,6 @@ test.describe("machines", () => {
     await expect(dialog.getByText("校验通过")).toBeVisible();
     await dialog.getByRole("button", { name: "查看机器" }).click();
 
-    // 详情页：平台配置与并发占用，没有节点与安装命令；健康时失败的新 Key 不替换。
     await expect(page).toHaveURL(/targets\/tgt_osb/);
     await expect(page.getByText("http://10.0.0.5:8090")).toBeVisible();
     await expect(page.getByText("0 / 3")).toBeVisible();
@@ -166,7 +161,6 @@ test.describe("machines", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /沙箱平台/ }).click();
     await dialog.getByRole("button", { name: "E2B 兼容", exact: true }).click();
-    // E2B Embed 只提供 HTTP：只允许私有 / 回环 IP。
     await dialog.getByLabel("平台 API 地址").fill("http://e2b.example.com:3000");
     await expect(
       dialog.getByText("E2B 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。"),
@@ -223,7 +217,6 @@ test.describe("machines", () => {
     await dialog.getByRole("button", { name: "查看机器" }).click();
     await expect(page).toHaveURL(/targets\/tgt_native/);
 
-    // 默认经平台出站；选择平台原生后展示翻译结果与损失，确认后才能保存。
     await expect(page.getByRole("button", { name: "经平台" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -394,13 +387,11 @@ test.describe("instances", () => {
     await expect(card.getByText("3 GiB")).toBeVisible();
     await expect(card.getByText("共引用 5 GiB")).toBeVisible();
 
-    // 创建快照：确认后以 202 操作展示进度。
     const toolbar = page.getByRole("toolbar", { name: "生命周期操作" });
     await toolbar.getByRole("button", { name: "创建快照" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "创建快照" }).click();
     await expect(page.getByText("bob-old 的快照已创建")).toBeVisible();
 
-    // 从可用的快照重建：确认对话框说明会回到该快照，请求带 snapshot_id。
     await card.getByRole("button", { name: "快照 snp_1 的操作" }).click();
     await page.getByRole("menuitem", { name: "从此快照重建" }).click();
     const dialog = page.getByRole("alertdialog");
@@ -410,7 +401,6 @@ test.describe("instances", () => {
       .poll(() => state.writes.find((w) => w.key === "POST /instances/ins_bob-old:rebuild")?.body)
       .toEqual({ skip_snapshot: false, snapshot_id: "snp_1" });
 
-    // 删除失败的快照（可用的与失败的都能删除，进行中的不能）。
     await card.getByRole("button", { name: "快照 snp_2 的操作" }).click();
     await page.getByRole("menuitem", { name: "删除" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "删除" }).click();

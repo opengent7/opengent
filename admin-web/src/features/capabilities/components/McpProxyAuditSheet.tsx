@@ -48,10 +48,6 @@ type McpProxyAuditSheetProps = {
   onClose: () => void;
 };
 
-/**
- * 远程 MCP Gateway 代理请求元数据审计抽屉（D-126）：
- * 只展示归属、方法、状态码、耗时与字节数，绝不包含请求/响应正文、工具参数或密钥。
- */
 export function McpProxyAuditSheet({ tenant, mcp, onClose }: McpProxyAuditSheetProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const { formatDateTime } = useTimeZoneFormats();

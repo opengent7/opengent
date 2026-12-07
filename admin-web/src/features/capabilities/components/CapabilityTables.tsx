@@ -44,7 +44,6 @@ const STATUS_VARIANT = {
   blocked: "destructive",
 } as const;
 
-/** "适用的 Agent"列；不限制时显示全部。 */
 function agentsColumn<T extends { applicable_agents: string[] }>(
   t: (k: string) => string,
 ): ColumnDef<T> {
@@ -76,7 +75,6 @@ function nameCell(name: string, description: string) {
   );
 }
 
-/** Skill 列表：租户公用（不传 projectId）或项目自用。 */
 export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const admin = useCan("capabilities.view");
@@ -213,7 +211,6 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
   );
 }
 
-/** MCP Server 列表：租户公用或项目自用；直连型远程域名未放行时提示确认，Gateway 代理型支持连通性测试与元数据审计。 */
 export function McpTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const admin = useCan("capabilities.view");
@@ -454,7 +451,6 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
   );
 }
 
-/** Agent 插件（只有租户公用）：上传版本后审查确认才下发。 */
 export function PluginsTable({ tenant }: PluginsTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery(pluginsQuery(tenant));

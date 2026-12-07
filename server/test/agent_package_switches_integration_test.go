@@ -1,7 +1,5 @@
 //go:build integration
 
-// Agent 制品的管理员开关（待确认第 243、248–252、262、263 项，plan-execution-runtime.md 6.1）：默认值保持原行为，
-// 开关改变行为；平台开关只有超级管理员，租户策略只有租户管理员（跨租户 404），修改写审计。
 package test
 
 import (
@@ -28,7 +26,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// resetAgentPackageSettings 把平台设置恢复为默认（测试之间共用同一个库）。
 func resetAgentPackageSettings(t *testing.T, c *client, super string) {
 	t.Helper()
 	expect(t, c.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{
@@ -46,7 +43,6 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 	t.Cleanup(func() { resetAgentPackageSettings(t, c, w.super) })
 	resetAgentPackageSettings(t, c, w.super)
 
-	// 平台设置：默认值；旧客户端只给 cli_source 与 auto_fetch_on_publish 时其余开关保持当前值；范围校验；非超级管理员 403。
 	r := c.do(http.MethodGet, "/platform/agent-package-settings", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	for k, v := range map[string]any{
@@ -75,7 +71,6 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 		t.Fatalf("settings audits: %d", n)
 	}
 
-	// 第 252 项：默认可以为未验证的版本上传制品；fetch_verified_only 打开后拉取与上传都 409，已验证的版本照常。
 	unverified := strings.ReplaceAll(uniqueSlug("7"), "-", ".")
 	expect(t, c.do(http.MethodPost, "/agents/claude-code/versions", map[string]any{"version": unverified}, bearer(w.super)), http.StatusCreated, "")
 	expect(t, c.putGzip("/agents/claude-code/versions/"+unverified+"/artifacts/linux-x64", artifactTarball(t, "claude-code", unverified, "linux-x64"), bearer(w.super)),
@@ -89,7 +84,6 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 		http.StatusOK, "")
 	resetAgentPackageSettings(t, c, w.super)
 
-	// 版本：新的 stable 版本要求更新的 Runtime，旧的 stable 版本兼容；都有就绪制品。
 	newVersion := func(compat string) string {
 		v := strings.ReplaceAll(uniqueSlug("9"), "-", ".")
 		expect(t, c.do(http.MethodPost, "/agents/claude-code/versions", map[string]any{"version": v, "compatible_runtime": compat}, bearer(w.super)), http.StatusCreated, "")
@@ -124,7 +118,6 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 		return "", ""
 	}
 
-	// 第 243 项：租户策略。默认跟随平台（image，不下发）；平台不允许覆盖时租户不能改来源（409）；非租户管理员 403；跨租户 404。
 	policy := func(token, tenant string, body map[string]any) response {
 		if body == nil {
 			return c.do(http.MethodGet, "/agent-package-policy", nil, bearer(token), tenantHeader(tenant))
@@ -156,7 +149,6 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 		t.Fatalf("policy audits: %d", n)
 	}
 
-	// 第 250 项：默认不在通道中回退，最新版本不兼容时使用镜像 CLI 并告警；平台打开回退后改用兼容的旧版本；租户可以关闭。
 	if v, reason := claudeOf(); v != newer || reason != domain.AgentPackageIncompatible {
 		t.Fatalf("default incompatible: %s %s", v, reason)
 	}
@@ -170,7 +162,6 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 	}
 	expect(t, policy(w.adminA, w.slugA, map[string]any{"compatible_fallback": "inherit"}), http.StatusOK, "")
 
-	// 第 248、262、263 项：下发给节点的等待方式与镜像结构检查跟随平台设置；预签名地址的有效期可以单独设置。
 	expect(t, put(map[string]any{"cli_source": "image", "auto_fetch_on_publish": false, "start_wait": "always", "fail_on_noncompliant_image": true}), http.StatusOK, "")
 	pkgs, opts := d.EnsurePackages(ctx, inst)
 	if len(pkgs) != 1 || opts.Wait != "always" || !opts.StrictImage {
@@ -184,7 +175,6 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 		t.Fatalf("artifact presign ttl: %v", pkgs)
 	}
 
-	// 平台收回覆盖权：租户的 package 不再生效（回到平台的 image）。
 	expect(t, put(map[string]any{"cli_source": "image", "auto_fetch_on_publish": false, "allow_tenant_override": false}), http.StatusOK, "")
 	if v, _ := claudeOf(); v != "" {
 		t.Fatalf("override withdrawn: %s", v)
@@ -195,7 +185,6 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 	}
 	expect(t, policy(w.adminA, w.slugA, map[string]any{"cli_source": "inherit"}), http.StatusOK, "")
 
-	// 第 251 项：对象回收。默认不回收；打开后不被引用的对象在宽限期后删除，被引用与登记中的对象保留；写系统审计。
 	putObject := func() string {
 		body := []byte("orphan " + ids.New(ids.AgentArtifact))
 		sha := sha256Hex(body)
@@ -241,8 +230,6 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 	}
 }
 
-// TestAgentPackageMemberVersionChoice 走启动链路（第 249、248、262 项）：成员为自己的实例选择版本（租户允许时），重启后节点
-// 收到所选版本与平台的等待方式；租户关闭开关后选择被忽略。
 func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	storeCfg, _ := startArtifactStore(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.ObjectStore = storeCfg })
@@ -277,7 +264,6 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/agents/claude-code/versions", map[string]any{"version": draft}, bearer(w.super)), http.StatusCreated, "")
 
 	node, _, _ := lp.setupFakeNode(t)
-	// 默认：租户不允许成员选择。
 	expect(t, c.do(http.MethodPost, "/instances", map[string]any{"name": "pick", "project_id": w.p1, "agent_versions": map[string]string{"claude-code": chosen}},
 		bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	cr := c.do(http.MethodPost, "/instances", map[string]any{"name": "pick", "project_id": w.p1}, bearer(w.memberA), h)
@@ -306,8 +292,7 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	if d, _ := r.body["error"].(map[string]any)["details"].(map[string]any); d["reason"] != "member_version_choice_disabled" {
 		t.Fatalf("disabled details: %v", r.body)
 	}
-	expect(t, setVersions(w.memberA, w.slugA, map[string]string{}), http.StatusOK, "") // 清除总是允许
-	// 界面数据（第 321 项）：开关关闭时只给出开关与是否起作用，不给候选版本。
+	expect(t, setVersions(w.memberA, w.slugA, map[string]string{}), http.StatusOK, "")
 	choice := func(token, tenant string) response {
 		return c.do(http.MethodGet, "/instances/"+instID+"/agent-versions", nil, bearer(token), tenantHeader(tenant))
 	}
@@ -333,7 +318,6 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	if n := auditCount(t, "setInstanceAgentVersions", instID, "success"); n != 2 {
 		t.Fatalf("agent version audits: %d", n)
 	}
-	// 开关打开：每个内置 Agent 的选择、默认版本与可选版本（已发布且与 Runtime 兼容，不含草稿与不兼容的版本）。
 	r = choice(w.memberA, w.slugA)
 	expect(t, r, http.StatusOK, "")
 	if r.body["member_version_choice"] != true || r.body["applies"] != true || r.str("runtime_version") == "" {
@@ -363,7 +347,6 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 		t.Fatalf("unpublished version offered: %v", claude["versions"])
 	}
 
-	// 等待方式与镜像结构检查随 Ensure 下发。
 	expect(t, c.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{
 		"cli_source": "package", "auto_fetch_on_publish": false, "start_wait": "never", "fail_on_noncompliant_image": true,
 	}, bearer(w.super)), http.StatusOK, "")
@@ -377,14 +360,12 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 		t.Fatalf("member choice ensure: %s %s %v", v, wait, strict)
 	}
 
-	// 租户关闭开关：选择保留但被忽略。
 	expect(t, c.do(http.MethodPatch, "/agent-package-policy", map[string]any{"member_version_choice": false}, bearer(w.adminA), h), http.StatusOK, "")
 	restart()
 	if v, _, _ := ensured(); v != latest {
 		t.Fatalf("choice ignored when disabled: %s", v)
 	}
 
-	// 创建时选择（租户允许时）。
 	expect(t, c.do(http.MethodPatch, "/agent-package-policy", map[string]any{"member_version_choice": true}, bearer(w.adminA), h), http.StatusOK, "")
 	cr = c.do(http.MethodPost, "/instances", map[string]any{"name": "pick2", "project_id": w.p1, "agent_versions": map[string]string{"claude-code": chosen}},
 		bearer(w.memberA), h)
@@ -394,9 +375,6 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	}
 }
 
-// TestAgentPackageSettingsConcurrentUpdates: two administrators changing different switches at the same time both
-// keep their change (the settings are read and written under a row lock; a partial update must not overwrite the
-// other one's switch with the value it read before).
 func TestAgentPackageSettingsConcurrentUpdates(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)

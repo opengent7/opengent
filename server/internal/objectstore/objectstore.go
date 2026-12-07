@@ -1,8 +1,3 @@
-// Package objectstore 是 S3 协议的对象存储（需求文档 §5.3.7；M2 S1，D-047）。只使用通用 S3 操作（单对象读写、流式分片
-// 上传、删除、列举、预签名 URL），兼容 AWS S3、MinIO、阿里云 OSS、腾讯云 COS、Cloudflare R2 等服务。
-//
-// 每次访问都带作用域：租户作用域只能访问 tenants/<租户 ID>/ 下的对象，平台作用域只能访问 platform/ 下的对象（桌面安装包
-// 等），跨作用域的键一律拒绝。快照在实例侧加密后才上传（D-017），这里只搬运密文。
 package objectstore
 
 import (
@@ -24,15 +19,11 @@ import (
 )
 
 const (
-	// AddressingAuto 让 S3 客户端按端点选择寻址方式。
-	AddressingAuto = "auto"
-	// AddressingPath 把桶名放在 URL 路径中，适用于 MinIO 等兼容服务。
-	AddressingPath = "path"
-	// AddressingVirtual 把桶名放在主机名中，要求端点支持桶子域名。
+	AddressingAuto    = "auto"
+	AddressingPath    = "path"
 	AddressingVirtual = "virtual"
 )
 
-// Config 是连接配置（由 app 从 config.ObjectStore 转换）。
 type Config struct {
 	Endpoint        string
 	Secure          bool
@@ -46,22 +37,17 @@ type Config struct {
 }
 
 var (
-	// ErrNotFound 表示对象不存在。
-	ErrNotFound = errors.New("object not found")
-	// ErrOutOfScope 表示键不在访问作用域内（例如跨租户）。
+	ErrNotFound   = errors.New("object not found")
 	ErrOutOfScope = errors.New("object key is outside the access scope")
-	// ErrInvalidKey 表示键的格式不合法。
 	ErrInvalidKey = errors.New("invalid object key")
 )
 
-// Scope 是一次访问的作用域。
 type Scope struct {
 	prefix string
 }
 
 var tenantIDPattern = regexp.MustCompile(`^tnt_[0-9a-z]{26}$`)
 
-// TenantScope 返回租户作用域；租户 ID 必须是合法的 tnt_ ID。
 func TenantScope(tenantID string) (Scope, error) {
 	if !tenantIDPattern.MatchString(tenantID) {
 		return Scope{}, fmt.Errorf("%w: tenant id %q", ErrInvalidKey, tenantID)
@@ -69,12 +55,11 @@ func TenantScope(tenantID string) (Scope, error) {
 	return Scope{prefix: "tenants/" + tenantID + "/"}, nil
 }
 
-// PlatformScope 返回平台作用域（platform/ 前缀）。
 func PlatformScope() Scope { return Scope{prefix: "platform/"} }
 
 var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-// Key 在作用域下拼出对象键；每一段只允许字母、数字与 . _ -（不以符号开头），因此不会出现 ..、空段或绝对路径。
+// 每段仅允许字母数字及 ._-（不以符号开头），阻断 ..、空段与绝对路径穿越。
 func (s Scope) Key(segments ...string) (string, error) {
 	if s.prefix == "" {
 		return "", fmt.Errorf("%w: empty scope", ErrInvalidKey)
@@ -90,7 +75,6 @@ func (s Scope) Key(segments ...string) (string, error) {
 	return s.prefix + strings.Join(segments, "/"), nil
 }
 
-// check 确认键属于作用域，且没有可绕过前缀的写法。
 func (s Scope) check(key string) error {
 	if s.prefix == "" || !strings.HasPrefix(key, s.prefix) || len(key) == len(s.prefix) {
 		return fmt.Errorf("%w: %s", ErrOutOfScope, key)
@@ -103,7 +87,6 @@ func (s Scope) check(key string) error {
 	return nil
 }
 
-// ObjectInfo 是对象的元数据。
 type ObjectInfo struct {
 	Key          string
 	Size         int64
@@ -112,14 +95,12 @@ type ObjectInfo struct {
 	LastModified time.Time
 }
 
-// Store 访问一个桶。
 type Store struct {
 	cli    *minio.Client
 	bucket string
 	ttl    time.Duration
 }
 
-// New 创建 Store（不访问网络）。
 func New(cfg Config) (*Store, error) {
 	if cfg.Endpoint == "" || cfg.Bucket == "" {
 		return nil, errors.New("objectstore: endpoint and bucket are required")
@@ -164,7 +145,6 @@ func New(cfg Config) (*Store, error) {
 	return &Store{cli: cli, bucket: cfg.Bucket, ttl: ttl}, nil
 }
 
-// EnsureBucket 在桶不存在时创建它（本地开发与测试用；生产环境的桶由运维预先创建）。
 func (s *Store) EnsureBucket(ctx context.Context) error {
 	ok, err := s.cli.BucketExists(ctx, s.bucket)
 	if err != nil {
@@ -179,7 +159,7 @@ func (s *Store) EnsureBucket(ctx context.Context) error {
 	return nil
 }
 
-// Put 写入对象。size 未知时传 -1，SDK 以分片上传流式写入。
+// size 未知传 -1，走流式分片上传。
 func (s *Store) Put(ctx context.Context, scope Scope, key string, r io.Reader, size int64, contentType string) (ObjectInfo, error) {
 	if err := scope.check(key); err != nil {
 		return ObjectInfo{}, err
@@ -191,7 +171,6 @@ func (s *Store) Put(ctx context.Context, scope Scope, key string, r io.Reader, s
 	return ObjectInfo{Key: key, Size: info.Size, ETag: info.ETag, ContentType: contentType, LastModified: info.LastModified}, nil
 }
 
-// Get 读取对象；调用方关闭返回的 Reader。
 func (s *Store) Get(ctx context.Context, scope Scope, key string) (io.ReadCloser, ObjectInfo, error) {
 	info, err := s.Stat(ctx, scope, key)
 	if err != nil {
@@ -204,7 +183,6 @@ func (s *Store) Get(ctx context.Context, scope Scope, key string) (io.ReadCloser
 	return obj, info, nil
 }
 
-// Stat 读取对象元数据。
 func (s *Store) Stat(ctx context.Context, scope Scope, key string) (ObjectInfo, error) {
 	if err := scope.check(key); err != nil {
 		return ObjectInfo{}, err
@@ -216,7 +194,7 @@ func (s *Store) Stat(ctx context.Context, scope Scope, key string) (ObjectInfo, 
 	return ObjectInfo{Key: key, Size: st.Size, ETag: st.ETag, ContentType: st.ContentType, LastModified: st.LastModified}, nil
 }
 
-// Delete 删除对象；对象不存在时不报错（删除是幂等的）。
+// 幂等：对象不存在时不报错。
 func (s *Store) Delete(ctx context.Context, scope Scope, key string) error {
 	if err := scope.check(key); err != nil {
 		return err
@@ -227,7 +205,6 @@ func (s *Store) Delete(ctx context.Context, scope Scope, key string) error {
 	return nil
 }
 
-// List 列出 prefix 下的对象（prefix 必须在作用域内，例如某个实例的快照目录）。
 func (s *Store) List(ctx context.Context, scope Scope, prefix string) ([]ObjectInfo, error) {
 	if err := scope.check(strings.TrimSuffix(prefix, "/")); err != nil {
 		return nil, err
@@ -242,13 +219,11 @@ func (s *Store) List(ctx context.Context, scope Scope, prefix string) ([]ObjectI
 	return out, nil
 }
 
-// PresignPut 返回单个对象的预签名上传 URL（PUT），有效期为配置的 PresignTTL。Runtime Agent 用它直接上传快照密文，
-// 数据不经控制面中转（D-047）。URL 带签名，不能写入日志。
+// 返回含签名的 URL，严禁写入日志。
 func (s *Store) PresignPut(ctx context.Context, scope Scope, key string) (*url.URL, error) {
 	return s.PresignPutFor(ctx, scope, key, s.ttl)
 }
 
-// PresignPutFor 与 PresignPut 相同，有效期为 ttl（例如快照上传覆盖整个任务时长）。
 func (s *Store) PresignPutFor(ctx context.Context, scope Scope, key string, ttl time.Duration) (*url.URL, error) {
 	if err := scope.check(key); err != nil {
 		return nil, err
@@ -260,12 +235,10 @@ func (s *Store) PresignPutFor(ctx context.Context, scope Scope, key string, ttl 
 	return u, nil
 }
 
-// PresignGet 返回单个对象的预签名下载 URL（GET）。
 func (s *Store) PresignGet(ctx context.Context, scope Scope, key string) (*url.URL, error) {
 	return s.PresignGetFor(ctx, scope, key, s.ttl)
 }
 
-// PresignGetFor 与 PresignGet 相同，有效期为 ttl。
 func (s *Store) PresignGetFor(ctx context.Context, scope Scope, key string, ttl time.Duration) (*url.URL, error) {
 	if err := scope.check(key); err != nil {
 		return nil, err

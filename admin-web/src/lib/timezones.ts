@@ -1,4 +1,3 @@
-/** 可选的 IANA 时区（租户默认时区、平台默认时区）；旧浏览器不支持枚举时只给常用值。 */
 export const TIME_ZONES: string[] = (() => {
   try {
     return Intl.supportedValuesOf("timeZone");
@@ -7,7 +6,6 @@ export const TIME_ZONES: string[] = (() => {
   }
 })();
 
-/** 检查 Intl 是否接受该 IANA 时区；API 中的脏值不得传播成 RangeError。 */
 export function isValidTimeZone(value?: string): value is string {
   if (!value) return false;
   try {
@@ -35,10 +33,7 @@ export type TimeZoneDescription = { name: string; offset: string };
 
 const descriptions = new Map<string, TimeZoneDescription>();
 
-/**
- * 按界面语言描述 IANA 时区（如"中国标准时间"、"GMT+8"）。约 400 个时区逐个构造 Intl 格式器较慢，
- * 结果按语言缓存；偏移量取首次计算时的值，夏令时切换后需刷新页面才会更新。
- */
+/** 结果按语言缓存（避免重复构造 ~400 个 Intl 格式器）；偏移量取首次计算值，跨 DST 切换需刷新。 */
 export function describeTimeZone(zone: string, locale: string): TimeZoneDescription {
   const key = `${locale}\u0000${zone}`;
   const cached = descriptions.get(key);

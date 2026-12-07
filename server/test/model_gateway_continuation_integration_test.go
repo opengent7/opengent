@@ -1,11 +1,5 @@
 //go:build integration
 
-// 模型网关的有状态 continuation（plan-model-gateway-plugins.md §4.4、§5.2、§10“路由组”）：OpenAI Responses 的回复被上游保存后，
-// previous_response_id 只发往产生它的连接、账户与路由组发布版本。覆盖：A→B 发布后旧 continuation 仍到 A、新请求到 B，继续得到的回复
-// 仍绑定旧版本；并发发布仍是一个 409；撤销 A（连接停用、账户停用、路由组不再允许项目、路由组停用）后旧 continuation 403 且不回退到 B，
-// 恢复后可继续；其他实例 / 其他租户 / 其他成员的绑定不可用（与未知相同）；绑定过期后 400 并被清理任务删除；store=false 不登记；
-// conversation 不支持；连接改指向另一个后端时终止它的 continuation；尝试记录 continuation 与绑定的版本；数据库与日志中没有响应 ID
-// 原文与正文。
 package test
 
 import (
@@ -86,7 +80,6 @@ func TestModelGatewayContinuation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// two OpenAI connections A and B (one account each) that both point at the fake upstream; the key tells them apart
 	newConnection := func(name, key, model string) (string, string) {
 		t.Helper()
 		r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
@@ -225,7 +218,6 @@ func TestModelGatewayContinuation(t *testing.T) {
 		default:
 		}
 	}
-	// ok calls and returns the reply's response ID, checking which account served it and what it continued
 	ok := func(id *runtimeagent.Identity, at, b, wantKey, wantPrev string) string {
 		t.Helper()
 		s, raw := call(id, at, b)
@@ -263,13 +255,11 @@ func TestModelGatewayContinuation(t *testing.T) {
 		return revision, provider, account, true
 	}
 
-	// 1. a new conversation goes to A (revision 1) and its reply is bound to A
 	r1 := ok(identity, addr, body("gpt-slug", ""), keyA, "")
 	if rev, p, a, found := bindingOf(r1); !found || rev != revA || p != provA || a != acctA {
 		t.Fatalf("binding of the first reply: %s %s %s %v", rev, p, a, found)
 	}
 
-	// 2. publish B; two concurrent publishes of the same draft version: one succeeds, the other 409
 	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+groupID, map[string]any{"expected_version": 2, "members": []any{member(provB, "gpt-b-backend")}},
 		bearer(w.adminA), h), http.StatusOK, "")
 	var wg sync.WaitGroup
@@ -292,7 +282,6 @@ func TestModelGatewayContinuation(t *testing.T) {
 	}
 	revB := revisions[0] + revisions[1]
 
-	// 3. a new request goes to B (revision 2); the old continuation still goes to A under revision 1, and so does its chain
 	r2 := ok(identity, addr, body("gpt-slug", ""), keyB, "")
 	r3 := ok(identity, addr, cont(r1), keyA, r1)
 	if rev, p, _, _ := bindingOf(r3); rev != revA || p != provA {
@@ -304,14 +293,12 @@ func TestModelGatewayContinuation(t *testing.T) {
 		t.Fatalf("the new conversation is bound to %s / %s, want revision 2 on B", rev, p)
 	}
 
-	// 4. other callers: another instance of the same member, another tenant; another model; conversation objects
 	refused(identity2, addr, cont(r1), http.StatusBadRequest, "CONTINUATION_EXPIRED")
 	refused(identityB, addr, cont(r1), http.StatusBadRequest, "CONTINUATION_EXPIRED")
 	refused(identity, addr, cont("resp_UNKNOWN"), http.StatusBadRequest, "CONTINUATION_EXPIRED")
 	refused(identity, addr, body("gpt-other", `,"previous_response_id":"`+r1+`"`), http.StatusBadRequest, "INVALID_ARGUMENT")
 	refused(identity, addr, body("gpt-slug", `,"conversation":"conv_1"`), http.StatusBadRequest, "CONTINUATION_UNSUPPORTED")
 
-	// 5. bindings are scoped to the caller in the store as well (member, project, virtual key, tenant)
 	creds := service.NewCredentialService(db, nil)
 	mine := gateway.ContinuationCaller{TenantID: w.tenantA, ProjectID: w.p1, UserID: memberID, CallerKind: domain.LLMCallerInstance, InstanceID: inst}
 	if _, err := creds.LookupContinuation(ctx, mine, domain.ContinuationHash(r2), time.Now()); err != nil {
@@ -333,7 +320,6 @@ func TestModelGatewayContinuation(t *testing.T) {
 		t.Fatalf("after expiry: %v", err)
 	}
 
-	// 6. revoking A wins over the old snapshot: refused (403), never rerouted to B; restoring A resumes the conversation
 	revoke := func(off, on func()) {
 		t.Helper()
 		off()
@@ -344,7 +330,6 @@ func TestModelGatewayContinuation(t *testing.T) {
 	patch := func(path string, b map[string]any) func() {
 		return func() { expect(t, c.do(http.MethodPatch, path, b, bearer(w.adminA), h), http.StatusOK, "") }
 	}
-	// (the connection's loopback test address does not pass the API's address check, so its status is set directly)
 	providerStatus := func(status string) func() {
 		return func() {
 			exec(`UPDATE model_gateway_providers SET status = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, status, provA)
@@ -358,7 +343,6 @@ func TestModelGatewayContinuation(t *testing.T) {
 	revoke(patch("/model-route-groups/"+groupID, map[string]any{"status": "disabled"}),
 		patch("/model-route-groups/"+groupID, map[string]any{"status": "published"}))
 
-	// 7. a reply the upstream does not store is not bound
 	s, raw := call(identity, addr, body("gpt-slug", `,"store":false`))
 	if s != http.StatusOK {
 		t.Fatalf("store=false: %d %s", s, raw)
@@ -370,7 +354,6 @@ func TestModelGatewayContinuation(t *testing.T) {
 	}
 	refused(identity, addr, cont(unstored), http.StatusBadRequest, "CONTINUATION_EXPIRED")
 
-	// 8. an expired binding: 400, and the cleanup task deletes it
 	short := serve(time.Second)
 	rShort := ok(identity, short, body("gpt-slug", ""), keyB, "")
 	time.Sleep(1200 * time.Millisecond)
@@ -385,7 +368,6 @@ func TestModelGatewayContinuation(t *testing.T) {
 		t.Fatal("a live binding was pruned")
 	}
 
-	// 9. the ledger: continuation attempts carry the bound revision
 	var attempts []string
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT concat_ws('|', continuation, revision_id = $3, provider_id = $4, status) FROM llm_attempts
@@ -399,21 +381,19 @@ func TestModelGatewayContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"f|t|t|succeeded",                                                          // r1
-		"f|f|f|succeeded",                                                          // r2 on B, revision 2
-		"t|t|t|succeeded",                                                          // continue r1 on A, revision 1
-		"t|t|t|succeeded",                                                          // continue r3
-		"t|f|f|succeeded",                                                          // continue r2 on B, revision 2
-		"t|t|t|succeeded", "t|t|t|succeeded", "t|t|t|succeeded", "t|t|t|succeeded", // after each restore
-		"f|f|f|succeeded", // store=false
-		"f|f|f|succeeded", // short TTL
+		"f|t|t|succeeded",
+		"f|f|f|succeeded",
+		"t|t|t|succeeded",
+		"t|t|t|succeeded",
+		"t|f|f|succeeded",
+		"t|t|t|succeeded", "t|t|t|succeeded", "t|t|t|succeeded", "t|t|t|succeeded",
+		"f|f|f|succeeded",
+		"f|f|f|succeeded",
 	}
 	if strings.Join(attempts, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("attempts:\n%s\nwant:\n%s", strings.Join(attempts, "\n"), strings.Join(want, "\n"))
 	}
 
-	// 10. pointing A at another backend ends its continuations explicitly (not sent to the new backend)
-	// and invalidates saved native accounts so old credentials can never be sent to the new destination.
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+provA, map[string]any{"upstream_base_url": "https://upstream.example.com"},
 		bearer(w.adminA), h), http.StatusOK, "")
 	acctsAfterMove := c.do(http.MethodGet, "/model-gateway/providers/"+provA+"/accounts", nil, bearer(w.adminA), h)
@@ -429,7 +409,6 @@ func TestModelGatewayContinuation(t *testing.T) {
 		t.Fatal("another connection's binding was removed")
 	}
 
-	// 11. no response ID in clear text and no content in the database or the logs
 	var dump string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT coalesce((SELECT string_agg(b::text, E'\n') FROM model_continuation_bindings b), '') || E'\n' ||

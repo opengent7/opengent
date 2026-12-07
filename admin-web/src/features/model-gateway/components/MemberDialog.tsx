@@ -26,13 +26,11 @@ import {
 
 type MemberDialogProps = {
   tenant: string;
-  /** 已有成员：同一连接、模型与协议不能重复添加。 */
   existing: readonly RouteMemberInput[];
   onAdd: (member: RouteMemberInput) => void;
   onClose: () => void;
 };
 
-/** 从模型目录选择成员：连接 → 已启用的目录条目 → 条目支持的协议。只改本地草稿，保存草稿后才提交。 */
 export function MemberDialog({ tenant, existing, onAdd, onClose }: MemberDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const providers = useQuery(allGatewayProvidersQuery(tenant));

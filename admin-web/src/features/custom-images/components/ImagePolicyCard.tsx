@@ -46,11 +46,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type ImagePolicyCardProps = { tenant: string };
 
-/**
- * 租户镜像策略（plan-custom-images.md 3.1、6.1）：项目自用镜像修订是否需要审批、扫描的阻断阈值、是否阻断无修复版本的漏洞、
- * 是否允许豁免。平台下限由超级管理员设置，比下限宽松的选项不可选（服务端同样拒绝），并显示叠加后实际执行的策略。
- * 镜像开关（"构建与发布"）在 ImageSwitchesFields 中，与扫描策略一起保存。
- */
 export function ImagePolicyCard({ tenant }: ImagePolicyCardProps) {
   const { t } = useTranslation("customImages");
   const query = useQuery(imagePolicyQuery(tenant));
@@ -214,7 +209,6 @@ type FloorSwitchProps = {
   label: string;
   help: string;
   checked: boolean;
-  /** 平台下限要求当前取值（不能改为更宽松的一方）。 */
   locked: boolean;
   disabled?: boolean;
   onChange: (checked: boolean) => void;

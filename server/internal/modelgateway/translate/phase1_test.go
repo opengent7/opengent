@@ -11,8 +11,6 @@ import (
 )
 
 func TestPhase1BlocksCallsLastAnthropic(t *testing.T) {
-	// Assistant message with text after tool_use (e.g. from Responses translation)
-	// must reorder non-thinking text before tool_use and drop whitespace-only trailing text (91e814672).
 	msgs := []aMessage{
 		{
 			Role: "assistant",
@@ -47,8 +45,6 @@ func TestPhase1BlocksCallsLastAnthropic(t *testing.T) {
 }
 
 func TestPhase1JoinResponsesToolRuns(t *testing.T) {
-	// A steer/system message inserted between function_call and function_call_output
-	// must move after the tool run (9698622e0).
 	r := &Request{
 		Model: "gpt-5",
 		Messages: []Message{
@@ -78,7 +74,6 @@ func TestPhase1JoinResponsesToolRuns(t *testing.T) {
 }
 
 func TestPhase1SearchCallArgsNormalizesWholeFloats(t *testing.T) {
-	// Whole-number float 8.0 becomes integer 8; string "8.0" and 2.5 stay intact (a0ff869ba).
 	got := searchCallArgs(`{"query":"8.0","limit":8.0,"ratio":2.5,"nested":{"max":3.0}}`)
 	var m map[string]any
 	dec := json.NewDecoder(bytes.NewReader(got))
@@ -130,7 +125,6 @@ func TestPhase1ChatCompatFixes(t *testing.T) {
 		if err := json.Unmarshal(built, &q); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		// Order must be: system(sys0), user(hi), assistant(call), tool(c1), system(reminder)
 		wantRoles := []string{"system", "user", "assistant", "tool", "system"}
 		if len(q.Messages) != len(wantRoles) {
 			t.Fatalf("messages = %+v, want roles %v", q.Messages, wantRoles)
@@ -175,7 +169,6 @@ func TestPhase1ChatCompatFixes(t *testing.T) {
 		if !strings.Contains(body, "r1") || !strings.Contains(body, "r2") {
 			t.Fatalf("expected both reasoning_text and <thinking> content:\n%s", body)
 		}
-		// Prompt count must not double-count cache: input_tokens should be 20, cache_read 80.
 		if !strings.Contains(body, `"input_tokens":20`) || !strings.Contains(body, `"cache_read_input_tokens":80`) {
 			t.Fatalf("expected promptCount input=20 cache_read=80, got:\n%s", body)
 		}
@@ -183,7 +176,6 @@ func TestPhase1ChatCompatFixes(t *testing.T) {
 }
 
 func TestPhase1PDFRoundtrip(t *testing.T) {
-	// Anthropic PDF document -> Responses input_file -> Anthropic PDF document (fee33668d / 7a9c40413).
 	anthReq := `{
 		"model": "claude-sonnet-4-5",
 		"messages": [{

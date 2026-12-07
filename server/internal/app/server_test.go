@@ -26,7 +26,6 @@ func TestWaitServerShutdownDrainsBeforeStoppingWorkers(t *testing.T) {
 				close(finished)
 			}))
 			defer srv.Close()
-			// Release blocked handlers even if an assertion fails.
 			defer func() {
 				select {
 				case <-release:

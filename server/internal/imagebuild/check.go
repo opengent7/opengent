@@ -23,23 +23,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-// 产物的结构检查与规范化（CI4，plan-custom-images.md 2.3），由受信步骤执行（Docker 构建机在 Node Agent 进程内，K8s 构建机
-// 在构建 Pod 的 check 容器中）。规则在 domain；这里负责读取基础镜像（展平后只记与检查有关的路径）与新增层的 tar，并在需要时
-// 重写新增层：去掉 setuid / setgid 位与 security.capability 扩展属性。
-
-// maxAccountFile 是读取 /etc/passwd、/etc/group 的大小上限。
 const maxAccountFile = 1 << 20
 
-// MaxStrippedFiles 是上报的规范化文件数上限。
 const MaxStrippedFiles = 200
 
-// ImageRejected 是结构检查不通过（含第一处违规）。
 type ImageRejected struct{ V domain.ImageViolation }
 
-// Error 返回首个违规项的错误码、路径与原因。
 func (e *ImageRejected) Error() string { return e.V.Code + ": " + e.V.Path + ": " + e.V.Message }
 
-// BaseIndex 返回基础镜像中与检查有关的路径与账号文件（展平全部层）。
 func BaseIndex(ctx context.Context, img v1.Image) (domain.ImageBaseIndex, error) {
 	idx := domain.ImageBaseIndex{Files: map[string]domain.ImageFileInfo{}}
 	rc := mutate.Extract(img)
@@ -99,7 +90,6 @@ func fileInfo(h *tar.Header) domain.ImageFileInfo {
 	return domain.ImageFileInfo{Type: t, Mode: h.Mode & 0o7777, UID: h.Uid, GID: h.Gid, Linkname: h.Linkname}
 }
 
-// layerEntry 把 tar 条目转为检查用的形式（还原 whiteout）。
 func layerEntry(h *tar.Header) (domain.ImageLayerEntry, bool) {
 	p := domain.CleanImagePath(h.Name)
 	if p == "" {
@@ -116,7 +106,6 @@ func layerEntry(h *tar.Header) (domain.ImageLayerEntry, bool) {
 	return domain.ImageLayerEntry{Path: p, Info: fileInfo(h)}, true
 }
 
-// NeedsNormalize 报告条目是否带 setuid / setgid 位或文件能力。
 func NeedsNormalize(h *tar.Header) bool {
 	if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir {
 		return false
@@ -127,7 +116,6 @@ func NeedsNormalize(h *tar.Header) bool {
 	return HasCapability(h)
 }
 
-// HasCapability 报告条目是否带 security.capability 扩展属性（文件能力）。
 func HasCapability(h *tar.Header) bool {
 	if _, ok := h.PAXRecords["SCHILY.xattr."+domain.ImageCapabilityXattr]; ok {
 		return true
@@ -136,14 +124,11 @@ func HasCapability(h *tar.Header) bool {
 	return ok
 }
 
-// CheckResult 是结构检查与规范化的结果。
 type CheckResult struct {
 	Image    v1.Image
 	Stripped []string
 }
 
-// CheckImage 对产物执行 plan 2.3 的检查（配置、受保护路径、用户条目、ld.so.preload），并规范化新增层（重写的层写在
-// workDir 中）。idx 是 BaseIndex 的结果；first 是新增层的起始下标（基础层前缀已经检查过）。第一处违规以 ImageRejected 返回。
 func CheckImage(ctx context.Context, baseImg v1.Image, idx domain.ImageBaseIndex, built v1.Image, first int, workDir string, log io.Writer) (CheckResult, error) {
 	baseCfg, err := baseImg.ConfigFile()
 	if err != nil {
@@ -260,7 +245,6 @@ func CheckImage(ctx context.Context, baseImg v1.Image, idx domain.ImageBaseIndex
 	return CheckResult{Image: img, Stripped: stripped}, nil
 }
 
-// ConfigView 取出结构检查比较的镜像配置字段。
 func ConfigView(c v1.Config) domain.ImageConfigView {
 	keys := func(m map[string]struct{}) []string {
 		out := make([]string, 0, len(m))
@@ -280,7 +264,7 @@ func ConfigView(c v1.Config) domain.ImageConfigView {
 	}
 }
 
-// rewriteLayer 重写一个新增层：去掉 setuid / setgid 位与 security.capability，其余内容不变；写成 gzip 压缩的 OCI 层。
+// 剥离新增层的 setuid/setgid 位与 security.capability，重写为 gzip OCI 层。
 func rewriteLayer(l v1.Layer, dst string) (v1.Layer, error) {
 	rc, err := l.Uncompressed()
 	if err != nil {
@@ -331,7 +315,6 @@ func rewriteLayer(l v1.Layer, dst string) (v1.Layer, error) {
 	return tarball.LayerFromFile(dst, tarball.WithMediaType(types.OCILayer))
 }
 
-// replaceLayers 返回把指定下标的层替换后的镜像：配置（入口、环境变量、历史等）不变，diff ID 与 manifest 随新层更新。
 func replaceLayers(img v1.Image, replaced map[int]v1.Layer) (v1.Image, error) {
 	cfg, err := img.ConfigFile()
 	if err != nil {

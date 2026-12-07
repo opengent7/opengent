@@ -34,7 +34,6 @@ const revision = (id: string, n: number, active?: number): RouteRevision => ({
   ...(active === undefined ? {} : { active_continuations: active }),
 });
 
-// 第 189 项：每个发布版本仍有效的 continuation 数（只有计数）；旧服务端不返回时显示占位。
 it("shows the active continuations of each revision", async () => {
   vi.spyOn(api.modelRouteGroups, "listRevisions").mockResolvedValue({
     items: [revision("mrr_2", 2, 0), revision("mrr_1", 1, 7)],
@@ -47,7 +46,6 @@ it("shows the active continuations of each revision", async () => {
   );
   expect(await screen.findByRole("columnheader", { name: "仍在继续的会话" })).toBeVisible();
   const rows = screen.getAllByRole("row").slice(1);
-  // columns: revision, members, active continuations, …
   expect(within(rows[0]!).getAllByRole("cell")[2]).toHaveTextContent(/^0$/);
   expect(within(rows[1]!).getAllByRole("cell")[2]).toHaveTextContent(/^7$/);
 });

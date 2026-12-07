@@ -1,18 +1,5 @@
 //go:build integration
 
-// 外部 connector 上的有状态 continuation 真实上游验收（plan-model-gateway-plugins §5.2、§10“三个外部插件兼容性”，arch-model-gateway
-// “有状态 continuation”，默认跳过）：CLIProxyAPI / New API / Sub2API 的上游是真实 OpenAI 兼容供应商（准备方式同各 connector 包的
-// TestReal<X>UpstreamInference；验收时每个后端配置两个渠道 / 账户指向同一供应商，经一个只记录“哪个渠道、是否带 store /
-// previous_response_id、响应 ID 的短哈希”的转发代理，以观察粘滞——代理不是本测试的一部分）。
-//
-//  1. 后端行为（直接经 connector，不经 Host）：store=true 的回复 → previous_response_id 继续（非流式、流式），记录回复 ID 的形态与
-//     继续时回答是否用到上一轮的上下文（复述要求记住的词）。只记录，不断言：后端能否保证把 continuation 发回保存回复的上游账户，
-//     由 connector manifest 的 responses.continuation 能力与兼容性记录决定（三个后端都不声明，见兼容性记录 responses_continuation_unsupported）。
-//  2. 产品行为（实例经真实控制面 + Gateway `/m/responses/v1/responses` + PostgreSQL，conversion=opengent 与 conversion=backend，成员协议
-//     Responses）：store=true 的非流式与流式回复照常返回，但不登记绑定；继续它们 400 CONTINUATION_EXPIRED、没有尝试、不调用后端；
-//     此前登记到外部连接的绑定（直接写入数据库，模拟本修复之前的绑定）继续时 400 CONTINUATION_UNSUPPORTED、没有尝试。
-//
-// 最后在 Gateway 日志与整个数据库中查找正文标记、响应 ID 原文、占位凭据与 Key：都不能出现。
 package test
 
 import (
@@ -54,20 +41,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// 外部 continuation 验收中要记住的词（与其他正文标记一起做泄露检查）。
 const (
 	realExtContWord1 = "OGREALEXTWORDOTTER"
 	realExtContWord2 = "OGREALEXTWORDHERON"
 )
 
-// realContBackend is one running external backend whose upstream is the real OpenAI-compatible provider.
 type realContBackend struct {
 	plugin, version, url, key, model string
 	conn                             modelgateway.Plugin
 }
 
-// realContBackends reads the backends the operator started (each skipped when its URL is unset); the model is the
-// backend's name for the OpenAI-compatible provider's model.
 func realContBackends(t *testing.T) []realContBackend {
 	t.Helper()
 	openaiModel := realupstreamtest.Of(t, realupstreamtest.Providers(t), "openai").Models[0]
@@ -100,7 +83,6 @@ func realContBackends(t *testing.T) []realContBackend {
 	return out
 }
 
-// realContBody is a Responses request: a new conversation (instructions) or a continuation of previous.
 func realContBody(model, input, previous string, stream bool) []byte {
 	v := map[string]any{"model": model, "store": true, "max_output_tokens": 1024, "input": input}
 	if previous == "" {
@@ -115,7 +97,6 @@ func realContBody(model, input, previous string, stream bool) []byte {
 	return b
 }
 
-// realContResponseID is a Responses reply's id (the top-level id, or response.id of the stream's terminal event).
 func realContResponseID(stream bool, raw string) string {
 	if !stream {
 		var v struct {
@@ -143,7 +124,6 @@ func realContResponseID(stream bool, raw string) string {
 	return id
 }
 
-// idKind describes a response id without revealing it: its prefix kind and length.
 func idKind(id string) string {
 	switch {
 	case id == "":
@@ -165,7 +145,6 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 	const recall = "What codeword did I ask you to remember? Reply with only the codeword."
 	var respIDs []string
 
-	// 1. the backend's own behaviour, straight through the connector
 	for _, b := range backends {
 		base, err := url.Parse(b.url)
 		if err != nil {
@@ -206,7 +185,6 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 		t.Logf("RESULT INFO %s backend-direct distinct reply ids %d of 3", b.plugin, len(distinct))
 	}
 
-	// 2. the product: through the real control plane, Gateway and PostgreSQL
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
@@ -244,7 +222,6 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 		r = c.do(http.MethodPost, "/model-route-groups/"+group+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h)
 		expect(t, r, http.StatusOK, "")
 		conns[b.plugin] = conn{provider: id, slug: slug, group: group, revision: r.body["revision"].(map[string]any)["id"].(string)}
-		// the API checks the address (no private ones); the connection then points at the running backend
 		exec(`UPDATE model_gateway_providers SET inference_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, b.url, id)
 	}
 
@@ -363,7 +340,6 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 				exec(`UPDATE model_gateway_providers SET inference_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, b.url, cn.provider)
 			}
 			step := b.plugin + " conversion=" + conv
-			// new stored replies: answered, not bound
 			var replies []string
 			for i, stream := range []bool{false, true} {
 				word := []string{realExtContWord1, realExtContWord2}[i]
@@ -380,7 +356,6 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 				t.Logf("RESULT %s %s new store=true stream=%v status=%d reply_id=%s ledger=%s attempts=%d bound=%v", verdict(ok), step, stream, s,
 					idKind(id), l.status, l.attempts, bound(id))
 			}
-			// continuing them: nothing was bound, so CONTINUATION_EXPIRED without an attempt
 			for i, stream := range []bool{false, true} {
 				if replies[i] == "" {
 					continue
@@ -393,7 +368,6 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 				}
 				t.Logf("RESULT %s %s previous_response_id stream=%v status=%d ledger=%s/%s attempts=%d", verdict(ok), step, stream, s, l.status, l.errClass, l.attempts)
 			}
-			// a binding to the external connection recorded before this fix: CONTINUATION_UNSUPPORTED, never sent to the backend
 			if replies[0] == "" {
 				continue
 			}
@@ -416,12 +390,11 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 				t.Errorf("%s stale binding: status %d ledger %+v: %s", step, s, l, tailOf(raw, 300))
 			}
 			t.Logf("RESULT %s %s stale-binding previous_response_id status=%d ledger=%s/%s attempts=%d", verdict(ok), step, s, l.status, l.errClass, l.attempts)
-			// (CLIProxyAPI may answer two requests with the same chat completion id: drop the seeded binding)
+			// CLIProxyAPI may reuse the same chat completion ID across requests; drop the seeded binding.
 			exec(`DELETE FROM model_continuation_bindings WHERE tenant_id = $1 AND response_hash = $2`, w.tenantA, domain.ContinuationHash(replies[0]))
 		}
 	}
 
-	// no content marker, response id, placeholder or key in the gateway logs or anywhere in the database
 	var dump strings.Builder
 	var tables []string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -438,7 +411,6 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 	for _, tbl := range tables {
 		_ = db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			var s string
-			// table names come from information_schema, not from input
 			if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(t::text, E'\n'), '') FROM `+pgx.Identifier{tbl}.Sanitize()+` t`).Scan(&s); err != nil {
 				return err
 			}

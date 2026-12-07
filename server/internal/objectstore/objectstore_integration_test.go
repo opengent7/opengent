@@ -18,11 +18,9 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// localS3Image 是本地测试用的 S3 兼容服务：PGSTY Silo（MinIO 社区分支，上游已停止发布社区镜像）。可用
-// OPENGENT_TEST_OBJECTSTORE_IMAGE 换成其他接受 MINIO_ROOT_USER / MINIO_ROOT_PASSWORD 的兼容镜像。
+// PGSTY Silo（MinIO 社区停更后的替代镜像），可用 OPENGENT_TEST_OBJECTSTORE_IMAGE 覆盖。
 const localS3Image = "docker.io/pgsty/silo:RELEASE.2026-10-15T00-00-00Z@sha256:aaac6bce13eb99316b3c88bd20143fc3c38ab607585256a411a095c44ee57f62"
 
-// TestLocalS3Server 对本地 S3 兼容服务运行兼容用例。
 func TestLocalS3Server(t *testing.T) {
 	ctx := context.Background()
 	image := os.Getenv("OPENGENT_TEST_OBJECTSTORE_IMAGE")
@@ -59,7 +57,6 @@ func TestLocalS3Server(t *testing.T) {
 	}
 	compatibility(t, s)
 
-	// Gateway 以 http.ServeContent 提供桌面端更新源（M2 S5），依赖读取结果可以 Seek 以支持 Range。
 	key, _ := PlatformScope().Key("downloads", "desktop", "stable", "OpenGent-1.2.3.dmg")
 	if _, err := s.Put(ctx, PlatformScope(), key, strings.NewReader("0123456789"), 10, "application/octet-stream"); err != nil {
 		t.Fatal(err)
@@ -82,9 +79,7 @@ func TestLocalS3Server(t *testing.T) {
 	}
 }
 
-// TestS3CompatibleService 对真实的 S3 兼容服务（例如阿里云 OSS 的 S3 兼容模式）运行同一套用例：设置
-// OPENGENT_TEST_S3_ENDPOINT / _BUCKET / _ACCESS_KEY / _SECRET_KEY（可选 _REGION、_ADDRESSING）时运行。桶须预先存在；
-// 用例只在一个随机租户前缀下读写并清理。
+// 设置 OPENGENT_TEST_S3_{ENDPOINT,BUCKET,ACCESS_KEY,SECRET_KEY}（可选 _REGION/_ADDRESSING）时针对真实 S3 运行。
 func TestS3CompatibleService(t *testing.T) {
 	endpoint := os.Getenv("OPENGENT_TEST_S3_ENDPOINT")
 	if endpoint == "" {

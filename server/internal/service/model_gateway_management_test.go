@@ -20,7 +20,6 @@ import (
 
 type fakeManager struct{ calls int }
 
-// ManageModelConnection records whether access checks allowed a Gateway call.
 func (f *fakeManager) ManageModelConnection(context.Context, gateway.ManagementRequest) (gateway.ManagementResult, error) {
 	f.calls++
 	return gateway.ManagementResult{OK: true}, nil
@@ -31,7 +30,6 @@ type managementProbeContextStore struct {
 	hasDeadline bool
 }
 
-// WithScope simulates a missing probe credential while respecting cancellation.
 func (s *managementProbeContextStore) WithScope(ctx context.Context, _ store.Scope, _ func(*sqlc.Queries) error) error {
 	_, s.hasDeadline = ctx.Deadline()
 	if err := ctx.Err(); err != nil {
@@ -65,8 +63,6 @@ func TestModelGatewayManagementProbeCancellation(t *testing.T) {
 	}
 }
 
-// TestModelGatewayExternalReadAccess 覆盖后端上报读取的服务层前置：只有租户管理员（成员 403、非成员 404，不查库、不调用 Gateway）；
-// 连接不在当前租户为 404 且不调用 Gateway；用量的日期范围不合法为 INVALID_ARGUMENT（不查库）。能力计算与审计由集成测试覆盖。
 func TestModelGatewayExternalReadAccess(t *testing.T) {
 	today := time.Now().UTC()
 	future := today.AddDate(0, 0, 1)
@@ -127,7 +123,6 @@ func TestModelGatewayExternalReadAccess(t *testing.T) {
 	}
 }
 
-// TestExternalReadParams：审计参数只有能力、结果分类、版本是否不同与数量，不含读取到的数字、模型名与版本号。
 func TestExternalReadParams(t *testing.T) {
 	usage := &modelgateway.BackendUsage{
 		ReportMeta: modelgateway.ReportMeta{BackendVersion: "0.2.99", Warnings: []string{modelgateway.WarningVersionMismatch}},
@@ -148,7 +143,6 @@ func TestExternalReadParams(t *testing.T) {
 	if p["error_class"] != "management_forbidden" || p["ok"] != false {
 		t.Fatalf("params %v", p)
 	}
-	// self-tier reads: request IDs, group and model names, the wallet figures never reach the audit
 	usage.Requests = []modelgateway.UsageRequest{{RequestID: "SECRET-REQ", Model: "SECRET-MODEL", Quota: "77.7"}}
 	routes := &modelgateway.BackendRoutes{Groups: []modelgateway.RouteGroup{{Name: "SECRET-GROUP", Ratio: "1.5"}}, Models: []string{"SECRET-MODEL"}}
 	quota := &modelgateway.BackendQuota{Scope: "balance", Remaining: "123.45"}

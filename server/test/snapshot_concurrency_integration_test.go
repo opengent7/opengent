@@ -182,7 +182,6 @@ func TestSnapshotPackGCClaimsBeforeObjectDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A previous-version insert must also be rejected by the database, even without the new SQL predicate.
 	err = db.WithScopeTx(ctx, store.Scope{TenantID: tenant}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "INSERT INTO snapshot_pack_refs (tenant_id,snapshot_id,pack_id) VALUES ($1,$2,$3)", tenant, snapB, pack)
 		return err
@@ -273,7 +272,6 @@ func TestArchiveSweepPreservesConcurrentRestoreSnapshot(t *testing.T) {
 		r := c.do(http.MethodPost, "/instances/"+inst+":restore", nil, bearer(w.memberA), tenantHeader(w.slugA))
 		expect(t, r, http.StatusAccepted, "")
 		opID = opOf(r)["id"].(string)
-		// Complete the restore before the sweep continues. The active-operation deletion guard must not mask a stale purge decision.
 		if err := db.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error {
 			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{TenantID: w.tenantA, ID: inst, State: "running"}); err != nil {
 				return err
@@ -350,7 +348,6 @@ func TestSnapshotCaptureProtectsPreviousSnapshot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// The baseline is not recorded on the operation and the new snapshot has no pack references yet.
 			remove := func() response {
 				return c.do(http.MethodDelete, "/instances/"+inst+"/snapshots/"+baseline, nil, bearer(w.memberA), tenantHeader(w.slugA))
 			}
@@ -418,7 +415,6 @@ func TestSnapshotRestoreMissingSourceFailsClosed(t *testing.T) {
 	}
 }
 
-// A reference inserted by an older controller holds only the trigger's pack lock. GC must wait and then query with a fresh snapshot.
 func TestSnapshotPackGCWaitsForLegacyReference(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)

@@ -18,15 +18,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// MCPServerTester 经 Gateway mTLS 内部端点测试远程 MCP Server 连通性（*gateway.ConnectionTestClient 满足）。
 type MCPServerTester interface {
 	TestMCPServer(ctx context.Context, tenantID, mcpServerID string) (gateway.MCPProbeResult, error)
 }
 
-// SetMCPTester 注入远程 MCP 连通性测试客户端（应用组装时调用）。
 func (s *CapabilityService) SetMCPTester(t MCPServerTester) { s.mcpTester = t }
 
-// MCPProxyRequestQuery 是查询远程 MCP Gateway 代理元数据审计记录的筛选与分页参数。
 type MCPProxyRequestQuery struct {
 	MCPServerID string
 	ProjectID   string
@@ -35,7 +32,6 @@ type MCPProxyRequestQuery struct {
 	PageToken   string
 }
 
-// MCPProxyRequestView 是一条远程 MCP Gateway 代理请求的元数据审计视图。
 type MCPProxyRequestView struct {
 	ID            string
 	ProjectID     string
@@ -54,14 +50,11 @@ type MCPProxyRequestView struct {
 	OccurredAt    time.Time
 }
 
-// MCPProxyRequestPage 是远程 MCP 代理请求审计记录的分页结果。
 type MCPProxyRequestPage struct {
 	Items         []MCPProxyRequestView
 	NextPageToken string
 }
 
-// TestMcpServer 经 Gateway mTLS 内部端点测试远程 MCP Server 的连通性（D-126）：
-// 能维护该条目的人可以调用，仅支持 kind=remote；写审计 testMcpServer。
 func (s *CapabilityService) TestMcpServer(ctx context.Context, id string) (gateway.MCPProbeResult, error) {
 	var tenantID string
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -108,8 +101,6 @@ func (s *CapabilityService) TestMcpServer(ctx context.Context, id string) (gatew
 	return res, nil
 }
 
-// ListMcpServerRequests 返回单个 MCP Server 的 Gateway 代理请求元数据审计列表（D-126）：
-// 租户管理员与审计员可查看本租户任意 MCP Server 的代理审计；项目管理员可查看所属项目的项目自用 MCP 代理审计。
 func (s *CapabilityService) ListMcpServerRequests(ctx context.Context, mcpID string, query MCPProxyRequestQuery) (MCPProxyRequestPage, error) {
 	var out MCPProxyRequestPage
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -134,7 +125,7 @@ func (s *CapabilityService) ListMcpServerRequests(ctx context.Context, mcpID str
 			if r.Scope != "project" || a.roles[r.ProjectID] != authz.ProjectAdmin {
 				return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": "mcp_proxy.read_requests"})
 			}
-			// 项目管理员只能查看所属项目实例产生的请求，禁止看到其他项目发来的拒绝记录（防止泄露其他项目的实例/用户 ID）。
+			// 项目管理员仅看本项目实例请求，防泄露其他项目的实例/用户 ID。
 			projectFilter = r.ProjectID
 		}
 		out, err = queryMcpProxyRequests(ctx, q, a.tenantID, r.ID, projectFilter, query)
@@ -155,7 +146,6 @@ func (s *CapabilityService) ListMcpServerRequests(ctx context.Context, mcpID str
 	return out, nil
 }
 
-// ListMcpProxyRequests 返回租户范围的远程 MCP Gateway 代理请求元数据审计列表（租户管理员与审计员，D-126）。
 func (s *CapabilityService) ListMcpProxyRequests(ctx context.Context, query MCPProxyRequestQuery) (MCPProxyRequestPage, error) {
 	var out MCPProxyRequestPage
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -184,7 +174,7 @@ func (s *CapabilityService) ListMcpProxyRequests(ctx context.Context, query MCPP
 func mcpProxyQueryAuditParams(query MCPProxyRequestQuery, projectID string) map[string]any {
 	params := map[string]any{}
 	if query.MCPServerID != "" {
-		// 仅记录通过类型化 ULID 校验的资源 ID；避免把搜索框中任意文本、URL 或误粘贴的令牌写入只追加审计日志（D-126）。
+		// 仅记录通过 ULID 校验的资源 ID，避免把搜索框任意文本或误粘贴令牌写入只追加审计日志。
 		if ids.Valid(ids.MCPServer, query.MCPServerID) {
 			params["mcp_server_id"] = query.MCPServerID
 		} else {

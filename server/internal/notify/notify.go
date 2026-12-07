@@ -8,10 +8,8 @@ import (
 	"time"
 )
 
-// ErrMailDisabled 表示未配置 SMTP。
 var ErrMailDisabled = errors.New("mail is not configured")
 
-// Notifier 渲染本地化文案并发送邮件。未配置 SMTP 时邮件不发送，调用方据此告知用户（例如 email_sent=false）。
 type Notifier struct {
 	mailer    Mailer
 	tr        translator
@@ -22,15 +20,12 @@ type translator interface {
 	T(id string, data map[string]any, prefs ...string) (string, bool)
 }
 
-// New 创建 Notifier。mailer 为 nil 表示未配置邮件；publicURL 是用户访问平台的地址，用于生成链接。
 func New(mailer Mailer, tr translator, publicURL string) *Notifier {
 	return &Notifier{mailer: mailer, tr: tr, publicURL: publicURL}
 }
 
-// MailEnabled 报告是否配置了 SMTP。依赖邮件才能完成的流程据此在写入状态前拒绝。
 func (n *Notifier) MailEnabled() bool { return n != nil && n.mailer != nil }
 
-// Invitation 是邀请邮件的内容。
 type Invitation struct {
 	To          string
 	Locale      string
@@ -42,8 +37,7 @@ type Invitation struct {
 	Timezone    string
 }
 
-// SendInvitation 发送邀请邮件。链接指向 Web 端的接受页面，令牌放在 URL 片段（#）中：
-// 片段不会发送给服务器，也就不会出现在访问日志与 Referer 中；页面读取后经请求体调用接受接口。
+// 令牌置于 URL 片段（#）中，避免进入服务端访问日志与 Referer。
 func (n *Notifier) SendInvitation(ctx context.Context, inv Invitation) error {
 	link := n.link("/admin/invite", url.Values{}) + "#token=" + url.QueryEscape(inv.Token)
 	data := map[string]any{
@@ -53,7 +47,6 @@ func (n *Notifier) SendInvitation(ctx context.Context, inv Invitation) error {
 	return n.send(ctx, inv.To, inv.Locale, "mail.invitation", data)
 }
 
-// Joined 是"已加入租户"通知的内容。
 type Joined struct {
 	To          string
 	Locale      string
@@ -62,7 +55,6 @@ type Joined struct {
 	Role        string
 }
 
-// JoinedText 返回站内通知的标题与正文（按接收人语言渲染）。
 func (n *Notifier) JoinedText(j Joined) (title, body string, err error) {
 	data := n.joinedData(j)
 	var ok bool
@@ -75,7 +67,6 @@ func (n *Notifier) JoinedText(j Joined) (title, body string, err error) {
 	return title, body, nil
 }
 
-// SendJoined 发送"已加入租户"邮件。
 func (n *Notifier) SendJoined(ctx context.Context, j Joined) error {
 	return n.send(ctx, j.To, j.Locale, "mail.joined", n.joinedData(j))
 }
@@ -128,7 +119,6 @@ func formatTime(t time.Time, tz string) string {
 	return t.In(loc).Format("2006-01-02 15:04 MST")
 }
 
-// Render 渲染站内通知 notification.{key} 的标题与正文（按接收人语言）。
 func (n *Notifier) Render(key, locale string, data map[string]any) (title, body string, err error) {
 	var ok bool
 	if title, ok = n.tr.T("notification."+key+".title", data, locale); !ok {
@@ -140,15 +130,13 @@ func (n *Notifier) Render(key, locale string, data map[string]any) (title, body 
 	return title, body, nil
 }
 
-// SendTemplate 发送邮件模板 mail.{key}（未配置 SMTP 时返回 ErrMailDisabled）。
 func (n *Notifier) SendTemplate(ctx context.Context, to, locale, key string, data map[string]any) error {
 	return n.send(ctx, to, locale, "mail."+key, data)
 }
 
-// Link 返回平台内页面的地址。
 func (n *Notifier) Link(path string) string { return n.link(path, nil) }
 
-// SendSSOVerification 验证邮箱所有权，防止租户 IdP 抢占其他人的平台身份。
+// 验证邮箱所有权，防租户 IdP 抢占他人平台身份。
 func (n *Notifier) SendSSOVerification(ctx context.Context, to, locale, tenantName, token string) error {
 	return n.send(ctx, to, locale, "mail.sso_verification", map[string]any{
 		"TenantName": tenantName, "VerifyURL": n.link("/admin/sso/verify", url.Values{}) + "#token=" + url.QueryEscape(token),

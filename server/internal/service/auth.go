@@ -1,4 +1,3 @@
-// Package service 编排用例并负责事务边界（AGENTS.md §3.2），按领域分文件。
 package service
 
 import (
@@ -26,37 +25,27 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// Store 是 service 层需要的事务能力（*store.Store 满足该接口）。
 type Store interface {
-	// WithTx 在事务中执行 fn，返回错误时回滚。
 	WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error
-	// WithScope 在事务中设置租户或平台 RLS 作用域后执行 fn。
 	WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error
-	// WithScopeTx 同 WithScope，同时提供事务本身，用于在同一事务中写入任务队列。
 	WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error
-	// Queries 返回不绑定事务的查询入口，租户查询须改用 WithScope。
+	// 不绑定事务的查询入口；租户查询须用 WithScope 以启用 RLS。
 	Queries() *sqlc.Queries
 }
 
-// Limiter 是按键限流器（ratelimit.Memory 满足该接口）。
 type Limiter interface {
-	// Allow 消耗 key 对应的配额；拒绝时返回建议等待时间。
 	Allow(key string) (bool, time.Duration)
 }
 
-// AuthConfig 是认证策略参数（需求文档 §6.2）。
 type AuthConfig struct {
-	RefreshTokenTTL time.Duration
-	// LockoutThreshold 次连续密码错误后锁定账号 LockoutDuration。
+	RefreshTokenTTL  time.Duration
 	LockoutThreshold int
 	LockoutDuration  time.Duration
-	// RefreshReuseGrace 内重放已轮换的 Refresh Token 视为并发刷新，不吊销整次登录。
-	RefreshReuseGrace time.Duration
-	// NativeRedirectURIs 是桌面端登录允许跳回的地址（auth.native_redirect_uris）。
+	// 此宽限期内重放已轮换的 Refresh Token 视为并发刷新，不吊销会话族。
+	RefreshReuseGrace  time.Duration
 	NativeRedirectURIs []string
 }
 
-// AuthService 实现登录、刷新、登出、Access Token 校验与密码修改。
 type AuthService struct {
 	store   Store
 	hasher  *auth.Hasher
@@ -67,14 +56,12 @@ type AuthService struct {
 	cfg     AuthConfig
 }
 
-// NewAuthService 创建 AuthService。limiter 用于按来源 IP 限制登录请求速率。
 func NewAuthService(s Store, h *auth.Hasher, signer *auth.TokenSigner, limiter Limiter,
 	rec *audit.Recorder, c clock.Clock, cfg AuthConfig,
 ) *AuthService {
 	return &AuthService{store: s, hasher: h, signer: signer, limiter: limiter, audit: rec, clock: c, cfg: cfg}
 }
 
-// Tokens 是登录或刷新的结果。
 type Tokens struct {
 	AccessToken        string
 	AccessExpiresAt    time.Time
@@ -83,7 +70,6 @@ type Tokens struct {
 	MustChangePassword bool
 }
 
-// LoginInput 是登录参数。
 type LoginInput struct {
 	Email    string
 	Password string
@@ -98,7 +84,7 @@ var (
 
 const actionLogin = "login"
 
-// Login 以邮箱与密码登录。密码校验在事务之外执行，避免 Argon2 计算期间占用连接与行锁。
+// 密码校验在事务外执行，避免 Argon2 计算期间占用连接与行锁。
 func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error) {
 	if ok, retry := s.limiter.Allow("login:ip:" + clientinfo.From(ctx).IP); !ok {
 		return nil, rateLimited(retry)
@@ -114,8 +100,7 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 	if d := domain.LockedFor(timePtr(user.LockedUntil), now); d > 0 {
 		return nil, s.loginFailed(ctx, user.ID, email, "locked", accountLocked(d))
 	}
-	// Domain routing is already public. Return the same SSO requirement for an
-	// unknown email so this pre-password check does not disclose account existence.
+	// Return the same SSO requirement for unknown emails to avoid pre-password account enumeration.
 	if unknownUser || !user.IsSuperAdmin {
 		route, routeErr := lookupSSORoute(ctx, s.store, email, true)
 		if routeErr != nil && !errors.Is(routeErr, pgx.ErrNoRows) {
@@ -131,7 +116,6 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 		return nil, s.loginFailed(ctx, "", email, "unknown_user", errInvalidCredentials)
 	}
 	if !user.PasswordHash.Valid {
-		// 只通过 SSO 登录的账号没有本地密码。
 		s.hasher.VerifyDummy(in.Password)
 		return nil, s.loginFailed(ctx, user.ID, email, "no_local_password", errInvalidCredentials)
 	}
@@ -149,8 +133,6 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 	return s.StartSession(ctx, user, in.Device, actionLogin, nil)
 }
 
-// StartSession 为已通过认证的用户开始一次登录：清除失败计数、写入登录会话并签发令牌，审计动作为 action。
-// 密码登录与 SSO 登录共用。
 func (s *AuthService) StartSession(ctx context.Context, user sqlc.User, device, action string, params map[string]any) (*Tokens, error) {
 	var tokens *Tokens
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
@@ -189,7 +171,6 @@ func (s *AuthService) startSessionWithQueries(
 	})
 }
 
-// recordBadPassword 记录一次密码错误，达到阈值时锁定账号；刚好触发锁定时返回 ACCOUNT_LOCKED。
 func (s *AuthService) recordBadPassword(ctx context.Context, userID, email, action string) error {
 	now := s.clock.Now()
 	var lockedFor time.Duration
@@ -220,7 +201,7 @@ func (s *AuthService) recordBadPassword(ctx context.Context, userID, email, acti
 	return errInvalidCredentials
 }
 
-// loginFailed 写入登录失败审计并返回 result。审计写入失败时返回该错误，避免静默丢失审计。
+// 审计写入失败时直接返回错误，避免静默丢失登录失败审计。
 func (s *AuthService) loginFailed(ctx context.Context, userID, email, reason string, result error) error {
 	actorID := userID
 	if actorID == "" {
@@ -239,7 +220,6 @@ func (s *AuthService) loginFailed(ctx context.Context, userID, email, reason str
 	return result
 }
 
-// createSession 写入一行登录会话并签发令牌。familyID 为该次登录的会话 ID（首行 id）。
 func (s *AuthService) createSession(ctx context.Context, q *sqlc.Queries, user sqlc.User,
 	id, familyID, rotatedFrom, device string,
 ) (*Tokens, error) {
@@ -267,7 +247,6 @@ func (s *AuthService) createSession(ctx context.Context, q *sqlc.Queries, user s
 	}, nil
 }
 
-// Refresh 用 Refresh Token 换取新令牌并轮换 Refresh Token。
 func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens, error) {
 	if refreshToken == "" {
 		return nil, errInvalidSession
@@ -286,7 +265,7 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens
 	now := s.clock.Now()
 	var (
 		tokens *Tokens
-		// result 是要返回给调用方的业务错误。拒绝刷新时仍需提交吊销与审计，因此不能让事务回滚。
+		// 拒绝刷新时须提交吊销与审计，故暂存业务错误、不让事务回滚。
 		result error
 	)
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
@@ -313,8 +292,7 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens
 				return err
 			}
 			if n == 0 {
-				// 整个会话族已经被吊销（例如登出或此前已处理过重放），本次请求只记一次普通拒绝，
-				// 不重复生成 refreshTokenReuse 事件。
+				// 会话族已吊销时仅记普通拒绝，避免重复触发 refreshTokenReuse 告警。
 				return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "revoked")
 			}
 			return s.audit.Record(ctx, q, audit.Entry{
@@ -361,8 +339,7 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens
 	return tokens, nil
 }
 
-// allowAnonymousRefreshFailure 按来源 IP 限制无法归属到会话的刷新失败。它们只能记为匿名审计，
-// 不限流时任何人都能用伪造令牌无限写入 audit_logs；正常客户端持有有效令牌，不会消耗该额度。
+// 按来源 IP 限流无主刷新失败，防止伪造令牌无限刷写 audit_logs。
 func (s *AuthService) allowAnonymousRefreshFailure(ctx context.Context) error {
 	if ok, retry := s.limiter.Allow("refresh:invalid:ip:" + clientinfo.From(ctx).IP); !ok {
 		return rateLimited(retry)
@@ -386,7 +363,6 @@ func (s *AuthService) recordRefreshFailure(
 	})
 }
 
-// Logout 吊销 Refresh Token 所属的整次登录。令牌无效时视为已登出。
 func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 	if !auth.LooksLikeRefreshToken(refreshToken) {
 		return nil
@@ -416,8 +392,7 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 	return nil
 }
 
-// Authenticate 校验 Access Token，并确认登录会话未被吊销、用户未被停用。
-// 每次请求查一次库，使登出、注销设备与停用账号立即生效。
+// 每次请求实时查库校验会话与账号状态，确保登出与停用立即生效。
 func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (auth.Identity, error) {
 	if strings.HasPrefix(accessToken, APITokenPrefix) || strings.HasPrefix(accessToken, ServiceAccountKeyPrefix) {
 		return s.authenticateAPIToken(ctx, accessToken)
@@ -444,12 +419,11 @@ func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (aut
 	}, nil
 }
 
-// ChangePassword 修改当前用户密码，清除"需要修改初始密码"标记，并吊销其他登录会话。
 func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, current, next string) error {
 	if err := domain.ValidateNewPassword(next, current); err != nil {
 		return weakPassword(err)
 	}
-	// 按用户限流并在锁定期间拒绝：每次校验都是一次 Argon2 计算，持有被盗 Access Token 的人不能借此消耗资源或猜测密码。
+	// 按用户限流并在锁定期间拒绝，防止被盗 Access Token 借 Argon2 耗尽资源或暴力猜密。
 	if ok, retry := s.limiter.Allow("change-password:user:" + id.UserID); !ok {
 		return rateLimited(retry)
 	}
@@ -496,7 +470,6 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 	return nil
 }
 
-// Session 是一次登录（会话族）在设备列表中的展示信息。
 type Session struct {
 	ID         string
 	Device     string
@@ -508,7 +481,6 @@ type Session struct {
 	Current    bool
 }
 
-// ListSessions 返回当前用户的有效登录会话。
 func (s *AuthService) ListSessions(ctx context.Context, id auth.Identity) ([]Session, error) {
 	rows, err := s.store.Queries().ListActiveAuthSessions(ctx, sqlc.ListActiveAuthSessionsParams{
 		UserID: id.UserID, Now: ts(s.clock.Now()),
@@ -527,7 +499,6 @@ func (s *AuthService) ListSessions(ctx context.Context, id auth.Identity) ([]Ses
 	return out, nil
 }
 
-// RevokeSession 注销当前用户的一次登录；不属于该用户的会话返回 NOT_FOUND。
 func (s *AuthService) RevokeSession(ctx context.Context, id auth.Identity, sessionID string) error {
 	var found bool
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
@@ -549,25 +520,20 @@ func (s *AuthService) RevokeSession(ctx context.Context, id auth.Identity, sessi
 	return nil
 }
 
-// BootstrapInput 是首次启动创建超级管理员的参数。Password 为空时生成随机初始密码。
 type BootstrapInput struct {
 	Email    string
 	Name     string
 	Password string
-	// DeliverPassword 在事务提交前交付生成的初始密码（如写入 0600 文件）；返回错误时回滚，
-	// 避免出现无人知道密码的超级管理员。为 nil 时由调用方通过 BootstrapResult 自行处理。
+	// 事务提交前交付初始密码；返回错误时回滚，防止产生无人知晓密码的超管。
 	DeliverPassword func(password string) error
 }
 
-// BootstrapResult 是首次启动的结果。GeneratedPassword 只在本次生成了初始密码时非空。
 type BootstrapResult struct {
 	Created           bool
 	UserID            string
 	GeneratedPassword string
 }
 
-// EnsureSuperAdmin 在没有任何超级管理员时创建一个（需求文档 §14：首次启动创建超级管理员）。
-// 生成的初始密码要求首次登录后修改。多副本同时启动时由咨询锁保证只创建一次。
 func (s *AuthService) EnsureSuperAdmin(ctx context.Context, in BootstrapInput) (BootstrapResult, error) {
 	var res BootstrapResult
 	password, generated := in.Password, false
@@ -624,7 +590,6 @@ func (s *AuthService) EnsureSuperAdmin(ctx context.Context, in BootstrapInput) (
 	return res, nil
 }
 
-// randomPassword 生成 24 位初始密码，字符集去掉了容易混淆的字符。
 func randomPassword() (string, error) {
 	return randomPasswordFrom(rand.Reader)
 }

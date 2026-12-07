@@ -10,23 +10,19 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// EgressBlockRetention 是拦截记录的保留期（需求文档 §8.6.7）。
 const EgressBlockRetention = 7 * 24 * time.Hour
 
-// EgressBlockFilter 是拦截记录的筛选条件；零值表示不过滤。
 type EgressBlockFilter struct {
 	InstanceID   string
 	Host         string
 	Since, Until time.Time
 }
 
-// EgressBlockPage 是一页拦截记录（按最近一次出现倒序）。
 type EgressBlockPage struct {
 	Items         []EgressBlockView
 	NextPageToken string
 }
 
-// ListBlocks 返回拦截记录：租户管理员看本租户全部；其他成员看自己的实例，项目管理员另看所管理项目中的实例。
 func (s *EgressService) ListBlocks(ctx context.Context, f EgressBlockFilter, pageSize int, pageToken string) (*EgressBlockPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -75,7 +71,6 @@ func (s *EgressService) ListBlocks(ctx context.Context, f EgressBlockFilter, pag
 	return page, nil
 }
 
-// PruneEgressBlocks 删除超过保留期的拦截记录（系统维护，平台作用域）。
 func PruneEgressBlocks(ctx context.Context, s Store, now time.Time) (int64, error) {
 	var n int64
 	err := s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {

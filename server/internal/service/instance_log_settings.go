@@ -10,7 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// instanceLogSettings 读取平台的实例日志设置（platform_settings 没有租户 RLS，任何作用域都能读取）。
 func instanceLogSettings(ctx context.Context, q *sqlc.Queries) (domain.InstanceLogSettings, error) {
 	ps, err := q.GetPlatformSettings(ctx)
 	if err != nil {
@@ -19,7 +18,6 @@ func instanceLogSettings(ctx context.Context, q *sqlc.Queries) (domain.InstanceL
 	return domain.ParseInstanceLogSettings(ps.InstanceLogs)
 }
 
-// GetInstanceLogSettings 返回实例日志设置（超级管理员，第 228 项）。
 func (s *PlatformService) GetInstanceLogSettings(ctx context.Context) (domain.InstanceLogSettings, error) {
 	var out domain.InstanceLogSettings
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
@@ -33,7 +31,6 @@ func (s *PlatformService) GetInstanceLogSettings(ctx context.Context) (domain.In
 	return out, nil
 }
 
-// UpdateInstanceLogSettings 整体替换实例日志设置（超级管理员），写审计；下一次读取实例日志即生效。
 func (s *PlatformService) UpdateInstanceLogSettings(ctx context.Context, in domain.InstanceLogSettings) (domain.InstanceLogSettings, error) {
 	var out domain.InstanceLogSettings
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {

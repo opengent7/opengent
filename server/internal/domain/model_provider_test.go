@@ -25,7 +25,6 @@ func TestNormalizeBaseURL(t *testing.T) {
 	}
 }
 
-// 红线地址（AGENTS.md §3.6）：云元数据与链路本地地址的各种写法都拒绝，错误可判定为 egress.ErrForbiddenDestination；回环与内网照常允许。
 func TestNormalizeBaseURLForbidden(t *testing.T) {
 	for _, bad := range []string{
 		"http://169.254.169.254/latest/meta-data",

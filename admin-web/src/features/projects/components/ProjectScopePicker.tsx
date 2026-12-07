@@ -11,14 +11,12 @@ import { tenantProjectsQuery } from "~/features/tenants/api";
 
 type ProjectScopePickerProps = {
   tenant: string;
-  /** 空数组表示全部项目。 */
   value: string[];
   onChange: (ids: string[]) => void;
   idPrefix: string;
   label: string;
 };
 
-/** "全部项目 / 指定项目"选择（规格、模型供应商、租户级密钥的可用项目）。 */
 export function ProjectScopePicker({
   tenant,
   value,

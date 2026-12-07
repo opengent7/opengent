@@ -3,7 +3,6 @@ import { expect, test } from "@playwright/test";
 import { mockApi } from "./mockApi";
 import { mockSandboxSwitches } from "./mockSandboxSwitches";
 
-// 沙箱实例的管理开关（D-084，确认事项 106、117、137、145）。
 test.describe("sandbox instance switches", () => {
   test("super admin configures forced-restart notifications", async ({ page }) => {
     await mockApi(page, { persona: "superAdmin" });

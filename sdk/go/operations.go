@@ -11,14 +11,11 @@ import (
 
 // WaitOptions 是 WaitForOperation 的参数；零值表示默认（每秒轮询，最长 10 分钟）。
 type WaitOptions struct {
-	// Interval 是轮询间隔，非正数取 1 秒。
 	Interval time.Duration
-	// Timeout 是整个等待过程的时限，非正数取 10 分钟。
-	Timeout time.Duration
+	Timeout  time.Duration
 }
 
-// WaitForOperation 轮询异步操作直到完成：成功返回操作；失败返回 *OperationError；超时或 ctx 取消返回对应错误。
-// 只做轮询，不在 SDK 中复制状态机等业务规则。
+// WaitForOperation 轮询异步操作至终态；失败返回 *OperationError。
 func (c *Client) WaitForOperation(ctx context.Context, operationID string, o WaitOptions) (*gen.Operation, error) {
 	if o.Interval <= 0 {
 		o.Interval = time.Second
@@ -58,7 +55,7 @@ func (c *Client) WaitForOperation(ctx context.Context, operationID string, o Wai
 	}
 }
 
-// EnvironmentIDApplied 报告实例是否已由运行环境确认采用平台分配的 environment_id（要求显式返回 status == applied 且 pending == false，兼容省略新字段的旧服务端响应）。
+// 仅在显式返回 status==applied 且 pending==false 时为真，兼容省略新字段的旧服务端。
 func EnvironmentIDApplied(inst gen.Instance) bool {
 	return inst.EnvironmentId != nil && *inst.EnvironmentId != "" &&
 		inst.EnvironmentIdStatus != nil && *inst.EnvironmentIdStatus == gen.InstanceEnvironmentIdStatusApplied &&

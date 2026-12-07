@@ -40,14 +40,9 @@ type Snapshot = components["schemas"]["Snapshot"];
 type InstanceSnapshotsCardProps = {
   tenant: string;
   instance: Instance;
-  /** 从指定快照重建（交给实例操作的确认流程）。 */
   onRebuildFrom: (snapshot: Snapshot) => void;
 };
 
-/**
- * 实例的快照列表（需求文档 §5.3.7、§10.2.3）：类型、状态、大小，可以从可用快照重建或删除快照。格式 v2 的快照在同一实例的
- * 快照之间去重：大小是本次新增的字节，另显示引用总量（D-058）。
- */
 export function InstanceSnapshotsCard({
   tenant,
   instance,

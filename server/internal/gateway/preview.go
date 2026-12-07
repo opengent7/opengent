@@ -21,34 +21,25 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
-// 端口预览（需求文档 §7.2、§13 风险表，M6 P）：https://{port}-{instanceId}.{preview_domain}/ 转发到实例内
-// 127.0.0.1:{port}。预览使用独立域名与独立的 host-only Cookie og_pv（绑定实例、端口与登录会话），只有实例所有者
-// 可以访问；受控访问与只读分享不能打开预览。
 const (
-	// PreviewCookie 是绑定实例、端口与平台会话的预览 Cookie。
 	PreviewCookie      = "og_pv"
 	previewSessionPath = "/_og/preview-session"
 )
 
-// PreviewOptions 是端口预览代理的配置。
 type PreviewOptions struct {
-	Logger *slog.Logger
-	// PreviewDomain 是预览域名后缀（例如 preview.example.com）。
-	PreviewDomain string
-	Authorizer    Authorizer
-	Streams       StreamOpener
-	// ClientCert 是访问 Runtime Agent 转发端口的平台组件证书。
-	ClientCert tls.Certificate
-	// CookieKey 是 og_pv Cookie 的签名密钥（DerivePreviewCookieKey）。
-	CookieKey    []byte
-	PublicScheme string
-	Translator   *i18n.Translator
-	Now          func() time.Time
-	// WebSocketReauthorizeInterval 是已建立 WebSocket 的平台权限重验间隔；0 使用 30 秒（与实例代理相同）。
+	Logger                       *slog.Logger
+	PreviewDomain                string
+	Authorizer                   Authorizer
+	Streams                      StreamOpener
+	ClientCert                   tls.Certificate
+	CookieKey                    []byte
+	PublicScheme                 string
+	Translator                   *i18n.Translator
+	Now                          func() time.Time
 	WebSocketReauthorizeInterval time.Duration
 }
 
-// DerivePreviewCookieKey 从平台签名密钥种子派生 og_pv 的签名密钥（与 og_gw 分开，Cookie 不能互换使用）。
+// 与 og_gw 独立派生，防止两类 Cookie 互换使用。
 func DerivePreviewCookieKey(seed []byte) []byte {
 	h := hmac.New(sha256.New, seed)
 	_, _ = h.Write([]byte("opengent/gateway/og_pv/v1"))
@@ -66,10 +57,9 @@ type previewProxy struct {
 	o       PreviewOptions
 	proxy   *httputil.ReverseProxy
 	cookies cookieCodec
-	errs    *instanceProxy // 复用错误响应的格式与本地化
+	errs    *instanceProxy
 }
 
-// NewPreviewProxy 返回预览域名上的处理器。
 func NewPreviewProxy(o PreviewOptions) http.Handler {
 	if !strings.HasPrefix(o.PreviewDomain, ".") {
 		o.PreviewDomain = "." + o.PreviewDomain
@@ -109,7 +99,6 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 	return p
 }
 
-// target 从 Host 中取出端口与实例 ID：{port}-{instanceId}.{preview_domain}。
 func (p *previewProxy) target(host string) (int, string) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -130,7 +119,6 @@ func (p *previewProxy) target(host string) (int, string) {
 	return port, id
 }
 
-// ServeHTTP 校验实例所有者与预览端口，再转发到实例内的服务。
 func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	port, id := p.target(r.Host)
 	if id == "" {
@@ -152,7 +140,6 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if isUpgrade(r) {
-		// 与实例 WebSocket 相同：登出、移出项目或实例转移后，已建立的预览连接也要关闭。
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
@@ -161,7 +148,6 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(ctx, previewRouteKey{}, previewRoute{Route: route, port: port})))
 }
 
-// monitorWebSocket 定期重验预览连接的平台会话与实例归属，失败时取消请求上下文，ReverseProxy 随之关闭上下游连接。
 func (p *previewProxy) monitorWebSocket(ctx context.Context, cancel context.CancelFunc, route Route) {
 	ticker := time.NewTicker(p.o.WebSocketReauthorizeInterval)
 	defer ticker.Stop()
@@ -186,7 +172,7 @@ func (p *previewProxy) monitorWebSocket(ctx context.Context, cancel context.Canc
 	}
 }
 
-// owner 只放行实例所有者：受控访问与只读分享是只读的，不能打开实例内的任意服务。
+// 仅放行所有者：受控访问与只读分享禁止打开端口预览。
 func owner(route Route, err error) (Route, error) {
 	if err != nil {
 		return Route{}, err
@@ -197,9 +183,8 @@ func owner(route Route, err error) (Route, error) {
 	return route, nil
 }
 
-// authorize 接受平台请求头（Access Token）或 og_pv Cookie。og_pv 为 SameSite=Lax，但不同实例、端口的预览子域
-// 同属一个站点，Lax 挡不住另一个预览页发起的请求；因此凭 Cookie 的状态变更请求与 WebSocket 升级必须同源
-// （previewCrossOrigin），GET 等安全方法与平台请求头不受限。
+// 不同实例/端口预览子域同属一站点，SameSite=Lax 无法防跨子域 CSRF，
+// 故凭 og_pv Cookie 的状态变更与 WS 升级必须通过 previewCrossOrigin 同源校验。
 func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id string, port int, c Credentials) (Route, error) {
 	if c.AccessToken != "" {
 		return owner(p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id))
@@ -224,9 +209,7 @@ func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id stri
 	return route, nil
 }
 
-// previewCrossOrigin 判断凭 Cookie 的请求是否来自别的源：只检查状态变更方法与 WebSocket 升级。浏览器总会为这两类
-// 请求带上 Sec-Fetch-Site 或 Origin；两者都没有的是非浏览器客户端，不受 CSRF 影响，放行。Origin 只比较主机
-// （含端口），公开协议由 TLS 终止决定，Gateway 看不到。
+// 仅校验变更方法与 WS 升级；缺 Sec-Fetch-Site 与 Origin 视为非浏览器放行；Origin 仅比对主机（TLS 终止在外层）。
 func previewCrossOrigin(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -249,7 +232,6 @@ func previewCrossOrigin(r *http.Request) bool {
 	return err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host)
 }
 
-// session 处理 /_og/preview-session：以一次性票据或 Access Token 建立 og_pv Cookie，然后跳转到 return_to。
 func (p *previewProxy) session(w http.ResponseWriter, r *http.Request, id string, port int, c Credentials) {
 	var (
 		route Route
@@ -284,7 +266,7 @@ func (p *previewProxy) setCookie(w http.ResponseWriter, route Route, port int) {
 	})
 }
 
-// rewrite 转发原始路径；Host 改为 localhost:{port}，避免开发服务器（如 Vite）的主机名检查拒绝外部域名。
+// Host 改为 localhost:{port}，避免 Vite 等开发服务器拒绝外部域名。
 func (p *previewProxy) rewrite(pr *httputil.ProxyRequest) {
 	route, _ := pr.In.Context().Value(previewRouteKey{}).(previewRoute)
 	pr.SetURL(&url.URL{Scheme: "https", Host: route.InstanceID + ":" + strconv.Itoa(route.port)})
@@ -294,7 +276,7 @@ func (p *previewProxy) rewrite(pr *httputil.ProxyRequest) {
 	pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
 	pr.Out.Header.Set("X-Forwarded-Proto", p.o.PublicScheme)
 	pr.Out.Header.Del(AuthorizationHeader)
-	// 一次性票据只在 /_og/preview-session 兑换；其他路径上即使带了也不转发给实例内的服务（需求文档 §7.6）。
+	// 任意路径上携带的 og_ticket 均须剥离，不转发给实例内服务。
 	q := pr.Out.URL.Query()
 	if q.Has(TicketParam) {
 		q.Del(TicketParam)
@@ -303,8 +285,7 @@ func (p *previewProxy) rewrite(pr *httputil.ProxyRequest) {
 	stripCookie(pr.Out.Header, PreviewCookie)
 }
 
-// dial 经隧道打开到 Runtime Agent 转发端口的数据流，以 ALPN 声明预览、SNI 给出端口；旧版 Runtime Agent 不协商
-// 预览协议时拒绝，避免把预览请求送到 T3。
+// 以 ALPN 声明预览、SNI 传端口；旧版 Runtime Agent 不协商预览协议时拒绝，防误送到 T3。
 func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	route, ok := ctx.Value(previewRouteKey{}).(previewRoute)
 	if !ok {
@@ -332,7 +313,7 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 	return tc, nil
 }
 
-// stripResponseCookie 删除上游设置的同名 Cookie，避免实例内的服务伪造 og_pv。
+// 防止实例内服务覆盖伪造 og_pv Cookie。
 func stripResponseCookie(h http.Header, name string) {
 	var kept []string
 	for _, v := range h.Values("Set-Cookie") {

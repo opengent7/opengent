@@ -79,7 +79,6 @@ func TestSecretUsable(t *testing.T) {
 	}
 }
 
-// TestValidBindingEnvName 覆盖模型变量保护（M6 L）：只拒绝由平台托管的类型的模型变量。
 func TestValidBindingEnvName(t *testing.T) {
 	cases := []struct {
 		name    string

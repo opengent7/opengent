@@ -17,8 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// leavingClient disconnects once the reply written to it contains at: its request's ctx is cancelled and
-// later writes fail, as on a closed connection.
 type leavingClient struct {
 	*httptest.ResponseRecorder
 	at     string
@@ -38,9 +36,6 @@ func (c *leavingClient) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// TestConnectorClientLeavesAfterTheReplysEnd: an external connector copies streams through the native data
-// channel, so a client that leaves once response.completed reached it (the backend's [DONE] / EOF not yet
-// read) had the whole reply — succeeded, usage complete — and one that leaves before it is a client abort.
 func TestConnectorClientLeavesAfterTheReplysEnd(t *testing.T) {
 	head := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_C\",\"model\":\"m\"}}\n\n" +
 		"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"SECRET_ANSWER\"}\n\n"
@@ -61,7 +56,7 @@ func TestConnectorClientLeavesAfterTheReplysEnd(t *testing.T) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, tc.sent)
 				w.(http.Flusher).Flush()
-				select { // the backend's own [DONE] and EOF only come after the client is gone
+				select {
 				case <-r.Context().Done():
 				case <-time.After(10 * time.Second):
 				}

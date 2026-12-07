@@ -37,7 +37,6 @@ func TestNewAgentViewParsesACPSpec(t *testing.T) {
 		assert.Equal(t, []string{"--acp"}, v.ACP.Args)
 	}
 
-	// acp 列无法解析时按没有处理，不让目录接口失败。
 	acp.Acp = []byte(`{`)
 	assert.Nil(t, newAgentView(acp).ACP)
 }
@@ -129,7 +128,6 @@ func TestNewRuntimeVerificationViewParsesReport(t *testing.T) {
 	}
 	assert.NotNil(t, v.Report.StartedAt)
 
-	// 报告中没有 checks 时保持为 nil（接口输出 null）。
 	row.Report = []byte(`{}`)
 	v, err = newRuntimeVerificationView(row)
 	require.NoError(t, err)

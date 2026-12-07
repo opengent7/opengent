@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// GetMe 返回当前用户与所属租户。
 func (a *API) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeResponseObject, error) {
 	id, err := identity(ctx)
 	if err != nil {
@@ -21,7 +20,6 @@ func (a *API) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeRes
 	return gen.GetMe200JSONResponse(meDTO(me)), nil
 }
 
-// UpdateMe 修改当前用户的个人资料与偏好。
 func (a *API) UpdateMe(ctx context.Context, req gen.UpdateMeRequestObject) (gen.UpdateMeResponseObject, error) {
 	id, err := identity(ctx)
 	if err != nil {
@@ -56,7 +54,7 @@ func meDTO(me *service.Me) gen.Me {
 		LastTenantId: optString(u.LastTenantID),
 		Tenants:      make([]gen.TenantMembership, 0, len(me.Tenants)),
 	}
-	if prefs := u.Preferences; prefs != nil { // 无法解析时视为未设置
+	if prefs := u.Preferences; prefs != nil {
 		dto := gen.UserPreferences{}
 		if prefs.Theme != "" {
 			th := gen.UserPreferencesTheme(prefs.Theme)
@@ -78,7 +76,6 @@ func meDTO(me *service.Me) gen.Me {
 	return resp
 }
 
-// ChangeMyPassword 修改当前用户密码。
 func (a *API) ChangeMyPassword(ctx context.Context, req gen.ChangeMyPasswordRequestObject) (gen.ChangeMyPasswordResponseObject, error) {
 	id, err := identity(ctx)
 	if err != nil {
@@ -93,7 +90,6 @@ func (a *API) ChangeMyPassword(ctx context.Context, req gen.ChangeMyPasswordRequ
 	return gen.ChangeMyPassword204Response{}, nil
 }
 
-// ListMySessions 返回当前用户的登录设备。
 func (a *API) ListMySessions(ctx context.Context, _ gen.ListMySessionsRequestObject) (gen.ListMySessionsResponseObject, error) {
 	id, err := identity(ctx)
 	if err != nil {
@@ -113,7 +109,6 @@ func (a *API) ListMySessions(ctx context.Context, _ gen.ListMySessionsRequestObj
 	return gen.ListMySessions200JSONResponse{Items: items}, nil
 }
 
-// RevokeMySession 注销当前用户的一个登录设备。
 func (a *API) RevokeMySession(ctx context.Context, req gen.RevokeMySessionRequestObject) (gen.RevokeMySessionResponseObject, error) {
 	id, err := identity(ctx)
 	if err != nil {
@@ -137,7 +132,6 @@ func apiTokenDTO(t service.APITokenView) gen.ApiToken {
 	return out
 }
 
-// ListMyAPITokens 返回当前用户的个人 API Token。
 func (a *API) ListMyAPITokens(ctx context.Context, _ gen.ListMyAPITokensRequestObject) (gen.ListMyAPITokensResponseObject, error) {
 	id, err := identity(ctx)
 	if err != nil {
@@ -154,7 +148,6 @@ func (a *API) ListMyAPITokens(ctx context.Context, _ gen.ListMyAPITokensRequestO
 	return gen.ListMyAPITokens200JSONResponse{Items: items}, nil
 }
 
-// CreateMyAPIToken 创建个人 API Token（令牌只在响应中出现一次）。
 func (a *API) CreateMyAPIToken(ctx context.Context, req gen.CreateMyAPITokenRequestObject) (gen.CreateMyAPITokenResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -188,7 +181,6 @@ func createdAPIToken(rec service.APITokenView, token string) gen.CreatedApiToken
 	}
 }
 
-// RevokeMyAPIToken 吊销个人 API Token。
 func (a *API) RevokeMyAPIToken(ctx context.Context, req gen.RevokeMyAPITokenRequestObject) (gen.RevokeMyAPITokenResponseObject, error) {
 	id, err := identity(ctx)
 	if err != nil {

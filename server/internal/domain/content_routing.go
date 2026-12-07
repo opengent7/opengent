@@ -9,28 +9,18 @@ import (
 )
 
 const (
-	// MaxContentRoutingRules caps the number of intent routing rules per route group.
-	MaxContentRoutingRules = 32
-	// MaxRuleKeywords caps keywords per rule.
-	MaxRuleKeywords = 16
-	// MaxRuleKeywordLen caps each keyword's byte length.
-	MaxRuleKeywordLen = 64
-	// MaxRuleNameLen caps each rule's display name length in runes.
-	MaxRuleNameLen = 64
-	// DefaultDecisionTimeoutMS is the default decision-model call timeout.
+	MaxContentRoutingRules   = 32
+	MaxRuleKeywords          = 16
+	MaxRuleKeywordLen        = 64
+	MaxRuleNameLen           = 64
 	DefaultDecisionTimeoutMS = 3000
-	// MinDecisionTimeoutMS bounds the minimum decision-model call timeout in milliseconds.
-	MinDecisionTimeoutMS = 500
-	// MaxDecisionTimeoutMS bounds the maximum decision-model call timeout in milliseconds.
-	MaxDecisionTimeoutMS = 10000
-	// MaxDecisionHintLen caps each member hint string passed to the decision model.
-	MaxDecisionHintLen = 128
+	MinDecisionTimeoutMS     = 500
+	MaxDecisionTimeoutMS     = 10000
+	MaxDecisionHintLen       = 128
 )
 
 var validRuleEfforts = []string{"", "none", "low", "medium", "high", "xhigh", "max"}
 
-// ContentRoutingRule defines one purely in-memory rule for selecting a route member and
-// optional reasoning effort based on request structure/content (D-122).
 type ContentRoutingRule struct {
 	Name              string   `json:"name"`
 	HasTools          *bool    `json:"has_tools,omitempty"`
@@ -43,8 +33,7 @@ type ContentRoutingRule struct {
 	ReasoningEffort   string   `json:"reasoning_effort,omitempty"`
 }
 
-// DecisionModelConfig configures an optional per-turn decision model (D-122).
-// Must reference a tenant-owned native connection authorized for the project (external backends excluded).
+// Must reference a project-authorized tenant native connection (external backends excluded).
 type DecisionModelConfig struct {
 	ProviderID   string   `json:"provider_id"`
 	BackendModel string   `json:"backend_model"`
@@ -53,19 +42,15 @@ type DecisionModelConfig struct {
 	Hints        []string `json:"hints,omitempty"`
 }
 
-// ContentRoutingPolicy holds optional rule-based intent routing and decision model settings
-// on a route group (D-122). Active only when the tenant enables model_gateway_content_routing.
 type ContentRoutingPolicy struct {
 	Rules         []ContentRoutingRule `json:"rules,omitempty"`
 	DecisionModel *DecisionModelConfig `json:"decision_model,omitempty"`
 }
 
-// Active reports whether the policy configures at least one rule or a decision model.
 func (p *ContentRoutingPolicy) Active() bool {
 	return p != nil && (len(p.Rules) > 0 || p.DecisionModel != nil)
 }
 
-// ParseContentRouting decodes a stored content_routing JSONB column; empty/null returns nil.
 func ParseContentRouting(raw []byte) (*ContentRoutingPolicy, error) {
 	if len(raw) == 0 || string(raw) == "null" || string(raw) == "{}" {
 		return nil, nil
@@ -80,10 +65,6 @@ func ParseContentRouting(raw []byte) (*ContentRoutingPolicy, error) {
 	return &p, nil
 }
 
-// ResolveAndValidateMemberRefs remaps client-supplied temporary/existing member IDs (via idMap)
-// to their persisted member IDs, syncs each content routing rule's target_member_index, and rejects
-// any dangling manual_member_ref, target_member_ref, or out-of-range target_member_index with a
-// field validation error (D-124).
 func ResolveAndValidateMemberRefs(
 	members []RouteMember,
 	manualRef string,
@@ -138,7 +119,6 @@ func ResolveAndValidateMemberRefs(
 	return resolvedManual, cloned, nil
 }
 
-// MarshalContentRouting encodes a ContentRoutingPolicy to JSONB, returning `{}` when empty.
 func MarshalContentRouting(p *ContentRoutingPolicy) []byte {
 	if !p.Active() {
 		return []byte("{}")
@@ -147,8 +127,6 @@ func MarshalContentRouting(p *ContentRoutingPolicy) []byte {
 	return raw
 }
 
-// NormalizeContentRouting validates and normalizes a ContentRoutingPolicy.
-// memberCount, when >= 0, enforces that every rule's target_member_index is in [0, memberCount).
 func NormalizeContentRouting(in *ContentRoutingPolicy, memberCount int) (*ContentRoutingPolicy, error) {
 	if !in.Active() {
 		return nil, nil

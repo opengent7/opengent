@@ -29,7 +29,6 @@ const noModelReason =
   "Set E2E_MODEL_PROVIDERS to a private JSON file with a real model provider; prepare only supplies a fake provider";
 const routeThreadID = (url: string) => new URL(url).pathname.split("/").at(-1);
 
-// These tests are intentionally only selected by the manual E2E_M3 entry point.
 test.skip(!recoveryStatePath, "E2E_STATE_FILE is not set");
 test.skip(
   process.env.GITHUB_ACTIONS === "true",
@@ -54,8 +53,6 @@ async function seedThread(page: Page, providers: ModelProvider[]) {
   return page.url();
 }
 
-// Separate tests share one instance, but each constructs its own workspace. One
-// failed model scenario must not prevent the model-independent scenarios running.
 test.describe("member recovery on a real Runtime (§11.4.4)", () => {
   test("network drop under 30s recovers; two clients observe the same running turn and reply", async ({
     client,
@@ -63,9 +60,7 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
   }) => {
     test.skip(!recovery.providers.length, noModelReason);
     const page = client.page;
-    // Independent pages have independent Runtime transports, but must share the
-    // rotating refresh cookie and Web Lock. Copying cookies into another context
-    // lets its refresh invalidate the original context's next page load.
+    // Share BrowserContext so rotating refresh cookies & Web Lock stay synchronized (copying cookies invalidates the original context).
     const observer = await recovery.context.newPage();
     const network = await recovery.context.newCDPSession(page);
     const setOffline = (offline: boolean) =>
@@ -81,7 +76,6 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
       await enter(observer, recovery.instanceID);
       const reply = marker("NETWORK");
       const file = `/workspace/${marker("ticks")}.txt`;
-      // Long enough to join the second client and inject a bounded outage.
       await beginTurn(
         page,
         recovery.providers[0]!,
@@ -97,7 +91,6 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
       await setOffline(true);
       try {
         await expect(disconnected(page)).toBeVisible({ timeout: 18_000 });
-        // The other client remains connected while the first is offline.
         await expect(busy(observer)).toBeVisible();
         await expect(disconnected(observer)).not.toBeVisible();
       } finally {
@@ -123,7 +116,6 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     const file = `/workspace/${marker("closed")}.txt`;
     await beginTurn(client.page, recovery.providers[0]!, `sleep 30; printf done > ${file}`, reply);
     const url = client.page.url();
-    // Close the tab: this loses its live transport while retaining this browser's login.
     await closeClientPage(client.page);
     await new Promise((resolve) => setTimeout(resolve, 40_000));
     const reopened = await client.reopen();
@@ -140,19 +132,14 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     const url = await seedThread(client.page, recovery.providers);
     const draft = marker("WAKEDRAFT");
     await composer(client.page).fill(draft);
-    // A connected Runtime client automatically wakes the instance on reconnect.
-    // Close it before hibernating, then observe from the very first navigation:
-    // background reconnect may start waking before the instance row is clicked.
-    // Normal tab closure flushes the composer's debounced persistence. Playwright
-    // otherwise force-closes without beforeunload and discards the pending save.
+    // Close gracefully before hibernating: avoids auto-wake on reconnect and runs beforeunload to flush debounced composer drafts.
     await closeClientPage(client.page);
     await recovery.api.action(recovery.instanceID, "hibernate");
     await recovery.api.waitState(recovery.instanceID, "hibernated");
     const page = await client.reopen({ navigate: false });
     const row = instanceRow(page, recovery.instanceID);
     await page.goto("/");
-    // A fast wake (a local platform resumes in about a second) can finish before the row renders, so record the
-    // phases the row went through instead of requiring the transient waking label.
+    // Local wake can finish before the row renders; record observed phases instead of requiring transient waking text.
     const phases = new Set<string>();
     await expect
       .poll(
@@ -167,8 +154,6 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
       )
       .toBe(true);
     test.info().annotations.push({ type: "wake phases", description: [...phases].join(" → ") });
-    // The index route opens a fresh draft; explicit entry restores this instance's
-    // saved thread after pairing. A background reconnect alone does not select it.
     await row.click();
     await recovery.api.waitState(recovery.instanceID, "running");
     await expect
@@ -187,7 +172,6 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     await expect(disconnected(client.page)).not.toBeVisible({ timeout: 60_000 });
     await expect(client.page).toHaveURL(url);
     await expect(composer(client.page)).toBeVisible({ timeout: 60_000 });
-    // Exercise the recovered Runtime transport even without a model provider.
     await runTerminalCommand(client.page, ":", marker("RECONNECTED"));
     if (recovery.providers[0]) {
       await client.page.getByRole("button", { name: "Toggle terminal drawer" }).click();
@@ -234,8 +218,6 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     await reopened.getByRole("button", { name: "Toggle terminal drawer" }).click();
     await approve(reopened).click();
     await expect(approve(reopened)).not.toBeVisible({ timeout: 30_000 });
-    // The approval contract is the command's real effect. A finished model turn
-    // need not repeat our marker verbatim to prove the pending command ran.
     await runTerminalCommand(
       reopened,
       `i=0; until [ -f ${file} ]; do i=$((i+1)); [ "$i" -lt 45 ] || break; sleep 1; done; test -f ${file}`,
@@ -280,7 +262,6 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     });
     await recovery.api.call(`/instances/${recovery.instanceID}:keep-awake`, "POST", { hours: 1 });
     const deadline = Date.now() + idleMilliseconds;
-    // Real elapsed time, not mocked browser timers. Bound each idle interval.
     while (Date.now() < deadline) {
       await client.page.waitForTimeout(Math.min(30_000, deadline - Date.now()));
       if (await signInHeading(client.page).isVisible()) signInPrompts++;
@@ -303,18 +284,10 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     const browserSession = sessions.find((session) => session.id === recovery.browserSessionID);
     expect(browserSession).toBeDefined();
     expect(browserSession!.current).toBe(false);
-    // Revoke only the browser session created by this fixture, never the helper
-    // or the developer's other sessions on the same prepared account.
     await recovery.api.call(`/me/sessions/${recovery.browserSessionID}`, "DELETE");
-    // Enter makes a platform request, so rejection is observed without reloading
-    // or overwriting the local draft (a reload could hide the actual regression).
     await instanceRow(client.page, recovery.instanceID).click();
     await expect(signInHeading(client.page)).toBeVisible({ timeout: 90_000 });
     await submitSignIn(client.page, recovery.state);
-    // Login remounts the old composer before entering finishes. Entering reuses
-    // the instance connection while it is still live and pairs again otherwise
-    // (a new environment ID); either way the same thread and its exact unsent
-    // text must come back, after draft-key migration when it paired.
     const row = instanceRow(client.page, recovery.instanceID);
     const pairings: Array<number> = [];
     client.page.on("response", (response) => {

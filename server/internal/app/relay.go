@@ -19,10 +19,8 @@ import (
 	relayv1 "github.com/opengent7/opengent/server/proto/gen/relay/v1"
 )
 
-// relayShutdownGrace 是中继退出时等待连接器会话结束的上限。
 const relayShutdownGrace = 5 * time.Second
 
-// RunRelay 运行公网中继 opengent-relay（D-080）：三个服务端口、连接器端口（gRPC，mTLS）与指标端口，直到 ctx 结束。
 func RunRelay(ctx context.Context, cfg *config.Relay, logger *slog.Logger) error {
 	clk := clock.Real{}
 	ca, err := relay.LoadPlatformCA(cfg.PlatformCAFile, cfg.PlatformCAFingerprint)
@@ -44,7 +42,6 @@ func RunRelay(ctx context.Context, cfg *config.Relay, logger *slog.Logger) error
 		},
 	})
 
-	// 先打开全部监听，任一端口失败时整体退出，不留半启动状态。
 	var lc net.ListenConfig
 	listeners := map[string]net.Listener{}
 	defer func() {

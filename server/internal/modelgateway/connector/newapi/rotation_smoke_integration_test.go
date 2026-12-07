@@ -20,12 +20,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 )
 
-// TestRealNewAPIRotationSmoke 是托管轮换推理令牌（tokens.issue，self 级别，PR E.7）对真实 New API v1.0.0-rc.44 的冒烟（默认跳过，启动方式
-// 同 TestRealNewAPISmoke，OPENGENT_NEWAPI_SMOKE_URL）。root 建一个渠道（上游是测试进程里的假服务）与一个普通用户；该用户会话登录、建
-// 一个有限额度的推理令牌，再经 POST /api/verify 创建两个 PAT：勾了 api_key:reveal 的与没勾的（都有 profile:read、api_key:read、
-// api_key:write）。核对：级别探测只对前者确认 tokens.issue；CurrentToken 由令牌名称与脱敏 Key 找到它；IssueToken 沿用其分组、额度与有效期
-// 新建 opengent-… 并读出 Key，新令牌能列出模型；RevokeToken 删除旧令牌，旧 Key 随后被拒绝；没有 reveal 的 PAT 新建后读 Key 被拒（403），
-// 新令牌由清理删除；版本取自 X-New-Api-Version（锁定版本，版本门放行）。
+// 手动冒烟（默认跳过）：验证 self 级托管轮换，启动方式同 TestRealNewAPISmoke。
 func TestRealNewAPIRotationSmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_NEWAPI_SMOKE_URL")
 	if raw == "" {
@@ -94,7 +89,6 @@ func TestRealNewAPIRotationSmoke(t *testing.T) {
 		return conn.ValidateConnection(ctx, modelgateway.Upstream{BaseURL: base, Credential: modelgateway.Credential{Value: key}}) == nil
 	}
 
-	// the reveal grant
 	if id, err := conn.ProbeScope(ctx, target(revealPAT)); err != nil || !slices.Equal(id.Grants, []string{modelgateway.GrantTokenIssue}) {
 		t.Fatalf("probe with reveal: %+v %v", id, err)
 	}
@@ -105,7 +99,6 @@ func TestRealNewAPIRotationSmoke(t *testing.T) {
 	if err != nil || cur.ExternalID != fmt.Sprint(oldID) || cur.Name != tokenName {
 		t.Fatalf("current token: %+v %v", cur, err)
 	}
-	// without reveal: the token is created, the reveal refused (403), the token removed by the cleanup
 	half, _, err := conn.IssueToken(ctx, target(plainPAT), "opengent-mgw_rotsmoke-9", cur, func(modelgateway.BackendTokenRef) error { return nil })
 	if modelgateway.Classify(err) != modelgateway.ErrorManagementForbidden || half.ExternalID == "" {
 		t.Fatalf("issue without reveal: %+v %v", half, err)
@@ -113,7 +106,6 @@ func TestRealNewAPIRotationSmoke(t *testing.T) {
 	if err := conn.RevokeToken(ctx, target(revealPAT), half); err != nil {
 		t.Fatal(err)
 	}
-	// with reveal
 	name := "opengent-mgw_rotsmoke-2"
 	ref, cred, err := conn.IssueToken(ctx, target(revealPAT), name, cur, func(modelgateway.BackendTokenRef) error { return nil })
 	if err != nil || ref.ExternalID == "" || !strings.HasPrefix(cred.Value, "sk-") || cred.Value == oldKey {

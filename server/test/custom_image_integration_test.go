@@ -1,7 +1,5 @@
 //go:build integration
 
-// 自定义镜像（PRD §9.6，D-081，plan-custom-images.md CI1）：规范预览、镜像与修订的维护、项目自用镜像的审批、
-// 构建开关（关闭时 503）与构建记录；每个接口覆盖成功、无权限（403）与跨租户（404）。
 package test
 
 import (
@@ -27,7 +25,6 @@ func TestCustomImages(t *testing.T) {
 	}
 	spec := map[string]any{"version": 1, "apt": []string{"postgresql-client"}, "env": map[string]string{"PGCONNECT_TIMEOUT": "10"}}
 
-	// 规范预览：租户管理员与项目管理员；审计员 403；其他租户 404。
 	r := do(http.MethodPost, w.adminA, "/custom-images:render", map[string]any{"spec": spec}, hA)
 	expect(t, r, http.StatusOK, "")
 	if r.body["valid"] != true || r.str("dockerfile") == "" || r.str("profile_script") == "" || len(r.str("spec_hash")) != 64 {
@@ -41,7 +38,6 @@ func TestCustomImages(t *testing.T) {
 	expect(t, do(http.MethodPost, w.auditorA, "/custom-images:render", map[string]any{"spec": spec}, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, do(http.MethodPost, w.memberB, "/custom-images:render", map[string]any{"spec": spec}, hA), http.StatusNotFound, "NOT_FOUND")
 
-	// 新建：租户公用镜像只能由租户管理员创建；项目自用镜像由该项目的项目管理员创建（memberA 是 p2 的项目管理员）。
 	tenantBody := map[string]any{"key": "java-21", "name": "Java 21", "spec": spec}
 	expect(t, do(http.MethodPost, w.memberA, "/custom-images", tenantBody, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, do(http.MethodPost, w.memberB, "/custom-images", tenantBody, hA), http.StatusNotFound, "NOT_FOUND")
@@ -74,7 +70,6 @@ func TestCustomImages(t *testing.T) {
 	expect(t, do(http.MethodPost, w.memberA, "/custom-images", projBody(w.p3), hA), http.StatusNotFound, "NOT_FOUND")
 	r = do(http.MethodPost, w.adminA, "/custom-images", map[string]any{"key": "x", "name": "x", "project_id": w.p2, "allowed_project_ids": []string{w.p1}, "spec": spec}, hA)
 	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 租户管理员创建的项目自用镜像修订直接为已批准。
 	r = do(http.MethodPost, w.adminA, "/custom-images", projBody(w.p3), hA)
 	expect(t, r, http.StatusCreated, "")
 	p3Image := r.str("id")
@@ -84,7 +79,6 @@ func TestCustomImages(t *testing.T) {
 		t.Fatalf("admin-created project revision: %v", r.body)
 	}
 
-	// 读取：项目管理员可以只读查看对其项目可用的租户公用镜像；审计员（不在任何项目）看不到未发布的镜像；跨租户 404。
 	expect(t, do(http.MethodGet, w.adminA, "/custom-images/"+tenantImage, nil, hA), http.StatusOK, "")
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images/"+tenantImage, nil, hA), http.StatusOK, "")
 	expect(t, do(http.MethodGet, w.auditorA, "/custom-images/"+tenantImage, nil, hA), http.StatusNotFound, "NOT_FOUND")
@@ -113,7 +107,6 @@ func TestCustomImages(t *testing.T) {
 	}
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images?project_id="+w.p3, nil, hA), http.StatusNotFound, "NOT_FOUND")
 
-	// 修改：可用项目只用于租户公用镜像；验证所有者必须是项目成员。
 	expect(t, do(http.MethodPatch, w.memberA, "/custom-images/"+tenantImage, map[string]any{"description": "x"}, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, do(http.MethodPatch, w.memberB, "/custom-images/"+tenantImage, map[string]any{"description": "x"}, hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, do(http.MethodPatch, w.adminA, "/custom-images/"+tenantImage, map[string]any{"allowed_project_ids": []string{ids.New(ids.Project)}}, hA), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -122,7 +115,6 @@ func TestCustomImages(t *testing.T) {
 	if ap := r.body["allowed_project_ids"].([]any); len(ap) != 1 || ap[0] != w.p1 || r.body["auto_rebuild"] != false {
 		t.Fatalf("update: %v", r.body)
 	}
-	// memberA 只是 p1 的成员：镜像不再对其管理的 p2 可用，未发布时看不到。
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images/"+tenantImage, nil, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, do(http.MethodPatch, w.memberA, "/custom-images/"+projImage, map[string]any{"verification": map[string]any{"project_id": w.p2, "owner_id": mustUserID(t, c, w.adminA)}}, hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 	r = do(http.MethodPatch, w.memberA, "/custom-images/"+projImage, map[string]any{"name": "Tools 2", "verification": map[string]any{"project_id": w.p2, "owner_id": mustUserID(t, c, w.memberA)}}, hA)
@@ -132,7 +124,6 @@ func TestCustomImages(t *testing.T) {
 	}
 	expect(t, do(http.MethodPatch, w.memberA, "/custom-images/"+projImage, map[string]any{"allowed_project_ids": []string{w.p1}}, hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 修订：相同规范 409；新规范递增；项目自用镜像的修订待审批。
 	expect(t, do(http.MethodPost, w.adminA, "/custom-images/"+tenantImage+"/revisions", map[string]any{"spec": spec}, hA), http.StatusConflict, "CONFLICT")
 	spec2 := map[string]any{"version": 1, "apt": []string{"postgresql-client", "maven"}}
 	r = do(http.MethodPost, w.adminA, "/custom-images/"+tenantImage+"/revisions", map[string]any{"spec": spec2}, hA)
@@ -157,7 +148,6 @@ func TestCustomImages(t *testing.T) {
 	}
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images/"+projImage+"/revisions/2", nil, hA), http.StatusOK, "")
 
-	// 审批：只有租户管理员；只有待审批的修订；驳回必须填写原因。
 	approve := func(token, image, rev string, h opt) response {
 		return do(http.MethodPost, token, "/custom-images/"+image+"/revisions/"+rev+":approve", nil, h)
 	}
@@ -185,14 +175,11 @@ func TestCustomImages(t *testing.T) {
 		t.Fatal("missing custom image audit records")
 	}
 
-	// 构建：部署没有开启时 503；权限在开关之前判定。
 	expect(t, do(http.MethodPost, w.adminA, "/custom-images/"+tenantImage+":build", nil, hA), http.StatusServiceUnavailable, "BUILD_SERVICE_UNAVAILABLE")
 	expect(t, do(http.MethodPost, w.memberA, "/custom-images/"+projImage+":build", nil, hA), http.StatusServiceUnavailable, "BUILD_SERVICE_UNAVAILABLE")
 	expect(t, do(http.MethodPost, w.memberB, "/custom-images/"+tenantImage+":build", nil, hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, do(http.MethodPost, w.auditorA, "/custom-images/"+tenantImage+":build", nil, hA), http.StatusNotFound, "NOT_FOUND")
 
-	// 开启构建服务：排队一次构建（执行在 CI3）。
-	// 构建服务需要平台仓库（CI3）：只开启构建、没有仓库时仍为 503。
 	cb := newClient(t, func(cfg *config.Server) {
 		cfg.ImageBuild.Enabled = true
 		cfg.Registry = newRegistryEnv(t, "registry.test", "").cfg
@@ -218,7 +205,6 @@ func TestCustomImages(t *testing.T) {
 	projBuild := r.str("id")
 	expect(t, build(w.memberB, tenantImage, nil, hB), http.StatusNotFound, "NOT_FOUND")
 
-	// 构建记录：只有能管理该镜像的角色可见。
 	r = do(http.MethodGet, w.adminA, "/custom-images/"+tenantImage+"/builds?page_size=1", nil, hA)
 	expect(t, r, http.StatusOK, "")
 	if len(r.body["items"].([]any)) != 1 || r.str("next_page_token") == "" {
@@ -239,13 +225,11 @@ func TestCustomImages(t *testing.T) {
 	expect(t, do(http.MethodGet, w.memberA, "/custom-image-builds/"+projBuild, nil, hA), http.StatusOK, "")
 	expect(t, do(http.MethodGet, w.memberA, "/custom-image-builds/"+tenantBuild, nil, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, do(http.MethodGet, w.memberB, "/custom-image-builds/"+tenantBuild, nil, hB), http.StatusNotFound, "NOT_FOUND")
-	// 项目管理员可以只读查看对其项目可用的租户公用镜像，但不能看它的构建。
 	expect(t, do(http.MethodPatch, w.adminA, "/custom-images/"+tenantImage, map[string]any{"allowed_project_ids": []string{}}, hA), http.StatusOK, "")
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images/"+tenantImage+"/revisions", nil, hA), http.StatusOK, "")
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images/"+tenantImage+"/builds", nil, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, do(http.MethodGet, w.memberA, "/custom-image-builds/"+tenantBuild, nil, hA), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 删除：仍被实例使用时 409 IMAGE_IN_USE；权限同创建。
 	ctx := context.Background()
 	instanceID := ids.New(ids.Instance)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -281,7 +265,6 @@ func TestCustomImages(t *testing.T) {
 	}
 }
 
-// 租户配额 custom_images：达到上限后新建返回 QUOTA_EXCEEDED。
 func TestCustomImageQuota(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -295,7 +278,6 @@ func TestCustomImageQuota(t *testing.T) {
 	if d := r.body["error"].(map[string]any)["details"].(map[string]any); d["quota"] != "custom_images" || d["limit"] != float64(1) {
 		t.Fatalf("quota details: %v", r.body)
 	}
-	// 默认套餐给出镜像配额（第 45 项）。
 	r = c.do(http.MethodGet, "/tenants/"+w.tenantB, nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if q := r.body["quotas"].(map[string]any); q["custom_images"] != float64(10) || q["image_storage_gib"] != float64(20) || q["image_build_minutes"] != float64(600) {
@@ -303,8 +285,6 @@ func TestCustomImageQuota(t *testing.T) {
 	}
 }
 
-// 已保存的租户镜像策略与平台构建设置中出现较新版本增加的键（滚动升级窗口或回退，AGENTS.md §3.8）：本版本忽略未知键，
-// 已知字段照常生效，读取接口与依赖策略的写操作都不失败。
 func TestCustomImageStoredSettingsForwardCompatible(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -342,14 +322,12 @@ func TestCustomImageStoredSettingsForwardCompatible(t *testing.T) {
 	if r.body["max_concurrent_per_tenant"] != float64(2) || r.body["cpu_cores"] != float64(2) || r.body["future_setting"] != nil {
 		t.Fatalf("stored build settings with unknown key: %v", r.body)
 	}
-	// 新建修订读取租户策略：已知字段 require_project_approval=false 生效，项目自用镜像不需要审批。
 	spec := map[string]any{"version": 1, "apt": []string{"git"}}
 	r = c.do(http.MethodPost, "/custom-images", map[string]any{"key": "fwd-compat", "name": "Fwd", "project_id": w.p2, "spec": spec}, bearer(w.memberA), hA)
 	expect(t, r, http.StatusCreated, "")
 	if r.body["pending_revisions"] != float64(0) {
 		t.Fatalf("project image under stored policy: %v", r.body)
 	}
-	// 写入仍以本版本认识的字段整体替换，校验不变。
 	r = c.do(http.MethodPut, "/tenants/"+w.slugA+"/image-policy", map[string]any{
 		"require_project_approval": true, "scan_block_severity": "CRITICAL", "scan_block_unfixed": false, "allow_scan_waiver": true,
 	}, bearer(w.adminA))

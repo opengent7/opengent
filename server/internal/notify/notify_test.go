@@ -63,7 +63,6 @@ func TestInvitationMail(t *testing.T) {
 	mc := &capture{}
 	n := New(mc, i18n.MustNew(), "https://opengent.example.com")
 	exp := time.Date(2026, 10, 18, 8, 0, 0, 0, time.UTC)
-	// 有序表：每种语言单独断言自己的主题与角色文案（map 遍历顺序随机，不能在循环外依赖"最后一次"的结果）。
 	cases := []struct{ locale, wantSubject, wantRole string }{
 		{"zh-CN", "Acme 邀请你加入 OpenGent", "「成员」"},
 		{"en-US", "Acme invited you to OpenGent", "as member"},

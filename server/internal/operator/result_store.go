@@ -22,7 +22,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// DefaultResultStoreConfigMap 是 Operator 在自身命名空间中持久化未送达 OperationResult 的 ConfigMap 名称（D-126）。
 const DefaultResultStoreConfigMap = "opengent-operator-op-results"
 
 const (
@@ -31,13 +30,11 @@ const (
 	maxStoredMessageBytes      = 256
 )
 
-// ErrResultStoreFenced 表示已有更新的 Operator Leader 递增了 ConfigMap 任期号，旧 Leader 禁止继续覆写（D-126）。
 var ErrResultStoreFenced = errors.New("operator result store fenced by newer leader")
 
-// ErrResultStoreQuotaExceeded 表示必须持久化的回执体积超出 ConfigMap 安全预算上限。
 var ErrResultStoreQuotaExceeded = errors.New("operator durable result store payload exceeds byte budget")
 
-// StoredOperatorResult 是持久化到 Kubernetes ConfigMap 中的待重放或最近操作回执（不含敏感凭据或正文，D-126）。
+// 持久化到 ConfigMap 的回执，严禁含敏感凭据或正文。
 type StoredOperatorResult struct {
 	OperationID string `json:"operation_id"`
 	Ok          bool   `json:"ok"`
@@ -78,14 +75,11 @@ func toStoredOperatorResult(res *tunnelv1.OperationResult, fenceSeq uint64, dura
 	}
 }
 
-// ResultSnapshot 同时包含尚未确认送达的 pending 回执与已送达但需防半开连接丢包的最近 durable 回执（D-126）。
 type ResultSnapshot struct {
 	Pending map[string]StoredOperatorResult `json:"results,omitempty"`
 	Last    map[string]StoredOperatorResult `json:"last_results,omitempty"`
 }
 
-// ResultStore 持久化 Operator 的待重放及最近 durable OperationResult（尤其是无 CR 支撑的 ErrNotFound / STALE_STOP），
-// 使 Operator Pod 重启或选主切换后仍满足 DurableStopAck=true 承诺（D-126）。
 type ResultStore interface {
 	Load(ctx context.Context) (ResultSnapshot, error)
 	Save(ctx context.Context, snap ResultSnapshot) error
@@ -130,8 +124,7 @@ func marshalResultSnapshot(epoch int64, fenceID string, snap ResultSnapshot) ([]
 	})
 }
 
-// ConfigMapResultStore 以 Operator 命名空间中的 ConfigMap 作为持久后端，并以单调递增 epoch、
-// 随机 128-bit fence_id 与 ConfigMap UID 三重围栏防止失主旧 Leader 或被删重建后的 ConfigMap 发生覆写（D-126）。
+// 单调 epoch + 128-bit fence_id + ConfigMap UID 三重围栏，防失主旧 Leader 或删后重建覆写。
 type ConfigMapResultStore struct {
 	client    client.Client
 	reader    client.Reader
@@ -145,7 +138,6 @@ type ConfigMapResultStore struct {
 	cmUID     types.UID
 }
 
-// NewConfigMapResultStore 创建基于 ConfigMap 的 Operator 回执持久存储。reader 为空时回退到 c。
 func NewConfigMapResultStore(c client.Client, reader client.Reader, namespace, name string) *ConfigMapResultStore {
 	if reader == nil {
 		reader = c
@@ -156,7 +148,6 @@ func NewConfigMapResultStore(c client.Client, reader client.Reader, namespace, n
 	return &ConfigMapResultStore{client: c, reader: reader, namespace: namespace, name: name}
 }
 
-// WithLeaderContext 将持久写绑定到选主生命周期 ctx；一旦失主取消，后续 Save 立即中止不再触碰 apiserver（D-126）。
 func (s *ConfigMapResultStore) WithLeaderContext(ctx context.Context) *ConfigMapResultStore {
 	s.mu.Lock()
 	s.leaderCtx = ctx
@@ -174,7 +165,7 @@ func (s *ConfigMapResultStore) currentLeaderContext() context.Context {
 	return lctx
 }
 
-// Load 绕过本地缓存直连 apiserver 读取当前快照并原子递增 Leader 任期 epoch 与唯一 fence_id（建立旧 Leader 围栏，D-126）。
+// 绕过缓存直连 apiserver 读取快照，并原子递增 epoch 与 fence_id 建立旧 Leader 围栏。
 func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error) {
 	fenceID, err := newResultStoreFenceID()
 	if err != nil {
@@ -248,8 +239,7 @@ func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error)
 	return ResultSnapshot{}, fmt.Errorf("fence operator result configmap %s/%s: too many conflicts", s.namespace, s.name)
 }
 
-// Save 在校验本 Leader 任期 epoch、唯一 fence_id、ConfigMap UID 与选主 ctx 全部匹配且 ConfigMap 未被删除后，
-// 将受字节预算约束的快照原子写入 ConfigMap；遇 NotFound 或任期失配一律 fail-closed 返回 ErrResultStoreFenced，绝不重建覆盖（D-126）。
+// 校验 epoch/fence_id/UID/leaderCtx 全匹配才写入；NotFound 或失配报 ErrResultStoreFenced，绝不重建。
 func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) error {
 	lctx := s.currentLeaderContext()
 	if err := lctx.Err(); err != nil {

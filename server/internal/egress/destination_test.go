@@ -31,7 +31,6 @@ func TestDialControl(t *testing.T) {
 	}
 }
 
-// fakeLookup 把测试域名解析到指定地址（模拟 DNS 重绑定）。
 func fakeLookup(m map[string][]string) Lookup {
 	return func(_ context.Context, host string) ([]netip.Addr, error) {
 		raw, ok := m[host]
@@ -116,7 +115,6 @@ func TestGuardTransport(t *testing.T) {
 	direct := http.DefaultTransport.(*http.Transport).Clone()
 	direct.Proxy = nil
 	tr := GuardTransport(direct, lookup)
-	// 跟随重定向的客户端：每一跳都经 RoundTrip 检查
 	client := &http.Client{Transport: tr}
 	get := func(raw string) error {
 		resp, err := client.Get(raw)
@@ -144,7 +142,6 @@ func TestGuardTransport(t *testing.T) {
 	if hits != 3 {
 		t.Errorf("upstream hits = %d, want 3 (one allowed request and two redirects)", hits)
 	}
-	// 不跟随重定向的客户端：3xx 原样返回，不访问重定向目标
 	resp, err := (&http.Client{Transport: tr, CheckRedirect: NewGuardedClient(nil).CheckRedirect}).Get(srv.URL + "/redirect")
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +152,6 @@ func TestGuardTransport(t *testing.T) {
 	}
 }
 
-// 经 HTTP 代理时连接的是代理：目标域名在发给代理前自行解析检查，解析到红线地址的请求不发给代理。
 func TestGuardTransportViaProxy(t *testing.T) {
 	var proxied []string
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -189,9 +185,6 @@ func TestGuardTransportViaProxy(t *testing.T) {
 	}
 }
 
-// GuardTransport 接收未设置 TLSClientConfig 的 base（例如制品拉取用的 &http.Transport{Proxy: …}）时，副本仍要能与
-// 只接受 HTTP/2 协商的服务器通信：Clone 会把 "h2" 写进副本的 ALPN，副本若没有启用 HTTP/2，就会以 HTTP/1.1 读取 HTTP/2 帧
-// （registry.npmjs.org 上 "malformed HTTP response \x00\x00\x12\x04…"）。
 func TestGuardTransportHTTP2WithBareBase(t *testing.T) {
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -205,7 +198,6 @@ func TestGuardTransportHTTP2WithBareBase(t *testing.T) {
 	if !ok {
 		t.Fatalf("unexpected transport %T", rt)
 	}
-	// 只信任测试服务器的证书，其余配置（包括 ALPN）保持 GuardTransport 生成的样子。
 	trusted, ok := srv.Client().Transport.(*http.Transport)
 	if !ok || gt.base.TLSClientConfig == nil {
 		t.Fatalf("expected a TLS client configuration on the guarded copy")
@@ -251,7 +243,6 @@ func TestDNSNoLoopbackGuardedClient(t *testing.T) {
 					t.Fatalf("%s: GET %s got err=%v, want ErrForbiddenDestination", name, host, err)
 				}
 			}
-			// Literal loopback IP remains reachable for co-located external backends & integration test fixtures.
 			resp, err := client.Get(srv.URL)
 			if err != nil {
 				t.Fatalf("%s: literal loopback failed: %v", name, err)
@@ -264,9 +255,6 @@ func TestDNSNoLoopbackGuardedClient(t *testing.T) {
 	}
 }
 
-// TestDNSNoLoopbackGuardedClientViaLoopbackProxy ensures production inference (NewDNSNoLoopbackGuardedClient)
-// can reach public upstream hostnames through an operator-configured local HTTP proxy (127.0.0.1 or localhost)
-// while continuing to reject loopback-rebinding, IDNA loopback, and cloud metadata upstreams before contacting the proxy.
 func TestDNSNoLoopbackGuardedClientViaLoopbackProxy(t *testing.T) {
 	var proxied []string
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

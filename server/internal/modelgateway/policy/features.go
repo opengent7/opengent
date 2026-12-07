@@ -12,18 +12,13 @@ import (
 
 const maxFeatureWalkDepth = 16
 
-// Features 是一次模型网关请求在纯内存中提取的瞬态结构特征（仅用于声明式策略条件匹配，绝不记录或落盘）。
 type Features struct {
 	HasTools     bool
 	HasImages    bool
 	MessageChars int
 }
 
-// ExtractFeatures 直接在原始 JSON 树上提取策略条件所需的结构特征：
-//   - 使用 json.Decoder + UseNumber，避免浮点数/科学计数法触发强类型 int 解码失败；
-//   - 按 strings.EqualFold 匹配全部字段名，并遍历顶层所有重复键（防止大写/Unicode 折叠键如 "TOOLS"/"MESSAGES"
-//     或重复键在跨协议 translate.ParseRequest 中绕过内容策略）；
-//   - 覆盖 Anthropic 服务端工具与 Responses 内置工具；非合法单个 JSON 对象时返回 false（fail-closed）。
+// 使用 UseNumber + EqualFold 遍历顶层所有重复键防绕过；非单个合法 JSON 对象返回 false（fail-closed）。
 func ExtractFeatures(proto wire.Protocol, body []byte) (Features, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -124,7 +119,7 @@ func walkResponsesInput(v any, f *Features, depth int) {
 	}
 }
 
-// checkResponsesInputToolSearch 检测 OpenAI Responses input 中 type=="tool_search_output" 携带的 tools（translate/responses.go 会将其展开为可用工具）。
+// translate/responses.go 会展开 tool_search_output.tools，须同样计入 HasTools。
 func checkResponsesInputToolSearch(item any, f *Features) {
 	m, ok := item.(map[string]any)
 	if !ok {

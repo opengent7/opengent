@@ -18,20 +18,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// fakeServer 是最小的 OpenSandbox 生命周期 API：创建、按元数据列出、查询、暂停、恢复、删除。
 type fakeServer struct {
-	mu        sync.Mutex
-	sandboxes map[string]*fakeSandbox
-	created   []map[string]any
-	seq       int
-	volumes   map[string]*fakeVolume
-	deleted   []string
-	// loseDeleteResponse models a successful backend mutation whose response is lost.
+	mu                 sync.Mutex
+	sandboxes          map[string]*fakeSandbox
+	created            []map[string]any
+	seq                int
+	volumes            map[string]*fakeVolume
+	deleted            []string
 	loseDeleteResponse bool
-	// failPause 模拟 Kubernetes 后端提交镜像失败：暂停后报告一次 Pausing，随后回到 Running。
-	failPause bool
-	// uploads 是经服务端代理写入 execd 的文件（metadata 与内容）。
-	uploads []string
+	failPause          bool
+	uploads            []string
 }
 
 type fakeSandbox struct {
@@ -217,7 +213,6 @@ func TestDriverLifecycle(t *testing.T) {
 	if err := d.Ensure(ctx, tgt, resumed); err != nil || len(f.created) != 1 {
 		t.Fatalf("ensure after pause must resume, not recreate: %v, created %d", err, len(f.created))
 	}
-	// 恢复后补发这次启动的引导令牌（Kubernetes 后端重新创建容器）。
 	if len(f.uploads) != 1 || !strings.Contains(f.uploads[0], `"path":"`+sandbox.TokenFile+`"`) ||
 		!strings.Contains(f.uploads[0], `"owner":"og-runtime"`) || !strings.HasSuffix(f.uploads[0], "|ogit_fresh") {
 		t.Fatalf("token delivery after resume: %q", f.uploads)
@@ -227,7 +222,6 @@ func TestDriverLifecycle(t *testing.T) {
 			t.Fatalf("ensure must resume: %s", s.state)
 		}
 	}
-	// Repeated compute failures must retain the same volumes and their latest data.
 	for round := range 10 {
 		for _, s := range f.sandboxes {
 			s.state = "Failed"
@@ -256,7 +250,6 @@ func TestDriverLifecycle(t *testing.T) {
 	}
 }
 
-// TestClusterEgressOmitsNetworkPolicy：目标选择由集群限制出站时不下发网络策略（OpenSandbox 的 gVisor 运行时拒绝它）。
 func TestClusterEgressOmitsNetworkPolicy(t *testing.T) {
 	d := &Driver{Allow: []string{"10.0.0.1:8444"}}
 	req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1"}, Image: "runtime"}
@@ -268,7 +261,6 @@ func TestClusterEgressOmitsNetworkPolicy(t *testing.T) {
 	}
 }
 
-// TestStopReportsFailedPause：暂停失败后平台恢复运行时，Stop 立即返回错误，而不是等到操作超时。
 func TestStopReportsFailedPause(t *testing.T) {
 	f := &fakeServer{sandboxes: map[string]*fakeSandbox{}, failPause: true}
 	srv := httptest.NewServer(f)
@@ -412,8 +404,6 @@ func TestFindDoesNotTreatFirstPageAsMissing(t *testing.T) {
 	}
 }
 
-// TestRebuildWithoutCaptureKeepsData 覆盖 D-079：当前数据未保全的重建只删除计算资源。保留卷的沙箱删除计算资源后旧卷
-// 不动，新的一组卷按 DataGeneration 命名；旧版（卷随沙箱删除）的沙箱一律拒绝，不发出任何删除。
 func TestRebuildWithoutCaptureKeepsData(t *testing.T) {
 	ctx := context.Background()
 	t.Run("retained volumes survive and a fresh generation is created", func(t *testing.T) {
@@ -438,7 +428,6 @@ func TestRebuildWithoutCaptureKeepsData(t *testing.T) {
 		if len(f.sandboxes) != 0 || len(f.volumes) != 2 {
 			t.Fatalf("compute-only deletion: sandboxes %d volumes %d", len(f.sandboxes), len(f.volumes))
 		}
-		// 没有沙箱时重复删除是幂等的。
 		if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: inst, Rebuild: true, KeepData: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -529,7 +518,6 @@ func TestIsStoppedStates(t *testing.T) {
 	}
 }
 
-// TestNetworkPolicyAllowsInjectedPlatformAddrs：网络策略放行本次注入实例的平台地址（按目标的平台入口选择，D-080）。
 func TestNetworkPolicyAllowsInjectedPlatformAddrs(t *testing.T) {
 	d := &Driver{Allow: []string{"10.0.0.1:8444"}}
 	req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1"}, Image: "runtime", Env: map[string]string{
@@ -551,8 +539,6 @@ func TestNetworkPolicyAllowsInjectedPlatformAddrs(t *testing.T) {
 	}
 }
 
-// TestCustomImageUsesImageAuth（M7-8）：平台仓库的机器人凭据放在 image.auth（OpenSandbox ImageSpec.auth）；短期令牌
-// （节点用）与没有凭据时不带 auth。
 func TestCustomImageUsesImageAuth(t *testing.T) {
 	d := &Driver{Allow: []string{"10.0.0.1:8444"}}
 	req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1"}, Image: "registry.example/opengent/t-tnt1/img@sha256:abc"}
@@ -574,9 +560,6 @@ func TestCustomImageUsesImageAuth(t *testing.T) {
 	}
 }
 
-// TestStopPausingReadOnlyWaitErrorCarriesErrStopNotDispatched 覆盖 v30 P2：
-// 沙箱已处于 Pausing 态时，Stop 发出 0 个 POST，若后续只读 GET 轮询返回 503，
-// 必须携带 provider.ErrStopNotDispatched 且保留底层错误。
 func TestStopPausingReadOnlyWaitErrorCarriesErrStopNotDispatched(t *testing.T) {
 	posts := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

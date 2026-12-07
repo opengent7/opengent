@@ -22,9 +22,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 服务账号（需求文档 §6.2、§10.2.16，P1；M5 A2）。
 const (
-	// ServiceAccountKeyPrefix 是服务账号 API Key 的前缀，与个人 API Token（ogt_）区分，便于密钥扫描识别。
 	ServiceAccountKeyPrefix  = "ogsa_"
 	maxServiceAccounts       = 100
 	maxServiceAccountKeys    = 10
@@ -34,31 +32,24 @@ const (
 	serviceAccountEmailHost  = "service-accounts.opengent.invalid"
 )
 
-// 服务账号的角色。
 const (
-	// SARoleTenantAdmin 允许服务账号管理整个租户，不限定项目范围。
-	SARoleTenantAdmin = "tenant_admin"
-	// SARoleProjectAdmin 允许服务账号管理指定的项目。
-	SARoleProjectAdmin = "project_admin"
-	// SARoleProjectMember 允许服务账号以成员身份使用指定的项目。
+	SARoleTenantAdmin   = "tenant_admin"
+	SARoleProjectAdmin  = "project_admin"
 	SARoleProjectMember = "project_member"
 )
 
 var errHumanRequired = errs.New(errs.CodePermissionDenied, "service accounts can only be managed from a signed-in session")
 
-// SAService 管理租户的服务账号与其 API Key（租户管理员）。
 type SAService struct {
 	store *store.Store
 	audit *audit.Recorder
 	clock clock.Clock
 }
 
-// NewSAService 创建 SAService。
 func NewSAService(s *store.Store, a *audit.Recorder, c clock.Clock) *SAService {
 	return &SAService{store: s, audit: a, clock: c}
 }
 
-// SAInput 是创建与修改服务账号的参数；修改时 nil 字段保持不变。
 type SAInput struct {
 	Name        *string
 	Description *string
@@ -68,7 +59,6 @@ type SAInput struct {
 	Status      *string
 }
 
-// SAKeyInput 是生成 API Key 的参数。
 type SAKeyInput struct {
 	Name          string
 	ExpiresInDays int
@@ -76,7 +66,6 @@ type SAKeyInput struct {
 	OverlapHours  *int
 }
 
-// manage 校验调用者是租户管理员后在租户作用域的事务中执行 fn；write 为真时还要求以登录会话调用。
 func (s *SAService) manage(ctx context.Context, write bool, fn func(q *sqlc.Queries, sc tenantScope) error) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -96,7 +85,6 @@ func (s *SAService) manage(ctx context.Context, write bool, fn func(q *sqlc.Quer
 	return nil
 }
 
-// List 返回租户的全部服务账号。
 func (s *SAService) List(ctx context.Context) ([]SAView, error) {
 	var out []SAView
 	err := s.manage(ctx, false, func(q *sqlc.Queries, sc tenantScope) error {
@@ -113,7 +101,6 @@ func (s *SAService) List(ctx context.Context) ([]SAView, error) {
 	return out, err
 }
 
-// Get 返回一个服务账号；不存在或不属于当前租户时 NOT_FOUND。
 func (s *SAService) Get(ctx context.Context, id string) (SAView, error) {
 	var out SAView
 	err := s.manage(ctx, false, func(q *sqlc.Queries, sc tenantScope) error {
@@ -135,7 +122,6 @@ func (s *SAService) view(ctx context.Context, q *sqlc.Queries, tenantID, id stri
 	return newSAView(rows[0]), nil
 }
 
-// normalized 是校验后的服务账号配置。
 type normalized struct {
 	name, description, role, status string
 	projectIDs, scopes              []string
@@ -214,7 +200,6 @@ func normalizeScopes(in []string) ([]string, error) {
 	return scopes, nil
 }
 
-// membershipRole 把服务账号角色映射为租户成员角色与项目角色。
 func membershipRole(role string) (tenantRole, projectRole string) {
 	if role == SARoleTenantAdmin {
 		return authz.TenantAdmin, ""
@@ -222,7 +207,6 @@ func membershipRole(role string) (tenantRole, projectRole string) {
 	return authz.Member, role
 }
 
-// Create 创建服务账号：一条 kind=service_account 的用户记录、租户成员关系与项目成员关系。
 func (s *SAService) Create(ctx context.Context, in SAInput) (SAView, error) {
 	cfg, err := normalizeServiceAccount(normalized{status: "active"}, in)
 	if err != nil {
@@ -277,12 +261,10 @@ func (s *SAService) Create(ctx context.Context, in SAInput) (SAView, error) {
 	return out, err
 }
 
-// Update 修改服务账号；角色、项目与 scope 对已有 Key 立即生效，停用后 Key 立即失效。
 func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, error) {
 	var out SAView
 	err := s.manage(ctx, true, func(q *sqlc.Queries, sc tenantScope) error {
-		// Serialize the read/modify/write with key creation: a key must either be
-		// included in this scope update or read the scopes committed by it.
+		// Serialize with key creation so new keys either get updated here or read the committed scopes.
 		if _, err := q.LockServiceAccount(ctx, sqlc.LockServiceAccountParams{TenantID: sc.tenantID, ID: id}); err != nil {
 			return notFoundIfNoRows(err)
 		}
@@ -345,9 +327,7 @@ func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, 
 	return out, err
 }
 
-// revokeServiceAccountModelKeys 吊销服务账号失去资格的模型网关虚拟 Key（与成员相同，永久吊销）：停用时全部吊销；收窄 scope
-// （失去任一 scope）时全部吊销；移出的项目（包括改为租户管理员角色而没有项目）中的 Key 吊销。在本事务修改了成员关系、项目
-// 成员与服务账号之后执行，与并发签发的行锁串行（lockIssuer），不会漏掉。返回吊销的数量。
+// 须在同事务更新成员与服务账号后调用，与 lockIssuer 串行确保不漏吊销虚拟 Key。
 func revokeServiceAccountModelKeys(ctx context.Context, q *sqlc.Queries, sc tenantScope, id string, cur SAView, cfg normalized) (int, error) {
 	reason := ""
 	switch {
@@ -398,7 +378,6 @@ func setProjects(ctx context.Context, q *sqlc.Queries, sc tenantScope, userID, r
 	return nil
 }
 
-// ListKeys 返回服务账号有效的 API Key。
 func (s *SAService) ListKeys(ctx context.Context, id string) ([]APITokenView, error) {
 	var out []APITokenView
 	err := s.manage(ctx, false, func(q *sqlc.Queries, sc tenantScope) error {
@@ -415,7 +394,6 @@ func (s *SAService) ListKeys(ctx context.Context, id string) ([]APITokenView, er
 	return out, err
 }
 
-// CreateKey 生成 API Key（只在返回值中出现一次）；RotateFrom 非空时旧 Key 在重叠期后失效。
 func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (APITokenView, string, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 {
@@ -480,7 +458,6 @@ func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (AP
 	return newAPITokenView(rec), token, nil
 }
 
-// RevokeKey 立即吊销服务账号的一个 API Key。
 func (s *SAService) RevokeKey(ctx context.Context, id, keyID string) error {
 	return s.manage(ctx, true, func(q *sqlc.Queries, sc tenantScope) error {
 		if _, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: sc.tenantID, ID: id}); err != nil {

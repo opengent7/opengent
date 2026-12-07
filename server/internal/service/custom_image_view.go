@@ -7,10 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 本文件是自定义镜像返回给 HTTP 层的视图（AGENTS.md §3.2：handler 不依赖 store 的行类型）。时间为 UTC；可空的 ID 以空字符串
-// 表示没有。
-
-// CustomImageView 是镜像与其修订摘要。ProjectID 为空表示租户级镜像；PublishedRevision 为 nil 表示没有发布的修订。
 type CustomImageView struct {
 	ID                string
 	ProjectID         string
@@ -42,7 +38,6 @@ func newCustomImageView(r sqlc.CustomImage, latest, pending int32) CustomImageVi
 	return v
 }
 
-// CustomImageRevisionView 是修订与解析后的规范。
 type CustomImageRevisionView struct {
 	CustomImageID  string
 	Revision       int32
@@ -65,7 +60,6 @@ func newCustomImageRevisionView(r sqlc.CustomImageRevision, spec domain.CustomIm
 	}
 }
 
-// CustomImageBuildView 是构建记录与解析后的扫描摘要、去除的文件。不含构建机与内部调度字段。
 type CustomImageBuildView struct {
 	ID                 string
 	CustomImageID      string
@@ -101,7 +95,6 @@ type CustomImageBuildView struct {
 	Waiver   *CustomImageScanWaiver
 }
 
-// newCustomImageBuildView 只转换列；扫描摘要与去除的文件由 imageBuildView 解析（这里为空）。
 func newCustomImageBuildView(b sqlc.CustomImageBuild) CustomImageBuildView {
 	return CustomImageBuildView{
 		ID: b.ID, CustomImageID: b.CustomImageID, ProjectID: b.ProjectID.String, Revision: b.Revision,
@@ -116,7 +109,6 @@ func newCustomImageBuildView(b sqlc.CustomImageBuild) CustomImageBuildView {
 	}
 }
 
-// ProjectImageView 是项目中可选的镜像。ProjectID 为空表示租户级镜像。
 type ProjectImageView struct {
 	ID                string
 	ProjectID         string

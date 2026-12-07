@@ -42,11 +42,6 @@ type McpProxyAuditPanelProps = {
   onSearch: (search: AuditSearch) => void;
 };
 
-/**
- * 租户级远程 MCP Gateway 代理请求元数据审计视图（D-126）：
- * 租户管理员与纯审计员均可在「审计日志 → MCP 代理审计」只读访问；筛选条件与分页游标全部同步到路由查询参数，
- * 刷新页面或分享链接均可还原当前视图。仅展示归属、方法、状态码、耗时与字节数，绝不包含正文或密钥。
- */
 export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPanelProps) {
   const { t } = useTranslation(["audit", "capabilities", "common"]);
   const { formatDateTime } = useTimeZoneFormats();

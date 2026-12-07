@@ -16,7 +16,6 @@ type ImageBuildPageProps = {
   onSearchChange: (s: ImageBuildPageSearch) => void;
 };
 
-/** 平台区"镜像构建"（plan-custom-images.md 第九节）：构建设置与跨租户构建队列两个标签页。 */
 export function ImageBuildPage({ search, onSearchChange }: ImageBuildPageProps) {
   const { t } = useTranslation(["platform", "nav"]);
   const { tab, ...queue } = search;

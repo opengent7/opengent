@@ -91,7 +91,6 @@ describe("RuntimesPage features", () => {
     expect(await screen.findByText(label("trusted_issuer"))).toBeVisible();
     expect(screen.getByText(label("acp_qwen_code"))).toBeVisible();
     expect(screen.queryByText(label("mcp_assertion"))).toBeNull();
-    // 列表中没有修改能力的控件。
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
 

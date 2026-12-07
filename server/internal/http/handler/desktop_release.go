@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ListDesktopReleases 列出已登记的桌面端版本。
 func (a *API) ListDesktopReleases(ctx context.Context, req gen.ListDesktopReleasesRequestObject) (gen.ListDesktopReleasesResponseObject, error) {
 	page, err := a.Platform.ListDesktopReleases(ctx, string(deref(req.Params.Channel)), deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -24,7 +23,6 @@ func (a *API) ListDesktopReleases(ctx context.Context, req gen.ListDesktopReleas
 	return out, nil
 }
 
-// CreateDesktopRelease 登记桌面端版本；文件由运维发布。
 func (a *API) CreateDesktopRelease(ctx context.Context, req gen.CreateDesktopReleaseRequestObject) (gen.CreateDesktopReleaseResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -48,7 +46,6 @@ func (a *API) CreateDesktopRelease(ctx context.Context, req gen.CreateDesktopRel
 	return gen.CreateDesktopRelease201JSONResponse(desktopReleaseDTO(r)), nil
 }
 
-// GetDesktopReleasePolicy 公开返回更新策略。
 func (a *API) GetDesktopReleasePolicy(ctx context.Context, _ gen.GetDesktopReleasePolicyRequestObject) (gen.GetDesktopReleasePolicyResponseObject, error) {
 	rows, err := a.Platform.DesktopReleasePolicy(ctx)
 	if err != nil {
@@ -61,7 +58,6 @@ func (a *API) GetDesktopReleasePolicy(ctx context.Context, _ gen.GetDesktopRelea
 	return out, nil
 }
 
-// UpdateDesktopReleasePolicy 设置通道推荐 / 最低版本。
 func (a *API) UpdateDesktopReleasePolicy(ctx context.Context, req gen.UpdateDesktopReleasePolicyRequestObject) (gen.UpdateDesktopReleasePolicyResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

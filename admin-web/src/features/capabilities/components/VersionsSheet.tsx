@@ -38,7 +38,6 @@ type VersionsSheetProps = {
   onReview?: (version: components["schemas"]["AgentPluginVersion"]) => void;
 };
 
-/** 版本历史与 SHA-256（需求文档 §10.2.17）。插件版本另外显示是否已审查发布，未发布的可以打开审查。 */
 export function VersionsSheet({
   tenant,
   kind,

@@ -57,10 +57,6 @@ func dedicatedTarget(base *url.URL, key, group string) modelgateway.ManagementTa
 	return modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierDedicated, Credential: modelgateway.Credential{Value: key}, ScopeRef: group}
 }
 
-// TestDedicatedReads 覆盖 dedicated 级别（Admin API Key，PR E.5）：级别探测读连接分组与公开设置的 api_base_url；accounts.read 分页读该
-// 分组的账户（其他分组的不读），只保留摘要 ID、脱敏名称、平台、类型、状态与时间；routes.read 读分组的名称、平台、状态、倍率与模型白名单；
-// usage.reconcile 读该分组最近的管理员用量，请求 ID 去掉 `client:` 前缀，total_cost / actual_cost 分列，按请求 ID 筛选时加上前缀。
-// 管理员 Key 只以 x-api-key 发出；被丢弃字段的 SECRET_ 标记不出现在结果与日志中；只调用允许列表；永远不可达的端点不在其中。
 func TestDedicatedReads(t *testing.T) {
 	fake := dedicatedFake(t, nil)
 	var logs bytes.Buffer
@@ -143,8 +139,6 @@ func TestDedicatedReads(t *testing.T) {
 	}
 }
 
-// TestDedicatedFailures 覆盖失败：错误的 Admin API Key 401 → management_forbidden；合规确认未完成 423 → backend_precondition；
-// 没有分组 ID 的目标为 bad_request（不发请求）；inference 目标读管理员端点为 unsupported。
 func TestDedicatedFailures(t *testing.T) {
 	ctx := context.Background()
 	conn := sub2api.New(connector.Options{})

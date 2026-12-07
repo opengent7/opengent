@@ -16,7 +16,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 旧会话的断开晚于新会话的连接（同一副本的重连窗口，或节点重连到另一个副本）时，节点必须保持在线；只有当前会话断开才记为离线。
 func TestStaleSessionDisconnectKeepsReconnectedNodeOnline(t *testing.T) {
 	lp := startNodeRecoveryPlatform(t)
 	_, _, nodeID := lp.setupFakeNode(t)
@@ -47,10 +46,6 @@ func TestStaleSessionDisconnectKeepsReconnectedNodeOnline(t *testing.T) {
 	}
 }
 
-// TestStaleSessionNodeInfoDoesNotRestoreDurableStopAck 覆盖 v34 P2-7：
-// 升级节点在会话 t1 建立连接（durable_stop_ack=true），随后降级/旧节点在 t2 重连（durable_stop_ack=false），
-// 此时来自已取代旧会话 t1 的迟到 NodeInfo（携带 durable_stop_ack=true）以及未绑定会话上下文的 NodeInfo，
-// 均不可把新会话已清除的 durable_stop_ack 覆写回 true；仅当前活跃会话 t2 的 NodeInfo 允许更新。
 func TestStaleSessionNodeInfoDoesNotRestoreDurableStopAck(t *testing.T) {
 	lp := startNodeRecoveryPlatform(t)
 	_, _, nodeID := lp.setupFakeNode(t)
@@ -80,7 +75,6 @@ func TestStaleSessionNodeInfoDoesNotRestoreDurableStopAck(t *testing.T) {
 		t.Fatal("expected durable_stop_ack=false after legacy reconnect")
 	}
 
-	// 1) 来自旧会话 t1 的迟到 NodeInfo（DurableStopAck=true）必须被静默忽略，不可恢复 durable_stop_ack=true。
 	staleCtx := tunnel.WithSessionConnectedAt(ctx, t1)
 	if err := lp.built.Nodes.NodeMessage(staleCtx, nodeID, &tunnelv1.AgentMessage{
 		Payload: &tunnelv1.AgentMessage_NodeInfo{NodeInfo: &tunnelv1.NodeInfo{
@@ -93,7 +87,6 @@ func TestStaleSessionNodeInfoDoesNotRestoreDurableStopAck(t *testing.T) {
 		t.Fatal("stale session NodeInfo MUST NOT restore durable_stop_ack=true on newer legacy connection")
 	}
 
-	// 2) 未绑定 session_connected_at 的 NodeInfo 也不可把 durable_stop_ack 改回 true。
 	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, &tunnelv1.AgentMessage{
 		Payload: &tunnelv1.AgentMessage_NodeInfo{NodeInfo: &tunnelv1.NodeInfo{
 			Hostname: "legacy-node-updated", AgentVersion: "0.1.0", DurableStopAck: true,
@@ -105,7 +98,6 @@ func TestStaleSessionNodeInfoDoesNotRestoreDurableStopAck(t *testing.T) {
 		t.Fatal("contextless NodeInfo MUST NOT flip durable_stop_ack back to true")
 	}
 
-	// 3) 仅当前活跃会话 t2 上报的 NodeInfo 才允许更新 durable_stop_ack。
 	activeCtx := tunnel.WithSessionConnectedAt(ctx, t2)
 	if err := lp.built.Nodes.NodeMessage(activeCtx, nodeID, &tunnelv1.AgentMessage{
 		Payload: &tunnelv1.AgentMessage_NodeInfo{NodeInfo: &tunnelv1.NodeInfo{

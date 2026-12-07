@@ -25,10 +25,6 @@ import { revisionTargets } from "~/features/custom-images/publish";
 
 type PublishedBuildsCardProps = { tenant: string; image: CustomImage };
 
-/**
- * 已发布修订（没有时为最新修订）在各个已发布 Runtime 版本与架构上的构建：最近一次构建的状态，以及可供发布与实例使用的
- * 成功构建（plan-custom-images.md 第九节"各 Runtime 版本上的构建状态"）。数据来自最近的构建列表。
- */
 export function PublishedBuildsCard({ tenant, image }: PublishedBuildsCardProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const builds = useQuery(recentBuildsQuery(tenant, image.id));

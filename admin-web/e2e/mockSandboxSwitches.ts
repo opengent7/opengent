@@ -4,10 +4,6 @@ import type { components } from "@opengent/sdk";
 type Settings = components["schemas"]["SandboxInstanceSettings"];
 type Reapply = components["schemas"]["EgressReapply"];
 
-/**
- * 沙箱实例开关（D-084，确认事项 106、137）接口的模拟（叠加在 mockApi 之上，未处理的请求交回 mockApi）：平台的沙箱实例设置与
- * 沙箱目标的"重新下发出站规则"。
- */
 export type SandboxSwitchesMockState = {
   settings: Settings;
   reapply: Omit<Reapply, "target_id">;

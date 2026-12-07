@@ -21,13 +21,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 自定义镜像的扫描判定、豁免、重新扫描、在线验证与发布（CI4，plan-custom-images.md 第五、六节）。
-//
-// 构建机推送产物并回报 built 后，控制面在同一事务中：确认存储配额（推送后按层去重）→ 按租户策略叠加平台下限判定扫描结果
-// （扫描失败一律阻断）→ 修订需要在线验证时用产物建验证实例（runtime_verifications 泛化，D-070），否则直接 succeeded。
-// 只有 succeeded 的构建能让修订发布。
-
-// imageVerificationActor 是镜像验证在审计中的系统主体。
 const imageVerificationActor = "image-verification"
 
 func scanResultFromProto(m *tunnelv1.ImageScanResult) domain.ScanResult {
@@ -55,7 +48,6 @@ func scanResultFromProto(m *tunnelv1.ImageScanResult) domain.ScanResult {
 	return r
 }
 
-// tenantScanPolicy 返回租户执行时的扫描策略（租户策略叠加平台下限）。
 func tenantScanPolicy(ctx context.Context, q *sqlc.Queries, tenantID string) (domain.ScanPolicy, error) {
 	settings, err := imageBuildSettings(ctx, q)
 	if err != nil {
@@ -72,7 +64,6 @@ func tenantScanPolicy(ctx context.Context, q *sqlc.Queries, tenantID string) (do
 	return domain.EffectiveScanPolicy(settings, p), nil
 }
 
-// gateBuiltImage 判定刚推送的构建（status = built）。
 func gateBuiltImage(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, b sqlc.CustomImageBuild, scan domain.ScanResult,
 	stripped []string, now time.Time,
 ) error {
@@ -81,7 +72,6 @@ func gateBuiltImage(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, b
 		return err
 	}
 	if b.Trigger == domain.BuildTriggerRescan && b.SourceBuildID.Valid {
-		// 重新扫描不重新规范化：沿用源构建去掉的文件列表。
 		if src, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: b.TenantID, ID: b.SourceBuildID.String}); err == nil {
 			_ = json.Unmarshal(src.StrippedFiles, &stripped)
 		}
@@ -127,7 +117,6 @@ func gateBuiltImage(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, b
 	}); err != nil {
 		return err
 	}
-	// 存储配额：推送后按层去重确认（构建机推送前已按同一口径预估，这里处理并发构建或预估之后的变化）。
 	if b.Trigger != domain.BuildTriggerRescan {
 		if err := CheckImageStorageQuota(ctx, q, b.TenantID, 0); err != nil {
 			if errs.From(err).Code != errs.CodeQuotaExceeded {
@@ -146,13 +135,11 @@ func gateBuiltImage(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, b
 	return continueAfterScan(ctx, q, rec, b)
 }
 
-// continueAfterScan 在扫描通过或豁免后决定在线验证：需要时建验证记录（构建为 verifying），否则构建成功。
 func continueAfterScan(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, b sqlc.CustomImageBuild) error {
 	verified, err := q.RevisionVerified(ctx, sqlc.RevisionVerifiedParams{TenantID: b.TenantID, CustomImageID: b.CustomImageID, Revision: b.Revision})
 	if err != nil {
 		return err
 	}
-	// 在线验证频率与"租户公用镜像必须验证"是租户开关（第 42、65 项，验证频率叠加平台下限）。
 	policy, switches, err := tenantImageSwitches(ctx, q, b.TenantID)
 	if err != nil {
 		return err
@@ -175,12 +162,10 @@ func continueAfterScan(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder
 	}, img.ProjectID.String, b.CreatedBy.String)
 	if !ok {
 		if policy.RequireTenantImageVerification {
-			// 租户要求租户公用镜像必须在线验证（第 65 项）：没有验证项目时拒绝，修订因此不能发布；设置后重新构建。
 			return setBuildOutcome(ctx, q, rec, b, domain.BuildRejected, domain.BuildErrVerificationNotConfigured,
 				"online verification is required but the image has no verification project; set one in the image settings and build again",
 				domain.VerificationSkipped, "")
 		}
-		// 租户公用镜像没有设置验证项目：只做构建机上的结构检查与冒烟（第 65 项默认）。
 		return setBuildOutcome(ctx, q, rec, b, domain.BuildSucceeded, "", "", domain.VerificationSkipped, "")
 	}
 	settings := VerificationSettings{TenantID: b.TenantID, ProjectID: verifier.ProjectID, OwnerID: verifier.OwnerID, InstanceClass: verifier.InstanceClass}
@@ -228,11 +213,10 @@ func setBuildOutcome(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, 
 	})
 }
 
-// finishImageVerification 记录镜像验证的结果（RuntimeVerificationService 在验证结束时调用，平台作用域）。
 func finishImageVerification(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, v sqlc.RuntimeVerification, failure string) error {
 	b, err := q.GetCustomImageBuildForUpdate(ctx, sqlc.GetCustomImageBuildForUpdateParams{TenantID: v.TenantID, ID: v.CustomImageBuildID.String})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // 镜像或构建已删除
+		return nil
 	}
 	if err != nil {
 		return err
@@ -246,7 +230,6 @@ func finishImageVerification(ctx context.Context, q *sqlc.Queries, rec *audit.Re
 	return setBuildOutcome(ctx, q, rec, b, domain.BuildSucceeded, "", "", domain.VerificationPassed, v.ID)
 }
 
-// WaiveScan 豁免被扫描策略拒绝的构建（租户管理员，必须填写原因），之后进入在线验证或直接成功。
 func (s *CustomImageService) WaiveScan(ctx context.Context, buildID, reason string) (CustomImageBuildView, error) {
 	if reason == "" || utf8.RuneCountInString(reason) > 500 {
 		return CustomImageBuildView{}, invalidArgument("reason", errors.New("must be 1-500 characters"))
@@ -308,7 +291,6 @@ func (s *CustomImageService) WaiveScan(ctx context.Context, buildID, reason stri
 	return out, nil
 }
 
-// Rescan 为已推送的产物排队一次重新扫描（新的构建记录，trigger = rescan，产物与源构建相同，不计构建分钟）。
 func (s *CustomImageService) Rescan(ctx context.Context, buildID string) (CustomImageBuildView, error) {
 	var out CustomImageBuildView
 	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -358,13 +340,11 @@ func (s *CustomImageService) Rescan(ctx context.Context, buildID string) (Custom
 		return CustomImageBuildView{}, fmt.Errorf("rescan build %s: %w", buildID, err)
 	}
 	if s.enqueueBuild != nil {
-		_ = s.enqueueBuild(ctx) // 派发失败不影响已排队的构建：周期清扫任务会再次派发
+		_ = s.enqueueBuild(ctx)
 	}
 	return out, nil
 }
 
-// Publish 发布修订：修订已批准（或不需要审批），并在已发布的 Runtime 版本上有成功的构建。rollout 是使用该镜像的实例换到
-// 新构建的方式（on_next_start / when_idle，第 78 项），为空时取租户策略 revision_rollout。
 func (s *CustomImageService) Publish(ctx context.Context, id string, revision int32, rollout string) (CustomImageView, error) {
 	if revision <= 0 {
 		return CustomImageView{}, invalidArgument("revision", errors.New("must be a revision number"))
@@ -419,8 +399,6 @@ func (s *CustomImageService) Publish(ctx context.Context, id string, revision in
 		if out, err = imageView(ctx, q, img); err != nil {
 			return err
 		}
-		// 使用该镜像的实例换到新修订的构建（plan 3.3"修订变更"）：默认下次启动时（on-next-start，CI5）；when_idle 时运行中的实例
-		// 在构建就绪且空闲后由发布计划的周期任务重启（第 78 项）。
 		if rollout == "" {
 			policy, _, err := tenantImageSwitches(ctx, q, a.tenantID)
 			if err != nil {
@@ -448,7 +426,6 @@ func (s *CustomImageService) Publish(ctx context.Context, id string, revision in
 	return out, nil
 }
 
-// Deprecate 弃用镜像：停止新选择，已使用的实例不受影响；再次发布修订会恢复为可用。
 func (s *CustomImageService) Deprecate(ctx context.Context, id string) (CustomImageView, error) {
 	var out CustomImageView
 	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -477,16 +454,13 @@ func (s *CustomImageService) Deprecate(ctx context.Context, id string) (CustomIm
 	return out, nil
 }
 
-// CustomImageScanReport 是构建的漏洞扫描报告。
 type CustomImageScanReport struct {
-	// Build 只有构建记录的列（扫描摘要见 Summary）。
 	Build           CustomImageBuildView
 	Summary         map[string]any
 	Waiver          *CustomImageScanWaiver
 	Vulnerabilities []domain.Vulnerability
 }
 
-// CustomImageScanWaiver 是扫描豁免。
 type CustomImageScanWaiver struct {
 	By     string    `json:"by"`
 	Reason string    `json:"reason"`
@@ -504,7 +478,6 @@ func scanWaiver(raw []byte) *CustomImageScanWaiver {
 	return &w
 }
 
-// GetScan 返回构建的扫描报告（能管理该镜像的角色；读取写审计）。severity 与 layer（base / added）只筛选明细。
 func (s *CustomImageService) GetScan(ctx context.Context, buildID, severity, layer string) (CustomImageScanReport, error) {
 	var out CustomImageScanReport
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -536,9 +509,6 @@ func (s *CustomImageService) GetScan(ctx context.Context, buildID, severity, lay
 	return out, nil
 }
 
-// 租户镜像策略与平台构建设置
-
-// TenantImagePolicyView 是租户镜像策略、执行时的扫描策略与平台下限，以及执行时的镜像开关与平台限制（2026-10-24）。
 type TenantImagePolicyView struct {
 	Policy    domain.ImagePolicy
 	Effective domain.ScanPolicy
@@ -566,7 +536,6 @@ func tenantImagePolicyView(ctx context.Context, q *sqlc.Queries, tenantID string
 	}, nil
 }
 
-// GetImagePolicy 返回租户镜像策略（租户管理员与项目管理员）。
 func (s *CustomImageService) GetImagePolicy(ctx context.Context) (TenantImagePolicyView, error) {
 	var out TenantImagePolicyView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -592,14 +561,12 @@ func hasProjectAdmin(roles map[string]string) bool {
 	return false
 }
 
-// SetImagePolicy 设置租户镜像策略（租户管理员）：不得比平台下限宽松。apply 在当前策略上修改（接口省略的开关保持当前值）。
 func (s *CustomImageService) SetImagePolicy(ctx context.Context, apply func(*domain.ImagePolicy)) (TenantImagePolicyView, error) {
 	var out TenantImagePolicyView
 	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		if err := authz.CanTenant(a.p, authz.CustomImageManage); err != nil {
 			return err
 		}
-		// 省略的开关保持当前值：加行锁后读取（第 330 项）。
 		if err := q.LockTenantSettings(ctx, a.tenantID); err != nil {
 			return err
 		}
@@ -649,7 +616,6 @@ func (s *CustomImageService) SetImagePolicy(ctx context.Context, apply func(*dom
 	return out, nil
 }
 
-// GetImageBuildSettings 返回平台的镜像构建设置（超级管理员）。
 func (s *PlatformService) GetImageBuildSettings(ctx context.Context) (domain.ImageBuildSettings, error) {
 	var out domain.ImageBuildSettings
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
@@ -660,12 +626,9 @@ func (s *PlatformService) GetImageBuildSettings(ctx context.Context) (domain.Ima
 	return out, err
 }
 
-// UpdateImageBuildSettings 修改平台的镜像构建设置（超级管理员），写审计。apply 在当前设置上修改：接口给出的字段整体替换，
-// 省略的镜像开关保持当前值。
 func (s *PlatformService) UpdateImageBuildSettings(ctx context.Context, apply func(*domain.ImageBuildSettings)) (domain.ImageBuildSettings, error) {
 	var out domain.ImageBuildSettings
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
-		// 省略的字段保持当前值：加行锁后读取（第 330 项）。
 		if err := q.LockPlatformSettings(ctx); err != nil {
 			return err
 		}

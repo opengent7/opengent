@@ -6,8 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// The exact upstream request bodies for a client's reasoning effort, by the
-// upstream model's family: a level the model doesn't take is never sent.
 func TestEffortSentByModelFamily(t *testing.T) {
 	resp := func(e string) string {
 		return `{"model":"codex","input":"hi","stream":true,"reasoning":{"effort":"` + e + `"}}`
@@ -29,7 +27,6 @@ func TestEffortSentByModelFamily(t *testing.T) {
 		model    string
 		want     string
 	}{
-		// glm-5.3-flash always thinks and takes low / high / max only (400, code 1210, on medium)
 		{
 			"codex default medium goes high on glm-5.3-flash", wire.Responses, resp("medium"), wire.Anthropic, "glm-5.3-flash",
 			`{"max_tokens":28096,` + aMsgs + `,"model":"glm-5.3-flash","output_config":{"effort":"high"},"stream":true,"thinking":{"budget_tokens":24000,"type":"enabled"}}`,
@@ -54,7 +51,6 @@ func TestEffortSentByModelFamily(t *testing.T) {
 			"Chat client none goes low on glm-5.3-flash", wire.Chat, `{"model":"c","messages":[{"role":"user","content":"hi"}],"stream":true,"reasoning_effort":"none"}`, wire.Anthropic, "glm-5.3-flash",
 			`{"max_tokens":16384,` + aMsgs + `,"model":"glm-5.3-flash","output_config":{"effort":"low"},"stream":true,"thinking":{"budget_tokens":4096,"type":"enabled"}}`,
 		},
-		// other GLM-5.2 / 5.3 take Claude 4.6's levels
 		{
 			"medium stays medium on glm-5.3", wire.Responses, resp("medium"), wire.Anthropic, "glm-5.3",
 			`{"max_tokens":16384,` + aMsgs + `,"model":"glm-5.3","output_config":{"effort":"medium"},"stream":true,"thinking":{"budget_tokens":10000,"type":"enabled"}}`,
@@ -67,7 +63,6 @@ func TestEffortSentByModelFamily(t *testing.T) {
 			"none turns glm-5.3's thinking off", wire.Responses, resp("none"), wire.Anthropic, "glm-5.3",
 			`{"max_tokens":16384,` + aMsgs + `,"model":"glm-5.3","stream":true,"thinking":{"type":"disabled"}}`,
 		},
-		// Claude: 4.6 has no xhigh, 4.7 and later take all five
 		{
 			"xhigh goes max on Claude 4.6", wire.Responses, resp("xhigh"), wire.Anthropic, "claude-opus-4-6",
 			`{"max_tokens":16384,` + aMsgs + `,"model":"claude-opus-4-6","output_config":{"effort":"max"},"stream":true,"thinking":{"display":"summarized","type":"adaptive"}}`,
@@ -84,7 +79,6 @@ func TestEffortSentByModelFamily(t *testing.T) {
 			"another model gets a budget only", wire.Responses, resp("medium"), wire.Anthropic, "kimi-k2",
 			`{"max_tokens":16384,` + aMsgs + `,"model":"kimi-k2","stream":true,"thinking":{"budget_tokens":10000,"type":"enabled"}}`,
 		},
-		// Chat Completions upstreams: reasoning_effort
 		{
 			"medium stays medium on gpt-5.2", wire.Responses, resp("medium"), wire.Chat, "gpt-5.2",
 			`{` + cMsgs + `,"model":"gpt-5.2","reasoning_effort":"medium","stream":true,"stream_options":{"include_usage":true}}`,
@@ -117,7 +111,6 @@ func TestEffortSentByModelFamily(t *testing.T) {
 			"a large budget is xhigh on gpt-6", wire.Anthropic, ant(`"thinking":{"type":"enabled","budget_tokens":31999}`), wire.Chat, "gpt-6-luna",
 			`{"max_tokens":32000,` + cMsgs + `,"model":"gpt-6-luna","reasoning_effort":"xhigh","stream":true,"stream_options":{"include_usage":true}}`,
 		},
-		// Responses upstreams: reasoning.effort
 		{
 			"max goes high on gpt-5.1", wire.Chat, chat("max"), wire.Responses, "gpt-5.1",
 			`{` + rInput + `,"model":"gpt-5.1","reasoning":{"effort":"high","summary":"auto"},"store":false,"stream":true}`,
@@ -153,10 +146,9 @@ func TestEffortFit(t *testing.T) {
 		levels []string
 		in     string
 		want   string
-		// down is the result rounding down (D-084 item 155): only a tie differs
-		down string
+		down   string
 	}{
-		{[]string{"low", "high", "max"}, "medium", "high", "low"}, // a tie goes up (or down)
+		{[]string{"low", "high", "max"}, "medium", "high", "low"},
 		{[]string{"low", "high", "max"}, "xhigh", "max", "high"},
 		{[]string{"low", "high", "max"}, "low", "low", "low"},
 		{[]string{"low", "medium", "high"}, "max", "high", "high"},
@@ -176,8 +168,6 @@ func TestEffortFit(t *testing.T) {
 	}
 }
 
-// TestEffortRoundDown: with the connection or platform rounding down, Codex's default medium on
-// glm-5.3-flash is sent as low (and xhigh as high); a level the family takes is unchanged either way.
 func TestEffortRoundDown(t *testing.T) {
 	const aMsgs = `"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]`
 	for _, c := range []struct{ effort, model, want string }{
@@ -198,7 +188,6 @@ func TestEffortRoundDown(t *testing.T) {
 			t.Errorf("%s on %s\n got %s\nwant %s", c.effort, c.model, got, c.want)
 		}
 	}
-	// the client can't ask for it: the flag is not part of any protocol's request
 	r, err := ParseRequest(wire.Responses, []byte(`{"model":"codex","input":"hi","reasoning":{"effort":"medium"},"EffortRoundDown":true,"effort_round_down":true}`))
 	if err != nil || r.EffortRoundDown {
 		t.Fatalf("client set the rounding: %v %v", r.EffortRoundDown, err)

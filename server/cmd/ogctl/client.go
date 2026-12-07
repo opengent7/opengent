@@ -12,8 +12,7 @@ import (
 	"time"
 )
 
-// client 访问平台 API 与实例域名。实例请求也发往 Gateway 的地址，只把 Host 改为实例域名：
-// 这样不依赖 *.{env_domain} 的 DNS，也不会被系统代理拦截。
+// 实例请求直连 Gateway 并覆写 Host 为实例域名，避免依赖 *.env_domain DNS 或被系统代理拦截。
 type client struct {
 	base string
 	http *http.Client
@@ -49,7 +48,6 @@ func (r response) code() string {
 	return s
 }
 
-// opt 修改请求（令牌、租户、Host、额外请求头）。
 type opt func(*http.Request)
 
 func as(token, tenant string) opt {
@@ -67,7 +65,6 @@ func header(k, v string) opt { return func(r *http.Request) { r.Header.Set(k, v)
 
 func host(h string) opt { return func(r *http.Request) { r.Host = h } }
 
-// call 调用 /api/v1 下的接口。
 func (c *client) call(method, path string, body any, opts ...opt) response {
 	r := c.do(method, "/api/v1"+path, body, opts...)
 	if r.err == nil && r.decodeErr != nil {
@@ -76,7 +73,6 @@ func (c *client) call(method, path string, body any, opts ...opt) response {
 	return r
 }
 
-// do 发送请求到 Gateway 的任意路径。
 func (c *client) do(method, path string, body any, opts ...opt) response {
 	const maxResponseBody = 4 << 20
 
@@ -127,7 +123,6 @@ func (c *client) do(method, path string, body any, opts ...opt) response {
 	return out
 }
 
-// login 登录并返回 Access Token。
 func (c *client) login(email, password string) (string, error) {
 	r := c.call(http.MethodPost, "/auth/login", map[string]any{"email": email, "password": password, "refresh_token_delivery": "body"})
 	if r.err != nil {
@@ -143,13 +138,11 @@ func (c *client) login(email, password string) (string, error) {
 	return token, nil
 }
 
-// rawBody 是非 JSON 的请求体（例如上传 zip 包）。
 type rawBody struct {
 	contentType string
 	data        []byte
 }
 
-// redactRequestURL 保留可判定的底层网络错误，但不把含票据的 URL 带入命令行诊断。
 func redactRequestURL(err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {

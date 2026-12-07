@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// State 是节点持久化的身份（状态目录中的 node.json）。证书链与私钥共存于 node.pem。
 type State struct {
 	NodeID     string `json:"node_id"`
 	TargetID   string `json:"target_id"`
@@ -30,7 +29,6 @@ const (
 	caFile    = "ca.pem"
 )
 
-// Save 把注册结果写入状态目录（私钥 0600、目录 0700）。
 func Save(dir string, st State, e *tunnel.Enrollment) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create node state directory: %w", err)
@@ -48,7 +46,6 @@ func Save(dir string, st State, e *tunnel.Enrollment) error {
 	return (&FileCertStore{dir: dir}).Replace(e.Cert)
 }
 
-// Load 读取状态目录。
 func Load(dir string) (State, *x509.Certificate, *FileCertStore, error) {
 	var st State
 	b, err := os.ReadFile(filepath.Join(dir, stateFile)) //nolint:gosec // 路径来自本机配置
@@ -77,13 +74,11 @@ func Load(dir string) (State, *x509.Certificate, *FileCertStore, error) {
 	return st, ca, store, nil
 }
 
-// FileCertStore 把节点证书与私钥保存在状态目录中，读写通过同一把锁串行化（tunnel.CertStore）。
 type FileCertStore struct {
 	dir string
 	mu  sync.Mutex
 }
 
-// Certificate 读取当前证书。
 func (s *FileCertStore) Certificate() (*tls.Certificate, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -106,7 +101,6 @@ func (s *FileCertStore) Certificate() (*tls.Certificate, error) {
 	return &c, nil
 }
 
-// Replace 把证书链和私钥写入同一个临时 PEM 文件，再通过一次 rename 原子替换。
 func (s *FileCertStore) Replace(cert tls.Certificate) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

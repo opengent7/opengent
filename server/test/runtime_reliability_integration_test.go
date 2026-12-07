@@ -50,7 +50,6 @@ func TestIdleSweepReachesLaterPages(t *testing.T) {
 			if n == 500 {
 				project, eligible = w.p2, cloneID
 			}
-			// Equal timestamps exercise the ID tie-breaker in the page cursor.
 			_, err := tx.Exec(ctx, `INSERT INTO agent_instances
 SELECT (jsonb_populate_record(NULL::agent_instances, to_jsonb(i) || jsonb_build_object(
  'id', $1::text, 'name', $1::text, 'project_id', $2::text, 'state', 'running',
@@ -100,7 +99,6 @@ func TestHibernateUsesPolicyGrace(t *testing.T) {
 	if got := f.stopGrace.Load(); got != 300 {
 		t.Fatalf("node grace = %d, want policy's 300 seconds", got)
 	}
-	// A retry keeps the original grace even if the policy changes meanwhile.
 	if err := db.WithScopeTx(context.Background(), store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var opID string
 		if err := tx.QueryRow(context.Background(), `SELECT id FROM operations WHERE tenant_id=$1 AND instance_id=$2 AND type='hibernate'`, w.tenantA, id).Scan(&opID); err != nil {
@@ -168,7 +166,6 @@ func TestCapabilityChangeAndQueueAreAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(description, 1)
-	// Empty plans still need increasing revisions so a removal can supersede an old install.
 	inst := sqlc.AgentInstance{TenantID: w.tenantA, ProjectID: w.p1}
 	first, err := s.InstancePayload(ctx, inst)
 	if err != nil {
@@ -268,7 +265,6 @@ WHERE kind='capability_sync' AND args->>'tenant_id'=$1 AND args->>'instance_id'<
 	}
 	enqueue(w.tenantA)
 	eventually(t, "both instances get independent failed attempts", func() bool { return countJobs("cardinality(errors)>0") == 2 })
-	// Simulate exhausted retries; the periodic job must create fresh work after recovery.
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE river_job SET state='discarded', finalized_at=now()
 WHERE kind='capability_sync' AND args->>'tenant_id'=$1 AND args->>'instance_id'<>''`, w.tenantA)
@@ -278,7 +274,7 @@ WHERE kind='capability_sync' AND args->>'tenant_id'=$1 AND args->>'instance_id'<
 	}
 	f.rt.failCapabilities.Store(false)
 	pushes := f.rt.pushes.Load()
-	enqueue("") // Same global job arguments used by the periodic scheduler.
+	enqueue("")
 	eventually(t, "periodic reconciliation reaches both recovered instances", func() bool {
 		return countJobs("state='completed'") == 2 && f.rt.pushes.Load() >= pushes+2
 	})

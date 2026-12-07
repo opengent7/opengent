@@ -1,8 +1,6 @@
 // 来源：yetone/magpie internal/gateway 的 translate_stream_test.go、chat_tool_pairing_test.go、split_calls_test.go、
 // anthropic_schema_test.go、stop_context_test.go、tool_strict_test.go、anthropic_ids_test.go、thinking_block_test.go、
 // responses_allowed_tools_test.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：合并为一个文件并改包名；SSE 写入器换为 wire.SSEWriter，render* 增加时钟参数；去掉 Cursor / Devin /
-// Code Assist 与网页搜索相关的用例与断言（这些路径未迁入）。
 
 package translate
 
@@ -17,10 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// translate_stream_test.go
-
-// chatToResponses runs Chat Completions stream chunks through the decoder and
-// the Responses encoder and returns every event written.
 func chatToResponses(t *testing.T, chunks ...string) []map[string]any {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -45,15 +39,12 @@ func chatToResponses(t *testing.T, chunks ...string) []map[string]any {
 	return out
 }
 
-// The translated reply has just one choice. Interleaved choices must not
-// mix text, thinking, tool calls, or a finish reason into the first choice.
 func TestChatTranslationKeepsFirstChoice(t *testing.T) {
 	var d chatDecoder
 	var got []Event
 	for _, chunk := range []string{
 		`{"id":"x","choices":[{"index":0,"delta":{"reasoning_content":"First thought","content":"Alpha","tool_calls":[{"index":0,"id":"first","function":{"name":"right","arguments":"{\"ok\":true}"}}]}},{"index":1,"delta":{"reasoning_content":"Other thought","content":"Beta","tool_calls":[{"index":0,"id":"other","function":{"name":"wrong","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`,
 		`{"id":"x","choices":[{"index":1,"delta":{"content":" again","tool_calls":[{"index":0,"function":{"arguments":"not mine"}}]},"finish_reason":"stop"},{"index":0,"delta":{"content":" done","tool_calls":[{"index":0,"function":{"arguments":" more"}}]},"finish_reason":"tool_calls"}]}`,
-		// An omitted index continues the choice already selected.
 		`{"id":"x","choices":[{"delta":{"content":"!"}}]}`,
 	} {
 		if err := d.decode(chunk, func(ev Event) { got = append(got, ev) }); err != nil {
@@ -129,8 +120,6 @@ func TestResponsesEncoderKeepsToolCallAfterHiddenThinking(t *testing.T) {
 	}
 }
 
-// A relay can number its only choice 1. Translation must keep that reply,
-// including on later chunks, instead of returning a successful empty answer.
 func TestChatTranslationKeepsOnlyChoiceIndexedOne(t *testing.T) {
 	out := chatToResponses(t,
 		`{"id":"x","choices":[{"index":1,"delta":{"content":"Hel"}}]}`,
@@ -147,8 +136,6 @@ func TestChatTranslationKeepsOnlyChoiceIndexedOne(t *testing.T) {
 	}
 }
 
-// Some relays spell the choice index as a string. Decoding the rest of the
-// chunk must not fail or silently drop content on these responses.
 func TestChatTranslationAcceptsStringChoiceIndex(t *testing.T) {
 	out := chatToResponses(t,
 		`{"id":"x","choices":[{"index":"0","delta":{"content":"Hel"}}]}`,
@@ -165,8 +152,6 @@ func TestChatTranslationAcceptsStringChoiceIndex(t *testing.T) {
 	}
 }
 
-// A usage-only chunk cannot choose which answer is kept. An unindexed
-// one-choice relay continues to work when index is omitted or null.
 func TestChatTranslationUsageBeforeUnindexedChoice(t *testing.T) {
 	out := chatToResponses(t,
 		`{"id":"x","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}}`,
@@ -184,8 +169,6 @@ func TestChatTranslationUsageBeforeUnindexedChoice(t *testing.T) {
 	}
 }
 
-// A role-only chunk with no index must not select index 0 before the relay
-// sends the actual answer under its sole indexed choice.
 func TestChatTranslationUnindexedRoleBeforeIndexedChoice(t *testing.T) {
 	out := chatToResponses(t,
 		`{"id":"x","choices":[{"delta":{"role":"assistant"}}]}`,
@@ -203,8 +186,6 @@ func TestChatTranslationUnindexedRoleBeforeIndexedChoice(t *testing.T) {
 	}
 }
 
-// Missing and null indexes after an indexed first chunk continue that
-// choice; malformed indexes should not turn an ordinary reply into a 200/empty.
 func TestChatTranslationUnindexedChunksContinueIndexedChoice(t *testing.T) {
 	out := chatToResponses(t,
 		`{"id":"x","choices":[{"index":1,"delta":{"content":"H"}}]}`,
@@ -224,8 +205,6 @@ func TestChatTranslationUnindexedChunksContinueIndexedChoice(t *testing.T) {
 	}
 }
 
-// JSON numeric 1.0 and 1 name the same upstream choice. The normalized
-// index must not vary across chunks of that one answer.
 func TestChatTranslationEquivalentNumericIndexes(t *testing.T) {
 	out := chatToResponses(t,
 		`{"id":"x","choices":[{"index":1.0,"delta":{"content":"Hel"}}]}`,
@@ -242,8 +221,6 @@ func TestChatTranslationEquivalentNumericIndexes(t *testing.T) {
 	}
 }
 
-// #18: with parallel tool calls each function_call item kept the next call's
-// id, and the last two shared one — upstreams then refused the history.
 func TestParallelToolCallIDs(t *testing.T) {
 	var chunks []string
 	for i, id := range []string{"call_00", "call_01", "call_02"} {
@@ -272,8 +249,6 @@ func TestParallelToolCallIDs(t *testing.T) {
 	}
 }
 
-// Some relays put the same thought under reasoning_content and reasoning;
-// it must come out once, not "TheThe user user".
 func TestReasoningSentUnderBothNames(t *testing.T) {
 	var think strings.Builder
 	for _, ev := range chatToResponses(t,
@@ -290,8 +265,6 @@ func TestReasoningSentUnderBothNames(t *testing.T) {
 	}
 }
 
-// The ChatGPT backend's completed response lists no output, so a streamed
-// function call alone says the turn stopped for a tool.
 func TestStreamedCallStopsForTool(t *testing.T) {
 	var d responsesDecoder
 	var stop string
@@ -312,11 +285,6 @@ func TestStreamedCallStopsForTool(t *testing.T) {
 	}
 }
 
-// A relay can repeat a tool call's id on every fragment of it, where the
-// spec sends the id only on the first. Each such fragment must continue
-// the call already open: only a new id, a new name or a new index starts
-// the next one. Read as a fresh call every time, one tool call came out as
-// several, each holding a piece of the arguments.
 func TestChatTranslationToolCallIDRepeated(t *testing.T) {
 	var d chatDecoder
 	var got []Event
@@ -356,9 +324,6 @@ func TestChatTranslationToolCallIDRepeated(t *testing.T) {
 	}
 }
 
-// chatToAnthropic runs Chat Completions stream chunks through the decoder
-// and the Anthropic encoder, giving back what an Anthropic client — Claude
-// Code among them — is answered for a relay that only speaks Chat.
 func chatToAnthropic(t *testing.T, chunks ...string) []map[string]any {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -383,9 +348,6 @@ func chatToAnthropic(t *testing.T, chunks ...string) []map[string]any {
 	return out
 }
 
-// The same repeated id, seen by an Anthropic client: one content block
-// holding the whole call, not one block per fragment with the arguments
-// split between them, none of them valid JSON.
 func TestRepeatedToolCallIDOpensOneBlock(t *testing.T) {
 	out := chatToAnthropic(t,
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":""}}]}}]}`,
@@ -422,8 +384,6 @@ func TestRepeatedToolCallIDOpensOneBlock(t *testing.T) {
 	}
 }
 
-// Two calls in one reply are still two, whatever a relay repeats: the
-// second index opens the second call, and its own fragments continue it.
 func TestRepeatedToolCallIDKeepsParallelCalls(t *testing.T) {
 	out := chatToResponses(t,
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"one","arguments":""}}]}}]}`,
@@ -447,11 +407,6 @@ func TestRepeatedToolCallIDKeepsParallelCalls(t *testing.T) {
 	}
 }
 
-// chat_tool_pairing_test.go
-
-// chatTrace renders the message sequence of a Chat request built for an
-// upstream: roles with tool call ids, e.g.
-// "user assistant(A,B) tool(A) tool(B) user".
 func chatTrace(t *testing.T, r *Request) (string, []map[string]any) {
 	t.Helper()
 	body := buildChat(r, "kimi-k3", "api.moonshot.cn", false)
@@ -480,9 +435,6 @@ func chatTrace(t *testing.T, r *Request) (string, []map[string]any) {
 	return strings.TrimSpace(b.String()), q.Messages
 }
 
-// kimiValid reports whether a built message sequence passes what Kimi
-// validates: every tool message answers a call of the assistant message
-// it follows, with only tool messages between.
 func kimiValid(msgs []map[string]any) bool {
 	var pending map[string]bool
 	for _, m := range msgs {
@@ -508,9 +460,6 @@ func kimiValid(msgs []map[string]any) bool {
 	return true
 }
 
-// idsUsedOnce reports whether every tool_call_id takes part in one
-// exchange only: one assistant call, one tool answer at most. A strict
-// upstream can turn away an id called or answered twice.
 func idsUsedOnce(msgs []map[string]any) bool {
 	calls, answers := map[string]int{}, map[string]int{}
 	for _, m := range msgs {
@@ -546,9 +495,6 @@ func result(id, out string) Part {
 	return Part{Kind: ToolResult, CallID: id, Text: out}
 }
 
-// Claude Code makes parallel calls in one turn and the results come back
-// out of order, beside the turn's own text (an attachment's reminder):
-// the tool messages must lead, in the calls' order, the text after.
 func TestChatToolResultsLeadInCallOrder(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "user", Parts: []Part{{Kind: Text, Text: "run them"}}},
@@ -568,8 +514,6 @@ func TestChatToolResultsLeadInCallOrder(t *testing.T) {
 	}
 }
 
-// Results split over consecutive user messages (Claude Code logs one per
-// message) still gather behind their assistant message, in call order.
 func TestChatToolResultsGatherAcrossUserMessages(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "assistant", Parts: []Part{call("A"), call("B")}},
@@ -586,10 +530,6 @@ func TestChatToolResultsGatherAcrossUserMessages(t *testing.T) {
 	}
 }
 
-// A result whose call is gone (compaction cut it, or a client sends
-// results alone) goes to the model as a user message, the way the
-// Responses path's orphanedToolOutputs delivers it: no made-up call, no
-// id used twice.
 func TestChatOrphanToolResultBecomesUserMessage(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "user", Parts: []Part{result("X", "kept")}},
@@ -608,10 +548,6 @@ func TestChatOrphanToolResultBecomesUserMessage(t *testing.T) {
 	}
 }
 
-// A late result — its call's exchange is closed already (assistant(a),
-// user text, user(tool_result a); Codex sends function_call, message,
-// function_call_output) — must not reuse the id in a second exchange: it
-// joins the user message its exchange closed with.
 func TestChatLateToolResultJoinsUserMessage(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "assistant", Parts: []Part{call("A")}},
@@ -635,8 +571,6 @@ func TestChatLateToolResultJoinsUserMessage(t *testing.T) {
 	}
 }
 
-// Two results for the same call: the first answer stands, the second is
-// dropped — a strict upstream refuses an id answered twice.
 func TestChatDuplicateToolResultsKeepFirst(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "assistant", Parts: []Part{call("A")}},
@@ -655,8 +589,6 @@ func TestChatDuplicateToolResultsKeepFirst(t *testing.T) {
 	}
 }
 
-// A result with an empty tool_call_id is an orphan too: it becomes a
-// user message, never a call with id "".
 func TestChatEmptyToolCallIDBecomesUserMessage(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "user", Parts: []Part{result("", "no call")}},
@@ -673,8 +605,6 @@ func TestChatEmptyToolCallIDBecomesUserMessage(t *testing.T) {
 	}
 }
 
-// An interrupted turn leaves a call unanswered: it gets a synthetic error
-// result so the next turn can start.
 func TestChatUnansweredCallGetsSyntheticResult(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "assistant", Parts: []Part{call("A")}},
@@ -693,10 +623,6 @@ func TestChatUnansweredCallGetsSyntheticResult(t *testing.T) {
 	}
 }
 
-// A thinking-only assistant turn (what an aborted stream leaves behind)
-// inside a pending exchange is dropped before it can sit between the
-// calls and their answers — and the exchange stays open, so the real
-// result still answers its call instead of a synthetic "interrupted".
 func TestChatThinkingOnlyAssistantDroppedInsideExchange(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "assistant", Parts: []Part{call("A")}},
@@ -716,9 +642,6 @@ func TestChatThinkingOnlyAssistantDroppedInsideExchange(t *testing.T) {
 	}
 }
 
-// Outside an exchange a thinking-only turn passes through, as on main:
-// dropping it would leave two user messages in a row, which some models'
-// chat templates refuse.
 func TestChatThinkingOnlyAssistantKeptOutsideExchange(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "user", Parts: []Part{{Kind: Text, Text: "hi"}}},
@@ -732,11 +655,6 @@ func TestChatThinkingOnlyAssistantKeptOutsideExchange(t *testing.T) {
 	}
 }
 
-// The shape a real Claude Code session replays to (97 clean exchanges in
-// the session this was taken from), as a fixed fixture: parallel calls
-// answered out of order across user messages, an interrupted turn whose
-// late result follows its own text, and a clean turn — all in one
-// request, valid and byte-stable for the clean parts.
 func TestChatSessionShapeStaysValid(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "user", Parts: []Part{{Kind: Text, Text: "look into it"}}},
@@ -761,7 +679,6 @@ func TestChatSessionShapeStaysValid(t *testing.T) {
 	}
 }
 
-// A clean exchange goes through untouched.
 func TestChatCleanExchangeUntouched(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "user", Parts: []Part{{Kind: Text, Text: "hi"}}},
@@ -780,11 +697,6 @@ func TestChatCleanExchangeUntouched(t *testing.T) {
 	}
 }
 
-// split_calls_test.go
-
-// splitCalls is #1275's request as an agent sent it: one turn's parallel
-// tool_use blocks split over two consecutive assistant messages, answered
-// by one user message carrying both results.
 const splitCalls = `{"model":"m","max_tokens":1024,"messages":[
  {"role":"user","content":"read a and b"},
  {"role":"assistant","content":[{"type":"tool_use","id":"toolu_a","name":"read","input":{"path":"a"}}]},
@@ -801,8 +713,6 @@ func parseSplit(t *testing.T, body string) *Request {
 	return r
 }
 
-// The two calls are one exchange on Chat: both answered by their real
-// results, none marked interrupted, nothing left as a stray user message.
 func TestChatSplitParallelCallsKeepTheirResults(t *testing.T) {
 	r := parseSplit(t, splitCalls)
 	trace, msgs := chatTrace(t, r)
@@ -820,9 +730,6 @@ func TestChatSplitParallelCallsKeepTheirResults(t *testing.T) {
 	}
 }
 
-// A call of the split turn that really went unanswered still gets the
-// synthetic result, after the real ones as in a turn sent whole, and the
-// answered one keeps its own.
 func TestChatSplitCallsUnansweredStillSynthetic(t *testing.T) {
 	r := parseSplit(t, strings.Replace(splitCalls,
 		`{"type":"tool_result","tool_use_id":"toolu_a","content":"A!"},`, "", 1))
@@ -838,8 +745,6 @@ func TestChatSplitCallsUnansweredStillSynthetic(t *testing.T) {
 	}
 }
 
-// Text the turn said after its call, in a message of its own, joins the
-// turn too, so the call is still answered by its result.
 func TestChatSplitTextAfterCallKeepsResult(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "user", Parts: []Part{{Kind: Text, Text: "read a"}}},
@@ -856,7 +761,6 @@ func TestChatSplitTextAfterCallKeepsResult(t *testing.T) {
 	}
 }
 
-// Two assistant messages with no calls are left as they were.
 func TestChatConsecutiveTextAssistantsUnchanged(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "user", Parts: []Part{{Kind: Text, Text: "hi"}}},
@@ -868,8 +772,6 @@ func TestChatConsecutiveTextAssistantsUnchanged(t *testing.T) {
 	}
 }
 
-// Responses carries calls as items of their own, so the split turn's
-// results follow their calls there already.
 func TestResponsesSplitParallelCallsKeepTheirResults(t *testing.T) {
 	var q struct {
 		Input []map[string]any `json:"input"`
@@ -895,11 +797,6 @@ func TestResponsesSplitParallelCallsKeepTheirResults(t *testing.T) {
 	}
 }
 
-// anthropic_schema_test.go
-
-// A tool offered to an Anthropic-protocol vendor never has anyOf, oneOf or
-// allOf at its input_schema's root, which Anthropic refuses: Codex's
-// codex_app automation_update has an anyOf of objects (#646).
 func TestAnthropicToolSchemaRoot(t *testing.T) {
 	for name, schema := range map[string]string{
 		"anyOf": `{"anyOf":[{"type":"object","properties":{"mode":{"const":"create"},"name":{"type":"string"}},"required":["mode","name"]},{"type":"object","properties":{"mode":{"const":"delete"},"id":{"type":"string"}},"required":["mode","id"]}]}`,
@@ -983,11 +880,6 @@ func TestAnthropicToolSchemaInvalidRequired(t *testing.T) {
 	}
 }
 
-// stop_context_test.go
-
-// Claude 4.5 and later stop with model_context_window_exceeded when the
-// reply runs into the context window: the reply is cut short, as with
-// max_tokens, and a Chat Completions or Responses client must be told so.
 func TestContextWindowStopIsTruncation(t *testing.T) {
 	var col collector
 	for _, c := range []string{
@@ -1018,12 +910,6 @@ func TestContextWindowStopIsTruncation(t *testing.T) {
 	}
 }
 
-// tool_strict_test.go
-
-// TestResponsesToolStrict: a tool sent on to a Responses API says strict, as
-// Codex says it. Left out, the ChatGPT backend held MiniMax Code's tools to
-// strict mode and refused a path pattern with a lookaround ("regex lookaround
-// is not supported", #383); a client asking for strict still gets it.
 func TestResponsesToolStrict(t *testing.T) {
 	schema := `{"type":"object","properties":{"path":{"type":"string","pattern":"^(?!.*\\.\\.).+$"}}}`
 	strictOf := func(r *Request) map[string]any {
@@ -1073,10 +959,6 @@ func TestResponsesToolStrict(t *testing.T) {
 	}
 }
 
-// anthropic_ids_test.go
-
-// A reply on /v1/messages has an Anthropic id, msg_…, whoever served it: a
-// plugin's provider (OpenAI-shaped, chatcmpl-…) as a built-in does.
 func TestAnthropicReplyID(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"chatcmpl-741847094e3edb3348a12c45", "msg_741847094e3edb3348a12c45"},
@@ -1107,11 +989,6 @@ func TestAnthropicReplyID(t *testing.T) {
 	}
 }
 
-// thinking_block_test.go
-
-// A signed thinking block with no text goes with "thinking": "", the
-// field Messages requires. Without it OpenCode Go's Claude models answer
-// "messages.1.content.0.thinking.thinking: Field required" (#1447).
 func TestSignedThinkingWithNoTextKeepsTheField(t *testing.T) {
 	r := &Request{Messages: []Message{
 		{Role: "user", Parts: []Part{{Kind: Text, Text: "hi"}}},
@@ -1131,7 +1008,6 @@ func TestSignedThinkingWithNoTextKeepsTheField(t *testing.T) {
 	if v, ok := think["thinking"]; !ok || v != "" || think["signature"] != "abc123" {
 		t.Fatalf("thinking block = %v: a signed block with no text must carry \"thinking\": \"\"", think)
 	}
-	// Other blocks keep leaving their empty fields out.
 	if text := out.Messages[1].Content[1]; len(text) != 2 || text["text"] != "hello" {
 		t.Fatalf("text block = %v", text)
 	}
@@ -1139,8 +1015,6 @@ func TestSignedThinkingWithNoTextKeepsTheField(t *testing.T) {
 		t.Fatalf("only the thinking block names thinking: %s", body)
 	}
 }
-
-// responses_allowed_tools_test.go
 
 func TestParseResponsesAllowedTools(t *testing.T) {
 	cases := []struct {

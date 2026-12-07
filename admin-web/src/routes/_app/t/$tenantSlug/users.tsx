@@ -9,7 +9,6 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/users")({
     tab: z.enum(["members", "invitations"]).catch("members").default("members"),
     cursor: z.string().optional(),
   }),
-  // 默认值不写进 URL。
   search: { middlewares: [stripSearchParams({ tab: "members" as const })] },
   beforeLoad: requireCan("users.view"),
   component: UsersRoute,

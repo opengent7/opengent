@@ -16,12 +16,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SnapshotScheduled 是定时快照的类型（与 snapshots.type 的 CHECK 约束一致）。
 const SnapshotScheduled = "scheduled"
 
 const scheduledSnapshotBatch = 200
 
-// SnapshotScheduleService 按生命周期策略定期为实例创建定时快照，并按保留份数删除旧的定时快照（需求文档 §5.3.7，M5 P1）。
 type SnapshotScheduleService struct {
 	store     Store
 	queue     *lifecycle.Queue
@@ -30,12 +28,10 @@ type SnapshotScheduleService struct {
 	logger    *slog.Logger
 }
 
-// NewSnapshotScheduleService 创建 SnapshotScheduleService。snapshots 为 nil（平台没有对象存储）时什么也不做。
 func NewSnapshotScheduleService(s Store, q *lifecycle.Queue, snapshots *SnapshotService, rec *audit.Recorder, logger *slog.Logger) *SnapshotScheduleService {
 	return &SnapshotScheduleService{store: s, queue: q, snapshots: snapshots, audit: rec, logger: logger}
 }
 
-// SweepSnapshots 检查一次：对每个候选实例按生效策略回收多余的定时快照，到期时开始定时快照。单个实例的失败只记录日志。
 func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.Time) error {
 	if s.snapshots == nil {
 		return nil

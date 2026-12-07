@@ -1,13 +1,5 @@
 //go:build integration
 
-// 外部连接管理通道的连接选项（产品负责人 2026-10-25 确认第 179、180、182、186 项，D-083：确认的做法为默认、另一种做法做成开关），经 New API
-// 假后端（self 级别，PAT 勾了 api_key:reveal）：
-//   - 选项的默认值是原有行为，修改写审计；对账的两项只用于 New API；成员 403、跨租户 404。
-//   - 第 179 项：对账按后端报告的 QuotaPerUnit 换算额度点数并按 1% 规则比较费用；后端没有报告时注明并跳过。
-//   - 第 180 项：对账只读连接当前推理令牌的记录，同一后端用户其他令牌的请求不再是 OpenGent 缺失，报告注明轮换前的旧令牌。
-//   - 第 182 项：第一次托管轮换保留管理员原有的令牌（警告 original_key_kept）。
-//   - 第 186 项：删除连接默认不写后端；delete_managed_keys=true 时尽力删除 OpenGent 新建的令牌（不碰原有的与未登记的令牌），版本不符时
-//     不写入但照常删除连接，结果在响应与审计中；连接不具备 tokens.issue 时 409。
 package test
 
 import (
@@ -115,8 +107,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// the connections are saved with public addresses and pointed at the fakes (on loopback, which a save refuses)
-	// behind the API's back; a later save puts the saved addresses back for its duration
 	saved, fakeURL := map[string][2]string{}, map[string]string{}
 	pointAt := func(id, url string) {
 		t.Helper()
@@ -130,7 +120,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 		saved[id], fakeURL[id] = [2]string{m, i}, url
 		setURLs(id, url, url+"/v1")
 	}
-	// a self-tier New API connection on the fake with the given inference token
 	selfConn := func(name, key, url string, extra map[string]any) string {
 		t.Helper()
 		body := map[string]any{
@@ -161,7 +150,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 		return keep(c.do(http.MethodPatch, "/model-gateway/providers/"+id, body, bearer(token), h))
 	}
 
-	// 1. the options: defaults, validation, roles and tenants, audit
 	reconID := selfConn("opts-recon", reconKey, napi.URL, nil)
 	r := keep(c.do(http.MethodGet, "/model-gateway/providers/"+reconID, nil, bearer(w.adminA), hA))
 	if r.body["reconcile_quota_per_unit"] != false || r.str("reconcile_scope") != "backend_user" || r.body["rotation_delete_original_key"] != true {
@@ -181,7 +169,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 	expect(t, patch(reconID, map[string]any{"reconcile_quota_per_unit": true}, w.memberB, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, patch(reconID, map[string]any{"reconcile_quota_per_unit": true}, w.adminA, hB), http.StatusNotFound, "NOT_FOUND")
 
-	// the ledger: two attempts of the reconciled connection, each estimated at 0.01 USD
 	insertAttempt := func(attemptID, provider, trace string, started time.Time) {
 		t.Helper()
 		requestID := "lrq_" + attemptID
@@ -228,7 +215,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 		return out
 	}
 
-	// 2. default: the whole backend user, no cost comparison
 	rep, counts := report(reconID)
 	if rep["cost_compared"] != false || rep["reconcile_scope"] != "backend_user" || rep["quota_per_unit"] != nil || len(notes(rep)) != 0 ||
 		counts["matched"] != 2.0 || counts["cost_mismatch"] != 0.0 || counts["missing_in_opengent"] != 1.0 {
@@ -240,7 +226,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 		}
 	}
 
-	// 3. item 179: costs converted with QuotaPerUnit and compared
 	expect(t, patch(reconID, map[string]any{"reconcile_quota_per_unit": true}, w.adminA, hA), http.StatusOK, "")
 	rep, counts = report(reconID)
 	if rep["cost_compared"] != true || rep["quota_per_unit"] != "500000" || counts["matched"] != 1.0 || counts["cost_mismatch"] != 1.0 ||
@@ -254,7 +239,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 			}
 		}
 	}
-	// 4. item 180: only the connection's current token
 	expect(t, patch(reconID, map[string]any{"reconcile_scope": "current_token"}, w.adminA, hA), http.StatusOK, "")
 	rep, counts = report(reconID)
 	if rep["reconcile_scope"] != "current_token" || !slices.Equal(notes(rep), []string{"rotated_tokens_missing"}) ||
@@ -268,14 +252,12 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 	if a := pluginAudits(t, "getModelGatewayProviderReconciliation", reconID, w.tenantA); len(a) == 0 || !strings.Contains(a[len(a)-1], `"reconcile_scope": "current_token"`) {
 		t.Fatalf("reconciliation audit %v", a)
 	}
-	// QuotaPerUnit not reported: noted, costs not compared
 	noQPUID := selfConn("opts-noqpu", reconKey, noQPU.URL, map[string]any{"reconcile_quota_per_unit": true})
 	rep, _ = report(noQPUID)
 	if rep["cost_compared"] != false || rep["quota_per_unit"] != nil || !slices.Equal(notes(rep), []string{"quota_per_unit_unavailable"}) {
 		t.Fatalf("no quota per unit %v", rep)
 	}
 
-	// 5. item 182: the first rotation keeps the admin's original token
 	startLifecycleWorkers(t, built)
 	waitOp := func(id string) response {
 		t.Helper()
@@ -317,7 +299,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 	if names := tokenNames(); !slices.Contains(names, "og-opts-keep") || !slices.Contains(names, "opengent-"+keepID+"-2") {
 		t.Fatalf("tokens after keep %v", names)
 	}
-	// the default deletes it
 	if r := rotate(defaultID); r.str("status") != "succeeded" || len(r.body["warnings"].([]any)) != 0 || slices.Contains(tokenNames(), "og-opts-default") {
 		t.Fatalf("default rotation %s %v", r.raw(), tokenNames())
 	}
@@ -325,7 +306,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 		t.Fatalf("mismatch rotation %s", r.raw())
 	}
 
-	// 6. item 186: deleting a connection leaves OpenGent's keys on the backend by default
 	before := len(napi.ManagementRequests())
 	expect(t, keep(c.do(http.MethodDelete, "/model-gateway/providers/"+defaultID, nil, bearer(w.adminA), hA)), http.StatusNoContent, "")
 	if !slices.Contains(tokenNames(), "opengent-"+defaultID+"-2") || len(napi.ManagementRequests()) != before {
@@ -337,11 +317,9 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 	expect(t, del(keepID, w.memberA, hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, del(keepID, w.memberB, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, del(keepID, w.adminA, hB), http.StatusNotFound, "NOT_FOUND")
-	// without tokens.issue: refused, nothing deleted
 	r = del(s2aID, w.adminA, hA)
 	expect(t, r, http.StatusConflict, "MODEL_GATEWAY_CAPABILITY_UNAVAILABLE")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+s2aID, nil, bearer(w.adminA), hA), http.StatusOK, "")
-	// only the key OpenGent created goes; the admin's original and unrelated tokens stay
 	r = del(keepID, w.adminA, hA)
 	expect(t, r, http.StatusOK, "")
 	if mk := r.body["managed_keys"].(map[string]any); mk["deleted"] != 1.0 || mk["failed"] != 0.0 || mk["error_code"] != nil {
@@ -351,8 +329,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 	if names := tokenNames(); slices.Contains(names, "opengent-"+keepID+"-2") || !slices.Contains(names, "og-opts-keep") || !slices.Contains(names, "admin-other") {
 		t.Fatalf("tokens after the cleanup %v", names)
 	}
-	// item 331: the connection is disabled before its keys are deleted, so that a deletion failing afterwards does not
-	// leave an active connection without its key; a connection the admin disabled earlier can be cleaned up too
 	if a := pluginAudits(t, "cleanupModelGatewayProviderManagedKeys", keepID, w.tenantA); len(a) != 1 || !strings.Contains(a[0], `"disabled_for_deletion": true`) {
 		t.Fatalf("cleanup audit %v", a)
 	}
@@ -374,7 +350,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 	if a := pluginAudits(t, "cleanupModelGatewayProviderManagedKeys", disabledID, w.tenantA); len(a) != 1 || !strings.Contains(a[0], `"disabled_for_deletion": false`) {
 		t.Fatalf("disabled cleanup audit %v", a)
 	}
-	// a backend on another version: nothing is written, the connection is deleted anyway, the outcome reported
 	napi.SetVersion("v1.0.0-rc.99")
 	mark := len(napi.ManagementRequests())
 	r = del(mismatchID, w.adminA, hA)
@@ -392,7 +367,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 	if !slices.Contains(tokenNames(), "opengent-"+mismatchID+"-2") {
 		t.Fatalf("tokens after the refused cleanup %v", tokenNames())
 	}
-	// audit: the cleanup and the deletion, counts only
 	if a := pluginAudits(t, "cleanupModelGatewayProviderManagedKeys", keepID, w.tenantA); len(a) != 1 || !strings.Contains(a[0], `"deleted": 1`) {
 		t.Fatalf("cleanup audit %v", a)
 	}
@@ -407,7 +381,6 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 		t.Fatalf("default delete audit %v", a)
 	}
 
-	// 7. nothing sensitive in responses, Gateway logs or audit
 	all := strings.Join(bodies, "\n") + logs.String()
 	for _, s := range []string{"SECRET", pat, reconKey, keepKey, otherKey, disabledKey, "og-opts-recon", "admin-other"} {
 		if strings.Contains(all, s) {

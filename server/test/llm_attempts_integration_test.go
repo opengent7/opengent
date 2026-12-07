@@ -1,7 +1,5 @@
 //go:build integration
 
-// 模型网关调用前持久的尝试记录（llm_attempts，M6 L 阶段 1，plan-model-gateway-plugins.md §5.4）：崩溃模拟（dispatching
-// 记录超过阈值后被标为 unknown）、最后一条尝试与请求终态同一事务提交、跨租户读写被 RLS 拒绝、30 天保留期清理边界。
 package test
 
 import (
@@ -69,9 +67,6 @@ func llmAttemptRows(t *testing.T, scope store.Scope, tenantID string) map[string
 	return out
 }
 
-// TestLLMUsageAttemptsCrashRecovery 模拟进程在调用上游之后、写终态之前崩溃：手工写入的 dispatching 记录在超过阈值后
-// 被周期任务（RollupUsage）标为 unknown，阈值之内的不动；unknown 的尝试之后拿到结果仍可改为终态，已是终态的不再改写；
-// 最后一条尝试的终态与请求终态事件同一事务提交，事件的 attempt_id 指向它。
 func TestLLMUsageAttemptsCrashRecovery(t *testing.T) {
 	ctx := context.Background()
 	tn := llmTenants(t, 2)
@@ -81,11 +76,10 @@ func TestLLMUsageAttemptsCrashRecovery(t *testing.T) {
 	cutoff := now.Add(-service.LLMAttemptUnknownAfter)
 
 	stale := llmAttempt(a, ids.New(ids.ModelRequest), 1, cutoff.Add(-time.Second))
-	boundary := llmAttempt(a, ids.New(ids.ModelRequest), 1, cutoff) // exactly at the threshold: not yet unknown
+	boundary := llmAttempt(a, ids.New(ids.ModelRequest), 1, cutoff)
 	fresh := llmAttempt(a, ids.New(ids.ModelRequest), 1, now.Add(-time.Minute))
 	otherTenant := llmAttempt(b, ids.New(ids.ModelRequest), 1, cutoff.Add(-time.Hour))
 	done := llmAttempt(a, ids.New(ids.ModelRequest), 1, cutoff.Add(-time.Hour))
-	// "crash": raw dispatching rows, as a gateway that died after the upstream call would leave them
 	for _, at := range []gateway.ModelAttempt{stale, boundary, fresh, otherTenant, done} {
 		if err := svc.StartAttempt(ctx, at); err != nil {
 			t.Fatal(err)
@@ -94,12 +88,11 @@ func TestLLMUsageAttemptsCrashRecovery(t *testing.T) {
 	if err := svc.FinishAttempt(ctx, llmAttemptResult(done, "succeeded", "none", 200, cutoff)); err != nil {
 		t.Fatal(err)
 	}
-	// the same attempt twice is rejected (attempt_no and attempt_id are unique within the request)
 	if err := svc.StartAttempt(ctx, stale); err == nil {
 		t.Fatal("a duplicate attempt must be rejected")
 	}
 
-	for range 2 { // the sweep runs within the ledger's periodic job and is idempotent
+	for range 2 {
 		if err := svc.RollupUsage(ctx, now); err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +110,6 @@ func TestLLMUsageAttemptsCrashRecovery(t *testing.T) {
 		t.Fatalf("every tenant is swept: %+v", r)
 	}
 
-	// a late result still lands on the unknown attempt; a finished attempt keeps its result
 	if err := svc.FinishAttempt(ctx, llmAttemptResult(stale, "failed", "upstream_unreachable", 0, now)); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +124,6 @@ func TestLLMUsageAttemptsCrashRecovery(t *testing.T) {
 		t.Fatalf("a finished attempt was rewritten: %+v", r)
 	}
 
-	// the last attempt's result and the request's terminal event commit together
 	ev := llmEvent(a, "mgw_llm", "succeeded", "none", now)
 	ev.ProtocolPath = "model_gateway"
 	first, last := llmAttempt(a, ev.RequestID, 1, now.Add(-time.Second)), llmAttempt(a, ev.RequestID, 2, now)
@@ -159,7 +150,6 @@ func TestLLMUsageAttemptsCrashRecovery(t *testing.T) {
 	}); err != nil || attemptID != last.AttemptID {
 		t.Fatalf("event attempt_id %q (%v), want %s", attemptID, err, last.AttemptID)
 	}
-	// a final attempt of another request is refused, and the event with it (nothing commits)
 	bad := llmEvent(a, "mgw_llm", "succeeded", "none", now)
 	wrong := llmAttemptResult(fresh, "succeeded", "none", 200, now)
 	bad.FinalAttempt = &wrong
@@ -171,7 +161,6 @@ func TestLLMUsageAttemptsCrashRecovery(t *testing.T) {
 	}
 }
 
-// TestLLMUsageAttemptsRLS：尝试记录只在所属租户的作用域内可读写；其他租户与无作用域读不到，跨租户写入、改写与删除无效。
 func TestLLMUsageAttemptsRLS(t *testing.T) {
 	ctx := context.Background()
 	tn := llmTenants(t, 2)
@@ -187,7 +176,6 @@ func TestLLMUsageAttemptsRLS(t *testing.T) {
 	if llmCount(t, store.Scope{TenantID: b}, "llm_attempts", a) != 0 || llmCount(t, store.Scope{}, "llm_attempts", a) != 0 {
 		t.Fatal("another tenant or no scope must not read tenant A's attempts")
 	}
-	// writing tenant A's attempt from tenant B's scope
 	err := db.WithScopeTx(ctx, store.Scope{TenantID: b}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO llm_attempts (attempt_id, tenant_id, request_id, attempt_no, project_id, user_id,
 			instance_id, caller_kind, target_scope, route_group_id, revision_id, provider_id, account_id, requested_model, status,
@@ -226,7 +214,6 @@ func TestLLMUsageAttemptsRLS(t *testing.T) {
 	}
 }
 
-// TestLLMUsageAttemptsPruneBoundaries：尝试记录与原始事件一样保留 30 天（按开始时间），接入同一个清理。
 func TestLLMUsageAttemptsPruneBoundaries(t *testing.T) {
 	ctx := context.Background()
 	a := llmTenants(t, 1)[0]

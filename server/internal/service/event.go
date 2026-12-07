@@ -19,63 +19,52 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// EventChannel 是实例事件的广播频道，与迁移 00021 中触发器的 pg_notify 频道一致。
+// 须与数据库触发器 pg_notify 频道名一致。
 const EventChannel = "og_events"
 
-// EventRetention 是事件的保留期（续传窗口）。
 const EventRetention = 24 * time.Hour
 
-// maxBacklog 是一次续传最多补发的事件数；超过时发送 resync，由客户端重新拉取列表。
 const maxBacklog = 1000
 
-// eventAuthorizationTimeout 限制长连接每次重新校验权限占用数据库连接的时间。
 const eventAuthorizationTimeout = 5 * time.Second
 
 const (
-	// EventResync 提醒客户端重新拉取列表，因为续传窗口已失效或可见范围发生变化。
 	EventResync = "resync"
-	// EventAccessChanged 是权限变化通知（迁移 00022 的触发器发送），不推送给客户端。
-	EventAccessChanged = "access.changed"
-	// EventEnvironmentResync 是环境 ID 发布闸门切换通知（SetEnvironmentIDRollout 发送），收到后向客户端发送 resync。
+	// 仅内部权限失效通知（DB 触发器发送），严禁推给客户端。
+	EventAccessChanged     = "access.changed"
 	EventEnvironmentResync = "environment.resync"
-	// EventDirectoryResync 是实例转移后向原所有者发送的定向目录失效通知（og_emit_instance_event 发送），不直接暴露给客户端，转为 resync。
+	// 实例转移后定向通知原所有者，仅内部消费并转为 resync，不直接暴露给客户端。
 	EventDirectoryResync = "directory.resync"
 )
 
-// Event 是推送给客户端的一个事件。Seq 为 0 的事件（resync）没有续传位置。
 type Event struct {
 	Seq  int64
 	Type string
 	Data json.RawMessage
 }
 
-// wireEvent 是 pg_notify 的负载格式（见迁移 00021 的 og_emit_event）。
+// 须与 DB 触发器 og_emit_event 的 pg_notify JSON 结构一致。
 type wireEvent struct {
-	Seq        int64  `json:"seq"`
-	TenantID   string `json:"tenant_id"`
-	ProjectID  string `json:"project_id"`
-	InstanceID string `json:"instance_id"`
-	OwnerID    string `json:"owner_id"`
-	// UserID 用于定向失效通知：access.changed 权限变化涉及的用户（空表示租户内全部用户），或 directory.resync 实例转移前的原所有者。
-	UserID string          `json:"user_id"`
-	Type   string          `json:"type"`
-	Data   json.RawMessage `json:"data"`
+	Seq        int64           `json:"seq"`
+	TenantID   string          `json:"tenant_id"`
+	ProjectID  string          `json:"project_id"`
+	InstanceID string          `json:"instance_id"`
+	OwnerID    string          `json:"owner_id"`
+	UserID     string          `json:"user_id"`
+	Type       string          `json:"type"`
+	Data       json.RawMessage `json:"data"`
 }
 
-// EventService 提供实例事件流（需求文档 §6.4、§7.4）。
 type EventService struct {
 	store  Store
 	bus    pubsub.Bus
 	logger *slog.Logger
 }
 
-// NewEventService 创建 EventService。
 func NewEventService(s Store, bus pubsub.Bus, logger *slog.Logger) *EventService {
 	return &EventService{store: s, bus: bus, logger: logger}
 }
 
-// eventFilter 判断事件对调用者是否可见，与实例访问规则一致：自己的实例要求仍是该项目成员（超级管理员除外）；
-// scope=tenant 时另加全部实例（租户管理员）或所管理项目中的实例（项目管理员）。
 type eventFilter struct {
 	tenantID   string
 	userID     string
@@ -119,8 +108,7 @@ func mapKeys(m map[string]bool) []string {
 	return out
 }
 
-// EventStream 是一个打开的事件流：先补发续传位置之后的事件，再推送实时事件。
-// 同一个事件流的 Next 调用必须串行执行，以保持续传位置与权限快照一致。
+// 同一流的 Next 调用必须串行，以保持游标与权限快照一致。
 type EventStream struct {
 	backlog          []wireEvent
 	pendingLive      []wireEvent
@@ -135,9 +123,6 @@ type EventStream struct {
 	scope            string
 }
 
-// Open 打开当前租户的事件流。scope 为 mine 时只有自己的实例；为 tenant 时与 GET /instances?scope=tenant 一致。
-// lastEventID 为续传位置（空表示只接收实时事件）。
-// 调用方应在停止读取或打开失败后取消 ctx，以释放广播订阅。
 func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*EventStream, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -167,8 +152,7 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 		live: live, filter: eventFilter{tenantID: sc.TenantID, userID: p.UserID}, last: last,
 		logger: s.logger, store: s.store, scope: scope,
 	}
-	// 在单个 REPEATABLE READ 只读快照中读取权限、发布闸门水位、回放事件与租户最大 seq，
-	// 保证回放结果与去重游标 st.last 基于完全一致的数据库快照，避免两次查询之间新提交的事件被误计入 st.last 而丢弃。
+	// REPEATABLE READ 单快照读取权限、水位、回放与 maxSeq，防止两次查询间新事件被误计入 st.last 丢弃。
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
 		st.filter, err = loadEventFilter(ctx, q, sc.TenantID, p.UserID, scope)
 		if err != nil {
@@ -190,7 +174,6 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 		replayAfter := last
 		if last <= rolloutState.EnvironmentIDResyncSeq {
 			needResync = true
-			// 丢弃切换前（seq <= 水位）的全部积压，由客户端收到 resync 后重载实例列表与告警历史，再补发切换后的有界可见事件。
 			replayAfter = rolloutState.EnvironmentIDResyncSeq
 		} else {
 			exists, err := q.InstanceEventExists(ctx, sqlc.InstanceEventExistsParams{TenantID: sc.TenantID, Seq: last})
@@ -202,7 +185,7 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 				if err != nil {
 					return err
 				}
-				// 游标已过期或超前于当前库序列（例如恢复了更早的数据库备份）：重置为库中已提交最大位置，避免后续新事件被误判为重复而丢弃。
+				// 游标过期或超前于库序列（如恢复旧备份）时重置为 maxSeq，防后续新事件被误判重复丢弃。
 				st.last = maxSeq
 				st.emittedResyncSeq = st.resyncSeq
 				st.backlog = append(st.backlog, wireEvent{Type: EventResync, Data: json.RawMessage(`{}`)})
@@ -272,9 +255,7 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 			st.last = r.Seq
 		}
 		if needResync {
-			// st.last 在同一 REPEATABLE READ 快照内直接重置为本租户实际已提交的最大 seq（与 !exists 和超限分支一致）：
-			// 绝不保留高于 maxSeq 的旧/外租户/跨库恢复游标，也不推进到跨租户的 environment_id_resync_seq，
-			// 避免晚于切换提交的本租户事件（创建、操作阶段、警告）被误判为重复而丢弃。
+			// 重置为本租户 maxSeq 而非跨租户 resyncSeq，避免晚于切换提交的本租户小 seq 事件被误丢弃。
 			maxSeq, err := q.MaxTenantEventSeq(ctx, sc.TenantID)
 			if err != nil {
 				return err
@@ -291,12 +272,8 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 	return st, nil
 }
 
-// Next 返回下一个可见事件。ok 为 false 表示事件流已结束（ctx 结束、广播中断或访问权被撤销），客户端应重新连接续传；
-// 可见范围或环境 ID 发布闸门变化时先推送 resync。
-// 直通实时投递分支（等待 st.live 新通知）仅在收到涉及调用者的 access.changed / directory.resync / environment.resync 通知或心跳时
-// 开启只读事务复核权限与发布闸门，不为普通实时事件查询数据库；但重连回放积压（backlog，Seq > 0）以及排空已缓冲实时队列（pendingLive）期间，
-// 每弹出一条事件前都会通过 drainLive(..., checkStore=true) 开启只读事务复核访问权限与发布闸门水位，避免在滞后队列里继续输出已失权或跨闸门切换的旧事件。
-// 心跳由调用方在等待期间发送。
+// 直通实时事件仅在失效通知或心跳时复核权限与闸门；
+// 消费 backlog/pendingLive 时逐条 checkStore=true 复核，防滞后队列吐出失权或跨闸门旧事件。
 func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, beat func() error) (Event, bool) {
 	if ctx.Err() != nil {
 		return Event{}, false
@@ -363,12 +340,7 @@ func (st *EventStream) popPendingLive() Event {
 	}
 }
 
-// drainLive 非阻塞排空当前已到达 st.live 的全部通知：
-//   - 即使普通实时分支上失效通知（environment.resync / access.changed / directory.resync）排在旧事件之后，也会在发出旧事件前先被消费：
-//     environment.resync 刷新发布闸门水位后按 pruneBeforeResyncWatermark 丢弃 seq <= resyncSeq 的旧事件（避免将旧告警与其重启状态转换拆散），保留切换后已入队或随后到达的新事件；
-//     directory.resync / access.changed 按最新可见范围剪裁失权或被转出实例的事件，保留仍可见实例的完整事件序列（含告警与状态转换）；
-//   - 无关租户或调用者不可见的普通通知当场丢弃，可见待发队列上限固定为 maxBacklog，溢出时清空队列并收口为单次 resync，防止慢连接无限增长内存；
-//   - checkStore 为 true 时（仅用于重连积压回放与已缓冲队列排空路径），即使 st.live 没有新通知也会开只读事务复核权限与发布闸门状态。
+// 非阻塞排空已到达通知，确保排在旧事件后的失效/闸门通知先被消费并剪裁队列；队列超 maxBacklog 收口为 resync。
 func (st *EventStream) drainLive(ctx context.Context, first []byte, hasFirst, checkStore bool) (Event, bool, bool) {
 	resyncNeeded := false
 	ingest := func(raw []byte) (Event, bool, bool) {
@@ -385,15 +357,12 @@ func (st *EventStream) drainLive(ctx context.Context, first []byte, hasFirst, ch
 				return e, false, true
 			}
 			if st.store != nil {
-				// 仅丢弃 seq <= resyncSeq 的切换前旧事件，保留切换后已入队的新事件（例如 Open 在订阅与查库之间发生的切换后提交的 warning）。
 				st.pruneBeforeResyncWatermark()
 				if !done && w.Seq > 0 && st.resyncSeq == prevResyncSeq && st.emittedResyncSeq >= w.Seq {
-					// Open 或先前 recheck 已针对同一轮（或更新）切换水位发出过 resync，且本次 recheck 未发现新的权限/可见范围变化，跳过重复推送。
 					return Event{}, false, false
 				}
 				st.emittedResyncSeq = st.resyncSeq
 			} else {
-				// 无 store 的纯内存测试无法从库刷新水位，按通知到达顺序清空此前排队的旧事件。
 				st.backlog, st.pendingLive = nil, nil
 			}
 			resyncNeeded = true
@@ -477,9 +446,7 @@ drained:
 	return Event{}, false, false
 }
 
-// pruneForVisibility 按当前可见范围移除已失权或被转出的实例事件（若通知携带 instance_id 则精确按实例过滤；
-// 仅在旧版通知省略 instance_id 时回退到按 dropProjectID 保守过滤），同时保留其余仍可见实例的完整事件序列（含 instance.updated 与告警），
-// 避免剥离重启状态转换导致旧告警误复活。
+// 优先按 instance_id 精确剪裁失权/转出实例（旧通知回退 project_id），保留其余实例完整序列以防旧告警复活。
 func (st *EventStream) pruneForVisibility(dropInstanceID, dropProjectID string) {
 	keep := func(w wireEvent) bool {
 		if w.Type == EventResync {
@@ -498,9 +465,7 @@ func (st *EventStream) pruneForVisibility(dropInstanceID, dropProjectID string) 
 	st.pendingLive = filterWireEvents(st.pendingLive, keep)
 }
 
-// pruneBeforeResyncWatermark 在发布闸门或切换水位变化时移除所有 seq <= resyncSeq 的旧事件（含告警与状态更新，
-// 避免孤立回放切换前的旧告警），仅按实际移除的本租户事件推进续传位置（绝不推进到跨租户的 resyncSeq，以免吞掉晚于切换提交的小 seq 事务），
-// 并按当前可见范围过滤剩余事件。
+// 仅按实际移除的本租户事件推进 st.last，绝不推进到跨租户 resyncSeq（防吞掉晚提交的小 seq 事务）。
 func (st *EventStream) pruneBeforeResyncWatermark() {
 	keep := func(w wireEvent) bool {
 		if w.Type == EventResync {
@@ -534,10 +499,7 @@ func filterWireEvents(in []wireEvent, keep func(wireEvent) bool) []wireEvent {
 	return out
 }
 
-// recheck 重新校验访问权限与发布闸门水位。done 为 true 时直接向调用方返回 (e, ok)：
-// 访问权被撤销或校验失败时清空全部待发队列并结束流（ok 为 false）；
-// 闸门水位变化时丢弃 seq <= resyncSeq 的全部旧事件并按最新可见范围过滤，仅可见范围变化时保留仍可见实例的完整事件序列（含告警与状态转换），
-// 随后返回 resync，调用方不得再清空队列。
+// 失权/失败清空队列结束流；仅返回 resync 时调用方不得再清空队列（已按水位/可见范围精确剪裁）。
 func (st *EventStream) recheck(ctx context.Context) (e Event, ok, done bool) {
 	if st.store == nil {
 		return Event{}, false, false
@@ -562,8 +524,6 @@ func (st *EventStream) recheck(ctx context.Context) (e Event, ok, done bool) {
 	return Event{}, false, false
 }
 
-// refreshAuthorization 重新读取租户成员关系与项目管理员角色。
-// 事件流可能比打开它的请求存活更久，不能继续信任打开时的授权快照。
 func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged, rolloutChanged bool, err error) {
 	checkCtx, cancel := context.WithTimeout(ctx, eventAuthorizationTimeout)
 	defer cancel()
@@ -586,7 +546,6 @@ func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged,
 	return filterChanged, rolloutChanged, nil
 }
 
-// sanitizeInstanceEventData 在发布闸门非 complete 或事件早于最近一次闸门切换水位时，将 instance.updated 中的环境 ID 采用状态收口为 confirming / pending=true。
 func sanitizeInstanceEventData(eventType string, raw json.RawMessage, seq int64, rollout string, resyncSeq int64) json.RawMessage {
 	if eventType != "instance.updated" || (rollout == domain.EnvironmentIDRolloutComplete && seq > resyncSeq) {
 		return raw
@@ -662,7 +621,6 @@ func loadEventFilter(ctx context.Context, q *sqlc.Queries, tenantID, userID, sco
 	return f, nil
 }
 
-// PruneEvents 删除超过保留期的事件（系统维护）。
 func PruneEvents(ctx context.Context, s Store, now time.Time) (int64, error) {
 	var n int64
 	err := s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {

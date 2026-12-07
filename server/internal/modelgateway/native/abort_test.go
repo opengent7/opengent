@@ -20,8 +20,6 @@ import (
 
 var errClientGone = errors.New("client connection closed")
 
-// leavingClient is a client that disconnects as soon as the reply written to it contains at ("" is its first
-// bytes): its request's ctx is cancelled and every later write fails, as on a closed connection.
 type leavingClient struct {
 	*httptest.ResponseRecorder
 	at     string
@@ -41,9 +39,6 @@ func (c *leavingClient) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// heldUpstream serves sent and flushes it, then holds the stream open until the Gateway's request to it ends
-// — its own end (EOF, or a [DONE] still to come) is never read before the client goes, deterministically.
-// With hold false it ends the stream after sent.
 func heldUpstream(t *testing.T, sent string, hold bool) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +58,6 @@ func heldUpstream(t *testing.T, sent string, hold bool) *httptest.Server {
 	return srv
 }
 
-// raceWant is how a call whose client left comes out.
 type raceWant struct {
 	class    modelgateway.ErrorClass
 	complete bool
@@ -71,12 +65,6 @@ type raceWant struct {
 	output   int
 }
 
-// TestClientLeavesAfterTheReplysEnd: a client that disconnects once the reply's terminal event (and its usage)
-// reached it — Codex closes the stream on response.completed, before the Gateway has read the upstream's
-// [DONE] / EOF — had the whole reply: succeeded with complete usage. A client that leaves before it is a
-// client abort with the usage so far. Passthrough, each protocol; the upstream holds its stream open after
-// what it sent, so the Gateway's next read only ends with the client's cancellation (the race, made
-// deterministic).
 func TestClientLeavesAfterTheReplysEnd(t *testing.T) {
 	anthropicReply := fixture(t, "anthropic_messages.sse")
 	chatReply := fixture(t, "openai_chat_completions.sse")
@@ -120,10 +108,6 @@ func TestClientLeavesAfterTheReplysEnd(t *testing.T) {
 	}
 }
 
-// TestTranslatedClientLeavesAfterTheReplysEnd: translated, the client's terminal event (and Chat's
-// finish_reason / usage chunks) are only written once the upstream's stream has been read to its end, so a
-// client that leaves right after its terminal event cannot cut the upstream's read: succeeded, complete. A
-// client that leaves before is a client abort.
 func TestTranslatedClientLeavesAfterTheReplysEnd(t *testing.T) {
 	anthropicReply := fixture(t, "anthropic_messages.sse")
 	chatReply := fixture(t, "openai_chat_completions.sse")
@@ -131,7 +115,7 @@ func TestTranslatedClientLeavesAfterTheReplysEnd(t *testing.T) {
 	for _, tc := range []struct {
 		up, client wire.Protocol
 		reply      string
-		cut        string // where a stream cut before its end stops
+		cut        string
 		in, out    int
 	}{
 		{wire.Responses, wire.Anthropic, responsesSSE, "event: response.completed", 40, 7},
@@ -175,8 +159,6 @@ func assertRace(t *testing.T, res modelgateway.CallResult, err error, want raceW
 	}
 }
 
-// TestCopyFlushDelivered: the reply's end only counts as delivered when it was written and flushed to a
-// client still there; a client already gone when the terminal chunk was written did not get it.
 func TestCopyFlushDelivered(t *testing.T) {
 	end := "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
 	for _, tc := range []struct {
@@ -205,7 +187,6 @@ type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, context.Canceled }
 
-// failingFlushClient buffers writes successfully but reports a connection failure at flush time.
 type failingFlushClient struct {
 	*httptest.ResponseRecorder
 	err error

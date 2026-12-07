@@ -22,9 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// TestInstanceSnapshotAndRebuildOnDocker 覆盖快照与重建的生命周期操作（M2 S4，完成标准第 2 项）：真实 Docker 节点上的
-// 实例经控制面创建手动快照（运行中与已停止各一次，完成后回到原状态），再重建（销毁容器与卷、重新创建并从快照恢复），
-// 数据完整；指定较早的快照重建时回到那时的数据。对象存储只有密文。
 func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	ctx := context.Background()
 	cli, err := dockerclient.New(dockerclient.FromEnv)
@@ -35,8 +32,7 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
-	// 对象存储：控制面（测试进程）与实例都经宿主机在 Docker 默认网桥上的地址 + 发布的端口访问（预签名地址按这个地址
-	// 签名）。实例使用 reachableSubnetPool，才能访问宿主机地址。
+	// 控制面与实例共用 Docker 默认网桥地址访问对象存储（预签名绑定 Host），实例须用 reachableSubnetPool。
 	const bucket = "opengent-snapshots"
 	s3, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
@@ -111,8 +107,7 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		for _, v := range []string{name + "-home", name + "-workspace"} {
 			_, _ = cli.VolumeRemove(ctx, v, dockerclient.VolumeRemoveOptions{Force: true})
 		}
-		// 开放模式下租户网络在实例删除后保留（docker.Provider.removeInstanceNetwork），测试自己删除，避免每次运行在宿主机上
-		// 留下一个 og-{租户} 网络并占用地址池中的子网。
+		// 开放模式删除实例后保留租户网络，测试须手动清理以免耗尽子网池。
 		_, _ = cli.NetworkRemove(ctx, "og-"+w.tenantA, dockerclient.NetworkRemoveOptions{})
 	})
 	lp.waitState(t, id, "running")
@@ -143,12 +138,10 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		return c.do(http.MethodGet, "/instances/"+id+"/snapshots/"+snapID, nil, bearer(w.memberA), h)
 	}
 
-	// 一个不变的大文件（格式 v2 的去重以块为单位：后续快照不应重复上传它）。
 	dockerExec(t, "10001", name, "sh", "-c", "mkdir -p /workspace/big && dd if=/dev/urandom of=/workspace/big/blob.bin bs=1M count=32 2>/dev/null")
 	scope, _ := objectstore.TenantScope(w.tenantA)
 	packsPrefix, _ := scope.Key("instances", id, "packs")
 
-	// 运行中的实例：排空、停止 T3、打包上传后重新启动 T3，回到 running。
 	write("v1")
 	r = c.do(http.MethodPost, "/instances/"+id+":snapshot", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -169,7 +162,6 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	if s.str("status") != "available" || firstBytes < 32<<20 || s.str("type") != "manual" || s.body["format_version"].(float64) != 2 {
 		t.Fatalf("snapshot after upload: %v", s.body)
 	}
-	// 对象只有密文：pack 与索引中都没有明文的路径与内容。
 	packs, err := objects.List(ctx, scope, packsPrefix)
 	if err != nil || len(packs) == 0 {
 		t.Fatalf("snapshot packs: %v %v", packs, err)
@@ -187,7 +179,6 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		}
 	}
 
-	// 已停止的实例：只启动容器打包，完成后再停止，回到 stopped。
 	write("v2")
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "stopped")
@@ -201,14 +192,12 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	if insp, err := cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{}); err != nil || insp.Container.State.Running {
 		t.Fatalf("the container must be stopped again after the snapshot: %v", err)
 	}
-	// 第二份快照只上传变化的块：大文件不重复上传，引用总量包括共享的部分。
 	s2 := snapshotOf(snapV2)
 	if s2.str("status") != "available" || s2.body["size_bytes"].(float64) > firstBytes*0.5 ||
 		s2.body["referenced_bytes"].(float64) < 32<<20 {
 		t.Fatalf("incremental snapshot: first added %.0f bytes, second %v", firstBytes, s2.body)
 	}
 
-	// 重建：重建前快照 → 删除容器与卷 → 重新创建 → 恢复 → running。数据是重建前的最新内容。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
 	write("v3")
@@ -237,7 +226,6 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		t.Fatalf("data after rebuild = %q, want v3 in both volumes", got)
 	}
 
-	// 从指定的较早快照重建：回到 v1。
 	r = c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{"snapshot_id": snapV1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	if opOf(r)["restore_snapshot_id"] != snapV1 {
@@ -251,14 +239,12 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		t.Fatalf("data after rebuilding from the first snapshot = %q, want v1", got)
 	}
 
-	// 快照列表：四份（两份手动、两份重建前），最新的在前。
 	list := c.do(http.MethodGet, "/instances/"+id+"/snapshots", nil, bearer(w.memberA), h)
 	items, _ := list.body["items"].([]any)
 	if len(items) != 4 {
 		t.Fatalf("snapshots: %v", list.body)
 	}
 
-	// 删除第一份快照（其 pack 仍被后续快照引用）：其他快照照样能恢复。
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"/snapshots/"+snapV1, nil, bearer(w.memberA), h), http.StatusNoContent, "")
 	r = c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{"snapshot_id": snapV2}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -269,7 +255,6 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	if got := read(); got != "v2\nv2" {
 		t.Fatalf("data after rebuilding from the second snapshot = %q, want v2", got)
 	}
-	// 删除全部快照：不再被引用的 pack 都被回收。
 	for _, it := range c.do(http.MethodGet, "/instances/"+id+"/snapshots", nil, bearer(w.memberA), h).body["items"].([]any) {
 		expect(t, c.do(http.MethodDelete, "/instances/"+id+"/snapshots/"+it.(map[string]any)["id"].(string), nil, bearer(w.memberA), h), http.StatusNoContent, "")
 	}

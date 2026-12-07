@@ -30,35 +30,28 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// IdentityConfig 是兑换实例证书的引导配置（需求文档 §8.8.3；M2 U3、V1），来自实例启动时注入的环境变量。所有目标的实例
-// 都有实例证书：没有节点的目标用它建立实例主动隧道，节点型目标用它访问模型凭据代换端点（D-057）。
 type IdentityConfig struct {
 	InstanceID    string
 	EnrollAddr    string
 	ServerName    string
 	CAFingerprint string
-	// Token 是一次性引导令牌；兑换后证书保存在 Dir，Runtime Agent 重启后从这里读取（令牌已失效）。
-	Token string
-	// Dir 是 og-runtime 的 0700 目录（tmpfs：容器重启后消失，不进入快照）。
-	Dir string
-	// EgressProxy 不为空时经它（HTTP CONNECT）访问注册服务：节点型目标的实例只能经出站代理访问平台。
+	Token         string
+	// og-runtime 0700 tmpfs 目录（容器重启消失，不进快照）。
+	Dir         string
 	EgressProxy string
 	Version     string
 	Logger      *slog.Logger
 }
 
-// BootstrapTokenFile 是 Dir 中补发的引导令牌（sandbox.TokenFile）：恢复时重新创建容器的沙箱平台由驱动写入，没有证书时
-// 优先于环境变量中的令牌（创建时的令牌已经用过）。成功保存身份后只删除本次使用的文件。
+// 沙箱重建时补发的新引导令牌，优先于已失效的环境变量令牌，保存身份后仅删本次所用文件。
 const BootstrapTokenFile = "bootstrap-token"
 
-// 证书文件。
 const (
 	identityCert = "instance.pem"
 	identityKey  = "instance-key.pem"
 	identityCA   = "ca.pem"
 )
 
-// Identity 是实例证书（tunnel.CertStore）：证书轮换后原子替换文件。
 type Identity struct {
 	dir string
 	CA  *x509.Certificate
@@ -66,7 +59,6 @@ type Identity struct {
 	crt tls.Certificate
 }
 
-// Certificate 返回当前证书。
 func (i *Identity) Certificate() (*tls.Certificate, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -74,7 +66,6 @@ func (i *Identity) Certificate() (*tls.Certificate, error) {
 	return &c, nil
 }
 
-// Replace 保存轮换后的证书。
 func (i *Identity) Replace(cert tls.Certificate) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -87,11 +78,8 @@ func (i *Identity) Replace(cert tls.Certificate) error {
 
 var _ tunnel.CertStore = (*Identity)(nil)
 
-// enrollRetry 是注册失败（平台暂不可达）时的重试间隔。
 const enrollRetry = 5 * time.Second
 
-// LoadOrEnrollIdentity 读取已保存的实例证书；没有（或不属于本实例、已过期）时用引导令牌兑换并保存。平台暂不可达时
-// 重试直到 ctx 结束；令牌被拒绝（已用、过期、实例已删除）时返回错误。
 func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, error) {
 	tokenFile := filepath.Join(cfg.Dir, BootstrapTokenFile)
 	if id, err := loadIdentity(cfg.Dir, cfg.InstanceID); err == nil {
@@ -100,13 +88,11 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 	} else if !errors.Is(err, os.ErrNotExist) {
 		cfg.Logger.WarnContext(ctx, "saved instance certificate is unusable; enrolling again", "error", err)
 	}
-	// Claim the file before enrollment. A replacement published during the RPC
-	// keeps its original name and must not be deleted by this attempt. Retain
-	// the claimed file on every failure, including cancellation and save errors.
+	// Claim token before RPC so a concurrent platform replacement keeps its name and isn't deleted.
+	// Retain claimed file on any failure (including cancel/save error).
 	pendingToken := tokenFile + ".pending"
 	claimedToken := tokenFile + ".claimed"
-	// Stage separately so an empty publication cannot replace the last usable
-	// pending token. Recover an interrupted claim before touching newer files.
+	// Recover interrupted claim first; stage separately so empty publication cannot clobber usable pending token.
 	if _, err := os.Stat(claimedToken); errors.Is(err, os.ErrNotExist) {
 		if err := os.Rename(tokenFile, claimedToken); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("claim bootstrap token: %w", err)
@@ -221,7 +207,6 @@ func loadIdentity(dir, instanceID string) (*Identity, error) {
 	return &Identity{dir: dir, CA: ca, crt: crt}, nil
 }
 
-// writeIdentity 原子写入私钥（0600）、证书与 CA（ca 为 nil 时不写）。
 func writeIdentity(dir string, cert tls.Certificate, ca *x509.Certificate) error {
 	key, ok := cert.PrivateKey.(*ecdsa.PrivateKey)
 	if !ok {
@@ -266,8 +251,6 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// dialViaProxy 经 HTTP CONNECT 代理建立到 addr 的 TCP 连接（出站代理按域名与端口放行）。
-// errEgressRefused 表示出站代理拒绝了 CONNECT（例如实例刚连上隧道、出站策略还没下发）。
 var errEgressRefused = errors.New("egress proxy refused CONNECT")
 
 func dialViaProxy(ctx context.Context, proxy, addr string) (net.Conn, error) {
@@ -322,9 +305,6 @@ type bufferedConn struct {
 // Read 优先消费 CONNECT 响应解析器预读的数据，避免丢失隧道起始字节。
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
-// CredentialClient 返回访问模型凭据代换端点的 HTTP 客户端（D-057）：以实例证书做 mTLS，只信任平台 CA 签发、名称为
-// serverName 的服务端证书；proxy 不为空时经出站代理（CONNECT）访问。证书续期后改用新的连接池：端点只接受当前证书，
-// 复用以旧证书建立的连接会被拒绝。
 func (i *Identity) CredentialClient(serverName, proxy string) (*http.Client, error) {
 	var proxyURL *url.URL
 	if proxy != "" {
@@ -337,7 +317,7 @@ func (i *Identity) CredentialClient(serverName, proxy string) (*http.Client, err
 	return &http.Client{Transport: &rotatingTransport{id: i, serverName: serverName, proxy: proxyURL}}, nil
 }
 
-// rotatingTransport 为每张证书使用独立的 http.Transport，证书变化时换新并关闭旧的空闲连接。
+// 证书轮换时换新 http.Transport 并关闭旧空闲连接，防复用过期客户端证书。
 type rotatingTransport struct {
 	id         *Identity
 	serverName string
@@ -347,7 +327,6 @@ type rotatingTransport struct {
 	tr         *http.Transport
 }
 
-// RoundTrip 使用当前实例证书的连接池，证书续期后不再复用旧连接。
 func (r *rotatingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return r.current().RoundTrip(req)
 }
@@ -377,7 +356,6 @@ func (r *rotatingTransport) current() *http.Transport {
 	return tr
 }
 
-// RenewLoop 在证书剩余有效期不足三分之一时经凭据代换端点续期（节点型目标的实例没有隧道，D-057），直到 ctx 结束。
 func (i *Identity) RenewLoop(ctx context.Context, endpoint, serverName, proxy string, logger *slog.Logger) {
 	client, err := i.CredentialClient(serverName, proxy)
 	if err != nil {

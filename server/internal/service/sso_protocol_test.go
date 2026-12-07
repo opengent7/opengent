@@ -24,7 +24,6 @@ func testProvider(t *testing.T, protocol string) idp.Provider {
 	return p
 }
 
-// 企业微信客户端内打开登录页时走 snsapi_privateinfo 网页授权，其他情况保持扫码登录（D-075）。
 func TestDomesticAuthURLSelectsByUserAgent(t *testing.T) {
 	cases := []struct {
 		name, protocol, ua string
@@ -57,7 +56,6 @@ func TestDomesticAuthURLSelectsByUserAgent(t *testing.T) {
 	}
 }
 
-// 扫码登录取不到邮箱时提示改在企业微信中打开；客户端内授权仍取不到时与其他平台一样为 email_missing。
 func TestNoEmailReason(t *testing.T) {
 	cases := []struct {
 		protocol string

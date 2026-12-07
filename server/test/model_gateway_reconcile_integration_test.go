@@ -1,9 +1,5 @@
 //go:build integration
 
-// 对账报告（plan-model-gateway-plugins.md §6.1.1，PR E.6）：New API self 级别的连接在日期范围内的后端消费日志与本租户账本中该连接的尝试
-// 记录按后端请求 ID 逐条比对（一致、后端缺失、OpenGent 缺失、Token 不一致、没有请求 ID、后端没有记录的失败尝试、属于其他连接的记录）；
-// 账本只读（行数与内容不变）；能力不可用时不调用 Gateway；成员 403、跨租户 404、范围不合法 400；审计只有计数；后端的敏感字段与凭据
-// 不进入响应、审计、日志与数据库。
 package test
 
 import (
@@ -109,8 +105,6 @@ func TestModelGatewayReconciliation(t *testing.T) {
 		t.Fatalf("probe %s", r.raw())
 	}
 
-	// the ledger: four attempts of this connection (matched, token mismatch, missing on the backend, a failed one the
-	// backend never billed, one without a trace ID) and one of another connection whose request the backend logged
 	insertAttempt := func(attemptID, provider, trace, status string, started time.Time, in, out *int64) {
 		t.Helper()
 		requestID := "lrq_" + attemptID
@@ -166,7 +160,6 @@ func TestModelGatewayReconciliation(t *testing.T) {
 	}
 	snapshot := ledgerSnapshot()
 
-	// 1. the report
 	path := "/model-gateway/providers/" + selfID + "/reconciliation?from=" + at.Add(-12*time.Minute).Format(time.DateOnly) + "&to=" + now.Format(time.DateOnly)
 	r = keep(c.do(http.MethodGet, path, nil, bearer(w.adminA), hA))
 	expect(t, r, http.StatusOK, "")
@@ -204,7 +197,6 @@ func TestModelGatewayReconciliation(t *testing.T) {
 			t.Fatalf("member identity %q in the report", s)
 		}
 	}
-	// 2. read only: the ledger is unchanged
 	if after := llmLedgerRows(t, w.tenantA); after != ledgerBefore || ledgerSnapshot() != snapshot {
 		t.Fatalf("the reconciliation changed the ledger (%d → %d rows)", ledgerBefore, after)
 	}
@@ -214,7 +206,6 @@ func TestModelGatewayReconciliation(t *testing.T) {
 		}
 	}
 
-	// 3. a connection without the self tier: no Gateway call; invalid ranges; roles and tenants
 	calls := len(napi.Requests())
 	r = keep(c.do(http.MethodGet, "/model-gateway/providers/"+plainID+"/reconciliation", nil, bearer(w.adminA), hA))
 	expect(t, r, http.StatusOK, "")
@@ -232,7 +223,6 @@ func TestModelGatewayReconciliation(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+selfID+"/reconciliation", nil, bearer(w.memberB), hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+selfID+"/reconciliation", nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 
-	// 4. audit: counts and classes only; nothing sensitive anywhere
 	var params string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT params_digest::text FROM audit_logs WHERE tenant_id = $1 AND action = 'getModelGatewayProviderReconciliation'
@@ -256,7 +246,6 @@ func TestModelGatewayReconciliation(t *testing.T) {
 			t.Fatalf("%q leaked into responses or Gateway logs", s)
 		}
 	}
-	// the connection view shows its (test-rewritten) address; the Gateway logs never do
 	if strings.Contains(logs.String(), napi.URL) {
 		t.Fatal("the backend address leaked into the Gateway logs")
 	}

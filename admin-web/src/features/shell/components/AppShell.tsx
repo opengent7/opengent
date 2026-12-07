@@ -10,7 +10,6 @@ import { TenantViewBanner } from "~/features/shell/components/TenantViewBanner";
 import { TopBar } from "~/features/shell/components/TopBar";
 import { usePreferenceSync } from "~/features/shell/usePreferenceSync";
 
-/** 已登录壳层：左侧可折叠侧边栏 + 顶栏 + 内容区（AGENTS.md §4.3）。 */
 export function AppShell() {
   usePreferenceSync();
   const { t } = useTranslation("common");

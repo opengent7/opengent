@@ -20,7 +20,6 @@ import (
 
 type instanceErrorRow struct{ err error }
 
-// Scan returns the configured query error without populating row values.
 func (r instanceErrorRow) Scan(...any) error { return r.err }
 
 type instanceErrorDB struct {
@@ -28,7 +27,6 @@ type instanceErrorDB struct {
 	queryRow func(string) pgx.Row
 }
 
-// QueryRow delegates to the test's query-specific response.
 func (d instanceErrorDB) QueryRow(_ context.Context, query string, _ ...any) pgx.Row {
 	return d.queryRow(query)
 }
@@ -38,7 +36,6 @@ type instanceErrorStore struct {
 	q *sqlc.Queries
 }
 
-// WithScope runs the callback against the fake queries unless the caller canceled.
 func (s instanceErrorStore) WithScope(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
 	if err := ctx.Err(); err != nil {
 		return err

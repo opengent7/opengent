@@ -7,10 +7,6 @@ import { useMe } from "~/features/shell/context";
 import { i18n, isLocale, onUserLocaleChange, setLocale } from "~/i18n";
 import { useThemeStore } from "~/stores/theme";
 
-/**
- * 登录后偏好以账号为准、多设备同步（需求文档 §10.4）：进入壳层时应用账号中的主题与语言，之后用户在界面上的修改写回账号。
- * 写回失败不影响本机生效。
- */
 export function usePreferenceSync(): void {
   const me = useMe();
   const queryClient = useQueryClient();

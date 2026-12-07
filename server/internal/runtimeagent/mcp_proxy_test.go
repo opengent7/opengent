@@ -74,7 +74,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 	defer cancel()
 	go func() { _ = agent.Serve(ctx) }()
 
-	// 未就绪（无实例证书）时 fail closed 返回 422
 	caps := &Capabilities{
 		Revision: 1,
 		MCP: []MCPPayload{
@@ -86,7 +85,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 		t.Fatalf("expected error before identity is ready")
 	}
 
-	// 设置实例证书并验证改写 + 展开 + Claude Code / Codex 配置合并（含 stdio 共存与保护 OG_MCP_GATEWAY_AUTH）
 	agent.SetIdentity(id)
 	subCaps, used, err := agent.substituteMCPCapabilities(caps)
 	if err != nil || !used {
@@ -110,7 +108,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 		t.Fatalf("expected 2 MCP entries (gateway remote + local stdio), got %d", len(ex.Plan.MCP))
 	}
 
-	// 将同步计划真实写入临时家目录，验证 Claude Code (.claude.json) 与 Codex (.codex/config.toml) 共存且不含真实密钥。
 	home := t.TempDir()
 	rep := capapply.Apply(ctx, home, ex.Plan, fakeCapRunner{})
 	if len(rep.Failures) > 0 {
@@ -145,7 +142,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 		t.Fatalf("codex config missing gateway mcp or stdio mcp:\n%s", string(codexRaw))
 	}
 
-	// 本地回环 /mcp/ 转发校验：错占位值 401，正确占位值剥离 Authorization 后经 mTLS 抵达 Gateway。
 	badReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, agent.modelBaseURL()+"/mcp/mcp_gw1", strings.NewReader(`{}`))
 	badReq.Header.Set("Authorization", "Bearer wrong")
 	badResp, err := http.DefaultClient.Do(badReq)
@@ -168,7 +164,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 		t.Fatalf("proxied request mismatch: status=%d path=%q auth=%q", goodResp.StatusCode, gotPath, gotAuth)
 	}
 
-	// 运行中热同步第二个 Gateway MCP（共享 OG_MCP_GATEWAY_AUTH）不需要重启。
 	agent.applyMu.Lock()
 	agent.runEnv = map[string]string{MCPGatewayAuthEnv: "Bearer " + ph, "NO_PROXY": "127.0.0.1,localhost"}
 	agent.applyMu.Unlock()
@@ -189,7 +184,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 	if syncRes.RestartRequired {
 		t.Fatalf("expected hot sync without restart when OG_MCP_GATEWAY_AUTH already exists")
 	}
-	// 验证直连 MCP 名称为 gateway、请求头名为 Auth 时生成 OG_MCP_GATEWAY_AUTH，与 Gateway 占位变量 OG_GATEWAY_MCP_AUTH 完全互斥、不冲突。
 	collisionSub, collisionUsed, err := agent.substituteMCPCapabilities(&Capabilities{
 		Revision: 1,
 		MCP: []MCPPayload{
@@ -211,7 +205,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 		t.Fatalf("gateway MCP Authorization header lost due to collision: %+v", colEx.Plan.MCP[1].Headers)
 	}
 
-	// NO_PROXY 含近似前缀（127.0.0.10）、CIDR（127.0.0.0/8，Node.js 26 不支持 CIDR 豁免）或缺 localhost 时均必须标记 RestartRequired。
 	for _, tc := range []struct {
 		noProxy     string
 		wantRestart bool
@@ -238,7 +231,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 			t.Fatalf("NO_PROXY=%q: restart_required=%v, want %v", tc.noProxy, out.RestartRequired, tc.wantRestart)
 		}
 	}
-	// 将带有真实密钥请求头的直连 MCP 切换为 Gateway 代理时，旧明文凭据仍留在已启动进程环境中：热同步必须报告 restart_required=true。
 	agent.applyMu.Lock()
 	agent.runEnv = map[string]string{
 		MCPGatewayAuthEnv:             "Bearer " + ph,
@@ -260,7 +252,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 	if !switchRes.RestartRequired {
 		t.Fatalf("expected restart_required=true when switching direct MCP with secret header to gateway mode")
 	}
-	// 运行中首次添加 Gateway MCP（runEnv 不含 OG_GATEWAY_MCP_AUTH）必须标记 RestartRequired。
 	agent.applyMu.Lock()
 	agent.runEnv = map[string]string{}
 	agent.capEnvKeys = nil
@@ -276,7 +267,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 		t.Fatalf("expected restart_required when OG_GATEWAY_MCP_AUTH is missing from runEnv")
 	}
 
-	// og-init 返回 Stale=true 时，putCapabilities 必须返回 409 Conflict（供控制面识别 ErrStaleCapabilities，绝不覆写重启标记）。
 	agent.cfg.Init = fakeStaleInit{}
 	agent.applyMu.Lock()
 	agent.runEnv = map[string]string{MCPGatewayAuthEnv: "Bearer " + ph, "NO_PROXY": "127.0.0.1,localhost"}
@@ -337,7 +327,6 @@ func TestPutCapabilitiesPreservesStartupEnvPrecedence(t *testing.T) {
 		t.Fatalf("startup must inject non-conflicting stdio MCP env, got %q", agent.runEnv["MCP_ONLY_TOKEN"])
 	}
 
-	// 连续两次以完全相同的能力配置执行热同步：冲突警告必须保留，且两次均不得误报 restart_required=true。
 	for attempt := 1; attempt <= 2; attempt++ {
 		syncCaps := *caps
 		syncCaps.Revision = int64(10 + attempt)
@@ -365,7 +354,6 @@ func TestPutCapabilitiesPreservesStartupEnvPrecedence(t *testing.T) {
 		}
 	}
 
-	// 移除与实例密钥同值的 SAME_TOKEN 也不应误触发重启（由 baseEnv 持有）；但移除 MCP 独有的 MCP_ONLY_TOKEN 必须触发重启。
 	dropSame := Capabilities{
 		Revision: 20,
 		MCP: []MCPPayload{{
@@ -432,7 +420,6 @@ func TestPutCapabilitiesNoProxyParityWithAgentProxy(t *testing.T) {
 		t.Fatalf("startup NO_PROXY = %q, want example.com,127.0.0.1,localhost", agent.runEnv["NO_PROXY"])
 	}
 
-	// 1) 原样热同步两次：与启动阶段共用同一 finalizeProcessEnv 展开，绝不得误报 restart_required=true。
 	for attempt := 1; attempt <= 2; attempt++ {
 		syncCaps := *caps
 		syncCaps.Revision = int64(30 + attempt)
@@ -449,7 +436,6 @@ func TestPutCapabilitiesNoProxyParityWithAgentProxy(t *testing.T) {
 		}
 	}
 
-	// 2) 实际变更 NO_PROXY 值（example.com → other.example.com）必须精确报告 restart_required=true。
 	changed := Capabilities{
 		Revision: 33,
 		MCP: []MCPPayload{{
@@ -466,7 +452,6 @@ func TestPutCapabilitiesNoProxyParityWithAgentProxy(t *testing.T) {
 		t.Fatalf("changed NO_PROXY must request restart")
 	}
 
-	// 3) 移除能力提供的 NO_PROXY 也必须报告 restart_required=true。
 	removed := Capabilities{Revision: 34}
 	rawRemoved, _ := json.Marshal(removed)
 	recRemoved := httptest.NewRecorder()

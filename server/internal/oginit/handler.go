@@ -16,71 +16,45 @@ import (
 	"time"
 )
 
-// Runtime 管理 T3 Runtime 进程。
 type Runtime interface {
-	// Start 以给定环境变量（重新）启动 T3 Runtime。prelaunch 是每次启动 T3 进程前（含崩溃后的自动重启）重新写入的
-	// 文件（环境 ID，plan-client-instance-environment §6.2），成员在两次启动之间的修改不会被 T3 读到。
+	// prelaunch 在每次启动（含崩溃重启）前重写，防止成员修改被 T3 读到。
 	Start(env map[string]string, prelaunch []File) error
-	// Stop 停止 T3 Runtime，直到下一次 Start（快照打包前，M2 S3）。
 	Stop()
-	// Status 返回子进程是否运行及累计重启次数。
 	Status() Status
 }
 
-// Agent 以 agent 身份执行操作。
 type Agent interface {
-	// SelfCheck 返回固定诊断项，诊断内容不得包含凭据。
 	SelfCheck(ctx context.Context) ([]Check, error)
-	// WriteFiles 把已经校验的配置写入 agent 家目录。
 	WriteFiles(ctx context.Context, files []File) error
-	// WriteSecrets 整体替换 SecretsDir 中的密钥文件。
 	WriteSecrets(ctx context.Context, files []SecretFile) error
-	// SyncCapabilities 执行 Skill、MCP 与插件的同步计划，返回警告与移除条目名称。
 	SyncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error)
-	// IssuePairing 签发配对凭据；label 写入凭据，经它建立的会话带同样的标签。
 	IssuePairing(ctx context.Context, scopes []string, label string) (*Pairing, error)
-	// RevokeSessions 吊销会话：label 为空时全部，否则只吊销该标签的会话。
 	RevokeSessions(ctx context.Context, label string) (int, error)
-	// IssueSession 签发给定权限、有效期与标签的 T3 会话令牌。
 	IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error)
-	// SignalProviderReload 写入 ProviderReloadFile，通知 T3 在 Provider 会话空闲时重建会话（M3 R13）。
 	SignalProviderReload(ctx context.Context, revision int64) error
-	// PackVolumes 以 agent 身份打包 /home/agent 与 /workspace（tar + zstd，M2 S3）。
 	PackVolumes(ctx context.Context, w io.Writer, format int) error
-	// UnpackVolumes 以 agent 身份从快照流恢复 /home/agent 与 /workspace。
 	UnpackVolumes(ctx context.Context, r io.Reader, format int) error
-	// NextScheduledRun 返回 T3 定时任务的最早下次运行时间；没有时为 nil（M6 J）。
 	NextScheduledRun(ctx context.Context) (*time.Time, error)
-	// InstallACP 安装 ACP Agent 的固定制品（M6 A2）；单个 Agent 的失败只体现在结果中。
 	InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult
-	// ScrubSubscriptions 删除（dryRun 时只列出）家目录中的个人订阅凭据文件，返回相对路径（R8、plan-model-gateway-plugins §7.1）。
 	ScrubSubscriptions(ctx context.Context, dryRun bool) ([]string, error)
 }
 
-// PeerUID 返回 Unix 套接字对端进程的 uid（Linux 上为 SO_PEERCRED）。
 type PeerUID func(conn net.Conn) (uint32, error)
 
-// Server 处理 init.sock 请求。
 type Server struct {
-	Runtime Runtime
-	Agent   Agent
-	// IDE 为 nil 时 start_ide 不可用（M6 C17）。
-	IDE IDE
-	// Logs 为 nil 时 logs 不可用。
+	Runtime    Runtime
+	Agent      Agent
+	IDE        IDE
 	Logs       *LogRing
 	PeerUID    PeerUID
 	AllowedUID uint32
 	Logger     *slog.Logger
 
-	applyMu sync.Mutex
-	// latestRevision 由 applyMu 保护；0 表示尚未接收带版本的计划。
+	applyMu        sync.Mutex
 	latestRevision int64
-	// appliedPlan 是 T3 已经加载（启动时）或已通知重载的计划摘要（不含版本），由 applyMu 保护；空表示未知。
-	// 周期补偿同步每 15 分钟推送一次相同内容，摘要不变时不再通知 T3 重建会话。
-	appliedPlan string
-	// drain 在 og-init 进程生命周期内保存当前 T3 的启动轮次与排空持有者集合，跨 runtime-agent 重启存活（D-126）。
-	drain DrainTracker
-	// baselineMu 保护仅存进程内存的 capabilityBaseline，供 runtime-agent 单独重启后恢复热同步与重启判定（D-126）。
+	// 去版本号的已应用计划摘要（applyMu 保护），防止每 15m 周期补偿同步重复触发 T3 重建会话。
+	appliedPlan        string
+	drain              DrainTracker
 	baselineMu         sync.Mutex
 	capabilityBaseline json.RawMessage
 }
@@ -104,7 +78,6 @@ func (s *Server) getCapabilityBaseline() json.RawMessage {
 	return append(json.RawMessage(nil), s.capabilityBaseline...)
 }
 
-// Serve 接受连接直到监听关闭。
 func (s *Server) Serve(lis net.Listener) error {
 	for {
 		conn, err := lis.Accept()
@@ -144,7 +117,7 @@ func (s *Server) handle(conn net.Conn) {
 	}
 	switch req.Op {
 	case OpPackVolumes, OpUnpackVolumes:
-		// 快照的流可能很大：不受 10 分钟的连接期限限制，由调用方的超时与连接关闭结束。
+		// 解除 10m 连接期限，大快照流由调用方超时控制。
 		_ = conn.SetDeadline(time.Time{})
 		s.handleStream(conn, br, req.Op, req.Format)
 		return
@@ -154,7 +127,6 @@ func (s *Server) handle(conn net.Conn) {
 	_ = json.NewEncoder(conn).Encode(s.Handle(ctx, req))
 }
 
-// readLongLine 读完超过缓冲区大小的请求行（同步计划可能很大），总长不超过 MaxRequestBytes。
 func readLongLine(br *bufio.Reader, first []byte) ([]byte, error) {
 	line := append([]byte(nil), first...)
 	for {
@@ -169,7 +141,7 @@ func readLongLine(br *bufio.Reader, first []byte) ([]byte, error) {
 	}
 }
 
-// handleStream 处理打包与解包：T3 必须已停止（数据库 WAL 已合并、没有进程在写），明文只以分帧的流经过 init.sock。
+// 打包/解包前 T3 必须已停止（确保 WAL 已合并、无并发写入），明文仅经分帧流走 init.sock。
 func (s *Server) handleStream(conn net.Conn, br *bufio.Reader, op string, format int) {
 	ctx := context.Background()
 	respond := func(err error) {
@@ -207,7 +179,7 @@ func (s *Server) handleStream(conn net.Conn, br *bufio.Reader, op string, format
 	respond(err)
 }
 
-// Handle 执行一个请求。错误信息只包含原因，不包含任何密钥或凭据。
+// 返回的错误信息不得包含密钥或凭据。
 func (s *Server) Handle(ctx context.Context, req Request) Response {
 	fail := func(err error) Response {
 		s.Logger.Warn("init.sock request failed", "op", req.Op, "error", err)
@@ -239,8 +211,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateSecrets(req.Secrets); err != nil {
 			return fail(err)
 		}
-		// 在改动任何磁盘文件、修订号、排空状态或重启 T3 之前先解析本次启动轮次 ID；
-		// 旧控制面省略 run_op_id 且熵源不可用时 fail closed，完整保留现有运行与排空状态（D-126）。
+		// 在改动任何状态前先解析启动轮次 ID，熵源不可用时 fail closed 保留既有状态。
 		runOpID, err := ResolveRunOpID(req.RunOpID)
 		if err != nil {
 			return fail(err)
@@ -317,7 +288,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
-		// T3 监视设置文件，重新读取后重建对应的 Provider 实例并推送给客户端；不需要重载信号，也不重启 T3。
+		// T3 监听 settings.json 变更并自动重建 Provider，无需重载信号或重启。
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			return fail(err)
 		}
@@ -348,7 +319,6 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err != nil {
 			return fail(err)
 		}
-		// 凭据只出现在响应中，不写日志。
 		s.Logger.Info("pairing credential issued", "pairing_id", p.ID, "label", label)
 		return Response{OK: true, Pairing: p}
 	case OpRevokeSessions:
@@ -431,11 +401,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	return fail(errors.New("unknown operation"))
 }
 
-// migrateSubscriptionState 在写入平台配置、（重新）启动 T3 之前清除残留的个人订阅凭据（plan-model-gateway-plugins §7.1）：
-// 迁移前以 Codex setupMode=managed 登录的 ChatGPT 凭据（T3 自有的凭据存储与 shadow home）、Codex 的 ChatGPT auth.json 与其他
-// Agent 的订阅登录。有残留时先停止 T3（运行中的 managed 会话不能在删除之后重新写回凭据），再删除；删除失败时 T3 保持停止，
-// start_runtime 失败，控制面重试，平台 Provider 不会以旧的 managed 状态启动。没有残留时不停止 T3，重复应用、重启与唤醒
-// 都是空操作。只删除凭据文件，会话、Workspace 与 CODEX_HOME 中的其他数据保留。
+// 有残留订阅凭据时先停 T3 防写回，删除失败保持停机；无残留则空操作。
 func (s *Server) migrateSubscriptionState(ctx context.Context) error {
 	found, err := s.Agent.ScrubSubscriptions(ctx, true)
 	if err != nil {
@@ -449,13 +415,11 @@ func (s *Server) migrateSubscriptionState(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("remove personal subscription credentials: %w", err)
 	}
-	// 只记录文件路径（不含内容）。
 	s.Logger.Warn("removed personal subscription credentials before starting the runtime", "files", removed)
 	return nil
 }
 
-// acceptCapabilityRevision 在完整应用前接受计划版本。返回 true 表示已有更新版本，调用方不得再修改实例状态。
-// 相同版本允许重试；revision 0 只在尚未接收带版本的计划时兼容。调用方必须持有 applyMu。
+// 须持 applyMu：返回 true 表示已有更新版本不得再改状态；同版本允许重试，0 仅在未收过版本时兼容。
 func (s *Server) acceptCapabilityRevision(plan json.RawMessage) bool {
 	var meta struct {
 		Revision int64 `json:"revision"`
@@ -474,13 +438,7 @@ func (s *Server) acceptCapabilityRevision(plan json.RawMessage) bool {
 	return false
 }
 
-// reloadAfterSync 在热同步后通知 T3 于 Provider 会话空闲时重建会话（M3 R13），返回警告（没有则为空）。调用方必须持有 applyMu。
-//   - 同步成功：计划内容（不含版本）与 T3 已加载的相同则不通知，否则通知并记录摘要；
-//   - 适配器部分失败：其余 Agent 的文件已经更新，同样通知，但不记录摘要，重试成功后再通知一次；
-//   - 计划无法执行：什么都没写，不通知。
-//
-// 通知失败不影响同步结果，只返回一条警告：文件已经写好，最迟在会话因空闲超时或实例重启而重建时生效；摘要不记录，
-// 下一次同步（含周期补偿）会重试通知。start_runtime 不需要通知，T3 随后（重新）启动时本来就读取新配置。
+// 须持 applyMu：计划摘要未变或未执行不通知；部分失败/通知失败不记摘要以便重试后再通知。
 func (s *Server) reloadAfterSync(ctx context.Context, plan json.RawMessage, syncErr error) string {
 	var applyErr *CapabilityApplyError
 	if syncErr != nil && !errors.As(syncErr, &applyErr) {
@@ -494,7 +452,7 @@ func (s *Server) reloadAfterSync(ctx context.Context, plan json.RawMessage, sync
 	var meta struct {
 		Revision int64 `json:"revision"`
 	}
-	_ = json.Unmarshal(plan, &meta) // 计划已由同步解析过；版本只用于信号内容
+	_ = json.Unmarshal(plan, &meta)
 	if err := s.Agent.SignalProviderReload(ctx, meta.Revision); err != nil {
 		s.Logger.Warn("signal provider session reload", "error", err)
 		return "provider session reload was not signalled; agent sessions pick up the new configuration when they restart: " + err.Error()
@@ -506,14 +464,13 @@ func (s *Server) reloadAfterSync(ctx context.Context, plan json.RawMessage, sync
 	return ""
 }
 
-// planDigest 返回同步计划去掉版本号后的摘要；计划为空或无法解析时返回空串（视为未知，总是通知）。
 func planDigest(plan json.RawMessage) string {
 	var fields map[string]json.RawMessage
 	if len(plan) == 0 || json.Unmarshal(plan, &fields) != nil || fields == nil {
 		return ""
 	}
 	delete(fields, "revision")
-	canonical, err := json.Marshal(fields) // 顶层键按字典序输出
+	canonical, err := json.Marshal(fields)
 	if err != nil {
 		return ""
 	}
@@ -521,7 +478,6 @@ func planDigest(plan json.RawMessage) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// syncCapabilities 以 agent 身份执行同步计划。
 func (s *Server) syncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
 	if len(plan) == 0 {
 		return CapabilityReport{}, nil
@@ -539,7 +495,7 @@ func (s *Server) syncCapabilities(ctx context.Context, plan json.RawMessage) (Ca
 	return report, nil
 }
 
-// prelaunchFiles 返回每次启动 T3 前都要重写的文件：start_runtime 中最后一个环境 ID 文件。
+// 约定 start_runtime 最后一个文件为环境 ID 文件，每次启动 T3 前重写。
 func prelaunchFiles(files []File) []File {
 	for i := len(files) - 1; i >= 0; i-- {
 		if path.Clean(files[i].Path) == EnvironmentIDFilePath && !files[i].Delete && !files[i].MergeJSON {

@@ -9,12 +9,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// SystemStatusService 是系统状态接口依赖的用例（*service.SystemStatusService 满足）。
 type SystemStatusService interface {
 	Get(ctx context.Context, now time.Time) (*service.SystemStatusView, error)
 }
 
-// GetSystemStatus 返回租户概览的系统状态。
 func (a *API) GetSystemStatus(ctx context.Context, _ gen.GetSystemStatusRequestObject) (gen.GetSystemStatusResponseObject, error) {
 	if a.SystemStatus == nil {
 		return nil, errs.New(errs.CodeUnavailable, "system status unavailable")

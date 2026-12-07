@@ -17,8 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 自定义镜像（PRD §9.6，plan-custom-images.md CI1）：五张租户表 ENABLE + FORCE RLS；跨租户读写与无作用域访问被拒绝；
-// 构建日志只追加；删除租户时与 tenants.default_custom_image_id 的循环引用不阻止级联删除。
 func TestRLSCustomImages(t *testing.T) {
 	s, _ := startPostgres(t)
 	ctx := context.Background()
@@ -47,7 +45,6 @@ func TestRLSCustomImages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 租户 B 中建一个镜像、修订、构建与日志。
 	imageB := ids.New(ids.CustomImage)
 	buildB := ids.New(ids.CustomImageBuild)
 	if err := s.WithScope(ctx, Scope{TenantID: tenantB}, func(q *sqlc.Queries) error {
@@ -79,7 +76,6 @@ func TestRLSCustomImages(t *testing.T) {
 		t.Fatalf("own tenant log write: %v", err)
 	}
 
-	// 租户 A 的作用域看不到、改不了、也不能以租户 B 的身份写入。
 	if err := s.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: tenantB, ID: imageB}); !errors.Is(err, pgx.ErrNoRows) {
 			t.Errorf("cross-tenant image read: %v", err)
@@ -126,7 +122,6 @@ func TestRLSCustomImages(t *testing.T) {
 		}
 	}
 
-	// 构建日志只追加：应用账号不能修改已写入的分块。
 	err := s.WithScopeTx(ctx, Scope{TenantID: tenantB}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE custom_image_build_logs SET chunk = 'x' WHERE build_id = $1`, buildB)
 		return err
@@ -135,7 +130,6 @@ func TestRLSCustomImages(t *testing.T) {
 		t.Fatalf("build log update must be denied, got %v", err)
 	}
 
-	// 审批状态的约束：已批准必须有审批时间，驳回必须有原因。
 	err = s.WithScopeTx(ctx, Scope{TenantID: tenantB}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE custom_image_revisions SET approval_status = 'rejected', reviewed_at = now() WHERE custom_image_id = $1`, imageB)
 		return err
@@ -144,7 +138,6 @@ func TestRLSCustomImages(t *testing.T) {
 		t.Fatalf("rejected revision without a reason must be rejected, got %v", err)
 	}
 
-	// 租户默认镜像与镜像之间的循环引用不阻止删除租户。
 	if err := s.WithScopeTx(ctx, Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE tenants SET default_custom_image_id = $1 WHERE id = $2`, imageB, tenantB); err != nil {
 			return err
@@ -156,7 +149,6 @@ func TestRLSCustomImages(t *testing.T) {
 	}
 }
 
-// 自定义镜像迁移可以回退并再次前进；回退去掉默认套餐中新增的配额键。
 func TestCustomImagesMigrationDownUp(t *testing.T) {
 	const previousVersion, version = int64(20261023140000), int64(20261023150000)
 	ctx := context.Background()

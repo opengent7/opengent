@@ -9,8 +9,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// TestCodesMatchContract 保证服务端可能返回的错误码与 openapi.yaml 的 ErrorCode 枚举一致：SDK 的错误码常量与 Admin Web
-// 的文案都从枚举生成或按枚举检查，只在这里登记而不进契约的错误码客户端无法识别。
 func TestCodesMatchContract(t *testing.T) {
 	raw, err := os.ReadFile("../../../api/openapi.yaml")
 	if err != nil {
@@ -40,7 +38,6 @@ func TestCodesMatchContract(t *testing.T) {
 	}
 }
 
-// TestCodesAreDocumented 保证每个错误码在运行时文档 spec-api-errors.md 中有说明（HTTP 状态、含义与 details）。
 func TestCodesAreDocumented(t *testing.T) {
 	doc, err := os.ReadFile("../../../../docs/runtime/spec-api-errors.md")
 	if err != nil {

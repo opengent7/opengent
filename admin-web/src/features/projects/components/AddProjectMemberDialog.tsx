@@ -40,7 +40,6 @@ type AddProjectMemberDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-/** 从租户的有效成员中挑选并加入项目；成员按邮箱或姓名在服务端搜索，不一次拉取全部成员。 */
 export function AddProjectMemberDialog({
   tenant,
   projectId,

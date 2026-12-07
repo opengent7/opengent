@@ -9,18 +9,12 @@ export type PlatformEntry = "direct" | "relay";
 type PlatformEntryFieldProps = {
   value: PlatformEntry;
   relayAvailable: boolean;
-  /** 当前用户能否选择中继（中继设置 platform_entry_chooser，确认事项 34/53）；省略时同 relayAvailable。 */
   relaySelectable?: boolean;
-  /** 当前用户不能修改入口（platform_entry_chooser=super_admin_only）：只读并说明原因。 */
   locked?: boolean;
   onChange: (v: PlatformEntry) => void;
   disabled?: boolean;
 };
 
-/**
- * 沙箱目标的平台入口（D-080）：实例直连平台公布的地址，或经部署配置的公网中继。部署没有中继、或平台设置不允许当前用户选择
- * 中继时 relay 不可选（当前已是 relay 时仍可切回 direct）；只有超级管理员可以修改时整体只读。
- */
 export function PlatformEntryField({
   value,
   relayAvailable,

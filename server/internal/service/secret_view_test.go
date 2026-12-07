@@ -27,6 +27,5 @@ func TestNewSecretView(t *testing.T) {
 	require.Equal(t, time.UTC, v.CreatedAt.Location())
 	require.Equal(t, time.UTC, v.UpdatedAt.Location())
 
-	// 没有创建者（例如系统创建）时为空。
 	require.Empty(t, newSecretView(sqlc.Secret{ID: "sec_2"}).CreatedBy)
 }

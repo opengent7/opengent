@@ -9,7 +9,6 @@ import (
 )
 
 func TestRuntimeRolloutBucket(t *testing.T) {
-	// FNV-1 vectors fix the algorithm across releases and processes.
 	for _, tt := range []struct {
 		id   string
 		want uint32

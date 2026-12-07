@@ -46,15 +46,9 @@ type RevisionsTabProps = {
   image: CustomImage;
   canManage: boolean;
   canApprove: boolean;
-  /** 为指定修订打开构建对话框。 */
   onBuild: (revision: number) => void;
 };
 
-/**
- * 修订列表（plan-custom-images.md 3.1、3.2、第 37 项）：项目自用镜像的修订由租户管理员批准或驳回（驳回必须填写原因），
- * 被驳回的修订不能构建。批准只表示可以发布；发布要求修订在已发布的 Runtime 版本上有通过扫描与验证的构建。能管理镜像的
- * 角色在列表上方看到已发布修订在各 Runtime 版本与架构上的构建。
- */
 export function RevisionsTab({ tenant, image, canManage, canApprove, onBuild }: RevisionsTabProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -251,7 +245,6 @@ type RejectDialogProps = {
   onClose: () => void;
 };
 
-/** 驳回修订：原因必填（1–500 字），会显示给提交人。 */
 export function RejectDialog({ tenant, image, revision, onClose }: RejectDialogProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const [error, setError] = useState<unknown>(null);

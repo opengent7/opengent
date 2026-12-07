@@ -6,8 +6,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TenantDomainView 是 TenantDomainService 返回给 HTTP 层的域名所有权证明。VerificationToken 是写入 DNS TXT 记录的公开证明值，
-// 不是凭据；TXTRecordName / TXTRecordValue 是需要添加的完整记录。时间为 UTC，未验证时 VerifiedAt 为 nil。
+// VerificationToken 是公开 DNS TXT 证明值，非敏感凭据。
 type TenantDomainView struct {
 	ID                string
 	TenantID          string
@@ -24,7 +23,6 @@ type TenantDomainView struct {
 	TXTRecordValue    string
 }
 
-// SSORouteView 是按邮箱域名发现的租户 SSO 入口。
 type SSORouteView struct {
 	TenantSlug string
 	RequireSSO bool

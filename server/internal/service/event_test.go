@@ -36,13 +36,11 @@ func TestEventStreamPendingLiveInvalidatedByEnvironmentResyncAndDirectoryResync(
 			rollout: "complete",
 			last:    1,
 		}
-		// 第一次 Next() 在消费最后一条 backlog 前将 live 中的 seq=2 缓入 pendingLive。
 		first, ok := stream.Next(ctx, nil, nil)
 		require.True(t, ok)
 		require.Equal(t, int64(1), first.Seq)
 		require.Len(t, stream.pendingLive, 1)
 
-		// 随后闸门切换并发出 environment.resync，下一次 Next() 必须先丢弃 pendingLive 中的失效 applied 事件并返回 resync。
 		live <- []byte(`{"type":"environment.resync"}`)
 		second, ok := stream.Next(ctx, nil, nil)
 		require.True(t, ok)

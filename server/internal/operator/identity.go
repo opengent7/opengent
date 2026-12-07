@@ -20,7 +20,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// Identity 是 Operator 注册后的节点身份。
 type Identity struct {
 	NodeID     string
 	TargetID   string
@@ -29,7 +28,6 @@ type Identity struct {
 	CA         *x509.Certificate
 }
 
-// Secret 中的键。
 const (
 	keyNodeID     = "node_id"
 	keyTargetID   = "target_id"
@@ -40,14 +38,10 @@ const (
 	keyKey        = "tls.key"
 )
 
-// ErrNoIdentity 表示身份 Secret 不存在（尚未注册）。
 var ErrNoIdentity = errors.New("operator identity secret does not exist")
 
-// secretTimeout 限制一次 Secret 读写的时间。
 const secretTimeout = 30 * time.Second
 
-// SecretStore 把身份与证书保存在 Operator 命名空间的 Secret 中（Node Agent 用状态目录，Operator 以 Deployment 运行，
-// 换 Pod 后身份仍在）。证书轮换后替换 Secret 中的证书与私钥（tunnel.CertStore）。读写不经缓存。
 type SecretStore struct {
 	c         client.Client
 	namespace string
@@ -57,12 +51,11 @@ type SecretStore struct {
 	cert *tls.Certificate
 }
 
-// NewSecretStore 创建 SecretStore；c 应直接访问 API Server（manager.GetAPIReader 不能写，因此传入非缓存的 client）。
+// c 必须为非缓存直连 client（GetAPIReader 不可写，缓存 client 读 Secret 可能滞后）。
 func NewSecretStore(c client.Client, namespace, name string) *SecretStore {
 	return &SecretStore{c: c, namespace: namespace, name: name}
 }
 
-// Load 读取身份；Secret 不存在时返回 ErrNoIdentity。
 func (s *SecretStore) Load(ctx context.Context) (*Identity, error) {
 	ctx, cancel := context.WithTimeout(ctx, secretTimeout)
 	defer cancel()
@@ -95,7 +88,7 @@ func (s *SecretStore) Load(ctx context.Context) (*Identity, error) {
 	}, nil
 }
 
-// Save 写入注册结果。Secret 已存在时返回错误（注册令牌只能用一次，不能覆盖已有身份）。
+// Secret 已存在时报错，禁止覆盖已有身份。
 func (s *SecretStore) Save(ctx context.Context, id Identity, cert tls.Certificate) error {
 	data, err := certData(cert)
 	if err != nil {
@@ -123,7 +116,6 @@ func (s *SecretStore) Save(ctx context.Context, id Identity, cert tls.Certificat
 	return nil
 }
 
-// Certificate 返回当前证书。
 func (s *SecretStore) Certificate() (*tls.Certificate, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -134,7 +126,6 @@ func (s *SecretStore) Certificate() (*tls.Certificate, error) {
 	return &c, nil
 }
 
-// Replace 把轮换后的证书写回 Secret（先写入 API Server，成功后才替换内存中的证书）。
 func (s *SecretStore) Replace(cert tls.Certificate) error {
 	data, err := certData(cert)
 	if err != nil {

@@ -16,35 +16,23 @@ import (
 	"github.com/opengent7/opengent/server/internal/egress"
 )
 
-// EgressConfig 是出站代理 opengent-egress 的启动参数（需求文档 §8.6.7）。
 type EgressConfig struct {
-	// PolicyFile 是"来源地址 → 实例与规则"的策略文件，由 Node Agent 写入并热加载。
 	PolicyFile string
-	// PolicyConfigMap（namespace/name）在 K8s 中代替 PolicyFile：直接 watch Operator 写入的 ConfigMap（键 policy.json），
-	// 不经卷挂载，更新即时生效（M2 N1）。
+	// K8s 中直接 watch ConfigMap 替代 PolicyFile，避免卷挂载同步延迟。
 	PolicyConfigMap string
-	// ProxyService（namespace/name）在 K8s 中代替 ProxyIP：DNS 应答该 Service 的 ClusterIP（实例经它访问代理）。
-	ProxyService string
-	// ListenIP 是监听地址（代理在租户内部网络中的地址，或 0.0.0.0）。
-	ListenIP netip.Addr
-	// ProxyIP 是 DNS 应答给实例的地址（代理在内部网络中的 IPv4 地址）；AutoProxyIP 为真时按来源选择同网段的本机地址
-	// （Docker 节点上代理接入每个租户网络）。
-	ProxyIP     netip.Addr
-	AutoProxyIP bool
-	// Ports 是透明转发的端口（实例按 DNS 应答直接连接这些端口）。
-	Ports []uint16
-	// ListenPorts 把透明转发端口映射为实际监听的端口（K8s 中 Service 的 80 → 8080，代理不需要 NET_BIND_SERVICE）；
-	// 没有映射的端口直接监听。
-	ListenPorts map[uint16]uint16
-	// ConnectPort 是 HTTP CONNECT 端口；0 表示不提供。
-	ConnectPort uint16
-	DNSPort     uint16
-	// UpstreamDNS 是解析真实地址的上游 DNS（host:port）；为空时使用系统解析器。
+	ProxyService    string
+	ListenIP        netip.Addr
+	ProxyIP         netip.Addr
+	AutoProxyIP     bool
+	Ports           []uint16
+	// 端口映射（如 K8s Service 80→8080 以免需 NET_BIND_SERVICE）；未映射端口直接监听。
+	ListenPorts    map[uint16]uint16
+	ConnectPort    uint16
+	DNSPort        uint16
 	UpstreamDNS    string
 	ReloadInterval time.Duration
 }
 
-// Validate 校验参数。
 func (c EgressConfig) Validate() error {
 	switch {
 	case (c.PolicyFile == "") == (c.PolicyConfigMap == ""):
@@ -79,7 +67,6 @@ func (c EgressConfig) Validate() error {
 	return nil
 }
 
-// listenPort 返回透明转发端口实际监听的端口。
 func (c EgressConfig) listenPort(port uint16) uint16 {
 	if l, ok := c.ListenPorts[port]; ok {
 		return l
@@ -87,7 +74,6 @@ func (c EgressConfig) listenPort(port uint16) uint16 {
 	return port
 }
 
-// RunEgress 启动 DNS 与转发端口并持续热加载策略，直到 ctx 结束。
 func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error {
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -182,7 +168,7 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 	return g.Wait()
 }
 
-// interfacePrefixes 返回本机接口的地址与网段（每次查询时读取：代理运行中会被接入新的租户网络）。
+// 每次动态读取本机网段，因运行中会接入新租户网络。
 func interfacePrefixes() []netip.Prefix {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {

@@ -1,8 +1,4 @@
-/**
- * 租户品牌主色（需求文档 §10.2.13、§10.4）：主色覆盖 --primary / --ring；与当前背景的对比度达不到 WCAG AA 时回退到主题默认色。
- * 主色用作按钮底色、链接与焦点环，按非文本 UI 组件的 AA 标准（3:1，WCAG 1.4.11）检查与背景的对比度；按钮文字从黑白中选
- * 对比度更高的一个（≥ 4.5:1 总能满足其中之一）。
- */
+/** 品牌主色按非文本组件 AA（3:1，WCAG 1.4.11）校验与背景对比度，不足时回退主题默认色；按钮文字取黑白中对比度更高者（≥4.5:1）。 */
 
 const HEX = /^#([0-9a-f]{6})$/i;
 
@@ -38,7 +34,6 @@ const BLACK: RGB = [0, 0, 0];
 
 export type BrandColors = { primary: string; foreground: string };
 
-/** 计算品牌主色在某个模式下的取值；对比度不足或格式不合法时返回 null（使用主题默认色）。 */
 export function brandColors(hex: string | undefined, dark: boolean): BrandColors | null {
   const rgb = hex ? parseHex(hex) : null;
   if (!rgb) return null;
@@ -49,7 +44,6 @@ export function brandColors(hex: string | undefined, dark: boolean): BrandColors
   };
 }
 
-/** 把品牌主色写入 <html> 的行内变量；colors 为 null 时清除覆盖。 */
 export function applyBrand(root: HTMLElement, colors: BrandColors | null): void {
   const props = ["--primary", "--primary-foreground", "--ring", "--sidebar-primary"] as const;
   if (!colors) {

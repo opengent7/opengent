@@ -13,13 +13,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// ErrRouteRevisionConflict 表示 Gateway 在施加冷却清理的瞬间检测到目标路由组的已发布版本已变更、被清除或已删除（D-125）。
 var ErrRouteRevisionConflict = errors.New("route revision conflict")
 
-// ErrGatewayReplicaMismatch 表示同一次分片健康查询或分片冷却重置在不同批次落到了不同的 Gateway 副本（D-125）。
 var ErrGatewayReplicaMismatch = errors.New("gateway replica changed mid-operation")
 
-// ErrGatewayInstanceConflict 表示冷却重置请求携带了 expected_gateway_instance_id，但命中的不是对应 Gateway 副本（变更前拒绝，D-125）。
 var ErrGatewayInstanceConflict = errors.New("gateway instance conflict")
 
 const (
@@ -27,31 +24,22 @@ const (
 	gatewayInstanceConflictBody = "gateway instance conflict"
 )
 
-// RouteRevisionFencer 在 Gateway 真正修改内存冷却状态的瞬间校验并持行级共享锁锁定目标路由组的当前已发布版本（D-125）。
+// 修改内存冷却前以行级共享锁校验已发布版本一致。
 type RouteRevisionFencer interface {
 	WithPublishedRevisionFence(ctx context.Context, tenantID, routeGroupID, revisionID string, fn func() error) error
 }
 
-// RouteHealthPath 是控制面读取已发布路由组成员与账户实时运行态（`GET /model-route-groups/{route_group}/health`，D-125）时调用的
-// Gateway 内部 mTLS 端点。只接受控制面平台证书，仅读取当前 Gateway 实例的租户隔离内存状态，不发起任何外部请求。
 const RouteHealthPath = "/internal/model-gateway/route-health"
 
-// RouteResetCooldownPath 是控制面手动清除路由组成员/账户冷却与沉底状态（`POST /model-route-groups/{route_group}:reset-cooldown`，
-// D-125）时调用的带版本与副本双护栏的 Gateway 内部 mTLS 端点（v3 路径确保只命中同时支持 FOR SHARE 版本校验与
-// expected_gateway_instance_id 副本校验的 Gateway 副本；未实现 v3 的旧版副本会在实例证书校验阶段以 403 拒绝，绝不施加内存变更）。
-// 只接受控制面平台证书。
+// v3 路径确保滚动升级时仅命中支持 FOR SHARE 与副本 ID 校验的 Gateway（旧副本 403 拒绝）。
 const RouteResetCooldownPath = "/internal/model-gateway/v3/route-cooldown/reset"
 
 const (
-	// maxRouteHealthCandidates 限制单次健康查询或冷却重置请求的候选数上限，防止控制面误发超大请求。
 	maxRouteHealthCandidates = 2000
-	// maxRouteHealthBodyBytes 限制内部健康查询与冷却重置请求体大小（20 成员 × 100 账户约 350 KB，留足安全裕度，D-125）。
-	maxRouteHealthBodyBytes = 2 << 20
-	// routeHealthClientTimeout 是控制面调用 Gateway 内存状态端点的超时上限（纯本地内存读取/清理，无需外部网络）。
+	maxRouteHealthBodyBytes  = 2 << 20
 	routeHealthClientTimeout = 5 * time.Second
 )
 
-// RouteHealthCandidateQuery 是控制面向 Gateway 请求查询单个候选运行态的最小标识（不含凭据与 URL）。
 type RouteHealthCandidateQuery struct {
 	SnapshotIndex     int    `json:"snapshot_index"`
 	Priority          int32  `json:"priority,omitempty"`
@@ -66,7 +54,6 @@ type RouteHealthCandidateQuery struct {
 	MaxRPM            *int32 `json:"max_rpm,omitempty"`
 }
 
-// RouteHealthRequest 是 RouteHealthPath 的内部请求体。
 type RouteHealthRequest struct {
 	TenantID   string                      `json:"tenant_id"`
 	RevisionID string                      `json:"revision_id"`
@@ -74,7 +61,6 @@ type RouteHealthRequest struct {
 	Candidates []RouteHealthCandidateQuery `json:"candidates"`
 }
 
-// RouteHealthCooldown 是脱敏后的冷却信息（仅固定枚举与时间计数，遵守 D-076）。
 type RouteHealthCooldown struct {
 	Scope            string    `json:"scope"`
 	Reason           string    `json:"reason"`
@@ -85,7 +71,6 @@ type RouteHealthCooldown struct {
 	Failures         int32     `json:"failures"`
 }
 
-// RouteHealthCandidateResult 是单个候选的实时运行态结果（与请求 Candidates 一一对应）。
 type RouteHealthCandidateResult struct {
 	Inflight        int32                `json:"inflight"`
 	Queued          int32                `json:"queued"`
@@ -102,7 +87,6 @@ type RouteHealthCandidateResult struct {
 	PartialCooldown bool                 `json:"partial_cooldown,omitempty"`
 }
 
-// RouteHealthResponse 是 RouteHealthPath 的内部响应体。
 type RouteHealthResponse struct {
 	GatewayInstanceID string                       `json:"gateway_instance_id,omitempty"`
 	Candidates        []RouteHealthCandidateResult `json:"candidates"`
@@ -110,7 +94,6 @@ type RouteHealthResponse struct {
 	CheckedAt         time.Time                    `json:"checked_at"`
 }
 
-// RouteResetCooldownTarget 指定要在 Gateway 内存中清理冷却的单个候选。
 type RouteResetCooldownTarget struct {
 	ProviderID        string `json:"provider_id"`
 	AccountID         string `json:"account_id"`
@@ -121,7 +104,6 @@ type RouteResetCooldownTarget struct {
 	ProtocolExplicit  bool   `json:"protocol_explicit,omitempty"`
 }
 
-// RouteResetCooldownRequest 是 RouteResetCooldownPath 的内部请求体。
 type RouteResetCooldownRequest struct {
 	TenantID                  string                     `json:"tenant_id"`
 	RouteGroupID              string                     `json:"route_group_id,omitempty"`
@@ -133,7 +115,6 @@ type RouteResetCooldownRequest struct {
 	ResetDrain                bool                       `json:"reset_drain,omitempty"`
 }
 
-// RouteResetCooldownResponse 是 RouteResetCooldownPath 的内部响应体。
 type RouteResetCooldownResponse struct {
 	GatewayInstanceID string    `json:"gateway_instance_id,omitempty"`
 	ClearedCooldowns  int32     `json:"cleared_cooldowns"`

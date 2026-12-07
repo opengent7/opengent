@@ -15,13 +15,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 )
 
-// 只读 inference 级别端点（使用推理 Key 自身身份，不传递 master key，不读取其他 Key 或请求正文）。
 const (
-	// KeyInfoPath 读取当前推理 Key 的预算、已用金额、过期时间与封禁状态。
-	KeyInfoPath = "/key/info"
-	// ModelInfoPath 读取当前推理 Key 可见模型的 Token 单价（不解码 litellm_params）。
+	KeyInfoPath   = "/key/info"
 	ModelInfoPath = "/model/info"
-	// VersionHeader 是 LiteLLM Proxy 可选上报后端版本的响应头。
 	VersionHeader = "X-LiteLLM-Version"
 
 	// 限制解析的科学计数法指数范围与最大合理金额/倍率，防止恶意后端通过 1e999 / 1e-999 在 big.Rat 中触发 CPU/内存放大 DoS。
@@ -30,17 +26,16 @@ const (
 
 var (
 	oneMillion          = big.NewRat(1_000_000, 1)
-	maxDecimalMagnitude = big.NewRat(1_000_000_000_000, 1) // 1e12 USD
-	maxPricingRatio     = big.NewRat(1_000_000_000, 1)     // 1e9 max multiplier
+	maxDecimalMagnitude = big.NewRat(1_000_000_000_000, 1)
+	maxPricingRatio     = big.NewRat(1_000_000_000, 1)
 )
 
-// ManagementEndpoints 是 LiteLLM Proxy 管理客户端的严格方法+路径白名单。
 var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: KeyInfoPath},
 	{Method: http.MethodGet, Path: ModelInfoPath},
 }
 
-// neverReachable 是永远不得进入白名单的 LiteLLM 管理/写操作/日志/凭据端点（测试断言它们全部被拒绝）。
+// 严禁进入白名单的管理/写操作/日志/凭据端点，由测试断言。
 var neverReachable = []connector.Endpoint{
 	{Method: http.MethodPost, Path: "/key/generate"},
 	{Method: http.MethodPost, Path: "/key/delete"},
@@ -55,11 +50,9 @@ var neverReachable = []connector.Endpoint{
 	{Method: http.MethodGet, Path: "/credentials"},
 }
 
-// NeverReachable 返回永远不可达的管理端点（供单元测试断言白名单边界）。
 func NeverReachable() []connector.Endpoint { return slices.Clone(neverReachable) }
 
-// readQuota 读取当前推理 Key 的预算、已用金额与重置窗口（GET /key/info）。
-// 严格只解码白名单数值与状态字段；key、user_id、team_id、metadata、aliases 等一律丢弃。
+// 仅解码白名单额度/状态字段，丢弃 key、user_id、team_id、metadata、aliases。
 func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{
 		Method: http.MethodGet,
@@ -150,9 +143,7 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	return q, nil
 }
 
-// readPricing 读取当前推理 Key 可见模型的 Token 单价（GET /model/info）。
-// 仅解码 model_name 与 model_info 中的 4 个 Token 费率字段；绝不解码 litellm_params（可能含上游地址或凭据引用）。
-// 输出按百万 Token 美元口径投影到 ModelPricing（BillingScope = "usd_per_million_tokens"）。
+// 仅解码模型名与 4 个费率字段，严禁解码可能含上游地址/凭据引用的 litellm_params。
 func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendPricing, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{
 		Method: http.MethodGet,
@@ -270,8 +261,7 @@ func boundedRatio(num, den *big.Rat) (string, bool) {
 	return formatRatDecimal(q, 6), true
 }
 
-// parseOptionalNonNegativeRat 解析可选的非负有界十进制数（限制指数范围与量级，防止 big.Rat 内存/CPU 放大）。
-// 返回 (value, present, valid)：未提供时 (nil, false, true)；提供但非法/负数/超界时 (nil, true, false)。
+// 返回 (val, present, valid)：缺省为 (nil, false, true)，非法/负数/超界为 (nil, true, false)。
 func parseOptionalNonNegativeRat(n *json.Number) (*big.Rat, bool, bool) {
 	if n == nil {
 		return nil, false, true

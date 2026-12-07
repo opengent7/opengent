@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SAView 是服务账号及其项目范围、Key 统计。时间为 UTC；CreatedBy 为空表示没有记录创建人，LastUsedAt 为 nil 表示 Key 从未使用。
 type SAView struct {
 	ID          string
 	TenantID    string

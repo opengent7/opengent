@@ -1,16 +1,5 @@
 //go:build integration
 
-// 有状态 continuation 的真实上游验收（plan-model-gateway-plugins §10“路由组”，arch-model-gateway“有状态 continuation”，默认跳过）：
-// 租户管理员把真实 OpenAI 兼容供应商（realupstreamtest 的 openai 供应商，Key 只从 0600 文件读入内存）登记为自有连接 A
-// （成员协议 Responses，同协议直通），实例经真实控制面 + Gateway `/m/` + PostgreSQL 调用：
-//  1. store=true 的非流式与流式回复登记绑定（中继的长响应 ID），账本只存哈希；
-//  2. previous_response_id 继续：200、回答用到上一轮的上下文（复述上一轮要求记住的词），尝试 continuation=true 且版本与原回复相同；
-//  3. A→B 发布（B 是本地假上游的第二个连接）后，旧 continuation 仍到 A（旧版本），新请求到 B；
-//  4. 停用 A 后旧 continuation 403 CONTINUATION_REVOKED，不回退到 B（B 不被调用），恢复后可继续；
-//  5. 未知 ID（含改动一个字符的真实 ID）400 CONTINUATION_EXPIRED；
-//  6. 客户端读到 response.completed 立即断开：账本 succeeded / complete（#277）。
-//
-// 最后在 Gateway 日志与整个数据库（平台作用域逐表读取）中查找正文标记、真实响应 ID 原文、占位凭据与 Key：都不能出现。
 package test
 
 import (
@@ -47,10 +36,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// 第二个会话要记住的词（第一个用 realupstreamtest.MarkerAnswer），与其他正文标记一起做泄露检查。
 const realContWord2 = "OGREALANSWERWALRUS"
 
-// realContLedger is a request's terminal ledger event with its attempts.
 type realContLedger struct {
 	status, usage, errClass, revision, provider, backendRef string
 	code                                                    int
@@ -81,7 +68,6 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 		}
 	}
 
-	// B: a local fake Responses upstream; counting its calls shows whether anything was rerouted to it
 	var fakeCalls atomic.Int64
 	fakeB := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -92,7 +78,6 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	}))
 	defer fakeB.Close()
 
-	// A: the real provider as an own (native) connection, one API key account, member protocol Responses
 	newConnection := func(name, baseURL, key, backendModel, slug string) (string, string) {
 		t.Helper()
 		r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
@@ -111,7 +96,6 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	}
 	provA, acctA := newConnection("real-cont-a", prov.BaseURL, prov.APIKey, model, "real-cont-a-model")
 	provB, _ := newConnection("real-cont-b", "https://upstream.example.com", "sk-FAKE-B-0000000000", "fake-b", "real-cont-b-model")
-	// (the fake's loopback address does not pass the API's address check, so it is set directly)
 	exec(`UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, fakeB.URL, provB)
 	member := func(provider, backendModel string) map[string]any {
 		return map[string]any{"provider_id": provider, "backend_model": backendModel, "protocol": "responses"}
@@ -126,7 +110,6 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	expect(t, r, http.StatusOK, "")
 	revA := r.body["revision"].(map[string]any)["id"].(string)
 
-	// the instance and the Gateway (credential listener + model gateway), as in TestModelGatewayRealExternalUpstream
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	inst := ids.New(ids.Instance)
 	memberID := mustUserID(t, c, w.memberA)
@@ -186,11 +169,10 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	}
 	client.Timeout = 3 * time.Minute
 
-	// requests and replies
 	type opts struct {
 		input, previous string
 		stream          bool
-		// hangUp closes the stream as soon as response.completed has been read (as Codex does)
+		// Closes stream on response.completed, matching Codex.
 		hangUp bool
 	}
 	body := func(o opts) string {
@@ -226,12 +208,11 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 			line := sc.Text()
 			sb.WriteString(line + "\n")
 			if strings.HasPrefix(line, "data:") && strings.Contains(line, `"response.completed"`) {
-				return resp.StatusCode, sb.String() + "\n" // closed by the deferred Close, before the upstream's EOF
+				return resp.StatusCode, sb.String() + "\n"
 			}
 		}
 		return resp.StatusCode, sb.String()
 	}
-	// responseID is the reply's id (the top-level id, or response.id of the stream's terminal event)
 	responseID := func(stream bool, raw string) string {
 		if !stream {
 			var v struct {
@@ -261,7 +242,6 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	}
 	var respIDs []string
 	seenReq := []string{}
-	// next waits for the ledger event of the call just made
 	next := func() realContLedger {
 		t.Helper()
 		var l realContLedger
@@ -302,7 +282,6 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 		t.Helper()
 		t.Errorf("%s: %s", step, realupstreamtest.Redact(fmt.Sprintf(format, args...)))
 	}
-	// ok makes a call that must reach A and succeed; it checks the reply, its binding and its ledger event, and returns the reply's id
 	ok := func(step string, o opts, wantRevision, wantWord string) string {
 		t.Helper()
 		status, raw := call(o)
@@ -372,28 +351,23 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	}
 	const recall = "What codeword did I ask you to remember? Reply with only the codeword."
 
-	// 1. store=true replies, non-streaming and streaming, are bound to A under revision 1; the ledger keeps only the hash
 	r1 := ok("1-bind/non-stream", opts{input: remember(realupstreamtest.MarkerAnswer)}, revA, "")
 	r2 := ok("1-bind/stream", opts{input: remember(realContWord2), stream: true}, revA, "")
 	if r1 == "" || r2 == "" {
 		t.Fatal("no response id to continue (see above)")
 	}
 
-	// 2. continuing them: 200, the answer recalls the word of its own conversation, continuation=true on the same revision
 	r3 := ok("2-continue/non-stream-of-non-stream", opts{input: recall, previous: r1}, revA, realupstreamtest.MarkerAnswer)
 	ok("2-continue/stream-of-stream", opts{input: recall, previous: r2, stream: true}, revA, realContWord2)
 	ok("2-continue/stream-of-non-stream", opts{input: recall, previous: r1, stream: true}, revA, realupstreamtest.MarkerAnswer)
 
-	// 6. a client that hangs up right after response.completed: the request is complete (#277), and the reply is still bound
 	ok("6-hang-up-after-completed/new", opts{input: remember(realupstreamtest.MarkerAnswer), stream: true, hangUp: true}, revA, "")
 	ok("6-hang-up-after-completed/continuation", opts{input: recall, previous: r2, stream: true, hangUp: true}, revA, realContWord2)
 
-	// 5. unknown ids: 400 CONTINUATION_EXPIRED, nothing dispatched
 	refused("5-unknown/random", opts{input: recall, previous: "resp_" + strings.Repeat("Z", 420)}, http.StatusBadRequest, "CONTINUATION_EXPIRED", "failed")
 	altered := r1[:len(r1)-1] + map[bool]string{true: "A", false: "B"}[!strings.HasSuffix(r1, "A")]
 	refused("5-unknown/real-id-one-char-changed", opts{input: recall, previous: altered}, http.StatusBadRequest, "CONTINUATION_EXPIRED", "failed")
 
-	// 3. publish B: a new request goes to B (revision 2); the old continuation stays on A under revision 1, and so does its chain
 	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+groupID, map[string]any{"expected_version": 2, "members": []any{member(provB, "fake-b")}},
 		bearer(w.adminA), h), http.StatusOK, "")
 	r = c.do(http.MethodPost, "/model-route-groups/"+groupID+":publish", map[string]any{"expected_version": 3}, bearer(w.adminA), h)
@@ -414,14 +388,12 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	}
 	ok("3-publish-b/chain-stays-on-a", opts{input: recall, previous: r4, stream: true}, revA, realupstreamtest.MarkerAnswer)
 
-	// 4. revoking A (connection disabled) wins over the old snapshot: 403, never rerouted to B; re-enabling A resumes it
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+provA, map[string]any{"status": "disabled"}, bearer(w.adminA), h), http.StatusOK, "")
 	refused("4-revoke-a/continuation", opts{input: recall, previous: r4}, http.StatusForbidden, "CONTINUATION_REVOKED", "denied")
 	refused("4-revoke-a/continuation-stream", opts{input: recall, previous: r2, stream: true}, http.StatusForbidden, "CONTINUATION_REVOKED", "denied")
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+provA, map[string]any{"status": "active"}, bearer(w.adminA), h), http.StatusOK, "")
 	ok("4-revoke-a/restored", opts{input: recall, previous: r4}, revA, realupstreamtest.MarkerAnswer)
 
-	// no content marker, response id, placeholder or key in the gateway logs or anywhere in the database
 	var dump strings.Builder
 	var tables []string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -438,7 +410,6 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	for _, tbl := range tables {
 		_ = db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			var s string
-			// table names come from information_schema, not from input
 			if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(t::text, E'\n'), '') FROM `+pgx.Identifier{tbl}.Sanitize()+` t`).Scan(&s); err != nil {
 				return err
 			}

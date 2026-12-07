@@ -19,7 +19,6 @@ import { formatNumber } from "~/lib/format";
 
 type SyncResult = components["schemas"]["ModelGatewayBackendCostSync"];
 
-/** 与服务端 domain.ReconcileDayRange 一致：最多 7 天，起始日期不早于今天之前 29 天（UTC）。 */
 const MAX_DAYS = 7;
 const RETENTION_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -46,10 +45,6 @@ function rangeValid(from: string, to: string, today: string): boolean {
 
 type BackendCostSyncCardProps = { tenant: string; provider: GatewayProvider };
 
-/**
- * 同步外部后端上报的实际费用（第 202 项）：只在租户安全策略开启“记录后端实际费用”时可用，按后端请求 ID 把后端的逐条费用记成单独的口径
- * （“模型用量 → 后端实际费用”只对租户管理员显示），不改变账本与成员看到的数字。只在点击时读取后端（不轮询；周期同步由部署配置决定）。
- */
 export function BackendCostSyncCard({ tenant, provider }: BackendCostSyncCardProps) {
   const { t, i18n } = useTranslation("modelGateway");
   const locale = i18n.language;

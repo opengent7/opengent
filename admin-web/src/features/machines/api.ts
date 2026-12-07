@@ -25,13 +25,9 @@ export const machineKeys = {
     [...machineKeys.target(tenant, target), "egress-translation"] as const,
 };
 
-/** 平台资源池机器所在的保留系统租户（slug）；超级管理员以它为租户头接入与维护资源池机器（需求文档 §6.8.7）。 */
 export const POOL_TENANT = "platform-pool";
 
-/**
- * 显式的租户头：机器接口按调用方传入的租户发送，而不是依赖全局当前租户，
- * 这样平台区的资源池页（全局当前租户为空）也能复用同一套查询与接入向导。
- */
+/** 显式传租户头而非读全局租户，使平台资源池页（无全局租户）可复用查询与向导。 */
 export const tenantHeaders = (tenant: string) => ({ "X-OpenGent-Tenant": tenant });
 
 const isSSHInstallTerminal = (status: string | undefined) =>
@@ -118,7 +114,6 @@ export function useSSHInstall(tenant: string, target: string, installId: string 
   return query;
 }
 
-/** 全部机器的节点（节点页）：逐个机器读取后合并，每项带所属机器。 */
 export function useAllNodes(tenant: string, targets: { id: string; name: string }[] | undefined) {
   return useQueries({
     queries: (targets ?? []).map((t) => nodesQuery(tenant, t.id)),

@@ -20,26 +20,22 @@ import (
 	"github.com/opengent7/opengent/server/internal/snapshot"
 )
 
-// AgentExec 以 agent 身份执行命令（T3 CLI 与写入家目录文件）。root 没有 CAP_DAC_OVERRIDE，进不了 agent 的 0700
-// 家目录，所以家目录下的一切操作都以 agent 身份执行（M0 发现 2）。
+// root 无 CAP_DAC_OVERRIDE 无法访问 agent 的 0700 家目录，须以 agent 身份重入子命令。
 type AgentExec struct {
 	UID, GID uint32
 	Home     string
 	T3Home   string
 	T3Bin    string
-	// Self 是 og-init 自身路径，用于以 agent 身份执行 write-files 子命令。
-	Self string
-	// Port 是 T3 在回环上的端口，为 0 时使用 3773。
-	Port int
+	Self     string
+	Port     int
 }
 
-// CapabilityApplyError 表示计划已被正确解析，但一个或多个 Agent 适配器未能达到期望状态。
-// 冷启动可以继续启动 T3，后续的能力同步仍应返回失败以触发重试。
+// 适配器部分失败：冷启动可继续拉起 T3，热同步须返回错误触发重试。
 type CapabilityApplyError struct {
 	Failures []string
 }
 
-// Error 返回适配器报告的失败原因，不包含同步计划正文。
+// 仅含适配器失败摘要，严禁包含同步计划正文。
 func (e *CapabilityApplyError) Error() string {
 	return "capability apply failed: " + strings.Join(e.Failures, "; ")
 }
@@ -47,28 +43,25 @@ func (e *CapabilityApplyError) Error() string {
 func (a *AgentExec) baseEnv() []string {
 	return []string{
 		"HOME=" + a.Home, "USER=agent", "LOGNAME=agent", "T3CODE_HOME=" + a.T3Home, "LANG=C.UTF-8",
-		// /opt/opengent/bin 在前：平台的 Agent 包装脚本（拒绝订阅登录，R8）优先于原始命令行。
+		// /opt/opengent/bin 必须在最前，确保平台包装脚本（拦截个人订阅登录）优先于原始 CLI。
 		"PATH=/opt/opengent/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 	}
 }
 
-// RuntimeSpec 返回以 agent 身份运行 T3 Runtime 的进程规格。T3 只监听回环（D-011）；
-// 密钥只经环境变量传入，不出现在进程参数里（M0 发现 3）。
+// T3 只监听回环；密钥只经环境变量传入，不出现在进程参数里。
 func (a *AgentExec) RuntimeSpec(env map[string]string) ProcSpec {
 	e := a.baseEnv()
 	for k, v := range env {
 		e = append(e, k+"="+v)
 	}
-	// curl 等客户端出于 httpoxy 防护在明文 HTTP 下只读取小写的 http_proxy（忽略大写的 HTTP_PROXY）；
-	// 镜像代理变量到小写，与 code-server（ide.go）保持一致，避免明文 HTTP 绕过出站代理。
+	// curl 等出于 httpoxy 防护在明文 HTTP 仅读小写 http_proxy，镜像小写防绕过出站代理。
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
 		if v := env[k]; v != "" {
 			e = append(e, strings.ToLower(k)+"="+v)
 		}
 	}
-	// 平台模式（M3 R0 / R12）：T3 不在启动时签发或打印配对凭据，凭据只由平台经 og-init 按成员签发。放在平台下发的
-	// 环境变量之后，不能被覆盖（exec 取同名变量的最后一个）。dropSecretLine 保留为兜底。
-	// 实例容器不允许创建用户命名空间，Chrome 的沙箱起不来；容器本身是隔离边界，T3 的浏览器标签页不再套一层沙箱。
+	// 追加在平台变量后（exec 同名取最后一个）防覆盖；禁自签配对凭据并由 dropSecretLine 兜底。
+	// 容器禁建 userns 致 Chrome 沙箱不可用，由容器本身提供隔离边界。
 	e = append(e, "T3CODE_SERVER_BROWSER_SANDBOX=0")
 	e = append(e, "T3CODE_OPENGENT_PLATFORM=1")
 	return ProcSpec{
@@ -77,7 +70,6 @@ func (a *AgentExec) RuntimeSpec(env map[string]string) ProcSpec {
 	}
 }
 
-// secretLine 匹配 T3 启动时打印的配对凭据与配对地址（M0 发现 4，私有镜像去掉之前在 og-init 过滤）。
 var secretLine = regexp.MustCompile(`(?i)(token|pair|credential|secret|password)`)
 
 func dropSecretLine(line string) bool { return secretLine.MatchString(line) }
@@ -90,7 +82,6 @@ func (a *AgentExec) runFor(ctx context.Context, timeout time.Duration, stdin []b
 	return a.runEnv(ctx, timeout, nil, stdin, path, args...)
 }
 
-// runEnv 与 runFor 相同，另在基础环境之后追加 extraEnv（例如安装 ACP Agent 时的代理设置）。
 func (a *AgentExec) runEnv(ctx context.Context, timeout time.Duration, extraEnv []string, stdin []byte, path string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -102,8 +93,7 @@ func (a *AgentExec) runEnv(ctx context.Context, timeout time.Duration, extraEnv 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		// CLI 可能把凭据或配置正文写到 stderr，不能把原始输出传到日志或响应中。
-		// SQLite 的已知缺表状态只转换为固定哨兵，保留首次启动时没有定时任务的语义。
+		// 严禁透传 CLI stderr（可能含凭据），仅将 SQLite 缺表映射为哨兵错误。
 		if path == SQLiteBin && strings.Contains(stderr.String(), "no such table: scheduled_tasks") {
 			err = errors.Join(err, errScheduledTasksMissing)
 		}
@@ -112,8 +102,6 @@ func (a *AgentExec) runEnv(ctx context.Context, timeout time.Duration, extraEnv 
 	return stdout.Bytes(), nil
 }
 
-// SyncCapabilities 以 agent 身份执行 Skill、MCP 与插件的同步计划（write-capabilities 子命令，计划经标准输入传递），
-// 返回子命令输出的警告与移除条目名称。安装插件会调用 Agent 的命令行，最长 8 分钟（与实例配置调用预算一致）。
 func (a *AgentExec) SyncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
 	out, err := a.runFor(ctx, 8*time.Minute, plan, a.Self, "write-capabilities")
 	if err != nil {
@@ -136,7 +124,6 @@ func decodeCapabilityReport(out []byte) (CapabilityReport, error) {
 	return rep.CapabilityReport, nil
 }
 
-// WriteSecrets 以 agent 身份整体替换 SecretsDir 中的密钥文件（write-secrets 子命令，内容经标准输入传递）。
 func (a *AgentExec) WriteSecrets(ctx context.Context, files []SecretFile) error {
 	if files == nil {
 		files = []SecretFile{}
@@ -149,9 +136,7 @@ func (a *AgentExec) WriteSecrets(ctx context.Context, files []SecretFile) error 
 	return err
 }
 
-// WriteSecretsFromStdin 是 write-secrets 子命令（以 agent 身份运行）：从标准输入读取密钥文件，写入 dir（权限 0400），
-// 删除不在列表中的旧文件。dir 不存在（执行目标没有挂载密钥 tmpfs）时：没有密钥则什么也不做，有密钥则报错，
-// 不会退而写到持久卷。
+// 密钥写入 tmpfs（0400）并删除旧文件；tmpfs 未挂载时有密钥即报错，不回退到持久卷。
 func WriteSecretsFromStdin(dir string) error { return writeSecrets(os.Stdin, dir) }
 
 func writeSecrets(r io.Reader, dir string) error {
@@ -190,7 +175,6 @@ func writeSecrets(r io.Reader, dir string) error {
 	return nil
 }
 
-// WriteFiles 以 agent 身份把文件写入家目录（同时确保 T3 home 存在）。
 func (a *AgentExec) WriteFiles(ctx context.Context, files []File) error {
 	b, err := json.Marshal(files)
 	if err != nil {
@@ -200,7 +184,6 @@ func (a *AgentExec) WriteFiles(ctx context.Context, files []File) error {
 	return err
 }
 
-// SignalProviderReload 以 agent 身份写入 T3 home 下的 ProviderReloadFile（经 write-files 子命令，先写临时文件再改名）。
 func (a *AgentExec) SignalProviderReload(ctx context.Context, revision int64) error {
 	f, err := providerReloadFile(a.Home, a.T3Home, revision, time.Now())
 	if err != nil {
@@ -209,7 +192,7 @@ func (a *AgentExec) SignalProviderReload(ctx context.Context, revision int64) er
 	return a.WriteFiles(ctx, []File{f})
 }
 
-// providerReloadFile 构造重载信号文件：路径相对 agent 家目录，内容带版本与时间，保证每次都不同。
+// 内容带版本与时间，保证每次写入内容不同以触发重载。
 func providerReloadFile(home, t3Home string, revision int64, now time.Time) (File, error) {
 	rel, err := filepath.Rel(home, t3Home)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
@@ -222,7 +205,6 @@ func providerReloadFile(home, t3Home string, revision int64, now time.Time) (Fil
 	return File{Path: filepath.ToSlash(filepath.Join(rel, ProviderReloadFile)), Content: string(b), Mode: 0o600}, nil
 }
 
-// IssuePairing 签发一次性配对凭据。
 func (a *AgentExec) IssuePairing(ctx context.Context, scopes []string, label string) (*Pairing, error) {
 	args := []string{"auth", "pairing", "create", "--json", "--label", label}
 	for _, s := range scopes {
@@ -239,7 +221,6 @@ func (a *AgentExec) IssuePairing(ctx context.Context, scopes []string, label str
 	return &p, nil
 }
 
-// IssueSession 签发指定权限范围的 T3 Bearer 会话（`t3 auth session issue --token-only`），返回令牌。
 func (a *AgentExec) IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error) {
 	args := []string{"auth", "session", "issue", "--token-only", "--ttl", ttl, "--label", label}
 	for _, s := range scopes {
@@ -257,8 +238,6 @@ func (a *AgentExec) IssueSession(ctx context.Context, scopes []string, ttl, labe
 	return lines[len(lines)-1], nil
 }
 
-// RevokeSessions 吊销 T3 会话：label 为空时全部（成员被移出项目、实例转移等，需求文档 §7.3），否则只吊销经该标签的
-// 配对凭据建立的会话（受控访问到期或吊销）。
 func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, error) {
 	out, err := a.run(ctx, nil, a.T3Bin, "auth", "session", "list", "--json")
 	if err != nil {
@@ -286,7 +265,7 @@ func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, erro
 	return n, nil
 }
 
-// lastJSON 返回输出中从第一个 { 或 [ 开始的部分（容忍 CLI 在 JSON 前打印的提示行）。
+// 跳过 CLI 在 JSON 前打印的提示行。
 func lastJSON(out []byte) []byte {
 	if i := bytes.IndexAny(out, "{["); i >= 0 {
 		return out[i:]
@@ -294,7 +273,6 @@ func lastJSON(out []byte) []byte {
 	return out
 }
 
-// WriteFilesFromStdin 是 write-files 子命令（以 agent 身份运行）：从标准输入读取文件列表并写入家目录。
 func WriteFilesFromStdin(home, t3Home string) error {
 	var files []File
 	if err := json.NewDecoder(os.Stdin).Decode(&files); err != nil {
@@ -345,7 +323,7 @@ func WriteFilesFromStdin(home, t3Home string) error {
 	return nil
 }
 
-// writeAtomicFile 使用独占创建的临时文件，避免复用旧文件的权限或跟随预置的符号链接。
+// 独占创建临时文件，防复用旧权限或跟随预置符号链接。
 func writeAtomicFile(dst string, content []byte, mode os.FileMode) error {
 	f, err := os.CreateTemp(filepath.Dir(dst), snapshot.WriterTempPrefix+"*")
 	if err != nil {
@@ -366,7 +344,7 @@ func writeAtomicFile(dst string, content []byte, mode os.FileMode) error {
 	return nil
 }
 
-// commandError 只保留固定的命令名和退出错误；参数其余部分及输出可能含凭据。
+// 仅保留固定命令名与退出码，剥离可能含凭据的参数与输出。
 func commandError(path string, args []string, err error) error {
 	command := filepath.Base(path)
 	if len(args) > 0 {
@@ -400,15 +378,10 @@ func mergeJSONFile(path string, patch []byte) ([]byte, error) {
 	return json.MarshalIndent(merged, "", "  ")
 }
 
-// PackVolumes 以 agent 身份执行 snapshot-pack 子命令，把 tar + zstd 流写入 w（快照，M2 S3）。只有 agent 能读 0700 的
-// 家目录，因此不能由 og-init 直接打包。
-//
-// format 为 2 时输出未压缩的 tar 流（快照格式 v2）。
 func (a *AgentExec) PackVolumes(ctx context.Context, w io.Writer, format int) error {
 	return a.stream(ctx, "snapshot-pack", format, nil, w)
 }
 
-// UnpackVolumes 以 agent 身份执行 snapshot-unpack 子命令，从 r 恢复持久卷。
 func (a *AgentExec) UnpackVolumes(ctx context.Context, r io.Reader, format int) error {
 	return a.stream(ctx, "snapshot-unpack", format, r, nil)
 }
@@ -439,9 +412,8 @@ func (a *AgentExec) stream(ctx context.Context, sub string, format int, stdin io
 	return nil
 }
 
-// runFramedInput preserves upstream read failures across the subprocess boundary.
-// os/exec's ordinary stdin copier closes the pipe on error, which otherwise looks
-// like a successful EOF to snapshot-unpack and could publish an unverified restore.
+// 跨子进程保留上游读错误：os/exec 默认 stdin 管道在出错时直接关闭，
+// 会让 snapshot-unpack 误以为正常 EOF 而提交未认证的恢复数据。
 func runFramedInput(cmd *exec.Cmd, r io.Reader) error {
 	w, err := cmd.StdinPipe()
 	if err != nil {

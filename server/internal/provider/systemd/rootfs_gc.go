@@ -12,15 +12,10 @@ import (
 	"time"
 )
 
-// 展平 rootfs 的引用计数回收（自定义镜像 CI5，plan-custom-images.md 5.3"节点侧"）：每个镜像 digest 展平为一个 1–2 GB 的
-// 只读目录，Runtime 升级与自定义镜像构建之后旧目录不再使用。引用 = 分配记录中实例单元使用的 rootfs（包括保留卷、尚未删除
-// 的实例）；没有任何单元引用的目录记下开始时间，超过 RootfsUnreferencedTTL 才删除。绝不删除被单元引用的 rootfs：回收与
-// Ensure（拉取 → 记录引用）以读写锁互斥。
+// 展平 rootfs 的引用计数回收：回收持 pullMu 写锁、Ensure 持读锁互斥，绝不删除被实例单元（含保留卷实例）引用的目录。
 
-// RootfsUnreferencedTTL 是 rootfs 不再被引用后保留的默认时间（平台设置 node_image_gc.rootfs_unreferenced_hours 可修改）。
 const RootfsUnreferencedTTL = 24 * time.Hour
 
-// SetRootfsUnreferencedTTL 设置 rootfs 不再被引用后保留的时间（控制面下发的节点设置，第 78 项）；不大于 0 时恢复默认值。
 func (p *Provider) SetRootfsUnreferencedTTL(d time.Duration) {
 	if d < 0 {
 		d = 0
@@ -35,13 +30,10 @@ func (p *Provider) rootfsUnreferencedTTL() time.Duration {
 	return RootfsUnreferencedTTL
 }
 
-// unreferencedFile 记录各 rootfs 目录开始不被引用的时间（DataDir 下）。
 const unreferencedFile = "runtimes-unreferenced.json"
 
 func (p *Provider) runtimesDir() string { return filepath.Join(p.o.DataDir, "runtimes") }
 
-// PruneImages 删除不再被任何实例单元引用超过 RootfsUnreferencedTTL 的展平 rootfs，以及中断的拉取留下的临时目录。
-// 返回删除的目录名。
 func (p *Provider) PruneImages(_ context.Context, now time.Time) ([]string, error) {
 	p.pullMu.Lock()
 	defer p.pullMu.Unlock()
@@ -123,7 +115,7 @@ func (p *Provider) PruneImages(_ context.Context, now time.Time) ([]string, erro
 	return removed, nil
 }
 
-// removeTree 删除目录树；先恢复目录的写权限（镜像中的只读目录会让非 root 进程删除失败）。
+// 先恢复目录写权限，避免镜像中的只读目录导致非 root 删除失败。
 func removeTree(dir string) error {
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() && d.Type()&fs.ModeSymlink == 0 {

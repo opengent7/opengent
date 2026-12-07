@@ -37,8 +37,6 @@ const (
 	probeSub2Key   = "sk-s2a-PROBE-SECRET-SUB2"
 )
 
-// probeFake resolves the connections of tenant tnt_x only (any other tenant: not found) and their
-// credentials by provider/account.
 type probeFake struct {
 	conns map[string]ModelConnectionProbe
 	keys  map[string]string
@@ -64,8 +62,6 @@ func (f *probeFake) ModelCredential(_ context.Context, tenantID, providerID, acc
 	return modelgateway.Credential{Value: k}, nil
 }
 
-// probeNative is a fake Anthropic upstream: GET /v1/models answers 200 for the right key, 401 otherwise;
-// delay holds every answer.
 func probeNative(t *testing.T, delay time.Duration) *url.URL {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -135,8 +131,6 @@ func (e *probeEnv) post(t *testing.T, cert tls.Certificate, body string) (int, s
 	return resp.StatusCode, string(raw)
 }
 
-// TestConnectionTestRequiresControlPlaneCertificate：内部端点只接受控制面的平台组件证书——实例证书与 Gateway 自己的平台组件
-// 证书都是 403，不调用后端；只允许 POST 与完整的请求体；模型网关关闭时与未知路径一样 404（客户端视为 UNAVAILABLE）。
 func TestConnectionTestRequiresControlPlaneCertificate(t *testing.T) {
 	e := newProbeEnv(t)
 	e.fake.conns["mgw_1"] = ModelConnectionProbe{PluginKey: native.PluginKey, Active: true, BaseURL: probeNative(t, 0), Protocol: wire.Anthropic, AccountID: "mga_a"}
@@ -178,7 +172,6 @@ func TestConnectionTestRequiresControlPlaneCertificate(t *testing.T) {
 	}
 }
 
-// TestConnectionTestScopesTenant：连接只在请求的租户作用域内查找——其他租户的连接与不存在的连接一样是 connection_not_found。
 func TestConnectionTestScopesTenant(t *testing.T) {
 	e := newProbeEnv(t)
 	e.fake.conns["mgw_1"] = ModelConnectionProbe{PluginKey: native.PluginKey, Active: true, BaseURL: probeNative(t, 0), Protocol: wire.Anthropic, AccountID: "mga_a"}
@@ -191,8 +184,6 @@ func TestConnectionTestScopesTenant(t *testing.T) {
 	}
 }
 
-// TestConnectionTestPlugins 覆盖四个插件各自的假后端：正确凭据 ok，错误凭据 auth；不发请求的情形（停用、未注册插件、没有地址、
-// 自有供应商没有账户、凭据已不可用）；后端超过测试上限时为 timeout。响应与日志不含凭据与上游错误正文。
 func TestConnectionTestPlugins(t *testing.T) {
 	e := newProbeEnv(t)
 	e.proxy.ModelGateway.TestTimeout = 300 * time.Millisecond
@@ -257,7 +248,6 @@ func TestConnectionTestPlugins(t *testing.T) {
 			t.Fatalf("%q leaked into the results or logs:\n%s", s, all.String())
 		}
 	}
-	// connectors probe with the inference key only, never the management channel
 	for _, r := range cpa.Requests() {
 		if strings.Contains(r.Path, "management") {
 			t.Errorf("CLIProxyAPI saw %+v", r)
@@ -268,7 +258,6 @@ func TestConnectionTestPlugins(t *testing.T) {
 	}
 }
 
-// TestConnectionTestErrorClass 覆盖插件错误到测试分类的映射。
 func TestConnectionTestErrorClass(t *testing.T) {
 	ctx := context.Background()
 	expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
@@ -294,8 +283,6 @@ func TestConnectionTestErrorClass(t *testing.T) {
 	}
 }
 
-// TestFetchTransientModelsModelsURLCleared 验证编辑态清空已保存 models_url 后（models_url_cleared=true），
-// Gateway 不再回填数据库中的旧 models_url，而省略时仍保留旧地址。
 func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 	var (
 		mu    sync.Mutex
@@ -331,7 +318,6 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 	e.fake.keys["mgw_saved/mga_1"] = "sk-saved-key"
 
 	c := e.controlClient(t, ControlPlaneComponent)
-	// Omitting models_url (ModelsURLCleared=false) keeps saved custom models_url.
 	resSaved, err := c.FetchUpstreamModels(context.Background(), FetchModelsRequest{
 		TenantID:   "tnt_x",
 		ProviderID: "mgw_saved",
@@ -340,7 +326,6 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 	if err != nil || resSaved.ErrorClass != "" || len(resSaved.Models) != 1 || resSaved.Models[0].ID != "old-catalog-only" {
 		t.Fatalf("omitted models_url = %+v (err=%v), want old-catalog-only", resSaved, err)
 	}
-	// Explicitly clearing models_url (ModelsURLCleared=true) fetches from default /v1/models instead of /v1/custom-list.
 	resCleared, err := c.FetchUpstreamModels(context.Background(), FetchModelsRequest{
 		TenantID:         "tnt_x",
 		ProviderID:       "mgw_saved",
@@ -357,7 +342,6 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 		t.Fatalf("upstream paths = %v, want [/v1/custom-list /v1/models]", gotPaths)
 	}
 
-	// Clearing a saved sibling Anthropic URL on DetectProtocols must NOT resurrect it from saved DB state.
 	var anthropicHits atomic.Int32
 	retiredAnthropic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		anthropicHits.Add(1)
@@ -399,8 +383,6 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 		}
 	}
 
-	// v12 P2-2: Clearing Chat on a saved multi-protocol provider with omitted base_url must NOT
-	// re-derive Chat from saved.BaseURL (/old/v1) in either DetectProtocols or FetchUpstreamModels.
 	var oldHits, respHits atomic.Int32
 	multiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -465,7 +447,6 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 		t.Fatalf("oldHits=%d (want 0), respHits=%d (want >=2)", oldHits.Load(), respHits.Load())
 	}
 
-	// v12 P2-3: Clearing base_url on a legacy upstream_base_url-only provider must NOT probe saved.BaseURL.
 	e.fake.conns["mgw_legacy_only"] = ModelConnectionProbe{
 		PluginKey: native.PluginKey,
 		Active:    true,
@@ -504,7 +485,6 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 		t.Fatalf("legacy cleared URL was probed %d times, want 0", oldHits.Load())
 	}
 
-	// v13 P3-6: Cleared legacy provider with NO active account must still classify as no_address (not no_credential).
 	e.fake.conns["mgw_legacy_no_acct"] = ModelConnectionProbe{
 		PluginKey: native.PluginKey,
 		Active:    true,

@@ -1,6 +1,5 @@
 //go:build integration
 
-// 项目、项目成员、租户成员与邀请的端到端集成测试（M1a 任务 A7）。
 package test
 
 import (
@@ -24,7 +23,6 @@ func TestProjectLifecycle(t *testing.T) {
 		return c.do(http.MethodPost, "/projects/"+project+":"+op, nil, bearer(token), tenantHeader(w.slugA))
 	}
 
-	// 创建：成功 / 无权限 / 跨租户 / 冲突 / 参数错误。
 	r := create(w.adminA, map[string]any{"name": "Web", "slug": "web", "description": "frontend"})
 	expect(t, r, http.StatusCreated, "")
 	web := r.str("id")
@@ -36,7 +34,6 @@ func TestProjectLifecycle(t *testing.T) {
 	expect(t, create(w.super, map[string]any{"name": "Web 2", "slug": "web"}), http.StatusConflict, "CONFLICT")
 	expect(t, create(w.adminA, map[string]any{"name": "Bad", "slug": "Bad Slug"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 套餐项目数上限：租户 A 现有 4 个项目，上限 5 时只能再建一个。
 	ctx := context.Background()
 	planID := ids.New(ids.Plan)
 	if _, err := db.DB().ExecContext(ctx, `INSERT INTO plans (id, key, name, max_projects) VALUES ($1, $1, 'Small', 5)`, planID); err != nil {
@@ -59,7 +56,6 @@ func TestProjectLifecycle(t *testing.T) {
 		t.Fatalf("quota details: %v", d)
 	}
 
-	// 归档 / 恢复：项目管理员不能归档（仅租户管理员）。
 	expect(t, action(w.memberA, w.p2, "archive"), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, action(w.memberB, web, "archive"), http.StatusNotFound, "NOT_FOUND")
 	r = action(w.adminA, web, "archive")
@@ -71,7 +67,6 @@ func TestProjectLifecycle(t *testing.T) {
 	expect(t, action(w.super, web, "unarchive"), http.StatusOK, "")
 	expect(t, action(w.adminA, web, "unarchive"), http.StatusConflict, "INVALID_STATE")
 
-	// 删除。
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p2, nil, bearer(w.memberA), tenantHeader(w.slugA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p3, nil, bearer(w.memberB), tenantHeader(w.slugA)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p3, nil, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusNoContent, "")
@@ -92,7 +87,6 @@ func TestProjectMembers(t *testing.T) {
 	path := func(project string) string { return "/projects/" + project + "/members" }
 	h := tenantHeader(w.slugA)
 
-	// memberA 是 p2 的项目管理员。
 	projects := c.do(http.MethodGet, "/projects", nil, bearer(w.memberA), h)
 	expect(t, projects, http.StatusOK, "")
 	for _, item := range projects.body["items"].([]any) {
@@ -117,20 +111,16 @@ func TestProjectMembers(t *testing.T) {
 		t.Fatalf("added member: %v", r.body)
 	}
 	expect(t, add(w.memberA, w.p2, auditorID, "project_member"), http.StatusConflict, "CONFLICT")
-	// 不是本租户成员的用户不能加入项目。
 	expect(t, add(w.memberA, w.p2, memberBID, "project_member"), http.StatusNotFound, "NOT_FOUND")
 	expect(t, add(w.memberA, w.p2, auditorID, "owner"), http.StatusBadRequest, "INVALID_ARGUMENT")
-	// 项目成员（非管理员）不能管理成员。
 	expect(t, add(w.memberA, w.p1, auditorID, "project_member"), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, add(w.memberB, w.p2, auditorID, "project_member"), http.StatusNotFound, "NOT_FOUND")
 
-	// 提升为项目管理员后，审计员可以修改该项目。
 	expect(t, c.do(http.MethodPatch, path(w.p2)+"/"+auditorID, map[string]any{"role": "project_admin"}, bearer(w.memberA), h), http.StatusNoContent, "")
 	expect(t, c.do(http.MethodPatch, "/projects/"+w.p2, map[string]any{"description": "by auditor"}, bearer(w.auditorA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, path(w.p2)+"/"+ids.New(ids.User), map[string]any{"role": "project_admin"}, bearer(w.memberA), h),
 		http.StatusNotFound, "NOT_FOUND")
 
-	// 移出后看不到该项目。
 	expect(t, c.do(http.MethodDelete, path(w.p2)+"/"+auditorID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	expect(t, c.do(http.MethodGet, "/projects/"+w.p2, nil, bearer(w.auditorA), h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodDelete, path(w.p2)+"/"+auditorID, nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
@@ -154,7 +144,6 @@ func TestTenantMembersAndInvitations(t *testing.T) {
 		return c.do(http.MethodPost, members, body, bearer(token))
 	}
 
-	// 成员目录：所有租户角色可查看；跨租户 404。
 	list := c.do(http.MethodGet, members, nil, bearer(w.memberA))
 	expect(t, list, http.StatusOK, "")
 	if n := len(list.body["items"].([]any)); n != 3 {
@@ -162,7 +151,6 @@ func TestTenantMembersAndInvitations(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, members, nil, bearer(w.memberB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 已注册邮箱：直接加入租户与指定项目。
 	emailB := "memberb-" + w.slugA + "@example.com"
 	r := invite(w.adminA, map[string]any{"email": emailB, "role": "member", "project_ids": []string{w.p1}})
 	expect(t, r, http.StatusCreated, "")
@@ -174,7 +162,6 @@ func TestTenantMembersAndInvitations(t *testing.T) {
 	}
 	expect(t, invite(w.adminA, map[string]any{"email": emailB, "role": "member"}), http.StatusConflict, "CONFLICT")
 
-	// 无权限 / 跨租户 / 参数错误。
 	newEmail := "carol-" + w.slugA + "@example.com"
 	expect(t, invite(w.memberA, map[string]any{"email": newEmail, "role": "member"}), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/tenants/"+w.slugB+"/members", map[string]any{"email": newEmail, "role": "member"}, bearer(w.adminA)),
@@ -182,7 +169,6 @@ func TestTenantMembersAndInvitations(t *testing.T) {
 	expect(t, invite(w.adminA, map[string]any{"email": newEmail, "role": "member", "project_ids": []string{w.pB}}), http.StatusNotFound, "NOT_FOUND")
 	expect(t, invite(w.adminA, map[string]any{"email": "nope", "role": "member"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 未注册邮箱：创建邀请，令牌只通过收件箱送达，API 不返回令牌。
 	r = invite(w.adminA, map[string]any{"email": newEmail, "role": "member", "project_ids": []string{w.p1}})
 	expect(t, r, http.StatusCreated, "")
 	inv := r.body["invitation"].(map[string]any)
@@ -196,7 +182,6 @@ func TestTenantMembersAndInvitations(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA+"/invitations", nil, bearer(w.memberA)), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 预览与接受（公开接口）。
 	p := c.do(http.MethodPost, "/invitations:preview", map[string]any{"token": token})
 	expect(t, p, http.StatusOK, "")
 	if p.str("tenant_slug") != w.slugA || p.str("email") != newEmail {
@@ -214,7 +199,6 @@ func TestTenantMembersAndInvitations(t *testing.T) {
 	if got := c.do(http.MethodGet, "/projects", nil, bearer(carol.str("access_token")), tenantHeader(w.slugA)); len(got.body["items"].([]any)) != 1 {
 		t.Fatalf("carol projects: %v", got.body)
 	}
-	// 只能使用一次。
 	used := c.do(http.MethodPost, "/invitations:accept", map[string]any{"token": token, "name": "Carol", "password": "carol-password-12"})
 	expect(t, used, http.StatusGone, "INVITATION_INVALID")
 	if used.body["error"].(map[string]any)["details"].(map[string]any)["reason"] != "used" {
@@ -222,7 +206,6 @@ func TestTenantMembersAndInvitations(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPost, "/invitations:preview", map[string]any{"token": "ogi_nonsense"}), http.StatusGone, "INVITATION_INVALID")
 
-	// 重新邀请会吊销旧邀请；吊销后不可再用。
 	dave := "dave-" + w.slugA + "@example.com"
 	firstResponse := invite(w.adminA, map[string]any{"email": dave, "role": "auditor"})
 	expect(t, firstResponse, http.StatusCreated, "")
@@ -243,7 +226,6 @@ func TestTenantMembersAndInvitations(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/invitations:preview", map[string]any{"token": secondToken}), http.StatusGone, "INVITATION_INVALID")
 	expect(t, c.do(http.MethodDelete, "/tenants/"+w.slugA+"/invitations/"+invID, nil, bearer(w.adminA)), http.StatusNotFound, "NOT_FOUND")
 
-	// 过期。
 	eve := "eve-" + w.slugA + "@example.com"
 	er := invite(w.adminA, map[string]any{"email": eve, "role": "member"})
 	if er.body["invitation_token"] != nil {
@@ -272,17 +254,14 @@ func TestUpdateAndDisableTenantMembers(t *testing.T) {
 	adminID, memberID, auditorID := mustUserID(t, c, w.adminA), mustUserID(t, c, w.memberA), mustUserID(t, c, w.auditorA)
 	m := func(user string) string { return "/tenants/" + w.slugA + "/members/" + user }
 
-	// 不能把最后一个租户管理员降级或停用。
 	expect(t, c.do(http.MethodPatch, m(adminID), map[string]any{"role": "member"}, bearer(w.adminA)), http.StatusConflict, "INVALID_STATE")
 	expect(t, c.do(http.MethodDelete, m(adminID), nil, bearer(w.adminA)), http.StatusConflict, "INVALID_STATE")
 
-	// 无权限 / 跨租户 / 参数错误。
 	expect(t, c.do(http.MethodPatch, m(auditorID), map[string]any{"role": "member"}, bearer(w.memberA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPatch, m(auditorID), map[string]any{"role": "member"}, bearer(w.memberB)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPatch, m(auditorID), map[string]any{"role": "owner"}, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPatch, m(ids.New(ids.User)), map[string]any{"role": "member"}, bearer(w.adminA)), http.StatusNotFound, "NOT_FOUND")
 
-	// 提升另一位成员后，原管理员可以降级。
 	r := c.do(http.MethodPatch, m(memberID), map[string]any{"role": "tenant_admin"}, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	if r.str("role") != "tenant_admin" {
@@ -291,7 +270,6 @@ func TestUpdateAndDisableTenantMembers(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, m(adminID), map[string]any{"role": "member"}, bearer(w.adminA)), http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/tenants/"+w.slugA, map[string]any{"name": "x"}, bearer(w.adminA)), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 停用后无法进入该租户，不影响其他租户中的身份；恢复后可以再次进入。
 	expect(t, c.do(http.MethodDelete, m(auditorID), nil, bearer(w.memberA)), http.StatusNoContent, "")
 	expect(t, c.do(http.MethodGet, "/tenants/"+w.slugA, nil, bearer(w.auditorA)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPatch, m(auditorID), map[string]any{"status": "active"}, bearer(w.memberA)), http.StatusOK, "")
@@ -305,8 +283,7 @@ func TestUpdateAndDisableTenantMembers(t *testing.T) {
 	}
 }
 
-// execPlatform 在平台作用域的事务中执行一条语句并要求恰好影响一行。
-// 应用角色受 RLS 约束，不设置作用域时 UPDATE 会静默地匹配不到任何租户数据。
+// 须在平台作用域执行：无作用域时 RLS 会使 UPDATE 静默影响 0 行。
 func execPlatform(t *testing.T, stmt string, args ...any) {
 	t.Helper()
 	ctx := context.Background()
@@ -330,7 +307,6 @@ func execPlatform(t *testing.T, stmt string, args ...any) {
 	}
 }
 
-// TestConcurrentAdminDemotionKeepsAnAdmin 两位租户管理员同时把对方降级：最多一个成功，租户始终保留有效管理员。
 func TestConcurrentAdminDemotionKeepsAnAdmin(t *testing.T) {
 	c := newClient(t, nil)
 	for round := range 5 {
@@ -355,7 +331,6 @@ func TestConcurrentAdminDemotionKeepsAnAdmin(t *testing.T) {
 			case http.StatusOK:
 				ok++
 			case http.StatusConflict, http.StatusForbidden:
-				// 另一方先完成：最后一个管理员不能降级（409），或调用者已被降级、不再有权限（403）
 			default:
 				t.Fatalf("round %d: unexpected response %d %v", round, r.status, r.body)
 			}
@@ -371,7 +346,6 @@ func TestConcurrentAdminDemotionKeepsAnAdmin(t *testing.T) {
 	}
 }
 
-// 接受邀请是公开接口，且创建账号要计算 Argon2id：随机令牌也要按来源 IP 限流。
 func TestAcceptInvitationRateLimitPerIP(t *testing.T) {
 	c := newClient(t, func(cfg *config.Server) { cfg.Auth.LoginRateLimit = 3 })
 	body := map[string]any{"token": "ogi_does-not-exist", "name": "Mallory", "password": "mallory-password-1"}

@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pki"
 )
 
-// RelayEnvPrefix 是中继的环境变量前缀，例如 OPENGENT_RELAY_LISTEN__HUB 对应 listen.hub。
 const RelayEnvPrefix = "OPENGENT_RELAY_"
 
 // Relay 是公网中继 opengent-relay 的配置（D-080；plan-e2b-public-relay.md 第五、六节）。中继运行在平台集群之外，
@@ -86,7 +85,6 @@ var relayDefaults = map[string]any{
 	"log.format":                 "json",
 }
 
-// LoadRelay 读取中继配置：默认值 < 配置文件 < 环境变量（前缀 OPENGENT_RELAY_）。
 func LoadRelay(configFile string) (*Relay, error) {
 	var cfg Relay
 	err := loadPrefixed(relayDefaults, configFile, RelayEnvPrefix, func(key, value string) (string, any) {
@@ -101,7 +99,6 @@ func LoadRelay(configFile string) (*Relay, error) {
 	return &cfg, cfg.Validate()
 }
 
-// Validate 校验中继配置。证书与 CA 文件的内容在启动时由 relay 包校验。
 func (c *Relay) Validate() error {
 	var errs []error
 	if c.ServerName == "" || strings.ContainsAny(c.ServerName, " /:") {
@@ -152,7 +149,6 @@ func (c *Relay) Validate() error {
 	return errors.Join(errs...)
 }
 
-// AllowedPrefixes 返回解析后的 allow_cidrs（Validate 已保证合法）。
 func (c *Relay) AllowedPrefixes() []netip.Prefix {
 	out := make([]netip.Prefix, 0, len(c.AllowCIDRs))
 	for _, s := range c.AllowCIDRs {
@@ -189,10 +185,9 @@ type RelayPeer struct {
 	SPKISHA256 string `koanf:"spki_sha256"`
 }
 
-// Enabled 表示配置了至少一个中继。
 func (r GatewayRelay) Enabled() bool { return len(r.Peers) > 0 }
 
-// parseRelayPeers 解析环境变量中的中继列表（名称@host:port#指纹，逗号分隔）。格式不对的项保留原样交给 validate 报错。
+// 格式非法项原样保留，交由 validate 统一报错。
 func parseRelayPeers(s string) []map[string]any {
 	var out []map[string]any
 	for _, item := range splitList(s) {
@@ -203,7 +198,6 @@ func parseRelayPeers(s string) []map[string]any {
 	return out
 }
 
-// validate 校验中继连接器配置（只在启用时）。
 func (r GatewayRelay) validate(t Tunnel) error {
 	if !r.Enabled() {
 		return nil

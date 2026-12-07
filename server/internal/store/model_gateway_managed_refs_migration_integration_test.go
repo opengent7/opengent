@@ -16,9 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 托管轮换的迁移（PR E.7，20261025040000）：已有连接的 management_grants 为空；操作与托管对象两张表 FORCE RLS——租户作用域只看到
-// 自己的行、写不进其他租户、没有作用域时什么也看不到；同一连接同时只有一个进行中的操作与一个 active 的托管 Key；key_hash 只能是 64 位
-// 十六进制、external_id 只能是数字（Key 原文写不进去）；删除连接时级联删除；回退删除表与列，并能再次前进。
 func TestModelGatewayManagedRefsMigration(t *testing.T) {
 	const previousVersion, version = int64(20261025030000), int64(20261025040000)
 	ctx := context.Background()
@@ -64,7 +61,6 @@ func TestModelGatewayManagedRefsMigration(t *testing.T) {
 	if _, err := migrator.UpTo(ctx, version); err != nil {
 		t.Fatal(err)
 	}
-	// (a plain query: the generated SELECT * reads columns that later migrations add)
 	must(s.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		var grants []string
 		err := tx.QueryRow(ctx, `SELECT management_grants FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2`, tenantA, provA).Scan(&grants)
@@ -97,17 +93,14 @@ func TestModelGatewayManagedRefsMigration(t *testing.T) {
 			t.Fatalf("%s: %v, want a database error", sql, err)
 		}
 	}
-	// one active operation and one active key per connection
 	violates(Scope{TenantID: tenantA}, `INSERT INTO model_gateway_operations (id, tenant_id, provider_id, type) VALUES ($1, $2, $3, 'rotate_inference_key')`,
 		ids.New(ids.Operation), tenantA, provA)
 	violates(Scope{TenantID: tenantA}, `INSERT INTO model_gateway_managed_refs (id, tenant_id, provider_id, kind, seq, origin, status, operation_id)
 		VALUES ($1, $2, $3, 'backend_token', 2, 'issued', 'active', $4)`, ids.New(ids.ModelGatewayManagedRef), tenantA, provA, opA)
-	// key material does not fit the columns
 	violates(Scope{TenantID: tenantA}, `INSERT INTO model_gateway_managed_refs (id, tenant_id, provider_id, kind, seq, origin, status, operation_id, key_hash)
 		VALUES ($1, $2, $3, 'backend_token', 3, 'issued', 'creating', $4, 'sk-raw-key')`, ids.New(ids.ModelGatewayManagedRef), tenantA, provA, opA)
 	violates(Scope{TenantID: tenantA}, `INSERT INTO model_gateway_managed_refs (id, tenant_id, provider_id, kind, seq, origin, status, operation_id, external_id)
 		VALUES ($1, $2, $3, 'backend_token', 3, 'issued', 'creating', $4, 'sk-raw-key')`, ids.New(ids.ModelGatewayManagedRef), tenantA, provA, opA)
-	// RLS: tenant B sees nothing of tenant A, cannot write into it; no scope sees nothing
 	count := func(scope Scope) (ops, refs int) {
 		t.Helper()
 		must(s.WithScopeTx(ctx, scope, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -126,7 +119,6 @@ func TestModelGatewayManagedRefsMigration(t *testing.T) {
 	}
 	violates(Scope{TenantID: tenantB}, `INSERT INTO model_gateway_operations (id, tenant_id, provider_id, type) VALUES ($1, $2, $3, 'rotate_inference_key')`,
 		ids.New(ids.Operation), tenantA, provA)
-	// deleting the connection removes its operations and refs
 	must(s.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM model_gateway_providers WHERE id = $1`, provA)
 		return err
@@ -134,7 +126,6 @@ func TestModelGatewayManagedRefsMigration(t *testing.T) {
 	if o, r := count(Scope{TenantID: tenantA}); o != 0 || r != 0 {
 		t.Fatalf("after delete %d operations, %d refs", o, r)
 	}
-	// down and up again
 	if _, err := migrator.DownTo(ctx, previousVersion); err != nil {
 		t.Fatal(err)
 	}

@@ -29,41 +29,25 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 自定义镜像的构建流水线（CI3，plan-custom-images.md 第四节）：控制面排队、选择构建机、经隧道下发 RunImageBuild；
-// 构建机回报阶段、结果与日志（NodeService 写库），清扫任务处理超时、取消宽限与构建机失联，并删除过期日志。
-
 const (
-	// imageBuildDispatchBatch 是一次派发最多检查的排队构建数。
-	imageBuildDispatchBatch = 50
-	// imageBuildLostAfter 是构建机多久没有回报某个进行中的构建（心跳中的进行中列表、阶段或日志）后按失联结束。
-	imageBuildLostAfter = 3 * time.Minute
-	// imageBuildCancelGrace 是取消请求后等待构建机回报的时间，过后直接标记 cancelled。
-	imageBuildCancelGrace = 2 * time.Minute
-	// imageBuildLogBatch 是一次清扫删除的过期日志分块数上限（每次清扫最多删除 10 批）。
-	imageBuildLogBatch = 1000
-	// imageBuildTagSweepBudget 是单轮清扫用于补打仓库排查标签的时间上限，避免慢仓库耗尽整轮清扫时限。
+	imageBuildDispatchBatch  = 50
+	imageBuildLostAfter      = 3 * time.Minute
+	imageBuildCancelGrace    = 2 * time.Minute
+	imageBuildLogBatch       = 1000
 	imageBuildTagSweepBudget = 2 * time.Minute
-	// maxBuildLogPage 是日志接口一页的分块数上限（每块 ≤ 64 KiB）。
-	maxBuildLogPage = 64
+	maxBuildLogPage          = 64
 )
 
-// ImageBuildConfig 是构建服务的部署配置。
 type ImageBuildConfig struct {
-	// RequireSandbox 为真时构建容器只能在有 gVisor / Kata 的构建机上运行（多租户部署的默认，D-081）。
-	RequireSandbox bool
-	// AllowTenantBuilders 为真时 build_enabled 的租户机器可以构建本租户的镜像（单租户部署）。
-	AllowTenantBuilders bool
-	// ScanDBRepositories / ScanJavaDBRepositories 是漏洞库来源（CI4，下发给构建机；为空表示只用构建机上已有的库）。
+	RequireSandbox                             bool
+	AllowTenantBuilders                        bool
 	ScanDBRepositories, ScanJavaDBRepositories []string
 }
 
-// BuildEgressSource 返回构建容器的出站规则（*EgressService 满足）。
 type BuildEgressSource interface {
-	// BuildEgressRules 合并租户与项目的构建出站规则，供构建容器启动时使用。
 	BuildEgressRules(ctx context.Context, tenantID, projectID string, now time.Time) (*tunnelv1.EgressRules, error)
 }
 
-// ImageBuildService 派发与清扫构建（River 任务 image_build_sweep）。
 type ImageBuildService struct {
 	store         Store
 	audit         *audit.Recorder
@@ -80,7 +64,6 @@ type ImageBuildService struct {
 	dupAfter      dupTagCursor
 }
 
-// NewImageBuildService 创建 ImageBuildService。registry 必须已启用（推送令牌与仓库地址）。
 func NewImageBuildService(s Store, rec *audit.Recorder, clk clock.Clock, cfg ImageBuildConfig, nodes tunnel.NodeControl,
 	registry *RegistryService, egress BuildEgressSource, logger *slog.Logger,
 ) *ImageBuildService {
@@ -105,7 +88,6 @@ func imageBuildSettings(ctx context.Context, q *sqlc.Queries) (domain.ImageBuild
 	return settings, nil
 }
 
-// SweepImageBuilds 结束超时、取消与失联的构建，派发排队中的构建，删除过期日志。
 func (s *ImageBuildService) SweepImageBuilds(ctx context.Context, now time.Time) error {
 	var (
 		settings domain.ImageBuildSettings
@@ -165,8 +147,7 @@ type imageTagWinner struct {
 	id     string
 }
 
-// reconcileImageTags 在独立超时预算内修复重复的历史排查标签，并为成功的构建补打 r<修订>-<Runtime 版本>-<架构> 标签。
-// 待扫区间按不重叠降序分段保存并在新旧两端之间轮流推进：既不让持续到达的新慢构建饿死旧构建，也不在同一周期内重复尝试同一记录。
+// 待扫区间按降序分段并在新旧两端轮流推进，防新慢构建饿死旧构建且不重复重试。
 func (s *ImageBuildService) reconcileImageTags(ctx context.Context) {
 	if !s.registry.CanTag() || ctx.Err() != nil {
 		return
@@ -498,7 +479,6 @@ func (s *ImageBuildService) tagBatchRows(logCtx, tagCtx context.Context, rows []
 	return len(rows), true
 }
 
-// expire 结束一个超时、取消宽限已过或构建机失联的构建，并尽力通知构建机清理。
 func (s *ImageBuildService) expire(ctx context.Context, b sqlc.CustomImageBuild, now time.Time) error {
 	status, code, msg, reason := domain.BuildFailed, domain.BuildErrBuilderLost, "the build machine stopped reporting this build", "cancelled"
 	switch {
@@ -513,7 +493,7 @@ func (s *ImageBuildService) expire(ctx context.Context, b sqlc.CustomImageBuild,
 	return s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
 		_, err := finishImageBuild(ctx, q, s.audit, b, buildResult{Status: status, Code: code, Message: msg}, now)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // 已经结束
+			return nil
 		}
 		return err
 	})
@@ -533,8 +513,6 @@ func (s *ImageBuildService) sendCancel(ctx context.Context, nodeID, buildID, rea
 	}
 }
 
-// dispatch 按创建顺序派发排队中的构建：每租户进行中的构建不超过 max_concurrent_per_tenant；本月构建分钟用尽的构建以
-// QUOTA_EXCEEDED 结束；没有空闲构建机时留在队列中。
 func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageBuildSettings, now time.Time) error {
 	var (
 		active []sqlc.CountActiveImageBuildsByTenantRow
@@ -637,7 +615,6 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 				node    domain.BuilderNode
 				started bool
 			)
-			// 指令没有送达的节点（刚断开、心跳尚未过期）在本轮中排除，改选其他构建机。
 			candidates := slices.Clone(nodes)
 			for range len(nodes) {
 				var (
@@ -676,7 +653,6 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 	}
 }
 
-// start 认领排队中的构建并下发 RunImageBuild。指令没有送达时放回队列。返回是否已派发。
 func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, node domain.BuilderNode, runtime string,
 	settings domain.ImageBuildSettings, now time.Time,
 ) (bool, error) {
@@ -709,7 +685,7 @@ func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, 
 			DeadlineAt: ts(settings.BuildDeadline(now)), ImageRepository: repo, TenantID: b.TenantID, ID: b.ID,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // 已被其他副本派发或取消
+			return nil
 		}
 		if err != nil {
 			return err
@@ -750,7 +726,6 @@ func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, 
 				return err
 			}
 			msg.PushRepository, msg.PushTag, msg.PushToken = repo, domain.StagingTag(claimed.ID), push
-			// 镜像存储配额（plan 5.3）：构建机按已存放的层去重，新增部分超过剩余配额时在推送前拒绝。
 			if limited, remaining, stored, err := imageStorageHeadroom(ctx, q, b.TenantID); err != nil {
 				return err
 			} else if limited {
@@ -766,7 +741,6 @@ func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, 
 	if err != nil || msg == nil {
 		return false, err
 	}
-	// 出站规则在租户作用域内单独读取（规则与预设属于出站服务）。
 	if s.egress != nil {
 		projectID := ""
 		if b.ProjectID.Valid {
@@ -814,14 +788,12 @@ func (s *ImageBuildService) purgeLogs(ctx context.Context, cutoff time.Time) err
 	return nil
 }
 
-// Cancel 通知构建机取消进行中的构建（CustomImageService.CancelBuild 在请求已记录后调用）。
 func (s *ImageBuildService) Cancel(ctx context.Context, nodeID, buildID string) {
 	if s != nil {
 		s.sendCancel(ctx, nodeID, buildID, "cancelled")
 	}
 }
 
-// buildMinutesUsed 返回租户本月计入配额的构建秒数与配额（分钟，nil 表示不限）。
 func buildMinutesUsed(ctx context.Context, q *sqlc.Queries, tenantID string, now time.Time) (int64, *int64, error) {
 	view, err := loadView(ctx, q, tenantID)
 	if err != nil {
@@ -835,7 +807,6 @@ func buildMinutesUsed(ctx context.Context, q *sqlc.Queries, tenantID string, now
 	return used, limit, err
 }
 
-// buildResult 是构建的结束状态。
 type buildResult struct {
 	Status, Code, Message string
 	ImageRef              string
@@ -849,7 +820,6 @@ type byteLayer struct {
 	Base   bool   `json:"base"`
 }
 
-// finishImageBuild 结束构建：写入结果与耗时、构建计量事件与审计。构建已经结束时返回 pgx.ErrNoRows。
 func finishImageBuild(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, b sqlc.CustomImageBuild, r buildResult, now time.Time) (sqlc.CustomImageBuild, error) {
 	layers := r.Layers
 	if layers == nil {
@@ -902,11 +872,8 @@ func finishImageBuild(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder,
 	})
 }
 
-// 构建机回报（NodeService 调用，Gateway 与控制面进程中都可能执行）
-
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// recordImageBuildStatus 处理构建机回报的阶段或结果：只接受派发给该节点的构建，阶段只能前进（domain.NextBuildStatus）。
 func recordImageBuildStatus(ctx context.Context, st Store, rec *audit.Recorder, now time.Time, nodeID string, m *tunnelv1.ImageBuildStatus) error {
 	if !ids.Valid(ids.Tenant, m.GetTenantId()) || !ids.Valid(ids.CustomImageBuild, m.GetBuildId()) {
 		return nil
@@ -921,7 +888,7 @@ func recordImageBuildStatus(ctx context.Context, st Store, rec *audit.Recorder, 
 		}
 		next, err := domain.NextBuildStatus(b.Status, m.GetPhase())
 		if err != nil {
-			return nil // 重复或乱序的回报
+			return nil
 		}
 		if !domain.BuildFinished(next) {
 			_, err := q.AdvanceImageBuild(ctx, sqlc.AdvanceImageBuildParams{Status: next, TenantID: b.TenantID, ID: b.ID})
@@ -946,7 +913,6 @@ func recordImageBuildStatus(ctx context.Context, st Store, rec *audit.Recorder, 
 			}
 		}
 		if next == domain.BuildCancelled && !b.CancelRequestedAt.Valid {
-			// 构建机自行取消（例如节点退出）视为失败。
 			r = buildResult{Status: domain.BuildFailed, Code: domain.BuildErrBuilderLost, Message: "the build was interrupted on the build machine"}
 		}
 		out, err := finishImageBuild(ctx, q, rec, b, r, now)
@@ -956,12 +922,10 @@ func recordImageBuildStatus(ctx context.Context, st Store, rec *audit.Recorder, 
 		if err != nil || out.Status != domain.BuildBuilt {
 			return err
 		}
-		// 推送后在同一事务中判定：存储配额确认、扫描策略、在线验证（CI4）。
 		return gateBuiltImage(ctx, q, rec, out, scanResultFromProto(m.GetScan()), m.GetStrippedFiles(), now)
 	})
 }
 
-// appendImageBuildLog 保存构建机上报的日志分块（只追加）：只接受派发给该节点的构建；超过平台日志上限时丢弃并标记截断。
 func appendImageBuildLog(ctx context.Context, st Store, nodeID string, m *tunnelv1.ImageBuildLog) error {
 	if !ids.Valid(ids.Tenant, m.GetTenantId()) || !ids.Valid(ids.CustomImageBuild, m.GetBuildId()) || m.GetSeq() < 0 ||
 		len(m.GetData()) > domain.MaxBuildLogChunk {
@@ -994,7 +958,6 @@ func appendImageBuildLog(ctx context.Context, st Store, nodeID string, m *tunnel
 	})
 }
 
-// touchImageBuilds 记录构建机心跳中列出的进行中构建。
 func touchImageBuilds(ctx context.Context, st Store, now time.Time, nodeID string, buildIDs []string) error {
 	valid := make([]string, 0, len(buildIDs))
 	for _, id := range buildIDs {
@@ -1011,9 +974,6 @@ func touchImageBuilds(ctx context.Context, st Store, now time.Time, nodeID strin
 	})
 }
 
-// 用户接口：取消与日志
-
-// SetBuilds 注入构建派发服务（取消时通知构建机、新构建立即触发派发）。
 func (s *CustomImageService) SetBuilds(b *ImageBuildService, enqueue func(context.Context) error) {
 	s.builds, s.enqueueBuild = b, enqueue
 }
@@ -1025,7 +985,6 @@ func (s *CustomImageService) now() time.Time {
 	return clock.Real{}.Now()
 }
 
-// loadManagedBuild 读取构建并校验调用者能管理所属镜像（看不到的返回 404）。
 func (s *CustomImageService) loadManagedBuild(ctx context.Context, q *sqlc.Queries, a imageAccess, buildID string) (sqlc.CustomImageBuild, error) {
 	b, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: a.tenantID, ID: buildID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1044,7 +1003,6 @@ func (s *CustomImageService) loadManagedBuild(ctx context.Context, q *sqlc.Queri
 	return b, a.canManage(img)
 }
 
-// CancelBuild 取消构建：排队中的立即结束；进行中的通知构建机，构建机回报或宽限期过后结束。已结束的构建返回 INVALID_STATE。
 func (s *CustomImageService) CancelBuild(ctx context.Context, buildID string) (CustomImageBuildView, error) {
 	var (
 		out    CustomImageBuildView
@@ -1088,13 +1046,11 @@ func (s *CustomImageService) CancelBuild(ctx context.Context, buildID string) (C
 	return out, nil
 }
 
-// BuildLogChunk 是一个日志分块。
 type BuildLogChunk struct {
 	Seq  int32
 	Data []byte
 }
 
-// BuildLogPage 是一页日志。Complete 表示构建已结束且之后没有更多分块。
 type BuildLogPage struct {
 	Items     []BuildLogChunk
 	NextSeq   int32
@@ -1103,13 +1059,11 @@ type BuildLogPage struct {
 	Status    string
 }
 
-// BuildLogReader 读取一个已授权构建的日志（跟随时反复调用 Read）。
 type BuildLogReader struct {
 	store             Store
 	tenantID, buildID string
 }
 
-// OpenBuildLogs 校验调用者能管理该构建所属的镜像并写审计，返回日志读取器。
 func (s *CustomImageService) OpenBuildLogs(ctx context.Context, buildID string, follow bool) (*BuildLogReader, error) {
 	var r *BuildLogReader
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -1129,7 +1083,6 @@ func (s *CustomImageService) OpenBuildLogs(ctx context.Context, buildID string, 
 	return r, nil
 }
 
-// Read 返回 afterSeq 之后的至多 limit 个分块。
 func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (BuildLogPage, error) {
 	if limit <= 0 || limit > maxBuildLogPage {
 		limit = maxBuildLogPage

@@ -28,7 +28,6 @@ type TimeZoneDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-/** 个人时区优先于租户默认值；清除个人值后重新跟随租户或浏览器。 */
 export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
   const { t } = useTranslation(["shell", "common"]);
   const me = useMe();

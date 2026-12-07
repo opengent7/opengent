@@ -24,13 +24,10 @@ type CapabilityMenuProps = {
   tenant: string;
   kind: CapabilityKind;
   item: Item;
-  /** 条目自己的操作（上传版本、编辑、版本历史等），列在状态操作之前。 */
   actions: MenuAction[];
-  /** 拉黑只有租户管理员可以设置或解除。 */
   canBlock: boolean;
 };
 
-/** 条目的操作菜单：自定义操作 + 停用 / 启用、拉黑 / 解除、删除（需求文档 §10.2.17）。 */
 export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: CapabilityMenuProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const [confirm, setConfirm] = useState<"block" | "delete" | null>(null);

@@ -26,56 +26,45 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// ModelVirtualKeyService 管理模型网关虚拟 Key（P1，plan-model-gateway-plugins.md §5.3、§8）：成员与服务账号签发、轮换、
-// 吊销自己的 Key，租户管理员查看与吊销本租户的全部 Key。令牌只在签发与轮换的结果中出现一次，数据库只保存哈希；审计参数与
-// Key 事件都不含令牌与哈希。网关侧的认证见 ModelVirtualKeyAuthService。
+// 令牌仅在签发/轮换响应返回一次，库内只存哈希，审计与事件严禁含令牌或哈希。
 type ModelVirtualKeyService struct {
-	store Store
-	audit *audit.Recorder
-	clock clock.Clock
-	// publicURL 是 Gateway 上的实例外推理入口（model_gateway.public_url）；gatewayEnabled 是部署开关。两者都有时才能签发。
+	store          Store
+	audit          *audit.Recorder
+	clock          clock.Clock
 	publicURL      string
 	gatewayEnabled bool
 }
 
-// NewModelVirtualKeyService 创建 ModelVirtualKeyService。
 func NewModelVirtualKeyService(s Store, rec *audit.Recorder, c clock.Clock, gatewayEnabled bool, publicURL string) *ModelVirtualKeyService {
 	return &ModelVirtualKeyService{store: s, audit: rec, clock: c, gatewayEnabled: gatewayEnabled, publicURL: publicURL}
 }
 
-// ModelVirtualKeyPolicy 是签发策略与推理入口。
 type ModelVirtualKeyPolicy struct {
-	Enabled        bool
-	MaxTTLDays     int
-	DefaultTTLDays int
-	// MemberLimit 是每个成员在租户内同时有效的 Key 数上限；Issuers 是租户默认的签发人范围（项目可以覆盖，D-084 第 151 项）。
+	Enabled          bool
+	MaxTTLDays       int
+	DefaultTTLDays   int
 	MemberLimit      int
 	Issuers          string
 	GatewayAvailable bool
-	// Endpoints 为空表示部署没有开放推理入口。
-	Endpoints *ModelGatewayEndpoints
+	Endpoints        *ModelGatewayEndpoints
 }
 
-// ModelGatewayEndpoints 是推理入口下各协议的 Base URL。
 type ModelGatewayEndpoints struct {
 	Anthropic, Chat, Responses string
 }
 
-// ModelVirtualKeyPage 是一页虚拟 Key 与签发策略。
 type ModelVirtualKeyPage struct {
 	Items         []ModelVirtualKeyView
 	NextPageToken string
 	Policy        ModelVirtualKeyPolicy
 }
 
-// IssuedModelVirtualKey 是签发或轮换的结果；Token 只出现这一次。
 type IssuedModelVirtualKey struct {
 	ModelVirtualKeyView
 	Token     string
 	Endpoints *ModelGatewayEndpoints
 }
 
-// CreateModelVirtualKeyInput 是签发的参数。
 type CreateModelVirtualKeyInput struct {
 	ProjectID     string
 	Name          string
@@ -85,7 +74,6 @@ type CreateModelVirtualKeyInput struct {
 	ModelPatterns []string
 }
 
-// ModelVirtualKeyFilter 是租户管理员列表的筛选条件。
 type ModelVirtualKeyFilter struct {
 	ProjectID string
 	UserID    string
@@ -112,9 +100,7 @@ func (s *ModelVirtualKeyService) policyView(p domain.SecurityPolicy) ModelVirtua
 	}
 }
 
-// caller 校验调用者能管理自己的虚拟 Key：租户成员（含服务账号）；个人 API Token 默认不能签发、轮换或吊销（避免长期令牌派生
-// 模型凭据），平台设置 personal_tokens_manage_model_keys 开启后可以（D-084 第 150 项）；服务账号以自己的 API Key 调用即为
-// 项目机器人 Key（D-066）。
+// 个人 API Token 默认禁止写操作（防止长期令牌派生模型凭据），须平台开启 personal_tokens_manage_model_keys 才放行。
 func (s *ModelVirtualKeyService) caller(ctx context.Context, write bool) (string, string, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -151,7 +137,6 @@ func loadSecurityPolicy(ctx context.Context, q *sqlc.Queries, tenantID string) (
 	return policy, nil
 }
 
-// ListMine 返回调用者本人的虚拟 Key 与签发策略。
 func (s *ModelVirtualKeyService) ListMine(ctx context.Context, pageSize int, pageToken string) (*ModelVirtualKeyPage, error) {
 	tenantID, userID, err := s.caller(ctx, false)
 	if err != nil {
@@ -160,14 +145,12 @@ func (s *ModelVirtualKeyService) ListMine(ctx context.Context, pageSize int, pag
 	return s.list(ctx, tenantID, userID, ModelVirtualKeyFilter{UserID: userID}, pageSize, pageToken)
 }
 
-// ModelKeyModel 是经虚拟 Key 能使用的一个模型：客户端协议与路由组的对外模型名。
 type ModelKeyModel struct {
 	Protocol string
 	Slug     string
 	Name     string
 }
 
-// ListMineModels 返回调用者在项目中经虚拟 Key 能使用的模型（与实例经模型网关得到的列表相同规则，D-098）。调用者必须是项目成员。
 func (s *ModelVirtualKeyService) ListMineModels(ctx context.Context, projectID string) ([]ModelKeyModel, error) {
 	tenantID, userID, err := s.caller(ctx, false)
 	if err != nil {
@@ -199,7 +182,6 @@ func (s *ModelVirtualKeyService) ListMineModels(ctx context.Context, projectID s
 	return out, err
 }
 
-// ListTenant 返回本租户的全部虚拟 Key（租户管理员）。
 func (s *ModelVirtualKeyService) ListTenant(ctx context.Context, f ModelVirtualKeyFilter, pageSize int, pageToken string) (*ModelVirtualKeyPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -256,7 +238,6 @@ func getKeyView(ctx context.Context, q *sqlc.Queries, tenantID, id string, now t
 	return keyView(sqlc.ListModelVirtualKeysRow(r), now), nil
 }
 
-// requireIssuable 校验签发与轮换的共同前提：部署开放了推理入口、租户策略开启。
 func (s *ModelVirtualKeyService) requireIssuable(policy domain.SecurityPolicy) error {
 	if s.endpoints() == nil {
 		return errs.New(errs.CodeUnavailable, "the model gateway entry for model API keys is not enabled on this deployment")
@@ -268,11 +249,7 @@ func (s *ModelVirtualKeyService) requireIssuable(policy domain.SecurityPolicy) e
 	return nil
 }
 
-// lockIssuer 在签发 / 轮换的事务中锁定并校验签发方（FOR SHARE）：成员关系与账号启用、仍是项目成员、项目未归档；服务账号
-// 还要求自身启用且仍有 write scope。签发人范围（租户策略 tenantIssuers，项目可覆盖，D-084 第 151 项）为 project_admins 时
-// 只有项目管理员与租户管理员可以（PERMISSION_DENIED，details.reason=project_admins_only），服务账号不受此限制。锁与成员停用、移出项目、项目归档、修改服务账号的写入串行：它们在写入之后才执行吊销，
-// 因此要么本次签发看到它们的结果而失败，要么它们的吊销看到本次签发的 Key（不会留下漏网的 Key）。不在项目中与项目不存在
-// 相同（NOT_FOUND）。
+// FOR SHARE 锁与停用/移出/归档串行，确保不留漏网 Key；服务账号不受 project_admins 限制，非成员 404。
 func lockIssuer(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userID, tenantIssuers string) error {
 	row, err := q.LockModelKeyIssuer(ctx, sqlc.LockModelKeyIssuerParams{TenantID: tenantID, ProjectID: projectID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -321,7 +298,6 @@ func (s *ModelVirtualKeyService) event(ctx context.Context, q *sqlc.Queries, ten
 	})
 }
 
-// checkModelVirtualKeyQuota 在持有成员配额事务锁时检查新增有效 Key 的名额。
 func checkModelVirtualKeyQuota(ctx context.Context, q *sqlc.Queries, tenantID, userID string, now time.Time, limit int) error {
 	n, err := q.CountActiveModelVirtualKeys(ctx, sqlc.CountActiveModelVirtualKeysParams{TenantID: tenantID, UserID: userID, Now: ts(now)})
 	if err != nil {
@@ -334,7 +310,6 @@ func checkModelVirtualKeyQuota(ctx context.Context, q *sqlc.Queries, tenantID, u
 	return nil
 }
 
-// CreateMine 为调用者本人签发虚拟 Key。
 func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelVirtualKeyInput) (*IssuedModelVirtualKey, error) {
 	tenantID, userID, err := s.caller(ctx, true)
 	if err != nil {
@@ -431,7 +406,6 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 	return out, nil
 }
 
-// RotateMine 为调用者本人的 Key 换新 secret（旧令牌在提交后立即失效）。
 func (s *ModelVirtualKeyService) RotateMine(ctx context.Context, keyID string, ttlDays *int) (*IssuedModelVirtualKey, error) {
 	tenantID, userID, err := s.caller(ctx, true)
 	if err != nil {
@@ -505,7 +479,6 @@ func (s *ModelVirtualKeyService) RotateMine(ctx context.Context, keyID string, t
 	return out, nil
 }
 
-// RevokeMine 吊销调用者本人的 Key（幂等）。
 func (s *ModelVirtualKeyService) RevokeMine(ctx context.Context, keyID string) (ModelVirtualKeyView, error) {
 	tenantID, userID, err := s.caller(ctx, true)
 	if err != nil {
@@ -514,7 +487,6 @@ func (s *ModelVirtualKeyService) RevokeMine(ctx context.Context, keyID string) (
 	return s.revoke(ctx, tenantID, userID, keyID, true, domain.VirtualKeyRevokedByOwner, "revokeMyModelKey")
 }
 
-// RevokeTenant 吊销本租户的任一 Key（租户管理员，幂等）。
 func (s *ModelVirtualKeyService) RevokeTenant(ctx context.Context, keyID string) (ModelVirtualKeyView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -566,8 +538,6 @@ func (s *ModelVirtualKeyService) revoke(ctx context.Context, tenantID, userID, k
 	return out, nil
 }
 
-// RevokeModelVirtualKeysFor 在调用方的事务中吊销某成员（userID）、某项目（projectID）或某项目中某成员的全部有效 Key，并为每个
-// Key 写吊销事件；返回吊销的数量。成员停用、移出项目与项目归档时调用（plan §5.3）。
 func RevokeModelVirtualKeysFor(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userID, reason, actorID string) (int, error) {
 	revoked, err := q.RevokeModelVirtualKeysFor(ctx, sqlc.RevokeModelVirtualKeysForParams{
 		TenantID: tenantID, ProjectID: optText(projectID), UserID: optText(userID), Reason: text(reason), RevokedBy: optText(actorID),
@@ -586,38 +556,31 @@ func RevokeModelVirtualKeysFor(ctx context.Context, q *sqlc.Queries, tenantID, p
 	return len(revoked), nil
 }
 
-// ModelVirtualKeyAuthService 是 Gateway 上虚拟 Key 的认证（plan §5.3 的两段鉴权，实现 gateway.VirtualKeyAuthenticator）。
 type ModelVirtualKeyAuthService struct {
-	store  Store
-	clock  clock.Clock
-	logger *slog.Logger
-	// audit 写推理请求的审计（平台设置 audit_virtual_key_requests，D-084 第 152 项）；为 nil 时不写。
-	audit *audit.Recorder
-	// touchEvery 是 last_used_at 的最小更新间隔。
+	store      Store
+	clock      clock.Clock
+	logger     *slog.Logger
+	audit      *audit.Recorder
 	touchEvery time.Duration
 
 	mu sync.Mutex
-	// denied 限制拒绝事件与日志的写入频率（Key + 原因 → 上次写入时间），避免持有 Key ID 的一方刷写事件表与日志。
+	// 限制拒绝事件/日志写入频率（Key+原因），防刷写事件表。
 	denied map[string]time.Time
-	// unknown 是最近定位不到的 Key ID（→ 到期时间）：短时间内重复的未知 ID 不再查库。只缓存"不存在"，从不缓存认证成功，
-	// 因此不影响吊销与删除的生效时机；新签发的 Key ID 是新生成的 ULID，不会出现在这里。
+	// 仅负缓存未知 Key ID（绝不缓存成功认证，不影响即时吊销；新签发为新 ULID 不会命中）。
 	unknown map[string]time.Time
 }
 
-// unknownKeyTTL 是未知 Key ID 的负缓存时长；maxUnknownKeys 是负缓存的条目上限（满了整体清空）。
 const (
 	unknownKeyTTL  = 30 * time.Second
 	maxUnknownKeys = 10_000
 )
 
-// NewModelVirtualKeyAuthService 创建 ModelVirtualKeyAuthService。
 func NewModelVirtualKeyAuthService(s Store, c clock.Clock, logger *slog.Logger) *ModelVirtualKeyAuthService {
 	return &ModelVirtualKeyAuthService{
 		store: s, clock: c, logger: logger, touchEvery: time.Minute, denied: map[string]time.Time{}, unknown: map[string]time.Time{},
 	}
 }
 
-// WithAudit 设置审计记录器：平台设置 audit_virtual_key_requests 开启时，每个认证成功的推理请求写一条审计。
 func (s *ModelVirtualKeyAuthService) WithAudit(rec *audit.Recorder) *ModelVirtualKeyAuthService {
 	s.audit = rec
 	return s
@@ -625,18 +588,10 @@ func (s *ModelVirtualKeyAuthService) WithAudit(rec *audit.Recorder) *ModelVirtua
 
 var _ gateway.VirtualKeyAuthenticator = (*ModelVirtualKeyAuthService)(nil)
 
-// denyEventEvery 是同一 Key 同一拒绝原因写入事件的最小间隔。
 const denyEventEvery = time.Minute
 
-// AuthenticateVirtualKey 实现 gateway.VirtualKeyAuthenticator：
-//
-//  1. 校验格式与长度后，在一次平台作用域的短事务中只按 Key ID 等值定位租户（LocateModelVirtualKey：只读 id 与 tenant_id，
-//     不读哈希与其他资源）。事务结束即结束平台作用域；定位命中不代表认证成功。
-//  2. 以定位到的租户进入新的租户作用域事务，按 tenant_id + id 重读 Key 与全部状态，恒定时间比较完整令牌的哈希，再检查
-//     过期、吊销、策略、租户 / 项目 / 成员状态、项目成员关系与绑定实例。定位与重读之间被吊销或删除时由重读拒绝。
-//
-// 凭据与授权校验失败统一返回 ErrVirtualKeyDenied；数据库或审计失败保留错误链，由 Gateway 返回服务不可用。
-// 能归属到租户的状态校验拒绝写一条 deny 事件（节流），未知 Key 只记 Debug 日志。
+// 两段式 RLS 鉴权：先平台作用域仅按 Key ID 定位 tenant_id，再切租户作用域恒定时间比对哈希并核验全状态。
+// 鉴权失败统一返回 ErrVirtualKeyDenied；DB 或审计错误原样返回触发 503。
 func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context, token string) (gateway.ModelCaller, error) {
 	keyID, ok := auth.ParseVirtualKeyToken(token)
 	if !ok {
@@ -662,7 +617,6 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 	return s.verify(ctx, loc.TenantID, keyID, token)
 }
 
-// verify 是鉴权第二段：只在 tenantID 的作用域内读取与校验。
 func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID, token string) (gateway.ModelCaller, error) {
 	var (
 		row      sqlc.GetModelVirtualKeyAuthRow
@@ -679,7 +633,6 @@ func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// revoked by deletion between locate and verify
 		s.logger.DebugContext(ctx, "model virtual key denied", "tenant_id", tenantID, "virtual_key_id", keyID, "reason", domain.VirtualKeyDenyMalformedOrAbsent)
 		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
 	}
@@ -718,8 +671,7 @@ func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID
 	}, nil
 }
 
-// auditRequest 为一个认证成功的虚拟 Key 推理请求写审计 modelVirtualKeyRequest（D-084 第 152 项）：主体是 Key 的成员或服务账号，
-// 资源是 Key，参数只有项目与绑定实例——不含令牌、哈希、请求正文与模型名。写不进去时返回错误（请求以 503 结束）。
+// 审计仅含项目与绑定实例（不含令牌、哈希、正文与模型名）；写入失败返回错误以拒绝服务。
 func (s *ModelVirtualKeyAuthService) auditRequest(ctx context.Context, row sqlc.GetModelVirtualKeyAuthRow) error {
 	actor := audit.ActorUser
 	if ids.IsServiceAccount(row.UserID) {
@@ -740,7 +692,6 @@ func (s *ModelVirtualKeyAuthService) auditRequest(ctx context.Context, row sqlc.
 	return nil
 }
 
-// knownAbsent 报告 keyID 是否在未知 Key 的负缓存中（未到期）。
 func (s *ModelVirtualKeyAuthService) knownAbsent(keyID string) bool {
 	now := s.clock.Now()
 	s.mu.Lock()
@@ -762,7 +713,6 @@ func (s *ModelVirtualKeyAuthService) rememberAbsent(keyID string) {
 	s.unknown[keyID] = s.clock.Now().Add(unknownKeyTTL)
 }
 
-// recordDeny 写一条 deny 事件并记 Info 日志（同一 Key 同一原因每分钟最多一次）。日志与事件不含令牌与哈希。
 func (s *ModelVirtualKeyAuthService) recordDeny(ctx context.Context, tenantID, keyID, reason string) {
 	now := s.clock.Now()
 	k := keyID + "|" + reason
@@ -790,7 +740,6 @@ func (s *ModelVirtualKeyAuthService) recordDeny(ctx context.Context, tenantID, k
 	}
 }
 
-// TouchVirtualKey 实现 gateway.VirtualKeyAuthenticator：在租户作用域内更新最近使用时间（数据库侧同样按间隔节流）。
 func (s *ModelVirtualKeyAuthService) TouchVirtualKey(ctx context.Context, tenantID, keyID string, at time.Time) error {
 	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		return q.TouchModelVirtualKey(ctx, sqlc.TouchModelVirtualKeyParams{

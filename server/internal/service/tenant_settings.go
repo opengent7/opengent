@@ -21,38 +21,24 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SecurityPolicyOptions 是安全策略中可以省略（保持当前值）的项。
 type SecurityPolicyOptions struct {
-	AllowMCP, InstanceGateway, AllowModelVirtualKeys *bool
-	ModelVirtualKeyMaxTTLDays                        *int
-	// Switches 是实例与 Runtime 的可选行为（产品负责人 2026-10-24），nil 的项保持当前值。
-	Switches RuntimeSwitchOptions
-	// SandboxUpgradeApply 是沙箱目标上 :upgrade 的生效方式（D-084，第 145 项），nil 保持当前值。
-	SandboxUpgradeApply *string
-	// ModelKeyIssuers 与 ModelKeyMemberLimit 是模型 API Key 的签发人范围与每人上限（D-084 第 151 项），nil 保持当前值。
-	ModelKeyIssuers     *string
-	ModelKeyMemberLimit *int
-	// ModelKeyProjectAdminsLoosen 允许项目管理员放宽本项目的签发人范围（第 157 项），nil 保持当前值。
-	ModelKeyProjectAdminsLoosen *bool
-	// ContinuationModelMismatch 是 continuation 的模型名与绑定不同时的处理（reject / ignore，第 191 项），nil 保持当前值。
-	ContinuationModelMismatch *string
-	// ModelGatewayRestartChanges 是模型变更需要重启时的处理（on_next_start / warn / idle_restart，第 219、220、239 项），nil 保持当前值。
-	ModelGatewayRestartChanges *string
-	// HideTenantEgressRules 与 TargetsRequireProjectMembership 是可见范围的开关（第 197、198 项），nil 保持当前值。
+	AllowMCP, InstanceGateway, AllowModelVirtualKeys       *bool
+	ModelVirtualKeyMaxTTLDays                              *int
+	Switches                                               RuntimeSwitchOptions
+	SandboxUpgradeApply                                    *string
+	ModelKeyIssuers                                        *string
+	ModelKeyMemberLimit                                    *int
+	ModelKeyProjectAdminsLoosen                            *bool
+	ContinuationModelMismatch                              *string
+	ModelGatewayRestartChanges                             *string
 	HideTenantEgressRules, TargetsRequireProjectMembership *bool
-	// RecordBackendCost 允许记录外部后端上报的实际费用（第 202 项），nil 保持当前值。
-	RecordBackendCost *bool
-	// ModelGatewayLoopGuard 开启模型网关回复死循环检测（D-122），nil 保持当前值。
-	ModelGatewayLoopGuard *bool
-	// ModelGatewayStreamContinuation 开启模型网关跨协议流中断有界续写（D-122），nil 保持当前值。
-	ModelGatewayStreamContinuation *bool
-	// ModelGatewayPIIMasking 开启模型网关纯内存规则 PII 脱敏回填（D-122），nil 保持当前值。
-	ModelGatewayPIIMasking *bool
-	// ModelGatewayContentRouting 开启模型网关内容路由与决策模型（D-122），nil 保持当前值。
-	ModelGatewayContentRouting *bool
+	RecordBackendCost                                      *bool
+	ModelGatewayLoopGuard                                  *bool
+	ModelGatewayStreamContinuation                         *bool
+	ModelGatewayPIIMasking                                 *bool
+	ModelGatewayContentRouting                             *bool
 }
 
-// applyVisibilitySwitches 把设置了的可见范围开关覆盖到当前值上（第 197、198 项），参数写入审计。
 func (o SecurityPolicyOptions) applyVisibilitySwitches(cur domain.VisibilitySwitches, params map[string]any) domain.VisibilitySwitches {
 	out := cur
 	if o.HideTenantEgressRules != nil {
@@ -66,7 +52,6 @@ func (o SecurityPolicyOptions) applyVisibilitySwitches(cur domain.VisibilitySwit
 	return out
 }
 
-// applyModelKeySwitches 把设置了的签发人范围与每人上限覆盖到当前值上并校验，参数写入审计。
 func (o SecurityPolicyOptions) applyModelKeySwitches(cur domain.ModelKeySwitches, params map[string]any) (domain.ModelKeySwitches, error) {
 	out := cur
 	if o.ModelKeyIssuers != nil {
@@ -91,7 +76,6 @@ func (o SecurityPolicyOptions) applyModelKeySwitches(cur domain.ModelKeySwitches
 	return out, nil
 }
 
-// applyContinuationSwitches 把设置了的 continuation 开关覆盖到当前值上并校验（第 191 项），参数写入审计。
 func (o SecurityPolicyOptions) applyContinuationSwitches(cur domain.ModelContinuationSwitches, params map[string]any) (domain.ModelContinuationSwitches, error) {
 	out := cur
 	if o.ContinuationModelMismatch != nil {
@@ -105,7 +89,6 @@ func (o SecurityPolicyOptions) applyContinuationSwitches(cur domain.ModelContinu
 	return out, nil
 }
 
-// applyRestartSwitches 把设置了的模型变更重启开关覆盖到当前值上并校验（第 219、220、239 项），参数写入审计。
 func (o SecurityPolicyOptions) applyRestartSwitches(cur domain.ModelRestartSwitches, params map[string]any) (domain.ModelRestartSwitches, error) {
 	out := cur
 	if o.ModelGatewayRestartChanges != nil {
@@ -119,13 +102,11 @@ func (o SecurityPolicyOptions) applyRestartSwitches(cur domain.ModelRestartSwitc
 	return out, nil
 }
 
-// RuntimeSwitchOptions 是安全策略中实例与 Runtime 开关的可选项（domain.RuntimeSwitches），nil 表示保持当前值。
 type RuntimeSwitchOptions struct {
 	IDETerminalEnv, IDEExtensionMarketplace, IDEExtensionGalleryURL *string
 	RebuildSnapshotFallback, ModelGatewayUnroutedKeys               *string
 }
 
-// apply 把设置了的项覆盖到当前值上，校验合并后的结果并规范化市场地址；参数写入审计。
 func (o RuntimeSwitchOptions) apply(cur domain.RuntimeSwitches, params map[string]any) (domain.RuntimeSwitches, error) {
 	out := cur
 	for _, f := range []struct {
@@ -146,7 +127,7 @@ func (o RuntimeSwitchOptions) apply(cur domain.RuntimeSwitches, params map[strin
 		return cur, invalidArgument(domain.RuntimeSwitchField(err), err)
 	}
 	if out.IDEExtensionGalleryURL != "" {
-		out.IDEExtensionGalleryURL, _ = domain.NormalizeGalleryURL(out.IDEExtensionGalleryURL) // Validate 已校验
+		out.IDEExtensionGalleryURL, _ = domain.NormalizeGalleryURL(out.IDEExtensionGalleryURL)
 	}
 	params["ide_terminal_env"], params["ide_extension_marketplace"] = out.IDETerminalEnv, out.IDEExtensionMarketplace
 	params["ide_extension_gallery_url"], params["rebuild_snapshot_fallback"] = out.IDEExtensionGalleryURL, out.RebuildSnapshotFallback
@@ -154,7 +135,6 @@ func (o RuntimeSwitchOptions) apply(cur domain.RuntimeSwitches, params map[strin
 	return out, nil
 }
 
-// SetBranding 整体替换当前租户的品牌（租户管理员，需求文档 §6.8.5）。Logo 必须是本租户上传的素材。
 func (s *TenantService) SetBranding(ctx context.Context, b domain.Branding) (*TenantView, error) {
 	b, err := b.Normalize()
 	if err != nil {
@@ -174,10 +154,7 @@ func (s *TenantService) SetBranding(ctx context.Context, b domain.Branding) (*Te
 	})
 }
 
-// SetSecurityPolicy 替换当前租户的安全策略（租户管理员）。提高最低沙箱等级时，本租户不能存在低于该等级的实例规格。
-// BreakGlassApproval 为空时保持当前值；它变化时通知租户全体成员（站内信与邮件，需求文档 §7.3）。allowMCP 为 nil 时保持
-// 当前值（旧客户端不知道这一项）；它变化时同样通知全体成员（M6 M，D-073）。instanceGateway 为 nil 时同样保持当前值（M6 L）。
-// opt 中为 nil 的字段保持当前值（旧客户端不知道这些项）：模型网关虚拟 Key 的开关与有效期上限（P1）同样如此。
+// BreakGlassApproval 为空及指针字段为 nil 时保持当前值（兼容旧客户端）。
 func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, opt SecurityPolicyOptions) (*TenantView, error) {
 	allowMCP, instanceGateway := opt.AllowMCP, opt.InstanceGateway
 	if opt.ModelVirtualKeyMaxTTLDays != nil {
@@ -214,7 +191,6 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 	}
 	var mails []pendingNotice
 	v, err := s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error {
-		// 省略的开关保持当前值：加行锁后读取，并发修改不同开关时不互相覆盖（第 330 项）。
 		if err := q.LockTenantSettings(ctx, tenantID); err != nil {
 			return err
 		}
@@ -350,8 +326,6 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 	return v, nil
 }
 
-// notifyPolicy 在安全策略的某项变化时给租户全体有效成员写站内信（模板 key，通知类型 typ），返回提交后要发送的邮件。
-// extra 之外模板还能用 Tenant 与 URL。
 func (s *TenantService) notifyPolicy(ctx context.Context, q *sqlc.Queries, tenantID, key, typ string, extra map[string]any) ([]pendingNotice, error) {
 	if s.notifier == nil {
 		return nil, nil
@@ -387,7 +361,6 @@ func (s *TenantService) notifyPolicy(ctx context.Context, q *sqlc.Queries, tenan
 	return out, nil
 }
 
-// updateSettings 在租户管理员的作用域内执行 fn、写审计并返回修改后的租户。
 func (s *TenantService) updateSettings(ctx context.Context, action string, params map[string]any, fn func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -422,7 +395,6 @@ func brandingParams(b domain.Branding) map[string]any {
 	}
 }
 
-// BrandAsset 是品牌素材的元数据。
 type BrandAsset struct {
 	ID          string
 	ContentType string
@@ -431,7 +403,6 @@ type BrandAsset struct {
 	CreatedAt   time.Time
 }
 
-// CreateBrandAsset 为当前租户上传品牌图片（租户管理员）。
 func (s *TenantService) CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*BrandAsset, error) {
 	if err := validateBrandImage(contentType, data); err != nil {
 		return nil, invalidArgument("data", err)
@@ -472,15 +443,12 @@ func insertBrandAsset(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder,
 	return &BrandAsset{ID: row.ID, ContentType: row.ContentType, SizeBytes: row.SizeBytes, SHA256: row.Sha256, CreatedAt: row.CreatedAt.Time.UTC()}, nil
 }
 
-// BrandAssetService 公开读取品牌素材。
 type BrandAssetService struct {
 	store Store
 }
 
-// NewBrandAssetService 创建 BrandAssetService。
 func NewBrandAssetService(s Store) *BrandAssetService { return &BrandAssetService{store: s} }
 
-// Get 返回素材内容。素材公开（RLS 对读取不限制），不需要认证。
 func (s *BrandAssetService) Get(ctx context.Context, id string) (BrandAssetContent, error) {
 	a, err := s.store.Queries().GetBrandAsset(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {

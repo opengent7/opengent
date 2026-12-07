@@ -10,17 +10,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
-// ACP Agent 在实例内的状态（M6 A2，D-074），见 SyncResult.ACPAgents 与 GET /v1/status 的 acp_agents。
 const (
-	// ACPReady：已安装并写入 T3 设置。
-	ACPReady = "ready"
-	// ACPInstallFailed：安装失败（下载、校验或超时），本次没有写入 T3 设置。
+	ACPReady         = "ready"
 	ACPInstallFailed = "install_failed"
-	// ACPSkipped：已安装，但缺少对应的模型供应商或适配器，没有写入 T3 设置。
-	ACPSkipped = "skipped"
+	ACPSkipped       = "skipped"
 )
 
-// ACPAgentStatus 是一个 ACP Agent 最近一次下发的结果。Error 只含简短原因。
 type ACPAgentStatus struct {
 	Key     string `json:"key"`
 	Version string `json:"version"`
@@ -29,7 +24,6 @@ type ACPAgentStatus struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// binaryPlatform 是本机在 binary 制品中的平台名。
 func binaryPlatform() string {
 	switch runtime.GOARCH {
 	case "amd64":
@@ -40,8 +34,7 @@ func binaryPlatform() string {
 	return "linux-" + runtime.GOARCH
 }
 
-// acpInstallEnv 是安装 ACP Agent 时的代理设置：与 T3 进程相同（管理员在环境变量中设置的代理优先，其次是实例主动隧道的
-// 本地 CONNECT 入口）。节点型目标的实例经 DNS 指向出站代理，不需要代理变量。
+// 管理员代理优先，其次实例主动隧道本地 CONNECT；节点型目标经 DNS 引流不设代理变量。
 func (a *Agent) acpInstallEnv(env map[string]string) map[string]string {
 	out := map[string]string{}
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
@@ -56,8 +49,6 @@ func (a *Agent) acpInstallEnv(env map[string]string) map[string]string {
 	return out
 }
 
-// installACPAgents 经 og-init 安装下发的 ACP Agent，返回安装成功的 Agent 与每个 Agent 的状态。安装失败不返回错误：
-// 该 Agent 不写入 T3 设置，实例照常启动（plan-m6-p2.md 第八节第 3 条）。
 func (a *Agent) installACPAgents(ctx context.Context, agents []adapter.ACPAgent, env map[string]string) ([]adapter.ACPAgent, []ACPAgentStatus) {
 	if len(agents) == 0 {
 		return nil, nil
@@ -112,7 +103,6 @@ func (a *Agent) installACPAgents(ctx context.Context, agents []adapter.ACPAgent,
 	return installed, statuses
 }
 
-// acpInstallOf 把下发的制品转换为 og-init 的安装请求；binary 制品按本机平台选择。
 func acpInstallOf(ag adapter.ACPAgent) (oginit.ACPInstall, error) {
 	in := oginit.ACPInstall{Key: ag.Key, Version: ag.Version, Bin: ag.Wrapper}
 	switch p := ag.Package; {
@@ -133,7 +123,6 @@ func acpInstallOf(ag adapter.ACPAgent) (oginit.ACPInstall, error) {
 	return in, nil
 }
 
-// markACPConfigured 把已安装但没有写入 T3 设置的 Agent 标记为 skipped（原因见 Expand 的警告）。
 func markACPConfigured(statuses []ACPAgentStatus, configured []string) []ACPAgentStatus {
 	for i, s := range statuses {
 		if s.State == ACPReady && !slices.Contains(configured, s.Key) {

@@ -35,7 +35,6 @@ func TestParseBasic(t *testing.T) {
 	}
 }
 
-// 机器人凭据的密文绑定租户、目标与凭据 ID：换到其他租户或目标的记录上无法解密。
 func TestRegistryRobotPurpose(t *testing.T) {
 	box, err := secret.New(make([]byte, 32))
 	if err != nil {
@@ -64,7 +63,6 @@ func TestRegistryRobotPurpose(t *testing.T) {
 	}
 }
 
-// 仓库未启用时：token 接口 503，实例不带凭据，推送令牌不签发。
 func TestRegistryServiceDisabled(t *testing.T) {
 	s := NewRegistryService(nil, nil, nil, nil, RegistryConfig{Enabled: true}, nil, nil, nil)
 	if s.Enabled() {

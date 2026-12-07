@@ -1,13 +1,3 @@
-// Command ogctl 是 OpenGent 平台的命令行工具（M1a 任务 E2）。
-//
-//	ogctl login --email EMAIL                  从标准输入读取密码，打印 Access Token
-//	ogctl api METHOD PATH [JSON]               调用平台 API（令牌取自 OPENGENT_API_KEY，租户取自 OPENGENT_TENANT）
-//	ogctl e2e-m1a prepare --state FILE --runtime-image REF --mailpit URL   （超级管理员初始密码从标准输入读取）
-//	ogctl e2e-m1a verify --state FILE
-//	ogctl e2e-m1a accept --state FILE   （测试主机验收：真实 Runtime 镜像中的出站检查）
-//	ogctl e2e-m1a m2 --state FILE --exec k8s|docker   （M2 E1：出站负向、快照 / 重建往返、休眠唤醒）
-//
-// 平台地址取自 OPENGENT_BASE_URL（默认 http://localhost:8080，即 Gateway）。
 package main
 
 import (

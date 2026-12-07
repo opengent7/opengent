@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// SecretService 是密钥与实例绑定接口依赖的用例（G4）。
 type SecretService interface {
 	List(ctx context.Context, scope, projectID string) ([]service.SecretView, error)
 	Get(ctx context.Context, id string) (service.SecretView, error)
@@ -18,7 +17,6 @@ type SecretService interface {
 	SetBindings(ctx context.Context, instanceID string, secretIDs []string) ([]service.SecretBinding, error)
 }
 
-// ListSecrets 返回调用者可见的密钥元数据。
 func (a *API) ListSecrets(ctx context.Context, req gen.ListSecretsRequestObject) (gen.ListSecretsResponseObject, error) {
 	var scope string
 	if req.Params.Scope != nil {
@@ -35,7 +33,6 @@ func (a *API) ListSecrets(ctx context.Context, req gen.ListSecretsRequestObject)
 	return resp, nil
 }
 
-// CreateSecret 新建密钥。
 func (a *API) CreateSecret(ctx context.Context, req gen.CreateSecretRequestObject) (gen.CreateSecretResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -51,7 +48,6 @@ func (a *API) CreateSecret(ctx context.Context, req gen.CreateSecretRequestObjec
 	return gen.CreateSecret201JSONResponse(secretDTO(r)), nil
 }
 
-// GetSecret 返回密钥元数据。
 func (a *API) GetSecret(ctx context.Context, req gen.GetSecretRequestObject) (gen.GetSecretResponseObject, error) {
 	r, err := a.Secrets.Get(ctx, req.Secret)
 	if err != nil {
@@ -60,7 +56,6 @@ func (a *API) GetSecret(ctx context.Context, req gen.GetSecretRequestObject) (ge
 	return gen.GetSecret200JSONResponse(secretDTO(r)), nil
 }
 
-// UpdateSecret 修改或轮换密钥。
 func (a *API) UpdateSecret(ctx context.Context, req gen.UpdateSecretRequestObject) (gen.UpdateSecretResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -76,7 +71,6 @@ func (a *API) UpdateSecret(ctx context.Context, req gen.UpdateSecretRequestObjec
 	return gen.UpdateSecret200JSONResponse(secretDTO(r)), nil
 }
 
-// DeleteSecret 撤销密钥。
 func (a *API) DeleteSecret(ctx context.Context, req gen.DeleteSecretRequestObject) (gen.DeleteSecretResponseObject, error) {
 	if err := a.Secrets.Delete(ctx, req.Secret); err != nil {
 		return nil, err
@@ -84,7 +78,6 @@ func (a *API) DeleteSecret(ctx context.Context, req gen.DeleteSecretRequestObjec
 	return gen.DeleteSecret204Response{}, nil
 }
 
-// ListInstanceSecretBindings 返回实例绑定的密钥。
 func (a *API) ListInstanceSecretBindings(ctx context.Context, req gen.ListInstanceSecretBindingsRequestObject) (gen.ListInstanceSecretBindingsResponseObject, error) {
 	bs, err := a.Secrets.ListBindings(ctx, req.Instance)
 	if err != nil {
@@ -93,7 +86,6 @@ func (a *API) ListInstanceSecretBindings(ctx context.Context, req gen.ListInstan
 	return gen.ListInstanceSecretBindings200JSONResponse(bindingsDTO(bs)), nil
 }
 
-// SetInstanceSecretBindings 整体替换实例绑定的密钥。
 func (a *API) SetInstanceSecretBindings(ctx context.Context, req gen.SetInstanceSecretBindingsRequestObject) (gen.SetInstanceSecretBindingsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -125,7 +117,6 @@ func bindingsDTO(bs []service.SecretBinding) gen.InstanceSecretBindingList {
 	return out
 }
 
-// nonNil 让空列表序列化为 [] 而不是 null。
 func nonNil(s []string) []string {
 	if s == nil {
 		return []string{}

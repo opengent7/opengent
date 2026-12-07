@@ -15,27 +15,17 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// DefaultConnectAddr 是出站入口的 HTTP CONNECT 地址（显式使用代理的工具与 Runtime Agent 自身访问对象存储时使用）。
 const DefaultConnectAddr = "127.0.0.1:3128"
 
-// EgressEntryConfig 是实例主动隧道的出站入口（D-061）：实例内只做引流，连接一律经隧道交给持有会话的 Gateway，
-// 规则在那里执行。沙箱驱动把实例的 DNS 设为 DNSAddr，并只放行 Gateway。
 type EgressEntryConfig struct {
-	// DNSAddr 是回环上的 DNS（UDP 与 TCP），默认 127.0.0.53:53：所有 A 查询应答 TransparentIP，AAAA 返回空结果
-	// 以强制 IPv4（与节点型目标的 DNS 引流一致），其余类型返回空结果。
-	DNSAddr string
-	// TransparentIP 是 DNS 应答的地址，默认 127.0.0.2；在其上按 Ports 监听，按 SNI / Host 转发。
+	// 回环 DNS（默认 127.0.0.53:53）：A 应答 TransparentIP，AAAA/其余返空强制 IPv4。
+	DNSAddr       string
 	TransparentIP string
-	// Ports 把目标端口映射到监听端口（默认 80→80、443→443；测试中可映射到高位端口）。
-	Ports map[uint16]uint16
-	// ConnectAddr 是 HTTP CONNECT 入口，默认 127.0.0.1:3128（显式使用代理的工具与 Runtime Agent 自身）。
-	ConnectAddr string
-	// ConnectOnly 只运行 HTTP CONNECT 入口，不运行回环 DNS 与透明入口（M7-6，egress=platform：Agent 进程直连互联网，只有
-	// Runtime Agent 自身访问对象存储时仍经隧道）。
-	ConnectOnly bool
-	// Open 经隧道打开一条出站流（tunnel.Agent.OpenEgress）。
-	Open   func(ctx context.Context, mode string) (net.Conn, error)
-	Logger *slog.Logger
+	Ports         map[uint16]uint16
+	ConnectAddr   string
+	ConnectOnly   bool
+	Open          func(ctx context.Context, mode string) (net.Conn, error)
+	Logger        *slog.Logger
 }
 
 func (c *EgressEntryConfig) defaults() {
@@ -53,8 +43,7 @@ func (c *EgressEntryConfig) defaults() {
 	}
 }
 
-// RunEgressEntry 运行出站入口直到 ctx 结束。某个入口无法监听（例如沙箱不允许绑定低端口）时记录错误并继续运行
-// 其余入口；全部无法监听时返回错误。
+// 沙箱可能禁绑低端口：单个入口失败记日志继续，全部失败才返回错误。
 func RunEgressEntry(ctx context.Context, cfg EgressEntryConfig) error {
 	cfg.defaults()
 	answer, err := netip.ParseAddr(cfg.TransparentIP)
@@ -139,7 +128,6 @@ func RunEgressEntry(ctx context.Context, cfg EgressEntryConfig) error {
 	return nil
 }
 
-// forward 经隧道转发一条连接；隧道不可用时直接关闭（实例看到连接被重置，与被拒绝相同）。
 func (c *EgressEntryConfig) forward(ctx context.Context, conn net.Conn, mode string) {
 	defer func() { _ = conn.Close() }()
 	upstream, err := c.Open(ctx, mode)
@@ -219,7 +207,6 @@ func serveDNSStreams(ctx context.Context, l net.Listener, answer netip.Addr) {
 	}
 }
 
-// dnsAnswer 应答一个 DNS 查询：A 记录一律是出站入口的地址（是否放行由平台判定，被拒绝的连接在平台侧记录）。
 func dnsAnswer(req []byte, answer netip.Addr) ([]byte, error) {
 	var p dnsmessage.Parser
 	h, err := p.Start(req)

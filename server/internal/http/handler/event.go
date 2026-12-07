@@ -10,16 +10,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// EventService 是事件流接口依赖的用例。
 type EventService interface {
 	Open(ctx context.Context, scope, lastEventID string) (*service.EventStream, error)
 }
 
-// heartbeatInterval 是事件流空闲时发送心跳注释的间隔，防止中间代理断开空闲连接。
 const heartbeatInterval = 15 * time.Second
 
-// StreamEvents 以 SSE 推送实例事件。鉴权与续传位置的校验在打开时完成，错误按普通 JSON 错误返回；
-// 之后由后台 goroutine 写入管道，客户端断开时（写入失败或请求 ctx 结束）退出。
 func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObject) (gen.StreamEventsResponseObject, error) {
 	last := deref(req.Params.LastEventID)
 	if last == "" {
@@ -65,12 +61,11 @@ func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObjec
 	}, nil
 }
 
-// newStreamPipe 让请求取消也能解除阻塞的管道写入；仅在发送循环里检查 ctx 无法覆盖慢客户端。
-// 调用者必须在生产者退出时调用 closeStream，避免请求结束前一直保留取消回调。
+// 请求取消时关闭管道以解除慢客户端阻塞写入；生产者退出时须调用 closeStream 清理回调。
 func newStreamPipe(ctx context.Context) (reader *io.PipeReader, writer *io.PipeWriter, closeStream func()) {
 	reader, writer = io.Pipe()
 	closeWriter := func() {
-		_ = writer.Close() // io.PipeWriter.Close 总是返回 nil。
+		_ = writer.Close()
 	}
 	stop := context.AfterFunc(ctx, closeWriter)
 	return reader, writer, func() {

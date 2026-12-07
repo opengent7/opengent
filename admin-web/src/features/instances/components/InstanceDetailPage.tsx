@@ -40,10 +40,6 @@ import { formatRelative } from "~/lib/format";
 
 type InstanceDetailPageProps = { tenant: string; instanceId: string };
 
-/**
- * 实例详情（需求文档 §10.2.3）：生命周期操作按状态启用（含创建快照与重建）、钉住、保持唤醒、删除与撤销删除、
- * 快照列表、操作记录与事件时间线、Runtime 运行日志。管理员界面没有"进入实例"（§10.2.2.3）。
- */
 export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t, i18n } = useTranslation(["instances", "nav", "common"]);

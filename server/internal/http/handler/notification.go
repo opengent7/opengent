@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/gen"
 )
 
-// ListMyNotifications 返回当前用户的站内通知。
 func (a *API) ListMyNotifications(ctx context.Context, req gen.ListMyNotificationsRequestObject) (gen.ListMyNotificationsResponseObject, error) {
 	id, err := identity(ctx)
 	if err != nil {
@@ -29,7 +28,6 @@ func (a *API) ListMyNotifications(ctx context.Context, req gen.ListMyNotificatio
 	return resp, nil
 }
 
-// MarkNotificationRead 标记为已读。
 func (a *API) MarkNotificationRead(ctx context.Context, req gen.MarkNotificationReadRequestObject) (gen.MarkNotificationReadResponseObject, error) {
 	id, err := identity(ctx)
 	if err != nil {
@@ -41,7 +39,6 @@ func (a *API) MarkNotificationRead(ctx context.Context, req gen.MarkNotification
 	return gen.MarkNotificationRead204Response{}, nil
 }
 
-// MarkAllNotificationsRead 全部标记为已读。
 func (a *API) MarkAllNotificationsRead(ctx context.Context, _ gen.MarkAllNotificationsReadRequestObject) (gen.MarkAllNotificationsReadResponseObject, error) {
 	id, err := identity(ctx)
 	if err != nil {

@@ -1,16 +1,5 @@
 //go:build integration
 
-// 外部 Token / group / account 的跨租户负向测试（plan-model-gateway-plugins.md §10“多租户”）：租户 A 与租户 B 配置“看起来相同”的外部
-// 连接——同一个 CLIProxyAPI 后端地址、同一个推理 Key（外部 Token）与管理 Key、同一个 external_scope_ref、同一个后端分组
-// （backend_route_ref）、同一个模型 slug——各自的路由组、账户与虚拟 Key。覆盖：
-//
-//  1. 管理接口：租户 B 的管理员对 A 的连接、账户、目录条目、操作、路由组、发布版本与虚拟 Key 的每个接口都与不存在的 ID 一样 404，
-//     列表里没有 A 的对象，A 的对象没有被改动；
-//  2. 引用：B 的路由组成员 / 虚拟 Key 引用 A 的连接或路由组时与不存在的 ID 同一个错误；数据库外键也拒绝 B 的行引用 A 的连接与操作；
-//  3. 数据面的解析：以 B 的租户解密 A 的推理凭据、管理凭据、读取 A 的连接、托管轮换状态与托管对象，一律当作不存在；同名 slug 只解析到
-//     本租户的连接；
-//  4. 数据面：两个租户的虚拟 Key 调用同一 slug，各自只到本租户的连接（后端看到各自的 Key）；同一外部 Token 在 A 上的 403 冷却不影响 B；
-//     上游对两个租户返回同一个响应 ID 时 continuation 绑定按租户分开、继续时各自回到本租户的账户；尝试与账本只归属调用方租户。
 package test
 
 import (
@@ -45,12 +34,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// isoTenant 是一个租户中配置的对象。
 type isoTenant struct {
-	id, project string
-	token       string
-	h           opt
-	// cpaSame 用两个租户共用的推理 Key（同一外部 Token），cpaOwn 用本租户自己的推理 Key；两者指向同一个 CLIProxyAPI。
+	id, project                                         string
+	token                                               string
+	h                                                   opt
 	cpaSame, cpaOwn, native, nativeAcct, resp, respAcct string
 	entrySame                                           string
 	groupSame, groupOwn, groupResp, revResp             string
@@ -73,8 +60,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		groupRef   = "group-shared"
 		responseID = "resp_ISOSAME0001"
 	)
-	// the control plane has a Gateway client (connection tests and management reads reach the tenant check); nothing
-	// listens on its address
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +92,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		_, _ = rw.Write(fixture)
 	}))
 	defer nativeUp.Close()
-	// the OpenAI upstream answers every request with the same response ID, whichever tenant's account calls it
 	respUp := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var b struct {
@@ -123,7 +107,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 	}))
 	defer respUp.Close()
 
-	// 两个租户：外观相同的外部连接、自有账户、目录条目与路由组；A 由租户管理员配置，B 由超级管理员以 B 的租户头配置。
 	configure := func(tenantID, project, token string, h opt, ownKey, tag string) isoTenant {
 		t.Helper()
 		it := isoTenant{id: tenantID, project: project, token: token, h: h}
@@ -178,7 +161,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		it.groupSame, _ = group("iso-same", member(it.cpaSame, cpaModel, groupRef, "anthropic"), member(it.native, "claude-backend"))
 		it.groupOwn, _ = group("iso-own", member(it.cpaOwn, cpaModel, groupRef, "anthropic"))
 		it.groupResp, it.revResp = group("iso-resp", member(it.resp, "gpt-backend", "", "responses"))
-		// the management API refuses loopback addresses: point the connections at the local fakes
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			for _, id := range []string{it.cpaSame, it.cpaOwn} {
 				if _, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET inference_base_url = $3, management_base_url = $3
@@ -201,7 +183,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 	a := configure(w.tenantA, w.p1, w.adminA, tenantHeader(w.slugA), ownKeyA, "A")
 	b := configure(w.tenantB, w.pB, w.super, tenantHeader(w.slugB), ownKeyB, "B")
 
-	// virtual keys: one member of each tenant
 	for _, x := range []struct {
 		it            *isoTenant
 		admin, member string
@@ -214,7 +195,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		expect(t, r, http.StatusCreated, "")
 		x.it.vkID, x.it.vkToken = r.str("id"), r.str("token")
 	}
-	// an operation and a managed (adopted) key of tenant A's shared-Token connection
 	key, _ := secret.ParseMasterKey(vkMasterKey)
 	box, err := secret.New(key)
 	if err != nil {
@@ -237,7 +217,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. every management endpoint with tenant B's header on tenant A's objects answers like an unknown ID
 	missing := map[string]string{
 		a.cpaSame: ids.New(ids.ModelGatewayProvider), a.native: ids.New(ids.ModelGatewayProvider), a.nativeAcct: ids.New(ids.ModelGatewayAccount),
 		a.entrySame: ids.New(ids.ModelCatalogEntry), opA: ids.New(ids.Operation), a.groupResp: ids.New(ids.ModelRouteGroup),
@@ -285,7 +264,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		{http.MethodGet, p + "/models/" + a.entrySame, nil},
 		{http.MethodPatch, p + "/models/" + a.entrySame, map[string]any{"enabled": false}},
 		{http.MethodDelete, p + "/models/" + a.entrySame, nil},
-		// tenant A's catalog entry and account through tenant B's own connections
 		{http.MethodGet, "/model-gateway/providers/" + b.cpaSame + "/models/" + a.entrySame, nil},
 		{http.MethodGet, "/model-gateway/providers/" + b.native + "/accounts/" + a.nativeAcct, nil},
 		{http.MethodGet, "/model-gateway/providers/" + a.native + "/accounts", nil},
@@ -305,7 +283,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 	} {
 		sameAsUnknown(e.method, e.path, e.body)
 	}
-	// tenant B's lists hold none of tenant A's objects
 	aIDs := append(a.providers(), a.groupSame, a.groupOwn, a.groupResp, a.vkID, a.nativeAcct, a.entrySame, opA)
 	lists := []string{
 		"/model-gateway/providers", "/model-route-groups", "/model-gateway/virtual-keys",
@@ -321,7 +298,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 			}
 		}
 	}
-	// tenant A's objects are untouched
 	r := c.do(http.MethodGet, "/model-gateway/providers/"+a.cpaSame, nil, bearer(w.adminA), a.h)
 	expect(t, r, http.StatusOK, "")
 	if r.str("name") != "cpa-same" || r.str("status") != "active" {
@@ -334,7 +310,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		t.Fatalf("tenant A's route group changed: %v", r.body)
 	}
 
-	// 2. references: tenant B naming tenant A's connection (same model and group) or route group gets the unknown ID's error
 	invalidLike := func(token, path, method string, body func(id string) map[string]any, other, field string) {
 		t.Helper()
 		got := c.do(method, path, body(other), bearer(token), b.h)
@@ -361,13 +336,11 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 	invalidLike(w.memberB, "/me/model-keys", http.MethodPost, func(id string) map[string]any {
 		return map[string]any{"project_id": w.pB, "route_group_ids": []string{id}}
 	}, a.groupSame, "route_group_ids")
-	// tenant B's own draft and keys did not change
 	r = c.do(http.MethodGet, "/model-route-groups/"+b.groupOwn, nil, bearer(w.super), b.h)
 	expect(t, r, http.StatusOK, "")
 	if ms, _ := r.body["members"].([]any); len(ms) != 1 || ms[0].(map[string]any)["provider_id"] != b.cpaOwn {
 		t.Fatalf("tenant B's draft members %v", r.body)
 	}
-	// the database refuses tenant B's rows pointing at tenant A's connection or operation (composite foreign keys)
 	refused := func(sql string, args ...any) {
 		t.Helper()
 		err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantB}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -383,7 +356,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 	refused(`INSERT INTO model_gateway_managed_refs (id, tenant_id, provider_id, kind, seq, origin, status, operation_id)
 		VALUES ($1, $2, $3, 'backend_token', 1, 'issued', 'creating', $4)`, ids.New(ids.ModelGatewayManagedRef), w.tenantB, b.cpaSame, opA)
 
-	// 3. the data plane's resolvers under tenant B treat tenant A's IDs as unknown
 	if _, err := creds.ModelCredential(ctx, w.tenantB, a.cpaSame, ""); !errors.Is(err, gateway.ErrCredentialDenied) {
 		t.Fatalf("tenant A's inference Token under tenant B: %v", err)
 	}
@@ -402,7 +374,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 	if _, err := creds.KeyRotationState(ctx, w.tenantB, a.cpaSame); !errors.Is(err, gateway.ErrRotationConflict) {
 		t.Fatalf("tenant A's rotation state under tenant B: %v", err)
 	}
-	// tenant B's connection with the same Token, host and scope ref has no managed refs of its own
 	st, err := creds.KeyRotationState(ctx, w.tenantB, b.cpaSame)
 	if err != nil || len(st.Refs) != 0 {
 		t.Fatalf("tenant B's rotation state %+v: %v", st, err)
@@ -422,7 +393,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 	if err != nil || len(st.Refs) != 1 || st.Refs[0].ID != refA.ID || st.Refs[0].Status != domain.ManagedRefActive || st.Refs[0].KeyHash != keyHash {
 		t.Fatalf("tenant A's managed ref changed: %+v %v", st, err)
 	}
-	// the same slug resolves to the caller tenant's connections only
 	for _, x := range []isoTenant{a, b} {
 		rt, err := creds.ResolveModelRoute(ctx, gateway.Upstream{TenantID: x.id, ProjectID: x.project}, "iso-same")
 		if err != nil || rt.RouteGroupID != x.groupSame || len(rt.Members) != 2 {
@@ -440,7 +410,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		t.Fatalf("tenant A's binding under tenant B: %v", err)
 	}
 
-	// 4. the data plane through the virtual-key entry (one Gateway, both tenants)
 	ca, _, _, err := pki.GenerateCA("Test CA", clock.Real{})
 	if err != nil {
 		t.Fatal(err)
@@ -498,28 +467,25 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		defer mu.Unlock()
 		return slices.Clone(nativeSeen)
 	}
-	// 4a. the same slug on the same backend host: each tenant's virtual key reaches its own connection's Token
 	call(b, "/m/anthropic/v1/messages", messages("iso-own"), "message_stop")
 	call(a, "/m/anthropic/v1/messages", messages("iso-own"), "message_stop")
 	if got := cpaKeys(0); !slices.Equal(got, []string{ownKeyB, ownKeyA}) {
 		t.Fatalf("CLIProxyAPI saw keys %v", got)
 	}
-	// 4b. the same external Token in both tenants: tenant A's 403 rests tenant A's connection only
 	seen := len(cpa.Requests())
 	call(a, "/m/anthropic/v1/messages", messages("iso-same"), "message_stop")
 	call(b, "/m/anthropic/v1/messages", messages("iso-same"), "message_stop")
 	cpa.Fail(cpaModel, cliproxyapitest.Failure{Status: http.StatusForbidden, Body: `{"error":"SECRET_FORBIDDEN"}`})
-	call(a, "/m/anthropic/v1/messages", messages("iso-same"), "message_stop") // 403, then tenant A's own account
+	call(a, "/m/anthropic/v1/messages", messages("iso-same"), "message_stop")
 	cpa.Recover()
-	call(b, "/m/anthropic/v1/messages", messages("iso-same"), "message_stop") // tenant B's connection is not resting
-	call(a, "/m/anthropic/v1/messages", messages("iso-same"), "message_stop") // tenant A's connection is: its own account first
+	call(b, "/m/anthropic/v1/messages", messages("iso-same"), "message_stop")
+	call(a, "/m/anthropic/v1/messages", messages("iso-same"), "message_stop")
 	if got := cpaKeys(seen); !slices.Equal(got, []string{sharedKey, sharedKey, sharedKey, sharedKey}) {
 		t.Fatalf("CLIProxyAPI saw %v", got)
 	}
 	if got := natives(); !slices.Equal(got, []string{"sk-ant-ISO-SECRET-NATIVE-A", "sk-ant-ISO-SECRET-NATIVE-A"}) {
 		t.Fatalf("native upstream saw %v", got)
 	}
-	// 4c. the upstream returns the same response ID to both tenants: one binding per tenant, each continued on its own account
 	const stored = `{"model":"iso-resp","input":"SECRET_PROMPT"}`
 	const next = `{"model":"iso-resp","previous_response_id":"` + responseID + `","input":"SECRET_PROMPT again"}`
 	call(a, "/m/responses/v1/responses", stored, responseID)
@@ -547,12 +513,10 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// the continuations' replies carry the same ID again: already bound in each tenant, not rebound across
 	if want := []string{w.tenantA + "|" + a.resp + "|" + a.respAcct + "|" + a.vkID, w.tenantB + "|" + b.resp + "|" + b.respAcct + "|" + b.vkID}; !slices.Equal(bindings, want) {
 		t.Fatalf("bindings %v, want %v", bindings, want)
 	}
 
-	// 4d. attempts and ledger events belong to the caller's tenant only
 	type attribution struct{ attempts, events map[string]string }
 	var attr attribution
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {

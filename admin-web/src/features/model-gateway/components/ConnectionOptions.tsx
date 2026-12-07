@@ -23,7 +23,6 @@ type OptionsBody = {
   rotation_delete_original_key?: boolean;
 };
 
-/** 保存外部连接管理通道的一项选项（第 179、180、182 项）：立即生效，写审计；只失效连接本身与列表。 */
 function useConnectionOptions(tenant: string, provider: GatewayProvider) {
   const { t } = useTranslation("modelGateway");
   const qc = useQueryClient();
@@ -38,10 +37,6 @@ function useConnectionOptions(tenant: string, provider: GatewayProvider) {
   });
 }
 
-/**
- * New API 连接的对账选项（第 179、180 项）：按后端报告的 QuotaPerUnit 换算额度点数后比较费用（默认关），以及对账读取的后端记录范围
- * （默认整个后端用户）。其他后端不显示（服务端也只接受 New API）。
- */
 export function ReconcileOptions({ tenant, provider }: ConnectionOptionsProps) {
   const { t } = useTranslation("modelGateway");
   const save = useConnectionOptions(tenant, provider);
@@ -88,9 +83,6 @@ export function ReconcileOptions({ tenant, provider }: ConnectionOptionsProps) {
   );
 }
 
-/**
- * 第一次托管轮换后是否删除管理员原有的推理 Key（第 182 项，默认删除）。关闭时原 Key 留在后端照常可用，之后只删除 OpenGent 新建的 Key。
- */
 export function RotationOriginalKeyOption({ tenant, provider }: ConnectionOptionsProps) {
   const { t } = useTranslation("modelGateway");
   const save = useConnectionOptions(tenant, provider);

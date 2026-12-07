@@ -18,15 +18,10 @@ type LifecycleFormProps = {
   idPrefix: string;
   value: LifecycleSettings;
   onChange: (settings: LifecycleSettings, valid: boolean) => void;
-  /** 只显示这些字段（项目管理员）；默认全部。 */
   fields?: LifecycleField[];
-  /** 未设置时显示的继承值（上一层的生效值）。 */
   inherited?: Partial<Record<LifecycleField, unknown>>;
 };
 
-/**
- * 一层生命周期策略的编辑（需求文档 §10.2.7）：每个字段可以"继承上一层"或在本层设置；未设置的字段不写入。
- */
 export function LifecycleForm({
   idPrefix,
   value,

@@ -16,17 +16,14 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// Roots 是快照包含的目录：名称（归档中的顶层目录，例如 home、workspace）→ 实例内的绝对路径。
 type Roots map[string]string
 
-// ErrUnsafeEntry 表示归档项越出所在目录或类型不受支持（解包时拒绝）。
 var ErrUnsafeEntry = errors.New("snapshot: archive entry escapes its root or has an unsupported type")
 
-// maxDecoderWindow 限制 zstd 解码的窗口大小，避免恶意数据耗尽内存。
+// 限制 zstd 解码窗口，防恶意数据 OOM。
 const maxDecoderWindow = 64 << 20
 
-// Pack 把各目录打包为 tar 并以 zstd 压缩写入 w。只包含目录、普通文件与符号链接（符号链接不跟随）；套接字、设备与命名
-// 管道跳过。保留权限位与修改时间，不保留属主（恢复时一律归实例的 agent 用户）。
+// 仅打包目录/普通文件/符号链接（不跟随），跳过 socket/设备/FIFO；不保留属主（恢复归 agent）。
 func Pack(w io.Writer, roots Roots) error {
 	zw, err := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedDefault))
 	if err != nil {
@@ -38,8 +35,7 @@ func Pack(w io.Writer, roots Roots) error {
 	return zw.Close()
 }
 
-// PackTar 与 Pack 相同但不压缩（格式 v2：按内容切块后逐块压缩，整体压缩会让一处改动影响之后的全部字节，无法去重）。
-// 条目按路径排序，同样的内容得到同样的流。
+// 未压缩确定性 tar（按路径排序），供 v2 按内容切块后逐块压缩去重。
 func PackTar(w io.Writer, roots Roots) error {
 	return packTar(w, roots, nil)
 }
@@ -59,18 +55,13 @@ func packTar(w io.Writer, roots Roots, onEntry func(path string)) error {
 	return tw.Close()
 }
 
-// WriterTempPrefix 是 og-init 写入家目录文件时临时文件名的前缀（先写临时文件再改名，oginit.writeAtomicFile）。
-// 打包时只有这类条目允许在遍历后消失。
+// og-init 原子写临时文件前缀（oginit.writeAtomicFile），打包时仅此类文件允许遍历后消失。
 const WriterTempPrefix = ".og-tmp-"
 
-// vanished 报告 p 是在遍历后被改名或删除的写入临时文件（目录项类型为普通文件且名称带 WriterTempPrefix）：只有它可以
-// 跳过；同名前缀的目录或符号链接、其他条目消失（例如整个目录被移走）以及读取目录失败仍然失败。
 func vanished(p string, d fs.DirEntry, err error) bool {
 	return d != nil && d.Type().IsRegular() && errors.Is(err, fs.ErrNotExist) && strings.HasPrefix(filepath.Base(p), WriterTempPrefix)
 }
 
-// packRoot 打包一个根目录。遍历到之后、读取之前消失的写入临时文件跳过：停止 T3 后迟到的环境 ID 写入会创建再改名
-// .og-tmp-* 临时文件，内容每次相同，跳过不影响快照。
 func packRoot(tw *tar.Writer, name, dir string, onEntry func(path string)) error {
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
 		if onEntry != nil {
@@ -99,9 +90,9 @@ func packRoot(tw *tar.Writer, name, dir string, onEntry func(path string)) error
 				return err
 			}
 		default:
-			return nil // 套接字、设备、命名管道
+			return nil
 		}
-		// 普通文件先打开再写头：打开前消失时跳过，不留下没有内容的头。
+		// 先打开再写头，避免文件消失后留下空头。
 		var f *os.File
 		if info.Mode().IsRegular() {
 			if f, err = os.Open(p); vanished(p, d, err) { //nolint:gosec // 路径来自遍历快照目录
@@ -127,7 +118,7 @@ func packRoot(tw *tar.Writer, name, dir string, onEntry func(path string)) error
 		if f == nil {
 			return nil
 		}
-		// 只写入头中声明的长度：文件在打包期间被截断或追加时不破坏归档（实例在打包前已停止服务，这只是防御）。
+		// 按头长度复制，防文件并发变更破坏 tar 边界。
 		if _, err := io.CopyN(tw, f, hdr.Size); err != nil {
 			return fmt.Errorf("%s: %w", entry, err)
 		}
@@ -135,8 +126,7 @@ func packRoot(tw *tar.Writer, name, dir string, onEntry func(path string)) error
 	})
 }
 
-// Unpack validates and stages the complete archive before replacing persistent data.
-// Staging uses the destination volumes; insufficient space leaves existing data intact.
+// 在目标卷暂存并完整校验后再替换持久数据；空间不足时保留原数据。
 func Unpack(r io.Reader, roots Roots) error {
 	input := &restoreSource{Reader: r}
 	zr, err := zstd.NewReader(input, zstd.WithDecoderMaxWindow(maxDecoderWindow), zstd.WithDecoderConcurrency(1))
@@ -145,16 +135,13 @@ func Unpack(r io.Reader, roots Roots) error {
 	}
 	defer zr.Close()
 	return restoreArchive(zr, roots, func() error {
-		// A decoder can stop at its frame boundary before observing the framing or
-		// authentication result of its source. Verify that source independently.
+		// 解码器可能在帧尾即停而不触发上游认证校验，须独立消费完源流。
 		_, err := io.Copy(io.Discard, input)
 		return err
 	})
 }
 
-// UnpackTar restores an uncompressed archive, replacing rather than merging existing data.
-// Publication across volumes is not atomic: an interrupted publication must be retried
-// from the same protected snapshot before the instance is made available.
+// 跨卷发布非原子：中断后须从同一受保护快照重试，完成前不可开放实例。
 func UnpackTar(r io.Reader, roots Roots) error {
 	return restoreArchive(r, roots, nil)
 }
@@ -194,8 +181,7 @@ func restoreArchive(r io.Reader, roots Roots, verifySource func() error) error {
 		destinations[name] = d
 		stage, err := os.MkdirTemp(dir, ".opengent-restore-")
 		if errors.Is(err, fs.ErrPermission) {
-			// A previous snapshot may have made an agent-owned root read-only.
-			// Restore its permissions on failure; root-owned writable mounts need no chmod.
+			// 旧快照可能使 agent 根目录只读，失败时须恢复权限（root 可写挂载无需 chmod）。
 			if err = root.Chmod(".", info.Mode()|0o700); err != nil {
 				return err
 			}
@@ -212,8 +198,7 @@ func restoreArchive(r io.Reader, roots Roots, verifySource func() error) error {
 	if err := unpackTar(r, staged); err != nil {
 		return err
 	}
-	// Read past tar's end marker: the encrypted/compressed upstream may only report
-	// truncation or failed authentication when its final frame has been consumed.
+	// 读完 tar 尾后剩余字节，确保上游加密/压缩流完成末尾认证与截断校验。
 	if _, err := io.Copy(io.Discard, r); err != nil {
 		return fmt.Errorf("finish snapshot stream: %w", err)
 	}
@@ -225,7 +210,7 @@ func restoreArchive(r io.Reader, roots Roots, verifySource func() error) error {
 	sort.Strings(names)
 	for _, name := range names {
 		d := destinations[name]
-		// Persist the staging directory's parent entry before removing original data.
+		// 删除原数据前先持久化暂存目录的父目录项。
 		if err := syncRestoreDirectory(d.root, "."); err != nil {
 			return err
 		}
@@ -233,7 +218,7 @@ func restoreArchive(r io.Reader, roots Roots, verifySource func() error) error {
 		if err != nil {
 			return err
 		}
-		// The staged root can itself be read-only according to the archive.
+		// 归档内暂存根目录本身可能只读。
 		if err := d.root.Chmod(d.stage, info.Mode()|0o700); err != nil {
 			return err
 		}
@@ -263,7 +248,7 @@ func restoreArchive(r io.Reader, roots Roots, verifySource func() error) error {
 				}
 				mode = info.Mode()
 				mtime = info.ModTime()
-				// Some hosts require the directory itself to be writable for rename.
+				// 部分宿主机要求目录自身可写才允许 rename。
 				if err := d.root.Chmod(from, mode|0o700); err != nil {
 					return err
 				}
@@ -277,8 +262,7 @@ func restoreArchive(r io.Reader, roots Roots, verifySource func() error) error {
 				}
 			}
 		}
-		// Rename changes both directories. Persist the source before removing it,
-		// then persist the destination below before reporting a successful restore.
+		// rename 同时修改源/目标目录，须先持久化源目录再删除，最后持久化目标目录。
 		if err := syncRestoreDirectory(d.root, d.stage); err != nil {
 			return err
 		}
@@ -294,7 +278,7 @@ func restoreArchive(r io.Reader, roots Roots, verifySource func() error) error {
 	return nil
 }
 
-// syncAndCloseRestore preserves either failure: reporting success releases the recovery pin.
+// 保留 sync 与 close 任一错误：误报成功会提前释放恢复保护。
 func syncAndCloseRestore(f *os.File) error {
 	return errors.Join(f.Sync(), f.Close())
 }
@@ -308,8 +292,7 @@ func syncRestoreDirectory(root *os.Root, name string) error {
 }
 
 func finishRestoreDirectory(root *os.Root, name string, mode fs.FileMode, mtime time.Time) error {
-	// Open before chmod: the archived mode may deny subsequent reads. These paths
-	// are directory entries, never archived symlinks; os.Root also prevents escape.
+	// 先 Open 再 chmod（归档权限可能禁读）；条目均为真实目录非链接且受 os.Root 约束。
 	f, err := root.Open(name)
 	if err != nil {
 		return err
@@ -332,7 +315,6 @@ func restoreEntries(root *os.Root, name string) ([]fs.DirEntry, error) {
 	return f.ReadDir(-1)
 }
 
-// removeRestoreEntry never follows symlinks and handles read-only archived directories.
 func removeRestoreEntry(root *os.Root, name string) error {
 	info, err := root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -363,13 +345,12 @@ type archiveReader struct {
 	physicalEOF bool
 }
 
-// restoreSource remembers failures even when a decoder consumes them while finishing a frame.
+// 记录上游错误，防解码器结束帧时吞掉底层失败。
 type restoreSource struct {
 	io.Reader
 	failure error
 }
 
-// Read 保留源错误，避免解码器在完成最后一帧时吞掉失败结果。
 func (r *restoreSource) Read(p []byte) (int, error) {
 	if r.failure != nil {
 		return 0, r.failure
@@ -381,7 +362,7 @@ func (r *restoreSource) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Read 区分底层源的 EOF 与 tar 结束标记，用于拒绝缺少结束标记的归档。
+// 区分底层 EOF 与 tar 结束标记，拒绝缺少结束标记的截断归档。
 func (r *archiveReader) Read(p []byte) (int, error) {
 	n, err := r.Reader.Read(p)
 	if n == 0 && errors.Is(err, io.EOF) {
@@ -474,7 +455,7 @@ func unpackTar(r io.Reader, roots Roots) error {
 			if err := root.MkdirAll(path.Dir(rest), 0o700); err != nil {
 				return fmt.Errorf("%s: %w", hdr.Name, err)
 			}
-			// 符号链接按原样恢复（目标可以指向任何位置，只是链接本身）；之后的写入经 os.Root，不会穿过它。
+			// 原样恢复符号链接，后续写入经 os.Root 不会穿越它。
 			if err := root.Symlink(hdr.Linkname, rest); err != nil {
 				return fmt.Errorf("%s: %w", hdr.Name, err)
 			}
@@ -490,8 +471,7 @@ func unpackTar(r io.Reader, roots Roots) error {
 			return fmt.Errorf("snapshot archive is missing root %q", name)
 		}
 	}
-	// 目录的权限与时间最后设置：先设置会妨碍写入其中的文件（只读目录）或被写入改掉修改时间。
-	// 卷的根目录属于平台的卷布局（K8s 的 subPath 目录由 kubelet 以 root 创建，agent 只有组写权限），不能修改时保持原样。
+	// 逆序延后设置目录权限/时间（防只读或覆盖 mtime）；卷根目录由平台/kubelet 创建，不可改时保留。
 	for i := len(dirs) - 1; i >= 0; i-- {
 		d := dirs[i]
 		if err := finishRestoreDirectory(d.root, d.rel, d.mode, d.mtime); err != nil {

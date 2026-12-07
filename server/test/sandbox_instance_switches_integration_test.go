@@ -1,6 +1,5 @@
 //go:build integration
 
-// 沙箱实例的管理开关（D-084，确认事项 106、117、137、145）。
 package test
 
 import (
@@ -18,18 +17,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// putSandboxUpgradeApply 设置租户策略 sandbox_upgrade_apply（第 145 项）。
 func putSandboxUpgradeApply(c *client, w world, token, value string) response {
 	return c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level": "standard", "allow_member_capabilities": true, "sandbox_upgrade_apply": value,
 	}, bearer(token))
 }
 
-// TestSandboxUpgradeApply 覆盖第 145 项：on_rebuild（默认）时运行中实例的 :upgrade 照常重启，沙箱仍运行原镜像，实例接口给出
-// sandbox.upgrade_pending；只有租户管理员能改为 auto_rebuild（写审计）；之后有待生效变更的实例下一次唤醒改为受保护的重建
-// （重建前快照、审计 reason=sandbox_image_changed），运行中实例的 :upgrade 直接返回重建操作，重建后不再提示；跨租户 404。
-// 实例响应的 sandbox.upgrade_apply 在没有待生效变更时也给出生效方式（t3code#56）；改回 on_rebuild 后，所有者自己发起的
-// :rebuild（不带参数）让沙箱换到新镜像。
 func TestSandboxUpgradeApply(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.ObjectStore = config.ObjectStore{Endpoint: "objects.example.test", Secure: true, Bucket: "snapshots", AccessKey: "ak", SecretKey: "sk", Region: "us-east-1", AddressingStyle: config.AddressingVirtual, PresignTTL: time.Hour}
@@ -104,7 +97,6 @@ func TestSandboxUpgradeApply(t *testing.T) {
 		t.Fatalf("upgrade_apply before any upgrade: %v", got)
 	}
 
-	// on_rebuild（默认）：:upgrade 照常重启，沙箱仍是原镜像，提示待重建后生效。
 	newImage := fakeDigestImage()
 	newRuntime := useDefaultRuntime(t, c, w.super, newImage)
 	r = c.do(http.MethodPost, "/instances/"+id+":upgrade", nil, bearer(w.memberA), h)
@@ -124,7 +116,6 @@ func TestSandboxUpgradeApply(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
-	// 只有租户管理员能修改；取值校验；写审计。
 	expect(t, putSandboxUpgradeApply(c, w, w.memberA, "auto_rebuild"), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, putSandboxUpgradeApply(c, w, w.adminA, "always"), http.StatusBadRequest, "INVALID_ARGUMENT")
 	r = putSandboxUpgradeApply(c, w, w.adminA, "auto_rebuild")
@@ -142,7 +133,6 @@ func TestSandboxUpgradeApply(t *testing.T) {
 		t.Fatalf("upgrade_apply follows the policy: %v", got)
 	}
 
-	// auto_rebuild：下一次唤醒改为受保护的重建。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "hibernated")
 	r = c.do(http.MethodPost, "/instances/"+id+":wake", nil, bearer(w.memberA), h)
@@ -164,7 +154,6 @@ func TestSandboxUpgradeApply(t *testing.T) {
 	}
 	assertCount(t, `SELECT count(*) FROM snapshots WHERE instance_id = $1 AND type = 'pre_rebuild'`, id, 1)
 
-	// 已是新镜像：再次休眠与唤醒是普通唤醒。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "hibernated")
 	r = c.do(http.MethodPost, "/instances/"+id+":wake", nil, bearer(w.memberA), h)
@@ -174,7 +163,6 @@ func TestSandboxUpgradeApply(t *testing.T) {
 	}
 	lp.waitState(t, id, "running")
 
-	// auto_rebuild 时运行中实例的 :upgrade 直接返回重建操作。
 	thirdImage := fakeDigestImage()
 	thirdRuntime := useDefaultRuntime(t, c, w.super, thirdImage)
 	r = c.do(http.MethodPost, "/instances/"+id+":upgrade", nil, bearer(w.memberA), h)
@@ -198,7 +186,6 @@ func TestSandboxUpgradeApply(t *testing.T) {
 		t.Fatalf("upgrade_apply without a pending change: %v", got)
 	}
 
-	// on_rebuild：所有者自己发起 :rebuild（不带参数，运行中的实例先做重建前快照）后沙箱换到新镜像；其他租户 404。
 	expect(t, putSandboxUpgradeApply(c, w, w.adminA, "on_rebuild"), http.StatusOK, "")
 	fourthImage := fakeDigestImage()
 	fourthRuntime := useDefaultRuntime(t, c, w.super, fourthImage)
@@ -229,9 +216,6 @@ func TestSandboxUpgradeApply(t *testing.T) {
 	assertCount(t, `SELECT count(*) FROM snapshots WHERE instance_id = $1 AND type = 'pre_rebuild'`, id, 3)
 }
 
-// TestSandboxSessionRestartNotifications 覆盖第 137 项：平台设置只有超级管理员能读写（取值校验、写审计）；提前提醒在强制
-// 时间前的窗口内给所有者发一次（实例警告 platform_session_restart_soon、站内通知、审计），同一次运行不重复；打开"通知租户
-// 管理员"后强制重启同时通知租户管理员。
 func TestSandboxSessionRestartNotifications(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -276,12 +260,10 @@ func TestSandboxSessionRestartNotifications(t *testing.T) {
 	forced := deadline.Add(-5 * time.Minute)
 	warnings := `SELECT count(*) FROM instance_events WHERE instance_id = $1 AND type = 'instance.warning' AND data->>'code' = 'platform_session_restart_soon'`
 
-	// 提醒窗口之前不提醒。
 	if err := sweep.SweepSessions(ctx, forced.Add(-16*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	assertCount(t, warnings, id, 0)
-	// 进入窗口：提醒所有者一次。
 	if err := sweep.SweepSessions(ctx, forced.Add(-15*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +277,6 @@ func TestSandboxSessionRestartNotifications(t *testing.T) {
 		t.Fatal("the warning does not restart the instance")
 	}
 
-	// 强制重启：所有者与租户管理员都收到通知。
 	if err := sweep.SweepSessions(ctx, forced.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -317,8 +298,6 @@ func TestSandboxSessionRestartNotifications(t *testing.T) {
 	lp.waitState(t, id, "running")
 }
 
-// reapplyDriver 是能重新下发 tunnel 方式出站规则的假沙箱驱动（第 106 项）：运行中的沙箱记录下发的平台地址，没有运行的返回
-// ErrNoRunningSandbox。
 type reapplyDriver struct {
 	*fakeSandboxPlatform
 	rmu     sync.Mutex
@@ -343,9 +322,6 @@ func (d *reapplyDriver) ReapplyTunnelEgress(_ context.Context, t sandbox.Target,
 	return nil
 }
 
-// TestSandboxEgressReapply 覆盖第 106 项：租户管理员对沙箱目标重新下发出站规则，运行中的实例为 applied、休眠的为
-// not_running（逐个返回、写审计）；成员 403、其他租户 404；驱动不支持时全部 unsupported；平台设置
-// egress_reapply_on_startup 打开时启动处理对 tunnel 目标执行一次并写系统审计，关闭时不执行。
 func TestSandboxEgressReapply(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -383,7 +359,7 @@ func TestSandboxEgressReapply(t *testing.T) {
 		return c.do(http.MethodPost, "/targets/"+target+":reapply-egress", nil, bearer(token), hdr)
 	}
 	expect(t, reapply(w.memberA, h), http.StatusForbidden, "PERMISSION_DENIED")
-	expect(t, reapply(w.super, tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND") // 其他租户（有管理权限）看不到该目标
+	expect(t, reapply(w.super, tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 	r = reapply(w.adminA, h)
 	expect(t, r, http.StatusOK, "")
 	statuses := map[string]string{}
@@ -404,7 +380,6 @@ func TestSandboxEgressReapply(t *testing.T) {
 		t.Fatalf("reapply audit: %+v", a)
 	}
 
-	// 驱动不支持：全部 unsupported（需要重建）。
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": base})
 	r = reapply(w.adminA, h)
 	expect(t, r, http.StatusOK, "")
@@ -418,7 +393,6 @@ func TestSandboxEgressReapply(t *testing.T) {
 	}
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": d})
 
-	// 启动时的自动处理：默认关闭时不执行；打开后对 tunnel 目标执行一次，写系统审计。
 	before := auditCount(t, "reapplyTargetSandboxEgress", target, "success")
 	if err := lp.built.Targets.ReapplyEgressOnStartup(ctx); err != nil {
 		t.Fatal(err)
@@ -449,7 +423,6 @@ func TestSandboxEgressReapply(t *testing.T) {
 		t.Fatal("the startup pass applies the rules to running sandboxes")
 	}
 
-	// 出站方式为 platform 的目标由同步任务调和。
 	if _, err := platformExec(`UPDATE target_sandbox_configs SET egress_mode = 'platform' WHERE target_id = $1`, target); err != nil {
 		t.Fatal(err)
 	}

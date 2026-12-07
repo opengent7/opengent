@@ -31,7 +31,7 @@ func TestLogRingCutsLongLines(t *testing.T) {
 	r := NewLogRing(4, 8)
 	_, _ = r.Write([]byte("0123456789abc\n"))
 	_, _ = r.Write([]byte("日本語テキスト\n"))
-	_, _ = r.Write(bytes.Repeat([]byte("x"), 20)) // 没有换行的超长输出
+	_, _ = r.Write(bytes.Repeat([]byte("x"), 20))
 	lines, _ := r.Tail(0)
 	if len(lines) != 3 || lines[0] != "01234567"+LogLineCut || lines[2] != "xxxxxxxx"+LogLineCut {
 		t.Fatalf("long lines: %q", lines)

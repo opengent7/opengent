@@ -352,7 +352,6 @@ func runDomains(cat *opsCatalog, plane opsPlane, args []string, stdout io.Writer
 }
 
 func runListOps(cat *opsCatalog, plane opsPlane, args []string, stdout io.Writer) error {
-	// Allow optional positional domain before flags: `ogctl platform ops runtimes --write-only`
 	domainFilter := ""
 	flagArgs := args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -496,7 +495,6 @@ func runDescribe(cat *opsCatalog, plane opsPlane, args []string, stdout io.Write
 	if *asJSON {
 		return writeJSON(stdout, doc, false)
 	}
-	// Default describe output is clean indented JSON so both humans and agents can read nested schemas cleanly.
 	return writeJSON(stdout, doc, false)
 }
 

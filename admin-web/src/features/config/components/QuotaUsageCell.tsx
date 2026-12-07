@@ -6,7 +6,6 @@ import { cn } from "~/lib/utils";
 
 type QuotaUsageCellProps = { usage: number; limit: number | undefined };
 
-/** 用量 / 上限与进度条；超过 85% 用警告色，满额用错误色（颜色之外还有数值）。 */
 export function QuotaUsageCell({ usage, limit }: QuotaUsageCellProps) {
   const { t } = useTranslation("config");
   const r = ratio(usage, limit);

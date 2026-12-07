@@ -22,7 +22,6 @@ type User = components["schemas"]["PlatformUser"];
 export type PlatformUsersSearch = { q?: string; cursor?: string };
 type PlatformUsersPageProps = { search: PlatformUsersSearch };
 
-/** 全部用户（需求文档 §10.2.14）：跨租户查看账号、所属租户与角色、最后登录。每次查询都写审计。 */
 export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "users"]);

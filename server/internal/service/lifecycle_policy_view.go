@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// LifecyclePolicyView 是一层策略。未保存时 ID、UpdatedBy 为空，UpdatedAt 为零值。UpdatedAt 为 UTC。
 type LifecyclePolicyView struct {
 	ID        string
 	Level     string

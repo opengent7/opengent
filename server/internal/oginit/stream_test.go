@@ -12,7 +12,7 @@ import (
 )
 
 func TestFrames(t *testing.T) {
-	data := bytes.Repeat([]byte("0123456789"), maxFrame/5) // 两帧
+	data := bytes.Repeat([]byte("0123456789"), maxFrame/5)
 	var buf bytes.Buffer
 	fw := FrameWriter{W: &buf}
 	if _, err := fw.Write(data); err != nil {
@@ -28,7 +28,6 @@ func TestFrames(t *testing.T) {
 	if rest, _ := io.ReadAll(br); string(rest) != `{"ok":true}`+"\n" {
 		t.Fatalf("response after the end frame: %q", rest)
 	}
-	// 没有结束帧的流是截断。
 	var cut bytes.Buffer
 	_, _ = (FrameWriter{W: &cut}).Write([]byte("abc"))
 	if _, err := io.ReadAll(&FrameReader{R: &cut}); !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -36,7 +35,6 @@ func TestFrames(t *testing.T) {
 	}
 }
 
-// streamServer 启动只接受 og-runtime 的 init.sock（TCP 代替 Unix 套接字）。
 func streamServer(t *testing.T, rt *fakeRuntime, ag *fakeAgent) string {
 	t.Helper()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -77,7 +75,6 @@ func TestPackAndUnpackVolumes(t *testing.T) {
 	ag := &fakeAgent{packed: []byte("tar.zst bytes")}
 	addr := streamServer(t, rt, ag)
 
-	// T3 仍在运行时拒绝打包（数据库 WAL 未合并）。
 	br, _ := request(t, addr, OpPackVolumes, nil)
 	if got, _ := io.ReadAll(&FrameReader{R: br}); len(got) != 0 {
 		t.Fatalf("data sent while the runtime runs: %q", got)
@@ -100,7 +97,6 @@ func TestPackAndUnpackVolumes(t *testing.T) {
 		t.Fatalf("pack: %+v", r)
 	}
 
-	// 打包中途失败：流照常以结束帧收尾，响应给出错误。
 	ag.packErr = errors.New("disk read error")
 	br, _ = request(t, addr, OpPackVolumes, nil)
 	_, _ = io.ReadAll(&FrameReader{R: br})
@@ -117,7 +113,6 @@ func TestPackAndUnpackVolumes(t *testing.T) {
 		t.Fatalf("unpack: %+v %q", r, ag.unpacked)
 	}
 
-	// 被截断的流（没有结束帧）不能当作成功。
 	br, conn := request(t, addr, OpUnpackVolumes, func(c net.Conn) {
 		_, _ = (FrameWriter{W: c}).Write([]byte("partial"))
 	})

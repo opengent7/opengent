@@ -31,7 +31,6 @@ export const IMAGE_STATUSES = [
   "deprecated",
 ] as const satisfies readonly CustomImage["status"][];
 
-/** 与服务端 domain.BuildInProgress 一致：这些状态的构建可以取消，详情与日志需要持续刷新。 */
 const IN_PROGRESS: ReadonlySet<BuildStatus> = new Set([
   "queued",
   "preparing",
@@ -48,10 +47,7 @@ export function buildInProgress(status: BuildStatus): boolean {
 const BUILD_PAGE_SIZE = 20;
 const POLL_MS = 3000;
 
-/**
- * 自定义镜像（plan-custom-images.md 第九节）的 query key：全部以租户开头（AGENTS.md §4.5）。构建详情不在镜像之下，
- * 因为构建页面只知道构建 ID；取消构建后同时失效构建详情与所属镜像的构建列表。
- */
+/** build key 不挂在 detail 之下，因为构建详情页仅知 buildId；取消构建需同时失效 build 与所属镜像的 builds。 */
 export const customImageKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "custom-images"] as const,
   lists: (tenant: string) => [...customImageKeys.all(tenant), "list"] as const,
@@ -72,14 +68,13 @@ export const customImageKeys = {
   recentBuilds: (tenant: string, id: string) =>
     [...customImageKeys.builds(tenant, id), "recent"] as const,
   policy: (tenant: string) => [...customImageKeys.all(tenant), "policy"] as const,
-  /** 项目可选的镜像与默认镜像（项目默认、租户默认变化后都要失效，所以挂在租户的镜像 key 之下）。 */
+  /** 挂在租户镜像 key 下，以便项目默认或租户默认变更时一并失效。 */
   projectImages: (tenant: string, project: string) =>
     [...customImageKeys.all(tenant), "project-images", project] as const,
   instances: (tenant: string, id: string) =>
     [...customImageKeys.detail(tenant, id), "instances"] as const,
 };
 
-/** 可见的镜像（接口不分页，按可见范围返回全部；范围与状态筛选在页面完成）。 */
 export const customImagesQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: customImageKeys.list(tenant, project),
@@ -98,7 +93,6 @@ export const revisionsQuery = (tenant: string, id: string) =>
     queryFn: () => api.customImages.listRevisions({ path: { custom_image: id } }),
   });
 
-/** 构建列表（新的在前，游标分页）；当前页有进行中的构建时轮询。 */
 export const buildsQuery = (tenant: string, id: string, cursor?: string) =>
   queryOptions({
     queryKey: [...customImageKeys.builds(tenant, id), cursor ?? ""],
@@ -119,7 +113,6 @@ export const buildQuery = (tenant: string, buildId: string) =>
       q.state.data && buildInProgress(q.state.data.status) ? POLL_MS : false,
   });
 
-/** 校验并渲染规范（不保存）；相同规范的结果不变，因此按规范内容缓存。 */
 export const renderQuery = (tenant: string, spec: CustomImageSpec) => {
   const specJSON = JSON.stringify(spec);
   return queryOptions({
@@ -129,7 +122,6 @@ export const renderQuery = (tenant: string, spec: CustomImageSpec) => {
   });
 };
 
-/** 可选的 Runtime 版本：只有已发布的版本可以构建（`buildCustomImage` 要求）。 */
 export const buildRuntimesQuery = (tenant: string) =>
   queryOptions({
     queryKey: customImageKeys.runtimes(tenant),
@@ -137,10 +129,7 @@ export const buildRuntimesQuery = (tenant: string) =>
     staleTime: 60_000,
   });
 
-/**
- * 扫描报告（全部明细，最多 3000 条）：严重级别与层的筛选、排序与分页都在页面完成，因为报告有上限且 summary 与筛选无关。
- * 读取报告写审计，所以不轮询、不在聚焦时刷新；`version`（构建的 updated_at）变化时才重新读取。
- */
+/** 读取扫描报告会写审计，故 staleTime: Infinity，仅在构建 updated_at 变化时重读。 */
 export const scanQuery = (tenant: string, buildId: string, version: string) =>
   queryOptions({
     queryKey: [...customImageKeys.scan(tenant, buildId), version],
@@ -150,10 +139,6 @@ export const scanQuery = (tenant: string, buildId: string, version: string) =>
 
 const RECENT_BUILDS = 200;
 
-/**
- * 最近的构建（一页 200 条，新的在前），用于"已发布修订在各 Runtime 版本 / 架构上的构建"。接口没有按修订或 Runtime 筛选，
- * 也没有各 Runtime 上的构建状态汇总，所以在页面里从最近的构建中计算。
- */
 export const recentBuildsQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: customImageKeys.recentBuilds(tenant, id),
@@ -168,27 +153,20 @@ export const recentBuildsQuery = (tenant: string, id: string) =>
       q.state.data?.some((b) => buildInProgress(b.status)) ? POLL_MS : false,
   });
 
-/** 租户镜像策略（租户管理员可读写，项目管理员可读），含平台下限与叠加后的有效策略。 */
 export const imagePolicyQuery = (tenant: string) =>
   queryOptions({
     queryKey: customImageKeys.policy(tenant),
     queryFn: () => api.tenants.getImagePolicy({ path: { tenant } }),
   });
 
-/** 项目可选的镜像、配置的项目默认 / 租户默认镜像与实际生效的默认镜像（`listProjectImages`，项目成员可见）。 */
 export const projectImagesQuery = (tenant: string, project: string) =>
   queryOptions({
     queryKey: customImageKeys.projectImages(tenant, project),
     queryFn: () => api.projects.listImages({ path: { project } }),
   });
 
-/** "使用中的实例"每页的实例数。 */
 export const IMAGE_INSTANCES_PAGE = 50;
 
-/**
- * 使用该镜像（当前镜像或待生效的镜像）的实例：实例列表按 `custom_image_id` 筛选（服务端游标分页），范围与实例列表
- * 相同（`scope=tenant`：租户管理员为全部，项目管理员为所管理的项目与自己的实例）。
- */
 export const imageInstancesQuery = (tenant: string, id: string, cursor?: string) =>
   queryOptions({
     queryKey: [...customImageKeys.instances(tenant, id), cursor ?? ""],
@@ -204,15 +182,11 @@ export const imageInstancesQuery = (tenant: string, id: string, cursor?: string)
     placeholderData: keepPreviousData,
   });
 
-/** 实例当前使用该镜像，或有换到该镜像的待生效变更。 */
 export function usesImage(inst: Instance, id: string): boolean {
   return inst.custom_image_id === id || pendingImageId(inst) === id;
 }
 
-/**
- * 待生效的镜像变更：undefined 表示没有；null 表示下次启动换回平台标准镜像（`:upgrade` 换回或 Runtime 拉黑回退）；
- * 字符串为目标自定义镜像。
- */
+/** 待生效的镜像变更：undefined 无变更；null 下次启动换回平台标准镜像；string 为目标自定义镜像 ID。 */
 export function pendingImageId(inst: Instance): string | null | undefined {
   if (!inst.pending_image) return undefined;
   return inst.pending_image.custom_image_id ?? null;

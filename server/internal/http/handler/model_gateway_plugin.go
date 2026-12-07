@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ModelGatewayPluginService 是模型网关插件目录接口依赖的用例（plan-model-gateway-plugins.md §8）。
 type ModelGatewayPluginService interface {
 	ListTenantPlugins(ctx context.Context) ([]service.TenantGatewayPlugin, error)
 	EnableTenantPlugin(ctx context.Context, id string) (service.TenantGatewayPlugin, error)
@@ -20,7 +19,6 @@ type ModelGatewayPluginService interface {
 	SetPlatformPluginDedicatedManagement(ctx context.Context, id string, allow bool) (service.PlatformGatewayPlugin, error)
 }
 
-// SetModelGatewayPluginTenantDefault 设置插件的租户默认值（超级管理员，D-084 第 91 项）。
 func (a *API) SetModelGatewayPluginTenantDefault(ctx context.Context, req gen.SetModelGatewayPluginTenantDefaultRequestObject) (gen.SetModelGatewayPluginTenantDefaultResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -32,7 +30,6 @@ func (a *API) SetModelGatewayPluginTenantDefault(ctx context.Context, req gen.Se
 	return gen.SetModelGatewayPluginTenantDefault200JSONResponse(platformPluginDTO(p)), nil
 }
 
-// ListModelGatewayPlugins 返回本租户的插件目录。
 func (a *API) ListModelGatewayPlugins(ctx context.Context, _ gen.ListModelGatewayPluginsRequestObject) (gen.ListModelGatewayPluginsResponseObject, error) {
 	items, err := a.ModelGatewayPlugins.ListTenantPlugins(ctx)
 	if err != nil {
@@ -45,7 +42,6 @@ func (a *API) ListModelGatewayPlugins(ctx context.Context, _ gen.ListModelGatewa
 	return out, nil
 }
 
-// EnableModelGatewayPlugin 为本租户启用插件。
 func (a *API) EnableModelGatewayPlugin(ctx context.Context, req gen.EnableModelGatewayPluginRequestObject) (gen.EnableModelGatewayPluginResponseObject, error) {
 	p, err := a.ModelGatewayPlugins.EnableTenantPlugin(ctx, req.Plugin)
 	if err != nil {
@@ -54,7 +50,6 @@ func (a *API) EnableModelGatewayPlugin(ctx context.Context, req gen.EnableModelG
 	return gen.EnableModelGatewayPlugin200JSONResponse(tenantPluginDTO(p)), nil
 }
 
-// DisableModelGatewayPlugin 为本租户停用插件。
 func (a *API) DisableModelGatewayPlugin(ctx context.Context, req gen.DisableModelGatewayPluginRequestObject) (gen.DisableModelGatewayPluginResponseObject, error) {
 	p, err := a.ModelGatewayPlugins.DisableTenantPlugin(ctx, req.Plugin)
 	if err != nil {
@@ -63,7 +58,6 @@ func (a *API) DisableModelGatewayPlugin(ctx context.Context, req gen.DisableMode
 	return gen.DisableModelGatewayPlugin200JSONResponse(tenantPluginDTO(p)), nil
 }
 
-// ListPlatformModelGatewayPlugins 返回平台插件目录（超级管理员）。
 func (a *API) ListPlatformModelGatewayPlugins(ctx context.Context, _ gen.ListPlatformModelGatewayPluginsRequestObject) (gen.ListPlatformModelGatewayPluginsResponseObject, error) {
 	items, err := a.ModelGatewayPlugins.ListPlatformPlugins(ctx)
 	if err != nil {
@@ -76,7 +70,6 @@ func (a *API) ListPlatformModelGatewayPlugins(ctx context.Context, _ gen.ListPla
 	return out, nil
 }
 
-// AllowModelGatewayPlugin 平台允许插件。
 func (a *API) AllowModelGatewayPlugin(ctx context.Context, req gen.AllowModelGatewayPluginRequestObject) (gen.AllowModelGatewayPluginResponseObject, error) {
 	p, err := a.ModelGatewayPlugins.AllowPlatformPlugin(ctx, req.Plugin)
 	if err != nil {
@@ -85,7 +78,6 @@ func (a *API) AllowModelGatewayPlugin(ctx context.Context, req gen.AllowModelGat
 	return gen.AllowModelGatewayPlugin200JSONResponse(platformPluginDTO(p)), nil
 }
 
-// DenyModelGatewayPlugin 平台禁止插件。
 func (a *API) DenyModelGatewayPlugin(ctx context.Context, req gen.DenyModelGatewayPluginRequestObject) (gen.DenyModelGatewayPluginResponseObject, error) {
 	p, err := a.ModelGatewayPlugins.DenyPlatformPlugin(ctx, req.Plugin)
 	if err != nil {
@@ -94,7 +86,6 @@ func (a *API) DenyModelGatewayPlugin(ctx context.Context, req gen.DenyModelGatew
 	return gen.DenyModelGatewayPlugin200JSONResponse(platformPluginDTO(p)), nil
 }
 
-// SetModelGatewayPluginDedicatedManagement 允许或禁止插件的专属后端级别管理（超级管理员，PR E.5）。
 func (a *API) SetModelGatewayPluginDedicatedManagement(ctx context.Context, req gen.SetModelGatewayPluginDedicatedManagementRequestObject) (gen.SetModelGatewayPluginDedicatedManagementResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

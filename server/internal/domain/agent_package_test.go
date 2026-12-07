@@ -23,7 +23,6 @@ func TestParseAgentPackageSettings(t *testing.T) {
 }
 
 func TestBuiltinAgentVersion(t *testing.T) {
-	// 按创建时间倒序。
 	vs := []AgentVersionRef{
 		{ID: "v6", Version: "2.6.0", Status: AgentVersionVerified},
 		{ID: "v5", Version: "2.5.0", Status: AgentVersionPublished, Channel: "beta"},

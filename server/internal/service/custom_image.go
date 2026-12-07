@@ -22,39 +22,29 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// CustomImageService 管理自定义镜像（PRD §9.6，D-081）：镜像定义、不可变修订与审批、
-// 规范预览、构建记录、扫描与发布；构建派发通过 SetBuilds 注入。
-//
-// 权限（plan 3.1）：租户管理员管理租户公用镜像、审批项目自用镜像的修订；项目管理员管理本项目的项目自用镜像（修订需要
-// 审批），只读查看对其项目可用的租户公用镜像；项目成员只看到已发布、未弃用且对所在项目可用的镜像。
 type CustomImageService struct {
 	store        Store
 	audit        *audit.Recorder
 	buildEnabled bool
-	// builds 与 enqueueBuild 由 SetBuilds 注入（构建服务开启时）：取消时通知构建机、新构建立即触发派发。
 	builds       *ImageBuildService
 	enqueueBuild func(context.Context) error
 }
 
-// NewCustomImageService 创建 CustomImageService。buildEnabled 是部署配置 image_build.enabled。
 func NewCustomImageService(s Store, rec *audit.Recorder, buildEnabled bool) *CustomImageService {
 	return &CustomImageService{store: s, audit: rec, buildEnabled: buildEnabled}
 }
 
-// CustomImageVerification 是在线验证使用的项目、所有者与实例规格（CI4，plan 6.3）。
 type CustomImageVerification struct {
 	ProjectID     string `json:"project_id,omitempty"`
 	OwnerID       string `json:"owner_id,omitempty"`
 	InstanceClass string `json:"instance_class,omitempty"`
 }
 
-// CustomImageBuildPage 是一页构建记录。
 type CustomImageBuildPage struct {
 	Items         []CustomImageBuildView
 	NextPageToken string
 }
 
-// RenderResult 是规范的校验与渲染结果。
 type RenderResult struct {
 	Valid         bool
 	Violations    []domain.SpecViolation
@@ -63,7 +53,6 @@ type RenderResult struct {
 	SpecHash      string
 }
 
-// imageAccess 是调用者在当前租户中的身份与项目角色。
 type imageAccess struct {
 	tenantID    string
 	p           authz.Principal
@@ -88,7 +77,6 @@ func (s *CustomImageService) withAccess(ctx context.Context, fn func(q *sqlc.Que
 	})
 }
 
-// newImageAccess 读取调用者的项目角色。
 func newImageAccess(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (imageAccess, error) {
 	a := imageAccess{tenantID: tenantID, p: p, tenantAdmin: authz.CanTenant(p, authz.CustomImageManage) == nil, roles: map[string]string{}}
 	rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: tenantID, UserID: p.UserID})
@@ -101,7 +89,6 @@ func newImageAccess(ctx context.Context, q *sqlc.Queries, tenantID string, p aut
 	return a, nil
 }
 
-// availableTo 报告镜像能否被项目使用：项目自用镜像只属于自己的项目；租户公用镜像按可用项目（空表示全部）。
 func availableTo(img sqlc.CustomImage, projectID string) bool {
 	if img.ProjectID.Valid {
 		return img.ProjectID.String == projectID
@@ -109,7 +96,6 @@ func availableTo(img sqlc.CustomImage, projectID string) bool {
 	return len(img.AllowedProjectIds) == 0 || slices.Contains(img.AllowedProjectIds, projectID)
 }
 
-// adminOf 报告调用者是否是租户管理员，或是镜像可用的某个项目的项目管理员（能查看规范与修订）。
 func (a imageAccess) adminOf(img sqlc.CustomImage) bool {
 	if a.tenantAdmin {
 		return true
@@ -122,7 +108,6 @@ func (a imageAccess) adminOf(img sqlc.CustomImage) bool {
 	return false
 }
 
-// visible 报告镜像元数据对调用者是否可见（plan 3.1）。
 func (a imageAccess) visible(img sqlc.CustomImage) bool {
 	if a.adminOf(img) {
 		return true
@@ -138,7 +123,6 @@ func (a imageAccess) visible(img sqlc.CustomImage) bool {
 	return false
 }
 
-// canManage 判定调用者能否维护镜像：租户公用镜像由租户管理员，项目自用镜像由租户管理员或该项目的项目管理员。
 func (a imageAccess) canManage(img sqlc.CustomImage) error {
 	if !img.ProjectID.Valid {
 		return authz.CanTenant(a.p, authz.CustomImageManage)
@@ -215,8 +199,6 @@ func imageBuildView(b sqlc.CustomImageBuild) (CustomImageBuildView, error) {
 	return v, nil
 }
 
-// renderSpec 校验并渲染规范；违规时返回 IMAGE_SPEC_INVALID（details.violations）。secretScope 是租户的疑似密钥检测范围
-// （第 52 项）。
 func renderSpec(spec domain.CustomImageSpec, secretScope string) (domain.RenderedImage, error) {
 	r, violations, err := domain.RenderCustomImageWith(spec, secretScope)
 	if errors.Is(err, domain.ErrSpecViolations) {
@@ -225,7 +207,6 @@ func renderSpec(spec domain.CustomImageSpec, secretScope string) (domain.Rendere
 	return r, err
 }
 
-// Render 校验规范并返回渲染结果（不保存）。只有租户管理员与项目管理员可以调用（编辑镜像的人）。
 func (s *CustomImageService) Render(ctx context.Context, spec domain.CustomImageSpec) (RenderResult, error) {
 	var out RenderResult
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -265,7 +246,6 @@ func mapValues(m map[string]string) []string {
 	return out
 }
 
-// List 返回调用者可见的镜像；projectID 非空时只返回该项目可用的镜像。
 func (s *CustomImageService) List(ctx context.Context, projectID string) ([]CustomImageView, error) {
 	var out []CustomImageView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -293,7 +273,6 @@ func (s *CustomImageService) List(ctx context.Context, projectID string) ([]Cust
 	return out, nil
 }
 
-// Get 返回镜像。
 func (s *CustomImageService) Get(ctx context.Context, id string) (CustomImageView, error) {
 	var out CustomImageView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -310,7 +289,6 @@ func (s *CustomImageService) Get(ctx context.Context, id string) (CustomImageVie
 	return out, nil
 }
 
-// CreateCustomImageInput 是新建镜像的参数。
 type CreateCustomImageInput struct {
 	Key, Name, Description string
 	ProjectID              string
@@ -329,7 +307,6 @@ func checkImageText(name, description *string) error {
 	return nil
 }
 
-// normalizeProjects 去重排序并校验项目都属于本租户。
 func normalizeProjects(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) ([]string, error) {
 	out := slices.Clone(projectIDs)
 	slices.Sort(out)
@@ -347,7 +324,6 @@ func normalizeProjects(ctx context.Context, q *sqlc.Queries, tenantID string, pr
 	return out, nil
 }
 
-// newRevision 创建修订：渲染结果与审批状态在创建时确定。
 func (s *CustomImageService) newRevision(ctx context.Context, q *sqlc.Queries, a imageAccess, img sqlc.CustomImage, number int32,
 	spec domain.CustomImageSpec, rendered domain.RenderedImage,
 ) (sqlc.CustomImageRevision, error) {
@@ -371,7 +347,6 @@ func (s *CustomImageService) newRevision(ctx context.Context, q *sqlc.Queries, a
 	return q.CreateCustomImageRevision(ctx, arg)
 }
 
-// Create 新建镜像与修订 1。
 func (s *CustomImageService) Create(ctx context.Context, in CreateCustomImageInput) (CustomImageView, error) {
 	if !domain.ValidCustomImageKey(in.Key) {
 		return CustomImageView{}, invalidArgument("key", errors.New("must be lowercase letters, digits and hyphens (at most 63)"))
@@ -454,7 +429,6 @@ func (s *CustomImageService) Create(ctx context.Context, in CreateCustomImageInp
 	return out, nil
 }
 
-// UpdateCustomImageInput 是修改镜像的参数；nil 表示不修改。
 type UpdateCustomImageInput struct {
 	Name, Description *string
 	AllowedProjectIDs *[]string
@@ -462,7 +436,6 @@ type UpdateCustomImageInput struct {
 	Verification      *CustomImageVerification
 }
 
-// Update 修改镜像的名称、描述、可用项目、自动重建与验证设置。
 func (s *CustomImageService) Update(ctx context.Context, id string, in UpdateCustomImageInput) (CustomImageView, error) {
 	if err := checkImageText(in.Name, in.Description); err != nil {
 		return CustomImageView{}, err
@@ -521,7 +494,6 @@ func (s *CustomImageService) Update(ctx context.Context, id string, in UpdateCus
 	return out, nil
 }
 
-// checkVerification 校验验证设置：项目与所有者同时设置或同时为空；项目是镜像可用的项目，所有者是该项目的成员。
 func checkVerification(ctx context.Context, q *sqlc.Queries, tenantID string, img sqlc.CustomImage, v CustomImageVerification) error {
 	if v.ProjectID == "" && v.OwnerID == "" {
 		if v.InstanceClass != "" {
@@ -551,7 +523,6 @@ func checkVerification(ctx context.Context, q *sqlc.Queries, tenantID string, im
 	return err
 }
 
-// Delete 删除镜像；仍被实例使用或待切换时返回 IMAGE_IN_USE。
 func (s *CustomImageService) Delete(ctx context.Context, id string) error {
 	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
 		img, err := s.loadImage(ctx, q, a, id, true)
@@ -582,7 +553,6 @@ func (s *CustomImageService) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// revisionReader 校验调用者能查看镜像的修订（规范与 Dockerfile）：租户管理员与镜像可用项目的项目管理员。
 func (s *CustomImageService) revisionReader(ctx context.Context, q *sqlc.Queries, a imageAccess, id string) (sqlc.CustomImage, error) {
 	img, err := s.loadImage(ctx, q, a, id, false)
 	if err != nil {
@@ -594,7 +564,6 @@ func (s *CustomImageService) revisionReader(ctx context.Context, q *sqlc.Queries
 	return img, nil
 }
 
-// ListRevisions 返回镜像的修订，新的在前。
 func (s *CustomImageService) ListRevisions(ctx context.Context, id string) ([]CustomImageRevisionView, error) {
 	var out []CustomImageRevisionView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -635,7 +604,6 @@ func getImageRevision(ctx context.Context, q *sqlc.Queries, tenantID, id string,
 	return r, err
 }
 
-// GetRevision 返回修订。
 func (s *CustomImageService) GetRevision(ctx context.Context, id string, revision int32) (CustomImageRevisionView, error) {
 	var out CustomImageRevisionView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -655,7 +623,6 @@ func (s *CustomImageService) GetRevision(ctx context.Context, id string, revisio
 	return out, nil
 }
 
-// CreateRevision 以新规范创建修订；与最新修订的规范相同时返回 CONFLICT。
 func (s *CustomImageService) CreateRevision(ctx context.Context, id string, spec domain.CustomImageSpec) (CustomImageRevisionView, error) {
 	var out CustomImageRevisionView
 	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -704,7 +671,6 @@ func (s *CustomImageService) CreateRevision(ctx context.Context, id string, spec
 	return out, nil
 }
 
-// ReviewRevision 批准或驳回项目自用镜像的待审批修订（租户管理员）。驳回必须填写原因。
 func (s *CustomImageService) ReviewRevision(ctx context.Context, id string, revision int32, approve bool, reason string) (CustomImageRevisionView, error) {
 	if !approve && (reason == "" || utf8.RuneCountInString(reason) > 500) {
 		return CustomImageRevisionView{}, invalidArgument("reason", errors.New("must be 1-500 characters"))
@@ -758,14 +724,11 @@ func (s *CustomImageService) ReviewRevision(ctx context.Context, id string, revi
 	return out, nil
 }
 
-// BuildInput 是手动构建的参数；零值表示取默认值。
 type BuildInput struct {
 	Revision         int32
 	RuntimeVersionID string
 }
 
-// Build 为修订与 Runtime 版本排队一次构建，由 ImageBuildService 派发。
-// 部署没有开启构建服务时返回 BUILD_SERVICE_UNAVAILABLE。
 func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput) (CustomImageBuildView, error) {
 	var out CustomImageBuildView
 	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -816,7 +779,6 @@ func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput
 		if err != nil {
 			return err
 		}
-		// 构建分钟配额（第 45 项）：本月计入配额的构建耗时已达上限时拒绝排队。
 		used, limit, err := buildMinutesUsed(ctx, q, a.tenantID, s.now())
 		if err != nil {
 			return err
@@ -850,13 +812,12 @@ func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput
 		return CustomImageBuildView{}, fmt.Errorf("build custom image %s: %w", id, err)
 	}
 	if s.enqueueBuild != nil {
-		// 派发失败不影响已排队的构建：周期清扫任务会再次派发。
+		// 周期清扫会兜底派发已排队构建。
 		_ = s.enqueueBuild(ctx)
 	}
 	return out, nil
 }
 
-// ListBuilds 返回镜像的构建，最新的在前（能管理该镜像的角色）。
 func (s *CustomImageService) ListBuilds(ctx context.Context, id string, pageSize int, pageToken string) (*CustomImageBuildPage, error) {
 	cur, err := pagination.Decode(pageToken)
 	if err != nil {
@@ -903,7 +864,6 @@ func (s *CustomImageService) ListBuilds(ctx context.Context, id string, pageSize
 	return page, nil
 }
 
-// GetBuild 返回构建记录（能管理所属镜像的角色）。
 func (s *CustomImageService) GetBuild(ctx context.Context, buildID string) (CustomImageBuildView, error) {
 	var out CustomImageBuildView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
@@ -933,8 +893,6 @@ func (s *CustomImageService) GetBuild(ctx context.Context, buildID string) (Cust
 	return out, nil
 }
 
-// checkCustomImageQuota 校验能否再创建一个镜像：租户级上限（套餐，全部镜像）与项目级上限（项目配额 custom_images，只计
-// 该项目的项目自用镜像；租户公用镜像不受项目配额限制）。
 func checkCustomImageQuota(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, tenantLimit *int64) error {
 	if tenantLimit != nil {
 		n, err := q.CountCustomImages(ctx, tenantID)

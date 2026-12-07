@@ -43,10 +43,6 @@ type ProviderDialogProps = {
   onClose: () => void;
 };
 
-/**
- * 模型供应商（需求文档 §10.2.9）：anthropic 供 Claude Code、openai（Responses API）供 Codex，每种最多一个。API Key 保存为
- * 租户级密钥，只写不读；可用模型手工填写（成员只能选到这里列出的模型）。
- */
 export function ProviderDialog({ tenant, initial, usedTypes, onClose }: ProviderDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const canGateway = useCan("model_gateway.manage");

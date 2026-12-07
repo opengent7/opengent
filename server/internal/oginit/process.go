@@ -16,32 +16,26 @@ import (
 	"time"
 )
 
-// ProcSpec 描述一个受监管的子进程。
 type ProcSpec struct {
-	Path string
-	Args []string
-	Env  []string
-	UID  uint32
-	GID  uint32
-	Dir  string
-	// DropLine 返回 true 的输出行不转发到容器日志（例如 T3 启动时打印的配对凭据）。
+	Path     string
+	Args     []string
+	Env      []string
+	UID      uint32
+	GID      uint32
+	Dir      string
 	DropLine func(line string) bool
-	// BeforeStart 在每次启动子进程前执行（含退出后的自动重启）；失败时本次不启动，按退避重试。Stop 会取消 ctx 但不等待它
-	// 返回，因此 Stop 之后仍可能完成一次写入：实现必须幂等（环境 ID 文件每次内容相同，迟到的写入对快照无害）。
+	// Stop 取消 ctx 但不等待返回，回调可能滞后完成写入，实现必须幂等且对快照无害。
 	BeforeStart func(ctx context.Context) error
 }
 
-// Signaler 向以 uid/gid 运行的进程组发送信号。og-init 没有 CAP_KILL，不能直接向其他用户的进程发信号，
-// 生产中由 SignalAs 以目标用户身份执行 `og-init signal` 完成；测试中可直接用 syscall.Kill。
+// og-init 无 CAP_KILL 不能跨 uid 发信号，生产经 SignalAs 以目标用户执行 og-init signal。
 type Signaler func(pgid int, sig syscall.Signal, uid, gid uint32) error
 
-// DirectSignal 直接调用 kill(2)（适用于有权限的场景与测试）。
 func DirectSignal(pgid int, sig syscall.Signal, _, _ uint32) error { return syscall.Kill(-pgid, sig) }
 
-// SignalExitNoProcess 是 `og-init signal` 发现目标进程组已不存在（ESRCH）时的专用退出码。
+// og-init signal 遇到 ESRCH（进程组已退出）时的约定退出码。
 const SignalExitNoProcess = 3
 
-// SignalAs 返回一个 Signaler：以目标用户身份执行 `self signal <pgid> <sig>`（同一 uid 之间发信号无需额外能力）。
 func SignalAs(self string) Signaler {
 	return func(pgid int, sig syscall.Signal, uid, gid uint32) error {
 		cmd := exec.Command(self, "signal", strconv.Itoa(pgid), strconv.Itoa(int(sig))) //nolint:gosec // 固定命令
@@ -57,26 +51,18 @@ func SignalAs(self string) Signaler {
 	}
 }
 
-// Proc 以指定身份运行子进程，退出后按退避重启，直到被停止或被新规格替换。
 type Proc struct {
 	name   string
 	out    io.Writer
 	logger *slog.Logger
-	// Signal 用于停止子进程；默认 DirectSignal。
 	Signal Signaler
 
-	// cancelLaunch 取消进行中的 BeforeStart，由 mu 保护。
-	cancelLaunch context.CancelFunc
-	// stopHook 只供测试：Stop 释放 mu 之后、终止取走的进程之前调用一次，由 mu 保护。
-	stopHook func()
-	// outputDrainGrace 是直接子进程退出后等待剩余管道输出排空的上限（<=0 默认 200ms）。
-	outputDrainGrace time.Duration
-	// groupCleanupGrace 是直接子进程退出后清理同进程组残留后代的优雅等待上限（<=0 默认 200ms）。
+	cancelLaunch      context.CancelFunc
+	stopHook          func()
+	outputDrainGrace  time.Duration
 	groupCleanupGrace time.Duration
-	// initialBackoff 是监管循环重启的初始退避（<=0 默认 1s；测试可设短周期）。
-	initialBackoff time.Duration
-	// skipCredentials 只供非特权环境下的单测跳过 Credential 设置；生产中始终为 false。
-	skipCredentials bool
+	initialBackoff    time.Duration
+	skipCredentials   bool
 
 	mu       sync.Mutex
 	gen      int
@@ -95,12 +81,10 @@ type Proc struct {
 	logRunning bool
 }
 
-// NewProc 创建 Proc；子进程输出转发到 out。
 func NewProc(name string, out io.Writer, logger *slog.Logger) *Proc {
 	return &Proc{name: name, out: out, logger: logger}
 }
 
-// Run 以新规格（重新）启动子进程：先停止当前进程，再启动新的监管循环。
 func (p *Proc) Run(spec ProcSpec, grace time.Duration) {
 	p.Stop(grace)
 	p.mu.Lock()
@@ -178,14 +162,14 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 	cmd.Env = spec.Env
 	cmd.Dir = spec.Dir
 	sysAttr := &syscall.SysProcAttr{
-		Setpgid: true, // 独立进程组，停止时向整个组发信号
+		Setpgid: true,
 	}
 	if !p.skipCredentials {
 		sysAttr.Credential = &syscall.Credential{Uid: spec.UID, Gid: spec.GID, Groups: []uint32{}}
 	}
 	cmd.SysProcAttr = sysAttr
 	exited := make(chan struct{})
-	// 代检查、创建管道、启动与登记在 mu 内完成：代数已过期时完全不分配管道；启动后立即在父进程关闭管道写端。
+	// 代检查、建管道与启动在 mu 内完成（防过期分配管道），启动后立即关闭父进程写端。
 	p.mu.Lock()
 	if p.gen != gen {
 		p.mu.Unlock()
@@ -236,14 +220,13 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 		close(abortOutput)
 		_ = stdout.Close()
 	case <-time.After(drainGrace):
-		// 直接子进程已退出但管道读端或日志写入端仍阻塞：关闭 abortOutput 与管道读端，使当前代的管道读取协程立即排空并退出；
-		// 可能阻塞的外部 out.Write 被限制为每个 Proc 最多 1 个协程，连续重启绝不累积阻塞协程。
+		// 关闭 abortOutput 与管道读端解除当前代读协程阻塞；外部 out.Write 限最多 1 协程，重启不累积泄漏。
 		close(abortOutput)
 		_ = stdout.Close()
 		outputErr = <-outputDone
 	}
 
-	// 直接子进程退出后有界清理同一进程组中的残留后代，确保 Stop 返回前与下一代启动前上一代进程组已彻底终止。
+	// 清理同进程组残留后代，确保 Stop 返回或下一代启动前上一代已彻底终止。
 	cleanupGrace := p.groupCleanupGrace
 	if cleanupGrace <= 0 {
 		cleanupGrace = 200 * time.Millisecond
@@ -285,7 +268,7 @@ func (p *Proc) cleanupProcessGroup(pgid int, spec ProcSpec, grace time.Duration)
 	}
 }
 
-// copyProcessOutput 在转发失败后继续排空管道，避免子进程因输出缓冲写满而无法退出。
+// 转发失败后继续排空管道，防子进程写满缓冲区卡死无法退出。
 func copyProcessOutput(stdout io.Reader, out io.Writer, dropLine func(string) bool) error {
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -320,10 +303,9 @@ func (p *Proc) signaler() Signaler {
 	return DirectSignal
 }
 
-// Stop 停止子进程：先发 SIGTERM，grace 后仍未退出则 SIGKILL。停止后不再重启。
 func (p *Proc) Stop(grace time.Duration) {
-	// 递增代数与取走当前进程句柄在同一次持锁内完成：之后登记的只能是新一代的进程，不会被这次 Stop 终止。
-	// 进行中的 BeforeStart 只取消、不等待（它以 agent 身份运行，og-init 可能无权终止它）；它返回后看到代数已过期，不会启动进程。
+	// 递增代数与取走句柄在同锁内完成，确保本次 Stop 不会误杀后续新一代进程。
+	// BeforeStart 只取消不等待（无权强杀 agent 子进程），其返回后因代数过期不会启动。
 	p.mu.Lock()
 	p.gen++
 	if p.cancelLaunch != nil {
@@ -375,9 +357,7 @@ func (w procAbortWriter) Write(b []byte) (int, error) {
 	return w.proc.writeOutput(w.abort, b)
 }
 
-// writeOutput 将每个 Proc 的外部输出写入串行限制在最多 1 个协程：
-// 正常未阻塞时等待本次写入完成后同步返回；当外部 writer 卡死且当前代排空宽限到期（abort 关闭）时，
-// 当前代管道读取协程立即解除等待并退出，后续重启不会再启动第 2 个阻塞写入协程。
+// 外部输出写入限每 Proc 最多 1 协程；writer 卡死且 abort 关闭时当前代立即脱身，重启不再起第 2 个阻塞协程。
 func (p *Proc) writeOutput(abort <-chan struct{}, b []byte) (int, error) {
 	if p.out == nil {
 		return len(b), nil
@@ -423,7 +403,7 @@ func (p *Proc) writeOutput(abort <-chan struct{}, b []byte) (int, error) {
 
 const maxBufferedProcLogs = 64
 
-// asyncLog 异步写入监管器自身的日志，防止与子进程输出共用的容器日志端（Tee writer）阻塞时卡住 cmd.Wait、进程组清理或 Stop。
+// 异步记监管日志，防共用容器日志端阻塞时卡死 Wait、进程组清理或 Stop。
 func (p *Proc) asyncLog(fn func()) {
 	if p.logger == nil {
 		return
@@ -455,12 +435,10 @@ func (p *Proc) asyncLog(fn func()) {
 	}()
 }
 
-// State 返回是否在运行与重启次数。
 func (p *Proc) State() (bool, int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.running, p.restarts
 }
 
-// Stdout 是转发子进程输出的默认目标。
 var Stdout io.Writer = os.Stdout

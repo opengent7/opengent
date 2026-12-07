@@ -32,10 +32,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type PluginsPageProps = { tenant: string };
 
-/**
- * 模型网关插件（plan-model-gateway-plugins.md §8）：平台注册的插件目录、本租户的启用状态与有效能力。启用 / 停用需要二次确认；
- * 平台禁止的插件不能启用。真正的鉴权在后端（租户管理员）。
- */
 export function PluginsPage({ tenant }: PluginsPageProps) {
   const { t } = useTranslation("nav");
   return (
@@ -75,7 +71,6 @@ function PluginList({ tenant }: PluginsPageProps) {
       </Empty>
     );
   }
-  // 一方内置在前，外部服务按插件标识排序（服务端已按 plugin_key 排序）。
   const sorted = [...items].sort(
     (a, b) =>
       Number(a.manifest.plugin_kind !== "native") - Number(b.manifest.plugin_kind !== "native"),
@@ -101,7 +96,6 @@ function PluginCard({ tenant, plugin }: PluginCardProps) {
       action === "enable"
         ? api.modelGatewayPlugins.enable({ path: { plugin: plugin.id } })
         : api.modelGatewayPlugins.disable({ path: { plugin: plugin.id } }),
-    // 连接列表的错误提示与路由组都依赖插件状态，一并失效。
     invalidate: [modelGatewayKeys.plugins(tenant), modelGatewayKeys.providers(tenant)],
     success: (_, action) =>
       t(action === "enable" ? "pluginCatalog.toast.enabled" : "pluginCatalog.toast.disabled", {

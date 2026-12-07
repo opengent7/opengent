@@ -11,7 +11,6 @@ export const Route = createFileRoute("/login")({
     sso_error: z.string().optional(),
   }),
   beforeLoad: async ({ search }) => {
-    // 已登录（包括 OIDC 登录返回后）直接进入。
     if (await restoreSession().catch(() => false)) {
       throw redirect({ to: safeRedirect(search.redirect) });
     }

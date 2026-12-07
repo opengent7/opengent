@@ -4,10 +4,6 @@ import type { components } from "@opengent/sdk";
 type ProviderSettings = components["schemas"]["ModelProviderSettings"];
 type LogSettings = components["schemas"]["InstanceLogSettings"];
 
-/**
- * 第 197、198、228、233 项开关接口的模拟（叠加在 mockApi 之上，未处理的请求交回 mockApi）：平台的实例日志设置与租户的
- * 模型供应商设置。开启"记住测试结果"后，传入的（mockApi 的）供应商带上 last_test。
- */
 export type VisibilitySwitchesMockState = {
   providerSettings: ProviderSettings;
   logSettings: LogSettings;
@@ -40,7 +36,6 @@ export async function mockVisibilitySwitches(
       const b = req.postDataJSON() as { auto_test: boolean };
       state.writes.push({ key, body: b });
       state.providerSettings = { ...state.providerSettings, ...b };
-      // mockApi 的供应商列表随之带上（或清除）最近一次结果。
       for (const p of providers) {
         if (b.auto_test) {
           p.last_test = {

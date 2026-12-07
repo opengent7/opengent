@@ -28,7 +28,6 @@ export const projectMembersQuery = (tenant: string, project: string, cursor?: st
     placeholderData: keepPreviousData,
   });
 
-/** 选择项目成员时按邮箱或姓名在服务端搜索（前 20 个），不拉取项目的全部成员。 */
 export const projectMemberSearchQuery = (tenant: string, project: string, q: string) =>
   queryOptions({
     queryKey: [...projectKeys.members(tenant, project), "search", q] as const,
@@ -71,10 +70,8 @@ export const projectMembersByIdsQuery = (
   });
 };
 
-/** 单次按 ID 查询的成员数上限（与接口的 user_id maxItems、page_size 上限一致）。 */
 const MEMBERS_BY_ID_BATCH = 200;
 
-/** 按 ID 读取成员（把列表中的成员 ID 显示为姓名），只请求页面上出现的成员，不拉取全部成员。 */
 export const membersByIdQuery = (tenant: string, ids: readonly (string | undefined | null)[]) => {
   const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))].sort();
   return queryOptions({
@@ -100,7 +97,6 @@ export const membersByIdQuery = (tenant: string, ids: readonly (string | undefin
   });
 };
 
-/** 成员 ID → 显示名（姓名或邮箱）；未加载或已不是成员时返回 fallback（默认为 ID 本身）。 */
 export function useMemberNames(tenant: string, ids: readonly (string | undefined | null)[]) {
   const query = useQuery(membersByIdQuery(tenant, ids));
   const byId = new Map((query.data ?? []).map((m) => [m.user_id, m]));

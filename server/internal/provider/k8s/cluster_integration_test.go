@@ -32,12 +32,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// pauseImage 是长期运行、不需要写文件的最小镜像（k3s 使用的 pause 镜像，Docker Hub 可拉取），用来在不拉取 Runtime
-// 镜像的情况下验证调和与阶段。
 const pauseImage = "docker.io/rancher/mirrored-pause:3.6@sha256:74c4244427b7312c5b901fe0f67cbc53683d06f4f24c6faee65d4182bf0fa893"
 
-// TestClusterLifecycleOnARealAPIServer 在真实集群上运行 Reconciler，验证 Operator 依赖的实例操作（M2 K2）：
-// 创建后运行、重复下发不重复创建、停止保留卷、再次启动、失败回报、删除后不留资源。设置 OPENGENT_TEST_KUBECONTEXT 时运行。
+// 需设置 OPENGENT_TEST_KUBECONTEXT 在真实集群运行。
 func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 	cfg := testClusterConfig(t)
 	kube := kubernetes.NewForConfigOrDie(cfg)
@@ -84,7 +81,6 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 		if string(sec.Data["OPENGENT_INSTANCE_ID"]) != instance || len(sec.OwnerReferences) != 1 || sec.OwnerReferences[0].Kind != "AgentInstance" {
 			t.Fatalf("bootstrap secret: keys %d, owners %+v", len(sec.Data), sec.OwnerReferences)
 		}
-		// 待确认第 199 项：引导变量不出现在 AgentInstance 中（含 managedFields）。
 		raw, err := kube.RESTClient().Get().AbsPath("/apis/opengent.io/v1alpha1/namespaces", ns, "agentinstances", name).DoRaw(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -95,7 +91,6 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 	})
 
 	t.Run("a legacy agent instance with bootstrapEnv is moved into the secret", func(t *testing.T) {
-		// 旧版本写入的资源：spec.bootstrapEnv 带引导变量，没有 bootstrapSecretName。新调和器把它写进 Secret 并从资源中清除。
 		legacyID := ids.New(ids.Instance)
 		legacyName, _ := InstanceName(legacyID)
 		const marker = "legacy-bootstrap-marker"
@@ -239,9 +234,6 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 	})
 }
 
-// TestCapacityAcceptanceOnARealAPIServer 是 Compute Fleet K8s / K3s 首期的验收（D-115）：两个实例各有自己的 Pod 与 PVC；
-// 休眠（缩到 0）后唤醒复用原来的 PVC；集群放不下的 Pod 先报告等待调度，超过等待时间后以不可调度失败。文件内容在休眠后
-// 保留由 Provider 一致性测试（TestProviderConformanceKubernetes*）以 Runtime 镜像验证。
 func TestCapacityAcceptanceOnARealAPIServer(t *testing.T) {
 	cfg := testClusterConfig(t)
 	kube := kubernetes.NewForConfigOrDie(cfg)
@@ -325,7 +317,7 @@ func TestCapacityAcceptanceOnARealAPIServer(t *testing.T) {
 	})
 
 	t.Run("an unschedulable pod waits and then fails", func(t *testing.T) {
-		huge := newSpec(1_000_000) // 1000 核：任何测试集群都放不下
+		huge := newSpec(1_000_000)
 		start := time.Now()
 		var waiting string
 		r := ensure(t, huge, "op_huge.1", scheduleTimeout+2*time.Minute, func(ai *v1alpha1.AgentInstance) {
@@ -346,7 +338,6 @@ func TestCapacityAcceptanceOnARealAPIServer(t *testing.T) {
 	})
 }
 
-// startTestReconciler 在测试进程中运行与 Operator 相同的 Reconciler（scheduleTimeout 为 0 时使用默认值），直到测试结束。
 func startTestReconciler(t *testing.T, cfg *rest.Config, scheduleTimeout time.Duration) ctrl.Manager {
 	t.Helper()
 	ctrl.SetLogger(logr.FromSlogHandler(slog.New(slog.NewTextHandler(io.Discard, nil)).Handler()))
@@ -360,8 +351,7 @@ func startTestReconciler(t *testing.T, cfg *rest.Config, scheduleTimeout time.Du
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
 			&corev1.Pod{}: {Label: managed}, &appsv1.StatefulSet{}: {Label: managed},
 		}},
-		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
-		// 同一进程中的测试先后各起一个 manager，控制器名称不需要全局唯一（与 RunPlatformReconciler 相同）。
+		Client:     client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		Controller: ctrlconfig.Controller{SkipNameValidation: ptr(true)},
 	})
 	if err != nil {

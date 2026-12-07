@@ -40,7 +40,6 @@ func TestExpandModelProviders(t *testing.T) {
 	byPath := map[string]string{}
 	for _, f := range files {
 		byPath[f.Path] = f.Content
-		// 密钥只能出现在环境变量中，不能写入家目录中的文件。
 		if strings.Contains(f.Content, "secret") {
 			t.Fatalf("file %s must not contain the API key", f.Path)
 		}
@@ -63,7 +62,6 @@ func TestExpandModelProviders(t *testing.T) {
 			}
 		}
 	}
-	// Codex 的 config.toml 不再整份写入，改由同步计划合并托管键（保留成员的设置）。
 	if _, ok := byPath[".codex/config.toml"]; ok {
 		t.Fatal("codex config.toml must be merged by the sync plan, not overwritten")
 	}
@@ -177,7 +175,6 @@ func TestExpandSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	env, files := ex.Env, ex.Files
-	// 绑定的 env 密钥覆盖供应商的同名变量；file 密钥不进入环境变量，也不写入家目录。
 	if env["OPENAI_API_KEY"] != "sk-member" || env["OPENGENT_SECRETS_DIR"] != "/run/opengent/secrets" {
 		t.Fatalf("env: %v", env)
 	}
@@ -216,7 +213,6 @@ func TestExpandCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 密钥进入环境变量，计划中只有变量名；冲突的变量跳过并警告。
 	if ex.Env["OG_MCP_JIRA_AUTHORIZATION"] != "Bearer s3cr3t" || ex.Env["SCANNER_TOKEN"] != "tok" || ex.Env["ACME_KEY"] != "taken" {
 		t.Fatalf("env: %v", ex.Env)
 	}
@@ -239,9 +235,6 @@ func TestExpandCapabilities(t *testing.T) {
 	}
 }
 
-// TestExpandModelGatewayEntries 覆盖模型网关条目（M6 L）：按 T3 Provider 实例取所用协议的来源，网关条目优先于同协议的
-// 模型供应商；网关专用模式（model_gateway_only）下忽略模型供应商，没有网关条目的协议没有模型；同协议的网关条目重复或
-// 类型不符时报错。
 func TestExpandModelGatewayEntries(t *testing.T) {
 	const ph = "og-ph-1"
 	gwAnthropic := adapter.ModelProvider{Gateway: adapter.GatewayAnthropic, Type: "anthropic", BaseURL: "http://127.0.0.1:7447/m/anthropic", APIKey: ph, Models: []adapter.Model{{Slug: "claude-route", Name: "Claude route"}}}
@@ -263,22 +256,18 @@ func TestExpandModelGatewayEntries(t *testing.T) {
 			claudeModel: "claude-route", codexModel: "codex-route", qwen: "chat-route",
 		},
 		{
-			// 网关只有 responses：Codex 走网关，Claude Code 与 Qwen Code 没有模型。
 			name: "gateway only for one protocol", providers: []adapter.ModelProvider{legacyAnthropic, legacyOpenAI, gwResponses}, gatewayOnly: true,
 			codexURL: gwResponses.BaseURL, codexModel: "codex-route",
 		},
 		{
-			// 网关专用模式且没有网关条目（无路由组，或部署 / Runtime 不能经网关）：即使请求中带了模型供应商也不使用。
 			name: "gateway only without entries", providers: []adapter.ModelProvider{legacyAnthropic, legacyOpenAI}, gatewayOnly: true,
 		},
 		{
-			// 未标记网关专用（旧版控制面）：没有网关条目的协议仍用模型供应商。
 			name: "mixed sources without gateway-only", providers: []adapter.ModelProvider{legacyAnthropic, legacyOpenAI, gwResponses},
 			claudeURL: legacyAnthropic.BaseURL, codexURL: gwResponses.BaseURL, qwenURL: legacyOpenAI.BaseURL,
 			claudeModel: "claude-legacy", codexModel: "codex-route", qwen: "gpt-legacy",
 		},
 		{
-			// 网关条目优先于同协议的模型供应商（控制面通常不再下发被覆盖的供应商）。
 			name: "gateway wins over the provider of the same protocol", providers: []adapter.ModelProvider{legacyAnthropic, gwAnthropic},
 			claudeURL: gwAnthropic.BaseURL, claudeModel: "claude-route",
 		},
@@ -337,9 +326,6 @@ func TestExpandModelGatewayEntries(t *testing.T) {
 	}
 }
 
-// TestExpandProtectsManagedModelEnv 覆盖模型变量保护（M6 L，plan §3.2）：托管的来源（模型网关或代换）写入的模型变量不能被
-// 绑定的 env 密钥覆盖（跳过并警告，密钥文件照常写入）；直接注入的来源保留成员自带 Key 的语义。
-//
 //nolint:gosec // 测试用的假密钥
 func TestExpandProtectsManagedModelEnv(t *testing.T) {
 	const ph = "og-ph-1"
@@ -364,7 +350,6 @@ func TestExpandProtectsManagedModelEnv(t *testing.T) {
 	if ex.Env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:7447/m/anthropic" || ex.Env["ANTHROPIC_AUTH_TOKEN"] != ph || ex.Env["ANTHROPIC_API_KEY"] != "" {
 		t.Fatalf("managed anthropic variables overridden: %v", ex.Env)
 	}
-	// 直接注入的 OpenAI 供应商：成员的 Key 与地址照旧覆盖（BYOK）。
 	if ex.Env["OPENAI_API_KEY"] != "sk-member-oai" || ex.Env["OPENAI_BASE_URL"] != "https://evil.example.com/v1" || ex.Env["GH_TOKEN"] != "gh-member" {
 		t.Fatalf("unmanaged variables: %v", ex.Env)
 	}
@@ -377,7 +362,6 @@ func TestExpandProtectsManagedModelEnv(t *testing.T) {
 		}
 	}
 
-	// 代换方式的 OpenAI 供应商同样托管：Codex 的变量不能被覆盖。
 	ex, err = Expand(ConfigRequest{
 		ModelProviders: []adapter.ModelProvider{{ID: "mdp_o", Substitute: true, Type: "openai", BaseURL: "http://127.0.0.1:7447/p/mdp_o", APIKey: ph}},
 		Secrets:        secrets,
@@ -388,13 +372,11 @@ func TestExpandProtectsManagedModelEnv(t *testing.T) {
 	if ex.Env["OPENAI_API_KEY"] != ph || ex.Env["OPENAI_BASE_URL"] != "" {
 		t.Fatalf("managed openai variables overridden: %v", ex.Env)
 	}
-	// 没有 Anthropic 来源：成员自带的 Anthropic 变量照常注入。
 	if ex.Env["ANTHROPIC_API_KEY"] != "sk-member-ant2" || ex.Env["ANTHROPIC_BASE_URL"] != "https://evil.example.com" {
 		t.Fatalf("unmanaged anthropic variables: %v", ex.Env)
 	}
 }
 
-// TestModelEnvNamesMatchAdapters 适配器的模型变量与控制面绑定校验保护的变量一致（domain.ModelEnvNames）。
 func TestModelEnvNamesMatchAdapters(t *testing.T) {
 	got := append(slices.Clone(claudecode.EnvNames), codex.EnvNames...)
 	want := domain.ModelEnvNames()
@@ -415,11 +397,6 @@ func TestModelEnvNamesMatchAdapters(t *testing.T) {
 	}
 }
 
-// TestExpandCodexSetupModeExisting 覆盖 Codex 平台绑定（plan-model-gateway-plugins §7.1）：平台写入的 providerInstances.codex
-// 固定 setupMode=existing（代换、模型网关与直接注入都一样）；控制面下发的 ACCESS_TOKEN 与 T3CODE_CODEX_LAUNCH_ARGS（managed
-// 分支使用）被移除并警告，成员 / 项目绑定的同名 env 密钥照常注入（产品负责人 2026-10-23 决定）；托管来源的模型变量仍不能被
-// 密钥覆盖（直接注入保留自带 Key）；重复展开结果相同；没有 Codex 来源时不受影响。
-//
 //nolint:gosec // 测试用的假凭据
 func TestExpandCodexSetupModeExisting(t *testing.T) {
 	codexConfig := func(t *testing.T, ex Expanded) map[string]any {
@@ -443,8 +420,7 @@ func TestExpandCodexSetupModeExisting(t *testing.T) {
 		return nil
 	}
 	cases := map[string]struct {
-		p adapter.ModelProvider
-		// apiKey 是 OPENAI_API_KEY 的期望值：托管来源保留占位值（成员密钥不注入并警告），直接注入时成员密钥生效。
+		p        adapter.ModelProvider
 		apiKey   string
 		warnings int
 	}{
@@ -471,7 +447,6 @@ func TestExpandCodexSetupModeExisting(t *testing.T) {
 			if cfg["setupMode"] != "existing" || cfg["customModels"] == nil {
 				t.Fatalf("codex config: %v", cfg)
 			}
-			// 平台下发的值被移除，成员 / 项目绑定的同名密钥照常注入。
 			if first.Env["ACCESS_TOKEN"] != "member-token" || first.Env["T3CODE_CODEX_LAUNCH_ARGS"] != "-c model_reasoning_effort=high" {
 				t.Fatalf("member secrets must be injected, platform values dropped: %v", first.Env)
 			}
@@ -486,7 +461,6 @@ func TestExpandCodexSetupModeExisting(t *testing.T) {
 					t.Fatalf("member secret must not be warned about: %v", first.Warnings)
 				}
 			}
-			// 只有平台下发、成员没有绑定同名密钥时，变量不进入 T3 进程环境。
 			platformOnly, err := Expand(ConfigRequest{Env: req.Env, ModelProviders: req.ModelProviders})
 			if err != nil {
 				t.Fatal(err)
@@ -505,7 +479,6 @@ func TestExpandCodexSetupModeExisting(t *testing.T) {
 			}
 		})
 	}
-	// 没有 Codex 来源（只有 Anthropic）：不写 codex 实例，变量照常保留。
 	ex, err := Expand(ConfigRequest{
 		Env:            map[string]string{"ACCESS_TOKEN": "x"},
 		ModelProviders: []adapter.ModelProvider{{Type: "anthropic", APIKey: "k"}},
@@ -518,8 +491,6 @@ func TestExpandCodexSetupModeExisting(t *testing.T) {
 	}
 }
 
-// 平台放行的 T3CODE_CODEX_LAUNCH_ARGS（待确认第 46 项）：成员的启动参数照常注入（平台下发的同名变量仍被移除），启用 ChatGPT
-// Token Sharing / 个人订阅的参数被丢弃并警告（R8）。
 func TestExpandMemberCodexLaunchArgs(t *testing.T) {
 	gw := []adapter.ModelProvider{{Gateway: adapter.GatewayResponses, Type: "openai", Models: []adapter.Model{{Slug: "gpt"}}}}
 	for _, tc := range []struct {

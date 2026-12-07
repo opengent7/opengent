@@ -32,10 +32,8 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// realKey 是模型供应商的真实 Key：只在 Gateway 代换端点的内存中出现，中继看到的字节里不能有它。
 const realKey = "sk-real-SECRET-provider-key"
 
-// syncLog 是并发安全的日志缓冲。
 type syncLog struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -53,7 +51,6 @@ func (s *syncLog) String() string {
 	return s.b.String()
 }
 
-// instances 是测试用的实例引导令牌与实例事件处理（Hub 与注册服务共用）。
 type instances struct {
 	mu        sync.Mutex
 	tokens    map[string]string
@@ -95,7 +92,6 @@ func (r *instances) InstanceCertificateRenewed(context.Context, string, string, 
 	return nil
 }
 
-// noNodes 拒绝所有节点（本测试只有实例）。
 type noNodes struct{}
 
 func (noNodes) Redeem(context.Context, string, *tunnelv1.NodeInfo) (string, string, error) {
@@ -108,7 +104,6 @@ func (noNodes) NodeConnected(context.Context, string, string, *tunnelv1.Hello) (
 func (noNodes) NodeMessage(context.Context, string, *tunnelv1.AgentMessage) error { return nil }
 func (noNodes) NodeDisconnected(context.Context, string, time.Time)               {}
 
-// resolver 把每个实例的模型请求代换到测试上游。
 type resolver struct{ up gateway.Upstream }
 
 func (r resolver) ResolveCredential(context.Context, string, string, string) (gateway.Upstream, error) {
@@ -123,15 +118,13 @@ type noRenew struct{}
 
 func (noRenew) InstanceCertificateRenewed(context.Context, string, string, string) error { return nil }
 
-// platform 是 Gateway 与控制面的真实服务：Hub（gRPC，mTLS）与代换端点（HTTPS，mTLS）只监听进程内 listener，注册服务
-// 监听 TCP（相当于控制面的 8443）。
 type platform struct {
 	hub        *tunnel.Hub
 	hubLn      *Listener
 	credLn     *Listener
 	enrollAddr string
 	inst       *instances
-	upstream   chan string // 上游收到的 Authorization
+	upstream   chan string
 }
 
 func startPlatformServices(t *testing.T, h *harness) *platform {
@@ -149,14 +142,12 @@ func startPlatformServices(t *testing.T, h *harness) *platform {
 		return c
 	}
 
-	// Tunnel Hub：与 app.ServeHub 相同的 TLS 与 gRPC 选项。
 	p.hub = tunnel.NewHub(tunnel.HubConfig{Logger: quiet, Handler: noNodes{}, Instances: p.inst, CA: h.ca, HeartbeatInterval: time.Second})
 	hubSrv := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(serverCert(), h.ca))...)
 	p.hub.Register(hubSrv)
 	go func() { _ = hubSrv.Serve(p.hubLn) }()
 	t.Cleanup(hubSrv.Stop)
 
-	// 控制面注册服务。
 	enrollSrv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{serverCert()}})))
 	tunnelv1.RegisterEnrollmentServiceServer(enrollSrv, &tunnel.EnrollmentServer{
 		CA: h.ca, Redeemer: noNodes{}, Instances: p.inst, CertTTL: time.Hour, Logger: quiet,
@@ -166,7 +157,6 @@ func startPlatformServices(t *testing.T, h *harness) *platform {
 	go func() { _ = enrollSrv.Serve(ln) }()
 	t.Cleanup(enrollSrv.Stop)
 
-	// 模型供应商（SSE）与凭据代换端点：与 app.ServeCredentials 相同的 mTLS。
 	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.upstream <- r.Header.Get("Authorization")
 		body, _ := io.ReadAll(r.Body)
@@ -208,7 +198,6 @@ func (h *harness) peer() Peer {
 	return Peer{Name: "hk-1", Addr: h.conn, SPKISHA256: pki.SPKIFingerprint(h.certs.Leaf())}
 }
 
-// runConnector 运行真实的 Gateway 连接器，测试结束时停止（排空）并等待退出。
 func runConnector(t *testing.T, h *harness, p *platform, o connectorOpts) *Connector {
 	t.Helper()
 	peer := h.peer()
@@ -279,7 +268,6 @@ func TestConnectorDrainCancelsBlockedControlSend(t *testing.T) {
 		sess = s
 	}
 	c.mu.Unlock()
-	// 模拟另一条控制消息持有发送锁并阻塞在流控上，Drain 也会排队。
 	sess.sendMu.Lock()
 	defer sess.sendMu.Unlock()
 	cancel()
@@ -290,8 +278,6 @@ func TestConnectorDrainCancelsBlockedControlSend(t *testing.T) {
 	}
 }
 
-// TestConnectorEndToEnd：真实中继 + 真实连接器 + 真实 Hub / 注册服务 / 代换端点。沙箱经中继三个端口完成注册、建立
-// 实例隧道（平台经 Hub 打开到实例端口的数据流）与一次 SSE 模型请求；中继两侧都只有 TLS 记录。
 func TestConnectorEndToEnd(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	p := startPlatformServices(t, h)
@@ -304,7 +290,6 @@ func TestConnectorEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// 1. 注册：令牌经中继到控制面注册服务，实例按 CA 指纹与 server_name 校验平台（中继无法终止这条 TLS）。
 	instanceID := ids.New(ids.Instance)
 	token := secretMarker
 	p.inst.mu.Lock()
@@ -319,7 +304,6 @@ func TestConnectorEndToEnd(t *testing.T) {
 		t.Fatalf("enrolled as %s", e.NodeID)
 	}
 
-	// 2. 实例主动隧道经中继连到 Hub；平台打开到实例端口的数据流。
 	echo := listen(t)
 	go func() {
 		for {
@@ -366,7 +350,6 @@ func TestConnectorEndToEnd(t *testing.T) {
 	}
 	_ = conn.Close()
 
-	// 3. 模型请求：实例证书 mTLS 经中继到代换端点，真实 Key 只在代换端点内存中替换，SSE 逐条到达。
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
 		MinVersion: tls.VersionTLS13, RootCAs: h.ca.Pool(), ServerName: testServerName, Certificates: []tls.Certificate{e.Cert},
 	}}}
@@ -396,7 +379,6 @@ func TestConnectorEndToEnd(t *testing.T) {
 		t.Fatalf("upstream saw %q", got)
 	}
 
-	// 中继两侧（沙箱侧的原始字节）都没有令牌、正文与真实 Key。
 	for svc, tl := range h.taps {
 		for _, tp := range tl.all() {
 			r, w := tp.snapshot()
@@ -415,7 +397,6 @@ func TestConnectorEndToEnd(t *testing.T) {
 			t.Fatalf("relay %s forwarded = %v", serviceLabel(svc), got)
 		}
 	}
-	// 中继的假上游从未被使用：上游只由连接器决定。
 	for svc, u := range h.ups {
 		if u.count() != 0 {
 			t.Fatalf("relay reached %s fixture upstream directly", serviceLabel(svc))
@@ -423,7 +404,6 @@ func TestConnectorEndToEnd(t *testing.T) {
 	}
 }
 
-// TestConnectorReconnects：中继的连接器端口重启后，连接器按退避自动重连。
 func TestConnectorReconnects(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	ln := listen(t)
@@ -460,7 +440,6 @@ func TestConnectorReconnects(t *testing.T) {
 	})
 }
 
-// TestConnectorRefusesWrongRelay：指纹或名称与配置不符的中继在 TLS 握手阶段被拒绝，日志写明原因。
 func TestConnectorRefusesWrongRelay(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	right := h.peer()
@@ -486,7 +465,6 @@ func TestConnectorRefusesWrongRelay(t *testing.T) {
 	}
 }
 
-// TestConnectorRenewsRelayCertificate：中继证书到期前，连接器用同一把私钥为它续期并写审计；指纹不变。
 func TestConnectorRenewsRelayCertificate(t *testing.T) {
 	h := newHarness(t, harnessOpts{certTTL: 2 * time.Minute})
 	before := h.certs.Leaf()
@@ -508,7 +486,6 @@ func TestConnectorRenewsRelayCertificate(t *testing.T) {
 		t.Fatalf("renewal: %+v, new expiry %v", rec, after.NotAfter)
 	}
 
-	// 续期的拒绝条件：换了私钥、证书还不需要续期、过于频繁、审计失败。
 	log := slog.New(slog.DiscardHandler)
 	due := func() *x509.Certificate { return before }
 	otherKey, _, _ := pki.NewKey()
@@ -535,8 +512,6 @@ func TestConnectorRenewsRelayCertificate(t *testing.T) {
 	}
 }
 
-// TestConnectorRenewalAwaitsApproval 覆盖确认事项 49 的人工确认模式：AuthorizeRenewal 返回 ErrRenewalAwaitingApproval 时不签发、
-// 不写审计，中继继续使用当前证书（错误信息说明等待批准），指标记 awaiting_approval；批准后同一请求签发；授权本身失败时也不签发。
 func TestConnectorRenewalAwaitsApproval(t *testing.T) {
 	h := newHarness(t, harnessOpts{certTTL: 2 * time.Minute})
 	leaf := h.certs.Leaf()
@@ -576,7 +551,6 @@ func TestConnectorRenewalAwaitsApproval(t *testing.T) {
 	if got := testutil.ToFloat64(c.metrics.renewals.WithLabelValues("hk-1", renewalAwaiting)); got != 1 {
 		t.Fatalf("awaiting_approval metric: %v", got)
 	}
-	// 等待批准不占用续期频率限制：批准后立即签发。
 	approved = true
 	r = c.renew(context.Background(), sess, csr, log)
 	if r.GetError() != "" || len(r.GetCertificateDer()) == 0 || issued != 1 {
@@ -600,7 +574,6 @@ func TestConnectorRenewalAwaitsApproval(t *testing.T) {
 	}
 }
 
-// fakeRelay 是只用于测试连接器边界情况的中继：控制流由测试直接驱动，记录 OpenData 的第一帧与 Drain。
 type fakeRelay struct {
 	relayv1.UnimplementedRelayServiceServer
 	opens  chan *relayv1.RelayMessage
@@ -654,8 +627,6 @@ func open(id string, svc relayv1.Service) *relayv1.RelayMessage {
 	return &relayv1.RelayMessage{Payload: &relayv1.RelayMessage_Open{Open: &relayv1.Open{StreamId: id, Service: svc, ClientAddr: "198.51.100.7:4242"}}}
 }
 
-// TestConnectorRefusesUnknownServicesAndExcessStreams：中继请求枚举以外的服务、或超出 max_streams 时，连接器回连只带
-// error 的数据流；退出时发 Drain。
 func TestConnectorRefusesUnknownServicesAndExcessStreams(t *testing.T) {
 	h := newHarness(t, harnessOpts{})
 	f := &fakeRelay{opens: make(chan *relayv1.RelayMessage, 4), frames: make(chan *tunnelv1.DataFrame, 4), drains: make(chan struct{}, 4)}
@@ -666,7 +637,6 @@ func TestConnectorRefusesUnknownServicesAndExcessStreams(t *testing.T) {
 	defer gs.Stop()
 	peer := h.peer()
 	peer.Addr = ln.Addr().String()
-	// Hub listener 没有人 Accept：第一条流停在交付阶段，占用唯一的配额。
 	hubLn := NewListener("hub")
 	ctx, cancel := context.WithCancel(context.Background())
 	c, err := NewConnector(ConnectorConfig{

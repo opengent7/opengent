@@ -1,7 +1,5 @@
 //go:build integration
 
-// 模型供应商（M1a 任务 B6）：租户管理员维护供应商，API Key 只写不读；实例启动时控制面把解密后的供应商配置
-// 下发给 Runtime Agent，并写审计。
 package test
 
 import (
@@ -24,7 +22,6 @@ func TestModelProviders(t *testing.T) {
 		"models": []map[string]any{{"slug": "glm-5.3-flash", "name": "GLM Flash"}, {"slug": "glm-5.3"}},
 	}
 
-	// 权限：成员 403，其他租户 404。
 	expect(t, c.do(http.MethodPost, "/model-providers", body, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/model-providers", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/model-providers", body, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
@@ -35,14 +32,12 @@ func TestModelProviders(t *testing.T) {
 	if r.str("api_key_last4") != "abcd" || r.str("base_url") != "https://llm.example.com/anthropic" || r.body["api_key"] != nil {
 		t.Fatalf("create response: %v", r.body)
 	}
-	// 每种类型最多一个；校验。
 	expect(t, c.do(http.MethodPost, "/model-providers", body, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
 	bad := map[string]any{"type": "openai", "name": "x", "api_key": "k", "models": []map[string]any{{"slug": "a b"}}}
 	expect(t, c.do(http.MethodPost, "/model-providers", bad, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	bad = map[string]any{"type": "openai", "name": "x", "api_key": "k", "base_url": "ftp://x", "models": []map[string]any{{"slug": "a"}}}
 	expect(t, c.do(http.MethodPost, "/model-providers", bad, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 读取：任何接口都不返回密钥。
 	for _, path := range []string{"/model-providers", "/model-providers/" + id} {
 		r := c.do(http.MethodGet, path, nil, bearer(w.adminA), h)
 		expect(t, r, http.StatusOK, "")
@@ -50,7 +45,6 @@ func TestModelProviders(t *testing.T) {
 			t.Fatalf("%s leaks the api key", path)
 		}
 	}
-	// 跨租户：另一租户的供应商 ID 在本租户中不存在。
 	rb := c.do(http.MethodPost, "/model-providers", body, bearer(w.super), tenantHeader(w.slugB))
 	expect(t, rb, http.StatusCreated, "")
 	idB := rb.str("id")
@@ -58,7 +52,6 @@ func TestModelProviders(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+idB, map[string]any{"name": "x"}, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodDelete, "/model-providers/"+idB, nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 
-	// 轮换密钥。
 	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"api_key": "sk-rotated-wxyz"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if r.str("api_key_last4") != "wxyz" || len(r.body["models"].([]any)) != 2 {
@@ -66,7 +59,6 @@ func TestModelProviders(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"name": "x"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// 实例启动时下发解密后的供应商配置（单连接兼容模式，关闭 instance_model_gateway），并写审计。
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": false,
 	}, bearer(w.adminA)), http.StatusOK, "")
@@ -85,7 +77,6 @@ func TestModelProviders(t *testing.T) {
 		len(p.Models) != 2 || p.Models[0].Slug != "glm-5.3-flash" {
 		t.Fatalf("provider config: %+v", p)
 	}
-	// 配置经适配层展开后，密钥只出现在环境变量中。
 	ex, err := runtimeagent.Expand(cfg)
 	if err != nil || ex.Env["ANTHROPIC_AUTH_TOKEN"] != "sk-rotated-wxyz" {
 		t.Fatalf("expand: %v %v", ex.Env, err)
@@ -103,7 +94,6 @@ func TestModelProviders(t *testing.T) {
 			t.Fatalf("%s must be audited", a)
 		}
 	}
-	// 审计参数不含密钥。
 	if n := auditParamsContaining(t, "sk-"); n != 0 {
 		t.Fatalf("audit params contain api keys (%d rows)", n)
 	}
@@ -112,7 +102,6 @@ func TestModelProviders(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/model-providers/"+id, nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 }
 
-// auditParamsContaining 统计参数中含有 s 的审计记录数。
 func auditParamsContaining(t *testing.T, s string) int {
 	t.Helper()
 	ctx := context.Background()
@@ -131,7 +120,6 @@ func auditParamsContaining(t *testing.T, s string) int {
 	return n
 }
 
-// raw 返回响应体的 JSON 文本。
 func (r response) raw() string {
 	b, _ := json.Marshal(r.body)
 	return string(b)

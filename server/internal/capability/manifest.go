@@ -10,7 +10,6 @@ import (
 	"strings"
 )
 
-// ManifestDir 返回各 Agent 插件清单所在的目录（D-033：Claude Code 为 .claude-plugin，Codex 为 .codex-plugin）。
 func ManifestDir(agent string) (string, bool) {
 	switch agent {
 	case "claude-code":
@@ -21,14 +20,12 @@ func ManifestDir(agent string) (string, bool) {
 	return "", false
 }
 
-// Hook 是插件中的一个命令钩子。
 type Hook struct {
 	Event   string `json:"event"`
 	Matcher string `json:"matcher"`
 	Command string `json:"command"`
 }
 
-// MCPServer 是插件中的一个 MCP Server。
 type MCPServer struct {
 	Name    string `json:"name"`
 	Type    string `json:"type"`
@@ -36,7 +33,6 @@ type MCPServer struct {
 	URL     string `json:"url"`
 }
 
-// Manifest 是插件的审查摘要（需求文档 §9.8"Agent 插件的发布审查"）。
 type Manifest struct {
 	Name        string      `json:"name"`
 	Version     string      `json:"version"`
@@ -51,7 +47,6 @@ type Manifest struct {
 	Domains     []string    `json:"domains"`
 }
 
-// 插件运行时由 Agent 提供的变量，不需要平台密钥。
 var builtinEnv = []string{
 	"CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA", "CLAUDE_PROJECT_DIR", "CODEX_PLUGIN_ROOT", "PLUGIN_ROOT",
 	"HOME", "PATH", "PWD", "USER", "SHELL", "TMPDIR",
@@ -59,9 +54,6 @@ var builtinEnv = []string{
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
 
-// ParsePlugin 从包中读取插件清单与约定目录，生成审查摘要。只解析，不执行任何内容。
-// 组件位置以清单中的路径字段为准（字符串或字符串数组；hooks 与 mcpServers 也可以内联），缺省时使用约定目录：
-// commands/、agents/、skills/、hooks/hooks.json、.mcp.json、.app.json。
 func ParsePlugin(fs Files, agent string) (Manifest, error) {
 	dir, ok := ManifestDir(agent)
 	if !ok {
@@ -134,7 +126,6 @@ func ParsePlugin(fs Files, agent string) (Manifest, error) {
 	return m, nil
 }
 
-// componentPaths 返回组件目录：清单字段为字符串或字符串数组时使用它们（相对插件根目录），否则用约定目录。
 func componentPaths(field json.RawMessage, def string) []string {
 	var one string
 	var many []string
@@ -154,7 +145,6 @@ func componentPaths(field json.RawMessage, def string) []string {
 	return out
 }
 
-// componentDocs 返回组件的 JSON 文档：清单字段是对象时内联，是路径（或路径数组）时读取文件，缺省时读取约定文件。
 func componentDocs(fs Files, field json.RawMessage, def string) []json.RawMessage {
 	var obj map[string]json.RawMessage
 	if json.Unmarshal(field, &obj) == nil && obj != nil {
@@ -169,7 +159,6 @@ func componentDocs(fs Files, field json.RawMessage, def string) []json.RawMessag
 	return out
 }
 
-// markdownNames 列出目录下的 Markdown 文件名（去掉扩展名，子目录用 / 连接）。
 func markdownNames(fs Files, dir string) []string {
 	var out []string
 	for p := range fs {
@@ -181,7 +170,6 @@ func markdownNames(fs Files, dir string) []string {
 	return out
 }
 
-// skillNames 列出目录下含 SKILL.md 的子目录。
 func skillNames(fs Files, dir string) []string {
 	var out []string
 	for p := range fs {
@@ -193,7 +181,6 @@ func skillNames(fs Files, dir string) []string {
 	return out
 }
 
-// parseHooks 解析 {"hooks": {Event: [{matcher, hooks: [{type, command}]}]}} 或直接 {Event: [...]}。
 func parseHooks(src json.RawMessage) []Hook {
 	var wrapped struct {
 		Hooks map[string]json.RawMessage `json:"hooks"`
@@ -227,7 +214,6 @@ func parseHooks(src json.RawMessage) []Hook {
 	return out
 }
 
-// parseMCP 解析 {"mcpServers": {name: {...}}} 或直接 {name: {...}}，返回服务器与引用的环境变量。
 func parseMCP(src json.RawMessage) ([]MCPServer, []string) {
 	var wrapped struct {
 		Servers map[string]json.RawMessage `json:"mcpServers"`
@@ -288,7 +274,6 @@ func collectEnv(s string, into map[string]bool) {
 	}
 }
 
-// objectKeys 返回 JSON 对象（或其中 field 字段对象）的键。
 func objectKeys(src json.RawMessage, field string) []string {
 	obj := map[string]json.RawMessage{}
 	if json.Unmarshal(src, &obj) != nil {

@@ -1,6 +1,5 @@
 //go:build integration
 
-// Gateway 平台入口（M1a 任务 C1）：经 Gateway 调用平台 API，控制面只采信 Gateway 设置的转发头。
 package test
 
 import (
@@ -50,7 +49,6 @@ func TestPlatformAPIThroughGateway(t *testing.T) {
 	}
 	email := "gw-" + uniqueSlug("u") + "@example.com"
 	userID := createUser(t, email, "gateway-password-1")
-	// 客户端伪造的 X-Forwarded-For 被 Gateway 丢弃；控制面记录的来源 IP 是 Gateway 看到的客户端地址。
 	rec, body := call(http.MethodPost, "/auth/login", map[string]any{"email": email, "password": "gateway-password-1", "refresh_token_delivery": "body"},
 		map[string]string{"X-Forwarded-For": "6.6.6.6"})
 	if rec.Code != http.StatusOK {

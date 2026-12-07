@@ -12,8 +12,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// TestKubernetesTargetClusterInfo 覆盖 K8s / K3s 机器（M2 K5）：Operator 以整个集群为一个节点接入，Hello 中的集群信息
-// （版本、节点、StorageClass、RuntimeClass）经节点接口返回，容量为就绪节点之和；Docker 节点没有集群信息。
 func TestKubernetesTargetClusterInfo(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -91,7 +89,6 @@ func TestKubernetesTargetClusterInfo(t *testing.T) {
 		t.Fatalf("node: %v", node)
 	}
 
-	// Docker 节点不带集群信息。
 	_, docker, _ := lp.setupFakeNode(t)
 	items, _ := c.do(http.MethodGet, "/targets/"+docker+"/nodes", nil, bearer(w.adminA), h).body["items"].([]any)
 	if len(items) != 1 || items[0].(map[string]any)["cluster"] != nil {

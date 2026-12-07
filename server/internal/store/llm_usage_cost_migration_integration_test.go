@@ -13,8 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// LLM 用量费用的迁移（M6 L 阶段 3）：旧的小时汇总行保留（新维度为空）；新唯一键允许只在路由组 / 费用口径上不同的行；
-// 估算费用必须有金额与币种；回退把只在新维度上不同的行合并回旧键（合计相加），并能再次前进。
 func TestLLMUsageCostMigration(t *testing.T) {
 	const previousVersion, version = int64(20261021220000), int64(20261022090000)
 	ctx := context.Background()
@@ -38,7 +36,6 @@ func TestLLMUsageCostMigration(t *testing.T) {
 	}
 	defer s.Close()
 	tenant, _, _ := seed(t, s)
-	// platform scope: the tables force row level security even for their owner
 	exec := func(query string, args ...any) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -67,7 +64,6 @@ func TestLLMUsageCostMigration(t *testing.T) {
 	if _, err := migrator.UpTo(ctx, version); err != nil {
 		t.Fatal(err)
 	}
-	// 同一旧键、不同费用口径：新键下是两行。
 	must(exec(`INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, route_group_id,
 		cost_currency, cost_source, cost_status, target_scope, period_start, request_count, failed_count, denied_count, aborted_count,
 		latency_ms, bytes_in, bytes_out, input_tokens, cost_amount)

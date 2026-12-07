@@ -21,8 +21,6 @@ func TestReadSSEEventLimit(t *testing.T) {
 		{name: "empty data line exceeds limit", size: maxSSELine, end: "\ndata:\n\n", over: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Each data line fits the existing line limit. Only the joined event
-			// (including the separating newline) can exceed it.
 			first := "SECRET_EVENT_" + strings.Repeat("x", tc.size/2-len("SECRET_EVENT_"))
 			second := strings.Repeat("y", tc.size-len(first)-1)
 			stream := "event: answer\ndata: " + first + "\ndata: " + second + tc.end
@@ -51,8 +49,6 @@ func TestReadSSEEventLimit(t *testing.T) {
 }
 
 func TestReadSSELargeSingleLine(t *testing.T) {
-	// Keep accepting a line just below the scanner limit, including its
-	// "data: " prefix and terminating newline.
 	part := strings.Repeat("x", maxSSELine-len("data: \n")-1)
 	calls := 0
 	err := ReadSSE(strings.NewReader("data: "+part+"\n\n"), func(_, data string) error {

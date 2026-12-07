@@ -14,8 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
-// TestMigrationsRoundTrip 执行全部迁移、全部回滚、再全部执行（AGENTS.md §3.8：迁移同时写 up 与 down）。回滚后 public
-// 中只剩 goose 的版本表：down 漏删的表、函数或类型会让第二次 up 失败或留在这里。
 func TestMigrationsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	url, terminate, err := storetest.StartPostgres(ctx)
@@ -55,7 +53,6 @@ func TestMigrationsRoundTrip(t *testing.T) {
 	}
 }
 
-// leftovers 列出 public 中除 goose 版本表以外的表、视图、序列、函数与类型。
 func leftovers(ctx context.Context, t *testing.T, db *sql.DB) []string {
 	t.Helper()
 	rows, err := db.QueryContext(ctx, `

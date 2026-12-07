@@ -47,7 +47,6 @@ func TestOpenDataAbandonedRequest(t *testing.T) {
 				State: tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{cert}}},
 			}})
 			p := &pendingStream{nodeID: nodeID, ready: make(chan openResult), done: make(chan struct{})}
-			// 模拟 OpenData 已领取 pending、但 OpenStream 在结果交付前取消的情况。
 			close(p.done)
 			h := NewHub(HubConfig{})
 			h.pending["abandoned"] = p

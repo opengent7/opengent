@@ -105,8 +105,6 @@ func TestLifecyclePolicyReferenceCascades(t *testing.T) {
 		if rows, err := q.DeleteInstanceClass(ctx, sqlc.DeleteInstanceClassParams{TenantID: a.tenantID, ID: a.classID}); err != nil || rows != 1 {
 			return fmt.Errorf("delete instance class: rows=%d: %w", rows, err)
 		}
-		// The project owns a purged instance. Deleting it physically removes both
-		// the project policy and the instance policy through native cascades.
 		if rows, err := q.DeleteProject(ctx, sqlc.DeleteProjectParams{TenantID: a.tenantID, ID: a.projectID}); err != nil || rows != 1 {
 			return fmt.Errorf("delete project: rows=%d: %w", rows, err)
 		}
@@ -197,7 +195,6 @@ func TestLifecyclePolicyInsertConcurrentWithScopeDeleteLeavesNoOrphan(t *testing
 	case err := <-insertDone:
 		t.Fatalf("foreign-key insert returned before the deleting transaction committed: %v", err)
 	case <-time.After(250 * time.Millisecond):
-		// The FK key-share check is blocked by the uncommitted delete.
 	}
 	close(allowCommit)
 	if err := <-deleteDone; err != nil {

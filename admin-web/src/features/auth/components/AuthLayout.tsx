@@ -16,10 +16,6 @@ const FEATURES = [
   { key: "security", icon: ShieldCheckIcon },
 ] as const;
 
-/**
- * 未进入壳层的页面（登录、改密、无权访问等）：宽屏左侧为品牌介绍面板，右侧为表单卡片；
- * 窄屏只保留表单。右上角语言与主题切换，品牌名取平台公开品牌设置。
- */
 export function AuthLayout({ children }: AuthLayoutProps) {
   const { t } = useTranslation("auth");
   const branding = useQuery(publicBrandingQuery());

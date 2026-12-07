@@ -7,18 +7,15 @@ import (
 	"net/url"
 )
 
-// feishu 实现飞书网页应用登录：OAuth 2.0 授权码 + PKCE，再读取 user_info。
-// 应用需要开通"获取用户邮箱信息"权限（contact:user.email:readonly），否则不返回邮箱。
+// 飞书应用须开通 contact:user.email:readonly 才会返回邮箱。
 type feishu struct {
 	cfg Config
 	c   httpClient
 	ep  Endpoints
 }
 
-// AuthEndpoint 返回飞书授权页地址，供连接测试展示。
 func (f *feishu) AuthEndpoint() string { return f.ep.FeishuAccounts + "/open-apis/authen/v1/authorize" }
 
-// AuthURL 构造携带 PKCE S256 挑战的飞书登录地址。
 func (f *feishu) AuthURL(state, challenge string) string {
 	return withQuery(f.AuthEndpoint(), url.Values{
 		"client_id": {f.cfg.ClientID}, "redirect_uri": {f.cfg.RedirectURL}, "response_type": {"code"}, "state": {state},
@@ -26,7 +23,6 @@ func (f *feishu) AuthURL(state, challenge string) string {
 	})
 }
 
-// Exchange 用授权码和 PKCE verifier 换取身份，优先采用企业邮箱。
 func (f *feishu) Exchange(ctx context.Context, code, verifier string) (Identity, error) {
 	var tok struct {
 		Code        int    `json:"code"`
@@ -71,7 +67,6 @@ func (f *feishu) Exchange(ctx context.Context, code, verifier string) (Identity,
 	return id, nil
 }
 
-// CheckCredentials 验证应用凭据，仅返回不含上游错误原文的失败原因。
 func (f *feishu) CheckCredentials(ctx context.Context) error {
 	var out struct {
 		Code int    `json:"code"`

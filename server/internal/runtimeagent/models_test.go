@@ -21,7 +21,6 @@ func gatewayEntry(protocol string, slugs ...string) adapter.ModelProvider {
 	return adapter.ModelProvider{Gateway: protocol, Type: adapter.GatewayType(protocol), Models: models}
 }
 
-// newModelAgent 返回代换已就绪的 Agent（本地模型端点 + 实例证书），不启动控制端口。
 func newModelAgent(t *testing.T, init *fakeInit) *Agent {
 	t.Helper()
 	a := &Agent{cfg: Config{Init: init, Logger: quiet, CredentialEndpoint: "credentials.test:443"}}
@@ -58,8 +57,6 @@ func (f *fakeInit) count() int {
 	return len(f.reqs)
 }
 
-// TestPutModelsUpdatesModelListsWhileRunning 覆盖路由组变更的热更新：只有模型列表变化时只合并写 T3 设置（不重启），
-// 协议增减或非网关专用的启动配置需要重启，不写入。
 func TestPutModelsUpdatesModelListsWhileRunning(t *testing.T) {
 	init := &fakeInit{}
 	a := newModelAgent(t, init)
@@ -82,7 +79,6 @@ func TestPutModelsUpdatesModelListsWhileRunning(t *testing.T) {
 	runEnv := a.runEnv
 	starts := init.count()
 
-	// 只有模型列表变化（含默认模型）：写入一个只含 providerInstances 的设置补丁，进程环境不变。
 	rec := callJSON(t, a.putModels, ModelsRequest{ModelProviders: []adapter.ModelProvider{
 		gatewayEntry(adapter.GatewayAnthropic, "claude-c", "claude-a"),
 		gatewayEntry(adapter.GatewayResponses, "gpt-a", "gpt-b"),
@@ -110,19 +106,16 @@ func TestPutModelsUpdatesModelListsWhileRunning(t *testing.T) {
 		t.Fatalf("codex provider: %+v", a.provider)
 	}
 
-	// 去掉一个协议：Codex 的环境与托管供应商随之变化，必须重启，不写入。
 	rec = callJSON(t, a.putModels, ModelsRequest{ModelProviders: []adapter.ModelProvider{gatewayEntry(adapter.GatewayAnthropic, "claude-c")}})
 	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != http.StatusOK || !res.RestartRequired || init.count() != starts+1 {
 		t.Fatalf("protocol removal: %d %s requests=%d", rec.Code, rec.Body, init.count()-starts)
 	}
 
-	// 只有网关条目可以在运行中更新。
 	legacy := adapter.ModelProvider{ID: "mdp_x", Substitute: true, Type: "anthropic", Models: []adapter.Model{{Slug: "x"}}}
 	if rec := callJSON(t, a.putModels, ModelsRequest{ModelProviders: []adapter.ModelProvider{legacy}}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("legacy entry: %d", rec.Code)
 	}
 
-	// 启动配置不是网关专用：模型来自模型供应商，运行中不更新。
 	start.ModelGatewayOnly = false
 	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusNoContent {
 		t.Fatalf("put config: %d %s", rec.Code, rec.Body)
@@ -134,9 +127,6 @@ func TestPutModelsUpdatesModelListsWhileRunning(t *testing.T) {
 	}
 }
 
-// TestPutModelsApplyRemovals 覆盖第 239 项：租户策略不是默认值时（apply_removals），被移除协议的模型立即从运行中的列表去掉（该 Agent 的
-// customModels 为空），进程环境不变，仍返回 restart_required；相同的变更不重复写入；协议恢复后按热更新写回完整列表。默认（不带
-// apply_removals）时不写入。
 func TestPutModelsApplyRemovals(t *testing.T) {
 	init := &fakeInit{}
 	a := newModelAgent(t, init)
@@ -197,14 +187,12 @@ func TestPutModelsApplyRemovals(t *testing.T) {
 		t.Fatalf("the process environment and the Codex provider must not change: %v %+v", a.runEnv, a.provider)
 	}
 
-	// the same change again (periodic reconcile): nothing new to write
 	rec = callJSON(t, a.putModels, ModelsRequest{ModelProviders: removal, ApplyRemovals: true})
 	res = SyncResult{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || !res.ModelsTrimmed || init.count() != starts+1 {
 		t.Fatalf("repeat: %d %s requests=%d", rec.Code, rec.Body, init.count()-starts)
 	}
 
-	// the protocol comes back unchanged: a plain hot update restores the list
 	rec = callJSON(t, a.putModels, ModelsRequest{ModelProviders: append(removal, gatewayEntry(adapter.GatewayResponses, "gpt-a")), ApplyRemovals: true})
 	res = SyncResult{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || res.RestartRequired || init.count() != starts+2 {
@@ -214,7 +202,6 @@ func TestPutModelsApplyRemovals(t *testing.T) {
 		t.Fatalf("restored settings: %s %v", file.Content, file.ModelLists)
 	}
 
-	// pending (no protocol at start) → first publish: nothing was removed, nothing to trim
 	pending := ConfigRequest{Env: map[string]string{"T3CODE_OPENGENT_MODEL_GATEWAY": "pending"}, ModelGatewayOnly: true}
 	if rec := callJSON(t, a.putConfig, pending); rec.Code != http.StatusNoContent {
 		t.Fatalf("put config: %d %s", rec.Code, rec.Body)

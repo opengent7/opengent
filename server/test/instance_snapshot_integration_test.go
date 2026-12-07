@@ -1,7 +1,5 @@
 //go:build integration
 
-// 快照与重建的状态机、权限与失败路径（M2 S4，需求文档 §5.2.1、§5.3.7）：模拟节点与模拟 Runtime Agent。真实打包、上传与
-// 恢复见 TestInstanceSnapshotAndRebuildOnDocker。
 package test
 
 import (
@@ -28,7 +26,6 @@ func TestInstanceSnapshotRequiresObjectStorage(t *testing.T) {
 }
 
 func TestInstanceSnapshotAndRebuildStateMachine(t *testing.T) {
-	// 预签名在本地计算，不访问对象存储；模拟 Runtime Agent 不使用这些地址。
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.ObjectStore = config.ObjectStore{
 			Endpoint: "objects.example.test", Secure: true, Bucket: "snapshots", AccessKey: "ak", SecretKey: "sk",
@@ -61,7 +58,6 @@ func TestInstanceSnapshotAndRebuildStateMachine(t *testing.T) {
 		return c.do(http.MethodGet, "/instances/"+id+"/snapshots/"+snapID, nil, bearer(w.memberA), h)
 	}
 
-	// 对象存储的地址对所有实例隐式放行（路径与虚拟主机风格两个域名）。
 	eventually(t, "egress policy allows object storage", func() bool {
 		p := f.egress.Load()
 		if p == nil {
@@ -79,14 +75,12 @@ func TestInstanceSnapshotAndRebuildStateMachine(t *testing.T) {
 		return false
 	})
 
-	// 权限：同项目的其他成员与其他租户 404；跳过重建前快照但没有任何快照时 409。
 	expect(t, act(w.auditorA, "snapshot", nil), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":snapshot", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 	expect(t, act(w.memberA, "rebuild", map[string]any{"skip_snapshot": true}), http.StatusConflict, "INVALID_STATE")
 	expect(t, act(w.memberA, "rebuild", map[string]any{"snapshot_id": "snp_01j9z3k6x8q2w5e7r9t1y3u5i7"}), http.StatusNotFound, "NOT_FOUND")
 	expect(t, act(w.memberA, "rebuild", map[string]any{"target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7"}), http.StatusNotFound, "NOT_FOUND")
 
-	// 快照失败：实例回到 running（重新下发配置启动 T3），操作失败，快照记录为 failed。
 	f.rt.snapshotFails.Store(true)
 	r = act(w.memberA, "snapshot", nil)
 	expect(t, r, http.StatusAccepted, "")
@@ -104,7 +98,6 @@ func TestInstanceSnapshotAndRebuildStateMachine(t *testing.T) {
 		t.Fatalf("a running instance must drain, snapshot and restart T3: %v", events)
 	}
 
-	// 快照成功：段大小与上传地址按磁盘规格签发，快照可用；操作成功，实例回到 running。
 	f.rt.snapshotFails.Store(false)
 	r = act(w.memberA, "snapshot", nil)
 	expect(t, r, http.StatusAccepted, "")
@@ -126,7 +119,6 @@ func TestInstanceSnapshotAndRebuildStateMachine(t *testing.T) {
 		t.Fatalf("snapshot request: segment %d, %d urls", req.SegmentSize, len(req.URLs))
 	}
 
-	// 重建前快照失败：不删除任何数据，实例转 failed。
 	f.rt.snapshotFails.Store(true)
 	deletes := f.count(f.deletes, id)
 	r = act(w.memberA, "rebuild", nil)
@@ -142,7 +134,6 @@ func TestInstanceSnapshotAndRebuildStateMachine(t *testing.T) {
 		t.Fatal("a failed pre-rebuild snapshot must not delete the instance")
 	}
 
-	// Failed 仍可能持有完整原数据，禁止跳过备份；选择历史快照时也必须先保存当前卷。
 	expect(t, act(w.memberA, "rebuild", map[string]any{"skip_snapshot": true}), http.StatusConflict, "INVALID_STATE")
 	f.rt.snapshotFails.Store(false)
 	r = act(w.memberA, "rebuild", map[string]any{"snapshot_id": goodSnap})
@@ -164,7 +155,6 @@ func TestInstanceSnapshotAndRebuildStateMachine(t *testing.T) {
 		t.Fatalf("restored snapshot = %q, want %q", restored, goodSnap)
 	}
 
-	// 已停止的实例：快照后回到 stopped。
 	f.rt.snapshotFails.Store(false)
 	expect(t, act(w.memberA, "stop", nil), http.StatusAccepted, "")
 	lp.waitState(t, id, "stopped")

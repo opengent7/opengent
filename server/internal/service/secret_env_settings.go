@@ -11,10 +11,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项，产品负责人 2026-10-24）：T3CODE_ 前缀默认保留，超级管理员只能从
-// domain.BindableT3EnvCandidates 中放行。设置只在平台一级（它改变的是 T3 自身的行为），租户不能再放宽。
+// T3CODE_ 前缀默认保留，仅超级管理员可从候选集放行，租户不可放宽。
 
-// secretEnvSettings 读取平台的密钥环境变量设置（platform_settings 没有租户 RLS，任何作用域都能读取）。
 func secretEnvSettings(ctx context.Context, q *sqlc.Queries) (domain.SecretEnvSettings, error) {
 	ps, err := q.GetPlatformSettings(ctx)
 	if err != nil {
@@ -23,7 +21,6 @@ func secretEnvSettings(ctx context.Context, q *sqlc.Queries) (domain.SecretEnvSe
 	return domain.ParseSecretEnvSettings(ps.SecretEnv)
 }
 
-// GetSecretEnvSettings 返回平台放行的 T3CODE_ 变量名（超级管理员）。
 func (s *PlatformService) GetSecretEnvSettings(ctx context.Context) (domain.SecretEnvSettings, error) {
 	var out domain.SecretEnvSettings
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
@@ -37,8 +34,6 @@ func (s *PlatformService) GetSecretEnvSettings(ctx context.Context) (domain.Secr
 	return out, nil
 }
 
-// UpdateSecretEnvSettings 整体替换平台放行的 T3CODE_ 变量名（超级管理员），写审计。撤销放行后已有的密钥不能再绑定，
-// 已绑定的在实例启动时跳过（instanceSecrets）。
 func (s *PlatformService) UpdateSecretEnvSettings(ctx context.Context, in domain.SecretEnvSettings) (domain.SecretEnvSettings, error) {
 	in, err := in.Normalize()
 	if err != nil {

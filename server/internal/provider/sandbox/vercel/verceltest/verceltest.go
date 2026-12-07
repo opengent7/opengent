@@ -1,13 +1,3 @@
-// Package verceltest 是 Vercel Sandbox REST API 与 Vercel Container Registry（VCR）的测试替身（M7-4）：按官方 OpenAPI
-// （https://vercel.com/openapi.json）与 @vercel/sandbox 3.9.0 的请求 / 应答形状实现驱动用到的接口，状态机与真实平台一致的
-// 部分：持久沙箱停止时快照文件系统、只保留最近 N 份；恢复只经 GET …?resume=true（其余调用从不恢复）；恢复是冷启动——
-// 进程与 tmpfs 丢失、文件系统保留；会话上限 24 小时；删除沙箱不级联删除快照（deleteOrphanSnapshots 在后台删除）。
-//
-// 命令接口不执行任意 shell：替身按驱动脚本首行的标记（`# opengent:vercel-*`）识别挂载 identity tmpfs、启动 og-init、投递
-// 引导令牌三类命令，另外识别 AgentWriteScript / AgentReadScript（一致性测试以 agent 读写文件）。启动 og-init 时调用
-// OnInit（集成测试在其中运行真实的 Runtime Agent 注册与实例隧道），会话停止时取消其 ctx 并清空 tmpfs 目录。
-//
-// 本包不依赖 vercel 驱动包（驱动的单元测试也使用它），标记字符串与驱动中的脚本保持一致。
 package verceltest
 
 import (
@@ -29,15 +19,11 @@ import (
 	"github.com/google/go-containerregistry/pkg/registry"
 )
 
-// 一致性测试以 agent 身份读写文件的脚本（命令为 runuser -u agent -- /bin/sh -c <脚本>，路径与内容经环境变量传入）。
 const (
-	// AgentWriteScript 通过环境变量传入路径和内容，用于验证 agent 的写入权限。
 	AgentWriteScript = `printf %s "$OG_CONTENT" > "$OG_PATH"`
-	// AgentReadScript 通过环境变量传入路径，用于验证 agent 的读取权限。
-	AgentReadScript = `cat "$OG_PATH"`
+	AgentReadScript  = `cat "$OG_PATH"`
 )
 
-// AgentCommand 返回以 agent 身份执行 script 的命令请求体（命令以 root 运行，runuser 切换到 agent）。
 func AgentCommand(script string, env map[string]string) map[string]any {
 	cmd := map[string]any{"command": "runuser", "args": []string{"-u", "agent", "--", "/bin/sh", "-c", script}}
 	if env != nil {
@@ -46,28 +32,19 @@ func AgentCommand(script string, env map[string]string) map[string]any {
 	return cmd
 }
 
-// SessionCap 是会话上限（Pro / Enterprise）。
 const SessionCap = 24 * time.Hour
 
 var namePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
-// Server 是假的 Vercel：API 与 VCR 各一个 httptest 服务器，另有一个匿名可读写的源镜像仓库（模拟平台发布 Runtime 镜像的仓库）。
 type Server struct {
 	Token, TeamID, TeamSlug, ProjectID, ProjectName string
-	// Plan 是 team 的 billing.plan（hobby / pro / enterprise；空表示 billing 为 null）。
-	Plan string
-	// TokenExpiresAt 为 nil 表示 Token 没有过期时间。
-	TokenExpiresAt *int64
-	// PreparePolls 是 VCR 把推送的镜像准备好之前 tag 状态为 preparing 的查询次数。
-	PreparePolls int
-	// StoppingPolls 是停止后沙箱保持 stopping 的读取次数（模拟快照耗时）。
-	StoppingPolls int
-	// KeepOrphans 让 deleteOrphanSnapshots 不生效（模拟后台删除未完成或不级联）。
-	KeepOrphans bool
-	// OnInit 在 og-init 启动时调用（会话停止时取消 ctx）。
-	OnInit func(ctx context.Context, s Session)
-	// Dir 是会话 tmpfs 目录的父目录。
-	Dir string
+	Plan                                            string
+	TokenExpiresAt                                  *int64
+	PreparePolls                                    int
+	StoppingPolls                                   int
+	KeepOrphans                                     bool
+	OnInit                                          func(ctx context.Context, s Session)
+	Dir                                             string
 
 	API, VCR, Source *httptest.Server
 
@@ -76,21 +53,18 @@ type Server struct {
 	seq       int
 	sandboxes map[string]*Sandbox
 	snapshots map[string]*Snapshot
-	images    map[string]*image // "<repo>@<digest>" 与 "<repo>:<tag>"
+	images    map[string]*image
 	calls     []string
 	failures  []failure
 	resumes   int
 }
 
-// Session 是交给 OnInit 的会话信息。
 type Session struct {
 	Sandbox, ID string
 	Env         map[string]string
-	// IdentityDir 是 /var/lib/opengent-runtime/identity 在宿主机上的位置（tmpfs：每个会话一个新目录，停止时删除）。
 	IdentityDir string
 }
 
-// Sandbox 是假平台上的沙箱。
 type Sandbox struct {
 	Name, Status, Image, Region string
 	Persistent                  bool
@@ -102,13 +76,11 @@ type Sandbox struct {
 	Tags                        map[string]string
 	Policy                      json.RawMessage
 	CurrentSnapshot             string
-	// Files 是 rootfs 上的文件（随快照保留）。
-	Files    map[string]string
-	Session  *session
-	Sessions int
-	// CreateBody 是创建请求（断言用）。
-	CreateBody map[string]any
-	stopping   int
+	Files                       map[string]string
+	Session                     *session
+	Sessions                    int
+	CreateBody                  map[string]any
+	stopping                    int
 }
 
 type session struct {
@@ -116,22 +88,21 @@ type session struct {
 	startedAt     int64
 	timeout       int64
 	policy        json.RawMessage
-	stateDir      string // tmpfs 挂载点（/var/lib/opengent-runtime）
+	stateDir      string
 	mounted       bool
 	initRunning   bool
 	cancel        context.CancelFunc
 	commands      map[string]*int
-	output        map[string]string // 命令的标准输出（经 /cmd/{id}/logs 读取）
+	output        map[string]string
 	tokens        []string
 	initEnv       map[string]string
 	policyUpdates int
 }
 
-// Snapshot 是假平台上的快照。
 type Snapshot struct {
 	ID, Sandbox, Status string
 	Expiration          int64
-	background          int // deleteOrphanSnapshots 后经过几次列出才真正删除
+	background          int
 }
 
 type image struct {
@@ -146,7 +117,6 @@ type failure struct {
 	times          int
 }
 
-// New 启动假平台。
 func New(dir string) *Server {
 	s := &Server{ //nolint:gosec // 替身的测试 Token
 		Token: "vercel-token", TeamID: "team_test", TeamSlug: "acme", ProjectID: "prj_test", ProjectName: "opengent",
@@ -159,7 +129,6 @@ func New(dir string) *Server {
 	return s
 }
 
-// Close 停止所有会话与服务器。
 func (s *Server) Close() {
 	s.mu.Lock()
 	for _, sb := range s.sandboxes {
@@ -171,42 +140,36 @@ func (s *Server) Close() {
 	s.Source.Close()
 }
 
-// SetClock 替换时钟（会话开始时间、续期上限）。
 func (s *Server) SetClock(now func() time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.now = now
 }
 
-// Fail 让之后 times 次匹配 method 与路径前缀的请求返回错误。
 func (s *Server) Fail(method, pathPrefix string, status int, code string, times int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failures = append(s.failures, failure{method: method, prefix: pathPrefix, status: status, code: code, times: times})
 }
 
-// ClearFailures 取消尚未触发的注入错误。
 func (s *Server) ClearFailures() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failures = nil
 }
 
-// Calls 返回收到的请求（"METHOD 路径?查询"）。
 func (s *Server) Calls() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.calls)
 }
 
-// Resumes 返回经 resume=true 恢复的次数。
 func (s *Server) Resumes() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.resumes
 }
 
-// Get 返回沙箱的副本（不存在时 nil）。
 func (s *Server) Get(name string) *Sandbox {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -219,7 +182,6 @@ func (s *Server) Get(name string) *Sandbox {
 	return &c
 }
 
-// Snapshots 返回沙箱名下未删除的快照。
 func (s *Server) Snapshots(name string) []Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -232,7 +194,6 @@ func (s *Server) Snapshots(name string) []Snapshot {
 	return out
 }
 
-// SessionState 是当前会话的可观察状态。
 type SessionState struct {
 	ID            string
 	Mounted       bool
@@ -245,7 +206,6 @@ type SessionState struct {
 	Timeout       int64
 }
 
-// Session 返回沙箱当前会话的状态（没有运行中的会话时 ok 为 false）。
 func (s *Server) Session(name string) (SessionState, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -260,7 +220,6 @@ func (s *Server) Session(name string) (SessionState, bool) {
 	}, true
 }
 
-// Expire 模拟会话到期（超时或 24 小时上限）：与停止相同，持久沙箱自动快照。
 func (s *Server) Expire(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -271,7 +230,6 @@ func (s *Server) Expire(name string) {
 	}
 }
 
-// DeleteSnapshotsOutOfBand 模拟快照在平台侧丢失（例如在 Vercel 控制台被删除、或过期）。
 func (s *Server) DeleteSnapshotsOutOfBand(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -329,7 +287,6 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// 与真实 Vercel 相同：POST 必须带 JSON 正文（没有 Content-Type 时 415）。
 	if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		apiErr(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Unsupported Media Type")
 		return
@@ -341,7 +298,6 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	p, q := r.URL.Path, r.URL.Query()
 	parts := strings.Split(strings.Trim(p, "/"), "/")
-	// 与真实 Vercel 相同，网络策略的 subnets 只接受 IPv4 网段（创建、PATCH 与会话的 network-policy）。
 	pol := body
 	if np, ok := body["networkPolicy"].(map[string]any); ok {
 		pol = np
@@ -427,7 +383,6 @@ func first(q map[string][]string, k string) string {
 	return ""
 }
 
-// imageReady 解析创建请求中的镜像（`<team slug>/<project>/<repo>@sha256:…`）并报告 VCR 是否已准备好。
 func (s *Server) imageReady(ref string) (known, ready bool) {
 	img, ok := s.images[ref]
 	if !ok {
@@ -524,7 +479,6 @@ func (s *Server) startSession(sb *Sandbox) {
 	sb.Sessions++
 }
 
-// stop 结束会话：进程与 tmpfs 丢失；持久沙箱快照文件系统，按 keepLastSnapshots 淘汰旧快照。
 func (s *Server) stop(sb *Sandbox) {
 	if sb.Session == nil {
 		return
@@ -722,8 +676,6 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, id string,
 	}
 }
 
-// command 执行命令（见包注释）。wait 时以 JSON 行流应答（与真实 Vercel 相同只有命令记录，输出经 /cmd/{id}/logs 读取），
-// 否则立即返回命令记录（分离运行）。
 func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any) {
 	ss := sb.Session
 	cmd, _ := body["command"].(string)
@@ -742,7 +694,6 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 	}
 	wait := body["wait"] == true
 	if body["sudo"] == true {
-		// 与真实 Vercel 上的 Runtime 镜像相同：sudo 在镜像中执行 sudo，镜像里没有它。
 		apiErr(w, http.StatusBadRequest, "executable_not_found", "executable file not found in $PATH: sudo")
 		return
 	}
@@ -849,7 +800,6 @@ func (s *Server) response(sb *Sandbox, resumed bool) map[string]any {
 	return res
 }
 
-// ipv6CIDR 返回策略 subnets 中第一个 IPv6 网段。
 func ipv6CIDR(pol map[string]any) string {
 	sub, _ := pol["subnets"].(map[string]any)
 	for _, k := range []string{"allow", "deny"} {
@@ -863,7 +813,6 @@ func ipv6CIDR(pol map[string]any) string {
 	return ""
 }
 
-// legacyPolicy 把下发的策略（SDK 格式）换成应答中的旧格式。
 func legacyPolicy(raw json.RawMessage) map[string]any {
 	var p struct {
 		Mode    string `json:"mode"`
@@ -897,8 +846,6 @@ func legacyPolicy(raw json.RawMessage) map[string]any {
 	return out
 }
 
-// vcrHandler 是 VCR：要求 Basic 认证（用户名 team ID、密码 Token），只允许本 team / project 下的仓库；记录推送的清单
-// （按 tag 与 digest），供 REST 的 tag 状态与创建时的镜像校验使用。
 func (s *Server) vcrHandler(reg http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, pass, ok := r.BasicAuth()
@@ -933,13 +880,11 @@ type statusRecorder struct {
 	status int
 }
 
-// WriteHeader 同时记录状态码，供测试替身判断镜像清单是否推送成功。
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
 }
 
-// Write 在首次写入正文时补记隐式的 HTTP 200 状态。
 func (r *statusRecorder) Write(b []byte) (int, error) {
 	if r.status == 0 {
 		r.status = http.StatusOK
@@ -947,7 +892,6 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 	return r.ResponseWriter.Write(b)
 }
 
-// Pushed 报告 VCR 中是否有 ref（`<team slug>/<project>/<repo>@<digest>` 或 `:<tag>`）。
 func (s *Server) Pushed(ref string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -955,7 +899,6 @@ func (s *Server) Pushed(ref string) bool {
 	return ok
 }
 
-// Host 返回服务器的 host:port。
 func Host(srv *httptest.Server) string {
 	return strings.TrimPrefix(srv.URL, "http://")
 }

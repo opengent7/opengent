@@ -1,12 +1,4 @@
-// Package contentroute implements tenant opt-in, purely in-memory rule-based intent routing
-// and native-only decision model helpers (D-122).
-//
-// Redline invariants (D-078 / D-122):
-//   - Only active when the tenant explicitly enables model_gateway_content_routing (default off).
-//   - Features and turn decisions live strictly on the request stack and are never logged,
-//     audited, or persisted to the database.
-//   - Decision model calls are restricted to tenant-owned native connections authorized for
-//     the project and billed independently by the Host.
+// Privacy invariant: features and decisions stay on the request stack (never logged/persisted); decision calls only use project-authorized tenant native connections.
 package contentroute
 
 import (
@@ -23,13 +15,10 @@ import (
 )
 
 const (
-	// MaxDecisionExcerptBytes caps the prompt excerpt sent to a decision model.
 	MaxDecisionExcerptBytes = 1024
-	// decisionMaxTokens caps the decision model's reply length.
-	decisionMaxTokens = 64
+	decisionMaxTokens       = 64
 )
 
-// Features is the ephemeral per-request feature summary extracted in memory for content routing.
 type Features struct {
 	HasTools     bool
 	HasImages    bool
@@ -37,14 +26,11 @@ type Features struct {
 	LastUserText string
 }
 
-// Decision is the ephemeral routing outcome chosen by a rule or decision model.
 type Decision struct {
 	MemberIndex     int
 	ReasoningEffort string
 }
 
-// ExtractFeatures parses a client request body in memory and extracts structural features
-// plus the last user message text (for keyword rules / bounded decision excerpt).
 func ExtractFeatures(proto wire.Protocol, body []byte) Features {
 	ir, err := translate.ParseRequest(proto, body)
 	if err != nil || ir == nil {
@@ -76,7 +62,6 @@ func ExtractFeatures(proto wire.Protocol, body []byte) Features {
 	return f
 }
 
-// MatchRule evaluates rules in order and returns the first matching rule's decision.
 func MatchRule(rules []domain.ContentRoutingRule, f Features) (Decision, bool) {
 	lowerUser := strings.ToLower(f.LastUserText)
 	for _, r := range rules {
@@ -109,8 +94,6 @@ func MatchRule(rules []domain.ContentRoutingRule, f Features) (Decision, bool) {
 	return Decision{}, false
 }
 
-// PromoteMember returns a copy of cands with candidates matching snapshot memberIndex moved
-// to the front while preserving the failover order of all other candidates.
 func PromoteMember(cands []route.Candidate, memberIndexes []int, targetSnapshotIndex int) []route.Candidate {
 	if len(cands) <= 1 || targetSnapshotIndex < 0 {
 		return cands
@@ -136,8 +119,6 @@ func PromoteMember(cands []route.Candidate, memberIndexes []int, targetSnapshotI
 	return append(front, rest...)
 }
 
-// BuildDecisionRequest constructs a minimal non-streaming classification request in the
-// decision model's protocol (D-122). The user excerpt is truncated to MaxDecisionExcerptBytes.
 func BuildDecisionRequest(proto wire.Protocol, model string, f Features, memberCount int, hints []string) []byte {
 	var prompt strings.Builder
 	fmt.Fprintf(&prompt, "Choose the best route member index (0 to %d) and optional reasoning_effort (none, low, medium, high, xhigh, max) for this request.\n", memberCount-1)
@@ -176,7 +157,7 @@ func BuildDecisionRequest(proto wire.Protocol, model string, f Features, memberC
 			"store":             false,
 			"input":             text,
 		}
-	default: // wire.Chat
+	default:
 		payload = map[string]any{
 			"model":      model,
 			"max_tokens": decisionMaxTokens,
@@ -187,8 +168,6 @@ func BuildDecisionRequest(proto wire.Protocol, model string, f Features, memberC
 	return marshalNoEscape(payload)
 }
 
-// ParseDecisionReply extracts {member_index, reasoning_effort} from a non-streaming reply
-// of proto. Returns (Decision{}, false) on any error or out-of-range index.
 func ParseDecisionReply(proto wire.Protocol, body []byte, memberCount int) (Decision, bool) {
 	if len(body) == 0 || memberCount <= 0 {
 		return Decision{}, false
@@ -263,7 +242,7 @@ func extractReplyText(proto wire.Protocol, body []byte) string {
 			}
 		}
 		return sb.String()
-	default: // wire.Chat
+	default:
 		var v struct {
 			Choices []struct {
 				Message struct {
@@ -278,8 +257,7 @@ func extractReplyText(proto wire.Protocol, body []byte) string {
 	}
 }
 
-// ApplyReasoningEffort sets the reasoning effort override on a client request body in memory,
-// clearing any case- or Unicode-folded aliases of the effort/thinking fields to prevent cross-protocol bypass.
+// Clears case/Unicode-folded aliases to prevent parser-differential bypass.
 func ApplyReasoningEffort(proto wire.Protocol, body []byte, effort string) []byte {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if effort == "" || len(body) == 0 {
@@ -346,7 +324,7 @@ func ApplyReasoningEffort(proto wire.Protocol, body []byte, effort string) []byt
 			r["effort"] = effort
 			m["reasoning"] = r
 		}
-	default: // wire.Chat
+	default:
 		deleteFolded(m, "reasoning_effort")
 		m["reasoning_effort"] = effort
 	}

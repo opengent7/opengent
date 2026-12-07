@@ -1,6 +1,4 @@
 // 来源：yetone/magpie internal/gateway/weighted.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：包级 wrr 改为租户 State 中按路由组版本的轮转；权重取路由组成员的 weight（上游是 Key 的权重），成员下的
-// 每个账户都按成员权重计；冷却判断改为 State.RestOf。
 
 package route
 
@@ -9,21 +7,16 @@ import (
 	"sync"
 )
 
-// Weighted routing: a group's requests spread over its members by member weight, as NGINX's smooth
-// weighted round robin does — weights 3 and 1 go A, A, B, A…, regardless of how many accounts each
-// member owns. Within the picked member, non-resting accounts rotate round-robin so every account
-// shares load evenly. A member whose accounts are all resting is left out while resting. A
-// conversation kept with the member that answered it (affinity) counts against the member that took
-// it, not the one the round picked (weightedKept).
+// NGINX smooth WRR at member level (weight ignores account count; active accounts rotate within winner); affinity charges the member that answered via weightedKept.
 
 type rounds struct {
 	mu sync.Mutex
-	m  map[string]*wrrRound // group → its round
+	m  map[string]*wrrRound
 }
 
 type wrrRound struct {
-	cur        map[string]int // member key → current weight
-	acctCursor map[string]int // member key → next account rotation index
+	cur        map[string]int
+	acctCursor map[string]int
 	total      int
 }
 
@@ -33,9 +26,6 @@ func memberKey(c Candidate) string {
 	return strconv.Itoa(c.stableMemberIndex()) + "|" + c.ProviderID + "|" + c.BackendModel
 }
 
-// weightedFirst runs NGINX smooth weighted round-robin over members first (so a member with 3
-// accounts does NOT receive 3x the weight of a member with 1 account), then selects an active
-// account within the winning member round-robin.
 func (s *State) weightedFirst(group string, cs []Candidate) []Candidate {
 	if len(cs) < 2 {
 		return cs
@@ -93,12 +83,11 @@ func (s *State) weightedFirst(group string, cs []Candidate) []Candidate {
 		}
 	}
 	if bestBucket == nil {
-		return cs // all resting: restLast orders them
+		return cs
 	}
 	r.cur[bestBucket.key] -= total
 	r.total = total
 
-	// Pick an active account inside the winning member round-robin.
 	acctIdx := r.acctCursor[bestBucket.key] % len(bestBucket.awakeIdx)
 	r.acctCursor[bestBucket.key] = acctIdx + 1
 	best := bestBucket.awakeIdx[acctIdx]
@@ -111,8 +100,6 @@ func (s *State) weightedFirst(group string, cs []Candidate) []Candidate {
 	return append(out, cs[best+1:]...)
 }
 
-// weightedKept moves the pick of the group's round from picked's member to kept's member, when
-// affinity keeps a conversation with kept: the round counts the requests each member really took.
 func (s *State) weightedKept(group string, picked, kept Candidate) {
 	pk, kk := memberKey(picked), memberKey(kept)
 	if pk == kk {

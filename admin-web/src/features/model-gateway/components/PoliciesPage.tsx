@@ -45,10 +45,6 @@ import { useCursorPage } from "~/hooks/useCursorPage";
 
 type PoliciesPageProps = { tenant: string; cursor?: string };
 
-/**
- * 租户级声明式模型网关策略规则页（D-127）：
- * 租户管理员可新增、编辑、启停、删除策略并运行干跑模拟；审计员以只读模式查看并运行干跑模拟。
- */
 export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
   const { t } = useTranslation(["modelGateway", "nav", "common"]);
   const canRead = useCan("model_gateway_policy.read");

@@ -12,25 +12,15 @@ type BuildSettings = components["schemas"]["ImageBuildSettings"];
 type ProjectImage = components["schemas"]["ProjectImage"];
 type PlatformBuild = components["schemas"]["PlatformImageBuild"];
 
-/**
- * 自定义镜像接口的模拟（叠加在 mockApi 之上，后注册的路由先匹配，未处理的请求交回 mockApi）。渲染与服务端的
- * domain.RenderCustomImage 形状一致但只覆盖用例用到的部分；构建排队后日志经 SSE 回放并以 built 结束。扫描、豁免、发布、
- * 弃用、租户镜像策略与平台构建设置按服务端规则的简化版本处理（发布要求修订有成功的构建，否则按最近一次构建返回
- * IMAGE_SCAN_BLOCKED 或 IMAGE_NOT_READY）。项目可选镜像与默认镜像（`listProjectImages` / `updateProject`）按 CI5 的规则
- * 计算：已发布、未弃用、对项目可用；`updateProject` 记录后交回 mockApi 更新项目。平台构建队列由构建记录映射到租户 acme。
- */
 export type ImageMockState = {
   images: Image[];
   revisions: Record<string, Revision[]>;
   builds: Build[];
   writes: { key: string; body: Record<string, unknown> }[];
-  /** :build 返回的错误（例如构建服务未开启），清除前一直返回（SDK 会对 503 重试）。 */
   buildError?: { status: number; code: string };
-  /** 构建的漏洞明细（扫描报告）。 */
   findings: Record<string, Vulnerability[]>;
   policy: PolicyView;
   buildSettings: BuildSettings;
-  /** 项目默认镜像（`updateProject`，项目详情的"镜像"标签）。 */
   projectDefaults: Record<string, string | undefined>;
   memberImageChoice: Record<string, boolean>;
   standardImageChoice: Record<string, boolean>;
@@ -39,7 +29,6 @@ export type ImageMockState = {
 
 const FLOOR = { block_severity: "CRITICAL", block_unfixed: false, allow_waiver: true } as const;
 
-/** 已有一个镜像（r1），其构建被扫描阻断：新增层的 lodash 4.17.11 有修复版本的 CRITICAL 漏洞。 */
 export function seedBlockedImage(state: ImageMockState): { image: Image; build: Build } {
   const spec: Spec = { version: 1, npm: ["lodash@4.17.11"] };
   const image: Image = {
@@ -229,7 +218,6 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
     standardImageChoice: {},
   };
   let seq = 0;
-  /** 对项目可选的镜像（与服务端 domain.ImageOption 一致）。 */
   const selectable = (project: string): ProjectImage[] =>
     state.images
       .filter(
@@ -293,7 +281,6 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
     if (/^\/tenants\/[^/]+\/image-policy$/.test(path)) {
       if (req.method() === "PUT") {
         const b = body() as TenantPolicy;
-        // 镜像开关可以省略（保持当前值）；实际执行的开关按平台限制收紧（与服务端 EffectiveImageSwitches 一致的简化版）。
         const next = { ...state.policy, ...b };
         const floor = next.switch_floor;
         const rank = ["never", "first_build_per_revision", "every_build"];
@@ -583,7 +570,6 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
       const build = state.builds.find((x) => x.id === m![1]);
       if (!build) return error(404, "NOT_FOUND");
       if (url.searchParams.get("follow") !== "true") {
-        // 还没有日志：页面改用 SSE 实时跟随。
         return json(200, {
           items: [],
           next_seq: -1,
@@ -592,7 +578,6 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
           status: "queued",
         });
       }
-      // SSE：回放全部日志，然后构建以 built 结束（产物已推送，等待扫描与验证）。
       Object.assign(build, {
         status: "built",
         image_ref: `${BASE.replace("runtime", "t-acme/java-21")}`,

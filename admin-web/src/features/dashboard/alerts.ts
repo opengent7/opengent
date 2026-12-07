@@ -10,10 +10,8 @@ export type Alert =
   | { kind: "pendingDeletion"; count: number }
   | { kind: "pendingEgress"; count: number };
 
-/** 容量告警阈值（需求文档 §10.2.1：目标容量 > 85%）。 */
 export const CAPACITY_ALERT = 0.85;
 
-/** 每台机器的已分配 / 容量（CPU 与内存取较高者）。 */
 export function targetUtilization(
   nodes: Node[],
 ): { target: { id: string; name: string }; cpu: number; memory: number }[] {
@@ -36,7 +34,6 @@ export function targetUtilization(
   }));
 }
 
-/** 概览告警：节点离线、容量 > 85%、失败或不可用的实例、待删除实例、待审批的出站申请。 */
 export function dashboardAlerts(
   nodes: Node[],
   instancesByState: InstanceCounts,

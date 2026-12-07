@@ -14,7 +14,6 @@ const VARIANT: Record<Artifact["status"], "default" | "secondary" | "destructive
   failed: "destructive",
 };
 
-/** 版本表中的制品单元格（需求文档 §10.2.4"Package（架构/大小/SHA）"）：每个平台一行，失败时显示原因。 */
 export function ArtifactList({ artifacts }: ArtifactListProps) {
   const { t } = useTranslation("platform");
   if (!artifacts?.length) {

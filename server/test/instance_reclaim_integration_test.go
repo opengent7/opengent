@@ -1,7 +1,5 @@
 //go:build integration
 
-// 长期未用回收（M4 R1、R2，需求文档 §5.3.4）：提醒时间点、钉住豁免、回收前快照与归档、不快照时清除、快照失败时回到
-// 原状态。模拟节点与模拟 Runtime Agent；回收检查以指定的"现在"直接调用。
 package test
 
 import (
@@ -61,7 +59,6 @@ func TestInstanceReclaim(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+pinned+":pin", nil, bearer(w.adminA), h), http.StatusOK, "")
 	now := time.Now().UTC()
 
-	// 平台默认：30 天回收，提前 7 天、1 天提醒。
 	sweep(now.Add(20 * 24 * time.Hour))
 	if notices("reclaim-me") != 0 {
 		t.Fatal("no notice before seven days ahead")
@@ -79,7 +76,6 @@ func TestInstanceReclaim(t *testing.T) {
 		t.Fatal("pinned instances are exempt")
 	}
 
-	// 到期：回收前快照，删除计算资源与卷后归档。
 	deletes := f.count(f.deletes, id)
 	sweep(now.Add(31 * 24 * time.Hour))
 	lp.waitState(t, id, "archived")
@@ -107,11 +103,10 @@ func TestInstanceReclaim(t *testing.T) {
 		t.Fatal("reclaimInstance must be audited")
 	}
 
-	// 快照失败：回到 stopped，不删除任何数据。
 	failing := create("reclaim-fail")
 	f.rt.snapshotFails.Store(true)
 	deletes = f.count(f.deletes, failing)
-	sweep(now.Add(31 * 24 * time.Hour)) // 提醒：只发最近的 1 天提醒
+	sweep(now.Add(31 * 24 * time.Hour))
 	sweep(now.Add(33 * 24 * time.Hour))
 	eventually(t, "reclaim with a failed snapshot finished", func() bool {
 		return state(failing).str("state") == "stopped" && auditCount(t, "reclaimInstance", failing, "success") == 1
@@ -121,7 +116,6 @@ func TestInstanceReclaim(t *testing.T) {
 	}
 	f.rt.snapshotFails.Store(false)
 
-	// 不快照：回收后直接清除（其余实例钉住，避免一起被回收）。
 	expect(t, c.do(http.MethodPost, "/instances/"+failing+":pin", nil, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPut, "/lifecycle-policies/tenant/"+w.tenantA, map[string]any{"snapshot_on_reclaim": false},
 		bearer(w.adminA), h), http.StatusOK, "")
@@ -140,7 +134,6 @@ func TestInstanceReclaim(t *testing.T) {
 		bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/instances/"+failing+":unpin", nil, bearer(w.adminA), h), http.StatusOK, "")
 
-	// 恢复：其他租户 404；所有者恢复后重新创建并从回收快照恢复，回到 running。
 	act := func(token, inst, action string, hdr opt) response {
 		return c.do(http.MethodPost, "/instances/"+inst+":"+action, nil, bearer(token), hdr)
 	}
@@ -159,13 +152,11 @@ func TestInstanceReclaim(t *testing.T) {
 		t.Fatalf("restored snapshot = %q, want the reclaim snapshot %v", restored, reclaimSnap["id"])
 	}
 
-	// 再次回收后保留期到期：实例清除，回收快照进入删除（测试中的对象存储不可达，记录保留为 deleting，下次检查重试）。
 	expect(t, act(w.memberA, id, "stop", h), http.StatusAccepted, "")
 	lp.waitState(t, id, "stopped")
 	sweep(now.Add(40 * 24 * time.Hour))
 	sweep(now.Add(42 * 24 * time.Hour))
 	lp.waitState(t, id, "archived")
-	// 删除归档的实例：直接清除。
 	lp.waitState(t, failing, "archived")
 	expect(t, c.do(http.MethodDelete, "/instances/"+failing, nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	if r := state(failing); r.status != http.StatusNotFound && r.str("state") != "purged" {

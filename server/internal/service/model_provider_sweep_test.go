@@ -21,7 +21,6 @@ type providerSweepStore struct {
 	record func(context.Context) error
 }
 
-// WithScope supplies due providers in platform scope and intercepts result writes.
 func (s providerSweepStore) WithScope(ctx context.Context, scope store.Scope, fn func(*sqlc.Queries) error) error {
 	if scope.Platform {
 		return fn(sqlc.New(providerSweepDB{}))
@@ -31,7 +30,6 @@ func (s providerSweepStore) WithScope(ctx context.Context, scope store.Scope, fn
 
 type providerSweepDB struct{ sqlc.DBTX }
 
-// Query supplies one provider so cancellation on the last result is observable.
 func (providerSweepDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	return &providerSweepRows{}, nil
 }
@@ -41,7 +39,6 @@ type providerSweepRows struct {
 	read bool
 }
 
-// Next exposes exactly one due provider.
 func (r *providerSweepRows) Next() bool {
 	if r.read {
 		return false
@@ -50,7 +47,6 @@ func (r *providerSweepRows) Next() bool {
 	return true
 }
 
-// Scan supplies the tenant and provider columns expected by the generated query.
 func (*providerSweepRows) Scan(dest ...any) error {
 	for i, value := range []string{"tnt_1", "mpv_1"} {
 		out, ok := dest[i].(*string)
@@ -62,15 +58,12 @@ func (*providerSweepRows) Scan(dest ...any) error {
 	return nil
 }
 
-// Close is a no-op because the fixture holds no database resources.
 func (*providerSweepRows) Close() {}
 
-// Err keeps row iteration successful so tests isolate downstream cancellation.
 func (*providerSweepRows) Err() error { return nil }
 
 type providerSweepTester func(context.Context) (gateway.ConnectionTestResult, error)
 
-// TestModelProvider delegates cancellation and transport results to the test case.
 func (f providerSweepTester) TestModelProvider(ctx context.Context, _, _ string) (gateway.ConnectionTestResult, error) {
 	return f(ctx)
 }

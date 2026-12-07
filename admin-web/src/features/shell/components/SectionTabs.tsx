@@ -8,7 +8,6 @@ import { useCurrentAccess } from "~/features/shell/context";
 import { isNavActive, sectionTabs, TENANT_NAV, visibleNav } from "~/features/shell/nav";
 import { cn } from "~/lib/utils";
 
-/** 合并入口（机器、模型）的同组页签：在子页面顶部切换，只列出有权限的子页面。 */
 export function SectionTabs() {
   const { t } = useTranslation(["nav", "shell"]);
   const access = useCurrentAccess();

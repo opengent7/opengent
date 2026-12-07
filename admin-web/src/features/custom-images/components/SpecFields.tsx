@@ -20,10 +20,6 @@ export type WithSpec = { spec: SpecFormValues };
 
 const LISTS = ["apt", "npm", "pip", "pathPrepend"] as const;
 
-/**
- * 结构化规范的字段（plan-custom-images.md 2.2）：系统包、npm / pip 包、PATH、环境变量、文件与构建命令。
- * 在 FormProvider 中使用，表单值的 `spec` 字段是 SpecFormValues（新建镜像与新修订共用）。
- */
 export function SpecFields() {
   const { t } = useTranslation(["customImages", "common"]);
   const form = useFormContext<WithSpec>();

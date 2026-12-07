@@ -121,7 +121,7 @@ func TestCheckScanWaiver(t *testing.T) {
 		t.Fatalf("platform floor forbids waivers: %v", err)
 	}
 	for _, c := range [][3]string{
-		{BuildRejected, ScanFailed, BuildErrScanFailed}, // 扫描失败要重新扫描
+		{BuildRejected, ScanFailed, BuildErrScanFailed},
 		{BuildSucceeded, ScanPassed, ""},
 		{BuildRejected, ScanPassed, BuildErrQuotaExceeded},
 		{BuildRejected, ScanBlocked, BuildErrQuotaExceeded},
@@ -142,8 +142,8 @@ func TestRescanAndVerificationRules(t *testing.T) {
 		{BuildBuilt, ScanPending, ref, true},
 		{BuildRejected, ScanFailed, ref, true},
 		{BuildRejected, ScanBlocked, ref, true},
-		{BuildRejected, ScanPassed, ref, false}, // 配额或验证失败
-		{BuildRejected, ScanPending, "", false}, // 结构检查不通过，没有推送
+		{BuildRejected, ScanPassed, ref, false},
+		{BuildRejected, ScanPending, "", false},
 		{BuildPruned, ScanPassed, ref, false},
 		{BuildQueued, ScanPending, "", false},
 	} {
@@ -157,19 +157,16 @@ func TestRescanAndVerificationRules(t *testing.T) {
 		verified bool
 		want     bool
 	}{
-		// first_build_per_revision（默认，第 42 项）。
 		{VerificationModeFirstBuild, BuildTriggerManual, false, true},
 		{VerificationModeFirstBuild, BuildTriggerRevision, false, true},
 		{VerificationModeFirstBuild, BuildTriggerRescan, false, true},
 		{VerificationModeFirstBuild, BuildTriggerManual, true, false},
 		{VerificationModeFirstBuild, BuildTriggerRuntimePublished, false, false},
 		{VerificationModeFirstBuild, BuildTriggerRuntimeBlocked, false, false},
-		// every_build：自动重建、重新扫描与已验证修订的构建都验证。
 		{VerificationModeEveryBuild, BuildTriggerManual, true, true},
 		{VerificationModeEveryBuild, BuildTriggerRuntimePublished, true, true},
 		{VerificationModeEveryBuild, BuildTriggerRuntimeBlocked, false, true},
 		{VerificationModeEveryBuild, BuildTriggerRescan, true, true},
-		// never：都不验证。
 		{VerificationModeNever, BuildTriggerManual, false, false},
 		{VerificationModeNever, BuildTriggerRescan, false, false},
 		{VerificationModeNever, BuildTriggerRuntimePublished, false, false},

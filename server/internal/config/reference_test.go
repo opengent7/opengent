@@ -18,18 +18,16 @@ import (
 	"unicode/utf8"
 )
 
-// updateReference 重新生成 REFERENCE.md：go test ./internal/config -run TestReference -update（make gen 会执行）。
+// 重新生成：go test ./internal/config -run TestReference -update（make gen 会执行）。
 var updateReference = flag.Bool("update", false, "rewrite REFERENCE.md")
 
 const referenceFile = "REFERENCE.md"
 
-// TestReference 从配置结构、默认值与入口读取环境变量的代码生成配置参考，保证文档与代码一致。
 func TestReference(t *testing.T) {
 	got, err := renderReference()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 每个配置项都要有说明：新增字段时写字段注释（或在类型注释中以"<字段名>（"提到它）。
 	for line := range strings.SplitSeq(string(got), "\n") {
 		if strings.HasPrefix(line, "| `") && strings.HasSuffix(line, "|  |") {
 			t.Errorf("setting has no description, add a field comment: %s", line)
@@ -50,7 +48,6 @@ func TestReference(t *testing.T) {
 	}
 }
 
-// fieldDocs 返回 "类型.字段" → 字段注释的第一句；字段没有注释时取类型注释中提到该字段的那一句。
 func fieldDocs(files []*ast.File) map[string]string {
 	docs := map[string]string{}
 	for _, f := range files {
@@ -77,7 +74,6 @@ func fieldDocs(files []*ast.File) map[string]string {
 }
 
 func structDocs(typeName, typeDoc string, st *ast.StructType, docs map[string]string) {
-	// 一段注释常常同时说明紧随其后的几个字段（"A / B 是……"）：没有注释的字段沿用上一段提到它的注释。
 	last := ""
 	for _, field := range st.Fields.List {
 		doc := field.Doc.Text()
@@ -100,7 +96,6 @@ func structDocs(typeName, typeDoc string, st *ast.StructType, docs map[string]st
 	}
 }
 
-// sentenceMentioning 返回 doc 中第一个以"<字段名>（"或"<字段名> "提到该字段的句子。
 func sentenceMentioning(doc, field string) string {
 	for _, sent := range strings.SplitAfter(firstSentenceJoin(doc), "。") {
 		if strings.Contains(sent, field+"（") || strings.Contains(sent, field+" ") {
@@ -118,7 +113,6 @@ func firstSentence(s string) string {
 	return strings.ReplaceAll(s, "|", `\|`)
 }
 
-// firstSentenceJoin 把多行注释合并为一行：中文与全角标点后的折行处不加空格，其余按空白合并。
 func firstSentenceJoin(s string) string {
 	var sb strings.Builder
 	for _, line := range strings.Split(strings.TrimSpace(s), "\n") {
@@ -249,10 +243,8 @@ func typeName(t reflect.Type) string {
 	return t.String()
 }
 
-// envReaders 是入口代码中读取环境变量的函数（第一个参数是变量名，第二个是默认值）；get 是 LoadOGInitEnv 中的局部封装。
 var envReaders = []string{"envValue", "envDuration", "envPort", "envUID", "get"}
 
-// entrypointRows 在入口函数中找出每个读取环境变量的调用，返回 [变量名, 默认值, 说明]。说明取自调用结果赋给的入口结构字段。
 func entrypointRows(files []*ast.File, fn, typ string, docs map[string]string) ([][3]string, error) {
 	var body *ast.BlockStmt
 	for _, f := range files {
@@ -265,7 +257,6 @@ func entrypointRows(files []*ast.File, fn, typ string, docs map[string]string) (
 	if body == nil {
 		return nil, fmt.Errorf("entrypoint %s not found", fn)
 	}
-	// 先赋给局部变量、再放进结构的值（例如 connect := envDuration(...)；Field: connect）。
 	varField := map[string]string{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		if kv, ok := n.(*ast.KeyValueExpr); ok {
@@ -338,7 +329,6 @@ func entrypointRows(files []*ast.File, fn, typ string, docs map[string]string) (
 	return rows, failed
 }
 
-// identDefaults 是入口代码中以标识符给出的默认值的文字说明；出现未登记的标识符时测试失败，需要在这里补上。
 var identDefaults = map[string]string{
 	"DefaultAgentPackageConnectTimeout": "`" + DefaultAgentPackageConnectTimeout.String() + "`",
 	"DefaultAgentPackageHeaderTimeout":  "`" + DefaultAgentPackageHeaderTimeout.String() + "`",
@@ -346,7 +336,6 @@ var identDefaults = map[string]string{
 	"DefaultOperatorScheduleTimeout":    "`" + DefaultOperatorScheduleTimeout.String() + "`",
 }
 
-// defaultText 把默认值表达式转为文档中的文字：字面量原样显示，空字符串为"—"，c.<字段> 表示与该字段的变量相同。
 func defaultText(e ast.Expr, fieldEnv map[string]string) (string, error) {
 	switch v := e.(type) {
 	case *ast.BasicLit:

@@ -14,10 +14,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type RescanButtonProps = { tenant: string; build: CustomImageBuild };
 
-/**
- * 重新扫描（plan-custom-images.md 6.1）：用构建机当前的漏洞库扫描已推送的产物，不重建；服务端建一条新的构建记录
- * （trigger = rescan），成功后跳转到新构建。只对产物已推送且未回收的构建显示。
- */
 export function RescanButton({ tenant, build }: RescanButtonProps) {
   const { t } = useTranslation("customImages");
   const navigate = useNavigate();

@@ -13,8 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// A second active operation for the same instance is skipped without aborting the transaction, so callers that
-// skip busy instances (purge, bulk stop) can keep working and commit.
 func TestCreateOperationConflictKeepsTransactionUsable(t *testing.T) {
 	s, _ := startPostgres(t)
 	ctx := context.Background()
@@ -33,7 +31,6 @@ func TestCreateOperationConflictKeepsTransactionUsable(t *testing.T) {
 		if _, err := q.CreateOperation(ctx, op("pending")); !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatalf("second active operation: got %v, want ErrNoRows", err)
 		}
-		// The transaction is still usable after the skipped insert.
 		_, err := q.CreateOperation(ctx, op("succeeded"))
 		return err
 	})

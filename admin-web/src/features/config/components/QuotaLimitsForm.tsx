@@ -9,13 +9,10 @@ type QuotaLimitsFormProps = {
   idPrefix: string;
   value: QuotaLimits;
   onChange: (v: QuotaLimits) => void;
-  /** 留空时生效的值（例如套餐默认），显示为占位符。 */
   placeholders?: QuotaLimits;
-  /** 编辑的配额项，缺省为五项通用配额（项目配额另有 custom_images）。 */
   keys?: QuotaKey[];
 };
 
-/** 配额的输入；留空表示该层不设置（继承或不限）。 */
 export function QuotaLimitsForm({
   idPrefix,
   value,

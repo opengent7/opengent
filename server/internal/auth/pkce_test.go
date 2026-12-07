@@ -6,7 +6,6 @@ import (
 )
 
 func TestVerifyPKCE(t *testing.T) {
-	// RFC 7636 附录 B 的示例。
 	const verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 	const challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 	if !VerifyPKCE(challenge, verifier) {

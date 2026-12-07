@@ -9,7 +9,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// SetTenantBranding 设置租户品牌。
 func (a *API) SetTenantBranding(ctx context.Context, req gen.SetTenantBrandingRequestObject) (gen.SetTenantBrandingResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -21,12 +20,11 @@ func (a *API) SetTenantBranding(ctx context.Context, req gen.SetTenantBrandingRe
 	return gen.SetTenantBranding200JSONResponse(tenantDTO(v)), nil
 }
 
-// SetTenantSecurityPolicy 设置租户安全策略。
 func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecurityPolicyRequestObject) (gen.SetTenantSecurityPolicyResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	allowDirect := true // 省略时为 true（旧客户端不知道这一项，不能因此关闭直接注入）
+	allowDirect := true // 兼容旧客户端：省略时保持 true
 	if req.Body.AllowDirectModelKeys != nil {
 		allowDirect = *req.Body.AllowDirectModelKeys
 	}
@@ -53,7 +51,6 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 	return gen.SetTenantSecurityPolicy200JSONResponse(tenantDTO(v)), nil
 }
 
-// CreateTenantBrandAsset 上传租户品牌素材。
 func (a *API) CreateTenantBrandAsset(ctx context.Context, req gen.CreateTenantBrandAssetRequestObject) (gen.CreateTenantBrandAssetResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -65,7 +62,6 @@ func (a *API) CreateTenantBrandAsset(ctx context.Context, req gen.CreateTenantBr
 	return gen.CreateTenantBrandAsset201JSONResponse(brandAssetDTO(asset)), nil
 }
 
-// GetBrandAsset 公开返回品牌素材。素材不可变，可以长期缓存；禁止内容嗅探，并以严格的 CSP 返回。
 func (a *API) GetBrandAsset(ctx context.Context, req gen.GetBrandAssetRequestObject) (gen.GetBrandAssetResponseObject, error) {
 	asset, err := a.BrandAssets.Get(ctx, req.Asset)
 	if err != nil {
@@ -105,7 +101,6 @@ func brandAssetDTO(a *service.BrandAsset) gen.BrandAsset {
 	}
 }
 
-// runtimeSwitchOptions 取出安全策略中实例与 Runtime 的开关（省略的项保持当前值）。
 func runtimeSwitchOptions(b *gen.TenantSecurityPolicy) service.RuntimeSwitchOptions {
 	return service.RuntimeSwitchOptions{
 		IDETerminalEnv: (*string)(b.IdeTerminalEnv), IDEExtensionMarketplace: (*string)(b.IdeExtensionMarketplace),
@@ -114,7 +109,6 @@ func runtimeSwitchOptions(b *gen.TenantSecurityPolicy) service.RuntimeSwitchOpti
 	}
 }
 
-// withRuntimeSwitches 在安全策略的响应中填入实例与 Runtime 的开关（读取时已规范化，总是有值）。
 func withRuntimeSwitches(p gen.TenantSecurityPolicy, r domain.RuntimeSwitches, sb domain.SandboxSwitches) gen.TenantSecurityPolicy {
 	p.SandboxUpgradeApply = enumPtr(gen.TenantSecurityPolicySandboxUpgradeApply(sb.SandboxUpgradeApply))
 	p.IdeTerminalEnv = enumPtr(gen.TenantSecurityPolicyIdeTerminalEnv(r.IDETerminalEnv))
@@ -125,7 +119,6 @@ func withRuntimeSwitches(p gen.TenantSecurityPolicy, r domain.RuntimeSwitches, s
 	return p
 }
 
-// withModelKeySwitches 在安全策略的响应中填入模型 API Key 的签发人范围与每人上限（D-084 第 151 项，读取时已规范化）。
 func withModelKeySwitches(p gen.TenantSecurityPolicy, m domain.ModelKeySwitches) gen.TenantSecurityPolicy {
 	p.ModelVirtualKeyIssuers = enumPtr(gen.TenantSecurityPolicyModelVirtualKeyIssuers(m.ModelVirtualKeyIssuers))
 	p.ModelVirtualKeyMemberLimit = &m.ModelVirtualKeyMemberLimit
@@ -133,26 +126,22 @@ func withModelKeySwitches(p gen.TenantSecurityPolicy, m domain.ModelKeySwitches)
 	return p
 }
 
-// withContinuationSwitches 在安全策略的响应中填入 continuation 的开关（第 191 项，读取时已规范化）。
 func withContinuationSwitches(p gen.TenantSecurityPolicy, m domain.ModelContinuationSwitches) gen.TenantSecurityPolicy {
 	p.ContinuationModelMismatch = enumPtr(gen.TenantSecurityPolicyContinuationModelMismatch(m.ContinuationModelMismatch))
 	return p
 }
 
-// withRestartSwitches 在安全策略的响应中填入模型变更需要重启时的处理（第 219、220、239 项，读取时已规范化）。
 func withRestartSwitches(p gen.TenantSecurityPolicy, m domain.ModelRestartSwitches) gen.TenantSecurityPolicy {
 	p.ModelGatewayRestartChanges = enumPtr(gen.TenantSecurityPolicyModelGatewayRestartChanges(m.RestartChanges()))
 	return p
 }
 
-// withVisibilitySwitches 在安全策略的响应中填入可见范围的开关（第 197、198 项）。
 func withVisibilitySwitches(p gen.TenantSecurityPolicy, v domain.VisibilitySwitches) gen.TenantSecurityPolicy {
 	p.HideTenantEgressRules = &v.HideTenantEgressRules
 	p.TargetsRequireProjectMembership = &v.TargetsRequireProjectMembership
 	return p
 }
 
-// withBackendCostSwitches 在安全策略的响应中填入是否记录后端实际费用（第 202 项）。
 func withBackendCostSwitches(p gen.TenantSecurityPolicy, m domain.BackendCostSwitches) gen.TenantSecurityPolicy {
 	p.RecordBackendCost = &m.RecordBackendCost
 	return p

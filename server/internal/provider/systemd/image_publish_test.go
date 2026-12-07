@@ -24,7 +24,6 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 )
 
-// 两个实例均通过缓存检查后，按顺序完成下载：第二个不得替换第一个已挂载的目录。
 func TestConcurrentPullPreservesPublishedRootfs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -117,7 +116,6 @@ func TestPullDoesNotRemoveAnIncompleteExistingDirectory(t *testing.T) {
 	}
 }
 
-// runtimeRegistry supplies a local OCI image; beforeRequest can coordinate concurrent layer reads.
 func runtimeRegistry(t *testing.T, beforeRequest func(*http.Request)) (ref, digest string) {
 	t.Helper()
 	tarBytes := tarOf(t, []tar.Header{{Name: "marker", Mode: 0o644}}, map[string]string{"marker": "runtime"}).Bytes()
@@ -153,7 +151,6 @@ func runtimeRegistry(t *testing.T, beforeRequest func(*http.Request)) (ref, dige
 	return r.Name(), hash.String()
 }
 
-// 控制面签发的仓库令牌直接作为 Bearer 发送（不经 token 接口换取，也不使用节点的默认凭据）；没有令牌时不带认证头。
 func TestPullRootfsUsesRegistryToken(t *testing.T) {
 	var mu sync.Mutex
 	auths := map[string]bool{}

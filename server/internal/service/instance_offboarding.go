@@ -19,8 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// Archive 由管理员立即回收实例（需求文档 §5.3.5 成员离职后的"归档"；M4 O1）：总是先保存回收快照（不受
-// snapshot_on_reclaim 影响），保留期按生效策略。原因写入审计。
+// 始终先保存回收快照，不受 snapshot_on_reclaim 开关影响。
 func (s *InstanceService) Archive(ctx context.Context, instanceID, reason, idempotencyKey string) (*InstanceOp, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || utf8.RuneCountInString(reason) > 500 {
@@ -80,8 +79,6 @@ func (s *InstanceService) Archive(ctx context.Context, instanceID, reason, idemp
 	return out, nil
 }
 
-// Transfer 把实例转给同一项目的其他成员（需求文档 §5.3.5；M4 O2），只有租户管理员可以操作。原所有者立即失去访问
-// （Gateway 按所有者授权），实例中的 T3 会话在下次启动前清除，原所有者的个人密钥绑定解除，快照随实例转移。
 func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID string) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -103,7 +100,6 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 			out = inst
 			return nil
 		}
-		// 新所有者必须是该项目的成员，且账号在租户中未停用。
 		if _, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: ownerID}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errs.NotFound("project member")

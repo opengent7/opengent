@@ -17,16 +17,12 @@ import { OptionSelect } from "~/features/config/components/OptionSelect";
 type Policy = components["schemas"]["TenantSecurityPolicy"];
 type Issuers = NonNullable<Policy["model_virtual_key_issuers"]>;
 
-/**
- * 模型 API Key 的签发人范围、每人上限（上限以文本保存，便于校验输入）与项目管理员能否放宽本项目的签发人范围（第 157 项）的表单值。
- */
 export type ModelKeySwitches = {
   issuers: Issuers;
   memberLimit: string;
   projectAdminsLoosen: boolean;
 };
 
-/** 服务端缺省（旧版服务端不返回）时的取值，与服务端默认值一致。 */
 export function modelKeySwitchesFrom(p: Policy): ModelKeySwitches {
   return {
     issuers: p.model_virtual_key_issuers ?? "all_members",
@@ -48,7 +44,6 @@ export function modelKeySwitchesDirty(v: ModelKeySwitches, p: Policy): boolean {
   );
 }
 
-/** 写入安全策略请求体的字段。 */
 export function modelKeySwitchesBody(v: ModelKeySwitches) {
   return {
     model_virtual_key_issuers: v.issuers,
@@ -57,10 +52,6 @@ export function modelKeySwitchesBody(v: ModelKeySwitches) {
   };
 }
 
-/**
- * 模型 API Key 的签发人范围与每人上限（D-084 第 151 项，默认值保持原行为：项目的任何成员、每人 20 个）。项目可以覆盖签发人范围；
- * 租户策略只限项目管理员时，放宽本项目默认需要租户管理员，开关打开后项目管理员也可以（第 157 项，默认关）。
- */
 export function ModelKeySwitchesFields({
   value,
   onChange,

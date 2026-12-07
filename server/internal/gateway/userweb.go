@@ -12,11 +12,9 @@ import (
 	"strings"
 )
 
-// inlineScript 匹配没有 src 的 <script> 元素的内容。
 var inlineScript = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script>`)
 
-// inlineScriptHashes 返回 index.html 中内联脚本的 CSP 哈希（'sha256-…'）。用户 Web 的首屏主题脚本是内联的，
-// 用哈希放行它们，而不是给 script-src 加 'unsafe-inline'。
+// 提取首屏内联脚本的 SHA-256 CSP 哈希，避免给 script-src 加 'unsafe-inline'。
 func inlineScriptHashes(html []byte) []string {
 	var out []string
 	for _, m := range inlineScript.FindAllSubmatch(html, -1) {
@@ -29,7 +27,6 @@ func inlineScriptHashes(html []byte) []string {
 	return out
 }
 
-// instanceSources 返回实例地址的 CSP 来源（http(s) 与对应的 ws(s)），例如 https://*.env.example.com。
 func instanceSources(scheme, envDomain string, port int) []string {
 	if envDomain == "" {
 		return nil
@@ -37,7 +34,7 @@ func instanceSources(scheme, envDomain string, port int) []string {
 	if scheme == "" {
 		scheme = "https"
 	}
-	host := "*" + envDomain // envDomain 以 "." 开头
+	host := "*" + envDomain
 	if port > 0 && (scheme != "https" || port != 443) && (scheme != "http" || port != 80) {
 		host += ":" + strconv.Itoa(port)
 	}
@@ -48,10 +45,7 @@ func instanceSources(scheme, envDomain string, port int) []string {
 	return []string{scheme + "://" + host, ws + "://" + host}
 }
 
-// userWebCSP 是用户 Web（T3 改造版客户端，M3 P2）的 CSP。与平台其他响应的 `default-src 'self'` 相比只放宽必须的部分：
-// 首屏内联脚本按哈希放行；终端以 WebAssembly 运行，需要 'wasm-unsafe-eval'（只允许编译 Wasm，不允许 eval 脚本）；
-// 样式允许内联（运行时注入的样式）；图片、字体与 Worker 允许 data: / blob:；
-// 连接与内嵌页面只允许实例地址（经 Gateway 访问实例，PRD §7.3）。
+// 终端 Wasm 需 'wasm-unsafe-eval'（不放行 JS eval），连接与内嵌仅限实例域名。
 func userWebCSP(scriptHashes, instances []string) string {
 	join := func(parts ...string) string { return strings.Join(strings.Fields(strings.Join(parts, " ")), " ") }
 	inst := strings.Join(instances, " ")
@@ -85,7 +79,6 @@ func fallback(s, def string) string {
 	return s
 }
 
-// userWeb 返回用户 Web 的处理器与它的 CSP；web root 中没有 index.html 时返回 nil（按未配置处理）。
 func (o Options) userWeb() (http.Handler, error) {
 	html, err := os.ReadFile(filepath.Join(o.WebRoot, "index.html"))
 	if os.IsNotExist(err) {

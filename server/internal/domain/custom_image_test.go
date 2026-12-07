@@ -41,7 +41,6 @@ func TestCustomImageSpecValidate(t *testing.T) {
 		field  string
 	}{
 		{"version", func(s *CustomImageSpec) { s.Version = 2 }, "version"},
-		// apt
 		{"apt uppercase", func(s *CustomImageSpec) { s.Apt = []string{"Postgres"} }, "apt[0]"},
 		{"apt option", func(s *CustomImageSpec) { s.Apt = []string{"--allow-unauthenticated"} }, "apt[0]"},
 		{"apt shell", func(s *CustomImageSpec) { s.Apt = []string{"git;rm -rf /"} }, "apt[0]"},
@@ -49,7 +48,6 @@ func TestCustomImageSpecValidate(t *testing.T) {
 		{"apt too many", func(s *CustomImageSpec) {
 			s.Apt = many(maxAptPackages+1, func(i int) string { return fmt.Sprintf("p%d", i) })
 		}, "apt"},
-		// npm
 		{"npm without version", func(s *CustomImageSpec) { s.Npm = []string{"pnpm"} }, "npm[0]"},
 		{"npm git", func(s *CustomImageSpec) { s.Npm = []string{"git+https://github.com/a/b.git"} }, "npm[0]"},
 		{"npm url", func(s *CustomImageSpec) { s.Npm = []string{"pkg@https://example.com/p.tgz"} }, "npm[0]"},
@@ -58,14 +56,12 @@ func TestCustomImageSpecValidate(t *testing.T) {
 		{"npm too many", func(s *CustomImageSpec) {
 			s.Npm = many(maxNpmPackages+1, func(i int) string { return fmt.Sprintf("p%d@1", i) })
 		}, "npm"},
-		// pip
 		{"pip url", func(s *CustomImageSpec) { s.Pip = []string{"https://example.com/p.whl"} }, "pip[0]"},
 		{"pip option", func(s *CustomImageSpec) { s.Pip = []string{"--index-url=https://x"} }, "pip[0]"},
 		{"pip range", func(s *CustomImageSpec) { s.Pip = []string{"poetry>=1.0"} }, "pip[0]"},
 		{"pip too many", func(s *CustomImageSpec) {
 			s.Pip = many(maxPipPackages+1, func(i int) string { return fmt.Sprintf("p%d", i) })
 		}, "pip"},
-		// env
 		{"env lowercase", func(s *CustomImageSpec) { s.Env = map[string]string{"java_home": "x"} }, "env.java_home"},
 		{"env PATH", func(s *CustomImageSpec) { s.Env = map[string]string{"PATH": "/x"} }, "env.PATH"},
 		{"env LD_PRELOAD", func(s *CustomImageSpec) { s.Env = map[string]string{"LD_PRELOAD": "/x.so"} }, "env.LD_PRELOAD"},
@@ -85,7 +81,6 @@ func TestCustomImageSpecValidate(t *testing.T) {
 				s.Env[fmt.Sprintf("V%d", i)] = "x"
 			}
 		}, "env"},
-		// path_prepend
 		{"path relative", func(s *CustomImageSpec) { s.PathPrepend = []string{"opt/bin"} }, "path_prepend[0]"},
 		{"path unclean", func(s *CustomImageSpec) { s.PathPrepend = []string{"/opt/../bin"} }, "path_prepend[0]"},
 		{"path colon", func(s *CustomImageSpec) { s.PathPrepend = []string{"/opt/a:/opt/b"} }, "path_prepend[0]"},
@@ -95,7 +90,6 @@ func TestCustomImageSpecValidate(t *testing.T) {
 		{"path tmp", func(s *CustomImageSpec) { s.PathPrepend = []string{"/tmp"} }, "path_prepend[0]"},
 		{"path run", func(s *CustomImageSpec) { s.PathPrepend = []string{"/run/x"} }, "path_prepend[0]"},
 		{"path duplicate", func(s *CustomImageSpec) { s.PathPrepend = []string{"/opt/a", "/opt/a"} }, "path_prepend[1]"},
-		// files
 		{"file relative", func(s *CustomImageSpec) { s.Files = []CustomImageFile{{Path: "etc/x", Content: "x"}} }, "files[0].path"},
 		{"file traversal", func(s *CustomImageSpec) { s.Files = []CustomImageFile{{Path: "/etc/../opt/opengent/x", Content: "x"}} }, "files[0].path"},
 		{"file og-init", func(s *CustomImageSpec) {
@@ -140,7 +134,6 @@ func TestCustomImageSpecValidate(t *testing.T) {
 		{"files too large", func(s *CustomImageSpec) {
 			s.Files = []CustomImageFile{{Path: "/etc/a", Content: strings.Repeat("a", maxFilesBytes)}, {Path: "/etc/b", Content: "b"}}
 		}, "files"},
-		// run
 		{"run empty", func(s *CustomImageSpec) { s.Run = []string{"  "} }, "run[0]"},
 		{"run too long", func(s *CustomImageSpec) { s.Run = []string{long} }, "run[0]"},
 		{"run NUL", func(s *CustomImageSpec) { s.Run = []string{"echo \x00"} }, "run[0]"},
@@ -200,7 +193,7 @@ func TestParseCustomImageSpec(t *testing.T) {
 func TestCustomImageSpecHashIsCanonical(t *testing.T) {
 	a := validSpec()
 	b := validSpec()
-	b.Files[0].Mode = "0644" // "644" 与 "0644" 等价
+	b.Files[0].Mode = "0644"
 	b.Env = map[string]string{"GREETING": "it's ok", "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk-amd64"}
 	if a.Hash() != b.Hash() {
 		t.Fatal("equivalent specs must hash the same")
@@ -213,7 +206,6 @@ func TestCustomImageSpecHashIsCanonical(t *testing.T) {
 	if a.Hash() == c.Hash() {
 		t.Fatal("package order is part of the spec")
 	}
-	// 规范 JSON 可以原样解析回来。
 	back, err := ParseCustomImageSpec(a.CanonicalJSON())
 	if err != nil || back.Hash() != a.Hash() {
 		t.Fatalf("round trip: %v", err)
@@ -253,7 +245,6 @@ func TestRenderCustomImage(t *testing.T) {
 		r.Files[1].Mode != "0755" || r.Files[2].Path != "opengent-image.sh" {
 		t.Fatalf("context files: %+v", r.Files)
 	}
-	// 确定性：多次渲染（map 迭代顺序随机）结果逐字节相同。
 	for i := 0; i < 20; i++ {
 		again, _, _ := RenderCustomImage(validSpec())
 		if again.Dockerfile != r.Dockerfile || again.ProfileScript != r.ProfileScript {
@@ -271,7 +262,6 @@ func TestRenderCustomImageMinimalAndInvalid(t *testing.T) {
 		strings.Contains(r.Dockerfile, "npm") || strings.Contains(r.Dockerfile, "pip install") {
 		t.Fatalf("minimal spec rendered unexpected steps:\n%s", r.Dockerfile)
 	}
-	// 用户命令中的 Dockerfile 指令与变量不会被解释：exec 形式的 JSON 字符串原样交给 bash。
 	r, _, err = RenderCustomImage(CustomImageSpec{Version: 1, Run: []string{"echo $HOME\nUSER agent\nENTRYPOINT [\"sh\"]"}})
 	if err != nil {
 		t.Fatal(err)
@@ -378,7 +368,6 @@ func TestParseImagePolicy(t *testing.T) {
 			t.Errorf("%q: %+v %v", raw, p, err)
 		}
 	}
-	// 已保存的策略中出现较新版本增加的键（滚动升级或回退）：忽略未知键，已知字段照常解析并校验。
 	p, err := ParseImagePolicy([]byte(`{"require_project_approval": false, "scan_block_severity": "HIGH", "future_policy_key": {"x": 1}}`))
 	if err != nil || p.RequireProjectApproval || p.ScanBlockSeverity != SeverityHigh || !p.AllowScanWaiver {
 		t.Fatalf("unknown key: %+v %v", p, err)
@@ -411,7 +400,6 @@ func TestParseImageBuildSettings(t *testing.T) {
 			t.Errorf("%s: want ErrInvalidImageBuildSettings, got %v", raw, err)
 		}
 	}
-	// 已保存的设置中出现较新版本增加的键（滚动升级或回退）：忽略未知键，已知字段叠加在默认值上。
 	s, err = ParseImageBuildSettings([]byte(`{"max_concurrent_per_tenant": 3, "future_setting": {"gpu": true}, "enabled": true}`))
 	if err != nil || s.MaxConcurrentPerTenant != 3 || s.CPUCores != 2 || len(s.Platforms) != 1 {
 		t.Fatalf("unknown key: %+v %v", s, err)

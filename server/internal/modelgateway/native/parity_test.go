@@ -63,28 +63,24 @@ func TestAuthHeaderBothVsDefault(t *testing.T) {
 	u, _ := url.Parse("https://relay.example.com")
 	official, _ := url.Parse("https://api.anthropic.com")
 
-	// Empty header preserves existing single-header behavior for Anthropic.
 	h := http.Header{}
 	_ = setAuth(h, modelgateway.Upstream{BaseURL: u, Protocol: wire.Anthropic, Credential: modelgateway.Credential{Value: "sk-test"}})
 	if h.Get("x-api-key") != "sk-test" || h.Get("Authorization") != "" {
 		t.Fatalf("default anthropic headers = %v", h)
 	}
 
-	// Explicit "both" sends both x-api-key and Bearer on non-official relays.
 	h2 := http.Header{}
 	_ = setAuth(h2, modelgateway.Upstream{BaseURL: u, Protocol: wire.Anthropic, Credential: modelgateway.Credential{Value: "sk-test", Header: HeaderBoth}})
 	if h2.Get("x-api-key") != "sk-test" || h2.Get("Authorization") != "Bearer sk-test" {
 		t.Fatalf("both relay headers = %v", h2)
 	}
 
-	// Official api.anthropic.com never gets dual auth even if both is requested.
 	h3 := http.Header{}
 	_ = setAuth(h3, modelgateway.Upstream{BaseURL: official, Protocol: wire.Anthropic, Credential: modelgateway.Credential{Value: "sk-test", Header: HeaderBoth}})
 	if h3.Get("x-api-key") != "sk-test" || h3.Get("Authorization") != "" {
 		t.Fatalf("official anthropic headers = %v", h3)
 	}
 
-	// Magpie parity (P1-1): auth_header=x-api-key applies to Anthropic only; Chat & Responses keep Bearer.
 	for _, proto := range []wire.Protocol{wire.Chat, wire.Responses} {
 		hNonAnth := http.Header{}
 		if err := setAuth(hNonAnth, modelgateway.Upstream{BaseURL: u, Protocol: proto, Credential: modelgateway.Credential{Value: "sk-test", Header: HeaderXAPIKey}}); err != nil {
@@ -120,7 +116,6 @@ func TestQuotaExhaustedClassification(t *testing.T) {
 }
 
 func TestFirstTokenTimeoutHoldsPreambleAndFailsOver(t *testing.T) {
-	// Server sends SSE headers + preamble event immediately, then stalls before any content delta.
 	stallSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -155,7 +150,6 @@ func TestFirstTokenTimeoutHoldsPreambleAndFailsOver(t *testing.T) {
 		t.Fatalf("expected preamble to be held back on slow start, wrote=%v body=%q", res.Wrote, rec.Body.String())
 	}
 
-	// Now verify normal stream flushes preamble + content and records FirstContentAt.
 	fastSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -213,8 +207,6 @@ func TestProbeProtocolSiblingSuggestionAndHTMLRejection(t *testing.T) {
 	u, _ := url.Parse(srv.URL)
 	pl := New(Options{Client: srv.Client()})
 
-	// Bare URL succeeds directly via /v1/chat/completions; Anthropic /v1 gets 404 on /v1/messages when
-	// only custom path or root works, and HTML 200 is rejected.
 	chatRes := pl.ProbeProtocol(context.Background(), modelgateway.Upstream{
 		BaseURL: u, PathStyle: domain.GatewayPathStyleVersioned, Protocol: wire.Chat,
 		Credential: modelgateway.Credential{Value: "sk-1"},
@@ -223,7 +215,6 @@ func TestProbeProtocolSiblingSuggestionAndHTMLRejection(t *testing.T) {
 		t.Fatalf("expected chat probe to succeed, got %+v", chatRes)
 	}
 
-	// HTML 200 on Anthropic must be rejected and never echo HTML content.
 	anthRes := pl.ProbeProtocol(context.Background(), modelgateway.Upstream{
 		BaseURL: u, PathStyle: domain.GatewayPathStyleVersioned, Protocol: wire.Anthropic,
 		Credential: modelgateway.Credential{Value: "sk-1"},
@@ -232,7 +223,6 @@ func TestProbeProtocolSiblingSuggestionAndHTMLRejection(t *testing.T) {
 		t.Fatalf("expected HTML 200 rejection without latency/body echo, got %+v", anthRes)
 	}
 
-	// 405 on Responses must fail cleanly without latency or body echo.
 	respRes := pl.ProbeProtocol(context.Background(), modelgateway.Upstream{
 		BaseURL: u, PathStyle: domain.GatewayPathStyleVersioned, Protocol: wire.Responses,
 		Credential: modelgateway.Credential{Value: "sk-1"},
@@ -264,7 +254,6 @@ func TestLooksLikeProtocolReplyRejectsBareIDAndAcceptsValidShapes(t *testing.T) 
 }
 
 func TestFirstTokenGateFragmentedSSEAndPreambleOnlyEOF(t *testing.T) {
-	// 1. Content delta split across two HTTP flushes must NOT be discarded by mid-stream drain.
 	splitSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -303,7 +292,6 @@ func TestFirstTokenGateFragmentedSSEAndPreambleOnlyEOF(t *testing.T) {
 		t.Fatalf("expected fragmented content flushed intact, res=%+v body=%q", res, rec.Body.String())
 	}
 
-	// 2. Preamble-only EOF (message_start then clean EOF with no content and no message_stop) must fail over before committing bytes.
 	eofSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -330,7 +318,6 @@ func TestFirstTokenGateFragmentedSSEAndPreambleOnlyEOF(t *testing.T) {
 		t.Fatalf("preamble-only EOF error must be retryable for failover, got class=%q err=%v", modelgateway.Classify(errEOF), errEOF)
 	}
 
-	// 3. End-to-end route.Dispatch failover: preamble-only EOF on candidate #1 fails over cleanly to healthy candidate #2.
 	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -371,7 +358,6 @@ func TestFirstTokenGateFragmentedSSEAndPreambleOnlyEOF(t *testing.T) {
 		t.Fatalf("expected clean failover to backup candidate, out=%+v body=%q", out, recFailover.Body.String())
 	}
 
-	// 4. Probe reply shape: Responses API with "error": null succeeds; local 3xx redirect (not followed) fails with 302.
 	var probeSrv *httptest.Server
 	probeSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -404,10 +390,6 @@ func TestFirstTokenGateFragmentedSSEAndPreambleOnlyEOF(t *testing.T) {
 	}
 }
 
-// TestEarlySSEReadFailureFailsOver verifies that an abrupt TCP reset during peekSSEFirstEvent
-// (both short first lines and >4 KiB lines, even with FirstTokenTimeout=0, before any byte is
-// written to the client) returns a retryable error and fails over cleanly in both passthrough
-// and cross-protocol translation paths.
 func TestEarlySSEReadFailureFailsOver(t *testing.T) {
 	abruptShort := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hj, ok := w.(http.Hijacker)
@@ -419,7 +401,6 @@ func TestEarlySSEReadFailureFailsOver(t *testing.T) {
 		if err != nil {
 			return
 		}
-		// Write valid SSE headers and a malformed/truncated chunk, then close immediately.
 		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n20\r\ndata: {\"type\":\"incomplete")
 		_ = buf.Flush()
 		_ = conn.Close()
@@ -436,8 +417,6 @@ func TestEarlySSEReadFailureFailsOver(t *testing.T) {
 		if err != nil {
 			return
 		}
-		// First line > 4 KiB (exceeds bufio.Reader 4096 buffer -> bufio.ErrBufferFull) and < 64 KiB,
-		// then abrupt TCP reset mid-line before '\n'.
 		payload := "data: {\"padding\":\"" + strings.Repeat("a", 5000)
 		_, _ = fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s", len(payload)+500, payload)
 		_ = buf.Flush()
@@ -447,49 +426,42 @@ func TestEarlySSEReadFailureFailsOver(t *testing.T) {
 
 	cleanEOFIncompleteLong := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		// 5,016-byte incomplete JSON data line followed by '\n' and clean HTTP EOF.
 		_, _ = fmt.Fprint(w, "data: {\"padding\":\""+strings.Repeat("a", 4997)+"\n")
 	}))
 	defer cleanEOFIncompleteLong.Close()
 
 	cleanEOFIncompleteShort := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		// 27-byte incomplete JSON data line with no '\n' and clean HTTP EOF.
 		_, _ = fmt.Fprint(w, `data: {"type":"incomplete`)
 	}))
 	defer cleanEOFIncompleteShort.Close()
 
 	cleanEOFEventOnly := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		// Named SSE event line with zero data before clean HTTP EOF.
 		_, _ = fmt.Fprint(w, "event: message_start\n")
 	}))
 	defer cleanEOFEventOnly.Close()
 
 	cleanEOFTruncatedEvent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		// Truncated event name with no '\n' and zero data before clean HTTP EOF.
 		_, _ = fmt.Fprint(w, "event: message_sta")
 	}))
 	defer cleanEOFTruncatedEvent.Close()
 
 	cleanEOFEmptyData := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		// Blank-line terminated event whose data: field is empty, followed by clean EOF.
 		_, _ = fmt.Fprint(w, "event: message_start\ndata:\n\n")
 	}))
 	defer cleanEOFEmptyData.Close()
 
 	cleanEOFNamedErrorEmptyData := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		// Explicitly named SSE error event whose data: payload is empty.
 		_, _ = fmt.Fprint(w, "event: error\ndata:\n\n")
 	}))
 	defer cleanEOFNamedErrorEmptyData.Close()
 
 	cleanEOFPartialComment := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		// Unterminated comment line followed immediately by clean EOF.
 		_, _ = fmt.Fprint(w, ": keepal")
 	}))
 	defer cleanEOFPartialComment.Close()
@@ -663,8 +635,6 @@ func (r *chunkedReader) Read(p []byte) (int, error) {
 }
 
 func TestPeekSSEEdgeCases(t *testing.T) {
-	// 1. CR-delimited SSE responses (WHATWG SSE §9.2.6) MUST forward intact, complete cleanly,
-	// and preserve exact usage metering both without and with FirstTokenTimeout.
 	crBody := strings.ReplaceAll(responsesSSE, "\n", "\r")
 	crSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -691,8 +661,6 @@ func TestPeekSSEEdgeCases(t *testing.T) {
 		}
 	}
 
-	// 1b. Cross-protocol translation (Chat client -> Responses CR-delimited SSE upstream), both
-	// streaming and non-streaming, MUST succeed with full usage (40/7) and translated content.
 	for _, stream := range []bool{true, false} {
 		trRec := httptest.NewRecorder()
 		body := fmt.Sprintf(`{"model":"gpt-5","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)
@@ -711,8 +679,6 @@ func TestPeekSSEEdgeCases(t *testing.T) {
 		}
 	}
 
-	// 1c. Flushed CR-delimited error event ("event: error\rdata:\r\r") with connection held open
-	// MUST return upstream_http immediately (SlowStart=false) instead of waiting for FirstTokenTimeout.
 	crHeldErrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprint(w, "event: error\rdata:\r\r")
@@ -740,8 +706,6 @@ func TestPeekSSEEdgeCases(t *testing.T) {
 		t.Fatalf("flushed CR error event must return upstream_http immediately without SlowStart: res=%+v err=%v", crHeldRes, crHeldErr)
 	}
 
-	// 2. Complete upstream rate_limit_error SSE event with truncated gzip trailer MUST preserve
-	// rate_limited classification and Retry-After delay instead of degrading to upstream_unreachable.
 	var gzBuf bytes.Buffer
 	gzw := gzip.NewWriter(&gzBuf)
 	_, _ = gzw.Write([]byte("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"slow down\"}}\n\n"))
@@ -772,8 +736,6 @@ func TestPeekSSEEdgeCases(t *testing.T) {
 		t.Fatalf("truncated gzip after complete rate_limit_error must preserve rate_limited + 120s Retry-After: res=%+v err=%v", gzRes, gzErr)
 	}
 
-	// 3. Fragmented 32 KiB first Chat SSE event delivered in 128-byte reads MUST run in linear
-	// time/memory (no quadratic prefix rescan or repeated data copies).
 	bigEvent := []byte("data: {\"id\":\"chatcmpl-big\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + strings.Repeat("x", 32*1024) + "\"}}]}\n\n")
 	resBench := testing.Benchmark(func(b *testing.B) {
 		b.ReportAllocs()

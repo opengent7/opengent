@@ -27,16 +27,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// BreakGlassRuntime 是受控访问在实例侧需要的操作（*lifecycle.Controller 满足）。
 type BreakGlassRuntime interface {
-	// IssueBreakGlassPairing 为授权签发带指定权限与吊销标签的配对凭据。
 	IssueBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, scopes []string, label string) (runtimeagent.Pairing, error)
-	// RevokeBreakGlassSessions 吊销具有 label 标签的实例会话。
 	RevokeBreakGlassSessions(ctx context.Context, inst sqlc.AgentInstance, label string) error
 }
 
-// BreakGlassService 实现受控访问（Break-glass，需求文档 §3.2、§7.3，M5 B1）：管理员填写原因后限时只读进入他人实例，
-// 默认只通知所有者，租户可以改为需所有者审批；全程审计。
 type BreakGlassService struct {
 	store     Store
 	audit     *audit.Recorder
@@ -47,20 +42,16 @@ type BreakGlassService struct {
 	logger    *slog.Logger
 }
 
-// NewBreakGlassService 创建 BreakGlassService。notifier 为 nil 时不发通知；runtime 为 nil 时不能连接（503）。
 func NewBreakGlassService(s Store, rec *audit.Recorder, c clock.Clock, n *notify.Notifier, instances *InstanceService,
 	runtime BreakGlassRuntime, logger *slog.Logger,
 ) *BreakGlassService {
 	return &BreakGlassService{store: s, audit: rec, clock: c, notifier: n, instances: instances, runtime: runtime, logger: logger}
 }
 
-// BreakGlassLabel 是受控访问会话在实例内的标签，到期或吊销时按标签单独吊销。
 func BreakGlassLabel(grantID string) string { return "opengent-break-glass-" + grantID }
 
-// ShareLabel 是只读分享会话的标签（M6 S1）。
 func ShareLabel(grantID string) string { return "opengent-share-" + grantID }
 
-// grantLabel 按授权类型返回会话标签。
 func grantLabel(g sqlc.BreakGlassGrant) string {
 	if g.Kind == domain.GrantKindShare {
 		return ShareLabel(g.ID)
@@ -68,7 +59,6 @@ func grantLabel(g sqlc.BreakGlassGrant) string {
 	return BreakGlassLabel(g.ID)
 }
 
-// noticeKey 把受控访问的通知键换成只读分享的对应键（break_glass_revoked → share_revoked）。
 func noticeKey(g sqlc.BreakGlassGrant, key string) string {
 	if g.Kind == domain.GrantKindShare {
 		return "share_" + strings.TrimPrefix(key, "break_glass_")
@@ -76,20 +66,16 @@ func noticeKey(g sqlc.BreakGlassGrant, key string) string {
 	return key
 }
 
-// BreakGlassFilter 是列表的筛选条件。
 type BreakGlassFilter struct {
-	// Kind 为空时不按类型筛选。
 	Kind               string
 	InstanceID, Status string
 }
 
-// BreakGlassPage 是一页授权。
 type BreakGlassPage struct {
 	Items         []BreakGlassGrantView
 	NextPageToken string
 }
 
-// pendingNotice 是事务提交后要发送的邮件。
 type pendingNotice struct {
 	to, locale, key string
 	data            map[string]any
@@ -102,7 +88,6 @@ func timePtrTS(t *time.Time) pgtype.Timestamptz {
 	return ts(*t)
 }
 
-// Create 申请受控访问：租户管理员或实例所在项目的项目管理员，所有者本人不需要。
 func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req domain.BreakGlassRequest) (BreakGlassGrantView, error) {
 	req, err := req.Normalize()
 	if err != nil {
@@ -183,7 +168,6 @@ func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req d
 	return newBreakGlassGrantView(out), nil
 }
 
-// visibility 是调用者能看到的授权范围。
 type visibility struct {
 	all     bool
 	managed []string
@@ -218,7 +202,6 @@ func (v visibility) sees(g sqlc.BreakGlassGrant, userID string) bool {
 	return false
 }
 
-// List 返回调用者能看到的授权，按创建时间倒序。
 func (s *BreakGlassService) List(ctx context.Context, f BreakGlassFilter, pageSize int, pageToken string) (*BreakGlassPage, error) {
 	switch f.Kind {
 	case "", domain.GrantKindBreakGlass, domain.GrantKindShare:
@@ -272,7 +255,6 @@ func (s *BreakGlassService) List(ctx context.Context, f BreakGlassFilter, pageSi
 	return page, nil
 }
 
-// Get 返回一个授权；看不到时 NOT_FOUND。
 func (s *BreakGlassService) Get(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -316,12 +298,10 @@ func (s *BreakGlassService) load(ctx context.Context, q *sqlc.Queries, tenantID,
 	return g, nil
 }
 
-// Approve 由实例所有者批准待审批的申请，授权立即生效。
 func (s *BreakGlassService) Approve(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
 	return s.decide(ctx, grantID, true)
 }
 
-// Deny 由实例所有者拒绝待审批的申请。
 func (s *BreakGlassService) Deny(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
 	return s.decide(ctx, grantID, false)
 }
@@ -377,7 +357,6 @@ func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve 
 	return newBreakGlassGrantView(out), nil
 }
 
-// Revoke 吊销待审批或生效中的授权：所有者、申请人或租户管理员。Gateway 立即拒绝，实例内的会话随后吊销。
 func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -429,7 +408,6 @@ func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGl
 	return newBreakGlassGrantView(out), nil
 }
 
-// Connect 为申请人签发只读配对凭据，返回与 :connect 相同的连接信息。
 func (s *BreakGlassService) Connect(ctx context.Context, grantID string) (*ConnectResult, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -490,8 +468,6 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string) (*Conne
 	return &ConnectResult{EnvironmentURL: env, PairingURL: pair.String(), Credential: pairing.Credential, ExpiresAt: pairing.ExpiresAt}, nil
 }
 
-// Sweep 结束到期的授权（生效中到期 → expired，等待审批超时 → denied），通知相关的人，并吊销实例内已结束授权的会话。
-// 由周期任务调用（平台作用域）。
 func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 	var (
 		ended   []sqlc.BreakGlassGrant
@@ -553,8 +529,7 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// revokeSessions 请求实例吊销该授权的 T3 会话；实例不在运行时不需要（会话随停止的 Runtime 不可达，下次连接仍需授权）。
-// 成功或不需要时记下，失败时由下一次回收重试。
+// 实例未运行时无需远端吊销（停止的 Runtime 不可达，下次连接重验授权）；失败则留待下轮回收重试。
 func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance) {
 	if s.runtime != nil && inst.State == string(domain.StateRunning) {
 		if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, grantLabel(g)); err != nil {
@@ -569,7 +544,6 @@ func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlas
 	}
 }
 
-// notifyUser 给 userID 写站内信，返回提交后要发送的邮件。
 func (s *BreakGlassService) notifyUser(ctx context.Context, q *sqlc.Queries, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance,
 	userID, key string, now time.Time,
 ) (*pendingNotice, error) {
@@ -590,7 +564,6 @@ func (s *BreakGlassService) notifyUser(ctx context.Context, q *sqlc.Queries, g s
 		"Minutes": g.DurationMinutes, "URL": s.notifier.Link("/admin/break-glass/" + g.ID + "?tenant=" + url.QueryEscape(g.TenantID)),
 	}
 	if g.Kind == domain.GrantKindShare {
-		// 被分享人在成员客户端中只读打开（与受控访问共用只读进入流程）。
 		data["URL"] = s.notifier.Link("/break-glass/" + g.ID + "?tenant=" + url.QueryEscape(g.TenantID))
 		owner, err := q.GetUser(ctx, g.OwnerID)
 		if err != nil {

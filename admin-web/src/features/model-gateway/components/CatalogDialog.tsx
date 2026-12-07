@@ -49,12 +49,10 @@ type CatalogDialogProps = {
   tenant: string;
   provider: GatewayProvider;
   initial: CatalogEntry | null;
-  /** 新建时预填的上游模型（模型同步列出的"上游有、目录没有"），保存前仍可修改。 */
   prefill?: UpstreamModel;
   onClose: () => void;
 };
 
-/** 新建时按供应商已配置的协议端点或上游类型预选协议。 */
 function defaultProtocols(p: GatewayProvider): Protocol[] {
   const configured: Protocol[] = [];
   if (p.chat_base_url) configured.push("chat");
@@ -69,7 +67,6 @@ function defaultProtocols(p: GatewayProvider): Protocol[] {
   return ["chat"];
 }
 
-/** 每百万 Token 的价格：十进制字符串，最多 7 位整数、10 位小数，且不超过 1,000,000（与接口 ModelPrice 一致）。 */
 export const PRICE_RE = /^[0-9]{1,7}(\.[0-9]{1,10})?$/;
 const validPrice = (v: string) => PRICE_RE.test(v) && Number(v) <= 1_000_000;
 const PRICE_FIELDS = ["input", "output", "cache_read", "cache_write"] as const;
@@ -80,10 +77,6 @@ const PRICE_LABEL = {
   cache_write: "priceCacheWrite",
 } as const;
 
-/**
- * 发布后端模型到模型目录。`backend_model` 与 `backend_route_ref`（外部平台的分组 / 通道）是条目的身份，创建后不能修改。
- * 新建时可以"从上游获取"模型列表并选择后端模型（UpstreamModelPicker）。
- */
 export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: CatalogDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);
@@ -106,7 +99,6 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
           t("modelGateway:validation.contextTokens"),
         ),
       enabled: z.boolean(),
-      // 价格（M6 L 阶段 3）：开启时输入与输出必填，缓存读 / 写可留空。
       price_enabled: z.boolean(),
       input: z.string().trim(),
       output: z.string().trim(),
@@ -245,7 +237,6 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                     provider={provider}
                     onPick={(m) => {
                       form.setValue("backend_model", m.id, { shouldValidate: true });
-                      // 只补空着的字段，不覆盖管理员已经填写的内容。
                       if (m.display_name && !form.getValues("display_name")) {
                         form.setValue("display_name", m.display_name.slice(0, 128));
                       }

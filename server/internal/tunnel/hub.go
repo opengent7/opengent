@@ -1,7 +1,3 @@
-// Package tunnel 实现节点隧道（需求文档 §7.5）：Tunnel Hub（平台侧）与 Agent（Node Agent / Operator 侧）。
-//
-// 协议见 server/proto/tunnel/v1/tunnel.proto。控制消息走 Connect 双向流；每条到实例端口的数据流
-// 是独立的 OpenData 流，由 HTTP/2 在同一条 mTLS 连接上多路复用。节点身份只来自客户端证书。
 package tunnel
 
 import (
@@ -31,21 +27,18 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// ErrNodeOffline 表示节点当前没有连到本 Hub。
 var ErrNodeOffline = errors.New("node is not connected")
 
-// ErrNotPermitted 表示实例主动隧道请求了不属于本实例的操作（打开其他实例的数据流、下发生命周期指令等）。
 var ErrNotPermitted = errors.New("not permitted on an instance tunnel")
 
-// ErrNodeRemoved 表示节点已被移除。NodeHandler 返回它时 Hub 立即结束该节点的会话，节点之后的重连也会被拒绝。
+// NodeHandler 返回后立即终止会话并拒绝后续重连。
 var ErrNodeRemoved = errors.New("node has been removed")
 
-// ErrDurableStopAckRequired 表示目标节点在线会话未声明支持 durable_stop_ack，Gateway 在投递前拒绝转发自动重启 Stop（D-126）。
 var ErrDurableStopAckRequired = errors.New("node session does not advertise durable_stop_ack")
 
 type sessionConnectedAtKey struct{}
 
-// WithSessionConnectedAt 将当前节点隧道会话的连接时间戳绑定到上下文，供 NodeService 在处理 NodeInfo 时校验连接代次（D-126）。
+// 绑定会话连接时间，供 NodeInfo 校验连接代次。
 func WithSessionConnectedAt(ctx context.Context, connectedAt time.Time) context.Context {
 	if connectedAt.IsZero() {
 		return ctx
@@ -53,7 +46,6 @@ func WithSessionConnectedAt(ctx context.Context, connectedAt time.Time) context.
 	return context.WithValue(ctx, sessionConnectedAtKey{}, connectedAt)
 }
 
-// SessionConnectedAt 读取上下文中绑定的当前节点隧道会话连接时间。
 func SessionConnectedAt(ctx context.Context) (time.Time, bool) {
 	t, ok := ctx.Value(sessionConnectedAtKey{}).(time.Time)
 	return t, ok && !t.IsZero()
@@ -65,83 +57,54 @@ const (
 	disconnectTimeout = 5 * time.Second
 )
 
-// NodeHandler 接收节点事件（控制面实现：更新节点状态、实例状态、操作结果等）。
 type NodeHandler interface {
-	// NodeConnected 在收到 Hello 后调用；返回错误则拒绝该连接（例如节点已被删除或证书已吊销）。connectedAt 是本次连接
-	// 记录的连接时间，会话结束时原样传给 NodeDisconnected。
+	// 返回错误则拒绝连接；connectedAt 在会话结束时原样回传 NodeDisconnected 识别重连。
 	NodeConnected(ctx context.Context, nodeID string, serial string, hello *tunnelv1.Hello) (connectedAt time.Time, err error)
-	// NodeMessage 处理 Hello 之后的消息（心跳、实例状态、操作结果、对账）。返回 ErrNodeRemoved 时结束会话；
-	// 其他错误只记录，不中断隧道（例如数据库短暂不可用）。
+	// 仅返回 ErrNodeRemoved 时结束会话，其他错误（如 DB 暂不可用）只记录不断流。
 	NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) error
-	// NodeDisconnected 在控制通道结束时调用；connectedAt 是该会话的 NodeConnected 返回值，用来识别节点是否已经以新会话重连。
 	NodeDisconnected(ctx context.Context, nodeID string, connectedAt time.Time)
 }
 
-// InstanceHandler 接收实例主动隧道的事件（需求文档 §8.8.3；M2 U3）。实例以"单实例虚拟节点"连入，会话键是实例 ID；
-// Hub 已保证只有本实例的状态、心跳与拦截记录会送到这里。
+// 实例以单实例虚拟节点（会话键为实例 ID）连入；Hub 保证仅投递本实例事件。
 type InstanceHandler interface {
-	// InstanceConnected 校验实例仍存在且证书是最近一次签发的（返回错误则拒绝连接）。
 	InstanceConnected(ctx context.Context, instanceID, serial string) error
-	// InstanceMessage 处理心跳与状态；返回 ErrNodeRemoved 时结束会话（例如实例已删除）。
 	InstanceMessage(ctx context.Context, instanceID string, msg *tunnelv1.AgentMessage) error
-	// InstanceDisconnected 在实例控制通道结束时更新离线状态。
 	InstanceDisconnected(ctx context.Context, instanceID string)
-	// InstanceCertificateRenewed 在续期证书签发前调用：oldSerial 必须仍是实例的当前证书，成功后以 newSerial 取代。
+	// 签发前校验 oldSerial 仍为当前证书并以 newSerial 原子取代。
 	InstanceCertificateRenewed(ctx context.Context, instanceID, oldSerial, newSerial string) error
 }
 
-// InstanceEgress 在 Gateway 上执行实例主动隧道的出站（D-061；*egress.TunnelEgress 满足该接口）。
 type InstanceEgress interface {
-	// SetPolicy 保存控制面为实例生成的出站策略（Hub 截下发给实例会话的 EgressPolicy，不转发给实例）。
+	// Hub 拦截发往实例的 EgressPolicy 交由本方法，不转发给实例。
 	SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) error
-	// Forget 在实例的会话结束时清除其策略。
 	Forget(instanceID string)
-	// Serve 处理实例发起的一条出站连接，直到连接结束。
 	Serve(ctx context.Context, instanceID, mode string, port uint16, conn net.Conn)
 }
 
-// HubConfig 是 Hub 的配置。
 type HubConfig struct {
-	Logger  *slog.Logger
-	Handler NodeHandler
-	// Instances 处理实例主动隧道；为空时拒绝实例证书。
-	Instances InstanceHandler
-	// Egress 执行实例主动隧道的出站；为空时拒绝实例的出站流（出站策略照旧转发）。
-	Egress InstanceEgress
-	// CA 用于 RenewCertificate 签发新证书。
-	CA      *pki.CA
-	CertTTL time.Duration
-	// HeartbeatInterval 通过 HelloAck 下发给节点，默认 15 秒（需求文档 §8.7）。
+	Logger            *slog.Logger
+	Handler           NodeHandler
+	Instances         InstanceHandler
+	Egress            InstanceEgress
+	CA                *pki.CA
+	CertTTL           time.Duration
 	HeartbeatInterval time.Duration
-	// Owners 非空时记录隧道归属：节点连上本 Hub 后写入"节点 → Self"，会话期间定期续期，结束时只删除自己写入的
-	// 记录（需求文档 §7.5；M2 H2）。其他 Gateway 副本据此把发给该节点的请求转发到本副本（见 Router）。
-	Owners OwnerStore
-	// Self 是本副本 NodeControlService 的地址（tunnel.control_advertise_addr）。
-	Self string
-	// OwnerTTL 是归属记录的有效期，默认 45 秒，每三分之一有效期续期一次；副本异常退出后最多这么久转发失败，
-	// 节点重连到其他副本时立即覆盖。
-	OwnerTTL time.Duration
+	Owners            OwnerStore
+	Self              string
+	OwnerTTL          time.Duration
 }
 
-// OwnerStore 是隧道归属表的存储（*cache.Redis 与 *cache.Memory 满足该接口）。
 type OwnerStore interface {
-	// Get 查询当前归属；不存在时返回 false。
 	Get(ctx context.Context, key string) (string, bool, error)
-	// Set 覆盖归属并设置有效期，使节点重连后可切换到新副本。
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
-	// CompareAndExpire 仅在归属未变时续期，避免旧会话覆盖新会话。
 	CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
-	// CompareAndDelete 仅删除仍属于指定副本的记录。
 	CompareAndDelete(ctx context.Context, key, value string) (bool, error)
 }
 
-// ownerKey 是节点在归属表中的键。
 func ownerKey(nodeID string) string { return "opengent:tunnel:owner:" + nodeID }
 
-// ownerOpTimeout 限制一次归属表读写的时间。
 const ownerOpTimeout = 3 * time.Second
 
-// Hub 是 Tunnel Hub：维护节点的控制通道，并按需打开到实例端口的数据流。
 type Hub struct {
 	tunnelv1.UnimplementedTunnelServiceServer
 	cfg HubConfig
@@ -157,8 +120,7 @@ type queuedControl struct {
 }
 
 type session struct {
-	nodeID string
-	// instance 为真表示实例主动隧道：nodeID 是实例 ID，只能打开本实例的数据流、接收数据流与出站策略消息。
+	nodeID         string
 	instance       bool
 	durableStopAck atomic.Bool
 	send           chan queuedControl
@@ -177,7 +139,6 @@ type openResult struct {
 	err  error
 }
 
-// NewHub 创建 Hub。
 func NewHub(cfg HubConfig) *Hub {
 	if cfg.HeartbeatInterval <= 0 {
 		cfg.HeartbeatInterval = 15 * time.Second
@@ -191,13 +152,11 @@ func NewHub(cfg HubConfig) *Hub {
 	return &Hub{cfg: cfg, sessions: map[string]*session{}, pending: map[string]*pendingStream{}}
 }
 
-// SetEgress 设置实例主动隧道的出站执行（在开始服务之前调用；等同于 HubConfig.Egress）。
+// 须在开始服务前调用。
 func (h *Hub) SetEgress(e InstanceEgress) { h.cfg.Egress = e }
 
-// Register 把 Hub 注册到 gRPC 服务器。服务器必须配置为要求并校验客户端证书（见 ServerTLSConfig）。
 func (h *Hub) Register(s *grpc.Server) { tunnelv1.RegisterTunnelServiceServer(s, h) }
 
-// Connected 返回节点是否连在本 Hub 上。
 func (h *Hub) Connected(nodeID string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -205,7 +164,6 @@ func (h *Hub) Connected(nodeID string) bool {
 	return ok
 }
 
-// Send 向节点发送控制消息。节点不在线时返回 ErrNodeOffline。
 func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
 	h.mu.Lock()
 	s, ok := h.sessions[nodeID]
@@ -224,10 +182,10 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 		requireSyncAck = true
 	}
 	if s.instance && msg.GetEgressPolicy() != nil && h.cfg.Egress != nil {
-		// 规则在 Gateway 上执行，实例不需要也不应看到规则（D-061）。
+		// 规则在 Gateway 侧执行，实例不应看到策略内容。
 		return h.cfg.Egress.SetPolicy(nodeID, msg.GetEgressPolicy())
 	}
-	// select 在多个分支同时就绪时随机选择：会话已结束而发送队列仍有空位时，不先检查 done 就可能把消息写进无人读取的队列并返回 nil。
+	// select 多分支就绪会随机选择：须先检查 done，防向已结束会话的未满队列写入并返回 nil。
 	select {
 	case <-s.done:
 		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
@@ -247,8 +205,7 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	if !requireSyncAck {
 		return nil
 	}
-	// 受保护的自动重启 Stop 必须等待写流协程在最终写入边界完成 durable_stop_ack 复核与 stream.Send，
-	// 防止入队后在流写入前会话能力降级导致静默丢弃却向上游回报 nil（D-126）。
+	// 受保护 Stop 须同步等写流协程在最终写入点复核 durable_stop_ack 并完成 Send，防入队后降级静默丢弃。
 	select {
 	case err := <-q.done:
 		return err
@@ -264,12 +221,12 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	}
 }
 
-// instanceControl 是可以下发给实例主动隧道的控制消息：生命周期由沙箱平台 API 完成，隧道只承载数据流与出站策略。
+// 实例主动隧道仅承载数据流与出站策略，生命周期由沙箱平台 API 执行。
 func instanceControl(msg *tunnelv1.ControlMessage) bool {
 	return msg.GetOpenStream() != nil || msg.GetEgressPolicy() != nil
 }
 
-// OpenStream 请求节点打开到实例端口的数据流，返回可读写的连接。调用方负责 Close。实例主动隧道只能打开本实例的流。
+// 调用方负责关闭连接；实例主动隧道仅限打开本实例的流。
 func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
 	h.mu.Lock()
 	s, ok := h.sessions[nodeID]
@@ -302,7 +259,6 @@ func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port ui
 	}
 }
 
-// Connect 实现控制通道。
 func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tunnelv1.ControlMessage]) error {
 	nodeID, serial, instance, err := peerIdentity(stream.Context())
 	if err != nil {
@@ -330,7 +286,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	s.durableStopAck.Store(hello.GetNode().GetDurableStopAck())
 	h.mu.Lock()
 	if old, ok := h.sessions[nodeID]; ok {
-		// 同一节点重连时旧连接可能尚未被检测到断开：以新连接为准。
+		// 同节点重连时旧连接可能尚未察觉断开，以新连接为准。
 		old.cancel()
 	}
 	h.sessions[nodeID] = s
@@ -339,7 +295,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	ownerDone := h.claim(ctx, nodeID, log)
 	defer func() {
 		close(s.done)
-		// 写流循环已退出：排空队列中尚未触碰 stream.Send 的同步请求并明确回报离线拒绝，避免阻塞调用方。
+		// 写流循环退出后排空未触碰 Send 的同步请求并回报离线拒绝，防调用方永久阻塞。
 		for {
 			select {
 			case pending := <-s.send:
@@ -357,13 +313,13 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			delete(h.sessions, nodeID)
 		}
 		h.mu.Unlock()
-		cancel() // 结束归属续期并删除本会话写入的记录（defer 按后进先出执行，这里不能等外层的 cancel）
+		cancel() // defer LIFO：须先取消归属续期并删记录，不能等外层 cancel
 		<-ownerDone
 		if instance && h.cfg.Egress != nil && !h.Connected(nodeID) {
 			h.cfg.Egress.Forget(nodeID)
 		}
 		if replaced {
-			// 新会话已记录连接；此时记录断开会把仍在线的节点标为离线。
+			// 新会话已登记，此时记断开会把在线节点误标为离线。
 			log.Info("node session replaced")
 			return
 		}
@@ -430,13 +386,11 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			}
 			return ignoreClosed(err)
 		case <-ctx.Done():
-			// 被同一节点的新连接取代，或服务器关闭。
 			return status.Error(codes.Aborted, "session replaced or closed")
 		}
 	}
 }
 
-// sessionEvents 是一种连接（节点或实例主动隧道）的事件处理。
 type sessionEvents struct {
 	connected    func(ctx context.Context, id, serial string, hello *tunnelv1.Hello) (time.Time, error)
 	message      func(ctx context.Context, id string, msg *tunnelv1.AgentMessage) error
@@ -460,7 +414,7 @@ func (h *Hub) events(instance bool) (sessionEvents, error) {
 	}, nil
 }
 
-// checkInstanceMessage 只允许实例主动隧道发送本实例的心跳、状态与出站拦截记录（证书只对本实例有效）。
+// 仅允许实例主动隧道上报本实例的心跳、状态与出站拦截（证书仅限本实例）。
 func checkInstanceMessage(instanceID string, msg *tunnelv1.AgentMessage) error {
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.AgentMessage_Heartbeat:
@@ -488,8 +442,7 @@ func checkInstanceMessage(instanceID string, msg *tunnelv1.AgentMessage) error {
 	return fmt.Errorf("%w: %T", ErrNotPermitted, msg.GetPayload())
 }
 
-// claim 写入并续期本会话的归属记录，ctx 结束（会话结束）后删除自己写入的记录；返回的通道在删除完成后关闭。
-// 归属表不可用时只记录日志：连在本副本上的节点不受影响，只是其他副本暂时无法转发。
+// 维护并续期归属记录，ctx 结束后删除并关闭返回通道；归属表不可用仅记日志不影响本地节点。
 func (h *Hub) claim(ctx context.Context, nodeID string, log *slog.Logger) <-chan struct{} {
 	done := make(chan struct{})
 	if h.cfg.Owners == nil || h.cfg.Self == "" {
@@ -513,7 +466,7 @@ func (h *Hub) claim(ctx context.Context, nodeID string, log *slog.Logger) <-chan
 			select {
 			case <-ctx.Done():
 				if h.Connected(nodeID) {
-					return // 同一节点在本副本上的新会话已取代本会话，记录的值相同，不能删除
+					return // 同节点本副本新会话已取代本会话，值相同不可删
 				}
 				dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownerOpTimeout)
 				if _, err := h.cfg.Owners.CompareAndDelete(dctx, key, h.cfg.Self); err != nil {
@@ -528,8 +481,7 @@ func (h *Hub) claim(ctx context.Context, nodeID string, log *slog.Logger) <-chan
 				case err != nil:
 					log.WarnContext(ctx, "renew tunnel owner", "error", err)
 				case !ok:
-					// 记录已过期（例如归属表重启）或被节点在其他副本上的新会话覆盖。仍在本副本上时重新写入；被覆盖时
-					// 本会话很快会被节点关闭，不抢回。
+					// 记录过期（如归属表重启）则重写；若已被他副本新会话覆盖则不抢回。
 					if _, found, gerr := h.cfg.Owners.Get(octx, key); gerr == nil && !found {
 						set()
 					}
@@ -541,7 +493,6 @@ func (h *Hub) claim(ctx context.Context, nodeID string, log *slog.Logger) <-chan
 	return done
 }
 
-// Owner 返回持有节点隧道的副本地址（Self 或其他副本）；没有记录时 ok 为 false。
 func (h *Hub) Owner(ctx context.Context, nodeID string) (string, bool, error) {
 	if h.cfg.Owners == nil {
 		return "", false, nil
@@ -551,7 +502,6 @@ func (h *Hub) Owner(ctx context.Context, nodeID string) (string, bool, error) {
 	return h.cfg.Owners.Get(octx, ownerKey(nodeID))
 }
 
-// OpenData 接收节点为 OpenStream 回连的数据流。
 func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {
 	nodeID, _, _, err := peerIdentity(stream.Context())
 	if err != nil {
@@ -567,7 +517,7 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 		delete(h.pending, first.GetStreamId())
 	}
 	h.mu.Unlock()
-	// 只接受本节点被请求打开的数据流，防止节点冒领其他节点的流。
+	// 防止节点冒领其他节点的数据流。
 	if !ok || p.nodeID != nodeID {
 		return status.Error(codes.NotFound, "unknown stream")
 	}
@@ -578,16 +528,15 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 		}
 		return nil
 	}
-	// 中止 = 让处理函数返回：gRPC 随即结束服务端流，阻塞中的 Send / Recv 立即出错。
+	// 让处理函数返回以结束 gRPC 服务端流，解除阻塞中的 Send/Recv。
 	done := make(chan struct{})
 	conn := tunnelstream.NewConn(first.GetStreamId(), stream, func() { close(done) }, nil)
-	// 交付必须与调用方接收同步：请求取消时，不能把连接留在无人接收的队列里。
+	// 同步交付，避免请求取消后把连接遗留在无人接收的队列里。
 	select {
 	case p.ready <- openResult{conn: conn}:
 	case <-p.done:
 		return nil
 	}
-	// 服务端流在处理函数返回时结束，因此保持到调用方关闭连接或节点断开。
 	select {
 	case <-done:
 	case <-stream.Context().Done():
@@ -595,11 +544,9 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 	return nil
 }
 
-// egressMetadata 是 Egress 流给出出站方式的元数据键。
 const egressMetadata = "og-egress"
 
-// Egress 接收实例主动隧道上实例发起的出站连接（D-061）：只接受实例证书，且该实例的控制通道连在本 Hub 上
-// （策略随会话保存在本副本）。
+// 仅接受实例证书且要求该实例控制通道连在本 Hub（策略随会话保存在本副本）。
 func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {
 	id, _, instance, err := peerIdentity(stream.Context())
 	if err != nil {
@@ -627,11 +574,8 @@ func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv
 		defer conn.StopTimers()
 		h.cfg.Egress.Serve(ctx, id, mode, port, conn)
 	}()
-	// A server stream's Send/Recv are canceled only after its RPC handler
-	// returns. Canceling our child context alone cannot interrupt them, and
-	// waiting for Serve here on cancellation would deadlock. Returning releases
-	// those calls; cancel also closes Proxy's upstream connection so both copy
-	// directions and the serving goroutine can finish.
+	// gRPC 服务端流的 Send/Recv 仅在 RPC 处理函数返回后才取消，在此等待 Serve 会死锁；
+	// 取消时直接返回释放流，并由 cancel 关掉 Proxy 上游连接使转发协程退出。
 	select {
 	case <-served:
 	case <-s.done:
@@ -640,7 +584,6 @@ func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv
 	return nil
 }
 
-// parseEgressMode 解析 connect 或 transparent:<端口>。
 func parseEgressMode(v string) (string, uint16, error) {
 	if v == "connect" {
 		return v, 0, nil
@@ -662,7 +605,6 @@ func metadataValue(ctx context.Context, key string) string {
 	return ""
 }
 
-// RenewCertificate 用当前证书换取新证书；新证书身份与当前证书相同。
 func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertificateRequest) (*tunnelv1.RenewCertificateResponse, error) {
 	nodeID, serial, instance, err := peerIdentity(ctx)
 	if err != nil {
@@ -683,7 +625,7 @@ func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertifica
 		return nil, status.Error(codes.InvalidArgument, "invalid CSR")
 	}
 	if instance {
-		// 实例只接受最近一次签发的证书：先登记新序列号，失败（实例已删除或旧证书已被取代）时不交出新证书。
+		// 先登记新序列号再交出证书，失败（实例已删或旧证书已被取代）时不签发。
 		if err := h.cfg.Instances.InstanceCertificateRenewed(ctx, nodeID, serial, cert.SerialNumber.Text(16)); err != nil {
 			h.cfg.Logger.WarnContext(ctx, "instance certificate renewal rejected", "instance_id", nodeID, "error", err)
 			return nil, status.Error(codes.PermissionDenied, "certificate renewal rejected")
@@ -693,7 +635,6 @@ func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertifica
 	return &tunnelv1.RenewCertificateResponse{CertificateDer: cert.Raw, ExpiresAt: timestamppb.New(cert.NotAfter)}, nil
 }
 
-// peerIdentity 从已校验的客户端证书中取出节点 ID（实例主动隧道为实例 ID）与证书序列号。
 func peerIdentity(ctx context.Context) (id, serial string, instance bool, err error) {
 	p, ok := peer.FromContext(ctx)
 	if !ok {

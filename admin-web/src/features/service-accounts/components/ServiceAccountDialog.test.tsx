@@ -71,7 +71,6 @@ it("requires a project for project roles and sends the selected projects", async
   const { create, onClose, onSaved } = setup();
 
   await user.type(screen.getByLabelText("名称"), "  deploy-bot ");
-  // 租户管理员作用于全部项目，不显示项目选择。
   expect(screen.queryByRole("checkbox", { name: "Web" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("combobox", { name: "角色" }));
   await user.click(await screen.findByRole("option", { name: "项目管理员" }));
@@ -136,7 +135,6 @@ it("blocks saving a project role until the project list has loaded", async () =>
     projectsError: new ApiError(500, "INTERNAL", "Untranslated server error", {}, "req_projects"),
   });
 
-  // 项目没加载出来时无法确认已选项目是否仍然存在，不允许保存。
   expect(await screen.findByRole("alert")).toHaveTextContent("req_projects");
   expect(screen.queryByText("Untranslated server error")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();

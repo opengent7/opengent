@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// InstanceClassView 是 InstanceClassService 返回给 HTTP 层的实例规格。时间为 UTC。
 type InstanceClassView struct {
 	ID                 string
 	Key                string

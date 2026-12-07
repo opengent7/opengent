@@ -34,7 +34,6 @@ const ALICE: Member = {
 const BOB: Member = {
   user_id: "usr_bob",
   email: "bob@example.com",
-  // 没有填写姓名的成员用邮箱代替。
   name: "",
   role: "member",
   status: "active",
@@ -90,7 +89,6 @@ function setup(opts: SetupOptions = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  // useMe 读取 /_app 的 beforeLoad 已加载到缓存中的当前用户。
   client.setQueryData(meKeys.me(), { user: { id: "usr_alice" } } as Me);
   render(
     <QueryClientProvider client={client}>
@@ -100,10 +98,8 @@ function setup(opts: SetupOptions = {}) {
   return { listMembers, updateMember, listInvitations, revokeInvitation };
 }
 
-// 没有姓名的成员在同一行里显示两次邮箱，所以取第一个。
 const rowOf = async (email: string) => (await screen.findAllByText(email))[0]!.closest("tr")!;
 
-/** navigate 收到的是 search 更新函数：把它应用到当前 search 上，得到跳转后的 search。 */
 function lastSearch(prev: Record<string, unknown>) {
   const { search, replace } = mocks.navigate.mock.calls.at(-1)![0] as {
     search: (prev: Record<string, unknown>) => Record<string, unknown>;
@@ -141,7 +137,6 @@ it("changes a member's tenant role from the row menu", async () => {
   await rowOf("bob@example.com");
   await user.click(screen.getByRole("button", { name: "bob@example.com 的操作" }));
   expect(await screen.findByRole("menuitemradio", { name: "成员" })).toBeChecked();
-  // 选中当前角色不发请求。
   await user.click(screen.getByRole("menuitemradio", { name: "成员" }));
   expect(updateMember).not.toHaveBeenCalled();
 
@@ -227,7 +222,6 @@ it("lists pending invitations and revokes one after confirmation", async () => {
 
   const dave = within(await rowOf("dave@example.com"));
   expect(await dave.findByText("Web")).toBeVisible();
-  // 已删除或不可见的项目显示它的 ID。
   expect(dave.getByText("prj_gone")).toBeVisible();
   expect(dave.queryByText("已过期")).not.toBeInTheDocument();
   const erin = within(await rowOf("erin@example.com"));

@@ -80,7 +80,6 @@ func TestNextRuntimeStatus(t *testing.T) {
 	}
 }
 
-// ide:code-server（M6 C17）是已知的 Runtime 能力；只有声明它的 Runtime 才能打开 IDE。
 func TestRuntimeFeatureIDECodeServer(t *testing.T) {
 	got, err := NormalizeRuntimeFeatures([]string{"ide:code-server", "trusted_issuer", "ide:code-server"})
 	if err != nil || len(got) != 2 || got[0] != "ide:code-server" || got[1] != "trusted_issuer" {

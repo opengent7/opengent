@@ -15,9 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// WakeForAccess 在所有者访问休眠的实例时唤醒它（需求文档 §5.3.3、§7.4；M1b L4）。调用方已完成访问授权。
-// 在行锁内判断状态，因此并发的访问只发起一次唤醒；已在唤醒或启动中时什么也不做。唤醒被拒绝（配额不足、项目已归档、节点正在排空）
-// 时返回 INSTANCE_WAKE_FAILED。成功或已在唤醒中时返回 INSTANCE_WAKING，调用方原样返回给客户端。
+// 前置条件：调用方已完成授权；行锁下幂等唤醒，成功/唤醒中返回 INSTANCE_WAKING。
 func (s *InstanceService) WakeForAccess(ctx context.Context, tenantID, instanceID, userID string) error {
 	var state string
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -54,7 +52,6 @@ func (s *InstanceService) WakeForAccess(ctx context.Context, tenantID, instanceI
 		WithDetails(map[string]any{"instance_id": instanceID, "state": state})
 }
 
-// wakeRejection 返回唤醒被业务规则拒绝的原因码（配额、项目状态）；其他错误返回空字符串。
 func wakeRejection(err error) string {
 	var e *errs.Error
 	if errors.As(err, &e) {
@@ -70,7 +67,6 @@ func wakeRejection(err error) string {
 	return ""
 }
 
-// wakeFailure 返回实例因唤醒失败而进入 failed 的错误（INSTANCE_WAKE_FAILED 与失败原因）；不是唤醒失败时返回 nil。
 func wakeFailure(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
 	if inst.State != string(domain.StateFailed) {
 		return nil
@@ -90,8 +86,6 @@ func wakeFailure(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) 
 	})
 }
 
-// WakeForSchedule 由平台在实例内 T3 定时任务到期前唤醒休眠的实例（M6 J）：系统操作，写审计；清除记下的运行时间，
-// 避免重复唤醒。实例已不在休眠时只清除记录。
 func (s *InstanceService) WakeForSchedule(ctx context.Context, tenantID, instanceID string) error {
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})

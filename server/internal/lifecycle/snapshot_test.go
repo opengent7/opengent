@@ -30,7 +30,6 @@ func TestSnapshotResumeState(t *testing.T) {
 		{"stopped", "stopped", domain.StateStopped},
 		{"failed", "running", domain.StateStopped},
 		{"hibernated", "hibernated", domain.StateHibernated},
-		// 运行中的实例只有在快照期间收到停止 / 休眠要求时才会释放计算资源。
 		{"running", "hibernated", domain.StateHibernated},
 		{"running", "stopped", domain.StateStopped},
 	} {

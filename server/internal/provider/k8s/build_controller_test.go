@@ -22,9 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// fakeAPIServer 模拟 Operator Chart 默认安装（builds.enabled=false）后的 API Server：ImageBuild CRD 已安装（Chart 总是
-// 安装 crds/），但 opengent-builds 命名空间与其中的 Role 不存在——SelfSubjectAccessReview 拒绝、对 ImageBuild 的
-// list / watch 返回 403。
 type fakeAPIServer struct {
 	crd     atomic.Bool
 	allowed atomic.Bool
@@ -83,7 +80,6 @@ func (f *fakeAPIServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// testRESTConfig 让客户端以 JSON 发送请求（fakeAPIServer 不解析 protobuf）。
 func testRESTConfig(host string) *rest.Config {
 	return &rest.Config{Host: host, ContentConfig: rest.ContentConfig{ContentType: "application/json"}}
 }
@@ -98,7 +94,6 @@ func TestBuildsReady(t *testing.T) {
 	if reason, err := BuildsReady(ctx, cfg); err != nil || reason != ErrNoBuildCRD.Error() {
 		t.Fatalf("without the CRD: %q %v", reason, err)
 	}
-	// Chart 默认安装：CRD 存在，构建命名空间与 Role 不存在。
 	f.crd.Store(true)
 	reason, err := BuildsReady(ctx, cfg)
 	if err != nil || reason != "no permission to list imagebuilds in namespace opengent-builds" {
@@ -120,7 +115,6 @@ func TestBuildsReady(t *testing.T) {
 	}
 }
 
-// countingHandler 记录日志消息的次数。
 type countingHandler struct {
 	mu   sync.Mutex
 	msgs map[string]int
@@ -141,9 +135,6 @@ func (h *countingHandler) count(msg string) int {
 	return h.msgs[msg]
 }
 
-// TestBuildControllerNeverStopsTheManager 复现 CI7a 的默认安装故障：CRD 存在而构建命名空间与权限不存在时，旧实现把
-// ImageBuild 放进 Operator 的缓存，informer 永远不能同步，Operator 退出且不注册。BuildController 在条件不满足时只等待；
-// 即使误判为可以运行（缓存不能同步），也只重试它自己，Start 不返回错误。
 func TestBuildControllerNeverStopsTheManager(t *testing.T) {
 	f := &fakeAPIServer{}
 	f.crd.Store(true)
@@ -187,7 +178,6 @@ func TestBuildControllerNeverStopsTheManager(t *testing.T) {
 		if f.lists.Load() != before {
 			t.Fatal("must not list or watch image builds without access")
 		}
-		// 原因只在变化时记录一次。
 		if n := h.count("image builds are not reconciled on this cluster; checking again periodically"); n != 1 {
 			t.Fatalf("reason logged %d times", n)
 		}

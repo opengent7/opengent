@@ -30,12 +30,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/snapshot"
 )
 
-// snapshotS3Image 与 objectstore 包的本地 S3 服务一致（PGSTY Silo，D-049）。
 const snapshotS3Image = "docker.io/pgsty/silo:RELEASE.2026-10-15T00-00-00Z@sha256:aaac6bce13eb99316b3c88bd20143fc3c38ab607585256a411a095c44ee57f62"
 
-// TestSnapshotRoundTripInInstance 覆盖实例侧打包与加密（M2 S3）：真实的 og-init 与 Runtime Agent 在加固容器中以 agent 身份
-// 打包家目录与工作区，Runtime Agent 分块加密后用预签名 URL 直接上传到 S3 兼容存储；换一套新卷后恢复，文件、权限、
-// 符号链接与 T3 home 一致，对象存储中只有密文。
 func TestSnapshotRoundTripInInstance(t *testing.T) {
 	ctx := context.Background()
 	prov, err := docker.New(docker.Options{ReadOnlyRootfs: true, StopGrace: 5 * time.Second, SubnetPool: testSubnetPool})
@@ -50,8 +46,7 @@ func TestSnapshotRoundTripInInstance(t *testing.T) {
 	defer func() { _ = cli.Close() }()
 	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
 
-	// 对象存储与实例在同一个 Docker 网络中（开放模式下 Provider 沿用已有的租户网络）：实例按 S3 容器在该网络中的地址
-	// 访问，预签名地址按这个地址签名（签名绑定 Host）；测试进程经发布的端口访问。
+	// 对象存储与实例同处租户 Docker 网络，预签名绑定容器地址 Host，测试进程经发布端口访问。
 	tenantID := ids.New(ids.Tenant)
 	netName := "og-" + tenantID
 	if _, err := cli.NetworkCreate(ctx, netName, dockerclient.NetworkCreateOptions{Driver: "bridge"}); err != nil {
@@ -103,7 +98,6 @@ func TestSnapshotRoundTripInInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// start 启动一个实例（新卷），返回访问其 Runtime Agent 控制端口的客户端。
 	start := func(id string) *http.Client {
 		t.Helper()
 		spec := docker.Spec{
@@ -168,7 +162,6 @@ func TestSnapshotRoundTripInInstance(t *testing.T) {
 		return st
 	}
 
-	// 原实例：写入各种文件（以 agent 身份），包括 T3 home 与跨块的大文件。
 	src := ids.New(ids.Instance)
 	api := start(src)
 	name := "og-" + src
@@ -183,12 +176,11 @@ func TestSnapshotRoundTripInInstance(t *testing.T) {
 	}, " && "))
 	before := dockerExec(t, "10001", name, "sh", "-c", treeListing)
 
-	// 预签名地址：签名绑定实例所见的对象存储地址。
 	presigner := storeFor(net.JoinHostPort(s3IP, "9000"))
 	scope, _ := objectstore.TenantScope(tenantID)
 	snapID := ids.New(ids.Snapshot)
 	key, _ := snapshot.NewKey()
-	const segment = 2 << 20 // 小段：5 MB 的随机文件跨多段
+	const segment = 2 << 20
 	segKey := func(i int) string {
 		k, err := scope.Key("instances", src, "snapshots", snapID, fmt.Sprintf("%05d", i))
 		if err != nil {
@@ -213,7 +205,6 @@ func TestSnapshotRoundTripInInstance(t *testing.T) {
 		t.Fatal("presigned URL leaked into the job status")
 	}
 
-	// 对象存储中只有密文。
 	prefix, _ := scope.Key("instances", src, "snapshots", snapID)
 	objects, err := store.List(ctx, scope, prefix+"/")
 	if err != nil || len(objects) != st.Segments {
@@ -231,7 +222,6 @@ func TestSnapshotRoundTripInInstance(t *testing.T) {
 		}
 	}
 
-	// 新实例（新卷）：恢复后内容一致。
 	dst := ids.New(ids.Instance)
 	api2 := start(dst)
 	var getURLs []string
@@ -242,7 +232,6 @@ func TestSnapshotRoundTripInInstance(t *testing.T) {
 		}
 		getURLs = append(getURLs, u.String())
 	}
-	// 错误的密钥恢复失败。
 	wrong, _ := snapshot.NewKey()
 	post(api2, "/v1/restore", runtimeagent.RestoreRequest{SnapshotID: snapID, Key: wrong, URLs: getURLs})
 	if st := waitJob(api2, "/v1/restore"); st.State != runtimeagent.JobFailed {
@@ -263,7 +252,6 @@ func TestSnapshotRoundTripInInstance(t *testing.T) {
 	}
 }
 
-// treeListing 列出家目录与工作区中每一项的类型、权限、属主、大小与内容摘要（符号链接列出目标）。
 const treeListing = `cd / && find home/agent workspace | sort | while read p; do
   if [ -L "$p" ]; then echo "$p link $(readlink "$p")";
   elif [ -d "$p" ]; then echo "$p dir $(stat -c '%a %u' "$p")";

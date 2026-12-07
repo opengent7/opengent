@@ -73,7 +73,6 @@ func TestControlDialReturnsAfterUpstreamCloses(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("Dial waited for gRPC Recv even though its handler must return to cancel Recv")
 	}
-	// 与 gRPC 一致：处理函数返回后取消服务端流，两个复制方向都必须退出。
 	cancel()
 	select {
 	case <-s.recvDone:
@@ -82,7 +81,6 @@ func TestControlDialReturnsAfterUpstreamCloses(t *testing.T) {
 	}
 }
 
-// serveControl 启动 NodeControlService（与 Gateway 中相同：要求平台 CA 签发的客户端证书）。
 func (p *platform) serveControl() string {
 	p.t.Helper()
 	cert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
@@ -149,7 +147,6 @@ func TestControlClientThroughGateway(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	// 控制消息经 Gateway 到达节点。
 	if err := client.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{
 		Stop: &tunnelv1.StopInstance{OperationId: "op_1", InstanceId: "ins_echo"},
 	}}); err != nil {
@@ -158,12 +155,10 @@ func TestControlClientThroughGateway(t *testing.T) {
 	if got := waitFor(t, ctl, "stop"); got.GetStop().GetOperationId() != "op_1" {
 		t.Fatalf("unexpected control message %v", got)
 	}
-	// 节点不在线。
 	if err := client.Send(ctx, "nod_missing", &tunnelv1.ControlMessage{}); !errors.Is(err, ErrNodeOffline) {
 		t.Fatalf("offline node: %v", err)
 	}
 
-	// 数据流：1 MiB 往返。
 	conn, err := client.OpenStream(ctx, e.NodeID, "ins_echo", 7444)
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +190,6 @@ func TestControlServiceRejectsNodeCertificates(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := p.serveControl()
-	// 节点证书由同一 CA 签发，但不是平台组件证书。
 	client, err := NewControlClient(addr, "localhost", e.Cert, p.ca)
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +204,6 @@ func TestControlServiceRejectsNodeCertificates(t *testing.T) {
 	if _, err := client.OpenStream(ctx, e.NodeID, "ins_echo", 7444); err == nil {
 		t.Fatal("node certificate must not open streams")
 	}
-	// 没有客户端证书时 TLS 握手失败。
 	noCert, err := NewControlClient(addr, "localhost", tls.Certificate{}, p.ca)
 	if err != nil {
 		t.Fatal(err)
@@ -236,15 +229,11 @@ func (*dropAfterSendNodes) OpenStream(context.Context, string, string, uint32) (
 	return nil, errors.New("unused")
 }
 
-// TestControlClientSendExplicitRejectionVsTransportDrop 验证 ControlClient.Send 严格区分：
-//  1. Gateway 经 mTLS trailer 明确拒绝（节点离线）：同时满足 ErrNodeOffline 与 ErrExplicitRejection；
-//  2. Gateway 已将消息投递给节点、在返回 RPC 回执前连接断开（普通 gRPC Unavailable）：仍满足 ErrNodeOffline，但绝不携带 ErrExplicitRejection（D-126）。
 func TestControlClientSendExplicitRejectionVsTransportDrop(t *testing.T) {
 	p := startPlatform(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// 1) 明确离线拒绝（Gateway 通过 mTLS trailer 确认未投递）。
 	addrOffline := p.serveControl()
 	cert, err := p.ca.IssuePlatformClient("control-plane", time.Hour)
 	if err != nil {
@@ -262,7 +251,6 @@ func TestControlClientSendExplicitRejectionVsTransportDrop(t *testing.T) {
 		t.Fatalf("explicit gateway offline rejection must wrap both ErrNodeOffline and ErrExplicitRejection, got %v", errOffline)
 	}
 
-	// 2) 投递完成后 Gateway 在发送回执前直接强制断开连接 -> 绝不可标记为 ErrExplicitRejection。
 	srvCert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -304,16 +292,11 @@ func TestControlClientSendExplicitRejectionVsTransportDrop(t *testing.T) {
 	}
 }
 
-// TestControlSendEnforcesDurableStopAckOnLiveSession 覆盖 v32 P1-2：
-// 当 StopInstance 携带 require_durable_stop_ack=true 且目标在线节点会话未声明 durable_stop_ack=true 时，
-// Gateway / Hub 必须在写入流之前明确拒绝并返回 ErrExplicitRejection + ErrDurableStopAckRequired（FailedPrecondition），
-// 绝不把 Stop 投递给降级旧节点；而普通 Stop（require_durable_stop_ack=false）与声明 durable_stop_ack=true 的节点会话均可正常投递。
 func TestControlSendEnforcesDurableStopAckOnLiveSession(t *testing.T) {
 	p := startPlatform(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// 1) 连入未声明 DurableStopAck 的旧版节点会话。
 	legacyInfo := &tunnelv1.NodeInfo{Hostname: "legacy-node", AgentVersion: "0.1.0-old", DurableStopAck: false}
 	e, err := Enroll(ctx, p.enrollAddr, "localhost", p.fp, "good-token", legacyInfo)
 	if err != nil {
@@ -351,7 +334,6 @@ func TestControlSendEnforcesDurableStopAckOnLiveSession(t *testing.T) {
 	}
 	defer func() { _ = client.Close() }()
 
-	// 自动重启 Stop（require_durable_stop_ack=true）必须被 Gateway 明确拒绝且 0 条消息到达节点。
 	errReq := client.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 			OperationId: "op_auto.1", InstanceId: "ins_1", RequireDurableStopAck: true,
@@ -366,7 +348,6 @@ func TestControlSendEnforcesDurableStopAckOnLiveSession(t *testing.T) {
 	case <-time.After(80 * time.Millisecond):
 	}
 
-	// 普通用户 Stop（require_durable_stop_ack=false）照常放行。
 	if err := client.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 			OperationId: "op_user.1", InstanceId: "ins_1", RequireDurableStopAck: false,
@@ -383,7 +364,6 @@ func TestControlSendEnforcesDurableStopAckOnLiveSession(t *testing.T) {
 		t.Fatal("ordinary user Stop was not delivered to legacy session")
 	}
 
-	// 2) 节点升级并以 DurableStopAck=true 重连同一 NodeID：此时 require_durable_stop_ack=true 必须成功投递。
 	acancel()
 	<-done
 	upgradedInfo := &tunnelv1.NodeInfo{Hostname: "upgraded-node", AgentVersion: "0.2.0", DurableStopAck: true}
@@ -423,10 +403,6 @@ func TestControlSendEnforcesDurableStopAckOnLiveSession(t *testing.T) {
 		t.Fatal("auto Stop was not delivered to upgraded session")
 	}
 
-	// 3) v33 P1-1: 模拟未实现 SendControlV2 的 N-1 旧版 Gateway：
-	//    - 携带 require_durable_stop_ack=true 的 Stop 走 SendControlV2 -> 旧 Gateway 返回 Unimplemented ->
-	//      ControlClient 必须映射为 ErrExplicitRejection + ErrDurableStopAckRequired，且旧 Gateway 收到 0 条 Stop；
-	//    - 普通 Stop（require_durable_stop_ack=false）走 SendControl 仍正常投递。
 	legacyGWCert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
 	if err != nil {
 		t.Fatal(err)

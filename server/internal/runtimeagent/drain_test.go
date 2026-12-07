@@ -20,7 +20,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
-// drainInit 模拟 og-init 的状态查询、排空状态追踪与排空会话签发。
 type drainInit struct {
 	running   bool
 	tokens    atomic.Int32
@@ -81,7 +80,6 @@ func TestDrainUsesDrainSessionAndRenewsIt(t *testing.T) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		// 第一个会话视为已吊销：Runtime Agent 必须重新签发一次。
 		if r.Header.Get("Authorization") != "Bearer drain-2" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -137,7 +135,6 @@ func TestDrainEndpointIsPlatformOnly(t *testing.T) {
 	if code := do(t, h.http(&nc), http.MethodPost, "https://"+h.ctl+"/v1/drain", nil); code != http.StatusForbidden {
 		t.Fatalf("node certificate must be rejected: %d", code)
 	}
-	// 测试中的 T3 尚未启动（没有下发配置）：无需排空。
 	if code := do(t, h.http(&pc), http.MethodPost, "https://"+h.ctl+"/v1/drain", nil); code != http.StatusOK {
 		t.Fatalf("platform drain: %d", code)
 	}
@@ -176,7 +173,6 @@ func TestUndrainUsesDrainSessionAndHandlesErrors(t *testing.T) {
 		t.Fatalf("undrain session renewal: tokens=%d calls=%d", init.tokens.Load(), calls.Load())
 	}
 
-	// 已停止的 Runtime 直接返回 204；T3 返回 500 或不可达时返回 502。
 	stopped := httptest.NewRecorder()
 	drainAgent(&drainInit{running: false}, nil).undrainRuntime(stopped, httptest.NewRequest(http.MethodDelete, "/v1/drain", nil))
 	if stopped.Code != http.StatusNoContent {
@@ -210,7 +206,6 @@ func TestDrainHolderIsolationAndUnconditionalLock(t *testing.T) {
 	defer t3.Close()
 	a := drainAgent(&drainInit{running: true}, t3)
 
-	// 两个并发能力同步任务分别以 h1 / h2 持有条件排空门闸：释放 h2 绝不能解除 T3 排空，直到 h1 也释放。
 	rec1 := httptest.NewRecorder()
 	a.drainRuntime(rec1, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h1", nil))
 	rec2 := httptest.NewRecorder()
@@ -231,7 +226,6 @@ func TestDrainHolderIsolationAndUnconditionalLock(t *testing.T) {
 		t.Fatalf("releasing final holder must undrain T3 once: code=%d deletes=%d", u1.Code, deletes.Load())
 	}
 
-	// 一旦无条件停止排空（无 holder）生效，任意条件排空持有者的释放都不得解除 T3 排空。
 	uncond := httptest.NewRecorder()
 	a.drainRuntime(uncond, httptest.NewRequest(http.MethodPost, "/v1/drain", nil))
 	scoped := httptest.NewRecorder()
@@ -261,8 +255,6 @@ func TestDrainRunOpIDFencingRejectsStaleRound(t *testing.T) {
 	init := &drainInit{running: true}
 	a := drainAgent(init, t3)
 
-	// 1) 未配置 run_op_id 前，携带具体 run_op_id 的排空请求必须被原子拒绝（409），绝不触碰 T3；
-	// 且运行中实例在 run_op_id 未知时收到带 run_op_id 的 DELETE 必须返回可重试 502，绝不伪造 204 确认释放。
 	staleBeforeConfig := httptest.NewRecorder()
 	a.drainRuntime(staleBeforeConfig, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h1&run_op_id=op_r1", nil))
 	if staleBeforeConfig.Code != http.StatusConflict || posts.Load() != 0 {
@@ -274,7 +266,6 @@ func TestDrainRunOpIDFencingRejectsStaleRound(t *testing.T) {
 		t.Fatalf("undrain with unknown run_op_id while running must return retryable 502 (never 204): code=%d deletes=%d", unknownUndrain.Code, deletes.Load())
 	}
 
-	// 2) 进入轮次 op_r1 后，匹配 run_op_id 的排空成功；切到 op_r2 后，旧轮次 op_r1 的排空被拒绝（409），新轮次不受影响。
 	init.drain.ResetForRun("op_r1")
 	okR1 := httptest.NewRecorder()
 	a.drainRuntime(okR1, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h1&run_op_id=op_r1", nil))
@@ -289,7 +280,6 @@ func TestDrainRunOpIDFencingRejectsStaleRound(t *testing.T) {
 		t.Fatalf("stale run_op_id drain must return 409 without draining new round: code=%d posts=%d", staleR1.Code, posts.Load())
 	}
 
-	// 3) 新轮次 op_r2 已排空时，旧轮次 op_r1 的 DELETE /v1/drain 返回 204 但绝不能解除 op_r2 的门闸。
 	okR2 := httptest.NewRecorder()
 	a.drainRuntime(okR2, httptest.NewRequest(http.MethodPost, "/v1/drain?holder=h2&run_op_id=op_r2", nil))
 	if okR2.Code != http.StatusOK || posts.Load() != 2 {
@@ -316,8 +306,6 @@ func (a *drainTestCapAgent) IssueSession(context.Context, []string, string, stri
 	return fmt.Sprintf("drain-tok-%d", a.tokens.Add(1)), nil
 }
 
-// TestDrainStateSurvivesRuntimeAgentRestart 复现 og-init 单独重启 runtime-agent 而 T3 保持存活的场景（D-126 P2 回归）：
-// 全新启动的 runtime-agent 从 og-init 恢复当前 run_op_id 与活跃 holder 集合，绝不伪造 204，能真正向 T3 发送 DELETE 释放门闸。
 func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 	var t3Draining atomic.Bool
 	var t3Posts, t3Deletes atomic.Int32
@@ -386,7 +374,6 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 		return cl, func() { cancel(); <-done }
 	}
 
-	// 1) Agent #1 启动 T3（op_run_1），下发带直连密钥头的远程 MCP、密钥驱动的 NO_PROXY stdio MCP 与模型网关 Codex 供应商，并登记排空持有者 h1。
 	const secretNoProxy = "secret-internal-host-999.corp"
 	initialCaps := Capabilities{
 		Revision: 10,
@@ -420,7 +407,6 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("agent #1 PutConfig: %v", err)
 	}
-	// 验证 og-init 内存基线及 OpCapabilityBaseline 响应绝不含明文秘密（含密钥支持的 NO_PROXY 值，P2 回归）。
 	rawBaseResp, err := sharedInit.Do(context.Background(), oginit.Request{Op: oginit.OpCapabilityBaseline})
 	if err != nil || rawBaseResp == nil || !rawBaseResp.OK || len(rawBaseResp.CapabilityBaseline) == 0 {
 		t.Fatalf("OpCapabilityBaseline failed: resp=%+v err=%v", rawBaseResp, err)
@@ -428,8 +414,6 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 	if strings.Contains(string(rawBaseResp.CapabilityBaseline), secretNoProxy) || strings.Contains(string(rawBaseResp.CapabilityBaseline), "secret-v1") {
 		t.Fatalf("OpCapabilityBaseline leaked plaintext secret into init.sock response: %s", string(rawBaseResp.CapabilityBaseline))
 	}
-	// 在 Agent #1 上通过 PUT /v1/models 热更新 Codex 默认模型（old-model -> new-model），
-	// 验证后续能力热同步在当前 Agent #1 与重启后的新 Agent #2 上均携带 new-model（绝不回滚为 old-model，P2 回归）。
 	modelRes, err := cl1.PutModels(context.Background(), ModelsRequest{
 		ModelProviders: []adapter.ModelProvider{{
 			Type: "openai", Gateway: adapter.GatewayResponses, BaseURL: "https://api.openai.example/v1", APIKey: "sk-test",
@@ -451,16 +435,13 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 		t.Fatalf("agent #1 DrainFor: res=%+v err=%v draining=%v", res, err, t3Draining.Load())
 	}
 
-	// 2) 停止 Agent #1，保留 og-init 与存活 T3，拉起内存全新的 Agent #2。
 	stop1()
 	cl2, stop2 := startAgent()
 	defer stop2()
 
-	// 2a) Agent #2 仍拒绝旧轮次 op_run_0 的排空（409）。
 	if _, err := cl2.DrainFor(context.Background(), "cap:op_run_0:stale", "op_run_0"); !errors.Is(err, ErrStaleRunOp) {
 		t.Fatalf("restarted agent #2 stale DrainFor err=%v, want ErrStaleRunOp", err)
 	}
-	// 2b) Agent #2 记得 h1 仍持有门闸：新增并释放 h2 绝不能提前解除 T3 排空。
 	if _, err := cl2.DrainFor(context.Background(), "cap:op_run_1:h2", "op_run_1"); err != nil {
 		t.Fatalf("restarted agent #2 h2 DrainFor: %v", err)
 	}
@@ -470,7 +451,6 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 	if !t3Draining.Load() || t3Deletes.Load() != 0 {
 		t.Fatalf("releasing h2 on restarted agent must preserve h1 gate: draining=%v deletes=%d", t3Draining.Load(), t3Deletes.Load())
 	}
-	// 2c) 释放最后一个持有者 h1 时，Agent #2 必须把 DELETE 送达存活 T3 并打开排空门闸。
 	if err := cl2.UndrainFor(context.Background(), "cap:op_run_1:h1", "op_run_1"); err != nil {
 		t.Fatalf("restarted agent #2 h1 UndrainFor: %v", err)
 	}
@@ -478,9 +458,6 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 		t.Fatalf("restarted agent #2 must undrain live T3 once: draining=%v deletes=%d", t3Draining.Load(), t3Deletes.Load())
 	}
 
-	// 2d) Agent #2 必须从 og-init 内存基线恢复能力热同步判定（绝不返回 409 the runtime has not been configured yet）：
-	// 未变更直连凭据与密钥 NO_PROXY 时 restart_required=false 且保留热更新后的 new-model CodexProvider；
-	// 移除直连凭据时精确报告 restart_required=true（P2 回归）。
 	sameCaps := initialCaps
 	sameCaps.Revision = 12
 	sameRes, err := cl2.PutCapabilities(context.Background(), sameCaps)
@@ -502,7 +479,6 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 		t.Fatalf("removing direct MCP secret after runtime-agent restart must report restart_required=true: %+v", removedRes)
 	}
 
-	// 3) init.sock 不可达时必须返回可重试 502，绝不能伪造 204 确认释放。
 	failAgent := drainAgent(&drainInit{running: true, failDrain: true}, t3)
 	rec := httptest.NewRecorder()
 	failAgent.undrainRuntime(rec, httptest.NewRequest(http.MethodDelete, "/v1/drain?holder=h1&run_op_id=op_run_1", nil))
@@ -511,8 +487,6 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 	}
 }
 
-// TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID 验证旧控制面（如 f9d5b303）省略 run_op_id 启动新版 Runtime 时，
-// og-init 自动生成唯一 boot:* 轮次并通过 GET /v1/status 透出，使新版控制面能够核验排空并隔离跨重启旧请求（D-126 P1 回归）。
 func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 	var t3Draining atomic.Bool
 	var t3Posts, t3Deletes atomic.Int32
@@ -569,7 +543,6 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 		},
 	}
 
-	// 1) 模拟 f9d5b303 旧控制面：PUT /v1/config 不带 RunOpID。
 	if err := cl.PutConfig(context.Background(), ConfigRequest{}); err != nil {
 		t.Fatalf("legacy PutConfig without RunOpID: %v", err)
 	}
@@ -580,7 +553,6 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 	if !strings.HasPrefix(st1.DrainRunID, oginit.BootRunPrefix) {
 		t.Fatalf("expected boot:* DrainRunID from legacy PutConfig, got %q", st1.DrainRunID)
 	}
-	// 携带该 boot:* 围栏执行条件排空与释放必须成功（绝不返回 409）。
 	if res, err := cl.DrainFor(context.Background(), "cap:"+st1.DrainRunID+":1", st1.DrainRunID); err != nil || !res.RuntimeRunning || !res.Settled || !t3Draining.Load() {
 		t.Fatalf("DrainFor with boot:* DrainRunID failed: res=%+v err=%v draining=%v", res, err, t3Draining.Load())
 	}
@@ -588,7 +560,6 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 		t.Fatalf("UndrainFor with boot:* DrainRunID failed: err=%v draining=%v deletes=%d", err, t3Draining.Load(), t3Deletes.Load())
 	}
 
-	// 2) 再次以旧控制面重启（省略 RunOpID）：生成新的 boot:* 轮次，旧 boot:* 排空必须被 409 拒绝且不触碰新 T3。
 	if err := cl.PutConfig(context.Background(), ConfigRequest{}); err != nil {
 		t.Fatalf("second legacy PutConfig: %v", err)
 	}
@@ -607,7 +578,6 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 		t.Fatalf("stale boot:* drain must not touch restarted T3: posts=%d->%d draining=%v", beforeStalePosts, t3Posts.Load(), t3Draining.Load())
 	}
 
-	// 3) 随机源不可用时，buildCapabilityBaseline 必须 fail closed 返回错误，绝不生成全零盐值。
 	origBaseRand := baselineRandReader
 	baselineRandReader = errRandReader{err: errors.New("no entropy")}
 	t.Cleanup(func() { baselineRandReader = origBaseRand })
@@ -673,7 +643,6 @@ func TestPutConfigRotatesRunOpIDAndClientMapsStaleDrain(t *testing.T) {
 			return d.DialContext(ctx, "tcp", ctlAddr)
 		},
 	}
-	// 通过 PUT /v1/config 下发 run_op_id=op_boot_2，随后携带旧 run_op_id=op_boot_1 的 DrainFor 必须收到 ErrStaleRunOp，且绝不触碰 T3。
 	if err := client.PutConfig(context.Background(), ConfigRequest{RunOpID: "op_boot_2"}); err != nil {
 		t.Fatalf("put config with run_op_id: %v", err)
 	}
@@ -683,7 +652,6 @@ func TestPutConfigRotatesRunOpIDAndClientMapsStaleDrain(t *testing.T) {
 	if posts.Load() != 0 {
 		t.Fatalf("stale DrainFor must not contact T3: posts=%d", posts.Load())
 	}
-	// 匹配的 run_op_id 正常排空并可由匹配的 UndrainFor 释放。
 	res, err := client.DrainFor(context.Background(), "cap:op_boot_2:cur", "op_boot_2")
 	if err != nil || !res.Settled || posts.Load() != 1 {
 		t.Fatalf("matching DrainFor = (%+v, %v) posts=%d, want settled=true posts=1", res, err, posts.Load())
@@ -693,9 +661,6 @@ func TestPutConfigRotatesRunOpIDAndClientMapsStaleDrain(t *testing.T) {
 	}
 }
 
-// TestDrainReverifyFailurePreservesExistingHolder 覆盖 v29 P1-2：
-// A、B 均已成功取得同一轮次的排空权后，A 再次复核遇到 T3 返回 503 时绝不可通过回滚删除 A 先前已持有的门闸；
-// 随后释放 B 时 T3 仍须保持排空（0 次 DELETE），直到 A 也释放才发出 1 次 DELETE。
 func TestDrainReverifyFailurePreservesExistingHolder(t *testing.T) {
 	var failPost atomic.Bool
 	var deletes atomic.Int32
@@ -756,25 +721,21 @@ func TestDrainReverifyFailurePreservesExistingHolder(t *testing.T) {
 	if err := cl.PutConfig(context.Background(), ConfigRequest{RunOpID: "op_hold_1"}); err != nil {
 		t.Fatalf("PutConfig: %v", err)
 	}
-	// A 和 B 先后成功取得同一轮次的排空权。
 	if _, err := cl.DrainFor(context.Background(), "holder-a", "op_hold_1"); err != nil {
 		t.Fatalf("holder-a initial DrainFor: %v", err)
 	}
 	if _, err := cl.DrainFor(context.Background(), "holder-b", "op_hold_1"); err != nil {
 		t.Fatalf("holder-b initial DrainFor: %v", err)
 	}
-	// A 复核时 T3 返回 503：必须报错但绝不可删除 A 先前已持有的记录。
 	failPost.Store(true)
 	if _, err := cl.DrainFor(context.Background(), "holder-a", "op_hold_1"); err == nil {
 		t.Fatal("holder-a reverify under 503 must return error")
 	}
-	// 同时验证全新持有者 C 在 503 失败时仍会正确回滚（不会泄漏持有权）。
 	if _, err := cl.DrainFor(context.Background(), "holder-c-fresh", "op_hold_1"); err == nil {
 		t.Fatal("holder-c-fresh initial drain under 503 must return error")
 	}
 	failPost.Store(false)
 
-	// 释放 B：A 仍持有门闸，绝不可向 T3 发出 DELETE。
 	if err := cl.UndrainFor(context.Background(), "holder-b", "op_hold_1"); err != nil {
 		t.Fatalf("holder-b UndrainFor: %v", err)
 	}
@@ -782,7 +743,6 @@ func TestDrainReverifyFailurePreservesExistingHolder(t *testing.T) {
 		t.Fatalf("releasing holder-b while holder-a still holds gate sent %d DELETEs to T3, want 0", got)
 	}
 
-	// 释放 A：由于 holder-c-fresh 已正确回滚，此时无其他持有者，应正好发出 1 次 DELETE。
 	if err := cl.UndrainFor(context.Background(), "holder-a", "op_hold_1"); err != nil {
 		t.Fatalf("holder-a UndrainFor: %v", err)
 	}

@@ -12,60 +12,44 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 租户级声明式模型网关策略规则（D-127）：纯声明式静态校验模型，无任意代码执行、无正则表达式（免疫 ReDoS）、无外部 I/O。
+// 声明式策略红线：禁任意代码执行、禁正则（防 ReDoS）、禁外部 I/O。
 const (
-	// PolicyModeEnforce 表示命中规则后实际执行拒绝或纯内存改写动作。
-	PolicyModeEnforce = "enforce"
-	// PolicyModeAuditOnly 表示仅记录固定枚举元数据指标与日志，不拦截也不改写请求。
+	PolicyModeEnforce   = "enforce"
 	PolicyModeAuditOnly = "audit_only"
 
-	// MaxModelGatewayPoliciesPerTenant 是单个租户最多可创建的策略规则数量，保证派发前评估时间 O(N) 有界。
 	MaxModelGatewayPoliciesPerTenant = 100
-	// DefaultModelGatewayPolicyPriority 是未指定优先级时的默认优先级（数值越小越先匹配）。
+	// 数值越小越先匹配。
 	DefaultModelGatewayPolicyPriority = 100
-	// MaxModelGatewayPolicyPriority 是策略优先级的上限。
-	MaxModelGatewayPolicyPriority = 10000
+	MaxModelGatewayPolicyPriority     = 10000
 
-	// MaxPolicyNameLen / MaxPolicyDescriptionLen 限制策略名称与说明的长度（按字符数）。
 	MaxPolicyNameLen        = 80
 	MaxPolicyDescriptionLen = 256
-	// MaxPolicyListItems 是单个列表条件或目标列表（项目、路由组、模型模式、偏好连接）的元素上限。
-	MaxPolicyListItems = 32
-	// MaxPolicyModelSlugLen 是单个模型名或前缀模式的最大字节长度。
-	MaxPolicyModelSlugLen = 128
-	// MaxPolicyCapTokens 是 cap_max_tokens 动作允许设置的最大输出 Token 上限。
-	MaxPolicyCapTokens = 1_000_000
-	// MaxPolicyRequestBytes 是 request_bytes_gt 条件允许设置的请求体字节数阈值上限（100 MiB）。
-	MaxPolicyRequestBytes = 100 << 20
-	// MaxPolicyMessageChars 是 min_message_chars / max_message_chars 条件允许设置的字符数阈值上限。
-	MaxPolicyMessageChars = 10_000_000
+	MaxPolicyListItems      = 32
+	MaxPolicyModelSlugLen   = 128
+	MaxPolicyCapTokens      = 1_000_000
+	MaxPolicyRequestBytes   = 100 << 20
+	MaxPolicyMessageChars   = 10_000_000
 )
 
-// ErrInvalidModelGatewayPolicy 表示策略规则未通过静态校验。
 var ErrInvalidModelGatewayPolicy = errors.New("invalid model gateway policy")
 
-// PolicyFieldError 带出未通过校验的具体字段名与原因。
 type PolicyFieldError struct {
 	Field string
 	Msg   string
 }
 
-// Error 返回字段名与原因。
 func (e *PolicyFieldError) Error() string { return e.Field + " " + e.Msg }
 
-// Unwrap 使 errors.Is(err, ErrInvalidModelGatewayPolicy) 成立。
 func (e *PolicyFieldError) Unwrap() error { return ErrInvalidModelGatewayPolicy }
 
 func policyErr(field, msg string) error { return &PolicyFieldError{Field: field, Msg: msg} }
 
-// PolicyTimeWindowUTC 是按 UTC 整点小时表示的时间窗 [StartHour, EndHour)。
-// 当 StartHour > EndHour 时表示跨零点区间（例如 22..6 匹配 22:00-24:00 与 00:00-06:00）。
+// UTC 整点半开区间 [StartHour, EndHour)；StartHour > EndHour 表示跨零点。
 type PolicyTimeWindowUTC struct {
 	StartHour int `json:"start_hour"`
 	EndHour   int `json:"end_hour"`
 }
 
-// ContainsUTC 判断 t 的 UTC 小时是否落在该时间窗内。
 func (w PolicyTimeWindowUTC) ContainsUTC(t time.Time) bool {
 	h := t.UTC().Hour()
 	if w.StartHour < w.EndHour {
@@ -74,8 +58,7 @@ func (w PolicyTimeWindowUTC) ContainsUTC(t time.Time) bool {
 	return h >= w.StartHour || h < w.EndHour
 }
 
-// ModelGatewayPolicyConditions 是策略规则的声明式匹配条件（跨字段取逻辑与，单数组内取逻辑或）。
-// 元数据条件始终可评估；结构特征条件仅在租户开启 model_gateway_content_routing 时于纯内存中评估，从不记录或落盘（D-122 / D-127）。
+// 跨字段 AND、数组内 OR；结构特征条件仅纯内存评估，严禁记录或落盘。
 type ModelGatewayPolicyConditions struct {
 	CallerKinds     []string             `json:"caller_kinds,omitempty"`
 	ProjectIDs      []string             `json:"project_ids,omitempty"`
@@ -91,12 +74,10 @@ type ModelGatewayPolicyConditions struct {
 	MaxMessageChars *int                 `json:"max_message_chars,omitempty"`
 }
 
-// RequiresContentInspection 报告条件是否依赖请求体结构特征（须租户显式开启 model_gateway_content_routing）。
 func (c ModelGatewayPolicyConditions) RequiresContentInspection() bool {
 	return c.HasTools != nil || c.HasImages != nil || c.MinMessageChars != nil || c.MaxMessageChars != nil
 }
 
-// ModelGatewayPolicyActions 是策略规则命中后执行的受控动作（均严格位于 Gateway D-076/D-122 边界内）。
 type ModelGatewayPolicyActions struct {
 	Deny                bool     `json:"deny,omitempty"`
 	CapMaxTokens        *int     `json:"cap_max_tokens,omitempty"`
@@ -105,7 +86,7 @@ type ModelGatewayPolicyActions struct {
 	RequirePIIRedaction bool     `json:"require_pii_redaction,omitempty"`
 }
 
-// ActionNames 返回动作的固定枚举名列表（供 Prometheus 指标与审计元数据使用，绝不含用户输入）。
+// 仅返回固定枚举名供指标与审计使用，严禁包含用户输入。
 func (a ModelGatewayPolicyActions) ActionNames() []string {
 	var out []string
 	if a.Deny {
@@ -126,7 +107,6 @@ func (a ModelGatewayPolicyActions) ActionNames() []string {
 	return out
 }
 
-// ModelGatewayPolicy 是一条租户级模型网关声明式策略规则。
 type ModelGatewayPolicy struct {
 	ID          string                       `json:"id"`
 	TenantID    string                       `json:"tenant_id"`
@@ -142,7 +122,6 @@ type ModelGatewayPolicy struct {
 	UpdatedAt   time.Time                    `json:"updated_at"`
 }
 
-// ModelGatewayPolicySpec 是创建或修改策略规则时合并后的完整规范，用于领域层静态校验与归一化。
 type ModelGatewayPolicySpec struct {
 	Name        string
 	Description string
@@ -153,7 +132,6 @@ type ModelGatewayPolicySpec struct {
 	Actions     ModelGatewayPolicyActions
 }
 
-// NormalizeAndValidate 校验并归一化策略规则规范（去重列表、去除首尾空白、拒绝控制字符与越界参数）。
 func (s ModelGatewayPolicySpec) NormalizeAndValidate() (ModelGatewayPolicySpec, error) {
 	out := s
 	out.Name = strings.TrimSpace(s.Name)
@@ -334,7 +312,6 @@ func normalizeTypedIDs(field string, kind ids.Kind, raw []string) ([]string, err
 	return out, nil
 }
 
-// validPolicyModelPattern 仅允许精确模型名或带单个尾部 '*' 的前缀模式（无正则、无内部通配符、无空白），匹配复杂度恒为 O(len)。
 func validPolicyModelPattern(p string) bool {
 	if p == "" || len(p) > MaxPolicyModelSlugLen || p == "*" {
 		return false
@@ -354,7 +331,6 @@ func validPolicyModelPattern(p string) bool {
 	return true
 }
 
-// MatchPolicyModelPattern 按精确名或尾部 '*' 前缀匹配模型 slug。
 func MatchPolicyModelPattern(pattern, modelSlug string) bool {
 	if strings.HasSuffix(pattern, "*") {
 		return strings.HasPrefix(modelSlug, pattern[:len(pattern)-1])

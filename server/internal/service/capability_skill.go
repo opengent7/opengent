@@ -36,7 +36,6 @@ func skillViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string
 	return out, nil
 }
 
-// ListSkills 返回调用者可见的 Skill；指定项目时只返回该项目中的条目，下发方式为该项目生效的方式。
 func (s *CapabilityService) ListSkills(ctx context.Context, projectID string) ([]SkillView, error) {
 	var out []SkillView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -68,7 +67,6 @@ func (s *CapabilityService) ListSkills(ctx context.Context, projectID string) ([
 	return out, nil
 }
 
-// SkillInput 是新建或修改 Skill 的参数。
 type SkillInput struct {
 	Scope, ProjectID, Name, Mode string
 	Description                  *string
@@ -76,7 +74,6 @@ type SkillInput struct {
 	Status                       *string
 }
 
-// CreateSkill 新建 Skill（还没有版本，不会下发）。
 func (s *CapabilityService) CreateSkill(ctx context.Context, in SkillInput) (SkillView, error) {
 	mode, err := validMode(in.Mode)
 	if err != nil {
@@ -131,7 +128,6 @@ func normalizeAgents(in *[]string) ([]string, error) {
 	return out, nil
 }
 
-// loadSkill 读取调用者可见的 Skill（manage 时加行锁并要求能维护）。
 func loadSkill(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manage bool) (sqlc.Skill, error) {
 	var r sqlc.Skill
 	var err error
@@ -155,7 +151,7 @@ func loadSkill(ctx context.Context, q *sqlc.Queries, a capAccess, id string, man
 			return r, nil
 		}
 	}
-	// 不能维护时按读取的可见范围判断：看不到条目的调用者得到 404 而不是 403，与 GET 一致，不泄露条目是否存在。
+	// 不可见条目返回 404 而非 403，防存在性泄露。
 	projectModes, err := loadMemberProjectModes(ctx, q, a, "")
 	if err != nil {
 		return r, err
@@ -166,7 +162,6 @@ func loadSkill(ctx context.Context, q *sqlc.Queries, a capAccess, id string, man
 	return r, denied
 }
 
-// GetSkill 返回 Skill。
 func (s *CapabilityService) GetSkill(ctx context.Context, id string) (SkillView, error) {
 	var out SkillView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -186,7 +181,6 @@ func (s *CapabilityService) GetSkill(ctx context.Context, id string) (SkillView,
 	return out, nil
 }
 
-// UpdateSkill 修改 Skill 的描述、适用 Agent 与状态。
 func (s *CapabilityService) UpdateSkill(ctx context.Context, id string, in SkillInput) (SkillView, error) {
 	if in.Description != nil && utf8.RuneCountInString(*in.Description) > 500 {
 		return SkillView{}, invalidArgument("description", errors.New("must be at most 500 characters"))
@@ -232,7 +226,6 @@ func (s *CapabilityService) UpdateSkill(ctx context.Context, id string, in Skill
 	return out, nil
 }
 
-// DeleteSkill 删除 Skill 及其版本、下发方式与实例开关。
 func (s *CapabilityService) DeleteSkill(ctx context.Context, id string) error {
 	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadSkill(ctx, q, a, id, true)
@@ -256,7 +249,6 @@ func (s *CapabilityService) DeleteSkill(ctx context.Context, id string) error {
 	return nil
 }
 
-// ListSkillVersions 返回 Skill 的版本（不含包内容）。
 func (s *CapabilityService) ListSkillVersions(ctx context.Context, id string) ([]SkillVersionView, error) {
 	var rows []sqlc.ListSkillVersionsRow
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -281,8 +273,6 @@ func (s *CapabilityService) ListSkillVersions(ctx context.Context, id string) ([
 	return out, nil
 }
 
-// CreateSkillVersion 登记新版本：读取上传的 zip 或拉取 Git（在事务之外），要求根目录有 SKILL.md，
-// 生成确定性的包与 SHA-256，成为当前版本。
 func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, in PackageInput) (SkillVersionView, error) {
 	var token string
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {

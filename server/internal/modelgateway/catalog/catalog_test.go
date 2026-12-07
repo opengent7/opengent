@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 )
 
-// manifestOverride is a registered plugin whose manifest was changed after the digests were built.
 type manifestOverride struct {
 	modelgateway.Plugin
 	m modelgateway.Manifest
@@ -39,7 +38,6 @@ func TestLoad(t *testing.T) {
 		if _, ok := domain.GatewayPluginIDs[m.PluginKey]; !ok {
 			t.Errorf("%s has no fixed plugin ID", m.PluginKey)
 		}
-		// the minimal data channel is verified for every plugin
 		for _, c := range []string{modelgateway.CapabilityInference, modelgateway.CapabilityHealth} {
 			if !slices.Contains(e.Compatibility.VerifiedCapabilities, c) {
 				t.Errorf("%s does not verify %s", m.PluginKey, c)
@@ -59,8 +57,6 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-// TestVerifyFailsClosed: a manifest changed without regenerating the digests, a missing digest, a digest for a
-// plugin that is not registered and a compatibility record that contradicts the manifest all refuse to load.
 func TestVerifyFailsClosed(t *testing.T) {
 	tamper := func(change func(*modelgateway.Manifest)) []modelgateway.Plugin {
 		ps := plugins(Options{})
@@ -107,10 +103,6 @@ func TestVerifyFailsClosed(t *testing.T) {
 	}
 }
 
-// TestDisablePluginOnMismatch: with model_gateway.plugin_digest_mismatch=disable_plugin a digest mismatch or a
-// missing digest marks only that plugin (kept in the catalog for display, not registered with the gateway); an
-// unknown extra digest is ignored; a contradicting compatibility record still refuses to load. The default
-// (fail, or an empty policy) refuses the whole catalog.
 func TestDisablePluginOnMismatch(t *testing.T) {
 	tampered := plugins(Options{})
 	for i, p := range tampered {
@@ -189,8 +181,6 @@ func TestDisablePluginOnMismatch(t *testing.T) {
 	}
 }
 
-// TestDigestCanonical: the digest does not depend on the compatibility record's formatting or key order, but
-// changes with any value; the manifest's own sha256 field is not part of it.
 func TestDigestCanonical(t *testing.T) {
 	m := modelgateway.Manifest{PluginKey: "x", Version: "1", Capabilities: []string{"inference"}}
 	a, err := Digest(m, []byte(`{"plugin_key":"x","verified_at":"2026-10-24"}`))

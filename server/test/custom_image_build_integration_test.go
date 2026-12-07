@@ -1,8 +1,5 @@
 //go:build integration
 
-// 自定义镜像构建流水线（CI3，plan-custom-images.md 第四节）：构建排队（River）→ 选择构建机（资源池中的构建机角色、
-// gVisor）→ Node Agent 执行（fake BuildKit 生成产物）→ 推送到真实 Distribution 仓库的 staging 标签 → 状态 built、
-// 日志可读（JSON 与 SSE）；取消；跨租户 404、无权限 403；非超级管理员不能设置构建机角色。
 package test
 
 import (
@@ -48,7 +45,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// tokenRegistry 是以平台令牌鉴权的 Distribution 仓库容器（与 CI2 的测试相同的配置）。
 type tokenRegistry struct {
 	host              string
 	keyFile, certFile string
@@ -98,7 +94,6 @@ func startTokenRegistry(t *testing.T) tokenRegistry {
 	return r
 }
 
-// auth 返回只授予 repo 指定动作的令牌认证。
 func (r tokenRegistry) auth(t *testing.T, repo string, actions ...string) remote.Option {
 	t.Helper()
 	tok, _, err := r.signer.Issue("test", []domain.RegistryAccess{{Type: domain.RegistryResourceRepository, Name: repo, Actions: actions}}, 5*time.Minute)
@@ -108,7 +103,6 @@ func (r tokenRegistry) auth(t *testing.T, repo string, actions ...string) remote
 	return remote.WithAuth(authn.FromConfig(authn.AuthConfig{RegistryToken: tok}))
 }
 
-// fakeBuildKit 代替 rootless BuildKit 容器：在基础镜像上追加一层；block 时等待取消。
 type fakeBuildKit struct {
 	block atomic.Bool
 	runs  atomic.Int32
@@ -152,7 +146,6 @@ func (f *fakeBuildKit) RunBuild(ctx context.Context, spec docker.BuildSpec, log 
 func (f *fakeBuildKit) CleanupBuild(context.Context, string) error   { return nil }
 func (f *fakeBuildKit) ListBuilds(context.Context) ([]string, error) { return nil, nil }
 
-// stubProvider 让 nodeagent.Agent 作为构建机运行（没有实例）。
 type stubProvider struct{}
 
 func (stubProvider) Ensure(context.Context, docker.Spec) error         { return errors.New("not used") }
@@ -172,12 +165,10 @@ func (stubProvider) Info(context.Context) (docker.Capacity, error) {
 func (stubProvider) RunningUsage(context.Context) (int64, int64, int, error) { return 0, 0, 0, nil }
 func (stubProvider) ExternalUsage(context.Context) (int64, int64, error)     { return 0, 0, nil }
 
-// runBuilderNode 注册并运行一个构建机节点（真实的 nodeagent.Agent，构建步骤由 kit 代替）。
 func runBuilderNode(t *testing.T, np *nodePlatform, token string, kit nodeagent.Builder, scanner ...nodeagent.Scanner) string {
 	t.Helper()
 	agent := nodeagent.New(stubProvider{}, "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	work := t.TempDir()
-	// 构建机上已有的漏洞库（不下载）：控制面在测试中不配置漏洞库来源。
 	seedTrivyDB(t, filepath.Join(work, "trivy", "db"))
 	var sc nodeagent.Scanner = &fakeScanner{}
 	if len(scanner) > 0 {
@@ -207,7 +198,6 @@ func runBuilderNode(t *testing.T, np *nodePlatform, token string, kit nodeagent.
 	return e.NodeID
 }
 
-// platformRow 在平台作用域中读取一行（构建记录、用量与审计受 RLS 保护）。
 func platformRow(query string, args ...any) pgx.Row {
 	return rowFunc(func(dest ...any) error {
 		return db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -244,7 +234,6 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 	c, w := lp.c, lp.w
 	hA, hB, ph := tenantHeader(w.slugA), tenantHeader(w.slugB), tenantHeader("platform-pool")
 
-	// 基础 Runtime 镜像放在平台仓库的 platform 命名空间，按 digest 登记为默认版本。
 	baseImg, err := random.Image(2048, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +245,6 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 	baseDigest, _ := baseImg.Digest()
 	useDefaultRuntime(t, c, w.super, reg.host+"/opengent/platform/runtime@"+baseDigest.String())
 
-	// 构建机：资源池中的 Docker 机器，只有超级管理员能设置角色。
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "builder-" + w.slugA, "type": "docker"}, bearer(w.super), ph).str("id")
 	expect(t, c.do(http.MethodPatch, "/targets/"+target, map[string]any{"role": "bogus"}, bearer(w.super), ph), http.StatusBadRequest, "INVALID_ARGUMENT")
 	r := c.do(http.MethodPatch, "/targets/"+target, map[string]any{"role": "builder"}, bearer(w.super), ph)
@@ -299,7 +287,6 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 		t.Fatalf("build %s did not reach %v: %v", id, want, last.body)
 		return last
 	}
-	// CI4：推送后按扫描策略判定；租户公用镜像没有设置验证项目，扫描通过后直接 succeeded。
 	r = waitBuild(build, domain.BuildSucceeded, domain.BuildFailed, domain.BuildRejected)
 	if r.str("status") != domain.BuildSucceeded || r.str("scan_status") != domain.ScanPassed || r.str("verification_status") != domain.VerificationSkipped {
 		t.Fatalf("build failed: %v", r.body)
@@ -310,7 +297,6 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 		r.str("finished_at") == "" || r.str("error_code") != "" {
 		t.Fatalf("built: %v", r.body)
 	}
-	// 产物在租户仓库的 staging 标签上（digest 与记录一致），推送令牌只对该仓库。
 	tag, _ := name.NewTag(reg.host + "/" + repo + ":" + domain.StagingTag(build))
 	desc, err := remote.Head(tag, reg.auth(t, repo, "pull"))
 	if err != nil || reg.host+"/"+repo+"@"+desc.Digest.String() != ref {
@@ -335,7 +321,6 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 		t.Fatal("build usage event missing")
 	}
 
-	// 日志：JSON 分页与 SSE。
 	r = c.do(http.MethodGet, "/custom-image-builds/"+build+"/logs", nil, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
 	var text strings.Builder
@@ -376,13 +361,11 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 		t.Fatalf("sse %d %s:\n%s", resp.StatusCode, resp.Header.Get("Content-Type"), body)
 	}
 
-	// 权限：其他租户 404；项目管理员（能看到租户公用镜像，但不能管理）403；审计写入。
 	expect(t, c.do(http.MethodGet, "/custom-image-builds/"+build+"/logs", nil, bearer(w.memberB), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/custom-image-builds/"+build+"/logs", nil, bearer(w.memberB), hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/custom-image-builds/"+build+":cancel", nil, bearer(w.memberB), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/custom-image-builds/"+build+"/logs", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/custom-image-builds/"+build+":cancel", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
-	// 已结束的构建不能取消。
 	expect(t, c.do(http.MethodPost, "/custom-image-builds/"+build+":cancel", nil, bearer(w.adminA), hA), http.StatusConflict, "INVALID_STATE")
 	var audits int
 	if err := platformRow(`SELECT count(*) FROM audit_logs WHERE resource_id = $1 AND action IN ('getCustomImageBuildLogs', 'dispatchCustomImageBuild', 'finishCustomImageBuild')`, build).Scan(&audits); err != nil {
@@ -392,7 +375,6 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 		t.Fatalf("audit entries: %d", audits)
 	}
 
-	// 取消进行中的构建：构建机终止并回报 cancelled。
 	kit.block.Store(true)
 	r = c.do(http.MethodPost, "/custom-images/"+image+":build", nil, bearer(w.adminA), hA)
 	expect(t, r, http.StatusAccepted, "")
@@ -405,7 +387,6 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 		t.Fatalf("cancel: %v", r.body)
 	}
 
-	// 排队中的构建（并发上限 1 时第二个构建排队）可以直接取消。
 	r = c.do(http.MethodPost, "/custom-images/"+image+":build", nil, bearer(w.adminA), hA)
 	third := r.str("id")
 	waitBuild(third, domain.BuildBuilding)
@@ -423,7 +404,6 @@ func TestCustomImageBuildPipeline(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/custom-image-builds/"+third+":cancel", nil, bearer(w.adminA), hA), http.StatusAccepted, "")
 	waitBuild(third, domain.BuildCancelled)
 
-	// 本月构建分钟配额用尽时拒绝排队（QUOTA_EXCEEDED）。
 	if _, err := platformExec(`UPDATE tenants SET quota_overrides = quota_overrides || '{"image_build_minutes": 0}'::jsonb WHERE id = $1`, w.tenantA); err != nil {
 		t.Fatal(err)
 	}

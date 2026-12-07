@@ -30,7 +30,6 @@ func TestParseSandboxTargetSettingsIsLenient(t *testing.T) {
 			`{"strict_account_checks":true,"custom_images":false,"snapshot_retention":5,"snapshot_expiration_days":30,"resource_shape":"reject"}`,
 			SandboxTargetSettings{StrictAccountChecks: true, CustomImages: false, SnapshotRetention: 5, SnapshotExpirationDays: 30, ResourceShape: SandboxResourceShapeReject},
 		},
-		// 未知键、错误类型、越界与无法识别的取值按默认值。
 		{`{"future":1,"strict_account_checks":"yes","snapshot_retention":11,"snapshot_expiration_days":-1,"resource_shape":"shrink"}`, DefaultSandboxTargetSettings()},
 		{`{"snapshot_retention":2.5}`, DefaultSandboxTargetSettings()},
 		{`not json`, DefaultSandboxTargetSettings()},
@@ -144,12 +143,10 @@ func TestPickSandboxTargetResourceShape(t *testing.T) {
 		!strings.Contains(err.Error(), "resource shape") || strings.Contains(err.Error(), "per-instance resource limits") {
 		t.Fatalf("shape-only exclusion: %v", err)
 	}
-	// 另一个目标没有配比要求（round_up）：选择它。
 	cands = append(cands, SandboxCandidate{TargetID: "tgt_b", Healthy: true, MaxConcurrency: 5})
 	if got, err := PickSandboxTarget(cands, SandboxSpec{}); err != nil || got != "tgt_b" {
 		t.Fatalf("pick = %q %v", got, err)
 	}
-	// 上限与配比同时排除时消息都写明。
 	cands = []SandboxCandidate{
 		{TargetID: "tgt_a", Healthy: true, MaxConcurrency: 5, ShapeMismatch: "x"},
 		{TargetID: "tgt_c", Healthy: true, MaxConcurrency: 5, Limits: SandboxLimits{MaxCPUMillis: 500}},

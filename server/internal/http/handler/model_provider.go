@@ -10,7 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ModelProviderService 是模型供应商接口依赖的用例。
 type ModelProviderService interface {
 	List(ctx context.Context) ([]*service.ModelProvider, error)
 	Get(ctx context.Context, id string) (*service.ModelProvider, error)
@@ -22,7 +21,6 @@ type ModelProviderService interface {
 	UpdateSettings(ctx context.Context, autoTest bool) (service.ModelProviderSettings, error)
 }
 
-// GetModelProviderSettings 返回模型供应商设置（第 233 项）。
 func (a *API) GetModelProviderSettings(ctx context.Context, _ gen.GetModelProviderSettingsRequestObject) (gen.GetModelProviderSettingsResponseObject, error) {
 	s, err := a.ModelProviders.GetSettings(ctx)
 	if err != nil {
@@ -31,7 +29,6 @@ func (a *API) GetModelProviderSettings(ctx context.Context, _ gen.GetModelProvid
 	return gen.GetModelProviderSettings200JSONResponse(modelProviderSettingsDTO(s)), nil
 }
 
-// UpdateModelProviderSettings 修改模型供应商设置。
 func (a *API) UpdateModelProviderSettings(ctx context.Context, req gen.UpdateModelProviderSettingsRequestObject) (gen.UpdateModelProviderSettingsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -47,7 +44,6 @@ func modelProviderSettingsDTO(s service.ModelProviderSettings) gen.ModelProvider
 	return gen.ModelProviderSettings{AutoTest: s.AutoTest, AutoTestIntervalMinutes: int(s.AutoTestInterval / time.Minute)}
 }
 
-// modelProviderLastTestDTO 返回保存的最近一次测试结果（第 233 项）；没有保存时为 nil。
 func modelProviderLastTestDTO(p *service.ModelProvider) *gen.ModelProviderLastTest {
 	t := p.LastTest
 	if t == nil {
@@ -61,7 +57,6 @@ func modelProviderLastTestDTO(p *service.ModelProvider) *gen.ModelProviderLastTe
 	return out
 }
 
-// TestModelProvider 经 Gateway 测试供应商连通性，只返回结果分类与耗时。
 func (a *API) TestModelProvider(ctx context.Context, req gen.TestModelProviderRequestObject) (gen.TestModelProviderResponseObject, error) {
 	res, err := a.ModelProviders.Test(ctx, req.Provider)
 	if err != nil {
@@ -70,7 +65,6 @@ func (a *API) TestModelProvider(ctx context.Context, req gen.TestModelProviderRe
 	return gen.TestModelProvider200JSONResponse(connectionTestDTO(res)), nil
 }
 
-// ListModelProviders 返回模型供应商。
 func (a *API) ListModelProviders(ctx context.Context, _ gen.ListModelProvidersRequestObject) (gen.ListModelProvidersResponseObject, error) {
 	ps, err := a.ModelProviders.List(ctx)
 	if err != nil {
@@ -83,7 +77,6 @@ func (a *API) ListModelProviders(ctx context.Context, _ gen.ListModelProvidersRe
 	return resp, nil
 }
 
-// CreateModelProvider 新建模型供应商。
 func (a *API) CreateModelProvider(ctx context.Context, req gen.CreateModelProviderRequestObject) (gen.CreateModelProviderResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -100,7 +93,6 @@ func (a *API) CreateModelProvider(ctx context.Context, req gen.CreateModelProvid
 	return gen.CreateModelProvider201JSONResponse(modelProviderDTO(p)), nil
 }
 
-// GetModelProvider 返回模型供应商。
 func (a *API) GetModelProvider(ctx context.Context, req gen.GetModelProviderRequestObject) (gen.GetModelProviderResponseObject, error) {
 	p, err := a.ModelProviders.Get(ctx, req.Provider)
 	if err != nil {
@@ -109,7 +101,6 @@ func (a *API) GetModelProvider(ctx context.Context, req gen.GetModelProviderRequ
 	return gen.GetModelProvider200JSONResponse(modelProviderDTO(p)), nil
 }
 
-// UpdateModelProvider 修改模型供应商。
 func (a *API) UpdateModelProvider(ctx context.Context, req gen.UpdateModelProviderRequestObject) (gen.UpdateModelProviderResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -129,7 +120,6 @@ func (a *API) UpdateModelProvider(ctx context.Context, req gen.UpdateModelProvid
 	return gen.UpdateModelProvider200JSONResponse(modelProviderDTO(p)), nil
 }
 
-// DeleteModelProvider 删除模型供应商。
 func (a *API) DeleteModelProvider(ctx context.Context, req gen.DeleteModelProviderRequestObject) (gen.DeleteModelProviderResponseObject, error) {
 	if err := a.ModelProviders.Delete(ctx, req.Provider); err != nil {
 		return nil, err

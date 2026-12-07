@@ -17,19 +17,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// ModelGatewayPluginService 是模型网关的插件目录（plan-model-gateway-plugins.md §6.1、§8）：平台注册的插件（manifest 与摘要来自
-// modelgateway/catalog，启动时已校验）合并数据库中的平台允许 / 禁止（超级管理员）与租户启用状态（租户管理员）。
 type ModelGatewayPluginService struct {
 	store Store
 	audit *audit.Recorder
 	byKey map[string]catalog.Entry
-	// failed 是本进程启动时摘要不一致的插件（model_gateway.plugin_digest_mismatch=disable_plugin，D-084 第 92 项）：
-	// 对所有租户不可用（原因 digest_mismatch），不能启用。
+	// 本进程启动时摘要校验失败的插件，对所有租户以 digest_mismatch 禁用且不可启用。
 	failed []string
 }
 
-// NewModelGatewayPluginService 创建 ModelGatewayPluginService；entries 是 catalog.LoadWithPolicy 的结果（已校验摘要，
-// disable_plugin 时可以含摘要不一致的插件）。
 func NewModelGatewayPluginService(s Store, rec *audit.Recorder, entries []catalog.Entry) *ModelGatewayPluginService {
 	byKey := make(map[string]catalog.Entry, len(entries))
 	for _, e := range entries {
@@ -38,46 +33,38 @@ func NewModelGatewayPluginService(s Store, rec *audit.Recorder, entries []catalo
 	return &ModelGatewayPluginService{store: s, audit: rec, byKey: byKey, failed: catalog.IntegrityFailures(entries)}
 }
 
-// TenantGatewayPlugin 是插件的租户视图。
 type TenantGatewayPlugin struct {
-	ID    string
-	Entry catalog.Entry
-	// DefaultStatus 是平台给出的租户默认值（租户没有设置过时的状态，D-084 第 91 项）。
-	DefaultStatus   string
-	PlatformStatus  string
-	Status          string
-	StatusSource    string
-	Available       bool
-	Reason          string
-	Capabilities    []domain.GatewayCapability
-	ConnectionCount int64
-	UpdatedAt       *time.Time
-	// AllowDedicatedManagement 是平台是否允许该插件的连接使用专属后端级别的管理（PR E.5，默认否）。
+	ID                       string
+	Entry                    catalog.Entry
+	DefaultStatus            string
+	PlatformStatus           string
+	Status                   string
+	StatusSource             string
+	Available                bool
+	Reason                   string
+	Capabilities             []domain.GatewayCapability
+	ConnectionCount          int64
+	UpdatedAt                *time.Time
 	AllowDedicatedManagement bool
 }
 
-// PlatformGatewayPlugin 是插件的平台视图（超级管理员）。
 type PlatformGatewayPlugin struct {
-	ID                     string
-	Entry                  catalog.Entry
-	PlatformStatus         string
-	TenantDefaultStatus    string
-	TenantsWithConnections int64
-	// TenantsUsingDefault 是没有为该插件写过设置的租户数（修改租户默认值会影响它们）。
-	TenantsUsingDefault int64
-	UpdatedAt           time.Time
-	// AllowDedicatedManagement 与 DedicatedConnections：平台是否允许专属后端级别的管理，以及申请了该级别的连接数（PR E.5）。
+	ID                       string
+	Entry                    catalog.Entry
+	PlatformStatus           string
+	TenantDefaultStatus      string
+	TenantsWithConnections   int64
+	TenantsUsingDefault      int64
+	UpdatedAt                time.Time
 	AllowDedicatedManagement bool
 	DedicatedConnections     int64
 }
 
-// 租户状态的来源：default 表示租户没有设置过（取 domain.GatewayPluginDefaultStatus）。
 const (
 	gatewayPluginSourceDefault = "default"
 	gatewayPluginSourceTenant  = "tenant"
 )
 
-// ListTenantPlugins 返回本租户的插件目录（租户管理员）。
 func (s *ModelGatewayPluginService) ListTenantPlugins(ctx context.Context) ([]TenantGatewayPlugin, error) {
 	var out []TenantGatewayPlugin
 	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -99,14 +86,10 @@ func (s *ModelGatewayPluginService) ListTenantPlugins(ctx context.Context) ([]Te
 	return out, nil
 }
 
-// EnableTenantPlugin 为本租户启用插件（租户管理员）：只有平台允许的插件可以启用（否则 MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。
-// 幂等：已启用时不改变状态，仍写审计 enableModelGatewayPlugin（参数 changed=false）。
 func (s *ModelGatewayPluginService) EnableTenantPlugin(ctx context.Context, id string) (TenantGatewayPlugin, error) {
 	return s.setTenantStatus(ctx, id, domain.GatewayPluginEnabled, "enableModelGatewayPlugin")
 }
 
-// DisableTenantPlugin 为本租户停用插件（租户管理员）：新请求不再经过该插件的连接，也不能新建 / 修改它的连接；连接、目录、
-// 路由组与历史保留。幂等，写审计 disableModelGatewayPlugin。
 func (s *ModelGatewayPluginService) DisableTenantPlugin(ctx context.Context, id string) (TenantGatewayPlugin, error) {
 	return s.setTenantStatus(ctx, id, domain.GatewayPluginDisabled, "disableModelGatewayPlugin")
 }
@@ -192,7 +175,6 @@ func (s *ModelGatewayPluginService) tenantView(r sqlc.ListTenantModelGatewayPlug
 	return v, true
 }
 
-// ListPlatformPlugins 返回平台插件目录（超级管理员）。
 func (s *ModelGatewayPluginService) ListPlatformPlugins(ctx context.Context) ([]PlatformGatewayPlugin, error) {
 	var out []PlatformGatewayPlugin
 	err := s.platform(ctx, func(q *sqlc.Queries, _ string) error {
@@ -216,13 +198,10 @@ func (s *ModelGatewayPluginService) ListPlatformPlugins(ctx context.Context) ([]
 	return out, nil
 }
 
-// AllowPlatformPlugin 平台允许插件（超级管理员），幂等，写跨租户审计 allowModelGatewayPlugin。
 func (s *ModelGatewayPluginService) AllowPlatformPlugin(ctx context.Context, id string) (PlatformGatewayPlugin, error) {
 	return s.setPlatformStatus(ctx, id, domain.GatewayPluginAllowed, "allowModelGatewayPlugin")
 }
 
-// DenyPlatformPlugin 平台禁止插件（超级管理员）：所有租户的新请求不再经过它、不能启用、不能新建 / 修改它的连接；租户的设置
-// 与连接保留。幂等，写跨租户审计 denyModelGatewayPlugin。
 func (s *ModelGatewayPluginService) DenyPlatformPlugin(ctx context.Context, id string) (PlatformGatewayPlugin, error) {
 	return s.setPlatformStatus(ctx, id, domain.GatewayPluginDenied, "denyModelGatewayPlugin")
 }
@@ -279,9 +258,6 @@ func platformView(r sqlc.ListPlatformModelGatewayPluginsRow, entry catalog.Entry
 	}
 }
 
-// SetPlatformPluginTenantDefault 修改插件的租户默认值（超级管理员，D-084 第 91 项）：没有为该插件写过设置的租户立即按新默认值
-// 启用或停用（下一个请求起生效），已设置过的租户不受影响。幂等，写跨租户审计 setModelGatewayPluginTenantDefault（参数带受影响
-// 的租户数与 changed）。
 func (s *ModelGatewayPluginService) SetPlatformPluginTenantDefault(ctx context.Context, id, status string) (PlatformGatewayPlugin, error) {
 	if !domain.ValidGatewayPluginTenantStatus(status) {
 		return PlatformGatewayPlugin{}, invalidArgument("tenant_default_status", errors.New("tenant_default_status must be enabled or disabled"))
@@ -330,10 +306,6 @@ func (s *ModelGatewayPluginService) SetPlatformPluginTenantDefault(ctx context.C
 	return out, nil
 }
 
-// SetPlatformPluginDedicatedManagement 允许或禁止插件的连接使用专属后端级别（dedicated）的管理（超级管理员，PR E.5，默认禁止）：
-// 禁止后已保存为 dedicated 的连接保留设置，但从下一个请求起不再具备 dedicated 级别（读取为 isolation_required，Gateway 不解密全局
-// 凭据）。只对提供 dedicated 级别的插件有意义（其余为 INVALID_ARGUMENT）。幂等，写跨租户审计 setModelGatewayPluginDedicatedManagement
-// （参数带 previous、changed 与申请了 dedicated 的连接数）。
 func (s *ModelGatewayPluginService) SetPlatformPluginDedicatedManagement(ctx context.Context, id string, allow bool) (PlatformGatewayPlugin, error) {
 	var out PlatformGatewayPlugin
 	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
@@ -389,8 +361,6 @@ func (s *ModelGatewayPluginService) platform(ctx context.Context, fn func(*sqlc.
 	return NewPlatformService(s.store, s.audit, DeploymentInfo{}).platform(ctx, authz.PlatformManageCatalog, fn)
 }
 
-// checkGatewayPlugin 确认插件对租户可用（新建 / 修改连接之前，在同一事务中）：租户未启用为 MODEL_GATEWAY_PLUGIN_DISABLED，
-// 平台禁止或本进程摘要校验失败（failed）为 MODEL_GATEWAY_PLUGIN_NOT_ALLOWED。
 func checkGatewayPlugin(ctx context.Context, q *sqlc.Queries, tenantID, pluginKey string, failed []string) error {
 	kind, err := domain.GatewayPluginKind(pluginKey)
 	if err != nil {
@@ -409,8 +379,7 @@ func checkGatewayPlugin(ctx context.Context, q *sqlc.Queries, tenantID, pluginKe
 	return gatewayPluginError(pluginKey, state.CheckAvailable())
 }
 
-// gatewayPluginStates 返回租户每个插件是否可用及不可用的原因（plugin_key → 原因，可用的插件原因为空）；没有登记的插件不在其中，
-// 调用方按不可用处理。failed 是本进程摘要校验失败的插件（原因 digest_mismatch）。
+// 返回 plugin_key -> 不可用原因（空串表示可用）；未登记插件不在 map 中，调用方须按不可用处理。
 func gatewayPluginStates(ctx context.Context, q *sqlc.Queries, tenantID string, failed []string) (map[string]string, error) {
 	rows, err := q.ListTenantModelGatewayPluginStates(ctx, tenantID)
 	if err != nil {
@@ -431,7 +400,6 @@ func gatewayPluginStates(ctx context.Context, q *sqlc.Queries, tenantID string, 
 	return out, nil
 }
 
-// gatewayPluginReason 是插件对租户不可用的原因（没有登记的插件按平台禁止处理），可用时为空。
 func gatewayPluginReason(states map[string]string, pluginKey string) string {
 	reason, ok := states[pluginKey]
 	if !ok {

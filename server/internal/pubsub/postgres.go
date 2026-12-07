@@ -12,10 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// subscriberBuffer 是每个订阅者的缓冲；写满时关闭该订阅者，避免拖慢广播。
+// 写满时直接关闭慢订阅者，防止拖慢广播。
 const subscriberBuffer = 256
 
-// Postgres 为每个频道使用一个专用连接 LISTEN，并把通知分发给进程内的订阅者。
 type Postgres struct {
 	pool   *pgxpool.Pool
 	logger *slog.Logger
@@ -24,13 +23,11 @@ type Postgres struct {
 
 	mu        sync.Mutex
 	listening map[string]bool
-	// ready 在频道的 LISTEN 生效时关闭；监听中断后换成新的未关闭通道。
-	ready map[string]chan struct{}
-	subs  map[string]map[chan []byte]struct{}
-	wg    sync.WaitGroup
+	ready     map[string]chan struct{}
+	subs      map[string]map[chan []byte]struct{}
+	wg        sync.WaitGroup
 }
 
-// NewPostgres 创建基于 LISTEN/NOTIFY 的 Bus。监听在第一次订阅某频道时开始，Close 时结束。
 func NewPostgres(pool *pgxpool.Pool, logger *slog.Logger) *Postgres {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Postgres{
@@ -39,7 +36,6 @@ func NewPostgres(pool *pgxpool.Pool, logger *slog.Logger) *Postgres {
 	}
 }
 
-// Close 停止监听并关闭全部订阅。
 func (p *Postgres) Close() {
 	// 与 Subscribe 的检查和 wg.Add 串行化，避免 Wait 在首次监听注册前返回。
 	p.mu.Lock()
@@ -48,8 +44,7 @@ func (p *Postgres) Close() {
 	p.wg.Wait()
 }
 
-// Subscribe 实现 Bus。channel 必须是合法的 PostgreSQL 标识符（由调用方使用常量）。返回前等待该频道的 LISTEN 生效：
-// 调用方先订阅、再读取持久化的积压，LISTEN 未生效期间提交的事件既不在积压中也收不到通知。
+// channel 须为合法 PG 标识符常量；返回前等待 LISTEN 生效，避免订阅后读积压期间漏掉中间事件。
 func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte, error) {
 	if !validChannel(channel) {
 		return nil, fmt.Errorf("invalid channel name %q", channel)
@@ -91,7 +86,6 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 	}
 }
 
-// drop 移除并关闭订阅者（可重复调用）。
 func (p *Postgres) drop(channel string, ch chan []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -101,7 +95,6 @@ func (p *Postgres) drop(channel string, ch chan []byte) {
 	}
 }
 
-// dropAll 关闭频道的全部订阅者：连接中断期间可能漏掉通知，订阅者需要重新连接并从持久化的事件续传。
 func (p *Postgres) dropAll(channel string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -124,7 +117,6 @@ func (p *Postgres) dispatch(channel string, payload []byte) {
 	}
 }
 
-// listen 持续监听频道，连接失败时退避重连。
 func (p *Postgres) listen(channel string) {
 	defer p.wg.Done()
 	backoff := time.Second
@@ -144,8 +136,7 @@ func (p *Postgres) listen(channel string) {
 	p.dropAll(channel)
 }
 
-// listenerDown 在 LISTEN 中断后调用。中断前已返回的订阅者可能漏掉通知，关闭它们以便重新订阅并从积压续传；还在等待 LISTEN
-// 生效的订阅者尚未读取积压，保留并继续等待下一次 LISTEN。
+// 关闭断线前已返回的订阅者促其重连续传；仍在等 LISTEN 生效的订阅者尚未读积压，保留继续等待。
 func (p *Postgres) listenerDown(channel string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -166,7 +157,7 @@ func (p *Postgres) listenOnce(channel string) error {
 	if err != nil {
 		return fmt.Errorf("acquire listener connection: %w", err)
 	}
-	conn := pc.Hijack() // 该连接只用于 LISTEN，结束时关闭，不归还连接池
+	conn := pc.Hijack() // 只用于 LISTEN，结束时直接关闭不归还池
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

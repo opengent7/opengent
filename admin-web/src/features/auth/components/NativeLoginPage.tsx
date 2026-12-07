@@ -19,16 +19,11 @@ export type NativeLoginRequest = {
   state?: string;
 };
 
-/**
- * 桌面端登录（需求文档 §11.2 C3）：用户已在浏览器中登录平台，确认用哪个账号登录客户端后，页面签发一次性授权码并跳回客户端
- * （`opengent://auth/callback?code=…`）。授权码由客户端用 PKCE 兑换令牌，令牌不经过浏览器。
- * 不自动签发：浏览器里已登录的账号不一定是用户想在客户端使用的账号，"使用其他账号"先登出浏览器会话再回到这里。
- */
+/** 桌面端 PKCE 授权确认页：不自动签发授权码，须用户确认账号，避免把浏览器已有会话误授给客户端。 */
 export function NativeLoginPage({ request }: { request: NativeLoginRequest }) {
   const { t } = useTranslation(["auth", "common"]);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  // 路由内的地址（不含 /admin 基础路径），登录后回到这里。
   const here = useLocation({ select: (location) => location.href });
   const me = useQuery(meQuery());
   const authorize = useMutation({

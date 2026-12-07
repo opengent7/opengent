@@ -17,16 +17,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// LLMUsageRequest 是请求明细的一行（M6 L，产品负责人 2026-10-23）：一个终态请求的元数据。没有正文、密钥、连接账户与上游
-// 响应 ID。未知的值为 nil（Token 没有报告、未计价、没有首字节耗时等），不当作 0。
+// 终态请求元数据（不含正文、密钥、连接账户与上游响应 ID）；未知数值为 nil 而非 0。
 type LLMUsageRequest struct {
-	RequestID    string
-	OccurredAt   time.Time
-	ProjectID    string
-	ProjectLabel string
-	UserID       string
-	MemberLabel  string
-	// App 是推断的调用方 Agent（domain.LLMApp*），无法判断时为空；ClientProtocol 同理（domain.LLMClient*）。
+	RequestID           string
+	OccurredAt          time.Time
+	ProjectID           string
+	ProjectLabel        string
+	UserID              string
+	MemberLabel         string
 	App, ClientProtocol string
 	ProtocolPath        string
 	RequestedModel      string
@@ -36,22 +34,18 @@ type LLMUsageRequest struct {
 	CacheReadTokens     *int64
 	WebSearchRequests   *int64
 	UsageStatus         string
-	// CostUSD 是内部估算费用（十进制字符串）；未计价时为空。
-	CostUSD         string
-	TokensPerSecond *float64
-	FirstByteMS     *int64
-	LatencyMS       int64
-	Status          string
-	ErrorClass      string
-	StatusCode      int32
-	// AttemptCount 是上游尝试数（模型网关路径；代换路径与没有调用上游的请求为 0）。
-	AttemptCount int64
-	// Failover 是失败切换中被替换的尝试的用量（尝试用量事件）；没有被替换的尝试时为 nil。上面的 Token 与费用只是最后一条尝试的。
+	CostUSD             string
+	TokensPerSecond     *float64
+	FirstByteMS         *int64
+	LatencyMS           int64
+	Status              string
+	ErrorClass          string
+	StatusCode          int32
+	AttemptCount        int64
+	// 仅记录失败切换中被替换尝试的用量；顶层 Token 与费用仅属最后一条尝试。
 	Failover *LLMFailoverUsage
 }
 
-// LLMFailoverUsage 是一个请求中被替换的尝试的用量合计：Token 只来自报告了用量的尝试（UsageReportedCount 条，没有时为 nil）；
-// CostUSD 是有估算费用的尝试的合计（没有时为空）。
 type LLMFailoverUsage struct {
 	AttemptCount, UsageReportedCount  int64
 	InputTokens, OutputTokens         *int64
@@ -60,12 +54,10 @@ type LLMFailoverUsage struct {
 	CostUSD                           string
 }
 
-// LLMUsageRequestsInput 是请求明细的筛选与分页参数；From、To 为零时取默认（最近 30 天）。
 type LLMUsageRequestsInput struct {
 	From, To  time.Time
 	TZ        string
 	ProjectID string
-	// UserID 只看该成员（经 /me 查询时忽略，固定为调用者本人）。
 	UserID    string
 	Model     string
 	Status    string
@@ -73,7 +65,6 @@ type LLMUsageRequestsInput struct {
 	PageToken string
 }
 
-// LLMUsageRequests 是一页请求明细。From、To 是按 TZ 划分的日期（含两端）。
 type LLMUsageRequests struct {
 	From, To      time.Time
 	TZ            string
@@ -83,16 +74,12 @@ type LLMUsageRequests struct {
 
 var llmRequestStatuses = []string{domain.LLMStatusSucceeded, domain.LLMStatusFailed, domain.LLMStatusDenied, domain.LLMStatusAborted}
 
-// maxLLMModelFilter 是模型筛选的最大长度（与 OpenAPI 一致）。
 const maxLLMModelFilter = 256
 
-// ListRequests 返回请求明细（原始事件，保留 30 天），按时间倒序游标分页。范围见 llmUsageView：租户管理员与审计员看全租户，
-// 项目管理员看所管理的项目，其他成员 403（用 MyRequests）。
 func (s *LLMUsageService) ListRequests(ctx context.Context, in LLMUsageRequestsInput, now time.Time) (*LLMUsageRequests, error) {
 	return s.listRequests(ctx, in, now, false)
 }
 
-// MyRequests 返回调用者本人在当前租户的请求明细。
 func (s *LLMUsageService) MyRequests(ctx context.Context, in LLMUsageRequestsInput, now time.Time) (*LLMUsageRequests, error) {
 	in.UserID = ""
 	return s.listRequests(ctx, in, now, true)
@@ -188,8 +175,6 @@ func labelOr(labels map[string]string, id string) string {
 	return id
 }
 
-// llmUsageRequest 把一条事件转换为明细行：应用由客户端协议推断（旧事件按协议路径，代换路径再按供应商类型），速度是输出
-// Token 除以首字节之后的耗时。
 func llmUsageRequest(r sqlc.ListLLMUsageRequestsRow) (LLMUsageRequest, error) {
 	protocol := domain.LLMRequestProtocol(r.ClientProtocol.String, r.ProtocolPath)
 	item := LLMUsageRequest{
@@ -249,7 +234,6 @@ func optPositiveInt8(v pgtype.Int8) *int64 {
 	return &n
 }
 
-// numericRat 把 PostgreSQL numeric 转为有理数（金额不经过浮点）。
 func numericRat(n pgtype.Numeric) (*big.Rat, error) {
 	if !n.Valid || n.NaN || n.InfinityModifier != pgtype.Finite || n.Int == nil {
 		return nil, errors.New("cost amount is not a finite number")

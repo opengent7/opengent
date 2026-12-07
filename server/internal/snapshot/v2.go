@@ -15,39 +15,28 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// 格式 v2（D-058）：打包流（tar + zstd 之前的 tar 流）按内容切块；每块以实例的快照密钥派生的密钥计算块 ID、压缩并加密，
-// 追加写入 pack 文件；每份快照一个完整的加密索引，按流的顺序列出全部块。同一实例的后续快照只上传前一份快照没有的块。
 const (
-	// FormatV1 是整体打包、分块加密、固定分段的格式（D-055）。
-	FormatV1 = 1
-	// FormatV2 是按内容切块、跨快照去重并独立加密索引的格式（D-058）。
-	FormatV2 = 2
-	// DefaultPackSize 是 pack 文件的目标大小：写满后经一个预签名 PUT 上传。
+	FormatV1        = 1
+	FormatV2        = 2
 	DefaultPackSize = 64 << 20
 	idSize          = 32
 	nonceSize       = 12
 	indexMagic      = "OGIDX2\n"
 )
 
-// v2 的错误。
 var (
-	// ErrChunkCorrupt 表示块认证、解压、明文长度或块 ID 校验失败。
-	ErrChunkCorrupt = errors.New("snapshot: chunk is corrupt or was tampered with")
-	// ErrIndexCorrupt 表示索引认证或格式校验失败。
-	ErrIndexCorrupt = errors.New("snapshot: index is corrupt or was tampered with")
-	// ErrPackExhausted 表示新块超过控制面预分配的 pack 上传数量。
+	ErrChunkCorrupt  = errors.New("snapshot: chunk is corrupt or was tampered with")
+	ErrIndexCorrupt  = errors.New("snapshot: index is corrupt or was tampered with")
 	ErrPackExhausted = errors.New("snapshot: more packs than upload slots")
 )
 
-// Keys 是由实例快照密钥派生的密钥：块 ID 密钥（HMAC）、块加密密钥与索引加密密钥。实例快照密钥由控制面以主密钥封装保存，
-// 同一实例的所有 v2 快照共用，才能跨快照识别相同的块。
+// 由实例快照密钥派生（同实例所有 v2 快照共用以跨快照去重）。
 type Keys struct {
 	id, chunk, index []byte
 	chunkAEAD        cipher.AEAD
 	indexAEAD        cipher.AEAD
 }
 
-// DeriveKeys 以 HKDF-SHA256 从实例快照密钥派生各密钥。
 func DeriveKeys(instanceKey []byte) (*Keys, error) {
 	if len(instanceKey) != KeySize {
 		return nil, fmt.Errorf("snapshot: key must be %d bytes", KeySize)
@@ -75,7 +64,7 @@ func DeriveKeys(instanceKey []byte) (*Keys, error) {
 	return k, nil
 }
 
-// ChunkID 是块 ID：HMAC-SHA256(块 ID 密钥, 明文)。存储方不能用已知内容的哈希确认它是否存在。
+// HMAC-SHA256(块 ID 密钥, 明文)，防止存储方用已知内容哈希探测存在性。
 func (k *Keys) ChunkID(plain []byte) [idSize]byte {
 	m := hmac.New(sha256.New, k.id)
 	m.Write(plain)
@@ -89,7 +78,7 @@ var (
 	chunkDecoder, _ = zstd.NewReader(nil, zstd.WithDecoderMaxWindow(maxDecoderWindow), zstd.WithDecoderConcurrency(1))
 )
 
-// SealChunk 压缩并加密一块：nonce ‖ AES-256-GCM(zstd(明文))，附加数据为块 ID。
+// 格式 nonce‖AES-256-GCM(zstd(plain))，AAD 为块 ID。
 func (k *Keys) SealChunk(id [idSize]byte, plain []byte) ([]byte, error) {
 	nonce := make([]byte, nonceSize, nonceSize+len(plain)/2+64)
 	if _, err := rand.Read(nonce); err != nil {
@@ -98,7 +87,7 @@ func (k *Keys) SealChunk(id [idSize]byte, plain []byte) ([]byte, error) {
 	return k.chunkAEAD.Seal(nonce, nonce, chunkEncoder.EncodeAll(plain, nil), id[:]), nil
 }
 
-// OpenChunk 解密、解压一块并校验块 ID（防止替换为同一密钥下的其他块）。
+// 解密解压后重算并校验块 ID，防替换为同密钥下的其他块。
 func (k *Keys) OpenChunk(id [idSize]byte, blob []byte, plainLen int) ([]byte, error) {
 	if len(blob) < nonceSize+tagSize {
 		return nil, ErrChunkCorrupt
@@ -117,7 +106,6 @@ func (k *Keys) OpenChunk(id [idSize]byte, blob []byte, plainLen int) ([]byte, er
 	return plain, nil
 }
 
-// IndexEntry 是索引中的一块：在流中按顺序排列；Pack 是所在 pack 的名称，Offset / Length 是密文在 pack 中的位置。
 type IndexEntry struct {
 	ID          [idSize]byte
 	Pack        string
@@ -126,12 +114,10 @@ type IndexEntry struct {
 	PlainLength uint32
 }
 
-// Index 是一份快照的完整块列表。
 type Index struct {
 	Entries []IndexEntry
 }
 
-// Packs 返回索引引用的 pack（按首次出现的顺序，不重复）。
 func (x *Index) Packs() []string {
 	seen := map[string]bool{}
 	var out []string
@@ -146,7 +132,6 @@ func (x *Index) Packs() []string {
 
 func indexAAD(snapshotID string) []byte { return []byte("opengent-snapshot-v2-index/" + snapshotID) }
 
-// SealIndex 编码、压缩并加密索引（附加数据绑定快照 ID）。
 func (k *Keys) SealIndex(x *Index, snapshotID string) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString(indexMagic)
@@ -173,7 +158,6 @@ func (k *Keys) SealIndex(x *Index, snapshotID string) ([]byte, error) {
 	return k.indexAEAD.Seal(nonce, nonce, chunkEncoder.EncodeAll(b.Bytes(), nil), indexAAD(snapshotID)), nil
 }
 
-// OpenIndex 解密并解码索引。
 func (k *Keys) OpenIndex(data []byte, snapshotID string) (*Index, error) {
 	if len(data) < nonceSize+tagSize {
 		return nil, ErrIndexCorrupt
@@ -230,36 +214,29 @@ func (k *Keys) OpenIndex(data []byte, snapshotID string) (*Index, error) {
 	return x, nil
 }
 
-// PackInfo 是本次快照写入的一个新 pack。
 type PackInfo struct {
 	Name string `json:"name"`
 	Size int64  `json:"size"`
 }
 
-// BackupOptions 是一次 v2 快照的参数。
 type BackupOptions struct {
 	Keys       *Keys
 	SnapshotID string
-	// Previous 是同一实例前一份 v2 快照的索引（没有时为 nil）：其中已有的块不再上传，索引直接引用原位置。
-	Previous *Index
-	// Packs 是控制面预先分配的 pack 名称；PutPack 上传第 i 个（数据在返回后可以重用）。
+	Previous   *Index
+	// 预分配 pack 名称；PutPack 返回后数据缓冲可被重用。
 	Packs    []string
 	PutPack  func(i int, data []byte) error
 	PackSize int
-	// Chunker 为 nil 时用默认参数切块。
-	Chunker func(io.Reader) *Chunker
+	Chunker  func(io.Reader) *Chunker
 }
 
-// BackupResult 是一次 v2 快照的结果：完整索引、新写入的 pack 与字节数。
 type BackupResult struct {
-	Index    *Index
-	NewPacks []PackInfo
-	// NewBytes 是新 pack 的总大小；LogicalBytes 是快照的明文总大小。
+	Index        *Index
+	NewPacks     []PackInfo
 	NewBytes     int64
 	LogicalBytes int64
 }
 
-// Backup 切块、去重、加密并写入 pack，返回本快照的完整索引（尚未上传）。
 func Backup(r io.Reader, o BackupOptions) (*BackupResult, error) {
 	if o.PackSize <= 0 {
 		o.PackSize = DefaultPackSize
@@ -333,14 +310,11 @@ func Backup(r io.Reader, o BackupOptions) (*BackupResult, error) {
 	return res, nil
 }
 
-// RangeFetcher 读取 pack 中从 offset 开始的 length 字节。
 type RangeFetcher func(pack string, offset, length int64) (io.ReadCloser, error)
 
-// Restore 按索引顺序读取、解密并校验各块，把明文流写入 w。同一 pack 中相邻的块合并为一次范围读取。
 func Restore(w io.Writer, x *Index, keys *Keys, fetch RangeFetcher) error {
 	entries := x.Entries
 	for i := 0; i < len(entries); {
-		// 找出从 i 开始、在同一 pack 中首尾相接的一段。
 		j := i + 1
 		end := entries[i].Offset + uint64(entries[i].Length)
 		for j < len(entries) && entries[j].Pack == entries[i].Pack && entries[j].Offset == end {

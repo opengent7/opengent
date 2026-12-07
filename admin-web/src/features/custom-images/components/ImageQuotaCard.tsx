@@ -12,11 +12,6 @@ type ImageQuotaCardProps = { tenant: string };
 
 const GiB = 1024 ** 3;
 
-/**
- * 自定义镜像的租户配额与当前用量（plan-custom-images.md 第五节，`GET /quotas` 的 `images`）：镜像数、镜像存储（新增层
- * 按 digest 去重，与推送前的配额判定口径相同）与本月构建分钟（UTC 自然月，只计手动与新修订触发的构建）。上限来自套餐与
- * 平台的覆盖，只读。
- */
 export function ImageQuotaCard({ tenant }: ImageQuotaCardProps) {
   const { t } = useTranslation(["customImages", "config"]);
   const query = useQuery(tenantQuotaQuery(tenant));

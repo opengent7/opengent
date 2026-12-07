@@ -10,7 +10,6 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")(
   validateSearch: instanceSearch.extend({
     tab: z.enum(PROJECT_TABS).catch("overview").default("overview"),
   }),
-  // 默认值不写进 URL。
   search: { middlewares: [stripSearchParams({ tab: "overview" as const })] },
   beforeLoad: ({ context, params }) => {
     if (!can(context.access, "project.manage", { projectId: params.projectId })) {

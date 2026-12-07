@@ -14,42 +14,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 )
 
-// 管理通道（plan §6.1.1、§6.4，PR E.5）。CLIProxyAPI v8.0.36 只有一个全局管理密钥，管理能力全部是 dedicated 级别；依据固定版本
-// （20c9095cac08）的源码：
-//
-//   - 鉴权（internal/api/handlers/management/handler.go 的 Middleware / AuthenticateManagementKey）：`Authorization: Bearer <key>`
-//     或 `X-Management-Key`，与 remote-management.secret-key（bcrypt 摘要）或环境变量 MANAGEMENT_PASSWORD 比对。非本机客户端在
-//     remote-management.allow-remote 关闭时 403 `remote management disabled`（不计失败）；没有设置密钥 403；缺少或错误的密钥 401
-//     并计一次失败，同一客户端 IP 连续 5 次失败封禁 30 分钟（封禁期间一律 403），计数只在成功或封禁过期时清零。connector 用
-//     connector.AuthFailureLimit{Limit: 4} 保证本进程不会让同一地址达到第 5 次（达到 3 次后只允许新的凭据再试一次）。每个回复都带
-//     X-CPA-VERSION（版本门）。管理路由关闭（home 模式等）时 404。
-//   - GET /v8/management/credentials（ListAuthFiles）：带 page / page_size 时分页，回复 `{observed_at, files, total, page,
-//     page_size, has_more}`；每项有 id、name、provider、label、status、status_message、disabled、unavailable、success、failed、
-//     quota{observed_at, signals}、model_quotas{模型: {observed_at, signals}}、email、project_id、account_type、account（OAuth 为邮箱，
-//     API Key 账户为 Key 原文）、path、id_token（Codex 的 id_token 声明）、next_retry_after、last_refresh 等。只保留摘要后的 ID、脱敏标签
-//     （label，没有时为 name）、供应商、账户类型（oauth / api_key）、归一的状态、next_retry_after、last_refresh 与成功 / 失败次数，额度
-//     只保留格式固定的水位信号；邮箱、id_token、account、project_id、path、status_message、note、文件名等丢弃。
-//   - quota.read：同一端点的 quota / model_quotas（上游响应头的水位，只有 claude、codex、devin 有）。usage.read：同一端点的成功 /
-//     失败次数（进程启动以来，内存中）；不调用 /observability/usage/*（含按客户端 Key 的用量与队列弹出）。
-//   - tokens.issue（PR E.7）：GET / PUT /config/access/api-keys（见 tokens.go）。
-//   - 永远不可达（不在允许列表中）：/credentials/download、/plugins/*、/requests/api-call、/config.yaml 与 /config/* 中除客户端 Key 列表
-//     之外的一切（含上游 Key 的 /config/api-keys 与管理密钥设置）、/observability/logs*、/observability/usage/*、/oauth/*。
-
-// CredentialsPath 是凭据列表端点。
 const CredentialsPath = "/v8/management/credentials" //nolint:gosec // G101: an endpoint path, not a credential
 
-// VersionHeader 是 CLIProxyAPI 在管理回复上报告版本的响应头。
 const VersionHeader = "X-CPA-VERSION"
 
-// ManagementEndpoints 是 CLIProxyAPI 管理客户端的允许列表：凭据列表（只读）与客户端推理 Key 列表的读取与整体替换（托管轮换，
-// tokens.issue，带 If-Match）。
 var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: CredentialsPath},
 	{Method: http.MethodGet, Path: APIKeysPath},
 	{Method: http.MethodPut, Path: APIKeysPath},
 }
 
-// pageSize 与 maxPages：分页读取凭据列表，最多 modelgateway.MaxBackendAccounts 个。
 const (
 	pageSize = 100
 	maxPages = modelgateway.MaxBackendAccounts / pageSize
@@ -60,7 +34,7 @@ type quotaObservation struct {
 	Signals    map[string]string `json:"signals"`
 }
 
-// credential is the part of a /credentials entry OpenGent keeps.
+// 仅解码脱敏与状态字段，丢弃 email、id_token、account（含 API Key 原文）等敏感字段。
 type credential struct {
 	ID             string                      `json:"id"`
 	Name           string                      `json:"name"`
@@ -78,8 +52,6 @@ type credential struct {
 	LastRefresh    *time.Time                  `json:"last_refresh"`
 }
 
-// listCredentials reads the credential list page by page (at most MaxBackendAccounts entries) with the
-// management key; it returns the entries, whether there were more and the version header.
 func listCredentials(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, size, pages int) ([]credential, bool, string, error) {
 	var out []credential
 	version := ""
@@ -107,8 +79,7 @@ func listCredentials(ctx context.Context, c *connector.ManagementClient, t model
 	return out, true, version, nil
 }
 
-// probeScope confirms the management key with the smallest authenticated read (one credential, discarded):
-// the key is the backend's global credential (privileged); CLIProxyAPI has no user or group to report.
+// CLIProxyAPI 无用户/分组接口，以最小鉴权读取（1 条凭据并丢弃）确认全局管理密钥。
 func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.ScopeIdentity, error) {
 	if _, _, _, err := listCredentials(ctx, c, t, 1, 1); err != nil {
 		return modelgateway.ScopeIdentity{}, err
@@ -162,7 +133,6 @@ func count(n *int64) *int64 {
 	return &v
 }
 
-// listAccounts reads the backend's upstream credentials (accounts.read).
 func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendAccounts, error) {
 	creds, more, version, err := listCredentials(ctx, c, t, pageSize, maxPages)
 	if err != nil {
@@ -183,7 +153,6 @@ func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgat
 	return out, nil
 }
 
-// readQuota reads the quota watermarks CLIProxyAPI observed per credential and model (quota.read).
 func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error) {
 	creds, more, version, err := listCredentials(ctx, c, t, pageSize, maxPages)
 	if err != nil {
@@ -218,8 +187,7 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	return q, nil
 }
 
-// readUsage reads the request counts per credential (usage.read): CLIProxyAPI counts successes and failures in
-// memory since the process started; no token or cost figures, no time range.
+// CLIProxyAPI 仅在内存中累计进程启动以来的按凭据成功/失败次数，无 token、费用或时间范围。
 func readUsage(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendUsage, error) {
 	creds, _, version, err := listCredentials(ctx, c, t, pageSize, maxPages)
 	if err != nil {
@@ -244,8 +212,7 @@ func readUsage(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	}, nil
 }
 
-// neverReachable are management paths that must never be in the allowlist (tests assert it): credential
-// files, plugins, arbitrary upstream calls, the configuration (with every client key), logs and per-key usage.
+// 严禁进入管理白名单的高危路径（凭据文件、插件、任意代理、完整配置、日志与按 Key 用量），由测试断言。
 var neverReachable = []connector.Endpoint{
 	{Method: http.MethodGet, Path: CredentialsPath + "/download"},
 	{Method: http.MethodGet, Path: "/v8/management/plugins"},
@@ -269,5 +236,4 @@ var neverReachable = []connector.Endpoint{
 	{Method: http.MethodGet, Path: "/v0/management/auth-files"},
 }
 
-// NeverReachable 返回永远不可达的管理端点（测试断言它们不在允许列表中）。
 func NeverReachable() []connector.Endpoint { return slices.Clone(neverReachable) }

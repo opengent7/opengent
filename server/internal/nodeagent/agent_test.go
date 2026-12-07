@@ -29,17 +29,15 @@ import (
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-// fakeProvider 记录调用；Ensure 可注入失败与延迟。
 type fakeProvider struct {
-	mu        sync.Mutex
-	instances map[string]string
-	calls     []string
-	ensureErr error
-	list      func(context.Context) ([]docker.Status, error)
-	delay     time.Duration
-	active    int
-	maxActive map[string]int
-	// ensureBlock 中有对应实例时，Ensure 等到该 channel 关闭才返回。
+	mu          sync.Mutex
+	instances   map[string]string
+	calls       []string
+	ensureErr   error
+	list        func(context.Context) ([]docker.Status, error)
+	delay       time.Duration
+	active      int
+	maxActive   map[string]int
 	ensureBlock map[string]chan struct{}
 }
 
@@ -148,7 +146,6 @@ func (f *fakeProvider) ExternalUsage(context.Context) (int64, int64, error) {
 	return 500, 1 << 29, nil
 }
 
-// sink 收集 Agent 发送的消息。
 type sink struct{ ch chan *tunnelv1.AgentMessage }
 
 func (s sink) Send(_ context.Context, m *tunnelv1.AgentMessage) error { s.ch <- m; return nil }
@@ -234,7 +231,6 @@ func TestSlowOperationDoesNotBlockReconcileOrOtherInstances(t *testing.T) {
 		t.Fatal("reconcile guard waited for an in-flight provider call")
 	}
 
-	// 快照持锁期间，结束的操作必须等快照发送完再回报，其他实例的操作仍可执行。
 	a.HandleControl(context.Background(), ensureMsg("op_fast", "ins_fast"))
 	waitFor(t, func() bool {
 		f.mu.Lock()
@@ -402,7 +398,6 @@ func TestStateRoundTripAndRenewal(t *testing.T) {
 	if id, _ := pki.NodeIDFromCertificate(mustParse(t, c.Certificate[0])); id != nodeID {
 		t.Fatalf("stored certificate identity: %s", id)
 	}
-	// 轮换后重新加载得到新证书。
 	key2, csr2, _ := pki.NewKeyAndCSR("h")
 	leaf2, _ := ca.SignNode(csr2, nodeID, 48*time.Hour)
 	if err := store.Replace(tls.Certificate{Certificate: [][]byte{leaf2.Raw}, PrivateKey: key2, Leaf: leaf2}); err != nil {
@@ -426,10 +421,6 @@ func mustParse(t *testing.T, der []byte) *x509.Certificate {
 	return c
 }
 
-// TestNodeAgentRejectsDuplicateAndStaleStopAfterEnsure 覆盖 v29 P1-4：
-//  1. 按 Stop(.1) → Ensure(.2) → Stop(.1) 交付时，迟到的重复 Stop(.1) 绝不再次停掉已恢复的容器；
-//  2. 乱序交付 Ensure(.2) → Stop(.1) 时，旧尝试 Stop(.1) 直接返回 STALE_STOP 且不调用 Provider.Stop；
-//  3. 节点状态目录重启重载后，仍拒绝迟到的旧 Stop(.1)。
 func TestNodeAgentRejectsDuplicateAndStaleStopAfterEnsure(t *testing.T) {
 	f := newFake()
 	stateDir := t.TempDir()
@@ -445,7 +436,6 @@ func TestNodeAgentRejectsDuplicateAndStaleStopAfterEnsure(t *testing.T) {
 	}}})
 	a.Wait()
 
-	// Stop(op_r1.1) -> Ensure(op_r1.2) -> duplicate Stop(op_r1.1)
 	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: "op_r1.1", InstanceId: instID, GraceSeconds: 5,
 	}}})
@@ -472,7 +462,6 @@ func TestNodeAgentRejectsDuplicateAndStaleStopAfterEnsure(t *testing.T) {
 		t.Fatalf("after Stop(.1)->Ensure(.2)->Stop(.1): state=%q stopCalls=%d, want running and 1", state1, stopCalls1)
 	}
 
-	// 乱序 Ensure(op_r2.2) -> delayed Stop(op_r2.1)
 	for len(ch) > 0 {
 		<-ch
 	}
@@ -504,7 +493,6 @@ func TestNodeAgentRejectsDuplicateAndStaleStopAfterEnsure(t *testing.T) {
 		t.Fatalf("after Ensure(.2)->Stop(.1): state=%q stopCalls=%d, want running and 1", state2, stopCalls2)
 	}
 
-	// Node Agent 重启重载状态目录后，迟到的 op_r1.1 仍被拒绝。
 	a2 := New(f, "test", quiet)
 	a2.SetStateDir(stateDir)
 	a2.SetSender(sink{ch: ch})
@@ -520,9 +508,6 @@ func TestNodeAgentRejectsDuplicateAndStaleStopAfterEnsure(t *testing.T) {
 	}
 }
 
-// TestNodeAgentReplaysLostStopResultAndTagsReconcileOnReconnect 覆盖 v29 P1-3：
-// 断线期间完成的 Stop 不会永久丢失回执：重连对账会重放未送达的 OperationResult，
-// 并在 ReconcileReport 的已停止实例 detail 中写入与本次 Stop 绑定的 [stopped_attempt=<op>.<n>] 标签。
 func TestNodeAgentReplaysLostStopResultAndTagsReconcileOnReconnect(t *testing.T) {
 	f := newFake()
 	stateDir := t.TempDir()
@@ -535,13 +520,11 @@ func TestNodeAgentReplaysLostStopResultAndTagsReconcileOnReconnect(t *testing.T)
 	f.instances[instID] = docker.StateRunning
 	f.mu.Unlock()
 
-	// 隧道断线（sender=nil）期间完成 Stop(op_lost.1)。
 	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: "op_lost.1", InstanceId: instID, GraceSeconds: 5,
 	}}})
 	a.Wait()
 
-	// 模拟 Node Agent 重启后重连：从 stateDir 恢复待重放结果与停止确认标签。
 	a2 := New(f, "test", quiet)
 	a2.SetStateDir(stateDir)
 	ch := make(chan *tunnelv1.AgentMessage, 16)
@@ -562,9 +545,6 @@ func TestNodeAgentReplaysLostStopResultAndTagsReconcileOnReconnect(t *testing.T)
 	}
 }
 
-// TestNodeAgentCrossOpStaleStopRejected 覆盖 v30 P1-3：
-// 新 operation 的 Ensure 完成后，前一 operation 的 Stop 首次到达时（无论携带 ExpectedRunOpId 或按 ULID 时间戳），
-// 节点必须拒绝调用 Provider.Stop 并返回 STALE_STOP，实例保持 running。
 func TestNodeAgentCrossOpStaleStopRejected(t *testing.T) {
 	f := newFake()
 	a := New(f, "test", quiet)
@@ -573,7 +553,6 @@ func TestNodeAgentCrossOpStaleStopRejected(t *testing.T) {
 	a.SetSender(sink{ch: ch})
 	ctx := context.Background()
 
-	// 1) 通过 ExpectedRunOpId 跨 operation 拒绝旧 Stop。
 	inst1 := "ins_cross_1"
 	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
 		OperationId: "op_new.1", InstanceId: inst1, TenantId: "tnt_1", Image: "img:1",
@@ -597,7 +576,6 @@ func TestNodeAgentCrossOpStaleStopRejected(t *testing.T) {
 	}
 	f.mu.Unlock()
 
-	// 2) 未携带 ExpectedRunOpId 时，按 ULID 时间戳同样拒绝早于最新 Ensure 的跨 operation Stop。
 	inst2 := "ins_cross_2"
 	opOlder := ids.New(ids.Operation)
 	time.Sleep(3 * time.Millisecond)
@@ -649,14 +627,9 @@ func (p *ambiguousStopProvider) Status(ctx context.Context, id string) (docker.S
 	return p.fakeProvider.Status(ctx, id)
 }
 
-// TestNodeAgentStopAmbiguousTimeoutAndStatePersistFailure 覆盖 v30 P1-6：
-//  1. Provider 实际停机后返回 TIMEOUT（甚至紧随的 Status 也失败）且节点重启，重启后的 Reconcile 必须依据变更前持久化的 PendingStopOpID
-//     将真实停机对账升级为 Ok 回执并输出 [stopped_attempt=<op>.<n>] 标签；
-//  2. 状态文件写入失败时，Stop 在调用 Provider 前 fail-closed 拒绝并返回 STOP_NOT_DISPATCHED，不触碰容器。
 func TestNodeAgentStopAmbiguousTimeoutAndStatePersistFailure(t *testing.T) {
 	ctx := context.Background()
 
-	// 1) Provider 停机后返回 TIMEOUT 且 Status 也报错 -> 重启后 Reconcile 仍恢复 Ok 回执与确认标签。
 	base := newFake()
 	inst1 := "ins_ambig_1"
 	base.instances[inst1] = docker.StateRunning
@@ -673,7 +646,6 @@ func TestNodeAgentStopAmbiguousTimeoutAndStatePersistFailure(t *testing.T) {
 	}}})
 	a.Wait()
 
-	// 节点重启，Docker 恢复可读（容器已 stopped），重连对账升级 PendingStopOpID 为 Ok + 标签。
 	ambProv.statusErr = nil
 	aRestarted := New(ambProv, "test", quiet)
 	aRestarted.SetStateDir(stateDir)
@@ -693,7 +665,6 @@ func TestNodeAgentStopAmbiguousTimeoutAndStatePersistFailure(t *testing.T) {
 		t.Fatalf("reconciled replayed result = %+v, want Ok=true for op_ambig.1", replayed)
 	}
 
-	// 2) 状态文件写入失败（stateDir 指向一个普通文件路径，无法创建子文件）：Stop 在变更前 fail-closed，绝不调用 Provider.Stop。
 	blockerFile := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(blockerFile, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
@@ -721,18 +692,9 @@ func TestNodeAgentStopAmbiguousTimeoutAndStatePersistFailure(t *testing.T) {
 	f2.mu.Unlock()
 }
 
-// TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile 覆盖 v31 P1-5、P1-6、P2-2、P2-3、P2-4：
-//  1. P1-5：迟到的旧 Ensure(op1.1) 在 Ensure(op2.1) 之后到达必须返回 ATTEMPT_SUPERSEDED 且不覆写 LastEnsureOpBase，
-//     随后的过期 Stop(expected=op1) 仍被 STALE_STOP 拒绝；被 Stop 淘汰的旧 Ensure 亦无法重启已停容器；
-//     同一操作的撤回/回滚 Stop（Ensure 未送达、容器已停）可正常完成并拦截后续迟到的该操作 Ensure；
-//  2. P1-6：NodeInfo 声明 DurableStopAck=true；
-//  3. P2-2：node-op-state.json 损坏时保留原文件不被覆盖，Stop fail-closed 返回 STOP_NOT_DISPATCHED 且不调用 Provider；
-//  4. P2-3：达到 4096 实例上限时第 4097 个实例 WAL 写入失败必须完整回滚，恢复被淘汰的第 0 号实例记录；
-//  5. P2-4：reconcileStopped 优先检查 PendingStopOpID（.4）而非旧 LastStoppedOpID（.3），重启后正确升级并上报 .4。
 func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) {
 	ctx := context.Background()
 
-	// 1) P1-6: NodeInfo 声明 DurableStopAck=true
 	f := newFake()
 	stateDir := t.TempDir()
 	a := New(f, "test", quiet)
@@ -741,7 +703,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal("upgraded nodeagent NodeInfo must advertise DurableStopAck=true")
 	}
 
-	// 2) P1-5: Ensure(op1.1) -> Ensure(op2.1) -> late Ensure(op1.1) rejected -> stale Stop(expected=op1) rejected
 	ch := make(chan *tunnelv1.AgentMessage, 32)
 	a.SetSender(sink{ch: ch})
 	inst1 := "ins_late_ensure"
@@ -762,7 +723,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(ch) > 0 {
 		<-ch
 	}
-	// 迟到的旧 Ensure(op1.1) 必须被拒绝
 	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
 		OperationId: op1 + ".1", InstanceId: inst1, TenantId: "tnt_1", Image: "img:1",
 	}}})
@@ -774,7 +734,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(ch) > 0 {
 		<-ch
 	}
-	// 随后的过期 Stop(expected=op1) 必须仍被 STALE_STOP 拒绝，容器保持 running
 	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: op3 + ".1", InstanceId: inst1, GraceSeconds: 5, ExpectedRunOpId: op1,
 	}}})
@@ -790,8 +749,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	f.mu.Unlock()
 
-	// 正常 Stop(expected=op2) 停掉容器后，迟到的 Ensure(op2.1) 不可重启容器；
-	// 且随后 op4 的撤回 Stop(op4.2, expected=op4)（Ensure op4.1 从未到达）可成功完成并拦截迟到的 Ensure(op4.1)。
 	for len(ch) > 0 {
 		<-ch
 	}
@@ -835,7 +792,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("delayed Ensure(op4.1) after rollback Stop(op4.2) = %+v, want ATTEMPT_SUPERSEDED", res)
 	}
 
-	// 3) P2-2: 损坏的 node-op-state.json 必须保持原样不被覆盖，且 Stop fail-closed 返回 STOP_NOT_DISPATCHED
 	corruptDir := t.TempDir()
 	corruptPath := filepath.Join(corruptDir, opStateFileName)
 	corruptBytes := []byte("{corrupted-json-wal")
@@ -868,10 +824,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("corrupted WAL file was modified or lost: err=%v content=%q", err, string(afterBytes))
 	}
 
-	// 4) v32 P1-4 + v31 P2-3:
-	//   a) 4096 个存活（未删除）实例满载时，第 4097 个实例必须 fail-closed 拒绝淘汰任何存活实例；
-	//      WAL 重载后第 0 号实例围栏记录完好，携带旧代次的过期 Stop 仍被 STALE_STOP 拒绝且容器保持 running；
-	//   b) 仅当存在已删除（Deleted=true 且无待重放结果）实例时才允许淘汰；淘汰期间若 WAL 持久化失败，必须完整恢复被淘汰的记录。
 	capDir := t.TempDir()
 	fCap := newFake()
 	aCap := New(fCap, "test", quiet)
@@ -901,7 +853,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if err := aCap.ops.begin("ins_cap_4096", "ensure", opNewGen+".1", 1); !errors.Is(err, errOpTrackerCapacityExceeded) {
 		t.Fatalf("4097th insert with 4096 live instances must fail closed with capacity error, got %v", err)
 	}
-	// 重载 WAL 后验证第 0 号存活实例未被淘汰，仍拒绝旧代次 Stop。
 	aCapReload := New(fCap, "test", quiet)
 	aCapReload.SetStateDir(capDir)
 	chCapReload := make(chan *tunnelv1.AgentMessage, 16)
@@ -920,7 +871,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fCap.mu.Unlock()
 
-	// 标记 ins_cap_0000 已删除且结果已投递：WAL 写入失败时淘汰必须完整回滚恢复 ins_cap_0000；WAL 可写时则成功淘汰已删除的 ins_cap_0000。
 	aCapReload.ops.instances["ins_cap_0000"].Deleted = true
 	aCapReload.ops.instances["ins_cap_0000"].PendingResult = nil
 	aCapReload.ops.instances["ins_cap_0000"].PendingStopOpID = ""
@@ -957,8 +907,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal("live ins_cap_0001 must remain tracked after evicting deleted ins_cap_0000")
 	}
 
-	// 5) P2-4: 已确认 .3（LastStoppedOpID=op.3）后再写入待确认 .4（PendingStopOpID=op.4）并重启，
-	// Reconcile 发现容器已停机必须优先升级 .4 并输出 [stopped_attempt=op.4]，绝不被旧 .3 遮蔽。
 	recDir := t.TempDir()
 	fRec := newFake()
 	instRec := "ins_pending_over_last"
@@ -969,7 +917,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		OperationId: "op_seq.3", InstanceId: instRec, GraceSeconds: 5,
 	}}})
 	aRec1.Wait()
-	// 写入更新的 .4 到 PendingStopOpID（模拟 .4 在 Provider 返回 TIMEOUT 或节点崩溃前已落盘 WAL）
 	if err := aRec1.ops.begin(instRec, "stop", "op_seq.4", 0); err != nil {
 		t.Fatalf("persist pending op_seq.4: %v", err)
 	}
@@ -990,8 +937,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("Reconcile replayed result = %+v, want Ok=true for op_seq.4", replayed4)
 	}
 
-	// 6) v32 P1-5: 按顺序创建 A < B < C；节点执行 Ensure A -> Stop C -> 重载 WAL -> 首次收到迟到的 Ensure B，
-	// 必须与更新的 Stop C（LastStoppedOpID / LastOpBase）比对并拒绝为 ATTEMPT_SUPERSEDED，容器保持 stopped。
 	orderDir := t.TempDir()
 	fOrd := newFake()
 	instOrd := "ins_delayed_ensure_after_stop"
@@ -1012,7 +957,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		OperationId: opC + ".1", InstanceId: instOrd, GraceSeconds: 5, ExpectedRunOpId: opA,
 	}}})
 	aOrd1.Wait()
-	// 重载 WAL 后首次投递早于 Stop C 的 Ensure B：绝不可重启容器！
 	aOrd2 := New(fOrd, "test", quiet)
 	aOrd2.SetStateDir(orderDir)
 	chOrd2 := make(chan *tunnelv1.AgentMessage, 16)
@@ -1032,8 +976,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fOrd.mu.Unlock()
 
-	// 7) v32 P2-1: 语法合法但结构损坏的 WAL（含 null 实例记录）必须在加载阶段报错锁存损坏并保留原文件，
-	// 随后 Stop 必须 fail-closed 返回 STOP_NOT_DISPATCHED 且绝不 panic 或停掉容器。
 	nullDir := t.TempDir()
 	nullPath := filepath.Join(nullDir, opStateFileName)
 	nullPayload := []byte(`{"instances":{"ins_null_rec":null},"order":["ins_null_rec"]}`)
@@ -1065,7 +1007,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("structurally corrupt WAL file was modified or lost: err=%v content=%q", err, string(preservedNull))
 	}
 
-	// 8) v33 P2-8: 顶层为 "null" 的 WAL 绝不可被当成空状态，必须锁存损坏并保留原文件，后续 Stop fail-closed。
 	topNullDir := t.TempDir()
 	topNullPath := filepath.Join(topNullDir, opStateFileName)
 	topNullBytes := []byte("null\n")
@@ -1095,8 +1036,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("top-level null WAL was modified or lost: err=%v content=%q", err, string(afterTopNull))
 	}
 
-	// 9) v33 P1-4: 已停止实例带快照在同一节点重建（同一 op ID：Ensure .1 -> Delete .2 -> Ensure .3）：
-	// Delete .2 绝不可把本操作 ID 标为已淘汰，替换容器 Ensure .3 必须成功启动，同时旧 Ensure .1 仍被拒绝。
 	rbDir := t.TempDir()
 	fRB := newFake()
 	aRB := New(fRB, "test", quiet)
@@ -1140,9 +1079,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("stale Ensure .1 after rebuild Ensure .3 = %+v, want ATTEMPT_SUPERSEDED", res)
 	}
 
-	// 10) v33 P1-5: 节点回滚 N-1 后旧版 Agent 执行 Ensure B（未写 WAL，磁盘 WAL 仍停在 A），升级回 v34 后：
-	//   a) 无 RuntimeToken 的替身 Provider：控制面发来合法用户 Stop(expected=B)（B > A）必须成功停机；
-	//   b) 带 RuntimeToken 的 Docker Provider：tokA -> tokB 变化时，淘汰旧代次 A（拒绝 stale Stop(expected=A)）且放行合法 Stop(expected=B)。
 	rollDir := t.TempDir()
 	fRoll := &tokenFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
 	instRoll := "ins_rollback_reupgrade"
@@ -1159,17 +1095,14 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		OperationId: opRollA + ".1", InstanceId: instRoll, TenantId: "tnt_1", Image: "img:1",
 	}}})
 	aRoll1.Wait()
-	// 模拟 N-1 Agent 在节点回滚期间启动了新容器代次 B（不更新磁盘 WAL，仅容器 RuntimeToken 变为 ctr-B）。
 	fRoll.mu.Lock()
 	fRoll.instances[instRoll] = docker.StateRunning
 	fRoll.tokens[instRoll] = "ctr-B@2026-12-06T10:05:00Z"
 	fRoll.mu.Unlock()
-	// 重新启动新版 v34 Agent 加载旧 WAL（记录的仍是 A + ctr-A）：
 	aRoll2 := New(fRoll, "test", quiet)
 	aRoll2.SetStateDir(rollDir)
 	chRoll2 := make(chan *tunnelv1.AgentMessage, 16)
 	aRoll2.SetSender(sink{ch: chRoll2})
-	// 携带旧代次 A 的过期 Stop 必须因 RuntimeToken 变化淘汰 A 而被 STALE_STOP 拒绝！
 	aRoll2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opRollStale + ".1", InstanceId: instRoll, GraceSeconds: 5, ExpectedRunOpId: opRollA,
 	}}})
@@ -1180,7 +1113,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chRoll2) > 0 {
 		<-chRoll2
 	}
-	// 携带真实运行代次 B 的合法用户 Stop 必须成功停掉容器 B！
 	aRoll2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opRollUserStop + ".1", InstanceId: instRoll, GraceSeconds: 5, ExpectedRunOpId: opRollB,
 	}}})
@@ -1195,10 +1127,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fRoll.mu.Unlock()
 
-	// 11) v33 P2-6 + v34 P2-9: 同一毫秒内按 PostgreSQL 事务单调 fence_seq 定序：
-	//   a) Ensure A(seq=1) -> Stop C(seq=3) -> 重载 WAL -> 首次收到迟到 Ensure B(seq=2)（同毫秒）必须被 fence_seq 拒绝；
-	//   b) 跨控制面副本同毫秒构造：后签发的 Stop ULID 字典序小于先签发的 Ensure ULID（later_id_sorts_earlier=true），
-	//      无论携带 fence_seq=2 还是混部降级 fence_seq=0，合法 Stop 均必须成功，绝不被随机熵段误判 STALE_STOP。
 	sameMsDir := t.TempDir()
 	fSameMs := newFake()
 	instSameMs := "ins_same_ms_fence"
@@ -1212,7 +1140,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		return "op_" + strings.ToLower(u.String())
 	}
 	msA := makeSameMsOp(0x10)
-	msB := makeSameMsOp(0x90) // 字典序甚至晚于 msC，但权威 fence_seq=2 < 3！
+	msB := makeSameMsOp(0x90)
 	msC := makeSameMsOp(0x50)
 	aMs1 := New(fSameMs, "test", quiet)
 	aMs1.SetStateDir(sameMsDir)
@@ -1243,7 +1171,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fSameMs.mu.Unlock()
 
-	// b) 跨副本同毫秒：Ensure(opHigh) 后由另一副本签发 opLow < opHigh 的合法 Stop（both fenced & legacy fenceSeq=0）。
 	opHigh := makeSameMsOp(0xee)
 	opLow := makeSameMsOp(0x01)
 	if opLow >= opHigh {
@@ -1285,10 +1212,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		fXR.mu.Unlock()
 	}
 
-	// 12) v33 P2-7 + v34 P2-8: 满载 4096 淘汰已删除实例后（按实例隔离的 deletedTombstones 持久化）：
-	//   a) 重载 WAL 再重放已淘汰删除实例 ins_cap_0000 的原 Ensure，必须命中墓碑并拒绝为 ATTEMPT_SUPERSEDED；
-	//   b) 首次投递一个从未在该节点执行过的无关实例 ins_never_seen（即使其 opOldGen ULID 早于 ins_cap_0000 的 opNewGen），
-	//      绝不可被其他已淘汰实例误伤，必须成功启动！
 	aEvictedReload := New(fCap, "test", quiet)
 	aEvictedReload.SetStateDir(capDir)
 	chEvicted := make(chan *tunnelv1.AgentMessage, 16)
@@ -1309,7 +1232,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("purged instance must NOT be recreated by replayed Ensure, got state=%q", st)
 	}
 	fCap.mu.Unlock()
-	// 腾出 1 个已删除槽位，验证从未见过的无关实例 ins_never_seen 携带更早的 opOldGen ULID 可以正常首次创建！
 	aEvictedReload.ops.instances["ins_cap_0001"].Deleted = true
 	aEvictedReload.ops.instances["ins_cap_0001"].PendingResult = nil
 	aEvictedReload.ops.instances["ins_cap_0001"].PendingStopOpID = ""
@@ -1330,8 +1252,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fCap.mu.Unlock()
 
-	// 13) v34 P1-1: 重建完成后（Ensure .1 -> Delete .2 -> Ensure .3），迟到的 Delete .2 必须被拒绝为 ATTEMPT_SUPERSEDED，
-	// 绝不可调用 Provider.Delete 删除替换容器（同时覆盖带 fence_seq 与混部 fence_seq=0 两条路径）。
 	for _, tc := range []struct {
 		name              string
 		s1, s2, s3, sLate uint64
@@ -1380,8 +1300,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		fLD.mu.Unlock()
 	}
 
-	// 14) v34 P1-4 + P1-3 防御: 受保护的 Stop（RequireDurableStopAck=true）在 Stop 前读取容器身份失败（Status 返回错误）
-	// 或缺失 expected_run_op_id 时，必须 fail-closed 返回 STOP_NOT_DISPATCHED，0 次 Provider.Stop 调用且容器保持 running。
 	fP4 := &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
 	aP4 := New(fP4, "test", quiet)
 	aP4.SetStateDir(t.TempDir())
@@ -1434,14 +1352,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fP4.mu.Unlock()
 
-	// 15) v34 P1-5 + v35 P1-1 + v36 P1-2:
-	//   a) 生产等价路径（实现 EnsureWithID + StopContainer 的 Provider，如 *docker.Provider）：
-	//      Ensure B 直接从 EnsureWithID 获取并持久化不可变容器 ID ctr-B（即使 post-Ensure Status Inspect 报错亦不丢失）：
-	//      - Inspect 持续报错时受保护 Stop fail-closed 返回 STOP_NOT_DISPATCHED，0 次 Stop；
-	//      - 若同名容器已被替换为 ctr-C，Inspect 恢复后受保护 Stop 返回 STALE_STOP，0 次 Stop；
-	//      - 当容器仍为 ctr-B 时，StopContainer 收到精确不可变容器 ID "ctr-B" 并成功停机；
-	//   b) 退化路径（未实现 EnsureWithID 且 post-Ensure Inspect 失败导致 WAL 缺少 B 的容器 ID）：
-	//      即便后续 Inspect 恢复并返回同名替换容器 ctr-C，受保护 Stop 绝不可停止未知实体，必须 fail-closed 返回 STOP_NOT_DISPATCHED，0 次 Stop！
 	fP5 := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aP5 := New(fP5, "test", quiet)
 	aP5.SetStateDir(t.TempDir())
@@ -1456,7 +1366,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		OperationId: opP5A + ".1", InstanceId: instP5, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
 	}}})
 	aP5.Wait()
-	// Ensure B 期间新容器 ID 变为 ctr-B，但 post-Ensure Status Inspect 持续报错：EnsureWithID 仍直接记录了 ctr-B！
 	fP5.mu.Lock()
 	fP5.tokens[instP5] = "ctr-B"
 	fP5.statusErr = errors.New("persistent docker inspect timeout")
@@ -1468,7 +1377,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chP5) > 0 {
 		<-chP5
 	}
-	// Branch (a1): Inspect 持续报错时，受保护 Stop 必须 fail-closed 返回 STOP_NOT_DISPATCHED，0 次 Stop 调用。
 	aP5.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: ids.New(ids.Operation) + ".1", InstanceId: instP5, GraceSeconds: 5,
 		ExpectedRunOpId: opP5B, RequireDurableStopAck: true, FenceSeq: 3,
@@ -1482,7 +1390,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		fP5.mu.Unlock()
 		t.Fatalf("protected Stop with persistent Inspect error must NOT stop container: stopCalls=%d state=%q", fP5.stopCalls, fP5.instances[instP5])
 	}
-	// Branch (a2): Inspect 恢复正常且容器仍为 ctr-B -> StopContainer 收到精确不可变 ID "ctr-B" 并成功停机！
 	fP5.statusErr = nil
 	fP5.mu.Unlock()
 	for len(chP5) > 0 {
@@ -1504,8 +1411,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fP5.mu.Unlock()
 
-	// Branch (b): 未实现 EnsureWithID 的 Provider 在 Ensure B 后 Inspect 失败（WAL 无 B 的容器 ID），
-	// 随后容器被替换为 ctr-C 且 Inspect 恢复返回 ctr-C -> 受保护 Stop(expected=B) 必须 fail-closed 拒收，0 次 Stop！
 	fP5NoID := &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
 	aP5NoID := New(fP5NoID, "test", quiet)
 	aP5NoID.SetStateDir(t.TempDir())
@@ -1519,7 +1424,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aP5NoID.Wait()
 	fP5NoID.mu.Lock()
-	fP5NoID.tokens[instP5NoID] = "ctr-C" // 同名容器已被替换为 C！
+	fP5NoID.tokens[instP5NoID] = "ctr-C"
 	fP5NoID.statusErr = nil
 	fP5NoID.mu.Unlock()
 	for len(chP5NoID) > 0 {
@@ -1540,8 +1445,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fP5NoID.mu.Unlock()
 
-	// 16) v34 P1-6: 首次 Stop(.1) 返回 TIMEOUT 且容器仍在运行，绝不可提前淘汰 LastEnsureOpBase；
-	// 控制面按原运行代次重试 Stop(.2) 必须成功停机，绝不返回 STALE_STOP。
 	fP6 := &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}
 	aP6 := New(fP6, "test", quiet)
 	aP6.SetStateDir(t.TempDir())
@@ -1594,9 +1497,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fP6.mu.Unlock()
 
-	// 17) v35 P1-2 + v36 P2-5: 容器处于 created、paused 或 restarting 非终态时，即便 Provider.List 返回 StateStopped+Detail="created"/"paused"/"restarting"，
-	// Node Agent 的 Reconcile 与对账绝不可升级 PendingStopOpID 或签发 [stopped_attempt] 标签；
-	// 仅当容器真正进入 stopped + exited 时才升级为 Ok:true 并附带标签。
 	for _, transientDetail := range []string{"created", "paused", "restarting"} {
 		fNonTerm := newFake()
 		instNT := "ins_non_terminal_" + transientDetail
@@ -1624,7 +1524,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		if aNT.ops.instances[instNT].PendingStopOpID != "op_nt.1" {
 			t.Fatalf("%s: PendingStopOpID should remain pending, got %q", transientDetail, aNT.ops.instances[instNT].PendingStopOpID)
 		}
-		// 容器真正 exited 后，Reconcile 必须立即升级 PendingStopOpID 为 Ok:true 并附带标签。
 		fNonTerm.list = func(context.Context) ([]docker.Status, error) {
 			return []docker.Status{{InstanceID: instNT, State: docker.StateStopped, Detail: "exited (exit 0)"}}, nil
 		}
@@ -1638,9 +1537,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		}
 	}
 
-	// 18) v35 P2-6: 满载容量边界（0 个存活实例、4096 个已删除记录、65536 个删除墓碑，含无 tombstone_order 的 v35 WAL 重载）：
-	// 节点重启后首次接收全新实例 Ensure 必须成功（FIFO 淘汰最旧墓碑并迁入 1 条已删除记录），同时仍拦截较新墓碑的旧命令重放，
-	// 且若 WAL 写入失败必须完整回滚 tombstone 与 tombstoneOrder。
 	tombDir := t.TempDir()
 	fTomb := newFake()
 	aTomb1 := New(fTomb, "test", quiet)
@@ -1664,7 +1560,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 			LastAttempt: 1,
 		}
 	}
-	// 故意不填充 tombstoneOrder（模拟从 v35 WAL 升级加载），持久化后由新实例重载。
 	if err := aTomb1.ops.persistLocked(); err != nil {
 		t.Fatalf("persist full tombstone boundary WAL: %v", err)
 	}
@@ -1672,7 +1567,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	aTomb2.SetStateDir(tombDir)
 	chTomb2 := make(chan *tunnelv1.AgentMessage, 16)
 	aTomb2.SetSender(sink{ch: chTomb2})
-	// 先验证 WAL 写入失败时的原子回滚（不丢弃最旧墓碑，也不错乱顺序）。
 	tombBlocker := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(tombBlocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1691,7 +1585,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	aTomb2.ops.statePath = origTombPath
 
-	// WAL 正常可写时：空节点（0 存活、4096 已删除、65536 墓碑）接收全新实例 Ensure 必须成功！
 	aTomb2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
 		OperationId: opOldGen + ".1", InstanceId: "ins_brand_new_after_cap", TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
 	}}})
@@ -1709,7 +1602,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("post-eviction tombstone count = (%d, %d), want (%d, %d)",
 			len(aTomb2.ops.deletedTombstones), len(aTomb2.ops.tombstoneOrder), maxDeletedTombstones, maxDeletedTombstones)
 	}
-	// 刚淘汰进墓碑的 ins_del_active_0000 以及较新墓碑 ins_tomb_65535 仍必须拦住旧 Ensure 重放。
 	for len(chTomb2) > 0 {
 		<-chTomb2
 	}
@@ -1721,8 +1613,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("replayed Ensure on newly-evicted deleted instance = %+v, want ATTEMPT_SUPERSEDED", res)
 	}
 
-	// 19) v36 P1-3: 节点重启后，WAL 保留 PendingStopOpID 但目标容器已从 Docker List 中消失（Status 返回 missing）：
-	// Reconcile 必须单独 Inspect 该实例，把明确的 missing 升级为对应尝试的 Ok:true 回执立即重放，并在对账状态上附带 [stopped_attempt] 标签。
 	missDir := t.TempDir()
 	fMiss := newFake()
 	instMiss := "ins_missing_after_pending_stop"
@@ -1731,7 +1621,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if err := aMiss1.ops.begin(instMiss, "stop", "op_miss.1", 5); err != nil {
 		t.Fatalf("persist pending stop for missing container: %v", err)
 	}
-	// 容器已消失（不在 fMiss.instances 中，因此 List 返回空且 Status 返回 StateMissing）。
 	aMiss2 := New(fMiss, "test", quiet)
 	aMiss2.SetStateDir(missDir)
 	chMiss := make(chan *tunnelv1.AgentMessage, 16)
@@ -1751,11 +1640,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("PendingStopOpID must be cleared after missing confirmation, got %q", aMiss2.ops.instances[instMiss].PendingStopOpID)
 	}
 
-	// 20) v36 P2-7 + v37 P2-5: WAL 持久化必须在 Rename 前同步临时文件、在 Rename 后同步父目录；
-	//   a) 瞬态目录同步失败（第 1 次失败，恢复旧 WAL 后第 2 次成功）：旧 WAL 被持久恢复，内存与磁盘均回滚且不锁存损坏，
-	//      受保护 Stop fail-closed 返回 STOP_NOT_DISPATCHED、0 次 Provider.Stop，重启前后均无待确认 Stop；
-	//   b) 持续目录同步失败（提交与恢复的目录同步均失败）：锁存不确定提交（corrupted=true），返回 STATE_PERSIST_ERROR（绝不回报 STOP_NOT_DISPATCHED），
-	//      0 次 Provider.Stop，且恢复 Rename 已移除未派发的 PendingStopOpID，重启后 Reconcile 0 次误确认。
 	syncDir := t.TempDir()
 	fSync := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aSync := New(fSync, "test", quiet)
@@ -1807,7 +1691,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		<-chSync
 	}
 
-	// (20b) 持续目录同步失败：绝不回报 STOP_NOT_DISPATCHED（按不确定提交锁存 corrupted），且重启后无未派发 PendingStopOpID。
 	dirSyncCalls = 0
 	aSync.ops.syncDirFn = func(string) error {
 		dirSyncCalls++
@@ -1852,9 +1735,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("reconcile after persistent dir sync failure must emit 0 replay acks, got %d", len(chSyncR2))
 	}
 
-	// (20c) v38 P2-5: 主 WAL Rename 后目录同步失败且目录变只读导致恢复写同时失败：
-	//       实时节点回报 STATE_PERSIST_ERROR、0 次 Provider.Stop；.tx 回滚备份仍留盘，
-	//       重启时目录仍只读则锁存 corrupted=true（0 次确认），恢复可写后重启自动回滚旧 WAL（0 次确认）。
 	txFailDir := t.TempDir()
 	t.Cleanup(func() { _ = os.Chmod(txFailDir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
 	fTxFail := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
@@ -1876,9 +1756,8 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	aTxFail.ops.syncDirFn = func(dir string) error {
 		txSyncCount++
 		if txSyncCount == 1 {
-			return nil // Phase 1 (.tx 备份同步) 成功
+			return nil
 		}
-		// Phase 2（主 WAL Rename 后）目录同步失败且目录变为只读，令紧随其后的恢复写也失败！
 		_ = os.Chmod(dir, 0o500) //nolint:gosec // 测试注入只读目录故障
 		return errors.New("injected post-rename dir sync EIO with read-only dir")
 	}
@@ -1897,7 +1776,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fTxFail.instances[instTxFail] = docker.StateStopped
 	fTxFail.mu.Unlock()
-	// 重启 #1（目录仍为只读 0500）：发现未提交 .tx 且无法恢复，必须锁存 corrupted=true，Reconcile 0 次误确认。
 	aTxRO := New(fTxFail, "test", quiet)
 	aTxRO.SetStateDir(txFailDir)
 	chTxRO := make(chan *tunnelv1.AgentMessage, 8)
@@ -1913,7 +1791,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if tag, ok := provider.StopAttemptConfirmed(repTxRO.GetInstances()[0].GetDetail()); ok || len(chTxRO) != 0 {
 		t.Fatalf("read-only restart must NOT resurrect undispatched stop: tag=%q acks=%d", tag, len(chTxRO))
 	}
-	// 重启 #2（运维恢复目录写权限 0700）：自动从 .tx 回滚旧 WAL 并清理 .tx，0 次误确认且无 PendingStopOpID。
 	if err := os.Chmod(txFailDir, 0o700); err != nil { //nolint:gosec // 恢复测试临时目录权限
 		t.Fatal(err)
 	}
@@ -1933,9 +1810,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("writable restart after .tx rollback must NOT certify undispatched stop: tag=%q acks=%d", tag, len(chTxRW))
 	}
 
-	// 21) v37 P1-1: 受保护 Docker Stop 在最终派发点必须具备 expected_run_op_id -> 不可变容器 ID 的精确绑定，
-	//     即使 WAL 中曾记录更早代次令牌且 reconcileRuntimeToken 清除了旧令牌（或 expectedRunOpID 晚于旧令牌），
-	//     也绝不可回退到按可变容器名执行的 Provider.Stop（0 次 Stop、0 次 StopContainer）。
 	makeULIDOpAt := func(ms uint64, fill byte) string {
 		var u ulid.ULID
 		_ = u.SetTime(ms)
@@ -1962,7 +1836,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chNoFallback) > 0 {
 		<-chNoFallback
 	}
-	// Sub-case (a): 实机容器仍为 ctr-run-A，但受保护 Stop 声明 expectedRunOpID = opNFRunB（WAL 无 B 的容器 ID 绑定）-> fail-closed 拒收，0 次停机。
 	aNoFallback.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opNFStop1 + ".1", InstanceId: instNF, GraceSeconds: 5,
 		ExpectedRunOpId: opNFRunB, RequireDurableStopAck: true, FenceSeq: 2,
@@ -1974,8 +1847,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chNoFallback) > 0 {
 		<-chNoFallback
 	}
-	// Sub-case (b): 实机容器已被外部/旧版替换为 ctr-run-B -> reconcileRuntimeToken 清除 ctr-run-A -> runtimeTokenFor(inst, B)=="" ->
-	// 最终派发点必须 fail-closed 返回 STOP_NOT_DISPATCHED，绝不回退按容器名 Stop，ctr-run-B 保持运行！
 	fNoFallback.mu.Lock()
 	fNoFallback.tokens[instNF] = "ctr-run-B"
 	fNoFallback.mu.Unlock()
@@ -1995,8 +1866,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fNoFallback.mu.Unlock()
 
-	// 22) v37 P1-2: 明确拒收的 Stop（STALE_STOP / STOP_NOT_DISPATCHED）必须在同一 WAL 写入中持久化拒收结果并撤回匹配的 PendingStopOpID，
-	//     防止后续 Reconcile 观察到 exited 把 STALE_STOP 反转成 Ok=true；同时保留更早一次真正未决的 Stop（如 TIMEOUT）以便后续对账收敛。
 	staleDir := t.TempDir()
 	fStale := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aStale := New(fStale, "test", quiet)
@@ -2014,7 +1883,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chStale) > 0 {
 		<-chStale
 	}
-	// (22a) 单次 StopContainer 返回 ErrStaleStop：必须清除 PendingStopOpID，后续 exited 对账绝不升级为 Ok=true 也不写 stopped_attempt 标签。
 	fStale.mu.Lock()
 	fStale.stopErr = fmt.Errorf("%w: container ctr-stale replaced by ctr-new", provider.ErrStaleStop)
 	fStale.mu.Unlock()
@@ -2032,7 +1900,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if pend := aStale.ops.pendingStopInstanceIDs(); len(pend) != 0 {
 		t.Fatalf("STALE_STOP must retire its matching PendingStopOpID, got %v", pend)
 	}
-	// 容器随后 exited，节点重启后对账绝不能把 STALE_STOP 反转为 Ok=true。
 	fStale.mu.Lock()
 	fStale.instances[instStale] = docker.StateStopped
 	fStale.mu.Unlock()
@@ -2052,7 +1919,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 			t.Fatalf("replayed result after Reconcile = %+v, want Ok=false %s", item.res, provider.CodeStaleStop)
 		}
 	}
-	// (22b) 更早一次真正未决的 Stop（.1 超时）随后紧跟 .2 返回 ErrStopNotDispatched：.2 撤回自身同时保留 .1，容器退出后对账确认 .1。
 	tPrior := newOpTracker()
 	if err := tPrior.begin("ins_prior", "stop", "op_prior.1", 10); err != nil {
 		t.Fatal(err)
@@ -2081,7 +1947,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("reconcileStopped must certify preserved .1, got tag=%q promoted=%+v", tagPrior, promotedPrior)
 	}
 
-	// 23) v37 P1-3: SSH（systemd）实例在节点重启后的停机确认：deactivating 仍为过渡态不得确认，inactive 为终态必须确认并重放 Ok=true。
 	sshDir := t.TempDir()
 	aSSH1 := New(newFake(), "test", quiet)
 	aSSH1.SetStateDir(sshDir)
@@ -2119,7 +1984,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if replayedSSH := next(t, chSSH).GetResult(); replayedSSH == nil || !replayedSSH.GetOk() || replayedSSH.GetOperationId() != "op_ssh_restart.1" {
 		t.Fatalf("systemd inactive Reconcile replayed result = %+v, want Ok=true op_ssh_restart.1", replayedSSH)
 	}
-	// (23b) SSH（systemd）TimeoutStopSec/SIGKILL 或非零退出进入 ActiveState=failed 终态也必须确认停机，而 unknown 不得确认。
 	if err := aSSH2.ops.begin(instSSH, "stop", "op_ssh_failed.1", 2); err != nil {
 		t.Fatal(err)
 	}
@@ -2147,8 +2011,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("systemd failed Reconcile replayed result = %+v, want Ok=true op_ssh_failed.1", replayedSSHFailed)
 	}
 
-	// 24) v37 P2-6: Reconcile 对缺失待确认 Stop 实例的补查必须共享统一截止时间，不得在剩余 4s 时再延长 6s；
-	//     预算耗尽时立即停止扫描，未检查的实例留在 WAL 中交由下一轮对账继续确认。
 	fBudget := &budgetObservingProvider{fakeProvider: newFake(), statusDelay: 0}
 	aBudget := New(fBudget, "test", quiet)
 	for _, id := range []string{"ins_budget_1", "ins_budget_2", "ins_budget_3"} {
@@ -2173,7 +2035,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	fBudget.mu.Unlock()
 
-	// 预算在第一个慢 Status 耗尽时：停止检查剩余缺失实例，保留它们在 WAL 中等待下一轮对账完成。
 	fSlowBudget := &budgetObservingProvider{fakeProvider: newFake(), listDelay: 40 * time.Millisecond, statusDelay: 90 * time.Millisecond}
 	aSlowBudget := New(fSlowBudget, "test", quiet)
 	for _, id := range []string{"ins_slow_1", "ins_slow_2", "ins_slow_3"} {
@@ -2194,7 +2055,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if len(remaining) == 0 {
 		t.Fatal("uninspected pending stop entries must be retained in WAL for next reconcile pass")
 	}
-	// 下一轮充足预算对账将剩余条目全部收敛完成。
 	fSlowBudget.mu.Lock()
 	fSlowBudget.listDelay = 0
 	fSlowBudget.statusDelay = 0
@@ -2204,8 +2064,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("next reconcile pass must drain all retained pending stops, remaining=%v", still)
 	}
 
-	// 25) v38 P1-1: 在途 Stop 执行期间（StopContainer 尚未返回），并发 Reconcile 即使观察到 exited 也绝不能抢先确认 Ok=true 或写 LastStoppedOpID；
-	//     随后 StopContainer 返回 ErrStaleStop 时，仅产生一条 STALE_STOP 结果且 LastStoppedOpID 为空。
 	inFlightStarted := make(chan struct{})
 	inFlightRelease := make(chan struct{})
 	fInFlight := &blockingStopProvider{
@@ -2259,9 +2117,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("LastStoppedOpID after ErrStaleStop = %q, want empty", got)
 	}
 
-	// 26) v38 P1-2: 派发前明确拒收的 Stop（例如瞬态 preflight Status 错误 -> STOP_NOT_DISPATCHED）必须持久缓存到 CompletedStops：
-	//     Status 恢复后重放完全相同的 opID（含 Node Agent 重启后）必须返回缓存的 STOP_NOT_DISPATCHED 且 0 次 Provider.Stop；
-	//     新尝试 .2 则正常执行停机。
 	replayRejDir := t.TempDir()
 	fReplayRej := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aReplayRej := New(fReplayRej, "test", quiet)
@@ -2293,7 +2148,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chReplayRej) > 0 {
 		<-chReplayRej
 	}
-	// Status 恢复后重放完全相同的 .1（同进程 + 重启后新进程）：均必须直接返回缓存的 STOP_NOT_DISPATCHED 且 0 次 Stop。
 	fReplayRej.mu.Lock()
 	fReplayRej.statusErr = nil
 	fReplayRej.mu.Unlock()
@@ -2326,7 +2180,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chReplayRej2) > 0 {
 		<-chReplayRej2
 	}
-	// 全新尝试 .2 正常执行停机。
 	aReplayRej2.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opRRStop + ".2", InstanceId: instRR, GraceSeconds: 5,
 		ExpectedRunOpId: opRREnsure, RequireDurableStopAck: true, FenceSeq: 3,
@@ -2336,7 +2189,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("fresh attempt .2 after rejected .1 = %+v, want Ok=true", res)
 	}
 
-	// 27) v38 P1-3: 替换容器（ctr-new exited）绝不能在 reportOperation 或 Reconcile 中确认原容器（ctr-old）的 TIMEOUT Stop。
 	fRepl := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aRepl := New(fRepl, "test", quiet)
 	chRepl := make(chan *tunnelv1.AgentMessage, 16)
@@ -2355,7 +2207,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fRepl.mu.Lock()
 	fRepl.stopErr = context.DeadlineExceeded
 	fRepl.onStop = func() {
-		// 模拟停机超时期间同名容器已换为 ctr-new 且处于 exited！
 		fRepl.instances[instRepl] = docker.StateStopped
 		fRepl.tokens[instRepl] = "ctr-new"
 	}
@@ -2384,10 +2235,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("Reconcile must NOT confirm original Stop using replacement ctr-new, got tag=%q", tag)
 	}
 
-	// 28) v38 P1-4:
-	//   a) Post-Provider record() 落盘失败时，绝不对外回报 STALE_STOP（改报 STATE_PERSIST_ERROR 并锁存 corrupted=true）；
-	//   b) 加载 d5f8b65e 旧版 WAL（同时存在 pending_stop_op_id 与 STALE_STOP 的 last_result/pending_result）后，
-	//      启动自动归一化撤回 pending_stop_op_id，Reconcile 观察 missing 绝不升级为 Ok=true。
 	postFailDir := t.TempDir()
 	t.Cleanup(func() { _ = os.Chmod(postFailDir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
 	fPostFail := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
@@ -2425,7 +2272,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if !aPostFail.ops.corrupted {
 		t.Fatal("post-Provider record() failure on definitive stop rejection must latch corrupted=true")
 	}
-	// A1 防御：损坏态下 snapshotReplay 与 completedStop 绝不能对外泄漏未落盘的 STALE_STOP，且 markDelivered 绝不能覆写磁盘 WAL。
 	if leak := aPostFail.ops.snapshotReplay(true); len(leak) != 0 {
 		t.Fatalf("corrupted tracker must NOT leak unpersisted STALE_STOP via snapshotReplay, got %+v", leak)
 	}
@@ -2457,7 +2303,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("restarted node with exited replacement ctr-pf-new must NOT certify stale stop: tag=%q acks=%d", tag, len(chPostReload))
 	}
 
-	// (28b) 真实 d5f8b65e 格式旧 WAL：pending_stop_op_id 与 STALE_STOP 并存 -> 启动加载即撤回，Reconcile(missing) 绝不发 Ok=true。
 	legacyDir := t.TempDir()
 	legacyWAL := `{
   "instances": {
@@ -2492,7 +2337,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("Reconcile replay on normalized d5f8b65e WAL = %+v, want Ok=false %s", replayed, provider.CodeStaleStop)
 	}
 
-	// 29) v38 P2-8: Reconcile 轮转游标防饿死：前 3 个缺失待确认实例每次超时耗尽共享预算，第 4 个实例在下一轮优先检查并立即确认 missing。
 	fRR := &starvationFakeProvider{
 		fakeProvider: newFake(),
 		hangIDs:      map[string]bool{"ins_rr_1": true, "ins_rr_2": true, "ins_rr_3": true},
@@ -2506,7 +2350,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	// Pass 1：前 3 个实例各耗时 40ms（在 115ms 扫描预算内耗尽），ins_rr_4 尚未轮到。
 	aRR.reconcileBudget = 115 * time.Millisecond
 	fRR.hangDur = 40 * time.Millisecond
 	_ = aRR.Reconcile(ctx)
@@ -2516,7 +2359,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if c1 == 0 || c2 == 0 || c3 == 0 || c4Before != 0 {
 		t.Fatalf("pass 1 expected first 3 inspected and 4th deferred: counts=(%d,%d,%d,%d)", c1, c2, c3, c4Before)
 	}
-	// Pass 2：相同 115ms 扫描预算（父会话 ctx 未过期），轮转游标必须从 ins_rr_4 起步并立即完成 missing 确认与回执重放！
 	repRR2 := aRR.Reconcile(ctx)
 	fRR.mu.Lock()
 	c4After := fRR.counts["ins_rr_4"]
@@ -2530,14 +2372,10 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if aRR.ops.instances["ins_rr_4"].PendingStopOpID != "" {
 		t.Fatalf("ins_rr_4 PendingStopOpID must be cleared after pass 2, got %q", aRR.ops.instances["ins_rr_4"].PendingStopOpID)
 	}
-	// A5 断言：即使 pass2Ctx 在随后挂起的 ins_rr_1..3 上耗尽，ReplayResults 使用父 ctx 派生预算仍须把 ins_rr_4 的 Ok=true 送达！
 	if replayedRR := next(t, chRR).GetResult(); replayedRR == nil || !replayedRR.GetOk() || replayedRR.GetOperationId() != "op_ins_rr_4.1" {
 		t.Fatalf("pass 2 ReplayResults after exhausted scan budget = %+v, want Ok=true op_ins_rr_4.1", replayedRR)
 	}
 
-	// 30) A2/A3 回归：
-	//   a) 受保护 Stop 预检 Status 失败且 WAL 落盘也失败时，首次与同进程重放均必须报 STATE_PERSIST_ERROR（绝不从内存缓存泄漏未落盘的 STOP_NOT_DISPATCHED）；
-	//   b) 处于可恢复 corrupted=true 状态（只读目录残留 .tx）时，受保护 Stop 必须报 STATE_PERSIST_ERROR 而非 STOP_NOT_DISPATCHED。
 	unpersistedDir := t.TempDir()
 	t.Cleanup(func() { _ = os.Chmod(unpersistedDir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
 	fUnp := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
@@ -2573,7 +2411,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chUnp) > 0 {
 		<-chUnp
 	}
-	// 同进程立即重放同一个 opID：绝不能命中未落盘的内存缓存返回 STOP_NOT_DISPATCHED！
 	aUnp.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opUnpStop + ".1", InstanceId: instUnp, GraceSeconds: 5,
 		ExpectedRunOpId: opUnpEnsure, RequireDurableStopAck: true, FenceSeq: 2,
@@ -2583,7 +2420,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("same-process replay after failed rejection persist = %+v, want STATE_PERSIST_ERROR", res)
 	}
 	_ = os.Chmod(unpersistedDir, 0o700) //nolint:gosec // 恢复测试临时目录权限
-	// (30b) 可恢复 corrupted=true（例如只读 .tx）下受保护 Stop 必须回报 STATE_PERSIST_ERROR。
 	aTxRO.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: makeULIDOpAt(nowMS+20, 0xA2) + ".1", InstanceId: instTxFail, GraceSeconds: 5,
 		ExpectedRunOpId: opTxEnsure, RequireDurableStopAck: true, FenceSeq: 4,
@@ -2593,9 +2429,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("protected Stop while corrupted=true = %+v, want STATE_PERSIST_ERROR", res)
 	}
 
-	// 31) A7 回归：
-	//   a) 已淘汰进 deleted_tombstones 的实例收到受保护 Stop（即便 preflight Status 失败）必须先被墓碑拒收为 STALE_STOP，绝不复活为 Deleted=false 泄露活跃槽位；
-	//   b) 隧道断开期间产生的受保护预检 STOP_NOT_DISPATCHED 写入 PendingResult，重连 ReplayResults 补发给控制面。
 	fTombStop := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aTombStop := New(fTombStop, "test", quiet)
 	chTombStop := make(chan *tunnelv1.AgentMessage, 16)
@@ -2620,7 +2453,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if _, stillTomb := aTombStop.ops.deletedTombstones[instTS]; !stillTomb {
 		t.Fatal("deleted tombstone must remain intact")
 	}
-	// (31b) 断线时预检 STOP_NOT_DISPATCHED 落入 PendingResult，重连后 ReplayResults 补发。
 	fDisc := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aDisc := New(fDisc, "test", quiet)
 	instDisc := "ins_disc_rej"
@@ -2631,7 +2463,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		OperationId: opDiscEnsure + ".1", InstanceId: instDisc, TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
 	}}})
 	aDisc.Wait()
-	aDisc.SetSender(nil) // 模拟隧道断开
+	aDisc.SetSender(nil)
 	fDisc.mu.Lock()
 	fDisc.statusErr = errors.New("inspect transient error")
 	fDisc.mu.Unlock()
@@ -2647,9 +2479,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("replayed disconnected pre-dispatch rejection = %+v, want %s for %s.1", replayed, provider.CodeStopNotDispatched, opDiscStop)
 	}
 
-	// 32) A8 回归：
-	//   a) expectedRunOpID==""（如 N-1 控制面 Stop）在容器由 ctr-A 换为 ctr-B 后，仍应通过预检 reconcileRuntimeToken 识别新容器而非卡死在旧 ctr-A；
-	//   b) 非受保护 Stop（expectedRunOpID=B > A）遇瞬态 Status 失败走容器名停掉 ctr-B 后，不得绑定旧 ctr-A 阻塞 ctr-B 的对账确认。
 	fLegacyStop := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aLegacyStop := New(fLegacyStop, "test", quiet)
 	chLegacyStop := make(chan *tunnelv1.AgentMessage, 16)
@@ -2682,7 +2511,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("N-1 Stop after ctr-A->ctr-B replacement must NOT call StopContainer with stale ctr-A, got %q", fLegacyStop.lastStoppedContainerID)
 	}
 	fLegacyStop.mu.Unlock()
-	// (32b) 非受保护 Stop（expectedRunOpID=B > A）+ 瞬态 Status 失败 + Stop TIMEOUT -> 随后 ctr-B exited 必须正常确认！
 	fUnpB := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aUnpB := New(fUnpB, "test", quiet)
 	chUnpB := make(chan *tunnelv1.AgentMessage, 16)
@@ -2724,8 +2552,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("unprotected Stop for run B must NOT bind stale ctr-old-A; want confirmed tag %s.1, got detail=%q", opUBStop, repUB.GetInstances()[0].GetDetail())
 	}
 
-	// 33) 第三轮 T1-P1-1：阶段 3 采用单字节 WriteAt('1', 0)+f.Sync() 提交（绝不 O_TRUNC 或 Rename 毁坏回滚备份）；
-	//     当阶段 3 失败且后续恢复 syncDir 也失败时，.tx 保留完整 "0\n"+JSON 回滚备份（绝非 0 字节砖块、绝不复活未提交 PendingStopOpID）。
 	txStage3Dir := t.TempDir()
 	fStg3 := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aStg3 := New(fStg3, "test", quiet)
@@ -2746,15 +2572,12 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	stg3Syncs := 0
 	aStg3.ops.syncDirFn = func(string) error {
 		stg3Syncs++
-		// 第 1 次 syncDir（写 .tx "0\n"+JSON）与第 2 次 syncDir（写主 WAL）成功；
-		// 恢复阶段（第 3 次起）syncDir 失败。
 		if stg3Syncs >= 3 {
 			return errors.New("injected restore syncDir EIO")
 		}
 		return nil
 	}
 	aStg3.ops.commitTxFn = func(txPath string) error {
-		// 模拟阶段 3 WriteAt('1', 0) 后 f.Sync() 失败并原地写回 '0'：.tx 完整保留 "0\n"+JSON。
 		f, err := os.OpenFile(txPath, os.O_WRONLY, 0o600) //nolint:gosec // 测试目录
 		if err != nil {
 			return err
@@ -2775,7 +2598,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if !aStg3.ops.isCorrupted() {
 		t.Fatal("stage-3 failure with un-synced restore must latch corrupted=true")
 	}
-	// 同机重启：.tx 保留完整 "0\n"+JSON 回滚备份，recoverUncommittedTx 必须干净恢复至 Ensure 状态且不含未提交的 PendingStopOpID！
 	aStg3Restart := New(fStg3, "test", quiet)
 	aStg3Restart.SetStateDir(txStage3Dir)
 	if aStg3Restart.ops.isCorrupted() {
@@ -2785,8 +2607,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("restarted node resurrected uncommitted PendingStopOpID after stage-3 failure: %v", pend)
 	}
 
-	// 34) 第二轮 T1-P1-2：运行期 corrupted=true 时，checkEnsure / checkDelete / checkStop / hasRuntimeToken / runtimeTokenFor
-	//     一律不得读取未提交脏内存返回 ATTEMPT_SUPERSEDED 或 STALE_STOP。
 	if prev, stale, _, _ := aStg3.ops.checkStop(instStg3, opStg3Stop+".1", opStg3Ensure, 2); prev != nil || stale {
 		t.Fatalf("corrupted tracker checkStop leaked dirty memory: prev=%v stale=%v", prev, stale)
 	}
@@ -2800,21 +2620,17 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal("corrupted tracker must not expose dirty runtime token")
 	}
 
-	// 35) 第二轮 T1-P1-3：
-	//     a) 未送达的 Ensure op_2.1（PendingResult 非空）不得被时间戳更晚的 STALE_STOP op_3.1 覆写；
-	//     b) 已送达的 Ensure op_2.1（PendingResult 为空、LastResult=op_2.1）不得被更旧的 STALE_STOP op_1.1 覆写或抢占 PendingResult。
 	fStaleClob := newFake()
 	aStaleClob := New(fStaleClob, "test", quiet)
 	instSC := "ins_stale_no_clobber"
 	opSC1 := makeULIDOpAt(nowMS, 0xD2)
 	opSC2 := makeULIDOpAt(nowMS+5, 0xD3)
 	opSC3 := makeULIDOpAt(nowMS+10, 0xD4)
-	aStaleClob.SetSender(nil) // 模拟断线使 Ensure opSC2.1 停留在 PendingResult
+	aStaleClob.SetSender(nil)
 	aStaleClob.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
 		OperationId: opSC2 + ".1", InstanceId: instSC, TenantId: "tnt_1", Image: "img:1", FenceSeq: 20,
 	}}})
 	aStaleClob.Wait()
-	// opSC3.1 时间戳晚于 opSC2.1，但期望旧代次 opSC1 -> STALE_STOP，绝不能覆写未送达的 opSC2.1。
 	aStaleClob.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opSC3 + ".1", InstanceId: instSC, GraceSeconds: 5,
 		ExpectedRunOpId: opSC1, RequireDurableStopAck: true, FenceSeq: 21,
@@ -2823,8 +2639,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if got := aStaleClob.ops.snapshotReplay(false); len(got) != 1 || got[0].res.GetOperationId() != opSC2+".1" || !got[0].res.GetOk() {
 		t.Fatalf("STALE_STOP clobbered undelivered Ensure PendingResult: got=%+v, want %s.1 Ok=true", got, opSC2)
 	}
-	// 送达 opSC2.1（清除 PendingResult，保留 LastResult=opSC2.1），再发更旧的 opSC1.1 STALE_STOP（fenceSeq=5 < 20）：
-	// 既不得覆写 LastResult，也不得写入 PendingResult 遮蔽半开重连的 LastResult。
 	aStaleClob.ops.markDelivered(instSC, &tunnelv1.OperationResult{OperationId: opSC2 + ".1", Ok: true})
 	aStaleClob.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opSC1 + ".1", InstanceId: instSC, GraceSeconds: 5,
@@ -2835,7 +2649,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("old STALE_STOP clobbered delivered LastResult: got=%+v, want %s.1 Ok=true", got, opSC2)
 	}
 
-	// 36) 第二轮 T1-P2-4：recordPreDispatchStopRejection 走事务 WAL，Rename 后 syncDir 失败须干净回滚磁盘（绝不出现内存回滚而磁盘残留）。
 	preTxDir := t.TempDir()
 	fPreTx := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aPreTx := New(fPreTx, "test", quiet)
@@ -2859,7 +2672,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	preSyncs := 0
 	aPreTx.ops.syncDirFn = func(string) error {
 		preSyncs++
-		// 第 2 次 syncDir（主 WAL Rename 后）瞬态失败；随后恢复用的 syncDir（第 3、4 次）成功。
 		if preSyncs == 2 {
 			return errors.New("injected post-rename syncDir error")
 		}
@@ -2873,15 +2685,12 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if res := next(t, chPreTx).GetResult(); res == nil || res.GetOk() || res.GetErrorCode() != "STATE_PERSIST_ERROR" {
 		t.Fatalf("pre-dispatch rejection with post-rename syncDir failure = %+v, want STATE_PERSIST_ERROR", res)
 	}
-	// 重启后磁盘上绝不能残留被回滚的 STOP_NOT_DISPATCHED！
 	aPreTxRestart := New(fPreTx, "test", quiet)
 	aPreTxRestart.SetStateDir(preTxDir)
 	if prev := aPreTxRestart.ops.completedStop(instPT, opPTStop+".1"); prev != nil {
 		t.Fatalf("restarted node leaked rolled-back pre-dispatch rejection from disk: %+v", prev)
 	}
 
-	// 37) 第三轮 T1-P1-2：同一 Stop 操作 op_R.1 在节点停机成功但回执丢失/超时后，控制面重试 op_R.2（携带同 expectedRunOpID）
-	//     必须经实机状态复核幂等回报 Ok=true 且保留 LastStoppedToken，绝不被自身淘汰的 LastEnsureOpBase 误拒为 STALE_STOP。
 	fRetrySame := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aRetrySame := New(fRetrySame, "test", quiet)
 	chRetrySame := make(chan *tunnelv1.AgentMessage, 16)
@@ -2908,7 +2717,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chRetrySame) > 0 {
 		<-chRetrySame
 	}
-	// 控制面超时重试同一操作 op_R.2（携带同一个 ExpectedRunOpId=opRSEns）：
 	aRetrySame.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opRSStop + ".2", InstanceId: instRS, GraceSeconds: 5,
 		ExpectedRunOpId: opRSEns, RequireDurableStopAck: false, FenceSeq: 3,
@@ -2921,8 +2729,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("retried same stop must preserve LastStoppedToken=ctr-rs-1, got %q", aRetrySame.ops.instances[instRS].LastStoppedToken)
 	}
 
-	// 38) 第三轮 T1-P1-3：storedResult 记录每条结果的 FenceSeq，防止迟到的旧 STALE_STOP（fence=22 < 25）
-	//     或旧 STOP_NOT_DISPATCHED（fence=22 < 25）覆写已送达或未送达的更新结果（fence=25，尽管 MaxFenceSeq 仍为 20）。
 	fFenceRes := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aFenceRes := New(fFenceRes, "test", quiet)
 	instFR := "ins_result_fence"
@@ -2939,7 +2745,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fFenceRes.mu.Lock()
 	fFenceRes.statusErr = errors.New("inspect transient error")
 	fFenceRes.mu.Unlock()
-	// 更新的 Stop opFRS2.1 (fence=25) 预检失败并送达（LastResult=opFRS2.1@25, PendingResult=nil, MaxFenceSeq=20）。
 	aFenceRes.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opFRS2 + ".1", InstanceId: instFR, GraceSeconds: 5,
 		ExpectedRunOpId: opFRB, RequireDurableStopAck: true, FenceSeq: 25,
@@ -2949,7 +2754,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fFenceRes.mu.Lock()
 	fFenceRes.statusErr = nil
 	fFenceRes.mu.Unlock()
-	// 迟到的旧 Stop opFRS1.1 (fence=22 < 25, expectedRun=opFRA) -> STALE_STOP：绝不能覆写 LastResult(opFRS2.1@25)！
 	aFenceRes.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opFRS1 + ".1", InstanceId: instFR, GraceSeconds: 5,
 		ExpectedRunOpId: opFRA, RequireDurableStopAck: true, FenceSeq: 22,
@@ -2959,7 +2763,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("older STALE_STOP (fence=22) clobbered newer LastResult (fence=25): got=%+v, want %s.1", got, opFRS2)
 	}
 
-	// 39) 第三轮 T1-P2-4：.tx 文件为顶层 JSON "null" 时必须拒收并锁存 corrupted=true，绝不可删除完好的主 WAL。
 	nullTxDir := t.TempDir()
 	aNullTx := New(newFake(), "test", quiet)
 	aNullTx.SetStateDir(nullTxDir)
@@ -2978,12 +2781,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("intact main WAL was deleted on null .tx: %v", err)
 	}
 
-	// 40) 第四轮 N1/N2/N3/N4/N5/N6 回归：
-	//   a) N1: alreadyCompletedSameStop 严格核验 fenceSeq / PendingStopOpID / expectedRunOpID，迟到的同操作重试 op_S.2@22 不得覆写更新 op_New.1@25；
-	//   b) N2: alreadyCompletedSameStop 遇瞬态 Status 错误返回可重试 PROVIDER_ERROR，不落入已淘汰代次的 STALE_STOP/STOP_NOT_DISPATCHED；
-	//   c) N3: recordCompletedSameStop 落盘失败时回滚内存（不泄漏未落盘 op.2 且不破坏 op.1 的 PendingResult）；
-	//   d) N4: 多阶段同操作 Ensure op_M.1(Ok=true) 后 Stop op_M.2 预检失败可替换 LastResult/PendingResult 供重连补发；
-	//   e) N5 & N6: reconcileStopped 保留 FenceSeq；markDelivered 精确匹配 (OperationID, Ok, ErrorCode)，旧 TIMEOUT 发送绝不清除已升级的 Ok=true。
 	r4Dir := t.TempDir()
 	fR4 := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aR4 := New(fR4, "test", quiet)
@@ -3006,7 +2803,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chR4) > 0 {
 		<-chR4
 	}
-	// N1: RequireDurableStopAck=true 但 ExpectedRunOpId="" 绝不能命中 alreadyCompletedSameStop 绕过 STOP_NOT_DISPATCHED！
 	aR4.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opR4Stop + ".2", InstanceId: instR4, GraceSeconds: 5,
 		ExpectedRunOpId: "", RequireDurableStopAck: true, FenceSeq: 21,
@@ -3018,7 +2814,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chR4) > 0 {
 		<-chR4
 	}
-	// N2: 瞬态 Status 失败时，same-stop 重试 op.3 返回可重试错误且不被缓存为 STALE_STOP / STOP_NOT_DISPATCHED。
 	fR4.mu.Lock()
 	fR4.statusErr = errors.New("temporary docker socket hiccup")
 	fR4.mu.Unlock()
@@ -3036,7 +2831,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chR4) > 0 {
 		<-chR4
 	}
-	// N3: recordCompletedSameStop 持久化失败时回滚内存（保留 op.1，不泄漏未落盘 op.4）。
 	fR4.mu.Lock()
 	fR4.statusErr = nil
 	fR4.mu.Unlock()
@@ -3061,7 +2855,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("failed recordCompletedSameStop leaked unpersisted state: lastStopped=%q completed=%v",
 			aR4.ops.instances[instR4].LastStoppedOpID, aR4.ops.completedStop(instR4, opR4Stop+".4"))
 	}
-	// N4: 多阶段同操作 Ensure opM.1(Ok=true) 送达后，同 opBase 的 Stop opM.2 预检拒收必须进入 PendingResult/LastResult 供断线补发。
 	instM := "ins_r4_multiphase"
 	opM := makeULIDOpAt(nowMS+20, 0xF2)
 	fR4.tokens[instM] = "ctr-m"
@@ -3081,7 +2874,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if pr := aR4.ops.instances[instM].PendingResult; pr == nil || pr.OperationID != opM+".2" || pr.ErrorCode != provider.CodeStopNotDispatched {
 		t.Fatalf("multi-phase same-op Stop opM.2 rejection after Ensure opM.1(Ok=true) was dropped from PendingResult: %+v", pr)
 	}
-	// N6: markDelivered 仅在 (OperationID, Ok, ErrorCode) 完全一致时才清除 PendingResult，旧 TIMEOUT 发送绝不清除已升级的 Ok=true。
 	instMD := "ins_r4_mark_delivered"
 	opMD := makeULIDOpAt(nowMS+30, 0xF3)
 	if err := aR4.ops.begin(instMD, "stop", opMD+".1", 40); err != nil {
@@ -3102,10 +2894,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("matching Ok=true markDelivered should clear PendingResult, got %+v", pr)
 	}
 
-	// 41) 第五轮 T1-P1-1 / T1-P1-2 / T1-P2-4 回归：
-	//   a) alreadyCompletedSameStop 检测到容器已更换（ctr-2 != ctr-1）时，非受保护空 expectedRunOpID 重试绝不停掉替换容器，直接报 STALE_STOP；
-	//   b) WAL 已判定过期的受保护 Stop 遇瞬态 Status 错误先被 checkStop 拦下报 STALE_STOP，且绝不覆写未送达的 Ensure PendingResult；
-	//   c) 连续 65 次拒收写满 maxStopsPerInstance(64) 时，活动 LastStoppedOpID 始终钉牢在 CompletedStops 中不被淘汰。
 	fR5 := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
 	aR5 := New(fR5, "test", quiet)
 	chR5 := make(chan *tunnelv1.AgentMessage, 16)
@@ -3126,7 +2914,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for len(chR5) > 0 {
 		<-chR5
 	}
-	// 容器被替换为 ctr-r5-2 并重新运行，迟到同操作重试 opR5Stop.2（ExpectedRunOpId=""）必须报 STALE_STOP 且 0 次新 Stop。
 	fR5.mu.Lock()
 	fR5.instances[instR5] = docker.StateRunning
 	fR5.tokens[instR5] = "ctr-r5-2"
@@ -3146,7 +2933,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R5-1: replaced container was stopped! stopCalls=%d->%d state=%q", stopsBeforeR5, fR5.stopCalls, fR5.instances[instR5])
 	}
 	fR5.mu.Unlock()
-	// R5-2: WAL 已判定过期的受保护 Stop 遇瞬态 Status 错误先报 STALE_STOP，且保留未送达 Ensure PendingResult。
 	instR5B := "ins_r5_checkstop_first"
 	opR5BE1 := makeULIDOpAt(nowMS, 0xF6)
 	opR5BE2 := makeULIDOpAt(nowMS+5, 0xF7)
@@ -3171,7 +2957,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if sr := aR5.ops.completedStop(instR5B, opR5BS+".1"); sr == nil || sr.GetErrorCode() != provider.CodeStaleStop {
 		t.Fatalf("R5-2: WAL-stale protected Stop during Status error = %+v, want STALE_STOP", sr)
 	}
-	// R5-4: 65 次拒收不得淘汰当前活动的 LastStoppedOpID。
 	recR5 := aR5.ops.instances[instR5]
 	for i := 0; i < maxStopsPerInstance+2; i++ {
 		putCompletedStopLocked(recR5, fmt.Sprintf("op_fill_%03d.1", i), storedResult{OperationID: fmt.Sprintf("op_fill_%03d.1", i), Ok: false, ErrorCode: provider.CodeStaleStop})
@@ -3180,9 +2965,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R5-4: putCompletedStopLocked evicted active LastStoppedOpID %s.1", opR5Stop)
 	}
 
-	// 42) 第六轮 R6-1 / R6-2 / R6-3 / R6-4 回归：
-	//   a) R6-2: 替换容器后的同操作重试 op.2 (STALE_STOP) 必须替换 PendingResult / LastResult 中的 op.1 (Ok=true)，
-	//      使断线重连后可重放 op.2 的 STALE_STOP，同时保留 LastStoppedOpID 在 CompletedStops 中钉牢。
 	fR6 := &idAwareFakeProvider{
 		faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{
 			fakeProvider: newFake(),
@@ -3207,13 +2989,12 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aR6.Wait()
 	drainR6(chR6)
-	aR6.SetSender(nil) // op.1 停机成功但断线未送达
+	aR6.SetSender(nil)
 	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opR6AS + ".1", InstanceId: instR6A, GraceSeconds: 5,
 		ExpectedRunOpId: opR6AE, RequireDurableStopAck: true, FenceSeq: 11,
 	}}})
 	aR6.Wait()
-	// 期间 N-1 替换了容器，随后 op.2 重试到达但仍断线
 	fR6.mu.Lock()
 	fR6.instances[instR6A] = docker.StateRunning
 	fR6.tokens[instR6A] = "ctr-r6a-2"
@@ -3230,8 +3011,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R6-2: op.1 must remain pinned in CompletedStops, got ok=%v sr=%+v", ok, sr)
 	}
 
-	//   b) R6-3: N-1 复用原容器 ID 执行 Ensure B 后，首轮 Stop(S.1) 失败时 beginInternal 须同步推进 LastEnsureOpBase=B，
-	//      使重试 Stop(S.2) 与后续 Stop(S2.1) 在零时钟偏差下不被误拒为 STALE_STOP。
 	instR6B := "ins_r6_same_cid_n1"
 	opR6BEA := makeULIDOpAt(nowMS, 0xB1)
 	opR6BEB := makeULIDOpAt(nowMS+5, 0xB2)
@@ -3243,7 +3022,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aR6.Wait()
 	drainR6(chR6)
-	// 模拟 N-1 复用相同容器 ID 执行了 opR6BEB（未写 WAL），S1.1 首次 Stop 遇瞬态错误
 	fR6.mu.Lock()
 	fR6.stopErr = errors.New("transient stop failure")
 	fR6.mu.Unlock()
@@ -3266,11 +3044,9 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	drainR6(chR6)
 
-	//   c) R6-4: 跨副本时钟偏差下（Ensure B 的 ULID 时间戳 <= LastEnsureOpBase A，容器已替换为 ctr-2），
-	//      正常用户 Stop(expectedRun=B) 须经 runMismatchOnly -> Status + reconcileRuntimeToken 成功停机，不被卡死在 STALE_STOP。
 	instR6C := "ins_r6_skewed_n1"
 	opR6CEA := makeULIDOpAt(nowMS+20, 0xC1)
-	opR6CEB := makeULIDOpAt(nowMS+15, 0xC2) // 时钟偏差导致 B 早于 A
+	opR6CEB := makeULIDOpAt(nowMS+15, 0xC2)
 	opR6CS := makeULIDOpAt(nowMS+25, 0xC3)
 	fR6.tokens[instR6C] = "ctr-r6c-1"
 	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
@@ -3278,7 +3054,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aR6.Wait()
 	drainR6(chR6)
-	// N-1 替换容器为 ctr-r6c-2
 	fR6.mu.Lock()
 	fR6.tokens[instR6C] = "ctr-r6c-2"
 	fR6.mu.Unlock()
@@ -3292,7 +3067,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	drainR6(chR6)
 
-	//   d) R6-1: Reconcile() 在 prov.List 期间并发完成的 HandleControl PendingResult 绝不可抢在 ReconcileReport 之前重放。
 	listStarted := make(chan struct{})
 	listRelease := make(chan struct{})
 	fOrdR6 := &blockingListProvider{
@@ -3318,7 +3092,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	aOrdR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
 		OperationId: opOrdEnsure, InstanceId: "ins_r6_order", TenantId: "tnt_1", Image: "img:1", FenceSeq: 1,
 	}}})
-	// 等并发 Ensure 落盘 PendingResult（但被 reconcileMu.RLock 阻塞尚未发送）。
 	deadlineOrd := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadlineOrd) {
 		aOrdR6.ops.mu.Lock()
@@ -3348,9 +3121,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R6-1: expected opOrdEnsure delivered exactly once after ReconcileReport, got %d", seenOpOrd)
 	}
 
-	// 43) 第七轮 R7-P1-1 / R7-P1-2 / R7-P2-2 / R7-P2-3 回归：
-	//   a) R7-P1-1: PendingStopOpID 仍活跃期间，snapshotReplay(true/false) 不得提前重放未核实的 TIMEOUT/PROVIDER_ERROR，
-	//      避免 OnConnected / Reconcile 预算截断 / List 错误写死 PG 一次性 node_result；待 Reconcile 观察到 stopped 后再升级重放 Ok=true。
 	instR7A := "ins_r7_pending_stop_no_poison"
 	opR7AE := makeULIDOpAt(nowMS+40, 0xE1)
 	opR7AS := makeULIDOpAt(nowMS+45, 0xE2)
@@ -3378,13 +3148,11 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.mu.Lock()
 	fR6.onStop = nil
 	fR6.mu.Unlock()
-	// 此时 PendingStopOpID=opR7AS.1 且 PendingResult=TIMEOUT：OnConnected / snapshotReplay(true) 不得重放 TIMEOUT。
 	for _, item := range aR6.ops.snapshotReplay(true) {
 		if item.instanceID == instR7A {
 			t.Fatalf("R7-P1-1: snapshotReplay(true) leaked unconfirmed pending-stop error before Reconcile: %+v", item.res)
 		}
 	}
-	// 容器实际已停止，恢复 Status 与发送通道后，OnConnected 不毒化，Reconcile 升级并重放 Ok=true。
 	fR6.mu.Lock()
 	fR6.stopErr = nil
 	fR6.statusErr = nil
@@ -3411,12 +3179,10 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal("R7-P1-1: Reconcile did not promote and replay Ok=true for stopped container")
 	}
 
-	//   b) R7-P1-2: 先前运行 op_A 已正常 Stop（LastContainerToken 已清空但 LastEnsureOpBase 仍为已淘汰的 op_A）后，
-	//      N-1 在时钟偏差下执行 Ensure(op_B) 启动新容器 ctr-2，随后用户对 op_B 发起 Stop 必须成功而非永久 STALE_STOP。
 	instR7B := "ins_r7_post_stop_skew_n1"
 	opR7BEA := makeULIDOpAt(nowMS+60, 0xE3)
 	opR7BS1 := makeULIDOpAt(nowMS+62, 0xE4)
-	opR7BEB := makeULIDOpAt(nowMS+55, 0xE5) // 时钟偏差导致 B 早于 A 与 S1
+	opR7BEB := makeULIDOpAt(nowMS+55, 0xE5)
 	opR7BS2 := makeULIDOpAt(nowMS+65, 0xE6)
 	fR6.tokens[instR7B] = "ctr-r7b-1"
 	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
@@ -3429,7 +3195,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aR6.Wait()
 	drainR6(chR6)
-	// N-1 在停机后新建容器 ctr-r7b-2（对应 opR7BEB）
 	fR6.mu.Lock()
 	fR6.instances[instR7B] = docker.StateRunning
 	fR6.tokens[instR7B] = "ctr-r7b-2"
@@ -3444,8 +3209,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	drainR6(chR6)
 
-	//   c) R7-P2-2: PendingStopOpID=op.1 仍在途超时后，同操作更高尝试 op.2 预检拒收（STOP_NOT_DISPATCHED）允许写入 PendingResult 供断线重放，
-	//      且当原容器已被替换为 ctr-2 时 reconcileRuntimeToken 同步清除陈旧 PendingStopOpID 使 op.2 STALE_STOP 可重放。
 	instR7C := "ins_r7_pending_higher_attempt"
 	opR7CE := makeULIDOpAt(nowMS+70, 0xE7)
 	opR7CS := makeULIDOpAt(nowMS+75, 0xE8)
@@ -3463,8 +3226,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		ExpectedRunOpId: opR7CE, RequireDurableStopAck: true, FenceSeq: 11,
 	}}})
 	aR6.Wait()
-	drainR6(chR6) // op.1 TIMEOUT 已送达（PendingResult=nil, PendingStopOpID=op.1）
-	// 断线期间 op.2 因容器替换为 ctr-r7c-2 预检拒收 STALE_STOP
+	drainR6(chR6)
 	aR6.SetSender(nil)
 	fR6.mu.Lock()
 	fR6.stopErr = nil
@@ -3480,7 +3242,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R7-P2-2: expected cleared PendingStopOpID and replayable op.2 STALE_STOP, got rec=%+v", rec)
 	}
 
-	//   d) R7-P2-3: reportOperation 传入已过期的 ctx 时仍须经 context.WithoutCancel 正常送出 OperationResult 与 Status。
 	expiredCtx, expiredCancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 	defer expiredCancel()
 	aR6.SetSender(sink{ch: chR6})
@@ -3490,9 +3251,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	drainR6(chR6)
 
-	// 44) 第八轮 R8-1 / R8-2 回归：
-	//   a) R8-1: reportOperation 须先执行 Status+reconcileStopped 及 completedStop 复核再发 OperationResult，
-	//      绝不把已被本次 Status 或并发 Reconcile 升级为 Ok=true 的尝试以过期 TIMEOUT 发往控制面毒化 PG。
 	instR8A := "ins_r8_report_upgrade"
 	opR8AE := makeULIDOpAt(nowMS+80, 0xF1)
 	opR8AS := makeULIDOpAt(nowMS+85, 0xF2)
@@ -3502,8 +3260,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aR6.Wait()
 	drainR6(chR6)
-	// 模拟 Stop 超时且操作内 post-stop Status 失败，但进入 reportOperation 时容器已 stopped：
-	// reportOperation 的 Status+reconcileStopped 须在发送 OperationResult 前将其直接升级为 Ok=true。
 	aR6.SetSender(nil)
 	fR6.mu.Lock()
 	fR6.stopErr = context.DeadlineExceeded
@@ -3530,7 +3286,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R8-1a: reportOperation sent stale TIMEOUT instead of promoted Ok=true: %+v", r)
 	}
 	drainR6(chR6)
-	// 再测 Trace B：Status 此时也失败，但 completedStop 已有 Ok=true，reportOperation 仍不得重发过期 TIMEOUT。
 	fR6.mu.Lock()
 	fR6.statusErr = errors.New("status down")
 	fR6.mu.Unlock()
@@ -3543,11 +3298,9 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.mu.Unlock()
 	drainR6(chR6)
 
-	//   b) R8-2: 首次升级 WAL 为空（LastEnsureOpBase==""）时执行 Stop(expectedRun=op_B) 成功后，
-	//      op_B 必须写入 RetiredEnsureOps，拦住迟到的无围栏 N-1 Ensure(op_B.1)。
 	instR8B := "ins_r8_retire_n1_run"
 	opR8BEB := makeULIDOpAt(nowMS+95, 0xF3)
-	opR8BS := makeULIDOpAt(nowMS+90, 0xF4) // 同毫秒或时钟偏差使 B >= S
+	opR8BS := makeULIDOpAt(nowMS+90, 0xF4)
 	fR6.mu.Lock()
 	fR6.instances[instR8B] = docker.StateRunning
 	fR6.tokens[instR8B] = "ctr-r8b-1"
@@ -3567,9 +3320,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	drainR6(chR6)
 
-	// 45) 第九轮 R9-P1 / R9-P2 回归：
-	//   a) R9-P1: 隧道连通但 reportOperation 内 Status 瞬态失败时，含糊 PendingStopOpID 错误（TIMEOUT）不得发往控制面毒化 PG，
-	//      待恢复后 Reconcile 观察到 stopped 再升级并重放 Ok=true。
 	instR9A := "ins_r9_status_err_withhold"
 	opR9AE := makeULIDOpAt(nowMS+100, 0xF5)
 	opR9AS := makeULIDOpAt(nowMS+105, 0xF6)
@@ -3617,11 +3367,9 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal("R9-P1: Reconcile did not promote and replay Ok=true after daemon recovered")
 	}
 
-	//   b) R9-P2: 同操作回滚 Stop(op_X.2, expectedRun=op_X) 完成后清空 LastEnsureOpBase（且不淘汰 op_X），
-	//      使后续 N-1 时钟偏差 Ensure(op_Y) + 用户 Stop(op_Z.1, expectedRun=op_Y) 成功停机而非永久 STALE_STOP。
 	instR9B := "ins_r9_same_op_rollback"
 	opR9BX := makeULIDOpAt(nowMS+120, 0xF7)
-	opR9BY := makeULIDOpAt(nowMS+115, 0xF8) // 时钟偏差导致 Y < X
+	opR9BY := makeULIDOpAt(nowMS+115, 0xF8)
 	opR9BZ := makeULIDOpAt(nowMS+125, 0xF9)
 	fR6.tokens[instR9B] = "ctr-r9b-1"
 	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
@@ -3634,7 +3382,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aR6.Wait()
 	drainR6(chR6)
-	// N-1 在时钟偏差下执行 Ensure(op_Y) 启动 ctr-r9b-2
 	fR6.mu.Lock()
 	fR6.instances[instR9B] = docker.StateRunning
 	fR6.tokens[instR9B] = "ctr-r9b-2"
@@ -3649,11 +3396,9 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	drainR6(chR6)
 
-	// 46) 第十轮 R10-P2-1 / R10-P2-2 回归：
-	//   a) R10-P2-1 (Trace B): N-1 复用同容器 ID 执行时钟偏差 Ensure(op_Y) 后，携带严格更高 PG fence_seq 的用户 Stop(op_Z) 须放行停机而非永久 STALE_STOP。
 	instR10A := "ins_r10_reuse_cid_skew"
 	opR10AX := makeULIDOpAt(nowMS+140, 0xA3)
-	opR10AY := makeULIDOpAt(nowMS+130, 0xA4) // 时钟偏差 Y < X
+	opR10AY := makeULIDOpAt(nowMS+130, 0xA4)
 	opR10AZ := makeULIDOpAt(nowMS+145, 0xA5)
 	fR6.tokens[instR10A] = "ctr-r10-same"
 	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
@@ -3661,7 +3406,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aR6.Wait()
 	drainR6(chR6)
-	// N-1 停机并复用同一容器 ID ctr-r10-same 重建 opR10AY（未写 WAL）；升级后用户对 opR10AY 发起 Stop(fence=13 > 10)。
 	aR6.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId: opR10AZ + ".1", InstanceId: instR10A, GraceSeconds: 5,
 		ExpectedRunOpId: opR10AY, RequireDurableStopAck: false, FenceSeq: 13,
@@ -3672,8 +3416,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	drainR6(chR6)
 
-	//   b) R10-P2-2: 首次对未知/升级存活实例记录 STOP_NOT_DISPATCHED 时绝不可标记 Deleted=true，
-	//      防止 4096 槽位淘汰无墓碑擦除 CompletedStops[op.1] 与 LastResult。
 	instR10B := "ins_r10_stop_not_dispatched_live"
 	opR10BS := makeULIDOpAt(nowMS+150, 0xA6) + ".1"
 	if err := aR6.ops.recordPreDispatchStopRejection(instR10B, opR10BS, 50, &tunnelv1.OperationResult{
@@ -3685,9 +3427,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R10-P2-2: STOP_NOT_DISPATCHED on upgraded live instance must NOT set Deleted=true, got rec=%+v", rec)
 	}
 
-	// 47) 第十一轮 R11-P1 / R11-P2 回归：
-	//   a) R11-P1: Stop 完成后 PendingStopOpID 清空并转入 LastStoppedOpID，若容器已从 prov.List() 消失（StateMissing），
-	//      后续每轮 Reconcile 仍须通过 confirmedStoppedInstanceIDs 持续补发 [stopped_attempt=<LastStoppedOpID>]。
 	instR11A := "ins_r11_missing_reemit"
 	opR11AE := makeULIDOpAt(nowMS+160, 0xB7)
 	opR11AS := makeULIDOpAt(nowMS+165, 0xB8)
@@ -3703,7 +3442,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}}})
 	aR6.Wait()
 	drainR6(chR6)
-	// 模拟容器已从 Docker List 消失（StateMissing），连续两次 Reconcile 均须持续上报 missing + [stopped_attempt=opR11AS.1]。
 	fR6.mu.Lock()
 	delete(fR6.instances, instR11A)
 	fR6.mu.Unlock()
@@ -3725,8 +3463,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		}
 	}
 
-	//   b) R11-P2: 已有 rec.Deleted=true（例如先 Delete 后经 N-1 Rebuild Ensure 重建）收到 STOP_NOT_DISPATCHED 或 Stop 时，
-	//      必须清除 Deleted=false，防止 4096 淘汰无墓碑擦除 CompletedStops 与 LastResult。
 	instR11B := "ins_r11_preexisting_deleted"
 	opR11BD := makeULIDOpAt(nowMS+170, 0xB9) + ".1"
 	opR11BS := makeULIDOpAt(nowMS+175, 0xBA) + ".1"

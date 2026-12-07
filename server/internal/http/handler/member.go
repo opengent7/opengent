@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ListTenantMembers 返回租户成员目录。
 func (a *API) ListTenantMembers(ctx context.Context, req gen.ListTenantMembersRequestObject) (gen.ListTenantMembersResponseObject, error) {
 	userIDs := deref(req.Params.UserId)
 	if len(userIDs) > 200 {
@@ -28,7 +27,6 @@ func (a *API) ListTenantMembers(ctx context.Context, req gen.ListTenantMembersRe
 	return resp, nil
 }
 
-// InviteTenantMember 邀请成员。
 func (a *API) InviteTenantMember(ctx context.Context, req gen.InviteTenantMemberRequestObject) (gen.InviteTenantMemberResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -48,7 +46,6 @@ func (a *API) InviteTenantMember(ctx context.Context, req gen.InviteTenantMember
 	}, nil
 }
 
-// UpdateTenantMember 修改成员角色或状态。
 func (a *API) UpdateTenantMember(ctx context.Context, req gen.UpdateTenantMemberRequestObject) (gen.UpdateTenantMemberResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -69,7 +66,6 @@ func (a *API) UpdateTenantMember(ctx context.Context, req gen.UpdateTenantMember
 	return gen.UpdateTenantMember200JSONResponse(tenantMemberDTO(*m)), nil
 }
 
-// DisableTenantMember 停用成员。
 func (a *API) DisableTenantMember(ctx context.Context, req gen.DisableTenantMemberRequestObject) (gen.DisableTenantMemberResponseObject, error) {
 	disabled := "disabled"
 	if _, err := a.Members.Update(service.WithDisableAction(ctx), req.User, service.MemberUpdate{Status: &disabled}); err != nil {
@@ -78,7 +74,6 @@ func (a *API) DisableTenantMember(ctx context.Context, req gen.DisableTenantMemb
 	return gen.DisableTenantMember204Response{}, nil
 }
 
-// ListInvitations 返回待接受的邀请。
 func (a *API) ListInvitations(ctx context.Context, _ gen.ListInvitationsRequestObject) (gen.ListInvitationsResponseObject, error) {
 	invs, err := a.Members.ListInvitations(ctx)
 	if err != nil {
@@ -91,7 +86,6 @@ func (a *API) ListInvitations(ctx context.Context, _ gen.ListInvitationsRequestO
 	return resp, nil
 }
 
-// RevokeInvitation 吊销邀请。
 func (a *API) RevokeInvitation(ctx context.Context, req gen.RevokeInvitationRequestObject) (gen.RevokeInvitationResponseObject, error) {
 	if err := a.Members.RevokeInvitation(ctx, req.Invitation); err != nil {
 		return nil, err
@@ -99,7 +93,6 @@ func (a *API) RevokeInvitation(ctx context.Context, req gen.RevokeInvitationRequ
 	return gen.RevokeInvitation204Response{}, nil
 }
 
-// PreviewInvitation 凭令牌查看邀请。
 func (a *API) PreviewInvitation(ctx context.Context, req gen.PreviewInvitationRequestObject) (gen.PreviewInvitationResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -114,7 +107,6 @@ func (a *API) PreviewInvitation(ctx context.Context, req gen.PreviewInvitationRe
 	}, nil
 }
 
-// AcceptInvitation 接受邀请。
 func (a *API) AcceptInvitation(ctx context.Context, req gen.AcceptInvitationRequestObject) (gen.AcceptInvitationResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

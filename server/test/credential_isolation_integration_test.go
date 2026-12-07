@@ -47,7 +47,6 @@ func TestServiceAccountsCannotJoinOtherTenants(t *testing.T) {
 		}, bearer(w.super)), http.StatusNotFound, "NOT_FOUND")
 	}
 
-	// An invitation persisted by an old server must not bypass the type check.
 	token, hash, err := auth.NewOpaqueToken(auth.InvitationTokenPrefix)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +69,6 @@ func TestServiceAccountsCannotJoinOtherTenants(t *testing.T) {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatalf("invitation created a foreign membership: %v", err)
 		}
-		// Reproduce an already-existing foreign membership from an old server.
 		_, err = q.CreateMembership(ctx, sqlc.CreateMembershipParams{TenantID: w.tenantB, UserID: saID, Role: "tenant_admin"})
 		return err
 	}); err != nil {

@@ -21,10 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// TestRealSub2APIManagementSmoke 是 inference 级别管理读取对真实 Sub2API 0.2.16 的冒烟（默认跳过；启动、合规确认与环境变量同
-// TestRealSub2APISmoke）：准备步骤经管理接口建分组、上游账户（测试进程里的假服务）与推理 Key，再经推理 Key 调用一次 Messages 产生用量；之后 connector
-// 只用推理 Key 读 GET /v1/usage（额度 / 用量）与 GET /v1/sub2api/billing（倍率），版本取自公开设置。核对结果的形状、费用口径分列、
-// 版本与锁定版本一致、分组名不在结果中；错误 Key 401 → management_forbidden。
+// 手动冒烟（默认跳过）：验证 inference 管理读取，启动与环境变量同 TestRealSub2APISmoke。
 func TestRealSub2APIManagementSmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_SUB2API_SMOKE_URL")
 	if raw == "" {
@@ -43,7 +40,6 @@ func TestRealSub2APIManagementSmoke(t *testing.T) {
 	key := smokeSetup(ctx, t, raw, upstreamURL, upstreamKey)
 	conn := sub2api.New(connector.Options{})
 	target := modelgateway.ManagementTarget{BaseURL: base, Tier: modelgateway.TierInference, Credential: modelgateway.Credential{Value: key}}
-	// one inference call through Sub2API so that the usage read has something to report
 	b := body(wire.Anthropic, false)
 	meta, _ := meter.ReadRequestMeta(b)
 	if res, err := conn.Call(ctx, modelgateway.CallRequest{

@@ -23,10 +23,8 @@ import (
 
 var _ gateway.ContinuationResolver = (*CredentialService)(nil)
 
-// errInvalidContinuation 表示绑定的取值不合法（编程错误，不写入）。
 var errInvalidContinuation = errors.New("invalid model continuation binding")
 
-// continuationCallerID 是绑定按调用方隔离的标识：实例调用为实例 ID，虚拟 Key 调用为 Key ID；归属不完整时为空。
 func continuationCallerID(c gateway.ContinuationCaller) (string, bool) {
 	if c.TenantID == "" || c.ProjectID == "" || c.UserID == "" {
 		return "", false
@@ -40,8 +38,7 @@ func continuationCallerID(c gateway.ContinuationCaller) (string, bool) {
 	return "", false
 }
 
-// RecordContinuation 实现 gateway.ContinuationResolver（plan §5.2，D-085）：在调用方租户的作用域内登记绑定（只有响应 ID 的哈希）。同一
-// 响应哈希已有绑定时不改写。
+// 仅记录响应 ID 哈希；同一响应哈希已有绑定时不改写。
 func (s *CredentialService) RecordContinuation(ctx context.Context, c gateway.ContinuationCaller, b gateway.ContinuationBinding) error {
 	if _, ok := continuationCallerID(c); !ok || len(b.ResponseHash) != 64 || b.RouteGroupID == "" || b.RevisionID == "" ||
 		b.ProviderID == "" || b.MemberIndex < 0 || b.MemberIndex > math.MaxInt32 || b.CreatedAt.IsZero() || !b.ExpiresAt.After(b.CreatedAt) {
@@ -66,8 +63,7 @@ func (s *CredentialService) RecordContinuation(ctx context.Context, c gateway.Co
 	return nil
 }
 
-// LookupContinuation 实现 gateway.ContinuationResolver：在调用方租户的作用域内按响应哈希读取调用方自己的、在 now 仍有效的绑定；其他
-// 调用方（项目、成员、实例或虚拟 Key 不同）的绑定与过期的绑定都与不存在相同（gateway.ErrContinuationNotFound）。
+// 跨调用方（项目/成员/实例/虚拟 Key 不同）及过期的绑定均按不存在返回 ErrContinuationNotFound。
 func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.ContinuationCaller, responseHash string, now time.Time) (gateway.ContinuationBinding, error) {
 	callerID, ok := continuationCallerID(c)
 	if !ok || len(responseHash) != 64 {
@@ -94,11 +90,7 @@ func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.Co
 	}, nil
 }
 
-// ResolveContinuationRoute 实现 gateway.ContinuationResolver：在 caller 租户的作用域内读取绑定的发布版本（不是当前发布版本），按与
-// ResolveModelRoute 相同的当前状态过滤，只保留绑定的成员与账户。路由组不存在、不是发布状态（停用）、不再允许 caller 的项目，版本不存在，
-// 或成员 / 账户 / 连接 / 目录条目 / 插件已不可用时返回 gateway.ErrContinuationRevoked（撤销优先于旧快照，不回退到其他成员或最新版本）；
-// 请求的模型不是路由组当前的模型 slug 时返回 gateway.ErrContinuationModelMismatch（租户策略 continuation_model_mismatch=ignore 时
-// 忽略模型名，第 191 项）。
+// 按绑定时的旧快照结合实时状态过滤，任何失效即返回 ErrContinuationRevoked（绝不回退其他成员或新版本）。
 func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller gateway.Upstream, model string, b gateway.ContinuationBinding) (gateway.ModelRoute, error) {
 	var out gateway.ModelRoute
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
@@ -116,7 +108,6 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 			return gateway.ErrContinuationRevoked
 		}
 		if g.ModelSlug != model {
-			// 第 191 项：租户策略 continuation_model_mismatch=ignore 时忽略请求中的模型名，照常按绑定继续（只在名字不同时读取策略）
 			policy, err := loadSecurityPolicy(ctx, q, caller.TenantID)
 			if err != nil {
 				return err
@@ -149,8 +140,6 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 	return out, err
 }
 
-// boundMember 从按当前状态过滤后的路由中取出绑定的成员（快照序号与连接都相同），只带绑定的账户（外部连接没有账户）。成员已被过滤掉、
-// 账户已停用或没有凭据时不可用。
 func boundMember(rt gateway.ModelRoute, b gateway.ContinuationBinding) (gateway.ModelRoute, bool) {
 	for i, m := range rt.Members {
 		if i >= len(rt.MemberIndexes) || rt.MemberIndexes[i] != b.MemberIndex || m.ProviderID != b.ProviderID {

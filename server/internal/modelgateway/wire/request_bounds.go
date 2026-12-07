@@ -1,9 +1,5 @@
 // 来源：yetone/magpie internal/gateway/request_bounds.go 与 body_text.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：从 Server 方法改为独立函数，上限由调用方按 config（model_gateway.max_request_bytes /
-// model_gateway.request_read_timeout）传入；错误文案不回显客户端发来的 Content-Encoding 取值与解码器错误。zstd 解码器的
-// 内存上限与上游相同（DefaultBodyLimit，限制窗口大小），解码后的字节数仍受本次上限约束。读取截止时间是套接字的墙钟
-// 截止时间（net.Conn 只接受绝对时间），因此这里仍用 time.Now 而不是 pkg/clock。合入 0791c91c5 的 JSON 非法 UTF-8 /
-// 孤立代理项替换为 U+FFFD。
+// 注：net.Conn 的读截止时间只接受墙钟绝对时间，因此此处直接使用 time.Now 而非 pkg/clock。
 
 package wire
 
@@ -22,28 +18,19 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// Bound a single body and its read time without limiting how long a client
-// may wait for a provider slot or how many streams a gateway may serve.
 const (
-	// DefaultBodyLimit bounds the decoded body when no size limit is supplied.
-	DefaultBodyLimit = 128 << 20
-	// DefaultBodyTimeout bounds idle socket reads when no timeout is supplied.
+	DefaultBodyLimit   = 128 << 20
 	DefaultBodyTimeout = 60 * time.Second
 )
 
-// 读取请求体失败的原因。文案是 OpenGent 自己的，不含请求内容。
 var (
-	// ErrBodyTooLarge 表示请求体或解压后的正文超过上限。
 	ErrBodyTooLarge = errors.New("request body exceeds gateway limit")
-	// ErrBodyTimeout 表示读取请求体时发生超时。
-	ErrBodyTimeout = errors.New("request body read timed out")
-	// ErrBodyEncoding is a Content-Encoding the gateway can't decode.
+	ErrBodyTimeout  = errors.New("request body read timed out")
 	ErrBodyEncoding = errors.New("unsupported Content-Encoding; send the body as identity, gzip or zstd")
-	// ErrBodyRead 隐藏读取或解码失败的底层错误，避免回显请求内容。
+	// 固定哨兵错误，避免回显底层读取/解码错误中的请求内容。
 	ErrBodyRead = errors.New("could not read request body")
 )
 
-// Limits 是单个请求体的上限；零值使用 DefaultBodyLimit 与 DefaultBodyTimeout。
 type Limits struct {
 	Body        int64
 	ReadTimeout time.Duration
@@ -59,15 +46,13 @@ func (l Limits) withDefaults() Limits {
 	return l
 }
 
-// idleBody renews the socket deadline on wire bytes, including reads made by
-// decoder initialization. Decompressed output must not keep a stalled socket alive.
+// Renews socket deadline on wire bytes only so decompressed output cannot keep a stalled socket alive.
 type idleBody struct {
 	io.ReadCloser
 	controller *http.ResponseController
 	idle       time.Duration
 }
 
-// Read renews the idle deadline only when compressed or identity bytes arrive from the client.
 func (b *idleBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if n > 0 {
@@ -78,9 +63,7 @@ func (b *idleBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// decodedBody reads r.Body through its Content-Encoding: Codex sends its
-// bodies zstd, and other clients gzip. The header is dropped once decoded,
-// so nothing after this sees or forwards it.
+// Decodes zstd (Codex) / gzip and strips Content-Encoding so downstream never double-decodes or forwards it.
 func decodedBody(r *http.Request) (io.ReadCloser, error) {
 	rd := io.NopCloser(r.Body)
 	switch enc := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))); enc {
@@ -94,8 +77,7 @@ func decodedBody(r *http.Request) (io.ReadCloser, error) {
 	case "gzip", "x-gzip":
 		g, err := gzip.NewReader(r.Body)
 		if err != nil {
-			// The caller classifies timeouts before replacing decoder details
-			// with a fixed, content-free error.
+			// Caller classifies timeouts before replacing decoder errors with ErrBodyRead.
 			return nil, err
 		}
 		rd = g
@@ -106,9 +88,6 @@ func decodedBody(r *http.Request) (io.ReadCloser, error) {
 	return rd, nil
 }
 
-// ReadRequestBody reads one bounded body, decoded; callers choose their
-// protocol's error envelope (WriteError) for the returned status. The limit
-// holds for the decoded bytes too.
 func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]byte, int, error) {
 	limits = limits.withDefaults()
 	controller := http.NewResponseController(w)
@@ -158,10 +137,7 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 	return textBody(r.Header, body), 0, nil
 }
 
-// textBody replaces invalid UTF-8 bytes and lone UTF-16 surrogate escapes in a
-// JSON request body with U+FFFD so strict upstreams do not reject an entire
-// session over a non-UTF-8 file fragment in a tool result (0791c91c5). Valid
-// bodies are returned untouched without copying.
+// Replaces invalid UTF-8 and lone UTF-16 surrogates with U+FFFD so strict upstreams do not reject tool-result file fragments; valid bodies return without copying.
 func textBody(h http.Header, body []byte) []byte {
 	if !jsonBody(h, body) || !needsText(body) {
 		return body

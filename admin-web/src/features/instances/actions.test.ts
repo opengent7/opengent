@@ -23,7 +23,6 @@ const ACTIONS: InstanceAction[] = [
   "unpin",
 ];
 
-// 与 server/internal/domain/instance.go 的 actionRules 对照（管理员视角）。
 const cases: [InstanceState, InstanceAction[]][] = [
   [
     "running",

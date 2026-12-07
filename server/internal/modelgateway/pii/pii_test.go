@@ -15,8 +15,6 @@ func TestPIIMaskAndRestoreRules(t *testing.T) {
 	s1 := reg.NewSession("tnt_a")
 	defer s1.Clear()
 
-	// Valid CN ID (checksum valid: 11010519491231002X), valid Luhn Visa (4532015112830366),
-	// valid CN phone (13812345678), valid SSN (123-45-6789), email, API secret.
 	input := "Email alice@corp.example, phone 13812345678, id 11010519491231002X, ssn 123-45-6789, card 4532-0151-1283-0366, key sk-1234567890abcdefghij1234"
 	masked, changed := MaskText(input, s1)
 	if !changed {
@@ -31,7 +29,6 @@ func TestPIIMaskAndRestoreRules(t *testing.T) {
 		t.Fatalf("round-trip mismatch:\n got: %s\nwant: %s", got, input)
 	}
 
-	// Same tenant, second turn gets IDENTICAL placeholders (prompt cache prefix stability).
 	s2 := reg.NewSession("tnt_a")
 	defer s2.Clear()
 	masked2, _ := MaskText(input, s2)
@@ -39,7 +36,6 @@ func TestPIIMaskAndRestoreRules(t *testing.T) {
 		t.Fatalf("same tenant must produce stable placeholders:\n turn1: %s\n turn2: %s", masked, masked2)
 	}
 
-	// Different tenant gets DIFFERENT placeholders (tenant isolation).
 	sOther := reg.NewSession("tnt_b")
 	defer sOther.Clear()
 	maskedOther, _ := MaskText(input, sOther)
@@ -47,7 +43,6 @@ func TestPIIMaskAndRestoreRules(t *testing.T) {
 		t.Fatalf("different tenants must not share HMAC placeholders")
 	}
 
-	// Invalid checksums (fake CN ID / fake Luhn / invalid SSN) must NOT false-positive.
 	safe := "timestamp 1700000000123, bad card 4532-0151-1283-0367, bad id 110105194912310021, bad ssn 000-12-3456"
 	if out, c := MaskText(safe, s1); c || out != safe {
 		t.Fatalf("false positive on invalid checksums: %q", out)
@@ -107,7 +102,6 @@ func TestResponseWriterRestoresSplitSSEPlaceholder(t *testing.T) {
 		placeholder = k
 	}
 
-	// Split placeholder across 5 separate Anthropic text_delta SSE events!
 	parts := []string{
 		"Hello ",
 		placeholder[:5],
@@ -181,7 +175,6 @@ func TestMaskRequestBodyFoldedKeys(t *testing.T) {
 }
 
 func TestMaskRequestBodyConflictingTypeAliasesDeterministic(t *testing.T) {
-	// Regression (R3 P1-2): mixing "type":"text" with "TYPE":"thinking" must NEVER probabilistically bypass PII masking.
 	reg := NewRegistry(4)
 	anthropicPayload := `{"model":"claude-5","messages":[{"role":"user","content":[{"type":"text","TYPE":"thinking","Type":"thinking","text":"secret sk-1234567890abcdefghij1234 alice@corp.example"}]}]}`
 	responsesPayload := `{"model":"gpt-5","input":[{"type":"function_call","TYPE":"reasoning","Type":"message","arguments":"{\"email\":\"alice@corp.example\"}"},{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"reply to alice@corp.example"}]}]}`

@@ -46,14 +46,9 @@ type InstancesTableProps = {
   tenant: string;
   filters: InstanceFilters;
   onFiltersChange: (f: InstanceFilters) => void;
-  /** 固定在某个项目内（项目详情的实例标签页），不显示项目筛选与项目列。 */
   fixedProject?: string;
 };
 
-/**
- * 实例列表（需求文档 §10.2.3）：按项目、状态、所有者、机器筛选与名称搜索（服务端），批量休眠 / 停止 / 删除。
- * 筛选状态由页面同步到 URL。
- */
 export function InstancesTable({
   tenant,
   filters,

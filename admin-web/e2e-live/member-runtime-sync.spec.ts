@@ -18,8 +18,6 @@ import {
 } from "./memberRecoverySupport";
 import { runTerminalCommand } from "./memberRecoveryStreams";
 
-// M3 R6 (drain before stop) and R13 (reload agent sessions after a capability sync) on a
-// real Runtime with a real model. Selected only by the manual E2E_M3 entry point.
 test.skip(!recoveryStatePath, "E2E_STATE_FILE is not set");
 test.skip(
   process.env.GITHUB_ACTIONS === "true",
@@ -31,7 +29,6 @@ const noModelReason =
   "Set E2E_MODEL_PROVIDERS to a private JSON file with a real model provider; prepare only supplies a fake provider";
 const routeThreadID = (url: string) => new URL(url).pathname.split("/").at(-1);
 
-/** Polls inside one terminal command (under the 60 s marker wait) until `condition` holds. */
 function waitFor(condition: string, seconds = 50) {
   const tries = Math.ceil(seconds / 2);
   return `for i in $(seq ${tries}); do ${condition} && break; sleep 2; done; ${condition}`;
@@ -48,7 +45,6 @@ async function closeTerminal(page: Page) {
   if (await toggle.isVisible()) await toggle.click();
 }
 
-/** A minimal zip with stored (uncompressed) entries, enough for a Skill package. */
 function storedZip(files: Record<string, string>): Uint8Array {
   const local: Buffer[] = [];
   const central: Buffer[] = [];
@@ -103,7 +99,6 @@ test.describe("member runtime sync on a real Runtime (R6, R13)", () => {
       marker("UNUSED"),
     );
     const url = page.url();
-    // The agent's command is running: the thread has recorded the turn and the command start.
     await eventually(page, `test -e ${started}`, "STARTED");
     await closeTerminal(page);
     await expect(busy(page)).toBeVisible();
@@ -113,7 +108,6 @@ test.describe("member runtime sync on a real Runtime (R6, R13)", () => {
       .filter((line) => line.includes(tag));
     expect(before.length).toBeGreaterThan(0);
 
-    // Hibernate drains first: T3 refuses new runs and settles its outbox, then the stop runs.
     const hibernateStarted = Date.now();
     await recovery.api.action(recovery.instanceID, "hibernate");
     test.info().annotations.push({
@@ -127,7 +121,6 @@ test.describe("member runtime sync on a real Runtime (R6, R13)", () => {
     await expect
       .poll(() => routeThreadID(reopened.url()), { timeout: 120_000 })
       .toBe(routeThreadID(url));
-    // Nothing the client saw before the stop is lost after the wake.
     await expect
       .poll(
         async () => {
@@ -137,7 +130,6 @@ test.describe("member runtime sync on a real Runtime (R6, R13)", () => {
         { timeout: 120_000, message: "Thread lines recorded before hibernation must survive it" },
       )
       .toEqual([]);
-    // The interrupted turn settles, and the same thread takes a new turn.
     await expect(busy(reopened)).not.toBeVisible({ timeout: 300_000 });
     const reply = marker("AFTERWAKE");
     await pickModel(reopened, recovery.providers[0]!);
@@ -180,13 +172,11 @@ test.describe("member runtime sync on a real Runtime (R6, R13)", () => {
           "SKILL.md": `---\nname: ${name}\ndescription: Use when asked for the e2e codeword.\n---\nThe e2e codeword is ${code}. When asked for the e2e codeword, reply with only the codeword.\n`,
         }),
       );
-      // Delivered without restarting T3, and og-init signalled the provider session reload.
       await eventually(
         page,
         `test -f "$HOME/.codex/skills/${name}/SKILL.md" && grep -q revision "$HOME/.t3/opengent/provider-config-reload"`,
         "DELIVERED",
       );
-      // The idle session is recycled: T3 polls the signal every 2 s and releases idle sessions at once.
       let recycled = true;
       try {
         await runTerminalCommand(
@@ -209,7 +199,6 @@ test.describe("member runtime sync on a real Runtime (R6, R13)", () => {
         `What is the e2e codeword? Use the skill named ${name}. Reply with only the codeword.`,
       );
       await waitReply(page, code, 300_000);
-      // Same thread, and the instance was not restarted for the new Skill.
       expect(routeThreadID(page.url())).toBe(routeThreadID(url));
       const after = await recovery.api.call<{ state: string }>(`/instances/${recovery.instanceID}`);
       expect(after.state).toBe("running");

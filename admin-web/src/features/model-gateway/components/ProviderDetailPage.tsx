@@ -45,7 +45,6 @@ type ProviderDetailPageProps = {
   onTabChange: (tab: ProviderTab) => void;
 };
 
-/** 供应商配置 / 外部连接详情：连接信息、账户与模型目录。 */
 export function ProviderDetailPage(props: ProviderDetailPageProps) {
   const { t } = useTranslation("nav");
   return (
@@ -88,7 +87,6 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   if (query.isError) return <ErrorAlert error={query.error} />;
   const p = query.data;
   const external = p.provider_kind === "external_connector";
-  // "外部账号"与"对账"只对外部连接有意义：自有供应商配置回到账户。
   const tabs = PROVIDER_TABS.filter(
     (x) => external || (x !== "externalAccounts" && x !== "reconciliation"),
   );

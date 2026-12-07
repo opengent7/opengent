@@ -1,9 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import type { components } from "@opengent/sdk";
 
-/**
- * 模拟平台 API（只覆盖壳层用到的接口），让壳层与权限的 Playwright 用例不依赖后端。与后端联调的流程用例在 E1 中运行。
- */
 export type Persona = "superAdmin" | "tenantAdmin" | "projectAdmin" | "auditor" | "member";
 
 const acme = { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" as const };
@@ -172,7 +169,6 @@ export function makeNode(id: string, over: Partial<NodeRow> = {}): NodeRow {
   };
 }
 
-/** 各操作完成后的状态（模拟控制器）。 */
 const ACTION_RESULT: Record<string, string> = {
   start: "running",
   stop: "stopped",
@@ -201,7 +197,6 @@ export type MockState = {
     components["schemas"]["UsageReport"]["group_by"],
     components["schemas"]["UsageReportRow"][]
   >;
-  /** 覆盖资源用量报表的每页行数（界面固定请求 50），用于在少量数据上验证游标分页。 */
   usagePageSize?: number;
   breakGlassGrants: components["schemas"]["BreakGlassGrant"][];
   securityPolicy: components["schemas"]["TenantSecurityPolicy"];
@@ -231,16 +226,12 @@ export type MockState = {
   rules: Record<string, unknown>[];
   presets: { key: string; enabled: boolean; domains: string[] }[];
   requests: Record<string, unknown>[];
-  /** 写操作的请求体（按 "METHOD path" 记录），供用例断言。 */
   writes: { key: string; body: unknown }[];
   targets: TargetRow[];
   nodes: Record<string, NodeRow[]>;
   instances: InstanceRow[];
-  /** 目标 ID → K8s API 直连凭据摘要。 */
   k8sCredentials: Record<string, { check: Record<string, unknown> } & Record<string, unknown>>;
-  /** 实例 ID → 快照（最新的在前）。 */
   snapshots: Record<string, Record<string, unknown>[]>;
-  /** 生成注册令牌后，节点在第几次查询节点列表时出现（模拟主机执行安装命令）。 */
   registerAfterPolls: number;
   projects: ProjectRow[];
   members: TenantMemberRow[];
@@ -260,7 +251,6 @@ export type MockState = {
   preferenceUpdates: unknown[];
   userTimezone?: string;
   notifications: { id: string; title: string; body: string; read: boolean }[];
-  /** 平台区（超级管理员）。 */
   tenants: Record<string, unknown>[];
   plans: Record<string, unknown>[];
   signupMode: "disabled" | "open" | "approval";
@@ -279,12 +269,9 @@ export type MockState = {
     update_url: string;
   }[];
   agentVersions: Record<string, unknown>[];
-  // 公网中继的平台开关与证书续期申请（确认事项 34/53、49）。
   relaySettings: components["schemas"]["RelaySettings"];
-  /** 模型网关的平台设置（D-084 第 148、150、152、155 项）。 */
   modelGatewaySettings: components["schemas"]["ModelGatewaySettings"];
   relayRenewals: components["schemas"]["RelayCertRenewal"][];
-  // 平台提供的沙箱驱动（D-084，第 119 / 126 项）。
   sandboxDriverSettings: components["schemas"]["SandboxDriverSettings"];
 };
 
@@ -302,7 +289,6 @@ function error(route: Route, status: number, code: string) {
   return json(route, status, { error: { code, message: code, request_id: "req_test" } });
 }
 
-/** 沙箱目标与驱动的能力（M7-1）：现有驱动休眠为暂停，没有单实例上限。 */
 function sandboxCapabilities(persistence: "disk" | "pause") {
   return {
     persistence,
@@ -387,7 +373,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       target: [],
       instance_class: [],
       target_scope: [],
-      // 按自定义镜像分组（D-084 第 90 项）：只有两项镜像指标
       custom_image: [
         {
           key: "cim_web",
@@ -962,7 +947,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       state.writes.push({ key, body: b });
       return b;
     };
-    // Only create responses contain a credential; lists retain metadata alone.
     if (key === "GET /me/api-tokens") return json(route, 200, { items: state.personalTokens });
     if (key === "POST /me/api-tokens") {
       const request = body() as components["schemas"]["CreateApiTokenRequest"];
@@ -1056,7 +1040,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         return route.fulfill({ status: 204 });
       }
     }
-    // Skill、MCP 与插件。
     if (key === "GET /skills") return json(route, 200, { items: state.skills });
     if (key === "POST /skills") {
       const b = body();
@@ -1373,7 +1356,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           ].join("\r\n"),
         });
       }
-      // 与服务端一致：报表游标分页，合计按全量计算；page_token 在模拟中是 `off_<行偏移>`。
       const size = state.usagePageSize ?? Number(url.searchParams.get("page_size") ?? 50);
       const offset = Number(url.searchParams.get("page_token")?.replace("off_", "") ?? 0);
       const next = offset + size < items.length ? `off_${offset + size}` : undefined;
@@ -1387,7 +1369,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         ...(next ? { next_page_token: next } : {}),
       });
     }
-    // 概览、审计、租户设置、Agent 目录。
     if (key === "GET /usage/daily") {
       const days = Number(url.searchParams.get("days") ?? 7);
       const items = Array.from({ length: days }, (_, i) => {
@@ -1666,7 +1647,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       state.requests.push(r);
       return json(route, 201, r);
     }
-    // 配置。
     if (key === "GET /instance-classes") return json(route, 200, { items: state.classes });
     if (key === "POST /instance-classes") {
       const b = body();
@@ -1683,7 +1663,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     }
     const cls = /^(PUT|DELETE) \/instance-classes\/([^/:]+)$/.exec(key);
     if (cls) {
-      // 接口按规格 ID 寻址（#343）。
       const c = state.classes.find((x) => x.id === cls[2]);
       if (!c) return error(route, 404, "NOT_FOUND");
       if (cls[1] === "DELETE") {
@@ -1912,7 +1891,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       ].filter((b) => !host || b.host.includes(host));
       return json(route, 200, { items });
     }
-    // 机器与节点。
     if (key === "GET /targets") {
       const project = url.searchParams.get("project_id");
       const items = project
@@ -1942,7 +1920,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         relay_selectable: true,
       });
     }
-    // 沙箱平台凭据（M2 U5）：Key "good-key" 通过校验；当前 Key 健康时失败的新 Key 不替换。
     const sbCred = /^(GET|PUT|POST) \/targets\/([^/:]+)\/sandbox-credential(:verify)?$/.exec(key);
     if (sbCred) {
       const [, method, id, verify] = sbCred;
@@ -1976,7 +1953,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       sb.key_last4 = body.api_key.slice(-4);
       sb.check = check;
       x.status = ok ? "ready" : "not_ready";
-      // E2B：校验通过后预先构建默认版本与默认规格的模板（M2 U7）。
       if (ok && sb.driver === "e2b") {
         sb.templates = [
           {
@@ -2006,7 +1982,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         return stored ? json(route, 200, stored) : error(route, 404, "NOT_FOUND");
       if (method === "POST" && verify) {
         if (!stored) return error(route, 404, "NOT_FOUND");
-        // 补齐权限后凭据健康，但 RBAC 清单早于 og-registry 权限：只有告警（第 86 项）。
         stored.check = {
           ...stored.check,
           ok: true,
@@ -2041,7 +2016,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         },
         updated_at: now,
       };
-      // 在线轮换：当前凭据健康时，未通过校验的新凭据不替换（错误详情带新凭据的校验结果）。
       if (stored?.check.ok === true)
         return json(route, 400, {
           error: {
@@ -2108,7 +2082,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       state.nodes[x.id] = [];
       return json(route, 201, x);
     }
-    // 原生出站策略预览（M7-6）：e2b 目标支持，固定的翻译结果与损失。
     const egressTr = /^GET \/targets\/([^/:]+)\/egress-translation$/.exec(key);
     if (egressTr) {
       const x = state.targets.find((t) => t.id === egressTr[1]);
@@ -2135,7 +2108,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       const x = state.targets.find((t) => t.id === tgt[2]);
       if (!x) return error(route, 404, "NOT_FOUND");
       if (tgt[1] === "PATCH") {
-        // platform_entry 与 egress_mode（M7-6）属于沙箱配置（D-080）。
         const {
           platform_entry,
           platform_entry_migration,
@@ -2144,7 +2116,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           sandbox_settings,
           ...rest
         } = req.postDataJSON() as Record<string, unknown>;
-        // 目标设置（D-083）：省略的项不变。
         if (sandbox_settings !== undefined) {
           state.writes.push({ key, body: { sandbox_settings } });
           if (x.sandbox) {
@@ -2277,7 +2248,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       if (nodeOp[4] === "drain") Object.assign(n, { cordoned: true, draining: true });
       return json(route, 200, n);
     }
-    // 实例与操作。
     const createGrant = /^POST \/instances\/([^/:]+)\/break-glass-grants$/.exec(key);
     const grantRoute =
       /^(GET|POST) \/break-glass-grants(?:\/([^/:]+)(?::(approve|deny|revoke|connect))?)?$/.exec(
@@ -2382,7 +2352,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             i.pending_image?.custom_image_id === q.get("custom_image_id")) &&
           (!q.get("q") || i.name.toLowerCase().includes(q.get("q")!.toLowerCase())),
       );
-      // 与服务端一致：游标分页（模拟中 page_token 是 `off_<行偏移>`，未指定 page_size 时一次返回全部）。
       const size = Number(q.get("page_size") ?? items.length);
       const offset = Number(q.get("page_token")?.replace("off_", "") ?? 0);
       const next = size > 0 && offset + size < items.length ? `off_${offset + size}` : undefined;
@@ -2605,7 +2574,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
   return state;
 }
 
-/** 平台区接口：返回响应，不处理时返回 undefined。 */
 function platformRoute(
   key: string,
   url: URL,
@@ -2736,7 +2704,6 @@ function platformRoute(
       return invalidState();
     const rollout = {
       ...b,
-      // 与服务端相同：省略时为 100 / 20，非 canary 策略的比例固定为 100。
       canary_percent: b.strategy === "canary" ? (b.canary_percent ?? 100) : 100,
       failure_threshold_percent: b.failure_threshold_percent ?? 20,
       id: `rrl_${state.rollouts.length + 1}`,

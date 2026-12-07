@@ -61,7 +61,7 @@ func serve(h http.Handler, method, target string, mutate func(*http.Request)) *h
 func TestAPIProxy(t *testing.T) {
 	h, logs := newGateway(t, nil)
 	rec := serve(h, http.MethodGet, "https://opengent.test/api/v1/projects?page_size=5", func(r *http.Request) {
-		r.Header.Set("X-Forwarded-For", "10.0.0.1") // 客户端伪造的转发头被丢弃
+		r.Header.Set("X-Forwarded-For", "10.0.0.1")
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d", rec.Code)
@@ -186,7 +186,6 @@ func TestStaticWebRoot(t *testing.T) {
 	if rec := serve(h, http.MethodGet, "/app.js", nil); rec.Code != http.StatusOK || rec.Body.String() != "console.log(1)" {
 		t.Fatalf("asset: %d %q", rec.Code, rec.Body.String())
 	}
-	// 单页应用的前端路由回退到 index.html。
 	if rec := serve(h, http.MethodGet, "/projects/prj_1", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "app") {
 		t.Fatalf("spa fallback: %d %q", rec.Code, rec.Body.String())
 	}
@@ -200,7 +199,6 @@ func TestAdminWeb(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "assets", "index-abc123.js"), []byte("app()"), 0o600)
 	h, _ := newGateway(t, func(o *Options) { o.AdminRoot = dir })
 
-	// 用户 Web 上线前，首页跳转到 Admin Web；/admin 补上斜杠。
 	if rec := serve(h, http.MethodGet, "/", nil); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/admin/" {
 		t.Fatalf("/: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -228,14 +226,12 @@ func TestAdminWeb(t *testing.T) {
 			t.Errorf("%s: got %d", p, rec.Code)
 		}
 	}
-	// 含 .. 的路径由 ServeMux 规范化后重定向，不会读到目录之外的文件。
 	if rec := serve(h, http.MethodGet, "/admin/../etc/passwd", nil); rec.Code == http.StatusOK {
 		t.Fatalf("path traversal served: %q", rec.Body.String())
 	}
 	if rec := serve(h, http.MethodPost, "/admin/", nil); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST: %d", rec.Code)
 	}
-	// API 仍转发到控制面。
 	if rec := serve(h, http.MethodGet, "/api/v1/x", nil); rec.Code != http.StatusOK {
 		t.Fatalf("api: %d", rec.Code)
 	}
@@ -249,7 +245,6 @@ func TestEnvDomainRouting(t *testing.T) {
 	if rec.Code != http.StatusTeapot || hit != "ins_01abc.env.opengent.test" {
 		t.Fatalf("instance host must go to the instance proxy: %d %q", rec.Code, hit)
 	}
-	// 实例域名上的 /api/v1 不转发到控制面。
 	if rec := serve(h, http.MethodGet, "https://ins_01abc.env.opengent.test:443/api/v1/projects", nil); rec.Code != http.StatusTeapot {
 		t.Fatalf("instance host must not reach the control plane: %d", rec.Code)
 	}
@@ -310,7 +305,6 @@ func TestAPICORS(t *testing.T) {
 		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "X-OpenGent-Tenant") {
 		t.Fatalf("preflight: %d %v", rec.Code, rec.Header())
 	}
-	// 只放行 Bearer：跨域请求不允许携带平台 Cookie。
 	if rec.Header().Get("Access-Control-Allow-Credentials") != "" {
 		t.Fatalf("credentials must not be allowed: %v", rec.Header())
 	}
@@ -359,11 +353,9 @@ func TestUserWeb(t *testing.T) {
 			t.Errorf("CSP lacks %q: %s", want, csp)
 		}
 	}
-	// 只放行首屏内联脚本的哈希，不放行任意内联脚本。
 	if strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
 		t.Fatalf("inline scripts must be allowed by hash only: %s", csp)
 	}
-	// 单页应用的深链接回退到 index.html；平台 API 与 Admin Web 保持严格 CSP。
 	if rec := serve(h, http.MethodGet, "https://opengent.test/settings/general", nil); rec.Code != http.StatusOK {
 		t.Fatalf("deep link: %d", rec.Code)
 	}
@@ -374,7 +366,7 @@ func TestUserWeb(t *testing.T) {
 
 func TestUserWebWithoutBuild(t *testing.T) {
 	h, _ := newGateway(t, func(o *Options) {
-		o.WebRoot = t.TempDir() // 空目录：没有构建产物
+		o.WebRoot = t.TempDir()
 		o.AdminRoot = t.TempDir()
 	})
 	if rec := serve(h, http.MethodGet, "https://opengent.test/", nil); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/admin/" {
@@ -479,7 +471,6 @@ func TestDesktopDownloads(t *testing.T) {
 	}
 }
 
-// fakeDesktopObjects 是内存中的对象存储；fail 为真时所有读取失败。
 type fakeDesktopObjects struct {
 	objects map[string]string
 	fail    bool
@@ -542,7 +533,6 @@ func TestDesktopDownloadsFromObjectStorage(t *testing.T) {
 	}
 }
 
-// /v2/ 原样转发到平台仓库（含 Authorization 与上传方法，Host 保持平台地址）；未配置仓库时 /v2/ 不存在。
 func TestRegistryProxy(t *testing.T) {
 	var got string
 	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

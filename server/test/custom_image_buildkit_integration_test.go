@@ -36,7 +36,7 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// buildkitBase 是真实 BuildKit 测试的基础镜像（需要 bash 运行规范中的 run 命令）。
+// 需要 bash 执行规范中的 run 命令，不能用 alpine。
 const buildkitBase = "debian:trixie-slim"
 
 type msgRecorder struct {
@@ -57,11 +57,7 @@ func (r *msgRecorder) snapshot() []*tunnelv1.AgentMessage {
 	return append([]*tunnelv1.AgentMessage(nil), r.msgs...)
 }
 
-// TestCustomImageBuildRealBuildKit 在本机 Docker 上用真实的 rootless BuildKit 容器构建一个规范（文件、环境变量与 run 命令），
-// 经 Node Agent 的 publish 推送到仓库，检查产物以基础镜像的层开头、新增层包含 run 的结果。需要 Docker 与外网
-// （拉取 BuildKit 与基础镜像），设置 OPENGENT_TEST_BUILDKIT=1 时运行；构建、冒烟与扫描容器默认以 runc 运行，
-// OPENGENT_TEST_BUILDKIT_RUNTIME=runsc 时以该 Docker 运行时运行（主机上 runsc 已注册为 Docker 运行时）。结束后检查
-// 构建没有在主机上留下容器与匿名卷（产物卷、扫描卷与 BuildKit 的缓存卷随容器删除）。
+// 真实 BuildKit 端到端测试：设 OPENGENT_TEST_BUILDKIT=1（可选 OPENGENT_TEST_BUILDKIT_RUNTIME=runsc），需 Docker 与外网。
 func TestCustomImageBuildRealBuildKit(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_BUILDKIT") != "1" {
 		t.Skip("set OPENGENT_TEST_BUILDKIT=1 to run a real rootless BuildKit build")
@@ -96,7 +92,6 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 模拟 Runtime 镜像：Debian 加上平台组件的替身（冒烟检查实际执行它们）与平台入口（CI4 的配置检查要求与基础镜像一致）。
 	baseImg, err := withRuntimeStubs(debian)
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +112,7 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 
 	sandboxRuntime := os.Getenv("OPENGENT_TEST_BUILDKIT_RUNTIME")
 	danglingBefore := danglingVolumes(ctx, t, cli)
-	prov, err := docker.New(docker.Options{}) // 开放模式：本机没有出站代理镜像
+	prov, err := docker.New(docker.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +168,6 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 		t.Fatalf("build result %+v\n%s", final, logs.String())
 	}
 	t.Logf("build log:\n%s", logs.String())
-	// 冒烟在真实容器中执行（og-init selfcheck、登录 shell 中的 t3 与环境变量）；没有本机漏洞库时扫描结果为失败。
 	if final.GetScan().GetOk() != (trivyCache != "") {
 		t.Fatalf("scan result %+v (trivy cache %q)", final.GetScan(), trivyCache)
 	}
@@ -185,7 +179,6 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 			t.Errorf("log lacks %q", want)
 		}
 	}
-	// 产物：基础层原样保留，新增层包含 run 写入的文件与环境变量脚本。
 	ref, _ := name.NewDigest(repo + "@" + final.GetImageDigest())
 	img, err := remote.Image(ref)
 	if err != nil {
@@ -244,7 +237,6 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 	}
 }
 
-// danglingVolumes 返回主机上没有任何容器使用的卷。
 func danglingVolumes(ctx context.Context, t *testing.T, cli *dockerclient.Client) map[string]bool {
 	t.Helper()
 	res, err := cli.VolumeList(ctx, dockerclient.VolumeListOptions{Filters: dockerclient.Filters{}.Add("dangling", "true")})
@@ -258,7 +250,6 @@ func danglingVolumes(ctx context.Context, t *testing.T, cli *dockerclient.Client
 	return out
 }
 
-// withRuntimeStubs 在基础镜像上加一层平台组件的替身并设置平台入口。
 func withRuntimeStubs(img v1.Image) (v1.Image, error) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
@@ -305,7 +296,6 @@ func withRuntimeStubs(img v1.Image) (v1.Image, error) {
 	return mutate.ConfigFile(img, cfg)
 }
 
-// copyTrivyCache 把本机的 Trivy 缓存（db/、java-db/，例如 trivy image --download-db-only 的结果）复制到构建机的漏洞库目录。
 func copyTrivyCache(t *testing.T, src, dst string) {
 	t.Helper()
 	for _, kind := range []string{"db", "java-db"} {
@@ -333,12 +323,9 @@ func copyTrivyCache(t *testing.T, src, dst string) {
 			}
 		}
 	}
-	// 缓存中的 NextUpdate 可能已过期：测试不下载（来源为空），直接使用。
 }
 
-// TestCustomImageScanRealTrivy 用真实的 Trivy 容器重新扫描一个含已知 CRITICAL 漏洞（lodash 4.17.11，CVE-2019-10744）的
-// 产物：经 Node Agent 的重新扫描路径拉取产物、准备漏洞库卷、无网络扫描并解析报告。需要 Docker 与本机漏洞库
-// （OPENGENT_TEST_TRIVY_CACHE 指向 Trivy 缓存目录，含 db/ 与可选的 java-db/），设置 OPENGENT_TEST_TRIVY=1 时运行。
+// 真实 Trivy 离线扫描（lodash 4.17.11 / CVE-2019-10744）：设 OPENGENT_TEST_TRIVY=1 与 OPENGENT_TEST_TRIVY_CACHE。
 func TestCustomImageScanRealTrivy(t *testing.T) {
 	cache := os.Getenv("OPENGENT_TEST_TRIVY_CACHE")
 	if os.Getenv("OPENGENT_TEST_TRIVY") != "1" || cache == "" {
@@ -456,7 +443,6 @@ func TestCustomImageScanRealTrivy(t *testing.T) {
 	if baseVulns == 0 {
 		t.Fatal("Debian vulnerabilities must be attributed to the base layer")
 	}
-	// 按默认策略（有修复版本的 CRITICAL 阻断）判定为 blocked。
 	var vulns []domain.Vulnerability
 	for _, v := range final.GetScan().GetVulnerabilities() {
 		vulns = append(vulns, domain.Vulnerability{ID: v.GetId(), Severity: v.GetSeverity(), Fixed: v.GetFixed(), Base: v.GetBase()})

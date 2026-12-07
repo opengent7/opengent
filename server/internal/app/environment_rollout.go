@@ -11,8 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store"
 )
 
-// RolloutEnvironmentID 是 opengent-server rollout environment-id 的实现：连接数据库后切换发布闸门（不运行迁移，要求
-// 数据库已由新版本迁移）。
 func RolloutEnvironmentID(ctx context.Context, cfg *config.Server, target, source string) (service.EnvironmentRolloutResult, error) {
 	db, err := store.Open(ctx, cfg.Database.URL, 2, cfg.Database.AppRole)
 	if err != nil {

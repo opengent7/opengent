@@ -1,9 +1,5 @@
 //go:build integration
 
-// 外部连接的专属后端级别（dedicated，plan-model-gateway-plugins.md §6.1.1，PR E.5）：平台按插件的"允许专属管理"开关（默认关，超级管理员，
-// 审计）、租户管理员输入连接名确认（记录确认人与时间）、跨租户唯一性检查（只给出是否冲突）、平台自带的 Sub2API 不能使用 dedicated；
-// 三个 connector 的 dedicated 读取（CLIProxyAPI 凭据 / 额度 / 请求数，Sub2API 账户 / 分组 / 管理员用量，New API 渠道）；开关关闭后
-// isolation_required 且不调用后端；成员 403、跨租户 404；审计只有分类与数量；后端的敏感字段不进入响应、审计、日志与数据库。
 package test
 
 import (
@@ -181,7 +177,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 	}
 	ledgerBefore := llmLedgerRows(t, w.tenantA)
 
-	// 1. the platform switch: default off, super admin only, the native plugin offers no dedicated tier
 	r := keep(c.do(http.MethodPost, "/model-gateway/providers", cpaConn("cpa-ded", "cpa-ded"), bearer(w.adminA), hA))
 	expect(t, r, http.StatusConflict, "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED")
 	expect(t, c.do(http.MethodPost, "/platform/model-gateway/plugins/"+domain.GatewayPluginIDs["cliproxyapi"]+":set-dedicated-management",
@@ -199,7 +194,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		t.Fatalf("tenant view %v", item)
 	}
 
-	// 2. the attestation: required, the connection's name
 	for _, attest := range []string{"", "another-name"} {
 		r = keep(c.do(http.MethodPost, "/model-gateway/providers", cpaConn("cpa-ded", attest), bearer(w.adminA), hA))
 		expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -221,7 +215,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		t.Fatalf("accounts before the probe %s", r.raw())
 	}
 
-	// 3. CLIProxyAPI: probe against the backend, then the three dedicated reads
 	pointAt(w.tenantA, cpaID, cpa.URL)
 	r = check(cpaID, hA)
 	expect(t, r, http.StatusOK, "")
@@ -247,7 +240,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		t.Fatalf("CLIProxyAPI usage %s", r.raw())
 	}
 
-	// 4. Sub2API: the group is required; reads the group's accounts, the group, and the admin usage as request details
 	s2aConn := map[string]any{
 		"plugin_key": "sub2api", "name": "s2a-ded", "inference_base_url": host("s2a-ded"), "inference_api_key": s2aKey,
 		"management_base_url": host("s2a-ded"), "management_api_key": s2aAdmin, "management_scope": "dedicated", "dedicated_attestation": "s2a-ded",
@@ -279,8 +271,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		!strings.Contains(r.raw(), `"amount":"0.3","cost_basis":"actual"`) || r.body["requests_error_class"] != nil {
 		t.Fatalf("Sub2API usage %s", r.raw())
 	}
-	// the reconciliation report (PR E.6): the group's admin usage against the ledger, which has no attempt of this
-	// connection — the backend's request is missing in OpenGent; the other group's request is not read
 	r = read(s2aID, "reconciliation?from="+now.Add(-time.Hour).Format(time.DateOnly)+"&to="+now.Format(time.DateOnly))
 	if rep, _ := r.body["report"].(map[string]any); r.body["ok"] != true || rep == nil || rep["unit"] != "usd" || rep["cost_compared"] != true ||
 		!strings.Contains(r.raw(), `"missing_in_opengent":1`) || !strings.Contains(r.raw(), `"backend_records":1`) ||
@@ -289,7 +279,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		t.Fatalf("Sub2API reconciliation %s", r.raw())
 	}
 
-	// 5. New API: an administrator's PAT is dedicated; a common user's PAT is not privileged
 	napiConn := func(name, pat string) map[string]any {
 		return map[string]any{
 			"plugin_key": "new-api", "name": name, "inference_base_url": host(name), "inference_api_key": napiKey,
@@ -299,7 +288,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 	r = keep(c.do(http.MethodPost, "/model-gateway/providers", napiConn("napi-ded", napiAdmin), bearer(w.adminA), hA))
 	expect(t, r, http.StatusCreated, "")
 	napiID := r.str("id")
-	// a connection of another tenant on the same address: refused for dedicated (a boolean, no tenant named), allowed without it
 	r = keep(c.do(http.MethodPost, "/model-gateway/providers", napiConn("napi-ded", napiAdmin), bearer(w.super), hB))
 	expect(t, r, http.StatusConflict, "MODEL_GATEWAY_BACKEND_SHARED")
 	if strings.Contains(r.raw(), w.tenantA) || strings.Contains(r.raw(), w.slugA) || strings.Contains(r.raw(), napiID) {
@@ -324,8 +312,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		t.Fatalf("not privileged reads %s", r.raw())
 	}
 
-	// 6. the uniqueness check runs again on every dedicated read and probe: a connection of tenant B on the same
-	// backend (here the same fake) stops tenant A's dedicated reads without reaching the backend
 	r = keep(c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "cliproxyapi", "name": "cpa-b", "inference_base_url": host("cpa-b"), "inference_api_key": cpaKey,
 	}, bearer(w.super), hB))
@@ -347,7 +333,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		t.Fatalf("after the other connection was removed %s", r.raw())
 	}
 
-	// 7. switch off: no dedicated tier, isolation_required without calling the backend, no probe; back on restores
 	expect(t, setSwitch("cliproxyapi", false), http.StatusOK, "")
 	before = len(cpa.ManagementRequests())
 	if got := tiers(cpaID); !slices.Equal(got, []string{"inference"}) {
@@ -367,7 +352,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		t.Fatalf("switch back on %s", r.raw())
 	}
 
-	// 8. the platform-bundled Sub2API never gets the dedicated tier
 	bundledConn := map[string]any{
 		"plugin_key": "sub2api", "name": "s2a-bundled", "inference_base_url": bundled, "inference_api_key": s2aKey,
 		"management_base_url": bundled, "management_api_key": s2aAdmin, "management_scope": "dedicated", "dedicated_attestation": "s2a-bundled",
@@ -382,7 +366,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 	bundledConn["management_scope"] = "none"
 	expect(t, keep(c.do(http.MethodPost, "/model-gateway/providers", bundledConn, bearer(w.adminA), hA)), http.StatusCreated, "")
 
-	// 9. a new address needs the attestation again; leaving dedicated clears it
 	r = keep(c.do(http.MethodPost, "/model-gateway/providers", napiConn("napi-leave", napiAdmin), bearer(w.adminA), hA))
 	expect(t, r, http.StatusCreated, "")
 	leaveID := r.str("id")
@@ -397,12 +380,10 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		t.Fatalf("left dedicated %s", r.raw())
 	}
 
-	// 10. roles and tenants
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+cpaID+"/external-accounts", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+cpaID+"/external-accounts", nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+cpaID+"/external-accounts", nil, bearer(w.memberB), hA), http.StatusNotFound, "NOT_FOUND")
 
-	// 11. audit: the switch (cross-tenant), the attestation, reads with counts and classes only
 	var switches, reads, shared int
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action = 'setModelGatewayPluginDedicatedManagement'
@@ -425,7 +406,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		t.Fatalf("ledger rows %d → %d", ledgerBefore, after)
 	}
 
-	// 12. nothing sensitive in responses, Gateway logs, audit or the database; the backends saw only allowlisted calls
 	all := strings.Join(bodies, "\n") + logs.String()
 	for _, s := range []string{
 		"SECRET_", "SECRET-", cpaMgmt, s2aAdmin, napiAdmin, "dev-team@", "sk-ant", "codex-SECRET", "not-this-group",
@@ -462,7 +442,6 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 			t.Fatalf("Sub2API saw %s %s", req.Method, req.Path)
 		}
 	}
-	// the scope probe checks api_key:reveal with token ID 0 (PR E.7; never a real token); nothing else writes or reveals
 	for _, req := range napi.ManagementRequests() {
 		if (req.Method != http.MethodGet || strings.Contains(req.Path, "/key")) && (req.Method != http.MethodPost || req.Path != "/api/token/0/key") {
 			t.Fatalf("New API saw %s %s", req.Method, req.Path)

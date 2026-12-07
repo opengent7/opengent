@@ -44,10 +44,7 @@ func TestClusterInfoReportsPodRequests(t *testing.T) {
 	instance := map[string]string{k8s.LabelManagedBy: k8s.ManagedBy, k8s.LabelInstance: "ins_a"}
 	objs := []client.Object{
 		node("a", true), node("b", false),
-		// 实例 Pod：计入节点请求，不计入外部占用。
 		pod("inst", "a", instance, corev1.PodRunning, corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Resources: req("1", "2Gi")}}}),
-		// 边车式 init 容器与容器相加，普通 init 容器再加上先于它启动的边车，二者取大后加上 overhead：
-		// CPU max(0.25+0.5, 0.25+1.5) + 0.1 = 1.85 核；内存 max(256+1024, 256+512) + 64 = 1344Mi。
 		pod("db", "a", nil, corev1.PodRunning, corev1.PodSpec{
 			InitContainers: []corev1.Container{
 				{Name: "sidecar", RestartPolicy: &always, Resources: req("250m", "256Mi")},
@@ -56,7 +53,6 @@ func TestClusterInfoReportsPodRequests(t *testing.T) {
 			Containers: []corev1.Container{{Name: "c", Resources: req("500m", "1Gi")}},
 			Overhead:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi")},
 		}),
-		// Pod 级资源请求（KEP-2837）高于容器请求时按 Pod 级请求计算：CPU max(100m, 400m) = 400m，内存 max(128Mi, 64Mi) = 128Mi。
 		pod("podlevel", "a", nil, corev1.PodRunning, corev1.PodSpec{
 			Resources: &corev1.ResourceRequirements{Requests: corev1.ResourceList{
 				corev1.ResourceCPU: resource.MustParse("400m"), corev1.ResourceMemory: resource.MustParse("64Mi"),
@@ -65,7 +61,6 @@ func TestClusterInfoReportsPodRequests(t *testing.T) {
 		}),
 		pod("done", "a", nil, corev1.PodSucceeded, corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Resources: req("2", "2Gi")}}}),
 		pod("pending", "", nil, corev1.PodPending, corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Resources: req("2", "2Gi")}}}),
-		// 未就绪节点上的 Pod 不计入外部占用（该节点的容量也不计入）。
 		pod("other", "b", nil, corev1.PodRunning, corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Resources: req("1", "1Gi")}}}),
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()

@@ -7,19 +7,13 @@ import (
 	"testing"
 )
 
-// matrixStates 是矩阵测试中列的顺序。
 var matrixStates = []InstanceState{
 	StatePending, StateProvisioning, StateStarting, StateRunning, StateHibernating, StateHibernated, StateWaking,
 	StateRestarting, StateStopping, StateStopped, StateReclaiming, StateArchived, StatePurged, StateFailed,
 	StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending, StateDeleting,
 }
 
-// 需求文档 §5.2.1 的完整矩阵，每个操作一行，列顺序同 matrixStates：
-//
-//	. 允许   x INVALID_STATE   b OPERATION_IN_PROGRESS   A 仅管理员
-//	W :connect 返回 INSTANCE_WAKING   S :connect 返回 INSTANCE_STOPPED
-//
-//	              Pe Pv St Ru Hg Hd Wk Rs Sp So Rc Ar Pu Fa Un Sn Rb DP De
+// 列顺序同 matrixStates：Pe Pv St Ru Hg Hd Wk Rs Sp So Rc Ar Pu Fa Un Sn Rb DP De
 var expectedMatrix = map[InstanceAction]string{
 	ActionStart:       "b  b  b  x  b  x  b  b  b  .  b  x  x  x  x  b  b  x  b",
 	ActionStop:        "b  b  b  .  b  .  b  b  b  x  b  x  x  x  x  b  b  x  b",
@@ -88,9 +82,6 @@ func expect(cell string, admin bool) error {
 }
 
 func TestTransitionsFollowTheStateDiagram(t *testing.T) {
-	// 需求文档 §5.2 状态图的全部边，另加 provisioning>failed 与 stopping>failed：状态图没有画出拉镜像、
-	// 建卷失败与停止失败（节点失联）的去向，失败只能进入 Failed（D-021）；休眠、唤醒、重启同理（D-025）。
-	// 回收不快照时删除后直接清除，快照或删除失败时回到回收前的状态（D-064）。
 	edges := `provisioning>failed stopping>failed hibernating>failed waking>failed restarting>failed
 pending>provisioning pending>failed provisioning>starting starting>running starting>failed
 running>hibernating hibernating>hibernated hibernated>waking waking>running running>restarting restarting>running
@@ -266,7 +257,6 @@ func TestPickNode(t *testing.T) {
 			}
 		})
 	}
-	// 同分时按节点 ID 选择，结果确定。
 	tie := []NodeCandidate{
 		{NodeID: "z", Ready: true, CapacityCPU: 1000, CapacityMemory: gi},
 		{NodeID: "y", Ready: true, CapacityCPU: 1000, CapacityMemory: gi},
@@ -278,7 +268,6 @@ func TestPickNode(t *testing.T) {
 
 func TestNodeCandidateFitsClusterMembers(t *testing.T) {
 	gi := int64(1 << 30)
-	// 集群总量 8c16g、已分配 2c4g；两个成员各剩 3c6g。
 	cluster := NodeCandidate{
 		NodeID: "k", Ready: true, CapacityCPU: 8000, CapacityMemory: 16 * gi, AllocatedCPU: 2000, AllocatedMemory: 4 * gi,
 		Members: []Resources{{CPUMillis: 3000, MemoryBytes: 6 * gi}, {CPUMillis: 3000, MemoryBytes: 6 * gi}},
@@ -336,8 +325,6 @@ func TestPickSandboxTarget(t *testing.T) {
 	}
 }
 
-// TestPickSandboxTargetLimits 覆盖 M7-1：单实例资源上限（0 为不限）过滤规格，超出全部可用目标时返回带原因的
-// SandboxLimitsError（仍是 ErrNoCapacity）；不健康或已满的目标不计入"因上限被排除"。
 func TestPickSandboxTargetLimits(t *testing.T) {
 	const gib = int64(1) << 30
 	daytona := SandboxLimits{MaxCPUMillis: 4000, MaxMemoryBytes: 8 * gib, MaxDiskBytes: 10 * gib}

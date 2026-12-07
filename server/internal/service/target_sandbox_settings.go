@@ -15,10 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 沙箱目标的管理员开关（D-083；用户待确认第 99、119 / 126、121 / 130 / 143、129、140 项）：平台提供哪些驱动（超级管理员），
-// 以及目标创建后可以修改的设置（租户管理员）。默认值都是确认时的行为。
-
-// sandboxDriverSettings 宽松读取平台提供哪些驱动（platform_settings 不启用 RLS，任何作用域都能读取）。
 func sandboxDriverSettings(ctx context.Context, q *sqlc.Queries) (domain.SandboxDriverSettings, error) {
 	raw, err := q.GetSandboxDriverSettings(ctx)
 	if err != nil {
@@ -27,7 +23,6 @@ func sandboxDriverSettings(ctx context.Context, q *sqlc.Queries) (domain.Sandbox
 	return domain.ParseSandboxDriverSettings(raw), nil
 }
 
-// checkDriverOffered 拒绝用超级管理员已隐藏的驱动新建目标（INVALID_ARGUMENT，details.reason=driver_not_offered）。
 func checkDriverOffered(ctx context.Context, q *sqlc.Queries, driver string) error {
 	settings, err := sandboxDriverSettings(ctx, q)
 	if err != nil {
@@ -40,14 +35,10 @@ func checkDriverOffered(ctx context.Context, q *sqlc.Queries, driver string) err
 		WithDetails(map[string]any{"field": "sandbox.driver", "reason": "driver_not_offered"})
 }
 
-// effectiveCheck 按目标当前的设置处理保存的校验结果（严格账号校验，sandbox.StrictCheck）。
 func (s *TargetService) effectiveCheck(cfg sqlc.TargetSandboxConfig, c provider.SandboxCheck) provider.SandboxCheck {
 	return sandbox.StrictCheck(s.sandboxDrivers[cfg.Driver], sandbox.SettingsFrom(domain.ParseSandboxTargetSettings(cfg.Settings)), c)
 }
 
-// setSandboxSettings 在修改目标的事务中修改沙箱目标的设置（租户管理员）。严格账号校验改变时按新设置重新判断最近一次校验
-// 结果（不重新访问平台），目标随即变为 ready / not_ready；其余设置只影响之后的调度与沙箱启动（Vercel 的快照保留在实例下一次
-// 启动或唤醒时核对并改为新设置）。审计参数记录修改前后的值。
 func (s *TargetService) setSandboxSettings(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget, p domain.SandboxTargetSettingsPatch,
 	changed map[string]any,
 ) error {
@@ -90,7 +81,6 @@ func (s *TargetService) setSandboxSettings(ctx context.Context, q *sqlc.Queries,
 	return nil
 }
 
-// SandboxDriverSettingsView 是平台提供哪些沙箱驱动，以及部署中已注册的驱动。
 type SandboxDriverSettingsView struct {
 	domain.SandboxDriverSettings
 	Registered []string
@@ -105,7 +95,6 @@ func (s *PlatformService) sandboxDriverView(v domain.SandboxDriverSettings) Sand
 	return SandboxDriverSettingsView{SandboxDriverSettings: v, Registered: reg}
 }
 
-// GetSandboxDriverSettings 返回平台提供哪些沙箱驱动（超级管理员）。
 func (s *PlatformService) GetSandboxDriverSettings(ctx context.Context) (SandboxDriverSettingsView, error) {
 	var out SandboxDriverSettingsView
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
@@ -116,7 +105,6 @@ func (s *PlatformService) GetSandboxDriverSettings(ctx context.Context) (Sandbox
 	return out, err
 }
 
-// UpdateSandboxDriverSettings 整体替换平台隐藏的沙箱驱动（超级管理员），写审计。只约束之后新建的目标，已有目标照常工作。
 func (s *PlatformService) UpdateSandboxDriverSettings(ctx context.Context, in domain.SandboxDriverSettings) (SandboxDriverSettingsView, error) {
 	if in.Hidden == nil {
 		in.Hidden = []string{}

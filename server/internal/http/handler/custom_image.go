@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// CustomImageService 是自定义镜像接口依赖的用例（*service.CustomImageService 满足该接口）。
 type CustomImageService interface {
 	Render(ctx context.Context, spec domain.CustomImageSpec) (service.RenderResult, error)
 	List(ctx context.Context, projectID string) ([]service.CustomImageView, error)
@@ -120,7 +119,6 @@ func customImageBuildDTO(v service.CustomImageBuildView) gen.CustomImageBuild {
 	}
 }
 
-// RenderCustomImageSpec 校验并预览规范。
 func (a *API) RenderCustomImageSpec(ctx context.Context, req gen.RenderCustomImageSpecRequestObject) (gen.RenderCustomImageSpecResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -139,7 +137,6 @@ func (a *API) RenderCustomImageSpec(ctx context.Context, req gen.RenderCustomIma
 	return out, nil
 }
 
-// ListCustomImages 返回自定义镜像。
 func (a *API) ListCustomImages(ctx context.Context, req gen.ListCustomImagesRequestObject) (gen.ListCustomImagesResponseObject, error) {
 	vs, err := a.CustomImages.List(ctx, deref(req.Params.ProjectId))
 	if err != nil {
@@ -152,7 +149,6 @@ func (a *API) ListCustomImages(ctx context.Context, req gen.ListCustomImagesRequ
 	return out, nil
 }
 
-// CreateCustomImage 新建自定义镜像。
 func (a *API) CreateCustomImage(ctx context.Context, req gen.CreateCustomImageRequestObject) (gen.CreateCustomImageResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -168,7 +164,6 @@ func (a *API) CreateCustomImage(ctx context.Context, req gen.CreateCustomImageRe
 	return gen.CreateCustomImage201JSONResponse(customImageDTO(v)), nil
 }
 
-// GetCustomImage 返回自定义镜像。
 func (a *API) GetCustomImage(ctx context.Context, req gen.GetCustomImageRequestObject) (gen.GetCustomImageResponseObject, error) {
 	v, err := a.CustomImages.Get(ctx, req.CustomImage)
 	if err != nil {
@@ -177,7 +172,6 @@ func (a *API) GetCustomImage(ctx context.Context, req gen.GetCustomImageRequestO
 	return gen.GetCustomImage200JSONResponse(customImageDTO(v)), nil
 }
 
-// UpdateCustomImage 修改自定义镜像。
 func (a *API) UpdateCustomImage(ctx context.Context, req gen.UpdateCustomImageRequestObject) (gen.UpdateCustomImageResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -196,7 +190,6 @@ func (a *API) UpdateCustomImage(ctx context.Context, req gen.UpdateCustomImageRe
 	return gen.UpdateCustomImage200JSONResponse(customImageDTO(v)), nil
 }
 
-// DeleteCustomImage 删除自定义镜像。
 func (a *API) DeleteCustomImage(ctx context.Context, req gen.DeleteCustomImageRequestObject) (gen.DeleteCustomImageResponseObject, error) {
 	if err := a.CustomImages.Delete(ctx, req.CustomImage); err != nil {
 		return nil, err
@@ -204,7 +197,6 @@ func (a *API) DeleteCustomImage(ctx context.Context, req gen.DeleteCustomImageRe
 	return gen.DeleteCustomImage204Response{}, nil
 }
 
-// ListCustomImageRevisions 返回镜像的修订。
 func (a *API) ListCustomImageRevisions(ctx context.Context, req gen.ListCustomImageRevisionsRequestObject) (gen.ListCustomImageRevisionsResponseObject, error) {
 	vs, err := a.CustomImages.ListRevisions(ctx, req.CustomImage)
 	if err != nil {
@@ -217,7 +209,6 @@ func (a *API) ListCustomImageRevisions(ctx context.Context, req gen.ListCustomIm
 	return out, nil
 }
 
-// CreateCustomImageRevision 新建修订。
 func (a *API) CreateCustomImageRevision(ctx context.Context, req gen.CreateCustomImageRevisionRequestObject) (gen.CreateCustomImageRevisionResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -229,7 +220,6 @@ func (a *API) CreateCustomImageRevision(ctx context.Context, req gen.CreateCusto
 	return gen.CreateCustomImageRevision201JSONResponse(customImageRevisionDTO(v)), nil
 }
 
-// GetCustomImageRevision 返回修订。
 func (a *API) GetCustomImageRevision(ctx context.Context, req gen.GetCustomImageRevisionRequestObject) (gen.GetCustomImageRevisionResponseObject, error) {
 	v, err := a.CustomImages.GetRevision(ctx, req.CustomImage, revisionNumber(req.Revision))
 	if err != nil {
@@ -238,7 +228,6 @@ func (a *API) GetCustomImageRevision(ctx context.Context, req gen.GetCustomImage
 	return gen.GetCustomImageRevision200JSONResponse(customImageRevisionDTO(v)), nil
 }
 
-// ApproveCustomImageRevision 批准修订。
 func (a *API) ApproveCustomImageRevision(ctx context.Context, req gen.ApproveCustomImageRevisionRequestObject) (gen.ApproveCustomImageRevisionResponseObject, error) {
 	v, err := a.CustomImages.ReviewRevision(ctx, req.CustomImage, revisionNumber(req.Revision), true, "")
 	if err != nil {
@@ -247,7 +236,6 @@ func (a *API) ApproveCustomImageRevision(ctx context.Context, req gen.ApproveCus
 	return gen.ApproveCustomImageRevision200JSONResponse(customImageRevisionDTO(v)), nil
 }
 
-// RejectCustomImageRevision 驳回修订。
 func (a *API) RejectCustomImageRevision(ctx context.Context, req gen.RejectCustomImageRevisionRequestObject) (gen.RejectCustomImageRevisionResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -259,7 +247,6 @@ func (a *API) RejectCustomImageRevision(ctx context.Context, req gen.RejectCusto
 	return gen.RejectCustomImageRevision200JSONResponse(customImageRevisionDTO(v)), nil
 }
 
-// BuildCustomImage 排队一次构建。
 func (a *API) BuildCustomImage(ctx context.Context, req gen.BuildCustomImageRequestObject) (gen.BuildCustomImageResponseObject, error) {
 	var in service.BuildInput
 	if req.Body != nil {
@@ -273,7 +260,6 @@ func (a *API) BuildCustomImage(ctx context.Context, req gen.BuildCustomImageRequ
 	return gen.BuildCustomImage202JSONResponse(customImageBuildDTO(v)), nil
 }
 
-// ListCustomImageBuilds 返回镜像的构建。
 func (a *API) ListCustomImageBuilds(ctx context.Context, req gen.ListCustomImageBuildsRequestObject) (gen.ListCustomImageBuildsResponseObject, error) {
 	page, err := a.CustomImages.ListBuilds(ctx, req.CustomImage, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -286,7 +272,6 @@ func (a *API) ListCustomImageBuilds(ctx context.Context, req gen.ListCustomImage
 	return out, nil
 }
 
-// GetCustomImageBuild 返回构建详情。
 func (a *API) GetCustomImageBuild(ctx context.Context, req gen.GetCustomImageBuildRequestObject) (gen.GetCustomImageBuildResponseObject, error) {
 	v, err := a.CustomImages.GetBuild(ctx, req.Build)
 	if err != nil {
@@ -295,7 +280,6 @@ func (a *API) GetCustomImageBuild(ctx context.Context, req gen.GetCustomImageBui
 	return gen.GetCustomImageBuild200JSONResponse(customImageBuildDTO(v)), nil
 }
 
-// revisionNumber 把路径中的修订号收窄为 int32；越界时返回 0（服务层按不存在处理）。
 func revisionNumber(n int) int32 {
 	if n <= 0 || n > 1<<30 {
 		return 0

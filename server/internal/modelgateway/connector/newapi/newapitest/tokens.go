@@ -10,19 +10,6 @@ import (
 	"strings"
 )
 
-// 推理令牌的管理端点（托管轮换，PR E.7），按 v1.0.0-rc.44 的 router/api-router.go 的 tokenRoute（UserAuth + PAT scope）与
-// controller/token.go 模拟：
-//
-//   - GET /api/token/search?keyword=（api_key:read）：PAT 所属用户名称精确匹配的令牌，id 倒序，key 为 MaskTokenKey（前 4 + 10 个 * + 后 4）；
-//     其余字段原样（含带 SECRET_ 标记的 model_limits）。
-//   - POST /api/token/（api_key:write）：按正文建令牌，只回 {"success":true}；名称超过 50 个字符、令牌数达到 MaxUserTokens 时 200
-//     {"success":false}。
-//   - POST /api/token/:id/key（api_key:reveal）：回不带 sk- 的 Key；令牌不存在或不属于该用户（含 ID 0）时 200 {"success":false}。
-//   - DELETE /api/token/:id（api_key:write）：删除该用户的令牌；不存在时 200 {"success":false}。
-//
-// 新建与删除立即对推理生效。FailTokenOp 让某一步（search、create、reveal、delete）下一次以给定状态失败。
-
-// TokenRecord 是一个带归属的推理令牌（model.Token；Key 不带 sk-）。
 type TokenRecord struct {
 	ID, UserID         int
 	Name, Key          string
@@ -35,12 +22,10 @@ type TokenRecord struct {
 	AllowIPs           string
 }
 
-// tokenRoutes are the scopes of the token routes (middleware/access_token_routes.go).
 var tokenRoutes = map[string]string{
 	"search": "api_key:read", "create": "api_key:write", "reveal": "api_key:reveal", "delete": "api_key:write",
 }
 
-// tokenOp names the token route of a request ("" when it is not one).
 func tokenOp(r *http.Request) (string, int) {
 	p := r.URL.Path
 	switch {
@@ -64,14 +49,12 @@ func tokenOp(r *http.Request) (string, int) {
 	return "", 0
 }
 
-// FailTokenOp 让令牌端点的一步（search、create、reveal、delete）下一次以 status 失败。
 func (s *Server) FailTokenOp(op string, status int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tokenFail[op] = status
 }
 
-// RenameToken 把令牌 id 改名（模拟后端管理员改名）。
 func (s *Server) RenameToken(id int, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -82,7 +65,6 @@ func (s *Server) RenameToken(id int, name string) {
 	}
 }
 
-// TokenRecords 返回当前的令牌（按 ID）。
 func (s *Server) TokenRecords() []TokenRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -109,7 +91,6 @@ func newKey() string {
 	return b.String()
 }
 
-// tokens serves the token routes for a PAT user (scope already checked).
 func (s *Server) tokens(w http.ResponseWriter, r *http.Request, op string, id, user int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -185,14 +166,12 @@ func (s *Server) tokens(w http.ResponseWriter, r *http.Request, op string, id, u
 	}
 }
 
-// recordByKey is the record holding key (without "sk-"); -1 when none.
 func (s *Server) recordByKey(key string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.IndexFunc(s.records, func(t TokenRecord) bool { return t.Key == key })
 }
 
-// recordName is the name of the record holding key, or "".
 func (s *Server) recordName(key string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

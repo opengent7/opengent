@@ -13,8 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 尝试级用量与跨小时更正的迁移（20261025150000）：已有的小时汇总 attempt_count 为 0；上一版本不写 attempt_count 的汇总写入照常
-// 成功（向前兼容一个版本）；尝试用量事件的 unknown 必须没有 Token；回退删除两张表与列，并能再次前进。
 func TestLLMAttemptUsageMigration(t *testing.T) {
 	const previousVersion, version = int64(20261025120000), int64(20261025150000)
 	ctx := context.Background()
@@ -44,7 +42,6 @@ func TestLLMAttemptUsageMigration(t *testing.T) {
 			return err
 		})
 	}
-	// 上一版本的汇总写入（没有 attempt_count）
 	oldHourly := `INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, target_scope, period_start,
 		request_count, failed_count, denied_count, aborted_count, latency_ms, bytes_in, bytes_out)
 		VALUES ($2, $1, 'usr_x', 'prj_x', 'ins_x', 'tenant', date_trunc('hour', now()) - $3 * interval '1 hour', 1, 0, 0, 0, 0, 0, 0)`

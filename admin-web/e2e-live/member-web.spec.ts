@@ -28,7 +28,6 @@ function responseCookie(response: Response, name: string) {
   return cookie?.trimStart().slice(prefix.length).split(";", 1)[0];
 }
 
-// C12: platform mode must not reach T3's own services (PostHog, Clerk, T3 Connect / relay).
 const upstreamServiceHost = /(^|\.)(posthog\.com|clerk\.accounts\.dev|t3\.codes|t3\.chat)$/i;
 
 // Credentials stay in the 0600 ogctl state file; never attach it to test reports.
@@ -117,7 +116,6 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     const dialog = page.locator("[data-slot=dialog-popup]");
     await page.getByRole("button", { name: "创建实例", exact: true }).first().click();
     await dialog.getByLabel("名称", { exact: true }).fill(instanceName);
-    // prepare gives this member one project, which the create dialog selects automatically.
     const created = page.waitForResponse(
       (r) => new URL(r.url()).pathname === "/api/v1/instances" && r.request().method() === "POST",
     );
@@ -149,8 +147,6 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     await expect(
       page.getByRole("button", { name: /^(Install|Update|安装|更新)(\s|$)/i }),
     ).toHaveCount(0);
-    // Leave settings through the app: a reload would restore the last route, and the
-    // settings route is a modal over the app, so the sidebar is inert until it closes.
     const settingsDialog = page.getByRole("dialog", { name: "Settings", exact: true });
     await settingsDialog.getByRole("button", { name: "Close", exact: true }).click();
     await expect(settingsDialog).toHaveCount(0, { timeout: 30_000 });

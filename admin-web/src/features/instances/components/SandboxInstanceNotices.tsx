@@ -11,10 +11,6 @@ const EGRESS_REASONS = ["tighten_timeout", "minimal_policy_failed"] as const;
 
 type InstanceEgressWarningAlertProps = { instance: Instance };
 
-/**
- * 保存在实例上的出站策略警告（D-084，确认事项 117）：egress=platform 的沙箱目标上收紧后的策略没能下发（只放行平台地址），
- * 或连最小策略也没能下发（实例已停止）。策略重新下发成功后服务端清除，提示随之消失。
- */
 export function InstanceEgressWarningAlert({ instance }: InstanceEgressWarningAlertProps) {
   const { t } = useTranslation("sandboxSwitches");
   const { formatDateTime } = useTimeZoneFormats();
@@ -36,14 +32,9 @@ export function InstanceEgressWarningAlert({ instance }: InstanceEgressWarningAl
 
 type SandboxUpgradePendingAlertProps = {
   instance: Instance;
-  /** Runtime 版本 ID → 版本号；读不到时显示 ID。 */
   runtimeVersion: (id: string) => string;
 };
 
-/**
- * 沙箱目标上的升级待重建后生效（D-084，确认事项 145）：沙箱只在创建时确定镜像，:upgrade 换的版本或镜像在重建后才实际运行。
- * 租户策略为自动重建时说明下一次启动会自动重建。
- */
 export function SandboxUpgradePendingAlert({
   instance,
   runtimeVersion,

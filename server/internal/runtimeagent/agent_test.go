@@ -109,7 +109,6 @@ func (d directInit) Do(ctx context.Context, req oginit.Request) (*oginit.Respons
 	return &resp, nil
 }
 
-// fakeInit 模拟 og-init：记录请求，start_runtime 后报告运行中。
 type fakeInit struct {
 	mu         sync.Mutex
 	reqs       []oginit.Request
@@ -236,7 +235,6 @@ func TestCapabilityFailureDoesNotBlockReadyAndHotSyncRecovers(t *testing.T) {
 	if recorder.Code != http.StatusOK || capAgent.syncs != 3 {
 		t.Fatalf("same revision did not recover: status=%d body=%s syncs=%d", recorder.Code, recorder.Body.String(), capAgent.syncs)
 	}
-	// 热同步（含部分失败）通知 T3 重建空闲会话；启动时的同步不通知（M3 R13）。
 	if capAgent.reloads != 2 {
 		t.Fatalf("hot syncs must signal a provider session reload: reloads=%d", capAgent.reloads)
 	}
@@ -266,7 +264,6 @@ func start(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 假 T3：回显。
 	rt, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -317,7 +314,6 @@ func (h *harness) nodeCert(t *testing.T) tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: key, Leaf: leaf}
 }
 
-// clientTLS 不校验服务端证书（M1a 中 Runtime Agent 使用自签名证书，D-020），但出示客户端证书。
 func clientTLS(certs ...tls.Certificate) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, Certificates: certs} //nolint:gosec // 见上
 }
@@ -344,7 +340,6 @@ func TestForwardRequiresPlatformCertificate(t *testing.T) {
 	}
 	_ = conn.Close()
 
-	// 无客户端证书或证书来自其他 CA：握手失败，不会碰到 T3。
 	other, _, _, _ := pki.GenerateCA("other", clock.Real{})
 	foreign, _ := other.IssuePlatformClient("x", time.Hour)
 	for name, cfg := range map[string]*tls.Config{"no cert": clientTLS(), "foreign CA": clientTLS(foreign)} {
@@ -367,14 +362,12 @@ func TestControlAPI(t *testing.T) {
 	platform, node := h.http(&pc), h.http(&nc)
 	base := "https://" + h.ctl
 
-	// 启动前：未就绪。
 	var st StatusResponse
 	getJSON(t, node, base+"/v1/status", &st)
 	if st.Ready || st.RuntimeRunning {
 		t.Fatalf("before config: %+v", st)
 	}
 
-	// 节点证书不能下发配置或签发凭据。
 	body, _ := json.Marshal(ConfigRequest{Env: map[string]string{"OPENAI_API_KEY": "sk-test"}, Files: []oginit.File{{Path: ".codex/config.toml", Content: "x"}}})
 	if code := do(t, node, http.MethodPut, base+"/v1/config", body); code != http.StatusForbidden {
 		t.Fatalf("node put config: %d", code)
@@ -450,7 +443,6 @@ func getJSON(t *testing.T, c *http.Client, url string, v any) {
 	}
 }
 
-// TestReadinessRequiresAResponse 端口可连接但不响应时不算就绪。
 func TestReadinessRequiresAResponse(t *testing.T) {
 	ca, _, _, _ := pki.GenerateCA("test", clock.Real{})
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
@@ -464,7 +456,7 @@ func TestReadinessRequiresAResponse(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer func() { _ = c.Close() }() // 接受连接但永不回应
+			defer func() { _ = c.Close() }()
 		}
 	}()
 	a, err := New(Config{RuntimeAddr: silent.Addr().String(), CA: ca.Certificate(), Init: &fakeInit{}, Logger: quiet})

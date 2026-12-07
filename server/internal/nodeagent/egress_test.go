@@ -29,7 +29,7 @@ func TestEgressWriterRender(t *testing.T) {
 		Version: "v1",
 		Instances: []*tunnelv1.EgressInstance{
 			{InstanceId: "ins_1", TenantId: "tnt_1", ProjectId: "prj_1", Policy: "tnt_1/prj_1"},
-			{InstanceId: "ins_2", TenantId: "tnt_1", ProjectId: "prj_1", Policy: "tnt_1/prj_1"}, // 容器尚未创建
+			{InstanceId: "ins_2", TenantId: "tnt_1", ProjectId: "prj_1", Policy: "tnt_1/prj_1"},
 		},
 		Policies: map[string]*tunnelv1.EgressRules{"tnt_1/prj_1": {Rules: []*tunnelv1.EgressRule{
 			{Domain: "github.com", Action: "allow", Ports: []uint32{443}},
@@ -52,7 +52,6 @@ func TestEgressWriterRender(t *testing.T) {
 	if info.Mode().Perm() != 0o644 {
 		t.Fatalf("policy file must be readable by the non-root proxy: %v", info.Mode())
 	}
-	// 代理会拒绝的策略（放行元数据地址）不会写出，原文件保持不变。
 	bad := &tunnelv1.EgressPolicy{Policies: map[string]*tunnelv1.EgressRules{"p": {Rules: []*tunnelv1.EgressRule{
 		{Cidr: "169.254.169.254/32", Action: "allow"},
 	}}}}

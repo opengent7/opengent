@@ -16,7 +16,6 @@ func TestModelRestartSwitches(t *testing.T) {
 		{`{"model_gateway_restart_changes":"on_next_start"}`, ModelRestartOnNextStart, false},
 		{`{"model_gateway_restart_changes":"warn"}`, ModelRestartWarn, true},
 		{`{"model_gateway_restart_changes":"idle_restart"}`, ModelRestartIdleRestart, true},
-		// an unknown stored value falls back to the default (log only)
 		{`{"model_gateway_restart_changes":"bogus"}`, ModelRestartOnNextStart, false},
 	} {
 		p, err := ParseSecurityPolicy([]byte(tc.raw))

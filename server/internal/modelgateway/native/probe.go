@@ -14,8 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// ProtocolProbeResult is the sanitized result of probing one upstream protocol endpoint (D-124).
-// Upstream error bodies are never copied or echoed; latency is populated only when OK is true.
+// Never copies upstream error bodies; LatencyMS is populated only when OK is true.
 type ProtocolProbeResult struct {
 	Protocol         wire.Protocol
 	BaseURL          string
@@ -27,11 +26,7 @@ type ProtocolProbeResult struct {
 	Model            string
 }
 
-// ProbeProtocol sends the smallest non-streaming inference request (max_tokens=1) to up on
-// up.Protocol using model, matching Magpie's internal/provider/detect.go semantics while obeying
-// OpenGent's D-076 redline (no raw error body echo; latency only on OK).
-// When the first URL returns 404/405 and appending or removing /v1 yields a distinct sibling URL,
-// ProbeProtocol retries that sibling once and reports it in SuggestedBaseURL if it succeeds.
+// Minimal max_tokens=1 probe; on 404/405 retries adding/stripping /v1 once into SuggestedBaseURL.
 func (p *Plugin) ProbeProtocol(ctx context.Context, up modelgateway.Upstream, model string) ProtocolProbeResult {
 	res := p.probeOnce(ctx, up, model)
 	if res.OK || (res.StatusCode != http.StatusNotFound && res.StatusCode != http.StatusMethodNotAllowed) {
@@ -196,8 +191,6 @@ func looksLikeProtocolReply(proto wire.Protocol, raw []byte) bool {
 	return false
 }
 
-// siblingProbeBase computes an alternative base URL when the first try returns 404/405:
-// for Chat/Responses without a path segment, try adding /v1; for Anthropic with /v1, try stripping /v1.
 func siblingProbeBase(base *url.URL, proto wire.Protocol) (*url.URL, bool) {
 	if base == nil {
 		return nil, false
@@ -219,8 +212,6 @@ func siblingProbeBase(base *url.URL, proto wire.Protocol) (*url.URL, bool) {
 	return nil, false
 }
 
-// DeriveProbeBaseURLs maps a user-typed single base_url + explicit per-protocol overrides
-// to the candidate probe URL for each wire protocol (matching Magpie's DetectBase rules).
 func DeriveProbeBaseURLs(typedBase, chatURL, responsesURL, anthropicURL string) map[wire.Protocol]string {
 	out := map[wire.Protocol]string{}
 	base := strings.TrimRight(strings.TrimSpace(typedBase), "/")

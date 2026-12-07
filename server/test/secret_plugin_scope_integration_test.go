@@ -47,18 +47,15 @@ func TestAgentPluginSecretCannotBeProjectRestricted(t *testing.T) {
 		t.Fatalf("rejected restriction changed secret scope: %v", allowed)
 	}
 
-	// Clearing the restriction remains valid for plugin secrets.
 	expect(t, c.do(http.MethodPatch, "/secrets/"+referenced, map[string]any{
 		"allowed_project_ids": []string{},
 	}, bearer(w.adminA), h), http.StatusOK, "")
 
-	// Secrets without plugin references can still be limited to selected projects.
 	unreferenced := createSecret("PROJECT_TOKEN")
 	expect(t, c.do(http.MethodPatch, "/secrets/"+unreferenced, map[string]any{
 		"allowed_project_ids": []string{w.p1},
 	}, bearer(w.adminA), h), http.StatusOK, "")
 
-	// A concurrent plugin reference wins under the same secret row lock; the scope update resumes and rejects it.
 	raceSecret := createSecret("RACE_TOKEN")
 	result := make(chan response, 1)
 	err := db.WithScopeTx(context.Background(), store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -100,7 +97,6 @@ func TestAgentPluginSecretCannotBeProjectRestricted(t *testing.T) {
 		t.Fatal("secret scope update did not resume after reference commit")
 	}
 
-	// 反向并发：范围更新先持锁，插件选择必须等待并读取收窄后的范围。
 	newSecret := createSecret("NEW_TOKEN")
 	err = db.WithScopeTx(context.Background(), store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		var blockerPID int32
@@ -138,7 +134,6 @@ func TestAgentPluginSecretCannotBeProjectRestricted(t *testing.T) {
 		t.Fatal("plugin reference did not resume after scope change")
 	}
 
-	// 旧服务留下的失效引用在批准新版本时也必须重验。
 	if err := db.WithScopeTx(context.Background(), store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(context.Background(), `UPDATE secrets SET allowed_project_ids = ARRAY[$3]::text[]
 			WHERE tenant_id = $1 AND id = $2`, w.tenantA, raceSecret, w.p1)

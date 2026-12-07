@@ -67,7 +67,6 @@ func TestSourceLayerFailureRedactsRegistryPasswordBeforeRecording(t *testing.T) 
 	assert.Contains(t, last.Error, "[redacted]")
 }
 
-// privateRegistry 是要求 Basic 认证的源仓库（模拟平台仓库：只有机器人凭据能拉取），记录收到的认证用户。
 type privateRegistry struct {
 	srv  *httptest.Server
 	mu   sync.Mutex
@@ -96,7 +95,6 @@ func newPrivateRegistry(t *testing.T) *privateRegistry {
 	return p
 }
 
-// push 推送一个指定架构的镜像到租户仓库，返回按 digest 的引用与 digest。
 func (p *privateRegistry) push(t *testing.T, arch string) (string, string) {
 	t.Helper()
 	img, err := random.Image(256, 1)
@@ -120,8 +118,6 @@ func robotAuth(p *privateRegistry) *provider.RegistryAuth {
 	return &provider.RegistryAuth{Server: host, Username: robotUser, Password: robotPass, Scope: host + "/opengent/t-tnt1"}
 }
 
-// 自定义镜像（M7-8）：控制面以机器人凭据从平台仓库拉取构建，用目标的 Token 推送到租户 VCR 的 opengent-images；沙箱按
-// digest 引用它；机器人凭据不出现在发给 Vercel 的任何请求中。
 func TestEnsurePushesTheCustomImageBuildToTheTeamVCR(t *testing.T) {
 	x := setup(t)
 	p := newPrivateRegistry(t)
@@ -130,7 +126,6 @@ func TestEnsurePushesTheCustomImageBuildToTheTeamVCR(t *testing.T) {
 	req := x.req("ins_01CUS", "ogi_1")
 	req.Image, req.RegistryAuth = image, robotAuth(p)
 
-	// 没有凭据时拉取失败，错误标记为镜像准备失败（控制器据此给出 IMAGE_PREPARE_FAILED）。
 	anon := req
 	anon.RegistryAuth = nil
 	err := x.d.Ensure(ctx, x.target, anon)
@@ -159,18 +154,15 @@ func TestEnsurePushesTheCustomImageBuildToTheTeamVCR(t *testing.T) {
 	x.rec.mu.Unlock()
 	assert.Equal(t, sandbox.Template{Name: CustomRepository + ":" + tag, Image: image, Status: "ready"}, last)
 
-	// 同一构建在第二个实例上不再推送。
 	before := len(x.rec.statuses())
 	req2 := x.req("ins_01CUT", "ogi_2")
 	req2.Image, req2.RegistryAuth = image, robotAuth(p)
 	require.NoError(t, x.d.Ensure(ctx, x.target, req2))
 	assert.Equal(t, []string{"ready"}, x.rec.statuses()[before:])
 
-	// 构建被回收后删除 VCR 中的副本；再次删除视为成功。
 	require.NoError(t, x.d.RemoveTemplate(ctx, x.target, last))
 	assert.False(t, vcrHas(t, x, CustomRepository+"@"+digest))
 	require.NoError(t, x.d.RemoveTemplate(ctx, x.target, last))
-	// Runtime 镜像的记录不随构建回收删除。
 	require.NoError(t, x.d.RemoveTemplate(ctx, x.target, sandbox.Template{Name: RuntimeRepository + ":rt-abc"}))
 }
 
@@ -190,7 +182,6 @@ func TestCustomImageCapability(t *testing.T) {
 	assert.True(t, sandbox.CapabilitiesFor(&Driver{}, sandbox.Target{Driver: "vercel"}).CustomImage)
 }
 
-// vcrHas 报告 VCR 是否仍能读到 ref（<repo>@<digest>，在本 team / project 下）。
 func vcrHas(t *testing.T, x *fixture, ref string) bool {
 	t.Helper()
 	r, err := name.ParseReference(verceltest.Host(x.f.VCR)+"/acme/opengent/"+ref, name.Insecure)

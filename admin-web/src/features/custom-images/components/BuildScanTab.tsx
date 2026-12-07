@@ -70,10 +70,6 @@ type BuildScanTabProps = {
   onFiltersChange: (next: FindingSearch) => void;
 };
 
-/**
- * 漏洞标签页（plan-custom-images.md 6.1、第九节）：扫描状态、按严重级别与层的汇总、漏洞库时间与是否过期、判定策略；
- * 被阻断时租户管理员可以带原因豁免（策略允许时），扫描失败只能重新扫描；明细在页面中筛选、排序与分页。
- */
 export function BuildScanTab({
   tenant,
   build: b,
@@ -82,7 +78,6 @@ export function BuildScanTab({
   onFiltersChange,
 }: BuildScanTabProps) {
   const { t } = useTranslation(["customImages", "common"]);
-  // 还没有扫描结果：构建在扫描之前失败、仍在进行中，或是 CI3 遗留的 built 构建。
   const noScan = b.scan_status === "pending";
   const report = useQuery({ ...scanQuery(tenant, b.id, b.updated_at), enabled: !noScan });
   if (noScan) {
@@ -295,7 +290,6 @@ function ScanAlerts({ summary, status, waive }: ScanAlertsProps) {
   );
 }
 
-/** 新增层与基础层按严重级别的数量；基础层属于平台，只展示不阻断。 */
 function SeverityMatrix({ summary }: { summary: ScanSummary }) {
   const { t } = useTranslation(["customImages", "status"]);
   return (

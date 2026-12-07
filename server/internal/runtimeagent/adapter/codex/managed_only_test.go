@@ -82,7 +82,6 @@ enabled = false
 			e.Report.Removed = nil
 			require.NoError(t, ApplyCapabilities(context.Background(), e, plan))
 			require.Empty(t, e.Report.Removed, "a repeated sync must not audit already disabled entries")
-			// Detection runs again even when the desired plan did not change.
 			require.NoError(t, os.MkdirAll(e.Path(SkillsDir+"/new-personal"), 0o700))
 			require.NoError(t, ApplyCapabilities(context.Background(), e, plan))
 			if managedOnly {

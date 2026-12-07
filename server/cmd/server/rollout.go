@@ -13,8 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 )
 
-// rolloutCommand 实现 opengent-server rollout environment-id complete|pending（plan-client-instance-environment §6.2）。
-// 返回进程退出码。
 func rolloutCommand(args []string, stdout, stderr io.Writer) int {
 	usage := "usage: opengent-server rollout environment-id complete|pending [--config FILE]"
 	if len(args) < 2 || args[0] != "environment-id" || (args[1] != "complete" && args[1] != "pending") {
@@ -47,7 +45,6 @@ func rolloutCommand(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// commandSource 是写入审计的执行来源：操作系统用户与主机名。
 func commandSource() string {
 	name := "unknown"
 	if u, err := user.Current(); err == nil {

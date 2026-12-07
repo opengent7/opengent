@@ -17,8 +17,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// TestRoutedDockerDirectIPIsCollected 使用独立 Docker 网络与独立 nft 表验证真实内核路径：具有默认路由的实例
-// 直连 1.1.1.1:443 时被宿主机规则丢弃，并经 BlockCollector 产生带地址和端口的上报。
 func TestRoutedDockerDirectIPIsCollected(t *testing.T) {
 	if err := exec.Command("docker", "info").Run(); err != nil {
 		t.Skipf("Docker is unavailable: %v", err)
@@ -79,8 +77,6 @@ func TestRoutedDockerDirectIPIsCollected(t *testing.T) {
 		out, err := exec.CommandContext(ctx, "docker", "network", "create", "--driver", "bridge", "--subnet", pool.String(),
 			"--gateway", gateway, "--ip-range", netip.PrefixFrom(pool.Addr(), 29).String(), networkName).CombinedOutput()
 		if err == nil {
-			// 先取得一个确认无冲突、且尚无容器流量的测试网络，再安装只覆盖该子网的独立 nft 表。
-			// 额外的 /32 落在同一测试 /28 内，验证多地址范围 nft 语法，同时不影响测试网络外的宿主流量。
 			firewall := &HostFirewall{
 				Pool: pool, Pools: []netip.Prefix{netip.PrefixFrom(pool.Addr().Next(), 32)},
 				Table: table, Run: runNft, ReadCounters: readNft,
@@ -93,8 +89,6 @@ func TestRoutedDockerDirectIPIsCollected(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertCollectedDirectIP(ctx, t, firewall)
-			// 模拟运行中 nft table 被外部 reload/flush 删除；Ensure 必须用最后一次成功策略重建，
-			// 重建后的真实内核路径仍要拦截并产生新的动态目标记录。
 			if err := runNft(ctx, "delete table inet "+table+"\n"); err != nil {
 				t.Fatal(err)
 			}

@@ -4,7 +4,6 @@ import { cn } from "~/lib/utils";
 
 type PageHeaderProps = { title: string; description?: string; actions?: ReactNode };
 
-/** 页面标题区：标题、可选状态说明与主操作（AGENTS.md §4.3）。 */
 export function PageHeader({ title, description, actions }: PageHeaderProps) {
   return (
     <header

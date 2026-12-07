@@ -60,18 +60,12 @@ type Agent = components["schemas"]["AgentDefinition"];
 type Version = components["schemas"]["AgentVersion"];
 type AgentCardProps = { agent: Agent };
 type AddVersionDialogProps = { agent: Agent; onClose: () => void };
-/** 与后端 domain.NextAgentVersionStatus 一致，只决定菜单中显示的操作，以服务端结果为准。 */
 const CAN = {
   verify: ["discovered", "testing"],
   publish: ["verified", "deprecated", "published"],
   deprecate: ["published"],
 } as const;
 
-/**
- * Agent 目录与版本（需求文档 §10.2.4，超级管理员）：登记版本、标记验证、发布到通道、弃用、拉黑。
- * ACP 条目（M6 A1，D-074）由平台预置，登记版本时必须固定制品（npm 规格与 integrity，或 binary 下载地址与 sha256）。
- * 内置 Agent 的版本可以"拉取制品"或手动上传制品（Agent Package，需求文档 §9.3）。
- */
 export function AgentCatalogPage() {
   const { t } = useTranslation(["platform", "nav"]);
   const agents = useQuery(agentsQuery());
@@ -379,7 +373,6 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
     "linux-arm64": EMPTY_ROW,
   });
   const validVersion = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(version);
-  // npm 规格默认取条目的包名加上版本号，管理员只需确认并填写 integrity。
   const npmSpec = npm || (npmPackage && version ? `${npmPackage}@${version}` : "");
   const packages = acp
     ? buildPackages(

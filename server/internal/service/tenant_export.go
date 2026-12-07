@@ -20,34 +20,28 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 租户数据导出（需求文档 §6.8.2，P1；M5 T2）。
 const (
 	defaultExportAuditDays = 90
 	maxExportAuditDays     = 366
-	// maxExportAuditRows 限制一次导出的审计条数，超出时在清单中标记 truncated。
-	maxExportAuditRows = 500_000
-	exportPage         = 1000
+	maxExportAuditRows     = 500_000
+	exportPage             = 1000
 )
 
-// TenantExportService 导出租户的成员列表、项目、实例元数据与审计日志（ZIP，内含 CSV 与清单）。不包含密钥、会话内容与
-// Workspace 文件（Workspace 由成员自行下载）。
+// 导出租户元数据与审计日志 ZIP，不含密钥、会话内容与 Workspace 文件。
 type TenantExportService struct {
 	store Store
 	audit *audit.Recorder
 	clock clock.Clock
 }
 
-// NewTenantExportService 创建 TenantExportService。
 func NewTenantExportService(s Store, rec *audit.Recorder, c clock.Clock) *TenantExportService {
 	return &TenantExportService{store: s, audit: rec, clock: c}
 }
 
-// TenantExportInput 是导出的参数：审计日志的时间范围 [From, To)，为零时取最近 90 天，最长 366 天。
 type TenantExportInput struct {
 	From, To time.Time
 }
 
-// ExportManifest 是导出包中的 manifest.json。
 type ExportManifest struct {
 	TenantID   string    `json:"tenant_id"`
 	Slug       string    `json:"slug"`

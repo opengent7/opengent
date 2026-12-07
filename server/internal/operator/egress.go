@@ -29,11 +29,8 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// egressPolicyKey 是策略 ConfigMap 中策略文件的键（与出站代理一致）。
 const egressPolicyKey = "policy.json"
 
-// Egress 把控制面下发的出站策略写成出站代理读取的 ConfigMap（需求文档 §8.6.7；M2 N1）：实例 ID 换成实例 Pod 的地址，
-// 策略或 Pod 地址变化时重写。代理 DaemonSet 直接 watch 该 ConfigMap，更新即时生效。
 type Egress struct {
 	Client    client.Client
 	Namespace string
@@ -43,8 +40,7 @@ type Egress struct {
 	policy   *tunnelv1.EgressPolicy
 	lastHash string
 	trigger  chan event.GenericEvent
-	// builds 是进行中的自定义镜像构建的规则（CI7a）：构建 Pod 按构建 ID 出现在策略中，地址取构建 Pod 的地址。
-	builds map[string]buildEgress
+	builds   map[string]buildEgress
 }
 
 type buildEgress struct {
@@ -52,7 +48,6 @@ type buildEgress struct {
 	rules    *tunnelv1.EgressRules
 }
 
-// SetBuild 登记构建 Pod 的出站规则并触发重写（Pod 地址出现后生效）。
 func (e *Egress) SetBuild(buildID, tenantID string, rules *tunnelv1.EgressRules) {
 	e.mu.Lock()
 	if e.builds == nil {
@@ -63,7 +58,6 @@ func (e *Egress) SetBuild(buildID, tenantID string, rules *tunnelv1.EgressRules)
 	e.kick()
 }
 
-// ClearBuild 删除构建的规则。
 func (e *Egress) ClearBuild(buildID string) {
 	e.mu.Lock()
 	_, ok := e.builds[buildID]
@@ -77,14 +71,13 @@ func (e *Egress) ClearBuild(buildID string) {
 func (e *Egress) kick() {
 	select {
 	case e.trigger <- event.GenericEvent{Object: &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: k8s.EgressPolicyConfigMap, Namespace: e.Namespace}}}:
-	default: // 已有待处理的重写
+	default:
 	}
 }
 
-// buildPolicyKey 是构建在策略文件中的策略名（与 Node Agent 相同）。
+// 策略键格式须与 Node Agent 一致。
 func buildPolicyKey(buildID string) string { return "build:" + buildID }
 
-// withBuilds 返回实例策略加上进行中构建的策略（构建以构建 ID 作为客户端 ID）。
 func withBuilds(p *tunnelv1.EgressPolicy, builds map[string]buildEgress) *tunnelv1.EgressPolicy {
 	if len(builds) == 0 {
 		return p
@@ -108,12 +101,11 @@ func withBuilds(p *tunnelv1.EgressPolicy, builds map[string]buildEgress) *tunnel
 	return out
 }
 
-// NewEgress 创建 Egress。
 func NewEgress(c client.Client, namespace string, logger *slog.Logger) *Egress {
 	return &Egress{Client: c, Namespace: namespace, Logger: logger, trigger: make(chan event.GenericEvent, 1)}
 }
 
-// SetPolicy 保存最近收到的策略并触发重写（隧道控制消息中调用，不阻塞）。
+// 在隧道控制路径调用，仅异步触发重写不阻塞。
 func (e *Egress) SetPolicy(p *tunnelv1.EgressPolicy) {
 	e.mu.Lock()
 	e.policy = p
@@ -121,7 +113,6 @@ func (e *Egress) SetPolicy(p *tunnelv1.EgressPolicy) {
 	e.kick()
 }
 
-// SetupWithManager 注册重写策略的控制器：实例 Pod 变化（地址出现或变化）与新策略都映射到同一个请求。
 func (e *Egress) SetupWithManager(mgr ctrl.Manager) error {
 	one := func(context.Context, client.Object) []reconcile.Request {
 		return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: e.Namespace, Name: k8s.EgressPolicyConfigMap}}}
@@ -139,7 +130,7 @@ func (e *Egress) SetupWithManager(mgr ctrl.Manager) error {
 		}))
 }
 
-// write 生成并应用策略 ConfigMap；还没有策略时不改动已有的 ConfigMap（Operator 重启后控制面会在同步周期内重新下发）。
+// 收到首份策略前绝不改动既有 ConfigMap，防 Operator 重启清空出站规则。
 func (e *Egress) write(ctx context.Context) error {
 	e.mu.Lock()
 	p := e.policy
@@ -191,7 +182,6 @@ func (e *Egress) write(ctx context.Context) error {
 	return nil
 }
 
-// instanceAddrs 返回运行中实例 Pod 与构建 Pod 的地址（实例 ID / 构建 ID → Pod IP）。
 func (e *Egress) instanceAddrs(ctx context.Context) (map[string]netip.Addr, error) {
 	pods := &corev1.PodList{}
 	if err := e.Client.List(ctx, pods, client.MatchingLabels{k8s.LabelManagedBy: k8s.ManagedBy}); err != nil {
@@ -213,7 +203,6 @@ func (e *Egress) instanceAddrs(ctx context.Context) (map[string]netip.Addr, erro
 	return out, nil
 }
 
-// ProxyIP 返回出站代理 Service 的 ClusterIP（实例 Pod 的 DNS 指向它）；Service 不存在时返回空（实例没有出站）。
 func (e *Egress) ProxyIP(ctx context.Context, reader client.Reader) string {
 	svc := &corev1.Service{}
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: k8s.EgressService}, svc); err != nil {

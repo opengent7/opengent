@@ -33,8 +33,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/version"
 )
 
-// RunOperator 运行 K8s / K3s Operator（模式 A，M2 K2）：controller-runtime 管理 AgentInstance 的调和；选主成功的副本
-// 用注册令牌换取身份（首次）并连接 Tunnel Hub，直到 ctx 取消。
 func RunOperator(ctx context.Context, opts config.OperatorEntrypoint, logger *slog.Logger) error {
 	cfg, err := ctrl.GetConfig()
 	if err != nil {
@@ -43,7 +41,6 @@ func RunOperator(ctx context.Context, opts config.OperatorEntrypoint, logger *sl
 	return RunOperatorWithConfig(ctx, cfg, opts, logger)
 }
 
-// RunOperatorWithConfig 与 RunOperator 相同，但使用给定的集群连接（集成测试在集群外运行）。
 func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.OperatorEntrypoint, logger *slog.Logger) error {
 	ctrl.SetLogger(logr.FromSlogHandler(logger.Handler()))
 	scheme := runtime.NewScheme()
@@ -54,8 +51,7 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		return err
 	}
 	managed := labels.SelectorFromSet(labels.Set{k8s.LabelManagedBy: k8s.ManagedBy})
-	// 只缓存 OpenGent 管理的 Pod 与 StatefulSet；Secret 不缓存（Operator 没有跨命名空间读取 Secret 的权限）。ImageBuild 不在
-	// 这里缓存：构建调和是可选功能，由 BuildController 以独立的缓存运行（见下）。
+	// 仅缓存托管 Pod/StatefulSet：无跨命名空间读 Secret 权限，ImageBuild 由独立 BuildController 缓存。
 	byObject := map[client.Object]cache.ByObject{
 		&corev1.Pod{}:         {Label: managed},
 		&appsv1.StatefulSet{}: {Label: managed},
@@ -70,8 +66,7 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		Metrics:                       metricsserver.Options{BindAddress: opts.MetricsAddr},
 		Cache:                         cache.Options{ByObject: byObject},
 		Client:                        client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
-		// 生产中一个进程只有一个 Operator；一致性测试在同一进程中先后运行模式 A 与模式 B 的 Operator，控制器名称不需要
-		// 全局唯一（与 RunPlatformReconciler 相同）。
+		// 同进程一致性测试会先后运行模式 A/B Operator，需跳过全局控制器名唯一性校验。
 		Controller: ctrlconfig.Controller{SkipNameValidation: &skipControllerNameValidation},
 	})
 	if err != nil {
@@ -81,8 +76,7 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		if err := (&k8s.Reconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), ScheduleTimeout: opts.ScheduleTimeout}).SetupWithManager(mgr); err != nil {
 			return err
 		}
-		// 自定义镜像构建（CI7a）：Chart 默认 builds.enabled=false，没有构建命名空间与其中的权限，即使集群装有 ImageBuild CRD
-		// （Chart 总是安装 crds/）也不能监视它。开启或自动时由 BuildController 在条件满足后调和，失败不影响本 manager。
+		// builds.enabled=false 时无构建命名空间权限，即使集群装有 ImageBuild CRD 也不可 watch。
 		if opts.Builds == config.OperatorBuildsOff {
 			logger.Info("custom image builds are disabled on this cluster (builds.enabled=false)")
 		} else if err := mgr.Add(&k8s.BuildController{
@@ -92,7 +86,6 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 			return err
 		}
 	}
-	// 出站代理（M2 N1）：策略写入代理 DaemonSet 读取的 ConfigMap，策略或实例 Pod 地址变化时重写。
 	egress := operator.NewEgress(mgr.GetClient(), opts.Namespace, logger.With("component", "egress-policy"))
 	if err := egress.SetupWithManager(mgr); err != nil {
 		return err
@@ -139,7 +132,7 @@ func buildsMode(b config.OperatorBuilds) string {
 
 var skipControllerNameValidation = true
 
-// operatorTunnel 是只在选主成功的副本上运行的隧道（未实现 LeaderElectionRunnable，manager 默认按需选主处理）。
+// 未实现 LeaderElectionRunnable，由 manager 保证仅在主副本运行。
 type operatorTunnel struct {
 	mgr       ctrl.Manager
 	opts      config.OperatorEntrypoint
@@ -149,7 +142,6 @@ type operatorTunnel struct {
 	logger    *slog.Logger
 }
 
-// Start 在缓存就绪后注册节点并维持选主副本的隧道，直到 ctx 取消。
 func (t *operatorTunnel) Start(ctx context.Context) error {
 	if !t.mgr.GetCache().WaitForCacheSync(ctx) {
 		return errors.New("cache did not sync")
@@ -169,8 +161,6 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 	}
 	proxyIP := func(ctx context.Context) string { return t.egress.ProxyIP(ctx, t.mgr.GetAPIReader()) }
 	agent.SetEgress(t.egress.SetPolicy, proxyIP)
-	// 自定义镜像构建（CI7a）：两种模式下都由隧道组件受理；构建 Pod 由调和器（Operator 或模式 B 的控制面）创建。Chart
-	// builds.enabled=false 时不受理，派发来的构建立即以 PREPARE_FAILED 结束并说明如何开启。
 	if t.opts.Builds != config.OperatorBuildsOff {
 		agent.SetBuilds(operator.BuildOptions{
 			Cluster:   &k8s.BuildClient{Client: t.mgr.GetClient(), Reader: t.mgr.GetAPIReader(), Clientset: t.clientset},
@@ -197,7 +187,6 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 	return err
 }
 
-// identity 读取身份 Secret；不存在时用注册令牌注册并保存（需求文档 §8.3.1 模式 A）。
 func (t *operatorTunnel) identity(ctx context.Context, store *operator.SecretStore) (*operator.Identity, error) {
 	id, err := store.Load(ctx)
 	if err == nil {
@@ -226,7 +215,6 @@ func (t *operatorTunnel) identity(ctx context.Context, store *operator.SecretSto
 	}
 	id = &operator.Identity{NodeID: e.NodeID, TargetID: e.TargetID, HubAddr: o.HubAddr, ServerName: o.ServerName, CA: e.CA}
 	if err := store.Save(ctx, *id, e.Cert); err != nil {
-		// 令牌已被消费：需要在 Admin Web 重新生成注册令牌。
 		return nil, fmt.Errorf("registered as %s but could not save the identity (generate a new registration token): %w", e.NodeID, err)
 	}
 	t.logger.Info("operator registered", "node_id", e.NodeID, "target_id", e.TargetID)

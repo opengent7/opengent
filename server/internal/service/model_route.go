@@ -27,8 +27,7 @@ var (
 	_ gateway.RouteRevisionFencer = (*CredentialService)(nil)
 )
 
-// WithPublishedRevisionFence 在 Gateway 施加冷却重置的瞬间对目标路由组行加 FOR SHARE 锁并校验当前已发布版本仍等于 revisionID，
-// 通过后在持锁事务窗口内执行纯内存回调 fn；若路由组不存在、未发布或已切换到新版本，返回 gateway.ErrRouteRevisionConflict（D-125）。
+// 加 FOR SHARE 锁并校验版本未变后执行纯内存回调 fn（禁止 I/O），版本不符返回 ErrRouteRevisionConflict。
 func (s *CredentialService) WithPublishedRevisionFence(ctx context.Context, tenantID, routeGroupID, revisionID string, fn func() error) error {
 	if tenantID == "" || routeGroupID == "" || revisionID == "" {
 		return gateway.ErrRouteRevisionConflict
@@ -51,10 +50,7 @@ func (s *CredentialService) WithPublishedRevisionFence(ctx context.Context, tena
 	})
 }
 
-// ResolveModelRoute 实现 gateway.ModelRouteResolver（M6 L 阶段 1，plan §4.1 第 3–4 步）：在 caller 租户的作用域内按模型 slug
-// 读取已发布路由组的当前发布版本（不可变快照）；路由组不允许 caller 的项目时与不存在相同（ErrModelRouteNotFound）。成员按
-// 连接、目录条目与账户的当前状态过滤（每次请求查库，停用立即生效），并带上账户设置的调度限制；连接的插件对租户不可用（租户
-// 停用或平台禁止）的成员记入 Skipped（带原因）。不返回任何凭据。
+// 不返回凭据；项目无权访问与不存在统一返回 ErrModelRouteNotFound，成员按实时状态过滤。
 func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gateway.Upstream, model string) (gateway.ModelRoute, error) {
 	var out gateway.ModelRoute
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
@@ -80,8 +76,6 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 	return out, err
 }
 
-// buildModelRoute 把发布版本的快照解析为路由：成员按连接、目录条目与账户的当前状态过滤（每次请求查库，停用立即生效），带上账户的调度
-// 限制、价格快照与成员在快照中的序号；插件对租户不可用的成员记入 Skipped。调用方已在租户作用域内并校验过路由组。
 func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, caller gateway.Upstream, groupID, modelSlug, revisionID string,
 	strategyRaw, membersRaw []byte,
 ) (gateway.ModelRoute, error) {
@@ -132,12 +126,10 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	if err != nil {
 		return out, err
 	}
-	// 推理强度的取舍方向（D-084 第 155 项）：连接覆盖优先，否则取平台设置；每次请求读取，修改立即生效
 	settings, err := modelGatewaySettings(ctx, q)
 	if err != nil {
 		return out, err
 	}
-	// 租户安全策略（D-122 loop_guard / stream_continuation / pii_masking / content_routing）：每次请求读取，修改立即生效
 	policy, err := loadSecurityPolicy(ctx, q, tid)
 	if err != nil {
 		return out, err
@@ -147,7 +139,6 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	out.PIIMasking = policy.ModelGatewayPIIMasking
 	out.ContentRoutingEnabled = policy.ModelGatewayContentRouting
 	out.ContentRouting = strategy.ContentRouting
-	// 租户级声明式策略规则（D-127）：同事务读取，新增、修改、停用与删除对下一次请求立即生效。
 	policyRows, err := q.ListEnabledModelGatewayPolicies(ctx, tid)
 	if err != nil {
 		return out, err
@@ -161,7 +152,6 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, caller.ProjectID) {
 			continue
 		}
-		// the plugin is disabled for the tenant or denied by the platform: no new requests through its connections
 		if reason := gatewayPluginReason(plugins, p.PluginKey); reason != "" {
 			skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: reason}
 			continue
@@ -217,17 +207,13 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			ReasoningEffort: m.ReasoningEffort,
 		}
 		if p.ProviderKind == domain.GatewayKindExternal {
-			// an external connection's inference credential is on the connection; its accounts are the backend's
 			member.Accounts, member.ConnectionCredential = nil, true
-			// item 195: the tenant admin attests the backend serves the connection's models from one upstream account
 			member.SingleUpstreamAccount = p.SingleUpstreamAccount && domain.SingleUpstreamAccountPlugin(p.PluginKey)
 		}
 		out.Members = append(out.Members, member)
 		out.MemberIndexes = append(out.MemberIndexes, i)
 		out.Prices = append(out.Prices, priceSnap)
 	}
-	// Resolve optional native-only decision model target (D-122 §1 & §3④: must be tenant-owned,
-	// project-authorized, active native provider with an enabled catalog entry and active account).
 	if out.ContentRoutingEnabled && strategy.ContentRouting != nil && strategy.ContentRouting.DecisionModel != nil {
 		dm := strategy.ContentRouting.DecisionModel
 		if p, ok := usable[dm.ProviderID]; ok && p.ProviderKind == domain.GatewayKindNative && p.PluginKey == domain.GatewayPluginOpenGent {
@@ -253,8 +239,6 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	return out, nil
 }
 
-// catalogServes finds the enabled catalog entry of the member's connection that publishes its backend
-// model on its protocol.
 func catalogServes(entries []sqlc.ListModelRouteCatalogEntriesRow, m domain.RouteMember) (sqlc.ListModelRouteCatalogEntriesRow, bool) {
 	for _, e := range entries {
 		if e.ProviderID == m.ProviderID && e.BackendModel == m.BackendModel && e.BackendRouteRef == m.BackendRouteRef &&
@@ -265,8 +249,7 @@ func catalogServes(entries []sqlc.ListModelRouteCatalogEntriesRow, m domain.Rout
 	return sqlc.ListModelRouteCatalogEntriesRow{}, false
 }
 
-// entryPrice is the catalog entry's price as of this request, nil when it has none (or a stored price no
-// longer passes validation: the request is then unpriced rather than mispriced).
+// Invalid stored prices return nil so the request is unpriced rather than mispriced.
 func entryPrice(e sqlc.ListModelRouteCatalogEntriesRow) *gateway.ModelPriceSnapshot {
 	price, ok := decodePrice(e.PriceSnapshot)
 	if !ok {
@@ -275,7 +258,6 @@ func entryPrice(e sqlc.ListModelRouteCatalogEntriesRow) *gateway.ModelPriceSnaps
 	return &gateway.ModelPriceSnapshot{CatalogEntryID: e.ID, Price: price}
 }
 
-// decodePrice reads a catalog entry's price_snapshot column.
 func decodePrice(raw []byte) (domain.ModelPrice, bool) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return domain.ModelPrice{}, false
@@ -288,8 +270,6 @@ func decodePrice(raw []byte) (domain.ModelPrice, bool) {
 	return p, err == nil
 }
 
-// blendedPricePerMillion returns comparable per-million-token prices (input+output and cache read)
-// for cheapest / free_first / free_cheapest routing (matching Magpie's Seat.Cost & Seat.CacheCost).
 func blendedPricePerMillion(s *gateway.ModelPriceSnapshot) (float64, float64, bool) {
 	if s == nil {
 		return 0, 0, false
@@ -308,8 +288,6 @@ func blendedPricePerMillion(s *gateway.ModelPriceSnapshot) (float64, float64, bo
 	return in + out, cacheRead, true
 }
 
-// gatewayProtocolURL resolves a connection's inference URL, path join style and auth header for a
-// specific wire protocol (D-124).
 func gatewayProtocolURL(p sqlc.ListModelRouteProvidersRow, proto string) (gateway.ResolvedUpstreamURL, bool) {
 	if p.ProviderKind == domain.GatewayKindExternal {
 		u, err := url.Parse(p.InferenceBaseUrl)
@@ -334,8 +312,7 @@ func gatewayProtocolURL(p sqlc.ListModelRouteProvidersRow, proto string) (gatewa
 	return gateway.ResolvedUpstreamURL{URL: u, PathStyle: resolved.PathStyle, AuthHeader: p.AuthHeader}, true
 }
 
-// gatewayBaseURL is a connection's base for inference: a native connection's own upstream address, else its
-// vendor's official one; an external connection's inference address (never its management address).
+// External connections always use inference address, never management address.
 func gatewayBaseURL(p sqlc.ListModelRouteProvidersRow) (*url.URL, bool) {
 	if p.ProviderKind == domain.GatewayKindExternal {
 		u, err := url.Parse(p.InferenceBaseUrl)
@@ -355,17 +332,14 @@ func gatewayBaseURL(p sqlc.ListModelRouteProvidersRow) (*url.URL, bool) {
 	return nil, false
 }
 
-// ModelCredential 实现 gateway.ModelRouteResolver：在租户作用域内读取账户的上游凭据密文（账户与连接启用、密钥用途为
-// upstream_credential），以 Secret Box 按密钥的用途绑定解密。accountID 为空时是外部连接自身的推理凭据（连接启用、
-// 密钥用途为 backend_inference；管理凭据从不用于推理）。明文只返回给本次尝试，不缓存、不记录。
+// 按用途绑定解密（管理凭据绝不用于推理）；明文仅限本次尝试，不缓存不记录。
 func (s *CredentialService) ModelCredential(ctx context.Context, tenantID, providerID, accountID string) (modelgateway.Credential, error) {
 	return s.ModelCredentialAtVersion(ctx, tenantID, providerID, accountID, time.Time{})
 }
 
 var _ gateway.ModelAtomicProbeResolver = (*CredentialService)(nil)
 
-// ModelCredentialAtVersion 在单条 SQL 查询中同时读取凭据密文与供应商 updated_at；
-// 当 expectedUpdatedAt 非零且供应商行已发生并发更新时拒绝解密并返回 ErrCredentialDenied，防止把新密钥发往旧地址（D-124）。
+// 单条 SQL 同时校验供应商 updated_at；并发修改时拒绝解密并返回 ErrCredentialDenied，防止新密钥发往旧地址。
 func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenantID, providerID, accountID string, expectedUpdatedAt time.Time) (modelgateway.Credential, error) {
 	var row sqlc.GetModelGatewayAccountCredentialRow
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -402,10 +376,6 @@ func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenant
 
 var _ gateway.ModelConnectionResolver = (*CredentialService)(nil)
 
-// ModelConnectionProbe 实现 gateway.ModelConnectionResolver（连接测试 `:test`）：在租户作用域内读取连接的当前配置，与 `/m/` 使用
-// 同一组查询（ListModelRouteProviders / ListModelRouteAccounts）与同一个推理地址规则；自有供应商取第一个启用且有凭据的账户。
-// 插件对租户不可用时与连接停用相同（Active 为 false）。
-// 不返回凭据（由 Gateway 随后经 ModelCredential 解密）。
 func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, providerID string) (gateway.ModelConnectionProbe, error) {
 	var out gateway.ModelConnectionProbe
 	if tenantID == "" || providerID == "" {
@@ -427,7 +397,6 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 		proto := probeProtocol(p)
 		out = gateway.ModelConnectionProbe{
 			PluginKey: p.PluginKey, External: p.ProviderKind == domain.GatewayKindExternal,
-			// a connection whose plugin is disabled for the tenant is not tested (as a disabled connection)
 			Active:              p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == "",
 			ProviderUpdatedAt:   p.UpdatedAt.Time,
 			Protocol:            proto,
@@ -439,7 +408,6 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 			ResponsesBaseURL:    p.ResponsesBaseUrl,
 			AnthropicBaseURL:    p.AnthropicBaseUrl,
 			FetchModelsDisabled: !p.FetchModels,
-			// the management tier the connection has (a confirmed scope) and the one it asks for (for the scope probe)
 			ManagementScope: domain.ManagementScopeState{
 				Scope: p.ManagementScope, Result: p.ManagementResult, DedicatedAllowed: p.DedicatedAllowed, Attested: p.DedicatedAttested,
 			}.Effective(),
@@ -474,9 +442,6 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 	return out, err
 }
 
-// probeProtocol is the protocol a connection test probes with: respects base_api and explicit
-// per-protocol URLs on native connections, falling back to upstream_provider; external connections
-// leave it to the connector.
 func probeProtocol(p sqlc.ListModelRouteProvidersRow) wire.Protocol {
 	if p.ProviderKind == domain.GatewayKindExternal {
 		return ""
@@ -486,10 +451,7 @@ func probeProtocol(p sqlc.ListModelRouteProvidersRow) wire.Protocol {
 
 var _ gateway.ModelManagementResolver = (*CredentialService)(nil)
 
-// ModelManagementCredential 实现 gateway.ModelManagementResolver（plan §6.1.1）：在租户作用域内读取外部连接的管理地址与管理凭据
-// 密文（连接启用、密钥用途为 backend_management），以 Secret Box 按密钥的用途绑定解密。只有 Gateway 的管理端点调用它；`/m/` 的
-// ModelRouteResolver 不包含此方法，ModelCredential 也只解密推理（backend_inference）与账户（upstream_credential）用途的密钥，
-// 推理路径拿不到管理凭据。管理地址按推理地址的规则校验（http / https 且有主机）。明文只返回给本次调用，不缓存、不记录。
+// 仅解密 backend_management 用途的管理凭据，与推理路径接口隔离（/m/ 不可访问）；明文仅限本次调用，不缓存不记录。
 func (s *CredentialService) ModelManagementCredential(ctx context.Context, tenantID, providerID string) (gateway.ManagementCredential, error) {
 	return s.managementCredential(ctx, tenantID, providerID, func(q *sqlc.Queries) (sqlc.GetModelGatewayManagementCredentialRow, error) {
 		return q.GetModelGatewayManagementCredential(ctx, sqlc.GetModelGatewayManagementCredentialParams{TenantID: tenantID, ProviderID: providerID})
@@ -498,8 +460,7 @@ func (s *CredentialService) ModelManagementCredential(ctx context.Context, tenan
 
 var _ gateway.ModelCleanupResolver = (*CredentialService)(nil)
 
-// ModelCleanupCredential 实现 gateway.ModelCleanupResolver：同 ModelManagementCredential，但连接可以是停用的——只供 tokens.cleanup 使用，
-// 控制面在删除连接的托管 Key 之前先停用连接（第 331 项）。
+// 仅限 tokens.cleanup 使用：允许读取已停用连接的管理凭据（删连接清理托管 Key 前会先停用连接）。
 func (s *CredentialService) ModelCleanupCredential(ctx context.Context, tenantID, providerID string) (gateway.ManagementCredential, error) {
 	return s.managementCredential(ctx, tenantID, providerID, func(q *sqlc.Queries) (sqlc.GetModelGatewayManagementCredentialRow, error) {
 		row, err := q.GetModelGatewayCleanupCredential(ctx, sqlc.GetModelGatewayCleanupCredentialParams{TenantID: tenantID, ProviderID: providerID})

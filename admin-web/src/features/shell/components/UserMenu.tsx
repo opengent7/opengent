@@ -21,7 +21,6 @@ import { useMe } from "~/features/shell/context";
 import { useShellStore } from "~/features/shell/store";
 import { initials } from "~/lib/format";
 
-/** 用户菜单：账号信息、外观设置、API Token、修改密码、退出登录。 */
 export function UserMenu() {
   const { t } = useTranslation(["shell", "common"]);
   const me = useMe();

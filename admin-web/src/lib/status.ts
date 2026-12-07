@@ -15,12 +15,10 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 
-/** 状态的语气：决定颜色（语义令牌）；图标与文案另外表达，不只靠颜色（AGENTS.md §4.3）。 */
 export type Tone = "success" | "warning" | "error" | "info" | "neutral" | "progress";
 
 export type StatusStyle = { tone: Tone; icon: LucideIcon };
 
-/** 各资源的状态 → 样式。新增状态在这里登记，文案在 status 命名空间 <kind>.<status>。 */
 export const STATUS_STYLES = {
   signup: {
     pending_email: { tone: "info", icon: CircleDashedIcon },
@@ -125,7 +123,6 @@ export const STATUS_STYLES = {
     active: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CircleMinusIcon },
   },
-  /** 外部连接管理级别的探测结果（plan §6.1.1）；其余失败分类显示为 failed，原因另行说明。 */
   managementProbe: {
     pending: { tone: "info", icon: CircleDashedIcon },
     ok: { tone: "success", icon: ShieldCheckIcon },
@@ -137,7 +134,6 @@ export const STATUS_STYLES = {
     shared_backend: { tone: "error", icon: OctagonAlertIcon },
     bundled_backend: { tone: "warning", icon: OctagonAlertIcon },
   },
-  /** 外部后端的上游账户（accounts.read，dedicated，产品决定 161：只显示状态）。 */
   externalAccount: {
     active: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CircleMinusIcon },
@@ -147,14 +143,12 @@ export const STATUS_STYLES = {
     pending: { tone: "info", icon: CircleDashedIcon },
     other: { tone: "neutral", icon: InfoIcon },
   },
-  /** 对账报告中的差异（usage.reconcile，PR E.6）：缺失为错误，数字不一致为警告。 */
   reconcileDiff: {
     missing_on_backend: { tone: "error", icon: CircleXIcon },
     missing_in_opengent: { tone: "error", icon: OctagonAlertIcon },
     token_mismatch: { tone: "warning", icon: TriangleAlertIcon },
     cost_mismatch: { tone: "warning", icon: CircleAlertIcon },
   },
-  /** 模型网关连接的异步操作（推理 Key 轮换，PR E.7）。 */
   gatewayOperation: {
     pending: { tone: "progress", icon: LoaderCircleIcon },
     running: { tone: "progress", icon: LoaderCircleIcon },
@@ -176,7 +170,6 @@ export const STATUS_STYLES = {
     published: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CirclePauseIcon },
   },
-  // 模型网关插件：本租户的启用状态与平台的允许 / 禁止。
   gatewayPlugin: {
     enabled: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CircleMinusIcon },
@@ -201,7 +194,6 @@ export const STATUS_STYLES = {
     approved: { tone: "success", icon: CircleCheckIcon },
     rejected: { tone: "error", icon: CircleXIcon },
   },
-  // 自定义镜像构建（plan-custom-images.md 4.8）：built 是推送后、扫描判定前的瞬时状态（CI3 遗留的构建可能停在这里）。
   imageBuild: {
     queued: { tone: "info", icon: CircleDashedIcon },
     preparing: { tone: "progress", icon: LoaderCircleIcon },
@@ -216,7 +208,6 @@ export const STATUS_STYLES = {
     cancelled: { tone: "neutral", icon: CircleMinusIcon },
     pruned: { tone: "neutral", icon: ArchiveIcon },
   },
-  // 构建的漏洞扫描状态（plan-custom-images.md 6.1）：blocked 可豁免或重新扫描，failed 只能重新扫描。
   imageScan: {
     pending: { tone: "info", icon: CircleDashedIcon },
     passed: { tone: "success", icon: CircleCheckIcon },
@@ -224,7 +215,6 @@ export const STATUS_STYLES = {
     waived: { tone: "warning", icon: ShieldCheckIcon },
     failed: { tone: "error", icon: CircleXIcon },
   },
-  // 构建的在线验证（plan-custom-images.md 6.3）：skipped 表示不需要验证。
   imageVerification: {
     pending: { tone: "info", icon: CircleDashedIcon },
     skipped: { tone: "neutral", icon: CircleMinusIcon },
@@ -232,7 +222,6 @@ export const STATUS_STYLES = {
     passed: { tone: "success", icon: CircleCheckIcon },
     failed: { tone: "error", icon: CircleXIcon },
   },
-  // 漏洞严重级别（Trivy）：图标随级别不同，不只靠颜色区分。
   vulnSeverity: {
     CRITICAL: { tone: "error", icon: OctagonAlertIcon },
     HIGH: { tone: "error", icon: TriangleAlertIcon },

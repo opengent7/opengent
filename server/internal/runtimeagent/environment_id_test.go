@@ -16,7 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 )
 
-// og-init 的 write-files 接受环境 ID 文件，并覆盖成员改过的内容（plan-client-instance-environment §6.2）。
 func TestEnvironmentIDFileWrittenByOgInit(t *testing.T) {
 	home := t.TempDir()
 	dst := filepath.Join(home, ".t3", "userdata", "environment-id")
@@ -64,7 +63,6 @@ func TestEnvironmentIDDescriptor(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "env-1", id)
 
-	// 不跟随重定向；错误不带实例返回的正文。
 	followed := false
 	redirect := descriptorClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != EnvironmentDescriptorPath {

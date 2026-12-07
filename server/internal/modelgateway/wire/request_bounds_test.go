@@ -1,7 +1,4 @@
 // 来源：yetone/magpie internal/gateway/request_bounds_test.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
-// OpenGent 改动：上游经 Server 的各协议处理函数调用，这里直接调用 ReadRequestBody（handler 包一层 WriteError）；
-// 只保留与本包有关的用例（大小、时限、解压上限、未知长度、读取失败、拒绝后不排空），去掉 9 × 30 MiB 与 160 条并发流两个
-// 只针对上游内存预算的用例。
 
 package wire
 
@@ -110,8 +107,6 @@ func TestRequestBodyDeadlineCleared(t *testing.T) {
 		_, _ = io.WriteString(w, "first\n")
 		w.(http.Flusher).Flush()
 		time.Sleep(100 * time.Millisecond)
-		// The read deadline must be cleared before the first response byte;
-		// otherwise the server closes keepalive input during a long stream.
 		_, _ = io.WriteString(w, "last\n")
 	}))
 	gw.Config.ConnState = func(_ net.Conn, state http.ConnState) {
@@ -218,7 +213,6 @@ type failedBodyReader struct{}
 
 func (failedBodyReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
-// The read deadline ends with the body, before any generation/stream starts.
 type deadlineRecorder struct {
 	http.ResponseWriter
 	deadlines *[]time.Time

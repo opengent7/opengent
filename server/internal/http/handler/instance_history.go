@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// RevokeInstanceSessions 吊销实例内的全部 T3 会话。
 func (a *API) RevokeInstanceSessions(ctx context.Context, req gen.RevokeInstanceSessionsRequestObject) (gen.RevokeInstanceSessionsResponseObject, error) {
 	out, err := a.Instances.RevokeSessions(ctx, req.Instance)
 	if err != nil {
@@ -21,7 +20,6 @@ func (a *API) RevokeInstanceSessions(ctx context.Context, req gen.RevokeInstance
 	return resp, nil
 }
 
-// ListInstanceEvents 返回实例保留期内的事件。
 func (a *API) ListInstanceEvents(ctx context.Context, req gen.ListInstanceEventsRequestObject) (gen.ListInstanceEventsResponseObject, error) {
 	var types []string
 	if req.Params.Type != nil {
@@ -45,7 +43,6 @@ func (a *API) ListInstanceEvents(ctx context.Context, req gen.ListInstanceEvents
 	return resp, nil
 }
 
-// ListOperations 返回当前租户内的操作记录列表。
 func (a *API) ListOperations(ctx context.Context, req gen.ListOperationsRequestObject) (gen.ListOperationsResponseObject, error) {
 	var f service.OperationFilter
 	if req.Params.Status != nil {
@@ -71,7 +68,6 @@ func (a *API) ListOperations(ctx context.Context, req gen.ListOperationsRequestO
 	return resp, nil
 }
 
-// ListInstanceOperations 返回实例的操作记录。
 func (a *API) ListInstanceOperations(ctx context.Context, req gen.ListInstanceOperationsRequestObject) (gen.ListInstanceOperationsResponseObject, error) {
 	page, err := a.Instances.ListOperations(ctx, req.Instance, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -87,7 +83,6 @@ func (a *API) ListInstanceOperations(ctx context.Context, req gen.ListInstanceOp
 	return resp, nil
 }
 
-// GetInstanceLogs 返回运行中实例的 Runtime 系统日志。
 func (a *API) GetInstanceLogs(ctx context.Context, req gen.GetInstanceLogsRequestObject) (gen.GetInstanceLogsResponseObject, error) {
 	out, err := a.Instances.Logs(ctx, req.Instance, req.Params.Tail)
 	if err != nil {

@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// ModelVirtualKeyService 是模型网关虚拟 Key 接口依赖的用例（P1，plan-model-gateway-plugins.md §5.3、§8）。
 type ModelVirtualKeyService interface {
 	ListMine(ctx context.Context, pageSize int, pageToken string) (*service.ModelVirtualKeyPage, error)
 	ListMineModels(ctx context.Context, projectID string) ([]service.ModelKeyModel, error)
@@ -77,7 +76,6 @@ func issuedModelVirtualKeyDTO(k *service.IssuedModelVirtualKey) gen.CreatedModel
 	return out
 }
 
-// ListMyModelKeys 返回本人的虚拟 Key。
 func (a *API) ListMyModelKeys(ctx context.Context, req gen.ListMyModelKeysRequestObject) (gen.ListMyModelKeysResponseObject, error) {
 	p, err := a.ModelVirtualKeys.ListMine(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
@@ -86,7 +84,6 @@ func (a *API) ListMyModelKeys(ctx context.Context, req gen.ListMyModelKeysReques
 	return gen.ListMyModelKeys200JSONResponse(modelVirtualKeyListDTO(p)), nil
 }
 
-// ListMyModelKeyModels 返回本人在项目中经虚拟 Key 能使用的模型。
 func (a *API) ListMyModelKeyModels(ctx context.Context, req gen.ListMyModelKeyModelsRequestObject) (gen.ListMyModelKeyModelsResponseObject, error) {
 	models, err := a.ModelVirtualKeys.ListMineModels(ctx, req.Params.ProjectId)
 	if err != nil {
@@ -99,7 +96,6 @@ func (a *API) ListMyModelKeyModels(ctx context.Context, req gen.ListMyModelKeyMo
 	return out, nil
 }
 
-// CreateMyModelKey 签发本人的虚拟 Key（令牌只在响应中出现一次）。
 func (a *API) CreateMyModelKey(ctx context.Context, req gen.CreateMyModelKeyRequestObject) (gen.CreateMyModelKeyResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
@@ -115,7 +111,6 @@ func (a *API) CreateMyModelKey(ctx context.Context, req gen.CreateMyModelKeyRequ
 	return gen.CreateMyModelKey201JSONResponse(issuedModelVirtualKeyDTO(k)), nil
 }
 
-// RotateMyModelKey 轮换本人的虚拟 Key。
 func (a *API) RotateMyModelKey(ctx context.Context, req gen.RotateMyModelKeyRequestObject) (gen.RotateMyModelKeyResponseObject, error) {
 	var ttl *int
 	if req.Body != nil {
@@ -128,7 +123,6 @@ func (a *API) RotateMyModelKey(ctx context.Context, req gen.RotateMyModelKeyRequ
 	return gen.RotateMyModelKey200JSONResponse(issuedModelVirtualKeyDTO(k)), nil
 }
 
-// RevokeMyModelKey 吊销本人的虚拟 Key。
 func (a *API) RevokeMyModelKey(ctx context.Context, req gen.RevokeMyModelKeyRequestObject) (gen.RevokeMyModelKeyResponseObject, error) {
 	v, err := a.ModelVirtualKeys.RevokeMine(ctx, req.Key)
 	if err != nil {
@@ -137,7 +131,6 @@ func (a *API) RevokeMyModelKey(ctx context.Context, req gen.RevokeMyModelKeyRequ
 	return gen.RevokeMyModelKey200JSONResponse(modelVirtualKeyDTO(v)), nil
 }
 
-// ListModelVirtualKeys 返回本租户的虚拟 Key（租户管理员）。
 func (a *API) ListModelVirtualKeys(ctx context.Context, req gen.ListModelVirtualKeysRequestObject) (gen.ListModelVirtualKeysResponseObject, error) {
 	p := req.Params
 	page, err := a.ModelVirtualKeys.ListTenant(ctx, service.ModelVirtualKeyFilter{ProjectID: deref(p.ProjectId), UserID: deref(p.UserId)},
@@ -148,7 +141,6 @@ func (a *API) ListModelVirtualKeys(ctx context.Context, req gen.ListModelVirtual
 	return gen.ListModelVirtualKeys200JSONResponse(modelVirtualKeyListDTO(page)), nil
 }
 
-// RevokeModelVirtualKey 吊销本租户的一个虚拟 Key（租户管理员）。
 func (a *API) RevokeModelVirtualKey(ctx context.Context, req gen.RevokeModelVirtualKeyRequestObject) (gen.RevokeModelVirtualKeyResponseObject, error) {
 	v, err := a.ModelVirtualKeys.RevokeTenant(ctx, req.Key)
 	if err != nil {

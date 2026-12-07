@@ -31,7 +31,6 @@ func TestAgentPackageMounts(t *testing.T) {
 	if ms := (&Provider{}).agentPackageMounts(spec); ms != nil {
 		t.Fatalf("mounts without a cache: %+v", ms)
 	}
-	// 没有制品的规格摘要与加入该字段之前相同（升级 Node Agent 不重建已有容器）。
 	if h := specHash(Spec{InstanceID: "ins_1", Image: "img"}); h != specHash(Spec{InstanceID: "ins_1", Image: "img", AgentPackages: nil}) {
 		t.Fatal("hash changed")
 	}
