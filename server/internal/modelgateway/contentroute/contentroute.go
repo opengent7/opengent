@@ -278,7 +278,8 @@ func extractReplyText(proto wire.Protocol, body []byte) string {
 	}
 }
 
-// ApplyReasoningEffort sets the reasoning effort override on a client request body in memory.
+// ApplyReasoningEffort sets the reasoning effort override on a client request body in memory,
+// clearing any case- or Unicode-folded aliases of the effort/thinking fields to prevent cross-protocol bypass.
 func ApplyReasoningEffort(proto wire.Protocol, body []byte, effort string) []byte {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if effort == "" || len(body) == 0 {
@@ -290,36 +291,63 @@ func ApplyReasoningEffort(proto wire.Protocol, body []byte, effort string) []byt
 	if err := dec.Decode(&m); err != nil || m == nil {
 		return body
 	}
+	deleteFolded := func(obj map[string]any, target string) {
+		for k := range obj {
+			if strings.EqualFold(k, target) {
+				delete(obj, k)
+			}
+		}
+	}
+	takeFoldedMap := func(obj map[string]any, target string) map[string]any {
+		var found map[string]any
+		if exact, ok := obj[target].(map[string]any); ok {
+			found = exact
+		}
+		for k, v := range obj {
+			if strings.EqualFold(k, target) {
+				if found == nil {
+					if sub, ok := v.(map[string]any); ok {
+						found = sub
+					}
+				}
+				delete(obj, k)
+			}
+		}
+		return found
+	}
 	switch proto {
 	case wire.Anthropic:
 		if effort == "none" {
-			delete(m, "thinking")
-			if oc, ok := m["output_config"].(map[string]any); ok {
-				delete(oc, "effort")
-				if len(oc) == 0 {
-					delete(m, "output_config")
+			deleteFolded(m, "thinking")
+			if oc := takeFoldedMap(m, "output_config"); oc != nil {
+				deleteFolded(oc, "effort")
+				if len(oc) > 0 {
+					m["output_config"] = oc
 				}
 			}
 		} else {
-			oc, _ := m["output_config"].(map[string]any)
+			oc := takeFoldedMap(m, "output_config")
 			if oc == nil {
 				oc = map[string]any{}
 			}
+			deleteFolded(oc, "effort")
 			oc["effort"] = effort
 			m["output_config"] = oc
 		}
 	case wire.Responses:
 		if effort == "none" {
-			delete(m, "reasoning")
+			deleteFolded(m, "reasoning")
 		} else {
-			r, _ := m["reasoning"].(map[string]any)
+			r := takeFoldedMap(m, "reasoning")
 			if r == nil {
 				r = map[string]any{}
 			}
+			deleteFolded(r, "effort")
 			r["effort"] = effort
 			m["reasoning"] = r
 		}
 	default: // wire.Chat
+		deleteFolded(m, "reasoning_effort")
 		m["reasoning_effort"] = effort
 	}
 	if out := marshalNoEscape(m); out != nil {

@@ -32,6 +32,8 @@ type ModelGatewayMetrics struct {
 	// digestMismatch 是启动时摘要不一致而停用的插件（model_gateway.plugin_digest_mismatch=disable_plugin，D-084 第 92 项），
 	// 每个插件一个取值 1 的序列；标签只取已注册插件的 plugin_key。
 	digestMismatch *prometheus.GaugeVec
+	// policyEvals 统计租户级模型网关声明式策略规则命中次数（D-127）；标签有界：mode（enforce/audit_only）与 action 固定枚举。
+	policyEvals *prometheus.CounterVec
 
 	mu   sync.Mutex
 	last map[blockedKey]*blockedLog
@@ -59,6 +61,10 @@ func NewModelGatewayMetrics(clk clock.Clock) *ModelGatewayMetrics {
 			Name: "opengent_model_gateway_plugin_digest_mismatch",
 			Help: "1 for each model gateway plugin disabled at startup because its manifest digest does not match the build (model_gateway.plugin_digest_mismatch=disable_plugin).",
 		}, []string{"plugin_key"}),
+		policyEvals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "opengent_model_gateway_policy_evaluations_total",
+			Help: "Model gateway declarative policy rule matches by mode and bounded action enum (D-127).",
+		}, []string{"mode", "action"}),
 		last: map[blockedKey]*blockedLog{},
 		clk:  clk,
 	}
@@ -69,7 +75,28 @@ func (m *ModelGatewayMetrics) Register(reg prometheus.Registerer) error {
 	if err := reg.Register(m.blocked); err != nil {
 		return err
 	}
-	return reg.Register(m.digestMismatch)
+	if err := reg.Register(m.digestMismatch); err != nil {
+		return err
+	}
+	return reg.Register(m.policyEvals)
+}
+
+// policyEvaluated 记录一次策略规则命中（标签严格校验为固定枚举，绝不含租户 ID、策略名或正文）。
+func (m *ModelGatewayMetrics) policyEvaluated(mode, action string) {
+	if m == nil {
+		return
+	}
+	switch mode {
+	case "enforce", "audit_only":
+	default:
+		return
+	}
+	switch action {
+	case "deny", "cap_max_tokens", "set_reasoning_effort", "prefer_provider", "require_pii_redaction":
+	default:
+		return
+	}
+	m.policyEvals.WithLabelValues(mode, action).Inc()
 }
 
 // PluginDigestMismatch 记录启动时因摘要不一致而停用的插件（m 为 nil 时什么都不做）。

@@ -25,6 +25,12 @@ var extendedOperationPrefixes = []string{
 	"TestMcpServer",
 	"ListMcpServerRequests",
 	"ListMcpProxyRequests",
+	"ListModelGatewayPolicies",
+	"CreateModelGatewayPolicy",
+	"GetModelGatewayPolicy",
+	"UpdateModelGatewayPolicy",
+	"DeleteModelGatewayPolicy",
+	"EvaluateModelGatewayPolicies",
 }
 
 func isExtendedRawMethod(name string) bool {

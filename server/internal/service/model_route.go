@@ -71,7 +71,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		if !domain.ProjectAllowed(g.AllowedProjectIds, caller.ProjectID) {
 			return gateway.ErrModelRouteNotFound
 		}
-		out, err = s.buildModelRoute(ctx, q, caller, g.RouteGroupID, g.RevisionID, g.StrategySnapshot, g.MembersSnapshot)
+		out, err = s.buildModelRoute(ctx, q, caller, g.RouteGroupID, model, g.RevisionID, g.StrategySnapshot, g.MembersSnapshot)
 		return err
 	})
 	if err != nil && !errors.Is(err, gateway.ErrModelRouteNotFound) {
@@ -82,7 +82,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 
 // buildModelRoute 把发布版本的快照解析为路由：成员按连接、目录条目与账户的当前状态过滤（每次请求查库，停用立即生效），带上账户的调度
 // 限制、价格快照与成员在快照中的序号；插件对租户不可用的成员记入 Skipped。调用方已在租户作用域内并校验过路由组。
-func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, caller gateway.Upstream, groupID, revisionID string,
+func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, caller gateway.Upstream, groupID, modelSlug, revisionID string,
 	strategyRaw, membersRaw []byte,
 ) (gateway.ModelRoute, error) {
 	var strategy domain.RouteStrategySnapshot
@@ -94,7 +94,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		return gateway.ModelRoute{}, fmt.Errorf("decode members of revision %s: %w", revisionID, err)
 	}
 	out := gateway.ModelRoute{
-		RouteGroupID: groupID, RevisionID: revisionID, Strategy: strategy.Strategy,
+		RouteGroupID: groupID, ModelSlug: modelSlug, RevisionID: revisionID, Strategy: strategy.Strategy,
 		AffinityMode: strategy.EffectiveAffinity(), SinkMode: strategy.EffectiveSink(),
 		FirstTokenTimeoutSec: strategy.FirstTokenTimeoutSec, PatienceSec: strategy.PatienceSec,
 		BaseURLs:      map[string]*url.URL{},
@@ -147,6 +147,14 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	out.PIIMasking = policy.ModelGatewayPIIMasking
 	out.ContentRoutingEnabled = policy.ModelGatewayContentRouting
 	out.ContentRouting = strategy.ContentRouting
+	// 租户级声明式策略规则（D-127）：同事务读取，新增、修改、停用与删除对下一次请求立即生效。
+	policyRows, err := q.ListEnabledModelGatewayPolicies(ctx, tid)
+	if err != nil {
+		return out, err
+	}
+	if out.Policies, err = decodeModelGatewayPolicies(policyRows); err != nil {
+		return out, err
+	}
 	usable := map[string]sqlc.ListModelRouteProvidersRow{}
 	skipped := map[string]gateway.SkippedMember{}
 	for _, p := range providers {

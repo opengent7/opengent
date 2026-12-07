@@ -190,6 +190,8 @@ other = "This response cannot be continued through the model gateway (it is unkn
 other = "The connection or route that served this conversation is no longer available to you; start a new conversation"
 [error.CONTINUATION_UNSUPPORTED]
 other = "This kind of stateful request is not supported through the model gateway"
+[error.POLICY_DENIED]
+other = "This request was denied by a tenant model gateway policy"
 [error.IMAGE_IN_USE]
 other = "The custom image is still used by instances"
 [error.BUILD_SERVICE_UNAVAILABLE]

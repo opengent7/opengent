@@ -94,11 +94,15 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 	ctx := context.Background()
 	cpaPlugin, nativePlugin := domain.GatewayPluginIDs["cliproxyapi"], domain.GatewayPluginIDs["opengent"]
 
-	// 目录：四个插件，自有内核默认启用、外部 connector 默认停用；带摘要、锁定版本、已知情况与有效能力。
+	// 目录：五个插件，自有内核默认启用、外部 connector 默认停用；带摘要、锁定版本、已知情况与有效能力。
 	r := c.do(http.MethodGet, "/model-gateway/plugins", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
-	if items, _ := r.body["items"].([]any); len(items) != 4 {
+	if items, _ := r.body["items"].([]any); len(items) != 5 {
 		t.Fatalf("catalog %v", r.body)
+	}
+	litellmPlugin := pluginItem(t, r, domain.GatewayPluginLiteLLM)
+	if litellmPlugin["id"] != domain.GatewayPluginIDs[domain.GatewayPluginLiteLLM] || litellmPlugin["status"] != "disabled" || litellmPlugin["available"] != false {
+		t.Fatalf("litellm %v", litellmPlugin)
 	}
 	native := pluginItem(t, r, "opengent")
 	if native["status"] != "enabled" || native["status_source"] != "default" || native["available"] != true ||

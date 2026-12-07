@@ -879,6 +879,7 @@ func (e CreateModelGatewayProviderRequestModelSync) Valid() bool {
 // Defines values for CreateModelGatewayProviderRequestPluginKey.
 const (
 	CreateModelGatewayProviderRequestPluginKeyCliproxyapi CreateModelGatewayProviderRequestPluginKey = "cliproxyapi"
+	CreateModelGatewayProviderRequestPluginKeyLitellm     CreateModelGatewayProviderRequestPluginKey = "litellm"
 	CreateModelGatewayProviderRequestPluginKeyNewApi      CreateModelGatewayProviderRequestPluginKey = "new-api"
 	CreateModelGatewayProviderRequestPluginKeyOpengent    CreateModelGatewayProviderRequestPluginKey = "opengent"
 	CreateModelGatewayProviderRequestPluginKeySub2api     CreateModelGatewayProviderRequestPluginKey = "sub2api"
@@ -888,6 +889,8 @@ const (
 func (e CreateModelGatewayProviderRequestPluginKey) Valid() bool {
 	switch e {
 	case CreateModelGatewayProviderRequestPluginKeyCliproxyapi:
+		return true
+	case CreateModelGatewayProviderRequestPluginKeyLitellm:
 		return true
 	case CreateModelGatewayProviderRequestPluginKeyNewApi:
 		return true
@@ -3954,6 +3957,7 @@ func (e ModelGatewayPlatformPluginPlatformStatus) Valid() bool {
 // Defines values for ModelGatewayPlatformPluginPluginKey.
 const (
 	ModelGatewayPlatformPluginPluginKeyCliproxyapi ModelGatewayPlatformPluginPluginKey = "cliproxyapi"
+	ModelGatewayPlatformPluginPluginKeyLitellm     ModelGatewayPlatformPluginPluginKey = "litellm"
 	ModelGatewayPlatformPluginPluginKeyNewApi      ModelGatewayPlatformPluginPluginKey = "new-api"
 	ModelGatewayPlatformPluginPluginKeyOpengent    ModelGatewayPlatformPluginPluginKey = "opengent"
 	ModelGatewayPlatformPluginPluginKeySub2api     ModelGatewayPlatformPluginPluginKey = "sub2api"
@@ -3963,6 +3967,8 @@ const (
 func (e ModelGatewayPlatformPluginPluginKey) Valid() bool {
 	switch e {
 	case ModelGatewayPlatformPluginPluginKeyCliproxyapi:
+		return true
+	case ModelGatewayPlatformPluginPluginKeyLitellm:
 		return true
 	case ModelGatewayPlatformPluginPluginKeyNewApi:
 		return true
@@ -4056,6 +4062,7 @@ func (e ModelGatewayPluginManifestConnectionMode) Valid() bool {
 // Defines values for ModelGatewayPluginManifestPluginKey.
 const (
 	ModelGatewayPluginManifestPluginKeyCliproxyapi ModelGatewayPluginManifestPluginKey = "cliproxyapi"
+	ModelGatewayPluginManifestPluginKeyLitellm     ModelGatewayPluginManifestPluginKey = "litellm"
 	ModelGatewayPluginManifestPluginKeyNewApi      ModelGatewayPluginManifestPluginKey = "new-api"
 	ModelGatewayPluginManifestPluginKeyOpengent    ModelGatewayPluginManifestPluginKey = "opengent"
 	ModelGatewayPluginManifestPluginKeySub2api     ModelGatewayPluginManifestPluginKey = "sub2api"
@@ -4065,6 +4072,8 @@ const (
 func (e ModelGatewayPluginManifestPluginKey) Valid() bool {
 	switch e {
 	case ModelGatewayPluginManifestPluginKeyCliproxyapi:
+		return true
+	case ModelGatewayPluginManifestPluginKeyLitellm:
 		return true
 	case ModelGatewayPluginManifestPluginKeyNewApi:
 		return true
@@ -4128,6 +4137,93 @@ func (e ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus) Valid() bool 
 	case ModelGatewayPluginTenantDefaultRequestTenantDefaultStatusDisabled:
 		return true
 	case ModelGatewayPluginTenantDefaultRequestTenantDefaultStatusEnabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPolicyCallerKind.
+const (
+	ModelGatewayPolicyCallerKindInstance   ModelGatewayPolicyCallerKind = "instance"
+	ModelGatewayPolicyCallerKindVirtualKey ModelGatewayPolicyCallerKind = "virtual_key"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPolicyCallerKind enum.
+func (e ModelGatewayPolicyCallerKind) Valid() bool {
+	switch e {
+	case ModelGatewayPolicyCallerKindInstance:
+		return true
+	case ModelGatewayPolicyCallerKindVirtualKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPolicyEffort.
+const (
+	ModelGatewayPolicyEffortHigh   ModelGatewayPolicyEffort = "high"
+	ModelGatewayPolicyEffortLow    ModelGatewayPolicyEffort = "low"
+	ModelGatewayPolicyEffortMax    ModelGatewayPolicyEffort = "max"
+	ModelGatewayPolicyEffortMedium ModelGatewayPolicyEffort = "medium"
+	ModelGatewayPolicyEffortNone   ModelGatewayPolicyEffort = "none"
+	ModelGatewayPolicyEffortXhigh  ModelGatewayPolicyEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPolicyEffort enum.
+func (e ModelGatewayPolicyEffort) Valid() bool {
+	switch e {
+	case ModelGatewayPolicyEffortHigh:
+		return true
+	case ModelGatewayPolicyEffortLow:
+		return true
+	case ModelGatewayPolicyEffortMax:
+		return true
+	case ModelGatewayPolicyEffortMedium:
+		return true
+	case ModelGatewayPolicyEffortNone:
+		return true
+	case ModelGatewayPolicyEffortXhigh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPolicyMode.
+const (
+	AuditOnly ModelGatewayPolicyMode = "audit_only"
+	Enforce   ModelGatewayPolicyMode = "enforce"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPolicyMode enum.
+func (e ModelGatewayPolicyMode) Valid() bool {
+	switch e {
+	case AuditOnly:
+		return true
+	case Enforce:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPolicyProtocol.
+const (
+	ModelGatewayPolicyProtocolAnthropic ModelGatewayPolicyProtocol = "anthropic"
+	ModelGatewayPolicyProtocolChat      ModelGatewayPolicyProtocol = "chat"
+	ModelGatewayPolicyProtocolResponses ModelGatewayPolicyProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPolicyProtocol enum.
+func (e ModelGatewayPolicyProtocol) Valid() bool {
+	switch e {
+	case ModelGatewayPolicyProtocolAnthropic:
+		return true
+	case ModelGatewayPolicyProtocolChat:
+		return true
+	case ModelGatewayPolicyProtocolResponses:
 		return true
 	default:
 		return false
@@ -4371,6 +4467,7 @@ func (e ModelGatewayProviderModelSync) Valid() bool {
 // Defines values for ModelGatewayProviderPluginKey.
 const (
 	ModelGatewayProviderPluginKeyCliproxyapi ModelGatewayProviderPluginKey = "cliproxyapi"
+	ModelGatewayProviderPluginKeyLitellm     ModelGatewayProviderPluginKey = "litellm"
 	ModelGatewayProviderPluginKeyNewApi      ModelGatewayProviderPluginKey = "new-api"
 	ModelGatewayProviderPluginKeyOpengent    ModelGatewayProviderPluginKey = "opengent"
 	ModelGatewayProviderPluginKeySub2api     ModelGatewayProviderPluginKey = "sub2api"
@@ -4380,6 +4477,8 @@ const (
 func (e ModelGatewayProviderPluginKey) Valid() bool {
 	switch e {
 	case ModelGatewayProviderPluginKeyCliproxyapi:
+		return true
+	case ModelGatewayProviderPluginKeyLitellm:
 		return true
 	case ModelGatewayProviderPluginKeyNewApi:
 		return true
@@ -4476,6 +4575,7 @@ func (e ModelGatewayProviderUpstreamProvider) Valid() bool {
 // Defines values for ModelGatewayProviderCapabilitiesPluginKey.
 const (
 	ModelGatewayProviderCapabilitiesPluginKeyCliproxyapi ModelGatewayProviderCapabilitiesPluginKey = "cliproxyapi"
+	ModelGatewayProviderCapabilitiesPluginKeyLitellm     ModelGatewayProviderCapabilitiesPluginKey = "litellm"
 	ModelGatewayProviderCapabilitiesPluginKeyNewApi      ModelGatewayProviderCapabilitiesPluginKey = "new-api"
 	ModelGatewayProviderCapabilitiesPluginKeyOpengent    ModelGatewayProviderCapabilitiesPluginKey = "opengent"
 	ModelGatewayProviderCapabilitiesPluginKeySub2api     ModelGatewayProviderCapabilitiesPluginKey = "sub2api"
@@ -4485,6 +4585,8 @@ const (
 func (e ModelGatewayProviderCapabilitiesPluginKey) Valid() bool {
 	switch e {
 	case ModelGatewayProviderCapabilitiesPluginKeyCliproxyapi:
+		return true
+	case ModelGatewayProviderCapabilitiesPluginKeyLitellm:
 		return true
 	case ModelGatewayProviderCapabilitiesPluginKeyNewApi:
 		return true
@@ -4839,6 +4941,7 @@ func (e ModelGatewayTenantPluginPlatformStatus) Valid() bool {
 // Defines values for ModelGatewayTenantPluginPluginKey.
 const (
 	ModelGatewayTenantPluginPluginKeyCliproxyapi ModelGatewayTenantPluginPluginKey = "cliproxyapi"
+	ModelGatewayTenantPluginPluginKeyLitellm     ModelGatewayTenantPluginPluginKey = "litellm"
 	ModelGatewayTenantPluginPluginKeyNewApi      ModelGatewayTenantPluginPluginKey = "new-api"
 	ModelGatewayTenantPluginPluginKeyOpengent    ModelGatewayTenantPluginPluginKey = "opengent"
 	ModelGatewayTenantPluginPluginKeySub2api     ModelGatewayTenantPluginPluginKey = "sub2api"
@@ -4848,6 +4951,8 @@ const (
 func (e ModelGatewayTenantPluginPluginKey) Valid() bool {
 	switch e {
 	case ModelGatewayTenantPluginPluginKeyCliproxyapi:
+		return true
+	case ModelGatewayTenantPluginPluginKeyLitellm:
 		return true
 	case ModelGatewayTenantPluginPluginKeyNewApi:
 		return true
@@ -10717,6 +10822,22 @@ type CreateModelGatewayAccountRequestAuthKind string
 // CreateModelGatewayAccountRequestStatus defines model for CreateModelGatewayAccountRequest.Status.
 type CreateModelGatewayAccountRequestStatus string
 
+// CreateModelGatewayPolicyRequest defines model for CreateModelGatewayPolicyRequest.
+type CreateModelGatewayPolicyRequest struct {
+	// Actions 命中后执行的受控动作；至少配置一项，且 `deny` 不能与其他改写动作同时配置
+	Actions ModelGatewayPolicyActions `json:"actions"`
+
+	// Conditions 声明式匹配条件（跨字段逻辑与、数组内逻辑或；无正则、无脚本）
+	Conditions  *ModelGatewayPolicyConditions `json:"conditions,omitempty"`
+	Description *string                       `json:"description,omitempty"`
+	Enabled     *bool                         `json:"enabled,omitempty"`
+
+	// Mode `enforce` 命中后实际执行动作；`audit_only` 仅记录元数据指标与日志，不拦截也不改写请求
+	Mode     *ModelGatewayPolicyMode `json:"mode,omitempty"`
+	Name     string                  `json:"name"`
+	Priority *int                    `json:"priority,omitempty"`
+}
+
 // CreateModelGatewayProviderRequest defines model for CreateModelGatewayProviderRequest.
 type CreateModelGatewayProviderRequest struct {
 	// Accounts 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124）
@@ -11869,6 +11990,41 @@ type ErrorBody struct {
 		Message   string                  `json:"message"`
 		RequestId *string                 `json:"request_id,omitempty"`
 	} `json:"error"`
+}
+
+// EvaluateModelGatewayPoliciesRequest defines model for EvaluateModelGatewayPoliciesRequest.
+type EvaluateModelGatewayPoliciesRequest struct {
+	CallerKind *ModelGatewayPolicyCallerKind `json:"caller_kind,omitempty"`
+
+	// EvaluatedAt 模拟评估使用的 UTC 时间；省略时取服务端当前 UTC 时间
+	EvaluatedAt  *time.Time                  `json:"evaluated_at,omitempty"`
+	HasImages    *bool                       `json:"has_images,omitempty"`
+	HasTools     *bool                       `json:"has_tools,omitempty"`
+	MessageChars *int                        `json:"message_chars,omitempty"`
+	ModelSlug    *string                     `json:"model_slug,omitempty"`
+	ProjectId    *string                     `json:"project_id,omitempty"`
+	Protocol     *ModelGatewayPolicyProtocol `json:"protocol,omitempty"`
+	RequestBytes *int64                      `json:"request_bytes,omitempty"`
+	RouteGroupId *string                     `json:"route_group_id,omitempty"`
+	Stream       *bool                       `json:"stream,omitempty"`
+}
+
+// EvaluateModelGatewayPoliciesResponse defines model for EvaluateModelGatewayPoliciesResponse.
+type EvaluateModelGatewayPoliciesResponse struct {
+	CapMaxTokens *int `json:"cap_max_tokens,omitempty"`
+
+	// ContentInspectionEnabled 本租户当前是否已开启 `model_gateway_content_routing`（决定结构特征条件是否参与匹配）
+	ContentInspectionEnabled bool                      `json:"content_inspection_enabled"`
+	Denied                   bool                      `json:"denied"`
+	DeniedByPolicyId         *string                   `json:"denied_by_policy_id,omitempty"`
+	DeniedByPolicyName       *string                   `json:"denied_by_policy_name,omitempty"`
+	Matched                  []ModelGatewayPolicyMatch `json:"matched"`
+	PreferProviderIds        *[]string                 `json:"prefer_provider_ids,omitempty"`
+	RequirePiiRedaction      bool                      `json:"require_pii_redaction"`
+	SetReasoningEffort       *ModelGatewayPolicyEffort `json:"set_reasoning_effort,omitempty"`
+
+	// SkippedContentPolicies 因租户未开启 `model_gateway_content_routing` 而跳过的结构特征策略条数
+	SkippedContentPolicies int `json:"skipped_content_policies"`
 }
 
 // FetchAgentArtifactsRequest defines model for FetchAgentArtifactsRequest.
@@ -13918,6 +14074,107 @@ type ModelGatewayPluginTenantDefaultRequest struct {
 
 // ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus defines model for ModelGatewayPluginTenantDefaultRequest.TenantDefaultStatus.
 type ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus string
+
+// ModelGatewayPolicy defines model for ModelGatewayPolicy.
+type ModelGatewayPolicy struct {
+	// Actions 命中后执行的受控动作；至少配置一项，且 `deny` 不能与其他改写动作同时配置
+	Actions ModelGatewayPolicyActions `json:"actions"`
+
+	// Conditions 声明式匹配条件（跨字段逻辑与、数组内逻辑或；无正则、无脚本）
+	Conditions  ModelGatewayPolicyConditions `json:"conditions"`
+	CreatedAt   time.Time                    `json:"created_at"`
+	CreatedBy   *string                      `json:"created_by,omitempty"`
+	Description *string                      `json:"description,omitempty"`
+	Enabled     bool                         `json:"enabled"`
+	Id          string                       `json:"id"`
+
+	// Mode `enforce` 命中后实际执行动作；`audit_only` 仅记录元数据指标与日志，不拦截也不改写请求
+	Mode      ModelGatewayPolicyMode `json:"mode"`
+	Name      string                 `json:"name"`
+	Priority  int                    `json:"priority"`
+	TenantId  string                 `json:"tenant_id"`
+	UpdatedAt time.Time              `json:"updated_at"`
+}
+
+// ModelGatewayPolicyActions 命中后执行的受控动作；至少配置一项，且 `deny` 不能与其他改写动作同时配置
+type ModelGatewayPolicyActions struct {
+	// CapMaxTokens 在纯内存中将输出 Token 上限封顶为该值（请求未设置时自动补齐）
+	CapMaxTokens *int `json:"cap_max_tokens,omitempty"`
+
+	// Deny 派发前以 HTTP 403 `POLICY_DENIED` 拒绝请求，不调用上游
+	Deny *bool `json:"deny,omitempty"`
+
+	// PreferProviderIds 优先尝试的连接 ID 列表（严格保留 `RoomySplit` 上下文窗口分区）
+	PreferProviderIds *[]string `json:"prefer_provider_ids,omitempty"`
+
+	// RequirePiiRedaction 强制对命中流量启用纯内存规则 PII 脱敏回填（与 D-085 continuation 互斥）
+	RequirePiiRedaction *bool                     `json:"require_pii_redaction,omitempty"`
+	SetReasoningEffort  *ModelGatewayPolicyEffort `json:"set_reasoning_effort,omitempty"`
+}
+
+// ModelGatewayPolicyCallerKind defines model for ModelGatewayPolicyCallerKind.
+type ModelGatewayPolicyCallerKind string
+
+// ModelGatewayPolicyConditions 声明式匹配条件（跨字段逻辑与、数组内逻辑或；无正则、无脚本）
+type ModelGatewayPolicyConditions struct {
+	CallerKinds *[]ModelGatewayPolicyCallerKind `json:"caller_kinds,omitempty"`
+
+	// HasImages 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效
+	HasImages *bool `json:"has_images,omitempty"`
+
+	// HasTools 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效
+	HasTools *bool `json:"has_tools,omitempty"`
+
+	// MaxMessageChars 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效
+	MaxMessageChars *int `json:"max_message_chars,omitempty"`
+
+	// MinMessageChars 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效
+	MinMessageChars *int `json:"min_message_chars,omitempty"`
+
+	// ModelSlugs 精确模型名或带单个尾部 `*` 的前缀模式（如 `claude-*`）
+	ModelSlugs     *[]string                     `json:"model_slugs,omitempty"`
+	ProjectIds     *[]string                     `json:"project_ids,omitempty"`
+	Protocols      *[]ModelGatewayPolicyProtocol `json:"protocols,omitempty"`
+	RequestBytesGt *int64                        `json:"request_bytes_gt,omitempty"`
+	RouteGroupIds  *[]string                     `json:"route_group_ids,omitempty"`
+	Stream         *bool                         `json:"stream,omitempty"`
+
+	// TimeWindowUtc 按 UTC 整点小时表示的时间窗 `[start_hour, end_hour)`；`start_hour > end_hour` 表示跨零点区间
+	TimeWindowUtc *ModelGatewayPolicyTimeWindowUTC `json:"time_window_utc,omitempty"`
+}
+
+// ModelGatewayPolicyEffort defines model for ModelGatewayPolicyEffort.
+type ModelGatewayPolicyEffort string
+
+// ModelGatewayPolicyList defines model for ModelGatewayPolicyList.
+type ModelGatewayPolicyList struct {
+	Items         []ModelGatewayPolicy `json:"items"`
+	NextPageToken *string              `json:"next_page_token,omitempty"`
+}
+
+// ModelGatewayPolicyMatch defines model for ModelGatewayPolicyMatch.
+type ModelGatewayPolicyMatch struct {
+	// Actions 命中后执行的受控动作；至少配置一项，且 `deny` 不能与其他改写动作同时配置
+	Actions ModelGatewayPolicyActions `json:"actions"`
+
+	// Mode `enforce` 命中后实际执行动作；`audit_only` 仅记录元数据指标与日志，不拦截也不改写请求
+	Mode     ModelGatewayPolicyMode `json:"mode"`
+	Name     string                 `json:"name"`
+	PolicyId string                 `json:"policy_id"`
+	Priority int                    `json:"priority"`
+}
+
+// ModelGatewayPolicyMode `enforce` 命中后实际执行动作；`audit_only` 仅记录元数据指标与日志，不拦截也不改写请求
+type ModelGatewayPolicyMode string
+
+// ModelGatewayPolicyProtocol defines model for ModelGatewayPolicyProtocol.
+type ModelGatewayPolicyProtocol string
+
+// ModelGatewayPolicyTimeWindowUTC 按 UTC 整点小时表示的时间窗 `[start_hour, end_hour)`；`start_hour > end_hour` 表示跨零点区间
+type ModelGatewayPolicyTimeWindowUTC struct {
+	EndHour   int `json:"end_hour"`
+	StartHour int `json:"start_hour"`
+}
 
 // ModelGatewayPreset 内置自有供应商或聚合中转站预设模板（D-125）；全部端点均经 HTTPS 与非回环红线校验，不含推广参数。
 type ModelGatewayPreset struct {
@@ -17922,6 +18179,22 @@ type UpdateModelGatewayAccountRequest struct {
 // UpdateModelGatewayAccountRequestStatus defines model for UpdateModelGatewayAccountRequest.Status.
 type UpdateModelGatewayAccountRequestStatus string
 
+// UpdateModelGatewayPolicyRequest defines model for UpdateModelGatewayPolicyRequest.
+type UpdateModelGatewayPolicyRequest struct {
+	// Actions 命中后执行的受控动作；至少配置一项，且 `deny` 不能与其他改写动作同时配置
+	Actions *ModelGatewayPolicyActions `json:"actions,omitempty"`
+
+	// Conditions 声明式匹配条件（跨字段逻辑与、数组内逻辑或；无正则、无脚本）
+	Conditions  *ModelGatewayPolicyConditions `json:"conditions,omitempty"`
+	Description *string                       `json:"description,omitempty"`
+	Enabled     *bool                         `json:"enabled,omitempty"`
+
+	// Mode `enforce` 命中后实际执行动作；`audit_only` 仅记录元数据指标与日志，不拦截也不改写请求
+	Mode     *ModelGatewayPolicyMode `json:"mode,omitempty"`
+	Name     *string                 `json:"name,omitempty"`
+	Priority *int                    `json:"priority,omitempty"`
+}
+
 // UpdateModelGatewayProviderRequest defines model for UpdateModelGatewayProviderRequest.
 type UpdateModelGatewayProviderRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
@@ -19852,6 +20125,56 @@ type EnableModelGatewayPluginParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListModelGatewayPoliciesParams defines parameters for ListModelGatewayPolicies.
+type ListModelGatewayPoliciesParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateModelGatewayPolicyParams defines parameters for CreateModelGatewayPolicy.
+type CreateModelGatewayPolicyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteModelGatewayPolicyParams defines parameters for DeleteModelGatewayPolicy.
+type DeleteModelGatewayPolicyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelGatewayPolicyParams defines parameters for GetModelGatewayPolicy.
+type GetModelGatewayPolicyParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateModelGatewayPolicyParams defines parameters for UpdateModelGatewayPolicy.
+type UpdateModelGatewayPolicyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// EvaluateModelGatewayPoliciesParams defines parameters for EvaluateModelGatewayPolicies.
+type EvaluateModelGatewayPoliciesParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelGatewayPresetsParams defines parameters for ListModelGatewayPresets.
 type ListModelGatewayPresetsParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -21765,6 +22088,15 @@ type RotateMyModelKeyJSONRequestBody = RotateModelVirtualKeyRequest
 
 // ChangeMyPasswordJSONRequestBody defines body for ChangeMyPassword for application/json ContentType.
 type ChangeMyPasswordJSONRequestBody = ChangePasswordRequest
+
+// CreateModelGatewayPolicyJSONRequestBody defines body for CreateModelGatewayPolicy for application/json ContentType.
+type CreateModelGatewayPolicyJSONRequestBody = CreateModelGatewayPolicyRequest
+
+// UpdateModelGatewayPolicyJSONRequestBody defines body for UpdateModelGatewayPolicy for application/json ContentType.
+type UpdateModelGatewayPolicyJSONRequestBody = UpdateModelGatewayPolicyRequest
+
+// EvaluateModelGatewayPoliciesJSONRequestBody defines body for EvaluateModelGatewayPolicies for application/json ContentType.
+type EvaluateModelGatewayPoliciesJSONRequestBody = EvaluateModelGatewayPoliciesRequest
 
 // CreateModelGatewayProviderJSONRequestBody defines body for CreateModelGatewayProvider for application/json ContentType.
 type CreateModelGatewayProviderJSONRequestBody = CreateModelGatewayProviderRequest
@@ -24515,7 +24847,7 @@ type ClientInterface interface {
 
 	// ListModelGatewayPlugins 本租户的模型网关插件目录
 	//
-	// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+	// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`litellm`、`new-api`、`sub2api`），每个插件带
 	// manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
 	// 启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
 	// 租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
@@ -32389,7 +32721,7 @@ func (c *Client) GetModelGatewayOperation(ctx context.Context, operation string,
 
 // ListModelGatewayPlugins 本租户的模型网关插件目录
 //
-// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`litellm`、`new-api`、`sub2api`），每个插件带
 // manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
 // 启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
 // 租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
@@ -32437,6 +32769,184 @@ func (c *Client) DisableModelGatewayPlugin(ctx context.Context, plugin ModelGate
 // Corresponds with POST /model-gateway/plugins/{plugin}:enable (the `EnableModelGatewayPlugin` operationId).
 func (c *Client) EnableModelGatewayPlugin(ctx context.Context, plugin ModelGatewayPluginPath, params *EnableModelGatewayPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewEnableModelGatewayPluginRequest(c.Server, plugin, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModelGatewayPolicies 本租户的模型网关声明式策略规则列表
+//
+// 租户管理员与审计员只读（D-127）。按执行优先级升序（`priority ASC, id ASC`）游标分页返回本租户的模型网关声明式策略规则。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /model-gateway/policies (the `ListModelGatewayPolicies` operationId).
+func (c *Client) ListModelGatewayPolicies(ctx context.Context, params *ListModelGatewayPoliciesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelGatewayPoliciesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateModelGatewayPolicyWithBody 创建模型网关声明式策略规则
+//
+// 租户管理员（D-127）。创建一条纯声明式、无任意代码、无正则（免疫 ReDoS）的租户级模型网关护栏或路由偏好策略规则。
+// 每租户上限 100 条；引用的项目、路由组与连接必须属于当前租户。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称重复）、`QUOTA_EXCEEDED`（超出每租户上限）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/policies (the `CreateModelGatewayPolicy` operationId).
+func (c *Client) CreateModelGatewayPolicyWithBody(ctx context.Context, params *CreateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateModelGatewayPolicyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateModelGatewayPolicy 创建模型网关声明式策略规则
+//
+// 租户管理员（D-127）。创建一条纯声明式、无任意代码、无正则（免疫 ReDoS）的租户级模型网关护栏或路由偏好策略规则。
+// 每租户上限 100 条；引用的项目、路由组与连接必须属于当前租户。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称重复）、`QUOTA_EXCEEDED`（超出每租户上限）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/policies (the `CreateModelGatewayPolicy` operationId).
+func (c *Client) CreateModelGatewayPolicy(ctx context.Context, params *CreateModelGatewayPolicyParams, body CreateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateModelGatewayPolicyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteModelGatewayPolicy 删除模型网关声明式策略规则
+//
+// 租户管理员（D-127）。删除后立即停止对后续 `/m/` 请求生效。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with DELETE /model-gateway/policies/{policy} (the `DeleteModelGatewayPolicy` operationId).
+func (c *Client) DeleteModelGatewayPolicy(ctx context.Context, policy string, params *DeleteModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteModelGatewayPolicyRequest(c.Server, policy, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelGatewayPolicy 获取单条模型网关策略规则
+//
+// 租户管理员与审计员只读（D-127）。跨租户或不存在返回 `404 NOT_FOUND`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Corresponds with GET /model-gateway/policies/{policy} (the `GetModelGatewayPolicy` operationId).
+func (c *Client) GetModelGatewayPolicy(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayPolicyRequest(c.Server, policy, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelGatewayPolicyWithBody 修改模型网关声明式策略规则
+//
+// 租户管理员（D-127）。修改名称、说明、启停状态、优先级、模式、条件或动作；修改立即对后续 `/m/` 请求生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /model-gateway/policies/{policy} (the `UpdateModelGatewayPolicy` operationId).
+func (c *Client) UpdateModelGatewayPolicyWithBody(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelGatewayPolicyRequestWithBody(c.Server, policy, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelGatewayPolicy 修改模型网关声明式策略规则
+//
+// 租户管理员（D-127）。修改名称、说明、启停状态、优先级、模式、条件或动作；修改立即对后续 `/m/` 请求生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /model-gateway/policies/{policy} (the `UpdateModelGatewayPolicy` operationId).
+func (c *Client) UpdateModelGatewayPolicy(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, body UpdateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelGatewayPolicyRequest(c.Server, policy, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EvaluateModelGatewayPoliciesWithBody 干跑模拟本租户的模型网关策略规则
+//
+// 租户管理员与审计员（D-127）。以合成的请求元数据与可选瞬态结构指标在纯内存中评估本租户当前全部已启用策略，
+// 不调用任何上游 LLM，也不保存输入。返回按优先级命中的策略列表与合并后的生效动作。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/policies:evaluate (the `EvaluateModelGatewayPolicies` operationId).
+func (c *Client) EvaluateModelGatewayPoliciesWithBody(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEvaluateModelGatewayPoliciesRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EvaluateModelGatewayPolicies 干跑模拟本租户的模型网关策略规则
+//
+// 租户管理员与审计员（D-127）。以合成的请求元数据与可选瞬态结构指标在纯内存中评估本租户当前全部已启用策略，
+// 不调用任何上游 LLM，也不保存输入。返回按优先级命中的策略列表与合并后的生效动作。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/policies:evaluate (the `EvaluateModelGatewayPolicies` operationId).
+func (c *Client) EvaluateModelGatewayPolicies(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEvaluateModelGatewayPoliciesRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -49118,6 +49628,378 @@ func NewEnableModelGatewayPluginRequest(server string, plugin ModelGatewayPlugin
 	return req, nil
 }
 
+// NewListModelGatewayPoliciesRequest constructs an http.Request for the ListModelGatewayPolicies method
+func NewListModelGatewayPoliciesRequest(server string, params *ListModelGatewayPoliciesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/policies")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateModelGatewayPolicyRequest calls the generic CreateModelGatewayPolicy builder with application/json body
+func NewCreateModelGatewayPolicyRequest(server string, params *CreateModelGatewayPolicyParams, body CreateModelGatewayPolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateModelGatewayPolicyRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateModelGatewayPolicyRequestWithBody constructs an http.Request for the CreateModelGatewayPolicy method, with any body, and a specified content type
+func NewCreateModelGatewayPolicyRequestWithBody(server string, params *CreateModelGatewayPolicyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/policies")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteModelGatewayPolicyRequest constructs an http.Request for the DeleteModelGatewayPolicy method
+func NewDeleteModelGatewayPolicyRequest(server string, policy string, params *DeleteModelGatewayPolicyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "policy", policy, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/policies/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetModelGatewayPolicyRequest constructs an http.Request for the GetModelGatewayPolicy method
+func NewGetModelGatewayPolicyRequest(server string, policy string, params *GetModelGatewayPolicyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "policy", policy, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/policies/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateModelGatewayPolicyRequest calls the generic UpdateModelGatewayPolicy builder with application/json body
+func NewUpdateModelGatewayPolicyRequest(server string, policy string, params *UpdateModelGatewayPolicyParams, body UpdateModelGatewayPolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateModelGatewayPolicyRequestWithBody(server, policy, params, "application/json", bodyReader)
+}
+
+// NewUpdateModelGatewayPolicyRequestWithBody constructs an http.Request for the UpdateModelGatewayPolicy method, with any body, and a specified content type
+func NewUpdateModelGatewayPolicyRequestWithBody(server string, policy string, params *UpdateModelGatewayPolicyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "policy", policy, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/policies/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewEvaluateModelGatewayPoliciesRequest calls the generic EvaluateModelGatewayPolicies builder with application/json body
+func NewEvaluateModelGatewayPoliciesRequest(server string, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewEvaluateModelGatewayPoliciesRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewEvaluateModelGatewayPoliciesRequestWithBody constructs an http.Request for the EvaluateModelGatewayPolicies method, with any body, and a specified content type
+func NewEvaluateModelGatewayPoliciesRequestWithBody(server string, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/policies:evaluate")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelGatewayPresetsRequest constructs an http.Request for the ListModelGatewayPresets method
 func NewListModelGatewayPresetsRequest(server string, params *ListModelGatewayPresetsParams) (*http.Request, error) {
 	var err error
@@ -65158,7 +66040,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListModelGatewayPluginsWithResponse 本租户的模型网关插件目录
 	//
-	// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+	// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`litellm`、`new-api`、`sub2api`），每个插件带
 	// manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
 	// 启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
 	// 租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
@@ -80094,6 +80976,420 @@ func (r EnableModelGatewayPluginResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r EnableModelGatewayPluginResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListModelGatewayPoliciesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayPolicyList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelGatewayPoliciesResp) GetJSON200() *ModelGatewayPolicyList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListModelGatewayPoliciesResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelGatewayPoliciesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelGatewayPoliciesResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListModelGatewayPoliciesResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelGatewayPoliciesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelGatewayPoliciesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelGatewayPoliciesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelGatewayPoliciesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateModelGatewayPolicyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ModelGatewayPolicy
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateModelGatewayPolicyResp) GetJSON201() *ModelGatewayPolicy {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateModelGatewayPolicyResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateModelGatewayPolicyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateModelGatewayPolicyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateModelGatewayPolicyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateModelGatewayPolicyResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r CreateModelGatewayPolicyResp) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateModelGatewayPolicyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateModelGatewayPolicyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateModelGatewayPolicyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateModelGatewayPolicyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteModelGatewayPolicyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteModelGatewayPolicyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteModelGatewayPolicyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteModelGatewayPolicyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteModelGatewayPolicyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteModelGatewayPolicyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteModelGatewayPolicyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteModelGatewayPolicyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelGatewayPolicyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayPolicy
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayPolicyResp) GetJSON200() *ModelGatewayPolicy {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayPolicyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayPolicyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayPolicyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayPolicyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayPolicyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayPolicyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayPolicyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateModelGatewayPolicyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayPolicy
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateModelGatewayPolicyResp) GetJSON200() *ModelGatewayPolicy {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateModelGatewayPolicyResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateModelGatewayPolicyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateModelGatewayPolicyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateModelGatewayPolicyResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateModelGatewayPolicyResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateModelGatewayPolicyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateModelGatewayPolicyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateModelGatewayPolicyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateModelGatewayPolicyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type EvaluateModelGatewayPoliciesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvaluateModelGatewayPoliciesResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EvaluateModelGatewayPoliciesResp) GetJSON200() *EvaluateModelGatewayPoliciesResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r EvaluateModelGatewayPoliciesResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r EvaluateModelGatewayPoliciesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r EvaluateModelGatewayPoliciesResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r EvaluateModelGatewayPoliciesResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r EvaluateModelGatewayPoliciesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EvaluateModelGatewayPoliciesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EvaluateModelGatewayPoliciesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EvaluateModelGatewayPoliciesResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -99140,7 +100436,7 @@ func (c *ClientWithResponses) GetModelGatewayOperationWithResponse(ctx context.C
 
 // ListModelGatewayPluginsWithResponse 本租户的模型网关插件目录
 //
-// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+// 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`litellm`、`new-api`、`sub2api`），每个插件带
 // manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
 // 启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
 // 租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
@@ -99190,6 +100486,154 @@ func (c *ClientWithResponses) EnableModelGatewayPluginWithResponse(ctx context.C
 		return nil, err
 	}
 	return ParseEnableModelGatewayPluginResp(rsp)
+}
+
+// ListModelGatewayPoliciesWithResponse 本租户的模型网关声明式策略规则列表
+//
+// 租户管理员与审计员只读（D-127）。按执行优先级升序（`priority ASC, id ASC`）游标分页返回本租户的模型网关声明式策略规则。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/policies (the `ListModelGatewayPolicies` operationId).
+func (c *ClientWithResponses) ListModelGatewayPoliciesWithResponse(ctx context.Context, params *ListModelGatewayPoliciesParams, reqEditors ...RequestEditorFn) (*ListModelGatewayPoliciesResp, error) {
+	rsp, err := c.ListModelGatewayPolicies(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelGatewayPoliciesResp(rsp)
+}
+
+// CreateModelGatewayPolicyWithBodyWithResponse 创建模型网关声明式策略规则
+//
+// 租户管理员（D-127）。创建一条纯声明式、无任意代码、无正则（免疫 ReDoS）的租户级模型网关护栏或路由偏好策略规则。
+// 每租户上限 100 条；引用的项目、路由组与连接必须属于当前租户。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称重复）、`QUOTA_EXCEEDED`（超出每租户上限）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/policies (the `CreateModelGatewayPolicy` operationId).
+func (c *ClientWithResponses) CreateModelGatewayPolicyWithBodyWithResponse(ctx context.Context, params *CreateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelGatewayPolicyResp, error) {
+	rsp, err := c.CreateModelGatewayPolicyWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateModelGatewayPolicyResp(rsp)
+}
+
+// CreateModelGatewayPolicyWithResponse 创建模型网关声明式策略规则
+//
+// 租户管理员（D-127）。创建一条纯声明式、无任意代码、无正则（免疫 ReDoS）的租户级模型网关护栏或路由偏好策略规则。
+// 每租户上限 100 条；引用的项目、路由组与连接必须属于当前租户。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称重复）、`QUOTA_EXCEEDED`（超出每租户上限）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/policies (the `CreateModelGatewayPolicy` operationId).
+func (c *ClientWithResponses) CreateModelGatewayPolicyWithResponse(ctx context.Context, params *CreateModelGatewayPolicyParams, body CreateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateModelGatewayPolicyResp, error) {
+	rsp, err := c.CreateModelGatewayPolicy(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateModelGatewayPolicyResp(rsp)
+}
+
+// DeleteModelGatewayPolicyWithResponse 删除模型网关声明式策略规则
+//
+// 租户管理员（D-127）。删除后立即停止对后续 `/m/` 请求生效。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /model-gateway/policies/{policy} (the `DeleteModelGatewayPolicy` operationId).
+func (c *ClientWithResponses) DeleteModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *DeleteModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*DeleteModelGatewayPolicyResp, error) {
+	rsp, err := c.DeleteModelGatewayPolicy(ctx, policy, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteModelGatewayPolicyResp(rsp)
+}
+
+// GetModelGatewayPolicyWithResponse 获取单条模型网关策略规则
+//
+// 租户管理员与审计员只读（D-127）。跨租户或不存在返回 `404 NOT_FOUND`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/policies/{policy} (the `GetModelGatewayPolicy` operationId).
+func (c *ClientWithResponses) GetModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*GetModelGatewayPolicyResp, error) {
+	rsp, err := c.GetModelGatewayPolicy(ctx, policy, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayPolicyResp(rsp)
+}
+
+// UpdateModelGatewayPolicyWithBodyWithResponse 修改模型网关声明式策略规则
+//
+// 租户管理员（D-127）。修改名称、说明、启停状态、优先级、模式、条件或动作；修改立即对后续 `/m/` 请求生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /model-gateway/policies/{policy} (the `UpdateModelGatewayPolicy` operationId).
+func (c *ClientWithResponses) UpdateModelGatewayPolicyWithBodyWithResponse(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelGatewayPolicyResp, error) {
+	rsp, err := c.UpdateModelGatewayPolicyWithBody(ctx, policy, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelGatewayPolicyResp(rsp)
+}
+
+// UpdateModelGatewayPolicyWithResponse 修改模型网关声明式策略规则
+//
+// 租户管理员（D-127）。修改名称、说明、启停状态、优先级、模式、条件或动作；修改立即对后续 `/m/` 请求生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /model-gateway/policies/{policy} (the `UpdateModelGatewayPolicy` operationId).
+func (c *ClientWithResponses) UpdateModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, body UpdateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayPolicyResp, error) {
+	rsp, err := c.UpdateModelGatewayPolicy(ctx, policy, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelGatewayPolicyResp(rsp)
+}
+
+// EvaluateModelGatewayPoliciesWithBodyWithResponse 干跑模拟本租户的模型网关策略规则
+//
+// 租户管理员与审计员（D-127）。以合成的请求元数据与可选瞬态结构指标在纯内存中评估本租户当前全部已启用策略，
+// 不调用任何上游 LLM，也不保存输入。返回按优先级命中的策略列表与合并后的生效动作。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/policies:evaluate (the `EvaluateModelGatewayPolicies` operationId).
+func (c *ClientWithResponses) EvaluateModelGatewayPoliciesWithBodyWithResponse(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EvaluateModelGatewayPoliciesResp, error) {
+	rsp, err := c.EvaluateModelGatewayPoliciesWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEvaluateModelGatewayPoliciesResp(rsp)
+}
+
+// EvaluateModelGatewayPoliciesWithResponse 干跑模拟本租户的模型网关策略规则
+//
+// 租户管理员与审计员（D-127）。以合成的请求元数据与可选瞬态结构指标在纯内存中评估本租户当前全部已启用策略，
+// 不调用任何上游 LLM，也不保存输入。返回按优先级命中的策略列表与合并后的生效动作。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/policies:evaluate (the `EvaluateModelGatewayPolicies` operationId).
+func (c *ClientWithResponses) EvaluateModelGatewayPoliciesWithResponse(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*EvaluateModelGatewayPoliciesResp, error) {
+	rsp, err := c.EvaluateModelGatewayPolicies(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEvaluateModelGatewayPoliciesResp(rsp)
 }
 
 // ListModelGatewayPresetsWithResponse 内置模型供应商与中转站预设模板列表
@@ -113370,6 +114814,333 @@ func ParseEnableModelGatewayPluginResp(rsp *http.Response) (*EnableModelGatewayP
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModelGatewayPoliciesResp parses an HTTP response from a ListModelGatewayPoliciesWithResponse call
+func ParseListModelGatewayPoliciesResp(rsp *http.Response) (*ListModelGatewayPoliciesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelGatewayPoliciesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayPolicyList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateModelGatewayPolicyResp parses an HTTP response from a CreateModelGatewayPolicyWithResponse call
+func ParseCreateModelGatewayPolicyResp(rsp *http.Response) (*CreateModelGatewayPolicyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateModelGatewayPolicyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ModelGatewayPolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteModelGatewayPolicyResp parses an HTTP response from a DeleteModelGatewayPolicyWithResponse call
+func ParseDeleteModelGatewayPolicyResp(rsp *http.Response) (*DeleteModelGatewayPolicyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteModelGatewayPolicyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelGatewayPolicyResp parses an HTTP response from a GetModelGatewayPolicyWithResponse call
+func ParseGetModelGatewayPolicyResp(rsp *http.Response) (*GetModelGatewayPolicyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayPolicyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayPolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateModelGatewayPolicyResp parses an HTTP response from a UpdateModelGatewayPolicyWithResponse call
+func ParseUpdateModelGatewayPolicyResp(rsp *http.Response) (*UpdateModelGatewayPolicyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateModelGatewayPolicyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayPolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseEvaluateModelGatewayPoliciesResp parses an HTTP response from a EvaluateModelGatewayPoliciesWithResponse call
+func ParseEvaluateModelGatewayPoliciesResp(rsp *http.Response) (*EvaluateModelGatewayPoliciesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EvaluateModelGatewayPoliciesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvaluateModelGatewayPoliciesResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

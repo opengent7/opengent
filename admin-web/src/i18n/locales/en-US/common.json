@@ -47,6 +47,7 @@
       "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The model gateway plugin is denied by the platform.",
       "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "The platform does not allow dedicated management for this plugin, or the connection points at a backend bundled with the platform.",
       "MODEL_GATEWAY_BACKEND_SHARED": "A connection of another tenant points at the same backend, so dedicated management is not available.",
+      "POLICY_DENIED": "This request was denied by a tenant model gateway policy.",
       "INVALID_ARGUMENT": "Some input is invalid. Check it and try again.",
       "CONFLICT": "Conflicts with an existing resource (for example, the name is taken).",
       "INVALID_STATE": "This action isn't allowed in the current state.",

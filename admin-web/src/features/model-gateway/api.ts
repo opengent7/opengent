@@ -73,6 +73,18 @@ export type GatewayOperationWarning = GatewayOperation["warnings"][number];
 export type ProviderDeletion = components["schemas"]["ModelGatewayProviderDeletion"];
 export type ReconcileScope = NonNullable<GatewayProvider["reconcile_scope"]>;
 export type ReconcileNote = NonNullable<ReconciliationReport["notes"]>[number];
+export type GatewayPolicy = components["schemas"]["ModelGatewayPolicy"];
+export type GatewayPolicyMode = components["schemas"]["ModelGatewayPolicyMode"];
+export type GatewayPolicyConditions = components["schemas"]["ModelGatewayPolicyConditions"];
+export type GatewayPolicyActions = components["schemas"]["ModelGatewayPolicyActions"];
+export type GatewayPolicyEffort = components["schemas"]["ModelGatewayPolicyEffort"];
+export type GatewayPolicyCallerKind = components["schemas"]["ModelGatewayPolicyCallerKind"];
+export type CreateGatewayPolicyRequest = components["schemas"]["CreateModelGatewayPolicyRequest"];
+export type UpdateGatewayPolicyRequest = components["schemas"]["UpdateModelGatewayPolicyRequest"];
+export type EvaluatePoliciesRequest = components["schemas"]["EvaluateModelGatewayPoliciesRequest"];
+export type EvaluatePoliciesResponse =
+  components["schemas"]["EvaluateModelGatewayPoliciesResponse"];
+export type PolicyMatch = components["schemas"]["ModelGatewayPolicyMatch"];
 
 /** 对账读取的后端记录范围（第 180 项，New API）；第一个是默认值。 */
 export const RECONCILE_SCOPES = [
@@ -80,7 +92,23 @@ export const RECONCILE_SCOPES = [
   "current_token",
 ] as const satisfies readonly ReconcileScope[];
 
-export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
+export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "litellm", "new-api", "sub2api"] as const;
+export const POLICY_MODES = [
+  "enforce",
+  "audit_only",
+] as const satisfies readonly GatewayPolicyMode[];
+export const POLICY_EFFORTS = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const satisfies readonly GatewayPolicyEffort[];
+export const POLICY_CALLER_KINDS = [
+  "instance",
+  "virtual_key",
+] as const satisfies readonly GatewayPolicyCallerKind[];
 export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;
 export const PROTOCOLS = ["chat", "responses", "anthropic"] as const;
 export const ROUTE_STRATEGIES = [
@@ -191,6 +219,8 @@ export const modelGatewayKeys = {
     [...modelGatewayKeys.all(tenant), "operation", id] as const,
   /** 插件目录（平台允许 / 禁止与本租户的启用状态）。 */
   plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
+  /** 租户级声明式模型网关策略规则（D-127）。 */
+  policies: (tenant: string) => [...modelGatewayKeys.all(tenant), "policies"] as const,
 };
 
 /** 内置模型供应商与聚合中转站预设模板（静态列表，D-125）。 */
@@ -384,6 +414,14 @@ export const routeGroupsPageQuery = (tenant: string, cursor?: string) =>
       api.modelRouteGroups.list({ query: { page_size: PAGE_SIZE, page_token: cursor } }),
   });
 
+/** 租户下的全部模型路由组（供策略规则编辑器与干跑模拟器选择，避免单页 50 条截断）。 */
+export const allRouteGroupsQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.routeGroups(tenant), "all"],
+    queryFn: () =>
+      collect((page_token) => api.modelRouteGroups.list({ query: { page_size: 200, page_token } })),
+  });
+
 export const routeGroupQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.routeGroup(tenant, id),
@@ -414,6 +452,14 @@ export const routeRevisionQuery = (tenant: string, id: string, revision: string)
     queryKey: [...modelGatewayKeys.revisions(tenant, id), "detail", revision],
     queryFn: () => api.modelRouteGroups.getRevision({ path: { route_group: id, revision } }),
     staleTime: Infinity, // 发布版本不可变。
+  });
+
+/** 租户级声明式模型网关策略规则列表（按 priority ASC 游标分页，D-127）。 */
+export const gatewayPoliciesQuery = (tenant: string, cursor?: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.policies(tenant), "page", cursor ?? ""],
+    queryFn: () =>
+      api.modelGatewayPolicies.list({ query: { page_size: PAGE_SIZE, page_token: cursor } }),
   });
 
 let draftMemberIdSeq = 0;

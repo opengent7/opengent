@@ -15,13 +15,22 @@ type ClientInterfaceExtended interface {
 	ClientInterface
 	CreateGatewayMcpServer(ctx context.Context, params *CreateGatewayMcpServerParams, body CreateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateGatewayMcpServerWithBody(ctx context.Context, params *CreateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateModelGatewayPolicy(ctx context.Context, params *CreateModelGatewayPolicyParams, body CreateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateModelGatewayPolicyWithBody(ctx context.Context, params *CreateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DeleteModelGatewayPolicy(ctx context.Context, policy string, params *DeleteModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	EvaluateModelGatewayPolicies(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	EvaluateModelGatewayPoliciesWithBody(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetModelGatewayPolicy(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListMcpProxyRequests(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListMcpServerRequests(ctx context.Context, mcpServer string, params *ListMcpServerRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListModelGatewayPolicies(ctx context.Context, params *ListModelGatewayPoliciesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	TestMcpServer(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateGatewayMcpServer(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, body UpdateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateGatewayMcpServerWithBody(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateMcpServerConfig(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateMcpServerConfigWithBody(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateModelGatewayPolicy(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, body UpdateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateModelGatewayPolicyWithBody(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // ClientWithResponsesInterfaceExtended extends ClientWithResponsesInterface with operations added after the published baseline,
@@ -30,13 +39,22 @@ type ClientWithResponsesInterfaceExtended interface {
 	ClientWithResponsesInterface
 	CreateGatewayMcpServerWithBodyWithResponse(ctx context.Context, params *CreateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateGatewayMcpServerResp, error)
 	CreateGatewayMcpServerWithResponse(ctx context.Context, params *CreateGatewayMcpServerParams, body CreateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateGatewayMcpServerResp, error)
+	CreateModelGatewayPolicyWithBodyWithResponse(ctx context.Context, params *CreateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelGatewayPolicyResp, error)
+	CreateModelGatewayPolicyWithResponse(ctx context.Context, params *CreateModelGatewayPolicyParams, body CreateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateModelGatewayPolicyResp, error)
+	DeleteModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *DeleteModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*DeleteModelGatewayPolicyResp, error)
+	EvaluateModelGatewayPoliciesWithBodyWithResponse(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EvaluateModelGatewayPoliciesResp, error)
+	EvaluateModelGatewayPoliciesWithResponse(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*EvaluateModelGatewayPoliciesResp, error)
+	GetModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*GetModelGatewayPolicyResp, error)
 	ListMcpProxyRequestsWithResponse(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpProxyRequestsResp, error)
 	ListMcpServerRequestsWithResponse(ctx context.Context, mcpServer string, params *ListMcpServerRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpServerRequestsResp, error)
+	ListModelGatewayPoliciesWithResponse(ctx context.Context, params *ListModelGatewayPoliciesParams, reqEditors ...RequestEditorFn) (*ListModelGatewayPoliciesResp, error)
 	TestMcpServerWithResponse(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*TestMcpServerResp, error)
 	UpdateGatewayMcpServerWithBodyWithResponse(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateGatewayMcpServerResp, error)
 	UpdateGatewayMcpServerWithResponse(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, body UpdateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateGatewayMcpServerResp, error)
 	UpdateMcpServerConfigWithBodyWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateMcpServerConfigResp, error)
 	UpdateMcpServerConfigWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMcpServerConfigResp, error)
+	UpdateModelGatewayPolicyWithBodyWithResponse(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelGatewayPolicyResp, error)
+	UpdateModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, body UpdateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayPolicyResp, error)
 }
 
 // CreateGatewayMcpServer delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -57,6 +75,60 @@ func (c *ClientWithResponses) CreateGatewayMcpServerWithBody(ctx context.Context
 	return ext.CreateGatewayMcpServerWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
+// CreateModelGatewayPolicy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CreateModelGatewayPolicy(ctx context.Context, params *CreateModelGatewayPolicyParams, body CreateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CreateModelGatewayPolicy(ctx, params, body, reqEditors...)
+}
+
+// CreateModelGatewayPolicyWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CreateModelGatewayPolicyWithBody(ctx context.Context, params *CreateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CreateModelGatewayPolicyWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
+// DeleteModelGatewayPolicy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) DeleteModelGatewayPolicy(ctx context.Context, policy string, params *DeleteModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.DeleteModelGatewayPolicy(ctx, policy, params, reqEditors...)
+}
+
+// EvaluateModelGatewayPolicies delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) EvaluateModelGatewayPolicies(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.EvaluateModelGatewayPolicies(ctx, params, body, reqEditors...)
+}
+
+// EvaluateModelGatewayPoliciesWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) EvaluateModelGatewayPoliciesWithBody(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.EvaluateModelGatewayPoliciesWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
+// GetModelGatewayPolicy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetModelGatewayPolicy(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetModelGatewayPolicy(ctx, policy, params, reqEditors...)
+}
+
 // ListMcpProxyRequests delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) ListMcpProxyRequests(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -73,6 +145,15 @@ func (c *ClientWithResponses) ListMcpServerRequests(ctx context.Context, mcpServ
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.ListMcpServerRequests(ctx, mcpServer, params, reqEditors...)
+}
+
+// ListModelGatewayPolicies delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ListModelGatewayPolicies(ctx context.Context, params *ListModelGatewayPoliciesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ListModelGatewayPolicies(ctx, params, reqEditors...)
 }
 
 // TestMcpServer delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -118,6 +199,24 @@ func (c *ClientWithResponses) UpdateMcpServerConfigWithBody(ctx context.Context,
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.UpdateMcpServerConfigWithBody(ctx, mcpServer, params, contentType, body, reqEditors...)
+}
+
+// UpdateModelGatewayPolicy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdateModelGatewayPolicy(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, body UpdateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdateModelGatewayPolicy(ctx, policy, params, body, reqEditors...)
+}
+
+// UpdateModelGatewayPolicyWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdateModelGatewayPolicyWithBody(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdateModelGatewayPolicyWithBody(ctx, policy, params, contentType, body, reqEditors...)
 }
 
 var (

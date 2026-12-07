@@ -1,0 +1,32 @@
+{
+  "plugin_key": "litellm",
+  "source": {
+    "upstream": "BerriAI/litellm",
+    "license": "MIT"
+  },
+  "locked_versions": [
+    {
+      "version": "v1.72.2",
+      "commit": "3a8c4dabd91a",
+      "image": "ghcr.io/berriai/litellm:main-v1.72.2-stable@sha256:992dbd54da68cf911a3eb57dc7d6567dc2a0972f41712aeb08b27bdd89b63f26"
+    }
+  ],
+  "verified_capabilities": [
+    "inference",
+    "health",
+    "models",
+    "quota.read",
+    "pricing.read"
+  ],
+  "known_issues": [
+    {
+      "code": "optional_deployment",
+      "summary": "LiteLLM Proxy is deployed independently by the operator; OpenGent connects over HTTP(S) using a tenant-scoped virtual key and never requires a LiteLLM master key."
+    },
+    {
+      "code": "responses_continuation_unsupported",
+      "summary": "LiteLLM Proxy routes across configured model deployments per request; OpenGent records no stateful Responses continuation bindings for this plugin, so continuing a reply gets CONTINUATION_EXPIRED and clients send the full input."
+    }
+  ],
+  "verified_at": "2026-12-07"
+}

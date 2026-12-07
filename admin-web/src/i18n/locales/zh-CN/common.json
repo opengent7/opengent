@@ -47,6 +47,7 @@
       "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "平台禁止了该模型网关插件。",
       "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "平台没有允许该插件的专属后端级别管理，或连接指向平台自带的后端。",
       "MODEL_GATEWAY_BACKEND_SHARED": "其他租户的连接指向同一后端，不能使用专属后端级别的管理。",
+      "POLICY_DENIED": "该请求已被租户模型网关策略规则拦截。",
       "INVALID_ARGUMENT": "输入不符合要求，请检查后重试。",
       "CONFLICT": "与已有资源冲突（例如名称已被占用）。",
       "INVALID_STATE": "当前状态不允许这个操作。",

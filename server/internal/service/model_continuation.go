@@ -15,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -131,7 +132,7 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 		if err != nil {
 			return err
 		}
-		rt, err := s.buildModelRoute(ctx, q, caller, g.ID, rev.ID, rev.StrategySnapshot, rev.MembersSnapshot)
+		rt, err := s.buildModelRoute(ctx, q, caller, g.ID, g.ModelSlug, rev.ID, rev.StrategySnapshot, rev.MembersSnapshot)
 		if err != nil {
 			return err
 		}
@@ -164,13 +165,17 @@ func boundMember(rt gateway.ModelRoute, b gateway.ContinuationBinding) (gateway.
 			m.Accounts = []string{b.AccountID}
 		}
 		out := gateway.ModelRoute{
-			RouteGroupID: rt.RouteGroupID, RevisionID: rt.RevisionID, Strategy: rt.Strategy, Members: []route.Member{m},
-			MemberIndexes: []int{b.MemberIndex}, BaseURLs: map[string]*url.URL{}, AccountLimits: rt.AccountLimits,
-			LoopGuard: rt.LoopGuard, StreamContinuation: rt.StreamContinuation,
+			RouteGroupID: rt.RouteGroupID, ModelSlug: rt.ModelSlug, RevisionID: rt.RevisionID, Strategy: rt.Strategy, Members: []route.Member{m},
+			MemberIndexes: []int{b.MemberIndex}, BaseURLs: map[string]*url.URL{},
+			AccountLimits: rt.AccountLimits, LoopGuard: rt.LoopGuard, StreamContinuation: rt.StreamContinuation,
 			PIIMasking: rt.PIIMasking, ContentRoutingEnabled: rt.ContentRoutingEnabled, ContentRouting: rt.ContentRouting,
+			Policies: rt.Policies,
 		}
 		if base := rt.BaseURLs[m.ProviderID]; base != nil {
 			out.BaseURLs[m.ProviderID] = base
+		}
+		if byProto := rt.ProviderURLs[m.ProviderID]; len(byProto) > 0 {
+			out.ProviderURLs = map[string]map[wire.Protocol]gateway.ResolvedUpstreamURL{m.ProviderID: byProto}
 		}
 		if i < len(rt.Prices) {
 			out.Prices = []*gateway.ModelPriceSnapshot{rt.Prices[i]}

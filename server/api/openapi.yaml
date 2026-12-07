@@ -52,6 +52,8 @@ tags:
     description: 模型网关路由组与发布版本
   - name: model-gateway-plugins
     description: 模型网关插件目录（平台允许 / 禁止与租户启用）
+  - name: model-gateway-policies
+    description: 租户级模型网关声明式策略规则与干跑模拟（D-127）
   - name: model-virtual-keys
     description: 模型网关虚拟 Key（实例外调用方的模型 API Key，P1）
   - name: instance-classes
@@ -10283,7 +10285,7 @@ paths:
       tags: [model-gateway-plugins]
       summary: 本租户的模型网关插件目录
       description: |
-        租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+        租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`litellm`、`new-api`、`sub2api`），每个插件带
         manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
         启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
         租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
@@ -10389,6 +10391,270 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ModelGatewayTenantPlugin"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/policies:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listModelGatewayPolicies
+      tags: [model-gateway-policies]
+      summary: 本租户的模型网关声明式策略规则列表
+      description: |
+        租户管理员与审计员只读（D-127）。按执行优先级升序（`priority ASC, id ASC`）游标分页返回本租户的模型网关声明式策略规则。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 策略规则列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayPolicyList"
+              example:
+                items:
+                  - id: mgpol_01j9example0000000000000001
+                    tenant_id: tnt_01j9example0000000000000001
+                    name: Cap overnight output tokens
+                    description: Cap max_tokens to 4096 during overnight UTC hours
+                    enabled: true
+                    priority: 50
+                    mode: enforce
+                    conditions:
+                      model_slugs: ["claude-*"]
+                      time_window_utc: { start_hour: 22, end_hour: 6 }
+                    actions:
+                      cap_max_tokens: 4096
+                    created_at: "2026-12-07T00:00:00Z"
+                    updated_at: "2026-12-07T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createModelGatewayPolicy
+      tags: [model-gateway-policies]
+      summary: 创建模型网关声明式策略规则
+      description: |
+        租户管理员（D-127）。创建一条纯声明式、无任意代码、无正则（免疫 ReDoS）的租户级模型网关护栏或路由偏好策略规则。
+        每租户上限 100 条；引用的项目、路由组与连接必须属于当前租户。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称重复）、`QUOTA_EXCEEDED`（超出每租户上限）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateModelGatewayPolicyRequest"
+            example:
+              name: Cap overnight output tokens
+              description: Cap max_tokens to 4096 during overnight UTC hours
+              enabled: true
+              priority: 50
+              mode: enforce
+              conditions:
+                model_slugs: ["claude-*"]
+                time_window_utc: { start_hour: 22, end_hour: 6 }
+              actions:
+                cap_max_tokens: 4096
+      responses:
+        "201":
+          description: 已创建策略规则
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayPolicy"
+              example:
+                id: mgpol_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                name: Cap overnight output tokens
+                description: Cap max_tokens to 4096 during overnight UTC hours
+                enabled: true
+                priority: 50
+                mode: enforce
+                conditions:
+                  model_slugs: ["claude-*"]
+                  time_window_utc: { start_hour: 22, end_hour: 6 }
+                actions:
+                  cap_max_tokens: 4096
+                created_at: "2026-12-07T00:00:00Z"
+                updated_at: "2026-12-07T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/policies/{policy}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: policy
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      operationId: getModelGatewayPolicy
+      tags: [model-gateway-policies]
+      summary: 获取单条模型网关策略规则
+      description: |
+        租户管理员与审计员只读（D-127）。跨租户或不存在返回 `404 NOT_FOUND`。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 策略规则详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayPolicy"
+              example:
+                id: mgpol_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                name: Cap overnight output tokens
+                enabled: true
+                priority: 50
+                mode: enforce
+                conditions:
+                  model_slugs: ["claude-*"]
+                actions:
+                  cap_max_tokens: 4096
+                created_at: "2026-12-07T00:00:00Z"
+                updated_at: "2026-12-07T00:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateModelGatewayPolicy
+      tags: [model-gateway-policies]
+      summary: 修改模型网关声明式策略规则
+      description: |
+        租户管理员（D-127）。修改名称、说明、启停状态、优先级、模式、条件或动作；修改立即对后续 `/m/` 请求生效。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateModelGatewayPolicyRequest"
+            example:
+              enabled: true
+              mode: audit_only
+              priority: 25
+      responses:
+        "200":
+          description: 更新后的策略规则
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayPolicy"
+              example:
+                id: mgpol_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                name: Cap overnight output tokens
+                enabled: true
+                priority: 25
+                mode: audit_only
+                conditions:
+                  model_slugs: ["claude-*"]
+                actions:
+                  cap_max_tokens: 4096
+                created_at: "2026-12-07T00:00:00Z"
+                updated_at: "2026-12-07T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteModelGatewayPolicy
+      tags: [model-gateway-policies]
+      summary: 删除模型网关声明式策略规则
+      description: |
+        租户管理员（D-127）。删除后立即停止对后续 `/m/` 请求生效。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/policies:evaluate:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    post:
+      operationId: evaluateModelGatewayPolicies
+      tags: [model-gateway-policies]
+      summary: 干跑模拟本租户的模型网关策略规则
+      description: |
+        租户管理员与审计员（D-127）。以合成的请求元数据与可选瞬态结构指标在纯内存中评估本租户当前全部已启用策略，
+        不调用任何上游 LLM，也不保存输入。返回按优先级命中的策略列表与合并后的生效动作。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EvaluateModelGatewayPoliciesRequest"
+            example:
+              caller_kind: instance
+              model_slug: claude-sonnet-4-5
+              protocol: anthropic
+              stream: true
+              request_bytes: 4096
+              has_tools: true
+              has_images: false
+              message_chars: 1200
+      responses:
+        "200":
+          description: 策略评估模拟结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvaluateModelGatewayPoliciesResponse"
+              example:
+                content_inspection_enabled: false
+                skipped_content_policies: 0
+                denied: false
+                cap_max_tokens: 4096
+                require_pii_redaction: false
+                matched: []
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -17650,6 +17916,7 @@ components:
         - CONTINUATION_EXPIRED
         - CONTINUATION_REVOKED
         - CONTINUATION_UNSUPPORTED
+        - POLICY_DENIED
         - IMAGE_SPEC_INVALID
         - IMAGE_IN_USE
         - BUILD_SERVICE_UNAVAILABLE
@@ -23635,7 +23902,7 @@ components:
           type: string
         plugin_key:
           type: string
-          enum: [opengent, cliproxyapi, new-api, sub2api]
+          enum: [opengent, cliproxyapi, new-api, sub2api, litellm]
           description: "`opengent` 为自有内核（一方插件），其余为外部 connector"
         conversion:
           type: string
@@ -23796,7 +24063,7 @@ components:
       properties:
         plugin_key:
           type: string
-          enum: [opengent, cliproxyapi, new-api, sub2api]
+          enum: [opengent, cliproxyapi, new-api, sub2api, litellm]
         version:
           type: string
         plugin_kind:
@@ -24025,7 +24292,7 @@ components:
           example: mgp_00000000000000000000000002
         plugin_key:
           type: string
-          enum: [opengent, cliproxyapi, new-api, sub2api]
+          enum: [opengent, cliproxyapi, new-api, sub2api, litellm]
         manifest:
           $ref: "#/components/schemas/ModelGatewayPluginManifest"
         compatibility:
@@ -24166,7 +24433,7 @@ components:
           type: string
         plugin_key:
           type: string
-          enum: [opengent, cliproxyapi, new-api, sub2api]
+          enum: [opengent, cliproxyapi, new-api, sub2api, litellm]
         manifest:
           $ref: "#/components/schemas/ModelGatewayPluginManifest"
         compatibility:
@@ -24371,7 +24638,7 @@ components:
           type: string
         plugin_key:
           type: string
-          enum: [opengent, cliproxyapi, new-api, sub2api]
+          enum: [opengent, cliproxyapi, new-api, sub2api, litellm]
         plugin_version:
           type: string
         available_tiers:
@@ -25348,7 +25615,7 @@ components:
       properties:
         plugin_key:
           type: string
-          enum: [opengent, cliproxyapi, new-api, sub2api]
+          enum: [opengent, cliproxyapi, new-api, sub2api, litellm]
         conversion:
           type: string
           enum: [opengent, backend]
@@ -28983,3 +29250,272 @@ components:
             $ref: "#/components/schemas/CustomImageBuild"
         next_page_token:
           type: string
+    ModelGatewayPolicyMode:
+      type: string
+      enum: [enforce, audit_only]
+      description: "`enforce` 命中后实际执行动作；`audit_only` 仅记录元数据指标与日志，不拦截也不改写请求"
+    ModelGatewayPolicyCallerKind:
+      type: string
+      enum: [instance, virtual_key]
+    ModelGatewayPolicyProtocol:
+      type: string
+      enum: [anthropic, chat, responses]
+    ModelGatewayPolicyEffort:
+      type: string
+      enum: [none, low, medium, high, xhigh, max]
+    ModelGatewayPolicyTimeWindowUTC:
+      type: object
+      required: [start_hour, end_hour]
+      description: 按 UTC 整点小时表示的时间窗 `[start_hour, end_hour)`；`start_hour > end_hour` 表示跨零点区间
+      properties:
+        start_hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+        end_hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+    ModelGatewayPolicyConditions:
+      type: object
+      description: 声明式匹配条件（跨字段逻辑与、数组内逻辑或；无正则、无脚本）
+      properties:
+        caller_kinds:
+          type: array
+          maxItems: 2
+          items:
+            $ref: "#/components/schemas/ModelGatewayPolicyCallerKind"
+        project_ids:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+        route_group_ids:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+        model_slugs:
+          type: array
+          maxItems: 32
+          description: 精确模型名或带单个尾部 `*` 的前缀模式（如 `claude-*`）
+          items:
+            type: string
+            maxLength: 128
+        protocols:
+          type: array
+          maxItems: 3
+          items:
+            $ref: "#/components/schemas/ModelGatewayPolicyProtocol"
+        stream:
+          type: boolean
+        request_bytes_gt:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 104857600
+        time_window_utc:
+          $ref: "#/components/schemas/ModelGatewayPolicyTimeWindowUTC"
+        has_tools:
+          type: boolean
+          description: 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效
+        has_images:
+          type: boolean
+          description: 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效
+        min_message_chars:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+          description: 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效
+        max_message_chars:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+          description: 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效
+    ModelGatewayPolicyActions:
+      type: object
+      description: 命中后执行的受控动作；至少配置一项，且 `deny` 不能与其他改写动作同时配置
+      properties:
+        deny:
+          type: boolean
+          description: 派发前以 HTTP 403 `POLICY_DENIED` 拒绝请求，不调用上游
+        cap_max_tokens:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+          description: 在纯内存中将输出 Token 上限封顶为该值（请求未设置时自动补齐）
+        set_reasoning_effort:
+          $ref: "#/components/schemas/ModelGatewayPolicyEffort"
+        prefer_provider_ids:
+          type: array
+          maxItems: 32
+          description: 优先尝试的连接 ID 列表（严格保留 `RoomySplit` 上下文窗口分区）
+          items:
+            type: string
+        require_pii_redaction:
+          type: boolean
+          description: 强制对命中流量启用纯内存规则 PII 脱敏回填（与 D-085 continuation 互斥）
+    ModelGatewayPolicy:
+      type: object
+      required: [id, tenant_id, name, enabled, priority, mode, conditions, actions, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        mode:
+          $ref: "#/components/schemas/ModelGatewayPolicyMode"
+        conditions:
+          $ref: "#/components/schemas/ModelGatewayPolicyConditions"
+        actions:
+          $ref: "#/components/schemas/ModelGatewayPolicyActions"
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ModelGatewayPolicyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayPolicy"
+        next_page_token:
+          type: string
+    CreateModelGatewayPolicyRequest:
+      type: object
+      required: [name, actions]
+      properties:
+        name:
+          type: string
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 256
+        enabled:
+          type: boolean
+          default: true
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          default: 100
+        mode:
+          $ref: "#/components/schemas/ModelGatewayPolicyMode"
+        conditions:
+          $ref: "#/components/schemas/ModelGatewayPolicyConditions"
+        actions:
+          $ref: "#/components/schemas/ModelGatewayPolicyActions"
+    UpdateModelGatewayPolicyRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 256
+        enabled:
+          type: boolean
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        mode:
+          $ref: "#/components/schemas/ModelGatewayPolicyMode"
+        conditions:
+          $ref: "#/components/schemas/ModelGatewayPolicyConditions"
+        actions:
+          $ref: "#/components/schemas/ModelGatewayPolicyActions"
+    EvaluateModelGatewayPoliciesRequest:
+      type: object
+      properties:
+        caller_kind:
+          $ref: "#/components/schemas/ModelGatewayPolicyCallerKind"
+        project_id:
+          type: string
+        route_group_id:
+          type: string
+        model_slug:
+          type: string
+          maxLength: 128
+        protocol:
+          $ref: "#/components/schemas/ModelGatewayPolicyProtocol"
+        stream:
+          type: boolean
+        request_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 104857600
+        evaluated_at:
+          type: string
+          format: date-time
+          description: 模拟评估使用的 UTC 时间；省略时取服务端当前 UTC 时间
+        has_tools:
+          type: boolean
+        has_images:
+          type: boolean
+        message_chars:
+          type: integer
+          minimum: 0
+          maximum: 10000000
+    ModelGatewayPolicyMatch:
+      type: object
+      required: [policy_id, name, priority, mode, actions]
+      properties:
+        policy_id:
+          type: string
+        name:
+          type: string
+        priority:
+          type: integer
+        mode:
+          $ref: "#/components/schemas/ModelGatewayPolicyMode"
+        actions:
+          $ref: "#/components/schemas/ModelGatewayPolicyActions"
+    EvaluateModelGatewayPoliciesResponse:
+      type: object
+      required: [content_inspection_enabled, skipped_content_policies, denied, require_pii_redaction, matched]
+      properties:
+        content_inspection_enabled:
+          type: boolean
+          description: 本租户当前是否已开启 `model_gateway_content_routing`（决定结构特征条件是否参与匹配）
+        skipped_content_policies:
+          type: integer
+          description: 因租户未开启 `model_gateway_content_routing` 而跳过的结构特征策略条数
+        denied:
+          type: boolean
+        denied_by_policy_id:
+          type: string
+        denied_by_policy_name:
+          type: string
+        cap_max_tokens:
+          type: integer
+        set_reasoning_effort:
+          $ref: "#/components/schemas/ModelGatewayPolicyEffort"
+        prefer_provider_ids:
+          type: array
+          items:
+            type: string
+        require_pii_redaction:
+          type: boolean
+        matched:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayPolicyMatch"

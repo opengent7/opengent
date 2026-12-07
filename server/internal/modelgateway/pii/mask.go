@@ -161,54 +161,25 @@ func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, b
 	changed := false
 	switch proto {
 	case wire.Anthropic:
-		if v, ok := root["system"]; ok {
-			if nv, c := maskAnthropicContent(v, sess); c {
-				root["system"] = nv
-				changed = true
-			}
-		}
-		if msgs, ok := root["messages"].([]any); ok {
-			for i, raw := range msgs {
-				m, ok := raw.(map[string]any)
-				if !ok {
-					continue
+		for k, v := range root {
+			switch {
+			case strings.EqualFold(k, "system"):
+				if nv, c := maskAnthropicContent(v, sess); c {
+					root[k] = nv
+					changed = true
 				}
-				if v, exists := m["content"]; exists {
-					if nv, c := maskAnthropicContent(v, sess); c {
-						m["content"] = nv
-						msgs[i] = m
-						changed = true
-					}
-				}
-			}
-		}
-	case wire.Chat:
-		if msgs, ok := root["messages"].([]any); ok {
-			for i, raw := range msgs {
-				m, ok := raw.(map[string]any)
-				if !ok {
-					continue
-				}
-				// Explicitly skip reasoning / reasoning_content / reasoning_text fields.
-				if v, exists := m["content"]; exists {
-					if nv, c := maskGenericContent(v, sess); c {
-						m["content"] = nv
-						msgs[i] = m
-						changed = true
-					}
-				}
-				if tcs, ok := m["tool_calls"].([]any); ok {
-					for j, tcRaw := range tcs {
-						tc, ok := tcRaw.(map[string]any)
+			case strings.EqualFold(k, "messages"):
+				if msgs, ok := v.([]any); ok {
+					for i, raw := range msgs {
+						m, ok := raw.(map[string]any)
 						if !ok {
 							continue
 						}
-						if fn, ok := tc["function"].(map[string]any); ok {
-							if args, ok := fn["arguments"].(string); ok {
-								if na, c := MaskText(args, sess); c {
-									fn["arguments"] = na
-									tc["function"] = fn
-									tcs[j] = tc
+						for mk, mv := range m {
+							if strings.EqualFold(mk, "content") {
+								if nv, c := maskAnthropicContent(mv, sess); c {
+									m[mk] = nv
+									msgs[i] = m
 									changed = true
 								}
 							}
@@ -217,17 +188,78 @@ func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, b
 				}
 			}
 		}
-	case wire.Responses:
-		if instr, ok := root["instructions"].(string); ok {
-			if ni, c := MaskText(instr, sess); c {
-				root["instructions"] = ni
-				changed = true
+	case wire.Chat:
+		for k, v := range root {
+			if !strings.EqualFold(k, "messages") {
+				continue
+			}
+			msgs, ok := v.([]any)
+			if !ok {
+				continue
+			}
+			for i, raw := range msgs {
+				m, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				// Explicitly skip reasoning / reasoning_content / reasoning_text fields.
+				for mk, mv := range m {
+					switch {
+					case strings.EqualFold(mk, "content"):
+						if nv, c := maskGenericContent(mv, sess); c {
+							m[mk] = nv
+							msgs[i] = m
+							changed = true
+						}
+					case strings.EqualFold(mk, "tool_calls"):
+						if tcs, ok := mv.([]any); ok {
+							for j, tcRaw := range tcs {
+								tc, ok := tcRaw.(map[string]any)
+								if !ok {
+									continue
+								}
+								for tk, tv := range tc {
+									if !strings.EqualFold(tk, "function") {
+										continue
+									}
+									fn, ok := tv.(map[string]any)
+									if !ok {
+										continue
+									}
+									for fk, fv := range fn {
+										if strings.EqualFold(fk, "arguments") {
+											if args, ok := fv.(string); ok {
+												if na, c := MaskText(args, sess); c {
+													fn[fk] = na
+													tc[tk] = fn
+													tcs[j] = tc
+													changed = true
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
 			}
 		}
-		if inp, exists := root["input"]; exists {
-			if ni, c := maskResponsesInput(inp, sess); c {
-				root["input"] = ni
-				changed = true
+	case wire.Responses:
+		for k, v := range root {
+			switch {
+			case strings.EqualFold(k, "instructions"):
+				if instr, ok := v.(string); ok {
+					if ni, c := MaskText(instr, sess); c {
+						root[k] = ni
+						changed = true
+					}
+				}
+			case strings.EqualFold(k, "input"):
+				if ni, c := maskResponsesInput(v, sess); c {
+					root[k] = ni
+					changed = true
+				}
 			}
 		}
 	}
@@ -243,6 +275,33 @@ func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, b
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
 }
 
+// isExclusivelyFoldedType 仅当块中至少存在一个 EqualFold("type") 键、且全部匹配键的字符串值都属于 skipTypes 时返回 true。
+// 这样即使攻击者同时混入 "type":"text" 与 "TYPE":"thinking"，也绝不会因 Go map 随机迭代顺序而跳过脱敏。
+func isExclusivelyFoldedType(m map[string]any, skipTypes ...string) bool {
+	found := false
+	for k, v := range m {
+		if !strings.EqualFold(k, "type") {
+			continue
+		}
+		found = true
+		s, ok := v.(string)
+		if !ok {
+			return false
+		}
+		matched := false
+		for _, want := range skipTypes {
+			if strings.EqualFold(s, want) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return found
+}
+
 func maskAnthropicContent(v any, sess *Session) (any, bool) {
 	switch x := v.(type) {
 	case string:
@@ -254,31 +313,29 @@ func maskAnthropicContent(v any, sess *Session) (any, bool) {
 			if !ok {
 				continue
 			}
-			typ, _ := blk["type"].(string)
-			switch typ {
-			case "thinking", "redacted_thinking":
-				// D-122 §3②: never mask historical thinking blocks (preserves signatures).
+			// D-122 §3②: 仅当块明确且唯一为 thinking / redacted_thinking 时跳过（保护签名），任何混入冲突别名的块一律照常脱敏。
+			if isExclusivelyFoldedType(blk, "thinking", "redacted_thinking") {
 				continue
-			case "text":
-				if txt, ok := blk["text"].(string); ok {
-					if nt, c := MaskText(txt, sess); c {
-						blk["text"] = nt
+			}
+			for bk, bv := range blk {
+				switch {
+				case strings.EqualFold(bk, "text"):
+					if txt, ok := bv.(string); ok {
+						if nt, c := MaskText(txt, sess); c {
+							blk[bk] = nt
+							x[i] = blk
+							changed = true
+						}
+					}
+				case strings.EqualFold(bk, "content"):
+					if ni, c := maskAnthropicContent(bv, sess); c {
+						blk[bk] = ni
 						x[i] = blk
 						changed = true
 					}
-				}
-			case "tool_result":
-				if inner, exists := blk["content"]; exists {
-					if ni, c := maskAnthropicContent(inner, sess); c {
-						blk["content"] = ni
-						x[i] = blk
-						changed = true
-					}
-				}
-			case "tool_use":
-				if inp, exists := blk["input"]; exists {
-					if ni, c := maskJSONStrings(inp, sess); c {
-						blk["input"] = ni
+				case strings.EqualFold(bk, "input"):
+					if ni, c := maskJSONStrings(bv, sess); c {
+						blk[bk] = ni
 						x[i] = blk
 						changed = true
 					}
@@ -301,15 +358,18 @@ func maskGenericContent(v any, sess *Session) (any, bool) {
 			if !ok {
 				continue
 			}
-			typ, _ := blk["type"].(string)
-			if typ == "thinking" || typ == "reasoning" {
+			if isExclusivelyFoldedType(blk, "thinking", "reasoning") {
 				continue
 			}
-			if txt, ok := blk["text"].(string); ok {
-				if nt, c := MaskText(txt, sess); c {
-					blk["text"] = nt
-					x[i] = blk
-					changed = true
+			for bk, bv := range blk {
+				if strings.EqualFold(bk, "text") {
+					if txt, ok := bv.(string); ok {
+						if nt, c := MaskText(txt, sess); c {
+							blk[bk] = nt
+							x[i] = blk
+							changed = true
+						}
+					}
 				}
 			}
 		}
@@ -329,31 +389,29 @@ func maskResponsesInput(v any, sess *Session) (any, bool) {
 			if !ok {
 				continue
 			}
-			typ, _ := m["type"].(string)
-			switch typ {
-			case "reasoning":
-				// D-122 §3②: skip historical reasoning items.
+			// D-122 §3②: 仅明确且唯一为 reasoning 的历史推理项跳过，其余一律对 arguments / output / content 确定性脱敏。
+			if isExclusivelyFoldedType(m, "reasoning") {
 				continue
-			case "function_call":
-				if args, ok := m["arguments"].(string); ok {
-					if na, c := MaskText(args, sess); c {
-						m["arguments"] = na
+			}
+			for mk, mv := range m {
+				switch {
+				case strings.EqualFold(mk, "arguments"):
+					if args, ok := mv.(string); ok {
+						if na, c := MaskText(args, sess); c {
+							m[mk] = na
+							x[i] = m
+							changed = true
+						}
+					}
+				case strings.EqualFold(mk, "output"):
+					if no, c := maskGenericContent(mv, sess); c {
+						m[mk] = no
 						x[i] = m
 						changed = true
 					}
-				}
-			case "function_call_output":
-				if out, ok := m["output"].(string); ok {
-					if no, c := MaskText(out, sess); c {
-						m["output"] = no
-						x[i] = m
-						changed = true
-					}
-				}
-			default:
-				if cVal, exists := m["content"]; exists {
-					if nc, c := maskGenericContent(cVal, sess); c {
-						m["content"] = nc
+				case strings.EqualFold(mk, "content"):
+					if nc, c := maskGenericContent(mv, sess); c {
+						m[mk] = nc
 						x[i] = m
 						changed = true
 					}

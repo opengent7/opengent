@@ -128,7 +128,17 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 			clearResponseHeaders(c.Writer.Header())
 			writeError(c, logger, errs.From(err))
 		}
-	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, opts.IdempotencyFingerprintKey, logger, ops, writeError), strictJSONObject[gen.ResetModelRouteGroupCooldownRequest](ops, "ResetModelRouteGroupCooldown", logger, writeError), validateMCPDeliveryModeJSON(ops, logger, writeError))
+	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, opts.IdempotencyFingerprintKey, logger, ops, writeError),
+		strictJSONObject[gen.ResetModelRouteGroupCooldownRequest](ops, "ResetModelRouteGroupCooldown", logger, writeError),
+		strictNestedJSONObject[gen.CreateModelGatewayPolicyRequest](ops, "CreateModelGatewayPolicy", false, map[string][]string{
+			"":                           {"name", "actions"},
+			"conditions.time_window_utc": {"start_hour", "end_hour"},
+		}, logger, writeError),
+		strictNestedJSONObject[gen.UpdateModelGatewayPolicyRequest](ops, "UpdateModelGatewayPolicy", false, map[string][]string{
+			"conditions.time_window_utc": {"start_hour", "end_hour"},
+		}, logger, writeError),
+		strictNestedJSONObject[gen.EvaluateModelGatewayPoliciesRequest](ops, "EvaluateModelGatewayPolicies", false, nil, logger, writeError),
+		validateMCPDeliveryModeJSON(ops, logger, writeError))
 	strict := gen.NewStrictHandlerWithOptions(api, nil, gen.StrictGinServerOptions{
 		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
 			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
@@ -286,6 +296,234 @@ func validateStrictJSONObject[T any](trimmed []byte, allowed map[string]struct{}
 	typedDec.DisallowUnknownFields()
 	if err := typedDec.Decode(&dst); err != nil {
 		return errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err)
+	}
+	return nil
+}
+
+var timeType = reflect.TypeFor[time.Time]()
+
+// strictNestedJSONObject 对指定操作的嵌套 JSON 请求体执行递归严格对象校验（D-127）：
+//   - 拒绝顶层非对象、尾随令牌、各层未知字段/错误大小写/重复键、各层显式 null（含数组中的 null 元素）；
+//   - 对 requiredFields 声明的路径检查必需字段是否存在（防止 Go 非指针结构体零值静默补全，例如 time_window_utc 缺省为 0）。
+func strictNestedJSONObject[T any](
+	ops map[string]operation,
+	opName string,
+	allowEmptyBody bool,
+	requiredFields map[string][]string,
+	logger *slog.Logger,
+	writeError func(*gin.Context, *slog.Logger, *errs.Error),
+) gin.HandlerFunc {
+	op, ok := ops[opName]
+	if !ok {
+		return func(c *gin.Context) { c.Next() }
+	}
+	rootType := reflect.TypeFor[T]()
+	if rootType.Kind() == reflect.Pointer {
+		rootType = rootType.Elem()
+	}
+	return func(c *gin.Context) {
+		if c.Request.Method+" "+c.FullPath() != op.route {
+			c.Next()
+			return
+		}
+		if c.Request.Body == nil {
+			if allowEmptyBody {
+				c.Next()
+				return
+			}
+			writeError(c, logger, errs.New(errs.CodeInvalidArgument, "request body must be a JSON object"))
+			c.Abort()
+			return
+		}
+		raw, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+				writeError(c, logger, payloadTooLarge(tooLarge.Limit))
+				c.Abort()
+				return
+			}
+			writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err))
+			c.Abort()
+			return
+		}
+		if len(raw) == 0 && allowEmptyBody {
+			c.Request.Body = io.NopCloser(bytes.NewReader(nil))
+			c.Next()
+			return
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
+			writeError(c, logger, errs.New(errs.CodeInvalidArgument, "request body must be a JSON object"))
+			c.Abort()
+			return
+		}
+		if e := validateStrictNestedJSON[T](trimmed, rootType, requiredFields); e != nil {
+			writeError(c, logger, e)
+			c.Abort()
+			return
+		}
+		c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+		c.Next()
+	}
+}
+
+func validateStrictNestedJSON[T any](trimmed []byte, rootType reflect.Type, requiredFields map[string][]string) *errs.Error {
+	if e := validateStrictJSONStruct(trimmed, rootType, "", requiredFields); e != nil {
+		return e
+	}
+	var dst T
+	typedDec := json.NewDecoder(bytes.NewReader(trimmed))
+	typedDec.DisallowUnknownFields()
+	if err := typedDec.Decode(&dst); err != nil {
+		return errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err)
+	}
+	if _, err := typedDec.Token(); !errors.Is(err, io.EOF) {
+		return errs.New(errs.CodeInvalidArgument, "invalid request body")
+	}
+	return nil
+}
+
+func structJSONFieldTypes(t reflect.Type) map[string]reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	fields := make(map[string]reflect.Type, t.NumField())
+	for i := range t.NumField() {
+		f := t.Field(i)
+		tag := f.Tag.Get("json")
+		name, _, _ := strings.Cut(tag, ",")
+		if name == "" || name == "-" {
+			continue
+		}
+		fields[name] = f.Type
+	}
+	return fields
+}
+
+func joinFieldPath(prefix, key string) string {
+	if prefix == "" {
+		return key
+	}
+	return prefix + "." + key
+}
+
+func validateStrictJSONStruct(raw []byte, structType reflect.Type, path string, requiredFields map[string][]string) *errs.Error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err)
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		if path == "" {
+			return errs.New(errs.CodeInvalidArgument, "request body must be a JSON object")
+		}
+		return errs.New(errs.CodeInvalidArgument, path+" must be a JSON object").
+			WithDetails(map[string]any{"field": path})
+	}
+	fields := structJSONFieldTypes(structType)
+	seen := make(map[string]struct{}, len(fields))
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err)
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return errs.New(errs.CodeInvalidArgument, "invalid request body")
+		}
+		fieldPath := joinFieldPath(path, key)
+		fieldType, known := fields[key]
+		if !known {
+			return errs.New(errs.CodeInvalidArgument, "unknown field: "+fieldPath).
+				WithDetails(map[string]any{"field": fieldPath})
+		}
+		if _, dup := seen[key]; dup {
+			return errs.New(errs.CodeInvalidArgument, "duplicate field: "+fieldPath).
+				WithDetails(map[string]any{"field": fieldPath})
+		}
+		seen[key] = struct{}{}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err)
+		}
+		vTrim := bytes.TrimSpace(val)
+		if bytes.Equal(vTrim, []byte("null")) {
+			return errs.New(errs.CodeInvalidArgument, fieldPath+" must not be null").
+				WithDetails(map[string]any{"field": fieldPath})
+		}
+		elemType := fieldType
+		for elemType.Kind() == reflect.Pointer {
+			elemType = elemType.Elem()
+		}
+		switch {
+		case elemType.Kind() == reflect.Struct && elemType != timeType:
+			if e := validateStrictJSONStruct(vTrim, elemType, fieldPath, requiredFields); e != nil {
+				return e
+			}
+		case elemType.Kind() == reflect.Slice:
+			if e := validateStrictJSONSlice(vTrim, elemType.Elem(), fieldPath, requiredFields); e != nil {
+				return e
+			}
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err)
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return errs.New(errs.CodeInvalidArgument, "invalid request body")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errs.New(errs.CodeInvalidArgument, "invalid request body")
+	}
+	for _, req := range requiredFields[path] {
+		if _, ok := seen[req]; !ok {
+			missing := joinFieldPath(path, req)
+			return errs.New(errs.CodeInvalidArgument, missing+" is required").
+				WithDetails(map[string]any{"field": missing})
+		}
+	}
+	return nil
+}
+
+func validateStrictJSONSlice(raw []byte, elemType reflect.Type, path string, requiredFields map[string][]string) *errs.Error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err)
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '[' {
+		return errs.New(errs.CodeInvalidArgument, path+" must be a JSON array").
+			WithDetails(map[string]any{"field": path})
+	}
+	for elemType.Kind() == reflect.Pointer {
+		elemType = elemType.Elem()
+	}
+	for dec.More() {
+		var item json.RawMessage
+		if err := dec.Decode(&item); err != nil {
+			return errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err)
+		}
+		iTrim := bytes.TrimSpace(item)
+		if bytes.Equal(iTrim, []byte("null")) {
+			return errs.New(errs.CodeInvalidArgument, path+" must not contain null").
+				WithDetails(map[string]any{"field": path})
+		}
+		if elemType.Kind() == reflect.Struct && elemType != timeType {
+			if e := validateStrictJSONStruct(iTrim, elemType, path, requiredFields); e != nil {
+				return e
+			}
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err)
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != ']' {
+		return errs.New(errs.CodeInvalidArgument, "invalid request body")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errs.New(errs.CodeInvalidArgument, "invalid request body")
 	}
 	return nil
 }

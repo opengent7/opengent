@@ -190,6 +190,8 @@ other = "无法经模型网关继续这次回复（未知、已过期或没有�
 other = "这个会话所用的连接或路由已不再对你可用，请新建会话"
 [error.CONTINUATION_UNSUPPORTED]
 other = "模型网关不支持这种有状态请求"
+[error.POLICY_DENIED]
+other = "该请求已被租户模型网关策略规则拦截"
 [error.IMAGE_IN_USE]
 other = "该自定义镜像仍被实例使用"
 [error.BUILD_SERVICE_UNAVAILABLE]

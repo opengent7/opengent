@@ -5212,7 +5212,7 @@ export interface paths {
     };
     /**
      * 本租户的模型网关插件目录
-     * @description 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`new-api`、`sub2api`），每个插件带
+     * @description 租户管理员。平台注册的全部插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`litellm`、`new-api`、`sub2api`），每个插件带
      *     manifest（版本、契约、能力、凭据用途、协议、构建期摘要 `sha256`）、兼容性记录（锁定的后端版本与已知情况）、平台状态、本租户的
      *     启用状态与有效能力。有效能力 = manifest 声明 ∩ 锁定版本已验证 ∩ 本租户可用；未验证或插件不可用的能力为 `unsupported` 并给出原因。
      *     租户没有设置过时取默认值：`opengent` 启用，外部 connector 停用（迁移时已有连接的插件记为启用）。目录很小，不分页。
@@ -5278,6 +5278,97 @@ export interface paths {
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
      */
     post: operations["disableModelGatewayPlugin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/policies": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 本租户的模型网关声明式策略规则列表
+     * @description 租户管理员与审计员只读（D-127）。按执行优先级升序（`priority ASC, id ASC`）游标分页返回本租户的模型网关声明式策略规则。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listModelGatewayPolicies"];
+    put?: never;
+    /**
+     * 创建模型网关声明式策略规则
+     * @description 租户管理员（D-127）。创建一条纯声明式、无任意代码、无正则（免疫 ReDoS）的租户级模型网关护栏或路由偏好策略规则。
+     *     每租户上限 100 条；引用的项目、路由组与连接必须属于当前租户。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称重复）、`QUOTA_EXCEEDED`（超出每租户上限）。
+     */
+    post: operations["createModelGatewayPolicy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/policies/{policy}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        policy: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 获取单条模型网关策略规则
+     * @description 租户管理员与审计员只读（D-127）。跨租户或不存在返回 `404 NOT_FOUND`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["getModelGatewayPolicy"];
+    put?: never;
+    post?: never;
+    /**
+     * 删除模型网关声明式策略规则
+     * @description 租户管理员（D-127）。删除后立即停止对后续 `/m/` 请求生效。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    delete: operations["deleteModelGatewayPolicy"];
+    options?: never;
+    head?: never;
+    /**
+     * 修改模型网关声明式策略规则
+     * @description 租户管理员（D-127）。修改名称、说明、启停状态、优先级、模式、条件或动作；修改立即对后续 `/m/` 请求生效。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+     */
+    patch: operations["updateModelGatewayPolicy"];
+    trace?: never;
+  };
+  "/model-gateway/policies:evaluate": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 干跑模拟本租户的模型网关策略规则
+     * @description 租户管理员与审计员（D-127）。以合成的请求元数据与可选瞬态结构指标在纯内存中评估本租户当前全部已启用策略，
+     *     不调用任何上游 LLM，也不保存输入。返回按优先级命中的策略列表与合并后的生效动作。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    post: operations["evaluateModelGatewayPolicies"];
     delete?: never;
     options?: never;
     head?: never;
@@ -8289,6 +8380,7 @@ export interface components {
       | "CONTINUATION_EXPIRED"
       | "CONTINUATION_REVOKED"
       | "CONTINUATION_UNSUPPORTED"
+      | "POLICY_DENIED"
       | "IMAGE_SPEC_INVALID"
       | "IMAGE_IN_USE"
       | "BUILD_SERVICE_UNAVAILABLE"
@@ -12325,7 +12417,7 @@ export interface components {
        * @description `opengent` 为自有内核（一方插件），其余为外部 connector
        * @enum {string}
        */
-      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api" | "litellm";
       /**
        * @description 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
        * @default opengent
@@ -12467,7 +12559,7 @@ export interface components {
     /** @description 插件 manifest（plan-model-gateway-plugins.md §6.1）。`sha256` 是 manifest（该字段置空）与兼容性记录的规范 JSON 的 SHA-256，构建期生成、启动时校验。 */
     ModelGatewayPluginManifest: {
       /** @enum {string} */
-      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api" | "litellm";
       version: string;
       /**
        * @description `native` 为一方内置（随平台编译发布），`external_connector` 为外部服务（由运维方部署）
@@ -12685,7 +12777,7 @@ export interface components {
       /** @example mgp_00000000000000000000000002 */
       id: string;
       /** @enum {string} */
-      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api" | "litellm";
       manifest: components["schemas"]["ModelGatewayPluginManifest"];
       compatibility: components["schemas"]["ModelGatewayPluginCompatibility"];
       /** @enum {string} */
@@ -12836,7 +12928,7 @@ export interface components {
     ModelGatewayPlatformPlugin: {
       id: string;
       /** @enum {string} */
-      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api" | "litellm";
       manifest: components["schemas"]["ModelGatewayPluginManifest"];
       compatibility: components["schemas"]["ModelGatewayPluginCompatibility"];
       /** @enum {string} */
@@ -13056,7 +13148,7 @@ export interface components {
     ModelGatewayProviderCapabilities: {
       provider_id: string;
       /** @enum {string} */
-      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api" | "litellm";
       plugin_version: string;
       /** @description 连接具备的管理级别：外部连接总有 `inference`，管理级别 `self` 且级别探测 `ok` 时另有 `self`，`dedicated` 满足隔离条件时另有 `self` 与 `dedicated`；自有内核为空 */
       available_tiers: components["schemas"]["ModelGatewayManagementTier"][];
@@ -13695,7 +13787,7 @@ export interface components {
     };
     CreateModelGatewayProviderRequest: {
       /** @enum {string} */
-      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api" | "litellm";
       /**
        * @description 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent 执行），自有内核只能为 `opengent`
        * @enum {string}
@@ -15849,6 +15941,134 @@ export interface components {
     CustomImageBuildList: {
       items: components["schemas"]["CustomImageBuild"][];
       next_page_token?: string;
+    };
+    /**
+     * @description `enforce` 命中后实际执行动作；`audit_only` 仅记录元数据指标与日志，不拦截也不改写请求
+     * @enum {string}
+     */
+    ModelGatewayPolicyMode: "enforce" | "audit_only";
+    /** @enum {string} */
+    ModelGatewayPolicyCallerKind: "instance" | "virtual_key";
+    /** @enum {string} */
+    ModelGatewayPolicyProtocol: "anthropic" | "chat" | "responses";
+    /** @enum {string} */
+    ModelGatewayPolicyEffort: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+    /** @description 按 UTC 整点小时表示的时间窗 `[start_hour, end_hour)`；`start_hour > end_hour` 表示跨零点区间 */
+    ModelGatewayPolicyTimeWindowUTC: {
+      start_hour: number;
+      end_hour: number;
+    };
+    /** @description 声明式匹配条件（跨字段逻辑与、数组内逻辑或；无正则、无脚本） */
+    ModelGatewayPolicyConditions: {
+      caller_kinds?: components["schemas"]["ModelGatewayPolicyCallerKind"][];
+      project_ids?: string[];
+      route_group_ids?: string[];
+      /** @description 精确模型名或带单个尾部 `*` 的前缀模式（如 `claude-*`） */
+      model_slugs?: string[];
+      protocols?: components["schemas"]["ModelGatewayPolicyProtocol"][];
+      stream?: boolean;
+      /** Format: int64 */
+      request_bytes_gt?: number;
+      time_window_utc?: components["schemas"]["ModelGatewayPolicyTimeWindowUTC"];
+      /** @description 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效 */
+      has_tools?: boolean;
+      /** @description 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效 */
+      has_images?: boolean;
+      /** @description 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效 */
+      min_message_chars?: number;
+      /** @description 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效 */
+      max_message_chars?: number;
+    };
+    /** @description 命中后执行的受控动作；至少配置一项，且 `deny` 不能与其他改写动作同时配置 */
+    ModelGatewayPolicyActions: {
+      /** @description 派发前以 HTTP 403 `POLICY_DENIED` 拒绝请求，不调用上游 */
+      deny?: boolean;
+      /** @description 在纯内存中将输出 Token 上限封顶为该值（请求未设置时自动补齐） */
+      cap_max_tokens?: number;
+      set_reasoning_effort?: components["schemas"]["ModelGatewayPolicyEffort"];
+      /** @description 优先尝试的连接 ID 列表（严格保留 `RoomySplit` 上下文窗口分区） */
+      prefer_provider_ids?: string[];
+      /** @description 强制对命中流量启用纯内存规则 PII 脱敏回填（与 D-085 continuation 互斥） */
+      require_pii_redaction?: boolean;
+    };
+    ModelGatewayPolicy: {
+      id: string;
+      tenant_id: string;
+      name: string;
+      description?: string;
+      enabled: boolean;
+      priority: number;
+      mode: components["schemas"]["ModelGatewayPolicyMode"];
+      conditions: components["schemas"]["ModelGatewayPolicyConditions"];
+      actions: components["schemas"]["ModelGatewayPolicyActions"];
+      created_by?: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    ModelGatewayPolicyList: {
+      items: components["schemas"]["ModelGatewayPolicy"][];
+      next_page_token?: string;
+    };
+    CreateModelGatewayPolicyRequest: {
+      name: string;
+      description?: string;
+      /** @default true */
+      enabled: boolean;
+      /** @default 100 */
+      priority: number;
+      mode?: components["schemas"]["ModelGatewayPolicyMode"];
+      conditions?: components["schemas"]["ModelGatewayPolicyConditions"];
+      actions: components["schemas"]["ModelGatewayPolicyActions"];
+    };
+    UpdateModelGatewayPolicyRequest: {
+      name?: string;
+      description?: string;
+      enabled?: boolean;
+      priority?: number;
+      mode?: components["schemas"]["ModelGatewayPolicyMode"];
+      conditions?: components["schemas"]["ModelGatewayPolicyConditions"];
+      actions?: components["schemas"]["ModelGatewayPolicyActions"];
+    };
+    EvaluateModelGatewayPoliciesRequest: {
+      caller_kind?: components["schemas"]["ModelGatewayPolicyCallerKind"];
+      project_id?: string;
+      route_group_id?: string;
+      model_slug?: string;
+      protocol?: components["schemas"]["ModelGatewayPolicyProtocol"];
+      stream?: boolean;
+      /** Format: int64 */
+      request_bytes?: number;
+      /**
+       * Format: date-time
+       * @description 模拟评估使用的 UTC 时间；省略时取服务端当前 UTC 时间
+       */
+      evaluated_at?: string;
+      has_tools?: boolean;
+      has_images?: boolean;
+      message_chars?: number;
+    };
+    ModelGatewayPolicyMatch: {
+      policy_id: string;
+      name: string;
+      priority: number;
+      mode: components["schemas"]["ModelGatewayPolicyMode"];
+      actions: components["schemas"]["ModelGatewayPolicyActions"];
+    };
+    EvaluateModelGatewayPoliciesResponse: {
+      /** @description 本租户当前是否已开启 `model_gateway_content_routing`（决定结构特征条件是否参与匹配） */
+      content_inspection_enabled: boolean;
+      /** @description 因租户未开启 `model_gateway_content_routing` 而跳过的结构特征策略条数 */
+      skipped_content_policies: number;
+      denied: boolean;
+      denied_by_policy_id?: string;
+      denied_by_policy_name?: string;
+      cap_max_tokens?: number;
+      set_reasoning_effort?: components["schemas"]["ModelGatewayPolicyEffort"];
+      prefer_provider_ids?: string[];
+      require_pii_redaction: boolean;
+      matched: components["schemas"]["ModelGatewayPolicyMatch"][];
     };
   };
   responses: {
@@ -27339,6 +27559,339 @@ export interface operations {
           "application/json": components["schemas"]["ModelGatewayTenantPlugin"];
         };
       };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listModelGatewayPolicies: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 策略规则列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mgpol_01j9example0000000000000001",
+           *           "tenant_id": "tnt_01j9example0000000000000001",
+           *           "name": "Cap overnight output tokens",
+           *           "description": "Cap max_tokens to 4096 during overnight UTC hours",
+           *           "enabled": true,
+           *           "priority": 50,
+           *           "mode": "enforce",
+           *           "conditions": {
+           *             "model_slugs": [
+           *               "claude-*"
+           *             ],
+           *             "time_window_utc": {
+           *               "start_hour": 22,
+           *               "end_hour": 6
+           *             }
+           *           },
+           *           "actions": {
+           *             "cap_max_tokens": 4096
+           *           },
+           *           "created_at": "2026-12-07T00:00:00Z",
+           *           "updated_at": "2026-12-07T00:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayPolicyList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createModelGatewayPolicy: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "name": "Cap overnight output tokens",
+         *       "description": "Cap max_tokens to 4096 during overnight UTC hours",
+         *       "enabled": true,
+         *       "priority": 50,
+         *       "mode": "enforce",
+         *       "conditions": {
+         *         "model_slugs": [
+         *           "claude-*"
+         *         ],
+         *         "time_window_utc": {
+         *           "start_hour": 22,
+         *           "end_hour": 6
+         *         }
+         *       },
+         *       "actions": {
+         *         "cap_max_tokens": 4096
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["CreateModelGatewayPolicyRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建策略规则 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgpol_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "name": "Cap overnight output tokens",
+           *       "description": "Cap max_tokens to 4096 during overnight UTC hours",
+           *       "enabled": true,
+           *       "priority": 50,
+           *       "mode": "enforce",
+           *       "conditions": {
+           *         "model_slugs": [
+           *           "claude-*"
+           *         ],
+           *         "time_window_utc": {
+           *           "start_hour": 22,
+           *           "end_hour": 6
+           *         }
+           *       },
+           *       "actions": {
+           *         "cap_max_tokens": 4096
+           *       },
+           *       "created_at": "2026-12-07T00:00:00Z",
+           *       "updated_at": "2026-12-07T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayPolicy"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayPolicy: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        policy: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 策略规则详情 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgpol_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "name": "Cap overnight output tokens",
+           *       "enabled": true,
+           *       "priority": 50,
+           *       "mode": "enforce",
+           *       "conditions": {
+           *         "model_slugs": [
+           *           "claude-*"
+           *         ]
+           *       },
+           *       "actions": {
+           *         "cap_max_tokens": 4096
+           *       },
+           *       "created_at": "2026-12-07T00:00:00Z",
+           *       "updated_at": "2026-12-07T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayPolicy"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  deleteModelGatewayPolicy: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        policy: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已删除 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateModelGatewayPolicy: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        policy: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "enabled": true,
+         *       "mode": "audit_only",
+         *       "priority": 25
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateModelGatewayPolicyRequest"];
+      };
+    };
+    responses: {
+      /** @description 更新后的策略规则 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgpol_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "name": "Cap overnight output tokens",
+           *       "enabled": true,
+           *       "priority": 25,
+           *       "mode": "audit_only",
+           *       "conditions": {
+           *         "model_slugs": [
+           *           "claude-*"
+           *         ]
+           *       },
+           *       "actions": {
+           *         "cap_max_tokens": 4096
+           *       },
+           *       "created_at": "2026-12-07T00:00:00Z",
+           *       "updated_at": "2026-12-07T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayPolicy"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  evaluateModelGatewayPolicies: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "caller_kind": "instance",
+         *       "model_slug": "claude-sonnet-4-5",
+         *       "protocol": "anthropic",
+         *       "stream": true,
+         *       "request_bytes": 4096,
+         *       "has_tools": true,
+         *       "has_images": false,
+         *       "message_chars": 1200
+         *     }
+         */
+        "application/json": components["schemas"]["EvaluateModelGatewayPoliciesRequest"];
+      };
+    };
+    responses: {
+      /** @description 策略评估模拟结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "content_inspection_enabled": false,
+           *       "skipped_content_policies": 0,
+           *       "denied": false,
+           *       "cap_max_tokens": 4096,
+           *       "require_pii_redaction": false,
+           *       "matched": []
+           *     }
+           */
+          "application/json": components["schemas"]["EvaluateModelGatewayPoliciesResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];

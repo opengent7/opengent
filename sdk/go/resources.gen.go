@@ -10,90 +10,92 @@ import (
 
 // resources 是按 OpenAPI tag 分组的资源命名空间，嵌入 Client。
 type resources struct {
-	AgentPlugins        *AgentPluginsResource
-	Agents              *AgentsResource
-	AuditLogs           *AuditLogsResource
-	Auth                *AuthResource
-	Branding            *BrandingResource
-	BreakGlass          *BreakGlassResource
-	Capabilities        *CapabilitiesResource
-	CustomImages        *CustomImagesResource
-	DesktopReleases     *DesktopReleasesResource
-	Domains             *DomainsResource
-	Egress              *EgressResource
-	InstanceClasses     *InstanceClassesResource
-	Instances           *InstancesResource
-	Invitations         *InvitationsResource
-	LifecyclePolicies   *LifecyclePoliciesResource
-	LlmUsage            *LlmUsageResource
-	McpServers          *McpServersResource
-	Me                  *MeResource
-	Members             *MembersResource
-	ModelGateway        *ModelGatewayResource
-	ModelGatewayPlugins *ModelGatewayPluginsResource
-	ModelProviders      *ModelProvidersResource
-	ModelRouteGroups    *ModelRouteGroupsResource
-	ModelVirtualKeys    *ModelVirtualKeysResource
-	Operations          *OperationsResource
-	Plans               *PlansResource
-	Platform            *PlatformResource
-	PoolGrants          *PoolGrantsResource
-	Projects            *ProjectsResource
-	Quotas              *QuotasResource
-	Registry            *RegistryResource
-	Runtimes            *RuntimesResource
-	Secrets             *SecretsResource
-	ServiceAccounts     *ServiceAccountsResource
-	Skills              *SkillsResource
-	Snapshots           *SnapshotsResource
-	System              *SystemResource
-	Targets             *TargetsResource
-	Tenants             *TenantsResource
-	Usage               *UsageResource
+	AgentPlugins         *AgentPluginsResource
+	Agents               *AgentsResource
+	AuditLogs            *AuditLogsResource
+	Auth                 *AuthResource
+	Branding             *BrandingResource
+	BreakGlass           *BreakGlassResource
+	Capabilities         *CapabilitiesResource
+	CustomImages         *CustomImagesResource
+	DesktopReleases      *DesktopReleasesResource
+	Domains              *DomainsResource
+	Egress               *EgressResource
+	InstanceClasses      *InstanceClassesResource
+	Instances            *InstancesResource
+	Invitations          *InvitationsResource
+	LifecyclePolicies    *LifecyclePoliciesResource
+	LlmUsage             *LlmUsageResource
+	McpServers           *McpServersResource
+	Me                   *MeResource
+	Members              *MembersResource
+	ModelGateway         *ModelGatewayResource
+	ModelGatewayPlugins  *ModelGatewayPluginsResource
+	ModelGatewayPolicies *ModelGatewayPoliciesResource
+	ModelProviders       *ModelProvidersResource
+	ModelRouteGroups     *ModelRouteGroupsResource
+	ModelVirtualKeys     *ModelVirtualKeysResource
+	Operations           *OperationsResource
+	Plans                *PlansResource
+	Platform             *PlatformResource
+	PoolGrants           *PoolGrantsResource
+	Projects             *ProjectsResource
+	Quotas               *QuotasResource
+	Registry             *RegistryResource
+	Runtimes             *RuntimesResource
+	Secrets              *SecretsResource
+	ServiceAccounts      *ServiceAccountsResource
+	Skills               *SkillsResource
+	Snapshots            *SnapshotsResource
+	System               *SystemResource
+	Targets              *TargetsResource
+	Tenants              *TenantsResource
+	Usage                *UsageResource
 }
 
 func newResources(c *Client) resources {
 	return resources{
-		AgentPlugins:        &AgentPluginsResource{c: c},
-		Agents:              &AgentsResource{c: c},
-		AuditLogs:           &AuditLogsResource{c: c},
-		Auth:                &AuthResource{c: c},
-		Branding:            &BrandingResource{c: c},
-		BreakGlass:          &BreakGlassResource{c: c},
-		Capabilities:        &CapabilitiesResource{c: c},
-		CustomImages:        &CustomImagesResource{c: c},
-		DesktopReleases:     &DesktopReleasesResource{c: c},
-		Domains:             &DomainsResource{c: c},
-		Egress:              &EgressResource{c: c},
-		InstanceClasses:     &InstanceClassesResource{c: c},
-		Instances:           &InstancesResource{c: c},
-		Invitations:         &InvitationsResource{c: c},
-		LifecyclePolicies:   &LifecyclePoliciesResource{c: c},
-		LlmUsage:            &LlmUsageResource{c: c},
-		McpServers:          &McpServersResource{c: c},
-		Me:                  &MeResource{c: c},
-		Members:             &MembersResource{c: c},
-		ModelGateway:        &ModelGatewayResource{c: c},
-		ModelGatewayPlugins: &ModelGatewayPluginsResource{c: c},
-		ModelProviders:      &ModelProvidersResource{c: c},
-		ModelRouteGroups:    &ModelRouteGroupsResource{c: c},
-		ModelVirtualKeys:    &ModelVirtualKeysResource{c: c},
-		Operations:          &OperationsResource{c: c},
-		Plans:               &PlansResource{c: c},
-		Platform:            &PlatformResource{c: c},
-		PoolGrants:          &PoolGrantsResource{c: c},
-		Projects:            &ProjectsResource{c: c},
-		Quotas:              &QuotasResource{c: c},
-		Registry:            &RegistryResource{c: c},
-		Runtimes:            &RuntimesResource{c: c},
-		Secrets:             &SecretsResource{c: c},
-		ServiceAccounts:     &ServiceAccountsResource{c: c},
-		Skills:              &SkillsResource{c: c},
-		Snapshots:           &SnapshotsResource{c: c},
-		System:              &SystemResource{c: c},
-		Targets:             &TargetsResource{c: c},
-		Tenants:             &TenantsResource{c: c},
-		Usage:               &UsageResource{c: c},
+		AgentPlugins:         &AgentPluginsResource{c: c},
+		Agents:               &AgentsResource{c: c},
+		AuditLogs:            &AuditLogsResource{c: c},
+		Auth:                 &AuthResource{c: c},
+		Branding:             &BrandingResource{c: c},
+		BreakGlass:           &BreakGlassResource{c: c},
+		Capabilities:         &CapabilitiesResource{c: c},
+		CustomImages:         &CustomImagesResource{c: c},
+		DesktopReleases:      &DesktopReleasesResource{c: c},
+		Domains:              &DomainsResource{c: c},
+		Egress:               &EgressResource{c: c},
+		InstanceClasses:      &InstanceClassesResource{c: c},
+		Instances:            &InstancesResource{c: c},
+		Invitations:          &InvitationsResource{c: c},
+		LifecyclePolicies:    &LifecyclePoliciesResource{c: c},
+		LlmUsage:             &LlmUsageResource{c: c},
+		McpServers:           &McpServersResource{c: c},
+		Me:                   &MeResource{c: c},
+		Members:              &MembersResource{c: c},
+		ModelGateway:         &ModelGatewayResource{c: c},
+		ModelGatewayPlugins:  &ModelGatewayPluginsResource{c: c},
+		ModelGatewayPolicies: &ModelGatewayPoliciesResource{c: c},
+		ModelProviders:       &ModelProvidersResource{c: c},
+		ModelRouteGroups:     &ModelRouteGroupsResource{c: c},
+		ModelVirtualKeys:     &ModelVirtualKeysResource{c: c},
+		Operations:           &OperationsResource{c: c},
+		Plans:                &PlansResource{c: c},
+		Platform:             &PlatformResource{c: c},
+		PoolGrants:           &PoolGrantsResource{c: c},
+		Projects:             &ProjectsResource{c: c},
+		Quotas:               &QuotasResource{c: c},
+		Registry:             &RegistryResource{c: c},
+		Runtimes:             &RuntimesResource{c: c},
+		Secrets:              &SecretsResource{c: c},
+		ServiceAccounts:      &ServiceAccountsResource{c: c},
+		Skills:               &SkillsResource{c: c},
+		Snapshots:            &SnapshotsResource{c: c},
+		System:               &SystemResource{c: c},
+		Targets:              &TargetsResource{c: c},
+		Tenants:              &TenantsResource{c: c},
+		Usage:                &UsageResource{c: c},
 	}
 }
 
@@ -2724,6 +2726,78 @@ func (r *ModelGatewayPluginsResource) SetTenantDefault(ctx context.Context, plug
 	return resp.JSON200, nil
 }
 
+// ModelGatewayPoliciesResource 是 ModelGatewayPolicies 命名空间的接口。
+type ModelGatewayPoliciesResource struct{ c *Client }
+
+// Create 调用 createModelGatewayPolicy（POST /model-gateway/policies）。
+func (r *ModelGatewayPoliciesResource) Create(ctx context.Context, body gen.CreateModelGatewayPolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPolicy, error) {
+	resp, err := r.c.raw.CreateModelGatewayPolicyWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// Delete 调用 deleteModelGatewayPolicy（DELETE /model-gateway/policies/{policy}）。
+func (r *ModelGatewayPoliciesResource) Delete(ctx context.Context, policy string, reqEditors ...gen.RequestEditorFn) error {
+	resp, err := r.c.raw.DeleteModelGatewayPolicyWithResponse(ctx, policy, nil, reqEditors...)
+	if err != nil {
+		return err
+	}
+	return checkResponse(resp.HTTPResponse, resp.Body)
+}
+
+// Evaluate 调用 evaluateModelGatewayPolicies（POST /model-gateway/policies:evaluate）。
+func (r *ModelGatewayPoliciesResource) Evaluate(ctx context.Context, body gen.EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EvaluateModelGatewayPoliciesResponse, error) {
+	resp, err := r.c.raw.EvaluateModelGatewayPoliciesWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// Get 调用 getModelGatewayPolicy（GET /model-gateway/policies/{policy}）。
+func (r *ModelGatewayPoliciesResource) Get(ctx context.Context, policy string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPolicy, error) {
+	resp, err := r.c.raw.GetModelGatewayPolicyWithResponse(ctx, policy, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// List 调用 listModelGatewayPolicies（GET /model-gateway/policies）。
+func (r *ModelGatewayPoliciesResource) List(ctx context.Context, params *gen.ListModelGatewayPoliciesParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPolicyList, error) {
+	resp, err := r.c.raw.ListModelGatewayPoliciesWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// Update 调用 updateModelGatewayPolicy（PATCH /model-gateway/policies/{policy}）。
+func (r *ModelGatewayPoliciesResource) Update(ctx context.Context, policy string, body gen.UpdateModelGatewayPolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPolicy, error) {
+	resp, err := r.c.raw.UpdateModelGatewayPolicyWithResponse(ctx, policy, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ModelProvidersResource 是 ModelProviders 命名空间的接口。
 type ModelProvidersResource struct{ c *Client }
 
@@ -4786,6 +4860,7 @@ var operationTable = map[string]struct {
 	"createMcpServer":                          {"POST", "/mcp-servers", true},
 	"createModelCatalogEntry":                  {"POST", "/model-gateway/providers/{provider}/models", true},
 	"createModelGatewayAccount":                {"POST", "/model-gateway/providers/{provider}/accounts", true},
+	"createModelGatewayPolicy":                 {"POST", "/model-gateway/policies", true},
 	"createModelGatewayProvider":               {"POST", "/model-gateway/providers", true},
 	"createModelProvider":                      {"POST", "/model-providers", true},
 	"createModelRouteGroup":                    {"POST", "/model-route-groups", true},
@@ -4818,6 +4893,7 @@ var operationTable = map[string]struct {
 	"deleteMcpServer":                          {"DELETE", "/mcp-servers/{mcp_server}", true},
 	"deleteModelCatalogEntry":                  {"DELETE", "/model-gateway/providers/{provider}/models/{model}", true},
 	"deleteModelGatewayAccount":                {"DELETE", "/model-gateway/providers/{provider}/accounts/{account}", true},
+	"deleteModelGatewayPolicy":                 {"DELETE", "/model-gateway/policies/{policy}", true},
 	"deleteModelGatewayProvider":               {"DELETE", "/model-gateway/providers/{provider}", true},
 	"deleteModelProvider":                      {"DELETE", "/model-providers/{provider}", true},
 	"deleteModelRouteGroup":                    {"DELETE", "/model-route-groups/{route_group}", true},
@@ -4840,6 +4916,7 @@ var operationTable = map[string]struct {
 	"drainNode":                                {"POST", "/targets/{target}/nodes/{node}:drain", true},
 	"enableModelGatewayPlugin":                 {"POST", "/model-gateway/plugins/{plugin}:enable", true},
 	"enterTenantView":                          {"POST", "/tenants/{tenant}:enter-view", true},
+	"evaluateModelGatewayPolicies":             {"POST", "/model-gateway/policies:evaluate", false},
 	"exchangeNativeAuthorization":              {"POST", "/auth/native/token", false},
 	"exportLlmUsageReport":                     {"GET", "/usage/llm/report/export", false},
 	"exportTenantData":                         {"GET", "/tenants/{tenant}/export", false},
@@ -4878,6 +4955,7 @@ var operationTable = map[string]struct {
 	"getModelCatalogEntry":                     {"GET", "/model-gateway/providers/{provider}/models/{model}", false},
 	"getModelGatewayAccount":                   {"GET", "/model-gateway/providers/{provider}/accounts/{account}", false},
 	"getModelGatewayOperation":                 {"GET", "/model-gateway/operations/{operation}", false},
+	"getModelGatewayPolicy":                    {"GET", "/model-gateway/policies/{policy}", false},
 	"getModelGatewayProvider":                  {"GET", "/model-gateway/providers/{provider}", false},
 	"getModelGatewayProviderCapabilities":      {"GET", "/model-gateway/providers/{provider}/capabilities", false},
 	"getModelGatewayProviderExternalAccounts":  {"GET", "/model-gateway/providers/{provider}/external-accounts", false},
@@ -4961,6 +5039,7 @@ var operationTable = map[string]struct {
 	"listModelCatalogEntries":                  {"GET", "/model-gateway/providers/{provider}/models", false},
 	"listModelGatewayAccounts":                 {"GET", "/model-gateway/providers/{provider}/accounts", false},
 	"listModelGatewayPlugins":                  {"GET", "/model-gateway/plugins", false},
+	"listModelGatewayPolicies":                 {"GET", "/model-gateway/policies", false},
 	"listModelGatewayPresets":                  {"GET", "/model-gateway/presets", false},
 	"listModelGatewayProviderOperations":       {"GET", "/model-gateway/providers/{provider}/operations", false},
 	"listModelGatewayProviderUpstreamModels":   {"GET", "/model-gateway/providers/{provider}/upstream-models", false},
@@ -5098,6 +5177,7 @@ var operationTable = map[string]struct {
 	"updateMe":                                 {"PATCH", "/me", true},
 	"updateModelCatalogEntry":                  {"PATCH", "/model-gateway/providers/{provider}/models/{model}", true},
 	"updateModelGatewayAccount":                {"PATCH", "/model-gateway/providers/{provider}/accounts/{account}", true},
+	"updateModelGatewayPolicy":                 {"PATCH", "/model-gateway/policies/{policy}", true},
 	"updateModelGatewayProvider":               {"PATCH", "/model-gateway/providers/{provider}", true},
 	"updateModelGatewaySettings":               {"PATCH", "/platform/model-gateway-settings", true},
 	"updateModelProvider":                      {"PATCH", "/model-providers/{provider}", true},
