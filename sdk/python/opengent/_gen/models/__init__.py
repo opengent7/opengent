@@ -78,11 +78,14 @@ from .create_custom_image_request import CreateCustomImageRequest
 from .create_custom_image_revision_request import CreateCustomImageRevisionRequest
 from .create_desktop_release_request import CreateDesktopReleaseRequest
 from .create_desktop_release_request_platform import CreateDesktopReleaseRequestPlatform
+from .create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
+from .create_gateway_mcp_server_request_scope import CreateGatewayMcpServerRequestScope
 from .create_instance_request import CreateInstanceRequest
 from .create_instance_share_request import CreateInstanceShareRequest
 from .create_mcp_connection_request import CreateMcpConnectionRequest
 from .create_mcp_connection_request_access import CreateMcpConnectionRequestAccess
 from .create_mcp_server_request import CreateMcpServerRequest
+from .create_mcp_server_request_delivery_mode import CreateMcpServerRequestDeliveryMode
 from .create_mcp_server_request_kind import CreateMcpServerRequestKind
 from .create_mcp_server_request_scope import CreateMcpServerRequestScope
 from .create_model_catalog_entry_request import CreateModelCatalogEntryRequest
@@ -378,6 +381,8 @@ from .list_instances_scope import ListInstancesScope
 from .list_instances_state_item import ListInstancesStateItem
 from .list_invitations_response_200 import ListInvitationsResponse200
 from .list_llm_usage_requests_status import ListLlmUsageRequestsStatus
+from .list_mcp_proxy_requests_status import ListMcpProxyRequestsStatus
+from .list_mcp_server_requests_status import ListMcpServerRequestsStatus
 from .list_my_api_tokens_response_200 import ListMyAPITokensResponse200
 from .list_my_llm_usage_requests_status import ListMyLlmUsageRequestsStatus
 from .list_my_sessions_response_200 import ListMySessionsResponse200
@@ -426,14 +431,23 @@ from .login_request import LoginRequest
 from .login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
 from .maintenance_window import MaintenanceWindow
 from .mcp_connection import McpConnection
+from .mcp_proxy_request import McpProxyRequest
+from .mcp_proxy_request_list import McpProxyRequestList
+from .mcp_proxy_request_method import McpProxyRequestMethod
+from .mcp_proxy_request_status import McpProxyRequestStatus
+from .mcp_proxy_request_transport import McpProxyRequestTransport
 from .mcp_remote import McpRemote
 from .mcp_remote_transport import McpRemoteTransport
 from .mcp_server import McpServer
+from .mcp_server_delivery_mode import McpServerDeliveryMode
 from .mcp_server_kind import McpServerKind
 from .mcp_server_list import McpServerList
 from .mcp_server_mode import McpServerMode
 from .mcp_server_scope import McpServerScope
 from .mcp_server_status import McpServerStatus
+from .mcp_server_test_result import McpServerTestResult
+from .mcp_server_test_result_error_class import McpServerTestResultErrorClass
+from .mcp_server_test_result_transport import McpServerTestResultTransport
 from .mcp_stdio import McpStdio
 from .mcp_stdio_install import McpStdioInstall
 from .mcp_stdio_install_type import McpStdioInstallType
@@ -1053,8 +1067,18 @@ from .update_agent_plugin_request import UpdateAgentPluginRequest
 from .update_agent_plugin_request_status import UpdateAgentPluginRequestStatus
 from .update_agent_request import UpdateAgentRequest
 from .update_custom_image_request import UpdateCustomImageRequest
+from .update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
+from .update_gateway_mcp_server_request_status import (
+    UpdateGatewayMcpServerRequestStatus,
+)
 from .update_instance_request import UpdateInstanceRequest
+from .update_mcp_server_config_request import UpdateMcpServerConfigRequest
+from .update_mcp_server_config_request_delivery_mode import (
+    UpdateMcpServerConfigRequestDeliveryMode,
+)
+from .update_mcp_server_config_request_status import UpdateMcpServerConfigRequestStatus
 from .update_mcp_server_request import UpdateMcpServerRequest
+from .update_mcp_server_request_delivery_mode import UpdateMcpServerRequestDeliveryMode
 from .update_mcp_server_request_status import UpdateMcpServerRequestStatus
 from .update_me_request import UpdateMeRequest
 from .update_me_request_locale import UpdateMeRequestLocale
@@ -1228,11 +1252,14 @@ __all__ = (
     "CreateDesktopReleaseRequest",
     "CreateDesktopReleaseRequestPlatform",
     "CreatedModelVirtualKey",
+    "CreateGatewayMcpServerRequest",
+    "CreateGatewayMcpServerRequestScope",
     "CreateInstanceRequest",
     "CreateInstanceShareRequest",
     "CreateMcpConnectionRequest",
     "CreateMcpConnectionRequestAccess",
     "CreateMcpServerRequest",
+    "CreateMcpServerRequestDeliveryMode",
     "CreateMcpServerRequestKind",
     "CreateMcpServerRequestScope",
     "CreateModelCatalogEntryRequest",
@@ -1464,6 +1491,8 @@ __all__ = (
     "ListInstancesStateItem",
     "ListInvitationsResponse200",
     "ListLlmUsageRequestsStatus",
+    "ListMcpProxyRequestsStatus",
+    "ListMcpServerRequestsStatus",
     "ListMyAPITokensResponse200",
     "ListMyLlmUsageRequestsStatus",
     "ListMySessionsResponse200",
@@ -1512,14 +1541,23 @@ __all__ = (
     "LoginRequestRefreshTokenDelivery",
     "MaintenanceWindow",
     "McpConnection",
+    "McpProxyRequest",
+    "McpProxyRequestList",
+    "McpProxyRequestMethod",
+    "McpProxyRequestStatus",
+    "McpProxyRequestTransport",
     "McpRemote",
     "McpRemoteTransport",
     "McpServer",
+    "McpServerDeliveryMode",
     "McpServerKind",
     "McpServerList",
     "McpServerMode",
     "McpServerScope",
     "McpServerStatus",
+    "McpServerTestResult",
+    "McpServerTestResultErrorClass",
+    "McpServerTestResultTransport",
     "McpStdio",
     "McpStdioInstall",
     "McpStdioInstallType",
@@ -2009,8 +2047,14 @@ __all__ = (
     "UpdateAgentPluginRequestStatus",
     "UpdateAgentRequest",
     "UpdateCustomImageRequest",
+    "UpdateGatewayMcpServerRequest",
+    "UpdateGatewayMcpServerRequestStatus",
     "UpdateInstanceRequest",
+    "UpdateMcpServerConfigRequest",
+    "UpdateMcpServerConfigRequestDeliveryMode",
+    "UpdateMcpServerConfigRequestStatus",
     "UpdateMcpServerRequest",
+    "UpdateMcpServerRequestDeliveryMode",
     "UpdateMcpServerRequestStatus",
     "UpdateMemberRequest",
     "UpdateMemberRequestRole",

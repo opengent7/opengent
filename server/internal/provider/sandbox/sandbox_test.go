@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -535,5 +536,267 @@ func TestRouterRedactsRequestSecrets(t *testing.T) {
 	}
 	if !errors.Is(err, errEcho) || !strings.Contains(err.Error(), "[redacted]") {
 		t.Fatalf("redacted error: %v", err)
+	}
+}
+
+type inspectableDriver struct {
+	plainDriver
+	stopped bool
+	known   bool
+	err     error
+}
+
+func (d *inspectableDriver) IsStopped(context.Context, Target, provider.Instance) (bool, bool, error) {
+	return d.stopped, d.known, d.err
+}
+
+func TestRouterIsStopped(t *testing.T) {
+	const secretKey = "sandbox-api-key-super-secret"
+	inst := provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"}
+
+	plainRouter := &Router{
+		Drivers: map[string]Driver{"plain": &plainDriver{}},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", Driver: "plain", APIKey: secretKey}, nil
+		},
+	}
+	stopped, known, err := plainRouter.IsStopped(context.Background(), inst)
+	if err != nil || known || stopped {
+		t.Fatalf("plain driver IsStopped = (%v, %v, %v), want (false, false, nil)", stopped, known, err)
+	}
+
+	pausedDriver := &inspectableDriver{stopped: true, known: true}
+	inspRouter := &Router{
+		Drivers: map[string]Driver{"insp": pausedDriver},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", Driver: "insp", APIKey: secretKey}, nil
+		},
+	}
+	stopped, known, err = inspRouter.IsStopped(context.Background(), inst)
+	if err != nil || !known || !stopped {
+		t.Fatalf("paused driver IsStopped = (%v, %v, %v), want (true, true, nil)", stopped, known, err)
+	}
+
+	pausedDriver.stopped = false
+	pausedDriver.known = true
+	stopped, known, err = inspRouter.IsStopped(context.Background(), inst)
+	if err != nil || !known || stopped {
+		t.Fatalf("running driver IsStopped = (%v, %v, %v), want (false, true, nil)", stopped, known, err)
+	}
+
+	pausedDriver.stopped = false
+	pausedDriver.known = false
+	stopped, known, err = inspRouter.IsStopped(context.Background(), inst)
+	if err != nil || known || stopped {
+		t.Fatalf("transient unknown driver IsStopped = (%v, %v, %v), want (false, false, nil)", stopped, known, err)
+	}
+
+	pausedDriver.err = errors.New("upstream failed with key " + secretKey)
+	stopped, known, err = inspRouter.IsStopped(context.Background(), inst)
+	if err == nil || known || stopped {
+		t.Fatalf("error driver IsStopped = (%v, %v, %v), want (false, false, err)", stopped, known, err)
+	}
+	if strings.Contains(err.Error(), secretKey) || !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatalf("expected api key redacted in IsStopped error: %v", err)
+	}
+}
+
+type countingStopDriver struct {
+	plainDriver
+	mu    sync.Mutex
+	calls int
+}
+
+func (d *countingStopDriver) Stop(context.Context, Target, provider.StopRequest) error {
+	d.mu.Lock()
+	d.calls++
+	d.mu.Unlock()
+	return nil
+}
+
+func (d *countingStopDriver) count() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.calls
+}
+
+func TestRouterStopDeduplicatesAttemptID(t *testing.T) {
+	drv := &countingStopDriver{}
+	results := make(chan error, 4)
+	r := &Router{
+		Drivers: map[string]Driver{"cnt": drv},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", Driver: "cnt"}, nil
+		},
+		Report: func(_ context.Context, _ string, err error) error {
+			results <- err
+			return nil
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	req := provider.StopRequest{
+		AttemptID: "op_1.1",
+		Instance:  provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"},
+	}
+	for range 2 {
+		if err := r.Stop(context.Background(), req); err != nil {
+			t.Fatalf("Router.Stop: %v", err)
+		}
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("Stop reported error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for Stop report")
+		}
+	}
+	if got := drv.count(); got != 1 {
+		t.Fatalf("driver Stop called %d times for identical AttemptID, want 1", got)
+	}
+	req.AttemptID = "op_1.2"
+	if err := r.Stop(context.Background(), req); err != nil {
+		t.Fatalf("Router.Stop new attempt: %v", err)
+	}
+	select {
+	case err := <-results:
+		if err != nil {
+			t.Fatalf("Stop new attempt reported error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Stop new attempt report")
+	}
+	if got := drv.count(); got != 2 {
+		t.Fatalf("driver Stop called %d times after distinct AttemptID, want 2", got)
+	}
+}
+
+func TestRouterVerifyStopAttemptBlocksStaleReplica(t *testing.T) {
+	drv := &countingStopDriver{}
+	var active bool
+	makeRouter := func() (*Router, chan error) {
+		results := make(chan error, 4)
+		return &Router{
+			Drivers: map[string]Driver{"cnt": drv},
+			Lookup: func(context.Context, string, string) (Target, error) {
+				return Target{ID: "tgt_1", Driver: "cnt"}, nil
+			},
+			Report: func(_ context.Context, _ string, err error) error {
+				results <- err
+				return nil
+			},
+			VerifyStopAttempt: func(context.Context, provider.Instance, string) (bool, error) {
+				return active, nil
+			},
+			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}, results
+	}
+	replicaA, resA := makeRouter()
+	replicaB, resB := makeRouter()
+	req := provider.StopRequest{
+		AttemptID: "op_cross.1",
+		Instance:  provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"},
+	}
+	active = true
+	if err := replicaA.Stop(context.Background(), req); err != nil {
+		t.Fatalf("replicaA.Stop: %v", err)
+	}
+	if err := <-resA; err != nil {
+		t.Fatalf("replicaA result: %v", err)
+	}
+	if got := drv.count(); got != 1 {
+		t.Fatalf("replicaA Stop count = %d, want 1", got)
+	}
+	// Replica A completed Stop + Ensure -> operation is no longer in await_stop attempt 1.
+	active = false
+	if err := replicaB.Stop(context.Background(), req); err != nil {
+		t.Fatalf("replicaB.Stop: %v", err)
+	}
+	if err := <-resB; !errors.Is(err, provider.ErrStaleStop) {
+		t.Fatalf("replicaB stale Stop result = %v, want ErrStaleStop", err)
+	}
+	if got := drv.count(); got != 1 {
+		t.Fatalf("stale replicaB must NOT invoke driver Stop: calls = %d, want 1", got)
+	}
+}
+
+type blockingStopDriver struct {
+	plainDriver
+	errCh chan error
+}
+
+func (d *blockingStopDriver) Stop(ctx context.Context, _ Target, _ provider.StopRequest) error {
+	<-ctx.Done()
+	d.errCh <- ctx.Err()
+	return ctx.Err()
+}
+
+func TestRouterStopHonorsTimeoutBudget(t *testing.T) {
+	drv := &blockingStopDriver{errCh: make(chan error, 1)}
+	results := make(chan error, 1)
+	r := &Router{
+		Drivers: map[string]Driver{"blk": drv},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", Driver: "blk"}, nil
+		},
+		Report: func(_ context.Context, _ string, err error) error {
+			results <- err
+			return nil
+		},
+		Timeout: 10 * time.Minute,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	start := time.Now()
+	if err := r.Stop(context.Background(), provider.StopRequest{
+		AttemptID: "op_budget.1",
+		Instance:  provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"},
+		Timeout:   40 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("Router.Stop: %v", err)
+	}
+	select {
+	case err := <-results:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Stop result = %v, want context.DeadlineExceeded", err)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("Stop did not honor 40ms timeout budget: took %s", elapsed)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Stop timeout budget enforcement")
+	}
+}
+
+type fencedStopDriver struct{ plainDriver }
+
+func (*fencedStopDriver) StopGenerationFenced() bool { return true }
+
+// TestRouterStopGenerationFenced 覆盖 v31 P1-3：
+// 仅声明服务端按不可变运行代次隔离 Stop 的驱动（如 Vercel）返回 true；
+// E2B / Daytona / OpenSandbox 等按复用 sandboxID 暂停的驱动及查找失败场景一律返回 false。
+func TestRouterStopGenerationFenced(t *testing.T) {
+	r := &Router{
+		Drivers: map[string]Driver{
+			"fenced":   &fencedStopDriver{},
+			"unfenced": &plainDriver{},
+		},
+		Lookup: func(_ context.Context, _, targetID string) (Target, error) {
+			if targetID == "tgt_err" {
+				return Target{}, errors.New("lookup failed")
+			}
+			return Target{ID: targetID, Driver: targetID}, nil
+		},
+	}
+	if !r.StopGenerationFenced(context.Background(), provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "fenced"}) {
+		t.Fatal("fenced driver must report StopGenerationFenced=true")
+	}
+	if r.StopGenerationFenced(context.Background(), provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "unfenced"}) {
+		t.Fatal("unfenced driver must report StopGenerationFenced=false")
+	}
+	if r.StopGenerationFenced(context.Background(), provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_err"}) {
+		t.Fatal("lookup error must fail closed to StopGenerationFenced=false")
+	}
+	if r.StopGenerationFenced(context.Background(), provider.Instance{ID: "ins_1", TenantID: "tnt_1"}) {
+		t.Fatal("empty targetID must return StopGenerationFenced=false")
 	}
 }

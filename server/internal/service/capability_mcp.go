@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -94,10 +96,47 @@ type McpInput struct {
 	Status                             *string
 	Stdio                              *domain.MCPStdio
 	Remote                             *domain.MCPRemote
+	ExpectedConfigVersion              *int32
+	DeliveryMode                       *string
 }
 
-// CreateMcpServer 新建 MCP Server。
+// CreateMcpServer 新建 MCP Server（stdio 或直连远程 MCP；Gateway 代理型远程 MCP 须通过专用端点 CreateGatewayMcpServer 创建，
+// 防止滚动升级混部期间旧版控制面静默忽略 delivery_mode 并将代理条目误存为直连模式，D-126）。
 func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (McpView, error) {
+	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
+		return McpView{}, invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
+	}
+	if in.DeliveryMode != nil {
+		if *in.DeliveryMode == domain.MCPDeliveryGateway {
+			return McpView{}, invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
+		}
+		if *in.DeliveryMode != domain.MCPDeliveryDirect {
+			return McpView{}, invalidArgument("delivery_mode", errors.New("must be direct"))
+		}
+		if in.Kind != "remote" {
+			return McpView{}, invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
+		}
+	}
+	return s.createMcpServer(ctx, in, "createMcpServer")
+}
+
+// CreateGatewayMcpServer 创建经 Gateway 代理的远程 MCP Server（专用端点，旧版控制面直接 404，D-126）。
+func (s *CapabilityService) CreateGatewayMcpServer(ctx context.Context, in McpInput) (McpView, error) {
+	if in.Remote == nil {
+		return McpView{}, invalidArgument("remote", errors.New("remote config is required"))
+	}
+	if in.Remote.DeliveryMode != "" && in.Remote.DeliveryMode != domain.MCPDeliveryGateway {
+		return McpView{}, invalidArgument("remote.delivery_mode", errors.New("gateway endpoint requires delivery_mode=gateway"))
+	}
+	rm := *in.Remote
+	rm.DeliveryMode = domain.MCPDeliveryGateway
+	in.Kind = "remote"
+	in.Stdio = nil
+	in.Remote = &rm
+	return s.createMcpServer(ctx, in, "createGatewayMcpServer")
+}
+
+func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, auditAction string) (McpView, error) {
 	mode, err := validMode(in.Mode)
 	if err != nil {
 		return McpView{}, err
@@ -131,6 +170,9 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "an MCP server with this name already exists").WithDetails(map[string]any{"field": "name"})
 		}
+		if isMCPGatewayWriteFrozen(err) {
+			return errs.New(errs.CodeUnavailable, "gateway-proxied MCP server writes are frozen for rollback")
+		}
 		if err != nil {
 			return err
 		}
@@ -143,7 +185,7 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 		}
 		out = views[0]
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "createMcpServer", ResourceType: "mcp_server", ResourceID: r.ID,
+			Action: auditAction, ResourceType: "mcp_server", ResourceID: r.ID,
 			Params: map[string]any{"scope": r.Scope, "project_id": r.ProjectID, "name": r.Name, "kind": r.Kind, "secret_ids": secretIDs, "mode": out.Mode},
 		})
 	})
@@ -209,16 +251,77 @@ func (s *CapabilityService) GetMcpServer(ctx context.Context, id string) (McpVie
 	return out, nil
 }
 
+func validateDirectOnlyDeliveryMode(in McpInput) error {
+	if in.DeliveryMode != nil {
+		switch *in.DeliveryMode {
+		case domain.MCPDeliveryDirect:
+		case domain.MCPDeliveryGateway:
+			return invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
+		default:
+			return invalidArgument("delivery_mode", errors.New("must be direct"))
+		}
+	}
+	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
+		return invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
+	}
+	return nil
+}
+
 // UpdateMcpServer 修改 MCP Server：提供 stdio / remote 时整体替换配置并递增配置版本。
+// 切换到 Gateway 代理模式须经专用端点 UpdateGatewayMcpServer（防止滚动升级旧副本静默忽略 delivery_mode）；
+// 当已有远程条目为 Gateway 模式且本次请求省略了 delivery_mode（例如旧版前端仅改描述或请求头）时，保留原有 Gateway 模式，不静默降级为直连（D-126）。
 func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in McpInput) (McpView, error) {
+	if err := validateDirectOnlyDeliveryMode(in); err != nil {
+		return McpView{}, err
+	}
+	return s.updateMcpServer(ctx, id, in, false, "updateMcpServer")
+}
+
+// UpdateMcpServerConfig 按必填配置版本乐观锁修改 MCP Server 配置（专用版本化端点，旧版控制面直接 404 而不静默丢弃版本校验，D-126）。
+func (s *CapabilityService) UpdateMcpServerConfig(ctx context.Context, id string, in McpInput) (McpView, error) {
+	if in.ExpectedConfigVersion == nil || *in.ExpectedConfigVersion < 1 {
+		return McpView{}, invalidArgument("expected_config_version", errors.New("is required and must be at least 1"))
+	}
+	if err := validateDirectOnlyDeliveryMode(in); err != nil {
+		return McpView{}, err
+	}
+	return s.updateMcpServer(ctx, id, in, false, "updateMcpServerConfig")
+}
+
+// UpdateGatewayMcpServer 更新或切换已有远程 MCP Server 为 Gateway 代理模式（专用端点，旧版控制面直接 404，D-126）。
+func (s *CapabilityService) UpdateGatewayMcpServer(ctx context.Context, id string, in McpInput) (McpView, error) {
+	if in.Remote == nil {
+		return McpView{}, invalidArgument("remote", errors.New("remote config is required"))
+	}
+	if in.Remote.DeliveryMode != "" && in.Remote.DeliveryMode != domain.MCPDeliveryGateway {
+		return McpView{}, invalidArgument("remote.delivery_mode", errors.New("gateway endpoint requires delivery_mode=gateway"))
+	}
+	rm := *in.Remote
+	rm.DeliveryMode = domain.MCPDeliveryGateway
+	in.Stdio = nil
+	in.Remote = &rm
+	return s.updateMcpServer(ctx, id, in, true, "updateGatewayMcpServer")
+}
+
+func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in McpInput, requireRemote bool, auditAction string) (McpView, error) {
 	if in.Description != nil && utf8.RuneCountInString(*in.Description) > 500 {
 		return McpView{}, invalidArgument("description", errors.New("must be at most 500 characters"))
+	}
+	if in.ExpectedConfigVersion != nil && *in.ExpectedConfigVersion < 1 {
+		return McpView{}, invalidArgument("expected_config_version", errors.New("must be at least 1"))
 	}
 	var out McpView
 	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadMcp(ctx, q, a, id, true)
 		if err != nil {
 			return err
+		}
+		if in.ExpectedConfigVersion != nil && *in.ExpectedConfigVersion != cur.ConfigVersion {
+			return errs.New(errs.CodeConflict, "mcp server configuration was modified concurrently; refresh and retry").
+				WithDetails(map[string]any{"expected_config_version": *in.ExpectedConfigVersion, "current_config_version": cur.ConfigVersion})
+		}
+		if requireRemote && cur.Kind != "remote" {
+			return invalidArgument("kind", errors.New("gateway proxy is only supported for remote MCP servers"))
 		}
 		if err := statusChange(a, cur.Status, in.Status); err != nil {
 			return err
@@ -238,8 +341,41 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 		if in.Status != nil {
 			arg.Status, changed["status"] = text(*in.Status), *in.Status
 		}
-		if in.Stdio != nil || in.Remote != nil {
-			cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: in.Remote}
+		explicitGatewayDowngrade := false
+		requestedMode := ""
+		if in.DeliveryMode != nil {
+			requestedMode = *in.DeliveryMode
+		}
+		if requestedMode != "" && cur.Kind != "remote" {
+			return invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
+		}
+		if in.Stdio != nil || in.Remote != nil || requestedMode != "" {
+			remoteIn := in.Remote
+			if cur.Kind == "remote" && (remoteIn != nil || requestedMode != "") {
+				var curCfg domain.MCPConfig
+				if err := json.Unmarshal(cur.Config, &curCfg); err != nil {
+					return fmt.Errorf("decode existing mcp %s: %w", cur.ID, err)
+				}
+				if remoteIn == nil && curCfg.Remote != nil {
+					rm := *curCfg.Remote
+					remoteIn = &rm
+				}
+				if remoteIn != nil {
+					rm := *remoteIn
+					if requestedMode != "" {
+						rm.DeliveryMode = requestedMode
+					}
+					switch {
+					case rm.DeliveryMode == "" && curCfg.Remote != nil:
+						// 保留原有连接方式，避免旧版客户端提交省略 delivery_mode 的完整 remote 对象时把 Gateway 条目静默降级为 direct。
+						rm.DeliveryMode = curCfg.Remote.EffectiveDeliveryMode()
+					case rm.DeliveryMode == domain.MCPDeliveryDirect && curCfg.Remote.IsGatewayProxied():
+						explicitGatewayDowngrade = true
+					}
+					remoteIn = &rm
+				}
+			}
+			cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: remoteIn}
 			if err := cfg.Validate(cur.Kind); err != nil {
 				return mcpFieldErr(err)
 			}
@@ -252,7 +388,16 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 			}
 			arg.SecretIds, changed["config"], changed["secret_ids"] = secretIDs, true, secretIDs
 		}
+		if explicitGatewayDowngrade {
+			// 调用方显式提交 delivery_mode=direct，在当前事务内放行数据库触发器（防旧版副本误覆写 gateway_v1，D-126）。
+			if err := q.AllowMcpGatewayDowngrade(ctx); err != nil {
+				return err
+			}
+		}
 		r, err := q.UpdateMcpServer(ctx, arg)
+		if isMCPGatewayWriteFrozen(err) {
+			return errs.New(errs.CodeUnavailable, "gateway-proxied MCP server writes are frozen for rollback")
+		}
 		if err != nil {
 			return err
 		}
@@ -261,7 +406,7 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 			return err
 		}
 		out = views[0]
-		return s.audit.Record(ctx, q, audit.Entry{Action: "updateMcpServer", ResourceType: "mcp_server", ResourceID: id, Params: changed})
+		return s.audit.Record(ctx, q, audit.Entry{Action: auditAction, ResourceType: "mcp_server", ResourceID: id, Params: changed})
 	})
 	if err != nil {
 		return McpView{}, fmt.Errorf("update mcp server: %w", err)
@@ -292,4 +437,9 @@ func (s *CapabilityService) DeleteMcpServer(ctx context.Context, id string) erro
 		return fmt.Errorf("delete mcp server: %w", err)
 	}
 	return nil
+}
+
+func isMCPGatewayWriteFrozen(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23514" && strings.Contains(pgErr.Message, "gateway-proxied mcp_server writes are frozen")
 }

@@ -1,4 +1,12 @@
 {
+  "tabs": {
+    "logs": "Activity log",
+    "mcpProxy": "MCP proxy audit"
+  },
+  "mcpProxy": {
+    "serverColumn": "MCP server",
+    "mcpServerPlaceholder": "Filter by MCP server ID…"
+  },
   "range": "Time range",
   "ranges": {
     "24h": "24 hours",
@@ -78,9 +86,16 @@
     "deleteSkill": "Delete Skill",
     "createSkillVersion": "Publish Skill version",
     "createMcpServer": "Create MCP server",
+    "createGatewayMcpServer": "Create Gateway-proxied MCP server",
     "updateMcpServer": "Update MCP server",
+    "updateMcpServerConfig": "Update MCP server configuration",
+    "updateGatewayMcpServer": "Switch MCP server to Gateway proxy",
     "deleteMcpServer": "Delete MCP server",
     "allowMcpServerEgress": "Allow MCP outbound domains",
+    "testMcpServer": "Test MCP server connection",
+    "listMcpServerRequests": "View MCP server proxy audit",
+    "listMcpProxyRequests": "View tenant MCP proxy audit",
+    "restartInstanceForCapabilityChange": "Restart instance for capability credential change",
     "createAgentPlugin": "Create Agent plugin",
     "updateAgentPlugin": "Update Agent plugin",
     "deleteAgentPlugin": "Delete Agent plugin",

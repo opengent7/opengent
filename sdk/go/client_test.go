@@ -361,3 +361,39 @@ func TestInstanceNMinusOneCompatibility(t *testing.T) {
 		t.Fatalf("applied get: %+v err=%v", gotApplied, err)
 	}
 }
+
+func TestMcpRemoteGoSDKSourceCompatibility(t *testing.T) {
+	// 与发布标签 v0.1.12 完全一致的调用代码必须零改动编译通过：
+	// 1) gen.StreamableHttp 与 gen.Sse 枚举常量名保持不变；
+	// 2) CreateMcpServerRequest.Remote、UpdateMcpServerRequest.Remote 与 McpServer.Remote 均为 *gen.McpRemote。
+	remoteOf := func(m gen.McpServer) *gen.McpRemote { return m.Remote }
+	remoteHTTP := &gen.McpRemote{
+		Url:       "https://mcp.example.com/mcp",
+		Transport: gen.StreamableHttp,
+	}
+	remoteSSE := &gen.McpRemote{
+		Url:       "https://mcp.example.com/sse",
+		Transport: gen.Sse,
+	}
+	createReq := gen.CreateMcpServerRequest{
+		Scope:  gen.CreateMcpServerRequestScopeTenant,
+		Name:   "jira",
+		Kind:   gen.CreateMcpServerRequestKindRemote,
+		Remote: remoteHTTP,
+	}
+	updateReq := gen.UpdateMcpServerRequest{Remote: remoteSSE}
+	dmDirect := gen.UpdateMcpServerConfigRequestDeliveryModeDirect
+	updateCfgReq := gen.UpdateMcpServerConfigRequest{
+		ExpectedConfigVersion: 1,
+		Remote:                remoteHTTP,
+		DeliveryMode:          &dmDirect,
+	}
+	dmGW := gen.McpServerDeliveryModeGateway
+	resp := gen.McpServer{
+		Remote:       remoteHTTP,
+		DeliveryMode: &dmGW,
+	}
+	if remoteOf(resp).Url != createReq.Remote.Url || updateReq.Remote.Transport != gen.Sse || updateCfgReq.ExpectedConfigVersion != 1 || *resp.DeliveryMode != gen.McpServerDeliveryModeGateway {
+		t.Fatalf("unexpected mcp request/response values")
+	}
+}

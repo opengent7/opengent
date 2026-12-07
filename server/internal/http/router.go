@@ -128,7 +128,7 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 			clearResponseHeaders(c.Writer.Header())
 			writeError(c, logger, errs.From(err))
 		}
-	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, opts.IdempotencyFingerprintKey, logger, ops, writeError), strictJSONObject[gen.ResetModelRouteGroupCooldownRequest](ops, "ResetModelRouteGroupCooldown", logger, writeError))
+	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, opts.IdempotencyFingerprintKey, logger, ops, writeError), strictJSONObject[gen.ResetModelRouteGroupCooldownRequest](ops, "ResetModelRouteGroupCooldown", logger, writeError), validateMCPDeliveryModeJSON(ops, logger, writeError))
 	strict := gen.NewStrictHandlerWithOptions(api, nil, gen.StrictGinServerOptions{
 		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
 			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
@@ -288,6 +288,115 @@ func validateStrictJSONObject[T any](trimmed []byte, allowed map[string]struct{}
 		return errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err)
 	}
 	return nil
+}
+
+// validateMCPDeliveryModeJSON 在旧版与版本化 MCP 写接口的 HTTP 边界区分省略 delivery_mode 与显式 null，
+// 并阻止把 delivery_mode 误写在嵌套 remote 对象内静默丢弃（D-126）。
+func validateMCPDeliveryModeJSON(
+	ops map[string]operation,
+	logger *slog.Logger,
+	writeError func(*gin.Context, *slog.Logger, *errs.Error),
+) gin.HandlerFunc {
+	routes := map[string]struct{}{}
+	for _, name := range []string{"CreateMcpServer", "UpdateMcpServer", "UpdateMcpServerConfig"} {
+		if op, ok := ops[name]; ok {
+			routes[op.route] = struct{}{}
+		}
+	}
+	return func(c *gin.Context) {
+		if _, ok := routes[c.Request.Method+" "+c.FullPath()]; !ok || c.Request.Body == nil {
+			c.Next()
+			return
+		}
+		raw, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+				writeError(c, logger, payloadTooLarge(tooLarge.Limit))
+				c.Abort()
+				return
+			}
+			writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err))
+			c.Abort()
+			return
+		}
+		if e := checkMCPDeliveryModeRawJSON(raw); e != nil {
+			writeError(c, logger, e)
+			c.Abort()
+			return
+		}
+		c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+		c.Next()
+	}
+}
+
+func checkMCPDeliveryModeRawJSON(raw []byte) *errs.Error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil
+		}
+		if strings.EqualFold(key, "delivery_mode") && bytes.Equal(bytes.TrimSpace(val), []byte("null")) {
+			return errs.New(errs.CodeInvalidArgument, "delivery_mode must not be null").
+				WithDetails(map[string]any{"field": "delivery_mode"})
+		}
+		if strings.EqualFold(key, "remote") {
+			v := bytes.TrimSpace(val)
+			if len(v) > 0 && v[0] == '{' && objectHasFoldKey(v, "delivery_mode") {
+				return errs.New(errs.CodeInvalidArgument, "delivery_mode must be set at the top level; use /api/v1/mcp-proxy/servers for gateway mode").
+					WithDetails(map[string]any{"field": "remote.delivery_mode"})
+			}
+		}
+	}
+	return nil
+}
+
+func objectHasFoldKey(obj []byte, target string) bool {
+	dec := json.NewDecoder(bytes.NewReader(obj))
+	tok, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return false
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return false
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return false
+		}
+		if strings.EqualFold(key, target) {
+			return true
+		}
+	}
+	return false
 }
 
 // writeLocalizedError 输出统一错误响应。message 按 Accept-Language 本地化（错误码不翻译，AGENTS.md §5）；

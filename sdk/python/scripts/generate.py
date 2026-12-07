@@ -193,6 +193,66 @@ def _enforce_strict_request_models(spec: dict) -> None:
         path.write_text(text.replace(anchor, guard + anchor, 1))
 
 
+def _preserve_unset_optional_lists(spec: dict) -> None:
+    """修复 openapi-python-client 在 from_dict 中把缺省的可选数组初始化为 [] 而非 UNSET 的问题，
+    防止 PATCH 请求模型把未传入的 applicable_agents 序列化成 []。"""
+    schemas = (spec.get("components") or {}).get("schemas") or {}
+    targets = (
+        "CreateMcpServerRequest",
+        "CreateGatewayMcpServerRequest",
+        "UpdateMcpServerRequest",
+        "UpdateMcpServerConfigRequest",
+        "UpdateGatewayMcpServerRequest",
+        "McpRemote",
+    )
+    for name in targets:
+        schema = schemas.get(name)
+        if not isinstance(schema, dict):
+            continue
+        required = set(schema.get("required") or [])
+        props = schema.get("properties") or {}
+        path = GEN / "models" / f"{snake(name)}.py"
+        if not path.exists():
+            continue
+        text = path.read_text()
+        for prop_name, prop_schema in props.items():
+            if prop_name in required or not isinstance(prop_schema, dict) or prop_schema.get("type") != "array":
+                continue
+            attr = snake(prop_name)
+            # 匹配 openapi-python-client 生成的可选数组解码块：
+            #     <attr> = []
+            #     _<attr> = d.pop("<prop>", UNSET)
+            #     for <attr>_item_data in (_<attr> or []):
+            #         <body...>
+            #         <attr>.append(<attr>_item)
+            pattern = re.compile(
+                rf"(?P<indent>        ){re.escape(attr)} = \[\]\n"
+                rf"        _{re.escape(attr)} = d\.pop\(\"{re.escape(prop_name)}\", UNSET\)\n"
+                rf"        for {re.escape(attr)}_item_data in \(_{re.escape(attr)} or \[\]\):\n"
+                rf"(?P<body>(?:            .*\n|\n)+?)"
+                rf"            {re.escape(attr)}\.append\({re.escape(attr)}_item\)\n"
+            )
+            m = pattern.search(text)
+            if not m:
+                continue
+            ann_match = re.search(rf"^    {re.escape(attr)}: ([^\n=]+) = UNSET$", text, re.MULTILINE)
+            ann = ann_match.group(1).strip() if ann_match else "Union[Unset, list[Any]]"
+            indented_body = "".join(
+                ("    " + line if line.strip() else line) for line in m.group("body").splitlines(keepends=True)
+            )
+            replacement = (
+                f"        {attr}: {ann} = UNSET\n"
+                f'        _{attr} = d.pop("{prop_name}", UNSET)\n'
+                f"        if not isinstance(_{attr}, Unset):\n"
+                f"            {attr} = []\n"
+                f"            for {attr}_item_data in _{attr}:\n"
+                f"{indented_body}"
+                f"                {attr}.append({attr}_item)\n"
+            )
+            text = text[: m.start()] + replacement + text[m.end() :]
+        path.write_text(text)
+
+
 def main() -> None:
     if GEN.exists():
         shutil.rmtree(GEN)
@@ -219,6 +279,7 @@ def main() -> None:
     )
     spec = yaml.safe_load(SPEC.read_text())
     _enforce_strict_request_models(spec)
+    _preserve_unset_optional_lists(spec)
 
     modules: dict[tuple[str, str], tuple[str, GenModule]] = {}
     for f in sorted((GEN / "api").glob("*/*.py")):

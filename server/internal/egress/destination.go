@@ -32,6 +32,9 @@ func ForbiddenAddr(a netip.Addr) bool { return policy.ForbiddenAddr(a) }
 // ForbiddenHost 报告主机名或 IP 字面量是否是红线目标。
 func ForbiddenHost(host string) bool { return policy.ForbiddenHost(host) }
 
+// IsPrivateHost 报告主机名或 IP 字面量是否是回环或私有/内网目标（含 localhost、旧式数字 IPv4 与全角 Unicode 写法）。
+func IsPrivateHost(host string) bool { return policy.IsPrivateHost(host) }
+
 // CheckURL 在 u 的主机是红线目标时返回 ErrForbiddenDestination。
 func CheckURL(u *url.URL) error { return policy.CheckURL(u) }
 
@@ -65,6 +68,9 @@ type GuardedDialer struct {
 	// BlockDNSLoopback 为 true 时，拒绝所有非字面量 IP 的主机名（含 localhost、*.localhost 与数字写法）及其 DNS 解析出的任何回环地址，
 	// 防 DNS 重绑定至本机回环；同时允许运维或集成测试已显式写入数据库的字面量回环 IP（公共 API 保存层仍拒绝字面量回环）。
 	BlockDNSLoopback bool
+	// BlockPrivate 为 true 时，除云元数据、链路本地与回环地址外，同时拒绝所有私有与保留网段（RFC1918 / ULA / CGNAT 等，policy.IsPrivate），
+	// 用于远程 MCP Gateway 代理与连通性探测等严格面向公网目标的通道（D-126）。
+	BlockPrivate bool
 }
 
 type blockLoopbackCtxKey struct{}
@@ -107,7 +113,7 @@ func (d *GuardedDialer) DialContext(ctx context.Context, network, address string
 	if err != nil {
 		return nil, err
 	}
-	blockLoopback := d.shouldBlockLoopback(ctx, host)
+	blockLoopback := d.BlockPrivate || d.shouldBlockLoopback(ctx, host)
 	if ForbiddenHost(host) || (blockLoopback && policy.IsLoopbackHost(host)) {
 		return nil, fmt.Errorf("%w: %s", ErrForbiddenDestination, host)
 	}
@@ -117,7 +123,7 @@ func (d *GuardedDialer) DialContext(ctx context.Context, network, address string
 	}
 	var candidates []netip.Addr
 	for _, a := range addrs {
-		if ForbiddenAddr(a) || (blockLoopback && policy.IsLoopbackAddr(a)) {
+		if ForbiddenAddr(a) || (blockLoopback && policy.IsLoopbackAddr(a)) || (d.BlockPrivate && policy.IsPrivate(a)) {
 			return nil, fmt.Errorf("%w: %s resolves to %s", ErrForbiddenDestination, host, a)
 		}
 		switch {
@@ -138,6 +144,11 @@ func (d *GuardedDialer) DialContext(ctx context.Context, network, address string
 		if blockLoopback {
 			if ap, perr := netip.ParseAddrPort(address); perr != nil || policy.IsLoopbackAddr(ap.Addr()) {
 				return fmt.Errorf("%w: loopback address %s", ErrForbiddenDestination, address)
+			}
+		}
+		if d.BlockPrivate {
+			if ap, perr := netip.ParseAddrPort(address); perr != nil || policy.IsPrivate(ap.Addr()) {
+				return fmt.Errorf("%w: private address %s", ErrForbiddenDestination, address)
 			}
 		}
 		if next != nil {
@@ -176,10 +187,29 @@ func (d *GuardedDialer) resolve(ctx context.Context, host string) ([]netip.Addr,
 // HTTPS_PROXY 环境变量）访问时连接的是代理：发出请求前先自行解析目标域名并检查，代理再次解析时的重绑定只能由代理自己的
 // 出站规则拦截。
 func GuardTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
-	return guardTransport(base, lookup, false, false)
+	return guardTransport(base, lookup, false, false, false)
 }
 
-func guardTransport(base *http.Transport, lookup Lookup, blockLoopback, blockDNSLoopback bool) http.RoundTripper {
+// DefaultPublicResponseHeaderTimeout 是 GuardPublicTransport 在调用方未显式设置 ResponseHeaderTimeout 时使用的默认等待响应头上限。
+// 仅限制等待上游返回响应头的时间，不影响已建立的 SSE / 流式正文长连接（D-126）。
+const DefaultPublicResponseHeaderTimeout = 30 * time.Second
+
+// GuardPublicTransport 返回禁用环境代理（Proxy=nil）、严格拦截云元数据 / 链路本地 / 回环以及所有私有与保留网段
+// （含字面量 IP 与 DNS 重绑定）的直连 RoundTripper，用于远程 MCP Gateway 代理与连通性探测（D-126）。
+// 若 base 未设置 ResponseHeaderTimeout，自动应用 DefaultPublicResponseHeaderTimeout，防止上游无响应头导致处理协程无限挂起。
+func GuardPublicTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
+	if base == nil {
+		base, _ = http.DefaultTransport.(*http.Transport)
+	}
+	direct := base.Clone()
+	direct.Proxy = nil
+	if direct.ResponseHeaderTimeout == 0 {
+		direct.ResponseHeaderTimeout = DefaultPublicResponseHeaderTimeout
+	}
+	return guardTransport(direct, lookup, true, true, true)
+}
+
+func guardTransport(base *http.Transport, lookup Lookup, blockLoopback, blockDNSLoopback, blockPrivate bool) http.RoundTripper {
 	if base == nil {
 		base, _ = http.DefaultTransport.(*http.Transport)
 	}
@@ -195,9 +225,10 @@ func guardTransport(base *http.Transport, lookup Lookup, blockLoopback, blockDNS
 		Lookup:           lookup,
 		BlockLoopback:    blockLoopback,
 		BlockDNSLoopback: blockDNSLoopback,
+		BlockPrivate:     blockPrivate,
 	}
 	tr.DialContext = d.DialContext
-	return &guardedTransport{base: tr, dialer: d, blockLoopback: blockLoopback, blockDNSLoopback: blockDNSLoopback}
+	return &guardedTransport{base: tr, dialer: d, blockLoopback: blockLoopback, blockDNSLoopback: blockDNSLoopback, blockPrivate: blockPrivate}
 }
 
 type guardedTransport struct {
@@ -205,6 +236,7 @@ type guardedTransport struct {
 	dialer           *GuardedDialer
 	blockLoopback    bool
 	blockDNSLoopback bool
+	blockPrivate     bool
 }
 
 // RoundTrip 在底层传输发送请求前检查出站红线；拒绝时也负责关闭请求体。
@@ -236,8 +268,11 @@ func (t *guardedTransport) check(req *http.Request) (bool, error) {
 	}
 	host := req.URL.Hostname()
 	isLit := isDirectLiteralIP(host)
-	blockLoopback := t.blockLoopback || (t.blockDNSLoopback && !isLit)
+	blockLoopback := t.blockPrivate || t.blockLoopback || (t.blockDNSLoopback && !isLit)
 	if ForbiddenHost(host) || (blockLoopback && policy.IsLoopbackHost(host)) {
+		return false, fmt.Errorf("%w: %s", ErrForbiddenDestination, host)
+	}
+	if t.blockPrivate && policy.IsPrivateHost(host) {
 		return false, fmt.Errorf("%w: %s", ErrForbiddenDestination, host)
 	}
 	if t.base.Proxy == nil {
@@ -254,7 +289,7 @@ func (t *guardedTransport) check(req *http.Request) (bool, error) {
 		return false, err
 	}
 	for _, a := range addrs {
-		if ForbiddenAddr(a) || ((t.blockLoopback || t.blockDNSLoopback) && policy.IsLoopbackAddr(a)) {
+		if ForbiddenAddr(a) || ((t.blockLoopback || t.blockDNSLoopback || t.blockPrivate) && policy.IsLoopbackAddr(a)) || (t.blockPrivate && policy.IsPrivate(a)) {
 			return false, fmt.Errorf("%w: %s resolves to %s", ErrForbiddenDestination, host, a)
 		}
 	}
@@ -276,7 +311,7 @@ func NewGuardedClient(lookup Lookup) *http.Client {
 // 解析到回环地址、不跟随重定向的 HTTP 客户端，适用于模型网关推理与外部后端连接（允许显式配置的字面量回环 IP）。
 func NewDNSNoLoopbackGuardedClient(lookup Lookup) *http.Client {
 	return &http.Client{
-		Transport:     guardTransport(nil, lookup, false, true),
+		Transport:     guardTransport(nil, lookup, false, true, false),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
@@ -288,7 +323,7 @@ func NewDirectDNSNoLoopbackClient(lookup Lookup) *http.Client {
 	direct := base.Clone()
 	direct.Proxy = nil
 	return &http.Client{
-		Transport:     guardTransport(direct, lookup, false, true),
+		Transport:     guardTransport(direct, lookup, false, true, false),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
@@ -296,7 +331,7 @@ func NewDirectDNSNoLoopbackClient(lookup Lookup) *http.Client {
 // NewNoLoopbackGuardedClient 返回同时拒绝云元数据 / 链路本地与回环地址（含经环境代理时的预解析检查）、不跟随重定向的 HTTP 客户端。
 func NewNoLoopbackGuardedClient(lookup Lookup) *http.Client {
 	return &http.Client{
-		Transport:     guardTransport(nil, lookup, true, true),
+		Transport:     guardTransport(nil, lookup, true, true, false),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
@@ -308,7 +343,7 @@ func NewDirectNoLoopbackClient(lookup Lookup) *http.Client {
 	direct := base.Clone()
 	direct.Proxy = nil
 	return &http.Client{
-		Transport:     guardTransport(direct, lookup, true, true),
+		Transport:     guardTransport(direct, lookup, true, true, false),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }

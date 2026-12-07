@@ -441,6 +441,8 @@ func statusOf(id, active string) docker.Status {
 	switch active {
 	case "active", "activating", "reloading":
 		return docker.Status{InstanceID: id, State: docker.StateRunning, Detail: active}
+	case "":
+		return docker.Status{InstanceID: id, State: docker.StateStopped, Detail: "unknown"}
 	}
 	return docker.Status{InstanceID: id, State: docker.StateStopped, Detail: active}
 }

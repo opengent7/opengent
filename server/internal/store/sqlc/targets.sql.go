@@ -421,7 +421,7 @@ func (q *Queries) DeleteTargetSandboxTemplates(ctx context.Context, arg DeleteTa
 }
 
 const getInstanceNode = `-- name: GetInstanceNode :one
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external FROM target_nodes n
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at FROM target_nodes n
 JOIN agent_instances i ON (n.tenant_id = i.tenant_id OR n.tenant_id = app_pool_tenant()) AND i.node_id = n.id AND i.target_id = n.target_id
 WHERE i.tenant_id = $1 AND i.id = $2
 `
@@ -465,12 +465,14 @@ func (q *Queries) GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams
 		&i.Cluster,
 		&i.NodeSettingsHash,
 		&i.External,
+		&i.DurableStopAck,
+		&i.DurableStopAckConnectedAt,
 	)
 	return i, err
 }
 
 const getNodeByID = `-- name: GetNodeByID :one
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external FROM target_nodes WHERE id = $1
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at FROM target_nodes WHERE id = $1
 `
 
 // scope: identity 节点隧道按节点证书中的节点 ID 定位。
@@ -508,6 +510,8 @@ func (q *Queries) GetNodeByID(ctx context.Context, id string) (TargetNode, error
 		&i.Cluster,
 		&i.NodeSettingsHash,
 		&i.External,
+		&i.DurableStopAck,
+		&i.DurableStopAckConnectedAt,
 	)
 	return i, err
 }
@@ -629,7 +633,7 @@ func (q *Queries) GetTargetK8sCredentialForUpdate(ctx context.Context, arg GetTa
 }
 
 const getTargetNode = `-- name: GetTargetNode :one
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3 FOR UPDATE
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3 FOR UPDATE
 `
 
 type GetTargetNodeParams struct {
@@ -671,6 +675,8 @@ func (q *Queries) GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (T
 		&i.Cluster,
 		&i.NodeSettingsHash,
 		&i.External,
+		&i.DurableStopAck,
+		&i.DurableStopAckConnectedAt,
 	)
 	return i, err
 }
@@ -1033,7 +1039,7 @@ func (q *Queries) ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Times
 }
 
 const listNodesForTargets = `-- name: ListNodesForTargets :many
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external FROM target_nodes WHERE tenant_id = $1 AND target_id = ANY($2::text[])
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at FROM target_nodes WHERE tenant_id = $1 AND target_id = ANY($2::text[])
 `
 
 type ListNodesForTargetsParams struct {
@@ -1080,6 +1086,8 @@ func (q *Queries) ListNodesForTargets(ctx context.Context, arg ListNodesForTarge
 			&i.Cluster,
 			&i.NodeSettingsHash,
 			&i.External,
+			&i.DurableStopAck,
+			&i.DurableStopAckConnectedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1359,7 +1367,7 @@ func (q *Queries) ListSchedulableSandboxTargets(ctx context.Context, arg ListSch
 }
 
 const listSessionCappedInstances = `-- name: ListSessionCappedInstances :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id
 FROM agent_instances i
 JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
 WHERE i.state = 'running' AND c.driver = ANY($1::text[])
@@ -1439,6 +1447,14 @@ func (q *Queries) ListSessionCappedInstances(ctx context.Context, drivers []stri
 			&i.EnvironmentIDStatus,
 			&i.EnvironmentIDRunOpID,
 			&i.Revision,
+			&i.CapabilityRestartRequiredAt,
+			&i.CapabilityPlatformRestartedAt,
+			&i.DeliveredDirectMcpRunOpID,
+			&i.DeliveredDirectMcpEnvKeys,
+			&i.McpGatewayUnsupportedServers,
+			&i.CapabilitySyncRevision,
+			&i.RuntimeRunOpID,
+			&i.LastEnsureOpID,
 		); err != nil {
 			return nil, err
 		}
@@ -1480,7 +1496,7 @@ func (q *Queries) ListTargetAssignments(ctx context.Context, arg ListTargetAssig
 }
 
 const listTargetNodes = `-- name: ListTargetNodes :many
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id
 `
 
 type ListTargetNodesParams struct {
@@ -1527,6 +1543,8 @@ func (q *Queries) ListTargetNodes(ctx context.Context, arg ListTargetNodesParams
 			&i.Cluster,
 			&i.NodeSettingsHash,
 			&i.External,
+			&i.DurableStopAck,
+			&i.DurableStopAckConnectedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1808,7 +1826,7 @@ func (q *Queries) RecordTargetK8sCredentialCheck(ctx context.Context, arg Record
 const setNodeScheduling = `-- name: SetNodeScheduling :one
 UPDATE target_nodes SET cordoned = $4, draining = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2 AND id = $3
-RETURNING id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external
+RETURNING id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at
 `
 
 type SetNodeSchedulingParams struct {
@@ -1858,6 +1876,8 @@ func (q *Queries) SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingPa
 		&i.Cluster,
 		&i.NodeSettingsHash,
 		&i.External,
+		&i.DurableStopAck,
+		&i.DurableStopAckConnectedAt,
 	)
 	return i, err
 }
@@ -2256,28 +2276,44 @@ const updateNodeInfo = `-- name: UpdateNodeInfo :execrows
 UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, cluster = $12,
-    external = $13, updated_at = now()
+    external = $13,
+    durable_stop_ack = CASE
+        WHEN $14::timestamptz IS NOT NULL AND connected_at = $14::timestamptz
+            THEN $15
+        ELSE durable_stop_ack
+    END,
+    durable_stop_ack_connected_at = CASE
+        WHEN $14::timestamptz IS NOT NULL AND connected_at = $14::timestamptz
+            THEN connected_at
+        ELSE durable_stop_ack_connected_at
+    END,
+    updated_at = now()
 WHERE id = $1
+  AND ($14::timestamptz IS NULL OR connected_at = $14::timestamptz)
 `
 
 type UpdateNodeInfoParams struct {
-	ID              string
-	Hostname        string
-	AgentVersion    string
-	Os              string
-	Arch            string
-	Kernel          string
-	FormFactor      string
-	Kvm             bool
-	SandboxRuntimes []string
-	CgroupVersion   string
-	Capacity        []byte
-	Cluster         []byte
-	External        []byte
+	ID                 string
+	Hostname           string
+	AgentVersion       string
+	Os                 string
+	Arch               string
+	Kernel             string
+	FormFactor         string
+	Kvm                bool
+	SandboxRuntimes    []string
+	CgroupVersion      string
+	Capacity           []byte
+	Cluster            []byte
+	External           []byte
+	SessionConnectedAt pgtype.Timestamptz
+	DurableStopAck     bool
 }
 
 // scope: identity 节点隧道按节点证书中的节点 ID 定位。
 // 节点在连接期间重新上报的能力（与 UpdateNodeOnConnect 相同的列，不改连接时间与防火墙状态）。
+// 仅当携带的 session_connected_at 匹配当前在线连接的 connected_at 时才更新 durable_stop_ack，
+// 防止旧连接迟到的 NodeInfo 覆写新连接（例如 N-1 旧节点重连）已清除的能力位（D-126）。
 func (q *Queries) UpdateNodeInfo(ctx context.Context, arg UpdateNodeInfoParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateNodeInfo,
 		arg.ID,
@@ -2293,6 +2329,8 @@ func (q *Queries) UpdateNodeInfo(ctx context.Context, arg UpdateNodeInfoParams) 
 		arg.Capacity,
 		arg.Cluster,
 		arg.External,
+		arg.SessionConnectedAt,
+		arg.DurableStopAck,
 	)
 	if err != nil {
 		return 0, err
@@ -2305,6 +2343,8 @@ UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12,
     cluster = $13, external = $14,
+    durable_stop_ack = $15,
+    durable_stop_ack_connected_at = $12,
     egress_policy_hash = '', node_settings_hash = '', firewall_healthy = false, firewall_status = 'unknown', firewall_sequence = 0,
     updated_at = now()
 WHERE id = $1
@@ -2325,6 +2365,7 @@ type UpdateNodeOnConnectParams struct {
 	ConnectedAt     pgtype.Timestamptz
 	Cluster         []byte
 	External        []byte
+	DurableStopAck  bool
 }
 
 // scope: identity 节点隧道按节点证书中的节点 ID 定位。
@@ -2344,6 +2385,7 @@ func (q *Queries) UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConne
 		arg.ConnectedAt,
 		arg.Cluster,
 		arg.External,
+		arg.DurableStopAck,
 	)
 	if err != nil {
 		return 0, err

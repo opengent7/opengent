@@ -54,6 +54,8 @@ type Driver struct {
 	Entrypoint []string
 	// ExecdPort 是沙箱内 execd 的端口，默认 44772（恢复后经服务端代理写入引导令牌）。
 	ExecdPort int
+
+	stopGate sandbox.AttemptGate
 }
 
 var (
@@ -399,22 +401,78 @@ func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[s
 	return req
 }
 
-// Stop 实现 sandbox.Driver：暂停沙箱（进程与数据保留）。没有沙箱时视为已停止。
+// Stop 实现 sandbox.Driver：暂停沙箱（进程与数据保留）。没有沙箱时视为已停止。非空 AttemptID 经 stopGate 抑制重复下发（D-126）。
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	key := ""
+	if r.AttemptID != "" {
+		key = t.ID + "\x00" + r.Instance.ID + "\x00" + r.AttemptID
+	}
+	return d.stopGate.Do(ctx, key, func() error {
+		return d.stopOnce(ctx, t, r)
+	})
+}
+
+// ErrSandboxMissing 表示实例沙箱在重启 Stop 路径中未查到（例如瞬态空列表）：AllowAbsent=false 时绝不按已停止返回 nil（D-126）。
+var ErrSandboxMissing = errors.New("opensandbox: the instance's sandbox was not found")
+
+func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
-	if err != nil || s == nil {
-		return err
+	if err != nil {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+	}
+	if s == nil {
+		if r.AllowAbsent {
+			return nil
+		}
+		return fmt.Errorf("%w: %w (%s)", provider.ErrStopNotDispatched, ErrSandboxMissing, r.Instance.ID)
 	}
 	switch s.Status.State {
 	case "Paused":
 		return nil
 	case "Pausing":
-		return d.wait(ctx, t, s.ID, "Paused")
+		// 仅执行只读等待、本次未发送 POST /pause；若等待失败则标记 ErrStopNotDispatched 同时保留底层错误（D-126）。
+		if err := d.wait(ctx, t, s.ID, "Paused"); err != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+		}
+		return nil
+	}
+	if r.AllowStop != nil {
+		allow, ferr := r.AllowStop(ctx)
+		if ferr != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ferr)
+		}
+		if !allow {
+			return provider.ErrStaleStop
+		}
 	}
 	if err := d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.ID)+"/pause", nil, nil); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests && ae.Status != http.StatusConflict {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+		}
 		return err
 	}
 	return d.wait(ctx, t, s.ID, "Paused")
+}
+
+// IsStopped 实现 sandbox.StopStateInspector：仅当明确读到原沙箱处于 Paused 终态时返回 stopped=true, known=true，
+// Running 返回 stopped=false, known=true；列表中暂时缺失（s == nil）或处于 Pending/Pausing/Resuming 等过渡态时一律返回 known=false（D-126）。
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
+	s, err := d.find(ctx, t, inst.ID)
+	if err != nil {
+		return false, false, err
+	}
+	if s == nil {
+		return false, false, nil
+	}
+	switch s.Status.State {
+	case "Paused":
+		return true, true, nil
+	case "Running":
+		return false, true, nil
+	default:
+		return false, false, nil
+	}
 }
 
 // deleteCompute waits for termination before another sandbox can attach the retained volumes.

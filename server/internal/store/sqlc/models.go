@@ -103,66 +103,74 @@ type AgentDefinition struct {
 }
 
 type AgentInstance struct {
-	ID                       string
-	TenantID                 string
-	ProjectID                string
-	OwnerID                  string
-	Name                     string
-	State                    string
-	DesiredState             string
-	TargetID                 pgtype.Text
-	NodeID                   pgtype.Text
-	InstanceClass            string
-	CpuMillis                int64
-	MemoryBytes              int64
-	DiskBytes                int64
-	RuntimeVersionID         string
-	Image                    string
-	SandboxRuntime           string
-	ActualState              string
-	ActualDetail             string
-	StatusReason             string
-	StatusMessage            string
-	DeleteAfter              pgtype.Timestamptz
-	Pinned                   bool
-	LastActiveAt             pgtype.Timestamptz
-	StateChangedAt           pgtype.Timestamptz
-	CreatedAt                pgtype.Timestamptz
-	UpdatedAt                pgtype.Timestamptz
-	SandboxLevel             string
-	KeepAwakeUntil           pgtype.Timestamptz
-	SessionRevokeVersion     int64
-	ActualStateChangedAt     pgtype.Timestamptz
-	NodeRecoveryAttempts     int32
-	NodeRecoveryNotBefore    pgtype.Timestamptz
-	TunnelCertSerial         string
-	SnapshotKey              []byte
-	ReclaimNoticeRef         pgtype.Timestamptz
-	ReclaimNoticeDay         pgtype.Int4
-	ReclaimNoticeAt          pgtype.Timestamptz
-	ArchiveSnapshotID        pgtype.Text
-	ArchiveExpiresAt         pgtype.Timestamptz
-	PendingRuntimeVersionID  pgtype.Text
-	NextScheduledRunAt       pgtype.Timestamptz
-	DataGeneration           int32
-	CustomImageID            pgtype.Text
-	CustomImageBuildID       pgtype.Text
-	PendingImage             []byte
-	PlatformEntry            pgtype.Text
-	ImageWarning             []byte
-	SessionDeadline          pgtype.Timestamptz
-	SessionCheckedAt         pgtype.Timestamptz
-	SandboxImage             pgtype.Text
-	SandboxRuntimeVersionID  pgtype.Text
-	EgressWarning            []byte
-	SessionWarnedAt          pgtype.Timestamptz
-	RebuildWarning           []byte
-	ModelRestartRequiredAt   pgtype.Timestamptz
-	AgentVersions            []byte
-	ModelPlatformRestartedAt pgtype.Timestamptz
-	EnvironmentIDStatus      string
-	EnvironmentIDRunOpID     pgtype.Text
-	Revision                 int64
+	ID                            string
+	TenantID                      string
+	ProjectID                     string
+	OwnerID                       string
+	Name                          string
+	State                         string
+	DesiredState                  string
+	TargetID                      pgtype.Text
+	NodeID                        pgtype.Text
+	InstanceClass                 string
+	CpuMillis                     int64
+	MemoryBytes                   int64
+	DiskBytes                     int64
+	RuntimeVersionID              string
+	Image                         string
+	SandboxRuntime                string
+	ActualState                   string
+	ActualDetail                  string
+	StatusReason                  string
+	StatusMessage                 string
+	DeleteAfter                   pgtype.Timestamptz
+	Pinned                        bool
+	LastActiveAt                  pgtype.Timestamptz
+	StateChangedAt                pgtype.Timestamptz
+	CreatedAt                     pgtype.Timestamptz
+	UpdatedAt                     pgtype.Timestamptz
+	SandboxLevel                  string
+	KeepAwakeUntil                pgtype.Timestamptz
+	SessionRevokeVersion          int64
+	ActualStateChangedAt          pgtype.Timestamptz
+	NodeRecoveryAttempts          int32
+	NodeRecoveryNotBefore         pgtype.Timestamptz
+	TunnelCertSerial              string
+	SnapshotKey                   []byte
+	ReclaimNoticeRef              pgtype.Timestamptz
+	ReclaimNoticeDay              pgtype.Int4
+	ReclaimNoticeAt               pgtype.Timestamptz
+	ArchiveSnapshotID             pgtype.Text
+	ArchiveExpiresAt              pgtype.Timestamptz
+	PendingRuntimeVersionID       pgtype.Text
+	NextScheduledRunAt            pgtype.Timestamptz
+	DataGeneration                int32
+	CustomImageID                 pgtype.Text
+	CustomImageBuildID            pgtype.Text
+	PendingImage                  []byte
+	PlatformEntry                 pgtype.Text
+	ImageWarning                  []byte
+	SessionDeadline               pgtype.Timestamptz
+	SessionCheckedAt              pgtype.Timestamptz
+	SandboxImage                  pgtype.Text
+	SandboxRuntimeVersionID       pgtype.Text
+	EgressWarning                 []byte
+	SessionWarnedAt               pgtype.Timestamptz
+	RebuildWarning                []byte
+	ModelRestartRequiredAt        pgtype.Timestamptz
+	AgentVersions                 []byte
+	ModelPlatformRestartedAt      pgtype.Timestamptz
+	EnvironmentIDStatus           string
+	EnvironmentIDRunOpID          pgtype.Text
+	Revision                      int64
+	CapabilityRestartRequiredAt   pgtype.Timestamptz
+	CapabilityPlatformRestartedAt pgtype.Timestamptz
+	DeliveredDirectMcpRunOpID     pgtype.Text
+	DeliveredDirectMcpEnvKeys     []string
+	McpGatewayUnsupportedServers  []string
+	CapabilitySyncRevision        int64
+	RuntimeRunOpID                pgtype.Text
+	LastEnsureOpID                pgtype.Text
 }
 
 type AgentPlugin struct {
@@ -304,6 +312,18 @@ type CapabilityAssignment struct {
 	Mode           string
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+}
+
+type CapabilityDrainHolder struct {
+	Holder             string
+	TenantID           string
+	InstanceID         string
+	RunOpID            string
+	RestartOpID        string
+	ReleaseToken       string
+	UnackedStopAttempt int32
+	ReleaseRequestedAt pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
 }
 
 type CustomImage struct {
@@ -801,6 +821,25 @@ type LlmUsageRollupMark struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type McpProxyRequest struct {
+	ID            string
+	TenantID      string
+	ProjectID     string
+	UserID        string
+	InstanceID    string
+	McpServerID   string
+	McpServerName string
+	Transport     string
+	Method        string
+	Status        string
+	ErrorClass    string
+	StatusCode    int32
+	LatencyMs     int64
+	BytesIn       int64
+	BytesOut      int64
+	OccurredAt    pgtype.Timestamptz
+}
+
 type McpServer struct {
 	ID               string
 	TenantID         string
@@ -1238,6 +1277,7 @@ type PlatformSetting struct {
 	InstanceLogs           []byte
 	EnvironmentIDRollout   string
 	EnvironmentIDResyncSeq int64
+	McpGatewayWritesFrozen bool
 }
 
 type Project struct {
@@ -1452,6 +1492,7 @@ type Secret struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	Purpose           string
+	ValueVersion      int64
 }
 
 type ServiceAccount struct {
@@ -1579,35 +1620,37 @@ type TargetK8sCredential struct {
 }
 
 type TargetNode struct {
-	ID                 string
-	TenantID           string
-	TargetID           string
-	Hostname           string
-	AgentVersion       string
-	Os                 string
-	Arch               string
-	Kernel             string
-	FormFactor         string
-	Kvm                bool
-	SandboxRuntimes    []string
-	CgroupVersion      string
-	Capacity           []byte
-	Used               []byte
-	RunningInstances   int32
-	Cordoned           bool
-	Draining           bool
-	LastHeartbeatAt    pgtype.Timestamptz
-	ConnectedAt        pgtype.Timestamptz
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	EgressPolicyHash   string
-	FirewallHealthy    bool
-	FirewallIncidentID string
-	FirewallSequence   int64
-	FirewallStatus     string
-	Cluster            []byte
-	NodeSettingsHash   string
-	External           []byte
+	ID                        string
+	TenantID                  string
+	TargetID                  string
+	Hostname                  string
+	AgentVersion              string
+	Os                        string
+	Arch                      string
+	Kernel                    string
+	FormFactor                string
+	Kvm                       bool
+	SandboxRuntimes           []string
+	CgroupVersion             string
+	Capacity                  []byte
+	Used                      []byte
+	RunningInstances          int32
+	Cordoned                  bool
+	Draining                  bool
+	LastHeartbeatAt           pgtype.Timestamptz
+	ConnectedAt               pgtype.Timestamptz
+	CreatedAt                 pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+	EgressPolicyHash          string
+	FirewallHealthy           bool
+	FirewallIncidentID        string
+	FirewallSequence          int64
+	FirewallStatus            string
+	Cluster                   []byte
+	NodeSettingsHash          string
+	External                  []byte
+	DurableStopAck            bool
+	DurableStopAckConnectedAt pgtype.Timestamptz
 }
 
 type TargetPoolGrant struct {

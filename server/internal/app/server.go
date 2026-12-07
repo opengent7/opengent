@@ -247,6 +247,11 @@ func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
 			} else if n > 0 {
 				logger.DebugContext(ctx, "pruned egress blocks", "count", n)
 			}
+			if n, err := service.PruneMCPProxyRequests(ctx, db, clock.Real{}.Now()); err != nil {
+				logger.WarnContext(ctx, "prune mcp proxy requests", "error", err)
+			} else if n > 0 {
+				logger.DebugContext(ctx, "pruned mcp proxy requests", "count", n)
+			}
 		}
 	}
 }
@@ -381,13 +386,15 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 	}
 	providers := service.NewModelProviderService(db, rec, box).WithModelGateway(cfg.ModelGateway.Enabled)
-	// 供应商连通性测试（`:test`）经 Gateway 代换监听的内部端点执行，与模型网关开关无关。
+	var credClient *gateway.ConnectionTestClient
+	// 供应商与远程 MCP 连通性测试（`:test`）经 Gateway 代换监听的内部端点执行，与模型网关开关无关。
 	if cfg.Tunnel.CredentialAddr != "" && ca != nil {
 		cert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, 90*24*time.Hour)
 		if err != nil {
 			return nil, err
 		}
-		providers.WithTester(gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca))
+		credClient = gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca)
+		providers.WithTester(credClient)
 	}
 	// G4 之前供应商自己保存的 API Key 迁移为租户级密钥（幂等；之后的版本删除旧列）。
 	if n, err := providers.MigrateLegacyKeys(ctx); err != nil {
@@ -396,6 +403,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		logger.InfoContext(ctx, "migrated model provider keys to secrets", "count", n)
 	}
 	caps := service.NewCapabilityService(db, rec, box, &capability.Fetcher{}, logger.With("component", "capabilities"))
+	if credClient != nil {
+		caps.SetMCPTester(credClient)
+	}
 	// 受信签发方（M5 R9）：Runtime 声明 trusted_issuer 时，:connect 由控制面签发连接断言。
 	assertions, err := auth.NewAssertionSigner(seed, cfg.HTTP.PublicURL, clk)
 	if err != nil {
@@ -436,7 +446,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if agentPackages != nil {
 			cfg.AgentPackages, cfg.AgentPackageSkips = agentPackages.ConfigPackages(ctx, inst)
 		}
-		cfg.Capabilities, err = caps.InstancePayload(ctx, inst)
+		cfg.Capabilities, err = caps.InstancePayloadWithOptions(ctx, inst, opts.MCPGateway)
 		return cfg, err
 	}
 	// 实例主动隧道（M2 U3）：为 access=instance-tunnel 的目标签发引导令牌，注册服务兑换令牌签发实例证书。
@@ -726,7 +736,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		instances.SetImageBuilds(true, lc.Queue.EnqueueImageBuildSweepNow)
 		lc.Controller.SetImageBuildSweeper(builds)
 	}
-	lc.Controller.SetCapabilitySource(caps.InstancePayload)
+	lc.Controller.SetNotifier(notifier)
+	lc.Controller.SetCapabilitySource(func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (*runtimeagent.Capabilities, error) {
+		return caps.InstancePayloadWithOptions(ctx, inst, opts.MCPGateway)
+	})
 	lc.Controller.SetModelSource(providers.InstanceGatewayModels)
 	caps.SetSyncer(lc.Queue)
 	tenants.SetCapabilitySyncer(lc.Queue)
@@ -846,6 +859,9 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 		Drivers: map[string]sandbox.Driver{}, Dialer: instancetunnel.Dialer{Nodes: opts.Nodes},
 		Report: func(ctx context.Context, attemptID string, err error) error {
 			return c.RecordProviderResult(ctx, attemptID, err)
+		},
+		VerifyStopAttempt: func(ctx context.Context, inst provider.Instance, attemptID string) (bool, error) {
+			return c.IsStopAttemptActive(ctx, inst.TenantID, attemptID)
 		},
 		Logger: logger.With("component", "sandbox"),
 		// 与控制器等待启动的上限一致：首次在 E2B 目标上启动某个 Runtime 版本时要先构建模板（接入时已预先构建默认版本）。

@@ -160,7 +160,9 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 		}
 	case *tunnelv1.ControlMessage_Stop:
 		if f.rt != nil {
+			f.rt.drainingAtStop.Store(f.rt.draining.Load())
 			f.rt.recordEvent("node_stop")
+			f.rt.recordDrainTrace("node_stop")
 		}
 		f.stopGrace.Store(m.Stop.GraceSeconds)
 		opID, instanceID, state = m.Stop.GetOperationId(), m.Stop.GetInstanceId(), "stopped"
@@ -212,6 +214,7 @@ type fakeRuntime struct {
 	// pushes 是 PUT /v1/capabilities 收到的推送次数；lastCaps 为最近一次。
 	pushes           atomic.Int32
 	failCapabilities atomic.Bool
+	capsRestart      atomic.Bool
 	lastCaps         runtimeagent.Capabilities
 	// unmanagedCapabilities is consumed once by the next managed-only config or capability push.
 	unmanagedCapabilities []string
@@ -223,8 +226,22 @@ type fakeRuntime struct {
 	revokeLabels  []string
 	legacyPairing atomic.Bool
 	events        []string
-	// drainFails 让 POST /v1/drain 返回 502（排空失败时停止仍要继续）。
-	drainFails atomic.Bool
+	// drainFails 让 POST /v1/drain 返回 502（排空失败时停止仍要继续；能力条件排空则放弃重启并解除排空）。
+	drainFails         atomic.Bool
+	drainUnsettled     atomic.Bool
+	noUndrain          atomic.Bool
+	draining           atomic.Bool
+	drainingAtStop     atomic.Bool
+	undrains           atomic.Int32
+	undrainFailures    atomic.Int32
+	drainHolders       map[string]struct{}
+	drainUnconditional bool
+	runOpID            string
+	drainTrace         []string
+	onAfterCapsPush    func()
+	onDrain            func(holder string)
+	onUndrainEntry     func(holder string)
+	onUndrainHeld      func(holder string)
 	// snapshotFails 让快照任务失败；jobs 记录最近的快照 / 恢复任务（"snapshot" / "restore" → 快照 ID），lastSnapshot
 	// 是最近一次快照请求。
 	snapshotFails           atomic.Bool
@@ -249,9 +266,9 @@ type fakeRuntime struct {
 	// noLogs 模拟没有 GET /v1/logs 的旧版 Runtime Agent；lastLogTail 是最近一次请求的行数。
 	noLogs      atomic.Bool
 	lastLogTail atomic.Int32
-	// modelGateway 让 GET /v1/status 报告能经模型网关（M6 L）；modelsRestart 让 PUT /v1/models 返回 restart_required；models 记录
-	// 收到的模型推送（没有设置 modelGateway 时控制面不推送）。
+	// modelGateway / mcpGateway 让 GET /v1/status 报告模型网关与远程 MCP Gateway 代理能力；modelsRestart 让 PUT /v1/models 返回 restart_required。
 	modelGateway  atomic.Bool
+	mcpGateway    atomic.Bool
 	modelsRestart atomic.Bool
 	models        []runtimeagent.ModelsRequest
 }
@@ -272,6 +289,18 @@ func (r *fakeRuntime) eventSnapshot() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.events)
+}
+
+func (r *fakeRuntime) recordDrainTrace(entry string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.drainTrace = append(r.drainTrace, entry)
+}
+
+func (r *fakeRuntime) drainTraceSnapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.drainTrace)
 }
 
 func (r *fakeRuntime) lastCapabilities() runtimeagent.Capabilities {
@@ -305,7 +334,16 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		rt.mu.Lock()
 		rt.last = req
+		if req.RunOpID != "" {
+			rt.runOpID = req.RunOpID
+		} else {
+			rt.runOpID = "boot:" + ids.New(ids.Operation)
+		}
+		rt.drainHolders = nil
+		rt.drainUnconditional = false
+		rt.draining.Store(false)
 		rt.events = append(rt.events, "config")
+		rt.drainTrace = append(rt.drainTrace, "config")
 		var result runtimeagent.SyncResult
 		if req.Capabilities != nil && req.Capabilities.ManagedOnly {
 			result.Removed = rt.unmanagedCapabilities
@@ -345,14 +383,18 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		rt.mu.Lock()
 		rt.lastCaps = caps
-		var result runtimeagent.SyncResult
+		result := runtimeagent.SyncResult{RestartRequired: rt.capsRestart.Load()}
 		if caps.ManagedOnly {
 			result.Removed = rt.unmanagedCapabilities
 			rt.unmanagedCapabilities = nil
 		}
+		afterHook := rt.onAfterCapsPush
 		rt.mu.Unlock()
 		rt.pushes.Add(1)
 		_ = json.NewEncoder(w).Encode(result)
+		if afterHook != nil {
+			afterHook()
+		}
 	})
 	mux.HandleFunc("POST /v1/pairing", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -396,9 +438,13 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		if rt.legacyRestoreCapability.Load() {
 			protocol = ""
 		}
+		rt.mu.Lock()
+		curRunOpID := rt.runOpID
+		rt.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
 			Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp, RestoreProtocol: protocol,
-			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(),
+			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(), MCPGateway: rt.mcpGateway.Load(),
+			Undrain: !rt.noUndrain.Load(), DrainRunID: curRunOpID,
 		})
 	})
 	mux.HandleFunc("PUT /v1/models", func(w http.ResponseWriter, r *http.Request) {
@@ -442,13 +488,96 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			},
 		})
 	})
-	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
-		rt.recordEvent("drain")
+	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, r *http.Request) {
+		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
+		runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
+		rt.mu.Lock()
+		if runOpID != "" && rt.runOpID != runOpID {
+			rt.drainTrace = append(rt.drainTrace, "drain_stale:"+holder)
+			rt.mu.Unlock()
+			http.Error(w, "stale runtime run operation", http.StatusConflict)
+			return
+		}
+		rt.events = append(rt.events, "drain")
+		rt.drainTrace = append(rt.drainTrace, "drain:"+holder)
+		if holder == "" {
+			rt.drainUnconditional = true
+		} else {
+			if rt.drainHolders == nil {
+				rt.drainHolders = map[string]struct{}{}
+			}
+			rt.drainHolders[holder] = struct{}{}
+		}
+		rt.draining.Store(true)
+		hook := rt.onDrain
+		rt.mu.Unlock()
+		if hook != nil {
+			hook(holder)
+		}
 		if rt.drainFails.Load() {
+			if holder != "" {
+				rt.mu.Lock()
+				delete(rt.drainHolders, holder)
+				rt.mu.Unlock()
+			}
 			http.Error(w, "drain failed", http.StatusBadGateway)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: true, RuntimeRunning: true})
+		_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: !rt.drainUnsettled.Load(), RuntimeRunning: true})
+	})
+	mux.HandleFunc("DELETE /v1/drain", func(w http.ResponseWriter, r *http.Request) {
+		if rt.noUndrain.Load() {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
+		runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
+		rt.mu.Lock()
+		if runOpID != "" && rt.runOpID != runOpID {
+			rt.drainTrace = append(rt.drainTrace, "undrain_stale:"+holder)
+			rt.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		entryHook := rt.onUndrainEntry
+		rt.mu.Unlock()
+		if entryHook != nil {
+			entryHook(holder)
+		}
+		if remaining := rt.undrainFailures.Add(-1); remaining >= 0 {
+			rt.recordEvent("undrain_503")
+			rt.recordDrainTrace("undrain_503:" + holder)
+			http.Error(w, "temporary undrain failure", http.StatusServiceUnavailable)
+			return
+		}
+		rt.mu.Lock()
+		if holder == "" {
+			rt.drainHolders = nil
+			rt.drainUnconditional = false
+		} else {
+			delete(rt.drainHolders, holder)
+		}
+		stillHeld := rt.drainUnconditional || len(rt.drainHolders) > 0
+		if !stillHeld {
+			rt.draining.Store(false)
+		}
+		rt.mu.Unlock()
+		if stillHeld {
+			rt.recordEvent("undrain_held")
+			rt.recordDrainTrace("undrain_held:" + holder)
+			rt.mu.Lock()
+			heldHook := rt.onUndrainHeld
+			rt.mu.Unlock()
+			if heldHook != nil {
+				heldHook(holder)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		rt.recordEvent("undrain")
+		rt.recordDrainTrace("undrain:" + holder)
+		rt.undrains.Add(1)
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /v1/sessions:revoke", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -527,6 +656,7 @@ func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
 	info := &tunnelv1.NodeInfo{
 		Hostname: "fake-node", AgentVersion: "0.1.0-test", Os: "linux", Arch: "amd64", SandboxRuntimes: []string{"runc"},
 		CgroupVersion: "2", Capacity: &tunnelv1.Resources{CpuMillis: 8000, MemoryBytes: 16 << 30, DiskBytes: 200 << 30},
+		DurableStopAck: true,
 	}
 	if f.sandboxRuntimes != nil {
 		info.SandboxRuntimes = f.sandboxRuntimes

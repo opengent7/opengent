@@ -461,6 +461,10 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 	}
 	creds := service.NewCredentialService(db, box)
 	llmUsage := service.NewLLMUsageService(db, logger.With("component", "llm-usage"))
+	mcpSSEKey, err := box.DeriveKey(gateway.MCPSSESecretLabel())
+	if err != nil {
+		return nil, fmt.Errorf("derive mcp sse endpoint key: %w", err)
+	}
 	proxy := &gateway.CredentialProxy{
 		Resolver: creds,
 		Renewer:  service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger),
@@ -474,6 +478,12 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		Clock: clk,
 		// 控制面发起的模型供应商连通性测试（`POST /model-providers/{id}:test`），Key 只在本进程内存中使用。
 		Providers: creds,
+		// 远程 MCP Gateway 代理与连通性测试（D-126）：仅公网直连（禁私网、回环、云元数据与环境代理），零密钥入沙箱。
+		MCPProxy:       creds,
+		MCPUsage:       creds,
+		MCPProber:      creds,
+		MCPTransport:   egress.GuardPublicTransport(nil, nil),
+		SSEEndpointKey: mcpSSEKey,
 	}
 	if cfg.ModelGateway.Enabled {
 		// 模型网关插件（M6 L，D-077）：打开 `/m/{protocol}/…`；关闭时这条路径 404。

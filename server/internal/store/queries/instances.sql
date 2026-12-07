@@ -411,6 +411,49 @@ SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2,
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetInstanceLastEnsureOpID :exec
+-- 记录最近一次派发 Ensure（容器/CR 创建或启动）的操作 ID，供后续 Stop 跨操作围栏绑定实际容器代次（不随快照内重配 T3 变更，D-126）。
+UPDATE agent_instances
+SET last_ensure_op_id = sqlc.arg('last_ensure_op_id'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: GetInstanceNodeFenceSeq :one
+-- 读取同事务内由基线触发器 agent_instances_bump_revision 严格单调递增的 revision 作为节点围栏序号：
+-- 不依赖墙钟、不受多副本时钟偏差影响，且在迁移回滚与再升级期间持续单调存续（D-126）。
+SELECT revision FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: AdvanceOperationAwaitAttempt :one
+-- 超时恢复且确认活体 Runtime 仍运行并已排空空闲时，仅当尚未收到回报（node_result = ''）且阶段与序号未变，
+-- 原子递增 attempts（同步更新 max_dispatched_attempt）并刷新 phase_started_at，分配全新 AttemptID 补发 Stop，
+-- 绝不复用旧 AttemptID（避免后续补发被拒返回 STOP_NOT_DISPATCHED 误清首次未决尝试的 unacked_stop_attempt，D-126）。
+UPDATE operations
+SET attempts = GREATEST(attempts, max_dispatched_attempt) + 1,
+    max_dispatched_attempt = GREATEST(attempts, max_dispatched_attempt) + 1,
+    phase_started_at = now(),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = sqlc.arg('id')
+  AND status = 'running'
+  AND phase = sqlc.arg('phase')
+  AND attempts = sqlc.arg('attempts')
+  AND node_result = ''
+RETURNING attempts;
+
+-- name: IsOperationAwaitStopActive :one
+-- 跨副本沙箱 Stop 围栏查询：仅当该 (op_id, attempt) 仍处于运行中的 await_stop 阶段且未写入 node_result 时返回 true；
+-- 若其他副本已完成 Stop 并推进至 phaseEnsure 或终态，返回 false 阻止迟到副本再次暂停已恢复的沙箱（D-126）。
+SELECT EXISTS (
+    SELECT 1
+    FROM operations
+    WHERE tenant_id = sqlc.arg('tenant_id')
+      AND id = sqlc.arg('id')
+      AND status = 'running'
+      AND phase IN ('await_stop', 'await_stop_with_pending_session_revoke')
+      AND attempts = sqlc.arg('attempts')
+      AND node_result = ''
+) AS active;
+
 -- name: WithdrawOperation :one
 -- 取消等待调度或等待调度超时未确认撤回时转入停止阶段：保留单调递增序号，重置 phase_attempts 并持久记录 withdraw_reason / withdraw_message。
 UPDATE operations
@@ -451,6 +494,7 @@ RETURNING *;
 -- name: RecordOperationNodeResult :execrows
 -- scope: identity 节点凭隧道身份按操作 ID 与命令序号写回放置在自身上的操作结果。
 -- 节点回报指令结果。operation_id 中带有单调递增的 attempts，新旧版本副本均按 o.attempts 严格匹配当前等待阶段这一次发送的结果，
+-- 仅在尚未写入结果（o.node_result = ''）时一次性落库以防止后续重放覆写已确认的拒收或成功回执，
 -- 并且只接受实例放置在该节点上的操作（平台作用域，按节点限定）。
 UPDATE operations o
 SET node_result = sqlc.arg('node_result'), node_error = sqlc.arg('node_error'), updated_at = now()
@@ -458,11 +502,12 @@ FROM agent_instances i
 WHERE o.id = sqlc.arg('id')
   AND o.attempts = sqlc.arg('attempts')
   AND o.status = 'running' AND starts_with(o.phase, 'await_')
+  AND o.node_result = ''
   AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id = sqlc.arg('node_id');
 
 -- name: RecordOperationProviderResult :execrows
 -- scope: platform 控制面在沙箱平台调用返回后按操作 ID 与命令序号写回结果。
--- API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前等待阶段这一次发送、且实例没有节点
+-- API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前等待阶段这一次发送、尚未写入结果且实例没有节点
 -- （平台作用域）。
 UPDATE operations o
 SET node_result = sqlc.arg('node_result'), node_error = sqlc.arg('node_error'), updated_at = now()
@@ -470,6 +515,7 @@ FROM agent_instances i
 WHERE o.id = sqlc.arg('id')
   AND o.attempts = sqlc.arg('attempts')
   AND o.status = 'running' AND starts_with(o.phase, 'await_')
+  AND o.node_result = ''
   AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id IS NULL;
 
 -- name: GetInstanceAnyState :one

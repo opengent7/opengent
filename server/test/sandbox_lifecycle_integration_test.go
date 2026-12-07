@@ -27,11 +27,18 @@ type fakeSandboxPlatform struct {
 	// enroll 与 hub 是测试中实际的注册服务与 Hub 地址（测试平台公布的是占位地址）。
 	enroll, hub string
 
-	mu      sync.Mutex
-	dirs    map[string]string
-	running map[string]context.CancelFunc
-	calls   map[string]int
-	env     map[string]string
+	mu                   sync.Mutex
+	dirs                 map[string]string
+	running              map[string]context.CancelFunc
+	calls                map[string]int
+	env                  map[string]string
+	stopGenerationFenced bool
+}
+
+func (f *fakeSandboxPlatform) StopGenerationFenced() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stopGenerationFenced
 }
 
 func (f *fakeSandboxPlatform) Capabilities() provider.Capabilities { return provider.Capabilities{} }

@@ -147,6 +147,20 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           </Button>
         ))}
       </div>
+      {inst.capability_restart_required_at && s === "running" ? (
+        <Alert>
+          <InfoIcon />
+          <AlertTitle>{t("instances:capabilityRestartRequiredTitle")}</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>{t("instances:capabilityRestartRequiredDescription")}</span>
+            {canRun(s, "restart", admin, tenantAdmin) ? (
+              <Button size="sm" variant="outline" onClick={() => ui.request("restart", inst)}>
+                {t("instances:actions.restart.label")}
+              </Button>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {runtimes.isError ? (
         <div className="flex flex-col gap-2">
           <ErrorAlert error={runtimes.error} />

@@ -6,6 +6,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -38,11 +39,92 @@ type TargetCapabilities interface {
 	CapabilitiesFor(ctx context.Context, inst provider.Instance) (provider.Capabilities, error)
 }
 
+// StopStateInspector 可选由 Provider 实现，用于只读确认实例在外部平台当前是否已暂停/停止/不存在（D-126）：
+// 当自动能力重启已下发过 Stop（op.Attempts > 0）但异步确认丢失且 Runtime 不可达时，
+// 仅在 Provider 明确返回 stopped=true && known=true 才走丢失确认恢复路径重发幂等 Stop；
+// 未实现、查询失败或状态未知时绝不下发 Stop，也不误写 running。
+type StopStateInspector interface {
+	IsStopped(ctx context.Context, inst provider.Instance) (stopped, known bool, err error)
+}
+
+// RunInspector 可选由 Provider 实现，用于只读读取实例当前运行轮次的平台原生标识（D-126）：
+// supported 表示当前目标驱动是否支持运行轮次标识；支持时若查询失败或未读到标识，控制器拒绝派发无围栏的重启 Stop。
+type RunInspector interface {
+	CurrentRunID(ctx context.Context, inst provider.Instance) (runID string, supported, ok bool, err error)
+}
+
+// StopFenceCapability 可选由 Provider 实现，声明底层执行端是否在变更边界按不可变运行代次隔离 Stop（D-126）：
+// 返回 false 的沙箱平台（E2B、Daytona、OpenSandbox）在首笔 Stop 未决时绝不叠加第二笔 Stop 与 Ensure。
+type StopFenceCapability interface {
+	StopGenerationFenced(ctx context.Context, inst provider.Instance) bool
+}
+
 var (
-	_ Provider           = (*node.Provider)(nil)
-	_ Provider           = (*sandbox.Router)(nil)
-	_ TargetCapabilities = (*sandbox.Router)(nil)
+	_ Provider            = (*node.Provider)(nil)
+	_ Provider            = (*sandbox.Router)(nil)
+	_ TargetCapabilities  = (*sandbox.Router)(nil)
+	_ StopStateInspector  = (*sandbox.Router)(nil)
+	_ RunInspector        = (*sandbox.Router)(nil)
+	_ StopFenceCapability = (*sandbox.Router)(nil)
 )
+
+const stopStateInspectTimeout = 10 * time.Second
+
+func (c *Controller) providerConfirmStopped(ctx context.Context, inst sqlc.AgentInstance) (stopped, known bool, err error) {
+	p := c.providerFor(ctx, inst)
+	insp, ok := p.(StopStateInspector)
+	if !ok {
+		return false, false, nil
+	}
+	ictx, cancel := context.WithTimeout(ctx, stopStateInspectTimeout)
+	defer cancel()
+	return insp.IsStopped(ictx, instanceRef(inst))
+}
+
+func (c *Controller) providerCurrentRunID(ctx context.Context, inst sqlc.AgentInstance) (runID string, supported, ok bool, err error) {
+	p := c.providerFor(ctx, inst)
+	insp, has := p.(RunInspector)
+	if !has {
+		return "", false, false, nil
+	}
+	ictx, cancel := context.WithTimeout(ctx, stopStateInspectTimeout)
+	defer cancel()
+	return insp.CurrentRunID(ictx, instanceRef(inst))
+}
+
+func (c *Controller) providerStopGenerationFenced(ctx context.Context, inst sqlc.AgentInstance) bool {
+	if inst.NodeID.Valid {
+		// 升级前已在运行的存量实例缺少 last_ensure_op_id，无法确认容器代次：绝不派发无代次围栏的自动清理 Stop（D-126）。
+		if !inst.LastEnsureOpID.Valid || inst.LastEnsureOpID.String == "" {
+			return false
+		}
+		return c.nodeSupportsDurableStopAck(ctx, inst)
+	}
+	p := c.providerFor(ctx, inst)
+	sf, ok := p.(StopFenceCapability)
+	if !ok {
+		return false
+	}
+	ictx, cancel := context.WithTimeout(ctx, stopStateInspectTimeout)
+	defer cancel()
+	return sf.StopGenerationFenced(ictx, instanceRef(inst))
+}
+
+func (c *Controller) nodeSupportsDurableStopAck(ctx context.Context, inst sqlc.AgentInstance) bool {
+	if !inst.NodeID.Valid || c.o.Store == nil {
+		return false
+	}
+	var supported bool
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		n, qerr := q.GetInstanceNode(ctx, sqlc.GetInstanceNodeParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if qerr != nil {
+			return qerr
+		}
+		supported = n.DurableStopAck
+		return nil
+	})
+	return err == nil && supported
+}
 
 // capabilitiesFor 返回实例所在目标的能力：Provider 能按目标回答时用目标的能力；读取目标失败时退回家族能力，并按最严处理
 // 用户隔离（UserIsolation=false：不注入租户 / 项目级密钥，模型 Key 只能代换）。
@@ -119,4 +201,28 @@ func (c *Controller) RecordProviderResult(ctx context.Context, attemptID string,
 		})
 		return err
 	})
+}
+
+// IsStopAttemptActive 查询持久化操作状态，确认 attemptID（"<op_id>.<attempt>"）是否仍是当前活跃的 await_stop 尝试（D-126）：
+// 供 sandbox.Router 跨副本 Stop 围栏使用，若其他副本已完成 Stop 并推进至 phaseEnsure 或终态，返回 false 阻止迟到副本停掉已恢复沙箱。
+func (c *Controller) IsStopAttemptActive(ctx context.Context, tenantID, attemptID string) (bool, error) {
+	if c == nil || c.o.Store == nil || tenantID == "" || attemptID == "" {
+		return true, nil
+	}
+	opID, attemptText, ok := strings.Cut(attemptID, ".")
+	attempt, perr := strconv.ParseInt(attemptText, 10, 32)
+	if !ok || perr != nil || !ids.Valid(ids.Operation, opID) {
+		return false, nil
+	}
+	var active bool
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		var qerr error
+		active, qerr = q.IsOperationAwaitStopActive(ctx, sqlc.IsOperationAwaitStopActiveParams{
+			TenantID: tenantID,
+			ID:       opID,
+			Attempts: int32(attempt), //nolint:gosec // ParseInt 限定 32 位
+		})
+		return qerr
+	})
+	return active, err
 }

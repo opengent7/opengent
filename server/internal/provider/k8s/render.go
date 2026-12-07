@@ -38,6 +38,9 @@ const (
 	LabelComponent = "app.kubernetes.io/component"
 	// AnnotationBootstrapAttempt 记录最近一次写入引导 Secret 的命令序号（<操作 ID>.<发送次数>），防止迟到的旧尝试覆盖新令牌。
 	AnnotationBootstrapAttempt = "opengent.io/attempt-id"
+	// AnnotationFenceSeq 记录最近一次写入 AgentInstance / 引导 Secret 的 PostgreSQL 事务单调围栏序号，
+	// 供 K8s Operator 在多副本时钟偏差下按因果顺序判定 Ensure / Stop / Delete 先后，无需修改 CRD Schema（D-126）。
+	AnnotationFenceSeq = "opengent.io/fence-seq"
 
 	// SystemNamespace 是集群级组件（Operator、隧道、出站代理）所在的命名空间。
 	SystemNamespace = "opengent-system"

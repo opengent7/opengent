@@ -1,4 +1,12 @@
 {
+  "tabs": {
+    "logs": "操作日志",
+    "mcpProxy": "MCP 代理审计"
+  },
+  "mcpProxy": {
+    "serverColumn": "MCP Server",
+    "mcpServerPlaceholder": "按 MCP Server ID 筛选…"
+  },
   "range": "时间范围",
   "ranges": {
     "24h": "24 小时",
@@ -78,9 +86,16 @@
     "deleteSkill": "删除 Skill",
     "createSkillVersion": "发布 Skill 版本",
     "createMcpServer": "创建 MCP 服务",
+    "createGatewayMcpServer": "创建 Gateway 代理 MCP 服务",
     "updateMcpServer": "更新 MCP 服务",
+    "updateMcpServerConfig": "更新 MCP 服务配置",
+    "updateGatewayMcpServer": "切换 MCP 服务至 Gateway 代理",
     "deleteMcpServer": "删除 MCP 服务",
     "allowMcpServerEgress": "放行 MCP 出站域名",
+    "testMcpServer": "测试 MCP 连通性",
+    "listMcpServerRequests": "查看单个 MCP 代理审计",
+    "listMcpProxyRequests": "查看租户 MCP 代理审计",
+    "restartInstanceForCapabilityChange": "因能力凭据变更重启实例",
     "createAgentPlugin": "创建 Agent 插件",
     "updateAgentPlugin": "更新 Agent 插件",
     "deleteAgentPlugin": "删除 Agent 插件",

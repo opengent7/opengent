@@ -118,7 +118,8 @@ type Driver struct {
 	// Now 为空时使用系统时钟（测试替换）。
 	Now func() time.Time
 
-	syncs singleflight.Group
+	syncs    singleflight.Group
+	stopGate sandbox.AttemptGate
 }
 
 var (
@@ -456,23 +457,127 @@ func (d *Driver) ShapeMismatch(t sandbox.Target, res provider.Resources) (string
 }
 
 // Stop 实现 sandbox.Driver：停止当前会话（持久沙箱自动快照文件系统）并等待沙箱进入 stopped。没有沙箱或已停止时视为
-// 已停止。只用不恢复的读取。
+// 已停止。只用不恢复的读取。非空 AttemptID 经 stopGate 在执行边界抑制重复下发（D-126）。
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	key := ""
+	if r.AttemptID != "" {
+		key = t.ID + "\x00" + r.Instance.ID + "\x00" + r.AttemptID
+	}
+	return d.stopGate.Do(ctx, key, func() error {
+		return d.stopOnce(ctx, t, r)
+	})
+}
+
+var (
+	_ sandbox.RunInspector         = (*Driver)(nil)
+	_ sandbox.StopGenerationFencer = (*Driver)(nil)
+)
+
+// ErrStopSupersededSession 表示已派发 /stop 后轮询观察到沙箱正以更新的 session 运行：
+// 绝不向新会话发送 /stop，也绝不返回 nil 误报停机成功（防止 OpStop / OpHibernate / RequestStop 将仍在运行的沙箱标为 stopped，D-126）。
+var ErrStopSupersededSession = errors.New("vercel: sandbox moved to newer running session after stop dispatch")
+
+// StopGenerationFenced 实现 sandbox.StopGenerationFencer：Vercel 停机端点 POST /v2/sandboxes/sessions/{sessionID}/stop
+// 由服务端按不可变 sessionID 隔离，迟到的旧会话停机请求在服务端无法停掉随后 Ensure 创建的新会话（D-126）。
+func (*Driver) StopGenerationFenced() bool { return true }
+
+func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	name := SandboxName(r.Instance.ID)
+	targetSession := r.ExpectedRunID
+	stopDispatched := false
 	for {
 		s, err := d.get(ctx, t, name)
-		if err != nil || s == nil || s.Sandbox.Status == "stopped" {
+		if err != nil {
+			if !stopDispatched {
+				return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+			}
 			return err
 		}
+		if s == nil {
+			if r.AllowAbsent {
+				return nil
+			}
+			if !stopDispatched {
+				return fmt.Errorf("%w: %w (%s)", provider.ErrStopNotDispatched, ErrSandboxMissing, r.Instance.ID)
+			}
+			return fmt.Errorf("%w (%s)", ErrSandboxMissing, r.Instance.ID)
+		}
+		if s.Sandbox.Status == "stopped" {
+			return nil
+		}
 		if s.Sandbox.Status == "running" && s.Sandbox.CurrentSessionID != "" {
-			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(s.Sandbox.CurrentSessionID)+"/stop", nil, map[string]any{}, nil) // 不带 JSON 正文时 415
-			if err != nil && !isGone(err) && !isBusy(err) && !isNotFound(err) {
+			if targetSession == "" {
+				targetSession = s.Sandbox.CurrentSessionID
+			} else if s.Sandbox.CurrentSessionID != targetSession {
+				// 原会话已被新会话替代：绝不向新会话发送 /stop，也绝不返回 nil 把运行中沙箱误标为已停机（D-126）。
+				if !stopDispatched {
+					return fmt.Errorf("%w: vercel sandbox %s moved to session %s (expected %s)", provider.ErrStaleStop, name, s.Sandbox.CurrentSessionID, targetSession)
+				}
+				return fmt.Errorf("%w (%s: session %s replaced %s)", ErrStopSupersededSession, name, s.Sandbox.CurrentSessionID, targetSession)
+			}
+			if !stopDispatched && r.AllowStop != nil {
+				allow, ferr := r.AllowStop(ctx)
+				if ferr != nil {
+					return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ferr)
+				}
+				if !allow {
+					return provider.ErrStaleStop
+				}
+			}
+			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(targetSession)+"/stop", nil, map[string]any{}, nil) // 不带 JSON 正文时 415
+			switch {
+			case err == nil:
+				stopDispatched = true
+			case isGone(err) || isNotFound(err) || isBusy(err):
+				// 原 session 已不存在或正在快照/停机中（422 sandbox_snapshotting / sandbox_stopping）：
+				// 服务端并未受理本次 /stop，绝不把 stopDispatched 置为 true，按 pollInterval 退避后复查状态（防止 404/410 零延迟空转，D-126）。
+			default:
+				if !stopDispatched {
+					if ae, ok := asAPI(err); ok && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
+						return fmt.Errorf("%w: vercel: stop sandbox %s: %w", provider.ErrStopNotDispatched, name, err)
+					}
+				}
 				return fmt.Errorf("vercel: stop sandbox %s: %w", name, err)
 			}
 		}
 		if err := d.sleep(ctx, "waiting for sandbox "+name+" to stop"); err != nil {
+			if !stopDispatched {
+				return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+			}
 			return err
 		}
+	}
+}
+
+// CurrentRunID 实现 sandbox.RunInspector：返回运行中沙箱的 CurrentSessionID 作为运行轮次标识（D-126）。
+func (d *Driver) CurrentRunID(ctx context.Context, t sandbox.Target, inst provider.Instance) (runID string, ok bool, err error) {
+	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	if err != nil {
+		return "", false, err
+	}
+	if s == nil || s.Sandbox.Status != "running" || s.Sandbox.CurrentSessionID == "" {
+		return "", false, nil
+	}
+	return s.Sandbox.CurrentSessionID, true, nil
+}
+
+// IsStopped 实现 sandbox.StopStateInspector：仅当只读查到原沙箱处于 stopped 终态时返回 stopped=true, known=true（不触发恢复）；
+// 未查到（s == nil）或处于过渡态时返回 known=false（D-126）。
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
+	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	if err != nil {
+		return false, false, err
+	}
+	if s == nil {
+		return false, false, nil
+	}
+	switch s.Sandbox.Status {
+	case "stopped":
+		return true, true, nil
+	case "running":
+		return false, true, nil
+	default:
+		return false, false, nil
 	}
 }
 

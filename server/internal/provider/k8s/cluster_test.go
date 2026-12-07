@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -758,5 +759,70 @@ func TestDeleteRejectsSupersededRebuildAttemptAndRechecksOnPreconditionConflict(
 	afterRace, err := NewCluster(cRace).FindDirect(ctx, instance)
 	if err != nil || afterRace.Spec.AttemptID != "op_rebuild_race.3" {
 		t.Fatalf("FindDirect after conflict recheck = (%+v, %v), want op_rebuild_race.3 intact", afterRace, err)
+	}
+}
+
+// TestWithdrawAttemptPreservesBoundFenceSeq 覆盖 v37 P2-4：
+// WithdrawAttempt 将 Spec.AttemptID 改为 <op>.<n>-withdraw 时必须在同一乐观锁 Patch 中将已核验的数据库 fence_seq
+// 重新绑定到 withdrawAttemptID，确保后续携带更高 fence_seq=13 但 ULID 早 1ms 的合法 Ensure 不会被误判 ATTEMPT_SUPERSEDED，
+// 同时携带更旧 fence_seq=11 但 ULID 晚 5ms 的过期 Ensure 仍被拒收。
+func TestWithdrawAttemptPreservesBoundFenceSeq(t *testing.T) {
+	ctx := context.Background()
+	makeOpAt := func(ms uint64, fill byte) string {
+		var u ulid.ULID
+		_ = u.SetTime(ms)
+		for i := 6; i < len(u); i++ {
+			u[i] = fill
+		}
+		return "op_" + strings.ToLower(u.String())
+	}
+	nowMS := uint64(time.Now().UTC().UnixMilli()) //nolint:gosec // 当前时间戳必为正数
+	opInitial := makeOpAt(nowMS, 0x22)
+	opLaterSkewed := makeOpAt(nowMS-1, 0x11) // 合法新操作，但签发副本时钟早 1ms
+	opStaleFuture := makeOpAt(nowMS+5, 0x33) // 过期操作，但 ULID 时间戳晚 5ms
+
+	c := fakeCluster(t, false)
+	cl := NewCluster(c).WithAPIReader(c)
+
+	sInit := ensureSpec("", false)
+	sInit.AttemptID = opInitial + ".1"
+	sInit.FenceSeq = 12
+	if _, err := cl.Ensure(ctx, sInit); err != nil {
+		t.Fatalf("initial Ensure: %v", err)
+	}
+
+	withdrawID := opInitial + ".1" + WithdrawSuffix
+	got, changed, err := cl.WithdrawAttempt(ctx, instance, opInitial+".1", "", withdrawID)
+	if err != nil || !changed {
+		t.Fatalf("WithdrawAttempt = (%+v, changed=%v, err=%v), want changed=true nil err", got, changed, err)
+	}
+	if got.Spec.Running || got.Spec.AttemptID != withdrawID {
+		t.Fatalf("withdrawn CR spec = (running=%v, attempt=%q), want false & %q", got.Spec.Running, got.Spec.AttemptID, withdrawID)
+	}
+	if seq := fenceSeqForAttempt(got.Annotations, got.Spec.AttemptID); seq != 12 {
+		t.Fatalf("readable fence_seq after WithdrawAttempt = %d (ann=%q), want 12", seq, got.Annotations[AnnotationFenceSeq])
+	}
+
+	// 1) 过期 Ensure（fence_seq=11 < 12，尽管 ULID 晚 5ms）必须被拒绝。
+	sStale := ensureSpec("", false)
+	sStale.AttemptID = opStaleFuture + ".1"
+	sStale.FenceSeq = 11
+	if _, err := cl.Ensure(ctx, sStale); !errors.Is(err, ErrAttemptSuperseded) {
+		t.Fatalf("stale Ensure(fence_seq=11) after WithdrawAttempt err = %v, want ErrAttemptSuperseded", err)
+	}
+
+	// 2) 合法新 Ensure（fence_seq=13 > 12，尽管签发副本 ULID 早 1ms）必须成功并绑定 13@opLaterSkewed.1。
+	sNext := ensureSpec("", false)
+	sNext.AttemptID = opLaterSkewed + ".1"
+	sNext.FenceSeq = 13
+	ensured, err := cl.Ensure(ctx, sNext)
+	if err != nil {
+		t.Fatalf("legitimate Ensure(fence_seq=13, -1ms ULID) after WithdrawAttempt failed: %v", err)
+	}
+	if !ensured.Spec.Running || ensured.Spec.AttemptID != opLaterSkewed+".1" {
+		t.Fatalf("ensured CR = (running=%v, attempt=%q), want true & %q", ensured.Spec.Running, ensured.Spec.AttemptID, opLaterSkewed+".1")
+	}
+	if seq := fenceSeqForAttempt(ensured.Annotations, ensured.Spec.AttemptID); seq != 13 {
+		t.Fatalf("fence_seq after subsequent Ensure = %d (ann=%q), want 13", seq, ensured.Annotations[AnnotationFenceSeq])
 	}
 }

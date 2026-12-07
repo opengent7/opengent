@@ -53,6 +53,16 @@ const (
 	OpSyncCapabilities = "sync_capabilities"
 	// OpIssueDrainSession 签发只有 DrainScopes 的短期 T3 会话，供 Runtime Agent 在休眠 / 停止前排空 T3（M3 R6）。
 	OpIssueDrainSession = "issue_drain_session"
+	// OpDrainState 维护跨 runtime-agent 重启保留的 T3 启动轮次与条件排空持有者状态（D-126）。
+	OpDrainState = "drain_state"
+	// OpCapabilityBaseline 返回 og-init 内存中保存的最近一次 T3 启动能力基线（仅含哈希摘要与非敏感字段，供 runtime-agent 单独重启后恢复热同步，D-126）。
+	OpCapabilityBaseline = "capability_baseline"
+
+	// DrainAcquire / DrainRollback / DrainPrepareRelease / DrainCommitRelease 是 OpDrainState 的原子状态机动作。
+	DrainAcquire        = "acquire"
+	DrainRollback       = "rollback"
+	DrainPrepareRelease = "prepare_release"
+	DrainCommitRelease  = "commit_release"
 	// OpStopRuntime 停止 T3 Runtime（容器继续运行），快照打包前使用（M2 S3）。
 	OpStopRuntime = "stop_runtime"
 	// OpPackVolumes 以 agent 身份把 /home/agent 与 /workspace 打包为 tar + zstd，以分帧的流返回（T3 必须已停止）。
@@ -141,6 +151,29 @@ type Request struct {
 	IDE *IDEOptions `json:"ide,omitempty"`
 	// Tail 是 logs 读取的行数（≤ LogTailMax，0 为上限）。
 	Tail int `json:"tail,omitempty"`
+	// RunOpID 是 start_runtime 绑定的平台启动操作 ID，由 og-init 跨 runtime-agent 重启保存（D-126）。
+	RunOpID string `json:"run_op_id,omitempty"`
+	// Drain 是 drain_state 请求的参数（D-126）。
+	Drain *DrainCommand `json:"drain,omitempty"`
+	// CapabilityBaseline 是 start_runtime 附带的非敏感能力热同步基线（仅存 og-init 内存，不落盘，D-126）。
+	CapabilityBaseline json.RawMessage `json:"capability_baseline,omitempty"`
+}
+
+// DrainCommand 是 init.sock 上 OpDrainState 的操作参数（D-126）。
+type DrainCommand struct {
+	Action  string `json:"action"`
+	Holder  string `json:"holder,omitempty"`
+	RunOpID string `json:"run_op_id,omitempty"`
+}
+
+// DrainState 是 OpDrainState 返回的当前容器排空状态（D-126）。
+type DrainState struct {
+	RuntimeRunning bool   `json:"runtime_running"`
+	StillHeld      bool   `json:"still_held,omitempty"`
+	RunOpID        string `json:"run_op_id,omitempty"`
+	// AlreadyHeld 在 DrainAcquire 返回时表示调用方在本次请求前已持有该轮次的排空权；
+	// 复核失败时绝不能用 DrainRollback 撤销先前已持有的门闸（D-126）。
+	AlreadyHeld bool `json:"already_held,omitempty"`
 }
 
 // snapshotFormatRaw 是未压缩 tar 流的快照格式（snapshot.FormatV2）。
@@ -212,6 +245,10 @@ type Response struct {
 	IDE *IDEStatus `json:"ide,omitempty"`
 	// Logs 是 logs 的结果。
 	Logs *LogTail `json:"logs,omitempty"`
+	// Drain 是 drain_state 的结果（D-126）。
+	Drain *DrainState `json:"drain,omitempty"`
+	// CapabilityBaseline 是 capability_baseline 返回的非敏感能力热同步基线（D-126）。
+	CapabilityBaseline json.RawMessage `json:"capability_baseline,omitempty"`
 }
 
 // LogTail 是系统日志缓冲中最近的行（旧的在前）；Truncated 表示更早的行没有返回。
@@ -242,6 +279,8 @@ type Status struct {
 	RestoreProtocol string `json:"restore_protocol,omitempty"`
 	RuntimeRunning  bool   `json:"runtime_running"`
 	Restarts        int    `json:"restarts"`
+	// RunOpID 是当前存活 T3 的排空围栏轮次 ID（新控制面传入的 op_* 或旧控制面启动时由 og-init 生成的 boot:*，D-126）。
+	RunOpID string `json:"run_op_id,omitempty"`
 }
 
 var envKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)

@@ -66,6 +66,80 @@ test.describe("skills, MCP and plugins", () => {
     await expect(page.getByRole("row", { name: /jira/ }).getByText(/未放行/)).toHaveCount(0);
   });
 
+  test("gateway-proxied remote MCP skips egress prompt, runs connectivity test, and shows metadata audit", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    state.secrets.push({
+      id: "sec_linear",
+      scope: "tenant",
+      name: "linear-key",
+      type: "env",
+      env_name: "LINEAR_KEY",
+      file_name: "",
+      description: "",
+      allowed_project_ids: [],
+      last4: "9876",
+      created_by: "usr_1",
+      created_at: "",
+      updated_at: "",
+    });
+    state.mcpProxyRequests.push({
+      id: "mrq_1",
+      project_id: "prj_web",
+      user_id: "usr_1",
+      instance_id: "ins_demo1",
+      mcp_server_id: "mcp_linear",
+      mcp_server_name: "linear",
+      transport: "streamable_http",
+      method: "POST",
+      status: "ok",
+      status_code: 200,
+      latency_ms: 68,
+      bytes_in: 256,
+      bytes_out: 1024,
+      occurred_at: "2026-12-06T08:00:00Z",
+    });
+
+    await page.goto("./t/acme/capabilities?tab=mcp");
+    await page.getByRole("button", { name: "新建 MCP Server" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("名称").fill("linear");
+    await dialog.getByRole("button", { name: "远程" }).click();
+    await dialog.getByLabel("地址").fill("https://mcp.linear.app/mcp");
+    await dialog.getByRole("button", { name: "Gateway 代理（推荐）" }).click();
+    await dialog.getByRole("button", { name: "添加" }).click();
+    await dialog.getByLabel("请求头第 1 行的名称").fill("Authorization");
+    await dialog.getByLabel("请求头第 1 行的来源").click();
+    await page.getByRole("option", { name: "密钥：linear-key" }).click();
+    await dialog.getByLabel("请求头第 1 行的前缀").fill("Bearer ");
+    await dialog.getByRole("button", { name: "保存" }).click();
+
+    // Gateway 代理型不弹出出站域名确认框，列表中展示 Gateway 代理标识。
+    await expect(page.getByText("linear 的远程域名")).toHaveCount(0);
+    const row = page.getByRole("row", { name: /linear/ });
+    await expect(row.getByText("Gateway 代理")).toBeVisible();
+    expect(state.writes.find((w) => w.key === "POST /mcp-proxy/servers")?.body).toMatchObject({
+      remote: {
+        url: "https://mcp.linear.app/mcp",
+        headers: [{ name: "Authorization", secret_id: "sec_linear", prefix: "Bearer " }],
+      },
+    });
+
+    // 触发连通性测试
+    await row.getByLabel("linear 的操作").click();
+    await page.getByRole("menuitem", { name: "测试连通性" }).click();
+    await expect(page.getByText("Gateway 可访问 linear（42 ms）")).toBeVisible();
+
+    // 打开元数据审计抽屉
+    await row.getByLabel("linear 的操作").click();
+    await page.getByRole("menuitem", { name: "代理审计" }).click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText("linear 的代理请求审计")).toBeVisible();
+    await expect(sheet.getByText("ins_demo1")).toBeVisible();
+    await expect(sheet.getByText("68 ms")).toBeVisible();
+  });
+
   test("plugins are reviewed before they are published", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     state.secrets.push({
@@ -133,5 +207,30 @@ test.describe("skills, MCP and plugins", () => {
         mode: "disabled",
         project_id: "prj_web",
       });
+  });
+
+  test("pure tenant auditor reads MCP proxy audit from the tenant audit page", async ({ page }) => {
+    const state = await mockApi(page, { persona: "auditor" });
+    state.mcpProxyRequests.push({
+      id: "mrq_auditor_1",
+      project_id: "prj_web",
+      user_id: "usr_2",
+      instance_id: "ins_auditor_view",
+      mcp_server_id: "mcp_linear",
+      mcp_server_name: "linear",
+      transport: "streamable_http",
+      method: "POST",
+      status: "ok",
+      status_code: 200,
+      latency_ms: 51,
+      bytes_in: 128,
+      bytes_out: 512,
+      occurred_at: "2026-12-06T01:00:00Z",
+    });
+    await page.goto("./t/acme/audit");
+    await page.getByRole("tab", { name: "MCP 代理审计" }).click();
+    await expect(page.getByText("ins_auditor_view")).toBeVisible();
+    await expect(page.getByText("linear", { exact: true })).toBeVisible();
+    await expect(page.getByText("51 ms")).toBeVisible();
   });
 });

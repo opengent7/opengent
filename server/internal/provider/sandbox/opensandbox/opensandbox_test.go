@@ -248,8 +248,11 @@ func TestDriverLifecycle(t *testing.T) {
 	if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance, Rebuild: true}); err != nil {
 		t.Fatalf("delete of a missing sandbox: %v", err)
 	}
-	if err := d.Stop(ctx, tgt, provider.StopRequest{Instance: req.Instance}); err != nil {
-		t.Fatalf("stop of a missing sandbox: %v", err)
+	if err := d.Stop(ctx, tgt, provider.StopRequest{Instance: req.Instance}); !errors.Is(err, ErrSandboxMissing) || !errors.Is(err, provider.ErrStopNotDispatched) {
+		t.Fatalf("restart Stop (AllowAbsent=false) of missing sandbox = %v, want ErrSandboxMissing + ErrStopNotDispatched", err)
+	}
+	if err := d.Stop(ctx, tgt, provider.StopRequest{Instance: req.Instance, AllowAbsent: true}); err != nil {
+		t.Fatalf("stop of a missing sandbox with AllowAbsent=true: %v", err)
 	}
 }
 
@@ -489,6 +492,43 @@ func TestVolumeName(t *testing.T) {
 	}
 }
 
+func TestIsStoppedStates(t *testing.T) {
+	ctx := context.Background()
+	inst := provider.Instance{ID: "ins_01STATE"}
+	for _, tc := range []struct {
+		name        string
+		state       string
+		absent      bool
+		wantStopped bool
+		wantKnown   bool
+	}{
+		{name: "paused", state: "Paused", wantStopped: true, wantKnown: true},
+		{name: "running", state: "Running", wantStopped: false, wantKnown: true},
+		{name: "pending transitional", state: "Pending", wantStopped: false, wantKnown: false},
+		{name: "pausing transitional", state: "Pausing", wantStopped: false, wantKnown: false},
+		{name: "resuming transitional", state: "Resuming", wantStopped: false, wantKnown: false},
+		{name: "failed", state: "Failed", wantStopped: false, wantKnown: false},
+		{name: "absent", absent: true, wantStopped: false, wantKnown: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+			if !tc.absent {
+				f.sandboxes["sb1"] = &fakeSandbox{id: "sb1", instance: inst.ID, state: tc.state}
+			}
+			srv := httptest.NewServer(f)
+			defer srv.Close()
+			d := &Driver{}
+			stopped, known, err := d.IsStopped(ctx, sandbox.Target{Endpoint: srv.URL, APIKey: "key"}, inst)
+			if err != nil {
+				t.Fatalf("IsStopped error: %v", err)
+			}
+			if stopped != tc.wantStopped || known != tc.wantKnown {
+				t.Fatalf("IsStopped(%s) = (stopped=%v, known=%v), want (%v, %v)", tc.name, stopped, known, tc.wantStopped, tc.wantKnown)
+			}
+		})
+	}
+}
+
 // TestNetworkPolicyAllowsInjectedPlatformAddrs：网络策略放行本次注入实例的平台地址（按目标的平台入口选择，D-080）。
 func TestNetworkPolicyAllowsInjectedPlatformAddrs(t *testing.T) {
 	d := &Driver{Allow: []string{"10.0.0.1:8444"}}
@@ -531,5 +571,48 @@ func TestCustomImageUsesImageAuth(t *testing.T) {
 	}
 	if !sandbox.CapabilitiesFor(d, sandbox.Target{}).CustomImage {
 		t.Fatal("opensandbox targets run custom images")
+	}
+}
+
+// TestStopPausingReadOnlyWaitErrorCarriesErrStopNotDispatched 覆盖 v30 P2：
+// 沙箱已处于 Pausing 态时，Stop 发出 0 个 POST，若后续只读 GET 轮询返回 503，
+// 必须携带 provider.ErrStopNotDispatched 且保留底层错误。
+func TestStopPausingReadOnlyWaitErrorCarriesErrStopNotDispatched(t *testing.T) {
+	posts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts++
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/sandboxes") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"items":[{"id":"sb_pausing","metadata":{"opengent.instance":"ins_01ABC"},"status":{"state":"Pausing"}}],"pagination":{"totalPages":1}}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/sandboxes/sb_pausing") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"code":"UNAVAILABLE","message":"backend busy"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	d := &Driver{HTTP: srv.Client(), PollInterval: 2 * time.Millisecond}
+	tgt := sandbox.Target{ID: "tgt_os", Driver: "opensandbox", Endpoint: srv.URL, APIKey: "key"}
+	err := d.Stop(context.Background(), tgt, provider.StopRequest{
+		AttemptID: "op_pausing.1",
+		Instance:  provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1", TargetID: "tgt_os"},
+	})
+	if posts != 0 {
+		t.Fatalf("Pausing stop sent %d POSTs, want 0", posts)
+	}
+	if !errors.Is(err, provider.ErrStopNotDispatched) {
+		t.Fatalf("read-only Pausing wait failure = %v, want ErrStopNotDispatched", err)
+	}
+	var ae *apiError
+	if !errors.As(err, &ae) || ae.Status != http.StatusServiceUnavailable {
+		t.Fatalf("underlying 503 apiError lost: %v", err)
 	}
 }

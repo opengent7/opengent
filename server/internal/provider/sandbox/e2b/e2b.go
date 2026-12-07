@@ -98,19 +98,23 @@ type Driver struct {
 	// 沙箱，控制器在此之前做计划内重启。0 表示没有上限。自托管目标（E2B Embed、CubeSandbox）默认没有上限，不受它影响
 	// （用户待确认第 136 项）；目标的 session_cap 选项覆盖两者（MaxRunFor）。
 	SessionCap time.Duration
+
+	stopGate sandbox.AttemptGate
 }
 
 // OptionSessionCap 是目标的单次运行上限选项（domain.SandboxOptionSessionCap，已按 domain.ParseSandboxSessionCap 校验）。
 const OptionSessionCap = domain.SandboxOptionSessionCap
 
 var (
-	_ sandbox.Driver           = (*Driver)(nil)
-	_ sandbox.RunLimiter       = (*Driver)(nil)
-	_ sandbox.Renewer          = (*Driver)(nil)
-	_ sandbox.TemplatePreparer = (*Driver)(nil)
-	_ sandbox.EgressApplier    = (*Driver)(nil)
-	_ sandbox.SessionLimiter   = (*Driver)(nil)
-	_ sandbox.TemplateRemover  = (*Driver)(nil)
+	_ sandbox.Driver             = (*Driver)(nil)
+	_ sandbox.RunLimiter         = (*Driver)(nil)
+	_ sandbox.Renewer            = (*Driver)(nil)
+	_ sandbox.TemplatePreparer   = (*Driver)(nil)
+	_ sandbox.EgressApplier      = (*Driver)(nil)
+	_ sandbox.SessionLimiter     = (*Driver)(nil)
+	_ sandbox.TemplateRemover    = (*Driver)(nil)
+	_ sandbox.StopStateInspector = (*Driver)(nil)
+	_ sandbox.RunInspector       = (*Driver)(nil)
 )
 
 // PlatformEgressEnabled 实现 sandbox.EgressApplier：按部署开关。
@@ -348,7 +352,15 @@ func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) 
 	return &items[0], nil
 }
 
-// Ensure 实现 sandbox.Driver：已有沙箱时恢复（暂停中）或保持，没有时由模板创建；随后确保 og-init 在运行。
+// ErrSandboxMissing 表示实例应当已有沙箱但列表未查到（例如暂停过渡期暂不可见或被外部删除）：
+// 数据只在沙箱内，非 AllowCreateData 路径绝不新建空沙箱冒充原实例或制造双沙箱（D-126）。
+var ErrSandboxMissing = errors.New("e2b: the instance's sandbox does not exist and creating an empty replacement is not allowed")
+
+// ErrPauseSupersededRun 表示 POST /pause 发出后观测到沙箱以更新的 startedAt 进入 paused：
+// 绝不使用 ErrStaleStop 或 ErrStopNotDispatched，保留已派发语义交由控制面按停机对账处理（D-126）。
+var ErrPauseSupersededRun = errors.New("e2b: pause observed on a newer sandbox run generation")
+
+// Ensure 实现 sandbox.Driver：已有沙箱时恢复（暂停中）或保持，没有时仅在 AllowCreateData 为真时由模板创建；随后确保 og-init 在运行。
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {
@@ -376,6 +388,9 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 			eg, _ = d.platformEgress(ctx, addrs)
 		}
 	} else {
+		if !r.AllowCreateData {
+			return fmt.Errorf("%w (%s)", ErrSandboxMissing, r.Instance.ID)
+		}
 		if eg, err = d.platformEgress(ctx, addrs); err != nil {
 			return err
 		}
@@ -471,24 +486,129 @@ func (d *Driver) createRequest(tpl string, r provider.EnsureRequest, allow []str
 	}
 }
 
-// Stop 实现 sandbox.Driver：暂停沙箱（进程、内存与文件系统保留）。没有沙箱或已暂停时视为已停止。
+// Stop 实现 sandbox.Driver：暂停沙箱（进程、内存与文件系统保留）。
+//  1. 非空 AttemptID 经 stopGate 在执行边界抑制重复下发，防止同一 AttemptID 的迟到重复调用暂停随后已恢复的沙箱；
+//  2. 首次列表为空时按 missingPolls 持续复查：若沙箱重新出现则暂停并等待 paused；连续复查仍不存在时，
+//     仅当 r.AllowAbsent 为真（停止/休眠/撤回）才按已停止返回 nil，重启与默认调用返回 ErrSandboxMissing，绝不产出虚假停止成功；
+//  3. 仅在尚未发送 /pause 或平台以确定性 4xx 拒绝受理时标记 ErrStopNotDispatched；
+//     已发 /pause 后在 waitState 遇到的轮询/网络错误保持不确定错误语义（D-126）。
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
-	s, err := d.find(ctx, t, r.Instance.ID)
-	if err != nil || s == nil || s.State == "paused" {
-		return err
+	key := ""
+	if r.AttemptID != "" {
+		key = t.ID + "\x00" + r.Instance.ID + "\x00" + r.AttemptID
 	}
+	return d.stopGate.Do(ctx, key, func() error {
+		return d.stopOnce(ctx, t, r)
+	})
+}
+
+func sandboxRunID(s *listed) string {
+	if s == nil || s.SandboxID == "" || s.StartedAt.IsZero() {
+		return ""
+	}
+	return s.SandboxID + "@" + s.StartedAt.UTC().Format(time.RFC3339Nano)
+}
+
+func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	s, err := d.find(ctx, t, r.Instance.ID)
+	if err != nil {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+	}
+	if s == nil {
+		for range missingPolls {
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("%w: e2b: confirm sandbox %s absent before stop: %w", provider.ErrStopNotDispatched, r.Instance.ID, ctx.Err())
+			case <-time.After(d.interval()):
+			}
+			s, err = d.find(ctx, t, r.Instance.ID)
+			if err != nil {
+				return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+			}
+			if s != nil {
+				break
+			}
+		}
+		if s == nil {
+			if r.AllowAbsent {
+				return nil
+			}
+			return fmt.Errorf("%w: %w (%s)", provider.ErrStopNotDispatched, ErrSandboxMissing, r.Instance.ID)
+		}
+	}
+	if s.State == "paused" {
+		return nil
+	}
+	if r.ExpectedRunID != "" {
+		cur := sandboxRunID(s)
+		if cur == "" {
+			// 无法读取当前运行标识（例如列表响应缺少 startedAt）：拒绝在无法核验代次时发送 /pause，并标记未派发（D-126）。
+			return fmt.Errorf("%w: e2b sandbox %s has no startedAt to verify expected run %s", provider.ErrStopNotDispatched, r.Instance.ID, r.ExpectedRunID)
+		}
+		if cur != r.ExpectedRunID {
+			return fmt.Errorf("%w: e2b sandbox %s moved to run %s (expected %s)", provider.ErrStaleStop, r.Instance.ID, cur, r.ExpectedRunID)
+		}
+	}
+	if r.AllowStop != nil {
+		allow, ferr := r.AllowStop(ctx)
+		if ferr != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ferr)
+		}
+		if !allow {
+			return provider.ErrStaleStop
+		}
+	}
+	targetStartedAt := s.StartedAt
 	err = d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/pause", nil, nil)
 	// Perplexity SPACE 有时在暂停（suspend）已经提交、旧 Pod 还在回收时返回 503（M7-2 实测"sandbox changed before
 	// suspended pod retirement"），暂停随后完成：与 409 一样等待进入 paused（由调用方 ctx 限时）；这期间沙箱可能短暂
 	// 不在"运行中 / 已暂停"的列表中，最多容忍 missingPolls 次查询。
 	if err != nil && !conflict(err) && !unavailable(err) {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+		}
 		return err
 	}
 	missing := 0
 	if unavailable(err) {
 		missing = missingPolls
 	}
-	return d.waitState(ctx, t, r.Instance.ID, "paused", missing)
+	return d.waitStateSince(ctx, t, r.Instance.ID, "paused", missing, targetStartedAt)
+}
+
+// CurrentRunID 实现 sandbox.RunInspector：返回运行中沙箱的 sandboxID@startedAt 作为运行轮次标识（D-126）。
+func (d *Driver) CurrentRunID(ctx context.Context, t sandbox.Target, inst provider.Instance) (runID string, ok bool, err error) {
+	s, err := d.find(ctx, t, inst.ID)
+	if err != nil {
+		return "", false, err
+	}
+	if s == nil || s.State != "running" {
+		return "", false, nil
+	}
+	id := sandboxRunID(s)
+	return id, id != "", nil
+}
+
+// IsStopped 实现 sandbox.StopStateInspector：只读确认原沙箱是否明确进入 paused 终态（D-126）。
+// 暂停过渡期沙箱可能短暂移出 running,paused 列表（s == nil），此时必须返回 known=false 而非已停止，
+// 防止控制面提前确认 Stop 并在随后 Ensure 时为同一实例重复创建第二个沙箱。
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
+	s, err := d.find(ctx, t, inst.ID)
+	if err != nil {
+		return false, false, err
+	}
+	if s == nil {
+		return false, false, nil
+	}
+	switch s.State {
+	case "paused":
+		return true, true, nil
+	case "running":
+		return false, true, nil
+	default:
+		return false, false, nil
+	}
 }
 
 // waitState 轮询实例的沙箱直到进入 want。
@@ -496,6 +616,10 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 const missingPolls = 30
 
 func (d *Driver) waitState(ctx context.Context, t sandbox.Target, instanceID, want string, missing int) error {
+	return d.waitStateSince(ctx, t, instanceID, want, missing, time.Time{})
+}
+
+func (d *Driver) waitStateSince(ctx context.Context, t sandbox.Target, instanceID, want string, missing int, stopStartedAt time.Time) error {
 	for {
 		s, err := d.find(ctx, t, instanceID)
 		if err != nil {
@@ -506,6 +630,11 @@ func (d *Driver) waitState(ctx context.Context, t sandbox.Target, instanceID, wa
 		}
 		if s == nil {
 			missing--
+		} else if want == "paused" && !stopStartedAt.IsZero() && s.StartedAt.After(stopStartedAt) {
+			// 沙箱 startedAt 已晚于本次目标轮次（无论处于 running 还是 paused）：绝不返回 nil 伪报停机成功
+			// （若控制面仍在 await_stop 会把运行中沙箱误标为 stopped/hibernated；若控制面已离开 await_stop 则安全忽略本错误），
+			// 返回独立错误 ErrPauseSupersededRun（绝非 ErrStaleStop / ErrStopNotDispatched）保留已派发语义（D-126）。
+			return fmt.Errorf("%w (%s: state=%s run=%s)", ErrPauseSupersededRun, instanceID, s.State, sandboxRunID(s))
 		} else if s.State == want {
 			return nil
 		}

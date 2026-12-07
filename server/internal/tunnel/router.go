@@ -75,19 +75,19 @@ func (r *Router) OpenStream(ctx context.Context, nodeID, instanceID string, port
 // 调用方按节点离线处理并重试。
 func (r *Router) peer(ctx context.Context, nodeID string) (NodeControl, error) {
 	if r.Peers == nil {
-		return nil, ErrNodeOffline
+		return nil, fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	}
 	owner, ok, err := r.Hub.Owner(ctx, nodeID)
 	if err != nil {
 		r.Logger.WarnContext(ctx, "look up tunnel owner", "node_id", nodeID, "error", err)
-		return nil, fmt.Errorf("%w: %w", ErrNodeOffline, err)
+		return nil, fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrNodeOffline, err)
 	}
 	if !ok || owner == r.Self {
-		return nil, ErrNodeOffline
+		return nil, fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	}
 	p, err := r.Peers(owner)
 	if err != nil {
-		return nil, fmt.Errorf("%w: peer %s: %w", ErrNodeOffline, owner, err)
+		return nil, fmt.Errorf("%w: %w: peer %s: %w", ErrExplicitRejection, ErrNodeOffline, owner, err)
 	}
 	return p, nil
 }

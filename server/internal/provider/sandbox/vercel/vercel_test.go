@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strings"
@@ -671,4 +672,190 @@ func TestStrictPlanCheck(t *testing.T) {
 	x.f.Plan = "pro"
 	res = x.d.Check(ctx, x.target)
 	assert.True(t, sandbox.StrictCheck(x.d, sandbox.Settings{StrictAccountChecks: true}, res).OK(), "a known plan passes strict checks")
+}
+
+// TestStopPinsSessionAndRespectsAllowAbsent 覆盖 v29 P1-5 与 P1-6：
+//  1. 首次定位后固定要停止的 session ID，若轮询期间原会话已停且 Ensure 启动了新会话，绝不向新会话发送第二次 /stop；
+//  2. AllowAbsent=false 遇到 404 时返回 ErrSandboxMissing + ErrStopNotDispatched（绝不误报 nil）；AllowAbsent=true 才返回 nil；
+//  3. ExpectedRunID 与当前会话不一致时拒绝停止并返回 ErrStaleStop。
+func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		status         = "running"
+		currentSession = "sess_1"
+		missing        = false
+		stoppedSess    []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v2/sandboxes/"):
+			if missing {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"code":"not_found","message":"sandbox not found"}}`)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sandbox": map[string]any{
+					"name":             "og-01ABC",
+					"status":           status,
+					"currentSessionId": currentSession,
+				},
+			})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v2/sandboxes/sessions/") && strings.HasSuffix(r.URL.Path, "/stop"):
+			sess := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v2/sandboxes/sessions/"), "/stop")
+			stoppedSess = append(stoppedSess, sess)
+			// 模拟 sess_1 停机后控制面通过 IsStopped 确认并立刻 Ensure 启动了新会话 sess_2。
+			status = "running"
+			currentSession = "sess_2"
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	d := &Driver{HTTP: srv.Client(), PollInterval: 2 * time.Millisecond}
+	tgt := sandbox.Target{
+		ID: "tgt_v", Driver: "vercel", Endpoint: srv.URL, APIKey: "tok",
+		Options: map[string]string{OptionTeamID: "team_1", OptionProjectID: "prj_1"},
+	}
+	inst := provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1", TargetID: "tgt_v"}
+
+	// 1) 单次 Stop 在 sess_1 停机并切到 sess_2（running）后绝不对 sess_2 发第二次 /stop，且绝不返回 nil 把运行中沙箱误标为 stopped，
+	//    必须返回 ErrStopSupersededSession（非 ErrStaleStop / ErrStopNotDispatched）。
+	err := d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_pin.1", Instance: inst})
+	require.ErrorIs(t, err, ErrStopSupersededSession, "running newer session after stop dispatch must return ErrStopSupersededSession")
+	require.False(t, errors.Is(err, provider.ErrStaleStop))
+	require.False(t, errors.Is(err, provider.ErrStopNotDispatched))
+	mu.Lock()
+	assert.Equal(t, []string{"sess_1"}, stoppedSess, "Stop must never stop a replacement session")
+	assert.Equal(t, "sess_2", currentSession)
+	assert.Equal(t, "running", status)
+	mu.Unlock()
+
+	// 2) 携带旧会话 ExpectedRunID=sess_1 的迟到 Stop 必须被拒绝，且仍不向 sess_2 发 /stop。
+	err = d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_stale.1", Instance: inst, ExpectedRunID: "sess_1"})
+	require.ErrorIs(t, err, provider.ErrStaleStop)
+	mu.Lock()
+	assert.Equal(t, []string{"sess_1"}, stoppedSess)
+	mu.Unlock()
+
+	// 2b) 线程 2 B2：POST /sessions/sess_old/stop 返回 404/410（原会话已被 sess_new 替代）时绝不能标记 stopDispatched=true，
+	//     下一次 GET 看到 sess_new running 时必须按未派发返回 ErrStaleStop（绝不返回 nil）。
+	var (
+		mu404   sync.Mutex
+		cur404  = "sess_old"
+		stop404 []string
+	)
+	srv404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu404.Lock()
+		defer mu404.Unlock()
+		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/v2/sandboxes/"):
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sandbox": map[string]any{"name": "og-01ABC", "status": "running", "currentSessionId": cur404},
+			})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
+			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+			sid := parts[len(parts)-2]
+			stop404 = append(stop404, sid)
+			cur404 = "sess_new"
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv404.Close()
+	d404 := &Driver{HTTP: srv404.Client(), PollInterval: 2 * time.Millisecond}
+	tgt404 := sandbox.Target{
+		ID: "tgt_v404", Driver: "vercel", Endpoint: srv404.URL, APIKey: "tok",
+		Options: map[string]string{OptionTeamID: "team_1", OptionProjectID: "prj_1"},
+	}
+	err = d404.Stop(context.Background(), tgt404, provider.StopRequest{AttemptID: "op_404.1", Instance: inst, ExpectedRunID: "sess_old"})
+	require.ErrorIs(t, err, provider.ErrStaleStop, "404 on /stop followed by newer running session must return ErrStaleStop")
+	mu404.Lock()
+	assert.Equal(t, []string{"sess_old"}, stop404)
+	mu404.Unlock()
+
+	// 2c) 第二轮 T2-P1-4 & T2-P2-5：
+	//     a) POST /stop 返回 422 sandbox_snapshotting 时绝不能将 stopDispatched 设为 true：若随后切到新会话须返回 ErrStaleStop，若上下文取消须返回 ErrStopNotDispatched；
+	//     b) POST /stop 持续返回 404 时按 PollInterval 退避，绝不零延迟空转打爆 Vercel API 限流。
+	var (
+		muBusy   sync.Mutex
+		busyMode = "switch"
+		curBusy  = "sess_snap"
+		hits404  int
+	)
+	srvBusy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		muBusy.Lock()
+		defer muBusy.Unlock()
+		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/v2/sandboxes/"):
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sandbox": map[string]any{"name": "og-01ABC", "status": "running", "currentSessionId": curBusy},
+			})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
+			switch busyMode {
+			case "switch":
+				curBusy = "sess_replaced"
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"error":{"code":"sandbox_snapshotting","message":"snapshot in progress"}}`))
+			case "cancel":
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"error":{"code":"sandbox_snapshotting","message":"snapshot in progress"}}`))
+			case "spin404":
+				hits404++
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":{"code":"not_found"}}`))
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srvBusy.Close()
+	dBusy := &Driver{HTTP: srvBusy.Client(), PollInterval: 25 * time.Millisecond}
+	tgtBusy := sandbox.Target{
+		ID: "tgt_vbusy", Driver: "vercel", Endpoint: srvBusy.URL, APIKey: "tok",
+		Options: map[string]string{OptionTeamID: "team_1", OptionProjectID: "prj_1"},
+	}
+	err = dBusy.Stop(context.Background(), tgtBusy, provider.StopRequest{AttemptID: "op_busy_switch.1", Instance: inst, ExpectedRunID: "sess_snap"})
+	require.ErrorIs(t, err, provider.ErrStaleStop, "422 sandbox_snapshotting must not set stopDispatched=true before newer session")
+
+	muBusy.Lock()
+	busyMode = "cancel"
+	curBusy = "sess_snap"
+	muBusy.Unlock()
+	cctx, ccancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	err = dBusy.Stop(cctx, tgtBusy, provider.StopRequest{AttemptID: "op_busy_cancel.1", Instance: inst, ExpectedRunID: "sess_snap"})
+	ccancel()
+	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "422 sandbox_snapshotting followed by timeout must report ErrStopNotDispatched")
+
+	muBusy.Lock()
+	busyMode = "spin404"
+	curBusy = "sess_snap"
+	hits404 = 0
+	muBusy.Unlock()
+	sctx, scancel := context.WithTimeout(context.Background(), 70*time.Millisecond)
+	err = dBusy.Stop(sctx, tgtBusy, provider.StopRequest{AttemptID: "op_spin404.1", Instance: inst, ExpectedRunID: "sess_snap"})
+	scancel()
+	require.ErrorIs(t, err, provider.ErrStopNotDispatched)
+	muBusy.Lock()
+	gotHits := hits404
+	muBusy.Unlock()
+	assert.LessOrEqual(t, gotHits, 5, "404 on /stop must sleep PollInterval instead of zero-delay spin-looping (got %d hits in 70ms)", gotHits)
+
+	// 3) 404 缺失在 AllowAbsent=false 时绝不返回 nil，且携带 ErrStopNotDispatched；AllowAbsent=true 返回 nil。
+	mu.Lock()
+	missing = true
+	mu.Unlock()
+	err = d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_missing.1", Instance: inst})
+	require.ErrorIs(t, err, ErrSandboxMissing)
+	require.ErrorIs(t, err, provider.ErrStopNotDispatched)
+	require.NoError(t, d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_missing_ok.1", Instance: inst, AllowAbsent: true}))
 }

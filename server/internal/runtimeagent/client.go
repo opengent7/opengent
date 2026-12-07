@@ -10,7 +10,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
@@ -24,6 +26,12 @@ const ForwardPort = 7443
 
 // ErrStaleConfiguration 表示实例已接受更新的能力计划，调用方必须重建完整配置后重试。
 var ErrStaleConfiguration = errors.New("stale runtime configuration")
+
+// ErrStaleCapabilities 表示实例已应用更新序号的能力同步计划，本次过期热同步被 og-init 忽略（不得据此覆写重启标记）。
+var ErrStaleCapabilities = errors.New("stale runtime capabilities")
+
+// ErrStaleRunOp 表示实例已进入新的启动轮次，Runtime 拒绝了携带旧 run_op_id 的排空请求（D-126）。
+var ErrStaleRunOp = errors.New("stale runtime run operation")
 
 // Client 是平台访问实例内 Runtime Agent 控制 API 的客户端（D-020）。连接经节点隧道到达实例，
 // 因此 Dial 由调用方提供；Runtime Agent 使用自签名服务端证书，身份由隧道路径保证，客户端以平台组件证书认证。
@@ -116,6 +124,12 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 		}
 		if path == "/v1/config" && resp.StatusCode == http.StatusConflict {
 			return fmt.Errorf("%w: %s", ErrStaleConfiguration, bytes.TrimSpace(msg))
+		}
+		if path == "/v1/capabilities" && resp.StatusCode == http.StatusConflict && bytes.Contains(msg, []byte("stale")) {
+			return fmt.Errorf("%w: %s", ErrStaleCapabilities, bytes.TrimSpace(msg))
+		}
+		if strings.HasPrefix(path, "/v1/drain") && resp.StatusCode == http.StatusConflict {
+			return fmt.Errorf("%w: %s", ErrStaleRunOp, bytes.TrimSpace(msg))
 		}
 		return &StatusError{Method: method, Path: path, Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg))}
 	}
@@ -216,9 +230,40 @@ func (c *Client) Activity(ctx context.Context) (Activity, error) {
 // Drain 让实例内的 T3 进入排空（拒绝新的 run）并等待在途副作用提交（M3 R6）。返回 settled=false 表示等待超时，
 // T3 仍保持排空；调用方照常停止实例。
 func (c *Client) Drain(ctx context.Context) (DrainResult, error) {
+	return c.DrainFor(ctx, "", "")
+}
+
+// DrainFor 以指定持有者与启动轮次标识让实例内 T3 进入排空；runOpID 非空时 Runtime 原子校验当前启动轮次，
+// 不匹配则返回 ErrStaleRunOp；holder 非空时仅在所有持有者释放且无无条件排空时才解除排空（D-126）。
+func (c *Client) DrainFor(ctx context.Context, holder, runOpID string) (DrainResult, error) {
+	path := drainQueryPath(holder, runOpID)
 	var out DrainResult
-	err := c.do(ctx, http.MethodPost, "/v1/drain", nil, &out, http.StatusOK)
+	err := c.do(ctx, http.MethodPost, path, nil, &out, http.StatusOK)
 	return out, err
+}
+
+// Undrain 解除实例内 T3 的排空状态，恢复接受新的 run。
+func (c *Client) Undrain(ctx context.Context) error {
+	return c.UndrainFor(ctx, "", "")
+}
+
+// UndrainFor 释放指定持有者与启动轮次的排空门闸；若启动轮次已变化或仍有其他持有者 / 无条件停止排空，保持 T3 状态（D-126）。
+func (c *Client) UndrainFor(ctx context.Context, holder, runOpID string) error {
+	return c.do(ctx, http.MethodDelete, drainQueryPath(holder, runOpID), nil, nil, http.StatusNoContent)
+}
+
+func drainQueryPath(holder, runOpID string) string {
+	q := url.Values{}
+	if holder != "" {
+		q.Set("holder", holder)
+	}
+	if runOpID != "" {
+		q.Set("run_op_id", runOpID)
+	}
+	if encoded := q.Encode(); encoded != "" {
+		return "/v1/drain?" + encoded
+	}
+	return "/v1/drain"
 }
 
 // ErrNoJob 表示 Runtime Agent 没有该类任务的记录（例如容器重启后内存中的任务状态丢失）。

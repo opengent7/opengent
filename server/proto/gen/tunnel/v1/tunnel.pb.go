@@ -417,9 +417,12 @@ type NodeInfo struct {
 	Cluster *ClusterInfo `protobuf:"bytes,11,opt,name=cluster,proto3" json:"cluster,omitempty"`
 	// 不由 OpenGent 管理的负载占用的资源，控制面调度时从容量中扣除。Docker 节点为非 OpenGent 容器的资源上限之和
 	// （未设上限的容器无法估算，不计入）；K8s / K3s 为各就绪节点上实例 Pod 以外的 Pod 的资源请求之和。旧版不发送。
-	External      *Resources `protobuf:"bytes,12,opt,name=external,proto3" json:"external,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	External *Resources `protobuf:"bytes,12,opt,name=external,proto3" json:"external,omitempty"`
+	// 节点支持持久化停止确认回执（重连重放 OperationResult、[stopped_attempt=<op>.<n>] 对账标签与跨操作 Stop 围栏，D-126）。
+	// 旧版 Node Agent / Operator 不发送该字段（默认 false），控制面不向旧节点调度自动能力清理重启而保留重启提示。
+	DurableStopAck bool `protobuf:"varint,13,opt,name=durable_stop_ack,json=durableStopAck,proto3" json:"durable_stop_ack,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *NodeInfo) Reset() {
@@ -534,6 +537,13 @@ func (x *NodeInfo) GetExternal() *Resources {
 		return x.External
 	}
 	return nil
+}
+
+func (x *NodeInfo) GetDurableStopAck() bool {
+	if x != nil {
+		return x.DurableStopAck
+	}
+	return false
 }
 
 // ClusterInfo 是 Operator 上报的集群版本、节点、StorageClass 与 RuntimeClass（需求文档 §8.3、§8.7）。
@@ -3227,8 +3237,10 @@ type EnsureInstance struct {
 	// 为 true 时镜像结构不合规（SSH 节点上制品挂载点越出镜像 rootfs）让 Ensure 失败（平台设置 fail_on_noncompliant_image，
 	// 第 262 项）；默认跳过该制品，实例使用镜像中的 CLI。
 	AgentPackageStrictImage bool `protobuf:"varint,14,opt,name=agent_package_strict_image,json=agentPackageStrictImage,proto3" json:"agent_package_strict_image,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）：用于跨副本同毫秒精确排序 Ensure/Stop/Delete，0 表示旧控制面未发送。
+	FenceSeq      uint64 `protobuf:"varint,15,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EnsureInstance) Reset() {
@@ -3357,6 +3369,13 @@ func (x *EnsureInstance) GetAgentPackageStrictImage() bool {
 		return x.AgentPackageStrictImage
 	}
 	return false
+}
+
+func (x *EnsureInstance) GetFenceSeq() uint64 {
+	if x != nil {
+		return x.FenceSeq
+	}
+	return 0
 }
 
 // AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。
@@ -3566,7 +3585,15 @@ type StopInstance struct {
 	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
 	InstanceId  string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
 	// 优雅停止的等待秒数，超时后强制停止；0 表示节点默认（30 秒）。
-	GraceSeconds  int32 `protobuf:"varint,3,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`
+	GraceSeconds int32 `protobuf:"varint,3,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`
+	// 期望停止的实例运行轮次操作 ID（即启动当前运行容器的 Ensure 操作 ID，D-126）；
+	// 非空且节点侧最近一次已执行的 Ensure 操作 ID 与其不一致时，节点拒绝执行旧 Stop 并返回 STALE_STOP。
+	ExpectedRunOpId string `protobuf:"bytes,4,opt,name=expected_run_op_id,json=expectedRunOpId,proto3" json:"expected_run_op_id,omitempty"`
+	// 为真时，Gateway / Hub 在向当前在线会话投递 Stop 前必须校验该会话声明 durable_stop_ack=true；
+	// 若目标会话未声明（例如滚动降级到旧版 Node Agent），Gateway 必须在投递前明确拒绝（FailedPrecondition），绝不发往旧节点（D-126）。
+	RequireDurableStopAck bool `protobuf:"varint,5,opt,name=require_durable_stop_ack,json=requireDurableStopAck,proto3" json:"require_durable_stop_ack,omitempty"`
+	// 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+	FenceSeq      uint64 `protobuf:"varint,6,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3622,11 +3649,34 @@ func (x *StopInstance) GetGraceSeconds() int32 {
 	return 0
 }
 
+func (x *StopInstance) GetExpectedRunOpId() string {
+	if x != nil {
+		return x.ExpectedRunOpId
+	}
+	return ""
+}
+
+func (x *StopInstance) GetRequireDurableStopAck() bool {
+	if x != nil {
+		return x.RequireDurableStopAck
+	}
+	return false
+}
+
+func (x *StopInstance) GetFenceSeq() uint64 {
+	if x != nil {
+		return x.FenceSeq
+	}
+	return 0
+}
+
 type DeleteInstance struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
-	InstanceId    string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
-	KeepVolume    bool                   `protobuf:"varint,3,opt,name=keep_volume,json=keepVolume,proto3" json:"keep_volume,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	InstanceId  string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	KeepVolume  bool                   `protobuf:"varint,3,opt,name=keep_volume,json=keepVolume,proto3" json:"keep_volume,omitempty"`
+	// 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+	FenceSeq      uint64 `protobuf:"varint,4,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3680,6 +3730,13 @@ func (x *DeleteInstance) GetKeepVolume() bool {
 		return x.KeepVolume
 	}
 	return false
+}
+
+func (x *DeleteInstance) GetFenceSeq() uint64 {
+	if x != nil {
+		return x.FenceSeq
+	}
+	return 0
 }
 
 // OpenStream 让节点打开到实例端口的数据流，并以 OpenData 回连。
@@ -3938,7 +3995,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\tDialFrame\x12/\n" +
 	"\x06target\x18\x01 \x01(\v2\x15.tunnel.v1.DialTargetH\x00R\x06target\x12,\n" +
 	"\x05frame\x18\x02 \x01(\v2\x14.tunnel.v1.DataFrameH\x00R\x05frameB\t\n" +
-	"\apayload\"\xa2\x03\n" +
+	"\apayload\"\xcc\x03\n" +
 	"\bNodeInfo\x12\x1a\n" +
 	"\bhostname\x18\x01 \x01(\tR\bhostname\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12\x0e\n" +
@@ -3953,7 +4010,8 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\bcapacity\x18\n" +
 	" \x01(\v2\x14.tunnel.v1.ResourcesR\bcapacity\x120\n" +
 	"\acluster\x18\v \x01(\v2\x16.tunnel.v1.ClusterInfoR\acluster\x120\n" +
-	"\bexternal\x18\f \x01(\v2\x14.tunnel.v1.ResourcesR\bexternal\"\xd9\x01\n" +
+	"\bexternal\x18\f \x01(\v2\x14.tunnel.v1.ResourcesR\bexternal\x12(\n" +
+	"\x10durable_stop_ack\x18\r \x01(\bR\x0edurableStopAck\"\xd9\x01\n" +
 	"\vClusterInfo\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12,\n" +
 	"\x05nodes\x18\x02 \x03(\v2\x16.tunnel.v1.ClusterNodeR\x05nodes\x12@\n" +
@@ -4172,7 +4230,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\bplatform\x18\x06 \x01(\bR\bplatform\"a\n" +
 	"\bHelloAck\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12<\n" +
-	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xa5\x05\n" +
+	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xc2\x05\n" +
 	"\x0eEnsureInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -4190,7 +4248,8 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x0eagent_packages\x18\v \x03(\v2\x17.tunnel.v1.AgentPackageR\ragentPackages\x12,\n" +
 	"\x12agent_package_wait\x18\f \x01(\tR\x10agentPackageWait\x12;\n" +
 	"\x1aagent_package_wait_seconds\x18\r \x01(\x05R\x17agentPackageWaitSeconds\x12;\n" +
-	"\x1aagent_package_strict_image\x18\x0e \x01(\bR\x17agentPackageStrictImage\x1a6\n" +
+	"\x1aagent_package_strict_image\x18\x0e \x01(\bR\x17agentPackageStrictImage\x12\x1b\n" +
+	"\tfence_seq\x18\x0f \x01(\x04R\bfenceSeq\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"q\n" +
@@ -4208,18 +4267,22 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x1a\n" +
 	"\busername\x18\x03 \x01(\tR\busername\x12\x1a\n" +
-	"\bpassword\x18\x04 \x01(\tR\bpassword\"w\n" +
+	"\bpassword\x18\x04 \x01(\tR\bpassword\"\xfa\x01\n" +
 	"\fStopInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12#\n" +
-	"\rgrace_seconds\x18\x03 \x01(\x05R\fgraceSeconds\"u\n" +
+	"\rgrace_seconds\x18\x03 \x01(\x05R\fgraceSeconds\x12+\n" +
+	"\x12expected_run_op_id\x18\x04 \x01(\tR\x0fexpectedRunOpId\x127\n" +
+	"\x18require_durable_stop_ack\x18\x05 \x01(\bR\x15requireDurableStopAck\x12\x1b\n" +
+	"\tfence_seq\x18\x06 \x01(\x04R\bfenceSeq\"\x92\x01\n" +
 	"\x0eDeleteInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12\x1f\n" +
 	"\vkeep_volume\x18\x03 \x01(\bR\n" +
-	"keepVolume\"^\n" +
+	"keepVolume\x12\x1b\n" +
+	"\tfence_seq\x18\x04 \x01(\x04R\bfenceSeq\"^\n" +
 	"\n" +
 	"OpenStream\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\tR\bstreamId\x12\x1f\n" +
@@ -4243,9 +4306,10 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\aConnect\x12\x17.tunnel.v1.AgentMessage\x1a\x19.tunnel.v1.ControlMessage(\x010\x01\x12:\n" +
 	"\bOpenData\x12\x14.tunnel.v1.DataFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x01\x12[\n" +
 	"\x10RenewCertificate\x12\".tunnel.v1.RenewCertificateRequest\x1a#.tunnel.v1.RenewCertificateResponse\x128\n" +
-	"\x06Egress\x12\x14.tunnel.v1.DataFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x012\x9a\x01\n" +
+	"\x06Egress\x12\x14.tunnel.v1.DataFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x012\xea\x01\n" +
 	"\x12NodeControlService\x12L\n" +
-	"\vSendControl\x12\x1d.tunnel.v1.SendControlRequest\x1a\x1e.tunnel.v1.SendControlResponse\x126\n" +
+	"\vSendControl\x12\x1d.tunnel.v1.SendControlRequest\x1a\x1e.tunnel.v1.SendControlResponse\x12N\n" +
+	"\rSendControlV2\x12\x1d.tunnel.v1.SendControlRequest\x1a\x1e.tunnel.v1.SendControlResponse\x126\n" +
 	"\x04Dial\x12\x14.tunnel.v1.DialFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x01BCZAgithub.com/opengent7/opengent/server/proto/gen/tunnel/v1;tunnelv1b\x06proto3"
 
 var (
@@ -4382,16 +4446,18 @@ var file_tunnel_v1_tunnel_proto_depIdxs = []int32{
 	47, // 62: tunnel.v1.TunnelService.RenewCertificate:input_type -> tunnel.v1.RenewCertificateRequest
 	46, // 63: tunnel.v1.TunnelService.Egress:input_type -> tunnel.v1.DataFrame
 	2,  // 64: tunnel.v1.NodeControlService.SendControl:input_type -> tunnel.v1.SendControlRequest
-	5,  // 65: tunnel.v1.NodeControlService.Dial:input_type -> tunnel.v1.DialFrame
-	1,  // 66: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
-	28, // 67: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
-	46, // 68: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
-	48, // 69: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
-	46, // 70: tunnel.v1.TunnelService.Egress:output_type -> tunnel.v1.DataFrame
-	3,  // 71: tunnel.v1.NodeControlService.SendControl:output_type -> tunnel.v1.SendControlResponse
-	46, // 72: tunnel.v1.NodeControlService.Dial:output_type -> tunnel.v1.DataFrame
-	66, // [66:73] is the sub-list for method output_type
-	59, // [59:66] is the sub-list for method input_type
+	2,  // 65: tunnel.v1.NodeControlService.SendControlV2:input_type -> tunnel.v1.SendControlRequest
+	5,  // 66: tunnel.v1.NodeControlService.Dial:input_type -> tunnel.v1.DialFrame
+	1,  // 67: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
+	28, // 68: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
+	46, // 69: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
+	48, // 70: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
+	46, // 71: tunnel.v1.TunnelService.Egress:output_type -> tunnel.v1.DataFrame
+	3,  // 72: tunnel.v1.NodeControlService.SendControl:output_type -> tunnel.v1.SendControlResponse
+	3,  // 73: tunnel.v1.NodeControlService.SendControlV2:output_type -> tunnel.v1.SendControlResponse
+	46, // 74: tunnel.v1.NodeControlService.Dial:output_type -> tunnel.v1.DataFrame
+	67, // [67:75] is the sub-list for method output_type
+	59, // [59:67] is the sub-list for method input_type
 	59, // [59:59] is the sub-list for extension type_name
 	59, // [59:59] is the sub-list for extension extendee
 	0,  // [0:59] is the sub-list for field type_name

@@ -6011,6 +6011,33 @@ export interface paths {
     patch: operations["updateMcpServer"];
     trace?: never;
   };
+  "/mcp-servers/{mcp_server}/config": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 按配置版本乐观锁修改 MCP Server 配置
+     * @description 与 `updateMcpServer` 同权限，要求必填 `expected_config_version` 并在事务行锁内原子校验当前 `config_version`（版本不匹配返回 `409 CONFLICT`）。
+     *     作为新增专用端点，滚动升级期间旧版控制面直接返回 `404` 而不会静默丢弃版本前置条件，杜绝旧编辑窗口覆盖并发配置变更或还原已移除认证头（D-126）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     */
+    patch: operations["updateMcpServerConfig"];
+    trace?: never;
+  };
   "/agent-plugins": {
     parameters: {
       query?: never;
@@ -6188,6 +6215,144 @@ export interface paths {
      *     规则在 60 秒内下发到节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     post: operations["allowMcpServerEgress"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/mcp-servers/{mcp_server}:test": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 测试远程 MCP Server 连通性
+     * @description 能维护该 MCP Server 的管理员（租户公用由租户管理员，项目自用由租户管理员或该项目管理员，D-126）。
+     *     测试经 Gateway 代换监听的内部 mTLS 端点执行，控制面不持有上游凭据；引用的密钥只在 Gateway 内存中解密，
+     *     向远程地址发送只读连通性探测（`streamable_http` 发送只读 JSON-RPC `initialize` 探测，`sse` 发送 `GET` 握手探测，
+     *     10 秒超时，不跟随重定向，拒绝私有地址 / 回环 / 链路本地 / 云元数据地址与 DNS 重绑定）。
+     *     响应正文限量丢弃，不解析、不保存、不回显。测试失败也返回 `200`（`ok: false` 与 `error_class`）。
+     *     仅支持 `kind=remote` 的 MCP Server，`stdio` 返回 `INVALID_ARGUMENT`。写审计 `testMcpServer`。
+     *     部署未配置 Gateway 代换监听或 Gateway 不可达时返回 `UNAVAILABLE`。
+     *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+     */
+    post: operations["testMcpServer"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/mcp-servers/{mcp_server}/requests": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 远程 MCP Server 的 Gateway 代理请求审计列表
+     * @description 返回经 Gateway 代理访问该远程 MCP Server 的元数据审计记录（按时间倒序游标分页，D-126）。
+     *     只包含归属、传输方式、HTTP 方法、结果分类、状态码、耗时与收发字节数，不含任何请求/响应正文、工具参数、提示词、URL 或请求头值。
+     *     租户公用 MCP 仅限租户管理员与审计员查看；项目自用 MCP 额外允许所属项目的项目管理员查看。
+     *     跨租户或无权看见该条目时返回 `404`。
+     *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["listMcpServerRequests"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/mcp-proxy/servers": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 创建经 Gateway 代理的远程 MCP Server
+     * @description 创建 `kind = remote` 且 `delivery_mode = gateway` 的远程 MCP Server（D-126）：
+     *     专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会静默降级为直连模式。
+     *     错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    post: operations["createGatewayMcpServer"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/mcp-proxy/servers/{mcp_server}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 更新或切换为经 Gateway 代理的远程 MCP Server
+     * @description 将已有远程 MCP Server 更新为（或保持为）`delivery_mode = gateway`（D-126）：
+     *     专用端点保证滚动升级混部期间旧版控制面直接返回 404，绝不会将代理型配置误存为直连模式。
+     *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+     */
+    patch: operations["updateGatewayMcpServer"];
+    trace?: never;
+  };
+  "/mcp-proxy/requests": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 租户范围的远程 MCP Gateway 代理请求审计列表
+     * @description 租户管理员与审计员查看当前租户内经 Gateway 代理发出的全部远程 MCP 元数据请求记录（按时间倒序游标分页，D-126）。
+     *     可按 `mcp_server_id`、`project_id` 与 `status` 筛选；不含任何正文、工具参数、提示词或凭据。
+     *     错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["listMcpProxyRequests"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -7205,7 +7370,8 @@ export interface paths {
      *     `sandbox_upgrade_apply=auto_rebuild` 而本次不能安全重建，照常启动，`reason` 同 `platform_entry_rebuild_skipped`）
      *     或 `platform_session_limit`（沙箱平台的单次运行上限前实例一直不空闲，已被强制重启，`session_deadline`、`operation_id`、
      *     `target_id`，M7-5）、`model_restart_required`（租户策略 `model_gateway_restart_changes=warn` 时，组织的模型变更需要重启实例才能
-     *     生效，`message` 为固定文案；在下一次启动类操作之前只发一次））、
+     *     生效，`message` 为固定文案；在下一次启动类操作之前只发一次）、`capability_restart_required`（组织的 MCP / Skill / 插件凭据或
+     *     远程 MCP 代理模式变更需要重启实例才能生效并清理旧进程环境中的明文凭据，`message` 为固定文案；空闲时平台自动重启，忙碌时发一次警告与站内通知，D-126）或 `mcp_gateway_unsupported`（实例运行在不支持 `mcp_gateway` 的旧版 Runtime 上，Gateway 代理型远程 MCP 已跳过并需升级 Runtime，`mcp_servers`、`message`，D-126））、
      *     `resync`（续传位置已超出保留期、单连接待发积压超过上限、可见范围或访问权限变化、实例所有权转移，或平台环境 ID 发布闸门切换，客户端应重新拉取实例列表，并对当前展示告警的实例按游标重载事件历史 `GET /instances/{instance}/events` 以恢复当前运行边界、遇到 `404`/`403` 时清除已缓存告警）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
      *     （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
      *     错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -10703,6 +10869,11 @@ export interface components {
        * @description 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
        */
       archive_expires_at?: string;
+      /**
+       * Format: date-time
+       * @description 运行中实例存在需要重启才能生效或清理旧明文凭据的能力/MCP 变更时的标记时间（重启完成后清除，D-126）
+       */
+      capability_restart_required_at?: string;
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
@@ -14624,9 +14795,75 @@ export interface components {
       created_at: string;
       /** Format: date-time */
       updated_at: string;
+      /**
+       * @description 远程 MCP 当前持久化的连接方式（仅 `kind = remote` 时返回，D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
+       *     真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+       * @enum {string}
+       */
+      delivery_mode?: "direct" | "gateway";
     };
     McpServerList: {
       items: components["schemas"]["McpServer"][];
+    };
+    /** @description 远程 MCP Server 连通性测试结果（仅包含结果分类、HTTP 状态码与耗时，不含上游正文、地址或凭据）。 */
+    McpServerTestResult: {
+      ok: boolean;
+      /**
+       * @description 失败分类，`ok` 为 `true` 时省略：`auth` 凭据被拒绝（401 / 403）、`rate_limited` 限流（429）、`timeout` 超时、
+       *     `upstream_unreachable` 无法连接、`upstream_http` 上游其他失败状态、`forbidden_address` 地址被红线/私网规则拦截、
+       *     `missing_secret` 引用密钥缺失或无权使用、`internal` Gateway 内部错误。
+       * @enum {string}
+       */
+      error_class?:
+        | "auth"
+        | "rate_limited"
+        | "timeout"
+        | "upstream_unreachable"
+        | "upstream_http"
+        | "forbidden_address"
+        | "missing_secret"
+        | "internal";
+      /** @enum {string} */
+      transport: "streamable_http" | "sse";
+      /** @description 上游返回的 HTTP 状态码（未收到上游响应时省略） */
+      status_code?: number;
+      /**
+       * Format: int64
+       * @description 测试耗时（毫秒）
+       */
+      latency_ms: number;
+      /** Format: date-time */
+      checked_at: string;
+    };
+    /** @description 远程 MCP Gateway 代理请求的单条元数据审计记录（不含任何请求/响应正文、工具参数、提示词、URL 或请求头值）。 */
+    McpProxyRequest: {
+      id: string;
+      project_id: string;
+      user_id: string;
+      instance_id: string;
+      mcp_server_id: string;
+      mcp_server_name: string;
+      /** @enum {string} */
+      transport: "streamable_http" | "sse" | "unknown";
+      /** @enum {string} */
+      method: "GET" | "POST" | "DELETE" | "OTHER";
+      /** @enum {string} */
+      status: "ok" | "denied" | "upstream_error" | "failed" | "aborted";
+      error_class?: string;
+      status_code: number;
+      /** Format: int64 */
+      latency_ms: number;
+      /** Format: int64 */
+      bytes_in: number;
+      /** Format: int64 */
+      bytes_out: number;
+      /** Format: date-time */
+      occurred_at: string;
+    };
+    /** @description 远程 MCP Gateway 代理元数据审计记录分页列表。 */
+    McpProxyRequestList: {
+      items: components["schemas"]["McpProxyRequest"][];
+      next_page_token?: string;
     };
     CreateMcpServerRequest: {
       /** @enum {string} */
@@ -14640,11 +14877,66 @@ export interface components {
       remote?: components["schemas"]["McpRemote"];
       applicable_agents?: components["schemas"]["AgentKind"][];
       mode?: components["schemas"]["CapabilityMode"];
+      /**
+       * @description 仅支持省略或显式传 `direct`（直连远程 MCP）；创建经 Gateway 代理的远程 MCP Server 请使用专用端点 `POST /mcp-proxy/servers`（D-126）。
+       * @enum {string}
+       */
+      delivery_mode?: "direct";
     };
     UpdateMcpServerRequest: {
       description?: string;
       stdio?: components["schemas"]["McpStdio"];
       remote?: components["schemas"]["McpRemote"];
+      applicable_agents?: components["schemas"]["AgentKind"][];
+      /** @enum {string} */
+      status?: "active" | "disabled" | "blocked";
+      /**
+       * Format: int32
+       * @description 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
+       */
+      expected_config_version?: number;
+      /**
+       * @description 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。创建或升级为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
+       * @enum {string}
+       */
+      delivery_mode?: "direct";
+    };
+    UpdateMcpServerConfigRequest: {
+      description?: string;
+      stdio?: components["schemas"]["McpStdio"];
+      remote?: components["schemas"]["McpRemote"];
+      /**
+       * Format: int32
+       * @description 必填乐观锁版本号：必须在事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。
+       */
+      expected_config_version: number;
+      applicable_agents?: components["schemas"]["AgentKind"][];
+      /** @enum {string} */
+      status?: "active" | "disabled" | "blocked";
+      /**
+       * @description 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。升级为 `gateway` 请使用 `PATCH /mcp-proxy/servers/{mcp_server}`（D-126）。
+       * @enum {string}
+       */
+      delivery_mode?: "direct";
+    };
+    CreateGatewayMcpServerRequest: {
+      /** @enum {string} */
+      scope: "tenant" | "project";
+      project_id?: string;
+      name: string;
+      description?: string;
+      remote: components["schemas"]["McpRemote"];
+      applicable_agents?: components["schemas"]["AgentKind"][];
+      mode?: components["schemas"]["CapabilityMode"];
+    };
+    UpdateGatewayMcpServerRequest: {
+      description?: string;
+      remote: components["schemas"]["McpRemote"];
+      /**
+       * Format: int32
+       * @description 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
+       */
+      expected_config_version?: number;
       applicable_agents?: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status?: "active" | "disabled" | "blocked";
@@ -29145,6 +29437,78 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  updateMcpServerConfig: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "expected_config_version": 2,
+         *       "remote": {
+         *         "url": "https://mcp.example.com/jira",
+         *         "transport": "streamable_http",
+         *         "headers": []
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateMcpServerConfigRequest"];
+      };
+    };
+    responses: {
+      /** @description MCP Server */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "scope": "project",
+           *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "name": "jira",
+           *       "description": "内部 Jira",
+           *       "kind": "remote",
+           *       "remote": {
+           *         "url": "https://mcp.example.com/jira",
+           *         "transport": "streamable_http",
+           *         "headers": []
+           *       },
+           *       "applicable_agents": [
+           *         "claude-code",
+           *         "codex"
+           *       ],
+           *       "status": "active",
+           *       "mode": "optional",
+           *       "config_version": 3,
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-13T08:00:00Z",
+           *       "updated_at": "2026-10-13T08:05:00Z",
+           *       "delivery_mode": "direct"
+           *     }
+           */
+          "application/json": components["schemas"]["McpServer"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
   listAgentPlugins: {
     parameters: {
       query?: {
@@ -29740,6 +30104,274 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  testMcpServer: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 连通性测试结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "transport": "streamable_http",
+           *       "status_code": 200,
+           *       "latency_ms": 145,
+           *       "checked_at": "2026-12-06T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["McpServerTestResult"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  listMcpServerRequests: {
+    parameters: {
+      query?: {
+        status?: "ok" | "denied" | "upstream_error" | "failed" | "aborted";
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 代理请求审计记录 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mrq_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "user_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "mcp_server_id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "mcp_server_name": "jira",
+           *           "transport": "streamable_http",
+           *           "method": "POST",
+           *           "status": "ok",
+           *           "status_code": 200,
+           *           "latency_ms": 82,
+           *           "bytes_in": 312,
+           *           "bytes_out": 1024,
+           *           "occurred_at": "2026-12-06T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["McpProxyRequestList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createGatewayMcpServer: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "scope": "tenant",
+         *       "name": "linear",
+         *       "remote": {
+         *         "url": "https://mcp.linear.app/mcp",
+         *         "transport": "streamable_http"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["CreateGatewayMcpServerRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "scope": "tenant",
+           *       "name": "linear",
+           *       "description": "",
+           *       "kind": "remote",
+           *       "remote": {
+           *         "url": "https://mcp.linear.app/mcp",
+           *         "transport": "streamable_http"
+           *       },
+           *       "applicable_agents": [],
+           *       "status": "active",
+           *       "mode": "default",
+           *       "config_version": 1,
+           *       "uncovered_domains": [],
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-12-06T08:00:00Z",
+           *       "updated_at": "2026-12-06T08:00:00Z",
+           *       "delivery_mode": "gateway"
+           *     }
+           */
+          "application/json": components["schemas"]["McpServer"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  updateGatewayMcpServer: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        mcp_server: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "remote": {
+         *         "url": "https://mcp.linear.app/mcp",
+         *         "transport": "streamable_http"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateGatewayMcpServerRequest"];
+      };
+    };
+    responses: {
+      /** @description 已更新 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "scope": "tenant",
+           *       "name": "linear",
+           *       "description": "",
+           *       "kind": "remote",
+           *       "remote": {
+           *         "url": "https://mcp.linear.app/mcp",
+           *         "transport": "streamable_http"
+           *       },
+           *       "applicable_agents": [],
+           *       "status": "active",
+           *       "mode": "default",
+           *       "config_version": 2,
+           *       "uncovered_domains": [],
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-12-06T08:00:00Z",
+           *       "updated_at": "2026-12-06T08:05:00Z",
+           *       "delivery_mode": "gateway"
+           *     }
+           */
+          "application/json": components["schemas"]["McpServer"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listMcpProxyRequests: {
+    parameters: {
+      query?: {
+        mcp_server_id?: string;
+        project_id?: string;
+        status?: "ok" | "denied" | "upstream_error" | "failed" | "aborted";
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 代理请求审计记录 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": []
+           *     }
+           */
+          "application/json": components["schemas"]["McpProxyRequestList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   getAgentPluginEgress: {

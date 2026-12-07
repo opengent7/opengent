@@ -34,6 +34,10 @@ type Expanded struct {
 	Warnings []string
 	// ACPAgents 是写入 T3 设置的 ACP Agent（key）。
 	ACPAgents []string
+	// BaseEnv 记录展开能力配置之前的非能力环境变量（模型配置、实例绑定密钥等），供热同步按与启动相同的优先级计算能力环境变量。
+	BaseEnv map[string]string
+	// CapEnvKeys 记录由能力配置（MCP / 插件密钥）写入 Env 的变量名，供运行中热同步识别被移除的旧凭据。
+	CapEnvKeys map[string]struct{}
 }
 
 // modelSources 是按客户端协议（adapter.Gateway*）选出的模型来源。T3 的每个 Provider 实例按它的 Agent 所用的协议取一个来源：
@@ -193,6 +197,9 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		file.ModelLists = modelLists
 	}
 	out.Files = append(out.Files, file)
+	if hasGatewayProxyMCP(req.Capabilities) {
+		protected[MCPGatewayAuthEnv] = true
+	}
 	for _, s := range req.Secrets {
 		switch {
 		case s.EnvName == "":
@@ -208,12 +215,14 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	if len(req.Secrets) > 0 {
 		out.Env["OPENGENT_SECRETS_DIR"] = oginit.SecretsDir
 	}
+	out.BaseEnv = maps.Clone(out.Env)
 	if req.Capabilities != nil {
-		plan := capabilityPlan(req.Capabilities, out.Env, func(format string, args ...any) {
+		plan, capKeys := capabilityPlan(req.Capabilities, out.Env, func(format string, args ...any) {
 			out.Warnings = append(out.Warnings, fmt.Sprintf(format, args...))
 		})
 		plan.CodexProvider = out.Plan.CodexProvider
 		out.Plan = plan
+		out.CapEnvKeys = capKeys
 	}
 	return out, nil
 }

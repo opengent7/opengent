@@ -3,7 +3,14 @@ import type { CursorPagination } from "~/components/DataTable";
 const STORAGE_KEY = "opengent.cursorPrev";
 const MAX_ENTRIES = 200;
 const FIRST_PAGE = "";
-const CURSOR_PARAMS = new Set(["cursor", "req_cursor", "bc_cursor", "llm_cursor", "page_token"]);
+const CURSOR_PARAMS = new Set([
+  "cursor",
+  "req_cursor",
+  "bc_cursor",
+  "llm_cursor",
+  "mcp_cursor",
+  "page_token",
+]);
 
 type PrevMap = Record<string, string>;
 

@@ -4,6 +4,7 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -125,6 +126,46 @@ const CodeDataNotProtected = "DATA_NOT_PROTECTED"
 // data that was neither captured in a snapshot nor retained independently. Nothing was changed.
 var ErrDataNotProtected = errors.New(CodeDataNotProtected + ": deleting this sandbox would delete its uncaptured persistent data")
 
+// CodeStopNotDispatched 是 Stop 指令在送达节点或沙箱平台产生副作用前即明确被拒绝/阻断时的错误前缀（D-126）。
+const CodeStopNotDispatched = "STOP_NOT_DISPATCHED"
+
+// ErrStopNotDispatched 表示 Stop 指令尚未被节点或沙箱平台受理即已终态失败（例如节点离线、目标未配置、驱动不可用或平台在执行前明确拒绝）；
+// 仅携带该哨兵的错误才允许自动能力重启清除 unacked_stop_attempt 并在后续安全延期，超时/断连/轮询报错等不确定错误绝不携带该哨兵（D-126）。
+var ErrStopNotDispatched = errors.New(CodeStopNotDispatched + ": stop command was not dispatched")
+
+// CodeStaleStop 是迟到的 Stop 指令在执行前被运行轮次或跨副本操作围栏拒绝时的错误前缀（D-126）。
+const CodeStaleStop = "STALE_STOP"
+
+// ErrStaleStop 表示该次 Stop 已过期（实例已进入更新的运行轮次或操作已推进过该次 await_stop），驱动未向外部平台下发停止动作（D-126）。
+var ErrStaleStop = errors.New(CodeStaleStop + ": stop command superseded by newer run or operation state")
+
+// FormatStopAttemptDetail 在节点/对账上报的实例实际状态说明中写入与本次 Stop 尝试绑定的停止确认标签（D-126）：
+// 当 OperationResult 因断线丢失时，控制面可据此确认容器确实在本次 Stop 中停止，绝不盲信未绑定的过期 stopped 观测。
+func FormatStopAttemptDetail(attemptID, detail string) string {
+	if attemptID == "" {
+		return detail
+	}
+	tag := "Stopped: [stopped_attempt=" + attemptID + "]"
+	if detail == "" {
+		return tag
+	}
+	return tag + " " + detail
+}
+
+// StopAttemptConfirmed 解析节点对账上报的实际状态说明中与本次 Stop 绑定的确认标签（"Stopped: [stopped_attempt=<op>.<n>]"，D-126）。
+func StopAttemptConfirmed(detail string) (attemptID string, ok bool) {
+	const prefix = "Stopped: [stopped_attempt="
+	rest, hasPrefix := strings.CutPrefix(detail, prefix)
+	if !hasPrefix {
+		return "", false
+	}
+	id, _, hasClose := strings.Cut(rest, "]")
+	if !hasClose || id == "" {
+		return "", false
+	}
+	return id, true
+}
+
 // Instance 标识一个实例及其所在位置。NodeID 只对有节点的目标有意义（见 Capabilities.Nodes）。
 type Instance struct {
 	ID        string
@@ -173,6 +214,8 @@ type EnsureRequest struct {
 	AgentPackages []AgentPackage
 	// AgentPackageOptions 是节点准备制品的方式（平台设置，待确认第 248、262 项）；零值为默认行为。
 	AgentPackageOptions AgentPackageOptions
+	// FenceSeq 是按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+	FenceSeq uint64
 }
 
 // AgentPackageOptions 是节点准备与挂载制品的方式。
@@ -238,6 +281,22 @@ type StopRequest struct {
 	Instance  Instance
 	// Grace 是优雅停止的等待时间（按秒下发）。
 	Grace time.Duration
+	// AllowAbsent 允许在连续复查确认外部平台确实没有该实例的沙箱后按已停止处理（仅用于停止/休眠/撤回；
+	// 重启与默认零值路径为 false，防止暂态空列表产生虚假的 Stop 成功回报，D-126）。
+	AllowAbsent bool
+	// ExpectedRunID 是派发 Stop 前观测到的平台原生运行标识（例如 E2B 的 sandboxID@startedAt、Vercel 的 CurrentSessionID）；
+	// 非空且驱动在执行停止前读到实例已切换至更新的运行标识时，拒绝下发停止并返回 ErrStaleStop，防止迟到 Stop 停掉已恢复的新运行（D-126）。
+	ExpectedRunID string
+	// AllowStop 是跨副本/持久化操作围栏（可选，由 sandbox.Router 经控制面 PostgreSQL 注入）：
+	// 驱动在向外部平台发出变更类 /pause 或 /stop 请求前调用，返回 false 时直接返回 ErrStaleStop 不触碰沙箱（D-126）。
+	AllowStop func(ctx context.Context) (bool, error)
+	// Timeout 限制本次异步 Stop 执行上下文的上限（由控制面按严格小于 stopTimeout(op) 的预算填入）；
+	// 确保旧 Stop 的 HTTP 请求在控制面超时恢复或进入 Ensure 前已经到期取消（D-126）。
+	Timeout time.Duration
+	// RequireDurableStopAck 要求 Gateway / Hub 仅向声明 durable_stop_ack=true 的在线节点会话投递 Stop（D-126）。
+	RequireDurableStopAck bool
+	// FenceSeq 是按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+	FenceSeq uint64
 }
 
 // DeleteRequest 删除实例的计算资源与持久数据。
@@ -250,6 +309,8 @@ type DeleteRequest struct {
 	// KeepData means the current persistent data has not been captured: the provider may delete compute only while
 	// the volumes survive untouched, and must otherwise return ErrDataNotProtected without changing anything.
 	KeepData bool
+	// FenceSeq 是按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
+	FenceSeq uint64
 }
 
 // 能力声明的取值（plan-execution-runtime.md 第 1 节的 Capabilities 表）。

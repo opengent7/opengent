@@ -36,6 +36,12 @@ func (a *Agent) processEnv(env map[string]string, substituted bool) {
 	}
 }
 
+// finalizeProcessEnv 在能力展开之后应用包环境变量与代理/NO_PROXY 扩展，使启动配置与能力热同步产出完全一致的最终进程环境。
+func (a *Agent) finalizeProcessEnv(env, pkgEnv map[string]string, substituted bool) {
+	maps.Copy(env, pkgEnv)
+	a.processEnv(env, substituted)
+}
+
 // putModels 在运行中更新模型网关的模型列表：以最近一次启动的配置替换网关条目后重新展开；如果只有 T3 设置中的
 // providerInstances 不同（进程环境、其他文件与 Codex 托管供应商不变，默认模型变量除外），经 og-init 合并写入设置文件，
 // T3 重新读取后把新的列表推送给已连接的客户端，不重启 T3、不中断回合。否则（协议增减、端点变化、启动配置不是网关专用）
@@ -74,7 +80,7 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	a.processEnv(ex.Env, substituted)
+	a.processEnv(ex.Env, substituted || hasGatewayProxyMCP(next.Capabilities))
 	settings, files := splitSettingsFile(ex.Files)
 	_, appliedFiles := splitSettingsFile(a.appliedFiles)
 	if settings == nil || !sameEnvExceptDefaults(ex.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||
@@ -93,13 +99,36 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
-	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpSyncModels, Files: []oginit.File{*settings}}); err != nil {
+	var (
+		nextBaseline *capabilityBaseline
+		rawBaseline  json.RawMessage
+	)
+	if a.capBaseline != nil {
+		updated := a.capBaseline.withCodexProvider(ex.Plan.CodexProvider)
+		nextBaseline = &updated
+	} else {
+		updated, berr := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, ex.Plan.CodexProvider, a.applied != nil)
+		if berr != nil {
+			a.cfg.Logger.Warn("build capability baseline after model sync", "error", berr)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
+			return
+		}
+		nextBaseline = &updated
+	}
+	if b, merr := json.Marshal(nextBaseline); merr == nil {
+		rawBaseline = b
+	}
+	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{
+		Op:                 oginit.OpSyncModels,
+		Files:              []oginit.File{*settings},
+		CapabilityBaseline: rawBaseline,
+	}); err != nil {
 		a.cfg.Logger.Warn("sync models", "error", err)
 		writeSyncError(w, err, SyncResult{})
 		return
 	}
-	// Codex 的默认模型随下一次能力同步写入 config.toml；进程环境保持 T3 实际使用的值。
-	a.applied, a.appliedFiles, a.provider, a.trimmedSettings = &next, ex.Files, ex.Plan.CodexProvider, ""
+	// Codex 的默认模型随下一次能力同步写入 config.toml；进程环境保持 T3 实际使用的值，并同步刷新内存与 og-init 中的能力基线。
+	a.applied, a.appliedFiles, a.provider, a.capBaseline, a.trimmedSettings = &next, ex.Files, ex.Plan.CodexProvider, nextBaseline, ""
 	a.cfg.Logger.Info("model list updated", "model_providers", len(providers))
 	writeJSON(w, http.StatusOK, SyncResult{})
 }
@@ -131,7 +160,7 @@ func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelP
 	if err != nil {
 		return false, err
 	}
-	a.processEnv(full.Env, substituted)
+	a.processEnv(full.Env, substituted || hasGatewayProxyMCP(next.Capabilities))
 	settings, files := splitSettingsFile(full.Files)
 	_, appliedFiles := splitSettingsFile(a.appliedFiles)
 	if settings == nil || !sameEnvExceptDefaults(full.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||

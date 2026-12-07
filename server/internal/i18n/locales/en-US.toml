@@ -530,3 +530,13 @@ You receive this mail because the connection's "email on auto-disable" setting i
 
 [k8s_warning.custom_image_pull_secret]
 other = "The in-cluster tunnel component may not write the image pull secret og-registry (the RBAC manifest predates this permission or was changed), so instances using custom images fail to start on this cluster (REGISTRY_SECRET_FORBIDDEN). Standard instances are not affected and the machine stays available. Get the cluster's RBAC manifest again and re-apply it (kubectl apply -f)."
+
+[notification.capability_restart_required.title]
+other = "Restart {{.Instance}} to apply MCP / capability environment changes"
+[notification.capability_restart_required.body]
+other = "Your organization updated MCP or capability environment configuration. Restart instance \"{{.Instance}}\" manually to apply the updated process environment and clear any stale credentials. Automatic idle restart only applies to unpinned instances running a Runtime that supports conditional drain (at most once per 24 hours)."
+
+[notification.mcp_gateway_unsupported.title]
+other = "Upgrade Runtime for {{.Instance}} to use Gateway-proxied MCP servers"
+[notification.mcp_gateway_unsupported.body]
+other = "Instance \"{{.Instance}}\" is running an older Runtime that does not support Gateway-proxied MCP servers (skipped: {{.Servers}}). No plaintext credentials were delivered; upgrade the instance Runtime to enable them."
