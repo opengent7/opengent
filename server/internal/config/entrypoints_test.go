@@ -140,9 +140,12 @@ func TestLoadOGInitEnvPerInstanceIdentity(t *testing.T) {
 func TestLoadOGCTLEnv(t *testing.T) {
 	t.Setenv("OPENGENT_BASE_URL", "https://platform.test/")
 	t.Setenv("OPENGENT_API_KEY", "token")
+	t.Setenv("OPENGENT_PLATFORM_TOKEN", "ogt_platform")
+	t.Setenv("OPENGENT_TENANT_TOKEN", "ogsa_tenant")
 	t.Setenv("OPENGENT_TENANT", "tenant")
 	cfg := LoadOGCTLEnv()
-	if cfg.BaseURL != "https://platform.test/" || cfg.APIKey != "token" || cfg.Tenant != "tenant" {
+	if cfg.BaseURL != "https://platform.test/" || cfg.APIKey != "token" ||
+		cfg.PlatformToken != "ogt_platform" || cfg.TenantToken != "ogsa_tenant" || cfg.Tenant != "tenant" {
 		t.Fatalf("ogctl config: %+v", cfg)
 	}
 }

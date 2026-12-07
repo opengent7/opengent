@@ -357,5 +357,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `OPENGENT_BASE_URL` | `http://localhost:8080` | BaseURL 是平台地址（Gateway）。 |
-| `OPENGENT_API_KEY` | — | APIKey 是 API 令牌或服务账号令牌。 |
-| `OPENGENT_TENANT` | — | Tenant 是默认租户（X-OpenGent-Tenant）。 |
+| `OPENGENT_API_KEY` | — | APIKey 是通用 API 令牌或服务账号令牌（供 ogctl api 使用）。 |
+| `OPENGENT_PLATFORM_TOKEN` | — | PlatformToken 是平台超管运维专用令牌（供 ogctl platform 使用，须为超级管理员个人 API Token `ogt_...`，不与租户令牌混用）。 |
+| `OPENGENT_TENANT_TOKEN` | — | TenantToken 是租户管理专用令牌（供 ogctl tenant 使用，推荐租户服务账号 Key `ogsa_...` 或租户管理员个人 API Token `ogt_...`，不与平台令牌混用）。 |
+| `OPENGENT_TENANT` | — | Tenant 是默认租户（slug 或 ID，对应 X-OpenGent-Tenant）。 |

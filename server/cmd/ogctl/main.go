@@ -30,6 +30,10 @@ func main() {
 	c := newClient(env.BaseURL)
 	var err error
 	switch os.Args[1] {
+	case "platform":
+		err = runPlaneCommand(c, env, planePlatform, os.Args[2:])
+	case "tenant":
+		err = runPlaneCommand(c, env, planeTenant, os.Args[2:])
 	case "login":
 		err = login(c, os.Args[2:])
 	case "api":
@@ -49,6 +53,8 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
+  ogctl platform <doctor|health|domains|ops|describe|call> ...    (uses OPENGENT_PLATFORM_TOKEN)
+  ogctl tenant <doctor|summary|domains|ops|describe|call|wait> ... (uses OPENGENT_TENANT_TOKEN + OPENGENT_TENANT)
   ogctl login --email EMAIL            (password from stdin)
   ogctl api METHOD PATH [JSON]
   ogctl e2e-m1a prepare --state FILE --runtime-image REF --mailpit URL   (super admin initial password from stdin)

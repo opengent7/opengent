@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: help api-compat dev deps down admin-password node-up build image-binaries gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
 
 # 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
 # 生成工具默认按 server/go.mod 的 tool 段固定版本运行；CI 换成同版本的预编译二进制（scripts/ci/install-go-tools.sh），不现场编译。
@@ -49,6 +49,10 @@ node-up: ## 注册并启动同机 Node Agent（ARGS 取自控制台生成的安�
 build: ## 构建全部 Go 组件到 bin/
 	@mkdir -p bin
 	@for c in $(COMPONENTS); do (cd $(SERVER_DIR) && go build -ldflags "$(LDFLAGS)" -o ../bin/$$c ./cmd/$$c) || exit 1; done
+
+ogctl: ## 单独构建运维命令行工具 bin/ogctl
+	@mkdir -p bin
+	cd $(SERVER_DIR) && go build -ldflags "$(LDFLAGS)" -o ../bin/ogctl ./cmd/ogctl
 
 image-binaries: ## 交叉编译平台镜像的 Go 可执行文件到 .build/images（IMAGE_ARCHS，默认 amd64 arm64），再以 GO_BINARIES=go-prebuilt 构建镜像
 	VERSION=$(VERSION) ./scripts/build-image-binaries.sh $(IMAGE_ARCHS)

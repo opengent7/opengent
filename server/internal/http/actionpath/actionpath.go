@@ -28,3 +28,18 @@ func ToInternal(path string) string {
 	}
 	return path[:slash+1] + last[:colon] + "/" + Segment + "/" + last[colon+1:]
 }
+
+// ToExternal 把内部路由路径 "<资源>/_actions/<操作>" 还原为对外 "<资源>:<操作>" 路径。
+// 不符合规则的路径原样返回。
+func ToExternal(path string) string {
+	marker := "/" + Segment + "/"
+	i := strings.LastIndex(path, marker)
+	if i <= 0 {
+		return path
+	}
+	act := path[i+len(marker):]
+	if !action.MatchString(act) {
+		return path
+	}
+	return path[:i] + ":" + act
+}
