@@ -378,18 +378,24 @@ func LoadBuildStepEnv() BuildStepEntrypoint {
 type OGCTLEntrypoint struct {
 	// BaseURL 是平台地址（Gateway）。
 	BaseURL string
-	// APIKey 是 API 令牌或服务账号令牌。
+	// APIKey 是通用 API 令牌或服务账号令牌（供 ogctl api 使用）。
 	APIKey string
-	// Tenant 是默认租户（X-OpenGent-Tenant）。
+	// PlatformToken 是平台超管运维专用令牌（供 ogctl platform 使用，须为超级管理员个人 API Token `ogt_...`，不与租户令牌混用）。
+	PlatformToken string
+	// TenantToken 是租户管理专用令牌（供 ogctl tenant 使用，推荐租户服务账号 Key `ogsa_...` 或租户管理员个人 API Token `ogt_...`，不与平台令牌混用）。
+	TenantToken string
+	// Tenant 是默认租户（slug 或 ID，对应 X-OpenGent-Tenant）。
 	Tenant string
 }
 
 // LoadOGCTLEnv 读取 ogctl 环境配置。
 func LoadOGCTLEnv() OGCTLEntrypoint {
 	return OGCTLEntrypoint{
-		BaseURL: envValue("OPENGENT_BASE_URL", "http://localhost:8080"),
-		APIKey:  envValue("OPENGENT_API_KEY", ""),
-		Tenant:  envValue("OPENGENT_TENANT", ""),
+		BaseURL:       envValue("OPENGENT_BASE_URL", "http://localhost:8080"),
+		APIKey:        envValue("OPENGENT_API_KEY", ""),
+		PlatformToken: envValue("OPENGENT_PLATFORM_TOKEN", ""),
+		TenantToken:   envValue("OPENGENT_TENANT_TOKEN", ""),
+		Tenant:        envValue("OPENGENT_TENANT", ""),
 	}
 }
 

@@ -19,5 +19,15 @@ func TestToInternal(t *testing.T) {
 		if got := ToInternal(c.in); got != c.want {
 			t.Errorf("ToInternal(%q) = %q, want %q", c.in, got, c.want)
 		}
+		if c.in != c.want {
+			if back := ToExternal(c.want); back != c.in {
+				t.Errorf("ToExternal(%q) = %q, want %q", c.want, back, c.in)
+			}
+		}
+	}
+	for _, unchanged := range []string{"/", "/api/v1/instances", "/_actions/start", "/api/v1/instances/_actions/Bad", "/api/v1/instances/_actions/start/extra"} {
+		if got := ToExternal(unchanged); got != unchanged {
+			t.Errorf("ToExternal(%q) = %q, want unchanged", unchanged, got)
+		}
 	}
 }
