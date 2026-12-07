@@ -194,7 +194,7 @@ func (s *CredentialService) MCPServerProbe(ctx context.Context, tenantID, mcpID 
 		if err := json.Unmarshal(r.Config, &cfg); err != nil {
 			return fmt.Errorf("decode mcp server %s: %w", r.ID, err)
 		}
-		if r.Kind != "remote" || cfg.Remote == nil {
+		if r.Kind != "remote" || cfg.Remote == nil || r.Status != domain.CapabilityActive {
 			return gateway.ErrMCPServerNotFound
 		}
 		up = gateway.MCPUpstream{

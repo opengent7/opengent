@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -25,14 +27,16 @@ type GitFetcher interface {
 }
 
 type CapabilityService struct {
-	store     Store
-	audit     *audit.Recorder
-	box       *secret.Box
-	git       GitFetcher
-	sync      CapabilitySyncer
-	egress    EgressAllower
-	mcpTester MCPServerTester
-	logger    *slog.Logger
+	store            Store
+	audit            *audit.Recorder
+	box              *secret.Box
+	git              GitFetcher
+	sync             CapabilitySyncer
+	egress           EgressAllower
+	mcpTester        MCPServerTester
+	mcpTestLimiter   ProbeLimiter
+	mcpTestLimitOnce sync.Once
+	logger           *slog.Logger
 }
 
 func NewCapabilityService(s Store, rec *audit.Recorder, box *secret.Box, git GitFetcher, logger *slog.Logger) *CapabilityService {
@@ -354,7 +358,7 @@ func referencedSecret(ctx context.Context, q *sqlc.Queries, tenantID, scope, pro
 	if err != nil {
 		return sec, err
 	}
-	if sec.Type == domain.SecretTypeAPIKey {
+	if !domain.SecretSelectable(sec.Purpose) || sec.Type == domain.SecretTypeAPIKey {
 		return sec, bad
 	}
 	switch {
@@ -367,25 +371,35 @@ func referencedSecret(ctx context.Context, q *sqlc.Queries, tenantID, scope, pro
 	return sec, nil
 }
 
-// 校验密钥对条目所在层级可用（拒绝他人的成员级密钥）后再解密。
+// 校验密钥对条目所在层级可用（拒绝他人的成员级密钥及 Gateway MCP/受管模型密钥）后再解密。
 func (s *CapabilityService) gitToken(ctx context.Context, q *sqlc.Queries, a capAccess, scope, projectID, secretID string) (string, error) {
 	if secretID == "" {
 		return "", nil
 	}
 	sec, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: a.tenantID, ID: secretID})
-	usable := err == nil && sec.Type != domain.SecretTypeAPIKey && (sec.Scope == domain.SecretScopeTenant && (scope == "tenant" || domain.ProjectAllowed(sec.AllowedProjectIds, projectID)) ||
-		sec.Scope == domain.SecretScopeProject && scope == "project" && sec.ProjectID == projectID ||
-		sec.Scope == domain.SecretScopeUser && sec.OwnerID == a.p.UserID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !usable) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return "", invalidArgument("secret_id", errors.New("the secret cannot be used for this repository"))
 	}
 	if err != nil {
 		return "", err
 	}
+	gwSecrets, err := gatewayMcpSecretSet(ctx, q, a.tenantID)
+	if err != nil {
+		return "", err
+	}
+	reservedEnv := sec.Type == domain.SecretTypeEnv && (domain.ModelEnvType(sec.EnvName) != "" || strings.HasPrefix(sec.EnvName, "T3CODE_"))
+	usable := domain.SecretSelectable(sec.Purpose) && !gwSecrets[sec.ID] && !reservedEnv && sec.Type != domain.SecretTypeAPIKey &&
+		(sec.Scope == domain.SecretScopeTenant && (scope == "tenant" || domain.ProjectAllowed(sec.AllowedProjectIds, projectID)) ||
+			sec.Scope == domain.SecretScopeProject && scope == "project" && sec.ProjectID == projectID ||
+			sec.Scope == domain.SecretScopeUser && sec.OwnerID == a.p.UserID)
+	if !usable {
+		return "", invalidArgument("secret_id", errors.New("the secret cannot be used for this repository"))
+	}
 	v, err := s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
 	if err != nil {
 		return "", fmt.Errorf("decrypt secret %s: %w", sec.ID, err)
 	}
+	defer clear(v)
 	return string(v), nil
 }
 

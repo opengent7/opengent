@@ -29,6 +29,18 @@ func flatName(namespace, name string) string {
 	return flat[:55] + "_" + hex.EncodeToString(sum[:4])
 }
 
+const (
+	maxSchemaDepth        = 8
+	maxSchemaFlattenSteps = 256
+	maxSchemaBranches     = 64
+)
+
+type schemaFlattenState struct {
+	steps    int
+	exceeded bool
+	visiting map[string]bool
+}
+
 // 拍平顶层 anyOf/oneOf/allOf：Anthropic 拒绝工具 input_schema 根节点包含联合类型。
 func objectSchema(schema json.RawMessage) json.RawMessage {
 	if !bytes.Contains(schema, []byte(`Of"`)) {
@@ -46,28 +58,42 @@ func objectSchema(schema json.RawMessage) json.RawMessage {
 }
 
 func objectRoot(ps map[string]any) bool {
-	return objectRootIn(ps, ps, 0)
+	st := &schemaFlattenState{}
+	ok := objectRootIn(ps, ps, 0, st)
+	return ok && !st.exceeded
 }
 
-func objectRootIn(root, ps map[string]any, depth int) bool {
+func objectRootIn(root, ps map[string]any, depth int, st *schemaFlattenState) bool {
+	if st.exceeded {
+		return false
+	}
+	st.steps++
+	if st.steps > maxSchemaFlattenSteps {
+		st.exceeded = true
+		return false
+	}
 	_, any1 := ps["anyOf"]
 	_, one := ps["oneOf"]
 	_, all := ps["allOf"]
 	if ps["type"] == "object" && !any1 && !one && !all {
 		return false
 	}
-	props, _ := ps["properties"].(map[string]any)
-	if props == nil {
+	// 始终拷贝 properties，避免通过浅拷贝回写污染 $defs / definitions 原型。
+	var props map[string]any
+	if existing, _ := ps["properties"].(map[string]any); existing != nil {
+		props = maps.Clone(existing)
+	} else {
 		props = map[string]any{}
 	}
 	var required []any
 	if r, ok := ps["required"].([]any); ok {
-		required = r
+		required = slices.Clone(r)
 	}
 	list, _ := ps["allOf"].([]any)
 	for _, b := range list {
 		bm, _ := b.(map[string]any)
-		if bm = schemaRef(root, bm); bm == nil {
+		bm, _ = schemaRef(root, bm)
+		if bm == nil {
 			continue
 		}
 		bp, _ := bm["properties"].(map[string]any)
@@ -84,14 +110,34 @@ func objectRootIn(root, ps map[string]any, depth int) bool {
 	for _, k := range []string{"anyOf", "oneOf"} {
 		list, _ := ps[k].([]any)
 		for _, b := range list {
+			if len(branches) >= maxSchemaBranches {
+				st.exceeded = true
+				return false
+			}
 			bm, _ := b.(map[string]any)
-			if bm = schemaRef(root, bm); bm == nil {
+			bm, refKey := schemaRef(root, bm)
+			if bm == nil {
 				continue
 			}
-			if nestedUnion(bm) && depth < 8 {
+			if refKey != "" && st.visiting[refKey] {
+				continue
+			}
+			if nestedUnion(bm) && depth < maxSchemaDepth {
 				// folded on a copy: the branch may be a $def others name
 				bm = maps.Clone(bm)
-				objectRootIn(root, bm, depth+1)
+				if refKey != "" {
+					if st.visiting == nil {
+						st.visiting = map[string]bool{}
+					}
+					st.visiting[refKey] = true
+					objectRootIn(root, bm, depth+1, st)
+					delete(st.visiting, refKey)
+				} else {
+					objectRootIn(root, bm, depth+1, st)
+				}
+				if st.exceeded {
+					return false
+				}
 			}
 			if _, has := bm["properties"]; bm["type"] != "object" && !has {
 				continue
@@ -102,6 +148,7 @@ func objectRootIn(root, ps map[string]any, depth int) bool {
 	}
 	var common []any
 	from := map[string][]any{}
+	fromSeen := map[string]map[string]struct{}{}
 	var order []string
 	for i, b := range branches {
 		bp, _ := b["properties"].(map[string]any)
@@ -111,8 +158,9 @@ func objectRootIn(root, ps map[string]any, depth int) bool {
 			}
 			if _, seen := from[k]; !seen {
 				order = append(order, k)
+				fromSeen[k] = map[string]struct{}{}
 			}
-			from[k] = appendDistinct(from[k], bp[k])
+			from[k] = appendDistinctSeen(from[k], fromSeen[k], bp[k])
 		}
 		br, _ := b["required"].([]any)
 		if i == 0 {
@@ -172,27 +220,30 @@ func nestedUnion(b map[string]any) bool {
 	return false
 }
 
-func appendDistinct(vs []any, v any) []any {
-	vb, _ := json.Marshal(v)
-	for _, w := range vs {
-		if wb, _ := json.Marshal(w); bytes.Equal(vb, wb) {
-			return vs
-		}
+func appendDistinctSeen(vs []any, seen map[string]struct{}, v any) []any {
+	vb, err := json.Marshal(v)
+	if err != nil {
+		return vs
 	}
+	key := string(vb)
+	if _, dup := seen[key]; dup {
+		return vs
+	}
+	seen[key] = struct{}{}
 	return append(vs, v)
 }
 
-func schemaRef(root, b map[string]any) map[string]any {
+func schemaRef(root, b map[string]any) (map[string]any, string) {
 	ref, _ := b["$ref"].(string)
 	if ref == "" {
-		return b
+		return b, ""
 	}
 	for _, k := range []string{"$defs", "definitions"} {
 		if name, ok := strings.CutPrefix(ref, "#/"+k+"/"); ok {
 			defs, _ := root[k].(map[string]any)
 			d, _ := defs[name].(map[string]any)
-			return d
+			return d, ref
 		}
 	}
-	return nil
+	return nil, ""
 }

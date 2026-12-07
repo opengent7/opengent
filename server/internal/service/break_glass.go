@@ -381,6 +381,60 @@ func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGl
 	return newBreakGlassGrantView(out), nil
 }
 
+// 成员离职/禁用/降权时批量吊销其待审批或生效中的受控访问授权，使后台会话回收器立即终止已打开的会话。
+func revokeBreakGlassGrantsFor(
+	ctx context.Context, q *sqlc.Queries,
+	tenantID, projectID, userID, kindOnly string, keepProjectAdmins map[string]bool,
+	now time.Time, actorID string,
+) (int, error) {
+	const batch = 200
+	revoked := 0
+	for _, st := range []string{domain.BreakGlassPending, domain.BreakGlassActive} {
+		var beforeAt pgtype.Timestamptz
+		var beforeID pgtype.Text
+		for {
+			rows, err := q.ListBreakGlassGrants(ctx, sqlc.ListBreakGlassGrantsParams{
+				TenantID:        tenantID,
+				All:             false,
+				UserID:          userID,
+				Status:          text(st),
+				Kind:            optText(kindOnly),
+				BeforeCreatedAt: beforeAt,
+				BeforeID:        beforeID,
+				PageLimit:       batch,
+			})
+			if err != nil {
+				return revoked, err
+			}
+			for _, g := range rows {
+				if g.RequesterID != userID {
+					continue
+				}
+				if projectID != "" && g.ProjectID != projectID {
+					continue
+				}
+				if keepProjectAdmins[g.ProjectID] {
+					continue
+				}
+				if _, err := q.RevokeBreakGlassGrant(ctx, sqlc.RevokeBreakGlassGrantParams{
+					TenantID: tenantID, ID: g.ID, Now: ts(now), RevokedBy: optText(actorID),
+				}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return revoked, err
+				} else if err == nil {
+					revoked++
+				}
+			}
+			if len(rows) < batch {
+				break
+			}
+			last := rows[len(rows)-1]
+			beforeAt = last.CreatedAt
+			beforeID = text(last.ID)
+		}
+	}
+	return revoked, nil
+}
+
 func (s *BreakGlassService) Connect(ctx context.Context, grantID string) (*ConnectResult, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

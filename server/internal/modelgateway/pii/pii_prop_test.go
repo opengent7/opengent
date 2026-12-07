@@ -308,11 +308,13 @@ func TestPropMaskRequestBodyThreeProtocolsZeroLeakAndDeterminism(t *testing.T) {
 					t.Fatalf("proto=%s run=%d: raw PII marker %q leaked in output:\nout=%s", proto, run, marker, maskedStr)
 				}
 			}
-			// Session map must never store nested placeholders.
+			// Session map must never store nested session-issued placeholders.
 			for tok, orig := range sess.orig {
-				if strings.Contains(orig, placeholderPrefix) {
-					sess.Clear()
-					t.Fatalf("proto=%s run=%d: nested placeholder stored: %q -> %q", proto, run, tok, orig)
+				for otherTok := range sess.orig {
+					if strings.Contains(orig, otherTok) {
+						sess.Clear()
+						t.Fatalf("proto=%s run=%d: nested placeholder stored: %q -> %q (contains %q)", proto, run, tok, orig, otherTok)
+					}
 				}
 			}
 
@@ -404,10 +406,12 @@ func TestPropMaskRestoreBijectionRandomized(t *testing.T) {
 			t.Fatalf("streamReplacer bijection violated:\n  orig:   %q\n  masked: %q\n  stream: %q", orig, masked, streamOut.String())
 		}
 
-		// 3. No nested placeholders in session map.
+		// 3. No nested session-issued placeholders in session map.
 		for tok, val := range sess.orig {
-			if strings.Contains(val, placeholderPrefix) {
-				t.Fatalf("nested placeholder stored in session: %q -> %q", tok, val)
+			for otherTok := range sess.orig {
+				if strings.Contains(val, otherTok) {
+					t.Fatalf("nested placeholder stored in session: %q -> %q (contains %q)", tok, val, otherTok)
+				}
 			}
 		}
 	})

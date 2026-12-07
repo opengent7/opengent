@@ -155,7 +155,6 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 	sw := wire.NewSSEWriter(w, clk)
 	enc := encoderFor(client, sw, r, clk)
 	dec := decoderFor(upstream)
-	var col collector
 	var out Outcome
 	var lg *loopguard.Guard
 	if opt.LoopGuard {
@@ -181,12 +180,13 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 			}
 		}
 		switch ev.Kind {
+		case KText, KToolStart:
+			out.Said = true
 		case KStop:
 			out.Ended = out.Ended || stopEnds(upstream)
 		case KError:
 			out.Ended, out.Failed = true, true
 		}
-		col.add(ev)
 		enc.event(ev)
 	}
 	alive := func() {
@@ -207,7 +207,6 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 		}
 		return nil
 	}, alive)
-	out.Said = saidAnything(col.res.Parts)
 	switch {
 	case errors.Is(err, ErrLoopDetected):
 		out.Failed = true

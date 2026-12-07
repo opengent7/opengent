@@ -48,6 +48,9 @@ func (r Rule) Validate() error {
 	if hasCIDR && r.Action == ActionAllow && OverlapsMetadata(r.CIDR) {
 		return fmt.Errorf("cidr %s covers a cloud metadata address and cannot be allowed", r.CIDR)
 	}
+	if hasCIDR && r.Action == ActionAllow && OverlapsForbiddenOrLoopback(r.CIDR) {
+		return fmt.Errorf("cidr %s covers a loopback, link-local, unspecified, or multicast address and cannot be allowed", r.CIDR)
+	}
 	return nil
 }
 
@@ -229,13 +232,13 @@ func (p Policy) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now
 	addr = addr.WithZone("").Unmap()
 	var v4s [4]netip.Addr
 	v4n := 0
-	if isMetadataUnmapped(addr) {
+	if forbiddenUnmapped(addr) || addr.IsLoopback() {
 		return false
 	}
 	if addr.Is6() {
 		v4s, v4n = embeddedIPv4s(addr)
 		for i := range v4n {
-			if isMetadataUnmapped(v4s[i]) {
+			if forbiddenUnmapped(v4s[i]) || v4s[i].IsLoopback() {
 				return false
 			}
 		}
@@ -381,10 +384,23 @@ var metadataPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("169.254.0.23/32"),    // 腾讯云
 	netip.MustParsePrefix("169.254.169.254/32"), // AWS / GCP / Azure / OpenStack
 	netip.MustParsePrefix("169.254.170.2/32"),   // AWS ECS 任务元数据
+	netip.MustParsePrefix("169.254.170.23/32"),  // AWS EKS Pod Identity
 	netip.MustParsePrefix("192.0.0.192/32"),     // Oracle Compute Cloud Classic
 	netip.MustParsePrefix("100.100.100.200/32"), // 阿里云
 	netip.MustParsePrefix("fd00:ec2::254/128"),  // AWS IPv6
+	netip.MustParsePrefix("fd00:ec2::23/128"),   // AWS EKS Pod Identity IPv6
 	netip.MustParsePrefix("fd20:ce::254/128"),   // GCP IPv6
+}
+
+var forbiddenOrLoopbackPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("::/128"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
 }
 
 var metadataHosts = []string{
@@ -495,7 +511,7 @@ func isMetadataUnmapped(a netip.Addr) bool {
 		b := a.As4()
 		switch b[0] {
 		case 169:
-			return b[1] == 254 && ((b[2] == 169 && b[3] == 254) || (b[2] == 0 && b[3] == 23) || (b[2] == 170 && b[3] == 2))
+			return b[1] == 254 && ((b[2] == 169 && b[3] == 254) || (b[2] == 0 && b[3] == 23) || (b[2] == 170 && (b[3] == 2 || b[3] == 23)))
 		case 100:
 			return b == [4]byte{100, 100, 100, 200}
 		case 192:
@@ -658,6 +674,22 @@ func OverlapsMetadata(p netip.Prefix) bool {
 		}
 	}
 	return embeddedIPv4Overlaps(p, metadataPrefixes)
+}
+
+func OverlapsForbiddenOrLoopback(p netip.Prefix) bool {
+	if !p.IsValid() {
+		return false
+	}
+	p = CanonicalPrefix(p)
+	for _, f := range forbiddenOrLoopbackPrefixes {
+		if p.Overlaps(f) {
+			return true
+		}
+	}
+	if embeddedIPv4Overlaps(p, forbiddenOrLoopbackPrefixes) {
+		return true
+	}
+	return OverlapsMetadata(p)
 }
 
 // 沙箱平台无法在匹配时排除元数据域名，故覆盖元数据或其子域名的通配不可翻译；includeApex 表示平台通配含顶级域（如 Daytona）。

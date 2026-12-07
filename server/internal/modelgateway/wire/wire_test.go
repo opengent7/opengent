@@ -164,3 +164,21 @@ func TestAllowedEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestIsEventStreamContentType(t *testing.T) {
+	for _, tc := range []struct {
+		ct   string
+		want bool
+	}{
+		{"text/event-stream", true},
+		{"Text/Event-Stream; charset=utf-8", true},
+		{"TEXT/EVENT-STREAM ; charset=UTF-8", true},
+		{"application/json", false},
+		{"text/event-stream-extra", false},
+		{"", false},
+	} {
+		if got := IsEventStreamContentType(tc.ct); got != tc.want {
+			t.Errorf("IsEventStreamContentType(%q) = %v, want %v", tc.ct, got, tc.want)
+		}
+	}
+}

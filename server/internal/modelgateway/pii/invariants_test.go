@@ -51,9 +51,11 @@ func TestInvariantPIIMaskRestoreBijection(t *testing.T) {
 		sess := reg.NewSession("tnt_bij")
 		masked, _ := MaskText(orig, sess)
 		for tok, val := range sess.orig {
-			if strings.Contains(val, placeholderPrefix) {
-				sess.Clear()
-				t.Fatalf("iter %d: nested placeholder stored in session: %q -> %q", i, tok, val)
+			for otherTok := range sess.orig {
+				if strings.Contains(val, otherTok) {
+					sess.Clear()
+					t.Fatalf("iter %d: nested session placeholder stored: %q -> %q (contains %q)", i, tok, val, otherTok)
+				}
 			}
 		}
 		restored := RestoreText(masked, sess)

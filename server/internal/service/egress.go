@@ -440,7 +440,7 @@ func (s *EgressService) syncTunnelInstances(ctx context.Context, now time.Time) 
 	for _, r := range rows {
 		insts = append(insts, sqlc.ListNodeEgressInstancesRow(r))
 	}
-	all, err := s.nodePolicy(ctx, insts, now)
+	all, err := s.nodePolicy(ctx, insts, now, true)
 	if err != nil {
 		return err
 	}
@@ -465,7 +465,7 @@ func (s *EgressService) syncNode(ctx context.Context, n sqlc.ListEgressNodesRow,
 	}); err != nil {
 		return err
 	}
-	msg, err := s.nodePolicy(ctx, insts, now)
+	msg, err := s.nodePolicy(ctx, insts, now, n.TenantID == ids.PoolTenant)
 	if err != nil {
 		return err
 	}
@@ -480,7 +480,7 @@ func (s *EgressService) syncNode(ctx context.Context, n sqlc.ListEgressNodesRow,
 	})
 }
 
-func (s *EgressService) nodePolicy(ctx context.Context, insts []sqlc.ListNodeEgressInstancesRow, now time.Time) (*tunnelv1.EgressPolicy, error) {
+func (s *EgressService) nodePolicy(ctx context.Context, insts []sqlc.ListNodeEgressInstancesRow, now time.Time, stripPrivateCIDRAllow bool) (*tunnelv1.EgressPolicy, error) {
 	msg := &tunnelv1.EgressPolicy{Policies: map[string]*tunnelv1.EgressRules{}}
 	byTenant := map[string][]string{}
 	for _, in := range insts {
@@ -513,7 +513,11 @@ func (s *EgressService) nodePolicy(ctx context.Context, insts []sqlc.ListNodeEgr
 				rules := slices.Clone(s.platform)
 				for _, r := range rows {
 					if !r.ProjectID.Valid || r.ProjectID.String == projectID {
-						rules = append(rules, ruleFromRow(r))
+						rule := ruleFromRow(r)
+						if stripPrivateCIDRAllow && rule.Private() {
+							continue
+						}
+						rules = append(rules, rule)
 					}
 				}
 				msg.Policies[tenantID+"/"+projectID] = policyProto(domain.BuildEgressPolicy(rules, domains, now))

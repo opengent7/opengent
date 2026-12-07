@@ -302,6 +302,9 @@ func prepareCall(op opSpec, ac authContext, opts callOptions, stdin io.Reader) (
 		if val == "" {
 			return preparedRequest{}, fmt.Errorf("path parameter %q must not be empty", p.Name)
 		}
+		if val == "." || val == ".." || strings.ContainsAny(val, "/\\?\r\n\x00") {
+			return preparedRequest{}, fmt.Errorf("path parameter %q contains forbidden path characters", p.Name)
+		}
 		used[p.Name] = true
 		path = strings.ReplaceAll(path, "{"+p.Name+"}", url.PathEscape(val))
 	}

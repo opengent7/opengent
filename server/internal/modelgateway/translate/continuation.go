@@ -16,6 +16,7 @@ const (
 	MaxStreamContinuations     = 2
 	MaxContinuationInputTokens = 128_000
 	maxOverlapCheck            = 64
+	maxContinuationAccBytes    = 512 << 10
 )
 
 func SupportsPrefill(proto wire.Protocol, model, host string) bool {
@@ -82,8 +83,9 @@ func StreamContinued(
 		lg = loopguard.New()
 	}
 
-	var col collector
 	var acc strings.Builder
+	accOverflow := false
+	said := false
 	hasToolCall := false
 	looped := false
 
@@ -123,13 +125,22 @@ func StreamContinued(
 			}
 			switch ev.Kind {
 			case KText:
-				acc.WriteString(ev.Text)
+				said = true
+				if !accOverflow {
+					if acc.Len()+len(ev.Text) > maxContinuationAccBytes {
+						accOverflow = true
+						acc.Reset()
+					} else {
+						acc.WriteString(ev.Text)
+					}
+				}
+			case KToolStart:
+				said = true
 			case KStop:
 				ended = ended || stopEnds(upstream)
 			case KError:
 				ended, failed = true, true
 			}
-			col.add(ev)
 			enc.event(ev)
 		}
 		alive := func() {
@@ -157,7 +168,7 @@ func StreamContinued(
 		if errors.Is(err, ErrLoopDetected) || failed || (err == nil && ended) {
 			break
 		}
-		if resume == nil || hasToolCall || acc.Len() == 0 {
+		if resume == nil || hasToolCall || accOverflow || acc.Len() == 0 {
 			break
 		}
 		nextBody, rerr := resume(acc.String())
@@ -170,7 +181,7 @@ func StreamContinued(
 	out := Outcome{
 		Ended:  ended,
 		Failed: failed,
-		Said:   saidAnything(col.res.Parts),
+		Said:   said,
 	}
 	switch {
 	case errors.Is(err, ErrLoopDetected):

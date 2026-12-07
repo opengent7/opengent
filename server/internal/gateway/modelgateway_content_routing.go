@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -127,7 +128,7 @@ func (g *ModelGateway) runDecisionModel(
 	defer clear(promptBody)
 
 	start := time.Now()
-	rec := newBufferResponseWriter()
+	rec := newBufferResponseWriter(maxDecisionReplyBytes, cancel)
 	reqID := ids.New(ids.ModelRequest)
 	res, callErr := plugin.Call(dctx, modelgateway.CallRequest{
 		Upstream: modelgateway.Upstream{
@@ -185,22 +186,41 @@ func (g *ModelGateway) runDecisionModel(
 
 	replyBytes := rec.body.Bytes()
 	defer clear(replyBytes)
-	if callErr != nil {
+	if callErr != nil || rec.overflow {
 		return contentroute.Decision{}, false
 	}
 	return contentroute.ParseDecisionReply(dt.Protocol, replyBytes, memberCount)
 }
 
+const maxDecisionReplyBytes = 64 << 10
+
+var errDecisionReplyTooLarge = errors.New("decision model reply exceeded limit")
+
 type bufferResponseWriter struct {
-	hdr    http.Header
-	status int
-	body   bytes.Buffer
+	hdr      http.Header
+	status   int
+	body     bytes.Buffer
+	limit    int
+	cancel   context.CancelFunc
+	overflow bool
 }
 
-func newBufferResponseWriter() *bufferResponseWriter {
-	return &bufferResponseWriter{hdr: make(http.Header), status: http.StatusOK}
+func newBufferResponseWriter(limit int, cancel context.CancelFunc) *bufferResponseWriter {
+	return &bufferResponseWriter{hdr: make(http.Header), status: http.StatusOK, limit: limit, cancel: cancel}
 }
 
-func (b *bufferResponseWriter) Header() http.Header         { return b.hdr }
-func (b *bufferResponseWriter) WriteHeader(code int)        { b.status = code }
-func (b *bufferResponseWriter) Write(p []byte) (int, error) { return b.body.Write(p) }
+func (b *bufferResponseWriter) Header() http.Header  { return b.hdr }
+func (b *bufferResponseWriter) WriteHeader(code int) { b.status = code }
+func (b *bufferResponseWriter) Write(p []byte) (int, error) {
+	if b.overflow {
+		return 0, errDecisionReplyTooLarge
+	}
+	if b.limit > 0 && b.body.Len()+len(p) > b.limit {
+		b.overflow = true
+		if b.cancel != nil {
+			b.cancel()
+		}
+		return 0, errDecisionReplyTooLarge
+	}
+	return b.body.Write(p)
+}

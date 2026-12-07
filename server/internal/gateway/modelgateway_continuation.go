@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -134,7 +133,7 @@ func (w *continuationWriter) Write(b []byte) (int, error) {
 	if !w.off && !w.fired {
 		if w.sniff == nil {
 			ct := w.Header().Get("Content-Type")
-			if !strings.HasPrefix(ct, "text/event-stream") {
+			if !wire.IsEventStreamContentType(ct) {
 				w.off = true
 				return w.ResponseWriter.Write(b)
 			}

@@ -517,6 +517,10 @@ func analyzeFoldedField(obj wire.TopLevelObject, target string, capTokens int) f
 	case info.anyNonPositive:
 		info.effectiveState = fieldNonPositive
 		info.needsRewriteCap = true
+	case info.anyNonNumber:
+		// 非数字值（如字符串 "999999"）可能被宽松上游强转为整数绕过封顶，fail-closed 一律改写为 cap。
+		info.effectiveState = fieldNonNumber
+		info.needsRewriteCap = true
 	case info.hasExact && info.exactLastState == fieldNull:
 		info.effectiveState = fieldNull
 	case !info.hasExact && info.hasAlias:
@@ -552,7 +556,7 @@ func scanTopObject(body []byte, backing []wire.TopLevelField) (wire.TopLevelObje
 	return wire.ParseTopLevelObject(body)
 }
 
-// 绝不抬高已有合法上限，单一非法非数字原样返回；Chat 保留显式 null 兄弟不双设；Anthropic 联动调整 thinking.budget_tokens。
+// 绝不抬高已有合法上限，非法非数字（含数字字符串）亦 fail-closed 覆写为 capTokens；Chat 保留显式 null 兄弟不双设；Anthropic 联动调整 thinking.budget_tokens。
 func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool) {
 	if capTokens <= 0 || len(body) == 0 {
 		return body, false

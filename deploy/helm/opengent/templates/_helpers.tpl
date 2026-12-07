@@ -27,10 +27,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{ .Values.ca.existingSecret | default (printf "%s-ca" (include "opengent.fullname" .)) }}
 {{- end -}}
 
-{{/* 数据库连接串的来源：外部 url、existingSecret 的 database-url，或自带 PostgreSQL。 */}}
+{{/* 数据库连接串的来源：existingSecret 的 database-url，或本 Chart 管理的 Secret（含自带 PG 或外部 url）。 */}}
 {{- define "opengent.databaseURLEnv" -}}
 - name: OPENGENT_DATABASE__URL
-{{- if .Values.database.url }}
+{{- if and .Values.database.url .Values.secrets.existingSecret }}
   value: {{ .Values.database.url | quote }}
 {{- else }}
   valueFrom:
@@ -145,7 +145,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ $mg.attemptUnknownAfter | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL
   value: {{ $mg.backendCostSyncInterval | default "0s" | toString | quote }}
-{{- $mismatch := $mg.pluginDigestMismatch | default "fail" }}
+{{- $mismatch := $mg.pluginDigestMismatch | default .root.Values.gateway.pluginDigestMismatch | default "fail" }}
 {{- if not (has $mismatch (list "fail" "disable_plugin")) }}
 {{- fail "modelGateway.pluginDigestMismatch must be fail or disable_plugin" }}
 {{- end }}

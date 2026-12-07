@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"slices"
@@ -622,4 +623,92 @@ func TestManagementReconcile(t *testing.T) {
 			t.Fatalf("%q leaked into results or logs:\n%s", s, all)
 		}
 	}
+}
+
+func TestManagementBreakerIsolatedPerTenant(t *testing.T) {
+	e := newProbeEnv(t)
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.Header.Get("Authorization") == "Bearer VALID_KEY_B" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"files":[]}`))
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+
+	baseURL, _ := url.Parse(srv.URL)
+	e.proxy.ModelGateway.Plugins[cliproxyapi.PluginKey] = cliproxyapi.New(connector.Options{Client: srv.Client()})
+	tm := &tenantMapManagement{
+		base: baseURL,
+		keys: map[string]string{
+			"tnt_a/mgw_a": "BAD_KEY_A",
+			"tnt_b/mgw_b": "VALID_KEY_B",
+		},
+		conns: map[string]ModelConnectionProbe{
+			"tnt_a/mgw_a": {PluginKey: cliproxyapi.PluginKey, External: true, Active: true, BaseURL: baseURL, ManagementScope: "dedicated"},
+			"tnt_b/mgw_b": {PluginKey: cliproxyapi.PluginKey, External: true, Active: true, BaseURL: baseURL, ManagementScope: "dedicated"},
+		},
+	}
+	e.proxy.ModelGateway.Connections = tm
+	e.proxy.ModelGateway.Management = tm
+	c := e.controlClient(t, ControlPlaneComponent)
+	ctx := context.Background()
+
+	// Tenant A exhausts CLIProxyAPI's 4-failure auth breaker on the shared host.
+	for i := range 5 {
+		req := ManagementRequest{
+			ConnectionTestRequest: ConnectionTestRequest{TenantID: "tnt_a", ProviderID: "mgw_a"},
+			Op:                    domain.GatewayManageAccountsRead,
+			Dedicated:             true,
+		}
+		res, err := c.ManageModelConnection(ctx, req)
+		if err != nil {
+			t.Fatalf("tenant A call %d: %v", i, err)
+		}
+		if res.OK || res.ErrorClass != domain.GatewayManagementForbidden {
+			t.Fatalf("tenant A call %d: got %+v", i, res)
+		}
+	}
+	if hits >= 5 {
+		t.Fatalf("expected tenant A breaker to open before 5th call, hits=%d", hits)
+	}
+
+	// Tenant B targeting the exact same host must not be locked out by tenant A's failures.
+	reqB := ManagementRequest{
+		ConnectionTestRequest: ConnectionTestRequest{TenantID: "tnt_b", ProviderID: "mgw_b"},
+		Op:                    domain.GatewayManageAccountsRead,
+		Dedicated:             true,
+	}
+	resB, err := c.ManageModelConnection(ctx, reqB)
+	if err != nil {
+		t.Fatalf("tenant B call: %v", err)
+	}
+	if !resB.OK {
+		t.Fatalf("tenant B was locked out by tenant A's breaker failures: %+v", resB)
+	}
+}
+
+type tenantMapManagement struct {
+	base  *url.URL
+	keys  map[string]string
+	conns map[string]ModelConnectionProbe
+}
+
+func (m *tenantMapManagement) ModelConnectionProbe(_ context.Context, tenantID, providerID string) (ModelConnectionProbe, error) {
+	c, ok := m.conns[tenantID+"/"+providerID]
+	if !ok {
+		return ModelConnectionProbe{}, ErrModelConnectionNotFound
+	}
+	return c, nil
+}
+
+func (m *tenantMapManagement) ModelManagementCredential(_ context.Context, tenantID, providerID string) (ManagementCredential, error) {
+	key, ok := m.keys[tenantID+"/"+providerID]
+	if !ok {
+		return ManagementCredential{}, ErrManagementNotConfigured
+	}
+	return ManagementCredential{BaseURL: m.base, Credential: modelgateway.Credential{Value: key}}, nil
 }

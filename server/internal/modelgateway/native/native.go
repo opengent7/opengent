@@ -257,7 +257,7 @@ handleOK:
 	defer func() { _ = res.Body.Close() }()
 	defer p.traceInto(&result, res.Header)
 	ct := res.Header.Get("Content-Type")
-	sse := strings.HasPrefix(ct, "text/event-stream")
+	sse := wire.IsEventStreamContentType(ct)
 	var bodyReader io.Reader
 	var firstContentAt time.Time
 	if sse {
@@ -440,7 +440,7 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 handleTranslatedOK:
 	defer func() { _ = res.Body.Close() }()
 	defer p.traceInto(&result, res.Header)
-	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+	if !wire.IsEventStreamContentType(res.Header.Get("Content-Type")) {
 		gate.stop()
 		// Upstream ignored stream:true; check pseudo-200 JSON error before writing bytes.
 		peeked, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
@@ -524,7 +524,7 @@ handleTranslatedOK:
 				if serr != nil {
 					return nil, serr
 				}
-				if contRes.StatusCode >= http.StatusBadRequest || !strings.HasPrefix(contRes.Header.Get("Content-Type"), "text/event-stream") {
+				if contRes.StatusCode >= http.StatusBadRequest || !wire.IsEventStreamContentType(contRes.Header.Get("Content-Type")) {
 					_ = contRes.Body.Close()
 					return nil, translate.ErrEndedShort
 				}

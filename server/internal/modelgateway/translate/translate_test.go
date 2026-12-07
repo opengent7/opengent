@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -426,6 +427,35 @@ func TestToolCallIDsSafeForAnthropic(t *testing.T) {
 	out := anthropicOutID(id)
 	if !safeIDChars.MatchString(out) || anthropicInID(out) != id || anthropicOutID("toolu_1") != "toolu_1" {
 		t.Fatalf("%q -> %q -> %q", id, out, anthropicInID(out))
+	}
+}
+
+func TestCollectorLinearAndContinuationBufferCap(t *testing.T) {
+	var col collector
+	const n = 5000
+	for range n {
+		col.add(Event{Kind: KText, Text: "ab"})
+	}
+	res := col.finish()
+	if len(res.Parts) != 1 || len(res.Parts[0].Text) != 2*n {
+		t.Fatalf("unexpected collected parts: len=%d textLen=%d", len(res.Parts), len(res.Parts[0].Text))
+	}
+
+	// StreamContinued must cap continuation accumulator at maxContinuationAccBytes and skip resume on overflow.
+	chunk := strings.Repeat("a", 64<<10)
+	var sse strings.Builder
+	sse.WriteString("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"model\":\"claude\",\"usage\":{\"input_tokens\":1}}}\n\n")
+	for range 10 {
+		sse.WriteString("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + chunk + "\"}}\n\n")
+	}
+	resumed := false
+	rec := httptest.NewRecorder()
+	_, _ = StreamContinued(wire.Chat, wire.Anthropic, &Request{Model: "claude"}, strings.NewReader(sse.String()), rec, Options{}, func(string) (io.Reader, error) {
+		resumed = true
+		return nil, errors.New("should not resume")
+	})
+	if resumed {
+		t.Fatalf("StreamContinued must not resume after exceeding maxContinuationAccBytes")
 	}
 }
 

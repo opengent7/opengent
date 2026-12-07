@@ -84,7 +84,7 @@ func TestBootstrapCancellationRetainsTokenForRetry(t *testing.T) {
 	if _, err := LoadOrEnrollIdentity(ctx, cfg); err != nil {
 		t.Fatalf("retry did not use preserved replacement token: %v", err)
 	}
-	if _, err := loadIdentity(cfg.Dir, cfg.InstanceID); err != nil {
+	if _, err := loadIdentity(cfg.Dir, cfg.InstanceID, cfg.CAFingerprint); err != nil {
 		t.Fatalf("identity not saved before token cleanup: %v", err)
 	}
 	if _, err := os.Stat(path + ".pending"); !errors.Is(err, os.ErrNotExist) {

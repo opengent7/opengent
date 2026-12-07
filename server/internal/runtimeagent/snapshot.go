@@ -410,6 +410,10 @@ func (s *SocketInit) stream(ctx context.Context, op string, format int) (net.Con
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect og-init: %w", err)
 	}
+	if err := verifyInitSocketPeer(conn); err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
 	conn = closeOnCancel(ctx, conn)
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)

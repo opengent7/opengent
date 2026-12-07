@@ -451,9 +451,24 @@ func (s *ProjectService) UpdateMemberRole(ctx context.Context, projectID, userID
 		if n == 0 {
 			return errs.NotFound("project member")
 		}
+		revoked := 0
+		if role != authz.ProjectAdmin {
+			m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: p.TenantID, UserID: userID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if errors.Is(err, pgx.ErrNoRows) || m.Role != authz.TenantAdmin || m.Status != "active" {
+				if revoked, err = revokeBreakGlassGrantsFor(ctx, q, p.TenantID, p.ID, userID, domain.GrantKindBreakGlass, nil, time.Now(), currentUserID(ctx)); err != nil {
+					return err
+				}
+			}
+		}
+		params := map[string]any{"user_id": userID, "role": role}
+		if revoked > 0 {
+			params["break_glass_revoked"] = revoked
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "updateProjectMember", ResourceType: "project", ResourceID: p.ID,
-			Params: map[string]any{"user_id": userID, "role": role},
+			Action: "updateProjectMember", ResourceType: "project", ResourceID: p.ID, Params: params,
 		})
 	})
 }
@@ -476,9 +491,20 @@ func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID str
 		if err != nil {
 			return err
 		}
+		// 移除项目成员时吊销其在该项目的活跃/待审批受控访问授权（活跃租户管理员的 break_glass 除外，share 一律吊销）。
+		kindOnly := ""
+		if m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: p.TenantID, UserID: userID}); err == nil && m.Role == authz.TenantAdmin && m.Status == "active" {
+			kindOnly = domain.GrantKindShare
+		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		revoked, err := revokeBreakGlassGrantsFor(ctx, q, p.TenantID, p.ID, userID, kindOnly, nil, time.Now(), currentUserID(ctx))
+		if err != nil {
+			return err
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "removeProjectMember", ResourceType: "project", ResourceID: p.ID,
-			Params: map[string]any{"user_id": userID, "instances_stopping": stopped, "model_keys_revoked": keys},
+			Params: map[string]any{"user_id": userID, "instances_stopping": stopped, "model_keys_revoked": keys, "break_glass_revoked": revoked},
 		})
 	})
 }

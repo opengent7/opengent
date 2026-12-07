@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/i18n"
@@ -36,6 +37,7 @@ type PreviewOptions struct {
 	PublicScheme                 string
 	Translator                   *i18n.Translator
 	Now                          func() time.Time
+	MaxWebSockets                int
 	WebSocketReauthorizeInterval time.Duration
 }
 
@@ -58,6 +60,8 @@ type previewProxy struct {
 	proxy   *httputil.ReverseProxy
 	cookies cookieCodec
 	errs    *instanceProxy
+	mu      sync.Mutex
+	ws      map[string]int
 }
 
 func NewPreviewProxy(o PreviewOptions) http.Handler {
@@ -66,6 +70,9 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 	}
 	if o.PublicScheme == "" {
 		o.PublicScheme = "https"
+	}
+	if o.MaxWebSockets <= 0 {
+		o.MaxWebSockets = 20
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -76,6 +83,7 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 	p := &previewProxy{
 		o: o, cookies: cookieCodec{key: o.CookieKey},
 		errs: &instanceProxy{o: InstanceOptions{Logger: o.Logger, Translator: o.Translator}},
+		ws:   map[string]int{},
 	}
 	p.proxy = &httputil.ReverseProxy{
 		Rewrite: p.rewrite,
@@ -87,6 +95,11 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 		ModifyResponse: func(resp *http.Response) error {
 			stripResponseCookie(resp.Header, PreviewCookie)
 			stripResponseCookie(resp.Header, SessionCookie)
+			// 禁止预览内应用通过带凭据的跨源 CORS 响应向其他预览子域或站点暴露受保护响应。
+			if resp.Request != nil && !previewRequestSameOrigin(resp.Request, p.o.PublicScheme) {
+				resp.Header.Del("Access-Control-Allow-Credentials")
+				resp.Header.Del("Access-Control-Allow-Origin")
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -147,12 +160,36 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if isWebSocketUpgrade(r) {
+		release, ok := p.acquireWebSocket(id)
+		if !ok {
+			p.errs.writeError(w, r, errs.New(errs.CodeRateLimited, "too many connections to this instance").
+				WithDetails(map[string]any{"limit": p.o.MaxWebSockets}))
+			return
+		}
+		defer release()
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
 		go p.monitorWebSocket(ctx, cancel, route)
 	}
 	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(ctx, previewRouteKey{}, previewRoute{Route: route, port: port})))
+}
+
+func (p *previewProxy) acquireWebSocket(id string) (func(), bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ws[id] >= p.o.MaxWebSockets {
+		return nil, false
+	}
+	p.ws[id]++
+	return func() {
+		p.mu.Lock()
+		p.ws[id]--
+		if p.ws[id] <= 0 {
+			delete(p.ws, id)
+		}
+		p.mu.Unlock()
+	}, true
 }
 
 func (p *previewProxy) monitorWebSocket(ctx context.Context, cancel context.CancelFunc, route Route) {
@@ -226,34 +263,39 @@ func previewCrossOrigin(r *http.Request) bool {
 }
 
 func previewCrossOriginForScheme(r *http.Request, expectedScheme string) bool {
+	isCORS := strings.EqualFold(r.Header.Get("Sec-Fetch-Mode"), "cors")
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		if !hasUpgradeRequest(r) && !hasUpgradeHeader(r) {
+		if !hasUpgradeRequest(r) && !hasUpgradeHeader(r) && !isCORS {
 			return false
 		}
 	}
+	return !previewRequestSameOrigin(r, expectedScheme)
+}
+
+func previewRequestSameOrigin(r *http.Request, expectedScheme string) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "same-origin", "none":
-		return false
+		return true
 	case "":
 	default:
-		return true
+		return false
 	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		return false
+		return true
 	}
 	if expectedScheme == "" {
 		expectedScheme = "https"
 	}
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-		return true
+		return false
 	}
 	if !strings.EqualFold(u.Scheme, expectedScheme) {
-		return true
+		return false
 	}
-	return !strings.EqualFold(u.Host, r.Host)
+	return strings.EqualFold(u.Host, r.Host)
 }
 
 func (p *previewProxy) session(w http.ResponseWriter, r *http.Request, id string, port int, c Credentials) {

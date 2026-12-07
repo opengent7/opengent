@@ -196,7 +196,7 @@ func (m *Matcher) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, n
 	}
 	addr = addr.WithZone("").Unmap()
 	if addr.Is4() {
-		if isMetadataUnmapped(addr) {
+		if forbiddenUnmapped(addr) || addr.IsLoopback() {
 			return false
 		}
 		if m != nil && len(m.v4Trie.nodes) > 0 {
@@ -214,12 +214,12 @@ func (m *Matcher) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, n
 		return viaDomain
 	}
 
-	if isMetadataUnmapped(addr) {
+	if forbiddenUnmapped(addr) || addr.IsLoopback() {
 		return false
 	}
 	v4s, v4n := embeddedIPv4s(addr)
 	for i := range v4n {
-		if isMetadataUnmapped(v4s[i]) {
+		if forbiddenUnmapped(v4s[i]) || v4s[i].IsLoopback() {
 			return false
 		}
 	}

@@ -26,6 +26,10 @@ func (s *SocketInit) Do(ctx context.Context, req oginit.Request) (*oginit.Respon
 	if err != nil {
 		return nil, fmt.Errorf("connect og-init: %w", err)
 	}
+	if err := verifyInitSocketPeer(conn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
 	conn = closeOnCancel(ctx, conn)
 	defer func() { _ = conn.Close() }()
 	if dl, ok := ctx.Deadline(); ok {

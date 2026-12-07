@@ -146,6 +146,9 @@ func installHTTPS() {
 			if req.URL.Scheme != "https" || len(via) > 5 {
 				return fmt.Errorf("%w: redirect to %s is not allowed", ErrFetch, req.URL.Redacted())
 			}
+			if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+				req.Header.Del("Authorization")
+			}
 			return nil
 		}}
 		client.InstallProtocol("https", githttp.NewClient(c))

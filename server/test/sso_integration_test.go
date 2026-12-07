@@ -222,6 +222,9 @@ func TestSSOConfiguration(t *testing.T) {
 	if r = c.do(http.MethodPut, path, body, bearer(w.adminA)); r.str("client_secret_last4") != "1234" || r.str("client_id") != "opengent-2" {
 		t.Fatalf("update without secret: %v", r.body)
 	}
+	// H3: 变更 issuer 或 protocol 但不重新提供 client_secret 须拒绝，防旧密钥发往新 IdP。
+	swapIssuer := map[string]any{"issuer": "https://evil-idp.example", "client_id": "opengent-2", "role_mappings": []any{}, "enabled": true}
+	expect(t, c.do(http.MethodPut, path, swapIssuer, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT")
 	var raw []byte
 	tx, _ := db.DB().Begin()
 	_, _ = tx.Exec(`SELECT set_config('app.platform_scope', 'on', true)`)

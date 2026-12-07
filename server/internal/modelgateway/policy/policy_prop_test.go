@@ -397,9 +397,7 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			fields = append(fields, `"messages":[{"role":"user","content":`+string(wire.AppendJSONString(nil, htmlPayload))+`}]`)
 		}
 
-		// Track whether we expect CapMaxTokens to produce a bounded numeric token field.
-		expectNumericBounded := true
-		singleExactNonNumber := false
+		// CapMaxTokens must always produce a bounded numeric token field (fail-closed on non-numbers).
 		var origExactWithin int
 
 		switch proto {
@@ -410,10 +408,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			case 1: // single exact key
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, `"max_output_tokens":`+tc.raw)
-				if tc.isSingleBad {
-					expectNumericBounded = false
-					singleExactNonNumber = true
-				}
 			case 2: // folded alias key
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, foldTokenKey(g, "max_output_tokens")+`:`+tc.raw)
@@ -435,10 +429,7 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			case 1: // single exact key
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, `"max_tokens":`+tc.raw)
-				if tc.isSingleBad {
-					expectNumericBounded = false
-					singleExactNonNumber = true
-				} else if tc.withinCap {
+				if tc.withinCap {
 					origExactWithin = tc.effectiveHint
 				}
 			case 2: // folded alias key
@@ -460,7 +451,7 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 
 			// Optionally attach Anthropic thinking block (valid budget relative to original max_tokens if within cap).
 			hasThinking := g.Bool()
-			if hasThinking && !singleExactNonNumber {
+			if hasThinking {
 				var budgetRaw string
 				if origExactWithin > 0 {
 					// If max_tokens was already <= capTokens, pick a valid thinking budget < origExactWithin
@@ -496,13 +487,10 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			// Mix of max_completion_tokens and max_tokens (absent, exact, folded, duplicate).
 			compMode := g.Int(0, 3)
 			legMode := g.Int(0, 3)
-			compBad := false
-			legBad := false
 			switch compMode {
 			case 1:
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, `"max_completion_tokens":`+tc.raw)
-				compBad = tc.isSingleBad
 			case 2:
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, foldTokenKey(g, "max_completion_tokens")+`:`+tc.raw)
@@ -515,7 +503,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			case 1:
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, `"max_tokens":`+tc.raw)
-				legBad = tc.isSingleBad
 			case 2:
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, foldTokenKey(g, "max_tokens")+`:`+tc.raw)
@@ -523,9 +510,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 				tc1 := genAdversarialTokenValue(g, capTokens)
 				tc2 := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, `"max_tokens":`+tc1.raw, `"max_tokens":`+tc2.raw)
-			}
-			if compBad || legBad {
-				expectNumericBounded = false
 			}
 		}
 
@@ -547,20 +531,9 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			t.Fatalf("CapMaxTokens altered HTML prompt content: %s", out)
 		}
 
-		if singleExactNonNumber {
-			if changed || !bytes.Equal(out, body) {
-				t.Fatalf("single exact non-number token must pass through unchanged: changed=%v out=%s", changed, out)
-			}
-			return
-		}
-
 		// Idempotence check: applying CapMaxTokens a second time with the same cap is a no-op.
 		if out2, changed2 := CapMaxTokens(proto, out, capTokens); changed2 || !bytes.Equal(out2, out) {
 			t.Fatalf("CapMaxTokens not idempotent on %s (cap=%d):\n  first:  %s\n  second: %s", proto, capTokens, out, out2)
-		}
-
-		if !expectNumericBounded {
-			return
 		}
 
 		outObj, ok := wire.ParseTopLevelObject(out)

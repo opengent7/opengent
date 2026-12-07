@@ -470,12 +470,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			allow = append(allow, a)
 		}
 	}
-	// 拒绝云元数据与链路本地红线，同时允许私有与回环地址以支持自托管沙箱平台。
-	sandboxHTTP := &http.Client{Transport: egress.GuardTransport(nil, nil)}
-	osb := &opensandbox.Driver{Allow: allow, HTTP: sandboxHTTP}
-	e2bd := &e2b.Driver{Allow: allow, HTTP: sandboxHTTP, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress, SessionCap: cfg.Sandbox.E2BSessionCap}
-	dtn := &daytona.Driver{Allow: allow, HTTP: sandboxHTTP, Templates: targets}
-	vcl := &vercel.Driver{Allow: allow, HTTP: sandboxHTTP, ServerName: install.ServerName, Templates: targets, PlatformEgress: cfg.Sandbox.VercelPlatformEgress}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	// 拒绝云元数据、链路本地与域名解析至回环，并禁止自动跟随重定向；SaaS 驱动强制走公网直连传输。
+	sandboxSelfHostedHTTP := &http.Client{Transport: egress.GuardDNSNoLoopbackTransport(nil, nil), CheckRedirect: noRedirect}
+	sandboxPublicHTTP := &http.Client{Transport: egress.GuardPublicTransport(nil, nil), CheckRedirect: noRedirect}
+	osb := &opensandbox.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP}
+	e2bd := &e2b.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP, SaaSHTTP: sandboxPublicHTTP, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress, SessionCap: cfg.Sandbox.E2BSessionCap}
+	dtn := &daytona.Driver{Allow: allow, HTTP: sandboxPublicHTTP, Templates: targets}
+	vcl := &vercel.Driver{Allow: allow, HTTP: sandboxPublicHTTP, ServerName: install.ServerName, Templates: targets, PlatformEgress: cfg.Sandbox.VercelPlatformEgress}
 	drivers := map[string]sandbox.Driver{
 		domain.SandboxDriverOpenSandbox: osb, domain.SandboxDriverE2B: e2bd, domain.SandboxDriverDaytona: dtn,
 		domain.SandboxDriverVercel: vcl,

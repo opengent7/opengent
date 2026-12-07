@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,8 +16,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/secret"
@@ -31,6 +34,8 @@ type ModelProviderService struct {
 	gatewayEnabled bool
 	tester         ModelProviderTester
 	testInterval   time.Duration
+	probeLimiter   ProbeLimiter
+	probeLimitOnce sync.Once
 	logger         *slog.Logger
 }
 
@@ -42,6 +47,23 @@ type ModelProviderTester interface {
 func (s *ModelProviderService) WithTester(t ModelProviderTester) *ModelProviderService {
 	s.tester = t
 	return s
+}
+
+func (s *ModelProviderService) allowProbe(ctx context.Context, tenantID string) error {
+	if s.probeLimiter == nil {
+		s.probeLimitOnce.Do(func() {
+			s.probeLimiter = memoryProbeLimiter{mem: ratelimit.NewMemory(probeRateLimitPerMinute, time.Minute, clock.Real{})}
+		})
+	}
+	ok, retry, err := s.probeLimiter.AllowN(ctx, tenantID, 1)
+	if err != nil {
+		return fmt.Errorf("model provider test rate limit: %w", err)
+	}
+	if !ok {
+		return errs.New(errs.CodeRateLimited, "too many model provider test requests; please retry shortly").
+			WithDetails(map[string]any{"retry_after_seconds": int(retry.Seconds()) + 1})
+	}
+	return nil
 }
 
 func (s *ModelProviderService) Test(ctx context.Context, id string) (gateway.ConnectionTestResult, error) {
@@ -58,6 +80,9 @@ func (s *ModelProviderService) Test(ctx context.Context, id string) (gateway.Con
 	}
 	if s.tester == nil {
 		return out, errs.New(errs.CodeUnavailable, "model provider tests run on the Gateway, which is not configured for this deployment")
+	}
+	if err := s.allowProbe(ctx, tenantID); err != nil {
+		return out, err
 	}
 	out, err := s.tester.TestModelProvider(ctx, tenantID, id)
 	switch {
@@ -355,6 +380,12 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 		var secretID string
 		var key []byte
 		if in.SecretID != nil {
+			for _, e := range existing {
+				if e.SecretID.Valid && e.SecretID.String == *in.SecretID && (e.BaseUrl != n.baseURL || e.Type != in.Type) {
+					return errs.New(errs.CodeConflict, "secret is already used by another model provider with a different target").
+						WithDetails(map[string]any{"field": "secret_id"})
+				}
+			}
 			sec, err := apiKeySecret(ctx, q, tenantID, *in.SecretID)
 			if err != nil {
 				return err
@@ -363,10 +394,12 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 			if key, err = s.box.Open(sec.ValueEnc, secretPurpose(tenantID, sec.ID)); err != nil {
 				return fmt.Errorf("decrypt api key secret %s: %w", sec.ID, err)
 			}
+			defer clear(key)
 		} else if secretID, err = s.newProviderKey(ctx, q, tenantID, userID, in.Type, *in.APIKey); err != nil {
 			return err
 		} else {
 			key = []byte(*in.APIKey)
+			defer clear(key)
 		}
 		legacyEnc, err := sealLegacyKey(s.box, tenantID, providerID, key)
 		if err != nil {
@@ -412,6 +445,13 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 			arg.Name, changed["name"] = text(n.name), n.name
 		}
 		if in.BaseURL != nil {
+			if n.baseURL != cur.BaseUrl {
+				reusingSameSecret := in.SecretID != nil && cur.SecretID.Valid && *in.SecretID == cur.SecretID.String
+				if (in.APIKey == nil && in.SecretID == nil) || reusingSameSecret {
+					return errs.New(errs.CodeConflict, "changing base_url requires providing a new api_key or a different secret_id").
+						WithDetails(map[string]any{"field": "base_url"})
+				}
+			}
 			arg.BaseUrl, changed["base_url"] = text(n.baseURL), n.baseURL
 		}
 		if n.models != nil {
@@ -432,6 +472,20 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 		}
 		switch {
 		case in.SecretID != nil:
+			nextBaseURL := cur.BaseUrl
+			if in.BaseURL != nil {
+				nextBaseURL = n.baseURL
+			}
+			others, err := q.ListModelProviders(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			for _, e := range others {
+				if e.ID != cur.ID && e.SecretID.Valid && e.SecretID.String == *in.SecretID && (e.BaseUrl != nextBaseURL || e.Type != cur.Type) {
+					return errs.New(errs.CodeConflict, "secret is already used by another model provider with a different target").
+						WithDetails(map[string]any{"field": "secret_id"})
+				}
+			}
 			sec, err := apiKeySecret(ctx, q, tenantID, *in.SecretID)
 			if err != nil {
 				return err
@@ -440,6 +494,7 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 			if err != nil {
 				return fmt.Errorf("decrypt api key secret %s: %w", sec.ID, err)
 			}
+			defer clear(key)
 			arg.ApiKeyEnc, err = sealLegacyKey(s.box, tenantID, id, key)
 			if err != nil {
 				return err
@@ -510,6 +565,7 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 			}
 			spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: providerKeyName(p.Type)}
 			sec, err := createSecretRow(ctx, q, s.box, p.TenantID, spec, "", "", "", string(key), []string{}, p.CreatedBy.String)
+			clear(key)
 			if err != nil {
 				return fmt.Errorf("migrate api key of %s: %w", p.ID, err)
 			}

@@ -68,8 +68,9 @@ spec:
         - name: valkey
           image: {{ .Values.redis.bundled.image }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["valkey-server"]
-          args: ["--requirepass", "$(REDIS_PASSWORD)", "--save", "", "--appendonly", "no"]
+          command: ["sh", "-c"]
+          args:
+            - 'printf "save \"\"\nappendonly no\nrequirepass \"%s\"\n" "$REDIS_PASSWORD" | exec valkey-server -'
           env:
             - name: REDIS_PASSWORD
               valueFrom:

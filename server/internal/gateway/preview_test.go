@@ -25,6 +25,9 @@ func TestPreviewCrossOrigin(t *testing.T) {
 		{"POST with the own Origin only", http.MethodPut, map[string]string{"Origin": "https://" + host}, false},
 		{"WebSocket from a sibling preview", http.MethodGet, map[string]string{"Upgrade": "websocket", "Origin": sibling}, true},
 		{"same-origin WebSocket", http.MethodGet, map[string]string{"Upgrade": "websocket", "Origin": "https://" + host}, false},
+		{"CORS GET from sibling preview", http.MethodGet, map[string]string{"Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-site", "Origin": sibling}, true},
+		{"CORS GET from cross-site", http.MethodGet, map[string]string{"Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "cross-site"}, true},
+		{"same-origin CORS GET", http.MethodGet, map[string]string{"Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-origin"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

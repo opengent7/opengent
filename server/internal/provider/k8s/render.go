@@ -283,7 +283,32 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 			{Name: "secrets", MountPath: "/run/opengent/secrets"},
 		},
 	}
+	prepInit := corev1.Container{
+		Name:  "prepare-runtime-dirs",
+		Image: s.Image,
+		Command: []string{
+			"/bin/sh", "-c",
+			"chown 10002:10002 /var/lib/opengent-runtime && chmod 0700 /var/lib/opengent-runtime && " +
+				"chown 0:0 /run && chmod 0755 /run && " +
+				"chown 10001:10001 /run/opengent/secrets && chmod 0700 /run/opengent/secrets",
+		},
+		SecurityContext: &corev1.SecurityContext{
+			AllowPrivilegeEscalation: &f,
+			ReadOnlyRootFilesystem:   &t,
+			Capabilities: &corev1.Capabilities{
+				Drop: []corev1.Capability{"ALL"},
+				Add:  []corev1.Capability{"CHOWN", "FOWNER"},
+			},
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: "run", MountPath: "/run"},
+			{Name: "runtime-state", MountPath: "/var/lib/opengent-runtime"},
+			{Name: "secrets", MountPath: "/run/opengent/secrets"},
+		},
+	}
 	pod := corev1.PodSpec{
+		InitContainers:                []corev1.Container{prepInit},
 		Containers:                    []corev1.Container{container},
 		AutomountServiceAccountToken:  &f,
 		EnableServiceLinks:            &f,

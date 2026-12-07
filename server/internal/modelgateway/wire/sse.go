@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -22,6 +23,17 @@ const (
 )
 
 var ErrSSEEventTooLarge = errors.New("SSE event exceeds gateway limit")
+
+// IsEventStreamContentType 按 RFC 9110 解析 MIME 媒体类型（忽略大小写与参数），判断响应是否为 text/event-stream。
+func IsEventStreamContentType(ct string) bool {
+	if mt, _, err := mime.ParseMediaType(ct); err == nil {
+		return mt == "text/event-stream"
+	}
+	if idx := strings.IndexByte(ct, ';'); idx >= 0 {
+		ct = ct[:idx]
+	}
+	return strings.EqualFold(strings.TrimSpace(ct), "text/event-stream")
+}
 
 func ReadSSE(r io.Reader, fn func(event, data string) error) error {
 	return ReadSSEAlive(r, fn, nil)

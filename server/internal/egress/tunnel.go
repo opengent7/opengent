@@ -21,11 +21,12 @@ const (
 const blockFlushInterval = 10 * time.Second
 
 type TunnelEgressConfig struct {
-	Resolve    func(ctx context.Context, host string) ([]netip.Addr, error)
-	Dial       func(ctx context.Context, network, address string) (net.Conn, error)
-	SendBlocks func(ctx context.Context, msg *tunnelv1.AgentMessage) error
-	Now        func() time.Time
-	Logger     *slog.Logger
+	Resolve      func(ctx context.Context, host string) ([]netip.Addr, error)
+	Dial         func(ctx context.Context, network, address string) (net.Conn, error)
+	SendBlocks   func(ctx context.Context, msg *tunnelv1.AgentMessage) error
+	Now          func() time.Time
+	Logger       *slog.Logger
+	BlockPrivate bool
 }
 
 type TunnelEgress struct {
@@ -52,14 +53,14 @@ func NewTunnelEgress(cfg TunnelEgressConfig) *TunnelEgress {
 		}
 	}
 	if cfg.Dial == nil {
-		var d net.Dialer
+		d := net.Dialer{Control: DialControlNoLoopback}
 		cfg.Dial = d.DialContext
 	}
 	t := &TunnelEgress{now: cfg.Now, policies: map[string]tunnelPolicy{}}
 	t.batcher = &BlockBatcher{Send: cfg.SendBlocks, Logger: cfg.Logger}
 	t.proxy = &Proxy{
 		Resolve: cfg.Resolve, Dial: cfg.Dial, Report: t, Now: cfg.Now, Logger: cfg.Logger,
-		SniffTimeout: 10 * time.Second, DialTimeout: 10 * time.Second,
+		SniffTimeout: 10 * time.Second, DialTimeout: 10 * time.Second, BlockPrivate: cfg.BlockPrivate,
 	}
 	return t
 }

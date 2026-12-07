@@ -10,9 +10,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -50,6 +52,23 @@ type MCPProxyRequestView struct {
 
 type MCPProxyRequestPage = Page[MCPProxyRequestView]
 
+func (s *CapabilityService) allowMCPTest(ctx context.Context, tenantID string) error {
+	if s.mcpTestLimiter == nil {
+		s.mcpTestLimitOnce.Do(func() {
+			s.mcpTestLimiter = memoryProbeLimiter{mem: ratelimit.NewMemory(probeRateLimitPerMinute, time.Minute, clock.Real{})}
+		})
+	}
+	ok, retry, err := s.mcpTestLimiter.AllowN(ctx, tenantID, 1)
+	if err != nil {
+		return fmt.Errorf("mcp server test rate limit: %w", err)
+	}
+	if !ok {
+		return errs.New(errs.CodeRateLimited, "too many MCP server test requests; please retry shortly").
+			WithDetails(map[string]any{"retry_after_seconds": int(retry.Seconds()) + 1})
+	}
+	return nil
+}
+
 func (s *CapabilityService) TestMcpServer(ctx context.Context, id string) (gateway.MCPProbeResult, error) {
 	var tenantID string
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
@@ -60,6 +79,10 @@ func (s *CapabilityService) TestMcpServer(ctx context.Context, id string) (gatew
 		if r.Kind != "remote" {
 			return invalidArgument("kind", errors.New("only remote MCP servers can be tested"))
 		}
+		if r.Status != domain.CapabilityActive {
+			return errs.New(errs.CodeInvalidState, "disabled or blocked MCP servers cannot be tested").
+				WithDetails(map[string]any{"status": r.Status})
+		}
 		tenantID = a.tenantID
 		return nil
 	}); err != nil {
@@ -67,6 +90,9 @@ func (s *CapabilityService) TestMcpServer(ctx context.Context, id string) (gatew
 	}
 	if s.mcpTester == nil {
 		return gateway.MCPProbeResult{}, errs.New(errs.CodeUnavailable, "MCP server tests run on the Gateway, which is not configured for this deployment")
+	}
+	if err := s.allowMCPTest(ctx, tenantID); err != nil {
+		return gateway.MCPProbeResult{}, err
 	}
 	res, err := s.mcpTester.TestMCPServer(ctx, tenantID, id)
 	switch {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -148,8 +149,36 @@ func (a *Agent) substituteMCPCapabilities(caps *Capabilities) (*Capabilities, bo
 	return &cloned, used, nil
 }
 
+func hasUnsafeModelProxyPath(rawURLPath, rawEscaped string) bool {
+	if strings.ContainsAny(rawURLPath, "\\\x00") || strings.ContainsAny(rawEscaped, "\\\x00") {
+		return true
+	}
+	for _, seg := range strings.Split(rawURLPath, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	cleaned := path.Clean(rawURLPath)
+	if !strings.HasPrefix(cleaned, "/p/") && !strings.HasPrefix(cleaned, "/m/") && !strings.HasPrefix(cleaned, "/mcp/") {
+		return true
+	}
+	if rawEscaped != "" {
+		lower := strings.ToLower(rawEscaped)
+		if strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.Contains(lower, "%00") {
+			return true
+		}
+		for _, seg := range strings.Split(lower, "/") {
+			if seg == "." || seg == ".." || seg == "%2e" || seg == "%2e%2e" || seg == ".%2e" || seg == "%2e." {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (m *modelProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !strings.HasPrefix(r.URL.Path, "/p/") && !strings.HasPrefix(r.URL.Path, "/m/") && !strings.HasPrefix(r.URL.Path, "/mcp/") {
+	if (!strings.HasPrefix(r.URL.Path, "/p/") && !strings.HasPrefix(r.URL.Path, "/m/") && !strings.HasPrefix(r.URL.Path, "/mcp/")) ||
+		hasUnsafeModelProxyPath(r.URL.Path, r.URL.RawPath) {
 		http.NotFound(w, r)
 		return
 	}

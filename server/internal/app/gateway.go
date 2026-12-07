@@ -70,6 +70,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	instances.SetEgressSync(queue.EnqueueEgressSyncNow)
 	tunnelEgress := egress.NewTunnelEgress(egress.TunnelEgressConfig{
 		SendBlocks: instances.RecordEgressBlocks, Logger: logger.With("component", "tunnel-egress"),
+		BlockPrivate: true,
 	})
 	go tunnelEgress.Run(ctx)
 	hub := tunnel.NewHub(tunnel.HubConfig{
@@ -387,11 +388,11 @@ func NewModelKeyEntry(mg config.ModelGateway, proxy *gateway.CredentialProxy, db
 	if proxy == nil || proxy.ModelGateway == nil {
 		return http.NotFoundHandler(), nil
 	}
-	keyProxy := *proxy
+	keyProxy := proxy.Clone()
 	keyProxy.Limiter = ratelimit.NewMemory(credentialRateLimit, time.Minute, clk)
 	keyProxy.Logger = logger
 	keys := service.NewModelVirtualKeyAuthService(db, clk, logger).WithAudit(audit.NewRecorder(clk))
-	entry := &gateway.ModelKeyEntry{Proxy: &keyProxy, Keys: keys}
+	entry := &gateway.ModelKeyEntry{Proxy: keyProxy, Keys: keys}
 	if mg.PublicIPRateLimit > 0 {
 		entry.IPLimiter = ratelimit.NewMemory(mg.PublicIPRateLimit, time.Minute, clk)
 	}
@@ -434,7 +435,7 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		Renewer:  service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger),
 		CA:       ca, CertTTL: cfg.Tunnel.NodeCertTTL,
 		Limiter:        ratelimit.NewMemory(credentialRateLimit, time.Minute, clk),
-		Transport:      egress.GuardTransport(nil, nil),
+		Transport:      egress.GuardDNSNoLoopbackTransport(nil, nil),
 		Logger:         logger,
 		Usage:          llmUsage,
 		Clock:          clk,
