@@ -1639,7 +1639,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | R8 | 订阅登录：平台模式下禁用，包括隐藏入口、包装脚本拒绝登录子命令、检测并删除订阅凭据文件（见 6.5） | P0 |
 | R9 | 受信签发方：接受平台私钥签名的短期令牌，通过 OAuth Token Exchange 直接换取 T3 会话（见 7.3） | P1 |
 | R10 | 能力声明：在环境描述符中增加 `opengent` 能力字段（Runtime 版本、Runtime Agent 版本、平台特性开关），供客户端判断兼容 | P1 |
-| R11 | MCP 端点默认关闭，由 Runtime 设置控制 | P0 |
+| R11 | 外部 MCP 客户端接入默认关闭，由 Runtime 设置控制（实例内 Agent 仍使用内部 `/mcp`） | P0 |
 | R12 | 运行日志：stdout/stderr 只输出系统日志，不含会话正文、提示词与密钥，供节点日志采集。平台模式下跳过启动时的配对签发与打印（上游 `t3 serve` 会打印 `Token` 与 `Pairing URL`，`t3 start` 会把配对地址写入日志，位置 `apps/server/src/serverRuntimeStartup.ts`） | P0 |
 | R13 | Skill / MCP / Agent 插件配置变更后，在 Provider 空闲时重建 Agent 会话以加载新配置，不打断进行中的回合（9.8） | P0 |
 

@@ -1,7 +1,7 @@
 # 成员客户端原理（双模式、OpenGent 线路、登录与更新）
 
 > 状态：有效
-> 最后核对：2026-12-02（基线提交 13de2009；补充共享实例目录 `InstanceDirectory`、环境别名作用域、桌面本地模式 T3 Connect / SSH 智能体自动安装、遥测默认关闭与统一语言设置）。此前 2026-11-06（D-098：本地模式经模型 API Key 使用平台模型）。此前 2026-11-05（M3 计划归档后更新引用）。此前 2026-10-26（第 5、6 项在测试机上以真实实例验收：制品退回镜像 CLI 的提示、模型变更需要重启的提示与“重启实例”、成员选择 Agent 版本后重启生效，见 plan-execution-runtime.md 6.1）。此前同日（t3code#63：成员在实例详情中为自己的实例选择 Agent 版本（租户打开“允许成员选择版本”时），确认事项 249、321–326）。此前 2026-10-25（t3code#62：已连接实例的警告——Agent 制品退回镜像 CLI、ACP Agent 未加入、组织模型变更需要重启——显示为输入框上方可关闭的提示，确认事项 271、299）。此前同日（t3code#60：网关专用模式尚无可用模型时，输入框不再显示上游的“启用 Provider”，改为组织模型的提示）。此前同日（t3code#59：描述符 `capabilities.opengent` 的 `modelsManaged` / `modelGatewayStatus`、“模型由组织管理”提示与模型列表热更新）。此前 2026-10-21（M6 A2：Qwen Code 包装脚本；t3code 93fa5b1b0b：R6 排空）
+> 最后核对：2026-12-07（R11 明确为默认拒绝外部 MCP 客户端认证与断言兑换，`/mcp` 保持挂载供实例内 Agent 使用每线程凭据）。此前 2026-12-02（基线提交 13de2009；补充共享实例目录 `InstanceDirectory`、环境别名作用域、桌面本地模式 T3 Connect / SSH 智能体自动安装、遥测默认关闭与统一语言设置）。此前 2026-11-06（D-098：本地模式经模型 API Key 使用平台模型）。此前 2026-11-05（M3 计划归档后更新引用）。此前 2026-10-26（第 5、6 项在测试机上以真实实例验收：制品退回镜像 CLI 的提示、模型变更需要重启的提示与“重启实例”、成员选择 Agent 版本后重启生效，见 plan-execution-runtime.md 6.1）。此前同日（t3code#63：成员在实例详情中为自己的实例选择 Agent 版本（租户打开“允许成员选择版本”时），确认事项 249、321–326）。此前 2026-10-25（t3code#62：已连接实例的警告——Agent 制品退回镜像 CLI、ACP Agent 未加入、组织模型变更需要重启——显示为输入框上方可关闭的提示，确认事项 271、299）。此前同日（t3code#60：网关专用模式尚无可用模型时，输入框不再显示上游的“启用 Provider”，改为组织模型的提示）。此前同日（t3code#59：描述符 `capabilities.opengent` 的 `modelsManaged` / `modelGatewayStatus`、“模型由组织管理”提示与模型列表热更新）。此前 2026-10-21（M6 A2：Qwen Code 包装脚本；t3code 93fa5b1b0b：R6 排空）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/apps/desktop/src/opengent/、t3code/apps/server/src/opengent/、t3code/packages/opengent-auth/、t3code/packages/opengent-instances/、t3code/packages/opengent-sdk/、server/internal/gateway/
 
 需求来源为 PRD §11；实施计划见 `archive/plan-m3-client.md`（已完成）；Gateway 侧的鉴权见 `arch-gateway-auth.md`。客户端是 T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建的版本；关闭该开关时行为等同上游。OpenGent 代码集中在各包的 `opengent/` 目录，上游文件只有薄接入点。
@@ -50,7 +50,7 @@ Runtime 在平台模式（`T3CODE_OPENGENT_PLATFORM=1`）下通过环境描述�
 | 目录浏览只允许 `/workspace` 与家目录（R4） | 浏览 RPC 解析符号链接后校验根目录，返回 `roots` | 浏览从 `/workspace` 开始 |
 | 不安装 / 升级 CLI、不自更新（R7） | 相关 RPC 拒绝 | 隐藏入口 |
 | 不允许个人订阅登录（R8） | 认证 RPC 拒绝；镜像中的包装脚本拒绝 `login`（`runtime/bin/`；Qwen Code 另拒绝 `auth`，并由系统级设置强制 API Key 方式），og-init 定期清理凭据文件 | 隐藏入口 |
-| MCP 端点默认关闭（R11） | `T3CODE_MCP_ENDPOINT=1` 才开启 | — |
+| 外部 MCP 客户端默认拒绝（R11） | `/mcp` 保持挂载供实例内 Agent 使用每线程凭据；`T3CODE_MCP_ENDPOINT=1` 才启用外部 MCP 客户端认证与断言兑换 | — |
 | 休眠 / 停止前排空（R6） | 只在平台模式注册 `/api/opengent/drain`（`environment:maintain`）：排空期间在派发入口拒绝发送消息与委派任务（已有回执的重放除外），带首条消息的新建线程在创建线程前即被拒绝；排队的回合不在排空期间启动（outbox 中的 `provider-turn.start` 保持待执行，恢复后按原顺序启动）；等 outbox 中执行中与已到期的副作用完成后返回；15 分钟租约，重启清除 | 发送失败时显示服务端消息（"This instance is stopping. Send the message again after it resumes."） |
 | 智能体设置只读（C7） | 拒绝修改 `providerInstances`（Runtime Agent 直接写 `settings.json`，不受影响） | 只读展示智能体、版本与模型 |
 | Workspace 上传（C8） | `projects.writeFile` 的分块上传：只在平台模式、限于两个根目录、拒绝 `..` 与符号链接、单文件 100 MB、`link(2)` 发布不覆盖、空闲 5 分钟回收 | 上传文件 / 文件夹 |

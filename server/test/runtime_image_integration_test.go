@@ -146,9 +146,13 @@ func TestRealRuntimeImage(t *testing.T) {
 		t.Fatal("the pairing credential must not appear in container logs")
 	}
 
-	if line := forwardRequest(t, dialTLS, "POST /mcp HTTP/1.1\r\nHost: instance\r\nContent-Type: application/json\r\n"+
-		"Content-Length: 2\r\nConnection: close\r\n\r\n{}"); !strings.HasPrefix(line, "HTTP/1.1 404") {
-		t.Fatalf("R11: the MCP endpoint must not be registered in platform mode: %q", line)
+	if status, headers := forwardRequest(t, dialTLS, "POST /mcp HTTP/1.1\r\nHost: instance\r\nContent-Type: application/json\r\n"+
+		"Content-Length: 2\r\nConnection: close\r\n\r\n{}"); status != http.StatusUnauthorized || headers.Get("WWW-Authenticate") != "Bearer" {
+		t.Fatalf("R11: /mcp must reject unauthenticated requests without advertising OAuth discovery in platform mode: status=%d www-authenticate=%q", status, headers.Get("WWW-Authenticate"))
+	}
+	if status, _ := forwardRequest(t, dialTLS, "POST /api/opengent/mcp-client-session HTTP/1.1\r\nHost: instance\r\nContent-Type: application/json\r\n"+
+		"Content-Length: 2\r\nConnection: close\r\n\r\n{}"); status != http.StatusNotFound {
+		t.Fatalf("R11: outside MCP client session exchange must not be registered when T3CODE_MCP_ENDPOINT is unset: status=%d", status)
 	}
 
 	// 仅 archive 构建含防凭据日志改动，npm 上游包镜像跳过。
@@ -191,7 +195,7 @@ func TestRealRuntimeImage(t *testing.T) {
 	}
 }
 
-func forwardRequest(t *testing.T, dialTLS func(context.Context, uint32) (*tls.Conn, error), raw string) string {
+func forwardRequest(t *testing.T, dialTLS func(context.Context, uint32) (*tls.Conn, error), raw string) (int, http.Header) {
 	t.Helper()
 	c, err := dialTLS(context.Background(), 7443)
 	if err != nil {
@@ -202,8 +206,12 @@ func forwardRequest(t *testing.T, dialTLS func(context.Context, uint32) (*tls.Co
 	if _, err := c.Write([]byte(raw)); err != nil {
 		t.Fatal(err)
 	}
-	line, _ := bufio.NewReader(c).ReadString('\n')
-	return strings.TrimSpace(line)
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatalf("read forwarded response: %v", err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, resp.Header
 }
 
 func dockerLogs(name string) ([]byte, error) {
