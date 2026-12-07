@@ -1,5 +1,4 @@
 -- name: CreateServiceAccountUser :exec
--- 服务账号对应的用户记录：没有密码，不能登录；邮箱使用保留域名 .invalid，不会与真实邮箱冲突。
 INSERT INTO users (id, email, name, kind) VALUES (sqlc.arg('id'), sqlc.arg('email'), sqlc.arg('name'), 'service_account');
 
 -- name: SetServiceAccountUser :exec
@@ -38,17 +37,12 @@ FROM service_accounts sa
 WHERE sa.tenant_id = sqlc.arg('tenant_id') AND (sqlc.narg('id')::text IS NULL OR sa.id = sqlc.narg('id'))
 ORDER BY sa.created_at, sa.id;
 
--- name: ListUserProjectIDs :many
-SELECT project_id FROM project_members WHERE tenant_id = $1 AND user_id = $2;
-
 -- name: RemoveUserProjectMemberships :exec
 DELETE FROM project_members WHERE tenant_id = $1 AND user_id = $2;
 
 -- name: SetApiTokenScopes :exec
--- 服务账号的 scope 修改后同步到它的 Key。
 UPDATE api_tokens SET scopes = sqlc.arg('scopes'), updated_at = now() WHERE user_id = sqlc.arg('user_id');
 
 -- name: ExpireApiTokenAt :execrows
--- 轮换：旧 Key 在给定时间失效（已更早过期的保持不变）。
 UPDATE api_tokens SET expires_at = least(expires_at, sqlc.arg('at')), updated_at = now()
 WHERE user_id = sqlc.arg('user_id') AND id = sqlc.arg('id') AND revoked_at IS NULL AND expires_at > sqlc.arg('now');

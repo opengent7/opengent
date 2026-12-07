@@ -105,6 +105,10 @@ func TestPutSegmentTunnelsHTTPObjectStoreThroughConnect(t *testing.T) {
 }
 
 func TestPutSegmentRetriesWhileEgressPolicyIsPending(t *testing.T) {
+	oldDelay := egressRetryInitialDelay
+	egressRetryInitialDelay = 10 * time.Millisecond
+	t.Cleanup(func() { egressRetryInitialDelay = oldDelay })
+
 	store := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }))
 	defer store.Close()
 	proxy := &connectOnlyProxy{refuse: 2}
@@ -119,7 +123,7 @@ func TestPutSegmentRetriesWhileEgressPolicyIsPending(t *testing.T) {
 	proxy.mu.Unlock()
 
 	old := egressRetryWindow
-	egressRetryWindow = 1200 * time.Millisecond
+	egressRetryWindow = 80 * time.Millisecond
 	t.Cleanup(func() { egressRetryWindow = old })
 	denied := &connectOnlyProxy{refuse: -1}
 	a = &Agent{cfg: Config{EgressProxy: "http://" + denied.serve(t)}}

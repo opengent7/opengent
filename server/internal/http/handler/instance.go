@@ -66,6 +66,35 @@ func (a *API) confirmInstanceGate(ctx context.Context, before service.Environmen
 	return before
 }
 
+func (a *API) gatedOp(ctx context.Context, fn func() (*service.InstanceOp, error)) (gen.InstanceOperation, error) {
+	gate, err := a.instanceGate(ctx)
+	if err != nil {
+		return gen.InstanceOperation{}, err
+	}
+	out, err := fn()
+	if err != nil {
+		return gen.InstanceOperation{}, err
+	}
+	return a.instanceOpDTO(ctx, out, gate), nil
+}
+
+func (a *API) actInstance(ctx context.Context, id string, action domain.InstanceAction, opts service.ActionOptions) (gen.InstanceOperationJSONResponse, error) {
+	op, err := a.gatedOp(ctx, func() (*service.InstanceOp, error) { return a.Instances.Act(ctx, id, action, opts) })
+	return gen.InstanceOperationJSONResponse(op), err
+}
+
+func (a *API) gatedInstance(ctx context.Context, fn func() (service.InstanceView, error)) (gen.Instance, error) {
+	gate, err := a.instanceGate(ctx)
+	if err != nil {
+		return gen.Instance{}, err
+	}
+	inst, err := fn()
+	if err != nil {
+		return gen.Instance{}, err
+	}
+	return a.singleInstanceDTO(ctx, inst, gate), nil
+}
+
 func (a *API) ConnectInstance(ctx context.Context, req gen.ConnectInstanceRequestObject) (gen.ConnectInstanceResponseObject, error) {
 	out, err := a.Instances.Connect(ctx, req.Instance)
 	if err != nil {
@@ -82,7 +111,7 @@ func (a *API) CreateMcpConnection(ctx context.Context, req gen.CreateMcpConnecti
 	}
 	var in service.MCPConnectionInput
 	if req.Body != nil {
-		in.Access, in.Label = string(deref(req.Body.Access)), deref(req.Body.Label)
+		in.Access, in.Label = enumStr(req.Body.Access), deref(req.Body.Label)
 	}
 	out, err := a.MCP.CreateConnection(ctx, req.Instance, in)
 	if err != nil {
@@ -103,10 +132,9 @@ func (a *API) CreateGatewayTicket(ctx context.Context, req gen.CreateGatewayTick
 }
 
 func (a *API) OpenInstancePreview(ctx context.Context, req gen.OpenInstancePreviewRequestObject) (gen.OpenInstancePreviewResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	out, err := a.Instances.OpenPreview(ctx, req.Instance, req.Body.Port)
+	out, err := requireBody(req.Body, func(b *gen.OpenInstancePreviewJSONRequestBody) (*service.InstancePreview, error) {
+		return a.Instances.OpenPreview(ctx, req.Instance, b.Port)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -126,20 +154,15 @@ func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObj
 	if err != nil {
 		return nil, err
 	}
-	scope := ""
-	if req.Params.Scope != nil {
-		scope = string(*req.Params.Scope)
-	}
 	f := service.InstanceFilter{
-		Scope: scope, ProjectID: deref(req.Params.ProjectId), OwnerID: deref(req.Params.OwnerId),
+		Scope: enumStr(req.Params.Scope), ProjectID: deref(req.Params.ProjectId), OwnerID: deref(req.Params.OwnerId),
 		TargetID: deref(req.Params.TargetId), CustomImageID: deref(req.Params.CustomImageId), Query: deref(req.Params.Q),
 	}
 	if req.Params.State != nil {
-		for _, st := range *req.Params.State {
-			f.States = append(f.States, string(st))
-		}
+		f.States = strs(*req.Params.State)
 	}
-	page, err := a.Instances.List(ctx, f, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.Instances.List(ctx, f, size, token)
 	if err != nil {
 		return nil, err
 	}
@@ -148,14 +171,12 @@ func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObj
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListInstances200JSONResponse{Items: make([]gen.Instance, 0, len(page.Items))}
-	for _, inst := range page.Items {
-		resp.Items = append(resp.Items, withLifecycleTimes(instanceDTO(inst, gate), times))
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListInstances200JSONResponse{
+		Items: mapSlice(page.Items, func(inst service.InstanceView) gen.Instance {
+			return withLifecycleTimes(instanceDTO(inst, gate), times)
+		}),
+		NextPageToken: optStr(page.NextPageToken),
+	}, nil
 }
 
 func (a *API) GetInstanceStats(ctx context.Context, _ gen.GetInstanceStatsRequestObject) (gen.GetInstanceStatsResponseObject, error) {
@@ -167,24 +188,20 @@ func (a *API) GetInstanceStats(ctx context.Context, _ gen.GetInstanceStatsReques
 }
 
 func (a *API) CreateInstance(ctx context.Context, req gen.CreateInstanceRequestObject) (gen.CreateInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	out, err := a.Instances.Create(ctx, service.CreateInstanceInput{
-		Name: req.Body.Name, ProjectID: req.Body.ProjectId, InstanceClass: deref(req.Body.InstanceClass),
-		TargetID: deref(req.Body.TargetId), IdempotencyKey: deref(req.Params.IdempotencyKey),
-		SecretIDs: deref(req.Body.SecretIds), OwnerID: deref(req.Body.OwnerId), CustomImageID: deref(req.Body.CustomImageId),
-		UseStandardImage: deref(req.Body.UseStandardImage),
-		AgentVersions:    agentVersionsIn(req.Body.AgentVersions),
+	op, err := a.gatedOp(ctx, func() (*service.InstanceOp, error) {
+		return requireBody(req.Body, func(b *gen.CreateInstanceRequest) (*service.InstanceOp, error) {
+			return a.Instances.Create(ctx, service.CreateInstanceInput{
+				Name: b.Name, ProjectID: b.ProjectId, InstanceClass: deref(b.InstanceClass),
+				TargetID: deref(b.TargetId), IdempotencyKey: deref(req.Params.IdempotencyKey),
+				SecretIDs: deref(b.SecretIds), OwnerID: deref(b.OwnerId), CustomImageID: deref(b.CustomImageId),
+				UseStandardImage: deref(b.UseStandardImage), AgentVersions: deref(b.AgentVersions),
+			})
+		})
 	})
 	if err != nil {
 		return nil, err
 	}
-	return gen.CreateInstance202JSONResponse(a.instanceOpDTO(ctx, out, gate)), nil
+	return gen.CreateInstance202JSONResponse(op), nil
 }
 
 func (a *API) GetInstance(ctx context.Context, req gen.GetInstanceRequestObject) (gen.GetInstanceResponseObject, error) {
@@ -205,65 +222,43 @@ func (a *API) GetInstance(ctx context.Context, req gen.GetInstanceRequestObject)
 }
 
 func (a *API) DeleteInstance(ctx context.Context, req gen.DeleteInstanceRequestObject) (gen.DeleteInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.actInstance(ctx, req.Instance, domain.ActionDelete, service.ActionOptions{Force: deref(req.Params.Force), IdempotencyKey: deref(req.Params.IdempotencyKey)})
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionDelete, service.ActionOptions{
-		Force: deref(req.Params.Force), IdempotencyKey: deref(req.Params.IdempotencyKey),
-	})
-	if err != nil {
-		return nil, err
-	}
-	return gen.DeleteInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.DeleteInstance202JSONResponse{InstanceOperationJSONResponse: op}, nil
 }
 
 func (a *API) StartInstance(ctx context.Context, req gen.StartInstanceRequestObject) (gen.StartInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.actInstance(ctx, req.Instance, domain.ActionStart, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionStart, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
-	if err != nil {
-		return nil, err
-	}
-	return gen.StartInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.StartInstance202JSONResponse{InstanceOperationJSONResponse: op}, nil
 }
 
 func (a *API) StopInstance(ctx context.Context, req gen.StopInstanceRequestObject) (gen.StopInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.actInstance(ctx, req.Instance, domain.ActionStop, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionStop, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
-	if err != nil {
-		return nil, err
-	}
-	return gen.StopInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.StopInstance202JSONResponse{InstanceOperationJSONResponse: op}, nil
 }
 
 func (a *API) UndeleteInstance(ctx context.Context, req gen.UndeleteInstanceRequestObject) (gen.UndeleteInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.actInstance(ctx, req.Instance, domain.ActionUndelete, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionUndelete, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
-	if err != nil {
-		return nil, err
-	}
-	return gen.UndeleteInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.UndeleteInstance202JSONResponse{InstanceOperationJSONResponse: op}, nil
 }
 
 func (a *API) RetryInstance(ctx context.Context, req gen.RetryInstanceRequestObject) (gen.RetryInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.actInstance(ctx, req.Instance, domain.ActionRetry, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionRetry, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
-	if err != nil {
-		return nil, err
-	}
-	return gen.RetryInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.RetryInstance202JSONResponse{InstanceOperationJSONResponse: op}, nil
 }
 
 func (a *API) GetOperation(ctx context.Context, req gen.GetOperationRequestObject) (gen.GetOperationResponseObject, error) {
@@ -284,17 +279,9 @@ func (a *API) CancelOperation(ctx context.Context, req gen.CancelOperationReques
 
 func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes) gen.Instance {
 	t := times[out.Id]
-	if t.Hibernate != nil {
-		at := t.Hibernate.UTC()
-		out.HibernateAt = &at
-	}
-	if t.Reclaim != nil {
-		at := t.Reclaim.UTC()
-		out.ReclaimAt = &at
-	}
+	out.HibernateAt, out.ReclaimAt = optUTC(t.Hibernate), optUTC(t.Reclaim)
 	if t.SessionDeadline != nil && t.PlannedRestart != nil && t.ForcedRestart != nil {
-		d, p, f := t.SessionDeadline.UTC(), t.PlannedRestart.UTC(), t.ForcedRestart.UTC()
-		out.SessionDeadline, out.PlannedRestartAt, out.ForcedRestartAt = &d, &p, &f
+		out.SessionDeadline, out.PlannedRestartAt, out.ForcedRestartAt = optUTC(t.SessionDeadline), optUTC(t.PlannedRestart), optUTC(t.ForcedRestart)
 	}
 	out.WakeEstimateSeconds = t.WakeEstimateSeconds
 	if t.SandboxWake != "" {
@@ -321,214 +308,168 @@ func (a *API) instanceOpDTO(ctx context.Context, o *service.InstanceOp, gate ser
 
 func instanceDTO(i service.InstanceView, gate service.EnvironmentGate) gen.Instance {
 	env := gate.For(i)
-	envStatus := gen.InstanceEnvironmentIdStatus(env.Status)
-	rev := max(i.Revision, int64(1))
 	out := gen.Instance{
-		Id: i.ID, Revision: &rev, ProjectId: i.ProjectID, OwnerId: i.OwnerID, Name: i.Name,
+		Id: i.ID, Revision: ptr(max(i.Revision, int64(1))), ProjectId: i.ProjectID, OwnerId: i.OwnerID, Name: i.Name,
 		State: gen.InstanceState(i.State), DesiredState: gen.InstanceDesiredState(i.DesiredState),
 		InstanceClass:    i.InstanceClass,
 		Resources:        gen.InstanceResources{CpuMillis: i.CPUMillis, MemoryBytes: i.MemoryBytes, DiskBytes: i.DiskBytes},
 		RuntimeVersionId: i.RuntimeVersionID, StatusReason: i.StatusReason, StatusMessage: i.StatusMessage,
-		PendingRuntimeVersionId: optString(i.PendingRuntimeVersionID),
-		CustomImageId:           optString(i.CustomImageID), CustomImageBuildId: optString(i.CustomImageBuildID),
-		TargetId: optString(i.TargetID), NodeId: optString(i.NodeID), Pinned: i.Pinned,
+		PendingRuntimeVersionId: optStr(i.PendingRuntimeVersionID),
+		CustomImageId:           optStr(i.CustomImageID), CustomImageBuildId: optStr(i.CustomImageBuildID),
+		TargetId: optStr(i.TargetID), NodeId: optStr(i.NodeID), Pinned: i.Pinned,
 		ArchiveExpiresAt: i.ArchiveExpiresAt, DeleteAfter: i.DeleteAfter, KeepAwakeUntil: i.KeepAwakeUntil, LastActiveAt: i.LastActiveAt,
 		CapabilityRestartRequiredAt: i.CapabilityRestartRequiredAt,
 		CreatedAt:                   i.CreatedAt, UpdatedAt: i.UpdatedAt,
 		EgressWarning: egressWarningDTO(i.EgressWarning), RebuildWarning: rebuildWarningDTO(i.RebuildWarning),
-		EnvironmentId: &env.ID, EnvironmentUrl: optString(env.URL),
-		EnvironmentIdStatus: &envStatus, EnvironmentIdPending: &env.Pending,
+		EnvironmentId: &env.ID, EnvironmentUrl: optStr(env.URL),
+		EnvironmentIdStatus: ptr(gen.InstanceEnvironmentIdStatus(env.Status)), EnvironmentIdPending: &env.Pending,
 	}
 	if len(i.AgentVersions) > 0 {
-		av := gen.InstanceAgentVersions(i.AgentVersions)
-		out.AgentVersions = &av
+		out.AgentVersions = ptr(gen.InstanceAgentVersions(i.AgentVersions))
 	}
 	if p := i.PendingImage; p != nil {
 		raw, _ := json.Marshal(p.CustomImageID)
-		out.PendingImage = &gen.PendingInstanceImage{CustomImageId: raw}
-		if p.WhenIdle {
-			out.PendingImage.WhenIdle = &p.WhenIdle
-		}
+		out.PendingImage = &gen.PendingInstanceImage{CustomImageId: raw, WhenIdle: optBool(p.WhenIdle)}
 	}
 	if w := i.ImageWarning; w != nil {
 		out.ImageWarning = &gen.InstanceImageWarning{
-			Code: gen.InstanceImageWarningCode(w.Code), CustomImageId: w.CustomImageID, Reason: w.Reason, OccurredAt: w.OccurredAt.UTC(),
-		}
-		if w.RuntimeVersionID != "" {
-			out.ImageWarning.RuntimeVersionId = &w.RuntimeVersionID
+			Code: gen.InstanceImageWarningCode(w.Code), CustomImageId: w.CustomImageID, Reason: w.Reason,
+			OccurredAt: w.OccurredAt.UTC(), RuntimeVersionId: optStr(w.RuntimeVersionID),
 		}
 	}
 	return out
 }
 
 func (a *API) HibernateInstance(ctx context.Context, req gen.HibernateInstanceRequestObject) (gen.HibernateInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.actInstance(ctx, req.Instance, domain.ActionHibernate, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionHibernate, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
-	if err != nil {
-		return nil, err
-	}
-	return gen.HibernateInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.HibernateInstance202JSONResponse{InstanceOperationJSONResponse: op}, nil
 }
 
 func (a *API) WakeInstance(ctx context.Context, req gen.WakeInstanceRequestObject) (gen.WakeInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.actInstance(ctx, req.Instance, domain.ActionWake, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionWake, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
-	if err != nil {
-		return nil, err
-	}
-	return gen.WakeInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.WakeInstance202JSONResponse{InstanceOperationJSONResponse: op}, nil
 }
 
 func (a *API) SnapshotInstance(ctx context.Context, req gen.SnapshotInstanceRequestObject) (gen.SnapshotInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.gatedOp(ctx, func() (*service.InstanceOp, error) {
+		return a.Instances.Snapshot(ctx, req.Instance, deref(req.Params.IdempotencyKey))
+	})
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.Instances.Snapshot(ctx, req.Instance, deref(req.Params.IdempotencyKey))
-	if err != nil {
-		return nil, err
-	}
-	return gen.SnapshotInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.SnapshotInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(op)}, nil
 }
 
 func (a *API) RebuildInstance(ctx context.Context, req gen.RebuildInstanceRequestObject) (gen.RebuildInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.gatedOp(ctx, func() (*service.InstanceOp, error) {
+		in := service.RebuildInput{IdempotencyKey: deref(req.Params.IdempotencyKey)}
+		if b := req.Body; b != nil {
+			in.SnapshotID, in.TargetID, in.SkipSnapshot = deref(b.SnapshotId), deref(b.TargetId), deref(b.SkipSnapshot)
+			in.RuntimeVersionID, in.ConfirmSnapshotFallback = deref(b.RuntimeVersionId), deref(b.ConfirmSnapshotFallback)
+		}
+		return a.Instances.Rebuild(ctx, req.Instance, in)
+	})
 	if err != nil {
 		return nil, err
 	}
-	in := service.RebuildInput{IdempotencyKey: deref(req.Params.IdempotencyKey)}
-	if b := req.Body; b != nil {
-		in.SnapshotID, in.TargetID, in.SkipSnapshot = deref(b.SnapshotId), deref(b.TargetId), deref(b.SkipSnapshot)
-		in.RuntimeVersionID = deref(b.RuntimeVersionId)
-		in.ConfirmSnapshotFallback = deref(b.ConfirmSnapshotFallback)
-	}
-	out, err := a.Instances.Rebuild(ctx, req.Instance, in)
-	if err != nil {
-		return nil, err
-	}
-	return gen.RebuildInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.RebuildInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(op)}, nil
 }
 
 func (a *API) RestoreInstance(ctx context.Context, req gen.RestoreInstanceRequestObject) (gen.RestoreInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.gatedOp(ctx, func() (*service.InstanceOp, error) {
+		in := service.RestoreInput{IdempotencyKey: deref(req.Params.IdempotencyKey)}
+		if req.Body != nil {
+			in.TargetID = deref(req.Body.TargetId)
+		}
+		return a.Instances.Restore(ctx, req.Instance, in)
+	})
 	if err != nil {
 		return nil, err
 	}
-	in := service.RestoreInput{IdempotencyKey: deref(req.Params.IdempotencyKey)}
-	if b := req.Body; b != nil {
-		in.TargetID = deref(b.TargetId)
-	}
-	out, err := a.Instances.Restore(ctx, req.Instance, in)
-	if err != nil {
-		return nil, err
-	}
-	return gen.RestoreInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.RestoreInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(op)}, nil
 }
 
 func (a *API) ArchiveInstance(ctx context.Context, req gen.ArchiveInstanceRequestObject) (gen.ArchiveInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.gatedOp(ctx, func() (*service.InstanceOp, error) {
+		return requireBody(req.Body, func(b *gen.ArchiveInstanceRequest) (*service.InstanceOp, error) {
+			return a.Instances.Archive(ctx, req.Instance, b.Reason, deref(req.Params.IdempotencyKey))
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	out, err := a.Instances.Archive(ctx, req.Instance, req.Body.Reason, deref(req.Params.IdempotencyKey))
-	if err != nil {
-		return nil, err
-	}
-	return gen.ArchiveInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.ArchiveInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(op)}, nil
 }
 
 func (a *API) TransferInstance(ctx context.Context, req gen.TransferInstanceRequestObject) (gen.TransferInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	inst, err := a.gatedInstance(ctx, func() (service.InstanceView, error) {
+		return requireBody(req.Body, func(b *gen.TransferInstanceRequest) (service.InstanceView, error) {
+			return a.Instances.Transfer(ctx, req.Instance, b.OwnerId)
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	inst, err := a.Instances.Transfer(ctx, req.Instance, req.Body.OwnerId)
-	if err != nil {
-		return nil, err
-	}
-	return gen.TransferInstance200JSONResponse(a.singleInstanceDTO(ctx, inst, gate)), nil
+	return gen.TransferInstance200JSONResponse(inst), nil
 }
 
 func (a *API) RestartInstance(ctx context.Context, req gen.RestartInstanceRequestObject) (gen.RestartInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.actInstance(ctx, req.Instance, domain.ActionRestart, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
 	if err != nil {
 		return nil, err
 	}
-	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionRestart, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
-	if err != nil {
-		return nil, err
-	}
-	return gen.RestartInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.RestartInstance202JSONResponse{InstanceOperationJSONResponse: op}, nil
 }
 
 func (a *API) KeepInstanceAwake(ctx context.Context, req gen.KeepInstanceAwakeRequestObject) (gen.KeepInstanceAwakeResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	op, err := a.gatedOp(ctx, func() (*service.InstanceOp, error) {
+		return requireBody(req.Body, func(b *gen.KeepAwakeRequest) (*service.InstanceOp, error) {
+			hours := min(max(b.Hours, -1), 1000) // 越界值交给 service 校验，这里只防止溢出
+			return a.Instances.KeepAwake(ctx, req.Instance, time.Duration(hours)*time.Hour, deref(req.Params.IdempotencyKey))
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	hours := min(max(req.Body.Hours, -1), 1000) // 越界值交给 service 校验，这里只防止溢出
-	out, err := a.Instances.KeepAwake(ctx, req.Instance, time.Duration(hours)*time.Hour, deref(req.Params.IdempotencyKey))
-	if err != nil {
-		return nil, err
-	}
-	return gen.KeepInstanceAwake202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(a.instanceOpDTO(ctx, out, gate))}, nil
+	return gen.KeepInstanceAwake202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(op)}, nil
 }
 
 func (a *API) PinInstance(ctx context.Context, req gen.PinInstanceRequestObject) (gen.PinInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	inst, err := a.gatedInstance(ctx, func() (service.InstanceView, error) { return a.Instances.SetPinned(ctx, req.Instance, true) })
 	if err != nil {
 		return nil, err
 	}
-	inst, err := a.Instances.SetPinned(ctx, req.Instance, true)
-	if err != nil {
-		return nil, err
-	}
-	return gen.PinInstance200JSONResponse(a.singleInstanceDTO(ctx, inst, gate)), nil
+	return gen.PinInstance200JSONResponse(inst), nil
 }
 
 func (a *API) UpdateInstance(ctx context.Context, req gen.UpdateInstanceRequestObject) (gen.UpdateInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	inst, err := a.gatedInstance(ctx, func() (service.InstanceView, error) {
+		return requireBody(req.Body, func(b *gen.UpdateInstanceRequest) (service.InstanceView, error) {
+			return a.Instances.Rename(ctx, req.Instance, b.Name)
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	inst, err := a.Instances.Rename(ctx, req.Instance, req.Body.Name)
-	if err != nil {
-		return nil, err
-	}
-	return gen.UpdateInstance200JSONResponse(a.singleInstanceDTO(ctx, inst, gate)), nil
+	return gen.UpdateInstance200JSONResponse(inst), nil
 }
 
 func (a *API) SetInstanceAgentVersions(ctx context.Context, req gen.SetInstanceAgentVersionsRequestObject) (gen.SetInstanceAgentVersionsResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	inst, err := a.gatedInstance(ctx, func() (service.InstanceView, error) {
+		return requireBody(req.Body, func(b *gen.SetInstanceAgentVersionsRequest) (service.InstanceView, error) {
+			return a.Instances.SetAgentVersions(ctx, req.Instance, b.AgentVersions)
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	inst, err := a.Instances.SetAgentVersions(ctx, req.Instance, req.Body.AgentVersions)
-	if err != nil {
-		return nil, err
-	}
-	return gen.SetInstanceAgentVersions200JSONResponse(a.singleInstanceDTO(ctx, inst, gate)), nil
+	return gen.SetInstanceAgentVersions200JSONResponse(inst), nil
 }
 
 func (a *API) GetInstanceAgentVersions(ctx context.Context, req gen.GetInstanceAgentVersionsRequestObject) (gen.GetInstanceAgentVersionsResponseObject, error) {
@@ -536,50 +477,30 @@ func (a *API) GetInstanceAgentVersions(ctx context.Context, req gen.GetInstanceA
 	if err != nil {
 		return nil, err
 	}
-	out := gen.InstanceAgentVersionChoice{
+	return gen.GetInstanceAgentVersions200JSONResponse{
 		MemberVersionChoice: c.MemberVersionChoice, Applies: c.NotApplied == "", RuntimeVersion: c.RuntimeVersion,
-		Agents: []gen.InstanceAgentVersionOptions{},
-	}
-	if c.NotApplied != "" {
-		r := gen.InstanceAgentVersionChoiceNotAppliedReason(c.NotApplied)
-		out.NotAppliedReason = &r
-	}
-	for _, ag := range c.Agents {
-		o := gen.InstanceAgentVersionOptions{
-			AgentKey: ag.Key, DisplayName: ag.DisplayName, SelectedVersion: ag.Selected, DefaultVersion: ag.Default,
-			Versions: make([]gen.InstanceAgentVersionOption, 0, len(ag.Versions)),
-		}
-		for _, v := range ag.Versions {
-			ch := v.Channel
-			if ch == "" {
-				ch = "stable"
+		NotAppliedReason: optEnum[gen.InstanceAgentVersionChoiceNotAppliedReason](c.NotApplied),
+		Agents: mapSlice(c.Agents, func(ag service.AgentVersionChoiceAgent) gen.InstanceAgentVersionOptions {
+			return gen.InstanceAgentVersionOptions{
+				AgentKey: ag.Key, DisplayName: ag.DisplayName, SelectedVersion: ag.Selected, DefaultVersion: ag.Default,
+				Versions: mapSlice(ag.Versions, func(v service.AgentVersionChoiceOption) gen.InstanceAgentVersionOption {
+					ch := v.Channel
+					if ch == "" {
+						ch = "stable"
+					}
+					return gen.InstanceAgentVersionOption{Version: v.Version, Channel: gen.InstanceAgentVersionOptionChannel(ch), Ready: v.Ready, ReleasedAt: v.ReleasedAt}
+				}),
 			}
-			o.Versions = append(o.Versions, gen.InstanceAgentVersionOption{
-				Version: v.Version, Channel: gen.InstanceAgentVersionOptionChannel(ch), Ready: v.Ready, ReleasedAt: v.ReleasedAt,
-			})
-		}
-		out.Agents = append(out.Agents, o)
-	}
-	return gen.GetInstanceAgentVersions200JSONResponse(out), nil
-}
-
-func agentVersionsIn(v *gen.InstanceAgentVersions) map[string]string {
-	if v == nil {
-		return nil
-	}
-	return *v
+		}),
+	}, nil
 }
 
 func (a *API) UnpinInstance(ctx context.Context, req gen.UnpinInstanceRequestObject) (gen.UnpinInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	inst, err := a.gatedInstance(ctx, func() (service.InstanceView, error) { return a.Instances.SetPinned(ctx, req.Instance, false) })
 	if err != nil {
 		return nil, err
 	}
-	inst, err := a.Instances.SetPinned(ctx, req.Instance, false)
-	if err != nil {
-		return nil, err
-	}
-	return gen.UnpinInstance200JSONResponse(a.singleInstanceDTO(ctx, inst, gate)), nil
+	return gen.UnpinInstance200JSONResponse(inst), nil
 }
 
 func operationDTO(o service.OperationView) gen.Operation {
@@ -587,20 +508,12 @@ func operationDTO(o service.OperationView) gen.Operation {
 		Id: o.ID, InstanceId: o.InstanceID, Type: gen.OperationType(o.Type), Status: gen.OperationStatus(o.Status),
 		ErrorCode: o.ErrorCode, ErrorMessage: o.ErrorMessage, CreatedAt: o.CreatedAt,
 		StartedAt: o.StartedAt, FinishedAt: o.FinishedAt,
-		ProjectId: optString(o.ProjectID), InstanceName: optString(o.InstanceName),
-		SnapshotId: optString(o.SnapshotID), RestoreSnapshotId: optString(o.RestoreSnapshotID), RequestedBy: optString(o.RequestedBy),
-	}
-	if o.ActorType != "" {
-		at := gen.OperationActorType(o.ActorType)
-		out.ActorType = &at
+		ProjectId: optStr(o.ProjectID), InstanceName: optStr(o.InstanceName),
+		SnapshotId: optStr(o.SnapshotID), RestoreSnapshotId: optStr(o.RestoreSnapshotID), RequestedBy: optStr(o.RequestedBy),
+		ActorType: optEnum[gen.OperationActorType](o.ActorType), CancelRequestedAt: o.CancelRequestedAt, Cancellable: optBool(o.Cancellable),
 	}
 	if o.WaitingReason != "" {
-		wr := gen.OperationWaitingReason(o.WaitingReason)
-		out.WaitingReason, out.WaitingMessage, out.WaitingSince = &wr, optString(o.WaitingMessage), o.WaitingSince
-	}
-	out.CancelRequestedAt = o.CancelRequestedAt
-	if o.Cancellable {
-		out.Cancellable = &o.Cancellable
+		out.WaitingReason, out.WaitingMessage, out.WaitingSince = ptr(gen.OperationWaitingReason(o.WaitingReason)), optStr(o.WaitingMessage), o.WaitingSince
 	}
 	return out
 }
@@ -625,15 +538,11 @@ func (a *API) UpgradeInstance(ctx context.Context, req gen.UpgradeInstanceReques
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.UpgradeInstanceResponse{Instance: a.singleInstanceDTO(ctx, out.Instance, gate)}
-	if out.WaitingImage {
-		resp.WaitingImage = &out.WaitingImage
-	}
+	resp := gen.UpgradeInstanceResponse{Instance: a.singleInstanceDTO(ctx, out.Instance, gate), WaitingImage: optBool(out.WaitingImage)}
 	if out.Operation == nil {
 		return gen.UpgradeInstance200JSONResponse(resp), nil
 	}
-	op := operationDTO(*out.Operation)
-	resp.Operation = &op
+	resp.Operation = ptr(operationDTO(*out.Operation))
 	return gen.UpgradeInstance202JSONResponse(resp), nil
 }
 
@@ -641,16 +550,8 @@ func rebuildWarningDTO(w *domain.InstanceRebuildWarning) *gen.InstanceRebuildWar
 	if w == nil {
 		return nil
 	}
-	out := &gen.InstanceRebuildWarning{Code: gen.InstanceRebuildWarningCode(w.Code), Reason: w.Reason, OccurredAt: w.OccurredAt.UTC()}
-	if w.SnapshotID != "" {
-		out.SnapshotId = &w.SnapshotID
+	return &gen.InstanceRebuildWarning{
+		Code: gen.InstanceRebuildWarningCode(w.Code), Reason: w.Reason, OccurredAt: w.OccurredAt.UTC(),
+		SnapshotId: optStr(w.SnapshotID), SnapshotCompletedAt: optUTC(w.SnapshotCompletedAt), OperationId: optStr(w.OperationID),
 	}
-	if w.SnapshotCompletedAt != nil {
-		at := w.SnapshotCompletedAt.UTC()
-		out.SnapshotCompletedAt = &at
-	}
-	if w.OperationID != "" {
-		out.OperationId = &w.OperationID
-	}
-	return out
 }

@@ -79,11 +79,8 @@ func (s *InstanceService) lockForAction(ctx context.Context, q *sqlc.Queries, te
 		return sqlc.AgentInstance{}, err
 	}
 	inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return inst, errs.NotFound("instance")
-	}
 	if err != nil {
-		return inst, err
+		return inst, notFoundOr(err, "instance")
 	}
 	admin, err := instanceAccess(ctx, q, inst, p)
 	if err != nil {
@@ -263,11 +260,8 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 			}
 		case in.SnapshotID != "":
 			snap, err := q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: inst.TenantID, InstanceID: inst.ID, ID: in.SnapshotID})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errs.NotFound("snapshot")
-			}
 			if err != nil {
-				return err
+				return notFoundOr(err, "snapshot")
 			}
 			if snap.Status != SnapshotAvailable {
 				return errs.New(errs.CodeInvalidState, "the snapshot is not available").
@@ -290,7 +284,7 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 				return err
 			}
 		}
-		if inst.State != string(domain.StateRunning) && inst.State != string(domain.StateUnavailable) {
+		if !domain.InstanceState(inst.State).CountsAsRunning() {
 			class := domain.InstanceClass{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
 			if err := s.checkQuota(ctx, q, project, inst.OwnerID, class, false); err != nil {
 				return err

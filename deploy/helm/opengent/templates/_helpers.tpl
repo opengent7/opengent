@@ -106,7 +106,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- .Values.redis.existingSecret | default (printf "%s-redis" (include "opengent.fullname" .)) }}
 {{- end -}}
 
-{{/* 对象存储的环境变量（控制面：快照；Gateway：桌面端更新源，M2 S5）。 */}}
+{{/* 对象存储环境变量（控制面用于快照，Gateway 用于桌面端更新源）。 */}}
 {{- define "opengent.objectstoreEnv" -}}
 {{- if or .Values.objectstore.endpoint .Values.objectstore.silo.enabled }}
 - name: OPENGENT_OBJECTSTORE__ENDPOINT
@@ -133,7 +133,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 
-{{/* 模型网关插件（M6 L）的环境变量：控制面只需要 enabled（.full=false），Gateway 需要全部（.full=true）。 */}}
+{{/* 模型网关环境变量：控制面仅需基础项（.full=false），Gateway 需要全部（.full=true）。 */}}
 {{- define "opengent.modelGatewayEnv" -}}
 {{- $mg := .root.Values.modelGateway }}
 {{- if and $mg.enabled (not .root.Values.tunnel.credentialPublicAddr) }}
@@ -154,7 +154,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if .root.Values.sub2api.enabled }}
 {{- $s2a := printf "%s-sub2api" (include "opengent.fullname" .root) }}
 {{- $ns := .root.Release.Namespace }}
-{{/* 平台自带的 Sub2API：指向它的租户连接不能使用专属后端级别的管理（产品决定 165）；列出 Service 的各种写法。 */}}
+{{/* 平台自带 Sub2API：指向它的租户连接禁止使用 dedicated 级管理；列出各 Service DNS 写法。 */}}
 - name: OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS
   value: {{ printf "http://%s:8080,http://%s.%s:8080,http://%s.%s.svc:8080,http://%s.%s.svc.cluster.local:8080" $s2a $s2a $ns $s2a $ns $s2a $ns | quote }}
 {{- end }}
@@ -203,7 +203,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end -}}
 
-{{/* 中继连接器的 peers（D-080）转成 OPENGENT_RELAY__PEERS：名称@host:port#指纹，逗号分隔。 */}}
+{{/* 中继连接器 peers 转成 OPENGENT_RELAY__PEERS（名称@host:port#指纹，逗号分隔）。 */}}
 {{- define "opengent.relayPeers" -}}
 {{- $items := list }}
 {{- range . }}
@@ -215,7 +215,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- join "," $items }}
 {{- end -}}
 
-{{/* 平台内置镜像仓库的令牌签名 Secret（自定义镜像 CI2）。 */}}
+{{/* 平台内置镜像仓库令牌签名 Secret。 */}}
 {{- define "opengent.registrySecretName" -}}
 {{- .Values.registry.existingSecret | default (printf "%s-registry-token" (include "opengent.fullname" .)) -}}
 {{- end }}

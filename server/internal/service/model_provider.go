@@ -48,10 +48,8 @@ func (s *ModelProviderService) Test(ctx context.Context, id string) (gateway.Con
 	var out gateway.ConnectionTestResult
 	var tenantID string
 	if err := s.manage(ctx, func(q *sqlc.Queries, tid, _ string) error {
-		if _, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tid, ID: id}); errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model provider")
-		} else if err != nil {
-			return err
+		if _, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tid, ID: id}); err != nil {
+			return notFoundOr(err, "model provider")
 		}
 		tenantID = tid
 		return nil
@@ -143,14 +141,11 @@ func syncLegacyProviderKeys(ctx context.Context, q *sqlc.Queries, box *secret.Bo
 }
 
 func (s *ModelProviderService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.ModelProviderManage)
 	if err != nil {
 		return err
 	}
-	if err := authz.CanTenant(p, authz.ModelProviderManage); err != nil {
-		return err
-	}
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		return fn(q, sc.TenantID, p.UserID)
 	}); err != nil {
 		return fmt.Errorf("model provider: %w", err)
@@ -182,11 +177,8 @@ func (s *ModelProviderService) Get(ctx context.Context, id string) (*ModelProvid
 	var out *ModelProvider
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		p, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model provider")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "model provider")
 		}
 		out, err = providerView(ctx, q, p)
 		return err
@@ -385,11 +377,8 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 			SecretID: text(secretID), AllowedProjectIds: allowed, Models: n.models,
 			ApiKeyEnc: legacyEnc, ApiKeyLast4: secret.Last4(string(key)), CreatedBy: text(userID), CredentialMode: mode,
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "a model provider of this type already exists").WithDetails(map[string]any{"field": "type"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "a model provider of this type already exists", "type")
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createModelProvider", ResourceType: "model_provider", ResourceID: p.ID,
@@ -414,11 +403,8 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 	var out *ModelProvider
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		cur, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model provider")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "model provider")
 		}
 		arg := sqlc.UpdateModelProviderParams{TenantID: tenantID, ID: id, Models: n.models}
 		changed := map[string]any{}

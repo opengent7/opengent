@@ -119,8 +119,6 @@ func EffectiveCompatibleFallback(platform AgentPackageSettings, tenant TenantAge
 	return platform.CompatibleFallback
 }
 
-var MaxMemberAgentVersions = len(AgentPackageAgents)
-
 var memberAgentVersionPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`)
 
 var (

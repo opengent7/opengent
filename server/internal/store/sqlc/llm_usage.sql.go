@@ -20,8 +20,7 @@ type DeleteModelUsageHourParams struct {
 	PeriodStart pgtype.Timestamptz
 }
 
-// 汇总按小时整体重算：先删除该小时的全部汇总行，再写入新的合计（同一事务）。维度变化（例如升级后增加的路由组与费用口径）
-// 不会留下旧行，重跑不放大。
+// 按小时整删重算（同一事务），避免维度演进留下旧行或重跑放大。
 func (q *Queries) DeleteModelUsageHour(ctx context.Context, arg DeleteModelUsageHourParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteModelUsageHour, arg.TenantID, arg.PeriodStart)
 	if err != nil {
@@ -71,8 +70,7 @@ type FinishLLMAttemptParams struct {
 	AttemptID      string
 }
 
-// 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
-// backend_trace_id 是外部后端在响应头报告的请求 ID（PR E.3），没有时为空。
+// 允许从 dispatching 或已被崩溃扫描标为 unknown 转为终态，已是终态的不再改写。
 func (q *Queries) FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptParams) (int64, error) {
 	result, err := q.db.Exec(ctx, finishLLMAttempt,
 		arg.TenantID,
@@ -132,8 +130,6 @@ type InsertLLMAttemptUsageParams struct {
 	AttemptID         string
 }
 
-// 尝试用量事件（M6 L 阶段 3）：失败切换中被替换的尝试的 Token 与估算费用，与尝试终态同一事务写入。归属与路由从持久的尝试记录
-// 复制（不取调用方的值）；尝试不存在（已清理）时不写。(tenant_id, request_id, attempt_id) 唯一，重复写入忽略。
 func (q *Queries) InsertLLMAttemptUsage(ctx context.Context, arg InsertLLMAttemptUsageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertLLMAttemptUsage,
 		arg.ServedModel,
@@ -226,12 +222,6 @@ type InsertModelRequestParams struct {
 	ClientProtocol    pgtype.Text
 }
 
-// 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
-// M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
-// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
-// 费用（M6 L 阶段 3）：模型网关路径按最终尝试所用目录条目的价格快照估算（cost_status = estimated / unpriced），代换路径为空。
-// 调用方（P1）：caller_kind = instance（实例证书）或 virtual_key（实例外的虚拟 Key，virtual_key_id 指向 Key；没有绑定实例时
-// instance_id 为空字符串）。
 func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertModelRequest,
 		arg.RequestID,
@@ -327,7 +317,6 @@ type InsertModelUsageHourlyParams struct {
 	AttemptCount       int64
 }
 
-// Token 是报告了用量的请求与失败切换中被替换的尝试之和；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
 func (q *Queries) InsertModelUsageHourly(ctx context.Context, arg InsertModelUsageHourlyParams) error {
 	_, err := q.db.Exec(ctx, insertModelUsageHourly,
 		arg.ID,
@@ -380,7 +369,6 @@ type LLMUsageProviderLabelsRow struct {
 	Name string
 }
 
-// 供应商分组的显示名：模型网关连接或单连接模型供应商（代换路径）的名称，只限本租户。不含外部账户标识。
 func (q *Queries) LLMUsageProviderLabels(ctx context.Context, arg LLMUsageProviderLabelsParams) ([]LLMUsageProviderLabelsRow, error) {
 	rows, err := q.db.Query(ctx, lLMUsageProviderLabels, arg.TenantID, arg.Ids)
 	if err != nil {
@@ -461,9 +449,6 @@ type LLMUsageReportRow struct {
 	AttemptCount       int64
 }
 
-// LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，费用统一为 USD。
-// project_ids 非空时只统计这些项目（项目管理员）；user_id 非空时只统计该成员（成员本人）。分组为 day 时按 tz 划分日期。
-// 没有供应商 / 模型 / 路由组的行（例如未路由的拒绝、代换路径没有路由组）的键为空字符串。
 func (q *Queries) LLMUsageReport(ctx context.Context, arg LLMUsageReportParams) ([]LLMUsageReportRow, error) {
 	rows, err := q.db.Query(ctx, lLMUsageReport,
 		arg.GroupBy,
@@ -551,7 +536,6 @@ const latestModelUsageHour = `-- name: LatestModelUsageHour :one
 SELECT max(period_start)::timestamptz AS period_start FROM llm_usage_hourly WHERE tenant_id = $1
 `
 
-// 租户最近一个已汇总的小时；汇总从它的前一小时开始重算（覆盖整点附近晚到的事件）。
 func (q *Queries) LatestModelUsageHour(ctx context.Context, tenantID string) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, latestModelUsageHour, tenantID)
 	var period_start pgtype.Timestamptz
@@ -569,7 +553,6 @@ type ListKnownLLMAttemptTraceIDsParams struct {
 	TraceIds []string
 }
 
-// 对账报告：后端记录的请求 ID 中，租户账本里有尝试的那些（任何连接、任何时间；llm_attempts_backend_trace 索引）。
 func (q *Queries) ListKnownLLMAttemptTraceIDs(ctx context.Context, arg ListKnownLLMAttemptTraceIDsParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listKnownLLMAttemptTraceIDs, arg.TenantID, arg.TraceIds)
 	if err != nil {
@@ -626,8 +609,7 @@ type ListLLMAttemptsForReconciliationRow struct {
 	CostStatus       pgtype.Text
 }
 
-// 对账报告（PR E.6）：一个外部连接在 [since, until) 内开始的尝试，最近的在前，最多 row_limit 条；该尝试是请求的最后一次尝试时带上请求的
-// 用量与估算费用（事件在请求结束时写入，按 occurred_at 的范围走 (tenant_id, occurred_at) 索引，结束可晚于开始 6 小时）。只读。
+// LEFT JOIN 限定 occurred_at 窗口（允许请求在开始后 6 小时内结束）以走 (tenant_id, occurred_at) 索引。
 func (q *Queries) ListLLMAttemptsForReconciliation(ctx context.Context, arg ListLLMAttemptsForReconciliationParams) ([]ListLLMAttemptsForReconciliationRow, error) {
 	rows, err := q.db.Query(ctx, listLLMAttemptsForReconciliation,
 		arg.Since,
@@ -755,11 +737,6 @@ type ListLLMUsageRequestsRow struct {
 	FailoverCostAmount        string
 }
 
-// LLM 请求明细（M6 L，2026-10-23）：[since, until) 内的终态事件，按 (occurred_at, event_id) 倒序游标分页。只有元数据：
-// 不返回账户、上游响应 ID、价格快照与任何正文。project_ids 非空时只看这些项目（项目管理员），user_id 非空时只看该成员。
-// 首字节耗时优先取事件本身（与 latency_ms 同一起点），旧事件回退到最后一条尝试；provider_type 是代换路径（没有路由组）的
-// 单连接模型供应商类型，用于协议无法判断时推断应用。model 同时匹配请求模型与服务模型。
-// 上游尝试数（模型网关路径；代换路径为 0）与失败切换中被替换的尝试的用量（尝试用量事件）
 func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error) {
 	rows, err := q.db.Query(ctx, listLLMUsageRequests,
 		arg.TenantID,
@@ -844,7 +821,6 @@ type ListModelUsagePeriodsParams struct {
 	Until    pgtype.Timestamptz
 }
 
-// 有事件（终态或尝试用量）、需要（重新）汇总的完整小时。
 func (q *Queries) ListModelUsagePeriods(ctx context.Context, arg ListModelUsagePeriodsParams) ([]pgtype.Timestamptz, error) {
 	rows, err := q.db.Query(ctx, listModelUsagePeriods, arg.TenantID, arg.Since, arg.Until)
 	if err != nil {
@@ -876,7 +852,6 @@ type ListModelUsageRollupMarksParams struct {
 	Until    pgtype.Timestamptz
 }
 
-// 标记的、已经结束的小时（早于 until）。
 func (q *Queries) ListModelUsageRollupMarks(ctx context.Context, arg ListModelUsageRollupMarksParams) ([]pgtype.Timestamptz, error) {
 	rows, err := q.db.Query(ctx, listModelUsageRollupMarks, arg.TenantID, arg.Until)
 	if err != nil {
@@ -901,7 +876,6 @@ const listModelUsageTenants = `-- name: ListModelUsageTenants :many
 SELECT id FROM tenants ORDER BY id
 `
 
-// 汇总与清理任务逐租户执行（平台作用域只用于列出租户；账本查询都在租户作用域内）。
 func (q *Queries) ListModelUsageTenants(ctx context.Context) ([]string, error) {
 	rows, err := q.db.Query(ctx, listModelUsageTenants)
 	if err != nil {
@@ -932,7 +906,6 @@ type MarkLLMAttemptsUnknownParams struct {
 	Before   pgtype.Timestamptz
 }
 
-// 崩溃恢复：开始早于 before 仍为 dispatching 的尝试无法确认结果，标为 unknown（待对账，不重放）。
 func (q *Queries) MarkLLMAttemptsUnknown(ctx context.Context, arg MarkLLMAttemptsUnknownParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markLLMAttemptsUnknown, arg.TenantID, arg.Before)
 	if err != nil {
@@ -1034,10 +1007,7 @@ type ModelUsageForPeriodRow struct {
 	CostAmount         pgtype.Numeric
 }
 
-// 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
-// cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；费用统一为 USD。
-// 终态事件（terminal）增加请求数、失败 / 拒绝 / 中止数、耗时、字节与报告了用量的请求数；尝试用量事件只增加尝试数、Token 与费用，
-// 归属该尝试的连接（plan §5.4：失败切换不让各连接的请求数之和大于总数）。尝试数 = 有最后一条尝试的终态 + 尝试用量事件。
+// 失败切换的尝试用量（terminal=false）仅计入尝试数、Token 与费用，不重复增加请求数。
 func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeriodParams) ([]ModelUsageForPeriodRow, error) {
 	rows, err := q.db.Query(ctx, modelUsageForPeriod, arg.TenantID, arg.PeriodStart, arg.PeriodEnd)
 	if err != nil {
@@ -1187,7 +1157,6 @@ type StartLLMAttemptParams struct {
 	Continuation   bool
 }
 
-// 调用上游之前写入的尝试记录（M6 L 阶段 1）：状态 dispatching，只有归属、路由与账户等元数据。
 func (q *Queries) StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams) error {
 	_, err := q.db.Exec(ctx, startLLMAttempt,
 		arg.AttemptID,

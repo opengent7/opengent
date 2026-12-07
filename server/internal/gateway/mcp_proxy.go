@@ -1063,14 +1063,46 @@ func decodeSSEBody(resp *http.Response) (io.ReadCloser, error) {
 	return nil, errUnsupportedSSEEncoding
 }
 
-func parseSSEField(line string) (name, value string, ok bool) {
-	if line == "" || line[0] == ':' {
-		return "", "", false
+var (
+	sseLFBytes       = []byte("\n")
+	sseCRLFBytes     = []byte("\r\n")
+	sseCRBytes       = []byte("\r")
+	sseBOMBytes      = []byte{0xEF, 0xBB, 0xBF}
+	sseFieldEvent    = []byte("event")
+	sseFieldData     = []byte("data")
+	sseEventEndpoint = []byte("endpoint")
+)
+
+func trimSSELineEnd(line []byte) []byte {
+	for len(line) > 0 && (line[len(line)-1] == '\n' || line[len(line)-1] == '\r') {
+		line = line[:len(line)-1]
 	}
-	if idx := strings.IndexByte(line, ':'); idx >= 0 {
-		return line[:idx], strings.TrimPrefix(line[idx+1:], " "), true
+	return line
+}
+
+func parseSSEFieldBytes(line []byte) (name, value []byte, ok bool) {
+	if len(line) == 0 || line[0] == ':' {
+		return nil, nil, false
 	}
-	return line, "", true
+	if idx := bytes.IndexByte(line, ':'); idx >= 0 {
+		val := line[idx+1:]
+		if len(val) > 0 && val[0] == ' ' {
+			val = val[1:]
+		}
+		return line[:idx], val, true
+	}
+	return line, nil, true
+}
+
+func indexCRLF(b []byte) int {
+	nl := bytes.IndexByte(b, '\n')
+	if nl >= 0 {
+		if cr := bytes.IndexByte(b[:nl], '\r'); cr >= 0 {
+			return cr
+		}
+		return nl
+	}
+	return bytes.IndexByte(b, '\r')
 }
 
 // 按 WHATWG EventSource 流式改写 event: endpoint：块内末个 event 生效；超 8 KiB 非 endpoint 块直通，
@@ -1085,7 +1117,9 @@ type sseEndpointRewriter struct {
 	onReject   func()
 
 	out              bytes.Buffer
-	pending          [][]byte
+	lineBuf          []byte
+	pendingBuf       []byte
+	pendingEnds      []int
 	pendingBytes     int
 	eventType        string
 	blockPassthrough bool
@@ -1146,47 +1180,78 @@ func (s *sseEndpointRewriter) Read(p []byte) (int, error) {
 	return s.out.Read(p)
 }
 
-func (s *sseEndpointRewriter) flushPending() {
-	for _, ln := range s.pending {
-		s.out.Write(ln)
-	}
-	s.pending = nil
+func (s *sseEndpointRewriter) resetPending() {
+	s.pendingBuf = s.pendingBuf[:0]
+	s.pendingEnds = s.pendingEnds[:0]
 	s.pendingBytes = 0
 	s.eventType = ""
 }
 
+func (s *sseEndpointRewriter) flushPending() {
+	if len(s.pendingBuf) > 0 {
+		s.out.Write(s.pendingBuf)
+	}
+	s.resetPending()
+}
+
 // 遇 \r 立即返回不预读下一字节（防开放 SSE 流卡在独立 \r），可选的后续 \n 留给下次读取经 crTrailLF 续接。
 func (s *sseEndpointRewriter) readSSELine() (chunk []byte, hitLimit, crTrailLF bool, err error) {
-	var out []byte
+	out := s.lineBuf[:0]
 	if s.pendingCR {
 		b, rerr := s.br.ReadByte()
 		if rerr != nil {
+			s.lineBuf = out
 			return nil, false, false, rerr
 		}
 		s.pendingCR = false
 		if b == '\n' {
-			return []byte{'\n'}, false, true, nil
+			s.lineBuf = out
+			return sseLFBytes, false, true, nil
 		}
 		out = append(out, b)
 		if b == '\r' {
 			s.pendingCR = true
+			s.lineBuf = out
 			return out, false, false, nil
 		}
 	}
 	for len(out) < maxSSELineChunk {
-		b, rerr := s.br.ReadByte()
-		if rerr != nil {
-			return out, false, false, rerr
+		avail := s.br.Buffered()
+		if avail == 0 {
+			if _, perr := s.br.Peek(1); perr != nil {
+				s.lineBuf = out
+				return out, false, false, perr
+			}
+			avail = s.br.Buffered()
 		}
-		out = append(out, b)
-		if b == '\n' {
+		need := maxSSELineChunk - len(out)
+		if avail > need {
+			avail = need
+		}
+		buf, _ := s.br.Peek(avail)
+		if idx := indexCRLF(buf); idx >= 0 {
+			end := idx + 1
+			isCR := buf[idx] == '\r'
+			_, _ = s.br.Discard(end)
+			if isCR {
+				s.pendingCR = true
+			}
+			if len(out) == 0 {
+				s.lineBuf = out
+				return buf[:end], false, false, nil
+			}
+			out = append(out, buf[:end]...)
+			s.lineBuf = out
 			return out, false, false, nil
 		}
-		if b == '\r' {
-			s.pendingCR = true
-			return out, false, false, nil
+		_, _ = s.br.Discard(len(buf))
+		if len(out) == 0 && len(buf) == maxSSELineChunk {
+			s.lineBuf = out
+			return buf, true, false, nil
 		}
+		out = append(out, buf...)
 	}
+	s.lineBuf = out
 	return out, true, false, nil
 }
 
@@ -1194,9 +1259,9 @@ func (s *sseEndpointRewriter) pump() error {
 	chunk, hitLimit, crTrailLF, err := s.readSSELine()
 	if crTrailLF {
 		// 紧随上一行 \r 之后的 \n 是 CRLF 的后半部分：既不是新行也不是空行。
-		if len(s.pending) > 0 {
-			last := len(s.pending) - 1
-			s.pending[last] = append(s.pending[last], '\n')
+		if len(s.pendingEnds) > 0 {
+			s.pendingBuf = append(s.pendingBuf, '\n')
+			s.pendingEnds[len(s.pendingEnds)-1]++
 			s.pendingBytes++
 		} else {
 			s.out.WriteByte('\n')
@@ -1207,7 +1272,7 @@ func (s *sseEndpointRewriter) pump() error {
 		if !s.started {
 			s.started = true
 			// 忽略流首单个 UTF-8 BOM，防借 BOM 绕过 event: endpoint 识别。
-			chunk = bytes.TrimPrefix(chunk, []byte{0xEF, 0xBB, 0xBF})
+			chunk = bytes.TrimPrefix(chunk, sseBOMBytes)
 		}
 		if len(chunk) > 0 {
 			if perr := s.processChunk(chunk, hitLimit); perr != nil {
@@ -1217,7 +1282,7 @@ func (s *sseEndpointRewriter) pump() error {
 	}
 	if err != nil {
 		if errors.Is(err, io.EOF) {
-			if len(s.pending) > 0 {
+			if len(s.pendingEnds) > 0 {
 				if s.eventType == "endpoint" {
 					if rerr := s.emitEndpointBlock(nil); rerr != nil {
 						return rerr
@@ -1234,7 +1299,8 @@ func (s *sseEndpointRewriter) pump() error {
 }
 
 func isSSEBlankLine(line []byte) bool {
-	return bytes.Equal(line, []byte("\n")) || bytes.Equal(line, []byte("\r\n")) || bytes.Equal(line, []byte("\r"))
+	return (len(line) == 1 && (line[0] == '\n' || line[0] == '\r')) ||
+		(len(line) == 2 && line[0] == '\r' && line[1] == '\n')
 }
 
 func (s *sseEndpointRewriter) processChunk(chunk []byte, hitLimit bool) error {
@@ -1250,8 +1316,7 @@ func (s *sseEndpointRewriter) processChunk(chunk []byte, hitLimit bool) error {
 			return nil
 		}
 		if atLineStart && !hitLimit {
-			trimmed := strings.TrimRight(string(chunk), "\r\n")
-			if name, val, ok := parseSSEField(trimmed); ok && name == "event" && val == "endpoint" {
+			if name, val, ok := parseSSEFieldBytes(trimSSELineEnd(chunk)); ok && bytes.Equal(name, sseFieldEvent) && bytes.Equal(val, sseEventEndpoint) {
 				return s.reject()
 			}
 		}
@@ -1276,14 +1341,17 @@ func (s *sseEndpointRewriter) processChunk(chunk []byte, hitLimit bool) error {
 		s.out.Write(chunk)
 		return nil
 	}
-	if len(s.pending) == 0 && bytes.HasPrefix(chunk, []byte(":")) {
+	if len(s.pendingEnds) == 0 && len(chunk) > 0 && chunk[0] == ':' {
 		// SSE 保活注释行立即刷出，不在缓冲区滞留。
 		s.out.Write(chunk)
 		return nil
 	}
-	trimmed := strings.TrimRight(string(chunk), "\r\n")
-	if name, val, ok := parseSSEField(trimmed); ok && name == "event" {
-		s.eventType = val
+	if name, val, ok := parseSSEFieldBytes(trimSSELineEnd(chunk)); ok && bytes.Equal(name, sseFieldEvent) {
+		if bytes.Equal(val, sseEventEndpoint) {
+			s.eventType = "endpoint"
+		} else {
+			s.eventType = ""
+		}
 	}
 	if s.pendingBytes+len(chunk) > maxSSEEndpointBlockBytes {
 		if s.eventType == "endpoint" {
@@ -1294,42 +1362,43 @@ func (s *sseEndpointRewriter) processChunk(chunk []byte, hitLimit bool) error {
 		s.out.Write(chunk)
 		return nil
 	}
-	cp := append([]byte(nil), chunk...)
-	s.pending = append(s.pending, cp)
-	s.pendingBytes += len(cp)
+	s.pendingBuf = append(s.pendingBuf, chunk...)
+	s.pendingEnds = append(s.pendingEnds, len(s.pendingBuf))
+	s.pendingBytes += len(chunk)
 	return nil
 }
 
 func (s *sseEndpointRewriter) emitEndpointBlock(blank []byte) error {
 	var dataParts []string
-	var otherLines [][]byte
+	type span struct{ start, end int }
+	var otherSpans []span
 	eol := "\n"
-	for _, ln := range s.pending {
+	start := 0
+	for _, end := range s.pendingEnds {
+		ln := s.pendingBuf[start:end]
 		switch {
-		case bytes.HasSuffix(ln, []byte("\r\n")):
+		case bytes.HasSuffix(ln, sseCRLFBytes):
 			eol = "\r\n"
-		case bytes.HasSuffix(ln, []byte("\r")):
+		case bytes.HasSuffix(ln, sseCRBytes):
 			eol = "\r"
-		case bytes.HasSuffix(ln, []byte("\n")):
+		case bytes.HasSuffix(ln, sseLFBytes):
 			eol = "\n"
 		}
-		trimmed := strings.TrimRight(string(ln), "\r\n")
-		if name, val, ok := parseSSEField(trimmed); ok && name == "data" {
-			dataParts = append(dataParts, val)
-			continue
+		if name, val, ok := parseSSEFieldBytes(trimSSELineEnd(ln)); ok && bytes.Equal(name, sseFieldData) {
+			dataParts = append(dataParts, string(val))
+		} else {
+			otherSpans = append(otherSpans, span{start: start, end: end})
 		}
-		otherLines = append(otherLines, ln)
+		start = end
 	}
 	// 结束空行以 \n 开头时，改写行不能以独立 \r 结尾，否则合并成单个 CRLF 丢失空行。
-	if bytes.HasPrefix(blank, []byte("\n")) && eol == "\r" {
+	if bytes.HasPrefix(blank, sseLFBytes) && eol == "\r" {
 		eol = "\n"
 	}
-	s.pending = nil
-	s.pendingBytes = 0
-	s.eventType = ""
 	if len(dataParts) == 0 {
-		for i, ln := range otherLines {
-			if i == len(otherLines)-1 && bytes.HasPrefix(blank, []byte("\n")) && bytes.HasSuffix(ln, []byte("\r")) && !bytes.HasSuffix(ln, []byte("\r\n")) {
+		for i, sp := range otherSpans {
+			ln := s.pendingBuf[sp.start:sp.end]
+			if i == len(otherSpans)-1 && bytes.HasPrefix(blank, sseLFBytes) && bytes.HasSuffix(ln, sseCRBytes) && !bytes.HasSuffix(ln, sseCRLFBytes) {
 				s.out.Write(ln[:len(ln)-1])
 				s.out.WriteByte('\n')
 				continue
@@ -1337,18 +1406,21 @@ func (s *sseEndpointRewriter) emitEndpointBlock(blank []byte) error {
 			s.out.Write(ln)
 		}
 		s.out.Write(blank)
+		s.resetPending()
 		return nil
 	}
 	rewritten, err := rewriteSSEEndpointURL(strings.Join(dataParts, "\n"), s.baseURL, s.instanceID, s.mcpID, s.sign)
 	if err != nil {
+		s.resetPending()
 		return s.reject()
 	}
-	for _, ln := range otherLines {
-		s.out.Write(ln)
+	for _, sp := range otherSpans {
+		s.out.Write(s.pendingBuf[sp.start:sp.end])
 	}
 	s.out.WriteString("data: ")
 	s.out.WriteString(rewritten)
 	s.out.WriteString(eol)
 	s.out.Write(blank)
+	s.resetPending()
 	return nil
 }

@@ -987,11 +987,8 @@ func (s *CustomImageService) now() time.Time {
 
 func (s *CustomImageService) loadManagedBuild(ctx context.Context, q *sqlc.Queries, a imageAccess, buildID string) (sqlc.CustomImageBuild, error) {
 	b, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: a.tenantID, ID: buildID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return b, errs.NotFound("custom image build")
-	}
 	if err != nil {
-		return b, err
+		return b, notFoundOr(err, "custom image build")
 	}
 	img, err := s.loadImage(ctx, q, a, b.CustomImageID, false)
 	if err != nil {
@@ -1023,11 +1020,8 @@ func (s *CustomImageService) CancelBuild(ctx context.Context, buildID string) (C
 		default:
 			return errs.New(errs.CodeInvalidState, "the build has already finished").WithDetails(map[string]any{"status": b.Status})
 		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.New(errs.CodeInvalidState, "the build has already finished")
-		}
 		if err != nil {
-			return err
+			return notFoundOrCode(err, errs.CodeInvalidState, "the build has already finished")
 		}
 		if out, err = imageBuildView(b); err != nil {
 			return err

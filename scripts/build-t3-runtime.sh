@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# 从 t3code 子模块（已提交的源码）构建 Linux CLI 归档，经排他锁与暂存目录校验后原子发布到 runtime/.build/t3-archive（M3 R-B）。
-# 用法：scripts/build-t3-runtime.sh [linux/amd64|linux/arm64]，默认本机 Docker 的架构。
-# Web 构建需要代理下载许可证数据时设置 T3_BUILD_PROXY（构建容器可访问的地址，例如 OrbStack / Docker Desktop 中的 http://host.docker.internal:6152）。
-# 版本号规则见 scripts/t3-version.sh（D-101，与 ops-release.md 一致）。
+# 从 t3code 子模块构建 Linux CLI 归档，校验后经排他锁原子发布到 runtime/.build/t3-archive。
+# 用法：scripts/build-t3-runtime.sh [linux/amd64|linux/arm64]（默认本机 Docker 架构）；代理经 T3_BUILD_PROXY 传入。
 set -euo pipefail
 script_path="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."
@@ -24,7 +22,7 @@ docker build --platform "$platform" -f "$work/.opengent-build.Dockerfile" \
   ${T3_BUILD_PROXY:+--build-arg T3_BUILD_PROXY="$T3_BUILD_PROXY"} \
   --output "type=local,dest=$stage" "$work"
 
-# 同一提交分两次构建 amd64 与 arm64 时保留已有的另一架构归档；提交或版本变化时自动丢弃旧提交产物。
+# 同提交分次构建双架构时保留另一架构归档；提交或版本变化则自动丢弃旧产物。
 existing_rev=$(cat runtime/.build/t3-archive/.t3code-rev 2>/dev/null || true)
 existing_ver=$(cat runtime/.build/t3-archive/.t3code-version 2>/dev/null || true)
 if [ "$existing_rev" = "$t3_rev" ] && [ "$existing_ver" = "$t3_version" ] && [ -d runtime/.build/t3-archive ]; then

@@ -72,10 +72,6 @@ const (
 	GatewayManagementProbeBundledBackend = "bundled_backend"
 )
 
-func ValidGatewayManagementScope(scope string) bool {
-	return scope == GatewayManagementScopeNone || scope == GatewayManagementScopeSelf || scope == GatewayManagementScopeDedicated
-}
-
 type ManagementScopeInput struct {
 	Scope            string
 	External         bool

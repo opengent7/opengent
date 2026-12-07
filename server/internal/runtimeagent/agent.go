@@ -616,6 +616,9 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// 就绪探测读写超时（默认 2s，测试可缩短）。
+var readinessProbeTimeout = 2 * time.Second
+
 // T3 先监听再初始化（实测约 10s），须发出 HTTP 请求收到非 503 才算就绪，否则 :connect 超时。
 func (a *Agent) runtimeAnswers() bool {
 	c, err := net.DialTimeout("tcp", a.cfg.RuntimeAddr, time.Second)
@@ -623,7 +626,7 @@ func (a *Agent) runtimeAnswers() bool {
 		return false
 	}
 	defer func() { _ = c.Close() }()
-	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(readinessProbeTimeout))
 	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
 		return false
 	}

@@ -273,6 +273,47 @@ func TestPreDispatchBootstrapFailureDoesNotAdvanceAttempts(t *testing.T) {
 	}
 }
 
+func TestOpStartAllowsCreateDataWhenNeverEnsured(t *testing.T) {
+	c, st, _ := drainController(t, nil)
+	rec := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessNodeTunnel}}
+	c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return rec }
+
+	inst := sqlc.AgentInstance{
+		ID: "ins_pre_ensure_stop", TenantID: "tnt_test", TargetID: pgtype.Text{String: "tgt_sbx", Valid: true},
+		Image: "img@sha256:1", State: "starting",
+	}
+	op := sqlc.Operation{ID: "op_start_1", TenantID: "tnt_test", Type: OpStart, Phase: phaseEnsure}
+
+	// Never ensured before (e.g. stopped during OpCreate before Ensure was dispatched) -> AllowCreateData=true.
+	st.hasEnsureHistory = false
+	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.ensures) != 1 || !rec.ensures[0].AllowCreateData {
+		t.Fatalf("OpStart with !hasEnsureHistory: AllowCreateData = %v, want true", rec.ensures[0].AllowCreateData)
+	}
+
+	// Previously ensured -> AllowCreateData=false (never silently recreate empty sandbox).
+	st.hasEnsureHistory = true
+	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.ensures) != 2 || rec.ensures[1].AllowCreateData {
+		t.Fatalf("OpStart with hasEnsureHistory: AllowCreateData = %v, want false", rec.ensures[1].AllowCreateData)
+	}
+
+	// Existing SandboxImage or ActualState -> AllowCreateData=false even if history query would say false.
+	st.hasEnsureHistory = false
+	instWithSandbox := inst
+	instWithSandbox.SandboxImage = pgtype.Text{String: "img@sha256:1", Valid: true}
+	if _, err := c.sendEnsure(context.Background(), op, instWithSandbox); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.ensures) != 3 || rec.ensures[2].AllowCreateData {
+		t.Fatalf("OpStart with SandboxImage: AllowCreateData = %v, want false", rec.ensures[2].AllowCreateData)
+	}
+}
+
 type lockRaceStore struct {
 	lockedInst sqlc.AgentInstance
 	lockedOp   sqlc.Operation

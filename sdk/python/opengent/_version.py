@@ -1,3 +1,3 @@
-"""SDK 版本，三种 SDK 使用同一个版本号（AGENTS.md §7）。"""
+"""SDK 版本（Go / Python / TypeScript 三种 SDK 同版本发布）。"""
 
 __version__ = "0.1.12"

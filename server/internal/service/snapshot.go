@@ -12,7 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/snapshot"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -41,53 +40,35 @@ func NewSnapshotService(st Store, rec *audit.Recorder, objects SnapshotObjects) 
 	return &SnapshotService{store: st, audit: rec, objects: objects}
 }
 
-type SnapshotPage struct {
-	Items         []SnapshotView
-	NextPageToken string
-}
+type SnapshotPage = Page[SnapshotView]
 
 func (s *SnapshotService) List(ctx context.Context, instanceID string, pageSize int, pageToken string) (*SnapshotPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
 	}
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	beforeAt, beforeID, err := cursorArgs(cur)
+	beforeAt, beforeID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
-	page := &SnapshotPage{}
+	var page SnapshotPage
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		if _, err := s.instance(ctx, q, sc.TenantID, instanceID); err != nil {
 			return err
 		}
-		params := sqlc.ListInstanceSnapshotsPageParams{
-			TenantID: sc.TenantID, InstanceID: instanceID, BeforeCreatedAt: beforeAt, BeforeID: beforeID,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
-		}
-		rows, err := q.ListInstanceSnapshotsPage(ctx, params)
+		rows, err := q.ListInstanceSnapshotsPage(ctx, sqlc.ListInstanceSnapshotsPageParams{
+			TenantID: sc.TenantID, InstanceID: instanceID, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
+		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			last := rows[size-1]
-			rows = rows[:size]
-			page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
-		}
-		page.Items = make([]SnapshotView, 0, len(rows))
-		for _, r := range rows {
-			page.Items = append(page.Items, newSnapshotView(r))
-		}
+		page = buildPage(rows, size, func(r sqlc.Snapshot) (time.Time, string) { return r.CreatedAt.Time, r.ID }, newSnapshotView)
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list snapshots of %s: %w", instanceID, err)
 	}
-	return page, nil
+	return &page, nil
 }
 
 func (s *SnapshotService) Get(ctx context.Context, instanceID, snapshotID string) (SnapshotView, error) {
@@ -101,10 +82,7 @@ func (s *SnapshotService) Get(ctx context.Context, instanceID, snapshotID string
 			return err
 		}
 		row, err = q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: sc.TenantID, InstanceID: instanceID, ID: snapshotID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("snapshot")
-		}
-		return err
+		return notFoundOr(err, "snapshot")
 	})
 	if err != nil {
 		return SnapshotView{}, fmt.Errorf("get snapshot %s: %w", snapshotID, err)
@@ -122,21 +100,15 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 	var snap sqlc.Snapshot
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
 		inst, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: sc.TenantID, ID: instanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("instance")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "instance")
 		}
 		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 			return err
 		}
 		snap, err = q.LockSnapshot(ctx, sqlc.LockSnapshotParams{TenantID: sc.TenantID, InstanceID: instanceID, ID: snapshotID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("snapshot")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "snapshot")
 		}
 		switch snap.Status {
 		case SnapshotPending, SnapshotUploading:
@@ -359,11 +331,8 @@ func (s *SnapshotService) instance(ctx context.Context, q *sqlc.Queries, tenantI
 		return sqlc.AgentInstance{}, err
 	}
 	inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return inst, errs.NotFound("instance")
-	}
 	if err != nil {
-		return inst, err
+		return inst, notFoundOr(err, "instance")
 	}
 	if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 		return inst, err

@@ -1,29 +1,17 @@
-# 公网中继 opengent-relay（D-080）的单机 Compose 部署，运行在平台集群之外的公网主机上。
-# 操作步骤见 docs/runtime/ops-sandbox-target.md"公网中继"→"中继主机部署"。简要：
-#   cp relay.env.example relay.env                       # 填写 server_name 与平台 CA 指纹
-#   install -d -m 0700 -o 65532 -g 65532 data            # 私钥、证书与平台 CA（镜像以 65532 运行）
-#   docker compose run --rm -T relay init --name hk-1 > hk-1.csr
-#   …控制面签发后把 relay.pem 与 platform-ca.pem 放进 data/（属主 65532）…
-#   docker compose up -d
-#
-# 端口：8443 / 8444 / 8446 是沙箱访问的注册、Hub、代换端口；7443 只给平台 Gateway 的连接器，建议在主机防火墙上
-# 只放行平台出口地址。指标与 /healthz 只发布到主机回环地址。
-# 发布端口时外部 IPv4 连接保留来源地址；如果沙箱经 IPv6 访问而容器没有 IPv6，Docker 的用户态代理会把来源改成
-# 网桥地址，每 IP 限额与 allow_cidrs 随之失效，此时改用 network_mode: host（并删除 ports）。
+# 公网中继 opengent-relay 单机 Compose 部署（步骤见 docs/runtime/ops-sandbox-target.md）。
+# 端口 8443/8444/8446 供沙箱访问；7443 仅给平台 Gateway 连接器（建议防火墙限制来源）；指标仅监听回环。
+# 若沙箱走 IPv6 而容器无 IPv6，Docker 用户态代理会掩盖来源 IP 导致每 IP 限额与 allow_cidrs 失效，请改用 network_mode: host。
 name: opengent-relay
 
 services:
   relay:
-    # 与 CI 工作流 images 发布的镜像相同（main 为短提交号与 latest，正式版本为 v* 标签）；生产环境固定到具体版本。
     image: registry.cn-hangzhou.aliyuncs.com/opengent/relay:${OPENGENT_RELAY_IMAGE_TAG:-latest}
     command: ["serve"]
     restart: unless-stopped
     env_file:
-      # 不存在时中继启动失败并写明缺少的配置项（OPENGENT_RELAY_SERVER_NAME 等）。
       - path: relay.env
         required: false
     environment:
-      # 指标端口在容器内监听所有地址，主机上只发布到回环地址（见 ports）。
       OPENGENT_RELAY_LISTEN__METRICS: 0.0.0.0:9464
     ports:
       - "8443:8443"
@@ -32,12 +20,12 @@ services:
       - "7443:7443"
       - "127.0.0.1:9464:9464"
     volumes:
-      # relay-key.pem（init 生成，0600）、relay.pem（控制面签发，在线续期原地替换）、platform-ca.pem。
+      # 存放 relay-key.pem、relay.pem（在线续期原地替换）与 platform-ca.pem，属主需为 65532（0700）。
       - ./data:/var/lib/opengent-relay
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # 至少有一条 Gateway 连接器会话时健康；Gateway 未配置或连不上时显示 unhealthy（不会自动重启）。
+    # 至少有一条活跃 Gateway 连接器会话时健康。
     healthcheck:
       test: ["CMD", "/usr/local/bin/opengent-relay", "health", "--addr", "127.0.0.1:9464"]
       interval: 30s
@@ -45,7 +33,7 @@ services:
       retries: 3
       start_period: 30s
     ulimits:
-      # 默认 max_concurrent 20000，每条沙箱连接占用一个文件描述符（数据流复用连接器会话），另留余量。
+      # 匹配默认 max_concurrent=20000 并留余量。
       nofile:
         soft: 65536
         hard: 65536

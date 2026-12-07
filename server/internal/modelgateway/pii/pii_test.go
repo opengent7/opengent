@@ -174,6 +174,48 @@ func TestMaskRequestBodyFoldedKeys(t *testing.T) {
 	}
 }
 
+func TestMaskRequestBodyUnicodeEscapedPIINoFalseNegative(t *testing.T) {
+	reg := NewRegistry(4)
+	cases := []struct {
+		name   string
+		body   string
+		secret string
+		prefix string
+	}{
+		{
+			name:   "unicode escaped at-sign in email",
+			body:   `{"model":"claude-5","messages":[{"role":"user","content":"Contact alice\u0040corp.example"}]}`,
+			secret: "alice@corp.example",
+			prefix: "__OG_PII_EMAIL_",
+		},
+		{
+			name:   "unicode escaped hyphen in secret",
+			body:   `{"model":"claude-5","messages":[{"role":"user","content":"Key sk\u002d1234567890abcdefghij1234"}]}`,
+			secret: "sk-1234567890abcdefghij1234",
+			prefix: "__OG_PII_SECRET_",
+		},
+		{
+			name:   "unicode escaped digit in phone",
+			body:   `{"model":"claude-5","messages":[{"role":"user","content":"Call \u00313812345678"}]}`,
+			secret: "13812345678",
+			prefix: "__OG_PII_CN_PHONE_",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := reg.NewSession("tnt_esc")
+			defer sess.Clear()
+			masked, changed := MaskRequestBody(wire.Anthropic, []byte(tc.body), sess)
+			if !changed || strings.Contains(string(masked), tc.secret) || !strings.Contains(string(masked), tc.prefix) {
+				t.Fatalf("escaped PII bypassed prefilter: changed=%v out=%s", changed, masked)
+			}
+			if restored := string(restoreJSONBody(masked, sess)); !strings.Contains(restored, tc.secret) {
+				t.Fatalf("restore failed for %q: %s", tc.secret, restored)
+			}
+		})
+	}
+}
+
 func TestMaskRequestBodyConflictingTypeAliasesDeterministic(t *testing.T) {
 	reg := NewRegistry(4)
 	anthropicPayload := `{"model":"claude-5","messages":[{"role":"user","content":[{"type":"text","TYPE":"thinking","Type":"thinking","text":"secret sk-1234567890abcdefghij1234 alice@corp.example"}]}]}`

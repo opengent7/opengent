@@ -10,7 +10,6 @@ SELECT * FROM egress_rules WHERE tenant_id = $1 AND id = $2;
 DELETE FROM egress_rules WHERE tenant_id = $1 AND id = $2;
 
 -- name: ListEgressRules :many
--- 租户的出站规则。project_id 为空时只列租户级；include_projects 为真时同时列出全部项目级规则。
 SELECT * FROM egress_rules
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (project_id IS NULL
@@ -19,7 +18,6 @@ WHERE tenant_id = sqlc.arg('tenant_id')
 ORDER BY project_id NULLS FIRST, created_at, id;
 
 -- name: ListEgressRulesForProjects :many
--- 若干项目适用的规则（租户级 + 这些项目的项目级），生成节点策略时使用。
 SELECT * FROM egress_rules
 WHERE tenant_id = sqlc.arg('tenant_id') AND (project_id IS NULL OR project_id = ANY(sqlc.arg('project_ids')::text[]));
 
@@ -32,20 +30,17 @@ ON CONFLICT (tenant_id, preset) DO UPDATE SET enabled = EXCLUDED.enabled, update
 
 -- name: ListNodeEgressInstances :many
 -- scope: platform 出站策略同步任务按节点列出承载的实例。
--- 节点上需要出站策略的实例（占用或即将占用计算资源的状态），生成该节点的策略文件（平台作用域的系统任务）。
 SELECT id, tenant_id, project_id FROM agent_instances
 WHERE node_id = sqlc.arg('node_id') AND state = ANY(sqlc.arg('states')::text[]);
 
 -- name: ListTunnelEgressInstances :many
 -- scope: platform 出站策略同步任务列出经实例主动隧道出站的实例。
--- 经实例主动隧道出站的实例（没有节点、持有实例证书，D-061）：每个实例单独生成策略，发给持有其隧道会话的 Gateway。
 SELECT id, tenant_id, project_id FROM agent_instances
 WHERE node_id IS NULL AND tunnel_cert_serial <> '' AND state = ANY(sqlc.arg('states')::text[])
 ORDER BY id;
 
 -- name: ListEgressNodes :many
 -- scope: platform 出站策略同步任务列出在线节点。
--- 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 SELECT id, tenant_id, egress_policy_hash FROM target_nodes WHERE last_heartbeat_at > sqlc.arg('cutoff');
 
 -- name: SetNodeEgressPolicyHash :exec
@@ -59,14 +54,10 @@ INSERT INTO egress_rule_requests (id, tenant_id, project_id, requested_by, domai
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
 
--- name: GetEgressRequest :one
-SELECT * FROM egress_rule_requests WHERE tenant_id = $1 AND id = $2;
-
 -- name: LockEgressRequest :one
 SELECT * FROM egress_rule_requests WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
 -- name: ListEgressRequests :many
--- 申请列表（最新的在前，按 (created_at, id) 倒序游标分页）：project_id / status 为空表示不过滤。
 SELECT * FROM egress_rule_requests
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
@@ -77,19 +68,16 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg('page_limit');
 
 -- name: CountEgressRequests :one
--- 与 ListEgressRequests 相同筛选条件的总数（include_total）。
 SELECT count(*) FROM egress_rule_requests
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
   AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'));
 
 -- name: ListProjectPendingEgressRequests :many
--- 项目的全部待审批申请（计算能力出站目标的 pending 状态）。
 SELECT id, domain, ports FROM egress_rule_requests
 WHERE tenant_id = $1 AND project_id = $2 AND status = 'pending';
 
 -- name: ListEgressRuleRequesters :many
--- 经批准申请创建该规则的申请人（规则到期提醒）。
 SELECT DISTINCT requested_by FROM egress_rule_requests
 WHERE tenant_id = $1 AND rule_id = $2 AND status = 'approved';
 
@@ -100,7 +88,6 @@ WHERE tenant_id = $1 AND id = $2 AND status = 'pending'
 RETURNING *;
 
 -- name: ListActiveTenantAdmins :many
--- 租户内有效的租户管理员（审批通知的接收人）。
 SELECT u.id, u.email, u.name, coalesce(u.locale, '')::text AS locale
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active' AND u.kind = 'human';
@@ -111,13 +98,11 @@ SELECT id, tenant_id, project_id, owner_id FROM agent_instances
 WHERE tenant_id = $1 AND id = $2 AND node_id = $3;
 
 -- name: GetNodeImageBuildForBlock :one
--- 构建 Pod 的拦截记录对应于该节点当前或历史派发的构建；构建没有实例所有者时用空字符串。
 SELECT id, tenant_id, coalesce(project_id, '') AS project_id, coalesce(created_by, '') AS owner_id
 FROM custom_image_builds
 WHERE tenant_id = $1 AND id = $2 AND builder_node_id = $3;
 
 -- name: GetTunnelInstanceForBlock :one
--- 实例主动隧道的拦截记录只属于没有节点的实例（Gateway 按隧道会话的实例 ID 写入）。
 SELECT id, tenant_id, project_id, owner_id FROM agent_instances
 WHERE tenant_id = $1 AND id = $2 AND node_id IS NULL;
 
@@ -126,7 +111,6 @@ INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, hos
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: ListEgressBlocks :many
--- 拦截记录，按最近一次出现倒序游标分页。owner_id / project_ids 用于成员与项目管理员的可见范围；为空表示不限制。
 SELECT * FROM egress_blocks
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.narg('instance_id')::text IS NULL OR instance_id = sqlc.narg('instance_id'))
@@ -142,13 +126,11 @@ LIMIT sqlc.arg('page_limit');
 
 -- name: PruneEgressBlocks :execrows
 -- scope: platform 定期清理过期的出站拦截记录。
--- 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
 DELETE FROM egress_blocks WHERE created_at < $1;
 
 -- name: ListPlatformEgressInstances :many
 -- scope: platform 原生出站策略同步任务列出运行中的沙箱实例。
--- 需要同步原生出站策略的实例（M7-6，平台作用域的系统任务）：运行中、在沙箱目标上，且目标为 platform 或实例此前下发过
--- 原生策略（目标改回 tunnel 后要收回为只放行平台地址）。
+-- 包含曾下发过原生策略的实例，以便目标切回 tunnel 后收回策略。
 SELECT i.id, i.tenant_id, i.project_id, i.target_id::text AS target_id, coalesce(i.platform_entry, '')::text AS platform_entry,
        c.egress_mode
 FROM agent_instances i
@@ -161,7 +143,6 @@ ORDER BY i.id;
 SELECT * FROM instance_platform_egress WHERE tenant_id = $1 AND instance_id = $2;
 
 -- name: RecordInstancePlatformEgressApplied :exec
--- 记录成功下发的原生出站策略，清除未完成的更新。
 INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, applied_policy, applied_digest, applied_at)
 VALUES (sqlc.arg('instance_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('target_id'), sqlc.arg('applied_policy'),
         sqlc.arg('applied_digest'), sqlc.arg('applied_at'))
@@ -171,7 +152,6 @@ ON CONFLICT (instance_id) DO UPDATE SET target_id = EXCLUDED.target_id, applied_
 WHERE instance_platform_egress.tenant_id = EXCLUDED.tenant_id;
 
 -- name: RecordInstancePlatformEgressFailure :exec
--- 记录一次失败的下发：同一个目标策略的失败累计次数，pending_since 保持第一次失败的时间。
 INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, pending_digest, pending_since, attempts, last_error)
 VALUES (sqlc.arg('instance_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('target_id'), sqlc.arg('pending_digest'),
         sqlc.arg('failed_at'), 1, sqlc.arg('last_error'))

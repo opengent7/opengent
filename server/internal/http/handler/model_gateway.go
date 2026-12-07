@@ -2,7 +2,7 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,149 +52,81 @@ type ModelGatewayService interface {
 	DeleteCatalogEntry(ctx context.Context, providerID, id string) error
 }
 
-func strs[T ~string](in []T) []string {
-	out := make([]string, 0, len(in))
-	for _, v := range in {
-		out = append(out, string(v))
-	}
-	return out
-}
-
-func typed[T ~string](in []string) []T {
-	out := make([]T, 0, len(in))
-	for _, v := range in {
-		out = append(out, T(v))
-	}
-	return out
-}
-
-func pageToken(p *string) *string {
-	if p == nil || *p == "" {
-		return nil
-	}
-	return p
-}
-
 func (a *API) ListModelGatewayPresets(ctx context.Context, _ gen.ListModelGatewayPresetsRequestObject) (gen.ListModelGatewayPresetsResponseObject, error) {
 	presets, err := a.ModelGateway.ListPresets(ctx)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]gen.ModelGatewayPreset, 0, len(presets))
-	for _, p := range presets {
-		item := gen.ModelGatewayPreset{
-			Id:               p.ID,
-			Name:             p.Name,
-			ShortName:        optStr(p.ShortName),
-			Category:         gen.ModelGatewayPresetCategory(p.Category),
-			UpstreamProvider: gen.ModelGatewayPresetUpstreamProvider(p.UpstreamProvider),
-			BaseApi:          gen.ModelGatewayPresetBaseApi(p.BaseAPI),
-			ChatBaseUrl:      optStr(p.ChatBaseURL),
-			ResponsesBaseUrl: optStr(p.ResponsesBaseURL),
-			AnthropicBaseUrl: optStr(p.AnthropicBaseURL),
-			ModelsUrl:        optStr(p.ModelsURL),
-			FetchModels:      p.FetchModels,
-			Note:             optStr(p.Note),
-			WebsiteUrl:       optStr(p.WebsiteURL),
-			KeysUrl:          optStr(p.KeysURL),
-		}
-		if p.AuthHeader != "" {
-			ah := gen.ModelGatewayPresetAuthHeader(p.AuthHeader)
-			item.AuthHeader = &ah
-		}
-		if p.RegionLabel != "" {
-			rl := gen.ModelGatewayPresetRegionLabel(p.RegionLabel)
-			item.RegionLabel = &rl
-		}
-		if len(p.RecommendedModels) > 0 {
-			ms := append([]string(nil), p.RecommendedModels...)
-			item.RecommendedModels = &ms
-		}
-		if len(p.Regions) > 0 {
-			regs := make([]gen.ModelGatewayPresetRegion, 0, len(p.Regions))
-			for _, r := range p.Regions {
-				reg := gen.ModelGatewayPresetRegion{
-					Id:               r.ID,
-					Name:             r.Name,
-					ChatBaseUrl:      optStr(r.ChatBaseURL),
-					ResponsesBaseUrl: optStr(r.ResponsesBaseURL),
-					AnthropicBaseUrl: optStr(r.AnthropicBaseURL),
-					ModelsUrl:        optStr(r.ModelsURL),
-					FetchModels:      r.FetchModels,
-					WebsiteUrl:       optStr(r.WebsiteURL),
-					KeysUrl:          optStr(r.KeysURL),
-				}
-				if r.AuthHeader != "" {
-					ah := gen.ModelGatewayPresetRegionAuthHeader(r.AuthHeader)
-					reg.AuthHeader = &ah
-				}
-				if len(r.RecommendedModels) > 0 {
-					ms := append([]string(nil), r.RecommendedModels...)
-					reg.RecommendedModels = &ms
-				}
-				regs = append(regs, reg)
+	return gen.ListModelGatewayPresets200JSONResponse{
+		Items: mapSlice(presets, func(p domain.GatewayPreset) gen.ModelGatewayPreset {
+			return gen.ModelGatewayPreset{
+				Id: p.ID, Name: p.Name, ShortName: optStr(p.ShortName),
+				Category: gen.ModelGatewayPresetCategory(p.Category), UpstreamProvider: gen.ModelGatewayPresetUpstreamProvider(p.UpstreamProvider),
+				BaseApi: gen.ModelGatewayPresetBaseApi(p.BaseAPI), ChatBaseUrl: optStr(p.ChatBaseURL),
+				ResponsesBaseUrl: optStr(p.ResponsesBaseURL), AnthropicBaseUrl: optStr(p.AnthropicBaseURL),
+				ModelsUrl: optStr(p.ModelsURL), FetchModels: p.FetchModels, Note: optStr(p.Note),
+				WebsiteUrl: optStr(p.WebsiteURL), KeysUrl: optStr(p.KeysURL),
+				AuthHeader:        optEnum[gen.ModelGatewayPresetAuthHeader](p.AuthHeader),
+				RegionLabel:       optEnum[gen.ModelGatewayPresetRegionLabel](p.RegionLabel),
+				RecommendedModels: optSliceClone(p.RecommendedModels),
+				Regions: optSlice(mapSlice(p.Regions, func(r domain.GatewayPresetRegion) gen.ModelGatewayPresetRegion {
+					return gen.ModelGatewayPresetRegion{
+						Id: r.ID, Name: r.Name, ChatBaseUrl: optStr(r.ChatBaseURL), ResponsesBaseUrl: optStr(r.ResponsesBaseURL),
+						AnthropicBaseUrl: optStr(r.AnthropicBaseURL), ModelsUrl: optStr(r.ModelsURL), FetchModels: r.FetchModels,
+						WebsiteUrl: optStr(r.WebsiteURL), KeysUrl: optStr(r.KeysURL),
+						AuthHeader:        optEnum[gen.ModelGatewayPresetRegionAuthHeader](r.AuthHeader),
+						RecommendedModels: optSliceClone(r.RecommendedModels),
+					}
+				})),
 			}
-			item.Regions = &regs
-		}
-		items = append(items, item)
-	}
-	return gen.ListModelGatewayPresets200JSONResponse{Items: items}, nil
+		}),
+	}, nil
 }
 
 func (a *API) ListModelGatewayProviders(ctx context.Context, req gen.ListModelGatewayProvidersRequestObject) (gen.ListModelGatewayProvidersResponseObject, error) {
-	page, err := a.ModelGateway.ListProviders(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.ModelGateway.ListProviders(ctx, size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListModelGatewayProviders200JSONResponse{Items: make([]gen.ModelGatewayProvider, 0, len(page.Items)), NextPageToken: pageToken(&page.NextPageToken)}
-	for _, p := range page.Items {
-		out.Items = append(out.Items, gatewayProviderDTO(p))
-	}
-	return out, nil
+	return gen.ListModelGatewayProviders200JSONResponse{Items: mapSlice(page.Items, gatewayProviderDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateModelGatewayProviderRequestObject) (gen.CreateModelGatewayProviderResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	var accounts []service.GatewayAccountInput
-	if b.Accounts != nil {
-		accounts = make([]service.GatewayAccountInput, 0, len(*b.Accounts))
-		for _, ac := range *b.Accounts {
-			label, key := ac.AccountLabel, ac.ApiKey
-			accounts = append(accounts, service.GatewayAccountInput{
-				AuthKind: string(ac.AuthKind), AccountLabel: &label, APIKey: &key,
-				Status: strPtr(ac.Status), Limits: accountLimitsIn(ac.Limits),
+	p, err := requireBody(req.Body, func(b *gen.CreateModelGatewayProviderRequest) (*service.GatewayProvider, error) {
+		var accounts []service.GatewayAccountInput
+		if b.Accounts != nil {
+			accounts = mapSlice(*b.Accounts, func(ac gen.CreateModelGatewayAccountRequest) service.GatewayAccountInput {
+				return service.GatewayAccountInput{
+					AuthKind: string(ac.AuthKind), AccountLabel: ptr(ac.AccountLabel), APIKey: ptr(ac.ApiKey),
+					Status: strPtr(ac.Status), Limits: accountLimitsIn(ac.Limits),
+				}
 			})
 		}
-	}
-	var models []service.CatalogEntryInput
-	if b.Models != nil {
-		models = make([]service.CatalogEntryInput, 0, len(*b.Models))
-		for _, m := range *b.Models {
-			slug := m.ModelSlug
-			protos := strs(m.Protocols)
-			models = append(models, service.CatalogEntryInput{
-				BackendModel: m.BackendModel, BackendRouteRef: deref(m.BackendRouteRef),
-				ModelSlug: &slug, DisplayName: m.DisplayName, Protocols: &protos,
-				ContextTokens: m.ContextTokens, Enabled: m.Enabled, Price: modelPriceIn(m.Price),
+		var models []service.CatalogEntryInput
+		if b.Models != nil {
+			models = mapSlice(*b.Models, func(m gen.CreateModelCatalogEntryRequest) service.CatalogEntryInput {
+				return service.CatalogEntryInput{
+					BackendModel: m.BackendModel, BackendRouteRef: deref(m.BackendRouteRef),
+					ModelSlug: ptr(m.ModelSlug), DisplayName: m.DisplayName, Protocols: ptr(strs(m.Protocols)),
+					ContextTokens: m.ContextTokens, Enabled: m.Enabled, Price: modelPriceIn(m.Price),
+				}
 			})
 		}
-	}
-	p, err := a.ModelGateway.CreateProvider(ctx, service.GatewayProviderInput{
-		PluginKey: string(b.PluginKey), Conversion: strPtr(b.Conversion), UpstreamProvider: deref(strPtr(b.UpstreamProvider)), Name: &b.Name,
-		UpstreamBaseURL: b.UpstreamBaseUrl, BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl,
-		ResponsesBaseURL: b.ResponsesBaseUrl, AnthropicBaseURL: b.AnthropicBaseUrl, ModelsURL: b.ModelsUrl,
-		AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels, Accounts: accounts, Models: models,
-		BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
-		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
-		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
-		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
-		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
-		ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
-		ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
-		SingleUpstreamAccount: b.SingleUpstreamAccount,
+		return a.ModelGateway.CreateProvider(ctx, service.GatewayProviderInput{
+			PluginKey: string(b.PluginKey), Conversion: strPtr(b.Conversion), UpstreamProvider: enumStr(b.UpstreamProvider), Name: &b.Name,
+			UpstreamBaseURL: b.UpstreamBaseUrl, BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl,
+			ResponsesBaseURL: b.ResponsesBaseUrl, AnthropicBaseURL: b.AnthropicBaseUrl, ModelsURL: b.ModelsUrl,
+			AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels, Accounts: accounts, Models: models,
+			BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
+			InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
+			ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
+			ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
+			DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
+			ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
+			ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
+			SingleUpstreamAccount: b.SingleUpstreamAccount,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -211,22 +143,20 @@ func (a *API) GetModelGatewayProvider(ctx context.Context, req gen.GetModelGatew
 }
 
 func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateModelGatewayProviderRequestObject) (gen.UpdateModelGatewayProviderResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	p, err := a.ModelGateway.UpdateProvider(ctx, req.Provider, service.GatewayProviderInput{
-		Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl,
-		BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl, ResponsesBaseURL: b.ResponsesBaseUrl,
-		AnthropicBaseURL: b.AnthropicBaseUrl, ModelsURL: b.ModelsUrl, AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels,
-		BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
-		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
-		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
-		ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
-		DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
-		ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
-		ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
-		SingleUpstreamAccount: b.SingleUpstreamAccount,
+	p, err := requireBody(req.Body, func(b *gen.UpdateModelGatewayProviderRequest) (*service.GatewayProvider, error) {
+		return a.ModelGateway.UpdateProvider(ctx, req.Provider, service.GatewayProviderInput{
+			Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl,
+			BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl, ResponsesBaseURL: b.ResponsesBaseUrl,
+			AnthropicBaseURL: b.AnthropicBaseUrl, ModelsURL: b.ModelsUrl, AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels,
+			BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
+			InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
+			ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
+			ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
+			DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
+			ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
+			ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
+			SingleUpstreamAccount: b.SingleUpstreamAccount,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -283,102 +213,59 @@ func trimmedOptStr(p *string) (string, bool) {
 	return s, s == ""
 }
 
+func fetchModelsRequest(providerID, baseURL, chatURL, responsesURL, anthropicURL, modelsURL, apiKey *string, baseAPI, authHeader string) gateway.FetchModelsRequest {
+	base, baseCleared := trimmedOptStr(baseURL)
+	chat, chatCleared := trimmedOptStr(chatURL)
+	resp, respCleared := trimmedOptStr(responsesURL)
+	anth, anthCleared := trimmedOptStr(anthropicURL)
+	mods, modsCleared := trimmedOptStr(modelsURL)
+	return gateway.FetchModelsRequest{
+		ProviderID: deref(providerID), BaseURL: base, BaseURLCleared: baseCleared, BaseAPI: baseAPI,
+		ChatBaseURL: chat, ChatBaseURLCleared: chatCleared, ResponsesBaseURL: resp, ResponsesBaseURLCleared: respCleared,
+		AnthropicBaseURL: anth, AnthropicBaseURLCleared: anthCleared, ModelsURL: mods, ModelsURLCleared: modsCleared,
+		APIKey: deref(apiKey), AuthHeader: authHeader,
+	}
+}
+
 func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectModelGatewayProtocolsRequestObject) (gen.DetectModelGatewayProtocolsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	var models []string
-	if b.Models != nil {
-		models = append([]string(nil), (*b.Models)...)
-	}
-	baseURL, baseCleared := trimmedOptStr(b.BaseUrl)
-	chatURL, chatCleared := trimmedOptStr(b.ChatBaseUrl)
-	responsesURL, responsesCleared := trimmedOptStr(b.ResponsesBaseUrl)
-	anthropicURL, anthropicCleared := trimmedOptStr(b.AnthropicBaseUrl)
-	modelsURL, modelsCleared := trimmedOptStr(b.ModelsUrl)
-	res, err := a.ModelGateway.DetectProtocols(ctx, gateway.ProtocolDetectRequest{
-		ProviderID:              deref(b.ProviderId),
-		BaseURL:                 baseURL,
-		BaseURLCleared:          baseCleared,
-		BaseAPI:                 deref(strPtr(b.BaseApi)),
-		ChatBaseURL:             chatURL,
-		ChatBaseURLCleared:      chatCleared,
-		ResponsesBaseURL:        responsesURL,
-		ResponsesBaseURLCleared: responsesCleared,
-		AnthropicBaseURL:        anthropicURL,
-		AnthropicBaseURLCleared: anthropicCleared,
-		ModelsURL:               modelsURL,
-		ModelsURLCleared:        modelsCleared,
-		APIKey:                  deref(b.ApiKey),
-		AuthHeader:              deref(strPtr(b.AuthHeader)),
-		Model:                   deref(b.Model),
-		Models:                  models,
-		PerModel:                deref(b.PerModel),
-		FetchModelsDisabled:     b.FetchModels != nil && !*b.FetchModels,
+	res, err := requireBody(req.Body, func(b *gen.DetectModelGatewayProtocolsRequest) (gateway.ProtocolDetectResult, error) {
+		f := fetchModelsRequest(b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.ModelsUrl, b.ApiKey, enumStr(b.BaseApi), enumStr(b.AuthHeader))
+		return a.ModelGateway.DetectProtocols(ctx, gateway.ProtocolDetectRequest{
+			ProviderID: f.ProviderID, BaseURL: f.BaseURL, BaseURLCleared: f.BaseURLCleared, BaseAPI: f.BaseAPI,
+			ChatBaseURL: f.ChatBaseURL, ChatBaseURLCleared: f.ChatBaseURLCleared,
+			ResponsesBaseURL: f.ResponsesBaseURL, ResponsesBaseURLCleared: f.ResponsesBaseURLCleared,
+			AnthropicBaseURL: f.AnthropicBaseURL, AnthropicBaseURLCleared: f.AnthropicBaseURLCleared,
+			ModelsURL: f.ModelsURL, ModelsURLCleared: f.ModelsURLCleared, APIKey: f.APIKey, AuthHeader: f.AuthHeader,
+			Model: deref(b.Model), Models: slices.Clone(deref(b.Models)), PerModel: deref(b.PerModel),
+			FetchModelsDisabled: b.FetchModels != nil && !*b.FetchModels,
+		})
 	})
 	if err != nil {
 		return nil, err
 	}
-	out := gen.DetectModelGatewayProtocolsResponse{
+	return gen.DetectModelGatewayProtocols200JSONResponse{
 		Results:   protocolProbeItemsDTO(res.Results),
 		CheckedAt: res.CheckedAt.UTC(),
-	}
-	if len(res.ModelMatrix) > 0 {
-		matrix := make([]gen.ModelProtocolProbeRow, 0, len(res.ModelMatrix))
-		for _, row := range res.ModelMatrix {
-			matrix = append(matrix, gen.ModelProtocolProbeRow{
-				Model:   row.Model,
-				Results: protocolProbeItemsDTO(row.Results),
-			})
-		}
-		out.ModelMatrix = &matrix
-	}
-	return gen.DetectModelGatewayProtocols200JSONResponse(out), nil
+		ModelMatrix: optSlice(mapSlice(res.ModelMatrix, func(row gateway.ModelProtocolProbeRow) gen.ModelProtocolProbeRow {
+			return gen.ModelProtocolProbeRow{Model: row.Model, Results: protocolProbeItemsDTO(row.Results)}
+		})),
+	}, nil
 }
 
 func protocolProbeItemsDTO(items []gateway.ProtocolProbeItem) []gen.ProtocolProbeResult {
-	out := make([]gen.ProtocolProbeResult, 0, len(items))
-	for _, it := range items {
-		out = append(out, gen.ProtocolProbeResult{
-			Protocol:         gen.ProtocolProbeResultProtocol(it.Protocol),
-			BaseUrl:          it.BaseURL,
-			SuggestedBaseUrl: optStr(it.SuggestedBaseURL),
-			Ok:               it.OK,
-			StatusCode:       it.StatusCode,
-			LatencyMs:        it.LatencyMS,
-			ErrorClass:       optStr(it.ErrorClass),
-			Model:            optStr(it.Model),
-		})
-	}
-	return out
+	return mapSlice(items, func(it gateway.ProtocolProbeItem) gen.ProtocolProbeResult {
+		return gen.ProtocolProbeResult{
+			Protocol: gen.ProtocolProbeResultProtocol(it.Protocol), BaseUrl: it.BaseURL, SuggestedBaseUrl: optStr(it.SuggestedBaseURL),
+			Ok: it.OK, StatusCode: it.StatusCode, LatencyMs: it.LatencyMS, ErrorClass: optStr(it.ErrorClass), Model: optStr(it.Model),
+		}
+	})
 }
 
 func (a *API) FetchModelGatewayUpstreamModels(ctx context.Context, req gen.FetchModelGatewayUpstreamModelsRequestObject) (gen.FetchModelGatewayUpstreamModelsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	baseURL, baseCleared := trimmedOptStr(b.BaseUrl)
-	chatURL, chatCleared := trimmedOptStr(b.ChatBaseUrl)
-	responsesURL, responsesCleared := trimmedOptStr(b.ResponsesBaseUrl)
-	anthropicURL, anthropicCleared := trimmedOptStr(b.AnthropicBaseUrl)
-	modelsURL, modelsCleared := trimmedOptStr(b.ModelsUrl)
-	res, err := a.ModelGateway.FetchUpstreamModels(ctx, gateway.FetchModelsRequest{
-		ProviderID:              deref(b.ProviderId),
-		BaseURL:                 baseURL,
-		BaseURLCleared:          baseCleared,
-		BaseAPI:                 deref(strPtr(b.BaseApi)),
-		ChatBaseURL:             chatURL,
-		ChatBaseURLCleared:      chatCleared,
-		ResponsesBaseURL:        responsesURL,
-		ResponsesBaseURLCleared: responsesCleared,
-		AnthropicBaseURL:        anthropicURL,
-		AnthropicBaseURLCleared: anthropicCleared,
-		ModelsURL:               modelsURL,
-		ModelsURLCleared:        modelsCleared,
-		APIKey:                  deref(b.ApiKey),
-		AuthHeader:              deref(strPtr(b.AuthHeader)),
+	res, err := requireBody(req.Body, func(b *gen.FetchModelGatewayUpstreamModelsRequest) (gateway.ModelDiscoveryResult, error) {
+		return a.ModelGateway.FetchUpstreamModels(ctx, fetchModelsRequest(
+			b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.ModelsUrl, b.ApiKey, enumStr(b.BaseApi), enumStr(b.AuthHeader),
+		))
 	})
 	if err != nil {
 		return nil, err
@@ -387,15 +274,13 @@ func (a *API) FetchModelGatewayUpstreamModels(ctx context.Context, req gen.Fetch
 }
 
 func upstreamModelsDTO(r gateway.ModelDiscoveryResult) gen.ModelGatewayUpstreamModelList {
-	out := gen.ModelGatewayUpstreamModelList{
-		Items: make([]gen.ModelGatewayUpstreamModel, 0, len(r.Models)), Truncated: r.Truncated, CheckedAt: r.CheckedAt.UTC(),
+	items := make([]gen.ModelGatewayUpstreamModel, len(r.Models))
+	for i, m := range r.Models {
+		items[i] = gen.ModelGatewayUpstreamModel{Id: m.ID, ContextTokens: m.ContextTokens, DisplayName: optStr(m.DisplayName)}
 	}
-	for _, m := range r.Models {
-		item := gen.ModelGatewayUpstreamModel{Id: m.ID, ContextTokens: m.ContextTokens}
-		if m.DisplayName != "" {
-			item.DisplayName = &m.DisplayName
-		}
-		out.Items = append(out.Items, item)
+	out := gen.ModelGatewayUpstreamModelList{
+		Items:     items,
+		Truncated: r.Truncated, CheckedAt: r.CheckedAt.UTC(),
 	}
 	if r.ErrorClass != "" {
 		class := gen.ModelGatewayUpstreamModelListErrorClass(r.ErrorClass)
@@ -439,42 +324,33 @@ func modelSyncDTO(v *service.ModelSyncView) gen.ModelGatewayModelSync {
 		ModelSync: gen.ModelGatewayModelSyncModelSync(v.ModelSync), AutoDisableMissing: v.AutoDisableMissing,
 		DisableOnEmptyList: v.DisableOnEmptyList, NotifyEmail: v.NotifyEmail,
 		LastSyncedAt: v.LastSyncedAt, Result: syncResult(v.Result), ModelsCheckedAt: v.ModelsCheckedAt, Truncated: v.Truncated,
-		Addable: upstreamModelsDTO(gateway.ModelDiscoveryResult{Models: v.Addable}).Items,
+		Addable:            upstreamModelsDTO(gateway.ModelDiscoveryResult{Models: v.Addable}).Items,
+		AutoDisableSkipped: optEnum[gen.ModelGatewayModelSyncAutoDisableSkipped](v.Skipped),
 	}
 	if v.Disabled != nil {
-		entries := make([]gen.ModelGatewaySyncDisabledEntry, 0, len(v.Disabled))
-		for _, d := range v.Disabled {
-			entries = append(entries, gen.ModelGatewaySyncDisabledEntry{Id: d.ID, BackendModel: d.BackendModel, ModelSlug: d.ModelSlug})
-		}
+		entries := mapSlice(v.Disabled, func(d service.SyncDisabledEntry) gen.ModelGatewaySyncDisabledEntry {
+			return gen.ModelGatewaySyncDisabledEntry{Id: d.ID, BackendModel: d.BackendModel, ModelSlug: d.ModelSlug}
+		})
 		out.DisabledEntries = &entries
-	}
-	if v.Skipped != "" {
-		skipped := gen.ModelGatewayModelSyncAutoDisableSkipped(v.Skipped)
-		out.AutoDisableSkipped = &skipped
 	}
 	return out
 }
 
 func (a *API) ListModelGatewayAccounts(ctx context.Context, req gen.ListModelGatewayAccountsRequestObject) (gen.ListModelGatewayAccountsResponseObject, error) {
-	page, err := a.ModelGateway.ListAccounts(ctx, req.Provider, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.ModelGateway.ListAccounts(ctx, req.Provider, size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListModelGatewayAccounts200JSONResponse{Items: make([]gen.ModelGatewayAccount, 0, len(page.Items)), NextPageToken: pageToken(&page.NextPageToken)}
-	for _, v := range page.Items {
-		out.Items = append(out.Items, gatewayAccountDTO(v))
-	}
-	return out, nil
+	return gen.ListModelGatewayAccounts200JSONResponse{Items: mapSlice(page.Items, gatewayAccountDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) CreateModelGatewayAccount(ctx context.Context, req gen.CreateModelGatewayAccountRequestObject) (gen.CreateModelGatewayAccountResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	v, err := a.ModelGateway.CreateAccount(ctx, req.Provider, service.GatewayAccountInput{
-		AuthKind: string(b.AuthKind), AccountLabel: &b.AccountLabel, APIKey: &b.ApiKey, Status: strPtr(b.Status),
-		Limits: accountLimitsIn(b.Limits),
+	v, err := requireBody(req.Body, func(b *gen.CreateModelGatewayAccountRequest) (*service.GatewayAccount, error) {
+		return a.ModelGateway.CreateAccount(ctx, req.Provider, service.GatewayAccountInput{
+			AuthKind: string(b.AuthKind), AccountLabel: &b.AccountLabel, APIKey: &b.ApiKey, Status: strPtr(b.Status),
+			Limits: accountLimitsIn(b.Limits),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -491,12 +367,10 @@ func (a *API) GetModelGatewayAccount(ctx context.Context, req gen.GetModelGatewa
 }
 
 func (a *API) UpdateModelGatewayAccount(ctx context.Context, req gen.UpdateModelGatewayAccountRequestObject) (gen.UpdateModelGatewayAccountResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	v, err := a.ModelGateway.UpdateAccount(ctx, req.Provider, req.Account, service.GatewayAccountInput{
-		AccountLabel: b.AccountLabel, APIKey: b.ApiKey, Status: strPtr(b.Status), Limits: accountLimitsIn(b.Limits),
+	v, err := requireBody(req.Body, func(b *gen.UpdateModelGatewayAccountRequest) (*service.GatewayAccount, error) {
+		return a.ModelGateway.UpdateAccount(ctx, req.Provider, req.Account, service.GatewayAccountInput{
+			AccountLabel: b.AccountLabel, APIKey: b.ApiKey, Status: strPtr(b.Status), Limits: accountLimitsIn(b.Limits),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -512,26 +386,20 @@ func (a *API) DeleteModelGatewayAccount(ctx context.Context, req gen.DeleteModel
 }
 
 func (a *API) ListModelCatalogEntries(ctx context.Context, req gen.ListModelCatalogEntriesRequestObject) (gen.ListModelCatalogEntriesResponseObject, error) {
-	page, err := a.ModelGateway.ListCatalogEntries(ctx, req.Provider, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.ModelGateway.ListCatalogEntries(ctx, req.Provider, size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListModelCatalogEntries200JSONResponse{Items: make([]gen.ModelCatalogEntry, 0, len(page.Items)), NextPageToken: pageToken(&page.NextPageToken)}
-	for _, e := range page.Items {
-		out.Items = append(out.Items, catalogEntryDTO(e))
-	}
-	return out, nil
+	return gen.ListModelCatalogEntries200JSONResponse{Items: mapSlice(page.Items, catalogEntryDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) CreateModelCatalogEntry(ctx context.Context, req gen.CreateModelCatalogEntryRequestObject) (gen.CreateModelCatalogEntryResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	protocols := strs(b.Protocols)
-	e, err := a.ModelGateway.CreateCatalogEntry(ctx, req.Provider, service.CatalogEntryInput{
-		BackendModel: b.BackendModel, BackendRouteRef: deref(b.BackendRouteRef), ModelSlug: &b.ModelSlug, DisplayName: b.DisplayName,
-		Protocols: &protocols, ContextTokens: b.ContextTokens, Enabled: b.Enabled, Price: modelPriceIn(b.Price),
+	e, err := requireBody(req.Body, func(b *gen.CreateModelCatalogEntryRequest) (service.CatalogEntryView, error) {
+		return a.ModelGateway.CreateCatalogEntry(ctx, req.Provider, service.CatalogEntryInput{
+			BackendModel: b.BackendModel, BackendRouteRef: deref(b.BackendRouteRef), ModelSlug: &b.ModelSlug, DisplayName: b.DisplayName,
+			Protocols: ptr(strs(b.Protocols)), ContextTokens: b.ContextTokens, Enabled: b.Enabled, Price: modelPriceIn(b.Price),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -548,19 +416,12 @@ func (a *API) GetModelCatalogEntry(ctx context.Context, req gen.GetModelCatalogE
 }
 
 func (a *API) UpdateModelCatalogEntry(ctx context.Context, req gen.UpdateModelCatalogEntryRequestObject) (gen.UpdateModelCatalogEntryResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	in := service.CatalogEntryInput{
-		ModelSlug: b.ModelSlug, DisplayName: b.DisplayName, ContextTokens: b.ContextTokens, Enabled: b.Enabled,
-		Price: modelPriceIn(b.Price), ClearPrice: deref(b.ClearPrice),
-	}
-	if b.Protocols != nil {
-		p := strs(*b.Protocols)
-		in.Protocols = &p
-	}
-	e, err := a.ModelGateway.UpdateCatalogEntry(ctx, req.Provider, req.Model, in)
+	e, err := requireBody(req.Body, func(b *gen.UpdateModelCatalogEntryRequest) (service.CatalogEntryView, error) {
+		return a.ModelGateway.UpdateCatalogEntry(ctx, req.Provider, req.Model, service.CatalogEntryInput{
+			ModelSlug: b.ModelSlug, DisplayName: b.DisplayName, ContextTokens: b.ContextTokens, Enabled: b.Enabled,
+			Protocols: strsPtr(b.Protocols), Price: modelPriceIn(b.Price), ClearPrice: deref(b.ClearPrice),
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -575,16 +436,13 @@ func (a *API) DeleteModelCatalogEntry(ctx context.Context, req gen.DeleteModelCa
 }
 
 func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
-	fetchModels := p.FetchModels
 	return gen.ModelGatewayProvider{
 		Id: p.ID, PluginKey: gen.ModelGatewayProviderPluginKey(p.PluginKey), ProviderKind: gen.ModelGatewayProviderProviderKind(p.ProviderKind),
 		PluginVersion: p.PluginVersion, Name: p.Name, Conversion: gen.ModelGatewayProviderConversion(p.Conversion), UpstreamProvider: gen.ModelGatewayProviderUpstreamProvider(p.UpstreamProvider),
-		UpstreamBaseUrl: p.UpstreamBaseURL,
-		BaseApi:         enumPtr(gen.ModelGatewayProviderBaseApi(p.BaseAPI)),
-		ChatBaseUrl:     optStr(p.ChatBaseURL), ResponsesBaseUrl: optStr(p.ResponsesBaseURL),
+		UpstreamBaseUrl: p.UpstreamBaseURL, BaseApi: ptr(gen.ModelGatewayProviderBaseApi(p.BaseAPI)),
+		ChatBaseUrl: optStr(p.ChatBaseURL), ResponsesBaseUrl: optStr(p.ResponsesBaseURL),
 		AnthropicBaseUrl: optStr(p.AnthropicBaseURL), ModelsUrl: optStr(p.ModelsURL),
-		AuthHeader:     enumPtr(gen.ModelGatewayProviderAuthHeader(p.AuthHeader)),
-		FetchModels:    &fetchModels,
+		AuthHeader: ptr(gen.ModelGatewayProviderAuthHeader(p.AuthHeader)), FetchModels: ptr(p.FetchModels),
 		BackendVersion: p.BackendVersion, InferenceBaseUrl: p.InferenceBaseURL,
 		InferenceKeyLast4: p.InferenceKeyLast4, ManagementBaseUrl: p.ManagementBaseURL, ManagementKeyLast4: p.ManagementKeyLast4,
 		ExternalScopeRef: p.ExternalScopeRef, Status: gen.ModelGatewayProviderStatus(p.Status),
@@ -592,14 +450,11 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		ModelSync: gen.ModelGatewayProviderModelSync(p.ModelSync), AutoDisableMissing: p.AutoDisableMissing,
 		DisableOnEmptyList: p.DisableOnEmptyList, NotifyEmail: p.NotifyEmail,
 		LastSyncedAt: p.LastSyncedAt, LastSyncResult: syncResult(p.LastSyncResult),
-		EffortRounding:     enumPtr(gen.ModelGatewayProviderEffortRounding(p.EffortRounding)),
-		ManagementScope:    gen.ModelGatewayManagementScope(p.ManagementScope),
+		EffortRounding: ptr(gen.ModelGatewayProviderEffortRounding(p.EffortRounding)), ManagementScope: gen.ModelGatewayManagementScope(p.ManagementScope),
 		ManagementIdentity: p.ManagementIdentity, ManagementResult: probeResult(p.ManagementResult),
-		ManagementCheckedAt: p.ManagementCheckedAt,
-		DedicatedAttestedAt: p.DedicatedAttestedAt, DedicatedAttestedBy: optStr(p.DedicatedAttestedBy),
-		ReconcileQuotaPerUnit: &p.ReconcileQuotaPerUnit, ReconcileScope: enumPtr(gen.ModelGatewayProviderReconcileScope(p.ReconcileScope)),
-		RotationDeleteOriginalKey: &p.RotationDeleteOriginalKey,
-		SingleUpstreamAccount:     &p.SingleUpstreamAccount,
+		ManagementCheckedAt: p.ManagementCheckedAt, DedicatedAttestedAt: p.DedicatedAttestedAt, DedicatedAttestedBy: optStr(p.DedicatedAttestedBy),
+		ReconcileQuotaPerUnit: &p.ReconcileQuotaPerUnit, ReconcileScope: ptr(gen.ModelGatewayProviderReconcileScope(p.ReconcileScope)),
+		RotationDeleteOriginalKey: &p.RotationDeleteOriginalKey, SingleUpstreamAccount: &p.SingleUpstreamAccount,
 	}
 }
 
@@ -640,15 +495,14 @@ func catalogEntryDTO(e service.CatalogEntryView) gen.ModelCatalogEntry {
 		Id: e.ID, ProviderId: e.ProviderID, BackendModel: e.BackendModel, BackendRouteRef: e.BackendRouteRef, ModelSlug: e.ModelSlug,
 		DisplayName: e.DisplayName, Protocols: typed[gen.ModelCatalogEntryProtocols](e.Protocols), ContextTokens: e.ContextTokens,
 		Source: gen.ModelCatalogEntrySource(e.Source), Enabled: e.Enabled, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
+		DisabledReason: optEnum[gen.ModelCatalogEntryDisabledReason](e.DisabledReason),
 	}
 	if e.DisabledReason != "" {
-		reason := gen.ModelCatalogEntryDisabledReason(e.DisabledReason)
-		out.DisabledReason, out.DisabledAt = &reason, e.DisabledAt
+		out.DisabledAt = e.DisabledAt
 	}
 	if p := e.Price; p != nil {
-		currency := gen.ModelPriceCurrency(p.Currency)
 		out.Price = &gen.ModelPrice{
-			Currency: &currency, InputPerMtok: p.InputPerMTok, OutputPerMtok: p.OutputPerMTok,
+			Currency: ptr(gen.ModelPriceCurrency(p.Currency)), InputPerMtok: p.InputPerMTok, OutputPerMtok: p.OutputPerMTok,
 			CacheReadPerMtok: optStr(p.CacheReadPerMTok), CacheWritePerMtok: optStr(p.CacheWritePerMTok),
 		}
 	}
@@ -660,16 +514,9 @@ func modelPriceIn(p *gen.ModelPrice) *domain.ModelPrice {
 		return nil
 	}
 	return &domain.ModelPrice{
-		Currency: string(deref(p.Currency)), InputPerMTok: p.InputPerMtok, OutputPerMTok: p.OutputPerMtok,
+		Currency: enumStr(p.Currency), InputPerMTok: p.InputPerMtok, OutputPerMTok: p.OutputPerMtok,
 		CacheReadPerMTok: deref(p.CacheReadPerMtok), CacheWritePerMTok: deref(p.CacheWritePerMtok),
 	}
-}
-
-func optStr(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
 
 func (a *API) GetModelGatewayProviderCapabilities(ctx context.Context, req gen.GetModelGatewayProviderCapabilitiesRequestObject) (gen.GetModelGatewayProviderCapabilitiesResponseObject, error) {
@@ -677,27 +524,16 @@ func (a *API) GetModelGatewayProviderCapabilities(ctx context.Context, req gen.G
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ModelGatewayProviderCapabilities{
+	return gen.GetModelGatewayProviderCapabilities200JSONResponse{
 		ProviderId: c.ProviderID, PluginKey: gen.ModelGatewayProviderCapabilitiesPluginKey(c.PluginKey), PluginVersion: c.PluginVersion,
-		AvailableTiers: make([]gen.ModelGatewayManagementTier, 0, len(c.AvailableTiers)),
-		Items:          make([]gen.ModelGatewayProviderCapability, 0, len(c.Items)),
-	}
-	for _, t := range c.AvailableTiers {
-		out.AvailableTiers = append(out.AvailableTiers, gen.ModelGatewayManagementTier(t))
-	}
-	for _, it := range c.Items {
-		item := gen.ModelGatewayProviderCapability{Capability: it.Name, Status: gen.ModelGatewayProviderCapabilityStatus(it.Status)}
-		if it.Tier != "" {
-			tier := gen.ModelGatewayManagementTier(it.Tier)
-			item.Tier = &tier
-		}
-		if it.Reason != "" {
-			reason := gen.ModelGatewayProviderCapabilityReason(it.Reason)
-			item.Reason = &reason
-		}
-		out.Items = append(out.Items, item)
-	}
-	return gen.GetModelGatewayProviderCapabilities200JSONResponse(out), nil
+		AvailableTiers: typed[gen.ModelGatewayManagementTier](c.AvailableTiers),
+		Items: mapSlice(c.Items, func(it domain.ConnectionCapability) gen.ModelGatewayProviderCapability {
+			return gen.ModelGatewayProviderCapability{
+				Capability: it.Name, Status: gen.ModelGatewayProviderCapabilityStatus(it.Status),
+				Tier: optEnum[gen.ModelGatewayManagementTier](it.Tier), Reason: optEnum[gen.ModelGatewayProviderCapabilityReason](it.Reason),
+			}
+		}),
+	}, nil
 }
 
 func managementErrorClass(class string) *gen.ModelGatewayManagementErrorClass {
@@ -711,64 +547,40 @@ func managementErrorClass(class string) *gen.ModelGatewayManagementErrorClass {
 	return &c
 }
 
-func remarshal[T any](in any) (*T, error) {
-	raw, err := json.Marshal(in)
-	if err != nil {
-		return nil, err
-	}
-	var out T
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
 func (a *API) GetModelGatewayProviderExternalQuota(ctx context.Context, req gen.GetModelGatewayProviderExternalQuotaRequestObject) (gen.GetModelGatewayProviderExternalQuotaResponseObject, error) {
 	res, err := a.ModelGateway.ExternalQuota(ctx, req.Provider)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ModelGatewayExternalQuota{
+	quota, err := remarshalPtr[gen.ModelGatewayBackendQuota](res.Quota)
+	if err != nil {
+		return nil, err
+	}
+	userQuota, err := remarshalPtr[gen.ModelGatewayBackendQuota](res.UserQuota)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelGatewayProviderExternalQuota200JSONResponse{
 		Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC(),
-		UserQuotaErrorClass: managementErrorClass(res.UserQuotaErrorClass),
-	}
-	if res.Quota != nil {
-		if out.Quota, err = remarshal[gen.ModelGatewayBackendQuota](res.Quota); err != nil {
-			return nil, err
-		}
-	}
-	if res.UserQuota != nil {
-		if out.UserQuota, err = remarshal[gen.ModelGatewayBackendQuota](res.UserQuota); err != nil {
-			return nil, err
-		}
-	}
-	return gen.GetModelGatewayProviderExternalQuota200JSONResponse(out), nil
+		UserQuotaErrorClass: managementErrorClass(res.UserQuotaErrorClass), Quota: quota, UserQuota: userQuota,
+	}, nil
 }
 
 func (a *API) GetModelGatewayProviderExternalUsage(ctx context.Context, req gen.GetModelGatewayProviderExternalUsageRequestObject) (gen.GetModelGatewayProviderExternalUsageResponseObject, error) {
-	var from, to *time.Time
-	if req.Params.From != nil {
-		from = &req.Params.From.Time
-	}
-	if req.Params.To != nil {
-		to = &req.Params.To.Time
-	}
-	res, err := a.ModelGateway.ExternalUsage(ctx, req.Provider, from, to, service.ExternalUsageFilter{
+	res, err := a.ModelGateway.ExternalUsage(ctx, req.Provider, optDate(req.Params.From), optDate(req.Params.To), service.ExternalUsageFilter{
 		RequestID: deref(req.Params.RequestId), TokenName: deref(req.Params.TokenName),
 	})
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ModelGatewayExternalUsage{
+	usage, err := remarshalPtr[gen.ModelGatewayBackendUsage](res.Usage)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelGatewayProviderExternalUsage200JSONResponse{
 		Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC(),
-		RequestsErrorClass: managementErrorClass(res.RequestsErrorClass),
-	}
-	if res.Usage != nil {
-		if out.Usage, err = remarshal[gen.ModelGatewayBackendUsage](res.Usage); err != nil {
-			return nil, err
-		}
-	}
-	return gen.GetModelGatewayProviderExternalUsage200JSONResponse(out), nil
+		RequestsErrorClass: managementErrorClass(res.RequestsErrorClass), Usage: usage,
+	}, nil
 }
 
 func (a *API) GetModelGatewayProviderExternalPricing(ctx context.Context, req gen.GetModelGatewayProviderExternalPricingRequestObject) (gen.GetModelGatewayProviderExternalPricingResponseObject, error) {
@@ -776,13 +588,13 @@ func (a *API) GetModelGatewayProviderExternalPricing(ctx context.Context, req ge
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ModelGatewayExternalPricing{Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC()}
-	if res.Pricing != nil {
-		if out.Pricing, err = remarshal[gen.ModelGatewayBackendPricing](res.Pricing); err != nil {
-			return nil, err
-		}
+	pricing, err := remarshalPtr[gen.ModelGatewayBackendPricing](res.Pricing)
+	if err != nil {
+		return nil, err
 	}
-	return gen.GetModelGatewayProviderExternalPricing200JSONResponse(out), nil
+	return gen.GetModelGatewayProviderExternalPricing200JSONResponse{
+		Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC(), Pricing: pricing,
+	}, nil
 }
 
 func (a *API) GetModelGatewayProviderExternalRoutes(ctx context.Context, req gen.GetModelGatewayProviderExternalRoutesRequestObject) (gen.GetModelGatewayProviderExternalRoutesResponseObject, error) {
@@ -790,13 +602,13 @@ func (a *API) GetModelGatewayProviderExternalRoutes(ctx context.Context, req gen
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ModelGatewayExternalRoutes{Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC()}
-	if res.Routes != nil {
-		if out.Routes, err = remarshal[gen.ModelGatewayBackendRoutes](res.Routes); err != nil {
-			return nil, err
-		}
+	routes, err := remarshalPtr[gen.ModelGatewayBackendRoutes](res.Routes)
+	if err != nil {
+		return nil, err
 	}
-	return gen.GetModelGatewayProviderExternalRoutes200JSONResponse(out), nil
+	return gen.GetModelGatewayProviderExternalRoutes200JSONResponse{
+		Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC(), Routes: routes,
+	}, nil
 }
 
 func (a *API) GetModelGatewayProviderExternalAccounts(ctx context.Context, req gen.GetModelGatewayProviderExternalAccountsRequestObject) (gen.GetModelGatewayProviderExternalAccountsResponseObject, error) {
@@ -804,24 +616,17 @@ func (a *API) GetModelGatewayProviderExternalAccounts(ctx context.Context, req g
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ModelGatewayExternalAccounts{Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC()}
-	if res.Accounts != nil {
-		if out.Accounts, err = remarshal[gen.ModelGatewayBackendAccounts](res.Accounts); err != nil {
-			return nil, err
-		}
+	accounts, err := remarshalPtr[gen.ModelGatewayBackendAccounts](res.Accounts)
+	if err != nil {
+		return nil, err
 	}
-	return gen.GetModelGatewayProviderExternalAccounts200JSONResponse(out), nil
+	return gen.GetModelGatewayProviderExternalAccounts200JSONResponse{
+		Ok: res.OK, ErrorClass: managementErrorClass(res.ErrorClass), CheckedAt: res.CheckedAt.UTC(), Accounts: accounts,
+	}, nil
 }
 
 func (a *API) GetModelGatewayProviderReconciliation(ctx context.Context, req gen.GetModelGatewayProviderReconciliationRequestObject) (gen.GetModelGatewayProviderReconciliationResponseObject, error) {
-	var from, to *time.Time
-	if req.Params.From != nil {
-		from = &req.Params.From.Time
-	}
-	if req.Params.To != nil {
-		to = &req.Params.To.Time
-	}
-	rec, err := a.ModelGateway.Reconciliation(ctx, req.Provider, from, to)
+	rec, err := a.ModelGateway.Reconciliation(ctx, req.Provider, optDate(req.Params.From), optDate(req.Params.To))
 	if err != nil {
 		return nil, err
 	}
@@ -832,48 +637,27 @@ func (a *API) GetModelGatewayProviderReconciliation(ctx context.Context, req gen
 		From: openapi_types.Date{Time: fromDay}, To: openapi_types.Date{Time: toDay},
 	}
 	if r := rec.Report; r != nil {
-		rep := gen.ModelGatewayReconciliationReport{
+		out.Report = &gen.ModelGatewayReconciliationReport{
 			Source: gen.ModelGatewayReconciliationReportSource(rec.Meta.Source), ObservedAt: rec.Meta.ObservedAt.UTC(),
 			Unit: gen.ModelGatewayReconciliationReportUnit(rec.Unit), ComparedSince: r.ComparedSince.UTC(), ComparedUntil: r.ComparedUntil.UTC(),
 			CostCompared: r.CostCompared, LedgerTruncated: rec.LedgerTruncated, BackendTruncated: rec.BackendTruncated,
-			DifferencesTruncated: r.DifferencesTruncated,
+			DifferencesTruncated: r.DifferencesTruncated, BackendVersion: optStr(rec.Meta.BackendVersion),
+			ReconcileScope: optEnum[gen.ModelGatewayReconciliationReportReconcileScope](rec.Scope), QuotaPerUnit: optStr(rec.QuotaPerUnit),
+			Notes:    optTyped[gen.ModelGatewayReconciliationReportNotes](rec.Notes),
+			Warnings: optTyped[gen.ModelGatewayReconciliationReportWarnings](rec.Meta.Warnings),
 			Counts: gen.ModelGatewayReconciliationCounts{
 				LedgerAttempts: r.Counts.LedgerAttempts, BackendRecords: r.Counts.BackendRecords, Matched: r.Counts.Matched,
 				TokenMismatch: r.Counts.TokenMismatch, CostMismatch: r.Counts.CostMismatch, MissingOnBackend: r.Counts.MissingOnBackend,
-				MissingInOpengent: r.Counts.MissingInOpenGent, Untraced: r.Counts.Untraced, NotBilled: r.Counts.NotBilled,
-				NotCompared: r.Counts.NotCompared,
+				MissingInOpengent: r.Counts.MissingInOpenGent, Untraced: r.Counts.Untraced, NotBilled: r.Counts.NotBilled, NotCompared: r.Counts.NotCompared,
 			},
-			Differences: make([]gen.ModelGatewayReconciliationDifference, 0, len(r.Differences)),
+			Differences: mapSlice(r.Differences, func(d domain.ReconcileDifference) gen.ModelGatewayReconciliationDifference {
+				return gen.ModelGatewayReconciliationDifference{
+					Kind: gen.ModelGatewayReconciliationDifferenceKind(d.Kind), BackendRequestId: d.BackendRequestID, At: d.At.UTC(),
+					AttemptId: optStr(d.AttemptID), RequestId: optStr(d.RequestID), Model: optStr(d.Model),
+					Ledger: reconcileFigures(d.Ledger), Backend: reconcileFigures(d.Backend),
+				}
+			}),
 		}
-		if rec.Meta.BackendVersion != "" {
-			rep.BackendVersion = &rec.Meta.BackendVersion
-		}
-		if rec.Scope != "" {
-			rep.ReconcileScope = enumPtr(gen.ModelGatewayReconciliationReportReconcileScope(rec.Scope))
-		}
-		rep.QuotaPerUnit = optStr(rec.QuotaPerUnit)
-		if len(rec.Notes) > 0 {
-			ns := make([]gen.ModelGatewayReconciliationReportNotes, 0, len(rec.Notes))
-			for _, n := range rec.Notes {
-				ns = append(ns, gen.ModelGatewayReconciliationReportNotes(n))
-			}
-			rep.Notes = &ns
-		}
-		if len(rec.Meta.Warnings) > 0 {
-			ws := make([]gen.ModelGatewayReconciliationReportWarnings, 0, len(rec.Meta.Warnings))
-			for _, w := range rec.Meta.Warnings {
-				ws = append(ws, gen.ModelGatewayReconciliationReportWarnings(w))
-			}
-			rep.Warnings = &ws
-		}
-		for _, d := range r.Differences {
-			rep.Differences = append(rep.Differences, gen.ModelGatewayReconciliationDifference{
-				Kind: gen.ModelGatewayReconciliationDifferenceKind(d.Kind), BackendRequestId: d.BackendRequestID, At: d.At.UTC(),
-				AttemptId: optStr(d.AttemptID), RequestId: optStr(d.RequestID), Model: optStr(d.Model),
-				Ledger: reconcileFigures(d.Ledger), Backend: reconcileFigures(d.Backend),
-			})
-		}
-		out.Report = &rep
 	}
 	return gen.GetModelGatewayProviderReconciliation200JSONResponse(out), nil
 }
@@ -889,15 +673,11 @@ func reconcileFigures(f *domain.ReconcileFigures) *gen.ModelGatewayReconciliatio
 }
 
 func gatewayOperationView(op service.GatewayOperationView) gen.ModelGatewayOperation {
-	out := gen.ModelGatewayOperation{
+	return gen.ModelGatewayOperation{
 		Id: op.ID, ProviderId: op.ProviderID, Type: gen.ModelGatewayOperationType(op.Type), Status: gen.ModelGatewayOperationStatus(op.Status),
-		ErrorCode: op.ErrorCode, CreatedAt: op.CreatedAt, Warnings: make([]gen.ModelGatewayOperationWarnings, 0, len(op.Warnings)),
+		ErrorCode: op.ErrorCode, CreatedAt: op.CreatedAt, Warnings: typed[gen.ModelGatewayOperationWarnings](op.Warnings),
 		StartedAt: op.StartedAt, FinishedAt: op.FinishedAt,
 	}
-	for _, w := range op.Warnings {
-		out.Warnings = append(out.Warnings, gen.ModelGatewayOperationWarnings(w))
-	}
-	return out
 }
 
 func (a *API) RotateModelGatewayProviderInferenceKey(ctx context.Context, req gen.RotateModelGatewayProviderInferenceKeyRequestObject) (gen.RotateModelGatewayProviderInferenceKeyResponseObject, error) {
@@ -917,16 +697,12 @@ func (a *API) GetModelGatewayOperation(ctx context.Context, req gen.GetModelGate
 }
 
 func (a *API) ListModelGatewayProviderOperations(ctx context.Context, req gen.ListModelGatewayProviderOperationsRequestObject) (gen.ListModelGatewayProviderOperationsResponseObject, error) {
-	page, err := a.ModelGateway.ListProviderOperations(ctx, req.Provider, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.ModelGateway.ListProviderOperations(ctx, req.Provider, size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ModelGatewayOperationList{Items: make([]gen.ModelGatewayOperation, 0, len(page.Items))}
-	for _, op := range page.Items {
-		out.Items = append(out.Items, gatewayOperationView(op))
-	}
-	if page.NextPageToken != "" {
-		out.NextPageToken = &page.NextPageToken
-	}
-	return gen.ListModelGatewayProviderOperations200JSONResponse(out), nil
+	return gen.ListModelGatewayProviderOperations200JSONResponse{
+		Items: mapSlice(page.Items, gatewayOperationView), NextPageToken: optStr(page.NextPageToken),
+	}, nil
 }

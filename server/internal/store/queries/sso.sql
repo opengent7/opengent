@@ -18,7 +18,6 @@ INSERT INTO oidc_login_states (state_hash, tenant_id, code_verifier, nonce, retu
 VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: ConsumeOIDCLoginState :one
--- 一次性：取出即删除。
 DELETE FROM oidc_login_states WHERE tenant_id = sqlc.arg('tenant_id') AND state_hash = sqlc.arg('state_hash') RETURNING *;
 
 -- name: DeleteExpiredOIDCLoginStates :exec
@@ -37,7 +36,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
 -- name: GetOIDCVerification :one
 -- scope: credential 以邮箱验证链接中的令牌摘要定位。
--- 匿名验证入口先由不透明令牌解析租户；仅在显式平台作用域调用，随后按租户消费。
 SELECT * FROM oidc_email_verifications WHERE token_hash = $1;
 
 -- name: ConsumeOIDCVerification :one
@@ -45,7 +43,6 @@ DELETE FROM oidc_email_verifications WHERE tenant_id = $1 AND token_hash = $2 RE
 
 -- name: PruneOIDCVerifications :exec
 -- scope: platform 定期清理过期的邮箱验证。
--- 全平台过期清理，仅由平台作用域维护事务调用。
 DELETE FROM oidc_email_verifications WHERE expires_at < $1;
 
 -- name: DeleteOIDCVerificationsForSubject :exec

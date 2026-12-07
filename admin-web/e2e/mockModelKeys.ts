@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 import type { components } from "@opengent/sdk";
 
+import { mountRoutes, withItem } from "./mockRoute";
+
 type Key = components["schemas"]["ModelVirtualKey"];
 
 export type ModelKeysMockState = {
@@ -17,6 +19,29 @@ const ENDPOINTS = {
   chat: "https://models.example.test/m/chat/v1",
   responses: "https://models.example.test/m/responses/v1",
 };
+
+const makeKey = (over: Partial<Key>): Key => ({
+  id: "mvk_other",
+  name: "ci",
+  project_id: "prj_web",
+  project_name: "Web",
+  user_id: "usr_2",
+  user_email: "bob@example.com",
+  user_name: "Bob",
+  route_group_ids: [],
+  model_patterns: ["claude-*"],
+  last4: "b0b0",
+  status: "active",
+  expires_at: "2026-11-23T08:00:00Z",
+  created_at: NOW,
+  ...over,
+});
+
+const withToken = (k: Key) => ({
+  ...k,
+  token: `ogvk.${k.id}.only_shown_once_${k.last4}`,
+  endpoints: ENDPOINTS,
+});
 
 export async function mockModelKeys(
   page: Page,
@@ -37,102 +62,58 @@ export async function mockModelKeys(
     gateway_available: state.gatewayAvailable,
     ...(state.gatewayAvailable ? { endpoints: ENDPOINTS } : {}),
   });
-  await page.route("**/api/v1/**", async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const path = url.pathname.replace(/^\/api\/v1/, "");
-    const key = `${req.method()} ${path}`;
-    const tenant = req.headers()["x-opengent-tenant"];
-    const json = async (status: number, payload: unknown) => {
-      const text = JSON.stringify(payload);
-      state.responses.push(text);
-      await route.fulfill({ status, contentType: "application/json", body: text });
-    };
-    const body = () => {
-      const b = (req.postDataJSON() ?? {}) as Record<string, unknown>;
-      state.writes.push({ key, body: b, tenant });
-      return b;
-    };
-    if (key === "GET /me/model-keys") {
-      return json(200, {
-        items: state.keys.filter((k) => k.user_id === "usr_1"),
-        policy: policy(),
-      });
-    }
-    if (key === "GET /model-gateway/virtual-keys") {
-      const project = url.searchParams.get("project_id");
-      return json(200, {
-        items: state.keys.filter((k) => !project || k.project_id === project),
-        policy: policy(),
-      });
-    }
-    if (key === "POST /me/model-keys") {
-      const b = body();
-      const n = ++seq;
-      const k: Key = {
-        id: `mvk_${n}`,
-        name: (b.name as string | undefined) ?? "",
-        project_id: b.project_id as string,
-        project_name: "Web",
-        user_id: "usr_1",
-        user_email: "alice@example.com",
-        user_name: "Alice Zhang",
-        route_group_ids: [],
-        model_patterns: (b.model_patterns as string[] | undefined) ?? [],
-        last4: `k${String(n).padStart(3, "0")}`,
-        status: "active",
-        expires_at: "2026-11-23T08:00:00Z",
-        created_at: NOW,
-      };
-      state.keys.unshift(k);
-      return json(201, {
-        ...k,
-        token: `ogvk.mvk_${n}.only_shown_once_${k.last4}`,
-        endpoints: ENDPOINTS,
-      });
-    }
-    const action =
-      /^\/(?:me\/model-keys|model-gateway\/virtual-keys)\/([^/:]+):(rotate|revoke)$/.exec(path);
-    if (req.method() === "POST" && action) {
-      body();
-      const k = state.keys.find((x) => x.id === action[1]);
-      if (!k) return json(404, { error: { code: "NOT_FOUND", message: "x" } });
-      if (action[2] === "revoke") {
-        if (k.status !== "revoked") {
-          k.status = "revoked";
-          k.revoked_at = NOW;
-          k.revoked_reason = path.startsWith("/me/") ? "owner" : "tenant_admin";
-        }
-        return json(200, k);
-      }
-      k.last4 = `r${k.last4.slice(1)}`;
-      k.rotated_at = NOW;
-      return json(200, {
-        ...k,
-        token: `ogvk.${k.id}.only_shown_once_${k.last4}`,
-        endpoints: ENDPOINTS,
-      });
-    }
-    return route.fallback();
-  });
+
+  await mountRoutes(
+    page,
+    [
+      {
+        "GET /me/model-keys": (c) =>
+          c.list(
+            state.keys.filter((k) => k.user_id === "usr_1"),
+            { policy: policy() },
+          ),
+        "GET /model-gateway/virtual-keys": (c) =>
+          c.list(
+            state.keys.filter((k) => !c.q("project_id") || k.project_id === c.q("project_id")),
+            { policy: policy() },
+          ),
+        "POST /me/model-keys": (c) => {
+          const b = c.body();
+          const n = ++seq;
+          const k = makeKey({
+            id: `mvk_${n}`,
+            name: (b.name as string | undefined) ?? "",
+            project_id: b.project_id as string,
+            user_id: "usr_1",
+            user_email: "alice@example.com",
+            user_name: "Alice Zhang",
+            model_patterns: (b.model_patterns as string[] | undefined) ?? [],
+            last4: `k${String(n).padStart(3, "0")}`,
+          });
+          state.keys.unshift(k);
+          return c.created(withToken(k));
+        },
+        "POST /(?:me/model-keys|model-gateway/virtual-keys)/{id}:(rotate|revoke)": (c) => {
+          c.body();
+          return withItem(c, state.keys, c.params[0]!, (k) => {
+            if (c.params[1] === "revoke") {
+              if (k.status !== "revoked") {
+                k.status = "revoked";
+                k.revoked_at = NOW;
+                k.revoked_reason = c.path.startsWith("/me/") ? "owner" : "tenant_admin";
+              }
+              return c.ok(k);
+            }
+            k.last4 = `r${k.last4.slice(1)}`;
+            k.rotated_at = NOW;
+            return c.ok(withToken(k));
+          });
+        },
+      },
+    ],
+    { writes: state.writes, responses: state.responses, recordTenant: true, fallback: true },
+  );
   return state;
 }
 
-export function memberKey(over: Partial<Key> = {}): Key {
-  return {
-    id: "mvk_other",
-    name: "ci",
-    project_id: "prj_web",
-    project_name: "Web",
-    user_id: "usr_2",
-    user_email: "bob@example.com",
-    user_name: "Bob",
-    route_group_ids: [],
-    model_patterns: ["claude-*"],
-    last4: "b0b0",
-    status: "active",
-    expires_at: "2026-11-23T08:00:00Z",
-    created_at: NOW,
-    ...over,
-  };
-}
+export const memberKey = (over: Partial<Key> = {}): Key => makeKey(over);

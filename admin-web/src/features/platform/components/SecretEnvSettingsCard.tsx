@@ -4,23 +4,22 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
-import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
-import { Skeleton } from "~/components/ui/skeleton";
-import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { platformKeys } from "~/features/platform/api";
+import {
+  QuerySettingsCard,
+  SettingsCardForm,
+} from "~/features/platform/components/SettingsCardForm";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Settings = components["schemas"]["SecretEnvSettings"];
 type SecretEnvFormProps = { settings: Settings };
 
-export const secretEnvSettingsKey = () => [...platformKeys.all, "secret-env-settings"] as const;
+const secretEnvSettingsKey = () => [...platformKeys.all, "secret-env-settings"] as const;
 
-export const secretEnvSettingsQuery = () =>
+const secretEnvSettingsQuery = () =>
   queryOptions({
     queryKey: secretEnvSettingsKey(),
     queryFn: () => api.platform.getSecretEnvSettings(),
@@ -30,27 +29,16 @@ export function SecretEnvSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(secretEnvSettingsQuery());
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("secretEnv.title")}</CardTitle>
-      </CardHeader>
-      {query.isPending ? (
-        <CardContent>
-          <Skeleton className="h-12" />
-        </CardContent>
-      ) : query.isError ? (
-        <CardContent>
-          <ErrorAlert error={query.error} />
-        </CardContent>
-      ) : (
-        <SecretEnvForm key={query.data.bindable_t3code_env_names.join(",")} settings={query.data} />
+    <QuerySettingsCard title={t("secretEnv.title")} query={query}>
+      {(settings) => (
+        <SecretEnvForm key={settings.bindable_t3code_env_names.join(",")} settings={settings} />
       )}
-    </Card>
+    </QuerySettingsCard>
   );
 }
 
 function SecretEnvForm({ settings }: SecretEnvFormProps) {
-  const { t } = useTranslation(["platform", "common", "settings"]);
+  const { t } = useTranslation(["platform", "settings"]);
   const [allowed, setAllowed] = useState<string[]>(settings.bindable_t3code_env_names);
   const dirty =
     [...allowed].sort().join(",") !== [...settings.bindable_t3code_env_names].sort().join(",");
@@ -61,46 +49,38 @@ function SecretEnvForm({ settings }: SecretEnvFormProps) {
     success: t("settings:saved"),
   });
   return (
-    <>
-      <CardContent>
-        <FieldGroup>
-          {settings.candidates.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t("platform:secretEnv.empty")}</p>
-          ) : null}
-          {settings.candidates.map((name) => {
-            const id = `secret-env-${name}`;
-            return (
-              <Field key={name} orientation="horizontal">
-                <Switch
-                  id={id}
-                  checked={allowed.includes(name)}
-                  onCheckedChange={(c) =>
-                    setAllowed(c ? [...allowed, name] : allowed.filter((x) => x !== name))
+    <SettingsCardForm canSave={dirty} saving={save.isPending} onSave={() => save.mutate()}>
+      <FieldGroup>
+        {settings.candidates.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("platform:secretEnv.empty")}</p>
+        ) : null}
+        {settings.candidates.map((name) => {
+          const id = `secret-env-${name}`;
+          return (
+            <Field key={name} orientation="horizontal">
+              <Switch
+                id={id}
+                checked={allowed.includes(name)}
+                onCheckedChange={(c) =>
+                  setAllowed(c ? [...allowed, name] : allowed.filter((x) => x !== name))
+                }
+              />
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor={id} className="font-mono">
+                  {name}
+                </FieldLabel>
+                <HelpTip
+                  content={
+                    name === "T3CODE_CODEX_LAUNCH_ARGS"
+                      ? t("platform:secretEnv.codexLaunchArgsHelp")
+                      : t("platform:secretEnv.genericHelp")
                   }
                 />
-                <div className="flex items-center gap-1.5">
-                  <FieldLabel htmlFor={id} className="font-mono">
-                    {name}
-                  </FieldLabel>
-                  <HelpTip
-                    content={
-                      name === "T3CODE_CODEX_LAUNCH_ARGS"
-                        ? t("platform:secretEnv.codexLaunchArgsHelp")
-                        : t("platform:secretEnv.genericHelp")
-                    }
-                  />
-                </div>
-              </Field>
-            );
-          })}
-        </FieldGroup>
-      </CardContent>
-      <CardFooter className="justify-end">
-        <Button disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-          {t("common:actions.save")}
-        </Button>
-      </CardFooter>
-    </>
+              </div>
+            </Field>
+          );
+        })}
+      </FieldGroup>
+    </SettingsCardForm>
   );
 }

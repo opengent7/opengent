@@ -24,7 +24,6 @@ type CountEgressRequestsParams struct {
 	Status    pgtype.Text
 }
 
-// 与 ListEgressRequests 相同筛选条件的总数（include_total）。
 func (q *Queries) CountEgressRequests(ctx context.Context, arg CountEgressRequestsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countEgressRequests, arg.TenantID, arg.ProjectID, arg.Status)
 	var count int64
@@ -217,39 +216,6 @@ func (q *Queries) DeleteInstancePlatformEgress(ctx context.Context, arg DeleteIn
 	return err
 }
 
-const getEgressRequest = `-- name: GetEgressRequest :one
-SELECT id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason, status, decided_by, decided_at, decision_reason, rule_id, created_at, updated_at FROM egress_rule_requests WHERE tenant_id = $1 AND id = $2
-`
-
-type GetEgressRequestParams struct {
-	TenantID string
-	ID       string
-}
-
-func (q *Queries) GetEgressRequest(ctx context.Context, arg GetEgressRequestParams) (EgressRuleRequest, error) {
-	row := q.db.QueryRow(ctx, getEgressRequest, arg.TenantID, arg.ID)
-	var i EgressRuleRequest
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.ProjectID,
-		&i.RequestedBy,
-		&i.Domain,
-		&i.Cidr,
-		&i.Ports,
-		&i.ExpiresAt,
-		&i.Reason,
-		&i.Status,
-		&i.DecidedBy,
-		&i.DecidedAt,
-		&i.DecisionReason,
-		&i.RuleID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getEgressRule = `-- name: GetEgressRule :one
 SELECT id, tenant_id, project_id, domain, cidr, ports, action, expires_at, description, source, created_by, created_at, updated_at FROM egress_rules WHERE tenant_id = $1 AND id = $2
 `
@@ -329,7 +295,6 @@ type GetNodeImageBuildForBlockRow struct {
 	OwnerID   string
 }
 
-// 构建 Pod 的拦截记录对应于该节点当前或历史派发的构建；构建没有实例所有者时用空字符串。
 func (q *Queries) GetNodeImageBuildForBlock(ctx context.Context, arg GetNodeImageBuildForBlockParams) (GetNodeImageBuildForBlockRow, error) {
 	row := q.db.QueryRow(ctx, getNodeImageBuildForBlock, arg.TenantID, arg.ID, arg.BuilderNodeID)
 	var i GetNodeImageBuildForBlockRow
@@ -390,7 +355,6 @@ type GetTunnelInstanceForBlockRow struct {
 	OwnerID   string
 }
 
-// 实例主动隧道的拦截记录只属于没有节点的实例（Gateway 按隧道会话的实例 ID 写入）。
 func (q *Queries) GetTunnelInstanceForBlock(ctx context.Context, arg GetTunnelInstanceForBlockParams) (GetTunnelInstanceForBlockRow, error) {
 	row := q.db.QueryRow(ctx, getTunnelInstanceForBlock, arg.TenantID, arg.ID)
 	var i GetTunnelInstanceForBlockRow
@@ -454,7 +418,6 @@ type ListActiveTenantAdminsRow struct {
 	Locale string
 }
 
-// 租户内有效的租户管理员（审批通知的接收人）。
 func (q *Queries) ListActiveTenantAdmins(ctx context.Context, tenantID string) ([]ListActiveTenantAdminsRow, error) {
 	rows, err := q.db.Query(ctx, listActiveTenantAdmins, tenantID)
 	if err != nil {
@@ -508,7 +471,6 @@ type ListEgressBlocksParams struct {
 	PageLimit       int32
 }
 
-// 拦截记录，按最近一次出现倒序游标分页。owner_id / project_ids 用于成员与项目管理员的可见范围；为空表示不限制。
 func (q *Queries) ListEgressBlocks(ctx context.Context, arg ListEgressBlocksParams) ([]EgressBlock, error) {
 	rows, err := q.db.Query(ctx, listEgressBlocks,
 		arg.TenantID,
@@ -566,7 +528,6 @@ type ListEgressNodesRow struct {
 }
 
 // scope: platform 出站策略同步任务列出在线节点。
-// 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 func (q *Queries) ListEgressNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListEgressNodesRow, error) {
 	rows, err := q.db.Query(ctx, listEgressNodes, cutoff)
 	if err != nil {
@@ -638,7 +599,6 @@ type ListEgressRequestsParams struct {
 	PageLimit       int32
 }
 
-// 申请列表（最新的在前，按 (created_at, id) 倒序游标分页）：project_id / status 为空表示不过滤。
 func (q *Queries) ListEgressRequests(ctx context.Context, arg ListEgressRequestsParams) ([]EgressRuleRequest, error) {
 	rows, err := q.db.Query(ctx, listEgressRequests,
 		arg.TenantID,
@@ -693,7 +653,6 @@ type ListEgressRuleRequestersParams struct {
 	RuleID   pgtype.Text
 }
 
-// 经批准申请创建该规则的申请人（规则到期提醒）。
 func (q *Queries) ListEgressRuleRequesters(ctx context.Context, arg ListEgressRuleRequestersParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listEgressRuleRequesters, arg.TenantID, arg.RuleID)
 	if err != nil {
@@ -729,7 +688,6 @@ type ListEgressRulesParams struct {
 	IncludeProjects bool
 }
 
-// 租户的出站规则。project_id 为空时只列租户级；include_projects 为真时同时列出全部项目级规则。
 func (q *Queries) ListEgressRules(ctx context.Context, arg ListEgressRulesParams) ([]EgressRule, error) {
 	rows, err := q.db.Query(ctx, listEgressRules, arg.TenantID, arg.ProjectID, arg.IncludeProjects)
 	if err != nil {
@@ -774,7 +732,6 @@ type ListEgressRulesForProjectsParams struct {
 	ProjectIds []string
 }
 
-// 若干项目适用的规则（租户级 + 这些项目的项目级），生成节点策略时使用。
 func (q *Queries) ListEgressRulesForProjects(ctx context.Context, arg ListEgressRulesForProjectsParams) ([]EgressRule, error) {
 	rows, err := q.db.Query(ctx, listEgressRulesForProjects, arg.TenantID, arg.ProjectIds)
 	if err != nil {
@@ -856,7 +813,6 @@ type ListNodeEgressInstancesRow struct {
 }
 
 // scope: platform 出站策略同步任务按节点列出承载的实例。
-// 节点上需要出站策略的实例（占用或即将占用计算资源的状态），生成该节点的策略文件（平台作用域的系统任务）。
 func (q *Queries) ListNodeEgressInstances(ctx context.Context, arg ListNodeEgressInstancesParams) ([]ListNodeEgressInstancesRow, error) {
 	rows, err := q.db.Query(ctx, listNodeEgressInstances, arg.NodeID, arg.States)
 	if err != nil {
@@ -897,8 +853,7 @@ type ListPlatformEgressInstancesRow struct {
 }
 
 // scope: platform 原生出站策略同步任务列出运行中的沙箱实例。
-// 需要同步原生出站策略的实例（M7-6，平台作用域的系统任务）：运行中、在沙箱目标上，且目标为 platform 或实例此前下发过
-// 原生策略（目标改回 tunnel 后要收回为只放行平台地址）。
+// 包含曾下发过原生策略的实例，以便目标切回 tunnel 后收回策略。
 func (q *Queries) ListPlatformEgressInstances(ctx context.Context) ([]ListPlatformEgressInstancesRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformEgressInstances)
 	if err != nil {
@@ -942,7 +897,6 @@ type ListProjectPendingEgressRequestsRow struct {
 	Ports  []int32
 }
 
-// 项目的全部待审批申请（计算能力出站目标的 pending 状态）。
 func (q *Queries) ListProjectPendingEgressRequests(ctx context.Context, arg ListProjectPendingEgressRequestsParams) ([]ListProjectPendingEgressRequestsRow, error) {
 	rows, err := q.db.Query(ctx, listProjectPendingEgressRequests, arg.TenantID, arg.ProjectID)
 	if err != nil {
@@ -976,7 +930,6 @@ type ListTunnelEgressInstancesRow struct {
 }
 
 // scope: platform 出站策略同步任务列出经实例主动隧道出站的实例。
-// 经实例主动隧道出站的实例（没有节点、持有实例证书，D-061）：每个实例单独生成策略，发给持有其隧道会话的 Gateway。
 func (q *Queries) ListTunnelEgressInstances(ctx context.Context, states []string) ([]ListTunnelEgressInstancesRow, error) {
 	rows, err := q.db.Query(ctx, listTunnelEgressInstances, states)
 	if err != nil {
@@ -1035,7 +988,6 @@ DELETE FROM egress_blocks WHERE created_at < $1
 `
 
 // scope: platform 定期清理过期的出站拦截记录。
-// 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
 func (q *Queries) PruneEgressBlocks(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneEgressBlocks, createdAt)
 	if err != nil {
@@ -1064,7 +1016,6 @@ type RecordInstancePlatformEgressAppliedParams struct {
 	AppliedAt     pgtype.Timestamptz
 }
 
-// 记录成功下发的原生出站策略，清除未完成的更新。
 func (q *Queries) RecordInstancePlatformEgressApplied(ctx context.Context, arg RecordInstancePlatformEgressAppliedParams) error {
 	_, err := q.db.Exec(ctx, recordInstancePlatformEgressApplied,
 		arg.InstanceID,
@@ -1100,7 +1051,6 @@ type RecordInstancePlatformEgressFailureParams struct {
 	LastError     string
 }
 
-// 记录一次失败的下发：同一个目标策略的失败累计次数，pending_since 保持第一次失败的时间。
 func (q *Queries) RecordInstancePlatformEgressFailure(ctx context.Context, arg RecordInstancePlatformEgressFailureParams) error {
 	_, err := q.db.Exec(ctx, recordInstancePlatformEgressFailure,
 		arg.InstanceID,

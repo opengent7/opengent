@@ -63,11 +63,8 @@ func (s *TargetService) checkK8s(ctx context.Context, p *k8s.Parsed) k8s.CheckRe
 
 func apiTarget(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (sqlc.ExecutionTarget, error) {
 	t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return t, errs.NotFound("target")
-	}
 	if err != nil {
-		return t, err
+		return t, notFoundOr(err, "target")
 	}
 	if t.AccessMode != AccessModeAPI {
 		return t, errs.New(errs.CodeInvalidState, "the target is not connected through the Kubernetes API").
@@ -178,11 +175,8 @@ func (s *TargetService) GetK8sCredential(ctx context.Context, targetID string) (
 	var out *K8sCredentialView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		row, err := q.GetTargetK8sCredential(ctx, sqlc.GetTargetK8sCredentialParams{TenantID: sc.tenantID, TargetID: targetID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("kubernetes credential")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "kubernetes credential")
 		}
 		out, err = k8sCredentialView(row)
 		return err
@@ -194,11 +188,8 @@ func (s *TargetService) VerifyK8sCredential(ctx context.Context, targetID string
 	var out *K8sCredentialView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		row, err := q.GetTargetK8sCredential(ctx, sqlc.GetTargetK8sCredentialParams{TenantID: sc.tenantID, TargetID: targetID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("kubernetes credential")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "kubernetes credential")
 		}
 		parsed, err := s.openK8sCredential(row)
 		if err != nil {

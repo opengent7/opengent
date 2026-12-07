@@ -67,7 +67,6 @@ SELECT id, tenant_id, content_type, data, size_bytes, sha256, created_by, create
 `
 
 // scope: public 品牌资源按 ID 公开读取（登录页等未登录页面使用）。
-// 公开读取（RLS 对读取不限制）。
 func (q *Queries) GetBrandAsset(ctx context.Context, id string) (BrandAsset, error) {
 	row := q.db.QueryRow(ctx, getBrandAsset, id)
 	var i BrandAsset
@@ -90,7 +89,6 @@ SELECT id FROM brand_assets WHERE tenant_id IS NULL AND id = $1
 `
 
 // scope: platform 校验平台级品牌素材（tenant_id IS NULL）。
-// 设置平台品牌时校验 Logo 是平台素材。
 func (q *Queries) GetPlatformBrandAssetMeta(ctx context.Context, id string) (string, error) {
 	row := q.db.QueryRow(ctx, getPlatformBrandAssetMeta, id)
 	var id_2 string
@@ -107,7 +105,6 @@ type GetTenantBrandAssetMetaParams struct {
 	ID       string
 }
 
-// 设置租户品牌时校验 Logo 属于本租户。
 func (q *Queries) GetTenantBrandAssetMeta(ctx context.Context, arg GetTenantBrandAssetMetaParams) (string, error) {
 	row := q.db.QueryRow(ctx, getTenantBrandAssetMeta, arg.TenantID, arg.ID)
 	var id string

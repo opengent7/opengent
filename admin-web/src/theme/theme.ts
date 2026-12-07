@@ -12,7 +12,7 @@ export const COLOR_THEMES = [
   "green",
   "orange",
 ] as const satisfies readonly ColorTheme[];
-export const DEFAULT_COLOR_THEME: ColorTheme = "zinc";
+const DEFAULT_COLOR_THEME: ColorTheme = "zinc";
 
 export type ThemePreference = { mode: ThemeMode; color: ColorTheme };
 

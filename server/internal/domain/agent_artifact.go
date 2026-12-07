@@ -7,16 +7,6 @@ import (
 	"slices"
 )
 
-const (
-	ArtifactPending  = "pending"
-	ArtifactFetching = "fetching"
-	ArtifactReady    = "ready"
-	ArtifactFailed   = "failed"
-
-	ArtifactSourceFetch  = "fetch"
-	ArtifactSourceUpload = "upload"
-)
-
 const ArtifactMaxAttempts = 3
 
 type AgentSource struct {

@@ -1,5 +1,3 @@
--- 平台镜像仓库：机器人凭据、实例目标类型、镜像存储用量与构建产物回收（自定义镜像 CI2）。
-
 -- 串行化同一（租户、目标）的机器人凭据签发与轮换。
 -- name: LockRegistryRobots :exec
 SELECT pg_advisory_xact_lock(hashtextextended('opengent.registry_robot:' || @tenant_id::text || ':' || @target_id::text, 0));
@@ -23,12 +21,10 @@ RETURNING *;
 UPDATE registry_robot_credentials SET revoked_at = now(), updated_at = now()
 WHERE tenant_id = $1 AND revoked_at IS NULL;
 
--- 实例所在目标的类型：本租户目标或平台资源池目标（资源池目标对被分配的租户只读可见）。
 -- name: GetRegistryTargetType :one
 SELECT type FROM execution_targets
 WHERE id = @id AND (tenant_id = @tenant_id OR tenant_id = @pool_tenant_id);
 
--- 租户镜像存储占用（plan 5.3）：仍有产物的构建（未回收）的新增层按 digest 去重后的压缩大小之和（基础层归平台）。
 -- name: TenantImageStorageBytes :one
 SELECT coalesce(sum(size), 0)::bigint FROM (
     SELECT DISTINCT ON (l ->> 'digest') (l ->> 'size')::bigint AS size
@@ -38,7 +34,6 @@ SELECT coalesce(sum(size), 0)::bigint FROM (
     ORDER BY l ->> 'digest'
 ) layers;
 
--- 租户已经存放的新增层 digest（构建机在推送前按它去重预估新增占用）。
 -- name: TenantImageStoredLayers :many
 SELECT DISTINCT (l ->> 'digest')::text AS digest
 FROM custom_image_builds b, jsonb_array_elements(b.layers) l
@@ -47,8 +42,7 @@ WHERE b.tenant_id = $1 AND b.image_ref <> '' AND b.status IN ('built', 'verifyin
 ORDER BY 1
 LIMIT 4096;
 
--- 镜像存储计量（usage_events.kind = image_storage，平台作用域的汇总任务每次采样）：每个镜像一条，instance_id 记镜像 ID；
--- 同一租户内被多个镜像共用的层只计入 ID 最小的镜像，合计与配额口径一致。
+-- 同租户内多镜像共用的层按 ORDER BY 仅计入 custom_image_id 最小的镜像，使合计与配额口径一致。
 -- name: InsertImageStorageSamples :execrows
 -- scope: platform 用量汇总任务跨租户采样自定义镜像层存储占用。
 INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, kind, started_at, value)
@@ -64,10 +58,7 @@ JOIN custom_images ci ON ci.id = l.custom_image_id
 GROUP BY l.tenant_id, ci.project_id, l.custom_image_id
 HAVING sum(l.size) > 0;
 
--- 回收：维护仍有产物的构建的 unreferenced_since（plan 5.3 的保留规则）。保留：任一实例当前引用的构建（含验证实例）；
--- 进行中的验证；已发布修订在 published / deprecated Runtime 版本上（按架构）的最新成功构建；每个镜像最近 3 次成功构建。
--- 被拒绝或失败、但已推送产物的构建从不保留（豁免只能在回收前进行）。重新被保留的构建清除标记。
--- 跨租户的平台清扫任务，在平台作用域下执行。
+-- 保留规则：活跃实例引用、已发布修订各架构最新成功构建及每镜像最近 3 次成功构建；重新被保留的清除标记。
 -- name: SweepImageBuildReferences :execrows
 -- scope: platform 镜像仓库回收时检查跨租户的构建引用。
 WITH retained AS (

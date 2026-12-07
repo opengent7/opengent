@@ -35,7 +35,6 @@ type ConsumeGatewayTicketRow struct {
 	SessionID  string
 }
 
-// Gateway 兑换票据：原子地标记为已使用，并绑定租户与实例，只有未使用且未过期的票据成功。
 func (q *Queries) ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTicketParams) (ConsumeGatewayTicketRow, error) {
 	row := q.db.QueryRow(ctx, consumeGatewayTicket,
 		arg.Now,
@@ -49,7 +48,6 @@ func (q *Queries) ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTi
 }
 
 const createGatewayTicket = `-- name: CreateGatewayTicket :exec
-
 INSERT INTO gateway_tickets (id, tenant_id, instance_id, user_id, session_id, token_hash, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
@@ -64,7 +62,6 @@ type CreateGatewayTicketParams struct {
 	ExpiresAt  pgtype.Timestamptz
 }
 
-// Gateway 一次性票据（M1a 任务 C3）。
 func (q *Queries) CreateGatewayTicket(ctx context.Context, arg CreateGatewayTicketParams) error {
 	_, err := q.db.Exec(ctx, createGatewayTicket,
 		arg.ID,
@@ -87,7 +84,6 @@ type DeleteExpiredGatewayTicketsParams struct {
 	Before   pgtype.Timestamptz
 }
 
-// 签发新票据时顺带清理本租户一小时前过期的票据。
 func (q *Queries) DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error {
 	_, err := q.db.Exec(ctx, deleteExpiredGatewayTickets, arg.TenantID, arg.Before)
 	return err

@@ -39,7 +39,7 @@ export function RouteMemberTable({
 }: RouteMemberTableProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const providers = useQuery(allGatewayProvidersQuery(tenant));
-  const provider = (id: string) => providers.data?.find((p) => p.id === id);
+  const providersById = new Map(providers.data?.map((p) => [p.id, p]));
   const weighted = strategy === "weighted";
   return (
     <div className="overflow-hidden rounded-lg border">
@@ -62,7 +62,7 @@ export function RouteMemberTable({
         </TableHeader>
         <TableBody>
           {members.map((m, i) => {
-            const p = provider(m.provider_id);
+            const p = providersById.get(m.provider_id);
             return (
               <TableRow
                 // oxlint-disable-next-line react/no-array-index-key -- 成员没有 ID；同一成员可以出现在不同位置，位置就是身份。

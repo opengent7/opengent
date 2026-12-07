@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -56,11 +54,8 @@ func (s *InstanceService) Logs(ctx context.Context, instanceID string, requested
 			return err
 		}
 		inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("instance")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "instance")
 		}
 		admin, err := instanceAccess(ctx, q, inst, p)
 		if err != nil {

@@ -115,13 +115,30 @@ func New(kind Kind) string {
 	return string(kind) + "_" + strings.ToLower(id.String())
 }
 
+// Crockford Base32 字符查找表（大小写均接受，排除 I/L/O/U，与 ulid.ParseStrict 对齐）。
+var crockfordValid = func() (t [256]bool) {
+	for _, c := range "0123456789ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyz" {
+		t[c] = true
+	}
+	return t
+}()
+
 func Valid(kind Kind, s string) bool {
-	prefix := string(kind) + "_"
-	if !strings.HasPrefix(s, prefix) {
+	klen := len(kind)
+	if len(s) != klen+1+ulid.EncodedSize || s[klen] != '_' || s[:klen] != string(kind) {
 		return false
 	}
-	_, err := ulid.ParseStrict(strings.ToUpper(strings.TrimPrefix(s, prefix)))
-	return err == nil
+	u := s[klen+1:]
+	// 首字符必须 <= '7'，否则 130 位 Base32 溢出 128 位 ULID（ulid.ErrOverflow）。
+	if u[0] < '0' || u[0] > '7' {
+		return false
+	}
+	for i := 1; i < ulid.EncodedSize; i++ {
+		if !crockfordValid[u[i]] {
+			return false
+		}
+	}
+	return true
 }
 
 func IsServiceAccount(userID string) bool {

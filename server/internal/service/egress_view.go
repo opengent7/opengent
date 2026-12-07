@@ -63,11 +63,7 @@ func newEgressRuleView(r sqlc.EgressRule) EgressRuleView {
 }
 
 func newEgressRuleViews(rows []sqlc.EgressRule) []EgressRuleView {
-	out := make([]EgressRuleView, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, newEgressRuleView(r))
-	}
-	return out
+	return mapRows(rows, newEgressRuleView)
 }
 
 func newEgressRuleRequestView(r sqlc.EgressRuleRequest) EgressRuleRequestView {
@@ -81,11 +77,7 @@ func newEgressRuleRequestView(r sqlc.EgressRuleRequest) EgressRuleRequestView {
 }
 
 func newEgressRuleRequestViews(rows []sqlc.EgressRuleRequest) []EgressRuleRequestView {
-	out := make([]EgressRuleRequestView, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, newEgressRuleRequestView(r))
-	}
-	return out
+	return mapRows(rows, newEgressRuleRequestView)
 }
 
 func newEgressBlockViews(rows []sqlc.EgressBlock) []EgressBlockView {

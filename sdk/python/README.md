@@ -1,9 +1,8 @@
 # OpenGent Python SDK
 
-OpenGent 平台 API 的 Python 客户端（AGENTS.md §7），PyPI 包 `opengent`，Python 3.10+，同步与异步两套接口。
+OpenGent 平台 API 的 Python 客户端，PyPI 包 `opengent`，Python 3.10+，同步与异步两套接口。
 
-- 生成层 `opengent/_gen/` 来自 `server/api/openapi.yaml`（openapi-python-client），不要手改。
-- `opengent/_resources.py`、`opengent/_errorcodes.py` 由 `scripts/generate.py` 生成。
+- `opengent/_models.py`、`opengent/_resources.py`、`opengent/_errorcodes.py`、`opengent/_idempotency.py` 由 `scripts/generate.py` 直接从 `server/api/openapi.yaml` 生成，不要手改。
 - 其余文件是封装层：认证与令牌刷新、租户头、重试与幂等、错误类型、分页、等待操作完成、事件流重连。
 
 下面是用法概览；同样的流程（含异步版本）以可类型检查的代码保存在 [`examples/usage.py`](examples/usage.py)，`make sdk-python` 中的 pyright 与 ruff 会检查它与 API 一致。
@@ -46,7 +45,7 @@ with Client() as client:
 - **幂等：** 只为契约声明了 `Idempotency-Key` 的已认证写请求自动生成幂等键（`auto_idempotency=False` 关闭），重试时复用同一个；表由 `make gen` 从 spec 生成（`opengent/_idempotency.py`），规则与 Go、TypeScript SDK 相同。公开写接口与返回一次性凭据的接口（个人 API Token、服务账号 Key、注册令牌、Gateway 票据、实例配对、创建租户等）服务端不重放，SDK 不附加幂等键，即使调用方显式提供也不自动重试。
 - **重试：** 网络错误与 429 / 502 / 503 / 504 只对 GET / HEAD，或契约声明了幂等且带键的写请求重试，遵循 `Retry-After`。
 - **业务规则：** SDK 不内置状态矩阵、配额等业务规则，以服务端返回为准。
-- **其他接口：** `client.request(method, path, ...)` 可以调用任意接口。上传二进制（Skill / 插件压缩包）的接口暂未收录在命名空间中，用 `client.raw` 配合 httpx 调用。
+- **其他接口：** `client.request(method, path, ...)` 可以调用任意接口。上传二进制（Skill / 插件压缩包）的接口暂未收录在命名空间中，可直接用 `client.raw`（已带认证、租户与重试的 `httpx.Client` / `httpx.AsyncClient`）调用。
 
 ## 开发
 

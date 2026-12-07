@@ -1,4 +1,4 @@
-// 检查各语言的文案键一致（AGENTS.md §5）：locales/ 下每种语言的命名空间文件相同，每个文件的键集合相同，值都不为空。
+// 检查各语言 locales/ 下的命名空间文件与键集合完全一致且非空。
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 

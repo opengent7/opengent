@@ -196,11 +196,8 @@ func (s *EgressService) DeleteRule(ctx context.Context, ruleID string) error {
 	}
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		r, err := q.GetEgressRule(ctx, sqlc.GetEgressRuleParams{TenantID: sc.TenantID, ID: ruleID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("egress_rule")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "egress_rule")
 		}
 		if err := s.authorizeRuleWrite(ctx, q, sc.TenantID, r.ProjectID.String, p, nil); err != nil {
 			var e *errs.Error
@@ -345,15 +342,12 @@ func (s *EgressService) agentPackageDomains(ctx context.Context, q *sqlc.Queries
 }
 
 func (s *EgressService) ListPresets(ctx context.Context) ([]EgressPresetView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return nil, err
-	}
 	var out []EgressPresetView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		out, err = s.presetDomains(ctx, q, sc.TenantID)
 		return err
 	})
@@ -367,14 +361,11 @@ func (s *EgressService) SetPreset(ctx context.Context, key string, enabled bool)
 	if !domain.EgressPresetKnown(key) {
 		return nil, errs.NotFound("egress_preset")
 	}
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.EgressManage)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.EgressManage); err != nil {
-		return nil, err
-	}
-	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if err := q.SetEgressPresetSetting(ctx, sqlc.SetEgressPresetSettingParams{
 			TenantID: sc.TenantID, Preset: key, Enabled: enabled, UpdatedBy: p.UserID,
 		}); err != nil {

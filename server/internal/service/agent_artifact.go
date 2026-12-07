@@ -88,11 +88,8 @@ func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version s
 			return err
 		}
 		v, err := q.GetAgentVersion(ctx, sqlc.GetAgentVersionParams{AgentID: a.ID, Version: version})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("agent version")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "agent version")
 		}
 		src, err := domain.ParseAgentSource(a.Source)
 		if err != nil {
@@ -104,7 +101,7 @@ func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version s
 		if err := checkArtifactVerified(ctx, q, v.Status); err != nil {
 			return err
 		}
-		requestedBy := pgText(actorUserID(ctx))
+		requestedBy := optText(actorUserID(ctx))
 		for _, p := range platforms {
 			_, err := q.RequestAgentArtifactFetch(ctx, sqlc.RequestAgentArtifactFetchParams{
 				ID: ids.New(ids.AgentArtifact), AgentVersionID: v.ID, Platform: p, RequestedBy: requestedBy, Force: force,
@@ -193,7 +190,7 @@ func (s *CatalogService) UploadAgentArtifact(ctx context.Context, ref, version, 
 		}
 		out, err = q.UpsertUploadedAgentArtifact(ctx, sqlc.UpsertUploadedAgentArtifactParams{
 			ID: ids.New(ids.AgentArtifact), AgentVersionID: v.ID, Platform: platform, Sha256: digest, SizeBytes: n,
-			Entry: m.Entry, RequestedBy: pgText(actorUserID(ctx)),
+			Entry: m.Entry, RequestedBy: optText(actorUserID(ctx)),
 		})
 		if err != nil {
 			return err
@@ -220,11 +217,8 @@ func (s *CatalogService) checkUploadTarget(ctx context.Context, a sqlc.AgentDefi
 
 func (s *CatalogService) lockArtifactVersion(ctx context.Context, q *sqlc.Queries, a sqlc.AgentDefinition, version string, fetch bool) (sqlc.AgentVersion, error) {
 	v, err := q.GetAgentVersion(ctx, sqlc.GetAgentVersionParams{AgentID: a.ID, Version: version})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, errs.NotFound("agent version")
-	}
 	if err != nil {
-		return v, err
+		return v, notFoundOr(err, "agent version")
 	}
 	src, err := domain.ParseAgentSource(a.Source)
 	if err != nil {

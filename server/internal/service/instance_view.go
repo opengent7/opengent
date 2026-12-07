@@ -107,19 +107,11 @@ func newInstanceView(i sqlc.AgentInstance) InstanceView {
 }
 
 func newInstanceViews(rows []sqlc.AgentInstance) []InstanceView {
-	out := make([]InstanceView, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, newInstanceView(r))
-	}
-	return out
+	return mapRows(rows, newInstanceView)
 }
 
 func newOperationViews(rows []sqlc.Operation) []OperationView {
-	out := make([]OperationView, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, newOperationView(r))
-	}
-	return out
+	return mapRows(rows, newOperationView)
 }
 
 func newOperationView(o sqlc.Operation) OperationView {

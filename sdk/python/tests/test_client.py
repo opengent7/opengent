@@ -511,17 +511,19 @@ def test_reset_model_route_group_cooldown_request_rejects_unknown_keys() -> None
 
 
 def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
-    from opengent._gen.models.agent_kind import AgentKind
-    from opengent._gen.models.create_gateway_mcp_server_request import CreateGatewayMcpServerRequest
-    from opengent._gen.models.create_mcp_server_request import CreateMcpServerRequest
-    from opengent._gen.models.create_mcp_server_request_kind import CreateMcpServerRequestKind
-    from opengent._gen.models.create_mcp_server_request_scope import CreateMcpServerRequestScope
-    from opengent._gen.models.mcp_remote import McpRemote
-    from opengent._gen.models.mcp_remote_transport import McpRemoteTransport
-    from opengent._gen.models.update_gateway_mcp_server_request import UpdateGatewayMcpServerRequest
-    from opengent._gen.models.update_mcp_server_config_request import UpdateMcpServerConfigRequest
-    from opengent._gen.models.update_mcp_server_request import UpdateMcpServerRequest
-    from opengent._gen.types import UNSET
+    from opengent.models import (
+        UNSET,
+        AgentKind,
+        CreateGatewayMcpServerRequest,
+        CreateMcpServerRequest,
+        CreateMcpServerRequestKind,
+        CreateMcpServerRequestScope,
+        McpRemote,
+        McpRemoteTransport,
+        UpdateGatewayMcpServerRequest,
+        UpdateMcpServerConfigRequest,
+        UpdateMcpServerRequest,
+    )
 
     # v0.1.12 positional constructor compatibility:
     # 1) McpRemote(url, transport, headers) binds the 3rd arg to headers.
@@ -620,3 +622,100 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
                 "remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"},
             }
         )
+
+
+def test_raw_client_exposes_configured_httpx() -> None:
+    seen: list[tuple[str, str, str, bytes]] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        seen.append((r.method, r.url.path, r.headers.get("Authorization", ""), r.content))
+        return httpx.Response(201, json={"ok": True})
+
+    c = client(handler)
+    assert isinstance(c.raw, httpx.Client)
+    resp = c.raw.post("/skills/sk_1/versions", content=b"zipbytes", headers={"Content-Type": "application/zip"})
+    assert resp.status_code == 201
+    assert seen == [("POST", "/api/v1/skills/sk_1/versions", "Bearer ogsa_test", b"zipbytes")]
+
+    async def run_async() -> None:
+        async with AsyncClient(
+            "https://og.test", api_key="k", tenant="acme", transport=httpx.MockTransport(handler)
+        ) as ac:
+            assert isinstance(ac.raw, httpx.AsyncClient)
+            aresp = await ac.raw.put(
+                "/agents/codex/versions/1.0.0/artifacts/linux-x64",
+                content=b"gz",
+                headers={"Content-Type": "application/gzip"},
+            )
+            assert aresp.status_code == 201
+
+    asyncio.run(run_async())
+    assert seen[-1] == ("PUT", "/api/v1/agents/codex/versions/1.0.0/artifacts/linux-x64", "Bearer k", b"gz")
+
+
+def test_model_codec_nullable_wire_names_maps_and_enums() -> None:
+    import datetime
+
+    from opengent.models import (
+        AgentPackagesBinary,
+        ModelRouteAffinityMode,
+        SnapshotFormatVersion,
+        SyncBackendCostsRequest,
+        TenantUpdate,
+    )
+
+    assert ModelRouteAffinityMode.OFF == "off"
+    assert str(ModelRouteAffinityMode.OFF) == "off"
+    assert SnapshotFormatVersion.VALUE_2 == 2
+
+    # Explicit None on nullable PATCH fields must serialize as null, while omitted fields stay UNSET.
+    upd = TenantUpdate.from_dict({"default_custom_image_id": None, "maintenance_window": None})
+    assert upd.default_custom_image_id is None
+    assert upd.maintenance_window is None
+    assert upd.name is UNSET
+    assert upd.to_dict() == {"default_custom_image_id": None, "maintenance_window": None}
+    assert TenantUpdate.from_dict({}).to_dict() == {}
+
+    # Python reserved-word field names map back to JSON wire keys.
+    sync_req = SyncBackendCostsRequest.from_dict({"from": "2026-12-01", "to": "2026-12-07"})
+    assert sync_req.from_ == datetime.date(2026, 12, 1)
+    assert sync_req.to_dict() == {"from": "2026-12-01", "to": "2026-12-07"}
+
+    # Typed additionalProperties map round-trips nested models and supports dict access.
+    bins = AgentPackagesBinary.from_dict(
+        {"linux-x64": {"url": "https://cdn.example/a.tgz", "sha256": "abc", "command": "codex"}}
+    )
+    assert bins.additional_keys == ["linux-x64"]
+    assert "linux-x64" in bins
+    assert bins["linux-x64"].url == "https://cdn.example/a.tgz"
+    assert bins.to_dict() == {"linux-x64": {"url": "https://cdn.example/a.tgz", "sha256": "abc", "command": "codex"}}
+
+
+def test_query_header_cookie_and_path_encoding() -> None:
+    from opengent.models import ListInstancesScope, ListInstancesStateItem
+
+    seen: list[httpx.Request] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        seen.append(r)
+        if r.url.path == "/api/v1/instances":
+            return httpx.Response(200, json={"items": []})
+        if r.url.path == "/api/v1/auth/logout":
+            return httpx.Response(204)
+        return httpx.Response(200, json=instance())
+
+    c = client(handler)
+    c.instances.list(
+        scope=ListInstancesScope.TENANT,
+        state=[ListInstancesStateItem.RUNNING, ListInstancesStateItem.PENDING],
+    )
+    assert seen[-1].url.params.get("scope") == "tenant"
+    assert seen[-1].url.params.get_list("state") == ["running", "pending"]
+    assert "page_token" not in seen[-1].url.params
+
+    c.auth.logout(field_host_og_refresh="rt_cookie")
+    assert seen[-1].headers.get("Cookie") == "__Host-og_refresh=rt_cookie"
+    assert json.loads(seen[-1].content.decode()) == {}
+
+    c.instances.get("ins/with space")
+    assert seen[-1].url.raw_path == b"/api/v1/instances/ins%2Fwith%20space"

@@ -18,6 +18,6 @@ paths = [
   '''(^|/)server/api/openapi\.yaml$''',
   '''(^|/)server/internal/http/gen/''',
   '''(^|/)sdk/go/gen/''',
-  '''(^|/)sdk/python/opengent/_gen/''',
+  '''(^|/)sdk/python/opengent/_(models|resources)\.py$''',
   '''(^|/)sdk/typescript/src/gen/''',
 ]

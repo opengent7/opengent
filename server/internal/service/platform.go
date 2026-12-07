@@ -16,7 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -232,11 +231,8 @@ func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in Plan
 	err := s.platform(ctx, authz.PlatformManagePlans, func(q *sqlc.Queries, _ string) error {
 		var err error
 		out, err = q.UpdatePlan(ctx, arg)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("plan")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "plan")
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "updatePlan", ResourceType: "plan", ResourceID: planID, Params: changed,
@@ -248,32 +244,25 @@ func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in Plan
 	return newPlanView(out)
 }
 
-type PlatformProjectPage struct {
-	Items         []PlatformProjectView
-	NextPageToken string
-}
+type PlatformProjectPage = Page[PlatformProjectView]
 
 func (s *PlatformService) ListProjects(ctx context.Context, tenantID, query string, pageSize int, pageToken string) (*PlatformProjectPage, error) {
 	afterAt, afterID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	page := &PlatformProjectPage{}
+	var page PlatformProjectPage
 	err = s.platform(ctx, authz.PlatformListAll, func(q *sqlc.Queries, _ string) error {
 		rows, err := q.ListPlatformProjects(ctx, sqlc.ListPlatformProjectsParams{
-			TenantID: optText(tenantID), Q: optText(likeEscape(query)), AfterCreatedAt: afterAt, AfterID: afterID,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			TenantID: optText(tenantID), Q: optText(likeEscape(query)), AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
-		}
-		for _, r := range rows {
-			page.Items = append(page.Items, newPlatformProjectView(r))
-		}
+		page = buildPage(rows, size,
+			func(r sqlc.ListPlatformProjectsRow) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			newPlatformProjectView,
+		)
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "listPlatformProjects", ResourceType: "project",
 			Params: map[string]any{"tenant_id": tenantID, "q": query},
@@ -282,7 +271,7 @@ func (s *PlatformService) ListProjects(ctx context.Context, tenantID, query stri
 	if err != nil {
 		return nil, fmt.Errorf("list platform projects: %w", err)
 	}
-	return page, nil
+	return &page, nil
 }
 
 type PlatformUser struct {
@@ -302,35 +291,26 @@ type PlatformUserTenant struct {
 	Role string `json:"role"`
 }
 
-type PlatformUserPage struct {
-	Items         []PlatformUser
-	NextPageToken string
-}
+type PlatformUserPage = Page[PlatformUser]
 
 func (s *PlatformService) ListUsers(ctx context.Context, query string, pageSize int, pageToken string) (*PlatformUserPage, error) {
 	afterAt, afterID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	page := &PlatformUserPage{}
+	var page PlatformUserPage
 	err = s.platform(ctx, authz.PlatformListAll, func(q *sqlc.Queries, _ string) error {
 		rows, err := q.ListPlatformUsers(ctx, sqlc.ListPlatformUsersParams{
-			Q: optText(likeEscape(query)), AfterCreatedAt: afterAt, AfterID: afterID,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			Q: optText(likeEscape(query)), AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
-		}
-		for _, r := range rows {
-			u, err := newPlatformUser(r)
-			if err != nil {
-				return err
-			}
-			page.Items = append(page.Items, u)
+		if page, err = buildPageErr(rows, size,
+			func(r sqlc.ListPlatformUsersRow) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			newPlatformUser,
+		); err != nil {
+			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "listPlatformUsers", ResourceType: "user", Params: map[string]any{"q": query},
@@ -339,7 +319,7 @@ func (s *PlatformService) ListUsers(ctx context.Context, query string, pageSize 
 	if err != nil {
 		return nil, fmt.Errorf("list platform users: %w", err)
 	}
-	return page, nil
+	return &page, nil
 }
 
 type PlatformImageBuildFilter struct {
@@ -348,10 +328,7 @@ type PlatformImageBuildFilter struct {
 	BuilderTargetID string
 }
 
-type PlatformImageBuildPage struct {
-	Items         []PlatformImageBuildView
-	NextPageToken string
-}
+type PlatformImageBuildPage = Page[PlatformImageBuildView]
 
 func (s *PlatformService) ListImageBuilds(ctx context.Context, f PlatformImageBuildFilter, pageSize int, pageToken string) (*PlatformImageBuildPage, error) {
 	for _, st := range f.Statuses {
@@ -359,35 +336,26 @@ func (s *PlatformService) ListImageBuilds(ctx context.Context, f PlatformImageBu
 			return nil, errs.New(errs.CodeInvalidArgument, "invalid status").WithDetails(map[string]any{"field": "status"})
 		}
 	}
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	beforeAt, beforeID, err := cursorArgs(cur)
+	beforeAt, beforeID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
 	arg := sqlc.ListPlatformImageBuildsParams{
-		TenantID: optText(f.TenantID), BuilderTargetID: optText(f.BuilderTargetID), BeforeCreatedAt: beforeAt, BeforeID: beforeID,
-		PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+		TenantID: optText(f.TenantID), BuilderTargetID: optText(f.BuilderTargetID), BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 	}
 	if len(f.Statuses) > 0 {
 		arg.Statuses = f.Statuses
 	}
-	page := &PlatformImageBuildPage{Items: []PlatformImageBuildView{}}
+	var page PlatformImageBuildPage
 	err = s.platform(ctx, authz.PlatformListAll, func(q *sqlc.Queries, _ string) error {
 		rows, err := q.ListPlatformImageBuilds(ctx, arg)
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			page.NextPageToken = nextToken(rows[size-1].CreatedAt, rows[size-1].ID)
-		}
-		for _, r := range rows {
-			page.Items = append(page.Items, newPlatformImageBuildView(r))
-		}
+		page = buildPage(rows, size,
+			func(r sqlc.ListPlatformImageBuildsRow) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			newPlatformImageBuildView,
+		)
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "listPlatformImageBuilds", ResourceType: "custom_image_build",
 			Params: map[string]any{"status": f.Statuses, "tenant_id": f.TenantID, "builder_target_id": f.BuilderTargetID},
@@ -396,7 +364,7 @@ func (s *PlatformService) ListImageBuilds(ctx context.Context, f PlatformImageBu
 	if err != nil {
 		return nil, fmt.Errorf("list platform image builds: %w", err)
 	}
-	return page, nil
+	return &page, nil
 }
 
 func (s *PlatformService) EnterTenantView(ctx context.Context) error {
@@ -416,19 +384,6 @@ func (s *PlatformService) EnterTenantView(ctx context.Context) error {
 		return fmt.Errorf("enter tenant view %s: %w", sc.TenantID, err)
 	}
 	return nil
-}
-
-func pageArgs(pageToken string, pageSize int) (pgtype.Timestamptz, pgtype.Text, int, error) {
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return pgtype.Timestamptz{}, pgtype.Text{}, 0, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	at, id, err := cursorArgs(cur)
-	return at, id, pagination.PageSize(pageSize), err
-}
-
-func nextToken(createdAt pgtype.Timestamptz, id string) string {
-	return pagination.Encode(pagination.Cursor{CreatedAt: createdAt.Time.UTC().Format(time.RFC3339Nano), ID: id})
 }
 
 // 须与 SQL 中的 ESCAPE '\\' 匹配。

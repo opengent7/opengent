@@ -114,6 +114,82 @@ func TestAuthenticateMiddleware(t *testing.T) {
 	}
 }
 
+func TestAuthenticateAPITokenScopesAndSessionOnly(t *testing.T) {
+	cases := []struct {
+		name       string
+		id         auth.Identity
+		method     string
+		path       string
+		wantStatus int
+		wantCode   errs.Code
+		wantScope  string
+	}{
+		{
+			name:       "write-only token denied on GET",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"write"}},
+			method:     http.MethodGet,
+			path:       "/api/v1/me",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+			wantScope:  "read",
+		},
+		{
+			name:       "empty-scope token denied on GET",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1"},
+			method:     http.MethodGet,
+			path:       "/api/v1/me",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+			wantScope:  "read",
+		},
+		{
+			name:       "read-only token allowed on GET",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read"}},
+			method:     http.MethodGet,
+			path:       "/api/v1/me",
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "read-only token denied on write",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read"}},
+			method:     http.MethodPatch,
+			path:       "/api/v1/me",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+			wantScope:  "write",
+		},
+		{
+			name:       "read-write token denied on CreateInstanceShare (session-only)",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodPost,
+			path:       "/api/v1/instances/ins_01j9z3k6x8q2w5e7r9t1y3u5i7/shares",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, err := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)),
+				&handler.API{DB: fakeDB{}, Me: fakeMe{}}, Options{Authenticator: fakeAuthn{id: tc.id}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer good")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			var body errs.Body
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if rec.Code != tc.wantStatus || body.Error.Code != tc.wantCode {
+				t.Fatalf("got %d %q (%s), want %d %q", rec.Code, body.Error.Code, rec.Body.String(), tc.wantStatus, tc.wantCode)
+			}
+			if tc.wantScope != "" && body.Error.Details["scope"] != tc.wantScope {
+				t.Fatalf("details = %v, want scope=%q", body.Error.Details, tc.wantScope)
+			}
+		})
+	}
+}
+
 func TestRetryAfterHeader(t *testing.T) {
 	h, _ := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)), &handler.API{DB: fakeDB{}},
 		Options{Authenticator: lockedAuthn{}})

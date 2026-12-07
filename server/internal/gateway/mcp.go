@@ -48,7 +48,7 @@ func classifyMCPPath(p string) mcpPathKind {
 // 仅所有者且非 WS 升级可访问 MCP，所有拒绝统一 404（与 T3 未注册端点一致）。
 func (p *instanceProxy) authorizeMCP(w http.ResponseWriter, r *http.Request, id string, c Credentials, kind mcpPathKind) (Route, error) {
 	notFound := errs.NotFound("endpoint")
-	if kind == mcpBlocked || p.o.MCP == nil || isUpgrade(r) {
+	if kind == mcpBlocked || p.o.MCP == nil || hasUpgradeRequest(r) || hasUpgradeHeader(r) {
 		return Route{}, notFound
 	}
 	var (

@@ -7,11 +7,8 @@ import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
-import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   platformKeys,
@@ -19,6 +16,7 @@ import {
   verificationUsersQuery,
   useTenantNames,
 } from "~/features/platform/api";
+import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
 import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import { verificationSettingsSchema } from "~/features/platform/verification";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -35,7 +33,7 @@ type RuntimeVerificationSettingsCardProps = { settings: components["schemas"]["S
 export function RuntimeVerificationSettingsCard({
   settings,
 }: RuntimeVerificationSettingsCardProps) {
-  const { t } = useTranslation(["platform", "common", "settings"]);
+  const { t } = useTranslation(["platform", "settings"]);
   const initial = {
     tenant_id: settings.verification?.tenant_id ?? "",
     project_id: settings.verification?.project_id ?? "",
@@ -83,84 +81,76 @@ export function RuntimeVerificationSettingsCard({
   });
   const error = save.error ?? tenants.query.error ?? projects.error ?? users.error;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("platform:verification.settingsTitle")}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <FieldGroup>
-          {error ? <ErrorAlert error={error} /> : null}
-          <Field>
-            <FieldLabel>{t("platform:verification.tenant")}</FieldLabel>
-            <TenantPicker
-              label={t("platform:verification.tenant")}
-              placeholder={t("platform:verification.tenantPick")}
-              value={value.tenant_id || undefined}
-              filter={(x) => x.status === "active"}
-              onChange={(tenant_id = "") => {
-                setValue({ ...value, tenant_id, project_id: "", owner_id: "" });
-                setOwner(null);
-              }}
-            />
-          </Field>
-          <Field>
-            <FieldLabel>{t("platform:verification.project")}</FieldLabel>
-            <OptionSelect
-              label={t("platform:verification.project")}
-              value={value.project_id || undefined}
-              disabled={!value.tenant_id || projects.isPending}
-              options={activeProjects.map((x) => ({ value: x.id, label: x.name }))}
-              onChange={(project_id) => setValue({ ...value, project_id })}
-            />
-          </Field>
-          <Field>
-            <div className="flex items-center gap-1.5">
-              <FieldLabel>{t("platform:verification.owner")}</FieldLabel>
-              <HelpTip content={t("platform:verification.ownerHelp")} />
-            </div>
-            <SearchPicker
-              label={t("platform:verification.owner")}
-              placeholder={t("platform:verification.ownerPick")}
-              value={
-                owner && owner.label === owner.value
-                  ? (ownerOption(activeUsers.find((x) => x.id === owner.value)) ?? owner)
-                  : owner
-              }
-              options={activeUsers.map((x) => ownerOption(x)!)}
-              search={ownerSearch}
-              onSearchChange={setOwnerSearch}
-              onChange={(o) => {
-                setOwner(o);
-                setValue({ ...value, owner_id: o.value });
-              }}
-              loading={users.isFetching}
-              truncated={Boolean(users.data?.next_page_token)}
-              emptyText={t("platform:verification.ownerEmpty")}
-              disabled={!value.tenant_id}
-            />
-          </Field>
-          <Field data-invalid={!classValid}>
-            <FieldLabel htmlFor="verification-class">
-              {t("platform:verification.instanceClass")}
-            </FieldLabel>
-            <Input
-              id="verification-class"
-              value={value.instance_class}
-              aria-invalid={!classValid}
-              onChange={(event) => setValue({ ...value, instance_class: event.target.value })}
-            />
-            {!classValid ? (
-              <FieldError>{t("platform:verification.invalidClass")}</FieldError>
-            ) : null}
-          </Field>
-        </FieldGroup>
-      </CardContent>
-      <CardFooter className="justify-end">
-        <Button disabled={!dirty || !valid || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-          {t("common:actions.save")}
-        </Button>
-      </CardFooter>
-    </Card>
+    <SettingsCardForm
+      title={t("platform:verification.settingsTitle")}
+      canSave={dirty && valid}
+      saving={save.isPending}
+      onSave={() => save.mutate()}
+    >
+      <FieldGroup>
+        {error ? <ErrorAlert error={error} /> : null}
+        <Field>
+          <FieldLabel>{t("platform:verification.tenant")}</FieldLabel>
+          <TenantPicker
+            label={t("platform:verification.tenant")}
+            placeholder={t("platform:verification.tenantPick")}
+            value={value.tenant_id || undefined}
+            filter={(x) => x.status === "active"}
+            onChange={(tenant_id = "") => {
+              setValue({ ...value, tenant_id, project_id: "", owner_id: "" });
+              setOwner(null);
+            }}
+          />
+        </Field>
+        <Field>
+          <FieldLabel>{t("platform:verification.project")}</FieldLabel>
+          <OptionSelect
+            label={t("platform:verification.project")}
+            value={value.project_id || undefined}
+            disabled={!value.tenant_id || projects.isPending}
+            options={activeProjects.map((x) => ({ value: x.id, label: x.name }))}
+            onChange={(project_id) => setValue({ ...value, project_id })}
+          />
+        </Field>
+        <Field>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("platform:verification.owner")}</FieldLabel>
+            <HelpTip content={t("platform:verification.ownerHelp")} />
+          </div>
+          <SearchPicker
+            label={t("platform:verification.owner")}
+            placeholder={t("platform:verification.ownerPick")}
+            value={
+              owner && owner.label === owner.value
+                ? (ownerOption(activeUsers.find((x) => x.id === owner.value)) ?? owner)
+                : owner
+            }
+            options={activeUsers.map((x) => ownerOption(x)!)}
+            search={ownerSearch}
+            onSearchChange={setOwnerSearch}
+            onChange={(o) => {
+              setOwner(o);
+              setValue({ ...value, owner_id: o.value });
+            }}
+            loading={users.isFetching}
+            truncated={Boolean(users.data?.next_page_token)}
+            emptyText={t("platform:verification.ownerEmpty")}
+            disabled={!value.tenant_id}
+          />
+        </Field>
+        <Field data-invalid={!classValid}>
+          <FieldLabel htmlFor="verification-class">
+            {t("platform:verification.instanceClass")}
+          </FieldLabel>
+          <Input
+            id="verification-class"
+            value={value.instance_class}
+            aria-invalid={!classValid}
+            onChange={(event) => setValue({ ...value, instance_class: event.target.value })}
+          />
+          {!classValid ? <FieldError>{t("platform:verification.invalidClass")}</FieldError> : null}
+        </Field>
+      </FieldGroup>
+    </SettingsCardForm>
   );
 }

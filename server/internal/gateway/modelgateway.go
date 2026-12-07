@@ -274,6 +274,55 @@ func (c ModelCaller) stickyScope() string {
 	return c.InstanceID
 }
 
+type stickyPreprocessInput struct {
+	proto                wire.Protocol
+	body                 []byte
+	headers              http.Header
+	caller               ModelCaller
+	revisionID           string
+	affinityMode         string
+	candCount            int
+	continuation         bool
+	contentRoutingActive bool
+}
+
+func effectiveAffinityMode(mode string) string {
+	if mode == "" {
+		return route.AffinitySession
+	}
+	return mode
+}
+
+func affinityNeedsNewUserTurn(mode string) bool {
+	return mode == route.AffinityTurn || mode == route.AffinityAuto
+}
+
+func resolveStickyAndTurn(in stickyPreprocessInput) (sticky string, isNewUserTurn bool) {
+	return resolveStickyAndTurnWith(in, translate.PrefixHash, translate.IsNewUserTurn)
+}
+
+func resolveStickyAndTurnWith(
+	in stickyPreprocessInput,
+	prefixHashFn func(wire.Protocol, []byte) string,
+	isNewUserTurnFn func(wire.Protocol, []byte) bool,
+) (sticky string, isNewUserTurn bool) {
+	if in.candCount <= 1 || in.continuation || in.contentRoutingActive || in.affinityMode == route.AffinityOff {
+		return "", false
+	}
+	scope := in.caller.stickyScope() + "|" + in.revisionID
+	// 先尝试从请求头推导会话键；命中时避免扫描正文计算前缀哈希。
+	sticky = route.SessionKey(scope, in.headers, "")
+	if sticky == "" {
+		if prefixHash := prefixHashFn(in.proto, in.body); prefixHash != "" {
+			sticky = route.SessionKey(scope, nil, prefixHash)
+		}
+	}
+	if sticky != "" && affinityNeedsNewUserTurn(in.affinityMode) {
+		isNewUserTurn = isNewUserTurnFn(in.proto, in.body)
+	}
+	return sticky, isNewUserTurn
+}
+
 func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, proto wire.Protocol, path string, mc ModelCaller,
 	authErr error, start time.Time,
 ) {
@@ -535,9 +584,19 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 		recordPolicyMatch(m, eff.ActionNames())
 	}
-	// 须在 PII 脱敏与 CapMaxTokens 改写前计算前缀哈希，保证跨轮会话粘连一致。
-	origPrefixHash := translate.PrefixHash(proto, body)
-	origIsNewUserTurn := translate.IsNewUserTurn(proto, body)
+	// 须在 PII 脱敏与 CapMaxTokens 改写前计算粘连键与回合标志，保证跨轮会话粘连一致。
+	affinityMode := effectiveAffinityMode(rt.AffinityMode)
+	sticky, origIsNewUserTurn := resolveStickyAndTurn(stickyPreprocessInput{
+		proto:                proto,
+		body:                 body,
+		headers:              r.Header,
+		caller:               mc,
+		revisionID:           rt.RevisionID,
+		affinityMode:         affinityMode,
+		candCount:            len(cands),
+		continuation:         continuation,
+		contentRoutingActive: contentRoutingActive,
+	})
 	origReqTokens := int64(len(body) / 4)
 
 	// PII 脱敏须先于内容路由/决策模型执行，确保决策摘录不含明文敏感信息。
@@ -560,14 +619,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	}
 
 	state := p.routeState(caller.TenantID)
-	affinityMode := rt.AffinityMode
-	if affinityMode == "" {
-		affinityMode = route.AffinitySession
-	}
-	sticky := ""
-	if len(cands) > 1 && !continuation && !contentRoutingActive && affinityMode != route.AffinityOff {
-		sticky = route.SessionKey(mc.stickyScope()+"|"+rt.RevisionID, r.Header, origPrefixHash)
-	}
 	routePolicy := route.Policy{
 		Strategy:          rt.Strategy,
 		AffinityMode:      affinityMode,

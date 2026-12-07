@@ -1,10 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
+import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -16,14 +16,7 @@ const DEFAULTS = {
 } as const;
 
 function setup() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <ModelGatewaySettingsCard />
-    </QueryClientProvider>,
-  );
+  renderWithQueryClient(<ModelGatewaySettingsCard />);
 }
 
 it("shows the defaults and saves every switch", async () => {

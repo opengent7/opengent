@@ -18,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi/cliproxyapitest"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/conntest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
@@ -45,11 +46,11 @@ func TestRealCLIProxyAPIManagementSmoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	conn := cliproxyapi.New(connector.Options{})
-	b := body(wire.Anthropic, false)
+	b := conntest.RequestBody(wire.Anthropic, false)
 	meta, _ := meter.ReadRequestMeta(b)
 	if res, err := conn.Call(ctx, modelgateway.CallRequest{
 		Upstream: modelgateway.Upstream{BaseURL: base, Protocol: wire.Anthropic, Model: "smoke-claude", Credential: modelgateway.Credential{Value: smokeKey}},
-		Protocol: wire.Anthropic, Path: path(wire.Anthropic), Body: b, Meta: meta, RequestID: "lrq_MGMT_SMOKE", AttemptID: "lat_MGMT_SMOKE",
+		Protocol: wire.Anthropic, Path: conntest.ProtocolPath(wire.Anthropic), Body: b, Meta: meta, RequestID: "lrq_MGMT_SMOKE", AttemptID: "lat_MGMT_SMOKE",
 	}, httptest.NewRecorder()); err != nil || res.StatusCode != http.StatusOK {
 		t.Fatalf("inference call: %+v %v", res, err)
 	}

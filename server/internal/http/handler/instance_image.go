@@ -8,6 +8,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/service"
 )
 
 // 省略返回 nil（不修改），显式 null 返回指向空串的指针（清除）。
@@ -35,21 +36,21 @@ func (a *API) ListProjectImages(ctx context.Context, req gen.ListProjectImagesRe
 		return nil, err
 	}
 	out := gen.ProjectImageList{
-		Items: make([]gen.ProjectImage, 0, len(v.Items)), MemberImageChoice: v.MemberImageChoice, CanChoose: v.CanChoose,
+		Items: mapSlice(v.Items, func(img service.ProjectImageView) gen.ProjectImage {
+			scope := gen.ProjectImageScopeTenant
+			if img.ProjectID != "" {
+				scope = gen.ProjectImageScopeProject
+			}
+			return gen.ProjectImage{
+				Id: img.ID, Key: img.Key, Name: img.Name, Description: img.Description, Scope: scope,
+				PublishedRevision: int(img.PublishedRevision),
+			}
+		}),
+		MemberImageChoice: v.MemberImageChoice, CanChoose: v.CanChoose,
 		StandardImageChoice: v.StandardImageChoice, CanChooseStandard: v.CanChooseStandard,
-		ProjectDefaultCustomImageId: optString(v.ProjectDefault), TenantDefaultCustomImageId: optString(v.TenantDefault),
+		ProjectDefaultCustomImageId: optStr(v.ProjectDefault), TenantDefaultCustomImageId: optStr(v.TenantDefault),
 	}
-	out.EffectiveDefault.CustomImageId = optString(v.EffectiveDefault)
+	out.EffectiveDefault.CustomImageId = optStr(v.EffectiveDefault)
 	out.EffectiveDefault.Source = gen.ProjectImageListEffectiveDefaultSource(v.EffectiveSource)
-	for _, img := range v.Items {
-		scope := gen.ProjectImageScopeTenant
-		if img.ProjectID != "" {
-			scope = gen.ProjectImageScopeProject
-		}
-		out.Items = append(out.Items, gen.ProjectImage{
-			Id: img.ID, Key: img.Key, Name: img.Name, Description: img.Description, Scope: scope,
-			PublishedRevision: int(img.PublishedRevision),
-		})
-	}
 	return gen.ListProjectImages200JSONResponse(out), nil
 }

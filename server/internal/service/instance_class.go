@@ -13,7 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -68,15 +67,12 @@ func classResources(c sqlc.InstanceClass) domain.InstanceClass {
 }
 
 func (s *InstanceClassService) List(ctx context.Context, projectID string) ([]InstanceClassView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return nil, err
-	}
 	var rows []sqlc.InstanceClass
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		if err := seedInstanceClasses(ctx, q, sc.TenantID); err != nil {
 			return err
 		}
@@ -132,14 +128,11 @@ func (in *InstanceClassInput) normalize() error {
 }
 
 func (s *InstanceClassService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID string) error) error {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.InstanceClassManage)
 	if err != nil {
 		return err
 	}
-	if err := authz.CanTenant(p, authz.InstanceClassManage); err != nil {
-		return err
-	}
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		if err := seedInstanceClasses(ctx, q, sc.TenantID); err != nil {
 			return err
 		}
@@ -204,11 +197,8 @@ func (s *InstanceClassService) Create(ctx context.Context, in InstanceClassInput
 			CpuMillis: in.CPUMillis, MemoryBytes: in.MemoryBytes, DiskBytes: in.DiskBytes, SandboxLevel: in.SandboxLevel,
 			AllowedTargetTypes: in.AllowedTargetTypes, AllowedProjectIds: in.AllowedProjectIDs, IsDefault: in.Default,
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "an instance class with this key already exists").WithDetails(map[string]any{"field": "key"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "an instance class with this key already exists", "key")
 		}
 		out = newInstanceClassView(c)
 		return s.audit.Record(ctx, q, audit.Entry{
@@ -229,11 +219,8 @@ func (s *InstanceClassService) Update(ctx context.Context, id string, in Instanc
 	var out InstanceClassView
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID string) error {
 		cur, err := q.GetInstanceClass(ctx, sqlc.GetInstanceClassParams{TenantID: tenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("instance_class")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "instance_class")
 		}
 		in.Key = cur.Key
 		if err := validateClass(ctx, q, tenantID, in); err != nil {
@@ -277,11 +264,8 @@ func (s *InstanceClassService) Update(ctx context.Context, id string, in Instanc
 func (s *InstanceClassService) Delete(ctx context.Context, id string) error {
 	return s.manage(ctx, func(q *sqlc.Queries, tenantID string) error {
 		cur, err := q.GetInstanceClass(ctx, sqlc.GetInstanceClassParams{TenantID: tenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("instance_class")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "instance_class")
 		}
 		if cur.IsDefault {
 			return errs.New(errs.CodeInvalidState, "the default instance class cannot be deleted; make another class the default first")

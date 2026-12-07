@@ -80,7 +80,8 @@ jobs:
               - server/internal/store/sqlc
               - server/proto/gen
               - sdk/go/gen
-              - sdk/python/opengent/_gen
+              - sdk/python/opengent/_models.py
+              - sdk/python/opengent/_resources.py
               - sdk/typescript/src/gen
               - admin-web/src/routeTree.gen.ts
       - uses: github/codeql-action/analyze@v4

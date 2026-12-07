@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/getkin/kin-openapi/openapi3"
 
@@ -30,19 +31,30 @@ type operation struct {
 	resourceParam string
 }
 
-func loadOperations() (map[string]operation, error) {
+type specMetadata struct {
+	ops    map[string]operation
+	limits map[string]int64
+}
+
+// 内嵌 OpenAPI 规范只读不变，进程内仅解码一次；调用方不得修改返回的映射。
+var cachedSpecMetadata = sync.OnceValues(loadSpecMetadata)
+
+func loadSpecMetadata() (specMetadata, error) {
 	spec, err := gen.GetSpec()
 	if err != nil {
-		return nil, fmt.Errorf("load embedded spec: %w", err)
+		return specMetadata{}, fmt.Errorf("load embedded spec: %w", err)
 	}
 	ops := map[string]operation{}
+	limits := map[string]int64{}
 	for path, item := range spec.Paths.Map() {
+		ginP := BaseURL + ginPath(path)
 		for method, op := range item.Operations() {
 			// 内嵌文档中的 operationId 已被生成器改为首字母大写，这里还原为契约中的 camelCase。
 			name := strings.ToUpper(op.OperationID[:1]) + op.OperationID[1:]
+			route := method + " " + ginP
 			o := operation{
 				id:     strings.ToLower(op.OperationID[:1]) + op.OperationID[1:],
-				route:  method + " " + BaseURL + ginPath(path),
+				route:  route,
 				public: op.Security != nil && len(*op.Security) == 0,
 				write:  method != http.MethodGet && method != http.MethodHead,
 			}
@@ -61,31 +73,32 @@ func loadOperations() (map[string]operation, error) {
 				}
 			}
 			ops[name] = o
+			if raw, ok := op.Extensions["x-max-body-bytes"]; ok {
+				n, ok := raw.(float64)
+				if !ok || n <= 0 {
+					return specMetadata{}, fmt.Errorf("%s %s: x-max-body-bytes must be a positive number", method, path)
+				}
+				limits[route] = int64(n)
+			}
 		}
 	}
-	return ops, nil
+	return specMetadata{ops: ops, limits: limits}, nil
+}
+
+func loadOperations() (map[string]operation, error) {
+	m, err := cachedSpecMetadata()
+	if err != nil {
+		return nil, err
+	}
+	return m.ops, nil
 }
 
 func bodyLimits() (map[string]int64, error) {
-	spec, err := gen.GetSpec()
+	m, err := cachedSpecMetadata()
 	if err != nil {
-		return nil, fmt.Errorf("load embedded spec: %w", err)
+		return nil, err
 	}
-	out := map[string]int64{}
-	for p, item := range spec.Paths.Map() {
-		for method, op := range item.Operations() {
-			raw, ok := op.Extensions["x-max-body-bytes"]
-			if !ok {
-				continue
-			}
-			n, ok := raw.(float64)
-			if !ok || n <= 0 {
-				return nil, fmt.Errorf("%s %s: x-max-body-bytes must be a positive number", method, p)
-			}
-			out[method+" "+BaseURL+ginPath(p)] = int64(n)
-		}
-	}
-	return out, nil
+	return m.limits, nil
 }
 
 func ginPath(p string) string {

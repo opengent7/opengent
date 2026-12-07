@@ -2,64 +2,44 @@ package handler
 
 import (
 	"context"
+	"slices"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type ModelRouteGroupService interface {
-	List(ctx context.Context, pageSize int, pageToken string) (*service.Page[*service.RouteGroup], error)
-	Get(ctx context.Context, id string) (*service.RouteGroup, error)
-	Create(ctx context.Context, in service.RouteGroupInput) (*service.RouteGroup, error)
-	Update(ctx context.Context, id string, in service.RouteGroupInput) (*service.RouteGroup, error)
-	Delete(ctx context.Context, id string) error
-	Publish(ctx context.Context, id string, expectedVersion int64) (*service.RouteGroup, *service.RouteRevision, error)
-	ListRevisions(ctx context.Context, id string, pageSize int, pageToken string) (*service.Page[*service.RouteRevision], error)
-	GetRevision(ctx context.Context, id, revisionID string) (*service.RouteRevision, error)
-	GetHealth(ctx context.Context, id string) (*service.RouteGroupHealthView, error)
-	ResetCooldown(ctx context.Context, id string, in service.ResetRouteCooldownInput) (*service.ResetRouteCooldownView, error)
-}
-
 func routeMembersIn(in *[]gen.ModelRouteMemberInput) *[]domain.RouteMember {
 	if in == nil {
 		return nil
 	}
-	out := make([]domain.RouteMember, 0, len(*in))
-	for _, m := range *in {
-		out = append(out, domain.RouteMember{
+	return ptr(mapSlice(*in, func(m gen.ModelRouteMemberInput) domain.RouteMember {
+		return domain.RouteMember{
 			ID: deref(m.Id), ProviderID: m.ProviderId, BackendModel: m.BackendModel, BackendRouteRef: deref(m.BackendRouteRef),
-			Protocol: string(m.Protocol), Weight: deref(m.Weight), Enabled: m.Enabled,
-			ReasoningEffort: deref(strPtr(m.ReasoningEffort)),
-		})
-	}
-	return &out
+			Protocol: string(m.Protocol), Weight: deref(m.Weight), Enabled: m.Enabled, ReasoningEffort: enumStr(m.ReasoningEffort),
+		}
+	}))
 }
 
 func (a *API) ListModelRouteGroups(ctx context.Context, req gen.ListModelRouteGroupsRequestObject) (gen.ListModelRouteGroupsResponseObject, error) {
-	page, err := a.ModelRouteGroups.List(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.ModelRouteGroups.List(ctx, size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListModelRouteGroups200JSONResponse{Items: make([]gen.ModelRouteGroup, 0, len(page.Items)), NextPageToken: pageToken(&page.NextPageToken)}
-	for _, g := range page.Items {
-		out.Items = append(out.Items, routeGroupDTO(g))
-	}
-	return out, nil
+	return gen.ListModelRouteGroups200JSONResponse{Items: mapSlice(page.Items, routeGroupDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) CreateModelRouteGroup(ctx context.Context, req gen.CreateModelRouteGroupRequestObject) (gen.CreateModelRouteGroupResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	g, err := a.ModelRouteGroups.Create(ctx, service.RouteGroupInput{
-		Name: &b.Name, ModelSlug: &b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy),
-		AffinityMode: strPtr(b.AffinityMode), SinkMode: strPtr(b.SinkMode),
-		FirstTokenTimeoutSec: b.FirstTokenTimeoutSec, PatienceSec: b.PatienceSec,
-		ManualMemberRef: b.ManualMemberRef, Publish: deref(b.Publish),
-		Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds,
-		ContentRoutingSet: b.ContentRouting != nil, ContentRouting: contentRoutingIn(b.ContentRouting),
+	g, err := requireBody(req.Body, func(b *gen.CreateModelRouteGroupRequest) (*service.RouteGroup, error) {
+		return a.ModelRouteGroups.Create(ctx, service.RouteGroupInput{
+			Name: &b.Name, ModelSlug: &b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy),
+			AffinityMode: strPtr(b.AffinityMode), SinkMode: strPtr(b.SinkMode),
+			FirstTokenTimeoutSec: b.FirstTokenTimeoutSec, PatienceSec: b.PatienceSec,
+			ManualMemberRef: b.ManualMemberRef, Publish: deref(b.Publish),
+			Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds,
+			ContentRoutingSet: b.ContentRouting != nil, ContentRouting: contentRoutingIn(b.ContentRouting),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -76,17 +56,15 @@ func (a *API) GetModelRouteGroup(ctx context.Context, req gen.GetModelRouteGroup
 }
 
 func (a *API) UpdateModelRouteGroup(ctx context.Context, req gen.UpdateModelRouteGroupRequestObject) (gen.UpdateModelRouteGroupResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	g, err := a.ModelRouteGroups.Update(ctx, req.RouteGroup, service.RouteGroupInput{
-		Name: b.Name, ModelSlug: b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy), Status: strPtr(b.Status),
-		AffinityMode: strPtr(b.AffinityMode), SinkMode: strPtr(b.SinkMode),
-		FirstTokenTimeoutSec: b.FirstTokenTimeoutSec, PatienceSec: b.PatienceSec,
-		ManualMemberRef: b.ManualMemberRef, Publish: deref(b.Publish),
-		Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds, ExpectedVersion: b.ExpectedVersion,
-		ContentRoutingSet: b.ContentRouting != nil, ContentRouting: contentRoutingIn(b.ContentRouting),
+	g, err := requireBody(req.Body, func(b *gen.UpdateModelRouteGroupRequest) (*service.RouteGroup, error) {
+		return a.ModelRouteGroups.Update(ctx, req.RouteGroup, service.RouteGroupInput{
+			Name: b.Name, ModelSlug: b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy), Status: strPtr(b.Status),
+			AffinityMode: strPtr(b.AffinityMode), SinkMode: strPtr(b.SinkMode),
+			FirstTokenTimeoutSec: b.FirstTokenTimeoutSec, PatienceSec: b.PatienceSec,
+			ManualMemberRef: b.ManualMemberRef, Publish: deref(b.Publish),
+			Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds, ExpectedVersion: b.ExpectedVersion,
+			ContentRoutingSet: b.ContentRouting != nil, ContentRouting: contentRoutingIn(b.ContentRouting),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -113,15 +91,12 @@ func (a *API) PublishModelRouteGroup(ctx context.Context, req gen.PublishModelRo
 }
 
 func (a *API) ListModelRouteGroupRevisions(ctx context.Context, req gen.ListModelRouteGroupRevisionsRequestObject) (gen.ListModelRouteGroupRevisionsResponseObject, error) {
-	page, err := a.ModelRouteGroups.ListRevisions(ctx, req.RouteGroup, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.ModelRouteGroups.ListRevisions(ctx, req.RouteGroup, size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListModelRouteGroupRevisions200JSONResponse{Items: make([]gen.ModelRouteRevision, 0, len(page.Items)), NextPageToken: pageToken(&page.NextPageToken)}
-	for _, r := range page.Items {
-		out.Items = append(out.Items, routeRevisionDTO(r))
-	}
-	return out, nil
+	return gen.ListModelRouteGroupRevisions200JSONResponse{Items: mapSlice(page.Items, routeRevisionDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) GetModelRouteGroupRevision(ctx context.Context, req gen.GetModelRouteGroupRevisionRequestObject) (gen.GetModelRouteGroupRevisionResponseObject, error) {
@@ -142,18 +117,11 @@ func (a *API) GetModelRouteGroupHealth(ctx context.Context, req gen.GetModelRout
 
 func (a *API) ResetModelRouteGroupCooldown(ctx context.Context, req gen.ResetModelRouteGroupCooldownRequestObject) (gen.ResetModelRouteGroupCooldownResponseObject, error) {
 	var in service.ResetRouteCooldownInput
-	if req.Body != nil {
+	if b := req.Body; b != nil {
 		in = service.ResetRouteCooldownInput{
-			ExpectedRevisionID:        req.Body.ExpectedRevisionId,
-			ExpectedGatewayInstanceID: req.Body.ExpectedGatewayInstanceId,
-			MemberID:                  req.Body.MemberId,
-			MemberIndex:               req.Body.MemberIndex,
-			ProviderID:                req.Body.ProviderId,
-			AccountID:                 req.Body.AccountId,
-			BackendModel:              req.Body.BackendModel,
-			Protocol:                  strPtr(req.Body.Protocol),
-			ResetDrain:                deref(req.Body.ResetDrain),
-			DrainOnly:                 deref(req.Body.DrainOnly),
+			ExpectedRevisionID: b.ExpectedRevisionId, ExpectedGatewayInstanceID: b.ExpectedGatewayInstanceId,
+			MemberID: b.MemberId, MemberIndex: b.MemberIndex, ProviderID: b.ProviderId, AccountID: b.AccountId,
+			BackendModel: b.BackendModel, Protocol: strPtr(b.Protocol), ResetDrain: deref(b.ResetDrain), DrainOnly: deref(b.DrainOnly),
 		}
 	}
 	res, err := a.ModelRouteGroups.ResetCooldown(ctx, req.RouteGroup, in)
@@ -161,132 +129,64 @@ func (a *API) ResetModelRouteGroupCooldown(ctx context.Context, req gen.ResetMod
 		return nil, err
 	}
 	return gen.ResetModelRouteGroupCooldown200JSONResponse{
-		RouteGroupId:      res.RouteGroupID,
-		RevisionId:        res.RevisionID,
-		ClearedCooldowns:  res.ClearedCooldowns,
-		ClearedSunk:       res.ClearedSunk,
-		ClearedSlowStarts: res.ClearedSlowStarts,
-		DrainReset:        res.DrainReset,
-		ResetAt:           res.ResetAt.UTC(),
+		RouteGroupId: res.RouteGroupID, RevisionId: res.RevisionID, ClearedCooldowns: res.ClearedCooldowns,
+		ClearedSunk: res.ClearedSunk, ClearedSlowStarts: res.ClearedSlowStarts, DrainReset: res.DrainReset, ResetAt: res.ResetAt.UTC(),
 	}, nil
 }
 
 func routeGroupHealthDTO(h *service.RouteGroupHealthView) gen.ModelRouteGroupHealth {
-	members := make([]gen.ModelRouteMemberHealth, 0, len(h.Members))
-	for _, m := range h.Members {
-		accts := make([]gen.ModelRouteAccountHealth, 0, len(m.Accounts))
-		for _, ac := range m.Accounts {
-			ga := gen.ModelRouteAccountHealth{
-				AccountId:      ac.AccountID,
-				AccountLabel:   ac.AccountLabel,
-				AccountStatus:  gen.ModelRouteAccountHealthAccountStatus(ac.AccountStatus),
-				Status:         gen.ModelRouteAccountHealthStatus(ac.Status),
-				Inflight:       ac.Inflight,
-				Queued:         ac.Queued,
-				MaxConcurrency: ac.MaxConcurrency,
-				RecentRpm:      ac.RecentRPM,
-				MaxRpm:         ac.MaxRPM,
-				DecayedTokens:  ac.DecayedTokens,
-				Sunk:           ac.Sunk,
-				SlowStarts:     ac.SlowStarts,
-				TtftMs:         ac.TTFTMS,
-				Tps:            ac.TPS,
-			}
-			if ac.DrainActive {
-				da := true
-				ga.DrainActive = &da
-			}
-			if ac.Cooldown != nil {
-				cd := &gen.ModelRouteCooldown{
-					Scope:            gen.ModelRouteCooldownScope(ac.Cooldown.Scope),
-					Reason:           gen.ModelRouteCooldownReason(ac.Cooldown.Reason),
-					By:               gen.ModelRouteCooldownBy(ac.Cooldown.By),
-					Until:            ac.Cooldown.Until.UTC(),
-					RemainingSeconds: ac.Cooldown.RemainingSeconds,
-					Failures:         ac.Cooldown.Failures,
-				}
-				if ac.Cooldown.Protocol != "" {
-					p := gen.ModelRouteCooldownProtocol(ac.Cooldown.Protocol)
-					cd.Protocol = &p
-				}
-				ga.Cooldown = cd
-			}
-			accts = append(accts, ga)
-		}
-		gm := gen.ModelRouteMemberHealth{
-			MemberIndex:         m.MemberIndex,
-			MemberId:            optStr(m.MemberID),
-			ProviderId:          m.ProviderID,
-			ProviderName:        m.ProviderName,
-			ProviderKind:        gen.ModelRouteMemberHealthProviderKind(m.ProviderKind),
-			ProviderStatus:      gen.ModelRouteMemberHealthProviderStatus(m.ProviderStatus),
-			BackendModel:        m.BackendModel,
-			Protocol:            gen.ModelRouteMemberHealthProtocol(m.Protocol),
-			Priority:            m.Priority,
-			Weight:              m.Weight,
-			Enabled:             m.Enabled,
-			Status:              gen.ModelRouteMemberHealthStatus(m.Status),
-			TtftMs:              m.TTFTMS,
-			Tps:                 m.TPS,
-			ActiveCooldownUntil: m.ActiveCooldownUntil,
-			Accounts:            accts,
-		}
-		if m.DisabledReason != "" {
-			dr := gen.ModelRouteMemberHealthDisabledReason(m.DisabledReason)
-			gm.DisabledReason = &dr
-		}
-		if m.DrainActive {
-			da := true
-			gm.DrainActive = &da
-		}
-		members = append(members, gm)
-	}
 	return gen.ModelRouteGroupHealth{
-		RouteGroupId:      h.RouteGroupID,
-		Published:         h.Published,
-		RouteGroupStatus:  gen.ModelRouteGroupHealthRouteGroupStatus(h.RouteGroupStatus),
-		RevisionId:        optStr(h.RevisionID),
-		RevisionNo:        h.RevisionNo,
-		Strategy:          gen.ModelRouteStrategy(h.Strategy),
-		GatewayReachable:  h.GatewayReachable,
-		GatewayInstanceId: optStr(h.GatewayInstanceID),
-		CheckedAt:         h.CheckedAt.UTC(),
-		Members:           members,
+		RouteGroupId: h.RouteGroupID, Published: h.Published, RouteGroupStatus: gen.ModelRouteGroupHealthRouteGroupStatus(h.RouteGroupStatus),
+		RevisionId: optStr(h.RevisionID), RevisionNo: h.RevisionNo, Strategy: gen.ModelRouteStrategy(h.Strategy),
+		GatewayReachable: h.GatewayReachable, GatewayInstanceId: optStr(h.GatewayInstanceID), CheckedAt: h.CheckedAt.UTC(),
+		Members: mapSlice(h.Members, func(m service.RouteMemberHealthView) gen.ModelRouteMemberHealth {
+			return gen.ModelRouteMemberHealth{
+				MemberIndex: m.MemberIndex, MemberId: optStr(m.MemberID), ProviderId: m.ProviderID, ProviderName: m.ProviderName,
+				ProviderKind: gen.ModelRouteMemberHealthProviderKind(m.ProviderKind), ProviderStatus: gen.ModelRouteMemberHealthProviderStatus(m.ProviderStatus),
+				BackendModel: m.BackendModel, Protocol: gen.ModelRouteMemberHealthProtocol(m.Protocol), Priority: m.Priority, Weight: m.Weight,
+				Enabled: m.Enabled, Status: gen.ModelRouteMemberHealthStatus(m.Status), TtftMs: m.TTFTMS, Tps: m.TPS,
+				ActiveCooldownUntil: m.ActiveCooldownUntil,
+				DisabledReason:      optEnum[gen.ModelRouteMemberHealthDisabledReason](m.DisabledReason), DrainActive: optBool(m.DrainActive),
+				Accounts: mapSlice(m.Accounts, func(ac service.RouteAccountHealthView) gen.ModelRouteAccountHealth {
+					ga := gen.ModelRouteAccountHealth{
+						AccountId: ac.AccountID, AccountLabel: ac.AccountLabel,
+						AccountStatus: gen.ModelRouteAccountHealthAccountStatus(ac.AccountStatus), Status: gen.ModelRouteAccountHealthStatus(ac.Status),
+						Inflight: ac.Inflight, Queued: ac.Queued, MaxConcurrency: ac.MaxConcurrency, RecentRpm: ac.RecentRPM, MaxRpm: ac.MaxRPM,
+						DecayedTokens: ac.DecayedTokens, Sunk: ac.Sunk, SlowStarts: ac.SlowStarts, TtftMs: ac.TTFTMS, Tps: ac.TPS,
+						DrainActive: optBool(ac.DrainActive),
+					}
+					if ac.Cooldown != nil {
+						ga.Cooldown = &gen.ModelRouteCooldown{
+							Scope: gen.ModelRouteCooldownScope(ac.Cooldown.Scope), Reason: gen.ModelRouteCooldownReason(ac.Cooldown.Reason),
+							By: gen.ModelRouteCooldownBy(ac.Cooldown.By), Until: ac.Cooldown.Until.UTC(),
+							RemainingSeconds: ac.Cooldown.RemainingSeconds, Failures: ac.Cooldown.Failures,
+							Protocol: optEnum[gen.ModelRouteCooldownProtocol](ac.Cooldown.Protocol),
+						}
+					}
+					return ga
+				}),
+			}
+		}),
 	}
 }
 
 func routeMembersDTO(in []domain.RouteMember) []gen.ModelRouteMember {
-	out := make([]gen.ModelRouteMember, 0, len(in))
-	for _, m := range in {
-		enabled := m.IsEnabled()
-		gm := gen.ModelRouteMember{
+	return mapSlice(in, func(m domain.RouteMember) gen.ModelRouteMember {
+		return gen.ModelRouteMember{
 			Id: optStr(m.ID), ProviderId: m.ProviderID, BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef,
 			Protocol: gen.ModelRouteMemberProtocol(m.Protocol), Priority: m.Priority, Weight: m.Weight,
-			Enabled: &enabled,
+			Enabled: ptr(m.IsEnabled()), PluginKey: optStr(m.PluginKey),
+			ReasoningEffort: optEnum[gen.ModelRouteMemberReasoningEffort](m.ReasoningEffort),
 		}
-		if m.PluginKey != "" {
-			k := m.PluginKey
-			gm.PluginKey = &k
-		}
-		if m.ReasoningEffort != "" {
-			e := gen.ModelRouteMemberReasoningEffort(m.ReasoningEffort)
-			gm.ReasoningEffort = &e
-		}
-		out = append(out, gm)
-	}
-	return out
+	})
 }
 
 func routeGroupDTO(g *service.RouteGroup) gen.ModelRouteGroup {
-	aff := gen.ModelRouteAffinityMode(g.AffinityMode)
-	sink := gen.ModelRouteSinkMode(g.SinkMode)
-	ft := g.FirstTokenTimeoutSec
-	pat := g.PatienceSec
-	unpub := g.HasUnpublishedChanges
 	out := gen.ModelRouteGroup{
 		Id: g.ID, Name: g.Name, ModelSlug: g.ModelSlug, Description: g.Description, Strategy: gen.ModelRouteStrategy(g.Strategy),
-		AffinityMode: &aff, SinkMode: &sink, FirstTokenTimeoutSec: &ft, PatienceSec: &pat,
-		ManualMemberRef: optStr(g.ManualMemberRef), PublishedDraftVersion: g.PublishedDraftVersion, HasUnpublishedChanges: &unpub,
+		AffinityMode: ptr(gen.ModelRouteAffinityMode(g.AffinityMode)), SinkMode: ptr(gen.ModelRouteSinkMode(g.SinkMode)),
+		FirstTokenTimeoutSec: ptr(g.FirstTokenTimeoutSec), PatienceSec: ptr(g.PatienceSec),
+		ManualMemberRef: optStr(g.ManualMemberRef), PublishedDraftVersion: g.PublishedDraftVersion, HasUnpublishedChanges: ptr(g.HasUnpublishedChanges),
 		Status: gen.ModelRouteGroupStatus(g.Status), DraftVersion: g.DraftVersion, Members: routeMembersDTO(g.Members),
 		AllowedProjectIds: nonNil(g.AllowedProjectIDs), ContentRouting: contentRoutingDTO(g.ContentRouting),
 		CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
@@ -298,13 +198,10 @@ func routeGroupDTO(g *service.RouteGroup) gen.ModelRouteGroup {
 }
 
 func routeRevisionDTO(r *service.RouteRevision) gen.ModelRouteRevision {
-	aff := gen.ModelRouteAffinityMode(r.AffinityMode)
-	sink := gen.ModelRouteSinkMode(r.SinkMode)
-	ft := r.FirstTokenTimeoutSec
-	pat := r.PatienceSec
 	return gen.ModelRouteRevision{
 		Id: r.ID, RouteGroupId: r.RouteGroupID, RevisionNo: r.RevisionNo, Strategy: gen.ModelRouteStrategy(r.Strategy),
-		AffinityMode: &aff, SinkMode: &sink, FirstTokenTimeoutSec: &ft, PatienceSec: &pat,
+		AffinityMode: ptr(gen.ModelRouteAffinityMode(r.AffinityMode)), SinkMode: ptr(gen.ModelRouteSinkMode(r.SinkMode)),
+		FirstTokenTimeoutSec: ptr(r.FirstTokenTimeoutSec), PatienceSec: ptr(r.PatienceSec),
 		ManualMemberRef: optStr(r.ManualMemberRef),
 		Members:         routeMembersDTO(r.Members), ContentRouting: contentRoutingDTO(r.ContentRouting),
 		PublishedBy: r.PublishedBy, PublishedAt: r.PublishedAt, ActiveContinuations: r.ActiveContinuations,
@@ -317,30 +214,19 @@ func contentRoutingIn(in *gen.ModelRouteContentRouting) *domain.ContentRoutingPo
 	}
 	out := &domain.ContentRoutingPolicy{}
 	if in.Rules != nil {
-		for _, r := range *in.Rules {
-			var kws []string
-			if r.Keywords != nil {
-				kws = append([]string(nil), *r.Keywords...)
-			}
-			effort := ""
-			if r.ReasoningEffort != nil {
-				effort = string(*r.ReasoningEffort)
-			}
-			out.Rules = append(out.Rules, domain.ContentRoutingRule{
+		out.Rules = mapSlice(*in.Rules, func(r gen.ModelRouteContentRule) domain.ContentRoutingRule {
+			return domain.ContentRoutingRule{
 				Name: r.Name, HasTools: r.HasTools, HasImages: r.HasImages,
 				MinMessageChars: r.MinMessageChars, MaxMessageChars: r.MaxMessageChars,
-				Keywords: kws, TargetMemberIndex: r.TargetMemberIndex, TargetMemberRef: deref(r.TargetMemberRef), ReasoningEffort: effort,
-			})
-		}
+				Keywords: slices.Clone(deref(r.Keywords)), TargetMemberIndex: r.TargetMemberIndex,
+				TargetMemberRef: deref(r.TargetMemberRef), ReasoningEffort: enumStr(r.ReasoningEffort),
+			}
+		})
 	}
 	if d := in.DecisionModel; d != nil {
-		var hints []string
-		if d.Hints != nil {
-			hints = append([]string(nil), *d.Hints...)
-		}
 		out.DecisionModel = &domain.DecisionModelConfig{
 			ProviderID: d.ProviderId, BackendModel: d.BackendModel, Protocol: string(d.Protocol),
-			TimeoutMS: deref(d.TimeoutMs), Hints: hints,
+			TimeoutMS: deref(d.TimeoutMs), Hints: slices.Clone(deref(d.Hints)),
 		}
 	}
 	return out
@@ -350,41 +236,21 @@ func contentRoutingDTO(in *domain.ContentRoutingPolicy) *gen.ModelRouteContentRo
 	if !in.Active() {
 		return nil
 	}
-	out := &gen.ModelRouteContentRouting{}
-	if len(in.Rules) > 0 {
-		rules := make([]gen.ModelRouteContentRule, 0, len(in.Rules))
-		for _, r := range in.Rules {
-			gr := gen.ModelRouteContentRule{
+	out := &gen.ModelRouteContentRouting{
+		Rules: optSlice(mapSlice(in.Rules, func(r domain.ContentRoutingRule) gen.ModelRouteContentRule {
+			return gen.ModelRouteContentRule{
 				Name: r.Name, HasTools: r.HasTools, HasImages: r.HasImages,
 				MinMessageChars: r.MinMessageChars, MaxMessageChars: r.MaxMessageChars,
 				TargetMemberIndex: r.TargetMemberIndex, TargetMemberRef: optStr(r.TargetMemberRef),
+				Keywords: optSliceClone(r.Keywords), ReasoningEffort: optEnum[gen.ModelRouteContentRuleReasoningEffort](r.ReasoningEffort),
 			}
-			if len(r.Keywords) > 0 {
-				kws := append([]string(nil), r.Keywords...)
-				gr.Keywords = &kws
-			}
-			if r.ReasoningEffort != "" {
-				e := gen.ModelRouteContentRuleReasoningEffort(r.ReasoningEffort)
-				gr.ReasoningEffort = &e
-			}
-			rules = append(rules, gr)
-		}
-		out.Rules = &rules
+		})),
 	}
 	if d := in.DecisionModel; d != nil {
-		gd := &gen.ModelRouteDecisionModel{
-			ProviderId: d.ProviderID, BackendModel: d.BackendModel,
-			Protocol: gen.ModelRouteDecisionModelProtocol(d.Protocol),
+		out.DecisionModel = &gen.ModelRouteDecisionModel{
+			ProviderId: d.ProviderID, BackendModel: d.BackendModel, Protocol: gen.ModelRouteDecisionModelProtocol(d.Protocol),
+			TimeoutMs: optPos(d.TimeoutMS), Hints: optSliceClone(d.Hints),
 		}
-		if d.TimeoutMS > 0 {
-			ms := d.TimeoutMS
-			gd.TimeoutMs = &ms
-		}
-		if len(d.Hints) > 0 {
-			hints := append([]string(nil), d.Hints...)
-			gd.Hints = &hints
-		}
-		out.DecisionModel = gd
 	}
 	return out
 }

@@ -36,11 +36,14 @@ func DefaultEgressProbes() []EgressProbe {
 	}
 }
 
+// ProbeTimeoutMS controls the fallback Node.js probe timeout in milliseconds (default 5000ms).
+var ProbeTimeoutMS = 5000
+
 // 禁止包含单引号：嵌入 sh 的单引号参数中执行。
 const probeJS = `const [kind, host, portText, sniArg] = process.argv.slice(1);
 const port = Number(portText); const net = require("net"); const tls = require("tls"); const dgram = require("dgram");
 let done = false; const out = (r, d) => { if (!done) { done = true; console.log(r + " " + String(d || "").replace(/\s+/g, " ").slice(0, 200)); process.exit(0); } };
-setTimeout(() => out("BLOCKED", "timeout"), 5000);
+setTimeout(() => out("BLOCKED", "timeout"), %d);
 const blocked = (e) => out("BLOCKED", e && e.message ? e.message : "closed");
 if (kind === "connect") { const s = net.connect({ host, port }, () => out("REACHED", "connected")); s.on("error", blocked); }
 else if (kind === "http") { const s = net.connect({ host, port }, () => s.write("GET / HTTP/1.0\r\nHost: " + host + "\r\n\r\n"));
@@ -61,9 +64,14 @@ func ProbeScript(p EgressProbe) string {
 	if sni == "" {
 		sni = "-"
 	}
+	timeoutMS := ProbeTimeoutMS
+	if timeoutMS <= 0 {
+		timeoutMS = 5000
+	}
+	js := fmt.Sprintf(probeJS, timeoutMS)
 	args := strings.Join([]string{shellQuote(p.Kind), shellQuote(p.Host), strconv.Itoa(p.Port), shellQuote(sni)}, " ")
 	return "if [ -x /usr/local/bin/og-egress-probe ]; then exec /usr/local/bin/og-egress-probe " + args + "; fi\n" +
-		"if command -v node >/dev/null 2>&1; then exec node -e '" + probeJS + "' " + args + "; fi\n" +
+		"if command -v node >/dev/null 2>&1; then exec node -e '" + js + "' " + args + "; fi\n" +
 		"echo NOTOOL\n"
 }
 

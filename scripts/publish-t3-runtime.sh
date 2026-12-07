@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# 把 t3code 子模块当前提交构建出的 Linux CLI 归档发布为制品镜像（M3 R-B）：
-#   registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交前 10 位>
-# 镜像是只含文件的 scratch 镜像（/t3-archive/*.tar.gz：两种架构的 CLI 归档与用户 Web），CI 不需要私有源码仓库的访问权限，按主仓库记录的
-# 子模块提交拉取（scripts/fetch-t3-runtime.sh）。先用 make t3-runtime 在两种架构上构建归档，并已 docker login。
+# 将当前 t3code 提交的双架构 CLI 与用户 Web 归档打包为 scratch 制品镜像并推送（<repo>:<10位提交号>）。
+# 需先通过 make t3-runtime 构建归档并登录镜像仓库。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/t3-version.sh
@@ -15,7 +13,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/t3-archive"
 
-# 在共享锁内校验修订元数据并将归档复制到私有构建目录，防止发布读取期间并发构建或拉取替换共享目录。
+# 共享锁内校验并复制到私有目录，防止发布期间并发替换。
 python3 - "$t3_rev" "$t3_version" "$work/t3-archive" <<'PY'
 import fcntl, os, shutil, sys
 
@@ -52,7 +50,7 @@ verify_t3_archive_contents "$work/t3-archive" "$t3_version" "$t3_rev"
 printf '%s\n' "$t3_rev" > "$work/t3-archive/.t3code-rev"
 printf '%s\n' "$t3_version" > "$work/t3-archive/.t3code-version"
 printf 'FROM scratch\nCOPY t3-archive/ /t3-archive/\n' > "$work/Dockerfile"
-# 阿里云镜像仓库不接受 BuildKit 默认附带的证明清单（application/vnd.oci.empty.v1+json），关闭 provenance 与 SBOM。
+# 阿里云仓库不接受 OCI attestation manifest，关闭 provenance/SBOM。
 docker build -q --provenance=false --sbom=false --label "org.opengent.t3code.commit=$t3_sha" -t "$repo:$t3_rev" "$work" >/dev/null
 docker push -q "$repo:$t3_rev"
 echo "published $repo:$t3_rev"

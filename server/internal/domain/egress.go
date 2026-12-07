@@ -83,18 +83,26 @@ func (r EgressRule) Normalize() (EgressRule, error) {
 	return r, nil
 }
 
+func parseCanonicalPrefix(raw string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(raw)
+	if err != nil {
+		a, aerr := netip.ParseAddr(raw)
+		if aerr != nil {
+			return netip.Prefix{}, err
+		}
+		p = netip.PrefixFrom(a.WithZone(""), a.BitLen())
+	}
+	return egress.CanonicalPrefix(p), nil
+}
+
 func (r EgressRule) Proxy() (egress.Rule, error) {
 	out := egress.Rule{Domain: r.Domain, Action: r.Action, Platform: r.Platform}
 	if r.CIDR != "" {
-		p, err := netip.ParsePrefix(r.CIDR)
+		p, err := parseCanonicalPrefix(r.CIDR)
 		if err != nil {
-			a, aerr := netip.ParseAddr(r.CIDR)
-			if aerr != nil {
-				return out, fmt.Errorf("%w: cidr %q", ErrEgressRuleInvalid, r.CIDR)
-			}
-			p = netip.PrefixFrom(a, a.BitLen())
+			return out, fmt.Errorf("%w: cidr %q", ErrEgressRuleInvalid, r.CIDR)
 		}
-		out.CIDR = p.Masked()
+		out.CIDR = p
 	}
 	for _, port := range r.Ports {
 		if port < 1 || port > 65535 {
@@ -119,7 +127,7 @@ func (r EgressRule) Private() bool {
 	if err != nil || !p.CIDR.IsValid() || r.Action != egress.ActionAllow {
 		return false
 	}
-	return egress.IsPrivate(p.CIDR.Addr()) || p.CIDR.Bits() < 8
+	return egress.OverlapsPrivate(p.CIDR)
 }
 
 func ruleActive(r EgressRule, now time.Time) bool {
@@ -154,8 +162,8 @@ func (r EgressRule) CoveredBy(allows []EgressRule, now time.Time) bool {
 			return true
 		}
 		if r.CIDR != "" && a.CIDR != "" {
-			rp, err1 := netip.ParsePrefix(r.CIDR)
-			ap, err2 := netip.ParsePrefix(a.CIDR)
+			rp, err1 := parseCanonicalPrefix(r.CIDR)
+			ap, err2 := parseCanonicalPrefix(a.CIDR)
 			if err1 == nil && err2 == nil && ap.Bits() <= rp.Bits() && ap.Contains(rp.Addr()) {
 				return true
 			}
@@ -332,6 +340,7 @@ func PlatformEndpointEgressRules(addr string) []EgressRule {
 
 func hostRules(host string, port int32) []EgressRule {
 	if a, err := netip.ParseAddr(host); err == nil {
+		a = a.WithZone("").Unmap()
 		if egress.IsMetadata(a) {
 			return nil
 		}

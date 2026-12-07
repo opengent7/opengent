@@ -1,15 +1,12 @@
 package cliproxyapitest
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
-	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/conntest"
 )
 
 //go:embed testdata/*.sse
@@ -60,15 +59,7 @@ func NoAuthAvailable() Failure {
 	}
 }
 
-type Request struct {
-	Method, Path, Query    string
-	Authorization, XAPIKey string
-	RequestID, AttemptID   string
-	UserAgent              string
-	Model                  string
-	Stream                 bool
-	Body                   []byte
-}
+type Request = conntest.Request
 
 type Options struct {
 	InferenceKeys            []string
@@ -99,11 +90,9 @@ const (
 )
 
 type Server struct {
-	*httptest.Server
+	conntest.Server[Failure]
 	opt            Options
 	mu             sync.Mutex
-	fail           map[string]Failure
-	requests       []Request
 	failures       int
 	bannedUntil    time.Time
 	bans           int
@@ -113,6 +102,17 @@ type Server struct {
 	pending        []string
 	conflictWrites int
 	failWrite      int
+}
+
+func New(t testing.TB, opt Options) *Server {
+	t.Helper()
+	s := &Server{
+		opt:    opt,
+		keys:   slices.Clone(opt.InferenceKeys),
+		active: slices.Clone(opt.InferenceKeys),
+	}
+	s.Server = conntest.NewServer[Failure](t, opt.Addr, http.HandlerFunc(s.serve))
+	return s
 }
 
 func (s *Server) ConflictWrites(n int) {
@@ -130,13 +130,13 @@ func (s *Server) FailConfigWrite(status int) {
 func (s *Server) APIKeys() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]string(nil), s.keys...)
+	return slices.Clone(s.keys)
 }
 
 func (s *Server) SetAPIKeys(keys []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.keys, s.active, s.pending = append([]string(nil), keys...), append([]string(nil), keys...), nil
+	s.keys, s.active, s.pending = slices.Clone(keys), slices.Clone(keys), nil
 	s.rev++
 }
 
@@ -159,8 +159,7 @@ func (s *Server) apiKeys(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	if r.Method == http.MethodGet {
 		w.Header().Set("ETag", s.etagLocked())
-		b, _ := json.Marshal(s.keys)
-		writeJSON(w, http.StatusOK, string(b))
+		conntest.WriteJSONValue(w, http.StatusOK, s.keys)
 		return
 	}
 	if s.conflictWrites > 0 {
@@ -169,26 +168,26 @@ func (s *Server) apiKeys(w http.ResponseWriter, r *http.Request) {
 	}
 	if st := s.failWrite; st != 0 {
 		s.failWrite = 0
-		writeJSON(w, st, `{"error":"write_failed","message":"SECRET_WRITE_ERROR"}`)
+		conntest.WriteJSON(w, st, `{"error":"write_failed","message":"SECRET_WRITE_ERROR"}`)
 		return
 	}
 	if v := r.Header.Values("If-Match"); len(v) > 0 && strings.TrimSpace(strings.Join(v, ",")) != s.etagLocked() {
 		w.Header().Set("ETag", s.etagLocked())
-		writeJSON(w, http.StatusPreconditionFailed, `{"error":"precondition_failed"}`)
+		conntest.WriteJSON(w, http.StatusPreconditionFailed, `{"error":"precondition_failed"}`)
 		return
 	}
 	var keys []string
 	if err := json.NewDecoder(r.Body).Decode(&keys); err != nil {
-		writeJSON(w, http.StatusBadRequest, `{"error":"invalid_body"}`)
+		conntest.WriteJSON(w, http.StatusBadRequest, `{"error":"invalid_body"}`)
 		return
 	}
-	s.keys, s.pending, s.activeAt = keys, append([]string(nil), keys...), time.Now().Add(s.opt.ReloadDelay)
+	s.keys, s.pending, s.activeAt = keys, slices.Clone(keys), time.Now().Add(s.opt.ReloadDelay)
 	if s.pending == nil {
 		s.pending = []string{}
 	}
 	s.rev++
 	w.Header().Set("ETag", s.etagLocked())
-	writeJSON(w, http.StatusOK, `{"status":"ok","config-version":8}`)
+	conntest.WriteJSON(w, http.StatusOK, `{"status":"ok","config-version":8}`)
 }
 
 func (s *Server) Bans() int {
@@ -198,78 +197,17 @@ func (s *Server) Bans() int {
 }
 
 func (s *Server) ManagementRequests() []Request {
-	var out []Request
-	for _, r := range s.Requests() {
-		if strings.HasPrefix(r.Path, "/v8/management") || strings.HasPrefix(r.Path, "/v0/management") {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-func New(t testing.TB, opt Options) *Server {
-	t.Helper()
-	s := &Server{opt: opt, fail: map[string]Failure{}}
-	s.keys, s.active = append([]string(nil), opt.InferenceKeys...), append([]string(nil), opt.InferenceKeys...)
-	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
-	if opt.Addr != "" {
-		lis, err := net.Listen("tcp", opt.Addr)
-		if err != nil {
-			t.Fatalf("listen %s: %v", opt.Addr, err)
-		}
-		_ = s.Listener.Close()
-		s.Listener = lis
-	}
-	s.Start()
-	t.Cleanup(s.Close)
-	return s
-}
-
-func (s *Server) Fail(model string, f Failure) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.fail[model] = f
-}
-
-func (s *Server) Recover() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	clear(s.fail)
-}
-
-func (s *Server) Requests() []Request {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]Request(nil), s.requests...)
-}
-
-func (s *Server) Reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.requests = nil
+	return s.FilterRequests(func(r Request) bool {
+		return strings.HasPrefix(r.Path, "/v8/management") || strings.HasPrefix(r.Path, "/v0/management")
+	})
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
-	raw, _ := io.ReadAll(r.Body)
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	var meta struct {
-		Model  string `json:"model"`
-		Stream bool   `json:"stream"`
-	}
-	_ = json.Unmarshal(raw, &meta)
-	s.mu.Lock()
-	s.requests = append(s.requests, Request{
-		Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Authorization: r.Header.Get("Authorization"),
-		XAPIKey: r.Header.Get("X-Api-Key"), RequestID: r.Header.Get("X-OpenGent-Request-Id"),
-		AttemptID: r.Header.Get("X-OpenGent-Attempt-Id"), UserAgent: r.Header.Get("User-Agent"),
-		Model: meta.Model, Stream: meta.Stream, Body: raw,
-	})
-	s.mu.Unlock()
-
+	rec, _ := s.Record(r)
 	path := r.URL.Path
 	switch {
 	case path == "/healthz":
-		writeJSON(w, http.StatusOK, `{"status":"ok"}`)
+		conntest.WriteJSON(w, http.StatusOK, `{"status":"ok"}`)
 		return
 	case strings.HasPrefix(path, "/v8/management") || strings.HasPrefix(path, "/v0/management"):
 		s.management(w, r)
@@ -279,23 +217,23 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if code, body := s.authenticate(r); code != 0 {
-		writeJSON(w, code, body)
+		conntest.WriteJSON(w, code, body)
 		return
 	}
 	switch {
 	case r.Method == http.MethodGet && path == "/v1/models":
 		s.models(w)
-	case r.Method == http.MethodPost && (path == "/v1/chat/completions" || path == "/v1/responses" || path == "/v1/messages"):
-		s.infer(w, r, path, meta.Model, meta.Stream)
+	case r.Method == http.MethodPost && conntest.ProtocolName(path) != "":
+		s.infer(w, r, path, rec.Model, rec.Stream)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
 func (s *Server) authenticate(r *http.Request) (int, string) {
-	auth := r.Header.Get("Authorization")
-	if parts := strings.SplitN(auth, " ", 2); len(parts) == 2 && strings.EqualFold(parts[0], "bearer") {
-		auth = strings.TrimSpace(parts[1])
+	auth := conntest.BearerToken(r)
+	if auth == "" {
+		auth = r.Header.Get("Authorization")
 	}
 	q := r.URL.Query()
 	cands := []string{auth, r.Header.Get("X-Goog-Api-Key"), r.Header.Get("X-Api-Key"), q.Get("key"), q.Get("auth_token")}
@@ -305,10 +243,8 @@ func (s *Server) authenticate(r *http.Request) (int, string) {
 			continue
 		}
 		sent = true
-		for _, k := range s.activeKeys() {
-			if c == k {
-				return 0, ""
-			}
+		if slices.Contains(s.activeKeys(), c) {
+			return 0, ""
 		}
 	}
 	if !sent {
@@ -328,8 +264,7 @@ func (s *Server) management(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-CPA-VERSION", version)
 	if status, msg := s.authenticateManagement(r); status != 0 {
-		b, _ := json.Marshal(map[string]string{"error": msg})
-		writeJSON(w, status, string(b))
+		conntest.WriteJSONValue(w, status, map[string]string{"error": msg})
 		return
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials" {
@@ -340,7 +275,7 @@ func (s *Server) management(w http.ResponseWriter, r *http.Request) {
 		s.apiKeys(w, r)
 		return
 	}
-	writeJSON(w, http.StatusOK, `{"SECRET_CONFIG":"api-keys: [SECRET_CLIENT_KEY]"}`)
+	conntest.WriteJSON(w, http.StatusOK, `{"SECRET_CONFIG":"api-keys: [SECRET_CLIENT_KEY]"}`)
 }
 
 func (s *Server) authenticateManagement(r *http.Request) (int, string) {
@@ -356,11 +291,9 @@ func (s *Server) authenticateManagement(r *http.Request) (int, string) {
 	if s.opt.RemoteManagementDisabled {
 		return http.StatusForbidden, "remote management disabled"
 	}
-	provided := ""
-	if parts := strings.SplitN(r.Header.Get("Authorization"), " ", 2); len(parts) == 2 && strings.EqualFold(parts[0], "bearer") {
-		provided = parts[1]
-	} else if ah := r.Header.Get("Authorization"); ah != "" {
-		provided = ah
+	provided := conntest.BearerToken(r)
+	if provided == "" {
+		provided = r.Header.Get("Authorization")
 	}
 	if provided == "" {
 		provided = r.Header.Get("X-Management-Key")
@@ -396,8 +329,7 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
 	all := s.opt.Credentials
 	from, to := 0, len(all)
 	if paged {
-		from = min((page-1)*size, len(all))
-		to = min(from+size, len(all))
+		from, to = conntest.PageBounds(page, size, len(all))
 	}
 	files := []map[string]any{}
 	for i, c := range all[from:to] {
@@ -432,8 +364,7 @@ func (s *Server) credentials(w http.ResponseWriter, r *http.Request) {
 	if paged {
 		out["total"], out["page"], out["page_size"], out["has_more"] = len(all), page, size, to < len(all)
 	}
-	b, _ := json.Marshal(out)
-	writeJSON(w, http.StatusOK, string(b))
+	conntest.WriteJSONValue(w, http.StatusOK, out)
 }
 
 func HashKey(t testing.TB, key string) string {
@@ -451,121 +382,30 @@ func (s *Server) models(w http.ResponseWriter) {
 		Object  string `json:"object"`
 		OwnedBy string `json:"owned_by"`
 	}
-	out := struct {
-		Object string  `json:"object"`
-		Data   []model `json:"data"`
-	}{Object: "list", Data: []model{}}
+	data := make([]model, 0, len(s.opt.Models))
 	for _, m := range s.opt.Models {
-		out.Data = append(out.Data, model{ID: m, Object: "model", OwnedBy: "cliproxyapi"})
+		data = append(data, model{ID: m, Object: "model", OwnedBy: "cliproxyapi"})
 	}
-	b, _ := json.Marshal(out)
-	writeJSON(w, http.StatusOK, string(b))
-}
-
-func (s *Server) known(model string) bool {
-	if len(s.opt.Models) == 0 {
-		return true
-	}
-	for _, m := range s.opt.Models {
-		if m == model {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Server) failure(model string) (Failure, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f, ok := s.fail[model]; ok {
-		return f, true
-	}
-	f, ok := s.fail["*"]
-	return f, ok
+	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{"object": "list", "data": data})
 }
 
 func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model string, stream bool) {
-	if !s.known(model) {
-		writeJSON(w, http.StatusNotFound, `{"error":{"message":"unknown provider for model SECRET_MODEL","type":"invalid_request_error","code":"model_not_found"}}`)
+	if len(s.opt.Models) > 0 && !slices.Contains(s.opt.Models, model) {
+		conntest.WriteJSON(w, http.StatusNotFound, `{"error":{"message":"unknown provider for model SECRET_MODEL","type":"invalid_request_error","code":"model_not_found"}}`)
 		return
 	}
-	f, failing := s.failure(model)
-	if failing && f.StallBeforeHeaders {
-		<-r.Context().Done()
-		return
-	}
-	if failing && f.Status != 0 {
-		if f.RetryAfter != "" {
-			w.Header().Set("Retry-After", f.RetryAfter)
-		}
-		writeJSON(w, f.Status, f.Body)
-		return
-	}
-	name := map[string]string{"/v1/chat/completions": "chat", "/v1/responses": "responses", "/v1/messages": "messages"}[path]
-	if !stream {
-		writeJSON(w, http.StatusOK, strings.ReplaceAll(whole[name], "{{MODEL}}", model))
-		return
-	}
-	raw, _ := fixtures.ReadFile("testdata/" + name + ".sse")
-	events := strings.SplitAfter(strings.ReplaceAll(string(raw), "{{MODEL}}", model), "\n\n")
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
-	for i, ev := range events {
-		if ev == "" {
-			continue
-		}
-		if failing && f.EndWithoutTerminal && terminal(ev) {
-			return
-		}
-		_, _ = io.WriteString(w, ev)
-		if flusher != nil {
-			flusher.Flush()
-		}
-		if i == 0 && failing && f.StallAfterFirstEvent {
-			<-r.Context().Done()
-			return
-		}
-		if i == 0 && failing && f.CutAfterFirstEvent {
-			_, _ = io.WriteString(w, streamError[name])
-			return
-		}
-		if i == 0 && failing && f.DropAfterFirstEvent {
-			if hj, ok := w.(http.Hijacker); ok {
-				if conn, _, err := hj.Hijack(); err == nil {
-					_ = conn.Close()
-				}
-			}
-			return
-		}
-	}
+	f, failing := s.Failure(model)
+	name := conntest.ProtocolName(path)
+	conntest.ServeInference(w, r, fixtures, name, "CPAFAKE", model, 11, stream, failing, conntest.StreamFailure{
+		Status: f.Status, Body: f.Body, RetryAfter: f.RetryAfter, StreamError: streamError[name],
+		CutAfterFirstEvent: f.CutAfterFirstEvent, DropAfterFirstEvent: f.DropAfterFirstEvent,
+		EndWithoutTerminal: f.EndWithoutTerminal, StallAfterFirstEvent: f.StallAfterFirstEvent,
+		StallBeforeHeaders: f.StallBeforeHeaders,
+	})
 }
 
 var streamError = map[string]string{
 	"messages":  "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"SECRET_UPSTREAM_ERROR upstream stream closed before message_stop\"}}\n\n",
 	"chat":      "data: {\"error\":{\"message\":\"SECRET_UPSTREAM_ERROR stream closed\",\"type\":\"server_error\",\"code\":\"internal_server_error\"}}\n\n",
 	"responses": "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"SECRET_UPSTREAM_ERROR stream closed\",\"sequence_number\":1}\n\n",
-}
-
-var whole = map[string]string{
-	"chat": `{"id":"chatcmpl-CPAFAKE","object":"chat.completion","created":1761000000,"model":"{{MODEL}}","choices":[{"index":0,` +
-		`"message":{"role":"assistant","content":"SECRET_ANSWER_TEXT"},"finish_reason":"stop"}],` +
-		`"usage":{"prompt_tokens":11,"completion_tokens":3,"total_tokens":14}}`,
-	"responses": `{"id":"resp_CPAFAKE","object":"response","model":"{{MODEL}}","status":"completed","output":[{"id":"msg_CPAFAKE",` +
-		`"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"SECRET_ANSWER_TEXT"}]}],` +
-		`"usage":{"input_tokens":12,"output_tokens":4,"total_tokens":16}}`,
-	"messages": `{"id":"msg_CPAFAKE","type":"message","role":"assistant","model":"{{MODEL}}","content":[{"type":"text",` +
-		`"text":"SECRET_ANSWER_TEXT"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":13,"output_tokens":5}}`,
-}
-
-func terminal(ev string) bool {
-	return strings.Contains(ev, "event: message_stop") || strings.Contains(ev, "event: response.completed") ||
-		strings.Contains(ev, "data: [DONE]")
-}
-
-func writeJSON(w http.ResponseWriter, status int, body string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = io.WriteString(w, body)
 }

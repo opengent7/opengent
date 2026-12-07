@@ -566,8 +566,11 @@ func requestSecrets(req provider.EnsureRequest) []string {
 	return out
 }
 
-// 须严格短于控制面默认 StopTimeout，防迟到 /pause 或 /stop 跨过超时影响后续 Ensure。
-const defaultStopDispatchTimeout = 50 * time.Second
+// 须严格短于控制面默认 StopTimeout（3m），防迟到 /pause、/stop 或 /delete 跨过超时影响后续 Ensure/重建。
+const (
+	defaultStopDispatchTimeout   = 50 * time.Second
+	defaultDeleteDispatchTimeout = 2 * time.Minute
+)
 
 // 后台执行驱动调用；secrets 与目标 API Key 均在记日志与回报前脱敏。
 func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID, action string, call func(context.Context, Driver, Target) error, secrets ...string) error {
@@ -590,19 +593,26 @@ func (r *Router) dispatchWithTimeout(ctx context.Context, inst provider.Instance
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
-	if action == "stop" {
+	switch action {
+	case "stop":
 		if callTimeout > 0 {
 			timeout = min(timeout, callTimeout)
 		} else {
 			timeout = min(timeout, defaultStopDispatchTimeout)
+		}
+	case "delete":
+		if callTimeout > 0 {
+			timeout = min(timeout, callTimeout)
+		} else {
+			timeout = min(timeout, defaultDeleteDispatchTimeout)
 		}
 	}
 	go func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
 		key := ""
-		if action == "stop" && attemptID != "" {
-			key = t.ID + "\x00" + inst.ID + "\x00" + attemptID
+		if (action == "stop" || action == "delete") && attemptID != "" {
+			key = action + "\x00" + t.ID + "\x00" + inst.ID + "\x00" + attemptID
 		}
 		err := r.stopGate.Do(cctx, key, func() error {
 			return RedactError(call(cctx, d, t), append(secrets, t.APIKey)...)

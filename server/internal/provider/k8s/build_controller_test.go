@@ -168,11 +168,44 @@ func TestBuildControllerNeverStopsTheManager(t *testing.T) {
 		}
 	}
 
+	runUntil := func(c *BuildController, maxWait time.Duration, ready func() bool) error {
+		ctx, cancel := context.WithTimeout(context.Background(), maxWait)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- c.Start(ctx) }()
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if ready() {
+				cancel()
+				break
+			}
+			select {
+			case err := <-done:
+				if ctx.Err() == nil {
+					t.Fatalf("Start returned before ctx was cancelled: %v", err)
+				}
+				return err
+			case <-ctx.Done():
+				goto waitDone
+			case <-ticker.C:
+			}
+		}
+	waitDone:
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(30 * time.Second):
+			t.Fatal("Start did not return after ctx was cancelled")
+			return nil
+		}
+	}
+
 	t.Run("not ready: waits without watching", func(t *testing.T) {
 		h := &countingHandler{msgs: map[string]int{}}
-		c := &BuildController{Config: testRESTConfig(srv.URL), Scheme: scheme, Logger: slog.New(h), Interval: 20 * time.Millisecond}
+		c := &BuildController{Config: testRESTConfig(srv.URL), Scheme: scheme, Logger: slog.New(h), Interval: 10 * time.Millisecond}
 		before := f.lists.Load()
-		if err := run(c, 300*time.Millisecond); err != nil {
+		if err := run(c, 80*time.Millisecond); err != nil {
 			t.Fatal(err)
 		}
 		if f.lists.Load() != before {
@@ -186,11 +219,13 @@ func TestBuildControllerNeverStopsTheManager(t *testing.T) {
 	t.Run("cache never syncs: retries itself", func(t *testing.T) {
 		h := &countingHandler{msgs: map[string]int{}}
 		c := &BuildController{
-			Config: testRESTConfig(srv.URL), Scheme: scheme, Logger: slog.New(h), Interval: 50 * time.Millisecond,
-			CacheSyncTimeout: 300 * time.Millisecond,
+			Config: testRESTConfig(srv.URL), Scheme: scheme, Logger: slog.New(h), Interval: 10 * time.Millisecond,
+			CacheSyncTimeout: 50 * time.Millisecond,
 			Ready:            func(context.Context) (string, error) { return "", nil },
 		}
-		if err := run(c, 4*time.Second); err != nil {
+		if err := runUntil(c, 2*time.Second, func() bool {
+			return h.count("image build reconciler stopped; retrying") >= 2
+		}); err != nil {
 			t.Fatal(err)
 		}
 		if n := h.count("image build reconciler stopped; retrying"); n < 2 {
@@ -207,7 +242,7 @@ func TestBuildControllerNeverStopsTheManager(t *testing.T) {
 			Config: testRESTConfig(srv.URL), Scheme: scheme, Logger: slog.New(slog.DiscardHandler), Interval: 10 * time.Millisecond,
 			Ready: func(context.Context) (string, error) { calls.Add(1); return "", errors.New("api server unavailable") },
 		}
-		if err := run(c, 200*time.Millisecond); err != nil {
+		if err := runUntil(c, 2*time.Second, func() bool { return calls.Load() >= 3 }); err != nil {
 			t.Fatal(err)
 		}
 		if calls.Load() < 3 {

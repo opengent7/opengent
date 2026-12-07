@@ -49,8 +49,6 @@ SELECT DISTINCT tenant_id FROM agent_instances WHERE node_id = $1 AND state <> '
 `
 
 // scope: identity 节点上报实例状态时按节点 ID 定位承载的租户集合。
-// 放置在节点上的实例所属的租户（平台作用域）。平台资源池的节点承载多个租户的实例（M6 R），
-// 节点上报按这些租户逐个在租户条件下处理。
 func (q *Queries) ListNodeInstanceTenants(ctx context.Context, nodeID pgtype.Text) ([]string, error) {
 	rows, err := q.db.Query(ctx, listNodeInstanceTenants, nodeID)
 	if err != nil {
@@ -102,7 +100,6 @@ type ListNodeRecoveryInstancesParams struct {
 	AsOf     pgtype.Timestamptz
 }
 
-// 节点宿主重启后，恢复控制面仍期望运行、但节点报告已停止且没有进行中操作的实例。
 // 调用方先用 GetNodeByID 解析租户，再在租户作用域事务中执行本查询。
 func (q *Queries) ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRecoveryInstancesParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listNodeRecoveryInstances, arg.TenantID, arg.NodeID, arg.AsOf)

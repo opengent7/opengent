@@ -14,8 +14,7 @@ func (a *API) RevokeInstanceSessions(ctx context.Context, req gen.RevokeInstance
 	}
 	resp := gen.RevokeInstanceSessions200JSONResponse{Status: gen.InstanceSessionRevocationStatus(out.Status)}
 	if out.Status == service.SessionRevocationRevoked {
-		n := out.RevokedCount
-		resp.RevokedCount = &n
+		resp.RevokedCount = ptr(out.RevokedCount)
 	}
 	return resp, nil
 }
@@ -23,64 +22,40 @@ func (a *API) RevokeInstanceSessions(ctx context.Context, req gen.RevokeInstance
 func (a *API) ListInstanceEvents(ctx context.Context, req gen.ListInstanceEventsRequestObject) (gen.ListInstanceEventsResponseObject, error) {
 	var types []string
 	if req.Params.Type != nil {
-		for _, t := range *req.Params.Type {
-			types = append(types, string(t))
-		}
+		types = strs(*req.Params.Type)
 	}
-	page, err := a.Instances.ListEvents(ctx, req.Instance, types, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.Instances.ListEvents(ctx, req.Instance, types, size, token)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListInstanceEvents200JSONResponse{Items: make([]gen.InstanceEvent, 0, len(page.Items))}
-	for _, e := range page.Items {
-		resp.Items = append(resp.Items, gen.InstanceEvent{
-			Seq: e.Seq, Type: gen.InstanceEventType(e.Type), Data: e.Data, CreatedAt: e.CreatedAt,
-		})
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListInstanceEvents200JSONResponse{
+		Items: mapSlice(page.Items, func(e service.InstanceEventView) gen.InstanceEvent {
+			return gen.InstanceEvent{Seq: e.Seq, Type: gen.InstanceEventType(e.Type), Data: e.Data, CreatedAt: e.CreatedAt}
+		}),
+		NextPageToken: optStr(page.NextPageToken),
+	}, nil
 }
 
 func (a *API) ListOperations(ctx context.Context, req gen.ListOperationsRequestObject) (gen.ListOperationsResponseObject, error) {
-	var f service.OperationFilter
-	if req.Params.Status != nil {
-		f.Status = string(*req.Params.Status)
-	}
-	if req.Params.ProjectId != nil {
-		f.ProjectID = *req.Params.ProjectId
-	}
-	if req.Params.ActorType != nil {
-		f.ActorType = string(*req.Params.ActorType)
-	}
-	page, err := a.Instances.ListTenantOperations(ctx, f, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	p := req.Params
+	size, token := pageParams(p.PageSize, p.PageToken)
+	page, err := a.Instances.ListTenantOperations(ctx, service.OperationFilter{
+		Status: enumStr(p.Status), ProjectID: deref(p.ProjectId), ActorType: enumStr(p.ActorType),
+	}, size, token)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListOperations200JSONResponse{Items: make([]gen.Operation, 0, len(page.Items))}
-	for _, o := range page.Items {
-		resp.Items = append(resp.Items, operationDTO(o))
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListOperations200JSONResponse{Items: mapSlice(page.Items, operationDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) ListInstanceOperations(ctx context.Context, req gen.ListInstanceOperationsRequestObject) (gen.ListInstanceOperationsResponseObject, error) {
-	page, err := a.Instances.ListOperations(ctx, req.Instance, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.Instances.ListOperations(ctx, req.Instance, size, token)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListInstanceOperations200JSONResponse{Items: make([]gen.Operation, 0, len(page.Items))}
-	for _, o := range page.Items {
-		resp.Items = append(resp.Items, operationDTO(o))
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListInstanceOperations200JSONResponse{Items: mapSlice(page.Items, operationDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) GetInstanceLogs(ctx context.Context, req gen.GetInstanceLogsRequestObject) (gen.GetInstanceLogsResponseObject, error) {

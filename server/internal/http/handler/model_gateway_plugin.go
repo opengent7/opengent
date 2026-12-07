@@ -3,27 +3,16 @@ package handler
 import (
 	"context"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type ModelGatewayPluginService interface {
-	ListTenantPlugins(ctx context.Context) ([]service.TenantGatewayPlugin, error)
-	EnableTenantPlugin(ctx context.Context, id string) (service.TenantGatewayPlugin, error)
-	DisableTenantPlugin(ctx context.Context, id string) (service.TenantGatewayPlugin, error)
-	ListPlatformPlugins(ctx context.Context) ([]service.PlatformGatewayPlugin, error)
-	AllowPlatformPlugin(ctx context.Context, id string) (service.PlatformGatewayPlugin, error)
-	DenyPlatformPlugin(ctx context.Context, id string) (service.PlatformGatewayPlugin, error)
-	SetPlatformPluginTenantDefault(ctx context.Context, id, status string) (service.PlatformGatewayPlugin, error)
-	SetPlatformPluginDedicatedManagement(ctx context.Context, id string, allow bool) (service.PlatformGatewayPlugin, error)
-}
-
 func (a *API) SetModelGatewayPluginTenantDefault(ctx context.Context, req gen.SetModelGatewayPluginTenantDefaultRequestObject) (gen.SetModelGatewayPluginTenantDefaultResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	p, err := a.ModelGatewayPlugins.SetPlatformPluginTenantDefault(ctx, req.Plugin, string(req.Body.TenantDefaultStatus))
+	p, err := requireBody(req.Body, func(b *gen.SetModelGatewayPluginTenantDefaultJSONRequestBody) (service.PlatformGatewayPlugin, error) {
+		return a.ModelGatewayPlugins.SetPlatformPluginTenantDefault(ctx, req.Plugin, string(b.TenantDefaultStatus))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -35,11 +24,7 @@ func (a *API) ListModelGatewayPlugins(ctx context.Context, _ gen.ListModelGatewa
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListModelGatewayPlugins200JSONResponse{Items: make([]gen.ModelGatewayTenantPlugin, 0, len(items))}
-	for _, p := range items {
-		out.Items = append(out.Items, tenantPluginDTO(p))
-	}
-	return out, nil
+	return gen.ListModelGatewayPlugins200JSONResponse{Items: mapSlice(items, tenantPluginDTO)}, nil
 }
 
 func (a *API) EnableModelGatewayPlugin(ctx context.Context, req gen.EnableModelGatewayPluginRequestObject) (gen.EnableModelGatewayPluginResponseObject, error) {
@@ -63,11 +48,7 @@ func (a *API) ListPlatformModelGatewayPlugins(ctx context.Context, _ gen.ListPla
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListPlatformModelGatewayPlugins200JSONResponse{Items: make([]gen.ModelGatewayPlatformPlugin, 0, len(items))}
-	for _, p := range items {
-		out.Items = append(out.Items, platformPluginDTO(p))
-	}
-	return out, nil
+	return gen.ListPlatformModelGatewayPlugins200JSONResponse{Items: mapSlice(items, platformPluginDTO)}, nil
 }
 
 func (a *API) AllowModelGatewayPlugin(ctx context.Context, req gen.AllowModelGatewayPluginRequestObject) (gen.AllowModelGatewayPluginResponseObject, error) {
@@ -87,10 +68,9 @@ func (a *API) DenyModelGatewayPlugin(ctx context.Context, req gen.DenyModelGatew
 }
 
 func (a *API) SetModelGatewayPluginDedicatedManagement(ctx context.Context, req gen.SetModelGatewayPluginDedicatedManagementRequestObject) (gen.SetModelGatewayPluginDedicatedManagementResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	p, err := a.ModelGatewayPlugins.SetPlatformPluginDedicatedManagement(ctx, req.Plugin, req.Body.AllowDedicatedManagement)
+	p, err := requireBody(req.Body, func(b *gen.SetModelGatewayPluginDedicatedManagementJSONRequestBody) (service.PlatformGatewayPlugin, error) {
+		return a.ModelGatewayPlugins.SetPlatformPluginDedicatedManagement(ctx, req.Plugin, b.AllowDedicatedManagement)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -98,30 +78,23 @@ func (a *API) SetModelGatewayPluginDedicatedManagement(ctx context.Context, req 
 }
 
 func tenantPluginDTO(p service.TenantGatewayPlugin) gen.ModelGatewayTenantPlugin {
-	out := gen.ModelGatewayTenantPlugin{
+	return gen.ModelGatewayTenantPlugin{
 		Id: p.ID, PluginKey: gen.ModelGatewayTenantPluginPluginKey(p.Entry.Manifest.PluginKey),
 		Manifest: pluginManifestDTO(p.Entry), Compatibility: pluginCompatibilityDTO(p.Entry.Compatibility),
 		PlatformStatus: gen.ModelGatewayTenantPluginPlatformStatus(p.PlatformStatus),
 		Status:         gen.ModelGatewayTenantPluginStatus(p.Status), StatusSource: gen.ModelGatewayTenantPluginStatusSource(p.StatusSource),
-		Available: p.Available, Capabilities: make([]gen.ModelGatewayPluginCapability, 0, len(p.Capabilities)),
+		Available: p.Available, UnavailableReason: optEnum[gen.ModelGatewayTenantPluginUnavailableReason](p.Reason),
+		Capabilities: mapSlice(p.Capabilities, func(c domain.GatewayCapability) gen.ModelGatewayPluginCapability {
+			return gen.ModelGatewayPluginCapability{
+				Capability: c.Name, Status: gen.ModelGatewayPluginCapabilityStatus(c.Status),
+				Reason: optEnum[gen.ModelGatewayPluginCapabilityReason](c.Reason),
+			}
+		}),
 		ConnectionCount: p.ConnectionCount, UpdatedAt: p.UpdatedAt,
-		DefaultStatus:            enumPtr(gen.ModelGatewayTenantPluginDefaultStatus(p.DefaultStatus)),
-		Integrity:                enumPtr(gen.ModelGatewayTenantPluginIntegrity(p.Entry.Integrity)),
+		DefaultStatus:            ptr(gen.ModelGatewayTenantPluginDefaultStatus(p.DefaultStatus)),
+		Integrity:                ptr(gen.ModelGatewayTenantPluginIntegrity(p.Entry.Integrity)),
 		AllowDedicatedManagement: &p.AllowDedicatedManagement,
 	}
-	if p.Reason != "" {
-		r := gen.ModelGatewayTenantPluginUnavailableReason(p.Reason)
-		out.UnavailableReason = &r
-	}
-	for _, c := range p.Capabilities {
-		item := gen.ModelGatewayPluginCapability{Capability: c.Name, Status: gen.ModelGatewayPluginCapabilityStatus(c.Status)}
-		if c.Reason != "" {
-			r := gen.ModelGatewayPluginCapabilityReason(c.Reason)
-			item.Reason = &r
-		}
-		out.Capabilities = append(out.Capabilities, item)
-	}
-	return out
 }
 
 func platformPluginDTO(p service.PlatformGatewayPlugin) gen.ModelGatewayPlatformPlugin {
@@ -130,10 +103,10 @@ func platformPluginDTO(p service.PlatformGatewayPlugin) gen.ModelGatewayPlatform
 		Manifest: pluginManifestDTO(p.Entry), Compatibility: pluginCompatibilityDTO(p.Entry.Compatibility),
 		PlatformStatus:         gen.ModelGatewayPlatformPluginPlatformStatus(p.PlatformStatus),
 		TenantsWithConnections: p.TenantsWithConnections, UpdatedAt: p.UpdatedAt,
-		TenantDefaultStatus:      enumPtr(gen.ModelGatewayPlatformPluginTenantDefaultStatus(p.TenantDefaultStatus)),
+		TenantDefaultStatus:      ptr(gen.ModelGatewayPlatformPluginTenantDefaultStatus(p.TenantDefaultStatus)),
 		TenantsUsingDefault:      &p.TenantsUsingDefault,
-		Integrity:                enumPtr(gen.ModelGatewayPlatformPluginIntegrity(p.Entry.Integrity)),
-		BuiltDigest:              optString(p.Entry.BuiltDigest),
+		Integrity:                ptr(gen.ModelGatewayPlatformPluginIntegrity(p.Entry.Integrity)),
+		BuiltDigest:              optStr(p.Entry.BuiltDigest),
 		AllowDedicatedManagement: &p.AllowDedicatedManagement, DedicatedConnections: &p.DedicatedConnections,
 	}
 }
@@ -149,36 +122,28 @@ func pluginManifestDTO(e catalog.Entry) gen.ModelGatewayPluginManifest {
 		tiers = &t
 	}
 	return gen.ModelGatewayPluginManifest{
-		CapabilityTiers: tiers,
-		PluginKey:       gen.ModelGatewayPluginManifestPluginKey(m.PluginKey), Version: m.Version,
+		CapabilityTiers: tiers, PluginKey: gen.ModelGatewayPluginManifestPluginKey(m.PluginKey), Version: m.Version,
 		PluginKind: gen.ModelGatewayPluginManifestPluginKind(m.Kind), ContractVersion: m.ContractVersion, Sha256: m.SHA256,
-		ConnectionMode:          gen.ModelGatewayPluginManifestConnectionMode(m.ConnectionMode),
-		Capabilities:            nonNil(m.Capabilities),
-		OptionalCapabilities:    nonNil(m.OptionalCapabilities),
+		ConnectionMode: gen.ModelGatewayPluginManifestConnectionMode(m.ConnectionMode),
+		Capabilities:   nonNil(m.Capabilities), OptionalCapabilities: nonNil(m.OptionalCapabilities),
 		CredentialPurposes:      nonNil(m.CredentialPurposes),
 		SupportedProtocols:      typed[gen.ModelGatewayPluginManifestSupportedProtocols](strs(m.SupportedProtocols)),
-		BackendCompatibilityRef: m.BackendCompatibilityRef,
-		BackendVersions:         nonNil(m.BackendVersions),
+		BackendCompatibilityRef: m.BackendCompatibilityRef, BackendVersions: nonNil(m.BackendVersions),
 	}
 }
 
 func pluginCompatibilityDTO(c catalog.Compatibility) gen.ModelGatewayPluginCompatibility {
-	out := gen.ModelGatewayPluginCompatibility{
+	return gen.ModelGatewayPluginCompatibility{
 		Source: gen.ModelGatewayPluginSource{
-			Upstream: c.Source.Upstream, License: c.Source.License, Fork: optString(c.Source.Fork), Commit: optString(c.Source.Commit),
+			Upstream: c.Source.Upstream, License: c.Source.License, Fork: optStr(c.Source.Fork), Commit: optStr(c.Source.Commit),
 		},
-		LockedVersions:       make([]gen.ModelGatewayPluginLockedVersion, 0, len(c.LockedVersions)),
+		LockedVersions: mapSlice(c.LockedVersions, func(v catalog.LockedVersion) gen.ModelGatewayPluginLockedVersion {
+			return gen.ModelGatewayPluginLockedVersion{Version: v.Version, Commit: optStr(v.Commit), Image: optStr(v.Image)}
+		}),
 		VerifiedCapabilities: nonNil(c.VerifiedCapabilities),
-		KnownIssues:          make([]gen.ModelGatewayPluginKnownIssue, 0, len(c.KnownIssues)),
-		VerifiedAt:           c.VerifiedAt,
+		KnownIssues: mapSlice(c.KnownIssues, func(k catalog.KnownIssue) gen.ModelGatewayPluginKnownIssue {
+			return gen.ModelGatewayPluginKnownIssue{Code: k.Code, Summary: k.Summary}
+		}),
+		VerifiedAt: c.VerifiedAt,
 	}
-	for _, v := range c.LockedVersions {
-		out.LockedVersions = append(out.LockedVersions, gen.ModelGatewayPluginLockedVersion{
-			Version: v.Version, Commit: optString(v.Commit), Image: optString(v.Image),
-		})
-	}
-	for _, k := range c.KnownIssues {
-		out.KnownIssues = append(out.KnownIssues, gen.ModelGatewayPluginKnownIssue{Code: k.Code, Summary: k.Summary})
-	}
-	return out
 }

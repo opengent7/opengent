@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -45,11 +44,8 @@ func (s *InstanceService) AgentVersionChoice(ctx context.Context, instanceID str
 	var out AgentVersionChoice
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
 		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("instance")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "instance")
 		}
 		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 			return err

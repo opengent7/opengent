@@ -15,6 +15,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -47,11 +48,13 @@ type Options struct {
 
 const DefaultMaxBodyBytes = 1 << 20
 
+var defaultTranslator = sync.OnceValue(i18n.MustNew)
+
 func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options) (http.Handler, error) {
 	gin.SetMode(gin.ReleaseMode)
 	tr := opts.Translator
 	if tr == nil {
-		tr = i18n.MustNew()
+		tr = defaultTranslator()
 	}
 	writeError := func(c *gin.Context, logger *slog.Logger, e *errs.Error) {
 		_ = c.Error(e)

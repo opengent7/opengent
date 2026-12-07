@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# OpenGent Node Agent 安装脚本（Docker 模式与 SSH 模式，需求文档 §8.4.1、§8.5.2）。由 Admin Web / API 生成的安装命令调用：
+# OpenGent Node Agent 安装脚本（Docker / SSH 模式），由 Admin Web / API 生成的安装命令调用：
 #
 #   curl -fsSL https://{domain}/install/node.sh | sudo bash -s -- \
 #     --url https://{domain} --mode docker|ssh --enroll HOST:PORT --hub HOST:PORT \
 #     --server-name NAME --ca-fingerprint HEX --token-file /root/opengent-node.token
 #
-# 步骤：环境检查 → 下载 opengent-node → 用一次性令牌注册（换取 mTLS 证书）→ 安装并启动 systemd 服务。
-# 重复执行是安全的：已注册的节点不会重复注册（除非 --force），服务会被更新并重启。
-# 容器型主机（systemd-detect-virt 为 lxc / openvz 等）默认拒绝 Docker 模式；确认嵌套 Docker 可用（例如 OrbStack 的 Linux 机器）时
-# 加 --allow-container-host，脚本改为警告，并在安装二进制后实际运行一个探测容器，失败时仍然拒绝。
+# 幂等执行：已注册节点默认跳过注册（除非 --force），更新二进制并重启 systemd 服务。
+# 容器型主机默认拒绝 Docker 模式；加 --allow-container-host 可继续并在安装后运行探测容器验证嵌套 Docker。
 set -euo pipefail
 
 URL="" MODE="docker" ENROLL="" HUB="" SERVER_NAME="" CA_FP="" TOKEN="" TOKEN_FILE="" DEVELOPMENT=0
@@ -27,28 +25,26 @@ while [ $# -gt 0 ]; do
     --hub) HUB="$2"; shift 2 ;;
     --server-name) SERVER_NAME="$2"; shift 2 ;;
     --ca-fingerprint) CA_FP="$2"; shift 2 ;;
-    --token) TOKEN="$2"; shift 2 ;; # 向后兼容；新安装命令使用 --token-file，避免令牌出现在进程参数中。
+    --token) TOKEN="$2"; shift 2 ;;            # 向后兼容；新命令使用 --token-file 避免令牌暴露在进程参数中
     --token-file) TOKEN_FILE="$2"; shift 2 ;;
     --development) DEVELOPMENT=1; shift ;;
-    --binary) BINARY="$2"; shift 2 ;;          # 使用本地已有的 opengent-node（离线安装）
-    --subnet-pool) SUBNET_POOL="$2"; shift 2 ;; # 租户网络地址池，避免与宿主机所在网段冲突（例如 10.213.0.0/16）
+    --binary) BINARY="$2"; shift 2 ;;          # 本地离线二进制
+    --subnet-pool) SUBNET_POOL="$2"; shift 2 ;;
     --state-dir) STATE_DIR="$2"; shift 2 ;;
-    --egress-image) EGRESS_IMAGE="$2"; shift 2 ;; # 出站代理镜像（需求文档 §8.6.7），节点需要能拉取
-    --data-dir) DATA_DIR="$2"; shift 2 ;;      # SSH 模式：Runtime 镜像与实例数据目录
-    --force) FORCE=1; shift ;;                 # 已注册时重新注册（需要新的令牌）
-    --allow-container-host) ALLOW_CONTAINER_HOST=1; shift ;; # 容器型主机上仍以 Docker 模式安装（管理员确认，需通过探测）
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    --egress-image) EGRESS_IMAGE="$2"; shift 2 ;;
+    --data-dir) DATA_DIR="$2"; shift 2 ;;
+    --force) FORCE=1; shift ;;
+    --allow-container-host) ALLOW_CONTAINER_HOST=1; shift ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) fail "unknown option: $1" ;;
   esac
 done
 
-# ---------- 环境检查 ----------
 [ "$(id -u)" -eq 0 ] || fail "must run as root (use sudo)"
 [ "$(uname -s)" = "Linux" ] || fail "only Linux hosts are supported"
 case "$MODE" in docker|ssh) ;; *) fail "unsupported mode '$MODE' (use --mode docker or --mode ssh)" ;; esac
 command -v systemctl >/dev/null || fail "systemd is required"
 
-# ---------- SSH 模式的环境检查（D-065：实例是 systemd 单元，各自在独立的网络命名空间中）----------
 if [ "$MODE" = "ssh" ]; then
   systemd_version="$(systemctl --version | awk 'NR == 1 { print $2 }')"
   [ "${systemd_version:-0}" -ge "$MIN_SYSTEMD" ] 2>/dev/null || fail "systemd >= ${MIN_SYSTEMD} is required (found ${systemd_version:-unknown})"
@@ -59,9 +55,7 @@ if [ "$MODE" = "ssh" ]; then
   free_gb="$(df -Pk "$DATA_DIR" | awk 'NR==2 {print int($4/1024/1024)}')"
   [ "${free_gb:-0}" -ge "$MIN_FREE_GB" ] || fail "at least ${MIN_FREE_GB} GiB free space is required under ${DATA_DIR} (found ${free_gb} GiB)"
   log "host checks passed: systemd ${systemd_version}, cgroup v2, ${free_gb} GiB free, virt=$(systemd-detect-virt 2>/dev/null || echo unknown)"
-  # SELinux（Rocky / RHEL / Alma 等）：systemd 只执行可执行类型的文件，/var/lib 下默认的 var_lib_t 会让实例单元
-  # 以 203/EXEC 失败。把 Runtime 镜像的展平目录标为 bin_t（持久的 fcontext 规则，之后新展平的镜像继承该标签）；
-  # 由 bin_t 启动的实例单元与普通系统服务一样不受限制，家目录与工作区保持原有标签。
+  # SELinux（Rocky/RHEL/Alma）下 systemd 拒执行默认的 var_lib_t（203/EXEC），将展平目录持久标为 bin_t。
   if command -v selinuxenabled >/dev/null && selinuxenabled; then
     command -v semanage >/dev/null || fail "SELinux is enabled: install semanage first (dnf install policycoreutils-python-utils)"
     mkdir -p "${DATA_DIR}/runtimes"
@@ -72,7 +66,7 @@ if [ "$MODE" = "ssh" ]; then
   fi
 fi
 if [ "$MODE" = "docker" ]; then
-# 路由实例的主隔离边界（nftables 表 inet opengent）需要 nft；缺少时尝试用系统包管理器安装。
+# 路由实例主隔离边界依赖 nftables，缺失时尝试自动安装。
 if ! command -v nft >/dev/null; then
   if command -v apt-get >/dev/null; then apt-get install -y -q nftables >/dev/null
   elif command -v dnf >/dev/null; then dnf install -y -q nftables >/dev/null
@@ -82,9 +76,7 @@ if ! command -v nft >/dev/null; then
 fi
 command -v docker >/dev/null || fail "Docker Engine >= ${MIN_DOCKER_MAJOR} is required (https://docs.docker.com/engine/install/)"
 
-# 容器型 VPS（OpenVZ / LXC）通常无法可靠运行嵌套容器与沙箱运行时，默认拒绝并建议 SSH 模式（需求文档 §8.4.1）。
-# 有的容器型主机能正常运行嵌套 Docker（例如 OrbStack 的 Linux 机器也报告 lxc）：管理员加 --allow-container-host 后改为警告，
-# 并在下面的检查之后运行探测容器（probe_container_host），探测失败时仍然拒绝。
+# 容器型 VPS 默认拒绝 Docker 模式；--allow-container-host 改为警告并在安装后以探测容器验证。
 virt="$(systemd-detect-virt 2>/dev/null || true)"
 container_host=0
 case "$virt" in
@@ -98,7 +90,7 @@ docker_version="$(docker version --format '{{.Server.Version}}' 2>/dev/null)" ||
 docker_major="${docker_version%%.*}"
 [ "${docker_major:-0}" -ge "$MIN_DOCKER_MAJOR" ] 2>/dev/null || fail "Docker ${docker_version} is too old; >= ${MIN_DOCKER_MAJOR} is required"
 
-# 默认路由模式需要 GwPriority；确认服务端 API 能力，Node Agent 还会检查实际协商版本。
+# 路由实例网络依赖 GwPriority，要求 Docker Engine API >= 1.48。
 docker_api_version="$(docker version --format '{{.Server.APIVersion}}' 2>/dev/null)" || fail "cannot read the Docker Engine API version"
 IFS=. read -r docker_api_major docker_api_minor <<< "$docker_api_version"
 [[ "$docker_api_major" =~ ^[0-9]+$ && "$docker_api_minor" =~ ^[0-9]+$ ]] || fail "invalid Docker Engine API version '${docker_api_version}'"
@@ -118,7 +110,6 @@ log "host checks passed: docker ${docker_version}, cgroup v${cgroup}, ${free_gb}
 [ -e /dev/kvm ] && log "/dev/kvm is available"
 fi
 
-# ---------- 安装二进制 ----------
 arch="$(uname -m)"
 case "$arch" in
   x86_64|amd64) arch=amd64 ;;
@@ -153,9 +144,7 @@ else
 fi
 log "installed $("$BIN_PATH" version)"
 
-# ---------- 容器型主机的探测（--allow-container-host）----------
-# 不依赖任何镜像：把刚安装的静态二进制导入为临时镜像，在新建的网桥网络上带内存 / CPU / 进程数限制运行它，覆盖嵌套 Docker 常见的
-# 失败点（存储驱动、cgroup 委派、命名空间、网桥与防火墙规则）；再确认能创建与删除 nftables 表（实例网络的主隔离边界）。
+# 将已装二进制导入为临时镜像，无外部依赖地验证嵌套容器、资源限制、网桥与 nftables。
 probe_container_host() {
   local dir tag="opengent-node-probe:install" net="opengent-node-probe" rc=0
   dir="$(mktemp -d)"
@@ -180,7 +169,6 @@ if [ "$MODE" = "docker" ] && [ "$container_host" -eq 1 ]; then
   log "probe container ran on this container-based host ($virt)"
 fi
 
-# ---------- 注册 ----------
 if [ -f "${STATE_DIR}/node.json" ] && [ "$FORCE" -ne 1 ]; then
   log "node is already registered (${STATE_DIR}/node.json); use --force to register again"
 else
@@ -203,7 +191,6 @@ else
 fi
 chmod 0700 "$STATE_DIR"
 
-# ---------- systemd 服务 ----------
 if [ "$MODE" = "ssh" ]; then
 cat > "$UNIT" <<UNIT
 [Unit]
@@ -216,7 +203,7 @@ Wants=network-online.target
 ExecStart=${BIN_PATH} run --mode ssh --state-dir ${STATE_DIR} --data-dir ${DATA_DIR}
 Restart=always
 RestartSec=5
-# 只终止 Node Agent 进程：实例是独立的 systemd 单元，Node Agent 重启后恢复它们的出站入口。
+# 仅终止 Node Agent，不影响独立管理的实例单元。
 KillMode=process
 LimitNOFILE=65536
 
@@ -236,7 +223,7 @@ Requires=docker.service
 ExecStart=${BIN_PATH} run --state-dir ${STATE_DIR}${SUBNET_POOL:+ --subnet-pool ${SUBNET_POOL}}${EGRESS_IMAGE:+ --egress-image ${EGRESS_IMAGE}}
 Restart=always
 RestartSec=5
-# 只终止 Node Agent 进程；实例容器由 Docker 独立管理，路由实例由控制面对账恢复。
+# 仅终止 Node Agent，不影响 Docker 托管的实例容器。
 KillMode=process
 LimitNOFILE=65536
 

@@ -1,32 +1,19 @@
 #!/usr/bin/env bash
-# 模型网关的升级 / 回滚实测（plan-model-gateway-plugins.md §10“自有内核交付”，ops-deploy-helm.md“发布检查：模型网关”）。
+# 模型网关升级/回滚实测：从 git 构建 old / mid / preimg / new 四个版本的 server 与 gateway，
+# 启动临时 PostgreSQL（标签 opengent.test=mgup）并运行 server/test/mgupgrade 集成测试。
+#   old    = 20261021120000_llm_usage.sql 之前的 main
+#   mid    = 20261022090000_llm_usage_cost.sql 之前的 main（小时汇总旧唯一键）
+#   preimg = 20261023150000_custom_images.sql 之前的 main（严格解析套餐配额）
+#   new    = 当前工作区
 #
-# 从 git 构建四个版本的 server 与 gateway：
-#   old    = 加入 20261021120000_llm_usage.sql 的合并之前的 main（模型网关与 LLM 用量迁移之前）
-#   mid    = 加入 20261022090000_llm_usage_cost.sql 的合并之前的 main（小时汇总的旧唯一键，用于滚动升级窗口）
-#   preimg = 加入 20261023150000_custom_images.sql 的合并之前的 main（以严格模式解析套餐配额，待确认第 94 项）
-#   new    = 当前检出（含未提交的改动）
-# 启动一个临时 PostgreSQL 容器（随机端口、标签 opengent.test=mgup），然后运行
-# server/test/mgupgrade 中的 TestModelGatewayUpgradeRollback：旧版本准备数据 → 升级（滚动窗口）→ 开关关闭时 /m/ 404、/p/ 正常 →
-# 打开模型网关并经 /m/ 调用假上游、核对账本与小时汇总 → mid 版本写小时汇总失败 → 回滚 A（关闭开关）→ 回滚 B（goose down-to mid、
-# 运行 mid；down-to old、运行 old）→ 再次升级；以及 TestPlanQuotasRollingUpgrade：preimg 在新版本迁移后的数据库上读取套餐配额、
-# 新建项目，新版本的生效配额不变，down / up 与回退到 preimg。二进制直接在本机运行，只监听 127.0.0.1 的随机端口，不使用 Compose。
-#
-# 用法：scripts/verify-model-gateway-upgrade.sh
-# 可选：
-#   MGUP_BASE=origin/main       查找 old / mid 的主线（first-parent）
-#   MGUP_OLD_REF / MGUP_MID_REF / MGUP_PREIMG_REF 直接指定 old / mid / preimg 的提交
-#   MGUP_RUN='^TestPlanQuotasRollingUpgrade$'  只运行其中一个测试（go test -run，默认两个都运行）
-#   MGUP_PG_IMAGE=postgres:18-alpine
-#   MGUP_KEEP=1                 保留临时目录（各进程日志、CA、实例证书与测试输出），默认结束时删除
-# 结束时只删除本脚本创建的容器、git worktree 与临时目录。
+# 可选：MGUP_BASE（默认 origin/main）、MGUP_{OLD,MID,PREIMG}_REF、MGUP_RUN、MGUP_PG_IMAGE、MGUP_KEEP=1（保留临时目录）。
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BASE=${MGUP_BASE:-origin/main}
 MIGRATIONS=server/internal/store/migrations
 
-# 主线上第一个包含 $1（迁移文件）的提交的父提交：迁移经合并进入 main 时为该合并的第一个父提交。
+# 取首次引入迁移文件 $1 的主线提交的父提交。
 before_migration() {
 	local added merge
 	added=$(git -C "$ROOT" log --diff-filter=A --format=%H "$BASE" -- "$MIGRATIONS/$1" | tail -1)
@@ -97,7 +84,7 @@ for _ in $(seq 60); do
 done
 PORT=$(docker port "$PG" 5432/tcp | head -1 | sed 's/.*://')
 
-# 测试与它启动的进程不继承开发环境中的 OPENGENT_* 变量。
+# 剥离宿主环境中的 OPENGENT_*，避免污染测试进程。
 unset_args=()
 while IFS= read -r name; do unset_args+=(-u "$name"); done < <(env | sed -n 's/^\(OPENGENT_[A-Za-z0-9_]*\)=.*/\1/p')
 mkdir -p "$TMP/work"

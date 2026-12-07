@@ -31,7 +31,6 @@ SELECT count(*) FROM agent_instances WHERE target_id = $1 AND state <> 'purged'
 `
 
 // scope: platform 资源池机器上是各使用者租户的实例。
-// 平台作用域（资源池租户的机器上是各使用者租户的实例）：目标上尚未清除的实例数。改为构建机前检查。
 func (q *Queries) CountLiveInstancesOnTarget(ctx context.Context, targetID pgtype.Text) (int64, error) {
 	row := q.db.QueryRow(ctx, countLiveInstancesOnTarget, targetID)
 	var count int64
@@ -52,7 +51,6 @@ type CountRestartingInstancesByTargetRow struct {
 }
 
 // scope: platform 计划内重启按目标限制并发，跨租户。
-// 各目标上正在重启的实例数（M7-5：计划内重启按目标限制并发，避免同时重启大批实例）。跨租户，只在平台作用域中调用。
 func (q *Queries) CountRestartingInstancesByTarget(ctx context.Context, targetIds []string) ([]CountRestartingInstancesByTargetRow, error) {
 	rows, err := q.db.Query(ctx, countRestartingInstancesByTarget, targetIds)
 	if err != nil {
@@ -84,7 +82,6 @@ type CountTargetInstancesParams struct {
 	States   []string
 }
 
-// 沙箱目标上占用计算资源的实例数（并发限额，M2 U5）。
 func (q *Queries) CountTargetInstances(ctx context.Context, arg CountTargetInstancesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countTargetInstances, arg.TenantID, arg.TargetID, arg.States)
 	var count int64
@@ -104,7 +101,6 @@ type CountTargetInstancesOnOtherEntryParams struct {
 	PlatformEntry string
 }
 
-// 目标上仍使用另一个平台入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口；已归档与清除的实例没有沙箱）。
 func (q *Queries) CountTargetInstancesOnOtherEntry(ctx context.Context, arg CountTargetInstancesOnOtherEntryParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countTargetInstancesOnOtherEntry, arg.TenantID, arg.TargetID, arg.PlatformEntry)
 	var count int64
@@ -122,7 +118,6 @@ type CountTargetLiveInstancesParams struct {
 	TargetID pgtype.Text
 }
 
-// 目标上尚未清除的实例数（修改沙箱驱动、托管方式或寻址选项前检查）。
 func (q *Queries) CountTargetLiveInstances(ctx context.Context, arg CountTargetLiveInstancesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countTargetLiveInstances, arg.TenantID, arg.TargetID)
 	var count int64
@@ -155,7 +150,6 @@ type CountTargetPlatformEgressPendingParams struct {
 	TargetID string
 }
 
-// 目标上原生出站策略未能下发的实例数（M7-6，机器详情展示）。
 func (q *Queries) CountTargetPlatformEgressPending(ctx context.Context, arg CountTargetPlatformEgressPendingParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countTargetPlatformEgressPending, arg.TenantID, arg.TargetID)
 	var count int64
@@ -385,7 +379,6 @@ DELETE FROM target_nodes n
 WHERE n.tenant_id = $1 AND n.target_id = $2 AND n.id = $3
   AND NOT EXISTS (
       SELECT 1 FROM agent_instances i
-      -- 资源池节点上的实例属于使用者租户，按全局唯一的节点 ID 判断（调用方在平台作用域执行资源池的节点操作）。
       WHERE i.node_id = n.id AND i.state <> 'purged'
   )
 `
@@ -414,7 +407,6 @@ type DeleteTargetSandboxTemplatesParams struct {
 	TargetID string
 }
 
-// 沙箱目标切换驱动或平台地址后清理旧的模板记录。
 func (q *Queries) DeleteTargetSandboxTemplates(ctx context.Context, arg DeleteTargetSandboxTemplatesParams) error {
 	_, err := q.db.Exec(ctx, deleteTargetSandboxTemplates, arg.TenantID, arg.TargetID)
 	return err
@@ -431,7 +423,6 @@ type GetInstanceNodeParams struct {
 	InstanceID string
 }
 
-// 实例所在的节点（节点可能属于平台资源池，M6 R）。
 func (q *Queries) GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error) {
 	row := q.db.QueryRow(ctx, getInstanceNode, arg.TenantID, arg.InstanceID)
 	var i TargetNode
@@ -476,7 +467,6 @@ SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form
 `
 
 // scope: identity 节点隧道按节点证书中的节点 ID 定位。
-// 平台作用域内调用（隧道连接只知道节点 ID）。
 func (q *Queries) GetNodeByID(ctx context.Context, id string) (TargetNode, error) {
 	row := q.db.QueryRow(ctx, getNodeByID, id)
 	var i TargetNode
@@ -521,7 +511,7 @@ SELECT id, tenant_id, target_id, token_hash, expires_at, used_at, node_id, creat
 `
 
 // scope: credential 以注册令牌的摘要定位。
-// 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
+// FOR UPDATE 防止同一令牌被并发使用两次。
 func (q *Queries) GetRegistrationTokenByHash(ctx context.Context, tokenHash string) (RegistrationToken, error) {
 	row := q.db.QueryRow(ctx, getRegistrationTokenByHash, tokenHash)
 	var i RegistrationToken
@@ -771,7 +761,6 @@ type GetTargetTypeParams struct {
 	ID       string
 }
 
-// 实例所在目标的类型；目标可能属于平台资源池（M6 R）。
 func (q *Queries) GetTargetType(ctx context.Context, arg GetTargetTypeParams) (string, error) {
 	row := q.db.QueryRow(ctx, getTargetType, arg.TenantID, arg.ID)
 	var type_ string
@@ -859,7 +848,6 @@ type InstanceOnPoolParams struct {
 	InstanceID string
 }
 
-// 实例是否放置在平台资源池的机器上（M6 R）：资源池实例的模型凭据只允许代换。
 func (q *Queries) InstanceOnPool(ctx context.Context, arg InstanceOnPoolParams) (bool, error) {
 	row := q.db.QueryRow(ctx, instanceOnPool, arg.TenantID, arg.InstanceID)
 	var column_1 bool
@@ -887,7 +875,6 @@ type InstancePoolGrantRevokedParams struct {
 	InstanceID string
 }
 
-// 已放置在平台资源池机器上的实例，当前租户（直接或经套餐）是否已失去该机器的分配（M6 R：撤销分配后休眠的实例不能再唤醒到原机器）。
 func (q *Queries) InstancePoolGrantRevoked(ctx context.Context, arg InstancePoolGrantRevokedParams) (bool, error) {
 	row := q.db.QueryRow(ctx, instancePoolGrantRevoked, arg.TenantID, arg.InstanceID)
 	var column_1 bool
@@ -904,8 +891,7 @@ type IsNodeDrainingParams struct {
 	ID       string
 }
 
-// 启动、唤醒、重试已放置实例前读取。FOR SHARE 与排空事务的 UPDATE 串行化，
-// 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。实例可能放在平台资源池的节点上（M6 R）。
+// FOR SHARE 与排空事务的 UPDATE 串行化，避免排空提交前读到旧值、而排空又已跳过休眠中的实例。
 func (q *Queries) IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) (bool, error) {
 	row := q.db.QueryRow(ctx, isNodeDraining, arg.TenantID, arg.ID)
 	var draining bool
@@ -921,7 +907,6 @@ WHERE t.tenant_id = app_pool_tenant() AND $1::text <> app_pool_tenant()
 ORDER BY t.created_at, t.id
 `
 
-// 分配给租户（直接或经套餐）的平台资源池目标，租户管理员在机器列表中只读查看（M6 R）。
 func (q *Queries) ListGrantedPoolTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error) {
 	rows, err := q.db.Query(ctx, listGrantedPoolTargets, tenantID)
 	if err != nil {
@@ -977,7 +962,6 @@ type ListK8sAPITargetsRow struct {
 }
 
 // scope: platform 控制面定期校验模式 B 集群凭据并运行调和。
-// 模式 B 的集群（平台作用域）：控制面定期重新校验凭据，为凭据健康的集群运行调和与组件部署。
 func (q *Queries) ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow, error) {
 	rows, err := q.db.Query(ctx, listK8sAPITargets)
 	if err != nil {
@@ -1017,7 +1001,6 @@ type ListNodeSettingsNodesRow struct {
 }
 
 // scope: platform 节点设置同步任务扫描在线节点。
-// 需要下发节点设置（镜像回收阈值，第 78 项）的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 func (q *Queries) ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error) {
 	rows, err := q.db.Query(ctx, listNodeSettingsNodes, cutoff)
 	if err != nil {
@@ -1028,67 +1011,6 @@ func (q *Queries) ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Times
 	for rows.Next() {
 		var i ListNodeSettingsNodesRow
 		if err := rows.Scan(&i.ID, &i.TenantID, &i.NodeSettingsHash); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listNodesForTargets = `-- name: ListNodesForTargets :many
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at FROM target_nodes WHERE tenant_id = $1 AND target_id = ANY($2::text[])
-`
-
-type ListNodesForTargetsParams struct {
-	TenantID  string
-	TargetIds []string
-}
-
-func (q *Queries) ListNodesForTargets(ctx context.Context, arg ListNodesForTargetsParams) ([]TargetNode, error) {
-	rows, err := q.db.Query(ctx, listNodesForTargets, arg.TenantID, arg.TargetIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []TargetNode{}
-	for rows.Next() {
-		var i TargetNode
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.TargetID,
-			&i.Hostname,
-			&i.AgentVersion,
-			&i.Os,
-			&i.Arch,
-			&i.Kernel,
-			&i.FormFactor,
-			&i.Kvm,
-			&i.SandboxRuntimes,
-			&i.CgroupVersion,
-			&i.Capacity,
-			&i.Used,
-			&i.RunningInstances,
-			&i.Cordoned,
-			&i.Draining,
-			&i.LastHeartbeatAt,
-			&i.ConnectedAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.EgressPolicyHash,
-			&i.FirewallHealthy,
-			&i.FirewallIncidentID,
-			&i.FirewallSequence,
-			&i.FirewallStatus,
-			&i.Cluster,
-			&i.NodeSettingsHash,
-			&i.External,
-			&i.DurableStopAck,
-			&i.DurableStopAckConnectedAt,
-		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1123,7 +1045,6 @@ type ListPoolGrantsRow struct {
 }
 
 // scope: platform 超级管理员管理平台资源池目标的租户与套餐分配。
-// 平台作用域：资源池分配，可按目标筛选。
 func (q *Queries) ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]ListPoolGrantsRow, error) {
 	rows, err := q.db.Query(ctx, listPoolGrants, targetID)
 	if err != nil {
@@ -1180,8 +1101,6 @@ type ListPrunedSandboxTemplatesRow struct {
 }
 
 // scope: platform 模板清扫任务扫描已回收构建遗留的沙箱模板。
-// 自定义镜像的构建被回收后仍留在沙箱目标上的模板（M7-8，plan-custom-images 5.3）：镜像引用只属于已回收（pruned）的构建。
-// 上一次删除失败（error 以 cleanup: 开头）的记录在 retry_before 之后才再次尝试。跨租户，只在平台作用域中调用。
 func (q *Queries) ListPrunedSandboxTemplates(ctx context.Context, arg ListPrunedSandboxTemplatesParams) ([]ListPrunedSandboxTemplatesRow, error) {
 	rows, err := q.db.Query(ctx, listPrunedSandboxTemplates, arg.RetryBefore, arg.MaxRows)
 	if err != nil {
@@ -1229,7 +1148,6 @@ type ListRenewableSandboxInstancesRow struct {
 }
 
 // scope: platform 沙箱租约续期任务跨租户扫描运行中的沙箱实例。
-// 需要续期的实例（M2 U7）：运行中、位于指定驱动的沙箱目标上。跨租户，只在平台作用域中调用。
 func (q *Queries) ListRenewableSandboxInstances(ctx context.Context, arg ListRenewableSandboxInstancesParams) ([]ListRenewableSandboxInstancesRow, error) {
 	rows, err := q.db.Query(ctx, listRenewableSandboxInstances, arg.States, arg.Drivers)
 	if err != nil {
@@ -1329,8 +1247,7 @@ type ListSchedulableSandboxTargetsRow struct {
 	Running        int64
 }
 
-// 调度候选中的沙箱目标：并发限额与当前已取得容量的实例数（排除自身及仍在启动前 schedule 阶段等待容量的操作，避免并发等待互相占位），
-// 凭据健康的才可调度（M2 U5）；驱动、托管方式、选项与最近一次校验结果用于计算单实例资源上限（M7-1）；设置用于自定义镜像与资源配比过滤（D-083）。
+// 统计已占并发时排除自身及仍在 schedule 阶段等待容量的操作，避免并发等待互相占位。
 func (q *Queries) ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error) {
 	rows, err := q.db.Query(ctx, listSchedulableSandboxTargets,
 		arg.ExcludeInstanceID,
@@ -1375,8 +1292,6 @@ ORDER BY i.session_deadline NULLS LAST, i.id
 `
 
 // scope: platform 会话上限巡检任务跨租户扫描运行中的限时沙箱实例。
-// 会话有硬上限的驱动（M7-5，E2B / Vercel）的沙箱目标上运行中的实例：周期任务读取会话上限并在上限前计划内重启。跨租户，
-// 只在平台作用域中调用；判定与写入在各租户作用域内。
 func (q *Queries) ListSessionCappedInstances(ctx context.Context, drivers []string) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listSessionCappedInstances, drivers)
 	if err != nil {
@@ -1628,7 +1543,6 @@ type ListVisibleTargetsParams struct {
 }
 
 // 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
-// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目；再加上分配给该租户（或其套餐）的平台资源池机器（M6 R）。
 func (q *Queries) ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error) {
 	rows, err := q.db.Query(ctx, listVisibleTargets,
 		arg.TargetID,
@@ -1747,7 +1661,6 @@ type MarkSandboxTemplateCleanupFailedParams struct {
 	Name     string
 }
 
-// 删除平台上的模板失败或模板仍被使用（M7-8）：记录原因（机器详情显示），之后按 retry_before 重试。
 func (q *Queries) MarkSandboxTemplateCleanupFailed(ctx context.Context, arg MarkSandboxTemplateCleanupFailedParams) error {
 	_, err := q.db.Exec(ctx, markSandboxTemplateCleanupFailed,
 		arg.Error,
@@ -1772,8 +1685,7 @@ type RecordInstanceSessionDeadlineParams struct {
 	StateChangedAt pgtype.Timestamptz
 }
 
-// 记录运行中实例当前会话的上限（M7-5；没有运行中的会话或驱动不报告时为 NULL）。只写入读取时仍是同一次运行的实例
-// （state_changed_at 未变）：期间重启或休眠过的实例由下一轮重新读取。
+// 仅当仍处于读取时的同一次运行（state_changed_at 未变）才写入，避免覆盖重启后的新会话。
 func (q *Queries) RecordInstanceSessionDeadline(ctx context.Context, arg RecordInstanceSessionDeadlineParams) error {
 	_, err := q.db.Exec(ctx, recordInstanceSessionDeadline,
 		arg.Deadline,
@@ -1911,7 +1823,6 @@ type SetTargetBuildRoleParams struct {
 	ID           string
 }
 
-// 构建机角色（自定义镜像 CI3，只由超级管理员设置）：role = builder 的目标不运行实例；build_enabled 让租户机器兼作构建机。
 func (q *Queries) SetTargetBuildRole(ctx context.Context, arg SetTargetBuildRoleParams) (ExecutionTarget, error) {
 	row := q.db.QueryRow(ctx, setTargetBuildRole,
 		arg.Role,
@@ -2100,7 +2011,6 @@ type SetTargetSandboxEgressModeParams struct {
 	EgressMode string
 }
 
-// 修改沙箱目标的出站方式（M7-6）：运行中实例的原生策略由同步任务在 60 秒内下发或收回。
 func (q *Queries) SetTargetSandboxEgressMode(ctx context.Context, arg SetTargetSandboxEgressModeParams) (TargetSandboxConfig, error) {
 	row := q.db.QueryRow(ctx, setTargetSandboxEgressMode, arg.TenantID, arg.TargetID, arg.EgressMode)
 	var i TargetSandboxConfig
@@ -2144,7 +2054,6 @@ type SetTargetSandboxPlatformEntryParams struct {
 	PlatformEntry string
 }
 
-// 修改沙箱目标的平台入口（D-080）：只影响之后新建的沙箱。
 func (q *Queries) SetTargetSandboxPlatformEntry(ctx context.Context, arg SetTargetSandboxPlatformEntryParams) (TargetSandboxConfig, error) {
 	row := q.db.QueryRow(ctx, setTargetSandboxPlatformEntry, arg.TenantID, arg.TargetID, arg.PlatformEntry)
 	var i TargetSandboxConfig
@@ -2188,7 +2097,6 @@ type SetTargetSandboxPlatformEntryMigrationParams struct {
 	PlatformEntryMigration string
 }
 
-// 修改平台入口后已有实例的处理（确认事项 54）：keep_until_rebuild / rebuild_on_next_wake。
 func (q *Queries) SetTargetSandboxPlatformEntryMigration(ctx context.Context, arg SetTargetSandboxPlatformEntryMigrationParams) (TargetSandboxConfig, error) {
 	row := q.db.QueryRow(ctx, setTargetSandboxPlatformEntryMigration, arg.TenantID, arg.TargetID, arg.PlatformEntryMigration)
 	var i TargetSandboxConfig
@@ -2239,7 +2147,6 @@ const tenantAllowsSaaSSandbox = `-- name: TenantAllowsSaaSSandbox :one
 SELECT p.allow_saas_sandbox FROM tenants t JOIN plans p ON p.id = t.plan_id WHERE t.id = $1
 `
 
-// 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。
 func (q *Queries) TenantAllowsSaaSSandbox(ctx context.Context, id string) (bool, error) {
 	row := q.db.QueryRow(ctx, tenantAllowsSaaSSandbox, id)
 	var allow_saas_sandbox bool
@@ -2311,7 +2218,6 @@ type UpdateNodeInfoParams struct {
 }
 
 // scope: identity 节点隧道按节点证书中的节点 ID 定位。
-// 节点在连接期间重新上报的能力（与 UpdateNodeOnConnect 相同的列，不改连接时间与防火墙状态）。
 // 仅当携带的 session_connected_at 匹配当前在线连接的 connected_at 时才更新 durable_stop_ack，
 // 防止旧连接迟到的 NodeInfo 覆写新连接（例如 N-1 旧节点重连）已清除的能力位（D-126）。
 func (q *Queries) UpdateNodeInfo(ctx context.Context, arg UpdateNodeInfoParams) (int64, error) {
@@ -2465,7 +2371,6 @@ type UpdateTargetSandboxConfigParams struct {
 	EgressMode     string
 }
 
-// 修改沙箱目标配置（驱动、托管方式、API 地址、流量地址、出站网络限制、地域、数据处理方、并发限额、选项、设置与出站方式）。
 func (q *Queries) UpdateTargetSandboxConfig(ctx context.Context, arg UpdateTargetSandboxConfigParams) (TargetSandboxConfig, error) {
 	row := q.db.QueryRow(ctx, updateTargetSandboxConfig,
 		arg.TenantID,
@@ -2531,7 +2436,6 @@ type UpsertSandboxTemplateParams struct {
 	Error    string
 }
 
-// 记录目标上模板的构建状态（M2 U7）。
 func (q *Queries) UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error {
 	_, err := q.db.Exec(ctx, upsertSandboxTemplate,
 		arg.TargetID,

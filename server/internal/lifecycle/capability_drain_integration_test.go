@@ -2998,7 +2998,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		if _, err := tx.Exec(ctx, `UPDATE target_nodes SET firewall_healthy = true, firewall_status = 'healthy', durable_stop_ack = false WHERE id = $1`, nodID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running', pinned = false, node_id = $3, last_active_at = now() - interval '2 hours' WHERE tenant_id = $1 AND id = $2`, tntID, instID, nodID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running', pinned = false, node_id = $3, last_active_at = now() - interval '2 hours', state_changed_at = now() - interval '2 hours' WHERE tenant_id = $1 AND id = $2`, tntID, instID, nodID); err != nil {
 			return err
 		}
 		instRow, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tntID, ID: instID})

@@ -7,12 +7,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
-	"github.com/opengent7/opengent/server/internal/service"
 )
-
-type EventService interface {
-	Open(ctx context.Context, scope, lastEventID string) (*service.EventStream, error)
-}
 
 const heartbeatInterval = 15 * time.Second
 
@@ -54,10 +49,9 @@ func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObjec
 			}
 		}
 	}()
-	noCache, noBuffer := "no-cache", "no"
 	return gen.StreamEvents200TexteventStreamResponse{
 		Body:    pr,
-		Headers: gen.StreamEvents200ResponseHeaders{CacheControl: &noCache, XAccelBuffering: &noBuffer},
+		Headers: gen.StreamEvents200ResponseHeaders{CacheControl: ptr("no-cache"), XAccelBuffering: ptr("no")},
 	}, nil
 }
 

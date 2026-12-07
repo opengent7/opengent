@@ -25,18 +25,13 @@ func (a *API) UpdateMe(ctx context.Context, req gen.UpdateMeRequestObject) (gen.
 	if err != nil {
 		return nil, err
 	}
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	in := service.MeUpdate{Name: req.Body.Name, Timezone: req.Body.Timezone}
-	if req.Body.Locale != nil {
-		l := string(*req.Body.Locale)
-		in.Locale = &l
-	}
-	if p := req.Body.Preferences; p != nil {
-		in.Preferences = &domain.Preferences{Theme: string(deref(p.Theme)), ColorTheme: string(deref(p.ColorTheme))}
-	}
-	me, err := a.Me.Update(ctx, id, in)
+	me, err := requireBody(req.Body, func(b *gen.UpdateMeRequest) (*service.Me, error) {
+		in := service.MeUpdate{Name: b.Name, Timezone: b.Timezone, Locale: strPtr(b.Locale)}
+		if p := b.Preferences; p != nil {
+			in.Preferences = &domain.Preferences{Theme: enumStr(p.Theme), ColorTheme: enumStr(p.ColorTheme)}
+		}
+		return a.Me.Update(ctx, id, in)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -49,29 +44,21 @@ func meDTO(me *service.Me) gen.Me {
 		User: gen.User{
 			Id: u.ID, Email: u.Email, Name: u.Name,
 			IsSuperAdmin: u.IsSuperAdmin, MustChangePassword: u.MustChangePassword,
-			Locale: optString(u.Locale), Timezone: optString(u.Timezone), PreferencesUpdatedAt: u.PreferencesUpdatedAt,
+			Locale: optStr(u.Locale), Timezone: optStr(u.Timezone), PreferencesUpdatedAt: u.PreferencesUpdatedAt,
 		},
-		LastTenantId: optString(u.LastTenantID),
-		Tenants:      make([]gen.TenantMembership, 0, len(me.Tenants)),
+		LastTenantId: optStr(u.LastTenantID),
+		Tenants: mapSlice(me.Tenants, func(t service.TenantMembership) gen.TenantMembership {
+			return gen.TenantMembership{
+				Id: t.TenantID, Slug: t.TenantSlug, Name: t.TenantName,
+				Role: gen.TenantMembershipRole(t.Role), Status: gen.TenantMembershipStatus(t.TenantStatus),
+				ManagesProjects: &t.ManagesProjects,
+			}
+		}),
 	}
 	if prefs := u.Preferences; prefs != nil {
-		dto := gen.UserPreferences{}
-		if prefs.Theme != "" {
-			th := gen.UserPreferencesTheme(prefs.Theme)
-			dto.Theme = &th
+		resp.User.Preferences = &gen.UserPreferences{
+			Theme: optEnum[gen.UserPreferencesTheme](prefs.Theme), ColorTheme: optEnum[gen.UserPreferencesColorTheme](prefs.ColorTheme),
 		}
-		if prefs.ColorTheme != "" {
-			ct := gen.UserPreferencesColorTheme(prefs.ColorTheme)
-			dto.ColorTheme = &ct
-		}
-		resp.User.Preferences = &dto
-	}
-	for _, t := range me.Tenants {
-		resp.Tenants = append(resp.Tenants, gen.TenantMembership{
-			Id: t.TenantID, Slug: t.TenantSlug, Name: t.TenantName,
-			Role: gen.TenantMembershipRole(t.Role), Status: gen.TenantMembershipStatus(t.TenantStatus),
-			ManagesProjects: &t.ManagesProjects,
-		})
 	}
 	return resp
 }
@@ -81,10 +68,9 @@ func (a *API) ChangeMyPassword(ctx context.Context, req gen.ChangeMyPasswordRequ
 	if err != nil {
 		return nil, err
 	}
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	if err := a.Auth.ChangePassword(ctx, id, req.Body.CurrentPassword, req.Body.NewPassword); err != nil {
+	if err := requireBodyErr(req.Body, func(b *gen.ChangePasswordRequest) error {
+		return a.Auth.ChangePassword(ctx, id, b.CurrentPassword, b.NewPassword)
+	}); err != nil {
 		return nil, err
 	}
 	return gen.ChangeMyPassword204Response{}, nil
@@ -99,14 +85,14 @@ func (a *API) ListMySessions(ctx context.Context, _ gen.ListMySessionsRequestObj
 	if err != nil {
 		return nil, err
 	}
-	items := make([]gen.Session, 0, len(sessions))
-	for _, s := range sessions {
-		items = append(items, gen.Session{
-			Id: s.ID, Device: s.Device, Ip: s.IP, UserAgent: s.UserAgent,
-			CreatedAt: s.CreatedAt, LastUsedAt: s.LastUsedAt, ExpiresAt: s.ExpiresAt, Current: s.Current,
-		})
-	}
-	return gen.ListMySessions200JSONResponse{Items: items}, nil
+	return gen.ListMySessions200JSONResponse{
+		Items: mapSlice(sessions, func(s service.Session) gen.Session {
+			return gen.Session{
+				Id: s.ID, Device: s.Device, Ip: s.IP, UserAgent: s.UserAgent,
+				CreatedAt: s.CreatedAt, LastUsedAt: s.LastUsedAt, ExpiresAt: s.ExpiresAt, Current: s.Current,
+			}
+		}),
+	}, nil
 }
 
 func (a *API) RevokeMySession(ctx context.Context, req gen.RevokeMySessionRequestObject) (gen.RevokeMySessionResponseObject, error) {
@@ -121,15 +107,10 @@ func (a *API) RevokeMySession(ctx context.Context, req gen.RevokeMySessionReques
 }
 
 func apiTokenDTO(t service.APITokenView) gen.ApiToken {
-	scopes := make([]gen.ApiTokenScopes, 0, len(t.Scopes))
-	for _, s := range t.Scopes {
-		scopes = append(scopes, gen.ApiTokenScopes(s))
-	}
-	out := gen.ApiToken{
-		Id: t.ID, Name: t.Name, Prefix: t.Prefix, Last4: t.Last4, Scopes: scopes,
+	return gen.ApiToken{
+		Id: t.ID, Name: t.Name, Prefix: t.Prefix, Last4: t.Last4, Scopes: typed[gen.ApiTokenScopes](t.Scopes),
 		ExpiresAt: t.ExpiresAt, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt,
 	}
-	return out
 }
 
 func (a *API) ListMyAPITokens(ctx context.Context, _ gen.ListMyAPITokensRequestObject) (gen.ListMyAPITokensResponseObject, error) {
@@ -141,11 +122,7 @@ func (a *API) ListMyAPITokens(ctx context.Context, _ gen.ListMyAPITokensRequestO
 	if err != nil {
 		return nil, err
 	}
-	items := make([]gen.ApiToken, 0, len(tokens))
-	for _, t := range tokens {
-		items = append(items, apiTokenDTO(t))
-	}
-	return gen.ListMyAPITokens200JSONResponse{Items: items}, nil
+	return gen.ListMyAPITokens200JSONResponse{Items: mapSlice(tokens, apiTokenDTO)}, nil
 }
 
 func (a *API) CreateMyAPIToken(ctx context.Context, req gen.CreateMyAPITokenRequestObject) (gen.CreateMyAPITokenResponseObject, error) {
@@ -156,12 +133,8 @@ func (a *API) CreateMyAPIToken(ctx context.Context, req gen.CreateMyAPITokenRequ
 	if err != nil {
 		return nil, err
 	}
-	scopes := make([]string, 0, len(req.Body.Scopes))
-	for _, s := range req.Body.Scopes {
-		scopes = append(scopes, string(s))
-	}
 	rec, token, err := a.Auth.CreateAPIToken(ctx, id, service.CreateAPITokenInput{
-		Name: req.Body.Name, Scopes: scopes, ExpiresInDays: req.Body.ExpiresInDays,
+		Name: req.Body.Name, Scopes: strs(req.Body.Scopes), ExpiresInDays: req.Body.ExpiresInDays,
 	})
 	if err != nil {
 		return nil, err
@@ -170,14 +143,9 @@ func (a *API) CreateMyAPIToken(ctx context.Context, req gen.CreateMyAPITokenRequ
 }
 
 func createdAPIToken(rec service.APITokenView, token string) gen.CreatedApiToken {
-	dto := apiTokenDTO(rec)
-	created := make([]gen.CreatedApiTokenScopes, 0, len(dto.Scopes))
-	for _, s := range dto.Scopes {
-		created = append(created, gen.CreatedApiTokenScopes(s))
-	}
 	return gen.CreatedApiToken{
-		Id: dto.Id, Name: dto.Name, Prefix: dto.Prefix, Last4: dto.Last4, Scopes: created,
-		ExpiresAt: dto.ExpiresAt, CreatedAt: dto.CreatedAt, LastUsedAt: dto.LastUsedAt, Token: token,
+		Id: rec.ID, Name: rec.Name, Prefix: rec.Prefix, Last4: rec.Last4, Scopes: typed[gen.CreatedApiTokenScopes](rec.Scopes),
+		ExpiresAt: rec.ExpiresAt, CreatedAt: rec.CreatedAt, LastUsedAt: rec.LastUsedAt, Token: token,
 	}
 }
 

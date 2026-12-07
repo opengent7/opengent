@@ -75,4 +75,32 @@ func TestSniffSingleNewlineEvents(t *testing.T) {
 	}
 }
 
+func TestSniffCaseInsensitiveEventStreamContentType(t *testing.T) {
+	for _, ct := range []string{
+		"TEXT/EVENT-STREAM",
+		"Text/Event-Stream; charset=UTF-8",
+		" text/event-stream ; charset=utf-8",
+	} {
+		t.Run(ct, func(t *testing.T) {
+			s := NewSniffer(wire.Responses, ct)
+			write(s, []byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"usage\":{\"input_tokens\":11,\"output_tokens\":4}}}\n\n"))
+			if !s.Whole() || !s.Settled() {
+				t.Fatalf("expected SSE detection for %q: whole=%v settled=%v", ct, s.Whole(), s.Settled())
+			}
+			got := s.Usage()
+			if got != (Usage{Input: 11, Output: 4, ResponseID: "resp_1"}) {
+				t.Fatalf("ct=%q usage=%+v", ct, got)
+			}
+		})
+	}
+	nonSSE := NewSniffer(wire.Responses, "text/event-stream-custom")
+	write(nonSSE, []byte(`{"id":"r2","usage":{"input_tokens":5,"output_tokens":2}}`))
+	if nonSSE.sse {
+		t.Fatal("non-standard media type must not be misclassified as SSE")
+	}
+	if got := nonSSE.Usage(); got != (Usage{Input: 5, Output: 2, ResponseID: "r2"}) {
+		t.Fatalf("non-SSE usage=%+v", got)
+	}
+}
+
 func write(s *Sniffer, b []byte) { _, _ = s.Write(b) }

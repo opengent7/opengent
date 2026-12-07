@@ -144,10 +144,7 @@ func (s *ModelGatewayService) GetOperation(ctx context.Context, id string) (Gate
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		var err error
 		op, err = q.GetModelGatewayOperation(ctx, sqlc.GetModelGatewayOperationParams{TenantID: tenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model gateway operation")
-		}
-		return err
+		return notFoundOr(err, "model gateway operation")
 	})
 	if err != nil {
 		return GatewayOperationView{}, err
@@ -160,25 +157,24 @@ func (s *ModelGatewayService) ListProviderOperations(ctx context.Context, provid
 	if err != nil {
 		return nil, err
 	}
-	out := &Page[GatewayOperationView]{}
+	var out Page[GatewayOperationView]
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		if _, err := loadGatewayProvider(ctx, q, tenantID, providerID, false); err != nil {
 			return err
 		}
 		rows, err := q.ListModelGatewayProviderOperations(ctx, sqlc.ListModelGatewayProviderOperationsParams{
-			TenantID: tenantID, ProviderID: providerID, CursorAt: at, CursorID: after.String, RowLimit: int32(size + 1), //nolint:gosec // bounded by pagination.MaxPageSize
+			TenantID: tenantID, ProviderID: providerID, CursorAt: at, CursorID: after.String, RowLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ModelGatewayOperation) (time.Time, string) { return r.CreatedAt.Time, r.ID })
-		out.Items = make([]GatewayOperationView, 0, len(rows))
-		for _, r := range rows {
-			out.Items = append(out.Items, newGatewayOperationView(r))
-		}
+		out = buildPage(rows, size,
+			func(r sqlc.ModelGatewayOperation) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			newGatewayOperationView,
+		)
 		return nil
 	})
-	return out, err
+	return &out, err
 }
 
 // 中断后仍为 running 的操作绝不重放轮换，仅按托管对象现状收口终态。

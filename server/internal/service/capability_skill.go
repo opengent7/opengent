@@ -7,11 +7,8 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -37,34 +34,15 @@ func skillViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string
 }
 
 func (s *CapabilityService) ListSkills(ctx context.Context, projectID string) ([]SkillView, error) {
-	var out []SkillView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		if projectID != "" {
-			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
-				return err
-			}
-		}
-		rows, err := q.ListSkills(ctx, a.tenantID)
-		if err != nil {
-			return err
-		}
-		projectModes, err := loadMemberProjectModes(ctx, q, a, projectID)
-		if err != nil {
-			return err
-		}
-		var keep []sqlc.Skill
-		for _, r := range rows {
-			if a.capabilityVisible(skillEntry(r), r.ID, projectID, projectModes) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID) {
-				keep = append(keep, r)
-			}
-		}
-		out, err = skillViews(ctx, q, a.tenantID, projectID, keep)
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list skills: %w", err)
-	}
-	return out, nil
+	return listCapabilities(ctx, s, projectID, "list skills",
+		func(q *sqlc.Queries, tid string) ([]sqlc.Skill, error) { return q.ListSkills(ctx, tid) },
+		func(a capAccess, r sqlc.Skill, pm capProjectModes) bool {
+			return a.capabilityVisible(skillEntry(r), r.ID, projectID, pm) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID)
+		},
+		func(q *sqlc.Queries, tid string, rows []sqlc.Skill) ([]SkillView, error) {
+			return skillViews(ctx, q, tid, projectID, rows)
+		},
+	)
 }
 
 type SkillInput struct {
@@ -92,11 +70,8 @@ func (s *CapabilityService) CreateSkill(ctx context.Context, in SkillInput) (Ski
 			ID: ids.New(ids.Skill), TenantID: a.tenantID, Scope: in.Scope, ProjectID: in.ProjectID, Name: in.Name,
 			Description: deref(in.Description), ApplicableAgents: agents, CreatedBy: text(a.p.UserID),
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "a skill with this name already exists").WithDetails(map[string]any{"field": "name"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "a skill with this name already exists", "name")
 		}
 		if err := setOwnMode(ctx, q, a.tenantID, domain.CapabilitySkill, r.ID, r.ProjectID, mode); err != nil {
 			return err
@@ -129,37 +104,12 @@ func normalizeAgents(in *[]string) ([]string, error) {
 }
 
 func loadSkill(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manage bool) (sqlc.Skill, error) {
-	var r sqlc.Skill
-	var err error
-	if manage {
-		r, err = q.GetSkillForUpdate(ctx, sqlc.GetSkillForUpdateParams{TenantID: a.tenantID, ID: id})
-	} else {
-		r, err = q.GetSkill(ctx, sqlc.GetSkillParams{TenantID: a.tenantID, ID: id})
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return r, errs.NotFound("skill")
-	}
-	if err != nil {
-		return r, err
-	}
-	if !a.visible(r.Scope, r.ProjectID, r.Status) {
-		return r, errs.NotFound("skill")
-	}
-	var denied error
-	if manage {
-		if denied = a.canManage(r.Scope, r.ProjectID); denied == nil {
-			return r, nil
+	return loadScopedCapability(ctx, q, a, "skill", manage, func() (sqlc.Skill, error) {
+		if manage {
+			return q.GetSkillForUpdate(ctx, sqlc.GetSkillForUpdateParams{TenantID: a.tenantID, ID: id})
 		}
-	}
-	// 不可见条目返回 404 而非 403，防存在性泄露。
-	projectModes, err := loadMemberProjectModes(ctx, q, a, "")
-	if err != nil {
-		return r, err
-	}
-	if !a.capabilityVisible(skillEntry(r), r.ID, "", projectModes) {
-		return r, errs.NotFound("skill")
-	}
-	return r, denied
+		return q.GetSkill(ctx, sqlc.GetSkillParams{TenantID: a.tenantID, ID: id})
+	}, func(r sqlc.Skill) (domain.CapabilityEntry, string) { return skillEntry(r), r.ID })
 }
 
 func (s *CapabilityService) GetSkill(ctx context.Context, id string) (SkillView, error) {
@@ -227,26 +177,16 @@ func (s *CapabilityService) UpdateSkill(ctx context.Context, id string, in Skill
 }
 
 func (s *CapabilityService) DeleteSkill(ctx context.Context, id string) error {
-	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
-		cur, err := loadSkill(ctx, q, a, id, true)
-		if err != nil {
+	return deleteCapability(ctx, s, id, domain.CapabilitySkill, "deleteSkill", "skill", "delete skill",
+		func(q *sqlc.Queries, a capAccess) (sqlc.Skill, error) { return loadSkill(ctx, q, a, id, true) },
+		func(q *sqlc.Queries, tid string) error {
+			_, err := q.DeleteSkill(ctx, sqlc.DeleteSkillParams{TenantID: tid, ID: id})
 			return err
-		}
-		if err := q.DeleteCapabilityReferences(ctx, sqlc.DeleteCapabilityReferencesParams{TenantID: a.tenantID, CapabilityType: domain.CapabilitySkill, CapabilityID: id}); err != nil {
-			return err
-		}
-		if _, err := q.DeleteSkill(ctx, sqlc.DeleteSkillParams{TenantID: a.tenantID, ID: id}); err != nil {
-			return err
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "deleteSkill", ResourceType: "skill", ResourceID: id,
-			Params: map[string]any{"scope": cur.Scope, "project_id": cur.ProjectID, "name": cur.Name},
-		})
-	})
-	if err != nil {
-		return fmt.Errorf("delete skill: %w", err)
-	}
-	return nil
+		},
+		func(cur sqlc.Skill) map[string]any {
+			return map[string]any{"scope": cur.Scope, "project_id": cur.ProjectID, "name": cur.Name}
+		},
+	)
 }
 
 func (s *CapabilityService) ListSkillVersions(ctx context.Context, id string) ([]SkillVersionView, error) {
@@ -262,15 +202,7 @@ func (s *CapabilityService) ListSkillVersions(ctx context.Context, id string) ([
 	if err != nil {
 		return nil, fmt.Errorf("list skill versions: %w", err)
 	}
-	out := make([]SkillVersionView, 0, len(rows))
-	for _, r := range rows {
-		v, err := newSkillVersionView(r)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, nil
+	return mapRowsErr(rows, newSkillVersionView)
 }
 
 func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, in PackageInput) (SkillVersionView, error) {

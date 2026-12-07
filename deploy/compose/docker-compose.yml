@@ -1,8 +1,4 @@
-# OpenGent 单机部署（M1a 任务 E1）：PostgreSQL、Mailpit、控制面、Gateway、本地镜像仓库，以及可选的同机 Node Agent。
-# 用法见 docs/runtime/ops-deploy-compose.md：
-#   cp deploy/compose/.env.example deploy/compose/.env   # 填写密钥
-#   make dev                                              # 启动平台
-#   make node-up TOKEN_FILE=/安全路径/node.token ARGS='…'  # 把本机注册为 Docker 机器（可选）
+# OpenGent 单机 Compose 部署（说明见 docs/runtime/ops-deploy-compose.md）。
 name: opengent
 
 x-platform-env: &platform-env
@@ -13,7 +9,7 @@ x-platform-env: &platform-env
   OPENGENT_TUNNEL__CA_CERT_FILE: /var/lib/opengent/ca.pem
   OPENGENT_TUNNEL__CA_KEY_FILE: /var/lib/opengent/ca-key.pem
   OPENGENT_TUNNEL__SERVER_NAME: ${OPENGENT_TUNNEL_SERVER_NAME:-localhost}
-  # 对象存储（快照、桌面端更新源；控制面与 Gateway 共用）。endpoint 为空表示未启用。
+  # 对象存储（快照、桌面端更新源）；endpoint 为空表示未启用。
   OPENGENT_OBJECTSTORE__ENDPOINT: ${OPENGENT_OBJECTSTORE__ENDPOINT:-}
   OPENGENT_OBJECTSTORE__SECURE: ${OPENGENT_OBJECTSTORE__SECURE:-true}
   OPENGENT_OBJECTSTORE__REGION: ${OPENGENT_OBJECTSTORE__REGION:-us-east-1}
@@ -21,27 +17,21 @@ x-platform-env: &platform-env
   OPENGENT_OBJECTSTORE__ACCESS_KEY: ${OPENGENT_OBJECTSTORE__ACCESS_KEY:-}
   OPENGENT_OBJECTSTORE__SECRET_KEY: ${OPENGENT_OBJECTSTORE__SECRET_KEY:-}
   OPENGENT_OBJECTSTORE__ADDRESSING_STYLE: ${OPENGENT_OBJECTSTORE__ADDRESSING_STYLE:-auto}
-  # 模型网关（Gateway 代换端点上的 `/m/`，M6 L）：控制面与 Gateway 读取同一个开关，默认开启（D-095）；实例是否经网关由租户策略决定。
+  # 模型网关（`/m/`）：控制面与 Gateway 共用开关；实例是否经网关由租户策略决定。
   OPENGENT_MODEL_GATEWAY__ENABLED: ${OPENGENT_MODEL_GATEWAY__ENABLED:-true}
-  # 控制面把超过该时长仍未结束的模型网关尝目标记为 unknown（默认 1 小时，最短 5 分钟）。
   OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER: ${OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER:-1h}
-  # 外部后端实际费用的周期同步间隔（第 202 项）：0s（默认）不做周期同步，只能由租户管理员手动同步；1h–24h 时对开启了“记录后端实际费用”
-  # 的租户的 New API / Sub2API 外部连接按此间隔同步。
+  # 外部后端实际费用周期同步间隔（0s 为仅手动同步；1h–24h 定时同步）。
   OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL: ${OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL:-0s}
-  # 实例外调用方（模型 API Key，P1）的推理入口，例如 https://models.example.com（该主机需解析到 Gateway 的 HTTP 端口）；
-  # 为空时不提供，成员也不能签发模型 API Key。需要开启模型网关。
+  # 实例外模型 API Key 推理入口（需开启模型网关；为空则禁用）。
   OPENGENT_MODEL_GATEWAY__PUBLIC_URL: ${OPENGENT_MODEL_GATEWAY__PUBLIC_URL:-}
-  # 推理入口鉴权之前按客户端 IP 的限流（每分钟请求数与鉴权失败数，0 为不限）与前置反向代理（逗号分隔的 IP / CIDR）。
   OPENGENT_MODEL_GATEWAY__PUBLIC_IP_RATE_LIMIT: ${OPENGENT_MODEL_GATEWAY__PUBLIC_IP_RATE_LIMIT:-1200}
   OPENGENT_MODEL_GATEWAY__PUBLIC_AUTH_FAILURE_LIMIT: ${OPENGENT_MODEL_GATEWAY__PUBLIC_AUTH_FAILURE_LIMIT:-30}
   OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES: ${OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES:-}
-  # 插件 manifest 摘要不一致时：fail（默认）拒绝启动；disable_plugin 照常启动并对所有租户停用该插件（D-084 第 92 项）。
+  # 插件 manifest 摘要不一致时：fail（拒绝启动）或 disable_plugin（停用该插件）。
   OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH: ${OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH:-fail}
-  # 外部后端管理请求连续被拒后的暂停（第 172 项）：restart（默认）直到 Gateway 重启；cooldown 30 分钟后自动解除（后端的失败计数
-  # 不随之清零，解除后再被拒一两次仍会被 CLIProxyAPI 封禁 IP）。
+  # 外部后端管理请求连续被拒后解除暂停的方式：restart（需重启 Gateway）或 cooldown（30 分钟后解除）。
   OPENGENT_MODEL_GATEWAY__MANAGEMENT_LOCKOUT_RECOVERY: ${OPENGENT_MODEL_GATEWAY__MANAGEMENT_LOCKOUT_RECOVERY:-restart}
-  # 平台自带的 Sub2API（profile sub2api）在 Compose 网络中的地址：指向它的租户连接不能使用专属后端级别（dedicated）的管理，
-  # Admin API Key 不交给租户（产品决定 165）。逗号分隔；没有启用该 profile 时也无害（主机名 sub2api 只解析到自带的服务）。
+  # 平台自带 Sub2API 地址：指向它的租户连接禁止使用 dedicated 级管理，避免向租户暴露 Admin API Key。
   OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS: ${OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS:-http://sub2api:8080}
 
 services:
@@ -68,9 +58,7 @@ services:
       - "127.0.0.1:${OPENGENT_MAILPIT_PORT:-8025}:8025"
       - "127.0.0.1:${OPENGENT_SMTP_PORT:-1025}:1025"
 
-  # 可选的 S3 兼容对象存储（快照、桌面安装包；M2 S1，D-047）：docker compose --profile objectstore up。
-  # 默认用 PGSTY Silo（MinIO 社区分支，AGPL-3.0，作为独立服务运行，不修改）；平台只使用通用 S3 操作，
-  # 也可以不启用本服务，改用任意 S3 兼容服务（AWS S3、阿里云 OSS、腾讯云 COS、R2…），只需设置 OPENGENT_OBJECTSTORE__*。
+  # 可选 S3 兼容对象存储（PGSTY Silo，AGPL-3.0 独立运行；profile objectstore），也可改用任意外部 S3 服务。
   objectstore:
     profiles: [objectstore]
     image: pgsty/silo:RELEASE.2026-10-15T00-00-00Z@sha256:aaac6bce13eb99316b3c88bd20143fc3c38ab607585256a411a095c44ee57f62
@@ -83,8 +71,7 @@ services:
       - "127.0.0.1:${OPENGENT_OBJECTSTORE_CONSOLE_PORT:-9101}:9001"
     volumes:
       - objectstore:/data
-    # 固定地址：实例按预签名 URL 直接上传 / 下载快照，URL 的主机就是 OPENGENT_OBJECTSTORE__ENDPOINT，
-    # 需要在实例中也能访问（例如 K8s 集群直接访问 Compose 网络时设为 <网段>.12:9000）。
+    # 固定 IP 供可直连 Compose 网络的实例按预签名 URL 上传/下载快照。
     networks:
       default:
         ipv4_address: ${OPENGENT_COMPOSE_SUBNET_PREFIX:-172.30.42}.12
@@ -94,11 +81,7 @@ services:
       timeout: 3s
       retries: 20
 
-  # 可选的 Sub2API（模型网关的外部后端，plugin_key=sub2api；LGPL-3.0，作为独立服务运行、不修改）：
-  #   docker compose --profile sub2api up -d sub2api
-  # 数据放在平台 PostgreSQL 实例上的独立数据库 sub2api（专用角色 sub2api，由 sub2api-db-init 以平台库所有者身份幂等创建；Sub2API 的迁移
-  # 写死 public schema，不能放进平台库的 schema），平台库、RLS 与 opengent_app 不变。Gateway 以 http://sub2api:8080 访问。
-  # 部署条件与已知的上游错误正文日志见 docs/runtime/ops-deploy-compose.md"Sub2API（可选）"。
+  # 可选 Sub2API（LGPL-3.0 独立运行；profile sub2api）：使用独立数据库 sub2api（上游迁移写死 public schema，不改动平台库）。
   sub2api-db-init:
     profiles: [sub2api]
     image: postgres:18-alpine
@@ -110,13 +93,12 @@ services:
       PGUSER: ${OPENGENT_DB_USER:-opengent}
       PGPASSWORD: ${OPENGENT_DB_PASSWORD:-}
       PGDATABASE: ${OPENGENT_DB_NAME:-opengent}
-      # 未启用 profile 时 Compose 也会插值本文件，所以这里不用 :?，必填项由 init-db.sh 检查（失败时 sub2api 不启动）。
+      # Compose 始终插值未启用 profile 的变量，因此不用 :?，必填项交由 init-db.sh 校验。
       SUB2API_DB_PASSWORD: ${OPENGENT_SUB2API_DB_PASSWORD:-}
       SUB2API_REQUIRED_REDIS_PASSWORD: ${OPENGENT_SUB2API_REDIS_PASSWORD:-}
       SUB2API_REQUIRED_ADMIN_PASSWORD: ${OPENGENT_SUB2API_ADMIN_PASSWORD:-}
       SUB2API_REQUIRED_JWT_SECRET: ${OPENGENT_SUB2API_JWT_SECRET:-}
     volumes:
-      # 与 Helm Chart 共用同一个脚本。
       - ../helm/opengent/files/sub2api-init-db.sh:/init-db.sh:ro
     command: ["sh", "/init-db.sh"]
     restart: "no"
@@ -161,26 +143,20 @@ services:
       ADMIN_EMAIL: ${OPENGENT_SUB2API_ADMIN_EMAIL:-admin@sub2api.local}
       ADMIN_PASSWORD: ${OPENGENT_SUB2API_ADMIN_PASSWORD:-}
       JWT_SECRET: ${OPENGENT_SUB2API_JWT_SECRET:-}
-      # 部署条件（plan-model-gateway-plugins §2.4）：不写 ops 错误详情与日志文件；内层账户切换交给 OpenGent。
-      # Prompt Audit 是 Sub2API 控制台中的设置，默认关闭，保持关闭。
+      # 不记录上游错误正文或 ops 日志；内层账户切换交由 OpenGent；Prompt Audit 在控制台保持关闭。
       GATEWAY_LOG_UPSTREAM_ERROR_BODY: "false"
       OPS_ENABLED: "false"
       LOG_OUTPUT_TO_FILE: "false"
       GATEWAY_MAX_ACCOUNT_SWITCHES: "1"
-      # 账户的上游地址由 Sub2API 管理员填写；需要限制时打开白名单（SECURITY_URL_ALLOWLIST_*）。
       SECURITY_URL_ALLOWLIST_ENABLED: ${OPENGENT_SUB2API_URL_ALLOWLIST_ENABLED:-false}
     ports:
-      # Sub2API 控制台与推理 API；只绑定本机，管理员在这里完成合规确认并建 group / 账户 / 推理 Key。
       - "127.0.0.1:${OPENGENT_SUB2API_PORT:-18080}:8080"
     volumes:
       - sub2api:/app/data
     restart: unless-stopped
 
-  # 平台内置镜像仓库（自定义镜像，plan-custom-images 第五节，默认不启动；profile images）：CNCF Distribution，token 鉴权，
-  # 控制面是唯一的令牌签发方（GET /api/v1/registry/token），签名证书由控制面首次启动时生成在 registry-auth 卷中。
-  # 经 Gateway 的 /v2/ 对外提供，镜像引用为 <平台地址>/opengent/t-<租户>/<镜像>@sha256:…；不发布端口。
-  # 启用：COMPOSE_PROFILES=images 且 OPENGENT_REGISTRY_ENABLED=true（见 ops-deploy-compose.md）。
-  # 与下面的 registry（本机 Runtime 镜像，匿名、只在回环发布）分开：token 鉴权对整个仓库生效，会让匿名推送 Runtime 镜像失效。
+  # 平台内置镜像仓库（profile images，token 鉴权，经 Gateway /v2/ 暴露）。
+  # 与下方匿名回环 registry 分开：token 鉴权作用于整个仓库，否则本地匿名推送 Runtime 镜像会失效。
   image-registry:
     image: registry:3@sha256:01cd312e67026f06f5d89c3e133a4a9adc7cb9eeb9b1194e0b2954dfd770efd2
     profiles: ["images"]
@@ -188,23 +164,22 @@ services:
       - server
     environment:
       REGISTRY_AUTH: token
-      # realm 与仓库同一主机（Gateway），go-containerregistry 等客户端才接受私有地址上的 realm。
+      # realm 须与仓库同主机（Gateway），go-containerregistry 才接受私有地址上的 realm。
       REGISTRY_AUTH_TOKEN_REALM: ${OPENGENT_PUBLIC_URL:-http://localhost:8080}/api/v1/registry/token
       REGISTRY_AUTH_TOKEN_SERVICE: opengent-registry
       REGISTRY_AUTH_TOKEN_ISSUER: opengent
       REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /auth/token.crt
-      # 回收任务经仓库 API 删除 manifest；blob 由 garbage-collect 回收（运维文档）。
       REGISTRY_STORAGE_DELETE_ENABLED: "true"
-      # 上传地址用相对 URL，经 Gateway 转发后仍指向平台地址。
+      # 使用相对 URL，经 Gateway 转发后上传地址仍指向平台域名。
       REGISTRY_HTTP_RELATIVEURLS: "true"
       OTEL_TRACES_EXPORTER: none
     volumes:
       - image-registry:/var/lib/registry
       - registry-auth:/auth:ro
-    # 控制面生成签名证书之前仓库无法启动，自动重试。
+    # 控制面首次启动生成签名证书前自动重试。
     restart: unless-stopped
 
-  # 本地镜像仓库：Runtime 版本必须固定 digest，本机构建的 Runtime 镜像推送到这里后登记（make runtime-image-push）。
+  # 本地匿名仓库，用于推送带 digest 的 Runtime 镜像（make runtime-image-push）。
   registry:
     image: registry:2
     ports:
@@ -220,9 +195,9 @@ services:
       args: &build-args
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
         NPM_CONFIG_REGISTRY: ${NPM_CONFIG_REGISTRY:-https://registry.npmjs.org/}
-        # 用户 Web 的制品镜像（Gateway 用，M3 P2），make dev 按子模块提交设置；默认不带用户 Web。
+        # 用户 Web 制品镜像（默认不带）；make dev 按子模块提交自动设置。
         T3_ARTIFACT: ${T3_ARTIFACT:-no-t3-artifact}
-        # go-prebuilt：打包 make image-binaries 预先编译的可执行文件（CI 使用），默认在镜像内编译。
+        # go-prebuilt 打包 make image-binaries 预编译二进制；默认在镜像内编译。
         GO_BINARIES: ${GO_BINARIES:-go-build}
     image: opengent/server:${OPENGENT_IMAGE_TAG:-local}
     depends_on:
@@ -241,34 +216,29 @@ services:
       OPENGENT_BOOTSTRAP__INITIAL_PASSWORD_FILE: /var/lib/opengent/initial-admin-password
       OPENGENT_MAIL__SMTP_ADDR: mailpit:1025
       OPENGENT_MAIL__REQUIRE_TLS: "false"
-      # 单机部署：首次启动时生成平台内部 CA，保存在数据卷中（Gateway 共用）。
+      # 首次启动生成平台内部 CA 并与 Gateway 共享数据卷。
       OPENGENT_TUNNEL__CA_GENERATE: "true"
       OPENGENT_TUNNEL__ENROLL_LISTEN_ADDR: 0.0.0.0:8443
       OPENGENT_TUNNEL__ENROLL_PUBLIC_ADDR: ${OPENGENT_ENROLL_PUBLIC_ADDR:-127.0.0.1:8443}
       OPENGENT_TUNNEL__HUB_PUBLIC_ADDR: ${OPENGENT_HUB_PUBLIC_ADDR:-127.0.0.1:8444}
       OPENGENT_TUNNEL__CREDENTIAL_PUBLIC_ADDR: ${OPENGENT_CREDENTIAL_PUBLIC_ADDR:-}
-      # 公网中继公布给沙箱的地址（D-080）；为空表示部署没有中继，沙箱目标不能选择 relay 入口。
       OPENGENT_TUNNEL__RELAY_ENTRY__ENROLL_ADDR: ${OPENGENT_RELAY_ENTRY_ENROLL_ADDR:-}
       OPENGENT_TUNNEL__RELAY_ENTRY__HUB_ADDR: ${OPENGENT_RELAY_ENTRY_HUB_ADDR:-}
       OPENGENT_TUNNEL__RELAY_ENTRY__CREDENTIAL_ADDR: ${OPENGENT_RELAY_ENTRY_CREDENTIAL_ADDR:-}
-      # K8s 模式 B 集群内组件（隧道组件、出站代理）的镜像；为空时使用与平台同版本的公开镜像。
       OPENGENT_TUNNEL__K8S_OPERATOR_IMAGE: ${OPENGENT_K8S_OPERATOR_IMAGE:-}
       OPENGENT_TUNNEL__K8S_EGRESS_IMAGE: ${OPENGENT_K8S_EGRESS_IMAGE:-}
       OPENGENT_TUNNEL__CONTROL_ADDR: gateway:8445
-      # 模型网关连接测试（:test）经 Gateway 代换监听的内部端点执行（只接受控制面证书）。
+      # 模型网关连接测试（:test）经 Gateway 8446 内部端点执行（仅接受控制面证书）。
       OPENGENT_TUNNEL__CREDENTIAL_ADDR: gateway:8446
-      # E2B 目标的平台原生出站（egress=platform，M7-6，默认关闭）：该部署的 E2B 平台通过 platform 模式的出站一致性测试后开启。
       OPENGENT_SANDBOX__E2B_PLATFORM_EGRESS: ${OPENGENT_SANDBOX_E2B_PLATFORM_EGRESS:-false}
-      # 平台内置镜像仓库（自定义镜像 CI2，默认关闭）：镜像引用中的仓库地址默认是 Gateway（/v2/ 转发到 image-registry）。
       OPENGENT_REGISTRY__ENABLED: ${OPENGENT_REGISTRY_ENABLED:-false}
       OPENGENT_REGISTRY__HOST: ${OPENGENT_REGISTRY_HOST:-localhost:8080}
       OPENGENT_REGISTRY__TOKEN_KEY_FILE: /var/lib/opengent-registry/token.key
       OPENGENT_REGISTRY__TOKEN_CERT_FILE: /var/lib/opengent-registry/token.crt
       OPENGENT_REGISTRY__TOKEN_KEY_GENERATE: "true"
       OPENGENT_REGISTRY__URL: http://image-registry:5000
-      # 构建服务（D-081，默认关闭）；开启后才运行构建产物回收任务。
       OPENGENT_IMAGE_BUILD__ENABLED: ${OPENGENT_IMAGE_BUILD_ENABLED:-false}
-      # 漏洞库来源（CI4，逗号分隔，按顺序尝试）；离线部署改为内网同步副本，设为空串表示构建机只用本机已有的库。
+      # 漏洞库来源（逗号分隔，空串表示仅用本机已有库）。
       OPENGENT_IMAGE_BUILD__TRIVY_DB_REPOSITORY: ${OPENGENT_IMAGE_BUILD_TRIVY_DB_REPOSITORY-mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2}
       OPENGENT_IMAGE_BUILD__TRIVY_JAVA_DB_REPOSITORY: ${OPENGENT_IMAGE_BUILD_TRIVY_JAVA_DB_REPOSITORY-mirror.gcr.io/aquasec/trivy-java-db:1,ghcr.io/aquasecurity/trivy-java-db:1}
     ports:
@@ -297,21 +267,18 @@ services:
       OPENGENT_HTTP__PREVIEW_DOMAIN: ${OPENGENT_PREVIEW_DOMAIN:-}
       OPENGENT_HTTP__PUBLIC_SCHEME: ${OPENGENT_PUBLIC_SCHEME:-http}
       OPENGENT_HTTP__ENV_PORT: ${OPENGENT_ENV_PORT:-8080}
-      # 用户 Web（平台地址）与桌面端渲染进程（t3code://app）跨域访问平台 API 与实例。
       OPENGENT_HTTP__ALLOWED_ORIGINS: ${OPENGENT_ALLOWED_ORIGINS:-${OPENGENT_PUBLIC_URL:-http://localhost:8080},t3code://app}
       OPENGENT_HTTP__INSTALL_DIR: /opt/opengent/install
       OPENGENT_HTTP__DOWNLOADS_DIR: /srv/opengent/downloads
       OPENGENT_TUNNEL__HUB_LISTEN_ADDR: 0.0.0.0:8444
       OPENGENT_TUNNEL__CONTROL_LISTEN_ADDR: 0.0.0.0:8445
       OPENGENT_TUNNEL__CREDENTIAL_LISTEN_ADDR: 0.0.0.0:8446
-      # 模型凭据代换端点用主密钥解密供应商 Key（D-057）。
       OPENGENT_SECRETS__MASTER_KEY: ${OPENGENT_SECRETS__MASTER_KEY:?请在 deploy/compose/.env 中设置 OPENGENT_SECRETS__MASTER_KEY}
-      # 公网中继连接器（D-080，默认不启用）：Gateway 向外连接中继，注册流量透传到控制面 8443。只需要出站，不新增端口。
+      # 公网中继连接器（默认不启用）：Gateway 主动外连，无需新增入站端口。
       OPENGENT_RELAY__PEERS: ${OPENGENT_RELAY__PEERS:-}
       OPENGENT_RELAY__ENROLL_UPSTREAM: server:8443
       OPENGENT_RELAY__CONNECTIONS_PER_PEER: ${OPENGENT_RELAY__CONNECTIONS_PER_PEER:-2}
       OPENGENT_RELAY__MAX_STREAMS: ${OPENGENT_RELAY__MAX_STREAMS:-2048}
-      # 平台内置镜像仓库：/v2/ 转发到 image-registry（未启动 profile images 时返回 502）。
       OPENGENT_HTTP__REGISTRY_URL: http://image-registry:5000
     ports:
       - "${OPENGENT_HTTP_BIND:-127.0.0.1}:${OPENGENT_HTTP_PORT:-8080}:8080"
@@ -325,9 +292,7 @@ services:
       default:
         ipv4_address: ${OPENGENT_COMPOSE_SUBNET_PREFIX:-172.30.42}.11
 
-  # 同机 Docker 机器（可选，profile node）：Node Agent 使用宿主机网络（需要直接访问实例网络中的实例）与 Docker 套接字；
-  # NET_ADMIN 用于在宿主机上维护 nftables 表 inet opengent（路由实例出站隔离的主边界）。
-  # 注册见 make node-up。
+  # 同机 Docker Node Agent（profile node）：host 网络直连实例网络；NET_ADMIN 维护宿主机 nftables 表 inet opengent。
   node:
     build:
       context: ../..
@@ -340,19 +305,13 @@ services:
     cap_add: [NET_ADMIN]
     command: ["run", "--state-dir", "/var/lib/opengent-node", "--subnet-pool", "${OPENGENT_SUBNET_POOL:-10.213.0.0/16}"]
     environment:
-      # 出站代理（需求文档 §8.6.7）：默认每实例仅IPv4路由 bridge 由宿主机 nftables 默认拒绝保护，
-      # 实例只经本机的 opengent-egress 容器出站；host-firewall=off 时改用 Docker internal 网络。
-      # 策略目录是与代理容器共用的命名卷（卷名见下方 volumes.egress）。
       OPENGENT_NODE_EGRESS: ${OPENGENT_NODE_EGRESS:-proxy}
       OPENGENT_NODE_EGRESS_IMAGE: opengent/egress:${OPENGENT_IMAGE_TAG:-local}
       OPENGENT_NODE_EGRESS_DIR: /var/lib/opengent-egress
       OPENGENT_NODE_EGRESS_VOLUME: ${OPENGENT_EGRESS_VOLUME:-opengent-egress}
       OPENGENT_NODE_HOST_FIREWALL: ${OPENGENT_NODE_HOST_FIREWALL:-nftables}
-      # 本节点资源的作用域标签（opengent.scope）：同一主机上先后运行的另一套平台（例如端到端测试的 Compose 项目）
-      # 不接管对方的实例网络与出站代理。默认为空（与未设置之前相同）。
       OPENGENT_NODE_SCOPE: ${OPENGENT_NODE_SCOPE:-}
       OPENGENT_NODE_DEV: ${OPENGENT_NODE_DEV:-0}
-      # Agent 制品的节点缓存（需求文档 §9.7）：Node Agent 写入，实例按子路径只读挂载（Docker 26+），卷名固定以便按名称挂载。
       OPENGENT_NODE_AGENT_PACKAGE_DIR: /var/lib/opengent-agent-packages
       OPENGENT_NODE_AGENT_PACKAGE_VOLUME: ${OPENGENT_AGENT_PACKAGE_VOLUME:-opengent-agent-packages}
     volumes:
@@ -362,7 +321,7 @@ services:
       - agent-packages:/var/lib/opengent-agent-packages
     restart: unless-stopped
 
-  # 出站代理镜像：只用于构建 opengent/egress:local，由 Node Agent 创建并运行 opengent-egress 容器。
+  # 仅用于构建 opengent/egress 镜像，实际容器由 Node Agent 启停。
   egress:
     build:
       context: ../..
@@ -391,9 +350,8 @@ volumes:
   node:
   sub2api:
   sub2api-redis:
-  # 出站策略卷：Node Agent 写入，opengent-egress 容器只读挂载，卷名固定以便 Node Agent 按名称挂载给代理。
+  # 固定卷名以便 Node Agent 按名称只读挂载给代理或实例容器。
   egress:
     name: ${OPENGENT_EGRESS_VOLUME:-opengent-egress}
-  # Agent 制品的节点缓存卷：Node Agent 写入，实例容器按子路径（制品的 SHA-256）只读挂载。
   agent-packages:
     name: ${OPENGENT_AGENT_PACKAGE_VOLUME:-opengent-agent-packages}

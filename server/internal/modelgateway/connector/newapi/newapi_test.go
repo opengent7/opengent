@@ -1,14 +1,9 @@
 package newapi_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -17,6 +12,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/conntest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
@@ -30,20 +26,13 @@ const (
 	backendModel  = "claude-backend"
 )
 
-type env struct {
-	fake *newapitest.Server
-	conn *connector.Connector
-	logs *bytes.Buffer
-	base *url.URL
-}
-
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) (*newapitest.Server, conntest.Harness) {
 	t.Helper()
 	fake := newapitest.New(t, newapitest.Options{
 		Tokens: []string{strings.TrimPrefix(inferenceKey, "sk-")}, ManagementKey: managementKey, Models: []string{backendModel},
 	})
-	logs := &bytes.Buffer{}
-	conn := newapi.New(connector.Options{Logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	logs, logger := conntest.NewLogger()
+	conn := newapi.New(connector.Options{Logger: logger})
 	base, _ := url.Parse(fake.URL)
 	t.Cleanup(func() {
 		for _, r := range fake.Requests() {
@@ -52,59 +41,37 @@ func newEnv(t *testing.T) *env {
 			}
 		}
 	})
-	return &env{fake: fake, conn: conn, logs: logs, base: base}
-}
-
-func (e *env) upstream(proto wire.Protocol, key string) modelgateway.Upstream {
-	return modelgateway.Upstream{BaseURL: e.base, Protocol: proto, Model: backendModel, Credential: modelgateway.Credential{Header: "x-api-key", Value: key}}
-}
-
-var bodies = map[wire.Protocol]string{
-	wire.Anthropic: `{"model":"slug","max_tokens":64,"system":"SECRET_SYSTEM","messages":[{"role":"user","content":"SECRET_PROMPT"}]}`,
-	wire.Chat:      `{"model":"slug","messages":[{"role":"system","content":"SECRET_SYSTEM"},{"role":"user","content":"SECRET_PROMPT"}]}`,
-	wire.Responses: `{"model":"slug","instructions":"SECRET_SYSTEM","input":"SECRET_PROMPT"}`,
-}
-
-func body(proto wire.Protocol, stream bool) []byte {
-	b := bodies[proto]
-	if stream {
-		b = strings.Replace(b, `{"model":"slug"`, `{"model":"slug","stream":true`, 1)
-	}
-	return []byte(b)
-}
-
-func path(p wire.Protocol) string {
-	return map[wire.Protocol]string{wire.Anthropic: "v1/messages", wire.Chat: "v1/chat/completions", wire.Responses: "v1/responses"}[p]
-}
-
-func (e *env) call(ctx context.Context, t *testing.T, client, upstream wire.Protocol, stream bool, key string) (*httptest.ResponseRecorder, modelgateway.CallResult, error) {
-	t.Helper()
-	b := body(client, stream)
-	meta, err := meter.ReadRequestMeta(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := httptest.NewRecorder()
-	res, err := e.conn.Call(ctx, modelgateway.CallRequest{
-		Upstream: e.upstream(upstream, key), Protocol: client, Path: path(client), Header: http.Header{
-			"X-Api-Key": {"og-ph-placeholder"}, "Authorization": {"Bearer og-ph-placeholder"}, "Cookie": {"SECRET_COOKIE"},
+	return fake, conntest.Harness{
+		Env:      &conntest.Env{Conn: conn, Logs: logs, Base: base, Model: backendModel, Secrets: []string{inferenceKey, strings.TrimPrefix(inferenceKey, "sk-"), managementKey}},
+		Requests: fake.Requests,
+		Fail: func(model string, f conntest.StreamFailure) {
+			fake.Fail(model, newapitest.Failure{
+				EndWithoutTerminal: f.EndWithoutTerminal, StallAfterFirstEvent: f.StallAfterFirstEvent, StallBeforeHeaders: f.StallBeforeHeaders,
+			})
 		},
-		Body: b, Meta: meta, RequestID: "lrq_FAKE", AttemptID: "lat_FAKE",
-	}, w)
-	return w, res, err
+		Close: fake.Close,
+	}
 }
 
-func (e *env) assertNoLeak(t *testing.T, values ...any) {
-	t.Helper()
-	all := e.logs.String()
-	for _, v := range values {
-		all += fmt.Sprintf("%#v %+v %v", v, v, v)
-	}
-	for _, s := range []string{"SECRET_", inferenceKey, strings.TrimPrefix(inferenceKey, "sk-"), managementKey, "og-ph-"} {
-		if strings.Contains(all, s) {
-			t.Fatalf("%q leaked into logs, results or errors:\n%s", s, all)
-		}
-	}
+var napiContract = conntest.Contract{
+	New:              func(t *testing.T) conntest.Harness { _, h := newEnv(t); return h },
+	PluginKey:        "new-api",
+	InferenceKey:     inferenceKey,
+	WrongKey:         "sk-NAPIWRONG",
+	BackendModel:     backendModel,
+	TranslatedInput:  31,
+	TranslatedOutput: 9,
+	ExpectTraceID:    newapitest.RequestID,
+	CancelStallProto: wire.Chat,
+	HealthProtos:     []wire.Protocol{wire.Chat, wire.Anthropic},
+	ProtocolCases: []conntest.ProtocolCase{
+		{Proto: wire.Anthropic, Stream: true, End: "message_stop", Usage: meter.Usage{Input: 31, Output: 9, CacheRead: 4, CacheWrite: 2, ResponseID: "msg_NAPIFAKE"}},
+		{Proto: wire.Anthropic, Stream: false, End: `"end_turn"`, Usage: meter.Usage{Input: 13, Output: 5, ResponseID: "msg_NAPIFAKE"}},
+		{Proto: wire.Chat, Stream: true, End: "[DONE]", Usage: meter.Usage{Input: 14, Output: 5, CacheRead: 7, ResponseID: "chatcmpl-NAPIFAKE"}},
+		{Proto: wire.Chat, Stream: false, End: `"stop"`, Usage: meter.Usage{Input: 11, Output: 3, ResponseID: "chatcmpl-NAPIFAKE"}},
+		{Proto: wire.Responses, Stream: true, End: "response.completed", Usage: meter.Usage{Input: 33, Output: 6, CacheRead: 8, ResponseID: "resp_NAPIFAKE"}},
+		{Proto: wire.Responses, Stream: false, End: `"completed"`, Usage: meter.Usage{Input: 12, Output: 4, ResponseID: "resp_NAPIFAKE"}},
+	},
 }
 
 func TestManifest(t *testing.T) {
@@ -156,76 +123,12 @@ func TestManifest(t *testing.T) {
 	}
 }
 
-func TestCallProtocols(t *testing.T) {
-	cases := []struct {
-		proto  wire.Protocol
-		stream bool
-		end    string
-		usage  meter.Usage
-	}{
-		{wire.Anthropic, true, "message_stop", meter.Usage{Input: 31, Output: 9, CacheRead: 4, CacheWrite: 2, ResponseID: "msg_NAPIFAKE"}},
-		{wire.Anthropic, false, `"end_turn"`, meter.Usage{Input: 13, Output: 5, ResponseID: "msg_NAPIFAKE"}},
-		{wire.Chat, true, "[DONE]", meter.Usage{Input: 14, Output: 5, CacheRead: 7, ResponseID: "chatcmpl-NAPIFAKE"}},
-		{wire.Chat, false, `"stop"`, meter.Usage{Input: 11, Output: 3, ResponseID: "chatcmpl-NAPIFAKE"}},
-		{wire.Responses, true, "response.completed", meter.Usage{Input: 33, Output: 6, CacheRead: 8, ResponseID: "resp_NAPIFAKE"}},
-		{wire.Responses, false, `"completed"`, meter.Usage{Input: 12, Output: 4, ResponseID: "resp_NAPIFAKE"}},
-	}
-	for _, tc := range cases {
-		t.Run(fmt.Sprintf("%s stream=%v", tc.proto, tc.stream), func(t *testing.T) {
-			e := newEnv(t)
-			w, res, err := e.call(context.Background(), t, tc.proto, tc.proto, tc.stream, inferenceKey)
-			if err != nil || res.StatusCode != http.StatusOK || !res.Wrote || !res.Complete || res.StreamFailed {
-				t.Fatalf("call: %+v %v", res, err)
-			}
-			if !strings.Contains(w.Body.String(), "SECRET_ANSWER_TEXT") || !strings.Contains(w.Body.String(), tc.end) {
-				t.Fatalf("reply %s", w.Body.String())
-			}
-			u := res.Usage
-			u.Served, u.Stop, u.Reasoning = "", "", 0
-			if u != tc.usage || res.Usage.Served != backendModel {
-				t.Fatalf("usage %+v, want %+v", res.Usage, tc.usage)
-			}
-			reqs := e.fake.Requests()
-			if len(reqs) != 1 {
-				t.Fatalf("requests %+v", reqs)
-			}
-			r := reqs[0]
-			if r.Path != "/"+path(tc.proto) || r.Authorization != "Bearer "+inferenceKey || r.XAPIKey != "" || r.Model != backendModel ||
-				r.Stream != tc.stream || r.RequestID != "lrq_FAKE" || r.AttemptID != "lat_FAKE" ||
-				!strings.HasPrefix(r.UserAgent, "opengent-model-gateway-connector/new-api/") {
-				t.Fatalf("backend saw %+v", r)
-			}
-			if !bytes.Contains(r.Body, []byte("SECRET_PROMPT")) {
-				t.Fatal("the prompt must reach the backend")
-			}
-			if res.BackendTraceID != newapitest.RequestID(1) {
-				t.Fatalf("backend trace ID %q", res.BackendTraceID)
-			}
-			e.assertNoLeak(t, res)
-		})
-	}
-}
-
-func TestCallTranslated(t *testing.T) {
-	for _, stream := range []bool{true, false} {
-		e := newEnv(t)
-		w, res, err := e.call(context.Background(), t, wire.Chat, wire.Anthropic, stream, inferenceKey)
-		if err != nil || !res.Wrote || !strings.Contains(w.Body.String(), "SECRET_ANSWER_TEXT") {
-			t.Fatalf("stream=%v: %+v %v %s", stream, res, err, w.Body.String())
-		}
-		if stream != strings.Contains(w.Body.String(), "[DONE]") {
-			t.Fatalf("stream=%v reply %s", stream, w.Body.String())
-		}
-		r := e.fake.Requests()[0]
-		if r.Path != "/v1/messages" || r.Authorization != "Bearer "+inferenceKey || !r.Stream {
-			t.Fatalf("backend saw %+v", r)
-		}
-		if res.Usage.Input != 31 || res.Usage.Output != 9 || res.BackendTraceID != newapitest.RequestID(1) {
-			t.Fatalf("usage %+v trace %q", res.Usage, res.BackendTraceID)
-		}
-		e.assertNoLeak(t, res)
-	}
-}
+func TestCallProtocols(t *testing.T)                 { napiContract.RunCallProtocols(t) }
+func TestCallTranslated(t *testing.T)                { napiContract.RunCallTranslated(t) }
+func TestCallStreamEndsWithoutTerminal(t *testing.T) { napiContract.RunStreamEndsWithoutTerminal(t) }
+func TestCallCancelAndDeadline(t *testing.T)         { napiContract.RunCancelAndDeadline(t) }
+func TestCallUnsupported(t *testing.T)               { napiContract.RunUnsupported(t) }
+func TestHealthAndValidate(t *testing.T)             { napiContract.RunHealthAndValidate(t) }
 
 func TestCallErrors(t *testing.T) {
 	cases := []struct {
@@ -250,33 +153,15 @@ func TestCallErrors(t *testing.T) {
 	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses} {
 		for _, tc := range cases {
 			t.Run(fmt.Sprintf("%s %s", proto, tc.name), func(t *testing.T) {
-				e := newEnv(t)
+				fake, h := newEnv(t)
 				if tc.fail != nil {
-					e.fake.Fail(backendModel, *tc.fail)
+					fake.Fail(backendModel, *tc.fail)
 				}
 				key := inferenceKey
 				if tc.fail == nil && tc.model == "" {
 					key = tc.key
 				}
-				b := body(proto, true)
-				meta, _ := meter.ReadRequestMeta(b)
-				up := e.upstream(proto, key)
-				if tc.model != "" {
-					up.Model = tc.model
-				}
-				w := httptest.NewRecorder()
-				res, err := e.conn.Call(context.Background(), modelgateway.CallRequest{Upstream: up, Protocol: proto, Path: path(proto), Body: b, Meta: meta}, w)
-				var me *modelgateway.Error
-				if !errors.As(err, &me) || me.Class != tc.class || me.StatusCode != tc.status || me.RetryAfter != tc.retryAfter {
-					t.Fatalf("err %#v, want %s %d %s", err, tc.class, tc.status, tc.retryAfter)
-				}
-				if res.Wrote || w.Body.Len() != 0 {
-					t.Fatalf("a failure before the first byte wrote %q", w.Body.String())
-				}
-				if want := map[bool]string{true: newapitest.RequestID(len(e.fake.Requests())), false: ""}[tc.status != 0]; res.BackendTraceID != want {
-					t.Fatalf("backend trace ID %q, want %q", res.BackendTraceID, want)
-				}
-				e.assertNoLeak(t, res, err, err.Error())
+				conntest.AssertErrorCall(t, h, proto, key, tc.model, tc.class, tc.status, tc.retryAfter, false, newapitest.RequestID)
 			})
 		}
 	}
@@ -286,110 +171,20 @@ func ptr[T any](v T) *T { return &v }
 
 func TestCallStreamCut(t *testing.T) {
 	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses} {
-		e := newEnv(t)
-		e.fake.Fail(backendModel, newapitest.Failure{DropAfterFirstEvent: true})
-		_, res, err := e.call(context.Background(), t, proto, proto, true, inferenceKey)
+		fake, h := newEnv(t)
+		fake.Fail(backendModel, newapitest.Failure{DropAfterFirstEvent: true})
+		_, res, err := h.Env.Call(context.Background(), t, proto, proto, true, inferenceKey)
 		if modelgateway.Classify(err) != modelgateway.ErrorUpstreamStream || !res.Wrote || (res.Complete && !res.StreamFailed) {
 			t.Fatalf("%s drop: %+v %v", proto, res, err)
 		}
-		e.assertNoLeak(t, res, err)
+		h.Env.AssertNoLeak(t, res, err)
 
-		e = newEnv(t)
-		e.fake.Fail(backendModel, newapitest.Failure{CutAfterFirstEvent: true})
-		w, res, err := e.call(context.Background(), t, proto, proto, true, inferenceKey)
+		fake, h = newEnv(t)
+		fake.Fail(backendModel, newapitest.Failure{CutAfterFirstEvent: true})
+		w, res, err := h.Env.Call(context.Background(), t, proto, proto, true, inferenceKey)
 		if modelgateway.Classify(err) != modelgateway.ErrorUpstreamStream || !res.Wrote || res.Complete || !res.StreamFailed || !strings.Contains(w.Body.String(), "SECRET_UPSTREAM_ERROR") {
 			t.Fatalf("%s cut: %+v %v", proto, res, err)
 		}
-		e.assertNoLeak(t, res, err)
+		h.Env.AssertNoLeak(t, res, err)
 	}
-}
-
-func TestCallStreamEndsWithoutTerminal(t *testing.T) {
-	for _, client := range wire.Protocols() {
-		for _, upstream := range wire.Protocols() {
-			e := newEnv(t)
-			e.fake.Fail(backendModel, newapitest.Failure{EndWithoutTerminal: true})
-			_, res, err := e.call(context.Background(), t, client, upstream, true, inferenceKey)
-			want := modelgateway.ErrorClass("")
-			if upstream != wire.Chat {
-				want = modelgateway.ErrorUpstreamStream
-			}
-			if modelgateway.Classify(err) != want || !res.Wrote || (upstream != wire.Chat || client == upstream) && res.Complete {
-				t.Fatalf("%s<-%s: %+v %v", client, upstream, res, err)
-			}
-			if upstream == wire.Anthropic && res.Usage.Output == 0 {
-				t.Fatalf("%s<-%s: the tokens read were dropped: %+v", client, upstream, res.Usage)
-			}
-			e.assertNoLeak(t, res, err)
-		}
-	}
-}
-
-func TestCallCancelAndDeadline(t *testing.T) {
-	e := newEnv(t)
-	e.fake.Fail(backendModel, newapitest.Failure{StallAfterFirstEvent: true})
-	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(100*time.Millisecond, cancel)
-	start := time.Now()
-	_, res, err := e.call(ctx, t, wire.Chat, wire.Chat, true, inferenceKey)
-	if modelgateway.Classify(err) != modelgateway.ErrorClientAborted || !res.Wrote || time.Since(start) > 5*time.Second {
-		t.Fatalf("cancel: %+v %v after %s", res, err, time.Since(start))
-	}
-
-	e.fake.Fail(backendModel, newapitest.Failure{StallBeforeHeaders: true})
-	ctx, cancel = context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
-	_, res, err = e.call(ctx, t, wire.Anthropic, wire.Anthropic, true, inferenceKey)
-	if modelgateway.Classify(err) != modelgateway.ErrorUpstreamUnreachable || !errors.Is(err, context.DeadlineExceeded) || res.Wrote {
-		t.Fatalf("deadline: %+v %v", res, err)
-	}
-	e.assertNoLeak(t, res, err)
-}
-
-func TestCallUnsupported(t *testing.T) {
-	e := newEnv(t)
-	w := httptest.NewRecorder()
-	up := e.upstream("gemini", inferenceKey)
-	_, err := e.conn.Call(context.Background(), modelgateway.CallRequest{Upstream: up, Protocol: "gemini", Path: "v1beta/models/x", Body: []byte(`{}`)}, w)
-	if !errors.Is(err, modelgateway.ErrUnsupported) || len(e.fake.Requests()) != 0 {
-		t.Fatalf("unsupported protocol: %v, %d requests", err, len(e.fake.Requests()))
-	}
-	b := body(wire.Chat, false)
-	meta, _ := meter.ReadRequestMeta(b)
-	_, err = e.conn.Call(context.Background(), modelgateway.CallRequest{
-		Upstream: e.upstream(wire.Anthropic, inferenceKey), Protocol: wire.Chat, Path: "v1/chat/completions/x", Body: b, Meta: meta,
-	}, w)
-	if !errors.Is(err, modelgateway.ErrUnsupported) || len(e.fake.Requests()) != 0 {
-		t.Fatalf("untranslatable path: %v", err)
-	}
-}
-
-func TestHealthAndValidate(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	if err := e.conn.ValidateConnection(ctx, e.upstream("", inferenceKey)); err != nil {
-		t.Fatal(err)
-	}
-	for _, proto := range []wire.Protocol{wire.Chat, wire.Anthropic} {
-		if h, err := e.conn.Health(ctx, e.upstream(proto, inferenceKey)); err != nil || h.Status != modelgateway.HealthOK || h.CheckedAt.IsZero() {
-			t.Fatalf("%s health %+v %v", proto, h, err)
-		}
-	}
-	for _, r := range e.fake.Requests() {
-		if r.Method != http.MethodGet || r.Path != "/v1/models" || r.Authorization != "Bearer "+inferenceKey || r.XAPIKey != "" {
-			t.Fatalf("probe %+v", r)
-		}
-	}
-	err := e.conn.ValidateConnection(ctx, e.upstream("", "sk-NAPIWRONG"))
-	if modelgateway.Classify(err) != modelgateway.ErrorAuth {
-		t.Fatalf("wrong key: %v", err)
-	}
-	if h, _ := e.conn.Health(ctx, e.upstream("", "sk-NAPIWRONG")); h.Status != modelgateway.HealthDegraded {
-		t.Fatalf("wrong key health %+v", h)
-	}
-	e.fake.Close()
-	if h, err := e.conn.Health(ctx, e.upstream("", inferenceKey)); err != nil || h.Status != modelgateway.HealthUnavailable {
-		t.Fatalf("down backend %+v %v", h, err)
-	}
-	e.assertNoLeak(t, err)
 }

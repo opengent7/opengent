@@ -23,7 +23,6 @@ type ClaimInstancePlatformEntryParams struct {
 	ID            string
 }
 
-// 确定实例沙箱使用的平台入口：已记录时沿用（暂停后恢复、重新拉起同一实例），否则记录给定的入口（目标当前的入口）。
 func (q *Queries) ClaimInstancePlatformEntry(ctx context.Context, arg ClaimInstancePlatformEntryParams) (string, error) {
 	row := q.db.QueryRow(ctx, claimInstancePlatformEntry, arg.PlatformEntry, arg.TenantID, arg.ID)
 	var platform_entry string
@@ -32,7 +31,6 @@ func (q *Queries) ClaimInstancePlatformEntry(ctx context.Context, arg ClaimInsta
 }
 
 const createInstanceTunnelToken = `-- name: CreateInstanceTunnelToken :one
-
 INSERT INTO instance_tunnel_tokens (id, tenant_id, instance_id, token_hash, expires_at)
 VALUES ($1, $2, $3, $4, $5)
 RETURNING id, tenant_id, instance_id, token_hash, expires_at, used_at, created_at, updated_at
@@ -46,8 +44,6 @@ type CreateInstanceTunnelTokenParams struct {
 	ExpiresAt  pgtype.Timestamptz
 }
 
-// 实例主动隧道（需求文档 §8.8.3；M2 U3）。兑换与连接校验在注册服务与 Tunnel Hub 中进行，没有租户上下文，使用平台作用域；
-// 签发在生命周期控制器中进行（租户作用域）。
 func (q *Queries) CreateInstanceTunnelToken(ctx context.Context, arg CreateInstanceTunnelTokenParams) (InstanceTunnelToken, error) {
 	row := q.db.QueryRow(ctx, createInstanceTunnelToken,
 		arg.ID,
@@ -102,9 +98,7 @@ type GetInstanceCredentialIdentityRow struct {
 }
 
 // scope: identity 凭据代换与模型网关按实例证书中的实例 ID 校验访问条件。
-// 凭据代换端点（D-057）与模型网关（M6 L）：实例所在租户与项目、所有者与执行目标（模型请求账本的归属）、状态与当前证书序列号，
-// 以及与 Gateway 实例访问（GetInstanceRoute）相同的访问条件：租户与项目状态、所有者的账号与租户成员状态、是否仍是项目成员。
-// 每次模型请求都查询，成员停用、移出项目与项目归档立即生效（不等实例停止完成）。
+// 每次请求实时校验租户、项目与成员状态，成员停用或项目归档立即生效（不等实例停止）。
 func (q *Queries) GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error) {
 	row := q.db.QueryRow(ctx, getInstanceCredentialIdentity, id)
 	var i GetInstanceCredentialIdentityRow
@@ -143,7 +137,6 @@ type GetInstanceEntryMigrationRow struct {
 	InstanceEntry          string
 }
 
-// 实例所在沙箱目标当前的平台入口与"修改入口后已有实例的处理"，以及实例沙箱记录的入口（确认事项 54）；不是沙箱目标时没有行。
 func (q *Queries) GetInstanceEntryMigration(ctx context.Context, arg GetInstanceEntryMigrationParams) (GetInstanceEntryMigrationRow, error) {
 	row := q.db.QueryRow(ctx, getInstanceEntryMigration, arg.TenantID, arg.ID)
 	var i GetInstanceEntryMigrationRow
@@ -164,7 +157,6 @@ type GetInstanceTunnelIdentityRow struct {
 }
 
 // scope: identity 隧道连接按证书中的实例 ID 校验状态与当前证书序列号。
-// 隧道校验用：实例状态、所在目标与当前证书序列号。
 func (q *Queries) GetInstanceTunnelIdentity(ctx context.Context, id string) (GetInstanceTunnelIdentityRow, error) {
 	row := q.db.QueryRow(ctx, getInstanceTunnelIdentity, id)
 	var i GetInstanceTunnelIdentityRow
@@ -187,7 +179,6 @@ type GetSandboxTargetEgressModeParams struct {
 	TargetID string
 }
 
-// 实例所在沙箱目标的出站方式（M7-6）；不是沙箱目标时没有行。
 func (q *Queries) GetSandboxTargetEgressMode(ctx context.Context, arg GetSandboxTargetEgressModeParams) (string, error) {
 	row := q.db.QueryRow(ctx, getSandboxTargetEgressMode, arg.TenantID, arg.TargetID)
 	var egress_mode string
@@ -204,7 +195,6 @@ type GetSandboxTargetPlatformEntryParams struct {
 	TargetID string
 }
 
-// 实例所在沙箱目标当前的平台入口（D-080）；不是沙箱目标时没有行。
 func (q *Queries) GetSandboxTargetPlatformEntry(ctx context.Context, arg GetSandboxTargetPlatformEntryParams) (string, error) {
 	row := q.db.QueryRow(ctx, getSandboxTargetPlatformEntry, arg.TenantID, arg.TargetID)
 	var platform_entry string
@@ -262,7 +252,6 @@ type RenewInstanceTunnelCertSerialParams struct {
 }
 
 // scope: identity 实例以当前证书续期，按证书中的实例 ID 与序列号定位。
-// 证书续期：只有当前证书可以换新，且实例未处于删除流程。
 func (q *Queries) RenewInstanceTunnelCertSerial(ctx context.Context, arg RenewInstanceTunnelCertSerialParams) (int64, error) {
 	result, err := q.db.Exec(ctx, renewInstanceTunnelCertSerial,
 		arg.NewSerial,

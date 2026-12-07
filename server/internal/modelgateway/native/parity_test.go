@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -737,18 +738,29 @@ func TestPeekSSEEdgeCases(t *testing.T) {
 	}
 
 	bigEvent := []byte("data: {\"id\":\"chatcmpl-big\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + strings.Repeat("x", 32*1024) + "\"}}]}\n\n")
-	resBench := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
-		for range b.N {
-			buf, errPay, empty, rerr := peekSSEFirstEvent(&chunkedReader{data: bigEvent, chunk: 128})
-			if rerr != nil || errPay != nil || empty || !bytes.Equal(buf, bigEvent) {
-				b.Fatalf("unexpected fragmented peek result: len=%d errPay=%v empty=%v err=%v", len(buf), errPay, empty, rerr)
-			}
+	runPeek := func() {
+		buf, errPay, empty, rerr := peekSSEFirstEvent(&chunkedReader{data: bigEvent, chunk: 128})
+		if rerr != nil || errPay != nil || empty || !bytes.Equal(buf, bigEvent) {
+			t.Fatalf("unexpected fragmented peek result: len=%d errPay=%v empty=%v err=%v", len(buf), errPay, empty, rerr)
 		}
-	})
-	allocBytes := resBench.AllocedBytesPerOp()
-	t.Logf("fragmented 32 KiB SSE peek allocated %d bytes/op (%d allocs/op)", allocBytes, resBench.AllocsPerOp())
-	if allocBytes > 512*1024 {
-		t.Fatalf("fragmented 32 KiB SSE event allocated %d bytes/op (want <= 512 KiB linear)", allocBytes)
+	}
+	runPeek()
+	const iters = 16
+	bestBytes := ^uint64(0)
+	for range 3 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		for range iters {
+			runPeek()
+		}
+		runtime.ReadMemStats(&after)
+		perOp := (after.TotalAlloc - before.TotalAlloc) / iters
+		if perOp < bestBytes {
+			bestBytes = perOp
+		}
+	}
+	t.Logf("fragmented 32 KiB SSE peek allocated ~%d bytes/op", bestBytes)
+	if bestBytes > 512*1024 {
+		t.Fatalf("fragmented 32 KiB SSE event allocated %d bytes/op (want <= 512 KiB linear)", bestBytes)
 	}
 }

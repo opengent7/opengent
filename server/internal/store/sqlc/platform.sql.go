@@ -120,7 +120,6 @@ type ListPlatformProjectsRow struct {
 }
 
 // scope: platform 超级管理员分页查看跨租户项目列表。
-// 跨租户项目列表（平台作用域）；tenant_id / q 为空表示不过滤；q 已转义 LIKE 通配符。
 func (q *Queries) ListPlatformProjects(ctx context.Context, arg ListPlatformProjectsParams) ([]ListPlatformProjectsRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformProjects,
 		arg.TenantID,
@@ -244,7 +243,6 @@ type ListPlatformUsersRow struct {
 }
 
 // scope: platform 超级管理员跨租户列出平台用户及其所属租户。
-// 跨租户用户列表（平台作用域），附带所属租户；q 已转义 LIKE 通配符。
 func (q *Queries) ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformUsers,
 		arg.Q,
@@ -283,8 +281,7 @@ const lockPlatformSettings = `-- name: LockPlatformSettings :exec
 SELECT id FROM platform_settings WHERE id = 'default' FOR UPDATE
 `
 
-// 部分更新平台设置（读取当前值 → 按省略的开关保持原值合并 → 整体写回某一列）前加行锁（第 330 项）：并发的修改串行化，后一个在锁
-// 释放后读到前一个已提交的值（READ COMMITTED 下加锁之后的语句使用新的快照），不会用各自读到的旧值互相覆盖。
+// 部分更新平台设置前加行锁：串行化并发修改，确保 READ COMMITTED 下后到者读到已提交的新值。
 func (q *Queries) LockPlatformSettings(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, lockPlatformSettings)
 	return err
@@ -578,7 +575,7 @@ UPDATE platform_settings SET image_build_service_on = $1::boolean, updated_at = 
 WHERE id = 'default' AND image_build_service_on IS DISTINCT FROM $1::boolean
 `
 
-// 记录本次启动时构建服务是否开启（第 88 项）；只在取值变化时更新，返回 1 的副本负责由关闭变为开启时的补发通知。
+// 仅在状态变更时更新，返回 1 的副本负责由关变开时的补发通知。
 func (q *Queries) SetImageBuildServiceOn(ctx context.Context, on bool) (int64, error) {
 	result, err := q.db.Exec(ctx, setImageBuildServiceOn, on)
 	if err != nil {
@@ -591,7 +588,6 @@ const setImageBuildSettings = `-- name: SetImageBuildSettings :one
 UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen
 `
 
-// 自定义镜像构建的平台设置（限额、扫描下限，plan 4.5 / 6.1），整体替换，由 domain.ParseImageBuildSettings 校验。
 func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) (PlatformSetting, error) {
 	row := q.db.QueryRow(ctx, setImageBuildSettings, imageBuild)
 	var i PlatformSetting
@@ -623,7 +619,6 @@ const setInstanceLogSettings = `-- name: SetInstanceLogSettings :one
 UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen
 `
 
-// 实例日志返回前是否替换格式已知的 Key 与令牌（第 228 项），整体替换，由 domain.InstanceLogSettings 校验。
 func (q *Queries) SetInstanceLogSettings(ctx context.Context, instanceLogs []byte) (PlatformSetting, error) {
 	row := q.db.QueryRow(ctx, setInstanceLogSettings, instanceLogs)
 	var i PlatformSetting
@@ -655,7 +650,6 @@ const setSecretEnvSettings = `-- name: SetSecretEnvSettings :one
 UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen
 `
 
-// 平台放行的 T3CODE_ 密钥变量名（待确认第 46 项），整体替换，由 domain.SecretEnvSettings 校验。
 func (q *Queries) SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (PlatformSetting, error) {
 	row := q.db.QueryRow(ctx, setSecretEnvSettings, secretEnv)
 	var i PlatformSetting
@@ -710,8 +704,6 @@ type UpdatePlanParams struct {
 	ID               string
 }
 
-// 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。配额拆成 default_quotas 与 image_quotas 两列
-// （domain.Quotas.PlanColumns），两者同时写入。
 func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, error) {
 	row := q.db.QueryRow(ctx, updatePlan,
 		arg.Name,

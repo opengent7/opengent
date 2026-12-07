@@ -182,13 +182,14 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			out.AccountLimits[a.ID] = domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)}
 		}
 	}
+	catalog := newCatalogIndex(entries)
 	for i, m := range members {
 		if skip, ok := skipped[m.ProviderID]; ok {
 			out.Skipped = append(out.Skipped, skip)
 			continue
 		}
 		p, ok := usable[m.ProviderID]
-		entry, served := catalogServes(entries, m)
+		entry, served := catalog.serves(m)
 		if !ok || !served {
 			continue
 		}
@@ -218,7 +219,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		dm := strategy.ContentRouting.DecisionModel
 		if p, ok := usable[dm.ProviderID]; ok && p.ProviderKind == domain.GatewayKindNative && p.PluginKey == domain.GatewayPluginOpenGent {
 			dmURL, hasDMURL := gatewayProtocolURL(p, dm.Protocol)
-			if entry, served := catalogServes(entries, domain.RouteMember{
+			if entry, served := catalog.serves(domain.RouteMember{
 				ProviderID: dm.ProviderID, BackendModel: dm.BackendModel, Protocol: dm.Protocol,
 			}); served && len(byProvider[dm.ProviderID]) > 0 && hasDMURL {
 				out.DecisionTarget = &gateway.DecisionTarget{
@@ -237,6 +238,51 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		}
 	}
 	return out, nil
+}
+
+type catalogKey struct {
+	providerID   string
+	backendModel string
+}
+
+type catalogIndex struct {
+	entries  []sqlc.ListModelRouteCatalogEntriesRow
+	first    map[catalogKey]int
+	overflow map[catalogKey][]int
+}
+
+func newCatalogIndex(entries []sqlc.ListModelRouteCatalogEntriesRow) catalogIndex {
+	first := make(map[catalogKey]int, len(entries))
+	var overflow map[catalogKey][]int
+	for i := range entries {
+		k := catalogKey{providerID: entries[i].ProviderID, backendModel: entries[i].BackendModel}
+		if _, exists := first[k]; !exists {
+			first[k] = i
+			continue
+		}
+		if overflow == nil {
+			overflow = make(map[catalogKey][]int)
+		}
+		overflow[k] = append(overflow[k], i)
+	}
+	return catalogIndex{entries: entries, first: first, overflow: overflow}
+}
+
+func (c catalogIndex) serves(m domain.RouteMember) (sqlc.ListModelRouteCatalogEntriesRow, bool) {
+	k := catalogKey{providerID: m.ProviderID, backendModel: m.BackendModel}
+	i, ok := c.first[k]
+	if !ok {
+		return sqlc.ListModelRouteCatalogEntriesRow{}, false
+	}
+	if e := c.entries[i]; e.BackendRouteRef == m.BackendRouteRef && slices.Contains(e.Protocols, m.Protocol) {
+		return e, true
+	}
+	for _, j := range c.overflow[k] {
+		if e := c.entries[j]; e.BackendRouteRef == m.BackendRouteRef && slices.Contains(e.Protocols, m.Protocol) {
+			return e, true
+		}
+	}
+	return sqlc.ListModelRouteCatalogEntriesRow{}, false
 }
 
 func catalogServes(entries []sqlc.ListModelRouteCatalogEntriesRow, m domain.RouteMember) (sqlc.ListModelRouteCatalogEntriesRow, bool) {

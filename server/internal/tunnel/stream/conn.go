@@ -17,9 +17,24 @@ const (
 	MaxChunk = 32 * 1024
 	// Close 等待发送锁的上限，超时直接中止流防流控死锁。
 	finTimeout = time.Second
-	// 发送 fin 后留给对端读完余量数据的宽限时间。
-	drainGrace = 2 * time.Second
 )
+
+// 发送 fin 后留给对端读完余量数据的宽限时间（默认 2s，测试可通过 SetDrainGraceForTest 缩短）。
+var drainGraceNanos atomic.Int64
+
+func init() {
+	drainGraceNanos.Store(int64(2 * time.Second))
+}
+
+func currentDrainGrace() time.Duration {
+	return time.Duration(drainGraceNanos.Load())
+}
+
+// SetDrainGraceForTest overrides the FIN drain grace duration in a race-free way and returns a restore function.
+func SetDrainGraceForTest(d time.Duration) func() {
+	prev := drainGraceNanos.Swap(int64(d))
+	return func() { drainGraceNanos.Store(prev) }
+}
 
 type FrameStream interface {
 	// 须串行调用，以取消底层流解除阻塞。
@@ -140,10 +155,11 @@ func (c *Conn) Close() error {
 		timer := time.NewTimer(finTimeout)
 		defer timer.Stop()
 		finSent := false
+		grace := currentDrainGrace()
 		select {
 		case c.sendSem <- struct{}{}:
 			// 给慢接收端独立预算恢复 FIN 发送（前序数据可能耗尽流控窗口）。
-			timer.Reset(drainGrace)
+			timer.Reset(grace)
 			// FIN 也可能被流控阻塞；须先让 Close 返回，gRPC 才会结束服务端流并解除 Send 阻塞。
 			sent := make(chan bool, 1)
 			go func() {
@@ -162,7 +178,7 @@ func (c *Conn) Close() error {
 			if c.halfClose != nil {
 				c.halfClose()
 			}
-			time.AfterFunc(drainGrace, c.abort)
+			time.AfterFunc(grace, c.abort)
 			return
 		}
 		c.abort()

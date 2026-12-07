@@ -7,18 +7,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type AuditLogService interface {
-	List(ctx context.Context, f service.AuditLogFilter, pageSize int, pageToken string) (*service.AuditLogPage, error)
-	ListPlatform(ctx context.Context, f service.AuditLogFilter, pageSize int, pageToken string) (*service.AuditLogPage, error)
-}
-
 func (a *API) ListAuditLogs(ctx context.Context, req gen.ListAuditLogsRequestObject) (gen.ListAuditLogsResponseObject, error) {
 	p := req.Params
 	f := service.AuditLogFilter{
 		Since: deref(p.Since), Until: deref(p.Until), ActorID: deref(p.ActorId), Action: deref(p.Action),
-		ResourceType: deref(p.ResourceType), ResourceID: deref(p.ResourceId), Result: string(deref(p.Result)),
+		ResourceType: deref(p.ResourceType), ResourceID: deref(p.ResourceId), Result: enumStr(p.Result),
 	}
-	page, err := a.AuditLogs.List(ctx, f, deref(p.PageSize), deref(p.PageToken))
+	size, token := pageParams(p.PageSize, p.PageToken)
+	page, err := a.AuditLogs.List(ctx, f, size, token)
 	if err != nil {
 		return nil, err
 	}
@@ -30,9 +26,10 @@ func (a *API) ListPlatformAuditLogs(ctx context.Context, req gen.ListPlatformAud
 	f := service.AuditLogFilter{
 		TenantID: deref(p.TenantId),
 		Since:    deref(p.Since), Until: deref(p.Until), ActorID: deref(p.ActorId), Action: deref(p.Action),
-		ResourceType: deref(p.ResourceType), ResourceID: deref(p.ResourceId), Result: string(deref(p.Result)),
+		ResourceType: deref(p.ResourceType), ResourceID: deref(p.ResourceId), Result: enumStr(p.Result),
 	}
-	page, err := a.AuditLogs.ListPlatform(ctx, f, deref(p.PageSize), deref(p.PageToken))
+	size, token := pageParams(p.PageSize, p.PageToken)
+	page, err := a.AuditLogs.ListPlatform(ctx, f, size, token)
 	if err != nil {
 		return nil, err
 	}
@@ -40,19 +37,12 @@ func (a *API) ListPlatformAuditLogs(ctx context.Context, req gen.ListPlatformAud
 }
 
 func auditLogListDTO(page *service.AuditLogPage) gen.AuditLogList {
-	out := gen.AuditLogList{Items: make([]gen.AuditLog, 0, len(page.Items))}
-	for _, l := range page.Items {
-		out.Items = append(out.Items, auditLogDTO(l))
-	}
-	if page.NextPageToken != "" {
-		out.NextPageToken = &page.NextPageToken
-	}
-	return out
+	return gen.AuditLogList{Items: mapSlice(page.Items, auditLogDTO), NextPageToken: optStr(page.NextPageToken)}
 }
 
 func auditLogDTO(l service.AuditLogView) gen.AuditLog {
 	return gen.AuditLog{
-		Id: l.ID, TenantId: optString(l.TenantID), ActorType: gen.AuditLogActorType(l.ActorType), ActorId: l.ActorID,
+		Id: l.ID, TenantId: optStr(l.TenantID), ActorType: gen.AuditLogActorType(l.ActorType), ActorId: l.ActorID,
 		ActorRole: l.ActorRole, Ip: l.IP, UserAgent: l.UserAgent, Action: l.Action, ResourceType: l.ResourceType,
 		ResourceId: l.ResourceID, Params: l.Params, Result: gen.AuditLogResult(l.Result), CreatedAt: l.CreatedAt,
 	}

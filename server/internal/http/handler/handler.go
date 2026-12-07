@@ -2,9 +2,12 @@ package handler
 
 import (
 	"context"
-	"io"
+	"encoding/json"
+	"slices"
 	"sync"
 	"time"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -31,27 +34,6 @@ type AuthService interface {
 	RevokeSession(ctx context.Context, id auth.Identity, sessionID string) error
 	CreateNativeAuthorization(ctx context.Context, id auth.Identity, in service.NativeAuthorizationInput) (*service.NativeAuthorization, error)
 	ExchangeNativeAuthorization(ctx context.Context, in service.NativeTokenInput) (*service.Tokens, error)
-}
-
-type BreakGlassService interface {
-	Create(ctx context.Context, instanceID string, req domain.BreakGlassRequest) (service.BreakGlassGrantView, error)
-	CreateShare(ctx context.Context, instanceID string, req domain.ShareRequest) (service.BreakGlassGrantView, error)
-	List(ctx context.Context, f service.BreakGlassFilter, pageSize int, pageToken string) (*service.BreakGlassPage, error)
-	Get(ctx context.Context, grantID string) (service.BreakGlassGrantView, error)
-	Approve(ctx context.Context, grantID string) (service.BreakGlassGrantView, error)
-	Deny(ctx context.Context, grantID string) (service.BreakGlassGrantView, error)
-	Revoke(ctx context.Context, grantID string) (service.BreakGlassGrantView, error)
-	Connect(ctx context.Context, grantID string) (*service.ConnectResult, error)
-}
-
-type SAService interface {
-	List(ctx context.Context) ([]service.SAView, error)
-	Get(ctx context.Context, id string) (service.SAView, error)
-	Create(ctx context.Context, in service.SAInput) (service.SAView, error)
-	Update(ctx context.Context, id string, in service.SAInput) (service.SAView, error)
-	ListKeys(ctx context.Context, id string) ([]service.APITokenView, error)
-	CreateKey(ctx context.Context, id string, in service.SAKeyInput) (service.APITokenView, string, error)
-	RevokeKey(ctx context.Context, id, keyID string) error
 }
 
 type MeService interface {
@@ -110,10 +92,6 @@ type PlatformService interface {
 	UpdateModelGatewaySettings(ctx context.Context, in service.ModelGatewaySettingsUpdate) (domain.ModelGatewaySettings, error)
 }
 
-type BrandAssetService interface {
-	Get(ctx context.Context, id string) (service.BrandAssetContent, error)
-}
-
 type ProjectService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.ProjectPage, error)
 	Stats(ctx context.Context, projectID string) (memberCount, instanceCount int64, err error)
@@ -138,81 +116,6 @@ type MemberService interface {
 	Accept(ctx context.Context, in service.AcceptInput) (*service.AcceptResult, error)
 }
 
-type CatalogService interface {
-	ListAgents(ctx context.Context) ([]service.AgentView, error)
-	GetAgent(ctx context.Context, ref string) (service.AgentView, error)
-	UpdateAgent(ctx context.Context, ref string, in service.AgentUpdate) (service.AgentView, error)
-	ListAgentVersions(ctx context.Context, ref string) ([]service.AgentVersionView, error)
-	CreateAgentVersion(ctx context.Context, ref string, in service.CreateAgentVersionInput) (*service.AgentVersionView, error)
-	ListTenantAgents(ctx context.Context) ([]service.TenantAgentView, error)
-	UpdateTenantAgent(ctx context.Context, ref string, in service.TenantAgentUpdate) (service.TenantAgentView, error)
-	ChangeAgentVersion(ctx context.Context, ref, version string, in service.AgentVersionOp) (*service.AgentVersionView, error)
-	FetchAgentArtifacts(ctx context.Context, ref, version string, platforms []string, force bool) (*service.AgentVersionView, error)
-	UploadAgentArtifact(ctx context.Context, ref, version, platform string, body io.Reader) (*service.AgentArtifactView, error)
-	GetAgentPackageSettings(ctx context.Context) (service.AgentPackageSettingsView, error)
-	UpdateAgentPackageSettings(ctx context.Context, in domain.AgentPackageSettingsUpdate) (service.AgentPackageSettingsView, error)
-	GetTenantAgentPackagePolicy(ctx context.Context) (service.TenantAgentPackagePolicyView, error)
-	UpdateTenantAgentPackagePolicy(ctx context.Context, in domain.TenantAgentPackagePolicyUpdate) (service.TenantAgentPackagePolicyView, error)
-	ListRuntimes(ctx context.Context) ([]service.RuntimeVersionView, error)
-	CreateRuntime(ctx context.Context, in service.CreateRuntimeInput) (service.RuntimeVersionView, error)
-	ChangeRuntime(ctx context.Context, ref, op, reason string, force ...bool) (service.RuntimeVersionView, error)
-}
-
-type NotificationService interface {
-	List(ctx context.Context, id auth.Identity, unreadOnly bool, pageSize int, pageToken string) (*service.NotificationPage, error)
-	MarkRead(ctx context.Context, id auth.Identity, notificationID string) error
-	MarkAllRead(ctx context.Context, id auth.Identity) error
-}
-
-type TenantDomainService interface {
-	List(ctx context.Context, pageSize int, pageToken string) (*service.TenantDomainPage, error)
-	Create(ctx context.Context, name string) (service.TenantDomainView, error)
-	Verify(ctx context.Context, id string) (service.TenantDomainView, error)
-	Update(ctx context.Context, id string, autoJoin, requireSSO *bool) (service.TenantDomainView, error)
-	Delete(ctx context.Context, id string) error
-}
-
-type SSOService interface {
-	OIDCVerificationInfo(ctx context.Context, token string) (*service.OIDCVerificationInfo, error)
-	VerifyEmail(ctx context.Context, token string) (*service.OIDCVerificationResult, error)
-	Get(ctx context.Context) (*service.SSOConfig, error)
-	Put(ctx context.Context, in service.SSOConfigInput) (*service.SSOConfig, error)
-	Test(ctx context.Context) (*service.SSOTestResult, error)
-	Authorize(ctx context.Context, slug, returnTo, userAgent string) (string, error)
-	Callback(ctx context.Context, slug, code, state, idpError string) (*service.CallbackResult, error)
-}
-
-type TargetService interface {
-	List(ctx context.Context, projectID string) ([]*service.TargetView, error)
-	Get(ctx context.Context, targetID string) (*service.TargetView, error)
-	Create(ctx context.Context, in service.CreateTargetInput) (*service.TargetView, error)
-	Update(ctx context.Context, targetID string, in service.TargetUpdate) (*service.TargetView, error)
-	Delete(ctx context.Context, targetID string) error
-	SetVisibility(ctx context.Context, targetID, mode string, projectIDs []string) (*service.TargetView, error)
-	CreateRegistrationToken(ctx context.Context, targetID string) (*service.RegistrationToken, error)
-	StartSSHInstall(ctx context.Context, targetID string, in service.SSHInstallInput) (service.SSHInstallView, error)
-	GetSSHInstall(ctx context.Context, targetID, installID string) (service.SSHInstallView, error)
-	ListNodes(ctx context.Context, targetID string) ([]service.NodeInfo, error)
-	SetNodeScheduling(ctx context.Context, targetID, nodeID, op string) (*service.NodeInfo, error)
-	DeleteNode(ctx context.Context, targetID, nodeID string) error
-	SetK8sCredential(ctx context.Context, targetID string, in service.K8sCredentialInput) (*service.K8sCredentialView, error)
-	GetK8sCredential(ctx context.Context, targetID string) (*service.K8sCredentialView, error)
-	VerifyK8sCredential(ctx context.Context, targetID string) (*service.K8sCredentialView, error)
-	ListSandboxDrivers(ctx context.Context) ([]service.SandboxDriverView, error)
-	RelayAvailable() bool
-	RelaySelectable(ctx context.Context) (bool, error)
-	SetSandboxCredential(ctx context.Context, targetID, apiKey string) (*service.SandboxCredentialView, error)
-	GetSandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
-	VerifySandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
-	EgressTranslation(ctx context.Context, targetID, projectID string) (*service.EgressTranslationView, error)
-	ReapplySandboxEgress(ctx context.Context, targetID string) (*service.EgressReapplyView, error)
-	K8sRBACManifest(ctx context.Context, targetID string) (string, error)
-}
-
-type MCPEndpointService interface {
-	CreateConnection(ctx context.Context, instanceID string, in service.MCPConnectionInput) (*service.MCPConnection, error)
-}
-
 type API struct {
 	DB                   Pinger
 	Auth                 AuthService
@@ -220,44 +123,44 @@ type API struct {
 	Tenants              TenantService
 	Projects             ProjectService
 	Members              MemberService
-	Catalog              CatalogService
-	RuntimeRollouts      RuntimeRolloutService
+	Catalog              *service.CatalogService
+	RuntimeRollouts      *service.RuntimeRolloutService
 	RuntimeVerifications *service.RuntimeVerificationService
-	Notifications        NotificationService
-	SSO                  SSOService
-	TenantDomains        TenantDomainService
-	Targets              TargetService
+	Notifications        *service.NotificationService
+	SSO                  *service.SSOService
+	TenantDomains        *service.TenantDomainService
+	Targets              *service.TargetService
 	Instances            InstanceService
-	TenantExport         TenantExportService
-	TenantDeletion       TenantDeletionService
-	Signups              SignupService
-	BreakGlass           BreakGlassService
-	MCP                  MCPEndpointService
-	ServiceAccounts      SAService
-	InstanceClasses      InstanceClassService
-	Quotas               QuotaService
-	AuditLogs            AuditLogService
-	BrandAssets          BrandAssetService
+	TenantExport         *service.TenantExportService
+	TenantDeletion       *service.TenantDeletionService
+	Signups              *service.SignupService
+	BreakGlass           *service.BreakGlassService
+	MCP                  *service.MCPEndpointService
+	ServiceAccounts      *service.SAService
+	InstanceClasses      *service.InstanceClassService
+	Quotas               *service.QuotaService
+	AuditLogs            *service.AuditLogService
+	BrandAssets          *service.BrandAssetService
 	Platform             PlatformService
-	Events               EventService
-	LifecyclePolicies    LifecyclePolicyService
-	Egress               EgressService
+	Events               *service.EventService
+	LifecyclePolicies    *service.LifecyclePolicyService
+	Egress               *service.EgressService
 	EgressRequests       EgressRequestService
-	EgressBlocks         EgressBlockService
-	ModelProviders       ModelProviderService
+	EgressBlocks         *service.EgressService
+	ModelProviders       *service.ModelProviderService
 	ModelGateway         ModelGatewayService
-	ModelRouteGroups     ModelRouteGroupService
-	ModelGatewayPlugins  ModelGatewayPluginService
-	ModelGatewayPolicies ModelGatewayPolicyService
-	ModelVirtualKeys     ModelVirtualKeyService
-	Secrets              SecretService
-	Snapshots            SnapshotService
-	Capabilities         CapabilityService
-	CustomImages         CustomImageService
-	Registry             RegistryService
-	Usage                UsageService
-	LLMUsage             LLMUsageService
-	SystemStatus         SystemStatusService
+	ModelRouteGroups     *service.ModelRouteGroupService
+	ModelGatewayPlugins  *service.ModelGatewayPluginService
+	ModelGatewayPolicies *service.ModelGatewayPolicyService
+	ModelVirtualKeys     *service.ModelVirtualKeyService
+	Secrets              *service.SecretService
+	Snapshots            *service.SnapshotService
+	Capabilities         *service.CapabilityService
+	CustomImages         *service.CustomImageService
+	Registry             *service.RegistryService
+	Usage                *service.UsageService
+	LLMUsage             *service.LLMUsageService
+	SystemStatus         *service.SystemStatusService
 	PublicURL            string
 	Clock                interface{ Now() time.Time }
 	Translator           *i18n.Translator
@@ -270,6 +173,13 @@ func (a *API) translator() *i18n.Translator {
 		return a.Translator
 	}
 	return defaultTranslator()
+}
+
+func (a *API) now() time.Time {
+	if a.Clock != nil {
+		return a.Clock.Now()
+	}
+	return time.Now().UTC()
 }
 
 var _ gen.StrictServerInterface = (*API)(nil)
@@ -290,3 +200,199 @@ func identity(ctx context.Context) (auth.Identity, error) {
 }
 
 var errInvalidBody = errs.New(errs.CodeInvalidArgument, "request body is required")
+
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func optStr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func optBool(v bool) *bool {
+	if !v {
+		return nil
+	}
+	return &v
+}
+
+func optPos[T ~int | ~int32 | ~int64](v T) *T {
+	if v <= 0 {
+		return nil
+	}
+	return &v
+}
+
+func optEnum[T ~string](s string) *T {
+	if s == "" {
+		return nil
+	}
+	v := T(s)
+	return &v
+}
+
+func strPtr[T ~string](v *T) *string {
+	if v == nil {
+		return nil
+	}
+	s := string(*v)
+	return &s
+}
+
+func enumStr[T ~string](v *T) string {
+	if v == nil {
+		return ""
+	}
+	return string(*v)
+}
+
+func strs[T ~string](in []T) []string {
+	out := make([]string, len(in))
+	for i, v := range in {
+		out[i] = string(v)
+	}
+	return out
+}
+
+func strsPtr[T ~string](in *[]T) *[]string {
+	if in == nil {
+		return nil
+	}
+	out := strs(*in)
+	return &out
+}
+
+func typed[T ~string](in []string) []T {
+	out := make([]T, len(in))
+	for i, v := range in {
+		out[i] = T(v)
+	}
+	return out
+}
+
+func optTyped[T ~string](in []string) *[]T {
+	if len(in) == 0 {
+		return nil
+	}
+	out := typed[T](in)
+	return &out
+}
+
+func optSlice[T any](s []T) *[]T {
+	if len(s) == 0 {
+		return nil
+	}
+	return &s
+}
+
+func optSliceClone[T any](s []T) *[]T {
+	if len(s) == 0 {
+		return nil
+	}
+	c := slices.Clone(s)
+	return &c
+}
+
+func optNonNilSlice[T any](s []T) *[]T {
+	if s == nil {
+		return nil
+	}
+	return &s
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func mapSlice[A, B any](in []A, fn func(A) B) []B {
+	out := make([]B, len(in))
+	for i, v := range in {
+		out[i] = fn(v)
+	}
+	return out
+}
+
+func mapSliceErr[A, B any](in []A, fn func(A) (B, error)) ([]B, error) {
+	out := make([]B, len(in))
+	for i, v := range in {
+		var err error
+		if out[i], err = fn(v); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func pageParams(size *int, token *string) (int, string) {
+	return deref(size), deref(token)
+}
+
+func optDate(d *openapi_types.Date) *time.Time {
+	if d == nil {
+		return nil
+	}
+	return &d.Time
+}
+
+func optDateVal(d *openapi_types.Date) time.Time {
+	if d == nil {
+		return time.Time{}
+	}
+	return d.Time
+}
+
+func optUTC(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}
+
+func recast[T any](v any) (T, error) {
+	var out T
+	b, err := json.Marshal(v)
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(b, &out)
+	return out, err
+}
+
+func remarshalPtr[T, S any](in *S) (*T, error) {
+	if in == nil {
+		return nil, nil
+	}
+	v, err := recast[T](in)
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+func requireBody[B, R any](b *B, fn func(*B) (R, error)) (R, error) {
+	if b == nil {
+		var zero R
+		return zero, errInvalidBody
+	}
+	return fn(b)
+}
+
+func requireBodyErr[B any](b *B, fn func(*B) error) error {
+	if b == nil {
+		return errInvalidBody
+	}
+	return fn(b)
+}

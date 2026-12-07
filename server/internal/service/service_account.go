@@ -9,8 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -238,10 +236,7 @@ func (s *SAService) Create(ctx context.Context, in SAInput) (SAView, error) {
 			ID: id, TenantID: sc.tenantID, Name: cfg.name, Description: cfg.description, Role: cfg.role,
 			Scopes: cfg.scopes, CreatedBy: text(sc.userID),
 		}); err != nil {
-			if isUniqueViolation(err) {
-				return errs.New(errs.CodeConflict, "a service account with this name already exists").WithDetails(map[string]any{"field": "name"})
-			}
-			return err
+			return conflictOr(err, "a service account with this name already exists", "name")
 		}
 		tenantRole, projectRole := membershipRole(cfg.role)
 		if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{TenantID: sc.tenantID, UserID: id, Role: tenantRole}); err != nil {
@@ -286,10 +281,7 @@ func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, 
 			Name: cfg.name, Description: cfg.description, Role: cfg.role, Scopes: cfg.scopes, Status: cfg.status,
 			TenantID: sc.tenantID, ID: id,
 		}); err != nil {
-			if isUniqueViolation(err) {
-				return errs.New(errs.CodeConflict, "a service account with this name already exists").WithDetails(map[string]any{"field": "name"})
-			}
-			return err
+			return conflictOr(err, "a service account with this name already exists", "name")
 		}
 		if err := q.SetServiceAccountUser(ctx, sqlc.SetServiceAccountUserParams{Name: cfg.name, Status: cfg.status, ID: id}); err != nil {
 			return err
@@ -478,8 +470,5 @@ func (s *SAService) RevokeKey(ctx context.Context, id, keyID string) error {
 }
 
 func notFoundIfNoRows(err error) error {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errs.NotFound("service account")
-	}
-	return err
+	return notFoundOr(err, "service account")
 }

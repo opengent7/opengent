@@ -64,8 +64,12 @@ func (f *rolloutFixture) action(id, action string) {
 
 func (f *rolloutFixture) active(id string, at *time.Time, pinned bool) {
 	f.t.Helper()
+	stateChangedAt := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if at != nil {
+		stateChangedAt = *at
+	}
 	err := db.WithScopeTx(context.Background(), store.Scope{TenantID: f.lp.w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(context.Background(), `UPDATE agent_instances SET last_active_at=$3, pinned=$4 WHERE tenant_id=$1 AND id=$2`, f.lp.w.tenantA, id, at, pinned)
+		_, err := tx.Exec(context.Background(), `UPDATE agent_instances SET last_active_at=$3, state_changed_at=$4, pinned=$5 WHERE tenant_id=$1 AND id=$2`, f.lp.w.tenantA, id, at, stateChangedAt, pinned)
 		return err
 	})
 	require.NoError(f.t, err)

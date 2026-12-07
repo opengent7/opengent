@@ -590,7 +590,12 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			if perr := a.ops.record(instanceID, kind, opID, fenceSeq, res); perr != nil {
 				a.logger.Error("persist node op state after operation failed",
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", perr)
-				if kind == "stop" && !res.GetOk() && isDefinitiveStopRejection(res.GetErrorCode()) {
+				if res.GetOk() {
+					// 落盘失败且内存已回滚：严禁在 RAM/磁盘未同步时回报 Ok:true。
+					res.Ok = false
+					res.ErrorCode = "STATE_PERSIST_ERROR"
+					res.Message = fmt.Sprintf("failed to persist %s result (%s): %v", kind, opID, perr)
+				} else if kind == "stop" && isDefinitiveStopRejection(res.GetErrorCode()) {
 					// 无法持久撤回磁盘上 PendingStopOpID 时，改报 STATE_PERSIST_ERROR 而非谎报 STALE_STOP/STOP_NOT_DISPATCHED。
 					origCode := res.GetErrorCode()
 					res.ErrorCode = "STATE_PERSIST_ERROR"

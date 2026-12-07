@@ -10,13 +10,9 @@ import (
 )
 
 const getModelGatewaySettings = `-- name: GetModelGatewaySettings :one
-
 SELECT model_gateway FROM platform_settings WHERE id = 'default'
 `
 
-// 模型网关已确认默认做法的管理员开关（D-084；待确认第 148、150、151、152、155 项）。插件目录的租户默认值（第 91 项）在
-// model_gateway_plugin.sql。
-// 模型网关的平台设置。platform_settings 不属于租户、没有 RLS，Gateway 与签发接口在租户作用域内也能读取。
 func (q *Queries) GetModelGatewaySettings(ctx context.Context) ([]byte, error) {
 	row := q.db.QueryRow(ctx, getModelGatewaySettings)
 	var model_gateway []byte
@@ -36,7 +32,6 @@ type SetModelGatewayProviderEffortRoundingParams struct {
 	ID             string
 }
 
-// 连接对推理强度取舍方向的覆盖（inherit / up / down）。
 func (q *Queries) SetModelGatewayProviderEffortRounding(ctx context.Context, arg SetModelGatewayProviderEffortRoundingParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, setModelGatewayProviderEffortRounding, arg.EffortRounding, arg.TenantID, arg.ID)
 	var i ModelGatewayProvider
@@ -112,7 +107,6 @@ type SetModelGatewayProviderManagementOptionsParams struct {
 	ID                        string
 }
 
-// 外部连接管理通道的连接选项（第 179、180、182 项）。
 func (q *Queries) SetModelGatewayProviderManagementOptions(ctx context.Context, arg SetModelGatewayProviderManagementOptionsParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, setModelGatewayProviderManagementOptions,
 		arg.ReconcileQuotaPerUnit,
@@ -191,7 +185,6 @@ type SetModelGatewayProviderSingleUpstreamAccountParams struct {
 	ID                    string
 }
 
-// 外部连接的“模型在后端只有一个上游账户”确认（第 195 项）：开启后为这个连接登记 Responses 的 continuation 绑定。
 func (q *Queries) SetModelGatewayProviderSingleUpstreamAccount(ctx context.Context, arg SetModelGatewayProviderSingleUpstreamAccountParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, setModelGatewayProviderSingleUpstreamAccount, arg.SingleUpstreamAccount, arg.TenantID, arg.ID)
 	var i ModelGatewayProvider
@@ -275,7 +268,6 @@ type SetProjectModelKeyIssuersParams struct {
 	ID              string
 }
 
-// 项目对"谁能签发模型 API Key"的覆盖（inherit / all_members / project_admins）。
 func (q *Queries) SetProjectModelKeyIssuers(ctx context.Context, arg SetProjectModelKeyIssuersParams) (Project, error) {
 	row := q.db.QueryRow(ctx, setProjectModelKeyIssuers, arg.ModelKeyIssuers, arg.TenantID, arg.ID)
 	var i Project

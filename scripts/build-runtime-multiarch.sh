@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
-# 用 buildx 一次构建 linux/amd64 + linux/arm64 的 Runtime 镜像（make runtime-image-multiarch 调用，og-init 与 runtime-agent
-# 已由 make 交叉编译到 runtime/.build/linux-<arch>/）。同一平台既有 amd64 又有 arm64 机器时，Runtime 版本必须登记多架构 index 的
-# digest，否则其中一种机器会拉到另一种架构的镜像。
+# 用 buildx 构建多架构 Runtime 镜像（make runtime-image-multiarch 调用；双架构二进制由 make 交叉编译到 runtime/.build/linux-<arch>/）。
 #
 #   scripts/build-runtime-multiarch.sh --image REPO:TAG [--platforms linux/amd64,linux/arm64] [--builder NAME] [--push] [--dry-run]
 #
-# 不带 --push 时只构建（结果留在 buildx 缓存中，用于验证两种架构都能构建）；--push 推送 index 并输出 REPO@sha256:<index digest>，
-# 即登记 Runtime 版本用的镜像引用。推送前先 docker login（不要把仓库密码写进文件）。--dry-run 只做检查并打印 buildx 命令。
-# 额外的构建参数取自环境变量 RUNTIME_BUILD_ARGS（与 make runtime-image 相同，例如代理）。
+# 默认只构建验证；--push 推送多架构 index 并输出 REPO@sha256:<digest>；--dry-run 仅校验并打印命令。
+# 额外构建参数取自 RUNTIME_BUILD_ARGS。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/t3-version.sh
@@ -21,7 +18,7 @@ while [ $# -gt 0 ]; do
     --builder) BUILDER=$2; shift 2 ;;
     --push) PUSH=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -29,8 +26,7 @@ done
 case "$IMAGE" in *@*) echo "--image must be REPO:TAG (the digest is printed after the push)" >&2; exit 2 ;; esac
 case "${IMAGE##*/}" in *:*) ;; *) echo "--image must include a tag (REPO:TAG)" >&2; exit 2 ;; esac
 
-# 每种架构都要有 og-init / runtime-agent，以及当前 t3code 提交的 CLI 归档。没有归档时 Dockerfile 会退回 npm 上的上游 t3
-# （没有平台模式改动），发布的镜像不能这样构建；目录中有其他提交的归档时 Dockerfile 可能选错，也拒绝。
+# 校验双架构二进制与当前 t3code 归档，防止 Dockerfile 退回无平台改动的上游 npm 包或选错提交。
 rev=${T3_REV:-$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')}
 [ -n "$rev" ] || { echo "t3code is not a submodule at HEAD (set T3_REV)" >&2; exit 1; }
 expected_version=""
@@ -46,8 +42,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 context_dir="$work/context"
 
-# 在共享锁内一次性完成修订校验与不可变构建上下文组装（$work/context）：
-# 任何并发 fetch / build 排他替换都无法在校验与复制之间介入；后续 buildx 只读取私有 $work/context，即使共享目录在构建期间被原子交换也不受影响。
+# 在共享锁内原子完成校验并复制到私有 $work/context，隔绝构建期间的并发归档交换。
 python3 - "$rev" "$expected_version" "$base_version" "$PLATFORMS" "$context_dir" <<'PY'
 import fcntl, glob, os, re, shutil, sys
 
@@ -58,7 +53,7 @@ if not re.fullmatch(r"[0-9a-f]{10}", rev):
     sys.stderr.write(f"invalid t3code short revision {rev!r}: expected 10 lowercase hex chars\n")
     sys.exit(1)
 
-# 与 scripts/t3-version.sh 中 verify_t3_archive_version 保持相同校验规则（本脚本在共享锁内的单次 Python 进程中完成校验与复制）。
+# 校验规则同 scripts/t3-version.sh 的 verify_t3_archive_version。
 def archive_version_matches_rev(ver, target_rev, commit_proven):
     if not ver:
         return False
@@ -199,7 +194,7 @@ for staged_cli in "$context_dir/.build/t3-archive"/t3-*-linux-*.tar.gz; do
 done
 shopt -u nullglob
 
-# 默认的 docker 驱动（OrbStack、未启用 containerd 镜像存储的 Docker）不能构建多架构 index，需要 docker-container 驱动的 builder。
+# docker 驱动无法构建多架构 index，需 docker-container 驱动的 builder。
 builder_args=()
 [ -z "$BUILDER" ] || builder_args=(--builder "$BUILDER")
 driver=$(docker buildx inspect ${builder_args[@]+"${builder_args[@]}"} 2>/dev/null | awk '$1 == "Driver:" { print $2; exit }')
@@ -212,7 +207,7 @@ EOF
   exit 1
 fi
 
-# 阿里云容器镜像服务不接受 OCI attestation manifest：关闭 provenance / SBOM，index 中只有两个镜像 manifest。
+# 阿里云镜像仓库不接受 OCI attestation manifest，关闭 provenance/SBOM。
 cmd=(docker buildx build ${builder_args[@]+"${builder_args[@]}"} --platform "$PLATFORMS" --provenance=false --sbom=false
   --metadata-file "$work/metadata.json" -f "$context_dir/Dockerfile" -t "$IMAGE")
 # shellcheck disable=SC2206 # RUNTIME_BUILD_ARGS 是多个参数

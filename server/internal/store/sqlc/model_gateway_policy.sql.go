@@ -286,7 +286,6 @@ func (q *Queries) ListExistingProjectIDs(ctx context.Context, arg ListExistingPr
 }
 
 const listModelGatewayPolicies = `-- name: ListModelGatewayPolicies :many
-
 SELECT id, tenant_id, name, description, enabled, priority, mode, conditions, actions, created_by, created_at, updated_at FROM model_gateway_policies
 WHERE tenant_id = $1
   AND ($2::integer IS NULL
@@ -302,7 +301,6 @@ type ListModelGatewayPoliciesParams struct {
 	PageLimit     int32
 }
 
-// 租户级声明式模型网关策略规则（D-127）。全部查询均按 tenant_id 过滤并受 FORCE ROW LEVEL SECURITY 约束。
 func (q *Queries) ListModelGatewayPolicies(ctx context.Context, arg ListModelGatewayPoliciesParams) ([]ModelGatewayPolicy, error) {
 	rows, err := q.db.Query(ctx, listModelGatewayPolicies,
 		arg.TenantID,

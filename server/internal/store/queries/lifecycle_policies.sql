@@ -17,7 +17,6 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND (sqlc.narg('level')::text IS NULL OR
 ORDER BY level, scope_id;
 
 -- name: ListLifecyclePolicyLayers :many
--- 某个实例（或项目 / 目标 / 规格组合）适用的各层策略；空字符串的参数不匹配任何行。
 SELECT * FROM lifecycle_policies
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND ((level = 'tenant' AND scope_id = sqlc.arg('tenant_id'))

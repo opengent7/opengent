@@ -12,18 +12,11 @@ import { HelpTip } from "~/components/HelpTip";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
 import {
   expiresSoon,
   PLATFORM_ENTRY_CHOOSERS,
@@ -51,8 +44,8 @@ export function RelaySettingsSection() {
 
 type RelaySettingsCardProps = { settings: RelaySettings };
 
-export function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
-  const { t } = useTranslation(["platform", "common", "settings"]);
+function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
+  const { t } = useTranslation(["platform", "settings"]);
   const [chooser, setChooser] = useState(settings.platform_entry_chooser);
   const [renewal, setRenewal] = useState(settings.cert_renewal);
   const dirty = chooser !== settings.platform_entry_chooser || renewal !== settings.cert_renewal;
@@ -65,60 +58,52 @@ export function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
     success: t("settings:saved"),
   });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("platform:relay.title")}</CardTitle>
-        {!settings.relay_available ? (
-          <CardDescription>{t("platform:relay.notConfigured")}</CardDescription>
-        ) : null}
-      </CardHeader>
-      <CardContent>
-        <FieldGroup>
-          <Field>
-            <div className="flex items-center gap-1.5">
-              <FieldLabel>{t("platform:relay.chooser")}</FieldLabel>
-              <HelpTip content={t(`platform:relay.chooserHelp.${chooser}`)} />
-            </div>
-            <OptionSelect
-              label={t("platform:relay.chooser")}
-              value={chooser}
-              options={PLATFORM_ENTRY_CHOOSERS.map((v) => ({
-                value: v,
-                label: t(`platform:relay.choosers.${v}`),
-              }))}
-              onChange={(v) => setChooser(v as RelaySettings["platform_entry_chooser"])}
-            />
-          </Field>
-          <Field>
-            <div className="flex items-center gap-1.5">
-              <FieldLabel>{t("platform:relay.renewal")}</FieldLabel>
-              <HelpTip content={t(`platform:relay.renewalHelp.${renewal}`)} />
-            </div>
-            <OptionSelect
-              label={t("platform:relay.renewal")}
-              value={renewal}
-              options={RELAY_CERT_RENEWALS.map((v) => ({
-                value: v,
-                label: t(`platform:relay.renewals.${v}`),
-              }))}
-              onChange={(v) => setRenewal(v as RelaySettings["cert_renewal"])}
-            />
-          </Field>
-        </FieldGroup>
-      </CardContent>
-      <CardFooter className="justify-end">
-        <Button disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-          {t("common:actions.save")}
-        </Button>
-      </CardFooter>
-    </Card>
+    <SettingsCardForm
+      title={t("platform:relay.title")}
+      description={!settings.relay_available ? t("platform:relay.notConfigured") : undefined}
+      canSave={dirty}
+      saving={save.isPending}
+      onSave={() => save.mutate()}
+    >
+      <FieldGroup>
+        <Field>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("platform:relay.chooser")}</FieldLabel>
+            <HelpTip content={t(`platform:relay.chooserHelp.${chooser}`)} />
+          </div>
+          <OptionSelect
+            label={t("platform:relay.chooser")}
+            value={chooser}
+            options={PLATFORM_ENTRY_CHOOSERS.map((v) => ({
+              value: v,
+              label: t(`platform:relay.choosers.${v}`),
+            }))}
+            onChange={(v) => setChooser(v as RelaySettings["platform_entry_chooser"])}
+          />
+        </Field>
+        <Field>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("platform:relay.renewal")}</FieldLabel>
+            <HelpTip content={t(`platform:relay.renewalHelp.${renewal}`)} />
+          </div>
+          <OptionSelect
+            label={t("platform:relay.renewal")}
+            value={renewal}
+            options={RELAY_CERT_RENEWALS.map((v) => ({
+              value: v,
+              label: t(`platform:relay.renewals.${v}`),
+            }))}
+            onChange={(v) => setRenewal(v as RelaySettings["cert_renewal"])}
+          />
+        </Field>
+      </FieldGroup>
+    </SettingsCardForm>
   );
 }
 
 type RelayRenewalsCardProps = { manual: boolean };
 
-export function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
+function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
   const { t } = useTranslation(["platform", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const query = useQuery(relayRenewalsQuery());

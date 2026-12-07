@@ -16,10 +16,9 @@ func (a *API) GetInstanceLogSettings(ctx context.Context, _ gen.GetInstanceLogSe
 }
 
 func (a *API) UpdateInstanceLogSettings(ctx context.Context, req gen.UpdateInstanceLogSettingsRequestObject) (gen.UpdateInstanceLogSettingsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	s, err := a.Platform.UpdateInstanceLogSettings(ctx, domain.InstanceLogSettings{RedactSecrets: req.Body.RedactSecrets})
+	s, err := requireBody(req.Body, func(b *gen.UpdateInstanceLogSettingsJSONRequestBody) (domain.InstanceLogSettings, error) {
+		return a.Platform.UpdateInstanceLogSettings(ctx, domain.InstanceLogSettings{RedactSecrets: b.RedactSecrets})
+	})
 	if err != nil {
 		return nil, err
 	}

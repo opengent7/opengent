@@ -19,19 +19,30 @@ const (
 
 var Supported = []string{DefaultLocale, English}
 
+var supportedMatcher = func() language.Matcher {
+	tags := make([]language.Tag, 0, len(Supported))
+	for _, s := range Supported {
+		tags = append(tags, language.MustParse(s))
+	}
+	return language.NewMatcher(tags)
+}()
+
 type Translator struct {
-	bundle *goi18n.Bundle
+	bundle     *goi18n.Bundle
+	localizers map[string]*goi18n.Localizer
 }
 
 func New() (*Translator, error) {
 	b := goi18n.NewBundle(language.MustParse(DefaultLocale))
 	b.RegisterUnmarshalFunc("toml", toml.Unmarshal)
+	locs := make(map[string]*goi18n.Localizer, len(Supported))
 	for _, l := range Supported {
 		if _, err := b.LoadMessageFileFS(locales, "locales/"+l+".toml"); err != nil {
 			return nil, fmt.Errorf("load locale %s: %w", l, err)
 		}
+		locs[l] = goi18n.NewLocalizer(b, l)
 	}
-	return &Translator{bundle: b}, nil
+	return &Translator{bundle: b, localizers: locs}, nil
 }
 
 func MustNew() *Translator {
@@ -44,7 +55,11 @@ func MustNew() *Translator {
 
 func (t *Translator) T(id string, data map[string]any, prefs ...string) (string, bool) {
 	// 先按本包规则选定语言（无可信匹配回退 zh-CN），避免 go-i18n 将未知语言回退英文。
-	loc := goi18n.NewLocalizer(t.bundle, Resolve(prefs...))
+	lang := Resolve(prefs...)
+	loc := t.localizers[lang]
+	if loc == nil {
+		loc = goi18n.NewLocalizer(t.bundle, lang)
+	}
 	s, err := loc.Localize(&goi18n.LocalizeConfig{MessageID: id, TemplateData: data})
 	if err != nil {
 		return "", false
@@ -53,20 +68,21 @@ func (t *Translator) T(id string, data map[string]any, prefs ...string) (string,
 }
 
 func Resolve(prefs ...string) string {
-	tags := make([]language.Tag, 0, len(Supported))
-	for _, s := range Supported {
-		tags = append(tags, language.MustParse(s))
-	}
-	m := language.NewMatcher(tags)
 	for _, p := range prefs {
 		if p == "" {
 			continue
+		}
+		switch p {
+		case DefaultLocale:
+			return DefaultLocale
+		case English:
+			return English
 		}
 		parsed, _, err := language.ParseAcceptLanguage(p)
 		if err != nil || len(parsed) == 0 {
 			continue
 		}
-		_, idx, conf := m.Match(parsed...)
+		_, idx, conf := supportedMatcher.Match(parsed...)
 		if conf != language.No {
 			return Supported[idx]
 		}

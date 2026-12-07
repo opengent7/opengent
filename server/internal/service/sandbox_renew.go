@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -50,6 +51,39 @@ func (r *SandboxRenewer) Run(ctx context.Context) {
 	}
 }
 
+type sandboxRunFence struct {
+	revision       int64
+	lastEnsureOpID pgtype.Text
+	runtimeRunOpID pgtype.Text
+	stateChangedAt pgtype.Timestamptz
+	checkOpIDs     bool
+}
+
+func sandboxRunFenceFrom(inst sqlc.AgentInstance) sandboxRunFence {
+	return sandboxRunFence{
+		revision:       inst.Revision,
+		lastEnsureOpID: inst.LastEnsureOpID,
+		runtimeRunOpID: inst.RuntimeRunOpID,
+		stateChangedAt: inst.StateChangedAt,
+		checkOpIDs:     true,
+	}
+}
+
+func (f sandboxRunFence) matches(inst sqlc.AgentInstance) bool {
+	if f.revision > 0 && inst.Revision != f.revision {
+		return false
+	}
+	if f.checkOpIDs {
+		if inst.LastEnsureOpID != f.lastEnsureOpID || inst.RuntimeRunOpID != f.runtimeRunOpID {
+			return false
+		}
+		if f.stateChangedAt.Valid && (!inst.StateChangedAt.Valid || !inst.StateChangedAt.Time.Equal(f.stateChangedAt.Time)) {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *SandboxRenewer) RenewOnce(ctx context.Context) error {
 	var rows []sqlc.ListRenewableSandboxInstancesRow
 	err := r.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -64,9 +98,31 @@ func (r *SandboxRenewer) RenewOnce(ctx context.Context) error {
 	}
 	for _, row := range rows {
 		rctx, cancel := context.WithTimeout(ctx, time.Minute)
+		var (
+			snap    sqlc.AgentInstance
+			missing bool
+		)
+		if serr := r.store.WithScope(rctx, store.Scope{TenantID: row.TenantID}, func(q *sqlc.Queries) error {
+			var gerr error
+			snap, gerr = q.GetInstance(rctx, sqlc.GetInstanceParams{TenantID: row.TenantID, ID: row.ID})
+			if errors.Is(gerr, pgx.ErrNoRows) {
+				missing = true
+				return nil
+			}
+			return gerr
+		}); serr != nil {
+			cancel()
+			r.logger.WarnContext(ctx, "load sandbox instance before renew", "instance_id", row.ID, "tenant_id", row.TenantID, "error", serr)
+			continue
+		}
+		if missing || snap.State != string(domain.StateRunning) {
+			cancel()
+			continue
+		}
+		fence := sandboxRunFenceFrom(snap)
 		err := r.renew(rctx, provider.Instance{ID: row.ID, TenantID: row.TenantID, TargetID: row.TargetID})
 		if errors.Is(err, sandbox.ErrSandboxPaused) {
-			changed, _, herr := markSandboxHibernated(rctx, r.store, row.TenantID, row.ID)
+			changed, _, herr := markSandboxHibernatedFenced(rctx, r.store, row.TenantID, row.ID, &fence)
 			cancel()
 			if herr != nil {
 				r.logger.WarnContext(ctx, "sync paused sandbox to hibernated", "instance_id", row.ID, "tenant_id", row.TenantID, "target_id", row.TargetID, "error", herr)
@@ -83,7 +139,15 @@ func (r *SandboxRenewer) RenewOnce(ctx context.Context) error {
 	return nil
 }
 
-func markSandboxHibernated(ctx context.Context, s Store, tenantID, instanceID string) (bool, string, error) {
+func markSandboxHibernated(ctx context.Context, s Store, tenantID, instanceID string, expectedRevision ...int64) (bool, string, error) {
+	var fence *sandboxRunFence
+	if len(expectedRevision) > 0 && expectedRevision[0] > 0 {
+		fence = &sandboxRunFence{revision: expectedRevision[0]}
+	}
+	return markSandboxHibernatedFenced(ctx, s, tenantID, instanceID, fence)
+}
+
+func markSandboxHibernatedFenced(ctx context.Context, s Store, tenantID, instanceID string, fence *sandboxRunFence) (bool, string, error) {
 	var changed bool
 	var curState string
 	err := s.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -93,6 +157,10 @@ func markSandboxHibernated(ctx context.Context, s Store, tenantID, instanceID st
 		}
 		curState = inst.State
 		if inst.State != string(domain.StateRunning) {
+			return nil
+		}
+		if fence != nil && !fence.matches(inst) {
+			// 实例在 renew 期间已进入新修订或新运行代次：拒绝用旧轮次的 ErrSandboxPaused 覆写活跃运行。
 			return nil
 		}
 		if _, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: tenantID, InstanceID: instanceID}); err == nil {

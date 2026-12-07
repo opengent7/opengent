@@ -28,7 +28,6 @@ func (q *Queries) AddInstanceSecretBinding(ctx context.Context, arg AddInstanceS
 }
 
 const createSecret = `-- name: CreateSecret :one
-
 INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description,
                      value_enc, last4, allowed_project_ids, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
@@ -52,7 +51,6 @@ type CreateSecretParams struct {
 	CreatedBy         pgtype.Text
 }
 
-// 三作用域密钥（M1b G4，需求文档 §6.5）。value_enc 只在下发实例配置时读取。
 func (q *Queries) CreateSecret(ctx context.Context, arg CreateSecretParams) (Secret, error) {
 	row := q.db.QueryRow(ctx, createSecret,
 		arg.ID,
@@ -121,7 +119,6 @@ type DeleteInstanceUserSecretBindingsParams struct {
 	OwnerID    string
 }
 
-// 转移实例所有权时解除原所有者个人密钥的绑定。
 func (q *Queries) DeleteInstanceUserSecretBindings(ctx context.Context, arg DeleteInstanceUserSecretBindingsParams) error {
 	_, err := q.db.Exec(ctx, deleteInstanceUserSecretBindings, arg.TenantID, arg.InstanceID, arg.OwnerID)
 	return err
@@ -275,7 +272,6 @@ type ListTenantSecretsParams struct {
 	UserID   string
 }
 
-// 租户内全部租户级与项目级密钥，以及调用者本人的成员级密钥（租户管理员视图；可见性过滤在 service 层）。
 // 模型网关用途的密钥（purpose <> 'general'）只经模型网关接口维护，不出现在这里。
 func (q *Queries) ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error) {
 	rows, err := q.db.Query(ctx, listTenantSecrets, arg.TenantID, arg.UserID)

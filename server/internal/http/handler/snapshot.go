@@ -7,25 +7,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type SnapshotService interface {
-	List(ctx context.Context, instanceID string, pageSize int, pageToken string) (*service.SnapshotPage, error)
-	Get(ctx context.Context, instanceID, snapshotID string) (service.SnapshotView, error)
-	Delete(ctx context.Context, instanceID, snapshotID string) error
-}
-
 func (a *API) ListInstanceSnapshots(ctx context.Context, req gen.ListInstanceSnapshotsRequestObject) (gen.ListInstanceSnapshotsResponseObject, error) {
-	page, err := a.Snapshots.List(ctx, req.Instance, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.Snapshots.List(ctx, req.Instance, size, token)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListInstanceSnapshots200JSONResponse{Items: make([]gen.Snapshot, 0, len(page.Items))}
-	for _, s := range page.Items {
-		resp.Items = append(resp.Items, snapshotDTO(s))
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListInstanceSnapshots200JSONResponse{Items: mapSlice(page.Items, snapshotDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) GetInstanceSnapshot(ctx context.Context, req gen.GetInstanceSnapshotRequestObject) (gen.GetInstanceSnapshotResponseObject, error) {
@@ -50,7 +38,7 @@ func snapshotDTO(s service.SnapshotView) gen.Snapshot {
 		Type: gen.SnapshotType(s.Type), Status: gen.SnapshotStatus(s.Status), SizeBytes: s.SizeBytes,
 		FormatVersion: gen.SnapshotFormatVersion(s.FormatVersion), ReferencedBytes: s.ReferencedBytes,
 		CreatedAt: s.CreatedAt, CompletedAt: s.CompletedAt, ExpiresAt: s.ExpiresAt,
-		Error: optString(s.Error), RuntimeVersionId: optString(s.RuntimeVersionID),
-		OperationId: optString(s.OperationID), CreatedBy: optString(s.CreatedBy),
+		Error: optStr(s.Error), RuntimeVersionId: optStr(s.RuntimeVersionID),
+		OperationId: optStr(s.OperationID), CreatedBy: optStr(s.CreatedBy),
 	}
 }

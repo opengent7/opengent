@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
-	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -121,11 +120,8 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 			pinned = pgtype.Text{}
 			if ver != "" {
 				v, err := q.GetAgentVersion(ctx, sqlc.GetAgentVersionParams{AgentID: a.ID, Version: ver})
-				if errors.Is(err, pgx.ErrNoRows) {
-					return errs.NotFound("agent version")
-				}
 				if err != nil {
-					return err
+					return notFoundOr(err, "agent version")
 				}
 				if err := domain.ValidateTenantAgentUpdate(a.Kind, false, v.Status, ""); err != nil {
 					return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "pinned_version", "status": v.Status})
@@ -168,14 +164,11 @@ func (s *CatalogService) loadTenantAgent(ctx context.Context, q *sqlc.Queries, t
 }
 
 func (s *CatalogService) tenantAgents(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.AgentManage)
 	if err != nil {
 		return err
 	}
-	if err := authz.CanTenant(p, authz.AgentManage); err != nil {
-		return err
-	}
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		return fn(q, sc.TenantID, p.UserID)
 	}); err != nil {
 		return fmt.Errorf("tenant agents: %w", err)

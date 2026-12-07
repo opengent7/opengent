@@ -13,7 +13,6 @@ SELECT * FROM users WHERE lower(email) = lower($1);
 SELECT count(*) FROM users WHERE is_super_admin;
 
 -- name: RecordLoginFailure :one
--- 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
 UPDATE users
 SET failed_login_count = CASE WHEN failed_login_count + 1 >= sqlc.arg('threshold')::int THEN 0 ELSE failed_login_count + 1 END,
     locked_until       = CASE WHEN failed_login_count + 1 >= sqlc.arg('threshold')::int THEN sqlc.arg('locked_until')::timestamptz ELSE locked_until END,
@@ -36,7 +35,6 @@ WHERE id = $1;
 SELECT pg_advisory_xact_lock(hashtext('opengent.bootstrap_super_admin'));
 
 -- name: UpdateUserProfile :one
--- 修改姓名、语言、时区与偏好。set_* 为 false 的字段保持不变；locale / timezone 为 NULL 表示清除。
 UPDATE users
 SET name = CASE WHEN sqlc.arg('set_name')::boolean THEN sqlc.arg('name')::text ELSE name END,
     locale = CASE WHEN sqlc.arg('set_locale')::boolean THEN sqlc.narg('locale')::text ELSE locale END,

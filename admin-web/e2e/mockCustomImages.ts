@@ -1,16 +1,31 @@
 import type { Page } from "@playwright/test";
 import type { components } from "@opengent/sdk";
 
-type Image = components["schemas"]["CustomImage"];
-type Revision = components["schemas"]["CustomImageRevision"];
-type Build = components["schemas"]["CustomImageBuild"];
-type Spec = components["schemas"]["CustomImageSpec"];
-type Vulnerability = components["schemas"]["CustomImageVulnerability"];
-type PolicyView = components["schemas"]["TenantImagePolicyView"];
-type TenantPolicy = components["schemas"]["TenantImagePolicy"];
-type BuildSettings = components["schemas"]["ImageBuildSettings"];
-type ProjectImage = components["schemas"]["ProjectImage"];
-type PlatformBuild = components["schemas"]["PlatformImageBuild"];
+import {
+  type RouteTable,
+  emptyArrays,
+  emptyObjects,
+  fill,
+  itemOf,
+  listProps,
+  makeIdGen,
+  makeRuntime,
+  mountRoutes,
+  okItem,
+  pick,
+  removeById,
+  singletonProp,
+  strFields,
+  table,
+} from "./mockRoute";
+
+type S = components["schemas"];
+type Image = S["CustomImage"];
+type Revision = S["CustomImageRevision"];
+type Build = S["CustomImageBuild"];
+type Spec = S["CustomImageSpec"];
+type PolicyView = S["TenantImagePolicyView"];
+type BuildSettings = S["ImageBuildSettings"];
 
 export type ImageMockState = {
   images: Image[];
@@ -18,7 +33,7 @@ export type ImageMockState = {
   builds: Build[];
   writes: { key: string; body: Record<string, unknown> }[];
   buildError?: { status: number; code: string };
-  findings: Record<string, Vulnerability[]>;
+  findings: Record<string, S["CustomImageVulnerability"][]>;
   policy: PolicyView;
   buildSettings: BuildSettings;
   projectDefaults: Record<string, string | undefined>;
@@ -27,108 +42,20 @@ export type ImageMockState = {
   tenantDefault?: string;
 };
 
-const FLOOR = { block_severity: "CRITICAL", block_unfixed: false, allow_waiver: true } as const;
-
-export function seedBlockedImage(state: ImageMockState): { image: Image; build: Build } {
-  const spec: Spec = { version: 1, npm: ["lodash@4.17.11"] };
-  const image: Image = {
-    id: "cim_seed",
-    key: "web-tools",
-    name: "Web tools",
-    description: "",
-    scope: "tenant",
-    status: "active",
-    latest_revision: 1,
-    pending_revisions: 0,
-    auto_rebuild: true,
-    allowed_project_ids: [],
-    verification: {},
-    created_by: "usr_1",
-    created_at: NOW,
-    updated_at: NOW,
-  };
-  const build: Build = {
-    id: "cib_seed",
-    custom_image_id: image.id,
-    revision: 1,
-    runtime_version_id: "rtv_1",
-    base_image_ref: BASE,
-    platform: "linux/amd64",
-    trigger: "revision",
-    status: "rejected",
-    error_code: "IMAGE_SCAN_BLOCKED",
-    error: "",
-    image_ref: `${BASE.replace("runtime", "t-acme/web-tools")}`,
-    added_bytes: 12 * 1024 * 1024,
-    scan_status: "blocked",
-    scan_summary: {
-      added: { CRITICAL: 1, HIGH: 0, MEDIUM: 0, LOW: 0, UNKNOWN: 0 },
-      base: { CRITICAL: 0, HIGH: 2, MEDIUM: 5, LOW: 9, UNKNOWN: 0 },
-      blocking: 1,
-      policy: FLOOR,
-      db_updated_at: "2026-10-23T07:12:39Z",
-      db_stale: false,
-      java_db: true,
-    },
-    scan_db_version: "2026-10-23T07:12:39Z",
-    scanned_at: NOW,
-    verification_status: "pending",
-    stripped_files: ["/usr/bin/newgrp"],
-    log_bytes: 0,
-    log_truncated: false,
-    build_seconds: 140,
-    started_at: NOW,
-    finished_at: NOW,
-    created_by: "usr_1",
-    created_at: NOW,
-    updated_at: NOW,
-  };
-  state.images.push(image);
-  state.revisions[image.id] = [
-    {
-      custom_image_id: image.id,
-      revision: 1,
-      spec,
-      spec_hash: "9f1c",
-      dockerfile: render(spec),
-      approval_status: "not_required",
-      reject_reason: "",
-      created_by: "usr_1",
-      created_at: NOW,
-    },
-  ];
-  state.builds.unshift(build);
-  state.findings[build.id] = [
-    {
-      id: "CVE-2019-10744",
-      pkg: "lodash",
-      installed: "4.17.11",
-      fixed: "4.17.12",
-      severity: "CRITICAL",
-      status: "fixed",
-      layer: "added",
-      target: "Node.js",
-      type: "node-pkg",
-      title: "nodejs-lodash: prototype pollution in defaultsDeep function",
-    },
-    {
-      id: "CVE-2023-4911",
-      pkg: "libc6",
-      installed: "2.36-9",
-      fixed: "",
-      severity: "HIGH",
-      status: "affected",
-      layer: "base",
-      target: "debian 12",
-      type: "debian",
-      title: "glibc: buffer overflow in ld.so",
-    },
-  ];
-  return { image, build };
-}
-
 const NOW = "2026-10-23T08:00:00Z";
+const META = { created_by: "usr_1", created_at: NOW, updated_at: NOW } as const;
 const BASE = "registry.example.com/opengent/runtime@sha256:7f48";
+const FLOOR = { block_severity: "CRITICAL", block_unfixed: false, allow_waiver: true } as const;
+const SWITCH_FLOOR = {
+  verification_min_mode: "first_build_per_revision",
+  allow_blocked_runtime_stay: false,
+  blocked_runtime_max_grace_hours: 24,
+} as const;
+const SWITCH_DEFAULTS = {
+  verification_mode: "first_build_per_revision",
+  blocked_runtime_action: "fallback",
+  blocked_runtime_grace_hours: 24,
+} as const;
 
 export const LOG_LINES = [
   "[prepare] pulling base image\n",
@@ -138,53 +65,122 @@ export const LOG_LINES = [
 
 function render(spec: Spec): string {
   const lines = ["FROM base", "USER root"];
-  if (spec.apt?.length) {
+  if (spec.apt?.length)
     lines.push(
       `RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${spec.apt.map((p) => `'${p}'`).join(" ")} && rm -rf /var/lib/apt/lists/*`,
     );
-  }
   for (const cmd of spec.run ?? [])
     lines.push(`RUN ["/bin/bash", "-eo", "pipefail", "-c", ${JSON.stringify(cmd)}]`);
-  lines.push(
-    "# OpenGent platform seal (not editable).",
-    "USER root",
-    'ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]',
+  return `${[...lines, "# OpenGent platform seal (not editable).", "USER root", 'ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]'].join("\n")}\n`;
+}
+
+const makeImage = (over: Partial<Image> & Pick<Image, "id" | "key" | "name">): Image => ({
+  description: "",
+  scope: "tenant",
+  status: "active",
+  latest_revision: 1,
+  pending_revisions: 0,
+  auto_rebuild: true,
+  allowed_project_ids: [],
+  verification: {},
+  ...META,
+  ...over,
+});
+
+const makeRevision = (custom_image_id: string, spec: Spec, spec_hash: string): Revision => ({
+  custom_image_id,
+  revision: 1,
+  spec,
+  spec_hash,
+  dockerfile: render(spec),
+  approval_status: "not_required",
+  reject_reason: "",
+  created_by: "usr_1",
+  created_at: NOW,
+});
+
+const makeBuild = (over: Partial<Build> & Pick<Build, "id" | "custom_image_id">): Build => ({
+  revision: 1,
+  runtime_version_id: "rtv_1",
+  base_image_ref: BASE,
+  platform: "linux/amd64",
+  trigger: "manual",
+  status: "queued",
+  ...fill("", "error_code error image_ref"),
+  ...fill(0, "added_bytes log_bytes"),
+  ...fill("pending" as const, "scan_status verification_status"),
+  scan_summary: {},
+  stripped_files: [],
+  log_truncated: false,
+  ...META,
+  ...over,
+});
+
+const sev = (CRITICAL: number, HIGH: number, MEDIUM: number, LOW: number) => ({
+  CRITICAL,
+  HIGH,
+  MEDIUM,
+  LOW,
+  UNKNOWN: 0,
+});
+
+export function seedBlockedImage(state: ImageMockState): { image: Image; build: Build } {
+  const spec: Spec = { version: 1, npm: ["lodash@4.17.11"] };
+  const image = makeImage({ id: "cim_seed", key: "web-tools", name: "Web tools" });
+  const build = makeBuild({
+    id: "cib_seed",
+    custom_image_id: image.id,
+    trigger: "revision",
+    status: "rejected",
+    error_code: "IMAGE_SCAN_BLOCKED",
+    image_ref: BASE.replace("runtime", "t-acme/web-tools"),
+    added_bytes: 12 * 1024 * 1024,
+    scan_status: "blocked",
+    scan_summary: {
+      added: sev(1, 0, 0, 0),
+      base: sev(0, 2, 5, 9),
+      blocking: 1,
+      policy: FLOOR,
+      db_updated_at: "2026-10-23T07:12:39Z",
+      db_stale: false,
+      java_db: true,
+    },
+    scan_db_version: "2026-10-23T07:12:39Z",
+    scanned_at: NOW,
+    stripped_files: ["/usr/bin/newgrp"],
+    build_seconds: 140,
+    started_at: NOW,
+    finished_at: NOW,
+  });
+  state.images.push(image);
+  state.revisions[image.id] = [makeRevision(image.id, spec, "9f1c")];
+  state.builds.unshift(build);
+  state.findings[build.id] = table<S["CustomImageVulnerability"]>(
+    "id pkg installed fixed severity status layer target type title",
+    [
+      "CVE-2019-10744|lodash|4.17.11|4.17.12|CRITICAL|fixed|added|Node.js|node-pkg|nodejs-lodash: prototype pollution in defaultsDeep function",
+      "CVE-2023-4911|libc6|2.36-9||HIGH|affected|base|debian 12|debian|glibc: buffer overflow in ld.so",
+    ],
   );
-  return `${lines.join("\n")}\n`;
+  return { image, build };
 }
 
 export async function mockCustomImages(page: Page): Promise<ImageMockState> {
   const state: ImageMockState = {
-    images: [],
-    revisions: {},
-    builds: [],
-    writes: [],
-    findings: {},
+    ...emptyArrays("images builds writes"),
+    ...emptyObjects("revisions findings projectDefaults memberImageChoice standardImageChoice"),
     policy: {
-      require_project_approval: true,
+      ...fill(true, "require_project_approval allow_scan_waiver build_before_approval"),
+      ...fill(false, "scan_block_unfixed require_tenant_image_verification"),
       scan_block_severity: "CRITICAL",
-      scan_block_unfixed: false,
-      allow_scan_waiver: true,
       effective: FLOOR,
       platform_floor: FLOOR,
-      build_before_approval: true,
       secret_scan_scope: "files_env_run",
-      verification_mode: "first_build_per_revision",
-      require_tenant_image_verification: false,
-      blocked_runtime_action: "fallback",
-      blocked_runtime_grace_hours: 24,
       upgrade_when_image_not_ready: "error",
       revision_rollout: "on_next_start",
-      effective_switches: {
-        verification_mode: "first_build_per_revision",
-        blocked_runtime_action: "fallback",
-        blocked_runtime_grace_hours: 24,
-      },
-      switch_floor: {
-        verification_min_mode: "first_build_per_revision",
-        allow_blocked_runtime_stay: false,
-        blocked_runtime_max_grace_hours: 24,
-      },
+      ...SWITCH_DEFAULTS,
+      effective_switches: { ...SWITCH_DEFAULTS },
+      switch_floor: { ...SWITCH_FLOOR },
     },
     buildSettings: {
       max_concurrent_per_tenant: 1,
@@ -199,13 +195,9 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
       platforms: ["linux/amd64"],
       allow_scan_waiver: true,
       scan_min_block_severity: "CRITICAL",
-      scan_block_unfixed: false,
-      verification_min_mode: "first_build_per_revision",
-      allow_blocked_runtime_stay: false,
-      blocked_runtime_max_grace_hours: 24,
+      ...fill(false, "scan_block_unfixed audit_registry_tokens notify_existing_k8s_warnings"),
+      ...SWITCH_FLOOR,
       super_admin_tenant_image_access: "full",
-      audit_registry_tokens: false,
-      notify_existing_k8s_warnings: false,
       node_image_gc: {
         min_idle_minutes: 60,
         max_idle_hours: 168,
@@ -213,12 +205,11 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
         rootfs_unreferenced_hours: 24,
       },
     },
-    projectDefaults: {},
-    memberImageChoice: {},
-    standardImageChoice: {},
   };
-  let seq = 0;
-  const selectable = (project: string): ProjectImage[] =>
+  const id = makeIdGen();
+  const onImg = itemOf(() => state.images);
+  const onBuild = itemOf(() => state.builds);
+  const selectable = (project: string): S["ProjectImage"][] =>
     state.images
       .filter(
         (img) =>
@@ -229,58 +220,27 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
             : img.project_id === project),
       )
       .map((img) => ({
-        id: img.id,
-        key: img.key,
-        name: img.name,
-        description: img.description,
-        scope: img.scope,
+        ...pick(img, "id key name description scope"),
         published_revision: img.published_revision!,
       }));
-  const id = (prefix: string) => `${prefix}_${++seq}`;
 
-  await page.route("**/api/v1/**", async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const path = url.pathname.replace(/^\/api\/v1/, "");
-    const key = `${req.method()} ${path}`;
-    const body = () => {
-      const b = (req.postDataJSON() ?? {}) as Record<string, unknown>;
-      state.writes.push({ key, body: b });
-      return b;
-    };
-    const json = (status: number, payload?: unknown) =>
-      route.fulfill({
-        status,
-        contentType: "application/json",
-        body: payload === undefined ? "" : JSON.stringify(payload),
-      });
-    const error = (status: number, code: string) =>
-      json(status, { error: { code, message: code, request_id: "req_test" } });
-    let m: RegExpExecArray | null;
-
-    if (key === "GET /runtimes") {
-      return json(200, {
-        items: [
-          {
-            id: "rtv_1",
-            version: "rt-1.4.0",
-            image: BASE,
-            t3_version: "0.0.46",
-            runtime_agent_version: "0.1.0",
-            min_client_version: "",
-            agent_constraints: {},
-            features: [],
-            status: "published",
-            is_default: true,
-            blocked_reason: "",
-            created_at: NOW,
-          },
-        ],
-      });
-    }
-    if (/^\/tenants\/[^/]+\/image-policy$/.test(path)) {
-      if (req.method() === "PUT") {
-        const b = body() as TenantPolicy;
+  const preRoutes: RouteTable = {
+    "GET /runtimes": (c) =>
+      c.list([
+        makeRuntime({
+          id: "rtv_1",
+          version: "rt-1.4.0",
+          image: BASE,
+          runtime_agent_version: "0.1.0",
+          min_client_version: "",
+          status: "published",
+          is_default: true,
+          created_at: NOW,
+        }),
+      ]),
+    "(GET|PUT) /tenants/{id}/image-policy": (c) => {
+      if (c.method === "PUT") {
+        const b = c.body<S["TenantImagePolicy"]>();
         const next = { ...state.policy, ...b };
         const floor = next.switch_floor;
         const rank = ["never", "first_build_per_revision", "every_build"];
@@ -307,20 +267,15 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
           },
         };
       }
-      return json(200, state.policy);
-    }
-    if (path === "/platform/image-build-settings") {
-      if (req.method() === "PUT")
-        state.buildSettings = { ...state.buildSettings, ...(body() as BuildSettings) };
-      return json(200, state.buildSettings);
-    }
-    if ((m = /^GET \/projects\/([^/:]+)\/images$/.exec(key))) {
-      const project = m[1]!;
+      return c.ok(state.policy);
+    },
+    ...singletonProp("/platform/image-build-settings", "PUT", state, "buildSettings"),
+    "GET /projects/{id}/images": (c) => {
+      const project = c.params[0]!;
       const items = selectable(project);
-      const pd = state.projectDefaults[project];
-      const td = state.tenantDefault;
-      const usable = (id?: string) => id !== undefined && items.some((x) => x.id === id);
-      return json(200, {
+      const [pd, td] = [state.projectDefaults[project], state.tenantDefault];
+      const usable = (v?: string) => v !== undefined && items.some((x) => x.id === v);
+      return c.ok({
         items,
         ...(pd ? { project_default_custom_image_id: pd } : {}),
         ...(td ? { tenant_default_custom_image_id: td } : {}),
@@ -334,253 +289,161 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
         standard_image_choice: state.standardImageChoice[project] ?? false,
         can_choose_standard: true,
       });
-    }
-    if ((m = /^PATCH \/projects\/([^/:]+)$/.exec(key))) {
-      const project = m[1]!;
-      const b = body();
+    },
+    "PATCH /projects/{id}": (c) => {
+      const project = c.params[0]!;
+      const b = c.body();
       if ("default_custom_image_id" in b) {
-        const id = b.default_custom_image_id as string | null;
-        if (id && !selectable(project).some((x) => x.id === id)) {
-          return json(400, {
-            error: {
-              code: "INVALID_ARGUMENT",
-              message: "not selectable",
-              details: { field: "default_custom_image_id", reason: "not_published" },
-              request_id: "req_test",
-            },
-          });
-        }
-        state.projectDefaults[project] = id ?? undefined;
+        const imgId = b.default_custom_image_id as string | null;
+        if (imgId && !selectable(project).some((x) => x.id === imgId))
+          return c.err(
+            400,
+            "INVALID_ARGUMENT",
+            { field: "default_custom_image_id", reason: "not_published" },
+            "not selectable",
+          );
+        state.projectDefaults[project] = imgId ?? undefined;
       }
-      if (typeof b.member_image_choice === "boolean") {
+      if (typeof b.member_image_choice === "boolean")
         state.memberImageChoice[project] = b.member_image_choice;
-      }
-      if (typeof b.standard_image_choice === "boolean") {
+      if (typeof b.standard_image_choice === "boolean")
         state.standardImageChoice[project] = b.standard_image_choice;
-      }
-      return route.fallback();
-    }
-    if (/^PATCH \/tenants\/[^/:]+$/.test(key)) {
-      const b = body();
-      if ("default_custom_image_id" in b) {
+      return c.route.fallback();
+    },
+    "PATCH /tenants/{id}": (c) => {
+      const b = c.body();
+      if ("default_custom_image_id" in b)
         state.tenantDefault = (b.default_custom_image_id as string | null) ?? undefined;
-      }
-      return route.fallback();
-    }
-    if (key === "GET /platform/image-builds") {
-      const items: PlatformBuild[] = state.builds.map((b) => {
+      return c.route.fallback();
+    },
+    "GET /platform/image-builds": (c) => {
+      const statuses = c.qAll("status");
+      const items: S["PlatformImageBuild"][] = state.builds.map((b) => {
         const img = state.images.find((x) => x.id === b.custom_image_id);
         return {
-          id: b.id,
+          ...pick(
+            b,
+            "id custom_image_id revision runtime_version_id platform trigger status error_code scan_status verification_status added_bytes created_at updated_at",
+          ),
           tenant_id: "tnt_acme",
           tenant_slug: "acme",
           tenant_name: "Acme",
-          custom_image_id: b.custom_image_id,
           custom_image_key: img?.key ?? "",
           custom_image_name: img?.name ?? "",
-          revision: b.revision,
-          runtime_version_id: b.runtime_version_id,
           runtime_version: "rt-1.4.0",
-          platform: b.platform,
-          trigger: b.trigger,
-          status: b.status,
-          error_code: b.error_code,
-          scan_status: b.scan_status,
-          verification_status: b.verification_status,
-          added_bytes: b.added_bytes,
           build_seconds: b.build_seconds ?? 0,
-          created_at: b.created_at,
-          updated_at: b.updated_at,
         };
       });
-      const statuses = url.searchParams.getAll("status");
-      return json(200, {
-        items: statuses.length ? items.filter((x) => statuses.includes(x.status)) : items,
-      });
-    }
-    if (!path.startsWith("/custom-image")) return route.fallback();
+      return c.list(statuses.length ? items.filter((x) => statuses.includes(x.status)) : items);
+    },
+  };
 
-    if (key === "POST /custom-images:render") {
-      const spec = body().spec as Spec;
-      return json(200, {
+  const imageRoutes: RouteTable = {
+    ...listProps(state, "/custom-images:images"),
+    "POST /custom-images:render": (c) =>
+      c.ok({
         valid: true,
         violations: [],
-        dockerfile: render(spec),
+        dockerfile: render(c.body().spec as Spec),
         profile_script: "",
         spec_hash: "5b0c6f1d2a6a4e3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b",
-      });
-    }
-    if (key === "GET /custom-images") return json(200, { items: state.images });
-    if (key === "POST /custom-images") {
-      const b = body();
-      const img: Image = {
+      }),
+    "POST /custom-images": (c) => {
+      const b = c.body();
+      const img = makeImage({
         id: id("cim"),
-        key: String(b.key),
-        name: String(b.name),
-        description: String(b.description ?? ""),
+        ...strFields(b, "key name description"),
         scope: b.project_id ? "project" : "tenant",
         ...(b.project_id ? { project_id: String(b.project_id) } : {}),
-        status: "active",
-        latest_revision: 1,
-        pending_revisions: 0,
         auto_rebuild: b.auto_rebuild !== false,
         allowed_project_ids: (b.allowed_project_ids as string[]) ?? [],
-        verification: {},
-        created_by: "usr_1",
-        created_at: NOW,
-        updated_at: NOW,
-      };
+      });
       state.images.push(img);
-      const spec = b.spec as Spec;
-      state.revisions[img.id] = [
-        {
-          custom_image_id: img.id,
-          revision: 1,
-          spec,
-          spec_hash: "5b0c6f1d",
-          dockerfile: render(spec),
-          approval_status: "not_required",
-          reject_reason: "",
-          created_by: "usr_1",
-          created_at: NOW,
-        },
-      ];
-      return json(201, img);
-    }
-    if ((m = /^POST \/custom-images\/([^/:]+):build$/.exec(key))) {
-      const img = state.images.find((x) => x.id === m![1]);
-      if (!img) return error(404, "NOT_FOUND");
-      const b = body();
-      if (state.buildError) return error(state.buildError.status, state.buildError.code);
-      const build: Build = {
+      state.revisions[img.id] = [makeRevision(img.id, b.spec as Spec, "5b0c6f1d")];
+      return c.created(img);
+    },
+    "POST /custom-images/{id}:build": onImg((img, c) => {
+      const b = c.body();
+      if (state.buildError) return c.err(state.buildError.status, state.buildError.code);
+      const build = makeBuild({
         id: id("cib"),
         custom_image_id: img.id,
         revision: typeof b.revision === "number" ? b.revision : img.latest_revision,
-        runtime_version_id: "rtv_1",
-        base_image_ref: BASE,
-        platform: "linux/amd64",
-        trigger: "manual",
-        status: "queued",
-        error_code: "",
-        error: "",
-        image_ref: "",
-        added_bytes: 0,
-        scan_status: "pending",
-        scan_summary: {},
-        verification_status: "pending",
-        stripped_files: [],
-        log_bytes: 0,
-        log_truncated: false,
-        created_by: "usr_1",
-        created_at: NOW,
-        updated_at: NOW,
-      };
+      });
       state.builds.unshift(build);
-      return json(202, build);
-    }
-    if ((m = /^POST \/custom-images\/([^/:]+):publish$/.exec(key))) {
-      const img = state.images.find((x) => x.id === m![1]);
-      if (!img) return error(404, "NOT_FOUND");
-      const revision = Number(body().revision);
+      return c.accepted(build);
+    }),
+    "POST /custom-images/{id}:publish": onImg((img, c) => {
+      const revision = Number(c.body().revision);
       const builds = state.builds.filter(
         (x) => x.custom_image_id === img.id && x.revision === revision,
       );
       if (!builds.some((x) => x.status === "succeeded")) {
         const latest = builds[0];
-        if (latest?.status === "rejected" && latest.error_code === "IMAGE_SCAN_BLOCKED") {
-          return json(409, {
-            error: {
-              code: "IMAGE_SCAN_BLOCKED",
-              message: "blocked",
-              details: { revision, build_id: latest.id },
-              request_id: "req_test",
-            },
-          });
-        }
-        return json(409, {
-          error: {
-            code: "IMAGE_NOT_READY",
-            message: "not ready",
-            details: { revision, build_status: latest?.status ?? "" },
-            request_id: "req_test",
-          },
-        });
+        return latest?.status === "rejected" && latest.error_code === "IMAGE_SCAN_BLOCKED"
+          ? c.err(409, "IMAGE_SCAN_BLOCKED", { revision, build_id: latest.id }, "blocked")
+          : c.err(
+              409,
+              "IMAGE_NOT_READY",
+              { revision, build_status: latest?.status ?? "" },
+              "not ready",
+            );
       }
-      Object.assign(img, { published_revision: revision, status: "active", updated_at: NOW });
-      return json(200, img);
-    }
-    if ((m = /^POST \/custom-images\/([^/:]+):deprecate$/.exec(key))) {
-      const img = state.images.find((x) => x.id === m![1]);
-      if (!img) return error(404, "NOT_FOUND");
-      if (img.status === "deprecated") return error(409, "INVALID_STATE");
+      return c.ok(
+        Object.assign(img, { published_revision: revision, status: "active", updated_at: NOW }),
+      );
+    }),
+    "POST /custom-images/{id}:deprecate": onImg((img, c) => {
+      if (img.status === "deprecated") return c.err(409, "INVALID_STATE");
       img.status = "deprecated";
-      return json(200, img);
-    }
-    if ((m = /^GET \/custom-image-builds\/([^/:]+)\/scan$/.exec(key))) {
-      const build = state.builds.find((x) => x.id === m![1]);
-      if (!build) return error(404, "NOT_FOUND");
+      return c.ok(img);
+    }),
+    "GET /custom-image-builds/{id}/scan": onBuild((build, c) => {
       const items = state.findings[build.id] ?? [];
-      return json(200, {
+      return c.ok({
         build_id: build.id,
-        scan_status: build.scan_status,
+        ...pick(build, "scan_status scanned_at"),
         scan_db_version: build.scan_db_version ?? "",
-        scanned_at: build.scanned_at,
         summary: build.scan_summary,
         ...(build.scan_waiver ? { waiver: build.scan_waiver } : {}),
         total: items.length,
         truncated: false,
         vulnerabilities: items,
       });
-    }
-    if ((m = /^POST \/custom-image-builds\/([^/:]+):waive-scan$/.exec(key))) {
-      const build = state.builds.find((x) => x.id === m![1]);
-      if (!build) return error(404, "NOT_FOUND");
-      const reason = String(body().reason ?? "");
-      if (!state.policy.effective.allow_waiver) return error(403, "PERMISSION_DENIED");
-      if (build.status !== "rejected" || build.scan_status !== "blocked") {
-        return error(409, "INVALID_STATE");
-      }
-      Object.assign(build, {
-        status: "succeeded",
-        error_code: "",
-        scan_status: "waived",
-        scan_waiver: { by: "usr_admin", reason, at: NOW },
-        verification_status: "skipped",
-        image_tag: "r1-rt-1.4.0-amd64",
-        updated_at: "2026-10-23T09:00:00Z",
-      });
-      return json(200, build);
-    }
-    if ((m = /^GET \/custom-images\/([^/:]+)\/revisions$/.exec(key))) {
-      return json(200, { items: state.revisions[m[1]!] ?? [] });
-    }
-    if ((m = /^GET \/custom-images\/([^/:]+)\/builds$/.exec(key))) {
-      return json(200, { items: state.builds.filter((x) => x.custom_image_id === m![1]) });
-    }
-    if ((m = /^(GET|DELETE) \/custom-images\/([^/:]+)$/.exec(key))) {
-      const img = state.images.find((x) => x.id === m![2]);
-      if (!img) return error(404, "NOT_FOUND");
-      if (m[1] === "DELETE") {
-        state.images = state.images.filter((x) => x !== img);
-        return route.fulfill({ status: 204 });
-      }
-      return json(200, img);
-    }
-    if ((m = /^GET \/custom-image-builds\/([^/:]+)\/logs$/.exec(key))) {
-      const build = state.builds.find((x) => x.id === m![1]);
-      if (!build) return error(404, "NOT_FOUND");
-      if (url.searchParams.get("follow") !== "true") {
-        return json(200, {
+    }),
+    "POST /custom-image-builds/{id}:waive-scan": onBuild((build, c) => {
+      const reason = String(c.body().reason ?? "");
+      if (!state.policy.effective.allow_waiver) return c.err(403, "PERMISSION_DENIED");
+      if (build.status !== "rejected" || build.scan_status !== "blocked")
+        return c.err(409, "INVALID_STATE");
+      return c.ok(
+        Object.assign(build, {
+          status: "succeeded",
+          error_code: "",
+          scan_status: "waived",
+          scan_waiver: { by: "usr_admin", reason, at: NOW },
+          verification_status: "skipped",
+          image_tag: "r1-rt-1.4.0-amd64",
+          updated_at: "2026-10-23T09:00:00Z",
+        }),
+      );
+    }),
+    "GET /custom-images/{id}/revisions": (c) => c.list(state.revisions[c.params[0]!] ?? []),
+    "GET /custom-images/{id}/builds": (c) =>
+      c.list(state.builds.filter((x) => x.custom_image_id === c.params[0])),
+    "GET /custom-images/{id}": onImg(okItem),
+    "DELETE /custom-images/{id}": removeById(state, "images", true),
+    "GET /custom-image-builds/{id}/logs": onBuild((build, c) => {
+      if (c.q("follow") !== "true")
+        return c.ok({
           items: [],
           next_seq: -1,
-          complete: false,
-          truncated: false,
+          ...fill(false, "complete truncated"),
           status: "queued",
         });
-      }
       Object.assign(build, {
         status: "built",
-        image_ref: `${BASE.replace("runtime", "t-acme/java-21")}`,
+        image_ref: BASE.replace("runtime", "t-acme/java-21"),
         added_bytes: 48 * 1024 * 1024,
         build_seconds: 192,
         started_at: NOW,
@@ -589,17 +452,23 @@ export async function mockCustomImages(page: Page): Promise<ImageMockState> {
       const events = LOG_LINES.map(
         (text, i) => `id: ${i}\nevent: log\ndata: ${JSON.stringify({ seq: i, text })}\n\n`,
       ).join("");
-      return route.fulfill({
+      return c.route.fulfill({
         status: 200,
         contentType: "text/event-stream",
         body: `: connected\n\n${events}event: end\ndata: {"status":"built","truncated":false}\n\n`,
       });
-    }
-    if ((m = /^GET \/custom-image-builds\/([^/:]+)$/.exec(key))) {
-      const build = state.builds.find((x) => x.id === m![1]);
-      return build ? json(200, build) : error(404, "NOT_FOUND");
-    }
-    return error(404, "NOT_FOUND");
-  });
+    }),
+    "GET /custom-image-builds/{id}": onBuild(okItem),
+  };
+
+  await mountRoutes(
+    page,
+    [
+      preRoutes,
+      (c) => (!c.path.startsWith("/custom-image") ? c.route.fallback() : false),
+      imageRoutes,
+    ],
+    { writes: state.writes },
+  );
   return state;
 }

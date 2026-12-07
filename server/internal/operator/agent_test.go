@@ -30,6 +30,13 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
+var quietOpLog = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+const (
+	instID     = "ins_01k0000000000000000000000a"
+	unschedMsg = k8s.MessageUnschedulable + "0/2 nodes are available"
+)
+
 type fakeInstances struct {
 	mu             sync.Mutex
 	items          map[string]*v1alpha1.AgentInstance
@@ -70,8 +77,8 @@ func (f *fakeInstances) Ensure(_ context.Context, s k8s.EnsureSpec) (*v1alpha1.A
 			InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
 			Running: true, AttemptID: s.AttemptID,
 		},
+		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: s.AttemptID},
 	}
-	ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: s.AttemptID}
 	if f.fail != "" {
 		ai.Status.Phase, ai.Status.Message = v1alpha1.PhaseFailed, f.fail
 	}
@@ -166,8 +173,7 @@ func (f *fakeInstances) WaitResult(ctx context.Context, id, attempt string, prog
 
 func (f *fakeInstances) WaitStopped(ctx context.Context, id, attempt string) (k8s.Result, error) {
 	f.mu.Lock()
-	ai := f.items[id]
-	hook := f.waitHook
+	ai, hook := f.items[id], f.waitHook
 	f.mu.Unlock()
 	if hook == nil && ai == nil {
 		return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
@@ -211,6 +217,18 @@ func (f *fakeInstances) Dial(context.Context, string, uint32) (net.Conn, error) 
 	return nil, fmt.Errorf("not supported")
 }
 
+func (f *fakeInstances) get(id string) *v1alpha1.AgentInstance {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.items[id]
+}
+
+func (f *fakeInstances) put(id string, ai *v1alpha1.AgentInstance) {
+	f.mu.Lock()
+	f.items[id] = ai
+	f.mu.Unlock()
+}
+
 type recorder struct {
 	mu   sync.Mutex
 	msgs []*tunnelv1.AgentMessage
@@ -232,19 +250,153 @@ func (r *recorder) take() []*tunnelv1.AgentMessage {
 }
 
 func newAgent(f *fakeInstances) (*Agent, *recorder) {
-	a := New(f, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return newAgentFor(f, false)
+}
+
+func newAgentFor(prov Instances, durableStopAck bool) (*Agent, *recorder) {
+	a := New(prov, func(context.Context) *tunnelv1.NodeInfo {
+		return &tunnelv1.NodeInfo{DurableStopAck: durableStopAck}
+	}, quietOpLog)
 	r := &recorder{}
 	a.SetSender(r)
 	return a, r
 }
 
-const instID = "ins_01k0000000000000000000000a"
+func newStoreAgent(ctx context.Context, t *testing.T, prov Instances, store ResultStore, sender Sender) *Agent {
+	t.Helper()
+	a := New(prov, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, quietOpLog)
+	if err := a.SetResultStore(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	if sender != nil {
+		a.SetSender(sender)
+	}
+	return a
+}
+
+func newFakeK8s(sch *runtime.Scheme, objs ...client.Object) client.Client {
+	return fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(&v1alpha1.AgentInstance{}).WithObjects(objs...).Build()
+}
+
+func okRes(op string) *tunnelv1.OperationResult {
+	return &tunnelv1.OperationResult{OperationId: op, Ok: true}
+}
+
+func errRes(op, code string) *tunnelv1.OperationResult {
+	return &tunnelv1.OperationResult{OperationId: op, Ok: false, ErrorCode: code}
+}
+
+func timeoutWaitHook(context.Context, string, string, func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+	return k8s.Result{}, context.DeadlineExceeded
+}
+
+func notFoundDirectHook(context.Context, string) (*v1alpha1.AgentInstance, error) {
+	return nil, k8s.ErrNotFound
+}
+
+func getTracked(a *Agent, inst string) (pending, last *trackedOperatorResult) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.pendingResults[inst], a.lastResults[inst]
+}
+
+func assertNoPreempted(t *testing.T, a *Agent, inst, desc string) {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, entry := range a.ensuring[inst] {
+		if entry.preempted {
+			t.Fatalf("%s: preempted live Ensure!", desc)
+		}
+	}
+}
+
+func assertSavedLastDurableOK(t *testing.T, cm *recordingResultStore, inst, wantOp, desc string) {
+	t.Helper()
+	st, ok := cm.lastSaved.Last[inst]
+	if !ok || !st.Ok || !st.Durable || (wantOp != "" && st.OperationID != wantOp) {
+		t.Fatalf("%s: did not persist durable Ok=true: pending=%+v last=%+v", desc, cm.lastSaved.Pending, cm.lastSaved.Last)
+	}
+}
+
+func newK8sScheme(t *testing.T) *runtime.Scheme {
+	t.Helper()
+	sc := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(sc); err != nil {
+		t.Fatal(err)
+	}
+	if err := v1alpha1.AddToScheme(sc); err != nil {
+		t.Fatal(err)
+	}
+	return sc
+}
 
 func ensureMsg(op string) *tunnelv1.ControlMessage {
 	return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
 		OperationId: op, InstanceId: instID, TenantId: "tnt_01k0000000000000000000000a", ProjectId: "prj_01k0000000000000000000000a",
 		Image: "img@sha256:00", Limits: &tunnelv1.Resources{CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
 	}}}
+}
+
+func ensureCtrl(op, id string, seq uint64) *tunnelv1.ControlMessage {
+	return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: op, InstanceId: id, TenantId: "tnt_1", ProjectId: "prj_1", Image: "img:1",
+		Limits: &tunnelv1.Resources{CpuMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 1 << 30}, FenceSeq: seq,
+	}}}
+}
+
+func stopCtrl(op, id, expectedRun string, durable bool, seq uint64) *tunnelv1.ControlMessage {
+	return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+		OperationId: op, InstanceId: id, GraceSeconds: 5,
+		ExpectedRunOpId: expectedRun, RequireDurableStopAck: durable, FenceSeq: seq,
+	}}}
+}
+
+func deleteCtrl(op, id string, seq uint64) *tunnelv1.ControlMessage {
+	return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
+		OperationId: op, InstanceId: id, FenceSeq: seq,
+	}}}
+}
+
+func makeCR(id, attempt string, running bool, phase, observed string) *v1alpha1.AgentInstance {
+	return &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{Name: id},
+		Spec:       v1alpha1.AgentInstanceSpec{InstanceID: id, Running: running, AttemptID: attempt},
+		Status:     v1alpha1.AgentInstanceStatus{Phase: phase, ObservedAttemptID: observed},
+	}
+}
+
+func makeK8sCR(ns, id, attempt string, ann map[string]string) *v1alpha1.AgentInstance {
+	ai := makeCR(id, attempt, true, v1alpha1.PhaseRunning, attempt)
+	ai.Namespace = ns
+	ai.Labels = map[string]string{k8s.LabelInstance: id}
+	ai.Annotations = ann
+	return ai
+}
+
+func makeOpAt(ms uint64, fill byte) string {
+	var u ulid.ULID
+	_ = u.SetTime(ms)
+	for i := 6; i < len(u); i++ {
+		u[i] = fill
+	}
+	return "op_" + strings.ToLower(u.String())
+}
+
+func blockingWaitHook(entered, release chan struct{}, matchAttempt string) func(context.Context, string, string, func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+	var once sync.Once
+	return func(ctx context.Context, _, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		if matchAttempt != "" && attempt != matchAttempt {
+			return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
+		}
+		once.Do(func() { close(entered) })
+		select {
+		case <-release:
+			return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
+		case <-ctx.Done():
+			return k8s.Result{}, ctx.Err()
+		}
+	}
 }
 
 func run(t *testing.T, a *Agent, r *recorder, msg *tunnelv1.ControlMessage) (*tunnelv1.OperationResult, *tunnelv1.InstanceStatus) {
@@ -256,6 +408,58 @@ func run(t *testing.T, a *Agent, r *recorder, msg *tunnelv1.ControlMessage) (*tu
 		t.Fatalf("got %d messages, want result + status", len(msgs))
 	}
 	return msgs[0].GetResult(), msgs[1].GetStatus()
+}
+
+func runFirstResult(t *testing.T, a *Agent, r *recorder, msg *tunnelv1.ControlMessage) *tunnelv1.OperationResult {
+	t.Helper()
+	a.HandleControl(context.Background(), msg)
+	a.Wait()
+	msgs := r.take()
+	if len(msgs) < 1 || msgs[0].GetResult() == nil {
+		t.Fatalf("expected OperationResult message, got %+v", msgs)
+	}
+	return msgs[0].GetResult()
+}
+
+func execCtrl(ctx context.Context, a *Agent, msg *tunnelv1.ControlMessage) {
+	a.HandleControl(ctx, msg)
+	a.Wait()
+}
+
+func findOpResult(msgs []*tunnelv1.AgentMessage, opID string) *tunnelv1.OperationResult {
+	var found *tunnelv1.OperationResult
+	for _, m := range msgs {
+		if r := m.GetResult(); r != nil && r.GetOperationId() == opID {
+			found = r
+		}
+	}
+	return found
+}
+
+func seedOpResult(a *Agent, inst string, inPending, inLast bool, entry *trackedOperatorResult) {
+	a.mu.Lock()
+	if inPending {
+		a.pendingResults[inst] = entry
+	}
+	if inLast {
+		a.lastResults[inst] = entry
+	}
+	a.resultOrder = append(a.resultOrder, inst)
+	a.mu.Unlock()
+}
+
+func assertOpOK(t *testing.T, res *tunnelv1.OperationResult, wantOpID, desc string) {
+	t.Helper()
+	if res == nil || !res.GetOk() || (wantOpID != "" && res.GetOperationId() != wantOpID) {
+		t.Fatalf("%s = %+v, want Ok=true op=%q", desc, res, wantOpID)
+	}
+}
+
+func assertOpErr(t *testing.T, res *tunnelv1.OperationResult, wantCode, desc string) {
+	t.Helper()
+	if res == nil || res.GetOk() || res.GetErrorCode() != wantCode {
+		t.Fatalf("%s = %+v, want Ok=false code=%s", desc, res, wantCode)
+	}
 }
 
 func TestEnsureStopDelete(t *testing.T) {
@@ -270,12 +474,12 @@ func TestEnsureStopDelete(t *testing.T) {
 		t.Fatalf("project not passed to the cluster: %q", got)
 	}
 
-	res, st = run(t, a, r, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_2.1", InstanceId: instID}}})
+	res, st = run(t, a, r, stopCtrl("op_2.1", instID, "", false, 0))
 	if !res.GetOk() || st.GetState() != StateStopped {
 		t.Fatalf("stop: result %v status %v", res, st)
 	}
 
-	res, st = run(t, a, r, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{OperationId: "op_3.1", InstanceId: instID}}})
+	res, st = run(t, a, r, deleteCtrl("op_3.1", instID, 0))
 	if !res.GetOk() || st.GetState() != StateMissing {
 		t.Fatalf("delete: result %v status %v", res, st)
 	}
@@ -286,9 +490,7 @@ func TestRepeatedEnsureAfterReconnectKeepsOneInstance(t *testing.T) {
 	a, r := newAgent(f)
 	run(t, a, r, ensureMsg("op_1.1"))
 	res, _ := run(t, a, r, ensureMsg("op_1.2"))
-	if !res.GetOk() || res.GetOperationId() != "op_1.2" {
-		t.Fatalf("second attempt: %v", res)
-	}
+	assertOpOK(t, res, "op_1.2", "second attempt")
 	if len(f.items) != 1 {
 		t.Fatalf("got %d instances, want 1", len(f.items))
 	}
@@ -312,9 +514,7 @@ func TestUnschedulableEnsureIsWithdrawn(t *testing.T) {
 	f.fail = k8s.MessageUnschedulable + "0/3 nodes are available: 3 Insufficient memory"
 	a, r := newAgent(f)
 	res, st := run(t, a, r, ensureMsg("op_1.1"))
-	if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable {
-		t.Fatalf("result %v", res)
-	}
+	assertOpErr(t, res, provider.CodeUnschedulable, "unschedulable ensure")
 	clean, ok := provider.UnschedulableWithdrawn(res.GetErrorCode() + ": " + res.GetMessage())
 	if !ok || strings.Contains(clean, provider.DetailUnschedulableWithdrawn) || !strings.Contains(clean, "Insufficient memory") {
 		t.Fatalf("UnschedulableWithdrawn(%q) = (%q, %v)", res.GetErrorCode()+": "+res.GetMessage(), clean, ok)
@@ -348,8 +548,7 @@ func TestStopPreemptsWaitingEnsure(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() {
-		a.HandleControl(context.Background(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_1.2", InstanceId: instID}}})
-		a.Wait()
+		execCtrl(context.Background(), a, stopCtrl("op_1.2", instID, "", false, 0))
 		close(done)
 	}()
 	select {
@@ -357,18 +556,11 @@ func TestStopPreemptsWaitingEnsure(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("stop waited behind the pending ensure")
 	}
-	results := map[string]*tunnelv1.OperationResult{}
-	for _, m := range r.take() {
-		if res := m.GetResult(); res != nil {
-			results[res.GetOperationId()] = res
-		}
-	}
-	if res := results["op_1.1"]; res == nil || res.GetOk() {
+	msgs := r.take()
+	if res := findOpResult(msgs, "op_1.1"); res == nil || res.GetOk() {
 		t.Fatalf("ensure result %v: the preempted ensure must fail", res)
 	}
-	if res := results["op_1.2"]; res == nil || !res.GetOk() {
-		t.Fatalf("stop result %v", res)
-	}
+	assertOpOK(t, findOpResult(msgs, "op_1.2"), "op_1.2", "stop result")
 	if f.items[instID].Spec.Running {
 		t.Fatal("instance still running after stop")
 	}
@@ -380,15 +572,14 @@ func TestEnsurePassesArchAndRegistry(t *testing.T) {
 	msg := ensureMsg("op_1.1")
 	msg.GetEnsure().Arch = "arm64"
 	msg.GetEnsure().RegistryAuth = &tunnelv1.RegistryAuth{Server: "registry.example.com", Username: "robot", Password: "pw"}
-	if res, _ := run(t, a, r, msg); !res.GetOk() {
-		t.Fatalf("ensure: %v", res)
-	}
+	res, _ := run(t, a, r, msg)
+	assertOpOK(t, res, "", "ensure")
 	if f.last.Arch != "arm64" || f.last.Registry == nil || f.last.Registry.Username != "robot" {
 		t.Fatalf("spec = %+v", f.last)
 	}
 
 	f.ensureErr = fmt.Errorf("%w (namespace og-x): secrets \"og-registry\" is forbidden", k8s.ErrRegistrySecretForbidden)
-	res, _ := run(t, a, r, ensureMsg("op_2.1"))
+	res, _ = run(t, a, r, ensureMsg("op_2.1"))
 	if res.GetOk() || res.GetErrorCode() != provider.CodeRegistrySecretForbidden || !strings.Contains(res.GetMessage(), "re-apply the RBAC manifest") {
 		t.Fatalf("result %v", res)
 	}
@@ -396,7 +587,7 @@ func TestEnsurePassesArchAndRegistry(t *testing.T) {
 
 func TestStopOfMissingInstanceSucceeds(t *testing.T) {
 	a, r := newAgent(newFake())
-	res, st := run(t, a, r, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_1.1", InstanceId: instID}}})
+	res, st := run(t, a, r, stopCtrl("op_1.1", instID, "", false, 0))
 	if !res.GetOk() || st.GetState() != StateMissing {
 		t.Fatalf("result %v status %v", res, st)
 	}
@@ -419,13 +610,11 @@ func TestHeartbeatAndReconcile(t *testing.T) {
 		Spec:       v1alpha1.AgentInstanceSpec{InstanceID: "c", Running: true},
 		Status:     v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning},
 	}
-	hb := a.Heartbeat()
-	if hb.GetRunningInstances() != 1 || hb.GetUsed().GetCpuMillis() != 1000 || !hb.GetHostFirewall().GetHealthy() {
+	if hb := a.Heartbeat(); hb.GetRunningInstances() != 1 || hb.GetUsed().GetCpuMillis() != 1000 || !hb.GetHostFirewall().GetHealthy() {
 		t.Fatalf("heartbeat: %v", hb)
 	}
-	rep := a.Reconcile(context.Background())
 	states := map[string]string{}
-	for _, s := range rep.GetInstances() {
+	for _, s := range a.Reconcile(context.Background()).GetInstances() {
 		states[s.GetInstanceId()] = s.GetState()
 	}
 	if len(states) != 2 || states["a"] != StateRunning || states["b"] != StateStopped {
@@ -451,35 +640,28 @@ func TestUnschedulableWithdrawFailureAndNotFoundHandling(t *testing.T) {
 
 	t.Run("ErrNotFound during inline withdraw Stop is treated as confirmed withdrawal", func(t *testing.T) {
 		f := newFake()
-		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
-		f.stopErr = k8s.ErrNotFound
+		f.fail, f.stopErr = unschedMsg, k8s.ErrNotFound
 		a, r := newAgent(f)
 		res, _ := run(t, a, r, ensureMsg("op_1.2"))
-		detail := res.GetErrorCode() + ": " + res.GetMessage()
-		if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable {
-			t.Fatalf("expected UNSCHEDULABLE (not INSTANCE_NOT_FOUND), got %v", res)
-		}
-		if _, ok := provider.UnschedulableWithdrawn(detail); !ok {
-			t.Fatalf("ErrNotFound on withdraw Stop must report confirmed [withdrawn], got %s", detail)
+		assertOpErr(t, res, provider.CodeUnschedulable, "ErrNotFound on withdraw Stop")
+		if _, ok := provider.UnschedulableWithdrawn(res.GetErrorCode() + ": " + res.GetMessage()); !ok {
+			t.Fatalf("ErrNotFound on withdraw Stop must report confirmed [withdrawn], got %s", res.GetMessage())
 		}
 	})
 
 	t.Run("ErrNotFound during inline withdraw wait is treated as confirmed withdrawal", func(t *testing.T) {
 		f := newFake()
-		f.waitHook = func(_ context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		f.waitHook = func(_ context.Context, _, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
 			if strings.HasSuffix(attempt, withdrawSuffix) {
 				return k8s.Result{}, k8s.ErrNotFound
 			}
-			return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: k8s.MessageUnschedulable + "0/2 nodes are available"}, nil
+			return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: unschedMsg}, nil
 		}
 		a, r := newAgent(f)
 		res, _ := run(t, a, r, ensureMsg("op_1.3"))
-		detail := res.GetErrorCode() + ": " + res.GetMessage()
-		if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable {
-			t.Fatalf("expected UNSCHEDULABLE (not INSTANCE_NOT_FOUND), got %v", res)
-		}
-		if _, ok := provider.UnschedulableWithdrawn(detail); !ok {
-			t.Fatalf("ErrNotFound on withdraw wait must report confirmed [withdrawn], got %s", detail)
+		assertOpErr(t, res, provider.CodeUnschedulable, "ErrNotFound on withdraw wait")
+		if _, ok := provider.UnschedulableWithdrawn(res.GetErrorCode() + ": " + res.GetMessage()); !ok {
+			t.Fatalf("ErrNotFound on withdraw wait must report confirmed [withdrawn], got %s", res.GetMessage())
 		}
 	})
 }
@@ -505,8 +687,7 @@ func TestWaitingEnsureReportsLeavingScheduling(t *testing.T) {
 		return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
 	}
 	a, r := newAgent(f)
-	a.HandleControl(context.Background(), ensureMsg("op_1.1"))
-	a.Wait()
+	execCtrl(context.Background(), a, ensureMsg("op_1.1"))
 	var details []string
 	for _, m := range r.take() {
 		if st := m.GetStatus(); st != nil {
@@ -536,138 +717,110 @@ func TestPendingUnschedulableWithdrawalSelfHealsOnHeartbeatAndReconcile(t *testi
 	if res.GetOk() || res.GetErrorCode() != provider.CodeUnschedulable || !strings.Contains(res.GetMessage(), "[withdraw_pending]") {
 		t.Fatalf("expected UNSCHEDULABLE with [withdraw_pending], got %v", res)
 	}
-
 	rep := a.Reconcile(context.Background())
 	if len(rep.GetInstances()) != 1 {
 		t.Fatalf("reconcile instances = %v", rep.GetInstances())
 	}
-	gotAttempt, gotWhy, ok := provider.UnschedulableAttemptFailed(rep.GetInstances()[0].GetDetail())
-	if !ok || gotAttempt != "op_r44.1" || !strings.Contains(gotWhy, "Insufficient cpu") {
+	if gotAttempt, gotWhy, ok := provider.UnschedulableAttemptFailed(rep.GetInstances()[0].GetDetail()); !ok || gotAttempt != "op_r44.1" || !strings.Contains(gotWhy, "Insufficient cpu") {
 		t.Fatalf("reconcile detail = %q, want attempt=op_r44.1 unschedulable", rep.GetInstances()[0].GetDetail())
 	}
-
 	f.mu.Lock()
 	f.stopErr = nil
 	f.mu.Unlock()
-	hb := a.Heartbeat()
-	if hb.GetRunningInstances() != 0 {
+	if hb := a.Heartbeat(); hb.GetRunningInstances() != 0 {
 		t.Fatalf("running instances after self-heal heartbeat = %d, want 0", hb.GetRunningInstances())
 	}
-	f.mu.Lock()
-	ai := f.items[instID]
-	f.mu.Unlock()
-	if ai == nil || ai.Spec.Running || ai.Status.Phase != v1alpha1.PhaseStopped {
+	if ai := f.get(instID); ai == nil || ai.Spec.Running || ai.Status.Phase != v1alpha1.PhaseStopped {
 		t.Fatalf("AgentInstance after self-heal = %+v, want Running=false Phase=Stopped", ai)
 	}
 }
 
 func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat(t *testing.T) {
+	ctx := context.Background()
+
 	t.Run("reconnect Reconcile after completed withdrawal carries withdrawn_attempt", func(t *testing.T) {
 		f := newFake()
-		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
+		f.fail = unschedMsg
 		a, r := newAgent(f)
 		a.SetSender(nil)
-		a.HandleControl(context.Background(), ensureMsg("op_lost.1"))
-		a.Wait()
-
+		execCtrl(ctx, a, ensureMsg("op_lost.1"))
 		a.SetSender(r)
-		rep := a.Reconcile(context.Background())
+		rep := a.Reconcile(ctx)
 		if len(rep.GetInstances()) != 1 {
 			t.Fatalf("reconcile instances = %v", rep.GetInstances())
 		}
-		gotAttempt, ok := provider.UnschedulableAttemptWithdrawn(rep.GetInstances()[0].GetDetail())
-		if !ok || gotAttempt != "op_lost.1" {
+		if gotAttempt, ok := provider.UnschedulableAttemptWithdrawn(rep.GetInstances()[0].GetDetail()); !ok || gotAttempt != "op_lost.1" {
 			t.Fatalf("reconcile detail = %q, want Stopped: [withdrawn_attempt=op_lost.1]", rep.GetInstances()[0].GetDetail())
 		}
 	})
 
 	t.Run("stale Heartbeat list snapshot does not stop a newly succeeded Ensure", func(t *testing.T) {
 		f := newFake()
-		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
-		f.stopErr = fmt.Errorf("apiserver unavailable")
+		f.fail, f.stopErr = unschedMsg, fmt.Errorf("apiserver unavailable")
 		a, r := newAgent(f)
 		_, _ = run(t, a, r, ensureMsg("op_old.1"))
-
-		staleList, err := f.List(context.Background())
+		staleList, err := f.List(ctx)
 		if err != nil || len(staleList) != 1 {
 			t.Fatalf("stale list = %v, %v", staleList, err)
 		}
-
 		f.mu.Lock()
-		f.fail = ""
-		f.stopErr = nil
+		f.fail, f.stopErr = "", nil
 		f.mu.Unlock()
 		resNew, stNew := run(t, a, r, ensureMsg("op_new.1"))
 		if !resNew.GetOk() || stNew.GetState() != StateRunning {
 			t.Fatalf("new ensure failed: %v %v", resNew, stNew)
 		}
-
-		a.sweepPendingWithdrawals(context.Background(), staleList)
-		f.mu.Lock()
-		cur := f.items[instID]
-		f.mu.Unlock()
-		if cur == nil || !cur.Spec.Running || cur.Spec.AttemptID != "op_new.1" || cur.Status.Phase != v1alpha1.PhaseRunning {
+		a.sweepPendingWithdrawals(ctx, staleList)
+		if cur := f.get(instID); cur == nil || !cur.Spec.Running || cur.Spec.AttemptID != "op_new.1" || cur.Status.Phase != v1alpha1.PhaseRunning {
 			t.Fatalf("stale sweep clobbered new ensure: %+v", cur)
 		}
 	})
 
 	t.Run("pending withdrawal survives capacity recovery before next Heartbeat", func(t *testing.T) {
 		f := newFake()
-		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
-		f.stopErr = fmt.Errorf("apiserver unavailable")
+		f.fail, f.stopErr = unschedMsg, fmt.Errorf("apiserver unavailable")
 		a, r := newAgent(f)
-		res, _ := run(t, a, r, ensureMsg("op_r54.1"))
-		if res.GetErrorCode() != provider.CodeUnschedulable || !strings.Contains(res.GetMessage(), "[withdraw_pending]") {
+		if res, _ := run(t, a, r, ensureMsg("op_r54.1")); res.GetErrorCode() != provider.CodeUnschedulable || !strings.Contains(res.GetMessage(), "[withdraw_pending]") {
 			t.Fatalf("unexpected result: %v", res)
 		}
-
 		f.mu.Lock()
 		f.stopErr = nil
 		f.items[instID].Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: "op_r54.1"}
 		f.mu.Unlock()
-
-		hb := a.Heartbeat()
-		if hb.GetRunningInstances() != 0 {
+		if hb := a.Heartbeat(); hb.GetRunningInstances() != 0 {
 			t.Fatalf("running_instances = %d, want 0", hb.GetRunningInstances())
 		}
-		f.mu.Lock()
-		cur := f.items[instID]
-		f.mu.Unlock()
-		if cur == nil || cur.Spec.Running || cur.Spec.AttemptID != "op_r54.1-withdraw" {
+		if cur := f.get(instID); cur == nil || cur.Spec.Running || cur.Spec.AttemptID != "op_r54.1-withdraw" {
 			t.Fatalf("pending withdrawal did not stop recovered pod: %+v", cur)
 		}
 	})
 
 	t.Run("Reconcile under reconcileMu write lock does not deadlock with concurrent Stop holding instance lock", func(t *testing.T) {
 		f := newFake()
-		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
-		f.stopErr = fmt.Errorf("apiserver unavailable")
+		f.fail, f.stopErr = unschedMsg, fmt.Errorf("apiserver unavailable")
 		a, r := newAgent(f)
 		_, _ = run(t, a, r, ensureMsg("op_r61.1"))
 
 		stopEntered := make(chan struct{})
 		f.mu.Lock()
 		f.stopErr = nil
-		f.waitHook = func(_ context.Context, _ string, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+		f.waitHook = func(_ context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
 			close(stopEntered)
 			return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
 		}
 		f.mu.Unlock()
 
 		a.ReconcileGuard().Lock()
-		a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_stop.1", InstanceId: instID}},
-		})
+		a.HandleControl(ctx, stopCtrl("op_stop.1", instID, "", false, 0))
 		<-stopEntered
 		time.Sleep(20 * time.Millisecond)
 
 		reconcileDone := make(chan *tunnelv1.ReconcileReport, 1)
 		go func() {
-			rctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			rctx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 			defer cancel()
 			reconcileDone <- a.Reconcile(rctx)
 		}()
-
 		select {
 		case rep := <-reconcileDone:
 			if rep == nil {
@@ -683,33 +836,23 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 
 	t.Run("sweeping a stale list from op_old.1 never clears pending withdrawal recorded for op_new.1", func(t *testing.T) {
 		f := newFake()
-		f.fail = k8s.MessageUnschedulable + "0/2 nodes are available"
-		f.stopErr = fmt.Errorf("apiserver unavailable")
+		f.fail, f.stopErr = unschedMsg, fmt.Errorf("apiserver unavailable")
 		a, r := newAgent(f)
 		_, _ = run(t, a, r, ensureMsg("op_old.1"))
-
-		staleList, err := f.List(context.Background())
+		staleList, err := f.List(ctx)
 		if err != nil || len(staleList) != 1 {
 			t.Fatalf("stale list = %v, %v", staleList, err)
 		}
-
 		_, _ = run(t, a, r, ensureMsg("op_new.1"))
-
-		a.sweepPendingWithdrawals(context.Background(), staleList)
-
+		a.sweepPendingWithdrawals(ctx, staleList)
 		f.mu.Lock()
 		f.stopErr = nil
 		f.items[instID].Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: "op_new.1"}
 		f.mu.Unlock()
-
-		hb := a.Heartbeat()
-		if hb.GetRunningInstances() != 0 {
+		if hb := a.Heartbeat(); hb.GetRunningInstances() != 0 {
 			t.Fatalf("running_instances = %d, want 0", hb.GetRunningInstances())
 		}
-		f.mu.Lock()
-		cur := f.items[instID]
-		f.mu.Unlock()
-		if cur == nil || cur.Spec.Running || cur.Spec.AttemptID != "op_new.1-withdraw" {
+		if cur := f.get(instID); cur == nil || cur.Spec.Running || cur.Spec.AttemptID != "op_new.1-withdraw" {
 			t.Fatalf("op_new.1 pending withdrawal lost after stale sweep: %+v", cur)
 		}
 	})
@@ -717,54 +860,42 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 	t.Run("CR-recovered withdrawal retries after partial *-withdraw patch + pod delete failure and across second restart", func(t *testing.T) {
 		for _, restartBetweenHeartbeats := range []bool{false, true} {
 			f := newFake()
-			f.items[instID] = &v1alpha1.AgentInstance{
-				ObjectMeta: metav1.ObjectMeta{ResourceVersion: "1"},
-				Spec: v1alpha1.AgentInstanceSpec{
-					InstanceID: instID, TenantID: "tnt_01k0000000000000000000000a", ProjectID: "prj_01k0000000000000000000000a",
-					Running: true, AttemptID: "op_r72.1",
-				},
-				Status: v1alpha1.AgentInstanceStatus{
-					Phase:             v1alpha1.PhaseFailed,
-					ObservedAttemptID: "op_r72.1",
-					Message:           k8s.MessageUnschedulable + "0/2 nodes available",
-				},
-			}
-			calls := 0
-			podDeleted := false
-			f.withdrawHook = func(_ context.Context, id, expectedAttempt, _ /* rv */, withdrawAttempt string) (*v1alpha1.AgentInstance, bool, error) {
+			ai := makeCR(instID, "op_r72.1", true, v1alpha1.PhaseFailed, "op_r72.1")
+			ai.ResourceVersion = "1"
+			ai.Spec.TenantID, ai.Spec.ProjectID = "tnt_01k0000000000000000000000a", "prj_01k0000000000000000000000a"
+			ai.Status.Message = unschedMsg
+			f.items[instID] = ai
+			calls, podDeleted := 0, false
+			f.withdrawHook = func(_ context.Context, id, expectedAttempt, _, withdrawAttempt string) (*v1alpha1.AgentInstance, bool, error) {
 				f.mu.Lock()
 				defer f.mu.Unlock()
 				calls++
-				ai := f.items[id]
+				cur := f.items[id]
 				if calls == 1 {
-					ai.ResourceVersion = "2"
-					ai.Spec.Running, ai.Spec.AttemptID = false, withdrawAttempt
+					cur.ResourceVersion, cur.Spec.Running, cur.Spec.AttemptID = "2", false, withdrawAttempt
 					return nil, true, fmt.Errorf("transient delete pod failure")
 				}
 				if expectedAttempt != "op_r72.1" || withdrawAttempt != "op_r72.1-withdraw" {
 					return nil, false, fmt.Errorf("unexpected withdraw args (%q, %q)", expectedAttempt, withdrawAttempt)
 				}
 				podDeleted = true
-				ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: withdrawAttempt}
-				return ai.DeepCopy(), false, nil
+				cur.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: withdrawAttempt}
+				return cur.DeepCopy(), false, nil
 			}
-
 			a1, _ := newAgent(f)
 			_ = a1.Heartbeat()
 			if calls != 1 || podDeleted {
 				t.Fatalf("after first heartbeat: calls=%d podDeleted=%v, want 1/false", calls, podDeleted)
 			}
-
-			targetAgent := a1
+			target := a1
 			if restartBetweenHeartbeats {
-				targetAgent, _ = newAgent(f)
+				target, _ = newAgent(f)
 			}
-			_ = targetAgent.Heartbeat()
+			_ = target.Heartbeat()
 			if calls != 2 || !podDeleted {
 				t.Fatalf("restart=%v after second heartbeat: calls=%d podDeleted=%v, want 2/true", restartBetweenHeartbeats, calls, podDeleted)
 			}
-
-			_ = targetAgent.Heartbeat()
+			_ = target.Heartbeat()
 			if calls != 2 {
 				t.Fatalf("restart=%v after settled third heartbeat: calls=%d, want 2", restartBetweenHeartbeats, calls)
 			}
@@ -772,8 +903,25 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 	})
 
 	t.Run("never reports [withdrawn] while CR is still Pending or cache lags, and same-attempt Ensure replay stays stopped", func(t *testing.T) {
+		assertWithdrawPending := func(res *tunnelv1.OperationResult, a *Agent, wantOp, desc string) {
+			t.Helper()
+			if res.GetOk() || !strings.Contains(res.GetMessage(), "[withdraw_pending]") || strings.Contains(res.GetMessage(), provider.DetailUnschedulableWithdrawn) {
+				t.Fatalf("%s prematurely confirmed withdrawal: %+v", desc, res)
+			}
+			if got := a.pendingWithdrawal(instID); got != wantOp {
+				t.Fatalf("%s pendingWithdrawal = %q, want %q", desc, got, wantOp)
+			}
+		}
+		timeoutWithdrawWait := func(_ context.Context, _, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+			if strings.HasSuffix(attempt, k8s.WithdrawSuffix) {
+				return k8s.Result{}, context.DeadlineExceeded
+			}
+			return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: unschedMsg}, nil
+		}
+
+		// Path 1: Pending after withdrawHook.
 		f1 := newFake()
-		f1.withdrawHook = func(_ context.Context, id, _ /* expected */, _ /* rv */, withdrawAttempt string) (*v1alpha1.AgentInstance, bool, error) {
+		f1.withdrawHook = func(_ context.Context, id, _, _, withdrawAttempt string) (*v1alpha1.AgentInstance, bool, error) {
 			f1.mu.Lock()
 			defer f1.mu.Unlock()
 			ai := f1.items[id]
@@ -781,81 +929,58 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 			ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhasePending, Message: "stopping"}
 			return ai.DeepCopy(), false, nil
 		}
-		f1.waitHook = func(_ context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
-			if strings.HasSuffix(attempt, k8s.WithdrawSuffix) {
-				return k8s.Result{}, context.DeadlineExceeded
-			}
-			return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: k8s.MessageUnschedulable + "0/2 nodes available"}, nil
-		}
+		f1.waitHook = timeoutWithdrawWait
 		a1, r1 := newAgent(f1)
 		res1, _ := run(t, a1, r1, ensureMsg("op_r81a.1"))
-		if res1.GetOk() || !strings.Contains(res1.GetMessage(), "[withdraw_pending]") || strings.Contains(res1.GetMessage(), provider.DetailUnschedulableWithdrawn) {
-			t.Fatalf("path 1 prematurely confirmed withdrawal while Pending: %+v", res1)
-		}
-		if a1.pendingWithdrawal(instID) != "op_r81a.1" {
-			t.Fatalf("pendingWithdrawal = %q, want op_r81a.1", a1.pendingWithdrawal(instID))
-		}
+		assertWithdrawPending(res1, a1, "op_r81a.1", "path 1")
 
+		// Path 2: FindDirect still shows original attempt Pending.
 		f2 := newFake()
-		f2.waitHook = func(_ context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
-			if strings.HasSuffix(attempt, k8s.WithdrawSuffix) {
-				return k8s.Result{}, context.DeadlineExceeded
-			}
-			return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: k8s.MessageUnschedulable + "0/2 nodes available"}, nil
-		}
-		f2.findDirectHook = func(_ context.Context, _ string) (*v1alpha1.AgentInstance, error) {
-			return &v1alpha1.AgentInstance{
-				Spec:   v1alpha1.AgentInstanceSpec{InstanceID: instID, Running: true, AttemptID: "op_r81b.1"},
-				Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhasePending, Message: "stopping"},
-			}, nil
+		f2.waitHook = timeoutWithdrawWait
+		f2.findDirectHook = func(context.Context, string) (*v1alpha1.AgentInstance, error) {
+			ai := makeCR(instID, "op_r81b.1", true, v1alpha1.PhasePending, "")
+			ai.Status.Message = "stopping"
+			return ai, nil
 		}
 		a2, r2 := newAgent(f2)
 		res2, _ := run(t, a2, r2, ensureMsg("op_r81b.1"))
-		if res2.GetOk() || !strings.Contains(res2.GetMessage(), "[withdraw_pending]") || strings.Contains(res2.GetMessage(), provider.DetailUnschedulableWithdrawn) {
-			t.Fatalf("path 2 prematurely confirmed withdrawal on original attempt: %+v", res2)
-		}
-		if a2.pendingWithdrawal(instID) != "op_r81b.1" {
-			t.Fatalf("pendingWithdrawal = %q, want op_r81b.1", a2.pendingWithdrawal(instID))
-		}
+		assertWithdrawPending(res2, a2, "op_r81b.1", "path 2")
 
+		// Path 3: replayed Ensure stays stopped; newer attempt succeeds; stale attempt gets ATTEMPT_SUPERSEDED.
 		f3 := newFake()
-		f3.fail = k8s.MessageUnschedulable + "0/2 nodes available"
+		f3.fail = unschedMsg
 		a3, r3 := newAgent(f3)
-		firstRes, _ := run(t, a3, r3, ensureMsg("op_r82.1"))
-		if firstRes.GetOk() || !strings.Contains(firstRes.GetMessage(), provider.DetailUnschedulableWithdrawn) {
+		if firstRes, _ := run(t, a3, r3, ensureMsg("op_r82.1")); firstRes.GetOk() || !strings.Contains(firstRes.GetMessage(), provider.DetailUnschedulableWithdrawn) {
 			t.Fatalf("initial unschedulable withdraw = %+v", firstRes)
 		}
 		f3.mu.Lock()
 		f3.fail = ""
 		f3.mu.Unlock()
-		replayRes, replaySt := run(t, a3, r3, ensureMsg("op_r82.1"))
-		if replayRes.GetOk() || !strings.Contains(replayRes.GetMessage(), provider.DetailUnschedulableWithdrawn) || replaySt.GetState() != StateStopped {
-			t.Fatalf("replayed Ensure(op_r82.1) = (%+v, %+v), want withdrawn + stopped", replayRes, replaySt)
+		if repRes, repSt := run(t, a3, r3, ensureMsg("op_r82.1")); repRes.GetOk() || !strings.Contains(repRes.GetMessage(), provider.DetailUnschedulableWithdrawn) || repSt.GetState() != StateStopped {
+			t.Fatalf("replayed Ensure(op_r82.1) = (%+v, %+v), want withdrawn + stopped", repRes, repSt)
 		}
-		nextRes, nextSt := run(t, a3, r3, ensureMsg("op_r82.2"))
-		if !nextRes.GetOk() || nextSt.GetState() != StateRunning {
+		if nextRes, nextSt := run(t, a3, r3, ensureMsg("op_r82.2")); !nextRes.GetOk() || nextSt.GetState() != StateRunning {
 			t.Fatalf("new attempt Ensure(op_r82.2) = (%+v, %+v), want ok + running", nextRes, nextSt)
 		}
-
-		staleRes, staleSt := run(t, a3, r3, ensureMsg("op_r82.1"))
-		if staleRes.GetOk() || staleRes.GetErrorCode() != "ATTEMPT_SUPERSEDED" || staleSt.GetState() != StateRunning {
-			t.Fatalf("stale Ensure(op_r82.1) while op_r82.2 running = (%+v, %+v), want ATTEMPT_SUPERSEDED + running", staleRes, staleSt)
+		if staleRes, staleSt := run(t, a3, r3, ensureMsg("op_r82.1")); staleRes.GetOk() || staleRes.GetErrorCode() != "ATTEMPT_SUPERSEDED" || staleSt.GetState() != StateRunning {
+			t.Fatalf("stale Ensure(op_r82.1) = (%+v, %+v), want ATTEMPT_SUPERSEDED + running", staleRes, staleSt)
 		}
 
+		// Path 4: unsettled withdrawal persists across Heartbeat/Reconcile and clears once settled.
 		for _, waitTimesOut := range []bool{false, true} {
 			f93 := newFake()
 			firstCall := true
-			f93.waitHook = func(_ context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+			f93.waitHook = func(_ context.Context, _, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
 				if !strings.HasSuffix(attempt, k8s.WithdrawSuffix) && firstCall {
 					firstCall = false
-					return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: k8s.MessageUnschedulable + "0/2 nodes available"}, nil
+					return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: unschedMsg}, nil
 				}
 				if waitTimesOut {
 					return k8s.Result{}, context.DeadlineExceeded
 				}
 				return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
 			}
-			f93.withdrawHook = func(_ context.Context, id, _ /* expected */, _ /* rv */, _ /* withdraw */ string) (*v1alpha1.AgentInstance, bool, error) {
+			f93.withdrawHook = func(_ context.Context, id, _, _, _ string) (*v1alpha1.AgentInstance, bool, error) {
 				f93.mu.Lock()
 				defer f93.mu.Unlock()
 				ai := f93.items[id]
@@ -865,86 +990,65 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 			}
 			a93, r93 := newAgent(f93)
 			res93, _ := run(t, a93, r93, ensureMsg("op_r93.1"))
-			if res93.GetOk() || !strings.Contains(res93.GetMessage(), "[withdraw_pending]") || strings.Contains(res93.GetMessage(), provider.DetailUnschedulableWithdrawn) {
-				t.Fatalf("waitTimesOut=%v prematurely confirmed [withdrawn]: %+v", waitTimesOut, res93)
-			}
-			if a93.pendingWithdrawal(instID) != "op_r93.1" {
-				t.Fatalf("waitTimesOut=%v pendingWithdrawal = %q, want op_r93.1", waitTimesOut, a93.pendingWithdrawal(instID))
-			}
+			assertWithdrawPending(res93, a93, "op_r93.1", fmt.Sprintf("waitTimesOut=%v", waitTimesOut))
 			_ = a93.Heartbeat()
 			if a93.pendingWithdrawal(instID) != "op_r93.1" {
-				t.Fatalf("waitTimesOut=%v Heartbeat cleared unsettled pendingWithdrawal: got %q, want op_r93.1",
-					waitTimesOut, a93.pendingWithdrawal(instID))
+				t.Fatalf("waitTimesOut=%v Heartbeat cleared unsettled pendingWithdrawal: %q", waitTimesOut, a93.pendingWithdrawal(instID))
 			}
-			_ = a93.Reconcile(context.Background())
+			_ = a93.Reconcile(ctx)
 			if a93.pendingWithdrawal(instID) != "op_r93.1" {
-				t.Fatalf("waitTimesOut=%v Reconcile cleared unsettled pendingWithdrawal: got %q, want op_r93.1",
-					waitTimesOut, a93.pendingWithdrawal(instID))
+				t.Fatalf("waitTimesOut=%v Reconcile cleared unsettled pendingWithdrawal: %q", waitTimesOut, a93.pendingWithdrawal(instID))
 			}
 			f93.mu.Lock()
 			f93.withdrawHook = nil
 			f93.mu.Unlock()
 			_ = a93.Heartbeat()
 			if a93.pendingWithdrawal(instID) != "" {
-				t.Fatalf("waitTimesOut=%v Heartbeat did not clear pendingWithdrawal after settling Stopped: got %q",
-					waitTimesOut, a93.pendingWithdrawal(instID))
+				t.Fatalf("waitTimesOut=%v Heartbeat did not clear pendingWithdrawal after settling: %q", waitTimesOut, a93.pendingWithdrawal(instID))
 			}
 		}
 
+		// Path 5: Stop must not report success while live CR still Running.
 		f91 := newFake()
 		a91, r91 := newAgent(f91)
 		a91.opTimeout = 60 * time.Millisecond
 		_, _ = run(t, a91, r91, ensureMsg("op_r91.1"))
 		f91.mu.Lock()
-		f91.waitHook = func(ctx context.Context, _ string, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
-			<-ctx.Done()
-			return k8s.Result{}, ctx.Err()
+		f91.waitHook = func(wctx context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+			<-wctx.Done()
+			return k8s.Result{}, wctx.Err()
+		}
+		f91.findDirectHook = func(context.Context, string) (*v1alpha1.AgentInstance, error) {
+			return makeCR(instID, "op_r91.1", true, v1alpha1.PhaseRunning, "op_r91.1"), nil
 		}
 		f91.mu.Unlock()
-		f91.findDirectHook = func(_ context.Context, _ string) (*v1alpha1.AgentInstance, error) {
-			return &v1alpha1.AgentInstance{
-				Spec:   v1alpha1.AgentInstanceSpec{InstanceID: instID, Running: true, AttemptID: "op_r91.1"},
-				Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: "op_r91.1"},
-			}, nil
-		}
-		stopRes, stopSt := run(t, a91, r91, &tunnelv1.ControlMessage{
-			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_stop_r91.1", InstanceId: instID}},
-		})
-		if stopRes.GetOk() || stopSt.GetState() != StateRunning {
+		if stopRes, stopSt := run(t, a91, r91, stopCtrl("op_stop_r91.1", instID, "", false, 0)); stopRes.GetOk() || stopSt.GetState() != StateRunning {
 			t.Fatalf("Stop reported success while live CR still Running: (%+v, %+v)", stopRes, stopSt)
 		}
 
-		sc := runtime.NewScheme()
-		if err := clientgoscheme.AddToScheme(sc); err != nil {
+		// Path 6: Real k8s.Cluster Stop with empty informer cache waits & patches live CR.
+		sc := newK8sScheme(t)
+		ensureSpec := func(attempt string) k8s.EnsureSpec {
+			return k8s.EnsureSpec{
+				AttemptID: attempt, InstanceID: instID,
+				TenantID: "tnt_01k0000000000000000000000a", ProjectID: "prj_01k0000000000000000000000a",
+				Image: "img@sha256:00", Resources: v1alpha1.InstanceResources{CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
+			}
+		}
+		liveK8s := newFakeK8s(sc)
+		emptyInformer := newFakeK8s(sc)
+		if _, err := k8s.NewCluster(liveK8s).Ensure(ctx, ensureSpec("op_real_91.1")); err != nil {
 			t.Fatal(err)
 		}
-		if err := v1alpha1.AddToScheme(sc); err != nil {
-			t.Fatal(err)
-		}
-		liveK8s := fake.NewClientBuilder().WithScheme(sc).WithStatusSubresource(&v1alpha1.AgentInstance{}).Build()
-		emptyInformer := fake.NewClientBuilder().WithScheme(sc).WithStatusSubresource(&v1alpha1.AgentInstance{}).Build()
-		if _, err := k8s.NewCluster(liveK8s).Ensure(context.Background(), k8s.EnsureSpec{
-			AttemptID: "op_real_91.1", InstanceID: instID,
-			TenantID: "tnt_01k0000000000000000000000a", ProjectID: "prj_01k0000000000000000000000a",
-			Image: "img@sha256:00", Resources: v1alpha1.InstanceResources{CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		lagCluster := k8s.NewCluster(&laggingReadClient{Client: liveK8s, reader: emptyInformer}).WithAPIReader(liveK8s)
-		realAgent := New(lagCluster, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		realAgent, realRec := newAgentFor(k8s.NewCluster(&laggingReadClient{Client: liveK8s, reader: emptyInformer}).WithAPIReader(liveK8s), false)
 		realAgent.opTimeout = 60 * time.Millisecond
-		realRec := &recorder{}
-		realAgent.SetSender(realRec)
-		realAgent.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_real_stop.1", InstanceId: instID}},
-		})
-		realAgent.Wait()
+		execCtrl(ctx, realAgent, stopCtrl("op_real_stop.1", instID, "", false, 0))
 		for _, m := range realRec.take() {
 			if r := m.GetResult(); r != nil && r.GetOk() {
 				t.Fatalf("real Cluster Stop with empty cache reported Ok=true before CR settled Stopped: %+v", r)
 			}
 		}
-		liveAfterStop, err := k8s.NewCluster(liveK8s).FindDirect(context.Background(), instID)
+		liveAfterStop, err := k8s.NewCluster(liveK8s).FindDirect(ctx, instID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -952,114 +1056,59 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 			t.Fatalf("live CR after Stop with empty cache = %+v, want Running=false AttemptID=op_real_stop.1", liveAfterStop.Spec)
 		}
 
-		rebuildK8s := fake.NewClientBuilder().WithScheme(sc).WithStatusSubresource(&v1alpha1.AgentInstance{}).Build()
-		rebuildCluster := k8s.NewCluster(rebuildK8s)
-		if _, err := rebuildCluster.Ensure(context.Background(), k8s.EnsureSpec{
-			AttemptID: "op_rebuild.3", InstanceID: instID,
-			TenantID: "tnt_01k0000000000000000000000a", ProjectID: "prj_01k0000000000000000000000a",
-			Image: "img@sha256:00", Resources: v1alpha1.InstanceResources{CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
-		}); err != nil {
+		// Path 7: Real k8s.Cluster rejects stale Delete .2 while .3 is live.
+		rebuildCluster := k8s.NewCluster(newFakeK8s(sc))
+		if _, err := rebuildCluster.Ensure(ctx, ensureSpec("op_rebuild.3")); err != nil {
 			t.Fatal(err)
 		}
-		rebuildAgent := New(rebuildCluster, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		rebuildRec := &recorder{}
-		rebuildAgent.SetSender(rebuildRec)
-		staleDelRes, _ := run(t, rebuildAgent, rebuildRec, &tunnelv1.ControlMessage{
-			Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{OperationId: "op_rebuild.2", InstanceId: instID}},
-		})
-		if staleDelRes.GetOk() || staleDelRes.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
-			t.Fatalf("stale Delete(op_rebuild.2) result = %+v, want Ok=false ATTEMPT_SUPERSEDED", staleDelRes)
-		}
-		survivingCR, err := rebuildCluster.FindDirect(context.Background(), instID)
-		if err != nil || survivingCR.Spec.AttemptID != "op_rebuild.3" {
+		rebuildAgent, rebuildRec := newAgentFor(rebuildCluster, false)
+		staleDelRes, _ := run(t, rebuildAgent, rebuildRec, deleteCtrl("op_rebuild.2", instID, 0))
+		assertOpErr(t, staleDelRes, "ATTEMPT_SUPERSEDED", "stale Delete(op_rebuild.2)")
+		if survivingCR, err := rebuildCluster.FindDirect(ctx, instID); err != nil || survivingCR.Spec.AttemptID != "op_rebuild.3" {
 			t.Fatalf("CR after stale Delete(op_rebuild.2) = (%+v, %v), want op_rebuild.3 intact", survivingCR, err)
 		}
 
+		// Path 8: Stale Stop/Delete(op_x.1) do not affect in-flight Ensure(op_x.2).
 		f102 := newFake()
-		enteredWait := make(chan struct{})
-		releaseEnsure := make(chan struct{})
-		f102.waitHook = func(ctx context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
-			if attempt == "op_x.2" {
-				close(enteredWait)
-				select {
-				case <-ctx.Done():
-					return k8s.Result{}, ctx.Err()
-				case <-releaseEnsure:
-					return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
-				}
-			}
-			return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
-		}
+		enteredWait, releaseEnsure := make(chan struct{}), make(chan struct{})
+		f102.waitHook = blockingWaitHook(enteredWait, releaseEnsure, "op_x.2")
 		a102, r102 := newAgent(f102)
-		a102.HandleControl(context.Background(), ensureMsg("op_x.2"))
+		a102.HandleControl(ctx, ensureMsg("op_x.2"))
 		<-enteredWait
-
-		a102.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_x.1", InstanceId: instID}},
-		})
-		a102.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-			Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{OperationId: "op_x.1", InstanceId: instID}},
-		})
+		a102.HandleControl(ctx, stopCtrl("op_x.1", instID, "", false, 0))
+		a102.HandleControl(ctx, deleteCtrl("op_x.1", instID, 0))
 		time.Sleep(25 * time.Millisecond)
 		close(releaseEnsure)
 		a102.Wait()
-
-		resultsByOp := map[string]*tunnelv1.OperationResult{}
+		msgs102 := r102.take()
+		assertOpOK(t, findOpResult(msgs102, "op_x.2"), "op_x.2", "Ensure(op_x.2)")
 		var staleCodes []string
-		r102.mu.Lock()
-		for _, m := range r102.msgs {
-			if res := m.GetResult(); res != nil {
-				if res.GetOperationId() == "op_x.2" {
-					resultsByOp["op_x.2"] = res
-				} else if res.GetOperationId() == "op_x.1" {
-					staleCodes = append(staleCodes, res.GetErrorCode())
-				}
+		for _, m := range msgs102 {
+			if res := m.GetResult(); res != nil && res.GetOperationId() == "op_x.1" {
+				staleCodes = append(staleCodes, res.GetErrorCode())
 			}
-		}
-		r102.mu.Unlock()
-		if got := resultsByOp["op_x.2"]; got == nil || !got.GetOk() {
-			t.Fatalf("Ensure(op_x.2) should succeed unaffected by stale Stop/Delete(op_x.1), got %+v", got)
 		}
 		if len(staleCodes) != 2 || staleCodes[0] != "ATTEMPT_SUPERSEDED" || staleCodes[1] != "ATTEMPT_SUPERSEDED" {
 			t.Fatalf("stale Stop/Delete(op_x.1) error codes = %v, want [ATTEMPT_SUPERSEDED ATTEMPT_SUPERSEDED]", staleCodes)
 		}
-		if live102, err := f102.FindDirect(context.Background(), instID); err != nil || !live102.Spec.Running || live102.Spec.AttemptID != "op_x.2" {
+		if live102, err := f102.FindDirect(ctx, instID); err != nil || !live102.Spec.Running || live102.Spec.AttemptID != "op_x.2" {
 			t.Fatalf("live CR after stale Stop/Delete = (%+v, %v), want Running=true op_x.2", live102, err)
 		}
 
+		// Path 9: Newer Stop(op_y.3) promptly preempts Ensure(op_y.2).
 		fPreempt := newFake()
 		enteredY := make(chan struct{})
-		fPreempt.waitHook = func(ctx context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
-			if attempt == "op_y.2" {
-				close(enteredY)
-				<-ctx.Done()
-				return k8s.Result{}, ctx.Err()
-			}
-			return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
-		}
+		fPreempt.waitHook = blockingWaitHook(enteredY, make(chan struct{}), "op_y.2")
 		aPreempt, rPreempt := newAgent(fPreempt)
 		aPreempt.opTimeout = 10 * time.Second
-		aPreempt.HandleControl(context.Background(), ensureMsg("op_y.2"))
+		aPreempt.HandleControl(ctx, ensureMsg("op_y.2"))
 		<-enteredY
 		startPreempt := time.Now()
-		aPreempt.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_y.3", InstanceId: instID}},
-		})
-		aPreempt.Wait()
+		execCtrl(ctx, aPreempt, stopCtrl("op_y.3", instID, "", false, 0))
 		if elapsed := time.Since(startPreempt); elapsed > 2*time.Second {
 			t.Fatalf("newer Stop(op_y.3) did not preempt Ensure(op_y.2) promptly: took %s", elapsed)
 		}
-		var stopY3 *tunnelv1.OperationResult
-		rPreempt.mu.Lock()
-		for _, m := range rPreempt.msgs {
-			if res := m.GetResult(); res != nil && res.GetOperationId() == "op_y.3" {
-				stopY3 = res
-			}
-		}
-		rPreempt.mu.Unlock()
-		if stopY3 == nil || !stopY3.GetOk() {
-			t.Fatalf("newer Stop(op_y.3) result = %+v, want Ok=true", stopY3)
-		}
+		assertOpOK(t, findOpResult(rPreempt.take(), "op_y.3"), "op_y.3", "newer Stop(op_y.3)")
 	})
 }
 
@@ -1078,30 +1127,8 @@ func (c *laggingReadClient) List(ctx context.Context, list client.ObjectList, op
 
 func TestOperatorReconcileTagsConfirmedStopAttempt(t *testing.T) {
 	f := newFake()
-	f.mu.Lock()
-	f.items["ins_k8s_stopped"] = &v1alpha1.AgentInstance{
-		Spec: v1alpha1.AgentInstanceSpec{
-			InstanceID: "ins_k8s_stopped",
-			Running:    false,
-			AttemptID:  "op_k8s_1.1",
-		},
-		Status: v1alpha1.AgentInstanceStatus{
-			Phase:             v1alpha1.PhaseStopped,
-			ObservedAttemptID: "op_k8s_1.1",
-		},
-	}
-	f.items["ins_k8s_unconfirmed"] = &v1alpha1.AgentInstance{
-		Spec: v1alpha1.AgentInstanceSpec{
-			InstanceID: "ins_k8s_unconfirmed",
-			Running:    false,
-			AttemptID:  "op_k8s_2.2",
-		},
-		Status: v1alpha1.AgentInstanceStatus{
-			Phase:             v1alpha1.PhaseStopped,
-			ObservedAttemptID: "op_k8s_2.1",
-		},
-	}
-	f.mu.Unlock()
+	f.put("ins_k8s_stopped", makeCR("ins_k8s_stopped", "op_k8s_1.1", false, v1alpha1.PhaseStopped, "op_k8s_1.1"))
+	f.put("ins_k8s_unconfirmed", makeCR("ins_k8s_unconfirmed", "op_k8s_2.2", false, v1alpha1.PhaseStopped, "op_k8s_2.1"))
 
 	a, _ := newAgent(f)
 	rep := a.Reconcile(context.Background())
@@ -1113,15 +1140,12 @@ func TestOperatorReconcileTagsConfirmedStopAttempt(t *testing.T) {
 		byID[st.GetInstanceId()] = st
 	}
 	gotConfirmed := byID["ins_k8s_stopped"]
-	attemptID, ok := provider.StopAttemptConfirmed(gotConfirmed.GetDetail())
-	if gotConfirmed.GetState() != StateStopped || !ok || attemptID != "op_k8s_1.1" {
+	if attemptID, ok := provider.StopAttemptConfirmed(gotConfirmed.GetDetail()); gotConfirmed.GetState() != StateStopped || !ok || attemptID != "op_k8s_1.1" {
 		t.Fatalf("confirmed stopped CR = %+v, want [stopped_attempt=op_k8s_1.1]", gotConfirmed)
 	}
-	gotUnconfirmed := byID["ins_k8s_unconfirmed"]
-	if _, ok := provider.StopAttemptConfirmed(gotUnconfirmed.GetDetail()); ok {
-		t.Fatalf("mismatched ObservedAttemptID must NOT emit stopped_attempt tag: %+v", gotUnconfirmed)
+	if _, ok := provider.StopAttemptConfirmed(byID["ins_k8s_unconfirmed"].GetDetail()); ok {
+		t.Fatalf("mismatched ObservedAttemptID must NOT emit stopped_attempt tag: %+v", byID["ins_k8s_unconfirmed"])
 	}
-
 	if !a.NodeInfo().GetDurableStopAck() {
 		t.Fatal("upgraded operator NodeInfo must advertise DurableStopAck=true")
 	}
@@ -1131,19 +1155,8 @@ func TestOperatorReconcileTagsConfirmedStopAttempt(t *testing.T) {
 		return nil, errors.New("apiserver temporarily unavailable")
 	}
 	aErr, rErr := newAgent(fErr)
-	aErr.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-			OperationId: "op_fd_err.1", InstanceId: "ins_fd_err", ExpectedRunOpId: "op_prev_ensure",
-		}},
-	})
-	aErr.Wait()
-	if len(rErr.msgs) < 1 || rErr.msgs[0].GetResult() == nil {
-		t.Fatalf("expected OperationResult message, got %+v", rErr.msgs)
-	}
-	resErr := rErr.msgs[0].GetResult()
-	if resErr.GetOk() || resErr.GetErrorCode() != provider.CodeStopNotDispatched {
-		t.Fatalf("Stop when FindDirect fails with ExpectedRunOpId = %+v, want %s", resErr, provider.CodeStopNotDispatched)
-	}
+	resErr := runFirstResult(t, aErr, rErr, stopCtrl("op_fd_err.1", "ins_fd_err", "op_prev_ensure", false, 0))
+	assertOpErr(t, resErr, provider.CodeStopNotDispatched, "Stop when FindDirect fails with ExpectedRunOpId")
 }
 
 type conflictAdvancingClient struct {
@@ -1154,16 +1167,14 @@ type conflictAdvancingClient struct {
 }
 
 func (c *conflictAdvancingClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
-	call := c.patchCalls.Add(1)
-	if call == 1 {
+	if c.patchCalls.Add(1) == 1 {
 		if ai, ok := obj.(*v1alpha1.AgentInstance); ok {
 			var cur v1alpha1.AgentInstance
 			if err := c.backing.Get(ctx, client.ObjectKeyFromObject(ai), &cur); err != nil {
 				return err
 			}
 			base := cur.DeepCopy()
-			cur.Spec.Running = true
-			cur.Spec.AttemptID = c.newGenOp
+			cur.Spec.Running, cur.Spec.AttemptID = true, c.newGenOp
 			if err := c.backing.Patch(ctx, &cur, client.MergeFrom(base)); err != nil {
 				return err
 			}
@@ -1174,94 +1185,31 @@ func (c *conflictAdvancingClient) Patch(ctx context.Context, obj client.Object, 
 }
 
 func TestOperatorStopOptimisticLockConflictRechecksExpectedRunOpID(t *testing.T) {
-	sch := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(sch); err != nil {
-		t.Fatal(err)
-	}
-	if err := v1alpha1.AddToScheme(sch); err != nil {
-		t.Fatal(err)
-	}
-	const ns = "default"
-	const targetInst = "ins_k8s_conflict_fence"
+	sch := newK8sScheme(t)
+	const ns, targetInst = "default", "ins_k8s_conflict_fence"
 	opOldGen := ids.New(ids.Operation)
 	time.Sleep(2 * time.Millisecond)
 	opStaleStop := ids.New(ids.Operation)
 	time.Sleep(2 * time.Millisecond)
 	opNewGen := ids.New(ids.Operation)
-	initial := &v1alpha1.AgentInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      targetInst,
-			Namespace: ns,
-			Labels:    map[string]string{k8s.LabelInstance: targetInst},
-		},
-		Spec: v1alpha1.AgentInstanceSpec{
-			InstanceID: targetInst,
-			Running:    true,
-			AttemptID:  opOldGen + ".1",
-		},
-		Status: v1alpha1.AgentInstanceStatus{
-			Phase:             v1alpha1.PhaseRunning,
-			ObservedAttemptID: opOldGen + ".1",
-		},
-	}
-	backing := fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(initial).WithObjects(initial).Build()
-	wrapped := &conflictAdvancingClient{
-		Client:   backing,
-		backing:  backing,
-		newGenOp: opNewGen + ".1",
-	}
-	cluster := k8s.NewCluster(wrapped).WithAPIReader(backing)
-	a := New(cluster, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{DurableStopAck: true} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	r := &recorder{}
-	a.SetSender(r)
+	initial := makeK8sCR(ns, targetInst, opOldGen+".1", nil)
+	backing := newFakeK8s(sch, initial)
+	wrapped := &conflictAdvancingClient{Client: backing, backing: backing, newGenOp: opNewGen + ".1"}
+	a, r := newAgentFor(k8s.NewCluster(wrapped).WithAPIReader(backing), true)
 
-	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-			OperationId:           opStaleStop + ".1",
-			InstanceId:            targetInst,
-			GraceSeconds:          5,
-			ExpectedRunOpId:       opOldGen,
-			RequireDurableStopAck: true,
-			FenceSeq:              2,
-		}},
-	})
-	a.Wait()
-	msgs := r.take()
-	if len(msgs) < 1 || msgs[0].GetResult() == nil {
-		t.Fatalf("expected OperationResult message, got %+v", msgs)
-	}
-	res := msgs[0].GetResult()
-	if res.GetOk() || res.GetErrorCode() != provider.CodeStaleStop {
-		t.Fatalf("Stop after conflict + generation advance (real ULIDs) = %+v, want %s", res, provider.CodeStaleStop)
-	}
+	assertOpErr(t, runFirstResult(t, a, r, stopCtrl(opStaleStop+".1", targetInst, opOldGen, true, 2)), provider.CodeStaleStop, "Stop after conflict + generation advance")
 	if gotPatches := wrapped.patchCalls.Load(); gotPatches != 1 {
-		t.Fatalf("patch_calls = %d, want 1 (must NOT issue second patch after conflict revealed newer generation)", gotPatches)
+		t.Fatalf("patch_calls = %d, want 1", gotPatches)
 	}
 	var live v1alpha1.AgentInstance
 	if err := backing.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: targetInst}, &live); err != nil {
 		t.Fatalf("get live CR: %v", err)
 	}
 	if !live.Spec.Running || live.Spec.AttemptID != opNewGen+".1" {
-		t.Fatalf("newer generation CR was mutated by stale Stop: running=%v attempt=%q want %q", live.Spec.Running, live.Spec.AttemptID, opNewGen+".1")
+		t.Fatalf("newer generation CR mutated by stale Stop: running=%v attempt=%q want %q", live.Spec.Running, live.Spec.AttemptID, opNewGen+".1")
 	}
 
-	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-			OperationId:           ids.New(ids.Operation) + ".1",
-			InstanceId:            targetInst,
-			GraceSeconds:          5,
-			ExpectedRunOpId:       "",
-			RequireDurableStopAck: true,
-		}},
-	})
-	a.Wait()
-	msgs2 := r.take()
-	if len(msgs2) < 1 || msgs2[0].GetResult() == nil {
-		t.Fatalf("expected OperationResult for empty expected_run_op_id, got %+v", msgs2)
-	}
-	if r2 := msgs2[0].GetResult(); r2.GetOk() || r2.GetErrorCode() != provider.CodeStopNotDispatched {
-		t.Fatalf("protected Stop without expected_run_op_id = %+v, want %s", r2, provider.CodeStopNotDispatched)
-	}
+	assertOpErr(t, runFirstResult(t, a, r, stopCtrl(ids.New(ids.Operation)+".1", targetInst, "", true, 0)), provider.CodeStopNotDispatched, "protected Stop without expected_run_op_id")
 	if gotPatches := wrapped.patchCalls.Load(); gotPatches != 1 {
 		t.Fatalf("protected Stop without expected_run_op_id must NOT patch CR, patch_calls=%d", gotPatches)
 	}
@@ -1281,8 +1229,7 @@ func (c *patchObservingStopClient) Patch(ctx context.Context, obj client.Object,
 		var cur v1alpha1.AgentInstance
 		if err := c.Get(ctx, client.ObjectKeyFromObject(ai), &cur); err == nil {
 			base := cur.DeepCopy()
-			cur.Status.Phase = v1alpha1.PhaseStopped
-			cur.Status.ObservedAttemptID = cur.Spec.AttemptID
+			cur.Status.Phase, cur.Status.ObservedAttemptID = v1alpha1.PhaseStopped, cur.Spec.AttemptID
 			_ = c.Status().Patch(ctx, &cur, client.MergeFrom(base))
 		}
 	}
@@ -1290,111 +1237,30 @@ func (c *patchObservingStopClient) Patch(ctx context.Context, obj client.Object,
 }
 
 func TestOperatorStopUsesFenceSeqUnderClockSkew(t *testing.T) {
-	sch := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(sch); err != nil {
-		t.Fatal(err)
-	}
-	if err := v1alpha1.AddToScheme(sch); err != nil {
-		t.Fatal(err)
-	}
-	makeOpAt := func(ms uint64, fill byte) string {
-		var u ulid.ULID
-		_ = u.SetTime(ms)
-		for i := 6; i < len(u); i++ {
-			u[i] = fill
-		}
-		return "op_" + strings.ToLower(u.String())
-	}
-	nowMS := uint64(time.Now().UTC().UnixMilli())
-	opEnsure := makeOpAt(nowMS, 0x22)
-	opStopSkewed := makeOpAt(nowMS-1, 0x11)
-	opStopFuture := makeOpAt(nowMS+5, 0x33)
+	sch := newK8sScheme(t)
+	nowMS := uint64(time.Now().UTC().UnixMilli()) //nolint:gosec // 当前时间戳必为正数
+	opEnsure, opStopSkewed, opStopFuture := makeOpAt(nowMS, 0x22), makeOpAt(nowMS-1, 0x11), makeOpAt(nowMS+5, 0x33)
+	fencedAnn := map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(11, opEnsure+".1")}
 
 	for _, tc := range []struct {
-		name           string
-		initialAnn     map[string]string
-		instName       string
-		stopOp         string
-		stopSeq        uint64
-		wantOK         bool
-		wantErrCode    string
-		wantPatchCalls int32
-		wantRunning    bool
+		name, instName, stopOp, wantErrCode string
+		initialAnn                          map[string]string
+		stopSeq                             uint64
+		wantOK, wantRunning                 bool
+		wantPatchCalls                      int32
 	}{
-		{
-			name:           "fenced_cr_clock_skew_accepted",
-			initialAnn:     map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(11, opEnsure+".1")},
-			instName:       "ins_k8s_skew_fenced",
-			stopOp:         opStopSkewed + ".1",
-			stopSeq:        12,
-			wantOK:         true,
-			wantPatchCalls: 1,
-			wantRunning:    false,
-		},
-		{
-			name:           "legacy_cr_no_annotation_clock_skew_accepted",
-			initialAnn:     nil,
-			instName:       "ins_k8s_skew_legacy",
-			stopOp:         opStopSkewed + ".1",
-			stopSeq:        12,
-			wantOK:         true,
-			wantPatchCalls: 1,
-			wantRunning:    false,
-		},
-		{
-			name:           "older_fence_seq_rejected_despite_newer_clock",
-			initialAnn:     map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(11, opEnsure+".1")},
-			instName:       "ins_k8s_stale_seq",
-			stopOp:         opStopFuture + ".1",
-			stopSeq:        10,
-			wantOK:         false,
-			wantErrCode:    provider.CodeStaleStop,
-			wantPatchCalls: 0,
-			wantRunning:    true,
-		},
+		{"fenced_cr_clock_skew_accepted", "ins_k8s_skew_fenced", opStopSkewed + ".1", "", fencedAnn, 12, true, false, 1},
+		{"legacy_cr_no_annotation_clock_skew_accepted", "ins_k8s_skew_legacy", opStopSkewed + ".1", "", nil, 12, true, false, 1},
+		{"older_fence_seq_rejected_despite_newer_clock", "ins_k8s_stale_seq", opStopFuture + ".1", provider.CodeStaleStop, fencedAnn, 10, false, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const ns = "default"
-			initial := &v1alpha1.AgentInstance{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:        tc.instName,
-					Namespace:   ns,
-					Labels:      map[string]string{k8s.LabelInstance: tc.instName},
-					Annotations: tc.initialAnn,
-				},
-				Spec: v1alpha1.AgentInstanceSpec{
-					InstanceID: tc.instName,
-					Running:    true,
-					AttemptID:  opEnsure + ".1",
-				},
-				Status: v1alpha1.AgentInstanceStatus{
-					Phase:             v1alpha1.PhaseRunning,
-					ObservedAttemptID: opEnsure + ".1",
-				},
-			}
-			backing := fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(initial).WithObjects(initial).Build()
+			initial := makeK8sCR(ns, tc.instName, opEnsure+".1", tc.initialAnn)
+			backing := newFakeK8s(sch, initial)
 			obs := &patchObservingStopClient{Client: backing}
-			cluster := k8s.NewCluster(obs).WithAPIReader(backing)
-			a := New(cluster, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{DurableStopAck: true} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-			r := &recorder{}
-			a.SetSender(r)
+			a, r := newAgentFor(k8s.NewCluster(obs).WithAPIReader(backing), true)
 
-			a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-				Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-					OperationId:           tc.stopOp,
-					InstanceId:            tc.instName,
-					GraceSeconds:          5,
-					ExpectedRunOpId:       opEnsure,
-					RequireDurableStopAck: true,
-					FenceSeq:              tc.stopSeq,
-				}},
-			})
-			a.Wait()
-			msgs := r.take()
-			if len(msgs) < 1 || msgs[0].GetResult() == nil {
-				t.Fatalf("expected OperationResult, got %+v", msgs)
-			}
-			res := msgs[0].GetResult()
+			res := runFirstResult(t, a, r, stopCtrl(tc.stopOp, tc.instName, opEnsure, true, tc.stopSeq))
 			if res.GetOk() != tc.wantOK || (!tc.wantOK && res.GetErrorCode() != tc.wantErrCode) {
 				t.Fatalf("result = %+v, want ok=%v code=%q", res, tc.wantOK, tc.wantErrCode)
 			}
@@ -1416,47 +1282,18 @@ func TestOperatorStopUsesFenceSeqUnderClockSkew(t *testing.T) {
 }
 
 func TestOperatorMixedVersionStaleFenceSeqAndPreemption(t *testing.T) {
-	sch := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(sch); err != nil {
-		t.Fatal(err)
-	}
-	if err := v1alpha1.AddToScheme(sch); err != nil {
-		t.Fatal(err)
-	}
+	sch := newK8sScheme(t)
+	ctx := context.Background()
 	const ns = "default"
 
 	opSame := ids.New(ids.Operation)
-	instSame := "ins_k8s_mixed_same_op"
-	crSame := &v1alpha1.AgentInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        instSame,
-			Namespace:   ns,
-			Labels:      map[string]string{k8s.LabelInstance: instSame},
-			Annotations: map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(10, opSame+".1")},
-		},
-		Spec: v1alpha1.AgentInstanceSpec{
-			InstanceID: instSame,
-			Running:    true,
-			AttemptID:  opSame + ".3",
-		},
-	}
-	backingSame := fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(crSame).WithObjects(crSame).Build()
-	clusterSame := k8s.NewCluster(backingSame).WithAPIReader(backingSame)
-	aSame := New(clusterSame, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{DurableStopAck: true} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	rSame := &recorder{}
-	aSame.SetSender(rSame)
-	aSame.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-		Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
-			OperationId: opSame + ".2", InstanceId: instSame, FenceSeq: 11,
-		}},
-	})
-	aSame.Wait()
-	msgsSame := rSame.take()
-	if len(msgsSame) < 1 || msgsSame[0].GetResult() == nil || msgsSame[0].GetResult().GetOk() || msgsSame[0].GetResult().GetErrorCode() != "ATTEMPT_SUPERSEDED" {
-		t.Fatalf("late Delete(.2@11) after N-1 Ensure(.3 with stale 10@.1) = %+v, want ATTEMPT_SUPERSEDED", msgsSame)
-	}
+	const instSame = "ins_k8s_mixed_same_op"
+	crSame := makeK8sCR(ns, instSame, opSame+".3", map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(10, opSame+".1")})
+	backingSame := newFakeK8s(sch, crSame)
+	aSame, rSame := newAgentFor(k8s.NewCluster(backingSame).WithAPIReader(backingSame), true)
+	assertOpErr(t, runFirstResult(t, aSame, rSame, deleteCtrl(opSame+".2", instSame, 11)), "ATTEMPT_SUPERSEDED", "late Delete(.2@11) after N-1 Ensure(.3)")
 	var liveSame v1alpha1.AgentInstance
-	if err := backingSame.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: instSame}, &liveSame); err != nil {
+	if err := backingSame.Get(ctx, client.ObjectKey{Namespace: ns, Name: instSame}, &liveSame); err != nil {
 		t.Fatalf("replacement CR .3 was deleted by stale .2@11: %v", err)
 	}
 
@@ -1465,38 +1302,24 @@ func TestOperatorMixedVersionStaleFenceSeqAndPreemption(t *testing.T) {
 	opMid := ids.New(ids.Operation)
 	time.Sleep(2 * time.Millisecond)
 	opNew := ids.New(ids.Operation)
-	instCross := "ins_k8s_mixed_cross_op"
-	crCross := &v1alpha1.AgentInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        instCross,
-			Namespace:   ns,
-			Labels:      map[string]string{k8s.LabelInstance: instCross},
-			Annotations: map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(10, opOld+".1")},
-		},
-		Spec: v1alpha1.AgentInstanceSpec{
-			InstanceID: instCross,
-			Running:    true,
-			AttemptID:  opNew + ".1",
-		},
-	}
-	backingCross := fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(crCross).WithObjects(crCross).Build()
-	clusterCross := k8s.NewCluster(backingCross).WithAPIReader(backingCross)
-	if err := clusterCross.DeleteWithFence(context.Background(), instCross, opMid+".1", 11); !errors.Is(err, k8s.ErrAttemptSuperseded) {
-		t.Fatalf("cross-op late Delete(opMid@11) against N-1 opNew (stale 10@opOld) = %v, want ErrAttemptSuperseded", err)
+	const instCross = "ins_k8s_mixed_cross_op"
+	crCross := makeK8sCR(ns, instCross, opNew+".1", map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(10, opOld+".1")})
+	backingCross := newFakeK8s(sch, crCross)
+	if err := k8s.NewCluster(backingCross).WithAPIReader(backingCross).DeleteWithFence(ctx, instCross, opMid+".1", 11); !errors.Is(err, k8s.ErrAttemptSuperseded) {
+		t.Fatalf("cross-op late Delete(opMid@11) against N-1 opNew = %v, want ErrAttemptSuperseded", err)
 	}
 
 	fPre := newFake()
 	opPre := ids.New(ids.Operation)
-	started3 := make(chan struct{})
-	release3 := make(chan struct{})
+	started3, release3 := make(chan struct{}), make(chan struct{})
 	var ensure3CtxErr error
-	fPre.waitHook = func(ctx context.Context, _ string, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+	fPre.waitHook = func(wctx context.Context, _, attempt string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
 		if attempt == opPre+".3" {
 			close(started3)
 			select {
-			case <-ctx.Done():
-				ensure3CtxErr = ctx.Err()
-				return k8s.Result{}, ctx.Err()
+			case <-wctx.Done():
+				ensure3CtxErr = wctx.Err()
+				return k8s.Result{}, wctx.Err()
 			case <-release3:
 				return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
 			}
@@ -1504,39 +1327,18 @@ func TestOperatorMixedVersionStaleFenceSeqAndPreemption(t *testing.T) {
 		return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
 	}
 	aPre, rPre := newAgent(fPre)
-	aPre.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-		Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
-			OperationId: opPre + ".3", InstanceId: instID, TenantId: "tnt_1", ProjectId: "prj_1",
-			Image: "img:1", Limits: &tunnelv1.Resources{CpuMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 1 << 30},
-			FenceSeq: 33,
-		}},
-	})
+	aPre.HandleControl(ctx, ensureCtrl(opPre+".3", instID, 33))
 	<-started3
-	aPre.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-			OperationId: opPre + ".2", InstanceId: instID, ExpectedRunOpId: opPre, FenceSeq: 32,
-		}},
-	})
+	aPre.HandleControl(ctx, stopCtrl(opPre+".2", instID, opPre, false, 32))
 	time.Sleep(50 * time.Millisecond)
 	close(release3)
 	aPre.Wait()
 	if ensure3CtxErr != nil {
 		t.Fatalf("stale Stop(.2@32) prematurely canceled newer in-flight Ensure(.3@33): ctx err=%v", ensure3CtxErr)
 	}
-	var got3, got2 *tunnelv1.OperationResult
-	for _, m := range rPre.take() {
-		if res := m.GetResult(); res != nil {
-			if res.GetOperationId() == opPre+".3" {
-				got3 = res
-			} else if res.GetOperationId() == opPre+".2" {
-				got2 = res
-			}
-		}
-	}
-	if got3 == nil || !got3.GetOk() {
-		t.Fatalf("newer Ensure(.3@33) result = %+v, want Ok=true", got3)
-	}
-	if got2 == nil || got2.GetOk() {
+	msgsPre := rPre.take()
+	assertOpOK(t, findOpResult(msgsPre, opPre+".3"), opPre+".3", "newer Ensure(.3@33)")
+	if got2 := findOpResult(msgsPre, opPre+".2"); got2 == nil || got2.GetOk() {
 		t.Fatalf("stale Stop(.2@32) result = %+v, want Ok=false", got2)
 	}
 }
@@ -1557,100 +1359,62 @@ func (s *failingOnceSender) Send(_ context.Context, msg *tunnelv1.AgentMessage) 
 	return nil
 }
 
+func (s *failingOnceSender) take() []*tunnelv1.AgentMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.sent
+	s.sent = nil
+	return out
+}
+
+func (s *failingOnceSender) setFail(fail bool) {
+	s.mu.Lock()
+	s.fail = fail
+	s.mu.Unlock()
+}
+
 func TestOperatorReplaysDroppedOperationResultOnReconnectAndReconcile(t *testing.T) {
+	ctx := context.Background()
 	f := newFake()
-	a := New(f, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a := New(f, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, quietOpLog)
 	s := &failingOnceSender{fail: true}
 	a.SetSender(s)
 
-	opMiss := ids.New(ids.Operation) + ".1"
-	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-			OperationId: opMiss, InstanceId: "ins_op_missing", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true,
-		}},
-	})
-	opNew := ids.New(ids.Operation)
-	f.mu.Lock()
-	f.items["ins_op_stale"] = &v1alpha1.AgentInstance{
-		ObjectMeta: metav1.ObjectMeta{Name: "ins_op_stale"},
-		Spec:       v1alpha1.AgentInstanceSpec{InstanceID: "ins_op_stale", Running: true, AttemptID: opNew + ".1"},
-		Status:     v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opNew + ".1"},
+	opMiss, opStale := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+	a.HandleControl(ctx, stopCtrl(opMiss, "ins_op_missing", ids.New(ids.Operation), true, 0))
+	f.put("ins_op_stale", makeCR("ins_op_stale", ids.New(ids.Operation)+".1", true, v1alpha1.PhaseRunning, ids.New(ids.Operation)+".1"))
+	execCtrl(ctx, a, stopCtrl(opStale, "ins_op_stale", ids.New(ids.Operation), true, 0))
+	if got := s.take(); len(got) != 0 {
+		t.Fatalf("expected 0 delivered messages while disconnected, got %d", len(got))
 	}
-	f.mu.Unlock()
-	opStale := ids.New(ids.Operation) + ".1"
-	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-			OperationId: opStale, InstanceId: "ins_op_stale", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true,
-		}},
-	})
-	a.Wait()
-	s.mu.Lock()
-	if len(s.sent) != 0 {
-		s.mu.Unlock()
-		t.Fatalf("expected 0 delivered messages while disconnected, got %d", len(s.sent))
-	}
-	s.fail = false
-	s.mu.Unlock()
-
-	_ = a.Reconcile(context.Background())
-	s.mu.Lock()
-	got := append([]*tunnelv1.AgentMessage(nil), s.sent...)
-	s.mu.Unlock()
-	var gotMiss, gotStale *tunnelv1.OperationResult
-	for _, m := range got {
-		res := m.GetResult()
-		if res == nil {
-			continue
-		}
-		if res.GetOperationId() == opMiss {
-			gotMiss = res
-		} else if res.GetOperationId() == opStale {
-			gotStale = res
-		}
-	}
-	if gotMiss == nil || !gotMiss.GetOk() {
-		t.Fatalf("replayed missing-CR Stop result = %+v, want Ok=true %s", gotMiss, opMiss)
-	}
-	if gotStale == nil || gotStale.GetOk() || gotStale.GetErrorCode() != provider.CodeStaleStop {
-		t.Fatalf("replayed STALE_STOP result = %+v, want %s for %s", gotStale, provider.CodeStaleStop, opStale)
-	}
+	s.setFail(false)
+	_ = a.Reconcile(ctx)
+	replayed := s.take()
+	assertOpOK(t, findOpResult(replayed, opMiss), opMiss, "replayed missing-CR Stop")
+	assertOpErr(t, findOpResult(replayed, opStale), provider.CodeStaleStop, "replayed STALE_STOP")
 }
 
 func TestOperatorWithdrawalTakeoverUsesFenceSeqUnderClockSkew(t *testing.T) {
-	makeOpAt := func(ms uint64, fill byte) string {
-		var u ulid.ULID
-		_ = u.SetTime(ms)
-		for i := 6; i < len(u); i++ {
-			u[i] = fill
-		}
-		return "op_" + strings.ToLower(u.String())
-	}
 	nowMS := uint64(time.Now().UTC().UnixMilli()) //nolint:gosec // 当前时间戳必为正数
-	op1 := makeOpAt(nowMS, 0x22)
-	op2Skewed := makeOpAt(nowMS-1, 0x11)
+	op1, op2Skewed := makeOpAt(nowMS, 0x22), makeOpAt(nowMS-1, 0x11)
 
 	f := newFake()
 	a, _ := newAgent(f)
-	const instID = "ins_withdraw_skew"
+	const id = "ins_withdraw_skew"
 
-	a.rememberPendingWithdrawal(instID, op1+".1", 12)
-	a.clearPendingWithdrawalIfNot(instID, op2Skewed+".1", 13)
-	if rem := a.pendingWithdrawal(instID); rem != "" {
-		t.Fatalf("clearPendingWithdrawalIfNot failed to clear older fenceSeq=12 under -1ms clock skew: remaining=%q", rem)
+	a.rememberPendingWithdrawal(id, op1+".1", 12)
+	a.clearPendingWithdrawalIfNot(id, op2Skewed+".1", 13)
+	if rem := a.pendingWithdrawal(id); rem != "" {
+		t.Fatalf("clearPendingWithdrawalIfNot failed under -1ms skew: remaining=%q", rem)
 	}
 
-	f.items[instID] = &v1alpha1.AgentInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        instID,
-			Annotations: map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(13, op2Skewed+".1")},
-		},
-		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: instID, Running: true, AttemptID: op2Skewed + ".1"},
-		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: op2Skewed + ".1"},
-	}
-	a.rememberPendingWithdrawal(instID, op1+".1", 12)
-	a.tryWithdrawInstance(context.Background(), instID, f.items[instID], nil)
-	if rem := a.pendingWithdrawal(instID); rem != "" {
-		t.Fatalf("tryWithdrawInstance failed to clear older fenceSeq=12 after newer CR 13@%s.1 took over: remaining=%q", op2Skewed, rem)
+	cr := makeCR(id, op2Skewed+".1", true, v1alpha1.PhaseRunning, op2Skewed+".1")
+	cr.Annotations = map[string]string{k8s.AnnotationFenceSeq: k8s.FormatFenceSeqAnnotation(13, op2Skewed+".1")}
+	f.items[id] = cr
+	a.rememberPendingWithdrawal(id, op1+".1", 12)
+	a.tryWithdrawInstance(context.Background(), id, cr, nil)
+	if rem := a.pendingWithdrawal(id); rem != "" {
+		t.Fatalf("tryWithdrawInstance failed to clear older fenceSeq=12 after newer CR took over: remaining=%q", rem)
 	}
 }
 
@@ -1683,17 +1447,17 @@ func (s *failingResultStore) Save(ctx context.Context, snap ResultSnapshot) erro
 func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	ctx := context.Background()
 
-	fEv := newFake()
-	aEv := New(fEv, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// 1. Eviction preserves undelivered pendingResults and shrinks overshoot back to cap.
+	aEv, _ := newAgent(newFake())
 	opInit := ids.New(ids.Operation)
-	for i := 0; i < maxTrackedOperatorResults; i++ {
+	for i := range maxTrackedOperatorResults {
 		id := fmt.Sprintf("ins_%04d", i)
-		okRes := &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}
-		_, _, _ = aEv.recordResultForReplay(ctx, id, 1, okRes, false, false)
-		aEv.markResultDelivered(id, okRes)
+		r := okRes(opInit + ".1")
+		_, _, _ = aEv.recordResultForReplay(ctx, id, 1, r, false, false)
+		aEv.markResultDelivered(id, r)
 	}
 	opPend := ids.New(ids.Operation)
-	okPendRes := &tunnelv1.OperationResult{OperationId: opPend + ".1", Ok: true}
+	okPendRes := okRes(opPend + ".1")
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_0000", 2, okPendRes, false, false)
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_4096", 3, okPendRes, false, false)
 	replays := aEv.snapshotReplay(false)
@@ -1706,16 +1470,12 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if !found0 {
 		t.Fatalf("eviction dropped undelivered pendingResults for ins_0000; replays=%d", len(replays))
 	}
-	for i := 0; i < 4; i++ {
-		id := fmt.Sprintf("ins_over_%d", i)
-		aEv.mu.Lock()
-		aEv.resultOrder = append(aEv.resultOrder, id)
-		aEv.lastResults[id] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}, fenceSeq: 1}
-		aEv.mu.Unlock()
+	for i := range 4 {
+		seedOpResult(aEv, fmt.Sprintf("ins_over_%d", i), false, true, &trackedOperatorResult{res: okRes(opInit + ".1"), fenceSeq: 1})
 	}
 	aEv.markResultDelivered("ins_0000", okPendRes)
 	aEv.markResultDelivered("ins_4096", okPendRes)
-	_, _, _ = aEv.recordResultForReplay(ctx, "ins_shrink_trigger", 4, &tunnelv1.OperationResult{OperationId: opPend + ".1", Ok: true}, false, false)
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_shrink_trigger", 4, okRes(opPend+".1"), false, false)
 	aEv.mu.Lock()
 	orderLen := len(aEv.resultOrder)
 	aEv.mu.Unlock()
@@ -1723,78 +1483,50 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatalf("resultOrder did not shrink back after overshoot: len=%d > %d", orderLen, maxTrackedOperatorResults)
 	}
 
-	op1 := ids.New(ids.Operation) + ".1"
-	op2 := ids.New(ids.Operation) + ".1"
-	op3 := ids.New(ids.Operation) + ".1"
-	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 10, &tunnelv1.OperationResult{OperationId: op2, Ok: true}, false, false)
-	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 9, &tunnelv1.OperationResult{OperationId: op1, Ok: false, ErrorCode: "PROVIDER_ERROR"}, false, true)
-	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 0, &tunnelv1.OperationResult{OperationId: op1, Ok: false, ErrorCode: "PROVIDER_ERROR"}, false, true)
-	aEv.mu.Lock()
-	gotPend := aEv.pendingResults["ins_preempt_order"]
-	gotLast := aEv.lastResults["ins_preempt_order"]
-	aEv.mu.Unlock()
-	if gotPend == nil || gotPend.res.GetOperationId() != op2 || gotLast == nil || gotLast.res.GetOperationId() != op2 {
+	// 2. Preempted Ensure never overwrites Stop; strictly newer STALE_STOP replaces obsolete pending.
+	op1, op2, op3 := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 10, okRes(op2), false, false)
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 9, errRes(op1, "PROVIDER_ERROR"), false, true)
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 0, errRes(op1, "PROVIDER_ERROR"), false, true)
+	if gotPend, gotLast := getTracked(aEv, "ins_preempt_order"); gotPend == nil || gotPend.res.GetOperationId() != op2 || gotLast == nil || gotLast.res.GetOperationId() != op2 {
 		t.Fatalf("preempted Ensure overwrote Stop result: pending=%+v last=%+v, want %s", gotPend, gotLast, op2)
 	}
 	recStale, _, err := aEv.recordResultForReplay(ctx, "ins_preempt_order", 11, &tunnelv1.OperationResult{
 		OperationId: op3, Ok: false, ErrorCode: provider.CodeStaleStop, Message: "moved to newer run",
 	}, false, false)
 	if err != nil || !recStale {
-		t.Fatalf("strictly newer STALE_STOP (fence=11 > 10) must replace obsolete pendingResults: recorded=%v err=%v", recStale, err)
+		t.Fatalf("strictly newer STALE_STOP (fence=11 > 10) must replace pendingResults: recorded=%v err=%v", recStale, err)
 	}
-	aEv.mu.Lock()
-	gotPend3 := aEv.pendingResults["ins_preempt_order"]
-	aEv.mu.Unlock()
-	if gotPend3 == nil || gotPend3.res.GetOperationId() != op3 || gotPend3.res.GetErrorCode() != provider.CodeStaleStop {
+	if gotPend3, _ := getTracked(aEv, "ins_preempt_order"); gotPend3 == nil || gotPend3.res.GetOperationId() != op3 || gotPend3.res.GetErrorCode() != provider.CodeStaleStop {
 		t.Fatalf("pendingResults after strictly newer STALE_STOP = %+v, want %s STALE_STOP", gotPend3, op3)
 	}
 
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	// 3. Durable ConfigMap result store across leader failover (Pod1 -> Pod2 -> Pod3) + fencing.
+	scheme := newK8sScheme(t)
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 	pod1Ctx, cancelPod1 := context.WithCancel(ctx)
 	defer cancelPod1()
-	cmStore1 := NewConfigMapResultStore(k8sClient, k8sClient, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(pod1Ctx)
-
-	fPod1 := newFake()
-	aPod1 := New(fPod1, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aPod1.SetResultStore(pod1Ctx, cmStore1); err != nil {
-		t.Fatal(err)
+	newCMStore := func(lctx context.Context) *ConfigMapResultStore {
+		return NewConfigMapResultStore(k8sClient, k8sClient, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(lctx)
 	}
+
+	cmStore1 := newCMStore(pod1Ctx)
+	fPod1 := newFake()
+	aPod1 := newStoreAgent(pod1Ctx, t, fPod1, cmStore1, &failingOnceSender{fail: true})
 	bigMsg := strings.Repeat("k8s-unschedulable-event-", 80)
-	for i := 0; i < 400; i++ {
-		id := fmt.Sprintf("ins_noise_%04d", i)
-		_, _, _ = aPod1.recordResultForReplay(pod1Ctx, id, 1, &tunnelv1.OperationResult{
+	for i := range 400 {
+		_, _, _ = aPod1.recordResultForReplay(pod1Ctx, fmt.Sprintf("ins_noise_%04d", i), 1, &tunnelv1.OperationResult{
 			OperationId: opInit + ".1", Ok: false, ErrorCode: "UNSCHEDULABLE", Message: bigMsg,
 		}, false, false)
 	}
-	sDown := &failingOnceSender{fail: true}
-	aPod1.SetSender(sDown)
 	opNewRun := ids.New(ids.Operation)
-	fPod1.mu.Lock()
-	fPod1.items["ins_cm_stale"] = &v1alpha1.AgentInstance{
-		ObjectMeta: metav1.ObjectMeta{Name: "ins_cm_stale"},
-		Spec:       v1alpha1.AgentInstanceSpec{InstanceID: "ins_cm_stale", Running: true, AttemptID: opNewRun + ".1"},
-		Status:     v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opNewRun + ".1"},
-	}
-	fPod1.mu.Unlock()
-	opCMMiss := ids.New(ids.Operation) + ".1"
-	opCMStale := ids.New(ids.Operation) + ".1"
-	aPod1.HandleControl(pod1Ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opCMMiss, InstanceId: "ins_cm_missing", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true, FenceSeq: 11,
-	}}})
-	aPod1.HandleControl(pod1Ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opCMStale, InstanceId: "ins_cm_stale", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true, FenceSeq: 12,
-	}}})
-	aPod1.Wait()
+	fPod1.put("ins_cm_stale", makeCR("ins_cm_stale", opNewRun+".1", true, v1alpha1.PhaseRunning, opNewRun+".1"))
+	opCMMiss, opCMStale := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+	aPod1.HandleControl(pod1Ctx, stopCtrl(opCMMiss, "ins_cm_missing", ids.New(ids.Operation), true, 11))
+	execCtrl(pod1Ctx, aPod1, stopCtrl(opCMStale, "ins_cm_stale", ids.New(ids.Operation), true, 12))
 
-	cmStore2 := NewConfigMapResultStore(k8sClient, k8sClient, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
-	aPod2 := New(fPod1, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aPod2.SetResultStore(ctx, cmStore2); err != nil {
-		t.Fatal(err)
-	}
+	sUp := &failingOnceSender{}
+	aPod2 := newStoreAgent(ctx, t, fPod1, newCMStore(ctx), sUp)
 	if ferr := cmStore1.Save(ctx, ResultSnapshot{Pending: map[string]StoredOperatorResult{}}); !errors.Is(ferr, ErrResultStoreFenced) {
 		t.Fatalf("deposed leader Save with stale epoch = %v, want ErrResultStoreFenced", ferr)
 	}
@@ -1802,97 +1534,42 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	if cerr := cmStore1.Save(ctx, ResultSnapshot{}); !errors.Is(cerr, context.Canceled) {
 		t.Fatalf("canceled leader Save = %v, want context.Canceled", cerr)
 	}
-
-	sUp := &failingOnceSender{fail: false}
-	aPod2.SetSender(sUp)
 	_ = aPod2.Reconcile(ctx)
-	var gotCMMiss, gotCMStale *tunnelv1.OperationResult
-	sUp.mu.Lock()
-	for _, m := range sUp.sent {
-		if r := m.GetResult(); r != nil {
-			if r.GetOperationId() == opCMMiss {
-				gotCMMiss = r
-			} else if r.GetOperationId() == opCMStale {
-				gotCMStale = r
-			}
-		}
-	}
-	sUp.mu.Unlock()
-	if gotCMMiss == nil || !gotCMMiss.GetOk() {
-		t.Fatalf("new leader Operator failed to replay persisted ErrNotFound Stop from ConfigMap: %+v", gotCMMiss)
-	}
-	if gotCMStale == nil || gotCMStale.GetOk() || gotCMStale.GetErrorCode() != provider.CodeStaleStop {
-		t.Fatalf("new leader Operator failed to replay persisted STALE_STOP from ConfigMap: %+v", gotCMStale)
-	}
+	pod2Msgs := sUp.take()
+	assertOpOK(t, findOpResult(pod2Msgs, opCMMiss), opCMMiss, "Pod2 replayed missing Stop")
+	assertOpErr(t, findOpResult(pod2Msgs, opCMStale), provider.CodeStaleStop, "Pod2 replayed STALE_STOP")
 
-	cmStore3 := NewConfigMapResultStore(k8sClient, k8sClient, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
-	aPod3 := New(fPod1, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aPod3.SetResultStore(ctx, cmStore3); err != nil {
-		t.Fatal(err)
-	}
+	sPod3 := &failingOnceSender{}
+	aPod3 := newStoreAgent(ctx, t, fPod1, newCMStore(ctx), sPod3)
 	if len(aPod3.snapshotReplay(false)) != 0 {
-		t.Fatalf("delivered entries should be cleared from Pending on Pod3, got %+v", aPod3.snapshotReplay(false))
+		t.Fatalf("delivered entries should be cleared from Pending on Pod3: %+v", aPod3.snapshotReplay(false))
 	}
-	sPod3 := &failingOnceSender{fail: false}
-	aPod3.SetSender(sPod3)
 	aPod3.OnConnected()
 	aPod3.Wait()
-	var gotLastMiss, gotLastStale *tunnelv1.OperationResult
-	sPod3.mu.Lock()
-	for _, m := range sPod3.sent {
-		if r := m.GetResult(); r != nil {
-			if r.GetOperationId() == opCMMiss {
-				gotLastMiss = r
-			} else if r.GetOperationId() == opCMStale {
-				gotLastStale = r
-			}
-		}
-	}
-	sPod3.mu.Unlock()
-	if gotLastMiss == nil || !gotLastMiss.GetOk() || gotLastStale == nil || gotLastStale.GetErrorCode() != provider.CodeStaleStop {
-		t.Fatalf("Pod3 OnConnected failed to replay durable Last results after half-open TCP failover: miss=%+v stale=%+v", gotLastMiss, gotLastStale)
-	}
+	pod3Msgs := sPod3.take()
+	assertOpOK(t, findOpResult(pod3Msgs, opCMMiss), opCMMiss, "Pod3 OnConnected Last missing Stop")
+	assertOpErr(t, findOpResult(pod3Msgs, opCMStale), provider.CodeStaleStop, "Pod3 OnConnected Last STALE_STOP")
 
-	aFailStore := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aFailStore.SetResultStore(ctx, &failingResultStore{failErr: errors.New("apiserver unavailable")}); err != nil {
-		t.Fatal(err)
-	}
-	sRec := &failingOnceSender{fail: false}
-	aFailStore.SetSender(sRec)
+	// 4. Protected non-CR Stop fails closed with STATE_PERSIST_ERROR when ResultStore.Save fails.
+	sRec := &failingOnceSender{}
+	aFailStore := newStoreAgent(ctx, t, newFake(), &failingResultStore{failErr: errors.New("apiserver unavailable")}, sRec)
 	opFail := ids.New(ids.Operation) + ".1"
-	aFailStore.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opFail, InstanceId: "ins_cm_save_fail", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true, FenceSeq: 15,
-	}}})
-	aFailStore.Wait()
-	sRec.mu.Lock()
-	var gotFail *tunnelv1.OperationResult
-	for _, m := range sRec.sent {
-		if r := m.GetResult(); r != nil && r.GetOperationId() == opFail {
-			gotFail = r
-		}
-	}
-	sRec.mu.Unlock()
-	if gotFail == nil || gotFail.GetOk() || gotFail.GetErrorCode() != "STATE_PERSIST_ERROR" {
-		t.Fatalf("protected non-CR Stop with ResultStore.Save failure = %+v, want STATE_PERSIST_ERROR", gotFail)
-	}
+	execCtrl(ctx, aFailStore, stopCtrl(opFail, "ins_cm_save_fail", ids.New(ids.Operation), true, 15))
+	assertOpErr(t, findOpResult(sRec.take(), opFail), "STATE_PERSIST_ERROR", "protected Stop ResultStore.Save fail")
 
+	// 5. O1: duplicate exact-same-attempt failure rejected; multi-phase .2 failure recorded.
 	opMultiBase := ids.New(ids.Operation)
-	resM1 := &tunnelv1.OperationResult{OperationId: opMultiBase + ".1", Ok: true}
+	resM1 := okRes(opMultiBase + ".1")
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_o1_multi", 50, resM1, false, false)
-	recDup, _, _ := aEv.recordResultForReplay(ctx, "ins_o1_multi", 50, &tunnelv1.OperationResult{
-		OperationId: opMultiBase + ".1", Ok: false, ErrorCode: "PROVIDER_ERROR",
-	}, false, false)
-	if recDup {
+	if recDup, _, _ := aEv.recordResultForReplay(ctx, "ins_o1_multi", 50, errRes(opMultiBase+".1", "PROVIDER_ERROR"), false, false); recDup {
 		t.Fatal("O1: duplicate exact-same-attempt failure must NOT overwrite Ok=true")
 	}
 	aEv.markResultDelivered("ins_o1_multi", resM1)
-	recM2, _, _ := aEv.recordResultForReplay(ctx, "ins_o1_multi", 51, &tunnelv1.OperationResult{
-		OperationId: opMultiBase + ".2", Ok: false, ErrorCode: "UNSCHEDULABLE",
-	}, false, false)
-	if !recM2 {
-		t.Fatal("O1: multi-phase same-op failure opA.2 after delivered opA.1(Ok=true) must be recorded for replay")
+	if recM2, _, _ := aEv.recordResultForReplay(ctx, "ins_o1_multi", 51, errRes(opMultiBase+".2", "UNSCHEDULABLE"), false, false); !recM2 {
+		t.Fatal("O1: multi-phase same-op failure opA.2 after delivered opA.1(Ok=true) must be recorded")
 	}
 
+	// 6. O2: ConfigMap deletion & recreation fences old leader via fence_id.
 	k8sDel := fake.NewClientBuilder().WithScheme(scheme).Build()
 	storeOld := NewConfigMapResultStore(k8sDel, k8sDel, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
 	if _, err := storeOld.Load(ctx); err != nil {
@@ -1902,86 +1579,59 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := storeOld.Save(ctx, ResultSnapshot{}); !errors.Is(err, ErrResultStoreFenced) {
-		t.Fatalf("O2: Save after ConfigMap deletion = %v, want ErrResultStoreFenced (must not recreate)", err)
+		t.Fatalf("O2: Save after ConfigMap deletion = %v, want ErrResultStoreFenced", err)
 	}
 	storeNew := NewConfigMapResultStore(k8sDel, k8sDel, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
 	if _, err := storeNew.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := storeOld.Save(ctx, ResultSnapshot{}); !errors.Is(err, ErrResultStoreFenced) {
-		t.Fatalf("O2: deposed epoch-1 leader Save after recreate = %v, want ErrResultStoreFenced via fence_id", err)
+		t.Fatalf("O2: deposed epoch-1 leader Save after recreate = %v, want ErrResultStoreFenced", err)
 	}
 
-	aPrio := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	aPrio.mu.Lock()
-	aPrio.lastResults["ins_0000_noise"] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}, durableRequired: false}
-	aPrio.pendingResults["ins_0001_noise_pend"] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opInit + ".1", Ok: true}, durableRequired: false}
-	aPrio.lastResults["ins_zzzz_durable_last"] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opCMMiss, Ok: true}, durableRequired: true}
-	aPrio.pendingResults["ins_zzzz_durable_pend"] = &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opCMStale, Ok: false, ErrorCode: provider.CodeStaleStop}, durableRequired: true}
-	aPrio.mu.Unlock()
-	prioList := aPrio.snapshotReplay(true)
-	if len(prioList) != 4 || prioList[0].instanceID != "ins_zzzz_durable_pend" || prioList[1].instanceID != "ins_zzzz_durable_last" {
-		t.Fatalf("O3: durable entries must precede non-durable entries in snapshotReplay: got order=%v",
-			[]string{prioList[0].instanceID, prioList[1].instanceID, prioList[2].instanceID, prioList[3].instanceID})
+	// 7. O3: snapshotReplay(true) prioritizes durable entries ahead of non-durable entries.
+	aPrio, _ := newAgent(newFake())
+	seedOpResult(aPrio, "ins_0000_noise", false, true, &trackedOperatorResult{res: okRes(opInit + ".1")})
+	seedOpResult(aPrio, "ins_0001_noise_pend", true, false, &trackedOperatorResult{res: okRes(opInit + ".1")})
+	seedOpResult(aPrio, "ins_zzzz_durable_last", false, true, &trackedOperatorResult{res: okRes(opCMMiss), durableRequired: true})
+	seedOpResult(aPrio, "ins_zzzz_durable_pend", true, false, &trackedOperatorResult{res: errRes(opCMStale, provider.CodeStaleStop), durableRequired: true})
+	if prioList := aPrio.snapshotReplay(true); len(prioList) != 4 || prioList[0].instanceID != "ins_zzzz_durable_pend" || prioList[1].instanceID != "ins_zzzz_durable_last" {
+		t.Fatalf("O3: durable entries must precede non-durable entries: %+v", prioList)
 	}
 
+	// 8. O4: leaderCtx cancellation unblocks Wait() promptly with 0 spurious OperationResult.
 	leaderCtx, cancelLeader := context.WithCancel(ctx)
 	fHang := newFake()
 	fHang.waiting = "waiting for scheduling"
-	aHang := New(fHang, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aHang.SetResultStore(leaderCtx, nil); err != nil {
-		t.Fatal(err)
-	}
-	sHang := &failingOnceSender{fail: false}
-	aHang.SetSender(sHang)
-	aHang.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
-		OperationId: ids.New(ids.Operation) + ".1", InstanceId: "ins_o4_hang", TenantId: "tnt_1", ProjectId: "prj_1", Image: "img:1",
-	}}})
+	sHang := &failingOnceSender{}
+	aHang := newStoreAgent(leaderCtx, t, fHang, nil, sHang)
+	aHang.HandleControl(ctx, ensureCtrl(ids.New(ids.Operation)+".1", "ins_o4_hang", 0))
 	time.Sleep(25 * time.Millisecond)
 	cancelLeader()
 	waitDone := make(chan struct{})
-	go func() {
-		aHang.Wait()
-		close(waitDone)
-	}()
+	go func() { aHang.Wait(); close(waitDone) }()
 	select {
 	case <-waitDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("O4: agent.Wait() hung after leaderCtx cancellation")
 	}
-	sHang.mu.Lock()
-	for _, m := range sHang.sent {
+	for _, m := range sHang.take() {
 		if r := m.GetResult(); r != nil {
 			t.Fatalf("O4: leaderCtx cancellation emitted spurious OperationResult: %+v", r)
 		}
 	}
-	sHang.mu.Unlock()
 
-	aFenced := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aFenced.SetResultStore(ctx, &failingResultStore{failErr: ErrResultStoreFenced}); err != nil {
-		t.Fatal(err)
+	// 9. R5-1 & R5-2: fenced leader emits 0 messages; sendReliable aborts on leaderCtx cancel.
+	sFenced := &failingOnceSender{}
+	aFenced := newStoreAgent(ctx, t, newFake(), &failingResultStore{failErr: ErrResultStoreFenced}, sFenced)
+	execCtrl(ctx, aFenced, stopCtrl(ids.New(ids.Operation)+".1", "ins_r5_fenced", ids.New(ids.Operation), true, 20))
+	if got := sFenced.take(); len(got) != 0 {
+		t.Fatalf("R5-1: fenced leader emitted %d messages, want 0", len(got))
 	}
-	sFenced := &failingOnceSender{fail: false}
-	aFenced.SetSender(sFenced)
-	opFenced := ids.New(ids.Operation) + ".1"
-	aFenced.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opFenced, InstanceId: "ins_r5_fenced", ExpectedRunOpId: ids.New(ids.Operation), RequireDurableStopAck: true, FenceSeq: 20,
-	}}})
-	aFenced.Wait()
-	sFenced.mu.Lock()
-	if len(sFenced.sent) != 0 {
-		sFenced.mu.Unlock()
-		t.Fatalf("R5-1: fenced leader must NOT emit STATE_PERSIST_ERROR or status, got %d messages", len(sFenced.sent))
-	}
-	sFenced.mu.Unlock()
 
 	bCtx, bCancel := context.WithCancel(ctx)
-	aRel := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	aRel := newStoreAgent(bCtx, t, newFake(), nil, &failingOnceSender{fail: true})
 	aRel.buildRetryDelay = 5 * time.Second
-	if err := aRel.SetResultStore(bCtx, nil); err != nil {
-		t.Fatal(err)
-	}
-	aRel.SetSender(&failingOnceSender{fail: true})
 	relDone := make(chan struct{})
 	go func() {
 		aRel.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildStatus{ImageBuildStatus: &tunnelv1.ImageBuildStatus{BuildId: "bld_1"}}})
@@ -1991,36 +1641,25 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	bCancel()
 	select {
 	case <-relDone:
-	case <-time.After(1 * time.Second):
-		t.Fatal("R5-2: sendReliable hung after leaderCtx cancellation instead of aborting promptly")
+	case <-time.After(time.Second):
+		t.Fatal("R5-2: sendReliable hung after leaderCtx cancellation")
 	}
 
+	// 10. R5-4: unfenced N-1 guard & same-ms fenced STALE_STOP replacing delivered N-1 LastResult.
 	nowMS := uint64(time.Now().UTC().UnixMilli()) //nolint:gosec // 正数毫秒时间戳
-	makeOp := func(ms uint64, b byte) string {
-		var u ulid.ULID
-		_ = u.SetTime(ms)
-		for i := 6; i < len(u); i++ {
-			u[i] = b
-		}
-		return "op_" + strings.ToLower(u.String()) + ".1"
-	}
-	opSameA := makeOp(nowMS, 0x31)
-	opSameB := makeOp(nowMS, 0x32)
-	_, _, _ = aEv.recordResultForReplay(ctx, "ins_r5_n1_guard", 20, &tunnelv1.OperationResult{OperationId: opSameB, Ok: true}, false, false)
-	recN1, _, _ := aEv.recordResultForReplay(ctx, "ins_r5_n1_guard", 0, &tunnelv1.OperationResult{OperationId: opSameA, Ok: false, ErrorCode: "PROVIDER_ERROR"}, false, false)
-	if recN1 {
+	opSameA, opSameB := makeOpAt(nowMS, 0x31)+".1", makeOpAt(nowMS, 0x32)+".1"
+	_, _, _ = aEv.recordResultForReplay(ctx, "ins_r5_n1_guard", 20, okRes(opSameB), false, false)
+	if recN1, _, _ := aEv.recordResultForReplay(ctx, "ins_r5_n1_guard", 0, errRes(opSameA, "PROVIDER_ERROR"), false, false); recN1 {
 		t.Fatal("R5-4: unfenced N-1 result must NOT overwrite undelivered fenced pendingResults")
 	}
-	resN1Deliv := &tunnelv1.OperationResult{OperationId: opSameA, Ok: true}
+	resN1Deliv := okRes(opSameA)
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_r5_same_ms_stale", 0, resN1Deliv, false, false)
 	aEv.markResultDelivered("ins_r5_same_ms_stale", resN1Deliv)
-	recFencedStale, _, _ := aEv.recordResultForReplay(ctx, "ins_r5_same_ms_stale", 20, &tunnelv1.OperationResult{
-		OperationId: opSameB, Ok: false, ErrorCode: provider.CodeStaleStop,
-	}, false, false)
-	if !recFencedStale {
+	if recFencedStale, _, _ := aEv.recordResultForReplay(ctx, "ins_r5_same_ms_stale", 20, errRes(opSameB, provider.CodeStaleStop), false, false); !recFencedStale {
 		t.Fatal("R5-4: same-ms fenced STALE_STOP must replace delivered unfenced N-1 LastResult")
 	}
 
+	// 11. R6-2 & R6-3: canceled leader NodeInfo() returns nil; concurrent OnConnected/HandleControl/Wait race safety.
 	infoCtx, infoCancel := context.WithCancel(ctx)
 	infoCalled := make(chan struct{}, 1)
 	aInfo := New(newFake(), func(c context.Context) *tunnelv1.NodeInfo {
@@ -2030,7 +1669,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		}
 		<-c.Done()
 		return nil
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, quietOpLog)
 	if err := aInfo.SetResultStore(infoCtx, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -2045,24 +1684,17 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	}
 
 	wgCtx, wgCancel := context.WithCancel(ctx)
-	aWG := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aWG.SetResultStore(wgCtx, nil); err != nil {
-		t.Fatal(err)
-	}
-	aWG.SetSender(&failingOnceSender{fail: false})
+	aWG := newStoreAgent(wgCtx, t, newFake(), nil, &failingOnceSender{})
 	var callers sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for idx := range 4 {
 		callers.Add(1)
-		go func(idx int) {
+		go func(i int) {
 			defer callers.Done()
-			for j := 0; j < 20; j++ {
+			for j := range 20 {
 				aWG.OnConnected()
-				aWG.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-					OperationId: fmt.Sprintf("%s.%d", ids.New(ids.Operation), j+1),
-					InstanceId:  fmt.Sprintf("ins_wg_%d_%d", idx, j),
-				}}})
+				aWG.HandleControl(ctx, stopCtrl(fmt.Sprintf("%s.%d", ids.New(ids.Operation), j+1), fmt.Sprintf("ins_wg_%d_%d", i, j), "", false, 0))
 			}
-		}(i)
+		}(idx)
 	}
 	time.Sleep(10 * time.Millisecond)
 	wgCancel()
@@ -2070,191 +1702,89 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	callers.Wait()
 	aWG.Wait()
 
-	fNoPreempt := newFake()
-	npEntered := make(chan struct{})
-	npRelease := make(chan struct{})
-	var npOnce sync.Once
-	fNoPreempt.waitHook = func(wctx context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
-		npOnce.Do(func() { close(npEntered) })
-		select {
-		case <-npRelease:
-			return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
-		case <-wctx.Done():
-			return k8s.Result{}, wctx.Err()
-		}
-	}
-	aNoPreempt := New(fNoPreempt, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aNoPreempt.SetResultStore(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
-	sNoPreempt := &failingOnceSender{fail: false}
-	aNoPreempt.SetSender(sNoPreempt)
-	opNP := ids.New(ids.Operation) + ".1"
-	aNoPreempt.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
-		OperationId: opNP, InstanceId: "ins_r7_no_preempt", TenantId: "tnt_1", ProjectId: "prj_1", Image: "img:1", FenceSeq: 5,
-	}}})
+	// 12. R7-2: protected Stop with empty expected_run_op_id does not preempt live Ensure.
+	fNP := newFake()
+	npEntered, npRelease := make(chan struct{}), make(chan struct{})
+	fNP.waitHook = blockingWaitHook(npEntered, npRelease, "")
+	sNP := &failingOnceSender{}
+	aNP := newStoreAgent(ctx, t, fNP, nil, sNP)
+	opNP, opBadStop := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+	aNP.HandleControl(ctx, ensureCtrl(opNP, "ins_r7_no_preempt", 5))
 	<-npEntered
-	opBadStop := ids.New(ids.Operation) + ".1"
-	aNoPreempt.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opBadStop, InstanceId: "ins_r7_no_preempt", ExpectedRunOpId: "", RequireDurableStopAck: true, FenceSeq: 6,
-	}}})
+	aNP.HandleControl(ctx, stopCtrl(opBadStop, "ins_r7_no_preempt", "", true, 6))
 	time.Sleep(30 * time.Millisecond)
-	aNoPreempt.mu.Lock()
-	for _, entry := range aNoPreempt.ensuring["ins_r7_no_preempt"] {
-		if entry.preempted {
-			aNoPreempt.mu.Unlock()
-			t.Fatal("R7-2: protected Stop with empty expected_run_op_id preempted live Ensure!")
-		}
-	}
-	aNoPreempt.mu.Unlock()
+	assertNoPreempted(t, aNP, "ins_r7_no_preempt", "R7-2 protected Stop empty expected_run_op_id")
 	close(npRelease)
-	aNoPreempt.Wait()
-	var gotEnsureOk, gotBadStopRejected bool
-	sNoPreempt.mu.Lock()
-	for _, m := range sNoPreempt.sent {
-		if r := m.GetResult(); r != nil {
-			if r.GetOperationId() == opNP && r.GetOk() {
-				gotEnsureOk = true
-			}
-			if r.GetOperationId() == opBadStop && !r.GetOk() && r.GetErrorCode() == provider.CodeStopNotDispatched {
-				gotBadStopRejected = true
-			}
-		}
-	}
-	sNoPreempt.mu.Unlock()
-	if !gotEnsureOk || !gotBadStopRejected {
-		t.Fatalf("R7-2: gotEnsureOk=%v gotBadStopRejected=%v, want both true", gotEnsureOk, gotBadStopRejected)
-	}
+	aNP.Wait()
+	msgsNP := sNP.take()
+	assertOpOK(t, findOpResult(msgsNP, opNP), opNP, "R7-2 live Ensure")
+	assertOpErr(t, findOpResult(msgsNP, opBadStop), provider.CodeStopNotDispatched, "R7-2 bad Stop")
 
+	// 13. R8-1: ambiguous Stop TIMEOUT not persisted or leaked; Reconcile promotes Ok=true when settled.
 	fR8 := newFake()
-	opR8Ens := ids.New(ids.Operation) + ".1"
-	opR8Stop := ids.New(ids.Operation) + ".1"
-	fR8.items["ins_r8_ambig"] = &v1alpha1.AgentInstance{
-		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r8_ambig", Running: true, AttemptID: opR8Ens},
-		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR8Ens},
-	}
-	fR8.waitHook = func(_ context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
-		return k8s.Result{}, context.DeadlineExceeded
-	}
+	opR8Ens, opR8Stop := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+	fR8.items["ins_r8_ambig"] = makeCR("ins_r8_ambig", opR8Ens, true, v1alpha1.PhaseRunning, opR8Ens)
+	fR8.waitHook = timeoutWaitHook
 	fR8.findDirectHook = func(_ context.Context, id string) (*v1alpha1.AgentInstance, error) {
-		return &v1alpha1.AgentInstance{
-			Spec:   v1alpha1.AgentInstanceSpec{InstanceID: id, Running: false, AttemptID: opR8Stop},
-			Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR8Ens},
-		}, nil
+		return makeCR(id, opR8Stop, false, v1alpha1.PhaseRunning, opR8Ens), nil
 	}
 	cmR8 := &recordingResultStore{}
-	aR8 := New(fR8, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aR8.SetResultStore(ctx, cmR8); err != nil {
-		t.Fatal(err)
-	}
-	aR8.SetSender(&failingOnceSender{fail: true})
-	aR8.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opR8Stop, InstanceId: "ins_r8_ambig", ExpectedRunOpId: opBaseFromAttempt(opR8Ens),
-		RequireDurableStopAck: true, FenceSeq: 20,
-	}}})
-	aR8.Wait()
+	aR8 := newStoreAgent(ctx, t, fR8, cmR8, &failingOnceSender{fail: true})
+	execCtrl(ctx, aR8, stopCtrl(opR8Stop, "ins_r8_ambig", opBaseFromAttempt(opR8Ens), true, 20))
 	if len(cmR8.lastSaved.Pending) != 0 {
-		t.Fatalf("R8-1: ambiguous Stop TIMEOUT must NOT be persisted to ConfigMap Pending: %+v", cmR8.lastSaved.Pending)
+		t.Fatalf("R8-1: ambiguous Stop TIMEOUT persisted to Pending: %+v", cmR8.lastSaved.Pending)
 	}
 	if items := aR8.snapshotReplay(true); len(items) != 0 {
-		t.Fatalf("R8-1: snapshotReplay(true) leaked unconfirmed Stop TIMEOUT before CR settled: %+v", items)
+		t.Fatalf("R8-1: snapshotReplay(true) leaked unconfirmed Stop TIMEOUT: %+v", items)
 	}
-	sR8 := &failingOnceSender{fail: false}
+	sR8 := &failingOnceSender{}
 	aR8.SetSender(sR8)
 	fR8.mu.Lock()
 	fR8.findDirectHook = nil
-	fR8.items["ins_r8_ambig"].Spec.Running = false
-	fR8.items["ins_r8_ambig"].Spec.AttemptID = opR8Stop
-	fR8.items["ins_r8_ambig"].Status.Phase = v1alpha1.PhaseStopped
-	fR8.items["ins_r8_ambig"].Status.ObservedAttemptID = opR8Stop
+	fR8.items["ins_r8_ambig"] = makeCR("ins_r8_ambig", opR8Stop, false, v1alpha1.PhaseStopped, opR8Stop)
 	fR8.mu.Unlock()
 	if rep := aR8.Reconcile(ctx); rep == nil {
 		t.Fatal("R8-1: Reconcile returned nil")
 	}
-	var gotPromotedOk bool
-	sR8.mu.Lock()
-	for _, m := range sR8.sent {
-		if r := m.GetResult(); r != nil && r.GetOperationId() == opR8Stop {
-			if !r.GetOk() {
-				sR8.mu.Unlock()
-				t.Fatalf("R8-1: Reconcile replayed stale error instead of promoted Ok=true: %+v", r)
-			}
-			gotPromotedOk = true
-		}
-	}
-	sR8.mu.Unlock()
-	if !gotPromotedOk {
-		t.Fatal("R8-1: Reconcile did not promote and replay Ok=true for settled stopped CR")
-	}
+	assertOpOK(t, findOpResult(sR8.take(), opR8Stop), opR8Stop, "R8-1 Reconcile promoted Stop")
 
+	// 14. R9-1, R9-2, R9-3: ErrNotFound & deleting CR Stops persist durable Ok=true; storm keeps durable lastResults.
 	fR9 := newFake()
-	opR9E1 := ids.New(ids.Operation) + ".1"
-	opR9S1 := ids.New(ids.Operation) + ".1"
-	fR9.items["ins_r9_gone"] = &v1alpha1.AgentInstance{
-		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r9_gone", Running: true, AttemptID: opR9E1},
-		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR9E1},
-	}
-	fR9.waitHook = func(_ context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
-		return k8s.Result{}, context.DeadlineExceeded
-	}
-	fR9.findDirectHook = func(_ context.Context, _ string) (*v1alpha1.AgentInstance, error) {
-		return nil, k8s.ErrNotFound
-	}
+	opR9E1, opR9S1 := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+	fR9.items["ins_r9_gone"] = makeCR("ins_r9_gone", opR9E1, true, v1alpha1.PhaseRunning, opR9E1)
+	fR9.waitHook = timeoutWaitHook
+	fR9.findDirectHook = notFoundDirectHook
 	cmR9 := &recordingResultStore{}
-	aR9 := New(fR9, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aR9.SetResultStore(ctx, cmR9); err != nil {
-		t.Fatal(err)
-	}
-	sR9 := &failingOnceSender{fail: false}
-	aR9.SetSender(sR9)
-	aR9.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opR9S1, InstanceId: "ins_r9_gone", ExpectedRunOpId: opBaseFromAttempt(opR9E1),
-		RequireDurableStopAck: true, FenceSeq: 30,
-	}}})
-	aR9.Wait()
-	if st, ok := cmR9.lastSaved.Last["ins_r9_gone"]; !ok || !st.Ok || !st.Durable {
-		t.Fatalf("R9-1: ErrNotFound promotion must persist durable Ok=true to ConfigMap, got pending=%+v last=%+v", cmR9.lastSaved.Pending, cmR9.lastSaved.Last)
-	}
+	aR9 := newStoreAgent(ctx, t, fR9, cmR9, &failingOnceSender{})
+	execCtrl(ctx, aR9, stopCtrl(opR9S1, "ins_r9_gone", opBaseFromAttempt(opR9E1), true, 30))
+	assertSavedLastDurableOK(t, cmR9, "ins_r9_gone", "", "R9-1 ErrNotFound promotion")
+
 	nowMeta := metav1.Now()
-	opR9E2 := ids.New(ids.Operation) + ".1"
-	opR9S2 := ids.New(ids.Operation) + ".1"
+	opR9E2, opR9S2 := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+	delCR := makeCR("ins_r9_deleting", opR9E2, true, v1alpha1.PhaseRunning, opR9E2)
+	delCR.DeletionTimestamp = &nowMeta
 	fR9.mu.Lock()
-	fR9.items["ins_r9_deleting"] = &v1alpha1.AgentInstance{
-		ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &nowMeta},
-		Spec:       v1alpha1.AgentInstanceSpec{InstanceID: "ins_r9_deleting", Running: true, AttemptID: opR9E2},
-		Status:     v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR9E2},
-	}
-	fR9.waitHook = func(_ context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
+	fR9.items["ins_r9_deleting"] = delCR
+	fR9.waitHook = func(context.Context, string, string, func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
 		return k8s.Result{Phase: v1alpha1.PhaseStopped}, nil
 	}
 	fR9.findDirectHook = func(_ context.Context, id string) (*v1alpha1.AgentInstance, error) {
-		return &v1alpha1.AgentInstance{
-			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &nowMeta},
-			Spec:       v1alpha1.AgentInstanceSpec{InstanceID: id, Running: false, AttemptID: opR9S2},
-			Status:     v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: opR9S2},
-		}, nil
+		ai := makeCR(id, opR9S2, false, v1alpha1.PhaseStopped, opR9S2)
+		ai.DeletionTimestamp = &nowMeta
+		return ai, nil
 	}
 	fR9.mu.Unlock()
-	aR9.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opR9S2, InstanceId: "ins_r9_deleting", ExpectedRunOpId: opBaseFromAttempt(opR9E2),
-		RequireDurableStopAck: true, FenceSeq: 31,
-	}}})
-	aR9.Wait()
-	if st, ok := cmR9.lastSaved.Last["ins_r9_deleting"]; !ok || !st.Ok || !st.Durable {
-		t.Fatalf("R9-2: deleting CR Stop must NOT set crBackedStopped=true and must persist durable Ok=true, got last=%+v", cmR9.lastSaved.Last)
-	}
-	aR9Ev := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	execCtrl(ctx, aR9, stopCtrl(opR9S2, "ins_r9_deleting", opBaseFromAttempt(opR9E2), true, 31))
+	assertSavedLastDurableOK(t, cmR9, "ins_r9_deleting", "", "R9-2 deleting CR Stop")
+
+	aR9Ev, _ := newAgent(newFake())
+	seedOpResult(aR9Ev, "ins_durable_keep", false, true, &trackedOperatorResult{res: okRes(opR9S1), fenceSeq: 1, durableRequired: true})
 	aR9Ev.mu.Lock()
-	aR9Ev.lastResults["ins_durable_keep"] = &trackedOperatorResult{
-		res: &tunnelv1.OperationResult{OperationId: opR9S1, Ok: true}, fenceSeq: 1, durableRequired: true,
-	}
-	aR9Ev.resultOrder = append(aR9Ev.resultOrder, "ins_durable_keep")
 	for i := 1; i <= maxTrackedOperatorResults; i++ {
 		id := fmt.Sprintf("ins_storm_%04d", i)
-		entry := &trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opR9E1, Ok: false, ErrorCode: "PROVIDER_ERROR"}}
+		entry := &trackedOperatorResult{res: errRes(opR9E1, "PROVIDER_ERROR")}
 		aR9Ev.promoteResultOrderLocked(id)
-		aR9Ev.pendingResults[id] = entry
-		aR9Ev.lastResults[id] = entry
+		aR9Ev.pendingResults[id], aR9Ev.lastResults[id] = entry, entry
 	}
 	_, stillKept := aR9Ev.lastResults["ins_durable_keep"]
 	aR9Ev.mu.Unlock()
@@ -2262,434 +1792,174 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatal("R9-3: non-durable pending storm evicted delivered durableRequired lastResults entry")
 	}
 
+	// 15. R10-1, R10-3, R10-2, R11-P2-2: withhold error while stopping; stale cache durable persist; no downgrade/clobber.
 	fR10 := newFake()
-	opR10E := ids.New(ids.Operation) + ".1"
-	opR10S := ids.New(ids.Operation) + ".1"
-	fR10.items["ins_r10_withhold"] = &v1alpha1.AgentInstance{
-		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r10_withhold", Running: true, AttemptID: opR10E},
-		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR10E},
-	}
-	fR10.waitHook = func(_ context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
-		return k8s.Result{}, context.DeadlineExceeded
-	}
+	opR10E, opR10S := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+	fR10.items["ins_r10_withhold"] = makeCR("ins_r10_withhold", opR10E, true, v1alpha1.PhaseRunning, opR10E)
+	fR10.waitHook = timeoutWaitHook
 	fR10.findDirectHook = func(_ context.Context, id string) (*v1alpha1.AgentInstance, error) {
-		return &v1alpha1.AgentInstance{
-			Spec:   v1alpha1.AgentInstanceSpec{InstanceID: id, Running: false, AttemptID: opR10S},
-			Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR10E},
-		}, nil
+		return makeCR(id, opR10S, false, v1alpha1.PhaseRunning, opR10E), nil
 	}
-	cmR10 := &recordingResultStore{}
-	aR10 := New(fR10, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aR10.SetResultStore(ctx, cmR10); err != nil {
-		t.Fatal(err)
+	cmR10, sR10 := &recordingResultStore{}, &failingOnceSender{}
+	aR10 := newStoreAgent(ctx, t, fR10, cmR10, sR10)
+	execCtrl(ctx, aR10, stopCtrl(opR10S, "ins_r10_withhold", opBaseFromAttempt(opR10E), true, 40))
+	if r := findOpResult(sR10.take(), opR10S); r != nil {
+		t.Fatalf("R10-1: reportOperation sent premature error while CR stopping: %+v", r)
 	}
-	sR10 := &failingOnceSender{fail: false}
-	aR10.SetSender(sR10)
-	aR10.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opR10S, InstanceId: "ins_r10_withhold", ExpectedRunOpId: opBaseFromAttempt(opR10E),
-		RequireDurableStopAck: true, FenceSeq: 40,
-	}}})
-	aR10.Wait()
-	sR10.mu.Lock()
-	for _, m := range sR10.sent {
-		if r := m.GetResult(); r != nil && r.GetOperationId() == opR10S {
-			sR10.mu.Unlock()
-			t.Fatalf("R10-1: reportOperation sent premature error over live tunnel while CR was stopping: %+v", r)
-		}
-	}
-	sR10.mu.Unlock()
-
 	fR10.mu.Lock()
-	fR10.items["ins_r10_withhold"].Spec.Running = false
-	fR10.items["ins_r10_withhold"].Spec.AttemptID = opR10S
-	fR10.items["ins_r10_withhold"].Status.Phase = v1alpha1.PhaseStopped
-	fR10.items["ins_r10_withhold"].Status.ObservedAttemptID = opR10S
-	fR10.findDirectHook = func(_ context.Context, _ string) (*v1alpha1.AgentInstance, error) {
-		return nil, k8s.ErrNotFound
-	}
+	fR10.items["ins_r10_withhold"] = makeCR("ins_r10_withhold", opR10S, false, v1alpha1.PhaseStopped, opR10S)
+	fR10.findDirectHook = notFoundDirectHook
 	fR10.mu.Unlock()
 	if rep := aR10.Reconcile(ctx); rep == nil {
 		t.Fatal("R10-3: Reconcile returned nil")
 	}
-	if st, ok := cmR10.lastSaved.Last["ins_r10_withhold"]; !ok || !st.Ok || !st.Durable {
-		t.Fatalf("R10-3: stale informer cache skipped durable ConfigMap persistence: last=%+v pending=%+v", cmR10.lastSaved.Last, cmR10.lastSaved.Pending)
-	}
-
-	aR10.reportOperation(ctx, "ins_r10_withhold", 40, &tunnelv1.OperationResult{
-		OperationId: opR10S, Ok: false, ErrorCode: "TIMEOUT",
-	}, true, false, false, true)
-	aR10.mu.Lock()
-	lr10 := aR10.lastResults["ins_r10_withhold"]
-	aR10.mu.Unlock()
-	if lr10 == nil || !lr10.durableRequired || !lr10.res.GetOk() {
-		t.Fatalf("R10-2: duplicate Stop downgraded durableRequired on persisted Ok=true entry: %+v", lr10)
+	assertSavedLastDurableOK(t, cmR10, "ins_r10_withhold", "", "R10-3 stale informer cache")
+	aR10.reportOperation(ctx, "ins_r10_withhold", 40, errRes(opR10S, "TIMEOUT"), true, false, false, true)
+	if _, lr10 := getTracked(aR10, "ins_r10_withhold"); lr10 == nil || !lr10.durableRequired || !lr10.res.GetOk() {
+		t.Fatalf("R10-2: duplicate Stop downgraded durableRequired on persisted Ok=true: %+v", lr10)
 	}
 
 	opR11SND := ids.New(ids.Operation) + ".1"
-	_, _, _ = aR10.recordResultForReplayOpts(ctx, "ins_r11_snd", 50, &tunnelv1.OperationResult{
-		OperationId: opR11SND, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
-	}, true, false, false, true)
-	_, _, _ = aR10.recordResultForReplayOpts(ctx, "ins_r11_snd", 50, &tunnelv1.OperationResult{
-		OperationId: opR11SND, Ok: false, ErrorCode: "TIMEOUT",
-	}, false, false, true, true)
-	aR10.mu.Lock()
-	sndLast := aR10.lastResults["ins_r11_snd"]
-	aR10.mu.Unlock()
-	if sndLast == nil || sndLast.res.GetErrorCode() != provider.CodeStopNotDispatched || sndLast.ambiguousStopErr {
+	_, _, _ = aR10.recordResultForReplayOpts(ctx, "ins_r11_snd", 50, errRes(opR11SND, provider.CodeStopNotDispatched), true, false, false, true)
+	_, _, _ = aR10.recordResultForReplayOpts(ctx, "ins_r11_snd", 50, errRes(opR11SND, "TIMEOUT"), false, false, true, true)
+	if _, sndLast := getTracked(aR10, "ins_r11_snd"); sndLast == nil || sndLast.res.GetErrorCode() != provider.CodeStopNotDispatched || sndLast.ambiguousStopErr {
 		t.Fatalf("R11-P2-2: ambiguous TIMEOUT clobbered durable STOP_NOT_DISPATCHED: %+v", sndLast)
 	}
 
-	aR11FailCM := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aR11FailCM.SetResultStore(ctx, &failingResultStore{failErr: errors.New("transient apiserver 503")}); err != nil {
-		t.Fatal(err)
-	}
-	sR11 := &failingOnceSender{fail: false}
-	aR11FailCM.SetSender(sR11)
+	// 16. R11-P2-3, R12-1/R12-2, R12-3, R13-P1-1, R13-P1-2: cached persisted Ok=true immunity & eviction drift.
+	sR11 := &failingOnceSender{}
+	aR11FailCM := newStoreAgent(ctx, t, newFake(), &failingResultStore{failErr: errors.New("transient apiserver 503")}, sR11)
 	opR11Dup := ids.New(ids.Operation) + ".1"
-	aR11FailCM.mu.Lock()
-	aR11FailCM.lastResults["ins_r11_dup_ok"] = &trackedOperatorResult{
-		res: &tunnelv1.OperationResult{OperationId: opR11Dup, Ok: true}, fenceSeq: 60, persisted: true, durableRequired: true,
-	}
-	aR11FailCM.resultOrder = append(aR11FailCM.resultOrder, "ins_r11_dup_ok")
-	aR11FailCM.mu.Unlock()
-	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, &tunnelv1.OperationResult{
-		OperationId: opR11Dup, Ok: false, ErrorCode: "TIMEOUT",
-	}, true, false, false, true)
-	var gotDupOk bool
-	sR11.mu.Lock()
-	for _, m := range sR11.sent {
-		if r := m.GetResult(); r != nil && r.GetOperationId() == opR11Dup {
-			if !r.GetOk() {
-				sR11.mu.Unlock()
-				t.Fatalf("R11-P2-3: upgraded persisted durable Ok=true downgraded to %+v on transient ConfigMap Save error", r)
-			}
-			gotDupOk = true
-		}
-	}
-	sR11.mu.Unlock()
-	if !gotDupOk {
-		t.Fatal("R11-P2-3: expected Ok=true emitted for upgraded persisted durable Stop")
-	}
+	seedOpResult(aR11FailCM, "ins_r11_dup_ok", false, true, &trackedOperatorResult{
+		res: okRes(opR11Dup), fenceSeq: 60, persisted: true, durableRequired: true,
+	})
+	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, errRes(opR11Dup, "TIMEOUT"), true, false, false, true)
+	assertOpOK(t, findOpResult(sR11.take(), opR11Dup), opR11Dup, "R11-P2-3 persisted durable Ok=true on Save err")
 
-	sR11.mu.Lock()
-	sR11.sent = nil
-	sR11.mu.Unlock()
-	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, &tunnelv1.OperationResult{
-		OperationId: opR11Dup, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
-	}, true, false, false, false)
-	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, &tunnelv1.OperationResult{
-		OperationId: opR11Dup, Ok: true,
-	}, true, false, false, false)
+	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, errRes(opR11Dup, provider.CodeStopNotDispatched), true, false, false, false)
+	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, okRes(opR11Dup), true, false, false, false)
 	okCountR12 := 0
-	sR11.mu.Lock()
-	for _, m := range sR11.sent {
+	for _, m := range sR11.take() {
 		if r := m.GetResult(); r != nil && r.GetOperationId() == opR11Dup {
-			if !r.GetOk() {
-				sR11.mu.Unlock()
-				t.Fatalf("R12-1/R12-2: emitted non-Ok %+v instead of cached persisted Ok=true", r)
-			}
+			assertOpOK(t, r, opR11Dup, "R12-1/R12-2 cached persisted Ok=true")
 			okCountR12++
 		}
 	}
-	sR11.mu.Unlock()
 	if okCountR12 != 2 {
 		t.Fatalf("R12-1/R12-2: expected 2 Ok=true results, got %d", okCountR12)
 	}
 
 	fR12 := newFake()
-	opR12E := ids.New(ids.Operation) + ".1"
-	opR12S := ids.New(ids.Operation) + ".1"
-	fR12.items["ins_r12_snd_shortcircuit"] = &v1alpha1.AgentInstance{
-		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r12_snd_shortcircuit", Running: true, AttemptID: opR12E},
-		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR12E},
-	}
-	aR12 := New(fR12, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aR12.SetResultStore(ctx, &recordingResultStore{}); err != nil {
-		t.Fatal(err)
-	}
-	sR12 := &failingOnceSender{fail: false}
-	aR12.SetSender(sR12)
-	aR12.mu.Lock()
-	aR12.lastResults["ins_r12_snd_shortcircuit"] = &trackedOperatorResult{
-		res:             &tunnelv1.OperationResult{OperationId: opR12S, Ok: false, ErrorCode: provider.CodeStopNotDispatched},
-		fenceSeq:        70,
-		persisted:       true,
-		durableRequired: true,
-	}
-	aR12.resultOrder = append(aR12.resultOrder, "ins_r12_snd_shortcircuit")
-	aR12.mu.Unlock()
-	aR12.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opR12S, InstanceId: "ins_r12_snd_shortcircuit", ExpectedRunOpId: opBaseFromAttempt(opR12E),
-		RequireDurableStopAck: true, FenceSeq: 70,
-	}}})
-	aR12.Wait()
+	opR12E, opR12S := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+	fR12.items["ins_r12_snd_shortcircuit"] = makeCR("ins_r12_snd_shortcircuit", opR12E, true, v1alpha1.PhaseRunning, opR12E)
+	sR12 := &failingOnceSender{}
+	aR12 := newStoreAgent(ctx, t, fR12, &recordingResultStore{}, sR12)
+	seedOpResult(aR12, "ins_r12_snd_shortcircuit", false, true, &trackedOperatorResult{
+		res: errRes(opR12S, provider.CodeStopNotDispatched), fenceSeq: 70, persisted: true, durableRequired: true,
+	})
+	execCtrl(ctx, aR12, stopCtrl(opR12S, "ins_r12_snd_shortcircuit", opBaseFromAttempt(opR12E), true, 70))
 	if !fR12.items["ins_r12_snd_shortcircuit"].Spec.Running {
 		t.Fatal("R12-3: duplicate Stop after cached STOP_NOT_DISPATCHED mutated live running CR!")
 	}
-	var gotCachedSND bool
-	sR12.mu.Lock()
-	for _, m := range sR12.sent {
-		if r := m.GetResult(); r != nil && r.GetOperationId() == opR12S && !r.GetOk() && r.GetErrorCode() == provider.CodeStopNotDispatched {
-			gotCachedSND = true
-		}
-	}
-	sR12.mu.Unlock()
-	if !gotCachedSND {
-		t.Fatal("R12-3: duplicate Stop did not replay cached STOP_NOT_DISPATCHED")
-	}
+	assertOpErr(t, findOpResult(sR12.take(), opR12S), provider.CodeStopNotDispatched, "R12-3 cached STOP_NOT_DISPATCHED")
 
 	aR11FailCM.mu.Lock()
 	aR11FailCM.pendingResults["ins_r11_dup_ok"] = &trackedOperatorResult{
-		res: &tunnelv1.OperationResult{OperationId: opR11Dup, Ok: true}, fenceSeq: 60, persisted: false, durableRequired: true,
+		res: okRes(opR11Dup), fenceSeq: 60, persisted: false, durableRequired: true,
 	}
 	aR11FailCM.mu.Unlock()
-	sR11.mu.Lock()
-	sR11.sent = nil
-	sR11.mu.Unlock()
-	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, &tunnelv1.OperationResult{
-		OperationId: opR11Dup, Ok: true,
-	}, true, false, false, false)
-	var gotR13Ok bool
-	sR11.mu.Lock()
-	for _, m := range sR11.sent {
-		if r := m.GetResult(); r != nil && r.GetOperationId() == opR11Dup {
-			if !r.GetOk() {
-				sR11.mu.Unlock()
-				t.Fatalf("R13-P1-1: split pending(persisted=false)/last(persisted=true) downgraded to %+v", r)
-			}
-			gotR13Ok = true
-		}
-	}
-	sR11.mu.Unlock()
-	if !gotR13Ok {
-		t.Fatal("R13-P1-1: expected Ok=true emitted when lastResults is durably persisted")
-	}
+	aR11FailCM.reportOperation(ctx, "ins_r11_dup_ok", 60, okRes(opR11Dup), true, false, false, false)
+	assertOpOK(t, findOpResult(sR11.take(), opR11Dup), opR11Dup, "R13-P1-1 split pending/last")
 
 	aR11FailCM.mu.Lock()
 	aR11FailCM.reconcileSavedSnapshotLocked(ResultSnapshot{}, "")
 	evictedLast := aR11FailCM.lastResults["ins_r11_dup_ok"]
 	aR11FailCM.mu.Unlock()
 	if evictedLast == nil || evictedLast.persisted {
-		t.Fatalf("R13-P1-2: reconcileSavedSnapshotLocked failed to clear persisted on evicted Last entry: %+v", evictedLast)
+		t.Fatalf("R13-P1-2: reconcileSavedSnapshotLocked failed to clear persisted: %+v", evictedLast)
 	}
 
+	// 17. R13-P2-1 & R13-P2-2: cached Ok=true Stop does not preempt newer Ensure; canReplaceOperatorResult guard.
 	fR13P := newFake()
-	r13Entered := make(chan struct{})
-	r13Release := make(chan struct{})
-	var r13Once sync.Once
-	fR13P.waitHook = func(wctx context.Context, _, _ string, _ func(*v1alpha1.AgentInstance)) (k8s.Result, error) {
-		r13Once.Do(func() { close(r13Entered) })
-		select {
-		case <-r13Release:
-			return k8s.Result{Phase: v1alpha1.PhaseRunning}, nil
-		case <-wctx.Done():
-			return k8s.Result{}, wctx.Err()
-		}
-	}
-	aR13P := New(fR13P, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aR13P.SetResultStore(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
-	aR13P.SetSender(&failingOnceSender{fail: false})
-	opR13OldStop := makeOp(nowMS+5, 0x71)
-	opR13NewEns := makeOp(nowMS+5, 0x72)
-	aR13P.mu.Lock()
-	aR13P.lastResults["ins_r13_no_preempt_ok"] = &trackedOperatorResult{
-		res: &tunnelv1.OperationResult{OperationId: opR13OldStop, Ok: true}, fenceSeq: 10,
-	}
-	aR13P.resultOrder = append(aR13P.resultOrder, "ins_r13_no_preempt_ok")
-	aR13P.mu.Unlock()
-	aR13P.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
-		OperationId: opR13NewEns, InstanceId: "ins_r13_no_preempt_ok", TenantId: "tnt_1", ProjectId: "prj_1", Image: "img:1", FenceSeq: 0,
-	}}})
+	r13Entered, r13Release := make(chan struct{}), make(chan struct{})
+	fR13P.waitHook = blockingWaitHook(r13Entered, r13Release, "")
+	aR13P := newStoreAgent(ctx, t, fR13P, nil, &failingOnceSender{})
+	opR13OldStop, opR13NewEns := makeOpAt(nowMS+5, 0x71)+".1", makeOpAt(nowMS+5, 0x72)+".1"
+	seedOpResult(aR13P, "ins_r13_no_preempt_ok", false, true, &trackedOperatorResult{res: okRes(opR13OldStop), fenceSeq: 10})
+	aR13P.HandleControl(ctx, ensureCtrl(opR13NewEns, "ins_r13_no_preempt_ok", 0))
 	<-r13Entered
-	aR13P.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opR13OldStop, InstanceId: "ins_r13_no_preempt_ok", ExpectedRunOpId: "", FenceSeq: 10,
-	}}})
+	aR13P.HandleControl(ctx, stopCtrl(opR13OldStop, "ins_r13_no_preempt_ok", "", false, 10))
 	time.Sleep(20 * time.Millisecond)
-	aR13P.mu.Lock()
-	for _, entry := range aR13P.ensuring["ins_r13_no_preempt_ok"] {
-		if entry.preempted {
-			aR13P.mu.Unlock()
-			t.Fatal("R13-P2-1: duplicate cached Ok=true Stop preempted newer in-flight Ensure!")
-		}
-	}
-	aR13P.mu.Unlock()
+	assertNoPreempted(t, aR13P, "ins_r13_no_preempt_ok", "R13-P2-1 duplicate cached Ok=true Stop")
 	close(r13Release)
 	aR13P.Wait()
 
 	if canReplaceOperatorResult(
-		&trackedOperatorResult{res: &tunnelv1.OperationResult{OperationId: opSameB, Ok: true}, fenceSeq: 0},
-		opSameA, 10,
-		&tunnelv1.OperationResult{OperationId: opSameA, Ok: false, ErrorCode: provider.CodeStopNotDispatched},
-		false, true,
+		&trackedOperatorResult{res: okRes(opSameB), fenceSeq: 0},
+		opSameA, 10, errRes(opSameA, provider.CodeStopNotDispatched), false, true,
 	) {
 		t.Fatal("R13-P2-2: delayed same-ms STOP_NOT_DISPATCHED overwrote undelivered pendingResults")
 	}
 
+	// 18. R14-P1-1, R14-P1-2, R14-P2-1: superseded attempt cache, !canPend fail-closed, drift detection.
 	fR14 := newFake()
-	opR14E := ids.New(ids.Operation) + ".1"
-	opR14Base := ids.New(ids.Operation)
-	fR14.items["ins_r14_superseded"] = &v1alpha1.AgentInstance{
-		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r14_superseded", Running: true, AttemptID: opR14E},
-		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: opR14E},
-	}
-	cmR14 := &recordingResultStore{}
-	aR14 := New(fR14, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aR14.SetResultStore(ctx, cmR14); err != nil {
-		t.Fatal(err)
-	}
-	sR14 := &failingOnceSender{fail: false}
-	aR14.SetSender(sR14)
-	aR14.mu.Lock()
-	aR14.lastResults["ins_r14_superseded"] = &trackedOperatorResult{
-		res:             &tunnelv1.OperationResult{OperationId: opR14Base + ".2", Ok: false, ErrorCode: provider.CodeStopNotDispatched},
-		fenceSeq:        21,
-		persisted:       true,
-		durableRequired: true,
-	}
-	aR14.resultOrder = append(aR14.resultOrder, "ins_r14_superseded")
-	aR14.mu.Unlock()
-	aR14.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opR14Base + ".1", InstanceId: "ins_r14_superseded", ExpectedRunOpId: opBaseFromAttempt(opR14E),
-		RequireDurableStopAck: true, FenceSeq: 20,
-	}}})
-	aR14.Wait()
+	opR14E, opR14Base := ids.New(ids.Operation)+".1", ids.New(ids.Operation)
+	fR14.items["ins_r14_superseded"] = makeCR("ins_r14_superseded", opR14E, true, v1alpha1.PhaseRunning, opR14E)
+	sR14 := &failingOnceSender{}
+	aR14 := newStoreAgent(ctx, t, fR14, &recordingResultStore{}, sR14)
+	seedOpResult(aR14, "ins_r14_superseded", false, true, &trackedOperatorResult{
+		res: errRes(opR14Base+".2", provider.CodeStopNotDispatched), fenceSeq: 21, persisted: true, durableRequired: true,
+	})
+	execCtrl(ctx, aR14, stopCtrl(opR14Base+".1", "ins_r14_superseded", opBaseFromAttempt(opR14E), true, 20))
 	if !fR14.items["ins_r14_superseded"].Spec.Running {
-		t.Fatal("R14-P1-1: delayed op_R.1 bypassed single-slot cache and stopped live running CR!")
+		t.Fatal("R14-P1-1: delayed op_R.1 bypassed single-slot cache and stopped live CR!")
 	}
-	var gotR14Stale bool
-	sR14.mu.Lock()
-	for _, m := range sR14.sent {
-		if r := m.GetResult(); r != nil && r.GetOperationId() == opR14Base+".1" && !r.GetOk() && r.GetErrorCode() == "ATTEMPT_SUPERSEDED" {
-			gotR14Stale = true
-		}
-	}
-	sR14.mu.Unlock()
-	if !gotR14Stale {
-		t.Fatal("R14-P1-1: expected ATTEMPT_SUPERSEDED for delayed op_R.1 covered by persisted op_R.2")
-	}
+	assertOpErr(t, findOpResult(sR14.take(), opR14Base+".1"), "ATTEMPT_SUPERSEDED", "R14-P1-1 delayed op_R.1")
 
-	aR14.mu.Lock()
-	aR14.pendingResults["ins_r14_failclosed"] = &trackedOperatorResult{
-		res: &tunnelv1.OperationResult{OperationId: opSameB, Ok: true}, fenceSeq: 0,
-	}
-	aR14.resultOrder = append(aR14.resultOrder, "ins_r14_failclosed")
-	aR14.mu.Unlock()
-	sR14.mu.Lock()
-	sR14.sent = nil
-	sR14.mu.Unlock()
-	aR14.reportOperation(ctx, "ins_r14_failclosed", 10, &tunnelv1.OperationResult{
-		OperationId: opSameA, Ok: false, ErrorCode: provider.CodeStopNotDispatched,
-	}, true, false, false, false)
-	var gotFailClosed bool
-	sR14.mu.Lock()
-	for _, m := range sR14.sent {
-		if r := m.GetResult(); r != nil && r.GetOperationId() == opSameA {
-			if r.GetErrorCode() != "STATE_PERSIST_ERROR" {
-				sR14.mu.Unlock()
-				t.Fatalf("R14-P1-2: unpersisted !canPend durable STOP_NOT_DISPATCHED leaked %+v instead of STATE_PERSIST_ERROR", r)
-			}
-			gotFailClosed = true
-		}
-	}
-	sR14.mu.Unlock()
-	if !gotFailClosed {
-		t.Fatal("R14-P1-2: expected STATE_PERSIST_ERROR on !canPend durable Stop")
-	}
+	seedOpResult(aR14, "ins_r14_failclosed", true, false, &trackedOperatorResult{res: okRes(opSameB), fenceSeq: 0})
+	aR14.reportOperation(ctx, "ins_r14_failclosed", 10, errRes(opSameA, provider.CodeStopNotDispatched), true, false, false, false)
+	assertOpErr(t, findOpResult(sR14.take(), opSameA), "STATE_PERSIST_ERROR", "R14-P1-2 !canPend durable Stop")
 
 	opR14Up := ids.New(ids.Operation) + ".1"
-	aR14.mu.Lock()
-	aR14.pendingResults["ins_r14_upgrade"] = &trackedOperatorResult{
-		res: &tunnelv1.OperationResult{OperationId: opR14Up, Ok: false, ErrorCode: "TIMEOUT"}, persisted: true, storeHasPending: true,
-	}
-	aR14.resultOrder = append(aR14.resultOrder, "ins_r14_upgrade")
-	aR14.mu.Unlock()
-	_, _, _ = aR14.recordResultForReplayOpts(ctx, "ins_r14_upgrade", 1, &tunnelv1.OperationResult{OperationId: opR14Up, Ok: true}, false, false, false, false)
+	seedOpResult(aR14, "ins_r14_upgrade", true, false, &trackedOperatorResult{
+		res: errRes(opR14Up, "TIMEOUT"), persisted: true, storeHasPending: true,
+	})
+	_, _, _ = aR14.recordResultForReplayOpts(ctx, "ins_r14_upgrade", 1, okRes(opR14Up), false, false, false, false)
 	aR14.mu.Lock()
 	drifted := aR14.reconcileSavedSnapshotLocked(ResultSnapshot{
-		Pending: map[string]StoredOperatorResult{
-			"ins_r14_upgrade": {OperationID: opR14Up, Ok: false, ErrorCode: "TIMEOUT"},
-		},
+		Pending: map[string]StoredOperatorResult{"ins_r14_upgrade": {OperationID: opR14Up, Ok: false, ErrorCode: "TIMEOUT"}},
 	}, "")
 	aR14.mu.Unlock()
 	if !drifted {
 		t.Fatal("R14-P2-1: reconcileSavedSnapshotLocked failed to detect same-opID TIMEOUT->Ok=true drift")
 	}
-	if !aR14.markResultDeliveredInMemory("ins_r14_upgrade", &tunnelv1.OperationResult{OperationId: opR14Up, Ok: true}) {
-		t.Fatal("R14-P2-1: markResultDeliveredInMemory must return true when replacing a previously persisted Pending entry")
+	if !aR14.markResultDeliveredInMemory("ins_r14_upgrade", okRes(opR14Up)) {
+		t.Fatal("R14-P2-1: markResultDeliveredInMemory must return true when replacing persisted Pending entry")
 	}
 
-	fR15 := newFake()
-	opR15E := makeOp(nowMS+20, 0x81)
-	opR15S := makeOp(nowMS+15, 0x82)
-	cmR15 := &recordingResultStore{}
-	aR15 := New(fR15, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := aR15.SetResultStore(ctx, cmR15); err != nil {
-		t.Fatal(err)
-	}
-	sR15 := &failingOnceSender{fail: false}
-	aR15.SetSender(sR15)
-	aR15.mu.Lock()
-	aR15.lastResults["ins_r15_skew_n1"] = &trackedOperatorResult{
-		res: &tunnelv1.OperationResult{OperationId: opR15E, Ok: true}, fenceSeq: 0,
-	}
-	aR15.resultOrder = append(aR15.resultOrder, "ins_r15_skew_n1")
-	aR15.mu.Unlock()
-	aR15.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-		OperationId: opR15S, InstanceId: "ins_r15_skew_n1", ExpectedRunOpId: opBaseFromAttempt(opR15E),
-		RequireDurableStopAck: true, FenceSeq: 10,
-	}}})
-	aR15.Wait()
-	if st, ok := cmR15.lastSaved.Last["ins_r15_skew_n1"]; !ok || !st.Ok || st.OperationID != opR15S || !st.Durable {
-		t.Fatalf("R15-P1: legitimate skewed Stop targeting N-1 Ensure was not persisted as Ok=true: last=%+v", cmR15.lastSaved.Last)
-	}
+	// 19. R15-P1, R15-P2, R16-P2: skewed Stop targeting N-1 Ensure, storeHasPending preservation, targeted STOP_NOT_DISPATCHED.
+	opR15E, opR15S := makeOpAt(nowMS+20, 0x81)+".1", makeOpAt(nowMS+15, 0x82)+".1"
+	cmR15, sR15 := &recordingResultStore{}, &failingOnceSender{}
+	aR15 := newStoreAgent(ctx, t, newFake(), cmR15, sR15)
+	seedOpResult(aR15, "ins_r15_skew_n1", false, true, &trackedOperatorResult{res: okRes(opR15E)})
+	execCtrl(ctx, aR15, stopCtrl(opR15S, "ins_r15_skew_n1", opBaseFromAttempt(opR15E), true, 10))
+	assertSavedLastDurableOK(t, cmR15, "ins_r15_skew_n1", opR15S, "R15-P1 skewed Stop targeting N-1 Ensure")
 
 	opR15P2 := ids.New(ids.Operation) + ".1"
-	aR15.mu.Lock()
-	aR15.pendingResults["ins_r15_promo_flush"] = &trackedOperatorResult{
-		res:              &tunnelv1.OperationResult{OperationId: opR15P2, Ok: false, ErrorCode: "TIMEOUT"},
-		fenceSeq:         5,
-		storeHasPending:  true,
-		ambiguousStopErr: true,
-	}
-	aR15.resultOrder = append(aR15.resultOrder, "ins_r15_promo_flush")
-	aR15.mu.Unlock()
-	aR15.reconcileSettledStops(ctx, []v1alpha1.AgentInstance{{
-		Spec:   v1alpha1.AgentInstanceSpec{InstanceID: "ins_r15_promo_flush", Running: false, AttemptID: opR15P2},
-		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: opR15P2},
-	}})
-	if !aR15.markResultDeliveredInMemory("ins_r15_promo_flush", &tunnelv1.OperationResult{OperationId: opR15P2, Ok: true}) {
+	seedOpResult(aR15, "ins_r15_promo_flush", true, false, &trackedOperatorResult{
+		res: errRes(opR15P2, "TIMEOUT"), fenceSeq: 5, storeHasPending: true, ambiguousStopErr: true,
+	})
+	aR15.reconcileSettledStops(ctx, []v1alpha1.AgentInstance{*makeCR("ins_r15_promo_flush", opR15P2, false, v1alpha1.PhaseStopped, opR15P2)})
+	if !aR15.markResultDeliveredInMemory("ins_r15_promo_flush", okRes(opR15P2)) {
 		t.Fatal("R15-P2: reconcileSettledStops dropped storeHasPending=true on non-durable promotion")
 	}
 
-	aR15.mu.Lock()
-	aR15.pendingResults["ins_r16_undeliv_target"] = &trackedOperatorResult{
-		res: &tunnelv1.OperationResult{OperationId: opR15E, Ok: true}, fenceSeq: 0,
-	}
-	aR15.resultOrder = append(aR15.resultOrder, "ins_r16_undeliv_target")
-	aR15.mu.Unlock()
-	sR15.mu.Lock()
-	sR15.sent = nil
-	sR15.mu.Unlock()
+	seedOpResult(aR15, "ins_r16_undeliv_target", true, false, &trackedOperatorResult{res: okRes(opR15E)})
+	_ = sR15.take()
 	aR15.reportOperationWithRun(ctx, "ins_r16_undeliv_target", opBaseFromAttempt(opR15E), 10, &tunnelv1.OperationResult{
 		OperationId: opR15S, Ok: false, ErrorCode: provider.CodeStopNotDispatched, Message: "transient 503",
 	}, true, false, false, false)
-	var gotR16SND bool
-	sR15.mu.Lock()
-	for _, m := range sR15.sent {
-		if r := m.GetResult(); r != nil && r.GetOperationId() == opR15S {
-			if r.GetErrorCode() != provider.CodeStopNotDispatched {
-				sR15.mu.Unlock()
-				t.Fatalf("R16-P2: targeted STOP_NOT_DISPATCHED against undelivered Ensure downgraded to %+v", r)
-			}
-			gotR16SND = true
-		}
-	}
-	sR15.mu.Unlock()
-	if !gotR16SND {
-		t.Fatal("R16-P2: expected STOP_NOT_DISPATCHED emitted and persisted for targeted Stop")
-	}
+	assertOpErr(t, findOpResult(sR15.take(), opR15S), provider.CodeStopNotDispatched, "R16-P2 targeted STOP_NOT_DISPATCHED")
 }
 
 type recordingResultStore struct {

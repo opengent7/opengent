@@ -17,7 +17,6 @@ SELECT * FROM break_glass_grants WHERE tenant_id = $1 AND id = $2;
 SELECT * FROM break_glass_grants WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
 -- name: ListBreakGlassGrants :many
--- 可见范围：all 为真时全部（租户管理员）；否则为申请人或所有者是本人、或实例在所管理的项目中的授权。
 SELECT g.* FROM break_glass_grants g
 WHERE g.tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.arg('all')::boolean
@@ -45,7 +44,6 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('
 RETURNING *;
 
 -- name: GetActiveBreakGlassGrant :one
--- Gateway 授权：申请人持有该实例生效中且未到期的授权；只读分享另要求被分享人仍是该项目的成员。
 SELECT g.* FROM break_glass_grants g
 WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.instance_id = sqlc.arg('instance_id') AND g.requester_id = sqlc.arg('requester_id')
   AND g.status = 'active' AND g.expires_at > sqlc.arg('now')
@@ -56,7 +54,6 @@ LIMIT 1;
 
 -- name: ExpireBreakGlassGrants :many
 -- scope: platform 定期把过期的受控访问授权标为过期。
--- 回收（平台作用域）：生效中已到期的改为 expired；等待审批已超时的改为 denied（自动拒绝）。
 UPDATE break_glass_grants
 SET status = CASE WHEN status = 'active' THEN 'expired' ELSE 'denied' END,
     decided_at = CASE WHEN status = 'pending' THEN sqlc.arg('now') ELSE decided_at END,
@@ -66,7 +63,6 @@ RETURNING *;
 
 -- name: ListBreakGlassSessionsToRevoke :many
 -- scope: platform 定期找出需要吊销会话的受控访问授权。
--- 已结束（到期、吊销）但还没有请求实例吊销会话的授权（平台作用域）。
 SELECT g.* FROM break_glass_grants g
 WHERE g.status IN ('expired', 'revoked') AND g.activated_at IS NOT NULL AND NOT g.sessions_revoked
 ORDER BY g.updated_at
@@ -76,6 +72,5 @@ LIMIT 100;
 UPDATE break_glass_grants SET sessions_revoked = true WHERE tenant_id = $1 AND id = $2;
 
 -- name: ListActiveTenantMemberContacts :many
--- 租户全体有效成员（不含服务账号），用于全员通知。
 SELECT u.id, u.email, u.locale FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.status = 'active' AND u.status = 'active' AND u.kind = 'human';

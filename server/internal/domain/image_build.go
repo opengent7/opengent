@@ -21,7 +21,6 @@ const (
 	BuildErrQuotaExceeded             = "QUOTA_EXCEEDED"
 	BuildErrBaseModified              = "IMAGE_BASE_MODIFIED"
 	BuildErrImageTooLarge             = "IMAGE_TOO_LARGE"
-	BuildErrServiceDisabled           = "BUILD_SERVICE_UNAVAILABLE"
 	BuildErrConfigModified            = "IMAGE_CONFIG_MODIFIED"
 	BuildErrProtectedPath             = "IMAGE_PROTECTED_PATH"
 	BuildErrUsersModified             = "IMAGE_USERS_MODIFIED"

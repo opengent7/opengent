@@ -61,8 +61,8 @@ type previewProxy struct {
 }
 
 func NewPreviewProxy(o PreviewOptions) http.Handler {
-	if !strings.HasPrefix(o.PreviewDomain, ".") {
-		o.PreviewDomain = "." + o.PreviewDomain
+	if o.PreviewDomain != "" {
+		o.PreviewDomain = normalizeDomainSuffix(o.PreviewDomain)
 	}
 	if o.PublicScheme == "" {
 		o.PublicScheme = "https"
@@ -86,6 +86,7 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
 			stripResponseCookie(resp.Header, PreviewCookie)
+			stripResponseCookie(resp.Header, SessionCookie)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -100,10 +101,11 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 }
 
 func (p *previewProxy) target(host string) (int, string) {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
+	suffix := normalizeDomainSuffix(p.o.PreviewDomain)
+	if suffix == "" {
+		return 0, ""
 	}
-	label, ok := strings.CutSuffix(strings.ToLower(host), p.o.PreviewDomain)
+	label, ok := strings.CutSuffix(normalizeHost(host), suffix)
 	if !ok {
 		return 0, ""
 	}
@@ -126,6 +128,7 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	creds := credentialsOf(r)
+	creds.Session = ""
 	if c, err := r.Cookie(PreviewCookie); err == nil {
 		creds.Session = c.Value
 	}
@@ -138,8 +141,12 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.errs.writeError(w, r, err)
 		return
 	}
+	if hasUpgradeRequest(r) && !isWebSocketUpgrade(r) {
+		p.errs.writeError(w, r, errs.New(errs.CodePermissionDenied, "only GET WebSocket upgrades are allowed"))
+		return
+	}
 	ctx := r.Context()
-	if isUpgrade(r) {
+	if isWebSocketUpgrade(r) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
@@ -192,7 +199,7 @@ func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id stri
 	if c.Session == "" || len(p.o.CookieKey) == 0 {
 		return Route{}, errs.New(errs.CodeUnauthenticated, "open the preview from OpenGent to sign in")
 	}
-	if previewCrossOrigin(r) {
+	if previewCrossOriginForScheme(r, p.o.PublicScheme) {
 		return Route{}, errs.New(errs.CodePermissionDenied, "cross-origin requests to a preview are not allowed")
 	}
 	claims, err := p.cookies.decode(c.Session, p.o.Now())
@@ -209,11 +216,19 @@ func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id stri
 	return route, nil
 }
 
-// 仅校验变更方法与 WS 升级；缺 Sec-Fetch-Site 与 Origin 视为非浏览器放行；Origin 仅比对主机（TLS 终止在外层）。
+// 仅校验变更方法与协议升级；缺 Sec-Fetch-Site 与 Origin 视为非浏览器放行；Origin 必须校验协议与主机。
 func previewCrossOrigin(r *http.Request) bool {
+	scheme := "https"
+	if r.TLS == nil && strings.EqualFold(r.URL.Scheme, "http") {
+		scheme = "http"
+	}
+	return previewCrossOriginForScheme(r, scheme)
+}
+
+func previewCrossOriginForScheme(r *http.Request, expectedScheme string) bool {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		if !isUpgrade(r) {
+		if !hasUpgradeRequest(r) && !hasUpgradeHeader(r) {
 			return false
 		}
 	}
@@ -228,11 +243,24 @@ func previewCrossOrigin(r *http.Request) bool {
 	if origin == "" {
 		return false
 	}
+	if expectedScheme == "" {
+		expectedScheme = "https"
+	}
 	u, err := url.Parse(origin)
-	return err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return true
+	}
+	if !strings.EqualFold(u.Scheme, expectedScheme) {
+		return true
+	}
+	return !strings.EqualFold(u.Host, r.Host)
 }
 
 func (p *previewProxy) session(w http.ResponseWriter, r *http.Request, id string, port int, c Credentials) {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || len(p.o.CookieKey) == 0 {
+		p.errs.writeError(w, r, errs.NotFound("endpoint"))
+		return
+	}
 	var (
 		route Route
 		err   error
@@ -250,6 +278,7 @@ func (p *previewProxy) session(w http.ResponseWriter, r *http.Request, id string
 		return
 	}
 	p.setCookie(w, route, port)
+	w.Header().Set("Cache-Control", "no-store")
 	to := r.URL.Query().Get("return_to")
 	if !safeReturnTo(to) {
 		to = "/"
@@ -282,7 +311,11 @@ func (p *previewProxy) rewrite(pr *httputil.ProxyRequest) {
 		q.Del(TicketParam)
 		pr.Out.URL.RawQuery = q.Encode()
 	}
+	if !isWebSocketUpgrade(pr.In) {
+		pr.Out.Header.Del("Upgrade")
+	}
 	stripCookie(pr.Out.Header, PreviewCookie)
+	stripCookie(pr.Out.Header, SessionCookie)
 }
 
 // 以 ALPN 声明预览、SNI 传端口；旧版 Runtime Agent 不协商预览协议时拒绝，防误送到 T3。
@@ -313,11 +346,15 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 	return tc, nil
 }
 
-// 防止实例内服务覆盖伪造 og_pv Cookie。
+// 防止实例内服务覆盖伪造 og_pv / og_gw Cookie；解析失败时按 RFC 6265 §5.2 失败关闭。
 func stripResponseCookie(h http.Header, name string) {
+	values := h.Values("Set-Cookie")
+	if len(values) == 0 {
+		return
+	}
 	var kept []string
-	for _, v := range h.Values("Set-Cookie") {
-		if c, err := http.ParseSetCookie(v); err == nil && c.Name == name {
+	for _, v := range values {
+		if setCookieMatches(v, name) {
 			continue
 		}
 		kept = append(kept, v)
@@ -326,4 +363,25 @@ func stripResponseCookie(h http.Header, name string) {
 	for _, v := range kept {
 		h.Add("Set-Cookie", v)
 	}
+}
+
+func setCookieMatches(v, name string) bool {
+	if c, err := http.ParseSetCookie(v); err == nil {
+		return strings.EqualFold(c.Name, name)
+	}
+	pair, _, _ := strings.Cut(v, ";")
+	rawName, _, hasEq := strings.Cut(pair, "=")
+	if !hasEq {
+		return true
+	}
+	trimmed := strings.TrimSpace(rawName)
+	if trimmed == "" || strings.EqualFold(trimmed, name) {
+		return true
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] <= 0x20 || trimmed[i] >= 0x7f {
+			return true
+		}
+	}
+	return false
 }

@@ -10,12 +10,9 @@ import (
 )
 
 const getSandboxDriverSettings = `-- name: GetSandboxDriverSettings :one
-
 SELECT sandbox_drivers FROM platform_settings WHERE id = 'default'
 `
 
-// 沙箱目标的管理员开关（D-083；用户待确认第 99、119 / 126、121 / 130 / 143、129、140 项）。
-// 平台提供哪些沙箱驱动（platform_settings 不启用 RLS，任何作用域都能读取）。
 func (q *Queries) GetSandboxDriverSettings(ctx context.Context) ([]byte, error) {
 	row := q.db.QueryRow(ctx, getSandboxDriverSettings)
 	var sandbox_drivers []byte
@@ -27,7 +24,6 @@ const setSandboxDriverSettings = `-- name: SetSandboxDriverSettings :one
 UPDATE platform_settings SET sandbox_drivers = $1, updated_at = now() WHERE id = 'default' RETURNING sandbox_drivers
 `
 
-// 整体替换（domain.SandboxDriverSettings 校验后写入）。
 func (q *Queries) SetSandboxDriverSettings(ctx context.Context, sandboxDrivers []byte) ([]byte, error) {
 	row := q.db.QueryRow(ctx, setSandboxDriverSettings, sandboxDrivers)
 	var sandbox_drivers []byte
@@ -48,7 +44,6 @@ type SetTargetSandboxSettingsParams struct {
 	TargetID string
 }
 
-// 修改沙箱目标的可修改设置（整体替换为补齐默认值后的设置）；healthy 按新设置重新判断最近一次校验结果（严格账号校验）。
 func (q *Queries) SetTargetSandboxSettings(ctx context.Context, arg SetTargetSandboxSettingsParams) (TargetSandboxConfig, error) {
 	row := q.db.QueryRow(ctx, setTargetSandboxSettings,
 		arg.Settings,

@@ -8,24 +8,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type LifecyclePolicyService interface {
-	List(ctx context.Context, level string) ([]service.LifecyclePolicyView, error)
-	Get(ctx context.Context, level domain.PolicyLevel, scopeID string) (*service.LifecyclePolicyView, error)
-	Set(ctx context.Context, level domain.PolicyLevel, scopeID string, st domain.LifecycleSettings) (*service.LifecyclePolicyView, error)
-	Delete(ctx context.Context, level domain.PolicyLevel, scopeID string) error
-	Effective(ctx context.Context, instanceID, projectID, targetID, classKey string) (*service.EffectiveLifecycle, error)
-}
-
 func (a *API) ListLifecyclePolicies(ctx context.Context, req gen.ListLifecyclePoliciesRequestObject) (gen.ListLifecyclePoliciesResponseObject, error) {
-	views, err := a.LifecyclePolicies.List(ctx, string(deref(req.Params.Level)))
+	views, err := a.LifecyclePolicies.List(ctx, enumStr(req.Params.Level))
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListLifecyclePolicies200JSONResponse{Items: make([]gen.LifecyclePolicy, 0, len(views))}
-	for i := range views {
-		resp.Items = append(resp.Items, lifecyclePolicyDTO(&views[i]))
-	}
-	return resp, nil
+	return gen.ListLifecyclePolicies200JSONResponse{
+		Items: mapSlice(views, func(v service.LifecyclePolicyView) gen.LifecyclePolicy { return lifecyclePolicyDTO(&v) }),
+	}, nil
 }
 
 func (a *API) GetLifecyclePolicy(ctx context.Context, req gen.GetLifecyclePolicyRequestObject) (gen.GetLifecyclePolicyResponseObject, error) {
@@ -37,10 +27,9 @@ func (a *API) GetLifecyclePolicy(ctx context.Context, req gen.GetLifecyclePolicy
 }
 
 func (a *API) SetLifecyclePolicy(ctx context.Context, req gen.SetLifecyclePolicyRequestObject) (gen.SetLifecyclePolicyResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.LifecyclePolicies.Set(ctx, domain.PolicyLevel(req.Level), req.ScopeId, lifecycleSettingsFrom(*req.Body))
+	v, err := requireBody(req.Body, func(b *gen.LifecycleSettings) (*service.LifecyclePolicyView, error) {
+		return a.LifecyclePolicies.Set(ctx, domain.PolicyLevel(req.Level), req.ScopeId, lifecycleSettingsFrom(*b))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -61,18 +50,12 @@ func (a *API) GetEffectiveLifecyclePolicy(ctx context.Context, req gen.GetEffect
 		return nil, err
 	}
 	resp := gen.GetEffectiveLifecyclePolicy200JSONResponse{
-		Values: lifecycleValuesDTO(e.Values), Sources: map[string]gen.EffectiveLifecyclePolicySources{},
+		Values: lifecycleValuesDTO(e.Values), Sources: map[string]gen.EffectiveLifecyclePolicySources{}, HibernateAt: optUTC(e.HibernateAt),
 	}
 	for k, v := range e.Values.Sources {
 		resp.Sources[k] = gen.EffectiveLifecyclePolicySources(v)
 	}
-	resp.MemberIdleTimeout.Adjustable = e.MemberAdjustable
-	resp.MemberIdleTimeout.MinMinutes = domain.MinIdleTimeoutMinutes
-	resp.MemberIdleTimeout.MaxMinutes = e.MemberMaxMinutes
-	if e.HibernateAt != nil {
-		at := e.HibernateAt.UTC()
-		resp.HibernateAt = &at
-	}
+	resp.MemberIdleTimeout.Adjustable, resp.MemberIdleTimeout.MinMinutes, resp.MemberIdleTimeout.MaxMinutes = e.MemberAdjustable, domain.MinIdleTimeoutMinutes, e.MemberMaxMinutes
 	return resp, nil
 }
 
@@ -99,8 +82,7 @@ func lifecycleSettingsDTO(s domain.LifecycleSettings) gen.LifecycleSettings {
 		SnapshotIntervalHours: s.SnapshotIntervalHours, SnapshotRetain: s.SnapshotRetain,
 	}
 	if s.ReclaimNoticeDays != nil {
-		d := append([]int64{}, s.ReclaimNoticeDays...)
-		b.ReclaimNoticeDays = &d
+		b.ReclaimNoticeDays = ptr(append([]int64{}, s.ReclaimNoticeDays...))
 	}
 	return b
 }
@@ -120,8 +102,7 @@ func lifecyclePolicyDTO(v *service.LifecyclePolicyView) gen.LifecyclePolicy {
 		Level: gen.LifecyclePolicyLevel(v.Level), ScopeId: v.ScopeID, Settings: lifecycleSettingsDTO(v.Settings), Bounded: v.Bounded,
 	}
 	if v.ID != "" {
-		id, by, at := v.ID, v.UpdatedBy, v.UpdatedAt
-		out.Id, out.UpdatedBy, out.UpdatedAt = &id, &by, &at
+		out.Id, out.UpdatedBy, out.UpdatedAt = ptr(v.ID), ptr(v.UpdatedBy), ptr(v.UpdatedAt)
 	}
 	return out
 }

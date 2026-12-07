@@ -14,17 +14,16 @@ func breakGlassDTO(g service.BreakGlassGrantView) gen.BreakGlassGrant {
 		Reason: g.Reason, DurationMinutes: int(g.DurationMinutes), IncludeFilesystem: g.IncludeFilesystem,
 		ApprovalMode: gen.BreakGlassGrantApprovalMode(g.ApprovalMode), Status: gen.BreakGlassGrantStatus(g.Status),
 		ApprovalDeadline: g.ApprovalDeadline, ActivatedAt: g.ActivatedAt, ExpiresAt: g.ExpiresAt,
-		DecidedAt: g.DecidedAt, DecidedBy: optString(g.DecidedBy), RevokedAt: g.RevokedAt,
-		RevokedBy: optString(g.RevokedBy), CreatedAt: g.CreatedAt,
+		DecidedAt: g.DecidedAt, DecidedBy: optStr(g.DecidedBy), RevokedAt: g.RevokedAt,
+		RevokedBy: optStr(g.RevokedBy), CreatedAt: g.CreatedAt,
 	}
 }
 
 func (a *API) CreateBreakGlassGrant(ctx context.Context, req gen.CreateBreakGlassGrantRequestObject) (gen.CreateBreakGlassGrantResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	g, err := a.BreakGlass.Create(ctx, req.Instance, domain.BreakGlassRequest{
-		Reason: req.Body.Reason, DurationMinutes: deref(req.Body.DurationMinutes), IncludeFilesystem: deref(req.Body.IncludeFilesystem),
+	g, err := requireBody(req.Body, func(b *gen.CreateBreakGlassGrantJSONRequestBody) (service.BreakGlassGrantView, error) {
+		return a.BreakGlass.Create(ctx, req.Instance, domain.BreakGlassRequest{
+			Reason: b.Reason, DurationMinutes: deref(b.DurationMinutes), IncludeFilesystem: deref(b.IncludeFilesystem),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -33,21 +32,14 @@ func (a *API) CreateBreakGlassGrant(ctx context.Context, req gen.CreateBreakGlas
 }
 
 func (a *API) ListBreakGlassGrants(ctx context.Context, req gen.ListBreakGlassGrantsRequestObject) (gen.ListBreakGlassGrantsResponseObject, error) {
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
 	page, err := a.BreakGlass.List(ctx, service.BreakGlassFilter{
-		InstanceID: deref(req.Params.InstanceId), Status: string(deref(req.Params.Status)), Kind: string(deref(req.Params.Kind)),
-	}, deref(req.Params.PageSize), deref(req.Params.PageToken))
+		InstanceID: deref(req.Params.InstanceId), Status: enumStr(req.Params.Status), Kind: enumStr(req.Params.Kind),
+	}, size, token)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]gen.BreakGlassGrant, 0, len(page.Items))
-	for _, g := range page.Items {
-		items = append(items, breakGlassDTO(g))
-	}
-	out := gen.ListBreakGlassGrants200JSONResponse{Items: items}
-	if page.NextPageToken != "" {
-		out.NextPageToken = &page.NextPageToken
-	}
-	return out, nil
+	return gen.ListBreakGlassGrants200JSONResponse{Items: mapSlice(page.Items, breakGlassDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) GetBreakGlassGrant(ctx context.Context, req gen.GetBreakGlassGrantRequestObject) (gen.GetBreakGlassGrantResponseObject, error) {
@@ -93,12 +85,10 @@ func (a *API) ConnectBreakGlassGrant(ctx context.Context, req gen.ConnectBreakGl
 }
 
 func (a *API) CreateInstanceShare(ctx context.Context, req gen.CreateInstanceShareRequestObject) (gen.CreateInstanceShareResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	g, err := a.BreakGlass.CreateShare(ctx, req.Instance, domain.ShareRequest{
-		GranteeID: b.GranteeId, Note: deref(b.Note), DurationMinutes: deref(b.DurationMinutes), IncludeFilesystem: deref(b.IncludeFilesystem),
+	g, err := requireBody(req.Body, func(b *gen.CreateInstanceShareRequest) (service.BreakGlassGrantView, error) {
+		return a.BreakGlass.CreateShare(ctx, req.Instance, domain.ShareRequest{
+			GranteeID: b.GranteeId, Note: deref(b.Note), DurationMinutes: deref(b.DurationMinutes), IncludeFilesystem: deref(b.IncludeFilesystem),
+		})
 	})
 	if err != nil {
 		return nil, err

@@ -245,7 +245,7 @@ type RejectDialogProps = {
   onClose: () => void;
 };
 
-export function RejectDialog({ tenant, image, revision, onClose }: RejectDialogProps) {
+function RejectDialog({ tenant, image, revision, onClose }: RejectDialogProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const [error, setError] = useState<unknown>(null);
   const schema = z.object({

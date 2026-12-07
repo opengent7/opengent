@@ -17,7 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -362,15 +361,12 @@ func (s *TenantService) notifyPolicy(ctx context.Context, q *sqlc.Queries, tenan
 }
 
 func (s *TenantService) updateSettings(ctx context.Context, action string, params map[string]any, fn func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error) (*TenantView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, _, err := tenantAuth(ctx, authz.TenantUpdate)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.TenantUpdate); err != nil {
-		return nil, err
-	}
 	var v *TenantView
-	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if err := fn(q, tx, sc.TenantID); err != nil {
 			return err
 		}
@@ -407,15 +403,12 @@ func (s *TenantService) CreateBrandAsset(ctx context.Context, contentType string
 	if err := validateBrandImage(contentType, data); err != nil {
 		return nil, invalidArgument("data", err)
 	}
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantUpdate)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.TenantUpdate); err != nil {
-		return nil, err
-	}
 	var out *BrandAsset
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		out, err = insertBrandAsset(ctx, q, s.audit, text(sc.TenantID), p.UserID, contentType, data, "createTenantBrandAsset")
 		return err
 	})
@@ -451,11 +444,8 @@ func NewBrandAssetService(s Store) *BrandAssetService { return &BrandAssetServic
 
 func (s *BrandAssetService) Get(ctx context.Context, id string) (BrandAssetContent, error) {
 	a, err := s.store.Queries().GetBrandAsset(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return BrandAssetContent{}, errs.NotFound("brand_asset")
-	}
 	if err != nil {
-		return BrandAssetContent{}, fmt.Errorf("get brand asset %s: %w", id, err)
+		return BrandAssetContent{}, notFoundOrWrap(err, "brand_asset", fmt.Sprintf("get brand asset %s", id))
 	}
 	return BrandAssetContent{ContentType: a.ContentType, Data: a.Data}, nil
 }

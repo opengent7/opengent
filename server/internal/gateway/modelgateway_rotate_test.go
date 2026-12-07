@@ -131,10 +131,11 @@ func (s *rotStore) statuses(provider string) []string {
 }
 
 func TestManagementRotate(t *testing.T) {
+	t.Parallel()
 	e := newProbeEnv(t)
 	const cpaMgmt, cpaOld = "SECRET-ROT-CPA-MGMT", "sk-SECRET-ROT-CPA-OLD" //nolint:gosec // G101: fake test keys
 	cpa := cliproxyapitest.New(t, cliproxyapitest.Options{
-		InferenceKeys: []string{"sk-unrelated-client", cpaOld}, ManagementKey: cpaMgmt, ReloadDelay: 100 * time.Millisecond,
+		InferenceKeys: []string{"sk-unrelated-client", cpaOld}, ManagementKey: cpaMgmt,
 	})
 	const napiOld = "napiROTOLDKEY0000000000000000000000000000000SECR" //nolint:gosec // G101: a fake test token
 	napi := newapitest.New(t, newapitest.Options{
@@ -149,7 +150,7 @@ func TestManagementRotate(t *testing.T) {
 	store := newRotStore(e.fake)
 	e.proxy.ModelGateway.Routes = store
 	e.proxy.ModelGateway.KeyRotations = store
-	e.proxy.ModelGateway.RotationVerifyWindow = 2 * time.Second
+	e.proxy.ModelGateway.RotationVerifyWindow = 100 * time.Millisecond
 	mgmt := &mapManagement{base: parse(napi.URL), keys: map[string]string{"mgw_napi": "nap_ROTFULL", "mgw_napi_noreveal": "nap_ROTNOREVEAL"}}
 	cpaMgmtRes := &mapManagement{base: parse(cpa.URL), keys: map[string]string{"mgw_cpa": cpaMgmt}}
 	e.proxy.ModelGateway.Management = resolverByProvider{"mgw_cpa": cpaMgmtRes, "mgw_napi": mgmt, "mgw_napi_noreveal": mgmt}
@@ -345,6 +346,7 @@ func TestManagedRefHolds(t *testing.T) {
 }
 
 func TestManagementRotateKeepOriginalAndCleanup(t *testing.T) {
+	t.Parallel()
 	e := newProbeEnv(t)
 	const napiOld = "napiKEEPOLDKEY000000000000000000000000000000SECR"   //nolint:gosec // G101: a fake test token
 	const napiOther = "napiKEEPOTHER00000000000000000000000000000000SEC" //nolint:gosec // G101: a fake test token
@@ -453,7 +455,7 @@ func TestManagementRotateKeepOriginalAndCleanup(t *testing.T) {
 	}
 
 	const cpaMgmt, cpaKey = "SECRET-KEEP-CPA-MGMT", "sk-SECRET-KEEP-CPA" //nolint:gosec // G101: fake test keys
-	cpa := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{"sk-unrelated-client", cpaKey}, ManagementKey: cpaMgmt, ReloadDelay: 50 * time.Millisecond})
+	cpa := cliproxyapitest.New(t, cliproxyapitest.Options{InferenceKeys: []string{"sk-unrelated-client", cpaKey}, ManagementKey: cpaMgmt, ReloadDelay: 10 * time.Millisecond})
 	cpaRes := &mapManagement{base: parse(cpa.URL), keys: map[string]string{"mgw_cpa": cpaMgmt}}
 	e.proxy.ModelGateway.Management = resolverByProvider{"mgw_cpa": cpaRes}
 	e.fake.conns["mgw_cpa"] = ModelConnectionProbe{PluginKey: cliproxyapi.PluginKey, External: true, Active: true, BaseURL: parse(cpa.URL), ManagementScope: "dedicated"}

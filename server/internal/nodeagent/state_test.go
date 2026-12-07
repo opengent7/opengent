@@ -89,17 +89,22 @@ func TestFileCertStoreRejectsMismatchedIdentity(t *testing.T) {
 
 func TestFileCertStoreDoesNotFallbackFromInvalidEmbeddedKey(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	writeLegacyIdentity(t, dir, newStateCertificate(t))
-	root, err := os.OpenRoot(dir)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, root.Close()) })
-	data, err := root.ReadFile(certFile)
-	require.NoError(t, err)
-	data = append(data, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("invalid")})...)
-	require.NoError(t, root.WriteFile(certFile, data, 0o600))
-	_, err = (&FileCertStore{dir: dir}).Certificate()
-	require.Error(t, err)
+	for _, blockType := range []string{"PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY"} {
+		t.Run(blockType, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeLegacyIdentity(t, dir, newStateCertificate(t))
+			root, err := os.OpenRoot(dir)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, root.Close()) })
+			data, err := root.ReadFile(certFile)
+			require.NoError(t, err)
+			data = append(data, pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: []byte("invalid")})...)
+			require.NoError(t, root.WriteFile(certFile, data, 0o600))
+			_, err = (&FileCertStore{dir: dir}).Certificate()
+			require.Error(t, err)
+		})
+	}
 }
 
 func TestFileCertStoreConcurrentReplacement(t *testing.T) {

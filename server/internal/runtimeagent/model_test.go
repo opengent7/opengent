@@ -82,6 +82,8 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	platform := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, Certificates: []tls.Certificate{pc}}}} //nolint:gosec // 测试：自签名服务端
+	defer platform.CloseIdleConnections()
+	defer http.DefaultClient.CloseIdleConnections()
 	_, ctl := a.Addrs()
 	body, _ := json.Marshal(ConfigRequest{ModelProviders: providers})
 	if code := do(t, platform, http.MethodPut, "https://"+ctl+"/v1/config", body); code != http.StatusNoContent {
@@ -123,6 +125,7 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 	if resp, err = http.DefaultClient.Do(req); err != nil {
 		t.Fatal(err)
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 	if s := <-got; resp.StatusCode != http.StatusOK || s.path != "/m/anthropic/v1/messages" || s.apiKey != "" || s.client != instanceID {
 		t.Fatalf("model gateway path: %d, credential endpoint saw %+v", resp.StatusCode, s)
@@ -132,6 +135,7 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 	if resp, err = http.DefaultClient.Do(req); err != nil {
 		t.Fatal(err)
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown loopback path: %d", resp.StatusCode)
@@ -145,6 +149,7 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 		if resp.StatusCode != want {
 			t.Fatalf("%q: %d, want %d", header, resp.StatusCode, want)
@@ -253,6 +258,7 @@ func TestModelProxyPreservesMCPQuerySemicolonsAndEscapedPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202", resp.StatusCode)

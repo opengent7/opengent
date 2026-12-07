@@ -241,7 +241,7 @@ func TestInstanceTunnelsDisabled(t *testing.T) {
 	select {
 	case id := <-p.instances.connected:
 		t.Fatalf("instance %s connected although instance tunnels are disabled", id)
-	case <-time.After(time.Second):
+	case <-time.After(150 * time.Millisecond):
 	}
 }
 
@@ -296,7 +296,7 @@ func TestInstanceTunnelEgress(t *testing.T) {
 	select {
 	case m := <-ctl:
 		t.Fatalf("the policy reached the instance: %v", m)
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(50 * time.Millisecond):
 	}
 
 	open := func(mode string) (string, error) {

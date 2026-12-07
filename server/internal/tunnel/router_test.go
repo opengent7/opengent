@@ -36,7 +36,7 @@ func (p *platform) startReplica(owners OwnerStore) *replica {
 	r := &replica{hubAddr: hubLis.Addr().String(), ctlAddr: ctlLis.Addr().String()}
 	r.hub = NewHub(HubConfig{
 		Logger: quiet, Handler: p.rec, CA: p.ca, HeartbeatInterval: time.Second,
-		Owners: owners, Self: r.ctlAddr, OwnerTTL: 3 * time.Second,
+		Owners: owners, Self: r.ctlAddr, OwnerTTL: 150 * time.Millisecond,
 	})
 	cert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
 	if err != nil {
@@ -178,7 +178,7 @@ func TestOwnerRecordIsRenewedAndRestored(t *testing.T) {
 	p.runAgent(e, a.hubAddr, nil)
 	waitFor(t, p.rec.connected, "connect")
 	waitOwner(t, owners, e.NodeID, a.ctlAddr)
-	time.Sleep(4 * time.Second)
+	time.Sleep(220 * time.Millisecond)
 	waitOwner(t, owners, e.NodeID, a.ctlAddr)
 	if ok, _ := owners.CompareAndDelete(context.Background(), ownerKey(e.NodeID), a.ctlAddr); !ok {
 		t.Fatal("delete record")

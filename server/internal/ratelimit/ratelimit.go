@@ -7,7 +7,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-const sweepThreshold = 10000
+const (
+	sweepThreshold          = 10000
+	sweepInterval           = time.Second
+	emergencySweepThreshold = 100000
+)
 
 type window struct {
 	start time.Time
@@ -19,12 +23,20 @@ type Memory struct {
 	period time.Duration
 	clock  clock.Clock
 
-	mu      sync.Mutex
-	windows map[string]*window
+	mu             sync.Mutex
+	windows        map[string]*window
+	lastSweep      time.Time
+	emergencySweep int
 }
 
 func NewMemory(limit int, period time.Duration, c clock.Clock) *Memory {
-	return &Memory{limit: limit, period: period, clock: c, windows: make(map[string]*window)}
+	return &Memory{
+		limit:          limit,
+		period:         period,
+		clock:          c,
+		windows:        make(map[string]*window),
+		emergencySweep: emergencySweepThreshold,
+	}
 }
 
 func (m *Memory) Allow(key string) (bool, time.Duration) {
@@ -40,7 +52,7 @@ func (m *Memory) AllowN(key string, cost int) (bool, time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.windows) >= sweepThreshold {
-		m.sweep(now)
+		m.maybeSweep(now)
 	}
 	w, ok := m.windows[key]
 	if !ok || now.Sub(w.start) >= m.period {
@@ -67,6 +79,24 @@ func (m *Memory) Blocked(key string) (bool, time.Duration) {
 		return false, 0
 	}
 	return true, w.start.Add(m.period).Sub(now)
+}
+
+func (m *Memory) maybeSweep(now time.Time) {
+	interval := sweepInterval
+	if m.period > 0 && m.period < interval {
+		interval = m.period
+	}
+	emergencyAt := max(m.emergencySweep, emergencySweepThreshold)
+	if !m.lastSweep.IsZero() && now.Sub(m.lastSweep) < interval && len(m.windows) < emergencyAt {
+		return
+	}
+	m.sweep(now)
+	m.lastSweep = now
+	if len(m.windows) >= emergencySweepThreshold {
+		m.emergencySweep = len(m.windows) + sweepThreshold
+	} else {
+		m.emergencySweep = emergencySweepThreshold
+	}
 }
 
 func (m *Memory) sweep(now time.Time) {

@@ -8,16 +8,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type RegistryService interface {
-	IssueToken(ctx context.Context, in service.RegistryTokenRequest) (*service.RegistryToken, error)
-}
-
 func (a *API) IssueRegistryToken(ctx context.Context, req gen.IssueRegistryTokenRequestObject) (gen.IssueRegistryTokenResponseObject, error) {
-	in := service.RegistryTokenRequest{Authorization: deref(req.Params.Authorization), Service: deref(req.Params.Service)}
-	if req.Params.Scope != nil {
-		in.Scopes = *req.Params.Scope
-	}
-	tok, err := a.Registry.IssueToken(ctx, in)
+	tok, err := a.Registry.IssueToken(ctx, service.RegistryTokenRequest{
+		Authorization: deref(req.Params.Authorization), Service: deref(req.Params.Service), Scopes: deref(req.Params.Scope),
+	})
 	if err != nil {
 		return nil, err
 	}

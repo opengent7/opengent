@@ -81,7 +81,7 @@ func setup(t *testing.T) *fixture {
 	d := &Driver{
 		Allow: []string{"enroll.example.net:7445", "hub.example.net:7446"}, ServerName: "gw.example.net",
 		HTTP: &http.Client{}, Registry: verceltest.Host(f.VCR), RegistryInsecure: true, PollInterval: 5 * time.Millisecond,
-		PurgeWait: 300 * time.Millisecond, Templates: rec,
+		retryBackoff: 5 * time.Millisecond, PurgeWait: 300 * time.Millisecond, Templates: rec,
 	}
 	target := sandbox.Target{
 		ID: "tgt_1", TenantID: "tnt_1", Driver: "vercel", Hosting: "saas", Endpoint: f.API.URL, APIKey: f.Token,
@@ -756,10 +756,11 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	mu404.Unlock()
 
 	var (
-		muBusy   sync.Mutex
-		busyMode = "switch"
-		curBusy  = "sess_snap"
-		hits404  int
+		muBusy     sync.Mutex
+		busyMode   = "switch"
+		curBusy    = "sess_snap"
+		hits404    int
+		cancelSeen = make(chan struct{}, 1)
 	)
 	srvBusy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		muBusy.Lock()
@@ -779,6 +780,10 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 			case "cancel":
 				w.WriteHeader(http.StatusUnprocessableEntity)
 				_, _ = w.Write([]byte(`{"error":{"code":"sandbox_snapshotting","message":"snapshot in progress"}}`))
+				select {
+				case cancelSeen <- struct{}{}:
+				default:
+				}
 			case "spin404":
 				hits404++
 				w.WriteHeader(http.StatusNotFound)
@@ -801,7 +806,15 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	busyMode = "cancel"
 	curBusy = "sess_snap"
 	muBusy.Unlock()
-	cctx, ccancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	cctx, ccancel := context.WithTimeout(context.Background(), time.Second)
+	go func() {
+		select {
+		case <-cancelSeen:
+			time.Sleep(5 * time.Millisecond)
+			ccancel()
+		case <-cctx.Done():
+		}
+	}()
 	err = dBusy.Stop(cctx, tgtBusy, provider.StopRequest{AttemptID: "op_busy_cancel.1", Instance: inst, ExpectedRunID: "sess_snap"})
 	ccancel()
 	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "422 sandbox_snapshotting followed by timeout must report ErrStopNotDispatched")

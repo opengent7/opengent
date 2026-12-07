@@ -22,7 +22,6 @@ type CountActiveModelVirtualKeysParams struct {
 	Now      pgtype.Timestamptz
 }
 
-// 成员在租户内未吊销、未过期的 Key 数（签发上限）。
 func (q *Queries) CountActiveModelVirtualKeys(ctx context.Context, arg CountActiveModelVirtualKeysParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countActiveModelVirtualKeys, arg.TenantID, arg.UserID, arg.Now)
 	var count int64
@@ -39,7 +38,6 @@ type CountTenantRouteGroupsParams struct {
 	Ids      []string
 }
 
-// 给定 ID 中属于本租户的路由组数（签发时校验路由组限制）。
 func (q *Queries) CountTenantRouteGroups(ctx context.Context, arg CountTenantRouteGroupsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countTenantRouteGroups, arg.TenantID, arg.Ids)
 	var count int64
@@ -166,9 +164,6 @@ type GetModelVirtualKeyAuthRow struct {
 	InstanceProjectID string
 }
 
-// 鉴权第二段（plan §5.3）：在定位到的租户作用域内重读 Key，以及校验所需的全部状态：租户状态与安全策略、项目状态、成员的账号
-// 与租户成员关系、是否仍是项目成员；绑定实例时实例是否仍存在及其所有者、项目与状态。定位与本次读取之间被吊销或删除时
-// 由本次读取拒绝。
 func (q *Queries) GetModelVirtualKeyAuth(ctx context.Context, arg GetModelVirtualKeyAuthParams) (GetModelVirtualKeyAuthRow, error) {
 	row := q.db.QueryRow(ctx, getModelVirtualKeyAuth, arg.TenantID, arg.ID)
 	var i GetModelVirtualKeyAuthRow
@@ -271,7 +266,6 @@ type GetModelVirtualKeyViewRow struct {
 	ProjectName   string
 }
 
-// 单个 Key 的视图（与 ListModelVirtualKeys 的列相同），不返回哈希。
 func (q *Queries) GetModelVirtualKeyView(ctx context.Context, arg GetModelVirtualKeyViewParams) (GetModelVirtualKeyViewRow, error) {
 	row := q.db.QueryRow(ctx, getModelVirtualKeyView, arg.TenantID, arg.ID)
 	var i GetModelVirtualKeyViewRow
@@ -374,8 +368,6 @@ type ListModelVirtualKeysRow struct {
 	ProjectName   string
 }
 
-// 租户内的 Key（新的在前，游标分页）。user_id 非空时只列该成员（成员本人的列表）；project_id 非空时只列该项目。
-// 带成员与项目的显示名；不返回哈希。
 func (q *Queries) ListModelVirtualKeys(ctx context.Context, arg ListModelVirtualKeysParams) ([]ListModelVirtualKeysRow, error) {
 	rows, err := q.db.Query(ctx, listModelVirtualKeys,
 		arg.TenantID,
@@ -423,7 +415,6 @@ func (q *Queries) ListModelVirtualKeys(ctx context.Context, arg ListModelVirtual
 }
 
 const locateModelVirtualKey = `-- name: LocateModelVirtualKey :one
-
 SELECT id, tenant_id FROM model_virtual_keys WHERE id = $1
 `
 
@@ -432,10 +423,7 @@ type LocateModelVirtualKeyRow struct {
 	TenantID string
 }
 
-// 模型网关虚拟 Key（P1，plan-model-gateway-plugins.md §5.3）。除 LocateModelVirtualKey 外都在租户作用域内执行，WHERE 带 tenant_id。
 // scope: credential 模型网关鉴权第一段按虚拟 Key ID 定位所属租户。
-// 鉴权第一段（plan §5.3）：Gateway 在一次只读的平台作用域短事务中按 Key ID 等值定位所属租户。只返回 id 与 tenant_id，
-// 不读取哈希、限制或任何其他租户资源；不提供列表、模糊或可选过滤。定位命中不代表认证成功。
 func (q *Queries) LocateModelVirtualKey(ctx context.Context, id string) (LocateModelVirtualKeyRow, error) {
 	row := q.db.QueryRow(ctx, locateModelVirtualKey, id)
 	var i LocateModelVirtualKeyRow
@@ -604,7 +592,6 @@ type RevokeModelVirtualKeysForParams struct {
 	UserID    pgtype.Text
 }
 
-// 成员停用（user_id）、移出项目（project_id + user_id）、项目归档（project_id）时吊销其全部有效 Key。
 func (q *Queries) RevokeModelVirtualKeysFor(ctx context.Context, arg RevokeModelVirtualKeysForParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, revokeModelVirtualKeysFor,
 		arg.Reason,
@@ -647,7 +634,6 @@ type RotateModelVirtualKeyParams struct {
 	ID         string
 }
 
-// 轮换：换成新的 secret（旧令牌立即失效），重设过期时间。只能轮换未吊销的 Key。
 func (q *Queries) RotateModelVirtualKey(ctx context.Context, arg RotateModelVirtualKeyParams) (ModelVirtualKey, error) {
 	row := q.db.QueryRow(ctx, rotateModelVirtualKey,
 		arg.SecretHash,
@@ -695,7 +681,6 @@ type TouchModelVirtualKeyParams struct {
 	IntervalSeconds int32
 }
 
-// 最近使用时间（异步、节流）：只在比已记录的值晚至少 interval 秒时写入。
 func (q *Queries) TouchModelVirtualKey(ctx context.Context, arg TouchModelVirtualKeyParams) error {
 	_, err := q.db.Exec(ctx, touchModelVirtualKey,
 		arg.At,

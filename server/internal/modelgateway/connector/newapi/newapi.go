@@ -24,15 +24,6 @@ var ManagementScopes = map[string][]string{
 	modelgateway.CapabilityTokensIssue:    {"api_key:read", "api_key:write"},
 }
 
-var DedicatedScopes = map[string][]string{
-	"scope.probe":                         {"profile:read"},
-	modelgateway.CapabilityUsageRead:      {"log:read"},
-	modelgateway.CapabilityUsageReconcile: {"log:read"},
-	modelgateway.CapabilityPricingRead:    {},
-	modelgateway.CapabilityRoutesRead:     {"group:read", "channel:read"},
-	modelgateway.CapabilityAccountsRead:   {"channel:read"},
-}
-
 const RevealScope = "api_key:reveal"
 
 var CapabilityTiers = map[string]modelgateway.ManagementTier{

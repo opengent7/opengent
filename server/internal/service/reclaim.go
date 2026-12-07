@@ -247,6 +247,9 @@ func (s *ReclaimService) purgeArchive(ctx context.Context, inst sqlc.AgentInstan
 		if err != nil {
 			return err
 		}
+		if cur.ArchiveSnapshotID != inst.ArchiveSnapshotID {
+			return nil
+		}
 		if cur.State == string(domain.StatePurged) {
 			purged = true
 			return nil

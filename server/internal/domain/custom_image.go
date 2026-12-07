@@ -14,10 +14,7 @@ import (
 	"unicode/utf8"
 )
 
-const (
-	CustomImageActive     = "active"
-	CustomImageDeprecated = "deprecated"
-)
+const CustomImageActive = "active"
 
 // 租户公用镜像免审批；项目自用镜像修订须租户管理员审批后发布。
 const (

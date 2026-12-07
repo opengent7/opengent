@@ -1,5 +1,3 @@
--- 模型网关：自有供应商配置 / 外部连接、账户与模型目录（M6 L 阶段 1，plan-model-gateway-plugins.md §5.1）。
-
 -- name: ListModelGatewayProviders :many
 SELECT * FROM model_gateway_providers
 WHERE tenant_id = sqlc.arg('tenant_id')
@@ -23,7 +21,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
 RETURNING *;
 
 -- name: UpdateModelGatewayProvider :one
--- 整体写入合并后的可变字段（service 先合并再校验字段组合）。plugin_key、provider_kind、upstream_provider 不可修改。
 UPDATE model_gateway_providers
 SET name = sqlc.arg('name'),
     conversion = sqlc.arg('conversion'),
@@ -50,15 +47,12 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: SetModelGatewayProviderSyncOptions :one
--- 模型同步的两个开关（确认事项 47）：列表为空时也停用、自动停用时另发邮件。
 UPDATE model_gateway_providers
 SET disable_on_empty_list = sqlc.arg('disable_on_empty_list'), notify_email = sqlc.arg('notify_email'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: SetModelGatewayProviderManagementScope :one
--- 连接的管理级别（plan §6.1.1，PR E.3）与探测状态：修改级别、管理凭据、管理地址或隔离范围引用时与连接的其他字段在同一事务中写入，
--- 探测状态复位（pending 或空），身份与后端报告的对外地址清空；探测结果随后由 RecordModelGatewayManagementProbe 写入。
 UPDATE model_gateway_providers
 SET management_scope = sqlc.arg('management_scope'), management_identity = '', management_result = sqlc.arg('management_result'),
     management_checked_at = NULL, management_backend_key = '', management_grants = '{}', updated_at = now()
@@ -66,8 +60,6 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: GetModelGatewayManagementProbeState :one
--- 探测开始前的快照：级别、隔离范围引用、管理地址与管理凭据（ID 与最近一次轮换的时间）。RecordModelGatewayManagementProbe 只在这些
--- 都没有变化时写入结果，探测期间被修改的连接由那次修改自己的探测负责。
 SELECT p.management_scope, p.external_scope_ref, p.management_base_url, p.management_secret_id::text AS management_secret_id,
        s.updated_at AS secret_updated_at, p.plugin_key, p.inference_host_key, p.management_host_key
 FROM model_gateway_providers p
@@ -75,9 +67,7 @@ JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('id');
 
 -- name: RecordModelGatewayManagementProbe :execrows
--- 写入一次级别探测的结果（不改 updated_at：这是状态，不是配置修改）。快照之后连接的级别、引用、管理地址或凭据变了则不写（0 行）。
--- management_backend_key 是 dedicated 级别时后端报告的对外地址的比较键（其他级别为空）；management_grants 是探测另外确认的凭据权限
--- （PR E.7：tokens.issue）。
+-- 乐观并发回写探测结果（不改 updated_at）：若配置或管理密钥在探测期间已变更则返回 0 行。
 UPDATE model_gateway_providers p
 SET management_identity = sqlc.arg('management_identity'), management_result = sqlc.arg('management_result'),
     management_checked_at = sqlc.arg('management_checked_at'), management_backend_key = sqlc.arg('management_backend_key'),
@@ -89,7 +79,6 @@ WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('id')
                                        AND s.updated_at = sqlc.arg('secret_updated_at'));
 
 -- name: SetModelGatewayProviderDedicatedAttestation :one
--- 租户管理员对 dedicated 级别的确认（PR E.5）：确认人与时间；离开 dedicated 时两者都清空。
 UPDATE model_gateway_providers
 SET dedicated_attested_by = sqlc.narg('dedicated_attested_by'), dedicated_attested_at = sqlc.narg('dedicated_attested_at'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
@@ -97,8 +86,6 @@ RETURNING *;
 
 -- name: ModelGatewayBackendSharedAcrossTenants :one
 -- scope: platform 校验外部后端地址是否已由其他租户登记。
--- 跨租户唯一性检查（PR E.5，平台作用域、只读事务）：其他租户是否有连接的推理地址、管理地址的主机或后端报告的对外地址落在给定的比较键中。
--- 只返回是否冲突，不返回是哪个租户或哪个连接。
 SELECT EXISTS (
     SELECT 1 FROM model_gateway_providers o
     WHERE o.tenant_id <> sqlc.arg('tenant_id')
@@ -107,8 +94,7 @@ SELECT EXISTS (
 )::boolean AS shared;
 
 -- name: DisableModelGatewayProviderForDeletion :execrows
--- 删除连接并删除托管 Key（delete_managed_keys，第 331 项）时，在删除后端 Key 之前停用连接：之后的发布不再包含它，新的托管轮换被拒绝；
--- 删除连接失败时连接保持停用（当前 Key 可能已从后端删除），不会带着被删的 Key 继续承接流量。返回是否由启用变为停用。
+-- 删除外部托管 Key 前先停用连接，防止删除失败时仍携带已删 Key 承接流量。
 UPDATE model_gateway_providers SET status = 'disabled', updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND status = 'active';
 
@@ -136,7 +122,6 @@ SET window_start = EXCLUDED.window_start,
 WHERE model_gateway_probe_buckets.tenant_id = $1;
 
 -- name: ModelGatewayProviderInUse :one
--- 连接是否被路由组草稿成员或当前发布版本引用（删除连接、修改外部连接身份前检查，§5.2）。
 SELECT EXISTS (
     SELECT 1 FROM model_route_members m WHERE m.tenant_id = sqlc.arg('tenant_id') AND m.provider_id = sqlc.arg('provider_id')
     UNION ALL
@@ -147,7 +132,6 @@ SELECT EXISTS (
 );
 
 -- name: CreateModelGatewaySecret :one
--- 模型网关用途的租户级 api_key 密钥（只经模型网关接口维护，密钥接口看不到）。
 INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description,
                      value_enc, last4, allowed_project_ids, created_by, purpose)
 VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), 'tenant', '', '', sqlc.arg('name'), 'api_key', '', '', sqlc.arg('description'),
@@ -189,7 +173,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING *;
 
 -- name: UpdateModelGatewayAccount :one
--- set_limits 为真时整体替换两个调度限制（为空表示使用配置的默认值）。
 UPDATE model_gateway_accounts
 SET account_label = coalesce(sqlc.narg('account_label'), account_label),
     status = coalesce(sqlc.narg('status'), status),
@@ -213,7 +196,6 @@ ORDER BY created_at, id LIMIT sqlc.arg('page_limit');
 SELECT * FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2 AND id = $3;
 
 -- name: FindModelCatalogEntry :one
--- 按 (连接, 后端模型, 后端路由) 查找目录条目（保存路由组成员与发布时校验）。
 SELECT * FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4;
 
@@ -224,14 +206,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, sqlc.narg('price_snap
 RETURNING *;
 
 -- name: UpdateModelCatalogEntry :one
--- 后端模型与后端路由是条目的身份，不可修改（需要指向别的后端时新建条目）。
 UPDATE model_catalog_entries
 SET model_slug = sqlc.arg('model_slug'),
     display_name = sqlc.arg('display_name'),
     protocols = sqlc.arg('protocols')::text[],
     context_tokens = sqlc.narg('context_tokens'),
     enabled = sqlc.arg('enabled'),
-    -- 启用时清除停用原因（自动停用的条目由管理员手工启用）。
     disabled_reason = CASE WHEN sqlc.arg('enabled')::boolean THEN '' ELSE disabled_reason END,
     disabled_at = CASE WHEN sqlc.arg('enabled')::boolean THEN NULL ELSE disabled_at END,
     price_snapshot = sqlc.narg('price_snapshot'),
@@ -243,7 +223,6 @@ RETURNING *;
 DELETE FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2 AND id = $3;
 
 -- name: ModelCatalogEntryInUse :one
--- 目录条目是否被路由组草稿成员或当前发布版本引用（删除条目前检查）。
 SELECT EXISTS (
     SELECT 1 FROM model_route_members m
     WHERE m.tenant_id = sqlc.arg('tenant_id') AND m.provider_id = sqlc.arg('provider_id')
@@ -259,7 +238,6 @@ SELECT EXISTS (
 
 -- name: ListDueModelSyncProviders :many
 -- scope: platform 周期任务扫描到期的模型目录同步连接。
--- 到期的定期同步（平台作用域，跨租户）：开启同步、允许拉取模型列表、连接启用、从未同步或上次尝试早于 due_before。
 SELECT tenant_id, id FROM model_gateway_providers
 WHERE model_sync = 'on' AND fetch_models AND status = 'active'
   AND (last_synced_at IS NULL OR last_synced_at <= sqlc.arg('due_before')::timestamptz)
@@ -267,7 +245,6 @@ ORDER BY last_synced_at NULLS FIRST, id
 LIMIT sqlc.arg('page_limit');
 
 -- name: RecordModelGatewayProviderSync :one
--- 记录一次同步尝试。models 为空（失败）时保留上一次成功读取的模型列表与时间。
 UPDATE model_gateway_providers
 SET last_synced_at = sqlc.arg('synced_at'),
     last_sync_result = sqlc.arg('result'),
@@ -285,11 +262,9 @@ ORDER BY created_at, id
 FOR UPDATE;
 
 -- name: ListModelCatalogBackendModels :many
--- 连接的目录中已有的后端模型（计算"上游有、目录没有"）。
 SELECT DISTINCT backend_model FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2;
 
 -- name: AutoDisableModelCatalogEntry :one
--- 上游已没有该模型时自动停用目录条目（只处理仍启用的条目）。
 UPDATE model_catalog_entries
 SET enabled = false, disabled_reason = 'upstream_missing', disabled_at = sqlc.arg('disabled_at'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = sqlc.arg('provider_id') AND id = sqlc.arg('id') AND enabled

@@ -101,15 +101,23 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 			return nil
 		}
 		if _, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: ownerID}); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errs.NotFound("project member")
-			}
-			return err
+			return notFoundOr(err, "project member")
 		}
 		m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: inst.TenantID, UserID: ownerID})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && m.Status != "active") || ids.IsServiceAccount(ownerID) {
 			return errs.NotFound("project member")
 		}
+		if err != nil {
+			return err
+		}
+		if err := q.LockTenantInstances(ctx, inst.TenantID); err != nil {
+			return err
+		}
+		project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
+		if err != nil {
+			return err
+		}
+		limits, err := loadLimits(ctx, q, project, ownerID)
 		if err != nil {
 			return err
 		}
@@ -130,9 +138,59 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 		if err := q.TransferInstanceSnapshots(ctx, sqlc.TransferInstanceSnapshotsParams{TenantID: inst.TenantID, InstanceID: inst.ID, OwnerID: ownerID}); err != nil {
 			return err
 		}
+		// 校验转移后新所有者的成员级实例数与存储配额（转移仅允许非运行态，不校验运行配额）。
+		u, err := instanceUsage(ctx, q, inst.TenantID, inst.ProjectID, ownerID)
+		if err != nil {
+			return err
+		}
+		if limits.member.Instances != nil && domain.InstanceState(inst.State).CountsAsInstance() && u.Member.Instances > *limits.member.Instances {
+			qe := &domain.QuotaExceededError{Scope: "member", Quota: "instances", Limit: *limits.member.Instances}
+			return errs.New(errs.CodeQuotaExceeded, qe.Error()).
+				WithDetails(map[string]any{"scope": qe.Scope, "quota": qe.Quota, "limit": qe.Limit})
+		}
+		if limits.member.StorageGiB != nil && domain.ImageStorageExceeded(u.Member.DiskBytes, 0, limits.member.StorageGiB) {
+			qe := &domain.QuotaExceededError{Scope: "member", Quota: "storage_gib", Limit: *limits.member.StorageGiB}
+			return errs.New(errs.CodeQuotaExceeded, qe.Error()).
+				WithDetails(map[string]any{"scope": qe.Scope, "quota": qe.Quota, "limit": qe.Limit})
+		}
+		// 同事务吊销该实例上所有待审批或生效中的受控访问与只读分享授权。
+		now := ts(s.clock.Now())
+		revokedGrants := 0
+		for _, status := range []string{domain.BreakGlassPending, domain.BreakGlassActive} {
+			for {
+				grants, err := q.ListBreakGlassGrants(ctx, sqlc.ListBreakGlassGrantsParams{
+					TenantID: inst.TenantID, All: true, InstanceID: text(inst.ID), Status: text(status), PageLimit: 100,
+				})
+				if err != nil {
+					return err
+				}
+				if len(grants) == 0 {
+					break
+				}
+				revokedInBatch := 0
+				for _, g := range grants {
+					if _, err := q.RevokeBreakGlassGrant(ctx, sqlc.RevokeBreakGlassGrantParams{
+						Now: now, RevokedBy: text(p.UserID), TenantID: inst.TenantID, ID: g.ID,
+					}); err != nil {
+						if errors.Is(err, pgx.ErrNoRows) {
+							continue
+						}
+						return err
+					}
+					revokedGrants++
+					revokedInBatch++
+				}
+				if len(grants) < 100 || revokedInBatch == 0 {
+					break
+				}
+			}
+		}
+		params := map[string]any{"from_owner_id": inst.OwnerID, "to_owner_id": ownerID}
+		if revokedGrants > 0 {
+			params["grants_revoked"] = revokedGrants
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "transferInstance", ResourceType: "instance", ResourceID: inst.ID,
-			Params: map[string]any{"from_owner_id": inst.OwnerID, "to_owner_id": ownerID},
+			Action: "transferInstance", ResourceType: "instance", ResourceID: inst.ID, Params: params,
 		})
 	})
 	if err != nil {

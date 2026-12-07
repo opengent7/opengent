@@ -17,7 +17,7 @@ func PolicyFromProto(r *tunnelv1.EgressRules) (Policy, error) {
 			if err != nil {
 				return out, fmt.Errorf("cidr %q: %w", c, err)
 			}
-			rule.CIDR = p
+			rule.CIDR = CanonicalPrefix(p)
 		}
 		for _, port := range pr.GetPorts() {
 			if port == 0 || port > 65535 {

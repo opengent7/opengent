@@ -1,5 +1,3 @@
--- Skill、MCP 与 Agent 插件（M1b S1，需求文档 §9.8）。版本列表不读取包内容（content）。
-
 -- name: CreateSkill :one
 INSERT INTO skills (id, tenant_id, scope, project_id, name, description, applicable_agents, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -40,7 +38,6 @@ SELECT id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit,
 FROM skill_versions WHERE tenant_id = $1 AND skill_id = $2 ORDER BY version DESC;
 
 -- name: SkillVersionNumbers :many
--- 各 Skill 当前版本的版本号。
 SELECT s.id, v.version FROM skills s JOIN skill_versions v ON v.tenant_id = s.tenant_id AND v.id = s.current_version_id WHERE s.tenant_id = $1;
 
 -- name: CreateMcpServer :one
@@ -121,15 +118,12 @@ UPDATE agent_plugin_versions SET approved_by = $3, approved_at = now(), updated_
 WHERE tenant_id = $1 AND id = $2;
 
 -- name: PluginVersionNumbers :many
--- 各插件已发布版本的版本号。
 SELECT p.id, v.version FROM agent_plugins p JOIN agent_plugin_versions v ON v.tenant_id = p.tenant_id AND v.id = p.current_version_id WHERE p.tenant_id = $1;
 
 -- name: ListCapabilityAssignments :many
--- 租户层（project_id 为空）与指定项目的下发方式。
 SELECT * FROM capability_assignments WHERE tenant_id = $1 AND (project_id = '' OR project_id = sqlc.arg('project_id'));
 
 -- name: ListCapabilityAssignmentsForProjects :many
--- 租户层与调用者所属多个项目的下发方式；服务层用一次查询计算无项目筛选的可见性。
 SELECT * FROM capability_assignments
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (project_id = '' OR project_id = ANY(sqlc.arg('project_ids')::text[]));
@@ -143,7 +137,6 @@ ON CONFLICT (tenant_id, project_id, capability_type, capability_id) DO UPDATE SE
 DELETE FROM capability_assignments WHERE tenant_id = $1 AND project_id = $2 AND capability_type = $3 AND capability_id = $4;
 
 -- name: DeleteCapabilityReferences :exec
--- 删除条目时一并删除其下发方式与实例开关。
 WITH a AS (
     DELETE FROM capability_assignments WHERE capability_assignments.tenant_id = $1 AND capability_assignments.capability_type = $2
         AND capability_assignments.capability_id = $3
@@ -163,22 +156,18 @@ ON CONFLICT (instance_id, capability_type, capability_id) DO UPDATE SET enabled 
 DELETE FROM instance_capabilities WHERE tenant_id = $1 AND instance_id = $2 AND capability_type = $3 AND capability_id = $4;
 
 -- name: CountCapabilitiesUsingSecret :one
--- 引用该密钥的 MCP Server 与 Agent 插件数（被引用的密钥不能撤销）。
 SELECT (SELECT count(*) FROM mcp_servers m WHERE m.tenant_id = $1 AND sqlc.arg('secret_id')::text = ANY (m.secret_ids))
      + (SELECT count(*) FROM agent_plugins p WHERE p.tenant_id = $1 AND sqlc.arg('secret_id')::text = ANY (p.secret_ids));
 
 -- name: ListSkillPackages :many
--- 一次读取实例启用的全部 Skill 版本包（下发时按版本 ID 取，避免逐条查询）。
 SELECT id, version, sha256, content FROM skill_versions
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: ListAgentPluginPackages :many
--- 一次读取实例启用的全部插件版本包。
 SELECT id, version, sha256, manifest, content FROM agent_plugin_versions
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: ListRunningInstancesForSync :many
--- 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例），覆盖节点型实例与无节点的沙箱实例（target_id 非空）。
 SELECT * FROM agent_instances
 WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
   AND (sqlc.narg('id')::text IS NULL OR id = sqlc.narg('id'));
@@ -194,7 +183,6 @@ WHERE state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
 ORDER BY tenant_id, id;
 
 -- name: MarkInstanceModelRestartRequired :one
--- 运行中实例的模型变更需要重启（第 219、220、239 项）：只在还没有标记时写入，返回是否新标记（warn 据此只发一次警告）。
 WITH marked AS (
     UPDATE agent_instances SET model_restart_required_at = now()
     WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state = 'running' AND model_restart_required_at IS NULL
@@ -203,18 +191,14 @@ WITH marked AS (
 SELECT count(*)::int AS marked FROM marked;
 
 -- name: RecordInstanceModelPlatformRestart :exec
--- 平台为模型变更重启实例（idle_restart）时记下时间，用于重启上限（第 327 项）。
 UPDATE agent_instances SET model_platform_restarted_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: ClearInstanceModelRestartRequired :exec
--- 启动类操作完成或 Runtime Agent 不再报告需要重启时清空标记。
 UPDATE agent_instances SET model_restart_required_at = NULL
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND model_restart_required_at IS NOT NULL;
 
 -- name: MarkInstanceCapabilityRestartRequired :one
--- 运行中实例的能力凭据变更需要重启（D-126，例如从直连 MCP 切换为 Gateway 代理以清理旧进程环境密钥）：
--- 只在还没有标记时写入，返回是否新标记（据此只发一次实例警告）。
 WITH marked AS (
     UPDATE agent_instances SET capability_restart_required_at = now()
     WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state = 'running' AND capability_restart_required_at IS NULL
@@ -223,17 +207,15 @@ WITH marked AS (
 SELECT count(*)::int AS marked FROM marked;
 
 -- name: ClearInstanceCapabilityRestartRequired :exec
--- 启动类操作完成或能力热同步不再报告需要重启时清空能力重启标记。
 UPDATE agent_instances SET capability_restart_required_at = NULL
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND capability_restart_required_at IS NOT NULL;
 
 -- name: RecordInstanceCapabilityPlatformRestart :exec
--- 平台为清理旧能力凭据自动重启空闲实例时记下时间，用于 24 小时重启频率上限（D-126）。
 UPDATE agent_instances SET capability_platform_restarted_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: ClearInstanceCapabilityPlatformRestarted :exec
--- 自动能力重启在停机前因活跃回合或排空未收敛而延期时清空未执行的重启计时，避免消耗 24 小时冷却额度（D-126）。
+-- 自动能力重启因活跃回合或排空未收敛而延期时清空未执行的重启计时，避免消耗 24 小时冷却额度。
 UPDATE agent_instances SET capability_platform_restarted_at = NULL
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
@@ -242,8 +224,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 SELECT set_config('app.allow_mcp_gateway_downgrade', 'on', true);
 
 -- name: SetInstanceDeliveredDirectMCPEnvKeys :exec
--- 实例启动配置完成后将本次进程下发的直连密钥请求头元数据键绑定到本次启动操作 ID；
--- 告警集合与同步版本按同一条件（revision > capability_sync_revision）单调前进，低版本绝不覆盖高版本已写入的告警集合（D-126）。
+-- 告警集合与同步版本按 revision > capability_sync_revision 单调前进，低版本不覆盖高版本已写入的告警集合。
 UPDATE agent_instances
 SET delivered_direct_mcp_run_op_id = sqlc.arg('run_op_id'),
     runtime_run_op_id = COALESCE(NULLIF(sqlc.arg('run_op_id')::text, ''), runtime_run_op_id),
@@ -267,7 +248,6 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
   AND capability_sync_revision < sqlc.arg('revision');
 
 -- name: InsertMcpProxyRequest :exec
--- 远程 MCP Gateway 代理请求元数据记录（D-126）：不含请求/响应正文、工具参数与凭据。
 INSERT INTO mcp_proxy_requests (
     id, tenant_id, project_id, user_id, instance_id, mcp_server_id, mcp_server_name,
     transport, method, status, error_class, status_code, latency_ms, bytes_in, bytes_out, occurred_at
@@ -280,7 +260,6 @@ INSERT INTO mcp_proxy_requests (
 );
 
 -- name: ListMcpProxyRequests :many
--- 按 (occurred_at, id) 倒序游标分页读取租户内的远程 MCP Gateway 代理元数据审计记录（D-126）。
 SELECT id, tenant_id, project_id, user_id, instance_id, mcp_server_id, mcp_server_name,
        transport, method, status, error_class, status_code, latency_ms, bytes_in, bytes_out, occurred_at
 FROM mcp_proxy_requests
@@ -320,7 +299,6 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND holder = sqlc.arg('holder')
 FOR UPDATE;
 
 -- name: GetCapabilityDrainHolderByRestartOp :one
--- 查询归指定自动能力重启操作所有的排空持有者，供 drainBeforeStop 停机前复核排空门闸与活跃回合（D-126）。
 SELECT holder, tenant_id, instance_id, run_op_id, restart_op_id, release_token, unacked_stop_attempt, release_requested_at, created_at
 FROM capability_drain_holders
 WHERE tenant_id = sqlc.arg('tenant_id')
@@ -367,7 +345,6 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND holder = sqlc.arg('holder');
 
 -- name: DeferCapabilityRestartDrainHolder :exec
--- 自动能力重启在停机前检测到活跃回合、租约失效或排空未收敛而延期时，解除 restart_op_id 绑定并标记持有者待释放（D-126）。
 UPDATE capability_drain_holders
 SET restart_op_id = '',
     release_token = '',
@@ -399,7 +376,6 @@ WHERE capability_drain_holders.tenant_id = EXCLUDED.tenant_id
   AND capability_drain_holders.restart_op_id = '';
 
 -- name: DeleteCapabilityDrainHolder :exec
--- 在实例退出原启动轮次、收到 409 stale 或确认重启已接管后清除预写的排空持有者记录（D-126）。
 DELETE FROM capability_drain_holders
 WHERE tenant_id = sqlc.arg('tenant_id') AND holder = sqlc.arg('holder');
 
@@ -412,7 +388,6 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND release_token = sqlc.arg('release_token');
 
 -- name: DeleteCapabilityDrainHoldersByRestartOp :exec
--- 在自动能力重启完成或确认停止后清理仍绑定到该操作的排空持有者记录，避免残留阻断迁移回滚（D-126）。
 DELETE FROM capability_drain_holders
 WHERE tenant_id = sqlc.arg('tenant_id') AND restart_op_id = sqlc.arg('restart_op_id');
 
@@ -429,7 +404,6 @@ WHERE tenant_id = sqlc.arg('tenant_id')
 RETURNING holder, run_op_id;
 
 -- name: ListPendingCapabilityDrainHolders :many
--- 列出实例待释放、疑似因进程异常滞留或对应重启操作已结束的条件排空持有者记录（不会干扰正在执行的其他并发条件排空或排队中的自动重启，D-126）。
 SELECT h.holder, h.tenant_id, h.instance_id, h.run_op_id, h.restart_op_id, h.release_token, h.unacked_stop_attempt, h.release_requested_at, h.created_at
 FROM capability_drain_holders h
 WHERE h.tenant_id = sqlc.arg('tenant_id')

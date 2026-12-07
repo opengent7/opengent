@@ -95,7 +95,6 @@ type GetBlockedRuntimeNoticeTimeParams struct {
 	RuntimeVersionID string
 }
 
-// 实例开始等待拉黑版本升级的时间（第一次被清扫任务发现）。
 func (q *Queries) GetBlockedRuntimeNoticeTime(ctx context.Context, arg GetBlockedRuntimeNoticeTimeParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, getBlockedRuntimeNoticeTime, arg.TenantID, arg.InstanceID, arg.RuntimeVersionID)
 	var created_at pgtype.Timestamptz
@@ -221,7 +220,6 @@ type ListBlockedRuntimeInstancesParams struct {
 	MaxRows  int32
 }
 
-// Platform sweeper discovery; subsequent locks and writes are tenant-scoped.
 // scope: platform Runtime 拉黑处理任务在平台作用域扫描受影响实例。
 func (q *Queries) ListBlockedRuntimeInstances(ctx context.Context, arg ListBlockedRuntimeInstancesParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listBlockedRuntimeInstances, arg.TenantID, arg.AfterID, arg.MaxRows)
@@ -326,7 +324,6 @@ type ListRuntimeRolloutCandidatesParams struct {
 	MaxRows          int32
 }
 
-// Platform sweeper / super-admin progress query; tenant-scoped callers can only see their tenant.
 // scope: platform Runtime 灰度发布任务在平台作用域扫描各租户候选实例。
 func (q *Queries) ListRuntimeRolloutCandidates(ctx context.Context, arg ListRuntimeRolloutCandidatesParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listRuntimeRolloutCandidates,
@@ -462,7 +459,6 @@ type ListRuntimeRolloutTenantsParams struct {
 	RolloutID string
 }
 
-// Platform-only discovery followed by tenant-scoped progress updates.
 // scope: platform Runtime 灰度发布任务跨租户发现受影响的租户集合。
 func (q *Queries) ListRuntimeRolloutTenants(ctx context.Context, arg ListRuntimeRolloutTenantsParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, listRuntimeRolloutTenants, arg.TenantID, arg.RolloutID)
@@ -639,7 +635,6 @@ type ResumeWaitingRuntimeRolloutInstanceParams struct {
 	InstanceID string
 }
 
-// 构建就绪后继续：waiting_image → pending。
 func (q *Queries) ResumeWaitingRuntimeRolloutInstance(ctx context.Context, arg ResumeWaitingRuntimeRolloutInstanceParams) (int64, error) {
 	result, err := q.db.Exec(ctx, resumeWaitingRuntimeRolloutInstance, arg.TenantID, arg.RolloutID, arg.InstanceID)
 	if err != nil {
@@ -689,7 +684,6 @@ type TrackWaitingRuntimeRolloutInstanceParams struct {
 	InstanceID string
 }
 
-// 自定义镜像在目标 Runtime 上还没有可用构建：记为 waiting_image（不设置待生效版本，不计入失败率）。
 func (q *Queries) TrackWaitingRuntimeRolloutInstance(ctx context.Context, arg TrackWaitingRuntimeRolloutInstanceParams) error {
 	_, err := q.db.Exec(ctx, trackWaitingRuntimeRolloutInstance, arg.TenantID, arg.RolloutID, arg.InstanceID)
 	return err

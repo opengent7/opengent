@@ -8,28 +8,12 @@ import (
 )
 
 func serviceAccountDTO(v service.SAView) gen.ServiceAccount {
-	scopes := make([]gen.ServiceAccountScopes, 0, len(v.Scopes))
-	for _, s := range v.Scopes {
-		scopes = append(scopes, gen.ServiceAccountScopes(s))
+	return gen.ServiceAccount{
+		Id: v.ID, Name: v.Name, Description: v.Description, Role: gen.ServiceAccountRole(v.Role),
+		ProjectIds: nonNil(v.ProjectIDs), Scopes: typed[gen.ServiceAccountScopes](v.Scopes),
+		Status: gen.ServiceAccountStatus(v.Status), KeyCount: int(v.KeyCount),
+		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, CreatedBy: optStr(v.CreatedBy), LastUsedAt: v.LastUsedAt,
 	}
-	projects := v.ProjectIDs
-	if projects == nil {
-		projects = []string{}
-	}
-	out := gen.ServiceAccount{
-		Id: v.ID, Name: v.Name, Description: v.Description, Role: gen.ServiceAccountRole(v.Role), ProjectIds: projects,
-		Scopes: scopes, Status: gen.ServiceAccountStatus(v.Status), KeyCount: int(v.KeyCount),
-		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, CreatedBy: optString(v.CreatedBy), LastUsedAt: v.LastUsedAt,
-	}
-	return out
-}
-
-func stringsOf[T ~string](in []T) []string {
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		out = append(out, string(s))
-	}
-	return out
 }
 
 func (a *API) ListServiceAccounts(ctx context.Context, _ gen.ListServiceAccountsRequestObject) (gen.ListServiceAccountsResponseObject, error) {
@@ -37,20 +21,15 @@ func (a *API) ListServiceAccounts(ctx context.Context, _ gen.ListServiceAccounts
 	if err != nil {
 		return nil, err
 	}
-	items := make([]gen.ServiceAccount, 0, len(rows))
-	for _, r := range rows {
-		items = append(items, serviceAccountDTO(r))
-	}
-	return gen.ListServiceAccounts200JSONResponse{Items: items}, nil
+	return gen.ListServiceAccounts200JSONResponse{Items: mapSlice(rows, serviceAccountDTO)}, nil
 }
 
 func (a *API) CreateServiceAccount(ctx context.Context, req gen.CreateServiceAccountRequestObject) (gen.CreateServiceAccountResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	role, scopes := string(req.Body.Role), stringsOf(req.Body.Scopes)
-	v, err := a.ServiceAccounts.Create(ctx, service.SAInput{
-		Name: &req.Body.Name, Description: req.Body.Description, Role: &role, ProjectIDs: req.Body.ProjectIds, Scopes: &scopes,
+	v, err := requireBody(req.Body, func(b *gen.CreateServiceAccountRequest) (service.SAView, error) {
+		return a.ServiceAccounts.Create(ctx, service.SAInput{
+			Name: &b.Name, Description: b.Description, Role: ptr(string(b.Role)),
+			ProjectIDs: b.ProjectIds, Scopes: ptr(strs(b.Scopes)),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -67,23 +46,12 @@ func (a *API) GetServiceAccount(ctx context.Context, req gen.GetServiceAccountRe
 }
 
 func (a *API) UpdateServiceAccount(ctx context.Context, req gen.UpdateServiceAccountRequestObject) (gen.UpdateServiceAccountResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	in := service.SAInput{Name: req.Body.Name, Description: req.Body.Description, ProjectIDs: req.Body.ProjectIds}
-	if req.Body.Role != nil {
-		r := string(*req.Body.Role)
-		in.Role = &r
-	}
-	if req.Body.Scopes != nil {
-		s := stringsOf(*req.Body.Scopes)
-		in.Scopes = &s
-	}
-	if req.Body.Status != nil {
-		s := string(*req.Body.Status)
-		in.Status = &s
-	}
-	v, err := a.ServiceAccounts.Update(ctx, req.ServiceAccount, in)
+	v, err := requireBody(req.Body, func(b *gen.UpdateServiceAccountRequest) (service.SAView, error) {
+		return a.ServiceAccounts.Update(ctx, req.ServiceAccount, service.SAInput{
+			Name: b.Name, Description: b.Description, ProjectIDs: b.ProjectIds,
+			Role: strPtr(b.Role), Scopes: strsPtr(b.Scopes), Status: strPtr(b.Status),
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -95,11 +63,7 @@ func (a *API) ListServiceAccountKeys(ctx context.Context, req gen.ListServiceAcc
 	if err != nil {
 		return nil, err
 	}
-	items := make([]gen.ApiToken, 0, len(keys))
-	for _, k := range keys {
-		items = append(items, apiTokenDTO(k))
-	}
-	return gen.ListServiceAccountKeys200JSONResponse{Items: items}, nil
+	return gen.ListServiceAccountKeys200JSONResponse{Items: mapSlice(keys, apiTokenDTO)}, nil
 }
 
 func (a *API) CreateServiceAccountKey(ctx context.Context, req gen.CreateServiceAccountKeyRequestObject) (gen.CreateServiceAccountKeyResponseObject, error) {

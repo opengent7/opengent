@@ -25,9 +25,5 @@ func newAPITokenView(t sqlc.ApiToken) APITokenView {
 }
 
 func newAPITokenViews(rows []sqlc.ApiToken) []APITokenView {
-	out := make([]APITokenView, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, newAPITokenView(r))
-	}
-	return out
+	return mapRows(rows, newAPITokenView)
 }

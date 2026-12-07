@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# CI：把 Go 测试（-tags=integration，包含全部单元测试）分到多台 runner：scripts/ci/go-test-shard.sh <分片数> <序号>
-# 最慢的 server/test 包拆到测试函数，与其余各包一起按估计耗时从大到小分给当前最轻的分片（最长处理时间优先）。
-# 耗时取自 scripts/ci/go-test-durations.txt（server/test 的测试）与下方的包权重；未知的测试与包按 1 秒计。
-# 结束时打印本分片全部测试的耗时，用来刷新耗时文件。macOS 上的 -p 1 限制（Makefile test-int）对 Linux 不适用。
+# CI Go 集成测试分片：scripts/ci/go-test-shard.sh <分片数> <序号>
+# 将 server/test 拆至测试函数并与其余包按估计耗时做 LPT 分配（Linux 无需 macOS 的 -p 1 限制）。
 set -euo pipefail
 total=$1 index=$2
 cd "$(dirname "$0")/../../server"

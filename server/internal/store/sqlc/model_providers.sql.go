@@ -17,7 +17,6 @@ SET last_test_ok = NULL, last_test_error_class = '', last_test_latency_ms = 0, l
 WHERE tenant_id = $1 AND last_tested_at IS NOT NULL
 `
 
-// 关闭 model_provider_auto_test 时清除本租户全部测试结果。
 func (q *Queries) ClearModelProviderTests(ctx context.Context, tenantID string) error {
 	_, err := q.db.Exec(ctx, clearModelProviderTests, tenantID)
 	return err
@@ -62,7 +61,7 @@ type CreateModelProviderParams struct {
 	CredentialMode    string
 }
 
-// 兼容期同时写 api_key_enc；上一版本仍从该列读取，后续版本再删除（G4）。
+// 兼容期双写 api_key_enc，保持与上一版本的回退兼容。
 func (q *Queries) CreateModelProvider(ctx context.Context, arg CreateModelProviderParams) (ModelProvider, error) {
 	row := q.db.QueryRow(ctx, createModelProvider,
 		arg.ID,
@@ -191,7 +190,6 @@ type GetModelProviderWithKeyRow struct {
 	KeyAllowedProjectIds []string
 }
 
-// 凭据代换端点（D-057）：按 ID 读取供应商与其引用的密钥。
 func (q *Queries) GetModelProviderWithKey(ctx context.Context, arg GetModelProviderWithKeyParams) (GetModelProviderWithKeyRow, error) {
 	row := q.db.QueryRow(ctx, getModelProviderWithKey, arg.TenantID, arg.ID)
 	var i GetModelProviderWithKeyRow
@@ -225,7 +223,6 @@ const listDirectModelProviderIDs = `-- name: ListDirectModelProviderIDs :many
 SELECT id FROM model_providers WHERE tenant_id = $1 AND credential_mode = 'direct' ORDER BY id
 `
 
-// 直接注入方式的供应商（租户关闭"允许直接注入"前检查）。
 func (q *Queries) ListDirectModelProviderIDs(ctx context.Context, tenantID string) ([]string, error) {
 	rows, err := q.db.Query(ctx, listDirectModelProviderIDs, tenantID)
 	if err != nil {
@@ -267,7 +264,6 @@ type ListDueModelProviderTestsRow struct {
 }
 
 // scope: platform 周期任务扫描开启自动连通性测试的到期模型供应商。
-// 周期任务（平台作用域）：开启了 model_provider_auto_test 的有效租户中，从未测试或上次测试早于 due_before 的供应商。
 func (q *Queries) ListDueModelProviderTests(ctx context.Context, arg ListDueModelProviderTestsParams) ([]ListDueModelProviderTestsRow, error) {
 	rows, err := q.db.Query(ctx, listDueModelProviderTests, arg.DueBefore, arg.PageLimit)
 	if err != nil {
@@ -304,8 +300,6 @@ type ListInstanceModelRoutesRow struct {
 	MembersSnapshot   []byte
 }
 
-// 实例启动配置中的模型网关条目（M6 L）：租户已发布路由组的当前发布版本（只读不可变快照），按模型名排序。项目范围与成员的
-// 可用性由调用方按 ListModelRouteProviders 等查询的当前状态过滤，与 Gateway 解析路由时一致。
 func (q *Queries) ListInstanceModelRoutes(ctx context.Context, tenantID string) ([]ListInstanceModelRoutesRow, error) {
 	rows, err := q.db.Query(ctx, listInstanceModelRoutes, tenantID)
 	if err != nil {
@@ -337,7 +331,6 @@ SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, 
 `
 
 // scope: platform 控制面启动时把旧供应商的 Key 迁移为密钥。
-// 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
 func (q *Queries) ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvider, error) {
 	rows, err := q.db.Query(ctx, listLegacyModelProviderKeys)
 	if err != nil {
@@ -379,11 +372,9 @@ func (q *Queries) ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvi
 }
 
 const listModelProviders = `-- name: ListModelProviders :many
-
 SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids, credential_mode, last_test_ok, last_test_error_class, last_test_latency_ms, last_test_automatic, last_tested_at FROM model_providers WHERE tenant_id = $1 ORDER BY type
 `
 
-// 模型供应商（M1a 任务 B6）。
 func (q *Queries) ListModelProviders(ctx context.Context, tenantID string) ([]ModelProvider, error) {
 	rows, err := q.db.Query(ctx, listModelProviders, tenantID)
 	if err != nil {
@@ -454,7 +445,6 @@ type ListModelProvidersMissingLegacyKeysRow struct {
 }
 
 // scope: platform 控制面启动时修复兼容密文为空的模型供应商记录。
-// 已被旧 G4 代码清空兼容密文的供应商（平台作用域，启动时修复，保证上一版本可回退）。
 func (q *Queries) ListModelProvidersMissingLegacyKeys(ctx context.Context) ([]ListModelProvidersMissingLegacyKeysRow, error) {
 	rows, err := q.db.Query(ctx, listModelProvidersMissingLegacyKeys)
 	if err != nil {
@@ -576,7 +566,6 @@ type ListModelProvidersWithKeysRow struct {
 	KeyAllowedProjectIds []string
 }
 
-// 供应商与其引用的密钥（实例下发配置时解密使用）；p.api_key_enc 只供无 secret_id 的旧记录回退。
 func (q *Queries) ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error) {
 	rows, err := q.db.Query(ctx, listModelProvidersWithKeys, tenantID)
 	if err != nil {
@@ -636,7 +625,6 @@ type RecordModelProviderTestParams struct {
 	ID         string
 }
 
-// 保存最近一次连通性测试的结果（第 233 项，只在租户开启 model_provider_auto_test 时调用）。
 func (q *Queries) RecordModelProviderTest(ctx context.Context, arg RecordModelProviderTestParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordModelProviderTest,
 		arg.Ok,
@@ -701,7 +689,6 @@ SET name = coalesce($1, name),
     api_key_enc = coalesce($6, api_key_enc),
     api_key_last4 = coalesce($7, api_key_last4),
     credential_mode = coalesce($8, credential_mode),
-    -- 修改后最近一次测试结果不再代表当前配置（第 233 项）。
     last_test_ok = NULL, last_test_error_class = '', last_test_latency_ms = 0, last_test_automatic = false, last_tested_at = NULL,
     updated_at = now()
 WHERE tenant_id = $9 AND id = $10

@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 import type { components } from "@opengent/sdk";
 
+import { mountRoutes, singletonProp } from "./mockRoute";
+
 type Settings = components["schemas"]["SandboxInstanceSettings"];
 type Reapply = components["schemas"]["EgressReapply"];
 
@@ -20,26 +22,18 @@ export async function mockSandboxSwitches(page: Page): Promise<SandboxSwitchesMo
     reapply: { driver: "e2b", supported: true, items: [] },
     writes: [],
   };
-  await page.route("**/api/v1/**", async (route) => {
-    const req = route.request();
-    const path = new URL(req.url()).pathname.replace(/^\/api\/v1/, "");
-    const key = `${req.method()} ${path}`;
-    const tenant = req.headers()["x-opengent-tenant"];
-    const json = (status: number, payload: unknown) =>
-      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(payload) });
-    if (key === "GET /platform/sandbox-instance-settings") return json(200, state.settings);
-    if (key === "PATCH /platform/sandbox-instance-settings") {
-      const b = (req.postDataJSON() ?? {}) as Partial<Settings>;
-      state.writes.push({ key, body: b });
-      state.settings = { ...state.settings, ...b };
-      return json(200, state.settings);
-    }
-    const reapply = /^POST \/targets\/([^/:]+):reapply-egress$/.exec(key);
-    if (reapply) {
-      state.writes.push({ key, body: undefined, tenant });
-      return json(200, { target_id: reapply[1], ...state.reapply });
-    }
-    return route.fallback();
-  });
+  await mountRoutes(
+    page,
+    [
+      {
+        ...singletonProp("/platform/sandbox-instance-settings", "PATCH", state, "settings"),
+        "POST /targets/{id}:reapply-egress": (c) => {
+          c.record(undefined, true);
+          return c.ok({ target_id: c.params[0], ...state.reapply });
+        },
+      },
+    ],
+    { writes: state.writes, fallback: true },
+  );
   return state;
 }

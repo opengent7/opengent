@@ -1,9 +1,7 @@
 {{- if .Values.builds.enabled }}
-# 自定义镜像构建机（CI7a，docs/runtime/ops-image-build.md）：构建 Pod 所在的命名空间与 Operator 在其中的权限。rootless
-# BuildKit 需要放宽 seccomp / AppArmor，不满足 Pod Security baseline，因此命名空间为 privileged；能在其中创建 Pod 的只有
-# Operator（下面的 Role），Pod 的其他加固（不挂载 ServiceAccount 令牌与主机路径、资源与时长上限、gVisor / Kata）由
-# Operator 渲染保证。构建 CRD（crds/opengent.io_imagebuilds.yaml）只在首次 helm install 时安装，升级已有集群时需要先
-# kubectl apply -f crds/。
+# 构建命名空间与 Operator 权限（详见 docs/runtime/ops-image-build.md）：rootless BuildKit 需放宽 seccomp/AppArmor，
+# 因此命名空间为 privileged；仅 Operator 拥有创建 Pod 权限，其余加固由 Operator 渲染保证。
+# 升级已有集群时需手动 kubectl apply -f crds/ 更新构建 CRD。
 apiVersion: v1
 kind: Namespace
 metadata:

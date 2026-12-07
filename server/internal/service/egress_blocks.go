@@ -18,30 +18,23 @@ type EgressBlockFilter struct {
 	Since, Until time.Time
 }
 
-type EgressBlockPage struct {
-	Items         []EgressBlockView
-	NextPageToken string
-}
+type EgressBlockPage = Page[EgressBlockView]
 
 func (s *EgressService) ListBlocks(ctx context.Context, f EgressBlockFilter, pageSize int, pageToken string) (*EgressBlockPage, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return nil, err
-	}
-	before, size, err := auditCursor(pageToken, pageSize)
+	beforeAt, beforeID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
 	var rows []sqlc.EgressBlock
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		arg := sqlc.ListEgressBlocksParams{
 			TenantID: sc.TenantID, InstanceID: optText(f.InstanceID), Host: optText(f.Host),
 			Since: optTime(f.Since), Until: optTime(f.Until), VisibleProjects: []string{},
-			BeforeSeenAt: before.at, BeforeID: before.id,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			BeforeSeenAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		}
 		if authz.CanTenant(p, authz.InstanceListAll) != nil {
 			arg.VisibleOwner = text(p.UserID)
@@ -61,14 +54,8 @@ func (s *EgressService) ListBlocks(ctx context.Context, f EgressBlockFilter, pag
 	if err != nil {
 		return nil, fmt.Errorf("list egress blocks: %w", err)
 	}
-	page := &EgressBlockPage{}
-	if len(rows) > size {
-		rows = rows[:size]
-		last := rows[size-1]
-		page.NextPageToken = nextToken(last.LastSeenAt, last.ID)
-	}
-	page.Items = newEgressBlockViews(rows)
-	return page, nil
+	rows, next := paginate(rows, size, func(r sqlc.EgressBlock) (time.Time, string) { return r.LastSeenAt.Time, r.ID })
+	return &EgressBlockPage{Items: newEgressBlockViews(rows), NextPageToken: next}, nil
 }
 
 func PruneEgressBlocks(ctx context.Context, s Store, now time.Time) (int64, error) {

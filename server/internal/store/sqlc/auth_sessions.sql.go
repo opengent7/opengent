@@ -73,7 +73,6 @@ type GetActiveSessionUserParams struct {
 	Now      pgtype.Timestamptz
 }
 
-// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 func (q *Queries) GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, getActiveSessionUser, arg.FamilyID, arg.UserID, arg.Now)
 	var i User
@@ -150,7 +149,6 @@ type ListActiveAuthSessionsRow struct {
 	LoggedInAt pgtype.Timestamptz
 }
 
-// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
 func (q *Queries) ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error) {
 	rows, err := q.db.Query(ctx, listActiveAuthSessions, arg.UserID, arg.Now)
 	if err != nil {

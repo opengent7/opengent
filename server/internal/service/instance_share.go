@@ -36,11 +36,8 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 	now := s.clock.Now()
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("instance")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "instance")
 		}
 		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 			return err
@@ -61,11 +58,8 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 			IncludeFilesystem: req.IncludeFilesystem, ApprovalMode: domain.BreakGlassNotify, Status: status,
 			ActivatedAt: timePtrTS(activated), ExpiresAt: timePtrTS(expires), Kind: domain.GrantKindShare,
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "the member already has an active grant on this instance")
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "the member already has an active grant on this instance")
 		}
 		if notice, err = s.notifyUser(ctx, q, out, inst, req.GranteeID, "share_granted", now); err != nil {
 			return err

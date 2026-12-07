@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/service"
 )
 
 func (a *API) ListMyNotifications(ctx context.Context, req gen.ListMyNotificationsRequestObject) (gen.ListMyNotificationsResponseObject, error) {
@@ -11,21 +12,20 @@ func (a *API) ListMyNotifications(ctx context.Context, req gen.ListMyNotificatio
 	if err != nil {
 		return nil, err
 	}
-	page, err := a.Notifications.List(ctx, id, deref(req.Params.UnreadOnly), deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.Notifications.List(ctx, id, deref(req.Params.UnreadOnly), size, token)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListMyNotifications200JSONResponse{Items: make([]gen.Notification, 0, len(page.Items)), UnreadCount: page.UnreadCount}
-	for _, n := range page.Items {
-		resp.Items = append(resp.Items, gen.Notification{
-			Id: n.ID, TenantId: optString(n.TenantID), Type: n.Type, Title: n.Title, Body: n.Body,
-			Data: n.Data, ReadAt: n.ReadAt, CreatedAt: n.CreatedAt,
-		})
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListMyNotifications200JSONResponse{
+		Items: mapSlice(page.Items, func(n service.NotificationView) gen.Notification {
+			return gen.Notification{
+				Id: n.ID, TenantId: optStr(n.TenantID), Type: n.Type, Title: n.Title, Body: n.Body,
+				Data: n.Data, ReadAt: n.ReadAt, CreatedAt: n.CreatedAt,
+			}
+		}),
+		UnreadCount: page.UnreadCount, NextPageToken: optStr(page.NextPageToken),
+	}, nil
 }
 
 func (a *API) MarkNotificationRead(ctx context.Context, req gen.MarkNotificationReadRequestObject) (gen.MarkNotificationReadResponseObject, error) {

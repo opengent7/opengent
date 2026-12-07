@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# CI：下载 make gen 用到的生成工具的预编译二进制（Linux amd64），版本取自 server/go.mod，与本地 go tool 一致；
-# 不在 CI 中现场编译（冷缓存时 go tool 编译 sqlc / buf / controller-gen 约 3 分钟）。
-# 校验 GitHub 为每个发布附件记录的 SHA-256。需要 gh（GH_TOKEN）；安装到 $1（默认 ~/.local/bin）。
-# 没有预编译二进制的 oapi-codegen 与 protoc-gen-go* 仍由 go tool 运行（依赖 Go 构建缓存）。
+# CI：下载 server/go.mod 固定版本的预编译生成工具（Linux amd64，校验 SHA-256），避免冷缓存编译耗约 3 分钟。
+# 安装到 $1（默认 ~/.local/bin），依赖 gh（GH_TOKEN）；无预编译包的工具仍走 go tool。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 bin=${1:-$HOME/.local/bin}

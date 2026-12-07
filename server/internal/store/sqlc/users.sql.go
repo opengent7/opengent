@@ -158,7 +158,6 @@ type RecordLoginFailureParams struct {
 	ID          string
 }
 
-// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
 func (q *Queries) RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, recordLoginFailure, arg.Threshold, arg.LockedUntil, arg.ID)
 	var locked_until pgtype.Timestamptz
@@ -223,7 +222,6 @@ type UpdateUserProfileParams struct {
 	ID             string
 }
 
-// 修改姓名、语言、时区与偏好。set_* 为 false 的字段保持不变；locale / timezone 为 NULL 表示清除。
 func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error) {
 	row := q.db.QueryRow(ctx, updateUserProfile,
 		arg.SetName,

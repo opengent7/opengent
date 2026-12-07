@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 拉取主仓库记录的 t3code 子模块提交对应的制品镜像，校验不可变镜像 ID、来源标签与三份归档完整性后原子交换 runtime/.build/t3-archive（M3 R-B）。
-# 只读取 gitlink（git ls-tree），不需要检出私有子模块；T3_REV 可指定其他提交（前 10 位）；CI 中先 docker login registry.cn-hangzhou.aliyuncs.com。
+# 按主仓库记录的 t3code gitlink 拉取制品镜像（无需检出子模块），校验后原子更新 runtime/.build/t3-archive。
+# 可用 T3_REV 指定 10 位提交前缀；CI 需先登录目标镜像仓库。
 set -euo pipefail
 script_path="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."
@@ -13,7 +13,7 @@ rev=${T3_REV:-$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')}
 [ -n "$rev" ] || { echo "t3code is not a submodule at HEAD" >&2; exit 1; }
 docker pull -q "$repo:$rev" >/dev/null
 
-# 一次读取不可变镜像 ID 与提交标签，后续按同一镜像 ID 创建容器，消除可变标签在校验与复制之间漂移的竞态。
+# 一次读取不可变镜像 ID 与提交标签，按 ID 创建容器消除可变标签竞态。
 meta=$(docker image inspect -f '{{.Id}}|{{if .Config.Labels}}{{index .Config.Labels "org.opengent.t3code.commit"}}{{end}}' "$repo:$rev")
 image_id=${meta%%|*}
 commit_label=${meta#*|}
@@ -53,8 +53,7 @@ ver=${ver%-linux-x64.tar.gz}
   exit 1
 }
 
-# 归档版本带 -og-<rev> 或 .og-<rev> 时，无论镜像是否带提交标签，末尾修订号都必须精确等于 $rev；
-# 精确发布标签产生的纯版本号（不含 og- 后缀）则必须由镜像的 org.opengent.t3code.commit 标签证明属于 $rev。
+# 带 og-<rev> 后缀时末尾修订号须匹配；纯发布版本须由镜像 commit 标签证明。
 commit_proven=0
 [ -n "$commit_label" ] && commit_proven=1
 if ! verify_t3_archive_version "$ver" "$rev" "$commit_proven"; then

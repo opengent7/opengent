@@ -15,7 +15,6 @@ const agentArtifactObjectReferenced = `-- name: AgentArtifactObjectReferenced :o
 SELECT EXISTS (SELECT 1 FROM agent_artifacts a WHERE a.sha256 = $1::text)
 `
 
-// 摘要是否仍被任何制品记录引用（任何状态）。
 func (q *Queries) AgentArtifactObjectReferenced(ctx context.Context, digest string) (bool, error) {
 	row := q.db.QueryRow(ctx, agentArtifactObjectReferenced, digest)
 	var exists bool
@@ -40,7 +39,6 @@ type ClaimAgentArtifactParams struct {
 	Now   pgtype.Timestamptz
 }
 
-// 领取一个等待拉取（或租约已过期）的制品，加租约并计数。
 func (q *Queries) ClaimAgentArtifact(ctx context.Context, arg ClaimAgentArtifactParams) (AgentArtifact, error) {
 	row := q.db.QueryRow(ctx, claimAgentArtifact, arg.Lease, arg.Now)
 	var i AgentArtifact
@@ -68,7 +66,6 @@ const clearAgentArtifactObjectMark = `-- name: ClearAgentArtifactObjectMark :exe
 UPDATE agent_artifact_holds SET gc_marked_at = NULL, updated_at = now() WHERE sha256 = $1 AND gc_marked_at IS NOT NULL
 `
 
-// 对象重新被引用：清除回收标记。
 func (q *Queries) ClearAgentArtifactObjectMark(ctx context.Context, sha256 string) error {
 	_, err := q.db.Exec(ctx, clearAgentArtifactObjectMark, sha256)
 	return err
@@ -133,7 +130,6 @@ const deleteExpiredAgentArtifactHolds = `-- name: DeleteExpiredAgentArtifactHold
 DELETE FROM agent_artifact_holds WHERE held_until <= $1::timestamptz AND gc_marked_at IS NULL
 `
 
-// 删除已过保留期、也没有回收标记的登记（对象已被引用或已不存在）。
 func (q *Queries) DeleteExpiredAgentArtifactHolds(ctx context.Context, now pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredAgentArtifactHolds, now)
 	if err != nil {
@@ -160,7 +156,6 @@ type FailAgentArtifactParams struct {
 	Attempts int32
 }
 
-// 拉取失败：次数用完时置为 failed，否则回到 pending，lease_until 记为最早的重试时间。
 func (q *Queries) FailAgentArtifact(ctx context.Context, arg FailAgentArtifactParams) (AgentArtifact, error) {
 	row := q.db.QueryRow(ctx, failAgentArtifact,
 		arg.Final,
@@ -169,33 +164,6 @@ func (q *Queries) FailAgentArtifact(ctx context.Context, arg FailAgentArtifactPa
 		arg.ID,
 		arg.Attempts,
 	)
-	var i AgentArtifact
-	err := row.Scan(
-		&i.ID,
-		&i.AgentVersionID,
-		&i.Platform,
-		&i.Status,
-		&i.Source,
-		&i.Sha256,
-		&i.SizeBytes,
-		&i.Entry,
-		&i.Error,
-		&i.Attempts,
-		&i.LeaseUntil,
-		&i.RequestedBy,
-		&i.ReadyAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getAgentArtifactByID = `-- name: GetAgentArtifactByID :one
-SELECT id, agent_version_id, platform, status, source, sha256, size_bytes, entry, error, attempts, lease_until, requested_by, ready_at, created_at, updated_at FROM agent_artifacts WHERE id = $1
-`
-
-func (q *Queries) GetAgentArtifactByID(ctx context.Context, id string) (AgentArtifact, error) {
-	row := q.db.QueryRow(ctx, getAgentArtifactByID, id)
 	var i AgentArtifact
 	err := row.Scan(
 		&i.ID,
@@ -238,7 +206,6 @@ const getAgentPackageSettings = `-- name: GetAgentPackageSettings :one
 SELECT agent_packages FROM platform_settings WHERE id = 'default'
 `
 
-// Agent 制品的平台设置（platform_settings 不启用 RLS，任何作用域都能读取）。
 func (q *Queries) GetAgentPackageSettings(ctx context.Context) ([]byte, error) {
 	row := q.db.QueryRow(ctx, getAgentPackageSettings)
 	var agent_packages []byte
@@ -274,7 +241,6 @@ const getRuntimeVersionByID = `-- name: GetRuntimeVersionByID :one
 SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features FROM runtime_versions WHERE id = $1
 `
 
-// 实例启动时读取 Runtime 版本（不加锁）。
 func (q *Queries) GetRuntimeVersionByID(ctx context.Context, id string) (RuntimeVersion, error) {
 	row := q.db.QueryRow(ctx, getRuntimeVersionByID, id)
 	var i RuntimeVersion
@@ -307,7 +273,7 @@ type HoldAgentArtifactObjectParams struct {
 	HeldUntil pgtype.Timestamptz
 }
 
-// 写入对象存储前登记摘要（第 251 项）：保留期内回收跳过；同时清除回收标记。调用方在同一事务中先取该摘要的咨询锁。
+// 写入对象存储前登记摘要：保留期内回收跳过；调用方须在同一事务先取咨询锁。
 func (q *Queries) HoldAgentArtifactObject(ctx context.Context, arg HoldAgentArtifactObjectParams) error {
 	_, err := q.db.Exec(ctx, holdAgentArtifactObject, arg.Sha256, arg.HeldUntil)
 	return err
@@ -354,12 +320,10 @@ func (q *Queries) ListAgentArtifacts(ctx context.Context, agentVersionID string)
 }
 
 const listAgentArtifactsByAgent = `-- name: ListAgentArtifactsByAgent :many
-
 SELECT a.id, a.agent_version_id, a.platform, a.status, a.source, a.sha256, a.size_bytes, a.entry, a.error, a.attempts, a.lease_until, a.requested_by, a.ready_at, a.created_at, a.updated_at FROM agent_artifacts a JOIN agent_versions v ON v.id = a.agent_version_id
 WHERE v.agent_id = $1 ORDER BY a.agent_version_id, a.platform
 `
 
-// Agent 制品（PRD §9.3，plan-execution-runtime.md 6.1）。平台级资源，没有租户列与 RLS。
 func (q *Queries) ListAgentArtifactsByAgent(ctx context.Context, agentID string) ([]AgentArtifact, error) {
 	rows, err := q.db.Query(ctx, listAgentArtifactsByAgent, agentID)
 	if err != nil {
@@ -401,7 +365,6 @@ SELECT id, agent_version_id, platform, status, source, sha256, size_bytes, entry
 ORDER BY agent_version_id, platform
 `
 
-// 版本已就绪的制品（实例启动时解析下发）。
 func (q *Queries) ListReadyAgentArtifacts(ctx context.Context, versionIds []string) ([]AgentArtifact, error) {
 	rows, err := q.db.Query(ctx, listReadyAgentArtifacts, versionIds)
 	if err != nil {
@@ -472,7 +435,6 @@ type MarkAgentArtifactObjectUnreferencedParams struct {
 	Now    pgtype.Timestamptz
 }
 
-// 回收任务第一次发现对象不再被引用：记下时间（已有标记时保持）。
 func (q *Queries) MarkAgentArtifactObjectUnreferenced(ctx context.Context, arg MarkAgentArtifactObjectUnreferencedParams) error {
 	_, err := q.db.Exec(ctx, markAgentArtifactObjectUnreferenced, arg.Sha256, arg.Now)
 	return err
@@ -496,7 +458,6 @@ type RequestAgentArtifactFetchParams struct {
 	Force          bool
 }
 
-// 把平台置为等待拉取（force 为 false 时已就绪或正在拉取的平台不变）。
 func (q *Queries) RequestAgentArtifactFetch(ctx context.Context, arg RequestAgentArtifactFetchParams) (AgentArtifact, error) {
 	row := q.db.QueryRow(ctx, requestAgentArtifactFetch,
 		arg.ID,

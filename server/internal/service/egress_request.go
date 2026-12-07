@@ -19,7 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -210,15 +209,10 @@ func (s *EgressService) ListRequests(ctx context.Context, in EgressRequestListIn
 	if err != nil {
 		return nil, err
 	}
-	cur, err := pagination.Decode(in.PageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	beforeAt, beforeID, err := cursorArgs(cur)
+	beforeAt, beforeID, size, err := pageArgs(in.PageToken, in.PageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(in.PageSize)
 	projectID := in.ProjectID
 	var out []sqlc.EgressRuleRequest
 	page := &EgressRequestPage{}
@@ -232,19 +226,12 @@ func (s *EgressService) ListRequests(ctx context.Context, in EgressRequestListIn
 		}
 		out, err = q.ListEgressRequests(ctx, sqlc.ListEgressRequestsParams{
 			TenantID: sc.TenantID, ProjectID: optText(projectID), Status: optText(in.Status),
-			BeforeCreatedAt: beforeAt, BeforeID: beforeID,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(out) > size {
-			out = out[:size]
-			last := out[size-1]
-			page.NextPageToken = pagination.Encode(pagination.Cursor{
-				CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
-			})
-		}
+		out, page.NextPageToken = paginate(out, size, func(r sqlc.EgressRuleRequest) (time.Time, string) { return r.CreatedAt.Time, r.ID })
 		if in.IncludeTotal {
 			total, err := q.CountEgressRequests(ctx, sqlc.CountEgressRequestsParams{
 				TenantID: sc.TenantID, ProjectID: optText(projectID), Status: optText(in.Status),
@@ -307,24 +294,18 @@ func (s *EgressService) Reject(ctx context.Context, requestID, reason string) (E
 }
 
 func (s *EgressService) decide(ctx context.Context, requestID, status, reason string, d *EgressDecision) (EgressRuleRequestView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.EgressManage)
 	if err != nil {
-		return EgressRuleRequestView{}, err
-	}
-	if err := authz.CanTenant(p, authz.EgressManage); err != nil {
 		return EgressRuleRequestView{}, err
 	}
 	var (
 		out   sqlc.EgressRuleRequest
 		mails []pendingMail
 	)
-	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		r, err := q.LockEgressRequest(ctx, sqlc.LockEgressRequestParams{TenantID: sc.TenantID, ID: requestID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("egress_rule_request")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "egress_rule_request")
 		}
 		if r.Status != "pending" {
 			return errs.New(errs.CodeInvalidState, "the request has already been decided").WithDetails(map[string]any{"status": r.Status})

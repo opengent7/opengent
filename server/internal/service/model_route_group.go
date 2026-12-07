@@ -96,15 +96,8 @@ func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Que
 
 // 仅 fn 返回 needsSync=true 时推送实例同步，避免纯策略/权重调整抖动全部沙箱。
 func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) (bool, error)) error {
-	sc, p, err := scopeAndPrincipal(ctx)
-	if err != nil {
-		return fmt.Errorf("model route group: %w", err)
-	}
-	if err := authz.CanTenant(p, authz.RouteGroupManage); err != nil {
-		return fmt.Errorf("model route group: %w", err)
-	}
-	if err := s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		needsSync, err := fn(q, sc.TenantID, p.UserID)
+	if err := withTenantTx(ctx, s.store, authz.RouteGroupManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		needsSync, err := fn(q, sc.TenantID, sc.UserID)
 		if err != nil {
 			return err
 		}
@@ -414,26 +407,21 @@ func (s *ModelRouteGroupService) List(ctx context.Context, pageSize int, pageTok
 	if err != nil {
 		return nil, err
 	}
-	out := &Page[*RouteGroup]{}
+	var out Page[*RouteGroup]
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		rows, err := q.ListModelRouteGroups(ctx, sqlc.ListModelRouteGroupsParams{
-			TenantID: tenantID, AfterCreatedAt: at, AfterID: after, PageLimit: int32(size + 1), //nolint:gosec // bounded
+			TenantID: tenantID, AfterCreatedAt: at, AfterID: after, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ModelRouteGroup) (time.Time, string) { return r.CreatedAt.Time, r.ID })
-		out.Items = make([]*RouteGroup, 0, len(rows))
-		for _, r := range rows {
-			v, err := routeGroupView(ctx, q, r)
-			if err != nil {
-				return err
-			}
-			out.Items = append(out.Items, v)
-		}
-		return nil
+		out, err = buildPageErr(rows, size,
+			func(r sqlc.ModelRouteGroup) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			func(r sqlc.ModelRouteGroup) (*RouteGroup, error) { return routeGroupView(ctx, q, r) },
+		)
+		return err
 	})
-	return out, err
+	return &out, err
 }
 
 func (s *ModelRouteGroupService) Get(ctx context.Context, id string) (*RouteGroup, error) {
@@ -1007,7 +995,7 @@ func (s *ModelRouteGroupService) ListRevisions(ctx context.Context, id string, p
 			return err
 		}
 		rows, err := q.ListModelRouteRevisions(ctx, sqlc.ListModelRouteRevisionsParams{
-			TenantID: tenantID, RouteGroupID: id, BeforeRevisionNo: before, PageLimit: int32(size + 1), //nolint:gosec // bounded
+			TenantID: tenantID, RouteGroupID: id, BeforeRevisionNo: before, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
@@ -1017,13 +1005,8 @@ func (s *ModelRouteGroupService) ListRevisions(ctx context.Context, id string, p
 			last := rows[size-1]
 			out.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: strconv.Itoa(int(last.RevisionNo)), ID: last.ID})
 		}
-		out.Items = make([]*RouteRevision, 0, len(rows))
-		for _, r := range rows {
-			v, err := revisionView(r)
-			if err != nil {
-				return err
-			}
-			out.Items = append(out.Items, v)
+		if out.Items, err = mapRowsErr(rows, revisionView); err != nil {
+			return err
 		}
 		return withActiveContinuations(ctx, q, tenantID, id, s.clock.Now(), out.Items)
 	})
@@ -1034,11 +1017,8 @@ func (s *ModelRouteGroupService) GetRevision(ctx context.Context, id, revisionID
 	var out *RouteRevision
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		r, err := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{TenantID: tenantID, RouteGroupID: id, ID: revisionID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model route revision")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "model route revision")
 		}
 		if out, err = revisionView(r); err != nil {
 			return err

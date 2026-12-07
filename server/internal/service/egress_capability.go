@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -22,14 +21,11 @@ type CapabilityEgress struct {
 }
 
 func (s *EgressService) effectiveRules(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) ([]domain.EgressRule, error) {
-	rows, err := q.ListEgressRules(ctx, sqlc.ListEgressRulesParams{TenantID: tenantID, ProjectID: pgText(projectID)})
+	rows, err := q.ListEgressRules(ctx, sqlc.ListEgressRulesParams{TenantID: tenantID, ProjectID: optText(projectID)})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]domain.EgressRule, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, ruleFromRow(r))
-	}
+	out := mapRows(rows, ruleFromRow)
 	presets, err := s.presetDomains(ctx, q, tenantID)
 	if err != nil {
 		return nil, err
@@ -41,8 +37,6 @@ func (s *EgressService) effectiveRules(ctx context.Context, q *sqlc.Queries, ten
 	}
 	return out, nil
 }
-
-func pgText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
 
 func (s *EgressService) targetStatuses(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, targets []domain.EgressTarget) ([]CapabilityEgress, error) {
 	rules, err := s.effectiveRules(ctx, q, tenantID, projectID)

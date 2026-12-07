@@ -155,6 +155,7 @@ var sessionOnlyOps = map[string]bool{
 	"openInstanceIde":           true,
 	"createGatewayTicket":       true,
 	"openInstancePreview":       true,
+	"createInstanceShare":       true,
 }
 
 var highRiskOps = map[string]bool{

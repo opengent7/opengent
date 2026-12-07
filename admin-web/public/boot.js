@@ -1,5 +1,5 @@
-// 首屏前设置明暗与色彩主题、语言，避免闪烁（AGENTS.md §4.4）。与 src/theme/theme.ts 的 THEME_STORAGE_KEY、
-// src/i18n/index.ts 的 LOCALE_STORAGE_KEY 及取值保持一致。平台 CSP 不允许内联脚本，所以放在独立文件中同步加载。
+// 首屏前同步设置主题与语言以防闪烁（与 src/theme/theme.ts、src/i18n/index.ts 的键与取值一致）。
+// 平台 CSP 禁止内联脚本，因此以独立脚本加载。
 (() => {
   // Zod 4 在构造 object schema 时就探测 Function 构造器（受 CSP 限制，会产生违规报告）。模块顶层创建 schema 的
   // 分包可能先于 src/lib/zodCsp.ts 执行，所以在任何模块加载前写入 Zod 读取的全局配置。

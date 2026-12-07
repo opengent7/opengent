@@ -8,7 +8,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -27,15 +26,9 @@ func mcpViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, 
 	if err != nil {
 		return nil, err
 	}
-	out := make([]McpView, 0, len(rows))
-	for _, r := range rows {
-		v, err := newMcpView(r, ownMode(mcpEntry(r), projectID, modes[capKey(domain.CapabilityMCP, r.ID)]))
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, nil
+	return mapRowsErr(rows, func(r sqlc.McpServer) (McpView, error) {
+		return newMcpView(r, ownMode(mcpEntry(r), projectID, modes[capKey(domain.CapabilityMCP, r.ID)]))
+	})
 }
 
 func mcpFieldErr(err error) error {
@@ -56,34 +49,15 @@ func checkMCPSecrets(ctx context.Context, q *sqlc.Queries, tenantID, scope, proj
 }
 
 func (s *CapabilityService) ListMcpServers(ctx context.Context, projectID string) ([]McpView, error) {
-	var out []McpView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		if projectID != "" {
-			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
-				return err
-			}
-		}
-		rows, err := q.ListMcpServers(ctx, a.tenantID)
-		if err != nil {
-			return err
-		}
-		projectModes, err := loadMemberProjectModes(ctx, q, a, projectID)
-		if err != nil {
-			return err
-		}
-		var keep []sqlc.McpServer
-		for _, r := range rows {
-			if a.capabilityVisible(mcpEntry(r), r.ID, projectID, projectModes) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID) {
-				keep = append(keep, r)
-			}
-		}
-		out, err = mcpViews(ctx, q, a.tenantID, projectID, keep)
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list mcp servers: %w", err)
-	}
-	return out, nil
+	return listCapabilities(ctx, s, projectID, "list mcp servers",
+		func(q *sqlc.Queries, tid string) ([]sqlc.McpServer, error) { return q.ListMcpServers(ctx, tid) },
+		func(a capAccess, r sqlc.McpServer, pm capProjectModes) bool {
+			return a.capabilityVisible(mcpEntry(r), r.ID, projectID, pm) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID)
+		},
+		func(q *sqlc.Queries, tid string, rows []sqlc.McpServer) ([]McpView, error) {
+			return mcpViews(ctx, q, tid, projectID, rows)
+		},
+	)
 }
 
 type McpInput struct {
@@ -193,37 +167,12 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 }
 
 func loadMcp(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manage bool) (sqlc.McpServer, error) {
-	var r sqlc.McpServer
-	var err error
-	if manage {
-		r, err = q.GetMcpServerForUpdate(ctx, sqlc.GetMcpServerForUpdateParams{TenantID: a.tenantID, ID: id})
-	} else {
-		r, err = q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: a.tenantID, ID: id})
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return r, errs.NotFound("mcp server")
-	}
-	if err != nil {
-		return r, err
-	}
-	if !a.visible(r.Scope, r.ProjectID, r.Status) {
-		return r, errs.NotFound("mcp server")
-	}
-	var denied error
-	if manage {
-		if denied = a.canManage(r.Scope, r.ProjectID); denied == nil {
-			return r, nil
+	return loadScopedCapability(ctx, q, a, "mcp server", manage, func() (sqlc.McpServer, error) {
+		if manage {
+			return q.GetMcpServerForUpdate(ctx, sqlc.GetMcpServerForUpdateParams{TenantID: a.tenantID, ID: id})
 		}
-	}
-	// 不可见条目返回 404 而非 403，防存在性泄露。
-	projectModes, err := loadMemberProjectModes(ctx, q, a, "")
-	if err != nil {
-		return r, err
-	}
-	if !a.capabilityVisible(mcpEntry(r), r.ID, "", projectModes) {
-		return r, errs.NotFound("mcp server")
-	}
-	return r, denied
+		return q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: a.tenantID, ID: id})
+	}, func(r sqlc.McpServer) (domain.CapabilityEntry, string) { return mcpEntry(r), r.ID })
 }
 
 func (s *CapabilityService) GetMcpServer(ctx context.Context, id string) (McpView, error) {
@@ -408,26 +357,16 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 }
 
 func (s *CapabilityService) DeleteMcpServer(ctx context.Context, id string) error {
-	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
-		cur, err := loadMcp(ctx, q, a, id, true)
-		if err != nil {
+	return deleteCapability(ctx, s, id, domain.CapabilityMCP, "deleteMcpServer", "mcp_server", "delete mcp server",
+		func(q *sqlc.Queries, a capAccess) (sqlc.McpServer, error) { return loadMcp(ctx, q, a, id, true) },
+		func(q *sqlc.Queries, tid string) error {
+			_, err := q.DeleteMcpServer(ctx, sqlc.DeleteMcpServerParams{TenantID: tid, ID: id})
 			return err
-		}
-		if err := q.DeleteCapabilityReferences(ctx, sqlc.DeleteCapabilityReferencesParams{TenantID: a.tenantID, CapabilityType: domain.CapabilityMCP, CapabilityID: id}); err != nil {
-			return err
-		}
-		if _, err := q.DeleteMcpServer(ctx, sqlc.DeleteMcpServerParams{TenantID: a.tenantID, ID: id}); err != nil {
-			return err
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "deleteMcpServer", ResourceType: "mcp_server", ResourceID: id,
-			Params: map[string]any{"scope": cur.Scope, "project_id": cur.ProjectID, "name": cur.Name},
-		})
-	})
-	if err != nil {
-		return fmt.Errorf("delete mcp server: %w", err)
-	}
-	return nil
+		},
+		func(cur sqlc.McpServer) map[string]any {
+			return map[string]any{"scope": cur.Scope, "project_id": cur.ProjectID, "name": cur.Name}
+		},
+	)
 }
 
 func isMCPGatewayWriteFrozen(err error) bool {

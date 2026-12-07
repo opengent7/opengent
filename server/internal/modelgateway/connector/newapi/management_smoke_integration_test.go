@@ -17,6 +17,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/conntest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
@@ -144,12 +145,12 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 		t.Fatal("the user's inference token was not found")
 	}
 	conn := newapi.New(connector.Options{})
-	b := body(wire.Chat, false)
+	b := conntest.RequestBody(wire.Chat, false)
 	meta, _ := meter.ReadRequestMeta(b)
 	w := httptest.NewRecorder()
 	res, err := conn.Call(ctx, modelgateway.CallRequest{
 		Upstream: modelgateway.Upstream{BaseURL: base, Protocol: wire.Chat, Model: model, Credential: modelgateway.Credential{Value: inference}},
-		Protocol: wire.Chat, Path: path(wire.Chat), Body: b, Meta: meta, RequestID: "lrq_SELFSMOKE", AttemptID: "lat_SELFSMOKE",
+		Protocol: wire.Chat, Path: conntest.ProtocolPath(wire.Chat), Body: b, Meta: meta, RequestID: "lrq_SELFSMOKE", AttemptID: "lat_SELFSMOKE",
 	}, w)
 	if err != nil || res.StatusCode != http.StatusOK {
 		t.Fatalf("inference call: %+v %v\n%s", res, err, w.Body.String())

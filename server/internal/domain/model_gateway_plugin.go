@@ -97,10 +97,6 @@ func (s GatewayPluginState) CanEnable() error {
 	return nil
 }
 
-func ValidGatewayPluginPlatformStatus(v string) bool {
-	return v == GatewayPluginAllowed || v == GatewayPluginDenied
-}
-
 func ValidGatewayPluginTenantStatus(v string) bool {
 	return v == GatewayPluginEnabled || v == GatewayPluginDisabled
 }

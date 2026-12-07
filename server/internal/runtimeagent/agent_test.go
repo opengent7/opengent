@@ -444,6 +444,10 @@ func getJSON(t *testing.T, c *http.Client, url string, v any) {
 }
 
 func TestReadinessRequiresAResponse(t *testing.T) {
+	oldTimeout := readinessProbeTimeout
+	readinessProbeTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { readinessProbeTimeout = oldTimeout })
+
 	ca, _, _, _ := pki.GenerateCA("test", clock.Real{})
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -36,15 +35,10 @@ type InstanceEventView struct {
 	CreatedAt time.Time
 }
 
-type InstanceEventPage struct {
-	Items         []InstanceEventView
-	NextPageToken string
-}
-
-type OperationPage struct {
-	Items         []OperationView
-	NextPageToken string
-}
+type (
+	InstanceEventPage = Page[InstanceEventView]
+	OperationPage     = Page[OperationView]
+)
 
 func visibleInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (sqlc.AgentInstance, error) {
 	_, p, err := scopeAndPrincipal(ctx)
@@ -52,11 +46,8 @@ func visibleInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID 
 		return sqlc.AgentInstance{}, err
 	}
 	inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return inst, errs.NotFound("instance")
-	}
 	if err != nil {
-		return inst, err
+		return inst, notFoundOr(err, "instance")
 	}
 	if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 		return inst, err
@@ -155,27 +146,20 @@ func (f OperationFilter) Validate() error {
 }
 
 func (s *InstanceService) ListTenantOperations(ctx context.Context, f OperationFilter, pageSize int, pageToken string) (*OperationPage, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
 		return nil, err
 	}
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	beforeAt, beforeID, err := cursorArgs(cur)
+	beforeAt, beforeID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
 	page := &OperationPage{Items: []OperationView{}}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+	sc.ReadOnly = true
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		var projects []string
 		if authz.CanTenant(p, authz.InstanceListAll) != nil {
 			if projects, err = managedProjects(ctx, q, sc.TenantID, p); err != nil {
@@ -194,23 +178,13 @@ func (s *InstanceService) ListTenantOperations(ctx context.Context, f OperationF
 			}
 		}
 		rows, err := q.ListTenantOperationsPage(ctx, sqlc.ListTenantOperationsPageParams{
-			TenantID:        sc.TenantID,
-			Status:          optText(f.Status),
-			ProjectID:       optText(f.ProjectID),
-			ProjectIds:      projects,
-			ActorType:       optText(f.ActorType),
-			BeforeCreatedAt: beforeAt,
-			BeforeID:        beforeID,
-			PageLimit:       int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			TenantID: sc.TenantID, Status: optText(f.Status), ProjectID: optText(f.ProjectID), ProjectIds: projects,
+			ActorType: optText(f.ActorType), BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			last := rows[size-1]
-			rows = rows[:size]
-			page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
-		}
+		rows, page.NextPageToken = paginate(rows, size, func(r sqlc.ListTenantOperationsPageRow) (time.Time, string) { return r.CreatedAt.Time, r.ID })
 		page.Items = newTenantOperationViews(rows)
 		return nil
 	})
@@ -225,32 +199,22 @@ func (s *InstanceService) ListOperations(ctx context.Context, instanceID string,
 	if err != nil {
 		return nil, err
 	}
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	beforeAt, beforeID, err := cursorArgs(cur)
+	beforeAt, beforeID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
 	page := &OperationPage{Items: []OperationView{}}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
 		if _, err := visibleInstance(ctx, q, sc.TenantID, instanceID); err != nil {
 			return err
 		}
 		rows, err := q.ListInstanceOperationsPage(ctx, sqlc.ListInstanceOperationsPageParams{
-			TenantID: sc.TenantID, InstanceID: instanceID, BeforeCreatedAt: beforeAt, BeforeID: beforeID,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			TenantID: sc.TenantID, InstanceID: instanceID, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			last := rows[size-1]
-			rows = rows[:size]
-			page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
-		}
+		rows, page.NextPageToken = paginate(rows, size, func(r sqlc.Operation) (time.Time, string) { return r.CreatedAt.Time, r.ID })
 		page.Items = newOperationViews(rows)
 		return nil
 	})
@@ -281,11 +245,8 @@ func (s *InstanceService) RevokeSessions(ctx context.Context, instanceID string)
 	var inst sqlc.AgentInstance
 	err = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("instance")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "instance")
 		}
 		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 			return err

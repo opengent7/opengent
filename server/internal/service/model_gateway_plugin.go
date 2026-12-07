@@ -99,11 +99,8 @@ func (s *ModelGatewayPluginService) setTenantStatus(ctx context.Context, id, sta
 	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, userID string) error {
 		// FOR SHARE: serialized with the platform's allow / deny, so no tenant enables a plugin after it was denied
 		plugin, err := q.LockModelGatewayPlugin(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model gateway plugin")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "model gateway plugin")
 		}
 		entry, ok := s.byKey[plugin.PluginKey]
 		if !ok {
@@ -210,11 +207,8 @@ func (s *ModelGatewayPluginService) setPlatformStatus(ctx context.Context, id, s
 	var out PlatformGatewayPlugin
 	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
 		cur, err := q.GetModelGatewayPlugin(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model gateway plugin")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "model gateway plugin")
 		}
 		if _, ok := s.byKey[cur.PluginKey]; !ok {
 			return errs.NotFound("model gateway plugin")
@@ -265,11 +259,8 @@ func (s *ModelGatewayPluginService) SetPlatformPluginTenantDefault(ctx context.C
 	var out PlatformGatewayPlugin
 	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
 		cur, err := q.GetModelGatewayPlugin(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model gateway plugin")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "model gateway plugin")
 		}
 		entry, ok := s.byKey[cur.PluginKey]
 		if !ok {
@@ -310,11 +301,8 @@ func (s *ModelGatewayPluginService) SetPlatformPluginDedicatedManagement(ctx con
 	var out PlatformGatewayPlugin
 	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
 		cur, err := q.GetModelGatewayPlugin(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model gateway plugin")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "model gateway plugin")
 		}
 		entry, ok := s.byKey[cur.PluginKey]
 		if !ok {

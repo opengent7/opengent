@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -21,19 +20,16 @@ func (a *API) GetTenant(ctx context.Context, _ gen.GetTenantRequestObject) (gen.
 }
 
 func (a *API) UpdateTenant(ctx context.Context, req gen.UpdateTenantRequestObject) (gen.UpdateTenantResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	in := service.TenantUpdate{Name: req.Body.Name, DefaultTimezone: req.Body.DefaultTimezone, MaintenanceWindow: req.Body.MaintenanceWindow}
-	var err error
-	if in.DefaultCustomImageID, err = nullableID(req.Body.DefaultCustomImageId, "default_custom_image_id"); err != nil {
-		return nil, err
-	}
-	if req.Body.DefaultLocale != nil {
-		l := string(*req.Body.DefaultLocale)
-		in.DefaultLocale = &l
-	}
-	v, err := a.Tenants.Update(ctx, in)
+	v, err := requireBody(req.Body, func(b *gen.UpdateTenantJSONRequestBody) (*service.TenantView, error) {
+		in := service.TenantUpdate{
+			Name: b.Name, DefaultTimezone: b.DefaultTimezone, MaintenanceWindow: b.MaintenanceWindow, DefaultLocale: strPtr(b.DefaultLocale),
+		}
+		var err error
+		if in.DefaultCustomImageID, err = nullableID(b.DefaultCustomImageId, "default_custom_image_id"); err != nil {
+			return nil, err
+		}
+		return a.Tenants.Update(ctx, in)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -45,9 +41,10 @@ func (a *API) ListTenants(ctx context.Context, req gen.ListTenantsRequestObject)
 	if len(ids) > 200 {
 		return nil, errs.New(errs.CodeInvalidArgument, "at most 200 id values are allowed").WithDetails(map[string]any{"field": "id"})
 	}
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
 	in := service.TenantListInput{
 		Query: deref(req.Params.Q), IDs: ids, IncludeTotal: deref(req.Params.IncludeTotal),
-		PageSize: deref(req.Params.PageSize), PageToken: deref(req.Params.PageToken),
+		PageSize: size, PageToken: token,
 	}
 	if st := req.Params.Status; st != nil {
 		if !st.Valid() {
@@ -59,37 +56,21 @@ func (a *API) ListTenants(ctx context.Context, req gen.ListTenantsRequestObject)
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListTenants200JSONResponse{Items: make([]gen.Tenant, 0, len(page.Items)), Total: page.Total}
-	for _, v := range page.Items {
-		resp.Items = append(resp.Items, tenantDTO(v))
-	}
-	if page.NextPageToken != "" {
-		resp.NextPageToken = &page.NextPageToken
-	}
-	return resp, nil
+	return gen.ListTenants200JSONResponse{Items: mapSlice(page.Items, tenantDTO), Total: page.Total, NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) CreateTenant(ctx context.Context, req gen.CreateTenantRequestObject) (gen.CreateTenantResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	in := service.CreateTenantInput{
-		Name: b.Name, Slug: b.Slug, PlanID: deref(b.PlanId), DefaultTimezone: deref(b.DefaultTimezone),
-		AdminEmail: b.Admin.Email, AdminName: deref(b.Admin.Name),
-	}
-	if b.DefaultLocale != nil {
-		in.DefaultLocale = string(*b.DefaultLocale)
-	}
-	res, err := a.Tenants.Create(ctx, in)
+	res, err := requireBody(req.Body, func(b *gen.CreateTenantRequest) (*service.CreateTenantResult, error) {
+		return a.Tenants.Create(ctx, service.CreateTenantInput{
+			Name: b.Name, Slug: b.Slug, PlanID: deref(b.PlanId), DefaultTimezone: deref(b.DefaultTimezone),
+			DefaultLocale: enumStr(b.DefaultLocale), AdminEmail: b.Admin.Email, AdminName: deref(b.Admin.Name),
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
 	resp := gen.CreateTenant201JSONResponse{Tenant: tenantDTO(res.Tenant), DefaultProjectId: res.DefaultProjectID}
-	resp.Admin.UserId, resp.Admin.Email, resp.Admin.Created = res.AdminUserID, res.AdminEmail, res.AdminCreated
-	if res.AdminInitialPassword != "" {
-		resp.Admin.InitialPassword = &res.AdminInitialPassword
-	}
+	resp.Admin.UserId, resp.Admin.Email, resp.Admin.Created, resp.Admin.InitialPassword = res.AdminUserID, res.AdminEmail, res.AdminCreated, optStr(res.AdminInitialPassword)
 	return resp, nil
 }
 
@@ -110,10 +91,9 @@ func (a *API) ResumeTenant(ctx context.Context, req gen.ResumeTenantRequestObjec
 }
 
 func (a *API) SetTenantPlan(ctx context.Context, req gen.SetTenantPlanRequestObject) (gen.SetTenantPlanResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.Tenants.SetPlan(ctx, req.Body.PlanId, quotasFromDTO(req.Body.QuotaOverrides))
+	v, err := requireBody(req.Body, func(b *gen.SetTenantPlanRequest) (*service.TenantView, error) {
+		return a.Tenants.SetPlan(ctx, b.PlanId, quotasFromDTO(b.QuotaOverrides))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -125,18 +105,13 @@ func (a *API) ListPlans(ctx context.Context, _ gen.ListPlansRequestObject) (gen.
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListPlans200JSONResponse{Items: make([]gen.Plan, 0, len(plans))}
-	for _, p := range plans {
-		resp.Items = append(resp.Items, planDTO(p))
-	}
-	return resp, nil
+	return gen.ListPlans200JSONResponse{Items: mapSlice(plans, planDTO)}, nil
 }
 
 func planDTO(p service.PlanView) gen.Plan {
 	item := gen.Plan{Id: p.ID, Key: p.Key, Name: p.Name, DefaultQuotas: quotasDTO(p.DefaultQuotas), IsDefault: p.IsDefault, AllowSaasSandbox: &p.AllowSaaSSandbox, SelfService: &p.SelfService, AllowRelay: &p.AllowRelay}
 	if p.MaxProjects != nil {
-		n := int(*p.MaxProjects)
-		item.MaxProjects = &n
+		item.MaxProjects = ptr(int(*p.MaxProjects))
 	}
 	return item
 }
@@ -153,42 +128,34 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 	if w := v.MaintenanceWindow; w != nil {
 		window = &gen.MaintenanceWindow{Days: w.Days, Start: w.Start, DurationMinutes: w.DurationMinutes}
 	}
+	sp := v.SecurityPolicy
 	return gen.Tenant{
-		MaintenanceWindow: window,
-		Id:                v.ID, Slug: v.Slug, Name: v.Name, Status: gen.TenantStatus(v.Status), PlanId: v.PlanID,
+		MaintenanceWindow: window, Id: v.ID, Slug: v.Slug, Name: v.Name, Status: gen.TenantStatus(v.Status), PlanId: v.PlanID,
 		DefaultLocale: gen.TenantDefaultLocale(v.DefaultLocale), DefaultTimezone: v.DefaultTimezone,
 		QuotaOverrides: quotasDTO(v.Overrides), Quotas: quotasDTO(v.Quotas), CreatedAt: v.CreatedAt,
 		Branding: brandingDTO(v.Branding),
-		SecurityPolicy: withBackendCostSwitches(withVisibilitySwitches(withRestartSwitches(withContinuationSwitches(withModelKeySwitches(withRuntimeSwitches(gen.TenantSecurityPolicy{
-			MinSandboxLevel:                gen.TenantSecurityPolicyMinSandboxLevel(v.SecurityPolicy.MinSandboxLevel),
-			AllowMemberCapabilities:        v.SecurityPolicy.AllowMemberCapabilities,
-			AllowDirectModelKeys:           &v.SecurityPolicy.AllowDirectModelKeys,
-			BreakGlassApproval:             (*gen.TenantSecurityPolicyBreakGlassApproval)(&v.SecurityPolicy.BreakGlassApproval),
-			AllowMcpEndpoint:               &v.SecurityPolicy.AllowMCPEndpoint,
-			InstanceModelGateway:           &v.SecurityPolicy.InstanceModelGateway,
-			AllowModelVirtualKeys:          &v.SecurityPolicy.AllowModelVirtualKeys,
-			ModelVirtualKeyMaxTtlDays:      &v.SecurityPolicy.ModelVirtualKeyMaxTTLDays,
-			ModelGatewayLoopGuard:          &v.SecurityPolicy.ModelGatewayLoopGuard,
-			ModelGatewayStreamContinuation: &v.SecurityPolicy.ModelGatewayStreamContinuation,
-			ModelGatewayPiiMasking:         &v.SecurityPolicy.ModelGatewayPIIMasking,
-			ModelGatewayContentRouting:     &v.SecurityPolicy.ModelGatewayContentRouting,
-		}, v.SecurityPolicy.RuntimeSwitches, v.SecurityPolicy.SandboxSwitches), v.SecurityPolicy.ModelKeySwitches),
-			v.SecurityPolicy.ModelContinuationSwitches), v.SecurityPolicy.ModelRestartSwitches), v.SecurityPolicy.VisibilitySwitches),
-			v.SecurityPolicy.BackendCostSwitches),
-		DeleteAfter: v.DeleteAfter, DefaultCustomImageId: optString(v.DefaultCustomImageID),
+		SecurityPolicy: applySecurityPolicySwitches(gen.TenantSecurityPolicy{
+			MinSandboxLevel:                gen.TenantSecurityPolicyMinSandboxLevel(sp.MinSandboxLevel),
+			AllowMemberCapabilities:        sp.AllowMemberCapabilities,
+			AllowDirectModelKeys:           &sp.AllowDirectModelKeys,
+			BreakGlassApproval:             (*gen.TenantSecurityPolicyBreakGlassApproval)(&sp.BreakGlassApproval),
+			AllowMcpEndpoint:               &sp.AllowMCPEndpoint,
+			InstanceModelGateway:           &sp.InstanceModelGateway,
+			AllowModelVirtualKeys:          &sp.AllowModelVirtualKeys,
+			ModelVirtualKeyMaxTtlDays:      &sp.ModelVirtualKeyMaxTTLDays,
+			ModelGatewayLoopGuard:          &sp.ModelGatewayLoopGuard,
+			ModelGatewayStreamContinuation: &sp.ModelGatewayStreamContinuation,
+			ModelGatewayPiiMasking:         &sp.ModelGatewayPIIMasking,
+			ModelGatewayContentRouting:     &sp.ModelGatewayContentRouting,
+		}, sp),
+		DeleteAfter: v.DeleteAfter, DefaultCustomImageId: optStr(v.DefaultCustomImageID),
 	}
-}
-
-type TenantDeletionService interface {
-	RequestDeletion(ctx context.Context, confirmSlug, reason string) (*service.TenantView, error)
-	Restore(ctx context.Context) (*service.TenantView, error)
 }
 
 func (a *API) DeleteTenant(ctx context.Context, req gen.DeleteTenantRequestObject) (gen.DeleteTenantResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.TenantDeletion.RequestDeletion(ctx, req.Body.ConfirmSlug, deref(req.Body.Reason))
+	v, err := requireBody(req.Body, func(b *gen.DeleteTenantRequest) (*service.TenantView, error) {
+		return a.TenantDeletion.RequestDeletion(ctx, b.ConfirmSlug, deref(b.Reason))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -221,22 +188,9 @@ func quotasFromDTO(q gen.Quotas) domain.Quotas {
 	}
 }
 
-func deref[T any](p *T) T {
-	var zero T
-	if p == nil {
-		return zero
-	}
-	return *p
-}
-
-type TenantExportService interface {
-	Export(ctx context.Context, in service.TenantExportInput, w io.Writer) (*service.ExportManifest, error)
-}
-
 func (a *API) ExportTenantData(ctx context.Context, req gen.ExportTenantDataRequestObject) (gen.ExportTenantDataResponseObject, error) {
-	in := service.TenantExportInput{From: deref(req.Params.From), To: deref(req.Params.To)}
 	var buf bytes.Buffer
-	m, err := a.TenantExport.Export(ctx, in, &buf)
+	m, err := a.TenantExport.Export(ctx, service.TenantExportInput{From: deref(req.Params.From), To: deref(req.Params.To)}, &buf)
 	if err != nil {
 		return nil, err
 	}

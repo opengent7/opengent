@@ -257,81 +257,134 @@ func extractReplyText(proto wire.Protocol, body []byte) string {
 	}
 }
 
+func scanTopObject(body []byte, backing []wire.TopLevelField) (wire.TopLevelObject, bool) {
+	n, overflow, ok := wire.ScanTopLevelFields(body, backing)
+	if !ok {
+		return wire.TopLevelObject{}, false
+	}
+	if !overflow {
+		return wire.TopLevelObject{Src: body, Fields: backing[:n]}, true
+	}
+	return wire.ParseTopLevelObject(body)
+}
+
 // Clears case/Unicode-folded aliases to prevent parser-differential bypass.
 func ApplyReasoningEffort(proto wire.Protocol, body []byte, effort string) []byte {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if effort == "" || len(body) == 0 {
 		return body
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var m map[string]any
-	if err := dec.Decode(&m); err != nil || m == nil {
+	var fieldBuf [16]wire.TopLevelField
+	obj, ok := scanTopObject(body, fieldBuf[:])
+	if !ok {
 		return body
 	}
-	deleteFolded := func(obj map[string]any, target string) {
-		for k := range obj {
-			if strings.EqualFold(k, target) {
-				delete(obj, k)
+	findFoldedObject := func(target string) (wire.TopLevelObject, bool, bool) {
+		var exactVal, aliasVal []byte
+		anyMatched := false
+		for i := range obj.Fields {
+			f := &obj.Fields[i]
+			if !f.KeyEqualFold(obj.Src, target) {
+				continue
 			}
-		}
-	}
-	takeFoldedMap := func(obj map[string]any, target string) map[string]any {
-		var found map[string]any
-		if exact, ok := obj[target].(map[string]any); ok {
-			found = exact
-		}
-		for k, v := range obj {
-			if strings.EqualFold(k, target) {
-				if found == nil {
-					if sub, ok := v.(map[string]any); ok {
-						found = sub
-					}
+			anyMatched = true
+			raw := f.ValRaw(obj.Src)
+			if len(raw) > 0 && raw[0] == '{' {
+				if f.KeyEquals(obj.Src, target) {
+					exactVal = raw
+				} else if aliasVal == nil {
+					aliasVal = raw
 				}
-				delete(obj, k)
 			}
 		}
-		return found
+		chosen := exactVal
+		if chosen == nil {
+			chosen = aliasVal
+		}
+		if chosen == nil {
+			return wire.TopLevelObject{}, false, anyMatched
+		}
+		var subBuf [8]wire.TopLevelField
+		subObj, subOK := scanTopObject(chosen, subBuf[:])
+		return subObj, subOK, anyMatched
 	}
+
+	var effortBuf [32]byte
+	effortRaw := wire.AppendJSONString(effortBuf[:0], effort)
+
 	switch proto {
 	case wire.Anthropic:
 		if effort == "none" {
-			deleteFolded(m, "thinking")
-			if oc := takeFoldedMap(m, "output_config"); oc != nil {
-				deleteFolded(oc, "effort")
-				if len(oc) > 0 {
-					m["output_config"] = oc
+			hasThinking := false
+			for i := range obj.Fields {
+				if obj.Fields[i].KeyEqualFold(obj.Src, "thinking") {
+					hasThinking = true
+					break
 				}
 			}
-		} else {
-			oc := takeFoldedMap(m, "output_config")
-			if oc == nil {
-				oc = map[string]any{}
+			subObj, hasSub, anyOC := findFoldedObject("output_config")
+			if !hasThinking && !anyOC {
+				return body
 			}
-			deleteFolded(oc, "effort")
-			oc["effort"] = effort
-			m["output_config"] = oc
+			var ops [2]wire.SpliceOp
+			nOps := 0
+			if hasThinking {
+				ops[nOps] = wire.SpliceOp{Kind: wire.SpliceDeleteFolded, Key: "thinking"}
+				nOps++
+			}
+			if hasSub {
+				cleaned := subObj.Splice(wire.SpliceOp{Kind: wire.SpliceDeleteFolded, Key: "effort"})
+				if len(cleaned) > 2 {
+					ops[nOps] = wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "output_config", RawValue: cleaned}
+				} else {
+					ops[nOps] = wire.SpliceOp{Kind: wire.SpliceDeleteFolded, Key: "output_config"}
+				}
+				nOps++
+			} else if anyOC {
+				ops[nOps] = wire.SpliceOp{Kind: wire.SpliceDeleteFolded, Key: "output_config"}
+				nOps++
+			}
+			return obj.Splice(ops[:nOps]...)
 		}
+		subObj, hasSub, _ := findFoldedObject("output_config")
+		var ocRaw []byte
+		if hasSub {
+			ocRaw = subObj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "effort", RawValue: effortRaw})
+		} else {
+			var b [48]byte
+			ocRaw = append(b[:0], `{"effort":`...)
+			ocRaw = append(ocRaw, effortRaw...)
+			ocRaw = append(ocRaw, '}')
+		}
+		return obj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "output_config", RawValue: ocRaw})
 	case wire.Responses:
 		if effort == "none" {
-			deleteFolded(m, "reasoning")
-		} else {
-			r := takeFoldedMap(m, "reasoning")
-			if r == nil {
-				r = map[string]any{}
+			hasReasoning := false
+			for i := range obj.Fields {
+				if obj.Fields[i].KeyEqualFold(obj.Src, "reasoning") {
+					hasReasoning = true
+					break
+				}
 			}
-			deleteFolded(r, "effort")
-			r["effort"] = effort
-			m["reasoning"] = r
+			if !hasReasoning {
+				return body
+			}
+			return obj.Splice(wire.SpliceOp{Kind: wire.SpliceDeleteFolded, Key: "reasoning"})
 		}
+		subObj, hasSub, _ := findFoldedObject("reasoning")
+		var rRaw []byte
+		if hasSub {
+			rRaw = subObj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "effort", RawValue: effortRaw})
+		} else {
+			var b [48]byte
+			rRaw = append(b[:0], `{"effort":`...)
+			rRaw = append(rRaw, effortRaw...)
+			rRaw = append(rRaw, '}')
+		}
+		return obj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "reasoning", RawValue: rRaw})
 	default:
-		deleteFolded(m, "reasoning_effort")
-		m["reasoning_effort"] = effort
+		return obj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "reasoning_effort", RawValue: effortRaw})
 	}
-	if out := marshalNoEscape(m); out != nil {
-		return out
-	}
-	return body
 }
 
 func truncateUTF8(s string, maxBytes int) string {

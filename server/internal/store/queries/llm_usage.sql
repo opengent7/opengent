@@ -1,10 +1,4 @@
 -- name: InsertModelRequest :execrows
--- 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
--- M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
--- 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
--- 费用（M6 L 阶段 3）：模型网关路径按最终尝试所用目录条目的价格快照估算（cost_status = estimated / unpriced），代换路径为空。
--- 调用方（P1）：caller_kind = instance（实例证书）或 virtual_key（实例外的虚拟 Key，virtual_key_id 指向 Key；没有绑定实例时
--- instance_id 为空字符串）。
 INSERT INTO llm_usage_events (
     event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
     provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
@@ -27,11 +21,9 @@ INSERT INTO llm_usage_events (
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING;
 
 -- name: LatestModelUsageHour :one
--- 租户最近一个已汇总的小时；汇总从它的前一小时开始重算（覆盖整点附近晚到的事件）。
 SELECT max(period_start)::timestamptz AS period_start FROM llm_usage_hourly WHERE tenant_id = $1;
 
 -- name: ListModelUsagePeriods :many
--- 有事件（终态或尝试用量）、需要（重新）汇总的完整小时。
 SELECT DISTINCT date_trunc('hour', t.occurred_at)::timestamptz AS period_start FROM (
     SELECT occurred_at FROM llm_usage_events
     WHERE tenant_id = sqlc.arg('tenant_id')::text AND occurred_at >= sqlc.arg('since')::timestamptz
@@ -52,7 +44,6 @@ WHERE sqlc.arg('period_start')::timestamptz < now() - interval '2 hours'
 ON CONFLICT (tenant_id, period_start) DO UPDATE SET updated_at = now();
 
 -- name: ListModelUsageRollupMarks :many
--- 标记的、已经结束的小时（早于 until）。
 SELECT period_start FROM llm_usage_rollup_marks
 WHERE tenant_id = sqlc.arg('tenant_id') AND period_start < sqlc.arg('until')
 ORDER BY period_start;
@@ -62,8 +53,6 @@ ORDER BY period_start;
 DELETE FROM llm_usage_rollup_marks WHERE tenant_id = sqlc.arg('tenant_id') AND period_start = sqlc.arg('period_start');
 
 -- name: InsertLLMAttemptUsage :execrows
--- 尝试用量事件（M6 L 阶段 3）：失败切换中被替换的尝试的 Token 与估算费用，与尝试终态同一事务写入。归属与路由从持久的尝试记录
--- 复制（不取调用方的值）；尝试不存在（已清理）时不写。(tenant_id, request_id, attempt_id) 唯一，重复写入忽略。
 INSERT INTO llm_attempt_usage_events (
     event_id, tenant_id, request_id, attempt_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id,
     target_scope, route_group_id, revision_id, provider_id, account_id, requested_model, served_model, status, error_class,
@@ -81,10 +70,7 @@ WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.request_id = sqlc.arg('request_i
 ON CONFLICT (tenant_id, request_id, attempt_id) DO NOTHING;
 
 -- name: ModelUsageForPeriod :many
--- 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。费用口径（币种、cost_basis、cost_source、
--- cost_status）是维度：一个事件只有一种口径，因此请求与 Token 不会因口径重复计数；费用统一为 USD。
--- 终态事件（terminal）增加请求数、失败 / 拒绝 / 中止数、耗时、字节与报告了用量的请求数；尝试用量事件只增加尝试数、Token 与费用，
--- 归属该尝试的连接（plan §5.4：失败切换不让各连接的请求数之和大于总数）。尝试数 = 有最后一条尝试的终态 + 尝试用量事件。
+-- 失败切换的尝试用量（terminal=false）仅计入尝试数、Token 与费用，不重复增加请求数。
 SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, served_model, route_group_id,
        cost_currency, cost_basis, cost_source, cost_status,
        (array_agg(target_scope ORDER BY occurred_at DESC, event_id DESC))[1]::text AS target_scope,
@@ -122,12 +108,10 @@ GROUP BY user_id, project_id, instance_id, provider_id, requested_model, served_
          cost_currency, cost_basis, cost_source, cost_status;
 
 -- name: DeleteModelUsageHour :execrows
--- 汇总按小时整体重算：先删除该小时的全部汇总行，再写入新的合计（同一事务）。维度变化（例如升级后增加的路由组与费用口径）
--- 不会留下旧行，重跑不放大。
+-- 按小时整删重算（同一事务），避免维度演进留下旧行或重跑放大。
 DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start = sqlc.arg('period_start');
 
 -- name: InsertModelUsageHourly :exec
--- Token 是报告了用量的请求与失败切换中被替换的尝试之和；cost_amount 是 estimated 事件的金额之和（unpriced 为 0）。
 INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
     cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,
     denied_count, aborted_count, latency_ms, bytes_in, bytes_out, usage_reported_count, input_tokens, output_tokens,
@@ -141,9 +125,6 @@ VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('user_id'), sqlc.arg('pr
     sqlc.arg('cache_write_tokens'), sqlc.arg('web_search_requests'), coalesce(sqlc.narg('cost_amount')::numeric, 0), sqlc.arg('attempt_count'));
 
 -- name: LLMUsageReport :many
--- LLM 用量报表（M6 L 阶段 3）：按分组维度汇总 [since, until) 内的小时汇总，费用统一为 USD。
--- project_ids 非空时只统计这些项目（项目管理员）；user_id 非空时只统计该成员（成员本人）。分组为 day 时按 tz 划分日期。
--- 没有供应商 / 模型 / 路由组的行（例如未路由的拒绝、代换路径没有路由组）的键为空字符串。
 SELECT (CASE sqlc.arg('group_by')::text
             WHEN 'project' THEN project_id
             WHEN 'member' THEN user_id
@@ -171,10 +152,6 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND period_start >= sqlc.arg('since') AN
 GROUP BY 1, 2, 3, 4, 5;
 
 -- name: ListLLMUsageRequests :many
--- LLM 请求明细（M6 L，2026-10-23）：[since, until) 内的终态事件，按 (occurred_at, event_id) 倒序游标分页。只有元数据：
--- 不返回账户、上游响应 ID、价格快照与任何正文。project_ids 非空时只看这些项目（项目管理员），user_id 非空时只看该成员。
--- 首字节耗时优先取事件本身（与 latency_ms 同一起点），旧事件回退到最后一条尝试；provider_type 是代换路径（没有路由组）的
--- 单连接模型供应商类型，用于协议无法判断时推断应用。model 同时匹配请求模型与服务模型。
 SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
        e.input_tokens, e.output_tokens, e.cache_read_tokens, e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
        e.protocol_path, e.client_protocol, e.latency_ms, coalesce(e.first_byte_ms, a.first_byte_ms) AS first_byte_ms,
@@ -184,7 +161,6 @@ SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.
 FROM llm_usage_events e
 LEFT JOIN llm_attempts a ON a.tenant_id = e.tenant_id AND a.request_id = e.request_id AND a.attempt_id = e.attempt_id
 LEFT JOIN model_providers mp ON mp.tenant_id = e.tenant_id AND mp.id = e.provider_id AND e.route_group_id IS NULL
--- 上游尝试数（模型网关路径；代换路径为 0）与失败切换中被替换的尝试的用量（尝试用量事件）
 CROSS JOIN LATERAL (
     SELECT count(*)::bigint AS attempt_count FROM llm_attempts x WHERE x.tenant_id = e.tenant_id AND x.request_id = e.request_id
 ) ac
@@ -213,7 +189,6 @@ ORDER BY e.occurred_at DESC, e.event_id DESC
 LIMIT sqlc.arg('page_limit');
 
 -- name: LLMUsageProviderLabels :many
--- 供应商分组的显示名：模型网关连接或单连接模型供应商（代换路径）的名称，只限本租户。不含外部账户标识。
 SELECT g.id, g.name FROM model_gateway_providers g WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.id = ANY(sqlc.arg('ids')::text[])
 UNION ALL
 SELECT p.id, p.name FROM model_providers p WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = ANY(sqlc.arg('ids')::text[]);
@@ -231,7 +206,6 @@ DELETE FROM llm_attempt_usage_events WHERE tenant_id = $1 AND occurred_at < sqlc
 DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start < sqlc.arg('before');
 
 -- name: StartLLMAttempt :exec
--- 调用上游之前写入的尝试记录（M6 L 阶段 1）：状态 dispatching，只有归属、路由与账户等元数据。
 INSERT INTO llm_attempts (
     attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
     route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at, continuation
@@ -244,8 +218,7 @@ INSERT INTO llm_attempts (
 );
 
 -- name: FinishLLMAttempt :execrows
--- 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
--- backend_trace_id 是外部后端在响应头报告的请求 ID（PR E.3），没有时为空。
+-- 允许从 dispatching 或已被崩溃扫描标为 unknown 转为终态，已是终态的不再改写。
 UPDATE llm_attempts SET status = sqlc.arg('status'), error_class = sqlc.arg('error_class'),
     status_code = sqlc.narg('status_code'), wrote = sqlc.arg('wrote'), first_byte_ms = sqlc.narg('first_byte_ms'),
     latency_ms = sqlc.arg('latency_ms'), finished_at = sqlc.arg('finished_at'), backend_trace_id = sqlc.narg('backend_trace_id'),
@@ -254,7 +227,6 @@ WHERE tenant_id = $1 AND request_id = sqlc.arg('request_id') AND attempt_id = sq
     AND status IN ('dispatching', 'unknown');
 
 -- name: MarkLLMAttemptsUnknown :execrows
--- 崩溃恢复：开始早于 before 仍为 dispatching 的尝试无法确认结果，标为 unknown（待对账，不重放）。
 UPDATE llm_attempts SET status = 'unknown', updated_at = now()
 WHERE tenant_id = $1 AND status = 'dispatching' AND started_at < sqlc.arg('before');
 
@@ -262,12 +234,10 @@ WHERE tenant_id = $1 AND status = 'dispatching' AND started_at < sqlc.arg('befor
 DELETE FROM llm_attempts WHERE tenant_id = $1 AND started_at < sqlc.arg('before');
 
 -- name: ListModelUsageTenants :many
--- 汇总与清理任务逐租户执行（平台作用域只用于列出租户；账本查询都在租户作用域内）。
 SELECT id FROM tenants ORDER BY id;
 
 -- name: ListLLMAttemptsForReconciliation :many
--- 对账报告（PR E.6）：一个外部连接在 [since, until) 内开始的尝试，最近的在前，最多 row_limit 条；该尝试是请求的最后一次尝试时带上请求的
--- 用量与估算费用（事件在请求结束时写入，按 occurred_at 的范围走 (tenant_id, occurred_at) 索引，结束可晚于开始 6 小时）。只读。
+-- LEFT JOIN 限定 occurred_at 窗口（允许请求在开始后 6 小时内结束）以走 (tenant_id, occurred_at) 索引。
 SELECT a.attempt_id, a.request_id, a.backend_trace_id, a.status, a.started_at, a.requested_model,
        e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.cost_amount, e.cost_currency, e.cost_status
 FROM llm_attempts a
@@ -279,6 +249,5 @@ ORDER BY a.started_at DESC, a.attempt_id DESC
 LIMIT sqlc.arg('row_limit');
 
 -- name: ListKnownLLMAttemptTraceIDs :many
--- 对账报告：后端记录的请求 ID 中，租户账本里有尝试的那些（任何连接、任何时间；llm_attempts_backend_trace 索引）。
 SELECT DISTINCT backend_trace_id::text FROM llm_attempts
 WHERE tenant_id = sqlc.arg('tenant_id') AND backend_trace_id = ANY(sqlc.arg('trace_ids')::text[]);

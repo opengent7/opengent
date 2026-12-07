@@ -30,9 +30,5 @@ func newInstanceClassView(c sqlc.InstanceClass) InstanceClassView {
 }
 
 func newInstanceClassViews(rows []sqlc.InstanceClass) []InstanceClassView {
-	out := make([]InstanceClassView, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, newInstanceClassView(r))
-	}
-	return out
+	return mapRows(rows, newInstanceClassView)
 }

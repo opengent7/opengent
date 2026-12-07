@@ -1,4 +1,4 @@
-# buf 配置：隧道与内部协议（AGENTS.md §3.1）
+# buf 配置：隧道与内部协议
 version: v2
 modules:
   - path: .

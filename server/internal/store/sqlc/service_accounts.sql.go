@@ -74,7 +74,6 @@ type CreateServiceAccountUserParams struct {
 	Name  string
 }
 
-// 服务账号对应的用户记录：没有密码，不能登录；邮箱使用保留域名 .invalid，不会与真实邮箱冲突。
 func (q *Queries) CreateServiceAccountUser(ctx context.Context, arg CreateServiceAccountUserParams) error {
 	_, err := q.db.Exec(ctx, createServiceAccountUser, arg.ID, arg.Email, arg.Name)
 	return err
@@ -92,7 +91,6 @@ type ExpireApiTokenAtParams struct {
 	Now    pgtype.Timestamptz
 }
 
-// 轮换：旧 Key 在给定时间失效（已更早过期的保持不变）。
 func (q *Queries) ExpireApiTokenAt(ctx context.Context, arg ExpireApiTokenAtParams) (int64, error) {
 	result, err := q.db.Exec(ctx, expireApiTokenAt,
 		arg.At,
@@ -200,35 +198,6 @@ func (q *Queries) ListServiceAccounts(ctx context.Context, arg ListServiceAccoun
 	return items, nil
 }
 
-const listUserProjectIDs = `-- name: ListUserProjectIDs :many
-SELECT project_id FROM project_members WHERE tenant_id = $1 AND user_id = $2
-`
-
-type ListUserProjectIDsParams struct {
-	TenantID string
-	UserID   string
-}
-
-func (q *Queries) ListUserProjectIDs(ctx context.Context, arg ListUserProjectIDsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listUserProjectIDs, arg.TenantID, arg.UserID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var project_id string
-		if err := rows.Scan(&project_id); err != nil {
-			return nil, err
-		}
-		items = append(items, project_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const lockServiceAccount = `-- name: LockServiceAccount :one
 SELECT id, tenant_id, name, description, role, scopes, status, created_by, created_at, updated_at FROM service_accounts WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
@@ -280,7 +249,6 @@ type SetApiTokenScopesParams struct {
 	UserID string
 }
 
-// 服务账号的 scope 修改后同步到它的 Key。
 func (q *Queries) SetApiTokenScopes(ctx context.Context, arg SetApiTokenScopesParams) error {
 	_, err := q.db.Exec(ctx, setApiTokenScopes, arg.Scopes, arg.UserID)
 	return err

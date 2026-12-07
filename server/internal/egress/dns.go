@@ -40,7 +40,7 @@ func (s *DNSServer) Answer(client netip.Addr, req []byte) ([]byte, error) {
 		return nil, fmt.Errorf("parse dns question: %w", err)
 	}
 	resp := dnsmessage.Header{ID: h.ID, Response: true, OpCode: h.OpCode, RecursionDesired: h.RecursionDesired, RecursionAvailable: true}
-	c, pol, known := s.Tables.Current().Lookup(client)
+	c, pol, known := s.Tables.Current().lookupMatcher(client)
 	name := NormalizeHost(q.Name.String())
 	switch {
 	case !known:

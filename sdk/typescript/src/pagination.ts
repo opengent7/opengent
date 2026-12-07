@@ -1,4 +1,4 @@
-/** 一页结果（游标分页，AGENTS.md §3.3）。 */
+/** 一页结果（游标分页）。 */
 export type Page<T> = { items: T[]; next_page_token?: string };
 
 /**

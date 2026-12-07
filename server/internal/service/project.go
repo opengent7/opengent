@@ -16,7 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -44,26 +43,18 @@ type ProjectListItem struct {
 }
 
 func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken string) (*ProjectPage, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return nil, err
-	}
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	afterAt, afterID, err := cursorArgs(cur)
+	afterAt, afterID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
-	size := pagination.PageSize(pageSize)
 	listAll := authz.CanTenant(p, authz.ProjectListAll) == nil
 	var rows []ProjectListItem
 	roles := map[string]string{}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		mine, err := q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: sc.TenantID, UserID: p.UserID})
 		if err != nil {
 			return err
@@ -71,10 +62,9 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 		for _, r := range mine {
 			roles[r.ProjectID] = r.Role
 		}
-		limit := int32(size + 1) //nolint:gosec // size <= pagination.MaxPageSize
 		if listAll {
 			listed, listErr := q.ListProjectsPage(ctx, sqlc.ListProjectsPageParams{
-				TenantID: sc.TenantID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: limit,
+				TenantID: sc.TenantID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 			})
 			err = listErr
 			for _, r := range listed {
@@ -85,7 +75,7 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 			}
 		} else {
 			listed, listErr := q.ListProjectsForMemberPage(ctx, sqlc.ListProjectsForMemberPageParams{
-				TenantID: sc.TenantID, UserID: p.UserID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: limit,
+				TenantID: sc.TenantID, UserID: p.UserID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 			})
 			err = listErr
 			for _, r := range listed {
@@ -100,15 +90,8 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 	if err != nil {
 		return nil, fmt.Errorf("list projects in %s: %w", sc.TenantID, err)
 	}
-	page := &ProjectPage{Items: rows, Roles: roles}
-	if len(rows) > size {
-		page.Items = rows[:size]
-		last := page.Items[size-1].Project
-		page.NextPageToken = pagination.Encode(pagination.Cursor{
-			CreatedAt: last.CreatedAt.Format(time.RFC3339Nano), ID: last.ID,
-		})
-	}
-	return page, nil
+	rows, next := paginate(rows, size, func(r ProjectListItem) (time.Time, string) { return r.Project.CreatedAt, r.Project.ID })
+	return &ProjectPage{Items: rows, Roles: roles, NextPageToken: next}, nil
 }
 
 func (s *ProjectService) Stats(ctx context.Context, projectID string) (int64, int64, error) {
@@ -250,11 +233,8 @@ func (s *ProjectService) withProjectTx(ctx context.Context, projectID string, ac
 	}
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: principal.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		p, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("project")
-		}
 		if err != nil {
-			return err
+			return notFoundOr(err, "project")
 		}
 		role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 			TenantID: sc.TenantID, ProjectID: p.ID, UserID: principal.UserID,
@@ -273,17 +253,6 @@ func (s *ProjectService) withProjectTx(ctx context.Context, projectID string, ac
 	return nil
 }
 
-func cursorArgs(c *pagination.Cursor) (at pgtype.Timestamptz, id pgtype.Text, err error) {
-	if c == nil {
-		return at, id, nil
-	}
-	t, perr := time.Parse(time.RFC3339Nano, c.CreatedAt)
-	if perr != nil {
-		return at, id, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", perr)
-	}
-	return ts(t), text(c.ID), nil
-}
-
 type CreateProjectInput struct {
 	Name        string
 	Slug        string
@@ -291,11 +260,8 @@ type CreateProjectInput struct {
 }
 
 func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (ProjectView, error) {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.ProjectCreate)
 	if err != nil {
-		return ProjectView{}, err
-	}
-	if err := authz.CanTenant(p, authz.ProjectCreate); err != nil {
 		return ProjectView{}, err
 	}
 	name, err := domain.NormalizeName(in.Name)
@@ -309,7 +275,7 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (Pro
 		return ProjectView{}, invalidArgument("description", err)
 	}
 	var out sqlc.Project
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		if err := q.LockTenantProjects(ctx, sc.TenantID); err != nil {
 			return err
 		}
@@ -335,11 +301,8 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (Pro
 			ID: ids.New(ids.Project), TenantID: sc.TenantID, Name: name, Slug: in.Slug, Description: in.Description,
 			CreatedBy: text(p.UserID),
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "slug is already taken").WithDetails(map[string]any{"field": "slug"})
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "slug is already taken", "slug")
 		}
 		if p.UserID != "" {
 			if _, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
@@ -413,50 +376,37 @@ type ProjectMember struct {
 	AddedAt time.Time
 }
 
-type ProjectMemberPage struct {
-	Items         []ProjectMember
-	NextPageToken string
-}
+type ProjectMemberPage = Page[ProjectMember]
 
 func (s *ProjectService) ListMembers(ctx context.Context, projectID, query string, userIDs []string, pageSize int, pageToken string) (*ProjectMemberPage, error) {
-	cur, err := pagination.Decode(pageToken)
-	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-	}
-	afterAt, afterID, err := cursorArgs(cur)
+	afterAt, afterID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
 	}
 	if userIDs == nil {
 		userIDs = []string{}
 	}
-	size := pagination.PageSize(pageSize)
-	page := &ProjectMemberPage{}
+	var page ProjectMemberPage
 	err = s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
 		rows, err := q.ListProjectMembers(ctx, sqlc.ListProjectMembersParams{
 			TenantID: p.TenantID, ProjectID: p.ID, UserIds: userIDs, Q: optText(likeEscape(query)),
-			AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= MaxPageSize
+			AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			last := rows[size-1]
-			page.NextPageToken = pagination.Encode(pagination.Cursor{
-				CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.UserID,
-			})
-		}
-		page.Items = make([]ProjectMember, 0, len(rows))
-		for _, r := range rows {
-			page.Items = append(page.Items, ProjectMember{UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, AddedAt: r.CreatedAt.Time})
-		}
+		page = buildPage(rows, size,
+			func(r sqlc.ListProjectMembersRow) (time.Time, string) { return r.CreatedAt.Time, r.UserID },
+			func(r sqlc.ListProjectMembersRow) ProjectMember {
+				return ProjectMember{UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, AddedAt: r.CreatedAt.Time}
+			},
+		)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return page, nil
+	return &page, nil
 }
 
 func (s *ProjectService) AddMember(ctx context.Context, projectID, userID, role string) (*ProjectMember, error) {
@@ -475,11 +425,8 @@ func (s *ProjectService) AddMember(ctx context.Context, projectID, userID, role 
 		pm, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
 			ProjectID: p.ID, TenantID: p.TenantID, UserID: userID, Role: role, AddedBy: text(currentUserID(ctx)),
 		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "user is already a project member")
-		}
 		if err != nil {
-			return err
+			return conflictOr(err, "user is already a project member")
 		}
 		out = &ProjectMember{UserID: userID, Email: m.Email, Name: m.Name, Role: pm.Role, AddedAt: pm.CreatedAt.Time}
 		return s.audit.Record(ctx, q, audit.Entry{

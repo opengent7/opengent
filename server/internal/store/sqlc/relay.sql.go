@@ -23,7 +23,6 @@ type CloseRelayCertRenewalsParams struct {
 	RelayName      string
 }
 
-// 中继证书已签发（在线续期或 opengent-server relay sign）：结束该中继未结束的申请。
 func (q *Queries) CloseRelayCertRenewals(ctx context.Context, arg CloseRelayCertRenewalsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, closeRelayCertRenewals, arg.IssuedSerial, arg.IssuedNotAfter, arg.RelayName)
 	if err != nil {
@@ -46,7 +45,6 @@ type DecideRelayCertRenewalParams struct {
 	ID        string
 }
 
-// 超级管理员批准或驳回待确认的申请；不是 pending 时没有行。
 func (q *Queries) DecideRelayCertRenewal(ctx context.Context, arg DecideRelayCertRenewalParams) (RelayCertRenewal, error) {
 	row := q.db.QueryRow(ctx, decideRelayCertRenewal,
 		arg.Status,
@@ -101,11 +99,9 @@ func (q *Queries) GetRelayCertRenewal(ctx context.Context, id string) (RelayCert
 }
 
 const getRelaySettings = `-- name: GetRelaySettings :one
-
 SELECT relay FROM platform_settings WHERE id = 'default'
 `
 
-// 公网中继的平台设置与证书续期申请（D-080；确认事项 34/53、49、54 的管理员开关）。
 func (q *Queries) GetRelaySettings(ctx context.Context) ([]byte, error) {
 	row := q.db.QueryRow(ctx, getRelaySettings)
 	var relay []byte
@@ -129,7 +125,6 @@ type ListRelayCertRenewalsParams struct {
 	PageLimit       int32
 }
 
-// 续期申请（新的在前）；open_only 只列出未结束的申请。
 func (q *Queries) ListRelayCertRenewals(ctx context.Context, arg ListRelayCertRenewalsParams) ([]RelayCertRenewal, error) {
 	rows, err := q.db.Query(ctx, listRelayCertRenewals,
 		arg.OpenOnly,
@@ -174,7 +169,6 @@ const setRelaySettings = `-- name: SetRelaySettings :one
 UPDATE platform_settings SET relay = $1, updated_at = now() WHERE id = 'default' RETURNING relay
 `
 
-// 整体替换中继设置（domain.RelaySettings 校验后写入）。
 func (q *Queries) SetRelaySettings(ctx context.Context, relay []byte) ([]byte, error) {
 	row := q.db.QueryRow(ctx, setRelaySettings, relay)
 	var relay_2 []byte
@@ -186,7 +180,6 @@ const tenantAllowsRelay = `-- name: TenantAllowsRelay :one
 SELECT p.allow_relay FROM tenants t JOIN plans p ON p.id = t.plan_id WHERE t.id = $1
 `
 
-// 租户的套餐是否允许选择公网中继（platform_entry_chooser = by_plan 时使用）。
 func (q *Queries) TenantAllowsRelay(ctx context.Context, id string) (bool, error) {
 	row := q.db.QueryRow(ctx, tenantAllowsRelay, id)
 	var allow_relay bool
@@ -220,8 +213,7 @@ type UpsertRelayCertRenewalParams struct {
 	RequestedBy     string
 }
 
-// 登记中继的续期请求（cert_renewal = manual）：没有未结束的申请时新建 pending；已有时累计请求次数。中继的私钥（SPKI）变化时
-// 已有的批准作废，回到 pending，请求次数从 1 重新计（service 据此写一条新的申请审计）。
+// SPKI 变化时作废已有批准并重置为 pending（request_count = 1），供调用方记新申请审计。
 func (q *Queries) UpsertRelayCertRenewal(ctx context.Context, arg UpsertRelayCertRenewalParams) (RelayCertRenewal, error) {
 	row := q.db.QueryRow(ctx, upsertRelayCertRenewal,
 		arg.ID,

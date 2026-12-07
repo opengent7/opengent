@@ -1,20 +1,18 @@
 package newapitest
 
 import (
-	"bytes"
 	"cmp"
 	"embed"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/connector/conntest"
 )
 
 //go:embed testdata/*.sse
@@ -80,16 +78,7 @@ func UpstreamRequestFailed() Failure {
 	}
 }
 
-type Request struct {
-	Method, Path, Query    string
-	Authorization, XAPIKey string
-	NewAPIUser             string
-	RequestID, AttemptID   string
-	UserAgent              string
-	Model                  string
-	Stream                 bool
-	Body                   []byte
-}
+type Request = conntest.Request
 
 type Options struct {
 	Tokens          []string
@@ -203,9 +192,8 @@ const (
 	GroupsPath     = "/api/user/self/groups"
 	UserModelsPath = "/api/user/models"
 	PricingPath    = "/api/pricing"
+	SelfPath       = "/api/user/self"
 )
-
-const SelfPath = "/api/user/self"
 
 type TokenUsage struct {
 	Remain, Used int64
@@ -216,12 +204,9 @@ type TokenUsage struct {
 const TokenUsagePath = "/api/usage/token/" //nolint:gosec // G101: an endpoint path, not a credential
 
 type Server struct {
-	*httptest.Server
+	conntest.Server[Failure]
 	opt         Options
 	mu          sync.Mutex
-	fail        map[string]Failure
-	mfail       map[string]int
-	requests    []Request
 	records     []TokenRecord
 	nextTokenID int
 	tokenFail   map[string]int
@@ -236,64 +221,16 @@ func (s *Server) SetVersion(v string) {
 
 func New(t testing.TB, opt Options) *Server {
 	t.Helper()
-	s := &Server{opt: opt, fail: map[string]Failure{}, mfail: map[string]int{}, tokenFail: map[string]int{}}
-	s.records = slices.Clone(opt.TokenRecords)
-	for _, t := range s.records {
-		s.nextTokenID = max(s.nextTokenID, t.ID)
+	s := &Server{opt: opt, records: slices.Clone(opt.TokenRecords), tokenFail: map[string]int{}}
+	for _, r := range s.records {
+		s.nextTokenID = max(s.nextTokenID, r.ID)
 	}
-	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(s.serve))
-	if opt.Addr != "" {
-		lis, err := net.Listen("tcp", opt.Addr)
-		if err != nil {
-			t.Fatalf("listen %s: %v", opt.Addr, err)
-		}
-		_ = s.Listener.Close()
-		s.Listener = lis
-	}
-	s.Start()
-	t.Cleanup(s.Close)
+	s.Server = conntest.NewServer[Failure](t, opt.Addr, http.HandlerFunc(s.serve))
 	return s
 }
 
-func (s *Server) Fail(model string, f Failure) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.fail[model] = f
-}
-
-func (s *Server) FailManagement(path string, status int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.mfail[path] = status
-}
-
-func (s *Server) Recover() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	clear(s.fail)
-	clear(s.mfail)
-}
-
 func (s *Server) ManagementRequests() []Request {
-	var out []Request
-	for _, r := range s.Requests() {
-		if strings.HasPrefix(r.Path, "/api/") {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-func (s *Server) Requests() []Request {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]Request(nil), s.requests...)
-}
-
-func (s *Server) Reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.requests = nil
+	return s.FilterRequests(func(r Request) bool { return strings.HasPrefix(r.Path, "/api/") })
 }
 
 const RequestIDHeader = "X-Oneapi-Request-Id"
@@ -301,21 +238,8 @@ const RequestIDHeader = "X-Oneapi-Request-Id"
 func RequestID(n int) string { return fmt.Sprintf("20261025000000%012dFAKE", n) }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
-	raw, _ := io.ReadAll(r.Body)
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	var meta struct {
-		Model  string `json:"model"`
-		Stream bool   `json:"stream"`
-	}
-	_ = json.Unmarshal(raw, &meta)
+	rec, n := s.Record(r)
 	s.mu.Lock()
-	s.requests = append(s.requests, Request{
-		Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Authorization: r.Header.Get("Authorization"),
-		XAPIKey: r.Header.Get("X-Api-Key"), NewAPIUser: r.Header.Get("New-Api-User"),
-		RequestID: r.Header.Get("X-OpenGent-Request-Id"), AttemptID: r.Header.Get("X-OpenGent-Attempt-Id"),
-		UserAgent: r.Header.Get("User-Agent"), Model: meta.Model, Stream: meta.Stream, Body: raw,
-	})
-	n := len(s.requests)
 	version := cmp.Or(s.version, s.opt.Version)
 	s.mu.Unlock()
 	if version == "" {
@@ -343,11 +267,21 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && path == "/v1/models":
 		s.models(w)
-	case r.Method == http.MethodPost && (path == "/v1/chat/completions" || path == "/v1/responses" || path == "/v1/messages"):
-		s.infer(w, r, path, meta.Model, meta.Stream)
+	case r.Method == http.MethodPost && conntest.ProtocolName(path) != "":
+		s.infer(w, r, path, rec.Model, rec.Stream)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (s *Server) extractToken(raw string) (string, bool) {
+	if strings.HasPrefix(raw, "Bearer ") || strings.HasPrefix(raw, "bearer ") {
+		raw = strings.TrimSpace(raw[7:])
+	}
+	raw = strings.TrimPrefix(raw, "sk-")
+	raw, _, _ = strings.Cut(raw, "-")
+	token, ok := s.token(raw)
+	return token, ok && !slices.ContainsFunc(s.opt.DisabledTokens, func(t string) bool { return strings.TrimPrefix(t, "sk-") == token })
 }
 
 func (s *Server) authenticate(r *http.Request) bool {
@@ -357,20 +291,12 @@ func (s *Server) authenticate(r *http.Request) bool {
 			key = "Bearer " + k
 		}
 	}
-	if strings.HasPrefix(key, "Bearer ") || strings.HasPrefix(key, "bearer ") {
-		key = strings.TrimSpace(key[7:])
-	}
-	key = strings.TrimPrefix(key, "sk-")
-	key, _, _ = strings.Cut(key, "-")
-	token, ok := s.token(key)
-	return ok && !slices.ContainsFunc(s.opt.DisabledTokens, func(t string) bool { return strings.TrimPrefix(t, "sk-") == token })
+	_, ok := s.extractToken(key)
+	return ok
 }
 
 func (s *Server) tokenUsage(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	failStatus := s.mfail[TokenUsagePath]
-	s.mu.Unlock()
-	if failStatus != 0 {
+	if failStatus := s.ManagementFail(TokenUsagePath); failStatus != 0 {
 		writeJSON(w, failStatus, `{"success":false,"message":"SECRET_MANAGEMENT_ERROR"}`)
 		return
 	}
@@ -379,14 +305,8 @@ func (s *Server) tokenUsage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, `{"success":false,"message":"未提供令牌"}`)
 		return
 	}
-	key := auth
-	if strings.HasPrefix(key, "Bearer ") || strings.HasPrefix(key, "bearer ") {
-		key = strings.TrimSpace(key[7:])
-	}
-	key = strings.TrimPrefix(key, "sk-")
-	key, _, _ = strings.Cut(key, "-")
-	token, ok := s.token(key)
-	if !ok || slices.ContainsFunc(s.opt.DisabledTokens, func(t string) bool { return strings.TrimPrefix(t, "sk-") == token }) {
+	token, ok := s.extractToken(auth)
+	if !ok {
 		writeJSON(w, http.StatusUnauthorized, `{"success":false,"message":"无效的令牌"}`)
 		return
 	}
@@ -395,11 +315,11 @@ func (s *Server) tokenUsage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, `{"success":false,"message":"获取令牌信息失败"}`)
 		return
 	}
-	u := s.opt.TokenUsage[token]
-	if _, set := s.opt.TokenUsage[token]; !set {
+	u, set := s.opt.TokenUsage[token]
+	if !set {
 		u = TokenUsage{Unlimited: true}
 	}
-	b, _ := json.Marshal(map[string]any{
+	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{
 		"code": true, "message": "ok",
 		"data": map[string]any{
 			"object": "token_usage", "name": cmp.Or(s.recordName(token), "SECRET_TOKEN_NAME"), "total_granted": u.Remain + u.Used, "total_used": u.Used,
@@ -407,7 +327,6 @@ func (s *Server) tokenUsage(w http.ResponseWriter, r *http.Request) {
 			"model_limits": map[string]bool{"SECRET_MODEL_LIMIT": true}, "model_limits_enabled": false, "expires_at": u.ExpiresAt,
 		},
 	})
-	writeJSON(w, http.StatusOK, string(b))
 }
 
 func (s *Server) token(key string) (string, bool) {
@@ -452,24 +371,17 @@ func (s *Server) patUserScope(w http.ResponseWriter, r *http.Request, scope stri
 }
 
 func (s *Server) self(w http.ResponseWriter, id int, u User) {
-	b, _ := json.Marshal(map[string]any{
-		"success": true, "message": "",
-		"data": map[string]any{
-			"id": id, "username": u.Username, "display_name": u.DisplayName, "has_password": true, "role": u.Role, "status": 1,
-			"email": u.Email, "github_id": "SECRET_GITHUB_ID", "discord_id": "", "oidc_id": "", "wechat_id": "", "telegram_id": "",
-			"group": u.Group, "quota": u.Quota, "used_quota": u.UsedQuota, "request_count": u.RequestCount, "aff_code": u.AffCode,
-			"aff_count": 0, "aff_quota": 0, "aff_history_quota": 0, "inviter_id": 0, "linux_do_id": "", "setting": `{"SECRET_SETTING":1}`,
-			"stripe_customer": "SECRET_STRIPE", "sidebar_modules": "", "permissions": map[string]any{"sidebar_settings": true},
-		},
+	writeData(w, map[string]any{
+		"id": id, "username": u.Username, "display_name": u.DisplayName, "has_password": true, "role": u.Role, "status": 1,
+		"email": u.Email, "github_id": "SECRET_GITHUB_ID", "discord_id": "", "oidc_id": "", "wechat_id": "", "telegram_id": "",
+		"group": u.Group, "quota": u.Quota, "used_quota": u.UsedQuota, "request_count": u.RequestCount, "aff_code": u.AffCode,
+		"aff_count": 0, "aff_quota": 0, "aff_history_quota": 0, "inviter_id": 0, "linux_do_id": "", "setting": `{"SECRET_SETTING":1}`,
+		"stripe_customer": "SECRET_STRIPE", "sidebar_modules": "", "permissions": map[string]any{"sidebar_settings": true},
 	})
-	writeJSON(w, http.StatusOK, string(b))
 }
 
 func (s *Server) management(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	failStatus := s.mfail[r.URL.Path]
-	s.mu.Unlock()
-	if failStatus != 0 {
+	if failStatus := s.ManagementFail(r.URL.Path); failStatus != 0 {
 		writeJSON(w, failStatus, `{"success":false,"message":"SECRET_MANAGEMENT_ERROR"}`)
 		return
 	}
@@ -478,11 +390,9 @@ func (s *Server) management(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if op, id := tokenOp(r); op != "" {
-		user, _, ok := s.patUserScope(w, r, tokenRoutes[op])
-		if !ok {
-			return
+		if user, _, ok := s.patUserScope(w, r, tokenRoutes[op]); ok {
+			s.tokens(w, r, op, id, user)
 		}
-		s.tokens(w, r, op, id, user)
 		return
 	}
 	if scope, admin := adminRoutes[r.Method+" "+r.URL.Path]; admin {
@@ -544,134 +454,44 @@ func (s *Server) models(w http.ResponseWriter) {
 		Created int64  `json:"created"`
 		OwnedBy string `json:"owned_by"`
 	}
-	out := struct {
-		Data    []model `json:"data"`
-		Object  string  `json:"object"`
-		Success bool    `json:"success"`
-	}{Data: []model{}, Object: "list", Success: true}
+	data := make([]model, 0, len(s.opt.Models))
 	for _, m := range s.opt.Models {
-		out.Data = append(out.Data, model{ID: m, Object: "model", Created: 1626777600, OwnedBy: "custom"})
+		data = append(data, model{ID: m, Object: "model", Created: 1626777600, OwnedBy: "custom"})
 	}
-	b, _ := json.Marshal(out)
-	writeJSON(w, http.StatusOK, string(b))
-}
-
-func (s *Server) known(model string) bool {
-	if len(s.opt.Models) == 0 {
-		return true
-	}
-	for _, m := range s.opt.Models {
-		if m == model {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Server) failure(model string) (Failure, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f, ok := s.fail[model]; ok {
-		return f, true
-	}
-	f, ok := s.fail["*"]
-	return f, ok
+	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{"data": data, "object": "list", "success": true})
 }
 
 func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model string, stream bool) {
-	if !s.known(model) {
+	if len(s.opt.Models) > 0 && !slices.Contains(s.opt.Models, model) {
 		writeJSON(w, http.StatusServiceUnavailable, NoAvailableChannel().Body)
 		return
 	}
-	f, failing := s.failure(model)
-	if failing && f.StallBeforeHeaders {
-		<-r.Context().Done()
-		return
+	f, failing := s.Failure(model)
+	name := conntest.ProtocolName(path)
+	body := f.Body
+	if path == "/v1/messages" && f.ClaudeBody != "" {
+		body = f.ClaudeBody
 	}
-	if failing && f.Status != 0 {
-		if f.RetryAfter != "" {
-			w.Header().Set("Retry-After", f.RetryAfter)
-		}
-		body := f.Body
-		if path == "/v1/messages" && f.ClaudeBody != "" {
-			body = f.ClaudeBody
-		}
-		writeJSON(w, f.Status, body)
-		return
+	cutBody := UpstreamRequestFailed().Body
+	if name == "messages" {
+		cutBody = UpstreamRequestFailed().ClaudeBody
 	}
-	name := map[string]string{"/v1/chat/completions": "chat", "/v1/responses": "responses", "/v1/messages": "messages"}[path]
-	if !stream {
-		writeJSON(w, http.StatusOK, strings.ReplaceAll(whole[name], "{{MODEL}}", model))
-		return
-	}
-	raw, _ := fixtures.ReadFile("testdata/" + name + ".sse")
-	events := strings.SplitAfter(strings.ReplaceAll(string(raw), "{{MODEL}}", model), "\n\n")
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
-	for i, ev := range events {
-		if ev == "" {
-			continue
-		}
-		if failing && f.EndWithoutTerminal && terminal(ev) {
-			return
-		}
-		_, _ = io.WriteString(w, ev)
-		if flusher != nil {
-			flusher.Flush()
-		}
-		if i == 0 && failing && f.StallAfterFirstEvent {
-			<-r.Context().Done()
-			return
-		}
-		if i == 0 && failing && f.CutAfterFirstEvent {
-			body := UpstreamRequestFailed().Body
-			if name == "messages" {
-				body = UpstreamRequestFailed().ClaudeBody
-			}
-			_, _ = io.WriteString(w, strings.Replace(body, "upstream error", "SECRET_UPSTREAM_ERROR", 1))
-			return
-		}
-		if i == 0 && failing && f.DropAfterFirstEvent {
-			if hj, ok := w.(http.Hijacker); ok {
-				if conn, _, err := hj.Hijack(); err == nil {
-					_ = conn.Close()
-				}
-			}
-			return
-		}
-	}
+	conntest.ServeInference(w, r, fixtures, name, "NAPIFAKE", model, 11, stream, failing, conntest.StreamFailure{
+		Status: f.Status, Body: body, RetryAfter: f.RetryAfter,
+		StreamError:        strings.Replace(cutBody, "upstream error", "SECRET_UPSTREAM_ERROR", 1),
+		CutAfterFirstEvent: f.CutAfterFirstEvent, DropAfterFirstEvent: f.DropAfterFirstEvent,
+		EndWithoutTerminal: f.EndWithoutTerminal, StallAfterFirstEvent: f.StallAfterFirstEvent,
+		StallBeforeHeaders: f.StallBeforeHeaders,
+	})
 }
 
-var whole = map[string]string{
-	"chat": `{"id":"chatcmpl-NAPIFAKE","object":"chat.completion","created":1761000000,"model":"{{MODEL}}","choices":[{"index":0,` +
-		`"message":{"role":"assistant","content":"SECRET_ANSWER_TEXT"},"finish_reason":"stop"}],` +
-		`"usage":{"prompt_tokens":11,"completion_tokens":3,"total_tokens":14}}`,
-	"responses": `{"id":"resp_NAPIFAKE","object":"response","model":"{{MODEL}}","status":"completed","output":[{"id":"msg_NAPIFAKE",` +
-		`"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"SECRET_ANSWER_TEXT"}]}],` +
-		`"usage":{"input_tokens":12,"output_tokens":4,"total_tokens":16}}`,
-	"messages": `{"id":"msg_NAPIFAKE","type":"message","role":"assistant","model":"{{MODEL}}","content":[{"type":"text",` +
-		`"text":"SECRET_ANSWER_TEXT"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":13,"output_tokens":5}}`,
-}
-
-func terminal(ev string) bool {
-	return strings.Contains(ev, "event: message_stop") || strings.Contains(ev, "event: response.completed") ||
-		strings.Contains(ev, "data: [DONE]")
-}
-
-func writeJSON(w http.ResponseWriter, status int, body string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = io.WriteString(w, body)
-}
+var writeJSON = conntest.WriteJSON
 
 func writeData(w http.ResponseWriter, data any) {
 	if data == nil {
 		data = []any{}
 	}
-	b, _ := json.Marshal(map[string]any{"success": true, "message": "", "data": data})
-	writeJSON(w, http.StatusOK, string(b))
+	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{"success": true, "message": "", "data": data})
 }
 
 func queryInt(r *http.Request, k string) int64 {
@@ -715,8 +535,7 @@ func (s *Server) logSelf(w http.ResponseWriter, r *http.Request, id int, u User)
 		match = append(match, l)
 	}
 	slices.SortStableFunc(match, func(a, b LogEntry) int { return int(b.CreatedAt - a.CreatedAt) })
-	from := min(int((page-1)*size), len(match))
-	to := min(from+int(size), len(match))
+	from, to := conntest.PageBounds(int(page), int(size), len(match))
 	items := []map[string]any{}
 	for i, l := range match[from:to] {
 		items = append(items, map[string]any{
@@ -769,21 +588,17 @@ func (s *Server) pricing(w http.ResponseWriter, u User) {
 		}
 		data = append(data, e)
 	}
-	b, _ := json.Marshal(map[string]any{
+	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{
 		"success": true, "data": data, "vendors": []map[string]any{{"id": 1, "name": "SECRET_VENDOR"}}, "group_ratio": ratios,
 		"usable_group": usable, "supported_endpoint": map[string]any{}, "auto_groups": []string{}, "pricing_version": "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
-	writeJSON(w, http.StatusOK, string(b))
 }
 
 func (s *Server) status(w http.ResponseWriter) {
-	addr := s.opt.ServerAddress
-	if addr == "" {
-		addr = "http://localhost:3000"
-	}
 	data := map[string]any{
-		"version": "v1.0.0-rc.44", "system_name": "New API", "server_address": addr, "github_client_id": "SECRET_GITHUB_CLIENT",
-		"footer_html": "SECRET_FOOTER", "quota_per_unit": json.Number(cmp.Or(s.opt.QuotaPerUnit, "500000")),
+		"version": "v1.0.0-rc.44", "system_name": "New API", "server_address": cmp.Or(s.opt.ServerAddress, "http://localhost:3000"),
+		"github_client_id": "SECRET_GITHUB_CLIENT", "footer_html": "SECRET_FOOTER",
+		"quota_per_unit": json.Number(cmp.Or(s.opt.QuotaPerUnit, "500000")),
 	}
 	if s.opt.QuotaPerUnit == "omit" {
 		delete(data, "quota_per_unit")
@@ -796,8 +611,7 @@ func (s *Server) channels(w http.ResponseWriter, r *http.Request) {
 	if size <= 0 {
 		size = 20
 	}
-	from := min(int((page-1)*size), len(s.opt.Channels))
-	to := min(from+int(size), len(s.opt.Channels))
+	from, to := conntest.PageBounds(int(page), int(size), len(s.opt.Channels))
 	items := []map[string]any{}
 	for _, c := range s.opt.Channels[from:to] {
 		items = append(items, map[string]any{

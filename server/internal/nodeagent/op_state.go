@@ -23,6 +23,7 @@ import (
 var (
 	errOpTrackerCapacityExceeded = errors.New("node op state tracker reached maxTrackedInstances with no deleted instance eligible for eviction")
 	errUncertainPersist          = errors.New("node op state persist uncertain after rename")
+	errTxFlagUncertain           = errors.New("node op tx commit flag revert could not be confirmed")
 )
 
 const (
@@ -177,8 +178,49 @@ type opTracker struct {
 	tombstoneOrder    []string
 	// 进程内在途 Provider.Stop（instanceID -> opID），防止并发 Reconcile 抢先确认。
 	inFlightStops map[string]string
+	fs            walFS
 	syncDirFn     func(string) error
 	commitTxFn    func(string) error
+}
+
+type walFile interface {
+	Write(p []byte) (int, error)
+	WriteAt(p []byte, off int64) (int, error)
+	Sync() error
+	Close() error
+}
+
+type walFS interface {
+	ReadFile(name string) ([]byte, error)
+	OpenFile(name string, flag int, perm os.FileMode) (walFile, error)
+	Rename(oldpath, newpath string) error
+	Remove(name string) error
+	Truncate(name string, size int64) error
+	MkdirAll(path string, perm os.FileMode) error
+	SyncDir(dir string) error
+}
+
+type osWalFS struct{}
+
+func (osWalFS) ReadFile(name string) ([]byte, error) {
+	return os.ReadFile(name) //nolint:gosec // 节点状态目录由服务端配置限定
+}
+
+func (osWalFS) OpenFile(name string, flag int, perm os.FileMode) (walFile, error) {
+	return os.OpenFile(name, flag, perm) //nolint:gosec // 节点状态目录由服务端配置限定
+}
+
+func (osWalFS) Rename(oldpath, newpath string) error         { return os.Rename(oldpath, newpath) }
+func (osWalFS) Remove(name string) error                     { return os.Remove(name) }
+func (osWalFS) Truncate(name string, size int64) error       { return os.Truncate(name, size) }
+func (osWalFS) MkdirAll(path string, perm os.FileMode) error { return os.MkdirAll(path, perm) }
+func (osWalFS) SyncDir(dir string) error                     { return syncDirectory(dir) }
+
+func (t *opTracker) getFS() walFS {
+	if t.fs != nil {
+		return t.fs
+	}
+	return osWalFS{}
 }
 
 func newOpTracker() *opTracker {
@@ -236,7 +278,7 @@ func (t *opTracker) loadFromDir(dir string) error {
 		return err
 	}
 
-	raw, err := os.ReadFile(p) //nolint:gosec // 节点状态目录由服务端配置限定
+	raw, err := t.getFS().ReadFile(p)
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -292,16 +334,31 @@ func (t *opTracker) loadFromDir(dir string) error {
 	t.deletedTombstones = st.DeletedTombstones
 	t.tombstoneOrder = st.TombstoneOrder
 	if normalized {
-		_ = t.persistLocked()
+		if perr := t.persistLocked(); perr != nil {
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("persist normalized node op state %s: %w", p, perr)
+			return t.corruptErr
+		}
 	}
 	return nil
 }
 
-// 兼容 "0\n"/"1\n"+JSON 与旧 JSON .tx；回滚顺序必须为“还原主 WAL → syncDir → 删 .tx → syncDir”。
+// 兼容 "0\n"/"1\n"+JSON 与旧 JSON .tx；回滚顺序必须为“还原主 WAL → syncDir → 删 .tx.abort → 删 .tx → syncDir”。
 func (t *opTracker) recoverUncommittedTx(dir, statePath string) error {
+	fs := t.getFS()
 	txPath := statePath + ".tx"
-	txRaw, err := os.ReadFile(txPath) //nolint:gosec // 节点状态目录由服务端配置限定
+	abortPath := txPath + ".abort"
+	aborted := false
+	if _, aerr := fs.ReadFile(abortPath); aerr == nil {
+		aborted = true
+	} else if !os.IsNotExist(aerr) {
+		return fmt.Errorf("read aborted node op tx marker %s: %w", abortPath, aerr)
+	}
+	txRaw, err := fs.ReadFile(txPath)
 	if os.IsNotExist(err) {
+		if aborted {
+			return fmt.Errorf("aborted node op tx marker %s present without tx backup %s", abortPath, txPath)
+		}
 		return nil
 	}
 	if err != nil {
@@ -325,7 +382,7 @@ func (t *opTracker) recoverUncommittedTx(dir, statePath string) error {
 	if err := json.Unmarshal(trimmed, &bk); err != nil {
 		return fmt.Errorf("decode uncommitted node op tx %s: %w", txPath, err)
 	}
-	if (hasFlagPrefix && committedPrefix) || (!hasFlagPrefix && bk.Committed) {
+	if !aborted && ((hasFlagPrefix && committedPrefix) || (!hasFlagPrefix && bk.Committed)) {
 		return nil
 	}
 	if bk.HadPrev {
@@ -333,19 +390,27 @@ func (t *opTracker) recoverUncommittedTx(dir, statePath string) error {
 		if len(trimmedPrev) == 0 || trimmedPrev[0] != '{' {
 			return fmt.Errorf("validate uncommitted node op tx %s: missing or invalid previous WAL object payload", txPath)
 		}
-		if err := writeAndRenameWALTemp(statePath+".restore.tmp", statePath, bk.Prev); err != nil {
+		if err := t.writeAndRenameWALTemp(statePath+".restore.tmp", statePath, bk.Prev); err != nil {
 			return fmt.Errorf("restore previous WAL from uncommitted tx %s: %w", txPath, err)
 		}
 	} else {
-		if err := os.Remove(statePath); err != nil && !os.IsNotExist(err) {
+		if err := fs.Remove(statePath); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove uncommitted WAL %s: %w", statePath, err)
 		}
 	}
-	// 先持久化恢复后的主 WAL 目录项，再删除 .tx，防止两步之间断电导致未提交 WAL 在无 .tx 状态下复活。
+	// 先持久化恢复后的主 WAL 目录项，再删除中止标记与 .tx，防止两步之间断电导致未提交 WAL 复活。
 	if err := t.syncDir(dir); err != nil {
 		return fmt.Errorf("sync restored WAL dir before removing tx %s: %w", dir, err)
 	}
-	if err := os.Remove(txPath); err != nil && !os.IsNotExist(err) {
+	if aborted {
+		if err := fs.Remove(abortPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove aborted tx marker %s: %w", abortPath, err)
+		}
+		if err := t.syncDir(dir); err != nil {
+			return fmt.Errorf("sync dir after removing aborted tx marker %s: %w", dir, err)
+		}
+	}
+	if err := fs.Remove(txPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove uncommitted tx %s: %w", txPath, err)
 	}
 	if err := t.syncDir(dir); err != nil {
@@ -589,22 +654,24 @@ func (t *opTracker) persistLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := writeAndRenameWAL(t.statePath, raw); err != nil {
+	if err := t.writeAndRenameWAL(t.statePath, raw); err != nil {
 		return err
 	}
 	if err := t.syncDir(dir); err != nil {
-		return fmt.Errorf("sync node op state dir: %w", err)
+		return fmt.Errorf("%w: sync node op state dir: %v", errUncertainPersist, err)
 	}
 	return nil
 }
 
 // 1) 写 "0\n"+旧 WAL 到 .tx+syncDir；2) 临时文件 fsync→Rename 主 WAL→syncDir；
-// 3) O_WRONLY 单字节 WriteAt('1', 0)+fsync 原地提交（不截断备份），失败写回 '0' 并恢复旧 WAL。
+// 3) O_WRONLY 单字节 WriteAt('1', 0)+fsync 原地提交（不截断备份），失败写回 '0' 并恢复旧 WAL；
+// 若写回 '0' 亦无法确认，尝试原子重写 .tx / 还原主 WAL / 写 .tx.abort 中止标记与截断 .tx，绝不留 '1\n' 静默提交。
 func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) {
 	if t.statePath == "" {
 		return false, nil
 	}
-	prevRaw, readErr := os.ReadFile(t.statePath) //nolint:gosec // 节点状态目录由服务端配置限定
+	fs := t.getFS()
+	prevRaw, readErr := fs.ReadFile(t.statePath)
 	hadPrev := readErr == nil
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return true, fmt.Errorf("snapshot previous node op state: %w", readErr)
@@ -625,12 +692,12 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 	txBytes := make([]byte, 2+len(txJSON))
 	txBytes[0], txBytes[1] = '0', '\n'
 	copy(txBytes[2:], txJSON)
-	if werr := writeAndRenameWALTemp(txPath+".tmp", txPath, txBytes); werr != nil {
+	if werr := t.writeAndRenameWALTemp(txPath+".tmp", txPath, txBytes); werr != nil {
 		return true, fmt.Errorf("write node op tx backup: %w", werr)
 	}
 	if serr := t.syncDir(dir); serr != nil {
 		// 主 WAL 未改写，清 .tx 或同步失败仍按不确定状态锁存损坏。
-		if rerr := os.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
+		if rerr := fs.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
 			t.corrupted = true
 			t.corruptErr = fmt.Errorf("%w: sync tx backup dir: %v; remove tx backup: %v", errUncertainPersist, serr, rerr)
 			return true, t.corruptErr
@@ -642,8 +709,8 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 		}
 		return true, fmt.Errorf("sync node op tx backup dir (previous WAL intact): %w", serr)
 	}
-	if err := writeAndRenameWAL(t.statePath, raw); err != nil {
-		if rerr := os.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
+	if err := t.writeAndRenameWAL(t.statePath, raw); err != nil {
+		if rerr := fs.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
 			t.corrupted = true
 			t.corruptErr = fmt.Errorf("%w: %v; remove tx backup: %v", errUncertainPersist, err, rerr)
 			return true, t.corruptErr
@@ -656,7 +723,7 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 		return true, err
 	}
 	if syncErr := t.syncDir(dir); syncErr != nil {
-		restoredPath, durablyRestored, restoreErr := t.restoreFromTxLocked(dir, txPath, prevRaw, hadPrev)
+		restoredPath, _, durablyRestored, restoreErr := t.restoreFromTxLocked(dir, txPath, prevRaw, hadPrev)
 		if durablyRestored {
 			return true, fmt.Errorf("sync node op state dir (previous WAL durably restored): %w", syncErr)
 		}
@@ -665,9 +732,21 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 		return restoredPath, t.corruptErr
 	}
 	if cerr := t.commitTx(txPath); cerr != nil {
-		restoredPath, durablyRestored, restoreErr := t.restoreFromTxLocked(dir, txPath, prevRaw, hadPrev)
+		flagUncertain := errors.Is(cerr, errTxFlagUncertain)
+		if flagUncertain {
+			// 原地写回 '0' 失败时，尝试经独立临时文件原子覆写 "0\n"+txJSON 并 syncDir。
+			if werr := t.writeAndRenameWALTemp(txPath+".revert.tmp", txPath, txBytes); werr == nil {
+				if serr := t.syncDir(dir); serr == nil {
+					flagUncertain = false
+				}
+			}
+		}
+		restoredPath, stateSynced, durablyRestored, restoreErr := t.restoreFromTxLocked(dir, txPath, prevRaw, hadPrev)
 		if durablyRestored {
 			return true, fmt.Errorf("commit node op tx (previous WAL durably restored): %w", cerr)
+		}
+		if flagUncertain && !stateSynced {
+			t.invalidateUncertainTxLocked(dir, txPath)
 		}
 		t.corrupted = true
 		t.corruptErr = fmt.Errorf("%w: commit tx: %v; restore previous WAL: %v", errUncertainPersist, cerr, restoreErr)
@@ -677,61 +756,113 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 }
 
 func (t *opTracker) commitTx(txPath string) error {
-	fn := t.commitTxFn
-	if fn == nil {
-		fn = commitTxFlag
+	if t.commitTxFn != nil {
+		return t.commitTxFn(txPath)
 	}
-	return fn(txPath)
+	return t.commitTxFlag(txPath)
 }
 
-func commitTxFlag(txPath string) error {
-	f, err := os.OpenFile(txPath, os.O_WRONLY, 0o600) //nolint:gosec // 节点状态目录由服务端配置限定
+func (t *opTracker) commitTxFlag(txPath string) error {
+	fs := t.getFS()
+	f, err := fs.OpenFile(txPath, os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	if _, err := f.WriteAt([]byte{'1'}, 0); err != nil {
-		_ = f.Close()
+		if rerr := revertTxFlagFile(fs, f, txPath); rerr != nil {
+			return fmt.Errorf("%w: write tx commit flag: %v; revert failed: %v", errTxFlagUncertain, err, rerr)
+		}
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		_, _ = f.WriteAt([]byte{'0'}, 0)
-		_ = f.Sync()
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		if rf, rerr := os.OpenFile(txPath, os.O_WRONLY, 0o600); rerr == nil { //nolint:gosec // 节点状态目录由服务端配置限定
-			_, _ = rf.WriteAt([]byte{'0'}, 0)
-			_ = rf.Sync()
-			_ = rf.Close()
+		if rerr := revertTxFlagFile(fs, f, txPath); rerr != nil {
+			return fmt.Errorf("%w: sync tx commit flag: %v; revert failed: %v", errTxFlagUncertain, err, rerr)
 		}
 		return err
 	}
+	// f.Sync() 成功即到达不可逆提交点：不再因 Close 错误假装回滚，避免磁盘已提交却回报中止。
+	_ = f.Close()
 	return nil
 }
 
-func (t *opTracker) restoreFromTxLocked(dir, txPath string, prevRaw []byte, hadPrev bool) (pathRestored, durablyRestored bool, err error) {
+func revertTxFlagFile(fs walFS, f walFile, txPath string) error {
+	var err1 error
+	if f != nil {
+		if _, werr := f.WriteAt([]byte{'0'}, 0); werr != nil {
+			err1 = werr
+		} else if serr := f.Sync(); serr != nil {
+			err1 = serr
+		}
+		if cerr := f.Close(); cerr != nil && err1 == nil {
+			err1 = cerr
+		}
+		if err1 == nil {
+			return nil
+		}
+	}
+	rf, oerr := fs.OpenFile(txPath, os.O_WRONLY, 0o600)
+	if oerr != nil {
+		return fmt.Errorf("primary revert (%v); reopen tx failed: %w", err1, oerr)
+	}
+	if _, werr := rf.WriteAt([]byte{'0'}, 0); werr != nil {
+		_ = rf.Close()
+		return fmt.Errorf("primary revert (%v); reopen write failed: %w", err1, werr)
+	}
+	if serr := rf.Sync(); serr != nil {
+		_ = rf.Close()
+		return fmt.Errorf("primary revert (%v); reopen sync failed: %w", err1, serr)
+	}
+	_ = rf.Close()
+	return nil
+}
+
+func (t *opTracker) invalidateUncertainTxLocked(dir, txPath string) {
+	fs := t.getFS()
+	abortPath := txPath + ".abort"
+	if err := t.writeAndRenameWALTemp(abortPath+".tmp", abortPath, []byte("abort\n")); err == nil {
+		if serr := t.syncDir(dir); serr == nil {
+			return
+		}
+	}
+	// 仅在 Truncate 或写回 '0' 明确成功时才 fsync .tx，绝不可在失败后把脏页中的 '1\n' 刷入持久存储。
+	if terr := fs.Truncate(txPath, 0); terr == nil {
+		if f, err := fs.OpenFile(txPath, os.O_WRONLY, 0o600); err == nil {
+			_ = f.Sync()
+			_ = f.Close()
+		}
+		return
+	}
+	if f, err := fs.OpenFile(txPath, os.O_WRONLY, 0o600); err == nil {
+		if _, werr := f.WriteAt([]byte{'0'}, 0); werr == nil {
+			_ = f.Sync()
+		}
+		_ = f.Close()
+	}
+}
+
+func (t *opTracker) restoreFromTxLocked(dir, txPath string, prevRaw []byte, hadPrev bool) (pathRestored, stateSynced, durablyRestored bool, err error) {
+	fs := t.getFS()
 	if hadPrev {
-		if werr := writeAndRenameWALTemp(t.statePath+".restore.tmp", t.statePath, prevRaw); werr != nil {
-			// 恢复主 WAL 失败：保留 committed=false 的 .tx 以便重启时 recoverUncommittedTx 自动回滚或锁存损坏。
-			return false, false, werr
+		if werr := t.writeAndRenameWALTemp(t.statePath+".restore.tmp", t.statePath, prevRaw); werr != nil {
+			// 恢复主 WAL 失败：保留 .tx 以便重启时 recoverUncommittedTx 自动回滚或锁存损坏。
+			return false, false, false, werr
 		}
 	} else {
-		if rerr := os.Remove(t.statePath); rerr != nil && !os.IsNotExist(rerr) {
-			return false, false, rerr
+		if rerr := fs.Remove(t.statePath); rerr != nil && !os.IsNotExist(rerr) {
+			return false, false, false, rerr
 		}
 	}
 	// 先 syncDir 确认旧 WAL 落盘再删 .tx，防断电丢备份。
 	if serr := t.syncDir(dir); serr != nil {
-		return true, false, serr
+		return true, false, false, serr
 	}
-	if rerr := os.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
-		return true, false, rerr
+	if rerr := fs.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
+		return true, true, false, rerr
 	}
 	if serr := t.syncDir(dir); serr != nil {
-		return true, false, serr
+		return true, true, false, serr
 	}
-	return true, true, nil
+	return true, true, true, nil
 }
 
 func (t *opTracker) encodeAndPrepareWAL() ([]byte, string, error) {
@@ -745,46 +876,45 @@ func (t *opTracker) encodeAndPrepareWAL() ([]byte, string, error) {
 		return nil, "", fmt.Errorf("encode node op state: %w", err)
 	}
 	dir := filepath.Dir(t.statePath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := t.getFS().MkdirAll(dir, 0o700); err != nil {
 		return nil, "", fmt.Errorf("mkdir node op state dir: %w", err)
 	}
 	return raw, dir, nil
 }
 
 func (t *opTracker) syncDir(dir string) error {
-	fn := t.syncDirFn
-	if fn == nil {
-		fn = syncDirectory
+	if t.syncDirFn != nil {
+		return t.syncDirFn(dir)
 	}
-	return fn(dir)
+	return t.getFS().SyncDir(dir)
 }
 
-func writeAndRenameWAL(dst string, raw []byte) error {
-	tmp := dst + ".tmp"
-	return writeAndRenameWALTemp(tmp, dst, raw)
+func (t *opTracker) writeAndRenameWAL(dst string, raw []byte) error {
+	return t.writeAndRenameWALTemp(dst+".tmp", dst, raw)
 }
 
-func writeAndRenameWALTemp(tmp, dst string, raw []byte) error {
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // 节点状态目录由服务端配置限定
+func (t *opTracker) writeAndRenameWALTemp(tmp, dst string, raw []byte) error {
+	fs := t.getFS()
+	f, err := fs.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("open node op state temp file: %w", err)
 	}
 	if _, err := f.Write(raw); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmp)
+		_ = fs.Remove(tmp)
 		return fmt.Errorf("write node op state temp file: %w", err)
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmp)
+		_ = fs.Remove(tmp)
 		return fmt.Errorf("sync node op state temp file: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
+		_ = fs.Remove(tmp)
 		return fmt.Errorf("close node op state temp file: %w", err)
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
+	if err := fs.Rename(tmp, dst); err != nil {
+		_ = fs.Remove(tmp)
 		return fmt.Errorf("rename node op state: %w", err)
 	}
 	return nil
@@ -872,6 +1002,64 @@ func removeFromSlice(order []string, target string) []string {
 	return order
 }
 
+func (t *opTracker) touchOrderLocked(instanceID string) {
+	n := len(t.order)
+	if n == 0 || t.order[n-1] == instanceID {
+		return
+	}
+	for i, id := range t.order {
+		if id == instanceID {
+			t.order = append(t.order[:i], t.order[i+1:]...)
+			t.order = append(t.order, instanceID)
+			return
+		}
+	}
+}
+
+func isPreDispatchRejectionOnly(rec *instanceOpRecord) bool {
+	if rec == nil || rec.Deleted || rec.PendingStopOpID != "" ||
+		rec.LastEnsureOpBase != "" || rec.LastStoppedOpID != "" ||
+		rec.LastContainerToken != "" || rec.MaxFenceSeq != 0 ||
+		rec.LastOpBase != "" || len(rec.MaxAttemptByOp) > 0 ||
+		len(rec.RetiredEnsureOps) > 0 || len(rec.CompletedStops) == 0 {
+		return false
+	}
+	for _, sr := range rec.CompletedStops {
+		if sr.Ok || !isDefinitiveStopRejection(sr.ErrorCode) {
+			return false
+		}
+	}
+	return true
+}
+
+func (t *opTracker) rollbackRecordMutationLocked(instanceID string, prevRec *instanceOpRecord, mut recordMutation, prevOrder, prevTombOrder []string) {
+	if mut.created {
+		delete(t.instances, instanceID)
+	} else {
+		t.instances[instanceID] = prevRec
+	}
+	if mut.hadInstTomb {
+		t.deletedTombstones[instanceID] = mut.prevInstTomb
+	}
+	if mut.evictedID != "" {
+		if mut.evictedRec != nil {
+			t.instances[mut.evictedID] = mut.evictedRec
+		}
+		if mut.insertedEvictTomb {
+			if mut.hadEvictedTomb {
+				t.deletedTombstones[mut.evictedID] = mut.prevEvictedTomb
+			} else {
+				delete(t.deletedTombstones, mut.evictedID)
+			}
+		}
+		if mut.poppedTombID != "" {
+			t.deletedTombstones[mut.poppedTombID] = mut.poppedTomb
+		}
+	}
+	t.order = prevOrder
+	t.tombstoneOrder = prevTombOrder
+}
+
 func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, recordMutation, error) {
 	if t.instances == nil {
 		t.instances = map[string]*instanceOpRecord{}
@@ -880,11 +1068,14 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 		t.deletedTombstones = map[string]deletedTombstone{}
 	}
 	if cur, ok := t.instances[instanceID]; ok && cur != nil {
+		t.touchOrderLocked(instanceID)
 		return cur, recordMutation{}, nil
 	}
 	var mut recordMutation
 	if len(t.order) >= maxTrackedInstances {
-		// 仅淘汰已删除且无待重放/未决停机的记录并迁入 deletedTombstones，绝不淘汰存活实例。
+		// 1) 优先淘汰最久未更新的已删除且无待重放/未决停机记录并迁入 deletedTombstones；
+		// 2) 若无已删除槽位，再淘汰仅含派发前拒收（无活跃运行历史）的未知实例记录（优先已送达），防 4096 槽位永久卡死；
+		// 绝不淘汰存活实例。
 		evictIdx := -1
 		var (
 			evictTomb    deletedTombstone
@@ -906,6 +1097,28 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 				evictTomb = tomb
 				hasEvictTomb = ok
 				break
+			}
+		}
+		if evictIdx < 0 {
+			for i, id := range t.order {
+				r := t.instances[id]
+				if isPreDispatchRejectionOnly(r) && r.PendingResult == nil {
+					evictIdx = i
+					mut.evictedID = id
+					mut.evictedRec = r
+					break
+				}
+			}
+		}
+		if evictIdx < 0 {
+			for i, id := range t.order {
+				r := t.instances[id]
+				if isPreDispatchRejectionOnly(r) {
+					evictIdx = i
+					mut.evictedID = id
+					mut.evictedRec = r
+					break
+				}
 			}
 		}
 		if evictIdx < 0 {
@@ -1366,31 +1579,7 @@ func (t *opTracker) recordCompletedSameStop(instanceID, opID string, fenceSeq ui
 	rec.PendingResult = &pendCopy
 	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
 		if pathRestored {
-			if mut.created {
-				delete(t.instances, instanceID)
-			} else {
-				t.instances[instanceID] = prevRec
-			}
-			if mut.hadInstTomb {
-				t.deletedTombstones[instanceID] = mut.prevInstTomb
-			}
-			if mut.evictedID != "" {
-				if mut.evictedRec != nil {
-					t.instances[mut.evictedID] = mut.evictedRec
-				}
-				if mut.insertedEvictTomb {
-					if mut.hadEvictedTomb {
-						t.deletedTombstones[mut.evictedID] = mut.prevEvictedTomb
-					} else {
-						delete(t.deletedTombstones, mut.evictedID)
-					}
-				}
-				if mut.poppedTombID != "" {
-					t.deletedTombstones[mut.poppedTombID] = mut.poppedTomb
-				}
-			}
-			t.order = prevOrder
-			t.tombstoneOrder = prevTombOrder
+			t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
 		}
 		return err
 	}
@@ -1525,31 +1714,7 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 	}
 	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
 		if pathRestored {
-			if mut.created {
-				delete(t.instances, instanceID)
-			} else {
-				t.instances[instanceID] = prevRec
-			}
-			if mut.hadInstTomb {
-				t.deletedTombstones[instanceID] = mut.prevInstTomb
-			}
-			if mut.evictedID != "" {
-				if mut.evictedRec != nil {
-					t.instances[mut.evictedID] = mut.evictedRec
-				}
-				if mut.insertedEvictTomb {
-					if mut.hadEvictedTomb {
-						t.deletedTombstones[mut.evictedID] = mut.prevEvictedTomb
-					} else {
-						delete(t.deletedTombstones, mut.evictedID)
-					}
-				}
-				if mut.poppedTombID != "" {
-					t.deletedTombstones[mut.poppedTombID] = mut.poppedTomb
-				}
-			}
-			t.order = prevOrder
-			t.tombstoneOrder = prevTombOrder
+			t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
 		}
 		return err
 	}
@@ -1744,9 +1909,17 @@ func (t *opTracker) recordRuntimeToken(instanceID, opID, token string) {
 	if rec.LastContainerToken == token && rec.LastContainerTokenOp == base {
 		return
 	}
+	prevTok, prevTokOp := rec.LastContainerToken, rec.LastContainerTokenOp
 	rec.LastContainerToken = token
 	rec.LastContainerTokenOp = base
-	_ = t.persistLocked()
+	if perr := t.persistLocked(); perr != nil {
+		rec.LastContainerToken = prevTok
+		rec.LastContainerTokenOp = prevTokOp
+		if errors.Is(perr, errUncertainPersist) {
+			t.corrupted = true
+			t.corruptErr = perr
+		}
+	}
 }
 
 // 仅实机容器 ID 变化（外部/N-1 重建，非自重启）时淘汰旧代次。
@@ -1764,6 +1937,7 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 		rec.LastContainerTokenOp != rec.LastEnsureOpBase || rec.LastContainerToken == liveToken {
 		return false
 	}
+	prevRec := rec.clone()
 	if rec.LastEnsureOpBase != "" {
 		retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
 		rec.LastEnsureOpBase = ""
@@ -1775,7 +1949,14 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 	rec.PriorPendingStopOpIDs = nil
 	rec.PendingStopTokens = nil
 	rec.PendingStopFences = nil
-	_ = t.persistLocked()
+	if perr := t.persistLocked(); perr != nil {
+		t.instances[instanceID] = prevRec
+		if errors.Is(perr, errUncertainPersist) {
+			t.corrupted = true
+			t.corruptErr = perr
+		}
+		return false
+	}
 	return true
 }
 
@@ -1923,31 +2104,7 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 	}
 	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
 		if pathRestored {
-			if mut.created {
-				delete(t.instances, instanceID)
-			} else {
-				t.instances[instanceID] = prevRec
-			}
-			if mut.hadInstTomb {
-				t.deletedTombstones[instanceID] = mut.prevInstTomb
-			}
-			if mut.evictedID != "" {
-				if mut.evictedRec != nil {
-					t.instances[mut.evictedID] = mut.evictedRec
-				}
-				if mut.insertedEvictTomb {
-					if mut.hadEvictedTomb {
-						t.deletedTombstones[mut.evictedID] = mut.prevEvictedTomb
-					} else {
-						delete(t.deletedTombstones, mut.evictedID)
-					}
-				}
-				if mut.poppedTombID != "" {
-					t.deletedTombstones[mut.poppedTombID] = mut.poppedTomb
-				}
-			}
-			t.order = prevOrder
-			t.tombstoneOrder = prevTombOrder
+			t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
 		}
 		return err
 	}
@@ -2041,19 +2198,13 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 		recordRejectedStopLocked(rec, opID, sr)
 	}
 	if err := t.persistLocked(); err != nil {
+		t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
 		if isDefRejection {
-			if mut.created {
-				delete(t.instances, instanceID)
-			} else {
-				t.instances[instanceID] = prevRec
-			}
-			if mut.hadInstTomb {
-				t.deletedTombstones[instanceID] = mut.prevInstTomb
-			}
-			t.order = prevOrder
-			t.tombstoneOrder = prevTombOrder
 			t.corrupted = true
 			t.corruptErr = fmt.Errorf("%w: persist definitive stop rejection %s failed: %v", errUncertainPersist, opID, err)
+		} else if errors.Is(err, errUncertainPersist) {
+			t.corrupted = true
+			t.corruptErr = err
 		}
 		return err
 	}
@@ -2100,8 +2251,16 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 		}
 		// 已记为明确拒收的尝试（含旧 WAL）直接撤回，绝不升级 Ok。
 		if isRecordedDefinitiveRejectionLocked(rec, opID) {
+			prevRec := rec.clone()
 			retirePendingStopLocked(rec, opID)
-			_ = t.persistLocked()
+			if perr := t.persistLocked(); perr != nil {
+				t.instances[instanceID] = prevRec
+				if errors.Is(perr, errUncertainPersist) {
+					t.corrupted = true
+					t.corruptErr = perr
+				}
+				return "", nil
+			}
 			continue
 		}
 		// 非 missing 时须精确匹配 liveToken，防同名替换容器 exited 误确认原容器 Stop。
@@ -2112,6 +2271,9 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 		if state != docker.StateMissing && expectedToken != "" && liveToken != expectedToken {
 			return "", nil
 		}
+		prevRec := rec.clone()
+		prevOrder := append([]string(nil), t.order...)
+		t.touchOrderLocked(instanceID)
 		recFence := rec.PendingStopFences[opID]
 		if recFence == 0 {
 			recFence = rec.MaxFenceSeq
@@ -2132,7 +2294,15 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 		pendCopy := sr
 		rec.LastResult = &lastCopy
 		rec.PendingResult = &pendCopy
-		_ = t.persistLocked()
+		if perr := t.persistLocked(); perr != nil {
+			t.instances[instanceID] = prevRec
+			t.order = prevOrder
+			if errors.Is(perr, errUncertainPersist) {
+				t.corrupted = true
+				t.corruptErr = perr
+			}
+			return "", nil
+		}
 		return opID, sr.toProto()
 	}
 	if rec.LastStoppedOpID != "" {
@@ -2179,8 +2349,15 @@ func (t *opTracker) markDelivered(instanceID string, res *tunnelv1.OperationResu
 		rec.PendingResult.ErrorCode != res.GetErrorCode() {
 		return
 	}
+	prevPending := rec.PendingResult
 	rec.PendingResult = nil
-	_ = t.persistLocked()
+	if perr := t.persistLocked(); perr != nil {
+		rec.PendingResult = prevPending
+		if errors.Is(perr, errUncertainPersist) {
+			t.corrupted = true
+			t.corruptErr = perr
+		}
+	}
 }
 
 type replayItem struct {

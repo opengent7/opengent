@@ -1,5 +1,3 @@
--- 租户级声明式模型网关策略规则（D-127）。全部查询均按 tenant_id 过滤并受 FORCE ROW LEVEL SECURITY 约束。
-
 -- name: ListModelGatewayPolicies :many
 SELECT * FROM model_gateway_policies
 WHERE tenant_id = sqlc.arg('tenant_id')

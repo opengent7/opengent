@@ -1,5 +1,3 @@
--- 实例快照（需求文档 §5.3.7；M2 S2）。
-
 -- name: CreateSnapshot :one
 INSERT INTO snapshots (id, tenant_id, project_id, instance_id, owner_id, type, object_key, runtime_version_id, operation_id, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -12,7 +10,6 @@ SELECT * FROM snapshots WHERE tenant_id = $1 AND instance_id = $2 AND id = $3;
 SELECT * FROM snapshots WHERE tenant_id = $1 AND instance_id = $2 AND id = $3 FOR UPDATE;
 
 -- name: ListInstanceSnapshotsPage :many
--- 实例的快照，最新的在前，按 (created_at, id) 倒序游标分页。
 SELECT * FROM snapshots
 WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
   AND (sqlc.narg('before_created_at')::timestamptz IS NULL
@@ -40,7 +37,6 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('
 RETURNING *;
 
 -- name: FailSnapshot :exec
--- 未完成的快照标记为失败（已完成或正在删除的不变）。
 UPDATE snapshots SET status = 'failed', error = $3, updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND status IN ('pending', 'uploading');
 
@@ -54,8 +50,6 @@ LIMIT 1;
 DELETE FROM snapshots WHERE tenant_id = $1 AND id = $2;
 
 -- name: SnapshotUsage :one
--- 快照占用的存储（需求文档 §5.3.7"配额"，D-058）：租户、项目、成员（实例所有者）三级。v1 快照计密文大小，v2 快照计
--- 去重后的 pack 大小（每个 pack 只计一次）与各自的索引大小。
 SELECT
     (coalesce(sum(s.size_bytes) FILTER (WHERE s.format_version = 1), 0)
      + coalesce(sum(s.index_bytes) FILTER (WHERE s.format_version = 2), 0)
@@ -82,7 +76,6 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: LatestAvailableSnapshotV2 :one
--- 同一实例最近一份可用的 v2 快照（增量快照以它的索引为基准）。
 SELECT snapshots.* FROM snapshots
 WHERE snapshots.tenant_id = $1 AND snapshots.instance_id = $2 AND snapshots.status = 'available' AND snapshots.format_version = 2
   AND NOT EXISTS (
@@ -109,14 +102,12 @@ WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('pack_id') AND NOT
 ON CONFLICT (snapshot_id, pack_id) DO UPDATE SET tenant_id = excluded.tenant_id;
 
 -- name: ListSnapshotPacks :many
--- 快照引用的 pack（恢复时为它们签发预签名 GET）。
 SELECT p.* FROM snapshot_packs p
 JOIN snapshot_pack_refs r ON r.tenant_id = p.tenant_id AND r.pack_id = p.id
 WHERE r.tenant_id = $1 AND r.snapshot_id = $2
 ORDER BY p.id;
 
 -- name: ListOrphanSnapshotPacks :many
--- 实例中不再被任何快照引用的 pack（删除快照后回收）。
 SELECT p.* FROM snapshot_packs p
 WHERE p.tenant_id = $1 AND p.instance_id = $2
   AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id)
@@ -136,7 +127,6 @@ WITH transferred_packs AS (
 )
 UPDATE snapshots s SET owner_id = sqlc.arg('owner_id'), updated_at = now()
 WHERE s.tenant_id = sqlc.arg('tenant_id') AND s.instance_id = sqlc.arg('instance_id');
-
 
 -- name: LockSnapshotInstance :one
 -- 快照引用与删除的统一锁，包含已清除但仍有快照的实例。锁顺序：实例、快照、pack。

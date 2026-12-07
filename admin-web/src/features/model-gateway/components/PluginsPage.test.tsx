@@ -1,5 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -7,6 +6,7 @@ import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import type { TenantPlugin } from "~/features/model-gateway/api";
 import { PluginsPage } from "~/features/model-gateway/components/PluginsPage";
+import { renderWithQueryClient } from "~/test/render";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn() }));
 vi.mock("~/features/shell/context", () => ({ useCurrentAccess: mocks.access }));
@@ -85,17 +85,7 @@ function plugin(over: Partial<TenantPlugin> & Pick<TenantPlugin, "plugin_key">):
 
 function setup(items: TenantPlugin[]) {
   const list = vi.spyOn(api.modelGatewayPlugins, "list").mockResolvedValue({ items } as never);
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({
-          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-        })
-      }
-    >
-      <PluginsPage tenant="acme" />
-    </QueryClientProvider>,
-  );
+  renderWithQueryClient(<PluginsPage tenant="acme" />);
   return { list };
 }
 
@@ -181,11 +171,7 @@ it("renders the loading, empty and error states", async () => {
   const pending = vi
     .spyOn(api.modelGatewayPlugins, "list")
     .mockReturnValue(new Promise(() => {}) as never);
-  const { unmount } = render(
-    <QueryClientProvider client={new QueryClient()}>
-      <PluginsPage tenant="acme" />
-    </QueryClientProvider>,
-  );
+  const { unmount } = renderWithQueryClient(<PluginsPage tenant="acme" />);
   expect(screen.getByTestId("plugins-loading")).toHaveAttribute("aria-busy", "true");
   unmount();
   pending.mockRestore();
@@ -196,24 +182,14 @@ it("renders the loading, empty and error states", async () => {
 
 it("shows an error when the catalog cannot be loaded", async () => {
   vi.spyOn(api.modelGatewayPlugins, "list").mockRejectedValue(new Error("boom"));
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <PluginsPage tenant="acme" />
-    </QueryClientProvider>,
-  );
+  renderWithQueryClient(<PluginsPage tenant="acme" />);
   expect(await screen.findByRole("alert")).toBeInTheDocument();
 });
 
 it("renders nothing for non-admins (gate)", () => {
   mocks.access.mockReturnValue(MEMBER);
   const list = vi.spyOn(api.modelGatewayPlugins, "list");
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <PluginsPage tenant="acme" />
-    </QueryClientProvider>,
-  );
+  renderWithQueryClient(<PluginsPage tenant="acme" />);
   expect(screen.getByText("仅租户管理员可用")).toBeInTheDocument();
   expect(list).not.toHaveBeenCalled();
 });

@@ -2,102 +2,16 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 
 	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
-
-type CapabilityService interface {
-	ListSkills(ctx context.Context, projectID string) ([]service.SkillView, error)
-	CreateSkill(ctx context.Context, in service.SkillInput) (service.SkillView, error)
-	GetSkill(ctx context.Context, id string) (service.SkillView, error)
-	UpdateSkill(ctx context.Context, id string, in service.SkillInput) (service.SkillView, error)
-	DeleteSkill(ctx context.Context, id string) error
-	ListSkillVersions(ctx context.Context, id string) ([]service.SkillVersionView, error)
-	CreateSkillVersion(ctx context.Context, id string, in service.PackageInput) (service.SkillVersionView, error)
-
-	ListMcpServers(ctx context.Context, projectID string) ([]service.McpView, error)
-	CreateMcpServer(ctx context.Context, in service.McpInput) (service.McpView, error)
-	CreateGatewayMcpServer(ctx context.Context, in service.McpInput) (service.McpView, error)
-	GetMcpServer(ctx context.Context, id string) (service.McpView, error)
-	UpdateMcpServer(ctx context.Context, id string, in service.McpInput) (service.McpView, error)
-	UpdateMcpServerConfig(ctx context.Context, id string, in service.McpInput) (service.McpView, error)
-	UpdateGatewayMcpServer(ctx context.Context, id string, in service.McpInput) (service.McpView, error)
-	DeleteMcpServer(ctx context.Context, id string) error
-	TestMcpServer(ctx context.Context, id string) (gateway.MCPProbeResult, error)
-	ListMcpServerRequests(ctx context.Context, mcpID string, query service.MCPProxyRequestQuery) (service.MCPProxyRequestPage, error)
-	ListMcpProxyRequests(ctx context.Context, query service.MCPProxyRequestQuery) (service.MCPProxyRequestPage, error)
-
-	ListAgentPlugins(ctx context.Context, projectID string) ([]service.PluginView, error)
-	CreateAgentPlugin(ctx context.Context, in service.PluginInput) (service.PluginView, error)
-	GetAgentPlugin(ctx context.Context, id string) (service.PluginView, error)
-	UpdateAgentPlugin(ctx context.Context, id string, in service.PluginInput) (service.PluginView, error)
-	DeleteAgentPlugin(ctx context.Context, id string) error
-	ListAgentPluginVersions(ctx context.Context, id string) ([]service.PluginVersionView, error)
-	CreateAgentPluginVersion(ctx context.Context, id string, in service.PackageInput) (service.PluginVersionView, error)
-	ApproveAgentPluginVersion(ctx context.Context, pluginID, versionID string, allowDomains []string) (service.PluginView, error)
-	McpEgress(ctx context.Context, id string) ([]service.CapabilityEgress, error)
-	AllowMcpEgress(ctx context.Context, id string, domains []string) ([]service.CapabilityEgress, error)
-	PluginEgress(ctx context.Context, id, versionID string) ([]service.CapabilityEgress, error)
-	AllowPluginEgress(ctx context.Context, id, versionID string, domains []string) ([]service.CapabilityEgress, error)
-
-	ListAssignments(ctx context.Context, projectID string) ([]service.AssignmentView, error)
-	SetAssignment(ctx context.Context, in service.AssignmentInput) (service.AssignmentView, error)
-	ListInstance(ctx context.Context, instanceID string) (service.InstanceCapabilityList, error)
-	SetInstance(ctx context.Context, instanceID string, toggles []service.InstanceToggle) (service.InstanceCapabilityList, error)
-}
-
-func recast[T any](v any) (T, error) {
-	var out T
-	b, err := json.Marshal(v)
-	if err != nil {
-		return out, err
-	}
-	err = json.Unmarshal(b, &out)
-	return out, err
-}
-
-func agentStrings(in *[]gen.AgentKind) *[]string {
-	if in == nil {
-		return nil
-	}
-	out := make([]string, 0, len(*in))
-	for _, a := range *in {
-		out = append(out, string(a))
-	}
-	return &out
-}
-
-func agentKinds(in []string) []gen.AgentKind {
-	out := make([]gen.AgentKind, 0, len(in))
-	for _, a := range in {
-		out = append(out, gen.AgentKind(a))
-	}
-	return out
-}
-
-func strPtr[T ~string](v *T) *string {
-	if v == nil {
-		return nil
-	}
-	s := string(*v)
-	return &s
-}
-
-func optional(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
 
 func readPackage(zipBody io.Reader, git *gen.GitPackageSource) (service.PackageInput, error) {
 	if git != nil {
@@ -124,15 +38,15 @@ func readPackage(zipBody io.Reader, git *gen.GitPackageSource) (service.PackageI
 
 func packageSourceDTO(s service.PackageSourceView) gen.PackageSource {
 	return gen.PackageSource{
-		Type: gen.PackageSourceType(s.Type), Url: optional(s.URL), Ref: optional(s.Ref), Commit: optional(s.Commit),
-		Path: optional(s.Path), Plugin: optional(s.Plugin),
+		Type: gen.PackageSourceType(s.Type), Url: optStr(s.URL), Ref: optStr(s.Ref), Commit: optStr(s.Commit),
+		Path: optStr(s.Path), Plugin: optStr(s.Plugin),
 	}
 }
 
 func skillDTO(v service.SkillView) gen.Skill {
 	return gen.Skill{
-		Id: v.ID, Scope: gen.SkillScope(v.Scope), ProjectId: optional(v.ProjectID), Name: v.Name, Description: v.Description,
-		ApplicableAgents: agentKinds(v.ApplicableAgents), Status: gen.SkillStatus(v.Status), Mode: gen.SkillMode(v.Mode),
+		Id: v.ID, Scope: gen.SkillScope(v.Scope), ProjectId: optStr(v.ProjectID), Name: v.Name, Description: v.Description,
+		ApplicableAgents: typed[gen.AgentKind](v.ApplicableAgents), Status: gen.SkillStatus(v.Status), Mode: gen.SkillMode(v.Mode),
 		CurrentVersion: int(v.CurrentVersion), CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
@@ -142,21 +56,15 @@ func (a *API) ListSkills(ctx context.Context, req gen.ListSkillsRequestObject) (
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListSkills200JSONResponse{Items: make([]gen.Skill, 0, len(vs))}
-	for _, v := range vs {
-		resp.Items = append(resp.Items, skillDTO(v))
-	}
-	return resp, nil
+	return gen.ListSkills200JSONResponse{Items: mapSlice(vs, skillDTO)}, nil
 }
 
 func (a *API) CreateSkill(ctx context.Context, req gen.CreateSkillRequestObject) (gen.CreateSkillResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	v, err := a.Capabilities.CreateSkill(ctx, service.SkillInput{
-		Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Mode: deref(strPtr(b.Mode)),
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents),
+	v, err := requireBody(req.Body, func(b *gen.CreateSkillRequest) (service.SkillView, error) {
+		return a.Capabilities.CreateSkill(ctx, service.SkillInput{
+			Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Mode: enumStr(b.Mode),
+			Description: b.Description, Agents: strsPtr(b.ApplicableAgents),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -173,12 +81,10 @@ func (a *API) GetSkill(ctx context.Context, req gen.GetSkillRequestObject) (gen.
 }
 
 func (a *API) UpdateSkill(ctx context.Context, req gen.UpdateSkillRequestObject) (gen.UpdateSkillResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	v, err := a.Capabilities.UpdateSkill(ctx, req.Skill, service.SkillInput{
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status),
+	v, err := requireBody(req.Body, func(b *gen.UpdateSkillRequest) (service.SkillView, error) {
+		return a.Capabilities.UpdateSkill(ctx, req.Skill, service.SkillInput{
+			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Status: strPtr(b.Status),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -205,11 +111,7 @@ func (a *API) ListSkillVersions(ctx context.Context, req gen.ListSkillVersionsRe
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListSkillVersions200JSONResponse{Items: make([]gen.SkillVersion, 0, len(vs))}
-	for _, v := range vs {
-		resp.Items = append(resp.Items, skillVersionDTO(v))
-	}
-	return resp, nil
+	return gen.ListSkillVersions200JSONResponse{Items: mapSlice(vs, skillVersionDTO)}, nil
 }
 
 func (a *API) CreateSkillVersion(ctx context.Context, req gen.CreateSkillVersionRequestObject) (gen.CreateSkillVersionResponseObject, error) {
@@ -225,50 +127,41 @@ func (a *API) CreateSkillVersion(ctx context.Context, req gen.CreateSkillVersion
 }
 
 func mcpDTO(v service.McpView) (gen.McpServer, error) {
-	out := gen.McpServer{
-		Id: v.ID, Scope: gen.McpServerScope(v.Scope), ProjectId: optional(v.ProjectID), Name: v.Name, Description: v.Description,
-		Kind: gen.McpServerKind(v.Kind), ApplicableAgents: agentKinds(v.ApplicableAgents), Status: gen.McpServerStatus(v.Status),
-		Mode: gen.McpServerMode(v.Mode), ConfigVersion: int(v.ConfigVersion), CreatedBy: v.CreatedBy,
-		UncoveredDomains: optionalList(v.UncoveredDomains),
-		CreatedAt:        v.CreatedAt, UpdatedAt: v.UpdatedAt,
+	stdio, err := remarshalPtr[gen.McpStdio](v.Config.Stdio)
+	if err != nil {
+		return gen.McpServer{}, err
 	}
-	if v.Config.Stdio != nil {
-		s, err := recast[gen.McpStdio](v.Config.Stdio)
-		if err != nil {
-			return out, err
-		}
-		out.Stdio = &s
+	remote, err := remarshalPtr[gen.McpRemote](v.Config.Remote)
+	if err != nil {
+		return gen.McpServer{}, err
+	}
+	out := gen.McpServer{
+		Id: v.ID, Scope: gen.McpServerScope(v.Scope), ProjectId: optStr(v.ProjectID), Name: v.Name, Description: v.Description,
+		Kind: gen.McpServerKind(v.Kind), ApplicableAgents: typed[gen.AgentKind](v.ApplicableAgents), Status: gen.McpServerStatus(v.Status),
+		Mode: gen.McpServerMode(v.Mode), ConfigVersion: int(v.ConfigVersion), CreatedBy: v.CreatedBy,
+		UncoveredDomains: optNonNilSlice(v.UncoveredDomains), Stdio: stdio, Remote: remote,
+		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 	if v.Config.Remote != nil {
-		r, err := recast[gen.McpRemote](v.Config.Remote)
-		if err != nil {
-			return out, err
-		}
-		out.Remote = &r
-		dm := gen.McpServerDeliveryMode(v.Config.Remote.EffectiveDeliveryMode())
-		out.DeliveryMode = &dm
+		out.DeliveryMode = ptr(gen.McpServerDeliveryMode(v.Config.Remote.EffectiveDeliveryMode()))
 	}
 	return out, nil
 }
 
 func mcpConfigIn(stdio *gen.McpStdio, remote *gen.McpRemote) (*domain.MCPStdio, *domain.MCPRemote, error) {
-	var s *domain.MCPStdio
-	var r *domain.MCPRemote
-	if stdio != nil {
-		v, err := recast[domain.MCPStdio](stdio)
-		if err != nil {
-			return nil, nil, err
-		}
-		s = &v
+	s, err := remarshalPtr[domain.MCPStdio](stdio)
+	if err != nil {
+		return nil, nil, err
 	}
-	if remote != nil {
-		v, err := recast[domain.MCPRemote](remote)
-		if err != nil {
-			return nil, nil, err
-		}
-		r = &v
+	r, err := remarshalPtr[domain.MCPRemote](remote)
+	return s, r, err
+}
+
+func mcpResp(v service.McpView, err error) (gen.McpServer, error) {
+	if err != nil {
+		return gen.McpServer{}, err
 	}
-	return s, r, nil
+	return mcpDTO(v)
 }
 
 func (a *API) ListMcpServers(ctx context.Context, req gen.ListMcpServersRequestObject) (gen.ListMcpServersResponseObject, error) {
@@ -276,35 +169,24 @@ func (a *API) ListMcpServers(ctx context.Context, req gen.ListMcpServersRequestO
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListMcpServers200JSONResponse{Items: make([]gen.McpServer, 0, len(vs))}
-	for _, v := range vs {
-		d, err := mcpDTO(v)
-		if err != nil {
-			return nil, err
-		}
-		resp.Items = append(resp.Items, d)
+	items, err := mapSliceErr(vs, mcpDTO)
+	if err != nil {
+		return nil, err
 	}
-	return resp, nil
+	return gen.ListMcpServers200JSONResponse{Items: items}, nil
 }
 
 func (a *API) CreateMcpServer(ctx context.Context, req gen.CreateMcpServerRequestObject) (gen.CreateMcpServerResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	stdio, remote, err := mcpConfigIn(b.Stdio, b.Remote)
-	if err != nil {
-		return nil, err
-	}
-	v, err := a.Capabilities.CreateMcpServer(ctx, service.McpInput{
-		Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Kind: string(b.Kind), Mode: deref(strPtr(b.Mode)),
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Stdio: stdio, Remote: remote,
-		DeliveryMode: strPtr(b.DeliveryMode),
+	d, err := requireBody(req.Body, func(b *gen.CreateMcpServerRequest) (gen.McpServer, error) {
+		stdio, remote, err := mcpConfigIn(b.Stdio, b.Remote)
+		if err != nil {
+			return gen.McpServer{}, err
+		}
+		return mcpResp(a.Capabilities.CreateMcpServer(ctx, service.McpInput{
+			Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Kind: string(b.Kind), Mode: enumStr(b.Mode),
+			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Stdio: stdio, Remote: remote, DeliveryMode: strPtr(b.DeliveryMode),
+		}))
 	})
-	if err != nil {
-		return nil, err
-	}
-	d, err := mcpDTO(v)
 	if err != nil {
 		return nil, err
 	}
@@ -312,11 +194,7 @@ func (a *API) CreateMcpServer(ctx context.Context, req gen.CreateMcpServerReques
 }
 
 func (a *API) GetMcpServer(ctx context.Context, req gen.GetMcpServerRequestObject) (gen.GetMcpServerResponseObject, error) {
-	v, err := a.Capabilities.GetMcpServer(ctx, req.McpServer)
-	if err != nil {
-		return nil, err
-	}
-	d, err := mcpDTO(v)
+	d, err := mcpResp(a.Capabilities.GetMcpServer(ctx, req.McpServer))
 	if err != nil {
 		return nil, err
 	}
@@ -324,22 +202,16 @@ func (a *API) GetMcpServer(ctx context.Context, req gen.GetMcpServerRequestObjec
 }
 
 func (a *API) UpdateMcpServer(ctx context.Context, req gen.UpdateMcpServerRequestObject) (gen.UpdateMcpServerResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	stdio, remote, err := mcpConfigIn(b.Stdio, b.Remote)
-	if err != nil {
-		return nil, err
-	}
-	v, err := a.Capabilities.UpdateMcpServer(ctx, req.McpServer, service.McpInput{
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status),
-		Stdio: stdio, Remote: remote, ExpectedConfigVersion: b.ExpectedConfigVersion, DeliveryMode: strPtr(b.DeliveryMode),
+	d, err := requireBody(req.Body, func(b *gen.UpdateMcpServerRequest) (gen.McpServer, error) {
+		stdio, remote, err := mcpConfigIn(b.Stdio, b.Remote)
+		if err != nil {
+			return gen.McpServer{}, err
+		}
+		return mcpResp(a.Capabilities.UpdateMcpServer(ctx, req.McpServer, service.McpInput{
+			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Status: strPtr(b.Status),
+			Stdio: stdio, Remote: remote, ExpectedConfigVersion: b.ExpectedConfigVersion, DeliveryMode: strPtr(b.DeliveryMode),
+		}))
 	})
-	if err != nil {
-		return nil, err
-	}
-	d, err := mcpDTO(v)
 	if err != nil {
 		return nil, err
 	}
@@ -348,23 +220,16 @@ func (a *API) UpdateMcpServer(ctx context.Context, req gen.UpdateMcpServerReques
 
 // 独立端点确保旧版控制面直接 404，避免静默忽略配置版本乐观锁。
 func (a *API) UpdateMcpServerConfig(ctx context.Context, req gen.UpdateMcpServerConfigRequestObject) (gen.UpdateMcpServerConfigResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	stdio, remote, err := mcpConfigIn(b.Stdio, b.Remote)
-	if err != nil {
-		return nil, err
-	}
-	ver := b.ExpectedConfigVersion
-	v, err := a.Capabilities.UpdateMcpServerConfig(ctx, req.McpServer, service.McpInput{
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status),
-		Stdio: stdio, Remote: remote, ExpectedConfigVersion: &ver, DeliveryMode: strPtr(b.DeliveryMode),
+	d, err := requireBody(req.Body, func(b *gen.UpdateMcpServerConfigRequest) (gen.McpServer, error) {
+		stdio, remote, err := mcpConfigIn(b.Stdio, b.Remote)
+		if err != nil {
+			return gen.McpServer{}, err
+		}
+		return mcpResp(a.Capabilities.UpdateMcpServerConfig(ctx, req.McpServer, service.McpInput{
+			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Status: strPtr(b.Status),
+			Stdio: stdio, Remote: remote, ExpectedConfigVersion: ptr(b.ExpectedConfigVersion), DeliveryMode: strPtr(b.DeliveryMode),
+		}))
 	})
-	if err != nil {
-		return nil, err
-	}
-	d, err := mcpDTO(v)
 	if err != nil {
 		return nil, err
 	}
@@ -373,22 +238,16 @@ func (a *API) UpdateMcpServerConfig(ctx context.Context, req gen.UpdateMcpServer
 
 // 独立端点确保旧版控制面 404，避免降级创建为直连 MCP。
 func (a *API) CreateGatewayMcpServer(ctx context.Context, req gen.CreateGatewayMcpServerRequestObject) (gen.CreateGatewayMcpServerResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	remote, err := recast[domain.MCPRemote](b.Remote)
-	if err != nil {
-		return nil, err
-	}
-	v, err := a.Capabilities.CreateGatewayMcpServer(ctx, service.McpInput{
-		Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Kind: "remote", Mode: deref(strPtr(b.Mode)),
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Remote: &remote,
+	d, err := requireBody(req.Body, func(b *gen.CreateGatewayMcpServerRequest) (gen.McpServer, error) {
+		remote, err := recast[domain.MCPRemote](b.Remote)
+		if err != nil {
+			return gen.McpServer{}, err
+		}
+		return mcpResp(a.Capabilities.CreateGatewayMcpServer(ctx, service.McpInput{
+			Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Kind: "remote", Mode: enumStr(b.Mode),
+			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Remote: &remote,
+		}))
 	})
-	if err != nil {
-		return nil, err
-	}
-	d, err := mcpDTO(v)
 	if err != nil {
 		return nil, err
 	}
@@ -397,22 +256,16 @@ func (a *API) CreateGatewayMcpServer(ctx context.Context, req gen.CreateGatewayM
 
 // 独立端点确保旧版控制面 404，避免静默忽略 Gateway 代理模式切换。
 func (a *API) UpdateGatewayMcpServer(ctx context.Context, req gen.UpdateGatewayMcpServerRequestObject) (gen.UpdateGatewayMcpServerResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	remote, err := recast[domain.MCPRemote](b.Remote)
-	if err != nil {
-		return nil, err
-	}
-	v, err := a.Capabilities.UpdateGatewayMcpServer(ctx, req.McpServer, service.McpInput{
-		Description: b.Description, Agents: agentStrings(b.ApplicableAgents), Status: strPtr(b.Status),
-		Remote: &remote, ExpectedConfigVersion: b.ExpectedConfigVersion,
+	d, err := requireBody(req.Body, func(b *gen.UpdateGatewayMcpServerRequest) (gen.McpServer, error) {
+		remote, err := recast[domain.MCPRemote](b.Remote)
+		if err != nil {
+			return gen.McpServer{}, err
+		}
+		return mcpResp(a.Capabilities.UpdateGatewayMcpServer(ctx, req.McpServer, service.McpInput{
+			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Status: strPtr(b.Status),
+			Remote: &remote, ExpectedConfigVersion: b.ExpectedConfigVersion,
+		}))
 	})
-	if err != nil {
-		return nil, err
-	}
-	d, err := mcpDTO(v)
 	if err != nil {
 		return nil, err
 	}
@@ -431,55 +284,31 @@ func (a *API) TestMcpServer(ctx context.Context, req gen.TestMcpServerRequestObj
 	if err != nil {
 		return nil, err
 	}
-	out := gen.McpServerTestResult{
-		Ok:        res.OK,
-		Transport: gen.McpServerTestResultTransport(res.Transport),
-		LatencyMs: res.LatencyMS,
-		CheckedAt: res.CheckedAt,
-	}
-	if res.ErrorClass != "" {
-		ec := gen.McpServerTestResultErrorClass(res.ErrorClass)
-		out.ErrorClass = &ec
-	}
-	if res.StatusCode > 0 {
-		sc := res.StatusCode
-		out.StatusCode = &sc
-	}
-	return gen.TestMcpServer200JSONResponse(out), nil
+	return gen.TestMcpServer200JSONResponse{
+		Ok: res.OK, Transport: gen.McpServerTestResultTransport(res.Transport), LatencyMs: res.LatencyMS, CheckedAt: res.CheckedAt,
+		ErrorClass: optEnum[gen.McpServerTestResultErrorClass](res.ErrorClass), StatusCode: optPos(res.StatusCode),
+	}, nil
 }
 
 func mcpProxyRequestListDTO(page service.MCPProxyRequestPage) gen.McpProxyRequestList {
-	out := gen.McpProxyRequestList{
-		Items:         make([]gen.McpProxyRequest, 0, len(page.Items)),
-		NextPageToken: optional(page.NextPageToken),
+	return gen.McpProxyRequestList{
+		Items: mapSlice(page.Items, func(it service.MCPProxyRequestView) gen.McpProxyRequest {
+			return gen.McpProxyRequest{
+				Id: it.ID, ProjectId: it.ProjectID, UserId: it.UserID, InstanceId: it.InstanceID,
+				McpServerId: it.MCPServerID, McpServerName: it.MCPServerName,
+				Transport: gen.McpProxyRequestTransport(it.Transport), Method: gen.McpProxyRequestMethod(it.Method),
+				Status: gen.McpProxyRequestStatus(it.Status), ErrorClass: optStr(it.ErrorClass),
+				StatusCode: int(it.StatusCode), LatencyMs: it.LatencyMS, BytesIn: it.BytesIn, BytesOut: it.BytesOut, OccurredAt: it.OccurredAt,
+			}
+		}),
+		NextPageToken: optStr(page.NextPageToken),
 	}
-	for _, it := range page.Items {
-		out.Items = append(out.Items, gen.McpProxyRequest{
-			Id:            it.ID,
-			ProjectId:     it.ProjectID,
-			UserId:        it.UserID,
-			InstanceId:    it.InstanceID,
-			McpServerId:   it.MCPServerID,
-			McpServerName: it.MCPServerName,
-			Transport:     gen.McpProxyRequestTransport(it.Transport),
-			Method:        gen.McpProxyRequestMethod(it.Method),
-			Status:        gen.McpProxyRequestStatus(it.Status),
-			ErrorClass:    optional(it.ErrorClass),
-			StatusCode:    int(it.StatusCode),
-			LatencyMs:     it.LatencyMS,
-			BytesIn:       it.BytesIn,
-			BytesOut:      it.BytesOut,
-			OccurredAt:    it.OccurredAt,
-		})
-	}
-	return out
 }
 
 func (a *API) ListMcpServerRequests(ctx context.Context, req gen.ListMcpServerRequestsRequestObject) (gen.ListMcpServerRequestsResponseObject, error) {
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
 	page, err := a.Capabilities.ListMcpServerRequests(ctx, req.McpServer, service.MCPProxyRequestQuery{
-		Status:    deref(strPtr(req.Params.Status)),
-		PageSize:  deref(req.Params.PageSize),
-		PageToken: deref(req.Params.PageToken),
+		Status: enumStr(req.Params.Status), PageSize: size, PageToken: token,
 	})
 	if err != nil {
 		return nil, err
@@ -488,12 +317,10 @@ func (a *API) ListMcpServerRequests(ctx context.Context, req gen.ListMcpServerRe
 }
 
 func (a *API) ListMcpProxyRequests(ctx context.Context, req gen.ListMcpProxyRequestsRequestObject) (gen.ListMcpProxyRequestsResponseObject, error) {
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
 	page, err := a.Capabilities.ListMcpProxyRequests(ctx, service.MCPProxyRequestQuery{
-		MCPServerID: deref(req.Params.McpServerId),
-		ProjectID:   deref(req.Params.ProjectId),
-		Status:      deref(strPtr(req.Params.Status)),
-		PageSize:    deref(req.Params.PageSize),
-		PageToken:   deref(req.Params.PageToken),
+		MCPServerID: deref(req.Params.McpServerId), ProjectID: deref(req.Params.ProjectId),
+		Status: enumStr(req.Params.Status), PageSize: size, PageToken: token,
 	})
 	if err != nil {
 		return nil, err
@@ -502,14 +329,13 @@ func (a *API) ListMcpProxyRequests(ctx context.Context, req gen.ListMcpProxyRequ
 }
 
 func pluginDTO(v service.PluginView) gen.AgentPlugin {
-	refs := make([]gen.PluginSecretRef, 0, len(v.SecretRefs))
-	for _, r := range v.SecretRefs {
-		refs = append(refs, gen.PluginSecretRef{EnvName: r.EnvName, SecretId: r.SecretID})
-	}
 	return gen.AgentPlugin{
 		Id: v.ID, Name: v.Name, Description: v.Description, Agent: gen.AgentPluginAgent(v.Agent), Status: gen.AgentPluginStatus(v.Status),
-		Mode: gen.AgentPluginMode(v.Mode), CurrentVersion: int(v.CurrentVersion), SecretRefs: refs, CreatedBy: v.CreatedBy,
-		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+		Mode: gen.AgentPluginMode(v.Mode), CurrentVersion: int(v.CurrentVersion),
+		SecretRefs: mapSlice(v.SecretRefs, func(r service.PluginSecretRef) gen.PluginSecretRef {
+			return gen.PluginSecretRef{EnvName: r.EnvName, SecretId: r.SecretID}
+		}),
+		CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
 
@@ -521,10 +347,10 @@ func pluginVersionDTO(v service.PluginVersionView) (gen.AgentPluginVersion, erro
 	out := gen.AgentPluginVersion{
 		Id: v.ID, Version: int(v.Version), Sha256: v.Sha256, SizeBytes: v.SizeBytes, Source: packageSourceDTO(v.Source), GitCommit: v.GitCommit,
 		Manifest: manifest, Approved: v.ApprovedAt != nil, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt,
-		UncoveredDomains: optionalList(v.UncoveredDomains),
+		UncoveredDomains: optNonNilSlice(v.UncoveredDomains),
 	}
 	if v.ApprovedAt != nil {
-		out.ApprovedAt, out.ApprovedBy = v.ApprovedAt, optional(v.ApprovedBy)
+		out.ApprovedAt, out.ApprovedBy = v.ApprovedAt, optStr(v.ApprovedBy)
 	}
 	return out, nil
 }
@@ -534,20 +360,14 @@ func (a *API) ListAgentPlugins(ctx context.Context, req gen.ListAgentPluginsRequ
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListAgentPlugins200JSONResponse{Items: make([]gen.AgentPlugin, 0, len(vs))}
-	for _, v := range vs {
-		resp.Items = append(resp.Items, pluginDTO(v))
-	}
-	return resp, nil
+	return gen.ListAgentPlugins200JSONResponse{Items: mapSlice(vs, pluginDTO)}, nil
 }
 
 func (a *API) CreateAgentPlugin(ctx context.Context, req gen.CreateAgentPluginRequestObject) (gen.CreateAgentPluginResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	v, err := a.Capabilities.CreateAgentPlugin(ctx, service.PluginInput{
-		Name: b.Name, Agent: string(b.Agent), Mode: deref(strPtr(b.Mode)), Description: b.Description,
+	v, err := requireBody(req.Body, func(b *gen.CreateAgentPluginRequest) (service.PluginView, error) {
+		return a.Capabilities.CreateAgentPlugin(ctx, service.PluginInput{
+			Name: b.Name, Agent: string(b.Agent), Mode: enumStr(b.Mode), Description: b.Description,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -564,19 +384,16 @@ func (a *API) GetAgentPlugin(ctx context.Context, req gen.GetAgentPluginRequestO
 }
 
 func (a *API) UpdateAgentPlugin(ctx context.Context, req gen.UpdateAgentPluginRequestObject) (gen.UpdateAgentPluginResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	in := service.PluginInput{Description: b.Description, Status: strPtr(b.Status)}
-	if b.SecretRefs != nil {
-		refs := make([]service.PluginSecretRef, 0, len(*b.SecretRefs))
-		for _, r := range *b.SecretRefs {
-			refs = append(refs, service.PluginSecretRef{EnvName: r.EnvName, SecretID: r.SecretId})
+	v, err := requireBody(req.Body, func(b *gen.UpdateAgentPluginRequest) (service.PluginView, error) {
+		in := service.PluginInput{Description: b.Description, Status: strPtr(b.Status)}
+		if b.SecretRefs != nil {
+			refs := mapSlice(*b.SecretRefs, func(r gen.PluginSecretRef) service.PluginSecretRef {
+				return service.PluginSecretRef{EnvName: r.EnvName, SecretID: r.SecretId}
+			})
+			in.SecretRefs = &refs
 		}
-		in.SecretRefs = &refs
-	}
-	v, err := a.Capabilities.UpdateAgentPlugin(ctx, req.Plugin, in)
+		return a.Capabilities.UpdateAgentPlugin(ctx, req.Plugin, in)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -595,15 +412,11 @@ func (a *API) ListAgentPluginVersions(ctx context.Context, req gen.ListAgentPlug
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListAgentPluginVersions200JSONResponse{Items: make([]gen.AgentPluginVersion, 0, len(vs))}
-	for _, v := range vs {
-		d, err := pluginVersionDTO(v)
-		if err != nil {
-			return nil, err
-		}
-		resp.Items = append(resp.Items, d)
+	items, err := mapSliceErr(vs, pluginVersionDTO)
+	if err != nil {
+		return nil, err
 	}
-	return resp, nil
+	return gen.ListAgentPluginVersions200JSONResponse{Items: items}, nil
 }
 
 func (a *API) CreateAgentPluginVersion(ctx context.Context, req gen.CreateAgentPluginVersionRequestObject) (gen.CreateAgentPluginVersionResponseObject, error) {
@@ -646,20 +459,14 @@ func (a *API) ListCapabilityAssignments(ctx context.Context, req gen.ListCapabil
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListCapabilityAssignments200JSONResponse{Items: make([]gen.CapabilityAssignment, 0, len(vs))}
-	for _, v := range vs {
-		resp.Items = append(resp.Items, assignmentDTO(v))
-	}
-	return resp, nil
+	return gen.ListCapabilityAssignments200JSONResponse{Items: mapSlice(vs, assignmentDTO)}, nil
 }
 
 func (a *API) SetCapabilityAssignment(ctx context.Context, req gen.SetCapabilityAssignmentRequestObject) (gen.SetCapabilityAssignmentResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	v, err := a.Capabilities.SetAssignment(ctx, service.AssignmentInput{
-		ProjectID: deref(b.ProjectId), Type: string(b.CapabilityType), ID: b.CapabilityId, Mode: string(b.Mode),
+	v, err := requireBody(req.Body, func(b *gen.SetCapabilityAssignmentRequest) (service.AssignmentView, error) {
+		return a.Capabilities.SetAssignment(ctx, service.AssignmentInput{
+			ProjectID: deref(b.ProjectId), Type: string(b.CapabilityType), ID: b.CapabilityId, Mode: string(b.Mode),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -668,14 +475,15 @@ func (a *API) SetCapabilityAssignment(ctx context.Context, req gen.SetCapability
 }
 
 func instanceCapabilitiesDTO(l service.InstanceCapabilityList) gen.InstanceCapabilityList {
-	out := gen.InstanceCapabilityList{Items: make([]gen.InstanceCapability, 0, len(l.Items)), ManagedOnly: l.ManagedOnly}
-	for _, v := range l.Items {
-		out.Items = append(out.Items, gen.InstanceCapability{
-			CapabilityType: gen.CapabilityType(v.Type), CapabilityId: v.ID, Name: v.Name, Source: gen.InstanceCapabilitySource(v.Source),
-			Mode: gen.CapabilityMode(v.Mode), Enabled: v.Enabled, MemberSet: v.MemberSet, Version: int(v.Version),
-		})
+	return gen.InstanceCapabilityList{
+		Items: mapSlice(l.Items, func(v service.InstanceCapability) gen.InstanceCapability {
+			return gen.InstanceCapability{
+				CapabilityType: gen.CapabilityType(v.Type), CapabilityId: v.ID, Name: v.Name, Source: gen.InstanceCapabilitySource(v.Source),
+				Mode: gen.CapabilityMode(v.Mode), Enabled: v.Enabled, MemberSet: v.MemberSet, Version: int(v.Version),
+			}
+		}),
+		ManagedOnly: l.ManagedOnly,
 	}
-	return out
 }
 
 func (a *API) ListInstanceCapabilities(ctx context.Context, req gen.ListInstanceCapabilitiesRequestObject) (gen.ListInstanceCapabilitiesResponseObject, error) {
@@ -687,35 +495,25 @@ func (a *API) ListInstanceCapabilities(ctx context.Context, req gen.ListInstance
 }
 
 func (a *API) SetInstanceCapabilities(ctx context.Context, req gen.SetInstanceCapabilitiesRequestObject) (gen.SetInstanceCapabilitiesResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	toggles := make([]service.InstanceToggle, 0, len(req.Body.Items))
-	for _, it := range req.Body.Items {
-		toggles = append(toggles, service.InstanceToggle{Type: string(it.CapabilityType), ID: it.CapabilityId, Enabled: it.Enabled})
-	}
-	vs, err := a.Capabilities.SetInstance(ctx, req.Instance, toggles)
+	vs, err := requireBody(req.Body, func(b *gen.SetInstanceCapabilitiesRequest) (service.InstanceCapabilityList, error) {
+		toggles := make([]service.InstanceToggle, len(b.Items))
+		for i, it := range b.Items {
+			toggles[i] = service.InstanceToggle{Type: string(it.CapabilityType), ID: it.CapabilityId, Enabled: it.Enabled}
+		}
+		return a.Capabilities.SetInstance(ctx, req.Instance, toggles)
+	})
 	if err != nil {
 		return nil, err
 	}
 	return gen.SetInstanceCapabilities200JSONResponse(instanceCapabilitiesDTO(vs)), nil
 }
 
-func optionalList(s []string) *[]string {
-	if s == nil {
-		return nil
-	}
-	return &s
-}
-
 func egressDTO(items []service.CapabilityEgress) gen.CapabilityEgressList {
-	out := gen.CapabilityEgressList{Items: make([]gen.CapabilityEgress, 0, len(items))}
-	for _, it := range items {
-		out.Items = append(out.Items, gen.CapabilityEgress{
-			Domain: it.Domain, Port: it.Port, Status: gen.CapabilityEgressStatus(it.Status), RequestId: it.RequestID,
-		})
+	return gen.CapabilityEgressList{
+		Items: mapSlice(items, func(it service.CapabilityEgress) gen.CapabilityEgress {
+			return gen.CapabilityEgress{Domain: it.Domain, Port: it.Port, Status: gen.CapabilityEgressStatus(it.Status), RequestId: it.RequestID}
+		}),
 	}
-	return out
 }
 
 func (a *API) GetMcpServerEgress(ctx context.Context, req gen.GetMcpServerEgressRequestObject) (gen.GetMcpServerEgressResponseObject, error) {
@@ -727,10 +525,9 @@ func (a *API) GetMcpServerEgress(ctx context.Context, req gen.GetMcpServerEgress
 }
 
 func (a *API) AllowMcpServerEgress(ctx context.Context, req gen.AllowMcpServerEgressRequestObject) (gen.AllowMcpServerEgressResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	items, err := a.Capabilities.AllowMcpEgress(ctx, req.McpServer, deref(req.Body.Domains))
+	items, err := requireBody(req.Body, func(b *gen.AllowCapabilityEgressRequest) ([]service.CapabilityEgress, error) {
+		return a.Capabilities.AllowMcpEgress(ctx, req.McpServer, deref(b.Domains))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -746,10 +543,9 @@ func (a *API) GetAgentPluginEgress(ctx context.Context, req gen.GetAgentPluginEg
 }
 
 func (a *API) AllowAgentPluginEgress(ctx context.Context, req gen.AllowAgentPluginEgressRequestObject) (gen.AllowAgentPluginEgressResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	items, err := a.Capabilities.AllowPluginEgress(ctx, req.Plugin, deref(req.Body.VersionId), deref(req.Body.Domains))
+	items, err := requireBody(req.Body, func(b *gen.AllowAgentPluginEgressJSONRequestBody) ([]service.CapabilityEgress, error) {
+		return a.Capabilities.AllowPluginEgress(ctx, req.Plugin, deref(b.VersionId), deref(b.Domains))
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# 当前桌面交付的自签名材料（M3 D2，D-087；见 docs/runtime/ops-desktop-release.md）。
+# 桌面交付自签名材料管理（见 docs/runtime/ops-desktop-release.md）。
 #
-#   scripts/desktop-dev-signing.sh init             生成自签代码签名证书（导入独立的钥匙串文件）与 GPG 签名密钥
+#   scripts/desktop-dev-signing.sh init             生成自签代码签名证书（独立钥匙串）与 GPG 密钥
 #   scripts/desktop-dev-signing.sh unlock           解锁独立钥匙串（构建前执行）
-#   scripts/desktop-dev-signing.sh env              输出构建 macOS 包所需的环境变量（eval "$(… env)"）
-#   scripts/desktop-dev-signing.sh export-windows   从现有 signing.p12 导出 signing.pfx 与公共 signing.cer
-#   scripts/desktop-dev-signing.sh import-macos     将已有 signing.p12 导入独立钥匙串（可恢复 init 的导入失败）
-#   scripts/desktop-dev-signing.sh checksums DIR    为 DIR 中的 Linux 包生成 SHA256SUMS 并用 GPG 密钥签名
+#   scripts/desktop-dev-signing.sh env              输出 macOS 构建环境变量（eval "$(… env)"）
+#   scripts/desktop-dev-signing.sh export-windows   从 signing.p12 导出 signing.pfx 与 signing.cer
+#   scripts/desktop-dev-signing.sh import-macos     将已有 signing.p12 导入独立钥匙串
+#   scripts/desktop-dev-signing.sh checksums DIR    为 Linux 包生成并签名 SHA256SUMS
 #
-# 所有材料放在 OPENGENT_DEV_SIGNING_DIR（默认 ~/.opengent-dev-signing，权限 0700）：不修改登录钥匙串、
-# 不加入钥匙串搜索列表、不使用 ~/.gnupg。私钥、含私钥的证书容器与口令不得入库、写入日志或随安装包分发；
-# CI 中以密钥库保存 signing.p12 与其密码。公开证书与 GPG 公钥可供核对；自签名不提供系统默认信任。
+# 材料存放于 OPENGENT_DEV_SIGNING_DIR（默认 ~/.opengent-dev-signing，0700），不触碰登录钥匙串或 ~/.gnupg；私钥与口令不得入库或输出日志。
 set -euo pipefail
 
 dir=${OPENGENT_DEV_SIGNING_DIR:-$HOME/.opengent-dev-signing}
@@ -49,7 +47,6 @@ init() {
   mkdir -p "$dir"
   chmod 700 "$dir"
   umask 077
-  # 代码签名证书：自签、仅限代码签名用途，有效期 825 天。
   openssl req -x509 -newkey rsa:3072 -sha256 -days 825 -nodes \
     -keyout "$dir/key.pem" -out "$dir/cert.pem" \
     -subj "/CN=$name/O=OpenGent Development" \
@@ -99,8 +96,7 @@ export_windows() {
     exit 1
   }
   umask 077
-  # PKCS#12 与 PFX 是同一格式；保留原私钥与密码，无需导出明文私钥。
-  # 从容器提取公共证书，避免 cert.pem 与已有 signing.p12 不一致。
+  # 复用原 PKCS#12 容器（与 PFX 同格式，不导出明文私钥），并从容器直接提取证书保持一致。
   certificate_tmp=$(mktemp "$dir/.windows-cert.XXXXXX")
   if ! openssl pkcs12 -in "$dir/signing.p12" -passin file:"$dir/p12-password" -clcerts -nokeys |
     openssl x509 -outform DER -out "$certificate_tmp"; then
@@ -141,7 +137,7 @@ case "${1:-}" in
   import-macos) import_macos ;;
   checksums) checksums "${2:-}" ;;
   *)
-    sed -n '2,12p' "$0" >&2
+    sed -n '2,11p' "$0" >&2
     exit 2
     ;;
 esac

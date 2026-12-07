@@ -50,14 +50,11 @@ func (s *TenantDomainService) SetTXTResolver(r TXTResolver) {
 }
 
 func (s *TenantDomainService) withAdmin(ctx context.Context, fn func(*sqlc.Queries, string, string) error) error {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, p, err := tenantAuth(ctx, authz.SSOManage)
 	if err != nil {
 		return err
 	}
-	if err = authz.CanTenant(p, authz.SSOManage); err != nil {
-		return err
-	}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		return fn(q, sc.TenantID, p.UserID)
 	})
 	var pe *pgconn.PgError
@@ -78,10 +75,7 @@ func (s *TenantDomainService) record(ctx context.Context, q *sqlc.Queries, actio
 	})
 }
 
-type TenantDomainPage struct {
-	Items         []TenantDomainView
-	NextPageToken string
-}
+type TenantDomainPage = Page[TenantDomainView]
 
 func (s *TenantDomainService) List(ctx context.Context, pageSize int, pageToken string) (*TenantDomainPage, error) {
 	var out TenantDomainPage
@@ -96,21 +90,15 @@ func (s *TenantDomainService) List(ctx context.Context, pageSize int, pageToken 
 		}
 		size := pagination.PageSize(pageSize)
 		rows, err := q.ListTenantDomains(ctx, sqlc.ListTenantDomainsParams{
-			TenantID:       tenantID,
-			AfterCreatedAt: at, AfterID: id, PageLimit: int32(size + 1), //nolint:gosec // bounded by pagination.MaxPageSize
+			TenantID: tenantID, AfterCreatedAt: at, AfterID: id, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			last := rows[size-1]
-			out.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.Format(time.RFC3339Nano), ID: last.ID})
-		}
-		out.Items = make([]TenantDomainView, 0, len(rows))
-		for _, r := range rows {
-			out.Items = append(out.Items, newTenantDomainView(r))
-		}
+		out = buildPage(rows, size,
+			func(r sqlc.TenantDomain) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			newTenantDomainView,
+		)
 		return nil
 	})
 	return &out, err
@@ -249,11 +237,8 @@ func (s *AuthService) SSORoute(ctx context.Context, email string) (SSORouteView,
 		return SSORouteView{}, rateLimited(retry)
 	}
 	route, err := lookupSSORoute(ctx, s.store, email, false)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return SSORouteView{}, errs.NotFound("sso_route")
-	}
 	if err != nil {
-		return SSORouteView{}, err
+		return SSORouteView{}, notFoundOr(err, "sso_route")
 	}
 	return SSORouteView{TenantSlug: route.TenantSlug, RequireSSO: route.RequireSso}, nil
 }

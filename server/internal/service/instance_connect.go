@@ -42,11 +42,8 @@ type GatewayTicket struct {
 // 仅允许实例所有者：不可见返回 NOT_FOUND，管理员非所有者返回 PERMISSION_DENIED（须走 Break-glass）。
 func ownedInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string, p authz.Principal) (sqlc.AgentInstance, error) {
 	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: instanceID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return inst, errs.NotFound("instance")
-	}
 	if err != nil {
-		return inst, err
+		return inst, notFoundOr(err, "instance")
 	}
 	if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 		return inst, err

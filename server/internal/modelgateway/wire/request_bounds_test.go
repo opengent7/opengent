@@ -244,3 +244,55 @@ func TestRejectedBodySocketDoesNotDrain(t *testing.T) {
 		t.Fatalf("rejected slow input: status %d", res.StatusCode)
 	}
 }
+
+func TestPooledDecodersSafeAfterErrorsAndConcurrentUse(t *testing.T) {
+	compress := func(enc string, payload []byte) []byte {
+		var buf bytes.Buffer
+		if enc == "gzip" {
+			gw := gzip.NewWriter(&buf)
+			_, _ = gw.Write(payload)
+			_ = gw.Close()
+		} else {
+			zw, err := zstd.NewWriter(&buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = zw.Write(payload)
+			_ = zw.Close()
+		}
+		return buf.Bytes()
+	}
+
+	for _, enc := range []string{"zstd", "gzip"} {
+		t.Run(enc, func(t *testing.T) {
+			validPayload := []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hello world"}]}`)
+			validComp := compress(enc, validPayload)
+			bombComp := compress(enc, bytes.Repeat([]byte("a"), 4096))
+
+			// 1. Corrupt stream returns 400.
+			rBad := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader([]byte("not-compressed-data")))
+			rBad.Header.Set("Content-Encoding", enc)
+			if _, status, err := ReadRequestBody(httptest.NewRecorder(), rBad, Limits{Body: 1024}); err == nil || status != http.StatusBadRequest {
+				t.Fatalf("corrupt %s: status=%d err=%v", enc, status, err)
+			}
+
+			// 2. Oversized bomb returns 413.
+			rBomb := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bombComp))
+			rBomb.Header.Set("Content-Encoding", enc)
+			if _, status, err := ReadRequestBody(httptest.NewRecorder(), rBomb, Limits{Body: 512}); err == nil || status != http.StatusRequestEntityTooLarge {
+				t.Fatalf("bomb %s: status=%d err=%v", enc, status, err)
+			}
+
+			// 3. Subsequent valid stream succeeds cleanly from the same pool.
+			for range 8 {
+				rOK := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(validComp))
+				rOK.Header.Set("Content-Encoding", enc)
+				rOK.ContentLength = int64(len(validComp))
+				got, status, err := ReadRequestBody(httptest.NewRecorder(), rOK, Limits{Body: 1024})
+				if err != nil || status != 0 || !bytes.Equal(got, validPayload) {
+					t.Fatalf("post-error valid %s: status=%d err=%v got=%q", enc, status, err, got)
+				}
+			}
+		})
+	}
+}

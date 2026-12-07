@@ -1,22 +1,15 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { SecretEnvSettingsCard } from "~/features/platform/components/SecretEnvSettingsCard";
+import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
 function setup() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <SecretEnvSettingsCard />
-    </QueryClientProvider>,
-  );
+  renderWithQueryClient(<SecretEnvSettingsCard />);
 }
 
 it("allows a reviewed T3CODE_ variable name", async () => {

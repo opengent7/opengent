@@ -8,15 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type QuotaService interface {
-	Tenant(ctx context.Context) (*service.TenantQuota, error)
-	SetMemberDefaults(ctx context.Context, l domain.Limits) (*service.TenantQuota, error)
-	Project(ctx context.Context, projectID string) (*service.ScopeQuota, error)
-	SetProject(ctx context.Context, projectID string, l domain.Limits) (*service.ScopeQuota, error)
-	Member(ctx context.Context, userID string) (*service.MemberQuota, error)
-	SetMember(ctx context.Context, userID string, l domain.Limits) (*service.MemberQuota, error)
-}
-
 func (a *API) GetTenantQuota(ctx context.Context, _ gen.GetTenantQuotaRequestObject) (gen.GetTenantQuotaResponseObject, error) {
 	q, err := a.Quotas.Tenant(ctx)
 	if err != nil {
@@ -26,10 +17,9 @@ func (a *API) GetTenantQuota(ctx context.Context, _ gen.GetTenantQuotaRequestObj
 }
 
 func (a *API) SetMemberQuotaDefaults(ctx context.Context, req gen.SetMemberQuotaDefaultsRequestObject) (gen.SetMemberQuotaDefaultsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	q, err := a.Quotas.SetMemberDefaults(ctx, limitsFrom(*req.Body))
+	q, err := requireBody(req.Body, func(b *gen.QuotaLimits) (*service.TenantQuota, error) {
+		return a.Quotas.SetMemberDefaults(ctx, limitsFrom(*b))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -45,10 +35,9 @@ func (a *API) GetProjectQuota(ctx context.Context, req gen.GetProjectQuotaReques
 }
 
 func (a *API) SetProjectQuota(ctx context.Context, req gen.SetProjectQuotaRequestObject) (gen.SetProjectQuotaResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	q, err := a.Quotas.SetProject(ctx, req.Project, limitsFrom(*req.Body))
+	q, err := requireBody(req.Body, func(b *gen.QuotaLimits) (*service.ScopeQuota, error) {
+		return a.Quotas.SetProject(ctx, req.Project, limitsFrom(*b))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -64,10 +53,9 @@ func (a *API) GetMemberQuota(ctx context.Context, req gen.GetMemberQuotaRequestO
 }
 
 func (a *API) SetMemberQuota(ctx context.Context, req gen.SetMemberQuotaRequestObject) (gen.SetMemberQuotaResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	q, err := a.Quotas.SetMember(ctx, req.User, limitsFrom(*req.Body))
+	q, err := requireBody(req.Body, func(b *gen.QuotaLimits) (*service.MemberQuota, error) {
+		return a.Quotas.SetMember(ctx, req.User, limitsFrom(*b))
+	})
 	if err != nil {
 		return nil, err
 	}

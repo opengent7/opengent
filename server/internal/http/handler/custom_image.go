@@ -8,65 +8,29 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-type CustomImageService interface {
-	Render(ctx context.Context, spec domain.CustomImageSpec) (service.RenderResult, error)
-	List(ctx context.Context, projectID string) ([]service.CustomImageView, error)
-	Get(ctx context.Context, id string) (service.CustomImageView, error)
-	Create(ctx context.Context, in service.CreateCustomImageInput) (service.CustomImageView, error)
-	Update(ctx context.Context, id string, in service.UpdateCustomImageInput) (service.CustomImageView, error)
-	Delete(ctx context.Context, id string) error
-	ListRevisions(ctx context.Context, id string) ([]service.CustomImageRevisionView, error)
-	GetRevision(ctx context.Context, id string, revision int32) (service.CustomImageRevisionView, error)
-	CreateRevision(ctx context.Context, id string, spec domain.CustomImageSpec) (service.CustomImageRevisionView, error)
-	ReviewRevision(ctx context.Context, id string, revision int32, approve bool, reason string) (service.CustomImageRevisionView, error)
-	Build(ctx context.Context, id string, in service.BuildInput) (service.CustomImageBuildView, error)
-	ListBuilds(ctx context.Context, id string, pageSize int, pageToken string) (*service.CustomImageBuildPage, error)
-	GetBuild(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
-	CancelBuild(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
-	OpenBuildLogs(ctx context.Context, buildID string, follow bool) (*service.BuildLogReader, error)
-	Publish(ctx context.Context, id string, revision int32, rollout string) (service.CustomImageView, error)
-	Deprecate(ctx context.Context, id string) (service.CustomImageView, error)
-	GetScan(ctx context.Context, buildID, severity, layer string) (service.CustomImageScanReport, error)
-	WaiveScan(ctx context.Context, buildID, reason string) (service.CustomImageBuildView, error)
-	Rescan(ctx context.Context, buildID string) (service.CustomImageBuildView, error)
-	GetImagePolicy(ctx context.Context) (service.TenantImagePolicyView, error)
-	SetImagePolicy(ctx context.Context, apply func(*domain.ImagePolicy)) (service.TenantImagePolicyView, error)
-	ListProjectImages(ctx context.Context, projectID string) (service.ProjectImages, error)
-}
-
 func specFromDTO(s gen.CustomImageSpec) domain.CustomImageSpec {
 	out := domain.CustomImageSpec{
 		Version: s.Version, Apt: deref(s.Apt), Npm: deref(s.Npm), Pip: deref(s.Pip),
 		Env: deref(s.Env), PathPrepend: deref(s.PathPrepend), Run: deref(s.Run),
 	}
-	for _, f := range deref(s.Files) {
-		out.Files = append(out.Files, domain.CustomImageFile{Path: f.Path, Mode: deref(f.Mode), Content: f.Content})
+	if s.Files != nil {
+		out.Files = mapSlice(*s.Files, func(f gen.CustomImageFile) domain.CustomImageFile {
+			return domain.CustomImageFile{Path: f.Path, Mode: deref(f.Mode), Content: f.Content}
+		})
 	}
 	return out
-}
-
-func optSlice[T any](s []T) *[]T {
-	if len(s) == 0 {
-		return nil
-	}
-	return &s
 }
 
 func specDTO(s domain.CustomImageSpec) gen.CustomImageSpec {
 	out := gen.CustomImageSpec{
 		Version: s.Version, Apt: optSlice(s.Apt), Npm: optSlice(s.Npm), Pip: optSlice(s.Pip),
 		PathPrepend: optSlice(s.PathPrepend), Run: optSlice(s.Run),
+		Files: optSlice(mapSlice(s.Files, func(f domain.CustomImageFile) gen.CustomImageFile {
+			return gen.CustomImageFile{Path: f.Path, Mode: optStr(f.Mode), Content: f.Content}
+		})),
 	}
 	if len(s.Env) > 0 {
-		env := s.Env
-		out.Env = &env
-	}
-	if len(s.Files) > 0 {
-		files := make([]gen.CustomImageFile, 0, len(s.Files))
-		for _, f := range s.Files {
-			files = append(files, gen.CustomImageFile{Path: f.Path, Mode: optString(f.Mode), Content: f.Content})
-		}
-		out.Files = &files
+		out.Env = ptr(s.Env)
 	}
 	return out
 }
@@ -77,20 +41,16 @@ func customImageDTO(v service.CustomImageView) gen.CustomImage {
 		scope = "project"
 	}
 	out := gen.CustomImage{
-		Id: v.ID, Key: v.Key, Name: v.Name, Description: v.Description, Scope: scope, ProjectId: optString(v.ProjectID),
+		Id: v.ID, Key: v.Key, Name: v.Name, Description: v.Description, Scope: scope, ProjectId: optStr(v.ProjectID),
 		Status: gen.CustomImageStatus(v.Status), LatestRevision: int(v.LatestRevision), PendingRevisions: int(v.PendingRevisions),
-		AutoRebuild: v.AutoRebuild, AllowedProjectIds: v.AllowedProjectIDs, CreatedBy: optString(v.CreatedBy),
+		AutoRebuild: v.AutoRebuild, AllowedProjectIds: nonNil(v.AllowedProjectIDs), CreatedBy: optStr(v.CreatedBy),
 		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 		Verification: gen.CustomImageVerification{
-			ProjectId: optString(v.Verify.ProjectID), OwnerId: optString(v.Verify.OwnerID), InstanceClass: optString(v.Verify.InstanceClass),
+			ProjectId: optStr(v.Verify.ProjectID), OwnerId: optStr(v.Verify.OwnerID), InstanceClass: optStr(v.Verify.InstanceClass),
 		},
 	}
-	if out.AllowedProjectIds == nil {
-		out.AllowedProjectIds = []string{}
-	}
 	if v.PublishedRevision != nil {
-		n := int(*v.PublishedRevision)
-		out.PublishedRevision = &n
+		out.PublishedRevision = ptr(int(*v.PublishedRevision))
 	}
 	return out
 }
@@ -99,42 +59,39 @@ func customImageRevisionDTO(v service.CustomImageRevisionView) gen.CustomImageRe
 	return gen.CustomImageRevision{
 		CustomImageId: v.CustomImageID, Revision: int(v.Revision), Spec: specDTO(v.SpecDoc), SpecHash: v.SpecHash,
 		Dockerfile: v.Dockerfile, ApprovalStatus: gen.CustomImageRevisionApprovalStatus(v.ApprovalStatus),
-		ReviewedBy: optString(v.ReviewedBy), ReviewedAt: v.ReviewedAt, RejectReason: v.RejectReason,
-		CreatedBy: optString(v.CreatedBy), CreatedAt: v.CreatedAt,
+		ReviewedBy: optStr(v.ReviewedBy), ReviewedAt: v.ReviewedAt, RejectReason: v.RejectReason,
+		CreatedBy: optStr(v.CreatedBy), CreatedAt: v.CreatedAt,
 	}
 }
 
 func customImageBuildDTO(v service.CustomImageBuildView) gen.CustomImageBuild {
 	return gen.CustomImageBuild{
-		Id: v.ID, CustomImageId: v.CustomImageID, ProjectId: optString(v.ProjectID), Revision: int(v.Revision),
+		Id: v.ID, CustomImageId: v.CustomImageID, ProjectId: optStr(v.ProjectID), Revision: int(v.Revision),
 		RuntimeVersionId: v.RuntimeVersionID, BaseImageRef: v.BaseImageRef, Platform: gen.CustomImageBuildPlatform(v.Platform),
 		Trigger: gen.CustomImageBuildTrigger(v.Trigger), Status: gen.CustomImageBuildStatus(v.Status),
 		ErrorCode: v.ErrorCode, Error: v.Error, ImageRef: v.ImageRef, AddedBytes: v.AddedBytes,
 		ScanStatus: gen.CustomImageBuildScanStatus(v.ScanStatus), ScanSummary: v.Summary,
 		VerificationStatus: gen.CustomImageBuildVerificationStatus(v.VerificationStatus), StrippedFiles: v.Stripped,
-		LogBytes: v.LogBytes, LogTruncated: v.LogTruncated, BuildSeconds: intPtr(int(v.BuildSeconds)), StartedAt: v.StartedAt, FinishedAt: v.FinishedAt,
-		CreatedBy: optString(v.CreatedBy), CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
-		ScanDbVersion: optString(v.ScanDbVersion), ScannedAt: v.ScannedAt, ScanWaiver: scanWaiverDTO(v.Waiver),
-		VerificationId: optString(v.VerificationID), SourceBuildId: optString(v.SourceBuildID), ImageTag: optString(v.ImageTag),
+		LogBytes: v.LogBytes, LogTruncated: v.LogTruncated, BuildSeconds: ptr(int(v.BuildSeconds)), StartedAt: v.StartedAt, FinishedAt: v.FinishedAt,
+		CreatedBy: optStr(v.CreatedBy), CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+		ScanDbVersion: optStr(v.ScanDbVersion), ScannedAt: v.ScannedAt, ScanWaiver: scanWaiverDTO(v.Waiver),
+		VerificationId: optStr(v.VerificationID), SourceBuildId: optStr(v.SourceBuildID), ImageTag: optStr(v.ImageTag),
 	}
 }
 
 func (a *API) RenderCustomImageSpec(ctx context.Context, req gen.RenderCustomImageSpecRequestObject) (gen.RenderCustomImageSpecResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	r, err := a.CustomImages.Render(ctx, specFromDTO(req.Body.Spec))
+	r, err := requireBody(req.Body, func(b *gen.RenderCustomImageSpecRequest) (service.RenderResult, error) {
+		return a.CustomImages.Render(ctx, specFromDTO(b.Spec))
+	})
 	if err != nil {
 		return nil, err
 	}
-	out := gen.RenderCustomImageSpec200JSONResponse{
+	return gen.RenderCustomImageSpec200JSONResponse{
 		Valid: r.Valid, Dockerfile: r.Dockerfile, ProfileScript: r.ProfileScript, SpecHash: r.SpecHash,
-		Violations: make([]gen.CustomImageSpecViolation, 0, len(r.Violations)),
-	}
-	for _, v := range r.Violations {
-		out.Violations = append(out.Violations, gen.CustomImageSpecViolation{Field: v.Field, Message: v.Message})
-	}
-	return out, nil
+		Violations: mapSlice(r.Violations, func(v domain.SpecViolation) gen.CustomImageSpecViolation {
+			return gen.CustomImageSpecViolation{Field: v.Field, Message: v.Message}
+		}),
+	}, nil
 }
 
 func (a *API) ListCustomImages(ctx context.Context, req gen.ListCustomImagesRequestObject) (gen.ListCustomImagesResponseObject, error) {
@@ -142,21 +99,15 @@ func (a *API) ListCustomImages(ctx context.Context, req gen.ListCustomImagesRequ
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListCustomImages200JSONResponse{Items: make([]gen.CustomImage, 0, len(vs))}
-	for _, v := range vs {
-		out.Items = append(out.Items, customImageDTO(v))
-	}
-	return out, nil
+	return gen.ListCustomImages200JSONResponse{Items: mapSlice(vs, customImageDTO)}, nil
 }
 
 func (a *API) CreateCustomImage(ctx context.Context, req gen.CreateCustomImageRequestObject) (gen.CreateCustomImageResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	v, err := a.CustomImages.Create(ctx, service.CreateCustomImageInput{
-		Key: b.Key, Name: b.Name, Description: deref(b.Description), ProjectID: deref(b.ProjectId),
-		AllowedProjectIDs: deref(b.AllowedProjectIds), AutoRebuild: b.AutoRebuild, Spec: specFromDTO(b.Spec),
+	v, err := requireBody(req.Body, func(b *gen.CreateCustomImageRequest) (service.CustomImageView, error) {
+		return a.CustomImages.Create(ctx, service.CreateCustomImageInput{
+			Key: b.Key, Name: b.Name, Description: deref(b.Description), ProjectID: deref(b.ProjectId),
+			AllowedProjectIDs: deref(b.AllowedProjectIds), AutoRebuild: b.AutoRebuild, Spec: specFromDTO(b.Spec),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -173,17 +124,15 @@ func (a *API) GetCustomImage(ctx context.Context, req gen.GetCustomImageRequestO
 }
 
 func (a *API) UpdateCustomImage(ctx context.Context, req gen.UpdateCustomImageRequestObject) (gen.UpdateCustomImageResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	in := service.UpdateCustomImageInput{Name: b.Name, Description: b.Description, AllowedProjectIDs: b.AllowedProjectIds, AutoRebuild: b.AutoRebuild}
-	if b.Verification != nil {
-		in.Verification = &service.CustomImageVerification{
-			ProjectID: deref(b.Verification.ProjectId), OwnerID: deref(b.Verification.OwnerId), InstanceClass: deref(b.Verification.InstanceClass),
+	v, err := requireBody(req.Body, func(b *gen.UpdateCustomImageRequest) (service.CustomImageView, error) {
+		in := service.UpdateCustomImageInput{Name: b.Name, Description: b.Description, AllowedProjectIDs: b.AllowedProjectIds, AutoRebuild: b.AutoRebuild}
+		if b.Verification != nil {
+			in.Verification = &service.CustomImageVerification{
+				ProjectID: deref(b.Verification.ProjectId), OwnerID: deref(b.Verification.OwnerId), InstanceClass: deref(b.Verification.InstanceClass),
+			}
 		}
-	}
-	v, err := a.CustomImages.Update(ctx, req.CustomImage, in)
+		return a.CustomImages.Update(ctx, req.CustomImage, in)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -202,18 +151,13 @@ func (a *API) ListCustomImageRevisions(ctx context.Context, req gen.ListCustomIm
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListCustomImageRevisions200JSONResponse{Items: make([]gen.CustomImageRevision, 0, len(vs))}
-	for _, v := range vs {
-		out.Items = append(out.Items, customImageRevisionDTO(v))
-	}
-	return out, nil
+	return gen.ListCustomImageRevisions200JSONResponse{Items: mapSlice(vs, customImageRevisionDTO)}, nil
 }
 
 func (a *API) CreateCustomImageRevision(ctx context.Context, req gen.CreateCustomImageRevisionRequestObject) (gen.CreateCustomImageRevisionResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.CustomImages.CreateRevision(ctx, req.CustomImage, specFromDTO(req.Body.Spec))
+	v, err := requireBody(req.Body, func(b *gen.CreateCustomImageRevisionRequest) (service.CustomImageRevisionView, error) {
+		return a.CustomImages.CreateRevision(ctx, req.CustomImage, specFromDTO(b.Spec))
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -237,10 +181,9 @@ func (a *API) ApproveCustomImageRevision(ctx context.Context, req gen.ApproveCus
 }
 
 func (a *API) RejectCustomImageRevision(ctx context.Context, req gen.RejectCustomImageRevisionRequestObject) (gen.RejectCustomImageRevisionResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	v, err := a.CustomImages.ReviewRevision(ctx, req.CustomImage, revisionNumber(req.Revision), false, req.Body.Reason)
+	v, err := requireBody(req.Body, func(b *gen.RejectCustomImageRevisionJSONRequestBody) (service.CustomImageRevisionView, error) {
+		return a.CustomImages.ReviewRevision(ctx, req.CustomImage, revisionNumber(req.Revision), false, b.Reason)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -261,15 +204,12 @@ func (a *API) BuildCustomImage(ctx context.Context, req gen.BuildCustomImageRequ
 }
 
 func (a *API) ListCustomImageBuilds(ctx context.Context, req gen.ListCustomImageBuildsRequestObject) (gen.ListCustomImageBuildsResponseObject, error) {
-	page, err := a.CustomImages.ListBuilds(ctx, req.CustomImage, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	page, err := a.CustomImages.ListBuilds(ctx, req.CustomImage, size, token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListCustomImageBuilds200JSONResponse{Items: make([]gen.CustomImageBuild, 0, len(page.Items)), NextPageToken: optString(page.NextPageToken)}
-	for _, v := range page.Items {
-		out.Items = append(out.Items, customImageBuildDTO(v))
-	}
-	return out, nil
+	return gen.ListCustomImageBuilds200JSONResponse{Items: mapSlice(page.Items, customImageBuildDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func (a *API) GetCustomImageBuild(ctx context.Context, req gen.GetCustomImageBuildRequestObject) (gen.GetCustomImageBuildResponseObject, error) {

@@ -27,7 +27,7 @@ export type WaitOptions = {
 };
 
 /**
- * 等待异步操作完成（AGENTS.md §7）：成功时返回操作；失败时抛出 OpenGentOperationError；超时抛出 Error。
+ * 等待异步操作完成：成功时返回操作；失败时抛出 OpenGentOperationError；超时抛出 Error。
  * 只做轮询，不在 SDK 中复制状态机等业务规则。
  */
 export async function waitForOperation(

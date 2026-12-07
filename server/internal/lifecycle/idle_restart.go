@@ -28,8 +28,17 @@ func RestartIfIdle(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue
 }
 
 func IdleCandidate(inst sqlc.AgentInstance, now time.Time) bool {
-	return inst.State == string(domain.StateRunning) && !inst.Pinned &&
-		(!inst.LastActiveAt.Valid || inst.LastActiveAt.Time.Before(now.Add(-domain.ScheduledSnapshotIdle)))
+	if inst.State != string(domain.StateRunning) || inst.Pinned {
+		return false
+	}
+	if inst.KeepAwakeUntil.Valid && inst.KeepAwakeUntil.Time.After(now) {
+		return false
+	}
+	cutoff := now.Add(-domain.ScheduledSnapshotIdle)
+	if inst.StateChangedAt.Valid && !inst.StateChangedAt.Time.Before(cutoff) {
+		return false
+	}
+	return !inst.LastActiveAt.Valid || inst.LastActiveAt.Time.Before(cutoff)
 }
 
 func ActivityInUse(a runtimeagent.Activity, err error) bool {

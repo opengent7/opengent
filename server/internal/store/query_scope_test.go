@@ -16,19 +16,45 @@ var queryScopes = []string{"platform", "user", "credential", "identity", "public
 
 var (
 	sqlSubqueryStartRE   = regexp.MustCompile(`(?is)^\(\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\b`)
-	sqlTokenRE           = regexp.MustCompile(`[(),;]|\b[A-Za-z_][A-Za-z0-9_]*\b|[^(),;\sA-Za-z_]+|\s+`)
-	sqlWordRE            = regexp.MustCompile(`^[A-Za-z_]`)
-	sqlStringLiteralRE   = regexp.MustCompile(`'(?:''|[^'])*'`)
 	sqlAnySubqRE         = regexp.MustCompile(`(?i)\(__subq_(\d+)__\)`)
 	sqlStopAliasKeywords = []string{
 		"WHERE", "JOIN", "LEFT", "RIGHT", "INNER", "FULL", "CROSS", "ON", "SET", "VALUES", "USING",
 		"GROUP", "ORDER", "LIMIT", "OFFSET", "RETURNING", "HAVING", "UNION", "INTERSECT", "EXCEPT", "FOR", "WINDOW",
 	}
-	insertTenantColRE = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+\w+\s*\([^)]*\btenant_id\b[^)]*\)`)
+	sqlStopWhereKeywords  = []string{"GROUP", "ORDER", "LIMIT", "OFFSET", "RETURNING", "HAVING", "WINDOW", "FOR", "ON"}
+	sqlStopOnKeywords     = []string{"JOIN", "LEFT", "RIGHT", "INNER", "FULL", "CROSS", "WHERE", "GROUP", "ORDER", "LIMIT", "OFFSET", "RETURNING", "HAVING", "WINDOW", "FOR"}
+	sqlJoinOuterKeywords  = []string{"LEFT", "RIGHT", "FULL", "OUTER", "NATURAL", "JOIN"}
+	sqlStopTailKeywords   = []string{"WHERE", "GROUP", "ORDER", "LIMIT", "OFFSET", "RETURNING", "HAVING", "WINDOW", "FOR", ";"}
+	sqlJoinModKeywords    = []string{"LEFT", "RIGHT", "FULL", "INNER", "CROSS", "OUTER", "NATURAL"}
+	sqlStopSelectKeywords = []string{"FROM", "WHERE", "GROUP", "ORDER", "LIMIT", "OFFSET", "HAVING", "WINDOW", "FOR", ";"}
+	sqlNonAliasKeywords   = []string{"NULL", "TRUE", "FALSE", "UNKNOWN", "END", "ASC", "DESC"}
+	insertTenantColRE     = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+\w+\s*\([^)]*\btenant_id\b[^)]*\)`)
 
 	// 仅匹配单个参数占位符，拒绝 COALESCE/NULLIF/CASE 等可回退到列值的复合表达式。
 	sqlPureParamPat = `(?:\$\d+|sqlc\.(?:n?arg)\s*\(\s*''\s*\)|@[a-z_][a-z0-9_]*)(?:\s*::\s*[a-z_][a-z0-9_]*(?:\s*\[\s*\])?)*`
 	sqlTypeCastPat  = `(?:\s*::\s*[a-z_][a-z0-9_]*(?:\s*\[\s*\])?)*`
+
+	sqlSubqSegRE         = regexp.MustCompile(`(?i)^(?:LATERAL\s+)?\(__subq_(\d+)__\)(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?(.*)$`)
+	sqlTableSegRE        = regexp.MustCompile(`(?i)^(?:LATERAL\s+|ONLY\s+)?([A-Za-z_]\w*)(?:\s*\([^)]*\))?(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?(.*)$`)
+	sqlUpdateHeadRE      = regexp.MustCompile(`(?i)^\s*(?:WITH\b.*?\)\s*)?UPDATE\s+(?:ONLY\s+)?([A-Za-z_]\w*)(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?`)
+	sqlTrailTypeCastRE   = regexp.MustCompile(`(?is)` + sqlTypeCastPat + `$`)
+	sqlProjColNameRE     = regexp.MustCompile(`(?i)^(?:[A-Za-z_]\w*\s*\.\s*)?([A-Za-z_]\w*)$`)
+	sqlPureExprRE        = regexp.MustCompile(`(?is)^(?:` + sqlPureParamPat + `|app_(?:tenant_id|pool_tenant)\s*\(\s*\))$`)
+	sqlQualTenantColRE   = regexp.MustCompile(`(?is)^([A-Za-z_]\w*)\s*\.\s*tenant_id` + sqlTypeCastPat + `$`)
+	sqlQualIDColRE       = regexp.MustCompile(`(?is)^([A-Za-z_]\w*)\s*\.\s*id` + sqlTypeCastPat + `$`)
+	sqlUnqualTenantColRE = regexp.MustCompile(`(?is)^tenant_id` + sqlTypeCastPat + `$`)
+	sqlStarAliasRE       = regexp.MustCompile(`(?i)^([A-Za-z_]\w*)\s*\.\s*\*$`)
+
+	sqlDirectEqLHSRE = regexp.MustCompile(`(?is)^(?:([A-Za-z_]\w*)\.)?(tenant_id|id|slug)` + sqlTypeCastPat + `\s*=\s*` + sqlPureParamPat + `$`)
+	sqlDirectEqRHSRE = regexp.MustCompile(`(?is)^` + sqlPureParamPat + `\s*=\s*(?:([A-Za-z_]\w*)\.)?(tenant_id|id|slug)` + sqlTypeCastPat + `$`)
+	sqlDirectAnyRE   = regexp.MustCompile(`(?is)^(?:([A-Za-z_]\w*)\.)?tenant_id` + sqlTypeCastPat + `\s*=\s*ANY\s*\(\s*` + sqlPureParamPat + `\s*\)$`)
+	sqlDirectInRE    = regexp.MustCompile(`(?is)^(?:([A-Za-z_]\w*)\.)?tenant_id` + sqlTypeCastPat + `\s+IN\s*\(\s*` + sqlPureParamPat + `(?:\s*,\s*` + sqlPureParamPat + `)*\s*\)$`)
+	sqlDirectFnLHSRE = regexp.MustCompile(`(?is)^(?:([A-Za-z_]\w*)\.)?tenant_id` + sqlTypeCastPat + `\s*=\s*app_(?:tenant_id|pool_tenant)\s*\(\s*\)$`)
+	sqlDirectFnRHSRE = regexp.MustCompile(`(?is)^app_(?:tenant_id|pool_tenant)\s*\(\s*\)\s*=\s*(?:([A-Za-z_]\w*)\.)?tenant_id` + sqlTypeCastPat + `$`)
+	sqlColEqColRE    = regexp.MustCompile(`(?is)^(?:([A-Za-z_]\w*)\.)?(tenant_id|id|plan_id)` + sqlTypeCastPat + `\s*=\s*(?:([A-Za-z_]\w*)\.)?(tenant_id|id|plan_id)` + sqlTypeCastPat + `$`)
+
+	sqlIntoTableRE  = regexp.MustCompile(`(?i)\bINTO\s+(?:ONLY\s+)?(\w+)\b`)
+	sqlQuerySplitRE = regexp.MustCompile(`(?m)^-- name: `)
 )
 
 func extractSQLBlocks(sql string) []string {
@@ -76,13 +102,72 @@ func extractSQLBlocks(sql string) []string {
 	return blocks
 }
 
+func isSQLWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func isSQLAlphaUnder(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+func isSQLSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
+}
+
+func isSQLPunct(b byte) bool {
+	return b == '(' || b == ')' || b == ',' || b == ';'
+}
+
+func isSQLWordStart(tok string) bool {
+	return len(tok) > 0 && isSQLAlphaUnder(tok[0])
+}
+
+// 与 sqlTokenRE.FindAllString(s, -1) 等价的字节级分词器，避免在热点循环中反复调用正则回溯。
+func tokenizeSQL(s string) []string {
+	tokens := make([]string, 0, len(s)/4+4)
+	for i := 0; i < len(s); {
+		b := s[i]
+		switch {
+		case isSQLPunct(b):
+			tokens = append(tokens, s[i:i+1])
+			i++
+		case isSQLSpace(b):
+			j := i + 1
+			for j < len(s) && isSQLSpace(s[j]) {
+				j++
+			}
+			tokens = append(tokens, s[i:j])
+			i = j
+		case isSQLAlphaUnder(b):
+			if i > 0 && isSQLWordByte(s[i-1]) {
+				i++
+				continue
+			}
+			j := i + 1
+			for j < len(s) && isSQLWordByte(s[j]) {
+				j++
+			}
+			tokens = append(tokens, s[i:j])
+			i = j
+		default:
+			j := i + 1
+			for j < len(s) && !isSQLPunct(s[j]) && !isSQLSpace(s[j]) && !isSQLAlphaUnder(s[j]) {
+				j++
+			}
+			tokens = append(tokens, s[i:j])
+			i = j
+		}
+	}
+	return tokens
+}
+
 func splitSetOps(block string) []string {
 	var (
 		parts []string
 		cur   strings.Builder
 		depth int
 	)
-	for _, tok := range sqlTokenRE.FindAllString(block, -1) {
+	for _, tok := range tokenizeSQL(block) {
 		switch {
 		case tok == "(":
 			depth++
@@ -90,7 +175,7 @@ func splitSetOps(block string) []string {
 		case tok == ")":
 			depth = max(0, depth-1)
 			cur.WriteString(tok)
-		case depth == 0 && slices.Contains([]string{"UNION", "INTERSECT", "EXCEPT"}, strings.ToUpper(tok)):
+		case depth == 0 && (strings.EqualFold(tok, "UNION") || strings.EqualFold(tok, "INTERSECT") || strings.EqualFold(tok, "EXCEPT")):
 			parts = append(parts, cur.String())
 			cur.Reset()
 		default:
@@ -102,8 +187,6 @@ func splitSetOps(block string) []string {
 
 // 仅提取顶层 INNER JOIN ON 与 WHERE；OUTER JOIN 的 ON 仅过滤可选侧，不计入。
 func extractFilterClauses(branch string) string {
-	stopWhere := []string{"GROUP", "ORDER", "LIMIT", "OFFSET", "RETURNING", "HAVING", "WINDOW", "FOR", "ON"}
-	stopOn := []string{"JOIN", "LEFT", "RIGHT", "INNER", "FULL", "CROSS", "WHERE", "GROUP", "ORDER", "LIMIT", "OFFSET", "RETURNING", "HAVING", "WINDOW", "FOR"}
 	var (
 		buf              strings.Builder
 		depth            int
@@ -112,7 +195,7 @@ func extractFilterClauses(branch string) string {
 		inInnerJoin      bool
 		outerJoinPending bool
 	)
-	for _, tok := range sqlTokenRE.FindAllString(branch, -1) {
+	for _, tok := range tokenizeSQL(branch) {
 		up := strings.ToUpper(tok)
 		switch {
 		case tok == "(":
@@ -127,7 +210,7 @@ func extractFilterClauses(branch string) string {
 			}
 		case depth == 0:
 			switch {
-			case slices.Contains([]string{"LEFT", "RIGHT", "FULL"}, up):
+			case up == "LEFT" || up == "RIGHT" || up == "FULL":
 				outerJoinPending = true
 				if mode == "ON" {
 					mode = ""
@@ -151,15 +234,15 @@ func extractFilterClauses(branch string) string {
 				inInnerJoin = false
 			case tok == ";":
 				mode = ""
-			case mode == "WHERE" && slices.Contains(stopWhere, up):
+			case mode == "WHERE" && slices.Contains(sqlStopWhereKeywords, up):
 				mode = ""
-			case mode == "ON" && slices.Contains(stopOn, up):
+			case mode == "ON" && slices.Contains(sqlStopOnKeywords, up):
 				mode = ""
 			case mode != "":
 				buf.WriteString(tok)
 			}
-			if sqlWordRE.MatchString(tok) {
-				if !slices.Contains([]string{"LEFT", "RIGHT", "FULL", "OUTER", "NATURAL", "JOIN"}, up) {
+			if isSQLWordStart(tok) {
+				if !slices.Contains(sqlJoinOuterKeywords, up) {
 					outerJoinPending = false
 				}
 				prevWord = up
@@ -188,12 +271,11 @@ type branchTableRef struct {
 }
 
 func extractFromTail(branch string) string {
-	stopTail := []string{"WHERE", "GROUP", "ORDER", "LIMIT", "OFFSET", "RETURNING", "HAVING", "WINDOW", "FOR", ";"}
-	tokens := sqlTokenRE.FindAllString(branch, -1)
+	tokens := tokenizeSQL(branch)
 
 	firstWord := ""
 	for _, tok := range tokens {
-		if sqlWordRE.MatchString(tok) {
+		if isSQLWordStart(tok) {
 			firstWord = strings.ToUpper(tok)
 			break
 		}
@@ -227,7 +309,7 @@ func extractFromTail(branch string) string {
 				section = "FROM"
 			case depth == 0 && section == "FROM" && up == "USING":
 				section = "USING"
-			case depth == 0 && (section == "FROM" || section == "USING") && slices.Contains(stopTail, up):
+			case depth == 0 && (section == "FROM" || section == "USING") && slices.Contains(sqlStopTailKeywords, up):
 				section = "DONE"
 			default:
 				writeSection(tok)
@@ -264,12 +346,12 @@ func extractFromTail(branch string) string {
 		case depth == 0:
 			if !inFrom && up == "FROM" && prevWord != "DISTINCT" {
 				inFrom = true
-			} else if inFrom && slices.Contains(stopTail, up) {
+			} else if inFrom && slices.Contains(sqlStopTailKeywords, up) {
 				return buf.String()
 			} else if inFrom {
 				buf.WriteString(tok)
 			}
-			if sqlWordRE.MatchString(tok) {
+			if isSQLWordStart(tok) {
 				prevWord = up
 			}
 		default:
@@ -288,8 +370,7 @@ type rawJoinItem struct {
 }
 
 func splitJoinItems(tail string) []rawJoinItem {
-	tokens := sqlTokenRE.FindAllString(tail, -1)
-	joinMods := []string{"LEFT", "RIGHT", "FULL", "INNER", "CROSS", "OUTER", "NATURAL"}
+	tokens := tokenizeSQL(tail)
 	var (
 		items   []rawJoinItem
 		curOp   = "FIRST"
@@ -350,7 +431,7 @@ func splitJoinItems(tail string) []rawJoinItem {
 			}
 			continue
 		}
-		if slices.Contains(joinMods, up) {
+		if slices.Contains(sqlJoinModKeywords, up) {
 			modBuf = append(modBuf, tok)
 			continue
 		}
@@ -394,7 +475,7 @@ func splitJoinItems(tail string) []rawJoinItem {
 
 func parseTableSeg(seg string, tenantTables map[string]bool, cteSubqs map[string]int, cteExplicitCols map[string]bool) (branchTableRef, bool) {
 	s := strings.TrimSpace(seg)
-	if m := regexp.MustCompile(`(?i)^(?:LATERAL\s+)?\(__subq_(\d+)__\)(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?(.*)$`).FindStringSubmatch(s); m != nil {
+	if m := sqlSubqSegRE.FindStringSubmatch(s); m != nil {
 		if strings.HasPrefix(strings.TrimSpace(m[3]), "(") {
 			// 拒绝派生表列重命名（如 AS c(tenant_id)）伪造列名。
 			return branchTableRef{}, false
@@ -409,7 +490,7 @@ func parseTableSeg(seg string, tenantTables map[string]bool, cteSubqs map[string
 		}
 		return branchTableRef{alias: alias, subqIdx: idx}, true
 	}
-	m := regexp.MustCompile(`(?i)^(?:LATERAL\s+|ONLY\s+)?([A-Za-z_]\w*)(?:\s*\([^)]*\))?(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?(.*)$`).FindStringSubmatch(s)
+	m := sqlTableSegRE.FindStringSubmatch(s)
 	if m == nil {
 		return branchTableRef{}, false
 	}
@@ -444,7 +525,7 @@ func parseTableSeg(seg string, tenantTables map[string]bool, cteSubqs map[string
 func parseBranchTables(branch string, tenantTables map[string]bool, cteSubqs map[string]int, cteExplicitCols map[string]bool) []branchTableRef {
 	var refs []branchTableRef
 	seen := map[string]bool{}
-	if up := regexp.MustCompile(`(?i)^\s*(?:WITH\b.*?\)\s*)?UPDATE\s+(?:ONLY\s+)?([A-Za-z_]\w*)(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?`).FindStringSubmatch(branch); up != nil {
+	if up := sqlUpdateHeadRE.FindStringSubmatch(branch); up != nil {
 		tbl := strings.ToLower(up[1])
 		alias := tbl
 		if up[2] != "" && !slices.Contains(sqlStopAliasKeywords, strings.ToUpper(up[2])) {
@@ -506,14 +587,13 @@ func parseBranchTables(branch string, tenantTables map[string]bool, cteSubqs map
 }
 
 func extractWhereClause(branch string) string {
-	stopWhere := []string{"GROUP", "ORDER", "LIMIT", "OFFSET", "RETURNING", "HAVING", "WINDOW", "FOR", "ON"}
 	var (
 		buf      strings.Builder
 		depth    int
 		inWhere  bool
 		prevWord string
 	)
-	for _, tok := range sqlTokenRE.FindAllString(branch, -1) {
+	for _, tok := range tokenizeSQL(branch) {
 		up := strings.ToUpper(tok)
 		switch {
 		case tok == "(":
@@ -533,12 +613,12 @@ func extractWhereClause(branch string) string {
 			case up == "WHERE" && prevWord != "FILTER":
 				inWhere = true
 				buf.WriteByte(' ')
-			case inWhere && slices.Contains(stopWhere, up):
+			case inWhere && slices.Contains(sqlStopWhereKeywords, up):
 				inWhere = false
 			case inWhere:
 				buf.WriteString(tok)
 			}
-			if sqlWordRE.MatchString(tok) {
+			if isSQLWordStart(tok) {
 				prevWord = up
 			}
 		default:
@@ -582,7 +662,7 @@ func splitTopLevelKeyword(s, kw string) []string {
 		cur   strings.Builder
 		depth int
 	)
-	for _, tok := range sqlTokenRE.FindAllString(s, -1) {
+	for _, tok := range tokenizeSQL(s) {
 		switch {
 		case tok == "(":
 			depth++
@@ -639,54 +719,59 @@ func predicateHolds(preds string, matchAtom func(string) bool) bool {
 	return checkExpr(preds)
 }
 
+func matchesAlias(qual, alias string, allowUnqualified bool) bool {
+	if qual == "" {
+		return allowUnqualified
+	}
+	return strings.EqualFold(qual, alias)
+}
+
+func parseColEqCol(a string) (lhsAlias, lhsCol, rhsAlias, rhsCol string, ok bool) {
+	m := sqlColEqColRE.FindStringSubmatch(a)
+	if m == nil {
+		return "", "", "", "", false
+	}
+	return strings.ToLower(m[1]), strings.ToLower(m[2]), strings.ToLower(m[3]), strings.ToLower(m[4]), true
+}
+
 func atomDirectlySeedsTenantAlias(
 	atom, alias, table string, allowUnqualified bool,
 	localAll, ancTenants, ancTenantsID map[string]bool,
 ) bool {
 	a := trimOuterParens(atom)
-	qualPat := regexp.QuoteMeta(alias) + `\.`
-	if allowUnqualified {
-		qualPat = `(?:` + regexp.QuoteMeta(alias) + `\.)?`
+	if m := sqlDirectEqLHSRE.FindStringSubmatch(a); m != nil && strings.EqualFold(m[2], "tenant_id") && matchesAlias(m[1], alias, allowUnqualified) {
+		return true
 	}
-	colPat := qualPat + `tenant_id` + sqlTypeCastPat
-
-	directEq := regexp.MustCompile(`(?is)^` + colPat + `\s*=\s*` + sqlPureParamPat + `$|^` + sqlPureParamPat + `\s*=\s*` + colPat + `$`)
-	directAny := regexp.MustCompile(`(?is)^` + colPat + `\s*=\s*ANY\s*\(\s*` + sqlPureParamPat + `\s*\)$`)
-	directIn := regexp.MustCompile(`(?is)^` + colPat + `\s+IN\s*\(\s*` + sqlPureParamPat + `(?:\s*,\s*` + sqlPureParamPat + `)*\s*\)$`)
-	directFn := regexp.MustCompile(`(?is)^` + colPat + `\s*=\s*app_(?:tenant_id|pool_tenant)\s*\(\s*\)$|^app_(?:tenant_id|pool_tenant)\s*\(\s*\)\s*=\s*` + colPat + `$`)
-	if directEq.MatchString(a) || directAny.MatchString(a) || directIn.MatchString(a) || directFn.MatchString(a) {
+	if m := sqlDirectEqRHSRE.FindStringSubmatch(a); m != nil && strings.EqualFold(m[2], "tenant_id") && matchesAlias(m[1], alias, allowUnqualified) {
+		return true
+	}
+	if m := sqlDirectAnyRE.FindStringSubmatch(a); m != nil && matchesAlias(m[1], alias, allowUnqualified) {
+		return true
+	}
+	if m := sqlDirectInRE.FindStringSubmatch(a); m != nil && matchesAlias(m[1], alias, allowUnqualified) {
+		return true
+	}
+	if m := sqlDirectFnLHSRE.FindStringSubmatch(a); m != nil && matchesAlias(m[1], alias, allowUnqualified) {
+		return true
+	}
+	if m := sqlDirectFnRHSRE.FindStringSubmatch(a); m != nil && matchesAlias(m[1], alias, allowUnqualified) {
 		return true
 	}
 
-	for anc := range ancTenants {
-		if localAll[anc] {
-			continue
+	lhsAlias, lhsCol, rhsAlias, rhsCol, ok := parseColEqCol(a)
+	if !ok {
+		return false
+	}
+	matchCorr := func(selfAlias, selfCol, otherAlias, otherCol string) bool {
+		if otherAlias == "" || localAll[otherAlias] || !matchesAlias(selfAlias, alias, allowUnqualified) {
+			return false
 		}
-		ancCol := regexp.QuoteMeta(anc) + `\.tenant_id` + sqlTypeCastPat
-		corr := regexp.MustCompile(`(?is)^` + colPat + `\s*=\s*` + ancCol + `$|^` + ancCol + `\s*=\s*` + colPat + `$`)
-		if corr.MatchString(a) {
+		if selfCol == "tenant_id" && ((otherCol == "tenant_id" && ancTenants[otherAlias]) || (otherCol == "id" && ancTenantsID[otherAlias])) {
 			return true
 		}
+		return table == "target_pool_grants" && selfCol == "plan_id" && otherCol == "plan_id" && ancTenantsID[otherAlias]
 	}
-	for anc := range ancTenantsID {
-		if localAll[anc] {
-			continue
-		}
-		ancID := regexp.QuoteMeta(anc) + `\.id` + sqlTypeCastPat
-		corrID := regexp.MustCompile(`(?is)^` + colPat + `\s*=\s*` + ancID + `$|^` + ancID + `\s*=\s*` + colPat + `$`)
-		if corrID.MatchString(a) {
-			return true
-		}
-		if table == "target_pool_grants" {
-			planCol := qualPat + `plan_id` + sqlTypeCastPat
-			ancPlan := regexp.QuoteMeta(anc) + `\.plan_id` + sqlTypeCastPat
-			corrPlan := regexp.MustCompile(`(?is)^` + planCol + `\s*=\s*` + ancPlan + `$|^` + ancPlan + `\s*=\s*` + planCol + `$`)
-			if corrPlan.MatchString(a) {
-				return true
-			}
-		}
-	}
-	return false
+	return matchCorr(lhsAlias, lhsCol, rhsAlias, rhsCol) || matchCorr(rhsAlias, rhsCol, lhsAlias, lhsCol)
 }
 
 func refExposesScopedTenantID(r branchTableRef, blockProjectsTenantID []bool, selfSubqIdx int) bool {
@@ -697,8 +782,7 @@ func refExposesScopedTenantID(r branchTableRef, blockProjectsTenantID []bool, se
 }
 
 func extractSelectProjectionItems(branch string) ([]string, bool) {
-	stopSelect := []string{"FROM", "WHERE", "GROUP", "ORDER", "LIMIT", "OFFSET", "HAVING", "WINDOW", "FOR", ";"}
-	tokens := sqlTokenRE.FindAllString(branch, -1)
+	tokens := tokenizeSQL(branch)
 	var (
 		items       []string
 		cur         strings.Builder
@@ -741,7 +825,7 @@ func extractSelectProjectionItems(branch string) ([]string, bool) {
 				prevSelectW = ""
 				continue
 			}
-			if slices.Contains(stopSelect, up) {
+			if slices.Contains(sqlStopSelectKeywords, up) {
 				items = append(items, cur.String())
 				return items, true
 			}
@@ -750,7 +834,7 @@ func extractSelectProjectionItems(branch string) ([]string, bool) {
 				cur.Reset()
 				continue
 			}
-			if sqlWordRE.MatchString(tok) {
+			if isSQLWordStart(tok) {
 				prevSelectW = ""
 			}
 			cur.WriteString(tok)
@@ -776,7 +860,7 @@ func splitProjectionAlias(item string) (expr, outName string) {
 	var top []spanTok
 	depth := 0
 	pos := 0
-	for _, tok := range sqlTokenRE.FindAllString(item, -1) {
+	for _, tok := range tokenizeSQL(item) {
 		st := pos
 		pos += len(tok)
 		switch tok {
@@ -793,20 +877,19 @@ func splitProjectionAlias(item string) (expr, outName string) {
 			}
 		}
 	}
-	if len(top) >= 3 && top[len(top)-2].upper == "AS" && sqlWordRE.MatchString(top[len(top)-1].tok) {
+	if len(top) >= 3 && top[len(top)-2].upper == "AS" && isSQLWordStart(top[len(top)-1].tok) {
 		return strings.TrimSpace(item[:top[len(top)-2].start]), strings.ToLower(top[len(top)-1].tok)
 	}
-	nonAliasWords := []string{"NULL", "TRUE", "FALSE", "UNKNOWN", "END", "ASC", "DESC"}
-	if len(top) >= 2 && sqlWordRE.MatchString(top[len(top)-1].tok) &&
-		!slices.Contains(nonAliasWords, top[len(top)-1].upper) &&
+	if len(top) >= 2 && isSQLWordStart(top[len(top)-1].tok) &&
+		!slices.Contains(sqlNonAliasKeywords, top[len(top)-1].upper) &&
 		!slices.Contains(sqlStopAliasKeywords, top[len(top)-1].upper) {
 		prev := top[len(top)-2].tok
-		if prev == ")" || sqlWordRE.MatchString(prev) || strings.HasSuffix(prev, "'") || strings.HasPrefix(prev, "$") {
+		if prev == ")" || isSQLWordStart(prev) || strings.HasSuffix(prev, "'") || strings.HasPrefix(prev, "$") {
 			return strings.TrimSpace(item[:top[len(top)-1].start]), strings.ToLower(top[len(top)-1].tok)
 		}
 	}
-	stripped := regexp.MustCompile(`(?is)`+sqlTypeCastPat+`$`).ReplaceAllString(trimOuterParens(item), "")
-	if m := regexp.MustCompile(`(?i)^(?:[A-Za-z_]\w*\s*\.\s*)?([A-Za-z_]\w*)$`).FindStringSubmatch(strings.TrimSpace(stripped)); m != nil {
+	stripped := sqlTrailTypeCastRE.ReplaceAllString(trimOuterParens(item), "")
+	if m := sqlProjColNameRE.FindStringSubmatch(strings.TrimSpace(stripped)); m != nil {
 		return strings.TrimSpace(item), strings.ToLower(m[1])
 	}
 	return strings.TrimSpace(item), ""
@@ -824,12 +907,6 @@ func branchProjectsScopedTenantID(
 	if !ok {
 		return false
 	}
-	pureExprRE := regexp.MustCompile(`(?is)^(?:` + sqlPureParamPat + `|app_(?:tenant_id|pool_tenant)\s*\(\s*\))$`)
-	qualTenantColRE := regexp.MustCompile(`(?is)^([A-Za-z_]\w*)\s*\.\s*tenant_id` + sqlTypeCastPat + `$`)
-	qualIDColRE := regexp.MustCompile(`(?is)^([A-Za-z_]\w*)\s*\.\s*id` + sqlTypeCastPat + `$`)
-	unqualTenantColRE := regexp.MustCompile(`(?is)^tenant_id` + sqlTypeCastPat + `$`)
-	starAliasRE := regexp.MustCompile(`(?i)^([A-Za-z_]\w*)\s*\.\s*\*$`)
-
 	sawValid := false
 	for _, rawItem := range items {
 		it := strings.TrimSpace(rawItem)
@@ -850,7 +927,7 @@ func branchProjectsScopedTenantID(
 			}
 			continue
 		}
-		if sm := starAliasRE.FindStringSubmatch(it); sm != nil {
+		if sm := sqlStarAliasRE.FindStringSubmatch(it); sm != nil {
 			a := strings.ToLower(sm[1])
 			r, exists := refsByAlias[a]
 			if !exists {
@@ -868,11 +945,11 @@ func branchProjectsScopedTenantID(
 			continue
 		}
 		e := trimOuterParens(expr)
-		if pureExprRE.MatchString(e) {
+		if sqlPureExprRE.MatchString(e) {
 			sawValid = true
 			continue
 		}
-		if qm := qualTenantColRE.FindStringSubmatch(e); qm != nil {
+		if qm := sqlQualTenantColRE.FindStringSubmatch(e); qm != nil {
 			a := strings.ToLower(qm[1])
 			if r, exists := refsByAlias[a]; exists && !r.optional && seeded[a] && refExposesScopedTenantID(r, blockProjectsTenantID, maxSubqIdx) {
 				sawValid = true
@@ -880,7 +957,7 @@ func branchProjectsScopedTenantID(
 			}
 			return false
 		}
-		if im := qualIDColRE.FindStringSubmatch(e); im != nil {
+		if im := sqlQualIDColRE.FindStringSubmatch(e); im != nil {
 			a := strings.ToLower(im[1])
 			if r, exists := refsByAlias[a]; exists && !r.optional && seeded[a] && r.isTenants {
 				sawValid = true
@@ -888,7 +965,7 @@ func branchProjectsScopedTenantID(
 			}
 			return false
 		}
-		if unqualTenantColRE.MatchString(e) && len(refs) == 1 && !refs[0].optional && seeded[refs[0].alias] &&
+		if sqlUnqualTenantColRE.MatchString(e) && len(refs) == 1 && !refs[0].optional && seeded[refs[0].alias] &&
 			refExposesScopedTenantID(refs[0], blockProjectsTenantID, maxSubqIdx) {
 			sawValid = true
 			continue
@@ -903,38 +980,31 @@ func atomConnectsToSeededPeer(
 	seeded map[string]bool, refsByAlias map[string]branchTableRef,
 	blockProjectsTenantID []bool, maxSubqIdx int,
 ) bool {
-	a := trimOuterParens(atom)
-	qAlias := regexp.QuoteMeta(ref.alias)
-	qualPat := qAlias + `\.`
-	if allowUnqualified {
-		qualPat = `(?:` + qAlias + `\.)?`
+	lhsAlias, lhsCol, rhsAlias, rhsCol, ok := parseColEqCol(trimOuterParens(atom))
+	if !ok {
+		return false
 	}
-	for peer := range seeded {
-		if peer == ref.alias || !seeded[peer] {
-			continue
+	matchPeer := func(selfAlias, selfCol, peerAlias, peerCol string) bool {
+		if peerAlias == "" || peerAlias == ref.alias || !seeded[peerAlias] || !matchesAlias(selfAlias, ref.alias, allowUnqualified) {
+			return false
 		}
-		qPeer := regexp.QuoteMeta(peer)
-		peerRef, hasPeerRef := refsByAlias[peer]
+		peerRef, hasPeerRef := refsByAlias[peerAlias]
+		if !hasPeerRef {
+			return false
+		}
 		switch {
-		case hasPeerRef && peerRef.isTenants:
-			idEq := regexp.MustCompile(`(?is)^` + qualPat + `tenant_id` + sqlTypeCastPat + `\s*=\s*` + qPeer + `\.id` + sqlTypeCastPat + `$|^` + qPeer + `\.id` + sqlTypeCastPat + `\s*=\s*` + qualPat + `tenant_id` + sqlTypeCastPat + `$`)
-			if idEq.MatchString(a) {
+		case peerRef.isTenants:
+			if selfCol == "tenant_id" && peerCol == "id" {
 				return true
 			}
-			if ref.table == "target_pool_grants" {
-				planEq := regexp.MustCompile(`(?is)^` + qualPat + `plan_id` + sqlTypeCastPat + `\s*=\s*` + qPeer + `\.plan_id` + sqlTypeCastPat + `$|^` + qPeer + `\.plan_id` + sqlTypeCastPat + `\s*=\s*` + qualPat + `plan_id` + sqlTypeCastPat + `$`)
-				if planEq.MatchString(a) {
-					return true
-				}
-			}
-		case hasPeerRef && refExposesScopedTenantID(peerRef, blockProjectsTenantID, maxSubqIdx):
-			tEq := regexp.MustCompile(`(?is)^` + qualPat + `tenant_id` + sqlTypeCastPat + `\s*=\s*` + qPeer + `\.tenant_id` + sqlTypeCastPat + `$|^` + qPeer + `\.tenant_id` + sqlTypeCastPat + `\s*=\s*` + qualPat + `tenant_id` + sqlTypeCastPat + `$`)
-			if tEq.MatchString(a) {
-				return true
-			}
+			return ref.table == "target_pool_grants" && selfCol == "plan_id" && peerCol == "plan_id"
+		case refExposesScopedTenantID(peerRef, blockProjectsTenantID, maxSubqIdx):
+			return selfCol == "tenant_id" && peerCol == "tenant_id"
+		default:
+			return false
 		}
 	}
-	return false
+	return matchPeer(lhsAlias, lhsCol, rhsAlias, rhsCol) || matchPeer(rhsAlias, rhsCol, lhsAlias, lhsCol)
 }
 
 func evaluateBranchTenantScope(
@@ -975,34 +1045,25 @@ func evaluateBranchTenantScope(
 			continue
 		}
 		if r.isTenants {
-			q := regexp.QuoteMeta(r.alias)
-			tnSeed := regexp.MustCompile(`(?is)^` + q + `\.(?:id|slug)` + sqlTypeCastPat + `\s*=\s*` + sqlPureParamPat + `$|^` + sqlPureParamPat + `\s*=\s*` + q + `\.(?:id|slug)` + sqlTypeCastPat + `$`)
 			if predicateHolds(preds, func(atom string) bool {
 				a := trimOuterParens(atom)
-				if tnSeed.MatchString(a) {
+				if m := sqlDirectEqLHSRE.FindStringSubmatch(a); m != nil && m[1] != "" && strings.EqualFold(m[1], r.alias) && (strings.EqualFold(m[2], "id") || strings.EqualFold(m[2], "slug")) {
 					return true
 				}
-				for anc := range ancTenants {
-					if localAll[anc] {
-						continue
-					}
-					ancCol := regexp.QuoteMeta(anc) + `\.tenant_id` + sqlTypeCastPat
-					corr := regexp.MustCompile(`(?is)^` + q + `\.id` + sqlTypeCastPat + `\s*=\s*` + ancCol + `$|^` + ancCol + `\s*=\s*` + q + `\.id` + sqlTypeCastPat + `$`)
-					if corr.MatchString(a) {
-						return true
-					}
+				if m := sqlDirectEqRHSRE.FindStringSubmatch(a); m != nil && m[1] != "" && strings.EqualFold(m[1], r.alias) && (strings.EqualFold(m[2], "id") || strings.EqualFold(m[2], "slug")) {
+					return true
 				}
-				for anc := range ancTenantsID {
-					if localAll[anc] {
-						continue
-					}
-					ancID := regexp.QuoteMeta(anc) + `\.id` + sqlTypeCastPat
-					corr := regexp.MustCompile(`(?is)^` + q + `\.id` + sqlTypeCastPat + `\s*=\s*` + ancID + `$|^` + ancID + `\s*=\s*` + q + `\.id` + sqlTypeCastPat + `$`)
-					if corr.MatchString(a) {
-						return true
-					}
+				lhsAlias, lhsCol, rhsAlias, rhsCol, ok := parseColEqCol(a)
+				if !ok {
+					return false
 				}
-				return false
+				matchAnc := func(selfAlias, selfCol, ancAlias, ancCol string) bool {
+					if selfAlias == "" || ancAlias == "" || localAll[ancAlias] || selfCol != "id" || !strings.EqualFold(selfAlias, r.alias) {
+						return false
+					}
+					return (ancCol == "tenant_id" && ancTenants[ancAlias]) || (ancCol == "id" && ancTenantsID[ancAlias])
+				}
+				return matchAnc(lhsAlias, lhsCol, rhsAlias, rhsCol) || matchAnc(rhsAlias, rhsCol, lhsAlias, lhsCol)
 			}) {
 				seeded[r.alias] = true
 			}
@@ -1025,32 +1086,29 @@ func evaluateBranchTenantScope(
 				continue
 			}
 			if r.isTenants {
-				q := regexp.QuoteMeta(r.alias)
 				if predicateHolds(preds, func(atom string) bool {
-					a := trimOuterParens(atom)
-					for peer := range seeded {
-						if peer == r.alias || !seeded[peer] {
-							continue
+					lhsAlias, lhsCol, rhsAlias, rhsCol, ok := parseColEqCol(trimOuterParens(atom))
+					if !ok {
+						return false
+					}
+					matchPeer := func(selfAlias, selfCol, peerAlias, peerCol string) bool {
+						if selfAlias == "" || peerAlias == "" || peerAlias == r.alias || !seeded[peerAlias] || selfCol != "id" || !strings.EqualFold(selfAlias, r.alias) {
+							return false
 						}
-						peerRef, ok := refsByAlias[peer]
+						peerRef, ok := refsByAlias[peerAlias]
 						if !ok {
-							continue
+							return false
 						}
-						qPeer := regexp.QuoteMeta(peer)
 						switch {
 						case peerRef.isTenants:
-							eq := regexp.MustCompile(`(?is)^` + q + `\.id` + sqlTypeCastPat + `\s*=\s*` + qPeer + `\.id` + sqlTypeCastPat + `$|^` + qPeer + `\.id` + sqlTypeCastPat + `\s*=\s*` + q + `\.id` + sqlTypeCastPat + `$`)
-							if eq.MatchString(a) {
-								return true
-							}
+							return peerCol == "id"
 						case refExposesScopedTenantID(peerRef, blockProjectsTenantID, maxSubqIdx):
-							eq := regexp.MustCompile(`(?is)^` + q + `\.id` + sqlTypeCastPat + `\s*=\s*` + qPeer + `\.tenant_id` + sqlTypeCastPat + `$|^` + qPeer + `\.tenant_id` + sqlTypeCastPat + `\s*=\s*` + q + `\.id` + sqlTypeCastPat + `$`)
-							if eq.MatchString(a) {
-								return true
-							}
+							return peerCol == "tenant_id"
+						default:
+							return false
 						}
 					}
-					return false
+					return matchPeer(lhsAlias, lhsCol, rhsAlias, rhsCol) || matchPeer(rhsAlias, rhsCol, lhsAlias, lhsCol)
 				}) {
 					seeded[r.alias] = true
 					changed = true
@@ -1170,13 +1228,26 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 				}
 			}
 			tail := extractFromTail(br)
-			for table := range tenantTables {
-				if regexp.MustCompile(`(?i)\b` + table + `\b`).MatchString(tail) {
-					seenTbl[table] = true
+			for i := 0; i < len(tail); {
+				if !isSQLWordByte(tail[i]) {
+					i++
+					continue
+				}
+				j := i + 1
+				for j < len(tail) && isSQLWordByte(tail[j]) {
+					j++
+				}
+				lw := strings.ToLower(tail[i:j])
+				if tenantTables[lw] {
+					seenTbl[lw] = true
 					reads = true
 				}
-				if regexp.MustCompile(`(?i)\bINTO\s+(?:ONLY\s+)?` + table + `\b`).MatchString(br) {
-					seenTbl[table] = true
+				i = j
+			}
+			for _, m := range sqlIntoTableRE.FindAllStringSubmatch(br, -1) {
+				lw := strings.ToLower(m[1])
+				if tenantTables[lw] {
+					seenTbl[lw] = true
 				}
 			}
 		}
@@ -1193,12 +1264,11 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 	}
 	nameRE := regexp.MustCompile(`^-- name: (\w+)`)
 	scopeRE := regexp.MustCompile(`(?m)^-- scope: (\w+) \S`)
-	commentRE := regexp.MustCompile(`--[^\n]*`)
 	cteDefRE := regexp.MustCompile(`(?i)\b([A-Za-z_]\w*)(\s*\([^)]*\))?\s+AS\s+(?:(?:NOT\s+)?MATERIALIZED\s+)?\(__subq_(\d+)__\)`)
 
 	checkQuery := func(file, q string) (string, []string, string) {
 		name := nameRE.FindStringSubmatch(q)[1]
-		body := sqlStringLiteralRE.ReplaceAllString(commentRE.ReplaceAllString(q, ""), "''")
+		body := stripSQLCommentsAndStrings(q)
 		blocks := extractSQLBlocks(body)
 		type cteDecl struct {
 			name         string
@@ -1270,20 +1340,45 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 			cteExplicitColsByBlock[pIdx] = curCols
 		}
 
+		type preppedBranch struct {
+			sql            string
+			used           []string
+			reads          bool
+			hasFrom        bool
+			isInsertNoFrom bool
+		}
+		preppedBlocks := make([][]preppedBranch, len(blocks))
 		usedSet := map[string]bool{}
 		readsTenantTable := false
+		hasAnyFrom := false
 		blockUsesTenant := make([]bool, len(blocks))
 		for idx, b := range blocks {
-			u, r := usedTablesInBlock(b, cteSubqsByBlock[idx], cteExplicitColsByBlock[idx])
-			if len(u) > 0 {
-				blockUsesTenant[idx] = true
-				for _, tName := range u {
-					usedSet[tName] = true
+			branches := splitSetOps(b)
+			pb := make([]preppedBranch, len(branches))
+			for bi, br := range branches {
+				u, r := usedTablesInBlock(br, cteSubqsByBlock[idx], cteExplicitColsByBlock[idx])
+				hf := strings.TrimSpace(extractFromTail(br)) != ""
+				pb[bi] = preppedBranch{
+					sql:            br,
+					used:           u,
+					reads:          r,
+					hasFrom:        hf,
+					isInsertNoFrom: len(u) > 0 && !r && !hf && insertTenantColRE.MatchString(br),
+				}
+				if len(u) > 0 {
+					blockUsesTenant[idx] = true
+					for _, tName := range u {
+						usedSet[tName] = true
+					}
+				}
+				if r {
+					readsTenantTable = true
+				}
+				if hf {
+					hasAnyFrom = true
 				}
 			}
-			if r {
-				readsTenantTable = true
-			}
+			preppedBlocks[idx] = pb
 		}
 		if len(usedSet) == 0 {
 			return name, nil, ""
@@ -1293,21 +1388,13 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 			used = append(used, tName)
 		}
 		scope := scopeRE.FindStringSubmatch(q)
-		hasAnyFrom := false
-		for _, b := range blocks {
-			for _, br := range splitSetOps(b) {
-				if strings.TrimSpace(extractFromTail(br)) != "" {
-					hasAnyFrom = true
-				}
-			}
-		}
 		isSingleTenantInsert := insertTenantColRE.MatchString(body) && !readsTenantTable && !hasAnyFrom
 
 		evalBlock := func(
-			idx int, b string, blockFiltered, blockProjectsTenantID []bool,
+			idx int, blockFiltered, blockProjectsTenantID []bool,
 			ancTenants, ancTenantsID map[string]bool,
 		) (bool, bool, map[string]bool, map[string]bool) {
-			branches := splitSetOps(b)
+			branches := preppedBlocks[idx]
 			blockOK := true
 			blockAny := false
 			allBranchesProjectTenantID := len(branches) > 0
@@ -1315,14 +1402,13 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 			ownTenants := map[string]bool{}
 			ownTenantsID := map[string]bool{}
 			for _, br := range branches {
-				brUsed, brReads := usedTablesInBlock(br, cteSubqsByBlock[idx], cteExplicitColsByBlock[idx])
-				if len(brUsed) > 0 && !brReads && strings.TrimSpace(extractFromTail(br)) == "" && insertTenantColRE.MatchString(br) {
+				if br.isInsertNoFrom {
 					blockAny = true
 					allBranchesProjectTenantID = false
 					continue
 				}
 				usesTenant, allScoped, projTenantID, tAliases, tnAliases, declAliases := evaluateBranchTenantScope(
-					br, tenantTables, cteSubqsByBlock[idx], cteExplicitColsByBlock[idx],
+					br.sql, tenantTables, cteSubqsByBlock[idx], cteExplicitColsByBlock[idx],
 					blockFiltered, blockProjectsTenantID, idx, ancTenants, ancTenantsID,
 				)
 				for a := range declAliases {
@@ -1343,7 +1429,7 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 					}
 					continue
 				}
-				if usesTenant || len(brUsed) > 0 {
+				if usesTenant || len(br.used) > 0 {
 					blockOK = false
 				}
 			}
@@ -1371,50 +1457,79 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 			return blockOK && blockAny, blockOK && blockAny && allBranchesProjectTenantID, mergedTenants, mergedTenantsID
 		}
 
+		aliasMapEqual := func(a, b map[string]bool) bool {
+			if len(a) != len(b) {
+				return false
+			}
+			for k, v := range a {
+				if b[k] != v {
+					return false
+				}
+			}
+			return true
+		}
+
 		blockFiltered := make([]bool, len(blocks))
 		blockProjectsTenantID := make([]bool, len(blocks))
 		blockScopedTenants := make([]map[string]bool, len(blocks))
 		blockScopedTenantsID := make([]map[string]bool, len(blocks))
 		inAncTenants := make([]map[string]bool, len(blocks))
 		inAncTenantsID := make([]map[string]bool, len(blocks))
-		for idx, b := range blocks {
-			ok, proj, tAliases, tnAliases := evalBlock(idx, b, blockFiltered, blockProjectsTenantID, nil, nil)
+		for idx := range blocks {
+			ok, proj, tAliases, tnAliases := evalBlock(idx, blockFiltered, blockProjectsTenantID, nil, nil)
 			blockFiltered[idx] = ok
 			blockProjectsTenantID[idx] = proj
 			blockScopedTenants[idx] = tAliases
 			blockScopedTenantsID[idx] = tnAliases
 		}
 
-		for range max(2, len(blocks)) {
-			for idx := len(blocks) - 1; idx >= 0; idx-- {
-				if parentOf[idx] < 0 {
-					continue
+		if len(blocks) > 1 {
+			for range max(2, len(blocks)) {
+				changed := false
+				for idx := len(blocks) - 1; idx >= 0; idx-- {
+					if parentOf[idx] < 0 {
+						continue
+					}
+					p := parentOf[idx]
+					var ancT, ancTN map[string]bool
+					if isCTE[idx] {
+						ancT = inAncTenants[p]
+						ancTN = inAncTenantsID[p]
+					} else {
+						ancT = blockScopedTenants[p]
+						ancTN = blockScopedTenantsID[p]
+					}
+					if !aliasMapEqual(inAncTenants[idx], ancT) || !aliasMapEqual(inAncTenantsID[idx], ancTN) {
+						changed = true
+					}
+					inAncTenants[idx] = ancT
+					inAncTenantsID[idx] = ancTN
+					ok, proj, tAliases, tnAliases := evalBlock(
+						idx, blockFiltered, blockProjectsTenantID, ancT, ancTN,
+					)
+					if ok != blockFiltered[idx] || proj != blockProjectsTenantID[idx] ||
+						!aliasMapEqual(tAliases, blockScopedTenants[idx]) || !aliasMapEqual(tnAliases, blockScopedTenantsID[idx]) {
+						changed = true
+					}
+					blockFiltered[idx] = ok
+					blockProjectsTenantID[idx] = proj
+					blockScopedTenants[idx] = tAliases
+					blockScopedTenantsID[idx] = tnAliases
 				}
-				p := parentOf[idx]
-				var ancT, ancTN map[string]bool
-				if isCTE[idx] {
-					ancT = inAncTenants[p]
-					ancTN = inAncTenantsID[p]
-				} else {
-					ancT = blockScopedTenants[p]
-					ancTN = blockScopedTenantsID[p]
+				for idx := range blocks {
+					ok, proj, tAliases, tnAliases := evalBlock(idx, blockFiltered, blockProjectsTenantID, inAncTenants[idx], inAncTenantsID[idx])
+					if ok != blockFiltered[idx] || proj != blockProjectsTenantID[idx] ||
+						!aliasMapEqual(tAliases, blockScopedTenants[idx]) || !aliasMapEqual(tnAliases, blockScopedTenantsID[idx]) {
+						changed = true
+					}
+					blockFiltered[idx] = ok
+					blockProjectsTenantID[idx] = proj
+					blockScopedTenants[idx] = tAliases
+					blockScopedTenantsID[idx] = tnAliases
 				}
-				inAncTenants[idx] = ancT
-				inAncTenantsID[idx] = ancTN
-				ok, proj, tAliases, tnAliases := evalBlock(
-					idx, blocks[idx], blockFiltered, blockProjectsTenantID, ancT, ancTN,
-				)
-				blockFiltered[idx] = ok
-				blockProjectsTenantID[idx] = proj
-				blockScopedTenants[idx] = tAliases
-				blockScopedTenantsID[idx] = tnAliases
-			}
-			for idx, b := range blocks {
-				ok, proj, tAliases, tnAliases := evalBlock(idx, b, blockFiltered, blockProjectsTenantID, inAncTenants[idx], inAncTenantsID[idx])
-				blockFiltered[idx] = ok
-				blockProjectsTenantID[idx] = proj
-				blockScopedTenants[idx] = tAliases
-				blockScopedTenantsID[idx] = tnAliases
+				if !changed {
+					break
+				}
 			}
 		}
 
@@ -1471,7 +1586,7 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, q := range regexp.MustCompile(`(?m)^-- name: `).Split(string(raw), -1)[1:] {
+		for _, q := range sqlQuerySplitRE.Split(string(raw), -1)[1:] {
 			q = "-- name: " + q
 			name, used, problem := checkQuery(file, q)
 			if len(used) == 0 {
@@ -1563,6 +1678,9 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 		"-- name: UnscopedCTE :many\nWITH all_rows AS (SELECT id FROM agent_instances), ok AS (SELECT 1 FROM projects WHERE tenant_id = $1) SELECT id FROM all_rows;\n",
 		"-- name: SpoofedTenantsCTEName :many\nWITH tenants AS (SELECT id FROM users WHERE id = $1) SELECT p.id FROM tenants t JOIN projects p ON p.tenant_id = t.id WHERE t.id = $1;\n",
 		"-- name: ShadowedOuterCTEByUnprojectedInnerCTE :many\nWITH c AS (SELECT id, tenant_id FROM projects WHERE tenant_id = $1) SELECT u.id FROM users u WHERE EXISTS (WITH c AS (SELECT name AS tenant_id FROM projects WHERE tenant_id = $1) SELECT 1 FROM c JOIN agent_instances i ON i.tenant_id = c.tenant_id);\n",
+		"-- name: BlockCommentSpoofedWhere :many\nSELECT id FROM projects /* WHERE tenant_id = $1 */;\n",
+		"-- name: NestedBlockCommentSpoofedWhere :many\nSELECT id FROM projects /* outer /* inner */ WHERE tenant_id = $1 */;\n",
+		"-- name: StringDashCommentSmuggle :many\nSELECT id FROM projects WHERE name = '--' OR true; -- AND tenant_id = $1\n",
 	} {
 		if _, _, problem := checkQuery("synthetic.sql", bad); problem == "" {
 			t.Fatalf("expected unscoped query to be rejected:\n%s", bad)
@@ -1575,6 +1693,8 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 		"-- name: OuterCTEReferencedInExistsSubquery :many\nWITH c AS (SELECT id, tenant_id FROM projects WHERE tenant_id = $1) SELECT u.id FROM users u WHERE EXISTS (SELECT 1 FROM c JOIN agent_instances i ON i.tenant_id = c.tenant_id AND i.project_id = c.id WHERE i.owner_id = u.id);\n",
 		"-- name: OuterCTEReferencedInDerivedSubquery :many\nWITH c AS (SELECT id, tenant_id FROM projects WHERE tenant_id = $1) SELECT sub.id FROM (SELECT i.id FROM c JOIN agent_instances i ON i.tenant_id = c.tenant_id AND i.project_id = c.id) sub;\n",
 		"-- name: CorrelatedSubqueryNestedWithCTE :many\nSELECT p.id FROM projects p WHERE p.tenant_id = $1 AND EXISTS (WITH ic AS (SELECT i.id FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id) SELECT 1 FROM ic);\n",
+		"-- name: StringWithBlockCommentTokenAndValidWhere :many\nSELECT id FROM projects WHERE name = '/*' AND tenant_id = $1;\n",
+		"-- name: BlockCommentWithApostropheAndValidWhere :many\nSELECT id FROM projects WHERE /* don't break */ tenant_id = $1;\n",
 	} {
 		if _, _, problem := checkQuery("synthetic.sql", good); problem != "" {
 			t.Fatalf("expected valid scoped CTE query to be accepted, got %q:\n%s", problem, good)

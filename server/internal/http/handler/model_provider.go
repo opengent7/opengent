@@ -5,21 +5,9 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
 )
-
-type ModelProviderService interface {
-	List(ctx context.Context) ([]*service.ModelProvider, error)
-	Get(ctx context.Context, id string) (*service.ModelProvider, error)
-	Create(ctx context.Context, in service.ModelProviderInput) (*service.ModelProvider, error)
-	Update(ctx context.Context, id string, in service.ModelProviderInput) (*service.ModelProvider, error)
-	Delete(ctx context.Context, id string) error
-	Test(ctx context.Context, id string) (gateway.ConnectionTestResult, error)
-	GetSettings(ctx context.Context) (service.ModelProviderSettings, error)
-	UpdateSettings(ctx context.Context, autoTest bool) (service.ModelProviderSettings, error)
-}
 
 func (a *API) GetModelProviderSettings(ctx context.Context, _ gen.GetModelProviderSettingsRequestObject) (gen.GetModelProviderSettingsResponseObject, error) {
 	s, err := a.ModelProviders.GetSettings(ctx)
@@ -30,10 +18,9 @@ func (a *API) GetModelProviderSettings(ctx context.Context, _ gen.GetModelProvid
 }
 
 func (a *API) UpdateModelProviderSettings(ctx context.Context, req gen.UpdateModelProviderSettingsRequestObject) (gen.UpdateModelProviderSettingsResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	s, err := a.ModelProviders.UpdateSettings(ctx, req.Body.AutoTest)
+	s, err := requireBody(req.Body, func(b *gen.ModelProviderSettingsUpdate) (service.ModelProviderSettings, error) {
+		return a.ModelProviders.UpdateSettings(ctx, b.AutoTest)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -50,9 +37,8 @@ func modelProviderLastTestDTO(p *service.ModelProvider) *gen.ModelProviderLastTe
 		return nil
 	}
 	out := &gen.ModelProviderLastTest{Ok: t.OK, LatencyMs: t.LatencyMS, CheckedAt: t.CheckedAt, Automatic: t.Automatic}
-	if !out.Ok && t.ErrorClass != "" {
-		class := t.ErrorClass
-		out.ErrorClass = &class
+	if !out.Ok {
+		out.ErrorClass = optStr(t.ErrorClass)
 	}
 	return out
 }
@@ -70,22 +56,15 @@ func (a *API) ListModelProviders(ctx context.Context, _ gen.ListModelProvidersRe
 	if err != nil {
 		return nil, err
 	}
-	resp := gen.ListModelProviders200JSONResponse{Items: make([]gen.ModelProvider, 0, len(ps))}
-	for _, p := range ps {
-		resp.Items = append(resp.Items, modelProviderDTO(p))
-	}
-	return resp, nil
+	return gen.ListModelProviders200JSONResponse{Items: mapSlice(ps, modelProviderDTO)}, nil
 }
 
 func (a *API) CreateModelProvider(ctx context.Context, req gen.CreateModelProviderRequestObject) (gen.CreateModelProviderResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	p, err := a.ModelProviders.Create(ctx, service.ModelProviderInput{
-		Type: string(b.Type), Name: &b.Name, BaseURL: b.BaseUrl, APIKey: b.ApiKey, SecretID: b.SecretId,
-		AllowedProjectIDs: b.AllowedProjectIds, Models: providerModels(b.Models),
-		CredentialMode: (*string)(b.CredentialMode),
+	p, err := requireBody(req.Body, func(b *gen.CreateModelProviderRequest) (*service.ModelProvider, error) {
+		return a.ModelProviders.Create(ctx, service.ModelProviderInput{
+			Type: string(b.Type), Name: &b.Name, BaseURL: b.BaseUrl, APIKey: b.ApiKey, SecretID: b.SecretId,
+			AllowedProjectIDs: b.AllowedProjectIds, Models: providerModels(b.Models), CredentialMode: (*string)(b.CredentialMode),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -102,18 +81,16 @@ func (a *API) GetModelProvider(ctx context.Context, req gen.GetModelProviderRequ
 }
 
 func (a *API) UpdateModelProvider(ctx context.Context, req gen.UpdateModelProviderRequestObject) (gen.UpdateModelProviderResponseObject, error) {
-	if req.Body == nil {
-		return nil, errInvalidBody
-	}
-	b := req.Body
-	in := service.ModelProviderInput{
-		Name: b.Name, BaseURL: b.BaseUrl, APIKey: b.ApiKey, SecretID: b.SecretId, AllowedProjectIDs: b.AllowedProjectIds,
-		CredentialMode: (*string)(b.CredentialMode),
-	}
-	if b.Models != nil {
-		in.Models = providerModels(*b.Models)
-	}
-	p, err := a.ModelProviders.Update(ctx, req.Provider, in)
+	p, err := requireBody(req.Body, func(b *gen.UpdateModelProviderRequest) (*service.ModelProvider, error) {
+		in := service.ModelProviderInput{
+			Name: b.Name, BaseURL: b.BaseUrl, APIKey: b.ApiKey, SecretID: b.SecretId, AllowedProjectIDs: b.AllowedProjectIds,
+			CredentialMode: (*string)(b.CredentialMode),
+		}
+		if b.Models != nil {
+			in.Models = providerModels(*b.Models)
+		}
+		return a.ModelProviders.Update(ctx, req.Provider, in)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -128,25 +105,17 @@ func (a *API) DeleteModelProvider(ctx context.Context, req gen.DeleteModelProvid
 }
 
 func providerModels(in []gen.ProviderModel) []domain.ProviderModel {
-	out := make([]domain.ProviderModel, 0, len(in))
-	for _, m := range in {
-		out = append(out, domain.ProviderModel{Slug: m.Slug, Name: deref(m.Name)})
-	}
-	return out
+	return mapSlice(in, func(m gen.ProviderModel) domain.ProviderModel {
+		return domain.ProviderModel{Slug: m.Slug, Name: deref(m.Name)}
+	})
 }
 
 func modelProviderDTO(p *service.ModelProvider) gen.ModelProvider {
-	models := make([]gen.ProviderModel, 0, len(p.Models))
-	for _, m := range p.Models {
-		gm := gen.ProviderModel{Slug: m.Slug}
-		if m.Name != "" {
-			name := m.Name
-			gm.Name = &name
-		}
-		models = append(models, gm)
-	}
 	return gen.ModelProvider{
-		Id: p.ID, Type: gen.ModelProviderType(p.Type), Name: p.Name, BaseUrl: p.BaseURL, Models: models,
+		Id: p.ID, Type: gen.ModelProviderType(p.Type), Name: p.Name, BaseUrl: p.BaseURL,
+		Models: mapSlice(p.Models, func(m domain.ProviderModel) gen.ProviderModel {
+			return gen.ProviderModel{Slug: m.Slug, Name: optStr(m.Name)}
+		}),
 		SecretId: p.SecretID, ApiKeyLast4: p.KeyLast4, AllowedProjectIds: nonNil(p.AllowedProjectIDs),
 		CredentialMode: gen.ModelProviderCredentialMode(p.CredentialMode), LastTest: modelProviderLastTestDTO(p),
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,

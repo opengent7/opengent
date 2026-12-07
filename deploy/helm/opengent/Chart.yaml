@@ -2,7 +2,7 @@ apiVersion: v2
 name: opengent
 description: OpenGent platform (control plane, Gateway with Tunnel Hub, Admin Web and user Web) on Kubernetes
 type: application
-# Chart 版本随平台版本发布（M2 H1）；appVersion 是默认的镜像标签。
+# Chart 版本随平台发布；appVersion 为默认镜像标签。
 version: 0.1.12
 appVersion: "0.1.12"
 home: https://github.com/opengent7/opengent

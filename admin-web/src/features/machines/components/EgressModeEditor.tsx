@@ -138,7 +138,7 @@ type EgressTranslationPreviewProps = {
   onRetry: () => void;
 };
 
-export function EgressTranslationPreview({
+function EgressTranslationPreview({
   loading,
   error,
   data,

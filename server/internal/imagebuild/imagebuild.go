@@ -21,8 +21,6 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/empty"
-	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -195,21 +193,6 @@ func baseImage(ctx context.Context, ref, platform string, reg Registry) (v1.Imag
 func BaseLayers(ctx context.Context, ref, platform string, reg Registry) (Base, error) {
 	_, b, err := baseImage(ctx, ref, platform, reg)
 	return b, err
-}
-
-func PullBase(ctx context.Context, ref, platform string, reg Registry, dir string) (Base, error) {
-	img, b, err := baseImage(ctx, ref, platform, reg)
-	if err != nil {
-		return Base{}, err
-	}
-	lp, err := layout.Write(dir, empty.Index)
-	if err != nil {
-		return Base{}, err
-	}
-	if err := lp.AppendImage(img); err != nil {
-		return Base{}, err
-	}
-	return b, nil
 }
 
 type Layer struct {

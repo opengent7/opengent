@@ -21,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tenant"
@@ -510,7 +511,7 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 
 	prepareTemplate := false
 	connChanged := driverChanged || hostingChanged || nextEndpoint != cfg.Endpoint || nextSandboxURL != cfg.SandboxUrl || !maps.Equal(prevOpts, nextOpts)
-	if connChanged && updated.KeyLast4 != "" && updated.CredentialEnc != nil && s.box != nil && s.box.Configured() {
+	if connChanged && len(updated.CredentialEnc) > 0 && s.box != nil && s.box.Configured() {
 		key, err := s.box.Open(updated.CredentialEnc, sandboxCredentialPurpose(sc.tenantID, t.ID))
 		if err != nil {
 			return false, fmt.Errorf("decrypt sandbox credential of %s: %w", t.ID, err)
@@ -587,17 +588,14 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 		}
 	}
 	v.Sandbox = sv
-	v.Status = domain.SandboxTargetStatus(cfg.KeyLast4 != "", cfg.Healthy)
+	v.Status = domain.SandboxTargetStatus(len(cfg.CredentialEnc) > 0 || cfg.KeyLast4 != "", cfg.Healthy)
 	return nil
 }
 
 func sandboxTarget(ctx context.Context, q *sqlc.Queries, tenantID, targetID string, lock bool) (sqlc.TargetSandboxConfig, error) {
 	t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return sqlc.TargetSandboxConfig{}, errs.NotFound("target")
-	}
 	if err != nil {
-		return sqlc.TargetSandboxConfig{}, err
+		return sqlc.TargetSandboxConfig{}, notFoundOr(err, "target")
 	}
 	if t.Type != "sandbox" {
 		return sqlc.TargetSandboxConfig{}, errs.New(errs.CodeInvalidState, "the target is not a sandbox platform").WithDetails(map[string]any{"type": t.Type})
@@ -651,7 +649,7 @@ func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiK
 		// 保存驱动的原始结果（严格账号校验在读取时按当前设置判断，设置可以随时改回），healthy 按当前设置。
 		check, _ := json.Marshal(raw)
 		row, err := q.SetTargetSandboxCredential(ctx, sqlc.SetTargetSandboxCredentialParams{
-			TenantID: sc.tenantID, TargetID: targetID, CredentialEnc: enc, KeyLast4: last4(apiKey), CheckResult: check,
+			TenantID: sc.tenantID, TargetID: targetID, CredentialEnc: enc, KeyLast4: secret.Last4(apiKey), CheckResult: check,
 			CheckedAt: ts(res.CheckedAt), Healthy: res.OK(),
 		})
 		if err != nil {
@@ -679,7 +677,7 @@ func (s *TargetService) GetSandboxCredential(ctx context.Context, targetID strin
 		if err != nil {
 			return err
 		}
-		if cfg.KeyLast4 == "" {
+		if len(cfg.CredentialEnc) == 0 {
 			return errs.NotFound("sandbox credential")
 		}
 		var c provider.SandboxCheck
@@ -697,7 +695,7 @@ func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID st
 		if err != nil {
 			return err
 		}
-		if cfg.KeyLast4 == "" || cfg.CredentialEnc == nil {
+		if len(cfg.CredentialEnc) == 0 {
 			return errs.NotFound("sandbox credential")
 		}
 		key, err := s.box.Open(cfg.CredentialEnc, sandboxCredentialPurpose(sc.tenantID, targetID))
@@ -790,11 +788,6 @@ func (s *TargetService) log() *slog.Logger {
 		return s.logger
 	}
 	return slog.Default()
-}
-
-func last4(s string) string {
-	r := []rune(s)
-	return string(r[max(0, len(r)-4):])
 }
 
 // 每次平台调用前实时解密读取 API Key，不缓存明文。
