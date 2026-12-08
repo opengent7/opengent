@@ -23,6 +23,47 @@ var subscriptionFiles = []subscriptionFile{
 	// Codex 的 auth.json：ChatGPT 登录写入 tokens；只含 API Key 的文件保留。
 	{path: ".codex/auth.json", isSubscription: codexChatGPTAuth},
 	{path: ".qwen/oauth_creds.json"},
+	// OpenCode 与 Pi 的 auth.json 同时可存 OAuth 与 API Key：仅清理含 OAuth / refresh 令牌的文件。
+	{path: ".local/share/opencode/auth.json", isSubscription: hasOAuthCredentials},
+	{path: ".pi/agent/auth.json", isSubscription: hasOAuthCredentials},
+	// Antigravity（agy）默认 OAuth 凭据。
+	{path: ".gemini/oauth_creds.json"},
+	{path: ".gemini/google_accounts.json"},
+	{path: ".gemini/antigravity-acp/oauth_creds.json"},
+}
+
+func hasOAuthCredentials(content []byte) bool {
+	var raw map[string]any
+	if err := json.Unmarshal(content, &raw); err != nil {
+		return false
+	}
+	return containsOAuthEntry(raw)
+}
+
+func containsOAuthEntry(v any) bool {
+	switch m := v.(type) {
+	case map[string]any:
+		if t, ok := m["type"].(string); ok && strings.EqualFold(strings.TrimSpace(t), "oauth") {
+			return true
+		}
+		for _, k := range []string{"refresh", "refresh_token", "refreshToken"} {
+			if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+				return true
+			}
+		}
+		for _, child := range m {
+			if containsOAuthEntry(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range m {
+			if containsOAuthEntry(child) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func codexChatGPTAuth(content []byte) bool {
@@ -88,6 +129,21 @@ func subscriptionCandidates(home string) []subscriptionFile {
 	for _, p := range shadows {
 		if rel, err := filepath.Rel(home, p); err == nil {
 			out = append(out, subscriptionFile{path: filepath.ToSlash(rel), isSubscription: codexChatGPTAuth})
+		}
+	}
+	var agyPaths []string
+	for _, pattern := range []string{
+		filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "oauth_creds.json"),
+		filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "google_accounts.json"),
+		filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "antigravity-acp", "oauth_creds.json"),
+	} {
+		matches, _ := filepath.Glob(pattern)
+		agyPaths = append(agyPaths, matches...)
+	}
+	slices.Sort(agyPaths)
+	for _, p := range agyPaths {
+		if rel, err := filepath.Rel(home, p); err == nil {
+			out = append(out, subscriptionFile{path: filepath.ToSlash(rel)})
 		}
 	}
 	return out

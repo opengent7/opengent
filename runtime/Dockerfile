@@ -1,5 +1,6 @@
 # OpenGent 实例 Runtime 镜像（make runtime-image 或 make runtime-image-multiarch 构建，上下文为 runtime/）。
 # 进程树：tini → og-init（仅留 CAP_SETUID/SETGID）→ runtime-agent（og-runtime:10002）+ T3（agent:10001，只监听 127.0.0.1:3773）。
+# 分层顺序（D-131 §2.2.2）：基础 OS 与 Chrome 依赖 → code-server → T3 归档 → 核心 Agent CLI（独立末层，便于快速升级）→ R8 包装脚本与平台二进制。
 # 版本元数据（OCI Labels 与 /opt/opengent/runtime.json）统一由构建脚本注入，直接 docker build 时回退到默认值。
 # 基础镜像按多架构 index digest 固定，升级时同步更新标签与顶部 index digest：
 #   docker buildx imagetools inspect node:24-trixie-slim
@@ -8,8 +9,6 @@
 FROM ghcr.io/tencentcloud/cubesandbox-base:2026.16@sha256:a1dd972a4eef85448f967daed3bda42c6be2b7f42bf64c1f4d38e63b3e935472 AS cube-envd
 
 FROM node:24-trixie-slim@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
-ARG CODEX_VERSION=0.162.1
-ARG CLAUDE_CODE_VERSION=2.1.300
 # libatomic1 为原生 t3 二进制依赖；bubblewrap 为 Codex Linux 沙箱。基础镜像尚无 ca-certificates，apt 保持默认签名校验的 HTTP 源。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl tini ripgrep fd-find jq procps python3 sqlite3 libatomic1 bubblewrap \
@@ -24,11 +23,7 @@ RUN apt-get update \
 RUN groupadd -g 10001 agent && useradd -m -u 10001 -g agent -s /bin/bash agent && chmod 0700 /home/agent \
  && groupadd -g 10002 og-runtime && useradd -M -d /nonexistent -u 10002 -g og-runtime -s /usr/sbin/nologin og-runtime \
  && mkdir -p /workspace && chown agent:agent /workspace
-# npm 下载可选平台二进制失败时仅告警：安装后实测 --version 确保可执行。
-RUN npm install -g "@openai/codex@${CODEX_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
- && codex --version && claude --version \
- && npm cache clean --force
-# code-server 置于 T3 归档之前以复用层缓存；校验双架构 sha256，升级时同步更新版本与摘要。
+# code-server 置于 T3 归档与核心 CLI 之前以复用层缓存；校验双架构 sha256，升级时同步更新版本与摘要。
 # 运行时按需以 agent 启动并只监听 127.0.0.1:13337（--auth none 依赖 Gateway 端口预览的所有者校验）。
 ARG CODE_SERVER_VERSION=4.141.0
 ARG CODE_SERVER_SHA256_AMD64=65bcd20b524d03eb1b5adb7f360244599ef0e5b74089a46a982d32c074b97a29
@@ -44,7 +39,7 @@ RUN set -eu; case "$(uname -m)" in \
     mkdir -p /opt/code-server && tar -xzf /tmp/code-server.tar.gz -C /opt/code-server --strip-components=1 --no-same-owner; \
     rm -f /tmp/code-server.tar.gz; /opt/code-server/bin/code-server --version >/dev/null; rm -rf /root/.config /root/.local
 # T3 Runtime：优先安装 .build/t3-archive/ 平台构建归档；无归档时退回上游 npm（仅限本地开发）。
-# ARG 紧贴使用层声明，避免 T3_VERSION 变更击穿前面的 OS / CLI / code-server 缓存层。
+# ARG 紧贴使用层声明，避免 T3_VERSION 变更击穿前面的 OS / code-server 缓存层。
 ARG T3_VERSION=0.1.15
 COPY .build/t3-archive/ /tmp/t3-archive/
 RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
@@ -57,6 +52,39 @@ RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-a
       npm install -g "t3@${T3_VERSION}" && npm cache clean --force \
       && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
     fi; rm -rf /tmp/t3-archive; su -s /bin/sh agent -c 't3 --version'
+# 核心 Agent CLI 独立末层（D-131 Phase 2）：升级任意 CLI 仅重建最薄一层，不击穿 OS / code-server / T3 缓存。
+# npm 下载可选平台二进制失败时仅告警：安装后实测 --version 确保可执行。
+ARG CODEX_VERSION=0.162.1
+ARG CLAUDE_CODE_VERSION=2.1.300
+ARG OPENCODE_VERSION=2.4.6
+ARG PI_VERSION=1.8.0
+RUN npm install -g \
+      "@openai/codex@${CODEX_VERSION}" \
+      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+      "@opencode/cli@${OPENCODE_VERSION}" \
+      "@earendil-works/pi-coding-agent@${PI_VERSION}" \
+ && codex --version && claude --version && opencode --version && pi --version \
+ && npm cache clean --force
+# Antigravity（agy）CLI 独立层：官方多架构 tar.gz + sha512 校验；默认受 R8 包装脚本禁用个人 OAuth 登录（D-131）。
+ARG ANTIGRAVITY_VERSION=1.5.26
+ARG ANTIGRAVITY_BUILD_ID=5842117080252416
+ARG ANTIGRAVITY_SHA512_AMD64=329e6075826b130477140cc53d19c51dc92336d417283902d33414a0bef4e3fbc9c504c93d8c3174ed5e2449d9378edffefbaeaca0c0a1c40a4b2fb74fb7fe81
+ARG ANTIGRAVITY_SHA512_ARM64=e4c21ab9f2d4e201f987eac13a57a984874d5ac5baea8f8aed7a976bd218f1a691c6cb6ac67aa9316f1653c4da83bc1df2d44748d00b4748cfe507ee5f0c7f4a
+RUN set -eu; case "$(uname -m)" in \
+      x86_64) folder="linux-x64"; file="cli_linux_x64.tar.gz"; sum="$ANTIGRAVITY_SHA512_AMD64" ;; \
+      aarch64) folder="linux-arm"; file="cli_linux_arm64.tar.gz"; sum="$ANTIGRAVITY_SHA512_ARM64" ;; \
+      *) echo "unsupported architecture $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    url="https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_VERSION}-${ANTIGRAVITY_BUILD_ID}/${folder}/${file}"; \
+    curl -fsSL --retry 3 -o /tmp/antigravity.tar.gz "$url"; \
+    echo "${sum}  /tmp/antigravity.tar.gz" | sha512sum -c -; \
+    mkdir -p /opt/antigravity && tar -xzf /tmp/antigravity.tar.gz -C /opt/antigravity --no-same-owner; \
+    rm -f /tmp/antigravity.tar.gz; \
+    bin="$(find /opt/antigravity -maxdepth 3 -type f \( -name antigravity -o -name agy \) | sort | head -n 1)"; \
+    if [ -z "$bin" ]; then echo "antigravity binary not found in archive" >&2; exit 1; fi; \
+    chmod -R a+rX /opt/antigravity && chmod a+rx "$bin"; \
+    ln -sf "$bin" /usr/local/bin/antigravity && ln -sf "$bin" /usr/local/bin/agy; \
+    AGY_CLI_DISABLE_AUTO_UPDATE=true agy --version >/dev/null
 # Agent R8 包装脚本（禁止个人订阅登录，支持挂载制品与按需安装 ACP Agent）；og-init 将 /opt/opengent/bin 置于 PATH 首位。
 COPY --chmod=0755 bin/ /opt/opengent/bin/
 # 防止登录/交互式 shell 的 /etc/profile 将 /usr/local/bin 放到前面遮蔽 R8 包装脚本。
@@ -80,15 +108,21 @@ LABEL io.opengent.runtime.schema="1" \
       io.opengent.runtime.min_client_version="${MIN_CLIENT_VERSION}" \
       io.opengent.runtime.features="${RUNTIME_FEATURES}" \
       io.opengent.runtime.cli.claude-code="${CLAUDE_CODE_VERSION}" \
-      io.opengent.runtime.cli.codex="${CODEX_VERSION}"
+      io.opengent.runtime.cli.codex="${CODEX_VERSION}" \
+      io.opengent.runtime.cli.opencode="${OPENCODE_VERSION}" \
+      io.opengent.runtime.cli.pi="${PI_VERSION}" \
+      io.opengent.runtime.cli.antigravity="${ANTIGRAVITY_VERSION}"
 COPY --chmod=0755 scripts/write-runtime-manifest.py /tmp/write-runtime-manifest.py
 RUN python3 /tmp/write-runtime-manifest.py \
       "${RUNTIME_VERSION:-${T3_VERSION}}" \
       "${T3_VERSION}" \
       "${MIN_CLIENT_VERSION}" \
       "${RUNTIME_FEATURES}" \
-      "${CLAUDE_CODE_VERSION}" \
-      "${CODEX_VERSION}" \
+      --cli "claude-code=${CLAUDE_CODE_VERSION}" \
+      --cli "codex=${CODEX_VERSION}" \
+      --cli "opencode=${OPENCODE_VERSION}" \
+      --cli "pi=${PI_VERSION}" \
+      --cli "antigravity=${ANTIGRAVITY_VERSION}" \
     && rm -f /tmp/write-runtime-manifest.py
 ENV OPENGENT_T3_BIN=/usr/local/bin/t3
 ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]

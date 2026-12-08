@@ -1,0 +1,20 @@
+#!/bin/sh
+# OpenGent R8 OpenCode 包装：禁止个人订阅 / OAuth 登录，并关闭容器内自动更新（D-131）。
+real=/usr/local/bin/opencode
+first=""
+for arg in "$@"; do
+  case "$arg" in -*) continue ;; esac
+  if [ -z "$first" ]; then first=$arg; continue; fi
+  if [ "$first" = auth ] && [ "$arg" = login ]; then first="auth login"; fi
+  break
+done
+case "$first" in
+  login | "auth login")
+    echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
+    echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
+    exit 1
+    ;;
+esac
+OPENCODE_DISABLE_AUTOUPDATE=true
+export OPENCODE_DISABLE_AUTOUPDATE
+exec "$real" "$@"

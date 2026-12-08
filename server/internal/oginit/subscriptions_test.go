@@ -57,6 +57,32 @@ func TestScrubSubscriptions(t *testing.T) {
 			files:    map[string]string{".codex/auth.json": `not json`},
 			wantKept: []string{".codex/auth.json"},
 		},
+		{
+			name: "opencode, pi, and antigravity oauth credentials scrubbed while api keys kept",
+			files: map[string]string{
+				".local/share/opencode/auth.json":                            `{"anthropic":{"type":"oauth","refresh":"rt_1"}}`, //nolint:gosec // 测试用假凭据
+				".pi/agent/auth.json":                                        `{"openai":{"type":"api_key","key":"sk-test"}}`,   //nolint:gosec // 测试用假凭据
+				".gemini/oauth_creds.json":                                   `{"access_token":"x"}`,                            //nolint:gosec // 测试用假凭据
+				".gemini/antigravity-acp/oauth_creds.json":                   `{"access_token":"x"}`,                            //nolint:gosec // 测试用假凭据
+				".t3/userdata/providers/antigravity/abc123/oauth_creds.json": `{"access_token":"x"}`,                            //nolint:gosec // 测试用假凭据
+				".t3/userdata/providers/antigravity/abc123/settings.json":    `{"auth":{"type":"gemini-api-key"}}`,
+			},
+			wantRemoved: []string{
+				".local/share/opencode/auth.json",
+				".gemini/oauth_creds.json",
+				".gemini/antigravity-acp/oauth_creds.json",
+				".t3/userdata/providers/antigravity/abc123/oauth_creds.json",
+			},
+			wantKept: []string{
+				".pi/agent/auth.json",
+				".t3/userdata/providers/antigravity/abc123/settings.json",
+			},
+		},
+		{
+			name:        "pi oauth credentials scrubbed",
+			files:       map[string]string{".pi/agent/auth.json": `{"anthropic":{"type":"oauth","access":"at","refresh":"rt"}}`}, //nolint:gosec // 测试用假凭据
+			wantRemoved: []string{".pi/agent/auth.json"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
