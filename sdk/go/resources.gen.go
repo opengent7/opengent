@@ -1554,6 +1554,11 @@ func (r *PlatformResource) GetRelaySettings(ctx context.Context, reqEditors ...g
 	return doJSON[gen.RelaySettings](r.c.raw.GetRelaySettings(ctx, reqEditors...))
 }
 
+// GetRuntimeRegistrationSettings 调用 getRuntimeRegistrationSettings（GET /platform/runtime-registration-settings）。
+func (r *PlatformResource) GetRuntimeRegistrationSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRegistrationSettings, error) {
+	return doJSON[gen.RuntimeRegistrationSettings](r.c.raw.GetRuntimeRegistrationSettings(ctx, reqEditors...))
+}
+
 // GetSandboxDriverSettings 调用 getSandboxDriverSettings（GET /platform/sandbox-driver-settings）。
 func (r *PlatformResource) GetSandboxDriverSettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.SandboxDriverSettings, error) {
 	return doJSON[gen.SandboxDriverSettings](r.c.raw.GetSandboxDriverSettings(ctx, reqEditors...))
@@ -1636,6 +1641,11 @@ func (r *PlatformResource) UpdateModelGatewaySettings(ctx context.Context, body 
 // UpdateRelaySettings 调用 updateRelaySettings（PUT /platform/relay-settings）。
 func (r *PlatformResource) UpdateRelaySettings(ctx context.Context, body gen.UpdateRelaySettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RelaySettings, error) {
 	return doJSON[gen.RelaySettings](r.c.raw.UpdateRelaySettings(ctx, nil, body, reqEditors...))
+}
+
+// UpdateRuntimeRegistrationSettings 调用 updateRuntimeRegistrationSettings（PUT /platform/runtime-registration-settings）。
+func (r *PlatformResource) UpdateRuntimeRegistrationSettings(ctx context.Context, body gen.UpdateRuntimeRegistrationSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRegistrationSettings, error) {
+	return doJSON[gen.RuntimeRegistrationSettings](r.c.raw.UpdateRuntimeRegistrationSettings(ctx, nil, body, reqEditors...))
 }
 
 // UpdateSandboxDriverSettings 调用 updateSandboxDriverSettings（PUT /platform/sandbox-driver-settings）。
@@ -1862,6 +1872,11 @@ func (r *RuntimesResource) PromoteRollout(ctx context.Context, rollout string, b
 // Publish 调用 publishRuntime（POST /runtimes/{runtime_version}:publish）。
 func (r *RuntimesResource) Publish(ctx context.Context, runtimeVersion string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
 	return doJSON[gen.RuntimeVersion](r.c.raw.PublishRuntime(ctx, runtimeVersion, nil, reqEditors...))
+}
+
+// RegisterFromImage 调用 registerRuntimeFromImage（POST /runtimes:register-from-image）。
+func (r *RuntimesResource) RegisterFromImage(ctx context.Context, body gen.RegisterRuntimeFromImageJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RegisterRuntimeFromImageResponse, error) {
+	return doJSON[gen.RegisterRuntimeFromImageResponse](r.c.raw.RegisterRuntimeFromImage(ctx, nil, body, reqEditors...))
 }
 
 // ResumeRollout 调用 resumeRuntimeRollout（POST /runtime-rollouts/{rollout}:resume）。
@@ -2464,6 +2479,7 @@ var operationTable = map[string]struct {
 	"getProjectQuota":                          {"GET", "/projects/{project}/quota", false},
 	"getPublicBranding":                        {"GET", "/branding", false},
 	"getRelaySettings":                         {"GET", "/platform/relay-settings", false},
+	"getRuntimeRegistrationSettings":           {"GET", "/platform/runtime-registration-settings", false},
 	"getRuntimeRollout":                        {"GET", "/runtime-rollouts/{rollout}", false},
 	"getSSHInstall":                            {"GET", "/targets/{target}/ssh-installs/{install}", false},
 	"getSSORoute":                              {"GET", "/auth/sso-route", false},
@@ -2593,6 +2609,7 @@ var operationTable = map[string]struct {
 	"rebuildInstance":                          {"POST", "/instances/{instance}:rebuild", true},
 	"reconcileModelRouteAutoGroups":            {"POST", "/model-route-groups:reconcile-auto", true},
 	"refreshToken":                             {"POST", "/auth/refresh", false},
+	"registerRuntimeFromImage":                 {"POST", "/runtimes:register-from-image", true},
 	"rejectCustomImageRevision":                {"POST", "/custom-images/{custom_image}/revisions/{revision}:reject", true},
 	"rejectEgressRuleRequest":                  {"POST", "/egress-rule-requests/{egress_request}:reject", true},
 	"rejectRelayCertRenewal":                   {"POST", "/platform/relay-cert-renewals/{renewal}:reject", true},
@@ -2681,6 +2698,7 @@ var operationTable = map[string]struct {
 	"updateProjectLlmBudget":                   {"PUT", "/projects/{project}/llm-budget", true},
 	"updateProjectMember":                      {"PATCH", "/projects/{project}/members/{user}", true},
 	"updateRelaySettings":                      {"PUT", "/platform/relay-settings", true},
+	"updateRuntimeRegistrationSettings":        {"PUT", "/platform/runtime-registration-settings", true},
 	"updateSandboxDriverSettings":              {"PUT", "/platform/sandbox-driver-settings", true},
 	"updateSandboxInstanceSettings":            {"PATCH", "/platform/sandbox-instance-settings", true},
 	"updateSecret":                             {"PATCH", "/secrets/{secret}", true},

@@ -42,6 +42,9 @@ var extendedOperationPrefixes = []string{
 	"UpdateProjectLlmBudget",
 	"ListCapabilityMarketplace",
 	"InstallCapabilityMarketplaceItem",
+	"RegisterRuntimeFromImage",
+	"GetRuntimeRegistrationSettings",
+	"UpdateRuntimeRegistrationSettings",
 }
 
 func isExtendedRawMethod(name string) bool {

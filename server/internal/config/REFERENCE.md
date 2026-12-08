@@ -134,6 +134,10 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_SANDBOX__SESSION_RESTART_JITTER` | `sandbox.session_restart_jitter` | 时长 | `10m` | 单次运行上限前的计划内重启（M7-5，用户待确认第 100、134 项）：E2B 与 Vercel 的一次会话有硬上限，控制面在上限前 SessionRestartWindow（默认 30m）起、实例空闲（SessionIdleQuiet 内没有访问且实例内没有回合、终端、IDE、待确认）时重启，窗口起点按实例错开最多 SessionRestartJitter（默认 10m）；到上限前 SessionForceMargin（默认 5m）仍不空闲时排空后强制重启并通知所有者。 |
 | `OPENGENT_SANDBOX__SESSION_MAX_RESTARTS` | `sandbox.session_max_restarts` | 数字 | `5` | 同一目标上同时进行的计划内重启最多 SessionMaxRestarts 个（默认 5，强制重启不受限）。 |
 | `OPENGENT_MODEL_PROVIDERS__AUTO_TEST_INTERVAL` | `model_providers.auto_test_interval` | 时长 | `6h` | AutoTestInterval（OPENGENT_MODEL_PROVIDERS__AUTO_TEST_INTERVAL，默认 6h，最短 1h）是开启了"记住测试结果并定期自动测试"的租户自动测试每个供应商的间隔。 |
+| `OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF` | `runtime.bootstrap_image_ref` | 字符串 | — | BootstrapImageRef（OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF）为固定 digest 的 Runtime 镜像引用；非空时控制面启动会幂等登记该版本。 |
+| `OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE` | `runtime.bootstrap_manifest_file` | 字符串 | — | BootstrapManifestFile（OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE）可选指向本地 /opt/opengent/runtime.json 副本，用于离线部署免访问外部镜像仓库完成启动引导。 |
+| `OPENGENT_RUNTIME__INSECURE_REGISTRIES` | `runtime.insecure_registries` | 列表 | — | InsecureRegistries（OPENGENT_RUNTIME__INSECURE_REGISTRIES）允许以明文 HTTP（含内网地址）读取 OCI Labels 的仓库 host[:port] 列表（如本地 Compose 仓库）。 |
+| `OPENGENT_RUNTIME__PRIVATE_REGISTRIES` | `runtime.private_registries` | 列表 | — | PrivateRegistries（OPENGENT_RUNTIME__PRIVATE_REGISTRIES）允许访问内网/私网地址（HTTPS）读取 OCI Labels 的私有仓库 host[:port] 列表；未配置时私网地址默认拒绝。 |
 
 ## Gateway
 

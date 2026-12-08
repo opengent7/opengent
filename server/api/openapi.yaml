@@ -4625,6 +4625,69 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /runtimes:register-from-image:
+    post:
+      operationId: registerRuntimeFromImage
+      tags: [runtimes]
+      summary: 从镜像自描述元数据自动登记 Runtime 版本
+      description: |
+        超级管理员（D-131）。根据固定 digest 的镜像引用读取 OCI Config Labels（`io.opengent.runtime.*`），
+        或在离线场景下直接接受请求体中的 `manifest`（`/opt/opengent/runtime.json` 内容），幂等登记 Runtime 版本。
+        同一 `image` 已存在时直接返回既有记录（`created=false`，本次请求中的 `version`/`agent_constraints` 等覆盖项忽略）；新登记且已配置验证项目、且 `auto_verify` 生效时自动发起验证。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`（版本号已存在但镜像 digest 不同）、`UNAVAILABLE`（读取镜像仓库失败）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRuntimeFromImageRequest"
+            example:
+              image: registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      responses:
+        "200":
+          description: 已登记或已存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterRuntimeFromImageResponse"
+              example:
+                created: true
+                verification_id: rvf_01j9z3k6x8q2w5e7r9t1y3u5i7
+                runtime:
+                  id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  features:
+                    - acp:qwen-code
+                    - agent-packages
+                    - ide:code-server
+                    - mcp_assertion
+                    - trusted_issuer
+                  version: v0.1.15
+                  image: registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                  t3_version: 0.1.15
+                  runtime_agent_version: ""
+                  min_client_version: ""
+                  agent_constraints: {}
+                  installed_clis:
+                    claude-code: 2.1.300
+                    codex: 0.162.1
+                  manifest_source: image_labels
+                  status: testing
+                  is_default: false
+                  blocked_reason: ""
+                  created_at: "2026-12-08T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /runtimes/{runtime_version}:verify:
     parameters:
       - name: runtime_version
@@ -15562,6 +15625,64 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /platform/runtime-registration-settings:
+    get:
+      operationId: getRuntimeRegistrationSettings
+      tags: [platform]
+      summary: Runtime 自动登记设置
+      description: |
+        超级管理员（D-131）。控制新登记 Runtime 版本时的自动验证（`auto_verify_on_register`，默认 `true`）
+        以及验证通过后是否自动晋升为默认版本（`auto_promote`：`manual`（默认）或 `on_verified`）。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: Runtime 自动登记设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRegistrationSettings"
+              example:
+                auto_verify_on_register: true
+                auto_promote: manual
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updateRuntimeRegistrationSettings
+      tags: [platform]
+      summary: 修改 Runtime 自动登记设置
+      description: |
+        超级管理员，写审计。支持局部更新：省略的字段保持当前值。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRuntimeRegistrationSettingsRequest"
+            example:
+              auto_verify_on_register: true
+              auto_promote: manual
+      responses:
+        "200":
+          description: 修改后的设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRegistrationSettings"
+              example:
+                auto_verify_on_register: true
+                auto_promote: manual
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
   /platform/agent-package-settings:
     get:
       operationId: getAgentPackageSettings
@@ -20411,6 +20532,8 @@ components:
           description: 平台模式只使用 api_key（需求文档 §9.2）
         enabled_by_default:
           type: boolean
+          deprecated: true
+          description: 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
 
     UpdateAgentRequest:
       type: object
@@ -20421,6 +20544,8 @@ components:
           maxLength: 100
         enabled_by_default:
           type: boolean
+          deprecated: true
+          description: 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
 
     AgentACPSpec:
       type: object
@@ -21038,6 +21163,15 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RuntimeFeature"
+        installed_clis:
+          type: object
+          additionalProperties:
+            type: string
+          description: 镜像自描述记录的预装 Agent CLI 版本（D-131），键为 Agent key
+        manifest_source:
+          type: string
+          enum: [manual, image_labels, manifest, bootstrap]
+          description: Runtime 元数据来源（D-131）
         status:
           type: string
           enum: [testing, published, deprecated, blocked]
@@ -21048,6 +21182,90 @@ components:
         created_at:
           type: string
           format: date-time
+
+    RuntimeManifest:
+      type: object
+      required: [schema, version, t3_version, features]
+      description: Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）
+      properties:
+        schema:
+          type: integer
+          enum: [1]
+        version:
+          type: string
+          maxLength: 64
+        t3_version:
+          type: string
+          maxLength: 64
+        min_client_version:
+          type: string
+          maxLength: 64
+        features:
+          type: array
+          maxItems: 32
+          items:
+            $ref: "#/components/schemas/RuntimeFeature"
+        clis:
+          type: object
+          additionalProperties:
+            type: string
+
+    RegisterRuntimeFromImageRequest:
+      type: object
+      required: [image]
+      properties:
+        image:
+          type: string
+          maxLength: 512
+          description: 固定 digest 的 Runtime 镜像引用（`…@sha256:<64 位十六进制>`）
+        manifest:
+          $ref: "#/components/schemas/RuntimeManifest"
+          description: 可选：离线环境直接提供 `/opt/opengent/runtime.json` 内容，免去控制面访问镜像仓库
+        version:
+          type: string
+          maxLength: 64
+          description: 可选：覆盖清单中的 Runtime 版本号
+        agent_constraints:
+          type: object
+          additionalProperties:
+            type: string
+        auto_verify:
+          type: boolean
+          description: 可选：覆盖平台设置 `auto_verify_on_register`；省略时按平台设置决定
+
+    RegisterRuntimeFromImageResponse:
+      type: object
+      required: [runtime, created]
+      properties:
+        runtime:
+          $ref: "#/components/schemas/RuntimeVersion"
+        created:
+          type: boolean
+          description: 本次调用是否新创建了 Runtime 版本记录（同 digest 已存在时为 false）
+        verification_id:
+          type: string
+          description: 若已自动发起验证任务，返回对应的验证任务 ID
+
+    RuntimeRegistrationSettings:
+      type: object
+      required: [auto_verify_on_register, auto_promote]
+      properties:
+        auto_verify_on_register:
+          type: boolean
+          description: 自动登记新 Runtime 版本且已配置验证项目时，是否自动发起验证（默认 true）
+        auto_promote:
+          type: string
+          enum: [manual, on_verified]
+          description: Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
+
+    UpdateRuntimeRegistrationSettingsRequest:
+      type: object
+      properties:
+        auto_verify_on_register:
+          type: boolean
+        auto_promote:
+          type: string
+          enum: [manual, on_verified]
 
     CreateRuntimeRequest:
       type: object

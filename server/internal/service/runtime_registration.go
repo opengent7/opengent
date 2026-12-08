@@ -1,0 +1,360 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/egress"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+type RegisterRuntimeFromImageInput struct {
+	Image            string
+	Manifest         *domain.RuntimeManifest
+	VersionOverride  string
+	AgentConstraints map[string]string
+	AutoVerify       *bool
+}
+
+type BootstrapRuntimeInput struct {
+	Image        string
+	ManifestFile string
+}
+
+type RegisterRuntimeResult struct {
+	Runtime        RuntimeVersionView
+	Created        bool
+	VerificationID string
+}
+
+func (s *CatalogService) GetRuntimeRegistrationSettings(ctx context.Context) (domain.RuntimeRegistrationSettings, error) {
+	var out domain.RuntimeRegistrationSettings
+	err := s.manage(ctx, func(q *sqlc.Queries) error {
+		raw, err := q.GetRuntimeRegistrationSettings(ctx)
+		if err != nil {
+			return err
+		}
+		out, err = domain.ParseRuntimeRegistrationSettings(raw)
+		return err
+	})
+	return out, err
+}
+
+func (s *CatalogService) UpdateRuntimeRegistrationSettings(ctx context.Context, in domain.RuntimeRegistrationSettingsUpdate) (domain.RuntimeRegistrationSettings, error) {
+	var out domain.RuntimeRegistrationSettings
+	err := s.manage(ctx, func(q *sqlc.Queries) error {
+		raw, err := q.LockRuntimeRegistrationSettings(ctx)
+		if err != nil {
+			return err
+		}
+		prev, err := domain.ParseRuntimeRegistrationSettings(raw)
+		if err != nil {
+			return err
+		}
+		next := in.Apply(prev)
+		if err := next.Validate(); err != nil {
+			return invalidArgument("auto_promote", err)
+		}
+		saved, err := q.UpdateRuntimeRegistrationSettings(ctx, next.JSON())
+		if err != nil {
+			return err
+		}
+		out, err = domain.ParseRuntimeRegistrationSettings(saved)
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "updateRuntimeRegistrationSettings", ResourceType: "platform_settings", ResourceID: "default",
+			Params: map[string]any{
+				"auto_verify_on_register": out.AutoVerifyOnRegister,
+				"auto_promote":            out.AutoPromote,
+				"previous": map[string]any{
+					"auto_verify_on_register": prev.AutoVerifyOnRegister,
+					"auto_promote":            prev.AutoPromote,
+				},
+			},
+		})
+	})
+	return out, err
+}
+
+func (s *CatalogService) RegisterRuntimeFromImage(ctx context.Context, in RegisterRuntimeFromImageInput) (RegisterRuntimeResult, error) {
+	id, ok := auth.FromContext(ctx)
+	if !ok {
+		return RegisterRuntimeResult{}, errs.New(errs.CodeUnauthenticated, "authentication required")
+	}
+	if err := authz.CanPlatform(authz.Principal{UserID: id.UserID, SuperAdmin: id.IsSuperAdmin}, authz.PlatformManageCatalog); err != nil {
+		return RegisterRuntimeResult{}, err
+	}
+
+	imageRef := strings.TrimSpace(in.Image)
+	if err := domain.ValidateImageRef(imageRef); err != nil {
+		return RegisterRuntimeResult{}, invalidArgument("image", err)
+	}
+	verOverride := strings.TrimSpace(in.VersionOverride)
+	if verOverride != "" {
+		if strings.EqualFold(verOverride, "latest") {
+			return RegisterRuntimeResult{}, invalidArgument("version", errors.New("version cannot be latest"))
+		}
+		if err := domain.ValidateVersion(verOverride); err != nil {
+			return RegisterRuntimeResult{}, invalidArgument("version", err)
+		}
+	}
+
+	// 同 digest 已存在时直接幂等返回，避免无意义的网络访问。
+	if existing, err := s.store.Queries().GetRuntimeVersionByImageRef(ctx, imageRef); err == nil {
+		view, verr := s.runtimeView(ctx, existing, nil)
+		if verr != nil {
+			return RegisterRuntimeResult{}, verr
+		}
+		return RegisterRuntimeResult{Runtime: view, Created: false}, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return RegisterRuntimeResult{}, fmt.Errorf("lookup runtime by image: %w", err)
+	}
+
+	// 在数据库事务外解析镜像自描述清单，避免网络 I/O 占用连接与锁。
+	var (
+		manifest domain.RuntimeManifest
+		source   string
+		err      error
+	)
+	if in.Manifest != nil {
+		manifest, err = in.Manifest.Normalize()
+		if err != nil {
+			return RegisterRuntimeResult{}, invalidArgument("manifest", err)
+		}
+		source = domain.RuntimeManifestSourceManifest
+	} else {
+		if s.runtimeInspector == nil {
+			return RegisterRuntimeResult{}, errs.New(errs.CodeUnavailable, "runtime image inspection is not configured")
+		}
+		manifest, err = s.runtimeInspector(ctx, imageRef)
+		if err != nil {
+			return RegisterRuntimeResult{}, mapInspectError(err)
+		}
+		source = domain.RuntimeManifestSourceImageLabels
+	}
+
+	if verOverride != "" {
+		manifest.Version = verOverride
+	}
+
+	return s.persistRegisteredRuntime(ctx, imageRef, manifest, source, in.AgentConstraints, in.AutoVerify, id.UserID, false)
+}
+
+// BootstrapRuntime 在控制面启动时按部署配置幂等登记默认 Runtime 版本（系统作用域，不要求登录态）。
+func (s *CatalogService) BootstrapRuntime(ctx context.Context, in BootstrapRuntimeInput) (RegisterRuntimeResult, error) {
+	imageRef := strings.TrimSpace(in.Image)
+	if imageRef == "" {
+		return RegisterRuntimeResult{}, nil
+	}
+	if err := domain.ValidateImageRef(imageRef); err != nil {
+		return RegisterRuntimeResult{}, invalidArgument("image", err)
+	}
+
+	if existing, err := s.store.Queries().GetRuntimeVersionByImageRef(ctx, imageRef); err == nil {
+		view, verr := s.runtimeView(ctx, existing, nil)
+		if verr != nil {
+			return RegisterRuntimeResult{}, verr
+		}
+		return RegisterRuntimeResult{Runtime: view, Created: false}, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return RegisterRuntimeResult{}, fmt.Errorf("bootstrap lookup runtime by image: %w", err)
+	}
+
+	var (
+		manifest domain.RuntimeManifest
+		err      error
+	)
+	if path := strings.TrimSpace(in.ManifestFile); path != "" {
+		manifest, err = readManifestFile(path)
+		if err != nil {
+			return RegisterRuntimeResult{}, fmt.Errorf("read bootstrap manifest %s: %w", path, err)
+		}
+	} else {
+		if s.runtimeInspector == nil {
+			return RegisterRuntimeResult{}, errs.New(errs.CodeUnavailable, "runtime image inspection is not configured")
+		}
+		manifest, err = s.runtimeInspector(ctx, imageRef)
+		if err != nil {
+			return RegisterRuntimeResult{}, mapInspectError(err)
+		}
+	}
+
+	return s.persistRegisteredRuntime(ctx, imageRef, manifest, domain.RuntimeManifestSourceBootstrap, nil, nil, "runtime-bootstrap", true)
+}
+
+func (s *CatalogService) persistRegisteredRuntime(
+	ctx context.Context,
+	imageRef string,
+	manifest domain.RuntimeManifest,
+	source string,
+	agentConstraints map[string]string,
+	autoVerifyOverride *bool,
+	actorID string,
+	system bool,
+) (RegisterRuntimeResult, error) {
+	if agentConstraints == nil {
+		agentConstraints = map[string]string{}
+	}
+	constraintsRaw, err := json.Marshal(agentConstraints)
+	if err != nil {
+		return RegisterRuntimeResult{}, err
+	}
+	clis := manifest.CLIs
+	if clis == nil {
+		clis = map[string]string{}
+	}
+	clisRaw, err := json.Marshal(clis)
+	if err != nil {
+		return RegisterRuntimeResult{}, err
+	}
+
+	var (
+		row        sqlc.RuntimeVersion
+		created    bool
+		wantVerify bool
+	)
+	txErr := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+		if err := q.LockRuntimeImageRef(ctx, imageRef); err != nil {
+			return err
+		}
+		if existing, err := q.GetRuntimeVersionByImageRef(ctx, imageRef); err == nil {
+			row, created = existing, false
+			return nil
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+
+		for key := range agentConstraints {
+			if _, err := q.GetAgentDefinition(ctx, key); errors.Is(err, pgx.ErrNoRows) {
+				return invalidArgument("agent_constraints", fmt.Errorf("unknown agent %q", key))
+			} else if err != nil {
+				return fmt.Errorf("get constrained agent %q: %w", key, err)
+			}
+		}
+
+		var err error
+		row, err = q.CreateRuntimeVersion(ctx, sqlc.CreateRuntimeVersionParams{
+			ID:                  ids.New(ids.RuntimeVersion),
+			Version:             manifest.Version,
+			ImageRef:            imageRef,
+			T3Version:           manifest.T3Version,
+			RuntimeAgentVersion: "",
+			MinClientVersion:    manifest.MinClientVersion,
+			AgentConstraints:    constraintsRaw,
+			Features:            manifest.Features,
+			InstalledClis:       clisRaw,
+			ManifestSource:      source,
+		})
+		if err != nil {
+			return conflictOr(err, "runtime version already exists with a different image digest")
+		}
+		created = true
+
+		if autoVerifyOverride != nil {
+			wantVerify = *autoVerifyOverride
+		} else {
+			rawSettings, err := q.GetRuntimeRegistrationSettings(ctx)
+			if err != nil {
+				return err
+			}
+			regSettings, err := domain.ParseRuntimeRegistrationSettings(rawSettings)
+			if err != nil {
+				return err
+			}
+			wantVerify = regSettings.AutoVerifyOnRegister
+		}
+
+		entry := audit.Entry{
+			Action:       "registerRuntimeFromImage",
+			ResourceType: "runtime_version",
+			ResourceID:   row.ID,
+			Params: map[string]any{
+				"version":         row.Version,
+				"image":           row.ImageRef,
+				"manifest_source": source,
+				"features":        manifest.Features,
+				"installed_clis":  clis,
+			},
+		}
+		if system {
+			entry.Action = "bootstrapRuntime"
+			entry.ActorType = audit.ActorSystem
+			entry.ActorID = actorID
+		}
+		return s.audit.Record(ctx, q, entry)
+	})
+	if txErr != nil {
+		return RegisterRuntimeResult{}, fmt.Errorf("register runtime: %w", txErr)
+	}
+
+	var verificationID string
+	if created && wantVerify && s.autoVerifier != nil {
+		vid, err := s.autoVerifier(ctx, row.ID, actorID, system)
+		if err != nil {
+			slog.WarnContext(ctx, "auto-start runtime verification failed after registration", "runtime_version_id", row.ID, "error", err)
+		} else {
+			verificationID = vid
+		}
+	}
+
+	view, err := s.runtimeView(ctx, row, nil)
+	if err != nil {
+		return RegisterRuntimeResult{}, err
+	}
+	return RegisterRuntimeResult{Runtime: view, Created: created, VerificationID: verificationID}, nil
+}
+
+func mapInspectError(err error) error {
+	switch {
+	case errors.Is(err, egress.ErrForbiddenDestination):
+		return errs.Wrap(errs.CodeAddressNotAllowed, "registry address is not allowed", err)
+	case errors.Is(err, domain.ErrInvalidImageRef),
+		errors.Is(err, domain.ErrInvalidRuntimeManifest),
+		errors.Is(err, domain.ErrUnsupportedRuntimeManifestSchema),
+		errors.Is(err, domain.ErrRuntimeManifestTooLarge),
+		errors.Is(err, domain.ErrUnknownRuntimeFeature),
+		errors.Is(err, domain.ErrInvalidRuntimeCLIKey):
+		return invalidArgument("image", err)
+	default:
+		return errs.Wrap(errs.CodeUnavailable, "failed to inspect runtime image metadata from registry", err)
+	}
+}
+
+func readManifestFile(path string) (domain.RuntimeManifest, error) {
+	f, err := os.Open(path) //nolint:gosec // 路径来自管理员部署配置
+	if err != nil {
+		return domain.RuntimeManifest{}, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return domain.RuntimeManifest{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return domain.RuntimeManifest{}, errors.New("manifest path is not a regular file")
+	}
+	if info.Size() > domain.MaxRuntimeManifestBytes {
+		return domain.RuntimeManifest{}, domain.ErrRuntimeManifestTooLarge
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, domain.MaxRuntimeManifestBytes+1))
+	if err != nil {
+		return domain.RuntimeManifest{}, err
+	}
+	return domain.ParseRuntimeManifestJSON(raw)
+}

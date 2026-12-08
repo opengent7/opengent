@@ -71,6 +71,15 @@ LIMIT sqlc.arg('page_limit');
 -- name: SetInstanceLogSettings :one
 UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING *;
 
+-- name: GetRuntimeRegistrationSettings :one
+SELECT runtime_registration FROM platform_settings WHERE id = 'default';
+
+-- name: LockRuntimeRegistrationSettings :one
+SELECT runtime_registration FROM platform_settings WHERE id = 'default' FOR UPDATE;
+
+-- name: UpdateRuntimeRegistrationSettings :one
+UPDATE platform_settings SET runtime_registration = $1, updated_at = now() WHERE id = 'default' RETURNING runtime_registration;
+
 -- name: PlatformOverviewCounts :one
 -- scope: platform 平台概览基础计数：租户（不含系统租户）、待审批注册申请、项目与人类用户。
 SELECT

@@ -557,3 +557,53 @@ func TestLoadServerAgentArtifactSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadServerRuntimeConfig(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://x")
+	cfg, err := LoadServer("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Runtime.BootstrapImageRef != "" || cfg.Runtime.BootstrapManifestFile != "" || len(cfg.Runtime.InsecureRegistries) != 0 {
+		t.Fatalf("defaults: %+v", cfg.Runtime)
+	}
+
+	const validDigest = "registry.internal:5000/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	t.Setenv("OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF", validDigest)
+	t.Setenv("OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE", "/etc/opengent/runtime.json")
+	t.Setenv("OPENGENT_RUNTIME__INSECURE_REGISTRIES", "registry.internal:5000, localhost:5001")
+	t.Setenv("OPENGENT_RUNTIME__PRIVATE_REGISTRIES", "harbor.corp.internal, 10.0.0.5:5000")
+	cfg, err = LoadServer("")
+	if err != nil {
+		t.Fatalf("valid runtime config: %v", err)
+	}
+	if cfg.Runtime.BootstrapImageRef != validDigest || cfg.Runtime.BootstrapManifestFile != "/etc/opengent/runtime.json" ||
+		strings.Join(cfg.Runtime.InsecureRegistries, ",") != "registry.internal:5000,localhost:5001" ||
+		strings.Join(cfg.Runtime.PrivateRegistries, ",") != "harbor.corp.internal,10.0.0.5:5000" {
+		t.Fatalf("configured: %+v", cfg.Runtime)
+	}
+
+	t.Run("manifest file requires image ref", func(t *testing.T) {
+		t.Setenv("OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF", "")
+		t.Setenv("OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE", "/etc/opengent/runtime.json")
+		if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "bootstrap_manifest_file") {
+			t.Fatalf("expected error for manifest file without image ref, got %v", err)
+		}
+	})
+	t.Run("rejects tag-only bootstrap image ref", func(t *testing.T) {
+		t.Setenv("OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF", "registry.internal:5000/opengent/runtime:v1.0.0")
+		t.Setenv("OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE", "")
+		if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "bootstrap_image_ref") {
+			t.Fatalf("expected error for non-digest image ref, got %v", err)
+		}
+	})
+	t.Run("rejects malformed insecure registry host", func(t *testing.T) {
+		t.Setenv("OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF", "")
+		t.Setenv("OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE", "")
+		t.Setenv("OPENGENT_RUNTIME__INSECURE_REGISTRIES", "http://registry.internal:5000/path")
+		if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "insecure_registries") {
+			t.Fatalf("expected error for malformed insecure registry, got %v", err)
+		}
+	})
+}

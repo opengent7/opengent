@@ -6838,6 +6838,39 @@ func (e RuntimeFeature) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeManifestSchema.
+const (
+	RuntimeManifestSchemaN1 RuntimeManifestSchema = 1
+)
+
+// Valid indicates whether the value is a known member of the RuntimeManifestSchema enum.
+func (e RuntimeManifestSchema) Valid() bool {
+	switch e {
+	case RuntimeManifestSchemaN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeRegistrationSettingsAutoPromote.
+const (
+	RuntimeRegistrationSettingsAutoPromoteManual     RuntimeRegistrationSettingsAutoPromote = "manual"
+	RuntimeRegistrationSettingsAutoPromoteOnVerified RuntimeRegistrationSettingsAutoPromote = "on_verified"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeRegistrationSettingsAutoPromote enum.
+func (e RuntimeRegistrationSettingsAutoPromote) Valid() bool {
+	switch e {
+	case RuntimeRegistrationSettingsAutoPromoteManual:
+		return true
+	case RuntimeRegistrationSettingsAutoPromoteOnVerified:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeRolloutStatus.
 const (
 	RuntimeRolloutStatusActive    RuntimeRolloutStatus = "active"
@@ -6949,6 +6982,30 @@ func (e RuntimeVerificationSummaryStatus) Valid() bool {
 	case RuntimeVerificationSummaryStatusPending:
 		return true
 	case RuntimeVerificationSummaryStatusRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeVersionManifestSource.
+const (
+	RuntimeVersionManifestSourceBootstrap   RuntimeVersionManifestSource = "bootstrap"
+	RuntimeVersionManifestSourceImageLabels RuntimeVersionManifestSource = "image_labels"
+	RuntimeVersionManifestSourceManifest    RuntimeVersionManifestSource = "manifest"
+	RuntimeVersionManifestSourceManual      RuntimeVersionManifestSource = "manual"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeVersionManifestSource enum.
+func (e RuntimeVersionManifestSource) Valid() bool {
+	switch e {
+	case RuntimeVersionManifestSourceBootstrap:
+		return true
+	case RuntimeVersionManifestSourceImageLabels:
+		return true
+	case RuntimeVersionManifestSourceManifest:
+		return true
+	case RuntimeVersionManifestSourceManual:
 		return true
 	default:
 		return false
@@ -7821,16 +7878,16 @@ func (e SkillStatus) Valid() bool {
 
 // Defines values for SnapshotFormatVersion.
 const (
-	N1 SnapshotFormatVersion = 1
-	N2 SnapshotFormatVersion = 2
+	SnapshotFormatVersionN1 SnapshotFormatVersion = 1
+	SnapshotFormatVersionN2 SnapshotFormatVersion = 2
 )
 
 // Valid indicates whether the value is a known member of the SnapshotFormatVersion enum.
 func (e SnapshotFormatVersion) Valid() bool {
 	switch e {
-	case N1:
+	case SnapshotFormatVersionN1:
 		return true
-	case N2:
+	case SnapshotFormatVersionN2:
 		return true
 	default:
 		return false
@@ -9298,6 +9355,24 @@ func (e UpdateProjectMemberRequestRole) Valid() bool {
 	}
 }
 
+// Defines values for UpdateRuntimeRegistrationSettingsRequestAutoPromote.
+const (
+	UpdateRuntimeRegistrationSettingsRequestAutoPromoteManual     UpdateRuntimeRegistrationSettingsRequestAutoPromote = "manual"
+	UpdateRuntimeRegistrationSettingsRequestAutoPromoteOnVerified UpdateRuntimeRegistrationSettingsRequestAutoPromote = "on_verified"
+)
+
+// Valid indicates whether the value is a known member of the UpdateRuntimeRegistrationSettingsRequestAutoPromote enum.
+func (e UpdateRuntimeRegistrationSettingsRequestAutoPromote) Valid() bool {
+	switch e {
+	case UpdateRuntimeRegistrationSettingsRequestAutoPromoteManual:
+		return true
+	case UpdateRuntimeRegistrationSettingsRequestAutoPromoteOnVerified:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateSandboxTargetRequestDriver.
 const (
 	UpdateSandboxTargetRequestDriverCubesandbox UpdateSandboxTargetRequestDriver = "cubesandbox"
@@ -10515,9 +10590,12 @@ type AgentDefinition struct {
 	Acp *AgentACPSpec `json:"acp,omitempty"`
 
 	// AuthMethods 平台模式只使用 api_key（需求文档 §9.2）
-	AuthMethods      []string `json:"auth_methods"`
-	DisplayName      string   `json:"display_name"`
-	EnabledByDefault bool     `json:"enabled_by_default"`
+	AuthMethods []string `json:"auth_methods"`
+	DisplayName string   `json:"display_name"`
+
+	// EnabledByDefault 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	EnabledByDefault bool `json:"enabled_by_default"`
 
 	// EnvRequirements 所需环境变量，例如 ANTHROPIC_API_KEY
 	EnvRequirements []string `json:"env_requirements"`
@@ -16960,6 +17038,33 @@ type RefreshRequest struct {
 	RefreshToken *string `json:"refresh_token,omitempty"`
 }
 
+// RegisterRuntimeFromImageRequest defines model for RegisterRuntimeFromImageRequest.
+type RegisterRuntimeFromImageRequest struct {
+	AgentConstraints *map[string]string `json:"agent_constraints,omitempty"`
+
+	// AutoVerify 可选：覆盖平台设置 `auto_verify_on_register`；省略时按平台设置决定
+	AutoVerify *bool `json:"auto_verify,omitempty"`
+
+	// Image 固定 digest 的 Runtime 镜像引用（`…@sha256:<64 位十六进制>`）
+	Image string `json:"image"`
+
+	// Manifest 可选：离线环境直接提供 `/opt/opengent/runtime.json` 内容，免去控制面访问镜像仓库
+	Manifest *RuntimeManifest `json:"manifest,omitempty"`
+
+	// Version 可选：覆盖清单中的 Runtime 版本号
+	Version *string `json:"version,omitempty"`
+}
+
+// RegisterRuntimeFromImageResponse defines model for RegisterRuntimeFromImageResponse.
+type RegisterRuntimeFromImageResponse struct {
+	// Created 本次调用是否新创建了 Runtime 版本记录（同 digest 已存在时为 false）
+	Created bool           `json:"created"`
+	Runtime RuntimeVersion `json:"runtime"`
+
+	// VerificationId 若已自动发起验证任务，返回对应的验证任务 ID
+	VerificationId *string `json:"verification_id,omitempty"`
+}
+
 // RegistrationToken defines model for RegistrationToken.
 type RegistrationToken struct {
 	ExpiresAt time.Time `json:"expires_at"`
@@ -17134,6 +17239,31 @@ type RotateModelVirtualKeyRequest struct {
 // 挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
 type RuntimeFeature string
 
+// RuntimeManifest Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）
+type RuntimeManifest struct {
+	Clis             *map[string]string    `json:"clis,omitempty"`
+	Features         []RuntimeFeature      `json:"features"`
+	MinClientVersion *string               `json:"min_client_version,omitempty"`
+	Schema           RuntimeManifestSchema `json:"schema"`
+	T3Version        string                `json:"t3_version"`
+	Version          string                `json:"version"`
+}
+
+// RuntimeManifestSchema defines model for RuntimeManifest.Schema.
+type RuntimeManifestSchema int
+
+// RuntimeRegistrationSettings defines model for RuntimeRegistrationSettings.
+type RuntimeRegistrationSettings struct {
+	// AutoPromote Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
+	AutoPromote RuntimeRegistrationSettingsAutoPromote `json:"auto_promote"`
+
+	// AutoVerifyOnRegister 自动登记新 Runtime 版本且已配置验证项目时，是否自动发起验证（默认 true）
+	AutoVerifyOnRegister bool `json:"auto_verify_on_register"`
+}
+
+// RuntimeRegistrationSettingsAutoPromote Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
+type RuntimeRegistrationSettingsAutoPromote string
+
 // RuntimeRollout defines model for RuntimeRollout.
 type RuntimeRollout struct {
 	CanaryPercent           int                    `json:"canary_percent"`
@@ -17247,15 +17377,24 @@ type RuntimeVersion struct {
 	Id               string            `json:"id"`
 
 	// Image 固定 digest 的镜像引用
-	Image               string                      `json:"image"`
-	IsDefault           bool                        `json:"is_default"`
-	LatestVerification  *RuntimeVerificationSummary `json:"latest_verification,omitempty"`
-	MinClientVersion    string                      `json:"min_client_version"`
-	RuntimeAgentVersion string                      `json:"runtime_agent_version"`
-	Status              RuntimeVersionStatus        `json:"status"`
-	T3Version           string                      `json:"t3_version"`
-	Version             string                      `json:"version"`
+	Image string `json:"image"`
+
+	// InstalledClis 镜像自描述记录的预装 Agent CLI 版本（D-131），键为 Agent key
+	InstalledClis      *map[string]string          `json:"installed_clis,omitempty"`
+	IsDefault          bool                        `json:"is_default"`
+	LatestVerification *RuntimeVerificationSummary `json:"latest_verification,omitempty"`
+
+	// ManifestSource Runtime 元数据来源（D-131）
+	ManifestSource      *RuntimeVersionManifestSource `json:"manifest_source,omitempty"`
+	MinClientVersion    string                        `json:"min_client_version"`
+	RuntimeAgentVersion string                        `json:"runtime_agent_version"`
+	Status              RuntimeVersionStatus          `json:"status"`
+	T3Version           string                        `json:"t3_version"`
+	Version             string                        `json:"version"`
 }
+
+// RuntimeVersionManifestSource Runtime 元数据来源（D-131）
+type RuntimeVersionManifestSource string
 
 // RuntimeVersionStatus defines model for RuntimeVersion.Status.
 type RuntimeVersionStatus string
@@ -18899,8 +19038,11 @@ type UpdateAgentPluginRequestStatus string
 
 // UpdateAgentRequest defines model for UpdateAgentRequest.
 type UpdateAgentRequest struct {
-	DisplayName      *string `json:"display_name,omitempty"`
-	EnabledByDefault *bool   `json:"enabled_by_default,omitempty"`
+	DisplayName *string `json:"display_name,omitempty"`
+
+	// EnabledByDefault 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	EnabledByDefault *bool `json:"enabled_by_default,omitempty"`
 }
 
 // UpdateCustomImageRequest defines model for UpdateCustomImageRequest.
@@ -19257,6 +19399,15 @@ type UpdateProjectMemberRequest struct {
 
 // UpdateProjectMemberRequestRole defines model for UpdateProjectMemberRequest.Role.
 type UpdateProjectMemberRequestRole string
+
+// UpdateRuntimeRegistrationSettingsRequest defines model for UpdateRuntimeRegistrationSettingsRequest.
+type UpdateRuntimeRegistrationSettingsRequest struct {
+	AutoPromote          *UpdateRuntimeRegistrationSettingsRequestAutoPromote `json:"auto_promote,omitempty"`
+	AutoVerifyOnRegister *bool                                                `json:"auto_verify_on_register,omitempty"`
+}
+
+// UpdateRuntimeRegistrationSettingsRequestAutoPromote defines model for UpdateRuntimeRegistrationSettingsRequest.AutoPromote.
+type UpdateRuntimeRegistrationSettingsRequestAutoPromote string
 
 // UpdateSandboxTargetRequest 沙箱目标配置的部分修改（只用于 `type=sandbox` 的目标，省略的项保持不变）。
 // 修改 `driver`、`hosting` 或寻址选项（`options.team_id`、`options.project_id`、`options.region`）要求目标上没有未清除的实例，
@@ -21779,6 +21930,12 @@ type UpdateRelaySettingsParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdateRuntimeRegistrationSettingsParams defines parameters for UpdateRuntimeRegistrationSettings.
+type UpdateRuntimeRegistrationSettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // UpdateSandboxDriverSettingsParams defines parameters for UpdateSandboxDriverSettings.
 type UpdateSandboxDriverSettingsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -22039,6 +22196,12 @@ type ResumeRuntimeRolloutParams struct {
 
 // CreateRuntimeParams defines parameters for CreateRuntime.
 type CreateRuntimeParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// RegisterRuntimeFromImageParams defines parameters for RegisterRuntimeFromImage.
+type RegisterRuntimeFromImageParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -23177,6 +23340,9 @@ type SetModelGatewayPluginTenantDefaultJSONRequestBody = ModelGatewayPluginTenan
 // UpdateRelaySettingsJSONRequestBody defines body for UpdateRelaySettings for application/json ContentType.
 type UpdateRelaySettingsJSONRequestBody = RelaySettings
 
+// UpdateRuntimeRegistrationSettingsJSONRequestBody defines body for UpdateRuntimeRegistrationSettings for application/json ContentType.
+type UpdateRuntimeRegistrationSettingsJSONRequestBody = UpdateRuntimeRegistrationSettingsRequest
+
 // UpdateSandboxDriverSettingsJSONRequestBody defines body for UpdateSandboxDriverSettings for application/json ContentType.
 type UpdateSandboxDriverSettingsJSONRequestBody = SandboxDriverSettings
 
@@ -23218,6 +23384,9 @@ type PromoteRuntimeRolloutJSONRequestBody = PromoteRuntimeRolloutRequest
 
 // CreateRuntimeJSONRequestBody defines body for CreateRuntime for application/json ContentType.
 type CreateRuntimeJSONRequestBody = CreateRuntimeRequest
+
+// RegisterRuntimeFromImageJSONRequestBody defines body for RegisterRuntimeFromImage for application/json ContentType.
+type RegisterRuntimeFromImageJSONRequestBody = RegisterRuntimeFromImageRequest
 
 // BlockRuntimeJSONRequestBody defines body for BlockRuntime for application/json ContentType.
 type BlockRuntimeJSONRequestBody = BlockRequest
@@ -24136,6 +24305,12 @@ type ServerInterface interface {
 	// UpdateRelaySettings 修改公网中继设置
 	// (PUT /platform/relay-settings)
 	UpdateRelaySettings(c *gin.Context, params UpdateRelaySettingsParams)
+	// GetRuntimeRegistrationSettings Runtime 自动登记设置
+	// (GET /platform/runtime-registration-settings)
+	GetRuntimeRegistrationSettings(c *gin.Context)
+	// UpdateRuntimeRegistrationSettings 修改 Runtime 自动登记设置
+	// (PUT /platform/runtime-registration-settings)
+	UpdateRuntimeRegistrationSettings(c *gin.Context, params UpdateRuntimeRegistrationSettingsParams)
 	// GetSandboxDriverSettings 平台提供的沙箱驱动
 	// (GET /platform/sandbox-driver-settings)
 	GetSandboxDriverSettings(c *gin.Context)
@@ -24250,6 +24425,9 @@ type ServerInterface interface {
 	// CreateRuntime 登记 Runtime 版本
 	// (POST /runtimes)
 	CreateRuntime(c *gin.Context, params CreateRuntimeParams)
+	// RegisterRuntimeFromImage 从镜像自描述元数据自动登记 Runtime 版本
+	// (POST /runtimes/_actions/register-from-image)
+	RegisterRuntimeFromImage(c *gin.Context, params RegisterRuntimeFromImageParams)
 	// BlockRuntime 拉黑 Runtime 版本
 	// (POST /runtimes/{runtime_version}/_actions/block)
 	BlockRuntime(c *gin.Context, runtimeVersion string, params BlockRuntimeParams)
@@ -39926,6 +40104,59 @@ func (siw *ServerInterfaceWrapper) UpdateRelaySettings(c *gin.Context) {
 	siw.Handler.UpdateRelaySettings(c, params)
 }
 
+// GetRuntimeRegistrationSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetRuntimeRegistrationSettings(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetRuntimeRegistrationSettings(c)
+}
+
+// UpdateRuntimeRegistrationSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRuntimeRegistrationSettings(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateRuntimeRegistrationSettingsParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateRuntimeRegistrationSettings(c, params)
+}
+
 // GetSandboxDriverSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetSandboxDriverSettings(c *gin.Context) {
 
@@ -41838,6 +42069,46 @@ func (siw *ServerInterfaceWrapper) CreateRuntime(c *gin.Context) {
 	}
 
 	siw.Handler.CreateRuntime(c, params)
+}
+
+// RegisterRuntimeFromImage operation middleware
+func (siw *ServerInterfaceWrapper) RegisterRuntimeFromImage(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RegisterRuntimeFromImageParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RegisterRuntimeFromImage(c, params)
 }
 
 // BlockRuntime operation middleware
@@ -47786,6 +48057,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/runtime-rollouts/:rollout/_actions/promote", wrapper.PromoteRuntimeRollout)
 	router.GET(options.BaseURL+"/runtimes", wrapper.ListRuntimes)
 	router.POST(options.BaseURL+"/runtimes", wrapper.CreateRuntime)
+	router.POST(options.BaseURL+"/runtimes/_actions/register-from-image", wrapper.RegisterRuntimeFromImage)
 	router.POST(options.BaseURL+"/runtimes/:runtime_version/_actions/verify", wrapper.VerifyRuntime)
 	router.GET(options.BaseURL+"/runtimes/:runtime_version/verifications", wrapper.ListRuntimeVerifications)
 	router.POST(options.BaseURL+"/runtimes/:runtime_version/_actions/publish", wrapper.PublishRuntime)
@@ -48030,6 +48302,8 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.PUT(options.BaseURL+"/desktop-releases/policy/:channel", wrapper.UpdateDesktopReleasePolicy)
 	router.GET(options.BaseURL+"/settings", wrapper.GetSystemSettings)
 	router.PUT(options.BaseURL+"/settings", wrapper.UpdateSystemSettings)
+	router.GET(options.BaseURL+"/platform/runtime-registration-settings", wrapper.GetRuntimeRegistrationSettings)
+	router.PUT(options.BaseURL+"/platform/runtime-registration-settings", wrapper.UpdateRuntimeRegistrationSettings)
 	router.GET(options.BaseURL+"/platform/agent-package-settings", wrapper.GetAgentPackageSettings)
 	router.PUT(options.BaseURL+"/platform/agent-package-settings", wrapper.UpdateAgentPackageSettings)
 	router.GET(options.BaseURL+"/platform/image-build-settings", wrapper.GetImageBuildSettings)
@@ -54354,6 +54628,50 @@ func (response UpdateRelaySettings200JSONResponse) VisitUpdateRelaySettingsRespo
 	return err
 }
 
+type GetRuntimeRegistrationSettingsRequestObject struct {
+}
+
+type GetRuntimeRegistrationSettingsResponseObject interface {
+	VisitGetRuntimeRegistrationSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetRuntimeRegistrationSettings200JSONResponse RuntimeRegistrationSettings
+
+func (response GetRuntimeRegistrationSettings200JSONResponse) VisitGetRuntimeRegistrationSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRuntimeRegistrationSettingsRequestObject struct {
+	Params UpdateRuntimeRegistrationSettingsParams
+	Body   *UpdateRuntimeRegistrationSettingsJSONRequestBody
+}
+
+type UpdateRuntimeRegistrationSettingsResponseObject interface {
+	VisitUpdateRuntimeRegistrationSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateRuntimeRegistrationSettings200JSONResponse RuntimeRegistrationSettings
+
+func (response UpdateRuntimeRegistrationSettings200JSONResponse) VisitUpdateRuntimeRegistrationSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetSandboxDriverSettingsRequestObject struct {
 }
 
@@ -55200,6 +55518,29 @@ func (response CreateRuntime201JSONResponse) VisitCreateRuntimeResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRuntimeFromImageRequestObject struct {
+	Params RegisterRuntimeFromImageParams
+	Body   *RegisterRuntimeFromImageJSONRequestBody
+}
+
+type RegisterRuntimeFromImageResponseObject interface {
+	VisitRegisterRuntimeFromImageResponse(w http.ResponseWriter) error
+}
+
+type RegisterRuntimeFromImage200JSONResponse RegisterRuntimeFromImageResponse
+
+func (response RegisterRuntimeFromImage200JSONResponse) VisitRegisterRuntimeFromImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -58360,6 +58701,12 @@ type StrictServerInterface interface {
 	// UpdateRelaySettings 修改公网中继设置
 	// (PUT /platform/relay-settings)
 	UpdateRelaySettings(ctx context.Context, request UpdateRelaySettingsRequestObject) (UpdateRelaySettingsResponseObject, error)
+	// GetRuntimeRegistrationSettings Runtime 自动登记设置
+	// (GET /platform/runtime-registration-settings)
+	GetRuntimeRegistrationSettings(ctx context.Context, request GetRuntimeRegistrationSettingsRequestObject) (GetRuntimeRegistrationSettingsResponseObject, error)
+	// UpdateRuntimeRegistrationSettings 修改 Runtime 自动登记设置
+	// (PUT /platform/runtime-registration-settings)
+	UpdateRuntimeRegistrationSettings(ctx context.Context, request UpdateRuntimeRegistrationSettingsRequestObject) (UpdateRuntimeRegistrationSettingsResponseObject, error)
 	// GetSandboxDriverSettings 平台提供的沙箱驱动
 	// (GET /platform/sandbox-driver-settings)
 	GetSandboxDriverSettings(ctx context.Context, request GetSandboxDriverSettingsRequestObject) (GetSandboxDriverSettingsResponseObject, error)
@@ -58474,6 +58821,9 @@ type StrictServerInterface interface {
 	// CreateRuntime 登记 Runtime 版本
 	// (POST /runtimes)
 	CreateRuntime(ctx context.Context, request CreateRuntimeRequestObject) (CreateRuntimeResponseObject, error)
+	// RegisterRuntimeFromImage 从镜像自描述元数据自动登记 Runtime 版本
+	// (POST /runtimes/_actions/register-from-image)
+	RegisterRuntimeFromImage(ctx context.Context, request RegisterRuntimeFromImageRequestObject) (RegisterRuntimeFromImageResponseObject, error)
 	// BlockRuntime 拉黑 Runtime 版本
 	// (POST /runtimes/{runtime_version}/_actions/block)
 	BlockRuntime(ctx context.Context, request BlockRuntimeRequestObject) (BlockRuntimeResponseObject, error)
@@ -66677,6 +67027,63 @@ func (sh *strictHandler) UpdateRelaySettings(ctx *gin.Context, params UpdateRela
 	}
 }
 
+// GetRuntimeRegistrationSettings operation middleware
+func (sh *strictHandler) GetRuntimeRegistrationSettings(ctx *gin.Context) {
+	var request GetRuntimeRegistrationSettingsRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRuntimeRegistrationSettings(ctx, request.(GetRuntimeRegistrationSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRuntimeRegistrationSettings")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetRuntimeRegistrationSettingsResponseObject); ok {
+		if err := validResponse.VisitGetRuntimeRegistrationSettingsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateRuntimeRegistrationSettings operation middleware
+func (sh *strictHandler) UpdateRuntimeRegistrationSettings(ctx *gin.Context, params UpdateRuntimeRegistrationSettingsParams) {
+	var request UpdateRuntimeRegistrationSettingsRequestObject
+
+	request.Params = params
+
+	var body UpdateRuntimeRegistrationSettingsJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateRuntimeRegistrationSettings(ctx, request.(UpdateRuntimeRegistrationSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateRuntimeRegistrationSettings")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateRuntimeRegistrationSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateRuntimeRegistrationSettingsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetSandboxDriverSettings operation middleware
 func (sh *strictHandler) GetSandboxDriverSettings(ctx *gin.Context) {
 	var request GetSandboxDriverSettingsRequestObject
@@ -67769,6 +68176,39 @@ func (sh *strictHandler) CreateRuntime(ctx *gin.Context, params CreateRuntimePar
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(CreateRuntimeResponseObject); ok {
 		if err := validResponse.VisitCreateRuntimeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterRuntimeFromImage operation middleware
+func (sh *strictHandler) RegisterRuntimeFromImage(ctx *gin.Context, params RegisterRuntimeFromImageParams) {
+	var request RegisterRuntimeFromImageRequestObject
+
+	request.Params = params
+
+	var body RegisterRuntimeFromImageJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterRuntimeFromImage(ctx, request.(RegisterRuntimeFromImageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterRuntimeFromImage")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RegisterRuntimeFromImageResponseObject); ok {
+		if err := validResponse.VisitRegisterRuntimeFromImageResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

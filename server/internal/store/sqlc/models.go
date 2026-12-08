@@ -1305,6 +1305,7 @@ type PlatformSetting struct {
 	EnvironmentIDRollout   string
 	EnvironmentIDResyncSeq int64
 	McpGatewayWritesFrozen bool
+	RuntimeRegistration    []byte
 }
 
 type Project struct {
@@ -1491,6 +1492,8 @@ type RuntimeVersion struct {
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
 	Features            []string
+	InstalledClis       []byte
+	ManifestSource      string
 }
 
 type SandboxTemplate struct {

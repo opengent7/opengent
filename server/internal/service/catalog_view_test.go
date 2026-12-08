@@ -72,17 +72,27 @@ func TestNewAgentVersionViewConvertsNullableColumns(t *testing.T) {
 }
 
 func TestNewRuntimeVersionViewParsesConstraints(t *testing.T) {
-	row := sqlc.RuntimeVersion{ID: "rtv_1", AgentConstraints: []byte(`{"codex":">=1.0.0"}`), CreatedAt: catalogViewTime(0)}
+	row := sqlc.RuntimeVersion{
+		ID: "rtv_1", AgentConstraints: []byte(`{"codex":">=1.0.0"}`),
+		InstalledClis: []byte(`{"claude-code":"2.1.300","codex":"0.162.1"}`), ManifestSource: domain.RuntimeManifestSourceImageLabels,
+		CreatedAt: catalogViewTime(0),
+	}
 	v, err := newRuntimeVersionView(row, nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"codex": ">=1.0.0"}, v.AgentConstraints)
+	assert.Equal(t, map[string]string{"claude-code": "2.1.300", "codex": "0.162.1"}, v.InstalledCLIs)
+	assert.Equal(t, domain.RuntimeManifestSourceImageLabels, v.ManifestSource)
 	assert.Nil(t, v.LatestVerification)
 	assert.Equal(t, time.UTC, v.CreatedAt.Location())
 
 	row.AgentConstraints = []byte("{}")
+	row.InstalledClis = nil
+	row.ManifestSource = ""
 	v, err = newRuntimeVersionView(row, &sqlc.RuntimeVerification{ID: "rvf_1", Status: "running"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{}, v.AgentConstraints)
+	assert.Equal(t, map[string]string{}, v.InstalledCLIs)
+	assert.Equal(t, domain.RuntimeManifestSourceManual, v.ManifestSource)
 	if assert.NotNil(t, v.LatestVerification) {
 		assert.Equal(t, "rvf_1", v.LatestVerification.ID)
 		assert.Nil(t, v.LatestVerification.FinishedAt)
@@ -92,6 +102,11 @@ func TestNewRuntimeVersionViewParsesConstraints(t *testing.T) {
 	v, err = newRuntimeVersionView(row, &sqlc.RuntimeVerification{ID: "rvf_2", Status: "passed", FinishedAt: finished})
 	require.NoError(t, err)
 	assertUTC(t, finished, v.LatestVerification.FinishedAt)
+
+	row.InstalledClis = []byte(`[`)
+	_, err = newRuntimeVersionView(row, nil)
+	assert.Error(t, err)
+	row.InstalledClis = nil
 
 	row.AgentConstraints = []byte(`[`)
 	_, err = newRuntimeVersionView(row, nil)

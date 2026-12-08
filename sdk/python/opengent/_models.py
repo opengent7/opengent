@@ -2140,6 +2140,15 @@ class RuntimeFeature(_StrEnum):
     AGENT_PACKAGES = "agent-packages"
 
 
+class RuntimeManifestSchema(_IntEnum):
+    VALUE_1 = 1
+
+
+class RuntimeRegistrationSettingsAutoPromote(_StrEnum):
+    MANUAL = "manual"
+    ON_VERIFIED = "on_verified"
+
+
 class RuntimeRolloutStatus(_StrEnum):
     ACTIVE = "active"
     PAUSED = "paused"
@@ -2172,6 +2181,13 @@ class RuntimeVerificationSummaryStatus(_StrEnum):
     RUNNING = "running"
     PASSED = "passed"
     FAILED = "failed"
+
+
+class RuntimeVersionManifestSource(_StrEnum):
+    MANUAL = "manual"
+    IMAGE_LABELS = "image_labels"
+    MANIFEST = "manifest"
+    BOOTSTRAP = "bootstrap"
 
 
 class RuntimeVersionStatus(_StrEnum):
@@ -2853,6 +2869,11 @@ class UpdateModelRouteGroupRequestStatus(_StrEnum):
 class UpdateProjectMemberRequestRole(_StrEnum):
     PROJECT_ADMIN = "project_admin"
     PROJECT_MEMBER = "project_member"
+
+
+class UpdateRuntimeRegistrationSettingsRequestAutoPromote(_StrEnum):
+    MANUAL = "manual"
+    ON_VERIFIED = "on_verified"
 
 
 class UpdateSandboxTargetRequestDriver(_StrEnum):
@@ -6957,6 +6978,27 @@ class RefreshRequest(_ExtraModel[Any]):
 
 
 @define
+class RegisterRuntimeFromImageRequest(_ExtraModel[Any]):
+    image: str
+    manifest: Unset | RuntimeManifest = UNSET
+    version: Unset | str = UNSET
+    agent_constraints: Unset | RegisterRuntimeFromImageRequestAgentConstraints = UNSET
+    auto_verify: Unset | bool = UNSET
+
+
+@define
+class RegisterRuntimeFromImageRequestAgentConstraints(_ExtraModel[str]):
+    pass
+
+
+@define
+class RegisterRuntimeFromImageResponse(_ExtraModel[Any]):
+    runtime: RuntimeVersion
+    created: bool
+    verification_id: Unset | str = UNSET
+
+
+@define
 class RegistrationToken(_ExtraModel[Any]):
     token: str
     expires_at: datetime.datetime
@@ -7071,6 +7113,27 @@ class RotateModelVirtualKeyRequest(_ExtraModel[Any]):
 
 
 @define
+class RuntimeManifest(_ExtraModel[Any]):
+    schema: RuntimeManifestSchema
+    version: str
+    t3_version: str
+    features: list[RuntimeFeature]
+    min_client_version: Unset | str = UNSET
+    clis: Unset | RuntimeManifestClis = UNSET
+
+
+@define
+class RuntimeManifestClis(_ExtraModel[str]):
+    pass
+
+
+@define
+class RuntimeRegistrationSettings(_ExtraModel[Any]):
+    auto_verify_on_register: bool
+    auto_promote: RuntimeRegistrationSettingsAutoPromote
+
+
+@define
 class RuntimeRollout(_ExtraModel[Any]):
     id: str
     runtime_version_id: str
@@ -7166,10 +7229,17 @@ class RuntimeVersion(_ExtraModel[Any]):
     blocked_reason: str
     created_at: datetime.datetime
     latest_verification: Unset | RuntimeVerificationSummary = UNSET
+    installed_clis: Unset | RuntimeVersionInstalledClis = UNSET
+    manifest_source: Unset | RuntimeVersionManifestSource = UNSET
 
 
 @define
 class RuntimeVersionAgentConstraints(_ExtraModel[str]):
+    pass
+
+
+@define
+class RuntimeVersionInstalledClis(_ExtraModel[str]):
     pass
 
 
@@ -8172,6 +8242,12 @@ class UpdateProjectMemberRequest(_ExtraModel[Any]):
 
 
 @define
+class UpdateRuntimeRegistrationSettingsRequest(_ExtraModel[Any]):
+    auto_verify_on_register: Unset | bool = UNSET
+    auto_promote: Unset | UpdateRuntimeRegistrationSettingsRequestAutoPromote = UNSET
+
+
+@define
 class UpdateSandboxTargetRequest(_ExtraModel[Any]):
     driver: Unset | UpdateSandboxTargetRequestDriver = UNSET
     hosting: Unset | UpdateSandboxTargetRequestHosting = UNSET
@@ -9048,6 +9124,9 @@ __all__ = [
     "RebuildInstanceRequest",
     "ReconcileAutoGroupsResponse",
     "RefreshRequest",
+    "RegisterRuntimeFromImageRequest",
+    "RegisterRuntimeFromImageRequestAgentConstraints",
+    "RegisterRuntimeFromImageResponse",
     "RegistrationToken",
     "RegistryToken",
     "RejectCustomImageRevisionRequest",
@@ -9068,6 +9147,11 @@ __all__ = [
     "RoleMappingRole",
     "RotateModelVirtualKeyRequest",
     "RuntimeFeature",
+    "RuntimeManifest",
+    "RuntimeManifestClis",
+    "RuntimeManifestSchema",
+    "RuntimeRegistrationSettings",
+    "RuntimeRegistrationSettingsAutoPromote",
     "RuntimeRollout",
     "RuntimeRolloutList",
     "RuntimeRolloutProgress",
@@ -9084,6 +9168,8 @@ __all__ = [
     "RuntimeVerificationSummaryStatus",
     "RuntimeVersion",
     "RuntimeVersionAgentConstraints",
+    "RuntimeVersionInstalledClis",
+    "RuntimeVersionManifestSource",
     "RuntimeVersionStatus",
     "SSHInstall",
     "SSHInstallAuthMethod",
@@ -9295,6 +9381,8 @@ __all__ = [
     "UpdateProjectLlmBudgetRequest",
     "UpdateProjectMemberRequest",
     "UpdateProjectMemberRequestRole",
+    "UpdateRuntimeRegistrationSettingsRequest",
+    "UpdateRuntimeRegistrationSettingsRequestAutoPromote",
     "UpdateSandboxTargetRequest",
     "UpdateSandboxTargetRequestDriver",
     "UpdateSandboxTargetRequestEgressPolicy",

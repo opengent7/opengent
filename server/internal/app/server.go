@@ -434,7 +434,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetBackendCostSweeper(modelGateway)
 	modelGateway.WithOperationQueue(lc.Queue)
 	lc.Controller.SetModelGatewayOperator(modelGateway)
-	registrySvc, err := buildRegistry(cfg, db, box, rec, clk, logger.With("component", "registry"))
+	registrySvc, regSigner, err := buildRegistry(cfg, db, box, rec, clk, logger.With("component", "registry"))
 	if err != nil {
 		return nil, err
 	}
@@ -555,7 +555,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			}, logger.With("component", "agent-artifacts")))
 		lc.Controller.SetAgentArtifactCollector(service.NewAgentArtifactGC(db, rec, clk, artifactGC, logger.With("component", "agent-artifact-gc")))
 	}
-	catalog.SetRuntimePublishedHook(func(ctx context.Context, rv sqlc.RuntimeVersion) {
+	onRuntimePublished := func(ctx context.Context, rv sqlc.RuntimeVersion) {
 		n, err := runtimeRollouts.QueueRuntimeRebuilds(context.WithoutCancel(ctx), rv)
 		if err != nil {
 			logger.ErrorContext(ctx, "queue custom image rebuilds for the published runtime", "runtime_version_id", rv.ID, "error", err)
@@ -564,9 +564,24 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if n > 0 {
 			logger.InfoContext(ctx, "queued custom image rebuilds for the published runtime", "runtime_version_id", rv.ID, "builds", n)
 		}
+	}
+	catalog.SetRuntimeInspector(func(ctx context.Context, imageRef string) (domain.RuntimeManifest, error) {
+		return registry.FetchRuntimeManifest(ctx, imageRef, registry.InspectOptions{
+			InsecureRegistries:   cfg.Runtime.InsecureRegistries,
+			PrivateRegistries:    cfg.Runtime.PrivateRegistries,
+			PlatformRegistryHost: cfg.Registry.Host,
+			PlatformRegistryURL:  cfg.Registry.URL,
+			PlatformSigner:       regSigner,
+		})
 	})
+	catalog.SetRuntimePublishedHook(onRuntimePublished)
 	runtimeVerifications := service.NewRuntimeVerificationService(db, rec, instances, lc.Controller)
+	runtimeVerifications.SetRuntimePublishedHook(onRuntimePublished)
+	catalog.SetRuntimeAutoVerifier(runtimeVerifications.StartIfConfigured)
 	lc.Controller.SetRuntimeVerificationSweeper(runtimeVerifications)
+	if err := bootstrapRuntime(ctx, cfg.Runtime, catalog, logger.With("component", "runtime-bootstrap")); err != nil {
+		return nil, err
+	}
 	sso := service.NewSSOService(db, rec, box, authSvc,
 		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment)
 	sso.SetIDPEndpoints(idpEndpoints(cfg.IDP))
@@ -1003,32 +1018,59 @@ func (rs usageRollers) RollupUsage(ctx context.Context, now time.Time) error {
 	return errors.Join(errs...)
 }
 
+func bootstrapRuntime(ctx context.Context, cfg config.RuntimeConfig, catalog *service.CatalogService, logger *slog.Logger) error {
+	if strings.TrimSpace(cfg.BootstrapImageRef) == "" {
+		return nil
+	}
+	bootCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := catalog.BootstrapRuntime(bootCtx, service.BootstrapRuntimeInput{
+		Image:        cfg.BootstrapImageRef,
+		ManifestFile: cfg.BootstrapManifestFile,
+	})
+	if err != nil {
+		// 显式指定本地清单文件时属于部署期配置错误，启动即阻断；远端镜像仓库不可达时仅告警，避免阻断已有实例控制面启动。
+		if strings.TrimSpace(cfg.BootstrapManifestFile) != "" {
+			return fmt.Errorf("bootstrap runtime %s: %w", cfg.BootstrapImageRef, err)
+		}
+		logger.ErrorContext(ctx, "bootstrap runtime registration failed; continuing startup", "image", cfg.BootstrapImageRef, "error", err)
+		return nil
+	}
+	logger.InfoContext(ctx, "bootstrapped runtime version",
+		"runtime_version_id", res.Runtime.ID,
+		"version", res.Runtime.Version,
+		"created", res.Created,
+		"verification_id", res.VerificationID,
+	)
+	return nil
+}
+
 func buildRegistry(cfg *config.Server, db *store.Store, box *secret.Box, rec *audit.Recorder, clk clock.Clock,
 	logger *slog.Logger,
-) (*service.RegistryService, error) {
+) (*service.RegistryService, *registry.Signer, error) {
 	r := cfg.Registry
 	rc := service.RegistryConfig{
 		Enabled: r.Enabled, Host: r.Host, Namespace: r.Namespace, PullTokenTTL: r.PullTokenTTL, RobotTokenTTL: r.RobotTokenTTL,
 		RobotTTL: r.RobotTTL, RobotRotateBefore: r.RobotRotateBefore,
 	}
 	if !r.Enabled {
-		return service.NewRegistryService(db, box, rec, clk, rc, nil, nil, logger), nil
+		return service.NewRegistryService(db, box, rec, clk, rc, nil, nil, logger), nil, nil
 	}
 	keyPEM, certPEM, err := registry.LoadKeyPair(r.TokenKeyFile, r.TokenCertFile, r.TokenKeyGenerate, clk.Now())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	signer, err := registry.NewSigner(keyPEM, certPEM, r.Issuer, r.Service, clk)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var client *registry.Client
 	if r.URL != "" {
 		u, err := url.Parse(r.URL)
 		if err != nil {
-			return nil, fmt.Errorf("registry.url: %w", err)
+			return nil, nil, fmt.Errorf("registry.url: %w", err)
 		}
 		client = registry.NewClient(u, nil)
 	}
-	return service.NewRegistryService(db, box, rec, clk, rc, signer, client, logger), nil
+	return service.NewRegistryService(db, box, rec, clk, rc, signer, client, logger), signer, nil
 }

@@ -36,12 +36,19 @@ SELECT * FROM runtime_versions ORDER BY created_at DESC, id DESC;
 -- name: GetRuntimeVersion :one
 SELECT * FROM runtime_versions WHERE version = $1 OR id = $1 FOR UPDATE;
 
+-- name: LockRuntimeImageRef :exec
+-- 按镜像摘要串行化自动登记，避免多副本启动或并发请求竞争导致重复插入或误报冲突。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.runtime_image:' || sqlc.arg('image_ref')::text, 0));
+
+-- name: GetRuntimeVersionByImageRef :one
+SELECT * FROM runtime_versions WHERE image_ref = $1 ORDER BY created_at ASC, id ASC LIMIT 1;
+
 -- name: GetDefaultRuntimeVersion :one
 SELECT * FROM runtime_versions WHERE is_default;
 
 -- name: CreateRuntimeVersion :one
-INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features)
-VALUES ($1, $2, $3, $4, $5, $6, $7, sqlc.arg('features')::text[])
+INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features, installed_clis, manifest_source)
+VALUES ($1, $2, $3, $4, $5, $6, $7, sqlc.arg('features')::text[], sqlc.arg('installed_clis')::jsonb, sqlc.arg('manifest_source'))
 RETURNING *;
 
 -- name: UpdateRuntimeVersionStatus :one

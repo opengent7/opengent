@@ -455,6 +455,8 @@ func TestDoctorAndDiscoveryCommands(t *testing.T) {
 	}{
 		{planePlatform, []string{"domains"}, "runtimes"},
 		{planePlatform, []string{"ops", "pool"}, "listPoolTargets"},
+		{planePlatform, []string{"ops", "runtimes"}, "registerRuntimeFromImage"},
+		{planePlatform, []string{"ops", "runtimes"}, "updateRuntimeRegistrationSettings"},
 		{planePlatform, []string{"describe", "createTenant"}, `"slug"`},
 		{planeTenant, []string{"domains"}, "custom-images"},
 		{planeTenant, []string{"ops", "egress"}, "approveEgressRuleRequest"},
@@ -467,5 +469,102 @@ func TestDoctorAndDiscoveryCommands(t *testing.T) {
 		if !strings.Contains(out.String(), tc.want) {
 			t.Fatalf("%s %v output missing %q:\n%s", tc.plane, tc.args, tc.want, out.String())
 		}
+	}
+}
+
+func TestPlatformRuntimeRegisterCommand(t *testing.T) {
+	const digestRef = "registry.example.com/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	cat, err := loadOpsCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"registerRuntimeFromImage", "getRuntimeRegistrationSettings", "updateRuntimeRegistrationSettings"} {
+		op, ok := cat.platform[id]
+		if !ok {
+			t.Fatalf("missing platform op %s", id)
+		}
+		if op.Domain != "runtimes" {
+			t.Fatalf("%s domain = %q, want runtimes", id, op.Domain)
+		}
+	}
+	if cat.platform["updateRuntimeRegistrationSettings"].Risk != riskHigh {
+		t.Fatalf("updateRuntimeRegistrationSettings risk = %q, want high", cat.platform["updateRuntimeRegistrationSettings"].Risk)
+	}
+
+	var (
+		gotCount atomic.Int32
+		gotPath  string
+		gotIdem  string
+		gotAuth  string
+		gotBody  map[string]any
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCount.Add(1)
+		gotPath = r.URL.Path
+		gotIdem = r.Header.Get("Idempotency-Key")
+		gotAuth = r.Header.Get("Authorization")
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"created":true,"verification_id":"rvf_1","runtime":{"id":"rtv_1","version":"v1.2.3","image":"`+digestRef+`","t3_version":"0.1.15","features":["trusted_issuer"],"status":"testing"}}`)
+	}))
+	defer srv.Close()
+
+	c := newClient(srv.URL)
+	env := config.OGCTLEntrypoint{
+		BaseURL:       srv.URL,
+		PlatformToken: "ogt_plat_secret_9999",
+		TenantToken:   "ogsa_tnt_secret_1111",
+		Tenant:        "acme",
+	}
+
+	// Dry-run must not send network traffic or leak token.
+	var out bytes.Buffer
+	if err := runPlaneCommandIO(c, env, planePlatform, []string{"runtime", "register", "--from-image", digestRef, "--dry-run"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("dry-run: %v", err)
+	}
+	if gotCount.Load() != 0 {
+		t.Fatalf("dry-run sent %d requests", gotCount.Load())
+	}
+	if strings.Contains(out.String(), "ogt_plat_secret_9999") {
+		t.Fatalf("dry-run leaked platform token: %s", out.String())
+	}
+
+	// Manifest file + version override + --no-auto-verify
+	manifestPath := filepath.Join(t.TempDir(), "runtime.json")
+	if err := os.WriteFile(manifestPath, []byte(`{"schema":1,"version":"v0.1.15","t3_version":"0.1.15","features":["trusted_issuer"],"clis":{"claude-code":"2.1.300"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runPlaneCommandIO(c, env, planePlatform, []string{
+		"runtime", "register",
+		"--from-image", digestRef,
+		"--manifest-file", manifestPath,
+		"--version", "v1.2.3",
+		"--no-auto-verify",
+		"--idempotency-key", "ci-run-42",
+	}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("runtime register: %v", err)
+	}
+	if gotPath != "/api/v1/runtimes:register-from-image" || gotIdem != "ci-run-42" || gotAuth != "Bearer ogt_plat_secret_9999" {
+		t.Fatalf("unexpected request metadata: path=%q idem=%q auth=%q", gotPath, gotIdem, gotAuth)
+	}
+	if gotBody["image"] != digestRef || gotBody["version"] != "v1.2.3" || gotBody["auto_verify"] != false {
+		t.Fatalf("unexpected request body: %#v", gotBody)
+	}
+	manifestMap, _ := gotBody["manifest"].(map[string]any)
+	if manifestMap["t3_version"] != "0.1.15" {
+		t.Fatalf("expected embedded manifest in request body: %#v", gotBody)
+	}
+	if !strings.Contains(out.String(), `"verification_id": "rvf_1"`) {
+		t.Fatalf("unexpected output: %s", out.String())
+	}
+
+	// Validation and plane isolation guards.
+	if err := runPlaneCommandIO(c, env, planePlatform, []string{"runtime", "register", "--from-image", "repo/runtime:latest"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "--from-image") {
+		t.Fatalf("expected digest validation error, got %v", err)
+	}
+	if err := runPlaneCommandIO(c, env, planeTenant, []string{"runtime", "register", "--from-image", digestRef}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "platform command") {
+		t.Fatalf("expected tenant plane rejection, got %v", err)
 	}
 }

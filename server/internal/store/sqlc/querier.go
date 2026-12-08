@@ -429,12 +429,14 @@ type Querier interface {
 	GetRegistryTargetType(ctx context.Context, arg GetRegistryTargetTypeParams) (string, error)
 	GetRelayCertRenewal(ctx context.Context, id string) (RelayCertRenewal, error)
 	GetRelaySettings(ctx context.Context) ([]byte, error)
+	GetRuntimeRegistrationSettings(ctx context.Context) ([]byte, error)
 	GetRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
 	GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeRolloutInstanceParams) (RuntimeRolloutInstance, error)
 	// scope: platform Runtime 灰度发布任务汇总全平台或单租户进度计数。
 	GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeRolloutProgressParams) (GetRuntimeRolloutProgressRow, error)
 	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
 	GetRuntimeVersionByID(ctx context.Context, id string) (RuntimeVersion, error)
+	GetRuntimeVersionByImageRef(ctx context.Context, imageRef string) (RuntimeVersion, error)
 	GetRuntimeVersionFeatures(ctx context.Context, id string) ([]string, error)
 	GetSSHInstall(ctx context.Context, arg GetSSHInstallParams) (TargetSshInstall, error)
 	// scope: public 登录页按已验证邮箱域名发现租户 SSO 入口。
@@ -819,6 +821,9 @@ type Querier interface {
 	LockPoolTargets(ctx context.Context, targetIds []string) error
 	// 串行化同一（租户、目标）的机器人凭据签发与轮换。
 	LockRegistryRobots(ctx context.Context, arg LockRegistryRobotsParams) error
+	// 按镜像摘要串行化自动登记，避免多副本启动或并发请求竞争导致重复插入或误报冲突。
+	LockRuntimeImageRef(ctx context.Context, imageRef string) error
+	LockRuntimeRegistrationSettings(ctx context.Context) ([]byte, error)
 	LockRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
 	LockRuntimeVerification(ctx context.Context, id string) (RuntimeVerification, error)
 	// 修改权限和创建 Key 使用同一行锁，等待锁之后才读取当前 scopes。
@@ -1185,6 +1190,7 @@ type Querier interface {
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
 	UpdateProjectMemberRole(ctx context.Context, arg UpdateProjectMemberRoleParams) (int64, error)
 	UpdateProjectStatus(ctx context.Context, arg UpdateProjectStatusParams) (Project, error)
+	UpdateRuntimeRegistrationSettings(ctx context.Context, runtimeRegistration []byte) ([]byte, error)
 	UpdateRuntimeVerification(ctx context.Context, arg UpdateRuntimeVerificationParams) (RuntimeVerification, error)
 	UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRuntimeVersionStatusParams) (RuntimeVersion, error)
 	UpdateSecret(ctx context.Context, arg UpdateSecretParams) (Secret, error)

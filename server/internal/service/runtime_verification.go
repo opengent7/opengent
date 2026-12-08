@@ -82,14 +82,81 @@ type RuntimeVerificationReport struct {
 }
 
 type RuntimeVerificationService struct {
-	store     Store
-	audit     *audit.Recorder
-	instances *InstanceService
-	checker   RuntimeSelfChecker
+	store              Store
+	audit              *audit.Recorder
+	instances          *InstanceService
+	checker            RuntimeSelfChecker
+	onRuntimePublished func(ctx context.Context, rv sqlc.RuntimeVersion)
 }
 
 func NewRuntimeVerificationService(s Store, rec *audit.Recorder, instances *InstanceService, checker RuntimeSelfChecker) *RuntimeVerificationService {
 	return &RuntimeVerificationService{store: s, audit: rec, instances: instances, checker: checker}
+}
+
+func (s *RuntimeVerificationService) SetRuntimePublishedHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
+	s.onRuntimePublished = fn
+}
+
+// StartIfConfigured 在已配置验证项目、版本未拉黑且无进行中验证时发起一次验证；未配置或已在进行中时静默返回空 ID。
+func (s *RuntimeVerificationService) StartIfConfigured(ctx context.Context, runtimeID, actorID string, system bool) (string, error) {
+	var createdID string
+	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		rv, err := q.GetRuntimeVersion(ctx, runtimeID)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && rv.Status == domain.RuntimeBlocked) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if latest, err := q.GetLatestRuntimeVerification(ctx, rv.ID); err == nil && (latest.Status == "pending" || latest.Status == "running") {
+			return nil
+		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		settings, err := q.GetPlatformSettings(ctx)
+		if err != nil {
+			return err
+		}
+		cfg, err := parseVerificationSettings(settings.Verification)
+		if err != nil || cfg == nil {
+			return err
+		}
+		report, err := json.Marshal(RuntimeVerificationReport{Checks: []runtimeagent.Check{}, Settings: cfg})
+		if err != nil {
+			return err
+		}
+		// 用 SAVEPOINT 包住唯一约束写入，避免并发触发 23505 时令外层事务进入中止状态。
+		nested, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		out, err := q.WithTx(nested).CreateRuntimeVerification(ctx, sqlc.CreateRuntimeVerificationParams{
+			ID: ids.New(ids.RuntimeVerification), RuntimeVersionID: rv.ID, TenantID: cfg.TenantID, Report: report, CreatedBy: actorID,
+		})
+		if err != nil {
+			if rbErr := nested.Rollback(ctx); rbErr != nil {
+				return errors.Join(err, rbErr)
+			}
+			if isUniqueViolation(err) {
+				return nil
+			}
+			return err
+		}
+		if err := nested.Commit(ctx); err != nil {
+			return err
+		}
+		createdID = out.ID
+		entry := audit.Entry{
+			Action: "verifyRuntime", ResourceType: "runtime_verification", ResourceID: out.ID,
+			Params: map[string]any{"runtime_version_id": rv.ID, "auto_triggered": true},
+		}
+		if system {
+			entry.ActorType = audit.ActorSystem
+			entry.ActorID = actorID
+		}
+		return s.audit.Record(ctx, q, entry)
+	})
+	return createdID, err
 }
 
 func (s *RuntimeVerificationService) Create(ctx context.Context, ref string) (RuntimeVerificationView, error) {
@@ -191,7 +258,8 @@ func (s *RuntimeVerificationService) SweepVerifications(ctx context.Context, now
 }
 
 func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now time.Time) error {
-	return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	var promoted *sqlc.RuntimeVersion
+	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		v, err := q.LockRuntimeVerification(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -205,7 +273,8 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 		}
 		if v.Status == "pending" {
 			if report.Settings == nil {
-				return s.finish(ctx, q, v, report, now, "verification configuration missing")
+				_, err := s.finish(ctx, q, v, report, now, "verification configuration missing")
+				return err
 			}
 			cfg := *report.Settings
 			var op *InstanceOp
@@ -240,7 +309,8 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 					return errors.Join(err, rollbackErr)
 				}
 				// Errors can originate from providers or data access; persist only a fixed message.
-				return s.finish(ctx, q, v, report, now, "verification instance creation failed")
+				_, ferr := s.finish(ctx, q, v, report, now, "verification instance creation failed")
+				return ferr
 			}
 			if err := nested.Commit(ctx); err != nil {
 				return err
@@ -256,7 +326,8 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 		if v.Status == "running" {
 			inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: v.TenantID, ID: v.InstanceID.String})
 			if errors.Is(err, pgx.ErrNoRows) {
-				return s.finish(ctx, q, v, report, now, "verification instance no longer exists")
+				_, ferr := s.finish(ctx, q, v, report, now, "verification instance no longer exists")
+				return ferr
 			}
 			if err != nil {
 				return err
@@ -281,12 +352,18 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 			default:
 				return nil
 			}
-			if err := s.finish(ctx, q, v, report, now, failure); err != nil {
+			p, err := s.finish(ctx, q, v, report, now, failure)
+			if err != nil {
 				return err
 			}
+			promoted = p
 		}
 		return s.cleanup(ctx, q, tx, v)
 	})
+	if err == nil && promoted != nil && s.onRuntimePublished != nil {
+		s.onRuntimePublished(ctx, *promoted)
+	}
+	return err
 }
 
 func verificationPassed(checks []runtimeagent.Check) bool {
@@ -314,7 +391,7 @@ func verificationPassed(checks []runtimeagent.Check) bool {
 	return true
 }
 
-func (s *RuntimeVerificationService) finish(ctx context.Context, q *sqlc.Queries, v sqlc.RuntimeVerification, report RuntimeVerificationReport, now time.Time, failure string) error {
+func (s *RuntimeVerificationService) finish(ctx context.Context, q *sqlc.Queries, v sqlc.RuntimeVerification, report RuntimeVerificationReport, now time.Time, failure string) (*sqlc.RuntimeVersion, error) {
 	status := "passed"
 	if failure != "" {
 		status = "failed"
@@ -325,23 +402,93 @@ func (s *RuntimeVerificationService) finish(ctx context.Context, q *sqlc.Queries
 	}
 	raw, err := json.Marshal(report)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = q.UpdateRuntimeVerification(ctx, sqlc.UpdateRuntimeVerificationParams{ID: v.ID, Status: status, InstanceID: v.InstanceID, Report: raw, Error: failure, FinishedAt: ts(now)})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if v.CustomImageBuildID.Valid {
 		if err := finishImageVerification(ctx, q, s.audit, v, failure); err != nil {
-			return err
+			return nil, err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		return nil, s.audit.Record(ctx, q, audit.Entry{
 			TenantID: v.TenantID, ActorType: audit.ActorSystem, ActorID: imageVerificationActor, Action: "imageVerificationFinished",
 			ResourceType: "custom_image_build", ResourceID: v.CustomImageBuildID.String,
 			Params: map[string]any{"verification_id": v.ID, "status": status, "instance_id": v.InstanceID.String},
 		})
 	}
-	return s.audit.Record(ctx, q, audit.Entry{ActorType: audit.ActorSystem, ActorID: "runtime-verification", Action: "runtimeVerificationFinished", ResourceType: "runtime_verification", ResourceID: v.ID, Params: map[string]any{"runtime_version_id": v.RuntimeVersionID, "status": status, "instance_id": v.InstanceID.String}})
+	if err := s.audit.Record(ctx, q, audit.Entry{
+		ActorType: audit.ActorSystem, ActorID: "runtime-verification", Action: "runtimeVerificationFinished",
+		ResourceType: "runtime_verification", ResourceID: v.ID,
+		Params: map[string]any{"runtime_version_id": v.RuntimeVersionID, "status": status, "instance_id": v.InstanceID.String},
+	}); err != nil {
+		return nil, err
+	}
+	if status != "passed" {
+		return nil, nil
+	}
+	return s.maybeAutoPromoteRuntime(ctx, q, v)
+}
+
+func (s *RuntimeVerificationService) maybeAutoPromoteRuntime(ctx context.Context, q *sqlc.Queries, v sqlc.RuntimeVerification) (*sqlc.RuntimeVersion, error) {
+	raw, err := q.GetRuntimeRegistrationSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	regSettings, err := domain.ParseRuntimeRegistrationSettings(raw)
+	if err != nil || regSettings.AutoPromote != domain.RuntimeAutoPromoteOnVerified {
+		return nil, err
+	}
+	rv, err := q.GetRuntimeVersion(ctx, v.RuntimeVersionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// 仅晋升处于 testing 态的新登记版本；人工复验既有 published/deprecated/blocked 版本绝不切回默认。
+	if rv.Status != domain.RuntimeTesting {
+		return nil, nil
+	}
+	var prevDefaultID string
+	if curDef, err := q.GetDefaultRuntimeVersion(ctx); err == nil {
+		prevDefaultID = curDef.ID
+		// 若已有比本版本更新的默认 Runtime，绝不把默认回退到更早登记的版本。
+		if curDef.ID != rv.ID && rv.CreatedAt.Time.Before(curDef.CreatedAt.Time) {
+			return nil, nil
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+
+	rv, err = q.UpdateRuntimeVersionStatus(ctx, sqlc.UpdateRuntimeVersionStatusParams{
+		ID: rv.ID, Status: domain.RuntimePublished, BlockedReason: rv.BlockedReason,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := q.ClearDefaultRuntimeVersion(ctx); err != nil {
+		return nil, err
+	}
+	rv, err = q.SetDefaultRuntimeVersion(ctx, rv.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.audit.Record(ctx, q, audit.Entry{
+		ActorType: audit.ActorSystem, ActorID: "runtime-verification", Action: "autoPromoteRuntime",
+		ResourceType: "runtime_version", ResourceID: rv.ID,
+		Params: map[string]any{
+			"verification_id":     v.ID,
+			"version":             rv.Version,
+			"previous_status":     domain.RuntimeTesting,
+			"previous_default_id": prevDefaultID,
+			"promoted_to_default": true,
+		},
+	}); err != nil {
+		return nil, err
+	}
+	return &rv, nil
 }
 
 func (s *RuntimeVerificationService) cleanup(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, v sqlc.RuntimeVerification) error {

@@ -2233,6 +2233,29 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/runtimes:register-from-image": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 从镜像自描述元数据自动登记 Runtime 版本
+     * @description 超级管理员（D-131）。根据固定 digest 的镜像引用读取 OCI Config Labels（`io.opengent.runtime.*`），
+     *     或在离线场景下直接接受请求体中的 `manifest`（`/opt/opengent/runtime.json` 内容），幂等登记 Runtime 版本。
+     *     同一 `image` 已存在时直接返回既有记录（`created=false`，本次请求中的 `version`/`agent_constraints` 等覆盖项忽略）；新登记且已配置验证项目、且 `auto_verify` 生效时自动发起验证。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`（版本号已存在但镜像 digest 不同）、`UNAVAILABLE`（读取镜像仓库失败）。
+     */
+    post: operations["registerRuntimeFromImage"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/runtimes/{runtime_version}:verify": {
     parameters: {
       query?: never;
@@ -7504,6 +7527,33 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/runtime-registration-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Runtime 自动登记设置
+     * @description 超级管理员（D-131）。控制新登记 Runtime 版本时的自动验证（`auto_verify_on_register`，默认 `true`）
+     *     以及验证通过后是否自动晋升为默认版本（`auto_promote`：`manual`（默认）或 `on_verified`）。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getRuntimeRegistrationSettings"];
+    /**
+     * 修改 Runtime 自动登记设置
+     * @description 超级管理员，写审计。支持局部更新：省略的字段保持当前值。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    put: operations["updateRuntimeRegistrationSettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/platform/agent-package-settings": {
     parameters: {
       query?: never;
@@ -9864,10 +9914,18 @@ export interface components {
       env_requirements: string[];
       /** @description 平台模式只使用 api_key（需求文档 §9.2） */
       auth_methods: string[];
+      /**
+       * @deprecated
+       * @description 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
+       */
       enabled_by_default: boolean;
     };
     UpdateAgentRequest: {
       display_name?: string;
+      /**
+       * @deprecated
+       * @description 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
+       */
       enabled_by_default?: boolean;
     };
     /** @description ACP 条目的启动与认证约定（只读，由平台预置）。只在 `kind=acp` 时出现。 */
@@ -10274,12 +10332,67 @@ export interface components {
         [key: string]: string;
       };
       features: components["schemas"]["RuntimeFeature"][];
+      /** @description 镜像自描述记录的预装 Agent CLI 版本（D-131），键为 Agent key */
+      installed_clis?: {
+        [key: string]: string;
+      };
+      /**
+       * @description Runtime 元数据来源（D-131）
+       * @enum {string}
+       */
+      manifest_source?: "manual" | "image_labels" | "manifest" | "bootstrap";
       /** @enum {string} */
       status: "testing" | "published" | "deprecated" | "blocked";
       is_default: boolean;
       blocked_reason: string;
       /** Format: date-time */
       created_at: string;
+    };
+    /** @description Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131） */
+    RuntimeManifest: {
+      /** @enum {integer} */
+      schema: 1;
+      version: string;
+      t3_version: string;
+      min_client_version?: string;
+      features: components["schemas"]["RuntimeFeature"][];
+      clis?: {
+        [key: string]: string;
+      };
+    };
+    RegisterRuntimeFromImageRequest: {
+      /** @description 固定 digest 的 Runtime 镜像引用（`…@sha256:<64 位十六进制>`） */
+      image: string;
+      /** @description 可选：离线环境直接提供 `/opt/opengent/runtime.json` 内容，免去控制面访问镜像仓库 */
+      manifest?: components["schemas"]["RuntimeManifest"];
+      /** @description 可选：覆盖清单中的 Runtime 版本号 */
+      version?: string;
+      agent_constraints?: {
+        [key: string]: string;
+      };
+      /** @description 可选：覆盖平台设置 `auto_verify_on_register`；省略时按平台设置决定 */
+      auto_verify?: boolean;
+    };
+    RegisterRuntimeFromImageResponse: {
+      runtime: components["schemas"]["RuntimeVersion"];
+      /** @description 本次调用是否新创建了 Runtime 版本记录（同 digest 已存在时为 false） */
+      created: boolean;
+      /** @description 若已自动发起验证任务，返回对应的验证任务 ID */
+      verification_id?: string;
+    };
+    RuntimeRegistrationSettings: {
+      /** @description 自动登记新 Runtime 版本且已配置验证项目时，是否自动发起验证（默认 true） */
+      auto_verify_on_register: boolean;
+      /**
+       * @description Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
+       * @enum {string}
+       */
+      auto_promote: "manual" | "on_verified";
+    };
+    UpdateRuntimeRegistrationSettingsRequest: {
+      auto_verify_on_register?: boolean;
+      /** @enum {string} */
+      auto_promote?: "manual" | "on_verified";
     };
     CreateRuntimeRequest: {
       version: string;
@@ -21941,6 +22054,74 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  registerRuntimeFromImage: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "image": "registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+         *     }
+         */
+        "application/json": components["schemas"]["RegisterRuntimeFromImageRequest"];
+      };
+    };
+    responses: {
+      /** @description 已登记或已存在 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "created": true,
+           *       "verification_id": "rvf_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "runtime": {
+           *         "id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "features": [
+           *           "acp:qwen-code",
+           *           "agent-packages",
+           *           "ide:code-server",
+           *           "mcp_assertion",
+           *           "trusted_issuer"
+           *         ],
+           *         "version": "v0.1.15",
+           *         "image": "registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+           *         "t3_version": "0.1.15",
+           *         "runtime_agent_version": "",
+           *         "min_client_version": "",
+           *         "agent_constraints": {},
+           *         "installed_clis": {
+           *           "claude-code": "2.1.300",
+           *           "codex": "0.162.1"
+           *         },
+           *         "manifest_source": "image_labels",
+           *         "status": "testing",
+           *         "is_default": false,
+           *         "blocked_reason": "",
+           *         "created_at": "2026-12-08T08:00:00Z"
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["RegisterRuntimeFromImageResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   verifyRuntime: {
@@ -34374,6 +34555,76 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  getRuntimeRegistrationSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Runtime 自动登记设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "auto_verify_on_register": true,
+           *       "auto_promote": "manual"
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRegistrationSettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateRuntimeRegistrationSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "auto_verify_on_register": true,
+         *       "auto_promote": "manual"
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateRuntimeRegistrationSettingsRequest"];
+      };
+    };
+    responses: {
+      /** @description 修改后的设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "auto_verify_on_register": true,
+           *       "auto_promote": "manual"
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRegistrationSettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
     };
   };
   getAgentPackageSettings: {

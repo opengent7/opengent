@@ -12,7 +12,7 @@ import (
 )
 
 const getPlatformSettings = `-- name: GetPlatformSettings :one
-SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen FROM platform_settings WHERE id = 'default'
+SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration FROM platform_settings WHERE id = 'default'
 `
 
 func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -38,8 +38,20 @@ func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, err
 		&i.EnvironmentIDRollout,
 		&i.EnvironmentIDResyncSeq,
 		&i.McpGatewayWritesFrozen,
+		&i.RuntimeRegistration,
 	)
 	return i, err
+}
+
+const getRuntimeRegistrationSettings = `-- name: GetRuntimeRegistrationSettings :one
+SELECT runtime_registration FROM platform_settings WHERE id = 'default'
+`
+
+func (q *Queries) GetRuntimeRegistrationSettings(ctx context.Context) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getRuntimeRegistrationSettings)
+	var runtime_registration []byte
+	err := row.Scan(&runtime_registration)
+	return runtime_registration, err
 }
 
 const listPlatformNodeHealthRows = `-- name: ListPlatformNodeHealthRows :many
@@ -285,6 +297,17 @@ SELECT id FROM platform_settings WHERE id = 'default' FOR UPDATE
 func (q *Queries) LockPlatformSettings(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, lockPlatformSettings)
 	return err
+}
+
+const lockRuntimeRegistrationSettings = `-- name: LockRuntimeRegistrationSettings :one
+SELECT runtime_registration FROM platform_settings WHERE id = 'default' FOR UPDATE
+`
+
+func (q *Queries) LockRuntimeRegistrationSettings(ctx context.Context) ([]byte, error) {
+	row := q.db.QueryRow(ctx, lockRuntimeRegistrationSettings)
+	var runtime_registration []byte
+	err := row.Scan(&runtime_registration)
+	return runtime_registration, err
 }
 
 const platformCountInstancesByState = `-- name: PlatformCountInstancesByState :many
@@ -585,7 +608,7 @@ func (q *Queries) SetImageBuildServiceOn(ctx context.Context, on bool) (int64, e
 }
 
 const setImageBuildSettings = `-- name: SetImageBuildSettings :one
-UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen
+UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration
 `
 
 func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) (PlatformSetting, error) {
@@ -611,12 +634,13 @@ func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) 
 		&i.EnvironmentIDRollout,
 		&i.EnvironmentIDResyncSeq,
 		&i.McpGatewayWritesFrozen,
+		&i.RuntimeRegistration,
 	)
 	return i, err
 }
 
 const setInstanceLogSettings = `-- name: SetInstanceLogSettings :one
-UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen
+UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration
 `
 
 func (q *Queries) SetInstanceLogSettings(ctx context.Context, instanceLogs []byte) (PlatformSetting, error) {
@@ -642,12 +666,13 @@ func (q *Queries) SetInstanceLogSettings(ctx context.Context, instanceLogs []byt
 		&i.EnvironmentIDRollout,
 		&i.EnvironmentIDResyncSeq,
 		&i.McpGatewayWritesFrozen,
+		&i.RuntimeRegistration,
 	)
 	return i, err
 }
 
 const setSecretEnvSettings = `-- name: SetSecretEnvSettings :one
-UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen
+UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration
 `
 
 func (q *Queries) SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (PlatformSetting, error) {
@@ -673,6 +698,7 @@ func (q *Queries) SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (P
 		&i.EnvironmentIDRollout,
 		&i.EnvironmentIDResyncSeq,
 		&i.McpGatewayWritesFrozen,
+		&i.RuntimeRegistration,
 	)
 	return i, err
 }
@@ -738,7 +764,7 @@ const updatePlatformSettings = `-- name: UpdatePlatformSettings :one
 UPDATE platform_settings
 SET branding = $1, default_locale = $2, default_timezone = $3, verification = coalesce($4::jsonb, verification), updated_at = now()
 WHERE id = 'default'
-RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen
+RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration
 `
 
 type UpdatePlatformSettingsParams struct {
@@ -776,6 +802,18 @@ func (q *Queries) UpdatePlatformSettings(ctx context.Context, arg UpdatePlatform
 		&i.EnvironmentIDRollout,
 		&i.EnvironmentIDResyncSeq,
 		&i.McpGatewayWritesFrozen,
+		&i.RuntimeRegistration,
 	)
 	return i, err
+}
+
+const updateRuntimeRegistrationSettings = `-- name: UpdateRuntimeRegistrationSettings :one
+UPDATE platform_settings SET runtime_registration = $1, updated_at = now() WHERE id = 'default' RETURNING runtime_registration
+`
+
+func (q *Queries) UpdateRuntimeRegistrationSettings(ctx context.Context, runtimeRegistration []byte) ([]byte, error) {
+	row := q.db.QueryRow(ctx, updateRuntimeRegistrationSettings, runtimeRegistration)
+	var runtime_registration []byte
+	err := row.Scan(&runtime_registration)
+	return runtime_registration, err
 }

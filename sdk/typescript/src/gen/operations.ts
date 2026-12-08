@@ -1088,6 +1088,11 @@ export const operations = {
       path: "/platform/relay-settings",
       operationId: "getRelaySettings",
     },
+    getRuntimeRegistrationSettings: {
+      method: "get",
+      path: "/platform/runtime-registration-settings",
+      operationId: "getRuntimeRegistrationSettings",
+    },
     getSandboxDriverSettings: {
       method: "get",
       path: "/platform/sandbox-driver-settings",
@@ -1159,6 +1164,11 @@ export const operations = {
       method: "put",
       path: "/platform/relay-settings",
       operationId: "updateRelaySettings",
+    },
+    updateRuntimeRegistrationSettings: {
+      method: "put",
+      path: "/platform/runtime-registration-settings",
+      operationId: "updateRuntimeRegistrationSettings",
     },
     updateSandboxDriverSettings: {
       method: "put",
@@ -1309,6 +1319,11 @@ export const operations = {
       method: "post",
       path: "/runtimes/{runtime_version}:publish",
       operationId: "publishRuntime",
+    },
+    registerFromImage: {
+      method: "post",
+      path: "/runtimes:register-from-image",
+      operationId: "registerRuntimeFromImage",
     },
     resumeRollout: {
       method: "post",

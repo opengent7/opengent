@@ -275,6 +275,8 @@ from ._models import (
     RebuildInstanceRequest,
     ReconcileAutoGroupsResponse,
     RefreshRequest,
+    RegisterRuntimeFromImageRequest,
+    RegisterRuntimeFromImageResponse,
     RegistrationToken,
     RegistryToken,
     RejectCustomImageRevisionRequest,
@@ -288,6 +290,7 @@ from ._models import (
     ResetModelRouteGroupCooldownResponse,
     RestoreInstanceRequest,
     RotateModelVirtualKeyRequest,
+    RuntimeRegistrationSettings,
     RuntimeRollout,
     RuntimeRolloutList,
     RuntimeVerification,
@@ -370,6 +373,7 @@ from ._models import (
     UpdateModelRouteGroupRequest,
     UpdateProjectLlmBudgetRequest,
     UpdateProjectMemberRequest,
+    UpdateRuntimeRegistrationSettingsRequest,
     UpdateSecretRequest,
     UpdateServiceAccountRequest,
     UpdateSkillRequest,
@@ -3036,6 +3040,10 @@ class PlatformResource:
         """getRelaySettings (GET /platform/relay-settings)."""
         return self._c._call("GET", "/platform/relay-settings", RelaySettings)
 
+    def get_runtime_registration_settings(self) -> RuntimeRegistrationSettings:
+        """getRuntimeRegistrationSettings (GET /platform/runtime-registration-settings)."""
+        return self._c._call("GET", "/platform/runtime-registration-settings", RuntimeRegistrationSettings)
+
     def get_sandbox_driver_settings(self) -> SandboxDriverSettings:
         """getSandboxDriverSettings (GET /platform/sandbox-driver-settings)."""
         return self._c._call("GET", "/platform/sandbox-driver-settings", SandboxDriverSettings)
@@ -3201,6 +3209,18 @@ class PlatformResource:
         """updateRelaySettings (PUT /platform/relay-settings)."""
         return self._c._call(
             "PUT", "/platform/relay-settings", RelaySettings, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def update_runtime_registration_settings(
+        self, *, body: UpdateRuntimeRegistrationSettingsRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeRegistrationSettings:
+        """updateRuntimeRegistrationSettings (PUT /platform/runtime-registration-settings)."""
+        return self._c._call(
+            "PUT",
+            "/platform/runtime-registration-settings",
+            RuntimeRegistrationSettings,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     def update_sandbox_driver_settings(
@@ -3548,6 +3568,18 @@ class RuntimesResource:
             f"/runtimes/{_q(runtime_version)}:publish",
             RuntimeVersion,
             headers={"Idempotency-Key": idempotency_key},
+        )
+
+    def register_from_image(
+        self, *, body: RegisterRuntimeFromImageRequest, idempotency_key: Unset | str = UNSET
+    ) -> RegisterRuntimeFromImageResponse:
+        """registerRuntimeFromImage (POST /runtimes:register-from-image)."""
+        return self._c._call(
+            "POST",
+            "/runtimes:register-from-image",
+            RegisterRuntimeFromImageResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     def resume_rollout(self, rollout: str, *, idempotency_key: Unset | str = UNSET) -> RuntimeRollout:
@@ -6836,6 +6868,10 @@ class AsyncPlatformResource:
         """getRelaySettings (GET /platform/relay-settings)."""
         return await self._c._call("GET", "/platform/relay-settings", RelaySettings)
 
+    async def get_runtime_registration_settings(self) -> RuntimeRegistrationSettings:
+        """getRuntimeRegistrationSettings (GET /platform/runtime-registration-settings)."""
+        return await self._c._call("GET", "/platform/runtime-registration-settings", RuntimeRegistrationSettings)
+
     async def get_sandbox_driver_settings(self) -> SandboxDriverSettings:
         """getSandboxDriverSettings (GET /platform/sandbox-driver-settings)."""
         return await self._c._call("GET", "/platform/sandbox-driver-settings", SandboxDriverSettings)
@@ -7005,6 +7041,18 @@ class AsyncPlatformResource:
         """updateRelaySettings (PUT /platform/relay-settings)."""
         return await self._c._call(
             "PUT", "/platform/relay-settings", RelaySettings, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def update_runtime_registration_settings(
+        self, *, body: UpdateRuntimeRegistrationSettingsRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeRegistrationSettings:
+        """updateRuntimeRegistrationSettings (PUT /platform/runtime-registration-settings)."""
+        return await self._c._call(
+            "PUT",
+            "/platform/runtime-registration-settings",
+            RuntimeRegistrationSettings,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     async def update_sandbox_driver_settings(
@@ -7362,6 +7410,18 @@ class AsyncRuntimesResource:
             f"/runtimes/{_q(runtime_version)}:publish",
             RuntimeVersion,
             headers={"Idempotency-Key": idempotency_key},
+        )
+
+    async def register_from_image(
+        self, *, body: RegisterRuntimeFromImageRequest, idempotency_key: Unset | str = UNSET
+    ) -> RegisterRuntimeFromImageResponse:
+        """registerRuntimeFromImage (POST /runtimes:register-from-image)."""
+        return await self._c._call(
+            "POST",
+            "/runtimes:register-from-image",
+            RegisterRuntimeFromImageResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     async def resume_rollout(self, rollout: str, *, idempotency_key: Unset | str = UNSET) -> RuntimeRollout:
@@ -8085,6 +8145,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "promoteRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:promote"),
     "listRuntimes": ("GET", "/runtimes"),
     "createRuntime": ("POST", "/runtimes"),
+    "registerRuntimeFromImage": ("POST", "/runtimes:register-from-image"),
     "verifyRuntime": ("POST", "/runtimes/{runtime_version}:verify"),
     "listRuntimeVerifications": ("GET", "/runtimes/{runtime_version}/verifications"),
     "publishRuntime": ("POST", "/runtimes/{runtime_version}:publish"),
@@ -8332,6 +8393,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateDesktopReleasePolicy": ("PUT", "/desktop-releases/policy/{channel}"),
     "getSystemSettings": ("GET", "/settings"),
     "updateSystemSettings": ("PUT", "/settings"),
+    "getRuntimeRegistrationSettings": ("GET", "/platform/runtime-registration-settings"),
+    "updateRuntimeRegistrationSettings": ("PUT", "/platform/runtime-registration-settings"),
     "getAgentPackageSettings": ("GET", "/platform/agent-package-settings"),
     "updateAgentPackageSettings": ("PUT", "/platform/agent-package-settings"),
     "getImageBuildSettings": ("GET", "/platform/image-build-settings"),
