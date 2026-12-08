@@ -1,22 +1,30 @@
 #!/bin/sh
-# OpenGent R8 Claude Code 包装：禁止个人订阅登录，优先使用已挂载的平台 Agent 制品。
+# OpenGent R8 Claude Code 包装：禁止个人订阅登录，优先使用通道 C 应急覆盖，其次旧版挂载制品与镜像 CLI（D-131）。
 real=/usr/local/bin/claude
 pkg="${OPENGENT_AGENT_HOME_CLAUDE_CODE:-}"
 case "$pkg" in
   /opt/opengent/agents/*) [ -x "$pkg/opengent-entry" ] && real="$pkg/opengent-entry" ;;
 esac
-first=""
-for arg in "$@"; do
-  case "$arg" in -*) continue ;; esac
-  if [ -z "$first" ]; then first=$arg; continue; fi
-  if [ "$first" = auth ] && [ "$arg" = login ]; then first="auth login"; fi
-  break
-done
-case "$first" in
-  login | setup-token | "auth login")
-    echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
-    echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
-    exit 1
-    ;;
+override="${HOME:-/home/agent}/.opengent/cli/claude-code/current/opengent-entry"
+[ -x "$override" ] && real="$override"
+personal_login_allowed=0
+case ",${OPENGENT_PERSONAL_LOGIN_DRIVERS:-}," in
+  *,claudeAgent,*) personal_login_allowed=1 ;;
 esac
+if [ "$personal_login_allowed" != 1 ]; then
+  first=""
+  for arg in "$@"; do
+    case "$arg" in -*) continue ;; esac
+    if [ -z "$first" ]; then first=$arg; continue; fi
+    if [ "$first" = auth ] && [ "$arg" = login ]; then first="auth login"; fi
+    break
+  done
+  case "$first" in
+    login | setup-token | "auth login")
+      echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
+      echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
+      exit 1
+      ;;
+  esac
+fi
 exec "$real" "$@"

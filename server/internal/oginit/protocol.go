@@ -31,8 +31,10 @@ const (
 	OpPackVolumes       = "pack_volumes"
 	OpUnpackVolumes     = "unpack_volumes"
 	OpInstallACP        = "install_acp"
+	OpInstallCLI        = "install_cli"
 	OpStartIDE          = "start_ide"
 	OpSyncModels        = "sync_models"
+	OpSyncPersonalLogin = "sync_personal_login"
 	OpLogs              = "logs"
 	MaxRequestBytes     = 256 << 20
 )
@@ -90,12 +92,18 @@ type Request struct {
 	Scopes  []string      `json:"scopes,omitempty"`
 	Label   string        `json:"label,omitempty"`
 	ACP     []ACPInstall  `json:"acp,omitempty"`
+	CLI     []ACPInstall  `json:"cli,omitempty"`
+	SyncCLI bool          `json:"sync_cli,omitempty"`
 	IDE     *IDEOptions   `json:"ide,omitempty"`
 	Tail    int           `json:"tail,omitempty"`
 	RunOpID string        `json:"run_op_id,omitempty"`
 	Drain   *DrainCommand `json:"drain,omitempty"`
 	// 非敏感能力热同步基线，仅存内存不落盘。
 	CapabilityBaseline json.RawMessage `json:"capability_baseline,omitempty"`
+	// T3Code 只读 ManagedPolicyDocument（零密钥），由 og-init 原子写入只读策略路径（D-131）。
+	ManagedPolicy json.RawMessage `json:"managed_policy,omitempty"`
+	// 经平台与租户 D-129 双层开关同时放行的个人订阅登录驱动白名单，仅对命中的驱动跳过订阅凭据清理。
+	PersonalLoginDrivers []string `json:"personal_login_drivers,omitempty"`
 }
 
 type DrainCommand struct {
@@ -163,6 +171,7 @@ type Response struct {
 	Token              string             `json:"token,omitempty"`
 	NextScheduledRun   *time.Time         `json:"next_scheduled_run,omitempty"`
 	ACP                []ACPInstallResult `json:"acp,omitempty"`
+	CLI                []ACPInstallResult `json:"cli,omitempty"`
 	IDE                *IDEStatus         `json:"ide,omitempty"`
 	Logs               *LogTail           `json:"logs,omitempty"`
 	Drain              *DrainState        `json:"drain,omitempty"`
@@ -194,6 +203,7 @@ type Status struct {
 	RuntimeRunning  bool   `json:"runtime_running"`
 	Restarts        int    `json:"restarts"`
 	RunOpID         string `json:"run_op_id,omitempty"`
+	ManagedPolicy   bool   `json:"managed_policy,omitempty"`
 }
 
 var envKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)

@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronDownIcon, ChevronRightIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,12 +7,14 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { CardContent } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { platformKeys } from "~/features/platform/api";
+import { agentPackageSettingsQuery, platformKeys } from "~/features/platform/api";
 import {
   QuerySettingsCard,
   SettingsCardForm,
@@ -78,19 +80,32 @@ function toBody(s: Settings): SettingsBody {
   };
 }
 
-const agentPackageSettingsKey = () => [...platformKeys.all, "agent-package-settings"] as const;
-
-const agentPackageSettingsQuery = () =>
-  queryOptions({
-    queryKey: agentPackageSettingsKey(),
-    queryFn: () => api.platform.getAgentPackageSettings(),
-  });
+export function hasActiveAgentPackageOverrides(settings: Settings | undefined): boolean {
+  if (!settings) return false;
+  const body = toBody(settings);
+  return (
+    settings.effective === false ||
+    body.cli_source === "package" ||
+    SWITCHES.some((s) => body[s.key]) ||
+    body.start_wait !== "bounded" ||
+    body.start_wait_seconds !== 180
+  );
+}
 
 export function AgentPackageSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(agentPackageSettingsQuery());
   return (
-    <QuerySettingsCard title={t("agentPackages.title")} query={query}>
+    <QuerySettingsCard
+      title={
+        <span className="flex items-center gap-2">
+          {t("agentPackages.collapsedTitle")}
+          <Badge variant="secondary">{t("agentPackages.deprecatedBadge")}</Badge>
+        </span>
+      }
+      query={query}
+      testId="agent-package-settings-card"
+    >
       {(settings) => (
         <AgentPackageSettingsForm key={JSON.stringify(toBody(settings))} settings={settings} />
       )}
@@ -103,12 +118,7 @@ export function AgentPackageSettingsForm({ settings }: AgentPackageSettingsFormP
   const initial = toBody(settings);
   const [form, setForm] = useState<SettingsBody>(initial);
   const [seconds, setSeconds] = useState(String(initial.start_wait_seconds));
-  const [advancedOpen, setAdvancedOpen] = useState(
-    initial.cli_source === "package" ||
-      SWITCHES.some((s) => initial[s.key]) ||
-      initial.start_wait !== "bounded" ||
-      initial.start_wait_seconds !== 180,
-  );
+  const [expanded, setExpanded] = useState(() => hasActiveAgentPackageOverrides(settings));
   const parsedSeconds = Number(seconds);
   const secondsValid =
     Number.isInteger(parsedSeconds) &&
@@ -121,15 +131,56 @@ export function AgentPackageSettingsForm({ settings }: AgentPackageSettingsFormP
   const dirty = JSON.stringify(body) !== JSON.stringify(initial);
   const save = useApiMutation({
     mutationFn: () => api.platform.updateAgentPackageSettings({ body }),
-    invalidate: [agentPackageSettingsKey()],
+    invalidate: [platformKeys.agentPackageSettings()],
     success: t("settings:saved"),
   });
+
+  if (!expanded) {
+    return (
+      <CardContent className="flex flex-col gap-3">
+        <p className="text-xs text-muted-foreground">
+          {t("platform:agentPackages.collapsedDescription")}
+        </p>
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-expanded={false}
+            onClick={() => setExpanded(true)}
+          >
+            <ChevronRightIcon data-icon="inline-start" />
+            {t("platform:agentPackages.expand")}
+          </Button>
+        </div>
+      </CardContent>
+    );
+  }
+
   return (
     <SettingsCardForm
       canSave={dirty && (form.start_wait !== "bounded" || secondsValid)}
       saving={save.isPending}
       onSave={() => save.mutate()}
     >
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <p className="text-xs text-muted-foreground">
+          {t("platform:agentPackages.collapsedDescription")}
+        </p>
+        {!dirty && !hasActiveAgentPackageOverrides(settings) ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 text-xs text-muted-foreground"
+            aria-expanded={true}
+            onClick={() => setExpanded(false)}
+          >
+            <ChevronDownIcon data-icon="inline-start" />
+            {t("platform:agentPackages.collapse")}
+          </Button>
+        ) : null}
+      </div>
       {settings.effective === false ? (
         <Alert className="mb-4" data-testid="agent-packages-ineffective">
           <TriangleAlertIcon />
@@ -158,90 +209,68 @@ export function AgentPackageSettingsForm({ settings }: AgentPackageSettingsFormP
             onChange={(v) => {
               const nextSource = v === "package" ? "package" : "image";
               setForm({ ...form, cli_source: nextSource });
-              if (nextSource === "package") setAdvancedOpen(true);
             }}
           />
         </Field>
-        <div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="-ml-2 h-8 text-xs text-muted-foreground"
-            aria-expanded={advancedOpen}
-            onClick={() => setAdvancedOpen((v) => !v)}
-          >
-            {advancedOpen ? (
-              <ChevronDownIcon data-icon="inline-start" />
-            ) : (
-              <ChevronRightIcon data-icon="inline-start" />
-            )}
-            {t("platform:agentPackages.advancedToggle")}
-          </Button>
-        </div>
-        {advancedOpen ? (
-          <>
-            <Field data-invalid={form.start_wait === "bounded" && !secondsValid}>
-              <div className="flex items-center gap-1.5">
-                <FieldLabel>{t("platform:agentPackages.startWait.label")}</FieldLabel>
-                <HelpTip content={t(`platform:agentPackages.startWait.help.${form.start_wait}`)} />
-              </div>
-              <div className="flex items-center gap-2">
-                <OptionSelect
-                  label={t("platform:agentPackages.startWait.label")}
-                  className="w-56"
-                  value={form.start_wait}
-                  options={(["bounded", "always", "never"] as const).map((v) => ({
-                    value: v,
-                    label: t(`platform:agentPackages.startWait.modes.${v}`),
-                  }))}
-                  onChange={(v) =>
-                    setForm({
-                      ...form,
-                      start_wait: v === "always" || v === "never" ? v : "bounded",
-                    })
-                  }
-                />
-                {form.start_wait === "bounded" ? (
-                  <Input
-                    id="agent-packages-wait-seconds"
-                    type="number"
-                    className="w-28 tabular-nums"
-                    min={MIN_WAIT_SECONDS}
-                    max={MAX_WAIT_SECONDS}
-                    aria-label={t("platform:agentPackages.startWait.seconds")}
-                    aria-invalid={!secondsValid}
-                    value={seconds}
-                    onChange={(e) => setSeconds(e.target.value)}
-                  />
-                ) : null}
-              </div>
-              {form.start_wait === "bounded" && !secondsValid ? (
-                <FieldError>
-                  {t("platform:agentPackages.startWait.invalidSeconds", {
-                    min: MIN_WAIT_SECONDS,
-                    max: MAX_WAIT_SECONDS,
-                  })}
-                </FieldError>
-              ) : null}
-            </Field>
-            {SWITCHES.map(({ key, i18n }) => (
-              <Field key={key} orientation="horizontal">
-                <Switch
-                  id={`agent-packages-${key}`}
-                  checked={form[key]}
-                  onCheckedChange={(c) => setForm({ ...form, [key]: c })}
-                />
-                <div className="flex items-center gap-1.5">
-                  <FieldLabel htmlFor={`agent-packages-${key}`}>
-                    {t(`platform:agentPackages.switches.${i18n}.label`)}
-                  </FieldLabel>
-                  <HelpTip content={t(`platform:agentPackages.switches.${i18n}.help`)} />
-                </div>
-              </Field>
-            ))}
-          </>
-        ) : null}
+        <Field data-invalid={form.start_wait === "bounded" && !secondsValid}>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("platform:agentPackages.startWait.label")}</FieldLabel>
+            <HelpTip content={t(`platform:agentPackages.startWait.help.${form.start_wait}`)} />
+          </div>
+          <div className="flex items-center gap-2">
+            <OptionSelect
+              label={t("platform:agentPackages.startWait.label")}
+              className="w-56"
+              value={form.start_wait}
+              options={(["bounded", "always", "never"] as const).map((v) => ({
+                value: v,
+                label: t(`platform:agentPackages.startWait.modes.${v}`),
+              }))}
+              onChange={(v) =>
+                setForm({
+                  ...form,
+                  start_wait: v === "always" || v === "never" ? v : "bounded",
+                })
+              }
+            />
+            {form.start_wait === "bounded" ? (
+              <Input
+                id="agent-packages-wait-seconds"
+                type="number"
+                className="w-28 tabular-nums"
+                min={MIN_WAIT_SECONDS}
+                max={MAX_WAIT_SECONDS}
+                aria-label={t("platform:agentPackages.startWait.seconds")}
+                aria-invalid={!secondsValid}
+                value={seconds}
+                onChange={(e) => setSeconds(e.target.value)}
+              />
+            ) : null}
+          </div>
+          {form.start_wait === "bounded" && !secondsValid ? (
+            <FieldError>
+              {t("platform:agentPackages.startWait.invalidSeconds", {
+                min: MIN_WAIT_SECONDS,
+                max: MAX_WAIT_SECONDS,
+              })}
+            </FieldError>
+          ) : null}
+        </Field>
+        {SWITCHES.map(({ key, i18n }) => (
+          <Field key={key} orientation="horizontal">
+            <Switch
+              id={`agent-packages-${key}`}
+              checked={form[key]}
+              onCheckedChange={(c) => setForm({ ...form, [key]: c })}
+            />
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor={`agent-packages-${key}`}>
+                {t(`platform:agentPackages.switches.${i18n}.label`)}
+              </FieldLabel>
+              <HelpTip content={t(`platform:agentPackages.switches.${i18n}.help`)} />
+            </div>
+          </Field>
+        ))}
       </FieldGroup>
     </SettingsCardForm>
   );

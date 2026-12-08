@@ -292,7 +292,8 @@
     "sources": {
       "manual": "Manual",
       "request": "Request",
-      "capability": "Skill / MCP / plugin"
+      "capability": "Skill / MCP / plugin",
+      "provider_preset": "Provider preset"
     },
     "fields": {
       "scope": "Scope",

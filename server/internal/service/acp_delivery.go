@@ -163,6 +163,16 @@ func tenantACPAgents(ctx context.Context, q *sqlc.Queries, tenantID string) ([]a
 	for _, r := range rows {
 		byAgent[r.AgentID] = r
 	}
+	tpRows, err := q.ListTenantProviders(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	tpByACP := map[string]sqlc.TenantProvider{}
+	for _, tp := range tpRows {
+		if tp.Driver == domain.ProviderDriverACPRegistry && tp.AcpKey != "" {
+			tpByACP[tp.AcpKey] = tp
+		}
+	}
 	var versions []sqlc.AgentVersion
 	var out []acpCandidate
 	for _, a := range agents {
@@ -177,7 +187,11 @@ func tenantACPAgents(ctx context.Context, q *sqlc.Queries, tenantID string) ([]a
 			continue
 		}
 		row, configured := byAgent[a.ID]
-		c := acpCandidate{agent: a, spec: *spec, enabled: domain.TenantAgentEnabled(a.Kind, configured, row.Enabled)}
+		enabled := domain.TenantAgentEnabled(a.Kind, configured, row.Enabled)
+		if tp, ok := tpByACP[a.Key]; ok {
+			enabled = tp.Enabled
+		}
+		c := acpCandidate{agent: a, spec: *spec, enabled: enabled}
 		if c.enabled {
 			if versions == nil {
 				if versions, err = q.ListAllAgentVersions(ctx); err != nil {

@@ -93,6 +93,7 @@ type SecurityPolicy struct {
 	RuntimeSwitches
 	SandboxSwitches
 	VisibilitySwitches
+	ProviderPolicySwitches
 }
 
 type InstanceModelSource string
@@ -126,6 +127,7 @@ func DefaultSecurityPolicy() SecurityPolicy {
 		ModelContinuationSwitches:   DefaultModelContinuationSwitches(),
 		ModelRestartSwitches:        DefaultModelRestartSwitches(),
 		ModelGatewayRoutingDefaults: DefaultModelGatewayRoutingDefaults(),
+		ProviderPolicySwitches:      DefaultProviderPolicySwitches(),
 	}
 }
 
@@ -149,6 +151,7 @@ func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
 	p.ModelContinuationSwitches = p.ModelContinuationSwitches.lenient()
 	p.ModelRestartSwitches = p.ModelRestartSwitches.lenient()
 	p.ModelGatewayRoutingDefaults = p.ModelGatewayRoutingDefaults.lenient()
+	p.ProviderPolicySwitches = p.ProviderPolicySwitches.lenient()
 	return p, nil
 }
 
@@ -175,6 +178,9 @@ func (p SecurityPolicy) Validate() error {
 		return err
 	}
 	if err := p.ModelGatewayRoutingDefaults.Validate(); err != nil {
+		return err
+	}
+	if err := p.ProviderPolicySwitches.Validate(); err != nil {
 		return err
 	}
 	if p.ModelGatewayPIIConfig != nil {

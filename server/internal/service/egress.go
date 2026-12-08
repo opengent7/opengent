@@ -338,6 +338,30 @@ func (s *EgressService) agentPackageDomains(ctx context.Context, q *sqlc.Queries
 			}
 		}
 	}
+	// 通道 C 通用应急 CLI 覆盖的下载域名并入 agent_packages 预设，确保 K8s 与沙箱默认拒绝出站时也能正常拉取（D-131 Y1）。
+	overrides, err := q.ListRuntimeCLIOverrides(ctx)
+	if err != nil {
+		return err
+	}
+	seenDriver := map[string]bool{}
+	for _, ov := range overrides {
+		if seenDriver[ov.Driver] {
+			continue
+		}
+		seenDriver[ov.Driver] = true
+		if ov.Status != domain.CLIOverrideStatusPublished {
+			continue
+		}
+		var pkgs domain.AgentPackages
+		if json.Unmarshal(ov.Packages, &pkgs) != nil {
+			continue
+		}
+		for _, d := range domain.AgentPackageDomains(pkgs, registry) {
+			if !slices.Contains(v.Domains, d) {
+				v.Domains = append(v.Domains, d)
+			}
+		}
+	}
 	return nil
 }
 

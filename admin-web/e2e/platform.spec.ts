@@ -61,22 +61,23 @@ test.describe("platform area", () => {
       .toBe(true);
   });
 
-  test("runtime versions: digest validation, publish, default and block", async ({ page }) => {
+  test("runtime versions: digest validation, auto-register, publish, default and block", async ({
+    page,
+  }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
     await page.goto("./platform/runtimes");
     await page.getByRole("button", { name: "添加版本" }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.locator("#rt-version").fill("0.5.0");
     await dialog.locator("#rt-image").fill("registry.example.com/opengent/runtime:0.5.0");
     await expect(dialog.getByText("镜像必须以 @sha256:<64 位十六进制> 结尾")).toBeVisible();
     await dialog
       .getByLabel("镜像")
       .fill(`registry.example.com/opengent/runtime@sha256:${"c".repeat(64)}`);
-    await dialog.locator("#rt-t3_version").fill("0.0.48");
-    await dialog.locator("#rt-runtime_agent_version").fill("0.5.0");
-    await dialog.locator("#rt-min_client_version").fill("0.3.0");
-    await dialog.getByRole("button", { name: "添加" }).click();
-    await expect(page.getByRole("cell", { name: "0.5.0" }).first()).toBeVisible();
+    await dialog.getByRole("button", { name: "从镜像登记" }).click();
+    await expect(page.getByRole("cell", { name: /0\.5\.0/ }).first()).toBeVisible();
+    await expect
+      .poll(() => state.writes.some((w) => w.key === "POST /runtimes:register-from-image"))
+      .toBe(true);
 
     await page.getByRole("button", { name: "0.4.0 的操作" }).click();
     await page.getByRole("menuitem", { name: "发布" }).click();
@@ -85,6 +86,9 @@ test.describe("platform area", () => {
       .toBe(true);
     await page.getByRole("button", { name: "0.4.0 的操作" }).click();
     await page.getByRole("menuitem", { name: "设为默认" }).click();
+    const force = page.getByRole("dialog", { name: "强制继续", exact: true });
+    await force.getByLabel("强制操作原因").fill("E2E default switch");
+    await force.getByRole("button", { name: "强制继续", exact: true }).click();
     await expect
       .poll(() => state.writes.some((w) => w.key === "POST /runtimes/0.4.0:set-default"))
       .toBe(true);
@@ -115,7 +119,7 @@ test.describe("platform area", () => {
       )
       .toBe(true);
     await page.getByRole("button", { name: "2.2.0 的操作" }).click();
-    await page.getByRole("menuitem", { name: "发布到 Beta 渠道" }).click();
+    await page.getByRole("menuitem", { name: "发布到 Beta 通道" }).click();
     await expect
       .poll(
         () =>

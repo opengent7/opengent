@@ -1,0 +1,36 @@
+#!/bin/sh
+# OpenGent R8 Pi 包装：禁止个人订阅 / OAuth 登录（含全局参数前置），支持通道 C 应急覆盖（D-131）。
+real=/usr/local/bin/pi
+override="${HOME:-/home/agent}/.opengent/cli/pi/current/opengent-entry"
+[ -x "$override" ] && real="$override"
+personal_login_allowed=0
+case ",${OPENGENT_PERSONAL_LOGIN_DRIVERS:-}," in
+  *,pi,*) personal_login_allowed=1 ;;
+esac
+if [ "$personal_login_allowed" != 1 ]; then
+  saw_auth=0
+  for arg in "$@"; do
+    case "$arg" in
+      -- | -p | --prompt | -e | --eval | --mode)
+        break
+        ;;
+      -*)
+        saw_auth=0
+        continue
+        ;;
+      auth)
+        saw_auth=1
+        continue
+        ;;
+      login)
+        echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
+        echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
+        exit 1
+        ;;
+    esac
+    if [ "$saw_auth" = 1 ]; then
+      saw_auth=0
+    fi
+  done
+fi
+exec "$real" "$@"

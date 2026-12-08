@@ -1,0 +1,3 @@
+#!/bin/sh
+# OpenGent R8 Antigravity 别名包装：统一委托给 /opt/opengent/bin/agy（D-131）。
+exec /opt/opengent/bin/agy "$@"

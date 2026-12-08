@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -616,7 +617,7 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 
 // 仅返回值含明文并写拉取审计；开启 instance_model_gateway 时不读取/解密模型供应商。
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
-	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}}
+	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}, ManagedPolicy: opts.ManagedPolicy}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
 		if err != nil {
@@ -628,6 +629,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		}
 		var routes instanceGatewayRoutes
 		var used []string
+		var allowedGatewayProtocols map[string]bool
 		source := domain.InstanceModelSourceFor(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway)
 		cfg.ModelGatewayOnly = source != domain.ModelSourceProviders
 		cfg.ModelGatewayUnavailable = source == domain.ModelSourceNone
@@ -636,10 +638,28 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 				if routes, err = listInstanceGatewayRoutes(ctx, q, inst); err != nil {
 					return err
 				}
-				cfg.ModelProviders = append(cfg.ModelProviders, routes.entries()...)
 			}
-			routes.applyEnv(cfg.Env)
-			for _, w := range routes.missingBuiltinWarnings(source) {
+			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, routes.availableProtocols())
+			if err != nil {
+				return err
+			}
+			cfg.PersonalLoginDrivers = providerPol.personalLoginDrivers
+			if providerPol.enforced {
+				cfg.DriverPolicyEnforced = true
+				cfg.DriverPolicies = providerPol.driverPolicies
+				allowedGatewayProtocols = providerPol.neededProtocols
+			}
+			if source == domain.ModelSourceGateway {
+				cfg.ModelProviders = append(cfg.ModelProviders, routes.entriesForProtocols(allowedGatewayProtocols)...)
+			}
+			routes.applyEnvForProtocols(cfg.Env, allowedGatewayProtocols)
+			var warnings []map[string]any
+			if providerPol.enforced {
+				warnings = routes.missingDriverWarnings(source, providerPol.warnTargets)
+			} else {
+				warnings = routes.missingBuiltinWarnings(source)
+			}
+			for _, w := range warnings {
 				if err := lifecycle.EmitInstanceWarning(ctx, q, inst, w); err != nil {
 					return err
 				}
@@ -655,22 +675,57 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			}
 			// 平台共享资源池禁止真实 Key 进入实例，覆盖租户策略中的直接注入设置。
 			directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation && !onPool
-			used = make([]string, 0, len(rows))
+			type deliverableRow struct {
+				row      sqlc.ListModelProvidersWithKeysRow
+				delivery string
+				models   []adapter.Model
+			}
+			deliverable := make([]deliverableRow, 0, len(rows))
+			availableTypes := make([]string, 0, len(rows))
 			for _, r := range rows {
 				if !domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) ||
 					!domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) {
+					continue
+				}
+				delivery := domain.ModelProviderDelivery(r.CredentialMode, opts.Substitute, directAllowed)
+				if delivery == domain.DeliverNone {
+					// 不能代换（旧版 Runtime 或平台未配置代换端点）且不允许直接注入：不下发，真实 Key 不进入实例。
 					continue
 				}
 				var models []adapter.Model
 				if err := json.Unmarshal(r.Models, &models); err != nil {
 					return fmt.Errorf("decode models of %s: %w", r.ID, err)
 				}
-				switch domain.ModelProviderDelivery(r.CredentialMode, opts.Substitute, directAllowed) {
-				case domain.DeliverSubstitute:
-					cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: models})
+				deliverable = append(deliverable, deliverableRow{row: r, delivery: delivery, models: models})
+				availableTypes = append(availableTypes, r.Type)
+			}
+			availableProtocols := protocolsFromProviderTypes(availableTypes)
+			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, availableProtocols)
+			if err != nil {
+				return err
+			}
+			cfg.PersonalLoginDrivers = providerPol.personalLoginDrivers
+			var neededTypes map[string]bool
+			if providerPol.enforced {
+				cfg.DriverPolicyEnforced = true
+				cfg.DriverPolicies = providerPol.driverPolicies
+				neededTypes = providerTypesFromProtocols(providerPol.neededProtocols)
+				for _, t := range providerPol.warnTargets {
+					if t.protocol != "" && !slices.Contains(availableProtocols, t.protocol) {
+						if err := lifecycle.EmitInstanceWarning(ctx, q, inst, noModelRouteWarning(t.agentKey, t.protocol, noModelRouteNoRouteGroup)); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			used = make([]string, 0, len(deliverable))
+			for _, d := range deliverable {
+				if neededTypes != nil && !neededTypes[d.row.Type] {
 					continue
-				case domain.DeliverNone:
-					// 不能代换（旧版 Runtime 或平台未配置代换端点）且不允许直接注入：不下发，真实 Key 不进入实例。
+				}
+				r := d.row
+				if d.delivery == domain.DeliverSubstitute {
+					cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: d.models})
 					continue
 				}
 				keyEnc, purpose := r.KeyEnc, secretPurpose(r.TenantID, r.SecretID.String)
@@ -682,7 +737,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 					return fmt.Errorf("decrypt api key of %s: %w", r.ID, err)
 				}
 				cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{
-					ID: r.ID, Type: r.Type, BaseURL: r.BaseUrl, APIKey: string(key), Models: models,
+					ID: r.ID, Type: r.Type, BaseURL: r.BaseUrl, APIKey: string(key), Models: d.models,
 				})
 				used = append(used, r.ID)
 			}
@@ -702,16 +757,19 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		withheld := withholdModelEnv(policy, secrets)
 		cfg.Secrets = secrets
 		if len(routes.RouteGroupIDs) > 0 {
-			protocols := make([]string, 0, len(instanceGatewayProtocols))
-			for _, e := range routes.entries() {
-				protocols = append(protocols, e.Gateway)
-			}
-			if err := s.audit.Record(ctx, q, audit.Entry{
-				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelGatewayRoutes",
-				ResourceType: "instance", ResourceID: inst.ID,
-				Params: map[string]any{"route_group_ids": routes.RouteGroupIDs, "protocols": protocols},
-			}); err != nil {
-				return err
+			entries := routes.entriesForProtocols(allowedGatewayProtocols)
+			if len(entries) > 0 {
+				protocols := make([]string, 0, len(entries))
+				for _, e := range entries {
+					protocols = append(protocols, e.Gateway)
+				}
+				if err := s.audit.Record(ctx, q, audit.Entry{
+					TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelGatewayRoutes",
+					ResourceType: "instance", ResourceID: inst.ID,
+					Params: map[string]any{"route_group_ids": routes.RouteGroupIDs, "protocols": protocols},
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		if len(secretIDs) == 0 && len(skipped) == 0 {

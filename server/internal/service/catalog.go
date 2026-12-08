@@ -30,10 +30,20 @@ type CatalogService struct {
 	onRuntimePublished func(ctx context.Context, rv sqlc.RuntimeVersion)
 	artifactObjects    ArtifactObjects
 	enqueueArtifacts   func(context.Context) error
+	runtimeInspector   func(ctx context.Context, imageRef string) (domain.RuntimeManifest, error)
+	autoVerifier       func(ctx context.Context, runtimeID, actorID string, system bool) (string, error)
 }
 
 func (s *CatalogService) SetRuntimePublishedHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
 	s.onRuntimePublished = fn
+}
+
+func (s *CatalogService) SetRuntimeInspector(fn func(ctx context.Context, imageRef string) (domain.RuntimeManifest, error)) {
+	s.runtimeInspector = fn
+}
+
+func (s *CatalogService) SetRuntimeAutoVerifier(fn func(ctx context.Context, runtimeID, actorID string, system bool) (string, error)) {
+	s.autoVerifier = fn
 }
 
 func NewCatalogService(s Store, rec *audit.Recorder, c clock.Clock) *CatalogService {
@@ -369,7 +379,7 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 		out, err = q.CreateRuntimeVersion(ctx, sqlc.CreateRuntimeVersionParams{
 			ID: ids.New(ids.RuntimeVersion), Version: in.Version, ImageRef: in.Image, T3Version: in.T3Version,
 			RuntimeAgentVersion: in.RuntimeAgentVersion, MinClientVersion: in.MinClientVersion, AgentConstraints: constraints,
-			Features: features,
+			Features: features, InstalledClis: []byte("{}"), ManifestSource: domain.RuntimeManifestSourceManual,
 		})
 		if err != nil {
 			return conflictOr(err, "runtime version already exists")

@@ -64,6 +64,46 @@ type Server struct {
 	Sandbox Sandbox `koanf:"sandbox"`
 	// ModelProviders 是模型供应商的部署配置（第 233 项）。
 	ModelProviders ModelProviders `koanf:"model_providers"`
+	// Runtime 是实例 Runtime 版本启动引导与镜像清单读取配置（D-131）。
+	Runtime RuntimeConfig `koanf:"runtime"`
+}
+
+// RuntimeConfig 是实例 Runtime 版本启动引导与镜像清单读取配置（D-131）。
+type RuntimeConfig struct {
+	// BootstrapImageRef（OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF）为固定 digest 的 Runtime 镜像引用；
+	// 非空时控制面启动会幂等登记该版本。
+	BootstrapImageRef string `koanf:"bootstrap_image_ref"`
+	// BootstrapManifestFile（OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE）可选指向本地 /opt/opengent/runtime.json 副本，
+	// 用于离线部署免访问外部镜像仓库完成启动引导。
+	BootstrapManifestFile string `koanf:"bootstrap_manifest_file"`
+	// InsecureRegistries（OPENGENT_RUNTIME__INSECURE_REGISTRIES）允许以明文 HTTP（含内网地址）读取 OCI Labels 的仓库 host[:port] 列表（如本地 Compose 仓库）。
+	InsecureRegistries []string `koanf:"insecure_registries"`
+	// PrivateRegistries（OPENGENT_RUNTIME__PRIVATE_REGISTRIES）允许访问内网/私网地址（HTTPS）读取 OCI Labels 的私有仓库 host[:port] 列表；未配置时私网地址默认拒绝。
+	PrivateRegistries []string `koanf:"private_registries"`
+}
+
+var runtimeBootstrapImageRefRE = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
+
+func (r RuntimeConfig) validate() error {
+	var errs []error
+	ref := strings.TrimSpace(r.BootstrapImageRef)
+	if ref != "" && !runtimeBootstrapImageRefRE.MatchString(ref) {
+		errs = append(errs, errors.New("runtime.bootstrap_image_ref must be pinned by digest (repo@sha256:<64 hex>)"))
+	}
+	if strings.TrimSpace(r.BootstrapManifestFile) != "" && ref == "" {
+		errs = append(errs, errors.New("runtime.bootstrap_manifest_file requires runtime.bootstrap_image_ref"))
+	}
+	for _, h := range r.InsecureRegistries {
+		if !validHostEntry(h) {
+			errs = append(errs, fmt.Errorf("runtime.insecure_registries: %q must be a host name with an optional port", h))
+		}
+	}
+	for _, h := range r.PrivateRegistries {
+		if !validHostEntry(h) {
+			errs = append(errs, fmt.Errorf("runtime.private_registries: %q must be a host name with an optional port", h))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // ModelProviders 是模型供应商的部署配置。AutoTestInterval（OPENGENT_MODEL_PROVIDERS__AUTO_TEST_INTERVAL，默认 6h，最短 1h）是
@@ -591,7 +631,8 @@ func LoadServer(configFile string) (*Server, error) {
 func load(defaults map[string]any, configFile string, out any) error {
 	return loadPrefixed(defaults, configFile, "OPENGENT_", func(key, value string) (string, any) {
 		if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" ||
-			key == "model_gateway.trusted_proxies" || key == "model_gateway.bundled_sub2api_urls" || key == "agents.npm_tarball_hosts" {
+			key == "model_gateway.trusted_proxies" || key == "model_gateway.bundled_sub2api_urls" || key == "agents.npm_tarball_hosts" ||
+			key == "runtime.insecure_registries" || key == "runtime.private_registries" {
 			return key, splitList(value)
 		}
 		if key == "relay.peers" {
@@ -961,6 +1002,9 @@ func (c *Server) Validate() error {
 		errs = append(errs, errors.New("database.url is required (OPENGENT_DATABASE__URL)"))
 	}
 	if err := c.Registry.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Runtime.validate(); err != nil {
 		errs = append(errs, err)
 	}
 	if c.HTTP.Addr == "" {

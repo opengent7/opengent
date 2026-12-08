@@ -1,0 +1,558 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { InboxIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { DataTable } from "~/components/DataTable";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Checkbox } from "~/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "~/components/ui/field";
+import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
+import { Textarea } from "~/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import {
+  providerRequestKeys,
+  providerRequestsQuery,
+  type ProviderRequestStatusFilter,
+  tenantAgentKeys,
+  tenantProviderKeys,
+  tenantProvidersQuery,
+} from "~/features/agents/api";
+import { configKeys } from "~/features/config/api";
+import { useMemberNames } from "~/features/projects/api";
+import { tenantKeys, tenantProjectsQuery } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
+import { formatRelative } from "~/lib/format";
+import { cn } from "~/lib/utils";
+
+type ProviderEnableRequest = components["schemas"]["ProviderEnableRequest"];
+type ApproveProviderEnableRequest = components["schemas"]["ApproveProviderEnableRequest"];
+
+type ProviderRequestsSectionProps = {
+  tenant: string;
+};
+
+const STATUS_FILTERS: readonly ProviderRequestStatusFilter[] = [
+  "pending",
+  "approved",
+  "rejected",
+  "all",
+];
+
+function providerCode(req: Pick<ProviderEnableRequest, "driver" | "acp_key">): string {
+  return req.acp_key ? `${req.driver}/${req.acp_key}` : req.driver;
+}
+
+export function ProviderRequestsSection({ tenant }: ProviderRequestsSectionProps) {
+  const { t } = useTranslation("agents");
+  const [status, setStatus] = useState<ProviderRequestStatusFilter>("pending");
+
+  return (
+    <Card data-testid="provider-requests-section">
+      <CardHeader>
+        <CardTitle>{t("providerRequests.title")}</CardTitle>
+        <CardDescription>{t("providerRequests.description")}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ProviderRequestsTableContent
+          key={`${tenant}\u0000${status}`}
+          tenant={tenant}
+          status={status}
+          onStatusChange={setStatus}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+type ProviderRequestsTableContentProps = {
+  tenant: string;
+  status: ProviderRequestStatusFilter;
+  onStatusChange: (status: ProviderRequestStatusFilter) => void;
+};
+
+function ProviderRequestsTableContent({
+  tenant,
+  status,
+  onStatusChange,
+}: ProviderRequestsTableContentProps) {
+  const { t } = useTranslation(["agents", "common"]);
+  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const queryStatus = status === "all" ? undefined : status;
+  const query = useQuery(providerRequestsQuery(tenant, queryStatus, { cursor }));
+  const items = query.data?.items ?? [];
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "provider_requests", tenant, status },
+  );
+  const providers = useQuery(tenantProvidersQuery(tenant));
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: items.length > 0,
+  });
+  const members = useMemberNames(
+    tenant,
+    items.map((r) => r.requested_by),
+  );
+  const [approving, setApproving] = useState<ProviderEnableRequest | null>(null);
+  const [rejecting, setRejecting] = useState<ProviderEnableRequest | null>(null);
+
+  const providerLabel = (req: Pick<ProviderEnableRequest, "driver" | "acp_key">) => {
+    const match = (providers.data?.items ?? []).find(
+      (p) => p.driver === req.driver && (p.acp_key ?? "") === (req.acp_key ?? ""),
+    );
+    return match?.display_name ?? providerCode(req);
+  };
+  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+
+  const columns: ColumnDef<ProviderEnableRequest>[] = [
+    {
+      id: "provider",
+      header: t("agents:providerRequests.fields.provider"),
+      cell: ({ row }) => {
+        const req = row.original;
+        const label = providerLabel(req);
+        const code = providerCode(req);
+        return (
+          <div className="flex flex-col gap-1">
+            <span className="font-medium text-foreground">{label}</span>
+            <Badge variant="outline" className="w-fit font-mono text-xs">
+              {code}
+            </Badge>
+          </div>
+        );
+      },
+    },
+    {
+      id: "mode",
+      header: t("agents:providerRequests.fields.mode"),
+      cell: ({ row }) => (
+        <Badge
+          variant="ghost"
+          className={
+            row.original.requested_mode === "personal_login"
+              ? "bg-warning/10 text-warning-foreground"
+              : "bg-info/10 text-info-foreground"
+          }
+        >
+          {t(`agents:providerRequests.modes.${row.original.requested_mode}`)}
+        </Badge>
+      ),
+    },
+    {
+      id: "project",
+      header: t("agents:providerRequests.fields.project"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span>{projectName(row.original.project_id)}</span>
+          <span className="text-xs text-muted-foreground">
+            {members.name(row.original.requested_by)} · {formatRelative(row.original.created_at)}
+          </span>
+        </div>
+      ),
+    },
+    {
+      id: "reason",
+      header: t("agents:providerRequests.fields.reason"),
+      cell: ({ row }) => <span className="line-clamp-2 max-w-72">{row.original.reason}</span>,
+    },
+    {
+      id: "decision",
+      header: t("agents:providerRequests.fields.decision"),
+      cell: ({ row }) => {
+        const req = row.original;
+        const badgeClass =
+          req.status === "approved"
+            ? "bg-success/10 text-success-foreground"
+            : req.status === "rejected"
+              ? "bg-error/10 text-error-foreground"
+              : "bg-warning/10 text-warning-foreground";
+        return (
+          <div className="flex flex-col gap-1">
+            <Badge variant="ghost" className={cn("w-fit", badgeClass)}>
+              {t(`agents:providerRequests.statuses.${req.status}`)}
+            </Badge>
+            {req.decision_reason ? (
+              <span className="text-xs text-muted-foreground">{req.decision_reason}</span>
+            ) : null}
+            {req.applied_egress_rule_ids.length > 0 ? (
+              <span className="text-xs text-muted-foreground">
+                {t("agents:providerRequests.appliedEgressCount", {
+                  count: req.applied_egress_rule_ids.length,
+                })}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-36 text-right" },
+      cell: ({ row }) =>
+        row.original.status === "pending" ? (
+          <div className="flex justify-end gap-1">
+            <Button size="sm" variant="outline" onClick={() => setRejecting(row.original)}>
+              {t("agents:providerRequests.reject")}
+            </Button>
+            <Button size="sm" onClick={() => setApproving(row.original)}>
+              {t("agents:providerRequests.approve")}
+            </Button>
+          </div>
+        ) : null,
+    },
+  ];
+
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={query.data?.items}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(r) => r.id}
+        pagination={pagination}
+        toolbar={
+          <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-label={t("agents:providerRequests.fields.status")}
+            value={[status]}
+            onValueChange={(v) => {
+              if (v[0]) onStatusChange(v[0] as ProviderRequestStatusFilter);
+            }}
+          >
+            {STATUS_FILTERS.map((s) => (
+              <ToggleGroupItem key={s} value={s}>
+                {t(`agents:providerRequests.statuses.${s}`)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        }
+        empty={{ icon: InboxIcon, title: t(`agents:providerRequests.empty.${status}`) }}
+      />
+
+      {approving ? (
+        <ApproveProviderRequestDialog
+          tenant={tenant}
+          req={approving}
+          providerName={providerLabel(approving)}
+          projectName={projectName(approving.project_id)}
+          onClose={() => setApproving(null)}
+        />
+      ) : null}
+
+      {rejecting ? (
+        <RejectProviderRequestDialog
+          tenant={tenant}
+          req={rejecting}
+          providerName={providerLabel(rejecting)}
+          onClose={() => setRejecting(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+type ApproveDialogProps = {
+  tenant: string;
+  req: ProviderEnableRequest;
+  providerName: string;
+  projectName: string;
+  onClose: () => void;
+};
+
+function ApproveProviderRequestDialog({
+  tenant,
+  req,
+  providerName,
+  projectName,
+  onClose,
+}: ApproveDialogProps) {
+  const { t } = useTranslation(["agents", "common"]);
+  const isPersonalLogin = req.requested_mode === "personal_login";
+  const presetDomains = req.egress_preset_domains ?? [];
+  const [applyEgressPreset, setApplyEgressPreset] = useState(true);
+  const [egressToTenant, setEgressToTenant] = useState(true);
+  const [decisionReason, setDecisionReason] = useState("");
+  const [error, setError] = useState<unknown>(null);
+
+  const approve = useApiMutation({
+    mutationFn: () => {
+      const body: ApproveProviderEnableRequest = {};
+      if (isPersonalLogin) {
+        body.apply_egress_preset = applyEgressPreset;
+        if (applyEgressPreset) {
+          body.egress_to_tenant = egressToTenant;
+        }
+      }
+      if (decisionReason.trim()) {
+        body.decision_reason = decisionReason.trim();
+      }
+      return api.providers.approveRequest({
+        path: { provider_request: req.id },
+        body,
+      });
+    },
+    invalidate: [
+      providerRequestKeys.all(tenant),
+      tenantProviderKeys.all(tenant),
+      tenantAgentKeys.all(tenant),
+      tenantKeys.detail(tenant),
+      configKeys.egress(tenant),
+    ],
+    success: t("agents:providerRequests.approved"),
+    onSuccess: onClose,
+  });
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !approve.isPending && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{t("agents:providerRequests.approveDialog.title")}</DialogTitle>
+          <DialogDescription>
+            {t("agents:providerRequests.approveDialog.description", {
+              provider: providerName,
+              mode: t(`agents:providerRequests.modes.${req.requested_mode}`),
+            })}
+          </DialogDescription>
+        </DialogHeader>
+        <FieldGroup>
+          {error ? <ErrorAlert error={error} /> : null}
+
+          <dl className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 rounded-md border bg-muted/30 p-3 text-xs">
+            <dt className="text-muted-foreground">
+              {t("agents:providerRequests.approveDialog.driver")}
+            </dt>
+            <dd className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-foreground">{providerName}</span>
+              <Badge variant="outline" className="font-mono">
+                {req.driver}
+              </Badge>
+            </dd>
+            {req.acp_key ? (
+              <>
+                <dt className="text-muted-foreground">
+                  {t("agents:providerRequests.approveDialog.acpKey")}
+                </dt>
+                <dd className="font-mono">{req.acp_key}</dd>
+              </>
+            ) : null}
+            <dt className="text-muted-foreground">
+              {t("agents:providerRequests.approveDialog.mode")}
+            </dt>
+            <dd>
+              <Badge variant="outline">
+                {t(`agents:providerRequests.modes.${req.requested_mode}`)}
+              </Badge>
+            </dd>
+          </dl>
+
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("agents:providerRequests.approveDialog.applicantReason")}
+            </span>
+            <p className="rounded-md bg-muted p-2.5 text-xs">{req.reason}</p>
+          </div>
+
+          {isPersonalLogin ? (
+            <div className="flex flex-col gap-3 rounded-lg border p-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-foreground">
+                  {t("agents:providerRequests.approveDialog.egressPresetTitle")}
+                </span>
+                {presetDomains.length > 0 ? (
+                  <ul
+                    data-testid="approve-egress-preset-domains"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {presetDomains.map((domain) => (
+                      <li key={domain}>
+                        <Badge variant="outline" className="font-mono">
+                          {domain}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {t("agents:providerRequests.approveDialog.egressPresetEmpty")}
+                  </p>
+                )}
+              </div>
+
+              <Field orientation="horizontal">
+                <Checkbox
+                  id="approve-apply-egress-preset"
+                  checked={applyEgressPreset}
+                  disabled={approve.isPending}
+                  onCheckedChange={(checked) => setApplyEgressPreset(checked === true)}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="approve-apply-egress-preset">
+                    {t("agents:providerRequests.approveDialog.applyEgressPreset")}
+                  </FieldLabel>
+                  <FieldDescription>
+                    {t("agents:providerRequests.approveDialog.applyEgressPresetHelp")}
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+
+              <Field orientation="horizontal">
+                <Switch
+                  id="approve-egress-to-tenant"
+                  checked={egressToTenant}
+                  disabled={!applyEgressPreset || approve.isPending}
+                  onCheckedChange={setEgressToTenant}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="approve-egress-to-tenant">
+                    {t("agents:providerRequests.approveDialog.egressToTenant")}
+                  </FieldLabel>
+                  <FieldDescription>
+                    {egressToTenant
+                      ? t("agents:providerRequests.approveDialog.egressToTenantHelpOn")
+                      : t("agents:providerRequests.approveDialog.egressToTenantHelpOff", {
+                          project: projectName,
+                        })}
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            </div>
+          ) : null}
+
+          <Field>
+            <FieldLabel htmlFor="approve-decision-reason">
+              {t("agents:providerRequests.approveDialog.decisionReason")}
+            </FieldLabel>
+            <Textarea
+              id="approve-decision-reason"
+              rows={2}
+              maxLength={1000}
+              placeholder={t("agents:providerRequests.approveDialog.decisionReasonPlaceholder")}
+              value={decisionReason}
+              disabled={approve.isPending}
+              onChange={(e) => setDecisionReason(e.target.value)}
+            />
+          </Field>
+        </FieldGroup>
+        <DialogFooter>
+          <Button variant="outline" disabled={approve.isPending} onClick={onClose}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            disabled={approve.isPending}
+            onClick={() => {
+              setError(null);
+              approve.mutate(undefined, { onError: setError });
+            }}
+          >
+            {approve.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("agents:providerRequests.approve")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+type RejectDialogProps = {
+  tenant: string;
+  req: ProviderEnableRequest;
+  providerName: string;
+  onClose: () => void;
+};
+
+function RejectProviderRequestDialog({ tenant, req, providerName, onClose }: RejectDialogProps) {
+  const { t } = useTranslation(["agents", "common"]);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<unknown>(null);
+
+  const reject = useApiMutation({
+    mutationFn: () =>
+      api.providers.rejectRequest({
+        path: { provider_request: req.id },
+        body: { reason: reason.trim() },
+      }),
+    invalidate: [providerRequestKeys.all(tenant)],
+    success: t("agents:providerRequests.rejected"),
+    onSuccess: onClose,
+  });
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !reject.isPending && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("agents:providerRequests.rejectDialog.title")}</DialogTitle>
+          <DialogDescription>
+            {t("agents:providerRequests.rejectDialog.description", {
+              provider: providerName,
+              mode: t(`agents:providerRequests.modes.${req.requested_mode}`),
+            })}
+          </DialogDescription>
+        </DialogHeader>
+        <FieldGroup>
+          {error ? <ErrorAlert error={error} /> : null}
+          <p className="rounded-md bg-muted p-2.5 text-xs">{req.reason}</p>
+          <Field>
+            <FieldLabel htmlFor="reject-provider-request-reason">
+              {t("agents:providerRequests.rejectDialog.reasonLabel")}
+            </FieldLabel>
+            <Textarea
+              id="reject-provider-request-reason"
+              rows={3}
+              maxLength={1000}
+              placeholder={t("agents:providerRequests.rejectDialog.reasonPlaceholder")}
+              value={reason}
+              disabled={reject.isPending}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+        </FieldGroup>
+        <DialogFooter>
+          <Button variant="outline" disabled={reject.isPending} onClick={onClose}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={reason.trim() === "" || reject.isPending}
+            onClick={() => {
+              setError(null);
+              reject.mutate(undefined, { onError: setError });
+            }}
+          >
+            {reject.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("agents:providerRequests.reject")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

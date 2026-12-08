@@ -187,9 +187,14 @@
   },
   "agents": {
     "executable": "Executable {executable}",
-    "enabledByDefault": "Enabled by default for new tenants",
     "updated": "Updated",
     "created": "Added",
+    "preinstalledBadge": "Preinstalled",
+    "preinstalledFromDefault": "Preinstalled in default Runtime ({runtime}): {version}",
+    "preinstalledUnknownFromDefault": "Delivered by default Runtime ({runtime}); image has no CLI manifest",
+    "preinstalledNoDefault": "Preinstalled and upgraded with the Runtime image (set a default Runtime version first)",
+    "legacyVersionsToggle": "Advanced: legacy package override versions (package mode only)",
+    "legacyVersionsHelp": "In default mode, instances use the CLI preinstalled in the Runtime image; manual built-in version rows are not needed.",
     "addVersion": "Add version",
     "addVersionTitle": "Add a version of {name}",
     "addVersionDescription": "New versions start unverified and can be published to a channel once verified",
@@ -321,13 +326,56 @@
           "help": "The image includes a pinned code-server, so instance owners can open an IDE in the browser through port previews (requires a preview domain on the platform)."
         },
         "agent_packages": {
-          "label": "Agent packages",
-          "help": "The Claude Code and Codex wrapper scripts in the image support packages mounted per version; used when the platform's Agent CLI source is \"packages\"."
+          "label": "Agent packages (deprecated)",
+          "help": "Deprecated: legacy mounted packages for Claude Code and Codex. Superseded by preinstalled Runtime CLIs and CLI overrides."
+        },
+        "managed_policy": {
+          "label": "Managed policy",
+          "help": "The image exposes a read-only /etc/t3code/policy.json entry written by og-init before T3 starts to enforce driver allowlists and wrapper paths natively."
         }
       }
     },
     "agentConstraints": "Compatible agents",
-    "anyAgent": "Any version"
+    "anyAgent": "Any version",
+    "installedClis": "Preinstalled CLIs",
+    "noInstalledClis": "—",
+    "registerFromImage": "Register from image",
+    "autoRegisterHint": "Enter a digest-pinned Runtime image reference. The control plane automatically reads version, T3 version, features, and preinstalled CLIs from its OCI labels.",
+    "autoRegistered": "Runtime {version} registered",
+    "autoRegisteredAndVerifying": "Runtime {version} registered and verification started",
+    "alreadyRegistered": "Runtime {version} is already registered for this digest",
+    "sources": {
+      "manual": "Manual",
+      "image_labels": "Image labels",
+      "manifest": "Manifest",
+      "bootstrap": "Bootstrap"
+    },
+    "offlineOptionsToggle": "Offline manifest & optional overrides",
+    "versionOverride": "Version override (optional)",
+    "versionOverrideHelp": "Leave empty to use io.opengent.runtime.version from the image manifest.",
+    "manifestJson": "Offline runtime.json manifest (optional)",
+    "manifestJsonHelp": "When the control plane cannot reach the registry, paste the image's /opt/opengent/runtime.json (schema=1).",
+    "manifestJsonInvalid": "Enter a valid runtime.json object with schema: 1, version, t3_version, and a features array",
+    "skipAutoVerify": "Skip automatic verification for this registration",
+    "skipAutoVerifyHelp": "By default follows the platform's auto-registration policy; check to register without starting verification.",
+    "switchToManual": "Legacy image without OCI labels? Register manually",
+    "switchToAuto": "Back to auto-register from image digest (recommended)",
+    "manualFallbackHint": "For legacy images without io.opengent.runtime.* labels only. Use auto-registration for newly built images to avoid manual drift.",
+    "registrationSettings": {
+      "title": "Auto-registration & promotion",
+      "description": "Controls automatic verification and default-version promotion when new Runtime versions are registered from image metadata.",
+      "autoVerify": "Auto-verify on register",
+      "autoVerifyHelp": "Automatically starts a verification run when a new Runtime is registered or bootstrapped and verification settings are configured (on by default).",
+      "autoPromote": "Promotion after verification passes",
+      "promoteModes": {
+        "manual": "Manual confirmation (default)",
+        "on_verified": "Auto-publish & make default when verified"
+      },
+      "promoteHelp": {
+        "manual": "Verified runtimes stay in testing until a super admin publishes them, makes them default, or starts a canary rollout.",
+        "on_verified": "Automatically publishes and promotes verified runtimes to the platform default (suited to single-tenant or small self-hosted deployments; blocked or deprecated versions are never promoted)."
+      }
+    }
   },
   "audit": {
     "title": "Cross-tenant audit",
@@ -646,6 +694,11 @@
   "agentPackages": {
     "title": "Agent CLI source",
     "description": "Where built-in agents (Claude Code, Codex) get their command line inside instances. Changes apply when an instance next starts, wakes or restarts.",
+    "deprecatedBadge": "Deprecated",
+    "collapsedTitle": "Advanced: Agent CLI package overrides (deprecated)",
+    "collapsedDescription": "Superseded by preinstalled Runtime CLIs and universal CLI overrides across all targets. Expand only for existing Docker / SSH deployments using legacy object-storage package mounts.",
+    "expand": "Expand advanced settings",
+    "collapse": "Collapse",
     "cliSource": "Source",
     "advancedToggle": "Advanced artifact policies (only applies in package mode or with tenant override)",
     "sources": {
@@ -701,5 +754,19 @@
         "help": "A job every 6 hours deletes package objects no longer referenced by any version (after a re-fetch or re-upload). Objects being uploaded or fetched, written in the last 24 hours, or unreferenced for less than 24 hours are kept. Each run is audited. Off by default."
       }
     }
+  },
+  "providerPolicy": {
+    "title": "Personal subscription login master gate (D-129)",
+    "description": "Controls whether tenants may opt in to Agent CLI personal subscription login across the platform and which drivers are eligible. Turning off the master switch enforces a floor override: all tenants are immediately treated as disabled even if historically enabled.",
+    "warningTitle": "D-129 compliance & floor override",
+    "warningDescription": "Personal subscription login is off by default (R8 baseline). Even after enabling this master gate and selecting allowed drivers, each tenant must explicitly opt in under AI Providers & Model Policy and assume responsibility for the respective Agent CLI personal subscription Terms of Service and data compliance. Turning this gate off immediately overrides all tenants to disabled.",
+    "masterSwitch": "Allow tenants to enable personal subscription login",
+    "masterSwitchHelp": "Platform-wide D-129 master switch; when off, all tenants are overridden to disabled.",
+    "driversLabel": "Allowed personal login drivers",
+    "driversDescription": "Only drivers supporting personal subscription login are listed (ACP drivers are excluded). Tenants may only allow a subset of this list.",
+    "driversEmpty": "No drivers supporting personal subscription login are available.",
+    "egressDomains": "Preset egress domains (HTTPS 443): {domains}",
+    "noEgressDomains": "No preset egress domains",
+    "saved": "Platform personal login policy saved"
   }
 }

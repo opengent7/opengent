@@ -186,6 +186,11 @@ var highRiskOps = map[string]bool{
 	"updateSandboxInstanceSettings":            true,
 	"updateSandboxDriverSettings":              true,
 	"updateAgentPackageSettings":               true,
+	"updateRuntimeRegistrationSettings":        true,
+	"createRuntimeCliOverride":                 true,
+	"blockRuntimeCliOverride":                  true,
+	"deleteRuntimeCliOverride":                 true,
+	"updatePlatformProviderPolicy":             true,
 	"updateImageBuildSettings":                 true,
 	"updateRelaySettings":                      true,
 	"updateDesktopReleasePolicy":               true,
@@ -239,6 +244,9 @@ var highRiskOps = map[string]bool{
 	"revokeMyModelKey":                         true,
 	"rotateMyModelKey":                         true,
 	"updateTenantAgent":                        true,
+	"updateTenantProvider":                     true,
+	"approveProviderRequest":                   true,
+	"rejectProviderRequest":                    true,
 	"updateTenantAgentPackagePolicy":           true,
 	"setMemberQuotaDefaults":                   true,
 	"setProjectQuota":                          true,
@@ -375,6 +383,15 @@ func classifyOp(opID, tag string, bind tenantBinding) []opPlacement {
 		}
 		return out
 
+	case "providers":
+		if bind == tenantBindHeader {
+			return []opPlacement{{plane: planeTenant, domain: "agents"}}
+		}
+		return []opPlacement{
+			{plane: planePlatform, domain: "agents"},
+			{plane: planeTenant, domain: "agents"},
+		}
+
 	case "audit-logs":
 		if bind == tenantBindHeader {
 			return []opPlacement{{plane: planeTenant, domain: "audit"}}
@@ -405,6 +422,11 @@ func classifyOp(opID, tag string, bind tenantBinding) []opPlacement {
 			return []opPlacement{{plane: planePlatform, domain: "image-builds"}}
 		case "getRelaySettings", "updateRelaySettings", "listRelayCertRenewals", "approveRelayCertRenewal", "rejectRelayCertRenewal":
 			return []opPlacement{{plane: planePlatform, domain: "relay"}}
+		case "getRuntimeRegistrationSettings", "updateRuntimeRegistrationSettings",
+			"listRuntimeCliOverrides", "createRuntimeCliOverride", "blockRuntimeCliOverride", "deleteRuntimeCliOverride":
+			return []opPlacement{{plane: planePlatform, domain: "runtimes"}}
+		case "getPlatformProviderPolicy", "updatePlatformProviderPolicy":
+			return []opPlacement{{plane: planePlatform, domain: "agents"}}
 		default:
 			return []opPlacement{{plane: planePlatform, domain: "settings"}}
 		}

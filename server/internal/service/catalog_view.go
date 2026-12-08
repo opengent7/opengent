@@ -101,6 +101,8 @@ type RuntimeVersionView struct {
 	IsDefault           bool
 	BlockedReason       string
 	Features            []string
+	InstalledCLIs       map[string]string
+	ManifestSource      string
 	CreatedAt           time.Time
 	LatestVerification  *RuntimeVerificationSummary
 }
@@ -116,10 +118,21 @@ func newRuntimeVersionView(rv sqlc.RuntimeVersion, latest *sqlc.RuntimeVerificat
 	if err := json.Unmarshal(rv.AgentConstraints, &constraints); err != nil {
 		return RuntimeVersionView{}, fmt.Errorf("decode agent constraints of %s: %w", rv.ID, err)
 	}
+	installedCLIs := map[string]string{}
+	if len(rv.InstalledClis) > 0 {
+		if err := json.Unmarshal(rv.InstalledClis, &installedCLIs); err != nil {
+			return RuntimeVersionView{}, fmt.Errorf("decode installed clis of %s: %w", rv.ID, err)
+		}
+	}
+	manifestSource := rv.ManifestSource
+	if manifestSource == "" {
+		manifestSource = domain.RuntimeManifestSourceManual
+	}
 	out := RuntimeVersionView{
 		ID: rv.ID, Version: rv.Version, ImageRef: rv.ImageRef, T3Version: rv.T3Version,
 		RuntimeAgentVersion: rv.RuntimeAgentVersion, MinClientVersion: rv.MinClientVersion, AgentConstraints: constraints,
 		Status: rv.Status, IsDefault: rv.IsDefault, BlockedReason: rv.BlockedReason, Features: rv.Features,
+		InstalledCLIs: installedCLIs, ManifestSource: manifestSource,
 		CreatedAt: rv.CreatedAt.Time.UTC(),
 	}
 	if latest != nil {

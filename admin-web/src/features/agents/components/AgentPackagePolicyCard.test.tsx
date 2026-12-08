@@ -5,7 +5,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import { AgentPackagePolicyFields } from "~/features/agents/components/AgentPackagePolicyCard";
+import {
+  AgentPackagePolicyCard,
+  AgentPackagePolicyFields,
+} from "~/features/agents/components/AgentPackagePolicyCard";
 import { i18n } from "~/i18n";
 
 type Policy = components["schemas"]["TenantAgentPackagePolicy"];
@@ -87,4 +90,25 @@ it("warns when packages are in use but object storage is missing", async () => {
   expect(
     await screen.findByText(i18n.t("agents:policy.cliSource.help"), { exact: false }),
   ).toBeInTheDocument();
+});
+
+it("collapses AgentPackagePolicyCard by default in image mode and expands on demand", async () => {
+  vi.spyOn(api.agents, "getTenantPackagePolicy").mockResolvedValue(DEFAULT_POLICY);
+  const user = userEvent.setup();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <AgentPackagePolicyCard tenant="acme" />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText(i18n.t("agents:policy.deprecatedBadge"))).toBeVisible();
+  const expand = await screen.findByRole("button", { name: i18n.t("agents:policy.expand") });
+  expect(screen.queryByRole("switch")).toBeNull();
+  await user.click(expand);
+  expect(
+    screen.getByRole("switch", { name: i18n.t("agents:policy.memberChoice.label") }),
+  ).toBeVisible();
 });

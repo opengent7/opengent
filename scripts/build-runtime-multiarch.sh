@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 用 buildx 构建多架构 Runtime 镜像（make runtime-image-multiarch 调用；双架构二进制由 make 交叉编译到 runtime/.build/linux-<arch>/）。
 #
-#   scripts/build-runtime-multiarch.sh --image REPO:TAG [--platforms linux/amd64,linux/arm64] [--builder NAME] [--push] [--dry-run]
+#   scripts/build-runtime-multiarch.sh --image REPO:TAG [--runtime-version VER] [--platforms linux/amd64,linux/arm64] [--builder NAME] [--push] [--dry-run]
 #
 # 默认只构建验证；--push 推送多架构 index 并输出 REPO@sha256:<digest>；--dry-run 仅校验并打印命令。
 # 额外构建参数取自 RUNTIME_BUILD_ARGS。
@@ -10,10 +10,11 @@ cd "$(dirname "$0")/.."
 # shellcheck source=scripts/t3-version.sh
 . scripts/t3-version.sh
 
-IMAGE="" PLATFORMS="linux/amd64,linux/arm64" BUILDER="${BUILDX_BUILDER:-}" PUSH=0 DRY_RUN=0
+IMAGE="" RUNTIME_VERSION="${RUNTIME_VERSION:-}" PLATFORMS="linux/amd64,linux/arm64" BUILDER="${BUILDX_BUILDER:-}" PUSH=0 DRY_RUN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) IMAGE=$2; shift 2 ;;
+    --runtime-version) RUNTIME_VERSION=$2; shift 2 ;;
     --platforms) PLATFORMS=$2; shift 2 ;;
     --builder) BUILDER=$2; shift 2 ;;
     --push) PUSH=1; shift ;;
@@ -43,11 +44,11 @@ trap 'rm -rf "$work"' EXIT
 context_dir="$work/context"
 
 # 在共享锁内原子完成校验并复制到私有 $work/context，隔绝构建期间的并发归档交换。
-python3 - "$rev" "$expected_version" "$base_version" "$PLATFORMS" "$context_dir" <<'PY'
+python3 - "$rev" "$expected_version" "$base_version" "$PLATFORMS" "$context_dir" "$work/t3-version" <<'PY'
 import fcntl, glob, os, re, shutil, sys
 
-rev, expected_version, base_version, platforms_csv, context_dir = (
-    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+rev, expected_version, base_version, platforms_csv, context_dir, t3_ver_out = (
+    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
 )
 if not re.fullmatch(r"[0-9a-f]{10}", rev):
     sys.stderr.write(f"invalid t3code short revision {rev!r}: expected 10 lowercase hex chars\n")
@@ -186,6 +187,9 @@ with open("runtime/.build/.t3-archive.lock", "a") as lock_file:
     if (dir_stat_after.st_dev, dir_stat_after.st_ino) != (dir_stat_before.st_dev, dir_stat_before.st_ino) or after_rev != recorded_rev:
         sys.stderr.write("runtime/.build/t3-archive changed concurrently while staging the build context; retry after T3 archive update finishes\n")
         sys.exit(1)
+
+    with open(t3_ver_out, "w", encoding="utf-8") as fh:
+        fh.write(next(iter(selected_versions)))
 PY
 
 shopt -s nullglob
@@ -207,9 +211,31 @@ EOF
   exit 1
 fi
 
+t3_manifest_version=$(cat "$work/t3-version")
+if [ -z "$RUNTIME_VERSION" ]; then
+  RUNTIME_VERSION=${VERSION:-}
+fi
+if [ -z "$RUNTIME_VERSION" ]; then
+  RUNTIME_VERSION=$(git describe --tags --always --dirty 2>/dev/null || true)
+fi
+if [ -z "$RUNTIME_VERSION" ]; then
+  RUNTIME_VERSION=$t3_manifest_version
+fi
+if [ "$RUNTIME_VERSION" = "latest" ] || [ "$RUNTIME_VERSION" = "LATEST" ] || ! printf '%s' "$RUNTIME_VERSION" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$'; then
+  echo "invalid runtime version: $RUNTIME_VERSION (pass --runtime-version with a valid version, not latest)" >&2
+  exit 2
+fi
+if [ "$PUSH" = 1 ] && [[ "$RUNTIME_VERSION" == *-dirty ]]; then
+  echo "refusing to push a dirty runtime version ($RUNTIME_VERSION); commit changes or pass --runtime-version" >&2
+  exit 2
+fi
+
 # 阿里云镜像仓库不接受 OCI attestation manifest，关闭 provenance/SBOM。
 cmd=(docker buildx build ${builder_args[@]+"${builder_args[@]}"} --platform "$PLATFORMS" --provenance=false --sbom=false
-  --metadata-file "$work/metadata.json" -f "$context_dir/Dockerfile" -t "$IMAGE")
+  --metadata-file "$work/metadata.json" -f "$context_dir/Dockerfile" -t "$IMAGE"
+  --build-arg "T3_VERSION=$t3_manifest_version"
+  --build-arg "RUNTIME_VERSION=$RUNTIME_VERSION"
+  --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy")
 # shellcheck disable=SC2206 # RUNTIME_BUILD_ARGS 是多个参数
 [ -z "${RUNTIME_BUILD_ARGS:-}" ] || cmd+=(${RUNTIME_BUILD_ARGS})
 if [ "$PUSH" = 1 ]; then cmd+=(--push); else cmd+=(--output type=cacheonly); fi

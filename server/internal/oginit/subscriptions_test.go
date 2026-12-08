@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/opengent7/opengent/server/internal/domain"
 )
 
 func TestScrubSubscriptions(t *testing.T) {
@@ -56,6 +58,32 @@ func TestScrubSubscriptions(t *testing.T) {
 			name:     "unreadable JSON is kept",
 			files:    map[string]string{".codex/auth.json": `not json`},
 			wantKept: []string{".codex/auth.json"},
+		},
+		{
+			name: "opencode, pi, and antigravity oauth credentials scrubbed while api keys kept",
+			files: map[string]string{
+				".local/share/opencode/auth.json":                            `{"anthropic":{"type":"oauth","refresh":"rt_1"}}`, //nolint:gosec // 测试用假凭据
+				".pi/agent/auth.json":                                        `{"openai":{"type":"api_key","key":"sk-test"}}`,   //nolint:gosec // 测试用假凭据
+				".gemini/oauth_creds.json":                                   `{"access_token":"x"}`,                            //nolint:gosec // 测试用假凭据
+				".gemini/antigravity-acp/oauth_creds.json":                   `{"access_token":"x"}`,                            //nolint:gosec // 测试用假凭据
+				".t3/userdata/providers/antigravity/abc123/oauth_creds.json": `{"access_token":"x"}`,                            //nolint:gosec // 测试用假凭据
+				".t3/userdata/providers/antigravity/abc123/settings.json":    `{"auth":{"type":"gemini-api-key"}}`,
+			},
+			wantRemoved: []string{
+				".local/share/opencode/auth.json",
+				".gemini/oauth_creds.json",
+				".gemini/antigravity-acp/oauth_creds.json",
+				".t3/userdata/providers/antigravity/abc123/oauth_creds.json",
+			},
+			wantKept: []string{
+				".pi/agent/auth.json",
+				".t3/userdata/providers/antigravity/abc123/settings.json",
+			},
+		},
+		{
+			name:        "pi oauth credentials scrubbed",
+			files:       map[string]string{".pi/agent/auth.json": `{"anthropic":{"type":"oauth","access":"at","refresh":"rt"}}`}, //nolint:gosec // 测试用假凭据
+			wantRemoved: []string{".pi/agent/auth.json"},
 		},
 	}
 	for _, tt := range tests {
@@ -155,6 +183,78 @@ func TestScrubCodexManagedState(t *testing.T) {
 	for range 2 {
 		if again, err := ScrubSubscriptions(home); err != nil || len(again) != 0 {
 			t.Fatalf("repeated scrub: %v %v", again, err)
+		}
+	}
+}
+
+func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
+	home := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".claude/.credentials.json", `{"token":"a"}`)
+	write(".codex/auth.json", `{"auth_mode":"chatgpt","tokens":{"access_token":"b"}}`)
+	write(".qwen/oauth_creds.json", `{"access_token":"q"}`)
+	write(".local/share/opencode/auth.json", `{"anthropic":{"type":"oauth","refresh":"r"}}`)
+	write(".pi/agent/auth.json", `{"anthropic":{"type":"oauth","refreshToken":"r"}}`)
+	write(".gemini/oauth_creds.json", `{"access_token":"g"}`)
+	write(".t3/userdata/providers/antigravity/default/oauth_creds.json", `{"access_token":"g2"}`)
+	write(".config/cursor/auth.json", `{"token":"c"}`)
+	cursorCred := t3CursorCredentialFile("cursor")
+	write(cursorCred, "cursor-secret")
+	write(".kiro/auth.json", `{"token":"k"}`)
+	write(".local/share/kiro-cli/data.sqlite3", "sqlite-kiro")
+
+	// Allowing antigravity (and attempting to pass acpRegistry) must preserve ONLY antigravity creds and scrub everything else (including qwen, cursor, kiro!).
+	removed, err := ScrubSubscriptionsWithAllowlist(home, []string{domain.ProviderDriverAntigravity, domain.ProviderDriverACPRegistry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRemoved := []string{
+		".claude/.credentials.json",
+		".codex/auth.json",
+		".qwen/oauth_creds.json",
+		".local/share/opencode/auth.json",
+		".pi/agent/auth.json",
+		".config/cursor/auth.json",
+		".kiro/auth.json",
+		".local/share/kiro-cli/data.sqlite3",
+		cursorCred,
+	}
+	if !reflect.DeepEqual(removed, wantRemoved) {
+		t.Fatalf("removed = %v, want %v", removed, wantRemoved)
+	}
+	for _, kept := range []string{".gemini/oauth_creds.json", ".t3/userdata/providers/antigravity/default/oauth_creds.json"} {
+		if _, err := os.Stat(filepath.Join(home, kept)); err != nil {
+			t.Fatalf("allowed antigravity credential %s was unexpectedly scrubbed: %v", kept, err)
+		}
+	}
+
+	// Verify allowing cursor preserves cursor creds while scrubbing kiro creds (H3).
+	write(".config/cursor/auth.json", `{"token":"c"}`)
+	write(cursorCred, "cursor-secret")
+	write(".kiro/auth.json", `{"token":"k"}`)
+	removed2, err := ScrubSubscriptionsWithAllowlist(home, []string{domain.ProviderDriverCursor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRemoved2 := []string{
+		".gemini/oauth_creds.json",
+		".kiro/auth.json",
+		".t3/userdata/providers/antigravity/default/oauth_creds.json",
+	}
+	if !reflect.DeepEqual(removed2, wantRemoved2) {
+		t.Fatalf("removed2 = %v, want %v", removed2, wantRemoved2)
+	}
+	for _, kept := range []string{".config/cursor/auth.json", cursorCred} {
+		if _, err := os.Stat(filepath.Join(home, kept)); err != nil {
+			t.Fatalf("allowed cursor credential %s was unexpectedly scrubbed: %v", kept, err)
 		}
 	}
 }

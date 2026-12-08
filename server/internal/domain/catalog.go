@@ -107,8 +107,14 @@ const RuntimeFeatureMCPAssertion = "mcp_assertion"
 
 const RuntimeFeatureIDECodeServer = "ide:code-server"
 
+const RuntimeFeatureManagedPolicy = "managed_policy"
+
 func RuntimeSupportsIDE(features []string) bool {
 	return slices.Contains(features, RuntimeFeatureIDECodeServer)
+}
+
+func RuntimeSupportsManagedPolicy(features []string) bool {
+	return slices.Contains(features, RuntimeFeatureManagedPolicy)
 }
 
 var ErrUnknownRuntimeFeature = errors.New("unknown runtime feature")
@@ -116,7 +122,8 @@ var ErrUnknownRuntimeFeature = errors.New("unknown runtime feature")
 func NormalizeRuntimeFeatures(in []string) ([]string, error) {
 	out := make([]string, 0, len(in))
 	for _, f := range in {
-		if f != RuntimeFeatureTrustedIssuer && f != RuntimeFeatureMCPAssertion && f != RuntimeFeatureIDECodeServer && f != RuntimeFeatureAgentPackages &&
+		if f != RuntimeFeatureTrustedIssuer && f != RuntimeFeatureMCPAssertion && f != RuntimeFeatureIDECodeServer &&
+			f != RuntimeFeatureAgentPackages && f != RuntimeFeatureManagedPolicy &&
 			!slices.Contains(ACPRuntimeFeatures, f) {
 			return nil, fmt.Errorf("%w %q", ErrUnknownRuntimeFeature, f)
 		}

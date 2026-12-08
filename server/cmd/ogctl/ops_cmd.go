@@ -58,6 +58,11 @@ func runPlaneCommandIO(c *client, env config.OGCTLEntrypoint, plane opsPlane, ar
 		return runDescribe(cat, plane, args[1:], stdout)
 	case "call":
 		return runCall(c, env, cat, plane, args[1:], stdin, stdout)
+	case "runtime":
+		if plane != planePlatform {
+			return errors.New("`runtime` is a platform command; use `ogctl platform runtime register --from-image ...`")
+		}
+		return runPlatformRuntime(c, env, cat, args[1:], stdin, stdout)
 	case "wait":
 		if plane != planeTenant {
 			return errors.New("`wait` polls tenant-scoped async operations (`op_...`); use `ogctl tenant wait <op_id>`")
@@ -86,7 +91,11 @@ Platform super-admin operations (strictly uses OPENGENT_PLATFORM_TOKEN, never OP
             Inspect exact OpenAPI parameters, schema, and example for an operation
   call      <operationId> [-p k=v]... [-d JSON|@FILE] [--file PATH] [-o FILE]
             [--all-pages] [--max-pages N] [--idempotency-key KEY]
-            [--dry-run] [--yes] [--token-file FILE] [--compact]`)
+            [--dry-run] [--yes] [--token-file FILE] [--compact]
+  runtime   register --from-image <ref@sha256:...> [--manifest-file FILE]
+            [--version VER] [--no-auto-verify] [--idempotency-key KEY]
+            [--dry-run] [--token-file FILE] [--compact]
+            Register a Runtime version from OCI image labels or runtime.json`)
 		return
 	}
 	_, _ = fmt.Fprintln(w, `usage: ogctl tenant <subcommand> [flags]

@@ -295,7 +295,7 @@ var imageReservedEnvPrefixes = []string{
 
 var protectedPaths = []string{
 	"/opt/opengent", "/opt/t3", "/opt/code-server", "/usr/local/bin", "/usr/local/lib/node_modules",
-	"/usr/bin/tini", "/usr/bin/envd", "/etc/qwen-code", "/etc/ld.so.preload",
+	"/usr/bin/tini", "/usr/bin/envd", "/etc/qwen-code", "/etc/t3code", "/etc/ld.so.preload",
 	"/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d",
 	"/etc/hosts", "/etc/hostname", "/etc/resolv.conf", ImageProfilePath,
 	"/home", "/workspace", "/tmp", "/run", "/var/lib/opengent-runtime", "/proc", "/sys", "/dev",

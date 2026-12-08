@@ -511,6 +511,32 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/me/provider-configs": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 当前成员在指定项目的声明式 Provider 改写清单（D-131）
+     * @description 按 `(tenant_id, project_id)` 返回本租户已启用且项目存在可用模型路由的声明式 `ProviderRewriteSpec` 清单，
+     *     供桌面端本地模式（D-098）与实例创建前预检统一消费。仅包含模板占位符（`{{base_url}}`、`{{api_key}}`、
+     *     `{{default_model}}`、`{{models}}`），不包含任何明文密钥或真实凭据。`project_id` 必填，调用者须为该项目成员
+     *     （否则返回 `NOT_FOUND`）。当租户禁用全部 Provider 时，`all_providers_disabled=true` 且 `items=[]`。
+     */
+    get: operations["getMyProviderConfigs"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/me/model-keys/{key}:rotate": {
     parameters: {
       query?: never;
@@ -1894,6 +1920,7 @@ export interface paths {
     put?: never;
     /**
      * 拉取制品
+     * @deprecated
      * @description 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
      *     平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
      *     不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
@@ -1923,6 +1950,7 @@ export interface paths {
     get?: never;
     /**
      * 上传制品
+     * @deprecated
      * @description 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
      *     （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
      *     `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
@@ -1933,6 +1961,170 @@ export interface paths {
      */
     put: operations["uploadAgentArtifact"];
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/providers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 平台权威 T3 Provider 能力矩阵（D-131）
+     * @description 返回与 T3 Code `KNOWN_DRIVERS` 1:1 对齐的 10 个 Provider 驱动定义、支持的模型网关协议、默认镜像预装标记、
+     *     包装脚本路径及受管锁定字段清单。只读元数据，任意已登录用户可读。
+     */
+    get: operations["listProviderDefinitions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenant-providers": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 租户级 T3 Provider 策略列表（D-131）
+     * @description 租户管理员查看本租户的全部 T3 Provider 驱动及 ACP 条目的启用状态、默认模型与网关协议覆盖。
+     *     默认情况下 `claudeAgent` 与 `codex` 启用，其余驱动与 ACP 条目默认关闭；管理员可通过 `PATCH /tenant-providers/{driver}`
+     *     按需启用或禁用（包括禁用内置 `claudeAgent` / `codex`）。
+     */
+    get: operations["listTenantProviders"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenant-providers/{driver}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /**
+         * @description T3 Provider 驱动标识（如 claudeAgent、codex、opencode、pi、acpRegistry）
+         * @example opencode
+         */
+        driver: components["schemas"]["ProviderDriverKind"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 更新租户级 T3 Provider 启停、协议覆盖或默认模型（D-131）
+     * @description 租户管理员更新指定 T3 Provider 驱动（或 `driver=acpRegistry` 时的 `acp_key` 条目）在本租户的启用状态、
+     *     网关协议覆盖及默认模型。支持禁用内置 `claudeAgent` / `codex`（全禁用时成员仍可使用终端、文件与 IDE）；
+     *     更新 `acpRegistry` 的 `qwen-code` 时自动与旧表 `tenant_agents` 保持双向同步，并触发租户运行中实例配置同步。
+     */
+    patch: operations["updateTenantProvider"];
+    trace?: never;
+  };
+  "/provider-requests": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Provider 启用申请列表（D-131）
+     * @description 租户管理员可查看全租户或指定项目的 Provider 启用申请；项目成员/项目管理员仅可查看本人提交的申请。
+     *     支持按 `project_id`、`status` 过滤及游标分页。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listProviderRequests"];
+    put?: never;
+    /**
+     * 提交启用 Provider 申请（D-131）
+     * @description 项目成员或项目管理员申请为本租户启用指定 T3 Provider 驱动（`gateway` 或 `personal_login` 模式）；
+     *     须租户 `allow_member_provider_requests = true`。同一 `(tenant_id, driver, acp_key, requested_mode)` 下
+     *     已存在待审批记录时返回 `CONFLICT`。提交后通知租户管理员并写入审计。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+     */
+    post: operations["createProviderRequest"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/provider-requests/{provider_request}:approve": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        provider_request: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 批准 Provider 启用申请（D-131）
+     * @description 租户管理员审批通过申请。事务内原子执行：
+     *     1) 启用 `tenant_providers`（若为 `acpRegistry` 同步写 `tenant_agents`）；
+     *     2) 若 `requested_mode = personal_login`（须平台 D-129 总闸门及白名单已放行），将该驱动加入租户 `personal_login_drivers` 并开启租户个人登录开关；
+     *     3) 若 `requested_mode = personal_login` 且 `apply_egress_preset` 为真（默认真），自动补充该驱动官方认证/API 域名出站规则（`source = provider_preset`）并触发出站同步；
+     *     4) 写入审计与站内通知，并在提交后触发租户在线实例配置同步。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+     */
+    post: operations["approveProviderRequest"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/provider-requests/{provider_request}:reject": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        provider_request: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 拒绝 Provider 启用申请（D-131）
+     * @description 租户管理员拒绝待审批的 Provider 启用申请（必须填写拒绝原因），写审计并发送站内通知给申请人。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+     */
+    post: operations["rejectProviderRequest"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2005,6 +2197,7 @@ export interface paths {
     };
     /**
      * 租户的 Agent 制品策略
+     * @deprecated
      * @description 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
      *     跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
      *     `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
@@ -2019,6 +2212,7 @@ export interface paths {
     head?: never;
     /**
      * 修改租户的 Agent 制品策略
+     * @deprecated
      * @description 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
      *     `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
      *     配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
@@ -2227,6 +2421,29 @@ export interface paths {
      *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（版本号已存在）。
      */
     post: operations["createRuntime"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/runtimes:register-from-image": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 从镜像自描述元数据自动登记 Runtime 版本
+     * @description 超级管理员（D-131）。根据固定 digest 的镜像引用读取 OCI Config Labels（`io.opengent.runtime.*`），
+     *     或在离线场景下直接接受请求体中的 `manifest`（`/opt/opengent/runtime.json` 内容），幂等登记 Runtime 版本。
+     *     同一 `image` 已存在时直接返回既有记录（`created=false`，本次请求中的 `version`/`agent_constraints` 等覆盖项忽略）；新登记且已配置验证项目、且 `auto_verify` 生效时自动发起验证。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`（版本号已存在但镜像 digest 不同）、`UNAVAILABLE`（读取镜像仓库失败）。
+     */
+    post: operations["registerRuntimeFromImage"];
     delete?: never;
     options?: never;
     head?: never;
@@ -4197,6 +4414,7 @@ export interface paths {
     };
     /**
      * 实例可选的 Agent 版本
+     * @deprecated
      * @description 成员选择版本（需求文档 §9.5"成员选择"，待确认第 249、321 项）的界面数据：租户是否允许成员选择（`member_version_choice`），
      *     选择对这个实例是否起作用（`applies`；Agent CLI 来源不是 `package`、Runtime 不支持制品或机器不是 Docker / SSH 时不起作用，
      *     原因见 `not_applied_reason`），以及每个可以改用制品的内置 Agent（`claude-code`、`codex`）的当前选择、不选择时使用的版本
@@ -4207,6 +4425,7 @@ export interface paths {
     get: operations["getInstanceAgentVersions"];
     /**
      * 为实例选择 Agent 版本
+     * @deprecated
      * @description 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
      *     省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
      *     `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
@@ -7504,6 +7723,138 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/provider-policy": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 平台级 D-129 个人订阅登录策略（D-131）
+     * @description 超级管理员。查看平台级个人订阅登录总闸门（`allow_personal_provider_login`，默认 `false`）
+     *     与允许租户放行的驱动白名单（`allowed_personal_login_drivers`，默认空数组）。
+     *     下限覆盖：当总闸门关闭时，所有租户即使历史开启过也立即按关闭处理。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getPlatformProviderPolicy"];
+    /**
+     * 修改平台级 D-129 个人订阅登录策略（D-131）
+     * @description 超级管理员，写跨租户审计。支持局部更新：省略的字段保持当前值。
+     *     驱动白名单仅允许支持个人订阅登录的已知驱动（拒绝 `acpRegistry` 与未知驱动）。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    put: operations["updatePlatformProviderPolicy"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/runtime-registration-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Runtime 自动登记设置
+     * @description 超级管理员（D-131）。控制新登记 Runtime 版本时的自动验证（`auto_verify_on_register`，默认 `true`）
+     *     以及验证通过后是否自动晋升为默认版本（`auto_promote`：`manual`（默认）或 `on_verified`）。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getRuntimeRegistrationSettings"];
+    /**
+     * 修改 Runtime 自动登记设置
+     * @description 超级管理员，写审计。支持局部更新：省略的字段保持当前值。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    put: operations["updateRuntimeRegistrationSettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/cli-overrides": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 列出通用 CLI 覆盖版本（通道 C）
+     * @description 超级管理员（D-131 Phase 3）。列出平台登记的通用应急 / 长尾 CLI 覆盖版本（适用于 Docker、SSH、Kubernetes 与全部沙箱执行目标）。
+     *     同一 driver 下按创建时间倒序取最新一条 `published` 记录自动下发到实例 `~/.opengent/cli/<key>/current/opengent-entry`。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["listRuntimeCliOverrides"];
+    put?: never;
+    /**
+     * 创建并发布通用 CLI 覆盖版本（通道 C）
+     * @description 超级管理员，写审计（D-131 Phase 3）。为指定内置 CLI driver 登记一条经供应链完整性校验的通道 C 覆盖版本
+     *     （npm 精确 `<pkg>@<version>` + `sha512` `integrity`，或 HTTPS `binary` + `sha256`）。实例下次启动/重启时
+     *     自动在持久卷 `/home/agent/.opengent/cli/<key>` 安装并覆盖镜像预装 CLI（全目标通用，含 K8s 与沙箱）；
+     *     拉黑或删除后实例下次启动自动清理覆盖目录并回退镜像 CLI。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+     */
+    post: operations["createRuntimeCliOverride"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/cli-overrides/{override}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description CLI 覆盖记录 ID（如 `clo_…`） */
+        override: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * 删除通用 CLI 覆盖版本
+     * @description 超级管理员，写审计（D-131 Phase 3）。删除后实例下次启动自动清理对应覆盖目录并回退到 Runtime 镜像 CLI。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    delete: operations["deleteRuntimeCliOverride"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/cli-overrides/{override}:block": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description CLI 覆盖记录 ID（如 `clo_…`） */
+        override: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 拉黑通用 CLI 覆盖版本
+     * @description 超级管理员，写审计（D-131 Phase 3）。必须填写原因；拉黑后不再下发该覆盖，实例下次启动自动清理并回退到镜像 CLI（或另一条未拉黑的发布记录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    post: operations["blockRuntimeCliOverride"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/platform/agent-package-settings": {
     parameters: {
       query?: never;
@@ -7513,6 +7864,7 @@ export interface paths {
     };
     /**
      * Agent 制品设置
+     * @deprecated
      * @description 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
      *     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
      *     实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
@@ -7528,6 +7880,7 @@ export interface paths {
     get: operations["getAgentPackageSettings"];
     /**
      * 修改 Agent 制品设置
+     * @deprecated
      * @description 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
      *     重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
      *     （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
@@ -9057,10 +9410,10 @@ export interface components {
       /** @description `manual` 规则为新增时填写的说明（最多 500 个字符）；`request` 规则为申请理由（最多 1000 个字符） */
       description: string;
       /**
-       * @description manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
+       * @description manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加；provider_preset 为 D-129 个人订阅 Provider 放行时自动同步的官方认证/API 域名预设
        * @enum {string}
        */
-      source: "manual" | "request" | "capability";
+      source: "manual" | "request" | "capability" | "provider_preset";
       /** @description 放行了私有地址段（风险提示） */
       private: boolean;
       created_by: string;
@@ -9401,6 +9754,18 @@ export interface components {
        *     省略时保持当前值。
        */
       targets_require_project_membership?: boolean;
+      /**
+       * @description 租户级 D-129 个人订阅登录开关（默认 false）。仅当平台总闸门 `platform_settings.provider_policy.allow_personal_provider_login`
+       *     同时开启时才可启用或生效；开启后由本租户自行承担对应 Agent CLI 个人订阅服务条款与数据合规责任。省略时保持当前值。
+       */
+      allow_personal_provider_login?: boolean;
+      /**
+       * @description 本租户允许在沙箱内执行个人订阅登录的驱动白名单（默认空数组），须为平台允许列表的子集且不含 `acpRegistry`。
+       *     仅命中的驱动会联动放行凭据清理、CLI 包装脚本登录命令、T3 登录引导与官方出站预设；其余驱动保持 R8 基线。省略时保持当前值。
+       */
+      personal_login_drivers?: components["schemas"]["ProviderDriverKind"][];
+      /** @description 是否允许项目成员在客户端发起启用 Provider 申请（默认 true）。省略时保持当前值。 */
+      allow_member_provider_requests?: boolean;
     };
     BrandAssetUpload: {
       /** @enum {string} */
@@ -9864,10 +10229,18 @@ export interface components {
       env_requirements: string[];
       /** @description 平台模式只使用 api_key（需求文档 §9.2） */
       auth_methods: string[];
+      /**
+       * @deprecated
+       * @description 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
+       */
       enabled_by_default: boolean;
     };
     UpdateAgentRequest: {
       display_name?: string;
+      /**
+       * @deprecated
+       * @description 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
+       */
       enabled_by_default?: boolean;
     };
     /** @description ACP 条目的启动与认证约定（只读，由平台预置）。只在 `kind=acp` 时出现。 */
@@ -10274,12 +10647,103 @@ export interface components {
         [key: string]: string;
       };
       features: components["schemas"]["RuntimeFeature"][];
+      /** @description 镜像自描述记录的预装 Agent CLI 版本（D-131），键为 Agent key */
+      installed_clis?: {
+        [key: string]: string;
+      };
+      /**
+       * @description Runtime 元数据来源（D-131）
+       * @enum {string}
+       */
+      manifest_source?: "manual" | "image_labels" | "manifest" | "bootstrap";
       /** @enum {string} */
       status: "testing" | "published" | "deprecated" | "blocked";
       is_default: boolean;
       blocked_reason: string;
       /** Format: date-time */
       created_at: string;
+    };
+    /** @description Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131） */
+    RuntimeManifest: {
+      /** @enum {integer} */
+      schema: 1;
+      version: string;
+      t3_version: string;
+      min_client_version?: string;
+      features: components["schemas"]["RuntimeFeature"][];
+      clis?: {
+        [key: string]: string;
+      };
+    };
+    RegisterRuntimeFromImageRequest: {
+      /** @description 固定 digest 的 Runtime 镜像引用（`…@sha256:<64 位十六进制>`） */
+      image: string;
+      /** @description 可选：离线环境直接提供 `/opt/opengent/runtime.json` 内容，免去控制面访问镜像仓库 */
+      manifest?: components["schemas"]["RuntimeManifest"];
+      /** @description 可选：覆盖清单中的 Runtime 版本号 */
+      version?: string;
+      agent_constraints?: {
+        [key: string]: string;
+      };
+      /** @description 可选：覆盖平台设置 `auto_verify_on_register`；省略时按平台设置决定 */
+      auto_verify?: boolean;
+    };
+    RegisterRuntimeFromImageResponse: {
+      runtime: components["schemas"]["RuntimeVersion"];
+      /** @description 本次调用是否新创建了 Runtime 版本记录（同 digest 已存在时为 false） */
+      created: boolean;
+      /** @description 若已自动发起验证任务，返回对应的验证任务 ID */
+      verification_id?: string;
+    };
+    RuntimeRegistrationSettings: {
+      /** @description 自动登记新 Runtime 版本且已配置验证项目时，是否自动发起验证（默认 true） */
+      auto_verify_on_register: boolean;
+      /**
+       * @description Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
+       * @enum {string}
+       */
+      auto_promote: "manual" | "on_verified";
+    };
+    UpdateRuntimeRegistrationSettingsRequest: {
+      auto_verify_on_register?: boolean;
+      /** @enum {string} */
+      auto_promote?: "manual" | "on_verified";
+    };
+    RuntimeCliOverride: {
+      /** @example clo_01j9z3k6x8q2w5e7r9t1y3u5i7 */
+      id: string;
+      /**
+       * @description T3 Provider 驱动标识（claudeAgent / codex / opencode / pi / antigravity）
+       * @example opencode
+       */
+      driver: string;
+      /**
+       * @description 包装脚本与 ~/.opengent/cli/<key> 目录名（如 claude-code / codex / opencode / pi / antigravity）
+       * @example opencode
+       */
+      key: string;
+      /**
+       * @description 可执行文件名（如 claude / codex / opencode / pi / agy）
+       * @example opencode
+       */
+      bin: string;
+      /** @example 2.4.7 */
+      version: string;
+      packages: components["schemas"]["AgentPackages"];
+      /** @enum {string} */
+      status: "published" | "blocked";
+      blocked_reason?: string;
+      created_by?: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    CreateRuntimeCliOverrideRequest: {
+      /** @enum {string} */
+      driver: "claudeAgent" | "codex" | "opencode" | "pi" | "antigravity";
+      version: string;
+      packages: components["schemas"]["AgentPackages"];
     };
     CreateRuntimeRequest: {
       version: string;
@@ -10299,7 +10763,8 @@ export interface components {
      *     （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
      *     code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
      *     包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
-     *     挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
+     *     挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
+     *     只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
      * @enum {string}
      */
     RuntimeFeature:
@@ -10307,7 +10772,8 @@ export interface components {
       | "mcp_assertion"
       | "acp:qwen-code"
       | "ide:code-server"
-      | "agent-packages";
+      | "agent-packages"
+      | "managed_policy";
     Notification: {
       id: string;
       /** @description 通知类型，例如 member.joined */
@@ -16799,6 +17265,187 @@ export interface components {
        */
       budget_tokens_daily?: number;
     };
+    /** @enum {string} */
+    ProviderDriverKind:
+      | "claudeAgent"
+      | "codex"
+      | "opencode"
+      | "pi"
+      | "acpRegistry"
+      | "antigravity"
+      | "cursor"
+      | "kiro"
+      | "fx"
+      | "muse";
+    /** @enum {string} */
+    ProviderCategory: "gateway" | "acp" | "hybrid" | "account_only";
+    /** @enum {string} */
+    GatewayProtocol: "anthropic" | "responses" | "chat";
+    ProviderDefinition: {
+      driver: components["schemas"]["ProviderDriverKind"];
+      display_name: string;
+      category: components["schemas"]["ProviderCategory"];
+      /** @description 关联的内置 CLI 或旧版 agent_key（非 CLI 驱动省略） */
+      agent_key?: string;
+      supported_protocols: components["schemas"]["GatewayProtocol"][];
+      default_protocol?: components["schemas"]["GatewayProtocol"];
+      preinstalled_by_default: boolean;
+      default_enabled: boolean;
+      wrapper_path?: string;
+      lock_fields: string[];
+      supports_personal_login: boolean;
+      /** @description 该驱动启用个人订阅登录时平台内置的官方认证/API 出站域名预设列表（HTTPS 443） */
+      personal_login_egress_domains?: string[];
+    };
+    TenantProvider: {
+      driver: components["schemas"]["ProviderDriverKind"];
+      /** @description 仅当 driver=acpRegistry 时非空（如 qwen-code） */
+      acp_key?: string;
+      agent_key?: string;
+      display_name: string;
+      category: components["schemas"]["ProviderCategory"];
+      preinstalled_by_default: boolean;
+      default_enabled: boolean;
+      enabled: boolean;
+      configured: boolean;
+      supported_protocols: components["schemas"]["GatewayProtocol"][];
+      default_protocol?: components["schemas"]["GatewayProtocol"];
+      route_protocol_override?: components["schemas"]["GatewayProtocol"];
+      effective_protocol?: components["schemas"]["GatewayProtocol"];
+      default_model?: string;
+      available_protocols: components["schemas"]["GatewayProtocol"][];
+      provider_available: boolean;
+      supports_personal_login: boolean;
+      personal_login_allowed: boolean;
+      /** @description 该驱动启用个人订阅登录时平台内置的官方认证/API 出站域名预设列表（HTTPS 443） */
+      personal_login_egress_domains?: string[];
+      lock_fields: string[];
+      /** Format: date-time */
+      updated_at?: string;
+    };
+    /** @description 省略的字段不修改；空字符串可清除 route_protocol_override 或 default_model。 */
+    UpdateTenantProviderRequest: {
+      /** @description 仅当 driver=acpRegistry 时必填（如 qwen-code） */
+      acp_key?: string;
+      enabled?: boolean;
+      /**
+       * @description 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
+       * @enum {string}
+       */
+      route_protocol_override?: "" | "anthropic" | "responses" | "chat";
+      /** @description 租户级默认模型 slug；空字符串清除覆盖 */
+      default_model?: string;
+    };
+    ProviderRewriteModel: {
+      slug: string;
+      name?: string;
+      default?: boolean;
+      /** @description 写入 T3 customModels 时使用的格式（如 opencode/pi 的 opengent/<slug> 或 qwen-code 的 ACP ID） */
+      display_slug?: string;
+    };
+    ProviderRewriteEnv: {
+      name: string;
+      template: string;
+      sensitive: boolean;
+    };
+    ProviderRewriteFile: {
+      path: string;
+      template: string;
+      merge_json?: boolean;
+    };
+    ProviderRewritePayload: {
+      env: components["schemas"]["ProviderRewriteEnv"][];
+      config: {
+        [key: string]: unknown;
+      };
+      files: components["schemas"]["ProviderRewriteFile"][];
+    };
+    ProviderRewriteSpec: {
+      driver: components["schemas"]["ProviderDriverKind"];
+      acp_key?: string;
+      instance_id: string;
+      local_instance_id: string;
+      display_name: string;
+      /** @enum {string} */
+      mode: "gateway" | "personal_login" | "disabled";
+      protocol: components["schemas"]["GatewayProtocol"];
+      models: components["schemas"]["ProviderRewriteModel"][];
+      rewrite: components["schemas"]["ProviderRewritePayload"];
+      lock_fields: string[];
+      personal_login_allowed: boolean;
+    };
+    MyProviderConfigsResponse: {
+      project_id: string;
+      gateway_available: boolean;
+      endpoints?: components["schemas"]["ModelGatewayEndpoints"];
+      all_providers_disabled: boolean;
+      disabled_drivers: components["schemas"]["ProviderDriverKind"][];
+      /** @description 本租户经平台与租户 D-129 双层开关同时放行个人订阅登录的生效驱动列表 */
+      personal_login_allowed_drivers?: components["schemas"]["ProviderDriverKind"][];
+      /** @description 平台级 D-129 总闸门当前允许租户申请个人订阅登录的驱动列表（平台总闸门关闭时为空） */
+      platform_personal_login_drivers?: components["schemas"]["ProviderDriverKind"][];
+      /** @description 本租户是否允许成员发起 Provider 启用申请 */
+      allow_member_provider_requests?: boolean;
+      items: components["schemas"]["ProviderRewriteSpec"][];
+    };
+    PlatformProviderPolicy: {
+      allow_personal_provider_login: boolean;
+      allowed_personal_login_drivers: components["schemas"]["ProviderDriverKind"][];
+    };
+    /** @description 支持局部更新；省略的字段保持当前值。 */
+    UpdatePlatformProviderPolicyRequest: {
+      allow_personal_provider_login?: boolean;
+      allowed_personal_login_drivers?: components["schemas"]["ProviderDriverKind"][];
+    };
+    /** @enum {string} */
+    ProviderRequestMode: "gateway" | "personal_login";
+    /** @enum {string} */
+    ProviderRequestStatus: "pending" | "approved" | "rejected";
+    ProviderEnableRequest: {
+      id: string;
+      project_id: string;
+      requested_by: string;
+      driver: components["schemas"]["ProviderDriverKind"];
+      acp_key?: string;
+      requested_mode: components["schemas"]["ProviderRequestMode"];
+      reason: string;
+      status: components["schemas"]["ProviderRequestStatus"];
+      decided_by?: string;
+      /** Format: date-time */
+      decided_at?: string;
+      decision_reason: string;
+      applied_egress_rule_ids: string[];
+      /** @description 仅 requested_mode=personal_login 时返回该驱动对应的官方出站域名预设清单 */
+      egress_preset_domains?: string[];
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    ProviderEnableRequestPage: {
+      items: components["schemas"]["ProviderEnableRequest"][];
+      next_page_token?: string;
+      /** Format: int64 */
+      total?: number;
+    };
+    CreateProviderEnableRequest: {
+      project_id: string;
+      driver: components["schemas"]["ProviderDriverKind"];
+      /** @description 仅当 driver=acpRegistry 时必填（如 qwen-code） */
+      acp_key?: string;
+      requested_mode: components["schemas"]["ProviderRequestMode"];
+      reason: string;
+    };
+    ApproveProviderEnableRequest: {
+      /** @description 仅 requested_mode=personal_login 生效，默认 true：自动同步写入该驱动官方认证/API 域名出站规则（source=provider_preset） */
+      apply_egress_preset?: boolean;
+      /** @description 仅 apply_egress_preset=true 生效，默认 true：创建租户级出站规则；设为 false 时仅绑定申请所属项目 */
+      egress_to_tenant?: boolean;
+      decision_reason?: string;
+    };
+    RejectProviderEnableRequest: {
+      reason: string;
+    };
   };
   responses: {
     /** @description 错误。`code` 为稳定的错误码，`message` 按 Accept-Language 本地化。 */
@@ -18034,6 +18681,103 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["ModelKeyModelList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getMyProviderConfigs: {
+    parameters: {
+      query: {
+        /** @example prj_01jabcdefghjkmnpqrstvwxyz0 */
+        project_id: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 声明式 Provider 改写清单 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "project_id": "prj_01jabcdefghjkmnpqrstvwxyz0",
+           *       "gateway_available": true,
+           *       "endpoints": {
+           *         "anthropic": "https://gw.opengent.example.com/m/anthropic",
+           *         "chat": "https://gw.opengent.example.com/m/chat/v1",
+           *         "responses": "https://gw.opengent.example.com/m/responses/v1"
+           *       },
+           *       "all_providers_disabled": false,
+           *       "disabled_drivers": [
+           *         "opencode",
+           *         "pi"
+           *       ],
+           *       "items": [
+           *         {
+           *           "driver": "claudeAgent",
+           *           "instance_id": "claudeAgent",
+           *           "local_instance_id": "opengent-claude",
+           *           "display_name": "Claude Code",
+           *           "mode": "gateway",
+           *           "protocol": "anthropic",
+           *           "models": [
+           *             {
+           *               "slug": "claude-sonnet",
+           *               "name": "Claude Sonnet",
+           *               "default": true,
+           *               "display_slug": "claude-sonnet"
+           *             }
+           *           ],
+           *           "rewrite": {
+           *             "env": [
+           *               {
+           *                 "name": "ANTHROPIC_BASE_URL",
+           *                 "template": "{{base_url}}",
+           *                 "sensitive": false
+           *               },
+           *               {
+           *                 "name": "ANTHROPIC_AUTH_TOKEN",
+           *                 "template": "{{api_key}}",
+           *                 "sensitive": true
+           *               },
+           *               {
+           *                 "name": "ANTHROPIC_MODEL",
+           *                 "template": "{{default_model}}",
+           *                 "sensitive": false
+           *               }
+           *             ],
+           *             "config": {
+           *               "customModels": [
+           *                 "{{models}}"
+           *               ]
+           *             },
+           *             "files": []
+           *           },
+           *           "lock_fields": [
+           *             "config.binaryPath",
+           *             "config.launchArgs",
+           *             "config.homePath",
+           *             "environment.ANTHROPIC_BASE_URL",
+           *             "environment.ANTHROPIC_AUTH_TOKEN",
+           *             "environment.ANTHROPIC_API_KEY"
+           *           ],
+           *           "personal_login_allowed": false
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["MyProviderConfigsResponse"];
         };
       };
       400: components["responses"]["Error"];
@@ -21178,6 +21922,436 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  listProviderDefinitions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Provider 能力矩阵列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "driver": "claudeAgent",
+           *           "display_name": "Claude Code",
+           *           "category": "gateway",
+           *           "agent_key": "claude-code",
+           *           "supported_protocols": [
+           *             "anthropic"
+           *           ],
+           *           "default_protocol": "anthropic",
+           *           "preinstalled_by_default": true,
+           *           "default_enabled": true,
+           *           "wrapper_path": "/opt/opengent/bin/claude",
+           *           "lock_fields": [
+           *             "config.binaryPath",
+           *             "config.launchArgs"
+           *           ],
+           *           "supports_personal_login": true
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": {
+            items: components["schemas"]["ProviderDefinition"][];
+          };
+        };
+      };
+      401: components["responses"]["Error"];
+    };
+  };
+  listTenantProviders: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 租户 Provider 策略列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "driver": "claudeAgent",
+           *           "agent_key": "claude-code",
+           *           "display_name": "Claude Code",
+           *           "category": "gateway",
+           *           "preinstalled_by_default": true,
+           *           "default_enabled": true,
+           *           "enabled": true,
+           *           "configured": false,
+           *           "supported_protocols": [
+           *             "anthropic"
+           *           ],
+           *           "default_protocol": "anthropic",
+           *           "effective_protocol": "anthropic",
+           *           "available_protocols": [
+           *             "anthropic"
+           *           ],
+           *           "provider_available": true,
+           *           "supports_personal_login": true,
+           *           "personal_login_allowed": false,
+           *           "lock_fields": [
+           *             "config.binaryPath",
+           *             "config.launchArgs"
+           *           ]
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": {
+            items: components["schemas"]["TenantProvider"][];
+            /** @description 平台级 D-129 个人订阅登录总闸门是否开启（下限覆盖） */
+            platform_personal_login_enabled?: boolean;
+            /** @description 平台允许开启个人订阅登录的驱动白名单（仅当平台总闸门开启时生效） */
+            platform_allowed_personal_login_drivers?: components["schemas"]["ProviderDriverKind"][];
+          };
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateTenantProvider: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /**
+         * @description T3 Provider 驱动标识（如 claudeAgent、codex、opencode、pi、acpRegistry）
+         * @example opencode
+         */
+        driver: components["schemas"]["ProviderDriverKind"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "enabled": true,
+         *       "route_protocol_override": "anthropic",
+         *       "default_model": "claude-sonnet"
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateTenantProviderRequest"];
+      };
+    };
+    responses: {
+      /** @description 更新后的租户 Provider 策略 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "driver": "opencode",
+           *       "agent_key": "opencode",
+           *       "display_name": "OpenCode",
+           *       "category": "gateway",
+           *       "preinstalled_by_default": true,
+           *       "default_enabled": false,
+           *       "enabled": true,
+           *       "configured": true,
+           *       "supported_protocols": [
+           *         "anthropic",
+           *         "chat"
+           *       ],
+           *       "default_protocol": "anthropic",
+           *       "route_protocol_override": "anthropic",
+           *       "effective_protocol": "anthropic",
+           *       "default_model": "claude-sonnet",
+           *       "available_protocols": [
+           *         "anthropic"
+           *       ],
+           *       "provider_available": true,
+           *       "supports_personal_login": true,
+           *       "personal_login_allowed": false,
+           *       "lock_fields": [
+           *         "config.serverUrl",
+           *         "config.binaryPath"
+           *       ],
+           *       "updated_at": "2026-12-08T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["TenantProvider"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listProviderRequests: {
+    parameters: {
+      query?: {
+        project_id?: string;
+        status?: components["schemas"]["ProviderRequestStatus"];
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+        /** @description 为真时在响应中返回 `total` */
+        include_total?: boolean;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 申请列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "pvq_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "requested_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "driver": "opencode",
+           *           "requested_mode": "gateway",
+           *           "reason": "项目需要使用 OpenCode 驱动接入平台模型路由",
+           *           "status": "pending",
+           *           "decision_reason": "",
+           *           "applied_egress_rule_ids": [],
+           *           "created_at": "2026-12-08T08:00:00Z",
+           *           "updated_at": "2026-12-08T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ProviderEnableRequestPage"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createProviderRequest: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+         *       "driver": "antigravity",
+         *       "requested_mode": "personal_login",
+         *       "reason": "需要使用 Antigravity CLI 进行代码审查"
+         *     }
+         */
+        "application/json": components["schemas"]["CreateProviderEnableRequest"];
+      };
+    };
+    responses: {
+      /** @description 创建的申请 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "pvq_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "requested_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "driver": "antigravity",
+           *       "requested_mode": "personal_login",
+           *       "reason": "需要使用 Antigravity CLI 进行代码审查",
+           *       "status": "pending",
+           *       "decision_reason": "",
+           *       "applied_egress_rule_ids": [],
+           *       "egress_preset_domains": [
+           *         "oauth2.googleapis.com",
+           *         "accounts.google.com",
+           *         "generativelanguage.googleapis.com",
+           *         "cloudcode-pa.googleapis.com"
+           *       ],
+           *       "created_at": "2026-12-08T08:00:00Z",
+           *       "updated_at": "2026-12-08T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ProviderEnableRequest"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  approveProviderRequest: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        provider_request: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "apply_egress_preset": true,
+         *       "egress_to_tenant": true,
+         *       "decision_reason": "已确认个人订阅合规要求"
+         *     }
+         */
+        "application/json": components["schemas"]["ApproveProviderEnableRequest"];
+      };
+    };
+    responses: {
+      /** @description 已批准的申请 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "pvq_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "requested_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "driver": "antigravity",
+           *       "requested_mode": "personal_login",
+           *       "reason": "需要使用 Antigravity CLI 进行代码审查",
+           *       "status": "approved",
+           *       "decided_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *       "decided_at": "2026-12-08T08:10:00Z",
+           *       "decision_reason": "",
+           *       "applied_egress_rule_ids": [
+           *         "egr_01j9z3k6x8q2w5e7r9t1y3u5i9"
+           *       ],
+           *       "egress_preset_domains": [
+           *         "oauth2.googleapis.com",
+           *         "accounts.google.com",
+           *         "generativelanguage.googleapis.com",
+           *         "cloudcode-pa.googleapis.com"
+           *       ],
+           *       "created_at": "2026-12-08T08:00:00Z",
+           *       "updated_at": "2026-12-08T08:10:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ProviderEnableRequest"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  rejectProviderRequest: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        provider_request: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "reason": "当前合规策略仅允许通过模型网关接入"
+         *     }
+         */
+        "application/json": components["schemas"]["RejectProviderEnableRequest"];
+      };
+    };
+    responses: {
+      /** @description 已拒绝的申请 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "pvq_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "requested_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "driver": "antigravity",
+           *       "requested_mode": "personal_login",
+           *       "reason": "需要使用 Antigravity CLI 进行代码审查",
+           *       "status": "rejected",
+           *       "decided_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *       "decided_at": "2026-12-08T08:10:00Z",
+           *       "decision_reason": "当前合规策略仅允许通过模型网关接入",
+           *       "applied_egress_rule_ids": [],
+           *       "created_at": "2026-12-08T08:00:00Z",
+           *       "updated_at": "2026-12-08T08:10:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ProviderEnableRequest"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
   listTenantAgents: {
     parameters: {
       query?: never;
@@ -21941,6 +23115,74 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  registerRuntimeFromImage: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "image": "registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+         *     }
+         */
+        "application/json": components["schemas"]["RegisterRuntimeFromImageRequest"];
+      };
+    };
+    responses: {
+      /** @description 已登记或已存在 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "created": true,
+           *       "verification_id": "rvf_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "runtime": {
+           *         "id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "features": [
+           *           "acp:qwen-code",
+           *           "agent-packages",
+           *           "ide:code-server",
+           *           "mcp_assertion",
+           *           "trusted_issuer"
+           *         ],
+           *         "version": "v0.1.15",
+           *         "image": "registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+           *         "t3_version": "0.1.15",
+           *         "runtime_agent_version": "",
+           *         "min_client_version": "",
+           *         "agent_constraints": {},
+           *         "installed_clis": {
+           *           "claude-code": "2.1.300",
+           *           "codex": "0.162.1"
+           *         },
+           *         "manifest_source": "image_labels",
+           *         "status": "testing",
+           *         "is_default": false,
+           *         "blocked_reason": "",
+           *         "created_at": "2026-12-08T08:00:00Z"
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["RegisterRuntimeFromImageResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   verifyRuntime: {
@@ -34374,6 +35616,321 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  getPlatformProviderPolicy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 平台级 Provider 策略 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "allow_personal_provider_login": false,
+           *       "allowed_personal_login_drivers": []
+           *     }
+           */
+          "application/json": components["schemas"]["PlatformProviderPolicy"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updatePlatformProviderPolicy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "allow_personal_provider_login": true,
+         *       "allowed_personal_login_drivers": [
+         *         "antigravity",
+         *         "claudeAgent"
+         *       ]
+         *     }
+         */
+        "application/json": components["schemas"]["UpdatePlatformProviderPolicyRequest"];
+      };
+    };
+    responses: {
+      /** @description 修改后的平台级 Provider 策略 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "allow_personal_provider_login": true,
+           *       "allowed_personal_login_drivers": [
+           *         "claudeAgent",
+           *         "antigravity"
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["PlatformProviderPolicy"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  getRuntimeRegistrationSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Runtime 自动登记设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "auto_verify_on_register": true,
+           *       "auto_promote": "manual"
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRegistrationSettings"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateRuntimeRegistrationSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "auto_verify_on_register": true,
+         *       "auto_promote": "manual"
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateRuntimeRegistrationSettingsRequest"];
+      };
+    };
+    responses: {
+      /** @description 修改后的设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "auto_verify_on_register": true,
+           *       "auto_promote": "manual"
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRegistrationSettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  listRuntimeCliOverrides: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 通用 CLI 覆盖列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": []
+           *     }
+           */
+          "application/json": {
+            items: components["schemas"]["RuntimeCliOverride"][];
+          };
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  createRuntimeCliOverride: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "driver": "opencode",
+         *       "version": "2.4.7",
+         *       "packages": {
+         *         "npm": "@opencode/cli@2.4.7",
+         *         "integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["CreateRuntimeCliOverrideRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建的 CLI 覆盖记录 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "clo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "driver": "opencode",
+           *       "key": "opencode",
+           *       "bin": "opencode",
+           *       "version": "2.4.7",
+           *       "packages": {
+           *         "npm": "@opencode/cli@2.4.7",
+           *         "integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+           *       },
+           *       "status": "published",
+           *       "created_at": "2026-12-08T00:00:00Z",
+           *       "updated_at": "2026-12-08T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeCliOverride"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  deleteRuntimeCliOverride: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description CLI 覆盖记录 ID（如 `clo_…`） */
+        override: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已删除 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  blockRuntimeCliOverride: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description CLI 覆盖记录 ID（如 `clo_…`） */
+        override: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "reason": "regression in tool execution"
+         *     }
+         */
+        "application/json": components["schemas"]["BlockRequest"];
+      };
+    };
+    responses: {
+      /** @description 已拉黑的 CLI 覆盖记录 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "clo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "driver": "opencode",
+           *       "key": "opencode",
+           *       "bin": "opencode",
+           *       "version": "2.4.7",
+           *       "packages": {
+           *         "npm": "@opencode/cli@2.4.7",
+           *         "integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+           *       },
+           *       "status": "blocked",
+           *       "blocked_reason": "regression in tool execution",
+           *       "created_at": "2026-12-08T00:00:00Z",
+           *       "updated_at": "2026-12-08T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeCliOverride"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   getAgentPackageSettings: {

@@ -137,6 +137,12 @@ func auditResourceType(tag, operationID string) string {
 		return "notification"
 	case "ListTenantAgents", "UpdateTenantAgent":
 		return "tenant_agent"
+	case "ListTenantProviders", "UpdateTenantProvider":
+		return "tenant_provider"
+	case "ListProviderRequests", "CreateProviderRequest", "ApproveProviderRequest", "RejectProviderRequest":
+		return "provider_enable_request"
+	case "GetPlatformProviderPolicy", "UpdatePlatformProviderPolicy":
+		return "platform_settings"
 	}
 	switch tag {
 	case "egress":

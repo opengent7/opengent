@@ -306,6 +306,14 @@ class CreateModelRouteGroupRequestPiiMaskingOverride(_StrEnum):
     BYPASS = "bypass"
 
 
+class CreateRuntimeCliOverrideRequestDriver(_StrEnum):
+    CLAUDEAGENT = "claudeAgent"
+    CODEX = "codex"
+    OPENCODE = "opencode"
+    PI = "pi"
+    ANTIGRAVITY = "antigravity"
+
+
 class CreateRuntimeRolloutRequestStrategy(_StrEnum):
     ON_NEXT_START = "on_next_start"
     WHEN_IDLE = "when_idle"
@@ -501,6 +509,7 @@ class EgressRuleSource(_StrEnum):
     MANUAL = "manual"
     REQUEST = "request"
     CAPABILITY = "capability"
+    PROVIDER_PRESET = "provider_preset"
 
 
 class EgressTranslationError(_StrEnum):
@@ -606,6 +615,12 @@ class FetchModelGatewayUpstreamModelsRequestBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+
+
+class GatewayProtocol(_StrEnum):
+    ANTHROPIC = "anthropic"
+    RESPONSES = "responses"
+    CHAT = "chat"
 
 
 class GetCustomImageBuildScanLayer(_StrEnum):
@@ -2087,6 +2102,43 @@ class ProtocolProbeResultProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
 
 
+class ProviderCategory(_StrEnum):
+    GATEWAY = "gateway"
+    ACP = "acp"
+    HYBRID = "hybrid"
+    ACCOUNT_ONLY = "account_only"
+
+
+class ProviderDriverKind(_StrEnum):
+    CLAUDEAGENT = "claudeAgent"
+    CODEX = "codex"
+    OPENCODE = "opencode"
+    PI = "pi"
+    ACPREGISTRY = "acpRegistry"
+    ANTIGRAVITY = "antigravity"
+    CURSOR = "cursor"
+    KIRO = "kiro"
+    FX = "fx"
+    MUSE = "muse"
+
+
+class ProviderRequestMode(_StrEnum):
+    GATEWAY = "gateway"
+    PERSONAL_LOGIN = "personal_login"
+
+
+class ProviderRequestStatus(_StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class ProviderRewriteSpecMode(_StrEnum):
+    GATEWAY = "gateway"
+    PERSONAL_LOGIN = "personal_login"
+    DISABLED = "disabled"
+
+
 class PublicBrandingDefaultLocale(_StrEnum):
     ZH_CN = "zh-CN"
     EN_US = "en-US"
@@ -2132,12 +2184,27 @@ class RoleMappingRole(_StrEnum):
     AUDITOR = "auditor"
 
 
+class RuntimeCliOverrideStatus(_StrEnum):
+    PUBLISHED = "published"
+    BLOCKED = "blocked"
+
+
 class RuntimeFeature(_StrEnum):
     TRUSTED_ISSUER = "trusted_issuer"
     MCP_ASSERTION = "mcp_assertion"
     ACPQWEN_CODE = "acp:qwen-code"
     IDECODE_SERVER = "ide:code-server"
     AGENT_PACKAGES = "agent-packages"
+    MANAGED_POLICY = "managed_policy"
+
+
+class RuntimeManifestSchema(_IntEnum):
+    VALUE_1 = 1
+
+
+class RuntimeRegistrationSettingsAutoPromote(_StrEnum):
+    MANUAL = "manual"
+    ON_VERIFIED = "on_verified"
 
 
 class RuntimeRolloutStatus(_StrEnum):
@@ -2172,6 +2239,13 @@ class RuntimeVerificationSummaryStatus(_StrEnum):
     RUNNING = "running"
     PASSED = "passed"
     FAILED = "failed"
+
+
+class RuntimeVersionManifestSource(_StrEnum):
+    MANUAL = "manual"
+    IMAGE_LABELS = "image_labels"
+    MANIFEST = "manifest"
+    BOOTSTRAP = "bootstrap"
 
 
 class RuntimeVersionStatus(_StrEnum):
@@ -2855,6 +2929,11 @@ class UpdateProjectMemberRequestRole(_StrEnum):
     PROJECT_MEMBER = "project_member"
 
 
+class UpdateRuntimeRegistrationSettingsRequestAutoPromote(_StrEnum):
+    MANUAL = "manual"
+    ON_VERIFIED = "on_verified"
+
+
 class UpdateSandboxTargetRequestDriver(_StrEnum):
     OPENSANDBOX = "opensandbox"
     E2B = "e2b"
@@ -2922,6 +3001,13 @@ class UpdateTenantAgentPackagePolicyRequestCompatibleFallback(_StrEnum):
 class UpdateTenantAgentRequestChannel(_StrEnum):
     STABLE = "stable"
     BETA = "beta"
+
+
+class UpdateTenantProviderRequestRouteProtocolOverride(_StrEnum):
+    VALUE_0 = ""
+    ANTHROPIC = "anthropic"
+    RESPONSES = "responses"
+    CHAT = "chat"
 
 
 class UsageReportGroupBy(_StrEnum):
@@ -3123,6 +3209,13 @@ class ApiToken(_ExtraModel[Any]):
 @define
 class ApproveAgentPluginVersionRequest(_ExtraModel[Any]):
     allow_domains: Unset | list[str] = UNSET
+
+
+@define
+class ApproveProviderEnableRequest(_ExtraModel[Any]):
+    apply_egress_preset: Unset | bool = UNSET
+    egress_to_tenant: Unset | bool = UNSET
+    decision_reason: Unset | str = UNSET
 
 
 @define
@@ -3632,6 +3725,22 @@ class CreateProjectRequest(_ExtraModel[Any]):
     name: str
     slug: str
     description: Unset | str = UNSET
+
+
+@define
+class CreateProviderEnableRequest(_ExtraModel[Any]):
+    project_id: str
+    driver: ProviderDriverKind
+    requested_mode: ProviderRequestMode
+    reason: str
+    acp_key: Unset | str = UNSET
+
+
+@define
+class CreateRuntimeCliOverrideRequest(_ExtraModel[Any]):
+    driver: CreateRuntimeCliOverrideRequestDriver
+    version: str
+    packages: AgentPackages
 
 
 @define
@@ -4850,6 +4959,16 @@ class ListProjectMembersResponse200(_ExtraModel[Any]):
 
 
 @define
+class ListProviderDefinitionsResponse200(_ExtraModel[Any]):
+    items: list[ProviderDefinition]
+
+
+@define
+class ListRuntimeCliOverridesResponse200(_ExtraModel[Any]):
+    items: list[RuntimeCliOverride]
+
+
+@define
 class ListRuntimeVerificationsResponse200(_ExtraModel[Any]):
     items: list[RuntimeVerification]
     next_page_token: Unset | str = UNSET
@@ -4895,6 +5014,13 @@ class ListTenantAgentsResponse200(_ExtraModel[Any]):
 class ListTenantDomainsResponse200(_ExtraModel[Any]):
     items: list[TenantDomain]
     next_page_token: Unset | str = UNSET
+
+
+@define
+class ListTenantProvidersResponse200(_ExtraModel[Any]):
+    items: list[TenantProvider]
+    platform_personal_login_enabled: Unset | bool = UNSET
+    platform_allowed_personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
 
 
 @define
@@ -6370,6 +6496,19 @@ class ModelVirtualKeyPolicy(_ExtraModel[Any]):
 
 
 @define
+class MyProviderConfigsResponse(_ExtraModel[Any]):
+    project_id: str
+    gateway_available: bool
+    all_providers_disabled: bool
+    disabled_drivers: list[ProviderDriverKind]
+    items: list[ProviderRewriteSpec]
+    endpoints: Unset | ModelGatewayEndpoints = UNSET
+    personal_login_allowed_drivers: Unset | list[ProviderDriverKind] = UNSET
+    platform_personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
+    allow_member_provider_requests: Unset | bool = UNSET
+
+
+@define
 class NativeAuthorization(_ExtraModel[Any]):
     redirect_url: str
     expires_at: datetime.datetime
@@ -6671,6 +6810,12 @@ class PlatformProjectList(_ExtraModel[Any]):
 
 
 @define
+class PlatformProviderPolicy(_ExtraModel[Any]):
+    allow_personal_provider_login: bool
+    allowed_personal_login_drivers: list[ProviderDriverKind]
+
+
+@define
 class PlatformTenantUsageSummary(_ExtraModel[Any]):
     id: str
     slug: str
@@ -6865,9 +7010,100 @@ class ProtocolProbeResult(_ExtraModel[Any]):
 
 
 @define
+class ProviderDefinition(_ExtraModel[Any]):
+    driver: ProviderDriverKind
+    display_name: str
+    category: ProviderCategory
+    supported_protocols: list[GatewayProtocol]
+    preinstalled_by_default: bool
+    default_enabled: bool
+    lock_fields: list[str]
+    supports_personal_login: bool
+    agent_key: Unset | str = UNSET
+    default_protocol: Unset | GatewayProtocol = UNSET
+    wrapper_path: Unset | str = UNSET
+    personal_login_egress_domains: Unset | list[str] = UNSET
+
+
+@define
+class ProviderEnableRequest(_ExtraModel[Any]):
+    id: str
+    project_id: str
+    requested_by: str
+    driver: ProviderDriverKind
+    requested_mode: ProviderRequestMode
+    reason: str
+    status: ProviderRequestStatus
+    decision_reason: str
+    applied_egress_rule_ids: list[str]
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    acp_key: Unset | str = UNSET
+    decided_by: Unset | str = UNSET
+    decided_at: Unset | datetime.datetime = UNSET
+    egress_preset_domains: Unset | list[str] = UNSET
+
+
+@define
+class ProviderEnableRequestPage(_ExtraModel[Any]):
+    items: list[ProviderEnableRequest]
+    next_page_token: Unset | str = UNSET
+    total: Unset | int = UNSET
+
+
+@define
 class ProviderModel(_ExtraModel[Any]):
     slug: str
     name: Unset | str = UNSET
+
+
+@define
+class ProviderRewriteEnv(_ExtraModel[Any]):
+    name: str
+    template: str
+    sensitive: bool
+
+
+@define
+class ProviderRewriteFile(_ExtraModel[Any]):
+    path: str
+    template: str
+    merge_json: Unset | bool = UNSET
+
+
+@define
+class ProviderRewriteModel(_ExtraModel[Any]):
+    slug: str
+    name: Unset | str = UNSET
+    default: Unset | bool = UNSET
+    display_slug: Unset | str = UNSET
+
+
+@define
+class ProviderRewritePayload(_ExtraModel[Any]):
+    env: list[ProviderRewriteEnv]
+    config: ProviderRewritePayloadConfig
+    files: list[ProviderRewriteFile]
+
+
+@define
+class ProviderRewritePayloadConfig(_ExtraModel[Any]):
+    pass
+
+
+@define
+class ProviderRewriteSpec(_ExtraModel[Any]):
+    driver: ProviderDriverKind
+    instance_id: str
+    local_instance_id: str
+    display_name: str
+    mode: ProviderRewriteSpecMode
+    protocol: GatewayProtocol
+    models: list[ProviderRewriteModel]
+    rewrite: ProviderRewritePayload
+    lock_fields: list[str]
+    personal_login_allowed: bool
+    acp_key: Unset | str = UNSET
 
 
 @define
@@ -6957,6 +7193,27 @@ class RefreshRequest(_ExtraModel[Any]):
 
 
 @define
+class RegisterRuntimeFromImageRequest(_ExtraModel[Any]):
+    image: str
+    manifest: Unset | RuntimeManifest = UNSET
+    version: Unset | str = UNSET
+    agent_constraints: Unset | RegisterRuntimeFromImageRequestAgentConstraints = UNSET
+    auto_verify: Unset | bool = UNSET
+
+
+@define
+class RegisterRuntimeFromImageRequestAgentConstraints(_ExtraModel[str]):
+    pass
+
+
+@define
+class RegisterRuntimeFromImageResponse(_ExtraModel[Any]):
+    runtime: RuntimeVersion
+    created: bool
+    verification_id: Unset | str = UNSET
+
+
+@define
 class RegistrationToken(_ExtraModel[Any]):
     token: str
     expires_at: datetime.datetime
@@ -6974,6 +7231,11 @@ class RegistryToken(_ExtraModel[Any]):
 @define
 class RejectCustomImageRevisionRequest(_Model):
     _strict: ClassVar[bool] = True
+    reason: str
+
+
+@define
+class RejectProviderEnableRequest(_ExtraModel[Any]):
     reason: str
 
 
@@ -7068,6 +7330,43 @@ class RoleMapping(_ExtraModel[Any]):
 @define
 class RotateModelVirtualKeyRequest(_ExtraModel[Any]):
     ttl_days: Unset | int = UNSET
+
+
+@define
+class RuntimeCliOverride(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"bin_": "bin"}
+    id: str
+    driver: str
+    key: str
+    bin_: str
+    version: str
+    packages: AgentPackages
+    status: RuntimeCliOverrideStatus
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    blocked_reason: Unset | str = UNSET
+    created_by: Unset | str = UNSET
+
+
+@define
+class RuntimeManifest(_ExtraModel[Any]):
+    schema: RuntimeManifestSchema
+    version: str
+    t3_version: str
+    features: list[RuntimeFeature]
+    min_client_version: Unset | str = UNSET
+    clis: Unset | RuntimeManifestClis = UNSET
+
+
+@define
+class RuntimeManifestClis(_ExtraModel[str]):
+    pass
+
+
+@define
+class RuntimeRegistrationSettings(_ExtraModel[Any]):
+    auto_verify_on_register: bool
+    auto_promote: RuntimeRegistrationSettingsAutoPromote
 
 
 @define
@@ -7166,10 +7465,17 @@ class RuntimeVersion(_ExtraModel[Any]):
     blocked_reason: str
     created_at: datetime.datetime
     latest_verification: Unset | RuntimeVerificationSummary = UNSET
+    installed_clis: Unset | RuntimeVersionInstalledClis = UNSET
+    manifest_source: Unset | RuntimeVersionManifestSource = UNSET
 
 
 @define
 class RuntimeVersionAgentConstraints(_ExtraModel[str]):
+    pass
+
+
+@define
+class RuntimeVersionInstalledClis(_ExtraModel[str]):
     pass
 
 
@@ -7906,6 +8212,31 @@ class TenantMembership(_ExtraModel[Any]):
 
 
 @define
+class TenantProvider(_ExtraModel[Any]):
+    driver: ProviderDriverKind
+    display_name: str
+    category: ProviderCategory
+    preinstalled_by_default: bool
+    default_enabled: bool
+    enabled: bool
+    configured: bool
+    supported_protocols: list[GatewayProtocol]
+    available_protocols: list[GatewayProtocol]
+    provider_available: bool
+    supports_personal_login: bool
+    personal_login_allowed: bool
+    lock_fields: list[str]
+    acp_key: Unset | str = UNSET
+    agent_key: Unset | str = UNSET
+    default_protocol: Unset | GatewayProtocol = UNSET
+    route_protocol_override: Unset | GatewayProtocol = UNSET
+    effective_protocol: Unset | GatewayProtocol = UNSET
+    default_model: Unset | str = UNSET
+    personal_login_egress_domains: Unset | list[str] = UNSET
+    updated_at: Unset | datetime.datetime = UNSET
+
+
+@define
 class TenantQuota(_ExtraModel[Any]):
     tenant: ScopeQuota
     member_defaults: QuotaLimits
@@ -7946,6 +8277,9 @@ class TenantSecurityPolicy(_ExtraModel[Any]):
     model_gateway_restart_changes: Unset | TenantSecurityPolicyModelGatewayRestartChanges = UNSET
     hide_tenant_egress_rules: Unset | bool = UNSET
     targets_require_project_membership: Unset | bool = UNSET
+    allow_personal_provider_login: Unset | bool = UNSET
+    personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
+    allow_member_provider_requests: Unset | bool = UNSET
 
 
 @define
@@ -8160,6 +8494,12 @@ class UpdateModelRouteGroupRequest(_ExtraModel[Any]):
 
 
 @define
+class UpdatePlatformProviderPolicyRequest(_ExtraModel[Any]):
+    allow_personal_provider_login: Unset | bool = UNSET
+    allowed_personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
+
+
+@define
 class UpdateProjectLlmBudgetRequest(_ExtraModel[Any]):
     budget_usd_daily: Unset | float = UNSET
     budget_usd_monthly: Unset | float = UNSET
@@ -8169,6 +8509,12 @@ class UpdateProjectLlmBudgetRequest(_ExtraModel[Any]):
 @define
 class UpdateProjectMemberRequest(_ExtraModel[Any]):
     role: UpdateProjectMemberRequestRole
+
+
+@define
+class UpdateRuntimeRegistrationSettingsRequest(_ExtraModel[Any]):
+    auto_verify_on_register: Unset | bool = UNSET
+    auto_promote: Unset | UpdateRuntimeRegistrationSettingsRequestAutoPromote = UNSET
 
 
 @define
@@ -8250,6 +8596,14 @@ class UpdateTenantAgentRequest(_ExtraModel[Any]):
 class UpdateTenantDomainBody(_ExtraModel[Any]):
     auto_join: Unset | bool = UNSET
     require_sso: Unset | bool = UNSET
+
+
+@define
+class UpdateTenantProviderRequest(_ExtraModel[Any]):
+    acp_key: Unset | str = UNSET
+    enabled: Unset | bool = UNSET
+    route_protocol_override: Unset | UpdateTenantProviderRequestRouteProtocolOverride = UNSET
+    default_model: Unset | str = UNSET
 
 
 @define
@@ -8361,6 +8715,7 @@ __all__ = [
     "ApiToken",
     "ApiTokenScopesItem",
     "ApproveAgentPluginVersionRequest",
+    "ApproveProviderEnableRequest",
     "ArchiveInstanceRequest",
     "AuditLog",
     "AuditLogActorType",
@@ -8450,6 +8805,9 @@ __all__ = [
     "CreateModelVirtualKeyRequest",
     "CreatePoolGrantRequest",
     "CreateProjectRequest",
+    "CreateProviderEnableRequest",
+    "CreateRuntimeCliOverrideRequest",
+    "CreateRuntimeCliOverrideRequestDriver",
     "CreateRuntimeRequest",
     "CreateRuntimeRequestAgentConstraints",
     "CreateRuntimeRolloutRequest",
@@ -8559,6 +8917,7 @@ __all__ = [
     "FetchModelGatewayUpstreamModelsRequest",
     "FetchModelGatewayUpstreamModelsRequestAuthHeader",
     "FetchModelGatewayUpstreamModelsRequestBaseApi",
+    "GatewayProtocol",
     "GatewayTicket",
     "GetCustomImageBuildScanLayer",
     "GetCustomImageBuildScanSeverity",
@@ -8679,6 +9038,8 @@ __all__ = [
     "ListPlatformAuditLogsResult",
     "ListPlatformImageBuildsStatusItem",
     "ListProjectMembersResponse200",
+    "ListProviderDefinitionsResponse200",
+    "ListRuntimeCliOverridesResponse200",
     "ListRuntimeVerificationsResponse200",
     "ListRuntimesResponse200",
     "ListSecretsScope",
@@ -8690,6 +9051,7 @@ __all__ = [
     "ListTargetsResponse200",
     "ListTenantAgentsResponse200",
     "ListTenantDomainsResponse200",
+    "ListTenantProvidersResponse200",
     "ListTenantsStatus",
     "LlmBackendCost",
     "LlmBackendCostList",
@@ -8958,6 +9320,7 @@ __all__ = [
     "ModelVirtualKeyPolicyIssuers",
     "ModelVirtualKeyRevokedReason",
     "ModelVirtualKeyStatus",
+    "MyProviderConfigsResponse",
     "NativeAuthorization",
     "NativeAuthorizationRequest",
     "NativeAuthorizationRequestCodeChallengeMethod",
@@ -9002,6 +9365,7 @@ __all__ = [
     "PlatformProject",
     "PlatformProjectList",
     "PlatformProjectStatus",
+    "PlatformProviderPolicy",
     "PlatformTenantUsageSummary",
     "PlatformTenantUsageSummaryStatus",
     "PlatformUser",
@@ -9033,7 +9397,21 @@ __all__ = [
     "PromoteRuntimeRolloutRequest",
     "ProtocolProbeResult",
     "ProtocolProbeResultProtocol",
+    "ProviderCategory",
+    "ProviderDefinition",
+    "ProviderDriverKind",
+    "ProviderEnableRequest",
+    "ProviderEnableRequestPage",
     "ProviderModel",
+    "ProviderRequestMode",
+    "ProviderRequestStatus",
+    "ProviderRewriteEnv",
+    "ProviderRewriteFile",
+    "ProviderRewriteModel",
+    "ProviderRewritePayload",
+    "ProviderRewritePayloadConfig",
+    "ProviderRewriteSpec",
+    "ProviderRewriteSpecMode",
     "PublicBranding",
     "PublicBrandingDefaultLocale",
     "PublishAgentVersionRequest",
@@ -9048,9 +9426,13 @@ __all__ = [
     "RebuildInstanceRequest",
     "ReconcileAutoGroupsResponse",
     "RefreshRequest",
+    "RegisterRuntimeFromImageRequest",
+    "RegisterRuntimeFromImageRequestAgentConstraints",
+    "RegisterRuntimeFromImageResponse",
     "RegistrationToken",
     "RegistryToken",
     "RejectCustomImageRevisionRequest",
+    "RejectProviderEnableRequest",
     "RejectSignupRequestBody",
     "RelayCertRenewal",
     "RelayCertRenewalList",
@@ -9067,7 +9449,14 @@ __all__ = [
     "RoleMapping",
     "RoleMappingRole",
     "RotateModelVirtualKeyRequest",
+    "RuntimeCliOverride",
+    "RuntimeCliOverrideStatus",
     "RuntimeFeature",
+    "RuntimeManifest",
+    "RuntimeManifestClis",
+    "RuntimeManifestSchema",
+    "RuntimeRegistrationSettings",
+    "RuntimeRegistrationSettingsAutoPromote",
     "RuntimeRollout",
     "RuntimeRolloutList",
     "RuntimeRolloutProgress",
@@ -9084,6 +9473,8 @@ __all__ = [
     "RuntimeVerificationSummaryStatus",
     "RuntimeVersion",
     "RuntimeVersionAgentConstraints",
+    "RuntimeVersionInstalledClis",
+    "RuntimeVersionManifestSource",
     "RuntimeVersionStatus",
     "SSHInstall",
     "SSHInstallAuthMethod",
@@ -9233,6 +9624,7 @@ __all__ = [
     "TenantMembership",
     "TenantMembershipRole",
     "TenantMembershipStatus",
+    "TenantProvider",
     "TenantQuota",
     "TenantSecurityPolicy",
     "TenantSecurityPolicyBreakGlassApproval",
@@ -9292,9 +9684,12 @@ __all__ = [
     "UpdateModelRouteGroupRequestManagedMode",
     "UpdateModelRouteGroupRequestPiiMaskingOverride",
     "UpdateModelRouteGroupRequestStatus",
+    "UpdatePlatformProviderPolicyRequest",
     "UpdateProjectLlmBudgetRequest",
     "UpdateProjectMemberRequest",
     "UpdateProjectMemberRequestRole",
+    "UpdateRuntimeRegistrationSettingsRequest",
+    "UpdateRuntimeRegistrationSettingsRequestAutoPromote",
     "UpdateSandboxTargetRequest",
     "UpdateSandboxTargetRequestDriver",
     "UpdateSandboxTargetRequestEgressPolicy",
@@ -9316,6 +9711,8 @@ __all__ = [
     "UpdateTenantAgentRequest",
     "UpdateTenantAgentRequestChannel",
     "UpdateTenantDomainBody",
+    "UpdateTenantProviderRequest",
+    "UpdateTenantProviderRequestRouteProtocolOverride",
     "UpgradeInstanceRequest",
     "UpgradeInstanceResponse",
     "UsageMetrics",

@@ -379,6 +379,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	trustedEnv := service.NewTrustedIssuer(db, assertions, nil)
 	mcpEndpoints := service.NewMCPEndpointService(db, assertions, rec)
 	acpAgents := service.NewACPDelivery(db, cfg.Agents.NPMRegistry, logger.With("component", "acp-agents"))
+	cliOverrides := service.NewCLIOverrideDelivery(db, cfg.Agents.NPMRegistry, logger.With("component", "cli-overrides"))
 	var agentPackages *service.AgentPackageDelivery
 	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		cfg, err := providers.InstanceConfig(ctx, inst, opts)
@@ -403,6 +404,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		cfg.ACPAgents, err = acpAgents.InstanceAgentsForConfig(ctx, inst, cfg)
 		if err != nil {
 			return cfg, err
+		}
+		if ovs, ovErr := cliOverrides.InstanceOverridesForConfig(ctx, inst, cfg); ovErr != nil {
+			// 查询 CLI 覆盖目录失败时不阻断实例启动，并置 PreserveCLIOverrides 防止误删已安装覆盖（D-131 Y7）。
+			logger.WarnContext(ctx, "load runtime cli overrides failed; preserving existing overrides", "instance_id", inst.ID, "error", ovErr)
+			cfg.PreserveCLIOverrides = true
+		} else {
+			cfg.CLIOverrides = ovs
 		}
 		if agentPackages != nil {
 			cfg.AgentPackages, cfg.AgentPackageSkips = agentPackages.ConfigPackages(ctx, inst)
@@ -434,7 +442,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetBackendCostSweeper(modelGateway)
 	modelGateway.WithOperationQueue(lc.Queue)
 	lc.Controller.SetModelGatewayOperator(modelGateway)
-	registrySvc, err := buildRegistry(cfg, db, box, rec, clk, logger.With("component", "registry"))
+	registrySvc, regSigner, err := buildRegistry(cfg, db, box, rec, clk, logger.With("component", "registry"))
 	if err != nil {
 		return nil, err
 	}
@@ -555,7 +563,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			}, logger.With("component", "agent-artifacts")))
 		lc.Controller.SetAgentArtifactCollector(service.NewAgentArtifactGC(db, rec, clk, artifactGC, logger.With("component", "agent-artifact-gc")))
 	}
-	catalog.SetRuntimePublishedHook(func(ctx context.Context, rv sqlc.RuntimeVersion) {
+	onRuntimePublished := func(ctx context.Context, rv sqlc.RuntimeVersion) {
 		n, err := runtimeRollouts.QueueRuntimeRebuilds(context.WithoutCancel(ctx), rv)
 		if err != nil {
 			logger.ErrorContext(ctx, "queue custom image rebuilds for the published runtime", "runtime_version_id", rv.ID, "error", err)
@@ -564,9 +572,24 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if n > 0 {
 			logger.InfoContext(ctx, "queued custom image rebuilds for the published runtime", "runtime_version_id", rv.ID, "builds", n)
 		}
+	}
+	catalog.SetRuntimeInspector(func(ctx context.Context, imageRef string) (domain.RuntimeManifest, error) {
+		return registry.FetchRuntimeManifest(ctx, imageRef, registry.InspectOptions{
+			InsecureRegistries:   cfg.Runtime.InsecureRegistries,
+			PrivateRegistries:    cfg.Runtime.PrivateRegistries,
+			PlatformRegistryHost: cfg.Registry.Host,
+			PlatformRegistryURL:  cfg.Registry.URL,
+			PlatformSigner:       regSigner,
+		})
 	})
+	catalog.SetRuntimePublishedHook(onRuntimePublished)
 	runtimeVerifications := service.NewRuntimeVerificationService(db, rec, instances, lc.Controller)
+	runtimeVerifications.SetRuntimePublishedHook(onRuntimePublished)
+	catalog.SetRuntimeAutoVerifier(runtimeVerifications.StartIfConfigured)
 	lc.Controller.SetRuntimeVerificationSweeper(runtimeVerifications)
+	if err := bootstrapRuntime(ctx, cfg.Runtime, catalog, logger.With("component", "runtime-bootstrap")); err != nil {
+		return nil, err
+	}
 	sso := service.NewSSOService(db, rec, box, authSvc,
 		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment)
 	sso.SetIDPEndpoints(idpEndpoints(cfg.IDP))
@@ -581,6 +604,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	modelGateway.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetAutoGroupReconciler(routeGroups)
 	tenants.SetAutoGroupReconciler(routeGroups)
+	providerPolicies := service.NewProviderPolicyService(db, rec, cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL)
+	providerPolicies.SetInstanceSyncer(lc.Queue)
+	providerPolicies.SetEgressQueue(lc.Queue)
+	providerPolicies.SetNotifier(notifier)
+	providerPolicies.SetClock(clk)
+	providerPolicies.SetLogger(logger.With("component", "provider-policy"))
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
@@ -591,9 +620,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		MCP:             mcpEndpoints,
 		Signups: service.NewSignupService(db, hasher, rec, clk, notifier,
 			ratelimit.NewMemory(cfg.Signup.RateLimit, time.Hour, clk), authSvc, cfg.Signup, logger.With("component", "signup")),
-		TenantDomains:   tenantDomains,
-		Catalog:         catalog,
-		RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications,
+		TenantDomains:    tenantDomains,
+		Catalog:          catalog,
+		ProviderPolicies: providerPolicies,
+		RuntimeRollouts:  runtimeRollouts, RuntimeVerifications: runtimeVerifications,
 		Notifications: service.NewNotificationService(db, rec, clk),
 		SSO:           sso,
 		PublicURL:     cfg.HTTP.PublicURL,
@@ -1003,32 +1033,59 @@ func (rs usageRollers) RollupUsage(ctx context.Context, now time.Time) error {
 	return errors.Join(errs...)
 }
 
+func bootstrapRuntime(ctx context.Context, cfg config.RuntimeConfig, catalog *service.CatalogService, logger *slog.Logger) error {
+	if strings.TrimSpace(cfg.BootstrapImageRef) == "" {
+		return nil
+	}
+	bootCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res, err := catalog.BootstrapRuntime(bootCtx, service.BootstrapRuntimeInput{
+		Image:        cfg.BootstrapImageRef,
+		ManifestFile: cfg.BootstrapManifestFile,
+	})
+	if err != nil {
+		// 显式指定本地清单文件时属于部署期配置错误，启动即阻断；远端镜像仓库不可达时仅告警，避免阻断已有实例控制面启动。
+		if strings.TrimSpace(cfg.BootstrapManifestFile) != "" {
+			return fmt.Errorf("bootstrap runtime %s: %w", cfg.BootstrapImageRef, err)
+		}
+		logger.ErrorContext(ctx, "bootstrap runtime registration failed; continuing startup", "image", cfg.BootstrapImageRef, "error", err)
+		return nil
+	}
+	logger.InfoContext(ctx, "bootstrapped runtime version",
+		"runtime_version_id", res.Runtime.ID,
+		"version", res.Runtime.Version,
+		"created", res.Created,
+		"verification_id", res.VerificationID,
+	)
+	return nil
+}
+
 func buildRegistry(cfg *config.Server, db *store.Store, box *secret.Box, rec *audit.Recorder, clk clock.Clock,
 	logger *slog.Logger,
-) (*service.RegistryService, error) {
+) (*service.RegistryService, *registry.Signer, error) {
 	r := cfg.Registry
 	rc := service.RegistryConfig{
 		Enabled: r.Enabled, Host: r.Host, Namespace: r.Namespace, PullTokenTTL: r.PullTokenTTL, RobotTokenTTL: r.RobotTokenTTL,
 		RobotTTL: r.RobotTTL, RobotRotateBefore: r.RobotRotateBefore,
 	}
 	if !r.Enabled {
-		return service.NewRegistryService(db, box, rec, clk, rc, nil, nil, logger), nil
+		return service.NewRegistryService(db, box, rec, clk, rc, nil, nil, logger), nil, nil
 	}
 	keyPEM, certPEM, err := registry.LoadKeyPair(r.TokenKeyFile, r.TokenCertFile, r.TokenKeyGenerate, clk.Now())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	signer, err := registry.NewSigner(keyPEM, certPEM, r.Issuer, r.Service, clk)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var client *registry.Client
 	if r.URL != "" {
 		u, err := url.Parse(r.URL)
 		if err != nil {
-			return nil, fmt.Errorf("registry.url: %w", err)
+			return nil, nil, fmt.Errorf("registry.url: %w", err)
 		}
 		client = registry.NewClient(u, nil)
 	}
-	return service.NewRegistryService(db, box, rec, clk, rc, signer, client, logger), nil
+	return service.NewRegistryService(db, box, rec, clk, rc, signer, client, logger), signer, nil
 }

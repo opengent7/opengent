@@ -604,6 +604,11 @@ export const operations = {
     changeMyPassword: { method: "put", path: "/me/password", operationId: "changeMyPassword" },
     createMyAPIToken: { method: "post", path: "/me/api-tokens", operationId: "createMyAPIToken" },
     get: { method: "get", path: "/me", operationId: "getMe" },
+    getMyProviderConfigs: {
+      method: "get",
+      path: "/me/provider-configs",
+      operationId: "getMyProviderConfigs",
+    },
     listMyAPITokens: { method: "get", path: "/me/api-tokens", operationId: "listMyAPITokens" },
     listMyNotifications: {
       method: "get",
@@ -1052,10 +1057,25 @@ export const operations = {
       path: "/signup-requests/{signup_request}:approve",
       operationId: "approveSignupRequest",
     },
+    blockRuntimeCliOverride: {
+      method: "post",
+      path: "/platform/cli-overrides/{override}:block",
+      operationId: "blockRuntimeCliOverride",
+    },
     createBrandAsset: {
       method: "post",
       path: "/platform/brand-assets",
       operationId: "createPlatformBrandAsset",
+    },
+    createRuntimeCliOverride: {
+      method: "post",
+      path: "/platform/cli-overrides",
+      operationId: "createRuntimeCliOverride",
+    },
+    deleteRuntimeCliOverride: {
+      method: "delete",
+      path: "/platform/cli-overrides/{override}",
+      operationId: "deleteRuntimeCliOverride",
     },
     enterTenantView: {
       method: "post",
@@ -1083,10 +1103,20 @@ export const operations = {
       operationId: "getModelGatewaySettings",
     },
     getOverview: { method: "get", path: "/platform/overview", operationId: "getPlatformOverview" },
+    getProviderPolicy: {
+      method: "get",
+      path: "/platform/provider-policy",
+      operationId: "getPlatformProviderPolicy",
+    },
     getRelaySettings: {
       method: "get",
       path: "/platform/relay-settings",
       operationId: "getRelaySettings",
+    },
+    getRuntimeRegistrationSettings: {
+      method: "get",
+      path: "/platform/runtime-registration-settings",
+      operationId: "getRuntimeRegistrationSettings",
     },
     getSandboxDriverSettings: {
       method: "get",
@@ -1118,6 +1148,11 @@ export const operations = {
       method: "get",
       path: "/platform/relay-cert-renewals",
       operationId: "listRelayCertRenewals",
+    },
+    listRuntimeCliOverrides: {
+      method: "get",
+      path: "/platform/cli-overrides",
+      operationId: "listRuntimeCliOverrides",
     },
     listSignupRequests: {
       method: "get",
@@ -1155,10 +1190,20 @@ export const operations = {
       path: "/platform/model-gateway-settings",
       operationId: "updateModelGatewaySettings",
     },
+    updateProviderPolicy: {
+      method: "put",
+      path: "/platform/provider-policy",
+      operationId: "updatePlatformProviderPolicy",
+    },
     updateRelaySettings: {
       method: "put",
       path: "/platform/relay-settings",
       operationId: "updateRelaySettings",
+    },
+    updateRuntimeRegistrationSettings: {
+      method: "put",
+      path: "/platform/runtime-registration-settings",
+      operationId: "updateRuntimeRegistrationSettings",
     },
     updateSandboxDriverSettings: {
       method: "put",
@@ -1228,6 +1273,35 @@ export const operations = {
       method: "patch",
       path: "/projects/{project}/members/{user}",
       operationId: "updateProjectMember",
+    },
+  },
+  providers: {
+    approveRequest: {
+      method: "post",
+      path: "/provider-requests/{provider_request}:approve",
+      operationId: "approveProviderRequest",
+    },
+    createRequest: {
+      method: "post",
+      path: "/provider-requests",
+      operationId: "createProviderRequest",
+    },
+    listDefinitions: { method: "get", path: "/providers", operationId: "listProviderDefinitions" },
+    listRequests: {
+      method: "get",
+      path: "/provider-requests",
+      operationId: "listProviderRequests",
+    },
+    listTenant: { method: "get", path: "/tenant-providers", operationId: "listTenantProviders" },
+    rejectRequest: {
+      method: "post",
+      path: "/provider-requests/{provider_request}:reject",
+      operationId: "rejectProviderRequest",
+    },
+    updateTenant: {
+      method: "patch",
+      path: "/tenant-providers/{driver}",
+      operationId: "updateTenantProvider",
     },
   },
   quotas: {
@@ -1309,6 +1383,11 @@ export const operations = {
       method: "post",
       path: "/runtimes/{runtime_version}:publish",
       operationId: "publishRuntime",
+    },
+    registerFromImage: {
+      method: "post",
+      path: "/runtimes:register-from-image",
+      operationId: "registerRuntimeFromImage",
     },
     resumeRollout: {
       method: "post",

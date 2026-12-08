@@ -6,7 +6,9 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/qwencode"
@@ -15,8 +17,13 @@ import (
 
 type ModelsRequest struct {
 	ModelProviders []adapter.ModelProvider `json:"model_providers"`
-	// 需重启时仍立即清空被移除协议的 T3 列表（环境不变、仍报 restart_required）；旧版忽略。
+	// 需重启时仍立即清空被移除协议或被禁用驱动的 T3 列表（环境不变、仍报 restart_required）；旧版忽略。
 	ApplyRemovals bool `json:"apply_removals,omitempty"`
+	// 随热同步透传最新租户 Provider 策略，确保运行中实例禁用/启用驱动时能及时触发重启与模型裁剪（D-131）。
+	DriverPolicyEnforced   bool                   `json:"driver_policy_enforced,omitempty"`
+	DriverPolicies         []adapter.DriverPolicy `json:"driver_policies,omitempty"`
+	PersonalLoginPolicySet bool                   `json:"personal_login_policy_set,omitempty"`
+	PersonalLoginDrivers   []string               `json:"personal_login_drivers,omitempty"`
 }
 
 // T3 每回合显式传所选模型，默认模型环境变量运行中不热更新（不触发重启）。
@@ -59,12 +66,36 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the runtime has not been configured yet"})
 		return
 	}
+	var nextPersonal []string
+	personalShrank := false
+	if req.PersonalLoginPolicySet {
+		nextPersonal = domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
+		personalShrank = domain.PersonalLoginDriversShrank(a.applied.PersonalLoginDrivers, nextPersonal)
+	}
+	if personalShrank {
+		// 平台或租户收紧 D-129 个人登录白名单属于安全收紧：立即更新 og-init 白名单并清理磁盘凭据（D-131 B1）。
+		if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{
+			Op:                   oginit.OpSyncPersonalLogin,
+			PersonalLoginDrivers: nextPersonal,
+		}); err != nil && !strings.Contains(err.Error(), "unknown op") {
+			a.cfg.Logger.Warn("sync tightened personal login policy", "error", err)
+			writeSyncError(w, err, SyncResult{RestartRequired: true, SecurityRestartRequired: true})
+			return
+		}
+	}
 	if !a.applied.ModelGatewayOnly {
-		writeJSON(w, http.StatusOK, SyncResult{RestartRequired: true})
+		writeJSON(w, http.StatusOK, SyncResult{RestartRequired: true, SecurityRestartRequired: personalShrank})
 		return
 	}
 	next := *a.applied
 	next.ModelProviders = providers
+	if req.DriverPolicyEnforced {
+		next.DriverPolicyEnforced = true
+		next.DriverPolicies = req.DriverPolicies
+	}
+	if req.PersonalLoginPolicySet {
+		next.PersonalLoginDrivers = nextPersonal
+	}
 	ex, err := Expand(next)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -74,11 +105,11 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	settings, files := splitSettingsFile(ex.Files)
 	_, appliedFiles := splitSettingsFile(a.appliedFiles)
 	if settings == nil || !sameEnvExceptDefaults(ex.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||
-		!sameCodexEndpoint(ex.Plan.CodexProvider, a.provider) {
-		a.cfg.Logger.Info("model list change needs a runtime restart", "model_providers", len(providers))
-		res := SyncResult{RestartRequired: true}
+		!sameCodexEndpoint(ex.Plan.CodexProvider, a.provider) || domain.ManagedPolicyDigest(ex.ManagedPolicy) != a.appliedManagedPolicy || personalShrank {
+		a.cfg.Logger.Info("model list change needs a runtime restart", "model_providers", len(providers), "security_restart_required", personalShrank)
+		res := SyncResult{RestartRequired: true, SecurityRestartRequired: personalShrank}
 		if req.ApplyRemovals {
-			trimmed, err := a.trimRemovedProtocols(r, providers, substituted)
+			trimmed, err := a.trimRemovedProtocols(r, providers, substituted, req.DriverPolicyEnforced, req.DriverPolicies)
 			if err != nil {
 				a.cfg.Logger.Warn("sync models", "error", err)
 				writeSyncError(w, err, res)
@@ -123,8 +154,8 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, SyncResult{})
 }
 
-// 须持 applyMu：展开时暂留被移除协议以检验其余环境不变，再清空其 customModels。
-func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelProvider, substituted bool) (bool, error) {
+// 须持 applyMu：展开时暂留旧驱动与被移除协议以检验其余环境不变，再清空被移除协议或被禁用驱动的 customModels。
+func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelProvider, substituted, policyEnforced bool, policies []adapter.DriverPolicy) (bool, error) {
 	byGateway := make(map[string]adapter.ModelProvider, len(providers))
 	for _, p := range providers {
 		byGateway[p.Gateway] = p
@@ -138,7 +169,7 @@ func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelP
 		}
 		kept, removed = append(kept, p), true
 	}
-	if !removed {
+	if !removed && !policyEnforced {
 		return false, nil
 	}
 	next := *a.applied
@@ -147,15 +178,19 @@ func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelP
 	if err != nil {
 		return false, err
 	}
-	a.processEnv(full.Env, substituted || hasGatewayProxyMCP(next.Capabilities))
+	a.processEnv(full.Env, a.modelSubstituted || substituted || hasGatewayProxyMCP(next.Capabilities))
 	settings, files := splitSettingsFile(full.Files)
 	_, appliedFiles := splitSettingsFile(a.appliedFiles)
 	if settings == nil || !sameEnvExceptDefaults(full.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||
-		!sameCodexEndpoint(full.Plan.CodexProvider, a.provider) {
+		!sameCodexEndpoint(full.Plan.CodexProvider, a.provider) || domain.ManagedPolicyDigest(full.ManagedPolicy) != a.appliedManagedPolicy {
 		return false, nil
 	}
 	rest := *a.applied
 	rest.ModelProviders = remaining
+	if policyEnforced {
+		rest.DriverPolicyEnforced = true
+		rest.DriverPolicies = policies
+	}
 	without, err := Expand(rest)
 	if err != nil {
 		return false, err

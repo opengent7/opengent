@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,6 +42,63 @@ type SecurityPolicyOptions struct {
 	ModelGatewayAutoGroupMinProviders                      *int
 	ModelGatewayAutoGroupStrategy                          *string
 	ModelGatewayDefaultModels                              *domain.ModelGatewayDefaultModels
+	AllowPersonalProviderLogin                             *bool
+	PersonalLoginDrivers                                   *[]string
+	AllowMemberProviderRequests                            *bool
+}
+
+func (o SecurityPolicyOptions) applyProviderPolicySwitches(ctx context.Context, q *sqlc.Queries, cur domain.ProviderPolicySwitches, params map[string]any) (domain.ProviderPolicySwitches, error) {
+	out := cur
+	if o.AllowMemberProviderRequests != nil {
+		out.AllowMemberProviderRequests = *o.AllowMemberProviderRequests
+	}
+	personalTouched := false
+	if o.AllowPersonalProviderLogin != nil {
+		out.AllowPersonalProviderLogin = *o.AllowPersonalProviderLogin
+		if out.AllowPersonalProviderLogin && !cur.AllowPersonalProviderLogin {
+			personalTouched = true
+		}
+		// 显式关闭个人登录总开关时同步清空驱动白名单，防后续重新开启或审批时复活历史列表（D-131 H1）。
+		if !out.AllowPersonalProviderLogin {
+			out.PersonalLoginDrivers = []string{}
+		}
+	}
+	if o.PersonalLoginDrivers != nil {
+		validated, err := domain.ValidatePersonalLoginDrivers(*o.PersonalLoginDrivers)
+		if err != nil {
+			return cur, invalidArgument("personal_login_drivers", err)
+		}
+		if out.AllowPersonalProviderLogin {
+			for _, d := range validated {
+				if !slices.Contains(cur.PersonalLoginDrivers, d) {
+					personalTouched = true
+					break
+				}
+			}
+			out.PersonalLoginDrivers = validated
+		} else {
+			out.PersonalLoginDrivers = []string{}
+		}
+	}
+	if personalTouched {
+		plat, err := loadPlatformProviderPolicy(ctx, q)
+		if err != nil {
+			return cur, err
+		}
+		if err := domain.ValidateTenantPersonalLoginAgainstPlatform(plat, out); err != nil {
+			if errors.Is(err, domain.ErrPersonalLoginPlatformDisabled) || errors.Is(err, domain.ErrPersonalLoginDriverNotAllowed) {
+				return cur, errs.New(errs.CodeInvalidState, err.Error())
+			}
+			return cur, invalidArgument("personal_login_drivers", err)
+		}
+	}
+	if out.PersonalLoginDrivers == nil {
+		out.PersonalLoginDrivers = []string{}
+	}
+	params["allow_personal_provider_login"] = out.AllowPersonalProviderLogin
+	params["personal_login_drivers"] = out.PersonalLoginDrivers
+	params["allow_member_provider_requests"] = out.AllowMemberProviderRequests
+	return out, nil
 }
 
 func (o SecurityPolicyOptions) applyModelGatewayPIIConfig(cur *domain.PIIMaskingConfig, params map[string]any) (*domain.PIIMaskingConfig, error) {
@@ -331,6 +389,9 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		}
 		params["model_gateway_content_routing"] = p.ModelGatewayContentRouting
 		if p.ModelGatewayRoutingDefaults, err = opt.applyModelGatewayRoutingDefaults(cur.ModelGatewayRoutingDefaults, params); err != nil {
+			return err
+		}
+		if p.ProviderPolicySwitches, err = opt.applyProviderPolicySwitches(ctx, q, cur.ProviderPolicySwitches, params); err != nil {
 			return err
 		}
 		if p.BreakGlassApproval != cur.BreakGlassApproval {

@@ -50,7 +50,7 @@ type directCapabilityAgent struct {
 	plan      capsync.Plan
 }
 
-func (*directCapabilityAgent) ScrubSubscriptions(context.Context, bool) ([]string, error) {
+func (*directCapabilityAgent) ScrubSubscriptions(context.Context, bool, []string) ([]string, error) {
 	return nil, nil
 }
 
@@ -90,6 +90,10 @@ func (*directCapabilityAgent) RevokeSessions(context.Context, string) (int, erro
 func (*directCapabilityAgent) NextScheduledRun(context.Context) (*time.Time, error) { return nil, nil }
 
 func (*directCapabilityAgent) InstallACP(context.Context, []oginit.ACPInstall, map[string]string) []oginit.ACPInstallResult {
+	return nil
+}
+
+func (*directCapabilityAgent) InstallCLI(context.Context, []oginit.ACPInstall, bool, map[string]string) []oginit.ACPInstallResult {
 	return nil
 }
 

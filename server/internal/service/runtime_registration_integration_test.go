@@ -1,0 +1,336 @@
+//go:build integration
+
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
+)
+
+func openRuntimeRegistrationTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	ctx := t.Context()
+	url, terminate, err := storetest.StartPostgres(ctx)
+	require.NoError(t, err)
+	t.Cleanup(terminate)
+
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+	require.NoError(t, store.Migrate(ctx, url, discard))
+
+	db, err := store.Open(ctx, url, 10, "opengent_app")
+	require.NoError(t, err)
+	t.Cleanup(db.Close)
+	return db
+}
+
+func seedVerificationFixture(t *testing.T, db *store.Store) (tenantID, projectID, adminID string) {
+	t.Helper()
+	ctx := t.Context()
+	tenantID = ids.New(ids.Tenant)
+	projectID = ids.New(ids.Project)
+	adminID = ids.New(ids.User)
+
+	err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+			ID: adminID, Email: "root@example.com", Name: "Root", IsSuperAdmin: true,
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO tenants (id, name, slug, plan_id, default_locale, default_timezone)
+			VALUES ($1, 'Verify', 'verify', 'pln_default', 'zh-CN', 'Asia/Shanghai')`, tenantID); err != nil {
+			return err
+		}
+		if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{
+			TenantID: tenantID, UserID: adminID, Role: "tenant_admin",
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO projects (id, tenant_id, name, slug) VALUES ($1, $2, 'verify', 'verify')`,
+			projectID, tenantID); err != nil {
+			return err
+		}
+		rawCfg, err := json.Marshal(VerificationSettings{
+			TenantID:  tenantID,
+			ProjectID: projectID,
+			OwnerID:   adminID,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE platform_settings SET verification = $1 WHERE id = 'default'`, rawCfg)
+		return err
+	})
+	require.NoError(t, err)
+	return tenantID, projectID, adminID
+}
+
+func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
+	db := openRuntimeRegistrationTestStore(t)
+	_, _, adminID := seedVerificationFixture(t, db)
+	clk := clock.Real{}
+	rec := audit.NewRecorder(clk)
+
+	catalog := NewCatalogService(db, rec, clk)
+	verifications := NewRuntimeVerificationService(db, rec, nil, nil)
+	catalog.SetRuntimeAutoVerifier(verifications.StartIfConfigured)
+
+	var publishedIDs []string
+	verifications.SetRuntimePublishedHook(func(_ context.Context, rv sqlc.RuntimeVersion) {
+		publishedIDs = append(publishedIDs, rv.ID)
+	})
+
+	adminCtx := auth.WithIdentity(t.Context(), auth.Identity{UserID: adminID, IsSuperAdmin: true})
+
+	const (
+		digestA = "registry.example.com/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		digestB = "registry.example.com/opengent/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		digestC = "registry.example.com/opengent/runtime@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+		digestD = "registry.example.com/opengent/runtime@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	)
+
+	manifestA := domain.RuntimeManifest{
+		Schema:    1,
+		Version:   "v0.2.0",
+		T3Version: "0.2.0",
+		Features:  []string{domain.RuntimeFeatureTrustedIssuer},
+		CLIs:      map[string]string{"claude-code": "2.1.300", "codex": "0.162.1"},
+	}
+
+	t.Run("concurrent registration with same digest is idempotent and starts one verification", func(t *testing.T) {
+		const workers = 4
+		results := make([]RegisterRuntimeResult, workers)
+		errsOut := make([]error, workers)
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				m := manifestA.Clone()
+				results[idx], errsOut[idx] = catalog.RegisterRuntimeFromImage(adminCtx, RegisterRuntimeFromImageInput{
+					Image:    digestA,
+					Manifest: &m,
+				})
+			}(i)
+		}
+		wg.Wait()
+
+		createdCount := 0
+		verifyCount := 0
+		var runtimeID string
+		for i := range workers {
+			require.NoError(t, errsOut[i])
+			if runtimeID == "" {
+				runtimeID = results[i].Runtime.ID
+			}
+			assert.Equal(t, runtimeID, results[i].Runtime.ID)
+			assert.Equal(t, map[string]string{"claude-code": "2.1.300", "codex": "0.162.1"}, results[i].Runtime.InstalledCLIs)
+			assert.Equal(t, domain.RuntimeManifestSourceManifest, results[i].Runtime.ManifestSource)
+			if results[i].Created {
+				createdCount++
+			}
+			if results[i].VerificationID != "" {
+				verifyCount++
+			}
+		}
+		assert.Equal(t, 1, createdCount)
+		assert.Equal(t, 1, verifyCount)
+
+		// Calling StartIfConfigured while verification is still pending must succeed with empty ID (no aborted tx).
+		vid, err := verifications.StartIfConfigured(t.Context(), runtimeID, "runtime-bootstrap", true)
+		require.NoError(t, err)
+		assert.Empty(t, vid)
+
+		// Registering a different digest with the same version must return CONFLICT.
+		mConflict := manifestA.Clone()
+		_, err = catalog.RegisterRuntimeFromImage(adminCtx, RegisterRuntimeFromImageInput{
+			Image:    digestB,
+			Manifest: &mConflict,
+		})
+		var e *errs.Error
+		require.ErrorAs(t, err, &e)
+		assert.Equal(t, errs.CodeConflict, e.Code)
+	})
+
+	t.Run("auto_verify override false skips verification and bootstrap is idempotent", func(t *testing.T) {
+		noVerify := false
+		mB := domain.RuntimeManifest{
+			Schema:    1,
+			Version:   "v0.2.1",
+			T3Version: "0.2.1",
+			Features:  []string{domain.RuntimeFeatureTrustedIssuer},
+		}
+		res, err := catalog.RegisterRuntimeFromImage(adminCtx, RegisterRuntimeFromImageInput{
+			Image:      digestB,
+			Manifest:   &mB,
+			AutoVerify: &noVerify,
+		})
+		require.NoError(t, err)
+		assert.True(t, res.Created)
+		assert.Empty(t, res.VerificationID)
+
+		// Bootstrap with manifest file for already-registered digest returns Created=false.
+		manifestPath := filepath.Join(t.TempDir(), "runtime.json")
+		raw, err := json.Marshal(mB)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(manifestPath, raw, 0o600))
+
+		bootRes, err := catalog.BootstrapRuntime(t.Context(), BootstrapRuntimeInput{
+			Image:        digestB,
+			ManifestFile: manifestPath,
+		})
+		require.NoError(t, err)
+		assert.False(t, bootRes.Created)
+		assert.Equal(t, res.Runtime.ID, bootRes.Runtime.ID)
+	})
+
+	t.Run("auto_promote=on_verified promotes newer testing runtime but never reverts default to older published or older testing runtime", func(t *testing.T) {
+		onVerified := domain.RuntimeAutoPromoteOnVerified
+		saved, err := catalog.UpdateRuntimeRegistrationSettings(adminCtx, domain.RuntimeRegistrationSettingsUpdate{
+			AutoPromote: &onVerified,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, domain.RuntimeAutoPromoteOnVerified, saved.AutoPromote)
+
+		// Publish v0.2.1 (created earlier) as an older published non-default runtime.
+		_, err = catalog.ChangeRuntime(adminCtx, "v0.2.1", "publish", "")
+		require.NoError(t, err)
+
+		// Ensure v0.2.2 has a strictly newer created_at timestamp than v0.2.0 / v0.2.1.
+		time.Sleep(15 * time.Millisecond)
+
+		mC := domain.RuntimeManifest{
+			Schema:    1,
+			Version:   "v0.2.2",
+			T3Version: "0.2.2",
+			Features:  []string{domain.RuntimeFeatureTrustedIssuer},
+		}
+		resC, err := catalog.RegisterRuntimeFromImage(adminCtx, RegisterRuntimeFromImageInput{
+			Image:    digestC,
+			Manifest: &mC,
+		})
+		require.NoError(t, err)
+		require.True(t, resC.Created)
+		require.NotEmpty(t, resC.VerificationID)
+
+		// Finish verification for newer testing runtime v0.2.2 -> should publish + become default.
+		var promotedC *sqlc.RuntimeVersion
+		err = db.WithScopeTx(t.Context(), store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			v, err := q.GetLatestRuntimeVerification(t.Context(), resC.Runtime.ID)
+			if err != nil {
+				return err
+			}
+			promotedC, err = verifications.finish(t.Context(), q, v, RuntimeVerificationReport{}, time.Now().UTC(), "")
+			return err
+		})
+		require.NoError(t, err)
+		require.NotNil(t, promotedC)
+		assert.Equal(t, domain.RuntimePublished, promotedC.Status)
+		assert.True(t, promotedC.IsDefault)
+
+		// Now manually verify the OLDER published runtime v0.2.1 and finish it as passed.
+		// Default runtime MUST stay v0.2.2!
+		rtOldPub, err := db.Queries().GetRuntimeVersion(t.Context(), "v0.2.1")
+		require.NoError(t, err)
+		vidOldPub, err := verifications.StartIfConfigured(t.Context(), rtOldPub.ID, adminID, false)
+		require.NoError(t, err)
+		require.NotEmpty(t, vidOldPub)
+
+		var promotedOldPub *sqlc.RuntimeVersion
+		err = db.WithScopeTx(t.Context(), store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			v, err := q.GetLatestRuntimeVerification(t.Context(), rtOldPub.ID)
+			if err != nil {
+				return err
+			}
+			promotedOldPub, err = verifications.finish(t.Context(), q, v, RuntimeVerificationReport{}, time.Now().UTC(), "")
+			return err
+		})
+		require.NoError(t, err)
+		assert.Nil(t, promotedOldPub)
+
+		curDef, err := db.Queries().GetDefaultRuntimeVersion(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, resC.Runtime.ID, curDef.ID, "re-verifying older published runtime must not revert default")
+
+		// Now finish the lagging pending verification of OLDER testing runtime v0.2.0 (created before v0.2.2).
+		// Default runtime MUST STILL stay v0.2.2!
+		rtOlderTesting, err := db.Queries().GetRuntimeVersion(t.Context(), "v0.2.0")
+		require.NoError(t, err)
+		var promotedOlderTesting *sqlc.RuntimeVersion
+		err = db.WithScopeTx(t.Context(), store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			v, err := q.GetLatestRuntimeVerification(t.Context(), rtOlderTesting.ID)
+			if err != nil {
+				return err
+			}
+			promotedOlderTesting, err = verifications.finish(t.Context(), q, v, RuntimeVerificationReport{}, time.Now().UTC(), "")
+			return err
+		})
+		require.NoError(t, err)
+		assert.Nil(t, promotedOlderTesting)
+
+		curDef, err = db.Queries().GetDefaultRuntimeVersion(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, resC.Runtime.ID, curDef.ID, "lagging older testing runtime must not downgrade newer default")
+
+		// Register an even NEWER runtime v0.2.3 via BootstrapRuntime (with manifest file), verify, and confirm it promotes!
+		time.Sleep(15 * time.Millisecond)
+		mD := domain.RuntimeManifest{
+			Schema:    1,
+			Version:   "v0.2.3",
+			T3Version: "0.2.3",
+			Features:  []string{domain.RuntimeFeatureTrustedIssuer},
+		}
+		manifestPathD := filepath.Join(t.TempDir(), "runtime-d.json")
+		rawD, err := json.Marshal(mD)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(manifestPathD, rawD, 0o600))
+
+		bootD, err := catalog.BootstrapRuntime(t.Context(), BootstrapRuntimeInput{
+			Image:        digestD,
+			ManifestFile: manifestPathD,
+		})
+		require.NoError(t, err)
+		require.True(t, bootD.Created)
+		require.NotEmpty(t, bootD.VerificationID)
+		assert.Equal(t, domain.RuntimeManifestSourceBootstrap, bootD.Runtime.ManifestSource)
+
+		var promotedD *sqlc.RuntimeVersion
+		err = db.WithScopeTx(t.Context(), store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			v, err := q.GetLatestRuntimeVerification(t.Context(), bootD.Runtime.ID)
+			if err != nil {
+				return err
+			}
+			promotedD, err = verifications.finish(t.Context(), q, v, RuntimeVerificationReport{}, time.Now().UTC(), "")
+			return err
+		})
+		require.NoError(t, err)
+		require.NotNil(t, promotedD)
+		assert.True(t, promotedD.IsDefault)
+
+		curDef, err = db.Queries().GetDefaultRuntimeVersion(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, bootD.Runtime.ID, curDef.ID)
+		assert.False(t, strings.Contains(curDef.BlockedReason, "error"))
+	})
+}

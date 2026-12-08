@@ -187,9 +187,14 @@
   },
   "agents": {
     "executable": "可执行文件 {executable}",
-    "enabledByDefault": "新租户默认启用",
     "updated": "已更新",
     "created": "添加时间",
+    "preinstalledBadge": "镜像预装",
+    "preinstalledFromDefault": "当前默认 Runtime（{runtime}）预装版本：{version}",
+    "preinstalledUnknownFromDefault": "随默认 Runtime（{runtime}）镜像分发（该镜像未记录预装 CLI 清单）",
+    "preinstalledNoDefault": "随 Runtime 镜像统一预装与升级（请先在 Runtime 版本页设置默认版本）",
+    "legacyVersionsToggle": "高级：旧版制品覆盖版本（仅制品模式使用）",
+    "legacyVersionsHelp": "默认模式下实例直接使用 Runtime 镜像预装的 CLI，无需在此手工登记内置 Agent 版本。",
     "addVersion": "添加版本",
     "addVersionTitle": "为 {name} 添加版本",
     "addVersionDescription": "新版本处于待验证状态，验证通过后才能发布到通道",
@@ -321,13 +326,56 @@
           "help": "镜像包含固定版本的 code-server，实例所有者可以经端口预览在浏览器中打开 IDE（需要平台配置预览域名）。"
         },
         "agent_packages": {
-          "label": "Agent 制品",
-          "help": "镜像中 Claude Code 与 Codex 的包装脚本支持按版本挂载的制品；平台的 Agent CLI 来源为“制品”时生效。"
+          "label": "Agent 制品（已废弃）",
+          "help": "已废弃：Claude Code 与 Codex 的旧版挂载制品机制，已由 Runtime 镜像预装与通用 CLI 覆盖取代。"
+        },
+        "managed_policy": {
+          "label": "托管策略（ManagedPolicy）",
+          "help": "镜像预建只读 /etc/t3code/policy.json 入口，由 og-init 在启动 T3 前原子写入以原生强制执行驱动白名单与包装路径锁定。"
         }
       }
     },
     "agentConstraints": "兼容 Agent 范围",
-    "anyAgent": "不限"
+    "anyAgent": "不限",
+    "installedClis": "预装 CLI",
+    "noInstalledClis": "—",
+    "registerFromImage": "从镜像登记",
+    "autoRegisterHint": "输入固定 digest 的 Runtime 镜像地址，控制面将自动读取镜像 OCI Labels 中的版本号、T3 版本、能力声明与预装 CLI 清单。",
+    "autoRegistered": "Runtime {version} 已自动登记",
+    "autoRegisteredAndVerifying": "Runtime {version} 已自动登记并开始验证",
+    "alreadyRegistered": "Runtime {version} 已存在（同摘要镜像）",
+    "sources": {
+      "manual": "手工登记",
+      "image_labels": "镜像标签",
+      "manifest": "离线清单",
+      "bootstrap": "启动引导"
+    },
+    "offlineOptionsToggle": "离线清单与可选覆盖",
+    "versionOverride": "覆盖版本号（可选）",
+    "versionOverrideHelp": "留空则使用镜像清单中的 io.opengent.runtime.version。",
+    "manifestJson": "离线 runtime.json 清单（可选）",
+    "manifestJsonHelp": "控制面无法访问镜像仓库时，可粘贴镜像内 /opt/opengent/runtime.json 的内容（schema=1）。",
+    "manifestJsonInvalid": "请输入合法的 runtime.json（需包含 schema: 1、version、t3_version 与 features 数组）",
+    "skipAutoVerify": "本次跳过自动验证",
+    "skipAutoVerifyHelp": "默认按平台「自动登记与晋升策略」执行；勾选后本次仅登记，不自动发起验证。",
+    "switchToManual": "兼容旧镜像（无 OCI Labels）：改用手工登记",
+    "switchToAuto": "返回从镜像摘要自动读取（推荐）",
+    "manualFallbackHint": "仅用于不含 io.opengent.runtime.* 标签的旧版镜像；新构建的镜像请使用自动读取，避免手工漂移。",
+    "registrationSettings": {
+      "title": "自动登记与晋升策略",
+      "description": "控制从镜像自描述自动登记新 Runtime 版本时的默认验证与晋升行为。",
+      "autoVerify": "登记新版本时自动验证",
+      "autoVerifyHelp": "通过镜像摘要登记或启动引导新增 Runtime 且已配置验证项目时，自动发起一次验证任务（默认开启）。",
+      "autoPromote": "验证通过后的晋升策略",
+      "promoteModes": {
+        "manual": "人工确认（默认）",
+        "on_verified": "验证通过后自动发布并设为默认"
+      },
+      "promoteHelp": {
+        "manual": "验证通过后保持“测试中”，由超级管理员人工发布、设为默认或发起灰度计划。",
+        "on_verified": "验证通过后自动发布并设为平台默认版本（适合单租户或小团队私有化部署；已拉黑或弃用的版本不会自动晋升）。"
+      }
+    }
   },
   "audit": {
     "title": "跨租户审计",
@@ -646,6 +694,11 @@
   "agentPackages": {
     "title": "Agent CLI 来源",
     "description": "内置 Agent（Claude Code、Codex）在实例中使用哪里的命令行。变更在实例下次启动、唤醒或重启时生效。",
+    "deprecatedBadge": "已废弃",
+    "collapsedTitle": "高级：Agent CLI 制品覆盖（已废弃）",
+    "collapsedDescription": "已由 Runtime 镜像预装与通用 CLI 覆盖（全目标通道 C）取代；仅存量启用了对象存储制品挂载的 Docker / SSH 部署需要展开调整。",
+    "expand": "展开高级设置",
+    "collapse": "收起",
     "cliSource": "来源",
     "advancedToggle": "高级制品策略（仅制品模式或租户覆盖时生效）",
     "sources": {
@@ -701,5 +754,19 @@
         "help": "每 6 小时一次的任务删除不再被任何版本引用的制品对象（重新拉取或重新上传之后）。正在上传或拉取、24 小时内写入、不再引用不满 24 小时的对象保留。每次删除写审计。默认关闭。"
       }
     }
+  },
+  "providerPolicy": {
+    "title": "个人订阅登录总闸门（D-129）",
+    "description": "控制全平台是否允许租户开启 Agent CLI 个人订阅登录，以及可放行的驱动白名单。关闭总闸门时执行下限覆盖：所有租户即使历史开启过也会立即按关闭处理。",
+    "warningTitle": "D-129 合规与下限覆盖提示",
+    "warningDescription": "个人订阅登录默认关闭（R8 安全基线）。开启平台总闸门并勾选允许的驱动后，仍需各租户在「AI Provider 与模型策略」页显式 opt-in 开启并承担相应 Agent CLI 个人订阅服务条款与数据合规责任。关闭总闸门后，所有租户的个人订阅登录立即失效。",
+    "masterSwitch": "允许租户开启个人订阅登录",
+    "masterSwitchHelp": "仅作为平台级 D-129 总闸门；关闭时所有租户被强制覆盖为禁用。",
+    "driversLabel": "允许开启个人订阅登录的驱动白名单",
+    "driversDescription": "仅列出支持个人订阅登录的驱动（不包含 ACP 驱动）。租户仅能从此白名单的子集中选择放行。",
+    "driversEmpty": "当前没有支持个人订阅登录的驱动。",
+    "egressDomains": "官方预设出站域名（HTTPS 443）：{domains}",
+    "noEgressDomains": "无内置出站域名预设",
+    "saved": "平台个人订阅登录策略已保存"
   }
 }

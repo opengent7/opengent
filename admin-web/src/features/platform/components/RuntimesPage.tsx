@@ -1,13 +1,21 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MoreHorizontalIcon, PackageIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  MoreHorizontalIcon,
+  PackageIcon,
+  PlusIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -39,9 +47,11 @@ import {
 } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
+import { Textarea } from "~/components/ui/textarea";
 import { platformKeys, runtimesQuery } from "~/features/platform/api";
-import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
+import { RuntimeRegistrationSettingsCard } from "~/features/platform/components/RuntimeRegistrationSettingsCard";
+import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
 import { RuntimeVerificationsDialog } from "~/features/platform/components/RuntimeVerificationsDialog";
 import {
   missingTrustedIssuer,
@@ -50,12 +60,61 @@ import {
   type RuntimeFeature,
 } from "~/features/platform/runtimeFeatures";
 import { isVerificationGateError } from "~/features/platform/verification";
-import { StatusBadge } from "~/components/StatusBadge";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
+type RuntimeManifest = components["schemas"]["RuntimeManifest"];
 const IMAGE = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
+const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+
+function parseOfflineManifest(raw: string): { ok: true; value?: RuntimeManifest } | { ok: false } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true };
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
+    const obj = parsed as Record<string, unknown>;
+    if (
+      obj.schema !== 1 ||
+      typeof obj.version !== "string" ||
+      obj.version.trim() === "" ||
+      typeof obj.t3_version !== "string" ||
+      obj.t3_version.trim() === "" ||
+      !Array.isArray(obj.features) ||
+      !obj.features.every((f): f is RuntimeFeature => typeof f === "string")
+    ) {
+      return { ok: false };
+    }
+    if (obj.min_client_version !== undefined && typeof obj.min_client_version !== "string") {
+      return { ok: false };
+    }
+    if (obj.clis !== undefined) {
+      if (
+        !obj.clis ||
+        typeof obj.clis !== "object" ||
+        Array.isArray(obj.clis) ||
+        !Object.values(obj.clis).every((v) => typeof v === "string")
+      ) {
+        return { ok: false };
+      }
+    }
+    return {
+      ok: true,
+      value: {
+        schema: 1,
+        version: obj.version.trim(),
+        t3_version: obj.t3_version.trim(),
+        min_client_version:
+          typeof obj.min_client_version === "string" ? obj.min_client_version.trim() : undefined,
+        features: obj.features,
+        clis: obj.clis as Record<string, string> | undefined,
+      },
+    };
+  } catch {
+    return { ok: false };
+  }
+}
 
 export function RuntimesPage() {
   const { formatDate } = useTimeZoneFormats();
@@ -102,10 +161,17 @@ export function RuntimesPage() {
       id: "version",
       header: t("platform:runtimes.version"),
       cell: ({ row }) => (
-        <span className="flex items-center gap-1.5 font-mono font-medium">
-          {row.original.version}
-          {row.original.is_default ? <Badge>{t("platform:runtimes.default")}</Badge> : null}
-        </span>
+        <div className="flex flex-col gap-0.5">
+          <span className="flex items-center gap-1.5 font-mono font-medium">
+            {row.original.version}
+            {row.original.is_default ? <Badge>{t("platform:runtimes.default")}</Badge> : null}
+          </span>
+          {row.original.manifest_source ? (
+            <span className="text-xs text-muted-foreground">
+              {t(`platform:runtimes.sources.${row.original.manifest_source}`)}
+            </span>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -157,6 +223,30 @@ export function RuntimesPage() {
       header: "T3",
       meta: { label: "T3" },
       cell: ({ row }) => <span className="font-mono">{row.original.t3_version}</span>,
+    },
+    {
+      id: "installedClis",
+      header: t("platform:runtimes.installedClis"),
+      meta: { label: t("platform:runtimes.installedClis") },
+      cell: ({ row }) => {
+        const entries = Object.entries(row.original.installed_clis ?? {}).sort(([a], [b]) =>
+          a.localeCompare(b),
+        );
+        if (entries.length === 0) {
+          return (
+            <span className="text-muted-foreground">{t("platform:runtimes.noInstalledClis")}</span>
+          );
+        }
+        return (
+          <div className="flex flex-wrap gap-1">
+            {entries.map(([cli, ver]) => (
+              <Badge key={cli} variant="outline" className="font-mono">
+                {cli} {ver}
+              </Badge>
+            ))}
+          </div>
+        );
+      },
     },
     {
       id: "features",
@@ -314,6 +404,7 @@ export function RuntimesPage() {
           description: t("platform:runtimes.emptyDescription"),
         }}
       />
+      <RuntimeRegistrationSettingsCard />
       <RuntimeRolloutsSection versions={query.data?.items ?? []} />
       {adding ? <AddRuntimeDialog onClose={() => setAdding(false)} /> : null}
       {reports ? (
@@ -350,27 +441,62 @@ type AddRuntimeDialogProps = { onClose: () => void };
 
 function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
   const { t } = useTranslation(["platform", "common"]);
-  const [v, setV] = useState({
+  const [mode, setMode] = useState<"auto" | "manual">("auto");
+  const [showOffline, setShowOffline] = useState(false);
+  const [image, setImage] = useState("");
+  const [versionOverride, setVersionOverride] = useState("");
+  const [manifestText, setManifestText] = useState("");
+  const [skipAutoVerify, setSkipAutoVerify] = useState(false);
+
+  const [manual, setManual] = useState({
     version: "",
-    image: "",
     t3_version: "",
     runtime_agent_version: "",
     min_client_version: "",
   });
   const [features, setFeatures] = useState<RuntimeFeature[]>([]);
   const [publishNow, setPublishNow] = useState(false);
-  const imageOk = IMAGE.test(v.image);
-  const valid =
-    /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(v.version) && imageOk && v.t3_version.trim() !== "";
-  const add = useApiMutation({
+
+  const imageOk = IMAGE.test(image);
+  const activeVersionOverride = showOffline ? versionOverride : "";
+  const activeManifest = showOffline ? parseOfflineManifest(manifestText) : { ok: true as const };
+  const activeSkipAutoVerify = showOffline ? skipAutoVerify : false;
+  const overrideOk = activeVersionOverride === "" || VERSION_RE.test(activeVersionOverride);
+  const autoValid = imageOk && overrideOk && activeManifest.ok;
+  const manualValid = VERSION_RE.test(manual.version) && imageOk && manual.t3_version.trim() !== "";
+
+  const registerFromImage = useApiMutation({
+    mutationFn: () =>
+      api.runtimes.registerFromImage({
+        body: {
+          image,
+          version: activeVersionOverride || undefined,
+          manifest: activeManifest.ok ? activeManifest.value : undefined,
+          auto_verify: activeSkipAutoVerify ? false : undefined,
+        },
+      }),
+    invalidate: [platformKeys.runtimes()],
+    success: (res) => {
+      if (!res.created) {
+        return t("platform:runtimes.alreadyRegistered", { version: res.runtime.version });
+      }
+      if (res.verification_id) {
+        return t("platform:runtimes.autoRegisteredAndVerifying", { version: res.runtime.version });
+      }
+      return t("platform:runtimes.autoRegistered", { version: res.runtime.version });
+    },
+    onSuccess: onClose,
+  });
+
+  const addManual = useApiMutation({
     mutationFn: async () => {
       const created = await api.runtimes.create({
         body: {
-          version: v.version,
-          image: v.image,
-          t3_version: v.t3_version.trim(),
-          runtime_agent_version: v.runtime_agent_version || undefined,
-          min_client_version: v.min_client_version || undefined,
+          version: manual.version,
+          image,
+          t3_version: manual.t3_version.trim(),
+          runtime_agent_version: manual.runtime_agent_version || undefined,
+          min_client_version: manual.min_client_version || undefined,
           features: RUNTIME_FEATURES.filter((f) => features.includes(f)),
         },
       });
@@ -381,109 +507,232 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
     },
     invalidate: [platformKeys.runtimes()],
     success: publishNow
-      ? t("platform:runtimes.addedAndPublished", { version: v.version })
-      : t("platform:runtimes.added", { version: v.version }),
+      ? t("platform:runtimes.addedAndPublished", { version: manual.version })
+      : t("platform:runtimes.added", { version: manual.version }),
     onSuccess: onClose,
   });
-  const field = (k: keyof typeof v, label: string, placeholder?: string) => (
+
+  const manualField = (k: keyof typeof manual, label: string, placeholder?: string) => (
     <Field>
       <FieldLabel htmlFor={`rt-${k}`}>{label}</FieldLabel>
       <Input
         id={`rt-${k}`}
         className="font-mono"
         placeholder={placeholder}
-        value={v[k]}
-        onChange={(e) => setV({ ...v, [k]: e.target.value.trim() })}
+        value={manual[k]}
+        onChange={(e) => setManual({ ...manual, [k]: e.target.value.trim() })}
       />
     </Field>
   );
+
+  const submitting = mode === "auto" ? registerFromImage.isPending : addManual.isPending;
+  const canSubmit = mode === "auto" ? autoValid : manualValid;
+
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("platform:runtimes.add")}</DialogTitle>
         </DialogHeader>
-        <FieldGroup>
-          <div className="grid grid-cols-2 gap-3">
-            {field("version", t("platform:runtimes.version"), "0.4.0")}
-            {field("t3_version", t("platform:runtimes.t3"), "0.0.46")}
-          </div>
-          <Field data-invalid={v.image !== "" && !imageOk}>
-            <FieldLabel htmlFor="rt-image">{t("platform:runtimes.image")}</FieldLabel>
-            <Input
-              id="rt-image"
-              className="font-mono"
-              placeholder="registry.example.com/opengent/runtime@sha256:…"
-              value={v.image}
-              onChange={(e) => setV({ ...v, image: e.target.value.trim() })}
-            />
-            <FieldDescription>{t("platform:runtimes.imageHelp")}</FieldDescription>
-            {v.image !== "" && !imageOk ? (
-              <FieldError>{t("platform:runtimes.imageInvalid")}</FieldError>
-            ) : null}
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            {field("runtime_agent_version", t("platform:runtimes.agentVersion"))}
-            {field("min_client_version", t("platform:runtimes.minClient"))}
-          </div>
-          <FieldSet>
-            <FieldLegend variant="label">{t("platform:runtimes.features.label")}</FieldLegend>
-            <FieldDescription>{t("platform:runtimes.features.help")}</FieldDescription>
-            {RUNTIME_FEATURES.map((feature) => {
-              const key = runtimeFeatureKey(feature);
-              return (
-                <Field key={feature} orientation="horizontal">
+        {mode === "auto" ? (
+          <FieldGroup>
+            <p className="text-xs text-muted-foreground">
+              {t("platform:runtimes.autoRegisterHint")}
+            </p>
+            <Field data-invalid={image !== "" && !imageOk}>
+              <FieldLabel htmlFor="rt-image">{t("platform:runtimes.image")}</FieldLabel>
+              <Input
+                id="rt-image"
+                className="font-mono"
+                placeholder="registry.example.com/opengent/runtime@sha256:…"
+                value={image}
+                onChange={(e) => setImage(e.target.value.trim())}
+              />
+              <FieldDescription>{t("platform:runtimes.imageHelp")}</FieldDescription>
+              {image !== "" && !imageOk ? (
+                <FieldError>{t("platform:runtimes.imageInvalid")}</FieldError>
+              ) : null}
+            </Field>
+            <div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="-ml-2 h-8 text-xs text-muted-foreground"
+                aria-expanded={showOffline}
+                onClick={() => setShowOffline((v) => !v)}
+              >
+                {showOffline ? (
+                  <ChevronDownIcon data-icon="inline-start" />
+                ) : (
+                  <ChevronRightIcon data-icon="inline-start" />
+                )}
+                {t("platform:runtimes.offlineOptionsToggle")}
+              </Button>
+            </div>
+            {showOffline ? (
+              <>
+                <Field data-invalid={versionOverride !== "" && !overrideOk}>
+                  <FieldLabel htmlFor="rt-version-override">
+                    {t("platform:runtimes.versionOverride")}
+                  </FieldLabel>
+                  <Input
+                    id="rt-version-override"
+                    className="font-mono"
+                    placeholder="v0.4.0"
+                    value={versionOverride}
+                    onChange={(e) => setVersionOverride(e.target.value.trim())}
+                  />
+                  <FieldDescription>{t("platform:runtimes.versionOverrideHelp")}</FieldDescription>
+                </Field>
+                <Field data-invalid={!activeManifest.ok}>
+                  <FieldLabel htmlFor="rt-manifest-json">
+                    {t("platform:runtimes.manifestJson")}
+                  </FieldLabel>
+                  <Textarea
+                    id="rt-manifest-json"
+                    rows={5}
+                    className="font-mono text-xs"
+                    placeholder='{"schema":1,"version":"v0.4.0","t3_version":"0.1.15","features":["trusted_issuer"]}'
+                    value={manifestText}
+                    onChange={(e) => setManifestText(e.target.value)}
+                  />
+                  <FieldDescription>{t("platform:runtimes.manifestJsonHelp")}</FieldDescription>
+                  {!activeManifest.ok ? (
+                    <FieldError>{t("platform:runtimes.manifestJsonInvalid")}</FieldError>
+                  ) : null}
+                </Field>
+                <Field orientation="horizontal">
                   <Checkbox
-                    id={`rt-feature-${key}`}
-                    checked={features.includes(feature)}
-                    onCheckedChange={(checked) =>
-                      setFeatures(
-                        checked ? [...features, feature] : features.filter((f) => f !== feature),
-                      )
-                    }
+                    id="rt-skip-auto-verify"
+                    checked={skipAutoVerify}
+                    onCheckedChange={(checked) => setSkipAutoVerify(checked === true)}
                   />
                   <FieldContent>
-                    <FieldLabel htmlFor={`rt-feature-${key}`}>
-                      {t(`platform:runtimes.features.items.${key}.label`)}
-                      <span aria-hidden className="font-mono font-normal text-muted-foreground">
-                        {feature}
-                      </span>
+                    <FieldLabel htmlFor="rt-skip-auto-verify">
+                      {t("platform:runtimes.skipAutoVerify")}
                     </FieldLabel>
-                    <FieldDescription>
-                      {t(`platform:runtimes.features.items.${key}.help`)}
-                    </FieldDescription>
+                    <FieldDescription>{t("platform:runtimes.skipAutoVerifyHelp")}</FieldDescription>
                   </FieldContent>
                 </Field>
-              );
-            })}
-            {missingTrustedIssuer(features) ? (
-              <Alert>
-                <TriangleAlertIcon />
-                <AlertDescription>
-                  {t("platform:runtimes.features.mcpNeedsTrustedIssuer")}
-                </AlertDescription>
-              </Alert>
+              </>
             ) : null}
-          </FieldSet>
-          <Field orientation="horizontal">
-            <Checkbox
-              id="rt-publish-now"
-              checked={publishNow}
-              onCheckedChange={(checked) => setPublishNow(checked === true)}
-            />
-            <FieldContent>
-              <FieldLabel htmlFor="rt-publish-now">{t("platform:runtimes.publishNow")}</FieldLabel>
-              <FieldDescription>{t("platform:runtimes.publishNowHelp")}</FieldDescription>
-            </FieldContent>
-          </Field>
-        </FieldGroup>
+            <div>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="h-auto p-0 text-xs text-muted-foreground"
+                disabled={submitting}
+                onClick={() => setMode("manual")}
+              >
+                {t("platform:runtimes.switchToManual")}
+              </Button>
+            </div>
+          </FieldGroup>
+        ) : (
+          <FieldGroup>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">
+                {t("platform:runtimes.manualFallbackHint")}
+              </p>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="h-auto shrink-0 p-0 text-xs"
+                disabled={submitting}
+                onClick={() => setMode("auto")}
+              >
+                {t("platform:runtimes.switchToAuto")}
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {manualField("version", t("platform:runtimes.version"), "0.4.0")}
+              {manualField("t3_version", t("platform:runtimes.t3"), "0.0.46")}
+            </div>
+            <Field data-invalid={image !== "" && !imageOk}>
+              <FieldLabel htmlFor="rt-image">{t("platform:runtimes.image")}</FieldLabel>
+              <Input
+                id="rt-image"
+                className="font-mono"
+                placeholder="registry.example.com/opengent/runtime@sha256:…"
+                value={image}
+                onChange={(e) => setImage(e.target.value.trim())}
+              />
+              <FieldDescription>{t("platform:runtimes.imageHelp")}</FieldDescription>
+              {image !== "" && !imageOk ? (
+                <FieldError>{t("platform:runtimes.imageInvalid")}</FieldError>
+              ) : null}
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              {manualField("runtime_agent_version", t("platform:runtimes.agentVersion"))}
+              {manualField("min_client_version", t("platform:runtimes.minClient"))}
+            </div>
+            <FieldSet>
+              <FieldLegend variant="label">{t("platform:runtimes.features.label")}</FieldLegend>
+              <FieldDescription>{t("platform:runtimes.features.help")}</FieldDescription>
+              {RUNTIME_FEATURES.map((feature) => {
+                const key = runtimeFeatureKey(feature);
+                return (
+                  <Field key={feature} orientation="horizontal">
+                    <Checkbox
+                      id={`rt-feature-${key}`}
+                      checked={features.includes(feature)}
+                      onCheckedChange={(checked) =>
+                        setFeatures(
+                          checked ? [...features, feature] : features.filter((f) => f !== feature),
+                        )
+                      }
+                    />
+                    <FieldContent>
+                      <FieldLabel htmlFor={`rt-feature-${key}`}>
+                        {t(`platform:runtimes.features.items.${key}.label`)}
+                        <span aria-hidden className="font-mono font-normal text-muted-foreground">
+                          {feature}
+                        </span>
+                      </FieldLabel>
+                      <FieldDescription>
+                        {t(`platform:runtimes.features.items.${key}.help`)}
+                      </FieldDescription>
+                    </FieldContent>
+                  </Field>
+                );
+              })}
+              {missingTrustedIssuer(features) ? (
+                <Alert>
+                  <TriangleAlertIcon />
+                  <AlertDescription>
+                    {t("platform:runtimes.features.mcpNeedsTrustedIssuer")}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+            </FieldSet>
+            <Field orientation="horizontal">
+              <Checkbox
+                id="rt-publish-now"
+                checked={publishNow}
+                onCheckedChange={(checked) => setPublishNow(checked === true)}
+              />
+              <FieldContent>
+                <FieldLabel htmlFor="rt-publish-now">
+                  {t("platform:runtimes.publishNow")}
+                </FieldLabel>
+                <FieldDescription>{t("platform:runtimes.publishNowHelp")}</FieldDescription>
+              </FieldContent>
+            </Field>
+          </FieldGroup>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
-          <Button disabled={!valid || add.isPending} onClick={() => add.mutate()}>
-            {add.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("common:actions.add")}
+          <Button
+            disabled={!canSubmit || submitting}
+            onClick={() => (mode === "auto" ? registerFromImage.mutate() : addManual.mutate())}
+          >
+            {submitting ? <Spinner data-icon="inline-start" /> : null}
+            {mode === "auto" ? t("platform:runtimes.registerFromImage") : t("common:actions.add")}
           </Button>
         </DialogFooter>
       </DialogContent>

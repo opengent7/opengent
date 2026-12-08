@@ -1219,7 +1219,7 @@ func (q *Queries) GetPublishableBuild(ctx context.Context, arg GetPublishableBui
 }
 
 const getPublishedRuntimeVersion = `-- name: GetPublishedRuntimeVersion :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features FROM runtime_versions WHERE (id = $1 OR version = $1) AND status = 'published'
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source FROM runtime_versions WHERE (id = $1 OR version = $1) AND status = 'published'
 `
 
 func (q *Queries) GetPublishedRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error) {
@@ -1239,6 +1239,8 @@ func (q *Queries) GetPublishedRuntimeVersion(ctx context.Context, id string) (Ru
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Features,
+		&i.InstalledClis,
+		&i.ManifestSource,
 	)
 	return i, err
 }

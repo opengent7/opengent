@@ -1,12 +1,12 @@
 # OpenGent 远程 Coding Agent 控制平台：需求设计文档
 
 > 状态：有效
-> 最后核对：2026-12-08（T3 Code 基线：D-130，v1.50）。此前 2026-12-07（D-129：将模型网关正文/能力/扩展及平台模式个人订阅登录（R8）硬限制改为默认保守的可配置开关，v1.49；同日 T3 Code 基线：D-125，v1.48）。此前 2026-12-06（T3 Code 基线：D-124，v1.47）。此前 2026-12-04（T3 Code 基线：D-121，v1.46）。此前 2026-12-03（T3 Code 基线：D-120，v1.45）。此前 2026-12-03（基线提交 89901416；同步 §11.6 上游基线引用与 §11.8 客户端多语言现状：v1.44）。此前 2026-12-02（基线提交 13de2009；Admin Web 租户导航分组重排与超级管理员 / 租户管理员双层概览补齐：v1.43）。此前 2026-12-01（T3 Code 基线：D-117）。此前 2026-11-30（T3 Code 基线：D-116）。此前 2026-11-27（基线 829ba380；新增项目托管云主机规划与本设备休眠历史验收，均非已交付能力）。此前 2026-11-26（T3 Code 基线：D-113，遥测改为默认关闭的设置开关）。此前 2026-11-21（T3 Code 基线：D-109；本地模式临时开放 T3 Connect：D-108；新增待决问题 28）。此前 2026-11-20（T3 Code 基线：D-107）。此前 2026-11-19（T3 Code 基线：D-104）。此前 2026-11-17（T3 Code 基线：D-103）。此前 2026-11-13（T3 Code 基线：D-102）。此前 2026-11-05（T3 Code 基线：D-094）。此前 2026-10-26（基线提交 3fe1e41f；更新桌面自签名要求与 D2 状态：D-087；其余内容保留原核对记录）。此前 2026-10-23（自定义镜像的规范形式：D-081）
+> 最后核对：2026-12-08（D-131：Runtime 镜像自描述自动登记、核心 CLI 预装扩展（`opencode` / `pi` / `antigravity`）、通道收敛与统一声明式 T3 Provider 策略重构规划，v1.51；同日 T3 Code 基线：D-130，v1.50）。此前 2026-12-07（D-129：将模型网关正文/能力/扩展及平台模式个人订阅登录（R8）硬限制改为默认保守的可配置开关，v1.49；同日 T3 Code 基线：D-125，v1.48）。此前 2026-12-06（T3 Code 基线：D-124，v1.47）。此前 2026-12-04（T3 Code 基线：D-121，v1.46）。此前 2026-12-03（T3 Code 基线：D-120，v1.45）。此前 2026-12-03（基线提交 89901416；同步 §11.6 上游基线引用与 §11.8 客户端多语言现状：v1.44）。此前 2026-12-02（基线提交 13de2009；Admin Web 租户导航分组重排与超级管理员 / 租户管理员双层概览补齐：v1.43）。此前 2026-12-01（T3 Code 基线：D-117）。此前 2026-11-30（T3 Code 基线：D-116）。此前 2026-11-27（基线 829ba380；新增项目托管云主机规划与本设备休眠历史验收，均非已交付能力）。此前 2026-11-26（T3 Code 基线：D-113，遥测改为默认关闭的设置开关）。此前 2026-11-21（T3 Code 基线：D-109；本地模式临时开放 T3 Connect：D-108；新增待决问题 28）。此前 2026-11-20（T3 Code 基线：D-107）。此前 2026-11-19（T3 Code 基线：D-104）。此前 2026-11-17（T3 Code 基线：D-103）。此前 2026-11-13（T3 Code 基线：D-102）。此前 2026-11-05（T3 Code 基线：D-094）。此前 2026-10-26（基线提交 3fe1e41f；更新桌面自签名要求与 D2 状态：D-087；其余内容保留原核对记录）。此前 2026-10-23（自定义镜像的规范形式：D-081）
 > 关联代码：server/、t3code/、deploy/
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.50（见下方变更记录） |
+| 文档版本 | v1.51（见下方变更记录） |
 | 日期 | 2026-10-10 |
 | 产品代号 | OpenGent |
 | 适用读者 | 产品、后端、前端、运维、测试、安全 |
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 摘要 |
 | --- | --- | --- |
+| v1.51 | 2026-12-08 | Runtime 版本改为镜像自描述自动登记（`auto_promote` 默认 `manual`）；Agent 目录重构为对齐 T3 Code `ProviderDriverKind` 的统一声明式 Provider 策略（远端原生 `ManagedPolicy` + 本地 D-098 双轨改写）；首批镜像扩展预装 `opencode`、`pi`、`antigravity`，两步废弃 `agent-packages` 通道并泛化 `og-init` 启动期安装为全目标应急通道；细化 D-129 个人订阅开关与 Provider 审批申请流（§9、§18.2 第 10 项；D-131，规划见 `plan-runtime-provider-catalog.md`）。 |
 | v1.50 | 2026-12-08 | T3 源码基线更新为上游 main `d6af543d8f`（版本 `0.1.15`），Runtime npm 回退版本更新为 `t3@0.1.15`，CLI 归档构建升级为 Node `26.14.0`（D-130、11.6）。 |
 | v1.49 | 2026-12-07 | 将模型网关正文/能力/扩展限制（D-076 / D-078 / D-082 / D-122 / D-127）与平台模式个人订阅登录限制（R8 / D-074）从绝对硬禁令调整为默认保守的平台/租户可配置开关（6.5、11.3、13.2、13.3、18.2；D-129，设计先行，各开关实现按专项 PR 落地）。 |
 | v1.48 | 2026-12-07 | T3 源码基线更新为上游 main `5f8c017426`（版本仍为 `0.1.14`），Runtime npm 回退版本不变（D-125、11.6）。 |
@@ -1271,6 +1272,8 @@ Runtime Version（rt-1.3.0）
 
 内置预设（P0）：Claude Code、Codex、OpenCode、Cursor CLI。P1：Grok Build、Antigravity（Antigravity 不需要 CLI，由 Runtime 设置启用）。P2：Gemini CLI、Qwen Code、Droid、Pi 等，需要新增 T3 Provider 适配器（可移植 Synara 的适配器或实现通用 ACP 适配器），新增 Provider 属于 Runtime 版本变更。
 
+> **2026-12-08 演进（见决策 D-131 与 [plan-runtime-provider-catalog.md](plan-runtime-provider-catalog.md)）**：Agent 目录统一收口为按 T3 Code `ProviderDriverKind` 管理的声明式 Provider 策略（代码常量承载能力矩阵，远端实例与桌面本地模式 D-098 共用改写规则、仅凭据绑定层分叉，远端接入 T3 原生 `ManagedPolicy`）；核心镜像首批扩展预装 `opencode`、`pi` 与 `antigravity`（`agy` CLI，其 OAuth/非网关认证模式受 D-129 开关与出站预设管控），原仅支持 Docker/SSH 的 `agent-packages` 制品通道两步废弃，改由 `og-init` 摘要校验启动期安装承担全目标长尾与 CVE 应急覆盖；支持成员自助发起 Provider 启用申请与管理员审批联动。
+
 **约束**：T3 只控制"已安装并已认证"的 Provider，且要求其 CLI 在非交互登录 shell 的 `PATH` 中可见。平台因此负责安装 CLI、配置 PATH、注入密钥或引导登录。
 
 ### 9.3 版本发现与制品（P0）
@@ -1311,7 +1314,7 @@ P0：超级管理员手动将版本标记为 `verified`。P1：平台自动运�
 - 基础镜像 = Debian slim + Node.js（版本与 T3 Runtime 要求一致）+ Python 3 + git（≥ 2.29，T3 的 Git 功能要求）+ gh 等源码托管 CLI + 常用工具（ripgrep、fd、jq、curl、build-essential 可选）+ `libatomic1`（npm 发布的 `t3` 是原生二进制，依赖它）+ bubblewrap（Agent 自带沙箱）+ 无头 Chrome 依赖库与 T3 固定版本的 chrome-headless-shell（预装，避免首次打开浏览器标签页时下载约 120MB）+ T3 Runtime + Runtime Agent + `og-init`。
 - T3 Runtime 自带的自更新（`t3 update` 与启动器更新协议）在私有镜像中关闭，版本完全由平台管理。
 - 镜像变体：`standard`、`full`（附带常见语言工具链，P1）；租户可基于平台镜像构建**自定义镜像**（在 Admin Web 填写附加 Dockerfile 片段，平台构建并推送，P2）。注：规范形式已改为结构化规范（包、环境变量、文件、`run` 命令，平台渲染 Dockerfile），不开放自由 Dockerfile 片段，见决策 D-081 与 `plan-custom-images.md`。
-- 镜像必须固定 digest；发布时记录 SBOM 与漏洞扫描结果（P1，Trivy）。
+- 镜像必须固定 digest；发布时记录 SBOM 与漏洞扫描结果（P1，Trivy）；镜像构建时写入 OCI Labels 与 `/opt/opengent/runtime.json` 自描述版本、内置 CLI 版本与 `features`，支持 CI/CLI 与控制面启动自动幂等登记（默认 `auto_promote=manual`，见决策 D-131）。
 - SSH 目标使用同内容的 tarball 版本。
 - **兼容矩阵**：Runtime 版本声明支持的 Agent 版本范围与最低客户端版本；不兼容组合在 UI 中不可选。客户端与 Runtime 之间的功能差异由 T3 的能力协商处理（客户端按环境描述符中的能力启用功能），平台只需阻止低于最低版本的客户端。
 - **Runtime 升级**：K8s/Docker 需要替换镜像，即重建 Pod/容器（持久卷不变），按 9.5 的升级策略执行。
@@ -2069,7 +2072,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | 7 | 数据驻留 | 快照存平台对象存储，支持重建后恢复 | 5.3.7 |
 | 8 | 桌面端分发 | 当前采用自签名，公共可信证书与公证为未来可选扩展（D-087）；更新源 SaaS 由运营方托管，私有化由 Gateway 分发 | 11.9 |
 | 9 | 语言与技术栈 | Go + Gin + PostgreSQL，Redis / MQ 按需；Admin Web 与 T3 Code 同栈 | 4.4 |
-| 10 | Agent 覆盖 | 本期 Claude Code、Codex、OpenCode、Cursor | 9.2 |
+| 10 | Agent 覆盖 | 原定 Claude Code、Codex、OpenCode、Cursor；2026-12-08 调整为按 T3 Code `ProviderDriverKind` 能力分类管理：Runtime 核心镜像在 `claude-code`、`codex` 基础上首批扩展预装 `opencode`、`pi`、`antigravity`（`agy` CLI，非网关/OAuth 模式受 D-129 开关管控）；长尾/ACP 与 CVE 应急覆盖走 `og-init` 摘要校验安装；`cursor`、`kiro`、`fx`、`muse` 暂不预装进默认镜像（见 D-131） | 9.2、9.6 |
 | 11 | 项目内角色 | 项目管理员提前到 P0 | 3.2 |
 | 12 | 实例域名 | SaaS 由平台运营方注册管理，私有化由部署方提供 | 7.7 |
 | 13 | 托管沙箱平台 | 允许接入；2026-10-17 调整为：保留自研 K8s / K3s 为主线，统一 Provider 接口随 M2 为 P0，首批 OpenSandbox 与 E2B 兼容驱动为 P1（M2），其余平台按 8.8.2 排期（D-046，原"不在前期范围"作废） | 8.8 |

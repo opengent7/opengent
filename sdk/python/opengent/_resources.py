@@ -20,6 +20,7 @@ from ._models import (
     AgentVersion,
     AllowCapabilityEgressRequest,
     ApproveAgentPluginVersionRequest,
+    ApproveProviderEnableRequest,
     ArchiveInstanceRequest,
     AuditLogList,
     BlockRequest,
@@ -60,6 +61,8 @@ from ._models import (
     CreateModelVirtualKeyRequest,
     CreatePoolGrantRequest,
     CreateProjectRequest,
+    CreateProviderEnableRequest,
+    CreateRuntimeCliOverrideRequest,
     CreateRuntimeRequest,
     CreateRuntimeRolloutRequest,
     CreateSecretRequest,
@@ -169,6 +172,8 @@ from ._models import (
     ListPlatformAuditLogsResult,
     ListPlatformImageBuildsStatusItem,
     ListProjectMembersResponse200,
+    ListProviderDefinitionsResponse200,
+    ListRuntimeCliOverridesResponse200,
     ListRuntimesResponse200,
     ListRuntimeVerificationsResponse200,
     ListSecretsScope,
@@ -180,6 +185,7 @@ from ._models import (
     ListTargetsResponse200,
     ListTenantAgentsResponse200,
     ListTenantDomainsResponse200,
+    ListTenantProvidersResponse200,
     ListTenantsStatus,
     LlmBackendCostList,
     LlmRequestAttemptsResponse,
@@ -239,6 +245,7 @@ from ._models import (
     ModelRouteRevisionList,
     ModelVirtualKey,
     ModelVirtualKeyList,
+    MyProviderConfigsResponse,
     NativeAuthorization,
     NativeAuthorizationRequest,
     NativeTokenRequest,
@@ -256,6 +263,7 @@ from ._models import (
     PlatformImageBuildList,
     PlatformOverview,
     PlatformProjectList,
+    PlatformProviderPolicy,
     PlatformUserList,
     PoolGrant,
     PoolGrantList,
@@ -266,6 +274,10 @@ from ._models import (
     ProjectMember,
     ProjectUpdate,
     PromoteRuntimeRolloutRequest,
+    ProviderDriverKind,
+    ProviderEnableRequest,
+    ProviderEnableRequestPage,
+    ProviderRequestStatus,
     PublicBranding,
     PublishAgentVersionRequest,
     PublishCustomImageRequest,
@@ -275,9 +287,12 @@ from ._models import (
     RebuildInstanceRequest,
     ReconcileAutoGroupsResponse,
     RefreshRequest,
+    RegisterRuntimeFromImageRequest,
+    RegisterRuntimeFromImageResponse,
     RegistrationToken,
     RegistryToken,
     RejectCustomImageRevisionRequest,
+    RejectProviderEnableRequest,
     RejectSignupRequestBody,
     RelayCertRenewal,
     RelayCertRenewalList,
@@ -288,6 +303,8 @@ from ._models import (
     ResetModelRouteGroupCooldownResponse,
     RestoreInstanceRequest,
     RotateModelVirtualKeyRequest,
+    RuntimeCliOverride,
+    RuntimeRegistrationSettings,
     RuntimeRollout,
     RuntimeRolloutList,
     RuntimeVerification,
@@ -345,6 +362,7 @@ from ._models import (
     TenantList,
     TenantMember,
     TenantMemberList,
+    TenantProvider,
     TenantQuota,
     TenantSecurityPolicy,
     TenantStatusChange,
@@ -368,8 +386,10 @@ from ._models import (
     UpdateModelGatewayProviderRequest,
     UpdateModelProviderRequest,
     UpdateModelRouteGroupRequest,
+    UpdatePlatformProviderPolicyRequest,
     UpdateProjectLlmBudgetRequest,
     UpdateProjectMemberRequest,
+    UpdateRuntimeRegistrationSettingsRequest,
     UpdateSecretRequest,
     UpdateServiceAccountRequest,
     UpdateSkillRequest,
@@ -377,6 +397,7 @@ from ._models import (
     UpdateTenantAgentPackagePolicyRequest,
     UpdateTenantAgentRequest,
     UpdateTenantDomainBody,
+    UpdateTenantProviderRequest,
     UpgradeInstanceRequest,
     UpgradeInstanceResponse,
     UsageReport,
@@ -427,6 +448,7 @@ class _Resources:
         self.platform = PlatformResource(self)  # type: ignore[arg-type]
         self.pool_grants = PoolGrantsResource(self)  # type: ignore[arg-type]
         self.projects = ProjectsResource(self)  # type: ignore[arg-type]
+        self.providers = ProvidersResource(self)  # type: ignore[arg-type]
         self.quotas = QuotasResource(self)  # type: ignore[arg-type]
         self.registry = RegistryResource(self)  # type: ignore[arg-type]
         self.runtimes = RuntimesResource(self)  # type: ignore[arg-type]
@@ -2111,6 +2133,12 @@ class MeResource:
         """getMe (GET /me)."""
         return self._c._call("GET", "/me", Me)
 
+    def get_my_provider_configs(self, *, project_id: str) -> MyProviderConfigsResponse:
+        """getMyProviderConfigs (GET /me/provider-configs)."""
+        return self._c._call(
+            "GET", "/me/provider-configs", MyProviderConfigsResponse, params={"project_id": project_id}
+        )
+
     def list_my_api_tokens(self) -> ListMyAPITokensResponse200:
         """listMyAPITokens (GET /me/api-tokens)."""
         return self._c._call("GET", "/me/api-tokens", ListMyAPITokensResponse200)
@@ -3000,10 +3028,40 @@ class PlatformResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
+    def block_runtime_cli_override(
+        self, override: str, *, body: BlockRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeCliOverride:
+        """blockRuntimeCliOverride (POST /platform/cli-overrides/{override}:block)."""
+        return self._c._call(
+            "POST",
+            f"/platform/cli-overrides/{_q(override)}:block",
+            RuntimeCliOverride,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def create_brand_asset(self, *, body: BrandAssetUpload, idempotency_key: Unset | str = UNSET) -> BrandAsset:
         """createPlatformBrandAsset (POST /platform/brand-assets)."""
         return self._c._call(
             "POST", "/platform/brand-assets", BrandAsset, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def create_runtime_cli_override(
+        self, *, body: CreateRuntimeCliOverrideRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeCliOverride:
+        """createRuntimeCliOverride (POST /platform/cli-overrides)."""
+        return self._c._call(
+            "POST",
+            "/platform/cli-overrides",
+            RuntimeCliOverride,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def delete_runtime_cli_override(self, override: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteRuntimeCliOverride (DELETE /platform/cli-overrides/{override})."""
+        return self._c._call(
+            "DELETE", f"/platform/cli-overrides/{_q(override)}", None, headers={"Idempotency-Key": idempotency_key}
         )
 
     def enter_tenant_view(self, tenant: str, *, idempotency_key: Unset | str = UNSET) -> None:
@@ -3032,9 +3090,17 @@ class PlatformResource:
         """getPlatformOverview (GET /platform/overview)."""
         return self._c._call("GET", "/platform/overview", PlatformOverview, params={"days": days, "tz": tz})
 
+    def get_provider_policy(self) -> PlatformProviderPolicy:
+        """getPlatformProviderPolicy (GET /platform/provider-policy)."""
+        return self._c._call("GET", "/platform/provider-policy", PlatformProviderPolicy)
+
     def get_relay_settings(self) -> RelaySettings:
         """getRelaySettings (GET /platform/relay-settings)."""
         return self._c._call("GET", "/platform/relay-settings", RelaySettings)
+
+    def get_runtime_registration_settings(self) -> RuntimeRegistrationSettings:
+        """getRuntimeRegistrationSettings (GET /platform/runtime-registration-settings)."""
+        return self._c._call("GET", "/platform/runtime-registration-settings", RuntimeRegistrationSettings)
 
     def get_sandbox_driver_settings(self) -> SandboxDriverSettings:
         """getSandboxDriverSettings (GET /platform/sandbox-driver-settings)."""
@@ -3101,6 +3167,10 @@ class PlatformResource:
             RelayCertRenewalList,
             params={"page_size": page_size, "page_token": page_token, "open_only": open_only},
         )
+
+    def list_runtime_cli_overrides(self) -> ListRuntimeCliOverridesResponse200:
+        """listRuntimeCliOverrides (GET /platform/cli-overrides)."""
+        return self._c._call("GET", "/platform/cli-overrides", ListRuntimeCliOverridesResponse200)
 
     def list_signup_requests(
         self,
@@ -3197,10 +3267,34 @@ class PlatformResource:
             body=body,
         )
 
+    def update_provider_policy(
+        self, *, body: UpdatePlatformProviderPolicyRequest, idempotency_key: Unset | str = UNSET
+    ) -> PlatformProviderPolicy:
+        """updatePlatformProviderPolicy (PUT /platform/provider-policy)."""
+        return self._c._call(
+            "PUT",
+            "/platform/provider-policy",
+            PlatformProviderPolicy,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def update_relay_settings(self, *, body: RelaySettings, idempotency_key: Unset | str = UNSET) -> RelaySettings:
         """updateRelaySettings (PUT /platform/relay-settings)."""
         return self._c._call(
             "PUT", "/platform/relay-settings", RelaySettings, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def update_runtime_registration_settings(
+        self, *, body: UpdateRuntimeRegistrationSettingsRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeRegistrationSettings:
+        """updateRuntimeRegistrationSettings (PUT /platform/runtime-registration-settings)."""
+        return self._c._call(
+            "PUT",
+            "/platform/runtime-registration-settings",
+            RuntimeRegistrationSettings,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     def update_sandbox_driver_settings(
@@ -3377,6 +3471,92 @@ class ProjectsResource:
         )
 
 
+class ProvidersResource:
+    """providers namespace."""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def approve_request(
+        self,
+        provider_request: str,
+        *,
+        body: Unset | ApproveProviderEnableRequest = UNSET,
+        idempotency_key: Unset | str = UNSET,
+    ) -> ProviderEnableRequest:
+        """approveProviderRequest (POST /provider-requests/{provider_request}:approve)."""
+        return self._c._call(
+            "POST",
+            f"/provider-requests/{_q(provider_request)}:approve",
+            ProviderEnableRequest,
+            headers={"Idempotency-Key": idempotency_key},
+            body=ApproveProviderEnableRequest() if isinstance(body, Unset) else body,
+        )
+
+    def create_request(
+        self, *, body: CreateProviderEnableRequest, idempotency_key: Unset | str = UNSET
+    ) -> ProviderEnableRequest:
+        """createProviderRequest (POST /provider-requests)."""
+        return self._c._call(
+            "POST", "/provider-requests", ProviderEnableRequest, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def list_definitions(self) -> ListProviderDefinitionsResponse200:
+        """listProviderDefinitions (GET /providers)."""
+        return self._c._call("GET", "/providers", ListProviderDefinitionsResponse200)
+
+    def list_requests(
+        self,
+        *,
+        project_id: Unset | str = UNSET,
+        status: Unset | ProviderRequestStatus = UNSET,
+        page_size: Unset | int = 50,
+        page_token: Unset | str = UNSET,
+        include_total: Unset | bool = UNSET,
+    ) -> ProviderEnableRequestPage:
+        """listProviderRequests (GET /provider-requests)."""
+        return self._c._call(
+            "GET",
+            "/provider-requests",
+            ProviderEnableRequestPage,
+            params={
+                "project_id": project_id,
+                "status": status,
+                "page_size": page_size,
+                "page_token": page_token,
+                "include_total": include_total,
+            },
+        )
+
+    def list_tenant(self) -> ListTenantProvidersResponse200:
+        """listTenantProviders (GET /tenant-providers)."""
+        return self._c._call("GET", "/tenant-providers", ListTenantProvidersResponse200)
+
+    def reject_request(
+        self, provider_request: str, *, body: RejectProviderEnableRequest, idempotency_key: Unset | str = UNSET
+    ) -> ProviderEnableRequest:
+        """rejectProviderRequest (POST /provider-requests/{provider_request}:reject)."""
+        return self._c._call(
+            "POST",
+            f"/provider-requests/{_q(provider_request)}:reject",
+            ProviderEnableRequest,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def update_tenant(
+        self, driver: ProviderDriverKind, *, body: UpdateTenantProviderRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantProvider:
+        """updateTenantProvider (PATCH /tenant-providers/{driver})."""
+        return self._c._call(
+            "PATCH",
+            f"/tenant-providers/{_q(driver)}",
+            TenantProvider,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+
 class QuotasResource:
     """quotas namespace."""
 
@@ -3548,6 +3728,18 @@ class RuntimesResource:
             f"/runtimes/{_q(runtime_version)}:publish",
             RuntimeVersion,
             headers={"Idempotency-Key": idempotency_key},
+        )
+
+    def register_from_image(
+        self, *, body: RegisterRuntimeFromImageRequest, idempotency_key: Unset | str = UNSET
+    ) -> RegisterRuntimeFromImageResponse:
+        """registerRuntimeFromImage (POST /runtimes:register-from-image)."""
+        return self._c._call(
+            "POST",
+            "/runtimes:register-from-image",
+            RegisterRuntimeFromImageResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     def resume_rollout(self, rollout: str, *, idempotency_key: Unset | str = UNSET) -> RuntimeRollout:
@@ -4177,6 +4369,7 @@ class _AsyncResources:
         self.platform = AsyncPlatformResource(self)  # type: ignore[arg-type]
         self.pool_grants = AsyncPoolGrantsResource(self)  # type: ignore[arg-type]
         self.projects = AsyncProjectsResource(self)  # type: ignore[arg-type]
+        self.providers = AsyncProvidersResource(self)  # type: ignore[arg-type]
         self.quotas = AsyncQuotasResource(self)  # type: ignore[arg-type]
         self.registry = AsyncRegistryResource(self)  # type: ignore[arg-type]
         self.runtimes = AsyncRuntimesResource(self)  # type: ignore[arg-type]
@@ -5887,6 +6080,12 @@ class AsyncMeResource:
         """getMe (GET /me)."""
         return await self._c._call("GET", "/me", Me)
 
+    async def get_my_provider_configs(self, *, project_id: str) -> MyProviderConfigsResponse:
+        """getMyProviderConfigs (GET /me/provider-configs)."""
+        return await self._c._call(
+            "GET", "/me/provider-configs", MyProviderConfigsResponse, params={"project_id": project_id}
+        )
+
     async def list_my_api_tokens(self) -> ListMyAPITokensResponse200:
         """listMyAPITokens (GET /me/api-tokens)."""
         return await self._c._call("GET", "/me/api-tokens", ListMyAPITokensResponse200)
@@ -6800,10 +6999,40 @@ class AsyncPlatformResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
+    async def block_runtime_cli_override(
+        self, override: str, *, body: BlockRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeCliOverride:
+        """blockRuntimeCliOverride (POST /platform/cli-overrides/{override}:block)."""
+        return await self._c._call(
+            "POST",
+            f"/platform/cli-overrides/{_q(override)}:block",
+            RuntimeCliOverride,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def create_brand_asset(self, *, body: BrandAssetUpload, idempotency_key: Unset | str = UNSET) -> BrandAsset:
         """createPlatformBrandAsset (POST /platform/brand-assets)."""
         return await self._c._call(
             "POST", "/platform/brand-assets", BrandAsset, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def create_runtime_cli_override(
+        self, *, body: CreateRuntimeCliOverrideRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeCliOverride:
+        """createRuntimeCliOverride (POST /platform/cli-overrides)."""
+        return await self._c._call(
+            "POST",
+            "/platform/cli-overrides",
+            RuntimeCliOverride,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def delete_runtime_cli_override(self, override: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteRuntimeCliOverride (DELETE /platform/cli-overrides/{override})."""
+        return await self._c._call(
+            "DELETE", f"/platform/cli-overrides/{_q(override)}", None, headers={"Idempotency-Key": idempotency_key}
         )
 
     async def enter_tenant_view(self, tenant: str, *, idempotency_key: Unset | str = UNSET) -> None:
@@ -6832,9 +7061,17 @@ class AsyncPlatformResource:
         """getPlatformOverview (GET /platform/overview)."""
         return await self._c._call("GET", "/platform/overview", PlatformOverview, params={"days": days, "tz": tz})
 
+    async def get_provider_policy(self) -> PlatformProviderPolicy:
+        """getPlatformProviderPolicy (GET /platform/provider-policy)."""
+        return await self._c._call("GET", "/platform/provider-policy", PlatformProviderPolicy)
+
     async def get_relay_settings(self) -> RelaySettings:
         """getRelaySettings (GET /platform/relay-settings)."""
         return await self._c._call("GET", "/platform/relay-settings", RelaySettings)
+
+    async def get_runtime_registration_settings(self) -> RuntimeRegistrationSettings:
+        """getRuntimeRegistrationSettings (GET /platform/runtime-registration-settings)."""
+        return await self._c._call("GET", "/platform/runtime-registration-settings", RuntimeRegistrationSettings)
 
     async def get_sandbox_driver_settings(self) -> SandboxDriverSettings:
         """getSandboxDriverSettings (GET /platform/sandbox-driver-settings)."""
@@ -6901,6 +7138,10 @@ class AsyncPlatformResource:
             RelayCertRenewalList,
             params={"page_size": page_size, "page_token": page_token, "open_only": open_only},
         )
+
+    async def list_runtime_cli_overrides(self) -> ListRuntimeCliOverridesResponse200:
+        """listRuntimeCliOverrides (GET /platform/cli-overrides)."""
+        return await self._c._call("GET", "/platform/cli-overrides", ListRuntimeCliOverridesResponse200)
 
     async def list_signup_requests(
         self,
@@ -6999,12 +7240,36 @@ class AsyncPlatformResource:
             body=body,
         )
 
+    async def update_provider_policy(
+        self, *, body: UpdatePlatformProviderPolicyRequest, idempotency_key: Unset | str = UNSET
+    ) -> PlatformProviderPolicy:
+        """updatePlatformProviderPolicy (PUT /platform/provider-policy)."""
+        return await self._c._call(
+            "PUT",
+            "/platform/provider-policy",
+            PlatformProviderPolicy,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def update_relay_settings(
         self, *, body: RelaySettings, idempotency_key: Unset | str = UNSET
     ) -> RelaySettings:
         """updateRelaySettings (PUT /platform/relay-settings)."""
         return await self._c._call(
             "PUT", "/platform/relay-settings", RelaySettings, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def update_runtime_registration_settings(
+        self, *, body: UpdateRuntimeRegistrationSettingsRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeRegistrationSettings:
+        """updateRuntimeRegistrationSettings (PUT /platform/runtime-registration-settings)."""
+        return await self._c._call(
+            "PUT",
+            "/platform/runtime-registration-settings",
+            RuntimeRegistrationSettings,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     async def update_sandbox_driver_settings(
@@ -7189,6 +7454,92 @@ class AsyncProjectsResource:
         )
 
 
+class AsyncProvidersResource:
+    """providers namespace."""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def approve_request(
+        self,
+        provider_request: str,
+        *,
+        body: Unset | ApproveProviderEnableRequest = UNSET,
+        idempotency_key: Unset | str = UNSET,
+    ) -> ProviderEnableRequest:
+        """approveProviderRequest (POST /provider-requests/{provider_request}:approve)."""
+        return await self._c._call(
+            "POST",
+            f"/provider-requests/{_q(provider_request)}:approve",
+            ProviderEnableRequest,
+            headers={"Idempotency-Key": idempotency_key},
+            body=ApproveProviderEnableRequest() if isinstance(body, Unset) else body,
+        )
+
+    async def create_request(
+        self, *, body: CreateProviderEnableRequest, idempotency_key: Unset | str = UNSET
+    ) -> ProviderEnableRequest:
+        """createProviderRequest (POST /provider-requests)."""
+        return await self._c._call(
+            "POST", "/provider-requests", ProviderEnableRequest, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def list_definitions(self) -> ListProviderDefinitionsResponse200:
+        """listProviderDefinitions (GET /providers)."""
+        return await self._c._call("GET", "/providers", ListProviderDefinitionsResponse200)
+
+    async def list_requests(
+        self,
+        *,
+        project_id: Unset | str = UNSET,
+        status: Unset | ProviderRequestStatus = UNSET,
+        page_size: Unset | int = 50,
+        page_token: Unset | str = UNSET,
+        include_total: Unset | bool = UNSET,
+    ) -> ProviderEnableRequestPage:
+        """listProviderRequests (GET /provider-requests)."""
+        return await self._c._call(
+            "GET",
+            "/provider-requests",
+            ProviderEnableRequestPage,
+            params={
+                "project_id": project_id,
+                "status": status,
+                "page_size": page_size,
+                "page_token": page_token,
+                "include_total": include_total,
+            },
+        )
+
+    async def list_tenant(self) -> ListTenantProvidersResponse200:
+        """listTenantProviders (GET /tenant-providers)."""
+        return await self._c._call("GET", "/tenant-providers", ListTenantProvidersResponse200)
+
+    async def reject_request(
+        self, provider_request: str, *, body: RejectProviderEnableRequest, idempotency_key: Unset | str = UNSET
+    ) -> ProviderEnableRequest:
+        """rejectProviderRequest (POST /provider-requests/{provider_request}:reject)."""
+        return await self._c._call(
+            "POST",
+            f"/provider-requests/{_q(provider_request)}:reject",
+            ProviderEnableRequest,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def update_tenant(
+        self, driver: ProviderDriverKind, *, body: UpdateTenantProviderRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantProvider:
+        """updateTenantProvider (PATCH /tenant-providers/{driver})."""
+        return await self._c._call(
+            "PATCH",
+            f"/tenant-providers/{_q(driver)}",
+            TenantProvider,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+
 class AsyncQuotasResource:
     """quotas namespace."""
 
@@ -7362,6 +7713,18 @@ class AsyncRuntimesResource:
             f"/runtimes/{_q(runtime_version)}:publish",
             RuntimeVersion,
             headers={"Idempotency-Key": idempotency_key},
+        )
+
+    async def register_from_image(
+        self, *, body: RegisterRuntimeFromImageRequest, idempotency_key: Unset | str = UNSET
+    ) -> RegisterRuntimeFromImageResponse:
+        """registerRuntimeFromImage (POST /runtimes:register-from-image)."""
+        return await self._c._call(
+            "POST",
+            "/runtimes:register-from-image",
+            RegisterRuntimeFromImageResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     async def resume_rollout(self, rollout: str, *, idempotency_key: Unset | str = UNSET) -> RuntimeRollout:
@@ -7999,6 +8362,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listMyModelKeys": ("GET", "/me/model-keys"),
     "createMyModelKey": ("POST", "/me/model-keys"),
     "listMyModelKeyModels": ("GET", "/me/model-keys/models"),
+    "getMyProviderConfigs": ("GET", "/me/provider-configs"),
     "rotateMyModelKey": ("POST", "/me/model-keys/{key}:rotate"),
     "revokeMyModelKey": ("POST", "/me/model-keys/{key}:revoke"),
     "listServiceAccounts": ("GET", "/service-accounts"),
@@ -8069,6 +8433,13 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "blockAgentVersion": ("POST", "/agents/{agent}/versions/{version}:block"),
     "fetchAgentArtifacts": ("POST", "/agents/{agent}/versions/{version}:fetch"),
     "uploadAgentArtifact": ("PUT", "/agents/{agent}/versions/{version}/artifacts/{platform}"),
+    "listProviderDefinitions": ("GET", "/providers"),
+    "listTenantProviders": ("GET", "/tenant-providers"),
+    "updateTenantProvider": ("PATCH", "/tenant-providers/{driver}"),
+    "listProviderRequests": ("GET", "/provider-requests"),
+    "createProviderRequest": ("POST", "/provider-requests"),
+    "approveProviderRequest": ("POST", "/provider-requests/{provider_request}:approve"),
+    "rejectProviderRequest": ("POST", "/provider-requests/{provider_request}:reject"),
     "listTenantAgents": ("GET", "/tenant-agents"),
     "updateTenantAgent": ("PATCH", "/tenant-agents/{agent}"),
     "getTenantAgentPackagePolicy": ("GET", "/agent-package-policy"),
@@ -8085,6 +8456,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "promoteRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:promote"),
     "listRuntimes": ("GET", "/runtimes"),
     "createRuntime": ("POST", "/runtimes"),
+    "registerRuntimeFromImage": ("POST", "/runtimes:register-from-image"),
     "verifyRuntime": ("POST", "/runtimes/{runtime_version}:verify"),
     "listRuntimeVerifications": ("GET", "/runtimes/{runtime_version}/verifications"),
     "publishRuntime": ("POST", "/runtimes/{runtime_version}:publish"),
@@ -8332,6 +8704,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateDesktopReleasePolicy": ("PUT", "/desktop-releases/policy/{channel}"),
     "getSystemSettings": ("GET", "/settings"),
     "updateSystemSettings": ("PUT", "/settings"),
+    "getPlatformProviderPolicy": ("GET", "/platform/provider-policy"),
+    "updatePlatformProviderPolicy": ("PUT", "/platform/provider-policy"),
+    "getRuntimeRegistrationSettings": ("GET", "/platform/runtime-registration-settings"),
+    "updateRuntimeRegistrationSettings": ("PUT", "/platform/runtime-registration-settings"),
+    "listRuntimeCliOverrides": ("GET", "/platform/cli-overrides"),
+    "createRuntimeCliOverride": ("POST", "/platform/cli-overrides"),
+    "deleteRuntimeCliOverride": ("DELETE", "/platform/cli-overrides/{override}"),
+    "blockRuntimeCliOverride": ("POST", "/platform/cli-overrides/{override}:block"),
     "getAgentPackageSettings": ("GET", "/platform/agent-package-settings"),
     "updateAgentPackageSettings": ("PUT", "/platform/agent-package-settings"),
     "getImageBuildSettings": ("GET", "/platform/image-build-settings"),

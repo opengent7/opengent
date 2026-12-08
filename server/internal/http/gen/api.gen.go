@@ -1057,6 +1057,33 @@ func (e CreateModelRouteGroupRequestPiiMaskingOverride) Valid() bool {
 	}
 }
 
+// Defines values for CreateRuntimeCliOverrideRequestDriver.
+const (
+	CreateRuntimeCliOverrideRequestDriverAntigravity CreateRuntimeCliOverrideRequestDriver = "antigravity"
+	CreateRuntimeCliOverrideRequestDriverClaudeAgent CreateRuntimeCliOverrideRequestDriver = "claudeAgent"
+	CreateRuntimeCliOverrideRequestDriverCodex       CreateRuntimeCliOverrideRequestDriver = "codex"
+	CreateRuntimeCliOverrideRequestDriverOpencode    CreateRuntimeCliOverrideRequestDriver = "opencode"
+	CreateRuntimeCliOverrideRequestDriverPi          CreateRuntimeCliOverrideRequestDriver = "pi"
+)
+
+// Valid indicates whether the value is a known member of the CreateRuntimeCliOverrideRequestDriver enum.
+func (e CreateRuntimeCliOverrideRequestDriver) Valid() bool {
+	switch e {
+	case CreateRuntimeCliOverrideRequestDriverAntigravity:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverClaudeAgent:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverCodex:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverOpencode:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverPi:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateRuntimeRolloutRequestStrategy.
 const (
 	CreateRuntimeRolloutRequestStrategyCanary      CreateRuntimeRolloutRequestStrategy = "canary"
@@ -1770,9 +1797,10 @@ func (e EgressRuleAction) Valid() bool {
 
 // Defines values for EgressRuleSource.
 const (
-	EgressRuleSourceCapability EgressRuleSource = "capability"
-	EgressRuleSourceManual     EgressRuleSource = "manual"
-	EgressRuleSourceRequest    EgressRuleSource = "request"
+	EgressRuleSourceCapability     EgressRuleSource = "capability"
+	EgressRuleSourceManual         EgressRuleSource = "manual"
+	EgressRuleSourceProviderPreset EgressRuleSource = "provider_preset"
+	EgressRuleSourceRequest        EgressRuleSource = "request"
 )
 
 // Valid indicates whether the value is a known member of the EgressRuleSource enum.
@@ -1781,6 +1809,8 @@ func (e EgressRuleSource) Valid() bool {
 	case EgressRuleSourceCapability:
 		return true
 	case EgressRuleSourceManual:
+		return true
+	case EgressRuleSourceProviderPreset:
 		return true
 	case EgressRuleSourceRequest:
 		return true
@@ -1957,6 +1987,27 @@ func (e FetchModelGatewayUpstreamModelsRequestBaseApi) Valid() bool {
 	case FetchModelGatewayUpstreamModelsRequestBaseApiEmpty:
 		return true
 	case FetchModelGatewayUpstreamModelsRequestBaseApiResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GatewayProtocol.
+const (
+	GatewayProtocolAnthropic GatewayProtocol = "anthropic"
+	GatewayProtocolChat      GatewayProtocol = "chat"
+	GatewayProtocolResponses GatewayProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the GatewayProtocol enum.
+func (e GatewayProtocol) Valid() bool {
+	switch e {
+	case GatewayProtocolAnthropic:
+		return true
+	case GatewayProtocolChat:
+		return true
+	case GatewayProtocolResponses:
 		return true
 	default:
 		return false
@@ -6652,6 +6703,132 @@ func (e ProtocolProbeResultProtocol) Valid() bool {
 	}
 }
 
+// Defines values for ProviderCategory.
+const (
+	ProviderCategoryAccountOnly ProviderCategory = "account_only"
+	ProviderCategoryAcp         ProviderCategory = "acp"
+	ProviderCategoryGateway     ProviderCategory = "gateway"
+	ProviderCategoryHybrid      ProviderCategory = "hybrid"
+)
+
+// Valid indicates whether the value is a known member of the ProviderCategory enum.
+func (e ProviderCategory) Valid() bool {
+	switch e {
+	case ProviderCategoryAccountOnly:
+		return true
+	case ProviderCategoryAcp:
+		return true
+	case ProviderCategoryGateway:
+		return true
+	case ProviderCategoryHybrid:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderDriverKind.
+const (
+	ProviderDriverKindAcpRegistry ProviderDriverKind = "acpRegistry"
+	ProviderDriverKindAntigravity ProviderDriverKind = "antigravity"
+	ProviderDriverKindClaudeAgent ProviderDriverKind = "claudeAgent"
+	ProviderDriverKindCodex       ProviderDriverKind = "codex"
+	ProviderDriverKindCursor      ProviderDriverKind = "cursor"
+	ProviderDriverKindFx          ProviderDriverKind = "fx"
+	ProviderDriverKindKiro        ProviderDriverKind = "kiro"
+	ProviderDriverKindMuse        ProviderDriverKind = "muse"
+	ProviderDriverKindOpencode    ProviderDriverKind = "opencode"
+	ProviderDriverKindPi          ProviderDriverKind = "pi"
+)
+
+// Valid indicates whether the value is a known member of the ProviderDriverKind enum.
+func (e ProviderDriverKind) Valid() bool {
+	switch e {
+	case ProviderDriverKindAcpRegistry:
+		return true
+	case ProviderDriverKindAntigravity:
+		return true
+	case ProviderDriverKindClaudeAgent:
+		return true
+	case ProviderDriverKindCodex:
+		return true
+	case ProviderDriverKindCursor:
+		return true
+	case ProviderDriverKindFx:
+		return true
+	case ProviderDriverKindKiro:
+		return true
+	case ProviderDriverKindMuse:
+		return true
+	case ProviderDriverKindOpencode:
+		return true
+	case ProviderDriverKindPi:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderRequestMode.
+const (
+	ProviderRequestModeGateway       ProviderRequestMode = "gateway"
+	ProviderRequestModePersonalLogin ProviderRequestMode = "personal_login"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRequestMode enum.
+func (e ProviderRequestMode) Valid() bool {
+	switch e {
+	case ProviderRequestModeGateway:
+		return true
+	case ProviderRequestModePersonalLogin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderRequestStatus.
+const (
+	ProviderRequestStatusApproved ProviderRequestStatus = "approved"
+	ProviderRequestStatusPending  ProviderRequestStatus = "pending"
+	ProviderRequestStatusRejected ProviderRequestStatus = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRequestStatus enum.
+func (e ProviderRequestStatus) Valid() bool {
+	switch e {
+	case ProviderRequestStatusApproved:
+		return true
+	case ProviderRequestStatusPending:
+		return true
+	case ProviderRequestStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderRewriteSpecMode.
+const (
+	ProviderRewriteSpecModeDisabled      ProviderRewriteSpecMode = "disabled"
+	ProviderRewriteSpecModeGateway       ProviderRewriteSpecMode = "gateway"
+	ProviderRewriteSpecModePersonalLogin ProviderRewriteSpecMode = "personal_login"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRewriteSpecMode enum.
+func (e ProviderRewriteSpecMode) Valid() bool {
+	switch e {
+	case ProviderRewriteSpecModeDisabled:
+		return true
+	case ProviderRewriteSpecModeGateway:
+		return true
+	case ProviderRewriteSpecModePersonalLogin:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PublicBrandingDefaultLocale.
 const (
 	PublicBrandingDefaultLocaleEnUS PublicBrandingDefaultLocale = "en-US"
@@ -6811,11 +6988,30 @@ func (e RoleMappingRole) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeCliOverrideStatus.
+const (
+	RuntimeCliOverrideStatusBlocked   RuntimeCliOverrideStatus = "blocked"
+	RuntimeCliOverrideStatusPublished RuntimeCliOverrideStatus = "published"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeCliOverrideStatus enum.
+func (e RuntimeCliOverrideStatus) Valid() bool {
+	switch e {
+	case RuntimeCliOverrideStatusBlocked:
+		return true
+	case RuntimeCliOverrideStatusPublished:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeFeature.
 const (
 	RuntimeFeatureAcpQwenCode   RuntimeFeature = "acp:qwen-code"
 	RuntimeFeatureAgentPackages RuntimeFeature = "agent-packages"
 	RuntimeFeatureIdeCodeServer RuntimeFeature = "ide:code-server"
+	RuntimeFeatureManagedPolicy RuntimeFeature = "managed_policy"
 	RuntimeFeatureMcpAssertion  RuntimeFeature = "mcp_assertion"
 	RuntimeFeatureTrustedIssuer RuntimeFeature = "trusted_issuer"
 )
@@ -6829,9 +7025,44 @@ func (e RuntimeFeature) Valid() bool {
 		return true
 	case RuntimeFeatureIdeCodeServer:
 		return true
+	case RuntimeFeatureManagedPolicy:
+		return true
 	case RuntimeFeatureMcpAssertion:
 		return true
 	case RuntimeFeatureTrustedIssuer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeManifestSchema.
+const (
+	RuntimeManifestSchemaN1 RuntimeManifestSchema = 1
+)
+
+// Valid indicates whether the value is a known member of the RuntimeManifestSchema enum.
+func (e RuntimeManifestSchema) Valid() bool {
+	switch e {
+	case RuntimeManifestSchemaN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeRegistrationSettingsAutoPromote.
+const (
+	RuntimeRegistrationSettingsAutoPromoteManual     RuntimeRegistrationSettingsAutoPromote = "manual"
+	RuntimeRegistrationSettingsAutoPromoteOnVerified RuntimeRegistrationSettingsAutoPromote = "on_verified"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeRegistrationSettingsAutoPromote enum.
+func (e RuntimeRegistrationSettingsAutoPromote) Valid() bool {
+	switch e {
+	case RuntimeRegistrationSettingsAutoPromoteManual:
+		return true
+	case RuntimeRegistrationSettingsAutoPromoteOnVerified:
 		return true
 	default:
 		return false
@@ -6949,6 +7180,30 @@ func (e RuntimeVerificationSummaryStatus) Valid() bool {
 	case RuntimeVerificationSummaryStatusPending:
 		return true
 	case RuntimeVerificationSummaryStatusRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeVersionManifestSource.
+const (
+	RuntimeVersionManifestSourceBootstrap   RuntimeVersionManifestSource = "bootstrap"
+	RuntimeVersionManifestSourceImageLabels RuntimeVersionManifestSource = "image_labels"
+	RuntimeVersionManifestSourceManifest    RuntimeVersionManifestSource = "manifest"
+	RuntimeVersionManifestSourceManual      RuntimeVersionManifestSource = "manual"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeVersionManifestSource enum.
+func (e RuntimeVersionManifestSource) Valid() bool {
+	switch e {
+	case RuntimeVersionManifestSourceBootstrap:
+		return true
+	case RuntimeVersionManifestSourceImageLabels:
+		return true
+	case RuntimeVersionManifestSourceManifest:
+		return true
+	case RuntimeVersionManifestSourceManual:
 		return true
 	default:
 		return false
@@ -7821,16 +8076,16 @@ func (e SkillStatus) Valid() bool {
 
 // Defines values for SnapshotFormatVersion.
 const (
-	N1 SnapshotFormatVersion = 1
-	N2 SnapshotFormatVersion = 2
+	SnapshotFormatVersionN1 SnapshotFormatVersion = 1
+	SnapshotFormatVersionN2 SnapshotFormatVersion = 2
 )
 
 // Valid indicates whether the value is a known member of the SnapshotFormatVersion enum.
 func (e SnapshotFormatVersion) Valid() bool {
 	switch e {
-	case N1:
+	case SnapshotFormatVersionN1:
 		return true
-	case N2:
+	case SnapshotFormatVersionN2:
 		return true
 	default:
 		return false
@@ -9298,6 +9553,24 @@ func (e UpdateProjectMemberRequestRole) Valid() bool {
 	}
 }
 
+// Defines values for UpdateRuntimeRegistrationSettingsRequestAutoPromote.
+const (
+	UpdateRuntimeRegistrationSettingsRequestAutoPromoteManual     UpdateRuntimeRegistrationSettingsRequestAutoPromote = "manual"
+	UpdateRuntimeRegistrationSettingsRequestAutoPromoteOnVerified UpdateRuntimeRegistrationSettingsRequestAutoPromote = "on_verified"
+)
+
+// Valid indicates whether the value is a known member of the UpdateRuntimeRegistrationSettingsRequestAutoPromote enum.
+func (e UpdateRuntimeRegistrationSettingsRequestAutoPromote) Valid() bool {
+	switch e {
+	case UpdateRuntimeRegistrationSettingsRequestAutoPromoteManual:
+		return true
+	case UpdateRuntimeRegistrationSettingsRequestAutoPromoteOnVerified:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateSandboxTargetRequestDriver.
 const (
 	UpdateSandboxTargetRequestDriverCubesandbox UpdateSandboxTargetRequestDriver = "cubesandbox"
@@ -9535,6 +9808,30 @@ func (e UpdateTenantAgentRequestChannel) Valid() bool {
 	case UpdateTenantAgentRequestChannelBeta:
 		return true
 	case UpdateTenantAgentRequestChannelStable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateTenantProviderRequestRouteProtocolOverride.
+const (
+	UpdateTenantProviderRequestRouteProtocolOverrideAnthropic UpdateTenantProviderRequestRouteProtocolOverride = "anthropic"
+	UpdateTenantProviderRequestRouteProtocolOverrideChat      UpdateTenantProviderRequestRouteProtocolOverride = "chat"
+	UpdateTenantProviderRequestRouteProtocolOverrideEmpty     UpdateTenantProviderRequestRouteProtocolOverride = ""
+	UpdateTenantProviderRequestRouteProtocolOverrideResponses UpdateTenantProviderRequestRouteProtocolOverride = "responses"
+)
+
+// Valid indicates whether the value is a known member of the UpdateTenantProviderRequestRouteProtocolOverride enum.
+func (e UpdateTenantProviderRequestRouteProtocolOverride) Valid() bool {
+	switch e {
+	case UpdateTenantProviderRequestRouteProtocolOverrideAnthropic:
+		return true
+	case UpdateTenantProviderRequestRouteProtocolOverrideChat:
+		return true
+	case UpdateTenantProviderRequestRouteProtocolOverrideEmpty:
+		return true
+	case UpdateTenantProviderRequestRouteProtocolOverrideResponses:
 		return true
 	default:
 		return false
@@ -10515,9 +10812,12 @@ type AgentDefinition struct {
 	Acp *AgentACPSpec `json:"acp,omitempty"`
 
 	// AuthMethods 平台模式只使用 api_key（需求文档 §9.2）
-	AuthMethods      []string `json:"auth_methods"`
-	DisplayName      string   `json:"display_name"`
-	EnabledByDefault bool     `json:"enabled_by_default"`
+	AuthMethods []string `json:"auth_methods"`
+	DisplayName string   `json:"display_name"`
+
+	// EnabledByDefault 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	EnabledByDefault bool `json:"enabled_by_default"`
 
 	// EnvRequirements 所需环境变量，例如 ANTHROPIC_API_KEY
 	EnvRequirements []string `json:"env_requirements"`
@@ -10716,6 +11016,16 @@ type ApiTokenScopes string
 // ApproveAgentPluginVersionRequest defines model for ApproveAgentPluginVersionRequest.
 type ApproveAgentPluginVersionRequest struct {
 	AllowDomains *[]string `json:"allow_domains,omitempty"`
+}
+
+// ApproveProviderEnableRequest defines model for ApproveProviderEnableRequest.
+type ApproveProviderEnableRequest struct {
+	// ApplyEgressPreset 仅 requested_mode=personal_login 生效，默认 true：自动同步写入该驱动官方认证/API 域名出站规则（source=provider_preset）
+	ApplyEgressPreset *bool   `json:"apply_egress_preset,omitempty"`
+	DecisionReason    *string `json:"decision_reason,omitempty"`
+
+	// EgressToTenant 仅 apply_egress_preset=true 生效，默认 true：创建租户级出站规则；设为 false 时仅绑定申请所属项目
+	EgressToTenant *bool `json:"egress_to_tenant,omitempty"`
 }
 
 // ArchiveInstanceRequest defines model for ArchiveInstanceRequest.
@@ -11548,6 +11858,30 @@ type CreateProjectRequest struct {
 	Slug string `json:"slug"`
 }
 
+// CreateProviderEnableRequest defines model for CreateProviderEnableRequest.
+type CreateProviderEnableRequest struct {
+	// AcpKey 仅当 driver=acpRegistry 时必填（如 qwen-code）
+	AcpKey        *string             `json:"acp_key,omitempty"`
+	Driver        ProviderDriverKind  `json:"driver"`
+	ProjectId     string              `json:"project_id"`
+	Reason        string              `json:"reason"`
+	RequestedMode ProviderRequestMode `json:"requested_mode"`
+}
+
+// CreateRuntimeCliOverrideRequest defines model for CreateRuntimeCliOverrideRequest.
+type CreateRuntimeCliOverrideRequest struct {
+	Driver CreateRuntimeCliOverrideRequestDriver `json:"driver"`
+
+	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	Packages AgentPackages `json:"packages"`
+	Version  string        `json:"version"`
+}
+
+// CreateRuntimeCliOverrideRequestDriver defines model for CreateRuntimeCliOverrideRequest.Driver.
+type CreateRuntimeCliOverrideRequestDriver string
+
 // CreateRuntimeRequest defines model for CreateRuntimeRequest.
 type CreateRuntimeRequest struct {
 	AgentConstraints    *map[string]string `json:"agent_constraints,omitempty"`
@@ -12349,14 +12683,14 @@ type EgressRule struct {
 	// ProjectId 租户级规则缺省
 	ProjectId *string `json:"project_id,omitempty"`
 
-	// Source manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
+	// Source manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加；provider_preset 为 D-129 个人订阅 Provider 放行时自动同步的官方认证/API 域名预设
 	Source EgressRuleSource `json:"source"`
 }
 
 // EgressRuleAction defines model for EgressRule.Action.
 type EgressRuleAction string
 
-// EgressRuleSource manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
+// EgressRuleSource manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加；provider_preset 为 D-129 个人订阅 Provider 放行时自动同步的官方认证/API 域名预设
 type EgressRuleSource string
 
 // EgressRuleApproval 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant 为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field` 为 `domain`、`cidr` 或 `ports`）
@@ -12566,6 +12900,9 @@ type FetchModelGatewayUpstreamModelsRequestAuthHeader string
 
 // FetchModelGatewayUpstreamModelsRequestBaseApi defines model for FetchModelGatewayUpstreamModelsRequest.BaseApi.
 type FetchModelGatewayUpstreamModelsRequestBaseApi string
+
+// GatewayProtocol defines model for GatewayProtocol.
+type GatewayProtocol string
 
 // GatewayTicket defines model for GatewayTicket.
 type GatewayTicket struct {
@@ -16132,6 +16469,27 @@ type ModelVirtualKeyPolicy struct {
 // ModelVirtualKeyPolicyIssuers 租户策略 `model_virtual_key_issuers`（租户默认的签发人范围，项目可以覆盖）
 type ModelVirtualKeyPolicyIssuers string
 
+// MyProviderConfigsResponse defines model for MyProviderConfigsResponse.
+type MyProviderConfigsResponse struct {
+	AllProvidersDisabled bool `json:"all_providers_disabled"`
+
+	// AllowMemberProviderRequests 本租户是否允许成员发起 Provider 启用申请
+	AllowMemberProviderRequests *bool                `json:"allow_member_provider_requests,omitempty"`
+	DisabledDrivers             []ProviderDriverKind `json:"disabled_drivers"`
+
+	// Endpoints 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL
+	Endpoints        *ModelGatewayEndpoints `json:"endpoints,omitempty"`
+	GatewayAvailable bool                   `json:"gateway_available"`
+	Items            []ProviderRewriteSpec  `json:"items"`
+
+	// PersonalLoginAllowedDrivers 本租户经平台与租户 D-129 双层开关同时放行个人订阅登录的生效驱动列表
+	PersonalLoginAllowedDrivers *[]ProviderDriverKind `json:"personal_login_allowed_drivers,omitempty"`
+
+	// PlatformPersonalLoginDrivers 平台级 D-129 总闸门当前允许租户申请个人订阅登录的驱动列表（平台总闸门关闭时为空）
+	PlatformPersonalLoginDrivers *[]ProviderDriverKind `json:"platform_personal_login_drivers,omitempty"`
+	ProjectId                    string                `json:"project_id"`
+}
+
 // NativeAuthorization defines model for NativeAuthorization.
 type NativeAuthorization struct {
 	ExpiresAt   time.Time `json:"expires_at"`
@@ -16536,6 +16894,12 @@ type PlatformProjectList struct {
 	NextPageToken *string           `json:"next_page_token,omitempty"`
 }
 
+// PlatformProviderPolicy defines model for PlatformProviderPolicy.
+type PlatformProviderPolicy struct {
+	AllowPersonalProviderLogin  bool                 `json:"allow_personal_provider_login"`
+	AllowedPersonalLoginDrivers []ProviderDriverKind `json:"allowed_personal_login_drivers"`
+}
+
 // PlatformTenantUsageSummary defines model for PlatformTenantUsageSummary.
 type PlatformTenantUsageSummary struct {
 	CreatedAt          time.Time                        `json:"created_at"`
@@ -16816,6 +17180,59 @@ type ProtocolProbeResult struct {
 // ProtocolProbeResultProtocol defines model for ProtocolProbeResult.Protocol.
 type ProtocolProbeResultProtocol string
 
+// ProviderCategory defines model for ProviderCategory.
+type ProviderCategory string
+
+// ProviderDefinition defines model for ProviderDefinition.
+type ProviderDefinition struct {
+	// AgentKey 关联的内置 CLI 或旧版 agent_key（非 CLI 驱动省略）
+	AgentKey        *string            `json:"agent_key,omitempty"`
+	Category        ProviderCategory   `json:"category"`
+	DefaultEnabled  bool               `json:"default_enabled"`
+	DefaultProtocol *GatewayProtocol   `json:"default_protocol,omitempty"`
+	DisplayName     string             `json:"display_name"`
+	Driver          ProviderDriverKind `json:"driver"`
+	LockFields      []string           `json:"lock_fields"`
+
+	// PersonalLoginEgressDomains 该驱动启用个人订阅登录时平台内置的官方认证/API 出站域名预设列表（HTTPS 443）
+	PersonalLoginEgressDomains *[]string         `json:"personal_login_egress_domains,omitempty"`
+	PreinstalledByDefault      bool              `json:"preinstalled_by_default"`
+	SupportedProtocols         []GatewayProtocol `json:"supported_protocols"`
+	SupportsPersonalLogin      bool              `json:"supports_personal_login"`
+	WrapperPath                *string           `json:"wrapper_path,omitempty"`
+}
+
+// ProviderDriverKind defines model for ProviderDriverKind.
+type ProviderDriverKind string
+
+// ProviderEnableRequest defines model for ProviderEnableRequest.
+type ProviderEnableRequest struct {
+	AcpKey               *string            `json:"acp_key,omitempty"`
+	AppliedEgressRuleIds []string           `json:"applied_egress_rule_ids"`
+	CreatedAt            time.Time          `json:"created_at"`
+	DecidedAt            *time.Time         `json:"decided_at,omitempty"`
+	DecidedBy            *string            `json:"decided_by,omitempty"`
+	DecisionReason       string             `json:"decision_reason"`
+	Driver               ProviderDriverKind `json:"driver"`
+
+	// EgressPresetDomains 仅 requested_mode=personal_login 时返回该驱动对应的官方出站域名预设清单
+	EgressPresetDomains *[]string             `json:"egress_preset_domains,omitempty"`
+	Id                  string                `json:"id"`
+	ProjectId           string                `json:"project_id"`
+	Reason              string                `json:"reason"`
+	RequestedBy         string                `json:"requested_by"`
+	RequestedMode       ProviderRequestMode   `json:"requested_mode"`
+	Status              ProviderRequestStatus `json:"status"`
+	UpdatedAt           time.Time             `json:"updated_at"`
+}
+
+// ProviderEnableRequestPage defines model for ProviderEnableRequestPage.
+type ProviderEnableRequestPage struct {
+	Items         []ProviderEnableRequest `json:"items"`
+	NextPageToken *string                 `json:"next_page_token,omitempty"`
+	Total         *int64                  `json:"total,omitempty"`
+}
+
 // ProviderModel defines model for ProviderModel.
 type ProviderModel struct {
 	// Name 显示名
@@ -16824,6 +17241,61 @@ type ProviderModel struct {
 	// Slug 模型 ID；列表中的第一个为默认模型
 	Slug string `json:"slug"`
 }
+
+// ProviderRequestMode defines model for ProviderRequestMode.
+type ProviderRequestMode string
+
+// ProviderRequestStatus defines model for ProviderRequestStatus.
+type ProviderRequestStatus string
+
+// ProviderRewriteEnv defines model for ProviderRewriteEnv.
+type ProviderRewriteEnv struct {
+	Name      string `json:"name"`
+	Sensitive bool   `json:"sensitive"`
+	Template  string `json:"template"`
+}
+
+// ProviderRewriteFile defines model for ProviderRewriteFile.
+type ProviderRewriteFile struct {
+	MergeJson *bool  `json:"merge_json,omitempty"`
+	Path      string `json:"path"`
+	Template  string `json:"template"`
+}
+
+// ProviderRewriteModel defines model for ProviderRewriteModel.
+type ProviderRewriteModel struct {
+	Default *bool `json:"default,omitempty"`
+
+	// DisplaySlug 写入 T3 customModels 时使用的格式（如 opencode/pi 的 opengent/<slug> 或 qwen-code 的 ACP ID）
+	DisplaySlug *string `json:"display_slug,omitempty"`
+	Name        *string `json:"name,omitempty"`
+	Slug        string  `json:"slug"`
+}
+
+// ProviderRewritePayload defines model for ProviderRewritePayload.
+type ProviderRewritePayload struct {
+	Config map[string]interface{} `json:"config"`
+	Env    []ProviderRewriteEnv   `json:"env"`
+	Files  []ProviderRewriteFile  `json:"files"`
+}
+
+// ProviderRewriteSpec defines model for ProviderRewriteSpec.
+type ProviderRewriteSpec struct {
+	AcpKey               *string                 `json:"acp_key,omitempty"`
+	DisplayName          string                  `json:"display_name"`
+	Driver               ProviderDriverKind      `json:"driver"`
+	InstanceId           string                  `json:"instance_id"`
+	LocalInstanceId      string                  `json:"local_instance_id"`
+	LockFields           []string                `json:"lock_fields"`
+	Mode                 ProviderRewriteSpecMode `json:"mode"`
+	Models               []ProviderRewriteModel  `json:"models"`
+	PersonalLoginAllowed bool                    `json:"personal_login_allowed"`
+	Protocol             GatewayProtocol         `json:"protocol"`
+	Rewrite              ProviderRewritePayload  `json:"rewrite"`
+}
+
+// ProviderRewriteSpecMode defines model for ProviderRewriteSpec.Mode.
+type ProviderRewriteSpecMode string
 
 // PublicBranding defines model for PublicBranding.
 type PublicBranding struct {
@@ -16960,6 +17432,33 @@ type RefreshRequest struct {
 	RefreshToken *string `json:"refresh_token,omitempty"`
 }
 
+// RegisterRuntimeFromImageRequest defines model for RegisterRuntimeFromImageRequest.
+type RegisterRuntimeFromImageRequest struct {
+	AgentConstraints *map[string]string `json:"agent_constraints,omitempty"`
+
+	// AutoVerify 可选：覆盖平台设置 `auto_verify_on_register`；省略时按平台设置决定
+	AutoVerify *bool `json:"auto_verify,omitempty"`
+
+	// Image 固定 digest 的 Runtime 镜像引用（`…@sha256:<64 位十六进制>`）
+	Image string `json:"image"`
+
+	// Manifest 可选：离线环境直接提供 `/opt/opengent/runtime.json` 内容，免去控制面访问镜像仓库
+	Manifest *RuntimeManifest `json:"manifest,omitempty"`
+
+	// Version 可选：覆盖清单中的 Runtime 版本号
+	Version *string `json:"version,omitempty"`
+}
+
+// RegisterRuntimeFromImageResponse defines model for RegisterRuntimeFromImageResponse.
+type RegisterRuntimeFromImageResponse struct {
+	// Created 本次调用是否新创建了 Runtime 版本记录（同 digest 已存在时为 false）
+	Created bool           `json:"created"`
+	Runtime RuntimeVersion `json:"runtime"`
+
+	// VerificationId 若已自动发起验证任务，返回对应的验证任务 ID
+	VerificationId *string `json:"verification_id,omitempty"`
+}
+
 // RegistrationToken defines model for RegistrationToken.
 type RegistrationToken struct {
 	ExpiresAt time.Time `json:"expires_at"`
@@ -16985,6 +17484,11 @@ type RegistryToken struct {
 
 // RejectCustomImageRevisionRequest defines model for RejectCustomImageRevisionRequest.
 type RejectCustomImageRevisionRequest struct {
+	Reason string `json:"reason"`
+}
+
+// RejectProviderEnableRequest defines model for RejectProviderEnableRequest.
+type RejectProviderEnableRequest struct {
 	Reason string `json:"reason"`
 }
 
@@ -17125,14 +17629,67 @@ type RotateModelVirtualKeyRequest struct {
 	TtlDays *int `json:"ttl_days,omitempty"`
 }
 
+// RuntimeCliOverride defines model for RuntimeCliOverride.
+type RuntimeCliOverride struct {
+	// Bin 可执行文件名（如 claude / codex / opencode / pi / agy）
+	Bin           string    `json:"bin"`
+	BlockedReason *string   `json:"blocked_reason,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	CreatedBy     *string   `json:"created_by,omitempty"`
+
+	// Driver T3 Provider 驱动标识（claudeAgent / codex / opencode / pi / antigravity）
+	Driver string `json:"driver"`
+	Id     string `json:"id"`
+
+	// Key 包装脚本与 ~/.opengent/cli/<key> 目录名（如 claude-code / codex / opencode / pi / antigravity）
+	Key string `json:"key"`
+
+	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	Packages  AgentPackages            `json:"packages"`
+	Status    RuntimeCliOverrideStatus `json:"status"`
+	UpdatedAt time.Time                `json:"updated_at"`
+	Version   string                   `json:"version"`
+}
+
+// RuntimeCliOverrideStatus defines model for RuntimeCliOverride.Status.
+type RuntimeCliOverrideStatus string
+
 // RuntimeFeature Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
 // `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
 // `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。`acp:<key>`：镜像带有该 ACP Agent 的包装脚本与适配器
 // （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
 // code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
 // 包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
-// 挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
+// 挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
+// 只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
 type RuntimeFeature string
+
+// RuntimeManifest Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）
+type RuntimeManifest struct {
+	Clis             *map[string]string    `json:"clis,omitempty"`
+	Features         []RuntimeFeature      `json:"features"`
+	MinClientVersion *string               `json:"min_client_version,omitempty"`
+	Schema           RuntimeManifestSchema `json:"schema"`
+	T3Version        string                `json:"t3_version"`
+	Version          string                `json:"version"`
+}
+
+// RuntimeManifestSchema defines model for RuntimeManifest.Schema.
+type RuntimeManifestSchema int
+
+// RuntimeRegistrationSettings defines model for RuntimeRegistrationSettings.
+type RuntimeRegistrationSettings struct {
+	// AutoPromote Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
+	AutoPromote RuntimeRegistrationSettingsAutoPromote `json:"auto_promote"`
+
+	// AutoVerifyOnRegister 自动登记新 Runtime 版本且已配置验证项目时，是否自动发起验证（默认 true）
+	AutoVerifyOnRegister bool `json:"auto_verify_on_register"`
+}
+
+// RuntimeRegistrationSettingsAutoPromote Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
+type RuntimeRegistrationSettingsAutoPromote string
 
 // RuntimeRollout defines model for RuntimeRollout.
 type RuntimeRollout struct {
@@ -17247,15 +17804,24 @@ type RuntimeVersion struct {
 	Id               string            `json:"id"`
 
 	// Image 固定 digest 的镜像引用
-	Image               string                      `json:"image"`
-	IsDefault           bool                        `json:"is_default"`
-	LatestVerification  *RuntimeVerificationSummary `json:"latest_verification,omitempty"`
-	MinClientVersion    string                      `json:"min_client_version"`
-	RuntimeAgentVersion string                      `json:"runtime_agent_version"`
-	Status              RuntimeVersionStatus        `json:"status"`
-	T3Version           string                      `json:"t3_version"`
-	Version             string                      `json:"version"`
+	Image string `json:"image"`
+
+	// InstalledClis 镜像自描述记录的预装 Agent CLI 版本（D-131），键为 Agent key
+	InstalledClis      *map[string]string          `json:"installed_clis,omitempty"`
+	IsDefault          bool                        `json:"is_default"`
+	LatestVerification *RuntimeVerificationSummary `json:"latest_verification,omitempty"`
+
+	// ManifestSource Runtime 元数据来源（D-131）
+	ManifestSource      *RuntimeVersionManifestSource `json:"manifest_source,omitempty"`
+	MinClientVersion    string                        `json:"min_client_version"`
+	RuntimeAgentVersion string                        `json:"runtime_agent_version"`
+	Status              RuntimeVersionStatus          `json:"status"`
+	T3Version           string                        `json:"t3_version"`
+	Version             string                        `json:"version"`
 }
+
+// RuntimeVersionManifestSource Runtime 元数据来源（D-131）
+type RuntimeVersionManifestSource string
 
 // RuntimeVersionStatus defines model for RuntimeVersion.Status.
 type RuntimeVersionStatus string
@@ -18586,6 +19152,34 @@ type TenantMembershipRole string
 // TenantMembershipStatus 租户状态
 type TenantMembershipStatus string
 
+// TenantProvider defines model for TenantProvider.
+type TenantProvider struct {
+	// AcpKey 仅当 driver=acpRegistry 时非空（如 qwen-code）
+	AcpKey               *string            `json:"acp_key,omitempty"`
+	AgentKey             *string            `json:"agent_key,omitempty"`
+	AvailableProtocols   []GatewayProtocol  `json:"available_protocols"`
+	Category             ProviderCategory   `json:"category"`
+	Configured           bool               `json:"configured"`
+	DefaultEnabled       bool               `json:"default_enabled"`
+	DefaultModel         *string            `json:"default_model,omitempty"`
+	DefaultProtocol      *GatewayProtocol   `json:"default_protocol,omitempty"`
+	DisplayName          string             `json:"display_name"`
+	Driver               ProviderDriverKind `json:"driver"`
+	EffectiveProtocol    *GatewayProtocol   `json:"effective_protocol,omitempty"`
+	Enabled              bool               `json:"enabled"`
+	LockFields           []string           `json:"lock_fields"`
+	PersonalLoginAllowed bool               `json:"personal_login_allowed"`
+
+	// PersonalLoginEgressDomains 该驱动启用个人订阅登录时平台内置的官方认证/API 出站域名预设列表（HTTPS 443）
+	PersonalLoginEgressDomains *[]string         `json:"personal_login_egress_domains,omitempty"`
+	PreinstalledByDefault      bool              `json:"preinstalled_by_default"`
+	ProviderAvailable          bool              `json:"provider_available"`
+	RouteProtocolOverride      *GatewayProtocol  `json:"route_protocol_override,omitempty"`
+	SupportedProtocols         []GatewayProtocol `json:"supported_protocols"`
+	SupportsPersonalLogin      bool              `json:"supports_personal_login"`
+	UpdatedAt                  *time.Time        `json:"updated_at,omitempty"`
+}
+
 // TenantQuota defines model for TenantQuota.
 type TenantQuota struct {
 	// AdminMemberDefaults 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
@@ -18614,9 +19208,16 @@ type TenantSecurityPolicy struct {
 	// AllowMemberCapabilities 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
 	AllowMemberCapabilities bool `json:"allow_member_capabilities"`
 
+	// AllowMemberProviderRequests 是否允许项目成员在客户端发起启用 Provider 申请（默认 true）。省略时保持当前值。
+	AllowMemberProviderRequests *bool `json:"allow_member_provider_requests,omitempty"`
+
 	// AllowModelVirtualKeys 是否允许成员与服务账号签发模型网关虚拟 Key（P1，实例外调用方），默认 false；省略时保持当前值。关闭时不能签发与轮换，
 	// 已签发的 Key 在网关被拒绝（保留，重新开启后恢复，过期与吊销的除外）。
 	AllowModelVirtualKeys *bool `json:"allow_model_virtual_keys,omitempty"`
+
+	// AllowPersonalProviderLogin 租户级 D-129 个人订阅登录开关（默认 false）。仅当平台总闸门 `platform_settings.provider_policy.allow_personal_provider_login`
+	// 同时开启时才可启用或生效；开启后由本租户自行承担对应 Agent CLI 个人订阅服务条款与数据合规责任。省略时保持当前值。
+	AllowPersonalProviderLogin *bool `json:"allow_personal_provider_login,omitempty"`
 
 	// BreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
 	// 30 分钟内批准，超时自动拒绝。
@@ -18735,6 +19336,10 @@ type TenantSecurityPolicy struct {
 	// 项目 `model_key_issuers` 改为 `all_members` 需要租户管理员（`PERMISSION_DENIED`，`details.reason=tenant_admin_required`）；
 	// 开启后该项目的项目管理员也可以。收紧与回到 `inherit` 一直不受限制。修改写在 `updateProject` 的审计参数中。省略时保持当前值。
 	ModelVirtualKeyProjectAdminsLoosen *bool `json:"model_virtual_key_project_admins_loosen,omitempty"`
+
+	// PersonalLoginDrivers 本租户允许在沙箱内执行个人订阅登录的驱动白名单（默认空数组），须为平台允许列表的子集且不含 `acpRegistry`。
+	// 仅命中的驱动会联动放行凭据清理、CLI 包装脚本登录命令、T3 登录引导与官方出站预设；其余驱动保持 R8 基线。省略时保持当前值。
+	PersonalLoginDrivers *[]ProviderDriverKind `json:"personal_login_drivers,omitempty"`
 
 	// RebuildSnapshotFallback 原为 `failed` 的 OpenSandbox 沙箱重建、重建前快照做不出来时（待确认第 30 项，D-079）：`auto_restore_latest`（默认）自动
 	// 从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（`rebuild_from_earlier_snapshot`）；`require_confirmation` 时操作
@@ -18899,8 +19504,11 @@ type UpdateAgentPluginRequestStatus string
 
 // UpdateAgentRequest defines model for UpdateAgentRequest.
 type UpdateAgentRequest struct {
-	DisplayName      *string `json:"display_name,omitempty"`
-	EnabledByDefault *bool   `json:"enabled_by_default,omitempty"`
+	DisplayName *string `json:"display_name,omitempty"`
+
+	// EnabledByDefault 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	EnabledByDefault *bool `json:"enabled_by_default,omitempty"`
 }
 
 // UpdateCustomImageRequest defines model for UpdateCustomImageRequest.
@@ -19238,6 +19846,12 @@ type UpdateModelRouteGroupRequestPiiMaskingOverride string
 // UpdateModelRouteGroupRequestStatus defines model for UpdateModelRouteGroupRequest.Status.
 type UpdateModelRouteGroupRequestStatus string
 
+// UpdatePlatformProviderPolicyRequest 支持局部更新；省略的字段保持当前值。
+type UpdatePlatformProviderPolicyRequest struct {
+	AllowPersonalProviderLogin  *bool                 `json:"allow_personal_provider_login,omitempty"`
+	AllowedPersonalLoginDrivers *[]ProviderDriverKind `json:"allowed_personal_login_drivers,omitempty"`
+}
+
 // UpdateProjectLlmBudgetRequest 更新项目级 LLM 预算。网关按约 15 秒副本缓存从用量账本刷新并叠加本地增量，多副本并发下为软实时护栏；有效非零金额须 ≥ 0.0001 USD。
 type UpdateProjectLlmBudgetRequest struct {
 	// BudgetTokensDaily 设为 0 或省略清除每日 Token 预算限制
@@ -19257,6 +19871,15 @@ type UpdateProjectMemberRequest struct {
 
 // UpdateProjectMemberRequestRole defines model for UpdateProjectMemberRequest.Role.
 type UpdateProjectMemberRequestRole string
+
+// UpdateRuntimeRegistrationSettingsRequest defines model for UpdateRuntimeRegistrationSettingsRequest.
+type UpdateRuntimeRegistrationSettingsRequest struct {
+	AutoPromote          *UpdateRuntimeRegistrationSettingsRequestAutoPromote `json:"auto_promote,omitempty"`
+	AutoVerifyOnRegister *bool                                                `json:"auto_verify_on_register,omitempty"`
+}
+
+// UpdateRuntimeRegistrationSettingsRequestAutoPromote defines model for UpdateRuntimeRegistrationSettingsRequest.AutoPromote.
+type UpdateRuntimeRegistrationSettingsRequestAutoPromote string
 
 // UpdateSandboxTargetRequest 沙箱目标配置的部分修改（只用于 `type=sandbox` 的目标，省略的项保持不变）。
 // 修改 `driver`、`hosting` 或寻址选项（`options.team_id`、`options.project_id`、`options.region`）要求目标上没有未清除的实例，
@@ -19426,6 +20049,22 @@ type UpdateTenantAgentRequest struct {
 
 // UpdateTenantAgentRequestChannel 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
 type UpdateTenantAgentRequestChannel string
+
+// UpdateTenantProviderRequest 省略的字段不修改；空字符串可清除 route_protocol_override 或 default_model。
+type UpdateTenantProviderRequest struct {
+	// AcpKey 仅当 driver=acpRegistry 时必填（如 qwen-code）
+	AcpKey *string `json:"acp_key,omitempty"`
+
+	// DefaultModel 租户级默认模型 slug；空字符串清除覆盖
+	DefaultModel *string `json:"default_model,omitempty"`
+	Enabled      *bool   `json:"enabled,omitempty"`
+
+	// RouteProtocolOverride 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
+	RouteProtocolOverride *UpdateTenantProviderRequestRouteProtocolOverride `json:"route_protocol_override,omitempty"`
+}
+
+// UpdateTenantProviderRequestRouteProtocolOverride 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
+type UpdateTenantProviderRequestRouteProtocolOverride string
 
 // UpgradeInstanceRequest defines model for UpgradeInstanceRequest.
 type UpgradeInstanceRequest struct {
@@ -21006,6 +21645,14 @@ type ChangeMyPasswordParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// GetMyProviderConfigsParams defines parameters for GetMyProviderConfigs.
+type GetMyProviderConfigsParams struct {
+	ProjectId string `form:"project_id" json:"project_id"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // RevokeMySessionParams defines parameters for RevokeMySession.
 type RevokeMySessionParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -21670,6 +22317,24 @@ type CreatePlatformBrandAssetParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// CreateRuntimeCliOverrideParams defines parameters for CreateRuntimeCliOverride.
+type CreateRuntimeCliOverrideParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeleteRuntimeCliOverrideParams defines parameters for DeleteRuntimeCliOverride.
+type DeleteRuntimeCliOverrideParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// BlockRuntimeCliOverrideParams defines parameters for BlockRuntimeCliOverride.
+type BlockRuntimeCliOverrideParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // UpdateImageBuildSettingsParams defines parameters for UpdateImageBuildSettings.
 type UpdateImageBuildSettingsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -21750,6 +22415,12 @@ type ListPlatformProjectsParams struct {
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 }
 
+// UpdatePlatformProviderPolicyParams defines parameters for UpdatePlatformProviderPolicy.
+type UpdatePlatformProviderPolicyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListRelayCertRenewalsParams defines parameters for ListRelayCertRenewals.
 type ListRelayCertRenewalsParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -21775,6 +22446,12 @@ type RejectRelayCertRenewalParams struct {
 
 // UpdateRelaySettingsParams defines parameters for UpdateRelaySettings.
 type UpdateRelaySettingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// UpdateRuntimeRegistrationSettingsParams defines parameters for UpdateRuntimeRegistrationSettings.
+type UpdateRuntimeRegistrationSettingsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -21966,6 +22643,49 @@ type SetProjectQuotaParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListProviderRequestsParams defines parameters for ListProviderRequests.
+type ListProviderRequestsParams struct {
+	ProjectId *string                `form:"project_id,omitempty" json:"project_id,omitempty"`
+	Status    *ProviderRequestStatus `form:"status,omitempty" json:"status,omitempty"`
+	PageSize  *PageSize              `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// IncludeTotal 为真时在响应中返回 `total`
+	IncludeTotal *bool `form:"include_total,omitempty" json:"include_total,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateProviderRequestParams defines parameters for CreateProviderRequest.
+type CreateProviderRequestParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ApproveProviderRequestParams defines parameters for ApproveProviderRequest.
+type ApproveProviderRequestParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RejectProviderRequestParams defines parameters for RejectProviderRequest.
+type RejectProviderRequestParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetTenantQuotaParams defines parameters for GetTenantQuota.
 type GetTenantQuotaParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -22039,6 +22759,12 @@ type ResumeRuntimeRolloutParams struct {
 
 // CreateRuntimeParams defines parameters for CreateRuntime.
 type CreateRuntimeParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// RegisterRuntimeFromImageParams defines parameters for RegisterRuntimeFromImage.
+type RegisterRuntimeFromImageParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -22547,6 +23273,21 @@ type VerifyTenantDomainParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListTenantProvidersParams defines parameters for ListTenantProviders.
+type ListTenantProvidersParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateTenantProviderParams defines parameters for UpdateTenantProvider.
+type UpdateTenantProviderParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListTenantsParams defines parameters for ListTenants.
 type ListTenantsParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
@@ -22881,6 +23622,8 @@ type ExportUsageReportParams struct {
 type ExportUsageReportParamsGroupBy string
 
 // UpdateTenantAgentPackagePolicyJSONRequestBody defines body for UpdateTenantAgentPackagePolicy for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type UpdateTenantAgentPackagePolicyJSONRequestBody = UpdateTenantAgentPackagePolicyRequest
 
 // CreateAgentPluginJSONRequestBody defines body for CreateAgentPlugin for application/json ContentType.
@@ -22908,6 +23651,8 @@ type CreateAgentVersionJSONRequestBody = CreateAgentVersionRequest
 type BlockAgentVersionJSONRequestBody = BlockRequest
 
 // FetchAgentArtifactsJSONRequestBody defines body for FetchAgentArtifacts for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type FetchAgentArtifactsJSONRequestBody = FetchAgentArtifactsRequest
 
 // PublishAgentVersionJSONRequestBody defines body for PublishAgentVersion for application/json ContentType.
@@ -23025,6 +23770,8 @@ type TransferInstanceJSONRequestBody = TransferInstanceRequest
 type UpgradeInstanceJSONRequestBody = UpgradeInstanceRequest
 
 // SetInstanceAgentVersionsJSONRequestBody defines body for SetInstanceAgentVersions for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type SetInstanceAgentVersionsJSONRequestBody = SetInstanceAgentVersionsRequest
 
 // CreateBreakGlassGrantJSONRequestBody defines body for CreateBreakGlassGrant for application/json ContentType.
@@ -23154,10 +23901,18 @@ type ResetModelRouteGroupCooldownJSONRequestBody = ResetModelRouteGroupCooldownR
 type UpdatePlanJSONRequestBody = PlanUpdate
 
 // UpdateAgentPackageSettingsJSONRequestBody defines body for UpdateAgentPackageSettings for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type UpdateAgentPackageSettingsJSONRequestBody = AgentPackageSettings
 
 // CreatePlatformBrandAssetJSONRequestBody defines body for CreatePlatformBrandAsset for application/json ContentType.
 type CreatePlatformBrandAssetJSONRequestBody = BrandAssetUpload
+
+// CreateRuntimeCliOverrideJSONRequestBody defines body for CreateRuntimeCliOverride for application/json ContentType.
+type CreateRuntimeCliOverrideJSONRequestBody = CreateRuntimeCliOverrideRequest
+
+// BlockRuntimeCliOverrideJSONRequestBody defines body for BlockRuntimeCliOverride for application/json ContentType.
+type BlockRuntimeCliOverrideJSONRequestBody = BlockRequest
 
 // UpdateImageBuildSettingsJSONRequestBody defines body for UpdateImageBuildSettings for application/json ContentType.
 type UpdateImageBuildSettingsJSONRequestBody = ImageBuildSettings
@@ -23174,8 +23929,14 @@ type SetModelGatewayPluginDedicatedManagementJSONRequestBody = ModelGatewayPlugi
 // SetModelGatewayPluginTenantDefaultJSONRequestBody defines body for SetModelGatewayPluginTenantDefault for application/json ContentType.
 type SetModelGatewayPluginTenantDefaultJSONRequestBody = ModelGatewayPluginTenantDefaultRequest
 
+// UpdatePlatformProviderPolicyJSONRequestBody defines body for UpdatePlatformProviderPolicy for application/json ContentType.
+type UpdatePlatformProviderPolicyJSONRequestBody = UpdatePlatformProviderPolicyRequest
+
 // UpdateRelaySettingsJSONRequestBody defines body for UpdateRelaySettings for application/json ContentType.
 type UpdateRelaySettingsJSONRequestBody = RelaySettings
+
+// UpdateRuntimeRegistrationSettingsJSONRequestBody defines body for UpdateRuntimeRegistrationSettings for application/json ContentType.
+type UpdateRuntimeRegistrationSettingsJSONRequestBody = UpdateRuntimeRegistrationSettingsRequest
 
 // UpdateSandboxDriverSettingsJSONRequestBody defines body for UpdateSandboxDriverSettings for application/json ContentType.
 type UpdateSandboxDriverSettingsJSONRequestBody = SandboxDriverSettings
@@ -23207,6 +23968,15 @@ type UpdateProjectMemberJSONRequestBody = UpdateProjectMemberRequest
 // SetProjectQuotaJSONRequestBody defines body for SetProjectQuota for application/json ContentType.
 type SetProjectQuotaJSONRequestBody = QuotaLimits
 
+// CreateProviderRequestJSONRequestBody defines body for CreateProviderRequest for application/json ContentType.
+type CreateProviderRequestJSONRequestBody = CreateProviderEnableRequest
+
+// ApproveProviderRequestJSONRequestBody defines body for ApproveProviderRequest for application/json ContentType.
+type ApproveProviderRequestJSONRequestBody = ApproveProviderEnableRequest
+
+// RejectProviderRequestJSONRequestBody defines body for RejectProviderRequest for application/json ContentType.
+type RejectProviderRequestJSONRequestBody = RejectProviderEnableRequest
+
 // SetMemberQuotaDefaultsJSONRequestBody defines body for SetMemberQuotaDefaults for application/json ContentType.
 type SetMemberQuotaDefaultsJSONRequestBody = QuotaLimits
 
@@ -23218,6 +23988,9 @@ type PromoteRuntimeRolloutJSONRequestBody = PromoteRuntimeRolloutRequest
 
 // CreateRuntimeJSONRequestBody defines body for CreateRuntime for application/json ContentType.
 type CreateRuntimeJSONRequestBody = CreateRuntimeRequest
+
+// RegisterRuntimeFromImageJSONRequestBody defines body for RegisterRuntimeFromImage for application/json ContentType.
+type RegisterRuntimeFromImageJSONRequestBody = RegisterRuntimeFromImageRequest
 
 // BlockRuntimeJSONRequestBody defines body for BlockRuntime for application/json ContentType.
 type BlockRuntimeJSONRequestBody = BlockRequest
@@ -23285,6 +24058,9 @@ type CreateTenantDomainJSONRequestBody CreateTenantDomainJSONBody
 // UpdateTenantDomainJSONRequestBody defines body for UpdateTenantDomain for application/json ContentType.
 type UpdateTenantDomainJSONRequestBody UpdateTenantDomainJSONBody
 
+// UpdateTenantProviderJSONRequestBody defines body for UpdateTenantProvider for application/json ContentType.
+type UpdateTenantProviderJSONRequestBody = UpdateTenantProviderRequest
+
 // CreateTenantJSONRequestBody defines body for CreateTenant for application/json ContentType.
 type CreateTenantJSONRequestBody = CreateTenantRequest
 
@@ -23334,9 +24110,13 @@ type PutTenantSSOJSONRequestBody = SSOConfigInput
 type ServerInterface interface {
 	// GetTenantAgentPackagePolicy 租户的 Agent 制品策略
 	// (GET /agent-package-policy)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetTenantAgentPackagePolicy(c *gin.Context, params GetTenantAgentPackagePolicyParams)
 	// UpdateTenantAgentPackagePolicy 修改租户的 Agent 制品策略
 	// (PATCH /agent-package-policy)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateTenantAgentPackagePolicy(c *gin.Context, params UpdateTenantAgentPackagePolicyParams)
 	// ListAgentPlugins Agent 插件列表
 	// (GET /agent-plugins)
@@ -23391,6 +24171,8 @@ type ServerInterface interface {
 	DeprecateAgentVersion(c *gin.Context, agent string, version string, params DeprecateAgentVersionParams)
 	// FetchAgentArtifacts 拉取制品
 	// (POST /agents/{agent}/versions/{version}/_actions/fetch)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	FetchAgentArtifacts(c *gin.Context, agent string, version string, params FetchAgentArtifactsParams)
 	// PublishAgentVersion 发布到通道
 	// (POST /agents/{agent}/versions/{version}/_actions/publish)
@@ -23400,6 +24182,8 @@ type ServerInterface interface {
 	VerifyAgentVersion(c *gin.Context, agent string, version string, params VerifyAgentVersionParams)
 	// UploadAgentArtifact 上传制品
 	// (PUT /agents/{agent}/versions/{version}/artifacts/{platform})
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UploadAgentArtifact(c *gin.Context, agent string, version string, platform string, params UploadAgentArtifactParams)
 	// ListAuditLogs 审计日志
 	// (GET /audit-logs)
@@ -23682,9 +24466,13 @@ type ServerInterface interface {
 	WakeInstance(c *gin.Context, instance InstancePath, params WakeInstanceParams)
 	// GetInstanceAgentVersions 实例可选的 Agent 版本
 	// (GET /instances/{instance}/agent-versions)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetInstanceAgentVersions(c *gin.Context, instance InstancePath, params GetInstanceAgentVersionsParams)
 	// SetInstanceAgentVersions 为实例选择 Agent 版本
 	// (PUT /instances/{instance}/agent-versions)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetInstanceAgentVersions(c *gin.Context, instance InstancePath, params SetInstanceAgentVersionsParams)
 	// CreateBreakGlassGrant 申请受控访问
 	// (POST /instances/{instance}/break-glass-grants)
@@ -23842,6 +24630,9 @@ type ServerInterface interface {
 	// ChangeMyPassword 修改密码
 	// (PUT /me/password)
 	ChangeMyPassword(c *gin.Context, params ChangeMyPasswordParams)
+	// GetMyProviderConfigs 当前成员在指定项目的声明式 Provider 改写清单（D-131）
+	// (GET /me/provider-configs)
+	GetMyProviderConfigs(c *gin.Context, params GetMyProviderConfigsParams)
 	// ListMySessions 登录设备列表
 	// (GET /me/sessions)
 	ListMySessions(c *gin.Context)
@@ -24069,9 +24860,13 @@ type ServerInterface interface {
 	UpdatePlan(c *gin.Context, plan string, params UpdatePlanParams)
 	// GetAgentPackageSettings Agent 制品设置
 	// (GET /platform/agent-package-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetAgentPackageSettings(c *gin.Context)
 	// UpdateAgentPackageSettings 修改 Agent 制品设置
 	// (PUT /platform/agent-package-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettings(c *gin.Context, params UpdateAgentPackageSettingsParams)
 	// ListPlatformAuditLogs 跨租户审计日志
 	// (GET /platform/audit-logs)
@@ -24079,6 +24874,18 @@ type ServerInterface interface {
 	// CreatePlatformBrandAsset 上传平台品牌素材
 	// (POST /platform/brand-assets)
 	CreatePlatformBrandAsset(c *gin.Context, params CreatePlatformBrandAssetParams)
+	// ListRuntimeCliOverrides 列出通用 CLI 覆盖版本（通道 C）
+	// (GET /platform/cli-overrides)
+	ListRuntimeCliOverrides(c *gin.Context)
+	// CreateRuntimeCliOverride 创建并发布通用 CLI 覆盖版本（通道 C）
+	// (POST /platform/cli-overrides)
+	CreateRuntimeCliOverride(c *gin.Context, params CreateRuntimeCliOverrideParams)
+	// DeleteRuntimeCliOverride 删除通用 CLI 覆盖版本
+	// (DELETE /platform/cli-overrides/{override})
+	DeleteRuntimeCliOverride(c *gin.Context, override string, params DeleteRuntimeCliOverrideParams)
+	// BlockRuntimeCliOverride 拉黑通用 CLI 覆盖版本
+	// (POST /platform/cli-overrides/{override}/_actions/block)
+	BlockRuntimeCliOverride(c *gin.Context, override string, params BlockRuntimeCliOverrideParams)
 	// GetImageBuildSettings 镜像构建设置
 	// (GET /platform/image-build-settings)
 	GetImageBuildSettings(c *gin.Context)
@@ -24121,6 +24928,12 @@ type ServerInterface interface {
 	// ListPlatformProjects 全部项目
 	// (GET /platform/projects)
 	ListPlatformProjects(c *gin.Context, params ListPlatformProjectsParams)
+	// GetPlatformProviderPolicy 平台级 D-129 个人订阅登录策略（D-131）
+	// (GET /platform/provider-policy)
+	GetPlatformProviderPolicy(c *gin.Context)
+	// UpdatePlatformProviderPolicy 修改平台级 D-129 个人订阅登录策略（D-131）
+	// (PUT /platform/provider-policy)
+	UpdatePlatformProviderPolicy(c *gin.Context, params UpdatePlatformProviderPolicyParams)
 	// ListRelayCertRenewals 中继证书续期申请
 	// (GET /platform/relay-cert-renewals)
 	ListRelayCertRenewals(c *gin.Context, params ListRelayCertRenewalsParams)
@@ -24136,6 +24949,12 @@ type ServerInterface interface {
 	// UpdateRelaySettings 修改公网中继设置
 	// (PUT /platform/relay-settings)
 	UpdateRelaySettings(c *gin.Context, params UpdateRelaySettingsParams)
+	// GetRuntimeRegistrationSettings Runtime 自动登记设置
+	// (GET /platform/runtime-registration-settings)
+	GetRuntimeRegistrationSettings(c *gin.Context)
+	// UpdateRuntimeRegistrationSettings 修改 Runtime 自动登记设置
+	// (PUT /platform/runtime-registration-settings)
+	UpdateRuntimeRegistrationSettings(c *gin.Context, params UpdateRuntimeRegistrationSettingsParams)
 	// GetSandboxDriverSettings 平台提供的沙箱驱动
 	// (GET /platform/sandbox-driver-settings)
 	GetSandboxDriverSettings(c *gin.Context)
@@ -24214,6 +25033,21 @@ type ServerInterface interface {
 	// SetProjectQuota 设置项目配额
 	// (PUT /projects/{project}/quota)
 	SetProjectQuota(c *gin.Context, project ProjectPath, params SetProjectQuotaParams)
+	// ListProviderRequests Provider 启用申请列表（D-131）
+	// (GET /provider-requests)
+	ListProviderRequests(c *gin.Context, params ListProviderRequestsParams)
+	// CreateProviderRequest 提交启用 Provider 申请（D-131）
+	// (POST /provider-requests)
+	CreateProviderRequest(c *gin.Context, params CreateProviderRequestParams)
+	// ApproveProviderRequest 批准 Provider 启用申请（D-131）
+	// (POST /provider-requests/{provider_request}/_actions/approve)
+	ApproveProviderRequest(c *gin.Context, providerRequest string, params ApproveProviderRequestParams)
+	// RejectProviderRequest 拒绝 Provider 启用申请（D-131）
+	// (POST /provider-requests/{provider_request}/_actions/reject)
+	RejectProviderRequest(c *gin.Context, providerRequest string, params RejectProviderRequestParams)
+	// ListProviderDefinitions 平台权威 T3 Provider 能力矩阵（D-131）
+	// (GET /providers)
+	ListProviderDefinitions(c *gin.Context)
 	// GetTenantQuota 租户配额概览
 	// (GET /quotas)
 	GetTenantQuota(c *gin.Context, params GetTenantQuotaParams)
@@ -24250,6 +25084,9 @@ type ServerInterface interface {
 	// CreateRuntime 登记 Runtime 版本
 	// (POST /runtimes)
 	CreateRuntime(c *gin.Context, params CreateRuntimeParams)
+	// RegisterRuntimeFromImage 从镜像自描述元数据自动登记 Runtime 版本
+	// (POST /runtimes/_actions/register-from-image)
+	RegisterRuntimeFromImage(c *gin.Context, params RegisterRuntimeFromImageParams)
 	// BlockRuntime 拉黑 Runtime 版本
 	// (POST /runtimes/{runtime_version}/_actions/block)
 	BlockRuntime(c *gin.Context, runtimeVersion string, params BlockRuntimeParams)
@@ -24439,6 +25276,12 @@ type ServerInterface interface {
 	// VerifyTenantDomain 通过 DNS TXT 验证邮箱域名
 	// (POST /tenant-domains/{id}/_actions/verify)
 	VerifyTenantDomain(c *gin.Context, id string, params VerifyTenantDomainParams)
+	// ListTenantProviders 租户级 T3 Provider 策略列表（D-131）
+	// (GET /tenant-providers)
+	ListTenantProviders(c *gin.Context, params ListTenantProvidersParams)
+	// UpdateTenantProvider 更新租户级 T3 Provider 启停、协议覆盖或默认模型（D-131）
+	// (PATCH /tenant-providers/{driver})
+	UpdateTenantProvider(c *gin.Context, driver ProviderDriverKind, params UpdateTenantProviderParams)
 	// ListTenants 租户列表
 	// (GET /tenants)
 	ListTenants(c *gin.Context, params ListTenantsParams)
@@ -34444,6 +35287,57 @@ func (siw *ServerInterfaceWrapper) ChangeMyPassword(c *gin.Context) {
 	siw.Handler.ChangeMyPassword(c, params)
 }
 
+// GetMyProviderConfigs operation middleware
+func (siw *ServerInterfaceWrapper) GetMyProviderConfigs(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetMyProviderConfigsParams
+
+	// ------------- Required query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "project_id", c.Request.URL.Query(), &params.ProjectId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetMyProviderConfigs(c, params)
+}
+
 // ListMySessions operation middleware
 func (siw *ServerInterfaceWrapper) ListMySessions(c *gin.Context) {
 
@@ -39219,6 +40113,157 @@ func (siw *ServerInterfaceWrapper) CreatePlatformBrandAsset(c *gin.Context) {
 	siw.Handler.CreatePlatformBrandAsset(c, params)
 }
 
+// ListRuntimeCliOverrides operation middleware
+func (siw *ServerInterfaceWrapper) ListRuntimeCliOverrides(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListRuntimeCliOverrides(c)
+}
+
+// CreateRuntimeCliOverride operation middleware
+func (siw *ServerInterfaceWrapper) CreateRuntimeCliOverride(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateRuntimeCliOverrideParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateRuntimeCliOverride(c, params)
+}
+
+// DeleteRuntimeCliOverride operation middleware
+func (siw *ServerInterfaceWrapper) DeleteRuntimeCliOverride(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "override" -------------
+	var override string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "override", c.Param("override"), &override, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter override: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteRuntimeCliOverrideParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteRuntimeCliOverride(c, override, params)
+}
+
+// BlockRuntimeCliOverride operation middleware
+func (siw *ServerInterfaceWrapper) BlockRuntimeCliOverride(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "override" -------------
+	var override string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "override", c.Param("override"), &override, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter override: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BlockRuntimeCliOverrideParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.BlockRuntimeCliOverride(c, override, params)
+}
+
 // GetImageBuildSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetImageBuildSettings(c *gin.Context) {
 
@@ -39732,6 +40777,59 @@ func (siw *ServerInterfaceWrapper) ListPlatformProjects(c *gin.Context) {
 	siw.Handler.ListPlatformProjects(c, params)
 }
 
+// GetPlatformProviderPolicy operation middleware
+func (siw *ServerInterfaceWrapper) GetPlatformProviderPolicy(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetPlatformProviderPolicy(c)
+}
+
+// UpdatePlatformProviderPolicy operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePlatformProviderPolicy(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdatePlatformProviderPolicyParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdatePlatformProviderPolicy(c, params)
+}
+
 // ListRelayCertRenewals operation middleware
 func (siw *ServerInterfaceWrapper) ListRelayCertRenewals(c *gin.Context) {
 
@@ -39924,6 +41022,59 @@ func (siw *ServerInterfaceWrapper) UpdateRelaySettings(c *gin.Context) {
 	}
 
 	siw.Handler.UpdateRelaySettings(c, params)
+}
+
+// GetRuntimeRegistrationSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetRuntimeRegistrationSettings(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetRuntimeRegistrationSettings(c)
+}
+
+// UpdateRuntimeRegistrationSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRuntimeRegistrationSettings(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateRuntimeRegistrationSettingsParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateRuntimeRegistrationSettings(c, params)
 }
 
 // GetSandboxDriverSettings operation middleware
@@ -41314,6 +42465,306 @@ func (siw *ServerInterfaceWrapper) SetProjectQuota(c *gin.Context) {
 	siw.Handler.SetProjectQuota(c, project, params)
 }
 
+// ListProviderRequests operation middleware
+func (siw *ServerInterfaceWrapper) ListProviderRequests(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListProviderRequestsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project_id", c.Request.URL.Query(), &params.ProjectId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", c.Request.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", c.Request.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter page_size: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "page_token" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_token", c.Request.URL.Query(), &params.PageToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter page_token: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "include_total" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "include_total", c.Request.URL.Query(), &params.IncludeTotal, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter include_total: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListProviderRequests(c, params)
+}
+
+// CreateProviderRequest operation middleware
+func (siw *ServerInterfaceWrapper) CreateProviderRequest(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateProviderRequestParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateProviderRequest(c, params)
+}
+
+// ApproveProviderRequest operation middleware
+func (siw *ServerInterfaceWrapper) ApproveProviderRequest(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider_request" -------------
+	var providerRequest string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider_request", c.Param("provider_request"), &providerRequest, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter provider_request: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveProviderRequestParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ApproveProviderRequest(c, providerRequest, params)
+}
+
+// RejectProviderRequest operation middleware
+func (siw *ServerInterfaceWrapper) RejectProviderRequest(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider_request" -------------
+	var providerRequest string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider_request", c.Param("provider_request"), &providerRequest, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter provider_request: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RejectProviderRequestParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RejectProviderRequest(c, providerRequest, params)
+}
+
+// ListProviderDefinitions operation middleware
+func (siw *ServerInterfaceWrapper) ListProviderDefinitions(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListProviderDefinitions(c)
+}
+
 // GetTenantQuota operation middleware
 func (siw *ServerInterfaceWrapper) GetTenantQuota(c *gin.Context) {
 
@@ -41838,6 +43289,46 @@ func (siw *ServerInterfaceWrapper) CreateRuntime(c *gin.Context) {
 	}
 
 	siw.Handler.CreateRuntime(c, params)
+}
+
+// RegisterRuntimeFromImage operation middleware
+func (siw *ServerInterfaceWrapper) RegisterRuntimeFromImage(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RegisterRuntimeFromImageParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RegisterRuntimeFromImage(c, params)
 }
 
 // BlockRuntime operation middleware
@@ -45581,6 +47072,120 @@ func (siw *ServerInterfaceWrapper) VerifyTenantDomain(c *gin.Context) {
 	siw.Handler.VerifyTenantDomain(c, id, params)
 }
 
+// ListTenantProviders operation middleware
+func (siw *ServerInterfaceWrapper) ListTenantProviders(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTenantProvidersParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListTenantProviders(c, params)
+}
+
+// UpdateTenantProvider operation middleware
+func (siw *ServerInterfaceWrapper) UpdateTenantProvider(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "driver" -------------
+	var driver ProviderDriverKind
+
+	err = runtime.BindStyledParameterWithOptions("simple", "driver", c.Param("driver"), &driver, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter driver: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateTenantProviderParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateTenantProvider(c, driver, params)
+}
+
 // ListTenants operation middleware
 func (siw *ServerInterfaceWrapper) ListTenants(c *gin.Context) {
 
@@ -47700,6 +49305,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/me/model-keys", wrapper.ListMyModelKeys)
 	router.POST(options.BaseURL+"/me/model-keys", wrapper.CreateMyModelKey)
 	router.GET(options.BaseURL+"/me/model-keys/models", wrapper.ListMyModelKeyModels)
+	router.GET(options.BaseURL+"/me/provider-configs", wrapper.GetMyProviderConfigs)
 	router.POST(options.BaseURL+"/me/model-keys/:key/_actions/rotate", wrapper.RotateMyModelKey)
 	router.POST(options.BaseURL+"/me/model-keys/:key/_actions/revoke", wrapper.RevokeMyModelKey)
 	router.GET(options.BaseURL+"/service-accounts", wrapper.ListServiceAccounts)
@@ -47770,6 +49376,13 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/agents/:agent/versions/:version/_actions/block", wrapper.BlockAgentVersion)
 	router.POST(options.BaseURL+"/agents/:agent/versions/:version/_actions/fetch", wrapper.FetchAgentArtifacts)
 	router.PUT(options.BaseURL+"/agents/:agent/versions/:version/artifacts/:platform", wrapper.UploadAgentArtifact)
+	router.GET(options.BaseURL+"/providers", wrapper.ListProviderDefinitions)
+	router.GET(options.BaseURL+"/tenant-providers", wrapper.ListTenantProviders)
+	router.PATCH(options.BaseURL+"/tenant-providers/:driver", wrapper.UpdateTenantProvider)
+	router.GET(options.BaseURL+"/provider-requests", wrapper.ListProviderRequests)
+	router.POST(options.BaseURL+"/provider-requests", wrapper.CreateProviderRequest)
+	router.POST(options.BaseURL+"/provider-requests/:provider_request/_actions/approve", wrapper.ApproveProviderRequest)
+	router.POST(options.BaseURL+"/provider-requests/:provider_request/_actions/reject", wrapper.RejectProviderRequest)
 	router.GET(options.BaseURL+"/tenant-agents", wrapper.ListTenantAgents)
 	router.PATCH(options.BaseURL+"/tenant-agents/:agent", wrapper.UpdateTenantAgent)
 	router.GET(options.BaseURL+"/agent-package-policy", wrapper.GetTenantAgentPackagePolicy)
@@ -47786,6 +49399,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/runtime-rollouts/:rollout/_actions/promote", wrapper.PromoteRuntimeRollout)
 	router.GET(options.BaseURL+"/runtimes", wrapper.ListRuntimes)
 	router.POST(options.BaseURL+"/runtimes", wrapper.CreateRuntime)
+	router.POST(options.BaseURL+"/runtimes/_actions/register-from-image", wrapper.RegisterRuntimeFromImage)
 	router.POST(options.BaseURL+"/runtimes/:runtime_version/_actions/verify", wrapper.VerifyRuntime)
 	router.GET(options.BaseURL+"/runtimes/:runtime_version/verifications", wrapper.ListRuntimeVerifications)
 	router.POST(options.BaseURL+"/runtimes/:runtime_version/_actions/publish", wrapper.PublishRuntime)
@@ -48030,6 +49644,14 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.PUT(options.BaseURL+"/desktop-releases/policy/:channel", wrapper.UpdateDesktopReleasePolicy)
 	router.GET(options.BaseURL+"/settings", wrapper.GetSystemSettings)
 	router.PUT(options.BaseURL+"/settings", wrapper.UpdateSystemSettings)
+	router.GET(options.BaseURL+"/platform/provider-policy", wrapper.GetPlatformProviderPolicy)
+	router.PUT(options.BaseURL+"/platform/provider-policy", wrapper.UpdatePlatformProviderPolicy)
+	router.GET(options.BaseURL+"/platform/runtime-registration-settings", wrapper.GetRuntimeRegistrationSettings)
+	router.PUT(options.BaseURL+"/platform/runtime-registration-settings", wrapper.UpdateRuntimeRegistrationSettings)
+	router.GET(options.BaseURL+"/platform/cli-overrides", wrapper.ListRuntimeCliOverrides)
+	router.POST(options.BaseURL+"/platform/cli-overrides", wrapper.CreateRuntimeCliOverride)
+	router.DELETE(options.BaseURL+"/platform/cli-overrides/:override", wrapper.DeleteRuntimeCliOverride)
+	router.POST(options.BaseURL+"/platform/cli-overrides/:override/_actions/block", wrapper.BlockRuntimeCliOverride)
 	router.GET(options.BaseURL+"/platform/agent-package-settings", wrapper.GetAgentPackageSettings)
 	router.PUT(options.BaseURL+"/platform/agent-package-settings", wrapper.UpdateAgentPackageSettings)
 	router.GET(options.BaseURL+"/platform/image-build-settings", wrapper.GetImageBuildSettings)
@@ -52136,6 +53758,28 @@ func (response ChangeMyPassword204Response) VisitChangeMyPasswordResponse(w http
 	return nil
 }
 
+type GetMyProviderConfigsRequestObject struct {
+	Params GetMyProviderConfigsParams
+}
+
+type GetMyProviderConfigsResponseObject interface {
+	VisitGetMyProviderConfigsResponse(w http.ResponseWriter) error
+}
+
+type GetMyProviderConfigs200JSONResponse MyProviderConfigsResponse
+
+func (response GetMyProviderConfigs200JSONResponse) VisitGetMyProviderConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMySessionsRequestObject struct {
 }
 
@@ -53929,6 +55573,93 @@ func (response CreatePlatformBrandAsset201JSONResponse) VisitCreatePlatformBrand
 	return err
 }
 
+type ListRuntimeCliOverridesRequestObject struct {
+}
+
+type ListRuntimeCliOverridesResponseObject interface {
+	VisitListRuntimeCliOverridesResponse(w http.ResponseWriter) error
+}
+
+type ListRuntimeCliOverrides200JSONResponse struct {
+	Items []RuntimeCliOverride `json:"items"`
+}
+
+func (response ListRuntimeCliOverrides200JSONResponse) VisitListRuntimeCliOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRuntimeCliOverrideRequestObject struct {
+	Params CreateRuntimeCliOverrideParams
+	Body   *CreateRuntimeCliOverrideJSONRequestBody
+}
+
+type CreateRuntimeCliOverrideResponseObject interface {
+	VisitCreateRuntimeCliOverrideResponse(w http.ResponseWriter) error
+}
+
+type CreateRuntimeCliOverride201JSONResponse RuntimeCliOverride
+
+func (response CreateRuntimeCliOverride201JSONResponse) VisitCreateRuntimeCliOverrideResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteRuntimeCliOverrideRequestObject struct {
+	Override string `json:"override"`
+	Params   DeleteRuntimeCliOverrideParams
+}
+
+type DeleteRuntimeCliOverrideResponseObject interface {
+	VisitDeleteRuntimeCliOverrideResponse(w http.ResponseWriter) error
+}
+
+type DeleteRuntimeCliOverride204Response struct {
+}
+
+func (response DeleteRuntimeCliOverride204Response) VisitDeleteRuntimeCliOverrideResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type BlockRuntimeCliOverrideRequestObject struct {
+	Override string `json:"override"`
+	Params   BlockRuntimeCliOverrideParams
+	Body     *BlockRuntimeCliOverrideJSONRequestBody
+}
+
+type BlockRuntimeCliOverrideResponseObject interface {
+	VisitBlockRuntimeCliOverrideResponse(w http.ResponseWriter) error
+}
+
+type BlockRuntimeCliOverride200JSONResponse RuntimeCliOverride
+
+func (response BlockRuntimeCliOverride200JSONResponse) VisitBlockRuntimeCliOverrideResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetImageBuildSettingsRequestObject struct {
 }
 
@@ -54242,6 +55973,50 @@ func (response ListPlatformProjects200JSONResponse) VisitListPlatformProjectsRes
 	return err
 }
 
+type GetPlatformProviderPolicyRequestObject struct {
+}
+
+type GetPlatformProviderPolicyResponseObject interface {
+	VisitGetPlatformProviderPolicyResponse(w http.ResponseWriter) error
+}
+
+type GetPlatformProviderPolicy200JSONResponse PlatformProviderPolicy
+
+func (response GetPlatformProviderPolicy200JSONResponse) VisitGetPlatformProviderPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePlatformProviderPolicyRequestObject struct {
+	Params UpdatePlatformProviderPolicyParams
+	Body   *UpdatePlatformProviderPolicyJSONRequestBody
+}
+
+type UpdatePlatformProviderPolicyResponseObject interface {
+	VisitUpdatePlatformProviderPolicyResponse(w http.ResponseWriter) error
+}
+
+type UpdatePlatformProviderPolicy200JSONResponse PlatformProviderPolicy
+
+func (response UpdatePlatformProviderPolicy200JSONResponse) VisitUpdatePlatformProviderPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRelayCertRenewalsRequestObject struct {
 	Params ListRelayCertRenewalsParams
 }
@@ -54343,6 +56118,50 @@ type UpdateRelaySettingsResponseObject interface {
 type UpdateRelaySettings200JSONResponse RelaySettings
 
 func (response UpdateRelaySettings200JSONResponse) VisitUpdateRelaySettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRuntimeRegistrationSettingsRequestObject struct {
+}
+
+type GetRuntimeRegistrationSettingsResponseObject interface {
+	VisitGetRuntimeRegistrationSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetRuntimeRegistrationSettings200JSONResponse RuntimeRegistrationSettings
+
+func (response GetRuntimeRegistrationSettings200JSONResponse) VisitGetRuntimeRegistrationSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRuntimeRegistrationSettingsRequestObject struct {
+	Params UpdateRuntimeRegistrationSettingsParams
+	Body   *UpdateRuntimeRegistrationSettingsJSONRequestBody
+}
+
+type UpdateRuntimeRegistrationSettingsResponseObject interface {
+	VisitUpdateRuntimeRegistrationSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateRuntimeRegistrationSettings200JSONResponse RuntimeRegistrationSettings
+
+func (response UpdateRuntimeRegistrationSettings200JSONResponse) VisitUpdateRuntimeRegistrationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -54931,6 +56750,122 @@ func (response SetProjectQuota200JSONResponse) VisitSetProjectQuotaResponse(w ht
 	return err
 }
 
+type ListProviderRequestsRequestObject struct {
+	Params ListProviderRequestsParams
+}
+
+type ListProviderRequestsResponseObject interface {
+	VisitListProviderRequestsResponse(w http.ResponseWriter) error
+}
+
+type ListProviderRequests200JSONResponse ProviderEnableRequestPage
+
+func (response ListProviderRequests200JSONResponse) VisitListProviderRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProviderRequestRequestObject struct {
+	Params CreateProviderRequestParams
+	Body   *CreateProviderRequestJSONRequestBody
+}
+
+type CreateProviderRequestResponseObject interface {
+	VisitCreateProviderRequestResponse(w http.ResponseWriter) error
+}
+
+type CreateProviderRequest201JSONResponse ProviderEnableRequest
+
+func (response CreateProviderRequest201JSONResponse) VisitCreateProviderRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveProviderRequestRequestObject struct {
+	ProviderRequest string `json:"provider_request"`
+	Params          ApproveProviderRequestParams
+	Body            *ApproveProviderRequestJSONRequestBody
+}
+
+type ApproveProviderRequestResponseObject interface {
+	VisitApproveProviderRequestResponse(w http.ResponseWriter) error
+}
+
+type ApproveProviderRequest200JSONResponse ProviderEnableRequest
+
+func (response ApproveProviderRequest200JSONResponse) VisitApproveProviderRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectProviderRequestRequestObject struct {
+	ProviderRequest string `json:"provider_request"`
+	Params          RejectProviderRequestParams
+	Body            *RejectProviderRequestJSONRequestBody
+}
+
+type RejectProviderRequestResponseObject interface {
+	VisitRejectProviderRequestResponse(w http.ResponseWriter) error
+}
+
+type RejectProviderRequest200JSONResponse ProviderEnableRequest
+
+func (response RejectProviderRequest200JSONResponse) VisitRejectProviderRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProviderDefinitionsRequestObject struct {
+}
+
+type ListProviderDefinitionsResponseObject interface {
+	VisitListProviderDefinitionsResponse(w http.ResponseWriter) error
+}
+
+type ListProviderDefinitions200JSONResponse struct {
+	Items []ProviderDefinition `json:"items"`
+}
+
+func (response ListProviderDefinitions200JSONResponse) VisitListProviderDefinitionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetTenantQuotaRequestObject struct {
 	Params GetTenantQuotaParams
 }
@@ -55200,6 +57135,29 @@ func (response CreateRuntime201JSONResponse) VisitCreateRuntimeResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterRuntimeFromImageRequestObject struct {
+	Params RegisterRuntimeFromImageParams
+	Body   *RegisterRuntimeFromImageJSONRequestBody
+}
+
+type RegisterRuntimeFromImageResponseObject interface {
+	VisitRegisterRuntimeFromImageResponse(w http.ResponseWriter) error
+}
+
+type RegisterRuntimeFromImage200JSONResponse RegisterRuntimeFromImageResponse
+
+func (response RegisterRuntimeFromImage200JSONResponse) VisitRegisterRuntimeFromImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -56649,6 +58607,60 @@ func (response VerifyTenantDomain200JSONResponse) VisitVerifyTenantDomainRespons
 	return err
 }
 
+type ListTenantProvidersRequestObject struct {
+	Params ListTenantProvidersParams
+}
+
+type ListTenantProvidersResponseObject interface {
+	VisitListTenantProvidersResponse(w http.ResponseWriter) error
+}
+
+type ListTenantProviders200JSONResponse struct {
+	Items []TenantProvider `json:"items"`
+
+	// PlatformAllowedPersonalLoginDrivers 平台允许开启个人订阅登录的驱动白名单（仅当平台总闸门开启时生效）
+	PlatformAllowedPersonalLoginDrivers *[]ProviderDriverKind `json:"platform_allowed_personal_login_drivers,omitempty"`
+
+	// PlatformPersonalLoginEnabled 平台级 D-129 个人订阅登录总闸门是否开启（下限覆盖）
+	PlatformPersonalLoginEnabled *bool `json:"platform_personal_login_enabled,omitempty"`
+}
+
+func (response ListTenantProviders200JSONResponse) VisitListTenantProvidersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTenantProviderRequestObject struct {
+	Driver ProviderDriverKind `json:"driver"`
+	Params UpdateTenantProviderParams
+	Body   *UpdateTenantProviderJSONRequestBody
+}
+
+type UpdateTenantProviderResponseObject interface {
+	VisitUpdateTenantProviderResponse(w http.ResponseWriter) error
+}
+
+type UpdateTenantProvider200JSONResponse TenantProvider
+
+func (response UpdateTenantProvider200JSONResponse) VisitUpdateTenantProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTenantsRequestObject struct {
 	Params ListTenantsParams
 }
@@ -57558,9 +59570,13 @@ func (response ExportUsageReport200TextcsvResponse) VisitExportUsageReportRespon
 type StrictServerInterface interface {
 	// GetTenantAgentPackagePolicy 租户的 Agent 制品策略
 	// (GET /agent-package-policy)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetTenantAgentPackagePolicy(ctx context.Context, request GetTenantAgentPackagePolicyRequestObject) (GetTenantAgentPackagePolicyResponseObject, error)
 	// UpdateTenantAgentPackagePolicy 修改租户的 Agent 制品策略
 	// (PATCH /agent-package-policy)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateTenantAgentPackagePolicy(ctx context.Context, request UpdateTenantAgentPackagePolicyRequestObject) (UpdateTenantAgentPackagePolicyResponseObject, error)
 	// ListAgentPlugins Agent 插件列表
 	// (GET /agent-plugins)
@@ -57615,6 +59631,8 @@ type StrictServerInterface interface {
 	DeprecateAgentVersion(ctx context.Context, request DeprecateAgentVersionRequestObject) (DeprecateAgentVersionResponseObject, error)
 	// FetchAgentArtifacts 拉取制品
 	// (POST /agents/{agent}/versions/{version}/_actions/fetch)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	FetchAgentArtifacts(ctx context.Context, request FetchAgentArtifactsRequestObject) (FetchAgentArtifactsResponseObject, error)
 	// PublishAgentVersion 发布到通道
 	// (POST /agents/{agent}/versions/{version}/_actions/publish)
@@ -57624,6 +59642,8 @@ type StrictServerInterface interface {
 	VerifyAgentVersion(ctx context.Context, request VerifyAgentVersionRequestObject) (VerifyAgentVersionResponseObject, error)
 	// UploadAgentArtifact 上传制品
 	// (PUT /agents/{agent}/versions/{version}/artifacts/{platform})
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UploadAgentArtifact(ctx context.Context, request UploadAgentArtifactRequestObject) (UploadAgentArtifactResponseObject, error)
 	// ListAuditLogs 审计日志
 	// (GET /audit-logs)
@@ -57906,9 +59926,13 @@ type StrictServerInterface interface {
 	WakeInstance(ctx context.Context, request WakeInstanceRequestObject) (WakeInstanceResponseObject, error)
 	// GetInstanceAgentVersions 实例可选的 Agent 版本
 	// (GET /instances/{instance}/agent-versions)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetInstanceAgentVersions(ctx context.Context, request GetInstanceAgentVersionsRequestObject) (GetInstanceAgentVersionsResponseObject, error)
 	// SetInstanceAgentVersions 为实例选择 Agent 版本
 	// (PUT /instances/{instance}/agent-versions)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetInstanceAgentVersions(ctx context.Context, request SetInstanceAgentVersionsRequestObject) (SetInstanceAgentVersionsResponseObject, error)
 	// CreateBreakGlassGrant 申请受控访问
 	// (POST /instances/{instance}/break-glass-grants)
@@ -58066,6 +60090,9 @@ type StrictServerInterface interface {
 	// ChangeMyPassword 修改密码
 	// (PUT /me/password)
 	ChangeMyPassword(ctx context.Context, request ChangeMyPasswordRequestObject) (ChangeMyPasswordResponseObject, error)
+	// GetMyProviderConfigs 当前成员在指定项目的声明式 Provider 改写清单（D-131）
+	// (GET /me/provider-configs)
+	GetMyProviderConfigs(ctx context.Context, request GetMyProviderConfigsRequestObject) (GetMyProviderConfigsResponseObject, error)
 	// ListMySessions 登录设备列表
 	// (GET /me/sessions)
 	ListMySessions(ctx context.Context, request ListMySessionsRequestObject) (ListMySessionsResponseObject, error)
@@ -58293,9 +60320,13 @@ type StrictServerInterface interface {
 	UpdatePlan(ctx context.Context, request UpdatePlanRequestObject) (UpdatePlanResponseObject, error)
 	// GetAgentPackageSettings Agent 制品设置
 	// (GET /platform/agent-package-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetAgentPackageSettings(ctx context.Context, request GetAgentPackageSettingsRequestObject) (GetAgentPackageSettingsResponseObject, error)
 	// UpdateAgentPackageSettings 修改 Agent 制品设置
 	// (PUT /platform/agent-package-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettings(ctx context.Context, request UpdateAgentPackageSettingsRequestObject) (UpdateAgentPackageSettingsResponseObject, error)
 	// ListPlatformAuditLogs 跨租户审计日志
 	// (GET /platform/audit-logs)
@@ -58303,6 +60334,18 @@ type StrictServerInterface interface {
 	// CreatePlatformBrandAsset 上传平台品牌素材
 	// (POST /platform/brand-assets)
 	CreatePlatformBrandAsset(ctx context.Context, request CreatePlatformBrandAssetRequestObject) (CreatePlatformBrandAssetResponseObject, error)
+	// ListRuntimeCliOverrides 列出通用 CLI 覆盖版本（通道 C）
+	// (GET /platform/cli-overrides)
+	ListRuntimeCliOverrides(ctx context.Context, request ListRuntimeCliOverridesRequestObject) (ListRuntimeCliOverridesResponseObject, error)
+	// CreateRuntimeCliOverride 创建并发布通用 CLI 覆盖版本（通道 C）
+	// (POST /platform/cli-overrides)
+	CreateRuntimeCliOverride(ctx context.Context, request CreateRuntimeCliOverrideRequestObject) (CreateRuntimeCliOverrideResponseObject, error)
+	// DeleteRuntimeCliOverride 删除通用 CLI 覆盖版本
+	// (DELETE /platform/cli-overrides/{override})
+	DeleteRuntimeCliOverride(ctx context.Context, request DeleteRuntimeCliOverrideRequestObject) (DeleteRuntimeCliOverrideResponseObject, error)
+	// BlockRuntimeCliOverride 拉黑通用 CLI 覆盖版本
+	// (POST /platform/cli-overrides/{override}/_actions/block)
+	BlockRuntimeCliOverride(ctx context.Context, request BlockRuntimeCliOverrideRequestObject) (BlockRuntimeCliOverrideResponseObject, error)
 	// GetImageBuildSettings 镜像构建设置
 	// (GET /platform/image-build-settings)
 	GetImageBuildSettings(ctx context.Context, request GetImageBuildSettingsRequestObject) (GetImageBuildSettingsResponseObject, error)
@@ -58345,6 +60388,12 @@ type StrictServerInterface interface {
 	// ListPlatformProjects 全部项目
 	// (GET /platform/projects)
 	ListPlatformProjects(ctx context.Context, request ListPlatformProjectsRequestObject) (ListPlatformProjectsResponseObject, error)
+	// GetPlatformProviderPolicy 平台级 D-129 个人订阅登录策略（D-131）
+	// (GET /platform/provider-policy)
+	GetPlatformProviderPolicy(ctx context.Context, request GetPlatformProviderPolicyRequestObject) (GetPlatformProviderPolicyResponseObject, error)
+	// UpdatePlatformProviderPolicy 修改平台级 D-129 个人订阅登录策略（D-131）
+	// (PUT /platform/provider-policy)
+	UpdatePlatformProviderPolicy(ctx context.Context, request UpdatePlatformProviderPolicyRequestObject) (UpdatePlatformProviderPolicyResponseObject, error)
 	// ListRelayCertRenewals 中继证书续期申请
 	// (GET /platform/relay-cert-renewals)
 	ListRelayCertRenewals(ctx context.Context, request ListRelayCertRenewalsRequestObject) (ListRelayCertRenewalsResponseObject, error)
@@ -58360,6 +60409,12 @@ type StrictServerInterface interface {
 	// UpdateRelaySettings 修改公网中继设置
 	// (PUT /platform/relay-settings)
 	UpdateRelaySettings(ctx context.Context, request UpdateRelaySettingsRequestObject) (UpdateRelaySettingsResponseObject, error)
+	// GetRuntimeRegistrationSettings Runtime 自动登记设置
+	// (GET /platform/runtime-registration-settings)
+	GetRuntimeRegistrationSettings(ctx context.Context, request GetRuntimeRegistrationSettingsRequestObject) (GetRuntimeRegistrationSettingsResponseObject, error)
+	// UpdateRuntimeRegistrationSettings 修改 Runtime 自动登记设置
+	// (PUT /platform/runtime-registration-settings)
+	UpdateRuntimeRegistrationSettings(ctx context.Context, request UpdateRuntimeRegistrationSettingsRequestObject) (UpdateRuntimeRegistrationSettingsResponseObject, error)
 	// GetSandboxDriverSettings 平台提供的沙箱驱动
 	// (GET /platform/sandbox-driver-settings)
 	GetSandboxDriverSettings(ctx context.Context, request GetSandboxDriverSettingsRequestObject) (GetSandboxDriverSettingsResponseObject, error)
@@ -58438,6 +60493,21 @@ type StrictServerInterface interface {
 	// SetProjectQuota 设置项目配额
 	// (PUT /projects/{project}/quota)
 	SetProjectQuota(ctx context.Context, request SetProjectQuotaRequestObject) (SetProjectQuotaResponseObject, error)
+	// ListProviderRequests Provider 启用申请列表（D-131）
+	// (GET /provider-requests)
+	ListProviderRequests(ctx context.Context, request ListProviderRequestsRequestObject) (ListProviderRequestsResponseObject, error)
+	// CreateProviderRequest 提交启用 Provider 申请（D-131）
+	// (POST /provider-requests)
+	CreateProviderRequest(ctx context.Context, request CreateProviderRequestRequestObject) (CreateProviderRequestResponseObject, error)
+	// ApproveProviderRequest 批准 Provider 启用申请（D-131）
+	// (POST /provider-requests/{provider_request}/_actions/approve)
+	ApproveProviderRequest(ctx context.Context, request ApproveProviderRequestRequestObject) (ApproveProviderRequestResponseObject, error)
+	// RejectProviderRequest 拒绝 Provider 启用申请（D-131）
+	// (POST /provider-requests/{provider_request}/_actions/reject)
+	RejectProviderRequest(ctx context.Context, request RejectProviderRequestRequestObject) (RejectProviderRequestResponseObject, error)
+	// ListProviderDefinitions 平台权威 T3 Provider 能力矩阵（D-131）
+	// (GET /providers)
+	ListProviderDefinitions(ctx context.Context, request ListProviderDefinitionsRequestObject) (ListProviderDefinitionsResponseObject, error)
 	// GetTenantQuota 租户配额概览
 	// (GET /quotas)
 	GetTenantQuota(ctx context.Context, request GetTenantQuotaRequestObject) (GetTenantQuotaResponseObject, error)
@@ -58474,6 +60544,9 @@ type StrictServerInterface interface {
 	// CreateRuntime 登记 Runtime 版本
 	// (POST /runtimes)
 	CreateRuntime(ctx context.Context, request CreateRuntimeRequestObject) (CreateRuntimeResponseObject, error)
+	// RegisterRuntimeFromImage 从镜像自描述元数据自动登记 Runtime 版本
+	// (POST /runtimes/_actions/register-from-image)
+	RegisterRuntimeFromImage(ctx context.Context, request RegisterRuntimeFromImageRequestObject) (RegisterRuntimeFromImageResponseObject, error)
 	// BlockRuntime 拉黑 Runtime 版本
 	// (POST /runtimes/{runtime_version}/_actions/block)
 	BlockRuntime(ctx context.Context, request BlockRuntimeRequestObject) (BlockRuntimeResponseObject, error)
@@ -58663,6 +60736,12 @@ type StrictServerInterface interface {
 	// VerifyTenantDomain 通过 DNS TXT 验证邮箱域名
 	// (POST /tenant-domains/{id}/_actions/verify)
 	VerifyTenantDomain(ctx context.Context, request VerifyTenantDomainRequestObject) (VerifyTenantDomainResponseObject, error)
+	// ListTenantProviders 租户级 T3 Provider 策略列表（D-131）
+	// (GET /tenant-providers)
+	ListTenantProviders(ctx context.Context, request ListTenantProvidersRequestObject) (ListTenantProvidersResponseObject, error)
+	// UpdateTenantProvider 更新租户级 T3 Provider 启停、协议覆盖或默认模型（D-131）
+	// (PATCH /tenant-providers/{driver})
+	UpdateTenantProvider(ctx context.Context, request UpdateTenantProviderRequestObject) (UpdateTenantProviderResponseObject, error)
 	// ListTenants 租户列表
 	// (GET /tenants)
 	ListTenants(ctx context.Context, request ListTenantsRequestObject) (ListTenantsResponseObject, error)
@@ -63865,6 +65944,32 @@ func (sh *strictHandler) ChangeMyPassword(ctx *gin.Context, params ChangeMyPassw
 	}
 }
 
+// GetMyProviderConfigs operation middleware
+func (sh *strictHandler) GetMyProviderConfigs(ctx *gin.Context, params GetMyProviderConfigsParams) {
+	var request GetMyProviderConfigsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMyProviderConfigs(ctx, request.(GetMyProviderConfigsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMyProviderConfigs")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetMyProviderConfigsResponseObject); ok {
+		if err := validResponse.VisitGetMyProviderConfigsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListMySessions operation middleware
 func (sh *strictHandler) ListMySessions(ctx *gin.Context) {
 	var request ListMySessionsRequestObject
@@ -66145,6 +68250,124 @@ func (sh *strictHandler) CreatePlatformBrandAsset(ctx *gin.Context, params Creat
 	}
 }
 
+// ListRuntimeCliOverrides operation middleware
+func (sh *strictHandler) ListRuntimeCliOverrides(ctx *gin.Context) {
+	var request ListRuntimeCliOverridesRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRuntimeCliOverrides(ctx, request.(ListRuntimeCliOverridesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRuntimeCliOverrides")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListRuntimeCliOverridesResponseObject); ok {
+		if err := validResponse.VisitListRuntimeCliOverridesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateRuntimeCliOverride operation middleware
+func (sh *strictHandler) CreateRuntimeCliOverride(ctx *gin.Context, params CreateRuntimeCliOverrideParams) {
+	var request CreateRuntimeCliOverrideRequestObject
+
+	request.Params = params
+
+	var body CreateRuntimeCliOverrideJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateRuntimeCliOverride(ctx, request.(CreateRuntimeCliOverrideRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRuntimeCliOverride")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateRuntimeCliOverrideResponseObject); ok {
+		if err := validResponse.VisitCreateRuntimeCliOverrideResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteRuntimeCliOverride operation middleware
+func (sh *strictHandler) DeleteRuntimeCliOverride(ctx *gin.Context, override string, params DeleteRuntimeCliOverrideParams) {
+	var request DeleteRuntimeCliOverrideRequestObject
+
+	request.Override = override
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteRuntimeCliOverride(ctx, request.(DeleteRuntimeCliOverrideRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteRuntimeCliOverride")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteRuntimeCliOverrideResponseObject); ok {
+		if err := validResponse.VisitDeleteRuntimeCliOverrideResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BlockRuntimeCliOverride operation middleware
+func (sh *strictHandler) BlockRuntimeCliOverride(ctx *gin.Context, override string, params BlockRuntimeCliOverrideParams) {
+	var request BlockRuntimeCliOverrideRequestObject
+
+	request.Override = override
+	request.Params = params
+
+	var body BlockRuntimeCliOverrideJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.BlockRuntimeCliOverride(ctx, request.(BlockRuntimeCliOverrideRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BlockRuntimeCliOverride")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(BlockRuntimeCliOverrideResponseObject); ok {
+		if err := validResponse.VisitBlockRuntimeCliOverrideResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetImageBuildSettings operation middleware
 func (sh *strictHandler) GetImageBuildSettings(ctx *gin.Context) {
 	var request GetImageBuildSettingsRequestObject
@@ -66540,6 +68763,63 @@ func (sh *strictHandler) ListPlatformProjects(ctx *gin.Context, params ListPlatf
 	}
 }
 
+// GetPlatformProviderPolicy operation middleware
+func (sh *strictHandler) GetPlatformProviderPolicy(ctx *gin.Context) {
+	var request GetPlatformProviderPolicyRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetPlatformProviderPolicy(ctx, request.(GetPlatformProviderPolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPlatformProviderPolicy")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetPlatformProviderPolicyResponseObject); ok {
+		if err := validResponse.VisitGetPlatformProviderPolicyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdatePlatformProviderPolicy operation middleware
+func (sh *strictHandler) UpdatePlatformProviderPolicy(ctx *gin.Context, params UpdatePlatformProviderPolicyParams) {
+	var request UpdatePlatformProviderPolicyRequestObject
+
+	request.Params = params
+
+	var body UpdatePlatformProviderPolicyJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdatePlatformProviderPolicy(ctx, request.(UpdatePlatformProviderPolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdatePlatformProviderPolicy")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdatePlatformProviderPolicyResponseObject); ok {
+		if err := validResponse.VisitUpdatePlatformProviderPolicyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListRelayCertRenewals operation middleware
 func (sh *strictHandler) ListRelayCertRenewals(ctx *gin.Context, params ListRelayCertRenewalsParams) {
 	var request ListRelayCertRenewalsRequestObject
@@ -66670,6 +68950,63 @@ func (sh *strictHandler) UpdateRelaySettings(ctx *gin.Context, params UpdateRela
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(UpdateRelaySettingsResponseObject); ok {
 		if err := validResponse.VisitUpdateRelaySettingsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRuntimeRegistrationSettings operation middleware
+func (sh *strictHandler) GetRuntimeRegistrationSettings(ctx *gin.Context) {
+	var request GetRuntimeRegistrationSettingsRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRuntimeRegistrationSettings(ctx, request.(GetRuntimeRegistrationSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRuntimeRegistrationSettings")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetRuntimeRegistrationSettingsResponseObject); ok {
+		if err := validResponse.VisitGetRuntimeRegistrationSettingsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateRuntimeRegistrationSettings operation middleware
+func (sh *strictHandler) UpdateRuntimeRegistrationSettings(ctx *gin.Context, params UpdateRuntimeRegistrationSettingsParams) {
+	var request UpdateRuntimeRegistrationSettingsRequestObject
+
+	request.Params = params
+
+	var body UpdateRuntimeRegistrationSettingsJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateRuntimeRegistrationSettings(ctx, request.(UpdateRuntimeRegistrationSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateRuntimeRegistrationSettings")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateRuntimeRegistrationSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateRuntimeRegistrationSettingsResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -67434,6 +69771,160 @@ func (sh *strictHandler) SetProjectQuota(ctx *gin.Context, project ProjectPath, 
 	}
 }
 
+// ListProviderRequests operation middleware
+func (sh *strictHandler) ListProviderRequests(ctx *gin.Context, params ListProviderRequestsParams) {
+	var request ListProviderRequestsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListProviderRequests(ctx, request.(ListProviderRequestsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProviderRequests")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListProviderRequestsResponseObject); ok {
+		if err := validResponse.VisitListProviderRequestsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateProviderRequest operation middleware
+func (sh *strictHandler) CreateProviderRequest(ctx *gin.Context, params CreateProviderRequestParams) {
+	var request CreateProviderRequestRequestObject
+
+	request.Params = params
+
+	var body CreateProviderRequestJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateProviderRequest(ctx, request.(CreateProviderRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateProviderRequest")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateProviderRequestResponseObject); ok {
+		if err := validResponse.VisitCreateProviderRequestResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveProviderRequest operation middleware
+func (sh *strictHandler) ApproveProviderRequest(ctx *gin.Context, providerRequest string, params ApproveProviderRequestParams) {
+	var request ApproveProviderRequestRequestObject
+
+	request.ProviderRequest = providerRequest
+	request.Params = params
+
+	var body ApproveProviderRequestJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveProviderRequest(ctx, request.(ApproveProviderRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveProviderRequest")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ApproveProviderRequestResponseObject); ok {
+		if err := validResponse.VisitApproveProviderRequestResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RejectProviderRequest operation middleware
+func (sh *strictHandler) RejectProviderRequest(ctx *gin.Context, providerRequest string, params RejectProviderRequestParams) {
+	var request RejectProviderRequestRequestObject
+
+	request.ProviderRequest = providerRequest
+	request.Params = params
+
+	var body RejectProviderRequestJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RejectProviderRequest(ctx, request.(RejectProviderRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RejectProviderRequest")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RejectProviderRequestResponseObject); ok {
+		if err := validResponse.VisitRejectProviderRequestResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListProviderDefinitions operation middleware
+func (sh *strictHandler) ListProviderDefinitions(ctx *gin.Context) {
+	var request ListProviderDefinitionsRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListProviderDefinitions(ctx, request.(ListProviderDefinitionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProviderDefinitions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListProviderDefinitionsResponseObject); ok {
+		if err := validResponse.VisitListProviderDefinitionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetTenantQuota operation middleware
 func (sh *strictHandler) GetTenantQuota(ctx *gin.Context, params GetTenantQuotaParams) {
 	var request GetTenantQuotaRequestObject
@@ -67769,6 +70260,39 @@ func (sh *strictHandler) CreateRuntime(ctx *gin.Context, params CreateRuntimePar
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(CreateRuntimeResponseObject); ok {
 		if err := validResponse.VisitCreateRuntimeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterRuntimeFromImage operation middleware
+func (sh *strictHandler) RegisterRuntimeFromImage(ctx *gin.Context, params RegisterRuntimeFromImageParams) {
+	var request RegisterRuntimeFromImageRequestObject
+
+	request.Params = params
+
+	var body RegisterRuntimeFromImageJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterRuntimeFromImage(ctx, request.(RegisterRuntimeFromImageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterRuntimeFromImage")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RegisterRuntimeFromImageResponseObject); ok {
+		if err := validResponse.VisitRegisterRuntimeFromImageResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -69623,6 +72147,66 @@ func (sh *strictHandler) VerifyTenantDomain(ctx *gin.Context, id string, params 
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(VerifyTenantDomainResponseObject); ok {
 		if err := validResponse.VisitVerifyTenantDomainResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTenantProviders operation middleware
+func (sh *strictHandler) ListTenantProviders(ctx *gin.Context, params ListTenantProvidersParams) {
+	var request ListTenantProvidersRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTenantProviders(ctx, request.(ListTenantProvidersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTenantProviders")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListTenantProvidersResponseObject); ok {
+		if err := validResponse.VisitListTenantProvidersResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateTenantProvider operation middleware
+func (sh *strictHandler) UpdateTenantProvider(ctx *gin.Context, driver ProviderDriverKind, params UpdateTenantProviderParams) {
+	var request UpdateTenantProviderRequestObject
+
+	request.Driver = driver
+	request.Params = params
+
+	var body UpdateTenantProviderJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateTenantProvider(ctx, request.(UpdateTenantProviderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateTenantProvider")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateTenantProviderResponseObject); ok {
+		if err := validResponse.VisitUpdateTenantProviderResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

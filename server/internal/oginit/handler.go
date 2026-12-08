@@ -12,8 +12,11 @@ import (
 	"log/slog"
 	"net"
 	"path"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/domain"
 )
 
 type Runtime interface {
@@ -36,27 +39,50 @@ type Agent interface {
 	UnpackVolumes(ctx context.Context, r io.Reader, format int) error
 	NextScheduledRun(ctx context.Context) (*time.Time, error)
 	InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult
-	ScrubSubscriptions(ctx context.Context, dryRun bool) ([]string, error)
+	InstallCLI(ctx context.Context, in []ACPInstall, sync bool, env map[string]string) []ACPInstallResult
+	ScrubSubscriptions(ctx context.Context, dryRun bool, allowDrivers []string) ([]string, error)
 }
 
 type PeerUID func(conn net.Conn) (uint32, error)
 
 type Server struct {
-	Runtime    Runtime
-	Agent      Agent
-	IDE        IDE
-	Logs       *LogRing
-	PeerUID    PeerUID
-	AllowedUID uint32
-	Logger     *slog.Logger
+	Runtime               Runtime
+	Agent                 Agent
+	IDE                   IDE
+	Logs                  *LogRing
+	PeerUID               PeerUID
+	AllowedUID            uint32
+	Logger                *slog.Logger
+	ManagedPolicyPath     string
+	ManagedPolicyLinkPath string
 
 	applyMu        sync.Mutex
 	latestRevision int64
 	// 去版本号的已应用计划摘要（applyMu 保护），防止每 15m 周期补偿同步重复触发 T3 重建会话。
-	appliedPlan        string
-	drain              DrainTracker
-	baselineMu         sync.Mutex
-	capabilityBaseline json.RawMessage
+	appliedPlan          string
+	drain                DrainTracker
+	baselineMu           sync.Mutex
+	capabilityBaseline   json.RawMessage
+	policyMu             sync.Mutex
+	policyApplied        bool
+	personalLoginDrivers []string
+}
+
+func (s *Server) setPersonalLoginDrivers(drivers []string) {
+	s.policyMu.Lock()
+	s.policyApplied = true
+	s.personalLoginDrivers = slices.Clone(drivers)
+	s.policyMu.Unlock()
+}
+
+// PersonalLoginDrivers 返回已生效的 D-129 个人订阅登录白名单与是否已由控制面下发过策略。
+func (s *Server) PersonalLoginDrivers() ([]string, bool) {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	if !s.policyApplied {
+		return nil, false
+	}
+	return slices.Clone(s.personalLoginDrivers), true
 }
 
 func (s *Server) setCapabilityBaseline(raw json.RawMessage) {
@@ -211,6 +237,19 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateSecrets(req.Secrets); err != nil {
 			return fail(err)
 		}
+		// Runtime 侧使用宽松规范化：向前兼容未来控制面新增驱动，始终丢弃未知项与 acpRegistry（D-131 H2）。
+		personalLoginDrivers := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
+		if len(req.ManagedPolicy) > 0 {
+			if err := ValidateManagedPolicy(req.ManagedPolicy); err != nil {
+				return fail(err)
+			}
+			if !s.managedPolicyAvailable() {
+				return fail(errors.New("managed policy is not available on this runtime"))
+			}
+		} else if s.managedPolicyAvailable() {
+			// 本 Runtime 具备只读 ManagedPolicy 能力时拒绝无策略启动，防止瞬时故障或降级请求静默放开策略（D-131 R2）。
+			return fail(errors.New("managed policy is required on this runtime"))
+		}
 		// 在改动任何状态前先解析启动轮次 ID，熵源不可用时 fail closed 保留既有状态。
 		runOpID, err := ResolveRunOpID(req.RunOpID)
 		if err != nil {
@@ -221,9 +260,10 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if s.acceptCapabilityRevision(req.Capabilities) {
 			return Response{OK: true, Stale: true}
 		}
-		if err := s.migrateSubscriptionState(ctx); err != nil {
+		if err := s.migrateSubscriptionState(ctx, personalLoginDrivers); err != nil {
 			return fail(err)
 		}
+		s.setPersonalLoginDrivers(personalLoginDrivers)
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			return fail(err)
 		}
@@ -237,6 +277,11 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			response := fail(syncErr)
 			response.Warnings, response.Removed = report.Warnings, report.Removed
 			return response
+		}
+		if len(req.ManagedPolicy) > 0 {
+			if err := writeManagedPolicyFile(s.ManagedPolicyPath, req.ManagedPolicy); err != nil {
+				return fail(err)
+			}
 		}
 		s.drain.ResetForRun("")
 		s.setCapabilityBaseline(nil)
@@ -296,6 +341,17 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			s.setCapabilityBaseline(req.CapabilityBaseline)
 		}
 		s.Logger.Info("model settings updated")
+		return Response{OK: true}
+	case OpSyncPersonalLogin:
+		// 平台或租户收紧 D-129 白名单时立即更新 og-init 内存白名单并清理已撤销驱动的磁盘凭据（D-131 B1）。
+		allowed := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
+		s.applyMu.Lock()
+		defer s.applyMu.Unlock()
+		s.setPersonalLoginDrivers(allowed)
+		if err := s.migrateSubscriptionState(ctx, allowed); err != nil {
+			return fail(err)
+		}
+		s.Logger.Info("personal login allowlist synced", "drivers", len(allowed))
 		return Response{OK: true}
 	case OpSelfCheck:
 		checks, err := s.Agent.SelfCheck(ctx)
@@ -367,6 +423,22 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			}
 		}
 		return Response{OK: true, ACP: res}
+	case OpInstallCLI:
+		if err := ValidateACPInstalls(req.CLI); err != nil {
+			return fail(err)
+		}
+		if err := ValidateEnv(req.Env); err != nil {
+			return fail(err)
+		}
+		res := s.Agent.InstallCLI(ctx, req.CLI, req.SyncCLI, req.Env)
+		for _, r := range res {
+			if r.OK {
+				s.Logger.Info("cli override installed", "cli", r.Key, "version", r.Version, "cached", r.Cached)
+			} else {
+				s.Logger.Warn("cli override install failed", "cli", r.Key, "version", r.Version, "error", r.Error)
+			}
+		}
+		return Response{OK: true, CLI: res}
 	case OpStartIDE:
 		if s.IDE == nil {
 			return fail(errors.New("the IDE is not available in this runtime"))
@@ -396,14 +468,19 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		st := s.Runtime.Status()
 		st.RestoreProtocol = RestoreProtocolStagedV1
 		st.RunOpID = s.drain.RunOpID()
+		st.ManagedPolicy = s.managedPolicyAvailable()
 		return Response{OK: true, Status: &st}
 	}
 	return fail(errors.New("unknown operation"))
 }
 
+func (s *Server) managedPolicyAvailable() bool {
+	return managedPolicyReady(s.ManagedPolicyPath, s.ManagedPolicyLinkPath)
+}
+
 // 有残留订阅凭据时先停 T3 防写回，删除失败保持停机；无残留则空操作。
-func (s *Server) migrateSubscriptionState(ctx context.Context) error {
-	found, err := s.Agent.ScrubSubscriptions(ctx, true)
+func (s *Server) migrateSubscriptionState(ctx context.Context, allowDrivers []string) error {
+	found, err := s.Agent.ScrubSubscriptions(ctx, true, allowDrivers)
 	if err != nil {
 		return fmt.Errorf("check personal subscription credentials: %w", err)
 	}
@@ -411,7 +488,7 @@ func (s *Server) migrateSubscriptionState(ctx context.Context) error {
 		return nil
 	}
 	s.Runtime.Stop()
-	removed, err := s.Agent.ScrubSubscriptions(ctx, false)
+	removed, err := s.Agent.ScrubSubscriptions(ctx, false, allowDrivers)
 	if err != nil {
 		return fmt.Errorf("remove personal subscription credentials: %w", err)
 	}

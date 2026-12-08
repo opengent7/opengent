@@ -552,6 +552,56 @@ sys.exit(1)
 		}
 	})
 
+	t.Run("runtime-manifest-build-args", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.addRuntimeBuildStubs(t)
+		fx.linkT3Repo(t, sharedT3Repo)
+
+		releaseFetch := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
+		releaseFetch.Dir = fx.dir
+		releaseFetch.Env = append(append([]string{}, fx.baseEnv...),
+			"T3_REV="+shortRev,
+			"MOCK_COMMIT_LABEL="+fullSHA,
+			"MOCK_ARCHIVE_VER=1.2.3",
+		)
+		if out, err := releaseFetch.CombinedOutput(); err != nil {
+			t.Fatalf("fetch release archive failed: %v (%s)", err, out)
+		}
+
+		cmd := exec.Command("bash", "scripts/build-runtime-multiarch.sh", "--image", "registry.example.com/opengent/runtime:v0.1.15", "--runtime-version", "v0.1.15", "--dry-run")
+		cmd.Dir = fx.dir
+		cmd.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("dry-run failed: %v (%s)", err, out)
+		}
+		text := strings.ReplaceAll(string(out), `\,`, ",")
+		for _, want := range []string{
+			"T3_VERSION=1.2.3",
+			"RUNTIME_VERSION=v0.1.15",
+			"RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy",
+		} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("dry-run output missing %q: %s", want, text)
+			}
+		}
+
+		latestCmd := exec.Command("bash", "scripts/build-runtime-multiarch.sh", "--image", "registry.example.com/opengent/runtime:latest", "--runtime-version", "latest", "--dry-run")
+		latestCmd.Dir = fx.dir
+		latestCmd.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev)
+		if out, err := latestCmd.CombinedOutput(); err == nil {
+			t.Fatalf("expected latest runtime version to be rejected, got: %s", out)
+		}
+
+		dirtyPushCmd := exec.Command("bash", "scripts/build-runtime-multiarch.sh", "--image", "registry.example.com/opengent/runtime:v0.1.15-dirty", "--runtime-version", "v0.1.15-dirty", "--push", "--dry-run")
+		dirtyPushCmd.Dir = fx.dir
+		dirtyPushCmd.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev)
+		if out, err := dirtyPushCmd.CombinedOutput(); err == nil {
+			t.Fatalf("expected dirty runtime version with --push to be rejected, got: %s", out)
+		}
+	})
+
 	t.Run("publish-rejects-zero-byte-x64", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)

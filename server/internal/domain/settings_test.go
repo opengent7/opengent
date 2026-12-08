@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -51,8 +52,9 @@ func TestSecurityPolicy(t *testing.T) {
 		want.ModelContinuationSwitches = DefaultModelContinuationSwitches()
 		want.ModelRestartSwitches = DefaultModelRestartSwitches()
 		want.ModelGatewayRoutingDefaults = DefaultModelGatewayRoutingDefaults()
+		want.ProviderPolicySwitches = DefaultProviderPolicySwitches()
 		got, err := ParseSecurityPolicy([]byte(raw))
-		if err != nil || got != want {
+		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("ParseSecurityPolicy(%q) = %+v, %v", raw, got, err)
 		}
 		if got.Validate() != nil {

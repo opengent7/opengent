@@ -1,16 +1,19 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { TriangleAlertIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
-import { api } from "~/api/client";
 import {
   agentPackagePolicyKey,
   agentPackagePolicyQuery,
@@ -24,19 +27,65 @@ type PolicyUpdate = components["schemas"]["UpdateTenantAgentPackagePolicyRequest
 type AgentPackagePolicyCardProps = { tenant: string };
 type AgentPackagePolicyFieldsProps = { tenant: string; policy: Policy };
 
+function isDefaultImagePolicy(policy: Policy): boolean {
+  return (
+    policy.effective !== false &&
+    policy.cli_source === "inherit" &&
+    (policy.effective_cli_source ?? policy.platform_cli_source ?? "image") === "image" &&
+    policy.tenant_override_allowed !== true &&
+    !policy.member_version_choice &&
+    policy.compatible_fallback === "inherit"
+  );
+}
+
 export function AgentPackagePolicyCard({ tenant }: AgentPackagePolicyCardProps) {
   const { t } = useTranslation("agents");
   const query = useQuery(agentPackagePolicyQuery(tenant));
+  const [expanded, setExpanded] = useState(false);
+  const defaultImageOnly = query.data ? isDefaultImagePolicy(query.data) : false;
+  const open = !defaultImageOnly || expanded;
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>{t("policy.title")}</CardTitle>
+      <CardHeader className="flex flex-row items-center justify-between gap-4">
+        <CardTitle className="flex items-center gap-2">
+          {t("policy.title")}
+          <Badge variant="secondary">{t("policy.deprecatedBadge")}</Badge>
+        </CardTitle>
+        {defaultImageOnly && open ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 text-xs text-muted-foreground"
+            aria-expanded={true}
+            onClick={() => setExpanded(false)}
+          >
+            <ChevronDownIcon data-icon="inline-start" />
+            {t("policy.collapse")}
+          </Button>
+        ) : null}
       </CardHeader>
       <CardContent>
         {query.isPending ? (
           <Skeleton className="h-24" />
         ) : query.isError ? (
           <ErrorAlert error={query.error} />
+        ) : !open ? (
+          <div className="flex flex-col gap-3">
+            <p className="text-xs text-muted-foreground">{t("policy.collapsedDescription")}</p>
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-expanded={false}
+                onClick={() => setExpanded(true)}
+              >
+                <ChevronRightIcon data-icon="inline-start" />
+                {t("policy.expand")}
+              </Button>
+            </div>
+          </div>
         ) : (
           <AgentPackagePolicyFields tenant={tenant} policy={query.data} />
         )}

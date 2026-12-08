@@ -99,9 +99,10 @@ type ConfigOptions struct {
 	UserIsolation bool
 	ModelGateway  bool
 	// 旧版 Runtime 不支持时跳过代理型 MCP，绝不回退明文凭据。
-	MCPGateway bool
-	Undrain    bool
-	DrainRunID string
+	MCPGateway    bool
+	ManagedPolicy bool
+	Undrain       bool
+	DrainRunID    string
 }
 
 type CapabilitySource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (*runtimeagent.Capabilities, error)
@@ -2427,11 +2428,11 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	isolation := c.capabilitiesFor(ctx, inst).UserIsolation
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
-		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
+		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway, ManagedPolicy: st.ManagedPolicy, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
 	case runtimeagent.CredentialProxyPending:
 		return ConfigOptions{}, false, nil
 	}
-	return ConfigOptions{UserIsolation: isolation, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
+	return ConfigOptions{UserIsolation: isolation, ManagedPolicy: st.ManagedPolicy, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
 }
 
 func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -3627,17 +3628,49 @@ func (c *Controller) pushModelsWithOptions(ctx context.Context, inst sqlc.AgentI
 		return err
 	}
 	c.o.Logger.InfoContext(ctx, "models pushed", "instance_id", inst.ID, "protocols", len(models.ModelProviders),
-		"restart_required", res.RestartRequired, "models_trimmed", res.ModelsTrimmed)
-	return c.handleModelRestart(ctx, inst, res.RestartRequired)
+		"restart_required", res.RestartRequired, "security_restart_required", res.SecurityRestartRequired, "models_trimmed", res.ModelsTrimmed)
+	return c.handleModelRestart(ctx, inst, res.RestartRequired, res.SecurityRestartRequired)
 }
 
-func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired bool) error {
-	if !restartRequired {
+func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired, securityRestartRequired bool) error {
+	if !restartRequired && !securityRestartRequired {
 		if !inst.ModelRestartRequiredAt.Valid {
 			return nil
 		}
 		return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 			return q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID})
+		})
+	}
+	if securityRestartRequired {
+		// 平台或租户收紧 D-129 个人登录白名单属于安全收紧：忽略 on_next_start/warn/空闲门控，立即强制重启实例以刷新进程环境与 ManagedPolicy（D-131 B1）。
+		return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+			cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if cur.State != string(domain.StateRunning) {
+				return nil
+			}
+			if _, err := q.MarkInstanceModelRestartRequired(ctx, sqlc.MarkInstanceModelRestartRequiredParams{TenantID: cur.TenantID, ID: cur.ID}); err != nil {
+				return err
+			}
+			if _, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: cur.TenantID, InstanceID: cur.ID}); !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			op, _, err := Begin(ctx, q, tx, c.queue, cur, OpRestart, domain.StateRestarting, Actor{System: true}, "")
+			if err != nil {
+				return err
+			}
+			if err := q.RecordInstanceModelPlatformRestart(ctx, sqlc.RecordInstanceModelPlatformRestartParams{TenantID: cur.TenantID, ID: cur.ID}); err != nil {
+				return err
+			}
+			return c.o.Audit.Record(ctx, q, audit.Entry{
+				TenantID: cur.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "restartInstanceForSecurityPolicy",
+				ResourceType: "instance", ResourceID: cur.ID, Params: map[string]any{"operation_id": op.ID, "reason": "personal_login_policy_tightened"},
+			})
 		})
 	}
 	var mode string

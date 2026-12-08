@@ -132,6 +132,66 @@ func (a *API) CreateRuntime(ctx context.Context, req gen.CreateRuntimeRequestObj
 	return gen.CreateRuntime201JSONResponse(runtimeDTO(r)), nil
 }
 
+func (a *API) RegisterRuntimeFromImage(ctx context.Context, req gen.RegisterRuntimeFromImageRequestObject) (gen.RegisterRuntimeFromImageResponseObject, error) {
+	res, err := requireBody(req.Body, func(b *gen.RegisterRuntimeFromImageRequest) (service.RegisterRuntimeResult, error) {
+		var manifest *domain.RuntimeManifest
+		if b.Manifest != nil {
+			m := domain.RuntimeManifest{
+				Schema:           int(b.Manifest.Schema),
+				Version:          b.Manifest.Version,
+				T3Version:        b.Manifest.T3Version,
+				MinClientVersion: deref(b.Manifest.MinClientVersion),
+				Features:         strs(b.Manifest.Features),
+				CLIs:             deref(b.Manifest.Clis),
+			}
+			manifest = &m
+		}
+		return a.Catalog.RegisterRuntimeFromImage(ctx, service.RegisterRuntimeFromImageInput{
+			Image:            b.Image,
+			Manifest:         manifest,
+			VersionOverride:  deref(b.Version),
+			AgentConstraints: deref(b.AgentConstraints),
+			AutoVerify:       b.AutoVerify,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.RegisterRuntimeFromImage200JSONResponse{
+		Runtime:        runtimeDTO(res.Runtime),
+		Created:        res.Created,
+		VerificationId: optStr(res.VerificationID),
+	}, nil
+}
+
+func (a *API) GetRuntimeRegistrationSettings(ctx context.Context, _ gen.GetRuntimeRegistrationSettingsRequestObject) (gen.GetRuntimeRegistrationSettingsResponseObject, error) {
+	s, err := a.Catalog.GetRuntimeRegistrationSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetRuntimeRegistrationSettings200JSONResponse(runtimeRegistrationSettingsDTO(s)), nil
+}
+
+func (a *API) UpdateRuntimeRegistrationSettings(ctx context.Context, req gen.UpdateRuntimeRegistrationSettingsRequestObject) (gen.UpdateRuntimeRegistrationSettingsResponseObject, error) {
+	s, err := requireBody(req.Body, func(b *gen.UpdateRuntimeRegistrationSettingsRequest) (domain.RuntimeRegistrationSettings, error) {
+		return a.Catalog.UpdateRuntimeRegistrationSettings(ctx, domain.RuntimeRegistrationSettingsUpdate{
+			AutoVerifyOnRegister: b.AutoVerifyOnRegister,
+			AutoPromote:          strPtr(b.AutoPromote),
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateRuntimeRegistrationSettings200JSONResponse(runtimeRegistrationSettingsDTO(s)), nil
+}
+
+func runtimeRegistrationSettingsDTO(s domain.RuntimeRegistrationSettings) gen.RuntimeRegistrationSettings {
+	return gen.RuntimeRegistrationSettings{
+		AutoVerifyOnRegister: s.AutoVerifyOnRegister,
+		AutoPromote:          gen.RuntimeRegistrationSettingsAutoPromote(s.AutoPromote),
+	}
+}
+
 func (a *API) PublishRuntime(ctx context.Context, req gen.PublishRuntimeRequestObject) (gen.PublishRuntimeResponseObject, error) {
 	dto, err := a.changeRuntime(ctx, req.RuntimeVersion, "publish", "")
 	if err != nil {
@@ -308,7 +368,15 @@ func runtimeDTO(r service.RuntimeVersionView) gen.RuntimeVersion {
 		Id: r.ID, Version: r.Version, Image: r.ImageRef, T3Version: r.T3Version,
 		RuntimeAgentVersion: r.RuntimeAgentVersion, MinClientVersion: r.MinClientVersion, AgentConstraints: r.AgentConstraints,
 		Status: gen.RuntimeVersionStatus(r.Status), IsDefault: r.IsDefault, BlockedReason: r.BlockedReason, CreatedAt: r.CreatedAt,
-		Features: typed[gen.RuntimeFeature](r.Features),
+		Features:       typed[gen.RuntimeFeature](r.Features),
+		ManifestSource: optEnum[gen.RuntimeVersionManifestSource](r.ManifestSource),
+	}
+	if len(r.InstalledCLIs) > 0 {
+		clis := make(map[string]string, len(r.InstalledCLIs))
+		for k, v := range r.InstalledCLIs {
+			clis[k] = v
+		}
+		out.InstalledClis = &clis
 	}
 	if v := r.LatestVerification; v != nil {
 		out.LatestVerification = &gen.RuntimeVerificationSummary{Id: v.ID, Status: gen.RuntimeVerificationSummaryStatus(v.Status), FinishedAt: v.FinishedAt}

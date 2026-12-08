@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/claudecode"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/codex"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/opencode"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/pi"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/qwencode"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
@@ -22,13 +26,15 @@ func EnvironmentIDFile(environmentID string) oginit.File {
 }
 
 type Expanded struct {
-	Env        map[string]string
-	Files      []oginit.File
-	Plan       capsync.Plan
-	Warnings   []string
-	ACPAgents  []string
-	BaseEnv    map[string]string
-	CapEnvKeys map[string]struct{}
+	Env                  map[string]string
+	Files                []oginit.File
+	Plan                 capsync.Plan
+	ManagedPolicy        json.RawMessage
+	PersonalLoginDrivers []string
+	Warnings             []string
+	ACPAgents            []string
+	BaseEnv              map[string]string
+	CapEnvKeys           map[string]struct{}
 }
 
 // 按客户端协议选出的模型来源：Claude 用 anthropic，Codex 用 responses，OpenAI ACP 用 chat。
@@ -73,6 +79,21 @@ func acpProtocol(providerType string) string {
 		return adapter.GatewayAnthropic
 	}
 	return adapter.GatewayChat
+}
+
+func resolveMultiProtocolSource(sources modelSources, preferred string, fallbacks ...string) (string, adapter.ModelProvider, bool) {
+	if preferred != "" {
+		if p, ok := sources[preferred]; ok {
+			return preferred, p, true
+		}
+		return "", adapter.ModelProvider{}, false
+	}
+	for _, proto := range fallbacks {
+		if p, ok := sources[proto]; ok {
+			return proto, p, true
+		}
+	}
+	return "", adapter.ModelProvider{}, false
 }
 
 func protectModelEnv(protected map[string]bool, p adapter.ModelProvider, env map[string]string, names []string) {
@@ -121,6 +142,11 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	if out.Env == nil {
 		out.Env = map[string]string{}
 	}
+	// OPENGENT_PERSONAL_LOGIN_DRIVERS 始终由控制面权威下发，严禁外部 env 或成员密钥注入伪造。
+	// Runtime 侧宽松解析以向前兼容未来控制面新增驱动，同时始终丢弃未知项与 acpRegistry（D-131 H2）。
+	delete(out.Env, domain.EnvPersonalLoginDrivers)
+	personalLoginDrivers := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
+	out.PersonalLoginDrivers = personalLoginDrivers
 	out.Files = append([]oginit.File(nil), req.Files...)
 	sources, err := resolveModelSources(req.ModelProviders, req.ModelGatewayOnly)
 	if err != nil {
@@ -128,7 +154,11 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	}
 	instances := map[string]any{}
 	modelLists := map[string][]string{}
-	protected := map[string]bool{}
+	protected := map[string]bool{
+		domain.EnvPersonalLoginDrivers: true,
+	}
+	var enabledDrivers []string
+	managedDriverEnv := map[string][]domain.ManagedProviderEnvVar{}
 	builtin := func(p adapter.ModelProvider, o adapter.Output, names []string) {
 		for _, k := range o.DropEnv {
 			if _, ok := out.Env[k]; ok {
@@ -142,16 +172,80 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		config := map[string]any{"customModels": o.CustomModels}
 		maps.Copy(config, o.T3Config)
 		instances[o.T3Driver] = map[string]any{"driver": o.T3Driver, "config": config}
-		modelLists[o.T3Driver] = adapter.ModelSlugs(p.Models)
+		modelLists[o.T3Driver] = adapter.CustomModelSlugs(o.CustomModels)
+		enabledDrivers = append(enabledDrivers, o.T3Driver)
 	}
-	if p, ok := sources[adapter.GatewayAnthropic]; ok {
-		builtin(p, claudecode.Configure(p), claudecode.EnvNames)
+	policies := req.DriverPolicies
+	if !req.DriverPolicyEnforced {
+		policies = []adapter.DriverPolicy{
+			{Driver: domain.ProviderDriverClaudeAgent, Protocol: adapter.GatewayAnthropic},
+			{Driver: domain.ProviderDriverCodex, Protocol: adapter.GatewayResponses},
+		}
 	}
-	if p, ok := sources[adapter.GatewayResponses]; ok {
-		builtin(p, codex.Configure(p), codex.EnvNames)
-		out.Plan.CodexProvider = codex.Provider(p)
+	seenDrivers := map[string]bool{}
+	for _, dp := range policies {
+		if seenDrivers[dp.Driver] {
+			continue
+		}
+		seenDrivers[dp.Driver] = true
+		switch dp.Driver {
+		case domain.ProviderDriverClaudeAgent:
+			proto := dp.Protocol
+			if proto == "" {
+				proto = adapter.GatewayAnthropic
+			}
+			if p, ok := sources[proto]; ok {
+				p.Models = adapter.ReorderModels(p.Models, dp.DefaultModel)
+				builtin(p, claudecode.Configure(p), claudecode.EnvNames)
+				if domain.SafeManagedPolicyLoopbackURL(p.BaseURL) {
+					managedDriverEnv[domain.ProviderDriverClaudeAgent] = []domain.ManagedProviderEnvVar{
+						{Name: "ANTHROPIC_BASE_URL", Value: p.BaseURL},
+					}
+				}
+			}
+		case domain.ProviderDriverCodex:
+			proto := dp.Protocol
+			if proto == "" {
+				proto = adapter.GatewayResponses
+			}
+			if p, ok := sources[proto]; ok {
+				p.Models = adapter.ReorderModels(p.Models, dp.DefaultModel)
+				builtin(p, codex.Configure(p), codex.EnvNames)
+				out.Plan.CodexProvider = codex.Provider(p)
+			}
+		case domain.ProviderDriverOpenCode:
+			proto, p, ok := resolveMultiProtocolSource(sources, dp.Protocol, adapter.GatewayAnthropic, adapter.GatewayChat)
+			if ok {
+				p.Models = adapter.ReorderModels(p.Models, dp.DefaultModel)
+				builtin(p, opencode.Configure(p, proto), opencode.EnvNames)
+			}
+		case domain.ProviderDriverPi:
+			proto, p, ok := resolveMultiProtocolSource(sources, dp.Protocol, adapter.GatewayAnthropic, adapter.GatewayChat)
+			if ok {
+				p.Models = adapter.ReorderModels(p.Models, dp.DefaultModel)
+				builtin(p, pi.Configure(p, proto), pi.EnvNames)
+			}
+		}
 	}
 	expandACPAgents(req, sources, instances, modelLists, protected, &out)
+	if len(personalLoginDrivers) > 0 {
+		csv := domain.FormatPersonalLoginDriversEnv(personalLoginDrivers)
+		out.Env[domain.EnvPersonalLoginDrivers] = csv
+		for _, drv := range personalLoginDrivers {
+			if !slices.Contains(enabledDrivers, drv) {
+				enabledDrivers = append(enabledDrivers, drv)
+			}
+			if _, exists := instances[drv]; !exists {
+				instances[drv] = map[string]any{"driver": drv, "config": map[string]any{}}
+			}
+		}
+		for _, drv := range enabledDrivers {
+			managedDriverEnv[drv] = append(managedDriverEnv[drv], domain.ManagedProviderEnvVar{
+				Name:  domain.EnvPersonalLoginDrivers,
+				Value: csv,
+			})
+		}
+	}
 	settings, err := json.MarshalIndent(map[string]any{"providerInstances": instances}, "", "  ")
 	if err != nil {
 		return Expanded{}, err
@@ -186,6 +280,18 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		plan.CodexProvider = out.Plan.CodexProvider
 		out.Plan = plan
 		out.CapEnvKeys = capKeys
+	}
+	if req.ManagedPolicy {
+		doc := domain.BuildManagedPolicyDocument(domain.ManagedPolicyInput{
+			EnabledDrivers: enabledDrivers,
+			HasACPAgents:   len(out.ACPAgents) > 0,
+			DriverEnv:      managedDriverEnv,
+		})
+		raw, err := domain.MarshalManagedPolicy(doc)
+		if err != nil {
+			return Expanded{}, fmt.Errorf("build managed policy: %w", err)
+		}
+		out.ManagedPolicy = raw
 	}
 	return out, nil
 }

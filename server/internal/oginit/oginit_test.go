@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/domain"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -59,6 +61,7 @@ type fakeAgent struct {
 	unpacked      []byte
 	subscriptions []string
 	scrubCalls    []bool
+	scrubAllowed  [][]string
 	scrubErr      error
 }
 
@@ -110,8 +113,9 @@ func (f *fakeAgent) RevokeSessions(_ context.Context, label string) (int, error)
 
 func (f *fakeAgent) NextScheduledRun(context.Context) (*time.Time, error) { return f.nextRun, nil }
 
-func (f *fakeAgent) ScrubSubscriptions(_ context.Context, dryRun bool) ([]string, error) {
+func (f *fakeAgent) ScrubSubscriptions(_ context.Context, dryRun bool, allowDrivers []string) ([]string, error) {
 	f.scrubCalls = append(f.scrubCalls, dryRun)
+	f.scrubAllowed = append(f.scrubAllowed, slices.Clone(allowDrivers))
 	if f.scrubErr != nil && !dryRun {
 		return nil, f.scrubErr
 	}
@@ -123,6 +127,14 @@ func (f *fakeAgent) ScrubSubscriptions(_ context.Context, dryRun bool) ([]string
 }
 
 func (f *fakeAgent) InstallACP(_ context.Context, in []ACPInstall, _ map[string]string) []ACPInstallResult {
+	out := make([]ACPInstallResult, 0, len(in))
+	for _, a := range in {
+		out = append(out, ACPInstallResult{Key: a.Key, Version: a.Version, OK: true})
+	}
+	return out
+}
+
+func (f *fakeAgent) InstallCLI(_ context.Context, in []ACPInstall, _ bool, _ map[string]string) []ACPInstallResult {
 	out := make([]ACPInstallResult, 0, len(in))
 	for _, a := range in {
 		out = append(out, ACPInstallResult{Key: a.Key, Version: a.Version, OK: true})
@@ -700,5 +712,53 @@ func TestStartRuntimePassesEnvironmentIDAsPrelaunch(t *testing.T) {
 	}
 	if response := server.Handle(context.Background(), Request{Op: OpStartRuntime}); !response.OK || runtime.prelaunch != nil {
 		t.Fatalf("without the file: %+v prelaunch=%+v", response, runtime.prelaunch)
+	}
+}
+
+func TestPersonalLoginStartLenientAndOpSyncPersonalLogin(t *testing.T) {
+	rt, ag := &fakeRuntime{}, &fakeAgent{}
+	srv := &Server{Runtime: rt, Agent: ag, Logger: quiet}
+
+	// M5: Before OpStartRuntime, readiness is false so wakeup loop will not scrub prematurely.
+	if drivers, ready := srv.PersonalLoginDrivers(); ready || len(drivers) != 0 {
+		t.Fatalf("before start: PersonalLoginDrivers() = (%v, %v), want (nil, false)", drivers, ready)
+	}
+
+	// H2: OpStartRuntime leniently drops unknown future drivers & acpRegistry without failing startup.
+	resp := srv.Handle(context.Background(), Request{
+		Op:                   OpStartRuntime,
+		PersonalLoginDrivers: []string{"futureDriver2027", domain.ProviderDriverACPRegistry, domain.ProviderDriverAntigravity, domain.ProviderDriverClaudeAgent},
+	})
+	if !resp.OK {
+		t.Fatalf("OpStartRuntime with unknown future driver should succeed leniently, got %+v", resp)
+	}
+	wantStart := []string{domain.ProviderDriverClaudeAgent, domain.ProviderDriverAntigravity}
+	gotDrivers, ready := srv.PersonalLoginDrivers()
+	if !ready || !slices.Equal(gotDrivers, wantStart) {
+		t.Fatalf("after start: PersonalLoginDrivers() = (%v, %v), want (%v, true)", gotDrivers, ready, wantStart)
+	}
+	if len(ag.scrubAllowed) == 0 || !slices.Equal(ag.scrubAllowed[len(ag.scrubAllowed)-1], wantStart) {
+		t.Fatalf("migrateSubscriptionState allowlist = %v, want %v", ag.scrubAllowed, wantStart)
+	}
+
+	// B1: OpSyncPersonalLogin updates in-memory allowlist immediately and triggers immediate scrub (stopping T3 if creds found).
+	ag.subscriptions = []string{".claude/.credentials.json"}
+	syncResp := srv.Handle(context.Background(), Request{
+		Op:                   OpSyncPersonalLogin,
+		PersonalLoginDrivers: []string{domain.ProviderDriverAntigravity},
+	})
+	if !syncResp.OK {
+		t.Fatalf("OpSyncPersonalLogin failed: %+v", syncResp)
+	}
+	gotAfterSync, ready := srv.PersonalLoginDrivers()
+	wantTightened := []string{domain.ProviderDriverAntigravity}
+	if !ready || !slices.Equal(gotAfterSync, wantTightened) {
+		t.Fatalf("after OpSyncPersonalLogin: PersonalLoginDrivers() = (%v, %v), want (%v, true)", gotAfterSync, ready, wantTightened)
+	}
+	if len(ag.subscriptions) != 0 {
+		t.Fatalf("expected revoked credentials to be scrubbed immediately, remaining: %v", ag.subscriptions)
+	}
+	if rt.stops == 0 {
+		t.Fatalf("expected runtime to be stopped when revoked credentials were found during OpSyncPersonalLogin")
 	}
 }

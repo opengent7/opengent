@@ -460,6 +460,8 @@ export type MockState = {
   modelGatewaySettings: S["ModelGatewaySettings"];
   relayRenewals: S["RelayCertRenewal"][];
   sandboxDriverSettings: S["SandboxDriverSettings"];
+  runtimeRegistrationSettings: S["RuntimeRegistrationSettings"];
+  agentPackageSettings: S["AgentPackageSettings"];
 };
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
@@ -659,6 +661,22 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     sandboxDriverSettings: {
       hidden_drivers: [],
       registered_drivers: ["cubesandbox", "daytona", "e2b", "opensandbox", "space", "vercel"],
+    },
+    runtimeRegistrationSettings: {
+      auto_verify_on_register: true,
+      auto_promote: "manual",
+    },
+    agentPackageSettings: {
+      cli_source: "image",
+      auto_fetch_on_publish: false,
+      allow_tenant_override: false,
+      start_wait: "bounded",
+      start_wait_seconds: 180,
+      compatible_fallback: false,
+      gc_unreferenced_objects: false,
+      fetch_verified_only: false,
+      fail_on_noncompliant_image: false,
+      effective: true,
     },
     notifications: opts.notifications ?? [],
   };
@@ -941,6 +959,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       ["/platform/model-gateway-settings", "PATCH", "modelGatewaySettings"],
       ["/platform/relay-settings", "PUT", "relaySettings"],
       ["/platform/sandbox-driver-settings", "PUT", "sandboxDriverSettings"],
+      ["/platform/runtime-registration-settings", "PUT", "runtimeRegistrationSettings"],
+      ["/platform/agent-package-settings", "PUT", "agentPackageSettings"],
     ]),
 
     // User & notifications
@@ -2217,6 +2237,29 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         created_at: NOW,
       }),
     ),
+    "POST /runtimes:register-from-image": (c) => {
+      const b = c.body<S["RegisterRuntimeFromImageRequest"]>();
+      const existing = state.runtimes.find((r) => r.image === b.image);
+      if (existing) {
+        return c.ok({ runtime: existing, created: false });
+      }
+      const rt = makeRuntime({
+        id: `rtv_${state.runtimes.length + 1}`,
+        version: b.version ?? b.manifest?.version ?? `0.${state.runtimes.length + 3}.0`,
+        image: b.image,
+        t3_version: b.manifest?.t3_version ?? "0.1.15",
+        min_client_version: b.manifest?.min_client_version ?? "",
+        features: b.manifest?.features ?? ["trusted_issuer", "mcp_assertion"],
+        installed_clis: b.manifest?.clis ?? { "claude-code": "2.1.300", codex: "0.162.1" },
+        manifest_source: b.manifest ? "manifest" : "image_labels",
+        status: "testing",
+        is_default: false,
+        blocked_reason: "",
+        created_at: NOW,
+      });
+      state.runtimes.push(rt);
+      return c.ok({ runtime: rt, created: true });
+    },
     "POST /runtimes/{v}:(publish|set-default|deprecate|block)": onRuntime((r, c) => {
       const b = c.body();
       const act = c.params[1]!;

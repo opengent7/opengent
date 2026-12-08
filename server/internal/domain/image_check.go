@@ -11,7 +11,7 @@ import (
 // 基础镜像已有文件不可改删遮盖，但允许同目录下新增文件（如 npm -g）。
 var ImageProtectedRoots = []string{
 	"/opt/opengent", "/opt/t3", "/opt/code-server", "/usr/local/bin", "/usr/local/lib/node_modules",
-	"/usr/bin/tini", "/usr/bin/envd", "/etc/qwen-code",
+	"/usr/bin/tini", "/usr/bin/envd", "/etc/qwen-code", "/etc/t3code",
 }
 
 var ImageForbiddenPaths = []string{"/etc/ld.so.preload"}

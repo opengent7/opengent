@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
@@ -47,6 +48,7 @@ type Config struct {
 	CredentialEndpoint   string
 	CredentialServerName string
 	AgentPackagesRoot    string
+	ManifestPath         string
 }
 
 type Agent struct {
@@ -59,24 +61,29 @@ type Agent struct {
 	mdl      net.Listener
 	http     *http.Server
 
-	applyMu          sync.Mutex
-	runEnv           map[string]string
-	baseEnv          map[string]string
-	pkgEnv           map[string]string
-	modelSubstituted bool
-	capEnvKeys       map[string]struct{}
-	provider         *capsync.CodexProvider
-	capBaseline      *capabilityBaseline
-	applied          *ConfigRequest
-	appliedFiles     []oginit.File
-	trimmedSettings  string
+	applyMu              sync.Mutex
+	runEnv               map[string]string
+	baseEnv              map[string]string
+	pkgEnv               map[string]string
+	modelSubstituted     bool
+	capEnvKeys           map[string]struct{}
+	provider             *capsync.CodexProvider
+	capBaseline          *capabilityBaseline
+	applied              *ConfigRequest
+	appliedFiles         []oginit.File
+	appliedManagedPolicy string
+	trimmedSettings      string
 
 	jobs snapshotJobs
 
 	identity atomic.Pointer[Identity]
 
 	acp           atomic.Pointer[[]ACPAgentStatus]
+	cliOverrides  atomic.Pointer[[]ACPAgentStatus]
 	agentPackages atomic.Pointer[[]AgentPackageStatus]
+
+	manifest      *domain.RuntimeManifest
+	manifestError string
 
 	idePort      atomic.Int32
 	previewMu    sync.Mutex
@@ -109,7 +116,11 @@ func New(cfg Config) (*Agent, error) {
 		init: cfg.Init, runtimeAddr: cfg.RuntimeAddr, timeout: DrainTimeout,
 		client: &http.Client{Timeout: DrainTimeout + 10*time.Second},
 	}
-	return &Agent{cfg: cfg, activity: reader, drain: drain, tls: &tls.Config{
+	manifest, manifestErrCode, manifestErr := loadRuntimeManifest(cfg.ManifestPath)
+	if manifestErr != nil && cfg.Logger != nil {
+		cfg.Logger.Warn("ignore invalid runtime manifest", "error_class", manifestErrCode, "error", manifestErr)
+	}
+	return &Agent{cfg: cfg, activity: reader, drain: drain, manifest: manifest, manifestError: manifestErrCode, tls: &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert},
 		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool,
 	}}, nil
@@ -268,23 +279,37 @@ type ConfigRequest struct {
 	ModelGatewayOnly        bool                    `json:"model_gateway_only,omitempty"`
 	ModelGatewayUnavailable bool                    `json:"-"`
 	ModelProviders          []adapter.ModelProvider `json:"model_providers,omitempty"`
-	Secrets                 []Secret                `json:"secrets,omitempty"`
+	// 为 true 时按 DriverPolicies 精确启用网关型 Provider（空切片表示租户禁用了全部驱动）；为 false 时沿用默认 claudeAgent + codex。
+	DriverPolicyEnforced bool                   `json:"driver_policy_enforced,omitempty"`
+	DriverPolicies       []adapter.DriverPolicy `json:"driver_policies,omitempty"`
+	// 为 true 时生成并由 og-init 写入只读 T3Code ManagedPolicy（D-131 Phase 3）；旧版 Runtime 不置位以平滑回退。
+	ManagedPolicy bool `json:"managed_policy,omitempty"`
+	// 经平台与租户 D-129 双层开关同时放行的个人订阅登录驱动白名单（仅包含有效且允许个人登录的驱动）。
+	PersonalLoginDrivers []string `json:"personal_login_drivers,omitempty"`
+	Secrets              []Secret `json:"secrets,omitempty"`
 	// nil 表示移除全部托管条目。
-	Capabilities      *Capabilities      `json:"capabilities,omitempty"`
-	ACPAgents         []adapter.ACPAgent `json:"acp_agents,omitempty"`
-	AgentPackages     []AgentPackage     `json:"agent_packages,omitempty"`
-	AgentPackageSkips []AgentPackageSkip `json:"-"`
+	Capabilities *Capabilities         `json:"capabilities,omitempty"`
+	ACPAgents    []adapter.ACPAgent    `json:"acp_agents,omitempty"`
+	CLIOverrides []adapter.CLIOverride `json:"cli_overrides,omitempty"`
+	// 控制面查库异常时置 true 以保留实例内既有 CLI 覆盖；正常下发及 N-1 控制面回滚时均为 false，始终同步并清理已撤回覆盖。
+	PreserveCLIOverrides bool               `json:"preserve_cli_overrides,omitempty"`
+	AgentPackages        []AgentPackage     `json:"agent_packages,omitempty"`
+	AgentPackageSkips    []AgentPackageSkip `json:"-"`
 }
 
 const MaxConfigBytes = 160 << 20
 
 type SyncResult struct {
-	RestartRequired bool                 `json:"restart_required"`
-	ModelsTrimmed   bool                 `json:"models_trimmed,omitempty"`
-	Warnings        []string             `json:"warnings,omitempty"`
-	Removed         []string             `json:"removed,omitempty"`
-	ACPAgents       []ACPAgentStatus     `json:"acp_agents,omitempty"`
-	AgentPackages   []AgentPackageStatus `json:"agent_packages,omitempty"`
+	RestartRequired         bool                    `json:"restart_required"`
+	SecurityRestartRequired bool                    `json:"security_restart_required,omitempty"`
+	ModelsTrimmed           bool                    `json:"models_trimmed,omitempty"`
+	Warnings                []string                `json:"warnings,omitempty"`
+	Removed                 []string                `json:"removed,omitempty"`
+	ACPAgents               []ACPAgentStatus        `json:"acp_agents,omitempty"`
+	CLIOverrides            []ACPAgentStatus        `json:"cli_overrides,omitempty"`
+	AgentPackages           []AgentPackageStatus    `json:"agent_packages,omitempty"`
+	Manifest                *domain.RuntimeManifest `json:"manifest,omitempty"`
+	ManifestError           string                  `json:"manifest_error,omitempty"`
 }
 
 // 部分失败仍返回已完成清理结果，防重试丢失审计记录。
@@ -327,6 +352,14 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
 		return
 	}
+	// 在展开与启动前由本机权威判定 ManagedPolicy 能力（不信任控制面缓存的 /v1/status，避免瞬时读取失败导致静默无策略运行；D-131 R2）。
+	managedPolicy, err := a.resolveManagedPolicy(r.Context())
+	if err != nil {
+		a.cfg.Logger.Warn("check managed policy capability", "error", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	req.ManagedPolicy = managedPolicy
 	var acpStatuses []ACPAgentStatus
 	req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), req.ACPAgents, req.Env)
 	ex, err := Expand(req)
@@ -369,16 +402,20 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		defer unlockDrain()
 	}
+	// 在 Expand 与 drain 锁通过后再同步通道 C CLI 覆盖，避免非法配置或超时取消提前改写磁盘（D-131 Y6）。
+	cliStatuses := a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
 	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{
-		Op:                 oginit.OpStartRuntime,
-		RunOpID:            req.RunOpID,
-		Env:                ex.Env,
-		Files:              ex.Files,
-		Secrets:            secrets,
-		Capabilities:       plan,
-		CapabilityBaseline: rawBaseline,
+		Op:                   oginit.OpStartRuntime,
+		RunOpID:              req.RunOpID,
+		Env:                  ex.Env,
+		Files:                ex.Files,
+		Secrets:              secrets,
+		Capabilities:         plan,
+		CapabilityBaseline:   rawBaseline,
+		ManagedPolicy:        ex.ManagedPolicy,
+		PersonalLoginDrivers: ex.PersonalLoginDrivers,
 	})
-	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, AgentPackages: pkgStatuses}
+	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, CLIOverrides: cliStatuses, AgentPackages: pkgStatuses}
 	if resp != nil {
 		res.Warnings = append(res.Warnings, resp.Warnings...)
 		res.Removed = resp.Removed
@@ -394,15 +431,16 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.acp.Store(&acpStatuses)
+	a.cliOverrides.Store(&cliStatuses)
 	a.agentPackages.Store(&pkgStatuses)
 	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.capBaseline = &baseline
-	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""
+	a.applied, a.appliedFiles, a.appliedManagedPolicy, a.trimmedSettings = &req, ex.Files, domain.ManagedPolicyDigest(ex.ManagedPolicy), ""
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
 		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins),
 		"acp_agents", len(ex.ACPAgents))
-	if len(res.Removed) > 0 || len(res.ACPAgents) > 0 || len(res.AgentPackages) > 0 {
+	if len(res.Removed) > 0 || len(res.ACPAgents) > 0 || len(res.CLIOverrides) > 0 || len(res.AgentPackages) > 0 {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
@@ -494,6 +532,24 @@ func (a *Agent) logWarnings(ws []string) {
 	}
 }
 
+// 由 runtime-agent 直接向 og-init 核对 ManagedPolicy 能力，确保瞬时状态故障或镜像声明冲突时 fail closed（D-131 R2）。
+func (a *Agent) resolveManagedPolicy(ctx context.Context) (bool, error) {
+	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpStatus})
+	if err != nil || resp == nil || !resp.OK || resp.Status == nil {
+		if err != nil {
+			return false, fmt.Errorf("check managed policy status: %w", err)
+		}
+		return false, errors.New("check managed policy status: unavailable")
+	}
+	if resp.Status.ManagedPolicy {
+		return true, nil
+	}
+	if a.manifest != nil && domain.RuntimeSupportsManagedPolicy(a.manifest.Features) {
+		return false, errors.New("runtime manifest declares managed_policy but og-init reports it unavailable")
+	}
+	return false, nil
+}
+
 type pairingRequest struct {
 	Scopes []string `json:"scopes,omitempty"`
 	Label  string   `json:"label,omitempty"`
@@ -583,12 +639,17 @@ type StatusResponse struct {
 	DrainRunID      string `json:"drain_run_id,omitempty"`
 	// 旧版不报告时，非默认 IDE 策略禁止打开。
 	IDEOptions bool `json:"ide_options,omitempty"`
+	// 仅连接的 og-init 具备只读 /etc/t3code/policy.json 写入能力时声明（D-131 Phase 3）。
+	ManagedPolicy bool `json:"managed_policy,omitempty"`
 	// 旧版不报告时控制面默认仅用格式 1。
 	SnapshotFormats []int `json:"snapshot_formats,omitempty"`
 	// 仅连接的 og-init 支持 staged restore 时声明。
-	RestoreProtocol string               `json:"restore_protocol,omitempty"`
-	ACPAgents       []ACPAgentStatus     `json:"acp_agents,omitempty"`
-	AgentPackages   []AgentPackageStatus `json:"agent_packages,omitempty"`
+	RestoreProtocol string                  `json:"restore_protocol,omitempty"`
+	ACPAgents       []ACPAgentStatus        `json:"acp_agents,omitempty"`
+	CLIOverrides    []ACPAgentStatus        `json:"cli_overrides,omitempty"`
+	AgentPackages   []AgentPackageStatus    `json:"agent_packages,omitempty"`
+	Manifest        *domain.RuntimeManifest `json:"manifest,omitempty"`
+	ManifestError   string                  `json:"manifest_error,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
@@ -601,11 +662,21 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	if acp := a.acp.Load(); acp != nil {
 		out.ACPAgents = *acp
 	}
+	if clis := a.cliOverrides.Load(); clis != nil {
+		out.CLIOverrides = *clis
+	}
 	if pkgs := a.agentPackages.Load(); pkgs != nil {
 		out.AgentPackages = *pkgs
 	}
+	if a.manifest != nil {
+		m := a.manifest.Clone()
+		out.Manifest = &m
+	} else if a.manifestError != "" {
+		out.ManifestError = a.manifestError
+	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
 		out.RuntimeRunning, out.Restarts, out.DrainRunID = resp.Status.RuntimeRunning, resp.Status.Restarts, resp.Status.RunOpID
+		out.ManagedPolicy = resp.Status.ManagedPolicy
 		if _, ok := a.cfg.Init.(VolumeStreamer); ok && resp.Status.RestoreProtocol == RestoreProtocolStagedV1 {
 			out.RestoreProtocol = RestoreProtocolStagedV1
 		}

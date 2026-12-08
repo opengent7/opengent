@@ -1305,6 +1305,8 @@ type PlatformSetting struct {
 	EnvironmentIDRollout   string
 	EnvironmentIDResyncSeq int64
 	McpGatewayWritesFrozen bool
+	RuntimeRegistration    []byte
+	ProviderPolicy         []byte
 }
 
 type Project struct {
@@ -1344,6 +1346,24 @@ type ProjectMember struct {
 	AddedBy   pgtype.Text
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type ProviderEnableRequest struct {
+	ID                   string
+	TenantID             string
+	ProjectID            string
+	RequestedBy          string
+	Driver               string
+	AcpKey               string
+	RequestedMode        string
+	Reason               string
+	Status               string
+	DecidedBy            pgtype.Text
+	DecidedAt            pgtype.Timestamptz
+	DecisionReason       string
+	AppliedEgressRuleIds []string
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
 }
 
 type RegistrationToken struct {
@@ -1439,6 +1459,18 @@ type RuntimeBlockedNotice struct {
 	UpdatedAt        pgtype.Timestamptz
 }
 
+type RuntimeCliOverride struct {
+	ID            string
+	Driver        string
+	Version       string
+	Packages      []byte
+	Status        string
+	BlockedReason string
+	CreatedBy     pgtype.Text
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type RuntimeRollout struct {
 	ID                      string
 	RuntimeVersionID        string
@@ -1491,6 +1523,8 @@ type RuntimeVersion struct {
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
 	Features            []string
+	InstalledClis       []byte
+	ManifestSource      string
 }
 
 type SandboxTemplate struct {
@@ -1841,6 +1875,18 @@ type TenantModelGatewayPlugin struct {
 	UpdatedBy pgtype.Text
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type TenantProvider struct {
+	TenantID              string
+	Driver                string
+	AcpKey                string
+	Enabled               bool
+	RouteProtocolOverride string
+	DefaultModel          string
+	ConfigOverrides       []byte
+	UpdatedBy             pgtype.Text
+	UpdatedAt             pgtype.Timestamptz
 }
 
 type TenantSsoProvider struct {

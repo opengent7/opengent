@@ -29,6 +29,9 @@ import (
 
 const ACPRoot = ".opengent/acp"
 
+// 通道 C 通用应急/长尾 CLI 覆盖目录（所有执行目标共用 /home/agent 持久卷；D-131 Phase 3）。
+const CLIRoot = ".opengent/cli"
+
 const ACPInstallTimeout = 5 * time.Minute
 
 // 包装脚本固定执行 current/opengent-entry。
@@ -647,14 +650,53 @@ func InstallACPFromStdin(ctx context.Context, home string) error {
 	return json.NewEncoder(os.Stdout).Encode(i.InstallAll(ctx, in))
 }
 
-var acpEnvAllowed = map[string]bool{
-	"HTTPS_PROXY": true, "HTTP_PROXY": true, "NO_PROXY": true, "https_proxy": true, "http_proxy": true, "no_proxy": true,
+type cliInstallPayload struct {
+	Installs []ACPInstall `json:"installs"`
+	Sync     bool         `json:"sync,omitempty"`
 }
 
-func (a *AgentExec) InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult {
-	if len(in) == 0 {
-		return nil
+// SyncAll 安装期望的 CLI 覆盖版本，并在 sync=true 时清理已撤回/拉黑的旧覆盖目录，
+// 确保实例及时回退到 Runtime 镜像预装版本而不会残留过期或被拉黑的覆盖。
+func (i *ACPInstaller) SyncAll(ctx context.Context, in []ACPInstall, sync bool) []ACPInstallResult {
+	if sync {
+		desired := make(map[string]string, len(in))
+		for _, a := range in {
+			desired[a.Key] = a.Version
+		}
+		if entries, err := os.ReadDir(i.Root); err == nil {
+			for _, e := range entries {
+				if _, ok := desired[e.Name()]; !ok {
+					_ = os.RemoveAll(filepath.Join(i.Root, e.Name()))
+				}
+			}
+		}
 	}
+	out := make([]ACPInstallResult, 0, len(in))
+	for _, a := range in {
+		cached, err := i.Install(ctx, a)
+		r := ACPInstallResult{Key: a.Key, Version: a.Version, OK: err == nil, Cached: cached}
+		if err != nil {
+			// 升级下载瞬时失败时保留当前可用的覆盖版本（不删除已有 current），仅对已移出期望列表的条目执行清理（D-131 Y2）。
+			r.Error = shortError(err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func InstallCLIFromStdin(ctx context.Context, home string) error {
+	var payload cliInstallPayload
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&payload); err != nil {
+		return fmt.Errorf("decode cli installs: %w", err)
+	}
+	if err := ValidateACPInstalls(payload.Installs); err != nil {
+		return err
+	}
+	i := &ACPInstaller{Root: filepath.Join(home, filepath.FromSlash(CLIRoot))}
+	return json.NewEncoder(os.Stdout).Encode(i.SyncAll(ctx, payload.Installs, payload.Sync))
+}
+
+func acpProxyEnv(env map[string]string) []string {
 	var extra []string
 	for k, v := range env {
 		if acpEnvAllowed[k] {
@@ -672,6 +714,18 @@ func (a *AgentExec) InstallACP(ctx context.Context, in []ACPInstall, env map[str
 	if p := env["HTTP_PROXY"]; p != "" {
 		extra = append(extra, "npm_config_proxy="+p)
 	}
+	return extra
+}
+
+var acpEnvAllowed = map[string]bool{
+	"HTTPS_PROXY": true, "HTTP_PROXY": true, "NO_PROXY": true, "https_proxy": true, "http_proxy": true, "no_proxy": true,
+}
+
+func (a *AgentExec) InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult {
+	if len(in) == 0 {
+		return nil
+	}
+	extra := acpProxyEnv(env)
 	fail := func(err error) []ACPInstallResult {
 		out := make([]ACPInstallResult, 0, len(in))
 		for _, x := range in {
@@ -690,6 +744,33 @@ func (a *AgentExec) InstallACP(ctx context.Context, in []ACPInstall, env map[str
 	var res []ACPInstallResult
 	if err := json.Unmarshal(lastJSON(out), &res); err != nil {
 		return fail(fmt.Errorf("install-acp output: %w", err))
+	}
+	return res
+}
+
+func (a *AgentExec) InstallCLI(ctx context.Context, in []ACPInstall, sync bool, env map[string]string) []ACPInstallResult {
+	if len(in) == 0 && !sync {
+		return nil
+	}
+	extra := acpProxyEnv(env)
+	fail := func(err error) []ACPInstallResult {
+		out := make([]ACPInstallResult, 0, len(in))
+		for _, x := range in {
+			out = append(out, ACPInstallResult{Key: x.Key, Version: x.Version, Error: shortError(err)})
+		}
+		return out
+	}
+	b, err := json.Marshal(cliInstallPayload{Installs: in, Sync: sync})
+	if err != nil {
+		return fail(err)
+	}
+	out, err := a.runEnv(ctx, ACPInstallTimeout, extra, b, a.Self, "install-cli")
+	if err != nil {
+		return fail(err)
+	}
+	var res []ACPInstallResult
+	if err := json.Unmarshal(lastJSON(out), &res); err != nil {
+		return fail(fmt.Errorf("install-cli output: %w", err))
 	}
 	return res
 }

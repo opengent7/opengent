@@ -102,7 +102,17 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "scrub-subscriptions" {
-		if err := oginit.ScrubSubscriptionsCommand(agentHome, len(os.Args) > 2 && os.Args[2] == oginit.ScrubDryRunFlag); err != nil {
+		dryRun := false
+		var allowDrivers []string
+		for _, arg := range os.Args[2:] {
+			switch {
+			case arg == oginit.ScrubDryRunFlag:
+				dryRun = true
+			case strings.HasPrefix(arg, oginit.ScrubAllowDriversFlag):
+				allowDrivers = strings.Split(strings.TrimPrefix(arg, oginit.ScrubAllowDriversFlag), ",")
+			}
+		}
+		if err := oginit.ScrubSubscriptionsCommand(agentHome, dryRun, allowDrivers); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
 		}
@@ -110,6 +120,13 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "install-acp" {
 		if err := oginit.InstallACPFromStdin(context.Background(), agentHome); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "install-cli" {
+		if err := oginit.InstallCLIFromStdin(context.Background(), agentHome); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
 		}
@@ -170,7 +187,10 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 		Proc: ideProc, Agent: agent, Bin: cfg.CodeServerBin, Workspace: workspaceDir, Port: cfg.IDEPort,
 		Clock: clock.Real{}, Logger: logger.With("process", "code-server"),
 	}
-	srv := &oginit.Server{Runtime: runtime, Agent: agent, IDE: ide, Logs: logs, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger} //nolint:gosec // 已校验范围
+	srv := &oginit.Server{
+		Runtime: runtime, Agent: agent, IDE: ide, Logs: logs, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger, //nolint:gosec // 已校验范围
+		ManagedPolicyPath: oginit.DefaultManagedPolicyPath, ManagedPolicyLinkPath: oginit.DefaultManagedPolicyLinkPath,
+	}
 	go func() {
 		if err := srv.Serve(lis); err != nil {
 			logger.Error("init.sock stopped", "error", err)
@@ -186,7 +206,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	go scrubSubscriptions(ctx, agent, logger)
+	go scrubSubscriptions(ctx, srv, agent, logger)
 	<-ctx.Done()
 	logger.Info("stopping")
 	// 先停 T3（让在途事件落库），再停 Runtime Agent。
@@ -206,17 +226,23 @@ func runtimeAgentEnv() []string {
 	return env
 }
 
-// 定期清除实例内个人订阅凭据（平台模式禁用个人订阅）；日志仅记录文件名。
-func scrubSubscriptions(ctx context.Context, agent *oginit.AgentExec, logger *slog.Logger) {
+// 定期清除实例内个人订阅凭据（默认全禁，D-129 放行的驱动除外）；日志仅记录文件名。
+// 安全不变量（D-131 M5）：T3 与 IDE 均仅在 OpStartRuntime 收到控制面权威白名单之后才会启动，
+// 且 OpStartRuntime 在拉起 T3 前已同步执行 migrateSubscriptionState；因此此处仅在策略就绪后按内存白名单巡检，
+// 避免实例从快照唤醒到首个 OpStartRuntime 到达前的窗口期误删已放行驱动的个人凭据。
+// 策略收紧时，控制面经 runtime-agent 触发 OpSyncPersonalLogin 立即更新内存白名单并执行清理（B1）。
+func scrubSubscriptions(ctx context.Context, srv *oginit.Server, agent *oginit.AgentExec, logger *slog.Logger) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
-		removed, err := agent.ScrubSubscriptions(ctx, false)
-		switch {
-		case err != nil && ctx.Err() == nil:
-			logger.Warn("subscription credential check failed", "error", err)
-		case len(removed) > 0:
-			logger.Warn("removed personal subscription credentials", "files", removed)
+		if allowDrivers, ready := srv.PersonalLoginDrivers(); ready {
+			removed, err := agent.ScrubSubscriptions(ctx, false, allowDrivers)
+			switch {
+			case err != nil && ctx.Err() == nil:
+				logger.Warn("subscription credential check failed", "error", err)
+			case len(removed) > 0:
+				logger.Warn("removed personal subscription credentials", "files", removed)
+			}
 		}
 		select {
 		case <-ctx.Done():

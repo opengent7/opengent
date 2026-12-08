@@ -465,7 +465,10 @@ func TestPutCapabilitiesNoProxyParityWithAgentProxy(t *testing.T) {
 
 type fakeStaleInit struct{}
 
-func (fakeStaleInit) Do(context.Context, oginit.Request) (*oginit.Response, error) {
+func (fakeStaleInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
+	if req.Op == oginit.OpStatus {
+		return &oginit.Response{OK: true, Status: &oginit.Status{}}, nil
+	}
 	return &oginit.Response{Stale: true}, nil
 }
 

@@ -36,6 +36,8 @@ tags:
     description: 执行目标（机器）与节点
   - name: agents
     description: Agent 目录
+  - name: providers
+    description: T3 Provider 能力矩阵与租户策略（D-131）
   - name: desktop-releases
     description: 桌面端版本与更新策略
   - name: runtimes
@@ -1070,6 +1072,81 @@ paths:
                 items:
                   - {protocol: anthropic, slug: claude-sonnet, name: Claude Sonnet}
                   - {protocol: responses, slug: gpt-5, name: GPT-5}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /me/provider-configs:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: getMyProviderConfigs
+      tags: [me]
+      summary: 当前成员在指定项目的声明式 Provider 改写清单（D-131）
+      description: |
+        按 `(tenant_id, project_id)` 返回本租户已启用且项目存在可用模型路由的声明式 `ProviderRewriteSpec` 清单，
+        供桌面端本地模式（D-098）与实例创建前预检统一消费。仅包含模板占位符（`{{base_url}}`、`{{api_key}}`、
+        `{{default_model}}`、`{{models}}`），不包含任何明文密钥或真实凭据。`project_id` 必填，调用者须为该项目成员
+        （否则返回 `NOT_FOUND`）。当租户禁用全部 Provider 时，`all_providers_disabled=true` 且 `items=[]`。
+      parameters:
+        - name: project_id
+          in: query
+          required: true
+          schema: {type: string}
+          example: prj_01jabcdefghjkmnpqrstvwxyz0
+      responses:
+        "200":
+          description: 声明式 Provider 改写清单
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyProviderConfigsResponse"
+              example:
+                project_id: prj_01jabcdefghjkmnpqrstvwxyz0
+                gateway_available: true
+                endpoints:
+                  anthropic: https://gw.opengent.example.com/m/anthropic
+                  chat: https://gw.opengent.example.com/m/chat/v1
+                  responses: https://gw.opengent.example.com/m/responses/v1
+                all_providers_disabled: false
+                disabled_drivers: [opencode, pi]
+                items:
+                  - driver: claudeAgent
+                    instance_id: claudeAgent
+                    local_instance_id: opengent-claude
+                    display_name: Claude Code
+                    mode: gateway
+                    protocol: anthropic
+                    models:
+                      - slug: claude-sonnet
+                        name: Claude Sonnet
+                        default: true
+                        display_slug: claude-sonnet
+                    rewrite:
+                      env:
+                        - name: ANTHROPIC_BASE_URL
+                          template: "{{base_url}}"
+                          sensitive: false
+                        - name: ANTHROPIC_AUTH_TOKEN
+                          template: "{{api_key}}"
+                          sensitive: true
+                        - name: ANTHROPIC_MODEL
+                          template: "{{default_model}}"
+                          sensitive: false
+                      config:
+                        customModels: ["{{models}}"]
+                      files: []
+                    lock_fields:
+                      - config.binaryPath
+                      - config.launchArgs
+                      - config.homePath
+                      - environment.ANTHROPIC_BASE_URL
+                      - environment.ANTHROPIC_AUTH_TOKEN
+                      - environment.ANTHROPIC_API_KEY
+                    personal_login_allowed: false
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -3834,6 +3911,7 @@ paths:
           example: 2.1.300
     post:
       operationId: fetchAgentArtifacts
+      deprecated: true
       tags: [agents]
       summary: 拉取制品
       description: |
@@ -3914,6 +3992,7 @@ paths:
           example: linux-x64
     put:
       operationId: uploadAgentArtifact
+      deprecated: true
       tags: [agents]
       summary: 上传制品
       x-max-body-bytes: 1073741824
@@ -3963,6 +4042,395 @@ paths:
         "413":
           $ref: "#/components/responses/Error"
         "503":
+          $ref: "#/components/responses/Error"
+
+  /providers:
+    get:
+      operationId: listProviderDefinitions
+      tags: [providers]
+      summary: 平台权威 T3 Provider 能力矩阵（D-131）
+      description: |
+        返回与 T3 Code `KNOWN_DRIVERS` 1:1 对齐的 10 个 Provider 驱动定义、支持的模型网关协议、默认镜像预装标记、
+        包装脚本路径及受管锁定字段清单。只读元数据，任意已登录用户可读。
+      responses:
+        "200":
+          description: Provider 能力矩阵列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProviderDefinition"
+              example:
+                items:
+                  - driver: claudeAgent
+                    display_name: Claude Code
+                    category: gateway
+                    agent_key: claude-code
+                    supported_protocols: [anthropic]
+                    default_protocol: anthropic
+                    preinstalled_by_default: true
+                    default_enabled: true
+                    wrapper_path: /opt/opengent/bin/claude
+                    lock_fields: [config.binaryPath, config.launchArgs]
+                    supports_personal_login: true
+        "401":
+          $ref: "#/components/responses/Error"
+
+  /tenant-providers:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listTenantProviders
+      tags: [providers]
+      summary: 租户级 T3 Provider 策略列表（D-131）
+      description: |
+        租户管理员查看本租户的全部 T3 Provider 驱动及 ACP 条目的启用状态、默认模型与网关协议覆盖。
+        默认情况下 `claudeAgent` 与 `codex` 启用，其余驱动与 ACP 条目默认关闭；管理员可通过 `PATCH /tenant-providers/{driver}`
+        按需启用或禁用（包括禁用内置 `claudeAgent` / `codex`）。
+      responses:
+        "200":
+          description: 租户 Provider 策略列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/TenantProvider"
+                  platform_personal_login_enabled:
+                    type: boolean
+                    description: 平台级 D-129 个人订阅登录总闸门是否开启（下限覆盖）
+                  platform_allowed_personal_login_drivers:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProviderDriverKind"
+                    description: 平台允许开启个人订阅登录的驱动白名单（仅当平台总闸门开启时生效）
+              example:
+                items:
+                  - driver: claudeAgent
+                    agent_key: claude-code
+                    display_name: Claude Code
+                    category: gateway
+                    preinstalled_by_default: true
+                    default_enabled: true
+                    enabled: true
+                    configured: false
+                    supported_protocols: [anthropic]
+                    default_protocol: anthropic
+                    effective_protocol: anthropic
+                    available_protocols: [anthropic]
+                    provider_available: true
+                    supports_personal_login: true
+                    personal_login_allowed: false
+                    lock_fields: [config.binaryPath, config.launchArgs]
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /tenant-providers/{driver}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: driver
+        in: path
+        required: true
+        description: T3 Provider 驱动标识（如 claudeAgent、codex、opencode、pi、acpRegistry）
+        schema:
+          $ref: "#/components/schemas/ProviderDriverKind"
+        example: opencode
+    patch:
+      operationId: updateTenantProvider
+      tags: [providers]
+      summary: 更新租户级 T3 Provider 启停、协议覆盖或默认模型（D-131）
+      description: |
+        租户管理员更新指定 T3 Provider 驱动（或 `driver=acpRegistry` 时的 `acp_key` 条目）在本租户的启用状态、
+        网关协议覆盖及默认模型。支持禁用内置 `claudeAgent` / `codex`（全禁用时成员仍可使用终端、文件与 IDE）；
+        更新 `acpRegistry` 的 `qwen-code` 时自动与旧表 `tenant_agents` 保持双向同步，并触发租户运行中实例配置同步。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTenantProviderRequest"
+            example:
+              enabled: true
+              route_protocol_override: anthropic
+              default_model: claude-sonnet
+      responses:
+        "200":
+          description: 更新后的租户 Provider 策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantProvider"
+              example:
+                driver: opencode
+                agent_key: opencode
+                display_name: OpenCode
+                category: gateway
+                preinstalled_by_default: true
+                default_enabled: false
+                enabled: true
+                configured: true
+                supported_protocols: [anthropic, chat]
+                default_protocol: anthropic
+                route_protocol_override: anthropic
+                effective_protocol: anthropic
+                default_model: claude-sonnet
+                available_protocols: [anthropic]
+                provider_available: true
+                supports_personal_login: true
+                personal_login_allowed: false
+                lock_fields: [config.serverUrl, config.binaryPath]
+                updated_at: "2026-12-08T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /provider-requests:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listProviderRequests
+      tags: [providers]
+      summary: Provider 启用申请列表（D-131）
+      description: |
+        租户管理员可查看全租户或指定项目的 Provider 启用申请；项目成员/项目管理员仅可查看本人提交的申请。
+        支持按 `project_id`、`status` 过滤及游标分页。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/ProviderRequestStatus"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+        - name: include_total
+          in: query
+          required: false
+          description: 为真时在响应中返回 `total`
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: 申请列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderEnableRequestPage"
+              example:
+                items:
+                  - id: pvq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    driver: opencode
+                    requested_mode: gateway
+                    reason: 项目需要使用 OpenCode 驱动接入平台模型路由
+                    status: pending
+                    decision_reason: ""
+                    applied_egress_rule_ids: []
+                    created_at: "2026-12-08T08:00:00Z"
+                    updated_at: "2026-12-08T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createProviderRequest
+      tags: [providers]
+      summary: 提交启用 Provider 申请（D-131）
+      description: |
+        项目成员或项目管理员申请为本租户启用指定 T3 Provider 驱动（`gateway` 或 `personal_login` 模式）；
+        须租户 `allow_member_provider_requests = true`。同一 `(tenant_id, driver, acp_key, requested_mode)` 下
+        已存在待审批记录时返回 `CONFLICT`。提交后通知租户管理员并写入审计。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProviderEnableRequest"
+            example:
+              project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+              driver: antigravity
+              requested_mode: personal_login
+              reason: 需要使用 Antigravity CLI 进行代码审查
+      responses:
+        "201":
+          description: 创建的申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderEnableRequest"
+              example:
+                id: pvq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: antigravity
+                requested_mode: personal_login
+                reason: 需要使用 Antigravity CLI 进行代码审查
+                status: pending
+                decision_reason: ""
+                applied_egress_rule_ids: []
+                egress_preset_domains: [oauth2.googleapis.com, accounts.google.com, generativelanguage.googleapis.com, cloudcode-pa.googleapis.com]
+                created_at: "2026-12-08T08:00:00Z"
+                updated_at: "2026-12-08T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /provider-requests/{provider_request}:approve:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: provider_request
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: approveProviderRequest
+      tags: [providers]
+      summary: 批准 Provider 启用申请（D-131）
+      description: |
+        租户管理员审批通过申请。事务内原子执行：
+        1) 启用 `tenant_providers`（若为 `acpRegistry` 同步写 `tenant_agents`）；
+        2) 若 `requested_mode = personal_login`（须平台 D-129 总闸门及白名单已放行），将该驱动加入租户 `personal_login_drivers` 并开启租户个人登录开关；
+        3) 若 `requested_mode = personal_login` 且 `apply_egress_preset` 为真（默认真），自动补充该驱动官方认证/API 域名出站规则（`source = provider_preset`）并触发出站同步；
+        4) 写入审计与站内通知，并在提交后触发租户在线实例配置同步。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveProviderEnableRequest"
+            example:
+              apply_egress_preset: true
+              egress_to_tenant: true
+              decision_reason: 已确认个人订阅合规要求
+      responses:
+        "200":
+          description: 已批准的申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderEnableRequest"
+              example:
+                id: pvq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: antigravity
+                requested_mode: personal_login
+                reason: 需要使用 Antigravity CLI 进行代码审查
+                status: approved
+                decided_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i8
+                decided_at: "2026-12-08T08:10:00Z"
+                decision_reason: ""
+                applied_egress_rule_ids: [egr_01j9z3k6x8q2w5e7r9t1y3u5i9]
+                egress_preset_domains: [oauth2.googleapis.com, accounts.google.com, generativelanguage.googleapis.com, cloudcode-pa.googleapis.com]
+                created_at: "2026-12-08T08:00:00Z"
+                updated_at: "2026-12-08T08:10:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /provider-requests/{provider_request}:reject:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: provider_request
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: rejectProviderRequest
+      tags: [providers]
+      summary: 拒绝 Provider 启用申请（D-131）
+      description: |
+        租户管理员拒绝待审批的 Provider 启用申请（必须填写拒绝原因），写审计并发送站内通知给申请人。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RejectProviderEnableRequest"
+            example:
+              reason: 当前合规策略仅允许通过模型网关接入
+      responses:
+        "200":
+          description: 已拒绝的申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderEnableRequest"
+              example:
+                id: pvq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: antigravity
+                requested_mode: personal_login
+                reason: 需要使用 Antigravity CLI 进行代码审查
+                status: rejected
+                decided_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i8
+                decided_at: "2026-12-08T08:10:00Z"
+                decision_reason: 当前合规策略仅允许通过模型网关接入
+                applied_egress_rule_ids: []
+                created_at: "2026-12-08T08:00:00Z"
+                updated_at: "2026-12-08T08:10:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 
   /tenant-agents:
@@ -4075,6 +4543,7 @@ paths:
       - $ref: "#/components/parameters/TenantHeader"
     get:
       operationId: getTenantAgentPackagePolicy
+      deprecated: true
       tags: [agents]
       summary: 租户的 Agent 制品策略
       description: |
@@ -4106,6 +4575,7 @@ paths:
           $ref: "#/components/responses/Error"
     patch:
       operationId: updateTenantAgentPackagePolicy
+      deprecated: true
       tags: [agents]
       summary: 修改租户的 Agent 制品策略
       description: |
@@ -4623,6 +5093,69 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+
+  /runtimes:register-from-image:
+    post:
+      operationId: registerRuntimeFromImage
+      tags: [runtimes]
+      summary: 从镜像自描述元数据自动登记 Runtime 版本
+      description: |
+        超级管理员（D-131）。根据固定 digest 的镜像引用读取 OCI Config Labels（`io.opengent.runtime.*`），
+        或在离线场景下直接接受请求体中的 `manifest`（`/opt/opengent/runtime.json` 内容），幂等登记 Runtime 版本。
+        同一 `image` 已存在时直接返回既有记录（`created=false`，本次请求中的 `version`/`agent_constraints` 等覆盖项忽略）；新登记且已配置验证项目、且 `auto_verify` 生效时自动发起验证。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`（版本号已存在但镜像 digest 不同）、`UNAVAILABLE`（读取镜像仓库失败）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRuntimeFromImageRequest"
+            example:
+              image: registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      responses:
+        "200":
+          description: 已登记或已存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterRuntimeFromImageResponse"
+              example:
+                created: true
+                verification_id: rvf_01j9z3k6x8q2w5e7r9t1y3u5i7
+                runtime:
+                  id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  features:
+                    - acp:qwen-code
+                    - agent-packages
+                    - ide:code-server
+                    - mcp_assertion
+                    - trusted_issuer
+                  version: v0.1.15
+                  image: registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                  t3_version: 0.1.15
+                  runtime_agent_version: ""
+                  min_client_version: ""
+                  agent_constraints: {}
+                  installed_clis:
+                    claude-code: 2.1.300
+                    codex: 0.162.1
+                  manifest_source: image_labels
+                  status: testing
+                  is_default: false
+                  blocked_reason: ""
+                  created_at: "2026-12-08T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
 
   /runtimes/{runtime_version}:verify:
@@ -8193,6 +8726,7 @@ paths:
       - $ref: "#/components/parameters/InstancePath"
     get:
       operationId: getInstanceAgentVersions
+      deprecated: true
       tags: [instances]
       summary: 实例可选的 Agent 版本
       description: |
@@ -8241,6 +8775,7 @@ paths:
           $ref: "#/components/responses/Error"
     put:
       operationId: setInstanceAgentVersions
+      deprecated: true
       tags: [instances]
       summary: 为实例选择 Agent 版本
       description: |
@@ -15562,9 +16097,287 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /platform/provider-policy:
+    get:
+      operationId: getPlatformProviderPolicy
+      tags: [platform]
+      summary: 平台级 D-129 个人订阅登录策略（D-131）
+      description: |
+        超级管理员。查看平台级个人订阅登录总闸门（`allow_personal_provider_login`，默认 `false`）
+        与允许租户放行的驱动白名单（`allowed_personal_login_drivers`，默认空数组）。
+        下限覆盖：当总闸门关闭时，所有租户即使历史开启过也立即按关闭处理。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 平台级 Provider 策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformProviderPolicy"
+              example:
+                allow_personal_provider_login: false
+                allowed_personal_login_drivers: []
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updatePlatformProviderPolicy
+      tags: [platform]
+      summary: 修改平台级 D-129 个人订阅登录策略（D-131）
+      description: |
+        超级管理员，写跨租户审计。支持局部更新：省略的字段保持当前值。
+        驱动白名单仅允许支持个人订阅登录的已知驱动（拒绝 `acpRegistry` 与未知驱动）。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePlatformProviderPolicyRequest"
+            example:
+              allow_personal_provider_login: true
+              allowed_personal_login_drivers: [antigravity, claudeAgent]
+      responses:
+        "200":
+          description: 修改后的平台级 Provider 策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformProviderPolicy"
+              example:
+                allow_personal_provider_login: true
+                allowed_personal_login_drivers: [claudeAgent, antigravity]
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /platform/runtime-registration-settings:
+    get:
+      operationId: getRuntimeRegistrationSettings
+      tags: [platform]
+      summary: Runtime 自动登记设置
+      description: |
+        超级管理员（D-131）。控制新登记 Runtime 版本时的自动验证（`auto_verify_on_register`，默认 `true`）
+        以及验证通过后是否自动晋升为默认版本（`auto_promote`：`manual`（默认）或 `on_verified`）。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: Runtime 自动登记设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRegistrationSettings"
+              example:
+                auto_verify_on_register: true
+                auto_promote: manual
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updateRuntimeRegistrationSettings
+      tags: [platform]
+      summary: 修改 Runtime 自动登记设置
+      description: |
+        超级管理员，写审计。支持局部更新：省略的字段保持当前值。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRuntimeRegistrationSettingsRequest"
+            example:
+              auto_verify_on_register: true
+              auto_promote: manual
+      responses:
+        "200":
+          description: 修改后的设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRegistrationSettings"
+              example:
+                auto_verify_on_register: true
+                auto_promote: manual
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /platform/cli-overrides:
+    get:
+      operationId: listRuntimeCliOverrides
+      tags: [platform]
+      summary: 列出通用 CLI 覆盖版本（通道 C）
+      description: |
+        超级管理员（D-131 Phase 3）。列出平台登记的通用应急 / 长尾 CLI 覆盖版本（适用于 Docker、SSH、Kubernetes 与全部沙箱执行目标）。
+        同一 driver 下按创建时间倒序取最新一条 `published` 记录自动下发到实例 `~/.opengent/cli/<key>/current/opengent-entry`。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 通用 CLI 覆盖列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RuntimeCliOverride"
+              example:
+                items: []
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createRuntimeCliOverride
+      tags: [platform]
+      summary: 创建并发布通用 CLI 覆盖版本（通道 C）
+      description: |
+        超级管理员，写审计（D-131 Phase 3）。为指定内置 CLI driver 登记一条经供应链完整性校验的通道 C 覆盖版本
+        （npm 精确 `<pkg>@<version>` + `sha512` `integrity`，或 HTTPS `binary` + `sha256`）。实例下次启动/重启时
+        自动在持久卷 `/home/agent/.opengent/cli/<key>` 安装并覆盖镜像预装 CLI（全目标通用，含 K8s 与沙箱）；
+        拉黑或删除后实例下次启动自动清理覆盖目录并回退镜像 CLI。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRuntimeCliOverrideRequest"
+            example:
+              driver: opencode
+              version: 2.4.7
+              packages:
+                npm: "@opencode/cli@2.4.7"
+                integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+      responses:
+        "201":
+          description: 已创建的 CLI 覆盖记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeCliOverride"
+              example:
+                id: clo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: opencode
+                key: opencode
+                bin: opencode
+                version: 2.4.7
+                packages:
+                  npm: "@opencode/cli@2.4.7"
+                  integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                status: published
+                created_at: "2026-12-08T00:00:00Z"
+                updated_at: "2026-12-08T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /platform/cli-overrides/{override}:
+    parameters:
+      - name: override
+        in: path
+        required: true
+        description: CLI 覆盖记录 ID（如 `clo_…`）
+        schema:
+          type: string
+          example: clo_01j9z3k6x8q2w5e7r9t1y3u5i7
+    delete:
+      operationId: deleteRuntimeCliOverride
+      tags: [platform]
+      summary: 删除通用 CLI 覆盖版本
+      description: 超级管理员，写审计（D-131 Phase 3）。删除后实例下次启动自动清理对应覆盖目录并回退到 Runtime 镜像 CLI。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /platform/cli-overrides/{override}:block:
+    parameters:
+      - name: override
+        in: path
+        required: true
+        description: CLI 覆盖记录 ID（如 `clo_…`）
+        schema:
+          type: string
+          example: clo_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: blockRuntimeCliOverride
+      tags: [platform]
+      summary: 拉黑通用 CLI 覆盖版本
+      description: 超级管理员，写审计（D-131 Phase 3）。必须填写原因；拉黑后不再下发该覆盖，实例下次启动自动清理并回退到镜像 CLI（或另一条未拉黑的发布记录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlockRequest"
+            example:
+              reason: regression in tool execution
+      responses:
+        "200":
+          description: 已拉黑的 CLI 覆盖记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeCliOverride"
+              example:
+                id: clo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: opencode
+                key: opencode
+                bin: opencode
+                version: 2.4.7
+                packages:
+                  npm: "@opencode/cli@2.4.7"
+                  integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                status: blocked
+                blocked_reason: regression in tool execution
+                created_at: "2026-12-08T00:00:00Z"
+                updated_at: "2026-12-08T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /platform/agent-package-settings:
     get:
       operationId: getAgentPackageSettings
+      deprecated: true
       tags: [platform]
       summary: Agent 制品设置
       description: |
@@ -15603,6 +16416,7 @@ paths:
           $ref: "#/components/responses/Error"
     put:
       operationId: updateAgentPackageSettings
+      deprecated: true
       tags: [platform]
       summary: 修改 Agent 制品设置
       description: |
@@ -19117,8 +19931,8 @@ components:
           description: "`manual` 规则为新增时填写的说明（最多 500 个字符）；`request` 规则为申请理由（最多 1000 个字符）"
         source:
           type: string
-          enum: [manual, request, capability]
-          description: manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
+          enum: [manual, request, capability, provider_preset]
+          description: manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加；provider_preset 为 D-129 个人订阅 Provider 放行时自动同步的官方认证/API 域名预设
         private:
           type: boolean
           description: 放行了私有地址段（风险提示）
@@ -19589,6 +20403,21 @@ components:
             包括还没加入任何项目的成员。开启后不属于任何项目的成员 `listTargets` 返回空列表，`getTarget` 与 `listTargetNodes`
             返回 `NOT_FOUND`；租户管理员与项目成员不受影响（项目成员看到的范围仍按"全租户可见 + 指定给所属项目"计算）。
             省略时保持当前值。
+        allow_personal_provider_login:
+          type: boolean
+          description: |
+            租户级 D-129 个人订阅登录开关（默认 false）。仅当平台总闸门 `platform_settings.provider_policy.allow_personal_provider_login`
+            同时开启时才可启用或生效；开启后由本租户自行承担对应 Agent CLI 个人订阅服务条款与数据合规责任。省略时保持当前值。
+        personal_login_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+          description: |
+            本租户允许在沙箱内执行个人订阅登录的驱动白名单（默认空数组），须为平台允许列表的子集且不含 `acpRegistry`。
+            仅命中的驱动会联动放行凭据清理、CLI 包装脚本登录命令、T3 登录引导与官方出站预设；其余驱动保持 R8 基线。省略时保持当前值。
+        allow_member_provider_requests:
+          type: boolean
+          description: 是否允许项目成员在客户端发起启用 Provider 申请（默认 true）。省略时保持当前值。
     BrandAssetUpload:
       type: object
       required: [content_type, data]
@@ -20411,6 +21240,8 @@ components:
           description: 平台模式只使用 api_key（需求文档 §9.2）
         enabled_by_default:
           type: boolean
+          deprecated: true
+          description: 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
 
     UpdateAgentRequest:
       type: object
@@ -20421,6 +21252,8 @@ components:
           maxLength: 100
         enabled_by_default:
           type: boolean
+          deprecated: true
+          description: 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
 
     AgentACPSpec:
       type: object
@@ -21038,6 +21871,15 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RuntimeFeature"
+        installed_clis:
+          type: object
+          additionalProperties:
+            type: string
+          description: 镜像自描述记录的预装 Agent CLI 版本（D-131），键为 Agent key
+        manifest_source:
+          type: string
+          enum: [manual, image_labels, manifest, bootstrap]
+          description: Runtime 元数据来源（D-131）
         status:
           type: string
           enum: [testing, published, deprecated, blocked]
@@ -21048,6 +21890,142 @@ components:
         created_at:
           type: string
           format: date-time
+
+    RuntimeManifest:
+      type: object
+      required: [schema, version, t3_version, features]
+      description: Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）
+      properties:
+        schema:
+          type: integer
+          enum: [1]
+        version:
+          type: string
+          maxLength: 64
+        t3_version:
+          type: string
+          maxLength: 64
+        min_client_version:
+          type: string
+          maxLength: 64
+        features:
+          type: array
+          maxItems: 32
+          items:
+            $ref: "#/components/schemas/RuntimeFeature"
+        clis:
+          type: object
+          additionalProperties:
+            type: string
+
+    RegisterRuntimeFromImageRequest:
+      type: object
+      required: [image]
+      properties:
+        image:
+          type: string
+          maxLength: 512
+          description: 固定 digest 的 Runtime 镜像引用（`…@sha256:<64 位十六进制>`）
+        manifest:
+          $ref: "#/components/schemas/RuntimeManifest"
+          description: 可选：离线环境直接提供 `/opt/opengent/runtime.json` 内容，免去控制面访问镜像仓库
+        version:
+          type: string
+          maxLength: 64
+          description: 可选：覆盖清单中的 Runtime 版本号
+        agent_constraints:
+          type: object
+          additionalProperties:
+            type: string
+        auto_verify:
+          type: boolean
+          description: 可选：覆盖平台设置 `auto_verify_on_register`；省略时按平台设置决定
+
+    RegisterRuntimeFromImageResponse:
+      type: object
+      required: [runtime, created]
+      properties:
+        runtime:
+          $ref: "#/components/schemas/RuntimeVersion"
+        created:
+          type: boolean
+          description: 本次调用是否新创建了 Runtime 版本记录（同 digest 已存在时为 false）
+        verification_id:
+          type: string
+          description: 若已自动发起验证任务，返回对应的验证任务 ID
+
+    RuntimeRegistrationSettings:
+      type: object
+      required: [auto_verify_on_register, auto_promote]
+      properties:
+        auto_verify_on_register:
+          type: boolean
+          description: 自动登记新 Runtime 版本且已配置验证项目时，是否自动发起验证（默认 true）
+        auto_promote:
+          type: string
+          enum: [manual, on_verified]
+          description: Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
+
+    UpdateRuntimeRegistrationSettingsRequest:
+      type: object
+      properties:
+        auto_verify_on_register:
+          type: boolean
+        auto_promote:
+          type: string
+          enum: [manual, on_verified]
+
+    RuntimeCliOverride:
+      type: object
+      required: [id, driver, key, bin, version, packages, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          example: clo_01j9z3k6x8q2w5e7r9t1y3u5i7
+        driver:
+          type: string
+          description: T3 Provider 驱动标识（claudeAgent / codex / opencode / pi / antigravity）
+          example: opencode
+        key:
+          type: string
+          description: 包装脚本与 ~/.opengent/cli/<key> 目录名（如 claude-code / codex / opencode / pi / antigravity）
+          example: opencode
+        bin:
+          type: string
+          description: 可执行文件名（如 claude / codex / opencode / pi / agy）
+          example: opencode
+        version:
+          type: string
+          maxLength: 64
+          example: 2.4.7
+        packages:
+          $ref: "#/components/schemas/AgentPackages"
+        status:
+          type: string
+          enum: [published, blocked]
+        blocked_reason:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateRuntimeCliOverrideRequest:
+      type: object
+      required: [driver, version, packages]
+      properties:
+        driver:
+          type: string
+          enum: [claudeAgent, codex, opencode, pi, antigravity]
+        version:
+          type: string
+          maxLength: 64
+        packages:
+          $ref: "#/components/schemas/AgentPackages"
 
     CreateRuntimeRequest:
       type: object
@@ -21081,7 +22059,7 @@ components:
 
     RuntimeFeature:
       type: string
-      enum: [trusted_issuer, mcp_assertion, "acp:qwen-code", "ide:code-server", agent-packages]
+      enum: [trusted_issuer, mcp_assertion, "acp:qwen-code", "ide:code-server", agent-packages, managed_policy]
       description: |
         Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
         `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
@@ -21089,7 +22067,8 @@ components:
         （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
         code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
         包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
-        挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
+        挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
+        只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
 
     Notification:
       type: object
@@ -30890,3 +31869,397 @@ components:
           minimum: 0
           maximum: 100000000000
           description: 设为 0 或省略清除每日 Token 预算限制
+    ProviderDriverKind:
+      type: string
+      enum: [claudeAgent, codex, opencode, pi, acpRegistry, antigravity, cursor, kiro, fx, muse]
+    ProviderCategory:
+      type: string
+      enum: [gateway, acp, hybrid, account_only]
+    GatewayProtocol:
+      type: string
+      enum: [anthropic, responses, chat]
+    ProviderDefinition:
+      type: object
+      required:
+        - driver
+        - display_name
+        - category
+        - supported_protocols
+        - preinstalled_by_default
+        - default_enabled
+        - lock_fields
+        - supports_personal_login
+      properties:
+        driver:
+          $ref: "#/components/schemas/ProviderDriverKind"
+        display_name:
+          type: string
+        category:
+          $ref: "#/components/schemas/ProviderCategory"
+        agent_key:
+          type: string
+          description: 关联的内置 CLI 或旧版 agent_key（非 CLI 驱动省略）
+        supported_protocols:
+          type: array
+          items:
+            $ref: "#/components/schemas/GatewayProtocol"
+        default_protocol:
+          $ref: "#/components/schemas/GatewayProtocol"
+        preinstalled_by_default:
+          type: boolean
+        default_enabled:
+          type: boolean
+        wrapper_path:
+          type: string
+        lock_fields:
+          type: array
+          items:
+            type: string
+        supports_personal_login:
+          type: boolean
+        personal_login_egress_domains:
+          type: array
+          items:
+            type: string
+          description: 该驱动启用个人订阅登录时平台内置的官方认证/API 出站域名预设列表（HTTPS 443）
+    TenantProvider:
+      type: object
+      required:
+        - driver
+        - display_name
+        - category
+        - preinstalled_by_default
+        - default_enabled
+        - enabled
+        - configured
+        - supported_protocols
+        - available_protocols
+        - provider_available
+        - supports_personal_login
+        - personal_login_allowed
+        - lock_fields
+      properties:
+        driver:
+          $ref: "#/components/schemas/ProviderDriverKind"
+        acp_key:
+          type: string
+          description: 仅当 driver=acpRegistry 时非空（如 qwen-code）
+        agent_key:
+          type: string
+        display_name:
+          type: string
+        category:
+          $ref: "#/components/schemas/ProviderCategory"
+        preinstalled_by_default:
+          type: boolean
+        default_enabled:
+          type: boolean
+        enabled:
+          type: boolean
+        configured:
+          type: boolean
+        supported_protocols:
+          type: array
+          items:
+            $ref: "#/components/schemas/GatewayProtocol"
+        default_protocol:
+          $ref: "#/components/schemas/GatewayProtocol"
+        route_protocol_override:
+          $ref: "#/components/schemas/GatewayProtocol"
+        effective_protocol:
+          $ref: "#/components/schemas/GatewayProtocol"
+        default_model:
+          type: string
+        available_protocols:
+          type: array
+          items:
+            $ref: "#/components/schemas/GatewayProtocol"
+        provider_available:
+          type: boolean
+        supports_personal_login:
+          type: boolean
+        personal_login_allowed:
+          type: boolean
+        personal_login_egress_domains:
+          type: array
+          items:
+            type: string
+          description: 该驱动启用个人订阅登录时平台内置的官方认证/API 出站域名预设列表（HTTPS 443）
+        lock_fields:
+          type: array
+          items:
+            type: string
+        updated_at:
+          type: string
+          format: date-time
+    UpdateTenantProviderRequest:
+      type: object
+      description: 省略的字段不修改；空字符串可清除 route_protocol_override 或 default_model。
+      properties:
+        acp_key:
+          type: string
+          maxLength: 64
+          description: 仅当 driver=acpRegistry 时必填（如 qwen-code）
+        enabled:
+          type: boolean
+        route_protocol_override:
+          type: string
+          enum: ["", anthropic, responses, chat]
+          description: 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
+        default_model:
+          type: string
+          maxLength: 128
+          description: 租户级默认模型 slug；空字符串清除覆盖
+    ProviderRewriteModel:
+      type: object
+      required: [slug]
+      properties:
+        slug:
+          type: string
+        name:
+          type: string
+        default:
+          type: boolean
+        display_slug:
+          type: string
+          description: 写入 T3 customModels 时使用的格式（如 opencode/pi 的 opengent/<slug> 或 qwen-code 的 ACP ID）
+    ProviderRewriteEnv:
+      type: object
+      required: [name, template, sensitive]
+      properties:
+        name:
+          type: string
+        template:
+          type: string
+        sensitive:
+          type: boolean
+    ProviderRewriteFile:
+      type: object
+      required: [path, template]
+      properties:
+        path:
+          type: string
+        template:
+          type: string
+        merge_json:
+          type: boolean
+    ProviderRewritePayload:
+      type: object
+      required: [env, config, files]
+      properties:
+        env:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderRewriteEnv"
+        config:
+          type: object
+          additionalProperties: true
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderRewriteFile"
+    ProviderRewriteSpec:
+      type: object
+      required:
+        - driver
+        - instance_id
+        - local_instance_id
+        - display_name
+        - mode
+        - protocol
+        - models
+        - rewrite
+        - lock_fields
+        - personal_login_allowed
+      properties:
+        driver:
+          $ref: "#/components/schemas/ProviderDriverKind"
+        acp_key:
+          type: string
+        instance_id:
+          type: string
+        local_instance_id:
+          type: string
+        display_name:
+          type: string
+        mode:
+          type: string
+          enum: [gateway, personal_login, disabled]
+        protocol:
+          $ref: "#/components/schemas/GatewayProtocol"
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderRewriteModel"
+        rewrite:
+          $ref: "#/components/schemas/ProviderRewritePayload"
+        lock_fields:
+          type: array
+          items:
+            type: string
+        personal_login_allowed:
+          type: boolean
+    MyProviderConfigsResponse:
+      type: object
+      required: [project_id, gateway_available, all_providers_disabled, disabled_drivers, items]
+      properties:
+        project_id:
+          type: string
+        gateway_available:
+          type: boolean
+        endpoints:
+          $ref: "#/components/schemas/ModelGatewayEndpoints"
+        all_providers_disabled:
+          type: boolean
+        disabled_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+        personal_login_allowed_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+          description: 本租户经平台与租户 D-129 双层开关同时放行个人订阅登录的生效驱动列表
+        platform_personal_login_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+          description: 平台级 D-129 总闸门当前允许租户申请个人订阅登录的驱动列表（平台总闸门关闭时为空）
+        allow_member_provider_requests:
+          type: boolean
+          description: 本租户是否允许成员发起 Provider 启用申请
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderRewriteSpec"
+    PlatformProviderPolicy:
+      type: object
+      required: [allow_personal_provider_login, allowed_personal_login_drivers]
+      properties:
+        allow_personal_provider_login:
+          type: boolean
+        allowed_personal_login_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+    UpdatePlatformProviderPolicyRequest:
+      type: object
+      description: 支持局部更新；省略的字段保持当前值。
+      properties:
+        allow_personal_provider_login:
+          type: boolean
+        allowed_personal_login_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+    ProviderRequestMode:
+      type: string
+      enum: [gateway, personal_login]
+    ProviderRequestStatus:
+      type: string
+      enum: [pending, approved, rejected]
+    ProviderEnableRequest:
+      type: object
+      required:
+        - id
+        - project_id
+        - requested_by
+        - driver
+        - requested_mode
+        - reason
+        - status
+        - decision_reason
+        - applied_egress_rule_ids
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        project_id:
+          type: string
+        requested_by:
+          type: string
+        driver:
+          $ref: "#/components/schemas/ProviderDriverKind"
+        acp_key:
+          type: string
+        requested_mode:
+          $ref: "#/components/schemas/ProviderRequestMode"
+        reason:
+          type: string
+        status:
+          $ref: "#/components/schemas/ProviderRequestStatus"
+        decided_by:
+          type: string
+        decided_at:
+          type: string
+          format: date-time
+        decision_reason:
+          type: string
+        applied_egress_rule_ids:
+          type: array
+          items:
+            type: string
+        egress_preset_domains:
+          type: array
+          items:
+            type: string
+          description: 仅 requested_mode=personal_login 时返回该驱动对应的官方出站域名预设清单
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ProviderEnableRequestPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderEnableRequest"
+        next_page_token:
+          type: string
+        total:
+          type: integer
+          format: int64
+    CreateProviderEnableRequest:
+      type: object
+      required: [project_id, driver, requested_mode, reason]
+      properties:
+        project_id:
+          type: string
+          minLength: 1
+        driver:
+          $ref: "#/components/schemas/ProviderDriverKind"
+        acp_key:
+          type: string
+          maxLength: 64
+          description: 仅当 driver=acpRegistry 时必填（如 qwen-code）
+        requested_mode:
+          $ref: "#/components/schemas/ProviderRequestMode"
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    ApproveProviderEnableRequest:
+      type: object
+      properties:
+        apply_egress_preset:
+          type: boolean
+          description: 仅 requested_mode=personal_login 生效，默认 true：自动同步写入该驱动官方认证/API 域名出站规则（source=provider_preset）
+        egress_to_tenant:
+          type: boolean
+          description: 仅 apply_egress_preset=true 生效，默认 true：创建租户级出站规则；设为 false 时仅绑定申请所属项目
+        decision_reason:
+          type: string
+          maxLength: 1000
+    RejectProviderEnableRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000

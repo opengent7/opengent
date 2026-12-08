@@ -126,6 +126,7 @@ type API struct {
 	Projects             ProjectService
 	Members              MemberService
 	Catalog              *service.CatalogService
+	ProviderPolicies     *service.ProviderPolicyService
 	RuntimeRollouts      *service.RuntimeRolloutService
 	RuntimeVerifications *service.RuntimeVerificationService
 	Notifications        *service.NotificationService

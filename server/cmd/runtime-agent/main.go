@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/version"
@@ -42,6 +43,7 @@ func main() {
 		ObjectProxy: connectEntryProxy(cfg.InstanceTunnel, cfg.EgressProxy),
 		AgentProxy:  agentProxy(cfg),
 		ModelAddr:   cfg.ModelAddr, CredentialEndpoint: cfg.CredentialEndpoint, CredentialServerName: cfg.TunnelServerName,
+		ManifestPath: domain.RuntimeManifestPath,
 	})
 	if err == nil {
 		err = agent.Listen()

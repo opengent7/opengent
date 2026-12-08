@@ -142,6 +142,31 @@ other = """你好，
 
 你为项目「{{.Project}}」提交的出站放行申请（{{.Target}}）{{if .Approved}}已批准，规则将在 60 秒内生效{{else}}被拒绝，原因：{{.Reason}}{{end}}。
 """
+[notification.provider_request_created.title]
+other = "Provider 启用申请：{{.Provider}}（{{.Mode}}）"
+[notification.provider_request_created.body]
+other = "{{.Requester}} 为项目「{{.Project}}」申请启用 {{.Provider}}（模式：{{.Mode}}）。理由：{{.Reason}}"
+[mail.provider_request_created.subject]
+other = "Provider 启用申请待审批：{{.Provider}}"
+[mail.provider_request_created.body]
+other = """你好，
+
+{{.Requester}} 为项目「{{.Project}}」申请启用 Provider「{{.Provider}}」（模式：{{.Mode}}）。
+理由：{{.Reason}}
+
+前往管理后台审批：{{.URL}}
+"""
+[notification.provider_request_decided.title]
+other = "Provider 启用申请{{if .Approved}}已批准{{else}}被拒绝{{end}}：{{.Provider}}"
+[notification.provider_request_decided.body]
+other = "你为项目「{{.Project}}」申请启用 {{.Provider}}（{{.Mode}}）的请求{{if .Approved}}已批准{{else}}被拒绝，原因：{{.Reason}}{{end}}。"
+[mail.provider_request_decided.subject]
+other = "Provider 启用申请{{if .Approved}}已批准{{else}}被拒绝{{end}}：{{.Provider}}"
+[mail.provider_request_decided.body]
+other = """你好，
+
+你为项目「{{.Project}}」申请启用 Provider「{{.Provider}}」（{{.Mode}}）的请求{{if .Approved}}已批准{{else}}被拒绝，原因：{{.Reason}}{{end}}。
+"""
 [notification.egress_rule_expiring.title]
 other = "出站规则即将到期：{{.Target}}"
 [notification.egress_rule_expiring.body]
