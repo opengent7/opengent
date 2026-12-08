@@ -1,10 +1,19 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { Sheet, SheetContent } from "~/components/ui/sheet";
+import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { SecurityCard } from "~/features/settings/components/SecurityCard";
 
 const BASE_TENANT = {
@@ -24,10 +33,8 @@ const BASE_TENANT = {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("SecurityCard instance_model_gateway default", () => {
-  it("defaults instance_model_gateway to on when omitted and saves false when toggled off", async () => {
-    const user = userEvent.setup();
-    const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(BASE_TENANT);
+describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
+  it("delegates model gateway switches from SecurityCard to GatewaySettingsDrawer without duplicating controls", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -36,9 +43,53 @@ describe("SecurityCard instance_model_gateway default", () => {
         <SecurityCard tenant={BASE_TENANT} />
       </QueryClientProvider>,
     );
-    const toggle = screen.getByRole("switch", { name: "实例经模型网关使用模型" });
+    expect(screen.getByTestId("security-model-gateway-entry")).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "实例经模型网关使用模型" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "模型回复死循环检测" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "纯内存规则 PII 脱敏回填" })).toBeNull();
+  });
+
+  it("defaults instance_model_gateway to on in GatewaySettingsForm and saves false when toggled off", async () => {
+    const user = userEvent.setup();
+    const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(BASE_TENANT);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const root = createRootRoute({
+      component: () => (
+        <QueryClientProvider client={client}>
+          <Sheet open>
+            <SheetContent>
+              <GatewaySettingsForm
+                tenant="acme"
+                policy={BASE_TENANT.security_policy}
+                onClose={() => {}}
+              />
+            </SheetContent>
+          </Sheet>
+        </QueryClientProvider>
+      ),
+    });
+    const legacy = createRoute({
+      getParentRoute: () => root,
+      path: "/t/$tenantSlug/config/model-providers",
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([legacy]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    render(<RouterProvider router={router} />);
+
+    const toggle = await screen.findByRole("switch", { name: "实例经模型网关使用模型" });
     expect(toggle).toBeChecked();
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    // Virtual key TTL and sub-switches stay hidden while allow_model_virtual_keys is off.
+    expect(screen.queryByLabelText("模型 API Key 最长有效期（天）")).toBeNull();
+    await user.click(screen.getByRole("switch", { name: "允许签发模型 API Key（虚拟 Key）" }));
+    expect(screen.getByLabelText("模型 API Key 最长有效期（天）")).toBeVisible();
+    await user.click(screen.getByRole("switch", { name: "允许签发模型 API Key（虚拟 Key）" }));
+    expect(screen.queryByLabelText("模型 API Key 最长有效期（天）")).toBeNull();
+
     await user.click(toggle);
     expect(toggle).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "保存" }));

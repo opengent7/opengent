@@ -1,0 +1,58 @@
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
+
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+
+type AdvancedSectionProps = {
+  title: string;
+  description?: string;
+  badge?: string;
+  defaultOpen?: boolean;
+  forceOpen?: boolean;
+  testId?: string;
+  children: ReactNode;
+};
+
+export function AdvancedSection({
+  title,
+  description,
+  badge,
+  defaultOpen = false,
+  forceOpen = false,
+  testId,
+  children,
+}: AdvancedSectionProps) {
+  const [open, setOpen] = useState(defaultOpen);
+  const expanded = open || forceOpen;
+  return (
+    <div className="flex flex-col gap-3 border-t pt-4" data-testid={testId}>
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="-ml-2 h-8 text-xs font-medium text-muted-foreground hover:text-foreground"
+            aria-expanded={expanded}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {expanded ? (
+              <ChevronDownIcon data-icon="inline-start" />
+            ) : (
+              <ChevronRightIcon data-icon="inline-start" />
+            )}
+            <span>{title}</span>
+          </Button>
+          {badge ? (
+            <Badge variant="secondary" className="text-[11px] font-normal">
+              {badge}
+            </Badge>
+          ) : null}
+        </div>
+        {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
+      </div>
+      {expanded ? <div className="flex flex-col gap-4">{children}</div> : null}
+    </div>
+  );
+}

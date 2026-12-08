@@ -3,12 +3,17 @@ import { KeyRoundIcon, ServerIcon, ShieldCheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { BrandMark } from "~/components/BrandMark";
 import { publicBrandingQuery } from "~/features/auth/api";
 import { LocaleThemeToggles } from "~/features/shell/components/LocaleThemeToggles";
 
 type AuthLayoutProps = { children: (product: string) => ReactNode };
 
-type BrandProps = { product: string };
+type BrandProps = {
+  product: string;
+  lightAssetId?: string;
+  darkAssetId?: string;
+};
 
 const FEATURES = [
   { key: "instances", icon: ServerIcon },
@@ -19,7 +24,8 @@ const FEATURES = [
 export function AuthLayout({ children }: AuthLayoutProps) {
   const { t } = useTranslation("auth");
   const branding = useQuery(publicBrandingQuery());
-  const product = branding.data?.branding.display_name || "OpenGent";
+  const brand = branding.data?.branding;
+  const product = brand?.display_name || "OpenGent";
   return (
     <div className="grid min-h-svh bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       <aside className="relative hidden overflow-hidden border-r bg-muted/40 p-10 lg:flex lg:flex-col lg:justify-between">
@@ -31,7 +37,11 @@ export function AuthLayout({ children }: AuthLayoutProps) {
           aria-hidden
           className="pointer-events-none absolute -top-40 -left-40 size-[32rem] rounded-full bg-primary/10 blur-3xl"
         />
-        <Brand product={product} />
+        <Brand
+          product={product}
+          lightAssetId={brand?.logo_light_asset_id}
+          darkAssetId={brand?.logo_dark_asset_id}
+        />
         <div className="relative flex max-w-md flex-col gap-8">
           <div className="flex flex-col gap-3">
             <h2 className="text-3xl font-semibold tracking-tight text-balance">
@@ -64,7 +74,11 @@ export function AuthLayout({ children }: AuthLayoutProps) {
           <LocaleThemeToggles />
         </div>
         <div className="absolute top-5 left-6 lg:hidden">
-          <Brand product={product} />
+          <Brand
+            product={product}
+            lightAssetId={brand?.logo_light_asset_id}
+            darkAssetId={brand?.logo_dark_asset_id}
+          />
         </div>
         <div className="flex w-full max-w-sm flex-col gap-6 *:data-[slot=card]:shadow-lg *:data-[slot=card]:shadow-foreground/5 *:data-[slot=card]:[--card-spacing:--spacing(6)] **:data-[slot=card-description]:text-sm **:data-[slot=card-title]:text-xl **:data-[slot=card-title]:font-semibold **:data-[slot=card-title]:tracking-tight">
           {children(product)}
@@ -74,12 +88,17 @@ export function AuthLayout({ children }: AuthLayoutProps) {
   );
 }
 
-function Brand({ product }: BrandProps) {
+function Brand({ product, lightAssetId, darkAssetId }: BrandProps) {
   return (
     <div className="relative flex items-center gap-2.5 text-base font-semibold">
-      <span className="flex size-7 items-center justify-center rounded-md bg-primary text-sm text-primary-foreground">
-        {product.slice(0, 1).toUpperCase()}
-      </span>
+      <BrandMark
+        key={`${lightAssetId ?? ""}:${darkAssetId ?? ""}`}
+        label={product}
+        lightAssetId={lightAssetId}
+        darkAssetId={darkAssetId}
+        size="md"
+        tone="primary"
+      />
       {product}
     </div>
   );

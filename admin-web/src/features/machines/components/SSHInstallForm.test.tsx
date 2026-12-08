@@ -80,9 +80,6 @@ describe("SSHInstallForm", () => {
     expect(screen.getByLabelText(i18n.t("machines:sshInstall.port"))).toHaveValue(22);
     expect(screen.getByLabelText(i18n.t("machines:sshInstall.privateKey"))).toBeVisible();
     expect(screen.queryByLabelText(i18n.t("machines:sshInstall.password"))).toBeNull();
-    expect(
-      screen.getByRole("checkbox", { name: i18n.t("machines:sshInstall.keepCredential") }),
-    ).not.toBeChecked();
 
     await fillRequiredFields(user);
     await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.submit") }));
@@ -168,9 +165,6 @@ describe("SSHInstallForm", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.password") }));
     const password = screen.getByLabelText(i18n.t("machines:sshInstall.password"));
     await user.type(password, "temporary-password");
-    await user.click(
-      screen.getByRole("checkbox", { name: i18n.t("machines:sshInstall.keepCredential") }),
-    );
     await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.submit") }));
 
     await waitFor(() =>
@@ -181,7 +175,7 @@ describe("SSHInstallForm", () => {
           port: 22,
           username: "ubuntu",
           password: "temporary-password",
-          keep_credential: true,
+          keep_credential: false,
         },
       }),
     );

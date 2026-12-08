@@ -2,3 +2,6 @@
 
 export const IMAGE_BUILD_TABS = ["settings", "queue"] as const;
 export type ImageBuildTab = (typeof IMAGE_BUILD_TABS)[number];
+
+export const SYSTEM_SETTINGS_TABS = ["general", "security", "sandbox", "desktop"] as const;
+export type SystemSettingsTab = (typeof SYSTEM_SETTINGS_TABS)[number];

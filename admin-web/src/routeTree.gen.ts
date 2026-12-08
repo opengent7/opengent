@@ -23,6 +23,7 @@ import { Route as SignupVerifyRouteImport } from './routes/signup/verify'
 import { Route as SsoVerifyRouteImport } from './routes/sso/verify'
 import { Route as AppAccountApiTokensRouteImport } from './routes/_app/account/api-tokens'
 import { Route as AppAccountModelKeysRouteImport } from './routes/_app/account/model-keys'
+import { Route as AppAccountPasswordRouteImport } from './routes/_app/account/password'
 import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/index'
 import { Route as AppPlatformAgentsRouteImport } from './routes/_app/platform/agents'
 import { Route as AppPlatformAuditRouteImport } from './routes/_app/platform/audit'
@@ -147,6 +148,11 @@ const AppAccountApiTokensRoute = AppAccountApiTokensRouteImport.update({
 const AppAccountModelKeysRoute = AppAccountModelKeysRouteImport.update({
   id: '/account/model-keys',
   path: '/account/model-keys',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountPasswordRoute = AppAccountPasswordRouteImport.update({
+  id: '/account/password',
+  path: '/account/password',
   getParentRoute: () => AppRoute,
 } as any)
 const AppPlatformIndexRoute = AppPlatformIndexRouteImport.update({
@@ -477,6 +483,7 @@ export interface FileRoutesByFullPath {
   '/signup/': typeof SignupIndexRoute
   '/account/api-tokens': typeof AppAccountApiTokensRoute
   '/account/model-keys': typeof AppAccountModelKeysRoute
+  '/account/password': typeof AppAccountPasswordRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/image-build': typeof AppPlatformImageBuildRoute
@@ -547,6 +554,7 @@ export interface FileRoutesByTo {
   '/signup': typeof SignupIndexRoute
   '/account/api-tokens': typeof AppAccountApiTokensRoute
   '/account/model-keys': typeof AppAccountModelKeysRoute
+  '/account/password': typeof AppAccountPasswordRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/image-build': typeof AppPlatformImageBuildRoute
@@ -613,6 +621,7 @@ export interface FileRoutesById {
   '/signup/': typeof SignupIndexRoute
   '/_app/account/api-tokens': typeof AppAccountApiTokensRoute
   '/_app/account/model-keys': typeof AppAccountModelKeysRoute
+  '/_app/account/password': typeof AppAccountPasswordRoute
   '/_app/platform/agents': typeof AppPlatformAgentsRoute
   '/_app/platform/audit': typeof AppPlatformAuditRoute
   '/_app/platform/image-build': typeof AppPlatformImageBuildRoute
@@ -686,6 +695,7 @@ export interface FileRouteTypes {
     | '/signup/'
     | '/account/api-tokens'
     | '/account/model-keys'
+    | '/account/password'
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/image-build'
@@ -756,6 +766,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/account/api-tokens'
     | '/account/model-keys'
+    | '/account/password'
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/image-build'
@@ -821,6 +832,7 @@ export interface FileRouteTypes {
     | '/signup/'
     | '/_app/account/api-tokens'
     | '/_app/account/model-keys'
+    | '/_app/account/password'
     | '/_app/platform/agents'
     | '/_app/platform/audit'
     | '/_app/platform/image-build'
@@ -990,6 +1002,13 @@ declare module '@tanstack/react-router' {
       path: '/account/model-keys'
       fullPath: '/account/model-keys'
       preLoaderRoute: typeof AppAccountModelKeysRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account/password': {
+      id: '/_app/account/password'
+      path: '/account/password'
+      fullPath: '/account/password'
+      preLoaderRoute: typeof AppAccountPasswordRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/platform/': {
@@ -1611,6 +1630,7 @@ interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppAccountApiTokensRoute: typeof AppAccountApiTokensRoute
   AppAccountModelKeysRoute: typeof AppAccountModelKeysRoute
+  AppAccountPasswordRoute: typeof AppAccountPasswordRoute
   AppTTenantSlugRoute: typeof AppTTenantSlugRouteWithChildren
 }
 
@@ -1619,6 +1639,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppAccountApiTokensRoute: AppAccountApiTokensRoute,
   AppAccountModelKeysRoute: AppAccountModelKeysRoute,
+  AppAccountPasswordRoute: AppAccountPasswordRoute,
   AppTTenantSlugRoute: AppTTenantSlugRouteWithChildren,
 }
 

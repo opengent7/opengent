@@ -24,6 +24,7 @@ import {
   ServerIcon,
   SettingsIcon,
   ShieldCheckIcon,
+  ShieldEllipsisIcon,
   ShieldHalfIcon,
   SlidersHorizontalIcon,
   TimerResetIcon,
@@ -139,17 +140,18 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
             to: "/t/$tenantSlug/config/route-groups",
             icon: RouteIcon,
             action: "model_gateway.manage",
-            extraPaths: [
-              "/t/$tenantSlug/config/model-gateway-policies",
-              "/t/$tenantSlug/config/model-gateway-pii",
-            ],
           },
           {
             key: "modelGatewayPolicies",
             to: "/t/$tenantSlug/config/model-gateway-policies",
             icon: ShieldCheckIcon,
             action: "model_gateway_policy.read",
-            onlyWithoutAction: "model_gateway.manage",
+          },
+          {
+            key: "modelGatewayPii",
+            to: "/t/$tenantSlug/config/model-gateway-pii",
+            icon: ShieldEllipsisIcon,
+            action: "model_gateway.manage",
           },
           {
             key: "modelGatewayHealth",

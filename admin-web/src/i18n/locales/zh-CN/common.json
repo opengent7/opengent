@@ -4,23 +4,12 @@
     "console": "管理控制台"
   },
   "appearance": {
-    "title": "外观",
-    "description": "明暗模式与色彩主题可以独立组合。",
     "mode": "明暗模式",
-    "color": "色彩主题",
     "language": "语言",
     "modes": {
       "light": "浅色",
       "dark": "深色",
       "system": "跟随系统"
-    },
-    "colors": {
-      "zinc": "中性灰",
-      "slate": "石板灰",
-      "blue": "蓝色",
-      "violet": "紫色",
-      "green": "绿色",
-      "orange": "橙色"
     }
   },
   "locales": {

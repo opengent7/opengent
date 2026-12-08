@@ -19,14 +19,18 @@
   "tabs": {
     "overview": "Overview",
     "members": "Members",
-    "machines": "Machines",
+    "compute": "Machines & instances",
+    "quota": "Quotas & budget",
+    "capabilities": "Capabilities & secrets",
+    "environment": "Environment & security"
+  },
+  "sections": {
     "instances": "Instances",
-    "quota": "Quota",
-    "lifecycle": "Lifecycle",
+    "machines": "Available machines",
     "secrets": "Project secrets",
     "egress": "Egress",
-    "capabilities": "Skills / MCP / plugins",
-    "images": "Images"
+    "lifecycle": "Lifecycle",
+    "images": "Custom images"
   },
   "create": {
     "open": "New project",

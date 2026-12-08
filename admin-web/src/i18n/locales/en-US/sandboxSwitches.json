@@ -34,7 +34,9 @@
     "warningMinutesHelp": "Warn the owner once this many minutes before a forced restart (in-app notification and client notice); 0 turns it off, at most 240.",
     "warningMinutesInvalid": "Enter a whole number from 0 to 240.",
     "reapplyOnStartup": "Re-apply egress rules when the control plane starts",
-    "reapplyOnStartupHelp": "About a minute after start, re-apply the current egress rules once to running sandboxes on machines that egress through the platform (E2B cloud only). Turn it off once old sandboxes are handled."
+    "reapplyOnStartupHelp": "About a minute after start, re-apply the current egress rules once to running sandboxes on tunnel-egress sandbox targets whose driver supports in-place updates. Turn it off once old sandboxes are handled.",
+    "advancedOps": "Advanced operations",
+    "advancedOpsDescription": "Only needed during upgrades or when reconciling egress rules on older sandboxes."
   },
   "reapply": {
     "title": "Re-apply egress rules",

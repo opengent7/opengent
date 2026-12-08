@@ -8,65 +8,86 @@ import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { publicBrandingQuery } from "~/features/auth/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
 import { platformKeys, systemSettingsQuery } from "~/features/platform/api";
+import { InstanceLogSettingsCard } from "~/features/platform/components/InstanceLogSettingsCard";
+import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
+import { PlatformProviderPolicyCard } from "~/features/platform/components/PlatformProviderPolicyCard";
+import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
+import { SandboxDriverSettingsCard } from "~/features/platform/components/SandboxDriverSettingsCard";
+import { SandboxInstanceSettingsCard } from "~/features/platform/components/SandboxInstanceSettingsCard";
+import { SecretEnvSettingsCard } from "~/features/platform/components/SecretEnvSettingsCard";
+import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
 import { envDomainIsLocalOnPublicSite, sharesSite } from "~/features/platform/sameSite";
+import { SYSTEM_SETTINGS_TABS, type SystemSettingsTab } from "~/features/platform/search";
 import { BrandingFields, brandingValid } from "~/features/settings/components/BrandingFields";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
 import { TIME_ZONES } from "~/lib/timezones";
-import { RuntimeVerificationSettingsCard } from "~/features/platform/components/RuntimeVerificationSettingsCard";
-import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
-import { SecretEnvSettingsCard } from "~/features/platform/components/SecretEnvSettingsCard";
-import { InstanceLogSettingsCard } from "~/features/platform/components/InstanceLogSettingsCard";
-import { SandboxDriverSettingsCard } from "~/features/platform/components/SandboxDriverSettingsCard";
-import { SandboxInstanceSettingsCard } from "~/features/platform/components/SandboxInstanceSettingsCard";
-import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
-import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
 
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
+type SystemSettingsPageProps = {
+  tab: SystemSettingsTab;
+  onTabChange: (tab: SystemSettingsTab) => void;
+};
 
-export function SystemSettingsPage() {
+export function SystemSettingsPage({ tab, onTabChange }: SystemSettingsPageProps) {
   const { t } = useTranslation(["platform", "nav"]);
-  const query = useQuery(systemSettingsQuery());
+  const query = useQuery({ ...systemSettingsQuery(), enabled: tab === "general" });
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.systemSettings")} />
-      {query.isPending ? (
-        <Skeleton className="h-64" />
-      ) : query.isError ? (
-        <ErrorAlert error={query.error} />
-      ) : (
-        <>
-          <SettingsForm
-            key={JSON.stringify([
-              query.data.branding,
-              query.data.default_locale,
-              query.data.default_timezone,
-            ])}
-            settings={query.data}
-          />
-          <RuntimeVerificationSettingsCard
-            key={`verification:${JSON.stringify(query.data.verification ?? null)}`}
-            settings={query.data}
-          />
+      <PageHeader
+        title={t("nav:items.systemSettings")}
+        description={t("nav:descriptions.systemSettings")}
+      />
+      <Tabs value={tab} onValueChange={(v) => onTabChange(v as SystemSettingsTab)}>
+        <TabsList variant="line">
+          {SYSTEM_SETTINGS_TABS.map((x) => (
+            <TabsTrigger key={x} value={x}>
+              {t(`platform:system.tabs.${x}`)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="general" className="flex flex-col gap-6 pt-4">
+          {query.isPending ? (
+            <Skeleton className="h-64" />
+          ) : query.isError ? (
+            <ErrorAlert error={query.error} />
+          ) : (
+            <SettingsForm
+              key={JSON.stringify([
+                query.data.branding,
+                query.data.default_locale,
+                query.data.default_timezone,
+              ])}
+              settings={query.data}
+            />
+          )}
+        </TabsContent>
+        <TabsContent value="security" className="flex flex-col gap-6 pt-4">
+          <PlatformProviderPolicyCard />
+          <ModelGatewaySettingsCard />
+          <InstanceLogSettingsCard />
+        </TabsContent>
+        <TabsContent value="sandbox" className="flex flex-col gap-6 pt-4">
           <RelaySettingsSection />
           <SandboxDriverSettingsCard />
-          <SecretEnvSettingsCard />
-          <InstanceLogSettingsCard />
           <SandboxInstanceSettingsCard />
-          <ModelGatewaySettingsCard />
+          <SecretEnvSettingsCard />
+        </TabsContent>
+        <TabsContent value="desktop" className="flex flex-col gap-6 pt-4">
           <DesktopReleasesSection />
-        </>
-      )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
@@ -96,6 +117,7 @@ function SettingsForm({ settings }: SettingsFormProps) {
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:system.domains")}</CardTitle>
+          <CardDescription>{t("platform:system.domainsDescription")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -126,6 +148,7 @@ function SettingsForm({ settings }: SettingsFormProps) {
       </Card>
       <SettingsCardForm
         title={t("platform:system.branding")}
+        description={t("platform:system.brandingDescription")}
         canSave={dirty && brandingValid(branding)}
         saving={save.isPending}
         onSave={() => save.mutate()}

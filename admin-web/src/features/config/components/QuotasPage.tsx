@@ -10,7 +10,14 @@ import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -30,7 +37,9 @@ import {
   usageOf,
 } from "~/features/config/quota";
 import { ImageQuotaCard } from "~/features/custom-images/components/ImageQuotaCard";
-import { tenantProjectsQuery } from "~/features/tenants/api";
+import { availablePlansQuery } from "~/features/settings/api";
+import { SelfServicePlansCard } from "~/features/settings/components/SelfServicePlansCard";
+import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { membersPageQuery } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
@@ -40,10 +49,12 @@ type TenantScopedProps = { tenant: string };
 
 export function QuotasPage({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "nav"]);
+  const tenantDetail = useQuery(tenantQuery(tenant));
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.quotas")} />
-      <TenantCard tenant={tenant} />
+      <PageHeader title={t("nav:items.quotas")} description={t("nav:descriptions.quotas")} />
+      <TenantCard tenant={tenant} tenantData={tenantDetail.data} />
+      {tenantDetail.data ? <SelfServicePlansCard tenant={tenantDetail.data} /> : null}
       <ImageQuotaCard tenant={tenant} />
       <ProjectQuotas tenant={tenant} />
       <MemberQuotas tenant={tenant} />
@@ -51,9 +62,20 @@ export function QuotasPage({ tenant }: TenantScopedProps) {
   );
 }
 
-function TenantCard({ tenant }: TenantScopedProps) {
-  const { t } = useTranslation(["config", "common"]);
+function TenantCard({
+  tenant,
+  tenantData,
+}: TenantScopedProps & { tenantData?: components["schemas"]["Tenant"] }) {
+  const { t } = useTranslation(["config", "common", "settings"]);
   const query = useQuery(tenantQuotaQuery(tenant));
+  const plans = useQuery({
+    ...availablePlansQuery(tenantData?.id ?? ""),
+    enabled: Boolean(tenantData?.id),
+  });
+  const planName = tenantData
+    ? (plans.data?.items.find((p) => p.id === tenantData.plan_id)?.name ??
+      (tenantData.plan_id === "pln_default" ? t("settings:plan.defaultName") : tenantData.plan_id))
+    : undefined;
   const [draft, setDraft] = useState<QuotaLimits | null>(null);
   const save = useApiMutation({
     mutationFn: (v: QuotaLimits) => api.quotas.setMemberDefaults({ body: v }),
@@ -70,6 +92,9 @@ function TenantCard({ tenant }: TenantScopedProps) {
       <Card>
         <CardHeader>
           <CardTitle>{t("config:quotas.tenantTitle")}</CardTitle>
+          {planName ? (
+            <CardDescription>{t("settings:plan.description", { plan: planName })}</CardDescription>
+          ) : null}
         </CardHeader>
         <CardContent>
           <dl className="grid grid-cols-[8rem_1fr] items-center gap-x-4 gap-y-3 text-xs">

@@ -91,12 +91,6 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
   };
   const columns: ColumnDef<LlmRequest>[] = [
     {
-      id: "tenant",
-      header: t("requests.columns.tenant"),
-      meta: { label: t("requests.columns.tenant") },
-      cell: () => access.tenant.name,
-    },
-    {
       id: "project",
       header: t("requests.columns.project"),
       meta: { label: t("requests.columns.project") },
@@ -287,7 +281,6 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
         getRowId={(row) => row.request_id}
         pagination={pagination}
         toolbar={toolbar}
-        defaultHidden={["tenant"]}
         empty={{
           icon: ListIcon,
           title: t("requests.empty.title"),

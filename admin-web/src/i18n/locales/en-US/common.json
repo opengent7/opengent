@@ -4,23 +4,12 @@
     "console": "Admin console"
   },
   "appearance": {
-    "title": "Appearance",
-    "description": "Light / dark mode and color theme can be combined freely.",
     "mode": "Mode",
-    "color": "Color theme",
     "language": "Language",
     "modes": {
       "light": "Light",
       "dark": "Dark",
       "system": "System"
-    },
-    "colors": {
-      "zinc": "Zinc",
-      "slate": "Slate",
-      "blue": "Blue",
-      "violet": "Violet",
-      "green": "Green",
-      "orange": "Orange"
     }
   },
   "locales": {

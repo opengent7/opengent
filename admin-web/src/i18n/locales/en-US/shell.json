@@ -52,7 +52,6 @@
   },
   "userMenu": {
     "open": "User menu",
-    "appearance": "Appearance",
     "timeZone": "Time zone",
     "changePassword": "Change password",
     "apiTokens": "API Token",

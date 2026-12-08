@@ -10,7 +10,6 @@ const VALID_PRIVATE_KEY = {
   private_key: "-----BEGIN OPENSSH PRIVATE KEY-----\ntest\n-----END OPENSSH PRIVATE KEY-----",
   password: "",
   host_key_fingerprint: "SHA256:abc123",
-  keep_credential: false,
 };
 
 describe("sshInstallSchema", () => {

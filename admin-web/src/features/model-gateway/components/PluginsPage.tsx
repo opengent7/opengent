@@ -53,7 +53,11 @@ export function PluginsPage({ tenant }: PluginsPageProps) {
 export function PluginList({
   tenant,
   onAddConnector,
-}: PluginsPageProps & { onAddConnector?: (pluginKey: ExternalPluginKey) => void }) {
+  compact = false,
+}: PluginsPageProps & {
+  onAddConnector?: (pluginKey: ExternalPluginKey) => void;
+  compact?: boolean;
+}) {
   const { t } = useTranslation("modelGateway");
   const query = useQuery(gatewayPluginsQuery(tenant));
   if (query.isPending) {
@@ -87,7 +91,13 @@ export function PluginList({
   return (
     <div className="flex flex-col gap-4">
       {sorted.map((p) => (
-        <PluginCard key={p.id} tenant={tenant} plugin={p} onAddConnector={onAddConnector} />
+        <PluginCard
+          key={p.id}
+          tenant={tenant}
+          plugin={p}
+          onAddConnector={onAddConnector}
+          compact={compact}
+        />
       ))}
     </div>
   );
@@ -97,9 +107,10 @@ type PluginCardProps = {
   tenant: string;
   plugin: TenantPlugin;
   onAddConnector?: (pluginKey: ExternalPluginKey) => void;
+  compact?: boolean;
 };
 
-function PluginCard({ tenant, plugin, onAddConnector }: PluginCardProps) {
+function PluginCard({ tenant, plugin, onAddConnector, compact }: PluginCardProps) {
   const { t } = useTranslation("modelGateway");
   const canManage = useCan("model_gateway.manage");
   const [confirm, setConfirm] = useState<"enable" | "disable" | null>(null);
@@ -185,6 +196,7 @@ function PluginCard({ tenant, plugin, onAddConnector }: PluginCardProps) {
           manifest={plugin.manifest}
           compatibility={plugin.compatibility}
           capabilities={plugin.capabilities}
+          compact={compact}
         />
       </CardContent>
       <ConfirmDialog

@@ -26,8 +26,10 @@ import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
+  ADVANCED_ROUTE_STRATEGIES,
   AFFINITY_MODES,
   allGatewayProvidersQuery,
+  CORE_ROUTE_STRATEGIES,
   FIRST_TOKEN_PRESETS,
   MAX_FIRST_TOKEN_SEC,
   MAX_PATIENCE_SEC,
@@ -37,7 +39,6 @@ import {
   nextDraftMemberId,
   PATIENCE_PRESETS,
   REASONING_EFFORTS,
-  ROUTE_STRATEGIES,
   type RouteAffinityMode,
   type RouteContentRouting,
   type RouteGroup,
@@ -109,6 +110,12 @@ export function RouteGroupEditorSheet({
   const [piiMaskingOverride, setPiiMaskingOverride] = useState<"inherit" | "force_on" | "bypass">(
     initial?.pii_masking_override ?? "inherit",
   );
+  const [showMoreStrategies, setShowMoreStrategies] = useState(() =>
+    ADVANCED_ROUTE_STRATEGIES.includes(initial?.strategy ?? "order"),
+  );
+  const visibleStrategies = showMoreStrategies
+    ? [...CORE_ROUTE_STRATEGIES, ...ADVANCED_ROUTE_STRATEGIES]
+    : CORE_ROUTE_STRATEGIES;
   const [showAdvanced, setShowAdvanced] = useState(
     Boolean(
       (initial?.affinity_mode && initial.affinity_mode !== "session") ||
@@ -419,12 +426,30 @@ export function RouteGroupEditorSheet({
                 spacing={1}
                 className="w-full flex-wrap"
               >
-                {ROUTE_STRATEGIES.map((s) => (
+                {visibleStrategies.map((s) => (
                   <ToggleGroupItem key={s} value={s}>
                     {t(`modelGateway:strategies.${s}`)}
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
+              <div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2 h-7 text-xs text-muted-foreground"
+                  onClick={() => setShowMoreStrategies((v) => !v)}
+                >
+                  {showMoreStrategies ? (
+                    <ChevronDownIcon data-icon="inline-start" />
+                  ) : (
+                    <ChevronRightIcon data-icon="inline-start" />
+                  )}
+                  {showMoreStrategies
+                    ? t("modelGateway:routeEditor.hideMoreStrategies")
+                    : t("modelGateway:routeEditor.showMoreStrategies")}
+                </Button>
+              </div>
               <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                 {t(`modelGateway:strategyHints.${strategy}`)}
               </p>

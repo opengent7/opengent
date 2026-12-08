@@ -10,6 +10,9 @@ export const Route = createFileRoute("/change-password")({
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
     const me = await context.queryClient.ensureQueryData(meQuery());
+    if (!me.user.must_change_password) {
+      throw redirect({ to: "/account/password", replace: true });
+    }
     return { me };
   },
   component: ChangePasswordRoute,

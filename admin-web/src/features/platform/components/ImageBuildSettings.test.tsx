@@ -112,6 +112,8 @@ it("saves the tenant switch limits, access, audit and node image GC", async () =
   await user.type(grace, "72");
   await user.click(screen.getByRole("button", { name: "只读" }));
   await user.click(screen.getByRole("switch", { name: "逐次审计仓库令牌的签发" }));
+  expect(screen.queryByRole("switch", { name: "开启构建服务时补发 K8s 凭据告警" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "高级运维与节点镜像回收" }));
   await user.click(screen.getByRole("switch", { name: "开启构建服务时补发 K8s 凭据告警" }));
   const cache = screen.getByLabelText("Docker：未使用镜像合计上限（GiB）");
   await user.clear(cache);
@@ -154,6 +156,8 @@ it("fills defaults for switches missing from older settings", async () => {
     .spyOn(api.platform, "updateImageBuildSettings")
     .mockImplementation(async ({ body }) => body);
   setup();
+  expect(await screen.findByRole("button", { name: "高级运维与节点镜像回收" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "高级运维与节点镜像回收" }));
   expect(await screen.findByLabelText("Docker：最近使用后至少保留（分钟）")).toHaveValue(60);
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.click(screen.getByRole("switch", { name: "逐次审计仓库令牌的签发" }));

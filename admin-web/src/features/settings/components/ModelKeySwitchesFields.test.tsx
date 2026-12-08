@@ -5,12 +5,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { Sheet, SheetContent } from "~/components/ui/sheet";
+import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import {
   memberLimitValid,
   modelKeySwitchesDirty,
   modelKeySwitchesFrom,
 } from "~/features/settings/components/ModelKeySwitchesFields";
-import { SecurityCard } from "~/features/settings/components/SecurityCard";
 
 const TENANT = {
   id: "tnt_acme",
@@ -23,11 +24,32 @@ const TENANT = {
   quota_overrides: {},
   quotas: {},
   branding: {},
-  security_policy: { min_sandbox_level: "standard", allow_member_capabilities: true },
+  security_policy: {
+    min_sandbox_level: "standard",
+    allow_member_capabilities: true,
+    allow_model_virtual_keys: true,
+  },
   created_at: "2026-10-24T08:00:00Z",
 } as components["schemas"]["Tenant"];
 
 afterEach(() => vi.restoreAllMocks());
+
+function renderDrawer(tenant = TENANT) {
+  const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(tenant);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <Sheet open>
+        <SheetContent>
+          <GatewaySettingsForm tenant="acme" policy={tenant.security_policy} onClose={() => {}} />
+        </SheetContent>
+      </Sheet>
+    </QueryClientProvider>,
+  );
+  return save;
+}
 
 it("reads defaults, compares and validates", () => {
   expect(
@@ -76,15 +98,7 @@ it("reads defaults, compares and validates", () => {
 
 it("saves who may issue and the per-member limit with the security policy", async () => {
   const user = userEvent.setup();
-  const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(TENANT);
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <SecurityCard tenant={TENANT} />
-    </QueryClientProvider>,
-  );
+  const save = renderDrawer();
   expect(screen.getByRole("combobox", { name: "谁能签发" })).toHaveTextContent(
     "项目的任何成员（默认）",
   );
@@ -110,22 +124,9 @@ it("saves who may issue and the per-member limit with the security policy", asyn
   );
 });
 
-function renderCard(tenant = TENANT) {
-  const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(tenant);
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <SecurityCard tenant={tenant} />
-    </QueryClientProvider>,
-  );
-  return save;
-}
-
 it("lets project admins loosen their project only when switched on (item 157)", async () => {
   const user = userEvent.setup();
-  const save = renderCard();
+  const save = renderDrawer();
   const loosen = screen.getByRole("switch", { name: "允许项目管理员放宽本项目" });
   expect(loosen).not.toBeChecked();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
@@ -141,7 +142,7 @@ it("lets project admins loosen their project only when switched on (item 157)", 
 
 it("reads and saves the continuation model-name rule (item 191)", async () => {
   const user = userEvent.setup();
-  const save = renderCard();
+  const save = renderDrawer();
   const select = screen.getByRole("combobox", { name: "会话续接的模型名不一致时" });
   expect(select).toHaveTextContent("拒绝（默认）");
   await user.click(select);
@@ -152,14 +153,13 @@ it("reads and saves the continuation model-name rule (item 191)", async () => {
       path: { tenant: "acme" },
       body: expect.objectContaining({
         continuation_model_mismatch: "ignore",
-        model_virtual_key_project_admins_loosen: false,
       }),
     }),
   );
 });
 
 it("shows the saved continuation rule and loosen switch", () => {
-  renderCard({
+  renderDrawer({
     ...TENANT,
     security_policy: {
       ...TENANT.security_policy,

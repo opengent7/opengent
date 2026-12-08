@@ -9,10 +9,8 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Checkbox } from "~/components/ui/checkbox";
 import {
   Field,
-  FieldContent,
   FieldDescription,
   FieldError,
   FieldGroup,
@@ -61,7 +59,6 @@ export function SSHInstallForm({
       private_key: "",
       password: "",
       host_key_fingerprint: "",
-      keep_credential: false,
     },
   });
   const authMethod = useWatch({ control: form.control, name: "auth_method" });
@@ -254,30 +251,6 @@ export function SSHInstallForm({
                   {t(errors.host_key_fingerprint.message as never)}
                 </FieldError>
               ) : null}
-            </Field>
-            <Field orientation="horizontal">
-              <Controller
-                control={form.control}
-                name="keep_credential"
-                render={({ field }) => (
-                  <Checkbox
-                    id={`${id}-keep`}
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                    onBlur={field.onBlur}
-                    disabled={busy}
-                    aria-describedby={`${id}-keep-help`}
-                  />
-                )}
-              />
-              <FieldContent>
-                <FieldLabel htmlFor={`${id}-keep`}>
-                  {t("machines:sshInstall.keepCredential")}
-                </FieldLabel>
-                <FieldDescription id={`${id}-keep-help`}>
-                  {t("machines:sshInstall.keepCredentialHelp")}
-                </FieldDescription>
-              </FieldContent>
             </Field>
             <Button type="submit" className="self-start" disabled={busy}>
               {busy ? <Spinner data-icon="inline-start" /> : null}

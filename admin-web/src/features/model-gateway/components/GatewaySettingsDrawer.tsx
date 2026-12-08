@@ -130,7 +130,7 @@ export function GatewaySettingsDrawer({
   );
 }
 
-function GatewaySettingsForm({
+export function GatewaySettingsForm({
   tenant,
   policy,
   focusSection,
@@ -364,32 +364,36 @@ function GatewaySettingsForm({
                 <HelpTip content={t("settings:security.modelVirtualKeysHelp")} />
               </div>
             </Field>
-            <Field data-invalid={!maxTTLValid || undefined}>
-              <FieldLabel htmlFor="gw-set-max-ttl">
-                {t("settings:security.modelVirtualKeyMaxTTL")}
-              </FieldLabel>
-              <Input
-                id="gw-set-max-ttl"
-                inputMode="numeric"
-                className="w-32 tabular-nums"
-                value={maxTTL}
-                aria-invalid={!maxTTLValid || undefined}
-                onChange={(e) => setMaxTTL(e.target.value.trim())}
-              />
-              {!maxTTLValid ? (
-                <FieldError>{t("settings:security.modelVirtualKeyMaxTTLInvalid")}</FieldError>
-              ) : null}
-            </Field>
-            <ModelKeySwitchesFields value={keySwitches} onChange={setKeySwitches} />
+            {p.allow_model_virtual_keys ? (
+              <>
+                <Field data-invalid={!maxTTLValid || undefined}>
+                  <FieldLabel htmlFor="gw-set-max-ttl">
+                    {t("settings:security.modelVirtualKeyMaxTTL")}
+                  </FieldLabel>
+                  <Input
+                    id="gw-set-max-ttl"
+                    inputMode="numeric"
+                    className="w-32 tabular-nums"
+                    value={maxTTL}
+                    aria-invalid={!maxTTLValid || undefined}
+                    onChange={(e) => setMaxTTL(e.target.value.trim())}
+                  />
+                  {!maxTTLValid ? (
+                    <FieldError>{t("settings:security.modelVirtualKeyMaxTTLInvalid")}</FieldError>
+                  ) : null}
+                </Field>
+                <ModelKeySwitchesFields value={keySwitches} onChange={setKeySwitches} />
+              </>
+            ) : null}
           </FieldGroup>
         </section>
 
-        <section className={highlight("compat")}>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-muted-foreground">
-              {t("modelGateway:gatewaySettings.legacyHint")}
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
+        {!(p.instance_model_gateway ?? true) ? (
+          <section className={highlight("compat")}>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-muted-foreground">
+                {t("modelGateway:gatewaySettings.legacyHint")}
+              </span>
               <Button
                 variant="outline"
                 size="sm"
@@ -405,25 +409,9 @@ function GatewaySettingsForm({
                 {t("modelGateway:gatewaySettings.openLegacy")}
                 <ArrowRightIcon data-icon="inline-end" />
               </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                nativeButton={false}
-                render={
-                  <Link
-                    to="/t/$tenantSlug/settings"
-                    params={{ tenantSlug: tenant }}
-                    search={{ tab: "security" }}
-                    onClick={onClose}
-                  />
-                }
-              >
-                {t("modelGateway:gatewaySettings.openSecurity")}
-                <ArrowRightIcon data-icon="inline-end" />
-              </Button>
             </div>
-          </div>
-        </section>
+          </section>
+        ) : null}
       </div>
 
       <SheetFooter className="flex-row justify-end gap-2 border-t">
@@ -432,7 +420,12 @@ function GatewaySettingsForm({
         </Button>
         <Button
           type="button"
-          disabled={!dirty || !maxTTLValid || !memberLimitValid(keySwitches) || save.isPending}
+          disabled={
+            !dirty ||
+            (Boolean(p.allow_model_virtual_keys) &&
+              (!maxTTLValid || !memberLimitValid(keySwitches))) ||
+            save.isPending
+          }
           onClick={async () => {
             setError(null);
             try {

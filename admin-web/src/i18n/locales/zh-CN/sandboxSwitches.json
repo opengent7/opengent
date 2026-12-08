@@ -34,7 +34,9 @@
     "warningMinutesHelp": "在强制重启前这么多分钟提醒所有者一次（站内通知与客户端提示）；0 表示不提醒，最大 240。",
     "warningMinutesInvalid": "请输入 0–240 之间的整数。",
     "reapplyOnStartup": "控制面启动时重新下发出站规则",
-    "reapplyOnStartupHelp": "启动约 1 分钟后，对经平台出站的沙箱机器上运行中的沙箱重新下发一次当前出站规则（只支持 E2B 云）。处理完旧沙箱后可以关闭。"
+    "reapplyOnStartupHelp": "启动约 1 分钟后，对经平台出站的沙箱目标上运行中的沙箱重新下发一次当前出站规则（仅支持原地更新规则的驱动有效）。处理完旧沙箱后建议关闭。",
+    "advancedOps": "高级运维选项",
+    "advancedOpsDescription": "仅在升级迁移或排查历史沙箱出站规则时按需开启。"
   },
   "reapply": {
     "title": "重新下发出站规则",

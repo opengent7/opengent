@@ -230,6 +230,8 @@
     "namePlaceholder": "Primary Coding Route",
     "saveAndPublish": "Save & publish",
     "saveDraftOnly": "Save draft only",
+    "showMoreStrategies": "More strategies (cost, latency, drain…)",
+    "hideMoreStrategies": "Hide extra strategies",
     "publishedSuccess": "Saved and published",
     "routingMode": "Routing mode",
     "membersTitle": "Members",
@@ -711,6 +713,7 @@
     "title": "Model gateway plugins",
     "description": "Model gateway plugins registered on the platform: the first-party OpenGent provider and four external service connectors (CLIProxyAPI, LiteLLM Proxy, New API, Sub2API). Enable a plugin before creating its connections; once disabled, new requests no longer go through it, while its connections and history are kept.",
     "platformDescription": "Model gateway plugins registered on the platform, with their build-time digests and compatibility. Once denied, no tenant can enable a plugin and new requests no longer go through it; tenants' settings and connections are kept.",
+    "technicalDetails": "Build digest & contract details",
     "kinds": {
       "native": "First-party",
       "external_connector": "External service"

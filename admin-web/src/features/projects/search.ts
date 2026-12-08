@@ -3,13 +3,24 @@
 export const PROJECT_TABS = [
   "overview",
   "members",
-  "machines",
-  "instances",
+  "compute",
   "quota",
-  "lifecycle",
-  "secrets",
-  "egress",
   "capabilities",
-  "images",
+  "environment",
 ] as const;
 export type ProjectTab = (typeof PROJECT_TABS)[number];
+
+const LEGACY_TAB_MAP: Record<string, ProjectTab> = {
+  machines: "compute",
+  instances: "compute",
+  secrets: "capabilities",
+  egress: "environment",
+  lifecycle: "environment",
+  images: "environment",
+};
+
+export function normalizeProjectTab(raw: unknown): ProjectTab {
+  if (typeof raw !== "string") return "overview";
+  if ((PROJECT_TABS as readonly string[]).includes(raw)) return raw as ProjectTab;
+  return LEGACY_TAB_MAP[raw] ?? "overview";
+}

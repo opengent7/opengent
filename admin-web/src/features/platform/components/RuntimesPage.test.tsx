@@ -41,6 +41,13 @@ function setup(items: Runtime[] = [RUNTIME]) {
     auto_verify_on_register: true,
     auto_promote: "manual",
   });
+  vi.spyOn(api.platform, "getSystemSettings").mockResolvedValue({
+    public_url: "https://opengent.example.com",
+    env_domain: "env.opengent.example.com",
+    branding: {},
+    default_locale: "zh-CN",
+    default_timezone: "Asia/Shanghai",
+  } as components["schemas"]["SystemSettings"]);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });

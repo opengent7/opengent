@@ -23,12 +23,13 @@ const PROJECT = {
 
 afterEach(() => vi.restoreAllMocks());
 
-function setup(project: Project, canEdit: boolean) {
+function setup(project: Project, canEdit: boolean, allowVirtualKeys = true) {
   vi.spyOn(access, "useCan").mockReturnValue(canEdit);
   vi.spyOn(api.tenants, "get").mockResolvedValue({
     security_policy: {
       min_sandbox_level: "standard",
       allow_member_capabilities: true,
+      allow_model_virtual_keys: allowVirtualKeys,
       model_virtual_key_issuers: "project_admins",
     },
   } as components["schemas"]["Tenant"]);
@@ -67,4 +68,9 @@ it("is read-only for members who can't manage the project", () => {
   setup({ ...PROJECT, model_key_issuers: "project_admins" }, false);
   expect(screen.getByRole("combobox", { name: "谁能签发" })).toHaveAttribute("data-disabled");
   expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+});
+
+it("hides when virtual keys are disabled at tenant level and project inherits", async () => {
+  setup(PROJECT, true, false);
+  await waitFor(() => expect(screen.queryByTestId("project-model-keys")).toBeNull());
 });

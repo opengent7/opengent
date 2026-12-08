@@ -187,20 +187,26 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
           editable={sb.platform_entry_editable}
           onOtherEntry={sb.instances_on_other_entry}
         />
-        <PlatformEntryMigrationEditor
-          key={`migration:${sb.platform_entry_migration}`}
-          tenant={tenant}
-          targetId={target.id}
-          current={sb.platform_entry_migration}
-        />
-        <EgressModeEditor
-          key={sb.egress_mode}
-          tenant={tenant}
-          targetId={target.id}
-          current={sb.egress_mode}
-          modes={sb.egress_modes}
-          pending={sb.egress_pending}
-        />
+        {sb.relay_available && (sb.platform_entry_editable || sb.instances_on_other_entry > 0) ? (
+          <PlatformEntryMigrationEditor
+            key={`migration:${sb.platform_entry_migration}`}
+            tenant={tenant}
+            targetId={target.id}
+            current={sb.platform_entry_migration}
+          />
+        ) : null}
+        {sb.egress_modes.includes("platform") ||
+        sb.egress_mode === "platform" ||
+        sb.egress_pending > 0 ? (
+          <EgressModeEditor
+            key={sb.egress_mode}
+            tenant={tenant}
+            targetId={target.id}
+            current={sb.egress_mode}
+            modes={sb.egress_modes}
+            pending={sb.egress_pending}
+          />
+        ) : null}
         {sb.templates?.length ? <SandboxTemplates templates={sb.templates} /> : null}
         {missing || replacing ? (
           <SandboxCredentialForm

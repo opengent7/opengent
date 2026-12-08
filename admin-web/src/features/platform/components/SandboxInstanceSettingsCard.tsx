@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { HelpTip } from "~/components/HelpTip";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
@@ -35,7 +36,12 @@ export function SandboxInstanceSettingsCard() {
   const { t } = useTranslation("sandboxSwitches");
   const query = useQuery(sandboxInstanceSettingsQuery());
   return (
-    <QuerySettingsCard title={t("settings.title")} query={query} skeletonClassName="h-24">
+    <QuerySettingsCard
+      title={t("settings.title")}
+      description={t("settings.description")}
+      query={query}
+      skeletonClassName="h-24"
+    >
       {(settings) => <SandboxInstanceForm key={JSON.stringify(settings)} settings={settings} />}
     </QuerySettingsCard>
   );
@@ -94,15 +100,22 @@ function SandboxInstanceForm({ settings }: SandboxInstanceFormProps) {
             <FieldError>{t("sandboxSwitches:settings.warningMinutesInvalid")}</FieldError>
           ) : null}
         </Field>
-        <Field orientation="horizontal">
-          <Switch id="sandbox-reapply-startup" checked={reapply} onCheckedChange={setReapply} />
-          <div className="flex items-center gap-1.5">
-            <FieldLabel htmlFor="sandbox-reapply-startup">
-              {t("sandboxSwitches:settings.reapplyOnStartup")}
-            </FieldLabel>
-            <HelpTip content={t("sandboxSwitches:settings.reapplyOnStartupHelp")} />
-          </div>
-        </Field>
+        <AdvancedSection
+          title={t("sandboxSwitches:settings.advancedOps")}
+          description={t("sandboxSwitches:settings.advancedOpsDescription")}
+          defaultOpen={settings.egress_reapply_on_startup}
+          testId="sandbox-instance-advanced"
+        >
+          <Field orientation="horizontal">
+            <Switch id="sandbox-reapply-startup" checked={reapply} onCheckedChange={setReapply} />
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor="sandbox-reapply-startup">
+                {t("sandboxSwitches:settings.reapplyOnStartup")}
+              </FieldLabel>
+              <HelpTip content={t("sandboxSwitches:settings.reapplyOnStartupHelp")} />
+            </div>
+          </Field>
+        </AdvancedSection>
       </FieldGroup>
     </SettingsCardForm>
   );

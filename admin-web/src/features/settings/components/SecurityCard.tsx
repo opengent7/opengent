@@ -3,18 +3,18 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
-import { isApiError } from "~/api/errors";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
-import { Input } from "~/components/ui/input";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import {
   galleryURLValid,
   RuntimeSwitchesFields,
@@ -25,21 +25,6 @@ import {
   SANDBOX_UPGRADE_APPLY_DEFAULT,
   SandboxUpgradeApplyField,
 } from "~/features/settings/components/SandboxUpgradeApplyField";
-import {
-  CONTINUATION_MISMATCH_DEFAULT,
-  ContinuationMismatchField,
-} from "~/features/settings/components/ContinuationMismatchField";
-import {
-  MODEL_RESTART_CHANGES_DEFAULT,
-  ModelRestartChangesField,
-} from "~/features/settings/components/ModelRestartChangesField";
-import {
-  memberLimitValid,
-  modelKeySwitchesBody,
-  modelKeySwitchesDirty,
-  modelKeySwitchesFrom,
-  ModelKeySwitchesFields,
-} from "~/features/settings/components/ModelKeySwitchesFields";
 import {
   visibilitySwitchesDirty,
   visibilitySwitchesFrom,
@@ -55,68 +40,44 @@ const LEVELS = ["standard", "gvisor", "kata"] as const;
 
 export function SecurityCard({ tenant }: SecurityCardProps) {
   const { t } = useTranslation(["settings", "common"]);
-  const { t: tSwitch } = useTranslation("gatewaySwitches");
   const [p, setP] = useState<Policy>({
     ...tenant.security_policy,
     allow_direct_model_keys: tenant.security_policy.allow_direct_model_keys ?? true,
     break_glass_approval: tenant.security_policy.break_glass_approval ?? "notify",
     allow_mcp_endpoint: tenant.security_policy.allow_mcp_endpoint ?? false,
-    instance_model_gateway: tenant.security_policy.instance_model_gateway ?? true,
-    allow_model_virtual_keys: tenant.security_policy.allow_model_virtual_keys ?? false,
-    model_virtual_key_max_ttl_days: tenant.security_policy.model_virtual_key_max_ttl_days ?? 90,
     ...withSwitchDefaults(tenant.security_policy),
     sandbox_upgrade_apply:
       tenant.security_policy.sandbox_upgrade_apply ?? SANDBOX_UPGRADE_APPLY_DEFAULT,
-    continuation_model_mismatch:
-      tenant.security_policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT,
-    model_gateway_restart_changes:
-      tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT,
-    record_backend_cost: tenant.security_policy.record_backend_cost ?? false,
-    model_gateway_loop_guard: tenant.security_policy.model_gateway_loop_guard ?? false,
-    model_gateway_stream_continuation:
-      tenant.security_policy.model_gateway_stream_continuation ?? false,
-    model_gateway_pii_masking: tenant.security_policy.model_gateway_pii_masking ?? false,
-    model_gateway_content_routing: tenant.security_policy.model_gateway_content_routing ?? false,
   });
-  const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
-  const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
-  const [keySwitches, setKeySwitches] = useState(modelKeySwitchesFrom(tenant.security_policy));
   const [visibility, setVisibility] = useState(visibilitySwitchesFrom(tenant.security_policy));
   const [error, setError] = useState<unknown>(null);
   const dirty =
-    modelKeySwitchesDirty(keySwitches, tenant.security_policy) ||
     visibilitySwitchesDirty(visibility, tenant.security_policy) ||
     p.min_sandbox_level !== tenant.security_policy.min_sandbox_level ||
     p.allow_member_capabilities !== tenant.security_policy.allow_member_capabilities ||
     p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true) ||
     p.break_glass_approval !== (tenant.security_policy.break_glass_approval ?? "notify") ||
     p.allow_mcp_endpoint !== (tenant.security_policy.allow_mcp_endpoint ?? false) ||
-    p.instance_model_gateway !== (tenant.security_policy.instance_model_gateway ?? true) ||
-    p.allow_model_virtual_keys !== (tenant.security_policy.allow_model_virtual_keys ?? false) ||
-    Number(maxTTL) !== (tenant.security_policy.model_virtual_key_max_ttl_days ?? 90) ||
     switchesDirty(p, tenant.security_policy) ||
     p.sandbox_upgrade_apply !==
-      (tenant.security_policy.sandbox_upgrade_apply ?? SANDBOX_UPGRADE_APPLY_DEFAULT) ||
-    p.continuation_model_mismatch !==
-      (tenant.security_policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT) ||
-    p.model_gateway_restart_changes !==
-      (tenant.security_policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT) ||
-    p.record_backend_cost !== (tenant.security_policy.record_backend_cost ?? false) ||
-    p.model_gateway_loop_guard !== (tenant.security_policy.model_gateway_loop_guard ?? false) ||
-    p.model_gateway_stream_continuation !==
-      (tenant.security_policy.model_gateway_stream_continuation ?? false) ||
-    p.model_gateway_pii_masking !== (tenant.security_policy.model_gateway_pii_masking ?? false) ||
-    p.model_gateway_content_routing !==
-      (tenant.security_policy.model_gateway_content_routing ?? false);
+      (tenant.security_policy.sandbox_upgrade_apply ?? SANDBOX_UPGRADE_APPLY_DEFAULT);
   const switchesValid = galleryURLValid(p);
   const save = useApiMutation({
     mutationFn: () =>
       api.tenants.setSecurityPolicy({
         path: { tenant: tenant.slug },
         body: {
-          ...p,
-          model_virtual_key_max_ttl_days: Number(maxTTL),
-          ...modelKeySwitchesBody(keySwitches),
+          ...tenant.security_policy,
+          min_sandbox_level: p.min_sandbox_level,
+          allow_member_capabilities: p.allow_member_capabilities,
+          allow_direct_model_keys: p.allow_direct_model_keys,
+          break_glass_approval: p.break_glass_approval,
+          allow_mcp_endpoint: p.allow_mcp_endpoint,
+          ide_terminal_env: p.ide_terminal_env,
+          ide_extension_marketplace: p.ide_extension_marketplace,
+          ide_extension_gallery_url: p.ide_extension_gallery_url,
+          rebuild_snapshot_fallback: p.rebuild_snapshot_fallback,
+          sandbox_upgrade_apply: p.sandbox_upgrade_apply,
           ...visibility,
         },
       }),
@@ -232,123 +193,20 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               <HelpTip content={t("settings:security.mcpEndpointHelp")} />
             </div>
           </Field>
-          <Field orientation="horizontal">
-            <Switch
-              id="instance-model-gateway"
-              checked={p.instance_model_gateway ?? true}
-              onCheckedChange={(c) => setP({ ...p, instance_model_gateway: c })}
-            />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="instance-model-gateway">
-                {t("settings:security.instanceModelGateway")}
-              </FieldLabel>
-              <HelpTip content={t("settings:security.instanceModelGatewayHelp")} />
+          <div
+            data-testid="security-model-gateway-entry"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3.5"
+          >
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-sm font-medium">
+                {t("settings:security.modelGatewaySummaryTitle")}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {t("settings:security.modelGatewaySummaryDescription")}
+              </span>
             </div>
-          </Field>
-          <Field orientation="horizontal">
-            <Switch
-              id="allow-model-virtual-keys"
-              checked={p.allow_model_virtual_keys ?? false}
-              onCheckedChange={(c) => setP({ ...p, allow_model_virtual_keys: c })}
-            />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="allow-model-virtual-keys">
-                {t("settings:security.modelVirtualKeys")}
-              </FieldLabel>
-              <HelpTip content={t("settings:security.modelVirtualKeysHelp")} />
-            </div>
-          </Field>
-          <Field data-invalid={!maxTTLValid || undefined}>
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="model-virtual-key-max-ttl">
-                {t("settings:security.modelVirtualKeyMaxTTL")}
-              </FieldLabel>
-              <HelpTip content={t("settings:security.modelVirtualKeyMaxTTLHelp")} />
-            </div>
-            <Input
-              id="model-virtual-key-max-ttl"
-              inputMode="numeric"
-              className="w-32 tabular-nums"
-              value={maxTTL}
-              aria-invalid={!maxTTLValid || undefined}
-              onChange={(e) => setMaxTTL(e.target.value.trim())}
-            />
-            {!maxTTLValid ? (
-              <FieldError>{t("settings:security.modelVirtualKeyMaxTTLInvalid")}</FieldError>
-            ) : null}
-          </Field>
-          <ModelKeySwitchesFields value={keySwitches} onChange={setKeySwitches} />
-          <ContinuationMismatchField
-            value={p.continuation_model_mismatch}
-            onChange={(next) => setP({ ...p, continuation_model_mismatch: next })}
-          />
-          <ModelRestartChangesField
-            value={p.model_gateway_restart_changes}
-            onChange={(next) => setP({ ...p, model_gateway_restart_changes: next })}
-          />
-          <Field orientation="horizontal">
-            <Switch
-              id="record-backend-cost"
-              checked={p.record_backend_cost ?? false}
-              onCheckedChange={(c) => setP({ ...p, record_backend_cost: c })}
-            />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="record-backend-cost">{tSwitch("backendCost.label")}</FieldLabel>
-              <HelpTip content={tSwitch("backendCost.help")} />
-            </div>
-          </Field>
-          <Field orientation="horizontal">
-            <Switch
-              id="model-gateway-loop-guard"
-              checked={p.model_gateway_loop_guard ?? false}
-              onCheckedChange={(c) => setP({ ...p, model_gateway_loop_guard: c })}
-            />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="model-gateway-loop-guard">
-                {tSwitch("loopGuard.label")}
-              </FieldLabel>
-              <HelpTip content={tSwitch("loopGuard.help")} />
-            </div>
-          </Field>
-          <Field orientation="horizontal">
-            <Switch
-              id="model-gateway-stream-continuation"
-              checked={p.model_gateway_stream_continuation ?? false}
-              onCheckedChange={(c) => setP({ ...p, model_gateway_stream_continuation: c })}
-            />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="model-gateway-stream-continuation">
-                {tSwitch("streamContinuation.label")}
-              </FieldLabel>
-              <HelpTip content={tSwitch("streamContinuation.help")} />
-            </div>
-          </Field>
-          <Field orientation="horizontal">
-            <Switch
-              id="model-gateway-pii-masking"
-              checked={p.model_gateway_pii_masking ?? false}
-              onCheckedChange={(c) => setP({ ...p, model_gateway_pii_masking: c })}
-            />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="model-gateway-pii-masking">
-                {tSwitch("piiMasking.label")}
-              </FieldLabel>
-              <HelpTip content={tSwitch("piiMasking.help")} />
-            </div>
-          </Field>
-          <Field orientation="horizontal">
-            <Switch
-              id="model-gateway-content-routing"
-              checked={p.model_gateway_content_routing ?? false}
-              onCheckedChange={(c) => setP({ ...p, model_gateway_content_routing: c })}
-            />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="model-gateway-content-routing">
-                {tSwitch("contentRouting.label")}
-              </FieldLabel>
-              <HelpTip content={tSwitch("contentRouting.help")} />
-            </div>
-          </Field>
+            <GatewaySettingsButton tenant={tenant.slug} />
+          </div>
           <RuntimeSwitchesFields value={p} onChange={(next) => setP({ ...p, ...next })} />
           <SandboxUpgradeApplyField
             value={p.sandbox_upgrade_apply}
@@ -359,13 +217,7 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
       </CardContent>
       <CardFooter className="justify-end">
         <Button
-          disabled={
-            !dirty ||
-            !maxTTLValid ||
-            !switchesValid ||
-            !memberLimitValid(keySwitches) ||
-            save.isPending
-          }
+          disabled={!dirty || !switchesValid || save.isPending}
           onClick={() => {
             setError(null);
             save.mutate(undefined, { onError: setError });

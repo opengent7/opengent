@@ -29,7 +29,11 @@ export function InstanceLogSettingsCard() {
   const { t } = useTranslation("visibilitySwitches");
   const query = useQuery(instanceLogSettingsQuery());
   return (
-    <QuerySettingsCard title={t("instanceLogs.title")} query={query}>
+    <QuerySettingsCard
+      title={t("instanceLogs.title")}
+      description={t("instanceLogs.description")}
+      query={query}
+    >
       {(settings) => <InstanceLogForm key={String(settings.redact_secrets)} settings={settings} />}
     </QuerySettingsCard>
   );

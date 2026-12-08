@@ -65,7 +65,6 @@ import {
   hasActiveAgentPackageOverrides,
 } from "~/features/platform/components/AgentPackageSettingsCard";
 import { ArtifactList } from "~/features/platform/components/ArtifactList";
-import { PlatformProviderPolicyCard } from "~/features/platform/components/PlatformProviderPolicyCard";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { UploadArtifactDialog } from "~/features/platform/components/UploadArtifactDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -110,7 +109,6 @@ export function AgentCatalogPage() {
           />
         ))
       )}
-      <PlatformProviderPolicyCard />
       <AgentPackageSettingsCard />
     </div>
   );

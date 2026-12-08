@@ -22,8 +22,9 @@ const ISSUERS = ["inherit", "all_members", "project_admins"] as const satisfies 
 export function ProjectModelKeysCard({ tenant, project }: { tenant: string; project: Project }) {
   const { t } = useTranslation(["gatewaySwitches", "common", "projects"]);
   const canEdit = useCan("project.manage", { projectId: project.id });
-  const tenantPolicy = useQuery(tenantQuery(tenant)).data?.security_policy
-    .model_virtual_key_issuers;
+  const tenantRes = useQuery(tenantQuery(tenant));
+  const securityPolicy = tenantRes.data?.security_policy;
+  const tenantPolicy = securityPolicy?.model_virtual_key_issuers;
   const saved: Issuers = project.model_key_issuers ?? "inherit";
   const [value, setValue] = useState<Issuers>(saved);
   const save = useApiMutation({
@@ -32,6 +33,9 @@ export function ProjectModelKeysCard({ tenant, project }: { tenant: string; proj
     invalidate: [projectKeys.detail(tenant, project.id), projectKeys.list(tenant)],
     success: t("projects:updated"),
   });
+  if (securityPolicy && !securityPolicy.allow_model_virtual_keys && saved === "inherit") {
+    return null;
+  }
   const policyLabel = t(
     tenantPolicy === "project_admins"
       ? "gatewaySwitches:modelKeys.projectAdmins"

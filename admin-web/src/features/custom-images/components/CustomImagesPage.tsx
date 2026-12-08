@@ -12,16 +12,25 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/u
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { useCan } from "~/features/access/useCan";
 import {
   type CustomImage,
   customImagesQuery,
   IMAGE_SCOPES,
   IMAGE_STATUSES,
 } from "~/features/custom-images/api";
+import { ImagePolicyCard } from "~/features/custom-images/components/ImagePolicyCard";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
-import type { CustomImageFilters } from "~/features/custom-images/search";
+import { TenantDefaultImageCard } from "~/features/custom-images/components/TenantDefaultImageCard";
+import {
+  CUSTOM_IMAGE_LIST_TABS,
+  type CustomImageFilters,
+  type CustomImageListTab,
+} from "~/features/custom-images/search";
 import { useCanApproveImages, useCanCreateImage } from "~/features/custom-images/useImageAccess";
-import { tenantProjectsQuery } from "~/features/tenants/api";
+import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type CustomImagesPageProps = {
@@ -41,6 +50,9 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
   const { formatDateTime } = useTimeZoneFormats();
   const query = useQuery(customImagesQuery(tenant, filters.project));
   const projects = useQuery(tenantProjectsQuery(tenant));
+  const canManagePolicy = useCan("settings.view");
+  const activeTab: CustomImageListTab = canManagePolicy ? filters.tab : "images";
+  const tenantDetail = useQuery({ ...tenantQuery(tenant), enabled: activeTab === "policy" });
   const canCreate = useCanCreateImage();
   const canApprove = useCanApproveImages();
   const awaiting = (query.data?.items ?? []).filter((img) => img.pending_revisions > 0);
@@ -145,28 +157,8 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
     },
   ];
 
-  return (
+  const listSection = (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.customImages")}
-        actions={
-          canCreate ? (
-            <Button
-              nativeButton={false}
-              render={
-                <Link
-                  to="/t/$tenantSlug/config/custom-images/new"
-                  params={{ tenantSlug: tenant }}
-                  search={filters.project ? { project: filters.project } : {}}
-                />
-              }
-            >
-              <PlusIcon data-icon="inline-start" />
-              {t("customImages:create")}
-            </Button>
-          ) : null
-        }
-      />
       <ImageReadOnlyNote />
       {canApprove && awaiting.length > 0 && !filters.approval ? (
         <Alert>
@@ -236,6 +228,7 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
                 size="sm"
                 onClick={() =>
                   onFiltersChange({
+                    tab: filters.tab,
                     q: undefined,
                     project: undefined,
                     scope: undefined,
@@ -260,6 +253,55 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
               }
         }
       />
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={t("nav:items.customImages")}
+        actions={
+          canCreate && activeTab === "images" ? (
+            <Button
+              nativeButton={false}
+              render={
+                <Link
+                  to="/t/$tenantSlug/config/custom-images/new"
+                  params={{ tenantSlug: tenant }}
+                  search={filters.project ? { project: filters.project } : {}}
+                />
+              }
+            >
+              <PlusIcon data-icon="inline-start" />
+              {t("customImages:create")}
+            </Button>
+          ) : null
+        }
+      />
+      {canManagePolicy ? (
+        <Tabs value={activeTab} onValueChange={(next) => set({ tab: next as CustomImageListTab })}>
+          <TabsList variant="line">
+            {CUSTOM_IMAGE_LIST_TABS.map((x) => (
+              <TabsTrigger key={x} value={x}>
+                {t(`customImages:listTabs.${x}`)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value="images" className="pt-4">
+            {listSection}
+          </TabsContent>
+          <TabsContent value="policy" className="flex flex-col gap-6 pt-4">
+            {tenantDetail.isPending ? (
+              <Skeleton className="h-48" />
+            ) : tenantDetail.data ? (
+              <TenantDefaultImageCard tenant={tenantDetail.data} />
+            ) : null}
+            <ImagePolicyCard tenant={tenant} />
+          </TabsContent>
+        </Tabs>
+      ) : (
+        listSection
+      )}
     </div>
   );
 }

@@ -37,6 +37,7 @@ export function PluginsDrawerButton({ tenant, onAddConnector }: PluginsDrawerBut
           <div className="flex-1 overflow-y-auto p-6">
             <PluginList
               tenant={tenant}
+              compact
               onAddConnector={(pluginKey) => {
                 setOpen(false);
                 onAddConnector?.(pluginKey);

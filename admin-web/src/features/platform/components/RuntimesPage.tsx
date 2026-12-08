@@ -13,6 +13,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -48,10 +49,11 @@ import {
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
-import { platformKeys, runtimesQuery } from "~/features/platform/api";
+import { platformKeys, runtimesQuery, systemSettingsQuery } from "~/features/platform/api";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { RuntimeRegistrationSettingsCard } from "~/features/platform/components/RuntimeRegistrationSettingsCard";
 import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
+import { RuntimeVerificationSettingsCard } from "~/features/platform/components/RuntimeVerificationSettingsCard";
 import { RuntimeVerificationsDialog } from "~/features/platform/components/RuntimeVerificationsDialog";
 import {
   missingTrustedIssuer,
@@ -405,6 +407,7 @@ export function RuntimesPage() {
         }}
       />
       <RuntimeRegistrationSettingsCard />
+      <RuntimeVerificationSection />
       <RuntimeRolloutsSection versions={query.data?.items ?? []} />
       {adding ? <AddRuntimeDialog onClose={() => setAdding(false)} /> : null}
       {reports ? (
@@ -672,7 +675,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
             <FieldSet>
               <FieldLegend variant="label">{t("platform:runtimes.features.label")}</FieldLegend>
               <FieldDescription>{t("platform:runtimes.features.help")}</FieldDescription>
-              {RUNTIME_FEATURES.map((feature) => {
+              {RUNTIME_FEATURES.filter((f) => f !== "agent-packages").map((feature) => {
                 const key = runtimeFeatureKey(feature);
                 return (
                   <Field key={feature} orientation="horizontal">
@@ -699,6 +702,36 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                   </Field>
                 );
               })}
+              <AdvancedSection
+                title={t("platform:runtimes.features.deprecatedTitle")}
+                description={t("platform:runtimes.features.deprecatedDescription")}
+                defaultOpen={features.includes("agent-packages")}
+              >
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id="rt-feature-agent_packages"
+                    checked={features.includes("agent-packages")}
+                    onCheckedChange={(checked) =>
+                      setFeatures(
+                        checked
+                          ? [...features, "agent-packages"]
+                          : features.filter((f) => f !== "agent-packages"),
+                      )
+                    }
+                  />
+                  <FieldContent>
+                    <FieldLabel htmlFor="rt-feature-agent_packages">
+                      {t("platform:runtimes.features.items.agent_packages.label")}
+                      <span aria-hidden className="font-mono font-normal text-muted-foreground">
+                        {"agent-packages"}
+                      </span>
+                    </FieldLabel>
+                    <FieldDescription>
+                      {t("platform:runtimes.features.items.agent_packages.help")}
+                    </FieldDescription>
+                  </FieldContent>
+                </Field>
+              </AdvancedSection>
               {missingTrustedIssuer(features) ? (
                 <Alert>
                   <TriangleAlertIcon />
@@ -737,6 +770,17 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function RuntimeVerificationSection() {
+  const settings = useQuery(systemSettingsQuery());
+  if (!settings.data) return null;
+  return (
+    <RuntimeVerificationSettingsCard
+      key={`verification:${JSON.stringify(settings.data.verification ?? null)}`}
+      settings={settings.data}
+    />
   );
 }
 

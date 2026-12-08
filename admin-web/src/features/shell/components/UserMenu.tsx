@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { BotIcon, Clock3Icon, KeyIcon, KeyRoundIcon, LogOutIcon, PaletteIcon } from "lucide-react";
+import { BotIcon, Clock3Icon, KeyIcon, KeyRoundIcon, LogOutIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -18,7 +18,6 @@ import {
 import { signOut } from "~/features/auth/session";
 import { TimeZoneDialog } from "~/features/shell/components/TimeZoneDialog";
 import { useMe } from "~/features/shell/context";
-import { useShellStore } from "~/features/shell/store";
 import { initials } from "~/lib/format";
 
 export function UserMenu() {
@@ -26,7 +25,6 @@ export function UserMenu() {
   const me = useMe();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const openAppearance = useShellStore((s) => s.setAppearanceOpen);
   const [timeZoneOpen, setTimeZoneOpen] = useState(false);
 
   const onSignOut = async () => {
@@ -64,10 +62,6 @@ export function UserMenu() {
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
-            <DropdownMenuItem onClick={() => openAppearance(true)}>
-              <PaletteIcon />
-              {t("shell:userMenu.appearance")}
-            </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setTimeZoneOpen(true)}>
               <Clock3Icon />
               {t("shell:userMenu.timeZone")}
@@ -80,7 +74,7 @@ export function UserMenu() {
               <BotIcon />
               {t("shell:userMenu.modelKeys")}
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => void navigate({ to: "/change-password" })}>
+            <DropdownMenuItem onClick={() => void navigate({ to: "/account/password" })}>
               <KeyRoundIcon />
               {t("shell:userMenu.changePassword")}
             </DropdownMenuItem>

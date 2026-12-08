@@ -47,3 +47,24 @@ it("offers every registered driver by default and saves the hidden ones", async 
     expect(update).toHaveBeenCalledWith({ body: { hidden_drivers: ["daytona"] } }),
   );
 });
+
+it("collapses experimental drivers by default when they are all hidden", async () => {
+  const user = userEvent.setup();
+  renderWithQueryClient(
+    <SandboxDriverSettingsForm
+      settings={{
+        hidden_drivers: ["daytona", "vercel"],
+        registered_drivers: ["e2b", "daytona", "vercel"],
+      }}
+    />,
+  );
+  expect(
+    screen.getByRole("switch", { name: i18n.t("machines:sandbox.drivers.e2b") }),
+  ).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "Daytona" })).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: i18n.t("platform:sandboxDrivers.experimentalTitle") }),
+  );
+  expect(screen.getByRole("switch", { name: "Daytona" })).not.toBeChecked();
+  expect(screen.getByRole("switch", { name: "Vercel Sandbox" })).not.toBeChecked();
+});

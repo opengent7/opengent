@@ -41,7 +41,6 @@ import { GatewayDisabledNotice } from "~/features/model-gateway/components/Gatew
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { PolicyDialog } from "~/features/model-gateway/components/PolicyDialog";
 import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
-import { RoutingSectionTabs } from "~/features/model-gateway/components/RoutingSectionTabs";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
@@ -129,7 +128,6 @@ export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
         }
       />
 
-      {canManage ? <RoutingSectionTabs tenant={tenant} active="policies" /> : null}
       {canManage ? <GatewayDisabledNotice tenant={tenant} /> : null}
 
       {!canManage ? (

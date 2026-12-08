@@ -29,7 +29,11 @@ export function SecretEnvSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(secretEnvSettingsQuery());
   return (
-    <QuerySettingsCard title={t("secretEnv.title")} query={query}>
+    <QuerySettingsCard
+      title={t("secretEnv.title")}
+      description={t("secretEnv.description")}
+      query={query}
+    >
       {(settings) => (
         <SecretEnvForm key={settings.bindable_t3code_env_names.join(",")} settings={settings} />
       )}

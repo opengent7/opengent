@@ -40,6 +40,8 @@ it("saves the forced-restart notifications and the startup re-apply switch", asy
   expect(saveButton).toBeDisabled();
   await user.clear(minutes);
   await user.type(minutes, "15");
+  expect(screen.queryByRole("switch", { name: "控制面启动时重新下发出站规则" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "高级运维选项" }));
   await user.click(screen.getByRole("switch", { name: "控制面启动时重新下发出站规则" }));
   await user.click(saveButton);
   await waitFor(() =>

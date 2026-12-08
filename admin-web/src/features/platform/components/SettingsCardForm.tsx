@@ -17,6 +17,7 @@ import { Spinner } from "~/components/ui/spinner";
 
 type QuerySettingsCardProps<T> = {
   title: ReactNode;
+  description?: ReactNode;
   query: UseQueryResult<T>;
   skeletonClassName?: string;
   testId?: string;
@@ -25,6 +26,7 @@ type QuerySettingsCardProps<T> = {
 
 export function QuerySettingsCard<T>({
   title,
+  description,
   query,
   skeletonClassName = "h-12",
   testId,
@@ -34,6 +36,7 @@ export function QuerySettingsCard<T>({
     <Card data-testid={testId}>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
+        {description ? <CardDescription>{description}</CardDescription> : null}
       </CardHeader>
       {query.isPending ? (
         <CardContent>

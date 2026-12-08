@@ -151,24 +151,6 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
             }}
           />
         </Field>
-        <Field>
-          <div className="flex items-center gap-1.5">
-            <FieldLabel>{t("runtimeSwitches.unroutedKeys")}</FieldLabel>
-            <HelpTip content={t("runtimeSwitches.unroutedKeysHelp")} />
-          </div>
-          <OptionSelect
-            label={t("runtimeSwitches.unroutedKeys")}
-            value={v.model_gateway_unrouted_keys}
-            options={[
-              { value: "allow_member_keys", label: t("runtimeSwitches.unroutedAllow") },
-              { value: "block_all", label: t("runtimeSwitches.unroutedBlock") },
-            ]}
-            onChange={(x) => {
-              if (x === "allow_member_keys" || x === "block_all")
-                onChange({ ...v, model_gateway_unrouted_keys: x });
-            }}
-          />
-        </Field>
       </FieldGroup>
     </FieldSet>
   );

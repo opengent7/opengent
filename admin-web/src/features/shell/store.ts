@@ -2,14 +2,14 @@ import { create } from "zustand";
 
 type ShellState = {
   commandOpen: boolean;
-  appearanceOpen: boolean;
+  lastConsolePath: string | null;
   setCommandOpen: (open: boolean) => void;
-  setAppearanceOpen: (open: boolean) => void;
+  setLastConsolePath: (path: string) => void;
 };
 
 export const useShellStore = create<ShellState>((set) => ({
   commandOpen: false,
-  appearanceOpen: false,
+  lastConsolePath: null,
   setCommandOpen: (commandOpen) => set({ commandOpen }),
-  setAppearanceOpen: (appearanceOpen) => set({ appearanceOpen }),
+  setLastConsolePath: (lastConsolePath) => set({ lastConsolePath }),
 }));

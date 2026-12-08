@@ -1,4 +1,5 @@
 import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -19,6 +20,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { configKeys } from "~/features/config/api";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
+import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Secret = components["schemas"]["Secret"];
@@ -39,6 +41,11 @@ type SecretDialogProps = {
 
 export function SecretDialog({ tenant, scope, projectId, initial, onClose }: SecretDialogProps) {
   const { t } = useTranslation(["config", "common"]);
+  const tenantDetail = useQuery({
+    ...tenantQuery(tenant),
+    enabled: scope === "tenant" && !initial,
+  });
+  const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
   const [type, setType] = useState<SecretType>(initial?.type ?? "env");
   const [name, setName] = useState(initial?.name ?? "");
   const [envName, setEnvName] = useState(initial?.env_name ?? "");
@@ -95,7 +102,9 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
     onSuccess: onClose,
   });
 
-  const types: SecretType[] = scope === "tenant" ? ["env", "file", "api_key"] : ["env", "file"];
+  const allowLegacyApiKey = Boolean(initial?.type === "api_key") || !gatewayEnabled;
+  const types: SecretType[] =
+    scope === "tenant" && allowLegacyApiKey ? ["env", "file", "api_key"] : ["env", "file"];
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">

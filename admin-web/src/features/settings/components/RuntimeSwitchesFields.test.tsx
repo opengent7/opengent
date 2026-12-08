@@ -90,8 +90,7 @@ it("saves the instance and runtime switches with the security policy", async () 
 
   await user.click(screen.getByRole("combobox", { name: "失败的沙箱重建前做不出快照时" }));
   await user.click(await screen.findByRole("option", { name: "需要成员确认" }));
-  await user.click(screen.getByRole("combobox", { name: "模型网关：没有路由组的协议" }));
-  await user.click(await screen.findByRole("option", { name: "拦截全部模型变量" }));
+  expect(screen.queryByRole("combobox", { name: "模型网关：没有路由组的协议" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith({
@@ -101,7 +100,6 @@ it("saves the instance and runtime switches with the security policy", async () 
         ide_extension_marketplace: "custom",
         ide_extension_gallery_url: "https://vsx.example.com",
         rebuild_snapshot_fallback: "require_confirmation",
-        model_gateway_unrouted_keys: "block_all",
       }),
     }),
   );

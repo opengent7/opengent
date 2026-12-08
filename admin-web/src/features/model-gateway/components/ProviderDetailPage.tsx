@@ -87,8 +87,9 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   if (query.isError) return <ErrorAlert error={query.error} />;
   const p = query.data;
   const external = p.provider_kind === "external_connector";
+  const hasManagement = external && Boolean(p.management_base_url);
   const tabs = PROVIDER_TABS.filter((x) => {
-    if (external) return x !== "accounts";
+    if (external) return hasManagement ? x !== "accounts" : x === "models";
     return x === "accounts" || x === "models";
   });
   const defaultTab: ProviderTab = external ? "models" : "accounts";
@@ -116,7 +117,6 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
       </div>
       <ConnectorCompatNotice tenant={tenant} pluginKey={p.plugin_key} />
       <ProviderInfo tenant={tenant} provider={p} />
-      {external ? <KeyRotationCard tenant={tenant} provider={p} /> : null}
       <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
       <Tabs value={current} onValueChange={(v) => onTabChange(v as ProviderTab)}>
         <TabsList variant="line">
@@ -134,17 +134,18 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
         <TabsContent value="models" className="pt-4">
           <CatalogTable tenant={tenant} provider={p} />
         </TabsContent>
-        {external ? (
-          <TabsContent value="externalAccounts" className="pt-4">
+        {hasManagement ? (
+          <TabsContent value="externalAccounts" className="flex flex-col gap-4 pt-4">
+            <KeyRotationCard tenant={tenant} provider={p} />
             <ExternalAccountsCard tenant={tenant} provider={p} />
           </TabsContent>
         ) : null}
-        {external ? (
+        {hasManagement ? (
           <TabsContent value="externalUsage" className="pt-4">
             <ExternalUsageCard tenant={tenant} provider={p} />
           </TabsContent>
         ) : null}
-        {external ? (
+        {hasManagement ? (
           <TabsContent value="reconciliation" className="flex flex-col gap-4 pt-4">
             <ReconciliationCard tenant={tenant} provider={p} />
             <BackendCostSyncCard tenant={tenant} provider={p} />

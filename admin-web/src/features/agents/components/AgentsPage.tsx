@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { BotIcon, TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -14,9 +15,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/com
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
   agentVersionsQuery,
   agentsQuery,
+  providerRequestsQuery,
   tenantAgentKeys,
   tenantAgentsQuery,
   tenantProviderKeys,
@@ -26,6 +29,7 @@ import { ProviderRequestsSection } from "~/features/agents/components/ProviderRe
 import { TenantPersonalLoginCard } from "~/features/agents/components/TenantPersonalLoginCard";
 import { TenantProvidersSection } from "~/features/agents/components/TenantProvidersSection";
 import { describePackages, pinnableVersions, tenantAgentHint } from "~/features/agents/packages";
+import { AGENT_TABS, type AgentTab } from "~/features/agents/search";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -33,7 +37,11 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 type Version = components["schemas"]["AgentVersion"];
 type Agent = components["schemas"]["AgentDefinition"];
 type TenantAgent = components["schemas"]["TenantAgent"];
-type AgentsPageProps = { tenant: string };
+type AgentsPageProps = {
+  tenant: string;
+  tab?: AgentTab;
+  onTabChange?: (tab: AgentTab) => void;
+};
 type AgentCardProps = {
   tenant: string;
   agent: Agent;
@@ -53,8 +61,50 @@ type TenantAgentControlsProps = {
 /** 跟随 stable 通道的选项值（不是合法版本号，不会与版本冲突）。 */
 const FOLLOW_STABLE = " stable";
 
-export function AgentsPage({ tenant }: AgentsPageProps) {
+export function AgentsPage({ tenant, tab, onTabChange }: AgentsPageProps) {
   const { t } = useTranslation(["agents", "nav"]);
+  const [localTab, setLocalTab] = useState<AgentTab>("policy");
+  const activeTab = tab ?? localTab;
+  const setTab = (next: AgentTab) => {
+    setLocalTab(next);
+    onTabChange?.(next);
+  };
+  const pendingRequests = useQuery(providerRequestsQuery(tenant, "pending"));
+  const pendingCount = pendingRequests.data?.items.length ?? 0;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("nav:items.agents")} description={t("nav:descriptions.agents")} />
+      <Tabs value={activeTab} onValueChange={(v) => setTab(v as AgentTab)}>
+        <TabsList variant="line">
+          {AGENT_TABS.map((x) => (
+            <TabsTrigger key={x} value={x} className="gap-1.5">
+              <span>{t(`agents:tabs.${x}`)}</span>
+              {x === "requests" && pendingCount > 0 ? (
+                <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
+                  {pendingCount}
+                </Badge>
+              ) : null}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="policy" className="flex flex-col gap-6 pt-4">
+          <TenantProvidersSection tenant={tenant} />
+          <TenantPersonalLoginCard tenant={tenant} />
+        </TabsContent>
+        <TabsContent value="requests" className="flex flex-col gap-6 pt-4">
+          <ProviderRequestsSection tenant={tenant} />
+        </TabsContent>
+        <TabsContent value="versions" className="flex flex-col gap-6 pt-4">
+          <AgentCatalogVersionsSection tenant={tenant} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function AgentCatalogVersionsSection({ tenant }: { tenant: string }) {
+  const { t } = useTranslation("agents");
   const agents = useQuery(agentsQuery());
   const settings = useQuery(tenantAgentsQuery(tenant));
   const list = (agents.data?.items ?? []) as Agent[];
@@ -65,42 +115,36 @@ export function AgentsPage({ tenant }: AgentsPageProps) {
     ((settings.data?.items ?? []) as TenantAgent[]).map((s) => [s.agent_key, s]),
   );
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.agents")} description={t("nav:descriptions.agents")} />
-      <TenantProvidersSection tenant={tenant} />
-      <ProviderRequestsSection tenant={tenant} />
-      <TenantPersonalLoginCard tenant={tenant} />
-      <section className="flex flex-col gap-4" aria-labelledby="agent-catalog-section-heading">
-        <div className="flex flex-col gap-1">
-          <h2 id="agent-catalog-section-heading" className="text-lg font-semibold tracking-tight">
-            {t("agents:catalogSection.title")}
-          </h2>
-          <p className="text-sm text-muted-foreground">{t("agents:catalogSection.description")}</p>
-        </div>
-        <AgentPackagePolicyCard tenant={tenant} />
-        {settings.isError ? <ErrorAlert error={settings.error} /> : null}
-        {agents.isPending ? (
-          <Skeleton className="h-48" />
-        ) : agents.isError ? (
-          <ErrorAlert error={agents.error} />
-        ) : list.length === 0 ? (
-          <p className="text-xs text-muted-foreground">{t("agents:empty")}</p>
-        ) : (
-          list.map((a, i) => (
-            <AgentCard
-              key={a.key}
-              tenant={tenant}
-              agent={a}
-              setting={byKey.get(a.key)}
-              settingPending={settings.isPending}
-              versions={versions[i]?.data?.items as Version[] | undefined}
-              pending={versions[i]?.isPending ?? true}
-              error={versions[i]?.error}
-            />
-          ))
-        )}
-      </section>
-    </div>
+    <section className="flex flex-col gap-4" aria-labelledby="agent-catalog-section-heading">
+      <div className="flex flex-col gap-1">
+        <h2 id="agent-catalog-section-heading" className="text-lg font-semibold tracking-tight">
+          {t("catalogSection.title")}
+        </h2>
+        <p className="text-sm text-muted-foreground">{t("catalogSection.description")}</p>
+      </div>
+      <AgentPackagePolicyCard tenant={tenant} />
+      {settings.isError ? <ErrorAlert error={settings.error} /> : null}
+      {agents.isPending ? (
+        <Skeleton className="h-48" />
+      ) : agents.isError ? (
+        <ErrorAlert error={agents.error} />
+      ) : list.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{t("empty")}</p>
+      ) : (
+        list.map((a, i) => (
+          <AgentCard
+            key={a.key}
+            tenant={tenant}
+            agent={a}
+            setting={byKey.get(a.key)}
+            settingPending={settings.isPending}
+            versions={versions[i]?.data?.items as Version[] | undefined}
+            pending={versions[i]?.isPending ?? true}
+            error={versions[i]?.error}
+          />
+        ))
+      )}
+    </section>
   );
 }
 

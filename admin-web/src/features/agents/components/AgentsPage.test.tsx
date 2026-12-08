@@ -170,13 +170,13 @@ function mockApi(qwen: Partial<TenantAgent>, providers: TenantProvider[] = DEFAU
   });
 }
 
-function setup() {
+function setup(tab?: "policy" | "requests" | "versions") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <AgentsPage tenant="acme" />
+      <AgentsPage tenant="acme" tab={tab} />
     </QueryClientProvider>,
   );
 }
@@ -196,7 +196,10 @@ describe("AgentsPage (tenant)", () => {
       enabled: true,
       provider_available: true,
     });
+    const user = userEvent.setup();
     setup();
+    await waitFor(() => expect(listProviders).toHaveBeenCalled());
+    await user.click(screen.getByRole("tab", { name: i18n.t("agents:tabs.versions") }));
 
     const toggle = await screen.findByRole("switch", { name: i18n.t("agents:tenant.enabled") });
     expect(screen.getAllByRole("switch", { name: i18n.t("agents:tenant.enabled") })).toHaveLength(
@@ -206,45 +209,50 @@ describe("AgentsPage (tenant)", () => {
     expect(screen.getByText("@qwen-code/qwen-code@0.5.0")).toBeVisible();
 
     const callsBefore = listProviders.mock.calls.length;
-    await userEvent.click(toggle);
+    await user.click(toggle);
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
         path: { agent: "qwen-code" },
         body: { enabled: true },
       }),
     );
+    await user.click(screen.getByRole("tab", { name: i18n.t("agents:tabs.policy") }));
     await waitFor(() => expect(listProviders.mock.calls.length).toBeGreaterThan(callsBefore));
   });
 
-  it("renders the unified Providers & Model Policy section above agent catalog cards", async () => {
+  it("organizes AgentsPage into policy, requests, and versions tabs", async () => {
     mockApi({});
     const updateProvider = vi.spyOn(api.providers, "updateTenant").mockResolvedValue({
       ...DEFAULT_PROVIDERS[1]!,
       enabled: false,
       configured: true,
     });
+    const user = userEvent.setup();
     setup();
 
     expect(await screen.findByRole("heading", { name: i18n.t("nav:items.agents") })).toBeVisible();
-    expect(await screen.findByTestId("provider-requests-section")).toBeVisible();
     expect(await screen.findByTestId("tenant-personal-login-card")).toBeVisible();
+    expect(screen.queryByTestId("provider-requests-section")).toBeNull();
     const codexSwitch = await screen.findByRole("switch", {
       name: i18n.t("agents:providers.enableAria", { name: "Codex" }),
     });
     expect(codexSwitch).toBeChecked();
 
-    await userEvent.click(codexSwitch);
+    await user.click(codexSwitch);
     await waitFor(() =>
       expect(updateProvider).toHaveBeenCalledWith({
         path: { driver: "codex" },
         body: { enabled: false },
       }),
     );
+
+    await user.click(screen.getByRole("tab", { name: i18n.t("agents:tabs.requests") }));
+    expect(await screen.findByTestId("provider-requests-section")).toBeVisible();
   });
 
   it("warns when an enabled ACP agent has no model provider of the required type", async () => {
     mockApi({ enabled: true, provider_available: false });
-    setup();
+    setup("versions");
 
     expect(
       await screen.findByText(i18n.t("agents:tenant.hints.noProvider", { provider: "openai" })),
@@ -262,7 +270,7 @@ describe("AgentsPage (tenant)", () => {
       channel: "beta",
     });
     const user = userEvent.setup();
-    setup();
+    setup("versions");
 
     const channel = await screen.findByRole("combobox", { name: i18n.t("agents:tenant.channel") });
     expect(channel).toHaveTextContent(i18n.t("agents:channels.stable"));
@@ -279,7 +287,7 @@ describe("AgentsPage (tenant)", () => {
 
   it("warns when the pinned version was blocked", async () => {
     mockApi({ enabled: true, pinned_version: "0.4.0", effective_version: undefined });
-    setup();
+    setup("versions");
 
     expect(
       await screen.findByText(i18n.t("agents:tenant.hints.pinnedBlocked", { version: "0.4.0" })),

@@ -1,7 +1,24 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
+import { z } from "zod";
 
 import { SystemSettingsPage } from "~/features/platform/components/SystemSettingsPage";
+import { SYSTEM_SETTINGS_TABS } from "~/features/platform/search";
 
 export const Route = createFileRoute("/_app/platform/settings")({
-  component: SystemSettingsPage,
+  validateSearch: z.object({
+    tab: z.enum(SYSTEM_SETTINGS_TABS).catch("general").default("general"),
+  }),
+  search: { middlewares: [stripSearchParams({ tab: "general" as const })] },
+  component: SystemSettingsRoute,
 });
+
+function SystemSettingsRoute() {
+  const { tab } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  return (
+    <SystemSettingsPage
+      tab={tab}
+      onTabChange={(next) => void navigate({ search: { tab: next }, replace: true })}
+    />
+  );
+}

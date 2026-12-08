@@ -1,4 +1,9 @@
 {
+  "tabs": {
+    "policy": "Agent policy",
+    "requests": "Member requests",
+    "versions": "Versions & catalog"
+  },
   "description": "Agent versions, states and channels from the platform catalog. Vetted ACP agents are disabled by default; enable them and pin a version here. Changes apply when instances next start.",
   "empty": "The platform catalog has no agents yet.",
   "noVersions": "No versions yet",

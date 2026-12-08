@@ -1,18 +1,40 @@
-import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
+import { createFileRoute, redirect, stripSearchParams } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
 import { TenantSettingsPage } from "~/features/settings/components/TenantSettingsPage";
-import { SETTINGS_TABS } from "~/features/settings/search";
+import { LEGACY_SETTINGS_TABS, type SettingsTab } from "~/features/settings/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/settings")({
-  validateSearch: z.object({ tab: z.enum(SETTINGS_TABS).catch("general").default("general") }),
+  validateSearch: z.object({
+    tab: z.enum(LEGACY_SETTINGS_TABS).catch("general").default("general"),
+  }),
   search: { middlewares: [stripSearchParams({ tab: "general" as const })] },
-  beforeLoad: requireCan("settings.view"),
+  beforeLoad: (ctx) => {
+    requireCan("settings.view")(ctx);
+    const { tab } = ctx.search;
+    if (tab === "images") {
+      throw redirect({
+        to: "/t/$tenantSlug/config/custom-images",
+        params: { tenantSlug: ctx.params.tenantSlug },
+        search: { tab: "policy" },
+        replace: true,
+      });
+    }
+    if (tab === "plan") {
+      throw redirect({
+        to: "/t/$tenantSlug/config/quotas",
+        params: { tenantSlug: ctx.params.tenantSlug },
+        replace: true,
+      });
+    }
+  },
   component: SettingsRoute,
 });
 
 function SettingsRoute() {
   const { tenantSlug } = Route.useParams();
-  return <TenantSettingsPage key={tenantSlug} tenant={tenantSlug} tab={Route.useSearch().tab} />;
+  const rawTab = Route.useSearch().tab;
+  const tab: SettingsTab = rawTab === "images" || rawTab === "plan" ? "general" : rawTab;
+  return <TenantSettingsPage key={tenantSlug} tenant={tenantSlug} tab={tab} />;
 }

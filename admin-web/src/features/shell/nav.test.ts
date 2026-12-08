@@ -66,6 +66,8 @@ describe("merged navigation entries", () => {
     expect(models?.children?.map((c) => c.key)).toEqual([
       "modelGateway",
       "routeGroups",
+      "modelGatewayPolicies",
+      "modelGatewayPii",
       "modelGatewayHealth",
       "modelVirtualKeys",
     ]);
@@ -132,9 +134,16 @@ describe("merged navigation entries", () => {
     expect(sectionTabs(nav, params, "/t/acme/quotas")).toEqual([]);
     expect(
       sectionTabs(visibleNav(TENANT_NAV, modelGatewayOnly), params, "/t/acme/config/route-groups"),
-    ).toHaveLength(4);
+    ).toHaveLength(5);
     expect(
       sectionTabs(nav, params, "/t/acme/config/model-gateway-policies").map((t) => t.key),
-    ).toEqual(["modelGateway", "routeGroups", "modelGatewayHealth", "modelVirtualKeys"]);
+    ).toEqual([
+      "modelGateway",
+      "routeGroups",
+      "modelGatewayPolicies",
+      "modelGatewayPii",
+      "modelGatewayHealth",
+      "modelVirtualKeys",
+    ]);
   });
 });

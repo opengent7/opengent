@@ -1,7 +1,8 @@
 import { useTranslation } from "react-i18next";
 
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { HelpTip } from "~/components/HelpTip";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
@@ -26,11 +27,13 @@ type ImageBuildSwitchCardsProps = {
 export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuildSwitchCardsProps) {
   const { t } = useTranslation(["platform", "customImages"]);
   const graceError = errors.blocked_runtime_max_grace_hours;
+  const hasGcError = NODE_IMAGE_GC_FIELDS.some((k) => Boolean(errors[`node_image_gc.${k}`]));
   return (
     <>
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.switchFloor")}</CardTitle>
+          <CardDescription>{t("platform:imageBuild.switchFloorHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -97,6 +100,7 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:imageBuild.accessAudit")}</CardTitle>
+          <CardDescription>{t("platform:imageBuild.accessAuditHelp")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -138,52 +142,67 @@ export function ImageBuildSwitchCards({ value: v, errors, onChange }: ImageBuild
                 <HelpTip content={t("platform:imageBuild.auditRegistryTokensHelp")} />
               </div>
             </Field>
-            <Field orientation="horizontal">
-              <Switch
-                id="ibs-notify-k8s"
-                checked={v.notify_existing_k8s_warnings}
-                onCheckedChange={(c) => onChange({ ...v, notify_existing_k8s_warnings: c })}
-              />
-              <div className="flex items-center gap-1.5">
-                <FieldLabel htmlFor="ibs-notify-k8s">
-                  {t("platform:imageBuild.notifyK8sWarnings")}
-                </FieldLabel>
-                <HelpTip content={t("platform:imageBuild.notifyK8sWarningsHelp")} />
-              </div>
-            </Field>
           </FieldGroup>
         </CardContent>
       </Card>
       <Card>
-        <CardHeader>
-          <CardTitle>{t("platform:imageBuild.nodeGC")}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {NODE_IMAGE_GC_FIELDS.map((k) => {
-              const err = errors[`node_image_gc.${k}`];
-              return (
-                <Field key={k} data-invalid={Boolean(err)}>
-                  <FieldLabel htmlFor={`ibs-gc-${k}`}>
-                    {t(`platform:imageBuild.nodeGCFields.${k}`)}
-                  </FieldLabel>
-                  <NumberInput
-                    id={`ibs-gc-${k}`}
-                    value={v.node_image_gc[k]}
-                    invalid={Boolean(err)}
-                    onChange={(n) =>
-                      onChange({ ...v, node_image_gc: { ...v.node_image_gc, [k]: n } })
-                    }
+        <CardContent className="pt-2">
+          <AdvancedSection
+            title={t("platform:imageBuild.advancedOps")}
+            description={t("platform:imageBuild.advancedOpsHelp")}
+            defaultOpen={v.notify_existing_k8s_warnings}
+            forceOpen={hasGcError}
+            testId="image-build-advanced-ops"
+          >
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium">{t("platform:imageBuild.nodeGC")}</span>
+                <p className="text-xs text-muted-foreground">
+                  {t("platform:imageBuild.nodeGCHelp")}
+                </p>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {NODE_IMAGE_GC_FIELDS.map((k) => {
+                  const err = errors[`node_image_gc.${k}`];
+                  return (
+                    <Field key={k} data-invalid={Boolean(err)}>
+                      <FieldLabel htmlFor={`ibs-gc-${k}`}>
+                        {t(`platform:imageBuild.nodeGCFields.${k}`)}
+                      </FieldLabel>
+                      <NumberInput
+                        id={`ibs-gc-${k}`}
+                        value={v.node_image_gc[k]}
+                        invalid={Boolean(err)}
+                        onChange={(n) =>
+                          onChange({ ...v, node_image_gc: { ...v.node_image_gc, [k]: n } })
+                        }
+                      />
+                      {err ? (
+                        <FieldError>
+                          {t("platform:imageBuild.errors.range", { min: err[0], max: err[1] })}
+                        </FieldError>
+                      ) : null}
+                    </Field>
+                  );
+                })}
+              </div>
+              <div className="border-t pt-4">
+                <Field orientation="horizontal">
+                  <Switch
+                    id="ibs-notify-k8s"
+                    checked={v.notify_existing_k8s_warnings}
+                    onCheckedChange={(c) => onChange({ ...v, notify_existing_k8s_warnings: c })}
                   />
-                  {err ? (
-                    <FieldError>
-                      {t("platform:imageBuild.errors.range", { min: err[0], max: err[1] })}
-                    </FieldError>
-                  ) : null}
+                  <div className="flex items-center gap-1.5">
+                    <FieldLabel htmlFor="ibs-notify-k8s">
+                      {t("platform:imageBuild.notifyK8sWarnings")}
+                    </FieldLabel>
+                    <HelpTip content={t("platform:imageBuild.notifyK8sWarningsHelp")} />
+                  </div>
                 </Field>
-              );
-            })}
-          </div>
+              </div>
+            </div>
+          </AdvancedSection>
         </CardContent>
       </Card>
     </>

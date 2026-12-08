@@ -308,6 +308,8 @@
       "label": "能力",
       "help": "按镜像实际包含的能力勾选；登记后不能修改。",
       "none": "—",
+      "deprecatedTitle": "已弃用兼容能力",
+      "deprecatedDescription": "仅用于兼容仍在挂载旧版 Agent 制品的存量镜像。",
       "mcpNeedsTrustedIssuer": "MCP 连接断言需要同时声明“受信签发方”，否则服务端可能拒绝登记。",
       "items": {
         "trusted_issuer": {
@@ -386,6 +388,12 @@
     "actorPlaceholder": "操作者 ID"
   },
   "system": {
+    "tabs": {
+      "general": "基础与品牌",
+      "security": "安全与策略",
+      "sandbox": "沙箱与中继",
+      "desktop": "桌面端发布"
+    },
     "domains": "访问域名",
     "domainsDescription": "由部署配置决定，这里只读",
     "publicUrl": "控制台地址",
@@ -393,7 +401,7 @@
     "localEnvDomainTitle": "实例环境域名仍为本机地址",
     "localEnvDomain": "控制台地址已对外开放，但实例环境域名（OPENGENT_ENV_DOMAIN）仍指向 localhost。外部客户端打开实例时会尝试连接 *.env.localhost 导致失败，请为独立的泛域名配置 DNS 与 TLS 证书并更新服务端 OPENGENT_ENV_DOMAIN。",
     "sameSiteTitle": "实例域名与控制台域名重叠",
-    "sameSite": "实例环境域名与控制台主机相同或互为子域名，实例内的页面可以读写控制台的部分 Cookie。建议为实例使用独立的域名（需求文档 §7.7）",
+    "sameSite": "实例环境域名与控制台主机相同或互为子域名，实例内的页面可以读写控制台的部分 Cookie。建议为实例使用独立的域名。",
     "branding": "平台品牌",
     "brandingDescription": "未设置品牌的租户使用这里的名称、Logo 与主色"
   },
@@ -507,7 +515,7 @@
     "started": "验证已受理，可在报告中查看进度",
     "force": "强制继续",
     "reason": "强制操作原因",
-    "gateHelp": "该版本尚未通过自动验证。推荐先在「系统设置 → Runtime 验证」执行自检；测试或紧急场景下可填写原因（最多 500 字）直接设为默认，操作与原因将写入审计。",
+    "gateHelp": "该版本尚未通过自动验证。推荐先在「Runtime 版本 → Runtime 验证」执行自检；测试或紧急场景下可填写原因（最多 500 字）直接设为默认，操作与原因将写入审计。",
     "checks": {
       "t3": "T3 版本",
       "codex": "Codex 版本",
@@ -603,6 +611,8 @@
     "auditRegistryTokensHelp": "关闭时只记录调试日志。开启后每次签发都写审计，审计量较大。",
     "notifyK8sWarnings": "开启构建服务时补发 K8s 凭据告警",
     "notifyK8sWarningsHelp": "构建服务从关闭变为开启时，对已存在的 K8s 拉取凭据告警补发一次通知。",
+    "advancedOps": "高级运维与节点镜像回收",
+    "advancedOpsHelp": "低频节点缓存回收阈值及一次性 K8s 凭据告警补发开关。",
     "nodeGC": "节点镜像回收",
     "nodeGCHelp": "下发到 Docker 与 SSH 节点的回收阈值，下一轮回收（每小时）生效。",
     "nodeGCFields": {
@@ -690,6 +700,8 @@
     "empty": "本部署没有注册沙箱驱动。",
     "verifiedHelp": "已在真实平台上通过一致性测试。",
     "unverifiedHelp": "只在替身上验证过，真实平台的一致性测试待运行（见运维文档）。可以先关闭，验证通过后再提供。",
+    "experimentalTitle": "实验性沙箱驱动",
+    "experimentalDescription": "尚未在真实平台完成一致性验证的驱动，建议按需开启。",
     "effect": "只影响之后新接入的目标。"
   },
   "agentPackages": {
@@ -697,7 +709,7 @@
     "description": "内置 Agent（Claude Code、Codex）在实例中使用哪里的命令行。变更在实例下次启动、唤醒或重启时生效。",
     "deprecatedBadge": "已废弃",
     "collapsedTitle": "高级：Agent CLI 制品覆盖（已废弃）",
-    "collapsedDescription": "已由 Runtime 镜像预装与通用 CLI 覆盖（全目标通道 C）取代；仅存量启用了对象存储制品挂载的 Docker / SSH 部署需要展开调整。",
+    "collapsedDescription": "已由 Runtime 镜像预装与通用 CLI 覆盖取代；仅存量启用了对象存储制品挂载的 Docker / SSH 部署需要展开调整。",
     "expand": "展开高级设置",
     "collapse": "收起",
     "cliSource": "来源",

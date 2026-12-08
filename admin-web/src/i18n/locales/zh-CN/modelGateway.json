@@ -230,6 +230,8 @@
     "namePlaceholder": "主力编程模型",
     "saveAndPublish": "保存并发布",
     "saveDraftOnly": "仅保存草稿",
+    "showMoreStrategies": "显示更多策略（成本、延迟、排空等）",
+    "hideMoreStrategies": "收起更多策略",
     "publishedSuccess": "已保存并发布",
     "routingMode": "路由模式",
     "membersTitle": "成员列表",
@@ -711,6 +713,7 @@
     "title": "模型网关插件",
     "description": "平台注册的模型网关插件：一方内置的 OpenGent Provider 与四个外部服务 connector（CLIProxyAPI、LiteLLM Proxy、New API、Sub2API）。启用后才能新建该插件的连接；停用后新请求不再经过它，连接与历史保留。",
     "platformDescription": "平台注册的模型网关插件、构建期摘要与兼容性。禁止后所有租户都不能启用它，新请求不再经过它；租户的设置与连接保留。",
+    "technicalDetails": "构建摘要与契约信息",
     "kinds": {
       "native": "一方内置",
       "external_connector": "外部服务"

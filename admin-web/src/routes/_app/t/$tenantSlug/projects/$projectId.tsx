@@ -2,13 +2,13 @@ import { createFileRoute, redirect, stripSearchParams } from "@tanstack/react-ro
 import { z } from "zod";
 
 import { can } from "~/features/access/permissions";
-import { ProjectDetailPage } from "~/features/projects/components/ProjectDetailPage";
-import { PROJECT_TABS } from "~/features/projects/search";
 import { instanceSearch } from "~/features/instances/search";
+import { ProjectDetailPage } from "~/features/projects/components/ProjectDetailPage";
+import { normalizeProjectTab, PROJECT_TABS } from "~/features/projects/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")({
   validateSearch: instanceSearch.extend({
-    tab: z.enum(PROJECT_TABS).catch("overview").default("overview"),
+    tab: z.preprocess(normalizeProjectTab, z.enum(PROJECT_TABS)).default("overview"),
   }),
   search: { middlewares: [stripSearchParams({ tab: "overview" as const })] },
   beforeLoad: ({ context, params }) => {

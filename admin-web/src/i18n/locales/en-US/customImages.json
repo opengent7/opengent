@@ -1,4 +1,8 @@
 {
+  "listTabs": {
+    "images": "Images",
+    "policy": "Default & policy"
+  },
   "create": "New image",
   "createHelp": "Add content on top of a platform Runtime image. The platform renders the Dockerfile from the spec; the entrypoint, users and platform components stay unchanged.",
   "created": "Image created (revision 1)",
@@ -582,7 +586,7 @@
     "standard": "Platform standard image (not set)",
     "limitedOption": "{name} ({count, plural, one {# project only} other {# projects only}})",
     "help": "Only published, non-deprecated tenant-wide images can be chosen; images limited to some projects only apply to those projects. Existing instances are not affected.",
-    "noCandidates": "There are no published tenant-wide images yet. Create and publish one under Configuration → Custom images.",
+    "noCandidates": "There are no published tenant-wide images yet. Create and publish one in the Images tab.",
     "unavailableHelp": "The image is deprecated or no longer published, so instance creation skips it and uses the platform standard image. Choose another image or clear it.",
     "saved": "Tenant default image saved"
   },

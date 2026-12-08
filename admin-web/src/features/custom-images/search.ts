@@ -3,7 +3,11 @@ import { z } from "zod";
 import { IMAGE_SCOPES, IMAGE_STATUSES } from "~/features/custom-images/api";
 import { FINDING_SORTS, SEVERITIES } from "~/features/custom-images/scan";
 
+export const CUSTOM_IMAGE_LIST_TABS = ["images", "policy"] as const;
+export type CustomImageListTab = (typeof CUSTOM_IMAGE_LIST_TABS)[number];
+
 export const customImageSearch = z.object({
+  tab: z.enum(CUSTOM_IMAGE_LIST_TABS).catch("images").default("images"),
   project: z.string().optional(),
   scope: z.enum(IMAGE_SCOPES).optional().catch(undefined),
   status: z.enum(IMAGE_STATUSES).optional().catch(undefined),

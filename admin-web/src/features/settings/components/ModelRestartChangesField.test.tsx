@@ -5,7 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import { SecurityCard } from "~/features/settings/components/SecurityCard";
+import { Sheet, SheetContent } from "~/components/ui/sheet";
+import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 
 const TENANT = {
   id: "tnt_acme",
@@ -24,14 +25,18 @@ const TENANT = {
 
 afterEach(() => vi.restoreAllMocks());
 
-function renderCard(tenant = TENANT) {
+function renderDrawer(tenant = TENANT) {
   const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(tenant);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
     <QueryClientProvider client={client}>
-      <SecurityCard tenant={tenant} />
+      <Sheet open>
+        <SheetContent>
+          <GatewaySettingsForm tenant="acme" policy={tenant.security_policy} onClose={() => {}} />
+        </SheetContent>
+      </Sheet>
     </QueryClientProvider>,
   );
   return save;
@@ -39,7 +44,7 @@ function renderCard(tenant = TENANT) {
 
 it("defaults to applying model changes on the next start and saves another choice (items 219, 220, 239)", async () => {
   const user = userEvent.setup();
-  const save = renderCard();
+  const save = renderDrawer();
   const select = screen.getByRole("combobox", { name: "模型变更需要重启实例时" });
   expect(select).toHaveTextContent("下次启动时生效（默认）");
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
@@ -55,7 +60,7 @@ it("defaults to applying model changes on the next start and saves another choic
 });
 
 it("shows the saved choice without marking the form dirty", () => {
-  renderCard({
+  renderDrawer({
     ...TENANT,
     security_policy: { ...TENANT.security_policy, model_gateway_restart_changes: "warn" },
   });

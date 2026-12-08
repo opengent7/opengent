@@ -33,10 +33,11 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
 import { toast } from "~/components/ui/toast";
 import {
+  ADVANCED_ROUTE_STRATEGIES,
   allGatewayProvidersQuery,
+  CORE_ROUTE_STRATEGIES,
   globalRouteHealthQuery,
   modelGatewayKeys,
-  ROUTE_STRATEGIES,
   type RouteGroup,
   type RouteStrategy,
   routeGroupsPageQuery,
@@ -51,7 +52,6 @@ import { GatewaySettingsButton } from "~/features/model-gateway/components/Gatew
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
 import { RouteGroupEditorSheet } from "~/features/model-gateway/components/RouteGroupEditorSheet";
-import { RoutingSectionTabs } from "~/features/model-gateway/components/RoutingSectionTabs";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -71,7 +71,6 @@ export function RouteGroupsPage({ tenant, cursor }: RouteGroupsPageProps) {
         actions={<GatewaySettingsButton tenant={tenant} focusSection="protection" />}
       />
       <ModelGatewayGate>
-        <RoutingSectionTabs tenant={tenant} active="groups" />
         <GatewayDisabledNotice tenant={tenant} />
         <RouteGroupsBoard tenant={tenant} cursor={cursor} />
       </ModelGatewayGate>
@@ -253,6 +252,12 @@ function RouteGroupCard({
   const { t } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const [strategyOpen, setStrategyOpen] = useState(false);
+  const [showMoreStrategies, setShowMoreStrategies] = useState(false);
+  const isAdvancedStrategy = ADVANCED_ROUTE_STRATEGIES.includes(g.strategy);
+  const visibleStrategies =
+    showMoreStrategies || isAdvancedStrategy
+      ? [...CORE_ROUTE_STRATEGIES, ...ADVANCED_ROUTE_STRATEGIES]
+      : CORE_ROUTE_STRATEGIES;
 
   const disabled = g.status === "disabled";
   const hasDirtyDraft = Boolean(g.has_unpublished_changes);
@@ -498,7 +503,7 @@ function RouteGroupCard({
             </PopoverTrigger>
             <PopoverContent align="start" className="w-80 p-1.5">
               <div className="flex max-h-80 flex-col gap-0.5 overflow-y-auto">
-                {ROUTE_STRATEGIES.map((s) => {
+                {visibleStrategies.map((s) => {
                   const active = s === g.strategy;
                   return (
                     <button
@@ -527,6 +532,17 @@ function RouteGroupCard({
                     </button>
                   );
                 })}
+                {!isAdvancedStrategy ? (
+                  <button
+                    type="button"
+                    className="mt-1 border-t px-2.5 pt-2 pb-1 text-left text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() => setShowMoreStrategies((v) => !v)}
+                  >
+                    {showMoreStrategies
+                      ? t("modelGateway:routeEditor.hideMoreStrategies")
+                      : t("modelGateway:routeEditor.showMoreStrategies")}
+                  </button>
+                ) : null}
               </div>
             </PopoverContent>
           </Popover>

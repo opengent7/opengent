@@ -112,6 +112,8 @@ describe("RouteGroupEditorSheet", () => {
     await user.click(screen.getByRole("button", { name: /高级选项/ }));
     expect(screen.getByText("限流后顺序")).toBeVisible();
 
+    expect(screen.queryByRole("button", { name: "速度优先" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /显示更多策略/ }));
     await user.click(screen.getByRole("button", { name: "速度优先" }));
     expect(screen.getByText(/首内容延迟（TTFT）与输出速度（TPS）/)).toBeVisible();
     expect(screen.getByText("限流后顺序")).toBeVisible();

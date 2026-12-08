@@ -5,7 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import { SecurityCard } from "~/features/settings/components/SecurityCard";
+import { Sheet, SheetContent } from "~/components/ui/sheet";
+import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 
 const TENANT = {
   id: "tnt_acme",
@@ -32,7 +33,11 @@ it("keeps recording backend costs off by default and saves the switch (item 202)
   });
   render(
     <QueryClientProvider client={client}>
-      <SecurityCard tenant={TENANT} />
+      <Sheet open>
+        <SheetContent>
+          <GatewaySettingsForm tenant="acme" policy={TENANT.security_policy} onClose={() => {}} />
+        </SheetContent>
+      </Sheet>
     </QueryClientProvider>,
   );
   const toggle = screen.getByRole("switch", { name: "记录后端实际费用" });

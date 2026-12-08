@@ -8,18 +8,20 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { SecretsTable } from "~/features/config/components/SecretsTable";
 import type { InstanceFilters } from "~/features/instances/api";
 import { InstancesTable } from "~/features/instances/components/InstancesTable";
 import { projectQuery } from "~/features/projects/api";
-import { SecretsTable } from "~/features/config/components/SecretsTable";
 import { ProjectCapabilitiesTab } from "~/features/projects/components/ProjectCapabilitiesTab";
 import { ProjectEgressTab } from "~/features/projects/components/ProjectEgressTab";
 import { ProjectImagesTab } from "~/features/projects/components/ProjectImagesTab";
 import { ProjectLifecycleTab } from "~/features/projects/components/ProjectLifecycleTab";
+import { ProjectLlmBudgetCard } from "~/features/projects/components/ProjectLlmBudgetCard";
 import { ProjectMachinesTab } from "~/features/projects/components/ProjectMachinesTab";
-import { ProjectQuotaTab } from "~/features/projects/components/ProjectQuotaTab";
 import { ProjectMembersTab } from "~/features/projects/components/ProjectMembersTab";
+import { ProjectModelKeysCard } from "~/features/projects/components/ProjectModelKeysCard";
 import { ProjectOverviewTab } from "~/features/projects/components/ProjectOverviewTab";
+import { ProjectQuotaTab } from "~/features/projects/components/ProjectQuotaTab";
 import { PROJECT_TABS, type ProjectTab } from "~/features/projects/search";
 
 type ProjectDetailPageProps = {
@@ -81,36 +83,64 @@ export function ProjectDetailPage({
           <TabsContent value="members" className="pt-4">
             <ProjectMembersTab tenant={tenant} project={query.data} />
           </TabsContent>
-          <TabsContent value="machines" className="pt-4">
-            <ProjectMachinesTab tenant={tenant} project={query.data} />
+          <TabsContent value="compute" className="flex flex-col gap-6 pt-4">
+            <section className="flex flex-col gap-3">
+              <h2 className="text-sm font-medium text-muted-foreground">
+                {t("projects:sections.instances")}
+              </h2>
+              <InstancesTable
+                tenant={tenant}
+                fixedProject={query.data.id}
+                filters={instanceFilters}
+                onFiltersChange={(f) =>
+                  void navigate({ search: { tab: "compute", ...f }, replace: true })
+                }
+              />
+            </section>
+            <section className="flex flex-col gap-3">
+              <h2 className="text-sm font-medium text-muted-foreground">
+                {t("projects:sections.machines")}
+              </h2>
+              <ProjectMachinesTab tenant={tenant} project={query.data} />
+            </section>
           </TabsContent>
-          <TabsContent value="instances" className="pt-4">
-            <InstancesTable
+          <TabsContent value="quota" className="flex flex-col gap-6 pt-4">
+            <ProjectQuotaTab tenant={tenant} project={query.data} />
+            <ProjectLlmBudgetCard tenant={tenant} project={query.data} />
+            <ProjectModelKeysCard
+              key={query.data.model_key_issuers}
               tenant={tenant}
-              fixedProject={query.data.id}
-              filters={instanceFilters}
-              onFiltersChange={(f) =>
-                void navigate({ search: { tab: "instances", ...f }, replace: true })
-              }
+              project={query.data}
             />
           </TabsContent>
-          <TabsContent value="quota" className="pt-4">
-            <ProjectQuotaTab tenant={tenant} project={query.data} />
-          </TabsContent>
-          <TabsContent value="lifecycle" className="pt-4">
-            <ProjectLifecycleTab tenant={tenant} project={query.data} />
-          </TabsContent>
-          <TabsContent value="secrets" className="pt-4">
-            <SecretsTable tenant={tenant} scope="project" projectId={query.data.id} />
-          </TabsContent>
-          <TabsContent value="egress" className="pt-4">
-            <ProjectEgressTab tenant={tenant} project={query.data} />
-          </TabsContent>
-          <TabsContent value="capabilities" className="pt-4">
+          <TabsContent value="capabilities" className="flex flex-col gap-6 pt-4">
             <ProjectCapabilitiesTab tenant={tenant} project={query.data} />
+            <section className="flex flex-col gap-3">
+              <h2 className="text-sm font-medium text-muted-foreground">
+                {t("projects:sections.secrets")}
+              </h2>
+              <SecretsTable tenant={tenant} scope="project" projectId={query.data.id} />
+            </section>
           </TabsContent>
-          <TabsContent value="images" className="pt-4">
-            <ProjectImagesTab tenant={tenant} project={query.data} />
+          <TabsContent value="environment" className="flex flex-col gap-6 pt-4">
+            <section className="flex flex-col gap-3">
+              <h2 className="text-sm font-medium text-muted-foreground">
+                {t("projects:sections.egress")}
+              </h2>
+              <ProjectEgressTab tenant={tenant} project={query.data} />
+            </section>
+            <section className="flex flex-col gap-3">
+              <h2 className="text-sm font-medium text-muted-foreground">
+                {t("projects:sections.lifecycle")}
+              </h2>
+              <ProjectLifecycleTab tenant={tenant} project={query.data} />
+            </section>
+            <section className="flex flex-col gap-3">
+              <h2 className="text-sm font-medium text-muted-foreground">
+                {t("projects:sections.images")}
+              </h2>
+              <ProjectImagesTab tenant={tenant} project={query.data} />
+            </section>
           </TabsContent>
         </Tabs>
       ) : null}

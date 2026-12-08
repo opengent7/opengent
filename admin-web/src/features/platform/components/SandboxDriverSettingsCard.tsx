@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { HelpTip } from "~/components/HelpTip";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Switch } from "~/components/ui/switch";
@@ -44,7 +45,11 @@ export function SandboxDriverSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(sandboxDriverSettingsQuery());
   return (
-    <QuerySettingsCard title={t("sandboxDrivers.title")} query={query}>
+    <QuerySettingsCard
+      title={t("sandboxDrivers.title")}
+      description={t("sandboxDrivers.description")}
+      query={query}
+    >
       {(settings) => (
         <SandboxDriverSettingsForm key={JSON.stringify(settings)} settings={settings} />
       )}
@@ -58,6 +63,9 @@ export function SandboxDriverSettingsForm({ settings }: SandboxDriverSettingsFor
   const { t } = useTranslation(["platform", "machines", "settings"]);
   const [hidden, setHidden] = useState<HiddenDriver[]>(settings.hidden_drivers);
   const registered = (settings.registered_drivers ?? []).filter(isKnown);
+  const verified = registered.filter((d) => !UNVERIFIED_DRIVERS.has(d));
+  const experimental = registered.filter((d) => UNVERIFIED_DRIVERS.has(d));
+  const anyExperimentalEnabled = experimental.some((d) => !settings.hidden_drivers.includes(d));
   const dirty = [...hidden].sort().join(",") !== [...settings.hidden_drivers].sort().join(",");
   const save = useApiMutation({
     mutationFn: () =>
@@ -65,36 +73,47 @@ export function SandboxDriverSettingsForm({ settings }: SandboxDriverSettingsFor
     invalidate: [sandboxDriverSettingsKey()],
     success: t("settings:saved"),
   });
+  const renderDriver = (driver: HiddenDriver) => {
+    const id = `sandbox-driver-${driver}`;
+    return (
+      <Field key={driver} orientation="horizontal">
+        <Switch
+          id={id}
+          checked={!hidden.includes(driver)}
+          onCheckedChange={(on) =>
+            setHidden(on ? hidden.filter((d) => d !== driver) : [...hidden, driver])
+          }
+        />
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor={id}>{t(`machines:sandbox.drivers.${driver}`)}</FieldLabel>
+          <HelpTip
+            content={
+              UNVERIFIED_DRIVERS.has(driver)
+                ? t("platform:sandboxDrivers.unverifiedHelp")
+                : t("platform:sandboxDrivers.verifiedHelp")
+            }
+          />
+        </div>
+      </Field>
+    );
+  };
   return (
     <SettingsCardForm canSave={dirty} saving={save.isPending} onSave={() => save.mutate()}>
       <FieldGroup>
         {registered.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("platform:sandboxDrivers.empty")}</p>
         ) : null}
-        {registered.map((driver) => {
-          const id = `sandbox-driver-${driver}`;
-          return (
-            <Field key={driver} orientation="horizontal">
-              <Switch
-                id={id}
-                checked={!hidden.includes(driver)}
-                onCheckedChange={(on) =>
-                  setHidden(on ? hidden.filter((d) => d !== driver) : [...hidden, driver])
-                }
-              />
-              <div className="flex items-center gap-1.5">
-                <FieldLabel htmlFor={id}>{t(`machines:sandbox.drivers.${driver}`)}</FieldLabel>
-                <HelpTip
-                  content={
-                    UNVERIFIED_DRIVERS.has(driver)
-                      ? t("platform:sandboxDrivers.unverifiedHelp")
-                      : t("platform:sandboxDrivers.verifiedHelp")
-                  }
-                />
-              </div>
-            </Field>
-          );
-        })}
+        {verified.map(renderDriver)}
+        {experimental.length > 0 ? (
+          <AdvancedSection
+            title={t("platform:sandboxDrivers.experimentalTitle")}
+            description={t("platform:sandboxDrivers.experimentalDescription")}
+            defaultOpen={anyExperimentalEnabled}
+            testId="experimental-sandbox-drivers"
+          >
+            <FieldGroup>{experimental.map(renderDriver)}</FieldGroup>
+          </AdvancedSection>
+        ) : null}
         <p className="text-xs text-muted-foreground">{t("platform:sandboxDrivers.effect")}</p>
       </FieldGroup>
     </SettingsCardForm>

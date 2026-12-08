@@ -1,10 +1,11 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, stripSearchParams, useNavigate } from "@tanstack/react-router";
 
 import { CustomImagesPage } from "~/features/custom-images/components/CustomImagesPage";
 import { customImageSearch } from "~/features/custom-images/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/custom-images/")({
   validateSearch: customImageSearch,
+  search: { middlewares: [stripSearchParams({ tab: "images" as const })] },
   component: CustomImagesRoute,
 });
 

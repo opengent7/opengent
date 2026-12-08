@@ -8,9 +8,6 @@ import {
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
-  PlugIcon,
-  ShieldCheckIcon,
-  ShieldEllipsisIcon,
   ShieldIcon,
   SunIcon,
 } from "lucide-react";
@@ -74,49 +71,15 @@ export function CommandMenu() {
     void fn();
   };
 
-  const tenantPages = (() => {
-    if (!access) return [];
-    const base = navLeaves(
-      visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }),
-    ).map((item) => ({
-      key: item.key,
-      icon: item.icon,
-      go: () => navigate({ to: item.to, params: { tenantSlug: access.tenant.slug } }),
-    }));
-    const seen = new Set(base.map((p) => p.key));
-    const extras = can(access, "model_gateway.manage")
-      ? [
-          {
-            key: "modelGatewayPolicies",
-            icon: ShieldCheckIcon,
-            go: () =>
-              navigate({
-                to: "/t/$tenantSlug/config/model-gateway-policies",
-                params: { tenantSlug: access.tenant.slug },
-              }),
-          },
-          {
-            key: "modelGatewayPii",
-            icon: ShieldEllipsisIcon,
-            go: () =>
-              navigate({
-                to: "/t/$tenantSlug/config/model-gateway-pii",
-                params: { tenantSlug: access.tenant.slug },
-              }),
-          },
-          {
-            key: "modelGatewayPlugins",
-            icon: PlugIcon,
-            go: () =>
-              navigate({
-                to: "/t/$tenantSlug/config/model-gateway-plugins",
-                params: { tenantSlug: access.tenant.slug },
-              }),
-          },
-        ].filter((p) => !seen.has(p.key))
-      : [];
-    return [...base, ...extras];
-  })();
+  const tenantPages = access
+    ? navLeaves(
+        visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }),
+      ).map((item) => ({
+        key: item.key,
+        icon: item.icon,
+        go: () => navigate({ to: item.to, params: { tenantSlug: access.tenant.slug } }),
+      }))
+    : [];
 
   const pages = platform
     ? PLATFORM_NAV.flatMap((g) => g.items).map((item) => ({
@@ -225,7 +188,7 @@ export function CommandMenu() {
             </CommandItem>
             <CommandItem
               value={`account password ${t("shell:userMenu.changePassword")}`}
-              onSelect={() => run(() => navigate({ to: "/change-password" }))}
+              onSelect={() => run(() => navigate({ to: "/account/password" }))}
             >
               <KeyRoundIcon />
               {t("shell:userMenu.changePassword")}

@@ -22,7 +22,6 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
-import { RoutingSectionTabs } from "~/features/model-gateway/components/RoutingSectionTabs";
 import { tenantKeys, tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -90,7 +89,6 @@ export function PIIMaskingPage({ tenant }: { tenant: string }) {
         title={t("modelGateway:piiPage.title")}
         description={t("modelGateway:piiPage.description")}
       />
-      <RoutingSectionTabs tenant={tenant} active="pii" />
       {detail.isError ? (
         <ErrorAlert error={detail.error} />
       ) : detail.data ? (

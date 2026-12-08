@@ -37,7 +37,6 @@ export const sshInstallSchema = z
       .trim()
       .max(128, validationKey.fingerprint)
       .refine((value) => value === "" || value.startsWith("SHA256:"), validationKey.fingerprint),
-    keep_credential: z.boolean(),
   })
   .superRefine((value, context) => {
     const hasPrivateKey = value.private_key.trim().length > 0;
@@ -65,7 +64,7 @@ export function sshInstallBody(value: SSHInstallFormValues): SSHInstallRequest {
     host: value.host.trim(),
     port: value.port,
     username: value.username.trim(),
-    keep_credential: value.keep_credential,
+    keep_credential: false,
     ...(fingerprint ? { host_key_fingerprint: fingerprint } : {}),
   };
 

@@ -308,6 +308,8 @@
       "label": "Features",
       "help": "Select what the image actually includes. Features cannot be changed after registration.",
       "none": "—",
+      "deprecatedTitle": "Deprecated compatibility features",
+      "deprecatedDescription": "Only needed for legacy images that still mount agent packages.",
       "mcpNeedsTrustedIssuer": "MCP connect assertions also require the trusted issuer feature; the server may reject the registration otherwise.",
       "items": {
         "trusted_issuer": {
@@ -386,6 +388,12 @@
     "actorPlaceholder": "Actor ID"
   },
   "system": {
+    "tabs": {
+      "general": "General & branding",
+      "security": "Security & policy",
+      "sandbox": "Sandboxes & relay",
+      "desktop": "Desktop releases"
+    },
     "domains": "Domains",
     "domainsDescription": "Set by the deployment configuration; read-only here",
     "publicUrl": "Console URL",
@@ -393,7 +401,7 @@
     "localEnvDomainTitle": "Instance environment domain still points to localhost",
     "localEnvDomain": "The console URL is public, but the instance environment domain (OPENGENT_ENV_DOMAIN) is still localhost. Remote desktop and web clients will fail to connect to *.env.localhost. Configure wildcard DNS and TLS for a dedicated domain and update OPENGENT_ENV_DOMAIN on the server.",
     "sameSiteTitle": "Instance domain overlaps the console domain",
-    "sameSite": "The instance environment domain equals or is a parent or subdomain of the console host, so pages inside instances can read or set some console cookies. Use a separate domain for instances (PRD §7.7)",
+    "sameSite": "The instance environment domain equals or is a parent or subdomain of the console host, so pages inside instances can read or set some console cookies. Use a separate domain for instances.",
     "branding": "Platform branding",
     "brandingDescription": "Tenants without their own branding use this name, logo and primary color"
   },
@@ -507,7 +515,7 @@
     "started": "Verification accepted. View progress in the reports.",
     "force": "Force continue",
     "reason": "Reason for override",
-    "gateHelp": "This version has not passed automated verification yet. Running verification under System Settings → Runtime verification is recommended; for testing or emergencies, provide a reason (up to 500 characters) to set it as default directly. The reason is recorded in the audit log.",
+    "gateHelp": "This version has not passed automated verification yet. Running verification under Runtime versions → Runtime verification is recommended; for testing or emergencies, provide a reason (up to 500 characters) to set it as default directly. The reason is recorded in the audit log.",
     "checks": {
       "t3": "T3 version",
       "codex": "Codex version",
@@ -603,6 +611,8 @@
     "auditRegistryTokensHelp": "When off, only debug logs are written. When on, every issuance is audited, which can be a lot of entries.",
     "notifyK8sWarnings": "Notify existing K8s credential warnings when enabling builds",
     "notifyK8sWarningsHelp": "When the build service changes from disabled to enabled, send one notification for existing K8s pull credential warnings.",
+    "advancedOps": "Advanced operations & node image GC",
+    "advancedOpsHelp": "Low-frequency node image cleanup thresholds and one-time K8s warning backfill.",
     "nodeGC": "Node image GC",
     "nodeGCHelp": "Thresholds delivered to Docker and SSH nodes; applied at the next hourly collection.",
     "nodeGCFields": {
@@ -690,6 +700,8 @@
     "empty": "No sandbox drivers are registered in this deployment.",
     "verifiedHelp": "Passed the conformance tests on a real platform.",
     "unverifiedHelp": "Verified only against a test double; the conformance tests on the real platform are pending (see the operations guide). You can turn it off until they pass.",
+    "experimentalTitle": "Experimental sandbox drivers",
+    "experimentalDescription": "Drivers not yet conformance-tested on a live platform; enable only as needed.",
     "effect": "Only affects targets connected afterwards."
   },
   "agentPackages": {

@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocation } from "@tanstack/react-router";
-import { ArrowLeftIcon, BotIcon, KeyIcon, ShieldIcon } from "lucide-react";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { ArrowLeftIcon, BotIcon, KeyIcon, KeyRoundIcon, ShieldIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { BrandMark } from "~/components/BrandMark";
 import {
   Sidebar,
   SidebarContent,
@@ -28,9 +29,9 @@ import {
   TENANT_NAV,
   visibleNav,
 } from "~/features/shell/nav";
+import { useShellStore } from "~/features/shell/store";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 
-type MarkProps = { label: string };
 type TenantNavProps = { access: TenantAccess };
 
 export function AppSidebar() {
@@ -57,25 +58,27 @@ export function AppSidebar() {
   );
 }
 
-function Mark({ label }: MarkProps) {
-  return (
-    <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-semibold text-sidebar-primary-foreground">
-      {label.slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
-
 function TenantHeader() {
   const tenant = useCurrentTenant();
   const branding = useQuery(publicBrandingQuery());
+  const activeBranding = tenant?.branding ?? branding.data?.branding;
+  const lightAssetId =
+    tenant?.branding.logo_light_asset_id ?? branding.data?.branding.logo_light_asset_id;
+  const darkAssetId =
+    tenant?.branding.logo_dark_asset_id ?? branding.data?.branding.logo_dark_asset_id;
   const name =
-    tenant?.branding.display_name ||
+    activeBranding?.display_name ||
     tenant?.name ||
     branding.data?.branding.display_name ||
     "OpenGent";
   const content = (
     <>
-      <Mark label={name} />
+      <BrandMark
+        key={`${lightAssetId ?? ""}:${darkAssetId ?? ""}`}
+        label={name}
+        lightAssetId={lightAssetId}
+        darkAssetId={darkAssetId}
+      />
       <span className="truncate group-data-[collapsible=icon]:hidden">{name}</span>
     </>
   );
@@ -205,13 +208,18 @@ function PlatformNav() {
 function AccountNav() {
   const { t } = useTranslation("shell");
   const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const lastConsolePath = useShellStore((s) => s.lastConsolePath);
   return (
     <>
       <SidebarGroup>
         <SidebarGroupContent>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton tooltip={t("sidebar.backToConsole")} render={<Link to="/" />}>
+              <SidebarMenuButton
+                tooltip={t("sidebar.backToConsole")}
+                onClick={() => void navigate({ to: (lastConsolePath ?? "/") as never })}
+              >
                 <ArrowLeftIcon />
                 <span>{t("sidebar.backToConsole")}</span>
               </SidebarMenuButton>
@@ -241,6 +249,16 @@ function AccountNav() {
               >
                 <BotIcon />
                 <span>{t("userMenu.modelKeys")}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip={t("userMenu.changePassword")}
+                isActive={pathname === "/account/password"}
+                render={<Link to="/account/password" />}
+              >
+                <KeyRoundIcon />
+                <span>{t("userMenu.changePassword")}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>

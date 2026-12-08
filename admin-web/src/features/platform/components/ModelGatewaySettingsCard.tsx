@@ -41,6 +41,7 @@ export function ModelGatewaySettingsCard() {
   return (
     <QuerySettingsCard
       title={t("platformSettings.title")}
+      description={t("platformSettings.description")}
       query={query}
       skeletonClassName="h-24"
       testId="model-gateway-settings"

@@ -17,16 +17,20 @@
   },
   "actionsFor": "{name} 的操作",
   "tabs": {
-    "overview": "概要",
+    "overview": "概要与设置",
     "members": "成员",
-    "machines": "可用机器",
+    "compute": "机器与实例",
+    "quota": "配额与预算",
+    "capabilities": "能力与密钥",
+    "environment": "环境与安全"
+  },
+  "sections": {
     "instances": "实例",
-    "quota": "配额",
-    "lifecycle": "生命周期",
+    "machines": "可用机器",
     "secrets": "项目级密钥",
-    "egress": "出站",
-    "capabilities": "Skill / MCP / 插件",
-    "images": "镜像"
+    "egress": "网络出站",
+    "lifecycle": "生命周期",
+    "images": "自定义镜像"
   },
   "create": {
     "open": "创建项目",

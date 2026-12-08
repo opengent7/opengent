@@ -5,7 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import { SecurityCard } from "~/features/settings/components/SecurityCard";
+import { Sheet, SheetContent } from "~/components/ui/sheet";
+import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 
 const TENANT = {
   id: "tnt_acme",
@@ -32,7 +33,11 @@ it("keeps Phase 3 model gateway opt-in switches off by default and saves them (D
   });
   render(
     <QueryClientProvider client={client}>
-      <SecurityCard tenant={TENANT} />
+      <Sheet open>
+        <SheetContent>
+          <GatewaySettingsForm tenant="acme" policy={TENANT.security_policy} onClose={() => {}} />
+        </SheetContent>
+      </Sheet>
     </QueryClientProvider>,
   );
 

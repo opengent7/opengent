@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -28,8 +29,23 @@ import { signOut } from "~/features/auth/session";
 export const MIN_PASSWORD_LENGTH = 12;
 
 type ChangePasswordPageProps = { forced: boolean };
+type ChangePasswordCardProps = { forced: boolean; inShell?: boolean };
+
+export function AccountPasswordPage() {
+  const { t } = useTranslation("auth");
+  return (
+    <div className="flex max-w-lg flex-col gap-6">
+      <PageHeader title={t("changePassword.title")} description={t("changePassword.description")} />
+      <ChangePasswordFormCard forced={false} inShell />
+    </div>
+  );
+}
 
 export function ChangePasswordPage({ forced }: ChangePasswordPageProps) {
+  return <AuthLayout>{() => <ChangePasswordFormCard forced={forced} />}</AuthLayout>;
+}
+
+export function ChangePasswordFormCard({ forced, inShell = false }: ChangePasswordCardProps) {
   const { t } = useTranslation(["auth", "common"]);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -62,7 +78,11 @@ export function ChangePasswordPage({ forced }: ChangePasswordPageProps) {
       // 重新读取当前用户：壳层的 beforeLoad 用缓存判断是否仍需改密。
       await queryClient.fetchQuery({ ...meQuery(), staleTime: 0 });
       toast.add({ title: t("auth:changePassword.success"), type: "success" });
-      await navigate({ to: "/" });
+      if (inShell) {
+        form.reset();
+      } else {
+        await navigate({ to: "/" });
+      }
     } catch (err) {
       setError(err);
     }
@@ -76,74 +96,72 @@ export function ChangePasswordPage({ forced }: ChangePasswordPageProps) {
 
   const { errors, isSubmitting } = form.formState;
   return (
-    <AuthLayout>
-      {() => (
-        <Card>
-          <form onSubmit={onSubmit} noValidate>
-            <CardHeader>
-              <CardTitle>{t("auth:changePassword.title")}</CardTitle>
-              <CardDescription>
-                {forced ? t("auth:changePassword.forced") : t("auth:changePassword.description")}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <FieldGroup>
-                {error ? <ErrorAlert error={error} /> : null}
-                <Field data-invalid={Boolean(errors.current)}>
-                  <FieldLabel htmlFor="pw-current">{t("auth:changePassword.current")}</FieldLabel>
-                  <Input
-                    id="pw-current"
-                    type="password"
-                    autoComplete="current-password"
-                    autoFocus
-                    aria-invalid={Boolean(errors.current)}
-                    {...form.register("current")}
-                  />
-                  <FieldError errors={[errors.current]} />
-                </Field>
-                <Field data-invalid={Boolean(errors.next)}>
-                  <FieldLabel htmlFor="pw-new">{t("auth:changePassword.new")}</FieldLabel>
-                  <Input
-                    id="pw-new"
-                    type="password"
-                    autoComplete="new-password"
-                    aria-invalid={Boolean(errors.next)}
-                    {...form.register("next")}
-                  />
-                  <FieldDescription>{t("auth:changePassword.hint")}</FieldDescription>
-                  <FieldError errors={[errors.next]} />
-                </Field>
-                <Field data-invalid={Boolean(errors.confirm)}>
-                  <FieldLabel htmlFor="pw-confirm">{t("auth:changePassword.confirm")}</FieldLabel>
-                  <Input
-                    id="pw-confirm"
-                    type="password"
-                    autoComplete="new-password"
-                    aria-invalid={Boolean(errors.confirm)}
-                    {...form.register("confirm")}
-                  />
-                  <FieldError errors={[errors.confirm]} />
-                </Field>
-              </FieldGroup>
-            </CardContent>
-            <CardFooter className="flex justify-between gap-2">
-              {forced ? (
-                <Button type="button" variant="ghost" onClick={onSignOut}>
-                  {t("common:actions.signOut")}
-                </Button>
-              ) : (
-                <Button type="button" variant="ghost" onClick={() => void navigate({ to: "/" })}>
-                  {t("common:actions.cancel")}
-                </Button>
-              )}
-              <Button type="submit" disabled={isSubmitting}>
-                {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
-                {t("auth:changePassword.submit")}
-              </Button>
-            </CardFooter>
-          </form>
-        </Card>
-      )}
-    </AuthLayout>
+    <Card>
+      <form onSubmit={onSubmit} noValidate>
+        {inShell ? null : (
+          <CardHeader>
+            <CardTitle>{t("auth:changePassword.title")}</CardTitle>
+            <CardDescription>
+              {forced ? t("auth:changePassword.forced") : t("auth:changePassword.description")}
+            </CardDescription>
+          </CardHeader>
+        )}
+        <CardContent className={inShell ? "pt-6" : undefined}>
+          <FieldGroup>
+            {error ? <ErrorAlert error={error} /> : null}
+            <Field data-invalid={Boolean(errors.current)}>
+              <FieldLabel htmlFor="pw-current">{t("auth:changePassword.current")}</FieldLabel>
+              <Input
+                id="pw-current"
+                type="password"
+                autoComplete="current-password"
+                autoFocus
+                aria-invalid={Boolean(errors.current)}
+                {...form.register("current")}
+              />
+              <FieldError errors={[errors.current]} />
+            </Field>
+            <Field data-invalid={Boolean(errors.next)}>
+              <FieldLabel htmlFor="pw-new">{t("auth:changePassword.new")}</FieldLabel>
+              <Input
+                id="pw-new"
+                type="password"
+                autoComplete="new-password"
+                aria-invalid={Boolean(errors.next)}
+                {...form.register("next")}
+              />
+              <FieldDescription>{t("auth:changePassword.hint")}</FieldDescription>
+              <FieldError errors={[errors.next]} />
+            </Field>
+            <Field data-invalid={Boolean(errors.confirm)}>
+              <FieldLabel htmlFor="pw-confirm">{t("auth:changePassword.confirm")}</FieldLabel>
+              <Input
+                id="pw-confirm"
+                type="password"
+                autoComplete="new-password"
+                aria-invalid={Boolean(errors.confirm)}
+                {...form.register("confirm")}
+              />
+              <FieldError errors={[errors.confirm]} />
+            </Field>
+          </FieldGroup>
+        </CardContent>
+        <CardFooter className={inShell ? "justify-end gap-2" : "flex justify-between gap-2"}>
+          {inShell ? null : forced ? (
+            <Button type="button" variant="ghost" onClick={onSignOut}>
+              {t("common:actions.signOut")}
+            </Button>
+          ) : (
+            <Button type="button" variant="ghost" onClick={() => void navigate({ to: "/" })}>
+              {t("common:actions.cancel")}
+            </Button>
+          )}
+          <Button type="submit" disabled={isSubmitting}>
+            {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
+            {t("auth:changePassword.submit")}
+          </Button>
+        </CardFooter>
+      </form>
+    </Card>
   );
 }

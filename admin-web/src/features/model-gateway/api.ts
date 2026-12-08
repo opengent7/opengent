@@ -97,6 +97,12 @@ export const POLICY_CALLER_KINDS = [
 ] as const satisfies readonly GatewayPolicyCallerKind[];
 export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;
 export const PROTOCOLS = ["chat", "responses", "anthropic"] as const;
+export const CORE_ROUTE_STRATEGIES = [
+  "order",
+  "weighted",
+  "rotate",
+  "manual",
+] as const satisfies readonly RouteStrategy[];
 export const ROUTE_STRATEGIES = [
   "order",
   "rotate",
@@ -110,6 +116,9 @@ export const ROUTE_STRATEGIES = [
   "drain",
   "manual",
 ] as const satisfies readonly RouteStrategy[];
+export const ADVANCED_ROUTE_STRATEGIES = ROUTE_STRATEGIES.filter(
+  (s) => !(CORE_ROUTE_STRATEGIES as readonly string[]).includes(s),
+);
 export const AFFINITY_MODES = [
   "auto",
   "session",
