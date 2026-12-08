@@ -340,7 +340,7 @@ wheels = [
 
 [[package]]
 name = "opengent"
-version = "0.1.12"
+version = "0.1.15"
 source = { editable = "." }
 dependencies = [
     { name = "attrs" },
