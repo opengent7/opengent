@@ -24,6 +24,8 @@ const RUNTIME: Runtime = {
   min_client_version: "",
   agent_constraints: {},
   features: ["trusted_issuer", "acp:qwen-code"],
+  installed_clis: { "claude-code": "2.1.300", codex: "0.162.1" },
+  manifest_source: "image_labels",
   status: "published",
   is_default: true,
   blocked_reason: "",
@@ -35,6 +37,10 @@ const label = (key: "trusted_issuer" | "mcp_assertion" | "acp_qwen_code" | "ide_
 
 function setup(items: Runtime[] = [RUNTIME]) {
   vi.spyOn(api.runtimes, "list").mockResolvedValue({ items });
+  vi.spyOn(api.platform, "getRuntimeRegistrationSettings").mockResolvedValue({
+    auto_verify_on_register: true,
+    auto_promote: "manual",
+  });
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -68,8 +74,8 @@ describe("missingTrustedIssuer", () => {
   });
 });
 
-describe("RuntimesPage compatibility", () => {
-  it("shows the compatible agent ranges of each runtime", async () => {
+describe("RuntimesPage compatibility & metadata", () => {
+  it("shows preinstalled CLIs, manifest source, and compatible agent ranges read-only", async () => {
     setup([
       RUNTIME,
       {
@@ -77,15 +83,21 @@ describe("RuntimesPage compatibility", () => {
         id: "rtv_2",
         version: "0.5.0",
         is_default: false,
+        installed_clis: undefined,
+        manifest_source: "manual",
         agent_constraints: { codex: ">=0.150.0" },
       },
     ]);
-    expect(await screen.findByText("codex >=0.150.0")).toBeVisible();
+    expect(await screen.findByText("claude-code 2.1.300")).toBeVisible();
+    expect(screen.getByText("codex 0.162.1")).toBeVisible();
+    expect(screen.getByText(i18n.t("platform:runtimes.sources.image_labels"))).toBeVisible();
+    expect(screen.getByText(i18n.t("platform:runtimes.sources.manual"))).toBeVisible();
+    expect(screen.getByText("codex >=0.150.0")).toBeVisible();
     expect(screen.getByText(i18n.t("platform:runtimes.anyAgent"))).toBeVisible();
   });
 });
 
-describe("RuntimesPage features", () => {
+describe("RuntimesPage auto-register & legacy fallback", () => {
   it("shows declared features read-only in the list", async () => {
     setup();
     expect(await screen.findByText(label("trusted_issuer"))).toBeVisible();
@@ -94,21 +106,145 @@ describe("RuntimesPage features", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
-  it("submits the selected features in enum order", async () => {
+  it("defaults to auto-registering from an image digest without manual feature checkboxes", async () => {
     setup([]);
-    const create = vi.spyOn(api.runtimes, "create").mockResolvedValue(RUNTIME);
+    const digest = `registry.example.com/opengent/runtime@sha256:${"b".repeat(64)}`;
+    const register = vi.spyOn(api.runtimes, "registerFromImage").mockResolvedValue({
+      created: true,
+      verification_id: "rvf_1",
+      runtime: { ...RUNTIME, version: "0.5.0", image: digest },
+    });
+    const user = userEvent.setup();
     const dialog = within(await openAddDialog());
 
-    await userEvent.type(dialog.getByLabelText(i18n.t("platform:runtimes.version")), "0.5.0");
-    await userEvent.type(dialog.getByLabelText(i18n.t("platform:runtimes.t3")), "0.0.47");
-    await userEvent.type(
+    expect(dialog.queryByRole("checkbox", { name: label("trusted_issuer") })).toBeNull();
+    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.image")), digest);
+    await user.click(
+      dialog.getByRole("button", { name: i18n.t("platform:runtimes.offlineOptionsToggle") }),
+    );
+    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.versionOverride")), "0.5.0");
+    await user.click(
+      dialog.getByRole("checkbox", { name: i18n.t("platform:runtimes.skipAutoVerify") }),
+    );
+    await user.click(
+      dialog.getByRole("button", { name: i18n.t("platform:runtimes.registerFromImage") }),
+    );
+
+    await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    expect(register.mock.calls[0]?.[0]?.body).toEqual({
+      image: digest,
+      version: "0.5.0",
+      manifest: undefined,
+      auto_verify: false,
+    });
+  });
+
+  it("supports submitting an offline runtime.json manifest in auto-register mode", async () => {
+    setup([]);
+    const digest = `registry.example.com/opengent/runtime@sha256:${"c".repeat(64)}`;
+    const register = vi.spyOn(api.runtimes, "registerFromImage").mockResolvedValue({
+      created: true,
+      runtime: { ...RUNTIME, version: "0.5.1", image: digest, manifest_source: "manifest" },
+    });
+    const user = userEvent.setup();
+    const dialog = within(await openAddDialog());
+
+    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.image")), digest);
+    await user.click(
+      dialog.getByRole("button", { name: i18n.t("platform:runtimes.offlineOptionsToggle") }),
+    );
+    const manifestInput = dialog.getByLabelText(i18n.t("platform:runtimes.manifestJson"));
+    await user.click(manifestInput);
+    await user.paste("{invalid");
+    expect(dialog.getByText(i18n.t("platform:runtimes.manifestJsonInvalid"))).toBeVisible();
+    expect(
+      dialog.getByRole("button", { name: i18n.t("platform:runtimes.registerFromImage") }),
+    ).toBeDisabled();
+
+    await user.clear(manifestInput);
+    await user.paste(
+      JSON.stringify({
+        schema: 1,
+        version: "0.5.1",
+        t3_version: "0.1.15",
+        features: ["trusted_issuer"],
+        clis: { "claude-code": "2.1.300" },
+      }),
+    );
+    await user.click(
+      dialog.getByRole("button", { name: i18n.t("platform:runtimes.registerFromImage") }),
+    );
+
+    await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    expect(register.mock.calls[0]?.[0]?.body).toMatchObject({
+      image: digest,
+      manifest: {
+        schema: 1,
+        version: "0.5.1",
+        t3_version: "0.1.15",
+        features: ["trusted_issuer"],
+        clis: { "claude-code": "2.1.300" },
+      },
+    });
+  });
+
+  it("ignores collapsed offline inputs during validation and submission", async () => {
+    setup([]);
+    const digest = `registry.example.com/opengent/runtime@sha256:${"d".repeat(64)}`;
+    const register = vi.spyOn(api.runtimes, "registerFromImage").mockResolvedValue({
+      created: true,
+      runtime: { ...RUNTIME, version: "0.5.2", image: digest },
+    });
+    const user = userEvent.setup();
+    const dialog = within(await openAddDialog());
+
+    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.image")), digest);
+    const toggle = dialog.getByRole("button", {
+      name: i18n.t("platform:runtimes.offlineOptionsToggle"),
+    });
+    await user.click(toggle);
+    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.versionOverride")), "0.5.2");
+    const manifestInput = dialog.getByLabelText(i18n.t("platform:runtimes.manifestJson"));
+    await user.click(manifestInput);
+    await user.paste("{invalid");
+    const submit = dialog.getByRole("button", {
+      name: i18n.t("platform:runtimes.registerFromImage"),
+    });
+    expect(submit).toBeDisabled();
+
+    // Collapsing clears hidden offline inputs from validation and payload.
+    await user.click(toggle);
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+
+    await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    expect(register.mock.calls[0]?.[0]?.body).toEqual({
+      image: digest,
+      version: undefined,
+      manifest: undefined,
+      auto_verify: undefined,
+    });
+  });
+
+  it("allows legacy manual registration with selected features in enum order", async () => {
+    setup([]);
+    const create = vi.spyOn(api.runtimes, "create").mockResolvedValue(RUNTIME);
+    const user = userEvent.setup();
+    const dialog = within(await openAddDialog());
+
+    await user.click(
+      dialog.getByRole("button", { name: i18n.t("platform:runtimes.switchToManual") }),
+    );
+    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.version")), "0.5.0");
+    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.t3")), "0.0.47");
+    await user.type(
       dialog.getByLabelText(i18n.t("platform:runtimes.image")),
       `registry.example.com/opengent/runtime@sha256:${"b".repeat(64)}`,
     );
-    await userEvent.click(dialog.getByRole("checkbox", { name: label("ide_code_server") }));
-    await userEvent.click(dialog.getByRole("checkbox", { name: label("acp_qwen_code") }));
-    await userEvent.click(dialog.getByRole("checkbox", { name: label("trusted_issuer") }));
-    await userEvent.click(dialog.getByRole("button", { name: i18n.t("common:actions.add") }));
+    await user.click(dialog.getByRole("checkbox", { name: label("ide_code_server") }));
+    await user.click(dialog.getByRole("checkbox", { name: label("acp_qwen_code") }));
+    await user.click(dialog.getByRole("checkbox", { name: label("trusted_issuer") }));
+    await user.click(dialog.getByRole("button", { name: i18n.t("common:actions.add") }));
 
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0]?.[0]?.body).toMatchObject({
@@ -118,15 +254,19 @@ describe("RuntimesPage features", () => {
     });
   });
 
-  it("warns, without blocking, when mcp_assertion lacks trusted_issuer", async () => {
+  it("warns, without blocking, when mcp_assertion lacks trusted_issuer in manual mode", async () => {
     setup([]);
+    const user = userEvent.setup();
     const dialog = within(await openAddDialog());
+    await user.click(
+      dialog.getByRole("button", { name: i18n.t("platform:runtimes.switchToManual") }),
+    );
     const hint = i18n.t("platform:runtimes.features.mcpNeedsTrustedIssuer");
 
     expect(dialog.queryByText(hint)).toBeNull();
-    await userEvent.click(dialog.getByRole("checkbox", { name: label("mcp_assertion") }));
+    await user.click(dialog.getByRole("checkbox", { name: label("mcp_assertion") }));
     expect(dialog.getByText(hint)).toBeVisible();
-    await userEvent.click(dialog.getByRole("checkbox", { name: label("trusted_issuer") }));
+    await user.click(dialog.getByRole("checkbox", { name: label("trusted_issuer") }));
     expect(dialog.queryByText(hint)).toBeNull();
   });
 

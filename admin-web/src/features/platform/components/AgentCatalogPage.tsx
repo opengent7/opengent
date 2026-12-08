@@ -1,7 +1,13 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BotIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import {
+  BotIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -38,7 +44,6 @@ import {
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
-import { Switch } from "~/components/ui/switch";
 import {
   BINARY_PLATFORMS,
   type BinaryPlatform,
@@ -48,8 +53,17 @@ import {
   type PackagesForm,
 } from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { agentsQuery, agentVersionsQuery, catalogKeys } from "~/features/platform/api";
-import { AgentPackageSettingsCard } from "~/features/platform/components/AgentPackageSettingsCard";
+import {
+  agentPackageSettingsQuery,
+  agentsQuery,
+  agentVersionsQuery,
+  catalogKeys,
+  runtimesQuery,
+} from "~/features/platform/api";
+import {
+  AgentPackageSettingsCard,
+  hasActiveAgentPackageOverrides,
+} from "~/features/platform/components/AgentPackageSettingsCard";
 import { ArtifactList } from "~/features/platform/components/ArtifactList";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { UploadArtifactDialog } from "~/features/platform/components/UploadArtifactDialog";
@@ -58,7 +72,12 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Agent = components["schemas"]["AgentDefinition"];
 type Version = components["schemas"]["AgentVersion"];
-type AgentCardProps = { agent: Agent };
+type Runtime = components["schemas"]["RuntimeVersion"];
+type AgentCardProps = {
+  agent: Agent;
+  defaultRuntime?: Runtime;
+  packageModeActive: boolean;
+};
 type AddVersionDialogProps = { agent: Agent; onClose: () => void };
 const CAN = {
   verify: ["discovered", "testing"],
@@ -69,28 +88,40 @@ const CAN = {
 export function AgentCatalogPage() {
   const { t } = useTranslation(["platform", "nav"]);
   const agents = useQuery(agentsQuery());
+  const runtimes = useQuery(runtimesQuery());
+  const packageSettings = useQuery(agentPackageSettingsQuery());
+  const defaultRuntime = (runtimes.data?.items ?? []).find((r) => r.is_default);
+  const packageModeActive = hasActiveAgentPackageOverrides(packageSettings.data);
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.agentCatalog")} />
-      <AgentPackageSettingsCard />
       {agents.isPending ? (
         <Skeleton className="h-48" />
       ) : agents.isError ? (
         <ErrorAlert error={agents.error} />
       ) : (
-        (agents.data.items as Agent[]).map((a) => <AgentCard key={a.key} agent={a} />)
+        (agents.data.items as Agent[]).map((a) => (
+          <AgentCard
+            key={a.key}
+            agent={a}
+            defaultRuntime={defaultRuntime}
+            packageModeActive={packageModeActive}
+          />
+        ))
       )}
+      <AgentPackageSettingsCard />
     </div>
   );
 }
 
-function AgentCard({ agent }: AgentCardProps) {
+function AgentCard({ agent, defaultRuntime, packageModeActive }: AgentCardProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "agents", "common"]);
   const versions = useQuery(agentVersionsQuery(agent.key));
   const [adding, setAdding] = useState(false);
   const [blocking, setBlocking] = useState<Version | null>(null);
   const [uploading, setUploading] = useState<Version | null>(null);
+  const [showLegacy, setShowLegacy] = useState(false);
   const invalidate = [catalogKeys.versions(agent.key)];
   const fetchArtifacts = useApiMutation({
     mutationFn: (v: { version: Version; force: boolean }) =>
@@ -120,13 +151,12 @@ function AgentCard({ agent }: AgentCardProps) {
     invalidate,
     success: (_, v) => t("platform:agents.done.block", { version: v.version.version }),
   });
-  const toggleDefault = useApiMutation({
-    mutationFn: (enabled: boolean) =>
-      api.agents.update({ path: { agent: agent.key }, body: { enabled_by_default: enabled } }),
-    invalidate: [catalogKeys.agents()],
-    success: t("platform:agents.updated"),
-  });
   const acp = agent.kind === "acp";
+  const preinstalledVersion = defaultRuntime?.installed_clis?.[agent.key];
+  const versionItems = versions.data?.items as Version[] | undefined;
+  const hasLegacyVersions = (versionItems?.length ?? 0) > 0;
+  const showTable = acp || packageModeActive || hasLegacyVersions || showLegacy || versions.isError;
+
   const columns: ColumnDef<Version>[] = [
     {
       id: "version",
@@ -287,7 +317,11 @@ function AgentCard({ agent }: AgentCardProps) {
           <CardTitle className="flex items-center gap-2">
             {agent.display_name}
             <span className="font-mono text-xs font-normal text-muted-foreground">{agent.key}</span>
-            {acp ? <Badge variant="outline">{t("agents:kinds.acp")}</Badge> : null}
+            {acp ? (
+              <Badge variant="outline">{t("agents:kinds.acp")}</Badge>
+            ) : (
+              <Badge variant="secondary">{t("platform:agents.preinstalledBadge")}</Badge>
+            )}
           </CardTitle>
           <CardDescription>
             {agent.acp
@@ -303,35 +337,80 @@ function AgentCard({ agent }: AgentCardProps) {
           <span className="text-xs text-muted-foreground">
             {t("platform:agents.acpTenantEnable")}
           </span>
-        ) : (
-          <Field orientation="horizontal" className="w-auto">
-            <Switch
-              id={`agent-default-${agent.key}`}
-              checked={agent.enabled_by_default}
-              onCheckedChange={(c) => toggleDefault.mutate(c)}
-            />
-            <FieldLabel htmlFor={`agent-default-${agent.key}`}>
-              {t("platform:agents.enabledByDefault")}
-            </FieldLabel>
-          </Field>
-        )}
+        ) : preinstalledVersion ? (
+          <Badge variant="outline" className="font-mono">
+            {preinstalledVersion}
+          </Badge>
+        ) : null}
       </CardHeader>
-      <CardContent>
-        <DataTable
-          columns={columns}
-          data={versions.data?.items as Version[] | undefined}
-          isPending={versions.isPending}
-          error={versions.error}
-          onRetry={() => void versions.refetch()}
-          getRowId={(v) => v.id}
-          toolbar={
-            <Button size="sm" onClick={() => setAdding(true)}>
-              <PlusIcon data-icon="inline-start" />
-              {t("platform:agents.addVersion")}
-            </Button>
-          }
-          empty={{ icon: BotIcon, title: t("agents:noVersions") }}
-        />
+      <CardContent className="flex flex-col gap-4">
+        {!acp ? (
+          <p className="text-xs text-muted-foreground">
+            {defaultRuntime
+              ? preinstalledVersion
+                ? t("platform:agents.preinstalledFromDefault", {
+                    runtime: defaultRuntime.version,
+                    version: preinstalledVersion,
+                  })
+                : t("platform:agents.preinstalledUnknownFromDefault", {
+                    runtime: defaultRuntime.version,
+                  })
+              : t("platform:agents.preinstalledNoDefault")}
+          </p>
+        ) : null}
+        {showTable ? (
+          <>
+            {!acp && !packageModeActive && !hasLegacyVersions ? (
+              <div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2 h-8 text-xs text-muted-foreground"
+                  aria-expanded={true}
+                  onClick={() => setShowLegacy(false)}
+                >
+                  <ChevronDownIcon data-icon="inline-start" />
+                  {t("platform:agents.legacyVersionsToggle")}
+                </Button>
+              </div>
+            ) : null}
+            <DataTable
+              columns={columns}
+              data={versionItems}
+              isPending={versions.isPending}
+              error={versions.error}
+              onRetry={() => void versions.refetch()}
+              getRowId={(v) => v.id}
+              toolbar={
+                <Button size="sm" onClick={() => setAdding(true)}>
+                  <PlusIcon data-icon="inline-start" />
+                  {t("platform:agents.addVersion")}
+                </Button>
+              }
+              empty={{ icon: BotIcon, title: t("agents:noVersions") }}
+            />
+          </>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <p className="text-xs text-muted-foreground">
+              {t("platform:agents.legacyVersionsHelp")}
+            </p>
+            <div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="-ml-2 h-8 text-xs text-muted-foreground"
+                aria-expanded={false}
+                onClick={() => setShowLegacy(true)}
+              >
+                <ChevronRightIcon data-icon="inline-start" />
+                {t("platform:agents.legacyVersionsToggle")}
+              </Button>
+            </div>
+          </div>
+        )}
       </CardContent>
       {adding ? <AddVersionDialog agent={agent} onClose={() => setAdding(false)} /> : null}
       {uploading ? (

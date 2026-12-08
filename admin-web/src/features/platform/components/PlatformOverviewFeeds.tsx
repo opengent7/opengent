@@ -179,8 +179,8 @@ export function PlatformOverviewFeeds({
                           {agent.executable}
                         </span>
                       </div>
-                      <Badge variant={agent.enabled_by_default ? "secondary" : "outline"}>
-                        {agent.enabled_by_default
+                      <Badge variant={agent.kind !== "acp" ? "secondary" : "outline"}>
+                        {agent.kind !== "acp"
                           ? t("platform:overview.feeds.agentDefaultEnabled")
                           : t("platform:overview.feeds.agentOptIn")}
                       </Badge>

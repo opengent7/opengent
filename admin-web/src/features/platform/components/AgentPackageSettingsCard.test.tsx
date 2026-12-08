@@ -16,7 +16,7 @@ function renderForm(settings: Settings) {
   return renderWithQueryClient(<AgentPackageSettingsForm settings={settings} />);
 }
 
-it("warns when packages are selected but object storage is not configured", () => {
+it("auto-expands and warns when packages are selected but object storage is not configured", () => {
   renderForm({
     cli_source: "package",
     auto_fetch_on_publish: false,
@@ -38,7 +38,7 @@ const DEFAULTS = {
   fail_on_noncompliant_image: false,
 } as const;
 
-it("shows no warning when the setting is effective and keeps the switches at their defaults", async () => {
+it("collapses all 8 legacy settings by default in image mode and saves after expanding", async () => {
   const update = vi.spyOn(api.platform, "updateAgentPackageSettings").mockResolvedValue({
     cli_source: "image",
     auto_fetch_on_publish: true,
@@ -48,9 +48,9 @@ it("shows no warning when the setting is effective and keeps the switches at the
   renderForm({ cli_source: "image", auto_fetch_on_publish: false, effective: true });
   expect(screen.queryByTestId("agent-packages-ineffective")).toBeNull();
   expect(screen.queryAllByRole("switch")).toHaveLength(0);
-  await user.click(
-    screen.getByRole("button", { name: i18n.t("platform:agentPackages.advancedToggle") }),
-  );
+  expect(screen.queryAllByRole("combobox")).toHaveLength(0);
+
+  await user.click(screen.getByRole("button", { name: i18n.t("platform:agentPackages.expand") }));
   for (const sw of screen.getAllByRole("switch")) expect(sw).not.toBeChecked();
   await user.click(
     screen.getByRole("switch", { name: i18n.t("platform:agentPackages.switches.autoFetch.label") }),
