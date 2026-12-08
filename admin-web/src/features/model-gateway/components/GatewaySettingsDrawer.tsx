@@ -60,15 +60,24 @@ export function GatewaySettingsButton({
   label,
   variant = "outline",
   size = "sm",
+  open: controlledOpen,
+  onOpenChange,
 }: {
   tenant: string;
   focusSection?: GatewaySettingsSection;
   label?: string;
   variant?: "outline" | "ghost" | "secondary" | "default";
   size?: "sm" | "default";
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useTranslation("modelGateway");
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
   const detail = useQuery(tenantQuery(tenant));
   const sp = detail.data?.security_policy;
   const activeGuardCount =

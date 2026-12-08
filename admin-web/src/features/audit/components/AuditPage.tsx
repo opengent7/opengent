@@ -127,9 +127,16 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
           e.actor_type !== "system" &&
           !members.member(e.actor_id) &&
           members.query.isPending;
+        const displayActor = actorName(e);
         return (
           <div className="flex flex-col">
-            {pendingName ? <Skeleton className="h-4 w-24" /> : <span>{actorName(e)}</span>}
+            {pendingName ? (
+              <Skeleton className="h-4 w-24" />
+            ) : (
+              <span className="max-w-40 truncate" title={displayActor}>
+                {displayActor}
+              </span>
+            )}
             {e.actor_role ? (
               <span className="text-muted-foreground">{roleLabel(e.actor_role)}</span>
             ) : null}
@@ -161,7 +168,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
         <div className="flex flex-col">
           <span>{resourceTypeLabel(row.original.resource_type)}</span>
           <span
-            className="max-w-48 truncate font-mono text-muted-foreground"
+            className="max-w-40 truncate font-mono text-muted-foreground"
             title={row.original.resource_id}
           >
             {row.original.resource_id}

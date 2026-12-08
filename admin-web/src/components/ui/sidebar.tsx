@@ -235,8 +235,10 @@ function Sidebar({
 }
 
 function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar();
+  const { isMobile, open, openMobile, toggleSidebar } = useSidebar();
   const { t } = useTranslation("shell");
+  const expanded = isMobile ? openMobile : open;
+  const label = t(expanded ? "sidebar.toggle" : "sidebar.expand");
 
   return (
     <Button
@@ -244,6 +246,8 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
       data-slot="sidebar-trigger"
       variant="ghost"
       size="icon-sm"
+      aria-label={label}
+      aria-expanded={expanded}
       className={cn(className)}
       onClick={(event) => {
         onClick?.(event);
@@ -252,15 +256,15 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
       {...props}
     >
       <PanelLeftIcon />
-      <span className="sr-only">{t("sidebar.toggle")}</span>
+      <span className="sr-only">{label}</span>
     </Button>
   );
 }
 
 function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
-  const { toggleSidebar } = useSidebar();
+  const { open, toggleSidebar } = useSidebar();
   const { t } = useTranslation("shell");
-  const label = t("sidebar.toggle");
+  const label = t(open ? "sidebar.toggle" : "sidebar.expand");
 
   return (
     <button

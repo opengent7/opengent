@@ -44,6 +44,7 @@
     "modelGatewayPolicies": "策略与防护",
     "modelGatewayPii": "PII 脱敏",
     "modelGatewayPlugins": "模型网关插件",
+    "modelGatewaySettings": "模型网关设置",
     "platformModelGatewayPlugins": "模型网关插件",
     "customImages": "自定义镜像",
     "imageBuild": "镜像构建",
@@ -101,6 +102,7 @@
     "modelGatewayHealth": "健康 冷却 故障 熔断 路由状态 health diagnostics cooldown",
     "modelGatewayPii": "脱敏 隐私 敏感词 pii masking redaction",
     "modelGatewayPlugins": "插件 外部连接器 plugins connectors",
+    "modelGatewaySettings": "网关设置 路由开关 虚拟密钥 推理防护 死循环 续写 gateway settings switches",
     "platformModelGatewayPlugins": "插件 模型网关 外部连接器 plugins gateway connectors"
   },
   "sectionTabs": "同组页面"

@@ -226,7 +226,7 @@
     "rebuildFallbackAuto": "Restore the latest snapshot automatically (default)",
     "rebuildFallbackConfirm": "Require the member to confirm",
     "rebuildFallbackHelp": "Applies to self-hosted OpenSandbox targets. The old volumes are always kept. With confirmation required the rebuild stops without deleting anything, and the member rebuilds again and confirms restoring the earlier snapshot.",
-    "unroutedKeys": "Model gateway: protocols without a route group",
+    "unroutedKeys": "Protocols without a route group",
     "unroutedAllow": "Members may bind their own keys (default)",
     "unroutedBlock": "Block all model variables",
     "unroutedKeysHelp": "Only applies when instances use the model gateway. Blocking treats every ANTHROPIC_* / OPENAI_* variable as managed: members can't bind them, and existing bindings are not injected after the instance restarts. Members can still edit agent config files in the instance; use egress rules to restrict model access."

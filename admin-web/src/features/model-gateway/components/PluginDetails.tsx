@@ -85,7 +85,7 @@ export function PluginDetails({
     <div className="flex flex-col gap-4">
       <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-[10rem_1fr]">
         <Row label={t("pluginCatalog.fields.version")}>
-          <span className="font-mono">{manifest.version}</span>
+          <span className="font-mono break-all">{manifest.version}</span>
         </Row>
         {!compact ? technicalRows : null}
         <Row label={t("pluginCatalog.fields.protocols")}>
@@ -190,7 +190,7 @@ export function PluginDetails({
                     className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
                     aria-hidden
                   />
-                  <span>{issueText(k.code, k.summary)}</span>
+                  <span className="min-w-0 break-words">{issueText(k.code, k.summary)}</span>
                 </li>
               ))}
             </ul>

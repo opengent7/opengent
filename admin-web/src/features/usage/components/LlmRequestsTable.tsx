@@ -40,6 +40,12 @@ const failoverTokens = (f: LlmFailoverUsage) =>
 
 const ALL = "__all__";
 
+/** 将 "Name <email>" 精简为姓名展示，完整值放入 title 悬停查看，避免在 1200px 视口挤出状态与排障列。 */
+function formatMemberDisplayName(label: string): string {
+  const m = /^(.+?)\s*<[^>]+>$/.exec(label.trim());
+  return m?.[1]?.trim() || label;
+}
+
 type LlmRequestsTableProps = {
   access: TenantAccess;
   filters: LlmUsageFilters;
@@ -94,13 +100,24 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       id: "project",
       header: t("requests.columns.project"),
       meta: { label: t("requests.columns.project") },
-      cell: ({ row }) => row.original.project_label,
+      cell: ({ row }) => (
+        <span className="block max-w-32 truncate" title={row.original.project_label}>
+          {row.original.project_label}
+        </span>
+      ),
     },
     {
       id: "member",
       header: t("requests.columns.member"),
       meta: { label: t("requests.columns.member") },
-      cell: ({ row }) => <span className="break-all">{row.original.member_label}</span>,
+      cell: ({ row }) => {
+        const display = formatMemberDisplayName(row.original.member_label);
+        return (
+          <span className="block max-w-40 truncate" title={row.original.member_label}>
+            {display}
+          </span>
+        );
+      },
     },
     {
       id: "time",

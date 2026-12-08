@@ -296,6 +296,14 @@ export const TENANT_COMMAND_ALIASES: CommandAlias<TenantRoute>[] = [
     icon: BlocksIcon,
     action: "model_gateway.manage",
   },
+  {
+    key: "modelGatewaySettings",
+    to: "/t/$tenantSlug/config/model-gateway",
+    search: { drawer: "settings" },
+    keywordsKey: "modelGatewaySettings",
+    icon: SlidersHorizontalIcon,
+    action: "model_gateway.manage",
+  },
 ];
 
 export const PLATFORM_COMMAND_ALIASES: CommandAlias<PlatformRoute>[] = [

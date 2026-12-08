@@ -290,7 +290,27 @@
     "verifySignup": "Verify signup email",
     "waitRuntimeRolloutImage": "Wait for rollout image",
     "waiveCustomImageBuildScan": "Waive image scan block",
-    "warnInstanceRestart": "Warn before instance restart"
+    "warnInstanceRestart": "Warn before instance restart",
+    "approveProviderRequest": "Approve provider enablement request",
+    "blockRuntimeCliOverride": "Block Runtime CLI override",
+    "createProviderRequest": "Submit provider enablement request",
+    "createRuntimeCliOverride": "Create Runtime CLI override",
+    "deleteRuntimeCliOverride": "Delete Runtime CLI override",
+    "detectModelGatewayProtocols": "Detect model gateway upstream protocols",
+    "fetchModelGatewayUpstreamModels": "Fetch upstream model list",
+    "installCapabilityMarketplaceItem": "Install capability from marketplace",
+    "listLlmUsageRequestAttempts": "View model request troubleshooting attempts",
+    "reconcileAutoRouteGroups": "Reconcile auto route groups",
+    "rejectProviderRequest": "Reject provider enablement request",
+    "resetModelRouteGroupCooldown": "Reset route group cooldown",
+    "resetModelRouteGroupCooldownDispatch": "Dispatch route group cooldown reset",
+    "restartInstanceForSecurityPolicy": "Restart instance for security policy change",
+    "setTenantBranding": "Update tenant branding",
+    "setTenantSecurityPolicy": "Update tenant security policy",
+    "testModelGatewayPiiMasking": "Test PII masking rules",
+    "updatePlatformProviderPolicy": "Update platform provider policy",
+    "updateProjectLlmBudget": "Update project LLM budget",
+    "updateTenantProvider": "Update tenant provider policy"
   },
   "resourceTypes": {
     "instance": "Instance",
@@ -345,7 +365,11 @@
     "runtime_verification": "Runtime verification",
     "signup_request": "Signup request",
     "system_settings": "System settings",
-    "tenant_domain": "Tenant domain"
+    "tenant_domain": "Tenant domain",
+    "llm_request": "Model request",
+    "provider_enable_request": "Provider enablement request",
+    "runtime_cli_override": "Runtime CLI override",
+    "tenant_provider": "Tenant provider policy"
   },
   "allResourceTypes": "All resource types"
 }

@@ -487,7 +487,7 @@ it("keeps an existing SSH target wizard open until its SSH installation finishes
   expect(manual).toBeDisabled();
   expect(installOverSSH).toBeDisabled();
   expect(later).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  expect(screen.queryByRole("button", { name: i18n.t("common:actions.close") })).toBeNull();
   expect(createRegistrationToken).not.toHaveBeenCalled();
 
   await act(async () => {
@@ -501,7 +501,7 @@ it("keeps an existing SSH target wizard open until its SSH installation finishes
     expect(installOverSSH).toBeEnabled();
     expect(later).toBeEnabled();
   });
-  expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
+  expect(screen.getByRole("button", { name: i18n.t("common:actions.close") })).toBeVisible();
 
   await user.click(later);
   expect(onOpenChange).toHaveBeenCalledWith(false);
@@ -669,7 +669,7 @@ it("blocks closing and disables relay switch & visibility while sandbox save is 
 
   await user.click(screen.getByRole("button", { name: "测试并保存" }));
   // 保存进行中：关闭按钮隐藏、快捷中继切换消失、可见范围不可编辑
-  expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  expect(screen.queryByRole("button", { name: i18n.t("common:actions.close") })).toBeNull();
   expect(screen.queryByRole("button", { name: "切换为公网中继" })).toBeNull();
   expect(
     screen.getByRole("button", { name: i18n.t("machines:visibility.projects") }),

@@ -90,7 +90,7 @@ it("saves the instance and runtime switches with the security policy", async () 
 
   await user.click(screen.getByRole("combobox", { name: "失败的沙箱重建前做不出快照时" }));
   await user.click(await screen.findByRole("option", { name: "需要成员确认" }));
-  expect(screen.queryByRole("combobox", { name: "模型网关：没有路由组的协议" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "没有路由组的协议" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith({

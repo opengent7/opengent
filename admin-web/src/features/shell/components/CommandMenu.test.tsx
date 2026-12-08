@@ -130,6 +130,16 @@ describe("CommandMenu merged sub-view aliases", () => {
       params: { tenantSlug: "acme" },
       search: { drawer: "plugins" },
     });
+    useShellStore.setState({ commandOpen: true });
+    const input3 = await screen.findByRole("combobox");
+    await user.clear(input3);
+    await user.type(input3, "网关设置");
+    await user.click(await screen.findByRole("option", { name: "模型网关设置" }));
+    expect(mocks.navigate).toHaveBeenLastCalledWith({
+      to: "/t/$tenantSlug/config/model-gateway",
+      params: { tenantSlug: "acme" },
+      search: { drawer: "settings" },
+    });
   });
 
   it("hides admin-only gateway aliases from read-only auditors while keeping permitted pages", async () => {
@@ -141,6 +151,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     expect(screen.queryByRole("option", { name: "实时诊断" })).toBeNull();
     expect(screen.queryByRole("option", { name: "PII 脱敏" })).toBeNull();
     expect(screen.queryByRole("option", { name: "模型网关插件" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "模型网关设置" })).toBeNull();
   });
 
   it("exposes platform gateway plugins alias via keyword-only search targeting /platform/settings?tab=gateway", async () => {

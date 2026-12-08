@@ -226,7 +226,7 @@
     "rebuildFallbackAuto": "自动从最近的快照恢复（默认）",
     "rebuildFallbackConfirm": "需要成员确认",
     "rebuildFallbackHelp": "适用于自托管 OpenSandbox 目标，原卷始终保留。需要确认时重建会停止且不删除任何数据，成员再次发起重建并确认后才从历史快照恢复。",
-    "unroutedKeys": "模型网关：没有路由组的协议",
+    "unroutedKeys": "没有路由组的协议",
     "unroutedAllow": "成员可以绑定自带的 Key（默认）",
     "unroutedBlock": "拦截全部模型变量",
     "unroutedKeysHelp": "只在实例经模型网关使用模型时生效。拦截后全部 ANTHROPIC_* / OPENAI_* 变量都视为平台托管：成员不能绑定，已有的绑定在实例重启后不再注入。成员仍可在实例内修改 Agent 的配置文件，要真正限制模型访问请配合出站规则。"

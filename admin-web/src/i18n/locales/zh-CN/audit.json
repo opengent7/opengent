@@ -290,7 +290,27 @@
     "verifySignup": "验证注册邮箱",
     "waitRuntimeRolloutImage": "等待升级镜像就绪",
     "waiveCustomImageBuildScan": "豁免镜像漏洞扫描阻断",
-    "warnInstanceRestart": "发送实例重启提醒"
+    "warnInstanceRestart": "发送实例重启提醒",
+    "approveProviderRequest": "批准 Provider 启用申请",
+    "blockRuntimeCliOverride": "阻断 Runtime CLI 覆盖",
+    "createProviderRequest": "提交 Provider 启用申请",
+    "createRuntimeCliOverride": "创建 Runtime CLI 覆盖",
+    "deleteRuntimeCliOverride": "删除 Runtime CLI 覆盖",
+    "detectModelGatewayProtocols": "检测模型网关上游协议",
+    "fetchModelGatewayUpstreamModels": "拉取上游模型列表",
+    "installCapabilityMarketplaceItem": "从能力市场安装能力",
+    "listLlmUsageRequestAttempts": "查看模型请求排障明细",
+    "reconcileAutoRouteGroups": "同步自动路由组",
+    "rejectProviderRequest": "拒绝 Provider 启用申请",
+    "resetModelRouteGroupCooldown": "重置路由组冷却状态",
+    "resetModelRouteGroupCooldownDispatch": "下发重置路由组冷却指令",
+    "restartInstanceForSecurityPolicy": "因安全策略变更重启实例",
+    "setTenantBranding": "更新租户品牌设置",
+    "setTenantSecurityPolicy": "更新租户安全策略",
+    "testModelGatewayPiiMasking": "试测 PII 脱敏规则",
+    "updatePlatformProviderPolicy": "更新平台 Provider 策略",
+    "updateProjectLlmBudget": "更新项目模型预算",
+    "updateTenantProvider": "更新租户 Provider 策略"
   },
   "resourceTypes": {
     "instance": "实例",
@@ -345,7 +365,11 @@
     "runtime_verification": "Runtime 验证",
     "signup_request": "注册申请",
     "system_settings": "系统设置",
-    "tenant_domain": "租户域名"
+    "tenant_domain": "租户域名",
+    "llm_request": "模型请求",
+    "provider_enable_request": "Provider 启用申请",
+    "runtime_cli_override": "Runtime CLI 覆盖",
+    "tenant_provider": "租户 Provider 策略"
   },
   "allResourceTypes": "全部资源类型"
 }

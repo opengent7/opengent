@@ -160,6 +160,7 @@ it("lists requests with the core columns, formatted in the report time zone", as
     "耗时",
     "状态",
   ]);
+  expect(row.getByText("Alice")).toHaveAttribute("title", "Alice <alice@example.com>");
   expect(row.getByText("2026/10/23 10:15:04")).toBeVisible();
   expect(row.getByText("Claude Code")).toBeVisible();
   expect(row.getByText("claude-slug")).toBeVisible();

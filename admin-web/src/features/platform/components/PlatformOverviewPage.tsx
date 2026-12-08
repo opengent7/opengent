@@ -123,7 +123,7 @@ export function PlatformOverviewPage() {
       : "—";
   const avgWakeSeconds =
     wakeStats.succeeded > 0
-      ? formatNumber(Math.round(wakeStats.totalMs / wakeStats.succeeded) / 1000)
+      ? formatNumber(Math.round(wakeStats.totalMs / wakeStats.succeeded / 100) / 10)
       : "—";
 
   const trend = dailyItems.map((d) => ({

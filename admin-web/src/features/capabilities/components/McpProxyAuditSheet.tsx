@@ -61,7 +61,7 @@ export function McpProxyAuditSheet({ tenant, mcp, onClose }: McpProxyAuditSheetP
 
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="w-full data-[side=right]:sm:max-w-4xl">
+      <SheetContent className="w-full sm:max-w-4xl">
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
             <ShieldCheckIcon className="size-4 text-muted-foreground" />

@@ -119,7 +119,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
       : "—";
   const avgWakeSeconds =
     wakeStats.succeeded > 0
-      ? formatNumber(Math.round(wakeStats.totalMs / wakeStats.succeeded) / 1000)
+      ? formatNumber(Math.round(wakeStats.totalMs / wakeStats.succeeded / 100) / 10)
       : "—";
 
   const alerts =
@@ -184,7 +184,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
       <div
         className={cn(
           "grid gap-px overflow-hidden rounded-xl bg-border ring-1 ring-border sm:grid-cols-2",
-          canCaps ? "@5xl:grid-cols-5" : "@5xl:grid-cols-4",
+          canCaps ? "@4xl:grid-cols-5" : "@4xl:grid-cols-4",
         )}
       >
         <Metric
@@ -253,7 +253,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
             bad={Boolean(capsError)}
             to="/t/$tenantSlug/capabilities"
             tenant={tenant}
-            className="sm:col-span-2 @5xl:col-span-1"
+            className="sm:col-span-2 @4xl:col-span-1"
           />
         ) : null}
       </div>

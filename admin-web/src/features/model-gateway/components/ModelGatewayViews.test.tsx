@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
+import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { PluginsDrawerButton } from "~/features/model-gateway/components/PluginsDrawer";
 import { RouteGroupsPage } from "~/features/model-gateway/components/RouteGroupsPage";
 import { i18n } from "~/i18n";
@@ -49,6 +50,26 @@ describe("PluginsDrawerButton controlled drawer state", () => {
     renderWithQueryClient(<PluginsDrawerButton tenant="acme" open onOpenChange={onOpenChange} />);
 
     expect(await screen.findByText(i18n.t("modelGateway:pluginCatalog.empty.title"))).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("opens GatewaySettingsButton when controlled open=true (drawer=settings) and notifies onOpenChange(false)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      security_policy: { min_sandbox_level: "standard", allow_member_capabilities: true },
+    } as never);
+    const onOpenChange = vi.fn();
+
+    renderWithQueryClient(<GatewaySettingsButton tenant="acme" open onOpenChange={onOpenChange} />);
+
+    expect(
+      await screen.findByRole("dialog", { name: i18n.t("modelGateway:gatewaySettings.title") }),
+    ).toBeVisible();
     await user.keyboard("{Escape}");
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });

@@ -1,17 +1,34 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CableIcon, PlusIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  CableIcon,
+  ExternalLinkIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
+import { Spinner } from "~/components/ui/spinner";
+import { toast } from "~/components/ui/toast";
 import { type GatewayProvider, gatewayProvidersPageQuery } from "~/features/model-gateway/api";
-import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
 import type { ExternalPluginKey } from "~/features/model-gateway/components/ExternalConnectorEditor";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
@@ -23,7 +40,9 @@ import {
   ProviderEditorSheet,
 } from "~/features/model-gateway/components/ProviderEditorSheet";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
+import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 
 type ProvidersPageProps = {
@@ -31,6 +50,8 @@ type ProvidersPageProps = {
   cursor?: string;
   pluginsOpen?: boolean;
   onPluginsOpenChange?: (open: boolean) => void;
+  settingsOpen?: boolean;
+  onSettingsOpenChange?: (open: boolean) => void;
 };
 
 export function ProvidersPage({
@@ -38,6 +59,8 @@ export function ProvidersPage({
   cursor,
   pluginsOpen,
   onPluginsOpenChange,
+  settingsOpen,
+  onSettingsOpenChange,
 }: ProvidersPageProps) {
   const { t } = useTranslation("nav");
   const [externalRequest, setExternalRequest] = useState<{
@@ -57,7 +80,12 @@ export function ProvidersPage({
               onOpenChange={onPluginsOpenChange}
               onAddConnector={(pluginKey) => setExternalRequest({ pluginKey, nonce: Date.now() })}
             />
-            <GatewaySettingsButton tenant={tenant} focusSection="runtime" />
+            <GatewaySettingsButton
+              tenant={tenant}
+              focusSection="runtime"
+              open={settingsOpen}
+              onOpenChange={onSettingsOpenChange}
+            />
           </div>
         }
       />
@@ -179,36 +207,14 @@ function ProvidersTable({
     {
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
-      meta: { className: "w-72 text-right" },
+      meta: { className: "w-28 text-right" },
       cell: ({ row }) => (
-        <div className="flex justify-end gap-1">
-          <ConnectionTestButton provider={row.original} variant="ghost" />
-          <Button variant="ghost" size="sm" onClick={() => setEditing(row.original)}>
-            {t("common:actions.edit")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            nativeButton={false}
-            render={
-              <Link
-                to="/t/$tenantSlug/config/model-gateway/$providerId"
-                params={{ tenantSlug: tenant, providerId: row.original.id }}
-              />
-            }
-          >
-            {t("modelGateway:providers.details")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setDeleting(row.original);
-            }}
-          >
-            {t("common:actions.delete")}
-          </Button>
-        </div>
+        <ProviderRowActions
+          tenant={tenant}
+          provider={row.original}
+          onEdit={() => setEditing(row.original)}
+          onDelete={() => setDeleting(row.original)}
+        />
       ),
     },
   ];
@@ -309,7 +315,10 @@ function ProviderEndpoint({ provider }: ProviderEndpointProps) {
             </Badge>
           ))}
         </div>
-        <span className="font-mono text-xs text-muted-foreground">
+        <span
+          className="max-w-52 truncate font-mono text-xs text-muted-foreground"
+          title={primaryUrl || undefined}
+        >
           {primaryUrl || t("providers.officialUrl")}
         </span>
       </div>
@@ -317,10 +326,87 @@ function ProviderEndpoint({ provider }: ProviderEndpointProps) {
   }
   return (
     <div className="flex flex-col">
-      <span className="font-mono">{provider.inference_base_url}</span>
+      <span className="max-w-52 truncate font-mono" title={provider.inference_base_url}>
+        {provider.inference_base_url}
+      </span>
       <span className="text-muted-foreground">
         {provider.management_base_url ? t("providers.hasManagement") : t("providers.noManagement")}
       </span>
+    </div>
+  );
+}
+
+type ProviderRowActionsProps = {
+  tenant: string;
+  provider: GatewayProvider;
+  onEdit: () => void;
+  onDelete: () => void;
+};
+
+function ProviderRowActions({ tenant, provider, onEdit, onDelete }: ProviderRowActionsProps) {
+  const { t } = useTranslation(["modelGateway", "common"]);
+  const navigate = useNavigate();
+  const test = useApiMutation({
+    mutationFn: () => api.modelGateway.testProvider({ path: { provider: provider.id } }),
+    error: (err) => gatewayErrorMessage(err, "providerTest"),
+    onSuccess: (r) => {
+      toast.add({
+        type: r.ok ? "success" : "error",
+        title: t(r.ok ? "modelGateway:connectionTest.ok" : "modelGateway:connectionTest.failed", {
+          name: provider.name,
+        }),
+        description: r.ok
+          ? t("modelGateway:connectionTest.latency", { ms: r.latency_ms })
+          : t(`modelGateway:connectionTest.classes.${r.error_class ?? "internal"}`),
+      });
+    },
+  });
+
+  return (
+    <div className="flex items-center justify-end gap-1">
+      <Button variant="ghost" size="sm" onClick={onEdit}>
+        {t("common:actions.edit")}
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("common:actions.more")}
+              disabled={test.isPending}
+            />
+          }
+        >
+          {test.isPending ? <Spinner /> : <MoreHorizontalIcon />}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-40">
+          <DropdownMenuGroup>
+            <DropdownMenuItem disabled={test.isPending} onClick={() => test.mutate()}>
+              <ActivityIcon />
+              {t("modelGateway:connectionTest.button")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() =>
+                void navigate({
+                  to: "/t/$tenantSlug/config/model-gateway/$providerId",
+                  params: { tenantSlug: tenant, providerId: provider.id },
+                })
+              }
+            >
+              <ExternalLinkIcon />
+              {t("modelGateway:providers.details")}
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuItem variant="destructive" onClick={onDelete}>
+              <Trash2Icon />
+              {t("common:actions.delete")}
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

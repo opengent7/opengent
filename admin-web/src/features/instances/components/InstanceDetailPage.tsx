@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeftIcon, InfoIcon, PinIcon } from "lucide-react";
+import { ChevronLeftIcon, InfoIcon, MoreHorizontalIcon, PinIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,6 +10,14 @@ import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
 import { Skeleton } from "~/components/ui/skeleton";
 import { can, isTenantAdmin } from "~/features/access/permissions";
 import { useCan } from "~/features/access/useCan";
@@ -23,7 +31,6 @@ import {
 import { canRun, type InstanceAction } from "~/features/instances/actions";
 import { instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
-import { LIFECYCLE } from "~/features/instances/components/InstanceActionsMenu";
 import { InstanceLogsCard } from "~/features/instances/components/InstanceLogsCard";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
 import {
@@ -38,6 +45,27 @@ import { useCurrentAccess, useCurrentTenant } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
+
+const PRIMARY_CTA_ACTIONS = new Set<InstanceAction>([
+  "start",
+  "wake",
+  "retry",
+  "restore",
+  "undelete",
+]);
+const INLINE_LIFECYCLE_ACTIONS: InstanceAction[] = [
+  "start",
+  "wake",
+  "hibernate",
+  "restart",
+  "stop",
+  "retry",
+  "restore",
+  "keepAwake",
+  "snapshot",
+  "undelete",
+];
+const OVERFLOW_ADMIN_ACTIONS: InstanceAction[] = ["rebuild", "archive", "transfer"];
 
 type InstanceDetailPageProps = { tenant: string; instanceId: string };
 
@@ -123,15 +151,24 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const upgradeTarget =
     publishedRuntimes.find((rt) => rt.is_default) ??
     publishedRuntimes.find((rt) => rt.id !== inst.runtime_version_id);
-  const actions = LIFECYCLE.filter((a) => canRun(s, a, admin, tenantAdmin));
-  const extra: InstanceAction[] = [
+  const inlineActions = INLINE_LIFECYCLE_ACTIONS.filter((a) => canRun(s, a, admin, tenantAdmin));
+  const primaryAction = inlineActions.find((a) => PRIMARY_CTA_ACTIONS.has(a));
+  const canUpgrade =
+    canRun(s, "upgrade", admin, tenantAdmin) &&
+    Boolean(upgradeTarget) &&
+    upgradeTarget?.id !== inst.runtime_version_id &&
+    upgradeTarget?.id !== inst.pending_runtime_version_id;
+  const adminOverflowActions: InstanceAction[] = [
+    ...OVERFLOW_ADMIN_ACTIONS.filter((a) => canRun(s, a, admin, tenantAdmin)),
     ...(inst.pinned ? (["unpin"] as const) : (["pin"] as const)).filter((a) =>
       canRun(s, a, admin, tenantAdmin),
     ),
-    ...(["undelete", "delete", "forceDelete"] as const).filter((a) =>
-      canRun(s, a, admin, tenantAdmin),
-    ),
   ];
+  const destructiveOverflowActions: InstanceAction[] = (["delete", "forceDelete"] as const).filter(
+    (a) => canRun(s, a, admin, tenantAdmin),
+  );
+  const hasOverflowActions =
+    adminOverflowActions.length > 0 || destructiveOverflowActions.length > 0;
 
   return (
     <div className="flex flex-col gap-6">
@@ -149,30 +186,61 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           <span className="font-mono text-xs text-muted-foreground">{inst.id}</span>
         </div>
       </div>
-      <div className="flex flex-wrap gap-2" role="toolbar" aria-label={t("instances:lifecycle")}>
-        {actions.map((a) => (
-          <Button key={a} variant="outline" size="sm" onClick={() => ui.request(a, inst)}>
-            {t(`instances:actions.${a}.label`)}
-          </Button>
-        ))}
-        {canRun(s, "upgrade", admin, tenantAdmin) &&
-        upgradeTarget &&
-        upgradeTarget.id !== inst.runtime_version_id &&
-        upgradeTarget.id !== inst.pending_runtime_version_id ? (
-          <Button variant="outline" size="sm" onClick={() => ui.request("upgrade", inst)}>
-            {t("instances:actions.upgrade.label")}
-          </Button>
-        ) : null}
-        {extra.map((a) => (
+      <div
+        className="flex flex-wrap items-center gap-2"
+        role="toolbar"
+        aria-label={t("instances:lifecycle")}
+      >
+        {inlineActions.map((a) => (
           <Button
             key={a}
-            variant={a === "delete" || a === "forceDelete" ? "destructive-outline" : "outline"}
+            variant={a === primaryAction ? "default" : "outline"}
             size="sm"
             onClick={() => ui.request(a, inst)}
           >
             {t(`instances:actions.${a}.label`)}
           </Button>
         ))}
+        {canUpgrade ? (
+          <Button variant="outline" size="sm" onClick={() => ui.request("upgrade", inst)}>
+            {t("instances:actions.upgrade.label")}
+          </Button>
+        ) : null}
+        {hasOverflowActions ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+              <MoreHorizontalIcon data-icon="inline-start" />
+              {t("common:actions.more")}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-44">
+              {adminOverflowActions.length > 0 ? (
+                <DropdownMenuGroup>
+                  {adminOverflowActions.map((a) => (
+                    <DropdownMenuItem key={a} onClick={() => ui.request(a, inst)}>
+                      {t(`instances:actions.${a}.label`)}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              ) : null}
+              {adminOverflowActions.length > 0 && destructiveOverflowActions.length > 0 ? (
+                <DropdownMenuSeparator />
+              ) : null}
+              {destructiveOverflowActions.length > 0 ? (
+                <DropdownMenuGroup>
+                  {destructiveOverflowActions.map((a) => (
+                    <DropdownMenuItem
+                      key={a}
+                      variant="destructive"
+                      onClick={() => ui.request(a, inst)}
+                    >
+                      {t(`instances:actions.${a}.label`)}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
       </div>
       {inst.capability_restart_required_at && s === "running" ? (
         <Alert>

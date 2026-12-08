@@ -275,7 +275,15 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
           ))}
         </TabsList>
       </Tabs>
-      <FieldGroup className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <FieldGroup
+        className={
+          llmView === "report"
+            ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+            : llmView === "requests"
+              ? "grid gap-3 sm:grid-cols-3"
+              : "grid gap-3 sm:grid-cols-2"
+        }
+      >
         {llmView === "report" ? (
           <Field>
             <FieldTitle>{t("filters.groupBy")}</FieldTitle>
@@ -328,7 +336,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
           </Field>
         )}
       </FieldGroup>
-      <p className="text-xs text-muted-foreground">{t("timezone", { tz })}</p>
+      <p className="-mt-3 text-xs text-muted-foreground">{t("timezone", { tz })}</p>
       {!valid ? <FieldError id="llm-usage-range-error">{t("invalidRange")}</FieldError> : null}
       {projects.error ? <ErrorAlert error={projects.error} /> : null}
       {download.error ? <ErrorAlert error={download.error} title={t("exportFailed")} /> : null}

@@ -143,6 +143,7 @@ describe("merged navigation entries", () => {
       "modelGatewayHealth",
       "modelGatewayPii",
       "modelGatewayPlugins",
+      "modelGatewaySettings",
     ]);
     expect(visibleCommandAliases(TENANT_COMMAND_ALIASES, auditorOnly)).toEqual([]);
     expect(PLATFORM_COMMAND_ALIASES.map((a) => a.key)).toEqual(["platformModelGatewayPlugins"]);

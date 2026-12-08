@@ -149,7 +149,7 @@ function ResourceUsagePage({
         }
       />
       {tabs}
-      <FieldGroup className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <FieldGroup className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Field>
           <FieldTitle>{t("filters.groupBy")}</FieldTitle>
           <OptionSelect

@@ -67,7 +67,8 @@
     "saved": "Time zone updated"
   },
   "sidebar": {
-    "toggle": "Toggle sidebar",
+    "toggle": "Collapse sidebar",
+    "expand": "Expand sidebar",
     "managedProjects": "Projects I manage",
     "backToConsole": "Back to console"
   },

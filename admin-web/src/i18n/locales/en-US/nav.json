@@ -44,6 +44,7 @@
     "modelGatewayPolicies": "Policies & guardrails",
     "modelGatewayPii": "PII masking",
     "modelGatewayPlugins": "Model gateway plugins",
+    "modelGatewaySettings": "Model gateway settings",
     "platformModelGatewayPlugins": "Model gateway plugins",
     "customImages": "Custom images",
     "imageBuild": "Image builds",
@@ -101,6 +102,7 @@
     "modelGatewayHealth": "health diagnostics cooldown circuit breaker status",
     "modelGatewayPii": "pii masking redaction privacy sensitive terms",
     "modelGatewayPlugins": "plugins external connectors",
+    "modelGatewaySettings": "gateway settings switches virtual keys loop guard continuation",
     "platformModelGatewayPlugins": "plugins model gateway external connectors"
   },
   "sectionTabs": "Section pages"
