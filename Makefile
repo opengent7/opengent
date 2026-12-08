@@ -177,7 +177,16 @@ define runtime_binaries
 endef
 runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + code-server + og-init + runtime-agent），一次一种架构（RUNTIME_ARCH）
 	$(call runtime_binaries,$(RUNTIME_ARCH))
-	docker build --platform linux/$(RUNTIME_ARCH) $(RUNTIME_BUILD_ARGS) -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
+	@key=$$(case "$(RUNTIME_ARCH)" in amd64) echo x64 ;; arm64) echo arm64 ;; *) echo "$(RUNTIME_ARCH)" ;; esac); \
+	archive=$$(find runtime/.build/t3-archive -maxdepth 1 -name "t3-*-linux-$$key.tar.gz" 2>/dev/null | sort | tail -n 1); \
+	meta_args=(--build-arg "RUNTIME_VERSION=$(VERSION)"); \
+	if [ -n "$$archive" ]; then \
+	  t3_ver=$$(basename "$$archive"); t3_ver=$${t3_ver#t3-}; t3_ver=$${t3_ver%-linux-$$key.tar.gz}; \
+	  meta_args+=(--build-arg "T3_VERSION=$$t3_ver" --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages"); \
+	else \
+	  meta_args+=(--build-arg "RUNTIME_FEATURES=ide:code-server,acp:qwen-code,agent-packages"); \
+	fi; \
+	docker build --platform linux/$(RUNTIME_ARCH) "$${meta_args[@]}" $(RUNTIME_BUILD_ARGS) -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
 
 RUNTIME_REGISTRY ?= localhost:$(or $(OPENGENT_REGISTRY_PORT),5000)
 runtime-image-push: runtime-image ## 构建 Runtime 镜像并推送到本地仓库，输出固定 digest 的引用（用于登记 Runtime 版本）
@@ -192,5 +201,5 @@ RUNTIME_PUBLISH_IMAGE ?= registry.cn-hangzhou.aliyuncs.com/opengent/runtime:$(VE
 RUNTIME_BUILDER ?=
 runtime-image-multiarch: ## buildx 构建 linux/amd64 + linux/arm64 Runtime 镜像；PUSH=1 推送多架构 index 到 RUNTIME_PUBLISH_IMAGE（默认阿里云仓库）并输出 digest 引用
 	$(call runtime_binaries,$(subst linux/,,$(subst $(comma), ,$(RUNTIME_PLATFORMS))))
-	RUNTIME_BUILD_ARGS='$(RUNTIME_BUILD_ARGS)' ./scripts/build-runtime-multiarch.sh --image $(RUNTIME_PUBLISH_IMAGE) --platforms $(RUNTIME_PLATFORMS) \
+	RUNTIME_BUILD_ARGS='$(RUNTIME_BUILD_ARGS)' ./scripts/build-runtime-multiarch.sh --image $(RUNTIME_PUBLISH_IMAGE) --runtime-version $(VERSION) --platforms $(RUNTIME_PLATFORMS) \
 		$(if $(RUNTIME_BUILDER),--builder $(RUNTIME_BUILDER)) $(if $(filter 1,$(PUSH)),--push) $(if $(filter 1,$(DRY_RUN)),--dry-run)

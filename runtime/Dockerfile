@@ -1,5 +1,6 @@
 # OpenGent 实例 Runtime 镜像（make runtime-image 或 make runtime-image-multiarch 构建，上下文为 runtime/）。
 # 进程树：tini → og-init（仅留 CAP_SETUID/SETGID）→ runtime-agent（og-runtime:10002）+ T3（agent:10001，只监听 127.0.0.1:3773）。
+# 版本元数据（OCI Labels 与 /opt/opengent/runtime.json）统一由构建脚本注入，直接 docker build 时回退到默认值。
 # 基础镜像按多架构 index digest 固定，升级时同步更新标签与顶部 index digest：
 #   docker buildx imagetools inspect node:24-trixie-slim
 
@@ -7,7 +8,6 @@
 FROM ghcr.io/tencentcloud/cubesandbox-base:2026.16@sha256:a1dd972a4eef85448f967daed3bda42c6be2b7f42bf64c1f4d38e63b3e935472 AS cube-envd
 
 FROM node:24-trixie-slim@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
-ARG T3_VERSION=0.1.15
 ARG CODEX_VERSION=0.162.1
 ARG CLAUDE_CODE_VERSION=2.1.300
 # libatomic1 为原生 t3 二进制依赖；bubblewrap 为 Codex Linux 沙箱。基础镜像尚无 ca-certificates，apt 保持默认签名校验的 HTTP 源。
@@ -44,6 +44,8 @@ RUN set -eu; case "$(uname -m)" in \
     mkdir -p /opt/code-server && tar -xzf /tmp/code-server.tar.gz -C /opt/code-server --strip-components=1 --no-same-owner; \
     rm -f /tmp/code-server.tar.gz; /opt/code-server/bin/code-server --version >/dev/null; rm -rf /root/.config /root/.local
 # T3 Runtime：优先安装 .build/t3-archive/ 平台构建归档；无归档时退回上游 npm（仅限本地开发）。
+# ARG 紧贴使用层声明，避免 T3_VERSION 变更击穿前面的 OS / CLI / code-server 缓存层。
+ARG T3_VERSION=0.1.15
 COPY .build/t3-archive/ /tmp/t3-archive/
 RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
     archive="$(find /tmp/t3-archive -maxdepth 1 -name "*-$key.tar.gz" | sort | tail -n 1)"; \
@@ -67,5 +69,26 @@ RUN chmod 0755 /etc/qwen-code
 ARG TARGETARCH
 COPY .build/linux-${TARGETARCH}/og-init .build/linux-${TARGETARCH}/runtime-agent /opt/opengent/runtime/
 COPY --from=cube-envd /usr/bin/envd /usr/bin/envd
+# 镜像自描述元数据（D-131）：OCI Labels 与 /opt/opengent/runtime.json 语义等价，由同一组 ARG 生成。
+# agent-packages 将按 D-131 在 Phase 3 废弃，当前镜像仍保留包装脚本支持故暂声明。
+ARG RUNTIME_VERSION=""
+ARG MIN_CLIENT_VERSION=""
+ARG RUNTIME_FEATURES="ide:code-server,acp:qwen-code,agent-packages"
+LABEL io.opengent.runtime.schema="1" \
+      io.opengent.runtime.version="${RUNTIME_VERSION:-${T3_VERSION}}" \
+      io.opengent.runtime.t3_version="${T3_VERSION}" \
+      io.opengent.runtime.min_client_version="${MIN_CLIENT_VERSION}" \
+      io.opengent.runtime.features="${RUNTIME_FEATURES}" \
+      io.opengent.runtime.cli.claude-code="${CLAUDE_CODE_VERSION}" \
+      io.opengent.runtime.cli.codex="${CODEX_VERSION}"
+COPY --chmod=0755 scripts/write-runtime-manifest.py /tmp/write-runtime-manifest.py
+RUN python3 /tmp/write-runtime-manifest.py \
+      "${RUNTIME_VERSION:-${T3_VERSION}}" \
+      "${T3_VERSION}" \
+      "${MIN_CLIENT_VERSION}" \
+      "${RUNTIME_FEATURES}" \
+      "${CLAUDE_CODE_VERSION}" \
+      "${CODEX_VERSION}" \
+    && rm -f /tmp/write-runtime-manifest.py
 ENV OPENGENT_T3_BIN=/usr/local/bin/t3
 ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]

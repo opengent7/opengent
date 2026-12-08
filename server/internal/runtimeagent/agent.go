@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
@@ -47,6 +48,7 @@ type Config struct {
 	CredentialEndpoint   string
 	CredentialServerName string
 	AgentPackagesRoot    string
+	ManifestPath         string
 }
 
 type Agent struct {
@@ -77,6 +79,9 @@ type Agent struct {
 
 	acp           atomic.Pointer[[]ACPAgentStatus]
 	agentPackages atomic.Pointer[[]AgentPackageStatus]
+
+	manifest      *domain.RuntimeManifest
+	manifestError string
 
 	idePort      atomic.Int32
 	previewMu    sync.Mutex
@@ -109,7 +114,11 @@ func New(cfg Config) (*Agent, error) {
 		init: cfg.Init, runtimeAddr: cfg.RuntimeAddr, timeout: DrainTimeout,
 		client: &http.Client{Timeout: DrainTimeout + 10*time.Second},
 	}
-	return &Agent{cfg: cfg, activity: reader, drain: drain, tls: &tls.Config{
+	manifest, manifestErrCode, manifestErr := loadRuntimeManifest(cfg.ManifestPath)
+	if manifestErr != nil && cfg.Logger != nil {
+		cfg.Logger.Warn("ignore invalid runtime manifest", "error_class", manifestErrCode, "error", manifestErr)
+	}
+	return &Agent{cfg: cfg, activity: reader, drain: drain, manifest: manifest, manifestError: manifestErrCode, tls: &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert},
 		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool,
 	}}, nil
@@ -279,12 +288,14 @@ type ConfigRequest struct {
 const MaxConfigBytes = 160 << 20
 
 type SyncResult struct {
-	RestartRequired bool                 `json:"restart_required"`
-	ModelsTrimmed   bool                 `json:"models_trimmed,omitempty"`
-	Warnings        []string             `json:"warnings,omitempty"`
-	Removed         []string             `json:"removed,omitempty"`
-	ACPAgents       []ACPAgentStatus     `json:"acp_agents,omitempty"`
-	AgentPackages   []AgentPackageStatus `json:"agent_packages,omitempty"`
+	RestartRequired bool                    `json:"restart_required"`
+	ModelsTrimmed   bool                    `json:"models_trimmed,omitempty"`
+	Warnings        []string                `json:"warnings,omitempty"`
+	Removed         []string                `json:"removed,omitempty"`
+	ACPAgents       []ACPAgentStatus        `json:"acp_agents,omitempty"`
+	AgentPackages   []AgentPackageStatus    `json:"agent_packages,omitempty"`
+	Manifest        *domain.RuntimeManifest `json:"manifest,omitempty"`
+	ManifestError   string                  `json:"manifest_error,omitempty"`
 }
 
 // 部分失败仍返回已完成清理结果，防重试丢失审计记录。
@@ -586,9 +597,11 @@ type StatusResponse struct {
 	// 旧版不报告时控制面默认仅用格式 1。
 	SnapshotFormats []int `json:"snapshot_formats,omitempty"`
 	// 仅连接的 og-init 支持 staged restore 时声明。
-	RestoreProtocol string               `json:"restore_protocol,omitempty"`
-	ACPAgents       []ACPAgentStatus     `json:"acp_agents,omitempty"`
-	AgentPackages   []AgentPackageStatus `json:"agent_packages,omitempty"`
+	RestoreProtocol string                  `json:"restore_protocol,omitempty"`
+	ACPAgents       []ACPAgentStatus        `json:"acp_agents,omitempty"`
+	AgentPackages   []AgentPackageStatus    `json:"agent_packages,omitempty"`
+	Manifest        *domain.RuntimeManifest `json:"manifest,omitempty"`
+	ManifestError   string                  `json:"manifest_error,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
@@ -603,6 +616,12 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if pkgs := a.agentPackages.Load(); pkgs != nil {
 		out.AgentPackages = *pkgs
+	}
+	if a.manifest != nil {
+		m := a.manifest.Clone()
+		out.Manifest = &m
+	} else if a.manifestError != "" {
+		out.ManifestError = a.manifestError
 	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
 		out.RuntimeRunning, out.Restarts, out.DrainRunID = resp.Status.RuntimeRunning, resp.Status.Restarts, resp.Status.RunOpID
