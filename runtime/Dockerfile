@@ -7,7 +7,7 @@
 FROM ghcr.io/tencentcloud/cubesandbox-base:2026.16@sha256:a1dd972a4eef85448f967daed3bda42c6be2b7f42bf64c1f4d38e63b3e935472 AS cube-envd
 
 FROM node:24-trixie-slim@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
-ARG T3_VERSION=0.1.14
+ARG T3_VERSION=0.1.15
 ARG CODEX_VERSION=0.162.1
 ARG CLAUDE_CODE_VERSION=2.1.300
 # libatomic1 为原生 t3 二进制依赖；bubblewrap 为 Codex Linux 沙箱。基础镜像尚无 ca-certificates，apt 保持默认签名校验的 HTTP 源。
