@@ -233,6 +233,98 @@ func TestProbeProtocolSiblingSuggestionAndHTMLRejection(t *testing.T) {
 	}
 }
 
+func TestProbeProtocolCompatRetriesAndProtocolHints(t *testing.T) {
+	var seenRespInputArray bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[` +
+				`{"id":"minimax-m2.7","capabilities":{"openai":true,"anthropic":true,"responses":false}},` +
+				`{"id":"glm-5.3-flash","supported_endpoints":["/v1/chat/completions","/v1/responses","/v1/messages"]}` +
+				`]}`))
+		case "/v1/responses":
+			raw, _ := io.ReadAll(r.Body)
+			var body map[string]any
+			_ = json.Unmarshal(raw, &body)
+			if arr, ok := body["input"].([]any); ok && len(arr) > 0 {
+				seenRespInputArray = true
+			}
+			if body["model"] == "fail-stream-model" {
+				if stream, _ := body["stream"].(bool); !stream {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"message":"Stream must be set to true"}}`))
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n" +
+					"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"SECRET_FAIL\"}}}\n\n"))
+				return
+			}
+			if stream, _ := body["stream"].(bool); !stream {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"Stream must be set to true"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n" +
+				"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n"))
+		case "/v1/chat/completions":
+			raw, _ := io.ReadAll(r.Body)
+			var body map[string]any
+			_ = json.Unmarshal(raw, &body)
+			if _, hasLegacy := body["max_tokens"]; hasLegacy {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead."}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"chatcmpl-1","choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL + "/v1")
+	pl := New(Options{Client: srv.Client()})
+
+	models, err := pl.ListModels(context.Background(), modelgateway.Upstream{
+		BaseURL: u, PathStyle: domain.GatewayPathStyleVersioned, Protocol: wire.Chat,
+		Credential: modelgateway.Credential{Value: "sk-1"},
+	})
+	if err != nil || len(models) != 2 {
+		t.Fatalf("ListModels = (%+v, %v), want 2 models", models, err)
+	}
+	if len(models[0].SupportedProtocols) != 2 || len(models[1].SupportedProtocols) != 3 {
+		t.Fatalf("SupportedProtocols not parsed: %+v", models)
+	}
+
+	respOK := pl.ProbeProtocol(context.Background(), modelgateway.Upstream{
+		BaseURL: u, PathStyle: domain.GatewayPathStyleVersioned, Protocol: wire.Responses,
+		Credential: modelgateway.Credential{Value: "sk-1"},
+	}, "glm-5.3-flash")
+	if !respOK.OK || !seenRespInputArray {
+		t.Fatalf("expected stream-only Responses probe with canonical input array to succeed, got %+v (seenArray=%v)", respOK, seenRespInputArray)
+	}
+
+	respStreamFail := pl.ProbeProtocol(context.Background(), modelgateway.Upstream{
+		BaseURL: u, PathStyle: domain.GatewayPathStyleVersioned, Protocol: wire.Responses,
+		Credential: modelgateway.Credential{Value: "sk-1"},
+	}, "fail-stream-model")
+	if respStreamFail.OK || strings.Contains(respStreamFail.ErrorClass, "SECRET") {
+		t.Fatalf("expected response.failed after response.created to fail cleanly without leaking error text, got %+v", respStreamFail)
+	}
+
+	chatOK := pl.ProbeProtocol(context.Background(), modelgateway.Upstream{
+		BaseURL: u, PathStyle: domain.GatewayPathStyleVersioned, Protocol: wire.Chat,
+		Credential: modelgateway.Credential{Value: "sk-1"},
+	}, "o4-mini")
+	if !chatOK.OK {
+		t.Fatalf("expected Chat probe to retry with max_completion_tokens and succeed, got %+v", chatOK)
+	}
+}
+
 func TestLooksLikeProtocolReplyRejectsBareIDAndAcceptsValidShapes(t *testing.T) {
 	if looksLikeProtocolReply(wire.Chat, []byte(`{"id":"not-a-chat-reply"}`)) {
 		t.Fatal("chat must reject bare id without choices/object")

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -125,11 +126,15 @@ func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]mo
 	}
 	var payload struct {
 		Data []struct {
-			ID            string `json:"id"`
-			DisplayName   string `json:"display_name"`
-			Name          string `json:"name"`
-			ContextLength int64  `json:"context_length"`
-			ContextWindow int64  `json:"context_window"`
+			ID                 string          `json:"id"`
+			DisplayName        string          `json:"display_name"`
+			Name               string          `json:"name"`
+			ContextLength      int64           `json:"context_length"`
+			ContextWindow      int64           `json:"context_window"`
+			SupportedEndpoints []string        `json:"supported_endpoints"`
+			SupportedAPIs      []string        `json:"supported_apis"`
+			SupportsResponses  *bool           `json:"supportsResponses"`
+			Capabilities       json.RawMessage `json:"capabilities"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxModelsBody)).Decode(&payload); err != nil || payload.Data == nil {
@@ -157,9 +162,55 @@ func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]mo
 		if n := max(item.ContextLength, item.ContextWindow); n > 0 && n <= 100_000_000 {
 			m.ContextTokens = &n
 		}
+		if protos := parseSupportedProtocols(item.SupportedEndpoints, item.SupportedAPIs, item.Capabilities, item.SupportsResponses); len(protos) > 0 {
+			m.SupportedProtocols = protos
+		}
 		models = append(models, m)
 	}
 	return models, nil
+}
+
+func parseSupportedProtocols(endpoints, apis []string, rawCaps json.RawMessage, supportsResponses *bool) []wire.Protocol {
+	var out []wire.Protocol
+	add := func(p wire.Protocol) {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	for _, raw := range append(append([]string(nil), endpoints...), apis...) {
+		s := strings.ToLower(strings.TrimSpace(raw))
+		switch {
+		case s == "chat" || s == "openai" || strings.HasSuffix(s, "/chat/completions"):
+			add(wire.Chat)
+		case s == "responses" || strings.HasSuffix(s, "/responses"):
+			add(wire.Responses)
+		case s == "anthropic" || s == "messages" || strings.HasSuffix(s, "/messages"):
+			add(wire.Anthropic)
+		}
+	}
+	if len(rawCaps) > 0 && rawCaps[0] == '{' {
+		var caps struct {
+			OpenAI    *bool `json:"openai"`
+			Chat      *bool `json:"chat"`
+			Responses *bool `json:"responses"`
+			Anthropic *bool `json:"anthropic"`
+		}
+		if json.Unmarshal(rawCaps, &caps) == nil {
+			if (caps.OpenAI != nil && *caps.OpenAI) || (caps.Chat != nil && *caps.Chat) {
+				add(wire.Chat)
+			}
+			if caps.Responses != nil && *caps.Responses {
+				add(wire.Responses)
+			}
+			if caps.Anthropic != nil && *caps.Anthropic {
+				add(wire.Anthropic)
+			}
+		}
+	}
+	if supportsResponses != nil && *supportsResponses {
+		add(wire.Responses)
+	}
+	return out
 }
 
 func modelText(s string, limit int) bool {

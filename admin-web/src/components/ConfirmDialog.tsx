@@ -1,4 +1,5 @@
-import { type ReactNode, useState } from "react";
+import { CheckIcon, CopyIcon } from "lucide-react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -14,6 +15,13 @@ import { Button } from "~/components/ui/button";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
+
+function normalizeConfirmText(value: string): string {
+  return value
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 type ConfirmDialogProps = {
   open: boolean;
@@ -41,15 +49,29 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
+  const inputId = useId();
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
-  const blocked = typeToConfirm !== undefined && typed !== typeToConfirm;
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const expected = typeToConfirm !== undefined ? normalizeConfirmText(typeToConfirm) : undefined;
+  const blocked = expected !== undefined && normalizeConfirmText(typed) !== expected;
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    };
+  }, []);
 
   const change = (next: boolean) => {
-    if (!next) setTyped("");
+    if (!next) {
+      setTyped("");
+      setCopied(false);
+    }
     onOpenChange(next);
   };
   const confirm = async () => {
+    if (blocked || busy) return;
     setBusy(true);
     try {
       await onConfirm();
@@ -58,6 +80,17 @@ export function ConfirmDialog({
       // 调用方负责提示错误；对话框保持打开以便重试。
     } finally {
       setBusy(false);
+    }
+  };
+  const copyTarget = async () => {
+    if (!typeToConfirm) return;
+    try {
+      await navigator.clipboard.writeText(typeToConfirm);
+      setCopied(true);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // 剪贴板不可用时忽略，用户仍可手动输入。
     }
   };
 
@@ -72,14 +105,32 @@ export function ConfirmDialog({
         {error}
         {typeToConfirm !== undefined ? (
           <Field>
-            <FieldLabel htmlFor="confirm-input">
-              {t("confirm.typeToConfirm", { name: typeToConfirm })}
-            </FieldLabel>
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel htmlFor={inputId}>
+                {t("confirm.typeToConfirm", { name: typeToConfirm })}
+              </FieldLabel>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="shrink-0 text-muted-foreground"
+                onClick={() => void copyTarget()}
+              >
+                {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+                {copied ? t("actions.copied") : t("actions.copy")}
+              </Button>
+            </div>
             <Input
-              id="confirm-input"
+              id={inputId}
               autoComplete="off"
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !blocked && !busy) {
+                  e.preventDefault();
+                  void confirm();
+                }
+              }}
             />
           </Field>
         ) : null}
