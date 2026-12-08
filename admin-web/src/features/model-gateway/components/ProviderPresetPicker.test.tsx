@@ -309,7 +309,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     });
   });
 
-  it("disables Fetch Models and passes fetch_models=false + recommended model on detect when preset sets fetch_models=false (P2-6)", async () => {
+  it("disables Fetch Models and passes fetch_models=false + recommended model candidates on detect when preset sets fetch_models=false (P2-6)", async () => {
     const user = userEvent.setup();
     const detectSpy = vi.spyOn(api.modelGateway, "detectProtocols").mockResolvedValue({
       results: [
@@ -338,7 +338,8 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     expect(detectSpy).toHaveBeenCalledWith({
       body: expect.objectContaining({
         fetch_models: false,
-        model: "ark-code-latest",
+        model: undefined,
+        models: ["ark-code-latest", "doubao-seed-2.1-pro"],
       }),
     });
   });
