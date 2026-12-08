@@ -10,7 +10,7 @@ import { missingTrustedIssuer } from "~/features/platform/runtimeFeatures";
 import { i18n } from "~/i18n";
 
 vi.mock("~/features/platform/components/RuntimeRolloutsSection", () => ({
-  RuntimeRolloutsSection: () => null,
+  RuntimeRolloutsSection: () => <div data-testid="mock-runtime-rollouts" />,
 }));
 
 type Runtime = components["schemas"]["RuntimeVersion"];
@@ -301,5 +301,54 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     );
     expect(setDefault).not.toHaveBeenCalled();
     expect(await screen.findByText(i18n.t("platform:verification.gateHelp"))).toBeVisible();
+  });
+
+  it("switches between versions, rollouts, and policy tabs and renders the active section", async () => {
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [RUNTIME] });
+    vi.spyOn(api.platform, "getRuntimeRegistrationSettings").mockResolvedValue({
+      auto_verify_on_register: true,
+      auto_promote: "manual",
+    });
+    vi.spyOn(api.platform, "getSystemSettings").mockResolvedValue({
+      public_url: "https://opengent.example.com",
+      env_domain: "env.opengent.example.com",
+      branding: {},
+      default_locale: "zh-CN",
+      default_timezone: "Asia/Shanghai",
+    } as components["schemas"]["SystemSettings"]);
+
+    const onTabChange = vi.fn();
+    const user = userEvent.setup();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <RuntimesPage tab="versions" onTabChange={onTabChange} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("0.4.0")).toBeVisible();
+    expect(screen.queryByTestId("mock-runtime-rollouts")).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: i18n.t("platform:runtimes.tabs.rollouts") }));
+    expect(onTabChange).toHaveBeenCalledWith("rollouts");
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <RuntimesPage tab="rollouts" onTabChange={onTabChange} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("mock-runtime-rollouts")).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: i18n.t("platform:runtimes.tabs.policy") }));
+    expect(onTabChange).toHaveBeenCalledWith("policy");
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <RuntimesPage tab="policy" onTabChange={onTabChange} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(i18n.t("platform:verification.settingsTitle"))).toBeVisible();
   });
 });

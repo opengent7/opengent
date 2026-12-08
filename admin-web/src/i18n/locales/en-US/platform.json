@@ -402,6 +402,7 @@
     },
     "sandboxAdvancedTitle": "Advanced environment variables",
     "sandboxAdvancedDescription": "Control which curated startup environment variables tenant instances may bind.",
+    "sandboxAdvancedAllowedBadge": "{count} allowed",
     "domains": "Domains",
     "domainsDescription": "Set by the deployment configuration; read-only here",
     "publicUrl": "Console URL",

@@ -65,3 +65,53 @@ it("keeps Phase 3 model gateway opt-in switches off by default and saves them (D
     }),
   );
 });
+
+it("preserves model_gateway_pii_masking on save and guards unsaved changes before navigating to PII rules", async () => {
+  const user = userEvent.setup();
+  const onOpenPii = vi.fn();
+  const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(TENANT);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const policyWithPii = { ...TENANT.security_policy, model_gateway_pii_masking: true };
+  render(
+    <QueryClientProvider client={client}>
+      <Sheet open>
+        <SheetContent>
+          <GatewaySettingsForm
+            tenant="acme"
+            policy={policyWithPii}
+            onClose={() => {}}
+            onOpenPii={onOpenPii}
+          />
+        </SheetContent>
+      </Sheet>
+    </QueryClientProvider>,
+  );
+
+  // Clean form navigates straight to PII rules without confirmation.
+  const manageBtn = screen.getByRole("button", { name: "配置脱敏规则" });
+  await user.click(manageBtn);
+  expect(onOpenPii).toHaveBeenCalledTimes(1);
+
+  // Dirty form asks for confirmation before discarding unsaved changes.
+  await user.click(screen.getByRole("switch", { name: "跨协议流中断有界续写" }));
+  await user.click(manageBtn);
+  expect(onOpenPii).toHaveBeenCalledTimes(1);
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveTextContent("放弃未保存的网关设置？");
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  expect(onOpenPii).toHaveBeenCalledTimes(1);
+
+  // Saving other switches keeps model_gateway_pii_masking intact.
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      path: { tenant: "acme" },
+      body: expect.objectContaining({
+        model_gateway_pii_masking: true,
+        model_gateway_stream_continuation: true,
+      }),
+    }),
+  );
+});

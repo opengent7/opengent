@@ -1,16 +1,29 @@
-import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
+import { createFileRoute, redirect, stripSearchParams } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
+import { can } from "~/features/access/permissions";
 import { PoliciesPage } from "~/features/model-gateway/components/PoliciesPage";
 import { POLICIES_TABS } from "~/features/model-gateway/search";
 
+const requirePolicyRead = requireCan("model_gateway_policy.read");
+
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-gateway-policies")({
-  beforeLoad: requireCan("model_gateway_policy.read"),
   validateSearch: z.object({
     tab: z.enum(POLICIES_TABS).catch("rules").default("rules"),
     cursor: z.string().optional(),
   }),
+  beforeLoad: ({ context, search }) => {
+    requirePolicyRead({ context });
+    if (search.tab === "pii" && !can(context.access, "model_gateway.manage")) {
+      throw redirect({
+        to: "/t/$tenantSlug/config/model-gateway-policies",
+        params: { tenantSlug: context.access.tenant.slug },
+        search: { tab: "rules", cursor: search.cursor },
+        replace: true,
+      });
+    }
+  },
   search: { middlewares: [stripSearchParams({ tab: "rules" as const })] },
   component: ModelGatewayPoliciesRoute,
 });

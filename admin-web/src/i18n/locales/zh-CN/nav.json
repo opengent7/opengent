@@ -3,15 +3,11 @@
     "workspace": "工作台",
     "platform": "平台管理",
     "tenancy": "租户与用户",
-    "capacity": "套餐与资源",
     "runtime": "Agent 与运行时",
     "system": "安全与系统",
     "agentResources": "智能体资源",
-    "organization": "组织与权限",
-    "records": "记录与统计",
     "environment": "运行与环境",
-    "governance": "组织与治理",
-    "tenantSystem": "系统设置"
+    "governance": "组织与治理"
   },
   "items": {
     "usage": "用量",
@@ -93,7 +89,6 @@
     "pool": "平台托管的 Docker / K8s 机器，分配给租户或套餐使用。",
     "modelGateway": "平台默认模型网关：统一管理内置预设、自定义供应商、外部连接器、账户池与模型目录。",
     "routeGroups": "对外模型名、有序成员与故障切换策略。",
-    "modelGatewayHealth": "跨路由组实时健康状态、冷却倒计时与一键恢复。",
     "modelGatewayPolicies": "租户级声明式模型网关护栏、路由偏好规则与干跑模拟器。",
     "modelGatewayPlugins": "一方内置与外部服务插件、兼容版本与本租户的启用状态。",
     "platformModelGatewayPlugins": "模型网关插件的摘要、兼容性与平台允许 / 禁止。",

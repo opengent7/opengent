@@ -19,7 +19,7 @@ type SecretEnvFormProps = { settings: Settings };
 
 const secretEnvSettingsKey = () => [...platformKeys.all, "secret-env-settings"] as const;
 
-const secretEnvSettingsQuery = () =>
+export const secretEnvSettingsQuery = () =>
   queryOptions({
     queryKey: secretEnvSettingsKey(),
     queryFn: () => api.platform.getSecretEnvSettings(),

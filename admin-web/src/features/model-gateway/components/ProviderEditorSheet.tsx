@@ -17,73 +17,48 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { toast } from "~/components/ui/toast";
 import {
   allCatalogEntriesQuery,
-  allGatewayAccountsQuery,
-  API_KEY_RE,
-  BACKEND_MODEL_RE,
-  type CatalogEntry,
   type DetectProtocolsResponse,
-  type GatewayAccount,
   type GatewayPreset,
   type GatewayPresetRegion,
   type GatewayProvider,
-  MAX_ACCOUNT_CONCURRENCY,
-  MAX_ACCOUNT_RPM,
   modelGatewayKeys,
   PROTOCOLS,
   type Protocol,
   type ProviderAuthHeader,
-  type UpstreamModel,
   validGatewayURL,
 } from "~/features/model-gateway/api";
-import { type EffortRounding } from "~/features/model-gateway/components/EffortRoundingField";
-import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
-import {
-  ExternalConnectorEditor,
-  type ExternalPluginKey,
-} from "~/features/model-gateway/components/ExternalConnectorEditor";
-import {
-  ProviderAccountsSection,
-  type ProviderDraftAccount as DraftAccount,
-} from "~/features/model-gateway/components/ProviderAccountsSection";
-import { ProviderAdvancedSection } from "~/features/model-gateway/components/ProviderAdvancedSection";
-import {
-  ProviderModelsSection,
-  type ProviderDraftModel as DraftModel,
-} from "~/features/model-gateway/components/ProviderModelsSection";
-import { ProviderPresetPicker } from "~/features/model-gateway/components/ProviderPresetPicker";
-import { ProviderProbeResultsPanel } from "~/features/model-gateway/components/ProviderProbeResultsPanel";
 import {
   autoPublishRouteGroupsForProvider,
   type AutoPublishModelTarget,
 } from "~/features/model-gateway/autoPublishRoutes";
+import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
+import { type EffortRounding } from "~/features/model-gateway/components/EffortRoundingField";
+import {
+  ExternalConnectorEditor,
+  type ExternalPluginKey,
+} from "~/features/model-gateway/components/ExternalConnectorEditor";
+import { ProviderAccountsSection } from "~/features/model-gateway/components/ProviderAccountsSection";
+import { ProviderAdvancedSection } from "~/features/model-gateway/components/ProviderAdvancedSection";
+import { ProviderModelsSection } from "~/features/model-gateway/components/ProviderModelsSection";
+import { ProviderPresetPicker } from "~/features/model-gateway/components/ProviderPresetPicker";
+import { ProviderProbeResultsPanel } from "~/features/model-gateway/components/ProviderProbeResultsPanel";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import { displayHost, legacyBaseToVersionedUrl } from "~/features/model-gateway/modelFamilies";
 import {
-  displayHost,
-  groupByModelFamily,
-  latestPerFamily,
-  legacyBaseToVersionedUrl,
-  parseBulkApiKeys,
-} from "~/features/model-gateway/modelFamilies";
-import {
-  bindDraftKeyBinding,
-  configuredProtocolsForUrls,
-  type DraftKeyBinding,
   type DraftUrls,
   effectiveConfiguredProtocols,
-  EMPTY_KEY_BINDING,
-  isCurrentAsyncEpoch,
-  officialProbeFallback,
-  protocolUrlFromDraft,
   type ProviderDraftState,
-  reconcileDraftKeyBinding,
   resolveProbeTarget,
-  transitionBlurReconcile,
   transitionClearPreset,
   transitionModelsUrl,
   transitionProtocolTab,
   transitionProtocolUrl,
   transitionSelectPreset,
 } from "~/features/model-gateway/providerDraft";
+import { useProviderAccounts } from "~/features/model-gateway/useProviderAccounts";
+import { useProviderAdvancedSettings } from "~/features/model-gateway/useProviderAdvancedSettings";
+import { useProviderDraftGuard } from "~/features/model-gateway/useProviderDraftGuard";
+import { useProviderModels } from "~/features/model-gateway/useProviderModels";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -115,8 +90,6 @@ type ProviderEditorSheetProps = {
   onRequestDuplicate?: (template: ProviderEditorDuplicate) => void;
 };
 
-const MAX_BULK_KEYS = 50;
-
 function initialBaseApi(p: GatewayProvider | null): Protocol {
   if (p?.base_api === "chat" || p?.base_api === "responses" || p?.base_api === "anthropic") {
     return p.base_api;
@@ -144,12 +117,6 @@ function defaultPlaceholderForProtocol(proto: Protocol): string {
   if (proto === "anthropic") return "https://api.anthropic.com";
   return "https://api.openai.com/v1";
 }
-
-type DiscoveredDraftModel = UpstreamModel & {
-  discoveredProtocol: Protocol;
-  discoveredBaseUrl: string;
-  discoveredModelsUrl: string;
-};
 
 export function ProviderEditorSheet({
   tenant,
@@ -237,9 +204,6 @@ function NativeProviderEditor({
   const [presetUpstreamProvider, setPresetUpstreamProvider] = useState<
     GatewayPreset["upstream_provider"] | undefined
   >(duplicateFrom?.upstreamProvider);
-  const [presetModels, setPresetModels] = useState<
-    { id: string; protocols: Protocol[]; defaultSelected: boolean }[]
-  >([]);
   const [name, setName] = useState(duplicateFrom?.name ?? initial?.name ?? "");
   const [enabled, setEnabled] = useState((initial?.status ?? "active") === "active");
   const [baseApi, setBaseApi] = useState<Protocol>(initApi);
@@ -247,33 +211,6 @@ function NativeProviderEditor({
   const [responsesBaseUrl, setResponsesBaseUrl] = useState(initUrls.responses);
   const [anthropicBaseUrl, setAnthropicBaseUrl] = useState(initUrls.anthropic);
   const [modelsUrl, setModelsUrl] = useState(duplicateFrom?.modelsUrl ?? initial?.models_url ?? "");
-  const [authHeader, setAuthHeader] = useState<ProviderAuthHeader>(
-    duplicateFrom?.authHeader ?? initial?.auth_header ?? "",
-  );
-  const [fetchModels, setFetchModels] = useState(
-    duplicateFrom?.fetchModels ?? initial?.fetch_models ?? true,
-  );
-  const [allowedProjectIds, setAllowedProjectIds] = useState<string[]>(
-    duplicateFrom?.allowedProjectIds ?? initial?.allowed_project_ids ?? [],
-  );
-  const [scopeValid, setScopeValid] = useState(true);
-  const [effortRounding, setEffortRounding] = useState<EffortRounding>(
-    duplicateFrom?.effortRounding ?? (initial?.effort_rounding as EffortRounding) ?? "inherit",
-  );
-  const [priceRateInput, setPriceRateInput] = useState(
-    initial?.price_rate !== undefined ? String(initial.price_rate) : "1",
-  );
-  const [countFree, setCountFree] = useState(initial?.count_free ?? false);
-  const [modelSync, setModelSync] = useState(initial?.model_sync === "on");
-  const [autoDisableMissing, setAutoDisableMissing] = useState(
-    initial?.auto_disable_missing ?? false,
-  );
-  const [disableOnEmptyList, setDisableOnEmptyList] = useState(
-    initial?.disable_on_empty_list ?? false,
-  );
-  const [notifyEmail, setNotifyEmail] = useState(initial?.notify_email ?? false);
-
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [showMoreEndpoints, setShowMoreEndpoints] = useState(
     Boolean(
       modelsUrl || [chatBaseUrl, responsesBaseUrl, anthropicBaseUrl].filter(Boolean).length > 1,
@@ -284,19 +221,10 @@ function NativeProviderEditor({
   const [probeResult, setProbeResult] = useState<DetectProtocolsResponse | null>(null);
   const [probeResultSig, setProbeResultSig] = useState<string | null>(null);
   const [probeError, setProbeError] = useState<unknown>(null);
+  const [saveError, setSaveError] = useState<unknown>(null);
 
-  const [draftAccounts, setDraftAccounts] = useState<DraftAccount[]>([
-    { tempId: "k1", label: "Key 1", apiKey: "", maxConcurrency: "", maxRpm: "" },
-  ]);
+  const committedCatalogRef = useRef<Set<string>>(new Set());
 
-  const accountsQuery = useQuery({
-    ...allGatewayAccountsQuery(tenant, initial?.id ?? ""),
-    enabled: editing,
-  });
-  const catalogQuery = useQuery({
-    ...allCatalogEntriesQuery(tenant, initial?.id ?? ""),
-    enabled: editing,
-  });
   const tenantDetailQuery = useQuery({
     ...tenantQuery(tenant),
     enabled: !editing,
@@ -305,67 +233,17 @@ function NativeProviderEditor({
     tenantDetailQuery.data?.security_policy.model_gateway_auto_groups,
   );
 
-  const catalogReady = !editing || catalogQuery.isSuccess;
-
-  const committedCatalogRef = useRef<Set<string>>(new Set());
-  const pendingKeyAttemptsRef = useRef<
-    Map<
-      string,
-      { idempotencyKey: string; label: string; labelInput: string; conc?: number; rpm?: number }
-    >
-  >(new Map());
-  // Keep numbered label allocation when a multi-key batch retries down to its last remaining key.
-  const batchPrefixedKeysRef = useRef<Set<string>>(new Set());
-  const knownOccupiedLabelsRef = useRef<Set<string>>(new Set());
-
-  const [addingAccount, setAddingAccount] = useState(false);
-  const [newAccLabel, setNewAccLabel] = useState("");
-  const [newAccKey, setNewAccKey] = useState("");
-  const [newAccConc, setNewAccConc] = useState("");
-  const [newAccRpm, setNewAccRpm] = useState("");
-  const [rotatingAccountId, setRotatingAccountId] = useState<string | null>(null);
-  const [rotateKeyValue, setRotateKeyValue] = useState("");
-  const [editingLimitsId, setEditingLimitsId] = useState<string | null>(null);
-  const [editLabelValue, setEditLabelValue] = useState("");
-  const [editConcValue, setEditConcValue] = useState("");
-  const [editRpmValue, setEditRpmValue] = useState("");
-  const [showCreateLimits, setShowCreateLimits] = useState(false);
-  const [editingCatalogEntry, setEditingCatalogEntry] = useState<CatalogEntry | null>(null);
-  const [manualModelError, setManualModelError] = useState<string | null>(null);
-  const [autoPublishRoutes, setAutoPublishRoutes] = useState(!editing && defaultAutoPublishRoutes);
-  const [deletingAccount, setDeletingAccount] = useState<GatewayAccount | null>(null);
-  const [deleteAccountError, setDeleteAccountError] = useState<unknown>(null);
-
-  const [discoveredModels, setDiscoveredModels] = useState<DiscoveredDraftModel[]>([]);
-  const [manualModels, setManualModels] = useState<
-    { id: string; displayName?: string; contextTokens?: number; protocols: Protocol[] }[]
-  >(() => duplicateFrom?.models ?? []);
-  const [selectedOverrides, setSelectedOverrides] = useState<Record<string, boolean>>({});
-  const [protocolOverrides, setProtocolOverrides] = useState<Record<string, Protocol[]>>({});
-  const [modelTab, setModelTab] = useState<"all" | "selected" | "latest">("all");
-  const [modelFilter, setModelFilter] = useState("");
-  const [manualModelInput, setManualModelInput] = useState("");
-  const [expandedFamilies, setExpandedFamilies] = useState<Record<string, boolean>>({});
-  const [fetchError, setFetchError] = useState<unknown>(null);
-  const [saveError, setSaveError] = useState<unknown>(null);
-
-  const activeBaseUrl =
-    baseApi === "chat"
-      ? chatBaseUrl
-      : baseApi === "responses"
-        ? responsesBaseUrl
-        : anthropicBaseUrl;
-
-  const contextEpochRef = useRef(0);
-  const keyBindingRef = useRef<DraftKeyBinding>(EMPTY_KEY_BINDING);
-  const blurClearedKeysRef = useRef(false);
-  const blurClearedTargetRef = useRef<HTMLButtonElement | null>(null);
-  const pointerDownButtonRef = useRef<HTMLButtonElement | null>(null);
-
-  const resetBlurKeyGuard = () => {
-    blurClearedKeysRef.current = false;
-    blurClearedTargetRef.current = null;
-  };
+  const initialAnyBaseUrl =
+    initial?.upstream_base_url ||
+    initial?.chat_base_url ||
+    initial?.responses_base_url ||
+    initial?.anthropic_base_url;
+  const sendProbeUrls = !editing || !isLegacyUpstreamOnly || urlsTouched;
+  const officialUpstreamForDefaults: GatewayPreset["upstream_provider"] | undefined = editing
+    ? !initialAnyBaseUrl
+      ? ((initial.upstream_provider || undefined) as GatewayPreset["upstream_provider"] | undefined)
+      : undefined
+    : presetUpstreamProvider;
 
   const currentDraftUrls = (): DraftUrls => ({
     chat: chatBaseUrl,
@@ -374,6 +252,53 @@ function NativeProviderEditor({
     models: modelsUrl,
   });
 
+  const guard = useProviderDraftGuard();
+
+  const accounts = useProviderAccounts({
+    tenant,
+    initial,
+    editing,
+    onDraftKeyBeforeChange: () => {
+      guard.resetBlurKeyGuard();
+      invalidateAsyncProbes();
+    },
+    onBindDraftKeyDestinations: () =>
+      guard.bindKeyDestinationsIfUnbound(
+        editing,
+        currentDraftUrls(),
+        selectedPresetId,
+        selectedRegionId,
+        presetUpstreamProvider,
+      ),
+    onAllDraftKeysCleared: () => guard.clearKeyBinding(),
+  });
+
+  const models = useProviderModels({
+    tenant,
+    initial,
+    editing,
+    duplicateModels: duplicateFrom?.models,
+    initialFetchModels: duplicateFrom?.fetchModels ?? initial?.fetch_models ?? true,
+    defaultAutoPublishRoutes,
+    baseApi,
+    currentDraftUrls,
+    officialUpstreamForDefaults,
+    onInvalidateAsyncProbes: () => invalidateAsyncProbes(),
+  });
+
+  const advanced = useProviderAdvancedSettings({
+    initial,
+    duplicateFrom,
+    onInvalidateAsyncProbes: () => invalidateAsyncProbes(),
+  });
+
+  const activeBaseUrl =
+    baseApi === "chat"
+      ? chatBaseUrl
+      : baseApi === "responses"
+        ? responsesBaseUrl
+        : anthropicBaseUrl;
+
   const currentDraftState = (): ProviderDraftState => ({
     editing,
     baseApi,
@@ -381,203 +306,31 @@ function NativeProviderEditor({
     selectedPresetId,
     selectedRegionId,
     upstreamProvider: presetUpstreamProvider,
-    hasDraftKey: draftAccounts.some((a) => a.apiKey.trim() !== ""),
-    keyBinding: keyBindingRef.current,
-    contextEpoch: contextEpochRef.current,
+    hasDraftKey: accounts.hasDraftKey,
+    keyBinding: guard.getKeyBinding(),
+    contextEpoch: guard.getEpoch(),
   });
 
-  const clearDraftKeysUi = () => {
-    setDraftAccounts((prev) => prev.map((a) => (a.apiKey ? { ...a, apiKey: "" } : a)));
-    toast.add({
-      type: "info",
-      title: t("modelGateway:providerPresets.keysCleared"),
-    });
-  };
+  const handleUrlInputBlur = () =>
+    guard.handleUrlInputBlur(currentDraftState(), accounts.clearDraftKeysUi);
 
-  const bindDraftKeyDestinations = (
-    urls: DraftUrls,
-    presetId: string | null,
-    regionId: string | null,
-    upstreamProvider?: GatewayPreset["upstream_provider"],
-  ) => {
-    if (editing) return;
-    keyBindingRef.current = bindDraftKeyBinding(
-      keyBindingRef.current,
-      urls,
-      presetId,
-      regionId,
-      upstreamProvider,
+  const consumeKeyClearGuard = (clickedBtn?: HTMLButtonElement | null): boolean =>
+    guard.consumeKeyClearGuard(
+      editing,
+      accounts.hasDraftKey,
+      currentDraftUrls(),
+      presetUpstreamProvider,
+      accounts.clearDraftKeysUi,
+      clickedBtn,
     );
-  };
-
-  const reconcileDraftKeysForUrls = (
-    nextUrls: DraftUrls,
-    opts?: {
-      nextPresetPlan?: string | null;
-      presetOrPlanSwitched?: boolean;
-      upstreamProvider?: GatewayPreset["upstream_provider"];
-      allowPendingVersionPrefix?: boolean;
-    },
-  ): boolean => {
-    if (editing) return false;
-    const { binding, shouldClearKeys } = reconcileDraftKeyBinding(
-      keyBindingRef.current,
-      draftAccounts.some((a) => a.apiKey.trim() !== ""),
-      nextUrls,
-      opts,
-    );
-    keyBindingRef.current = binding;
-    if (shouldClearKeys) {
-      clearDraftKeysUi();
-    }
-    return shouldClearKeys;
-  };
-
-  const invalidateAsyncProbes = (nextEpoch = contextEpochRef.current + 1) => {
-    contextEpochRef.current = nextEpoch;
-    detectMutation.reset();
-    fetchModelsMutation.reset();
-  };
-
-  const handleUrlInputBlur = () => {
-    const clickedBtn = pointerDownButtonRef.current;
-    pointerDownButtonRef.current = null;
-    const res = transitionBlurReconcile(currentDraftState());
-    keyBindingRef.current = res.state.keyBinding;
-    if (res.clearedKeys) {
-      clearDraftKeysUi();
-      // Arm one-shot click guard only for pointer-caused blur; keyboard Tab clears the key without swallowing Enter.
-      if (clickedBtn) {
-        blurClearedTargetRef.current = clickedBtn;
-        blurClearedKeysRef.current = true;
-      } else {
-        resetBlurKeyGuard();
-      }
-    }
-  };
-
-  const consumeKeyClearGuard = (clickedBtn?: HTMLButtonElement | null): boolean => {
-    if (blurClearedKeysRef.current) {
-      const expectedBtn = blurClearedTargetRef.current;
-      resetBlurKeyGuard();
-      if (!expectedBtn || !clickedBtn || expectedBtn === clickedBtn) {
-        return true;
-      }
-    }
-    return reconcileDraftKeysForUrls(currentDraftUrls(), {
-      upstreamProvider: presetUpstreamProvider,
-    });
-  };
-
-  const reconcileModelsForUrls = (nextUrls: DraftUrls, opts?: { clearPresets?: boolean }) => {
-    const configured = configuredProtocolsForUrls(nextUrls);
-    const catalogIds = new Set((catalogQuery.data ?? []).map((e) => e.backend_model));
-    const manualIds = new Set(manualModels.map((m) => m.id));
-    const clearPresets = Boolean(opts?.clearPresets);
-    const clearedPresetIds = clearPresets
-      ? new Set(presetModels.map((m) => m.id))
-      : new Set<string>();
-    const survivingPresetIds = clearPresets
-      ? new Set<string>()
-      : new Set(presetModels.map((m) => m.id));
-    if (clearPresets && presetModels.length > 0) {
-      setPresetModels([]);
-    }
-    const keptDiscovered: DiscoveredDraftModel[] = [];
-    const removedDiscoveredIds = new Set<string>();
-    for (const m of discoveredModels) {
-      const hasExplicitProtoUrl = Boolean(
-        nextUrls.chat.trim() || nextUrls.responses.trim() || nextUrls.anthropic.trim(),
-      );
-      const curProtoUrl =
-        protocolUrlFromDraft(nextUrls, m.discoveredProtocol) ||
-        (!hasExplicitProtoUrl
-          ? (officialProbeFallback(officialUpstreamForDefaults, m.discoveredProtocol)?.baseUrl ??
-            "")
-          : "");
-      const endpointIntact =
-        curProtoUrl !== "" &&
-        curProtoUrl.replace(/\/+$/, "") === m.discoveredBaseUrl.replace(/\/+$/, "") &&
-        nextUrls.models.trim() === m.discoveredModelsUrl;
-      if (endpointIntact) {
-        keptDiscovered.push(m);
-      } else {
-        removedDiscoveredIds.add(m.id);
-      }
-    }
-    const keptDiscoveredIds = new Set(keptDiscovered.map((m) => m.id));
-    if (removedDiscoveredIds.size > 0) {
-      setDiscoveredModels(keptDiscovered);
-    }
-    const staleIds = new Set<string>();
-    for (const id of [...removedDiscoveredIds, ...clearedPresetIds]) {
-      if (
-        !catalogIds.has(id) &&
-        !manualIds.has(id) &&
-        !keptDiscoveredIds.has(id) &&
-        !survivingPresetIds.has(id)
-      ) {
-        staleIds.add(id);
-      }
-    }
-    if (staleIds.size > 0) {
-      setSelectedOverrides((prev) => {
-        const next = { ...prev };
-        for (const id of staleIds) {
-          delete next[id];
-        }
-        return next;
-      });
-    }
-    if (staleIds.size > 0 || configured.length > 0) {
-      setProtocolOverrides((prev) => {
-        let changed = false;
-        const next: Record<string, Protocol[]> = {};
-        for (const [id, protos] of Object.entries(prev)) {
-          if (staleIds.has(id)) {
-            changed = true;
-            continue;
-          }
-          if (configured.length > 0 && !catalogIds.has(id)) {
-            const filtered = protos.filter((p) => configured.includes(p));
-            if (filtered.length !== protos.length) {
-              changed = true;
-              if (filtered.length > 0) next[id] = filtered;
-              continue;
-            }
-          }
-          next[id] = protos;
-        }
-        return changed ? next : prev;
-      });
-    }
-    if (configured.length > 0 && manualModels.length > 0) {
-      setManualModels((prev) => {
-        let changed = false;
-        const next = prev.map((m) => {
-          const filtered = m.protocols.filter((p) => configured.includes(p));
-          const updated = filtered.length > 0 ? filtered : [configured[0]!];
-          if (
-            updated.length !== m.protocols.length ||
-            updated.some((p, i) => p !== m.protocols[i])
-          ) {
-            changed = true;
-            return { ...m, protocols: updated };
-          }
-          return m;
-        });
-        return changed ? next : prev;
-      });
-    }
-  };
 
   const setProtocolUrl = (proto: Protocol, val: string) => {
-    resetBlurKeyGuard();
+    guard.resetBlurKeyGuard();
     const res = transitionProtocolUrl(currentDraftState(), proto, val);
     invalidateAsyncProbes(res.state.contextEpoch);
     setUrlsTouched(true);
-    keyBindingRef.current = res.state.keyBinding;
-    if (res.clearedKeys) clearDraftKeysUi();
+    guard.setKeyBinding(res.state.keyBinding);
+    if (res.clearedKeys) accounts.clearDraftKeysUi();
     if (selectedPresetId) {
       setSelectedPresetId(null);
       setSelectedRegionId(null);
@@ -585,19 +338,19 @@ function NativeProviderEditor({
     if (presetUpstreamProvider !== undefined) {
       setPresetUpstreamProvider(undefined);
     }
-    reconcileModelsForUrls(res.state.urls, { clearPresets: res.wasPreset });
+    models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
     if (proto === "chat") setChatBaseUrl(val);
     else if (proto === "responses") setResponsesBaseUrl(val);
     else setAnthropicBaseUrl(val);
   };
 
   const handleSelectPreset = (preset: GatewayPreset, region: GatewayPresetRegion | null) => {
-    resetBlurKeyGuard();
+    guard.resetBlurKeyGuard();
     const switchingPreset = selectedPresetId !== preset.id;
     const res = transitionSelectPreset(currentDraftState(), preset, region);
     if (!res.changed) return;
-    keyBindingRef.current = res.state.keyBinding;
-    if (res.clearedKeys) clearDraftKeysUi();
+    guard.setKeyBinding(res.state.keyBinding);
+    if (res.clearedKeys) accounts.clearDraftKeysUi();
     invalidateAsyncProbes(res.state.contextEpoch);
 
     const { urls: nextUrls, baseApi: nextBaseApi } = res.state;
@@ -610,62 +363,7 @@ function NativeProviderEditor({
     const defaultProtos: Protocol[] =
       configuredProtos.length > 0 ? configuredProtos : [nextBaseApi];
 
-    const prevTransientIds = new Set([
-      ...presetModels.map((m) => m.id),
-      ...discoveredModels.map((m) => m.id),
-    ]);
-    const manualIds = new Set(manualModels.map((m) => m.id));
-    const catalogIds = new Set((catalogQuery.data ?? []).map((e) => e.backend_model));
-    if (prevTransientIds.size > 0) {
-      setSelectedOverrides((prev) => {
-        const next = { ...prev };
-        for (const id of prevTransientIds) {
-          if (!manualIds.has(id) && !catalogIds.has(id)) delete next[id];
-        }
-        return next;
-      });
-    }
-    if (prevTransientIds.size > 0 || configuredProtos.length > 0) {
-      setProtocolOverrides((prev) => {
-        let changed = false;
-        const next: Record<string, Protocol[]> = {};
-        for (const [id, protos] of Object.entries(prev)) {
-          if (prevTransientIds.has(id) && !manualIds.has(id) && !catalogIds.has(id)) {
-            changed = true;
-            continue;
-          }
-          if (configuredProtos.length > 0 && !catalogIds.has(id)) {
-            const filtered = protos.filter((p) => configuredProtos.includes(p));
-            if (filtered.length !== protos.length) {
-              changed = true;
-              if (filtered.length > 0) next[id] = filtered;
-              continue;
-            }
-          }
-          next[id] = protos;
-        }
-        return changed ? next : prev;
-      });
-    }
-    if (configuredProtos.length > 0 && manualModels.length > 0) {
-      setManualModels((prev) => {
-        let changed = false;
-        const next = prev.map((m) => {
-          const filtered = m.protocols.filter((p) => configuredProtos.includes(p));
-          const updated = filtered.length > 0 ? filtered : [configuredProtos[0]!];
-          if (
-            updated.length !== m.protocols.length ||
-            updated.some((p, i) => p !== m.protocols[i])
-          ) {
-            changed = true;
-            return { ...m, protocols: updated };
-          }
-          return m;
-        });
-        return changed ? next : prev;
-      });
-    }
-
+    models.applyPresetSelection(recModels, defaultProtos, configuredProtos, canFetch);
     setSelectedPresetId(res.state.selectedPresetId);
     setSelectedRegionId(res.state.selectedRegionId);
     setPresetUpstreamProvider(res.state.upstreamProvider);
@@ -677,49 +375,37 @@ function NativeProviderEditor({
     setResponsesBaseUrl(nextUrls.responses);
     setAnthropicBaseUrl(nextUrls.anthropic);
     setModelsUrl(nextUrls.models);
-    setAuthHeader(aHeader);
-    setFetchModels(canFetch);
+    advanced.setAuthHeader(aHeader);
     setUrlsTouched(true);
     setShowMoreEndpoints(Boolean(nextUrls.models || configuredProtos.length > 1));
     setProbeResult(null);
     setProbeResultSig(null);
     setProbeError(null);
-    setFetchError(null);
-    setDiscoveredModels([]);
-    setPresetModels(
-      recModels.map((id) => ({
-        id,
-        protocols: defaultProtos,
-        defaultSelected: !canFetch,
-      })),
-    );
   };
 
   const handleClearPreset = () => {
-    resetBlurKeyGuard();
+    guard.resetBlurKeyGuard();
     const res = transitionClearPreset(currentDraftState());
     invalidateAsyncProbes(res.state.contextEpoch);
-    keyBindingRef.current = res.state.keyBinding;
-    if (res.clearedKeys) clearDraftKeysUi();
+    guard.setKeyBinding(res.state.keyBinding);
+    if (res.clearedKeys) accounts.clearDraftKeysUi();
     setSelectedPresetId(null);
     setSelectedRegionId(null);
     setPresetUpstreamProvider(undefined);
-    reconcileModelsForUrls(res.state.urls, { clearPresets: true });
+    models.reconcileForUrls(res.state.urls, { clearPresets: true });
   };
-
-  const setActiveBaseUrl = (val: string) => setProtocolUrl(baseApi, val);
 
   const handleProtocolTabChange = (nextApi: Protocol) => {
     if (nextApi === baseApi) return;
-    resetBlurKeyGuard();
+    guard.resetBlurKeyGuard();
     const res = transitionProtocolTab(currentDraftState(), nextApi);
     invalidateAsyncProbes(res.state.contextEpoch);
-    setFetchError(null);
+    models.setFetchError(null);
     setProbeError(null);
     if (res.respelled) {
       setUrlsTouched(true);
-      keyBindingRef.current = res.state.keyBinding;
-      if (res.clearedKeys) clearDraftKeysUi();
+      guard.setKeyBinding(res.state.keyBinding);
+      if (res.clearedKeys) accounts.clearDraftKeysUi();
       if (selectedPresetId) {
         setSelectedPresetId(null);
         setSelectedRegionId(null);
@@ -727,87 +413,13 @@ function NativeProviderEditor({
       if (presetUpstreamProvider !== undefined) {
         setPresetUpstreamProvider(undefined);
       }
-      reconcileModelsForUrls(res.state.urls, { clearPresets: res.wasPreset });
+      models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
       setChatBaseUrl(res.state.urls.chat);
       setResponsesBaseUrl(res.state.urls.responses);
       setAnthropicBaseUrl(res.state.urls.anthropic);
     }
     setBaseApi(nextApi);
   };
-
-  const mergedModelsMap = new Map<string, DraftModel>();
-
-  for (const entry of catalogQuery.data ?? []) {
-    mergedModelsMap.set(entry.backend_model, {
-      id: entry.backend_model,
-      displayName: entry.display_name || undefined,
-      contextTokens: entry.context_tokens ?? undefined,
-      protocols: protocolOverrides[entry.backend_model] ?? (entry.protocols as Protocol[]),
-      selected: selectedOverrides[entry.backend_model] ?? entry.enabled,
-      existingEntry: entry,
-    });
-  }
-  for (const m of presetModels) {
-    if (!mergedModelsMap.has(m.id)) {
-      mergedModelsMap.set(m.id, {
-        id: m.id,
-        protocols: protocolOverrides[m.id] ?? m.protocols,
-        selected: selectedOverrides[m.id] ?? m.defaultSelected,
-      });
-    }
-  }
-  for (const m of discoveredModels) {
-    const existing = mergedModelsMap.get(m.id);
-    if (existing) {
-      if (!existing.contextTokens && m.context_tokens) existing.contextTokens = m.context_tokens;
-      if (!existing.displayName && m.display_name) existing.displayName = m.display_name;
-    } else {
-      mergedModelsMap.set(m.id, {
-        id: m.id,
-        displayName: m.display_name || undefined,
-        contextTokens: m.context_tokens ?? undefined,
-        protocols: protocolOverrides[m.id] ?? [m.discoveredProtocol],
-        selected: selectedOverrides[m.id] ?? false,
-      });
-    }
-  }
-  for (const m of manualModels) {
-    const existing = mergedModelsMap.get(m.id);
-    if (existing) {
-      existing.selected = selectedOverrides[m.id] ?? true;
-      if (protocolOverrides[m.id]) existing.protocols = protocolOverrides[m.id]!;
-    } else {
-      mergedModelsMap.set(m.id, {
-        id: m.id,
-        displayName: m.displayName,
-        contextTokens: m.contextTokens,
-        protocols: protocolOverrides[m.id] ?? m.protocols,
-        selected: selectedOverrides[m.id] ?? true,
-      });
-    }
-  }
-  const mergedModels: DraftModel[] = [...mergedModelsMap.values()];
-
-  const selectedModels = mergedModels.filter((m) => m.selected);
-
-  let filteredModels = mergedModels;
-  if (modelTab === "selected") {
-    filteredModels = filteredModels.filter((m) => m.selected);
-  } else if (modelTab === "latest") {
-    filteredModels = latestPerFamily(filteredModels, (m) => m.id);
-  }
-  const modelFilterQuery = modelFilter.trim().toLowerCase();
-  if (modelFilterQuery) {
-    filteredModels = filteredModels.filter(
-      (m) =>
-        m.id.toLowerCase().includes(modelFilterQuery) ||
-        (m.displayName?.toLowerCase().includes(modelFilterQuery) ?? false),
-    );
-  }
-
-  const familyGroups = groupByModelFamily(filteredModels, (m) => m.id);
-
-  const firstDraftKey = draftAccounts.map((a) => a.apiKey.trim()).find(Boolean) ?? "";
 
   const headerHost = displayHost(
     activeBaseUrl ||
@@ -823,27 +435,16 @@ function NativeProviderEditor({
     responsesBaseUrl.trim(),
     anthropicBaseUrl.trim(),
     modelsUrl.trim(),
-    authHeader,
+    advanced.authHeader,
   ].join("\0");
   const probeStale = probeResult !== null && probeResultSig !== probeConfigSig;
 
-  const sendProbeUrls = !editing || !isLegacyUpstreamOnly || urlsTouched;
-  const initialAnyBaseUrl =
-    initial?.upstream_base_url ||
-    initial?.chat_base_url ||
-    initial?.responses_base_url ||
-    initial?.anthropic_base_url;
-
-  const officialUpstreamForDefaults: GatewayPreset["upstream_provider"] | undefined = editing
-    ? !initialAnyBaseUrl
-      ? ((initial.upstream_provider || undefined) as GatewayPreset["upstream_provider"] | undefined)
-      : undefined
-    : presetUpstreamProvider;
-
   const detectMutation = useMutation({
     mutationFn: ({ perModel }: { perModel: boolean; sig: string; epoch: number }) => {
-      const fallbackModels = !fetchModels
-        ? (selectedModels.length > 0 ? selectedModels : presetModels).slice(0, 12).map((m) => m.id)
+      const fallbackModels = !models.fetchModels
+        ? (models.selectedModels.length > 0 ? models.selectedModels : models.presetModels)
+            .slice(0, 12)
+            .map((m) => m.id)
         : undefined;
       const probeTarget = resolveProbeTarget(
         baseApi,
@@ -871,27 +472,27 @@ function NativeProviderEditor({
             ? probeUrlField(anthropicBaseUrl, initial?.anthropic_base_url)
             : undefined,
           models_url: probeUrlField(modelsUrl, initial?.models_url),
-          api_key: !editing && firstDraftKey ? firstDraftKey : undefined,
-          auth_header: authHeader || undefined,
+          api_key: !editing && accounts.firstDraftKey ? accounts.firstDraftKey : undefined,
+          auth_header: advanced.authHeader || undefined,
           model: probeModel.trim() || undefined,
           models: perModel
-            ? selectedModels.slice(0, 12).map((m) => m.id)
+            ? models.selectedModels.slice(0, 12).map((m) => m.id)
             : !probeModel.trim() && fallbackModels && fallbackModels.length > 0
               ? fallbackModels
               : undefined,
           per_model: perModel || undefined,
-          fetch_models: fetchModels,
+          fetch_models: models.fetchModels,
         },
       });
     },
     onSuccess: (res, vars) => {
-      if (!isCurrentAsyncEpoch(vars.epoch, contextEpochRef.current)) return;
+      if (!guard.isEpochCurrent(vars.epoch)) return;
       setProbeError(null);
       setProbeResult(res);
       setProbeResultSig(vars.sig);
     },
     onError: (err, vars) => {
-      if (!isCurrentAsyncEpoch(vars.epoch, contextEpochRef.current)) return;
+      if (!guard.isEpochCurrent(vars.epoch)) return;
       setProbeError(err);
       const id = errorRequestId(err);
       toast.add({
@@ -930,14 +531,14 @@ function NativeProviderEditor({
             ? probeUrlField(anthropicBaseUrl, initial?.anthropic_base_url)
             : undefined,
           models_url: probeUrlField(vars.modelsUrl, initial?.models_url),
-          api_key: !editing && firstDraftKey ? firstDraftKey : undefined,
-          auth_header: authHeader || undefined,
+          api_key: !editing && accounts.firstDraftKey ? accounts.firstDraftKey : undefined,
+          auth_header: advanced.authHeader || undefined,
         },
       });
     },
     onSuccess: (res, vars) => {
-      if (!isCurrentAsyncEpoch(vars.epoch, contextEpochRef.current)) return;
-      setFetchError(null);
+      if (!guard.isEpochCurrent(vars.epoch)) return;
+      models.setFetchError(null);
       if (res.error_class) {
         toast.add({
           type: "error",
@@ -945,7 +546,7 @@ function NativeProviderEditor({
         });
         return;
       }
-      setDiscoveredModels(
+      models.setDiscoveredModels(
         res.items.map((item) => ({
           ...item,
           discoveredProtocol: vars.protocol,
@@ -958,8 +559,8 @@ function NativeProviderEditor({
       }
     },
     onError: (err, vars) => {
-      if (!isCurrentAsyncEpoch(vars.epoch, contextEpochRef.current)) return;
-      setFetchError(err);
+      if (!guard.isEpochCurrent(vars.epoch)) return;
+      models.setFetchError(err);
       const id = errorRequestId(err);
       toast.add({
         type: "error",
@@ -968,6 +569,12 @@ function NativeProviderEditor({
       });
     },
   });
+
+  function invalidateAsyncProbes(nextEpoch?: number) {
+    guard.setEpoch(nextEpoch);
+    detectMutation.reset();
+    fetchModelsMutation.reset();
+  }
 
   const handleUseDetected = () => {
     if (!probeResult || probeStale) return;
@@ -998,8 +605,10 @@ function NativeProviderEditor({
       anthropic: nextAnthropic,
       models: modelsUrl,
     };
-    reconcileDraftKeysForUrls(nextUrls, { upstreamProvider: presetUpstreamProvider });
-    reconcileModelsForUrls(nextUrls);
+    guard.reconcileKeysForUrls(editing, accounts.hasDraftKey, nextUrls, accounts.clearDraftKeysUi, {
+      upstreamProvider: presetUpstreamProvider,
+    });
+    models.reconcileForUrls(nextUrls);
     setChatBaseUrl(nextChat);
     setResponsesBaseUrl(nextResponses);
     setAnthropicBaseUrl(nextAnthropic);
@@ -1011,282 +620,15 @@ function NativeProviderEditor({
         nextResponses.trim(),
         nextAnthropic.trim(),
         modelsUrl.trim(),
-        authHeader,
+        advanced.authHeader,
       ].join("\0"),
     );
     if (probeResult.results.filter((r) => r.ok).length > 1) {
       setShowMoreEndpoints(true);
     }
-    if (probeResult.model_matrix && probeResult.model_matrix.length > 0) {
-      setProtocolOverrides((prev) => {
-        const next = { ...prev };
-        for (const row of probeResult.model_matrix!) {
-          const okProtos = row.results.filter((r) => r.ok).map((r) => r.protocol as Protocol);
-          if (okProtos.length > 0) next[row.model] = okProtos;
-        }
-        return next;
-      });
-    } else {
-      const byModel = new Map<string, Protocol[]>();
-      for (const r of probeResult.results) {
-        if (!r.ok) continue;
-        const m = r.model?.trim() || probeModel.trim();
-        if (!m) continue;
-        const list = byModel.get(m) ?? [];
-        const proto = r.protocol as Protocol;
-        if (!list.includes(proto)) list.push(proto);
-        byModel.set(m, list);
-      }
-      if (byModel.size > 0) {
-        setProtocolOverrides((prev) => {
-          const next = { ...prev };
-          for (const [m, protos] of byModel.entries()) {
-            next[m] = protos;
-          }
-          return next;
-        });
-      }
-    }
+    models.applyDetectedProtocols(probeResult, probeModel);
     toast.add({ type: "success", title: t("modelGateway:providerEditor.appliedDetected") });
   };
-
-  const addExistingAccount = useApiMutation({
-    mutationFn: async () => {
-      if (!initial) return;
-      const keys = parseBulkApiKeys(newAccKey);
-      if (keys.length === 0) throw new Error(t("modelGateway:validation.apiKey"));
-      if (keys.length > MAX_BULK_KEYS) {
-        throw new Error(t("modelGateway:providerEditor.maxBulkKeys", { max: MAX_BULK_KEYS }));
-      }
-      for (const key of keys) {
-        if (!API_KEY_RE.test(key)) throw new Error(t("modelGateway:validation.apiKeyFormat"));
-      }
-      const conc = newAccConc.trim() === "" ? undefined : Number.parseInt(newAccConc, 10);
-      if (
-        conc !== undefined &&
-        (!Number.isInteger(conc) || conc < 0 || conc > MAX_ACCOUNT_CONCURRENCY)
-      ) {
-        throw new Error(t("modelGateway:validation.maxConcurrency"));
-      }
-      const rpm = newAccRpm.trim() === "" ? undefined : Number.parseInt(newAccRpm, 10);
-      if (rpm !== undefined && (!Number.isInteger(rpm) || rpm < 0 || rpm > MAX_ACCOUNT_RPM)) {
-        throw new Error(t("modelGateway:validation.maxRpm"));
-      }
-      const existingCount = accountsQuery.data?.length ?? 0;
-      const trimmedLabelInput = newAccLabel.trim();
-      const keySet = new Set(keys);
-      for (const k of pendingKeyAttemptsRef.current.keys()) {
-        if (!keySet.has(k)) pendingKeyAttemptsRef.current.delete(k);
-      }
-      for (const k of batchPrefixedKeysRef.current) {
-        if (!keySet.has(k)) batchPrefixedKeysRef.current.delete(k);
-      }
-      if (keys.length > 1) {
-        for (const k of keys) batchPrefixedKeysRef.current.add(k);
-      }
-      // Pre-lock batch labels and Idempotency-Keys before the first write so retries never collide or duplicate.
-      const reservedLabels = new Set<string>(knownOccupiedLabelsRef.current);
-      for (const a of accountsQuery.data ?? []) {
-        const norm = a.account_label.trim().toLowerCase();
-        if (norm) reservedLabels.add(norm);
-      }
-      for (const k of keys) {
-        const existing = pendingKeyAttemptsRef.current.get(k);
-        if (
-          existing &&
-          existing.labelInput === trimmedLabelInput &&
-          existing.conc === conc &&
-          existing.rpm === rpm
-        ) {
-          reservedLabels.add(existing.label.trim().toLowerCase());
-        }
-      }
-      let nextSeq = existingCount + 1;
-      for (const k of keys) {
-        const existing = pendingKeyAttemptsRef.current.get(k);
-        if (
-          existing &&
-          existing.labelInput === trimmedLabelInput &&
-          existing.conc === conc &&
-          existing.rpm === rpm
-        ) {
-          continue;
-        }
-        const fromBatch = keys.length > 1 || batchPrefixedKeysRef.current.has(k);
-        let label: string;
-        if (!fromBatch && trimmedLabelInput) {
-          label = trimmedLabelInput;
-        } else {
-          do {
-            label = `${trimmedLabelInput || "Key"} ${nextSeq}`;
-            nextSeq += 1;
-          } while (reservedLabels.has(label.toLowerCase()));
-        }
-        reservedLabels.add(label.toLowerCase());
-        const idempotencyKey =
-          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-            ? crypto.randomUUID()
-            : `acc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        pendingKeyAttemptsRef.current.set(k, {
-          idempotencyKey,
-          label,
-          labelInput: trimmedLabelInput,
-          conc,
-          rpm,
-        });
-      }
-      const batchAttempts = new Map(pendingKeyAttemptsRef.current);
-      let created = 0;
-      let labelConflict = false;
-      try {
-        for (const [idx, key] of keys.entries()) {
-          const attempt = batchAttempts.get(key)!;
-          try {
-            await api.modelGateway.createAccount({
-              path: { provider: initial.id },
-              headers: { "Idempotency-Key": attempt.idempotencyKey },
-              body: {
-                auth_kind: "api_key",
-                account_label: attempt.label,
-                api_key: key,
-                status: "active",
-                limits:
-                  attempt.conc !== undefined || attempt.rpm !== undefined
-                    ? { max_concurrency: attempt.conc, max_rpm: attempt.rpm }
-                    : undefined,
-              },
-            });
-          } catch (err) {
-            const details =
-              typeof err === "object" && err !== null && "details" in err
-                ? (err as { details?: Record<string, unknown> }).details
-                : undefined;
-            const isLabelConflict =
-              typeof err === "object" &&
-              err !== null &&
-              (("code" in err && (err as { code?: unknown }).code === "CONFLICT") ||
-                ("status" in err && (err as { status?: unknown }).status === 409)) &&
-              details?.field === "account_label";
-            if (isLabelConflict) {
-              // Release only on account_label 409; keep Idempotency-Key on pending 409 so retries replay instead of duplicating.
-              knownOccupiedLabelsRef.current.add(attempt.label.trim().toLowerCase());
-              pendingKeyAttemptsRef.current.delete(key);
-              labelConflict = true;
-            }
-            throw err;
-          }
-          pendingKeyAttemptsRef.current.delete(key);
-          batchPrefixedKeysRef.current.delete(key);
-          created += 1;
-          // Remove committed key immediately; join remaining keys with "," because <input type="password"> strips newlines.
-          setNewAccKey(keys.slice(idx + 1).join(","));
-        }
-      } finally {
-        if (created > 0 || labelConflict) {
-          void queryClient.invalidateQueries({
-            queryKey: modelGatewayKeys.accounts(tenant, initial.id),
-          });
-        }
-      }
-      return keys.length;
-    },
-    invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
-    success: (count) =>
-      count && count > 1
-        ? t("modelGateway:providerEditor.bulkKeysAdded", { count })
-        : t("modelGateway:accounts.updated"),
-    error: (err) => gatewayErrorMessage(err, "accountSave"),
-    onSuccess: () => {
-      pendingKeyAttemptsRef.current.clear();
-      batchPrefixedKeysRef.current.clear();
-      knownOccupiedLabelsRef.current.clear();
-      setNewAccLabel("");
-      setNewAccKey("");
-      setNewAccConc("");
-      setNewAccRpm("");
-      setAddingAccount(false);
-    },
-  });
-
-  const toggleAccountStatus = useApiMutation({
-    mutationFn: (acc: GatewayAccount) =>
-      api.modelGateway.updateAccount({
-        path: { provider: initial!.id, account: acc.id },
-        body: { status: acc.status === "active" ? "disabled" : "active" },
-      }),
-    invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
-    error: (err) => gatewayErrorMessage(err, "accountSave"),
-  });
-
-  const rotateAccountKey = useApiMutation({
-    mutationFn: ({ accountId, apiKey }: { accountId: string; apiKey: string }) =>
-      api.modelGateway.updateAccount({
-        path: { provider: initial!.id, account: accountId },
-        body: { api_key: apiKey },
-      }),
-    invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
-    success: t("modelGateway:accounts.updated"),
-    error: (err) => gatewayErrorMessage(err, "accountSave"),
-    onSuccess: () => {
-      setRotatingAccountId(null);
-      setRotateKeyValue("");
-    },
-  });
-
-  const saveAccountLimits = useApiMutation({
-    mutationFn: ({
-      accountId,
-      label,
-      conc,
-      rpm,
-    }: {
-      accountId: string;
-      label: string;
-      conc: string;
-      rpm: string;
-    }) => {
-      const trimmedLabel = label.trim();
-      if (!trimmedLabel || trimmedLabel.length > 100) {
-        throw new Error(t("modelGateway:validation.accountLabel"));
-      }
-      const limits: { max_concurrency?: number; max_rpm?: number } = {};
-      if (conc.trim() !== "") {
-        const parsed = Number(conc.trim());
-        if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_CONCURRENCY) {
-          throw new Error(
-            t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_CONCURRENCY }),
-          );
-        }
-        limits.max_concurrency = parsed;
-      }
-      if (rpm.trim() !== "") {
-        const parsed = Number(rpm.trim());
-        if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_RPM) {
-          throw new Error(t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_RPM }));
-        }
-        limits.max_rpm = parsed;
-      }
-      return api.modelGateway.updateAccount({
-        path: { provider: initial!.id, account: accountId },
-        body: { account_label: trimmedLabel, limits },
-      });
-    },
-    invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
-    success: t("modelGateway:accounts.updated"),
-    error: (err) =>
-      err instanceof Error && !("code" in err)
-        ? err.message
-        : gatewayErrorMessage(err, "accountSave"),
-    onSuccess: () => setEditingLimitsId(null),
-  });
-
-  const deleteAccountMutation = useApiMutation({
-    mutationFn: (accountId: string) =>
-      api.modelGateway.deleteAccount({ path: { provider: initial!.id, account: accountId } }),
-    invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
-    success: t("modelGateway:accounts.deleted"),
-    error: (err) => gatewayErrorMessage(err, "accountSave"),
-  });
 
   const saveMutation = useApiMutation({
     mutationFn: async () => {
@@ -1317,44 +659,15 @@ function NativeProviderEditor({
         return raw.filter((p) => configuredProtos.includes(p));
       };
 
-      if (!initial) {
-        const accountsPayload = draftAccounts
-          .filter((a) => a.apiKey.trim() !== "")
-          .map((a, idx) => {
-            const key = a.apiKey.trim();
-            if (!API_KEY_RE.test(key)) throw new Error(t("modelGateway:validation.apiKeyFormat"));
-            let conc: number | undefined;
-            if (a.maxConcurrency.trim() !== "") {
-              const parsed = Number(a.maxConcurrency.trim());
-              if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_CONCURRENCY) {
-                throw new Error(
-                  t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_CONCURRENCY }),
-                );
-              }
-              conc = parsed;
-            }
-            let rpm: number | undefined;
-            if (a.maxRpm.trim() !== "") {
-              const parsed = Number(a.maxRpm.trim());
-              if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_RPM) {
-                throw new Error(t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_RPM }));
-              }
-              rpm = parsed;
-            }
-            return {
-              auth_kind: "api_key" as const,
-              account_label: a.label.trim() || `Key ${idx + 1}`,
-              api_key: key,
-              status: "active" as const,
-              limits:
-                conc !== undefined || rpm !== undefined
-                  ? { max_concurrency: conc, max_rpm: rpm }
-                  : undefined,
-            };
-          });
+      const parsedRate = Number(advanced.priceRateInput.trim() || "1");
+      if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100) {
+        throw new Error(t("modelGateway:providerEditor.priceRateError"));
+      }
 
+      if (!initial) {
+        const accountsPayload = accounts.buildCreateAccountsPayload();
         let skippedUnroutableCount = 0;
-        const modelsPayload = selectedModels.flatMap((m) => {
+        const modelsPayload = models.selectedModels.flatMap((m) => {
           const protocols = routableProtos(m.protocols, true);
           if (protocols.length === 0) {
             skippedUnroutableCount += 1;
@@ -1372,10 +685,6 @@ function NativeProviderEditor({
           ];
         });
 
-        const parsedRate = Number(priceRateInput.trim() || "1");
-        if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100) {
-          throw new Error(t("modelGateway:providerEditor.priceRateError"));
-        }
         const created = await api.modelGateway.createProvider({
           body: {
             plugin_key: "opengent",
@@ -1388,16 +697,17 @@ function NativeProviderEditor({
             responses_base_url: responsesBaseUrl.trim() || undefined,
             anthropic_base_url: anthropicBaseUrl.trim() || undefined,
             models_url: modelsUrl.trim() || undefined,
-            auth_header: authHeader || undefined,
-            fetch_models: fetchModels,
-            allowed_project_ids: allowedProjectIds,
-            effort_rounding: effortRounding === "inherit" ? undefined : effortRounding,
+            auth_header: advanced.authHeader || undefined,
+            fetch_models: models.fetchModels,
+            allowed_project_ids: advanced.allowedProjectIds,
+            effort_rounding:
+              advanced.effortRounding === "inherit" ? undefined : advanced.effortRounding,
             ...(parsedRate !== 1 ? { price_rate: parsedRate } : {}),
-            ...(countFree ? { count_free: true } : {}),
-            model_sync: modelSync ? "on" : "off",
-            auto_disable_missing: autoDisableMissing,
-            disable_on_empty_list: autoDisableMissing && disableOnEmptyList,
-            notify_email: autoDisableMissing && notifyEmail,
+            ...(advanced.countFree ? { count_free: true } : {}),
+            model_sync: advanced.modelSync ? "on" : "off",
+            auto_disable_missing: advanced.autoDisableMissing,
+            disable_on_empty_list: advanced.autoDisableMissing && advanced.disableOnEmptyList,
+            notify_email: advanced.autoDisableMissing && advanced.notifyEmail,
             accounts: accountsPayload.length > 0 ? accountsPayload : undefined,
             models: modelsPayload.length > 0 ? modelsPayload : undefined,
           },
@@ -1410,7 +720,7 @@ function NativeProviderEditor({
             }),
           });
         }
-        if (!autoGroupsEnabled && autoPublishRoutes && modelsPayload.length > 0 && enabled) {
+        if (!autoGroupsEnabled && models.autoPublishRoutes && modelsPayload.length > 0 && enabled) {
           const targets: AutoPublishModelTarget[] = modelsPayload.map((m) => ({
             backendModel: m.backend_model,
             modelSlug: m.model_slug,
@@ -1466,10 +776,6 @@ function NativeProviderEditor({
       const changedStr = (next: string, orig: string | undefined) =>
         next.trim() !== (orig ?? "") ? next.trim() : undefined;
 
-      const parsedRate = Number(priceRateInput.trim() || "1");
-      if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100) {
-        throw new Error(t("modelGateway:providerEditor.priceRateError"));
-      }
       const updated = await api.modelGateway.updateProvider({
         path: { provider: initial.id },
         body: {
@@ -1491,23 +797,28 @@ function NativeProviderEditor({
             ? changedStr(anthropicBaseUrl, initial.anthropic_base_url)
             : undefined,
           models_url: changedStr(modelsUrl, initial.models_url),
-          auth_header: authHeader !== (initial.auth_header ?? "") ? authHeader : undefined,
-          fetch_models: fetchModels !== (initial.fetch_models ?? true) ? fetchModels : undefined,
-          allowed_project_ids: allowedProjectIds,
+          auth_header:
+            advanced.authHeader !== (initial.auth_header ?? "") ? advanced.authHeader : undefined,
+          fetch_models:
+            models.fetchModels !== (initial.fetch_models ?? true) ? models.fetchModels : undefined,
+          allowed_project_ids: advanced.allowedProjectIds,
           effort_rounding:
-            effortRounding !== (initial.effort_rounding ?? "inherit") ? effortRounding : undefined,
+            advanced.effortRounding !== (initial.effort_rounding ?? "inherit")
+              ? advanced.effortRounding
+              : undefined,
           price_rate: parsedRate !== (initial.price_rate ?? 1) ? parsedRate : undefined,
-          count_free: countFree !== (initial.count_free ?? false) ? countFree : undefined,
-          model_sync: modelSync ? "on" : "off",
-          auto_disable_missing: autoDisableMissing,
-          disable_on_empty_list: autoDisableMissing && disableOnEmptyList,
-          notify_email: autoDisableMissing && notifyEmail,
+          count_free:
+            advanced.countFree !== (initial.count_free ?? false) ? advanced.countFree : undefined,
+          model_sync: advanced.modelSync ? "on" : "off",
+          auto_disable_missing: advanced.autoDisableMissing,
+          disable_on_empty_list: advanced.autoDisableMissing && advanced.disableOnEmptyList,
+          notify_email: advanced.autoDisableMissing && advanced.notifyEmail,
         },
       });
 
       let catalogAttempted = false;
       try {
-        for (const m of mergedModels) {
+        for (const m of models.mergedModels) {
           if (m.existingEntry) {
             const protosChanged =
               JSON.stringify([...m.protocols].sort()) !==
@@ -1549,8 +860,8 @@ function NativeProviderEditor({
                 (err as { code?: unknown }).code === "CONFLICT"
               ) {
                 // Save local overrides before reconciliation PATCH so a failed PATCH + refetch cannot revert chosen protocols.
-                setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
-                setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
+                models.setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
+                models.setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
                 const freshEntries = await queryClient.fetchQuery({
                   ...allCatalogEntriesQuery(tenant, initial.id),
                   staleTime: 0,
@@ -1604,103 +915,21 @@ function NativeProviderEditor({
     onSuccess: (provider) => {
       void queryClient.invalidateQueries({ queryKey: modelGatewayKeys.providers(tenant) });
       onSaved?.(provider);
-      if (!addExistingAccount.isPending) {
+      if (!accounts.addAccountPending) {
         onClose();
       }
     },
   });
 
-  const handleAddManualModel = () => {
-    const id = manualModelInput.trim();
-    if (!id) return;
-    if (!BACKEND_MODEL_RE.test(id)) {
-      setManualModelError(t("modelGateway:validation.backendModel"));
-      return;
-    }
-    setManualModelError(null);
-    const configured = effectiveConfiguredProtocols(
-      currentDraftUrls(),
-      officialUpstreamForDefaults,
-    );
-    const defaultProto =
-      configured.length > 0 && !configured.includes(baseApi) ? configured[0]! : baseApi;
-    setManualModels((prev) =>
-      prev.some((m) => m.id === id) ? prev : [...prev, { id, protocols: [defaultProto] }],
-    );
-    setSelectedOverrides((prev) => ({ ...prev, [id]: true }));
-    setManualModelInput("");
-  };
-
-  const handleDraftKeyChange = (tempId: string, raw: string) => {
-    resetBlurKeyGuard();
-    invalidateAsyncProbes();
-    const keys = parseBulkApiKeys(raw);
-    if (keys.length > 1) {
-      if (keyBindingRef.current.origins === null) {
-        bindDraftKeyDestinations(
-          currentDraftUrls(),
-          selectedPresetId,
-          selectedRegionId,
-          presetUpstreamProvider,
-        );
-      }
-      setDraftAccounts((prev) => {
-        const idx = prev.findIndex((a) => a.tempId === tempId);
-        if (idx < 0) return prev;
-        const orig = prev[idx]!;
-        const usedLabels = new Set(prev.map((a) => a.label.trim().toLowerCase()).filter(Boolean));
-        let nextSeq = prev.length + 1;
-        const nextFreeLabel = () => {
-          let candidate: string;
-          do {
-            candidate = `Key ${nextSeq}`;
-            nextSeq += 1;
-          } while (usedLabels.has(candidate.toLowerCase()));
-          usedLabels.add(candidate.toLowerCase());
-          return candidate;
-        };
-        const expanded: DraftAccount[] = keys.map((k, kIdx) => ({
-          tempId: kIdx === 0 ? tempId : `k_${Date.now()}_${kIdx}`,
-          label: kIdx === 0 ? orig.label : nextFreeLabel(),
-          apiKey: k,
-          maxConcurrency: kIdx === 0 ? orig.maxConcurrency : "",
-          maxRpm: kIdx === 0 ? orig.maxRpm : "",
-        }));
-        return [...prev.slice(0, idx), ...expanded, ...prev.slice(idx + 1)];
-      });
-      toast.add({
-        type: "success",
-        title: t("modelGateway:providerEditor.bulkKeysAdded", { count: keys.length }),
-      });
-      return;
-    }
-    const nextAccounts = draftAccounts.map((a) =>
-      a.tempId === tempId ? { ...a, apiKey: raw } : a,
-    );
-    if (raw.trim() !== "") {
-      if (keyBindingRef.current.origins === null) {
-        bindDraftKeyDestinations(
-          currentDraftUrls(),
-          selectedPresetId,
-          selectedRegionId,
-          presetUpstreamProvider,
-        );
-      }
-    } else if (!nextAccounts.some((a) => a.apiKey.trim() !== "")) {
-      keyBindingRef.current = EMPTY_KEY_BINDING;
-    }
-    setDraftAccounts(nextAccounts);
-  };
-
   const handleDuplicateClick = () => {
-    if (!initial || !onRequestDuplicate || !catalogReady) return;
+    if (!initial || !onRequestDuplicate || !models.catalogReady) return;
     let dupChat = chatBaseUrl;
     let dupResponses = responsesBaseUrl;
     let dupAnthropic = anthropicBaseUrl;
     if (isLegacyUpstreamOnly && !urlsTouched && initial.upstream_base_url) {
       const legacyUrl = initial.upstream_base_url;
       const needed = new Set<Protocol>([baseApi]);
-      for (const m of selectedModels) {
+      for (const m of models.selectedModels) {
         for (const p of m.protocols) {
           needed.add(p);
         }
@@ -1725,11 +954,11 @@ function NativeProviderEditor({
       responsesBaseUrl: dupResponses,
       anthropicBaseUrl: dupAnthropic,
       modelsUrl,
-      authHeader,
-      fetchModels,
-      allowedProjectIds,
-      effortRounding,
-      models: selectedModels.map((m) => ({
+      authHeader: advanced.authHeader,
+      fetchModels: models.fetchModels,
+      allowedProjectIds: advanced.allowedProjectIds,
+      effortRounding: advanced.effortRounding,
+      models: models.selectedModels.map((m) => ({
         id: m.id,
         displayName: m.displayName,
         contextTokens: m.contextTokens,
@@ -1744,30 +973,13 @@ function NativeProviderEditor({
     <Sheet
       open
       onOpenChange={(o) =>
-        !o && !saveMutation.isPending && !addExistingAccount.isPending && onClose()
+        !o && !saveMutation.isPending && !accounts.addAccountPending && onClose()
       }
     >
       <SheetContent
         showCloseButton={false}
         className="flex h-full w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-3xl"
-        onPointerDownCapture={(e) => {
-          const btn = e.target instanceof HTMLElement ? e.target.closest("button") : null;
-          pointerDownButtonRef.current = btn;
-          if (!btn) resetBlurKeyGuard();
-        }}
-        onMouseDownCapture={(e) => {
-          const btn = e.target instanceof HTMLElement ? e.target.closest("button") : null;
-          if (btn) pointerDownButtonRef.current = btn;
-        }}
-        onKeyDownCapture={() => {
-          pointerDownButtonRef.current = null;
-          resetBlurKeyGuard();
-        }}
-        onFocusCapture={(e) => {
-          if (!(e.target instanceof HTMLElement) || !e.target.closest("button")) {
-            resetBlurKeyGuard();
-          }
-        }}
+        {...guard.sheetCaptureProps}
       >
         <SheetHeader className="border-b px-6 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1852,7 +1064,7 @@ function NativeProviderEditor({
                 autoFocus={!editing}
                 value={name}
                 onChange={(e) => {
-                  resetBlurKeyGuard();
+                  guard.resetBlurKeyGuard();
                   setName(e.target.value);
                 }}
                 placeholder="OpenAI / Anthropic / DeepSeek"
@@ -1887,7 +1099,7 @@ function NativeProviderEditor({
                   className="font-mono"
                   placeholder={defaultPlaceholderForProtocol(baseApi)}
                   value={activeBaseUrl}
-                  onChange={(e) => setActiveBaseUrl(e.target.value)}
+                  onChange={(e) => setProtocolUrl(baseApi, e.target.value)}
                   onBlur={handleUrlInputBlur}
                 />
 
@@ -1903,7 +1115,7 @@ function NativeProviderEditor({
                       detectMutation.mutate({
                         perModel: false,
                         sig: probeConfigSig,
-                        epoch: contextEpochRef.current,
+                        epoch: guard.getEpoch(),
                       });
                     }}
                   >
@@ -1920,7 +1132,7 @@ function NativeProviderEditor({
                     className="h-8 min-w-44 flex-1 text-xs"
                     value={probeModel}
                     onChange={(e) => {
-                      resetBlurKeyGuard();
+                      guard.resetBlurKeyGuard();
                       setProbeModel(e.target.value);
                     }}
                     placeholder={t("modelGateway:providerEditor.probeModelPlaceholder")}
@@ -1929,14 +1141,14 @@ function NativeProviderEditor({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={detectMutation.isPending || selectedModels.length === 0}
+                    disabled={detectMutation.isPending || models.selectedModels.length === 0}
                     onClick={(e) => {
                       if (consumeKeyClearGuard(e.currentTarget)) return;
                       setProbeError(null);
                       detectMutation.mutate({
                         perModel: true,
                         sig: probeConfigSig,
-                        epoch: contextEpochRef.current,
+                        epoch: guard.getEpoch(),
                       });
                     }}
                   >
@@ -1964,249 +1176,63 @@ function NativeProviderEditor({
             <ProviderAccountsSection
               editing={editing}
               savePending={saveMutation.isPending}
-              existingAccounts={accountsQuery.data ?? []}
-              rotatingAccountId={rotatingAccountId}
-              rotateKeyValue={rotateKeyValue}
-              rotatePending={rotateAccountKey.isPending}
-              onToggleAccountStatus={(acc) => toggleAccountStatus.mutate(acc)}
-              onToggleRotate={(acc) => {
-                setRotatingAccountId(rotatingAccountId === acc.id ? null : acc.id);
-                setRotateKeyValue("");
-              }}
-              onRotateKeyValueChange={setRotateKeyValue}
-              onSaveRotateKey={(accountId, apiKey) =>
-                rotateAccountKey.mutate({ accountId, apiKey })
-              }
-              onCancelRotate={() => setRotatingAccountId(null)}
-              editingLimitsId={editingLimitsId}
-              editLabelValue={editLabelValue}
-              editConcValue={editConcValue}
-              editRpmValue={editRpmValue}
-              saveLimitsPending={saveAccountLimits.isPending}
-              onToggleEditLimits={(acc) => {
-                if (editingLimitsId === acc.id) {
-                  setEditingLimitsId(null);
-                } else {
-                  setEditingLimitsId(acc.id);
-                  setEditLabelValue(acc.account_label);
-                  setEditConcValue(
-                    acc.limits.max_concurrency != null ? String(acc.limits.max_concurrency) : "",
-                  );
-                  setEditRpmValue(acc.limits.max_rpm != null ? String(acc.limits.max_rpm) : "");
-                }
-              }}
-              onEditLabelValueChange={setEditLabelValue}
-              onEditConcValueChange={setEditConcValue}
-              onEditRpmValueChange={setEditRpmValue}
-              onSaveLimits={(v) => saveAccountLimits.mutate(v)}
-              onRequestDeleteAccount={(acc) => {
-                setDeleteAccountError(null);
-                setDeletingAccount(acc);
-              }}
-              addingAccount={addingAccount}
-              onStartAddAccount={() => setAddingAccount(true)}
-              newAccLabel={newAccLabel}
-              newAccKey={newAccKey}
-              newAccConc={newAccConc}
-              newAccRpm={newAccRpm}
-              addAccountPending={addExistingAccount.isPending}
-              onNewAccLabelChange={setNewAccLabel}
-              onNewAccKeyChange={setNewAccKey}
-              onNewAccConcChange={setNewAccConc}
-              onNewAccRpmChange={setNewAccRpm}
-              onCancelAddAccount={() => {
-                pendingKeyAttemptsRef.current.clear();
-                batchPrefixedKeysRef.current.clear();
-                knownOccupiedLabelsRef.current.clear();
-                setNewAccLabel("");
-                setNewAccKey("");
-                setNewAccConc("");
-                setNewAccRpm("");
-                setAddingAccount(false);
-              }}
-              onSubmitAddAccount={() => {
-                if (saveMutation.isPending || addExistingAccount.isPending) {
-                  return;
-                }
-                addExistingAccount.mutate();
-              }}
-              draftAccounts={draftAccounts}
-              showCreateLimits={showCreateLimits}
-              onToggleCreateLimits={() => setShowCreateLimits((v) => !v)}
-              onDraftLabelChange={(tempId, val) =>
-                setDraftAccounts((prev) =>
-                  prev.map((a) => (a.tempId === tempId ? { ...a, label: val } : a)),
-                )
-              }
-              onDraftKeyChange={handleDraftKeyChange}
-              onDraftConcChange={(tempId, val) =>
-                setDraftAccounts((prev) =>
-                  prev.map((a) => (a.tempId === tempId ? { ...a, maxConcurrency: val } : a)),
-                )
-              }
-              onDraftRpmChange={(tempId, val) =>
-                setDraftAccounts((prev) =>
-                  prev.map((a) => (a.tempId === tempId ? { ...a, maxRpm: val } : a)),
-                )
-              }
-              onRemoveDraftAccount={(tempId) =>
-                setDraftAccounts((prev) => prev.filter((a) => a.tempId !== tempId))
-              }
-              onAddDraftAccount={() =>
-                setDraftAccounts((prev) => {
-                  const used = new Set(
-                    prev.map((a) => a.label.trim().toLowerCase()).filter(Boolean),
-                  );
-                  let seq = prev.length + 1;
-                  let label = `Key ${seq}`;
-                  while (used.has(label.toLowerCase())) {
-                    seq += 1;
-                    label = `Key ${seq}`;
-                  }
-                  return [
-                    ...prev,
-                    {
-                      tempId: `k_${Date.now()}`,
-                      label,
-                      apiKey: "",
-                      maxConcurrency: "",
-                      maxRpm: "",
-                    },
-                  ];
-                })
-              }
+              accounts={accounts}
             />
 
             <ProviderModelsSection
               editing={editing}
               baseApi={baseApi}
-              modelTab={modelTab}
-              onModelTabChange={setModelTab}
-              modelFilter={modelFilter}
-              onModelFilterChange={setModelFilter}
-              mergedModels={mergedModels}
-              selectedCount={selectedModels.length}
-              familyGroups={familyGroups}
-              expandedFamilies={expandedFamilies}
-              onToggleFamilyExpanded={(family, expanded) =>
-                setExpandedFamilies((prev) => ({
-                  ...prev,
-                  [family]: expanded,
-                }))
-              }
-              protocolOverrides={protocolOverrides}
-              onToggleModelSelected={(id, nextSelected) =>
-                setSelectedOverrides((prev) => ({
-                  ...prev,
-                  [id]: nextSelected,
-                }))
-              }
-              onSelectAllFiltered={() => {
-                setSelectedOverrides((prev) => {
-                  const next = { ...prev };
-                  for (const m of filteredModels) next[m.id] = true;
-                  return next;
-                });
-              }}
-              onSelectNoneFiltered={() => {
-                setSelectedOverrides((prev) => {
-                  const next = { ...prev };
-                  for (const m of filteredModels) next[m.id] = false;
-                  return next;
-                });
-              }}
-              onEditCatalogEntry={setEditingCatalogEntry}
-              catalogError={catalogQuery.isError ? catalogQuery.error : null}
-              catalogFetching={catalogQuery.isFetching}
-              onRetryCatalog={() => void catalogQuery.refetch()}
-              fetchError={fetchError}
-              manualModelInput={manualModelInput}
-              manualModelError={manualModelError}
-              onManualModelInputChange={(val) => {
-                setManualModelInput(val);
-                if (manualModelError) setManualModelError(null);
-              }}
-              onAddManualModel={handleAddManualModel}
-              fetchModels={fetchModels}
-              onFetchModelsToggle={(next) => {
-                invalidateAsyncProbes();
-                setFetchModels(next);
-              }}
+              models={models}
               fetchModelsPending={fetchModelsMutation.isPending}
-              discoveredCount={discoveredModels.length}
               onFetchModelsClick={(e) => {
                 if (consumeKeyClearGuard(e.currentTarget)) return;
-                setFetchError(null);
+                models.setFetchError(null);
                 const target = resolveProbeTarget(
                   baseApi,
                   currentDraftUrls(),
                   officialUpstreamForDefaults,
                 );
                 fetchModelsMutation.mutate({
-                  epoch: contextEpochRef.current,
+                  epoch: guard.getEpoch(),
                   protocol: target.protocol,
                   baseUrl: target.usedOfficialFallback && editing ? "" : target.baseUrl,
                   effectiveBaseUrl: target.baseUrl,
                   modelsUrl: modelsUrl.trim(),
                 });
               }}
-              onClearDiscovered={() => setDiscoveredModels([])}
               autoGroupsEnabled={autoGroupsEnabled}
-              autoPublishRoutes={autoPublishRoutes}
-              onAutoPublishRoutesChange={setAutoPublishRoutes}
             >
               <ProviderAdvancedSection
                 tenant={tenant}
-                showAdvanced={showAdvanced}
-                onToggleAdvanced={() => setShowAdvanced((v) => !v)}
-                authHeader={authHeader}
-                onAuthHeaderChange={(next) => {
-                  invalidateAsyncProbes();
-                  setAuthHeader(next);
+                advanced={advanced}
+                endpoints={{
+                  showMoreEndpoints,
+                  onToggleMoreEndpoints: () => setShowMoreEndpoints((v) => !v),
+                  otherProtocols,
+                  chatBaseUrl,
+                  responsesBaseUrl,
+                  anthropicBaseUrl,
+                  onProtocolUrlChange: setProtocolUrl,
+                  modelsUrl,
+                  onModelsUrlChange: (nextVal) => {
+                    guard.resetBlurKeyGuard();
+                    const res = transitionModelsUrl(currentDraftState(), nextVal);
+                    invalidateAsyncProbes(res.state.contextEpoch);
+                    guard.setKeyBinding(res.state.keyBinding);
+                    if (res.clearedKeys) accounts.clearDraftKeysUi();
+                    if (selectedPresetId) {
+                      setSelectedPresetId(null);
+                      setSelectedRegionId(null);
+                    }
+                    if (res.state.upstreamProvider !== presetUpstreamProvider) {
+                      setPresetUpstreamProvider(res.state.upstreamProvider);
+                    }
+                    models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
+                    setModelsUrl(nextVal);
+                  },
+                  onUrlBlur: handleUrlInputBlur,
+                  defaultPlaceholderForProtocol,
                 }}
-                allowedProjectIds={allowedProjectIds}
-                onAllowedProjectIdsChange={setAllowedProjectIds}
-                onScopeValidChange={setScopeValid}
-                effortRounding={effortRounding}
-                onEffortRoundingChange={setEffortRounding}
-                priceRateInput={priceRateInput}
-                onPriceRateInputChange={setPriceRateInput}
-                countFree={countFree}
-                onCountFreeChange={setCountFree}
-                modelSync={modelSync}
-                onModelSyncChange={setModelSync}
-                autoDisableMissing={autoDisableMissing}
-                onAutoDisableMissingChange={setAutoDisableMissing}
-                disableOnEmptyList={disableOnEmptyList}
-                onDisableOnEmptyListChange={setDisableOnEmptyList}
-                notifyEmail={notifyEmail}
-                onNotifyEmailChange={setNotifyEmail}
-                showMoreEndpoints={showMoreEndpoints}
-                onToggleMoreEndpoints={() => setShowMoreEndpoints((v) => !v)}
-                otherProtocols={otherProtocols}
-                chatBaseUrl={chatBaseUrl}
-                responsesBaseUrl={responsesBaseUrl}
-                anthropicBaseUrl={anthropicBaseUrl}
-                onProtocolUrlChange={setProtocolUrl}
-                modelsUrl={modelsUrl}
-                onModelsUrlChange={(nextVal) => {
-                  resetBlurKeyGuard();
-                  const res = transitionModelsUrl(currentDraftState(), nextVal);
-                  invalidateAsyncProbes(res.state.contextEpoch);
-                  keyBindingRef.current = res.state.keyBinding;
-                  if (res.clearedKeys) clearDraftKeysUi();
-                  if (selectedPresetId) {
-                    setSelectedPresetId(null);
-                    setSelectedRegionId(null);
-                  }
-                  if (res.state.upstreamProvider !== presetUpstreamProvider) {
-                    setPresetUpstreamProvider(res.state.upstreamProvider);
-                  }
-                  reconcileModelsForUrls(res.state.urls, { clearPresets: res.wasPreset });
-                  setModelsUrl(nextVal);
-                }}
-                onUrlBlur={handleUrlInputBlur}
-                defaultPlaceholderForProtocol={defaultPlaceholderForProtocol}
               />
             </ProviderModelsSection>
           </div>
@@ -2220,7 +1246,7 @@ function NativeProviderEditor({
                 variant="ghost"
                 size="sm"
                 className="text-muted-foreground hover:text-destructive"
-                disabled={saveMutation.isPending || addExistingAccount.isPending}
+                disabled={saveMutation.isPending || accounts.addAccountPending}
                 onClick={() => {
                   onClose();
                   onRequestDelete(initial);
@@ -2235,7 +1261,9 @@ function NativeProviderEditor({
                 variant="ghost"
                 size="sm"
                 className="text-muted-foreground"
-                disabled={saveMutation.isPending || addExistingAccount.isPending || !catalogReady}
+                disabled={
+                  saveMutation.isPending || accounts.addAccountPending || !models.catalogReady
+                }
                 onClick={handleDuplicateClick}
               >
                 <CopyIcon data-icon="inline-start" />
@@ -2248,7 +1276,7 @@ function NativeProviderEditor({
               type="button"
               variant="outline"
               size="sm"
-              disabled={saveMutation.isPending || addExistingAccount.isPending}
+              disabled={saveMutation.isPending || accounts.addAccountPending}
               onClick={onClose}
             >
               {t("modelGateway:providerEditor.close")}
@@ -2256,7 +1284,9 @@ function NativeProviderEditor({
             <Button
               type="button"
               size="sm"
-              disabled={!scopeValid || saveMutation.isPending || addExistingAccount.isPending}
+              disabled={
+                !advanced.scopeValid || saveMutation.isPending || accounts.addAccountPending
+              }
               onClick={(e) => {
                 if (consumeKeyClearGuard(e.currentTarget)) return;
                 setSaveError(null);
@@ -2272,50 +1302,37 @@ function NativeProviderEditor({
         </SheetFooter>
       </SheetContent>
       <ConfirmDialog
-        open={deletingAccount !== null}
+        open={accounts.deletingAccount !== null}
         onOpenChange={(open) => {
-          if (!open) {
-            setDeletingAccount(null);
-            setDeleteAccountError(null);
-          }
+          if (!open) accounts.onDismissDeleteAccount();
         }}
         title={t("modelGateway:providerEditor.deleteAccountTitle")}
         description={
-          deletingAccount
+          accounts.deletingAccount
             ? t("modelGateway:providerEditor.deleteAccountDescription", {
-                name: deletingAccount.account_label,
-                last4: deletingAccount.credential_last4,
+                name: accounts.deletingAccount.account_label,
+                last4: accounts.deletingAccount.credential_last4,
               })
             : ""
         }
         error={
-          deleteAccountError ? (
+          accounts.deleteAccountError ? (
             <ErrorAlert
-              error={deleteAccountError}
-              message={gatewayErrorMessage(deleteAccountError, "accountSave")}
+              error={accounts.deleteAccountError}
+              message={gatewayErrorMessage(accounts.deleteAccountError, "accountSave")}
             />
           ) : null
         }
         confirmLabel={t("common:actions.delete")}
         destructive
-        onConfirm={async () => {
-          if (!deletingAccount) return;
-          setDeleteAccountError(null);
-          try {
-            await deleteAccountMutation.mutateAsync(deletingAccount.id);
-            setDeletingAccount(null);
-          } catch (err) {
-            setDeleteAccountError(err);
-            throw err;
-          }
-        }}
+        onConfirm={accounts.onConfirmDeleteAccount}
       />
-      {editing && initial && editingCatalogEntry ? (
+      {editing && initial && models.editingCatalogEntry ? (
         <CatalogDialog
           tenant={tenant}
           provider={initial}
-          initial={editingCatalogEntry}
-          onClose={() => setEditingCatalogEntry(null)}
+          initial={models.editingCatalogEntry}
+          onClose={() => models.onEditCatalogEntry(null)}
         />
       ) : null}
     </Sheet>

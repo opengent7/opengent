@@ -1,0 +1,77 @@
+import { useState } from "react";
+
+import type { GatewayProvider, ProviderAuthHeader } from "~/features/model-gateway/api";
+import type { EffortRounding } from "~/features/model-gateway/components/EffortRoundingField";
+
+type DuplicateAdvancedFields = {
+  authHeader: ProviderAuthHeader;
+  allowedProjectIds: string[];
+  effortRounding: EffortRounding;
+};
+
+type UseProviderAdvancedSettingsOptions = {
+  initial: GatewayProvider | null;
+  duplicateFrom?: DuplicateAdvancedFields | null;
+  onInvalidateAsyncProbes: () => void;
+};
+
+export function useProviderAdvancedSettings({
+  initial,
+  duplicateFrom,
+  onInvalidateAsyncProbes,
+}: UseProviderAdvancedSettingsOptions) {
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [authHeader, setAuthHeader] = useState<ProviderAuthHeader>(
+    duplicateFrom?.authHeader ?? initial?.auth_header ?? "",
+  );
+  const [allowedProjectIds, setAllowedProjectIds] = useState<string[]>(
+    duplicateFrom?.allowedProjectIds ?? initial?.allowed_project_ids ?? [],
+  );
+  const [scopeValid, setScopeValid] = useState(true);
+  const [effortRounding, setEffortRounding] = useState<EffortRounding>(
+    duplicateFrom?.effortRounding ?? (initial?.effort_rounding as EffortRounding) ?? "inherit",
+  );
+  const [priceRateInput, setPriceRateInput] = useState(
+    initial?.price_rate !== undefined ? String(initial.price_rate) : "1",
+  );
+  const [countFree, setCountFree] = useState(initial?.count_free ?? false);
+  const [modelSync, setModelSync] = useState(initial?.model_sync === "on");
+  const [autoDisableMissing, setAutoDisableMissing] = useState(
+    initial?.auto_disable_missing ?? false,
+  );
+  const [disableOnEmptyList, setDisableOnEmptyList] = useState(
+    initial?.disable_on_empty_list ?? false,
+  );
+  const [notifyEmail, setNotifyEmail] = useState(initial?.notify_email ?? false);
+
+  return {
+    showAdvanced,
+    onToggleAdvanced: () => setShowAdvanced((v) => !v),
+    authHeader,
+    setAuthHeader,
+    onAuthHeaderChange: (next: ProviderAuthHeader) => {
+      onInvalidateAsyncProbes();
+      setAuthHeader(next);
+    },
+    allowedProjectIds,
+    onAllowedProjectIdsChange: setAllowedProjectIds,
+    scopeValid,
+    onScopeValidChange: setScopeValid,
+    effortRounding,
+    onEffortRoundingChange: setEffortRounding,
+    priceRateInput,
+    onPriceRateInputChange: setPriceRateInput,
+    countFree,
+    onCountFreeChange: setCountFree,
+    modelSync,
+    onModelSyncChange: setModelSync,
+    autoDisableMissing,
+    onAutoDisableMissingChange: setAutoDisableMissing,
+    disableOnEmptyList,
+    onDisableOnEmptyListChange: setDisableOnEmptyList,
+    notifyEmail,
+    onNotifyEmailChange: setNotifyEmail,
+  };
+}
+
+export type ProviderAdvancedController = ReturnType<typeof useProviderAdvancedSettings>;

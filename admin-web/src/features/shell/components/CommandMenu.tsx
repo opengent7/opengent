@@ -31,7 +31,15 @@ import {
   useIsPlatformArea,
   useMe,
 } from "~/features/shell/context";
-import { navLeaves, PLATFORM_NAV, TENANT_NAV, visibleNav } from "~/features/shell/nav";
+import {
+  navLeaves,
+  PLATFORM_COMMAND_ALIASES,
+  PLATFORM_NAV,
+  TENANT_COMMAND_ALIASES,
+  TENANT_NAV,
+  visibleCommandAliases,
+  visibleNav,
+} from "~/features/shell/nav";
 import { useShellStore } from "~/features/shell/store";
 import { tenantQuery } from "~/features/tenants/api";
 import { chooseLocale, LOCALES } from "~/i18n";
@@ -72,21 +80,43 @@ export function CommandMenu() {
   };
 
   const tenantPages = access
-    ? navLeaves(
-        visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }),
-      ).map((item) => ({
-        key: item.key,
-        icon: item.icon,
-        go: () => navigate({ to: item.to, params: { tenantSlug: access.tenant.slug } }),
-      }))
+    ? [
+        ...navLeaves(
+          visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }),
+        ).map((item) => ({
+          key: item.key,
+          icon: item.icon,
+          go: () => navigate({ to: item.to, params: { tenantSlug: access.tenant.slug } }),
+        })),
+        ...visibleCommandAliases(
+          TENANT_COMMAND_ALIASES,
+          (action) => !action || can(access, action),
+        ).map((item) => ({
+          key: item.key,
+          icon: item.icon,
+          go: () =>
+            navigate({
+              to: item.to,
+              params: { tenantSlug: access.tenant.slug },
+              search: item.search as never,
+            }),
+        })),
+      ]
     : [];
 
   const pages = platform
-    ? navLeaves(PLATFORM_NAV).map((item) => ({
-        key: item.key,
-        icon: item.icon,
-        go: () => navigate({ to: item.to }),
-      }))
+    ? [
+        ...navLeaves(PLATFORM_NAV).map((item) => ({
+          key: item.key,
+          icon: item.icon,
+          go: () => navigate({ to: item.to }),
+        })),
+        ...PLATFORM_COMMAND_ALIASES.map((item) => ({
+          key: item.key,
+          icon: item.icon,
+          go: () => navigate({ to: item.to, search: item.search as never }),
+        })),
+      ]
     : tenantPages;
 
   return (

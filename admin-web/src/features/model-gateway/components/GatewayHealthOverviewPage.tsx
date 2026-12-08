@@ -16,7 +16,6 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
@@ -37,9 +36,6 @@ import {
   modelGatewayKeys,
   type RouteGroupHealth,
 } from "~/features/model-gateway/api";
-import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
-import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
-import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { cn } from "~/lib/utils";
@@ -134,42 +130,6 @@ function statusBadgeClass(status: SummaryStatus): string {
     case "unknown":
       return "border-border bg-muted text-muted-foreground";
   }
-}
-
-export function GatewayHealthOverviewPage({ tenant }: { tenant: string }) {
-  const { t } = useTranslation(["modelGateway", "nav"]);
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.modelGatewayHealth")}
-        description={t("nav:descriptions.modelGatewayHealth")}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              nativeButton={false}
-              render={
-                <Link
-                  to="/t/$tenantSlug/usage"
-                  params={{ tenantSlug: tenant }}
-                  search={{ view: "llm", llm_view: "requests" }}
-                />
-              }
-            >
-              {t("modelGateway:healthOverview.openRequests")}
-              <ArrowRightIcon data-icon="inline-end" />
-            </Button>
-            <GatewaySettingsButton tenant={tenant} focusSection="runtime" />
-          </div>
-        }
-      />
-      <ModelGatewayGate>
-        <GatewayDisabledNotice tenant={tenant} />
-        <GatewayHealthOverviewBody tenant={tenant} />
-      </ModelGatewayGate>
-    </div>
-  );
 }
 
 export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {

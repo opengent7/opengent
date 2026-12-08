@@ -10,24 +10,11 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import type { CatalogEntry, Protocol } from "~/features/model-gateway/api";
+import type { Protocol } from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { formatContextTokens } from "~/features/model-gateway/modelFamilies";
+import type { ProviderModelsController } from "~/features/model-gateway/useProviderModels";
 import { cn } from "~/lib/utils";
-
-export type ProviderDraftModel = {
-  id: string;
-  displayName?: string;
-  contextTokens?: number;
-  protocols: Protocol[];
-  selected: boolean;
-  existingEntry?: CatalogEntry;
-};
-
-type ModelFamilyGroup = {
-  family: string;
-  items: ProviderDraftModel[];
-};
 
 const FAMILY_PREVIEW_LIMIT = 12;
 
@@ -40,76 +27,52 @@ function protoShortTag(p: Protocol): string {
 type ProviderModelsSectionProps = {
   editing: boolean;
   baseApi: Protocol;
-  modelTab: "all" | "selected" | "latest";
-  onModelTabChange: (next: "all" | "selected" | "latest") => void;
-  modelFilter: string;
-  onModelFilterChange: (next: string) => void;
-  mergedModels: ProviderDraftModel[];
-  selectedCount: number;
-  familyGroups: ModelFamilyGroup[];
-  expandedFamilies: Record<string, boolean>;
-  onToggleFamilyExpanded: (family: string, expanded: boolean) => void;
-  protocolOverrides: Record<string, Protocol[]>;
-  onToggleModelSelected: (id: string, nextSelected: boolean) => void;
-  onSelectAllFiltered: () => void;
-  onSelectNoneFiltered: () => void;
-  onEditCatalogEntry: (entry: CatalogEntry) => void;
-  catalogError: unknown;
-  catalogFetching: boolean;
-  onRetryCatalog: () => void;
-  fetchError: unknown;
-  manualModelInput: string;
-  manualModelError: string | null;
-  onManualModelInputChange: (val: string) => void;
-  onAddManualModel: () => void;
-  fetchModels: boolean;
-  onFetchModelsToggle: (next: boolean) => void;
+  models: ProviderModelsController;
   fetchModelsPending: boolean;
-  discoveredCount: number;
   onFetchModelsClick: (e: MouseEvent<HTMLButtonElement>) => void;
-  onClearDiscovered: () => void;
   autoGroupsEnabled: boolean;
-  autoPublishRoutes: boolean;
-  onAutoPublishRoutesChange: (next: boolean) => void;
   children?: ReactNode;
 };
 
 export function ProviderModelsSection({
   editing,
   baseApi,
-  modelTab,
-  onModelTabChange,
-  modelFilter,
-  onModelFilterChange,
-  mergedModels,
-  selectedCount,
-  familyGroups,
-  expandedFamilies,
-  onToggleFamilyExpanded,
-  protocolOverrides,
-  onToggleModelSelected,
-  onSelectAllFiltered,
-  onSelectNoneFiltered,
-  onEditCatalogEntry,
-  catalogError,
-  catalogFetching,
-  onRetryCatalog,
-  fetchError,
-  manualModelInput,
-  manualModelError,
-  onManualModelInputChange,
-  onAddManualModel,
-  fetchModels,
-  onFetchModelsToggle,
+  models,
   fetchModelsPending,
-  discoveredCount,
   onFetchModelsClick,
-  onClearDiscovered,
   autoGroupsEnabled,
-  autoPublishRoutes,
-  onAutoPublishRoutesChange,
   children,
 }: ProviderModelsSectionProps) {
+  const {
+    modelTab,
+    onModelTabChange,
+    modelFilter,
+    onModelFilterChange,
+    mergedModels,
+    selectedCount,
+    familyGroups,
+    expandedFamilies,
+    onToggleFamilyExpanded,
+    protocolOverrides,
+    onToggleModelSelected,
+    onSelectAllFiltered,
+    onSelectNoneFiltered,
+    onEditCatalogEntry,
+    catalogError,
+    catalogFetching,
+    onRetryCatalog,
+    fetchError,
+    manualModelInput,
+    manualModelError,
+    onManualModelInputChange,
+    onAddManualModel,
+    fetchModels,
+    onFetchModelsToggle,
+    discoveredCount,
+    onClearDiscovered,
+    autoPublishRoutes,
+    onAutoPublishRoutesChange,
+  } = models;
   const { t } = useTranslation(["modelGateway", "common"]);
   return (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">

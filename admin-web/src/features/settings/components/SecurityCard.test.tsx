@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import { Sheet, SheetContent } from "~/components/ui/sheet";
 import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawer";
-import { SecurityCard } from "~/features/settings/components/SecurityCard";
+import { SecurityCard, securityCardPolicyKey } from "~/features/settings/components/SecurityCard";
 
 const BASE_TENANT = {
   id: "tnt_acme",
@@ -47,6 +47,36 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
     expect(screen.queryByRole("switch", { name: "实例经模型网关使用模型" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "模型回复死循环检测" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "纯内存规则 PII 脱敏回填" })).toBeNull();
+  });
+
+  it("keeps advanced section collapsed when only instance_model_gateway is false and scopes remount key to own fields", () => {
+    const gatewayOffTenant = {
+      ...BASE_TENANT,
+      security_policy: {
+        ...BASE_TENANT.security_policy,
+        instance_model_gateway: false,
+        model_gateway_loop_guard: true,
+        model_gateway_unrouted_keys: "block_all" as const,
+      },
+    };
+    expect(securityCardPolicyKey(gatewayOffTenant)).toBe(securityCardPolicyKey(BASE_TENANT));
+    expect(
+      securityCardPolicyKey({
+        ...BASE_TENANT,
+        security_policy: { ...BASE_TENANT.security_policy, allow_mcp_endpoint: true },
+      }),
+    ).not.toBe(securityCardPolicyKey(BASE_TENANT));
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SecurityCard tenant={gatewayOffTenant} />
+      </QueryClientProvider>,
+    );
+    const advanced = screen.getByTestId("security-advanced-section");
+    expect(advanced.querySelector("button")).toHaveAttribute("aria-expanded", "false");
   });
 
   it("defaults instance_model_gateway to on in GatewaySettingsForm and saves false when toggled off", async () => {

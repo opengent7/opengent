@@ -32,8 +32,12 @@ export function ProvidersPage({ tenant }: ProvidersPageProps) {
   const { t } = useTranslation(["config", "nav"]);
   const tenantDetail = useQuery(tenantQuery(tenant));
   const providers = useQuery(providersQuery(tenant));
-  const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
-  const showAutoTest = !gatewayEnabled || (providers.data?.items.length ?? 0) > 0;
+  const canHideAutoTest =
+    tenantDetail.isSuccess &&
+    providers.isSuccess &&
+    (tenantDetail.data.security_policy.instance_model_gateway ?? true) &&
+    providers.data.items.length === 0;
+  const showAutoTest = !canHideAutoTest;
   return (
     <div className="flex flex-col gap-6">
       <PageHeader

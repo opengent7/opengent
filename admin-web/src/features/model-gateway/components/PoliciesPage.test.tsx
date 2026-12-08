@@ -280,4 +280,52 @@ describe("PoliciesPage", () => {
       }),
     );
   });
+
+  it("supports switching to the PII tab for tenant admins while keeping read-only auditors on rules", async () => {
+    vi.spyOn(api.modelGatewayPolicies, "list").mockResolvedValue({ items: [POLICY] });
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      security_policy: {
+        min_sandbox_level: "standard",
+        allow_member_capabilities: true,
+        model_gateway_pii_masking: false,
+      },
+    } as never);
+
+    mocks.access.mockReturnValue(ADMIN);
+    const onTabChange = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <PoliciesPage tenant="acme" tab="rules" onTabChange={onTabChange} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "PII 脱敏" }));
+    expect(onTabChange).toHaveBeenCalledWith("pii");
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <PoliciesPage tenant="acme" tab="pii" onTabChange={onTabChange} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("运行试测")).toBeVisible();
+
+    // Read-only auditors never see the PII tab even if tab="pii" is passed.
+    mocks.access.mockReturnValue(AUDITOR);
+    rerender(
+      <QueryClientProvider client={client}>
+        <PoliciesPage tenant="acme" tab="pii" onTabChange={onTabChange} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole("tab", { name: "PII 脱敏" })).toBeNull();
+    expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
+  });
 });

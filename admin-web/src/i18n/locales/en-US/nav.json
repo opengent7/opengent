@@ -3,15 +3,11 @@
     "workspace": "Workspace",
     "platform": "Platform",
     "tenancy": "Tenants & users",
-    "capacity": "Plans & capacity",
     "runtime": "Agents & runtime",
     "system": "Security & system",
     "agentResources": "Agent resources",
-    "organization": "Organization & access",
-    "records": "Records & analytics",
     "environment": "Runtime & environment",
-    "governance": "Organization & governance",
-    "tenantSystem": "System settings"
+    "governance": "Organization & governance"
   },
   "items": {
     "usage": "Usage",
@@ -93,7 +89,6 @@
     "pool": "Platform-hosted Docker / K8s machines, granted to tenants or plans.",
     "modelGateway": "Default platform model gateway: manage built-in presets, custom providers, external connectors, account pools and model catalogs in one workspace.",
     "routeGroups": "Public model names, ordered failover members and routing strategies.",
-    "modelGatewayHealth": "Cross-group live health status, cooldown countdowns and one-click recovery.",
     "modelGatewayPolicies": "Tenant-level declarative model gateway guardrails, routing preferences and dry-run simulator.",
     "modelGatewayPlugins": "First-party and external service plugins, compatible versions and this tenant's enablement.",
     "platformModelGatewayPlugins": "Model gateway plugin digests, compatibility and platform allow / deny.",

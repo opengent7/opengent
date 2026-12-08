@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -76,19 +75,6 @@ function sameForm(a: NormalizedPiiForm, b: NormalizedPiiForm): boolean {
     a.custom_terms.every((v, i) => v === b.custom_terms[i]) &&
     a.allowlist_terms.length === b.allowlist_terms.length &&
     a.allowlist_terms.every((v, i) => v === b.allowlist_terms[i])
-  );
-}
-
-export function PIIMaskingPage({ tenant }: { tenant: string }) {
-  const { t } = useTranslation(["modelGateway", "common"]);
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("modelGateway:piiPage.title")}
-        description={t("modelGateway:piiPage.description")}
-      />
-      <PIIMaskingSection tenant={tenant} />
-    </div>
   );
 }
 

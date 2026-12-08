@@ -8,6 +8,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
@@ -64,11 +65,13 @@ function renderNotice(instanceModelGateway?: boolean) {
 }
 
 describe("GatewayDisabledNotice", () => {
-  it("shows a warning with a link to security settings when instance_model_gateway is false", async () => {
+  it("shows a warning that opens the gateway settings drawer directly when instance_model_gateway is false", async () => {
+    const user = userEvent.setup();
     renderNotice(false);
     expect(await screen.findByText("当前租户未开启“实例经模型网关使用模型”")).toBeVisible();
-    const link = screen.getByRole("button", { name: "前往安全策略开启" });
-    expect(link).toHaveAttribute("href", "/t/acme/settings?tab=security");
+    const button = screen.getByRole("button", { name: "打开网关设置" });
+    await user.click(button);
+    expect(await screen.findByText("模型网关设置")).toBeVisible();
   });
 
   it("stays hidden when instance_model_gateway is true or omitted (default on)", async () => {

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Badge } from "~/components/ui/badge";
@@ -172,6 +173,7 @@ export function GatewaySettingsForm({
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const [keySwitches, setKeySwitches] = useState(modelKeySwitchesFrom(policy));
   const [error, setError] = useState<unknown>(null);
+  const [confirmLeavePii, setConfirmLeavePii] = useState(false);
 
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
   const dirty =
@@ -259,7 +261,18 @@ export function GatewaySettingsForm({
                 <HelpTip content={t("gatewaySwitches:piiMasking.help")} />
               </div>
               {onOpenPii ? (
-                <Button type="button" variant="ghost" size="sm" onClick={onOpenPii}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    if (dirty) {
+                      setConfirmLeavePii(true);
+                      return;
+                    }
+                    onOpenPii();
+                  }}
+                >
                   {t("modelGateway:gatewaySettings.piiManage")}
                   <ArrowRightIcon data-icon="inline-end" />
                 </Button>
@@ -451,6 +464,20 @@ export function GatewaySettingsForm({
           {t("common:actions.save")}
         </Button>
       </SheetFooter>
+      {onOpenPii ? (
+        <ConfirmDialog
+          open={confirmLeavePii}
+          onOpenChange={setConfirmLeavePii}
+          title={t("modelGateway:gatewaySettings.discardForPiiTitle")}
+          description={t("modelGateway:gatewaySettings.discardForPiiDescription")}
+          confirmLabel={t("modelGateway:gatewaySettings.discardForPiiConfirm")}
+          destructive
+          onConfirm={async () => {
+            setConfirmLeavePii(false);
+            onOpenPii();
+          }}
+        />
+      ) : null}
     </>
   );
 }

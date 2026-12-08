@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
@@ -31,16 +30,6 @@ import {
   PluginTenantDefaultField,
 } from "~/features/platform/components/PluginSwitches";
 import { useApiMutation } from "~/hooks/useApiMutation";
-
-export function ModelGatewayPluginsPage() {
-  const { t } = useTranslation("nav");
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title={t("items.platformModelGatewayPlugins")} />
-      <PlatformModelGatewayPluginsSection />
-    </div>
-  );
-}
 
 export function PlatformModelGatewayPluginsSection() {
   const { t } = useTranslation("modelGateway");

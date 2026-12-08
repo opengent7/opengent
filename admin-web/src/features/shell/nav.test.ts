@@ -4,10 +4,13 @@ import {
   isNavActive,
   isNavItemActive,
   navLeaves,
+  PLATFORM_COMMAND_ALIASES,
   PLATFORM_NAV,
   sectionTabs,
+  TENANT_COMMAND_ALIASES,
   TENANT_NAV,
   tenantSection,
+  visibleCommandAliases,
   visibleNav,
 } from "~/features/shell/nav";
 
@@ -134,6 +137,15 @@ describe("merged navigation entries", () => {
       ]),
     );
     expect(platformKeys).not.toContain("tenantManagement");
+
+    // Merged sub-views remain searchable via command aliases with permission guards.
+    expect(visibleCommandAliases(TENANT_COMMAND_ALIASES, () => true).map((a) => a.key)).toEqual([
+      "modelGatewayHealth",
+      "modelGatewayPii",
+      "modelGatewayPlugins",
+    ]);
+    expect(visibleCommandAliases(TENANT_COMMAND_ALIASES, auditorOnly)).toEqual([]);
+    expect(PLATFORM_COMMAND_ALIASES.map((a) => a.key)).toEqual(["platformModelGatewayPlugins"]);
   });
 
   it("highlights the merged entry on any child page, including details", () => {
@@ -144,10 +156,10 @@ describe("merged navigation entries", () => {
 
     const models = TENANT_NAV.flatMap((g) => g.items).find((i) => i.key === "models")!;
     expect(
-      isNavItemActive(models, { tenantSlug: "acme" }, "/t/acme/config/model-gateway-plugins"),
+      isNavItemActive(models, { tenantSlug: "acme" }, "/t/acme/config/model-gateway-policies"),
     ).toBe(true);
     expect(
-      isNavItemActive(models, { tenantSlug: "acme" }, "/t/acme/config/model-gateway-policies"),
+      isNavItemActive(models, { tenantSlug: "acme" }, "/t/acme/config/route-groups/rg_1"),
     ).toBe(true);
   });
 

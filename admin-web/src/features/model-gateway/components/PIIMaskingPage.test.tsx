@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { PIIMaskingPage } from "~/features/model-gateway/components/PIIMaskingPage";
+import { PIIMaskingSection } from "~/features/model-gateway/components/PIIMaskingPage";
 import "~/i18n";
 
 const { getTenant, setSecurityPolicy, testPii } = vi.hoisted(() => ({
@@ -36,7 +36,7 @@ function renderPage() {
   });
   return render(
     <QueryClientProvider client={qc}>
-      <PIIMaskingPage tenant="acme" />
+      <PIIMaskingSection tenant="acme" />
     </QueryClientProvider>,
   );
 }

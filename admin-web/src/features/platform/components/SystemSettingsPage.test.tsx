@@ -67,4 +67,34 @@ describe("SystemSettingsPage", () => {
     expect(await screen.findByTestId("model-gateway-settings")).toBeVisible();
     expect(await screen.findByText(i18n.t("modelGateway:pluginCatalog.empty.title"))).toBeVisible();
   });
+
+  it("auto-expands sandbox advanced env settings with a count badge when env vars are allowed", async () => {
+    vi.spyOn(api.platform, "getRelaySettings").mockResolvedValue({
+      mode: "direct",
+      public_url: "",
+      secret_configured: false,
+    } as never);
+    vi.spyOn(api.platform, "getSandboxDriverSettings").mockResolvedValue({
+      hidden_drivers: [],
+      registered_drivers: [],
+    } as never);
+    vi.spyOn(api.platform, "getSandboxInstanceSettings").mockResolvedValue({
+      session_restart_notify_tenant_admins: false,
+      session_restart_warning_minutes: 5,
+      egress_reapply_on_startup: true,
+    } as never);
+    vi.spyOn(api.platform, "getSecretEnvSettings").mockResolvedValue({
+      candidates: ["T3CODE_CODEX_LAUNCH_ARGS"],
+      bindable_t3code_env_names: ["T3CODE_CODEX_LAUNCH_ARGS"],
+    });
+
+    renderWithQueryClient(<SystemSettingsPage tab="sandbox" onTabChange={() => {}} />);
+
+    expect(
+      await screen.findByText(i18n.t("platform:system.sandboxAdvancedAllowedBadge", { count: 1 })),
+    ).toBeVisible();
+    const advanced = screen.getByTestId("platform-sandbox-advanced");
+    expect(advanced.querySelector("button")).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByRole("switch", { name: "T3CODE_CODEX_LAUNCH_ARGS" })).toBeChecked();
+  });
 });

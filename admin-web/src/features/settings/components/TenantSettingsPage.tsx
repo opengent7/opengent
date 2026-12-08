@@ -10,7 +10,7 @@ import { BrandingCard } from "~/features/settings/components/BrandingCard";
 import { EmailDomainsCard } from "~/features/settings/components/EmailDomainsCard";
 import { GeneralCard } from "~/features/settings/components/GeneralCard";
 import { MaintenanceWindowCard } from "~/features/settings/components/MaintenanceWindowCard";
-import { SecurityCard } from "~/features/settings/components/SecurityCard";
+import { SecurityCard, securityCardPolicyKey } from "~/features/settings/components/SecurityCard";
 import { SSOCard } from "~/features/settings/components/SSOCard";
 import { TenantDangerCard } from "~/features/settings/components/TenantDangerCard";
 import { TenantExportCard } from "~/features/settings/components/TenantExportCard";
@@ -70,10 +70,7 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
             <EmailDomainsCard tenantId={query.data.id} tenantSlug={query.data.slug} />
           </TabsContent>
           <TabsContent value="security" className="pt-4">
-            <SecurityCard
-              key={JSON.stringify([query.data.id, query.data.security_policy])}
-              tenant={query.data}
-            />
+            <SecurityCard key={securityCardPolicyKey(query.data)} tenant={query.data} />
           </TabsContent>
         </Tabs>
       )}

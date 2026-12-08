@@ -14,114 +14,65 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Spinner } from "~/components/ui/spinner";
-import {
-  type GatewayAccount,
-  MAX_ACCOUNT_CONCURRENCY,
-  MAX_ACCOUNT_RPM,
-} from "~/features/model-gateway/api";
+import { MAX_ACCOUNT_CONCURRENCY, MAX_ACCOUNT_RPM } from "~/features/model-gateway/api";
 import { parseBulkApiKeys } from "~/features/model-gateway/modelFamilies";
-
-export type ProviderDraftAccount = {
-  tempId: string;
-  label: string;
-  apiKey: string;
-  maxConcurrency: string;
-  maxRpm: string;
-};
+import type { ProviderAccountsController } from "~/features/model-gateway/useProviderAccounts";
 
 type ProviderAccountsSectionProps = {
   editing: boolean;
   savePending: boolean;
-  existingAccounts: GatewayAccount[];
-  rotatingAccountId: string | null;
-  rotateKeyValue: string;
-  rotatePending: boolean;
-  onToggleAccountStatus: (acc: GatewayAccount) => void;
-  onToggleRotate: (acc: GatewayAccount) => void;
-  onRotateKeyValueChange: (val: string) => void;
-  onSaveRotateKey: (accountId: string, apiKey: string) => void;
-  onCancelRotate: () => void;
-  editingLimitsId: string | null;
-  editLabelValue: string;
-  editConcValue: string;
-  editRpmValue: string;
-  saveLimitsPending: boolean;
-  onToggleEditLimits: (acc: GatewayAccount) => void;
-  onEditLabelValueChange: (val: string) => void;
-  onEditConcValueChange: (val: string) => void;
-  onEditRpmValueChange: (val: string) => void;
-  onSaveLimits: (v: { accountId: string; label: string; conc: string; rpm: string }) => void;
-  onRequestDeleteAccount: (acc: GatewayAccount) => void;
-  addingAccount: boolean;
-  onStartAddAccount: () => void;
-  newAccLabel: string;
-  newAccKey: string;
-  newAccConc: string;
-  newAccRpm: string;
-  addAccountPending: boolean;
-  onNewAccLabelChange: (val: string) => void;
-  onNewAccKeyChange: (val: string) => void;
-  onNewAccConcChange: (val: string) => void;
-  onNewAccRpmChange: (val: string) => void;
-  onCancelAddAccount: () => void;
-  onSubmitAddAccount: () => void;
-  draftAccounts: ProviderDraftAccount[];
-  showCreateLimits: boolean;
-  onToggleCreateLimits: () => void;
-  onDraftLabelChange: (tempId: string, val: string) => void;
-  onDraftKeyChange: (tempId: string, val: string) => void;
-  onDraftConcChange: (tempId: string, val: string) => void;
-  onDraftRpmChange: (tempId: string, val: string) => void;
-  onRemoveDraftAccount: (tempId: string) => void;
-  onAddDraftAccount: () => void;
+  accounts: ProviderAccountsController;
 };
 
 export function ProviderAccountsSection({
   editing,
   savePending,
-  existingAccounts,
-  rotatingAccountId,
-  rotateKeyValue,
-  rotatePending,
-  onToggleAccountStatus,
-  onToggleRotate,
-  onRotateKeyValueChange,
-  onSaveRotateKey,
-  onCancelRotate,
-  editingLimitsId,
-  editLabelValue,
-  editConcValue,
-  editRpmValue,
-  saveLimitsPending,
-  onToggleEditLimits,
-  onEditLabelValueChange,
-  onEditConcValueChange,
-  onEditRpmValueChange,
-  onSaveLimits,
-  onRequestDeleteAccount,
-  addingAccount,
-  onStartAddAccount,
-  newAccLabel,
-  newAccKey,
-  newAccConc,
-  newAccRpm,
-  addAccountPending,
-  onNewAccLabelChange,
-  onNewAccKeyChange,
-  onNewAccConcChange,
-  onNewAccRpmChange,
-  onCancelAddAccount,
-  onSubmitAddAccount,
-  draftAccounts,
-  showCreateLimits,
-  onToggleCreateLimits,
-  onDraftLabelChange,
-  onDraftKeyChange,
-  onDraftConcChange,
-  onDraftRpmChange,
-  onRemoveDraftAccount,
-  onAddDraftAccount,
+  accounts,
 }: ProviderAccountsSectionProps) {
+  const {
+    existingAccounts,
+    rotatingAccountId,
+    rotateKeyValue,
+    rotatePending,
+    onToggleAccountStatus,
+    onToggleRotate,
+    onRotateKeyValueChange,
+    onSaveRotateKey,
+    onCancelRotate,
+    editingLimitsId,
+    editLabelValue,
+    editConcValue,
+    editRpmValue,
+    saveLimitsPending,
+    onToggleEditLimits,
+    onEditLabelValueChange,
+    onEditConcValueChange,
+    onEditRpmValueChange,
+    onSaveLimits,
+    onRequestDeleteAccount,
+    addingAccount,
+    onStartAddAccount,
+    newAccLabel,
+    newAccKey,
+    newAccConc,
+    newAccRpm,
+    addAccountPending,
+    onNewAccLabelChange,
+    onNewAccKeyChange,
+    onNewAccConcChange,
+    onNewAccRpmChange,
+    onCancelAddAccount,
+    onSubmitAddAccount,
+    draftAccounts,
+    showCreateLimits,
+    onToggleCreateLimits,
+    onDraftLabelChange,
+    onDraftKeyChange,
+    onDraftConcChange,
+    onDraftRpmChange,
+    onRemoveDraftAccount,
+    onAddDraftAccount,
+  } = accounts;
   const { t } = useTranslation(["modelGateway", "common"]);
   return (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
@@ -345,7 +296,7 @@ export function ProviderAccountsSection({
                         type="button"
                         size="sm"
                         disabled={!newAccKey.trim() || addAccountPending || savePending}
-                        onClick={onSubmitAddAccount}
+                        onClick={() => onSubmitAddAccount(savePending)}
                       >
                         {addAccountPending ? <Spinner data-icon="inline-start" /> : null}
                         {t("modelGateway:providerEditor.add")}

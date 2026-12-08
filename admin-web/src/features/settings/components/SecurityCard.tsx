@@ -39,6 +39,24 @@ type Policy = components["schemas"]["TenantSecurityPolicy"];
 type SecurityCardProps = { tenant: Tenant };
 const LEVELS = ["standard", "gvisor", "kata"] as const;
 
+export function securityCardPolicyKey(tenant: Tenant): string {
+  const sp = tenant.security_policy;
+  return JSON.stringify([
+    tenant.id,
+    sp.min_sandbox_level,
+    sp.allow_member_capabilities,
+    sp.allow_direct_model_keys ?? true,
+    sp.break_glass_approval ?? "notify",
+    sp.allow_mcp_endpoint ?? false,
+    sp.ide_terminal_env,
+    sp.ide_extension_marketplace,
+    sp.ide_extension_gallery_url,
+    sp.rebuild_snapshot_fallback,
+    sp.sandbox_upgrade_apply ?? SANDBOX_UPGRADE_APPLY_DEFAULT,
+    visibilitySwitchesFrom(sp),
+  ]);
+}
+
 export function SecurityCard({ tenant }: SecurityCardProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [p, setP] = useState<Policy>({
@@ -59,7 +77,20 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true) ||
     p.break_glass_approval !== (tenant.security_policy.break_glass_approval ?? "notify") ||
     p.allow_mcp_endpoint !== (tenant.security_policy.allow_mcp_endpoint ?? false) ||
-    switchesDirty(p, tenant.security_policy) ||
+    switchesDirty(
+      {
+        ide_terminal_env: p.ide_terminal_env,
+        ide_extension_marketplace: p.ide_extension_marketplace,
+        ide_extension_gallery_url: p.ide_extension_gallery_url,
+        rebuild_snapshot_fallback: p.rebuild_snapshot_fallback,
+      },
+      {
+        ide_terminal_env: tenant.security_policy.ide_terminal_env,
+        ide_extension_marketplace: tenant.security_policy.ide_extension_marketplace,
+        ide_extension_gallery_url: tenant.security_policy.ide_extension_gallery_url,
+        rebuild_snapshot_fallback: tenant.security_policy.rebuild_snapshot_fallback,
+      },
+    ) ||
     p.sandbox_upgrade_apply !==
       (tenant.security_policy.sandbox_upgrade_apply ?? SANDBOX_UPGRADE_APPLY_DEFAULT);
   const switchesValid = galleryURLValid(p);
@@ -94,7 +125,6 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
       ? (error.details.model_provider_ids as string[])
       : null;
   const hasNonDefaultAdvanced =
-    !(tenant.security_policy.instance_model_gateway ?? true) ||
     !(tenant.security_policy.allow_direct_model_keys ?? true) ||
     Boolean(tenant.security_policy.hide_tenant_egress_rules) ||
     Boolean(tenant.security_policy.targets_require_project_membership);

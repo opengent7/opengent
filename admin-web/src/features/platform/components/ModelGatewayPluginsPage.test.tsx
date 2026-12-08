@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { PlatformPlugin } from "~/features/model-gateway/api";
-import { ModelGatewayPluginsPage } from "~/features/platform/components/ModelGatewayPluginsPage";
+import { PlatformModelGatewayPluginsSection } from "~/features/platform/components/ModelGatewayPluginsPage";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -52,7 +52,7 @@ it("lists the platform catalog and denies a plugin only after typing its key", a
         })
       }
     >
-      <ModelGatewayPluginsPage />
+      <PlatformModelGatewayPluginsSection />
     </QueryClientProvider>,
   );
   const card = await screen.findByTestId("plugin-cliproxyapi");

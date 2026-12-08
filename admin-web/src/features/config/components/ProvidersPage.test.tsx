@@ -7,12 +7,13 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import { ProvidersPage } from "~/features/config/components/ProvidersPage";
+import { i18n } from "~/i18n";
 
 const accessRef = vi.hoisted(() => ({ current: null as TenantAccess | null }));
 vi.mock("~/features/shell/context", async (importOriginal) => ({
@@ -128,5 +129,59 @@ describe("config/ProvidersPage legacy notices", () => {
       "href",
       "/t/acme/config/model-gateway",
     );
+  });
+
+  it("hides legacy auto-test card only after both queries succeed with gateway on and 0 legacy providers", async () => {
+    renderPage({ instanceModelGateway: true, providers: [] });
+    expect(await screen.findByText("当前租户默认使用内置模型网关")).toBeVisible();
+    await waitFor(() =>
+      expect(screen.queryByText(i18n.t("visibilitySwitches:providerTests.title"))).toBeNull(),
+    );
+  });
+
+  it("keeps legacy auto-test card visible when the providers list fails to load", async () => {
+    accessRef.current = tenantAdminAccess;
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      plan_id: "pln_default",
+      default_locale: "zh-CN",
+      default_timezone: "UTC",
+      quota_overrides: {},
+      quotas: {},
+      branding: {},
+      security_policy: {
+        min_sandbox_level: "standard",
+        allow_member_capabilities: true,
+        instance_model_gateway: true,
+      },
+      created_at: "2026-12-04T08:00:00Z",
+    } as components["schemas"]["Tenant"]);
+    vi.spyOn(api.modelProviders, "list").mockRejectedValue(new Error("boom"));
+    vi.spyOn(api.modelProviders, "getSettings").mockResolvedValue({
+      auto_test: false,
+      auto_test_interval_minutes: 60,
+    });
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const root = createRootRoute();
+    const page = createRoute({
+      getParentRoute: () => root,
+      path: "/t/$tenantSlug/config/model-providers",
+      component: () => <ProvidersPage tenant="acme" />,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([page]),
+      history: createMemoryHistory({ initialEntries: ["/t/acme/config/model-providers"] }),
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(i18n.t("visibilitySwitches:providerTests.title"))).toBeVisible();
   });
 });

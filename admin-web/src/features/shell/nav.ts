@@ -1,4 +1,5 @@
 import {
+  ActivityIcon,
   BlocksIcon,
   BotIcon,
   BotMessageSquareIcon,
@@ -50,11 +51,8 @@ export type TenantRoute =
   | "/t/$tenantSlug/config/quotas"
   | "/t/$tenantSlug/config/model-providers"
   | "/t/$tenantSlug/config/model-gateway"
-  | "/t/$tenantSlug/config/model-gateway-health"
   | "/t/$tenantSlug/config/route-groups"
   | "/t/$tenantSlug/config/model-gateway-policies"
-  | "/t/$tenantSlug/config/model-gateway-pii"
-  | "/t/$tenantSlug/config/model-gateway-plugins"
   | "/t/$tenantSlug/config/model-virtual-keys"
   | "/t/$tenantSlug/config/egress"
   | "/t/$tenantSlug/audit"
@@ -71,7 +69,6 @@ export type PlatformRoute =
   | "/platform/agents"
   | "/platform/runtimes"
   | "/platform/image-build"
-  | "/platform/model-gateway-plugins"
   | "/platform/audit"
   | "/platform/settings";
 
@@ -80,13 +77,16 @@ export type NavItem<To extends string = TenantRoute | PlatformRoute> = {
   to: To;
   icon: LucideIcon;
   action?: Action;
-  /** 仅在调用方缺少该权限时显示（例如只读审计员直达策略规则页）。 */
-  onlyWithoutAction?: Action;
   /** 仅在租户关闭模型网关或无网关权限时作为子 Tab 显示。 */
   legacyOnly?: boolean;
-  /** 关联子路由（不在主 Tab 栏重复占位，但保持父级导航与同组 Tab 激活）。 */
-  extraPaths?: readonly To[];
   children?: NavItem<To>[];
+};
+export type CommandAlias<To extends string = TenantRoute | PlatformRoute> = {
+  key: string;
+  to: To;
+  search?: Record<string, string>;
+  icon: LucideIcon;
+  action?: Action;
 };
 export type NavGroup<To extends string = TenantRoute | PlatformRoute> = {
   key: string;
@@ -131,21 +131,18 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
             to: "/t/$tenantSlug/config/model-gateway",
             icon: CableIcon,
             action: "model_gateway.manage",
-            extraPaths: ["/t/$tenantSlug/config/model-gateway-plugins"],
           },
           {
             key: "routeGroups",
             to: "/t/$tenantSlug/config/route-groups",
             icon: RouteIcon,
             action: "model_gateway.manage",
-            extraPaths: ["/t/$tenantSlug/config/model-gateway-health"],
           },
           {
             key: "modelGatewayPolicies",
             to: "/t/$tenantSlug/config/model-gateway-policies",
             icon: ShieldCheckIcon,
             action: "model_gateway_policy.read",
-            extraPaths: ["/t/$tenantSlug/config/model-gateway-pii"],
           },
           {
             key: "modelVirtualKeys",
@@ -273,6 +270,46 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
   },
 ];
 
+export const TENANT_COMMAND_ALIASES: CommandAlias<TenantRoute>[] = [
+  {
+    key: "modelGatewayHealth",
+    to: "/t/$tenantSlug/config/route-groups",
+    search: { view: "health" },
+    icon: ActivityIcon,
+    action: "model_gateway.manage",
+  },
+  {
+    key: "modelGatewayPii",
+    to: "/t/$tenantSlug/config/model-gateway-policies",
+    search: { tab: "pii" },
+    icon: ShieldCheckIcon,
+    action: "model_gateway.manage",
+  },
+  {
+    key: "modelGatewayPlugins",
+    to: "/t/$tenantSlug/config/model-gateway",
+    search: { drawer: "plugins" },
+    icon: BlocksIcon,
+    action: "model_gateway.manage",
+  },
+];
+
+export const PLATFORM_COMMAND_ALIASES: CommandAlias<PlatformRoute>[] = [
+  {
+    key: "platformModelGatewayPlugins",
+    to: "/platform/settings",
+    search: { tab: "gateway" },
+    icon: BlocksIcon,
+  },
+];
+
+export function visibleCommandAliases<To extends string>(
+  aliases: CommandAlias<To>[],
+  allowed: (action: Action | undefined) => boolean,
+): CommandAlias<To>[] {
+  return aliases.filter((a) => allowed(a.action));
+}
+
 export function navLeaves<To extends string>(groups: NavGroup<To>[]): NavItem<To>[] {
   return groups.flatMap((g) => g.items.flatMap((i) => i.children ?? [i]));
 }
@@ -283,7 +320,6 @@ function isChildVisible<To extends string>(
   options?: VisibleNavOptions,
 ): boolean {
   if (!allowed(item.action)) return false;
-  if (item.onlyWithoutAction && allowed(item.onlyWithoutAction)) return false;
   if (item.legacyOnly) {
     const gatewayOn = options?.gatewayEnabled ?? true;
     if (gatewayOn && allowed("model_gateway.manage")) return false;
@@ -313,8 +349,7 @@ export function isNavTabActive(
   params: { tenantSlug?: string },
   pathname: string,
 ): boolean {
-  if (isNavActive(item.to, params, pathname)) return true;
-  return (item.extraPaths ?? []).some((p) => isNavActive(p, params, pathname));
+  return isNavActive(item.to, params, pathname);
 }
 
 export function isNavItemActive(
@@ -335,13 +370,9 @@ export function sectionTabs<To extends string>(
   const normalized = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
   for (const item of groups.flatMap((g) => g.items)) {
     const children = item.children ?? [];
-    const here = children.some((c) => {
-      const exact = c.to.replace("$tenantSlug", params.tenantSlug ?? "") === normalized;
-      if (exact) return true;
-      return (c.extraPaths ?? []).some(
-        (p) => p.replace("$tenantSlug", params.tenantSlug ?? "") === normalized,
-      );
-    });
+    const here = children.some(
+      (c) => c.to.replace("$tenantSlug", params.tenantSlug ?? "") === normalized,
+    );
     if (here && children.length > 1) return children;
   }
   return [];
@@ -397,12 +428,7 @@ export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
     key: "system",
     items: [
       { key: "platformAudit", to: "/platform/audit", icon: ShieldHalfIcon },
-      {
-        key: "systemSettings",
-        to: "/platform/settings",
-        icon: SettingsIcon,
-        extraPaths: ["/platform/model-gateway-plugins"],
-      },
+      { key: "systemSettings", to: "/platform/settings", icon: SettingsIcon },
     ],
   },
 ];
@@ -413,11 +439,8 @@ export function tenantSection(pathname: string): TenantRoute {
   const item = navLeaves(TENANT_NAV)
     .filter((i) => i.to !== "/t/$tenantSlug")
     .find((i) => {
-      const candidates = [i.to, ...(i.extraPaths ?? [])];
-      return candidates.some((target) => {
-        const path = target.slice("/t/$tenantSlug".length);
-        return rest === path || rest.startsWith(`${path}/`);
-      });
+      const path = i.to.slice("/t/$tenantSlug".length);
+      return rest === path || rest.startsWith(`${path}/`);
     });
   return item?.to ?? "/t/$tenantSlug";
 }

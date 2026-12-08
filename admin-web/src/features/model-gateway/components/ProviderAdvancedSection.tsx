@@ -6,35 +6,11 @@ import { Label } from "~/components/ui/label";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { AUTH_HEADERS, type Protocol, type ProviderAuthHeader } from "~/features/model-gateway/api";
-import {
-  type EffortRounding,
-  EffortRoundingField,
-} from "~/features/model-gateway/components/EffortRoundingField";
+import { EffortRoundingField } from "~/features/model-gateway/components/EffortRoundingField";
+import type { ProviderAdvancedController } from "~/features/model-gateway/useProviderAdvancedSettings";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 
-type ProviderAdvancedSectionProps = {
-  tenant: string;
-  showAdvanced: boolean;
-  onToggleAdvanced: () => void;
-  authHeader: ProviderAuthHeader;
-  onAuthHeaderChange: (next: ProviderAuthHeader) => void;
-  allowedProjectIds: string[];
-  onAllowedProjectIdsChange: (next: string[]) => void;
-  onScopeValidChange: (valid: boolean) => void;
-  effortRounding: EffortRounding;
-  onEffortRoundingChange: (next: EffortRounding) => void;
-  priceRateInput: string;
-  onPriceRateInputChange: (next: string) => void;
-  countFree: boolean;
-  onCountFreeChange: (next: boolean) => void;
-  modelSync: boolean;
-  onModelSyncChange: (next: boolean) => void;
-  autoDisableMissing: boolean;
-  onAutoDisableMissingChange: (next: boolean) => void;
-  disableOnEmptyList: boolean;
-  onDisableOnEmptyListChange: (next: boolean) => void;
-  notifyEmail: boolean;
-  onNotifyEmailChange: (next: boolean) => void;
+export type ProviderEndpointsProps = {
   showMoreEndpoints: boolean;
   onToggleMoreEndpoints: () => void;
   otherProtocols: Protocol[];
@@ -48,41 +24,53 @@ type ProviderAdvancedSectionProps = {
   defaultPlaceholderForProtocol: (proto: Protocol) => string;
 };
 
+type ProviderAdvancedSectionProps = {
+  tenant: string;
+  advanced: ProviderAdvancedController;
+  endpoints: ProviderEndpointsProps;
+};
+
 export function ProviderAdvancedSection({
   tenant,
-  showAdvanced,
-  onToggleAdvanced,
-  authHeader,
-  onAuthHeaderChange,
-  allowedProjectIds,
-  onAllowedProjectIdsChange,
-  onScopeValidChange,
-  effortRounding,
-  onEffortRoundingChange,
-  priceRateInput,
-  onPriceRateInputChange,
-  countFree,
-  onCountFreeChange,
-  modelSync,
-  onModelSyncChange,
-  autoDisableMissing,
-  onAutoDisableMissingChange,
-  disableOnEmptyList,
-  onDisableOnEmptyListChange,
-  notifyEmail,
-  onNotifyEmailChange,
-  showMoreEndpoints,
-  onToggleMoreEndpoints,
-  otherProtocols,
-  chatBaseUrl,
-  responsesBaseUrl,
-  anthropicBaseUrl,
-  onProtocolUrlChange,
-  modelsUrl,
-  onModelsUrlChange,
-  onUrlBlur,
-  defaultPlaceholderForProtocol,
+  advanced,
+  endpoints,
 }: ProviderAdvancedSectionProps) {
+  const {
+    showAdvanced,
+    onToggleAdvanced,
+    authHeader,
+    onAuthHeaderChange,
+    allowedProjectIds,
+    onAllowedProjectIdsChange,
+    onScopeValidChange,
+    effortRounding,
+    onEffortRoundingChange,
+    priceRateInput,
+    onPriceRateInputChange,
+    countFree,
+    onCountFreeChange,
+    modelSync,
+    onModelSyncChange,
+    autoDisableMissing,
+    onAutoDisableMissingChange,
+    disableOnEmptyList,
+    onDisableOnEmptyListChange,
+    notifyEmail,
+    onNotifyEmailChange,
+  } = advanced;
+  const {
+    showMoreEndpoints,
+    onToggleMoreEndpoints,
+    otherProtocols,
+    chatBaseUrl,
+    responsesBaseUrl,
+    anthropicBaseUrl,
+    onProtocolUrlChange,
+    modelsUrl,
+    onModelsUrlChange,
+    onUrlBlur,
+    defaultPlaceholderForProtocol,
+  } = endpoints;
   const { t } = useTranslation("modelGateway");
   return (
     <>

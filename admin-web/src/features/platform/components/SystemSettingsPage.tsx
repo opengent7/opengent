@@ -25,7 +25,10 @@ import { PlatformProviderPolicyCard } from "~/features/platform/components/Platf
 import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
 import { SandboxDriverSettingsCard } from "~/features/platform/components/SandboxDriverSettingsCard";
 import { SandboxInstanceSettingsCard } from "~/features/platform/components/SandboxInstanceSettingsCard";
-import { SecretEnvSettingsCard } from "~/features/platform/components/SecretEnvSettingsCard";
+import {
+  SecretEnvSettingsCard,
+  secretEnvSettingsQuery,
+} from "~/features/platform/components/SecretEnvSettingsCard";
 import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
 import { envDomainIsLocalOnPublicSite, sharesSite } from "~/features/platform/sameSite";
 import { SYSTEM_SETTINGS_TABS, type SystemSettingsTab } from "~/features/platform/search";
@@ -97,19 +100,35 @@ export function SystemSettingsPage({ tab, onTabChange }: SystemSettingsPageProps
           <RelaySettingsSection />
           <SandboxDriverSettingsCard />
           <SandboxInstanceSettingsCard />
-          <AdvancedSection
-            title={t("platform:system.sandboxAdvancedTitle")}
-            description={t("platform:system.sandboxAdvancedDescription")}
-            testId="platform-sandbox-advanced"
-          >
-            <SecretEnvSettingsCard />
-          </AdvancedSection>
+          <SandboxAdvancedSection />
         </TabsContent>
         <TabsContent value="desktop" className="flex flex-col gap-6 pt-4">
           <DesktopReleasesSection />
         </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+function SandboxAdvancedSection() {
+  const { t } = useTranslation("platform");
+  const secretEnv = useQuery(secretEnvSettingsQuery());
+  const allowedCount = secretEnv.data?.bindable_t3code_env_names.length ?? 0;
+  return (
+    <AdvancedSection
+      key={secretEnv.data ? "loaded" : "loading"}
+      title={t("system.sandboxAdvancedTitle")}
+      description={t("system.sandboxAdvancedDescription")}
+      badge={
+        allowedCount > 0
+          ? t("system.sandboxAdvancedAllowedBadge", { count: allowedCount })
+          : undefined
+      }
+      defaultOpen={allowedCount > 0}
+      testId="platform-sandbox-advanced"
+    >
+      <SecretEnvSettingsCard />
+    </AdvancedSection>
   );
 }
 
