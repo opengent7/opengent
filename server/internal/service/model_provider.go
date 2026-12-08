@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -663,14 +664,6 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 				}
 			}
 		} else {
-			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, nil)
-			if err != nil {
-				return err
-			}
-			if providerPol.enforced {
-				cfg.DriverPolicyEnforced = true
-				cfg.DriverPolicies = providerPol.driverPolicies
-			}
 			rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
 			if err != nil {
 				return err
@@ -681,22 +674,56 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			}
 			// 平台共享资源池禁止真实 Key 进入实例，覆盖租户策略中的直接注入设置。
 			directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation && !onPool
-			used = make([]string, 0, len(rows))
+			type deliverableRow struct {
+				row      sqlc.ListModelProvidersWithKeysRow
+				delivery string
+				models   []adapter.Model
+			}
+			deliverable := make([]deliverableRow, 0, len(rows))
+			availableTypes := make([]string, 0, len(rows))
 			for _, r := range rows {
 				if !domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) ||
 					!domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) {
+					continue
+				}
+				delivery := domain.ModelProviderDelivery(r.CredentialMode, opts.Substitute, directAllowed)
+				if delivery == domain.DeliverNone {
+					// 不能代换（旧版 Runtime 或平台未配置代换端点）且不允许直接注入：不下发，真实 Key 不进入实例。
 					continue
 				}
 				var models []adapter.Model
 				if err := json.Unmarshal(r.Models, &models); err != nil {
 					return fmt.Errorf("decode models of %s: %w", r.ID, err)
 				}
-				switch domain.ModelProviderDelivery(r.CredentialMode, opts.Substitute, directAllowed) {
-				case domain.DeliverSubstitute:
-					cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: models})
+				deliverable = append(deliverable, deliverableRow{row: r, delivery: delivery, models: models})
+				availableTypes = append(availableTypes, r.Type)
+			}
+			availableProtocols := protocolsFromProviderTypes(availableTypes)
+			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, availableProtocols)
+			if err != nil {
+				return err
+			}
+			var neededTypes map[string]bool
+			if providerPol.enforced {
+				cfg.DriverPolicyEnforced = true
+				cfg.DriverPolicies = providerPol.driverPolicies
+				neededTypes = providerTypesFromProtocols(providerPol.neededProtocols)
+				for _, t := range providerPol.warnTargets {
+					if t.protocol != "" && !slices.Contains(availableProtocols, t.protocol) {
+						if err := lifecycle.EmitInstanceWarning(ctx, q, inst, noModelRouteWarning(t.agentKey, t.protocol, noModelRouteNoRouteGroup)); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			used = make([]string, 0, len(deliverable))
+			for _, d := range deliverable {
+				if neededTypes != nil && !neededTypes[d.row.Type] {
 					continue
-				case domain.DeliverNone:
-					// 不能代换（旧版 Runtime 或平台未配置代换端点）且不允许直接注入：不下发，真实 Key 不进入实例。
+				}
+				r := d.row
+				if d.delivery == domain.DeliverSubstitute {
+					cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: d.models})
 					continue
 				}
 				keyEnc, purpose := r.KeyEnc, secretPurpose(r.TenantID, r.SecretID.String)
@@ -708,7 +735,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 					return fmt.Errorf("decrypt api key of %s: %w", r.ID, err)
 				}
 				cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{
-					ID: r.ID, Type: r.Type, BaseURL: r.BaseUrl, APIKey: string(key), Models: models,
+					ID: r.ID, Type: r.Type, BaseURL: r.BaseUrl, APIKey: string(key), Models: d.models,
 				})
 				used = append(used, r.ID)
 			}

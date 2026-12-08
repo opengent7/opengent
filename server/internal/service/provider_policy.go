@@ -190,6 +190,15 @@ func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver
 			}
 			return invalidArgument(field, err)
 		}
+		if acpAgent != nil && protocolOverride != "" {
+			spec, specErr := ACPSpecOf(*acpAgent)
+			if specErr != nil {
+				return specErr
+			}
+			if spec != nil && protocolOverride != acpGatewayProtocol(spec.ModelProviderType) {
+				return invalidArgument("route_protocol_override", fmt.Errorf("%w: %q", domain.ErrUnsupportedProviderProtocol, protocolOverride))
+			}
+		}
 
 		if _, err := q.UpsertTenantProvider(ctx, sqlc.UpsertTenantProviderParams{
 			TenantID:              tenantID,

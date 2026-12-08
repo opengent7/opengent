@@ -332,6 +332,15 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 	modelsReq, ok, err := mpSvc.InstanceGatewayModels(ctx, inst, lifecycle.ConfigOptions{Substitute: true, ModelGateway: true})
 	require.NoError(t, err)
 	require.True(t, ok)
+	assert.True(t, modelsReq.DriverPolicyEnforced)
+	gotModelDrivers := map[string]adapter.DriverPolicy{}
+	for _, dp := range modelsReq.DriverPolicies {
+		gotModelDrivers[dp.Driver] = dp
+	}
+	assert.Contains(t, gotModelDrivers, domain.ProviderDriverClaudeAgent)
+	assert.NotContains(t, gotModelDrivers, domain.ProviderDriverCodex)
+	assert.Equal(t, domain.GatewayProtocolChat, gotModelDrivers[domain.ProviderDriverOpenCode].Protocol)
+	assert.Equal(t, opusModel, gotModelDrivers[domain.ProviderDriverPi].DefaultModel)
 	for _, mp := range modelsReq.ModelProviders {
 		assert.NotEqual(t, adapter.GatewayResponses, mp.Gateway)
 	}
@@ -374,4 +383,67 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 	assert.True(t, emptyInstCfg.DriverPolicyEnforced)
 	assert.Empty(t, emptyInstCfg.DriverPolicies)
 	assert.Empty(t, emptyInstCfg.ModelProviders)
+}
+
+func TestProviderPolicyDirectModeProtocolResolutionIntegration(t *testing.T) {
+	db := openRuntimeRegistrationTestStore(t)
+	f := seedProviderPolicyFixture(t, db)
+	ctx := t.Context()
+	clk := clock.Real{}
+	rec := audit.NewRecorder(clk)
+
+	// Switch Tenant A to non-gateway (direct/substitute) mode with ONLY an openai model_provider.
+	err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE tenants SET security_policy = '{"instance_model_gateway":false}'::jsonb WHERE id = $1`, f.tenantA); err != nil {
+			return err
+		}
+		secID := ids.New(ids.Secret)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO secrets (id, tenant_id, scope, name, type, value_enc, last4)
+			VALUES ($1, $2, 'tenant', 'openai_direct_key', 'api_key', '\x01'::bytea, '1234')`,
+			secID, f.tenantA); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO model_providers (id, tenant_id, name, type, base_url, api_key_enc, api_key_last4, secret_id, credential_mode, models, allowed_project_ids)
+			VALUES ($1, $2, 'OpenAI Direct', 'openai', 'https://api.openai.com/v1', '\x01'::bytea, '1234', $3, 'substitute', '[{"slug":"gpt-5","name":"GPT-5"}]'::jsonb, '{}')`,
+			ids.New(ids.ModelProvider), f.tenantA, secID)
+		return err
+	})
+	require.NoError(t, err)
+
+	svc := NewProviderPolicyService(db, rec, false, "")
+	box, err := secret.New(nil)
+	require.NoError(t, err)
+	mpSvc := NewModelProviderService(db, rec, box).WithModelGateway(false)
+	adminACtx := tenantUserCtx(ctx, f.tenantA, f.adminA, "tenant_admin")
+
+	// Enable OpenCode without protocol override (default is anthropic, but only openai/chat+responses exists) and disable claudeAgent + codex.
+	fTrue, fFalse := true, false
+	_, err = svc.UpdateTenantProvider(adminACtx, domain.ProviderDriverClaudeAgent, UpdateTenantProviderInput{Enabled: &fFalse})
+	require.NoError(t, err)
+	_, err = svc.UpdateTenantProvider(adminACtx, domain.ProviderDriverCodex, UpdateTenantProviderInput{Enabled: &fFalse})
+	require.NoError(t, err)
+	_, err = svc.UpdateTenantProvider(adminACtx, domain.ProviderDriverOpenCode, UpdateTenantProviderInput{Enabled: &fTrue})
+	require.NoError(t, err)
+
+	inst := sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: f.tenantA, ProjectID: f.projectA}
+	cfgReq, err := mpSvc.InstanceConfig(ctx, inst, lifecycle.ConfigOptions{Substitute: true, ModelGateway: false})
+	require.NoError(t, err)
+	assert.False(t, cfgReq.ModelGatewayOnly)
+	assert.True(t, cfgReq.DriverPolicyEnforced)
+	require.Len(t, cfgReq.DriverPolicies, 1)
+	assert.Equal(t, domain.ProviderDriverOpenCode, cfgReq.DriverPolicies[0].Driver)
+	assert.Equal(t, domain.GatewayProtocolChat, cfgReq.DriverPolicies[0].Protocol, "must resolve to chat when only openai provider exists")
+	require.Len(t, cfgReq.ModelProviders, 1)
+	assert.Equal(t, "openai", cfgReq.ModelProviders[0].Type)
+
+	// Now disable opencode too -> all providers disabled -> zero ModelProviders delivered even in non-gateway mode!
+	_, err = svc.UpdateTenantProvider(adminACtx, domain.ProviderDriverOpenCode, UpdateTenantProviderInput{Enabled: &fFalse})
+	require.NoError(t, err)
+	emptyCfg, err := mpSvc.InstanceConfig(ctx, inst, lifecycle.ConfigOptions{Substitute: true, ModelGateway: false})
+	require.NoError(t, err)
+	assert.True(t, emptyCfg.DriverPolicyEnforced)
+	assert.Empty(t, emptyCfg.DriverPolicies)
+	assert.Empty(t, emptyCfg.ModelProviders)
 }

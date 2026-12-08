@@ -6,8 +6,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
-// 托管模型时禁被成员/项目 env 密钥覆盖。
-var EnvNames = []string{domain.PiAPIKeyEnv}
+// 托管模型时禁被成员/项目 env 密钥覆盖或重定向配置目录。
+var EnvNames = []string{domain.PiAPIKeyEnv, "PI_CODING_AGENT_DIR"}
 
 // Configure 生成 Pi 的受管配置：真实/占位密钥仅入进程 env（OPENGENT_PI_API_KEY），
 // .pi/agent/models.json 仅写 "$OPENGENT_PI_API_KEY" 引用，绝不落盘明文密钥。

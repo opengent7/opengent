@@ -141,6 +141,8 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 		var allowed map[string]bool
 		if providerPol.enforced {
 			allowed = providerPol.neededProtocols
+			out.DriverPolicyEnforced = true
+			out.DriverPolicies = providerPol.driverPolicies
 		}
 		out.ModelProviders = append(out.ModelProviders, routes.entriesForProtocols(allowed)...)
 		out.ApplyRemovals = policy.ApplyModelRemovals()
@@ -317,6 +319,38 @@ func tenantAvailableModelProviderTypes(ctx context.Context, q *sqlc.Queries, ten
 	return tenantGatewayProviderTypes(ctx, q, tenantID)
 }
 
+func protocolsFromProviderTypes(types []string) []string {
+	var out []string
+	add := func(p string) {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	for _, t := range types {
+		switch t {
+		case "anthropic":
+			add(adapter.GatewayAnthropic)
+		case "openai":
+			add(adapter.GatewayResponses)
+			add(adapter.GatewayChat)
+		}
+	}
+	return out
+}
+
+func providerTypesFromProtocols(protocols map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for proto, ok := range protocols {
+		if !ok {
+			continue
+		}
+		if t := adapter.GatewayType(proto); t != "" {
+			out[t] = true
+		}
+	}
+	return out
+}
+
 func tenantAvailableGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {
 	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 	if err != nil {
@@ -331,16 +365,7 @@ func tenantAvailableGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenan
 		if err != nil {
 			return nil, err
 		}
-		var out []string
-		for _, t := range types {
-			switch t {
-			case "anthropic":
-				out = append(out, adapter.GatewayAnthropic)
-			case "openai":
-				out = append(out, adapter.GatewayResponses, adapter.GatewayChat)
-			}
-		}
-		return out, nil
+		return protocolsFromProviderTypes(types), nil
 	}
 	return tenantGatewayProtocols(ctx, q, tenantID)
 }

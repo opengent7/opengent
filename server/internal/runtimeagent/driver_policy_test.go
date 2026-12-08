@@ -2,6 +2,7 @@ package runtimeagent
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -188,8 +189,77 @@ func TestExpandDriverPolicyOpenCodeAndPiAdapters(t *testing.T) {
 		t.Fatalf("unexpected .pi/agent/models.json:\n%s", piModelsContent)
 	}
 
-	// Verify all 3 managed env secret overrides were blocked with warnings
+	// Verify all managed env secret overrides were blocked with warnings
 	if len(ex.Warnings) != 3 {
 		t.Fatalf("expected 3 secret override warnings, got %d: %v", len(ex.Warnings), ex.Warnings)
+	}
+}
+
+func TestPutModelsPropagatesDriverPolicyChangesAndTrimsDisabledDriver(t *testing.T) {
+	init := &fakeInit{}
+	a := newModelAgent(t, init)
+
+	// Boot with both claudeAgent and opencode sharing the anthropic gateway protocol.
+	start := ConfigRequest{
+		Env:                  map[string]string{"T3CODE_OPENGENT_MODEL_GATEWAY": "1"},
+		ModelGatewayOnly:     true,
+		DriverPolicyEnforced: true,
+		DriverPolicies: []adapter.DriverPolicy{
+			{Driver: domain.ProviderDriverClaudeAgent, Protocol: adapter.GatewayAnthropic},
+			{Driver: domain.ProviderDriverOpenCode, Protocol: adapter.GatewayAnthropic},
+		},
+		ModelProviders: []adapter.ModelProvider{
+			gatewayEntry(adapter.GatewayAnthropic, "claude-a", "claude-b"),
+		},
+	}
+	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusNoContent {
+		t.Fatalf("put config: %d %s", rec.Code, rec.Body)
+	}
+
+	// Repro A (R2): disable claudeAgent while opencode still needs anthropic.
+	// Gateway ModelProviders list is unchanged, but DriverPolicies changed -> MUST report RestartRequired and trim claudeAgent models!
+	rec := callJSON(t, a.putModels, ModelsRequest{
+		ApplyRemovals:        true,
+		DriverPolicyEnforced: true,
+		DriverPolicies: []adapter.DriverPolicy{
+			{Driver: domain.ProviderDriverOpenCode, Protocol: adapter.GatewayAnthropic},
+		},
+		ModelProviders: []adapter.ModelProvider{
+			gatewayEntry(adapter.GatewayAnthropic, "claude-a", "claude-b"),
+		},
+	})
+	var res SyncResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("put models (disable claudeAgent): %d %s", rec.Code, rec.Body)
+	}
+	if !res.RestartRequired || !res.ModelsTrimmed {
+		t.Fatalf("expected RestartRequired=true and ModelsTrimmed=true when disabling claudeAgent, got %+v", res)
+	}
+	lastFile := init.last().Files[0]
+	if len(lastFile.ModelLists[domain.ProviderDriverClaudeAgent]) != 0 {
+		t.Fatalf("expected claudeAgent model list to be emptied immediately, got %v", lastFile.ModelLists[domain.ProviderDriverClaudeAgent])
+	}
+	if !slices.Equal(lastFile.ModelLists[domain.ProviderDriverOpenCode], []string{"opengent/claude-a", "opengent/claude-b"}) {
+		t.Fatalf("opencode model list should remain intact, got %v", lastFile.ModelLists[domain.ProviderDriverOpenCode])
+	}
+
+	// Repro B (R2): enable pi on the already-present anthropic protocol -> MUST report RestartRequired=true!
+	rec = callJSON(t, a.putModels, ModelsRequest{
+		DriverPolicyEnforced: true,
+		DriverPolicies: []adapter.DriverPolicy{
+			{Driver: domain.ProviderDriverClaudeAgent, Protocol: adapter.GatewayAnthropic},
+			{Driver: domain.ProviderDriverOpenCode, Protocol: adapter.GatewayAnthropic},
+			{Driver: domain.ProviderDriverPi, Protocol: adapter.GatewayAnthropic},
+		},
+		ModelProviders: []adapter.ModelProvider{
+			gatewayEntry(adapter.GatewayAnthropic, "claude-a", "claude-b"),
+		},
+	})
+	res = SyncResult{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("put models (enable pi): %d %s", rec.Code, rec.Body)
+	}
+	if !res.RestartRequired {
+		t.Fatalf("expected RestartRequired=true when enabling pi on existing protocol, got %+v", res)
 	}
 }

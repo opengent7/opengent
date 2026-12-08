@@ -15,8 +15,11 @@ import (
 
 type ModelsRequest struct {
 	ModelProviders []adapter.ModelProvider `json:"model_providers"`
-	// 需重启时仍立即清空被移除协议的 T3 列表（环境不变、仍报 restart_required）；旧版忽略。
+	// 需重启时仍立即清空被移除协议或被禁用驱动的 T3 列表（环境不变、仍报 restart_required）；旧版忽略。
 	ApplyRemovals bool `json:"apply_removals,omitempty"`
+	// 随热同步透传最新租户 Provider 策略，确保运行中实例禁用/启用驱动时能及时触发重启与模型裁剪（D-131）。
+	DriverPolicyEnforced bool                   `json:"driver_policy_enforced,omitempty"`
+	DriverPolicies       []adapter.DriverPolicy `json:"driver_policies,omitempty"`
 }
 
 // T3 每回合显式传所选模型，默认模型环境变量运行中不热更新（不触发重启）。
@@ -65,6 +68,10 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	}
 	next := *a.applied
 	next.ModelProviders = providers
+	if req.DriverPolicyEnforced {
+		next.DriverPolicyEnforced = true
+		next.DriverPolicies = req.DriverPolicies
+	}
 	ex, err := Expand(next)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -78,7 +85,7 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		a.cfg.Logger.Info("model list change needs a runtime restart", "model_providers", len(providers))
 		res := SyncResult{RestartRequired: true}
 		if req.ApplyRemovals {
-			trimmed, err := a.trimRemovedProtocols(r, providers, substituted)
+			trimmed, err := a.trimRemovedProtocols(r, providers, substituted, req.DriverPolicyEnforced, req.DriverPolicies)
 			if err != nil {
 				a.cfg.Logger.Warn("sync models", "error", err)
 				writeSyncError(w, err, res)
@@ -123,8 +130,8 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, SyncResult{})
 }
 
-// 须持 applyMu：展开时暂留被移除协议以检验其余环境不变，再清空其 customModels。
-func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelProvider, substituted bool) (bool, error) {
+// 须持 applyMu：展开时暂留旧驱动与被移除协议以检验其余环境不变，再清空被移除协议或被禁用驱动的 customModels。
+func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelProvider, substituted, policyEnforced bool, policies []adapter.DriverPolicy) (bool, error) {
 	byGateway := make(map[string]adapter.ModelProvider, len(providers))
 	for _, p := range providers {
 		byGateway[p.Gateway] = p
@@ -138,7 +145,7 @@ func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelP
 		}
 		kept, removed = append(kept, p), true
 	}
-	if !removed {
+	if !removed && !policyEnforced {
 		return false, nil
 	}
 	next := *a.applied
@@ -156,6 +163,10 @@ func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelP
 	}
 	rest := *a.applied
 	rest.ModelProviders = remaining
+	if policyEnforced {
+		rest.DriverPolicyEnforced = true
+		rest.DriverPolicies = policies
+	}
 	without, err := Expand(rest)
 	if err != nil {
 		return false, err

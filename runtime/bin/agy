@@ -1,29 +1,35 @@
 #!/bin/sh
-# OpenGent R8 Antigravity（agy）包装：默认禁止个人 OAuth 登录（含 agy acp --login）并关闭自动更新（D-131）。
+# OpenGent R8 Antigravity（agy）包装：默认禁止个人 OAuth 登录（含全局参数前置与 agy acp --login）并关闭自动更新（D-131）。
 real=/usr/local/bin/agy
-first=""
+in_subcommand=0
 for arg in "$@"; do
   case "$arg" in
+    --)
+      break
+      ;;
     --login | --login=*)
       echo "OpenGent: personal OAuth sign-in is disabled in this workspace by default (R8 / D-131)." >&2
       echo "OpenGent：此工作区默认不允许个人 OAuth 登录（R8 / D-131）。" >&2
       exit 1
       ;;
+    acp | run | exec | -p | --prompt)
+      in_subcommand=1
+      continue
+      ;;
     -*)
       continue
       ;;
   esac
-  if [ -z "$first" ]; then first=$arg; continue; fi
-  if [ "$first" = auth ] && [ "$arg" = login ]; then first="auth login"; fi
-  break
+  if [ "$in_subcommand" = 0 ]; then
+    case "$arg" in
+      login | auth)
+        echo "OpenGent: personal OAuth sign-in is disabled in this workspace by default (R8 / D-131)." >&2
+        echo "OpenGent：此工作区默认不允许个人 OAuth 登录（R8 / D-131）。" >&2
+        exit 1
+        ;;
+    esac
+  fi
 done
-case "$first" in
-  login | auth | "auth login")
-    echo "OpenGent: personal OAuth sign-in is disabled in this workspace by default (R8 / D-131)." >&2
-    echo "OpenGent：此工作区默认不允许个人 OAuth 登录（R8 / D-131）。" >&2
-    exit 1
-    ;;
-esac
 AGY_CLI_DISABLE_AUTO_UPDATE=true
 export AGY_CLI_DISABLE_AUTO_UPDATE
 exec "$real" "$@"
