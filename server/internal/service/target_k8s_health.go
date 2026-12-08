@@ -72,12 +72,19 @@ func (s *TargetService) RecheckK8sCredential(ctx context.Context, row sqlc.ListK
 	if err != nil {
 		return row.Healthy, fmt.Errorf("record kubernetes credential check of %s: %w", row.ID, err)
 	}
+	s.sendPendingMails(ctx, mails)
+	return healthy, nil
+}
+
+func (s *TargetService) sendPendingMails(ctx context.Context, mails []pendingMail) {
+	if s.notifier == nil {
+		return
+	}
 	for _, m := range mails {
 		if err := s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data); err != nil {
-			s.logger.DebugContext(ctx, "kubernetes credential mail not sent", "template", m.key, "error", err)
+			s.log().DebugContext(ctx, "kubernetes credential mail not sent", "template", m.key, "error", err)
 		}
 	}
-	return healthy, nil
 }
 
 func k8sCheckReason(res k8s.CheckResult) string {

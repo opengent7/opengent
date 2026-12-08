@@ -65,12 +65,16 @@ type IssuedModelVirtualKey struct {
 }
 
 type CreateModelVirtualKeyInput struct {
-	ProjectID     string
-	Name          string
-	TTLDays       *int
-	InstanceID    string
-	RouteGroupIDs []string
-	ModelPatterns []string
+	ProjectID         string
+	Name              string
+	TTLDays           *int
+	InstanceID        string
+	RouteGroupIDs     []string
+	ModelPatterns     []string
+	BudgetUSDDaily    *float64
+	BudgetUSDMonthly  *float64
+	BudgetTokensDaily *int64
+	MaxConcurrency    *int32
 }
 
 type ModelVirtualKeyFilter struct {
@@ -210,6 +214,35 @@ func (s *ModelVirtualKeyService) list(ctx context.Context, tenantID, userID stri
 			func(r sqlc.ListModelVirtualKeysRow) (time.Time, string) { return r.CreatedAt.Time, r.ID },
 			func(r sqlc.ListModelVirtualKeysRow) ModelVirtualKeyView { return keyView(r, now) },
 		)
+		if len(p.Items) > 0 {
+			ids := make([]string, len(p.Items))
+			for i, it := range p.Items {
+				ids[i] = it.ID
+			}
+			dayStart, monthStart := utcBudgetWindowStarts(now)
+			usageRows, uerr := q.ListVirtualKeysLLMUsageBudgetWindows(ctx, sqlc.ListVirtualKeysLLMUsageBudgetWindowsParams{
+				DayStart:      dayStart,
+				MonthStart:    monthStart,
+				TenantID:      tenantID,
+				VirtualKeyIds: ids,
+			})
+			if uerr != nil {
+				return uerr
+			}
+			byID := make(map[string]sqlc.ListVirtualKeysLLMUsageBudgetWindowsRow, len(usageRows))
+			for _, u := range usageRows {
+				byID[u.VirtualKeyID] = u
+			}
+			for i := range p.Items {
+				u := byID[p.Items[i].ID]
+				usdDaily := u.UsdDaily
+				usdMonthly := u.UsdMonthly
+				tokDaily := u.TokensDaily
+				p.Items[i].UsageUSDDaily = &usdDaily
+				p.Items[i].UsageUSDMonthly = &usdMonthly
+				p.Items[i].UsageTokensDaily = &tokDaily
+			}
+		}
 		out.Items, out.NextPageToken = p.Items, p.NextPageToken
 		return nil
 	})
@@ -224,7 +257,24 @@ func getKeyView(ctx context.Context, q *sqlc.Queries, tenantID, id string, now t
 	if err != nil {
 		return ModelVirtualKeyView{}, err
 	}
-	return keyView(sqlc.ListModelVirtualKeysRow(r), now), nil
+	v := keyView(sqlc.ListModelVirtualKeysRow(r), now)
+	dayStart, monthStart := utcBudgetWindowStarts(now)
+	u, uerr := q.GetVirtualKeyLLMUsageBudgetWindow(ctx, sqlc.GetVirtualKeyLLMUsageBudgetWindowParams{
+		DayStart:     dayStart,
+		MonthStart:   monthStart,
+		TenantID:     tenantID,
+		VirtualKeyID: optText(id),
+	})
+	if uerr != nil {
+		return ModelVirtualKeyView{}, uerr
+	}
+	usdDaily := u.UsdDaily
+	usdMonthly := u.UsdMonthly
+	tokDaily := u.TokensDaily
+	v.UsageUSDDaily = &usdDaily
+	v.UsageUSDMonthly = &usdMonthly
+	v.UsageTokensDaily = &tokDaily
+	return v, nil
 }
 
 func (s *ModelVirtualKeyService) requireIssuable(policy domain.SecurityPolicy) error {
@@ -314,6 +364,28 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 	if in.ProjectID == "" {
 		return nil, invalidArgument("project_id", errors.New("project_id is required"))
 	}
+	if err := validateBudgetUSDBounded("budget_usd_daily", in.BudgetUSDDaily, maxBudgetUSDDaily); err != nil {
+		return nil, err
+	}
+	if err := validateBudgetUSDBounded("budget_usd_monthly", in.BudgetUSDMonthly, maxBudgetUSDMonthly); err != nil {
+		return nil, err
+	}
+	if err := validateBudgetTokens("budget_tokens_daily", in.BudgetTokensDaily); err != nil {
+		return nil, err
+	}
+	if err := validateMaxConcurrency("max_concurrency", in.MaxConcurrency); err != nil {
+		return nil, err
+	}
+	budgetDailyNum, err := float64OptNumeric(in.BudgetUSDDaily)
+	if err != nil {
+		return nil, invalidArgument("budget_usd_daily", err)
+	}
+	budgetMonthlyNum, err := float64OptNumeric(in.BudgetUSDMonthly)
+	if err != nil {
+		return nil, invalidArgument("budget_usd_monthly", err)
+	}
+	budgetTokensDaily := optInt8Positive(in.BudgetTokensDaily)
+	maxConc := optInt4Positive(in.MaxConcurrency)
 	keyID := ids.New(ids.ModelVirtualKey)
 	token, hash, last4, err := auth.NewVirtualKeyToken(keyID)
 	if err != nil {
@@ -365,6 +437,7 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 			ID: keyID, TenantID: tenantID, UserID: userID, ProjectID: in.ProjectID, InstanceID: optText(in.InstanceID),
 			Name: name, RouteGroupIds: groups, ModelPatterns: patterns, SecretHash: hash, Last4: last4,
 			ExpiresAt: ts(now.Add(time.Duration(days) * 24 * time.Hour)), CreatedBy: optText(userID), Now: ts(now),
+			BudgetUsdDaily: budgetDailyNum, BudgetUsdMonthly: budgetMonthlyNum, BudgetTokensDaily: budgetTokensDaily, MaxConcurrency: maxConc,
 		})
 		if err != nil {
 			return err
@@ -377,6 +450,8 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 			Params: map[string]any{
 				"project_id": in.ProjectID, "instance_id": in.InstanceID, "name": name, "ttl_days": days,
 				"route_group_ids": groups, "model_patterns": patterns, "expires_at": rec.ExpiresAt.Time,
+				"budget_usd_daily": numericOptFloat64(budgetDailyNum), "budget_usd_monthly": numericOptFloat64(budgetMonthlyNum),
+				"budget_tokens_daily": int8OptPtr(budgetTokensDaily), "max_concurrency": int4OptPtr(maxConc),
 			},
 		}); err != nil {
 			return err
@@ -649,6 +724,10 @@ func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID
 			TenantID: row.TenantID, ProjectID: row.ProjectID, UserID: row.UserID, TargetScope: domain.LLMTargetTenant,
 		},
 		InstanceID: row.InstanceID, VirtualKeyID: row.ID, RouteGroupIDs: row.RouteGroupIds, ModelPatterns: row.ModelPatterns,
+		BudgetUSDDaily:    numericOptFloat64(row.BudgetUsdDaily),
+		BudgetUSDMonthly:  numericOptFloat64(row.BudgetUsdMonthly),
+		BudgetTokensDaily: int8OptPtr(row.BudgetTokensDaily),
+		MaxConcurrency:    int4OptPtr(row.MaxConcurrency),
 	}, nil
 }
 

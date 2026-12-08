@@ -47,6 +47,7 @@ func (a *API) UpdateProject(ctx context.Context, req gen.UpdateProjectRequestObj
 		in := service.ProjectUpdate{
 			Name: b.Name, Description: b.Description, MemberImageChoice: b.MemberImageChoice,
 			StandardImageChoice: b.StandardImageChoice, ModelKeyIssuers: strPtr(b.ModelKeyIssuers),
+			ModelGatewayDefaults: defaultModelsFromDTO(b.ModelGatewayDefaults),
 		}
 		var err error
 		if in.DefaultCustomImageID, err = nullableID(b.DefaultCustomImageId, "default_custom_image_id"); err != nil {
@@ -70,6 +71,7 @@ func projectDTO(p service.ProjectView, role string, memberCount, instanceCount i
 		Status: gen.ProjectStatus(p.Status), CreatedAt: p.CreatedAt,
 		MemberCount: memberCount, InstanceCount: instanceCount, MemberImageChoice: &p.MemberImageChoice,
 		StandardImageChoice: &p.StandardImageChoice, ModelKeyIssuers: ptr(gen.ProjectModelKeyIssuers(p.ModelKeyIssuers)),
+		ModelGatewayDefaults: defaultModelsDTO(p.ModelGatewayDefaults),
 		DefaultCustomImageId: optStr(p.DefaultCustomImageID), MyRole: optEnum[gen.ProjectMyRole](role),
 	}
 }
@@ -156,4 +158,39 @@ func (a *API) RemoveProjectMember(ctx context.Context, req gen.RemoveProjectMemb
 
 func projectMemberDTO(m service.ProjectMember) gen.ProjectMember {
 	return gen.ProjectMember{UserId: m.UserID, Email: m.Email, Name: m.Name, Role: gen.ProjectMemberRole(m.Role), AddedAt: m.AddedAt}
+}
+
+func projectLLMBudgetDTO(b service.ProjectLLMBudgetView) gen.ProjectLlmBudget {
+	return gen.ProjectLlmBudget{
+		ProjectId:         b.ProjectID,
+		BudgetUsdDaily:    b.BudgetUSDDaily,
+		BudgetUsdMonthly:  b.BudgetUSDMonthly,
+		BudgetTokensDaily: b.BudgetTokensDaily,
+		UsageUsdDaily:     b.UsageUSDDaily,
+		UsageUsdMonthly:   b.UsageUSDMonthly,
+		UsageTokensDaily:  b.UsageTokensDaily,
+		UpdatedAt:         b.UpdatedAt,
+	}
+}
+
+func (a *API) GetProjectLlmBudget(ctx context.Context, req gen.GetProjectLlmBudgetRequestObject) (gen.GetProjectLlmBudgetResponseObject, error) {
+	b, err := a.Projects.GetLLMBudget(ctx, req.Project)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetProjectLlmBudget200JSONResponse(projectLLMBudgetDTO(b)), nil
+}
+
+func (a *API) UpdateProjectLlmBudget(ctx context.Context, req gen.UpdateProjectLlmBudgetRequestObject) (gen.UpdateProjectLlmBudgetResponseObject, error) {
+	b, err := requireBody(req.Body, func(body *gen.UpdateProjectLlmBudgetRequest) (service.ProjectLLMBudgetView, error) {
+		return a.Projects.UpdateLLMBudget(ctx, req.Project, service.UpdateProjectLLMBudgetInput{
+			BudgetUSDDaily:    body.BudgetUsdDaily,
+			BudgetUSDMonthly:  body.BudgetUsdMonthly,
+			BudgetTokensDaily: body.BudgetTokensDaily,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateProjectLlmBudget200JSONResponse(projectLLMBudgetDTO(b)), nil
 }

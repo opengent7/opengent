@@ -48,7 +48,10 @@ import {
   toMemberInput,
   validWeight,
 } from "~/features/model-gateway/api";
-import { ContentRoutingEditor } from "~/features/model-gateway/components/ContentRoutingEditor";
+import {
+  ContentRoutingEditor,
+  validateContentRouting,
+} from "~/features/model-gateway/components/ContentRoutingEditor";
 import { MemberModelPicker } from "~/features/model-gateway/components/MemberModelPicker";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
@@ -89,13 +92,21 @@ export function RouteGroupEditorSheet({
   const [patienceSec, setPatienceSec] = useState<number>(initial?.patience_sec ?? 0);
   const [manualMemberRef, setManualMemberRef] = useState<string>(initial?.manual_member_ref ?? "");
   const [members, setMembers] = useState<RouteMemberInput[]>(() =>
-    (initial?.members ?? []).map(toMemberInput),
+    (initial?.members ?? []).map((m) => {
+      const inp = toMemberInput(m);
+      return inp.id ? inp : { ...inp, id: nextDraftMemberId() };
+    }),
   );
+  const [weightDrafts, setWeightDrafts] = useState<Record<string, string>>({});
+  const [droppedRulesCount, setDroppedRulesCount] = useState(0);
   const [contentRouting, setContentRouting] = useState<RouteContentRouting | undefined>(
     initial?.content_routing,
   );
   const [allowedProjectIds, setAllowedProjectIds] = useState<string[]>(
     initial?.allowed_project_ids ?? [],
+  );
+  const [piiMaskingOverride, setPiiMaskingOverride] = useState<"inherit" | "force_on" | "bypass">(
+    initial?.pii_masking_override ?? "inherit",
   );
   const [showAdvanced, setShowAdvanced] = useState(
     Boolean(
@@ -103,7 +114,8 @@ export function RouteGroupEditorSheet({
       (initial?.sink_mode && initial.sink_mode !== "sink") ||
       (initial?.first_token_timeout_sec ?? 0) > 0 ||
       (initial?.patience_sec ?? 0) > 0 ||
-      (initial?.allowed_project_ids.length ?? 0) > 0,
+      (initial?.allowed_project_ids.length ?? 0) > 0 ||
+      (initial?.pii_masking_override && initial.pii_masking_override !== "inherit"),
     ),
   );
   const [error, setError] = useState<unknown>(null);
@@ -114,18 +126,106 @@ export function RouteGroupEditorSheet({
   const renamingPublished =
     Boolean(initial?.published_revision_id) && modelSlug.trim() !== (initial?.model_slug ?? "");
 
+  const memberKey = (m: RouteMemberInput, idx: number) =>
+    m.id || `${idx}:${m.provider_id}:${m.backend_model}:${m.protocol}`;
+
   const enabledMembers = members.filter((m) => m.enabled !== false);
   const totalWeight = enabledMembers.reduce((sum, m) => sum + (m.weight ?? 1), 0);
+  const memberWeightValid = (m: RouteMemberInput, idx: number): boolean => {
+    const raw = weightDrafts[memberKey(m, idx)];
+    if (raw !== undefined) {
+      const trimmed = raw.trim();
+      if (!/^\d+$/.test(trimmed)) return false;
+      return validWeight(Number.parseInt(trimmed, 10));
+    }
+    return validWeight(m.weight);
+  };
   const weightsValid =
-    strategy !== "weighted" || enabledMembers.every((m) => validWeight(m.weight));
+    strategy !== "weighted" ||
+    members.every((m, idx) => m.enabled === false || memberWeightValid(m, idx));
+
+  const syncRulesAfterReorder = (
+    prevMembers: RouteMemberInput[],
+    nextMembers: RouteMemberInput[],
+  ) => {
+    if (!contentRouting?.rules?.length) return;
+    const nextRules = contentRouting.rules.map((r) => {
+      const refId = r.target_member_ref || prevMembers[r.target_member_index]?.id;
+      if (refId) {
+        const newIdx = nextMembers.findIndex((m) => m.id === refId);
+        if (newIdx >= 0) return { ...r, target_member_index: newIdx, target_member_ref: refId };
+      }
+      return r;
+    });
+    setContentRouting({ ...contentRouting, rules: nextRules });
+  };
 
   const moveMember = (from: number, to: number) => {
-    setMembers((prev) => {
-      const next = [...prev];
-      const [item] = next.splice(from, 1);
-      if (item) next.splice(to, 0, item);
-      return next;
-    });
+    const prev = members;
+    const next = [...members];
+    const [item] = next.splice(from, 1);
+    if (item) next.splice(to, 0, item);
+    setMembers(next);
+    syncRulesAfterReorder(prev, next);
+  };
+
+  const removeMemberAt = (idx: number) => {
+    const removed = members[idx];
+    const removedId = removed?.id;
+    const nextMembers = members.filter((_, j) => j !== idx);
+    setMembers(nextMembers);
+    if (removed) {
+      const k = memberKey(removed, idx);
+      setWeightDrafts((prev) => {
+        if (!(k in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[k];
+        return copy;
+      });
+    }
+    if (removedId && manualMemberRef === removedId) {
+      setManualMemberRef("");
+    }
+    if (contentRouting?.rules?.length) {
+      let dropped = 0;
+      const nextRules = contentRouting.rules
+        .filter((r) => {
+          const matches =
+            removedId && r.target_member_ref
+              ? r.target_member_ref === removedId
+              : r.target_member_index === idx;
+          if (matches) dropped += 1;
+          return !matches;
+        })
+        .map((r) => {
+          if (r.target_member_ref) {
+            const newIdx = nextMembers.findIndex((m) => m.id === r.target_member_ref);
+            if (newIdx >= 0) return { ...r, target_member_index: newIdx };
+          }
+          if (r.target_member_index > idx) {
+            const newIdx = r.target_member_index - 1;
+            return {
+              ...r,
+              target_member_index: newIdx,
+              ...(nextMembers[newIdx]?.id ? { target_member_ref: nextMembers[newIdx].id } : {}),
+            };
+          }
+          return r;
+        });
+      if (dropped > 0) {
+        setDroppedRulesCount((c) => c + dropped);
+      }
+      if (nextRules.length === 0 && !contentRouting.decision_model) {
+        setContentRouting(undefined);
+      } else {
+        setContentRouting({
+          ...(nextRules.length > 0 ? { rules: nextRules } : {}),
+          ...(contentRouting.decision_model
+            ? { decision_model: contentRouting.decision_model }
+            : {}),
+        });
+      }
+    }
   };
 
   const saveMutation = useApiMutation({
@@ -140,6 +240,17 @@ export function RouteGroupEditorSheet({
       }
       if (!weightsValid) {
         throw new Error(t("modelGateway:validation.weight"));
+      }
+      if (strategy !== "manual") {
+        const crErr = validateContentRouting(contentRouting);
+        if (crErr?.kind === "charRange") {
+          throw new Error(
+            t("modelGateway:routeEditor.validationCharRange", { name: crErr.ruleName }),
+          );
+        }
+        if (crErr?.kind === "decisionModel") {
+          throw new Error(t("modelGateway:routeEditor.validationDecisionModel"));
+        }
       }
       const cleanMembers: RouteMemberInput[] = members.map((m) => ({
         ...(m.id ? { id: m.id } : {}),
@@ -164,6 +275,7 @@ export function RouteGroupEditorSheet({
         manual_member_ref: strategy === "manual" ? manualMemberRef : "",
         members: cleanMembers,
         allowed_project_ids: allowedProjectIds,
+        pii_masking_override: piiMaskingOverride,
         content_routing: contentRouting ?? { rules: [] },
         publish: publishNow,
       };
@@ -417,17 +529,24 @@ export function RouteGroupEditorSheet({
                                 min={1}
                                 max={MAX_ROUTE_WEIGHT}
                                 aria-label={t("modelGateway:members.weightLabel", { n: idx + 1 })}
+                                aria-invalid={isEnabled && !memberWeightValid(m, idx)}
                                 className="h-7 w-16 text-xs tabular-nums"
-                                value={weight}
+                                value={weightDrafts[memberKey(m, idx)] ?? String(weight)}
                                 onChange={(e) => {
-                                  const nextW = Number.parseInt(e.target.value, 10);
-                                  setMembers((prev) =>
-                                    prev.map((x, j) =>
-                                      j === idx
-                                        ? { ...x, weight: Number.isNaN(nextW) ? 1 : nextW }
-                                        : x,
-                                    ),
-                                  );
+                                  const raw = e.target.value;
+                                  const k = memberKey(m, idx);
+                                  setWeightDrafts((prev) => ({ ...prev, [k]: raw }));
+                                  const trimmed = raw.trim();
+                                  if (/^\d+$/.test(trimmed)) {
+                                    const nextW = Number.parseInt(trimmed, 10);
+                                    if (validWeight(nextW)) {
+                                      setMembers((prev) =>
+                                        prev.map((x, j) =>
+                                          j === idx ? { ...x, weight: nextW } : x,
+                                        ),
+                                      );
+                                    }
+                                  }
                                 }}
                               />
                               {pct !== null ? (
@@ -491,13 +610,7 @@ export function RouteGroupEditorSheet({
                             variant="ghost"
                             size="icon-sm"
                             aria-label={t("modelGateway:members.remove", { n: idx + 1 })}
-                            onClick={() => {
-                              const removedId = m.id;
-                              setMembers((prev) => prev.filter((_, j) => j !== idx));
-                              if (removedId && manualMemberRef === removedId) {
-                                setManualMemberRef("");
-                              }
-                            }}
+                            onClick={() => removeMemberAt(idx)}
                           >
                             <XIcon className="size-3.5" />
                           </Button>
@@ -510,6 +623,16 @@ export function RouteGroupEditorSheet({
             </div>
 
             <div className="border-t pt-4">
+              {droppedRulesCount > 0 ? (
+                <Alert className="mb-3">
+                  <TriangleAlertIcon className="text-warning-foreground" />
+                  <AlertDescription>
+                    {t("modelGateway:routeEditor.droppedRulesNotice", {
+                      count: droppedRulesCount,
+                    })}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
               {strategy === "manual" ? (
                 <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                   {t("modelGateway:routeEditor.manualPausedNotice")}
@@ -693,6 +816,25 @@ export function RouteGroupEditorSheet({
                   </div>
 
                   <div className="flex flex-col gap-1.5 border-t pt-3">
+                    <Label className="text-xs">{t("modelGateway:piiOverride.label")}</Label>
+                    <OptionSelect
+                      label={t("modelGateway:piiOverride.label")}
+                      value={piiMaskingOverride}
+                      options={[
+                        { value: "inherit", label: t("modelGateway:piiOverride.inherit") },
+                        { value: "force_on", label: t("modelGateway:piiOverride.force_on") },
+                        { value: "bypass", label: t("modelGateway:piiOverride.bypass") },
+                      ]}
+                      onChange={(v) =>
+                        setPiiMaskingOverride(v as "inherit" | "force_on" | "bypass")
+                      }
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {t("modelGateway:piiOverride.hint")}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 border-t pt-3">
                     <Label className="text-xs">{t("modelGateway:projects.title")}</Label>
                     <ProjectScopePicker
                       tenant={tenant}
@@ -733,7 +875,16 @@ export function RouteGroupEditorSheet({
           <Button
             type="button"
             size="sm"
-            disabled={saveMutation.isPending || enabledMembers.length === 0}
+            title={
+              initial?.status === "disabled"
+                ? t("modelGateway:routeEditor.disabledPublishHint")
+                : undefined
+            }
+            disabled={
+              saveMutation.isPending ||
+              enabledMembers.length === 0 ||
+              initial?.status === "disabled"
+            }
             onClick={() => {
               setError(null);
               saveMutation.mutate(true, { onError: setError });

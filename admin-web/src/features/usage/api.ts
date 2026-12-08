@@ -37,6 +37,8 @@ export const llmUsageKeys = {
     [...llmUsageKeys.all(tenantId), "report", groupBy, filters, cursor] as const,
   requests: (tenantId: string, filters: LlmRequestFilters, cursor?: string) =>
     [...llmUsageKeys.all(tenantId), "requests", filters, cursor] as const,
+  requestAttempts: (tenantId: string, requestId: string) =>
+    [...llmUsageKeys.all(tenantId), "request-attempts", requestId] as const,
   backendCosts: (tenantId: string, filters: BackendCostFilters, cursor?: string) =>
     [...llmUsageKeys.all(tenantId), "backend-costs", filters, cursor] as const,
 };
@@ -98,6 +100,19 @@ export const llmUsageRequestsQuery = (
         headers: { "X-OpenGent-Tenant": tenantId },
         signal,
       }),
+  });
+
+export const llmRequestAttemptsQuery = (tenantId: string, requestId: string) =>
+  queryOptions({
+    queryKey: llmUsageKeys.requestAttempts(tenantId, requestId),
+    queryFn: ({ signal }) =>
+      api.llmUsage.listRequestAttempts({
+        path: { request_id: requestId },
+        headers: { "X-OpenGent-Tenant": tenantId },
+        signal,
+      }),
+    refetchOnWindowFocus: false,
+    retry: false,
   });
 
 /** raw 保留 SDK 的认证、租户、Cookie、401 刷新和错误映射，按 Blob 读取 LLM CSV。 */

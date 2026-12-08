@@ -1351,6 +1351,35 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{project}/llm-budget": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        project: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 查看项目 LLM 预算限额与当前窗口用量
+     * @description 项目管理员、租户管理员或超级管理员。返回项目每日/每月 USD 与每日 Token 预算及当前 UTC 日/月累计消耗。
+     */
+    get: operations["getProjectLlmBudget"];
+    /**
+     * 设置项目 LLM 预算限额
+     * @description 项目管理员、租户管理员或超级管理员。将字段设为 0 或省略可清除对应限额；所有变更写入审计日志。
+     */
+    put: operations["updateProjectLlmBudget"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{project}": {
     parameters: {
       query?: never;
@@ -2692,14 +2721,18 @@ export interface paths {
     put?: never;
     /**
      * 接入机器
-     * @description 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-     *     安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-     *     按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-     *     （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
-     *     `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
-     *     超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
-     *     `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+     * @description 租户管理员。支持 `docker`（安装 Node Agent）、`kubernetes`（`access_mode=agent` 安装 Operator，`access_mode=api` 直连 K8s API）、
+     *     `ssh`（受信任主机，通过 SSH 或手工安装 Node Agent）与 `sandbox`（沙箱平台）。
+     *     新机器默认租户共享，也可通过可选 `visibility` 在创建时一次指定可见项目。
+     *     节点型目标创建后生成注册令牌，令牌响应中的 `install_command` 按机器类型生成。
+     *     `sandbox` 目标需要 `sandbox` 配置（无节点与注册令牌），可通过可选 `sandbox_credential` 在创建前实时校验并原子保存凭据，
+     *     校验未通过时返回 `400 INVALID_ARGUMENT`（`details.check` 为诊断结果）且不创建目标；省略 `sandbox_credential` 时可离线预建并稍后经 `setTargetSandboxCredential` 填写。
+     *     `kubernetes` API 直连目标可通过可选 `k8s_credential` 在创建前实时校验并原子保存凭据，校验未通过时同样返回 `400 INVALID_ARGUMENT`（`details.check`）且不创建目标；省略时可稍后经 `setTargetK8sCredential` 填写。
+     *     `saas` 托管需要套餐开放（否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+     *     `sandbox.platform_entry=relay` 受中继设置 `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+     *     超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、`details.reason=driver_not_offered`）；
+     *     `sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）、`RATE_LIMITED`（探测触发租户频率或并发限制）。
      */
     post: operations["createTarget"];
     delete?: never;
@@ -2851,6 +2884,79 @@ export interface paths {
     get: operations["listSandboxDrivers"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/sandbox-drivers:check": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 预检沙箱平台连接与凭据
+     * @description 租户管理员。不创建目标、不保存凭据、不触发模板构建，仅校验沙箱平台配置（套餐 SaaS 开放、驱动供应状态、Relay 权限与出口安全）
+     *     并用传入的一次性 `credential.api_key` 执行一次实时连通性与授权探测（含入口警告与严格账号校验判定），受租户探测限流与并发上限约束。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`RATE_LIMITED`、`UNAVAILABLE`。
+     */
+    post: operations["checkSandboxDriver"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/k8s-rbac": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 获取 K8s API 直连最小权限 RBAC 清单（接入前）
+     * @description 租户管理员。无需先创建机器目标，直接返回在集群中执行的最小权限 RBAC 清单（命名空间 opengent-system、ServiceAccount、
+     *     长期 Token Secret、ClusterRole / Role 与绑定）。错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getK8sRbacManifest"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/k8s-credential:check": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 预检 K8s API 直连凭据与权限
+     * @description 租户管理员。不创建目标、不保存凭据，仅解析凭据（含出口安全与生产禁跳 TLS 检查）并对目标集群执行一次实时连通性与 RBAC 权限校验，
+     *     受租户探测限流与并发上限约束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+     */
+    post: operations["checkK8sCredential"];
     delete?: never;
     options?: never;
     head?: never;
@@ -4387,6 +4493,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/catalog-metadata": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 查询离线 models.dev 模型参考元数据与价格
+     * @description 租户管理员（`model_gateway.manage`）。按模型名称与可选供应商提示从内嵌离线 `models.dev` 目录查询参考显示名、
+     *     上下文窗口与每百万 Token 参考单价，用于添加模型时的预览与自动补全，不发外网请求。
+     */
+    get: operations["lookupModelGatewayCatalogMetadata"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/presets": {
     parameters: {
       query?: never;
@@ -5350,6 +5480,59 @@ export interface paths {
     patch: operations["updateModelGatewayPolicy"];
     trace?: never;
   };
+  "/model-gateway/pii:test": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 纯内存试运行 PII 脱敏规则（经 Gateway 数据面执行）
+     * @description 租户管理员（`model_gateway.manage`）。将示例文本经控制面→Gateway mTLS 通道送入 Gateway 纯内存 PII 引擎试跑，
+     *     立即清零内存缓冲，不记录日志、不落盘、不发外网。请求体上限 16 KiB。
+     */
+    post: operations["testModelGatewayPiiMasking"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/routing:simulate": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 统一干跑模拟路由组、内容规则与策略规则的完整派发链
+     * @description 租户管理员与审计员。仅接受合成请求元数据（无提示词正文），按真实网关派发顺序依次模拟：
+     *     ① 策略评估（`policies`）→ ② 路由组解析与内容意图规则匹配（`content_routing.rules`）→ ③ 策略优先连接（`prefer_provider_ids`）
+     *     → ④ 最终候选顺序、生效推理强度与冲突覆盖说明（`overrides`）。不调用任何上游 LLM，也不保存输入。
+     */
+    post: operations["simulateModelGatewayRouting"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/policies:evaluate": {
     parameters: {
       query?: never;
@@ -5576,6 +5759,32 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-route-groups:reconcile-auto": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 立即调和自动路由组
+     * @description 租户管理员。扫描当前租户所有活跃供应商下已启用且可路由的模型目录条目，按标准化模型标识（SameModel）自动创建、更新或停用 `managed_mode=auto` 路由组并发布。
+     *     要求租户已开启 `model_gateway_auto_groups`（关闭时返回 `INVALID_STATE`）；关闭开关仅暂停后续自动调和，不会自动停用已发布路由组，以免影响在途流量。
+     *     绝不覆盖管理员手工维护（`managed_mode=manual`）的同名路由组。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_STATE`、`UNAVAILABLE`。
+     */
+    post: operations["reconcileModelRouteAutoGroups"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-route-groups": {
     parameters: {
       query?: never;
@@ -5712,6 +5921,31 @@ export interface paths {
      * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
      */
     get: operations["getModelRouteGroupRevision"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-route-groups:health": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 全局聚合路由组实时健康状态
+     * @description 租户管理员（`model_route_group.manage`）。一次请求返回租户下所有已发布路由组的实时健康快照（服务端单事务读取元数据并用
+     *     有界并发向 Gateway 采样），替代前端对每个路由组发起 N 次轮询请求，并保留每个组的 `revision_id` 与 `gateway_instance_id`
+     *     供冷却重置使用。
+     */
+    get: operations["listModelRouteGroupsHealth"];
     put?: never;
     post?: never;
     delete?: never;
@@ -6535,6 +6769,56 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/capabilities/marketplace": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 浏览内置 Magpie 能力市场（MCP / Skill / 插件）
+     * @description 浏览随 OpenGent 离线内置的 Magpie 市场目录（MCP 服务器、Agent Skill 与 Claude Code 插件），
+     *     支持按类型（`kind`）、分类（`category`）与关键词（`q`）筛选及游标分页，并标注当前租户/项目是否已安装同名能力。
+     */
+    get: operations["listCapabilityMarketplace"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/capabilities/marketplace:install": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 一键安装市场条目（MCP / Skill / 插件）
+     * @description 按市场条目 `id` 一键创建并导入到当前租户或项目能力库：
+     *     - MCP 远程条目支持 `direct` 与 `gateway` 代理模式（走 D-126 独立 Gateway MCP 创建通道）；密钥参数仅允许绑定已存 `secret_id`，绝不接受明文密钥值；npm/pypi stdio 包在运行时按上游包版本解析，如需锁定版本请安装后在 MCP 配置中固定版本号。
+     *     - Skill 自动从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包创建首个版本（默认跟踪上游默认分支最新提交，可在安装后通过固定 commit ref 锁定）；拉取失败时回滚清理新建的 Skill 外壳。
+     *     - Agent 插件自动从 Git 仓库拉取并解析 `plugin.json`，创建待审版本（`pending_review`），绝不自动审批。
+     */
+    post: operations["installCapabilityMarketplaceItem"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/instances/{instance}/capabilities": {
     parameters: {
       query?: never;
@@ -6805,6 +7089,34 @@ export interface paths {
      *     保留 30 天）。租户安全策略 `record_backend_cost` 关闭时仍可读取已记录的条目。错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`。
      */
     get: operations["listLlmUsageBackendCosts"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/usage/llm/requests/{request_id}/attempts": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description LLM 请求明细中的 `request_id`（或底层 Gateway 请求 ID） */
+        request_id: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 查看单次 LLM 请求的上游尝试与故障切换时间线
+     * @description 租户管理员（`model_route_group.manage`）。返回单次模型网关请求的逐次上游尝试元数据（成员/供应商/账户、首字耗时、总耗时、
+     *     HTTP 状态码、错误分类、上游追踪 ID `backend_trace_id`、命中的策略 ID 列表与内容路由决策来源）。仅返回 D-076 / D-122
+     *     白名单元数据，不含请求/响应正文或凭据，每次读取写入审计日志。
+     */
+    get: operations["listLlmUsageRequestAttempts"];
     put?: never;
     post?: never;
     delete?: never;
@@ -9052,12 +9364,19 @@ export interface components {
        *     原文与脱敏计数均不落盘、不进日志与账本。与 D-085 有状态 continuation（`previous_response_id`）互斥。省略时保持当前值；下一个请求即生效。
        */
       model_gateway_pii_masking?: boolean;
+      model_gateway_pii_config?: components["schemas"]["ModelGatewayPiiConfig"];
       /**
        * @description 模型网关内容路由与决策模型开关（D-122，默认 false）。开启后，已发布路由组中配置的规则意图路由（按工具/图片/消息长度/关键词选择成员与推理强度）
        *     与可选的自有连接决策模型（仅允许本租户已授权给该项目的原生连接，排除第三方外部服务，决策调用独立记账，不持久化回合判定）生效。
        *     启用按回合内容路由的路由组与 D-085 有状态 continuation 互斥。省略时保持当前值；下一个请求即生效。
        */
       model_gateway_content_routing?: boolean;
+      /** @description 是否启用自动路由组（对齐 Magpie Auto-Groups，默认 false）。开启后在保存策略及后续供应商/模型目录变更时按同名模型跨供应商自动编组并发布，手工创建的路由组永远优先且不被覆盖；关闭仅暂停后续自动调和（且 `:reconcile-auto` 返回 `INVALID_STATE`），不会停用已发布路由组。省略时保持当前值。 */
+      model_gateway_auto_groups?: boolean;
+      /** @description 自动编组所需的最少供应商数（1–20，默认 2；设为 1 时单供应商模型也可自动建组发布）。省略时保持当前值。 */
+      model_gateway_auto_group_min_providers?: number;
+      model_gateway_auto_group_strategy?: components["schemas"]["ModelRouteStrategy"];
+      model_gateway_default_models?: components["schemas"]["ModelGatewayDefaultModels"];
       /**
        * @description 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
        *     Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
@@ -9151,6 +9470,7 @@ export interface components {
        * @enum {string}
        */
       model_key_issuers?: "inherit" | "all_members" | "project_admins";
+      model_gateway_defaults?: components["schemas"]["ModelGatewayDefaultModels"];
     };
     ProjectUpdate: {
       name?: string;
@@ -9171,6 +9491,7 @@ export interface components {
        * @enum {string}
        */
       model_key_issuers?: "inherit" | "all_members" | "project_admins";
+      model_gateway_defaults?: components["schemas"]["ModelGatewayDefaultModels"];
     };
     ProjectList: {
       items: components["schemas"]["Project"][];
@@ -10183,16 +10504,26 @@ export interface components {
         [key: string]: string;
       };
       sandbox?: components["schemas"]["SandboxTargetInput"];
+      /** @description 可选，省略时默认全租户共享（`mode=tenant`）。`mode=projects` 时在创建同一事务内原子写入项目可见范围；平台资源池目标不支持。 */
+      visibility?: components["schemas"]["SetTargetVisibilityRequest"];
+      /** @description 可选（仅 `type=sandbox`）。传入时先实时校验连接与授权，未通过返回 `400 INVALID_ARGUMENT`（`details.check` 为 `SandboxCheck`）且不创建目标；通过后在同一事务内原子写入目标、配置、加密凭据与检查结果并异步预热模板。省略时沿用先创建目标再调用 `setTargetSandboxCredential` 的两步流程。 */
+      sandbox_credential?: components["schemas"]["SandboxCredentialInput"];
+      /** @description 可选（仅 `type=kubernetes` 且 `access_mode=api`）。传入时先实时校验集群连通性与最小 RBAC 权限，未通过返回 `400 INVALID_ARGUMENT`（`details.check` 为 `K8sCredentialCheck`）且不创建目标；通过后在同一事务内原子写入目标与加密凭据。省略时沿用先创建目标再调用 `setTargetK8sCredential` 的两步流程。 */
+      k8s_credential?: components["schemas"]["K8sCredentialInput"];
     };
-    /** @description `type=sandbox` 时必填（需求文档 §8.8.3）。创建后驱动与托管方式不能修改；API Key 另行填写（`setTargetSandboxCredential`）。 */
+    CheckSandboxDriverRequest: {
+      sandbox: components["schemas"]["SandboxTargetInput"];
+      credential: components["schemas"]["SandboxCredentialInput"];
+    };
+    /** @description `type=sandbox` 时必填（需求文档 §8.8.3）。可在 `createTarget` 中配合 `sandbox_credential` 一次完成校验并接入，也可省略凭据稍后经 `setTargetSandboxCredential` 填写；无未清除实例时支持经 `updateTarget` 修改驱动、托管方式与端点（变更目的地会自动清空原凭据）。 */
     SandboxTargetInput: {
       /**
-       * @description 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
+       * @description 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；未注册或被平台隐藏的驱动返回 `INVALID_ARGUMENT`
        * @enum {string}
        */
-      driver: "opensandbox" | "e2b" | "vercel" | "daytona";
+      driver: "opensandbox" | "e2b" | "cubesandbox" | "space" | "vercel" | "daytona";
       /**
-       * @description `opensandbox` 只支持 `self-hosted`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
+       * @description `opensandbox`、`cubesandbox`、`space` 只支持 `self-hosted`；`e2b` 支持 `self-hosted` 与 `saas`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
        * @enum {string}
        */
       hosting: "self-hosted" | "saas";
@@ -10211,7 +10542,7 @@ export interface components {
        * @enum {string}
        */
       egress_policy?: "sandbox" | "cluster";
-      /** @description 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http */
+      /** @description 只用于 `e2b`、`cubesandbox`、`space`：沙箱流量入口（E2B Embed 为 `http://<主机>:3002`，CubeSandbox 为 CubeProxy `http://<主机>:80`，Perplexity SPACE 为 `http://<主机>:8090`）；为空时按平台约定推导。这些驱动的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http */
       sandbox_url?: string;
       platform_entry?: components["schemas"]["SandboxPlatformEntry"];
       platform_entry_migration?: components["schemas"]["SandboxPlatformEntryMigration"];
@@ -10235,7 +10566,7 @@ export interface components {
       /**
        * @description 严格账号校验。默认 false：驱动无法确认的账号条件只作为提示（`daytona_network_tier_unknown`、`daytona_registry_permission`、
        *     `vercel_plan_unknown`），目标仍为 ready。为 true 时这些提示按校验失败处理，目标为 `not_ready`，`check.error` 以该提示代码开头；
-       *     修改后立即按最近一次校验结果重新判断（不重新访问平台）。对没有这类提示的驱动（`opensandbox`、`e2b`）没有影响
+       *     修改后立即按最近一次校验结果重新判断（不重新访问平台）。对没有这类提示的驱动（`opensandbox`、`e2b`、`cubesandbox`、`space`）没有影响
        */
       strict_account_checks?: boolean;
       /** @description 是否在这个目标上运行自定义镜像（驱动支持时默认 true）。为 false 时使用自定义镜像的实例不调度到该目标、也不能指定该目标创建（`capabilities.custom_image` 为 false），例如私有仓库拉取尚未在该平台上验证时；已在该目标上的实例不受影响 */
@@ -10253,7 +10584,7 @@ export interface components {
     /**
      * @description 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
      *     - `opensandbox`：没有选项（省略或空对象）。
-     *     - `e2b`：`session_cap` 可选（单次运行上限，见该字段）。
+     *     - `e2b`、`cubesandbox`、`space`：`session_cap` 可选（单次运行上限，见该字段）。
      *     - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
      *     - `daytona`：`region` 可选（为空时使用组织默认区域）。
      *     其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
@@ -10269,7 +10600,7 @@ export interface components {
       project_id?: string;
       /** @description `daytona`：Daytona 区域（例如 `us`、`eu`）；`vercel`：Vercel 区域（例如 `iad1`、`fra1`） */
       region?: string;
-      /** @description `e2b`：一次运行（从创建或恢复起）的上限，Go 时长（例如 `24h`、`90m`、`1h30m`），`0` 表示不限；非 0 时在 1 分钟到 720 小时之间，且必须长于部署的计划内重启窗口（`sandbox.session_restart_window`，默认 30 分钟），否则返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。省略时按托管方式：`saas`（E2B 云）为部署配置 `sandbox.e2b_session_cap`（默认 24 小时，E2B Pro），`self-hosted`（E2B Embed、CubeSandbox 等）不限。有上限的目标在上限前计划内重启运行中的实例；生效值见 `capabilities.max_run_seconds` */
+      /** @description `e2b`、`cubesandbox`、`space`：一次运行（从创建或恢复起）的上限，Go 时长（例如 `24h`、`90m`、`1h30m`），`0` 表示不限；非 0 时在 1 分钟到 720 小时之间，且必须长于部署的计划内重启窗口（`sandbox.session_restart_window`，默认 30 分钟），否则返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。省略时：`e2b` 的 `saas`（E2B 云）为部署配置 `sandbox.e2b_session_cap`（默认 24 小时，E2B Pro），自托管的 `e2b`（E2B Embed）、`cubesandbox` 与 `space` 不限。有上限的目标在上限前计划内重启运行中的实例；生效值见 `capabilities.max_run_seconds` */
       session_cap?: string;
     };
     /**
@@ -10296,11 +10627,11 @@ export interface components {
       hosting: string;
       /** @description 能否以 root 启动 og-init 并切换到 og-runtime / agent；为 false 时不能注入租户 / 项目级密钥 */
       user_isolation: boolean;
-      /** @description 能否运行租户的自定义镜像（以平台签发的凭据拉取平台仓库中的镜像）。沙箱驱动（M7-8）：`vercel`（控制面拉取后推送到租户的 Vercel Container Registry）、`daytona`（平台仓库登记为组织的镜像仓库）、`e2b`（模板构建请求带仓库凭据，CubeSandbox 同）、`opensandbox`（创建请求的 `image.auth`）为 true；使用自定义镜像的实例只调度到为 true 且架构相同（linux/amd64）的目标 */
+      /** @description 能否运行租户的自定义镜像（以平台签发的凭据拉取平台仓库中的镜像）。沙箱驱动（M7-8）：`vercel`（控制面拉取后推送到租户的 Vercel Container Registry）、`daytona`（平台仓库登记为组织的镜像仓库）、`e2b`（模板构建带 `fromImageRegistry`）、`cubesandbox`（模板构建带 `registryUsername`/`registryPassword`）、`opensandbox`（创建请求的 `image.auth`）为 true；`space`（不支持私有仓库认证，仅支持公开 Docker Hub 或预登记 AWS ECR）为 false。使用自定义镜像的实例只调度到为 true 且架构相同（linux/amd64）的目标 */
       custom_image: boolean;
       /**
        * Format: int64
-       * @description 平台的单次运行上限（秒），0 表示不限。`e2b` 按目标计算：`options.session_cap`，省略时 `saas` 为部署配置 `sandbox.e2b_session_cap`（默认 24 小时）、`self-hosted` 为 0；驱动列表中的默认能力按自托管计算（0）。`vercel` 为 24 小时
+       * @description 平台的单次运行上限（秒），0 表示不限。`e2b`、`cubesandbox`、`space` 按目标计算：`options.session_cap`，省略时 `e2b` 的 `saas` 为部署配置 `sandbox.e2b_session_cap`（默认 24 小时）、自托管目标为 0；驱动列表中的默认能力按自托管计算（0）。`vercel` 为 24 小时
        */
       max_run_seconds: number;
     };
@@ -10335,7 +10666,7 @@ export interface components {
       /** @description 原生出站策略最近一次没能下发的运行中实例数（`egress_mode=platform`，或改回 `tunnel` 后尚未收回） */
       egress_pending: number;
       /** @enum {string} */
-      driver: "opensandbox" | "e2b" | "vercel" | "daytona";
+      driver: "opensandbox" | "e2b" | "cubesandbox" | "space" | "vercel" | "daytona";
       options: components["schemas"]["SandboxTargetOptions"];
       capabilities: components["schemas"]["SandboxCapabilities"];
       limits: components["schemas"]["SandboxResourceLimits"];
@@ -10350,7 +10681,7 @@ export interface components {
       /** @description API Key 末 4 位；空表示尚未填写 */
       key_last4: string;
       check?: components["schemas"]["SandboxCheck"];
-      /** @description 沙箱流量入口（`e2b`）；空表示按平台约定推导 */
+      /** @description 沙箱流量入口（`e2b`、`cubesandbox`、`space`）；空表示按平台约定推导 */
       sandbox_url?: string;
       /**
        * @description 实例出站的网络层限制由谁执行（见 `SandboxTargetInput.egress_policy`）
@@ -10367,7 +10698,7 @@ export interface components {
       platform_entry_editable: boolean;
       /** @description 当前调用者能否选择 `relay`：部署配置了中继，且按 `platform_entry_chooser` 有权选择（`by_plan` 时要求套餐 `allow_relay`） */
       relay_selectable: boolean;
-      /** @description 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建 */
+      /** @description 目标上由 Runtime 镜像构建的模板或同步记录（`e2b`、`cubesandbox`、`space`、`daytona`、`vercel`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建 */
       templates?: components["schemas"]["SandboxTemplate"][];
     };
     SandboxTemplate: {
@@ -10388,7 +10719,7 @@ export interface components {
       authorized: boolean;
       /** @description 校验失败的原因。Daytona 驱动（M7-3）以原因代码开头：`daytona_network_tier`（组织为 Tier 1 / 2，网络限制让沙箱连不上平台）、`daytona_api_key_permissions`、`daytona_organization_suspended`、`daytona_region`。Vercel 驱动（M7-4）：`vercel_plan_hobby`（Hobby 每次会话最长 45 分钟，只支持 Pro / Enterprise）、`vercel_project_not_found`。目标开启严格账号校验（`settings.strict_account_checks`）时，账号提示 `daytona_network_tier_unknown`、`daytona_registry_permission`、`vercel_plan_unknown` 改为以该代码开头的失败原因（同时从 `warnings` 中移除） */
       error?: string;
-      /** @description 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona 的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期；`daytona_registry_permission`：Daytona API Key 没有 `write:registries`，不能把平台镜像仓库登记到组织中，使用自定义镜像的实例在该目标上启动失败（`IMAGE_PREPARE_FAILED`），标准镜像不受影响；`vercel_plan_unknown`：读不到 Vercel team 的套餐，按 Pro 的单实例上限处理；`vercel_token_no_expiry`：Vercel Access Token 没有设置过期时间（Token 覆盖整个 team）；`vercel_platform_ip`：平台公布的地址是 IP，Vercel 只能按域名（SNI）放行平台地址，直连入口的实例无法启动 */
+      /** @description 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `space` / `daytona` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云、SPACE 默认网络策略与 Daytona 沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期；`daytona_registry_permission`：Daytona API Key 没有 `write:registries`，不能把平台镜像仓库登记到组织中，使用自定义镜像的实例在该目标上启动失败（`IMAGE_PREPARE_FAILED`），标准镜像不受影响；`vercel_plan_unknown`：读不到 Vercel team 的套餐，按 Pro 的单实例上限处理；`vercel_token_no_expiry`：Vercel Access Token 没有设置过期时间（Token 覆盖整个 team）；`vercel_platform_ip`：平台公布的地址是 IP，Vercel 只能按域名（SNI）放行平台地址，直连入口的实例无法启动 */
       warnings?: (
         | "platform_entry_private"
         | "daytona_network_tier_unknown"
@@ -10427,7 +10758,7 @@ export interface components {
       /** @description 驱动支持的出站方式（M7-6） */
       egress_modes: components["schemas"]["SandboxEgressMode"][];
       /** @enum {string} */
-      driver: "opensandbox" | "e2b" | "vercel" | "daytona";
+      driver: "opensandbox" | "e2b" | "cubesandbox" | "space" | "vercel" | "daytona";
       capabilities: components["schemas"]["SandboxCapabilities"];
       limits: components["schemas"]["SandboxResourceLimits"];
       /** @description 该驱动支持、且当前租户可以使用的托管方式（套餐未开放时不含 saas） */
@@ -10620,7 +10951,7 @@ export interface components {
        * @description 驱动（目标无未清除实例时可改；须为平台已注册且当前提供的驱动）
        * @enum {string}
        */
-      driver?: "opensandbox" | "e2b" | "vercel" | "daytona";
+      driver?: "opensandbox" | "e2b" | "cubesandbox" | "space" | "vercel" | "daytona";
       /**
        * @description 托管方式（目标无未清除实例时可改；切换为 `saas` 需套餐开放并确认数据处理）
        * @enum {string}
@@ -10628,7 +10959,7 @@ export interface components {
       hosting?: "self-hosted" | "saas";
       /** @description 平台 API 地址（http(s) URL） */
       endpoint?: string;
-      /** @description 只用于 `e2b`：沙箱流量入口；传空字符串表示清空并按平台约定推导 */
+      /** @description 只用于 `e2b`、`cubesandbox`、`space`：沙箱流量入口；传空字符串表示清空并按平台约定推导 */
       sandbox_url?: string;
       /**
        * @description 实例出站的网络层限制由谁执行（`cluster` 只用于自托管的 `opensandbox`）
@@ -11960,6 +12291,41 @@ export interface components {
       /** @description 下一页游标；没有下一页时省略 */
       next_page_token?: string;
     };
+    LlmRequestAttempt: {
+      attempt_id: string;
+      /** Format: int32 */
+      attempt_no: number;
+      route_group_id: string;
+      route_group_name?: string;
+      revision_id: string;
+      provider_id: string;
+      provider_name?: string;
+      account_id?: string;
+      account_label?: string;
+      requested_model: string;
+      status: string;
+      error_class?: string;
+      /** Format: int32 */
+      status_code?: number;
+      wrote: boolean;
+      /** Format: int64 */
+      first_byte_ms?: number;
+      /** Format: int64 */
+      latency_ms?: number;
+      /** Format: date-time */
+      started_at: string;
+      /** Format: date-time */
+      finished_at?: string;
+      backend_trace_id?: string;
+      continuation: boolean;
+      matched_policy_ids: string[];
+      /** @enum {string} */
+      content_route_source?: "" | "rule" | "decision_model";
+    };
+    LlmRequestAttemptsResponse: {
+      request_id: string;
+      items: components["schemas"]["LlmRequestAttempt"][];
+    };
     LlmUsageDay: {
       /** Format: date */
       date: string;
@@ -12210,6 +12576,41 @@ export interface components {
       last_used_at?: string;
       /** Format: date-time */
       created_at: string;
+      /**
+       * Format: double
+       * @description 每日 USD 预算上限；省略表示不限。网关按约 15 秒周期从用量账本刷新并在单副本内存叠加本副本增量，多副本并发下允许短暂软超限。
+       */
+      budget_usd_daily?: number;
+      /**
+       * Format: double
+       * @description 每月 USD 预算上限；省略表示不限（与每日预算共用约 15 秒副本缓存刷新语义）。
+       */
+      budget_usd_monthly?: number;
+      /**
+       * Format: int64
+       * @description 每日 Token 上限；省略表示不限（与每日预算共用约 15 秒副本缓存刷新语义）。
+       */
+      budget_tokens_daily?: number;
+      /**
+       * Format: int32
+       * @description 单 Gateway 副本的最大在途并发数（内存计数，多副本部署时按副本独立限流）；省略表示不限
+       */
+      max_concurrency?: number;
+      /**
+       * Format: double
+       * @description 当前 UTC 日已消耗 USD（估算）
+       */
+      usage_usd_daily?: number;
+      /**
+       * Format: double
+       * @description 当前 UTC 月已消耗 USD（估算）
+       */
+      usage_usd_monthly?: number;
+      /**
+       * Format: int64
+       * @description 当前 UTC 日已消耗 Token 数
+       */
+      usage_tokens_daily?: number;
     };
     /**
      * @example {
@@ -12319,6 +12720,26 @@ export interface components {
       instance_id?: string;
       route_group_ids?: string[];
       model_patterns?: string[];
+      /**
+       * Format: double
+       * @description 可选每日 USD 预算上限（最小 0.0001；网关按约 15 秒副本缓存叠加本地增量执行）
+       */
+      budget_usd_daily?: number;
+      /**
+       * Format: double
+       * @description 可选每月 USD 预算上限（最小 0.0001；网关按约 15 秒副本缓存叠加本地增量执行）
+       */
+      budget_usd_monthly?: number;
+      /**
+       * Format: int64
+       * @description 可选每日 Token 上限（网关按约 15 秒副本缓存叠加本地增量执行）
+       */
+      budget_tokens_daily?: number;
+      /**
+       * Format: int32
+       * @description 可选单 Gateway 副本最大在途并发请求数（每副本内存独立计数）
+       */
+      max_concurrency?: number;
     };
     RotateModelVirtualKeyRequest: {
       ttl_days?: number;
@@ -12518,6 +12939,13 @@ export interface components {
        * @enum {string}
        */
       effort_rounding?: "inherit" | "up" | "down";
+      /**
+       * Format: double
+       * @description 供应商价格倍率（默认 `1`，`0.5` 表示五折）；作用于 cheapest 路由排序与后续请求的目录估算费用，不追溯历史账单
+       */
+      price_rate?: number;
+      /** @description 标记该供应商为免费/包月套餐（默认 `false`；有效价格按 0 计算，优先命中 free_first / free_cheapest 路由且后续估算费用记为 0） */
+      count_free?: boolean;
       /**
        * @description 对账时比较费用（第 179 项，只用于 New API，默认 `false`）：按后端报告的 QuotaPerUnit（每美元的额度点数，`GET /api/status`）把额度点数
        *     换算为美元，与 OpenGent 的目录估算按 1% 规则比较；后端没有报告可用的 QuotaPerUnit 时报告注明 `quota_per_unit_unavailable` 并跳过费用比较。
@@ -13868,6 +14296,13 @@ export interface components {
        * @enum {string}
        */
       effort_rounding?: "inherit" | "up" | "down";
+      /**
+       * Format: double
+       * @description 供应商价格倍率（0–100，默认 1）；省略时新建为 1、修改时不变
+       */
+      price_rate?: number;
+      /** @description 标记为免费/包月套餐（有效单价按 0 计算）；省略时新建为 false、修改时不变 */
+      count_free?: boolean;
       /** @description 对账时按 QuotaPerUnit 比较费用（第 179 项），见 `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为 `false`、修改时不变 */
       reconcile_quota_per_unit?: boolean;
       /**
@@ -13954,6 +14389,13 @@ export interface components {
        * @enum {string}
        */
       effort_rounding?: "inherit" | "up" | "down";
+      /**
+       * Format: double
+       * @description 供应商价格倍率（0–100，默认 1）；省略时新建为 1、修改时不变
+       */
+      price_rate?: number;
+      /** @description 标记为免费/包月套餐（有效单价按 0 计算）；省略时新建为 false、修改时不变 */
+      count_free?: boolean;
       /** @description 对账时按 QuotaPerUnit 比较费用（第 179 项），见 `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为 `false`、修改时不变 */
       reconcile_quota_per_unit?: boolean;
       /**
@@ -14165,6 +14607,11 @@ export interface components {
        */
       context_tokens?: number;
       price?: components["schemas"]["ModelPrice"];
+      /**
+       * @description 价格来源：`catalog` 表示由离线 models.dev 自动补全，`manual` 表示管理员手动填写或清除
+       * @enum {string}
+       */
+      price_source?: "manual" | "catalog";
       /** @enum {string} */
       source: "manual" | "discovered";
       enabled: boolean;
@@ -14186,6 +14633,15 @@ export interface components {
     ModelCatalogEntryList: {
       items: components["schemas"]["ModelCatalogEntry"][];
       next_page_token?: string;
+    };
+    ModelGatewayCatalogMetadataResponse: {
+      found: boolean;
+      provider_id?: string;
+      model_id?: string;
+      display_name?: string;
+      /** Format: int64 */
+      context_tokens?: number;
+      price?: components["schemas"]["ModelPrice"];
     };
     CreateModelCatalogEntryRequest: {
       backend_model: string;
@@ -14352,6 +14808,13 @@ export interface components {
       /** @enum {string} */
       status: "draft" | "published" | "disabled";
       /**
+       * @description 路由组维护模式：`manual`（手工维护，不被自动编组覆盖）或 `auto`（由自动编组维护，手工编辑后自动转为 `manual`）
+       * @enum {string}
+       */
+      managed_mode?: "manual" | "auto";
+      /** @description 自动编组对应的标准化模型标识（`SameModel`）；手工组为空 */
+      auto_model_key?: string;
+      /**
        * Format: int64
        * @description 草稿版本，每次修改与发布时递增；修改与发布时作为 `expected_version`
        */
@@ -14368,6 +14831,11 @@ export interface components {
       /** @description 可用的项目；空表示全部项目 */
       allowed_project_ids: string[];
       content_routing?: components["schemas"]["ModelRouteContentRouting"];
+      /**
+       * @description 路由组级 PII 脱敏覆盖（`inherit` 继承租户默认、`force_on` 强制开启、`bypass` 跳过脱敏；策略 `require_pii_redaction` 优先级始终最高）
+       * @enum {string}
+       */
+      pii_masking_override?: "inherit" | "force_on" | "bypass";
       /** @description 当前发布版本；从未发布时省略 */
       published_revision_id?: string;
       /** Format: date-time */
@@ -14396,6 +14864,8 @@ export interface components {
       members?: components["schemas"]["ModelRouteMemberInput"][];
       allowed_project_ids?: string[];
       content_routing?: components["schemas"]["ModelRouteContentRouting"];
+      /** @enum {string} */
+      pii_masking_override?: "inherit" | "force_on" | "bypass";
       /** @description 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124） */
       publish?: boolean;
     };
@@ -14416,13 +14886,38 @@ export interface components {
       members?: components["schemas"]["ModelRouteMemberInput"][];
       allowed_project_ids?: string[];
       content_routing?: components["schemas"]["ModelRouteContentRouting"];
+      /** @enum {string} */
+      pii_masking_override?: "inherit" | "force_on" | "bypass";
       /**
        * Format: int64
        * @description 提供时要求等于当前 `draft_version`
        */
       expected_version?: number;
+      /**
+       * @description 可选切换维护模式（例如将已脱离的自动组重新恢复为 `auto`，需具备 `auto_model_key`）
+       * @enum {string}
+       */
+      managed_mode?: "manual" | "auto";
       /** @description 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124） */
       publish?: boolean;
+    };
+    /** @description 按 Agent 协议指定的默认模型名（model_slug），实例模型列表会将命中的模型置顶为默认模型；空串表示清除覆盖 */
+    ModelGatewayDefaultModels: {
+      claude_code?: string;
+      codex?: string;
+      acp?: string;
+    };
+    ReconcileAutoGroupsResponse: {
+      /** Format: int32 */
+      created: number;
+      /** Format: int32 */
+      updated: number;
+      /** Format: int32 */
+      disabled: number;
+      /** Format: int32 */
+      skipped_manual: number;
+      /** Format: int32 */
+      total_auto_groups: number;
     };
     PublishModelRouteGroupRequest: {
       /**
@@ -14610,6 +15105,24 @@ export interface components {
       /** Format: date-time */
       checked_at: string;
       members: components["schemas"]["ModelRouteMemberHealth"][];
+    };
+    ModelRouteGroupGlobalHealthItem: {
+      route_group_id: string;
+      name: string;
+      model_slug: string;
+      strategy: components["schemas"]["ModelRouteStrategy"];
+      /** @enum {string} */
+      status: "draft" | "published" | "disabled";
+      /** @enum {string} */
+      managed_mode?: "manual" | "auto";
+      health: components["schemas"]["ModelRouteGroupHealth"];
+    };
+    ModelRouteGroupGlobalHealthList: {
+      /** Format: date-time */
+      checked_at: string;
+      gateway_reachable: boolean;
+      gateway_instance_id?: string;
+      items: components["schemas"]["ModelRouteGroupGlobalHealthItem"][];
     };
     /** @description 可选筛选条件；为空时清除该路由组当前发布版本全部成员与账户的冷却、慢启动与沉底状态。当 `drain_only=true` 时仅重置 `drain` 游标而不清除任何冷却状态。可传 `expected_revision_id` 与 `expected_gateway_instance_id` 防止并发发布或命中其他 Gateway 副本时产生误判。 */
     ResetModelRouteGroupCooldownRequest: {
@@ -15147,6 +15660,94 @@ export interface components {
       /** @enum {string} */
       mode: "default" | "optional" | "disabled" | "inherit";
     };
+    CapabilityMarketplaceParam: {
+      name: string;
+      description?: string;
+      required: boolean;
+      secret: boolean;
+      prefix?: string;
+      default_value?: string;
+    };
+    CapabilityMarketplaceMcpRemote: {
+      url: string;
+      /** @enum {string} */
+      transport: "streamable_http" | "sse";
+      headers?: components["schemas"]["CapabilityMarketplaceParam"][];
+    };
+    CapabilityMarketplaceMcpStdio: {
+      /** @enum {string} */
+      registry_type: "npm" | "pypi";
+      package: string;
+      command: string;
+      args?: string[];
+      env?: components["schemas"]["CapabilityMarketplaceParam"][];
+    };
+    CapabilityMarketplaceGitSource: {
+      url: string;
+      ref?: string;
+      commit?: string;
+      path?: string;
+      repo?: string;
+    };
+    CapabilityMarketplaceItem: {
+      id: string;
+      kind: components["schemas"]["CapabilityType"];
+      suggested_name: string;
+      title: string;
+      description: string;
+      author?: string;
+      category?: string;
+      homepage_url?: string;
+      repository_url?: string;
+      stars?: number;
+      installs?: number;
+      skill_id?: string;
+      mcp_remote?: components["schemas"]["CapabilityMarketplaceMcpRemote"];
+      mcp_stdio?: components["schemas"]["CapabilityMarketplaceMcpStdio"];
+      git?: components["schemas"]["CapabilityMarketplaceGitSource"];
+      installed: boolean;
+      installed_id?: string;
+    };
+    CapabilityMarketplaceCounts: {
+      mcp: number;
+      skill: number;
+      plugin: number;
+    };
+    CapabilityMarketplaceList: {
+      items: components["schemas"]["CapabilityMarketplaceItem"][];
+      next_page_token?: string;
+      categories: string[];
+      total: number;
+      counts: components["schemas"]["CapabilityMarketplaceCounts"];
+    };
+    CapabilityMarketplaceBindingInput: {
+      name: string;
+      secret_id?: string;
+      value?: string;
+    };
+    InstallCapabilityMarketplaceRequest: {
+      id: string;
+      /** @enum {string} */
+      scope?: "tenant" | "project";
+      project_id?: string;
+      name?: string;
+      /** @enum {string} */
+      mode?: "default" | "optional";
+      /** @enum {string} */
+      mcp_transport?: "remote" | "stdio";
+      /** @enum {string} */
+      delivery_mode?: "direct" | "gateway";
+      bindings?: components["schemas"]["CapabilityMarketplaceBindingInput"][];
+    };
+    InstallCapabilityMarketplaceResponse: {
+      kind: components["schemas"]["CapabilityType"];
+      resource_id: string;
+      name: string;
+      /** @enum {string} */
+      status: "active" | "pending_review";
+      version_id?: string;
+      uncovered_domains?: string[];
+    };
     InstanceCapability: {
       capability_type: components["schemas"]["CapabilityType"];
       capability_id: string;
@@ -15589,7 +16190,7 @@ export interface components {
     /** @description 平台提供哪些沙箱驱动（第 119、126 项）。记录隐藏的驱动：将来新注册的驱动默认提供。读取时忽略未知的驱动名。 */
     SandboxDriverSettings: {
       /** @description 不提供给新目标的驱动（空数组为全部提供，默认） */
-      hidden_drivers: ("opensandbox" | "e2b" | "vercel" | "daytona")[];
+      hidden_drivers: ("opensandbox" | "e2b" | "cubesandbox" | "space" | "vercel" | "daytona")[];
       /** @description 部署中注册的驱动 */
       readonly registered_drivers?: string[];
     };
@@ -16069,6 +16670,134 @@ export interface components {
       prefer_provider_ids?: string[];
       require_pii_redaction: boolean;
       matched: components["schemas"]["ModelGatewayPolicyMatch"][];
+    };
+    SimulateModelGatewayRoutingRequest: {
+      caller_kind?: components["schemas"]["ModelGatewayPolicyCallerKind"];
+      project_id?: string;
+      route_group_id?: string;
+      model_slug: string;
+      protocol: components["schemas"]["ModelGatewayPolicyProtocol"];
+      stream?: boolean;
+      /** Format: int64 */
+      request_bytes?: number;
+      /** Format: date-time */
+      evaluated_at?: string;
+      has_tools?: boolean;
+      has_images?: boolean;
+      message_chars?: number;
+      /** @description 仅用于模拟内容意图规则关键词命中的合成标签列表（不接受真实提示词正文） */
+      matched_keywords?: string[];
+    };
+    SimulatedRouteCandidate: {
+      /** Format: int32 */
+      member_index: number;
+      member_id?: string;
+      provider_id: string;
+      provider_name: string;
+      backend_model: string;
+      protocol: components["schemas"]["ModelGatewayPolicyProtocol"];
+      /** Format: int32 */
+      priority: number;
+      /** Format: int32 */
+      weight: number;
+      reasoning_effort?: string;
+      /** @enum {string} */
+      promoted_by?: "" | "content_rule" | "policy_prefer";
+    };
+    SimulateContentRouteStage: {
+      evaluated: boolean;
+      matched: boolean;
+      /** @enum {string} */
+      source?: "" | "rule" | "decision_model";
+      rule_name?: string;
+      /** Format: int32 */
+      target_member_index?: number;
+      target_member_id?: string;
+      reasoning_effort?: string;
+      decision_model_configured: boolean;
+    };
+    SimulateEffectiveOutcome: {
+      allowed: boolean;
+      selected_provider_id?: string;
+      selected_provider_name?: string;
+      selected_backend_model?: string;
+      selected_protocol?: string;
+      effective_reasoning_effort?: string;
+      cap_max_tokens?: number;
+      pii_masking_effective: boolean;
+    };
+    SimulateModelGatewayRoutingResponse: {
+      route_group_id?: string;
+      route_group_name?: string;
+      strategy?: string;
+      content_routing_enabled: boolean;
+      policy_stage: components["schemas"]["EvaluateModelGatewayPoliciesResponse"];
+      content_route_stage: components["schemas"]["SimulateContentRouteStage"];
+      candidate_order: components["schemas"]["SimulatedRouteCandidate"][];
+      effective_outcome: components["schemas"]["SimulateEffectiveOutcome"];
+      overrides: string[];
+    };
+    /** @description 租户级纯内存 PII 脱敏细粒度配置（零正则；自定义词与白名单词均为字面精确匹配） */
+    ModelGatewayPiiConfig: {
+      /** @description 邮箱脱敏（省略时默认 true） */
+      emails?: boolean;
+      /** @description 手机号脱敏（省略时默认 true） */
+      phones?: boolean;
+      /** @description IPv4/IPv6 地址脱敏（省略时默认 false，避免误伤版本号/内网调试地址） */
+      ips?: boolean;
+      /** @description API Key 与 Bearer/Token 密钥脱敏（省略时默认 true） */
+      secrets?: boolean;
+      /** @description 银行卡号（Luhn 校验）脱敏（省略时默认 true） */
+      credit_cards?: boolean;
+      /** @description 身份证/SSN 脱敏（省略时默认 true） */
+      national_ids?: boolean;
+      custom_terms?: string[];
+      allowlist_terms?: string[];
+    };
+    TestModelGatewayPiiRequest: {
+      text: string;
+      config?: components["schemas"]["ModelGatewayPiiConfig"];
+    };
+    TestModelGatewayPiiResponse: {
+      masked_text: string;
+      /** Format: int32 */
+      replacement_count: number;
+      categories_hit: string[];
+    };
+    ProjectLlmBudget: {
+      project_id: string;
+      /** Format: double */
+      budget_usd_daily?: number;
+      /** Format: double */
+      budget_usd_monthly?: number;
+      /** Format: int64 */
+      budget_tokens_daily?: number;
+      /** Format: double */
+      usage_usd_daily: number;
+      /** Format: double */
+      usage_usd_monthly: number;
+      /** Format: int64 */
+      usage_tokens_daily: number;
+      /** Format: date-time */
+      updated_at?: string;
+    };
+    /** @description 更新项目级 LLM 预算。网关按约 15 秒副本缓存从用量账本刷新并叠加本地增量，多副本并发下为软实时护栏；有效非零金额须 ≥ 0.0001 USD。 */
+    UpdateProjectLlmBudgetRequest: {
+      /**
+       * Format: double
+       * @description 设为 0 或省略清除每日 USD 预算限制；非零值须 ≥ 0.0001
+       */
+      budget_usd_daily?: number;
+      /**
+       * Format: double
+       * @description 设为 0 或省略清除每月 USD 预算限制；非零值须 ≥ 0.0001
+       */
+      budget_usd_monthly?: number;
+      /**
+       * Format: int64
+       * @description 设为 0 或省略清除每日 Token 预算限制
+       */
+      budget_tokens_daily?: number;
     };
   };
   responses: {
@@ -19007,6 +19736,97 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
       422: components["responses"]["Error"];
+    };
+  };
+  getProjectLlmBudget: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        project: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 项目 LLM 预算与当前用量 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "budget_usd_daily": 20,
+           *       "budget_usd_monthly": 400,
+           *       "usage_usd_daily": 3.25,
+           *       "usage_usd_monthly": 42.8,
+           *       "usage_tokens_daily": 120000
+           *     }
+           */
+          "application/json": components["schemas"]["ProjectLlmBudget"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateProjectLlmBudget: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        project: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "budget_usd_daily": 25,
+         *       "budget_usd_monthly": 500,
+         *       "budget_tokens_daily": 5000000
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateProjectLlmBudgetRequest"];
+      };
+    };
+    responses: {
+      /** @description 更新后的项目 LLM 预算与用量 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "budget_usd_daily": 25,
+           *       "budget_usd_monthly": 500,
+           *       "budget_tokens_daily": 5000000,
+           *       "usage_usd_daily": 3.25,
+           *       "usage_usd_monthly": 42.8,
+           *       "usage_tokens_daily": 120000
+           *     }
+           */
+          "application/json": components["schemas"]["ProjectLlmBudget"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   getProject: {
@@ -22286,6 +23106,8 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   getTarget: {
@@ -22670,6 +23492,152 @@ export interface operations {
       403: components["responses"]["Error"];
     };
   };
+  checkSandboxDriver: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "sandbox": {
+         *         "driver": "e2b",
+         *         "hosting": "self-hosted",
+         *         "endpoint": "http://10.0.0.5:3000",
+         *         "sandbox_url": "http://10.0.0.5:3002",
+         *         "max_concurrency": 5
+         *       },
+         *       "credential": {
+         *         "api_key": "e2b_example_key"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["CheckSandboxDriverRequest"];
+      };
+    };
+    responses: {
+      /** @description 探测结果（`ok=false` 表示上游不可达或鉴权失败，参数或策略错误返回 4xx） */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "reachable": true,
+           *       "authorized": true,
+           *       "checked_at": "2026-10-18T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["SandboxCheck"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  getK8sRbacManifest: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description RBAC 清单 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "manifest": "apiVersion: v1\nkind: Namespace\n..."
+           *     }
+           */
+          "application/json": {
+            manifest: string;
+          };
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  checkK8sCredential: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "kind": "token",
+         *       "api_server": "https://203.0.113.10:6443",
+         *       "ca_pem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n",
+         *       "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.example",
+         *       "insecure_skip_tls_verify": false
+         *     }
+         */
+        "application/json": components["schemas"]["K8sCredentialInput"];
+      };
+    };
+    responses: {
+      /** @description 探测结果（`ok=false` 表示集群不可达或缺少权限） */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "reachable": true,
+           *       "version": "v1.31.2",
+           *       "missing": [],
+           *       "storage_classes": [
+           *         "local-path"
+           *       ],
+           *       "runtime_classes": [],
+           *       "warnings": [],
+           *       "checked_at": "2026-10-18T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["K8sCredentialCheck"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
   getTargetSandboxCredential: {
     parameters: {
       query?: never;
@@ -22815,6 +23783,8 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   reapplyTargetSandboxEgress: {
@@ -25464,6 +26434,54 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  lookupModelGatewayCatalogMetadata: {
+    parameters: {
+      query: {
+        /** @description 上游模型名（如 `claude-sonnet-4-5`、`deepseek/deepseek-r1`） */
+        backend_model: string;
+        /** @description 可选供应商提示（如 `anthropic`、`openai`、`openrouter`、`deepseek`） */
+        provider_hint?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 离线元数据查询结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "found": true,
+           *       "provider_id": "anthropic",
+           *       "model_id": "claude-sonnet-4-5",
+           *       "display_name": "Claude Sonnet 4.5",
+           *       "context_tokens": 200000,
+           *       "price": {
+           *         "currency": "USD",
+           *         "input_per_mtok": "3",
+           *         "output_per_mtok": "15",
+           *         "cache_read_per_mtok": "0.3",
+           *         "cache_write_per_mtok": "3.75"
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayCatalogMetadataResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
   listModelGatewayPresets: {
     parameters: {
       query?: never;
@@ -27844,6 +28862,127 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  testModelGatewayPiiMasking: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "text": "Contact alice@example.com or 13812345678"
+         *     }
+         */
+        "application/json": components["schemas"]["TestModelGatewayPiiRequest"];
+      };
+    };
+    responses: {
+      /** @description 试运行结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "masked_text": "Contact __OG_PII_EMAIL_0123456789ab__ or __OG_PII_CN_PHONE_abcdef012345__",
+           *       "replacement_count": 2,
+           *       "categories_hit": [
+           *         "emails",
+           *         "phones"
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["TestModelGatewayPiiResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  simulateModelGatewayRouting: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "caller_kind": "instance",
+         *       "model_slug": "claude-sonnet-4-5",
+         *       "protocol": "anthropic",
+         *       "stream": true,
+         *       "has_tools": true,
+         *       "has_images": false,
+         *       "message_chars": 1200,
+         *       "matched_keywords": [
+         *         "urgent"
+         *       ]
+         *     }
+         */
+        "application/json": components["schemas"]["SimulateModelGatewayRoutingRequest"];
+      };
+    };
+    responses: {
+      /** @description 统一路由与策略模拟结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "route_group_id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "route_group_name": "Claude Sonnet 4.5",
+           *       "strategy": "order",
+           *       "content_routing_enabled": true,
+           *       "policy_stage": {
+           *         "content_inspection_enabled": true,
+           *         "skipped_content_policies": 0,
+           *         "denied": false,
+           *         "require_pii_redaction": false,
+           *         "matched": []
+           *       },
+           *       "content_route_stage": {
+           *         "evaluated": true,
+           *         "matched": false,
+           *         "decision_model_configured": false
+           *       },
+           *       "candidate_order": [],
+           *       "effective_outcome": {
+           *         "allowed": true,
+           *         "pii_masking_effective": false
+           *       },
+           *       "overrides": []
+           *     }
+           */
+          "application/json": components["schemas"]["SimulateModelGatewayRoutingResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
   evaluateModelGatewayPolicies: {
     parameters: {
       query?: never;
@@ -28233,6 +29372,45 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+    };
+  };
+  reconcileModelRouteAutoGroups: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 调和统计结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "created": 2,
+           *       "updated": 1,
+           *       "disabled": 0,
+           *       "skipped_manual": 1,
+           *       "total_auto_groups": 3
+           *     }
+           */
+          "application/json": components["schemas"]["ReconcileAutoGroupsResponse"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   listModelRouteGroups: {
@@ -28698,6 +29876,40 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["ModelRouteRevision"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listModelRouteGroupsHealth: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 全局聚合路由组健康状态 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "checked_at": "2026-12-08T01:00:00Z",
+           *       "gateway_reachable": true,
+           *       "gateway_instance_id": "mgwinst_01j9z3k6",
+           *       "items": []
+           *     }
+           */
+          "application/json": components["schemas"]["ModelRouteGroupGlobalHealthList"];
         };
       };
       401: components["responses"]["Error"];
@@ -31121,6 +32333,127 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  listCapabilityMarketplace: {
+    parameters: {
+      query?: {
+        kind?: components["schemas"]["CapabilityType"];
+        category?: string;
+        q?: string;
+        project_id?: string;
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 市场条目列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mcp:io.github.upstash/context7",
+           *           "kind": "mcp",
+           *           "suggested_name": "context7",
+           *           "title": "Context7",
+           *           "description": "Up-to-date code documentation for LLMs and AI code editors.",
+           *           "category": "remote",
+           *           "stars": 12000,
+           *           "mcp_remote": {
+           *             "url": "https://mcp.context7.com/mcp",
+           *             "transport": "streamable_http"
+           *           },
+           *           "installed": false
+           *         }
+           *       ],
+           *       "categories": [
+           *         "remote",
+           *         "stdio",
+           *         "remote+stdio"
+           *       ],
+           *       "total": 420,
+           *       "counts": {
+           *         "mcp": 420,
+           *         "skill": 772,
+           *         "plugin": 304
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["CapabilityMarketplaceList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  installCapabilityMarketplaceItem: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "id": "mcp:io.github.upstash/context7",
+         *       "scope": "tenant",
+         *       "name": "context7",
+         *       "mode": "default",
+         *       "mcp_transport": "remote",
+         *       "delivery_mode": "gateway"
+         *     }
+         */
+        "application/json": components["schemas"]["InstallCapabilityMarketplaceRequest"];
+      };
+    };
+    responses: {
+      /** @description 安装成功 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "kind": "mcp",
+           *       "resource_id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "name": "context7",
+           *       "status": "active",
+           *       "uncovered_domains": [
+           *         "mcp.context7.com"
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["InstallCapabilityMarketplaceResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
   listInstanceCapabilities: {
     parameters: {
       query?: never;
@@ -31912,6 +33245,62 @@ export interface operations {
         };
       };
       400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listLlmUsageRequestAttempts: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description LLM 请求明细中的 `request_id`（或底层 Gateway 请求 ID） */
+        request_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 请求尝试明细 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "request_id": "mrq_01JBCDEFGHJKMNPQRSTVWXYZ01",
+           *       "items": [
+           *         {
+           *           "attempt_id": "lla_01JBCDEFGHJKMNPQRSTVWXYZ01",
+           *           "attempt_no": 1,
+           *           "route_group_id": "mrg_01JBCDEF",
+           *           "route_group_name": "Claude Sonnet 4.5",
+           *           "revision_id": "mrr_01JBCDEF",
+           *           "provider_id": "mgw_01JBCDEF",
+           *           "provider_name": "Anthropic",
+           *           "requested_model": "claude-sonnet-4-5",
+           *           "status": "succeeded",
+           *           "status_code": 200,
+           *           "wrote": true,
+           *           "first_byte_ms": 420,
+           *           "latency_ms": 1850,
+           *           "started_at": "2026-12-08T01:00:00Z",
+           *           "finished_at": "2026-12-08T01:00:01Z",
+           *           "continuation": false,
+           *           "matched_policy_ids": [],
+           *           "content_route_source": ""
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["LlmRequestAttemptsResponse"];
+        };
+      };
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
@@ -33310,9 +34699,11 @@ export interface operations {
            * @example {
            *       "hidden_drivers": [],
            *       "registered_drivers": [
+           *         "cubesandbox",
            *         "daytona",
            *         "e2b",
            *         "opensandbox",
+           *         "space",
            *         "vercel"
            *       ]
            *     }
@@ -33361,9 +34752,11 @@ export interface operations {
            *         "vercel"
            *       ],
            *       "registered_drivers": [
+           *         "cubesandbox",
            *         "daytona",
            *         "e2b",
            *         "opensandbox",
+           *         "space",
            *         "vercel"
            *       ]
            *     }

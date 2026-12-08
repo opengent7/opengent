@@ -49,9 +49,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/provider/node"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/cubesandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/daytona"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/opensandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/space"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/vercel"
 	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
@@ -449,6 +451,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	customImages := service.NewCustomImageService(db, rec, buildOn)
 	nodes := service.NewNodeService(db, rec, clk, lc.Queue, tr, logger)
 	targets := service.NewTargetService(db, rec, clk, install, lc.Queue)
+	targets.SetProbeBudget(service.NewPGTargetProbeBudget(db, clk))
 	targets.SetK8sCredentials(box)
 	targets.SetNotifier(notifier, logger.With("component", "targets"))
 	targets.SetCustomImagesEnabled(buildOn)
@@ -476,11 +479,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	sandboxPublicHTTP := &http.Client{Transport: egress.GuardPublicTransport(nil, nil), CheckRedirect: noRedirect}
 	osb := &opensandbox.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP}
 	e2bd := &e2b.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP, SaaSHTTP: sandboxPublicHTTP, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress, SessionCap: cfg.Sandbox.E2BSessionCap}
+	cube := &cubesandbox.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP, Templates: targets}
+	spc := &space.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP, Templates: targets}
 	dtn := &daytona.Driver{Allow: allow, HTTP: sandboxPublicHTTP, Templates: targets}
 	vcl := &vercel.Driver{Allow: allow, HTTP: sandboxPublicHTTP, ServerName: install.ServerName, Templates: targets, PlatformEgress: cfg.Sandbox.VercelPlatformEgress}
 	drivers := map[string]sandbox.Driver{
-		domain.SandboxDriverOpenSandbox: osb, domain.SandboxDriverE2B: e2bd, domain.SandboxDriverDaytona: dtn,
-		domain.SandboxDriverVercel: vcl,
+		domain.SandboxDriverOpenSandbox: osb, domain.SandboxDriverE2B: e2bd,
+		domain.SandboxDriverCubeSandbox: cube, domain.SandboxDriverSpace: spc,
+		domain.SandboxDriverDaytona: dtn, domain.SandboxDriverVercel: vcl,
 	}
 	targetDrivers := make(map[string]service.SandboxDriver, len(drivers))
 	for name, d := range drivers {
@@ -488,8 +494,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		targetDrivers[name] = d
 	}
 	targets.SetSandboxDrivers(targetDrivers)
-	// 仅 E2B 与 Vercel 有单次运行时长上限，需定期续期。
-	renewer := service.NewSandboxRenewer(db, []string{domain.SandboxDriverE2B, domain.SandboxDriverVercel}, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
+	// E2B 家族（E2B / CubeSandbox / SPACE）与 Vercel 均需定期续期，防沙箱到期自动暂停或停止。
+	renewer := service.NewSandboxRenewer(db, []string{
+		domain.SandboxDriverE2B, domain.SandboxDriverCubeSandbox, domain.SandboxDriverSpace, domain.SandboxDriverVercel,
+	}, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
 	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
 	if images.Operator == "" {
 		images.Operator = "registry.cn-hangzhou.aliyuncs.com/opengent/operator:" + version.Version
@@ -567,10 +575,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	routeGroups := service.NewModelRouteGroupService(db, rec, clk).
 		WithPluginIntegrityFailures(pluginIntegrityFailures)
 	if gwClient != nil {
-		routeGroups.WithHealthClient(gwClient)
+		routeGroups.WithHealthClient(gwClient).WithPIITestClient(gwClient)
 	}
 	routeGroups.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetInstanceSyncer(lc.Queue)
+	modelGateway.SetAutoGroupReconciler(routeGroups)
+	tenants.SetAutoGroupReconciler(routeGroups)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),

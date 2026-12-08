@@ -12,6 +12,7 @@ import { machineKeys, tenantHeaders } from "~/features/machines/api";
 import { EgressModeEditor } from "~/features/machines/components/EgressModeEditor";
 import { PlatformEntryMigrationEditor } from "~/features/machines/components/PlatformEntryMigrationEditor";
 import { SandboxConfigEditor } from "~/features/machines/components/SandboxConfigEditor";
+import { supportsSessionCap } from "~/features/machines/components/SandboxTargetFields";
 import {
   DriverNotOfferedAlert,
   SandboxTargetSettingsEditor,
@@ -107,7 +108,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             </dd>
             <dt className="text-muted-foreground">{t("machines:sandbox.persistence")}</dt>
             <dd>{t(`machines:sandbox.persistences.${sb.capabilities.persistence}`)}</dd>
-            {sb.capabilities.max_run_seconds > 0 || sb.driver === "e2b" ? (
+            {sb.capabilities.max_run_seconds > 0 || supportsSessionCap(sb.driver) ? (
               <>
                 <dt className="text-muted-foreground">{t("machines:sandbox.maxRun")}</dt>
                 <dd className="tabular-nums">
@@ -325,9 +326,12 @@ function SandboxTemplates({ templates }: SandboxTemplatesProps) {
   );
 }
 
-const CUSTOM_IMAGE_DRIVERS = ["vercel", "daytona", "e2b", "opensandbox"] as const;
+const CUSTOM_IMAGE_DRIVERS = ["vercel", "daytona", "e2b", "cubesandbox", "opensandbox"] as const;
 
 function customImageHelpKey(driver: string, supported: boolean) {
+  if (!supported && driver === "space") {
+    return "machines:sandbox.customImageHelp.space" as const;
+  }
   const known = CUSTOM_IMAGE_DRIVERS.find((d) => d === driver);
   return supported && known
     ? (`machines:sandbox.customImageHelp.${known}` as const)

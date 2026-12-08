@@ -1,4 +1,4 @@
-import type { components } from "@opengent/sdk";
+import { OpenGentApiError, type components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
+import { K8sCheckResult } from "~/features/machines/components/K8sCredentialForm";
 import { i18n } from "~/i18n";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
@@ -16,9 +17,26 @@ vi.mock("@tanstack/react-router", () => ({
 
 type Target = components["schemas"]["Target"];
 type SSHInstall = components["schemas"]["SSHInstall"];
+type SandboxDriver = components["schemas"]["SandboxDriver"];
 
 const INSTALL_COMMAND =
   "curl -fsSL https://opengent.example.com/install/node.sh | sudo bash -s -- --mode 'ssh' --token-file /tmp/opengent-token";
+
+const e2bDriver: SandboxDriver = {
+  driver: "e2b",
+  hosting: ["self-hosted", "saas"],
+  capabilities: {
+    persistence: "pause",
+    hibernate: "pause",
+    egress: "tunnel",
+    hosting: "self-hosted",
+    user_isolation: true,
+    custom_image: true,
+    max_run_seconds: 0,
+  },
+  limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+  egress_modes: ["tunnel", "platform"],
+};
 
 function setup({
   existing,
@@ -49,9 +67,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  mocks.navigate.mockReset();
+});
 
-it("creates an SSH target at the standard sandbox level and shows its install command", async () => {
+it("creates an SSH target in 2 steps with collapsed advanced labels and shows its install command", async () => {
   const target: Target = {
     id: "tgt_ssh",
     name: "trusted-ssh",
@@ -87,11 +108,9 @@ it("creates an SSH target at the standard sandbox level and shows its install co
 
   await user.click(await screen.findByRole("button", { name: /SSH 主机/ }));
   expect(screen.getByText(i18n.t("machines:trustedHost.description"))).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "下一步" }));
-
   await user.type(screen.getByLabelText("名称"), "trusted-ssh");
+  await user.click(screen.getByRole("button", { name: "高级选项" }));
   await user.type(screen.getByLabelText("标签"), "env=prod, zone=sh-a");
-  await user.click(screen.getByRole("button", { name: "下一步" }));
   await user.click(screen.getByRole("button", { name: "创建并生成安装命令" }));
 
   await waitFor(() =>
@@ -125,6 +144,283 @@ it("creates an SSH target at the standard sandbox level and shows its install co
   expect(screen.getByLabelText("安装命令")).toHaveValue(INSTALL_COMMAND);
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.ssh") }));
   expect(screen.getByLabelText(i18n.t("machines:sshInstall.privateKey"))).toHaveValue("");
+});
+
+it("immediately binds created target on install screen when token issuance fails so user only retries token", async () => {
+  const target: Target = {
+    id: "tgt_retry",
+    name: "retry-docker",
+    type: "docker",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "pending",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-10-19T08:00:00Z",
+  };
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
+  const create = vi.spyOn(api.targets, "create").mockResolvedValue(target);
+  const createToken = vi
+    .spyOn(api.targets, "createRegistrationToken")
+    .mockRejectedValueOnce(new Error("transient token error"))
+    .mockResolvedValueOnce({
+      token: "ogn_retry",
+      expires_at: "2026-10-19T09:00:00Z",
+      install_command: INSTALL_COMMAND,
+    });
+  const user = userEvent.setup();
+  setup();
+
+  await user.type(screen.getByLabelText("名称"), "retry-docker");
+  await user.click(screen.getByRole("button", { name: "创建并生成安装命令" }));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(createToken).toHaveBeenCalledTimes(1));
+
+  // 创建已成功、令牌失败：立即进入绑定该目标的安装页，不再展示可编辑的配置表单
+  expect(screen.queryByLabelText("名称")).toBeNull();
+  expect(
+    screen.getByText(
+      i18n.t("machines:wizard.createdSummary", {
+        name: "retry-docker",
+        type: i18n.t("machines:types.docker"),
+        visibility: i18n.t("machines:visibility.tenant"),
+      }),
+    ),
+  ).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:wizard.issue") }));
+  expect(await screen.findByLabelText("安装命令")).toHaveValue(INSTALL_COMMAND);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(createToken).toHaveBeenCalledTimes(2);
+});
+
+it("connects a sandbox target in a single screen with test-only, relay quick-switch, error recovery and atomic save", async () => {
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [e2bDriver],
+    relay_available: true,
+    relay_selectable: true,
+  });
+  const checkDriver = vi.spyOn(api.targets, "checkSandboxDriver").mockResolvedValue({
+    ok: true,
+    reachable: true,
+    authorized: true,
+    warnings: ["platform_entry_private"],
+    checked_at: "2026-12-07T12:00:00Z",
+  });
+  const created: Target = {
+    id: "tgt_e2b",
+    name: "e2b",
+    type: "sandbox",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-12-07T12:00:00Z",
+  };
+  const create = vi
+    .spyOn(api.targets, "create")
+    .mockRejectedValueOnce(
+      new OpenGentApiError(400, "INVALID_ARGUMENT", "sandbox connection check failed", {
+        field: "sandbox_credential",
+        check: {
+          ok: false,
+          reachable: true,
+          authorized: false,
+          error: "401 unauthorized",
+          checked_at: "2026-12-07T12:00:00Z",
+        },
+      }),
+    )
+    .mockResolvedValueOnce(created);
+  const onOpenChange = vi.fn();
+  const user = userEvent.setup();
+  setup({ onOpenChange });
+
+  await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
+  await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
+  expect(screen.getByLabelText("名称")).toHaveValue("e2b");
+  await user.type(screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
+  expect(screen.getByLabelText("沙箱流量地址")).toHaveValue("http://10.0.0.5:3002");
+  await user.type(screen.getByLabelText("API Key"), "bad-key");
+
+  // 仅测试：展示平台 API 通过、流量延后验证提示与公网中继快捷切换按钮
+  await user.click(screen.getByRole("button", { name: "仅测试" }));
+  expect(await screen.findByText("平台 API 检查通过")).toBeVisible();
+  expect(screen.getByText("沙箱流量地址将在首次启动实例时验证。")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "切换为公网中继" }));
+  expect(screen.queryByText("平台 API 检查通过")).toBeNull();
+
+  // 测试并保存首次失败：留在表单内展示脱敏错误，不关闭弹窗
+  await user.click(screen.getByRole("button", { name: "测试并保存" }));
+  expect(await screen.findByText("API Key 被拒绝")).toBeVisible();
+  expect(onOpenChange).not.toHaveBeenCalledWith(false);
+
+  // 原地改 Key 重试：原子一步保存成功（携带已切换的 relay 入口）并跳转详情页
+  await user.clear(screen.getByLabelText("API Key"));
+  await user.type(screen.getByLabelText("API Key"), "good-key");
+  await user.click(screen.getByRole("button", { name: "测试并保存" }));
+
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  expect(create).toHaveBeenLastCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
+    body: expect.objectContaining({
+      name: "e2b",
+      type: "sandbox",
+      sandbox: expect.objectContaining({
+        driver: "e2b",
+        hosting: "self-hosted",
+        endpoint: "http://10.0.0.5:3000",
+        sandbox_url: "http://10.0.0.5:3002",
+        platform_entry: "relay",
+      }),
+      sandbox_credential: { api_key: "good-key" },
+    }),
+  });
+  expect(checkDriver).toHaveBeenCalledTimes(1);
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(mocks.navigate).toHaveBeenCalledWith({
+    to: "/t/$tenantSlug/targets/$targetId",
+    params: { tenantSlug: "acme", targetId: "tgt_e2b" },
+  });
+});
+
+it("discards stale sandbox pre-check responses after editing connection parameters", async () => {
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [e2bDriver],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  const pendingCheck = deferred<components["schemas"]["SandboxCheck"]>();
+  vi.spyOn(api.targets, "checkSandboxDriver").mockReturnValue(pendingCheck.promise);
+  const user = userEvent.setup();
+  setup();
+
+  await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
+  await user.click(screen.getByRole("button", { name: "E2B Cloud" }));
+  await user.type(screen.getByLabelText("API Key"), "first-key");
+  await user.click(screen.getByRole("checkbox"));
+  await user.click(screen.getByRole("button", { name: "仅测试" }));
+
+  // 在旧探测返回前切换平台（会清空旧 Key 并递增 probeSeq），迟到响应不得把表单标绿
+  await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
+  expect(screen.getByLabelText("API Key")).toHaveValue("");
+  await act(async () => {
+    pendingCheck.resolve({
+      ok: true,
+      reachable: true,
+      authorized: true,
+      checked_at: "2026-12-07T12:00:00Z",
+    });
+    await pendingCheck.promise;
+  });
+  expect(screen.queryByText("平台 API 检查通过")).toBeNull();
+  expect(screen.queryByText("校验通过")).toBeNull();
+});
+
+it("connects a Kubernetes API target in a single screen with pre-create RBAC and test-and-save", async () => {
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  vi.spyOn(api.targets, "getK8sRbacManifest").mockResolvedValue({
+    manifest: "apiVersion: v1\nkind: Namespace\n# pre-create-rbac",
+  });
+  vi.spyOn(api.targets, "checkK8sCredential").mockResolvedValue({
+    ok: false,
+    reachable: true,
+    version: "v1.31.2",
+    missing: ["create daemonsets.apps in opengent-system"],
+    storage_classes: ["local-path"],
+    runtime_classes: [],
+    warnings: [],
+    checked_at: "2026-12-07T12:00:00Z",
+  });
+  const created: Target = {
+    id: "tgt_k8s_api",
+    name: "prod-k8s",
+    type: "kubernetes",
+    access_mode: "api",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-12-07T12:00:00Z",
+  };
+  const create = vi.spyOn(api.targets, "create").mockResolvedValue(created);
+  vi.spyOn(api.targets, "getK8sCredential").mockResolvedValue({
+    kind: "token",
+    api_server: "https://203.0.113.10:6443",
+    token_last4: "9xYz",
+    insecure_skip_tls_verify: false,
+    updated_at: "2026-12-07T12:00:00Z",
+    check: {
+      ok: true,
+      reachable: true,
+      version: "v1.31.2",
+      missing: [],
+      storage_classes: ["local-path"],
+      runtime_classes: [],
+      warnings: [],
+      checked_at: "2026-12-07T12:00:00Z",
+    },
+  });
+  const user = userEvent.setup();
+  setup();
+
+  await user.click(screen.getByRole("button", { name: /Kubernetes/ }));
+  await user.click(screen.getByRole("button", { name: "API 直连（填写凭据）" }));
+  expect(await screen.findByLabelText("最小权限 RBAC 清单")).toHaveValue(
+    "apiVersion: v1\nkind: Namespace\n# pre-create-rbac",
+  );
+
+  await user.type(screen.getByLabelText("名称"), "prod-k8s");
+  await user.type(screen.getByLabelText("API Server 地址"), "https://203.0.113.10:6443");
+  await user.type(screen.getByLabelText("CA 证书（PEM）"), "-----BEGIN CERTIFICATE-----");
+  await user.type(screen.getByLabelText("ServiceAccount Token"), "sa-token-9xYz");
+
+  await user.click(screen.getByRole("button", { name: "仅测试" }));
+  expect(await screen.findByText("缺少 1 项权限")).toBeVisible();
+  expect(create).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "测试并保存" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      body: expect.objectContaining({
+        name: "prod-k8s",
+        type: "kubernetes",
+        access_mode: "api",
+        k8s_credential: expect.objectContaining({
+          kind: "token",
+          api_server: "https://203.0.113.10:6443",
+          token: "sa-token-9xYz",
+        }),
+      }),
+    }),
+  );
+  expect(mocks.navigate).toHaveBeenCalledWith({
+    to: "/t/$tenantSlug/targets/$targetId",
+    params: { tenantSlug: "acme", targetId: "tgt_k8s_api" },
+  });
 });
 
 it("keeps an existing SSH target wizard open until its SSH installation finishes", async () => {
@@ -212,7 +508,7 @@ it("keeps an existing SSH target wizard open until its SSH installation finishes
   expect(createRegistrationToken).not.toHaveBeenCalled();
 });
 
-it("connects a resource pool machine in the platform-pool tenant without SSH or visibility", async () => {
+it("connects a resource pool machine in 2 steps without SSH or visibility", async () => {
   const target: Target = {
     id: "tgt_pool",
     name: "pool-gvisor-1",
@@ -220,7 +516,7 @@ it("connects a resource pool machine in the platform-pool tenant without SSH or 
     access_mode: "agent",
     visibility: "tenant",
     project_ids: [],
-    min_sandbox_level: "standard",
+    min_sandbox_level: "gvisor",
     labels: {},
     status: "pending",
     nodes_total: 0,
@@ -250,12 +546,10 @@ it("connects a resource pool machine in the platform-pool tenant without SSH or 
   expect(screen.getByRole("button", { name: /Kubernetes/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: /SSH 主机/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /沙箱平台/ })).toBeNull();
-  expect(screen.queryByText(i18n.t("machines:wizard.steps.visibility.title"))).toBeNull();
   await user.click(screen.getByRole("button", { name: /Kubernetes/ }));
   expect(screen.queryByText(i18n.t("machines:k8sApi.accessMode"))).toBeNull();
   await user.click(screen.getByRole("button", { name: /Docker 主机/ }));
 
-  await user.click(screen.getByRole("button", { name: "下一步" }));
   await user.type(screen.getByLabelText("名称"), "pool-gvisor-1");
   await user.click(screen.getByRole("button", { name: "创建并生成安装命令" }));
 
@@ -281,4 +575,213 @@ it("connects a resource pool machine in the platform-pool tenant without SSH or 
   expect(drivers).not.toHaveBeenCalled();
   expect(projects).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: i18n.t("machines:wizard.finish") })).toBeNull();
+});
+
+it("preserves CubeSandbox custom traffic URL across target type switches and submits the exact URL", async () => {
+  const cubeDriver: SandboxDriver = {
+    driver: "cubesandbox",
+    hosting: ["self-hosted"],
+    capabilities: { ...e2bDriver.capabilities },
+    limits: e2bDriver.limits,
+    egress_modes: ["tunnel"],
+  };
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [cubeDriver],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  const create = vi.spyOn(api.targets, "create").mockResolvedValue({
+    id: "tgt_cube",
+    name: "cubesandbox",
+    type: "sandbox",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-12-08T00:00:00Z",
+  });
+  const user = userEvent.setup();
+  setup();
+
+  await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
+  // 单可用选项自动选中 CubeSandbox
+  await user.type(screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:80");
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.sandboxUrlEdit") }));
+  const trafficInput = screen.getByLabelText("沙箱流量地址");
+  await user.clear(trafficInput);
+  await user.type(trafficInput, "http://10.0.0.5:8080");
+
+  // 切到 Docker 再切回沙箱平台：必须保留手工流量地址且不再显示“沙箱流量使用此地址”
+  await user.click(screen.getByRole("button", { name: /Docker 主机/ }));
+  await user.click(screen.getByRole("button", { name: /沙箱平台/ }));
+  expect(screen.queryByText(i18n.t("machines:sandbox.sandboxUrlSameAsApi"))).toBeNull();
+  expect(screen.getByLabelText("沙箱流量地址")).toHaveValue("http://10.0.0.5:8080");
+
+  await user.type(screen.getByLabelText("API Key"), "cube-key-1234");
+  await user.click(screen.getByRole("button", { name: "测试并保存" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          sandbox: expect.objectContaining({
+            driver: "cubesandbox",
+            endpoint: "http://10.0.0.5:80",
+            sandbox_url: "http://10.0.0.5:8080",
+          }),
+        }),
+      }),
+    ),
+  );
+});
+
+it("blocks closing and disables relay switch & visibility while sandbox save is in flight", async () => {
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [e2bDriver],
+    relay_available: true,
+    relay_selectable: true,
+  });
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.targets, "checkSandboxDriver").mockResolvedValue({
+    ok: true,
+    reachable: true,
+    authorized: true,
+    warnings: ["platform_entry_private"],
+    checked_at: "2026-12-08T00:00:00Z",
+  });
+  const pendingSave = deferred<Target>();
+  vi.spyOn(api.targets, "create").mockReturnValue(pendingSave.promise);
+  const onOpenChange = vi.fn();
+  const user = userEvent.setup();
+  setup({ onOpenChange });
+
+  await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
+  await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
+  await user.type(screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
+  await user.type(screen.getByLabelText("API Key"), "good-key");
+  await user.click(screen.getByRole("button", { name: "高级选项" }));
+  await user.click(screen.getByRole("button", { name: "仅测试" }));
+  expect(await screen.findByRole("button", { name: "切换为公网中继" })).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "测试并保存" }));
+  // 保存进行中：关闭按钮隐藏、快捷中继切换消失、可见范围不可编辑
+  expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "切换为公网中继" })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: i18n.t("machines:visibility.projects") }),
+  ).toBeDisabled();
+
+  await act(async () => {
+    pendingSave.resolve({
+      id: "tgt_saved",
+      name: "e2b",
+      type: "sandbox",
+      access_mode: "agent",
+      visibility: "tenant",
+      project_ids: [],
+      min_sandbox_level: "standard",
+      labels: {},
+      status: "ready",
+      nodes_total: 0,
+      nodes_ready: 0,
+      pool: false,
+      created_at: "2026-12-08T00:00:00Z",
+    });
+    await pendingSave.promise;
+  });
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+});
+
+it("offers retry when K8s RBAC fails to load and tolerates omitted missing arrays in K8sCheckResult", async () => {
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  const getRbac = vi
+    .spyOn(api.targets, "getK8sRbacManifest")
+    .mockRejectedValueOnce(new Error("rbac fetch failed"))
+    .mockResolvedValueOnce({ manifest: "kind: ClusterRole\n# retried" });
+  const user = userEvent.setup();
+  setup();
+
+  await user.click(screen.getByRole("button", { name: /Kubernetes/ }));
+  await user.click(screen.getByRole("button", { name: "API 直连（填写凭据）" }));
+  const retry = await screen.findByRole("button", { name: i18n.t("common:actions.retry") });
+  await user.click(retry);
+  expect(await screen.findByLabelText("最小权限 RBAC 清单")).toHaveValue(
+    "kind: ClusterRole\n# retried",
+  );
+  expect(getRbac).toHaveBeenCalledTimes(2);
+
+  // 即使旧后端响应省略 missing / storage_classes / runtime_classes，K8sCheckResult 也不得崩溃
+  render(
+    <K8sCheckResult
+      check={
+        {
+          ok: false,
+          reachable: false,
+          error: "cannot reach the API server",
+          checked_at: "2026-12-08T00:00:00Z",
+        } as unknown as components["schemas"]["K8sCredentialCheck"]
+      }
+    />,
+  );
+  expect(screen.getByText("cannot reach the API server")).toBeVisible();
+});
+
+it("disables sandbox test and save buttons when driver catalog fails to load", async () => {
+  vi.spyOn(api.targets, "listSandboxDrivers").mockRejectedValue(new Error("catalog unavailable"));
+  const user = userEvent.setup();
+  setup();
+
+  await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
+  expect(await screen.findByRole("button", { name: i18n.t("common:actions.retry") })).toBeVisible();
+  expect(screen.getByRole("button", { name: "仅测试" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "测试并保存" })).toBeDisabled();
+});
+
+it("does not navigate when the wizard unmounts while a sandbox save is still in flight", async () => {
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [e2bDriver],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  const pendingSave = deferred<Target>();
+  vi.spyOn(api.targets, "create").mockReturnValue(pendingSave.promise);
+  const onOpenChange = vi.fn();
+  const user = userEvent.setup();
+  const rendered = setup({ onOpenChange });
+
+  await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
+  await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
+  await user.type(screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
+  await user.type(screen.getByLabelText("API Key"), "good-key");
+  await user.click(screen.getByRole("button", { name: "测试并保存" }));
+
+  // 保存尚未返回时用户导航离开并卸载向导，旧请求返回后不得强制跳转回目标详情页
+  rendered.unmount();
+  await act(async () => {
+    pendingSave.resolve({
+      id: "tgt_unmounted",
+      name: "e2b",
+      type: "sandbox",
+      access_mode: "agent",
+      visibility: "tenant",
+      project_ids: [],
+      min_sandbox_level: "standard",
+      labels: {},
+      status: "ready",
+      nodes_total: 0,
+      nodes_ready: 0,
+      pool: false,
+      created_at: "2026-12-08T00:00:00Z",
+    });
+    await pendingSave.promise;
+  });
+  expect(mocks.navigate).not.toHaveBeenCalled();
 });

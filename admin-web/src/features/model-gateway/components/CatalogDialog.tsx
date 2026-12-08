@@ -1,5 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { SparklesIcon } from "lucide-react";
 import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -80,6 +81,8 @@ const PRICE_LABEL = {
 export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: CatalogDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupNote, setLookupNote] = useState<string | null>(null);
   const external = provider.provider_kind === "external_connector";
   const schema = z
     .object({
@@ -132,7 +135,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
     defaultValues: {
       backend_model: initial?.backend_model ?? prefill?.id ?? "",
       backend_route_ref: initial?.backend_route_ref ?? "",
-      model_slug: initial?.model_slug ?? "",
+      model_slug: initial?.model_slug ?? prefill?.id ?? "",
       display_name: initial?.display_name ?? prefill?.display_name?.slice(0, 128) ?? "",
       protocols: initial?.protocols ?? defaultProtocols(provider),
       context_tokens: initial?.context_tokens
@@ -149,7 +152,48 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
     },
   });
   const priceEnabled = useWatch({ control: form.control, name: "price_enabled" });
+  const backendModelValue = useWatch({ control: form.control, name: "backend_model" });
   const { errors } = form.formState;
+
+  const handleLookupModelsDev = async () => {
+    const model = backendModelValue.trim();
+    if (!model) return;
+    setLookupBusy(true);
+    setLookupNote(null);
+    try {
+      const res = await api.modelGateway.lookupCatalogMetadata({
+        query: {
+          backend_model: model,
+          provider_hint:
+            provider.upstream_provider !== "openai_compatible"
+              ? provider.upstream_provider
+              : undefined,
+        },
+      });
+      if (!res.found) {
+        setLookupNote(t("modelGateway:models.lookupNotFound"));
+        return;
+      }
+      if (res.display_name && !form.getValues("display_name")) {
+        form.setValue("display_name", res.display_name.slice(0, 128));
+      }
+      if (res.context_tokens) {
+        form.setValue("context_tokens", String(res.context_tokens));
+      }
+      if (res.price) {
+        form.setValue("price_enabled", true);
+        form.setValue("input", res.price.input_per_mtok);
+        form.setValue("output", res.price.output_per_mtok);
+        form.setValue("cache_read", res.price.cache_read_per_mtok ?? "");
+        form.setValue("cache_write", res.price.cache_write_per_mtok ?? "");
+      }
+      setLookupNote(t("modelGateway:models.lookupApplied"));
+    } catch (err) {
+      setLookupNote(gatewayErrorMessage(err, "modelSave"));
+    } finally {
+      setLookupBusy(false);
+    }
+  };
   const save = useApiMutation({
     mutationFn: (v: Values) => {
       const price: ModelPrice | undefined = v.price_enabled
@@ -237,6 +281,9 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                     provider={provider}
                     onPick={(m) => {
                       form.setValue("backend_model", m.id, { shouldValidate: true });
+                      if (!form.getValues("model_slug")) {
+                        form.setValue("model_slug", m.id, { shouldValidate: true });
+                      }
                       if (m.display_name && !form.getValues("display_name")) {
                         form.setValue("display_name", m.display_name.slice(0, 128));
                       }
@@ -333,12 +380,29 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                 <FieldError errors={[errors.context_tokens]} />
               </Field>
               <FieldSet>
-                <div className="flex items-center gap-1.5">
-                  <FieldLegend variant="label" className="mb-0">
-                    {t("modelGateway:models.priceLegend")}
-                  </FieldLegend>
-                  <HelpTip content={t("modelGateway:models.priceHelp")} />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <FieldLegend variant="label" className="mb-0">
+                      {t("modelGateway:models.priceLegend")}
+                    </FieldLegend>
+                    <HelpTip content={t("modelGateway:models.priceHelp")} />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={lookupBusy || !backendModelValue.trim()}
+                    onClick={() => void handleLookupModelsDev()}
+                  >
+                    {lookupBusy ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <SparklesIcon data-icon="inline-start" />
+                    )}
+                    {t("modelGateway:models.lookupRefBtn")}
+                  </Button>
                 </div>
+                {lookupNote ? <p className="text-xs text-muted-foreground">{lookupNote}</p> : null}
                 <Field orientation="horizontal">
                   <Controller
                     control={form.control}

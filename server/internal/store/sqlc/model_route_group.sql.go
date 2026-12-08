@@ -11,15 +11,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createModelRouteGroup = `-- name: CreateModelRouteGroup :one
+const createAutoModelRouteGroup = `-- name: CreateAutoModelRouteGroup :one
 INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, affinity_mode, sink_mode,
                                 first_token_timeout_sec, patience_sec, manual_member_ref, allowed_project_ids,
-                                created_by, content_routing)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version
+                                created_by, content_routing, managed_mode, auto_model_key)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'auto', $15)
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version, managed_mode, auto_model_key, pii_masking_override
 `
 
-type CreateModelRouteGroupParams struct {
+type CreateAutoModelRouteGroupParams struct {
 	ID                   string
 	TenantID             string
 	Name                 string
@@ -34,10 +34,11 @@ type CreateModelRouteGroupParams struct {
 	AllowedProjectIds    []string
 	CreatedBy            pgtype.Text
 	ContentRouting       []byte
+	AutoModelKey         string
 }
 
-func (q *Queries) CreateModelRouteGroup(ctx context.Context, arg CreateModelRouteGroupParams) (ModelRouteGroup, error) {
-	row := q.db.QueryRow(ctx, createModelRouteGroup,
+func (q *Queries) CreateAutoModelRouteGroup(ctx context.Context, arg CreateAutoModelRouteGroupParams) (ModelRouteGroup, error) {
+	row := q.db.QueryRow(ctx, createAutoModelRouteGroup,
 		arg.ID,
 		arg.TenantID,
 		arg.Name,
@@ -52,6 +53,7 @@ func (q *Queries) CreateModelRouteGroup(ctx context.Context, arg CreateModelRout
 		arg.AllowedProjectIds,
 		arg.CreatedBy,
 		arg.ContentRouting,
+		arg.AutoModelKey,
 	)
 	var i ModelRouteGroup
 	err := row.Scan(
@@ -76,6 +78,83 @@ func (q *Queries) CreateModelRouteGroup(ctx context.Context, arg CreateModelRout
 		&i.PatienceSec,
 		&i.ManualMemberRef,
 		&i.PublishedDraftVersion,
+		&i.ManagedMode,
+		&i.AutoModelKey,
+		&i.PiiMaskingOverride,
+	)
+	return i, err
+}
+
+const createModelRouteGroup = `-- name: CreateModelRouteGroup :one
+INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, affinity_mode, sink_mode,
+                                first_token_timeout_sec, patience_sec, manual_member_ref, allowed_project_ids,
+                                created_by, content_routing, pii_masking_override)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version, managed_mode, auto_model_key, pii_masking_override
+`
+
+type CreateModelRouteGroupParams struct {
+	ID                   string
+	TenantID             string
+	Name                 string
+	ModelSlug            string
+	Description          string
+	Strategy             string
+	AffinityMode         string
+	SinkMode             string
+	FirstTokenTimeoutSec int32
+	PatienceSec          int32
+	ManualMemberRef      string
+	AllowedProjectIds    []string
+	CreatedBy            pgtype.Text
+	ContentRouting       []byte
+	PiiMaskingOverride   string
+}
+
+func (q *Queries) CreateModelRouteGroup(ctx context.Context, arg CreateModelRouteGroupParams) (ModelRouteGroup, error) {
+	row := q.db.QueryRow(ctx, createModelRouteGroup,
+		arg.ID,
+		arg.TenantID,
+		arg.Name,
+		arg.ModelSlug,
+		arg.Description,
+		arg.Strategy,
+		arg.AffinityMode,
+		arg.SinkMode,
+		arg.FirstTokenTimeoutSec,
+		arg.PatienceSec,
+		arg.ManualMemberRef,
+		arg.AllowedProjectIds,
+		arg.CreatedBy,
+		arg.ContentRouting,
+		arg.PiiMaskingOverride,
+	)
+	var i ModelRouteGroup
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.ModelSlug,
+		&i.Description,
+		&i.Strategy,
+		&i.Status,
+		&i.DraftVersion,
+		&i.PublishedRevisionID,
+		&i.PublishedAt,
+		&i.AllowedProjectIds,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ContentRouting,
+		&i.AffinityMode,
+		&i.SinkMode,
+		&i.FirstTokenTimeoutSec,
+		&i.PatienceSec,
+		&i.ManualMemberRef,
+		&i.PublishedDraftVersion,
+		&i.ManagedMode,
+		&i.AutoModelKey,
+		&i.PiiMaskingOverride,
 	)
 	return i, err
 }
@@ -325,7 +404,7 @@ func (q *Queries) GetModelGatewayManagementCredential(ctx context.Context, arg G
 }
 
 const getModelRouteGroup = `-- name: GetModelRouteGroup :one
-SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version FROM model_route_groups WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version, managed_mode, auto_model_key, pii_masking_override FROM model_route_groups WHERE tenant_id = $1 AND id = $2
 `
 
 type GetModelRouteGroupParams struct {
@@ -358,12 +437,15 @@ func (q *Queries) GetModelRouteGroup(ctx context.Context, arg GetModelRouteGroup
 		&i.PatienceSec,
 		&i.ManualMemberRef,
 		&i.PublishedDraftVersion,
+		&i.ManagedMode,
+		&i.AutoModelKey,
+		&i.PiiMaskingOverride,
 	)
 	return i, err
 }
 
 const getModelRouteGroupForUpdate = `-- name: GetModelRouteGroupForUpdate :one
-SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version, managed_mode, auto_model_key, pii_masking_override FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetModelRouteGroupForUpdateParams struct {
@@ -396,6 +478,9 @@ func (q *Queries) GetModelRouteGroupForUpdate(ctx context.Context, arg GetModelR
 		&i.PatienceSec,
 		&i.ManualMemberRef,
 		&i.PublishedDraftVersion,
+		&i.ManagedMode,
+		&i.AutoModelKey,
+		&i.PiiMaskingOverride,
 	)
 	return i, err
 }
@@ -446,7 +531,7 @@ func (q *Queries) GetModelRouteRevision(ctx context.Context, arg GetModelRouteRe
 }
 
 const getPublishedModelRoute = `-- name: GetPublishedModelRoute :one
-SELECT g.id AS route_group_id, g.allowed_project_ids, r.id AS revision_id, r.strategy_snapshot, r.members_snapshot
+SELECT g.id AS route_group_id, g.allowed_project_ids, g.pii_masking_override, r.id AS revision_id, r.strategy_snapshot, r.members_snapshot
 FROM model_route_groups g
 JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
 WHERE g.tenant_id = $1 AND g.model_slug = $2 AND g.status = 'published'
@@ -458,11 +543,12 @@ type GetPublishedModelRouteParams struct {
 }
 
 type GetPublishedModelRouteRow struct {
-	RouteGroupID      string
-	AllowedProjectIds []string
-	RevisionID        string
-	StrategySnapshot  []byte
-	MembersSnapshot   []byte
+	RouteGroupID       string
+	AllowedProjectIds  []string
+	PiiMaskingOverride string
+	RevisionID         string
+	StrategySnapshot   []byte
+	MembersSnapshot    []byte
 }
 
 func (q *Queries) GetPublishedModelRoute(ctx context.Context, arg GetPublishedModelRouteParams) (GetPublishedModelRouteRow, error) {
@@ -471,11 +557,148 @@ func (q *Queries) GetPublishedModelRoute(ctx context.Context, arg GetPublishedMo
 	err := row.Scan(
 		&i.RouteGroupID,
 		&i.AllowedProjectIds,
+		&i.PiiMaskingOverride,
 		&i.RevisionID,
 		&i.StrategySnapshot,
 		&i.MembersSnapshot,
 	)
 	return i, err
+}
+
+const listAllModelRouteGroups = `-- name: ListAllModelRouteGroups :many
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version, managed_mode, auto_model_key, pii_masking_override FROM model_route_groups
+WHERE tenant_id = $1
+ORDER BY created_at, id
+`
+
+func (q *Queries) ListAllModelRouteGroups(ctx context.Context, tenantID string) ([]ModelRouteGroup, error) {
+	rows, err := q.db.Query(ctx, listAllModelRouteGroups, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelRouteGroup{}
+	for rows.Next() {
+		var i ModelRouteGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.ModelSlug,
+			&i.Description,
+			&i.Strategy,
+			&i.Status,
+			&i.DraftVersion,
+			&i.PublishedRevisionID,
+			&i.PublishedAt,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ContentRouting,
+			&i.AffinityMode,
+			&i.SinkMode,
+			&i.FirstTokenTimeoutSec,
+			&i.PatienceSec,
+			&i.ManualMemberRef,
+			&i.PublishedDraftVersion,
+			&i.ManagedMode,
+			&i.AutoModelKey,
+			&i.PiiMaskingOverride,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEnabledCatalogEntriesForAutoGroups = `-- name: ListEnabledCatalogEntriesForAutoGroups :many
+SELECT e.id, e.provider_id, e.backend_model, e.backend_route_ref, e.model_slug, e.display_name, e.protocols,
+       p.name AS provider_name, p.provider_kind, p.plugin_key, p.upstream_provider, p.upstream_base_url,
+       p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header,
+       p.inference_base_url, p.allowed_project_ids
+FROM model_catalog_entries e
+JOIN model_gateway_providers p ON p.tenant_id = e.tenant_id AND p.id = e.provider_id
+WHERE e.tenant_id = $1
+  AND e.enabled
+  AND p.status = 'active'
+  AND (
+    p.provider_kind = 'external_connector'
+    OR EXISTS (
+      SELECT 1 FROM model_gateway_accounts a
+      WHERE a.tenant_id = p.tenant_id AND a.provider_id = p.id
+        AND a.status = 'active' AND a.secret_id IS NOT NULL
+    )
+  )
+ORDER BY p.created_at, p.id, e.backend_model
+`
+
+type ListEnabledCatalogEntriesForAutoGroupsRow struct {
+	ID                string
+	ProviderID        string
+	BackendModel      string
+	BackendRouteRef   string
+	ModelSlug         string
+	DisplayName       string
+	Protocols         []string
+	ProviderName      string
+	ProviderKind      string
+	PluginKey         string
+	UpstreamProvider  string
+	UpstreamBaseUrl   string
+	BaseApi           string
+	ChatBaseUrl       string
+	ResponsesBaseUrl  string
+	AnthropicBaseUrl  string
+	ModelsUrl         string
+	AuthHeader        string
+	InferenceBaseUrl  string
+	AllowedProjectIds []string
+}
+
+func (q *Queries) ListEnabledCatalogEntriesForAutoGroups(ctx context.Context, tenantID string) ([]ListEnabledCatalogEntriesForAutoGroupsRow, error) {
+	rows, err := q.db.Query(ctx, listEnabledCatalogEntriesForAutoGroups, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEnabledCatalogEntriesForAutoGroupsRow{}
+	for rows.Next() {
+		var i ListEnabledCatalogEntriesForAutoGroupsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProviderID,
+			&i.BackendModel,
+			&i.BackendRouteRef,
+			&i.ModelSlug,
+			&i.DisplayName,
+			&i.Protocols,
+			&i.ProviderName,
+			&i.ProviderKind,
+			&i.PluginKey,
+			&i.UpstreamProvider,
+			&i.UpstreamBaseUrl,
+			&i.BaseApi,
+			&i.ChatBaseUrl,
+			&i.ResponsesBaseUrl,
+			&i.AnthropicBaseUrl,
+			&i.ModelsUrl,
+			&i.AuthHeader,
+			&i.InferenceBaseUrl,
+			&i.AllowedProjectIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listModelRouteAccounts = `-- name: ListModelRouteAccounts :many
@@ -623,7 +846,7 @@ func (q *Queries) ListModelRouteCatalogEntries(ctx context.Context, arg ListMode
 }
 
 const listModelRouteGroups = `-- name: ListModelRouteGroups :many
-SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version FROM model_route_groups
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version, managed_mode, auto_model_key, pii_masking_override FROM model_route_groups
 WHERE tenant_id = $1
   AND ($2::timestamptz IS NULL
        OR (created_at, id) > ($2::timestamptz, $3::text))
@@ -673,6 +896,9 @@ func (q *Queries) ListModelRouteGroups(ctx context.Context, arg ListModelRouteGr
 			&i.PatienceSec,
 			&i.ManualMemberRef,
 			&i.PublishedDraftVersion,
+			&i.ManagedMode,
+			&i.AutoModelKey,
+			&i.PiiMaskingOverride,
 		); err != nil {
 			return nil, err
 		}
@@ -731,7 +957,7 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 const listModelRouteProviders = `-- name: ListModelRouteProviders :many
 SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
-       p.inference_base_url, p.status, p.updated_at,
+       p.inference_base_url, p.status, p.updated_at, p.price_rate, p.count_free,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
        (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
        coalesce((SELECT g.allow_dedicated_management FROM model_gateway_plugins g WHERE g.plugin_key = p.plugin_key), false)::boolean AS dedicated_allowed
@@ -762,6 +988,8 @@ type ListModelRouteProvidersRow struct {
 	InferenceBaseUrl      string
 	Status                string
 	UpdatedAt             pgtype.Timestamptz
+	PriceRate             pgtype.Numeric
+	CountFree             bool
 	AllowedProjectIds     []string
 	EffortRounding        string
 	SingleUpstreamAccount bool
@@ -798,6 +1026,8 @@ func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRout
 			&i.InferenceBaseUrl,
 			&i.Status,
 			&i.UpdatedAt,
+			&i.PriceRate,
+			&i.CountFree,
 			&i.AllowedProjectIds,
 			&i.EffortRounding,
 			&i.SingleUpstreamAccount,
@@ -866,6 +1096,43 @@ func (q *Queries) ListModelRouteRevisions(ctx context.Context, arg ListModelRout
 	return items, nil
 }
 
+const listPublishedModelRouteRevisions = `-- name: ListPublishedModelRouteRevisions :many
+SELECT r.id, r.tenant_id, r.route_group_id, r.revision_no, r.strategy_snapshot, r.members_snapshot, r.published_by, r.published_at, r.created_at, r.updated_at FROM model_route_revisions r
+JOIN model_route_groups g ON g.tenant_id = r.tenant_id AND g.published_revision_id = r.id
+WHERE g.tenant_id = $1 AND g.status = 'published'
+`
+
+func (q *Queries) ListPublishedModelRouteRevisions(ctx context.Context, tenantID string) ([]ModelRouteRevision, error) {
+	rows, err := q.db.Query(ctx, listPublishedModelRouteRevisions, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelRouteRevision{}
+	for rows.Next() {
+		var i ModelRouteRevision
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RouteGroupID,
+			&i.RevisionNo,
+			&i.StrategySnapshot,
+			&i.MembersSnapshot,
+			&i.PublishedBy,
+			&i.PublishedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockModelRouteGroup = `-- name: LockModelRouteGroup :exec
 SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_group:' || $1::text || ':' || $2::text, 0))
 `
@@ -878,6 +1145,15 @@ type LockModelRouteGroupParams struct {
 // 串行化同一路由组的发布、修改、删除与冷却重置（与 store.WithAdvisoryLock 共享同一锁键）。
 func (q *Queries) LockModelRouteGroup(ctx context.Context, arg LockModelRouteGroupParams) error {
 	_, err := q.db.Exec(ctx, lockModelRouteGroup, arg.TenantID, arg.ID)
+	return err
+}
+
+const lockTenantModelRouteAutoGroups = `-- name: LockTenantModelRouteAutoGroups :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_auto:' || $1::text, 0))
+`
+
+func (q *Queries) LockTenantModelRouteAutoGroups(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, lockTenantModelRouteAutoGroups, tenantID)
 	return err
 }
 
@@ -906,7 +1182,7 @@ SET published_revision_id = $1,
     published_draft_version = draft_version + 1,
     updated_at = now()
 WHERE tenant_id = $3 AND id = $4 AND draft_version = $5
-RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version, managed_mode, auto_model_key, pii_masking_override
 `
 
 type PublishModelRouteGroupParams struct {
@@ -949,6 +1225,9 @@ func (q *Queries) PublishModelRouteGroup(ctx context.Context, arg PublishModelRo
 		&i.PatienceSec,
 		&i.ManualMemberRef,
 		&i.PublishedDraftVersion,
+		&i.ManagedMode,
+		&i.AutoModelKey,
+		&i.PiiMaskingOverride,
 	)
 	return i, err
 }
@@ -976,18 +1255,21 @@ SET name = coalesce($1, name),
     status = coalesce($10, status),
     allowed_project_ids = coalesce($11::text[], allowed_project_ids),
     content_routing = coalesce($12::jsonb, content_routing),
+    pii_masking_override = coalesce($13, pii_masking_override),
+    managed_mode = coalesce($14, managed_mode),
+    auto_model_key = coalesce($15, auto_model_key),
     draft_version = draft_version + 1,
     published_draft_version = CASE
-        WHEN $13::boolean
+        WHEN $16::boolean
              AND published_revision_id IS NOT NULL
              AND published_draft_version = draft_version
         THEN draft_version + 1
         ELSE published_draft_version
     END,
     updated_at = now()
-WHERE tenant_id = $14 AND id = $15
-  AND ($16::bigint IS NULL OR draft_version = $16::bigint)
-RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version
+WHERE tenant_id = $17 AND id = $18
+  AND ($19::bigint IS NULL OR draft_version = $19::bigint)
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version, managed_mode, auto_model_key, pii_masking_override
 `
 
 type UpdateModelRouteGroupDraftParams struct {
@@ -1003,6 +1285,9 @@ type UpdateModelRouteGroupDraftParams struct {
 	Status               pgtype.Text
 	AllowedProjectIds    []string
 	ContentRouting       []byte
+	PiiMaskingOverride   pgtype.Text
+	ManagedMode          pgtype.Text
+	AutoModelKey         pgtype.Text
 	KeepPublishedClean   bool
 	TenantID             string
 	ID                   string
@@ -1023,6 +1308,9 @@ func (q *Queries) UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateMode
 		arg.Status,
 		arg.AllowedProjectIds,
 		arg.ContentRouting,
+		arg.PiiMaskingOverride,
+		arg.ManagedMode,
+		arg.AutoModelKey,
 		arg.KeepPublishedClean,
 		arg.TenantID,
 		arg.ID,
@@ -1051,6 +1339,9 @@ func (q *Queries) UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateMode
 		&i.PatienceSec,
 		&i.ManualMemberRef,
 		&i.PublishedDraftVersion,
+		&i.ManagedMode,
+		&i.AutoModelKey,
+		&i.PiiMaskingOverride,
 	)
 	return i, err
 }

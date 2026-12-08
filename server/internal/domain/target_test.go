@@ -89,6 +89,20 @@ func TestSandboxTargetValidation(t *testing.T) {
 		{"self-hosted opensandbox", nil, ok, nil},
 		{"saas e2b", nil, saas, nil},
 		{"self-hosted e2b", func(s *SandboxTarget) { s.Hosting = "self-hosted" }, saas, nil},
+		{"self-hosted cubesandbox", func(s *SandboxTarget) {
+			s.Driver, s.Hosting, s.Endpoint, s.SandboxURL = "cubesandbox", "self-hosted", "http://10.0.0.5:80", "http://10.0.0.5:80"
+		}, saas, nil},
+		{"cubesandbox as saas", func(s *SandboxTarget) { s.Driver = "cubesandbox" }, saas, ErrInvalidSandboxHosting},
+		{"cubesandbox over public http", func(s *SandboxTarget) {
+			s.Driver, s.Hosting, s.Endpoint = "cubesandbox", "self-hosted", "http://cube.example.com"
+		}, saas, ErrSandboxPlainHTTP},
+		{"self-hosted space", func(s *SandboxTarget) {
+			s.Driver, s.Hosting, s.Endpoint, s.SandboxURL = "space", "self-hosted", "http://10.0.0.5:8080", "http://10.0.0.5:8090"
+		}, saas, nil},
+		{"space as saas", func(s *SandboxTarget) { s.Driver = "space" }, saas, ErrInvalidSandboxHosting},
+		{"space over public http", func(s *SandboxTarget) {
+			s.Driver, s.Hosting, s.Endpoint, s.SandboxURL = "space", "self-hosted", "http://10.0.0.5:8080", "http://space.example.com:8090"
+		}, saas, ErrSandboxPlainHTTP},
 		{"unknown driver", func(s *SandboxTarget) { s.Driver = "modal" }, ok, ErrInvalidSandboxDriver},
 		{"vercel saas", func(s *SandboxTarget) {
 			s.Driver, s.Endpoint, s.Options = "vercel", "https://api.vercel.com", map[string]string{"team_id": "team_abc", "project_id": "prj_def"}
@@ -125,11 +139,20 @@ func TestSandboxTargetValidation(t *testing.T) {
 		{"saas without region", func(s *SandboxTarget) { s.Region = " " }, saas, ErrSandboxSaaSLabels},
 		{"saas without processor", func(s *SandboxTarget) { s.DataProcessor = "" }, saas, ErrSandboxSaaSLabels},
 		{"endpoint with credentials", func(s *SandboxTarget) { s.Endpoint = "https://user:pw@api.e2b.dev" }, saas, ErrInvalidSandboxEndpoint},
+		{"endpoint with query", func(s *SandboxTarget) { s.Endpoint = "https://api.e2b.dev/v1?api_key=sk-1" }, saas, ErrInvalidSandboxEndpoint},
+		{"endpoint with fragment", func(s *SandboxTarget) { s.Endpoint = "https://api.e2b.dev/v1#frag" }, saas, ErrInvalidSandboxEndpoint},
+		{"endpoint with valid path", func(s *SandboxTarget) { s.Endpoint = "https://proxy.example.com/e2b/v1" }, saas, nil},
 		{"endpoint without scheme", func(s *SandboxTarget) { s.Endpoint = "10.0.0.5:8090" }, ok, ErrInvalidSandboxEndpoint},
 		{"zero concurrency", func(s *SandboxTarget) { s.MaxConcurrency = 0 }, ok, ErrInvalidConcurrency},
 		{"e2b embed over private http", func(s *SandboxTarget) {
 			s.Hosting, s.Endpoint, s.SandboxURL = "self-hosted", "http://192.168.31.234:3000", "http://192.168.31.234:3002"
 		}, saas, nil},
+		{"e2b sandbox url with query", func(s *SandboxTarget) {
+			s.Hosting, s.Endpoint, s.SandboxURL = "self-hosted", "http://192.168.31.234:3000", "http://192.168.31.234:3002?token=x"
+		}, saas, ErrInvalidSandboxURL},
+		{"e2b sandbox url with fragment", func(s *SandboxTarget) {
+			s.Hosting, s.Endpoint, s.SandboxURL = "self-hosted", "http://192.168.31.234:3000", "http://192.168.31.234:3002#x"
+		}, saas, ErrInvalidSandboxURL},
 		{"e2b over public http", func(s *SandboxTarget) { s.Endpoint = "http://api.e2b.dev" }, saas, ErrSandboxPlainHTTP},
 		{"e2b sandbox url over public http", func(s *SandboxTarget) { s.SandboxURL = "http://sandbox.example.com" }, saas, ErrSandboxPlainHTTP},
 		{"e2b over loopback http", func(s *SandboxTarget) { s.Hosting, s.Endpoint = "self-hosted", "http://127.0.0.1:3000" }, saas, nil},
@@ -195,7 +218,9 @@ func TestNonPublicIP(t *testing.T) {
 
 func TestSandboxHostingsAndOptions(t *testing.T) {
 	for driver, want := range map[string][]string{
-		"opensandbox": {"self-hosted"}, "e2b": {"self-hosted", "saas"}, "vercel": {"saas"}, "daytona": {"saas"}, "modal": nil,
+		"opensandbox": {"self-hosted"}, "e2b": {"self-hosted", "saas"},
+		"cubesandbox": {"self-hosted"}, "space": {"self-hosted"},
+		"vercel": {"saas"}, "daytona": {"saas"}, "modal": nil,
 	} {
 		got := SandboxHostings(driver)
 		if len(got) != len(want) {
@@ -230,6 +255,12 @@ func TestSandboxHostingsAndOptions(t *testing.T) {
 		{"e2b", map[string]string{"session_cap": "24"}, false},
 		{"e2b", map[string]string{"session_cap": "day"}, false},
 		{"e2b", map[string]string{"region": "us"}, false},
+		{"cubesandbox", nil, true},
+		{"cubesandbox", map[string]string{"session_cap": "6h"}, true},
+		{"cubesandbox", map[string]string{"region": "us"}, false},
+		{"space", nil, true},
+		{"space", map[string]string{"session_cap": "4h"}, true},
+		{"space", map[string]string{"region": "us"}, false},
 		{"vercel", map[string]string{"team_id": "team_1", "project_id": "prj_1", "session_cap": "1h"}, false},
 		{"opensandbox", map[string]string{"session_cap": "1h"}, false},
 		{"opensandbox", map[string]string{"x": "y"}, false},

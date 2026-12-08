@@ -127,6 +127,7 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 		if err != nil {
 			return err
 		}
+		rt.PIIMaskingOverride = domain.NormalizeRoutePIIOverride(g.PiiMaskingOverride)
 		member, ok := boundMember(rt, b)
 		if !ok {
 			return gateway.ErrContinuationRevoked

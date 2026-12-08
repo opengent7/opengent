@@ -97,6 +97,54 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
       ),
     },
     {
+      id: "price",
+      header: t("modelGateway:models.fields.price"),
+      meta: { label: t("modelGateway:models.fields.price"), className: "text-right" },
+      cell: ({ row }) => {
+        const pr = row.original.price;
+        if (provider.count_free) {
+          return (
+            <div className="flex flex-col items-end gap-0.5">
+              <span className="font-mono text-xs tabular-nums">$0 / $0</span>
+              <Badge variant="secondary" className="text-[10px] font-normal">
+                {t("modelGateway:models.providerFreeTag")}
+              </Badge>
+            </div>
+          );
+        }
+        if (!pr) {
+          return (
+            <span className="text-xs text-muted-foreground">
+              {t("modelGateway:models.unpriced")}
+            </span>
+          );
+        }
+        const rate = provider.price_rate ?? 1;
+        return (
+          <div className="flex flex-col items-end gap-0.5">
+            <span className="font-mono text-xs tabular-nums">
+              ${pr.input_per_mtok} / ${pr.output_per_mtok}
+            </span>
+            <div className="flex items-center gap-1">
+              {row.original.price_source === "catalog" ? (
+                <Badge variant="outline" className="h-4 px-1 text-[10px] font-normal">
+                  {t("modelGateway:models.priceSourceCatalog")}
+                </Badge>
+              ) : null}
+              {rate !== 1 ? (
+                <Badge
+                  variant="secondary"
+                  className="h-4 px-1 text-[10px] font-normal tabular-nums"
+                >
+                  {t("modelGateway:models.priceRateTag", { rate })}
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
       id: "source",
       header: t("modelGateway:models.fields.source"),
       meta: { label: t("modelGateway:models.fields.source") },

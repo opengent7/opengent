@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/secret"
@@ -202,7 +204,7 @@ func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriver
 	return out, err
 }
 
-func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries, sc tenantScope, targetID string, in domain.SandboxTarget) error {
+func (s *TargetService) verifySandboxCreationPolicy(ctx context.Context, q *sqlc.Queries, sc tenantScope, in domain.SandboxTarget) error {
 	if err := checkDriverOffered(ctx, q, in.Driver); err != nil {
 		return err
 	}
@@ -219,7 +221,79 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 	if in.PlatformEntry == domain.PlatformEntryRelay && !s.install.RelayAvailable() {
 		return errRelayNotConfigured()
 	}
-	if err := checkPlatformEntryChoice(ctx, q, sc.tenantID, "", in.PlatformEntry); err != nil {
+	return checkPlatformEntryChoice(ctx, q, sc.tenantID, "", in.PlatformEntry)
+}
+
+func syntheticSandboxConfig(tenantID string, in domain.SandboxTarget) (sqlc.TargetSandboxConfig, error) {
+	opts := in.Options
+	if opts == nil {
+		opts = map[string]string{}
+	}
+	optsJSON, err := json.Marshal(opts)
+	if err != nil {
+		return sqlc.TargetSandboxConfig{}, err
+	}
+	settingsJSON, err := json.Marshal(in.ResolvedSettings())
+	if err != nil {
+		return sqlc.TargetSandboxConfig{}, err
+	}
+	return sqlc.TargetSandboxConfig{
+		TenantID: tenantID, Driver: in.Driver, Hosting: in.Hosting, Endpoint: in.Endpoint,
+		Region: in.Region, DataProcessor: in.DataProcessor, MaxConcurrency: in.MaxConcurrency,
+		SandboxUrl: in.SandboxURL, EgressPolicy: cmp.Or(in.EgressPolicy, domain.SandboxEgressSandbox),
+		EgressMode:    domain.SandboxEgressModeTunnel,
+		PlatformEntry: cmp.Or(in.PlatformEntry, domain.PlatformEntryDirect),
+		Options:       optsJSON, Settings: settingsJSON,
+	}, nil
+}
+
+// CheckSandboxDriver 在不创建目标、不落库凭据且不预热模板的前提下执行一次实时连接与授权预检。
+func (s *TargetService) CheckSandboxDriver(ctx context.Context, cfg domain.SandboxTarget, apiKey string) (*provider.SandboxCheck, error) {
+	if strings.TrimSpace(apiKey) == "" || len(apiKey) > 4096 {
+		return nil, invalidArgument("credential.api_key", errors.New("api_key is required"))
+	}
+	if err := s.validateSandboxInput(&cfg); err != nil {
+		return nil, err
+	}
+	var synth sqlc.TargetSandboxConfig
+	var tenantID string
+	if err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		if sc.tenantID == ids.PoolTenant {
+			return invalidArgument("type", errors.New("platform pool targets do not support sandbox platforms"))
+		}
+		if err := s.verifySandboxCreationPolicy(ctx, q, sc, cfg); err != nil {
+			return err
+		}
+		var err error
+		synth, err = syntheticSandboxConfig(sc.tenantID, cfg)
+		if err != nil {
+			return err
+		}
+		tenantID = sc.tenantID
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	raw, err := s.runSandboxProbe(ctx, tenantID, synth, apiKey)
+	if err != nil {
+		return nil, err
+	}
+	res := s.effectiveCheck(synth, raw)
+	if err := s.recordProbeAudit(ctx, audit.Entry{
+		Action: "checkSandboxDriver", ResourceType: "target",
+		Params: map[string]any{
+			"driver": cfg.Driver, "hosting": cfg.Hosting, "endpoint": sanitizeAuditURL(cfg.Endpoint),
+			"platform_entry": cmp.Or(cfg.PlatformEntry, domain.PlatformEntryDirect),
+			"check_ok":       res.OK(), "reachable": res.Reachable, "authorized": res.Authorized,
+		},
+	}); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries, sc tenantScope, targetID string, in domain.SandboxTarget) error {
+	if err := s.verifySandboxCreationPolicy(ctx, q, sc, in); err != nil {
 		return err
 	}
 	opts := in.Options
@@ -329,8 +403,127 @@ func addressingOptionsChanged(prev, next map[string]string) bool {
 	return false
 }
 
+type precheckedSandboxUpdate struct {
+	origCfg sqlc.TargetSandboxConfig
+	probed  bool
+	raw     provider.SandboxCheck
+}
+
+// precheckSandboxUpdate 在进入写事务前采样沙箱配置快照；若仅修改选项且已存凭据，则在事务外经探测预算执行检查，避免持锁等待上游。
+func (s *TargetService) precheckSandboxUpdate(ctx context.Context, targetID string, in SandboxTargetUpdate) (*precheckedSandboxUpdate, error) {
+	var (
+		cfg      sqlc.TargetSandboxConfig
+		hasCfg   bool
+		tenantID string
+		key      []byte
+		probeCfg sqlc.TargetSandboxConfig
+		need     bool
+	)
+	if err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.tenantID, ID: targetID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil || t.Type != "sandbox" {
+			return err
+		}
+		cfg, err = q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: sc.tenantID, TargetID: t.ID})
+		if err != nil {
+			return err
+		}
+		hasCfg = true
+		if len(cfg.CredentialEnc) == 0 || s.box == nil || !s.box.Configured() {
+			return nil
+		}
+		nextDriver := cfg.Driver
+		if in.Driver != nil {
+			nextDriver = *in.Driver
+		}
+		nextHosting := cfg.Hosting
+		if in.Hosting != nil {
+			nextHosting = *in.Hosting
+		}
+		nextEndpoint := cfg.Endpoint
+		if in.Endpoint != nil {
+			nextEndpoint = strings.TrimSpace(*in.Endpoint)
+		}
+		nextSandboxURL := cfg.SandboxUrl
+		if in.SandboxURL != nil {
+			nextSandboxURL = strings.TrimSpace(*in.SandboxURL)
+		}
+		destChanged := nextDriver != cfg.Driver || nextHosting != cfg.Hosting || nextEndpoint != cfg.Endpoint || nextSandboxURL != cfg.SandboxUrl
+		prevOpts := sandboxOptions(cfg.Options)
+		nextOpts := prevOpts
+		if in.Options != nil {
+			nextOpts = in.Options
+		}
+		if destChanged || maps.Equal(prevOpts, nextOpts) {
+			return nil
+		}
+		if addressingOptionsChanged(prevOpts, nextOpts) {
+			n, err := q.CountTargetLiveInstances(ctx, sqlc.CountTargetLiveInstancesParams{TenantID: t.TenantID, TargetID: text(t.ID)})
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				return errs.New(errs.CodeInvalidState, "cannot change sandbox driver, hosting, endpoint, or addressing options while the target still has instances").
+					WithDetails(map[string]any{"reason": "target_has_instances", "instances": n})
+			}
+		}
+		if err := domain.ValidateSandboxOptions(nextDriver, nextOpts); err != nil {
+			return invalidArgument("sandbox.options", err)
+		}
+		if v := nextOpts[domain.SandboxOptionSessionCap]; v != "" {
+			if c, _ := domain.ParseSandboxSessionCap(v); c > 0 && c <= s.sessionWindow {
+				return invalidArgument("sandbox.options", fmt.Errorf("%w: option %s must be 0 (no cap) or longer than the planned restart window %s",
+					domain.ErrInvalidSandboxOptions, domain.SandboxOptionSessionCap, s.sessionWindow))
+			}
+		}
+		optsJSON, err := json.Marshal(nextOpts)
+		if err != nil {
+			return err
+		}
+		key, err = s.box.Open(cfg.CredentialEnc, sandboxCredentialPurpose(sc.tenantID, t.ID))
+		if err != nil {
+			return fmt.Errorf("decrypt sandbox credential of %s: %w", t.ID, err)
+		}
+		probeCfg = cfg
+		probeCfg.Options = optsJSON
+		tenantID = sc.tenantID
+		need = true
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if !hasCfg {
+		return nil, nil
+	}
+	if !need {
+		return &precheckedSandboxUpdate{origCfg: cfg}, nil
+	}
+	defer clear(key)
+	raw, err := s.runSandboxProbe(ctx, tenantID, probeCfg, string(key))
+	if err != nil {
+		return nil, err
+	}
+	return &precheckedSandboxUpdate{origCfg: cfg, probed: true, raw: raw}, nil
+}
+
+func sandboxPrecheckMatches(orig, cur sqlc.TargetSandboxConfig) bool {
+	return bytes.Equal(orig.CredentialEnc, cur.CredentialEnc) &&
+		orig.Driver == cur.Driver &&
+		orig.Hosting == cur.Hosting &&
+		orig.Endpoint == cur.Endpoint &&
+		orig.SandboxUrl == cur.SandboxUrl &&
+		orig.PlatformEntry == cur.PlatformEntry &&
+		orig.EgressPolicy == cur.EgressPolicy &&
+		orig.EgressMode == cur.EgressMode &&
+		bytes.Equal(orig.Options, cur.Options) &&
+		bytes.Equal(orig.Settings, cur.Settings)
+}
+
 func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries, sc tenantScope, t sqlc.ExecutionTarget,
-	in SandboxTargetUpdate, changed map[string]any,
+	in SandboxTargetUpdate, changed map[string]any, prechecked *precheckedSandboxUpdate,
 ) (bool, error) {
 	if t.Type != "sandbox" {
 		return false, errs.New(errs.CodeInvalidArgument, "sandbox is only for sandbox platform targets").
@@ -339,6 +532,11 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 	cfg, err := q.GetTargetSandboxConfigForUpdate(ctx, sqlc.GetTargetSandboxConfigForUpdateParams{TenantID: t.TenantID, TargetID: t.ID})
 	if err != nil {
 		return false, err
+	}
+	// 进入写事务前已采样配置快照（并在需要时完成事务外探测）；锁定行后先在一切分支之前校验快照未漂移，
+	// 无论目标原本有无凭据，均防止并发修改端点/凭据时被旧请求回写覆盖或误清新凭据。
+	if prechecked != nil && !sandboxPrecheckMatches(prechecked.origCfg, cfg) {
+		return false, errs.New(errs.CodeConflict, "sandbox target changed while updating configuration; please retry")
 	}
 
 	nextDriver := cfg.Driver
@@ -366,7 +564,7 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 	nextSandboxURL := cfg.SandboxUrl
 	if in.SandboxURL != nil {
 		nextSandboxURL = strings.TrimSpace(*in.SandboxURL)
-	} else if driverChanged && nextDriver != domain.SandboxDriverE2B {
+	} else if driverChanged && !domain.SandboxUsesTrafficURL(nextDriver) {
 		nextSandboxURL = ""
 	}
 
@@ -404,7 +602,9 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 		nextOpts = map[string]string{}
 	}
 
-	acknowledged := cfg.Hosting == domain.SandboxSaaS || in.AcknowledgeDataProcessing
+	needsAck := nextHosting == domain.SandboxSaaS &&
+		(cfg.Hosting != domain.SandboxSaaS || driverChanged || nextRegion != cfg.Region || nextDataProcessor != cfg.DataProcessor)
+	acknowledged := !needsAck || in.AcknowledgeDataProcessing
 	if nextHosting == domain.SandboxSaaS && cfg.Hosting != domain.SandboxSaaS {
 		allowed, err := q.TenantAllowsSaaSSandbox(ctx, sc.tenantID)
 		if err != nil {
@@ -489,10 +689,10 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 		sbAudit["hosting"], sbAudit["previous_hosting"] = nextHosting, cfg.Hosting
 	}
 	if nextEndpoint != cfg.Endpoint {
-		sbAudit["endpoint"], sbAudit["previous_endpoint"] = nextEndpoint, cfg.Endpoint
+		sbAudit["endpoint"], sbAudit["previous_endpoint"] = sanitizeAuditURL(nextEndpoint), sanitizeAuditURL(cfg.Endpoint)
 	}
 	if nextSandboxURL != cfg.SandboxUrl {
-		sbAudit["sandbox_url"], sbAudit["previous_sandbox_url"] = nextSandboxURL, cfg.SandboxUrl
+		sbAudit["sandbox_url"], sbAudit["previous_sandbox_url"] = sanitizeAuditURL(nextSandboxURL), sanitizeAuditURL(cfg.SandboxUrl)
 	}
 	if nextEgressPolicy != cfg.EgressPolicy {
 		sbAudit["egress_policy"] = nextEgressPolicy
@@ -523,12 +723,11 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 			sbAudit["credential_cleared"] = true
 		}
 	} else if !maps.Equal(prevOpts, nextOpts) && len(updated.CredentialEnc) > 0 && s.box != nil && s.box.Configured() {
-		key, err := s.box.Open(updated.CredentialEnc, sandboxCredentialPurpose(sc.tenantID, t.ID))
-		if err != nil {
-			return false, fmt.Errorf("decrypt sandbox credential of %s: %w", t.ID, err)
+		// 选项变更触发的探测已移出事务并纳入探测预算；提交时确认已完成预检且配置未并发变化。
+		if prechecked == nil || !prechecked.probed || !sandboxPrecheckMatches(prechecked.origCfg, cfg) {
+			return false, errs.New(errs.CodeConflict, "sandbox target changed while checking updated options; please retry")
 		}
-		defer clear(key)
-		raw := s.checkSandbox(ctx, updated, string(key))
+		raw := prechecked.raw
 		res := s.effectiveCheck(updated, raw)
 		check, _ := json.Marshal(raw)
 		if _, err := q.SetTargetSandboxCheck(ctx, sqlc.SetTargetSandboxCheckParams{
@@ -630,29 +829,52 @@ func (s *TargetService) checkSandbox(ctx context.Context, cfg sqlc.TargetSandbox
 	defer cancel()
 	res := d.Check(cctx, sandboxConfigTarget(cfg, apiKey))
 	res.CheckedAt = s.clock.Now()
-	res.Warnings = append(res.Warnings, s.entryWarnings(ctx, cfg)...)
+	res.Warnings = append(res.Warnings, s.entryWarnings(cctx, cfg)...)
 	return res
 }
 
-// 首次保存校验失败仍允许落库；替换健康 Key 时新 Key 须先通过校验。
+// 首次保存校验失败仍允许落库；替换健康 Key 时新 Key 须先通过校验（在事务外探测并在短事务内加行锁提交）。
 func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiKey string) (*SandboxCredentialView, error) {
 	if s.box == nil || !s.box.Configured() {
 		return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
 	}
-	if apiKey == "" || len(apiKey) > 4096 {
+	if strings.TrimSpace(apiKey) == "" || len(apiKey) > 4096 {
 		return nil, invalidArgument("api_key", errors.New("api_key is required"))
 	}
-	var out *SandboxCredentialView
-	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
-		cfg, err := sandboxTarget(ctx, q, sc.tenantID, targetID, true)
+	var cfg sqlc.TargetSandboxConfig
+	var tenantID string
+	if err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		var err error
+		cfg, err = sandboxTarget(ctx, q, sc.tenantID, targetID, false)
 		if err != nil {
 			return err
 		}
-		raw := s.checkSandbox(ctx, cfg, apiKey)
-		res := s.effectiveCheck(cfg, raw)
-		if cfg.Healthy && !res.OK() {
-			return errs.New(errs.CodeInvalidArgument, "the new API key failed the check; the current key is kept").
-				WithDetails(map[string]any{"field": "api_key", "check": res})
+		tenantID = sc.tenantID
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	raw, err := s.runSandboxProbe(ctx, tenantID, cfg, apiKey)
+	if err != nil {
+		return nil, err
+	}
+	var out *SandboxCredentialView
+	err = s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		cur, err := sandboxTarget(ctx, q, sc.tenantID, targetID, true)
+		if err != nil {
+			return err
+		}
+		if cur.Driver != cfg.Driver || cur.Hosting != cfg.Hosting || cur.Endpoint != cfg.Endpoint ||
+			cur.SandboxUrl != cfg.SandboxUrl || cur.PlatformEntry != cfg.PlatformEntry || !bytes.Equal(cur.Options, cfg.Options) {
+			return errs.New(errs.CodeConflict, "sandbox target configuration changed while checking the API key; please retry")
+		}
+		res := s.effectiveCheck(cur, raw)
+		if cur.Healthy && !res.OK() {
+			return &SandboxCheckFailedError{
+				Field:   "api_key",
+				Message: "the new API key failed the check; the current key is kept",
+				Check:   res,
+			}
 		}
 		enc, err := s.box.Seal([]byte(apiKey), sandboxCredentialPurpose(sc.tenantID, targetID))
 		if err != nil {
@@ -669,7 +891,7 @@ func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiK
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "setTargetSandboxCredential", ResourceType: "target", ResourceID: targetID,
-			Params: map[string]any{"driver": cfg.Driver, "check_ok": res.OK()},
+			Params: map[string]any{"driver": cur.Driver, "check_ok": res.OK()},
 		}); err != nil {
 			return err
 		}
@@ -701,26 +923,74 @@ func (s *TargetService) GetSandboxCredential(ctx context.Context, targetID strin
 }
 
 func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID string) (*SandboxCredentialView, error) {
-	var out *SandboxCredentialView
-	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
-		cfg, err := sandboxTarget(ctx, q, sc.tenantID, targetID, false)
+	var (
+		cfg      sqlc.TargetSandboxConfig
+		tenantID string
+		key      []byte
+		origEnc  []byte
+	)
+	if err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		var err error
+		cfg, err = sandboxTarget(ctx, q, sc.tenantID, targetID, false)
 		if err != nil {
 			return err
 		}
 		if len(cfg.CredentialEnc) == 0 {
 			return errs.NotFound("sandbox credential")
 		}
-		key, err := s.box.Open(cfg.CredentialEnc, sandboxCredentialPurpose(sc.tenantID, targetID))
+		if s.box == nil || !s.box.Configured() {
+			return errs.New(errs.CodeUnavailable, "secret storage is not configured")
+		}
+		key, err = s.box.Open(cfg.CredentialEnc, sandboxCredentialPurpose(sc.tenantID, targetID))
 		if err != nil {
 			return fmt.Errorf("decrypt sandbox credential of %s: %w", targetID, err)
 		}
-		defer clear(key)
-		raw := s.checkSandbox(ctx, cfg, string(key))
+		origEnc = bytes.Clone(cfg.CredentialEnc)
+		tenantID = sc.tenantID
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	defer clear(key)
+
+	raw, err := s.runSandboxProbe(ctx, tenantID, cfg, string(key))
+	if err != nil {
+		return nil, err
+	}
+	clear(key)
+
+	var out *SandboxCredentialView
+	var prepareTemplate bool
+	var credentialCleared bool
+	err = s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		res := s.effectiveCheck(cfg, raw)
 		check, _ := json.Marshal(raw)
-		row, err := q.SetTargetSandboxCheck(ctx, sqlc.SetTargetSandboxCheckParams{
+		row, err := q.SetTargetSandboxCheckIfCredentialMatches(ctx, sqlc.SetTargetSandboxCheckIfCredentialMatchesParams{
 			TenantID: sc.tenantID, TargetID: targetID, CheckResult: check, CheckedAt: ts(res.CheckedAt), Healthy: res.OK(),
+			CredentialEnc: origEnc, Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint,
+			SandboxUrl: cfg.SandboxUrl, PlatformEntry: cfg.PlatformEntry, Options: cfg.Options, Settings: cfg.Settings,
 		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// 探测期间凭据已被并发轮换、清空或配置已变更：绝不覆写新结果，记审计后返回当前状态。
+			cur, curErr := sandboxTarget(ctx, q, sc.tenantID, targetID, false)
+			if curErr != nil {
+				return curErr
+			}
+			if len(cur.CredentialEnc) == 0 {
+				credentialCleared = true
+				return errs.NotFound("sandbox credential")
+			}
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				Action: "verifyTargetSandboxCredential", ResourceType: "target", ResourceID: targetID,
+				Params: map[string]any{"check_ok": res.OK(), "stale_credential": true},
+			}); err != nil {
+				return err
+			}
+			var c provider.SandboxCheck
+			_ = json.Unmarshal(cur.CheckResult, &c)
+			out = &SandboxCredentialView{KeyLast4: cur.KeyLast4, Check: s.effectiveCheck(cur, displayedCheck(c, cur.PlatformEntry)), UpdatedAt: cur.UpdatedAt.Time}
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -729,10 +999,19 @@ func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID st
 		}); err != nil {
 			return err
 		}
-		out = &SandboxCredentialView{KeyLast4: row.KeyLast4, Check: res, UpdatedAt: row.UpdatedAt.Time}
+		out = &SandboxCredentialView{KeyLast4: row.KeyLast4, Check: s.effectiveCheck(row, raw), UpdatedAt: row.UpdatedAt.Time}
+		prepareTemplate = res.OK()
 		return nil
 	})
-	if err == nil && out.Check.OK() {
+	if credentialCleared {
+		if auditErr := s.recordProbeAudit(ctx, audit.Entry{
+			Action: "verifyTargetSandboxCredential", ResourceType: "target", ResourceID: targetID,
+			Params: map[string]any{"check_ok": s.effectiveCheck(cfg, raw).OK(), "stale_credential": true, "credential_cleared": true},
+		}); auditErr != nil {
+			s.log().WarnContext(ctx, "record stale sandbox verify audit", "target_id", targetID, "error", auditErr)
+		}
+	}
+	if err == nil && prepareTemplate {
 		s.prepareSandboxTemplate(ctx, targetID)
 	}
 	return out, err

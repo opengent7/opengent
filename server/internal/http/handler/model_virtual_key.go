@@ -14,7 +14,10 @@ func modelVirtualKeyDTO(v service.ModelVirtualKeyView) gen.ModelVirtualKey {
 		RouteGroupIds: nonNil(v.RouteGroupIDs), ModelPatterns: nonNil(v.ModelPatterns), Last4: v.Last4,
 		Status: gen.ModelVirtualKeyStatus(v.Status), ExpiresAt: v.ExpiresAt, RevokedAt: v.RevokedAt,
 		RotatedAt: v.RotatedAt, LastUsedAt: v.LastUsedAt, CreatedAt: v.CreatedAt,
-		RevokedReason: optEnum[gen.ModelVirtualKeyRevokedReason](v.RevokedReason),
+		RevokedReason:  optEnum[gen.ModelVirtualKeyRevokedReason](v.RevokedReason),
+		BudgetUsdDaily: v.BudgetUSDDaily, BudgetUsdMonthly: v.BudgetUSDMonthly,
+		BudgetTokensDaily: v.BudgetTokensDaily, MaxConcurrency: v.MaxConcurrency,
+		UsageUsdDaily: v.UsageUSDDaily, UsageUsdMonthly: v.UsageUSDMonthly, UsageTokensDaily: v.UsageTokensDaily,
 	}
 }
 
@@ -44,6 +47,9 @@ func issuedModelVirtualKeyDTO(k *service.IssuedModelVirtualKey) gen.CreatedModel
 		Last4: v.Last4, Status: gen.CreatedModelVirtualKeyStatus(v.Status), ExpiresAt: v.ExpiresAt, RevokedAt: v.RevokedAt,
 		RotatedAt: v.RotatedAt, LastUsedAt: v.LastUsedAt, CreatedAt: v.CreatedAt, Token: k.Token,
 		Endpoints: modelEndpointsDTO(k.Endpoints), RevokedReason: optEnum[gen.CreatedModelVirtualKeyRevokedReason](k.RevokedReason),
+		BudgetUsdDaily: v.BudgetUsdDaily, BudgetUsdMonthly: v.BudgetUsdMonthly,
+		BudgetTokensDaily: v.BudgetTokensDaily, MaxConcurrency: v.MaxConcurrency,
+		UsageUsdDaily: v.UsageUsdDaily, UsageUsdMonthly: v.UsageUsdMonthly, UsageTokensDaily: v.UsageTokensDaily,
 	}
 }
 
@@ -73,6 +79,8 @@ func (a *API) CreateMyModelKey(ctx context.Context, req gen.CreateMyModelKeyRequ
 		return a.ModelVirtualKeys.CreateMine(ctx, service.CreateModelVirtualKeyInput{
 			ProjectID: b.ProjectId, Name: deref(b.Name), TTLDays: b.TtlDays, InstanceID: deref(b.InstanceId),
 			RouteGroupIDs: deref(b.RouteGroupIds), ModelPatterns: deref(b.ModelPatterns),
+			BudgetUSDDaily: b.BudgetUsdDaily, BudgetUSDMonthly: b.BudgetUsdMonthly,
+			BudgetTokensDaily: b.BudgetTokensDaily, MaxConcurrency: b.MaxConcurrency,
 		})
 	})
 	if err != nil {

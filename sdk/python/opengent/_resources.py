@@ -31,8 +31,11 @@ from ._models import (
     CapabilityAssignment,
     CapabilityAssignmentList,
     CapabilityEgressList,
+    CapabilityMarketplaceList,
+    CapabilityType,
     ChangePasswordRequest,
     ChangeTenantPlanBody,
+    CheckSandboxDriverRequest,
     ConnectResponse,
     CreateAgentPluginRequest,
     CreateAgentVersionRequest,
@@ -106,12 +109,15 @@ from ._models import (
     GetCustomImageBuildScanLayer,
     GetCustomImageBuildScanSeverity,
     GetHealthResponse200,
+    GetK8SRbacManifestResponse200,
     GetLlmUsageReportGroupBy,
     GetSignupOptionsResponse200,
     GetTargetK8SRbacResponse200,
     GetUsageReportGroupBy,
     GitPackageSource,
     ImageBuildSettings,
+    InstallCapabilityMarketplaceRequest,
+    InstallCapabilityMarketplaceResponse,
     Instance,
     InstanceAgentVersionChoice,
     InstanceCapabilityList,
@@ -132,6 +138,7 @@ from ._models import (
     InviteMemberRequest,
     InviteMemberResponse,
     K8SCredential,
+    K8SCredentialCheck,
     K8SCredentialInput,
     KeepAwakeRequest,
     LifecyclePolicy,
@@ -175,6 +182,7 @@ from ._models import (
     ListTenantDomainsResponse200,
     ListTenantsStatus,
     LlmBackendCostList,
+    LlmRequestAttemptsResponse,
     LlmUsageOverview,
     LlmUsageReport,
     LlmUsageRequestList,
@@ -191,6 +199,7 @@ from ._models import (
     ModelGatewayAccount,
     ModelGatewayAccountList,
     ModelGatewayBackendCostSync,
+    ModelGatewayCatalogMetadataResponse,
     ModelGatewayConnectionTestResult,
     ModelGatewayExternalAccounts,
     ModelGatewayExternalPricing,
@@ -223,6 +232,7 @@ from ._models import (
     ModelProviderSettings,
     ModelProviderSettingsUpdate,
     ModelRouteGroup,
+    ModelRouteGroupGlobalHealthList,
     ModelRouteGroupHealth,
     ModelRouteGroupList,
     ModelRouteRevision,
@@ -252,6 +262,7 @@ from ._models import (
     Project,
     ProjectImageList,
     ProjectList,
+    ProjectLlmBudget,
     ProjectMember,
     ProjectUpdate,
     PromoteRuntimeRolloutRequest,
@@ -262,6 +273,7 @@ from ._models import (
     PublishModelRouteGroupResponse,
     QuotaLimits,
     RebuildInstanceRequest,
+    ReconcileAutoGroupsResponse,
     RefreshRequest,
     RegistrationToken,
     RegistryToken,
@@ -281,6 +293,7 @@ from ._models import (
     RuntimeVerification,
     RuntimeVerificationOverride,
     RuntimeVersion,
+    SandboxCheck,
     SandboxCredential,
     SandboxCredentialInput,
     SandboxDriverList,
@@ -304,6 +317,8 @@ from ._models import (
     SignupRequest,
     SignupRequestRecord,
     SignupResult,
+    SimulateModelGatewayRoutingRequest,
+    SimulateModelGatewayRoutingResponse,
     Skill,
     SkillList,
     SkillVersion,
@@ -334,6 +349,8 @@ from ._models import (
     TenantSecurityPolicy,
     TenantStatusChange,
     TenantUpdate,
+    TestModelGatewayPiiRequest,
+    TestModelGatewayPiiResponse,
     TokenResponse,
     TransferInstanceRequest,
     UpdateAgentPluginRequest,
@@ -351,6 +368,7 @@ from ._models import (
     UpdateModelGatewayProviderRequest,
     UpdateModelProviderRequest,
     UpdateModelRouteGroupRequest,
+    UpdateProjectLlmBudgetRequest,
     UpdateProjectMemberRequest,
     UpdateSecretRequest,
     UpdateServiceAccountRequest,
@@ -896,6 +914,18 @@ class CapabilitiesResource:
     def __init__(self, c: Client) -> None:
         self._c = c
 
+    def install_marketplace_item(
+        self, *, body: InstallCapabilityMarketplaceRequest, idempotency_key: Unset | str = UNSET
+    ) -> InstallCapabilityMarketplaceResponse:
+        """installCapabilityMarketplaceItem (POST /capabilities/marketplace:install)."""
+        return self._c._call(
+            "POST",
+            "/capabilities/marketplace:install",
+            InstallCapabilityMarketplaceResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def list_assignments(self, *, project_id: Unset | str = UNSET) -> CapabilityAssignmentList:
         """listCapabilityAssignments (GET /capability-assignments)."""
         return self._c._call(
@@ -905,6 +935,31 @@ class CapabilitiesResource:
     def list_instance(self, instance: str) -> InstanceCapabilityList:
         """listInstanceCapabilities (GET /instances/{instance}/capabilities)."""
         return self._c._call("GET", f"/instances/{_q(instance)}/capabilities", InstanceCapabilityList)
+
+    def list_marketplace(
+        self,
+        *,
+        kind: Unset | CapabilityType = UNSET,
+        category: Unset | str = UNSET,
+        q: Unset | str = UNSET,
+        project_id: Unset | str = UNSET,
+        page_size: Unset | int = 50,
+        page_token: Unset | str = UNSET,
+    ) -> CapabilityMarketplaceList:
+        """listCapabilityMarketplace (GET /capabilities/marketplace)."""
+        return self._c._call(
+            "GET",
+            "/capabilities/marketplace",
+            CapabilityMarketplaceList,
+            params={
+                "kind": kind,
+                "category": category,
+                "q": q,
+                "project_id": project_id,
+                "page_size": page_size,
+                "page_token": page_token,
+            },
+        )
 
     def set_assignment(
         self, *, body: SetCapabilityAssignmentRequest, idempotency_key: Unset | str = UNSET
@@ -1871,6 +1926,10 @@ class LlmUsageResource:
             },
         )
 
+    def list_request_attempts(self, request_id: str) -> LlmRequestAttemptsResponse:
+        """listLlmUsageRequestAttempts (GET /usage/llm/requests/{request_id}/attempts)."""
+        return self._c._call("GET", f"/usage/llm/requests/{_q(request_id)}/attempts", LlmRequestAttemptsResponse)
+
     def list_requests(
         self,
         *,
@@ -2390,6 +2449,17 @@ class ModelGatewayResource:
             params={"page_size": page_size, "page_token": page_token},
         )
 
+    def lookup_catalog_metadata(
+        self, *, backend_model: str, provider_hint: Unset | str = UNSET
+    ) -> ModelGatewayCatalogMetadataResponse:
+        """lookupModelGatewayCatalogMetadata (GET /model-gateway/catalog-metadata)."""
+        return self._c._call(
+            "GET",
+            "/model-gateway/catalog-metadata",
+            ModelGatewayCatalogMetadataResponse,
+            params={"backend_model": backend_model, "provider_hint": provider_hint},
+        )
+
     def rotate_provider_inference_key(
         self, provider: str, *, idempotency_key: Unset | str = UNSET
     ) -> ModelGatewayOperation:
@@ -2594,6 +2664,30 @@ class ModelGatewayPoliciesResource:
             params={"page_size": page_size, "page_token": page_token},
         )
 
+    def simulate_model_gateway_routing(
+        self, *, body: SimulateModelGatewayRoutingRequest, idempotency_key: Unset | str = UNSET
+    ) -> SimulateModelGatewayRoutingResponse:
+        """simulateModelGatewayRouting (POST /model-gateway/routing:simulate)."""
+        return self._c._call(
+            "POST",
+            "/model-gateway/routing:simulate",
+            SimulateModelGatewayRoutingResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def test_model_gateway_pii_masking(
+        self, *, body: TestModelGatewayPiiRequest, idempotency_key: Unset | str = UNSET
+    ) -> TestModelGatewayPiiResponse:
+        """testModelGatewayPiiMasking (POST /model-gateway/pii:test)."""
+        return self._c._call(
+            "POST",
+            "/model-gateway/pii:test",
+            TestModelGatewayPiiResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def update(
         self, policy: str, *, body: UpdateModelGatewayPolicyRequest, idempotency_key: Unset | str = UNSET
     ) -> ModelGatewayPolicy:
@@ -2709,6 +2803,10 @@ class ModelRouteGroupsResource:
             "GET", "/model-route-groups", ModelRouteGroupList, params={"page_size": page_size, "page_token": page_token}
         )
 
+    def list_health(self) -> ModelRouteGroupGlobalHealthList:
+        """listModelRouteGroupsHealth (GET /model-route-groups:health)."""
+        return self._c._call("GET", "/model-route-groups:health", ModelRouteGroupGlobalHealthList)
+
     def list_revisions(
         self, route_group: str, *, page_size: Unset | int = 50, page_token: Unset | str = UNSET
     ) -> ModelRouteRevisionList:
@@ -2730,6 +2828,15 @@ class ModelRouteGroupsResource:
             PublishModelRouteGroupResponse,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
+        )
+
+    def reconcile_model_route_auto_groups(self, *, idempotency_key: Unset | str = UNSET) -> ReconcileAutoGroupsResponse:
+        """reconcileModelRouteAutoGroups (POST /model-route-groups:reconcile-auto)."""
+        return self._c._call(
+            "POST",
+            "/model-route-groups:reconcile-auto",
+            ReconcileAutoGroupsResponse,
+            headers={"Idempotency-Key": idempotency_key},
         )
 
     def reset_cooldown(
@@ -3198,6 +3305,10 @@ class ProjectsResource:
         """getProject (GET /projects/{project})."""
         return self._c._call("GET", f"/projects/{_q(project)}", Project)
 
+    def get_llm_budget(self, project: str) -> ProjectLlmBudget:
+        """getProjectLlmBudget (GET /projects/{project}/llm-budget)."""
+        return self._c._call("GET", f"/projects/{_q(project)}/llm-budget", ProjectLlmBudget)
+
     def list(self, *, page_size: Unset | int = 50, page_token: Unset | str = UNSET) -> ProjectList:
         """listProjects (GET /projects)."""
         return self._c._call("GET", "/projects", ProjectList, params={"page_size": page_size, "page_token": page_token})
@@ -3239,6 +3350,18 @@ class ProjectsResource:
         """updateProject (PATCH /projects/{project})."""
         return self._c._call(
             "PATCH", f"/projects/{_q(project)}", Project, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def update_llm_budget(
+        self, project: str, *, body: UpdateProjectLlmBudgetRequest, idempotency_key: Unset | str = UNSET
+    ) -> ProjectLlmBudget:
+        """updateProjectLlmBudget (PUT /projects/{project}/llm-budget)."""
+        return self._c._call(
+            "PUT",
+            f"/projects/{_q(project)}/llm-budget",
+            ProjectLlmBudget,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     def update_member(
@@ -3654,6 +3777,22 @@ class TargetsResource:
     def __init__(self, c: Client) -> None:
         self._c = c
 
+    def check_k8s_credential(
+        self, *, body: K8SCredentialInput, idempotency_key: Unset | str = UNSET
+    ) -> K8SCredentialCheck:
+        """checkK8sCredential (POST /k8s-credential:check)."""
+        return self._c._call(
+            "POST", "/k8s-credential:check", K8SCredentialCheck, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def check_sandbox_driver(
+        self, *, body: CheckSandboxDriverRequest, idempotency_key: Unset | str = UNSET
+    ) -> SandboxCheck:
+        """checkSandboxDriver (POST /sandbox-drivers:check)."""
+        return self._c._call(
+            "POST", "/sandbox-drivers:check", SandboxCheck, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
     def cordon_node(self, target: str, node: str, *, idempotency_key: Unset | str = UNSET) -> Node:
         """cordonNode (POST /targets/{target}/nodes/{node}:cordon)."""
         return self._c._call(
@@ -3713,6 +3852,10 @@ class TargetsResource:
     def get_k8s_rbac(self, target: str) -> GetTargetK8SRbacResponse200:
         """getTargetK8sRbac (GET /targets/{target}/k8s-rbac)."""
         return self._c._call("GET", f"/targets/{_q(target)}/k8s-rbac", GetTargetK8SRbacResponse200)
+
+    def get_k8s_rbac_manifest(self) -> GetK8SRbacManifestResponse200:
+        """getK8sRbacManifest (GET /k8s-rbac)."""
+        return self._c._call("GET", "/k8s-rbac", GetK8SRbacManifestResponse200)
 
     def get_ssh_install(self, target: str, install: str) -> SSHInstall:
         """getSSHInstall (GET /targets/{target}/ssh-installs/{install})."""
@@ -4525,6 +4668,18 @@ class AsyncCapabilitiesResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def install_marketplace_item(
+        self, *, body: InstallCapabilityMarketplaceRequest, idempotency_key: Unset | str = UNSET
+    ) -> InstallCapabilityMarketplaceResponse:
+        """installCapabilityMarketplaceItem (POST /capabilities/marketplace:install)."""
+        return await self._c._call(
+            "POST",
+            "/capabilities/marketplace:install",
+            InstallCapabilityMarketplaceResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def list_assignments(self, *, project_id: Unset | str = UNSET) -> CapabilityAssignmentList:
         """listCapabilityAssignments (GET /capability-assignments)."""
         return await self._c._call(
@@ -4534,6 +4689,31 @@ class AsyncCapabilitiesResource:
     async def list_instance(self, instance: str) -> InstanceCapabilityList:
         """listInstanceCapabilities (GET /instances/{instance}/capabilities)."""
         return await self._c._call("GET", f"/instances/{_q(instance)}/capabilities", InstanceCapabilityList)
+
+    async def list_marketplace(
+        self,
+        *,
+        kind: Unset | CapabilityType = UNSET,
+        category: Unset | str = UNSET,
+        q: Unset | str = UNSET,
+        project_id: Unset | str = UNSET,
+        page_size: Unset | int = 50,
+        page_token: Unset | str = UNSET,
+    ) -> CapabilityMarketplaceList:
+        """listCapabilityMarketplace (GET /capabilities/marketplace)."""
+        return await self._c._call(
+            "GET",
+            "/capabilities/marketplace",
+            CapabilityMarketplaceList,
+            params={
+                "kind": kind,
+                "category": category,
+                "q": q,
+                "project_id": project_id,
+                "page_size": page_size,
+                "page_token": page_token,
+            },
+        )
 
     async def set_assignment(
         self, *, body: SetCapabilityAssignmentRequest, idempotency_key: Unset | str = UNSET
@@ -5518,6 +5698,10 @@ class AsyncLlmUsageResource:
             },
         )
 
+    async def list_request_attempts(self, request_id: str) -> LlmRequestAttemptsResponse:
+        """listLlmUsageRequestAttempts (GET /usage/llm/requests/{request_id}/attempts)."""
+        return await self._c._call("GET", f"/usage/llm/requests/{_q(request_id)}/attempts", LlmRequestAttemptsResponse)
+
     async def list_requests(
         self,
         *,
@@ -6055,6 +6239,17 @@ class AsyncModelGatewayResource:
             params={"page_size": page_size, "page_token": page_token},
         )
 
+    async def lookup_catalog_metadata(
+        self, *, backend_model: str, provider_hint: Unset | str = UNSET
+    ) -> ModelGatewayCatalogMetadataResponse:
+        """lookupModelGatewayCatalogMetadata (GET /model-gateway/catalog-metadata)."""
+        return await self._c._call(
+            "GET",
+            "/model-gateway/catalog-metadata",
+            ModelGatewayCatalogMetadataResponse,
+            params={"backend_model": backend_model, "provider_hint": provider_hint},
+        )
+
     async def rotate_provider_inference_key(
         self, provider: str, *, idempotency_key: Unset | str = UNSET
     ) -> ModelGatewayOperation:
@@ -6263,6 +6458,30 @@ class AsyncModelGatewayPoliciesResource:
             params={"page_size": page_size, "page_token": page_token},
         )
 
+    async def simulate_model_gateway_routing(
+        self, *, body: SimulateModelGatewayRoutingRequest, idempotency_key: Unset | str = UNSET
+    ) -> SimulateModelGatewayRoutingResponse:
+        """simulateModelGatewayRouting (POST /model-gateway/routing:simulate)."""
+        return await self._c._call(
+            "POST",
+            "/model-gateway/routing:simulate",
+            SimulateModelGatewayRoutingResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def test_model_gateway_pii_masking(
+        self, *, body: TestModelGatewayPiiRequest, idempotency_key: Unset | str = UNSET
+    ) -> TestModelGatewayPiiResponse:
+        """testModelGatewayPiiMasking (POST /model-gateway/pii:test)."""
+        return await self._c._call(
+            "POST",
+            "/model-gateway/pii:test",
+            TestModelGatewayPiiResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def update(
         self, policy: str, *, body: UpdateModelGatewayPolicyRequest, idempotency_key: Unset | str = UNSET
     ) -> ModelGatewayPolicy:
@@ -6380,6 +6599,10 @@ class AsyncModelRouteGroupsResource:
             "GET", "/model-route-groups", ModelRouteGroupList, params={"page_size": page_size, "page_token": page_token}
         )
 
+    async def list_health(self) -> ModelRouteGroupGlobalHealthList:
+        """listModelRouteGroupsHealth (GET /model-route-groups:health)."""
+        return await self._c._call("GET", "/model-route-groups:health", ModelRouteGroupGlobalHealthList)
+
     async def list_revisions(
         self, route_group: str, *, page_size: Unset | int = 50, page_token: Unset | str = UNSET
     ) -> ModelRouteRevisionList:
@@ -6401,6 +6624,17 @@ class AsyncModelRouteGroupsResource:
             PublishModelRouteGroupResponse,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
+        )
+
+    async def reconcile_model_route_auto_groups(
+        self, *, idempotency_key: Unset | str = UNSET
+    ) -> ReconcileAutoGroupsResponse:
+        """reconcileModelRouteAutoGroups (POST /model-route-groups:reconcile-auto)."""
+        return await self._c._call(
+            "POST",
+            "/model-route-groups:reconcile-auto",
+            ReconcileAutoGroupsResponse,
+            headers={"Idempotency-Key": idempotency_key},
         )
 
     async def reset_cooldown(
@@ -6881,6 +7115,10 @@ class AsyncProjectsResource:
         """getProject (GET /projects/{project})."""
         return await self._c._call("GET", f"/projects/{_q(project)}", Project)
 
+    async def get_llm_budget(self, project: str) -> ProjectLlmBudget:
+        """getProjectLlmBudget (GET /projects/{project}/llm-budget)."""
+        return await self._c._call("GET", f"/projects/{_q(project)}/llm-budget", ProjectLlmBudget)
+
     async def list(self, *, page_size: Unset | int = 50, page_token: Unset | str = UNSET) -> ProjectList:
         """listProjects (GET /projects)."""
         return await self._c._call(
@@ -6924,6 +7162,18 @@ class AsyncProjectsResource:
         """updateProject (PATCH /projects/{project})."""
         return await self._c._call(
             "PATCH", f"/projects/{_q(project)}", Project, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def update_llm_budget(
+        self, project: str, *, body: UpdateProjectLlmBudgetRequest, idempotency_key: Unset | str = UNSET
+    ) -> ProjectLlmBudget:
+        """updateProjectLlmBudget (PUT /projects/{project}/llm-budget)."""
+        return await self._c._call(
+            "PUT",
+            f"/projects/{_q(project)}/llm-budget",
+            ProjectLlmBudget,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     async def update_member(
@@ -7347,6 +7597,22 @@ class AsyncTargetsResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def check_k8s_credential(
+        self, *, body: K8SCredentialInput, idempotency_key: Unset | str = UNSET
+    ) -> K8SCredentialCheck:
+        """checkK8sCredential (POST /k8s-credential:check)."""
+        return await self._c._call(
+            "POST", "/k8s-credential:check", K8SCredentialCheck, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def check_sandbox_driver(
+        self, *, body: CheckSandboxDriverRequest, idempotency_key: Unset | str = UNSET
+    ) -> SandboxCheck:
+        """checkSandboxDriver (POST /sandbox-drivers:check)."""
+        return await self._c._call(
+            "POST", "/sandbox-drivers:check", SandboxCheck, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
     async def cordon_node(self, target: str, node: str, *, idempotency_key: Unset | str = UNSET) -> Node:
         """cordonNode (POST /targets/{target}/nodes/{node}:cordon)."""
         return await self._c._call(
@@ -7408,6 +7674,10 @@ class AsyncTargetsResource:
     async def get_k8s_rbac(self, target: str) -> GetTargetK8SRbacResponse200:
         """getTargetK8sRbac (GET /targets/{target}/k8s-rbac)."""
         return await self._c._call("GET", f"/targets/{_q(target)}/k8s-rbac", GetTargetK8SRbacResponse200)
+
+    async def get_k8s_rbac_manifest(self) -> GetK8SRbacManifestResponse200:
+        """getK8sRbacManifest (GET /k8s-rbac)."""
+        return await self._c._call("GET", "/k8s-rbac", GetK8SRbacManifestResponse200)
 
     async def get_ssh_install(self, target: str, install: str) -> SSHInstall:
         """getSSHInstall (GET /targets/{target}/ssh-installs/{install})."""
@@ -7768,6 +8038,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateTenant": ("PATCH", "/tenants/{tenant}"),
     "listProjects": ("GET", "/projects"),
     "createProject": ("POST", "/projects"),
+    "getProjectLlmBudget": ("GET", "/projects/{project}/llm-budget"),
+    "updateProjectLlmBudget": ("PUT", "/projects/{project}/llm-budget"),
     "getProject": ("GET", "/projects/{project}"),
     "updateProject": ("PATCH", "/projects/{project}"),
     "deleteProject": ("DELETE", "/projects/{project}"),
@@ -7845,6 +8117,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "setTargetK8sCredential": ("PUT", "/targets/{target}/k8s-credential"),
     "verifyTargetK8sCredential": ("POST", "/targets/{target}/k8s-credential:verify"),
     "listSandboxDrivers": ("GET", "/sandbox-drivers"),
+    "checkSandboxDriver": ("POST", "/sandbox-drivers:check"),
+    "getK8sRbacManifest": ("GET", "/k8s-rbac"),
+    "checkK8sCredential": ("POST", "/k8s-credential:check"),
     "getTargetSandboxCredential": ("GET", "/targets/{target}/sandbox-credential"),
     "setTargetSandboxCredential": ("PUT", "/targets/{target}/sandbox-credential"),
     "getTargetEgressTranslation": ("GET", "/targets/{target}/egress-translation"),
@@ -7907,6 +8182,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateModelProvider": ("PATCH", "/model-providers/{provider}"),
     "deleteModelProvider": ("DELETE", "/model-providers/{provider}"),
     "testModelProvider": ("POST", "/model-providers/{provider}:test"),
+    "lookupModelGatewayCatalogMetadata": ("GET", "/model-gateway/catalog-metadata"),
     "listModelGatewayPresets": ("GET", "/model-gateway/presets"),
     "listModelGatewayProviders": ("GET", "/model-gateway/providers"),
     "createModelGatewayProvider": ("POST", "/model-gateway/providers"),
@@ -7949,6 +8225,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewayPolicy": ("GET", "/model-gateway/policies/{policy}"),
     "updateModelGatewayPolicy": ("PATCH", "/model-gateway/policies/{policy}"),
     "deleteModelGatewayPolicy": ("DELETE", "/model-gateway/policies/{policy}"),
+    "testModelGatewayPiiMasking": ("POST", "/model-gateway/pii:test"),
+    "simulateModelGatewayRouting": ("POST", "/model-gateway/routing:simulate"),
     "evaluateModelGatewayPolicies": ("POST", "/model-gateway/policies:evaluate"),
     "listModelVirtualKeys": ("GET", "/model-gateway/virtual-keys"),
     "revokeModelVirtualKey": ("POST", "/model-gateway/virtual-keys/{key}:revoke"),
@@ -7962,6 +8240,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewaySettings": ("GET", "/platform/model-gateway-settings"),
     "updateModelGatewaySettings": ("PATCH", "/platform/model-gateway-settings"),
     "denyModelGatewayPlugin": ("POST", "/platform/model-gateway/plugins/{plugin}:deny"),
+    "reconcileModelRouteAutoGroups": ("POST", "/model-route-groups:reconcile-auto"),
     "listModelRouteGroups": ("GET", "/model-route-groups"),
     "createModelRouteGroup": ("POST", "/model-route-groups"),
     "getModelRouteGroup": ("GET", "/model-route-groups/{route_group}"),
@@ -7970,6 +8249,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "publishModelRouteGroup": ("POST", "/model-route-groups/{route_group}:publish"),
     "listModelRouteGroupRevisions": ("GET", "/model-route-groups/{route_group}/revisions"),
     "getModelRouteGroupRevision": ("GET", "/model-route-groups/{route_group}/revisions/{revision}"),
+    "listModelRouteGroupsHealth": ("GET", "/model-route-groups:health"),
     "getModelRouteGroupHealth": ("GET", "/model-route-groups/{route_group}/health"),
     "resetModelRouteGroupCooldown": ("POST", "/model-route-groups/{route_group}:reset-cooldown"),
     "listSecrets": ("GET", "/secrets"),
@@ -8014,6 +8294,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "allowAgentPluginEgress": ("POST", "/agent-plugins/{plugin}/egress:allow"),
     "listCapabilityAssignments": ("GET", "/capability-assignments"),
     "setCapabilityAssignment": ("PUT", "/capability-assignments"),
+    "listCapabilityMarketplace": ("GET", "/capabilities/marketplace"),
+    "installCapabilityMarketplaceItem": ("POST", "/capabilities/marketplace:install"),
     "listInstanceCapabilities": ("GET", "/instances/{instance}/capabilities"),
     "setInstanceCapabilities": ("PATCH", "/instances/{instance}/capabilities"),
     "getTenantQuota": ("GET", "/quotas"),
@@ -8028,6 +8310,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getLlmUsageReport": ("GET", "/usage/llm/report"),
     "exportLlmUsageReport": ("GET", "/usage/llm/report/export"),
     "listLlmUsageBackendCosts": ("GET", "/usage/llm/backend-costs"),
+    "listLlmUsageRequestAttempts": ("GET", "/usage/llm/requests/{request_id}/attempts"),
     "listLlmUsageRequests": ("GET", "/usage/llm/requests"),
     "getDailyUsage": ("GET", "/usage/daily"),
     "listAuditLogs": ("GET", "/audit-logs"),

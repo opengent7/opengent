@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,7 +58,9 @@ type ModelAttempt struct {
 	RequestedModel string
 	StartedAt      time.Time
 	// true 时 RevisionID 为绑定快照版本而非当前发布版本。
-	Continuation bool
+	Continuation       bool
+	MatchedPolicyIDs   []string
+	ContentRouteSource string
 }
 
 type ModelAttemptResult struct {
@@ -106,6 +109,7 @@ type ModelGateway struct {
 	RevisionFencer         RouteRevisionFencer
 	ContinuationTTL        time.Duration
 	PIIRegistry            *pii.Registry
+	Budget                 BudgetChecker
 	ProbeClient            *http.Client
 	SavedNativeProbeClient *http.Client
 	// 仅供测试放行 httptest 回环地址，生产永不启用。
@@ -166,6 +170,8 @@ type ModelRoute struct {
 	LoopGuard             bool
 	StreamContinuation    bool
 	PIIMasking            bool
+	PIIMaskingOverride    string
+	PIIConfig             *domain.PIIMaskingConfig
 	ContentRoutingEnabled bool
 	ContentRouting        *domain.ContentRoutingPolicy
 	DecisionTarget        *DecisionTarget
@@ -254,10 +260,14 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 
 type ModelCaller struct {
 	Upstream
-	InstanceID    string
-	VirtualKeyID  string
-	RouteGroupIDs []string
-	ModelPatterns []string
+	InstanceID        string
+	VirtualKeyID      string
+	RouteGroupIDs     []string
+	ModelPatterns     []string
+	BudgetUSDDaily    *float64
+	BudgetUSDMonthly  *float64
+	BudgetTokensDaily *int64
+	MaxConcurrency    *int32
 }
 
 func (c ModelCaller) callerKind() string {
@@ -445,6 +455,22 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	rec.gateway.RouteGroupID, rec.gateway.RevisionID = rt.RouteGroupID, rt.RevisionID
+	if g.Budget != nil {
+		dec, berr := g.Budget.CheckAndAcquire(r.Context(), mc)
+		if berr != nil {
+			p.Logger.ErrorContext(r.Context(), "check model gateway budget", "tenant_id", caller.TenantID, "project_id", caller.ProjectID, "virtual_key_id", mc.VirtualKeyID, "error", berr)
+			fail(http.StatusServiceUnavailable, domain.LLMStatusFailed, domain.LLMErrorInternal, errs.CodeUnavailable, "model gateway unavailable")
+			return
+		}
+		if !dec.Allowed {
+			p.Logger.InfoContext(r.Context(), "model gateway request rejected by budget guard", "tenant_id", caller.TenantID, "project_id", caller.ProjectID, "virtual_key_id", mc.VirtualKeyID, "reason", dec.Reason)
+			fail(dec.HTTPStatus, domain.LLMStatusDenied, domain.LLMErrorDenied, dec.ErrCode, dec.Message)
+			return
+		}
+		if dec.Release != nil {
+			defer dec.Release()
+		}
+	}
 	for _, skip := range rt.Skipped {
 		p.Logger.InfoContext(r.Context(), "model gateway route member skipped", "instance_id", instanceID, "tenant_id", caller.TenantID,
 			"route_group_id", rt.RouteGroupID, "provider_id", skip.ProviderID, "plugin_key", skip.PluginKey, "reason", skip.Reason)
@@ -503,7 +529,8 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	contentPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyNeedsContentFor(
 		rt.Policies, mc.callerKind(), caller.ProjectID, rt.RouteGroupID, policyModelSlug, string(proto),
 	)
-	if continuation && (rt.PIIMasking || contentRoutingActive || enforcedContentPolicyActive) {
+	routePIIMasking := domain.EffectiveRoutePIIMasking(rt.PIIMasking, rt.PIIMaskingOverride, false)
+	if continuation && (routePIIMasking || contentRoutingActive || enforcedContentPolicyActive) {
 		// PII 脱敏、内容路由及内容检测策略与有状态 continuation 互斥。
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported, continuationPhase3ConflictMessage)
 		return
@@ -600,13 +627,13 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	origReqTokens := int64(len(body) / 4)
 
 	// PII 脱敏须先于内容路由/决策模型执行，确保决策摘录不含明文敏感信息。
-	effectivePIIMasking := rt.PIIMasking || policyRes.RequirePIIRedaction
+	effectivePIIMasking := domain.EffectiveRoutePIIMasking(rt.PIIMasking, rt.PIIMaskingOverride, policyRes.RequirePIIRedaction)
 	reqBody := body
 	var piiSess *pii.Session
 	if effectivePIIMasking {
 		piiSess = p.piiSession(caller.TenantID)
 		defer piiSess.Clear()
-		if masked, changed := pii.MaskRequestBody(proto, body, piiSess); changed {
+		if masked, changed := pii.MaskRequestBodyWithConfig(proto, body, piiSess, pii.ConfigFromDomain(rt.PIIConfig)); changed {
 			reqBody = masked
 			defer clear(masked)
 		}
@@ -631,13 +658,14 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	ordered := state.OrderWithPolicy(rt.RevisionID, cands, sticky, routePolicy)
 	budget := g.attempts()
 	contentAppliedEffort := false
+	contentRouteSource := ""
 	if continuation {
 		// 有状态 continuation 禁止重试或故障切换，仅尝试绑定候选一次。
 		ordered, budget = cands[:1], 1
 	} else {
 		if isInferencePath && contentRoutingActive {
 			var routedBody []byte
-			ordered, routedBody, _, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
+			ordered, routedBody, contentRouteSource, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
 			if len(routedBody) > 0 && (len(reqBody) == 0 || &routedBody[0] != &reqBody[0]) {
 				reqBody = routedBody
 				defer clear(routedBody)
@@ -698,12 +726,21 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			g.finishAttempt(ctx, p, prev)
 			rec.gateway.FinalAttempt, last, lastUsage = nil, modelgateway.CallResult{}, nil
 		}
+		var matchedPolicyIDs []string
+		if len(policyRes.Matched) > 0 {
+			matchedPolicyIDs = make([]string, 0, len(policyRes.Matched))
+			for _, m := range policyRes.Matched {
+				if m.PolicyID != "" {
+					matchedPolicyIDs = append(matchedPolicyIDs, m.PolicyID)
+				}
+			}
+		}
 		attempt := ModelAttempt{
 			AttemptID: ids.New(ids.LLMAttempt), RequestID: rec.gateway.RequestID, AttemptNo: called + 1,
 			TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, InstanceID: instanceID,
 			CallerKind: mc.callerKind(), VirtualKeyID: mc.VirtualKeyID, TargetScope: targetScope(caller), RouteGroupID: rt.RouteGroupID, RevisionID: rt.RevisionID,
 			ProviderID: c.ProviderID, AccountID: c.AccountID, RequestedModel: meta.Model, StartedAt: p.now().UTC(),
-			Continuation: continuation,
+			Continuation: continuation, MatchedPolicyIDs: matchedPolicyIDs, ContentRouteSource: contentRouteSource,
 		}
 		if err := g.startAttempt(ctx, p, attempt); err != nil {
 			last = modelgateway.CallResult{}
@@ -811,6 +848,25 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		if sticky != "" && !continuation {
 			cacheTokens := int64(last.Usage.CacheRead + last.Usage.CacheWrite)
 			state.StickWithUsage(sticky, out.Last, cacheTokens)
+		}
+	}
+	if g.Budget != nil {
+		totalTokens := rec.gateway.InputTokens + rec.gateway.OutputTokens + rec.gateway.CacheReadTokens + rec.gateway.CacheWriteTokens
+		var spentUSD float64
+		if rec.gateway.Price != nil {
+			if c, cerr := domain.EstimateLLMCost(&rec.gateway.Price.Price, rec.gateway.UsageStatus, domain.LLMTokens{
+				Input:      rec.gateway.InputTokens,
+				Output:     rec.gateway.OutputTokens,
+				CacheRead:  rec.gateway.CacheReadTokens,
+				CacheWrite: rec.gateway.CacheWriteTokens,
+			}); cerr == nil && c.Status == domain.LLMCostEstimated && c.Currency == domain.DefaultCostCurrency {
+				if v, perr := strconv.ParseFloat(c.Amount, 64); perr == nil && v > 0 {
+					spentUSD = v
+				}
+			}
+		}
+		if spentUSD > 0 || totalTokens > 0 {
+			g.Budget.RecordSpend(caller.TenantID, caller.ProjectID, mc.VirtualKeyID, spentUSD, totalTokens)
 		}
 	}
 }

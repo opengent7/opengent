@@ -6,6 +6,11 @@ RETURNING *;
 -- name: GetTarget :one
 SELECT * FROM execution_targets WHERE tenant_id = $1 AND id = $2;
 
+-- name: TargetNameExists :one
+SELECT EXISTS (
+    SELECT 1 FROM execution_targets WHERE tenant_id = $1 AND name = $2
+) AS exists;
+
 -- name: LockTarget :one
 -- 删除目标时锁定目标行，和 target_nodes 的外键检查串行化，避免并发注册后被级联删除。
 SELECT * FROM execution_targets WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
@@ -175,6 +180,15 @@ UPDATE target_k8s_credentials SET check_result = $3, checked_at = $4, healthy = 
 WHERE tenant_id = $1 AND target_id = $2
 RETURNING *;
 
+-- name: SetTargetK8sCredentialCheckIfMatches :one
+-- 手动重新校验在行锁内按凭据密文条件写回，并返回写入前的 check_result，防止并发验证重复发送同一告警。
+UPDATE target_k8s_credentials c
+SET check_result = sqlc.arg('check_result'), checked_at = sqlc.arg('checked_at'), healthy = sqlc.arg('healthy'), updated_at = now()
+FROM (SELECT o.target_id, o.check_result FROM target_k8s_credentials o
+      WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.target_id = sqlc.arg('target_id') FOR UPDATE) old
+WHERE c.tenant_id = sqlc.arg('tenant_id') AND c.target_id = old.target_id AND c.credential_enc = sqlc.arg('credential_enc')
+RETURNING c.*, old.check_result AS was_check_result;
+
 -- name: GetTargetK8sCredentialForUpdate :one
 -- 更换凭据时锁定当前凭据，先校验新凭据再决定是否替换。
 SELECT * FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE;
@@ -243,6 +257,60 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = sqlc.arg('target_id') AN
 UPDATE target_sandbox_configs SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
 RETURNING *;
+
+-- name: SetTargetSandboxCheckIfCredentialMatches :one
+-- 手动重新校验仅在凭据密文与影响探测/健康判定的配置均未变更时写回，避免旧探测覆盖并发轮换或配置变更结果。
+UPDATE target_sandbox_configs
+SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+  AND credential_enc = $6
+  AND driver = $7
+  AND hosting = $8
+  AND endpoint = $9
+  AND sandbox_url = $10
+  AND platform_entry = $11
+  AND options = $12
+  AND settings = $13
+RETURNING *;
+
+-- name: EnsureTargetProbeBucket :exec
+INSERT INTO target_probe_buckets (tenant_id, window_start, used_count, updated_at)
+VALUES ($1, $2, 0, now())
+ON CONFLICT (tenant_id) DO NOTHING;
+
+-- name: GetTargetProbeBucketForUpdate :one
+SELECT tenant_id, window_start, used_count, updated_at
+FROM target_probe_buckets
+WHERE tenant_id = $1
+FOR UPDATE;
+
+-- name: GetDatabaseClockTimestamp :one
+SELECT clock_timestamp()::timestamptz AS db_now;
+
+-- name: UpsertTargetProbeBucket :exec
+INSERT INTO target_probe_buckets (tenant_id, window_start, used_count, updated_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (tenant_id) DO UPDATE
+SET window_start = EXCLUDED.window_start,
+    used_count = EXCLUDED.used_count,
+    updated_at = EXCLUDED.updated_at
+WHERE target_probe_buckets.tenant_id = $1;
+
+-- name: DeleteExpiredTargetProbeLeases :exec
+DELETE FROM target_probe_leases
+WHERE tenant_id = $1 AND expires_at <= $2;
+
+-- name: CountActiveTargetProbeLeases :one
+SELECT count(*) FROM target_probe_leases
+WHERE tenant_id = $1 AND expires_at > $2;
+
+-- name: InsertTargetProbeLease :exec
+INSERT INTO target_probe_leases (id, tenant_id, expires_at)
+VALUES ($1, $2, $3);
+
+-- name: DeleteTargetProbeLease :exec
+DELETE FROM target_probe_leases
+WHERE tenant_id = $1 AND id = $2;
 
 -- name: UpdateTargetSandboxConfig :one
 UPDATE target_sandbox_configs

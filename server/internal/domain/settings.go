@@ -85,9 +85,11 @@ type SecurityPolicy struct {
 	ModelGatewayLoopGuard          bool `json:"model_gateway_loop_guard"`
 	ModelGatewayStreamContinuation bool `json:"model_gateway_stream_continuation"`
 	// 纯内存规则 PII 脱敏回填，与有状态 continuation 互斥。
-	ModelGatewayPIIMasking bool `json:"model_gateway_pii_masking"`
+	ModelGatewayPIIMasking bool              `json:"model_gateway_pii_masking"`
+	ModelGatewayPIIConfig  *PIIMaskingConfig `json:"model_gateway_pii_config,omitempty"`
 	// 与有状态 continuation 互斥。
 	ModelGatewayContentRouting bool `json:"model_gateway_content_routing"`
+	ModelGatewayRoutingDefaults
 	RuntimeSwitches
 	SandboxSwitches
 	VisibilitySwitches
@@ -119,10 +121,11 @@ func DefaultSecurityPolicy() SecurityPolicy {
 	return SecurityPolicy{
 		MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
 		InstanceModelGateway: true, ModelVirtualKeyMaxTTLDays: VirtualKeyDefaultMaxTTLDays, RuntimeSwitches: DefaultRuntimeSwitches(),
-		SandboxSwitches:           DefaultSandboxSwitches(),
-		ModelKeySwitches:          DefaultModelKeySwitches(),
-		ModelContinuationSwitches: DefaultModelContinuationSwitches(),
-		ModelRestartSwitches:      DefaultModelRestartSwitches(),
+		SandboxSwitches:             DefaultSandboxSwitches(),
+		ModelKeySwitches:            DefaultModelKeySwitches(),
+		ModelContinuationSwitches:   DefaultModelContinuationSwitches(),
+		ModelRestartSwitches:        DefaultModelRestartSwitches(),
+		ModelGatewayRoutingDefaults: DefaultModelGatewayRoutingDefaults(),
 	}
 }
 
@@ -145,6 +148,7 @@ func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
 	p.ModelKeySwitches = p.ModelKeySwitches.lenient()
 	p.ModelContinuationSwitches = p.ModelContinuationSwitches.lenient()
 	p.ModelRestartSwitches = p.ModelRestartSwitches.lenient()
+	p.ModelGatewayRoutingDefaults = p.ModelGatewayRoutingDefaults.lenient()
 	return p, nil
 }
 
@@ -169,6 +173,14 @@ func (p SecurityPolicy) Validate() error {
 	}
 	if err := p.ModelRestartSwitches.Validate(); err != nil {
 		return err
+	}
+	if err := p.ModelGatewayRoutingDefaults.Validate(); err != nil {
+		return err
+	}
+	if p.ModelGatewayPIIConfig != nil {
+		if _, err := p.ModelGatewayPIIConfig.NormalizeAndValidate(); err != nil {
+			return err
+		}
 	}
 	return ValidateSandboxLevel(p.MinSandboxLevel)
 }

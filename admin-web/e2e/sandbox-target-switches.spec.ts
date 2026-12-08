@@ -7,6 +7,8 @@ test.describe("sandbox target switches", () => {
     const state = await mockApi(page, { persona: "superAdmin" });
     await page.goto("./platform/settings");
     const card = page.locator("[data-slot=card]").filter({ hasText: "沙箱平台驱动" });
+    await expect(card.getByRole("switch", { name: "CubeSandbox" })).toBeChecked();
+    await expect(card.getByRole("switch", { name: "Perplexity SPACE" })).toBeChecked();
     await expect(card.getByRole("switch", { name: "Vercel Sandbox" })).toBeChecked();
     await expect(card.getByRole("button", { name: "保存" })).toBeDisabled();
     await card.getByRole("switch", { name: "Vercel Sandbox" }).click();
@@ -26,18 +28,13 @@ test.describe("sandbox target switches", () => {
     await dialog.getByRole("button", { name: /沙箱平台/ }).click();
     await dialog.getByRole("button", { name: "OpenSandbox", exact: true }).click();
     await dialog.getByLabel("平台 API 地址").fill("http://10.0.0.5:8090");
-    await dialog.getByLabel("并发限额").fill("3");
-    await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByLabel("名称").fill("osb");
-    await dialog.getByRole("button", { name: "下一步" }).click();
-    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
     await dialog.getByLabel("API Key").fill("good-key");
-    await dialog.getByRole("button", { name: "保存并校验" }).click();
-    await dialog.getByRole("button", { name: "查看机器" }).click();
+    await dialog.getByRole("button", { name: "测试并保存" }).click();
     await expect(page).toHaveURL(/targets\/tgt_osb/);
     await expect(page.getByText("目标设置", { exact: true })).toBeVisible();
     await expect(page.getByRole("switch", { name: "严格账号校验" })).toHaveCount(0);
-    await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toHaveCount(0);
+    await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toBeChecked();
 
     const target = state.targets.find((x) => x.id === "tgt_osb")!;
     const sb = target.sandbox!;
@@ -53,7 +50,12 @@ test.describe("sandbox target switches", () => {
     };
     await page.reload();
     await expect(page.getByText("平台已不再提供这个驱动")).toBeVisible();
-    await page.getByRole("switch", { name: "严格账号校验" }).click();
+    const strictSwitch = page.getByRole("switch", { name: "严格账号校验" });
+    await strictSwitch.click();
+    await strictSwitch
+      .locator("xpath=ancestor::*[@data-slot='field']")
+      .getByRole("button", { name: "查看说明" })
+      .click();
     await expect(page.getByText(/按校验失败处理，目标为不可用/)).toBeVisible();
     await page.getByRole("switch", { name: "运行自定义镜像" }).click();
     await page.getByLabel("保留快照份数").fill("11");

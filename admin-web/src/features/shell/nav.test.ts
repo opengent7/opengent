@@ -54,21 +54,28 @@ describe("service account navigation", () => {
 describe("merged navigation entries", () => {
   const modelGatewayOnly = (action: string | undefined) => action === "model_gateway.manage";
   const configOnly = (action: string | undefined) => action === "config.view";
+  const auditorOnly = (action: string | undefined) => action === "model_gateway_policy.read";
 
   it("shows one entry per section linking to the first permitted child", () => {
     const items = visibleNav(TENANT_NAV, () => true).flatMap((g) => g.items);
     expect(items.map((i) => i.key)).toContain("machines");
+    expect(items.map((i) => i.key)).toContain("secrets");
     expect(items.map((i) => i.key)).not.toContain("nodes");
     const models = items.find((i) => i.key === "models");
     expect(models?.to).toBe("/t/$tenantSlug/config/model-gateway");
     expect(models?.children?.map((c) => c.key)).toEqual([
       "modelGateway",
       "routeGroups",
-      "modelGatewayPolicies",
-      "modelGatewayPlugins",
+      "modelGatewayHealth",
       "modelVirtualKeys",
-      "modelProviders",
     ]);
+
+    const legacyGatewayOff = visibleNav(TENANT_NAV, () => true, { gatewayEnabled: false }).flatMap(
+      (g) => g.items,
+    );
+    expect(legacyGatewayOff.find((i) => i.key === "models")?.children?.map((c) => c.key)).toContain(
+      "modelProviders",
+    );
 
     const limited = visibleNav(TENANT_NAV, modelGatewayOnly).flatMap((g) => g.items);
     expect(limited.map((i) => i.key)).toEqual(["models"]);
@@ -79,6 +86,11 @@ describe("merged navigation entries", () => {
     expect(legacyOnly.find((i) => i.key === "models")?.to).toBe(
       "/t/$tenantSlug/config/model-providers",
     );
+
+    const auditorNav = visibleNav(TENANT_NAV, auditorOnly).flatMap((g) => g.items);
+    expect(auditorNav.find((i) => i.key === "models")?.to).toBe(
+      "/t/$tenantSlug/config/model-gateway-policies",
+    );
   });
 
   it("hides a merged entry when no child is permitted", () => {
@@ -88,7 +100,9 @@ describe("merged navigation entries", () => {
 
   it("keeps every child page reachable from the command palette", () => {
     const keys = navLeaves(TENANT_NAV).map((i) => i.key);
-    expect(keys).toEqual(expect.arrayContaining(["targets", "nodes", "routeGroups"]));
+    expect(keys).toEqual(
+      expect.arrayContaining(["targets", "nodes", "routeGroups", "secrets", "modelGatewayHealth"]),
+    );
     expect(keys).not.toContain("machines");
   });
 
@@ -97,6 +111,14 @@ describe("merged navigation entries", () => {
     expect(isNavItemActive(machines, { tenantSlug: "acme" }, "/t/acme/nodes")).toBe(true);
     expect(isNavItemActive(machines, { tenantSlug: "acme" }, "/t/acme/targets/tgt_1")).toBe(true);
     expect(isNavItemActive(machines, { tenantSlug: "acme" }, "/t/acme/instances")).toBe(false);
+
+    const models = TENANT_NAV.flatMap((g) => g.items).find((i) => i.key === "models")!;
+    expect(
+      isNavItemActive(models, { tenantSlug: "acme" }, "/t/acme/config/model-gateway-plugins"),
+    ).toBe(true);
+    expect(
+      isNavItemActive(models, { tenantSlug: "acme" }, "/t/acme/config/model-gateway-policies"),
+    ).toBe(true);
   });
 
   it("shows section tabs on child list pages only", () => {
@@ -111,5 +133,8 @@ describe("merged navigation entries", () => {
     expect(
       sectionTabs(visibleNav(TENANT_NAV, modelGatewayOnly), params, "/t/acme/config/route-groups"),
     ).toHaveLength(4);
+    expect(
+      sectionTabs(nav, params, "/t/acme/config/model-gateway-policies").map((t) => t.key),
+    ).toEqual(["modelGateway", "routeGroups", "modelGatewayHealth", "modelVirtualKeys"]);
   });
 });

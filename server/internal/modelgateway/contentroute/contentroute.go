@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	mgpolicy "github.com/opengent7/opengent/server/internal/modelgateway/policy"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -32,17 +33,27 @@ type Decision struct {
 }
 
 func ExtractFeatures(proto wire.Protocol, body []byte) Features {
+	var f Features
+	// Unify structural tool/image/file detection with policy.ExtractFeatures so both engines agree on every payload.
+	if pf, ok := mgpolicy.ExtractFeatures(proto, body); ok {
+		f.HasTools = pf.HasTools
+		f.HasImages = pf.HasImages
+		f.MessageChars = pf.MessageChars
+	}
 	ir, err := translate.ParseRequest(proto, body)
 	if err != nil || ir == nil {
-		return Features{}
+		return f
 	}
-	f := Features{HasTools: len(ir.Tools) > 0, MessageChars: len(ir.System)}
+	if len(ir.Tools) > 0 {
+		f.HasTools = true
+	}
+	irChars := len(ir.System)
 	for _, m := range ir.Messages {
 		var userBuf strings.Builder
 		for _, p := range m.Parts {
 			switch p.Kind {
 			case translate.Text:
-				f.MessageChars += len(p.Text)
+				irChars += len(p.Text)
 				if m.Role == "user" {
 					if userBuf.Len() > 0 {
 						userBuf.WriteByte('\n')
@@ -52,19 +63,27 @@ func ExtractFeatures(proto wire.Protocol, body []byte) Features {
 			case translate.Image, translate.File:
 				f.HasImages = true
 			case translate.ToolResult:
-				f.MessageChars += len(p.Text)
+				irChars += len(p.Text)
 			}
 		}
 		if m.Role == "user" && userBuf.Len() > 0 {
 			f.LastUserText = userBuf.String()
 		}
 	}
+	if irChars > f.MessageChars {
+		f.MessageChars = irChars
+	}
 	return f
 }
 
 func MatchRule(rules []domain.ContentRoutingRule, f Features) (Decision, bool) {
+	dec, _, ok := MatchRuleWithIndex(rules, f)
+	return dec, ok
+}
+
+func MatchRuleWithIndex(rules []domain.ContentRoutingRule, f Features) (Decision, int, bool) {
 	lowerUser := strings.ToLower(f.LastUserText)
-	for _, r := range rules {
+	for i, r := range rules {
 		if r.HasTools != nil && *r.HasTools != f.HasTools {
 			continue
 		}
@@ -89,9 +108,9 @@ func MatchRule(rules []domain.ContentRoutingRule, f Features) (Decision, bool) {
 				continue
 			}
 		}
-		return Decision{MemberIndex: r.TargetMemberIndex, ReasoningEffort: r.ReasoningEffort}, true
+		return Decision{MemberIndex: r.TargetMemberIndex, ReasoningEffort: r.ReasoningEffort}, i, true
 	}
-	return Decision{}, false
+	return Decision{}, -1, false
 }
 
 func PromoteMember(cands []route.Candidate, memberIndexes []int, targetSnapshotIndex int) []route.Candidate {

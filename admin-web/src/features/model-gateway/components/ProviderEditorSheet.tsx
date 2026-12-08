@@ -60,8 +60,16 @@ import {
   type EffortRounding,
   EffortRoundingField,
 } from "~/features/model-gateway/components/EffortRoundingField";
-import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
+import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
+import {
+  ExternalConnectorEditor,
+  type ExternalPluginKey,
+} from "~/features/model-gateway/components/ExternalConnectorEditor";
 import { ProviderPresetPicker } from "~/features/model-gateway/components/ProviderPresetPicker";
+import {
+  autoPublishRouteGroupsForProvider,
+  type AutoPublishModelTarget,
+} from "~/features/model-gateway/autoPublishRoutes";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import {
   displayHost,
@@ -92,6 +100,7 @@ import {
   transitionSelectPreset,
 } from "~/features/model-gateway/providerDraft";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
+import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { cn } from "~/lib/utils";
 
@@ -131,6 +140,9 @@ type ProviderEditorSheetProps = {
   tenant: string;
   initial: GatewayProvider | null;
   duplicateFrom?: ProviderEditorDuplicate | null;
+  initialMode?: "native" | "external";
+  initialExternalPlugin?: ExternalPluginKey;
+  defaultAutoPublishRoutes?: boolean;
   onClose: () => void;
   onSaved?: (provider: GatewayProvider) => void;
   onRequestDelete?: (provider: GatewayProvider) => void;
@@ -169,7 +181,7 @@ function defaultPlaceholderForProtocol(proto: Protocol): string {
 }
 
 function protoShortTag(p: Protocol): string {
-  if (p === "chat") return "O";
+  if (p === "chat") return "C";
   if (p === "responses") return "R";
   return "A";
 }
@@ -184,15 +196,27 @@ export function ProviderEditorSheet({
   tenant,
   initial,
   duplicateFrom,
+  initialMode = "native",
+  initialExternalPlugin,
+  defaultAutoPublishRoutes = false,
   onClose,
   onSaved,
   onRequestDelete,
   onRequestDuplicate,
 }: ProviderEditorSheetProps) {
-  const [createExternal, setCreateExternal] = useState(false);
+  const [createExternal, setCreateExternal] = useState(initialMode === "external");
 
   if ((initial && initial.provider_kind === "external_connector") || (!initial && createExternal)) {
-    return <ProviderDialog tenant={tenant} initial={initial} onClose={onClose} onSaved={onSaved} />;
+    return (
+      <ExternalConnectorEditor
+        tenant={tenant}
+        initial={initial}
+        initialPluginKey={initialExternalPlugin}
+        onSwitchToNative={!initial ? () => setCreateExternal(false) : undefined}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
   }
 
   return (
@@ -200,6 +224,7 @@ export function ProviderEditorSheet({
       tenant={tenant}
       initial={initial}
       duplicateFrom={duplicateFrom}
+      defaultAutoPublishRoutes={defaultAutoPublishRoutes}
       onSwitchToExternal={!initial ? () => setCreateExternal(true) : undefined}
       onClose={onClose}
       onSaved={onSaved}
@@ -209,7 +234,10 @@ export function ProviderEditorSheet({
   );
 }
 
-type NativeProviderEditorProps = Omit<ProviderEditorSheetProps, "initial"> & {
+type NativeProviderEditorProps = Omit<
+  ProviderEditorSheetProps,
+  "initial" | "initialMode" | "initialExternalPlugin"
+> & {
   initial: GatewayProvider | null;
   onSwitchToExternal?: () => void;
 };
@@ -218,6 +246,7 @@ function NativeProviderEditor({
   tenant,
   initial,
   duplicateFrom,
+  defaultAutoPublishRoutes = false,
   onSwitchToExternal,
   onClose,
   onSaved,
@@ -271,6 +300,10 @@ function NativeProviderEditor({
   const [effortRounding, setEffortRounding] = useState<EffortRounding>(
     duplicateFrom?.effortRounding ?? (initial?.effort_rounding as EffortRounding) ?? "inherit",
   );
+  const [priceRateInput, setPriceRateInput] = useState(
+    initial?.price_rate !== undefined ? String(initial.price_rate) : "1",
+  );
+  const [countFree, setCountFree] = useState(initial?.count_free ?? false);
   const [modelSync, setModelSync] = useState(initial?.model_sync === "on");
   const [autoDisableMissing, setAutoDisableMissing] = useState(
     initial?.auto_disable_missing ?? false,
@@ -304,6 +337,13 @@ function NativeProviderEditor({
     ...allCatalogEntriesQuery(tenant, initial?.id ?? ""),
     enabled: editing,
   });
+  const tenantDetailQuery = useQuery({
+    ...tenantQuery(tenant),
+    enabled: !editing,
+  });
+  const autoGroupsEnabled = Boolean(
+    tenantDetailQuery.data?.security_policy.model_gateway_auto_groups,
+  );
 
   const catalogReady = !editing || catalogQuery.isSuccess;
 
@@ -326,8 +366,13 @@ function NativeProviderEditor({
   const [rotatingAccountId, setRotatingAccountId] = useState<string | null>(null);
   const [rotateKeyValue, setRotateKeyValue] = useState("");
   const [editingLimitsId, setEditingLimitsId] = useState<string | null>(null);
+  const [editLabelValue, setEditLabelValue] = useState("");
   const [editConcValue, setEditConcValue] = useState("");
   const [editRpmValue, setEditRpmValue] = useState("");
+  const [showCreateLimits, setShowCreateLimits] = useState(false);
+  const [editingCatalogEntry, setEditingCatalogEntry] = useState<CatalogEntry | null>(null);
+  const [manualModelError, setManualModelError] = useState<string | null>(null);
+  const [autoPublishRoutes, setAutoPublishRoutes] = useState(!editing && defaultAutoPublishRoutes);
   const [deletingAccount, setDeletingAccount] = useState<GatewayAccount | null>(null);
   const [deleteAccountError, setDeleteAccountError] = useState<unknown>(null);
 
@@ -1225,18 +1270,49 @@ function NativeProviderEditor({
   });
 
   const saveAccountLimits = useApiMutation({
-    mutationFn: ({ accountId, conc, rpm }: { accountId: string; conc: string; rpm: string }) => {
+    mutationFn: ({
+      accountId,
+      label,
+      conc,
+      rpm,
+    }: {
+      accountId: string;
+      label: string;
+      conc: string;
+      rpm: string;
+    }) => {
+      const trimmedLabel = label.trim();
+      if (!trimmedLabel || trimmedLabel.length > 100) {
+        throw new Error(t("modelGateway:validation.accountLabel"));
+      }
       const limits: { max_concurrency?: number; max_rpm?: number } = {};
-      if (conc.trim() !== "") limits.max_concurrency = Number.parseInt(conc, 10);
-      if (rpm.trim() !== "") limits.max_rpm = Number.parseInt(rpm, 10);
+      if (conc.trim() !== "") {
+        const parsed = Number(conc.trim());
+        if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_CONCURRENCY) {
+          throw new Error(
+            t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_CONCURRENCY }),
+          );
+        }
+        limits.max_concurrency = parsed;
+      }
+      if (rpm.trim() !== "") {
+        const parsed = Number(rpm.trim());
+        if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_RPM) {
+          throw new Error(t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_RPM }));
+        }
+        limits.max_rpm = parsed;
+      }
       return api.modelGateway.updateAccount({
         path: { provider: initial!.id, account: accountId },
-        body: { limits },
+        body: { account_label: trimmedLabel, limits },
       });
     },
     invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
     success: t("modelGateway:accounts.updated"),
-    error: (err) => gatewayErrorMessage(err, "accountSave"),
+    error: (err) =>
+      err instanceof Error && !("code" in err)
+        ? err.message
+        : gatewayErrorMessage(err, "accountSave"),
     onSuccess: () => setEditingLimitsId(null),
   });
 
@@ -1283,9 +1359,24 @@ function NativeProviderEditor({
           .map((a, idx) => {
             const key = a.apiKey.trim();
             if (!API_KEY_RE.test(key)) throw new Error(t("modelGateway:validation.apiKeyFormat"));
-            const conc =
-              a.maxConcurrency.trim() === "" ? undefined : Number.parseInt(a.maxConcurrency, 10);
-            const rpm = a.maxRpm.trim() === "" ? undefined : Number.parseInt(a.maxRpm, 10);
+            let conc: number | undefined;
+            if (a.maxConcurrency.trim() !== "") {
+              const parsed = Number(a.maxConcurrency.trim());
+              if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_CONCURRENCY) {
+                throw new Error(
+                  t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_CONCURRENCY }),
+                );
+              }
+              conc = parsed;
+            }
+            let rpm: number | undefined;
+            if (a.maxRpm.trim() !== "") {
+              const parsed = Number(a.maxRpm.trim());
+              if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_RPM) {
+                throw new Error(t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_RPM }));
+              }
+              rpm = parsed;
+            }
             return {
               auth_kind: "api_key" as const,
               account_label: a.label.trim() || `Key ${idx + 1}`,
@@ -1298,9 +1389,13 @@ function NativeProviderEditor({
             };
           });
 
+        let skippedUnroutableCount = 0;
         const modelsPayload = selectedModels.flatMap((m) => {
           const protocols = routableProtos(m.protocols, true);
-          if (protocols.length === 0) return [];
+          if (protocols.length === 0) {
+            skippedUnroutableCount += 1;
+            return [];
+          }
           return [
             {
               backend_model: m.id,
@@ -1313,7 +1408,11 @@ function NativeProviderEditor({
           ];
         });
 
-        return api.modelGateway.createProvider({
+        const parsedRate = Number(priceRateInput.trim() || "1");
+        if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100) {
+          throw new Error(t("modelGateway:providerEditor.priceRateError"));
+        }
+        const created = await api.modelGateway.createProvider({
           body: {
             plugin_key: "opengent",
             conversion: "opengent",
@@ -1329,6 +1428,8 @@ function NativeProviderEditor({
             fetch_models: fetchModels,
             allowed_project_ids: allowedProjectIds,
             effort_rounding: effortRounding === "inherit" ? undefined : effortRounding,
+            ...(parsedRate !== 1 ? { price_rate: parsedRate } : {}),
+            ...(countFree ? { count_free: true } : {}),
             model_sync: modelSync ? "on" : "off",
             auto_disable_missing: autoDisableMissing,
             disable_on_empty_list: autoDisableMissing && disableOnEmptyList,
@@ -1337,6 +1438,63 @@ function NativeProviderEditor({
             models: modelsPayload.length > 0 ? modelsPayload : undefined,
           },
         });
+        if (skippedUnroutableCount > 0) {
+          toast.add({
+            type: "warning",
+            title: t("modelGateway:providerEditor.skippedUnroutableToast", {
+              count: skippedUnroutableCount,
+            }),
+          });
+        }
+        if (!autoGroupsEnabled && autoPublishRoutes && modelsPayload.length > 0 && enabled) {
+          const targets: AutoPublishModelTarget[] = modelsPayload.map((m) => ({
+            backendModel: m.backend_model,
+            modelSlug: m.model_slug,
+            displayName: m.display_name,
+            protocol: m.protocols[0]!,
+            protocols: m.protocols,
+          }));
+          try {
+            const summary = await autoPublishRouteGroupsForProvider(created, targets);
+            void queryClient.invalidateQueries({ queryKey: modelGatewayKeys.routeGroups(tenant) });
+            if (summary.created > 0 || summary.updated > 0) {
+              toast.add({
+                type: summary.failed.length > 0 ? "warning" : "success",
+                title: t("modelGateway:providerEditor.autoPublishDone", {
+                  created: summary.created,
+                  updated: summary.updated,
+                  failed: summary.failed.length,
+                }),
+              });
+            }
+            if (summary.skippedDraftsOrScope > 0) {
+              toast.add({
+                type: "info",
+                title: t("modelGateway:providerEditor.autoPublishSkippedDrafts", {
+                  count: summary.skippedDraftsOrScope,
+                }),
+              });
+            }
+            if (summary.failed.length > 0) {
+              toast.add({
+                type: "warning",
+                title: t("modelGateway:providerEditor.autoPublishFailed", {
+                  failed: summary.failed.length,
+                  reason: gatewayErrorMessage(summary.failed[0]!.error, "publish"),
+                }),
+              });
+            }
+          } catch (err) {
+            toast.add({
+              type: "warning",
+              title: t("modelGateway:providerEditor.autoPublishFailed", {
+                failed: targets.length,
+                reason: gatewayErrorMessage(err, "publish"),
+              }),
+            });
+          }
+        }
+        return created;
       }
 
       // Send URL fields only when edited to preserve in-use 409 guards and untouched legacy upstream_base_url.
@@ -1344,6 +1502,10 @@ function NativeProviderEditor({
       const changedStr = (next: string, orig: string | undefined) =>
         next.trim() !== (orig ?? "") ? next.trim() : undefined;
 
+      const parsedRate = Number(priceRateInput.trim() || "1");
+      if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100) {
+        throw new Error(t("modelGateway:providerEditor.priceRateError"));
+      }
       const updated = await api.modelGateway.updateProvider({
         path: { provider: initial.id },
         body: {
@@ -1370,6 +1532,8 @@ function NativeProviderEditor({
           allowed_project_ids: allowedProjectIds,
           effort_rounding:
             effortRounding !== (initial.effort_rounding ?? "inherit") ? effortRounding : undefined,
+          price_rate: parsedRate !== (initial.price_rate ?? 1) ? parsedRate : undefined,
+          count_free: countFree !== (initial.count_free ?? false) ? countFree : undefined,
           model_sync: modelSync ? "on" : "off",
           auto_disable_missing: autoDisableMissing,
           disable_on_empty_list: autoDisableMissing && disableOnEmptyList,
@@ -1484,7 +1648,12 @@ function NativeProviderEditor({
 
   const handleAddManualModel = () => {
     const id = manualModelInput.trim();
-    if (!id || !BACKEND_MODEL_RE.test(id)) return;
+    if (!id) return;
+    if (!BACKEND_MODEL_RE.test(id)) {
+      setManualModelError(t("modelGateway:validation.backendModel"));
+      return;
+    }
+    setManualModelError(null);
     const configured = effectiveConfiguredProtocols(
       currentDraftUrls(),
       officialUpstreamForDefaults,
@@ -1994,6 +2163,7 @@ function NativeProviderEditor({
                                       setEditingLimitsId(null);
                                     } else {
                                       setEditingLimitsId(acc.id);
+                                      setEditLabelValue(acc.account_label);
                                       setEditConcValue(
                                         acc.limits.max_concurrency != null
                                           ? String(acc.limits.max_concurrency)
@@ -2100,9 +2270,16 @@ function NativeProviderEditor({
                             {editingLimitsId === acc.id ? (
                               <div className="flex flex-wrap items-center gap-2 pl-6">
                                 <Input
+                                  className="h-8 w-36 text-xs"
+                                  aria-label={t("modelGateway:accounts.fields.label")}
+                                  placeholder={t("modelGateway:accounts.fields.label")}
+                                  value={editLabelValue}
+                                  onChange={(e) => setEditLabelValue(e.target.value)}
+                                />
+                                <Input
                                   type="number"
                                   min={0}
-                                  max={1000}
+                                  max={MAX_ACCOUNT_CONCURRENCY}
                                   className="h-8 w-32 text-xs"
                                   placeholder={t("modelGateway:accounts.fields.maxConcurrency")}
                                   value={editConcValue}
@@ -2111,7 +2288,7 @@ function NativeProviderEditor({
                                 <Input
                                   type="number"
                                   min={0}
-                                  max={10000}
+                                  max={MAX_ACCOUNT_RPM}
                                   className="h-8 w-32 text-xs"
                                   placeholder={t("modelGateway:accounts.fields.maxRpm")}
                                   value={editRpmValue}
@@ -2124,6 +2301,7 @@ function NativeProviderEditor({
                                   onClick={() =>
                                     saveAccountLimits.mutate({
                                       accountId: acc.id,
+                                      label: editLabelValue,
                                       conc: editConcValue,
                                       rpm: editRpmValue,
                                     })
@@ -2243,94 +2421,144 @@ function NativeProviderEditor({
                   ) : (
                     <>
                       {draftAccounts.map((acc, idx) => (
-                        <div
-                          key={acc.tempId}
-                          className="flex flex-wrap items-center gap-2 px-3 py-2"
-                        >
-                          <KeyRoundIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                          <Input
-                            className="h-8 w-28 text-xs"
-                            aria-label={`${t("modelGateway:accounts.fields.label")} ${idx + 1}`}
-                            placeholder={`Key ${idx + 1}`}
-                            value={acc.label}
-                            onChange={(e) =>
-                              setDraftAccounts((prev) =>
-                                prev.map((a) =>
-                                  a.tempId === acc.tempId ? { ...a, label: e.target.value } : a,
-                                ),
-                              )
-                            }
-                          />
-                          <Input
-                            type="password"
-                            autoComplete="off"
-                            className="h-8 min-w-44 flex-1 font-mono text-xs"
-                            aria-label={`${t("modelGateway:accounts.fields.apiKey")} ${idx + 1}`}
-                            placeholder={t("modelGateway:providerEditor.keyInputPlaceholder")}
-                            value={acc.apiKey}
-                            onChange={(e) => handleDraftKeyChange(acc.tempId, e.target.value)}
-                            onPaste={(e) => {
-                              const pasted = e.clipboardData.getData("text");
-                              if (!/[\r\n]/.test(pasted)) return;
-                              e.preventDefault();
-                              const start = e.currentTarget.selectionStart ?? acc.apiKey.length;
-                              const end = e.currentTarget.selectionEnd ?? acc.apiKey.length;
-                              const combined =
-                                acc.apiKey.slice(0, start) + pasted + acc.apiKey.slice(end);
-                              const parsed = parseBulkApiKeys(combined);
-                              handleDraftKeyChange(
-                                acc.tempId,
-                                parsed.length > 1 ? combined : (parsed[0] ?? ""),
-                              );
-                            }}
-                          />
-                          {draftAccounts.length > 1 ? (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={t("common:actions.delete")}
-                              onClick={() =>
+                        <div key={acc.tempId} className="flex flex-col gap-1.5 px-3 py-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <KeyRoundIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                            <Input
+                              className="h-8 w-28 text-xs"
+                              aria-label={`${t("modelGateway:accounts.fields.label")} ${idx + 1}`}
+                              placeholder={`Key ${idx + 1}`}
+                              value={acc.label}
+                              onChange={(e) =>
                                 setDraftAccounts((prev) =>
-                                  prev.filter((a) => a.tempId !== acc.tempId),
+                                  prev.map((a) =>
+                                    a.tempId === acc.tempId ? { ...a, label: e.target.value } : a,
+                                  ),
                                 )
                               }
-                            >
-                              <XIcon className="size-3.5" />
-                            </Button>
+                            />
+                            <Input
+                              type="password"
+                              autoComplete="off"
+                              className="h-8 min-w-44 flex-1 font-mono text-xs"
+                              aria-label={`${t("modelGateway:accounts.fields.apiKey")} ${idx + 1}`}
+                              placeholder={t("modelGateway:providerEditor.keyInputPlaceholder")}
+                              value={acc.apiKey}
+                              onChange={(e) => handleDraftKeyChange(acc.tempId, e.target.value)}
+                              onPaste={(e) => {
+                                const pasted = e.clipboardData.getData("text");
+                                if (!/[\r\n]/.test(pasted)) return;
+                                e.preventDefault();
+                                const start = e.currentTarget.selectionStart ?? acc.apiKey.length;
+                                const end = e.currentTarget.selectionEnd ?? acc.apiKey.length;
+                                const combined =
+                                  acc.apiKey.slice(0, start) + pasted + acc.apiKey.slice(end);
+                                const parsed = parseBulkApiKeys(combined);
+                                handleDraftKeyChange(
+                                  acc.tempId,
+                                  parsed.length > 1 ? combined : (parsed[0] ?? ""),
+                                );
+                              }}
+                            />
+                            {draftAccounts.length > 1 ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={t("common:actions.delete")}
+                                onClick={() =>
+                                  setDraftAccounts((prev) =>
+                                    prev.filter((a) => a.tempId !== acc.tempId),
+                                  )
+                                }
+                              >
+                                <XIcon className="size-3.5" />
+                              </Button>
+                            ) : null}
+                          </div>
+                          {showCreateLimits ? (
+                            <div className="flex flex-wrap items-center gap-2 pl-5">
+                              <Input
+                                type="number"
+                                min={0}
+                                max={MAX_ACCOUNT_CONCURRENCY}
+                                className="h-7 w-32 text-xs"
+                                aria-label={`${t("modelGateway:accounts.fields.maxConcurrency")} ${idx + 1}`}
+                                placeholder={t("modelGateway:accounts.fields.maxConcurrency")}
+                                value={acc.maxConcurrency}
+                                onChange={(e) =>
+                                  setDraftAccounts((prev) =>
+                                    prev.map((a) =>
+                                      a.tempId === acc.tempId
+                                        ? { ...a, maxConcurrency: e.target.value }
+                                        : a,
+                                    ),
+                                  )
+                                }
+                              />
+                              <Input
+                                type="number"
+                                min={0}
+                                max={MAX_ACCOUNT_RPM}
+                                className="h-7 w-32 text-xs"
+                                aria-label={`${t("modelGateway:accounts.fields.maxRpm")} ${idx + 1}`}
+                                placeholder={t("modelGateway:accounts.fields.maxRpm")}
+                                value={acc.maxRpm}
+                                onChange={(e) =>
+                                  setDraftAccounts((prev) =>
+                                    prev.map((a) =>
+                                      a.tempId === acc.tempId
+                                        ? { ...a, maxRpm: e.target.value }
+                                        : a,
+                                    ),
+                                  )
+                                }
+                              />
+                            </div>
                           ) : null}
                         </div>
                       ))}
-                      <button
-                        type="button"
-                        className="flex w-full items-center gap-2 px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
-                        onClick={() =>
-                          setDraftAccounts((prev) => {
-                            const used = new Set(
-                              prev.map((a) => a.label.trim().toLowerCase()).filter(Boolean),
-                            );
-                            let seq = prev.length + 1;
-                            let label = `Key ${seq}`;
-                            while (used.has(label.toLowerCase())) {
-                              seq += 1;
-                              label = `Key ${seq}`;
-                            }
-                            return [
-                              ...prev,
-                              {
-                                tempId: `k_${Date.now()}`,
-                                label,
-                                apiKey: "",
-                                maxConcurrency: "",
-                                maxRpm: "",
-                              },
-                            ];
-                          })
-                        }
-                      >
-                        <PlusIcon className="size-3.5" />
-                        <span>{t("modelGateway:providerEditor.addAnotherKey")}</span>
-                      </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                          onClick={() =>
+                            setDraftAccounts((prev) => {
+                              const used = new Set(
+                                prev.map((a) => a.label.trim().toLowerCase()).filter(Boolean),
+                              );
+                              let seq = prev.length + 1;
+                              let label = `Key ${seq}`;
+                              while (used.has(label.toLowerCase())) {
+                                seq += 1;
+                                label = `Key ${seq}`;
+                              }
+                              return [
+                                ...prev,
+                                {
+                                  tempId: `k_${Date.now()}`,
+                                  label,
+                                  apiKey: "",
+                                  maxConcurrency: "",
+                                  maxRpm: "",
+                                },
+                              ];
+                            })
+                          }
+                        >
+                          <PlusIcon className="size-3.5" />
+                          <span>{t("modelGateway:providerEditor.addAnotherKey")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="text-xs text-muted-foreground transition-colors hover:text-foreground"
+                          onClick={() => setShowCreateLimits((v) => !v)}
+                        >
+                          {showCreateLimits
+                            ? t("modelGateway:providerEditor.hideDraftLimits")
+                            : t("modelGateway:providerEditor.showDraftLimits")}
+                        </button>
+                      </div>
                     </>
                   )}
                 </div>
@@ -2466,41 +2694,64 @@ function NativeProviderEditor({
                           <div className="flex flex-wrap gap-1.5">
                             {visibleItems.map((m) => {
                               const ctx = formatContextTokens(m.contextTokens);
+                              const price = m.existingEntry?.price;
                               return (
-                                <button
+                                <div
                                   key={m.id}
-                                  type="button"
-                                  aria-pressed={m.selected}
-                                  onClick={() =>
-                                    setSelectedOverrides((prev) => ({
-                                      ...prev,
-                                      [m.id]: !m.selected,
-                                    }))
-                                  }
                                   className={cn(
-                                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                                    "inline-flex items-center rounded-full border text-xs transition-colors",
                                     m.selected
                                       ? "border-primary/60 bg-primary/10 font-medium text-foreground"
                                       : "border-border bg-background/70 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
                                   )}
                                 >
-                                  {m.selected ? (
-                                    <CheckIcon className="size-3 text-primary" />
+                                  <button
+                                    type="button"
+                                    aria-pressed={m.selected}
+                                    onClick={() =>
+                                      setSelectedOverrides((prev) => ({
+                                        ...prev,
+                                        [m.id]: !m.selected,
+                                      }))
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1"
+                                  >
+                                    {m.selected ? (
+                                      <CheckIcon className="size-3 text-primary" />
+                                    ) : null}
+                                    <span className="font-mono">{m.id}</span>
+                                    {ctx ? (
+                                      <span className="rounded bg-muted px-1 text-[10px] font-normal text-muted-foreground tabular-nums">
+                                        {ctx}
+                                      </span>
+                                    ) : null}
+                                    {price ? (
+                                      <span className="rounded bg-muted px-1 text-[10px] font-normal text-muted-foreground tabular-nums">
+                                        ${price.input_per_mtok}/${price.output_per_mtok}
+                                      </span>
+                                    ) : null}
+                                    {m.protocols.length > 1 ||
+                                    protocolOverrides[m.id] ||
+                                    m.protocols[0] !== baseApi ? (
+                                      <span className="text-[10px] text-muted-foreground">
+                                        {m.protocols.map(protoShortTag).join("/")}
+                                      </span>
+                                    ) : null}
+                                  </button>
+                                  {editing && m.existingEntry ? (
+                                    <button
+                                      type="button"
+                                      aria-label={t("modelGateway:providerEditor.editModelMeta")}
+                                      title={t("modelGateway:providerEditor.editModelDetails", {
+                                        model: m.id,
+                                      })}
+                                      onClick={() => setEditingCatalogEntry(m.existingEntry!)}
+                                      className="mr-1 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                    >
+                                      <PencilIcon className="size-3" />
+                                    </button>
                                   ) : null}
-                                  <span className="font-mono">{m.id}</span>
-                                  {ctx ? (
-                                    <span className="rounded bg-muted px-1 text-[10px] font-normal text-muted-foreground tabular-nums">
-                                      {ctx}
-                                    </span>
-                                  ) : null}
-                                  {m.protocols.length > 1 ||
-                                  protocolOverrides[m.id] ||
-                                  m.protocols[0] !== baseApi ? (
-                                    <span className="text-[10px] text-muted-foreground">
-                                      {m.protocols.map(protoShortTag).join("/")}
-                                    </span>
-                                  ) : null}
-                                </button>
+                                </div>
                               );
                             })}
                             {hiddenCount > 0 ? (
@@ -2545,7 +2796,11 @@ function NativeProviderEditor({
                   <Input
                     className="h-8 min-w-44 flex-1 font-mono text-xs"
                     value={manualModelInput}
-                    onChange={(e) => setManualModelInput(e.target.value)}
+                    aria-invalid={Boolean(manualModelError)}
+                    onChange={(e) => {
+                      setManualModelInput(e.target.value);
+                      if (manualModelError) setManualModelError(null);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
@@ -2627,6 +2882,26 @@ function NativeProviderEditor({
                   <p className="text-xs text-muted-foreground">
                     {t("modelGateway:providerEditor.routeGroupOnlyHint")}
                   </p>
+                  {manualModelError ? (
+                    <p role="alert" className="text-xs text-destructive">
+                      {manualModelError}
+                    </p>
+                  ) : null}
+                  {!editing ? (
+                    autoGroupsEnabled ? (
+                      <p className="mt-1 rounded-md border bg-muted/20 px-2.5 py-1.5 text-xs text-muted-foreground">
+                        {t("modelGateway:providerEditor.autoGroupsManagedHint")}
+                      </p>
+                    ) : (
+                      <label className="mt-1 inline-flex w-fit cursor-pointer items-center gap-2 rounded-md border bg-muted/20 px-2.5 py-1.5 text-xs">
+                        <Checkbox
+                          checked={autoPublishRoutes}
+                          onCheckedChange={(v) => setAutoPublishRoutes(Boolean(v))}
+                        />
+                        <span>{t("modelGateway:providerEditor.autoPublishRoutesLabel")}</span>
+                      </label>
+                    )
+                  ) : null}
                 </div>
 
                 <div className="border-t pt-2">
@@ -2684,6 +2959,43 @@ function NativeProviderEditor({
                       </div>
 
                       <EffortRoundingField value={effortRounding} onChange={setEffortRounding} />
+
+                      <div className="flex flex-col gap-3 border-t pt-3">
+                        <div className="flex flex-col gap-1.5">
+                          <Label htmlFor="mgw-ed-price-rate" className="text-xs">
+                            {t("modelGateway:providerEditor.priceRateLabel")}
+                          </Label>
+                          <Input
+                            id="mgw-ed-price-rate"
+                            type="number"
+                            step="0.05"
+                            min={0}
+                            max={100}
+                            className="h-8 w-36 tabular-nums"
+                            value={priceRateInput}
+                            disabled={countFree}
+                            onChange={(e) => setPriceRateInput(e.target.value)}
+                          />
+                          <p className="text-xs text-muted-foreground">
+                            {t("modelGateway:providerEditor.priceRateHint")}
+                          </p>
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-2">
+                            <Switch
+                              id="mgw-ed-count-free"
+                              checked={countFree}
+                              onCheckedChange={setCountFree}
+                            />
+                            <Label htmlFor="mgw-ed-count-free" className="text-xs font-normal">
+                              {t("modelGateway:providerEditor.countFreeLabel")}
+                            </Label>
+                          </div>
+                          <p className="pl-10 text-xs text-muted-foreground">
+                            {t("modelGateway:providerEditor.countFreeHint")}
+                          </p>
+                        </div>
+                      </div>
 
                       <div className="flex flex-col gap-2.5 border-t pt-3">
                         <div className="flex items-center gap-2">
@@ -2921,6 +3233,14 @@ function NativeProviderEditor({
           }
         }}
       />
+      {editing && initial && editingCatalogEntry ? (
+        <CatalogDialog
+          tenant={tenant}
+          provider={initial}
+          initial={editingCatalogEntry}
+          onClose={() => setEditingCatalogEntry(null)}
+        />
+      ) : null}
     </Sheet>
   );
 }

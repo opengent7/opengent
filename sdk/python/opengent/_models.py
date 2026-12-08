@@ -150,6 +150,16 @@ class CapabilityEgressStatus(_StrEnum):
     DENIED = "denied"
 
 
+class CapabilityMarketplaceMcpRemoteTransport(_StrEnum):
+    STREAMABLE_HTTP = "streamable_http"
+    SSE = "sse"
+
+
+class CapabilityMarketplaceMcpStdioRegistryType(_StrEnum):
+    NPM = "npm"
+    PYPI = "pypi"
+
+
 class CapabilityMode(_StrEnum):
     DEFAULT = "default"
     OPTIONAL = "optional"
@@ -288,6 +298,12 @@ class CreateModelProviderRequestCredentialMode(_StrEnum):
 class CreateModelProviderRequestType(_StrEnum):
     ANTHROPIC = "anthropic"
     OPENAI = "openai"
+
+
+class CreateModelRouteGroupRequestPiiMaskingOverride(_StrEnum):
+    INHERIT = "inherit"
+    FORCE_ON = "force_on"
+    BYPASS = "bypass"
 
 
 class CreateRuntimeRolloutRequestStrategy(_StrEnum):
@@ -671,6 +687,31 @@ class ImagePolicySwitchesVerificationMode(_StrEnum):
     NEVER = "never"
 
 
+class InstallCapabilityMarketplaceRequestDeliveryMode(_StrEnum):
+    DIRECT = "direct"
+    GATEWAY = "gateway"
+
+
+class InstallCapabilityMarketplaceRequestMcpTransport(_StrEnum):
+    REMOTE = "remote"
+    STDIO = "stdio"
+
+
+class InstallCapabilityMarketplaceRequestMode(_StrEnum):
+    DEFAULT = "default"
+    OPTIONAL = "optional"
+
+
+class InstallCapabilityMarketplaceRequestScope(_StrEnum):
+    TENANT = "tenant"
+    PROJECT = "project"
+
+
+class InstallCapabilityMarketplaceResponseStatus(_StrEnum):
+    ACTIVE = "active"
+    PENDING_REVIEW = "pending_review"
+
+
 class InstanceAgentVersionChoiceNotAppliedReason(_StrEnum):
     CLI_SOURCE_IMAGE = "cli_source_image"
     RUNTIME_UNSUPPORTED = "runtime_unsupported"
@@ -980,6 +1021,12 @@ class LlmCostTotalCurrency(_StrEnum):
     USD = "USD"
 
 
+class LlmRequestAttemptContentRouteSource(_StrEnum):
+    VALUE_0 = ""
+    RULE = "rule"
+    DECISION_MODEL = "decision_model"
+
+
 class LlmUsageReportGroupBy(_StrEnum):
     MEMBER = "member"
     PROJECT = "project"
@@ -1118,6 +1165,11 @@ class McpStdioInstallType(_StrEnum):
 
 class ModelCatalogEntryDisabledReason(_StrEnum):
     UPSTREAM_MISSING = "upstream_missing"
+
+
+class ModelCatalogEntryPriceSource(_StrEnum):
+    MANUAL = "manual"
+    CATALOG = "catalog"
 
 
 class ModelCatalogEntryProtocolsItem(_StrEnum):
@@ -1730,10 +1782,32 @@ class ModelRouteDecisionModelProtocol(_StrEnum):
     RESPONSES = "responses"
 
 
+class ModelRouteGroupGlobalHealthItemManagedMode(_StrEnum):
+    MANUAL = "manual"
+    AUTO = "auto"
+
+
+class ModelRouteGroupGlobalHealthItemStatus(_StrEnum):
+    DRAFT = "draft"
+    PUBLISHED = "published"
+    DISABLED = "disabled"
+
+
 class ModelRouteGroupHealthRouteGroupStatus(_StrEnum):
     DRAFT = "draft"
     PUBLISHED = "published"
     DISABLED = "disabled"
+
+
+class ModelRouteGroupManagedMode(_StrEnum):
+    MANUAL = "manual"
+    AUTO = "auto"
+
+
+class ModelRouteGroupPiiMaskingOverride(_StrEnum):
+    INHERIT = "inherit"
+    FORCE_ON = "force_on"
+    BYPASS = "bypass"
 
 
 class ModelRouteGroupStatus(_StrEnum):
@@ -2164,6 +2238,8 @@ class SandboxCheckWarningsItem(_StrEnum):
 class SandboxDriverDriver(_StrEnum):
     OPENSANDBOX = "opensandbox"
     E2B = "e2b"
+    CUBESANDBOX = "cubesandbox"
+    SPACE = "space"
     VERCEL = "vercel"
     DAYTONA = "daytona"
 
@@ -2176,6 +2252,8 @@ class SandboxDriverHostingItem(_StrEnum):
 class SandboxDriverSettingsHiddenDriversItem(_StrEnum):
     OPENSANDBOX = "opensandbox"
     E2B = "e2b"
+    CUBESANDBOX = "cubesandbox"
+    SPACE = "space"
     VERCEL = "vercel"
     DAYTONA = "daytona"
 
@@ -2198,6 +2276,8 @@ class SandboxPlatformEntryMigration(_StrEnum):
 class SandboxTargetConfigDriver(_StrEnum):
     OPENSANDBOX = "opensandbox"
     E2B = "e2b"
+    CUBESANDBOX = "cubesandbox"
+    SPACE = "space"
     VERCEL = "vercel"
     DAYTONA = "daytona"
 
@@ -2215,6 +2295,8 @@ class SandboxTargetConfigHosting(_StrEnum):
 class SandboxTargetInputDriver(_StrEnum):
     OPENSANDBOX = "opensandbox"
     E2B = "e2b"
+    CUBESANDBOX = "cubesandbox"
+    SPACE = "space"
     VERCEL = "vercel"
     DAYTONA = "daytona"
 
@@ -2318,6 +2400,18 @@ class SignupRequestRecordStatus(_StrEnum):
 class SignupResultStatus(_StrEnum):
     APPROVED = "approved"
     PENDING_APPROVAL = "pending_approval"
+
+
+class SimulateContentRouteStageSource(_StrEnum):
+    VALUE_0 = ""
+    RULE = "rule"
+    DECISION_MODEL = "decision_model"
+
+
+class SimulatedRouteCandidatePromotedBy(_StrEnum):
+    VALUE_0 = ""
+    CONTENT_RULE = "content_rule"
+    POLICY_PREFER = "policy_prefer"
 
 
 class SkillMode(_StrEnum):
@@ -2739,6 +2833,17 @@ class UpdateModelProviderRequestCredentialMode(_StrEnum):
     DIRECT = "direct"
 
 
+class UpdateModelRouteGroupRequestManagedMode(_StrEnum):
+    MANUAL = "manual"
+    AUTO = "auto"
+
+
+class UpdateModelRouteGroupRequestPiiMaskingOverride(_StrEnum):
+    INHERIT = "inherit"
+    FORCE_ON = "force_on"
+    BYPASS = "bypass"
+
+
 class UpdateModelRouteGroupRequestStatus(_StrEnum):
     DRAFT = "draft"
     PUBLISHED = "published"
@@ -2753,6 +2858,8 @@ class UpdateProjectMemberRequestRole(_StrEnum):
 class UpdateSandboxTargetRequestDriver(_StrEnum):
     OPENSANDBOX = "opensandbox"
     E2B = "e2b"
+    CUBESANDBOX = "cubesandbox"
+    SPACE = "space"
     VERCEL = "vercel"
     DAYTONA = "daytona"
 
@@ -3140,6 +3247,85 @@ class CapabilityEgressList(_ExtraModel[Any]):
 
 
 @define
+class CapabilityMarketplaceBindingInput(_ExtraModel[Any]):
+    name: str
+    secret_id: Unset | str = UNSET
+    value: Unset | str = UNSET
+
+
+@define
+class CapabilityMarketplaceCounts(_ExtraModel[Any]):
+    mcp: int
+    skill: int
+    plugin: int
+
+
+@define
+class CapabilityMarketplaceGitSource(_ExtraModel[Any]):
+    url: str
+    ref: Unset | str = UNSET
+    commit: Unset | str = UNSET
+    path: Unset | str = UNSET
+    repo: Unset | str = UNSET
+
+
+@define
+class CapabilityMarketplaceItem(_ExtraModel[Any]):
+    id: str
+    kind: CapabilityType
+    suggested_name: str
+    title: str
+    description: str
+    installed: bool
+    author: Unset | str = UNSET
+    category: Unset | str = UNSET
+    homepage_url: Unset | str = UNSET
+    repository_url: Unset | str = UNSET
+    stars: Unset | int = UNSET
+    installs: Unset | int = UNSET
+    skill_id: Unset | str = UNSET
+    mcp_remote: Unset | CapabilityMarketplaceMcpRemote = UNSET
+    mcp_stdio: Unset | CapabilityMarketplaceMcpStdio = UNSET
+    git: Unset | CapabilityMarketplaceGitSource = UNSET
+    installed_id: Unset | str = UNSET
+
+
+@define
+class CapabilityMarketplaceList(_ExtraModel[Any]):
+    items: list[CapabilityMarketplaceItem]
+    categories: list[str]
+    total: int
+    counts: CapabilityMarketplaceCounts
+    next_page_token: Unset | str = UNSET
+
+
+@define
+class CapabilityMarketplaceMcpRemote(_ExtraModel[Any]):
+    url: str
+    transport: CapabilityMarketplaceMcpRemoteTransport
+    headers: Unset | list[CapabilityMarketplaceParam] = UNSET
+
+
+@define
+class CapabilityMarketplaceMcpStdio(_ExtraModel[Any]):
+    registry_type: CapabilityMarketplaceMcpStdioRegistryType
+    package: str
+    command: str
+    args: Unset | list[str] = UNSET
+    env: Unset | list[CapabilityMarketplaceParam] = UNSET
+
+
+@define
+class CapabilityMarketplaceParam(_ExtraModel[Any]):
+    name: str
+    required: bool
+    secret: bool
+    description: Unset | str = UNSET
+    prefix: Unset | str = UNSET
+    default_value: Unset | str = UNSET
+
+
+@define
 class ChangePasswordRequest(_ExtraModel[Any]):
     current_password: str
     new_password: str
@@ -3148,6 +3334,12 @@ class ChangePasswordRequest(_ExtraModel[Any]):
 @define
 class ChangeTenantPlanBody(_ExtraModel[Any]):
     plan_id: str
+
+
+@define
+class CheckSandboxDriverRequest(_ExtraModel[Any]):
+    sandbox: SandboxTargetInput
+    credential: SandboxCredentialInput
 
 
 @define
@@ -3375,6 +3567,8 @@ class CreateModelGatewayProviderRequest(_ExtraModel[Any]):
     disable_on_empty_list: Unset | bool = UNSET
     notify_email: Unset | bool = UNSET
     effort_rounding: Unset | CreateModelGatewayProviderRequestEffortRounding = UNSET
+    price_rate: Unset | float = UNSET
+    count_free: Unset | bool = UNSET
     reconcile_quota_per_unit: Unset | bool = UNSET
     reconcile_scope: Unset | CreateModelGatewayProviderRequestReconcileScope = UNSET
     rotation_delete_original_key: Unset | bool = UNSET
@@ -3408,6 +3602,7 @@ class CreateModelRouteGroupRequest(_ExtraModel[Any]):
     members: Unset | list[ModelRouteMemberInput] = UNSET
     allowed_project_ids: Unset | list[str] = UNSET
     content_routing: Unset | ModelRouteContentRouting = UNSET
+    pii_masking_override: Unset | CreateModelRouteGroupRequestPiiMaskingOverride = UNSET
     publish: Unset | bool = UNSET
 
 
@@ -3419,6 +3614,10 @@ class CreateModelVirtualKeyRequest(_ExtraModel[Any]):
     instance_id: Unset | str = UNSET
     route_group_ids: Unset | list[str] = UNSET
     model_patterns: Unset | list[str] = UNSET
+    budget_usd_daily: Unset | float = UNSET
+    budget_usd_monthly: Unset | float = UNSET
+    budget_tokens_daily: Unset | int = UNSET
+    max_concurrency: Unset | int = UNSET
 
 
 @define
@@ -3511,6 +3710,9 @@ class CreateTargetRequest(_ExtraModel[Any]):
     min_sandbox_level: Unset | CreateTargetRequestMinSandboxLevel = UNSET
     labels: Unset | CreateTargetRequestLabels = UNSET
     sandbox: Unset | SandboxTargetInput = UNSET
+    visibility: Unset | SetTargetVisibilityRequest = UNSET
+    sandbox_credential: Unset | SandboxCredentialInput = UNSET
+    k8s_credential: Unset | K8SCredentialInput = UNSET
 
 
 @define
@@ -3588,6 +3790,13 @@ class CreatedModelVirtualKey(_ExtraModel[Any]):
     revoked_reason: Unset | ModelVirtualKeyRevokedReason = UNSET
     rotated_at: Unset | datetime.datetime = UNSET
     last_used_at: Unset | datetime.datetime = UNSET
+    budget_usd_daily: Unset | float = UNSET
+    budget_usd_monthly: Unset | float = UNSET
+    budget_tokens_daily: Unset | int = UNSET
+    max_concurrency: Unset | int = UNSET
+    usage_usd_daily: Unset | float = UNSET
+    usage_usd_monthly: Unset | float = UNSET
+    usage_tokens_daily: Unset | int = UNSET
     endpoints: Unset | ModelGatewayEndpoints = UNSET
 
 
@@ -4118,6 +4327,11 @@ class GetHealthResponse200(_ExtraModel[Any]):
 
 
 @define
+class GetK8SRbacManifestResponse200(_ExtraModel[Any]):
+    manifest: str
+
+
+@define
 class GetSignupOptionsResponse200(_ExtraModel[Any]):
     mode: GetSignupOptionsResponse200Mode
 
@@ -4173,6 +4387,28 @@ class ImagePolicySwitches(_ExtraModel[Any]):
     verification_mode: ImagePolicySwitchesVerificationMode
     blocked_runtime_action: ImagePolicySwitchesBlockedRuntimeAction
     blocked_runtime_grace_hours: int
+
+
+@define
+class InstallCapabilityMarketplaceRequest(_ExtraModel[Any]):
+    id: str
+    scope: Unset | InstallCapabilityMarketplaceRequestScope = UNSET
+    project_id: Unset | str = UNSET
+    name: Unset | str = UNSET
+    mode: Unset | InstallCapabilityMarketplaceRequestMode = UNSET
+    mcp_transport: Unset | InstallCapabilityMarketplaceRequestMcpTransport = UNSET
+    delivery_mode: Unset | InstallCapabilityMarketplaceRequestDeliveryMode = UNSET
+    bindings: Unset | list[CapabilityMarketplaceBindingInput] = UNSET
+
+
+@define
+class InstallCapabilityMarketplaceResponse(_ExtraModel[Any]):
+    kind: CapabilityType
+    resource_id: str
+    name: str
+    status: InstallCapabilityMarketplaceResponseStatus
+    version_id: Unset | str = UNSET
+    uncovered_domains: Unset | list[str] = UNSET
 
 
 @define
@@ -4722,6 +4958,38 @@ class LlmFailoverUsage(_ExtraModel[Any]):
 
 
 @define
+class LlmRequestAttempt(_ExtraModel[Any]):
+    attempt_id: str
+    attempt_no: int
+    route_group_id: str
+    revision_id: str
+    provider_id: str
+    requested_model: str
+    status: str
+    wrote: bool
+    started_at: datetime.datetime
+    continuation: bool
+    matched_policy_ids: list[str]
+    route_group_name: Unset | str = UNSET
+    provider_name: Unset | str = UNSET
+    account_id: Unset | str = UNSET
+    account_label: Unset | str = UNSET
+    error_class: Unset | str = UNSET
+    status_code: Unset | int = UNSET
+    first_byte_ms: Unset | int = UNSET
+    latency_ms: Unset | int = UNSET
+    finished_at: Unset | datetime.datetime = UNSET
+    backend_trace_id: Unset | str = UNSET
+    content_route_source: Unset | LlmRequestAttemptContentRouteSource = UNSET
+
+
+@define
+class LlmRequestAttemptsResponse(_ExtraModel[Any]):
+    request_id: str
+    items: list[LlmRequestAttempt]
+
+
+@define
 class LlmUsageCost(_ExtraModel[Any]):
     estimated: list[LlmCostTotal]
     unpriced_request_count: int
@@ -4963,6 +5231,7 @@ class ModelCatalogEntry(_ExtraModel[Any]):
     updated_at: datetime.datetime
     context_tokens: Unset | int = UNSET
     price: Unset | ModelPrice = UNSET
+    price_source: Unset | ModelCatalogEntryPriceSource = UNSET
     disabled_reason: Unset | ModelCatalogEntryDisabledReason = UNSET
     disabled_at: Unset | datetime.datetime = UNSET
 
@@ -5131,11 +5400,28 @@ class ModelGatewayBackendUsage(_ExtraModel[Any]):
 
 
 @define
+class ModelGatewayCatalogMetadataResponse(_ExtraModel[Any]):
+    found: bool
+    provider_id: Unset | str = UNSET
+    model_id: Unset | str = UNSET
+    display_name: Unset | str = UNSET
+    context_tokens: Unset | int = UNSET
+    price: Unset | ModelPrice = UNSET
+
+
+@define
 class ModelGatewayConnectionTestResult(_ExtraModel[Any]):
     ok: bool
     latency_ms: int
     checked_at: datetime.datetime
     error_class: Unset | ModelGatewayConnectionTestResultErrorClass = UNSET
+
+
+@define
+class ModelGatewayDefaultModels(_ExtraModel[Any]):
+    claude_code: Unset | str = UNSET
+    codex: Unset | str = UNSET
+    acp: Unset | str = UNSET
 
 
 @define
@@ -5246,6 +5532,18 @@ class ModelGatewayPeakWindow(_ExtraModel[Any]):
     start: str
     end: str
     timezone: Unset | str = UNSET
+
+
+@define
+class ModelGatewayPiiConfig(_ExtraModel[Any]):
+    emails: Unset | bool = UNSET
+    phones: Unset | bool = UNSET
+    ips: Unset | bool = UNSET
+    secrets: Unset | bool = UNSET
+    credit_cards: Unset | bool = UNSET
+    national_ids: Unset | bool = UNSET
+    custom_terms: Unset | list[str] = UNSET
+    allowlist_terms: Unset | list[str] = UNSET
 
 
 @define
@@ -5482,6 +5780,8 @@ class ModelGatewayProvider(_ExtraModel[Any]):
     dedicated_attested_at: Unset | datetime.datetime = UNSET
     dedicated_attested_by: Unset | str = UNSET
     effort_rounding: Unset | ModelGatewayProviderEffortRounding = UNSET
+    price_rate: Unset | float = UNSET
+    count_free: Unset | bool = UNSET
     reconcile_quota_per_unit: Unset | bool = UNSET
     reconcile_scope: Unset | ModelGatewayProviderReconcileScope = UNSET
     rotation_delete_original_key: Unset | bool = UNSET
@@ -5901,11 +6201,33 @@ class ModelRouteGroup(_ExtraModel[Any]):
     first_token_timeout_sec: Unset | int = UNSET
     patience_sec: Unset | int = UNSET
     manual_member_ref: Unset | str = UNSET
+    managed_mode: Unset | ModelRouteGroupManagedMode = UNSET
+    auto_model_key: Unset | str = UNSET
     published_draft_version: Unset | int = UNSET
     has_unpublished_changes: Unset | bool = UNSET
     content_routing: Unset | ModelRouteContentRouting = UNSET
+    pii_masking_override: Unset | ModelRouteGroupPiiMaskingOverride = UNSET
     published_revision_id: Unset | str = UNSET
     published_at: Unset | datetime.datetime = UNSET
+
+
+@define
+class ModelRouteGroupGlobalHealthItem(_ExtraModel[Any]):
+    route_group_id: str
+    name: str
+    model_slug: str
+    strategy: ModelRouteStrategy
+    status: ModelRouteGroupGlobalHealthItemStatus
+    health: ModelRouteGroupHealth
+    managed_mode: Unset | ModelRouteGroupGlobalHealthItemManagedMode = UNSET
+
+
+@define
+class ModelRouteGroupGlobalHealthList(_ExtraModel[Any]):
+    checked_at: datetime.datetime
+    gateway_reachable: bool
+    items: list[ModelRouteGroupGlobalHealthItem]
+    gateway_instance_id: Unset | str = UNSET
 
 
 @define
@@ -6020,6 +6342,13 @@ class ModelVirtualKey(_ExtraModel[Any]):
     revoked_reason: Unset | ModelVirtualKeyRevokedReason = UNSET
     rotated_at: Unset | datetime.datetime = UNSET
     last_used_at: Unset | datetime.datetime = UNSET
+    budget_usd_daily: Unset | float = UNSET
+    budget_usd_monthly: Unset | float = UNSET
+    budget_tokens_daily: Unset | int = UNSET
+    max_concurrency: Unset | int = UNSET
+    usage_usd_daily: Unset | float = UNSET
+    usage_usd_monthly: Unset | float = UNSET
+    usage_tokens_daily: Unset | int = UNSET
 
 
 @define
@@ -6449,6 +6778,7 @@ class Project(_ExtraModel[Any]):
     member_image_choice: Unset | bool = UNSET
     standard_image_choice: Unset | bool = UNSET
     model_key_issuers: Unset | ProjectModelKeyIssuers = UNSET
+    model_gateway_defaults: Unset | ModelGatewayDefaultModels = UNSET
 
 
 @define
@@ -6486,6 +6816,18 @@ class ProjectList(_ExtraModel[Any]):
 
 
 @define
+class ProjectLlmBudget(_ExtraModel[Any]):
+    project_id: str
+    usage_usd_daily: float
+    usage_usd_monthly: float
+    usage_tokens_daily: int
+    budget_usd_daily: Unset | float = UNSET
+    budget_usd_monthly: Unset | float = UNSET
+    budget_tokens_daily: Unset | int = UNSET
+    updated_at: Unset | datetime.datetime = UNSET
+
+
+@define
 class ProjectMember(_ExtraModel[Any]):
     user_id: str
     email: str
@@ -6502,6 +6844,7 @@ class ProjectUpdate(_ExtraModel[Any]):
     member_image_choice: Unset | bool = UNSET
     standard_image_choice: Unset | bool = UNSET
     model_key_issuers: Unset | ProjectUpdateModelKeyIssuers = UNSET
+    model_gateway_defaults: Unset | ModelGatewayDefaultModels = UNSET
 
 
 @define
@@ -6597,6 +6940,15 @@ class RebuildInstanceRequest(_ExtraModel[Any]):
     target_id: Unset | str = UNSET
     skip_snapshot: Unset | bool = UNSET
     confirm_snapshot_fallback: Unset | bool = UNSET
+
+
+@define
+class ReconcileAutoGroupsResponse(_ExtraModel[Any]):
+    created: int
+    updated: int
+    disabled: int
+    skipped_manual: int
+    total_auto_groups: int
 
 
 @define
@@ -7211,6 +7563,73 @@ class SignupResult(_ExtraModel[Any]):
 
 
 @define
+class SimulateContentRouteStage(_ExtraModel[Any]):
+    evaluated: bool
+    matched: bool
+    decision_model_configured: bool
+    source: Unset | SimulateContentRouteStageSource = UNSET
+    rule_name: Unset | str = UNSET
+    target_member_index: Unset | int = UNSET
+    target_member_id: Unset | str = UNSET
+    reasoning_effort: Unset | str = UNSET
+
+
+@define
+class SimulateEffectiveOutcome(_ExtraModel[Any]):
+    allowed: bool
+    pii_masking_effective: bool
+    selected_provider_id: Unset | str = UNSET
+    selected_provider_name: Unset | str = UNSET
+    selected_backend_model: Unset | str = UNSET
+    selected_protocol: Unset | str = UNSET
+    effective_reasoning_effort: Unset | str = UNSET
+    cap_max_tokens: Unset | int = UNSET
+
+
+@define
+class SimulateModelGatewayRoutingRequest(_ExtraModel[Any]):
+    model_slug: str
+    protocol: ModelGatewayPolicyProtocol
+    caller_kind: Unset | ModelGatewayPolicyCallerKind = UNSET
+    project_id: Unset | str = UNSET
+    route_group_id: Unset | str = UNSET
+    stream: Unset | bool = UNSET
+    request_bytes: Unset | int = UNSET
+    evaluated_at: Unset | datetime.datetime = UNSET
+    has_tools: Unset | bool = UNSET
+    has_images: Unset | bool = UNSET
+    message_chars: Unset | int = UNSET
+    matched_keywords: Unset | list[str] = UNSET
+
+
+@define
+class SimulateModelGatewayRoutingResponse(_ExtraModel[Any]):
+    content_routing_enabled: bool
+    policy_stage: EvaluateModelGatewayPoliciesResponse
+    content_route_stage: SimulateContentRouteStage
+    candidate_order: list[SimulatedRouteCandidate]
+    effective_outcome: SimulateEffectiveOutcome
+    overrides: list[str]
+    route_group_id: Unset | str = UNSET
+    route_group_name: Unset | str = UNSET
+    strategy: Unset | str = UNSET
+
+
+@define
+class SimulatedRouteCandidate(_ExtraModel[Any]):
+    member_index: int
+    provider_id: str
+    provider_name: str
+    backend_model: str
+    protocol: ModelGatewayPolicyProtocol
+    priority: int
+    weight: int
+    member_id: Unset | str = UNSET
+    reasoning_effort: Unset | str = UNSET
+    promoted_by: Unset | SimulatedRouteCandidatePromotedBy = UNSET
+
+
+@define
 class Skill(_ExtraModel[Any]):
     id: str
     scope: SkillScope
@@ -7518,7 +7937,12 @@ class TenantSecurityPolicy(_ExtraModel[Any]):
     model_gateway_loop_guard: Unset | bool = UNSET
     model_gateway_stream_continuation: Unset | bool = UNSET
     model_gateway_pii_masking: Unset | bool = UNSET
+    model_gateway_pii_config: Unset | ModelGatewayPiiConfig = UNSET
     model_gateway_content_routing: Unset | bool = UNSET
+    model_gateway_auto_groups: Unset | bool = UNSET
+    model_gateway_auto_group_min_providers: Unset | int = UNSET
+    model_gateway_auto_group_strategy: Unset | ModelRouteStrategy = UNSET
+    model_gateway_default_models: Unset | ModelGatewayDefaultModels = UNSET
     model_gateway_restart_changes: Unset | TenantSecurityPolicyModelGatewayRestartChanges = UNSET
     hide_tenant_egress_rules: Unset | bool = UNSET
     targets_require_project_membership: Unset | bool = UNSET
@@ -7536,6 +7960,19 @@ class TenantUpdate(_ExtraModel[Any]):
     default_timezone: Unset | str = UNSET
     maintenance_window: Unset | MaintenanceWindow | None = UNSET
     default_custom_image_id: Unset | str | None = UNSET
+
+
+@define
+class TestModelGatewayPiiRequest(_ExtraModel[Any]):
+    text: str
+    config: Unset | ModelGatewayPiiConfig = UNSET
+
+
+@define
+class TestModelGatewayPiiResponse(_ExtraModel[Any]):
+    masked_text: str
+    replacement_count: int
+    categories_hit: list[str]
 
 
 @define
@@ -7682,6 +8119,8 @@ class UpdateModelGatewayProviderRequest(_ExtraModel[Any]):
     disable_on_empty_list: Unset | bool = UNSET
     notify_email: Unset | bool = UNSET
     effort_rounding: Unset | UpdateModelGatewayProviderRequestEffortRounding = UNSET
+    price_rate: Unset | float = UNSET
+    count_free: Unset | bool = UNSET
     reconcile_quota_per_unit: Unset | bool = UNSET
     reconcile_scope: Unset | UpdateModelGatewayProviderRequestReconcileScope = UNSET
     rotation_delete_original_key: Unset | bool = UNSET
@@ -7714,8 +8153,17 @@ class UpdateModelRouteGroupRequest(_ExtraModel[Any]):
     members: Unset | list[ModelRouteMemberInput] = UNSET
     allowed_project_ids: Unset | list[str] = UNSET
     content_routing: Unset | ModelRouteContentRouting = UNSET
+    pii_masking_override: Unset | UpdateModelRouteGroupRequestPiiMaskingOverride = UNSET
     expected_version: Unset | int = UNSET
+    managed_mode: Unset | UpdateModelRouteGroupRequestManagedMode = UNSET
     publish: Unset | bool = UNSET
+
+
+@define
+class UpdateProjectLlmBudgetRequest(_ExtraModel[Any]):
+    budget_usd_daily: Unset | float = UNSET
+    budget_usd_monthly: Unset | float = UNSET
+    budget_tokens_daily: Unset | int = UNSET
 
 
 @define
@@ -7936,10 +8384,21 @@ __all__ = [
     "CapabilityEgress",
     "CapabilityEgressList",
     "CapabilityEgressStatus",
+    "CapabilityMarketplaceBindingInput",
+    "CapabilityMarketplaceCounts",
+    "CapabilityMarketplaceGitSource",
+    "CapabilityMarketplaceItem",
+    "CapabilityMarketplaceList",
+    "CapabilityMarketplaceMcpRemote",
+    "CapabilityMarketplaceMcpRemoteTransport",
+    "CapabilityMarketplaceMcpStdio",
+    "CapabilityMarketplaceMcpStdioRegistryType",
+    "CapabilityMarketplaceParam",
     "CapabilityMode",
     "CapabilityType",
     "ChangePasswordRequest",
     "ChangeTenantPlanBody",
+    "CheckSandboxDriverRequest",
     "ClusterInfo",
     "ClusterNode",
     "ClusterNodeLabels",
@@ -7987,6 +8446,7 @@ __all__ = [
     "CreateModelProviderRequestCredentialMode",
     "CreateModelProviderRequestType",
     "CreateModelRouteGroupRequest",
+    "CreateModelRouteGroupRequestPiiMaskingOverride",
     "CreateModelVirtualKeyRequest",
     "CreatePoolGrantRequest",
     "CreateProjectRequest",
@@ -8103,6 +8563,7 @@ __all__ = [
     "GetCustomImageBuildScanLayer",
     "GetCustomImageBuildScanSeverity",
     "GetHealthResponse200",
+    "GetK8SRbacManifestResponse200",
     "GetLlmUsageReportGroupBy",
     "GetSignupOptionsResponse200",
     "GetSignupOptionsResponse200Mode",
@@ -8119,6 +8580,13 @@ __all__ = [
     "ImagePolicySwitches",
     "ImagePolicySwitchesBlockedRuntimeAction",
     "ImagePolicySwitchesVerificationMode",
+    "InstallCapabilityMarketplaceRequest",
+    "InstallCapabilityMarketplaceRequestDeliveryMode",
+    "InstallCapabilityMarketplaceRequestMcpTransport",
+    "InstallCapabilityMarketplaceRequestMode",
+    "InstallCapabilityMarketplaceRequestScope",
+    "InstallCapabilityMarketplaceResponse",
+    "InstallCapabilityMarketplaceResponseStatus",
     "Instance",
     "InstanceAgentVersionChoice",
     "InstanceAgentVersionChoiceNotAppliedReason",
@@ -8231,6 +8699,9 @@ __all__ = [
     "LlmCostTotal",
     "LlmCostTotalCurrency",
     "LlmFailoverUsage",
+    "LlmRequestAttempt",
+    "LlmRequestAttemptContentRouteSource",
+    "LlmRequestAttemptsResponse",
     "LlmUsageCost",
     "LlmUsageDay",
     "LlmUsageMetrics",
@@ -8275,6 +8746,7 @@ __all__ = [
     "ModelCatalogEntry",
     "ModelCatalogEntryDisabledReason",
     "ModelCatalogEntryList",
+    "ModelCatalogEntryPriceSource",
     "ModelCatalogEntryProtocolsItem",
     "ModelCatalogEntrySource",
     "ModelGatewayAccount",
@@ -8301,8 +8773,10 @@ __all__ = [
     "ModelGatewayBackendRoutes",
     "ModelGatewayBackendUsage",
     "ModelGatewayBackendUsageUnit",
+    "ModelGatewayCatalogMetadataResponse",
     "ModelGatewayConnectionTestResult",
     "ModelGatewayConnectionTestResultErrorClass",
+    "ModelGatewayDefaultModels",
     "ModelGatewayEndpoints",
     "ModelGatewayExternalAccounts",
     "ModelGatewayExternalPricing",
@@ -8325,6 +8799,7 @@ __all__ = [
     "ModelGatewayOperationType",
     "ModelGatewayOperationWarningsItem",
     "ModelGatewayPeakWindow",
+    "ModelGatewayPiiConfig",
     "ModelGatewayPlatformPlugin",
     "ModelGatewayPlatformPluginIntegrity",
     "ModelGatewayPlatformPluginList",
@@ -8451,9 +8926,15 @@ __all__ = [
     "ModelRouteDecisionModel",
     "ModelRouteDecisionModelProtocol",
     "ModelRouteGroup",
+    "ModelRouteGroupGlobalHealthItem",
+    "ModelRouteGroupGlobalHealthItemManagedMode",
+    "ModelRouteGroupGlobalHealthItemStatus",
+    "ModelRouteGroupGlobalHealthList",
     "ModelRouteGroupHealth",
     "ModelRouteGroupHealthRouteGroupStatus",
     "ModelRouteGroupList",
+    "ModelRouteGroupManagedMode",
+    "ModelRouteGroupPiiMaskingOverride",
     "ModelRouteGroupStatus",
     "ModelRouteMember",
     "ModelRouteMemberHealth",
@@ -8541,6 +9022,7 @@ __all__ = [
     "ProjectImageListEffectiveDefaultSource",
     "ProjectImageScope",
     "ProjectList",
+    "ProjectLlmBudget",
     "ProjectMember",
     "ProjectMemberRole",
     "ProjectModelKeyIssuers",
@@ -8564,6 +9046,7 @@ __all__ = [
     "QuotaUsage",
     "Quotas",
     "RebuildInstanceRequest",
+    "ReconcileAutoGroupsResponse",
     "RefreshRequest",
     "RegistrationToken",
     "RegistryToken",
@@ -8678,6 +9161,13 @@ __all__ = [
     "SignupRequestRecordStatus",
     "SignupResult",
     "SignupResultStatus",
+    "SimulateContentRouteStage",
+    "SimulateContentRouteStageSource",
+    "SimulateEffectiveOutcome",
+    "SimulateModelGatewayRoutingRequest",
+    "SimulateModelGatewayRoutingResponse",
+    "SimulatedRouteCandidate",
+    "SimulatedRouteCandidatePromotedBy",
     "Skill",
     "SkillList",
     "SkillMode",
@@ -8759,6 +9249,8 @@ __all__ = [
     "TenantStatusChange",
     "TenantUpdate",
     "TenantUpdateDefaultLocale",
+    "TestModelGatewayPiiRequest",
+    "TestModelGatewayPiiResponse",
     "TokenResponse",
     "TokenResponseTokenType",
     "TransferInstanceRequest",
@@ -8797,7 +9289,10 @@ __all__ = [
     "UpdateModelProviderRequest",
     "UpdateModelProviderRequestCredentialMode",
     "UpdateModelRouteGroupRequest",
+    "UpdateModelRouteGroupRequestManagedMode",
+    "UpdateModelRouteGroupRequestPiiMaskingOverride",
     "UpdateModelRouteGroupRequestStatus",
+    "UpdateProjectLlmBudgetRequest",
     "UpdateProjectMemberRequest",
     "UpdateProjectMemberRequestRole",
     "UpdateSandboxTargetRequest",

@@ -17,7 +17,10 @@ it("offers every registered driver by default and saves the hidden ones", async 
   const user = userEvent.setup();
   renderWithQueryClient(
     <SandboxDriverSettingsForm
-      settings={{ hidden_drivers: [], registered_drivers: ["daytona", "e2b", "unknown"] }}
+      settings={{
+        hidden_drivers: [],
+        registered_drivers: ["cubesandbox", "daytona", "e2b", "space", "unknown"],
+      }}
     />,
   );
   const daytona = screen.getByRole("switch", { name: "Daytona" });
@@ -25,7 +28,13 @@ it("offers every registered driver by default and saves the hidden ones", async 
   expect(
     screen.getByRole("switch", { name: i18n.t("machines:sandbox.drivers.e2b") }),
   ).toBeChecked();
-  expect(screen.getAllByRole("switch")).toHaveLength(2);
+  expect(
+    screen.getByRole("switch", { name: i18n.t("machines:sandbox.drivers.cubesandbox") }),
+  ).toBeChecked();
+  expect(
+    screen.getByRole("switch", { name: i18n.t("machines:sandbox.drivers.space") }),
+  ).toBeChecked();
+  expect(screen.getAllByRole("switch")).toHaveLength(4);
   const daytonaField = daytona.closest('[data-slot="field"]') as HTMLElement;
   await user.click(
     within(daytonaField).getByRole("button", { name: i18n.t("common:actions.helpTip") }),

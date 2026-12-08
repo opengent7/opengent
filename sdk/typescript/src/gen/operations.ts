@@ -183,6 +183,11 @@ export const operations = {
     },
   },
   capabilities: {
+    installMarketplaceItem: {
+      method: "post",
+      path: "/capabilities/marketplace:install",
+      operationId: "installCapabilityMarketplaceItem",
+    },
     listAssignments: {
       method: "get",
       path: "/capability-assignments",
@@ -192,6 +197,11 @@ export const operations = {
       method: "get",
       path: "/instances/{instance}/capabilities",
       operationId: "listInstanceCapabilities",
+    },
+    listMarketplace: {
+      method: "get",
+      path: "/capabilities/marketplace",
+      operationId: "listCapabilityMarketplace",
     },
     setAssignment: {
       method: "put",
@@ -536,6 +546,11 @@ export const operations = {
       path: "/me/llm-usage/requests",
       operationId: "listMyLlmUsageRequests",
     },
+    listRequestAttempts: {
+      method: "get",
+      path: "/usage/llm/requests/{request_id}/attempts",
+      operationId: "listLlmUsageRequestAttempts",
+    },
     listRequests: {
       method: "get",
       path: "/usage/llm/requests",
@@ -786,6 +801,11 @@ export const operations = {
       path: "/model-gateway/providers/{provider}/upstream-models",
       operationId: "listModelGatewayProviderUpstreamModels",
     },
+    lookupCatalogMetadata: {
+      method: "get",
+      path: "/model-gateway/catalog-metadata",
+      operationId: "lookupModelGatewayCatalogMetadata",
+    },
     rotateProviderInferenceKey: {
       method: "post",
       path: "/model-gateway/providers/{provider}:rotate-inference-key",
@@ -886,6 +906,16 @@ export const operations = {
       path: "/model-gateway/policies",
       operationId: "listModelGatewayPolicies",
     },
+    simulateModelGatewayRouting: {
+      method: "post",
+      path: "/model-gateway/routing:simulate",
+      operationId: "simulateModelGatewayRouting",
+    },
+    testModelGatewayPiiMasking: {
+      method: "post",
+      path: "/model-gateway/pii:test",
+      operationId: "testModelGatewayPiiMasking",
+    },
     update: {
       method: "patch",
       path: "/model-gateway/policies/{policy}",
@@ -945,6 +975,11 @@ export const operations = {
       operationId: "getModelRouteGroupRevision",
     },
     list: { method: "get", path: "/model-route-groups", operationId: "listModelRouteGroups" },
+    listHealth: {
+      method: "get",
+      path: "/model-route-groups:health",
+      operationId: "listModelRouteGroupsHealth",
+    },
     listRevisions: {
       method: "get",
       path: "/model-route-groups/{route_group}/revisions",
@@ -954,6 +989,11 @@ export const operations = {
       method: "post",
       path: "/model-route-groups/{route_group}:publish",
       operationId: "publishModelRouteGroup",
+    },
+    reconcileModelRouteAutoGroups: {
+      method: "post",
+      path: "/model-route-groups:reconcile-auto",
+      operationId: "reconcileModelRouteAutoGroups",
     },
     resetCooldown: {
       method: "post",
@@ -1152,6 +1192,11 @@ export const operations = {
     create: { method: "post", path: "/projects", operationId: "createProject" },
     delete: { method: "delete", path: "/projects/{project}", operationId: "deleteProject" },
     get: { method: "get", path: "/projects/{project}", operationId: "getProject" },
+    getLlmBudget: {
+      method: "get",
+      path: "/projects/{project}/llm-budget",
+      operationId: "getProjectLlmBudget",
+    },
     list: { method: "get", path: "/projects", operationId: "listProjects" },
     listImages: {
       method: "get",
@@ -1174,6 +1219,11 @@ export const operations = {
       operationId: "unarchiveProject",
     },
     update: { method: "patch", path: "/projects/{project}", operationId: "updateProject" },
+    updateLlmBudget: {
+      method: "put",
+      path: "/projects/{project}/llm-budget",
+      operationId: "updateProjectLlmBudget",
+    },
     updateMember: {
       method: "patch",
       path: "/projects/{project}/members/{user}",
@@ -1361,6 +1411,16 @@ export const operations = {
     getStatus: { method: "get", path: "/system-status", operationId: "getSystemStatus" },
   },
   targets: {
+    checkK8sCredential: {
+      method: "post",
+      path: "/k8s-credential:check",
+      operationId: "checkK8sCredential",
+    },
+    checkSandboxDriver: {
+      method: "post",
+      path: "/sandbox-drivers:check",
+      operationId: "checkSandboxDriver",
+    },
     cordonNode: {
       method: "post",
       path: "/targets/{target}/nodes/{node}:cordon",
@@ -1404,6 +1464,7 @@ export const operations = {
       path: "/targets/{target}/k8s-rbac",
       operationId: "getTargetK8sRbac",
     },
+    getK8sRbacManifest: { method: "get", path: "/k8s-rbac", operationId: "getK8sRbacManifest" },
     getSandboxCredential: {
       method: "get",
       path: "/targets/{target}/sandbox-credential",

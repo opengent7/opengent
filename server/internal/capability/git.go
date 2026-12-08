@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,8 +35,8 @@ import (
 )
 
 type GitSource struct {
-	URL, Ref, Commit, Path, Plugin string
-	Token                          string
+	URL, Ref, Commit, Path, Plugin, SkillID string
+	Token                                   string
 }
 
 var ErrFetch = errors.New("git fetch failed")
@@ -195,8 +196,8 @@ func (f *Fetcher) fetch(ctx context.Context, src GitSource, agent string, hops i
 	defer cleanup()
 	dir := strings.Trim(strings.TrimPrefix(src.Path, "./"), "/")
 	if src.Plugin != "" {
-		if src.Path != "" {
-			return nil, "", invalid("path and plugin are mutually exclusive")
+		if src.Path != "" || src.SkillID != "" {
+			return nil, "", invalid("path, plugin and skill are mutually exclusive")
 		}
 		next, sub, err := marketplaceEntry(tree, agent, src.Plugin)
 		if err != nil {
@@ -210,6 +211,15 @@ func (f *Fetcher) fetch(ctx context.Context, src GitSource, agent string, hops i
 			return f.fetch(ctx, *next, agent, hops+1)
 		}
 		dir = sub
+	} else if src.SkillID != "" {
+		if src.Path != "" {
+			return nil, "", invalid("path and skill are mutually exclusive")
+		}
+		foundDir, err := findSkillDir(tree, src.SkillID)
+		if err != nil {
+			return nil, "", err
+		}
+		dir = foundDir
 	}
 	files, err := treeFiles(tree, dir)
 	return files, commit, err
@@ -424,4 +434,81 @@ func resolveSource(raw json.RawMessage) (*GitSource, string, error) {
 		return &GitSource{URL: "https://github.com/" + s.Repo + ".git", Ref: s.Ref, Commit: s.SHA, Path: path.Clean("/" + s.Path)[1:]}, "", nil
 	}
 	return nil, "", invalid("unsupported plugin source %q", s.Source)
+}
+
+const maxSkillDiscoveryDepth = 6
+
+// findSkillDir discovers a SKILL.md matching skillID up to depth 6 (skipping .git and node_modules),
+// matching Magpie's skill discovery semantics: frontmatter name takes priority over parent directory name.
+func findSkillDir(tree *object.Tree, skillID string) (string, error) {
+	want := strings.TrimSpace(skillID)
+	if want == "" {
+		return "", invalid("skill identifier is required")
+	}
+	var frontmatterMatches []string
+	var dirMatches []string
+	err := tree.Files().ForEach(func(f *object.File) error {
+		if path.Base(f.Name) != "SKILL.md" {
+			return nil
+		}
+		depth := strings.Count(f.Name, "/")
+		if depth > maxSkillDiscoveryDepth {
+			return nil
+		}
+		for _, seg := range strings.Split(f.Name, "/") {
+			if seg == ".git" || seg == "node_modules" {
+				return nil
+			}
+		}
+		dir := path.Dir(f.Name)
+		if dir == "." {
+			dir = ""
+		}
+		content, err := f.Contents()
+		if err != nil {
+			return nil
+		}
+		if fmName := parseSkillFrontmatterName(content); fmName != "" && strings.EqualFold(fmName, want) {
+			frontmatterMatches = append(frontmatterMatches, dir)
+			return nil
+		}
+		if dir != "" && strings.EqualFold(path.Base(dir), want) {
+			dirMatches = append(dirMatches, dir)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if len(frontmatterMatches) > 0 {
+		slices.Sort(frontmatterMatches)
+		return frontmatterMatches[0], nil
+	}
+	if len(dirMatches) > 0 {
+		slices.Sort(dirMatches)
+		return dirMatches[0], nil
+	}
+	return "", invalid("skill %q was not found in the repository", want)
+}
+
+func parseSkillFrontmatterName(markdown string) string {
+	s := strings.TrimPrefix(markdown, "\uFEFF")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if !strings.HasPrefix(s, "---\n") {
+		return ""
+	}
+	rest := s[4:]
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		return ""
+	}
+	for _, line := range strings.Split(rest[:end], "\n") {
+		trimmed := strings.TrimSpace(line)
+		if val, ok := strings.CutPrefix(trimmed, "name:"); ok {
+			val = strings.TrimSpace(val)
+			val = strings.Trim(val, "\"'")
+			return strings.TrimSpace(val)
+		}
+	}
+	return ""
 }

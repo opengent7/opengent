@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ArrowRightIcon, BotIcon, InfoIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
@@ -13,7 +13,6 @@ import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { useCan } from "~/features/access/useCan";
 import { configKeys, providerSettingsQuery, providersQuery } from "~/features/config/api";
 import {
@@ -22,7 +21,6 @@ import {
 } from "~/features/config/components/ProviderAutoTest";
 import { ProviderDialog } from "~/features/config/components/ProviderDialog";
 import { ProviderTestButton } from "~/features/config/components/ProviderTestButton";
-import { SecretsTable } from "~/features/config/components/SecretsTable";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -31,28 +29,27 @@ export type ProvidersTab = "providers" | "secrets";
 type ProvidersPageProps = { tenant: string; tab: ProvidersTab };
 type ProvidersTableProps = { tenant: string };
 
-export function ProvidersPage({ tenant, tab }: ProvidersPageProps) {
+export function ProvidersPage({ tenant }: ProvidersPageProps) {
   const { t } = useTranslation(["config", "nav"]);
-  const navigate = useNavigate({ from: "/t/$tenantSlug/config/model-providers" });
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.modelProviders")} />
-      <Tabs
-        value={tab}
-        onValueChange={(v) => void navigate({ search: { tab: v as ProvidersTab }, replace: true })}
-      >
-        <TabsList variant="line">
-          <TabsTrigger value="providers">{t("config:providers.tab")}</TabsTrigger>
-          <TabsTrigger value="secrets">{t("config:secrets.tab")}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="providers" className="flex flex-col gap-6 pt-4">
-          <ProvidersTable tenant={tenant} />
-          <ProviderAutoTestCard tenant={tenant} />
-        </TabsContent>
-        <TabsContent value="secrets" className="pt-4">
-          <SecretsTable tenant={tenant} scope="tenant" />
-        </TabsContent>
-      </Tabs>
+      <PageHeader
+        title={t("nav:items.modelProviders")}
+        description={t("nav:descriptions.modelProviders")}
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            nativeButton={false}
+            render={<Link to="/t/$tenantSlug/config/secrets" params={{ tenantSlug: tenant }} />}
+          >
+            {t("nav:items.secrets")}
+            <ArrowRightIcon data-icon="inline-end" />
+          </Button>
+        }
+      />
+      <ProvidersTable tenant={tenant} />
+      <ProviderAutoTestCard tenant={tenant} />
     </div>
   );
 }

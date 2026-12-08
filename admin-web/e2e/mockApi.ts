@@ -157,13 +157,13 @@ const usageMetrics = (
   image_storage_gib_hours: imgStorage,
 });
 
-const sandboxCaps = (persistence: "disk" | "pause") => ({
+const sandboxCaps = (persistence: "disk" | "pause", custom_image = true) => ({
   persistence,
   hibernate: "pause",
   egress: "tunnel",
   hosting: "self-hosted",
   user_isolation: true,
-  custom_image: false,
+  custom_image,
   max_run_seconds: 0,
 });
 const noLimits = fill(0, "max_cpu_millis max_memory_bytes max_disk_bytes");
@@ -658,7 +658,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     },
     sandboxDriverSettings: {
       hidden_drivers: [],
-      registered_drivers: ["daytona", "e2b", "opensandbox", "vercel"],
+      registered_drivers: ["cubesandbox", "daytona", "e2b", "opensandbox", "space", "vercel"],
     },
     notifications: opts.notifications ?? [],
   };
@@ -1535,14 +1535,53 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         items: table(
           "driver capabilities egress_modes",
           [
+            ["cubesandbox", sandboxCaps("pause"), ["tunnel"]],
             ["e2b", sandboxCaps("pause"), ["tunnel", "platform"]],
             ["opensandbox", sandboxCaps("disk"), ["tunnel"]],
+            ["space", sandboxCaps("pause", false), ["tunnel"]],
           ],
           { hosting: ["self-hosted"], limits: noLimits },
         ),
         relay_available: true,
         relay_selectable: true,
       }),
+    "POST /sandbox-drivers:check": (c) => {
+      const b = c.rawBody<{ credential?: { api_key?: string } }>();
+      const apiKey = b.credential?.api_key ?? "";
+      const ok = apiKey === "good-key";
+      return c.ok({
+        ok,
+        reachable: true,
+        authorized: ok,
+        checked_at: NOW,
+        ...(ok ? {} : { error: "401 unauthorized" }),
+      });
+    },
+    "GET /k8s-rbac": (c) =>
+      c.ok({ manifest: "apiVersion: v1\nkind: Namespace\n# opengent-platform" }),
+    "POST /k8s-credential:check": (c) => {
+      const b = c.rawBody<{ token?: string }>();
+      const ok = !String(b.token ?? "").startsWith("missing-");
+      return c.ok({
+        ok,
+        reachable: true,
+        version: "v1.31.2",
+        missing: ok ? [] : ["create daemonsets.apps in opengent-system"],
+        storage_classes: ["local-path"],
+        runtime_classes: [],
+        warnings: ok
+          ? [
+              {
+                code: "custom_image_pull_secret",
+                message: "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限……",
+                detail:
+                  "the in-cluster tunnel component may not create the og-registry image pull secret",
+              },
+            ]
+          : [],
+        checked_at: NOW,
+      });
+    },
     "(GET|PUT|POST) /targets/{id}/sandbox-credential(:verify)?": (c) => {
       const [, id, verify] = c.params;
       const x = state.targets.find((t) => t.id === id);
@@ -1565,7 +1604,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         return c.err(400, "INVALID_ARGUMENT", { field: "api_key", check }, "rejected");
       Object.assign(sb, { key_last4: last4(api_key), check });
       x.status = ok ? "ready" : "not_ready";
-      if (ok && sb.driver === "e2b") {
+      if (ok && (sb.driver === "e2b" || sb.driver === "cubesandbox" || sb.driver === "space")) {
         sb.templates = [
           {
             name: "opengent-0a1b2c3d4e5f-c2-m4096",
@@ -1633,25 +1672,115 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     "POST /targets": (c) => {
       const b = c.rawBody();
       const sb = b.sandbox as Rec | undefined;
-      if (sb) c.record(b);
+      const sbCred = b.sandbox_credential as { api_key?: string } | undefined;
+      const k8sCred = b.k8s_credential as Rec | undefined;
+      const vis = b.visibility as
+        | { mode?: "tenant" | "projects"; project_ids?: string[] }
+        | undefined;
+      if (sbCred) {
+        const apiKey = sbCred.api_key ?? "";
+        if (apiKey !== "good-key") {
+          return c.err(
+            400,
+            "INVALID_ARGUMENT",
+            {
+              field: "sandbox_credential",
+              check: {
+                ok: false,
+                reachable: true,
+                authorized: false,
+                error: "401 unauthorized",
+                checked_at: NOW,
+              },
+            },
+            "sandbox connection check failed",
+          );
+        }
+      }
+      if (k8sCred) {
+        const tok = String(k8sCred.token ?? "");
+        if (tok.startsWith("missing-") || tok.startsWith("wrong-")) {
+          return c.err(
+            400,
+            "INVALID_ARGUMENT",
+            {
+              field: "k8s_credential",
+              check: {
+                ok: false,
+                reachable: true,
+                version: "v1.31.2",
+                missing: ["create daemonsets.apps in opengent-system"],
+                storage_classes: ["local-path"],
+                runtime_classes: [],
+                warnings: [],
+                checked_at: NOW,
+              },
+            },
+            "kubernetes credential check failed",
+          );
+        }
+      }
+      if (sb || k8sCred || vis) {
+        const recorded = { ...b };
+        if (sbCred) {
+          delete recorded.sandbox_credential;
+          recorded.sandbox_credential_last4 = last4(sbCred.api_key ?? "");
+        }
+        if (k8sCred) {
+          delete recorded.k8s_credential;
+          recorded.k8s_credential_meta = {
+            kind: k8sCred.kind,
+            api_server: k8sCred.api_server ?? "https://kubeconfig.example:6443",
+          };
+        }
+        c.record(recorded);
+      }
+      const id = `tgt_${b.name}`;
+      const sbTemplates =
+        sbCred && (sb?.driver === "e2b" || sb?.driver === "cubesandbox" || sb?.driver === "space")
+          ? [
+              {
+                name: "opengent-0a1b2c3d4e5f-c2-m4096",
+                image: "registry.example.com/opengent/runtime:1.0.0",
+                cpu_count: 2,
+                memory_mb: 4096,
+                status: "ready",
+                error: "",
+                updated_at: NOW,
+              },
+            ]
+          : undefined;
       const x = mkTarget({
-        id: `tgt_${b.name}`,
+        id,
         name: String(b.name),
         type: b.type as TargetRow["type"],
         access_mode: (b.access_mode as TargetRow["access_mode"]) ?? "agent",
+        visibility: vis?.mode ?? "tenant",
+        project_ids: vis?.mode === "projects" ? (vis.project_ids ?? []) : [],
         labels: (b.labels as Record<string, string>) ?? {},
+        status: sbCred || k8sCred ? "ready" : "pending",
         ...(sb
           ? {
               sandbox: {
                 ...fill("", "region data_processor key_last4"),
                 platform_entry: "direct",
                 options: {},
-                capabilities: sandboxCaps(sb.driver === "opensandbox" ? "disk" : "pause"),
+                capabilities:
+                  sb.driver === "space"
+                    ? sandboxCaps("pause", false)
+                    : sandboxCaps(sb.driver === "opensandbox" ? "disk" : "pause"),
                 limits: noLimits,
                 egress_mode: "tunnel",
                 egress_modes: sb.driver === "e2b" ? ["tunnel", "platform"] : ["tunnel"],
                 ...fill(0, "egress_pending running_instances instances_on_other_entry"),
                 ...sb,
+                ...(sbCred
+                  ? {
+                      key_last4: last4(sbCred.api_key ?? ""),
+                      check: { ok: true, reachable: true, authorized: true, checked_at: NOW },
+                    }
+                  : {}),
+                ...(sbTemplates ? { templates: sbTemplates } : {}),
                 platform_entry_migration: "keep_until_rebuild",
                 settings: { strict_account_checks: false, custom_images: true },
                 ...fill(
@@ -1662,6 +1791,32 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             }
           : {}),
       });
+      if (k8sCred) {
+        state.k8sCredentials[id] = {
+          kind: k8sCred.kind,
+          api_server: k8sCred.api_server ?? "https://kubeconfig.example:6443",
+          token_last4: String(k8sCred.token ?? "abcd").slice(-4),
+          insecure_skip_tls_verify: false,
+          check: {
+            ok: true,
+            reachable: true,
+            version: "v1.31.2",
+            missing: [],
+            storage_classes: ["local-path"],
+            runtime_classes: [],
+            warnings: [
+              {
+                code: "custom_image_pull_secret",
+                message: "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限……",
+                detail:
+                  "the in-cluster tunnel component may not create the og-registry image pull secret",
+              },
+            ],
+            checked_at: NOW,
+          },
+          updated_at: NOW,
+        };
+      }
       state.targets.push(x);
       state.nodes[x.id] = [];
       return c.created(x);

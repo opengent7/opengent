@@ -118,6 +118,25 @@
     "attempts": "{count, plural, one {# attempt} other {# attempts}}",
     "failoverTokens": "Failover used {tokens} tokens",
     "failoverCost": "Plus {amount} on failover",
+    "diagnostics": {
+      "trigger": "Inspect",
+      "title": "Request failover & routing diagnostics",
+      "description": "Per-attempt upstream timeline, matched policy IDs and content-routing source (D-076 metadata only; no prompts or credentials).",
+      "empty": "No model-gateway attempts recorded for this request (legacy direct path or beyond 30-day retention).",
+      "attemptLabel": "Attempt #{no}",
+      "continuationTag": "Continuation",
+      "contentRouteRule": "Content rule",
+      "contentRouteDecision": "Decision model",
+      "matchedPolicies": "Matched policies",
+      "traceId": "Upstream trace ID",
+      "traceCopied": "Copied upstream trace ID",
+      "copyTrace": "Copy",
+      "openRouteGroup": "Route group health",
+      "firstByte": "TTFT {ms}",
+      "latency": "Latency {ms}",
+      "httpCode": "HTTP {code}",
+      "wroteBody": "Wrote response"
+    },
     "empty": {
       "title": "No requests yet",
       "description": "No requests match the current filters; raw request records are kept for 30 days."

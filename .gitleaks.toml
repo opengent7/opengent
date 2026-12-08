@@ -21,3 +21,14 @@ paths = [
   '''(^|/)sdk/python/opengent/_(models|resources)\.py$''',
   '''(^|/)sdk/typescript/src/gen/''',
 ]
+
+[[allowlists]]
+description = "上游 Magpie 插件市场清单中的 40 位 Git commit SHA（误触发 sourcegraph-access-token）"
+condition = "AND"
+paths = [
+  '''(^|/)server/internal/capability/magpiemarket/bundled/market_claude\.json$''',
+]
+regexTarget = "line"
+regexes = [
+  '''^\s*"sha": "[0-9a-f]{40}",?$''',
+]

@@ -187,9 +187,11 @@ it("prefills an upstream model listed by model sync and still needs confirmation
   });
   const dialog = within(await screen.findByRole("dialog"));
   expect(dialog.getByLabelText("后端模型")).toHaveValue("claude-opus-5");
+  expect(dialog.getByLabelText("对外模型名")).toHaveValue("claude-opus-5");
   expect(dialog.getByLabelText("显示名称")).toHaveValue("Claude Opus 5");
   expect(dialog.getByLabelText("上下文长度")).toHaveValue("200000");
   expect(create).not.toHaveBeenCalled();
+  await user.clear(dialog.getByLabelText("对外模型名"));
   await user.type(dialog.getByLabelText("对外模型名"), "opus");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));

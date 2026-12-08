@@ -1,10 +1,12 @@
 import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -37,6 +39,8 @@ import {
   type Protocol,
   type RouteGroup,
 } from "~/features/model-gateway/api";
+import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
+import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Project = components["schemas"]["Project"];
@@ -159,6 +163,11 @@ export function PolicyDialog({
   );
   const [requirePii, setRequirePii] = useState(Boolean(policy?.actions.require_pii_redaction));
   const [clientErr, setClientErr] = useState<string | null>(null);
+  const tenantDetail = useQuery(tenantQuery(tenant));
+  const contentRoutingOff =
+    tenantDetail.data?.security_policy.model_gateway_content_routing === false;
+  const usesContentConditions =
+    hasTools !== "any" || hasImages !== "any" || minChars.trim() !== "" || maxChars.trim() !== "";
 
   const mutation = useApiMutation({
     mutationFn: (payload: CreateGatewayPolicyRequest) =>
@@ -596,6 +605,20 @@ export function PolicyDialog({
               <p className="text-xs text-muted-foreground">
                 {t("modelGateway:policies.dialog.contentSection")}
               </p>
+              {contentRoutingOff && usesContentConditions ? (
+                <Alert data-testid="policy-content-routing-off-warning">
+                  <TriangleAlertIcon className="text-warning-foreground" />
+                  <AlertTitle>{t("modelGateway:routeEditor.contentRoutingOffTitle")}</AlertTitle>
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                    <span>{t("modelGateway:routeEditor.contentRoutingOffDesc")}</span>
+                    <GatewaySettingsButton
+                      tenant={tenant}
+                      focusSection="protection"
+                      variant="outline"
+                    />
+                  </AlertDescription>
+                </Alert>
+              ) : null}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="flex flex-col gap-1.5">
                   <Label>{t("modelGateway:policies.dialog.hasTools")}</Label>

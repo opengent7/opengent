@@ -16,7 +16,10 @@
     "modelAction": "Go to models",
     "modelGatewayTitle": "Add a provider and publish a route group",
     "modelGatewayDescription": "Configure an upstream provider, account and model catalog in the default model gateway, then publish at least one route group for instances.",
-    "modelGatewayAction": "Go to model gateway"
+    "modelGatewayAction": "Go to providers",
+    "routeGroupOnlyTitle": "Publish at least one route group",
+    "routeGroupOnlyDescription": "Upstream providers are configured, but no route group is published yet; instances only see published route groups.",
+    "routeGroupOnlyAction": "Go to routing & policies"
   },
   "metrics": {
     "targets": "Targets",

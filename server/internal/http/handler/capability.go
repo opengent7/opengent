@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/opengent7/opengent/server/internal/capability"
+	"github.com/opengent7/opengent/server/internal/capability/magpiemarket"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -57,6 +58,131 @@ func (a *API) ListSkills(ctx context.Context, req gen.ListSkillsRequestObject) (
 		return nil, err
 	}
 	return gen.ListSkills200JSONResponse{Items: mapSlice(vs, skillDTO)}, nil
+}
+
+func marketplaceParamDTO(p magpiemarket.ParamSpec) gen.CapabilityMarketplaceParam {
+	return gen.CapabilityMarketplaceParam{
+		Name:         p.Name,
+		Description:  optStr(p.Description),
+		Required:     p.Required,
+		Secret:       p.Secret,
+		Prefix:       optStr(p.Prefix),
+		DefaultValue: optStr(p.Default),
+	}
+}
+
+func marketplaceItemDTO(v service.MarketplaceItemView) gen.CapabilityMarketplaceItem {
+	it := v.Item
+	out := gen.CapabilityMarketplaceItem{
+		Id:            it.ID,
+		Kind:          gen.CapabilityType(it.Kind),
+		SuggestedName: it.SuggestedName,
+		Title:         it.Title,
+		Description:   it.Description,
+		Author:        optStr(it.Author),
+		Category:      optStr(it.Category),
+		HomepageUrl:   optStr(it.HomepageURL),
+		RepositoryUrl: optStr(it.RepositoryURL),
+		SkillId:       optStr(it.SkillID),
+		Installed:     v.Installed,
+		InstalledId:   optStr(v.InstalledID),
+	}
+	if it.Stars > 0 {
+		s := it.Stars
+		out.Stars = &s
+	}
+	if it.Installs > 0 {
+		n := it.Installs
+		out.Installs = &n
+	}
+	if it.MCPRemote != nil {
+		out.McpRemote = &gen.CapabilityMarketplaceMcpRemote{
+			Url:       it.MCPRemote.URL,
+			Transport: gen.CapabilityMarketplaceMcpRemoteTransport(it.MCPRemote.Transport),
+			Headers:   optSlice(mapSlice(it.MCPRemote.Headers, marketplaceParamDTO)),
+		}
+	}
+	if it.MCPStdio != nil {
+		out.McpStdio = &gen.CapabilityMarketplaceMcpStdio{
+			RegistryType: gen.CapabilityMarketplaceMcpStdioRegistryType(it.MCPStdio.RegistryType),
+			Package:      it.MCPStdio.Package,
+			Command:      it.MCPStdio.Command,
+			Args:         optSliceClone(it.MCPStdio.Args),
+			Env:          optSlice(mapSlice(it.MCPStdio.Env, marketplaceParamDTO)),
+		}
+	}
+	if it.Git != nil {
+		out.Git = &gen.CapabilityMarketplaceGitSource{
+			Url:    it.Git.URL,
+			Ref:    optStr(it.Git.Ref),
+			Commit: optStr(it.Git.Commit),
+			Path:   optStr(it.Git.Path),
+			Repo:   optStr(it.Git.Repo),
+		}
+	}
+	return out
+}
+
+func (a *API) ListCapabilityMarketplace(ctx context.Context, req gen.ListCapabilityMarketplaceRequestObject) (gen.ListCapabilityMarketplaceResponseObject, error) {
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	res, err := a.Capabilities.ListMarketplace(ctx, service.ListMarketplaceInput{
+		Kind:      enumStr(req.Params.Kind),
+		Category:  deref(req.Params.Category),
+		Query:     deref(req.Params.Q),
+		ProjectID: deref(req.Params.ProjectId),
+		PageSize:  size,
+		PageToken: token,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListCapabilityMarketplace200JSONResponse{
+		Items:         mapSlice(res.Items, marketplaceItemDTO),
+		NextPageToken: optStr(res.NextPageToken),
+		Categories:    nonNil(res.Categories),
+		Total:         res.Total,
+		Counts: gen.CapabilityMarketplaceCounts{
+			Mcp:    res.MCPCount,
+			Skill:  res.SkillCount,
+			Plugin: res.PluginCount,
+		},
+	}, nil
+}
+
+func (a *API) InstallCapabilityMarketplaceItem(ctx context.Context, req gen.InstallCapabilityMarketplaceItemRequestObject) (gen.InstallCapabilityMarketplaceItemResponseObject, error) {
+	res, err := requireBody(req.Body, func(b *gen.InstallCapabilityMarketplaceRequest) (service.InstallMarketplaceResult, error) {
+		var bindings []service.MarketplaceBindingInput
+		if b.Bindings != nil {
+			bindings = mapSlice(*b.Bindings, func(x gen.CapabilityMarketplaceBindingInput) service.MarketplaceBindingInput {
+				return service.MarketplaceBindingInput{
+					Name:     x.Name,
+					SecretID: deref(x.SecretId),
+					Value:    deref(x.Value),
+				}
+			})
+		}
+		return a.Capabilities.InstallMarketplaceItem(ctx, service.InstallMarketplaceInput{
+			ID:           b.Id,
+			Scope:        enumStr(b.Scope),
+			ProjectID:    deref(b.ProjectId),
+			Name:         deref(b.Name),
+			Mode:         enumStr(b.Mode),
+			MCPTransport: enumStr(b.McpTransport),
+			DeliveryMode: enumStr(b.DeliveryMode),
+			Bindings:     bindings,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.InstallCapabilityMarketplaceItem201JSONResponse{
+		Kind:             gen.CapabilityType(res.Kind),
+		ResourceId:       res.ResourceID,
+		Name:             res.Name,
+		Status:           gen.InstallCapabilityMarketplaceResponseStatus(res.Status),
+		VersionId:        optStr(res.VersionID),
+		UncoveredDomains: optSliceClone(res.UncoveredDomains),
+	}, nil
 }
 
 func (a *API) CreateSkill(ctx context.Context, req gen.CreateSkillRequestObject) (gen.CreateSkillResponseObject, error) {

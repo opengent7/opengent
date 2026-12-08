@@ -29,6 +29,19 @@ var extendedOperationPrefixes = []string{
 	"UpdateModelGatewayPolicy",
 	"DeleteModelGatewayPolicy",
 	"EvaluateModelGatewayPolicies",
+	"CheckSandboxDriver",
+	"GetK8sRbacManifest",
+	"CheckK8sCredential",
+	"ReconcileModelRouteAutoGroups",
+	"LookupModelGatewayCatalogMetadata",
+	"ListModelRouteGroupsHealth",
+	"ListLlmUsageRequestAttempts",
+	"SimulateModelGatewayRouting",
+	"TestModelGatewayPiiMasking",
+	"GetProjectLlmBudget",
+	"UpdateProjectLlmBudget",
+	"ListCapabilityMarketplace",
+	"InstallCapabilityMarketplaceItem",
 }
 
 func isExtendedRawMethod(name string) bool {

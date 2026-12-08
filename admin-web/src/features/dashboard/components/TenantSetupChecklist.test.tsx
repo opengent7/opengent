@@ -52,6 +52,7 @@ afterEach(() => {
 function renderChecklist(opts: {
   instanceModelGateway?: boolean;
   legacyProviders?: number;
+  gatewayProviders?: number;
   publishedRouteGroups?: number;
 }) {
   accessRef.current = tenantAdminAccess;
@@ -84,6 +85,12 @@ function renderChecklist(opts: {
   vi.spyOn(api.modelProviders, "list").mockResolvedValue({
     items: Array.from({ length: opts.legacyProviders ?? 0 }, (_, i) => ({ id: `mpr_${i}` })),
   } as never);
+  vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({
+    items: Array.from({ length: opts.gatewayProviders ?? 0 }, (_, i) => ({
+      id: `mgw_${i}`,
+      status: "active",
+    })),
+  } as never);
   vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
     items: Array.from({ length: opts.publishedRouteGroups ?? 0 }, (_, i) => ({
       id: `mrg_${i}`,
@@ -103,13 +110,18 @@ function renderChecklist(opts: {
     path: "/t/$tenantSlug/config/model-gateway",
     component: () => <div>gateway</div>,
   });
+  const routeGroups = createRoute({
+    getParentRoute: () => root,
+    path: "/t/$tenantSlug/config/route-groups",
+    component: () => <div>route-groups</div>,
+  });
   const providers = createRoute({
     getParentRoute: () => root,
     path: "/t/$tenantSlug/config/model-providers",
     component: () => <div>providers</div>,
   });
   const router = createRouter({
-    routeTree: root.addChildren([page, gateway, providers]),
+    routeTree: root.addChildren([page, gateway, routeGroups, providers]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
   return render(
@@ -121,11 +133,20 @@ function renderChecklist(opts: {
 
 describe("TenantSetupChecklist", () => {
   it("guides to Model Gateway by default and requires a published route group even if legacy providers exist", async () => {
-    renderChecklist({ legacyProviders: 1, publishedRouteGroups: 0 });
+    renderChecklist({ legacyProviders: 1, gatewayProviders: 0, publishedRouteGroups: 0 });
     expect(await screen.findByText("在模型网关中添加供应商并发布路由组")).toBeVisible();
-    expect(screen.getByRole("link", { name: "前往模型网关" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "前往供应商" })).toHaveAttribute(
       "href",
       "/t/acme/config/model-gateway",
+    );
+  });
+
+  it("guides to route groups when a gateway provider exists but no route group is published", async () => {
+    renderChecklist({ gatewayProviders: 1, publishedRouteGroups: 0 });
+    expect(await screen.findByText("发布至少一个模型路由组")).toBeVisible();
+    expect(screen.getByRole("link", { name: "前往路由与策略" })).toHaveAttribute(
+      "href",
+      "/t/acme/config/route-groups",
     );
   });
 

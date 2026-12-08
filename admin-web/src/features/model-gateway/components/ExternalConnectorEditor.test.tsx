@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { GatewayProvider } from "~/features/model-gateway/api";
-import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
+import { ExternalConnectorEditor } from "~/features/model-gateway/components/ExternalConnectorEditor";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -57,7 +57,7 @@ function setup(initial: GatewayProvider | null = null, allowDedicated: string[] 
   });
   render(
     <QueryClientProvider client={client}>
-      <ProviderDialog tenant="acme" initial={initial} onClose={onClose} />
+      <ExternalConnectorEditor tenant="acme" initial={initial} onClose={onClose} />
     </QueryClientProvider>,
   );
   return { create, update, onClose };
@@ -184,28 +184,55 @@ it("changes the conversion location of an existing connection", async () => {
   );
 });
 
-it("always creates the native provider with OpenGent conversion", async () => {
+it("blocks saving when the selected external plugin is disabled and offers one-click enable", async () => {
   const user = userEvent.setup();
-  const { create } = setup();
-  const dialog = within(await screen.findByRole("dialog"));
-
-  await user.click(dialog.getByRole("combobox", { name: "类型" }));
-  await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
-  await user.click(dialog.getByRole("combobox", { name: "协议转换由谁执行" }));
-  await user.click(await screen.findByRole("option", { name: "由后端转换" }));
-  await user.click(dialog.getByRole("combobox", { name: "类型" }));
-  await user.click(await screen.findByRole("option", { name: "OpenGent 内置" }));
-  expect(dialog.queryByRole("combobox", { name: "协议转换由谁执行" })).toBeNull();
-  await user.type(dialog.getByLabelText("名称"), "Anthropic 自有");
-  await user.click(dialog.getByRole("button", { name: "保存" }));
-
-  await waitFor(() =>
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        body: expect.objectContaining({ plugin_key: "opengent", conversion: "opengent" }),
-      }),
-    ),
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  const listPlugins = vi.spyOn(api.modelGatewayPlugins, "list").mockResolvedValue({
+    items: [
+      {
+        id: "mgp_litellm",
+        plugin_key: "litellm",
+        status: "disabled",
+        platform_status: "allowed",
+        available: false,
+        unavailable_reason: "tenant_disabled",
+        allow_dedicated_management: false,
+      },
+    ] as never,
+  });
+  const enable = vi.spyOn(api.modelGatewayPlugins, "enable").mockResolvedValue({} as never);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <ExternalConnectorEditor
+        tenant="acme"
+        initial={null}
+        initialPluginKey="litellm"
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
   );
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByTestId("external-plugin-disabled")).toBeVisible();
+  expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+
+  listPlugins.mockResolvedValue({
+    items: [
+      {
+        id: "mgp_litellm",
+        plugin_key: "litellm",
+        status: "enabled",
+        platform_status: "allowed",
+        available: true,
+        allow_dedicated_management: false,
+      },
+    ] as never,
+  });
+  await user.click(dialog.getByRole("button", { name: "立即启用该插件" }));
+  await waitFor(() => expect(enable).toHaveBeenCalledWith({ path: { plugin: "mgp_litellm" } }));
+  await waitFor(() => expect(dialog.getByRole("button", { name: "保存" })).toBeEnabled());
 });
 
 it("explains a referenced connection conflict by error code", async () => {

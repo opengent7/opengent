@@ -78,7 +78,7 @@ describe("model gateway role gating", () => {
     expect(items.filter((i) => i.action === "model_gateway.manage").map((i) => i.to)).toEqual([
       "/t/$tenantSlug/config/model-gateway",
       "/t/$tenantSlug/config/route-groups",
-      "/t/$tenantSlug/config/model-gateway-plugins",
+      "/t/$tenantSlug/config/model-gateway-health",
       "/t/$tenantSlug/config/model-virtual-keys",
     ]);
   });

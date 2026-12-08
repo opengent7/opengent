@@ -9,7 +9,15 @@ export const projectKeys = {
   detail: (tenant: string, project: string) => [...tenantKeys.projects(tenant), project] as const,
   members: (tenant: string, project: string) =>
     [...projectKeys.detail(tenant, project), "members"] as const,
+  llmBudget: (tenant: string, project: string) =>
+    [...projectKeys.detail(tenant, project), "llmBudget"] as const,
 };
+
+export const projectLlmBudgetQuery = (tenant: string, project: string) =>
+  queryOptions({
+    queryKey: projectKeys.llmBudget(tenant, project),
+    queryFn: () => api.projects.getLlmBudget({ path: { project } }),
+  });
 
 export const projectQuery = (tenant: string, project: string) =>
   queryOptions({

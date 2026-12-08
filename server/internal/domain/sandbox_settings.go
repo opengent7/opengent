@@ -141,7 +141,7 @@ type SandboxDriverSettings struct {
 	Hidden []string `json:"hidden_drivers"`
 }
 
-var ErrInvalidSandboxDriverSettings = errors.New("hidden_drivers must list distinct known sandbox drivers (opensandbox, e2b, vercel, daytona)")
+var ErrInvalidSandboxDriverSettings = errors.New("hidden_drivers must list distinct known sandbox drivers (opensandbox, e2b, cubesandbox, space, vercel, daytona)")
 
 func (s SandboxDriverSettings) Validate() error {
 	seen := map[string]bool{}

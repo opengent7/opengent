@@ -471,6 +471,7 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			Plugins:       plugins,
 			Registry:      route.NewRegistry(route.Options{Clock: clk, StickyTTL: mg.AffinityTTL}),
 			PIIRegistry:   pii.NewRegistry(0),
+			Budget:        gateway.NewBudgetGuard(creds, clk),
 			MaxAttempts:   mg.MaxAttempts,
 			AccountLimits: route.Limits{MaxConcurrency: mg.AccountMaxConcurrency, MaxRPM: mg.AccountMaxRPM},
 			Attempts:      llmUsage,

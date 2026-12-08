@@ -9,6 +9,7 @@ import { SandboxCheckResult } from "~/features/machines/components/SandboxCreden
 import { SandboxTargetCard } from "~/features/machines/components/SandboxTargetCard";
 import {
   emptySandboxInput,
+  SandboxAdvancedFields,
   sandboxBody,
   sandboxInputValid,
   SandboxTargetFields,
@@ -69,13 +70,14 @@ it("fills the Vercel API URL and data processor when the driver is picked", asyn
   render(
     <SandboxTargetFields
       drivers={[vercelDriver]}
-      relayAvailable={false}
       value={emptySandboxInput}
+      apiKey=""
       onChange={onChange}
+      onApiKeyChange={() => {}}
     />,
   );
   await userEvent.click(
-    screen.getByRole("button", { name: i18n.t("machines:sandbox.drivers.vercel") }),
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.platformChoices.vercel_saas") }),
   );
   expect(onChange).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -87,15 +89,19 @@ it("fills the Vercel API URL and data processor when the driver is picked", asyn
   );
 });
 
-it("shows the Vercel requirements, team, project and region fields", async () => {
+it("shows the Vercel requirements, team, project and advanced region fields", async () => {
   const user = userEvent.setup();
   render(
-    <SandboxTargetFields
-      drivers={[vercelDriver]}
-      relayAvailable={false}
-      value={input}
-      onChange={() => {}}
-    />,
+    <>
+      <SandboxTargetFields
+        drivers={[vercelDriver]}
+        value={input}
+        apiKey=""
+        onChange={() => {}}
+        onApiKeyChange={() => {}}
+      />
+      <SandboxAdvancedFields value={input} relayAvailable={false} onChange={() => {}} />
+    </>,
   );
   expect(screen.getByText(i18n.t("machines:sandbox.vercel.requirements"))).toBeVisible();
   expect(screen.getByLabelText(i18n.t("machines:sandbox.options.team_id"))).toHaveValue("team_abc");

@@ -1,0 +1,451 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { ArrowRightIcon, SlidersHorizontalIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "~/components/ui/sheet";
+import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import {
+  CONTINUATION_MISMATCH_DEFAULT,
+  ContinuationMismatchField,
+} from "~/features/settings/components/ContinuationMismatchField";
+import {
+  memberLimitValid,
+  modelKeySwitchesBody,
+  modelKeySwitchesDirty,
+  modelKeySwitchesFrom,
+  ModelKeySwitchesFields,
+} from "~/features/settings/components/ModelKeySwitchesFields";
+import {
+  MODEL_RESTART_CHANGES_DEFAULT,
+  ModelRestartChangesField,
+} from "~/features/settings/components/ModelRestartChangesField";
+import { withSwitchDefaults } from "~/features/settings/components/RuntimeSwitchesFields";
+import { tenantKeys, tenantQuery } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type Policy = components["schemas"]["TenantSecurityPolicy"];
+
+export type GatewaySettingsSection = "runtime" | "protection" | "keys" | "compat";
+
+type GatewaySettingsDrawerProps = {
+  tenant: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  focusSection?: GatewaySettingsSection;
+};
+
+export function GatewaySettingsButton({
+  tenant,
+  focusSection,
+  label,
+  variant = "outline",
+  size = "sm",
+}: {
+  tenant: string;
+  focusSection?: GatewaySettingsSection;
+  label?: string;
+  variant?: "outline" | "ghost" | "secondary" | "default";
+  size?: "sm" | "default";
+}) {
+  const { t } = useTranslation("modelGateway");
+  const [open, setOpen] = useState(false);
+  const detail = useQuery(tenantQuery(tenant));
+  const sp = detail.data?.security_policy;
+  const activeGuardCount =
+    Number(Boolean(sp?.model_gateway_loop_guard)) +
+    Number(Boolean(sp?.model_gateway_pii_masking)) +
+    Number(Boolean(sp?.model_gateway_content_routing)) +
+    Number(Boolean(sp?.model_gateway_stream_continuation));
+
+  return (
+    <>
+      <Button type="button" variant={variant} size={size} onClick={() => setOpen(true)}>
+        <SlidersHorizontalIcon data-icon="inline-start" />
+        {label ?? t("gatewaySettings.trigger")}
+        {activeGuardCount > 0 ? (
+          <Badge variant="secondary" className="ml-1 h-4 px-1.5 text-[10px] tabular-nums">
+            {activeGuardCount}
+          </Badge>
+        ) : null}
+      </Button>
+      <GatewaySettingsDrawer
+        tenant={tenant}
+        open={open}
+        onOpenChange={setOpen}
+        focusSection={focusSection}
+      />
+    </>
+  );
+}
+
+export function GatewaySettingsDrawer({
+  tenant,
+  open,
+  onOpenChange,
+  focusSection,
+}: GatewaySettingsDrawerProps) {
+  const detail = useQuery({ ...tenantQuery(tenant), enabled: open });
+  if (!open) return null;
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-xl">
+        {detail.data ? (
+          <GatewaySettingsForm
+            key={JSON.stringify(detail.data.security_policy)}
+            tenant={tenant}
+            policy={detail.data.security_policy}
+            focusSection={focusSection}
+            onClose={() => onOpenChange(false)}
+          />
+        ) : detail.isError ? (
+          <div className="p-6">
+            <ErrorAlert error={detail.error} />
+          </div>
+        ) : (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <Spinner />
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function GatewaySettingsForm({
+  tenant,
+  policy,
+  focusSection,
+  onClose,
+}: {
+  tenant: string;
+  policy: Policy;
+  focusSection?: GatewaySettingsSection;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(["modelGateway", "settings", "gatewaySwitches", "common"]);
+  const baseDefaults = withSwitchDefaults(policy);
+  const [p, setP] = useState<Policy>({
+    ...policy,
+    ...baseDefaults,
+    instance_model_gateway: policy.instance_model_gateway ?? true,
+    allow_model_virtual_keys: policy.allow_model_virtual_keys ?? false,
+    model_virtual_key_max_ttl_days: policy.model_virtual_key_max_ttl_days ?? 90,
+    continuation_model_mismatch:
+      policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT,
+    model_gateway_restart_changes:
+      policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT,
+    record_backend_cost: policy.record_backend_cost ?? false,
+    model_gateway_loop_guard: policy.model_gateway_loop_guard ?? false,
+    model_gateway_stream_continuation: policy.model_gateway_stream_continuation ?? false,
+    model_gateway_pii_masking: policy.model_gateway_pii_masking ?? false,
+    model_gateway_content_routing: policy.model_gateway_content_routing ?? false,
+  });
+  const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
+  const [keySwitches, setKeySwitches] = useState(modelKeySwitchesFrom(policy));
+  const [error, setError] = useState<unknown>(null);
+
+  const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
+  const dirty =
+    modelKeySwitchesDirty(keySwitches, policy) ||
+    p.instance_model_gateway !== (policy.instance_model_gateway ?? true) ||
+    p.allow_model_virtual_keys !== (policy.allow_model_virtual_keys ?? false) ||
+    Number(maxTTL) !== (policy.model_virtual_key_max_ttl_days ?? 90) ||
+    p.continuation_model_mismatch !==
+      (policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT) ||
+    p.model_gateway_restart_changes !==
+      (policy.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT) ||
+    p.record_backend_cost !== (policy.record_backend_cost ?? false) ||
+    p.model_gateway_loop_guard !== (policy.model_gateway_loop_guard ?? false) ||
+    p.model_gateway_stream_continuation !== (policy.model_gateway_stream_continuation ?? false) ||
+    p.model_gateway_pii_masking !== (policy.model_gateway_pii_masking ?? false) ||
+    p.model_gateway_content_routing !== (policy.model_gateway_content_routing ?? false) ||
+    p.model_gateway_unrouted_keys !== baseDefaults.model_gateway_unrouted_keys;
+
+  const save = useApiMutation({
+    mutationFn: () => {
+      // 仅发送当前抽屉管理的字段与原始策略，避免用前端默认值覆写未触碰的无关开关。
+      const body: Policy = {
+        ...policy,
+        instance_model_gateway: p.instance_model_gateway,
+        allow_model_virtual_keys: p.allow_model_virtual_keys,
+        model_virtual_key_max_ttl_days: Number(maxTTL),
+        continuation_model_mismatch: p.continuation_model_mismatch,
+        model_gateway_restart_changes: p.model_gateway_restart_changes,
+        record_backend_cost: p.record_backend_cost,
+        model_gateway_loop_guard: p.model_gateway_loop_guard,
+        model_gateway_stream_continuation: p.model_gateway_stream_continuation,
+        model_gateway_pii_masking: p.model_gateway_pii_masking,
+        model_gateway_content_routing: p.model_gateway_content_routing,
+        ...(p.model_gateway_unrouted_keys !== baseDefaults.model_gateway_unrouted_keys
+          ? { model_gateway_unrouted_keys: p.model_gateway_unrouted_keys }
+          : {}),
+        ...(modelKeySwitchesDirty(keySwitches, policy) ? modelKeySwitchesBody(keySwitches) : {}),
+      };
+      return api.tenants.setSecurityPolicy({ path: { tenant }, body });
+    },
+    invalidate: [tenantKeys.detail(tenant)],
+    success: t("settings:saved"),
+    onSuccess: () => onClose(),
+  });
+
+  const highlight = (section: GatewaySettingsSection) =>
+    focusSection === section
+      ? "rounded-lg border border-primary/50 bg-primary/5 p-3.5"
+      : "rounded-lg border p-3.5";
+
+  return (
+    <>
+      <SheetHeader className="border-b">
+        <SheetTitle>{t("modelGateway:gatewaySettings.title")}</SheetTitle>
+        <SheetDescription>{t("modelGateway:gatewaySettings.description")}</SheetDescription>
+      </SheetHeader>
+
+      <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-6">
+        {error ? <ErrorAlert error={error} /> : null}
+
+        <section className={highlight("protection")}>
+          <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            {t("modelGateway:gatewaySettings.sections.protection")}
+          </h3>
+          <FieldGroup>
+            <Field orientation="horizontal">
+              <Switch
+                id="gw-set-content-routing"
+                checked={p.model_gateway_content_routing ?? false}
+                onCheckedChange={(c) => setP({ ...p, model_gateway_content_routing: c })}
+              />
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="gw-set-content-routing">
+                  {t("gatewaySwitches:contentRouting.label")}
+                </FieldLabel>
+                <HelpTip content={t("gatewaySwitches:contentRouting.help")} />
+              </div>
+            </Field>
+            <Field orientation="horizontal">
+              <Switch
+                id="gw-set-pii-masking"
+                checked={p.model_gateway_pii_masking ?? false}
+                onCheckedChange={(c) => setP({ ...p, model_gateway_pii_masking: c })}
+              />
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="gw-set-pii-masking">
+                  {t("gatewaySwitches:piiMasking.label")}
+                </FieldLabel>
+                <HelpTip content={t("gatewaySwitches:piiMasking.help")} />
+              </div>
+            </Field>
+            <Field orientation="horizontal">
+              <Switch
+                id="gw-set-loop-guard"
+                checked={p.model_gateway_loop_guard ?? false}
+                onCheckedChange={(c) => setP({ ...p, model_gateway_loop_guard: c })}
+              />
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="gw-set-loop-guard">
+                  {t("gatewaySwitches:loopGuard.label")}
+                </FieldLabel>
+                <HelpTip content={t("gatewaySwitches:loopGuard.help")} />
+              </div>
+            </Field>
+            <Field orientation="horizontal">
+              <Switch
+                id="gw-set-stream-cont"
+                checked={p.model_gateway_stream_continuation ?? false}
+                onCheckedChange={(c) => setP({ ...p, model_gateway_stream_continuation: c })}
+              />
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="gw-set-stream-cont">
+                  {t("gatewaySwitches:streamContinuation.label")}
+                </FieldLabel>
+                <HelpTip content={t("gatewaySwitches:streamContinuation.help")} />
+              </div>
+            </Field>
+          </FieldGroup>
+        </section>
+
+        <section className={highlight("runtime")}>
+          <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            {t("modelGateway:gatewaySettings.sections.runtime")}
+          </h3>
+          <FieldGroup>
+            <Field orientation="horizontal">
+              <Switch
+                id="gw-set-instance-gw"
+                checked={p.instance_model_gateway ?? true}
+                onCheckedChange={(c) => setP({ ...p, instance_model_gateway: c })}
+              />
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="gw-set-instance-gw">
+                  {t("settings:security.instanceModelGateway")}
+                </FieldLabel>
+                <HelpTip content={t("settings:security.instanceModelGatewayHelp")} />
+              </div>
+            </Field>
+            <ModelRestartChangesField
+              value={p.model_gateway_restart_changes ?? MODEL_RESTART_CHANGES_DEFAULT}
+              onChange={(v) => setP({ ...p, model_gateway_restart_changes: v })}
+            />
+            <ContinuationMismatchField
+              value={p.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT}
+              onChange={(v) => setP({ ...p, continuation_model_mismatch: v })}
+            />
+            <Field>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel>{t("settings:runtimeSwitches.unroutedKeys")}</FieldLabel>
+                <HelpTip content={t("settings:runtimeSwitches.unroutedKeysHelp")} />
+              </div>
+              <OptionSelect
+                label={t("settings:runtimeSwitches.unroutedKeys")}
+                value={p.model_gateway_unrouted_keys ?? "allow_member_keys"}
+                options={[
+                  {
+                    value: "allow_member_keys",
+                    label: t("settings:runtimeSwitches.unroutedAllow"),
+                  },
+                  { value: "block_all", label: t("settings:runtimeSwitches.unroutedBlock") },
+                ]}
+                onChange={(x) => {
+                  if (x === "allow_member_keys" || x === "block_all") {
+                    setP({ ...p, model_gateway_unrouted_keys: x });
+                  }
+                }}
+              />
+            </Field>
+            <Field orientation="horizontal">
+              <Switch
+                id="gw-set-backend-cost"
+                checked={p.record_backend_cost ?? false}
+                onCheckedChange={(c) => setP({ ...p, record_backend_cost: c })}
+              />
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="gw-set-backend-cost">
+                  {t("gatewaySwitches:backendCost.label")}
+                </FieldLabel>
+                <HelpTip content={t("gatewaySwitches:backendCost.help")} />
+              </div>
+            </Field>
+          </FieldGroup>
+        </section>
+
+        <section className={highlight("keys")}>
+          <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            {t("modelGateway:gatewaySettings.sections.keys")}
+          </h3>
+          <FieldGroup>
+            <Field orientation="horizontal">
+              <Switch
+                id="gw-set-virtual-keys"
+                checked={p.allow_model_virtual_keys ?? false}
+                onCheckedChange={(c) => setP({ ...p, allow_model_virtual_keys: c })}
+              />
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="gw-set-virtual-keys">
+                  {t("settings:security.modelVirtualKeys")}
+                </FieldLabel>
+                <HelpTip content={t("settings:security.modelVirtualKeysHelp")} />
+              </div>
+            </Field>
+            <Field data-invalid={!maxTTLValid || undefined}>
+              <FieldLabel htmlFor="gw-set-max-ttl">
+                {t("settings:security.modelVirtualKeyMaxTTL")}
+              </FieldLabel>
+              <Input
+                id="gw-set-max-ttl"
+                inputMode="numeric"
+                className="w-32 tabular-nums"
+                value={maxTTL}
+                aria-invalid={!maxTTLValid || undefined}
+                onChange={(e) => setMaxTTL(e.target.value.trim())}
+              />
+              {!maxTTLValid ? (
+                <FieldError>{t("settings:security.modelVirtualKeyMaxTTLInvalid")}</FieldError>
+              ) : null}
+            </Field>
+            <ModelKeySwitchesFields value={keySwitches} onChange={setKeySwitches} />
+          </FieldGroup>
+        </section>
+
+        <section className={highlight("compat")}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-muted-foreground">
+              {t("modelGateway:gatewaySettings.legacyHint")}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                nativeButton={false}
+                render={
+                  <Link
+                    to="/t/$tenantSlug/config/model-providers"
+                    params={{ tenantSlug: tenant }}
+                    onClick={onClose}
+                  />
+                }
+              >
+                {t("modelGateway:gatewaySettings.openLegacy")}
+                <ArrowRightIcon data-icon="inline-end" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                nativeButton={false}
+                render={
+                  <Link
+                    to="/t/$tenantSlug/settings"
+                    params={{ tenantSlug: tenant }}
+                    search={{ tab: "security" }}
+                    onClick={onClose}
+                  />
+                }
+              >
+                {t("modelGateway:gatewaySettings.openSecurity")}
+                <ArrowRightIcon data-icon="inline-end" />
+              </Button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <SheetFooter className="flex-row justify-end gap-2 border-t">
+        <Button type="button" variant="outline" onClick={onClose} disabled={save.isPending}>
+          {t("common:actions.cancel")}
+        </Button>
+        <Button
+          type="button"
+          disabled={!dirty || !maxTTLValid || !memberLimitValid(keySwitches) || save.isPending}
+          onClick={async () => {
+            setError(null);
+            try {
+              await save.mutateAsync();
+            } catch (err) {
+              setError(err);
+            }
+          }}
+        >
+          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("common:actions.save")}
+        </Button>
+      </SheetFooter>
+    </>
+  );
+}

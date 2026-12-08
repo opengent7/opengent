@@ -5,9 +5,38 @@ import { useTranslation } from "react-i18next";
 
 import { DataTable, type CursorPagination } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import type { ModelVirtualKey } from "~/features/model-keys/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { cn } from "~/lib/utils";
+
+function formatUsd(v: number): string {
+  return v >= 100 ? v.toFixed(0) : v.toFixed(2);
+}
+
+function formatCompactTokens(v: number): string {
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
+  return String(v);
+}
+
+function BudgetMeter({ used, limit, label }: { used: number; limit: number; label: string }) {
+  const ratio = limit > 0 ? Math.min(1, used / limit) : 0;
+  const pct = Math.round(ratio * 100);
+  const barTone = ratio >= 0.95 ? "bg-destructive" : ratio >= 0.75 ? "bg-warning" : "bg-primary";
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-[11px] text-muted-foreground tabular-nums">{label}</span>
+      <div className="h-1.5 w-28 overflow-hidden rounded-full bg-muted">
+        <div
+          className={cn("h-full rounded-full transition-all", barTone)}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
 
 type ModelKeysTableProps = {
   data: ModelVirtualKey[] | undefined;
@@ -81,6 +110,61 @@ export function ModelKeysTable({
         ) : (
           <span className="text-muted-foreground">{t("modelKeys:allModels")}</span>
         ),
+    },
+    {
+      id: "budget",
+      header: t("modelKeys:fields.budget"),
+      meta: { label: t("modelKeys:fields.budget") },
+      cell: ({ row }) => {
+        const k = row.original;
+        const hasAny =
+          k.budget_usd_daily !== undefined ||
+          k.budget_usd_monthly !== undefined ||
+          k.budget_tokens_daily !== undefined ||
+          k.max_concurrency !== undefined;
+        if (!hasAny) {
+          return <span className="text-muted-foreground">{t("modelKeys:unlimited")}</span>;
+        }
+        return (
+          <div className="flex flex-col gap-1">
+            {k.budget_usd_daily !== undefined ? (
+              <BudgetMeter
+                used={k.usage_usd_daily ?? 0}
+                limit={k.budget_usd_daily}
+                label={t("modelKeys:dailyUsage", {
+                  used: formatUsd(k.usage_usd_daily ?? 0),
+                  limit: formatUsd(k.budget_usd_daily),
+                })}
+              />
+            ) : null}
+            {k.budget_usd_monthly !== undefined ? (
+              <BudgetMeter
+                used={k.usage_usd_monthly ?? 0}
+                limit={k.budget_usd_monthly}
+                label={t("modelKeys:monthlyUsage", {
+                  used: formatUsd(k.usage_usd_monthly ?? 0),
+                  limit: formatUsd(k.budget_usd_monthly),
+                })}
+              />
+            ) : null}
+            {k.budget_tokens_daily !== undefined ? (
+              <BudgetMeter
+                used={k.usage_tokens_daily ?? 0}
+                limit={k.budget_tokens_daily}
+                label={t("modelKeys:tokensDailyUsage", {
+                  used: formatCompactTokens(k.usage_tokens_daily ?? 0),
+                  limit: formatCompactTokens(k.budget_tokens_daily),
+                })}
+              />
+            ) : null}
+            {k.max_concurrency !== undefined ? (
+              <Badge variant="outline" className="w-fit text-[10px] tabular-nums">
+                {t("modelKeys:concurrencyCap", { max: k.max_concurrency })}
+              </Badge>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "status",

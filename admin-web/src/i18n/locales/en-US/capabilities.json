@@ -2,7 +2,8 @@
   "tabs": {
     "skills": "Skills",
     "mcp": "MCP servers",
-    "plugins": "Agent plugins"
+    "plugins": "Agent plugins",
+    "marketplace": "Magpie market"
   },
   "fields": {
     "name": "Name",
@@ -246,5 +247,47 @@
     "noShared": "No tenant-wide entries",
     "ownSkills": "Project skills",
     "ownMcp": "Project MCP servers"
+  },
+  "marketplace": {
+    "description": "Offline-bundled Magpie catalog for one-click import of MCP servers, Agent Skills, and Claude Code plugins into this tenant.",
+    "searchPlaceholder": "Search name, description, or repository…",
+    "allCategories": "All categories",
+    "totalCount": "{total} items",
+    "kindCounts": {
+      "mcp": "MCP servers ({count})",
+      "skill": "Skills ({count})",
+      "plugin": "Agent plugins ({count})"
+    },
+    "installed": "Installed",
+    "install": "Install",
+    "emptyTitle": "No matching marketplace items",
+    "emptyDescription": "Try switching category or clearing the search query.",
+    "stars": "{count} stars",
+    "installs": "{count} installs",
+    "transportRemote": "Remote HTTPS",
+    "transportStdio": "stdio package",
+    "repoLink": "Repository",
+    "prevPage": "Previous",
+    "nextPage": "Next",
+    "dialog": {
+      "title": "Install {name}",
+      "nameLabel": "Capability name",
+      "nameHelp": "1–64 lowercase letters, digits, or hyphens.",
+      "transportLabel": "Connection mode",
+      "deliveryModeLabel": "Remote delivery mode",
+      "deliveryDirect": "Direct from instance (direct)",
+      "deliveryGateway": "Gateway proxy (gateway, secrets stay off instances)",
+      "paramsLabel": "Parameters & secret bindings",
+      "requiredTag": "Required",
+      "secretTag": "Secret",
+      "pickSecret": "Select a tenant secret (required)",
+      "pickSecretOptional": "Not bound (optional)",
+      "noSecretsHint": "Create a tenant secret under Secrets first to bind secret parameters.",
+      "pluginReviewNotice": "Security note: installing fetches the Git repo and parses plugin.json into a pending-review version; plugins are never auto-approved. Review and publish it from the Agent plugins tab.",
+      "skillGitNotice": "Installing automatically discovers SKILL.md in the Git repository and publishes version 1.",
+      "submit": "Install",
+      "installedToast": "{name} installed",
+      "pluginPendingToast": "{name} imported for review — approve it in the Agent plugins tab"
+    }
   }
 }

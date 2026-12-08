@@ -42,6 +42,8 @@ func ValidateTargetType(t string) error {
 const (
 	SandboxDriverOpenSandbox = "opensandbox"
 	SandboxDriverE2B         = "e2b"
+	SandboxDriverCubeSandbox = "cubesandbox"
+	SandboxDriverSpace       = "space"
 	SandboxDriverVercel      = "vercel"
 	SandboxDriverDaytona     = "daytona"
 	SandboxSelfHosted        = "self-hosted"
@@ -50,6 +52,11 @@ const (
 	SandboxEgressSandbox = "sandbox"
 	SandboxEgressCluster = "cluster"
 )
+
+// SandboxUsesTrafficURL 标识支持 sandbox_url 沙箱流量入口且受 HTTPS/私网 HTTP 约束的驱动。
+func SandboxUsesTrafficURL(driver string) bool {
+	return driver == SandboxDriverE2B || driver == SandboxDriverCubeSandbox || driver == SandboxDriverSpace
+}
 
 type SandboxTarget struct {
 	Driver, Hosting, Endpoint, Region, DataProcessor string
@@ -95,14 +102,14 @@ func NonPublicIP(ip netip.Addr) bool {
 }
 
 var (
-	ErrInvalidSandboxDriver    = errors.New("driver must be opensandbox, e2b, vercel or daytona")
-	ErrInvalidSandboxHosting   = errors.New("hosting must be self-hosted or saas; opensandbox is self-hosted only; vercel and daytona are saas only")
+	ErrInvalidSandboxDriver    = errors.New("driver must be opensandbox, e2b, cubesandbox, space, vercel or daytona")
+	ErrInvalidSandboxHosting   = errors.New("hosting must be self-hosted or saas; opensandbox, cubesandbox and space are self-hosted only; vercel and daytona are saas only")
 	ErrSandboxSaaSPlainHTTP    = errors.New("vercel and daytona endpoints must use https")
-	ErrInvalidSandboxEndpoint  = errors.New("endpoint must be an http(s) URL without credentials")
+	ErrInvalidSandboxEndpoint  = errors.New("endpoint must be an http(s) URL without credentials, query parameters, or fragments")
 	ErrSandboxSaaSLabels       = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
 	ErrInvalidConcurrency      = errors.New("max_concurrency must be between 1 and 10000")
-	ErrInvalidSandboxURL       = errors.New("sandbox_url must be an http(s) URL without credentials and is only used by e2b")
-	ErrSandboxPlainHTTP        = errors.New("e2b platforms must use https unless reached at a private IP address")
+	ErrInvalidSandboxURL       = errors.New("sandbox_url must be an http(s) URL without credentials, query parameters, or fragments and is only used by e2b, cubesandbox or space")
+	ErrSandboxPlainHTTP        = errors.New("e2b, cubesandbox and space platforms must use https unless reached at a private IP address")
 	ErrInvalidEgressPolicy     = errors.New("egress_policy must be sandbox or cluster; cluster is only for opensandbox")
 	ErrSandboxRegionTooLong    = fmt.Errorf("region must be at most %d characters", MaxSandboxRegionLength)
 	ErrSandboxProcessorTooLong = fmt.Errorf("data_processor must be at most %d characters", MaxSandboxDataProcessorLength)
@@ -118,7 +125,7 @@ const (
 
 func SandboxHostings(driver string) []string {
 	switch driver {
-	case SandboxDriverOpenSandbox:
+	case SandboxDriverOpenSandbox, SandboxDriverCubeSandbox, SandboxDriverSpace:
 		return []string{SandboxSelfHosted}
 	case SandboxDriverE2B:
 		return []string{SandboxSelfHosted, SandboxSaaS}
@@ -133,6 +140,8 @@ var sandboxOptionRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 var sandboxOptionSpecs = map[string]map[string]bool{
 	SandboxDriverOpenSandbox: {},
 	SandboxDriverE2B:         {SandboxOptionSessionCap: false},
+	SandboxDriverCubeSandbox: {SandboxOptionSessionCap: false},
+	SandboxDriverSpace:       {SandboxOptionSessionCap: false},
 	SandboxDriverVercel:      {"team_id": true, "project_id": true, "region": false},
 	SandboxDriverDaytona:     {"region": false},
 }
@@ -189,12 +198,12 @@ func (t SandboxTarget) Validate() error {
 		return ErrInvalidSandboxHosting
 	}
 	u, err := url.Parse(t.Endpoint)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || len(t.Endpoint) > 500 {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || len(t.Endpoint) > 500 {
 		return ErrInvalidSandboxEndpoint
 	}
 	if t.SandboxURL != "" {
 		su, err := url.Parse(t.SandboxURL)
-		if t.Driver != SandboxDriverE2B || err != nil || (su.Scheme != "http" && su.Scheme != "https") || su.Host == "" || su.User != nil || len(t.SandboxURL) > 500 {
+		if !SandboxUsesTrafficURL(t.Driver) || err != nil || (su.Scheme != "http" && su.Scheme != "https") || su.Host == "" || su.User != nil || su.RawQuery != "" || su.ForceQuery || su.Fragment != "" || len(t.SandboxURL) > 500 {
 			return ErrInvalidSandboxURL
 		}
 		if egress.CheckURL(su) != nil {
@@ -204,8 +213,8 @@ func (t SandboxTarget) Validate() error {
 	if egress.CheckURL(u) != nil {
 		return ErrSandboxEndpointForbidden
 	}
-	// E2B Embed 仅提供 HTTP，API Key 与 envd 令牌仅允许经内网明文传输。
-	if t.Driver == SandboxDriverE2B && (!secureOrPrivate(t.Endpoint) || !secureOrPrivate(t.SandboxURL)) {
+	// E2B Embed / CubeSandbox / SPACE 自托管仅提供 HTTP，API Key 与 envd 令牌仅允许经内网明文传输。
+	if SandboxUsesTrafficURL(t.Driver) && (!secureOrPrivate(t.Endpoint) || !secureOrPrivate(t.SandboxURL)) {
 		return ErrSandboxPlainHTTP
 	}
 	if (t.Driver == SandboxDriverVercel || t.Driver == SandboxDriverDaytona) && u.Scheme != "https" {

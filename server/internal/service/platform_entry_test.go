@@ -71,6 +71,8 @@ func TestEntryWarnings(t *testing.T) {
 		{"unresolvable host", svc("gw.unknown:8443", "gw.unknown:8444"), e2bDirect, false},
 		{"relay entry", svc("10.1.6.6:8443", "10.1.6.6:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverE2B, PlatformEntry: domain.PlatformEntryRelay}, false},
 		{"daytona direct entry with a private IP (M7-3)", svc("10.1.6.6:8443", "10.1.6.6:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverDaytona, PlatformEntry: domain.PlatformEntryDirect}, true},
+		{"space direct entry with a private IP", svc("10.1.6.6:8443", "10.1.6.6:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverSpace, PlatformEntry: domain.PlatformEntryDirect}, true},
+		{"cubesandbox may reach private addresses", svc("10.1.6.6:8443", "10.1.6.6:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverCubeSandbox, PlatformEntry: domain.PlatformEntryDirect}, false},
 		{"opensandbox may reach private addresses", svc("10.1.6.6:8443", "10.1.6.6:8444"), sqlc.TargetSandboxConfig{Driver: domain.SandboxDriverOpenSandbox, PlatformEntry: domain.PlatformEntryDirect}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

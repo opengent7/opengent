@@ -28,7 +28,7 @@ import {
   TENANT_NAV,
   visibleNav,
 } from "~/features/shell/nav";
-import { tenantProjectsQuery } from "~/features/tenants/api";
+import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 
 type MarkProps = { label: string };
 type TenantNavProps = { access: TenantAccess };
@@ -110,57 +110,65 @@ function PlatformHeader() {
 function TenantNav({ access }: TenantNavProps) {
   const { t } = useTranslation(["nav", "shell"]);
   const { pathname } = useLocation();
+  const currentTenant = useCurrentTenant();
+  const tenantDetail = useQuery({
+    ...tenantQuery(access.tenant.slug),
+    initialData: currentTenant ?? undefined,
+  });
+  const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
   const params = { tenantSlug: access.tenant.slug };
   const showManaged = !isTenantAdmin(access) && access.managedProjectIds.length > 0;
   const projects = useQuery({ ...tenantProjectsQuery(access.tenant.slug), enabled: showManaged });
   const managed = (projects.data ?? []).filter((p) => access.managedProjectIds.includes(p.id));
 
-  return visibleNav(TENANT_NAV, (action) => !action || can(access, action)).map((group) => {
-    const items = group.items;
-    return (
-      <SidebarGroup key={group.key}>
-        <SidebarGroupLabel>{t(`nav:groups.${group.key}` as never)}</SidebarGroupLabel>
-        <SidebarGroupContent>
-          <SidebarMenu>
-            {items.map((item) => {
-              const label = t(`nav:items.${item.key}` as never);
-              return (
-                <SidebarMenuItem key={item.key}>
-                  <SidebarMenuButton
-                    tooltip={label}
-                    isActive={isNavItemActive(item, params, pathname)}
-                    render={<Link to={item.to} params={params} />}
-                  >
-                    <item.icon />
-                    <span>{label}</span>
-                  </SidebarMenuButton>
-                  {item.key === "projects" && showManaged && managed.length > 0 ? (
-                    <SidebarMenuSub aria-label={t("shell:sidebar.managedProjects")}>
-                      {managed.map((p) => (
-                        <SidebarMenuSubItem key={p.id}>
-                          <SidebarMenuSubButton
-                            isActive={pathname === `/t/${access.tenant.slug}/projects/${p.id}`}
-                            render={
-                              <Link
-                                to="/t/$tenantSlug/projects/$projectId"
-                                params={{ ...params, projectId: p.id }}
-                              />
-                            }
-                          >
-                            <span>{p.name}</span>
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
-                      ))}
-                    </SidebarMenuSub>
-                  ) : null}
-                </SidebarMenuItem>
-              );
-            })}
-          </SidebarMenu>
-        </SidebarGroupContent>
-      </SidebarGroup>
-    );
-  });
+  return visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }).map(
+    (group) => {
+      const items = group.items;
+      return (
+        <SidebarGroup key={group.key}>
+          <SidebarGroupLabel>{t(`nav:groups.${group.key}` as never)}</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {items.map((item) => {
+                const label = t(`nav:items.${item.key}` as never);
+                return (
+                  <SidebarMenuItem key={item.key}>
+                    <SidebarMenuButton
+                      tooltip={label}
+                      isActive={isNavItemActive(item, params, pathname)}
+                      render={<Link to={item.to} params={params} />}
+                    >
+                      <item.icon />
+                      <span>{label}</span>
+                    </SidebarMenuButton>
+                    {item.key === "projects" && showManaged && managed.length > 0 ? (
+                      <SidebarMenuSub aria-label={t("shell:sidebar.managedProjects")}>
+                        {managed.map((p) => (
+                          <SidebarMenuSubItem key={p.id}>
+                            <SidebarMenuSubButton
+                              isActive={pathname === `/t/${access.tenant.slug}/projects/${p.id}`}
+                              render={
+                                <Link
+                                  to="/t/$tenantSlug/projects/$projectId"
+                                  params={{ ...params, projectId: p.id }}
+                                />
+                              }
+                            >
+                              <span>{p.name}</span>
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        ))}
+                      </SidebarMenuSub>
+                    ) : null}
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      );
+    },
+  );
 }
 
 function PlatformNav() {

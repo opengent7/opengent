@@ -27,8 +27,13 @@ test.describe("relay switches", () => {
     await expect(page.getByText("公网中继", { exact: true })).toBeVisible();
     await page.getByRole("combobox", { name: "谁可以选择平台入口" }).click();
     await page.getByRole("option", { name: "只有超级管理员" }).click();
-    await page.getByRole("combobox", { name: "中继证书续期" }).click();
+    const renewalSelect = page.getByRole("combobox", { name: "中继证书续期" });
+    await renewalSelect.click();
     await page.getByRole("option", { name: "需要超级管理员批准" }).click();
+    await renewalSelect
+      .locator("xpath=ancestor::*[@data-slot='field']")
+      .getByRole("button", { name: "查看说明" })
+      .click();
     await expect(page.getByText(/续期请求登记为待批准的申请/)).toBeVisible();
     const relayCard = page.locator("[data-slot=card]").filter({ hasText: "谁可以选择平台入口" });
     await relayCard.getByRole("button", { name: "保存" }).click();
@@ -78,15 +83,9 @@ test.describe("relay switches", () => {
     await dialog.getByRole("button", { name: /沙箱平台/ }).click();
     await dialog.getByRole("button", { name: "OpenSandbox", exact: true }).click();
     await dialog.getByLabel("平台 API 地址").fill("http://10.0.0.5:8090");
-    await dialog.getByLabel("并发限额").fill("3");
-    await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByLabel("名称").fill("osb");
-    await dialog.getByRole("button", { name: "下一步" }).click();
-    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
     await dialog.getByLabel("API Key").fill("good-key");
-    await dialog.getByRole("button", { name: "保存并校验" }).click();
-    await expect(dialog.getByText("校验通过")).toBeVisible();
-    await dialog.getByRole("button", { name: "查看机器" }).click();
+    await dialog.getByRole("button", { name: "测试并保存" }).click();
     await expect(page).toHaveURL(/targets\/tgt_osb/);
 
     await page.getByRole("combobox", { name: "修改入口后的已有实例" }).click();

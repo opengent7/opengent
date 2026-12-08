@@ -38,9 +38,14 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 			ModelGatewayRestartChanges:  strPtr(b.ModelGatewayRestartChanges),
 			HideTenantEgressRules:       b.HideTenantEgressRules, TargetsRequireProjectMembership: b.TargetsRequireProjectMembership,
 			RecordBackendCost: b.RecordBackendCost, ModelGatewayLoopGuard: b.ModelGatewayLoopGuard,
-			ModelGatewayStreamContinuation: b.ModelGatewayStreamContinuation,
-			ModelGatewayPIIMasking:         b.ModelGatewayPiiMasking,
-			ModelGatewayContentRouting:     b.ModelGatewayContentRouting,
+			ModelGatewayStreamContinuation:    b.ModelGatewayStreamContinuation,
+			ModelGatewayPIIMasking:            b.ModelGatewayPiiMasking,
+			ModelGatewayPIIConfig:             piiConfigFromDTO(b.ModelGatewayPiiConfig),
+			ModelGatewayContentRouting:        b.ModelGatewayContentRouting,
+			ModelGatewayAutoGroups:            b.ModelGatewayAutoGroups,
+			ModelGatewayAutoGroupMinProviders: b.ModelGatewayAutoGroupMinProviders,
+			ModelGatewayAutoGroupStrategy:     strPtr(b.ModelGatewayAutoGroupStrategy),
+			ModelGatewayDefaultModels:         defaultModelsFromDTO(b.ModelGatewayDefaultModels),
 		})
 	})
 	if err != nil {
@@ -116,5 +121,66 @@ func applySecurityPolicySwitches(p gen.TenantSecurityPolicy, s domain.SecurityPo
 	p.HideTenantEgressRules = &s.HideTenantEgressRules
 	p.TargetsRequireProjectMembership = &s.TargetsRequireProjectMembership
 	p.RecordBackendCost = &s.RecordBackendCost
+	p.ModelGatewayAutoGroups = &s.ModelGatewayAutoGroups
+	p.ModelGatewayAutoGroupMinProviders = &s.ModelGatewayAutoGroupMinProviders
+	if s.ModelGatewayAutoGroupStrategy != "" {
+		p.ModelGatewayAutoGroupStrategy = ptr(gen.ModelRouteStrategy(s.ModelGatewayAutoGroupStrategy))
+	}
+	p.ModelGatewayDefaultModels = defaultModelsDTO(s.ModelGatewayDefaultModels)
+	p.ModelGatewayPiiConfig = piiConfigDTO(s.ModelGatewayPIIConfig)
 	return p
+}
+
+func piiConfigFromDTO(in *gen.ModelGatewayPiiConfig) *domain.PIIMaskingConfig {
+	if in == nil {
+		return nil
+	}
+	return &domain.PIIMaskingConfig{
+		Emails:         in.Emails,
+		Phones:         in.Phones,
+		IPs:            in.Ips,
+		Secrets:        in.Secrets,
+		CreditCards:    in.CreditCards,
+		NationalIDs:    in.NationalIds,
+		CustomTerms:    deref(in.CustomTerms),
+		AllowlistTerms: deref(in.AllowlistTerms),
+	}
+}
+
+func piiConfigDTO(in *domain.PIIMaskingConfig) *gen.ModelGatewayPiiConfig {
+	if in == nil {
+		return nil
+	}
+	return &gen.ModelGatewayPiiConfig{
+		Emails:         ptr(in.EmailsEnabled()),
+		Phones:         ptr(in.PhonesEnabled()),
+		Ips:            ptr(in.IPsEnabled()),
+		Secrets:        ptr(in.SecretsEnabled()),
+		CreditCards:    ptr(in.CreditCardsEnabled()),
+		NationalIds:    ptr(in.NationalIDsEnabled()),
+		CustomTerms:    optSliceClone(in.CustomTerms),
+		AllowlistTerms: optSliceClone(in.AllowlistTerms),
+	}
+}
+
+func defaultModelsFromDTO(in *gen.ModelGatewayDefaultModels) *domain.ModelGatewayDefaultModels {
+	if in == nil {
+		return nil
+	}
+	return &domain.ModelGatewayDefaultModels{
+		ClaudeCode: deref(in.ClaudeCode),
+		Codex:      deref(in.Codex),
+		ACP:        deref(in.Acp),
+	}
+}
+
+func defaultModelsDTO(in domain.ModelGatewayDefaultModels) *gen.ModelGatewayDefaultModels {
+	if in.IsEmpty() {
+		return nil
+	}
+	return &gen.ModelGatewayDefaultModels{
+		ClaudeCode: optStr(in.ClaudeCode),
+		Codex:      optStr(in.Codex),
+		Acp:        optStr(in.ACP),
+	}
 }

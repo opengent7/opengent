@@ -409,16 +409,17 @@ type PackageInput struct {
 }
 
 type GitPackageInput struct {
-	URL, Ref, Commit, Path, Plugin, SecretID string
+	URL, Ref, Commit, Path, Plugin, SkillID, SecretID string
 }
 
 type packageSource struct {
-	Type   string `json:"type"`
-	URL    string `json:"url,omitempty"`
-	Ref    string `json:"ref,omitempty"`
-	Commit string `json:"commit,omitempty"`
-	Path   string `json:"path,omitempty"`
-	Plugin string `json:"plugin,omitempty"`
+	Type    string `json:"type"`
+	URL     string `json:"url,omitempty"`
+	Ref     string `json:"ref,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Plugin  string `json:"plugin,omitempty"`
+	SkillID string `json:"skill_id,omitempty"`
 }
 
 func (s *CapabilityService) loadPackage(ctx context.Context, in PackageInput, token, agent, marker string) (capability.Files, packageSource, string, error) {
@@ -431,12 +432,12 @@ func (s *CapabilityService) loadPackage(ctx context.Context, in PackageInput, to
 			return nil, packageSource{}, "", invalidArgument("plugin", errors.New("is only for agent plugins"))
 		}
 		files, commit, err := s.git.Fetch(ctx, capability.GitSource{
-			URL: g.URL, Ref: g.Ref, Commit: g.Commit, Path: g.Path, Plugin: g.Plugin, Token: token,
+			URL: g.URL, Ref: g.Ref, Commit: g.Commit, Path: g.Path, Plugin: g.Plugin, SkillID: g.SkillID, Token: token,
 		}, agent)
 		if err != nil {
 			return nil, packageSource{}, "", packageErr(err)
 		}
-		return files.StripWrapper(marker), packageSource{Type: "git", URL: g.URL, Ref: g.Ref, Commit: g.Commit, Path: g.Path, Plugin: g.Plugin}, commit, nil
+		return files.StripWrapper(marker), packageSource{Type: "git", URL: g.URL, Ref: g.Ref, Commit: g.Commit, Path: g.Path, Plugin: g.Plugin, SkillID: g.SkillID}, commit, nil
 	case in.Zip != nil:
 		files, err := capability.FromZip(in.Zip)
 		if err != nil {

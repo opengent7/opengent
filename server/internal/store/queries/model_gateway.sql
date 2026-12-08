@@ -52,6 +52,12 @@ SET disable_on_empty_list = sqlc.arg('disable_on_empty_list'), notify_email = sq
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetModelGatewayProviderPricing :one
+UPDATE model_gateway_providers
+SET price_rate = sqlc.arg('price_rate'), count_free = sqlc.arg('count_free'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
 -- name: SetModelGatewayProviderManagementScope :one
 UPDATE model_gateway_providers
 SET management_scope = sqlc.arg('management_scope'), management_identity = '', management_result = sqlc.arg('management_result'),
@@ -201,8 +207,8 @@ WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_rou
 
 -- name: CreateModelCatalogEntry :one
 INSERT INTO model_catalog_entries (id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name,
-                                   protocols, context_tokens, source, enabled, created_by, price_snapshot)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, sqlc.narg('price_snapshot'))
+                                   protocols, context_tokens, source, enabled, created_by, price_snapshot, price_source)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, sqlc.narg('price_snapshot'), sqlc.arg('price_source'))
 RETURNING *;
 
 -- name: UpdateModelCatalogEntry :one
@@ -215,6 +221,7 @@ SET model_slug = sqlc.arg('model_slug'),
     disabled_reason = CASE WHEN sqlc.arg('enabled')::boolean THEN '' ELSE disabled_reason END,
     disabled_at = CASE WHEN sqlc.arg('enabled')::boolean THEN NULL ELSE disabled_at END,
     price_snapshot = sqlc.narg('price_snapshot'),
+    price_source = sqlc.arg('price_source'),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = sqlc.arg('provider_id') AND id = sqlc.arg('id')
 RETURNING *;

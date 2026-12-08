@@ -11,9 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +21,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire"
 )
 
 type fakeE2B struct {
@@ -37,9 +35,6 @@ type fakeE2B struct {
 	buildPolls   int
 	buildFails   bool
 	exitCode     int
-	cube         bool
-	cubeBuild    map[string]any
-	space        bool
 	networks     []fakeNetwork
 	networkFails bool
 	events       []string
@@ -47,7 +42,6 @@ type fakeE2B struct {
 	buildStarts  []map[string]any
 	deleted      []string
 	lists        int
-	pauseBusy    bool
 	hiddenLists  int
 }
 
@@ -92,7 +86,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.serveStart(w, r)
 		return
 	}
-	if r.Header.Get(apiKeyHeader) != "key" {
+	if r.Header.Get(e2bwire.APIKeyHeader) != "key" {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"code":401,"message":"Invalid API key"}`))
 		return
@@ -110,19 +104,12 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	notFound := func() { writeJSON(http.StatusNotFound, map[string]any{"code": 404, "message": "not found"}) }
 	session := func(s *fakeSandbox) map[string]any {
-		res := map[string]any{"sandboxID": s.id, "templateID": "t", "clientID": "c", "envdVersion": "0.5.0", "envdAccessToken": "tok-" + s.id}
-		if f.cube {
-			res["domain"] = "cube.app"
-		}
-		if f.space {
-			res["domain"] = "local.e2b.test"
-		}
-		return res
+		return map[string]any{"sandboxID": s.id, "templateID": "t", "clientID": "c", "envdVersion": "0.5.0", "envdAccessToken": "tok-" + s.id}
 	}
 	switch {
 	case p == "/v2/sandboxes" && r.Method == http.MethodGet:
 		f.lists++
-		want := strings.TrimPrefix(r.URL.Query().Get("metadata"), metaInstance+"=")
+		want := strings.TrimPrefix(r.URL.Query().Get("metadata"), e2bwire.MetaInstance+"=")
 		var states []string
 		for _, v := range r.URL.Query()["state"] {
 			states = append(states, strings.Split(v, ",")...)
@@ -150,7 +137,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.created = append(f.created, body)
 		f.seq++
-		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[metaInstance].(string), state: "running", started: f.clock(), template: f.templates[tpl].id}
+		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[e2bwire.MetaInstance].(string), state: "running", started: f.clock(), template: f.templates[tpl].id}
 		f.sandboxes[s.id] = s
 		writeJSON(http.StatusCreated, session(s))
 	case len(parts) == 3 && parts[0] == "sandboxes" && r.Method == http.MethodPost:
@@ -172,11 +159,6 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.state = "paused"
-			if f.pauseBusy {
-				f.hiddenLists = 2
-				writeJSON(http.StatusServiceUnavailable, map[string]any{"code": 503, "message": "sandbox changed before suspended pod retirement"})
-				return
-			}
 			w.WriteHeader(http.StatusNoContent)
 		case "timeout":
 			f.renewed = append(f.renewed, s.id)
@@ -187,10 +169,6 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 3 && parts[0] == "sandboxes" && parts[2] == "network" && r.Method == http.MethodPut:
 		if _, ok := f.sandboxes[parts[1]]; !ok {
 			notFound()
-			return
-		}
-		if f.space {
-			writeJSON(http.StatusNotImplemented, map[string]any{"code": 501, "message": "This E2B API endpoint is not supported by SPACE ECW"})
 			return
 		}
 		if f.networkFails {
@@ -207,31 +185,13 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(f.sandboxes, parts[1])
 		w.WriteHeader(http.StatusNoContent)
-	case f.space && len(parts) == 2 && parts[0] == "templates":
-		writeJSON(http.StatusNotImplemented, map[string]any{"code": 501, "message": "This E2B API endpoint is not supported by SPACE ECW"})
 	case len(parts) == 3 && parts[0] == "templates" && parts[1] == "aliases":
 		t, ok := f.templates[parts[2]]
-		if !ok || f.space && t.status != "ready" {
+		if !ok {
 			notFound()
 			return
 		}
 		writeJSON(http.StatusOK, map[string]any{"templateID": t.id, "public": false})
-	case f.cube && p == "/v3/templates":
-		notFound()
-	case f.cube && p == "/templates" && r.Method == http.MethodPost:
-		name := body["name"].(string)
-		f.cubeBuild = body
-		f.seq++
-		t := &fakeTemplate{id: fmt.Sprintf("tpl-%d", f.seq), build: fmt.Sprintf("job%d", f.seq), status: "building", created: time.Now()}
-		f.templates[name] = t
-		writeJSON(http.StatusAccepted, map[string]any{"jobID": t.build, "templateID": t.id, "status": "PENDING"})
-	case f.cube && len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodGet:
-		t := f.byID(parts[1])
-		if t == nil {
-			notFound()
-			return
-		}
-		writeJSON(http.StatusOK, map[string]any{"templateID": t.id, "status": strings.ToUpper(t.status)})
 	case p == "/v3/templates" && r.Method == http.MethodPost:
 		name := body["name"].(string)
 		f.seq++
@@ -313,30 +273,6 @@ func (f *fakeE2B) serveStart(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.Unmarshal(raw[5:], &req)
 	id := r.Header.Get("E2b-Sandbox-Id")
-	if f.cube {
-		host, _, _ := strings.Cut(r.Host, ".")
-		port, sid, ok := strings.Cut(host, "-")
-		if !ok || port != "49983" {
-			writeErr := func() { w.WriteHeader(http.StatusBadRequest); _, _ = w.Write([]byte(`{"error":"bad request"}`)) }
-			writeErr()
-			return
-		}
-		id = sid
-	}
-	if f.space {
-		host, _, _ := strings.Cut(r.Host, ".")
-		port, sid, ok := strings.Cut(host, "-")
-		if !ok || port != "49983" || !strings.HasSuffix(r.Host, ".local.e2b.test") {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"code":404,"message":"Endpoint not found"}`))
-			return
-		}
-		if h := r.Header.Get("E2b-Sandbox-Id"); h != "" && h != sid {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		id = sid
-	}
 	if s, ok := f.sandboxes[id]; !ok || s.state != "running" || r.Header.Get("X-Access-Token") != "tok-"+id {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -419,7 +355,7 @@ func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
 	assert.EqualValues(t, 1800, c["timeout"])
 	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"127.0.0.1", "10.0.0.5"}}, c["network"],
 		"host names are allowed by their addresses only")
-	assert.Equal(t, "ins_a", c["metadata"].(map[string]any)[metaInstance])
+	assert.Equal(t, "ins_a", c["metadata"].(map[string]any)[e2bwire.MetaInstance])
 	assert.NotContains(t, c, "envVars", "bootstrap variables go to og-init only")
 
 	require.Len(t, f.starts, 1)
@@ -427,7 +363,7 @@ func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
 	assert.Equal(t, "Basic cm9vdDo=", s.auth, "og-init starts as root")
 	assert.Equal(t, "tok-sb2", s.token)
 	assert.Contains(t, s.script, "og-init")
-	assert.Equal(t, []string{"-c", startScript, "og-start", "127.0.0.1 localhost"}, s.args, "the platform host name is pinned in /etc/hosts")
+	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start", "127.0.0.1 localhost"}, s.args, "the platform host name is pinned in /etc/hosts")
 	assert.Equal(t, "b", s.env["OPENGENT_BOOTSTRAP"])
 
 	require.NotEmpty(t, rec.recs)
@@ -600,87 +536,48 @@ func TestCheck(t *testing.T) {
 
 func TestEnvdURL(t *testing.T) {
 	dom := func(s string) *string { return &s }
+	w := (&Driver{}).wire()
 	for _, tc := range []struct {
 		name string
 		tgt  sandbox.Target
-		sess session
+		sess e2bwire.Session
 		want string
 	}{
-		{"configured", sandbox.Target{Endpoint: "http://10.0.0.5:3000", SandboxURL: "http://10.0.0.5:3002/"}, session{SandboxID: "s1"}, "http://10.0.0.5:3002"},
-		{"cloud domain", sandbox.Target{Endpoint: "https://api.e2b.app"}, session{SandboxID: "s1", Domain: dom("e2b.app")}, "https://sandbox.e2b.app"},
-		{"cloud from endpoint", sandbox.Target{Endpoint: "https://api.e2b.app"}, session{SandboxID: "s1"}, "https://sandbox.e2b.app"},
-		{"other domain", sandbox.Target{Endpoint: "https://api.cube.example.com"}, session{SandboxID: "s1", Domain: dom("cube.example.com")}, "https://49983-s1.cube.example.com"},
+		{"configured", sandbox.Target{Endpoint: "http://10.0.0.5:3000", SandboxURL: "http://10.0.0.5:3002/"}, e2bwire.Session{SandboxID: "s1"}, "http://10.0.0.5:3002"},
+		{"cloud domain", sandbox.Target{Endpoint: "https://api.e2b.app"}, e2bwire.Session{SandboxID: "s1", Domain: dom("e2b.app")}, "https://sandbox.e2b.app"},
+		{"cloud from endpoint", sandbox.Target{Endpoint: "https://api.e2b.app"}, e2bwire.Session{SandboxID: "s1"}, "https://sandbox.e2b.app"},
+		{"other domain", sandbox.Target{Endpoint: "https://api.self.example.com"}, e2bwire.Session{SandboxID: "s1", Domain: dom("self.example.com")}, "https://49983-s1.self.example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := envdURL(tc.tgt, tc.sess)
+			got, err := w.EnvdURL(tc.tgt, tc.sess)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
 	}
 }
 
-func TestCubeSandboxDialectBuildsTemplatesThroughItsOwnAPI(t *testing.T) {
-	f, d, tgt, rec := setup(t)
-	f.cube = true
-	req := ensureReq("ins_a")
-	req.Image = "localhost:5000/opengent/runtime@sha256:abc"
-	req.Resources.DiskBytes = 10 << 30
-	require.NoError(t, d.Ensure(context.Background(), tgt, req))
-	b := f.cubeBuild
-	require.NotNil(t, b, "the template is built with POST /templates")
-	assert.Equal(t, "http://localhost:5000/opengent/runtime@sha256:abc", b["image"], "loopback plain registries get http://")
-	assert.EqualValues(t, 2000, b["cpu"])
-	assert.EqualValues(t, 2048, b["memory"])
-	assert.Equal(t, "10G", b["writableLayerSize"])
-	assert.Equal(t, []any{"/usr/bin/envd"}, b["command"])
-	assert.EqualValues(t, 49983, b["probePort"])
-	assert.Len(t, f.created, 1)
-	assert.Len(t, f.starts, 1)
-	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
-
-	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_b")))
-	assert.Len(t, f.templates, 2, "ins_b has a different image, so a second template")
-	req.Instance.ID = "ins_c"
-	f.cubeBuild = nil
-	require.NoError(t, d.Ensure(context.Background(), tgt, req))
-	assert.Nil(t, f.cubeBuild, "the ready template is reused")
-}
-
-func TestSpaceDialect(t *testing.T) {
-	f, d, tgt, rec := setup(t)
-	f.space = true
-	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_a")))
-	require.Len(t, f.starts, 1, "og-init is started through Host routing after the header-routed 404")
-	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
-
-	n := len(f.templates)
-	builds := len(f.buildStarts)
-	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_b")))
-	assert.Len(t, f.templates, n)
-	assert.Len(t, f.buildStarts, builds, "the published template is reused")
-	assert.Len(t, f.starts, 2)
-
-	f.pauseBusy = true
-	require.NoError(t, d.Stop(context.Background(), tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_a"}}))
-	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_a")))
-	assert.Len(t, f.starts, 3)
-	assert.Zero(t, f.hiddenLists)
-	assert.Len(t, f.created, 2, "the paused sandbox is resumed, not recreated")
-
-	f.hiddenLists = missingPolls + 5
-	require.ErrorContains(t, d.waitState(context.Background(), tgt, "ins_a", "paused", missingPolls), "disappeared")
-	f.hiddenLists = 1
-	require.ErrorContains(t, d.waitState(context.Background(), tgt, "ins_a", "paused", 0), "disappeared")
-	f.pauseBusy, f.hiddenLists = false, 0
-
-	err := d.ApplyEgress(context.Background(), tgt, provider.Instance{ID: "ins_b"}, *platformPolicy())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "501")
-}
-
-func TestCubeImageRef(t *testing.T) {
-	assert.Equal(t, "http://127.0.0.1:5000/a/b:1", cubeImageRef("127.0.0.1:5000/a/b:1"))
-	assert.Equal(t, "registry.example.com/a/b@sha256:1", cubeImageRef("registry.example.com/a/b@sha256:1"))
+func TestE2BDoesNotFallBackToOtherPlatformDialects(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/v2/sandboxes"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[]`))
+		case strings.HasPrefix(r.URL.Path, "/templates/aliases/"):
+			w.WriteHeader(http.StatusNotFound)
+		case r.URL.Path == "/v3/templates":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":404,"message":"not found"}`))
+		case r.URL.Path == "/templates":
+			t.Errorf("e2b must not fall back to CubeSandbox POST /templates")
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	d := &Driver{HTTP: srv.Client(), Allow: []string{"198.51.100.1:8444"}, PollInterval: time.Millisecond}
+	err := d.Ensure(context.Background(), sandbox.Target{Driver: "e2b", Endpoint: srv.URL, APIKey: "key"}, ensureReq("ins_no_dialect"))
+	require.ErrorContains(t, err, "404")
 }
 
 func TestEnsureAllowsInjectedPlatformAddrs(t *testing.T) {
@@ -731,19 +628,20 @@ func TestPlatformEgressNeverListsDomains(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &Driver{Resolve: fakeResolve}
-			eg, err := d.platformEgress(context.Background(), tc.addrs)
+			w := d.wire()
+			eg, err := w.PlatformEgress(context.Background(), tc.addrs)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantAllow, eg.allow)
-			assert.Equal(t, tc.wantPins, eg.pins)
-			for _, a := range eg.allow {
+			assert.Equal(t, tc.wantAllow, eg.Allow)
+			assert.Equal(t, tc.wantPins, eg.Pins)
+			for _, a := range eg.Allow {
 				_, perr := netip.ParseAddr(a)
 				assert.NoError(t, perr, "allowOut must only contain addresses, got %q", a)
 			}
-			net := d.createRequest("tpl", ensureReq("ins_x"), eg.allow, nil)["network"].(map[string]any)
+			net := w.CreateBody("tpl", ensureReq("ins_x"), eg.Allow, nil)["network"].(map[string]any)
 			assert.Equal(t, []string{"0.0.0.0/0"}, net["denyOut"])
 			assert.NotContains(t, net, "dnsServers", "no domain is listed, so E2B opens no DNS server")
 			assert.NotContains(t, net["allowOut"], "8.8.8.8")
@@ -766,7 +664,7 @@ func TestResumeKeepsPinsBestEffort(t *testing.T) {
 	d.Resolve = func(context.Context, string) ([]netip.Addr, error) { return nil, fmt.Errorf("resolver down") }
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
 	require.Len(t, f.starts, 2)
-	assert.Equal(t, []string{"-c", startScript, "og-start"}, f.starts[1].args)
+	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start"}, f.starts[1].args)
 }
 
 func TestEgressSpecGuaranteesRedLine(t *testing.T) {
@@ -794,7 +692,7 @@ func TestEnsureCreatesWithPlatformPolicy(t *testing.T) {
 	assert.Equal(t, []any{"203.0.113.7", "203.0.113.8", "198.51.100.4", "*.github.com", "registry.npmjs.org"}, net["allowOut"])
 	assert.Empty(t, f.networks, "a new sandbox gets the policy at creation")
 	require.Len(t, f.starts, 1)
-	assert.Equal(t, []string{"-c", startScript, "og-start", "203.0.113.7 relay.example.com"}, f.starts[0].args)
+	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start", "203.0.113.7 relay.example.com"}, f.starts[0].args)
 }
 
 func TestResumeAppliesPolicyBeforeInit(t *testing.T) {
@@ -848,42 +746,6 @@ func TestApplyEgress(t *testing.T) {
 
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
 	require.ErrorIs(t, d.ApplyEgress(ctx, tgt, inst, *platformPolicy()), sandbox.ErrNoRunningSandbox)
-}
-
-func TestAccountScript(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("no sh")
-	}
-	dir := t.TempDir()
-	stub := `getent() { f="` + dir + `/$1"; grep -q "^$2:" "$f" || cut -d: -f3 "$f" | grep -qx "$2"; }
-`
-	script := stub + strings.ReplaceAll(accountScript, "/etc/", dir+"/")
-	run := func(passwd, group string) (string, string) {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "passwd"), []byte(passwd), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "group"), []byte(group), 0o600))
-		for range 2 {
-			out, err := exec.Command(sh, "-c", script).CombinedOutput() //nolint:gosec // 测试自己组装的脚本
-			require.NoError(t, err, string(out))
-		}
-		p, _ := os.ReadFile(filepath.Join(dir, "passwd")) //nolint:gosec // 测试的临时目录
-		g, _ := os.ReadFile(filepath.Join(dir, "group"))  //nolint:gosec // 测试的临时目录
-		return string(p), string(g)
-	}
-
-	p, g := run("root:x:0:0:root:/root:/bin/bash\nuser:x:2000:2000::/home/user:/bin/bash\n", "root:x:0:\nuser:x:2000:\n")
-	assert.Equal(t, "root:x:0:0:root:/root:/bin/bash\nuser:x:2000:2000::/home/user:/bin/bash\n"+
-		"agent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n", p)
-	assert.Equal(t, "root:x:0:\nuser:x:2000:\nagent:x:10001:\nog-runtime:x:10002:\n", g)
-
-	full := "root:x:0:0:root:/root:/bin/bash\nagent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n"
-	p, g = run(full, "root:x:0:\nagent:x:10001:\nog-runtime:x:10002:\n")
-	assert.Equal(t, full, p)
-	assert.Equal(t, "root:x:0:\nagent:x:10001:\nog-runtime:x:10002:\n", g)
-
-	p, _ = run("root:x:0:0:root:/root:/bin/bash\nother:x:10001:10001::/home/other:/bin/sh\n", "root:x:0:\nother:x:10001:\n")
-	assert.NotContains(t, p, "agent:")
-	assert.Contains(t, p, "og-runtime:x:10002:")
 }
 
 func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
@@ -966,7 +828,7 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	}
 	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
 	f.mu.Lock()
-	f.hiddenLists = missingPolls + 5
+	f.hiddenLists = e2bwire.MissingPolls + 5
 	f.mu.Unlock()
 	err = d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_hidden_many.1", Instance: inst})
 	require.ErrorIs(t, err, ErrSandboxMissing, "persistent empty listing with AllowAbsent=false must NOT return false nil success")
@@ -979,9 +841,9 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	}
 
 	f.mu.Lock()
-	f.hiddenLists = missingPolls + 5
+	f.hiddenLists = e2bwire.MissingPolls + 5
 	f.mu.Unlock()
-	cctx, ccancel := context.WithTimeout(ctx, 2*d.interval())
+	cctx, ccancel := context.WithTimeout(ctx, 2*d.wire().Interval())
 	err = d.Stop(cctx, tgt, provider.StopRequest{AttemptID: "op_hidden_cancel.1", Instance: inst})
 	ccancel()
 	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "ctx cancellation during pre-pause re-poll must carry ErrStopNotDispatched")
@@ -1028,7 +890,7 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		s.state = "paused"
 	}
 	f.mu.Unlock()
-	err = d.waitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
+	err = d.wire().WaitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
 	require.ErrorIs(t, err, ErrPauseSupersededRun, "pausing a newer run generation must return ErrPauseSupersededRun")
 	require.False(t, errors.Is(err, provider.ErrStaleStop), "post-pause supersession must NOT return pre-mutation ErrStaleStop")
 	require.False(t, errors.Is(err, provider.ErrStopNotDispatched), "post-pause supersession must NOT return ErrStopNotDispatched")
@@ -1039,7 +901,7 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		s.state = "running"
 	}
 	f.mu.Unlock()
-	err = d.waitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
+	err = d.wire().WaitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
 	require.ErrorIs(t, err, ErrPauseSupersededRun, "running newer generation must NOT be reported as nil Stop success")
 	require.False(t, errors.Is(err, provider.ErrStaleStop))
 	require.False(t, errors.Is(err, provider.ErrStopNotDispatched))

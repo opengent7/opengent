@@ -81,14 +81,17 @@
 ./bin/ogctl tenant describe createTarget
 ./bin/ogctl tenant call setTargetVisibility -p target=tgt_... -d @vis.json --dry-run
 
-# K8s API 直连：获取最小权限 RBAC、配置与校验凭据
+# K8s API 直连：接入前获取 RBAC / 预检凭据，以及目标级配置与校验
+./bin/ogctl tenant call getK8sRbacManifest
+./bin/ogctl tenant call checkK8sCredential -d @k8s-cred.json
 ./bin/ogctl tenant call getTargetK8sRbac -p target=tgt_...
 ./bin/ogctl tenant call getTargetK8sCredential -p target=tgt_...
 ./bin/ogctl tenant call setTargetK8sCredential -p target=tgt_... -d @k8s-cred.json --dry-run
 ./bin/ogctl tenant call verifyTargetK8sCredential -p target=tgt_...
 
-# Sandbox 驱动目标：查询驱动、凭据配置与校验、出站策略翻译与重新下发
+# Sandbox 驱动目标：查询驱动、接入前预检、凭据配置与校验、出站策略翻译与重新下发
 ./bin/ogctl tenant call listSandboxDrivers
+./bin/ogctl tenant call checkSandboxDriver -d @sbx-check.json
 ./bin/ogctl tenant call getTargetSandboxCredential -p target=tgt_...
 ./bin/ogctl tenant call setTargetSandboxCredential -p target=tgt_... -d @sbx.json --dry-run
 ./bin/ogctl tenant call verifyTargetSandboxCredential -p target=tgt_...

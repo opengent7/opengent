@@ -57,17 +57,6 @@ func TestCustomImageTemplateFailureIsAnImagePrepareError(t *testing.T) {
 	assert.True(t, strings.HasPrefix(err.Error(), provider.CodeImagePrepareFailed+":"), err.Error())
 }
 
-func TestCubeSandboxCustomImageTemplateCarriesRegistryCredentials(t *testing.T) {
-	f, d, tgt, _ := setup(t)
-	f.cube = true
-	req := ensureReq("ins_cube")
-	req.Image, req.RegistryAuth = customImage, robot()
-	require.NoError(t, d.Ensure(context.Background(), tgt, req))
-	require.NotNil(t, f.cubeBuild)
-	assert.Equal(t, "tnt_1.rrc_a", f.cubeBuild["registryUsername"])
-	assert.Equal(t, "ogr_a", f.cubeBuild["registryPassword"])
-}
-
 func TestCustomImageCapability(t *testing.T) {
 	assert.True(t, sandbox.CapabilitiesFor(&Driver{}, sandbox.Target{Driver: "e2b"}).CustomImage)
 }

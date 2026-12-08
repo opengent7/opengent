@@ -125,7 +125,11 @@ func TestSandboxDriverSettings(t *testing.T) {
 		hidden []string
 		ok     bool
 	}{
-		{nil, true}, {[]string{"vercel", "daytona"}, true}, {[]string{"vercel", "vercel"}, false}, {[]string{"k8s"}, false},
+		{nil, true},
+		{[]string{"vercel", "daytona"}, true},
+		{[]string{"cubesandbox", "space"}, true},
+		{[]string{"vercel", "vercel"}, false},
+		{[]string{"k8s"}, false},
 	} {
 		if err := (SandboxDriverSettings{Hidden: tc.hidden}).Validate(); (err == nil) != tc.ok {
 			t.Errorf("Validate(%v) = %v", tc.hidden, err)

@@ -18,6 +18,7 @@ import {
   myModelKeysQuery,
 } from "~/features/model-keys/api";
 import { CreateModelKeyDialog } from "~/features/model-keys/components/CreateModelKeyDialog";
+import { GatewayConnectPanel } from "~/features/model-keys/components/GatewayConnectPanel";
 import { ModelKeyOnceDialog } from "~/features/model-keys/components/ModelKeyOnceDialog";
 import { ModelKeysTable } from "~/features/model-keys/components/ModelKeysTable";
 import { useMe } from "~/features/shell/context";
@@ -105,6 +106,7 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
           <AlertDescription>{t("modelKeys:unavailable.policy")}</AlertDescription>
         </Alert>
       ) : null}
+      <GatewayConnectPanel endpoints={policy?.endpoints} defaultOpen={false} />
       <ModelKeysTable
         data={tenant ? query.data?.items : []}
         isPending={tenant !== undefined && query.isPending}
@@ -135,6 +137,18 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
                 name: input.name || undefined,
                 ttl_days: input.ttl_days,
                 model_patterns: input.model_patterns.length > 0 ? input.model_patterns : undefined,
+                ...(input.budget_usd_daily !== undefined
+                  ? { budget_usd_daily: input.budget_usd_daily }
+                  : {}),
+                ...(input.budget_usd_monthly !== undefined
+                  ? { budget_usd_monthly: input.budget_usd_monthly }
+                  : {}),
+                ...(input.budget_tokens_daily !== undefined
+                  ? { budget_tokens_daily: input.budget_tokens_daily }
+                  : {}),
+                ...(input.max_concurrency !== undefined
+                  ? { max_concurrency: input.max_concurrency }
+                  : {}),
               },
             });
             void queryClient.invalidateQueries({ queryKey: invalidate[0] });

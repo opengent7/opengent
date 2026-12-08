@@ -34,7 +34,7 @@
   },
   "typeHelp": {
     "docker": "在 Linux 主机上安装 Node Agent，实例以容器运行。",
-    "kubernetes": "用 Helm 在集群中安装 Operator，实例以 Pod 运行（API 直连方式后续提供）。",
+    "kubernetes": "安装 Operator 或通过 K8s API 直连集群，实例以 Pod 运行。",
     "ssh": "需要 Linux 主机、systemd ≥ 245 与 cgroup v2，无需 Docker。",
     "sandbox": "实例运行在 OpenSandbox 等沙箱平台上（需要可用的驱动）。"
   },
@@ -83,31 +83,26 @@
     "finish": "查看机器",
     "later": "稍后完成",
     "steps": {
-      "type": {
-        "title": "类型",
-        "description": "选择要接入的机器类型。"
-      },
-      "basics": {
-        "title": "基本信息",
-        "description": "为机器命名并设置标签。"
-      },
-      "visibility": {
-        "title": "可见范围",
-        "description": "选择哪些项目可以使用这台机器。"
+      "configure": {
+        "title": "配置",
+        "description": "选择机器类型并填写连接信息。"
       },
       "install": {
         "title": "安装",
         "description": "在主机上执行安装命令，节点注册后即可使用。"
-      },
-      "credentials": {
-        "title": "凭据",
-        "description": "填写平台访问凭据并校验连通性，校验通过后即可使用。"
       }
     },
     "tokenExpiresKubernetes": "在能访问目标集群、装有 helm 与 curl 的终端执行，Operator 安装在 opengent-system 命名空间。令牌只能使用一次，{when} 过期。",
     "waitConnectedKubernetes": "等待 Operator 连接平台",
     "waitReadyKubernetes": "集群上报并就绪",
-    "createApi": "创建并填写凭据"
+    "advanced": "高级选项",
+    "advancedHasErrors": "有待修正项",
+    "testOnly": "仅测试",
+    "testAndSave": "测试并保存",
+    "saved": "机器已接入",
+    "savedWithWarnings": "机器已接入，存在待处理的连接提示",
+    "createdSummary": "已创建机器「{name}」（{type}，{visibility}）",
+    "visibilityProjectsCount": "指定 {count} 个项目"
   },
   "node": {
     "hostname": "节点",
@@ -224,10 +219,34 @@
     "driverHelp": "列出当前平台已启用的沙箱平台驱动。",
     "drivers": {
       "opensandbox": "OpenSandbox",
-      "e2b": "E2B 兼容",
+      "e2b": "E2B",
+      "cubesandbox": "CubeSandbox",
+      "space": "Perplexity SPACE",
       "vercel": "Vercel Sandbox",
       "daytona": "Daytona"
     },
+    "platform": "平台",
+    "platformChoices": {
+      "e2b_saas": "E2B Cloud",
+      "e2b_self_hosted": "E2B 自托管",
+      "cubesandbox_self_hosted": "CubeSandbox",
+      "space_self_hosted": "Perplexity SPACE",
+      "opensandbox_self_hosted": "OpenSandbox",
+      "vercel_saas": "Vercel Sandbox",
+      "daytona_saas": "Daytona"
+    },
+    "driversLoadError": "无法加载可用驱动列表",
+    "accessToken": "Access Token",
+    "sandboxUrlSameAsApi": "沙箱流量使用此地址",
+    "sandboxUrlEdit": "修改",
+    "sandboxUrlUseSame": "与 API 同地址",
+    "saasAckSummary": "我确认实例中的代码、会话与密钥将进入第三方平台（处理方：{processor}，地域：{region}）。",
+    "saasAckEdit": "修改",
+    "saasAckDone": "收起",
+    "checkApiOk": "平台 API 检查通过",
+    "checkTrafficDeferred": "沙箱流量地址将在首次启动实例时验证。",
+    "switchToRelay": "切换为公网中继",
+    "spaceRequirements": "Perplexity SPACE 不支持私有仓库自定义镜像，模板镜像须来自公开 Docker Hub 或已在 SPACE 登记的 AWS ECR 仓库，且出站仅支持经平台隧道。",
     "hosting": "托管方式",
     "hostings": {
       "self-hosted": "自托管",
@@ -235,7 +254,12 @@
     },
     "endpoint": "平台 API 地址",
     "sandboxUrl": "沙箱流量地址",
-    "sandboxUrlHelp": "自托管的 E2B 平台填写其 client-proxy 地址（E2B Embed 为 http://<主机>:3002）；E2B 云留空。",
+    "sandboxUrlHelp": "自托管的 E2B / CubeSandbox / SPACE 平台填写其数据面流量入口地址；E2B 云留空。",
+    "sandboxUrlHelpByDriver": {
+      "e2b": "自托管的 E2B Embed 填写其 client-proxy 地址（例如 http://<主机>:3002）；E2B 云留空。",
+      "cubesandbox": "填写 CubeProxy 入口地址（单机版默认宿主机 80 端口，例如 http://<主机>:80）。",
+      "space": "填写 Perplexity SPACE 数据面入口地址（参考 Kind 部署为 http://<主机>:8090）。"
+    },
     "egressPolicy": "出站网络限制",
     "egressPolicies": {
       "sandbox": "沙箱平台执行",
@@ -245,7 +269,7 @@
       "sandbox": "平台创建沙箱时下发网络策略，只放行平台地址（默认）。",
       "cluster": "平台不下发网络策略（OpenSandbox 的 gVisor 运行时不支持），由你在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址。实例的出站规则仍由平台执行。"
     },
-    "plainHttp": "E2B 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。",
+    "plainHttp": "E2B / CubeSandbox / SPACE 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。",
     "concurrency": "并发限额",
     "concurrencyHelp": "平台账号可同时运行的实例数；自有机器没有容量时实例才调度到这里。",
     "concurrencyValue": "{running} / {max}",
@@ -292,7 +316,7 @@
     "checkWarnings": {
       "platform_entry_private": {
         "title": "平台地址是私有地址",
-        "description": "这个 E2B / Daytona 目标使用直连入口，但平台服务端公布的注册 / 隧道 / 凭据地址（OPENGENT_ENROLL_PUBLIC_ADDR、OPENGENT_HUB_PUBLIC_ADDR、OPENGENT_CREDENTIAL_PUBLIC_ADDR）是私有或回环地址，E2B 云与 Daytona 沙箱访问不到，实例将无法启动。请在平台宿主机部署配置中开放公网地址与监听（注意：不是在机器标签中填写），或把平台入口改为公网中继。"
+        "description": "这个 E2B / Perplexity SPACE / Daytona 目标使用直连入口，但平台服务端公布的注册 / 隧道 / 凭据地址（OPENGENT_ENROLL_PUBLIC_ADDR、OPENGENT_HUB_PUBLIC_ADDR、OPENGENT_CREDENTIAL_PUBLIC_ADDR）是私有或回环地址，这些平台的默认网络策略访问不到私有地址，实例将无法启动。请在平台宿主机部署配置中开放公网地址与监听（注意：不是在机器标签中填写），或把平台入口改为公网中继。"
       },
       "daytona_network_tier_unknown": {
         "title": "无法确认 Daytona 组织的网络分级",
@@ -331,7 +355,7 @@
       "session_cap": "单次运行上限",
       "sessionCapHelp": {
         "saas": "可选。E2B 云按账号套餐限制一次运行的时长（留空为部署默认值，通常 24 小时，即 Pro；Base 账号填 1h）。到上限前平台在实例空闲时计划内重启。0 表示不限。",
-        "selfHosted": "可选。自托管的 E2B Embed、CubeSandbox 默认不限时长，不做计划内重启；平台实际限制了时长时填写（例如 6h）。"
+        "selfHosted": "可选。自托管的 E2B Embed、CubeSandbox 与 Perplexity SPACE 默认不限时长，不做计划内重启；平台实际限制了时长时填写（例如 6h）。"
       },
       "sessionCapInvalid": "填写 0，或小时 / 分钟，例如 24h、90m、1h30m。"
     },
@@ -359,7 +383,9 @@
     "customImageHelp": {
       "vercel": "控制面从平台镜像仓库拉取构建，用这台机器的 Access Token 推送到租户的 Vercel Container Registry（opengent-images）；平台仓库的凭据不发给 Vercel。",
       "daytona": "平台镜像仓库以只能拉取本租户镜像的凭据登记到 Daytona 组织（需要 write:registries），凭据每 60 天轮换并随之更新；Daytona 须能访问平台镜像仓库。",
-      "e2b": "模板构建请求带只能拉取本租户镜像的仓库凭据（E2B fromImageRegistry、CubeSandbox registryUsername）；沙箱平台须能访问平台镜像仓库。",
+      "e2b": "模板构建请求带只能拉取本租户镜像的仓库凭据（fromImageRegistry）；沙箱平台须能访问平台镜像仓库。",
+      "cubesandbox": "模板构建请求带只能拉取本租户镜像的仓库凭据（registryUsername / registryPassword）；CubeSandbox 须能访问平台镜像仓库。",
+      "space": "Perplexity SPACE 不支持私有仓库认证（仅支持公开 Docker Hub 镜像或已在 SPACE 登记的 AWS ECR 仓库）；使用自定义镜像的实例不会调度到这里。",
       "opensandbox": "创建请求的 image.auth 带只能拉取本租户镜像的仓库凭据；OpenSandbox 所在的主机或集群须能访问平台镜像仓库。",
       "unsupported": "这台机器不能运行自定义镜像：使用自定义镜像的实例不会调度到这里。"
     },

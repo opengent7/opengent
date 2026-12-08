@@ -1,4 +1,4 @@
-import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
+import { createFileRoute, redirect, stripSearchParams } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
@@ -9,7 +9,16 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-providers
     tab: z.enum(["providers", "secrets"]).catch("providers").default("providers"),
   }),
   search: { middlewares: [stripSearchParams({ tab: "providers" as const })] },
-  beforeLoad: requireCan("config.view"),
+  beforeLoad: (args) => {
+    requireCan("config.view")(args);
+    if (args.search.tab === "secrets") {
+      throw redirect({
+        to: "/t/$tenantSlug/config/secrets",
+        params: { tenantSlug: args.params.tenantSlug },
+        replace: true,
+      });
+    }
+  },
   component: ProvidersRoute,
 });
 

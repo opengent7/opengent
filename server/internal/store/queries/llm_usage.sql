@@ -208,13 +208,15 @@ DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start < sqlc.arg('b
 -- name: StartLLMAttempt :exec
 INSERT INTO llm_attempts (
     attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
-    route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at, continuation
+    route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at, continuation,
+    matched_policy_ids, content_route_source
 ) VALUES (
     sqlc.arg('attempt_id'), sqlc.arg('tenant_id'), sqlc.arg('request_id'), sqlc.arg('attempt_no'), sqlc.arg('project_id'),
     sqlc.arg('user_id'), sqlc.arg('instance_id'), sqlc.arg('caller_kind'), sqlc.narg('virtual_key_id'), sqlc.arg('target_scope'),
     sqlc.arg('route_group_id'),
     sqlc.arg('revision_id'), sqlc.arg('provider_id'), sqlc.arg('account_id'), sqlc.arg('requested_model'), 'dispatching',
-    sqlc.arg('started_at'), sqlc.arg('continuation')
+    sqlc.arg('started_at'), sqlc.arg('continuation'),
+    sqlc.arg('matched_policy_ids')::text[], sqlc.arg('content_route_source')
 );
 
 -- name: FinishLLMAttempt :execrows
@@ -251,3 +253,24 @@ LIMIT sqlc.arg('row_limit');
 -- name: ListKnownLLMAttemptTraceIDs :many
 SELECT DISTINCT backend_trace_id::text FROM llm_attempts
 WHERE tenant_id = sqlc.arg('tenant_id') AND backend_trace_id = ANY(sqlc.arg('trace_ids')::text[]);
+
+-- name: ResolveLLMUsageRequestID :one
+SELECT request_id FROM llm_usage_events
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (event_id = sqlc.arg('id') OR request_id = sqlc.arg('id'))
+LIMIT 1;
+
+-- name: ListLLMAttemptsByRequest :many
+SELECT a.attempt_id, a.request_id, a.attempt_no, a.route_group_id, a.revision_id,
+       a.provider_id, a.account_id, a.requested_model, a.status, a.error_class, a.status_code,
+       a.wrote, a.first_byte_ms, a.latency_ms, a.started_at, a.finished_at, a.backend_trace_id,
+       a.continuation, a.matched_policy_ids, a.content_route_source,
+       coalesce(rg.name, '')::text AS route_group_name,
+       coalesce(p.name, '')::text AS provider_name,
+       coalesce(ac.account_label, '')::text AS account_label
+FROM llm_attempts a
+LEFT JOIN model_route_groups rg ON rg.tenant_id = a.tenant_id AND rg.id = a.route_group_id
+LEFT JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
+LEFT JOIN model_gateway_accounts ac ON ac.tenant_id = a.tenant_id AND ac.provider_id = a.provider_id AND ac.id = a.account_id
+WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.request_id = sqlc.arg('request_id')
+ORDER BY a.attempt_no ASC, a.started_at ASC;

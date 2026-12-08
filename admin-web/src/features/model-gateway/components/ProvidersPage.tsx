@@ -13,8 +13,11 @@ import { Button } from "~/components/ui/button";
 import { type GatewayProvider, gatewayProvidersPageQuery } from "~/features/model-gateway/api";
 import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
+import type { ExternalPluginKey } from "~/features/model-gateway/components/ExternalConnectorEditor";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
+import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
+import { PluginsDrawerButton } from "~/features/model-gateway/components/PluginsDrawer";
 import {
   type ProviderEditorDuplicate,
   ProviderEditorSheet,
@@ -27,18 +30,47 @@ type ProvidersPageProps = { tenant: string; cursor?: string };
 
 export function ProvidersPage({ tenant, cursor }: ProvidersPageProps) {
   const { t } = useTranslation("nav");
+  const [externalRequest, setExternalRequest] = useState<{
+    pluginKey: ExternalPluginKey;
+    nonce: number;
+  } | null>(null);
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("items.modelGateway")} />
+      <PageHeader
+        title={t("items.modelGateway")}
+        description={t("descriptions.modelGateway")}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <PluginsDrawerButton
+              tenant={tenant}
+              onAddConnector={(pluginKey) => setExternalRequest({ pluginKey, nonce: Date.now() })}
+            />
+            <GatewaySettingsButton tenant={tenant} focusSection="runtime" />
+          </div>
+        }
+      />
       <ModelGatewayGate>
         <GatewayDisabledNotice tenant={tenant} />
-        <ProvidersTable tenant={tenant} cursor={cursor} />
+        <ProvidersTable
+          tenant={tenant}
+          cursor={cursor}
+          externalRequest={externalRequest}
+          onClearExternalRequest={() => setExternalRequest(null)}
+        />
       </ModelGatewayGate>
     </div>
   );
 }
 
-function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
+function ProvidersTable({
+  tenant,
+  cursor,
+  externalRequest,
+  onClearExternalRequest,
+}: ProvidersPageProps & {
+  externalRequest: { pluginKey: ExternalPluginKey; nonce: number } | null;
+  onClearExternalRequest: () => void;
+}) {
   const { t } = useTranslation(["modelGateway", "common", "config"]);
   const navigate = useNavigate();
   const setCursor = (c: string | undefined) =>
@@ -55,6 +87,7 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
   const [editing, setEditing] = useState<GatewayProvider | "new" | null>(null);
   const [duplicateTemplate, setDuplicateTemplate] = useState<ProviderEditorDuplicate | null>(null);
   const [deleting, setDeleting] = useState<GatewayProvider | null>(null);
+  const activeEditing = externalRequest ? "new" : editing;
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
   const columns: ColumnDef<GatewayProvider>[] = [
     {
@@ -62,13 +95,23 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
       header: t("modelGateway:providers.fields.name"),
       cell: ({ row }) => (
         <div className="flex flex-col">
-          <Link
-            to="/t/$tenantSlug/config/model-gateway/$providerId"
-            params={{ tenantSlug: tenant, providerId: row.original.id }}
-            className="font-medium hover:underline"
-          >
-            {row.original.name}
-          </Link>
+          {row.original.provider_kind === "native" ? (
+            <button
+              type="button"
+              className="w-fit text-left font-medium hover:underline"
+              onClick={() => setEditing(row.original)}
+            >
+              {row.original.name}
+            </button>
+          ) : (
+            <Link
+              to="/t/$tenantSlug/config/model-gateway/$providerId"
+              params={{ tenantSlug: tenant, providerId: row.original.id }}
+              className="w-fit font-medium hover:underline"
+            >
+              {row.original.name}
+            </Link>
+          )}
           <span className="text-muted-foreground">
             {t(`modelGateway:plugins.${row.original.plugin_key}`)}
           </span>
@@ -124,12 +167,25 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
     {
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
-      meta: { className: "w-64 text-right" },
+      meta: { className: "w-72 text-right" },
       cell: ({ row }) => (
         <div className="flex justify-end gap-1">
           <ConnectionTestButton provider={row.original} variant="ghost" />
           <Button variant="ghost" size="sm" onClick={() => setEditing(row.original)}>
             {t("common:actions.edit")}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            nativeButton={false}
+            render={
+              <Link
+                to="/t/$tenantSlug/config/model-gateway/$providerId"
+                params={{ tenantSlug: tenant, providerId: row.original.id }}
+              />
+            }
+          >
+            {t("modelGateway:providers.details")}
           </Button>
           <Button
             variant="ghost"
@@ -158,6 +214,7 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
           <Button
             size="sm"
             onClick={() => {
+              onClearExternalRequest();
               setDuplicateTemplate(null);
               setEditing("new");
             }}
@@ -172,23 +229,34 @@ function ProvidersTable({ tenant, cursor }: ProvidersPageProps) {
           description: t("modelGateway:providers.emptyDescription"),
         }}
       />
-      {editing ? (
+      {activeEditing ? (
         <ProviderEditorSheet
-          key={editing === "new" ? `new-${duplicateTemplate?.name ?? ""}` : editing.id}
+          key={
+            externalRequest
+              ? `ext-${externalRequest.pluginKey}-${externalRequest.nonce}`
+              : activeEditing === "new"
+                ? `new-${duplicateTemplate?.name ?? ""}`
+                : activeEditing.id
+          }
           tenant={tenant}
-          initial={editing === "new" ? null : editing}
-          duplicateFrom={editing === "new" ? duplicateTemplate : null}
+          initial={activeEditing === "new" ? null : activeEditing}
+          duplicateFrom={activeEditing === "new" ? duplicateTemplate : null}
+          initialMode={externalRequest ? "external" : "native"}
+          initialExternalPlugin={externalRequest?.pluginKey}
+          defaultAutoPublishRoutes={activeEditing === "new" && !externalRequest}
           onClose={() => {
             setEditing(null);
             setDuplicateTemplate(null);
+            onClearExternalRequest();
           }}
           onRequestDelete={(p) => setDeleting(p)}
           onRequestDuplicate={(tpl) => {
+            onClearExternalRequest();
             setDuplicateTemplate(tpl);
             setEditing("new");
           }}
           onSaved={(p) => {
-            if (editing === "new" && p.provider_kind === "external_connector") {
+            if (activeEditing === "new" && p.provider_kind === "external_connector") {
               void navigate({
                 to: "/t/$tenantSlug/config/model-gateway/$providerId",
                 params: { tenantSlug: tenant, providerId: p.id },

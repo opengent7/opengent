@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire"
 )
 
 func TestStartProcessRedactsEnvdAccessToken(t *testing.T) {
@@ -45,7 +46,7 @@ func TestStartProcessRedactsEnvdAccessToken(t *testing.T) {
 			}))
 			defer srv.Close()
 			d := &Driver{HTTP: srv.Client()}
-			err := d.startProcess(context.Background(), sandbox.Target{}, srv.URL, "", session{SandboxID: "sbx_test", EnvdAccessToken: token}, []byte(`{}`))
+			err := d.wire().RunScript(context.Background(), sandbox.Target{SandboxURL: srv.URL}, e2bwire.Session{SandboxID: "sbx_test", EnvdAccessToken: token}, "true", nil, nil, e2bwire.RouteHeader)
 			if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), "[redacted]") {
 				t.Fatalf("expected redacted process error, got %v", err)
 			}

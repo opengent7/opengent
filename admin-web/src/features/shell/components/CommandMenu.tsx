@@ -2,11 +2,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Building2Icon,
+  KeyIcon,
   KeyRoundIcon,
   LanguagesIcon,
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
+  PlugIcon,
+  ShieldCheckIcon,
   ShieldIcon,
   SunIcon,
 } from "lucide-react";
@@ -64,13 +67,37 @@ export function CommandMenu() {
         go: () => navigate({ to: item.to }),
       }))
     : access
-      ? navLeaves(TENANT_NAV)
-          .filter((item) => !item.action || can(access, item.action))
-          .map((item) => ({
-            key: item.key,
-            icon: item.icon,
-            go: () => navigate({ to: item.to, params: { tenantSlug: access.tenant.slug } }),
-          }))
+      ? [
+          ...navLeaves(TENANT_NAV)
+            .filter((item) => !item.action || can(access, item.action))
+            .map((item) => ({
+              key: item.key,
+              icon: item.icon,
+              go: () => navigate({ to: item.to, params: { tenantSlug: access.tenant.slug } }),
+            })),
+          ...(can(access, "model_gateway.manage")
+            ? [
+                {
+                  key: "modelGatewayPolicies",
+                  icon: ShieldCheckIcon,
+                  go: () =>
+                    navigate({
+                      to: "/t/$tenantSlug/config/model-gateway-policies",
+                      params: { tenantSlug: access.tenant.slug },
+                    }),
+                },
+                {
+                  key: "modelGatewayPlugins",
+                  icon: PlugIcon,
+                  go: () =>
+                    navigate({
+                      to: "/t/$tenantSlug/config/model-gateway-plugins",
+                      params: { tenantSlug: access.tenant.slug },
+                    }),
+                },
+              ]
+            : []),
+        ]
       : [];
 
   return (
@@ -151,6 +178,13 @@ export function CommandMenu() {
             ))}
           </CommandGroup>
           <CommandGroup heading={t("shell:command.account")}>
+            <CommandItem
+              value="account model keys api key"
+              onSelect={() => run(() => navigate({ to: "/account/model-keys" }))}
+            >
+              <KeyIcon />
+              {t("shell:userMenu.modelKeys")}
+            </CommandItem>
             <CommandItem
               value="account password"
               onSelect={() => run(() => navigate({ to: "/change-password" }))}

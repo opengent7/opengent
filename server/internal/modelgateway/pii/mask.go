@@ -17,7 +17,7 @@ const (
 )
 
 var (
-	rePlaceholder = regexp.MustCompile(`__OG_PII_(?:EMAIL|SECRET|CN_ID|SSN|CARD|CN_PHONE)_[0-9a-f]{12}__`)
+	rePlaceholder = regexp.MustCompile(`__OG_PII_(?:EMAIL|SECRET|CN_ID|SSN|CARD|CN_PHONE|IP|CUSTOM)_[0-9a-f]{12}__`)
 	reSecret      = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20,})\b`)
 	reEmail       = regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,24}\b`)
 	reCNID        = regexp.MustCompile(`(?i)\b[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[0-9x]\b`)
@@ -342,6 +342,9 @@ func MaskText(s string, sess *Session) (string, bool) {
 	if sess == nil || s == "" {
 		return s, false
 	}
+	if sess.cfg != nil {
+		return MaskTextWithConfig(s, sess, *sess.cfg)
+	}
 	hints := scanTextPIICandidates(s)
 	if hints == 0 {
 		return s, false
@@ -485,6 +488,20 @@ func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, b
 	if err := dec.Decode(&root); err != nil || root == nil {
 		return body, false
 	}
+	changed := maskRootByProtocol(proto, root, sess)
+	if !changed {
+		return body, false
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(root); err != nil {
+		return body, false
+	}
+	return bytes.TrimRight(out.Bytes(), "\n"), true
+}
+
+func maskRootByProtocol(proto wire.Protocol, root map[string]any, sess *Session) bool {
 	changed := false
 	switch proto {
 	case wire.Anthropic:
@@ -589,16 +606,7 @@ func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, b
 			}
 		}
 	}
-	if !changed {
-		return body, false
-	}
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if enc.Encode(root) != nil {
-		return body, false
-	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
+	return changed
 }
 
 // 须全部 EqualFold("type") 键均属于 skipTypes 才跳过，防止混入 "type":"text"+"TYPE":"thinking" 利用 map 随机序绕过脱敏。

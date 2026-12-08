@@ -41,7 +41,7 @@ import { PROVIDER_TABS, type ProviderTab } from "~/features/model-gateway/search
 type ProviderDetailPageProps = {
   tenant: string;
   providerId: string;
-  tab: ProviderTab;
+  tab?: ProviderTab;
   onTabChange: (tab: ProviderTab) => void;
 };
 
@@ -87,10 +87,12 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   if (query.isError) return <ErrorAlert error={query.error} />;
   const p = query.data;
   const external = p.provider_kind === "external_connector";
-  const tabs = PROVIDER_TABS.filter(
-    (x) => external || (x !== "externalAccounts" && x !== "reconciliation"),
-  );
-  const current = tabs.includes(tab) ? tab : "accounts";
+  const tabs = PROVIDER_TABS.filter((x) => {
+    if (external) return x !== "accounts";
+    return x === "accounts" || x === "models";
+  });
+  const defaultTab: ProviderTab = external ? "models" : "accounts";
+  const current: ProviderTab = tab && tabs.includes(tab) ? tab : defaultTab;
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -116,7 +118,6 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
       <ProviderInfo tenant={tenant} provider={p} />
       {external ? <KeyRotationCard tenant={tenant} provider={p} /> : null}
       <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
-      {external ? <ExternalUsageCard tenant={tenant} provider={p} /> : null}
       <Tabs value={current} onValueChange={(v) => onTabChange(v as ProviderTab)}>
         <TabsList variant="line">
           {tabs.map((x) => (
@@ -125,15 +126,22 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value="accounts" className="pt-4">
-          <AccountsTable tenant={tenant} provider={p} />
-        </TabsContent>
+        {!external ? (
+          <TabsContent value="accounts" className="pt-4">
+            <AccountsTable tenant={tenant} provider={p} />
+          </TabsContent>
+        ) : null}
         <TabsContent value="models" className="pt-4">
           <CatalogTable tenant={tenant} provider={p} />
         </TabsContent>
         {external ? (
           <TabsContent value="externalAccounts" className="pt-4">
             <ExternalAccountsCard tenant={tenant} provider={p} />
+          </TabsContent>
+        ) : null}
+        {external ? (
+          <TabsContent value="externalUsage" className="pt-4">
+            <ExternalUsageCard tenant={tenant} provider={p} />
           </TabsContent>
         ) : null}
         {external ? (

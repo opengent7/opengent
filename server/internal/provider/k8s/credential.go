@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -32,12 +34,48 @@ var buildCRDManifest string
 const (
 	CredentialKubeconfig = "kubeconfig"
 	CredentialToken      = "token"
+
+	MaxKubeconfigChars = 65536
+	MaxAPIServerChars  = 512
+	MaxCAPEMChars      = 65536
+	MaxTokenChars      = 16384
 )
 
 var (
 	ErrInvalidCredential  = errors.New("invalid kubernetes credential")
 	ErrInsecureCredential = errors.New("skipping TLS verification is only allowed in development mode")
+	errRedirectNotAllowed = errors.New("redirects are not allowed")
 )
+
+type CredentialFieldError struct {
+	Field string
+	Err   error
+}
+
+func (e *CredentialFieldError) Error() string { return e.Err.Error() }
+func (e *CredentialFieldError) Unwrap() error { return e.Err }
+
+func fieldErr(field string, err error) error {
+	return &CredentialFieldError{Field: field, Err: err}
+}
+
+func noProxy(*http.Request) (*url.URL, error) { return nil, nil }
+
+type noRedirectRoundTripper struct {
+	base http.RoundTripper
+}
+
+func (t noRedirectRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		_ = resp.Body.Close()
+		return nil, errRedirectNotAllowed
+	}
+	return resp, nil
+}
 
 // 明文凭据，仅在内存中使用。
 type Credential struct {
@@ -56,72 +94,126 @@ type Parsed struct {
 	Insecure   bool
 }
 
+func validateAPIServerURL(raw, field string, checkMaxChars bool) error {
+	if checkMaxChars && utf8.RuneCountInString(raw) > MaxAPIServerChars {
+		return fieldErr(field, fmt.Errorf("%w: api_server exceeds maximum length", ErrInvalidCredential))
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return fieldErr(field, fmt.Errorf("%w: the API server must be an https:// address", ErrInvalidCredential))
+	}
+	// API Server 地址会作为非敏感元数据返回并写入审计；认证只能来自单独保存的 Token，严禁携带 userinfo/query/fragment。
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return fieldErr(field, fmt.Errorf("%w: the API server address must not contain user information, query parameters, or fragments", ErrInvalidCredential))
+	}
+	// 禁止云元数据与链路本地地址（连接时再按解析地址防 DNS 重绑定）；允许自建集群使用私有地址。
+	if err := egress.CheckURL(u); err != nil {
+		return fieldErr(field, fmt.Errorf("%w: the API server must not be a cloud metadata or link-local address: %w", ErrInvalidCredential, err))
+	}
+	return nil
+}
+
 // 仅接受 Token 认证，拒绝 exec 插件/auth provider/客户端证书（防控制面命令执行或读本机文件）。
 func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 	var cfg *rest.Config
+	serverField := "api_server"
 	switch c.Kind {
 	case CredentialKubeconfig:
+		serverField = "kubeconfig"
+		if strings.TrimSpace(c.Kubeconfig) == "" {
+			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: kubeconfig is required", ErrInvalidCredential))
+		}
+		if utf8.RuneCountInString(c.Kubeconfig) > MaxKubeconfigChars {
+			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: kubeconfig exceeds maximum size", ErrInvalidCredential))
+		}
 		raw, err := clientcmd.Load([]byte(c.Kubeconfig))
 		if err != nil {
 			// 解码错误可能包含整段用户配置（例如重复用户列表），不能带出其中的令牌。
-			return nil, fmt.Errorf("%w: cannot decode kubeconfig", ErrInvalidCredential)
+			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: cannot decode kubeconfig", ErrInvalidCredential))
 		}
 		ctxName := raw.CurrentContext
 		kctx, ok := raw.Contexts[ctxName]
 		if !ok {
-			return nil, fmt.Errorf("%w: the kubeconfig has no current context", ErrInvalidCredential)
+			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: the kubeconfig has no current context", ErrInvalidCredential))
 		}
 		auth, cluster := raw.AuthInfos[kctx.AuthInfo], raw.Clusters[kctx.Cluster]
 		if auth == nil || cluster == nil {
-			return nil, fmt.Errorf("%w: the current context has no user or cluster", ErrInvalidCredential)
+			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: the current context has no user or cluster", ErrInvalidCredential))
 		}
 		if auth.Exec != nil || auth.AuthProvider != nil || auth.TokenFile != "" || auth.ClientCertificate != "" ||
 			auth.ClientKey != "" || len(auth.ClientCertificateData) > 0 || len(auth.ClientKeyData) > 0 ||
 			cluster.CertificateAuthority != "" || cluster.ProxyURL != "" || auth.Username != "" || auth.Password != "" {
-			return nil, fmt.Errorf("%w: only inline ServiceAccount tokens and CA data are supported", ErrInvalidCredential)
+			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: only inline ServiceAccount tokens and CA data are supported", ErrInvalidCredential))
 		}
-		if auth.Token == "" {
-			return nil, fmt.Errorf("%w: the current user has no token", ErrInvalidCredential)
+		if strings.TrimSpace(auth.Token) == "" {
+			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: the current user has no token", ErrInvalidCredential))
+		}
+		if utf8.RuneCountInString(auth.Token) > MaxTokenChars {
+			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: token exceeds maximum size", ErrInvalidCredential))
+		}
+		// client-go 在路径非空时会改写并剥离 RawQuery、并对多字节路径做百分号编码；
+		// 先按未裁剪的原始字符数校验上限（与 token 表单一致，避免 512 字符 + 空格绕过或被编码成 %20），再裁剪后写回 cluster.Server 并校验 URL。
+		if utf8.RuneCountInString(cluster.Server) > MaxAPIServerChars {
+			return nil, fieldErr(serverField, fmt.Errorf("%w: api_server exceeds maximum length", ErrInvalidCredential))
+		}
+		cluster.Server = strings.TrimSpace(cluster.Server)
+		if err := validateAPIServerURL(cluster.Server, serverField, true); err != nil {
+			return nil, err
 		}
 		cfg, err = clientcmd.NewNonInteractiveClientConfig(*raw, ctxName, &clientcmd.ConfigOverrides{}, nil).ClientConfig()
 		if err != nil {
 			// client-go 校验错误可能回显带密码的代理 URL，只暴露稳定的错误类别。
-			return nil, fmt.Errorf("%w: cannot build client configuration from kubeconfig", ErrInvalidCredential)
+			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: cannot build client configuration from kubeconfig", ErrInvalidCredential))
 		}
 	case CredentialToken:
-		if c.APIServer == "" || c.Token == "" || (c.CAPEM == "" && !c.Insecure) {
-			return nil, fmt.Errorf("%w: api_server, token and ca_pem (or insecure_skip_tls_verify) are required", ErrInvalidCredential)
+		if strings.TrimSpace(c.APIServer) == "" {
+			return nil, fieldErr("api_server", fmt.Errorf("%w: api_server is required", ErrInvalidCredential))
+		}
+		if utf8.RuneCountInString(c.APIServer) > MaxAPIServerChars {
+			return nil, fieldErr("api_server", fmt.Errorf("%w: api_server exceeds maximum length", ErrInvalidCredential))
+		}
+		if strings.TrimSpace(c.Token) == "" {
+			return nil, fieldErr("token", fmt.Errorf("%w: token is required", ErrInvalidCredential))
+		}
+		if utf8.RuneCountInString(c.Token) > MaxTokenChars {
+			return nil, fieldErr("token", fmt.Errorf("%w: token exceeds maximum length", ErrInvalidCredential))
+		}
+		if utf8.RuneCountInString(c.CAPEM) > MaxCAPEMChars {
+			return nil, fieldErr("ca_pem", fmt.Errorf("%w: ca_pem exceeds maximum size", ErrInvalidCredential))
+		}
+		if strings.TrimSpace(c.CAPEM) == "" && !c.Insecure {
+			return nil, fieldErr("ca_pem", fmt.Errorf("%w: ca_pem (or insecure_skip_tls_verify) is required", ErrInvalidCredential))
 		}
 		cfg = &rest.Config{
-			Host: c.APIServer, BearerToken: c.Token,
+			Host: strings.TrimSpace(c.APIServer), BearerToken: strings.TrimSpace(c.Token),
 			TLSClientConfig: rest.TLSClientConfig{CAData: []byte(c.CAPEM), Insecure: c.Insecure},
 		}
 		if c.Insecure {
 			cfg.CAData = nil
 		}
 	default:
-		return nil, fmt.Errorf("%w: kind must be kubeconfig or token", ErrInvalidCredential)
+		return nil, fieldErr("kind", fmt.Errorf("%w: kind must be kubeconfig or token", ErrInvalidCredential))
 	}
-	u, err := url.Parse(cfg.Host)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, fmt.Errorf("%w: the API server must be an https:// address", ErrInvalidCredential)
-	}
-	// API Server 地址会作为非敏感元数据返回并写入审计；认证只能来自单独保存的 Token。
-	if u.User != nil {
-		return nil, fmt.Errorf("%w: the API server address must not contain user information", ErrInvalidCredential)
-	}
-	// 禁止云元数据与链路本地地址（连接时再按解析地址防 DNS 重绑定）；允许自建集群使用私有地址。
-	if err := egress.CheckURL(u); err != nil {
-		return nil, fmt.Errorf("%w: the API server must not be a cloud metadata or link-local address: %w", ErrInvalidCredential, err)
+	// 原始输入的字符长度已在各分支按 OpenAPI maxLength 核验完毕；这里再对规范化后的 cfg.Host 复核协议、禁止 query/fragment 与出站地址。
+	if err := validateAPIServerURL(cfg.Host, serverField, false); err != nil {
+		return nil, err
 	}
 	if cfg.Insecure && !allowInsecure {
-		return nil, ErrInsecureCredential
+		return nil, fieldErr("insecure_skip_tls_verify", ErrInsecureCredential)
 	}
-	cfg.Proxy = nil
+	// 显式禁环境代理（client-go 中 Proxy=nil 会回退 ProxyFromEnvironment），保证 GuardedDialer 始终核验最终目标地址。
+	cfg.Proxy = noProxy
 	cfg.Dial = (&egress.GuardedDialer{
 		Dialer:           net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second},
 		BlockDNSLoopback: true,
 	}).DialContext
+	// 禁止 3xx 自动重定向，防止 Bearer Token 被转发至第三方或降级地址。
+	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper {
+		return noRedirectRoundTripper{base: rt}
+	})
+	// 屏蔽上游 HTTP 299 Warning 响应头写入控制面日志（防上游在 Warning 中回显敏感凭据）。
+	cfg.WarningHandler = rest.NoWarnings{}
+	cfg.WarningHandlerWithContext = rest.NoWarnings{}
 	cfg.Timeout = 15 * time.Second
 	cfg.UserAgent = "opengent-platform"
 	return &Parsed{Config: cfg, APIServer: cfg.Host, TokenLast4: secret.Last4(cfg.BearerToken), Insecure: cfg.Insecure}, nil
@@ -267,39 +359,75 @@ func (r CheckResult) WarningCodes() []string {
 
 func (r CheckResult) OK() bool { return r.Reachable && len(r.Missing) == 0 && r.Error == "" }
 
-func sanitizeK8sReachError(err error) string {
+func sanitizeK8sErrorCategory(err error) string {
 	switch {
+	case errors.Is(err, errRedirectNotAllowed):
+		return "redirects are not allowed"
 	case errors.Is(err, egress.ErrForbiddenDestination):
-		return "cannot reach the API server: destination address is not allowed"
+		return "destination address is not allowed"
 	case apierrors.IsUnauthorized(err):
-		return "cannot reach the API server: authentication failed"
+		return "authentication failed"
 	case apierrors.IsForbidden(err):
-		return "cannot reach the API server: access forbidden"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "cannot reach the API server: connection timed out"
+		return "access forbidden"
+	case apierrors.IsTooManyRequests(err):
+		return "rate limited by cluster"
+	case apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), errors.Is(err, context.DeadlineExceeded):
+		return "connection timed out"
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return "cannot reach the API server: connection timed out"
+		return "connection timed out"
 	}
 	var ua x509.UnknownAuthorityError
 	var ci x509.CertificateInvalidError
 	var he x509.HostnameError
 	if errors.As(err, &ua) || errors.As(err, &ci) || errors.As(err, &he) {
-		return "cannot reach the API server: TLS certificate verification failed"
+		return "TLS certificate verification failed"
+	}
+	var statusErr apierrors.APIStatus
+	if errors.As(err, &statusErr) {
+		if code := statusErr.Status().Code; code >= 400 && code < 600 {
+			return fmt.Sprintf("API server returned HTTP %d", code)
+		}
+	}
+	return ""
+}
+
+func sanitizeK8sReachError(err error) string {
+	if cat := sanitizeK8sErrorCategory(err); cat != "" {
+		return "cannot reach the API server: " + cat
 	}
 	return "cannot reach the API server"
+}
+
+func sanitizeK8sPermissionError(p Permission, err error) string {
+	cat := sanitizeK8sErrorCategory(err)
+	if cat == "" {
+		cat = "request failed"
+	}
+	return fmt.Sprintf("permission check failed (%s): %s", p.String(), cat)
 }
 
 func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 	res := CheckResult{CheckedAt: now.UTC()}
 	cfg = rest.CopyConfig(cfg)
+	if cfg.Proxy == nil {
+		cfg.Proxy = noProxy
+	}
+	cfg.WarningHandler = rest.NoWarnings{}
+	cfg.WarningHandlerWithContext = rest.NoWarnings{}
 	cfg.ContentType, cfg.AcceptContentTypes = "application/json", "application/json"
 	// 逐项校验约百次请求：默认的客户端限速（5 QPS）会让向导等待 20 秒。
 	cfg.QPS, cfg.Burst = 100, 200
-	cs, err := kubernetes.NewForConfig(cfg)
+	hc, err := rest.HTTPClientFor(cfg)
 	if err != nil {
-		res.Error = err.Error()
+		res.Error = "invalid kubernetes client configuration"
+		return res
+	}
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirectNotAllowed }
+	cs, err := kubernetes.NewForConfigAndClient(cfg, hc)
+	if err != nil {
+		res.Error = "invalid kubernetes client configuration"
 		return res
 	}
 	v, err := cs.Discovery().ServerVersion()
@@ -313,7 +441,7 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 			Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: resourceAttributes(p)},
 		}, metav1.CreateOptions{})
 		if err != nil {
-			res.Error = "permission check failed: " + err.Error()
+			res.Error = sanitizeK8sPermissionError(p, err)
 			return res
 		}
 		if !review.Status.Allowed {
@@ -359,8 +487,12 @@ func checkTunnelRegistrySecret(ctx context.Context, cs kubernetes.Interface) *Ch
 			return &CheckWarning{Code: WarningCustomImagePullSecret, Message: "the platform cannot verify that the in-cluster tunnel " +
 				"component may write the " + RegistrySecretName + " image pull secret (the RBAC manifest predates it): " + fix}
 		case err != nil:
+			cat := sanitizeK8sErrorCategory(err)
+			if cat == "" {
+				cat = "request failed"
+			}
 			return &CheckWarning{Code: WarningCustomImagePullSecret, Message: "checking the " + RegistrySecretName +
-				" image pull secret permission of the tunnel component failed: " + err.Error()}
+				" image pull secret permission of the tunnel component failed (" + cat + "): " + fix}
 		case !review.Status.Allowed:
 			return &CheckWarning{Code: WarningCustomImagePullSecret, Message: "the in-cluster tunnel component (" + TunnelServiceAccountUser +
 				") may not " + verb + " the " + RegistrySecretName + " image pull secret in instance namespaces: " + fix}
