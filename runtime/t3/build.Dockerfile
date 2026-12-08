@@ -1,6 +1,6 @@
 # 从 t3code git archive 构建 Linux CLI 与用户 Web 归档（见 scripts/build-t3-runtime.sh）。
 # node-pty 在 Linux 无预编译包，须按目标架构构建；Node 版本与上游 engines.node / SEA 严格一致。
-FROM node:26.13.1-bookworm AS build
+FROM node:26.14.0-bookworm AS build
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
 # pnpm 11+ 不读 NPM_CONFIG_REGISTRY（只认 pnpm_config_* 与 .npmrc），三处同时设置。
 ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} pnpm_config_registry=${NPM_CONFIG_REGISTRY} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY}
@@ -19,7 +19,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --filter "t3..." --filter "@t3tools/web..." --filter "@t3tools/scripts..."
 ARG T3_VERSION
 RUN node scripts/update-release-package-versions.ts "${T3_VERSION}"
-ENV VP_NODE_VERSION=26.13.1
+ENV VP_NODE_VERSION=26.14.0
 # T3_BUILD_PROXY 仅用于许可证数据（Node fetch 需 NODE_USE_ENV_PROXY=1）与 cargo 下载 crates.io，不作用于 apt/npm。
 ARG T3_BUILD_PROXY=
 RUN if [ -n "${T3_BUILD_PROXY}" ]; then export HTTPS_PROXY="${T3_BUILD_PROXY}" HTTP_PROXY="${T3_BUILD_PROXY}" NODE_USE_ENV_PROXY=1; fi; \
