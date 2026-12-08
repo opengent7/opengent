@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { api } from "~/api/client";
+import type { GatewayAccount, GatewayProvider } from "~/features/model-gateway/api";
 import { useProviderAccounts } from "~/features/model-gateway/useProviderAccounts";
 import { useProviderAdvancedSettings } from "~/features/model-gateway/useProviderAdvancedSettings";
 import { useProviderDraftGuard } from "~/features/model-gateway/useProviderDraftGuard";
@@ -100,6 +102,80 @@ describe("useProviderAccounts", () => {
       result.current.clearDraftKeysUi();
     });
     expect(result.current.hasDraftKey).toBe(false);
+  });
+
+  it("bulk-creates existing provider accounts and records delete success and failure states", async () => {
+    const provider = {
+      id: "mgw_1",
+      name: "OpenAI",
+      status: "active",
+      provider_kind: "native",
+    } as GatewayProvider;
+    const account = {
+      id: "acc_1",
+      account_label: "Key 1",
+      credential_last4: "1111",
+      status: "active",
+      limits: {},
+    } as GatewayAccount;
+
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [account] } as never);
+    const createAccount = vi
+      .spyOn(api.modelGateway, "createAccount")
+      .mockResolvedValue({} as never);
+    const deleteAccount = vi
+      .spyOn(api.modelGateway, "deleteAccount")
+      .mockRejectedValueOnce(new Error("delete-failed"))
+      .mockResolvedValueOnce(undefined as never);
+
+    const { result } = renderHook(
+      () =>
+        useProviderAccounts({
+          tenant: "acme",
+          initial: provider,
+          editing: true,
+          onBindDraftKeyDestinations: () => {},
+          onAllDraftKeysCleared: () => {},
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.existingAccounts).toHaveLength(1));
+
+    act(() => {
+      result.current.onStartAddAccount();
+      result.current.onNewAccKeyChange("sk-bulk-aaaa1111,sk-bulk-bbbb2222");
+    });
+    act(() => {
+      result.current.onSubmitAddAccount(false);
+    });
+
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.addingAccount).toBe(false));
+
+    // Delete failure preserves dialog target and captures error.
+    act(() => {
+      result.current.onRequestDeleteAccount(account);
+    });
+    let deleteErr: unknown;
+    await act(async () => {
+      try {
+        await result.current.onConfirmDeleteAccount();
+      } catch (err) {
+        deleteErr = err;
+      }
+    });
+    expect(deleteErr).toBeInstanceOf(Error);
+    expect((deleteErr as Error).message).toBe("delete-failed");
+    expect(result.current.deletingAccount?.id).toBe("acc_1");
+    expect(result.current.deleteAccountError).toBeInstanceOf(Error);
+
+    // Retry succeeds and clears deletingAccount.
+    await act(async () => {
+      await result.current.onConfirmDeleteAccount();
+    });
+    expect(deleteAccount).toHaveBeenCalledTimes(2);
+    expect(result.current.deletingAccount).toBeNull();
   });
 });
 

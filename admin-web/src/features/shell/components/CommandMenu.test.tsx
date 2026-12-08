@@ -107,12 +107,12 @@ describe("CommandMenu merged sub-view aliases", () => {
     });
   });
 
-  it("navigates to PII masking and plugins drawer aliases with exact search params", async () => {
+  it("navigates to PII masking and plugins drawer aliases via keyword-only terms with exact search params", async () => {
     const user = userEvent.setup();
     renderMenu();
 
     const input = await screen.findByRole("combobox");
-    await user.type(input, "脱敏");
+    await user.type(input, "敏感词");
     await user.click(await screen.findByRole("option", { name: "PII 脱敏" }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({
       to: "/t/$tenantSlug/config/model-gateway-policies",
@@ -123,7 +123,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     useShellStore.setState({ commandOpen: true });
     const input2 = await screen.findByRole("combobox");
     await user.clear(input2);
-    await user.type(input2, "插件");
+    await user.type(input2, "外部连接器");
     await user.click(await screen.findByRole("option", { name: "模型网关插件" }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({
       to: "/t/$tenantSlug/config/model-gateway",
@@ -132,24 +132,25 @@ describe("CommandMenu merged sub-view aliases", () => {
     });
   });
 
-  it("hides admin-only gateway aliases from read-only auditors", async () => {
+  it("hides admin-only gateway aliases from read-only auditors while keeping permitted pages", async () => {
     mocks.access = AUDITOR;
     renderMenu();
 
     await screen.findByRole("combobox");
+    expect(await screen.findByRole("option", { name: "策略与防护" })).toBeVisible();
     expect(screen.queryByRole("option", { name: "实时诊断" })).toBeNull();
     expect(screen.queryByRole("option", { name: "PII 脱敏" })).toBeNull();
     expect(screen.queryByRole("option", { name: "模型网关插件" })).toBeNull();
   });
 
-  it("exposes platform gateway plugins alias targeting /platform/settings?tab=gateway", async () => {
+  it("exposes platform gateway plugins alias via keyword-only search targeting /platform/settings?tab=gateway", async () => {
     const user = userEvent.setup();
     mocks.access = null;
     mocks.platform = true;
     renderMenu();
 
     const input = await screen.findByRole("combobox");
-    await user.type(input, "插件");
+    await user.type(input, "外部连接器");
     await user.click(await screen.findByRole("option", { name: "模型网关插件" }));
 
     expect(mocks.navigate).toHaveBeenCalledWith({

@@ -37,7 +37,6 @@ type PendingKeyAttempt = {
 
 async function runBulkAccountCreates(opts: {
   providerId: string;
-  tenant: string;
   keys: string[];
   batchAttempts: Map<string, PendingKeyAttempt>;
   pendingKeyAttempts: Map<string, PendingKeyAttempt>;
@@ -246,7 +245,6 @@ export function useProviderAccounts({
       const batchAttempts = new Map(pendingKeyAttemptsRef.current);
       await runBulkAccountCreates({
         providerId: initial.id,
-        tenant,
         keys,
         batchAttempts,
         pendingKeyAttempts: pendingKeyAttemptsRef.current,
