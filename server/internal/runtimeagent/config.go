@@ -188,7 +188,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			if p, ok := sources[proto]; ok {
 				p.Models = adapter.ReorderModels(p.Models, dp.DefaultModel)
 				builtin(p, claudecode.Configure(p), claudecode.EnvNames)
-				if domain.SafeManagedPolicyURL(p.BaseURL) {
+				if domain.SafeManagedPolicyLoopbackURL(p.BaseURL) {
 					managedDriverEnv[domain.ProviderDriverClaudeAgent] = []domain.ManagedProviderEnvVar{
 						{Name: "ANTHROPIC_BASE_URL", Value: p.BaseURL},
 					}

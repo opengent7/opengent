@@ -676,13 +676,8 @@ func (i *ACPInstaller) SyncAll(ctx context.Context, in []ACPInstall, sync bool) 
 		cached, err := i.Install(ctx, a)
 		r := ACPInstallResult{Key: a.Key, Version: a.Version, OK: err == nil, Cached: cached}
 		if err != nil {
+			// 升级下载瞬时失败时保留当前可用的覆盖版本（不删除已有 current），仅对已移出期望列表的条目执行清理（D-131 Y2）。
 			r.Error = shortError(err)
-			if sync {
-				dir := filepath.Join(i.Root, a.Key)
-				if cur, rerr := os.Readlink(filepath.Join(dir, "current")); rerr == nil && cur != a.Version {
-					_ = os.RemoveAll(dir)
-				}
-			}
 		}
 		out = append(out, r)
 	}

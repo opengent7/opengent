@@ -88,12 +88,21 @@ func TestManagedPolicyStatusAndAtomicWrite(t *testing.T) {
 		t.Fatalf("expected invalid managed policy rejected, got %+v (starts=%d)", resp, rt.starts)
 	}
 
-	// Starting without ManagedPolicy removes stale file cleanly.
+	// Starting without ManagedPolicy while managedPolicyAvailable() is true MUST fail closed (R2).
 	resp = srv.Handle(context.Background(), Request{Op: OpStartRuntime})
-	if !resp.OK || rt.starts != 2 {
-		t.Fatalf("expected restart without managed policy to succeed, got %+v", resp)
+	if resp.OK || rt.starts != 1 {
+		t.Fatalf("expected start without managed policy to fail closed, got %+v (starts=%d)", resp, rt.starts)
 	}
-	if _, err := os.Stat(target); !os.IsNotExist(err) {
-		t.Fatalf("expected stale policy file to be removed, stat err = %v", err)
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("existing policy file must not be removed on fail-closed reject: %v", err)
+	}
+
+	// Group/world-writable parent dir must be treated as unavailable (hardening #1).
+	if err := os.Chmod(runDir, 0o777); err != nil { //nolint:gosec // 测试校验宽松目录权限被拒绝
+		t.Fatal(err)
+	}
+	st = srv.Handle(context.Background(), Request{Op: OpStatus})
+	if !st.OK || st.Status == nil || st.Status.ManagedPolicy {
+		t.Fatalf("expected ManagedPolicy=false for world-writable parent dir, got %+v", st)
 	}
 }

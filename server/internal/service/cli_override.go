@@ -206,9 +206,9 @@ func NewCLIOverrideDelivery(s Store, registry string, logger *slog.Logger) *CLIO
 }
 
 func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, inst sqlc.AgentInstance, cfg runtimeagent.ConfigRequest) ([]adapter.CLIOverride, error) {
-	rows, err := d.store.Queries().ListPublishedRuntimeCLIOverrides(ctx)
+	rows, err := d.store.Queries().ListRuntimeCLIOverrides(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list published cli overrides for %s: %w", inst.ID, err)
+		return nil, fmt.Errorf("list cli overrides for %s: %w", inst.ID, err)
 	}
 	if len(rows) == 0 {
 		return nil, nil
@@ -223,11 +223,15 @@ func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, in
 	seenDriver := map[string]bool{}
 	var out []adapter.CLIOverride
 	for _, r := range rows {
-		// ListPublishedRuntimeCLIOverrides 按 driver ASC, created_at DESC, id DESC 排序：每个 driver 取最新发布的一条。
+		// ListRuntimeCLIOverrides 按 driver ASC, created_at DESC, id DESC 排序：每个 driver 以最新一条为准；
+		// 若最新记录已被拉黑，则不再静默回退到更早的旧覆盖版本，而是回退至 Runtime 镜像预装 CLI（D-131 Y4）。
 		if seenDriver[r.Driver] {
 			continue
 		}
 		seenDriver[r.Driver] = true
+		if r.Status != domain.CLIOverrideStatusPublished {
+			continue
+		}
 		if allowedDrivers != nil && !allowedDrivers[r.Driver] {
 			continue
 		}

@@ -286,12 +286,13 @@ type ConfigRequest struct {
 	ManagedPolicy bool     `json:"managed_policy,omitempty"`
 	Secrets       []Secret `json:"secrets,omitempty"`
 	// nil 表示移除全部托管条目。
-	Capabilities      *Capabilities         `json:"capabilities,omitempty"`
-	ACPAgents         []adapter.ACPAgent    `json:"acp_agents,omitempty"`
-	CLIOverrides      []adapter.CLIOverride `json:"cli_overrides,omitempty"`
-	SyncCLIOverrides  bool                  `json:"sync_cli_overrides,omitempty"`
-	AgentPackages     []AgentPackage        `json:"agent_packages,omitempty"`
-	AgentPackageSkips []AgentPackageSkip    `json:"-"`
+	Capabilities *Capabilities         `json:"capabilities,omitempty"`
+	ACPAgents    []adapter.ACPAgent    `json:"acp_agents,omitempty"`
+	CLIOverrides []adapter.CLIOverride `json:"cli_overrides,omitempty"`
+	// 控制面查库异常时置 true 以保留实例内既有 CLI 覆盖；正常下发及 N-1 控制面回滚时均为 false，始终同步并清理已撤回覆盖。
+	PreserveCLIOverrides bool               `json:"preserve_cli_overrides,omitempty"`
+	AgentPackages        []AgentPackage     `json:"agent_packages,omitempty"`
+	AgentPackageSkips    []AgentPackageSkip `json:"-"`
 }
 
 const MaxConfigBytes = 160 << 20
@@ -348,9 +349,16 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
 		return
 	}
+	// 在展开与启动前由本机权威判定 ManagedPolicy 能力（不信任控制面缓存的 /v1/status，避免瞬时读取失败导致静默无策略运行；D-131 R2）。
+	managedPolicy, err := a.resolveManagedPolicy(r.Context())
+	if err != nil {
+		a.cfg.Logger.Warn("check managed policy capability", "error", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	req.ManagedPolicy = managedPolicy
 	var acpStatuses []ACPAgentStatus
 	req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), req.ACPAgents, req.Env)
-	cliStatuses := a.syncCLIOverrides(r.Context(), req.CLIOverrides, req.SyncCLIOverrides, req.Env)
 	ex, err := Expand(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -391,6 +399,8 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		defer unlockDrain()
 	}
+	// 在 Expand 与 drain 锁通过后再同步通道 C CLI 覆盖，避免非法配置或超时取消提前改写磁盘（D-131 Y6）。
+	cliStatuses := a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
 	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{
 		Op:                 oginit.OpStartRuntime,
 		RunOpID:            req.RunOpID,
@@ -516,6 +526,24 @@ func (a *Agent) logWarnings(ws []string) {
 	for _, w := range ws {
 		a.cfg.Logger.Warn("capability sync", "warning", w)
 	}
+}
+
+// 由 runtime-agent 直接向 og-init 核对 ManagedPolicy 能力，确保瞬时状态故障或镜像声明冲突时 fail closed（D-131 R2）。
+func (a *Agent) resolveManagedPolicy(ctx context.Context) (bool, error) {
+	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpStatus})
+	if err != nil || resp == nil || !resp.OK || resp.Status == nil {
+		if err != nil {
+			return false, fmt.Errorf("check managed policy status: %w", err)
+		}
+		return false, errors.New("check managed policy status: unavailable")
+	}
+	if resp.Status.ManagedPolicy {
+		return true, nil
+	}
+	if a.manifest != nil && domain.RuntimeSupportsManagedPolicy(a.manifest.Features) {
+		return false, errors.New("runtime manifest declares managed_policy but og-init reports it unavailable")
+	}
+	return false, nil
 }
 
 type pairingRequest struct {

@@ -196,6 +196,8 @@ func TestCheckImageLayerEntry(t *testing.T) {
 		"/opt": dir(0o755), "/opt/opengent": dir(0o755), "/opt/opengent/runtime": dir(0o755), "/opt/opengent/runtime/og-init": file,
 		"/usr": dir(0o755), "/usr/local": dir(0o755), "/usr/local/bin": dir(0o755),
 		"/usr/local/bin/t3": {Type: ImageFileSymlink, Mode: 0o777, Linkname: "/opt/t3/t3"}, "/etc": dir(0o755),
+		"/etc/t3code":             dir(0o755),
+		"/etc/t3code/policy.json": {Type: ImageFileSymlink, Mode: 0o777, Linkname: "/run/opengent/t3code-policy.json"},
 	}}
 	cases := []struct {
 		name string
@@ -210,6 +212,10 @@ func TestCheckImageLayerEntry(t *testing.T) {
 		{"chmod platform dir", ImageLayerEntry{Path: "/usr/local/bin", Info: dir(0o777)}, true},
 		{"chown ancestor", ImageLayerEntry{Path: "/opt", Info: ImageFileInfo{Type: ImageFileDir, Mode: 0o755, UID: 1000}}, true},
 		{"ld.so.preload", ImageLayerEntry{Path: "/etc/ld.so.preload", Info: file}, true},
+		{"chmod /etc/t3code", ImageLayerEntry{Path: "/etc/t3code", Info: dir(0o777)}, true},
+		{"chown /etc/t3code", ImageLayerEntry{Path: "/etc/t3code", Info: ImageFileInfo{Type: ImageFileDir, Mode: 0o755, UID: 10001}}, true},
+		{"replace /etc/t3code/policy.json symlink with regular file", ImageLayerEntry{Path: "/etc/t3code/policy.json", Info: ImageFileInfo{Type: ImageFileRegular, Mode: 0o644}}, true},
+		{"delete /etc/t3code/policy.json", ImageLayerEntry{Path: "/etc/t3code/policy.json", Whiteout: true}, true},
 		{"new npm binary", ImageLayerEntry{Path: "/usr/local/bin/pnpm", Info: ImageFileInfo{Type: ImageFileSymlink}}, false},
 		{"unchanged dir entry", ImageLayerEntry{Path: "/usr/local/bin", Info: dir(0o755)}, false},
 		{"unchanged ancestor", ImageLayerEntry{Path: "/etc", Info: dir(0o755)}, false},

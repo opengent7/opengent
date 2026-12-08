@@ -52,7 +52,7 @@ func TestCLIInstallerSyncPrunesRemovedAndFailedUpgrades(t *testing.T) {
 		t.Fatalf("cached sync = %+v, want OK cached=true", res)
 	}
 
-	// 3. Upgrade to v2 fails download -> stale v1 must be pruned so blocked v1 does not linger!
+	// 3. Upgrade to v2 fails transiently -> keep working v1 intact while reporting failure (Y2).
 	v2Bad := ACPInstall{
 		Key:     "claude-code",
 		Version: "2.1.306",
@@ -63,15 +63,11 @@ func TestCLIInstallerSyncPrunesRemovedAndFailedUpgrades(t *testing.T) {
 	if len(res) != 1 || res[0].OK {
 		t.Fatalf("expected failed upgrade, got %+v", res)
 	}
-	if _, err := os.Stat(filepath.Join(root, "claude-code")); !os.IsNotExist(err) {
-		t.Fatalf("stale v1 directory must be pruned after failed upgrade, stat err = %v", err)
+	if cur, err := os.Readlink(filepath.Join(root, "claude-code", "current")); err != nil || cur != "2.1.305" {
+		t.Fatalf("working v1 must be preserved after transient upgrade failure, got current=%q err=%v", cur, err)
 	}
 
-	// 4. Re-install v1, then sync empty desired list (override deleted/blocked) -> prunes directory.
-	res = inst.SyncAll(context.Background(), []ACPInstall{v1}, true)
-	if len(res) != 1 || !res[0].OK {
-		t.Fatalf("re-install = %+v", res)
-	}
+	// 4. Sync empty desired list (override deleted/blocked) -> prunes directory cleanly.
 	res = inst.SyncAll(context.Background(), nil, true)
 	if len(res) != 0 {
 		t.Fatalf("empty sync results = %+v", res)

@@ -18,13 +18,17 @@ import (
 )
 
 type recordingInit struct {
-	status   oginit.Status
-	requests []oginit.Request
+	status    oginit.Status
+	statusErr error
+	requests  []oginit.Request
 }
 
 func (r *recordingInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
 	r.requests = append(r.requests, req)
 	if req.Op == oginit.OpStatus {
+		if r.statusErr != nil {
+			return nil, r.statusErr
+		}
 		st := r.status
 		return &oginit.Response{OK: true, Status: &st}, nil
 	}
@@ -123,9 +127,8 @@ func TestPutConfigAndPutModelsManagedPolicyRestartDetection(t *testing.T) {
 		t.Fatalf("expected StatusResponse.ManagedPolicy=true, got %+v", st)
 	}
 
-	// PUT /v1/config with ManagedPolicy=true sends ManagedPolicy to og-init (with zero placeholder secret leakage).
+	// PUT /v1/config derives ManagedPolicy locally from og-init OpStatus even when the request omits it (R2).
 	cfgReq := ConfigRequest{
-		ManagedPolicy:        true,
 		ModelGatewayOnly:     true,
 		DriverPolicyEnforced: true,
 		DriverPolicies: []adapter.DriverPolicy{
@@ -197,5 +200,38 @@ func TestPutConfigAndPutModelsManagedPolicyRestartDetection(t *testing.T) {
 	}
 	if !res.RestartRequired || !res.ModelsTrimmed {
 		t.Fatalf("disabling driver must trigger restart_required and models_trimmed, got %+v", res)
+	}
+}
+
+func TestPutConfigManagedPolicyFailClosedOnStatusErrorOrManifestMismatch(t *testing.T) {
+	// 1. Transient OpStatus error -> 503 fail-closed (never starts T3 unmanaged, R2).
+	errInit := &recordingInit{statusErr: context.DeadlineExceeded}
+	a := &Agent{cfg: Config{Init: errInit, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
+	rec := httptest.NewRecorder()
+	a.putConfig(rec, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader([]byte(`{}`))))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("transient OpStatus failure status = %d, want 503 (%s)", rec.Code, rec.Body.String())
+	}
+	for _, r := range errInit.requests {
+		if r.Op == oginit.OpStartRuntime {
+			t.Fatal("OpStartRuntime must not be called when OpStatus fails")
+		}
+	}
+
+	// 2. Runtime manifest declares managed_policy while og-init reports unavailable -> 503 fail-closed (R2).
+	mismatchInit := &recordingInit{status: oginit.Status{ManagedPolicy: false}}
+	a2 := &Agent{
+		cfg:      Config{Init: mismatchInit, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))},
+		manifest: &domain.RuntimeManifest{Schema: 1, Version: "v1", T3Version: "0.1.15", Features: []string{domain.RuntimeFeatureManagedPolicy}},
+	}
+	rec = httptest.NewRecorder()
+	a2.putConfig(rec, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader([]byte(`{}`))))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("manifest mismatch status = %d, want 503 (%s)", rec.Code, rec.Body.String())
+	}
+	for _, r := range mismatchInit.requests {
+		if r.Op == oginit.OpStartRuntime {
+			t.Fatal("OpStartRuntime must not be called when manifest declares managed_policy but og-init disagrees")
+		}
 	}
 }

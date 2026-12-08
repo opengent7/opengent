@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 )
@@ -26,6 +27,14 @@ func managedPolicyReady(targetPath, linkPath string) bool {
 	}
 	info, err := os.Stat(filepath.Dir(targetPath))
 	if err != nil || !info.IsDir() {
+		return false
+	}
+	// 父目录（生产为 /run/opengent）必须归当前进程用户（生产为 root UID 0）所有且无组/其他写权限，
+	// 防止 agent（10001）或 og-runtime（10002）删除、替换或抢占策略文件。
+	if info.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
 		return false
 	}
 	if linkPath == "" || filepath.Clean(linkPath) == filepath.Clean(targetPath) {
@@ -87,16 +96,6 @@ func writeManagedPolicyFile(targetPath string, raw []byte) error {
 	if err := os.Rename(tmpPath, targetPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("install managed policy: %w", err)
-	}
-	return nil
-}
-
-func removeManagedPolicyFile(targetPath string) error {
-	if targetPath == "" {
-		return nil
-	}
-	if err := os.Remove(targetPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove stale managed policy: %w", err)
 	}
 	return nil
 }

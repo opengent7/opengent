@@ -110,12 +110,21 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	assert.Equal(t, "2.4.8", ovs[0].Version)
 	assert.Equal(t, "https://registry.npmjs.org/", ovs[0].Package.Registry)
 
-	// Blocking oc2 falls back to oc1; deleting oc1 yields zero overrides for opencode.
+	// Blocking latest oc2 falls back cleanly to image CLI (does NOT resurrect older oc1, Y4).
 	blocked, err := cat.BlockRuntimeCLIOverride(adminCtx, oc2.ID, "regression in 2.4.8")
 	require.NoError(t, err)
 	assert.Equal(t, domain.CLIOverrideStatusBlocked, blocked.Status)
 	assert.Equal(t, "regression in 2.4.8", blocked.BlockedReason)
 
+	ovs, err = delivery.InstanceOverridesForConfig(ctx, inst, runtimeagent.ConfigRequest{
+		DriverPolicyEnforced: true,
+		DriverPolicies:       []adapter.DriverPolicy{{Driver: domain.ProviderDriverOpenCode}},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, ovs)
+
+	// Deleting blocked oc2 exposes still-published oc1; deleting oc1 leaves zero overrides for opencode.
+	require.NoError(t, cat.DeleteRuntimeCLIOverride(adminCtx, oc2.ID))
 	ovs, err = delivery.InstanceOverridesForConfig(ctx, inst, runtimeagent.ConfigRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies:       []adapter.DriverPolicy{{Driver: domain.ProviderDriverOpenCode}},
@@ -138,7 +147,15 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	require.Len(t, ovs, 1)
 	assert.Equal(t, "antigravity", ovs[0].Key)
 
+	// Egress preset agent_packages automatically includes active CLI override download hosts (Y1).
+	egressSvc := &EgressService{store: db, npmRegistry: "https://registry.npmjs.org/"}
+	var presetView EgressPresetView
+	require.NoError(t, db.WithTx(ctx, func(q *sqlc.Queries) error {
+		return egressSvc.agentPackageDomains(ctx, q, "tnt_unused", &presetView)
+	}))
+	assert.Contains(t, presetView.Domains, "storage.googleapis.com")
+
 	list, err := cat.ListRuntimeCLIOverrides(adminCtx)
 	require.NoError(t, err)
-	assert.Len(t, list, 2) // oc2 (blocked) + agy (published)
+	assert.Len(t, list, 1) // agy (published)
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -113,6 +114,20 @@ func SafeManagedPolicyURL(raw string) bool {
 	return u.User == nil && u.RawQuery == "" && u.Fragment == ""
 }
 
+// SafeManagedPolicyLoopbackURL 仅允许无凭据/查询串的回环 HTTP 网关 URL（如 http://127.0.0.1:7447/m/anthropic），
+// 防止非网关直连上游 URL 路径中携带的令牌泄露到 0644 只读 policy.json。
+func SafeManagedPolicyLoopbackURL(raw string) bool {
+	if !SafeManagedPolicyURL(raw) {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return ip != nil && ip.IsLoopback()
+}
+
 // BuildManagedPolicyDocument 构造可被 T3Code 严格校验通过的只读 ManagedPolicyDocument。
 // 注意：
 //   - 全禁用所有驱动时不写空 allowedDrivers（避免违反 NonEmptyArray 导致 T3 崩溃）；
@@ -203,8 +218,35 @@ func ValidateManagedPolicyDocument(doc ManagedPolicyDocument) error {
 	if doc.Limits == nil {
 		return nil
 	}
-	if doc.Limits.Updates != nil && doc.Limits.Updates.Mode != "auto" && doc.Limits.Updates.Mode != "off" {
-		return fmt.Errorf("%w: unsupported updates.mode %q", ErrInvalidManagedPolicy, doc.Limits.Updates.Mode)
+	if doc.Limits.MaxRuntimeMode != "" {
+		switch doc.Limits.MaxRuntimeMode {
+		case "approval-required", "auto-accept-edits", "auto", "full-access":
+		default:
+			return fmt.Errorf("%w: unsupported maxRuntimeMode %q", ErrInvalidManagedPolicy, doc.Limits.MaxRuntimeMode)
+		}
+	}
+	if doc.Limits.Clients != nil {
+		if len(doc.Limits.Clients) == 0 {
+			return fmt.Errorf("%w: clients must be omitted or non-empty", ErrInvalidManagedPolicy)
+		}
+		for _, c := range doc.Limits.Clients {
+			switch c {
+			case "desktop", "local-browser", "remote":
+			default:
+				return fmt.Errorf("%w: unsupported client %q", ErrInvalidManagedPolicy, c)
+			}
+		}
+	}
+	if doc.Limits.Updates != nil {
+		if doc.Limits.Updates.Mode != "auto" && doc.Limits.Updates.Mode != "off" {
+			return fmt.Errorf("%w: unsupported updates.mode %q", ErrInvalidManagedPolicy, doc.Limits.Updates.Mode)
+		}
+		if doc.Limits.Updates.FeedURL != "" {
+			u, err := url.Parse(strings.TrimSpace(doc.Limits.Updates.FeedURL))
+			if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+				return fmt.Errorf("%w: updates.feedUrl must be an https URL", ErrInvalidManagedPolicy)
+			}
+		}
 	}
 	if doc.Limits.Providers == nil {
 		return nil

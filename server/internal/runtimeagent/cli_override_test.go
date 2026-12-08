@@ -47,7 +47,6 @@ func TestPutConfigSyncsCLIOverridesWithoutBlockingStartOnFailure(t *testing.T) {
 	a := &Agent{cfg: Config{Init: stub, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
 
 	cfgReq := ConfigRequest{
-		SyncCLIOverrides: true,
 		CLIOverrides: []adapter.CLIOverride{{
 			Driver:  domain.ProviderDriverOpenCode,
 			Key:     "opencode",
@@ -73,8 +72,39 @@ func TestPutConfigSyncsCLIOverridesWithoutBlockingStartOnFailure(t *testing.T) {
 	if len(res.CLIOverrides) != 1 || res.CLIOverrides[0].State != ACPReady {
 		t.Fatalf("CLIOverrides = %+v, want ready", res.CLIOverrides)
 	}
-	if len(stub.reqs) < 2 || stub.reqs[0].Op != oginit.OpInstallCLI || !stub.reqs[0].SyncCLI || stub.reqs[1].Op != oginit.OpStartRuntime {
+	if len(stub.reqs) < 3 || stub.reqs[0].Op != oginit.OpStatus || stub.reqs[1].Op != oginit.OpInstallCLI || !stub.reqs[1].SyncCLI || stub.reqs[2].Op != oginit.OpStartRuntime {
 		t.Fatalf("unexpected init call order: %+v", stub.reqs)
+	}
+
+	// Invalid ConfigRequest (Expand error) must NOT touch CLI overrides (Y6).
+	stub.reqs = nil
+	badCfg, _ := json.Marshal(ConfigRequest{
+		ModelProviders: []adapter.ModelProvider{{Type: "unsupported-provider"}},
+		CLIOverrides:   cfgReq.CLIOverrides,
+	})
+	rec = httptest.NewRecorder()
+	a.putConfig(rec, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(badCfg)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad config = %d, want 400", rec.Code)
+	}
+	for _, r := range stub.reqs {
+		if r.Op == oginit.OpInstallCLI {
+			t.Fatal("OpInstallCLI must not run before Expand succeeds")
+		}
+	}
+
+	// PreserveCLIOverrides=true with empty list skips OpInstallCLI so DB failure never wipes overrides (Y7).
+	stub.reqs = nil
+	preserveBody, _ := json.Marshal(ConfigRequest{PreserveCLIOverrides: true})
+	rec = httptest.NewRecorder()
+	a.putConfig(rec, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(preserveBody)))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("preserve putConfig = %d: %s", rec.Code, rec.Body.String())
+	}
+	for _, r := range stub.reqs {
+		if r.Op == oginit.OpInstallCLI {
+			t.Fatal("PreserveCLIOverrides=true must not invoke OpInstallCLI")
+		}
 	}
 
 	// Failure in OpInstallCLI (e.g. old og-init or transient network error) must NOT block T3 start!

@@ -118,6 +118,10 @@ func TestValidateManagedPolicyJSONRejections(t *testing.T) {
 		{"duplicate env var", `{"schemaVersion":1,"organization":"OpenGent","limits":{"providers":{"instances":{"claudeAgent":{"locked":true,"environment":[{"name":"A","value":"1"},{"name":"A","value":"2"}]}}}}}`},
 		{"invalid env name", `{"schemaVersion":1,"organization":"OpenGent","limits":{"providers":{"instances":{"claudeAgent":{"locked":true,"environment":[{"name":"1BAD","value":"1"}]}}}}}`},
 		{"invalid updates mode", `{"schemaVersion":1,"organization":"OpenGent","limits":{"updates":{"mode":"never"}}}`},
+		{"invalid updates feedUrl", `{"schemaVersion":1,"organization":"OpenGent","limits":{"updates":{"mode":"auto","feedUrl":"http://example.com/feed"}}}`},
+		{"invalid maxRuntimeMode", `{"schemaVersion":1,"organization":"OpenGent","limits":{"maxRuntimeMode":"god-mode"}}`},
+		{"empty clients", `{"schemaVersion":1,"organization":"OpenGent","limits":{"clients":[]}}`},
+		{"invalid client", `{"schemaVersion":1,"organization":"OpenGent","limits":{"clients":["ssh"]}}`},
 		{"trailing garbage", `{"schemaVersion":1,"organization":"OpenGent"}{}`},
 	}
 	for _, tc := range cases {
@@ -145,6 +149,12 @@ func TestValidateManagedPolicyJSONRejections(t *testing.T) {
 func TestSafeManagedPolicyURL(t *testing.T) {
 	if !SafeManagedPolicyURL("http://127.0.0.1:7447/m/anthropic") {
 		t.Fatal("loopback gateway URL should be safe")
+	}
+	if !SafeManagedPolicyLoopbackURL("http://127.0.0.1:7447/m/anthropic") {
+		t.Fatal("loopback http URL should pass SafeManagedPolicyLoopbackURL")
+	}
+	if SafeManagedPolicyLoopbackURL("https://api.example.com/v1/secret-path-token") {
+		t.Fatal("remote URL must be rejected by SafeManagedPolicyLoopbackURL")
 	}
 	if !SafeManagedPolicyURL("https://api.example.com/v1") {
 		t.Fatal("clean https URL should be safe")

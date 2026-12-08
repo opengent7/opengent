@@ -405,11 +405,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if err != nil {
 			return cfg, err
 		}
-		cfg.CLIOverrides, err = cliOverrides.InstanceOverridesForConfig(ctx, inst, cfg)
-		if err != nil {
-			return cfg, err
+		if ovs, ovErr := cliOverrides.InstanceOverridesForConfig(ctx, inst, cfg); ovErr != nil {
+			// 查询 CLI 覆盖目录失败时不阻断实例启动，并置 PreserveCLIOverrides 防止误删已安装覆盖（D-131 Y7）。
+			logger.WarnContext(ctx, "load runtime cli overrides failed; preserving existing overrides", "instance_id", inst.ID, "error", ovErr)
+			cfg.PreserveCLIOverrides = true
+		} else {
+			cfg.CLIOverrides = ovs
 		}
-		cfg.SyncCLIOverrides = true
 		if agentPackages != nil {
 			cfg.AgentPackages, cfg.AgentPackageSkips = agentPackages.ConfigPackages(ctx, inst)
 		}

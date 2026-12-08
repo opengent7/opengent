@@ -221,6 +221,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			if !s.managedPolicyAvailable() {
 				return fail(errors.New("managed policy is not available on this runtime"))
 			}
+		} else if s.managedPolicyAvailable() {
+			// 本 Runtime 具备只读 ManagedPolicy 能力时拒绝无策略启动，防止瞬时故障或降级请求静默放开策略（D-131 R2）。
+			return fail(errors.New("managed policy is required on this runtime"))
 		}
 		// 在改动任何状态前先解析启动轮次 ID，熵源不可用时 fail closed 保留既有状态。
 		runOpID, err := ResolveRunOpID(req.RunOpID)
@@ -251,10 +254,6 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		if len(req.ManagedPolicy) > 0 {
 			if err := writeManagedPolicyFile(s.ManagedPolicyPath, req.ManagedPolicy); err != nil {
-				return fail(err)
-			}
-		} else if s.managedPolicyAvailable() {
-			if err := removeManagedPolicyFile(s.ManagedPolicyPath); err != nil {
 				return fail(err)
 			}
 		}
