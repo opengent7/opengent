@@ -10,9 +10,13 @@ type BreakGlassGrantView struct {
 	ID                string
 	Kind              string
 	InstanceID        string
+	InstanceName      string
 	ProjectID         string
+	ProjectName       string
 	OwnerID           string
 	RequesterID       string
+	RequesterName     string
+	RequesterEmail    string
 	Reason            string
 	DurationMinutes   int32
 	IncludeFilesystem bool

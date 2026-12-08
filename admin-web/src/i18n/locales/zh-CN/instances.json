@@ -324,5 +324,27 @@
     "admin_action": "管理员操作",
     "runtime_blocked": "Runtime 版本已拉黑",
     "capacity_unavailable": "目标机器容量不足"
+  },
+  "bulk": {
+    "confirm": "{action}（{count} 台）",
+    "skipped": "另有 {count} 台所选实例当前状态不支持此操作，将被跳过。",
+    "targets": "涉及实例：{names}",
+    "moreNames": "{names} 等 {count} 台",
+    "running": "正在对 {count} 台实例执行「{action}」…",
+    "done": "已完成 {count} 台实例的「{action}」",
+    "partial": "「{action}」完成：{succeeded} 台成功，{failed} 台失败",
+    "failed": "{count} 台实例「{action}」失败",
+    "hibernate": {
+      "title": "批量休眠 {count} 台实例？",
+      "description": "将休眠这 {count} 台实例以释放计算资源，成员下次访问时会自动唤醒。"
+    },
+    "stop": {
+      "title": "批量停止 {count} 台实例？",
+      "description": "这 {count} 台实例停止后不会自动唤醒，所有者需要手动启动。"
+    },
+    "delete": {
+      "title": "批量删除 {count} 台实例？",
+      "description": "这 {count} 台实例会立即释放计算资源，并在宽限期后清除数据；宽限期内可以撤销。"
+    }
   }
 }

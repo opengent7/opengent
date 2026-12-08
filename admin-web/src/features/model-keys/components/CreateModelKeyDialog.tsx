@@ -35,6 +35,23 @@ export type CreateModelKeyInput = {
   max_concurrency?: number;
 };
 
+export function buildCreateModelKeyBody(input: CreateModelKeyInput) {
+  return {
+    project_id: input.project_id,
+    name: input.name || undefined,
+    ttl_days: input.ttl_days,
+    model_patterns: input.model_patterns.length > 0 ? input.model_patterns : undefined,
+    ...(input.budget_usd_daily !== undefined ? { budget_usd_daily: input.budget_usd_daily } : {}),
+    ...(input.budget_usd_monthly !== undefined
+      ? { budget_usd_monthly: input.budget_usd_monthly }
+      : {}),
+    ...(input.budget_tokens_daily !== undefined
+      ? { budget_tokens_daily: input.budget_tokens_daily }
+      : {}),
+    ...(input.max_concurrency !== undefined ? { max_concurrency: input.max_concurrency } : {}),
+  };
+}
+
 type CreateModelKeyDialogProps = {
   tenant: string;
   maxTTLDays: number;

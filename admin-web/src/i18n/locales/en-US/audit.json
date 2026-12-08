@@ -15,10 +15,12 @@
     "all": "All"
   },
   "allActors": "All actors",
+  "allActions": "All actions",
   "allResults": "All results",
   "system": "System",
   "clear": "Clear filters",
-  "actionPlaceholder": "Search action…",
+  "actionPlaceholder": "Filter action…",
+  "actionEmpty": "No matching actions",
   "resourcePlaceholder": "Resource type",
   "empty": "No audit records in this period",
   "emptyFiltered": "No records match the filters",

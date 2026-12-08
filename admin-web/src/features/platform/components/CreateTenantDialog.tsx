@@ -16,7 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -41,20 +41,22 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
   const [plan, setPlan] = useState<string | undefined>();
   const settings = useQuery(systemSettingsQuery());
   const [locale, setLocale] = useState<"zh-CN" | "en-US" | undefined>();
-  const [zone, setZone] = useState(DEFAULT_TENANT_TIMEZONE);
+  const [zone, setZone] = useState<string | undefined>();
   const timeZoneOptions = useTimeZoneOptions(TIME_ZONES);
   const effectiveLocale = locale ?? settings.data?.default_locale ?? "zh-CN";
+  const effectiveZone = zone ?? settings.data?.default_timezone ?? DEFAULT_TENANT_TIMEZONE;
   const [email, setEmail] = useState("");
   const [adminName, setAdminName] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const emailValid = z.email().max(254).safeParse(email.trim()).success;
   const valid =
     name.trim() !== "" &&
     name.trim().length <= 100 &&
     adminName.trim().length <= 100 &&
     TENANT_SLUG.test(slug) &&
-    z.email().max(254).safeParse(email.trim()).success;
+    emailValid;
   const create = useApiMutation({
     mutationFn: () =>
       api.tenants.create({
@@ -63,7 +65,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
           slug,
           plan_id: plan,
           default_locale: effectiveLocale,
-          default_timezone: zone,
+          default_timezone: effectiveZone,
           admin: { email: email.trim(), name: adminName.trim() || undefined },
         },
       }),
@@ -171,14 +173,14 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
                   <FieldLabel>{t("platform:tenants.timezone")}</FieldLabel>
                   <OptionSelect
                     label={t("platform:tenants.timezone")}
-                    value={zone}
+                    value={effectiveZone}
                     options={timeZoneOptions}
                     onChange={setZone}
                   />
                 </Field>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field>
+                <Field data-invalid={email !== "" && !emailValid}>
                   <FieldLabel htmlFor="tenant-create-email">
                     {t("platform:tenants.adminEmail")}
                   </FieldLabel>
@@ -186,9 +188,13 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
                     id="tenant-create-email"
                     type="email"
                     maxLength={254}
+                    aria-invalid={email !== "" && !emailValid}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
+                  {email !== "" && !emailValid ? (
+                    <FieldError>{t("platform:tenants.adminEmailInvalid")}</FieldError>
+                  ) : null}
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="tenant-create-admin">

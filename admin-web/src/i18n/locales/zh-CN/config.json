@@ -17,6 +17,8 @@
     "description": "成员创建实例时可以选择的资源规格。已有实例保留创建时的资源。",
     "default": "默认",
     "makeDefault": "设为默认",
+    "makeDefaultTitle": "设为默认规格并开放给全部项目？",
+    "makeDefaultDescription": "「{name}」当前仅限 {count} 个项目使用。设为默认规格后将清除项目限制，并对租户内全部项目开放。",
     "defaultSet": "{name} 已设为默认规格",
     "created": "规格已创建",
     "updated": "规格已更新",

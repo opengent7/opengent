@@ -184,11 +184,28 @@ export const verificationProjectsQuery = (tenantId: string) =>
     enabled: Boolean(tenantId),
   });
 
-export const verificationUsersQuery = (q: string) =>
+export const verificationMembersQuery = (tenantId: string, q: string) =>
   queryOptions({
-    queryKey: platformKeys.users({ verification: true, q }),
+    queryKey: [...platformKeys.all, "verification", "members", tenantId, q],
     queryFn: ({ signal }) =>
-      api.platform.listUsers({ query: { page_size: 20, ...(q ? { q } : {}) }, signal }),
+      api.members.listTenant({
+        path: { tenant: tenantId },
+        query: { page_size: 20, ...(q ? { q } : {}) },
+        signal,
+      }),
+    enabled: Boolean(tenantId),
+  });
+
+export const verificationOwnerQuery = (tenantId: string, userId: string) =>
+  queryOptions({
+    queryKey: [...platformKeys.all, "verification", "owner", tenantId, userId],
+    queryFn: ({ signal }) =>
+      api.members.listTenant({
+        path: { tenant: tenantId },
+        query: { user_id: [userId], page_size: 1 },
+        signal,
+      }),
+    enabled: Boolean(tenantId && userId),
   });
 
 export const agentsQuery = () =>

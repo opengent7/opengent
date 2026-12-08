@@ -21,11 +21,15 @@ import { ProjectMemberPicker } from "~/features/projects/components/ProjectMembe
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-type ImageVerificationCardProps = { tenant: string; image: CustomImage };
+type ImageVerificationCardProps = { tenant: string; image: CustomImage; readOnly?: boolean };
 
 const DEFAULT_CLASS = "__default__";
 
-export function ImageVerificationCard({ tenant, image }: ImageVerificationCardProps) {
+export function ImageVerificationCard({
+  tenant,
+  image,
+  readOnly = false,
+}: ImageVerificationCardProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const initial: Required<ImageVerification> = {
     project_id: image.verification.project_id ?? "",
@@ -54,17 +58,21 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
       .map((c) => ({ value: c.key, label: `${c.name} (${c.key})` })),
   ];
   const next: ImageVerification =
-    value.owner_id === ""
-      ? {}
-      : {
+    value.owner_id !== ""
+      ? {
           project_id: projectId,
           owner_id: value.owner_id,
           ...(value.instance_class ? { instance_class: value.instance_class } : {}),
-        };
+        }
+      : fixedProject !== undefined && value.instance_class !== ""
+        ? { instance_class: value.instance_class }
+        : {};
   const dirty = JSON.stringify(value) !== JSON.stringify(initial);
   const valid =
-    (value.owner_id === "" && (fixedProject !== undefined || value.project_id === "")) ||
-    (projectId !== "" && value.owner_id !== "");
+    fixedProject !== undefined
+      ? true
+      : (value.project_id === "" && value.owner_id === "") ||
+        (value.project_id !== "" && value.owner_id !== "");
   const save = useApiMutation({
     mutationFn: () =>
       api.customImages.update({ path: { custom_image: image.id }, body: { verification: next } }),
@@ -91,7 +99,7 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
                 value={value.project_id || undefined}
                 placeholder={t("customImages:verification.notSet")}
                 options={projectOptions}
-                disabled={projects.isPending}
+                disabled={readOnly || projects.isPending}
                 onChange={(project_id) =>
                   setValue({ project_id, owner_id: "", instance_class: "" })
                 }
@@ -108,6 +116,7 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
               project={projectId}
               label={t("customImages:verification.owner")}
               value={value.owner_id}
+              disabled={readOnly}
               placeholder={
                 fixedProject !== undefined
                   ? t("customImages:verification.ownerDefault")
@@ -122,7 +131,11 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
               label={t("customImages:verification.instanceClass")}
               value={value.instance_class || DEFAULT_CLASS}
               options={classOptions}
-              disabled={value.owner_id === "" || classes.isPending}
+              disabled={
+                readOnly ||
+                (fixedProject === undefined && value.owner_id === "") ||
+                classes.isPending
+              }
               onChange={(c) => setValue({ ...value, instance_class: c === DEFAULT_CLASS ? "" : c })}
             />
           </Field>
@@ -131,13 +144,16 @@ export function ImageVerificationCard({ tenant, image }: ImageVerificationCardPr
       <CardFooter className="justify-between gap-2">
         <Button
           variant="ghost"
-          disabled={value.owner_id === "" && value.project_id === ""}
+          disabled={
+            readOnly ||
+            (value.owner_id === "" && value.project_id === "" && value.instance_class === "")
+          }
           onClick={() => setValue({ project_id: "", owner_id: "", instance_class: "" })}
         >
           {t("customImages:verification.clear")}
         </Button>
         <Button
-          disabled={!dirty || !valid || save.isPending}
+          disabled={readOnly || !dirty || !valid || save.isPending}
           onClick={() => {
             setError(null);
             save.mutate(undefined, { onError: setError });

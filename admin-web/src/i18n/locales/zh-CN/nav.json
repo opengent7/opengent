@@ -45,6 +45,7 @@
     "routeGroups": "路由与策略",
     "modelGatewayHealth": "实时诊断",
     "modelGatewayPolicies": "策略规则",
+    "modelGatewayPii": "PII 脱敏",
     "modelGatewayPlugins": "模型网关插件",
     "platformModelGatewayPlugins": "模型网关插件",
     "customImages": "自定义镜像",

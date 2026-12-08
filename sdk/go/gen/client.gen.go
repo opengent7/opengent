@@ -11129,17 +11129,29 @@ type BreakGlassGrant struct {
 	IncludeFilesystem bool       `json:"include_filesystem"`
 	InstanceId        string     `json:"instance_id"`
 
+	// InstanceName 实例名称（实例已清除时可能为空）
+	InstanceName *string `json:"instance_name,omitempty"`
+
 	// Kind `share` 时 `requester_id` 是被分享人，`reason` 是所有者的备注（可为空）
 	Kind BreakGlassGrantKind `json:"kind"`
 
 	// OwnerId 申请时的实例所有者
-	OwnerId     string                `json:"owner_id"`
-	ProjectId   string                `json:"project_id"`
-	Reason      string                `json:"reason"`
-	RequesterId string                `json:"requester_id"`
-	RevokedAt   *time.Time            `json:"revoked_at,omitempty"`
-	RevokedBy   *string               `json:"revoked_by,omitempty"`
-	Status      BreakGlassGrantStatus `json:"status"`
+	OwnerId   string `json:"owner_id"`
+	ProjectId string `json:"project_id"`
+
+	// ProjectName 项目名称
+	ProjectName *string `json:"project_name,omitempty"`
+	Reason      string  `json:"reason"`
+
+	// RequesterEmail 申请人（或被分享人）邮箱
+	RequesterEmail *string `json:"requester_email,omitempty"`
+	RequesterId    string  `json:"requester_id"`
+
+	// RequesterName 申请人（或被分享人）姓名
+	RequesterName *string               `json:"requester_name,omitempty"`
+	RevokedAt     *time.Time            `json:"revoked_at,omitempty"`
+	RevokedBy     *string               `json:"revoked_by,omitempty"`
+	Status        BreakGlassGrantStatus `json:"status"`
 }
 
 // BreakGlassGrantApprovalMode 申请时租户的审批方式

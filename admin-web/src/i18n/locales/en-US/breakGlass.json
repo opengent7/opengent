@@ -9,6 +9,7 @@
   },
   "fields": {
     "instance": "Instance",
+    "project": "Project",
     "requester": "Requester",
     "reason": "Reason",
     "duration": "Duration",

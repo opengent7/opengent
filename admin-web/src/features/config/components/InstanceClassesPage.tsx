@@ -32,6 +32,7 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
   const query = useQuery(instanceClassesQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [editing, setEditing] = useState<InstanceClass | "new" | null>(null);
+  const [confirmingDefault, setConfirmingDefault] = useState<InstanceClass | null>(null);
   const [deleting, setDeleting] = useState<InstanceClass | null>(null);
   const invalidate = [configKeys.classes(tenant)];
   const makeDefault = useApiMutation({
@@ -150,7 +151,15 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
                 {t("common:actions.edit")}
               </DropdownMenuItem>
               {row.original.default ? null : (
-                <DropdownMenuItem onClick={() => makeDefault.mutate(row.original)}>
+                <DropdownMenuItem
+                  onClick={() => {
+                    if (row.original.allowed_project_ids.length > 0) {
+                      setConfirmingDefault(row.original);
+                    } else {
+                      makeDefault.mutate(row.original);
+                    }
+                  }}
+                >
                   <StarIcon />
                   {t("config:classes.makeDefault")}
                 </DropdownMenuItem>
@@ -194,6 +203,19 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
           onClose={() => setEditing(null)}
         />
       ) : null}
+      <ConfirmDialog
+        open={confirmingDefault !== null}
+        onOpenChange={(o) => !o && setConfirmingDefault(null)}
+        title={t("config:classes.makeDefaultTitle")}
+        description={t("config:classes.makeDefaultDescription", {
+          name: confirmingDefault?.name ?? "",
+          count: confirmingDefault?.allowed_project_ids.length ?? 0,
+        })}
+        confirmLabel={t("config:classes.makeDefault")}
+        onConfirm={async () => {
+          if (confirmingDefault) await makeDefault.mutateAsync(confirmingDefault);
+        }}
+      />
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}

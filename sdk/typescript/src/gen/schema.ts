@@ -12423,10 +12423,18 @@ export interface components {
        */
       kind: "break_glass" | "share";
       instance_id: string;
+      /** @description 实例名称（实例已清除时可能为空） */
+      instance_name?: string;
       project_id: string;
+      /** @description 项目名称 */
+      project_name?: string;
       /** @description 申请时的实例所有者 */
       owner_id: string;
       requester_id: string;
+      /** @description 申请人（或被分享人）姓名 */
+      requester_name?: string;
+      /** @description 申请人（或被分享人）邮箱 */
+      requester_email?: string;
       reason: string;
       duration_minutes: number;
       include_filesystem: boolean;

@@ -38,7 +38,7 @@ import {
   specFormSchema,
   toSpec,
 } from "~/features/custom-images/schema";
-import { useImageScopes } from "~/features/custom-images/useImageAccess";
+import { useImageReadOnly, useImageScopes } from "~/features/custom-images/useImageAccess";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -48,7 +48,9 @@ type CreateCustomImagePageProps = { tenant: string; project?: string };
 export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePageProps) {
   const { t } = useTranslation(["customImages", "nav", "common"]);
   const navigate = useNavigate();
+  const readOnly = useImageReadOnly();
   const scopes = useImageScopes();
+  const [scopeValid, setScopeValid] = useState(true);
   const projects = useQuery(tenantProjectsQuery(tenant));
   const projectOptions = (projects.data ?? [])
     .filter((p) => p.status === "active")
@@ -141,6 +143,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
           noValidate
           className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,32rem)]"
           onSubmit={form.handleSubmit((v) => {
+            if (readOnly || (v.scope === "tenant" && !scopeValid)) return;
             setError(null);
             create.mutate(v, { onError: setError });
           })}
@@ -211,6 +214,8 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                             label={t("customImages:fields.allowedProjects")}
                             value={field.value}
                             onChange={field.onChange}
+                            onValidChange={setScopeValid}
+                            disabled={readOnly}
                           />
                         )}
                       />
@@ -290,7 +295,10 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
               >
                 {t("common:actions.cancel")}
               </Button>
-              <Button type="submit" disabled={create.isPending}>
+              <Button
+                type="submit"
+                disabled={readOnly || (scope === "tenant" && !scopeValid) || create.isPending}
+              >
                 {create.isPending ? <Spinner data-icon="inline-start" /> : null}
                 {t("common:actions.create")}
               </Button>

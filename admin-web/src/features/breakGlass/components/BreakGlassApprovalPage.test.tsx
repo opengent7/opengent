@@ -151,6 +151,30 @@ describe("BreakGlassApprovalPage", () => {
     expect(screen.getByText("允许只读查看文件")).toBeVisible();
   });
 
+  it("displays readable instance, project, requester name/email, and expiry when provided by the API", () => {
+    mocks.grantQuery.mockReturnValue({
+      data: {
+        ...pendingGrant,
+        instance_name: "dev-box",
+        project_name: "Payments",
+        requester_name: "Alice Admin",
+        requester_email: "alice@example.com",
+        expires_at: "2099-10-19T13:00:00Z",
+      },
+      isPending: false,
+      isError: false,
+      isSuccess: true,
+      refetch: mocks.refetch,
+    });
+    renderPage();
+
+    expect(screen.getByText("dev-box")).toBeVisible();
+    expect(screen.getByText("Payments")).toBeVisible();
+    expect(screen.getByText("Alice Admin")).toBeVisible();
+    expect(screen.getByText("alice@example.com")).toBeVisible();
+    expect(screen.getByText("到期时间")).toBeVisible();
+  });
+
   it("shows an invalid-link message when the tenant search parameter is missing", () => {
     mocks.grantQuery.mockReturnValue({ isPending: true, isError: false });
     renderPage("usr_owner", "");

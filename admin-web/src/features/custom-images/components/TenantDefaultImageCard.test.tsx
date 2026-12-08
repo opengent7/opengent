@@ -5,11 +5,15 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import type { TenantAccess } from "~/features/access/permissions";
 import type { CustomImage } from "~/features/custom-images/api";
 import {
   TenantDefaultImageCard,
   tenantDefaultCandidates,
 } from "~/features/custom-images/components/TenantDefaultImageCard";
+
+const mocks = vi.hoisted(() => ({ access: vi.fn<() => TenantAccess | null>() }));
+vi.mock("~/features/shell/context", () => ({ useCurrentAccess: mocks.access }));
 
 const NOW = "2026-10-23T08:00:00Z";
 
@@ -54,7 +58,8 @@ const TENANT = {
   created_at: NOW,
 } as components["schemas"]["Tenant"];
 
-function setup(tenant = TENANT) {
+function setup(tenant = TENANT, access: TenantAccess | null = null) {
+  mocks.access.mockReturnValue(access);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -107,4 +112,21 @@ it("warns when the configured default was deprecated and can clear it", async ()
       body: { default_custom_image_id: null },
     }),
   );
+});
+
+it("disables selection and saving when super-admin read-only policy is active", async () => {
+  vi.spyOn(api.customImages, "list").mockResolvedValue({ items: IMAGES });
+  vi.spyOn(api.platform, "getImageBuildSettings").mockResolvedValue({
+    super_admin_tenant_image_access: "read_only",
+  } as never);
+  setup(TENANT, {
+    tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+    isSuperAdmin: true,
+    tenantRole: null,
+    viaPlatform: true,
+    managedProjectIds: [],
+  });
+  const select = await screen.findByRole("combobox", { name: "默认镜像" });
+  await waitFor(() => expect(select).toBeDisabled());
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 });

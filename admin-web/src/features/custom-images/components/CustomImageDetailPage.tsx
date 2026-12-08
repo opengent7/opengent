@@ -80,9 +80,7 @@ function ImageView({
   const canViewBuilds = useCanViewImageBuilds(image);
   const canApprove = useCanApproveImages();
   const [building, setBuilding] = useState<{ revision?: number } | null>(null);
-  const tabs = IMAGE_TABS.filter(
-    (x) => (x !== "builds" || canViewBuilds) && (x !== "settings" || canManage),
-  );
+  const tabs = IMAGE_TABS.filter((x) => (x !== "builds" && x !== "settings") || canViewBuilds);
   const current = tabs.includes(tab) ? tab : "spec";
   return (
     <>
@@ -111,6 +109,7 @@ function ImageView({
           <RevisionsTab
             tenant={tenant}
             image={image}
+            canViewBuilds={canViewBuilds}
             canManage={canManage}
             canApprove={canApprove}
             onBuild={(revision) => setBuilding({ revision })}
@@ -126,17 +125,21 @@ function ImageView({
             />
           </TabsContent>
         ) : null}
-        {canManage ? (
-          <>
-            <TabsContent value="settings" className="flex flex-col gap-6 pt-4">
-              <ImageSettingsCard key={image.updated_at} tenant={tenant} image={image} />
-              <ImageVerificationCard
-                key={`verification:${image.updated_at}`}
-                tenant={tenant}
-                image={image}
-              />
-            </TabsContent>
-          </>
+        {canViewBuilds ? (
+          <TabsContent value="settings" className="flex flex-col gap-6 pt-4">
+            <ImageSettingsCard
+              key={image.updated_at}
+              tenant={tenant}
+              image={image}
+              readOnly={!canManage}
+            />
+            <ImageVerificationCard
+              key={`verification:${image.updated_at}`}
+              tenant={tenant}
+              image={image}
+              readOnly={!canManage}
+            />
+          </TabsContent>
         ) : null}
       </Tabs>
       {building ? (

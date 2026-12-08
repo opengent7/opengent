@@ -46,9 +46,16 @@ export function SystemSettingsPage() {
         <ErrorAlert error={query.error} />
       ) : (
         <>
-          <SettingsForm key={query.data.updated_at} settings={query.data} />
+          <SettingsForm
+            key={JSON.stringify([
+              query.data.branding,
+              query.data.default_locale,
+              query.data.default_timezone,
+            ])}
+            settings={query.data}
+          />
           <RuntimeVerificationSettingsCard
-            key={`verification:${query.data.updated_at}`}
+            key={`verification:${JSON.stringify(query.data.verification ?? null)}`}
             settings={query.data}
           />
           <RelaySettingsSection />

@@ -24484,13 +24484,25 @@ components:
           description: "`share` 时 `requester_id` 是被分享人，`reason` 是所有者的备注（可为空）"
         instance_id:
           type: string
+        instance_name:
+          type: string
+          description: 实例名称（实例已清除时可能为空）
         project_id:
           type: string
+        project_name:
+          type: string
+          description: 项目名称
         owner_id:
           type: string
           description: 申请时的实例所有者
         requester_id:
           type: string
+        requester_name:
+          type: string
+          description: 申请人（或被分享人）姓名
+        requester_email:
+          type: string
+          description: 申请人（或被分享人）邮箱
         reason:
           type: string
         duration_minutes:

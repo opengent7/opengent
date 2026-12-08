@@ -52,6 +52,9 @@ describe("PlansPage", () => {
       name: i18n.t("platform:plans.allowSaasSandbox"),
     });
     expect(sw).toHaveAttribute("aria-checked", "false");
+    const maxProjectsInput = screen.getByLabelText(i18n.t("platform:plans.maxProjects"));
+    expect(maxProjectsInput).toHaveValue(null);
+    expect(maxProjectsInput).toHaveAttribute("placeholder", i18n.t("config:quotas.unlimited"));
 
     const user = userEvent.setup();
     await user.click(sw);
@@ -61,7 +64,7 @@ describe("PlansPage", () => {
     expect(updatePlan).toHaveBeenCalledWith(
       expect.objectContaining({
         path: { plan: "pln_default" },
-        body: expect.objectContaining({ allow_saas_sandbox: true }),
+        body: expect.objectContaining({ allow_saas_sandbox: true, max_projects: 0 }),
       }),
     );
   });

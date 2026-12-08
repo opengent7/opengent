@@ -61,7 +61,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
     initial?.remote?.transport ?? "streamable_http",
   );
   const [deliveryMode, setDeliveryMode] = useState<"direct" | "gateway">(
-    initial?.delivery_mode ?? "direct",
+    initial ? (initial.delivery_mode ?? "direct") : "gateway",
   );
   const [headers, setHeaders] = useState<ValueRef[]>(initial?.remote?.headers ?? []);
   const [agents, setAgents] = useState<AgentKind[]>(

@@ -17,7 +17,10 @@ import {
   modelKeyKeys,
   tenantModelKeysQuery,
 } from "~/features/model-keys/api";
-import { CreateModelKeyDialog } from "~/features/model-keys/components/CreateModelKeyDialog";
+import {
+  buildCreateModelKeyBody,
+  CreateModelKeyDialog,
+} from "~/features/model-keys/components/CreateModelKeyDialog";
 import { GatewayConnectPanel } from "~/features/model-keys/components/GatewayConnectPanel";
 import { ModelKeysTable } from "~/features/model-keys/components/ModelKeysTable";
 import { useMe } from "~/features/shell/context";
@@ -128,12 +131,7 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
           onCreate={async (input) => {
             const result = await api.modelVirtualKeys.createMyModelKey({
               headers: { "X-OpenGent-Tenant": tenant },
-              body: {
-                project_id: input.project_id,
-                name: input.name || undefined,
-                ttl_days: input.ttl_days,
-                model_patterns: input.model_patterns.length > 0 ? input.model_patterns : undefined,
-              },
+              body: buildCreateModelKeyBody(input),
             });
             void queryClient.invalidateQueries({ queryKey: modelKeyKeys.tenantAll(tenant) });
             void queryClient.invalidateQueries({

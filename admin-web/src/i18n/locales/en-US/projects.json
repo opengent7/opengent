@@ -99,7 +99,7 @@
     "all": "All projects",
     "selected": "Selected projects",
     "none": "No projects yet",
-    "pickOne": "Select at least one project; otherwise all projects are included"
+    "pickOne": "Select at least one project, or switch to All projects"
   },
   "modelDefaults": {
     "title": "Project default model overrides",

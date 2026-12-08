@@ -19,6 +19,7 @@ type LimitsDialogProps = {
   title: string;
   description?: string;
   initial: QuotaLimits;
+  placeholders?: QuotaLimits;
   save: (value: QuotaLimits) => Promise<unknown>;
   invalidate: readonly unknown[];
   onClose: () => void;
@@ -29,6 +30,7 @@ export function LimitsDialog({
   title,
   description,
   initial,
+  placeholders,
   save,
   invalidate,
   onClose,
@@ -49,7 +51,13 @@ export function LimitsDialog({
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}
         </DialogHeader>
-        <QuotaLimitsForm idPrefix="quota-edit" value={value} onChange={setValue} keys={keys} />
+        <QuotaLimitsForm
+          idPrefix="quota-edit"
+          value={value}
+          onChange={setValue}
+          placeholders={placeholders}
+          keys={keys}
+        />
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             {t("common:actions.cancel")}

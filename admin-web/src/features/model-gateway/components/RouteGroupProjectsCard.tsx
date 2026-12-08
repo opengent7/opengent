@@ -18,6 +18,7 @@ export function RouteGroupProjectsCard({ tenant, group: g }: RouteGroupProjectsC
   const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
   const [projects, setProjects] = useState<string[]>(g.allowed_project_ids);
+  const [scopeValid, setScopeValid] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const changed =
     projects.length !== g.allowed_project_ids.length ||
@@ -47,12 +48,13 @@ export function RouteGroupProjectsCard({ tenant, group: g }: RouteGroupProjectsC
           label={t("modelGateway:projects.title")}
           value={projects}
           onChange={setProjects}
+          onValidChange={setScopeValid}
         />
       </CardContent>
       <CardFooter className="justify-end">
         <Button
           size="sm"
-          disabled={!changed || save.isPending}
+          disabled={!changed || !scopeValid || save.isPending}
           onClick={() => {
             setError(null);
             save.mutate(undefined, {

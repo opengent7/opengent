@@ -39,7 +39,11 @@ import {
 } from "~/features/config/api";
 import { LifecycleForm } from "~/features/config/components/LifecycleForm";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { LIFECYCLE_FIELDS, type LifecycleSettings } from "~/features/config/lifecycle";
+import {
+  LIFECYCLE_FIELDS,
+  type LifecycleSettings,
+  PLATFORM_LIFECYCLE_DEFAULTS,
+} from "~/features/config/lifecycle";
 import { targetsQuery } from "~/features/machines/api";
 import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -95,13 +99,14 @@ function TenantPolicyCard({ tenant }: TenantScopedProps) {
     ...effectivePolicyQuery(tenant, { project_id: firstProject ?? "" }),
     enabled: Boolean(firstProject),
   });
-  const platform = effective.data
+  const platformFromEffective = effective.data
     ? Object.fromEntries(
         Object.entries(effective.data.values).filter(
           ([k]) => effective.data.sources[k] === "platform",
         ),
       )
     : undefined;
+  const platform = { ...PLATFORM_LIFECYCLE_DEFAULTS, ...platformFromEffective };
   return (
     <Card>
       <CardHeader>
@@ -157,6 +162,7 @@ function OverridesCard({ tenant }: TenantScopedProps) {
       p.level === "project" ? names.projects : p.level === "target" ? names.targets : names.classes;
     return list.find((x) => x.value === p.scope_id)?.label ?? p.scope_id;
   };
+  const tenantSettings = query.data?.items.find((p) => p.level === "tenant")?.settings;
   const rows = query.data?.items.filter((p) => LEVELS.includes(p.level as Level));
   const columns: ColumnDef<Policy>[] = [
     {
@@ -226,6 +232,7 @@ function OverridesCard({ tenant }: TenantScopedProps) {
         <OverrideDialog
           tenant={tenant}
           initial={editing === "new" ? null : editing}
+          tenantSettings={tenantSettings}
           names={names}
           onClose={() => setEditing(null)}
         />
@@ -251,11 +258,12 @@ type Names = ReturnType<typeof useScopeNames>;
 type OverrideDialogProps = {
   tenant: string;
   initial: Policy | null;
+  tenantSettings?: LifecycleSettings;
   names: Names;
   onClose: () => void;
 };
 
-function OverrideDialog({ tenant, initial, names, onClose }: OverrideDialogProps) {
+function OverrideDialog({ tenant, initial, tenantSettings, names, onClose }: OverrideDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const [level, setLevel] = useState<Level>((initial?.level as Level) ?? "project");
   const [scope, setScope] = useState<string | undefined>(initial?.scope_id);
@@ -315,6 +323,7 @@ function OverrideDialog({ tenant, initial, names, onClose }: OverrideDialogProps
             <LifecycleForm
               idPrefix="lc-override"
               value={draft.settings}
+              inherited={{ ...PLATFORM_LIFECYCLE_DEFAULTS, ...tenantSettings }}
               onChange={(settings, valid) => setDraft({ settings, valid })}
             />
           </FieldGroup>

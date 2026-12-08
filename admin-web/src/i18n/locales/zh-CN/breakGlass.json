@@ -9,6 +9,7 @@
   },
   "fields": {
     "instance": "实例",
+    "project": "项目",
     "requester": "申请人",
     "reason": "原因",
     "duration": "时长",

@@ -54,6 +54,7 @@ import { RouteGroupEditorSheet } from "~/features/model-gateway/components/Route
 import { RoutingSectionTabs } from "~/features/model-gateway/components/RoutingSectionTabs";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
+import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -86,6 +87,7 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
 
   const query = useQuery(routeGroupsPageQuery(tenant, cursor));
   const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
+  const projectsQuery = useQuery(tenantProjectsQuery(tenant));
   const globalHealthQuery = useQuery(globalRouteHealthQuery(tenant));
   const healthStatusByGroup = new Map<string, SummaryStatus>(
     (globalHealthQuery.data?.items ?? []).map((it) => [
@@ -224,7 +226,7 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
       {simOpen ? (
         <PolicySimulatorSheet
           canManage
-          projects={[]}
+          projects={projectsQuery.data ?? []}
           routeGroups={items}
           onClose={() => setSimOpen(false)}
         />

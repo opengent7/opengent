@@ -32,60 +32,65 @@ export async function invalidateInstanceViews(
   ]);
 }
 
+async function callInstanceAction(
+  tenant: string,
+  action: InstanceAction,
+  inst: Target,
+  opts: RunOptions,
+) {
+  const path = { instance: inst.id };
+  const headers = { "Idempotency-Key": crypto.randomUUID() };
+  switch (action) {
+    case "upgrade":
+      return api.instances.upgrade({
+        path,
+        headers: { ...headers, "X-OpenGent-Tenant": tenant },
+        body: { runtime_version_id: opts.runtimeVersionId },
+      });
+    case "pin":
+      return api.instances.pin({ path });
+    case "unpin":
+      return api.instances.unpin({ path });
+    case "keepAwake":
+      return api.instances.keepAwake({ path, headers, body: { hours: opts.hours ?? 0 } });
+    case "delete":
+      return api.instances.delete({ path, headers });
+    case "forceDelete":
+      return api.instances.delete({ path, headers, query: { force: true } });
+    case "snapshot":
+      return api.instances.snapshot({ path, headers });
+    case "rebuild":
+      return api.instances.rebuild({
+        path,
+        headers,
+        body: {
+          skip_snapshot: false,
+          snapshot_id: opts.snapshotId,
+          ...(opts.confirmSnapshotFallback ? { confirm_snapshot_fallback: true } : {}),
+        },
+      });
+    case "restore":
+      return api.instances.restore({ path, headers });
+    case "archive":
+      return api.instances.archive({ path, headers, body: { reason: opts.reason ?? "" } });
+    case "transfer":
+      return api.instances.transfer({ path, headers, body: { owner_id: opts.ownerId ?? "" } });
+    case "start":
+    case "stop":
+    case "hibernate":
+    case "wake":
+    case "restart":
+    case "retry":
+    case "undelete":
+      return api.instances[action]({ path, headers });
+  }
+}
+
 export function useInstanceAction(tenant: string) {
   const { t } = useTranslation("instances");
   const queryClient = useQueryClient();
   const router = useRouter();
   const refresh = () => invalidateInstanceViews(queryClient, tenant);
-
-  async function call(action: InstanceAction, inst: Target, opts: RunOptions) {
-    const path = { instance: inst.id };
-    const headers = { "Idempotency-Key": crypto.randomUUID() };
-    switch (action) {
-      case "upgrade":
-        return api.instances.upgrade({
-          path,
-          headers: { ...headers, "X-OpenGent-Tenant": tenant },
-          body: { runtime_version_id: opts.runtimeVersionId },
-        });
-      case "pin":
-        return api.instances.pin({ path });
-      case "unpin":
-        return api.instances.unpin({ path });
-      case "keepAwake":
-        return api.instances.keepAwake({ path, headers, body: { hours: opts.hours ?? 0 } });
-      case "delete":
-        return api.instances.delete({ path, headers });
-      case "forceDelete":
-        return api.instances.delete({ path, headers, query: { force: true } });
-      case "snapshot":
-        return api.instances.snapshot({ path, headers });
-      case "rebuild":
-        return api.instances.rebuild({
-          path,
-          headers,
-          body: {
-            skip_snapshot: false,
-            snapshot_id: opts.snapshotId,
-            ...(opts.confirmSnapshotFallback ? { confirm_snapshot_fallback: true } : {}),
-          },
-        });
-      case "restore":
-        return api.instances.restore({ path, headers });
-      case "archive":
-        return api.instances.archive({ path, headers, body: { reason: opts.reason ?? "" } });
-      case "transfer":
-        return api.instances.transfer({ path, headers, body: { owner_id: opts.ownerId ?? "" } });
-      case "start":
-      case "stop":
-      case "hibernate":
-      case "wake":
-      case "restart":
-      case "retry":
-      case "undelete":
-        return api.instances[action]({ path, headers });
-    }
-  }
 
   return async function run(
     action: InstanceAction,
@@ -94,7 +99,7 @@ export function useInstanceAction(tenant: string) {
   ): Promise<void> {
     let result: unknown;
     try {
-      result = await call(action, inst, opts);
+      result = await callInstanceAction(tenant, action, inst, opts);
     } catch (err) {
       const id = errorRequestId(err);
       toast.add({
@@ -178,6 +183,73 @@ export function useInstanceAction(tenant: string) {
       });
     } finally {
       void refresh();
+    }
+  };
+}
+
+export function useBulkInstanceAction(tenant: string) {
+  const { t } = useTranslation("instances");
+  const queryClient = useQueryClient();
+
+  return async function runBulk(action: InstanceAction, targets: Target[]): Promise<void> {
+    if (targets.length === 0) return;
+    const actionLabel = t(`actions.${action}.label` as never);
+    const progress = toast.add({
+      type: "loading",
+      title: t("bulk.running", { action: actionLabel, count: targets.length }),
+      timeout: 0,
+    });
+    const failures: string[] = [];
+    let succeeded = 0;
+    try {
+      const results = await Promise.allSettled(
+        targets.map(async (inst) => {
+          const result = (await callInstanceAction(tenant, action, inst, {})) as
+            | { operation?: { id: string; status: string } }
+            | undefined;
+          const op = result?.operation;
+          if (op && op.status !== "succeeded") {
+            await waitForOperation(api, op.id, { intervalMs: 1500 });
+          }
+        }),
+      );
+      results.forEach((r, idx) => {
+        if (r.status === "fulfilled") {
+          succeeded += 1;
+        } else {
+          const inst = targets[idx]!;
+          const detail =
+            r.reason instanceof OpenGentOperationError ? r.reason.message : errorMessage(r.reason);
+          failures.push(`${inst.name}: ${detail}`);
+        }
+      });
+    } finally {
+      void invalidateInstanceViews(queryClient, tenant);
+    }
+    if (failures.length === 0) {
+      toast.update(progress, {
+        type: "success",
+        title: t("bulk.done", { action: actionLabel, count: succeeded }),
+        timeout: 5000,
+      });
+    } else if (succeeded === 0) {
+      toast.update(progress, {
+        type: "error",
+        title: t("bulk.failed", { action: actionLabel, count: failures.length }),
+        description: failures.slice(0, 3).join("；"),
+        timeout: 0,
+      });
+    } else {
+      toast.update(progress, {
+        type: "warning",
+        title: t("bulk.partial", {
+          action: actionLabel,
+          succeeded,
+          failed: failures.length,
+        }),
+        description: failures.slice(0, 3).join("；"),
+        timeout: 0,
+      });
     }
   };
 }

@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Checkbox } from "~/components/ui/checkbox";
-import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -13,6 +13,8 @@ type ProjectScopePickerProps = {
   tenant: string;
   value: string[];
   onChange: (ids: string[]) => void;
+  onValidChange?: (valid: boolean) => void;
+  disabled?: boolean;
   idPrefix: string;
   label: string;
 };
@@ -21,12 +23,23 @@ export function ProjectScopePicker({
   tenant,
   value,
   onChange,
+  onValidChange,
+  disabled,
   idPrefix,
   label,
 }: ProjectScopePickerProps) {
   const { t } = useTranslation("projects");
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [selected, setSelected] = useState(value.length > 0);
+  const invalid = selected && value.length === 0;
+  useEffect(() => {
+    onValidChange?.(!invalid);
+  }, [invalid, onValidChange]);
+  useEffect(() => {
+    return () => {
+      onValidChange?.(true);
+    };
+  }, [onValidChange]);
   const options = (projects.data ?? []).filter(
     (p) => p.status === "active" || value.includes(p.id),
   );
@@ -36,6 +49,7 @@ export function ProjectScopePicker({
         variant="outline"
         size="sm"
         aria-label={label}
+        disabled={disabled}
         value={[selected ? "selected" : "all"]}
         onValueChange={(v) => {
           const next = v[0];
@@ -56,6 +70,7 @@ export function ProjectScopePicker({
             <Field key={p.id} orientation="horizontal">
               <Checkbox
                 id={`${idPrefix}-${p.id}`}
+                disabled={disabled}
                 checked={value.includes(p.id)}
                 onCheckedChange={(c) =>
                   onChange(c ? [...value, p.id] : value.filter((x) => x !== p.id))
@@ -66,7 +81,7 @@ export function ProjectScopePicker({
               </FieldLabel>
             </Field>
           ))}
-          {value.length === 0 ? <FieldDescription>{t("scope.pickOne")}</FieldDescription> : null}
+          {invalid ? <FieldError>{t("scope.pickOne")}</FieldError> : null}
         </div>
       ) : null}
     </div>

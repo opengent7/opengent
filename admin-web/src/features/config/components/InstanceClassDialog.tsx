@@ -1,6 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -48,6 +49,7 @@ type InstanceClassDialogProps = {
 
 export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassDialogProps) {
   const { t } = useTranslation(["config", "common"]);
+  const [scopeValid, setScopeValid] = useState(true);
   const targets = useQuery(targetsQuery(tenant));
   const schema = z
     .object({
@@ -139,6 +141,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
   const capable = (targets.data?.items ?? []).filter(
     (x) =>
       x.status === "ready" &&
+      allowedTargetTypes.includes(x.type as Values["allowed_target_types"][number]) &&
       (x.type === "kubernetes" || (level === "gvisor" && x.type === "docker")),
   ).length;
   const { errors } = form.formState;
@@ -152,7 +155,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
             {initial ? t("config:classes.edit") : t("config:classes.create")}
           </DialogTitle>
         </DialogHeader>
-        <form onSubmit={form.handleSubmit((v) => save.mutate(v))} noValidate>
+        <form onSubmit={form.handleSubmit((v) => scopeValid && save.mutate(v))} noValidate>
           <FieldGroup>
             <div className="grid grid-cols-2 gap-3">
               <Field data-invalid={Boolean(errors.name)}>
@@ -309,6 +312,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
                     label={t("config:classes.fields.projects")}
                     value={field.value}
                     onChange={field.onChange}
+                    onValidChange={setScopeValid}
                   />
                 )}
               />
@@ -332,7 +336,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
               <Button type="button" variant="outline" onClick={onClose}>
                 {t("common:actions.cancel")}
               </Button>
-              <Button type="submit" disabled={save.isPending}>
+              <Button type="submit" disabled={!scopeValid || save.isPending}>
                 {save.isPending ? <Spinner data-icon="inline-start" /> : null}
                 {t("common:actions.save")}
               </Button>

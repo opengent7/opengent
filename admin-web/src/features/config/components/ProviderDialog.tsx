@@ -54,6 +54,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
   const [apiKey, setApiKey] = useState("");
   const [models, setModels] = useState<Model[]>(initial?.models ?? [{ slug: "", name: "" }]);
   const [projects, setProjects] = useState<string[]>(initial?.allowed_project_ids ?? []);
+  const [scopeValid, setScopeValid] = useState(true);
   const [mode, setMode] = useState<(typeof MODES)[number]>(
     initial?.credential_mode ?? "substitute",
   );
@@ -63,7 +64,11 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
     .map((m) => ({ slug: m.slug.trim(), name: m.name?.trim() || undefined }));
   const urlValid = baseURL === "" || /^https?:\/\/\S+$/.test(baseURL);
   const valid =
-    name.trim() !== "" && urlValid && cleaned.length > 0 && (initial !== null || apiKey !== "");
+    name.trim() !== "" &&
+    urlValid &&
+    cleaned.length > 0 &&
+    (initial !== null || apiKey !== "") &&
+    scopeValid;
   const save = useApiMutation({
     mutationFn: () => {
       const body = {
@@ -252,6 +257,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                 label={t("config:providers.fields.projects")}
                 value={projects}
                 onChange={setProjects}
+                onValidChange={setScopeValid}
               />
             </Field>
           </FieldGroup>

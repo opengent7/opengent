@@ -13,5 +13,6 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/settings")({
 });
 
 function SettingsRoute() {
-  return <TenantSettingsPage tenant={Route.useParams().tenantSlug} tab={Route.useSearch().tab} />;
+  const { tenantSlug } = Route.useParams();
+  return <TenantSettingsPage key={tenantSlug} tenant={tenantSlug} tab={Route.useSearch().tab} />;
 }

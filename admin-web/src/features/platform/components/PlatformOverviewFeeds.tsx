@@ -198,6 +198,7 @@ export function PlatformOverviewFeeds({
                   </span>
                   <Link
                     to="/platform/image-build"
+                    search={{ tab: "queue" }}
                     className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
                   >
                     {t("platform:overview.feeds.openBuildQueue")}

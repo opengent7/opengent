@@ -577,7 +577,7 @@
     },
     "driverNotOffered": {
       "title": "This driver is no longer offered",
-      "description": "A super administrator stopped offering {{driver}}: it can't be used to connect new targets, but this target and its instances keep working."
+      "description": "A super administrator stopped offering {driver}: it can't be used to connect new targets, but this target and its instances keep working."
     }
   }
 }

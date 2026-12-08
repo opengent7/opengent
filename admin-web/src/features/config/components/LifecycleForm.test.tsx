@@ -1,0 +1,79 @@
+import "~/i18n";
+
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { describe, expect, it } from "vite-plus/test";
+
+import { LifecycleForm } from "~/features/config/components/LifecycleForm";
+import { type LifecycleSettings, PLATFORM_LIFECYCLE_DEFAULTS } from "~/features/config/lifecycle";
+import { i18n } from "~/i18n";
+
+function renderForm(inherited?: Partial<Record<keyof LifecycleSettings, unknown>>) {
+  let latest: LifecycleSettings = {};
+  function Harness() {
+    const [value, setValue] = useState<LifecycleSettings>({});
+    return (
+      <LifecycleForm
+        idPrefix="lc-test"
+        value={value}
+        inherited={inherited}
+        onChange={(next) => {
+          latest = next;
+          setValue(next);
+        }}
+      />
+    );
+  }
+  render(<Harness />);
+  return () => latest;
+}
+
+describe("LifecycleForm", () => {
+  it("falls back to safe platform defaults instead of destructive minimums when inherited is absent", async () => {
+    const user = userEvent.setup();
+    const getLatest = renderForm();
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: i18n.t("config:lifecycle.override", {
+          field: i18n.t("config:lifecycle.fields.idle_timeout_minutes"),
+        }),
+      }),
+    );
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: i18n.t("config:lifecycle.override", {
+          field: i18n.t("config:lifecycle.fields.deletion_grace_hours"),
+        }),
+      }),
+    );
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: i18n.t("config:lifecycle.override", {
+          field: i18n.t("config:lifecycle.fields.reclaim_after_days"),
+        }),
+      }),
+    );
+
+    expect(getLatest()).toEqual({
+      idle_timeout_minutes: PLATFORM_LIFECYCLE_DEFAULTS.idle_timeout_minutes,
+      deletion_grace_hours: PLATFORM_LIFECYCLE_DEFAULTS.deletion_grace_hours,
+      reclaim_after_days: PLATFORM_LIFECYCLE_DEFAULTS.reclaim_after_days,
+    });
+  });
+
+  it("prefers inherited upper-level values over platform defaults", async () => {
+    const user = userEvent.setup();
+    const getLatest = renderForm({ idle_timeout_minutes: 240 });
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: i18n.t("config:lifecycle.override", {
+          field: i18n.t("config:lifecycle.fields.idle_timeout_minutes"),
+        }),
+      }),
+    );
+    expect(getLatest()).toEqual({ idle_timeout_minutes: 240 });
+  });
+});

@@ -44,12 +44,20 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 type RevisionsTabProps = {
   tenant: string;
   image: CustomImage;
+  canViewBuilds?: boolean;
   canManage: boolean;
   canApprove: boolean;
   onBuild: (revision: number) => void;
 };
 
-export function RevisionsTab({ tenant, image, canManage, canApprove, onBuild }: RevisionsTabProps) {
+export function RevisionsTab({
+  tenant,
+  image,
+  canManage,
+  canViewBuilds = canManage,
+  canApprove,
+  onBuild,
+}: RevisionsTabProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const query = useQuery(revisionsQuery(tenant, image.id));
@@ -165,7 +173,7 @@ export function RevisionsTab({ tenant, image, canManage, canApprove, onBuild }: 
 
   return (
     <div className="flex flex-col gap-6">
-      {canManage ? <PublishedBuildsCard tenant={tenant} image={image} /> : null}
+      {canViewBuilds ? <PublishedBuildsCard tenant={tenant} image={image} /> : null}
       <DataTable
         columns={columns}
         data={rows}

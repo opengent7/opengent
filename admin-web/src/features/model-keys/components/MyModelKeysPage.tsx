@@ -17,7 +17,10 @@ import {
   modelKeyKeys,
   myModelKeysQuery,
 } from "~/features/model-keys/api";
-import { CreateModelKeyDialog } from "~/features/model-keys/components/CreateModelKeyDialog";
+import {
+  buildCreateModelKeyBody,
+  CreateModelKeyDialog,
+} from "~/features/model-keys/components/CreateModelKeyDialog";
 import { GatewayConnectPanel } from "~/features/model-keys/components/GatewayConnectPanel";
 import { ModelKeyOnceDialog } from "~/features/model-keys/components/ModelKeyOnceDialog";
 import { ModelKeysTable } from "~/features/model-keys/components/ModelKeysTable";
@@ -132,24 +135,7 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
           onCreate={async (input) => {
             const result = await api.modelVirtualKeys.createMyModelKey({
               headers,
-              body: {
-                project_id: input.project_id,
-                name: input.name || undefined,
-                ttl_days: input.ttl_days,
-                model_patterns: input.model_patterns.length > 0 ? input.model_patterns : undefined,
-                ...(input.budget_usd_daily !== undefined
-                  ? { budget_usd_daily: input.budget_usd_daily }
-                  : {}),
-                ...(input.budget_usd_monthly !== undefined
-                  ? { budget_usd_monthly: input.budget_usd_monthly }
-                  : {}),
-                ...(input.budget_tokens_daily !== undefined
-                  ? { budget_tokens_daily: input.budget_tokens_daily }
-                  : {}),
-                ...(input.max_concurrency !== undefined
-                  ? { max_concurrency: input.max_concurrency }
-                  : {}),
-              },
+              body: buildCreateModelKeyBody(input),
             });
             void queryClient.invalidateQueries({ queryKey: invalidate[0] });
             return result;

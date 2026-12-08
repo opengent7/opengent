@@ -119,3 +119,28 @@ it("updates an existing class by its id, not its key", async () => {
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ path: { class: "icl_small" } })),
   );
 });
+
+it("counts only ready targets matching the selected allowed_target_types for non-standard sandboxes", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.targets, "list").mockResolvedValue({
+    items: [
+      { id: "tgt_k8s", name: "K8s", type: "kubernetes", status: "ready" },
+      { id: "tgt_sb", name: "SB", type: "sandbox", status: "ready" },
+    ],
+  } as never);
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <InstanceClassDialog tenant="acme" initial={null} onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "gvisor" }));
+
+  // Default allowed_target_types is ["docker"], so the ready Kubernetes target must not be counted.
+  expect(await dialog.findByText(/当前有 0 台就绪的机器支持 gvisor/)).toBeVisible();
+
+  await user.click(dialog.getByRole("checkbox", { name: "Kubernetes" }));
+  expect(await dialog.findByText(/当前有 1 台就绪的机器支持 gvisor/)).toBeVisible();
+});

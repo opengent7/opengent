@@ -324,5 +324,27 @@
     "admin_action": "Administrator action",
     "runtime_blocked": "Runtime version blocked",
     "capacity_unavailable": "Target capacity unavailable"
+  },
+  "bulk": {
+    "confirm": "{action} ({count})",
+    "skipped": "{count, plural, one {# selected instance is} other {# selected instances are}} not eligible and will be skipped.",
+    "targets": "Instances: {names}",
+    "moreNames": "{names} ({count} total)",
+    "running": "Running “{action}” on {count, plural, one {# instance} other {# instances}}…",
+    "done": "Completed “{action}” on {count, plural, one {# instance} other {# instances}}",
+    "partial": "“{action}” finished: {succeeded} succeeded, {failed} failed",
+    "failed": "“{action}” failed for {count, plural, one {# instance} other {# instances}}",
+    "hibernate": {
+      "title": "Hibernate {count, plural, one {# instance} other {# instances}}?",
+      "description": "Compute resources will be released; these instances wake up automatically when accessed."
+    },
+    "stop": {
+      "title": "Stop {count, plural, one {# instance} other {# instances}}?",
+      "description": "Stopped instances won't wake up automatically; owners will have to start them again."
+    },
+    "delete": {
+      "title": "Delete {count, plural, one {# instance} other {# instances}}?",
+      "description": "These instances release compute resources immediately and are purged after the grace period, during which you can undo."
+    }
   }
 }

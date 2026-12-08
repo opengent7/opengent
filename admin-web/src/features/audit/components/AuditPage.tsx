@@ -1,15 +1,16 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ScrollTextIcon, SearchIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { ScrollTextIcon, XIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
+import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
 import {
   Sheet,
   SheetContent,
@@ -30,6 +31,7 @@ import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import { useMemberNames } from "~/features/projects/api";
 import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Entry = components["schemas"]["AuditLog"];
@@ -56,6 +58,14 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const platform = tenant === undefined;
   const activeTab: AuditTab = !platform && search.tab === "mcp_proxy" ? "mcp_proxy" : "logs";
   const set = (patch: Partial<AuditSearch>) => onSearch({ ...search, cursor: undefined, ...patch });
+  const [actorText, setActorText] = useState(search.actor ?? "");
+  const debouncedActor = useDebouncedValue(actorText.trim());
+  useEffect(() => {
+    if (platform && debouncedActor !== (search.actor ?? "")) {
+      onSearch({ ...search, cursor: undefined, actor: debouncedActor || undefined });
+    }
+  }, [platform, debouncedActor, search, onSearch]);
+  const [actionSearch, setActionSearch] = useState("");
   const query = useQuery({
     ...auditQuery(tenant, search),
     enabled: activeTab === "logs",
@@ -179,8 +189,27 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   ];
 
   const bundle = i18n.getResourceBundle(i18n.language, "audit") as
-    | { resourceTypes?: Record<string, string> }
+    | { actions?: Record<string, string>; resourceTypes?: Record<string, string> }
     | undefined;
+  const knownActions = Object.keys(bundle?.actions ?? {});
+  const actionQuery = actionSearch.trim().toLowerCase();
+  const filteredActionOptions: SearchPickerOption[] = [
+    ...(!actionQuery ? [{ value: ALL, label: t("audit:allActions") }] : []),
+    ...knownActions
+      .map((key) => ({ value: key, label: actionLabel(key) }))
+      .filter(
+        (o) =>
+          !actionQuery ||
+          o.label.toLowerCase().includes(actionQuery) ||
+          o.value.toLowerCase().includes(actionQuery),
+      ),
+  ];
+  if (actionQuery && !filteredActionOptions.some((o) => o.value.toLowerCase() === actionQuery)) {
+    filteredActionOptions.push({ value: actionSearch.trim(), label: actionSearch.trim() });
+  }
+  const selectedActionOption: SearchPickerOption | null = search.action
+    ? { value: search.action, label: actionLabel(search.action) }
+    : null;
   const knownResourceTypes = Object.keys(bundle?.resourceTypes ?? {});
   const resourceTypeOptions = [
     { value: ALL, label: t("audit:allResourceTypes") },
@@ -232,8 +261,8 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                 <InputGroupInput
                   placeholder={t("platform:audit.actorPlaceholder")}
                   aria-label={t("audit:fields.actor")}
-                  value={search.actor ?? ""}
-                  onChange={(e) => set({ actor: e.target.value.trim() || undefined })}
+                  value={actorText}
+                  onChange={(e) => setActorText(e.target.value)}
                 />
               </InputGroup>
             </>
@@ -247,17 +276,21 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
               onChange={(actor) => set({ actor })}
             />
           )}
-          <InputGroup className="w-48">
-            <InputGroupInput
+          <div className="w-52">
+            <SearchPicker
+              label={t("audit:fields.action")}
               placeholder={t("audit:actionPlaceholder")}
-              aria-label={t("audit:fields.action")}
-              value={search.action ?? ""}
-              onChange={(e) => set({ action: e.target.value.trim() || undefined })}
+              value={selectedActionOption}
+              options={filteredActionOptions}
+              search={actionSearch}
+              onSearchChange={setActionSearch}
+              onChange={(o) => {
+                setActionSearch("");
+                set({ action: o.value === ALL ? undefined : o.value });
+              }}
+              emptyText={t("audit:actionEmpty")}
             />
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-          </InputGroup>
+          </div>
           <OptionSelect
             className="w-40"
             label={t("audit:fields.resourceType")}
@@ -280,15 +313,17 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
             <Button
               variant="ghost"
               size="sm"
-              onClick={() =>
+              onClick={() => {
+                setActorText("");
+                setActionSearch("");
                 set({
                   actor: undefined,
                   action: undefined,
                   resource_type: undefined,
                   result: undefined,
                   tenant: undefined,
-                })
-              }
+                });
+              }}
             >
               <XIcon data-icon="inline-start" />
               {t("audit:clear")}

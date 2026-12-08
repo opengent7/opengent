@@ -6,6 +6,7 @@ import { ChevronDownIcon, LayersIcon, PinIcon, SearchIcon, XIcon } from "lucide-
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -25,10 +26,11 @@ import {
   involvesCustomImage,
   useImageNames,
 } from "~/features/custom-images/components/InstanceImage";
-import { canRun, type InstanceAction } from "~/features/instances/actions";
+import { canRun } from "~/features/instances/actions";
 import { type InstanceFilters, instancesQuery } from "~/features/instances/api";
 import { InstanceActionsMenu } from "~/features/instances/components/InstanceActionsMenu";
 import { formatResources } from "~/features/instances/format";
+import { useBulkInstanceAction } from "~/features/instances/useInstanceAction";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
 import { useMemberNames } from "~/features/projects/api";
@@ -39,8 +41,9 @@ import { formatRelative } from "~/lib/format";
 import { STATUS_STYLES } from "~/lib/status";
 
 type Instance = components["schemas"]["Instance"];
+type BulkAction = "hibernate" | "stop" | "delete";
 const STATES = Object.keys(STATUS_STYLES.instance).filter((s) => s !== "purged");
-const BULK: InstanceAction[] = ["hibernate", "stop", "delete"];
+const BULK: BulkAction[] = ["hibernate", "stop", "delete"];
 
 type InstancesTableProps = {
   tenant: string;
@@ -65,6 +68,12 @@ export function InstancesTable({
   );
   const targets = useQuery(targetsQuery(tenant));
   const ui = useInstanceActionUI(tenant);
+  const runBulkAction = useBulkInstanceAction(tenant);
+  const [bulkPending, setBulkPending] = useState<{
+    action: BulkAction;
+    eligible: Instance[];
+    skipped: number;
+  } | null>(null);
   const imageName = useImageNames(tenant, (query.data?.items ?? []).some(involvesCustomImage));
   const [selection, setSelection] = useState<RowSelectionState>({});
   const set = (patch: Partial<InstanceFilters>) => {
@@ -237,10 +246,26 @@ export function InstancesTable({
   ];
 
   const selected = (query.data?.items ?? []).filter((i) => selection[i.id]);
-  const runBulk = async (action: InstanceAction) => {
+  const requestBulk = (action: BulkAction) => {
     const eligible = selected.filter((i) => canRun(i.state, action));
-    setSelection({});
-    await Promise.all(eligible.map((inst) => ui.run(action, inst).catch(() => undefined)));
+    if (eligible.length === 0) return;
+    setBulkPending({ action, eligible, skipped: selected.length - eligible.length });
+  };
+  const bulkDescription = (req: { action: BulkAction; eligible: Instance[]; skipped: number }) => {
+    const preview = req.eligible
+      .slice(0, 5)
+      .map((i) => i.name)
+      .join(", ");
+    const names =
+      req.eligible.length > 5
+        ? t("instances:bulk.moreNames", { names: preview, count: req.eligible.length })
+        : preview;
+    const parts = [
+      t(`instances:bulk.${req.action}.description`, { count: req.eligible.length }),
+      t("instances:bulk.targets", { names }),
+    ];
+    if (req.skipped > 0) parts.push(t("instances:bulk.skipped", { count: req.skipped }));
+    return parts.join(" ");
   };
   const filtered = Boolean(
     filters.q ||
@@ -264,7 +289,7 @@ export function InstancesTable({
               size="sm"
               variant={a === "delete" ? "destructive-outline" : "outline"}
               disabled={n === 0}
-              onClick={() => void runBulk(a)}
+              onClick={() => requestBulk(a)}
             >
               {t(`instances:actions.${a}.label`)}
               {n > 0 && n < selected.length ? ` (${n})` : ""}
@@ -388,6 +413,26 @@ export function InstancesTable({
         }
       />
       {ui.dialog}
+      {bulkPending ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(o) => !o && setBulkPending(null)}
+          title={t(`instances:bulk.${bulkPending.action}.title`, {
+            count: bulkPending.eligible.length,
+          })}
+          description={bulkDescription(bulkPending)}
+          confirmLabel={t("instances:bulk.confirm", {
+            action: t(`instances:actions.${bulkPending.action}.label`),
+            count: bulkPending.eligible.length,
+          })}
+          destructive={bulkPending.action === "stop" || bulkPending.action === "delete"}
+          onConfirm={async () => {
+            const { action, eligible } = bulkPending;
+            setSelection({});
+            void runBulkAction(action, eligible);
+          }}
+        />
+      ) : null}
     </>
   );
 }

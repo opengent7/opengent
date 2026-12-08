@@ -15,7 +15,9 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { type CustomImage, customImageKeys, customImagesQuery } from "~/features/custom-images/api";
+import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import { defaultImageErrorMessage } from "~/features/custom-images/errors";
+import { useImageReadOnly } from "~/features/custom-images/useImageAccess";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -61,6 +63,7 @@ type TenantDefaultFormProps = { tenant: Tenant; images: CustomImage[] };
 
 function TenantDefaultForm({ tenant, images }: TenantDefaultFormProps) {
   const { t } = useTranslation(["customImages", "common"]);
+  const readOnly = useImageReadOnly();
   const saved = tenant.default_custom_image_id ?? STANDARD;
   const [value, setValue] = useState(saved);
   const [error, setError] = useState<unknown>(null);
@@ -106,6 +109,7 @@ function TenantDefaultForm({ tenant, images }: TenantDefaultFormProps) {
     <>
       <CardContent>
         <FieldGroup>
+          <ImageReadOnlyNote />
           {error ? <ErrorAlert error={error} message={defaultImageErrorMessage(error)} /> : null}
           {unavailable ? (
             <Alert>
@@ -123,6 +127,7 @@ function TenantDefaultForm({ tenant, images }: TenantDefaultFormProps) {
               label={t("customImages:tenantDefault.label")}
               value={value}
               options={options}
+              disabled={readOnly}
               onChange={setValue}
             />
             {candidates.length === 0 ? (
@@ -133,7 +138,7 @@ function TenantDefaultForm({ tenant, images }: TenantDefaultFormProps) {
       </CardContent>
       <CardFooter className="justify-end">
         <Button
-          disabled={value === saved || save.isPending}
+          disabled={readOnly || value === saved || save.isPending}
           onClick={() => {
             setError(null);
             save.mutate(undefined, { onError: setError });

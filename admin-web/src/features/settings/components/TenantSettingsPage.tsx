@@ -52,7 +52,15 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
             ))}
           </TabsList>
           <TabsContent value="general" className="flex flex-col gap-6 pt-4">
-            <GeneralCard key={query.data.name} tenant={query.data} />
+            <GeneralCard
+              key={JSON.stringify([
+                query.data.id,
+                query.data.name,
+                query.data.default_locale,
+                query.data.default_timezone,
+              ])}
+              tenant={query.data}
+            />
             <MaintenanceWindowCard
               key={JSON.stringify([query.data.maintenance_window, query.data.default_timezone])}
               tenant={query.data}
@@ -61,14 +69,20 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
             <TenantDangerCard tenant={query.data} />
           </TabsContent>
           <TabsContent value="branding" className="pt-4">
-            <BrandingCard tenant={query.data} />
+            <BrandingCard
+              key={JSON.stringify([query.data.id, query.data.branding])}
+              tenant={query.data}
+            />
           </TabsContent>
           <TabsContent value="sso" className="flex flex-col gap-6 pt-4">
-            <SSOCard tenant={query.data} />
+            <SSOCard key={query.data.id} tenant={query.data} />
             <EmailDomainsCard tenantId={query.data.id} />
           </TabsContent>
           <TabsContent value="security" className="pt-4">
-            <SecurityCard tenant={query.data} />
+            <SecurityCard
+              key={JSON.stringify([query.data.id, query.data.security_policy])}
+              tenant={query.data}
+            />
           </TabsContent>
           <TabsContent value="images" className="flex flex-col gap-6 pt-4">
             <TenantDefaultImageCard tenant={query.data} />

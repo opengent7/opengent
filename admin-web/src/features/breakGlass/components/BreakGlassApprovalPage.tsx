@@ -78,10 +78,45 @@ export function BreakGlassApprovalPage({
             ) : grant ? (
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3">
                 <dt className="text-muted-foreground">{t("breakGlass:fields.instance")}</dt>
-                <dd className="break-words font-mono">{grant.instance_id}</dd>
+                <dd className="flex flex-col gap-0.5 break-words">
+                  {grant.instance_name ? (
+                    <>
+                      <span className="font-medium">{grant.instance_name}</span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {grant.instance_id}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="font-mono">{grant.instance_id}</span>
+                  )}
+                </dd>
+                {grant.project_name ? (
+                  <>
+                    <dt className="text-muted-foreground">{t("breakGlass:fields.project")}</dt>
+                    <dd className="break-words">{grant.project_name}</dd>
+                  </>
+                ) : null}
                 <dt className="text-muted-foreground">{t("breakGlass:fields.requester")}</dt>
-                <dd className="break-words">
-                  {isRequester && currentUser.name ? currentUser.name : grant.requester_id}
+                <dd className="flex flex-col gap-0.5 break-words">
+                  {grant.requester_name || grant.requester_email ? (
+                    <>
+                      <span className="font-medium">
+                        {grant.requester_name || grant.requester_email}
+                      </span>
+                      {grant.requester_name && grant.requester_email ? (
+                        <span className="text-xs text-muted-foreground">
+                          {grant.requester_email}
+                        </span>
+                      ) : null}
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {grant.requester_id}
+                      </span>
+                    </>
+                  ) : (
+                    <span>
+                      {isRequester && currentUser.name ? currentUser.name : grant.requester_id}
+                    </span>
+                  )}
                 </dd>
                 <dt className="text-muted-foreground">{t("breakGlass:fields.status")}</dt>
                 <dd>
@@ -105,6 +140,12 @@ export function BreakGlassApprovalPage({
                     ? formatDateTime(grant.approval_deadline)
                     : t("breakGlass:noDeadline")}
                 </dd>
+                {grant.expires_at ? (
+                  <>
+                    <dt className="text-muted-foreground">{t("breakGlass:fields.expires")}</dt>
+                    <dd className="tabular-nums">{formatDateTime(grant.expires_at)}</dd>
+                  </>
+                ) : null}
               </dl>
             ) : null}
             {mutation.error ? <BreakGlassError error={mutation.error} /> : null}

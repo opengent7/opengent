@@ -10,7 +10,9 @@ import (
 
 func breakGlassDTO(g service.BreakGlassGrantView) gen.BreakGlassGrant {
 	return gen.BreakGlassGrant{
-		Id: g.ID, Kind: gen.BreakGlassGrantKind(g.Kind), InstanceId: g.InstanceID, ProjectId: g.ProjectID, OwnerId: g.OwnerID, RequesterId: g.RequesterID,
+		Id: g.ID, Kind: gen.BreakGlassGrantKind(g.Kind), InstanceId: g.InstanceID, InstanceName: optStr(g.InstanceName),
+		ProjectId: g.ProjectID, ProjectName: optStr(g.ProjectName), OwnerId: g.OwnerID,
+		RequesterId: g.RequesterID, RequesterName: optStr(g.RequesterName), RequesterEmail: optStr(g.RequesterEmail),
 		Reason: g.Reason, DurationMinutes: int(g.DurationMinutes), IncludeFilesystem: g.IncludeFilesystem,
 		ApprovalMode: gen.BreakGlassGrantApprovalMode(g.ApprovalMode), Status: gen.BreakGlassGrantStatus(g.Status),
 		ApprovalDeadline: g.ApprovalDeadline, ActivatedAt: g.ActivatedAt, ExpiresAt: g.ExpiresAt,

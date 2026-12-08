@@ -12,6 +12,7 @@ import {
   type LifecycleField,
   type LifecycleSettings,
   parseDays,
+  PLATFORM_LIFECYCLE_DEFAULTS,
 } from "~/features/config/lifecycle";
 
 type LifecycleFormProps = {
@@ -72,11 +73,8 @@ export function LifecycleForm({
                 aria-label={t("lifecycle.override", { field: t(`lifecycle.fields.${f.key}`) })}
                 onCheckedChange={(c) => {
                   if (!c) return set(f.key, undefined);
-                  const base = inherited?.[f.key];
-                  set(
-                    f.key,
-                    base ?? (f.kind === "bool" ? false : f.kind === "days" ? [] : (f.min ?? 0)),
-                  );
+                  const base = inherited?.[f.key] ?? PLATFORM_LIFECYCLE_DEFAULTS[f.key];
+                  set(f.key, Array.isArray(base) ? [...base] : base);
                   if (f.kind === "days") setDaysText(Array.isArray(base) ? base.join(", ") : "");
                 }}
               />
@@ -118,7 +116,7 @@ export function LifecycleForm({
                     type="number"
                     aria-label={t(`lifecycle.fields.${f.key}`)}
                     disabled={f.kind === "idle" && value[f.key] === 0}
-                    value={String(value[f.key])}
+                    value={Number.isNaN(value[f.key]) ? "" : String(value[f.key])}
                     onChange={(e) =>
                       set(f.key, e.target.value === "" ? Number.NaN : Number(e.target.value))
                     }

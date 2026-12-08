@@ -17,6 +17,8 @@
     "description": "Resource sizes members can choose when creating instances. Existing instances keep their resources.",
     "default": "Default",
     "makeDefault": "Make default",
+    "makeDefaultTitle": "Make default and open to all projects?",
+    "makeDefaultDescription": "“{name}” is currently restricted to {count, plural, one {# project} other {# projects}}. Setting it as the default class will clear its project restrictions and make it available to all projects.",
     "defaultSet": "{name} is now the default class",
     "created": "Class created",
     "updated": "Class updated",

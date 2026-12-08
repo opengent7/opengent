@@ -483,6 +483,10 @@ func (s *CustomImageService) Update(ctx context.Context, id string, in UpdateCus
 func checkVerification(ctx context.Context, q *sqlc.Queries, tenantID string, img sqlc.CustomImage, v CustomImageVerification) error {
 	if v.ProjectID == "" && v.OwnerID == "" {
 		if v.InstanceClass != "" {
+			if img.ProjectID.Valid && img.ProjectID.String != "" {
+				_, err := resolveInstanceClass(ctx, q, tenantID, img.ProjectID.String, v.InstanceClass)
+				return err
+			}
 			return invalidArgument("verification", errors.New("instance_class requires project_id and owner_id"))
 		}
 		return nil

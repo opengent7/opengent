@@ -99,6 +99,7 @@ func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req d
 	}
 	var (
 		out    sqlc.BreakGlassGrant
+		view   BreakGlassGrantView
 		notice *pendingNotice
 	)
 	now := s.clock.Now()
@@ -143,19 +144,23 @@ func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req d
 		if notice, err = s.notifyUser(ctx, q, out, inst, out.OwnerID, key, now); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createBreakGlassGrant", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{
 				"grant_id": out.ID, "reason": req.Reason, "duration_minutes": req.DurationMinutes,
 				"include_filesystem": req.IncludeFilesystem, "approval_mode": policy.BreakGlassApproval, "status": status,
 			},
-		})
+		}); err != nil {
+			return err
+		}
+		view = enrichBreakGlassView(ctx, q, sc.TenantID, newBreakGlassGrantView(out))
+		return nil
 	})
 	if err != nil {
 		return BreakGlassGrantView{}, fmt.Errorf("break-glass for %s: %w", instanceID, err)
 	}
 	s.sendMail(ctx, notice)
-	return newBreakGlassGrantView(out), nil
+	return view, nil
 }
 
 type visibility struct {
@@ -211,23 +216,27 @@ func (s *BreakGlassService) List(ctx context.Context, f BreakGlassFilter, pageSi
 	if err != nil {
 		return nil, err
 	}
-	var rows []sqlc.BreakGlassGrant
+	var page BreakGlassPage
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		v, err := s.visibility(ctx, q, sc.TenantID, p)
 		if err != nil {
 			return err
 		}
-		rows, err = q.ListBreakGlassGrants(ctx, sqlc.ListBreakGlassGrantsParams{
+		rows, err := q.ListBreakGlassGrants(ctx, sqlc.ListBreakGlassGrantsParams{
 			TenantID: sc.TenantID, All: v.all, UserID: p.UserID, ManagedProjectIds: v.managed,
 			InstanceID: optText(f.InstanceID), Status: optText(f.Status), Kind: optText(f.Kind), BeforeCreatedAt: at, BeforeID: id,
 			PageLimit: pageLimit(size),
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		page = buildPage(rows, size, func(g sqlc.BreakGlassGrant) (time.Time, string) { return g.CreatedAt.Time, g.ID }, newBreakGlassGrantView)
+		enrichBreakGlassViews(ctx, q, sc.TenantID, page.Items)
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list break-glass grants: %w", err)
 	}
-	page := buildPage(rows, size, func(g sqlc.BreakGlassGrant) (time.Time, string) { return g.CreatedAt.Time, g.ID }, newBreakGlassGrantView)
 	return &page, nil
 }
 
@@ -236,16 +245,19 @@ func (s *BreakGlassService) Get(ctx context.Context, grantID string) (BreakGlass
 	if err != nil {
 		return BreakGlassGrantView{}, err
 	}
-	var out sqlc.BreakGlassGrant
+	var view BreakGlassGrantView
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		var err error
-		out, err = s.load(ctx, q, sc.TenantID, grantID, p, false)
-		return err
+		out, err := s.load(ctx, q, sc.TenantID, grantID, p, false)
+		if err != nil {
+			return err
+		}
+		view = enrichBreakGlassView(ctx, q, sc.TenantID, newBreakGlassGrantView(out))
+		return nil
 	})
 	if err != nil {
 		return BreakGlassGrantView{}, err
 	}
-	return newBreakGlassGrantView(out), nil
+	return view, nil
 }
 
 func (s *BreakGlassService) load(ctx context.Context, q *sqlc.Queries, tenantID, grantID string, p authz.Principal, lock bool) (sqlc.BreakGlassGrant, error) {
@@ -287,6 +299,7 @@ func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve 
 	now := s.clock.Now()
 	var (
 		out    sqlc.BreakGlassGrant
+		view   BreakGlassGrantView
 		notice *pendingNotice
 	)
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
@@ -319,15 +332,19 @@ func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve 
 		if notice, err = s.notifyUser(ctx, q, out, inst, out.RequesterID, key, now); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: action, ResourceType: "instance", ResourceID: g.InstanceID, Params: map[string]any{"grant_id": g.ID},
-		})
+		}); err != nil {
+			return err
+		}
+		view = enrichBreakGlassView(ctx, q, sc.TenantID, newBreakGlassGrantView(out))
+		return nil
 	})
 	if err != nil {
 		return BreakGlassGrantView{}, fmt.Errorf("decide break-glass grant %s: %w", grantID, err)
 	}
 	s.sendMail(ctx, notice)
-	return newBreakGlassGrantView(out), nil
+	return view, nil
 }
 
 func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
@@ -338,6 +355,7 @@ func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGl
 	now := s.clock.Now()
 	var (
 		out    sqlc.BreakGlassGrant
+		view   BreakGlassGrantView
 		inst   sqlc.AgentInstance
 		notice *pendingNotice
 	)
@@ -367,9 +385,13 @@ func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGl
 		if notice, err = s.notifyUser(ctx, q, out, inst, to, noticeKey(out, "break_glass_revoked"), now); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "revokeBreakGlassGrant", ResourceType: "instance", ResourceID: g.InstanceID, Params: map[string]any{"grant_id": g.ID, "kind": g.Kind},
-		})
+		}); err != nil {
+			return err
+		}
+		view = enrichBreakGlassView(ctx, q, sc.TenantID, newBreakGlassGrantView(out))
+		return nil
 	})
 	if err != nil {
 		return BreakGlassGrantView{}, fmt.Errorf("revoke break-glass grant %s: %w", grantID, err)
@@ -378,7 +400,7 @@ func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGl
 	if out.ActivatedAt.Valid {
 		s.revokeSessions(ctx, out, inst)
 	}
-	return newBreakGlassGrantView(out), nil
+	return view, nil
 }
 
 // 成员离职/禁用/降权时批量吊销其待审批或生效中的受控访问授权，使后台会话回收器立即终止已打开的会话。
@@ -658,5 +680,54 @@ func (s *BreakGlassService) sendMail(ctx context.Context, n *pendingNotice) {
 	}
 	if err := s.notifier.SendTemplate(ctx, n.to, n.locale, n.key, n.data); err != nil {
 		s.logger.DebugContext(ctx, "break-glass mail not sent", "template", n.key, "error", err)
+	}
+}
+
+func enrichBreakGlassView(ctx context.Context, q *sqlc.Queries, tenantID string, v BreakGlassGrantView) BreakGlassGrantView {
+	views := []BreakGlassGrantView{v}
+	enrichBreakGlassViews(ctx, q, tenantID, views)
+	return views[0]
+}
+
+// 补充实例名、项目名与申请人信息，供独立审批页在无租户成员列表权限时展示可读身份（查不到时不阻断主流程）。
+func enrichBreakGlassViews(ctx context.Context, q *sqlc.Queries, tenantID string, views []BreakGlassGrantView) {
+	if len(views) == 0 {
+		return
+	}
+	instances := make(map[string]string, len(views))
+	projects := make(map[string]string, len(views))
+	users := make(map[string]sqlc.User, len(views))
+	for i := range views {
+		v := &views[i]
+		if name, ok := instances[v.InstanceID]; ok {
+			v.InstanceName = name
+		} else {
+			if inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: v.InstanceID}); err == nil {
+				instances[v.InstanceID] = inst.Name
+				v.InstanceName = inst.Name
+			} else {
+				instances[v.InstanceID] = ""
+			}
+		}
+		if name, ok := projects[v.ProjectID]; ok {
+			v.ProjectName = name
+		} else {
+			if proj, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: v.ProjectID}); err == nil {
+				projects[v.ProjectID] = proj.Name
+				v.ProjectName = proj.Name
+			} else {
+				projects[v.ProjectID] = ""
+			}
+		}
+		if u, ok := users[v.RequesterID]; ok {
+			v.RequesterName, v.RequesterEmail = u.Name, u.Email
+		} else {
+			if u, err := q.GetUser(ctx, v.RequesterID); err == nil {
+				users[v.RequesterID] = u
+				v.RequesterName, v.RequesterEmail = u.Name, u.Email
+			} else {
+				users[v.RequesterID] = sqlc.User{}
+			}
+		}
 	}
 }

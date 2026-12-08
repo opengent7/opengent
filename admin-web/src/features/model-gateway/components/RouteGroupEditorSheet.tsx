@@ -105,6 +105,7 @@ export function RouteGroupEditorSheet({
   const [allowedProjectIds, setAllowedProjectIds] = useState<string[]>(
     initial?.allowed_project_ids ?? [],
   );
+  const [scopeValid, setScopeValid] = useState(true);
   const [piiMaskingOverride, setPiiMaskingOverride] = useState<"inherit" | "force_on" | "bypass">(
     initial?.pii_masking_override ?? "inherit",
   );
@@ -842,6 +843,7 @@ export function RouteGroupEditorSheet({
                       label={t("modelGateway:projects.title")}
                       value={allowedProjectIds}
                       onChange={setAllowedProjectIds}
+                      onValidChange={setScopeValid}
                     />
                   </div>
                 </div>
@@ -864,7 +866,7 @@ export function RouteGroupEditorSheet({
             type="button"
             variant="outline"
             size="sm"
-            disabled={saveMutation.isPending}
+            disabled={!scopeValid || saveMutation.isPending}
             onClick={() => {
               setError(null);
               saveMutation.mutate(false, { onError: setError });
@@ -881,6 +883,7 @@ export function RouteGroupEditorSheet({
                 : undefined
             }
             disabled={
+              !scopeValid ||
               saveMutation.isPending ||
               enabledMembers.length === 0 ||
               initial?.status === "disabled"

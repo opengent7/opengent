@@ -53,7 +53,13 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
       header: t("platform:projects.name"),
       cell: ({ row }) => (
         <div className="flex flex-col">
-          <span className="font-medium">{row.original.name}</span>
+          <Link
+            to="/t/$tenantSlug/projects/$projectId"
+            params={{ tenantSlug: row.original.tenant_slug, projectId: row.original.id }}
+            className="font-medium hover:underline"
+          >
+            {row.original.name}
+          </Link>
           <span className="font-mono text-muted-foreground">{row.original.slug}</span>
         </div>
       ),
@@ -63,8 +69,8 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
       header: t("platform:projects.tenant"),
       cell: ({ row }) => (
         <Link
-          to="/t/$tenantSlug/projects/$projectId"
-          params={{ tenantSlug: row.original.tenant_slug, projectId: row.original.id }}
+          to="/t/$tenantSlug"
+          params={{ tenantSlug: row.original.tenant_slug }}
           className="hover:underline"
         >
           {row.original.tenant_name}

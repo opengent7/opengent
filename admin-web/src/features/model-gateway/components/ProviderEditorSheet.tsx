@@ -297,6 +297,7 @@ function NativeProviderEditor({
   const [allowedProjectIds, setAllowedProjectIds] = useState<string[]>(
     duplicateFrom?.allowedProjectIds ?? initial?.allowed_project_ids ?? [],
   );
+  const [scopeValid, setScopeValid] = useState(true);
   const [effortRounding, setEffortRounding] = useState<EffortRounding>(
     duplicateFrom?.effortRounding ?? (initial?.effort_rounding as EffortRounding) ?? "inherit",
   );
@@ -2967,6 +2968,7 @@ function NativeProviderEditor({
                           label={t("modelGateway:providers.fields.projects")}
                           value={allowedProjectIds}
                           onChange={setAllowedProjectIds}
+                          onValidChange={setScopeValid}
                         />
                       </div>
 
@@ -3191,7 +3193,7 @@ function NativeProviderEditor({
             <Button
               type="button"
               size="sm"
-              disabled={saveMutation.isPending || addExistingAccount.isPending}
+              disabled={!scopeValid || saveMutation.isPending || addExistingAccount.isPending}
               onClick={(e) => {
                 if (consumeKeyClearGuard(e.currentTarget)) return;
                 setSaveError(null);

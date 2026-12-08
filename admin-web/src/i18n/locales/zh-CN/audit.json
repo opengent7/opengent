@@ -15,10 +15,12 @@
     "all": "全部"
   },
   "allActors": "全部操作者",
+  "allActions": "全部动作",
   "allResults": "全部结果",
   "system": "系统",
   "clear": "清除筛选",
-  "actionPlaceholder": "搜索动作…",
+  "actionPlaceholder": "筛选动作…",
+  "actionEmpty": "没有匹配的动作",
   "resourcePlaceholder": "资源类型",
   "empty": "这段时间没有审计记录",
   "emptyFiltered": "没有符合筛选条件的记录",

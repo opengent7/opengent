@@ -46,6 +46,7 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
   const [value, setValue] = useState("");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [projects, setProjects] = useState<string[]>(initial?.allowed_project_ids ?? []);
+  const [scopeValid, setScopeValid] = useState(true);
   const [error, setError] = useState<unknown>(null);
 
   const errors = {
@@ -67,7 +68,8 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
     !errors.env &&
     !errors.file &&
     !errors.value &&
-    description.length <= MAX_DESCRIPTION;
+    description.length <= MAX_DESCRIPTION &&
+    (scope !== "tenant" || scopeValid);
   const save = useApiMutation({
     mutationFn: () => {
       const common = {
@@ -197,6 +199,7 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
                   label={t("config:secrets.fields.projects")}
                   value={projects}
                   onChange={setProjects}
+                  onValidChange={setScopeValid}
                 />
               </Field>
             ) : null}

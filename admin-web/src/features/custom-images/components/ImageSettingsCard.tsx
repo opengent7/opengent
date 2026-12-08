@@ -19,10 +19,11 @@ import { imageErrorMessage } from "~/features/custom-images/errors";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-type ImageSettingsCardProps = { tenant: string; image: CustomImage };
+type ImageSettingsCardProps = { tenant: string; image: CustomImage; readOnly?: boolean };
 
-export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
+export function ImageSettingsCard({ tenant, image, readOnly = false }: ImageSettingsCardProps) {
   const { t } = useTranslation(["customImages", "common"]);
+  const [scopeValid, setScopeValid] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const schema = z.object({
     name: z
@@ -72,6 +73,7 @@ export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
       <form
         noValidate
         onSubmit={form.handleSubmit((v) => {
+          if (readOnly || (image.scope === "tenant" && !scopeValid)) return;
           setError(null);
           save.mutate(v, { onError: setError });
         })}
@@ -88,6 +90,7 @@ export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
               <FieldLabel htmlFor="cim-edit-name">{t("customImages:fields.name")}</FieldLabel>
               <Input
                 id="cim-edit-name"
+                disabled={readOnly}
                 aria-invalid={Boolean(errors.name)}
                 {...form.register("name")}
               />
@@ -100,6 +103,7 @@ export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
               <Textarea
                 id="cim-edit-description"
                 rows={2}
+                disabled={readOnly}
                 aria-invalid={Boolean(errors.description)}
                 {...form.register("description")}
               />
@@ -112,6 +116,7 @@ export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
                 render={({ field }) => (
                   <Switch
                     id="cim-edit-auto-rebuild"
+                    disabled={readOnly}
                     checked={field.value}
                     onCheckedChange={field.onChange}
                   />
@@ -137,6 +142,8 @@ export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
                       label={t("customImages:fields.allowedProjects")}
                       value={field.value}
                       onChange={field.onChange}
+                      onValidChange={setScopeValid}
+                      disabled={readOnly}
                     />
                   )}
                 />
@@ -145,7 +152,12 @@ export function ImageSettingsCard({ tenant, image }: ImageSettingsCardProps) {
           </FieldGroup>
         </CardContent>
         <CardFooter className="justify-end">
-          <Button type="submit" disabled={!isDirty || save.isPending}>
+          <Button
+            type="submit"
+            disabled={
+              readOnly || !isDirty || (image.scope === "tenant" && !scopeValid) || save.isPending
+            }
+          >
             {save.isPending ? <Spinner data-icon="inline-start" /> : null}
             {t("common:actions.save")}
           </Button>

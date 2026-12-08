@@ -177,6 +177,7 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
       {editing ? (
         <LimitsDialog
           title={t("config:quotas.editProject", { name: editing.name })}
+          description={t("config:quotas.editProjectHelp")}
           initial={editing.limits ?? {}}
           save={(v) => api.quotas.setProject({ path: { project: editing.id }, body: v })}
           invalidate={configKeys.quotas(tenant)}
@@ -191,6 +192,7 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
 function MemberQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const [cursor, setCursor] = useState<string | undefined>();
+  const tenantQuota = useQuery(tenantQuotaQuery(tenant));
   const members = useQuery(membersPageQuery(tenant, cursor));
   const pagination = useCursorPage(
     cursor,
@@ -245,7 +247,9 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
       {editing ? (
         <LimitsDialog
           title={t("config:quotas.editMember", { name: editing.name })}
+          description={t("config:quotas.editMemberHelp")}
           initial={editing.override ?? {}}
+          placeholders={tenantQuota.data?.member_defaults}
           save={(v) => api.quotas.setMember({ path: { tenant, user: editing.id }, body: v })}
           invalidate={configKeys.quotas(tenant)}
           onClose={() => setEditing(null)}

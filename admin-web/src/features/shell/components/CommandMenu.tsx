@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Building2Icon,
@@ -10,6 +10,7 @@ import {
   MoonIcon,
   PlugIcon,
   ShieldCheckIcon,
+  ShieldEllipsisIcon,
   ShieldIcon,
   SunIcon,
 } from "lucide-react";
@@ -27,9 +28,15 @@ import {
 } from "~/components/ui/command";
 import { can, membershipHasAdminAccess } from "~/features/access/permissions";
 import { signOut } from "~/features/auth/session";
-import { useCurrentAccess, useIsPlatformArea, useMe } from "~/features/shell/context";
-import { navLeaves, PLATFORM_NAV, TENANT_NAV } from "~/features/shell/nav";
+import {
+  useCurrentAccess,
+  useCurrentTenant,
+  useIsPlatformArea,
+  useMe,
+} from "~/features/shell/context";
+import { navLeaves, PLATFORM_NAV, TENANT_NAV, visibleNav } from "~/features/shell/nav";
 import { useShellStore } from "~/features/shell/store";
+import { tenantQuery } from "~/features/tenants/api";
 import { chooseLocale, LOCALES } from "~/i18n";
 import { useThemeStore } from "~/stores/theme";
 
@@ -39,10 +46,17 @@ export function CommandMenu() {
   const setOpen = useShellStore((s) => s.setCommandOpen);
   const me = useMe();
   const access = useCurrentAccess();
+  const currentTenant = useCurrentTenant();
   const platform = useIsPlatformArea();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const setMode = useThemeStore((s) => s.setMode);
+  const tenantDetail = useQuery({
+    ...tenantQuery(access?.tenant.slug ?? ""),
+    enabled: Boolean(access),
+    initialData: currentTenant ?? undefined,
+  });
+  const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -60,45 +74,57 @@ export function CommandMenu() {
     void fn();
   };
 
+  const tenantPages = (() => {
+    if (!access) return [];
+    const base = navLeaves(
+      visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }),
+    ).map((item) => ({
+      key: item.key,
+      icon: item.icon,
+      go: () => navigate({ to: item.to, params: { tenantSlug: access.tenant.slug } }),
+    }));
+    const seen = new Set(base.map((p) => p.key));
+    const extras = can(access, "model_gateway.manage")
+      ? [
+          {
+            key: "modelGatewayPolicies",
+            icon: ShieldCheckIcon,
+            go: () =>
+              navigate({
+                to: "/t/$tenantSlug/config/model-gateway-policies",
+                params: { tenantSlug: access.tenant.slug },
+              }),
+          },
+          {
+            key: "modelGatewayPii",
+            icon: ShieldEllipsisIcon,
+            go: () =>
+              navigate({
+                to: "/t/$tenantSlug/config/model-gateway-pii",
+                params: { tenantSlug: access.tenant.slug },
+              }),
+          },
+          {
+            key: "modelGatewayPlugins",
+            icon: PlugIcon,
+            go: () =>
+              navigate({
+                to: "/t/$tenantSlug/config/model-gateway-plugins",
+                params: { tenantSlug: access.tenant.slug },
+              }),
+          },
+        ].filter((p) => !seen.has(p.key))
+      : [];
+    return [...base, ...extras];
+  })();
+
   const pages = platform
     ? PLATFORM_NAV.flatMap((g) => g.items).map((item) => ({
         key: item.key,
         icon: item.icon,
         go: () => navigate({ to: item.to }),
       }))
-    : access
-      ? [
-          ...navLeaves(TENANT_NAV)
-            .filter((item) => !item.action || can(access, item.action))
-            .map((item) => ({
-              key: item.key,
-              icon: item.icon,
-              go: () => navigate({ to: item.to, params: { tenantSlug: access.tenant.slug } }),
-            })),
-          ...(can(access, "model_gateway.manage")
-            ? [
-                {
-                  key: "modelGatewayPolicies",
-                  icon: ShieldCheckIcon,
-                  go: () =>
-                    navigate({
-                      to: "/t/$tenantSlug/config/model-gateway-policies",
-                      params: { tenantSlug: access.tenant.slug },
-                    }),
-                },
-                {
-                  key: "modelGatewayPlugins",
-                  icon: PlugIcon,
-                  go: () =>
-                    navigate({
-                      to: "/t/$tenantSlug/config/model-gateway-plugins",
-                      params: { tenantSlug: access.tenant.slug },
-                    }),
-                },
-              ]
-            : []),
-        ]
-      : [];
+    : tenantPages;
 
   return (
     <CommandDialog
@@ -154,46 +180,58 @@ export function CommandMenu() {
               ))}
           </CommandGroup>
           <CommandGroup heading={t("shell:command.preferences")}>
-            <CommandItem value="theme light" onSelect={() => run(() => setMode("light"))}>
+            <CommandItem
+              value={`theme light ${t("shell:theme.light")}`}
+              onSelect={() => run(() => setMode("light"))}
+            >
               <SunIcon />
               {t("shell:theme.light")}
             </CommandItem>
-            <CommandItem value="theme dark" onSelect={() => run(() => setMode("dark"))}>
+            <CommandItem
+              value={`theme dark ${t("shell:theme.dark")}`}
+              onSelect={() => run(() => setMode("dark"))}
+            >
               <MoonIcon />
               {t("shell:theme.dark")}
             </CommandItem>
-            <CommandItem value="theme system" onSelect={() => run(() => setMode("system"))}>
+            <CommandItem
+              value={`theme system ${t("shell:theme.system")}`}
+              onSelect={() => run(() => setMode("system"))}
+            >
               <MonitorIcon />
               {t("shell:theme.system")}
             </CommandItem>
-            {LOCALES.filter((l) => l !== i18n.language).map((l) => (
-              <CommandItem
-                key={l}
-                value={`language ${l}`}
-                onSelect={() => run(() => chooseLocale(l))}
-              >
-                <LanguagesIcon />
-                {t("shell:language.switchTo", { language: t(`common:locales.${l}`) })}
-              </CommandItem>
-            ))}
+            {LOCALES.filter((l) => l !== i18n.language).map((l) => {
+              const label = t("shell:language.switchTo", { language: t(`common:locales.${l}`) });
+              return (
+                <CommandItem
+                  key={l}
+                  value={`language ${l} ${t(`common:locales.${l}`)} ${label}`}
+                  onSelect={() => run(() => chooseLocale(l))}
+                >
+                  <LanguagesIcon />
+                  {label}
+                </CommandItem>
+              );
+            })}
           </CommandGroup>
           <CommandGroup heading={t("shell:command.account")}>
             <CommandItem
-              value="account model keys api key"
+              value={`account model keys api key ${t("shell:userMenu.modelKeys")}`}
               onSelect={() => run(() => navigate({ to: "/account/model-keys" }))}
             >
               <KeyIcon />
               {t("shell:userMenu.modelKeys")}
             </CommandItem>
             <CommandItem
-              value="account password"
+              value={`account password ${t("shell:userMenu.changePassword")}`}
               onSelect={() => run(() => navigate({ to: "/change-password" }))}
             >
               <KeyRoundIcon />
               {t("shell:userMenu.changePassword")}
             </CommandItem>
             <CommandItem
-              value="account sign out"
+              value={`account sign out ${t("common:actions.signOut")}`}
               onSelect={() =>
                 run(async () => {
                   await signOut().catch(() => undefined);

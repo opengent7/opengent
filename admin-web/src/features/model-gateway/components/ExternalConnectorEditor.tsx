@@ -228,6 +228,7 @@ export function ExternalConnectorEditor({
     }
   }, [editing, firstEnabledExternal, form, initialPluginKey]);
 
+  const [scopeValid, setScopeValid] = useState(true);
   const pluginKey = useWatch({ control: form.control, name: "plugin_key" });
   const autoDisable = useWatch({ control: form.control, name: "auto_disable_missing" });
   const managementScope = useWatch({ control: form.control, name: "management_scope" });
@@ -419,6 +420,7 @@ export function ExternalConnectorEditor({
           noValidate
           className="flex flex-1 flex-col overflow-hidden"
           onSubmit={form.handleSubmit((v) => {
+            if (!scopeValid) return;
             setError(null);
             save.mutate(v, { onError: setError });
           })}
@@ -763,6 +765,7 @@ export function ExternalConnectorEditor({
                       label={t("modelGateway:providers.fields.projects")}
                       value={field.value}
                       onChange={field.onChange}
+                      onValidChange={setScopeValid}
                     />
                   )}
                 />
@@ -866,7 +869,10 @@ export function ExternalConnectorEditor({
             <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
               {t("common:actions.cancel")}
             </Button>
-            <Button type="submit" disabled={save.isPending || !attested || pluginBlocked}>
+            <Button
+              type="submit"
+              disabled={!scopeValid || save.isPending || !attested || pluginBlocked}
+            >
               {save.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("common:actions.save")}
             </Button>

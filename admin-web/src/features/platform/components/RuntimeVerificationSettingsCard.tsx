@@ -12,8 +12,9 @@ import { Input } from "~/components/ui/input";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   platformKeys,
+  verificationMembersQuery,
+  verificationOwnerQuery,
   verificationProjectsQuery,
-  verificationUsersQuery,
   useTenantNames,
 } from "~/features/platform/api";
 import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
@@ -22,10 +23,15 @@ import { verificationSettingsSchema } from "~/features/platform/verification";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
-type PlatformUser = components["schemas"]["PlatformUser"];
+type TenantMember = components["schemas"]["TenantMember"];
 
-function ownerOption(user: PlatformUser | undefined): SearchPickerOption | undefined {
-  return user ? { value: user.id, label: `${user.name} (${user.email})` } : undefined;
+function ownerOption(member: TenantMember | undefined): SearchPickerOption | undefined {
+  return member
+    ? {
+        value: member.user_id,
+        label: member.name ? `${member.name} (${member.email})` : member.email,
+      }
+    : undefined;
 }
 
 type RuntimeVerificationSettingsCardProps = { settings: components["schemas"]["SystemSettings"] };
@@ -45,18 +51,20 @@ export function RuntimeVerificationSettingsCard({
   const projects = useQuery(verificationProjectsQuery(value.tenant_id));
   const [ownerSearch, setOwnerSearch] = useState("");
   const ownerQuery = useDebouncedValue(ownerSearch.trim());
-  const users = useQuery({
-    ...verificationUsersQuery(ownerQuery),
-    enabled: Boolean(value.tenant_id),
+  const members = useQuery({
+    ...verificationMembersQuery(value.tenant_id, ownerQuery),
     placeholderData: keepPreviousData,
   });
   const [owner, setOwner] = useState<SearchPickerOption | null>(
     initial.owner_id ? { value: initial.owner_id, label: initial.owner_id } : null,
   );
+  const needsOwnerResolve = Boolean(value.tenant_id && owner && owner.label === owner.value);
+  const resolvedOwner = useQuery({
+    ...verificationOwnerQuery(value.tenant_id, owner?.value ?? ""),
+    enabled: needsOwnerResolve,
+  });
   const activeProjects = (projects.data ?? []).filter((x) => x.status === "active");
-  const activeUsers = (users.data?.items ?? []).filter(
-    (x) => x.status === "active" && x.tenants.some((tenant) => tenant.id === value.tenant_id),
-  );
+  const activeMembers = (members.data?.items ?? []).filter((x) => x.status === "active");
   const valid =
     verificationSettingsSchema.safeParse(value).success &&
     tenants.tenant(value.tenant_id)?.status === "active" &&
@@ -79,7 +87,14 @@ export function RuntimeVerificationSettingsCard({
     invalidate: [platformKeys.settings()],
     success: t("settings:saved"),
   });
-  const error = save.error ?? tenants.query.error ?? projects.error ?? users.error;
+  const error =
+    save.error ?? tenants.query.error ?? projects.error ?? members.error ?? resolvedOwner.error;
+  const displayOwner =
+    owner && owner.label === owner.value
+      ? (ownerOption(activeMembers.find((x) => x.user_id === owner.value)) ??
+        ownerOption(resolvedOwner.data?.items.find((x) => x.user_id === owner.value)) ??
+        owner)
+      : owner;
   return (
     <SettingsCardForm
       title={t("platform:verification.settingsTitle")}
@@ -120,20 +135,16 @@ export function RuntimeVerificationSettingsCard({
           <SearchPicker
             label={t("platform:verification.owner")}
             placeholder={t("platform:verification.ownerPick")}
-            value={
-              owner && owner.label === owner.value
-                ? (ownerOption(activeUsers.find((x) => x.id === owner.value)) ?? owner)
-                : owner
-            }
-            options={activeUsers.map((x) => ownerOption(x)!)}
+            value={displayOwner}
+            options={activeMembers.map((x) => ownerOption(x)!)}
             search={ownerSearch}
             onSearchChange={setOwnerSearch}
             onChange={(o) => {
               setOwner(o);
               setValue({ ...value, owner_id: o.value });
             }}
-            loading={users.isFetching}
-            truncated={Boolean(users.data?.next_page_token)}
+            loading={members.isFetching}
+            truncated={Boolean(members.data?.next_page_token)}
             emptyText={t("platform:verification.ownerEmpty")}
             disabled={!value.tenant_id}
           />

@@ -31,6 +31,7 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 	}
 	var (
 		out    sqlc.BreakGlassGrant
+		view   BreakGlassGrantView
 		notice *pendingNotice
 	)
 	now := s.clock.Now()
@@ -64,19 +65,23 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 		if notice, err = s.notifyUser(ctx, q, out, inst, req.GranteeID, "share_granted", now); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createInstanceShare", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{
 				"grant_id": out.ID, "grantee_id": req.GranteeID, "duration_minutes": req.DurationMinutes,
 				"include_filesystem": req.IncludeFilesystem,
 			},
-		})
+		}); err != nil {
+			return err
+		}
+		view = enrichBreakGlassView(ctx, q, sc.TenantID, newBreakGlassGrantView(out))
+		return nil
 	})
 	if err != nil {
 		return BreakGlassGrantView{}, fmt.Errorf("share %s: %w", instanceID, err)
 	}
 	s.sendMail(ctx, notice)
-	return newBreakGlassGrantView(out), nil
+	return view, nil
 }
 
 func checkShareGrantee(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, granteeID string) error {

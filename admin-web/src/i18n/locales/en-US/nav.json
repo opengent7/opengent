@@ -45,6 +45,7 @@
     "routeGroups": "Routing & policies",
     "modelGatewayHealth": "Live diagnostics",
     "modelGatewayPolicies": "Policy rules",
+    "modelGatewayPii": "PII masking",
     "modelGatewayPlugins": "Model gateway plugins",
     "platformModelGatewayPlugins": "Model gateway plugins",
     "customImages": "Custom images",

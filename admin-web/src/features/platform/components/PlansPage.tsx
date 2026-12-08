@@ -59,9 +59,11 @@ export function PlansPage() {
 type PlanCardProps = { plan: Plan };
 
 function PlanCard({ plan }: PlanCardProps) {
-  const { t } = useTranslation(["platform", "common"]);
+  const { t } = useTranslation(["platform", "common", "config"]);
   const [name, setName] = useState(plan.name);
-  const [maxProjects, setMaxProjects] = useState(plan.max_projects ?? 0);
+  const [maxProjects, setMaxProjects] = useState<number | undefined>(
+    plan.max_projects ? plan.max_projects : undefined,
+  );
   const [quotas, setQuotas] = useState(plan.default_quotas);
   const [selfService, setSelfService] = useState(plan.self_service ?? false);
   const [allowSaasSandbox, setAllowSaasSandbox] = useState(plan.allow_saas_sandbox ?? false);
@@ -71,12 +73,11 @@ function PlanCard({ plan }: PlanCardProps) {
     allowSaasSandbox !== (plan.allow_saas_sandbox ?? false) ||
     allowRelay !== (plan.allow_relay ?? false) ||
     name !== plan.name ||
-    maxProjects !== (plan.max_projects ?? 0) ||
+    (maxProjects ?? 0) !== (plan.max_projects ?? 0) ||
     JSON.stringify(quotas) !== JSON.stringify(plan.default_quotas);
   const valid =
     name.trim() !== "" &&
-    Number.isInteger(maxProjects) &&
-    maxProjects >= 0 &&
+    (maxProjects === undefined || (Number.isInteger(maxProjects) && maxProjects >= 0)) &&
     planQuotasValid(quotas);
   const save = useApiMutation({
     mutationFn: () =>
@@ -84,7 +85,7 @@ function PlanCard({ plan }: PlanCardProps) {
         path: { plan: plan.id },
         body: {
           name: name.trim(),
-          max_projects: maxProjects,
+          max_projects: maxProjects ?? 0,
           default_quotas: quotas,
           self_service: selfService,
           allow_saas_sandbox: allowSaasSandbox,
@@ -126,8 +127,11 @@ function PlanCard({ plan }: PlanCardProps) {
                 id={`plan-${plan.id}-projects`}
                 type="number"
                 min={0}
-                value={maxProjects}
-                onChange={(e) => setMaxProjects(e.target.value === "" ? 0 : Number(e.target.value))}
+                value={maxProjects ?? ""}
+                placeholder={t("config:quotas.unlimited")}
+                onChange={(e) =>
+                  setMaxProjects(e.target.value === "" ? undefined : Number(e.target.value))
+                }
               />
             </Field>
           </div>

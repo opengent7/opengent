@@ -3294,6 +3294,10 @@ class BreakGlassGrant(_ExtraModel[Any]):
     approval_mode: BreakGlassGrantApprovalMode
     status: BreakGlassGrantStatus
     created_at: datetime.datetime
+    instance_name: Unset | str = UNSET
+    project_name: Unset | str = UNSET
+    requester_name: Unset | str = UNSET
+    requester_email: Unset | str = UNSET
     approval_deadline: Unset | datetime.datetime = UNSET
     activated_at: Unset | datetime.datetime = UNSET
     expires_at: Unset | datetime.datetime = UNSET
