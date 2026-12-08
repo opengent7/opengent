@@ -326,8 +326,12 @@
           "help": "The image includes a pinned code-server, so instance owners can open an IDE in the browser through port previews (requires a preview domain on the platform)."
         },
         "agent_packages": {
-          "label": "Agent packages",
-          "help": "The Claude Code and Codex wrapper scripts in the image support packages mounted per version; used when the platform's Agent CLI source is \"packages\"."
+          "label": "Agent packages (deprecated)",
+          "help": "Deprecated: legacy mounted packages for Claude Code and Codex. Superseded by preinstalled Runtime CLIs and CLI overrides."
+        },
+        "managed_policy": {
+          "label": "Managed policy",
+          "help": "The image exposes a read-only /etc/t3code/policy.json entry written by og-init before T3 starts to enforce driver allowlists and wrapper paths natively."
         }
       }
     },
@@ -692,7 +696,7 @@
     "description": "Where built-in agents (Claude Code, Codex) get their command line inside instances. Changes apply when an instance next starts, wakes or restarts.",
     "deprecatedBadge": "Deprecated",
     "collapsedTitle": "Advanced: Agent CLI package overrides (deprecated)",
-    "collapsedDescription": "Built-in CLIs are preinstalled in the Runtime image by default. Expand only for existing Docker / SSH deployments using legacy object-storage package mounts.",
+    "collapsedDescription": "Superseded by preinstalled Runtime CLIs and universal CLI overrides across all targets. Expand only for existing Docker / SSH deployments using legacy object-storage package mounts.",
     "expand": "Expand advanced settings",
     "collapse": "Collapse",
     "cliSource": "Source",

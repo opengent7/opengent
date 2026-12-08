@@ -326,8 +326,12 @@
           "help": "镜像包含固定版本的 code-server，实例所有者可以经端口预览在浏览器中打开 IDE（需要平台配置预览域名）。"
         },
         "agent_packages": {
-          "label": "Agent 制品",
-          "help": "镜像中 Claude Code 与 Codex 的包装脚本支持按版本挂载的制品；平台的 Agent CLI 来源为“制品”时生效。"
+          "label": "Agent 制品（已废弃）",
+          "help": "已废弃：Claude Code 与 Codex 的旧版挂载制品机制，已由 Runtime 镜像预装与通用 CLI 覆盖取代。"
+        },
+        "managed_policy": {
+          "label": "托管策略（ManagedPolicy）",
+          "help": "镜像预建只读 /etc/t3code/policy.json 入口，由 og-init 在启动 T3 前原子写入以原生强制执行驱动白名单与包装路径锁定。"
         }
       }
     },
@@ -690,9 +694,9 @@
   "agentPackages": {
     "title": "Agent CLI 来源",
     "description": "内置 Agent（Claude Code、Codex）在实例中使用哪里的命令行。变更在实例下次启动、唤醒或重启时生效。",
-    "deprecatedBadge": "即将废弃",
-    "collapsedTitle": "高级：Agent CLI 制品覆盖（即将废弃）",
-    "collapsedDescription": "默认由 Runtime 镜像统一预装并提供内置 CLI；仅存量启用了对象存储制品挂载的 Docker / SSH 部署需要展开调整。",
+    "deprecatedBadge": "已废弃",
+    "collapsedTitle": "高级：Agent CLI 制品覆盖（已废弃）",
+    "collapsedDescription": "已由 Runtime 镜像预装与通用 CLI 覆盖（全目标通道 C）取代；仅存量启用了对象存储制品挂载的 Docker / SSH 部署需要展开调整。",
     "expand": "展开高级设置",
     "collapse": "收起",
     "cliSource": "来源",

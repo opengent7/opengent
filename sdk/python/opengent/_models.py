@@ -306,6 +306,14 @@ class CreateModelRouteGroupRequestPiiMaskingOverride(_StrEnum):
     BYPASS = "bypass"
 
 
+class CreateRuntimeCliOverrideRequestDriver(_StrEnum):
+    CLAUDEAGENT = "claudeAgent"
+    CODEX = "codex"
+    OPENCODE = "opencode"
+    PI = "pi"
+    ANTIGRAVITY = "antigravity"
+
+
 class CreateRuntimeRolloutRequestStrategy(_StrEnum):
     ON_NEXT_START = "on_next_start"
     WHEN_IDLE = "when_idle"
@@ -2164,12 +2172,18 @@ class RoleMappingRole(_StrEnum):
     AUDITOR = "auditor"
 
 
+class RuntimeCliOverrideStatus(_StrEnum):
+    PUBLISHED = "published"
+    BLOCKED = "blocked"
+
+
 class RuntimeFeature(_StrEnum):
     TRUSTED_ISSUER = "trusted_issuer"
     MCP_ASSERTION = "mcp_assertion"
     ACPQWEN_CODE = "acp:qwen-code"
     IDECODE_SERVER = "ide:code-server"
     AGENT_PACKAGES = "agent-packages"
+    MANAGED_POLICY = "managed_policy"
 
 
 class RuntimeManifestSchema(_IntEnum):
@@ -3695,6 +3709,13 @@ class CreateProjectRequest(_ExtraModel[Any]):
 
 
 @define
+class CreateRuntimeCliOverrideRequest(_ExtraModel[Any]):
+    driver: CreateRuntimeCliOverrideRequestDriver
+    version: str
+    packages: AgentPackages
+
+
+@define
 class CreateRuntimeRequest(_ExtraModel[Any]):
     version: str
     image: str
@@ -4912,6 +4933,11 @@ class ListProjectMembersResponse200(_ExtraModel[Any]):
 @define
 class ListProviderDefinitionsResponse200(_ExtraModel[Any]):
     items: list[ProviderDefinition]
+
+
+@define
+class ListRuntimeCliOverridesResponse200(_ExtraModel[Any]):
+    items: list[RuntimeCliOverride]
 
 
 @define
@@ -7236,6 +7262,22 @@ class RotateModelVirtualKeyRequest(_ExtraModel[Any]):
 
 
 @define
+class RuntimeCliOverride(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"bin_": "bin"}
+    id: str
+    driver: str
+    key: str
+    bin_: str
+    version: str
+    packages: AgentPackages
+    status: RuntimeCliOverrideStatus
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    blocked_reason: Unset | str = UNSET
+    created_by: Unset | str = UNSET
+
+
+@define
 class RuntimeManifest(_ExtraModel[Any]):
     schema: RuntimeManifestSchema
     version: str
@@ -8681,6 +8723,8 @@ __all__ = [
     "CreateModelVirtualKeyRequest",
     "CreatePoolGrantRequest",
     "CreateProjectRequest",
+    "CreateRuntimeCliOverrideRequest",
+    "CreateRuntimeCliOverrideRequestDriver",
     "CreateRuntimeRequest",
     "CreateRuntimeRequestAgentConstraints",
     "CreateRuntimeRolloutRequest",
@@ -8912,6 +8956,7 @@ __all__ = [
     "ListPlatformImageBuildsStatusItem",
     "ListProjectMembersResponse200",
     "ListProviderDefinitionsResponse200",
+    "ListRuntimeCliOverridesResponse200",
     "ListRuntimeVerificationsResponse200",
     "ListRuntimesResponse200",
     "ListSecretsScope",
@@ -9315,6 +9360,8 @@ __all__ = [
     "RoleMapping",
     "RoleMappingRole",
     "RotateModelVirtualKeyRequest",
+    "RuntimeCliOverride",
+    "RuntimeCliOverrideStatus",
     "RuntimeFeature",
     "RuntimeManifest",
     "RuntimeManifestClis",

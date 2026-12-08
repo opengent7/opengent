@@ -61,23 +61,25 @@ type Agent struct {
 	mdl      net.Listener
 	http     *http.Server
 
-	applyMu          sync.Mutex
-	runEnv           map[string]string
-	baseEnv          map[string]string
-	pkgEnv           map[string]string
-	modelSubstituted bool
-	capEnvKeys       map[string]struct{}
-	provider         *capsync.CodexProvider
-	capBaseline      *capabilityBaseline
-	applied          *ConfigRequest
-	appliedFiles     []oginit.File
-	trimmedSettings  string
+	applyMu              sync.Mutex
+	runEnv               map[string]string
+	baseEnv              map[string]string
+	pkgEnv               map[string]string
+	modelSubstituted     bool
+	capEnvKeys           map[string]struct{}
+	provider             *capsync.CodexProvider
+	capBaseline          *capabilityBaseline
+	applied              *ConfigRequest
+	appliedFiles         []oginit.File
+	appliedManagedPolicy string
+	trimmedSettings      string
 
 	jobs snapshotJobs
 
 	identity atomic.Pointer[Identity]
 
 	acp           atomic.Pointer[[]ACPAgentStatus]
+	cliOverrides  atomic.Pointer[[]ACPAgentStatus]
 	agentPackages atomic.Pointer[[]AgentPackageStatus]
 
 	manifest      *domain.RuntimeManifest
@@ -280,12 +282,16 @@ type ConfigRequest struct {
 	// 为 true 时按 DriverPolicies 精确启用网关型 Provider（空切片表示租户禁用了全部驱动）；为 false 时沿用默认 claudeAgent + codex。
 	DriverPolicyEnforced bool                   `json:"driver_policy_enforced,omitempty"`
 	DriverPolicies       []adapter.DriverPolicy `json:"driver_policies,omitempty"`
-	Secrets              []Secret               `json:"secrets,omitempty"`
+	// 为 true 时生成并由 og-init 写入只读 T3Code ManagedPolicy（D-131 Phase 3）；旧版 Runtime 不置位以平滑回退。
+	ManagedPolicy bool     `json:"managed_policy,omitempty"`
+	Secrets       []Secret `json:"secrets,omitempty"`
 	// nil 表示移除全部托管条目。
-	Capabilities      *Capabilities      `json:"capabilities,omitempty"`
-	ACPAgents         []adapter.ACPAgent `json:"acp_agents,omitempty"`
-	AgentPackages     []AgentPackage     `json:"agent_packages,omitempty"`
-	AgentPackageSkips []AgentPackageSkip `json:"-"`
+	Capabilities      *Capabilities         `json:"capabilities,omitempty"`
+	ACPAgents         []adapter.ACPAgent    `json:"acp_agents,omitempty"`
+	CLIOverrides      []adapter.CLIOverride `json:"cli_overrides,omitempty"`
+	SyncCLIOverrides  bool                  `json:"sync_cli_overrides,omitempty"`
+	AgentPackages     []AgentPackage        `json:"agent_packages,omitempty"`
+	AgentPackageSkips []AgentPackageSkip    `json:"-"`
 }
 
 const MaxConfigBytes = 160 << 20
@@ -296,6 +302,7 @@ type SyncResult struct {
 	Warnings        []string                `json:"warnings,omitempty"`
 	Removed         []string                `json:"removed,omitempty"`
 	ACPAgents       []ACPAgentStatus        `json:"acp_agents,omitempty"`
+	CLIOverrides    []ACPAgentStatus        `json:"cli_overrides,omitempty"`
 	AgentPackages   []AgentPackageStatus    `json:"agent_packages,omitempty"`
 	Manifest        *domain.RuntimeManifest `json:"manifest,omitempty"`
 	ManifestError   string                  `json:"manifest_error,omitempty"`
@@ -343,6 +350,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	var acpStatuses []ACPAgentStatus
 	req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), req.ACPAgents, req.Env)
+	cliStatuses := a.syncCLIOverrides(r.Context(), req.CLIOverrides, req.SyncCLIOverrides, req.Env)
 	ex, err := Expand(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -391,8 +399,9 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		Secrets:            secrets,
 		Capabilities:       plan,
 		CapabilityBaseline: rawBaseline,
+		ManagedPolicy:      ex.ManagedPolicy,
 	})
-	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, AgentPackages: pkgStatuses}
+	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, CLIOverrides: cliStatuses, AgentPackages: pkgStatuses}
 	if resp != nil {
 		res.Warnings = append(res.Warnings, resp.Warnings...)
 		res.Removed = resp.Removed
@@ -408,15 +417,16 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.acp.Store(&acpStatuses)
+	a.cliOverrides.Store(&cliStatuses)
 	a.agentPackages.Store(&pkgStatuses)
 	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.capBaseline = &baseline
-	a.applied, a.appliedFiles, a.trimmedSettings = &req, ex.Files, ""
+	a.applied, a.appliedFiles, a.appliedManagedPolicy, a.trimmedSettings = &req, ex.Files, domain.ManagedPolicyDigest(ex.ManagedPolicy), ""
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
 		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins),
 		"acp_agents", len(ex.ACPAgents))
-	if len(res.Removed) > 0 || len(res.ACPAgents) > 0 || len(res.AgentPackages) > 0 {
+	if len(res.Removed) > 0 || len(res.ACPAgents) > 0 || len(res.CLIOverrides) > 0 || len(res.AgentPackages) > 0 {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
@@ -597,11 +607,14 @@ type StatusResponse struct {
 	DrainRunID      string `json:"drain_run_id,omitempty"`
 	// 旧版不报告时，非默认 IDE 策略禁止打开。
 	IDEOptions bool `json:"ide_options,omitempty"`
+	// 仅连接的 og-init 具备只读 /etc/t3code/policy.json 写入能力时声明（D-131 Phase 3）。
+	ManagedPolicy bool `json:"managed_policy,omitempty"`
 	// 旧版不报告时控制面默认仅用格式 1。
 	SnapshotFormats []int `json:"snapshot_formats,omitempty"`
 	// 仅连接的 og-init 支持 staged restore 时声明。
 	RestoreProtocol string                  `json:"restore_protocol,omitempty"`
 	ACPAgents       []ACPAgentStatus        `json:"acp_agents,omitempty"`
+	CLIOverrides    []ACPAgentStatus        `json:"cli_overrides,omitempty"`
 	AgentPackages   []AgentPackageStatus    `json:"agent_packages,omitempty"`
 	Manifest        *domain.RuntimeManifest `json:"manifest,omitempty"`
 	ManifestError   string                  `json:"manifest_error,omitempty"`
@@ -617,6 +630,9 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	if acp := a.acp.Load(); acp != nil {
 		out.ACPAgents = *acp
 	}
+	if clis := a.cliOverrides.Load(); clis != nil {
+		out.CLIOverrides = *clis
+	}
 	if pkgs := a.agentPackages.Load(); pkgs != nil {
 		out.AgentPackages = *pkgs
 	}
@@ -628,6 +644,7 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
 		out.RuntimeRunning, out.Restarts, out.DrainRunID = resp.Status.RuntimeRunning, resp.Status.Restarts, resp.Status.RunOpID
+		out.ManagedPolicy = resp.Status.ManagedPolicy
 		if _, ok := a.cfg.Init.(VolumeStreamer); ok && resp.Status.RestoreProtocol == RestoreProtocolStagedV1 {
 			out.RestoreProtocol = RestoreProtocolStagedV1
 		}

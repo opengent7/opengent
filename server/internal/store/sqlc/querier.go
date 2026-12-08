@@ -36,6 +36,8 @@ type Querier interface {
 	// 下发节点 / Provider 指令前推进阶段并按 GREATEST(attempts, max_dispatched_attempt) + 1 递增命令序号：
 	// 即使上一版本副本在 restart / HOST_FIREWALL_UNHEALTHY 路径把 attempts 重置为 0，也不会复用已下发过的序号。
 	BeginOperationCommand(ctx context.Context, arg BeginOperationCommandParams) (Operation, error)
+	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
+	BlockRuntimeCLIOverride(ctx context.Context, arg BlockRuntimeCLIOverrideParams) (RuntimeCliOverride, error)
 	ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRolloutParams) (RuntimeRollout, error)
 	ClaimAgentArtifact(ctx context.Context, arg ClaimAgentArtifactParams) (AgentArtifact, error)
 	// 在实例行锁事务内原子声明释放持有者所有权（标记 release_requested_at、清除非活跃重启绑定并写入唯一 release_token），
@@ -171,6 +173,8 @@ type Querier interface {
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateRegistrationToken(ctx context.Context, arg CreateRegistrationTokenParams) (RegistrationToken, error)
 	CreateRegistryRobot(ctx context.Context, arg CreateRegistryRobotParams) (RegistryRobotCredential, error)
+	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
+	CreateRuntimeCLIOverride(ctx context.Context, arg CreateRuntimeCLIOverrideParams) (RuntimeCliOverride, error)
 	CreateRuntimeRollout(ctx context.Context, arg CreateRuntimeRolloutParams) (RuntimeRollout, error)
 	CreateRuntimeVerification(ctx context.Context, arg CreateRuntimeVerificationParams) (RuntimeVerification, error)
 	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
@@ -242,6 +246,8 @@ type Querier interface {
 	// scope: platform 超级管理员管理资源池授权。
 	DeletePoolGrant(ctx context.Context, id string) (TargetPoolGrant, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
+	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
+	DeleteRuntimeCLIOverride(ctx context.Context, id string) (int64, error)
 	DeleteSandboxTemplate(ctx context.Context, arg DeleteSandboxTemplateParams) (int64, error)
 	DeleteSecret(ctx context.Context, arg DeleteSecretParams) (int64, error)
 	DeleteSkill(ctx context.Context, arg DeleteSkillParams) (int64, error)
@@ -429,6 +435,8 @@ type Querier interface {
 	GetRegistryTargetType(ctx context.Context, arg GetRegistryTargetTypeParams) (string, error)
 	GetRelayCertRenewal(ctx context.Context, id string) (RelayCertRenewal, error)
 	GetRelaySettings(ctx context.Context) ([]byte, error)
+	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
+	GetRuntimeCLIOverride(ctx context.Context, id string) (RuntimeCliOverride, error)
 	GetRuntimeRegistrationSettings(ctx context.Context) ([]byte, error)
 	GetRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
 	GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeRolloutInstanceParams) (RuntimeRolloutInstance, error)
@@ -705,6 +713,8 @@ type Querier interface {
 	// scope: platform 模板清扫任务扫描已回收构建遗留的沙箱模板。
 	ListPrunedSandboxTemplates(ctx context.Context, arg ListPrunedSandboxTemplatesParams) ([]ListPrunedSandboxTemplatesRow, error)
 	ListPublishedModelRouteRevisions(ctx context.Context, tenantID string) ([]ModelRouteRevision, error)
+	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
+	ListPublishedRuntimeCLIOverrides(ctx context.Context) ([]RuntimeCliOverride, error)
 	// scope: platform 构建调度扫描排队中的构建（跨租户的构建队列）。
 	// 按创建顺序游标读取，跳过已达并发上限的租户与无空闲构建槽位的架构，避免队头阻塞。
 	ListQueuedImageBuilds(ctx context.Context, arg ListQueuedImageBuildsParams) ([]CustomImageBuild, error)
@@ -716,6 +726,8 @@ type Querier interface {
 	ListRenewableSandboxInstances(ctx context.Context, arg ListRenewableSandboxInstancesParams) ([]ListRenewableSandboxInstancesRow, error)
 	ListResolvableImageBuilds(ctx context.Context, arg ListResolvableImageBuildsParams) ([]ListResolvableImageBuildsRow, error)
 	ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error)
+	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
+	ListRuntimeCLIOverrides(ctx context.Context) ([]RuntimeCliOverride, error)
 	// scope: platform Runtime 灰度发布任务在平台作用域扫描各租户候选实例。
 	ListRuntimeRolloutCandidates(ctx context.Context, arg ListRuntimeRolloutCandidatesParams) ([]AgentInstance, error)
 	ListRuntimeRolloutSuperAdmins(ctx context.Context) ([]ListRuntimeRolloutSuperAdminsRow, error)

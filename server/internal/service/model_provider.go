@@ -617,7 +617,7 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 
 // 仅返回值含明文并写拉取审计；开启 instance_model_gateway 时不读取/解密模型供应商。
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
-	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}}
+	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}, ManagedPolicy: opts.ManagedPolicy}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
 		if err != nil {

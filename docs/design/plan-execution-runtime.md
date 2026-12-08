@@ -148,6 +148,8 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 
 ### 6.1 Agent Package 分发（PRD §9.3、§9.7）
 
+> **状态更新（2026-12-08，D-131 Phase 3）**：本节所述的通道 B（`agent-packages` 节点只读挂载制品分发机制）已正式标记为**废弃（deprecated）**，由 **[D-131 方案](plan-runtime-provider-catalog.md)** 的 **通道 A（Runtime 镜像薄层预装）+ 通道 C（通用 `runtime_cli_overrides` / `~/.opengent/cli/<key>` 全目标覆盖安装器，支持 Docker、SSH、Kubernetes 与全部沙箱平台）** 取代。既有 OpenAPI 端点（`/platform/agent-package-settings`、`/agent-package-policy`、`/instances/{instance}/agent-versions`、制品拉取与上传）保留兼容并标记 `deprecated: true`，不再扩展新目标或新 Agent。
+
 > 2026-10-25：已实施（#300 数据模型、拉取与上传；#304 平台开关、版本解析与 Docker 节点缓存；#305 SSH 节点；第 243–266 项的管理员开关见下表）。现状以 `docs/runtime/arch-platform.md`"Agent 制品"为准，运维见 `ops-deploy-compose.md`、`ops-ssh-target.md`，操作见 `guide-admin-platform.md`"Agent 目录"与 `guide-admin-tenant.md`"Agent 版本"。待确认事项为 `用户待确认下.md` 第 243–252 项。
 
 与上面第 1–3 步的差别：期望的 Agent 与版本由控制面在 Ensure 与配置时解析，节点（不是 Runtime Agent）下载并只读挂载制品，Runtime Agent 只核对清单并通过 `OPENGENT_AGENT_HOME_<KEY>` 告诉包装脚本；不新增 `/etc/profile.d` 的 PATH 设置（og-init 已让 `/opt/opengent/bin` 排在最前）。平台开关"Agent CLI 来源"默认 `image`，即仍使用 Runtime 镜像预装的 CLI。

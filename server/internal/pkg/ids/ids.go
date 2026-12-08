@@ -82,6 +82,7 @@ const (
 	RegistryRobotCredential Kind = "rrc"
 	RelayCertRenewal        Kind = "rcr"
 	AgentArtifact           Kind = "aga"
+	CLIOverride             Kind = "clo"
 )
 
 // 平台资源池保留系统租户，须与迁移中的 app_pool_tenant() 一致。
@@ -96,7 +97,7 @@ var prefixes = map[Kind]bool{
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
 	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
 	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayPolicy: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, ModelContinuation: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
-	RelayCertRenewal: true, AgentArtifact: true, EnvironmentRun: true,
+	RelayCertRenewal: true, AgentArtifact: true, CLIOverride: true, EnvironmentRun: true,
 }
 
 var (

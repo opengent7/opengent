@@ -8,6 +8,7 @@ const FEATURE_KEYS = {
   "acp:qwen-code": "acp_qwen_code",
   "ide:code-server": "ide_code_server",
   "agent-packages": "agent_packages",
+  managed_policy: "managed_policy",
 } as const satisfies Record<RuntimeFeature, string>;
 
 type RuntimeFeatureKey = (typeof FEATURE_KEYS)[RuntimeFeature];

@@ -25,13 +25,14 @@ func EnvironmentIDFile(environmentID string) oginit.File {
 }
 
 type Expanded struct {
-	Env        map[string]string
-	Files      []oginit.File
-	Plan       capsync.Plan
-	Warnings   []string
-	ACPAgents  []string
-	BaseEnv    map[string]string
-	CapEnvKeys map[string]struct{}
+	Env           map[string]string
+	Files         []oginit.File
+	Plan          capsync.Plan
+	ManagedPolicy json.RawMessage
+	Warnings      []string
+	ACPAgents     []string
+	BaseEnv       map[string]string
+	CapEnvKeys    map[string]struct{}
 }
 
 // 按客户端协议选出的模型来源：Claude 用 anthropic，Codex 用 responses，OpenAI ACP 用 chat。
@@ -147,6 +148,8 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	instances := map[string]any{}
 	modelLists := map[string][]string{}
 	protected := map[string]bool{}
+	var enabledDrivers []string
+	managedDriverEnv := map[string][]domain.ManagedProviderEnvVar{}
 	builtin := func(p adapter.ModelProvider, o adapter.Output, names []string) {
 		for _, k := range o.DropEnv {
 			if _, ok := out.Env[k]; ok {
@@ -161,6 +164,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		maps.Copy(config, o.T3Config)
 		instances[o.T3Driver] = map[string]any{"driver": o.T3Driver, "config": config}
 		modelLists[o.T3Driver] = adapter.CustomModelSlugs(o.CustomModels)
+		enabledDrivers = append(enabledDrivers, o.T3Driver)
 	}
 	policies := req.DriverPolicies
 	if !req.DriverPolicyEnforced {
@@ -184,6 +188,11 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			if p, ok := sources[proto]; ok {
 				p.Models = adapter.ReorderModels(p.Models, dp.DefaultModel)
 				builtin(p, claudecode.Configure(p), claudecode.EnvNames)
+				if domain.SafeManagedPolicyURL(p.BaseURL) {
+					managedDriverEnv[domain.ProviderDriverClaudeAgent] = []domain.ManagedProviderEnvVar{
+						{Name: "ANTHROPIC_BASE_URL", Value: p.BaseURL},
+					}
+				}
 			}
 		case domain.ProviderDriverCodex:
 			proto := dp.Protocol
@@ -244,6 +253,18 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		plan.CodexProvider = out.Plan.CodexProvider
 		out.Plan = plan
 		out.CapEnvKeys = capKeys
+	}
+	if req.ManagedPolicy {
+		doc := domain.BuildManagedPolicyDocument(domain.ManagedPolicyInput{
+			EnabledDrivers: enabledDrivers,
+			HasACPAgents:   len(out.ACPAgents) > 0,
+			DriverEnv:      managedDriverEnv,
+		})
+		raw, err := domain.MarshalManagedPolicy(doc)
+		if err != nil {
+			return Expanded{}, fmt.Errorf("build managed policy: %w", err)
+		}
+		out.ManagedPolicy = raw
 	}
 	return out, nil
 }

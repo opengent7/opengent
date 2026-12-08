@@ -308,10 +308,20 @@ flowchart TB
 - **PR 2.4（`t3code/` 本地模式 D-098 切换统一改写清单，已完成）**：同步 `@opengent/sdk` 至 `t3code/packages/opengent-sdk/lib`，重构 [localPlatformModels.ts](../../t3code/apps/web/src/opengent/localPlatformModels.ts) 与 [OpengentLocalPlatformModels.tsx](../../t3code/apps/web/src/opengent/OpengentLocalPlatformModels.tsx)，移除硬编码 `PLATFORM_AGENTS = ["claude", "codex"]`，消费 `GET /api/v1/me/provider-configs` 声明式支持全部已开通网关型 Provider（Claude / Codex / OpenCode / Pi / Qwen Code），保留 N-1 旧控制面 404/405 自动降级、全禁用提示与多实例虚拟 Key 吊销回收。
 - **验收**：新增一个支持网关改写的 Provider 只需改一处声明式规则，远端实例与桌面本地模式同步可用；租户关闭 Codex 后新建/重启实例不再出现 Codex。
 
-### Phase 3：架构收敛——接入 T3 原生 `ManagedPolicy` + 通道 C 泛化（2–3 周，3 个 PR）
-- **PR 3.1（`og-init` 写只读 `/etc/t3code/policy.json`）**：`runtime/Dockerfile` 预建 `/etc/t3code`；控制面/Runtime Agent 生成 `ManagedPolicyDocument`（声明 Runtime feature `managed_policy`）；`og-init` 原子落盘只读策略文件；策略变更触发 `restart_required`。
-- **PR 3.2（`t3code/` 补丁瘦身与热重载探索）**：移除 `t3code/apps/server/src/opengent/providerPolicy.ts` 与 `providerSettings.ts` 中已被 `ManagedPolicy` 覆盖的重复校验，仅保留 `acpRegistry` 防公网安装与平台模型白名单约束；评估并接入 `ManagedPolicy` 热刷新以对齐 `plan-client-instance-environment.md` §5.4。
-- **PR 3.3（通道 C 泛化与通道 B 标弃用）**：将 `oginit/acpinstall.go` 泛化为全目标通用的应急/长尾 CLI 覆盖安装器（支持所有内置与长尾 driver）；在文档与 UI 将通道 B（`agent-packages`）正式标为废弃（保留既有接口兼容）。
+### Phase 3：架构收敛——接入 T3 原生 `ManagedPolicy` + 通道 C 泛化（2–3 周，3 个 PR，已完成）
+- **PR 3.1（`og-init` 写只读 `/etc/t3code/policy.json`，已完成）**：
+  - `runtime/Dockerfile` 预建 `root:root 0755` `/etc/t3code` 并将 `/etc/t3code/policy.json` 符号链接至每实例独立 `root:root 0755` tmpfs 路径 `/run/opengent/t3code-policy.json`（原生兼容 Docker `ReadonlyRootfs`、K8s `ReadOnlyRootFilesystem`、SSH `ProtectSystem=strict` 与全部沙箱，无需升级节点/Operator；同时将 `/etc/t3code` 加入自定义镜像受保护路径）；
+  - 新增数据库迁移扩展 `runtime_versions.features` 支持 `managed_policy`，同步更新 `write-runtime-manifest.py`、`Makefile`、`scripts/build-runtime-multiarch.sh`、OpenAPI `RuntimeFeature` 与 Admin Web；
+  - 新增强类型 `domain.ManagedPolicyDocument`（严格对齐 T3 `onExcessProperty: "error"`，绝不写空 `allowedDrivers`、绝不对 `acpRegistry` 写 `binaryPath`、绝不落盘任何密钥或占位凭据），`og-init` 原子写入 `0644` 只读策略文件，`runtime-agent` 在 `GET /v1/status` 透出 `managed_policy` 能力并在 `PUT /v1/models` 对比策略摘要触发 `restart_required: true`（同时保留纯模型增删免重启热更新，并修复禁用最后一个驱动时 `trimRemovedProtocols` 未继承 `a.modelSubstituted` 的边界缺陷）。
+- **PR 3.2（`t3code/` 补丁瘦身与热重载评估，已完成）**：
+  - `t3code/apps/server/src/opengent/providerPolicy.ts` 扩展 `CANONICAL_PLATFORM_BINARIES` 覆盖 `opencode`/`pi`/`antigravity`，并在 `ManagedPolicy` 已锁定 `binaryPath`/`setupMode`/`serverUrl` 时跳过重复改写（保留 `/opt/opengent/bin` `PATH` 前置、R8 环境变量清洗、`platformAcpRegistryCatalogOptions` 与 N-1 旧版 Runtime 完整回退）；
+  - `platformModelSelectionRestriction` 与 `ProviderTurnStartService.ts` 在 `Object.keys(settings.providerInstances).length === 0` 时返回明确提示“No AI providers are enabled by your tenant administrator.”；
+  - `serverSettings.ts` 先执行原生 `ManagedPolicy` `vetWrite` 透出原生 `use-disallowed-provider`/`write-managed-setting` 错误，再以 `platformProviderSettingsRestriction` 兜底拦截其余 `providerInstances` 改动（防篡改 `customModels` 与 `acpRegistry` 本地命令）；
+  - **热重载评估结论**：上游 T3Code `ManagedPolicy` 作为启动期单次构造的 `Context.Service` 注入 8+ 个核心服务层，强行在 fork 内改为响应式 `SubscriptionRef` 会大幅放大上游合并冲突面；结合 PR 3.1 的策略摘要对比（`restart_required: true` + `ApplyRemovals` 即时裁剪 + D-126 空闲自动重启/重启横幅），Routine 模型变更已保持免重启，决定按 §2.3.4 推迟至上游或 `plan-client-instance-environment.md` §5.4 统一演进。
+- **PR 3.3（通道 C 泛化与通道 B 标弃用，已完成）**：
+  - 扩展 `oginit/acpinstall.go` 增加 `CLIRoot = ".opengent/cli"`、`OpInstallCLI` 与 `SyncAll`（在拉黑/删除/禁用覆盖或升级失败时自动清理旧覆盖目录回退镜像 CLI），更新 `runtime/bin/{claude,codex,opencode,pi,agy}` 全部 5 个包装脚本优先解析 `~/.opengent/cli/<key>/current/opengent-entry`（R8 拦截始终前置生效）；
+  - 新增平台目录表 `runtime_cli_overrides`、`domain.NormalizeCLIOverride`（复用 SSRF + `npm sha512` / `binary sha256` 校验）、`/platform/cli-overrides` CRUD + `:block` API（写审计、`ogctl` 分类与 `make api-compat` 兼容）及全目标 `CLIOverrideDelivery` 下发（Docker / SSH / K8s / 全部沙箱统一生效）；
+  - 在 OpenAPI（8 个旧版 `agent-packages` 端点标 `deprecated: true`、保留全部 `operationId`）、[plan-execution-runtime.md](plan-execution-runtime.md) §6.1 与 Admin Web 正式将通道 B 标为废弃。
 - **验收**：实例内 `agent` 用户无法修改 `/etc/t3code/policy.json`、无法改 `binaryPath`/`launchArgs`/模型环境变量；K8s 与沙箱目标均可通过通道 C 验证应急版本覆盖；旧版 Runtime（无 `managed_policy` feature）无缝回退旧路径。
 
 ### Phase 4：自助治理——D-129 开关落地与 Provider 审批申请流（2–3 周，3 个 PR）

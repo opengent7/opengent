@@ -438,6 +438,10 @@ func (*testDirectOGInitAgent) InstallACP(context.Context, []oginit.ACPInstall, m
 	return nil
 }
 
+func (*testDirectOGInitAgent) InstallCLI(context.Context, []oginit.ACPInstall, bool, map[string]string) []oginit.ACPInstallResult {
+	return nil
+}
+
 func (*testDirectOGInitAgent) ScrubSubscriptions(context.Context, bool) ([]string, error) {
 	return nil, nil
 }

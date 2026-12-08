@@ -3911,6 +3911,7 @@ paths:
           example: 2.1.300
     post:
       operationId: fetchAgentArtifacts
+      deprecated: true
       tags: [agents]
       summary: 拉取制品
       description: |
@@ -3991,6 +3992,7 @@ paths:
           example: linux-x64
     put:
       operationId: uploadAgentArtifact
+      deprecated: true
       tags: [agents]
       summary: 上传制品
       x-max-body-bytes: 1073741824
@@ -4304,6 +4306,7 @@ paths:
       - $ref: "#/components/parameters/TenantHeader"
     get:
       operationId: getTenantAgentPackagePolicy
+      deprecated: true
       tags: [agents]
       summary: 租户的 Agent 制品策略
       description: |
@@ -4335,6 +4338,7 @@ paths:
           $ref: "#/components/responses/Error"
     patch:
       operationId: updateTenantAgentPackagePolicy
+      deprecated: true
       tags: [agents]
       summary: 修改租户的 Agent 制品策略
       description: |
@@ -8485,6 +8489,7 @@ paths:
       - $ref: "#/components/parameters/InstancePath"
     get:
       operationId: getInstanceAgentVersions
+      deprecated: true
       tags: [instances]
       summary: 实例可选的 Agent 版本
       description: |
@@ -8533,6 +8538,7 @@ paths:
           $ref: "#/components/responses/Error"
     put:
       operationId: setInstanceAgentVersions
+      deprecated: true
       tags: [instances]
       summary: 为实例选择 Agent 版本
       description: |
@@ -15912,9 +15918,169 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /platform/cli-overrides:
+    get:
+      operationId: listRuntimeCliOverrides
+      tags: [platform]
+      summary: 列出通用 CLI 覆盖版本（通道 C）
+      description: |
+        超级管理员（D-131 Phase 3）。列出平台登记的通用应急 / 长尾 CLI 覆盖版本（适用于 Docker、SSH、Kubernetes 与全部沙箱执行目标）。
+        同一 driver 下按创建时间倒序取最新一条 `published` 记录自动下发到实例 `~/.opengent/cli/<key>/current/opengent-entry`。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 通用 CLI 覆盖列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RuntimeCliOverride"
+              example:
+                items: []
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createRuntimeCliOverride
+      tags: [platform]
+      summary: 创建并发布通用 CLI 覆盖版本（通道 C）
+      description: |
+        超级管理员，写审计（D-131 Phase 3）。为指定内置 CLI driver 登记一条经供应链完整性校验的通道 C 覆盖版本
+        （npm 精确 `<pkg>@<version>` + `sha512` `integrity`，或 HTTPS `binary` + `sha256`）。实例下次启动/重启时
+        自动在持久卷 `/home/agent/.opengent/cli/<key>` 安装并覆盖镜像预装 CLI（全目标通用，含 K8s 与沙箱）；
+        拉黑或删除后实例下次启动自动清理覆盖目录并回退镜像 CLI。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRuntimeCliOverrideRequest"
+            example:
+              driver: opencode
+              version: 2.4.7
+              packages:
+                npm: "@opencode/cli@2.4.7"
+                integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+      responses:
+        "201":
+          description: 已创建的 CLI 覆盖记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeCliOverride"
+              example:
+                id: clo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: opencode
+                key: opencode
+                bin: opencode
+                version: 2.4.7
+                packages:
+                  npm: "@opencode/cli@2.4.7"
+                  integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                status: published
+                created_at: "2026-12-08T00:00:00Z"
+                updated_at: "2026-12-08T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /platform/cli-overrides/{override}:
+    parameters:
+      - name: override
+        in: path
+        required: true
+        description: CLI 覆盖记录 ID（如 `clo_…`）
+        schema:
+          type: string
+          example: clo_01j9z3k6x8q2w5e7r9t1y3u5i7
+    delete:
+      operationId: deleteRuntimeCliOverride
+      tags: [platform]
+      summary: 删除通用 CLI 覆盖版本
+      description: 超级管理员，写审计（D-131 Phase 3）。删除后实例下次启动自动清理对应覆盖目录并回退到 Runtime 镜像 CLI。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /platform/cli-overrides/{override}:block:
+    parameters:
+      - name: override
+        in: path
+        required: true
+        description: CLI 覆盖记录 ID（如 `clo_…`）
+        schema:
+          type: string
+          example: clo_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: blockRuntimeCliOverride
+      tags: [platform]
+      summary: 拉黑通用 CLI 覆盖版本
+      description: 超级管理员，写审计（D-131 Phase 3）。必须填写原因；拉黑后不再下发该覆盖，实例下次启动自动清理并回退到镜像 CLI（或另一条未拉黑的发布记录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlockRequest"
+            example:
+              reason: regression in tool execution
+      responses:
+        "200":
+          description: 已拉黑的 CLI 覆盖记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeCliOverride"
+              example:
+                id: clo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: opencode
+                key: opencode
+                bin: opencode
+                version: 2.4.7
+                packages:
+                  npm: "@opencode/cli@2.4.7"
+                  integrity: "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                status: blocked
+                blocked_reason: regression in tool execution
+                created_at: "2026-12-08T00:00:00Z"
+                updated_at: "2026-12-08T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /platform/agent-package-settings:
     get:
       operationId: getAgentPackageSettings
+      deprecated: true
       tags: [platform]
       summary: Agent 制品设置
       description: |
@@ -15953,6 +16119,7 @@ paths:
           $ref: "#/components/responses/Error"
     put:
       operationId: updateAgentPackageSettings
+      deprecated: true
       tags: [platform]
       summary: 修改 Agent 制品设置
       description: |
@@ -21496,6 +21663,58 @@ components:
           type: string
           enum: [manual, on_verified]
 
+    RuntimeCliOverride:
+      type: object
+      required: [id, driver, key, bin, version, packages, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          example: clo_01j9z3k6x8q2w5e7r9t1y3u5i7
+        driver:
+          type: string
+          description: T3 Provider 驱动标识（claudeAgent / codex / opencode / pi / antigravity）
+          example: opencode
+        key:
+          type: string
+          description: 包装脚本与 ~/.opengent/cli/<key> 目录名（如 claude-code / codex / opencode / pi / antigravity）
+          example: opencode
+        bin:
+          type: string
+          description: 可执行文件名（如 claude / codex / opencode / pi / agy）
+          example: opencode
+        version:
+          type: string
+          maxLength: 64
+          example: 2.4.7
+        packages:
+          $ref: "#/components/schemas/AgentPackages"
+        status:
+          type: string
+          enum: [published, blocked]
+        blocked_reason:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateRuntimeCliOverrideRequest:
+      type: object
+      required: [driver, version, packages]
+      properties:
+        driver:
+          type: string
+          enum: [claudeAgent, codex, opencode, pi, antigravity]
+        version:
+          type: string
+          maxLength: 64
+        packages:
+          $ref: "#/components/schemas/AgentPackages"
+
     CreateRuntimeRequest:
       type: object
       required: [version, image, t3_version]
@@ -21528,7 +21747,7 @@ components:
 
     RuntimeFeature:
       type: string
-      enum: [trusted_issuer, mcp_assertion, "acp:qwen-code", "ide:code-server", agent-packages]
+      enum: [trusted_issuer, mcp_assertion, "acp:qwen-code", "ide:code-server", agent-packages, managed_policy]
       description: |
         Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
         `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
@@ -21536,7 +21755,8 @@ components:
         （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
         code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
         包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
-        挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
+        挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
+        只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
 
     Notification:
       type: object

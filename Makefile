@@ -182,9 +182,9 @@ runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + code-
 	meta_args=(--build-arg "RUNTIME_VERSION=$(VERSION)"); \
 	if [ -n "$$archive" ]; then \
 	  t3_ver=$$(basename "$$archive"); t3_ver=$${t3_ver#t3-}; t3_ver=$${t3_ver%-linux-$$key.tar.gz}; \
-	  meta_args+=(--build-arg "T3_VERSION=$$t3_ver" --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages"); \
+	  meta_args+=(--build-arg "T3_VERSION=$$t3_ver" --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy"); \
 	else \
-	  meta_args+=(--build-arg "RUNTIME_FEATURES=ide:code-server,acp:qwen-code,agent-packages"); \
+	  meta_args+=(--build-arg "RUNTIME_FEATURES=ide:code-server,acp:qwen-code,agent-packages,managed_policy"); \
 	fi; \
 	docker build --platform linux/$(RUNTIME_ARCH) "$${meta_args[@]}" $(RUNTIME_BUILD_ARGS) -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
 

@@ -235,7 +235,7 @@ cmd=(docker buildx build ${builder_args[@]+"${builder_args[@]}"} --platform "$PL
   --metadata-file "$work/metadata.json" -f "$context_dir/Dockerfile" -t "$IMAGE"
   --build-arg "T3_VERSION=$t3_manifest_version"
   --build-arg "RUNTIME_VERSION=$RUNTIME_VERSION"
-  --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages")
+  --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy")
 # shellcheck disable=SC2206 # RUNTIME_BUILD_ARGS 是多个参数
 [ -z "${RUNTIME_BUILD_ARGS:-}" ] || cmd+=(${RUNTIME_BUILD_ARGS})
 if [ "$PUSH" = 1 ]; then cmd+=(--push); else cmd+=(--output type=cacheonly); fi

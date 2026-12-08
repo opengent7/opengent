@@ -99,9 +99,10 @@ type ConfigOptions struct {
 	UserIsolation bool
 	ModelGateway  bool
 	// 旧版 Runtime 不支持时跳过代理型 MCP，绝不回退明文凭据。
-	MCPGateway bool
-	Undrain    bool
-	DrainRunID string
+	MCPGateway    bool
+	ManagedPolicy bool
+	Undrain       bool
+	DrainRunID    string
 }
 
 type CapabilitySource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (*runtimeagent.Capabilities, error)
@@ -2427,11 +2428,11 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	isolation := c.capabilitiesFor(ctx, inst).UserIsolation
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
-		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
+		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway, ManagedPolicy: st.ManagedPolicy, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
 	case runtimeagent.CredentialProxyPending:
 		return ConfigOptions{}, false, nil
 	}
-	return ConfigOptions{UserIsolation: isolation, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
+	return ConfigOptions{UserIsolation: isolation, ManagedPolicy: st.ManagedPolicy, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
 }
 
 func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {

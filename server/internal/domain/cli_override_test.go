@@ -1,0 +1,55 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestNormalizeCLIOverride(t *testing.T) {
+	integrity := "sha512-" + strings.Repeat("A", 86) + "=="
+	sha := strings.Repeat("a", 64)
+
+	spec, pkgs, err := NormalizeCLIOverride(ProviderDriverOpenCode, "2.4.7", AgentPackages{
+		NPM:       "@opencode/cli@2.4.7",
+		Integrity: integrity,
+	})
+	if err != nil {
+		t.Fatalf("opencode npm override failed: %v", err)
+	}
+	if spec.Key != "opencode" || spec.Bin != "opencode" || pkgs.NPM != "@opencode/cli@2.4.7" {
+		t.Fatalf("unexpected result: spec=%+v pkgs=%+v", spec, pkgs)
+	}
+
+	// Binary-only driver (antigravity) rejects npm and accepts https binary + sha256.
+	if _, _, err := NormalizeCLIOverride(ProviderDriverAntigravity, "1.5.27", AgentPackages{
+		NPM:       "agy@1.5.27",
+		Integrity: integrity,
+	}); !errors.Is(err, ErrCLIOverrideNPMNotAllowed) {
+		t.Fatalf("expected ErrCLIOverrideNPMNotAllowed, got %v", err)
+	}
+	spec, pkgs, err = NormalizeCLIOverride(ProviderDriverAntigravity, "1.5.27", AgentPackages{
+		Binary: map[string]BinaryPackage{
+			"linux-x64": {URL: "https://storage.googleapis.com/antigravity-public/agy.tar.gz", SHA256: sha, Command: "bin/agy"},
+		},
+	})
+	if err != nil || spec.Key != "antigravity" || spec.Bin != "agy" || len(pkgs.Binary) != 1 {
+		t.Fatalf("antigravity binary override failed: spec=%+v pkgs=%+v err=%v", spec, pkgs, err)
+	}
+
+	// Wrong npm package name rejected.
+	if _, _, err := NormalizeCLIOverride(ProviderDriverClaudeAgent, "2.1.305", AgentPackages{
+		NPM:       "@evil/claude-code@2.1.305",
+		Integrity: integrity,
+	}); !errors.Is(err, ErrInvalidNPMSpec) {
+		t.Fatalf("expected ErrInvalidNPMSpec, got %v", err)
+	}
+
+	// Unknown or non-CLI driver rejected.
+	if _, _, err := NormalizeCLIOverride(ProviderDriverACPRegistry, "1.0.0", AgentPackages{
+		NPM:       "@qwen-code/qwen-code@1.0.0",
+		Integrity: integrity,
+	}); !errors.Is(err, ErrUnsupportedCLIOverrideDriver) {
+		t.Fatalf("expected ErrUnsupportedCLIOverrideDriver, got %v", err)
+	}
+}

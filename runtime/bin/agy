@@ -1,6 +1,8 @@
 #!/bin/sh
-# OpenGent R8 Antigravity（agy）包装：默认禁止个人 OAuth 登录（含全局参数前置与 agy acp --login）并关闭自动更新（D-131）。
+# OpenGent R8 Antigravity（agy）包装：默认禁止个人 OAuth 登录（含全局参数前置与 agy acp --login），支持通道 C 应急覆盖并关闭自动更新（D-131）。
 real=/usr/local/bin/agy
+override="${HOME:-/home/agent}/.opengent/cli/antigravity/current/opengent-entry"
+[ -x "$override" ] && real="$override"
 in_subcommand=0
 for arg in "$@"; do
   case "$arg" in

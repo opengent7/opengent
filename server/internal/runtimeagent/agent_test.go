@@ -93,6 +93,10 @@ func (*directCapabilityAgent) InstallACP(context.Context, []oginit.ACPInstall, m
 	return nil
 }
 
+func (*directCapabilityAgent) InstallCLI(context.Context, []oginit.ACPInstall, bool, map[string]string) []oginit.ACPInstallResult {
+	return nil
+}
+
 func (*directCapabilityAgent) IssueSession(context.Context, []string, string, string) (string, error) {
 	return "", nil
 }

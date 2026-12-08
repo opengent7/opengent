@@ -379,6 +379,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	trustedEnv := service.NewTrustedIssuer(db, assertions, nil)
 	mcpEndpoints := service.NewMCPEndpointService(db, assertions, rec)
 	acpAgents := service.NewACPDelivery(db, cfg.Agents.NPMRegistry, logger.With("component", "acp-agents"))
+	cliOverrides := service.NewCLIOverrideDelivery(db, cfg.Agents.NPMRegistry, logger.With("component", "cli-overrides"))
 	var agentPackages *service.AgentPackageDelivery
 	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		cfg, err := providers.InstanceConfig(ctx, inst, opts)
@@ -404,6 +405,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if err != nil {
 			return cfg, err
 		}
+		cfg.CLIOverrides, err = cliOverrides.InstanceOverridesForConfig(ctx, inst, cfg)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.SyncCLIOverrides = true
 		if agentPackages != nil {
 			cfg.AgentPackages, cfg.AgentPackageSkips = agentPackages.ConfigPackages(ctx, inst)
 		}

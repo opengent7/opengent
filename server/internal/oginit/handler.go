@@ -36,19 +36,22 @@ type Agent interface {
 	UnpackVolumes(ctx context.Context, r io.Reader, format int) error
 	NextScheduledRun(ctx context.Context) (*time.Time, error)
 	InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult
+	InstallCLI(ctx context.Context, in []ACPInstall, sync bool, env map[string]string) []ACPInstallResult
 	ScrubSubscriptions(ctx context.Context, dryRun bool) ([]string, error)
 }
 
 type PeerUID func(conn net.Conn) (uint32, error)
 
 type Server struct {
-	Runtime    Runtime
-	Agent      Agent
-	IDE        IDE
-	Logs       *LogRing
-	PeerUID    PeerUID
-	AllowedUID uint32
-	Logger     *slog.Logger
+	Runtime               Runtime
+	Agent                 Agent
+	IDE                   IDE
+	Logs                  *LogRing
+	PeerUID               PeerUID
+	AllowedUID            uint32
+	Logger                *slog.Logger
+	ManagedPolicyPath     string
+	ManagedPolicyLinkPath string
 
 	applyMu        sync.Mutex
 	latestRevision int64
@@ -211,6 +214,14 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateSecrets(req.Secrets); err != nil {
 			return fail(err)
 		}
+		if len(req.ManagedPolicy) > 0 {
+			if err := ValidateManagedPolicy(req.ManagedPolicy); err != nil {
+				return fail(err)
+			}
+			if !s.managedPolicyAvailable() {
+				return fail(errors.New("managed policy is not available on this runtime"))
+			}
+		}
 		// 在改动任何状态前先解析启动轮次 ID，熵源不可用时 fail closed 保留既有状态。
 		runOpID, err := ResolveRunOpID(req.RunOpID)
 		if err != nil {
@@ -237,6 +248,15 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			response := fail(syncErr)
 			response.Warnings, response.Removed = report.Warnings, report.Removed
 			return response
+		}
+		if len(req.ManagedPolicy) > 0 {
+			if err := writeManagedPolicyFile(s.ManagedPolicyPath, req.ManagedPolicy); err != nil {
+				return fail(err)
+			}
+		} else if s.managedPolicyAvailable() {
+			if err := removeManagedPolicyFile(s.ManagedPolicyPath); err != nil {
+				return fail(err)
+			}
 		}
 		s.drain.ResetForRun("")
 		s.setCapabilityBaseline(nil)
@@ -367,6 +387,22 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			}
 		}
 		return Response{OK: true, ACP: res}
+	case OpInstallCLI:
+		if err := ValidateACPInstalls(req.CLI); err != nil {
+			return fail(err)
+		}
+		if err := ValidateEnv(req.Env); err != nil {
+			return fail(err)
+		}
+		res := s.Agent.InstallCLI(ctx, req.CLI, req.SyncCLI, req.Env)
+		for _, r := range res {
+			if r.OK {
+				s.Logger.Info("cli override installed", "cli", r.Key, "version", r.Version, "cached", r.Cached)
+			} else {
+				s.Logger.Warn("cli override install failed", "cli", r.Key, "version", r.Version, "error", r.Error)
+			}
+		}
+		return Response{OK: true, CLI: res}
 	case OpStartIDE:
 		if s.IDE == nil {
 			return fail(errors.New("the IDE is not available in this runtime"))
@@ -396,9 +432,14 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		st := s.Runtime.Status()
 		st.RestoreProtocol = RestoreProtocolStagedV1
 		st.RunOpID = s.drain.RunOpID()
+		st.ManagedPolicy = s.managedPolicyAvailable()
 		return Response{OK: true, Status: &st}
 	}
 	return fail(errors.New("unknown operation"))
+}
+
+func (s *Server) managedPolicyAvailable() bool {
+	return managedPolicyReady(s.ManagedPolicyPath, s.ManagedPolicyLinkPath)
 }
 
 // 有残留订阅凭据时先停 T3 防写回，删除失败保持停机；无残留则空操作。

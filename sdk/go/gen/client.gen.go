@@ -1056,6 +1056,33 @@ func (e CreateModelRouteGroupRequestPiiMaskingOverride) Valid() bool {
 	}
 }
 
+// Defines values for CreateRuntimeCliOverrideRequestDriver.
+const (
+	CreateRuntimeCliOverrideRequestDriverAntigravity CreateRuntimeCliOverrideRequestDriver = "antigravity"
+	CreateRuntimeCliOverrideRequestDriverClaudeAgent CreateRuntimeCliOverrideRequestDriver = "claudeAgent"
+	CreateRuntimeCliOverrideRequestDriverCodex       CreateRuntimeCliOverrideRequestDriver = "codex"
+	CreateRuntimeCliOverrideRequestDriverOpencode    CreateRuntimeCliOverrideRequestDriver = "opencode"
+	CreateRuntimeCliOverrideRequestDriverPi          CreateRuntimeCliOverrideRequestDriver = "pi"
+)
+
+// Valid indicates whether the value is a known member of the CreateRuntimeCliOverrideRequestDriver enum.
+func (e CreateRuntimeCliOverrideRequestDriver) Valid() bool {
+	switch e {
+	case CreateRuntimeCliOverrideRequestDriverAntigravity:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverClaudeAgent:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverCodex:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverOpencode:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverPi:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateRuntimeRolloutRequestStrategy.
 const (
 	CreateRuntimeRolloutRequestStrategyCanary      CreateRuntimeRolloutRequestStrategy = "canary"
@@ -6918,11 +6945,30 @@ func (e RoleMappingRole) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeCliOverrideStatus.
+const (
+	RuntimeCliOverrideStatusBlocked   RuntimeCliOverrideStatus = "blocked"
+	RuntimeCliOverrideStatusPublished RuntimeCliOverrideStatus = "published"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeCliOverrideStatus enum.
+func (e RuntimeCliOverrideStatus) Valid() bool {
+	switch e {
+	case RuntimeCliOverrideStatusBlocked:
+		return true
+	case RuntimeCliOverrideStatusPublished:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeFeature.
 const (
 	RuntimeFeatureAcpQwenCode   RuntimeFeature = "acp:qwen-code"
 	RuntimeFeatureAgentPackages RuntimeFeature = "agent-packages"
 	RuntimeFeatureIdeCodeServer RuntimeFeature = "ide:code-server"
+	RuntimeFeatureManagedPolicy RuntimeFeature = "managed_policy"
 	RuntimeFeatureMcpAssertion  RuntimeFeature = "mcp_assertion"
 	RuntimeFeatureTrustedIssuer RuntimeFeature = "trusted_issuer"
 )
@@ -6935,6 +6981,8 @@ func (e RuntimeFeature) Valid() bool {
 	case RuntimeFeatureAgentPackages:
 		return true
 	case RuntimeFeatureIdeCodeServer:
+		return true
+	case RuntimeFeatureManagedPolicy:
 		return true
 	case RuntimeFeatureMcpAssertion:
 		return true
@@ -11756,6 +11804,20 @@ type CreateProjectRequest struct {
 	// Slug 小写字母、数字与连字符，租户内唯一
 	Slug string `json:"slug"`
 }
+
+// CreateRuntimeCliOverrideRequest defines model for CreateRuntimeCliOverrideRequest.
+type CreateRuntimeCliOverrideRequest struct {
+	Driver CreateRuntimeCliOverrideRequestDriver `json:"driver"`
+
+	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	Packages AgentPackages `json:"packages"`
+	Version  string        `json:"version"`
+}
+
+// CreateRuntimeCliOverrideRequestDriver defines model for CreateRuntimeCliOverrideRequest.Driver.
+type CreateRuntimeCliOverrideRequestDriver string
 
 // CreateRuntimeRequest defines model for CreateRuntimeRequest.
 type CreateRuntimeRequest struct {
@@ -17457,13 +17519,41 @@ type RotateModelVirtualKeyRequest struct {
 	TtlDays *int `json:"ttl_days,omitempty"`
 }
 
+// RuntimeCliOverride defines model for RuntimeCliOverride.
+type RuntimeCliOverride struct {
+	// Bin 可执行文件名（如 claude / codex / opencode / pi / agy）
+	Bin           string    `json:"bin"`
+	BlockedReason *string   `json:"blocked_reason,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	CreatedBy     *string   `json:"created_by,omitempty"`
+
+	// Driver T3 Provider 驱动标识（claudeAgent / codex / opencode / pi / antigravity）
+	Driver string `json:"driver"`
+	Id     string `json:"id"`
+
+	// Key 包装脚本与 ~/.opengent/cli/<key> 目录名（如 claude-code / codex / opencode / pi / antigravity）
+	Key string `json:"key"`
+
+	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	Packages  AgentPackages            `json:"packages"`
+	Status    RuntimeCliOverrideStatus `json:"status"`
+	UpdatedAt time.Time                `json:"updated_at"`
+	Version   string                   `json:"version"`
+}
+
+// RuntimeCliOverrideStatus defines model for RuntimeCliOverride.Status.
+type RuntimeCliOverrideStatus string
+
 // RuntimeFeature Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
 // `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
 // `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。`acp:<key>`：镜像带有该 ACP Agent 的包装脚本与适配器
 // （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
 // code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
 // 包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
-// 挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
+// 挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
+// 只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
 type RuntimeFeature string
 
 // RuntimeManifest Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）
@@ -22100,6 +22190,24 @@ type CreatePlatformBrandAssetParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// CreateRuntimeCliOverrideParams defines parameters for CreateRuntimeCliOverride.
+type CreateRuntimeCliOverrideParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeleteRuntimeCliOverrideParams defines parameters for DeleteRuntimeCliOverride.
+type DeleteRuntimeCliOverrideParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// BlockRuntimeCliOverrideParams defines parameters for BlockRuntimeCliOverride.
+type BlockRuntimeCliOverrideParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // UpdateImageBuildSettingsParams defines parameters for UpdateImageBuildSettings.
 type UpdateImageBuildSettingsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -23338,6 +23446,8 @@ type ExportUsageReportParams struct {
 type ExportUsageReportParamsGroupBy string
 
 // UpdateTenantAgentPackagePolicyJSONRequestBody defines body for UpdateTenantAgentPackagePolicy for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type UpdateTenantAgentPackagePolicyJSONRequestBody = UpdateTenantAgentPackagePolicyRequest
 
 // CreateAgentPluginJSONRequestBody defines body for CreateAgentPlugin for application/json ContentType.
@@ -23365,6 +23475,8 @@ type CreateAgentVersionJSONRequestBody = CreateAgentVersionRequest
 type BlockAgentVersionJSONRequestBody = BlockRequest
 
 // FetchAgentArtifactsJSONRequestBody defines body for FetchAgentArtifacts for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type FetchAgentArtifactsJSONRequestBody = FetchAgentArtifactsRequest
 
 // PublishAgentVersionJSONRequestBody defines body for PublishAgentVersion for application/json ContentType.
@@ -23461,6 +23573,8 @@ type CreateInstanceJSONRequestBody = CreateInstanceRequest
 type UpdateInstanceJSONRequestBody = UpdateInstanceRequest
 
 // SetInstanceAgentVersionsJSONRequestBody defines body for SetInstanceAgentVersions for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type SetInstanceAgentVersionsJSONRequestBody = SetInstanceAgentVersionsRequest
 
 // CreateBreakGlassGrantJSONRequestBody defines body for CreateBreakGlassGrant for application/json ContentType.
@@ -23611,10 +23725,18 @@ type ResetModelRouteGroupCooldownJSONRequestBody = ResetModelRouteGroupCooldownR
 type UpdatePlanJSONRequestBody = PlanUpdate
 
 // UpdateAgentPackageSettingsJSONRequestBody defines body for UpdateAgentPackageSettings for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type UpdateAgentPackageSettingsJSONRequestBody = AgentPackageSettings
 
 // CreatePlatformBrandAssetJSONRequestBody defines body for CreatePlatformBrandAsset for application/json ContentType.
 type CreatePlatformBrandAssetJSONRequestBody = BrandAssetUpload
+
+// CreateRuntimeCliOverrideJSONRequestBody defines body for CreateRuntimeCliOverride for application/json ContentType.
+type CreateRuntimeCliOverrideJSONRequestBody = CreateRuntimeCliOverrideRequest
+
+// BlockRuntimeCliOverrideJSONRequestBody defines body for BlockRuntimeCliOverride for application/json ContentType.
+type BlockRuntimeCliOverrideJSONRequestBody = BlockRequest
 
 // UpdateImageBuildSettingsJSONRequestBody defines body for UpdateImageBuildSettings for application/json ContentType.
 type UpdateImageBuildSettingsJSONRequestBody = ImageBuildSettings
@@ -23879,6 +24001,8 @@ type ClientInterface interface {
 	// `inherit`（默认）跟随平台。只读字段给出平台设置与实际生效的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 	//
 	// Corresponds with GET /agent-package-policy (the `GetTenantAgentPackagePolicy` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetTenantAgentPackagePolicy(ctx context.Context, params *GetTenantAgentPackagePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateTenantAgentPackagePolicyWithBody 修改租户的 Agent 制品策略
@@ -23892,6 +24016,8 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateTenantAgentPackagePolicyWithBody(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateTenantAgentPackagePolicy 修改租户的 Agent 制品策略
@@ -23905,6 +24031,8 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateTenantAgentPackagePolicy(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, body UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListAgentPlugins Agent 插件列表
@@ -24139,6 +24267,8 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UploadAgentArtifactWithBody(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// BlockAgentVersionWithBody 拉黑版本
@@ -24178,6 +24308,8 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	FetchAgentArtifactsWithBody(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// FetchAgentArtifacts 拉取制品
@@ -24192,6 +24324,8 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	FetchAgentArtifacts(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PublishAgentVersionWithBody 发布到通道
@@ -25281,6 +25415,8 @@ type ClientInterface interface {
 	// 所有者、所在项目的项目管理员与租户管理员可以读取，其他人 `NOT_FOUND`。错误码：`NOT_FOUND`。
 	//
 	// Corresponds with GET /instances/{instance}/agent-versions (the `GetInstanceAgentVersions` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetInstanceAgentVersions(ctx context.Context, instance InstancePath, params *GetInstanceAgentVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetInstanceAgentVersionsWithBody 为实例选择 Agent 版本
@@ -25296,6 +25432,8 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetInstanceAgentVersionsWithBody(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetInstanceAgentVersions 为实例选择 Agent 版本
@@ -25311,6 +25449,8 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetInstanceAgentVersions(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, body SetInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreateBreakGlassGrantWithBody 申请受控访问
@@ -27205,6 +27345,8 @@ type ClientInterface interface {
 	// 制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 	//
 	// Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetAgentPackageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateAgentPackageSettingsWithBody 修改 Agent 制品设置
@@ -27218,6 +27360,8 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettingsWithBody(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateAgentPackageSettings 修改 Agent 制品设置
@@ -27231,6 +27375,8 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettings(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlatformAuditLogs 跨租户审计日志
@@ -29299,6 +29445,7 @@ type ClientInterface interface {
 // `inherit`（默认）跟随平台。只读字段给出平台设置与实际生效的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 //
 // Corresponds with GET /agent-package-policy (the `GetTenantAgentPackagePolicy` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) GetTenantAgentPackagePolicy(ctx context.Context, params *GetTenantAgentPackagePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetTenantAgentPackagePolicyRequest(c.Server, params)
 	if err != nil {
@@ -29322,6 +29469,7 @@ func (c *Client) GetTenantAgentPackagePolicy(ctx context.Context, params *GetTen
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) UpdateTenantAgentPackagePolicyWithBody(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateTenantAgentPackagePolicyRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
@@ -29345,6 +29493,7 @@ func (c *Client) UpdateTenantAgentPackagePolicyWithBody(ctx context.Context, par
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) UpdateTenantAgentPackagePolicy(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, body UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateTenantAgentPackagePolicyRequest(c.Server, params, body)
 	if err != nil {
@@ -29809,6 +29958,7 @@ func (c *Client) CreateAgentVersion(ctx context.Context, agent string, params *C
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) UploadAgentArtifactWithBody(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUploadAgentArtifactRequestWithBody(c.Server, agent, version, platform, params, contentType, body)
 	if err != nil {
@@ -29888,6 +30038,7 @@ func (c *Client) DeprecateAgentVersion(ctx context.Context, agent string, versio
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) FetchAgentArtifactsWithBody(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewFetchAgentArtifactsRequestWithBody(c.Server, agent, version, params, contentType, body)
 	if err != nil {
@@ -29912,6 +30063,7 @@ func (c *Client) FetchAgentArtifactsWithBody(ctx context.Context, agent string, 
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) FetchAgentArtifacts(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewFetchAgentArtifactsRequest(c.Server, agent, version, params, body)
 	if err != nil {
@@ -32103,6 +32255,7 @@ func (c *Client) UpdateInstance(ctx context.Context, instance InstancePath, para
 // 所有者、所在项目的项目管理员与租户管理员可以读取，其他人 `NOT_FOUND`。错误码：`NOT_FOUND`。
 //
 // Corresponds with GET /instances/{instance}/agent-versions (the `GetInstanceAgentVersions` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) GetInstanceAgentVersions(ctx context.Context, instance InstancePath, params *GetInstanceAgentVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetInstanceAgentVersionsRequest(c.Server, instance, params)
 	if err != nil {
@@ -32128,6 +32281,7 @@ func (c *Client) GetInstanceAgentVersions(ctx context.Context, instance Instance
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) SetInstanceAgentVersionsWithBody(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetInstanceAgentVersionsRequestWithBody(c.Server, instance, params, contentType, body)
 	if err != nil {
@@ -32153,6 +32307,7 @@ func (c *Client) SetInstanceAgentVersionsWithBody(ctx context.Context, instance 
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) SetInstanceAgentVersions(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, body SetInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetInstanceAgentVersionsRequest(c.Server, instance, params, body)
 	if err != nil {
@@ -36324,6 +36479,7 @@ func (c *Client) UpdatePlan(ctx context.Context, plan string, params *UpdatePlan
 // 制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 //
 // Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) GetAgentPackageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAgentPackageSettingsRequest(c.Server)
 	if err != nil {
@@ -36347,6 +36503,7 @@ func (c *Client) GetAgentPackageSettings(ctx context.Context, reqEditors ...Requ
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) UpdateAgentPackageSettingsWithBody(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateAgentPackageSettingsRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
@@ -36370,6 +36527,7 @@ func (c *Client) UpdateAgentPackageSettingsWithBody(ctx context.Context, params 
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) UpdateAgentPackageSettings(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateAgentPackageSettingsRequest(c.Server, params, body)
 	if err != nil {
@@ -36428,6 +36586,126 @@ func (c *Client) CreatePlatformBrandAssetWithBody(ctx context.Context, params *C
 // Corresponds with POST /platform/brand-assets (the `CreatePlatformBrandAsset` operationId).
 func (c *Client) CreatePlatformBrandAsset(ctx context.Context, params *CreatePlatformBrandAssetParams, body CreatePlatformBrandAssetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreatePlatformBrandAssetRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListRuntimeCliOverrides 列出通用 CLI 覆盖版本（通道 C）
+//
+// 超级管理员（D-131 Phase 3）。列出平台登记的通用应急 / 长尾 CLI 覆盖版本（适用于 Docker、SSH、Kubernetes 与全部沙箱执行目标）。
+// 同一 driver 下按创建时间倒序取最新一条 `published` 记录自动下发到实例 `~/.opengent/cli/<key>/current/opengent-entry`。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/cli-overrides (the `ListRuntimeCliOverrides` operationId).
+func (c *Client) ListRuntimeCliOverrides(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListRuntimeCliOverridesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateRuntimeCliOverrideWithBody 创建并发布通用 CLI 覆盖版本（通道 C）
+//
+// 超级管理员，写审计（D-131 Phase 3）。为指定内置 CLI driver 登记一条经供应链完整性校验的通道 C 覆盖版本
+// （npm 精确 `<pkg>@<version>` + `sha512` `integrity`，或 HTTPS `binary` + `sha256`）。实例下次启动/重启时
+// 自动在持久卷 `/home/agent/.opengent/cli/<key>` 安装并覆盖镜像预装 CLI（全目标通用，含 K8s 与沙箱）；
+// 拉黑或删除后实例下次启动自动清理覆盖目录并回退镜像 CLI。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /platform/cli-overrides (the `CreateRuntimeCliOverride` operationId).
+func (c *Client) CreateRuntimeCliOverrideWithBody(ctx context.Context, params *CreateRuntimeCliOverrideParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateRuntimeCliOverrideRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateRuntimeCliOverride 创建并发布通用 CLI 覆盖版本（通道 C）
+//
+// 超级管理员，写审计（D-131 Phase 3）。为指定内置 CLI driver 登记一条经供应链完整性校验的通道 C 覆盖版本
+// （npm 精确 `<pkg>@<version>` + `sha512` `integrity`，或 HTTPS `binary` + `sha256`）。实例下次启动/重启时
+// 自动在持久卷 `/home/agent/.opengent/cli/<key>` 安装并覆盖镜像预装 CLI（全目标通用，含 K8s 与沙箱）；
+// 拉黑或删除后实例下次启动自动清理覆盖目录并回退镜像 CLI。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /platform/cli-overrides (the `CreateRuntimeCliOverride` operationId).
+func (c *Client) CreateRuntimeCliOverride(ctx context.Context, params *CreateRuntimeCliOverrideParams, body CreateRuntimeCliOverrideJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateRuntimeCliOverrideRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteRuntimeCliOverride 删除通用 CLI 覆盖版本
+//
+// 超级管理员，写审计（D-131 Phase 3）。删除后实例下次启动自动清理对应覆盖目录并回退到 Runtime 镜像 CLI。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with DELETE /platform/cli-overrides/{override} (the `DeleteRuntimeCliOverride` operationId).
+func (c *Client) DeleteRuntimeCliOverride(ctx context.Context, override string, params *DeleteRuntimeCliOverrideParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteRuntimeCliOverrideRequest(c.Server, override, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BlockRuntimeCliOverrideWithBody 拉黑通用 CLI 覆盖版本
+//
+// 超级管理员，写审计（D-131 Phase 3）。必须填写原因；拉黑后不再下发该覆盖，实例下次启动自动清理并回退到镜像 CLI（或另一条未拉黑的发布记录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /platform/cli-overrides/{override}:block (the `BlockRuntimeCliOverride` operationId).
+func (c *Client) BlockRuntimeCliOverrideWithBody(ctx context.Context, override string, params *BlockRuntimeCliOverrideParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBlockRuntimeCliOverrideRequestWithBody(c.Server, override, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BlockRuntimeCliOverride 拉黑通用 CLI 覆盖版本
+//
+// 超级管理员，写审计（D-131 Phase 3）。必须填写原因；拉黑后不再下发该覆盖，实例下次启动自动清理并回退到镜像 CLI（或另一条未拉黑的发布记录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /platform/cli-overrides/{override}:block (the `BlockRuntimeCliOverride` operationId).
+func (c *Client) BlockRuntimeCliOverride(ctx context.Context, override string, params *BlockRuntimeCliOverrideParams, body BlockRuntimeCliOverrideJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBlockRuntimeCliOverrideRequest(c.Server, override, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -56694,6 +56972,199 @@ func NewCreatePlatformBrandAssetRequestWithBody(server string, params *CreatePla
 	return req, nil
 }
 
+// NewListRuntimeCliOverridesRequest constructs an http.Request for the ListRuntimeCliOverrides method
+func NewListRuntimeCliOverridesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/cli-overrides")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateRuntimeCliOverrideRequest calls the generic CreateRuntimeCliOverride builder with application/json body
+func NewCreateRuntimeCliOverrideRequest(server string, params *CreateRuntimeCliOverrideParams, body CreateRuntimeCliOverrideJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateRuntimeCliOverrideRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateRuntimeCliOverrideRequestWithBody constructs an http.Request for the CreateRuntimeCliOverride method, with any body, and a specified content type
+func NewCreateRuntimeCliOverrideRequestWithBody(server string, params *CreateRuntimeCliOverrideParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/cli-overrides")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteRuntimeCliOverrideRequest constructs an http.Request for the DeleteRuntimeCliOverride method
+func NewDeleteRuntimeCliOverrideRequest(server string, override string, params *DeleteRuntimeCliOverrideParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "override", override, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/cli-overrides/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewBlockRuntimeCliOverrideRequest calls the generic BlockRuntimeCliOverride builder with application/json body
+func NewBlockRuntimeCliOverrideRequest(server string, override string, params *BlockRuntimeCliOverrideParams, body BlockRuntimeCliOverrideJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBlockRuntimeCliOverrideRequestWithBody(server, override, params, "application/json", bodyReader)
+}
+
+// NewBlockRuntimeCliOverrideRequestWithBody constructs an http.Request for the BlockRuntimeCliOverride method, with any body, and a specified content type
+func NewBlockRuntimeCliOverrideRequestWithBody(server string, override string, params *BlockRuntimeCliOverrideParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "override", override, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/cli-overrides/%s:block", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewGetImageBuildSettingsRequest constructs an http.Request for the GetImageBuildSettings method
 func NewGetImageBuildSettingsRequest(server string) (*http.Request, error) {
 	var err error
@@ -66627,6 +67098,8 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /agent-package-policy (the `GetTenantAgentPackagePolicy` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetTenantAgentPackagePolicyWithResponse(ctx context.Context, params *GetTenantAgentPackagePolicyParams, reqEditors ...RequestEditorFn) (*GetTenantAgentPackagePolicyResp, error)
 
 	// UpdateTenantAgentPackagePolicyWithBodyWithResponse 修改租户的 Agent 制品策略
@@ -66640,6 +67113,8 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateTenantAgentPackagePolicyWithBodyWithResponse(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantAgentPackagePolicyResp, error)
 
 	// UpdateTenantAgentPackagePolicyWithResponse 修改租户的 Agent 制品策略
@@ -66653,6 +67128,8 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateTenantAgentPackagePolicyWithResponse(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, body UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantAgentPackagePolicyResp, error)
 
 	// ListAgentPluginsWithResponse Agent 插件列表
@@ -66903,6 +67380,8 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UploadAgentArtifactWithBodyWithResponse(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UploadAgentArtifactResp, error)
 
 	// BlockAgentVersionWithBodyWithResponse 拉黑版本
@@ -66944,6 +67423,8 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	FetchAgentArtifactsWithBodyWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error)
 
 	// FetchAgentArtifactsWithResponse 拉取制品
@@ -66958,6 +67439,8 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	FetchAgentArtifactsWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error)
 
 	// PublishAgentVersionWithBodyWithResponse 发布到通道
@@ -68135,6 +68618,8 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /instances/{instance}/agent-versions (the `GetInstanceAgentVersions` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetInstanceAgentVersionsWithResponse(ctx context.Context, instance InstancePath, params *GetInstanceAgentVersionsParams, reqEditors ...RequestEditorFn) (*GetInstanceAgentVersionsResp, error)
 
 	// SetInstanceAgentVersionsWithBodyWithResponse 为实例选择 Agent 版本
@@ -68150,6 +68635,8 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetInstanceAgentVersionsWithBodyWithResponse(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetInstanceAgentVersionsResp, error)
 
 	// SetInstanceAgentVersionsWithResponse 为实例选择 Agent 版本
@@ -68165,6 +68652,8 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetInstanceAgentVersionsWithResponse(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, body SetInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetInstanceAgentVersionsResp, error)
 
 	// CreateBreakGlassGrantWithBodyWithResponse 申请受控访问
@@ -70237,6 +70726,8 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetAgentPackageSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAgentPackageSettingsResp, error)
 
 	// UpdateAgentPackageSettingsWithBodyWithResponse 修改 Agent 制品设置
@@ -70250,6 +70741,8 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettingsWithBodyWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error)
 
 	// UpdateAgentPackageSettingsWithResponse 修改 Agent 制品设置
@@ -70263,6 +70756,8 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettingsWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error)
 
 	// ListPlatformAuditLogsWithResponse 跨租户审计日志
@@ -89654,6 +90149,258 @@ func (r CreatePlatformBrandAssetResp) ContentType() string {
 	return ""
 }
 
+type ListRuntimeCliOverridesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Items []RuntimeCliOverride `json:"items"`
+	}
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListRuntimeCliOverridesResp) GetJSON200() *struct {
+	Items []RuntimeCliOverride `json:"items"`
+} {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListRuntimeCliOverridesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListRuntimeCliOverridesResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListRuntimeCliOverridesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListRuntimeCliOverridesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListRuntimeCliOverridesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListRuntimeCliOverridesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateRuntimeCliOverrideResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *RuntimeCliOverride
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateRuntimeCliOverrideResp) GetJSON201() *RuntimeCliOverride {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateRuntimeCliOverrideResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateRuntimeCliOverrideResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateRuntimeCliOverrideResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateRuntimeCliOverrideResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateRuntimeCliOverrideResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateRuntimeCliOverrideResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateRuntimeCliOverrideResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateRuntimeCliOverrideResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteRuntimeCliOverrideResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteRuntimeCliOverrideResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteRuntimeCliOverrideResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteRuntimeCliOverrideResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteRuntimeCliOverrideResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteRuntimeCliOverrideResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteRuntimeCliOverrideResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteRuntimeCliOverrideResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type BlockRuntimeCliOverrideResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RuntimeCliOverride
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BlockRuntimeCliOverrideResp) GetJSON200() *RuntimeCliOverride {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r BlockRuntimeCliOverrideResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r BlockRuntimeCliOverrideResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r BlockRuntimeCliOverrideResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r BlockRuntimeCliOverrideResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r BlockRuntimeCliOverrideResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BlockRuntimeCliOverrideResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BlockRuntimeCliOverrideResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BlockRuntimeCliOverrideResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetImageBuildSettingsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -100878,6 +101625,8 @@ func (r ExportUsageReportResp) ContentType() string {
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /agent-package-policy (the `GetTenantAgentPackagePolicy` operationId).
+//
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) GetTenantAgentPackagePolicyWithResponse(ctx context.Context, params *GetTenantAgentPackagePolicyParams, reqEditors ...RequestEditorFn) (*GetTenantAgentPackagePolicyResp, error) {
 	rsp, err := c.GetTenantAgentPackagePolicy(ctx, params, reqEditors...)
 	if err != nil {
@@ -100897,6 +101646,8 @@ func (c *ClientWithResponses) GetTenantAgentPackagePolicyWithResponse(ctx contex
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+//
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) UpdateTenantAgentPackagePolicyWithBodyWithResponse(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantAgentPackagePolicyResp, error) {
 	rsp, err := c.UpdateTenantAgentPackagePolicyWithBody(ctx, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -100916,6 +101667,7 @@ func (c *ClientWithResponses) UpdateTenantAgentPackagePolicyWithBodyWithResponse
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PATCH /agent-package-policy (the `UpdateTenantAgentPackagePolicy` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) UpdateTenantAgentPackagePolicyWithResponse(ctx context.Context, params *UpdateTenantAgentPackagePolicyParams, body UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantAgentPackagePolicyResp, error) {
 	rsp, err := c.UpdateTenantAgentPackagePolicy(ctx, params, body, reqEditors...)
 	if err != nil {
@@ -101304,6 +102056,8 @@ func (c *ClientWithResponses) CreateAgentVersionWithResponse(ctx context.Context
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /agents/{agent}/versions/{version}/artifacts/{platform} (the `UploadAgentArtifact` operationId).
+//
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) UploadAgentArtifactWithBodyWithResponse(ctx context.Context, agent string, version string, platform string, params *UploadAgentArtifactParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UploadAgentArtifactResp, error) {
 	rsp, err := c.UploadAgentArtifactWithBody(ctx, agent, version, platform, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -101369,6 +102123,8 @@ func (c *ClientWithResponses) DeprecateAgentVersionWithResponse(ctx context.Cont
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+//
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) FetchAgentArtifactsWithBodyWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error) {
 	rsp, err := c.FetchAgentArtifactsWithBody(ctx, agent, version, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -101389,6 +102145,7 @@ func (c *ClientWithResponses) FetchAgentArtifactsWithBodyWithResponse(ctx contex
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /agents/{agent}/versions/{version}:fetch (the `FetchAgentArtifacts` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) FetchAgentArtifactsWithResponse(ctx context.Context, agent string, version string, params *FetchAgentArtifactsParams, body FetchAgentArtifactsJSONRequestBody, reqEditors ...RequestEditorFn) (*FetchAgentArtifactsResp, error) {
 	rsp, err := c.FetchAgentArtifacts(ctx, agent, version, params, body, reqEditors...)
 	if err != nil {
@@ -103242,6 +103999,8 @@ func (c *ClientWithResponses) UpdateInstanceWithResponse(ctx context.Context, in
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /instances/{instance}/agent-versions (the `GetInstanceAgentVersions` operationId).
+//
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) GetInstanceAgentVersionsWithResponse(ctx context.Context, instance InstancePath, params *GetInstanceAgentVersionsParams, reqEditors ...RequestEditorFn) (*GetInstanceAgentVersionsResp, error) {
 	rsp, err := c.GetInstanceAgentVersions(ctx, instance, params, reqEditors...)
 	if err != nil {
@@ -103263,6 +104022,8 @@ func (c *ClientWithResponses) GetInstanceAgentVersionsWithResponse(ctx context.C
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+//
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) SetInstanceAgentVersionsWithBodyWithResponse(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetInstanceAgentVersionsResp, error) {
 	rsp, err := c.SetInstanceAgentVersionsWithBody(ctx, instance, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -103284,6 +104045,7 @@ func (c *ClientWithResponses) SetInstanceAgentVersionsWithBodyWithResponse(ctx c
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /instances/{instance}/agent-versions (the `SetInstanceAgentVersions` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) SetInstanceAgentVersionsWithResponse(ctx context.Context, instance InstancePath, params *SetInstanceAgentVersionsParams, body SetInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetInstanceAgentVersionsResp, error) {
 	rsp, err := c.SetInstanceAgentVersions(ctx, instance, params, body, reqEditors...)
 	if err != nil {
@@ -106863,6 +107625,8 @@ func (c *ClientWithResponses) UpdatePlanWithResponse(ctx context.Context, plan s
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
+//
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) GetAgentPackageSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAgentPackageSettingsResp, error) {
 	rsp, err := c.GetAgentPackageSettings(ctx, reqEditors...)
 	if err != nil {
@@ -106882,6 +107646,8 @@ func (c *ClientWithResponses) GetAgentPackageSettingsWithResponse(ctx context.Co
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+//
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) UpdateAgentPackageSettingsWithBodyWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error) {
 	rsp, err := c.UpdateAgentPackageSettingsWithBody(ctx, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -106901,6 +107667,7 @@ func (c *ClientWithResponses) UpdateAgentPackageSettingsWithBodyWithResponse(ctx
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
+// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) UpdateAgentPackageSettingsWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error) {
 	rsp, err := c.UpdateAgentPackageSettings(ctx, params, body, reqEditors...)
 	if err != nil {
@@ -106953,6 +107720,106 @@ func (c *ClientWithResponses) CreatePlatformBrandAssetWithResponse(ctx context.C
 		return nil, err
 	}
 	return ParseCreatePlatformBrandAssetResp(rsp)
+}
+
+// ListRuntimeCliOverridesWithResponse 列出通用 CLI 覆盖版本（通道 C）
+//
+// 超级管理员（D-131 Phase 3）。列出平台登记的通用应急 / 长尾 CLI 覆盖版本（适用于 Docker、SSH、Kubernetes 与全部沙箱执行目标）。
+// 同一 driver 下按创建时间倒序取最新一条 `published` 记录自动下发到实例 `~/.opengent/cli/<key>/current/opengent-entry`。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/cli-overrides (the `ListRuntimeCliOverrides` operationId).
+func (c *ClientWithResponses) ListRuntimeCliOverridesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRuntimeCliOverridesResp, error) {
+	rsp, err := c.ListRuntimeCliOverrides(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListRuntimeCliOverridesResp(rsp)
+}
+
+// CreateRuntimeCliOverrideWithBodyWithResponse 创建并发布通用 CLI 覆盖版本（通道 C）
+//
+// 超级管理员，写审计（D-131 Phase 3）。为指定内置 CLI driver 登记一条经供应链完整性校验的通道 C 覆盖版本
+// （npm 精确 `<pkg>@<version>` + `sha512` `integrity`，或 HTTPS `binary` + `sha256`）。实例下次启动/重启时
+// 自动在持久卷 `/home/agent/.opengent/cli/<key>` 安装并覆盖镜像预装 CLI（全目标通用，含 K8s 与沙箱）；
+// 拉黑或删除后实例下次启动自动清理覆盖目录并回退镜像 CLI。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/cli-overrides (the `CreateRuntimeCliOverride` operationId).
+func (c *ClientWithResponses) CreateRuntimeCliOverrideWithBodyWithResponse(ctx context.Context, params *CreateRuntimeCliOverrideParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateRuntimeCliOverrideResp, error) {
+	rsp, err := c.CreateRuntimeCliOverrideWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateRuntimeCliOverrideResp(rsp)
+}
+
+// CreateRuntimeCliOverrideWithResponse 创建并发布通用 CLI 覆盖版本（通道 C）
+//
+// 超级管理员，写审计（D-131 Phase 3）。为指定内置 CLI driver 登记一条经供应链完整性校验的通道 C 覆盖版本
+// （npm 精确 `<pkg>@<version>` + `sha512` `integrity`，或 HTTPS `binary` + `sha256`）。实例下次启动/重启时
+// 自动在持久卷 `/home/agent/.opengent/cli/<key>` 安装并覆盖镜像预装 CLI（全目标通用，含 K8s 与沙箱）；
+// 拉黑或删除后实例下次启动自动清理覆盖目录并回退镜像 CLI。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/cli-overrides (the `CreateRuntimeCliOverride` operationId).
+func (c *ClientWithResponses) CreateRuntimeCliOverrideWithResponse(ctx context.Context, params *CreateRuntimeCliOverrideParams, body CreateRuntimeCliOverrideJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateRuntimeCliOverrideResp, error) {
+	rsp, err := c.CreateRuntimeCliOverride(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateRuntimeCliOverrideResp(rsp)
+}
+
+// DeleteRuntimeCliOverrideWithResponse 删除通用 CLI 覆盖版本
+//
+// 超级管理员，写审计（D-131 Phase 3）。删除后实例下次启动自动清理对应覆盖目录并回退到 Runtime 镜像 CLI。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /platform/cli-overrides/{override} (the `DeleteRuntimeCliOverride` operationId).
+func (c *ClientWithResponses) DeleteRuntimeCliOverrideWithResponse(ctx context.Context, override string, params *DeleteRuntimeCliOverrideParams, reqEditors ...RequestEditorFn) (*DeleteRuntimeCliOverrideResp, error) {
+	rsp, err := c.DeleteRuntimeCliOverride(ctx, override, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteRuntimeCliOverrideResp(rsp)
+}
+
+// BlockRuntimeCliOverrideWithBodyWithResponse 拉黑通用 CLI 覆盖版本
+//
+// 超级管理员，写审计（D-131 Phase 3）。必须填写原因；拉黑后不再下发该覆盖，实例下次启动自动清理并回退到镜像 CLI（或另一条未拉黑的发布记录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/cli-overrides/{override}:block (the `BlockRuntimeCliOverride` operationId).
+func (c *ClientWithResponses) BlockRuntimeCliOverrideWithBodyWithResponse(ctx context.Context, override string, params *BlockRuntimeCliOverrideParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BlockRuntimeCliOverrideResp, error) {
+	rsp, err := c.BlockRuntimeCliOverrideWithBody(ctx, override, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBlockRuntimeCliOverrideResp(rsp)
+}
+
+// BlockRuntimeCliOverrideWithResponse 拉黑通用 CLI 覆盖版本
+//
+// 超级管理员，写审计（D-131 Phase 3）。必须填写原因；拉黑后不再下发该覆盖，实例下次启动自动清理并回退到镜像 CLI（或另一条未拉黑的发布记录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/cli-overrides/{override}:block (the `BlockRuntimeCliOverride` operationId).
+func (c *ClientWithResponses) BlockRuntimeCliOverrideWithResponse(ctx context.Context, override string, params *BlockRuntimeCliOverrideParams, body BlockRuntimeCliOverrideJSONRequestBody, reqEditors ...RequestEditorFn) (*BlockRuntimeCliOverrideResp, error) {
+	rsp, err := c.BlockRuntimeCliOverride(ctx, override, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBlockRuntimeCliOverrideResp(rsp)
 }
 
 // GetImageBuildSettingsWithResponse 镜像构建设置
@@ -124192,6 +125059,199 @@ func ParseCreatePlatformBrandAssetResp(rsp *http.Response) (*CreatePlatformBrand
 			return nil, err
 		}
 		response.JSON413 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListRuntimeCliOverridesResp parses an HTTP response from a ListRuntimeCliOverridesWithResponse call
+func ParseListRuntimeCliOverridesResp(rsp *http.Response) (*ListRuntimeCliOverridesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListRuntimeCliOverridesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Items []RuntimeCliOverride `json:"items"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateRuntimeCliOverrideResp parses an HTTP response from a CreateRuntimeCliOverrideWithResponse call
+func ParseCreateRuntimeCliOverrideResp(rsp *http.Response) (*CreateRuntimeCliOverrideResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateRuntimeCliOverrideResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest RuntimeCliOverride
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteRuntimeCliOverrideResp parses an HTTP response from a DeleteRuntimeCliOverrideWithResponse call
+func ParseDeleteRuntimeCliOverrideResp(rsp *http.Response) (*DeleteRuntimeCliOverrideResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteRuntimeCliOverrideResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseBlockRuntimeCliOverrideResp parses an HTTP response from a BlockRuntimeCliOverrideWithResponse call
+func ParseBlockRuntimeCliOverrideResp(rsp *http.Response) (*BlockRuntimeCliOverrideResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BlockRuntimeCliOverrideResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RuntimeCliOverride
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

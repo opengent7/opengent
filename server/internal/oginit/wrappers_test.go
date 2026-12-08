@@ -81,6 +81,52 @@ func TestRuntimeWrapperScriptsR8Guards(t *testing.T) {
 			}
 		})
 	}
+
+	// Channel C override resolution: ~/.opengent/cli/<key>/current/opengent-entry takes precedence,
+	// while R8 login guard still blocks sign-in subcommands.
+	overrideCases := []struct {
+		wrapper string
+		key     string
+	}{
+		{"claude", "claude-code"},
+		{"codex", "codex"},
+		{"opencode", "opencode"},
+		{"pi", "pi"},
+		{"agy", "antigravity"},
+	}
+	for _, tc := range overrideCases {
+		t.Run("override/"+tc.wrapper, func(t *testing.T) {
+			home := t.TempDir()
+			curDir := filepath.Join(home, ".opengent", "cli", tc.key, "current")
+			if err := os.MkdirAll(curDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			entry := filepath.Join(curDir, "opengent-entry")
+			if err := os.WriteFile(entry, []byte("#!/bin/sh\necho \"OVERRIDE_"+tc.key+" $*\"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(entry, 0o700); err != nil { //nolint:gosec // 测试用临时可执行脚本
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), "sh", filepath.Join(binDir, tc.wrapper), "--version")
+			cmd.Env = append(os.Environ(), "HOME="+home)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s --version via override failed: %v\n%s", tc.wrapper, err, out)
+			}
+			if strings.TrimSpace(string(out)) != "OVERRIDE_"+tc.key+" --version" {
+				t.Fatalf("unexpected override output for %s: %q", tc.wrapper, string(out))
+			}
+
+			// R8 must still block login even when override is active.
+			blocked := exec.CommandContext(t.Context(), "sh", filepath.Join(binDir, tc.wrapper), "login")
+			blocked.Env = append(os.Environ(), "HOME="+home)
+			bout, berr := blocked.CombinedOutput()
+			if berr == nil || !strings.Contains(string(bout), "OpenGent:") {
+				t.Fatalf("expected R8 block with active override for %s, err=%v out=%s", tc.wrapper, berr, bout)
+			}
+		})
+	}
 }
 
 func TestWriteRuntimeManifestScriptRoundTrip(t *testing.T) {
@@ -96,7 +142,7 @@ func TestWriteRuntimeManifestScriptRoundTrip(t *testing.T) {
 	}
 
 	cmd := exec.CommandContext(t.Context(), "python3", script,
-		"v0.2.0", "0.1.15", "0.1.10", "trusted_issuer,ide:code-server,acp:qwen-code,agent-packages",
+		"v0.2.0", "0.1.15", "0.1.10", "trusted_issuer,ide:code-server,acp:qwen-code,agent-packages,managed_policy",
 		"--cli", "claude-code=2.1.300",
 		"--cli", "codex=0.162.1",
 		"--cli", "opencode=2.4.6",

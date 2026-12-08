@@ -1057,6 +1057,33 @@ func (e CreateModelRouteGroupRequestPiiMaskingOverride) Valid() bool {
 	}
 }
 
+// Defines values for CreateRuntimeCliOverrideRequestDriver.
+const (
+	CreateRuntimeCliOverrideRequestDriverAntigravity CreateRuntimeCliOverrideRequestDriver = "antigravity"
+	CreateRuntimeCliOverrideRequestDriverClaudeAgent CreateRuntimeCliOverrideRequestDriver = "claudeAgent"
+	CreateRuntimeCliOverrideRequestDriverCodex       CreateRuntimeCliOverrideRequestDriver = "codex"
+	CreateRuntimeCliOverrideRequestDriverOpencode    CreateRuntimeCliOverrideRequestDriver = "opencode"
+	CreateRuntimeCliOverrideRequestDriverPi          CreateRuntimeCliOverrideRequestDriver = "pi"
+)
+
+// Valid indicates whether the value is a known member of the CreateRuntimeCliOverrideRequestDriver enum.
+func (e CreateRuntimeCliOverrideRequestDriver) Valid() bool {
+	switch e {
+	case CreateRuntimeCliOverrideRequestDriverAntigravity:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverClaudeAgent:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverCodex:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverOpencode:
+		return true
+	case CreateRuntimeCliOverrideRequestDriverPi:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateRuntimeRolloutRequestStrategy.
 const (
 	CreateRuntimeRolloutRequestStrategyCanary      CreateRuntimeRolloutRequestStrategy = "canary"
@@ -6919,11 +6946,30 @@ func (e RoleMappingRole) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeCliOverrideStatus.
+const (
+	RuntimeCliOverrideStatusBlocked   RuntimeCliOverrideStatus = "blocked"
+	RuntimeCliOverrideStatusPublished RuntimeCliOverrideStatus = "published"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeCliOverrideStatus enum.
+func (e RuntimeCliOverrideStatus) Valid() bool {
+	switch e {
+	case RuntimeCliOverrideStatusBlocked:
+		return true
+	case RuntimeCliOverrideStatusPublished:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeFeature.
 const (
 	RuntimeFeatureAcpQwenCode   RuntimeFeature = "acp:qwen-code"
 	RuntimeFeatureAgentPackages RuntimeFeature = "agent-packages"
 	RuntimeFeatureIdeCodeServer RuntimeFeature = "ide:code-server"
+	RuntimeFeatureManagedPolicy RuntimeFeature = "managed_policy"
 	RuntimeFeatureMcpAssertion  RuntimeFeature = "mcp_assertion"
 	RuntimeFeatureTrustedIssuer RuntimeFeature = "trusted_issuer"
 )
@@ -6936,6 +6982,8 @@ func (e RuntimeFeature) Valid() bool {
 	case RuntimeFeatureAgentPackages:
 		return true
 	case RuntimeFeatureIdeCodeServer:
+		return true
+	case RuntimeFeatureManagedPolicy:
 		return true
 	case RuntimeFeatureMcpAssertion:
 		return true
@@ -11757,6 +11805,20 @@ type CreateProjectRequest struct {
 	// Slug 小写字母、数字与连字符，租户内唯一
 	Slug string `json:"slug"`
 }
+
+// CreateRuntimeCliOverrideRequest defines model for CreateRuntimeCliOverrideRequest.
+type CreateRuntimeCliOverrideRequest struct {
+	Driver CreateRuntimeCliOverrideRequestDriver `json:"driver"`
+
+	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	Packages AgentPackages `json:"packages"`
+	Version  string        `json:"version"`
+}
+
+// CreateRuntimeCliOverrideRequestDriver defines model for CreateRuntimeCliOverrideRequest.Driver.
+type CreateRuntimeCliOverrideRequestDriver string
 
 // CreateRuntimeRequest defines model for CreateRuntimeRequest.
 type CreateRuntimeRequest struct {
@@ -17448,13 +17510,41 @@ type RotateModelVirtualKeyRequest struct {
 	TtlDays *int `json:"ttl_days,omitempty"`
 }
 
+// RuntimeCliOverride defines model for RuntimeCliOverride.
+type RuntimeCliOverride struct {
+	// Bin 可执行文件名（如 claude / codex / opencode / pi / agy）
+	Bin           string    `json:"bin"`
+	BlockedReason *string   `json:"blocked_reason,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	CreatedBy     *string   `json:"created_by,omitempty"`
+
+	// Driver T3 Provider 驱动标识（claudeAgent / codex / opencode / pi / antigravity）
+	Driver string `json:"driver"`
+	Id     string `json:"id"`
+
+	// Key 包装脚本与 ~/.opengent/cli/<key> 目录名（如 claude-code / codex / opencode / pi / antigravity）
+	Key string `json:"key"`
+
+	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	Packages  AgentPackages            `json:"packages"`
+	Status    RuntimeCliOverrideStatus `json:"status"`
+	UpdatedAt time.Time                `json:"updated_at"`
+	Version   string                   `json:"version"`
+}
+
+// RuntimeCliOverrideStatus defines model for RuntimeCliOverride.Status.
+type RuntimeCliOverrideStatus string
+
 // RuntimeFeature Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
 // `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
 // `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。`acp:<key>`：镜像带有该 ACP Agent 的包装脚本与适配器
 // （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
 // code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
 // 包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
-// 挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
+// 挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
+// 只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
 type RuntimeFeature string
 
 // RuntimeManifest Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）
@@ -22088,6 +22178,24 @@ type CreatePlatformBrandAssetParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// CreateRuntimeCliOverrideParams defines parameters for CreateRuntimeCliOverride.
+type CreateRuntimeCliOverrideParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeleteRuntimeCliOverrideParams defines parameters for DeleteRuntimeCliOverride.
+type DeleteRuntimeCliOverrideParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// BlockRuntimeCliOverrideParams defines parameters for BlockRuntimeCliOverride.
+type BlockRuntimeCliOverrideParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // UpdateImageBuildSettingsParams defines parameters for UpdateImageBuildSettings.
 type UpdateImageBuildSettingsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -23326,6 +23434,8 @@ type ExportUsageReportParams struct {
 type ExportUsageReportParamsGroupBy string
 
 // UpdateTenantAgentPackagePolicyJSONRequestBody defines body for UpdateTenantAgentPackagePolicy for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type UpdateTenantAgentPackagePolicyJSONRequestBody = UpdateTenantAgentPackagePolicyRequest
 
 // CreateAgentPluginJSONRequestBody defines body for CreateAgentPlugin for application/json ContentType.
@@ -23353,6 +23463,8 @@ type CreateAgentVersionJSONRequestBody = CreateAgentVersionRequest
 type BlockAgentVersionJSONRequestBody = BlockRequest
 
 // FetchAgentArtifactsJSONRequestBody defines body for FetchAgentArtifacts for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type FetchAgentArtifactsJSONRequestBody = FetchAgentArtifactsRequest
 
 // PublishAgentVersionJSONRequestBody defines body for PublishAgentVersion for application/json ContentType.
@@ -23470,6 +23582,8 @@ type TransferInstanceJSONRequestBody = TransferInstanceRequest
 type UpgradeInstanceJSONRequestBody = UpgradeInstanceRequest
 
 // SetInstanceAgentVersionsJSONRequestBody defines body for SetInstanceAgentVersions for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type SetInstanceAgentVersionsJSONRequestBody = SetInstanceAgentVersionsRequest
 
 // CreateBreakGlassGrantJSONRequestBody defines body for CreateBreakGlassGrant for application/json ContentType.
@@ -23599,10 +23713,18 @@ type ResetModelRouteGroupCooldownJSONRequestBody = ResetModelRouteGroupCooldownR
 type UpdatePlanJSONRequestBody = PlanUpdate
 
 // UpdateAgentPackageSettingsJSONRequestBody defines body for UpdateAgentPackageSettings for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type UpdateAgentPackageSettingsJSONRequestBody = AgentPackageSettings
 
 // CreatePlatformBrandAssetJSONRequestBody defines body for CreatePlatformBrandAsset for application/json ContentType.
 type CreatePlatformBrandAssetJSONRequestBody = BrandAssetUpload
+
+// CreateRuntimeCliOverrideJSONRequestBody defines body for CreateRuntimeCliOverride for application/json ContentType.
+type CreateRuntimeCliOverrideJSONRequestBody = CreateRuntimeCliOverrideRequest
+
+// BlockRuntimeCliOverrideJSONRequestBody defines body for BlockRuntimeCliOverride for application/json ContentType.
+type BlockRuntimeCliOverrideJSONRequestBody = BlockRequest
 
 // UpdateImageBuildSettingsJSONRequestBody defines body for UpdateImageBuildSettings for application/json ContentType.
 type UpdateImageBuildSettingsJSONRequestBody = ImageBuildSettings
@@ -23788,9 +23910,13 @@ type PutTenantSSOJSONRequestBody = SSOConfigInput
 type ServerInterface interface {
 	// GetTenantAgentPackagePolicy 租户的 Agent 制品策略
 	// (GET /agent-package-policy)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetTenantAgentPackagePolicy(c *gin.Context, params GetTenantAgentPackagePolicyParams)
 	// UpdateTenantAgentPackagePolicy 修改租户的 Agent 制品策略
 	// (PATCH /agent-package-policy)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateTenantAgentPackagePolicy(c *gin.Context, params UpdateTenantAgentPackagePolicyParams)
 	// ListAgentPlugins Agent 插件列表
 	// (GET /agent-plugins)
@@ -23845,6 +23971,8 @@ type ServerInterface interface {
 	DeprecateAgentVersion(c *gin.Context, agent string, version string, params DeprecateAgentVersionParams)
 	// FetchAgentArtifacts 拉取制品
 	// (POST /agents/{agent}/versions/{version}/_actions/fetch)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	FetchAgentArtifacts(c *gin.Context, agent string, version string, params FetchAgentArtifactsParams)
 	// PublishAgentVersion 发布到通道
 	// (POST /agents/{agent}/versions/{version}/_actions/publish)
@@ -23854,6 +23982,8 @@ type ServerInterface interface {
 	VerifyAgentVersion(c *gin.Context, agent string, version string, params VerifyAgentVersionParams)
 	// UploadAgentArtifact 上传制品
 	// (PUT /agents/{agent}/versions/{version}/artifacts/{platform})
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UploadAgentArtifact(c *gin.Context, agent string, version string, platform string, params UploadAgentArtifactParams)
 	// ListAuditLogs 审计日志
 	// (GET /audit-logs)
@@ -24136,9 +24266,13 @@ type ServerInterface interface {
 	WakeInstance(c *gin.Context, instance InstancePath, params WakeInstanceParams)
 	// GetInstanceAgentVersions 实例可选的 Agent 版本
 	// (GET /instances/{instance}/agent-versions)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetInstanceAgentVersions(c *gin.Context, instance InstancePath, params GetInstanceAgentVersionsParams)
 	// SetInstanceAgentVersions 为实例选择 Agent 版本
 	// (PUT /instances/{instance}/agent-versions)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetInstanceAgentVersions(c *gin.Context, instance InstancePath, params SetInstanceAgentVersionsParams)
 	// CreateBreakGlassGrant 申请受控访问
 	// (POST /instances/{instance}/break-glass-grants)
@@ -24526,9 +24660,13 @@ type ServerInterface interface {
 	UpdatePlan(c *gin.Context, plan string, params UpdatePlanParams)
 	// GetAgentPackageSettings Agent 制品设置
 	// (GET /platform/agent-package-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetAgentPackageSettings(c *gin.Context)
 	// UpdateAgentPackageSettings 修改 Agent 制品设置
 	// (PUT /platform/agent-package-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettings(c *gin.Context, params UpdateAgentPackageSettingsParams)
 	// ListPlatformAuditLogs 跨租户审计日志
 	// (GET /platform/audit-logs)
@@ -24536,6 +24674,18 @@ type ServerInterface interface {
 	// CreatePlatformBrandAsset 上传平台品牌素材
 	// (POST /platform/brand-assets)
 	CreatePlatformBrandAsset(c *gin.Context, params CreatePlatformBrandAssetParams)
+	// ListRuntimeCliOverrides 列出通用 CLI 覆盖版本（通道 C）
+	// (GET /platform/cli-overrides)
+	ListRuntimeCliOverrides(c *gin.Context)
+	// CreateRuntimeCliOverride 创建并发布通用 CLI 覆盖版本（通道 C）
+	// (POST /platform/cli-overrides)
+	CreateRuntimeCliOverride(c *gin.Context, params CreateRuntimeCliOverrideParams)
+	// DeleteRuntimeCliOverride 删除通用 CLI 覆盖版本
+	// (DELETE /platform/cli-overrides/{override})
+	DeleteRuntimeCliOverride(c *gin.Context, override string, params DeleteRuntimeCliOverrideParams)
+	// BlockRuntimeCliOverride 拉黑通用 CLI 覆盖版本
+	// (POST /platform/cli-overrides/{override}/_actions/block)
+	BlockRuntimeCliOverride(c *gin.Context, override string, params BlockRuntimeCliOverrideParams)
 	// GetImageBuildSettings 镜像构建设置
 	// (GET /platform/image-build-settings)
 	GetImageBuildSettings(c *gin.Context)
@@ -39745,6 +39895,157 @@ func (siw *ServerInterfaceWrapper) CreatePlatformBrandAsset(c *gin.Context) {
 	siw.Handler.CreatePlatformBrandAsset(c, params)
 }
 
+// ListRuntimeCliOverrides operation middleware
+func (siw *ServerInterfaceWrapper) ListRuntimeCliOverrides(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListRuntimeCliOverrides(c)
+}
+
+// CreateRuntimeCliOverride operation middleware
+func (siw *ServerInterfaceWrapper) CreateRuntimeCliOverride(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateRuntimeCliOverrideParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateRuntimeCliOverride(c, params)
+}
+
+// DeleteRuntimeCliOverride operation middleware
+func (siw *ServerInterfaceWrapper) DeleteRuntimeCliOverride(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "override" -------------
+	var override string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "override", c.Param("override"), &override, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter override: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteRuntimeCliOverrideParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteRuntimeCliOverride(c, override, params)
+}
+
+// BlockRuntimeCliOverride operation middleware
+func (siw *ServerInterfaceWrapper) BlockRuntimeCliOverride(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "override" -------------
+	var override string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "override", c.Param("override"), &override, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter override: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BlockRuntimeCliOverrideParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.BlockRuntimeCliOverride(c, override, params)
+}
+
 // GetImageBuildSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetImageBuildSettings(c *gin.Context) {
 
@@ -48783,6 +49084,10 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.PUT(options.BaseURL+"/settings", wrapper.UpdateSystemSettings)
 	router.GET(options.BaseURL+"/platform/runtime-registration-settings", wrapper.GetRuntimeRegistrationSettings)
 	router.PUT(options.BaseURL+"/platform/runtime-registration-settings", wrapper.UpdateRuntimeRegistrationSettings)
+	router.GET(options.BaseURL+"/platform/cli-overrides", wrapper.ListRuntimeCliOverrides)
+	router.POST(options.BaseURL+"/platform/cli-overrides", wrapper.CreateRuntimeCliOverride)
+	router.DELETE(options.BaseURL+"/platform/cli-overrides/:override", wrapper.DeleteRuntimeCliOverride)
+	router.POST(options.BaseURL+"/platform/cli-overrides/:override/_actions/block", wrapper.BlockRuntimeCliOverride)
 	router.GET(options.BaseURL+"/platform/agent-package-settings", wrapper.GetAgentPackageSettings)
 	router.PUT(options.BaseURL+"/platform/agent-package-settings", wrapper.UpdateAgentPackageSettings)
 	router.GET(options.BaseURL+"/platform/image-build-settings", wrapper.GetImageBuildSettings)
@@ -54704,6 +55009,93 @@ func (response CreatePlatformBrandAsset201JSONResponse) VisitCreatePlatformBrand
 	return err
 }
 
+type ListRuntimeCliOverridesRequestObject struct {
+}
+
+type ListRuntimeCliOverridesResponseObject interface {
+	VisitListRuntimeCliOverridesResponse(w http.ResponseWriter) error
+}
+
+type ListRuntimeCliOverrides200JSONResponse struct {
+	Items []RuntimeCliOverride `json:"items"`
+}
+
+func (response ListRuntimeCliOverrides200JSONResponse) VisitListRuntimeCliOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRuntimeCliOverrideRequestObject struct {
+	Params CreateRuntimeCliOverrideParams
+	Body   *CreateRuntimeCliOverrideJSONRequestBody
+}
+
+type CreateRuntimeCliOverrideResponseObject interface {
+	VisitCreateRuntimeCliOverrideResponse(w http.ResponseWriter) error
+}
+
+type CreateRuntimeCliOverride201JSONResponse RuntimeCliOverride
+
+func (response CreateRuntimeCliOverride201JSONResponse) VisitCreateRuntimeCliOverrideResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteRuntimeCliOverrideRequestObject struct {
+	Override string `json:"override"`
+	Params   DeleteRuntimeCliOverrideParams
+}
+
+type DeleteRuntimeCliOverrideResponseObject interface {
+	VisitDeleteRuntimeCliOverrideResponse(w http.ResponseWriter) error
+}
+
+type DeleteRuntimeCliOverride204Response struct {
+}
+
+func (response DeleteRuntimeCliOverride204Response) VisitDeleteRuntimeCliOverrideResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type BlockRuntimeCliOverrideRequestObject struct {
+	Override string `json:"override"`
+	Params   BlockRuntimeCliOverrideParams
+	Body     *BlockRuntimeCliOverrideJSONRequestBody
+}
+
+type BlockRuntimeCliOverrideResponseObject interface {
+	VisitBlockRuntimeCliOverrideResponse(w http.ResponseWriter) error
+}
+
+type BlockRuntimeCliOverride200JSONResponse RuntimeCliOverride
+
+func (response BlockRuntimeCliOverride200JSONResponse) VisitBlockRuntimeCliOverrideResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetImageBuildSettingsRequestObject struct {
 }
 
@@ -58471,9 +58863,13 @@ func (response ExportUsageReport200TextcsvResponse) VisitExportUsageReportRespon
 type StrictServerInterface interface {
 	// GetTenantAgentPackagePolicy 租户的 Agent 制品策略
 	// (GET /agent-package-policy)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetTenantAgentPackagePolicy(ctx context.Context, request GetTenantAgentPackagePolicyRequestObject) (GetTenantAgentPackagePolicyResponseObject, error)
 	// UpdateTenantAgentPackagePolicy 修改租户的 Agent 制品策略
 	// (PATCH /agent-package-policy)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateTenantAgentPackagePolicy(ctx context.Context, request UpdateTenantAgentPackagePolicyRequestObject) (UpdateTenantAgentPackagePolicyResponseObject, error)
 	// ListAgentPlugins Agent 插件列表
 	// (GET /agent-plugins)
@@ -58528,6 +58924,8 @@ type StrictServerInterface interface {
 	DeprecateAgentVersion(ctx context.Context, request DeprecateAgentVersionRequestObject) (DeprecateAgentVersionResponseObject, error)
 	// FetchAgentArtifacts 拉取制品
 	// (POST /agents/{agent}/versions/{version}/_actions/fetch)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	FetchAgentArtifacts(ctx context.Context, request FetchAgentArtifactsRequestObject) (FetchAgentArtifactsResponseObject, error)
 	// PublishAgentVersion 发布到通道
 	// (POST /agents/{agent}/versions/{version}/_actions/publish)
@@ -58537,6 +58935,8 @@ type StrictServerInterface interface {
 	VerifyAgentVersion(ctx context.Context, request VerifyAgentVersionRequestObject) (VerifyAgentVersionResponseObject, error)
 	// UploadAgentArtifact 上传制品
 	// (PUT /agents/{agent}/versions/{version}/artifacts/{platform})
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UploadAgentArtifact(ctx context.Context, request UploadAgentArtifactRequestObject) (UploadAgentArtifactResponseObject, error)
 	// ListAuditLogs 审计日志
 	// (GET /audit-logs)
@@ -58819,9 +59219,13 @@ type StrictServerInterface interface {
 	WakeInstance(ctx context.Context, request WakeInstanceRequestObject) (WakeInstanceResponseObject, error)
 	// GetInstanceAgentVersions 实例可选的 Agent 版本
 	// (GET /instances/{instance}/agent-versions)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetInstanceAgentVersions(ctx context.Context, request GetInstanceAgentVersionsRequestObject) (GetInstanceAgentVersionsResponseObject, error)
 	// SetInstanceAgentVersions 为实例选择 Agent 版本
 	// (PUT /instances/{instance}/agent-versions)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetInstanceAgentVersions(ctx context.Context, request SetInstanceAgentVersionsRequestObject) (SetInstanceAgentVersionsResponseObject, error)
 	// CreateBreakGlassGrant 申请受控访问
 	// (POST /instances/{instance}/break-glass-grants)
@@ -59209,9 +59613,13 @@ type StrictServerInterface interface {
 	UpdatePlan(ctx context.Context, request UpdatePlanRequestObject) (UpdatePlanResponseObject, error)
 	// GetAgentPackageSettings Agent 制品设置
 	// (GET /platform/agent-package-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetAgentPackageSettings(ctx context.Context, request GetAgentPackageSettingsRequestObject) (GetAgentPackageSettingsResponseObject, error)
 	// UpdateAgentPackageSettings 修改 Agent 制品设置
 	// (PUT /platform/agent-package-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettings(ctx context.Context, request UpdateAgentPackageSettingsRequestObject) (UpdateAgentPackageSettingsResponseObject, error)
 	// ListPlatformAuditLogs 跨租户审计日志
 	// (GET /platform/audit-logs)
@@ -59219,6 +59627,18 @@ type StrictServerInterface interface {
 	// CreatePlatformBrandAsset 上传平台品牌素材
 	// (POST /platform/brand-assets)
 	CreatePlatformBrandAsset(ctx context.Context, request CreatePlatformBrandAssetRequestObject) (CreatePlatformBrandAssetResponseObject, error)
+	// ListRuntimeCliOverrides 列出通用 CLI 覆盖版本（通道 C）
+	// (GET /platform/cli-overrides)
+	ListRuntimeCliOverrides(ctx context.Context, request ListRuntimeCliOverridesRequestObject) (ListRuntimeCliOverridesResponseObject, error)
+	// CreateRuntimeCliOverride 创建并发布通用 CLI 覆盖版本（通道 C）
+	// (POST /platform/cli-overrides)
+	CreateRuntimeCliOverride(ctx context.Context, request CreateRuntimeCliOverrideRequestObject) (CreateRuntimeCliOverrideResponseObject, error)
+	// DeleteRuntimeCliOverride 删除通用 CLI 覆盖版本
+	// (DELETE /platform/cli-overrides/{override})
+	DeleteRuntimeCliOverride(ctx context.Context, request DeleteRuntimeCliOverrideRequestObject) (DeleteRuntimeCliOverrideResponseObject, error)
+	// BlockRuntimeCliOverride 拉黑通用 CLI 覆盖版本
+	// (POST /platform/cli-overrides/{override}/_actions/block)
+	BlockRuntimeCliOverride(ctx context.Context, request BlockRuntimeCliOverrideRequestObject) (BlockRuntimeCliOverrideResponseObject, error)
 	// GetImageBuildSettings 镜像构建设置
 	// (GET /platform/image-build-settings)
 	GetImageBuildSettings(ctx context.Context, request GetImageBuildSettingsRequestObject) (GetImageBuildSettingsResponseObject, error)
@@ -67098,6 +67518,124 @@ func (sh *strictHandler) CreatePlatformBrandAsset(ctx *gin.Context, params Creat
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(CreatePlatformBrandAssetResponseObject); ok {
 		if err := validResponse.VisitCreatePlatformBrandAssetResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRuntimeCliOverrides operation middleware
+func (sh *strictHandler) ListRuntimeCliOverrides(ctx *gin.Context) {
+	var request ListRuntimeCliOverridesRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRuntimeCliOverrides(ctx, request.(ListRuntimeCliOverridesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRuntimeCliOverrides")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListRuntimeCliOverridesResponseObject); ok {
+		if err := validResponse.VisitListRuntimeCliOverridesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateRuntimeCliOverride operation middleware
+func (sh *strictHandler) CreateRuntimeCliOverride(ctx *gin.Context, params CreateRuntimeCliOverrideParams) {
+	var request CreateRuntimeCliOverrideRequestObject
+
+	request.Params = params
+
+	var body CreateRuntimeCliOverrideJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateRuntimeCliOverride(ctx, request.(CreateRuntimeCliOverrideRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRuntimeCliOverride")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateRuntimeCliOverrideResponseObject); ok {
+		if err := validResponse.VisitCreateRuntimeCliOverrideResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteRuntimeCliOverride operation middleware
+func (sh *strictHandler) DeleteRuntimeCliOverride(ctx *gin.Context, override string, params DeleteRuntimeCliOverrideParams) {
+	var request DeleteRuntimeCliOverrideRequestObject
+
+	request.Override = override
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteRuntimeCliOverride(ctx, request.(DeleteRuntimeCliOverrideRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteRuntimeCliOverride")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteRuntimeCliOverrideResponseObject); ok {
+		if err := validResponse.VisitDeleteRuntimeCliOverrideResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BlockRuntimeCliOverride operation middleware
+func (sh *strictHandler) BlockRuntimeCliOverride(ctx *gin.Context, override string, params BlockRuntimeCliOverrideParams) {
+	var request BlockRuntimeCliOverrideRequestObject
+
+	request.Override = override
+	request.Params = params
+
+	var body BlockRuntimeCliOverrideJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.BlockRuntimeCliOverride(ctx, request.(BlockRuntimeCliOverrideRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BlockRuntimeCliOverride")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(BlockRuntimeCliOverrideResponseObject); ok {
+		if err := validResponse.VisitBlockRuntimeCliOverrideResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

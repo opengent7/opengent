@@ -60,6 +60,7 @@ from ._models import (
     CreateModelVirtualKeyRequest,
     CreatePoolGrantRequest,
     CreateProjectRequest,
+    CreateRuntimeCliOverrideRequest,
     CreateRuntimeRequest,
     CreateRuntimeRolloutRequest,
     CreateSecretRequest,
@@ -170,6 +171,7 @@ from ._models import (
     ListPlatformImageBuildsStatusItem,
     ListProjectMembersResponse200,
     ListProviderDefinitionsResponse200,
+    ListRuntimeCliOverridesResponse200,
     ListRuntimesResponse200,
     ListRuntimeVerificationsResponse200,
     ListSecretsScope,
@@ -294,6 +296,7 @@ from ._models import (
     ResetModelRouteGroupCooldownResponse,
     RestoreInstanceRequest,
     RotateModelVirtualKeyRequest,
+    RuntimeCliOverride,
     RuntimeRegistrationSettings,
     RuntimeRollout,
     RuntimeRolloutList,
@@ -3017,10 +3020,40 @@ class PlatformResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
+    def block_runtime_cli_override(
+        self, override: str, *, body: BlockRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeCliOverride:
+        """blockRuntimeCliOverride (POST /platform/cli-overrides/{override}:block)."""
+        return self._c._call(
+            "POST",
+            f"/platform/cli-overrides/{_q(override)}:block",
+            RuntimeCliOverride,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def create_brand_asset(self, *, body: BrandAssetUpload, idempotency_key: Unset | str = UNSET) -> BrandAsset:
         """createPlatformBrandAsset (POST /platform/brand-assets)."""
         return self._c._call(
             "POST", "/platform/brand-assets", BrandAsset, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def create_runtime_cli_override(
+        self, *, body: CreateRuntimeCliOverrideRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeCliOverride:
+        """createRuntimeCliOverride (POST /platform/cli-overrides)."""
+        return self._c._call(
+            "POST",
+            "/platform/cli-overrides",
+            RuntimeCliOverride,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def delete_runtime_cli_override(self, override: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteRuntimeCliOverride (DELETE /platform/cli-overrides/{override})."""
+        return self._c._call(
+            "DELETE", f"/platform/cli-overrides/{_q(override)}", None, headers={"Idempotency-Key": idempotency_key}
         )
 
     def enter_tenant_view(self, tenant: str, *, idempotency_key: Unset | str = UNSET) -> None:
@@ -3122,6 +3155,10 @@ class PlatformResource:
             RelayCertRenewalList,
             params={"page_size": page_size, "page_token": page_token, "open_only": open_only},
         )
+
+    def list_runtime_cli_overrides(self) -> ListRuntimeCliOverridesResponse200:
+        """listRuntimeCliOverrides (GET /platform/cli-overrides)."""
+        return self._c._call("GET", "/platform/cli-overrides", ListRuntimeCliOverridesResponse200)
 
     def list_signup_requests(
         self,
@@ -6879,10 +6916,40 @@ class AsyncPlatformResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
+    async def block_runtime_cli_override(
+        self, override: str, *, body: BlockRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeCliOverride:
+        """blockRuntimeCliOverride (POST /platform/cli-overrides/{override}:block)."""
+        return await self._c._call(
+            "POST",
+            f"/platform/cli-overrides/{_q(override)}:block",
+            RuntimeCliOverride,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def create_brand_asset(self, *, body: BrandAssetUpload, idempotency_key: Unset | str = UNSET) -> BrandAsset:
         """createPlatformBrandAsset (POST /platform/brand-assets)."""
         return await self._c._call(
             "POST", "/platform/brand-assets", BrandAsset, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def create_runtime_cli_override(
+        self, *, body: CreateRuntimeCliOverrideRequest, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeCliOverride:
+        """createRuntimeCliOverride (POST /platform/cli-overrides)."""
+        return await self._c._call(
+            "POST",
+            "/platform/cli-overrides",
+            RuntimeCliOverride,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def delete_runtime_cli_override(self, override: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteRuntimeCliOverride (DELETE /platform/cli-overrides/{override})."""
+        return await self._c._call(
+            "DELETE", f"/platform/cli-overrides/{_q(override)}", None, headers={"Idempotency-Key": idempotency_key}
         )
 
     async def enter_tenant_view(self, tenant: str, *, idempotency_key: Unset | str = UNSET) -> None:
@@ -6984,6 +7051,10 @@ class AsyncPlatformResource:
             RelayCertRenewalList,
             params={"page_size": page_size, "page_token": page_token, "open_only": open_only},
         )
+
+    async def list_runtime_cli_overrides(self) -> ListRuntimeCliOverridesResponse200:
+        """listRuntimeCliOverrides (GET /platform/cli-overrides)."""
+        return await self._c._call("GET", "/platform/cli-overrides", ListRuntimeCliOverridesResponse200)
 
     async def list_signup_requests(
         self,
@@ -8473,6 +8544,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateSystemSettings": ("PUT", "/settings"),
     "getRuntimeRegistrationSettings": ("GET", "/platform/runtime-registration-settings"),
     "updateRuntimeRegistrationSettings": ("PUT", "/platform/runtime-registration-settings"),
+    "listRuntimeCliOverrides": ("GET", "/platform/cli-overrides"),
+    "createRuntimeCliOverride": ("POST", "/platform/cli-overrides"),
+    "deleteRuntimeCliOverride": ("DELETE", "/platform/cli-overrides/{override}"),
+    "blockRuntimeCliOverride": ("POST", "/platform/cli-overrides/{override}:block"),
     "getAgentPackageSettings": ("GET", "/platform/agent-package-settings"),
     "updateAgentPackageSettings": ("PUT", "/platform/agent-package-settings"),
     "getImageBuildSettings": ("GET", "/platform/image-build-settings"),

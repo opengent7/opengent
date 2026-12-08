@@ -187,6 +187,9 @@ var highRiskOps = map[string]bool{
 	"updateSandboxDriverSettings":              true,
 	"updateAgentPackageSettings":               true,
 	"updateRuntimeRegistrationSettings":        true,
+	"createRuntimeCliOverride":                 true,
+	"blockRuntimeCliOverride":                  true,
+	"deleteRuntimeCliOverride":                 true,
 	"updateImageBuildSettings":                 true,
 	"updateRelaySettings":                      true,
 	"updateDesktopReleasePolicy":               true,
@@ -416,7 +419,8 @@ func classifyOp(opID, tag string, bind tenantBinding) []opPlacement {
 			return []opPlacement{{plane: planePlatform, domain: "image-builds"}}
 		case "getRelaySettings", "updateRelaySettings", "listRelayCertRenewals", "approveRelayCertRenewal", "rejectRelayCertRenewal":
 			return []opPlacement{{plane: planePlatform, domain: "relay"}}
-		case "getRuntimeRegistrationSettings", "updateRuntimeRegistrationSettings":
+		case "getRuntimeRegistrationSettings", "updateRuntimeRegistrationSettings",
+			"listRuntimeCliOverrides", "createRuntimeCliOverride", "blockRuntimeCliOverride", "deleteRuntimeCliOverride":
 			return []opPlacement{{plane: planePlatform, domain: "runtimes"}}
 		default:
 			return []opPlacement{{plane: planePlatform, domain: "settings"}}

@@ -115,6 +115,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "install-cli" {
+		if err := oginit.InstallCLIFromStdin(context.Background(), agentHome); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "write-files" {
 		if err := oginit.WriteFilesFromStdin(agentHome, t3Home); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
@@ -170,7 +177,10 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 		Proc: ideProc, Agent: agent, Bin: cfg.CodeServerBin, Workspace: workspaceDir, Port: cfg.IDEPort,
 		Clock: clock.Real{}, Logger: logger.With("process", "code-server"),
 	}
-	srv := &oginit.Server{Runtime: runtime, Agent: agent, IDE: ide, Logs: logs, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger} //nolint:gosec // 已校验范围
+	srv := &oginit.Server{
+		Runtime: runtime, Agent: agent, IDE: ide, Logs: logs, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger, //nolint:gosec // 已校验范围
+		ManagedPolicyPath: oginit.DefaultManagedPolicyPath, ManagedPolicyLinkPath: oginit.DefaultManagedPolicyLinkPath,
+	}
 	go func() {
 		if err := srv.Serve(lis); err != nil {
 			logger.Error("init.sock stopped", "error", err)

@@ -1920,6 +1920,7 @@ export interface paths {
     put?: never;
     /**
      * 拉取制品
+     * @deprecated
      * @description 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
      *     平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
      *     不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
@@ -1949,6 +1950,7 @@ export interface paths {
     get?: never;
     /**
      * 上传制品
+     * @deprecated
      * @description 超级管理员（需求文档 §9.3"内网环境支持手动上传"）。请求体是制品 tar.gz（上限 1 GiB）：根目录有 `opengent-package.json`
      *     （`format` 为 1，`agent`、`version`、`platform` 与路径一致，`entry` 是入口命令的相对路径）与入口文件（可执行）；可选的
      *     `opengent-entry` 必须是指向入口的相对链接。只允许目录、普通文件与不越出制品目录的相对链接；不允许绝对路径、`..`、硬链接与
@@ -2108,6 +2110,7 @@ export interface paths {
     };
     /**
      * 租户的 Agent 制品策略
+     * @deprecated
      * @description 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
      *     跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
      *     `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
@@ -2122,6 +2125,7 @@ export interface paths {
     head?: never;
     /**
      * 修改租户的 Agent 制品策略
+     * @deprecated
      * @description 租户管理员，省略的字段不修改，写审计。变更在实例下次启动、唤醒或重启时生效。平台不允许租户覆盖时不能把 `cli_source` 改为
      *     `image` 或 `package`（`INVALID_STATE`，`details.reason=tenant_override_not_allowed`；改回 `inherit` 总是允许）；部署没有
      *     配置对象存储时不能改为 `package`（`OBJECT_STORAGE_NOT_CONFIGURED`）。关闭 `member_version_choice` 后成员已有的选择被忽略
@@ -4323,6 +4327,7 @@ export interface paths {
     };
     /**
      * 实例可选的 Agent 版本
+     * @deprecated
      * @description 成员选择版本（需求文档 §9.5"成员选择"，待确认第 249、321 项）的界面数据：租户是否允许成员选择（`member_version_choice`），
      *     选择对这个实例是否起作用（`applies`；Agent CLI 来源不是 `package`、Runtime 不支持制品或机器不是 Docker / SSH 时不起作用，
      *     原因见 `not_applied_reason`），以及每个可以改用制品的内置 Agent（`claude-code`、`codex`）的当前选择、不选择时使用的版本
@@ -4333,6 +4338,7 @@ export interface paths {
     get: operations["getInstanceAgentVersions"];
     /**
      * 为实例选择 Agent 版本
+     * @deprecated
      * @description 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
      *     省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
      *     `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
@@ -7657,6 +7663,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/platform/cli-overrides": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 列出通用 CLI 覆盖版本（通道 C）
+     * @description 超级管理员（D-131 Phase 3）。列出平台登记的通用应急 / 长尾 CLI 覆盖版本（适用于 Docker、SSH、Kubernetes 与全部沙箱执行目标）。
+     *     同一 driver 下按创建时间倒序取最新一条 `published` 记录自动下发到实例 `~/.opengent/cli/<key>/current/opengent-entry`。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["listRuntimeCliOverrides"];
+    put?: never;
+    /**
+     * 创建并发布通用 CLI 覆盖版本（通道 C）
+     * @description 超级管理员，写审计（D-131 Phase 3）。为指定内置 CLI driver 登记一条经供应链完整性校验的通道 C 覆盖版本
+     *     （npm 精确 `<pkg>@<version>` + `sha512` `integrity`，或 HTTPS `binary` + `sha256`）。实例下次启动/重启时
+     *     自动在持久卷 `/home/agent/.opengent/cli/<key>` 安装并覆盖镜像预装 CLI（全目标通用，含 K8s 与沙箱）；
+     *     拉黑或删除后实例下次启动自动清理覆盖目录并回退镜像 CLI。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+     */
+    post: operations["createRuntimeCliOverride"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/cli-overrides/{override}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description CLI 覆盖记录 ID（如 `clo_…`） */
+        override: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * 删除通用 CLI 覆盖版本
+     * @description 超级管理员，写审计（D-131 Phase 3）。删除后实例下次启动自动清理对应覆盖目录并回退到 Runtime 镜像 CLI。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    delete: operations["deleteRuntimeCliOverride"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/cli-overrides/{override}:block": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description CLI 覆盖记录 ID（如 `clo_…`） */
+        override: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 拉黑通用 CLI 覆盖版本
+     * @description 超级管理员，写审计（D-131 Phase 3）。必须填写原因；拉黑后不再下发该覆盖，实例下次启动自动清理并回退到镜像 CLI（或另一条未拉黑的发布记录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    post: operations["blockRuntimeCliOverride"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/platform/agent-package-settings": {
     parameters: {
       query?: never;
@@ -7666,6 +7748,7 @@ export interface paths {
     };
     /**
      * Agent 制品设置
+     * @deprecated
      * @description 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
      *     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
      *     实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
@@ -7681,6 +7764,7 @@ export interface paths {
     get: operations["getAgentPackageSettings"];
     /**
      * 修改 Agent 制品设置
+     * @deprecated
      * @description 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
      *     重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
      *     （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
@@ -10497,6 +10581,42 @@ export interface components {
       /** @enum {string} */
       auto_promote?: "manual" | "on_verified";
     };
+    RuntimeCliOverride: {
+      /** @example clo_01j9z3k6x8q2w5e7r9t1y3u5i7 */
+      id: string;
+      /**
+       * @description T3 Provider 驱动标识（claudeAgent / codex / opencode / pi / antigravity）
+       * @example opencode
+       */
+      driver: string;
+      /**
+       * @description 包装脚本与 ~/.opengent/cli/<key> 目录名（如 claude-code / codex / opencode / pi / antigravity）
+       * @example opencode
+       */
+      key: string;
+      /**
+       * @description 可执行文件名（如 claude / codex / opencode / pi / agy）
+       * @example opencode
+       */
+      bin: string;
+      /** @example 2.4.7 */
+      version: string;
+      packages: components["schemas"]["AgentPackages"];
+      /** @enum {string} */
+      status: "published" | "blocked";
+      blocked_reason?: string;
+      created_by?: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    CreateRuntimeCliOverrideRequest: {
+      /** @enum {string} */
+      driver: "claudeAgent" | "codex" | "opencode" | "pi" | "antigravity";
+      version: string;
+      packages: components["schemas"]["AgentPackages"];
+    };
     CreateRuntimeRequest: {
       version: string;
       image: string;
@@ -10515,7 +10635,8 @@ export interface components {
      *     （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
      *     code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
      *     包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
-     *     挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1）。
+     *     挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
+     *     只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
      * @enum {string}
      */
     RuntimeFeature:
@@ -10523,7 +10644,8 @@ export interface components {
       | "mcp_assertion"
       | "acp:qwen-code"
       | "ide:code-server"
-      | "agent-packages";
+      | "agent-packages"
+      | "managed_policy";
     Notification: {
       id: string;
       /** @description 通知类型，例如 member.joined */
@@ -35121,6 +35243,175 @@ export interface operations {
       400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
+    };
+  };
+  listRuntimeCliOverrides: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 通用 CLI 覆盖列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": []
+           *     }
+           */
+          "application/json": {
+            items: components["schemas"]["RuntimeCliOverride"][];
+          };
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  createRuntimeCliOverride: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "driver": "opencode",
+         *       "version": "2.4.7",
+         *       "packages": {
+         *         "npm": "@opencode/cli@2.4.7",
+         *         "integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["CreateRuntimeCliOverrideRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建的 CLI 覆盖记录 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "clo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "driver": "opencode",
+           *       "key": "opencode",
+           *       "bin": "opencode",
+           *       "version": "2.4.7",
+           *       "packages": {
+           *         "npm": "@opencode/cli@2.4.7",
+           *         "integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+           *       },
+           *       "status": "published",
+           *       "created_at": "2026-12-08T00:00:00Z",
+           *       "updated_at": "2026-12-08T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeCliOverride"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  deleteRuntimeCliOverride: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description CLI 覆盖记录 ID（如 `clo_…`） */
+        override: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已删除 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  blockRuntimeCliOverride: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description CLI 覆盖记录 ID（如 `clo_…`） */
+        override: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "reason": "regression in tool execution"
+         *     }
+         */
+        "application/json": components["schemas"]["BlockRequest"];
+      };
+    };
+    responses: {
+      /** @description 已拉黑的 CLI 覆盖记录 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "clo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "driver": "opencode",
+           *       "key": "opencode",
+           *       "bin": "opencode",
+           *       "version": "2.4.7",
+           *       "packages": {
+           *         "npm": "@opencode/cli@2.4.7",
+           *         "integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+           *       },
+           *       "status": "blocked",
+           *       "blocked_reason": "regression in tool execution",
+           *       "created_at": "2026-12-08T00:00:00Z",
+           *       "updated_at": "2026-12-08T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeCliOverride"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   getAgentPackageSettings: {

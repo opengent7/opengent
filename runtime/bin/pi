@@ -1,6 +1,8 @@
 #!/bin/sh
-# OpenGent R8 Pi 包装：禁止个人订阅 / OAuth 登录（含全局参数前置，D-131）。
+# OpenGent R8 Pi 包装：禁止个人订阅 / OAuth 登录（含全局参数前置），支持通道 C 应急覆盖（D-131）。
 real=/usr/local/bin/pi
+override="${HOME:-/home/agent}/.opengent/cli/pi/current/opengent-entry"
+[ -x "$override" ] && real="$override"
 saw_auth=0
 for arg in "$@"; do
   case "$arg" in

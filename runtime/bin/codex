@@ -1,10 +1,12 @@
 #!/bin/sh
-# OpenGent R8 Codex 包装：禁止个人订阅登录，优先使用已挂载的平台 Agent 制品。
+# OpenGent R8 Codex 包装：禁止个人订阅登录，优先使用通道 C 应急覆盖，其次旧版挂载制品与镜像 CLI（D-131）。
 real=/usr/local/bin/codex
 pkg="${OPENGENT_AGENT_HOME_CODEX:-}"
 case "$pkg" in
   /opt/opengent/agents/*) [ -x "$pkg/opengent-entry" ] && real="$pkg/opengent-entry" ;;
 esac
+override="${HOME:-/home/agent}/.opengent/cli/codex/current/opengent-entry"
+[ -x "$override" ] && real="$override"
 for arg in "$@"; do
   case "$arg" in -*) continue ;; esac
   if [ "$arg" = login ]; then

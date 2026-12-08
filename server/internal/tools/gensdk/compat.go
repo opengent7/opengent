@@ -49,6 +49,10 @@ var extendedOperationPrefixes = []string{
 	"ListTenantProviders",
 	"UpdateTenantProvider",
 	"GetMyProviderConfigs",
+	"ListRuntimeCliOverrides",
+	"CreateRuntimeCliOverride",
+	"BlockRuntimeCliOverride",
+	"DeleteRuntimeCliOverride",
 }
 
 func isExtendedRawMethod(name string) bool {

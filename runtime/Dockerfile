@@ -94,6 +94,10 @@ RUN chmod 0755 /etc/profile.d && printf '\n[ -r /etc/profile.d/00-opengent-path.
 COPY --chmod=0644 etc/qwen-code/settings.json /etc/qwen-code/settings.json
 # COPY --chmod 会把隐式创建的父目录也设为 0644（无执行位），导致 agent 读不到设置并在 Qwen Code 0.26+ 拒绝启动。
 RUN chmod 0755 /etc/qwen-code
+# T3Code 系统级 ManagedPolicy 入口（D-131 Phase 3）：只读根文件系统（Docker/K8s/SSH）下将固定路径符号链接至
+# 每实例独立的 root:root 0755 tmpfs（/run/opengent/t3code-policy.json），由 og-init 原子写入 0644，agent 仅可读不可改。
+RUN mkdir -p /etc/t3code && chown root:root /etc/t3code && chmod 0755 /etc/t3code \
+ && ln -s /run/opengent/t3code-policy.json /etc/t3code/policy.json
 ARG TARGETARCH
 COPY .build/linux-${TARGETARCH}/og-init .build/linux-${TARGETARCH}/runtime-agent /opt/opengent/runtime/
 COPY --from=cube-envd /usr/bin/envd /usr/bin/envd
@@ -101,7 +105,7 @@ COPY --from=cube-envd /usr/bin/envd /usr/bin/envd
 # agent-packages 将按 D-131 在 Phase 3 废弃，当前镜像仍保留包装脚本支持故暂声明。
 ARG RUNTIME_VERSION=""
 ARG MIN_CLIENT_VERSION=""
-ARG RUNTIME_FEATURES="ide:code-server,acp:qwen-code,agent-packages"
+ARG RUNTIME_FEATURES="ide:code-server,acp:qwen-code,agent-packages,managed_policy"
 LABEL io.opengent.runtime.schema="1" \
       io.opengent.runtime.version="${RUNTIME_VERSION:-${T3_VERSION}}" \
       io.opengent.runtime.t3_version="${T3_VERSION}" \

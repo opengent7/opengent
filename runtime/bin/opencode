@@ -1,6 +1,8 @@
 #!/bin/sh
-# OpenGent R8 OpenCode 包装：禁止个人订阅 / OAuth 登录（含全局参数前置），并关闭容器内自动更新（D-131）。
+# OpenGent R8 OpenCode 包装：禁止个人订阅 / OAuth 登录（含全局参数前置），支持通道 C 应急覆盖并关闭容器内自动更新（D-131）。
 real=/usr/local/bin/opencode
+override="${HOME:-/home/agent}/.opengent/cli/opencode/current/opengent-entry"
+[ -x "$override" ] && real="$override"
 saw_auth=0
 for arg in "$@"; do
   case "$arg" in

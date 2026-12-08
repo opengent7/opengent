@@ -479,7 +479,15 @@ func TestPlatformRuntimeRegisterCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"registerRuntimeFromImage", "getRuntimeRegistrationSettings", "updateRuntimeRegistrationSettings"} {
+	for _, id := range []string{
+		"registerRuntimeFromImage",
+		"getRuntimeRegistrationSettings",
+		"updateRuntimeRegistrationSettings",
+		"listRuntimeCliOverrides",
+		"createRuntimeCliOverride",
+		"blockRuntimeCliOverride",
+		"deleteRuntimeCliOverride",
+	} {
 		op, ok := cat.platform[id]
 		if !ok {
 			t.Fatalf("missing platform op %s", id)
@@ -488,8 +496,15 @@ func TestPlatformRuntimeRegisterCommand(t *testing.T) {
 			t.Fatalf("%s domain = %q, want runtimes", id, op.Domain)
 		}
 	}
-	if cat.platform["updateRuntimeRegistrationSettings"].Risk != riskHigh {
-		t.Fatalf("updateRuntimeRegistrationSettings risk = %q, want high", cat.platform["updateRuntimeRegistrationSettings"].Risk)
+	for _, id := range []string{
+		"updateRuntimeRegistrationSettings",
+		"createRuntimeCliOverride",
+		"blockRuntimeCliOverride",
+		"deleteRuntimeCliOverride",
+	} {
+		if cat.platform[id].Risk != riskHigh {
+			t.Fatalf("%s risk = %q, want high", id, cat.platform[id].Risk)
+		}
 	}
 
 	var (

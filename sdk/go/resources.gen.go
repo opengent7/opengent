@@ -1521,9 +1521,24 @@ func (r *PlatformResource) ApproveSignupRequest(ctx context.Context, signupReque
 	return doJSON[gen.SignupRequestRecord](r.c.raw.ApproveSignupRequest(ctx, signupRequest, nil, reqEditors...))
 }
 
+// BlockRuntimeCliOverride 调用 blockRuntimeCliOverride（POST /platform/cli-overrides/{override}:block）。
+func (r *PlatformResource) BlockRuntimeCliOverride(ctx context.Context, override string, body gen.BlockRuntimeCliOverrideJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeCliOverride, error) {
+	return doJSON[gen.RuntimeCliOverride](r.c.raw.BlockRuntimeCliOverride(ctx, override, nil, body, reqEditors...))
+}
+
 // CreateBrandAsset 调用 createPlatformBrandAsset（POST /platform/brand-assets）。
 func (r *PlatformResource) CreateBrandAsset(ctx context.Context, body gen.CreatePlatformBrandAssetJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.BrandAsset, error) {
 	return doJSON[gen.BrandAsset](r.c.raw.CreatePlatformBrandAsset(ctx, nil, body, reqEditors...))
+}
+
+// CreateRuntimeCliOverride 调用 createRuntimeCliOverride（POST /platform/cli-overrides）。
+func (r *PlatformResource) CreateRuntimeCliOverride(ctx context.Context, body gen.CreateRuntimeCliOverrideJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeCliOverride, error) {
+	return doJSON[gen.RuntimeCliOverride](r.c.raw.CreateRuntimeCliOverride(ctx, nil, body, reqEditors...))
+}
+
+// DeleteRuntimeCliOverride 调用 deleteRuntimeCliOverride（DELETE /platform/cli-overrides/{override}）。
+func (r *PlatformResource) DeleteRuntimeCliOverride(ctx context.Context, override string, reqEditors ...gen.RequestEditorFn) error {
+	return doNoContent(r.c.raw.DeleteRuntimeCliOverride(ctx, override, nil, reqEditors...))
 }
 
 // EnterTenantView 调用 enterTenantView（POST /tenants/{tenant}:enter-view）。
@@ -1599,6 +1614,14 @@ func (r *PlatformResource) ListProjects(ctx context.Context, params *gen.ListPla
 // ListRelayCertRenewals 调用 listRelayCertRenewals（GET /platform/relay-cert-renewals）。
 func (r *PlatformResource) ListRelayCertRenewals(ctx context.Context, params *gen.ListRelayCertRenewalsParams, reqEditors ...gen.RequestEditorFn) (*gen.RelayCertRenewalList, error) {
 	return doJSON[gen.RelayCertRenewalList](r.c.raw.ListRelayCertRenewals(ctx, params, reqEditors...))
+}
+
+// ListRuntimeCliOverrides 调用 listRuntimeCliOverrides（GET /platform/cli-overrides）。
+func (r *PlatformResource) ListRuntimeCliOverrides(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
+	Items []gen.RuntimeCliOverride `json:"items"`
+}, err error) {
+	resp, err := r.c.raw.ListRuntimeCliOverrides(ctx, reqEditors...)
+	return doJSONFor(out, resp, err)
 }
 
 // ListSignupRequests 调用 listSignupRequests（GET /signup-requests）。
@@ -2359,6 +2382,7 @@ var operationTable = map[string]struct {
 	"archiveProject":                           {"POST", "/projects/{project}:archive", true},
 	"blockAgentVersion":                        {"POST", "/agents/{agent}/versions/{version}:block", true},
 	"blockRuntime":                             {"POST", "/runtimes/{runtime_version}:block", true},
+	"blockRuntimeCliOverride":                  {"POST", "/platform/cli-overrides/{override}:block", true},
 	"buildCustomImage":                         {"POST", "/custom-images/{custom_image}:build", true},
 	"cancelCustomImageBuild":                   {"POST", "/custom-image-builds/{build}:cancel", true},
 	"cancelOperation":                          {"POST", "/operations/{operation}:cancel", true},
@@ -2401,6 +2425,7 @@ var operationTable = map[string]struct {
 	"createProject":                            {"POST", "/projects", true},
 	"createRegistrationToken":                  {"POST", "/targets/{target}/registration-tokens", false},
 	"createRuntime":                            {"POST", "/runtimes", true},
+	"createRuntimeCliOverride":                 {"POST", "/platform/cli-overrides", true},
 	"createRuntimeRollout":                     {"POST", "/runtime-rollouts", true},
 	"createSSHInstall":                         {"POST", "/targets/{target}/ssh-installs", true},
 	"createSecret":                             {"POST", "/secrets", true},
@@ -2428,6 +2453,7 @@ var operationTable = map[string]struct {
 	"deleteModelRouteGroup":                    {"DELETE", "/model-route-groups/{route_group}", true},
 	"deletePoolGrant":                          {"DELETE", "/pool-grants/{pool_grant}", true},
 	"deleteProject":                            {"DELETE", "/projects/{project}", true},
+	"deleteRuntimeCliOverride":                 {"DELETE", "/platform/cli-overrides/{override}", true},
 	"deleteSecret":                             {"DELETE", "/secrets/{secret}", true},
 	"deleteSkill":                              {"DELETE", "/skills/{skill}", true},
 	"deleteTarget":                             {"DELETE", "/targets/{target}", true},
@@ -2604,6 +2630,7 @@ var operationTable = map[string]struct {
 	"listProjects":                             {"GET", "/projects", false},
 	"listProviderDefinitions":                  {"GET", "/providers", false},
 	"listRelayCertRenewals":                    {"GET", "/platform/relay-cert-renewals", false},
+	"listRuntimeCliOverrides":                  {"GET", "/platform/cli-overrides", false},
 	"listRuntimeRollouts":                      {"GET", "/runtime-rollouts", false},
 	"listRuntimeVerifications":                 {"GET", "/runtimes/{runtime_version}/verifications", false},
 	"listRuntimes":                             {"GET", "/runtimes", false},

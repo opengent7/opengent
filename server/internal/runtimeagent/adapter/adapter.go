@@ -85,6 +85,15 @@ type ACPAgent struct {
 	Wrapper           string     `json:"wrapper"`
 }
 
+// CLIOverride 描述通道 C 通用应急/长尾 CLI 覆盖包（D-131 Phase 3），所有目标（Docker/SSH/K8s/沙箱）通用。
+type CLIOverride struct {
+	Driver  string     `json:"driver"`
+	Key     string     `json:"key"`
+	Version string     `json:"version"`
+	Bin     string     `json:"bin"`
+	Package ACPPackage `json:"package"`
+}
+
 type ACPPackage struct {
 	NPM       string                       `json:"npm,omitempty"`
 	Integrity string                       `json:"integrity,omitempty"`

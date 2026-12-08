@@ -1057,10 +1057,25 @@ export const operations = {
       path: "/signup-requests/{signup_request}:approve",
       operationId: "approveSignupRequest",
     },
+    blockRuntimeCliOverride: {
+      method: "post",
+      path: "/platform/cli-overrides/{override}:block",
+      operationId: "blockRuntimeCliOverride",
+    },
     createBrandAsset: {
       method: "post",
       path: "/platform/brand-assets",
       operationId: "createPlatformBrandAsset",
+    },
+    createRuntimeCliOverride: {
+      method: "post",
+      path: "/platform/cli-overrides",
+      operationId: "createRuntimeCliOverride",
+    },
+    deleteRuntimeCliOverride: {
+      method: "delete",
+      path: "/platform/cli-overrides/{override}",
+      operationId: "deleteRuntimeCliOverride",
     },
     enterTenantView: {
       method: "post",
@@ -1128,6 +1143,11 @@ export const operations = {
       method: "get",
       path: "/platform/relay-cert-renewals",
       operationId: "listRelayCertRenewals",
+    },
+    listRuntimeCliOverrides: {
+      method: "get",
+      path: "/platform/cli-overrides",
+      operationId: "listRuntimeCliOverrides",
     },
     listSignupRequests: {
       method: "get",

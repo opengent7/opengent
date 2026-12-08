@@ -1440,6 +1440,18 @@ type RuntimeBlockedNotice struct {
 	UpdatedAt        pgtype.Timestamptz
 }
 
+type RuntimeCliOverride struct {
+	ID            string
+	Driver        string
+	Version       string
+	Packages      []byte
+	Status        string
+	BlockedReason string
+	CreatedBy     pgtype.Text
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type RuntimeRollout struct {
 	ID                      string
 	RuntimeVersionID        string

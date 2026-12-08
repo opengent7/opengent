@@ -45,7 +45,7 @@
     "title": "Agent packages",
     "description": "How this tenant's instances get built-in agents (Claude Code, Codex). Changes apply when instances next start, wake or restart.",
     "deprecatedBadge": "Deprecated",
-    "collapsedDescription": "Instances currently use the CLI preinstalled in the Runtime image; legacy package mount policy is not needed.",
+    "collapsedDescription": "Superseded by preinstalled Runtime CLIs and universal CLI overrides; legacy package mount policy is not needed.",
     "expand": "Expand legacy package policy",
     "collapse": "Collapse",
     "ineffective": "Instances are set to use packages, but object storage is not configured in this deployment, so they still use the CLI in the Runtime image.",

@@ -44,8 +44,8 @@
   "policy": {
     "title": "Agent 制品",
     "description": "本租户实例中的内置 Agent（Claude Code、Codex）从哪里来。变更在实例下次启动、唤醒或重启时生效。",
-    "deprecatedBadge": "即将废弃",
-    "collapsedDescription": "当前使用 Runtime 镜像内预装的 CLI，无需配置旧版制品挂载策略。",
+    "deprecatedBadge": "已废弃",
+    "collapsedDescription": "已由 Runtime 镜像预装与通用 CLI 覆盖取代，无需配置旧版制品挂载策略。",
     "expand": "展开旧版制品策略",
     "collapse": "收起",
     "ineffective": "实例设置为使用制品，但部署没有配置对象存储，实例仍使用 Runtime 镜像中的 CLI。",

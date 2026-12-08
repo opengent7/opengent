@@ -15,6 +15,7 @@ KNOWN_FEATURES = frozenset({
     "ide:code-server",
     "acp:qwen-code",
     "agent-packages",
+    "managed_policy",
 })
 TRUSTED_FEATURES = frozenset({"trusted_issuer", "mcp_assertion"})
 MANIFEST_PATH = "/opt/opengent/runtime.json"
