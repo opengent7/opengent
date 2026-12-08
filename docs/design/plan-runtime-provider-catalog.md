@@ -338,7 +338,7 @@ flowchart TB
 - **PR 4.3（`t3code/` 客户端设置页三态展示与一键申请，已完成）**：
   - 同步最新 `@opengent/sdk` 至 `t3code/packages/opengent-sdk/lib/`；
   - 新增 [providerCatalog.ts](../../t3code/apps/web/src/opengent/providerCatalog.ts) 与 [OpengentProviderCatalogCard.tsx](../../t3code/apps/web/src/opengent/OpengentProviderCatalogCard.tsx) 并挂载到 [ProviderSettingsPanel.tsx](../../t3code/apps/web/src/components/settings/ProviderSettingsPanel.tsx)：在远端平台模式与已登录 OpenGent 的桌面本地模式中按三态（已开通 / 平台支持待租户开通并支持一键提交申请与待审批状态展示 / 平台未支持或未开放个人登录）展示全部已知 Driver，兼容 N−1 旧控制面 404/405 静默隐藏，独立本地 T3Code 模式完全不可见。
-- **验收**：默认基线下 R8 行为与现有集成测试 100% 一致；开启平台+租户 D-129 开关并审批通过某登录型 Provider 后，成员可完成登录且出站仅放行对应域名、仍不可改 `binaryPath`。
+- **验收**：默认基线下 R8 行为与现有集成测试 100% 一致；开启平台+租户 D-129 开关并审批通过某登录型 Provider 后，成员可完成登录且出站仅放行对应域名、仍不可改 `binaryPath`；平台或租户收紧 D-129 白名单时立即扇出同步给活跃租户，由 `og-init`（`OpSyncPersonalLogin`）即刻更新内存白名单并清理已撤销凭据（含 Cursor / Kiro 路径），同时控制面强制安全重启受影响实例（`restartInstanceForSecurityPolicy`）。跨模型评审发现的 B1、H1–H3、M1–M6 已全部闭环修复并通过验证。
 
 ---
 

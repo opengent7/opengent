@@ -237,10 +237,8 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateSecrets(req.Secrets); err != nil {
 			return fail(err)
 		}
-		personalLoginDrivers, err := domain.ValidatePersonalLoginDrivers(req.PersonalLoginDrivers)
-		if err != nil {
-			return fail(fmt.Errorf("invalid personal_login_drivers: %w", err))
-		}
+		// Runtime 侧使用宽松规范化：向前兼容未来控制面新增驱动，始终丢弃未知项与 acpRegistry（D-131 H2）。
+		personalLoginDrivers := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
 		if len(req.ManagedPolicy) > 0 {
 			if err := ValidateManagedPolicy(req.ManagedPolicy); err != nil {
 				return fail(err)
@@ -343,6 +341,17 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			s.setCapabilityBaseline(req.CapabilityBaseline)
 		}
 		s.Logger.Info("model settings updated")
+		return Response{OK: true}
+	case OpSyncPersonalLogin:
+		// 平台或租户收紧 D-129 白名单时立即更新 og-init 内存白名单并清理已撤销驱动的磁盘凭据（D-131 B1）。
+		allowed := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
+		s.applyMu.Lock()
+		defer s.applyMu.Unlock()
+		s.setPersonalLoginDrivers(allowed)
+		if err := s.migrateSubscriptionState(ctx, allowed); err != nil {
+			return fail(err)
+		}
+		s.Logger.Info("personal login allowlist synced", "drivers", len(allowed))
 		return Response{OK: true}
 	case OpSelfCheck:
 		checks, err := s.Agent.SelfCheck(ctx)

@@ -300,15 +300,16 @@ type ConfigRequest struct {
 const MaxConfigBytes = 160 << 20
 
 type SyncResult struct {
-	RestartRequired bool                    `json:"restart_required"`
-	ModelsTrimmed   bool                    `json:"models_trimmed,omitempty"`
-	Warnings        []string                `json:"warnings,omitempty"`
-	Removed         []string                `json:"removed,omitempty"`
-	ACPAgents       []ACPAgentStatus        `json:"acp_agents,omitempty"`
-	CLIOverrides    []ACPAgentStatus        `json:"cli_overrides,omitempty"`
-	AgentPackages   []AgentPackageStatus    `json:"agent_packages,omitempty"`
-	Manifest        *domain.RuntimeManifest `json:"manifest,omitempty"`
-	ManifestError   string                  `json:"manifest_error,omitempty"`
+	RestartRequired         bool                    `json:"restart_required"`
+	SecurityRestartRequired bool                    `json:"security_restart_required,omitempty"`
+	ModelsTrimmed           bool                    `json:"models_trimmed,omitempty"`
+	Warnings                []string                `json:"warnings,omitempty"`
+	Removed                 []string                `json:"removed,omitempty"`
+	ACPAgents               []ACPAgentStatus        `json:"acp_agents,omitempty"`
+	CLIOverrides            []ACPAgentStatus        `json:"cli_overrides,omitempty"`
+	AgentPackages           []AgentPackageStatus    `json:"agent_packages,omitempty"`
+	Manifest                *domain.RuntimeManifest `json:"manifest,omitempty"`
+	ManifestError           string                  `json:"manifest_error,omitempty"`
 }
 
 // 部分失败仍返回已完成清理结果，防重试丢失审计记录。

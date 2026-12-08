@@ -58,19 +58,27 @@ func (o SecurityPolicyOptions) applyProviderPolicySwitches(ctx context.Context, 
 		if out.AllowPersonalProviderLogin && !cur.AllowPersonalProviderLogin {
 			personalTouched = true
 		}
+		// 显式关闭个人登录总开关时同步清空驱动白名单，防后续重新开启或审批时复活历史列表（D-131 H1）。
+		if !out.AllowPersonalProviderLogin {
+			out.PersonalLoginDrivers = []string{}
+		}
 	}
 	if o.PersonalLoginDrivers != nil {
 		validated, err := domain.ValidatePersonalLoginDrivers(*o.PersonalLoginDrivers)
 		if err != nil {
 			return cur, invalidArgument("personal_login_drivers", err)
 		}
-		for _, d := range validated {
-			if !slices.Contains(cur.PersonalLoginDrivers, d) {
-				personalTouched = true
-				break
+		if out.AllowPersonalProviderLogin {
+			for _, d := range validated {
+				if !slices.Contains(cur.PersonalLoginDrivers, d) {
+					personalTouched = true
+					break
+				}
 			}
+			out.PersonalLoginDrivers = validated
+		} else {
+			out.PersonalLoginDrivers = []string{}
 		}
-		out.PersonalLoginDrivers = validated
 	}
 	if personalTouched {
 		plat, err := loadPlatformProviderPolicy(ctx, q)

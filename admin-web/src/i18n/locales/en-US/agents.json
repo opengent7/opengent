@@ -129,7 +129,7 @@
   },
   "personalLogin": {
     "title": "Personal subscription login & member requests (D-129)",
-    "description": "Control whether members may sign in with personal Agent CLI subscriptions inside sandboxes, and whether members can submit provider enable requests.",
+    "description": "Control whether members may sign in with personal Agent CLI subscriptions inside sandboxes, and whether members can submit provider enable requests. For gateway-capable drivers, published model gateway routes take precedence while configured; personal login applies when no gateway route is configured.",
     "platformDisabledTitle": "Platform master switch is off",
     "platformDisabledDescription": "The platform administrator has not enabled the personal subscription login master gate. Personal login cannot be enabled for this tenant (floor override disables personal login for all tenants).",
     "platformDisabledCanTurnOff": "This tenant previously had personal login enabled; you can still turn it off and save.",
@@ -179,7 +179,7 @@
     "appliedEgressCount": "{count, plural, one {Applied # egress preset rule} other {Applied # egress preset rules}}",
     "approveDialog": {
       "title": "Approve provider enable request",
-      "description": "Enable {provider} ({mode}). Approving updates this tenant's provider policy and syncs online instances.",
+      "description": "Enable {provider} ({mode}) for the entire tenant. Approving updates this tenant's provider policy (and personal login allowlist when applicable) and syncs online instances.",
       "driver": "Driver",
       "acpKey": "ACP key",
       "mode": "Mode",

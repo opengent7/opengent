@@ -34,6 +34,7 @@ const (
 	OpInstallCLI        = "install_cli"
 	OpStartIDE          = "start_ide"
 	OpSyncModels        = "sync_models"
+	OpSyncPersonalLogin = "sync_personal_login"
 	OpLogs              = "logs"
 	MaxRequestBytes     = 256 << 20
 )

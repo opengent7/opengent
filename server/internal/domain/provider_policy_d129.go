@@ -56,7 +56,7 @@ func ParsePlatformProviderPolicy(raw []byte) (PlatformProviderPolicy, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return p, fmt.Errorf("parse platform provider policy: %w", err)
 	}
-	p.AllowedPersonalLoginDrivers = canonicalPersonalLoginDriversLenient(p.AllowedPersonalLoginDrivers)
+	p.AllowedPersonalLoginDrivers = CanonicalPersonalLoginDriversLenient(p.AllowedPersonalLoginDrivers)
 	return p, nil
 }
 
@@ -93,7 +93,7 @@ func DefaultProviderPolicySwitches() ProviderPolicySwitches {
 }
 
 func (s ProviderPolicySwitches) lenient() ProviderPolicySwitches {
-	s.PersonalLoginDrivers = canonicalPersonalLoginDriversLenient(s.PersonalLoginDrivers)
+	s.PersonalLoginDrivers = CanonicalPersonalLoginDriversLenient(s.PersonalLoginDrivers)
 	return s
 }
 
@@ -129,12 +129,14 @@ func ValidatePersonalLoginDrivers(drivers []string) ([]string, error) {
 	return out, nil
 }
 
-func canonicalPersonalLoginDriversLenient(drivers []string) []string {
+// CanonicalPersonalLoginDriversLenient 宽松规范化驱动列表（丢弃未知驱动与不支持个人登录的 acpRegistry），
+// 供 Runtime 侧（og-init / runtime-agent）向前兼容未来控制面新增驱动，同时保证不放行非法项（D-131 H2）。
+func CanonicalPersonalLoginDriversLenient(drivers []string) []string {
 	seen := make(map[string]bool, len(drivers))
 	for _, raw := range drivers {
 		d := strings.TrimSpace(raw)
 		def, ok := LookupProviderDefinition(d)
-		if ok && def.SupportsPersonalLogin {
+		if ok && def.SupportsPersonalLogin && def.Driver != ProviderDriverACPRegistry {
 			seen[def.Driver] = true
 		}
 	}
@@ -145,6 +147,20 @@ func canonicalPersonalLoginDriversLenient(drivers []string) []string {
 		}
 	}
 	return out
+}
+
+// PersonalLoginDriversShrank 判断新白名单相比旧白名单是否移除了至少一个曾放行的驱动（安全收紧判定，D-131 B1）。
+func PersonalLoginDriversShrank(prev, next []string) bool {
+	nextSet := make(map[string]bool, len(next))
+	for _, d := range CanonicalPersonalLoginDriversLenient(next) {
+		nextSet[d] = true
+	}
+	for _, d := range CanonicalPersonalLoginDriversLenient(prev) {
+		if !nextSet[d] {
+			return true
+		}
+	}
+	return false
 }
 
 // EffectivePersonalLoginDrivers 按 D-129 下限覆盖语义计算租户实际生效的个人订阅登录驱动白名单。
@@ -198,7 +214,7 @@ func ValidateTenantPersonalLoginAgainstPlatform(platform PlatformProviderPolicy,
 
 // FormatPersonalLoginDriversEnv 将白名单驱动格式化为 OPENGENT_PERSONAL_LOGIN_DRIVERS 环境变量值。
 func FormatPersonalLoginDriversEnv(drivers []string) string {
-	norm := canonicalPersonalLoginDriversLenient(drivers)
+	norm := CanonicalPersonalLoginDriversLenient(drivers)
 	return strings.Join(norm, ",")
 }
 
@@ -207,7 +223,7 @@ func ParsePersonalLoginDriversEnv(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
-	return canonicalPersonalLoginDriversLenient(strings.Split(raw, ","))
+	return CanonicalPersonalLoginDriversLenient(strings.Split(raw, ","))
 }
 
 // ValidateProviderRequestMode 校验 Provider 启用申请模式。

@@ -143,11 +143,9 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		out.Env = map[string]string{}
 	}
 	// OPENGENT_PERSONAL_LOGIN_DRIVERS 始终由控制面权威下发，严禁外部 env 或成员密钥注入伪造。
+	// Runtime 侧宽松解析以向前兼容未来控制面新增驱动，同时始终丢弃未知项与 acpRegistry（D-131 H2）。
 	delete(out.Env, domain.EnvPersonalLoginDrivers)
-	personalLoginDrivers, err := domain.ValidatePersonalLoginDrivers(req.PersonalLoginDrivers)
-	if err != nil {
-		return Expanded{}, fmt.Errorf("invalid personal_login_drivers: %w", err)
-	}
+	personalLoginDrivers := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
 	out.PersonalLoginDrivers = personalLoginDrivers
 	out.Files = append([]oginit.File(nil), req.Files...)
 	sources, err := resolveModelSources(req.ModelProviders, req.ModelGatewayOnly)

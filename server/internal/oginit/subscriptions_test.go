@@ -205,8 +205,13 @@ func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
 	write(".pi/agent/auth.json", `{"anthropic":{"type":"oauth","refreshToken":"r"}}`)
 	write(".gemini/oauth_creds.json", `{"access_token":"g"}`)
 	write(".t3/userdata/providers/antigravity/default/oauth_creds.json", `{"access_token":"g2"}`)
+	write(".config/cursor/auth.json", `{"token":"c"}`)
+	cursorCred := t3CursorCredentialFile("cursor")
+	write(cursorCred, "cursor-secret")
+	write(".kiro/auth.json", `{"token":"k"}`)
+	write(".local/share/kiro-cli/data.sqlite3", "sqlite-kiro")
 
-	// Allowing antigravity (and attempting to pass acpRegistry) must preserve ONLY antigravity creds and scrub everything else (including qwen!).
+	// Allowing antigravity (and attempting to pass acpRegistry) must preserve ONLY antigravity creds and scrub everything else (including qwen, cursor, kiro!).
 	removed, err := ScrubSubscriptionsWithAllowlist(home, []string{domain.ProviderDriverAntigravity, domain.ProviderDriverACPRegistry})
 	if err != nil {
 		t.Fatal(err)
@@ -217,6 +222,10 @@ func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
 		".qwen/oauth_creds.json",
 		".local/share/opencode/auth.json",
 		".pi/agent/auth.json",
+		".config/cursor/auth.json",
+		".kiro/auth.json",
+		".local/share/kiro-cli/data.sqlite3",
+		cursorCred,
 	}
 	if !reflect.DeepEqual(removed, wantRemoved) {
 		t.Fatalf("removed = %v, want %v", removed, wantRemoved)
@@ -224,6 +233,28 @@ func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
 	for _, kept := range []string{".gemini/oauth_creds.json", ".t3/userdata/providers/antigravity/default/oauth_creds.json"} {
 		if _, err := os.Stat(filepath.Join(home, kept)); err != nil {
 			t.Fatalf("allowed antigravity credential %s was unexpectedly scrubbed: %v", kept, err)
+		}
+	}
+
+	// Verify allowing cursor preserves cursor creds while scrubbing kiro creds (H3).
+	write(".config/cursor/auth.json", `{"token":"c"}`)
+	write(cursorCred, "cursor-secret")
+	write(".kiro/auth.json", `{"token":"k"}`)
+	removed2, err := ScrubSubscriptionsWithAllowlist(home, []string{domain.ProviderDriverCursor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRemoved2 := []string{
+		".gemini/oauth_creds.json",
+		".kiro/auth.json",
+		".t3/userdata/providers/antigravity/default/oauth_creds.json",
+	}
+	if !reflect.DeepEqual(removed2, wantRemoved2) {
+		t.Fatalf("removed2 = %v, want %v", removed2, wantRemoved2)
+	}
+	for _, kept := range []string{".config/cursor/auth.json", cursorCred} {
+		if _, err := os.Stat(filepath.Join(home, kept)); err != nil {
+			t.Fatalf("allowed cursor credential %s was unexpectedly scrubbed: %v", kept, err)
 		}
 	}
 }

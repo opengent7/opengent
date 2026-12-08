@@ -264,12 +264,43 @@ func TestProviderD129AndRequestsIntegration(t *testing.T) {
 	assert.True(t, gwModels.PersonalLoginPolicySet)
 	assert.Equal(t, []string{domain.ProviderDriverAntigravity}, gwModels.PersonalLoginDrivers)
 
-	// 6. Floor-override: when super-admin turns OFF platform master gate, tenant's effective PersonalLoginDrivers
-	// drops immediately to empty, AND tenant admin can STILL edit unrelated security policy fields!
+	// 6. Verify M4: disabling antigravity in tenant_providers immediately removes it from GetMyProviderConfigs.PersonalLoginAllowedDrivers.
+	_, err = svc.UpdateTenantProvider(adminACtx, domain.ProviderDriverAntigravity, UpdateTenantProviderInput{Enabled: &bFalse})
+	require.NoError(t, err)
+	myCfgDisabledAgy, err := svc.GetMyProviderConfigs(memberACtx, f.projectA)
+	require.NoError(t, err)
+	assert.Empty(t, myCfgDisabledAgy.PersonalLoginAllowedDrivers, "disabled provider must not appear in PersonalLoginAllowedDrivers (M4)")
+	// Re-enable antigravity so floor-override check below tests platform switch independently.
+	_, err = svc.UpdateTenantProvider(adminACtx, domain.ProviderDriverAntigravity, UpdateTenantProviderInput{Enabled: &bTrue})
+	require.NoError(t, err)
+
+	// 7. Verify H1: turning off tenant personal login clears stored drivers so later approving a different
+	// driver (claudeAgent) does NOT resurrect antigravity!
+	_, err = tenantSvc.SetSecurityPolicy(adminACtx, domain.DefaultSecurityPolicy(), SecurityPolicyOptions{
+		AllowPersonalProviderLogin: &bFalse,
+	})
+	require.NoError(t, err)
+	reqClaudePL, err := svc.CreateProviderRequest(memberACtx, CreateProviderRequestInput{
+		ProjectID:     f.projectA,
+		Driver:        domain.ProviderDriverClaudeAgent,
+		RequestedMode: domain.ProviderRequestModePersonalLogin,
+		Reason:        "Need Claude personal login without resurrecting antigravity",
+	})
+	require.NoError(t, err)
+	_, err = svc.ApproveProviderRequest(adminACtx, reqClaudePL.ID, ApproveProviderRequestInput{ApplyEgressPreset: &bFalse})
+	require.NoError(t, err)
+	myCfgAfterH1, err := svc.GetMyProviderConfigs(memberACtx, f.projectA)
+	require.NoError(t, err)
+	assert.Equal(t, []string{domain.ProviderDriverClaudeAgent}, myCfgAfterH1.PersonalLoginAllowedDrivers, "H1: approving claudeAgent must not resurrect historical antigravity")
+
+	// 8. Floor-override + B1 fan-out: when super-admin turns OFF platform master gate, active tenants immediately
+	// get capability sync enqueued (syncer.calls increments) and effective PersonalLoginDrivers drops to empty!
+	syncBeforePlatOff := syncer.calls.Load()
 	_, err = svc.UpdatePlatformProviderPolicy(superCtx, UpdatePlatformProviderPolicyInput{
 		AllowPersonalProviderLogin: &bFalse,
 	})
 	require.NoError(t, err)
+	assert.GreaterOrEqual(t, syncer.calls.Load(), syncBeforePlatOff+2, "B1: platform tighten must enqueue sync for all active tenants (Tenant A + Tenant B)")
 
 	cfgAfterOff, err := mpSvc.InstanceConfig(ctx, inst, lifecycle.ConfigOptions{Substitute: true, ModelGateway: true})
 	require.NoError(t, err)

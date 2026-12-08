@@ -67,6 +67,31 @@ func (q *Queries) GetRuntimeRegistrationSettings(ctx context.Context) ([]byte, e
 	return runtime_registration, err
 }
 
+const listActiveTenantIDs = `-- name: ListActiveTenantIDs :many
+SELECT id FROM tenants WHERE NOT system AND status = 'active' ORDER BY id
+`
+
+// scope: platform 平台策略收紧时列出所有活跃非系统租户以便立即触发运行中实例同步。
+func (q *Queries) ListActiveTenantIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listActiveTenantIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlatformNodeHealthRows = `-- name: ListPlatformNodeHealthRows :many
 SELECT id, tenant_id, target_id, cordoned, last_heartbeat_at
 FROM target_nodes

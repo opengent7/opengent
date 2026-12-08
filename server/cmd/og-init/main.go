@@ -227,7 +227,10 @@ func runtimeAgentEnv() []string {
 }
 
 // 定期清除实例内个人订阅凭据（默认全禁，D-129 放行的驱动除外）；日志仅记录文件名。
-// 首次清理在 OpStartRuntime 启动 T3 前同步完成，此处仅在策略就绪后按最新白名单巡检，避免唤醒时误删已放行凭据。
+// 安全不变量（D-131 M5）：T3 与 IDE 均仅在 OpStartRuntime 收到控制面权威白名单之后才会启动，
+// 且 OpStartRuntime 在拉起 T3 前已同步执行 migrateSubscriptionState；因此此处仅在策略就绪后按内存白名单巡检，
+// 避免实例从快照唤醒到首个 OpStartRuntime 到达前的窗口期误删已放行驱动的个人凭据。
+// 策略收紧时，控制面经 runtime-agent 触发 OpSyncPersonalLogin 立即更新内存白名单并执行清理（B1）。
 func scrubSubscriptions(ctx context.Context, srv *oginit.Server, agent *oginit.AgentExec, logger *slog.Logger) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()

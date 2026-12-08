@@ -374,8 +374,18 @@ func (s *ProviderPolicyService) ApproveProviderRequest(ctx context.Context, requ
 			if err != nil {
 				return err
 			}
+			// 若租户个人登录此前关闭，仅放行本次获批的驱动，严禁连带复活历史残留列表（D-131 H1）；
+			// 若此前已开启，仅保留当前仍处于平台白名单内的既有驱动并追加本次驱动。
+			var baseDrivers []string
+			if sec.AllowPersonalProviderLogin {
+				for _, existing := range sec.PersonalLoginDrivers {
+					if slices.Contains(plat.AllowedPersonalLoginDrivers, existing) {
+						baseDrivers = append(baseDrivers, existing)
+					}
+				}
+			}
 			sec.AllowPersonalProviderLogin = true
-			nextDrivers, err := domain.ValidatePersonalLoginDrivers(append(slices.Clone(sec.PersonalLoginDrivers), def.Driver))
+			nextDrivers, err := domain.ValidatePersonalLoginDrivers(append(baseDrivers, def.Driver))
 			if err != nil {
 				return err
 			}

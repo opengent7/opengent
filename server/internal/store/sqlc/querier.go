@@ -544,6 +544,8 @@ type Querier interface {
 	LatestSSHInstallFingerprint(ctx context.Context, arg LatestSSHInstallFingerprintParams) (string, error)
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
 	ListActiveTenantAdmins(ctx context.Context, tenantID string) ([]ListActiveTenantAdminsRow, error)
+	// scope: platform 平台策略收紧时列出所有活跃非系统租户以便立即触发运行中实例同步。
+	ListActiveTenantIDs(ctx context.Context) ([]string, error)
 	ListActiveTenantMemberContacts(ctx context.Context, tenantID string) ([]ListActiveTenantMemberContactsRow, error)
 	ListAgentArtifacts(ctx context.Context, agentVersionID string) ([]AgentArtifact, error)
 	ListAgentArtifactsByAgent(ctx context.Context, agentID string) ([]AgentArtifact, error)

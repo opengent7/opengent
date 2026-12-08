@@ -151,9 +151,9 @@ export function TenantPersonalLoginForm({
       };
       if (platformEnabled) {
         body.allow_personal_provider_login = allowPersonalLogin;
-        body.personal_login_drivers = selectedDrivers.filter((d) =>
-          platformAllowedDrivers.includes(d),
-        );
+        body.personal_login_drivers = allowPersonalLogin
+          ? selectedDrivers.filter((d) => platformAllowedDrivers.includes(d))
+          : [];
       } else if (!allowPersonalLogin) {
         body.allow_personal_provider_login = false;
         body.personal_login_drivers = [];

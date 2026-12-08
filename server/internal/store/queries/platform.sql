@@ -92,6 +92,10 @@ SELECT provider_policy FROM platform_settings WHERE id = 'default' FOR UPDATE;
 -- scope: platform 更新平台级 D-129 个人订阅登录总闸门设置。
 UPDATE platform_settings SET provider_policy = $1, updated_at = now() WHERE id = 'default' RETURNING provider_policy;
 
+-- name: ListActiveTenantIDs :many
+-- scope: platform 平台策略收紧时列出所有活跃非系统租户以便立即触发运行中实例同步。
+SELECT id FROM tenants WHERE NOT system AND status = 'active' ORDER BY id;
+
 -- name: PlatformOverviewCounts :one
 -- scope: platform 平台概览基础计数：租户（不含系统租户）、待审批注册申请、项目与人类用户。
 SELECT

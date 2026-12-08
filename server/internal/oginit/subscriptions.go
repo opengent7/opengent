@@ -36,6 +36,12 @@ var subscriptionFiles = []subscriptionFile{
 	{driver: domain.ProviderDriverAntigravity, path: ".gemini/oauth_creds.json"},
 	{driver: domain.ProviderDriverAntigravity, path: ".gemini/google_accounts.json"},
 	{driver: domain.ProviderDriverAntigravity, path: ".gemini/antigravity-acp/oauth_creds.json"},
+	// Cursor CLI 与 Kiro CLI 个人订阅凭据（D-131 H3）。
+	{driver: domain.ProviderDriverCursor, path: ".config/cursor/auth.json"},
+	{driver: domain.ProviderDriverKiro, path: ".kiro/auth.json"},
+	{driver: domain.ProviderDriverKiro, path: ".local/share/kiro-cli/data.sqlite3"},
+	{driver: domain.ProviderDriverKiro, path: ".local/share/kiro-cli/data.sqlite3-wal"},
+	{driver: domain.ProviderDriverKiro, path: ".local/share/kiro-cli/data.sqlite3-shm"},
 }
 
 func hasOAuthCredentials(content []byte) bool {
@@ -88,17 +94,26 @@ func codexChatGPTAuth(content []byte) bool {
 const (
 	t3StateDir           = ".t3/userdata"
 	t3CodexChatGPTDriver = "codex-chatgpt"
+	t3CursorDriver       = "cursor"
 )
 
 // 与 T3 ProviderCredentialStore 一致：文件名取 sha256("<len>:<driver><instanceId>") 十六进制。
-func t3CodexCredentialFile(instanceID string) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s%s", len(t3CodexChatGPTDriver), t3CodexChatGPTDriver, instanceID)))
+func t3ProviderCredentialFile(credDriver, instanceID string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s%s", len(credDriver), credDriver, instanceID)))
 	return path.Join(t3StateDir, "secrets", "provider-auth-"+hex.EncodeToString(sum[:])+".bin")
 }
 
-// 除默认 codex 外还扫描迁移前成员自建的 codex 实例；设置不可读时回退仅检查 codex。
-func codexInstanceIDs(home string) []string {
-	ids := []string{"codex"}
+func t3CodexCredentialFile(instanceID string) string {
+	return t3ProviderCredentialFile(t3CodexChatGPTDriver, instanceID)
+}
+
+func t3CursorCredentialFile(instanceID string) string {
+	return t3ProviderCredentialFile(t3CursorDriver, instanceID)
+}
+
+// 除默认实例 ID 外还扫描成员自建的同驱动实例；设置不可读时回退仅检查默认 ID。
+func providerInstanceIDsForDriver(home, driver, defaultID string) []string {
+	ids := []string{defaultID}
 	raw, err := os.ReadFile(filepath.Join(home, t3StateDir, "settings.json")) //nolint:gosec // 固定路径
 	if err != nil {
 		return ids
@@ -112,12 +127,20 @@ func codexInstanceIDs(home string) []string {
 		return ids
 	}
 	for id, inst := range settings.ProviderInstances {
-		if inst.Driver == "codex" && id != "codex" {
+		if inst.Driver == driver && id != defaultID {
 			ids = append(ids, id)
 		}
 	}
 	slices.Sort(ids[1:])
 	return ids
+}
+
+func codexInstanceIDs(home string) []string {
+	return providerInstanceIDsForDriver(home, domain.ProviderDriverCodex, "codex")
+}
+
+func cursorInstanceIDs(home string) []string {
+	return providerInstanceIDsForDriver(home, domain.ProviderDriverCursor, "cursor")
 }
 
 type subscriptionFile struct {
@@ -130,6 +153,9 @@ func subscriptionCandidates(home string) []subscriptionFile {
 	out := append([]subscriptionFile(nil), subscriptionFiles...)
 	for _, id := range codexInstanceIDs(home) {
 		out = append(out, subscriptionFile{driver: domain.ProviderDriverCodex, path: t3CodexCredentialFile(id)})
+	}
+	for _, id := range cursorInstanceIDs(home) {
+		out = append(out, subscriptionFile{driver: domain.ProviderDriverCursor, path: t3CursorCredentialFile(id)})
 	}
 	shadows, _ := filepath.Glob(filepath.Join(home, t3StateDir, "providers", "codex", "*", "shadow", "auth.json"))
 	slices.Sort(shadows)

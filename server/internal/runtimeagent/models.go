@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -65,8 +66,25 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the runtime has not been configured yet"})
 		return
 	}
+	var nextPersonal []string
+	personalShrank := false
+	if req.PersonalLoginPolicySet {
+		nextPersonal = domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
+		personalShrank = domain.PersonalLoginDriversShrank(a.applied.PersonalLoginDrivers, nextPersonal)
+	}
+	if personalShrank {
+		// 平台或租户收紧 D-129 个人登录白名单属于安全收紧：立即更新 og-init 白名单并清理磁盘凭据（D-131 B1）。
+		if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{
+			Op:                   oginit.OpSyncPersonalLogin,
+			PersonalLoginDrivers: nextPersonal,
+		}); err != nil && !strings.Contains(err.Error(), "unknown op") {
+			a.cfg.Logger.Warn("sync tightened personal login policy", "error", err)
+			writeSyncError(w, err, SyncResult{RestartRequired: true, SecurityRestartRequired: true})
+			return
+		}
+	}
 	if !a.applied.ModelGatewayOnly {
-		writeJSON(w, http.StatusOK, SyncResult{RestartRequired: true})
+		writeJSON(w, http.StatusOK, SyncResult{RestartRequired: true, SecurityRestartRequired: personalShrank})
 		return
 	}
 	next := *a.applied
@@ -76,7 +94,7 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		next.DriverPolicies = req.DriverPolicies
 	}
 	if req.PersonalLoginPolicySet {
-		next.PersonalLoginDrivers = req.PersonalLoginDrivers
+		next.PersonalLoginDrivers = nextPersonal
 	}
 	ex, err := Expand(next)
 	if err != nil {
@@ -87,9 +105,9 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	settings, files := splitSettingsFile(ex.Files)
 	_, appliedFiles := splitSettingsFile(a.appliedFiles)
 	if settings == nil || !sameEnvExceptDefaults(ex.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||
-		!sameCodexEndpoint(ex.Plan.CodexProvider, a.provider) || domain.ManagedPolicyDigest(ex.ManagedPolicy) != a.appliedManagedPolicy {
-		a.cfg.Logger.Info("model list change needs a runtime restart", "model_providers", len(providers))
-		res := SyncResult{RestartRequired: true}
+		!sameCodexEndpoint(ex.Plan.CodexProvider, a.provider) || domain.ManagedPolicyDigest(ex.ManagedPolicy) != a.appliedManagedPolicy || personalShrank {
+		a.cfg.Logger.Info("model list change needs a runtime restart", "model_providers", len(providers), "security_restart_required", personalShrank)
+		res := SyncResult{RestartRequired: true, SecurityRestartRequired: personalShrank}
 		if req.ApplyRemovals {
 			trimmed, err := a.trimRemovedProtocols(r, providers, substituted, req.DriverPolicyEnforced, req.DriverPolicies)
 			if err != nil {

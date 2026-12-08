@@ -144,7 +144,7 @@ func (s *ProviderPolicyService) UpdatePlatformProviderPolicy(ctx context.Context
 		return domain.PlatformProviderPolicy{}, err
 	}
 	var out domain.PlatformProviderPolicy
-	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		raw, err := q.LockPlatformProviderPolicy(ctx)
 		if err != nil {
 			return err
@@ -172,13 +172,30 @@ func (s *ProviderPolicyService) UpdatePlatformProviderPolicy(ctx context.Context
 		if err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updatePlatformProviderPolicy", ResourceType: "platform_settings", ResourceID: "default",
 			Params: map[string]any{
 				"allow_personal_provider_login":  out.AllowPersonalProviderLogin,
 				"allowed_personal_login_drivers": out.AllowedPersonalLoginDrivers,
 			},
-		})
+		}); err != nil {
+			return err
+		}
+		// 平台总闸门关闭或移除了此前放行的驱动时，立即扇出同步给所有活跃租户，驱动运行中实例立即清理并重启（D-131 B1）。
+		tightened := (cur.AllowPersonalProviderLogin && !out.AllowPersonalProviderLogin) ||
+			(cur.AllowPersonalProviderLogin && domain.PersonalLoginDriversShrank(cur.AllowedPersonalLoginDrivers, out.AllowedPersonalLoginDrivers))
+		if tightened && s.instanceSync != nil {
+			tenantIDs, err := q.ListActiveTenantIDs(ctx)
+			if err != nil {
+				return err
+			}
+			for _, tid := range tenantIDs {
+				if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, tid, ""); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return domain.PlatformProviderPolicy{}, fmt.Errorf("update platform provider policy: %w", err)
@@ -307,6 +324,7 @@ func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver
 			}
 		}
 
+		wasEnabled := enabled
 		params := map[string]any{"driver": def.Driver}
 		if acpKey != "" {
 			params["acp_key"] = acpKey
@@ -329,7 +347,7 @@ func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver
 			return err
 		}
 		personalAllowed := slices.Contains(effPersonal, def.Driver)
-		if err := domain.ValidateTenantProviderUpdateWithPolicy(def, acpKey, enabled, protocolOverride, defaultModel, personalAllowed); err != nil {
+		if err := domain.ValidateTenantProviderChange(def, acpKey, wasEnabled, enabled, protocolOverride, defaultModel, personalAllowed); err != nil {
 			field := "driver"
 			switch {
 			case errors.Is(err, domain.ErrUnsupportedProviderProtocol):
@@ -471,10 +489,6 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 		if platPolicy.AllowPersonalProviderLogin {
 			out.PlatformPersonalLoginDrivers = slices.Clone(platPolicy.AllowedPersonalLoginDrivers)
 		}
-		out.PersonalLoginAllowedDrivers = slices.Clone(effPersonal)
-		if out.PersonalLoginAllowedDrivers == nil {
-			out.PersonalLoginAllowedDrivers = []string{}
-		}
 		if out.PlatformPersonalLoginDrivers == nil {
 			out.PlatformPersonalLoginDrivers = []string{}
 		}
@@ -498,6 +512,10 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 				continue
 			}
 			anyEnabled = true
+			// 与实例侧 resolveInstanceProviderPolicy 保持一致：仅将同时处于启用状态的驱动计入生效个人登录列表（D-131 M4）。
+			if slices.Contains(effPersonal, def.Driver) {
+				out.PersonalLoginAllowedDrivers = append(out.PersonalLoginAllowedDrivers, def.Driver)
+			}
 			if len(def.SupportedProtocols) == 0 {
 				continue
 			}

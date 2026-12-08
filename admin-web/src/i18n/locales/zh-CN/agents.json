@@ -129,7 +129,7 @@
   },
   "personalLogin": {
     "title": "个人订阅登录与成员申请策略（D-129）",
-    "description": "管理本租户是否允许成员在沙箱内使用个人订阅账号登录 Agent CLI，以及是否允许成员提交 Provider 启用申请。",
+    "description": "管理本租户是否允许成员在沙箱内使用个人订阅账号登录 Agent CLI，以及是否允许成员提交 Provider 启用申请。对支持模型网关的驱动，已发布网关路由优先；无网关路由时个人登录生效。",
     "platformDisabledTitle": "平台总闸门已关闭",
     "platformDisabledDescription": "平台管理员尚未开启个人订阅登录总闸门，当前无法启用本租户的个人订阅登录（受 D-129 下限覆盖约束，所有个人登录均按禁用处理）。",
     "platformDisabledCanTurnOff": "本租户历史曾开启个人订阅登录；您仍可在此将其关闭并保存。",
@@ -179,7 +179,7 @@
     "appliedEgressCount": "{count, plural, other {已应用 # 条出站预设规则}}",
     "approveDialog": {
       "title": "批准 Provider 启用申请",
-      "description": "确认启用 {provider}（{mode}）。批准后将同步更新本租户的 Provider 策略并推送至在线实例。",
+      "description": "将为整个租户启用 {provider}（{mode}）。批准后将同步更新本租户的 Provider 策略（如适用同时放行租户级个人登录）并推送至在线实例。",
       "driver": "驱动",
       "acpKey": "ACP 标识",
       "mode": "模式",
