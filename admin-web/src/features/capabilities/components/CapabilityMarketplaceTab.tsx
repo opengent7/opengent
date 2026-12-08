@@ -47,11 +47,24 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type MarketplaceItem = components["schemas"]["CapabilityMarketplaceItem"];
 type MarketplaceParam = components["schemas"]["CapabilityMarketplaceParam"];
 type BindingInput = components["schemas"]["CapabilityMarketplaceBindingInput"];
+type InstallResult = Awaited<ReturnType<typeof api.capabilities.installMarketplaceItem>>;
 
 const ALL_CATEGORIES = "__all__";
 const NO_SECRET = "__none__";
 
-export function CapabilityMarketplaceTab({ tenant }: { tenant: string }) {
+const KIND_TO_TAB: Record<CapabilityKind, "skills" | "mcp" | "plugins"> = {
+  skill: "skills",
+  mcp: "mcp",
+  plugin: "plugins",
+};
+
+export function CapabilityMarketplaceTab({
+  tenant,
+  onOpenTab,
+}: {
+  tenant: string;
+  onOpenTab?: (tab: "skills" | "mcp" | "plugins") => void;
+}) {
   const { t } = useTranslation(["capabilities", "common"]);
   const [kind, setKind] = useState<CapabilityKind>("mcp");
   const [category, setCategory] = useState("");
@@ -167,10 +180,23 @@ export function CapabilityMarketplaceTab({ tenant }: { tenant: string }) {
                       </p>
                     </div>
                     {item.installed ? (
-                      <Badge variant="secondary" className="shrink-0 gap-1">
-                        <CheckIcon className="size-3" />
-                        {t("capabilities:marketplace.installed")}
-                      </Badge>
+                      onOpenTab ? (
+                        <button
+                          type="button"
+                          className="shrink-0"
+                          onClick={() => onOpenTab(KIND_TO_TAB[item.kind])}
+                        >
+                          <Badge variant="secondary" className="gap-1 hover:bg-secondary/80">
+                            <CheckIcon className="size-3" />
+                            {t("capabilities:marketplace.installed")}
+                          </Badge>
+                        </button>
+                      ) : (
+                        <Badge variant="secondary" className="shrink-0 gap-1">
+                          <CheckIcon className="size-3" />
+                          {t("capabilities:marketplace.installed")}
+                        </Badge>
+                      )
                     ) : null}
                   </div>
                   <CardDescription className="line-clamp-2 text-xs">
@@ -227,7 +253,9 @@ export function CapabilityMarketplaceTab({ tenant }: { tenant: string }) {
                     onClick={() => setInstalling(item)}
                   >
                     <DownloadIcon data-icon="inline-start" />
-                    {t("capabilities:marketplace.install")}
+                    {item.installed
+                      ? t("capabilities:marketplace.reinstall")
+                      : t("capabilities:marketplace.install")}
                   </Button>
                 </CardFooter>
               </Card>
@@ -266,6 +294,9 @@ export function CapabilityMarketplaceTab({ tenant }: { tenant: string }) {
           tenant={tenant}
           item={installing}
           onClose={() => setInstalling(null)}
+          onInstalled={(res) => {
+            if (res.status === "pending_review") onOpenTab?.("plugins");
+          }}
         />
       ) : null}
     </div>
@@ -276,10 +307,12 @@ function MarketplaceInstallDialog({
   tenant,
   item,
   onClose,
+  onInstalled,
 }: {
   tenant: string;
   item: MarketplaceItem;
   onClose: () => void;
+  onInstalled?: (res: InstallResult) => void;
 }) {
   const { t } = useTranslation(["capabilities", "common"]);
   const id = useId();
@@ -349,7 +382,10 @@ function MarketplaceInstallDialog({
       res.status === "pending_review"
         ? t("capabilities:marketplace.dialog.pluginPendingToast", { name: res.name })
         : t("capabilities:marketplace.dialog.installedToast", { name: res.name }),
-    onSuccess: () => onClose(),
+    onSuccess: (res) => {
+      onClose();
+      onInstalled?.(res);
+    },
   });
 
   return (

@@ -2,7 +2,8 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { SearchIcon, ShieldCheckIcon } from "lucide-react";
+import { PlusIcon, SearchIcon, ShieldCheckIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -10,6 +11,7 @@ import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
@@ -26,7 +28,9 @@ import {
   EgressRequestsTable,
   type RequestStatus,
 } from "~/features/config/components/EgressRequestsTable";
+import { EgressRuleDialog } from "~/features/config/components/EgressRuleDialog";
 import { EgressRulesTable } from "~/features/config/components/EgressRulesTable";
+import { classifyTarget } from "~/features/config/egress";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -143,6 +147,7 @@ function Presets({ tenant }: PresetsProps) {
 function Blocks({ tenant, search, set }: BlocksProps) {
   const { t } = useTranslation(["config", "common"]);
   const { localDateTimeToRFC3339 } = useTimeZoneFormats();
+  const [allowBlock, setAllowBlock] = useState<{ target: string; ports?: string } | null>(null);
   const blockFilter = {
     instance_id: search.instance,
     host: search.host || undefined,
@@ -196,57 +201,92 @@ function Blocks({ tenant, search, set }: BlocksProps) {
         <span className="text-muted-foreground">{formatRelative(row.original.last_seen_at)}</span>
       ),
     },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-28 text-right" },
+      cell: ({ row }) => {
+        const target = (row.original.host || row.original.addr || "").trim();
+        if (!target || classifyTarget(target) === null) return null;
+        return (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={t("config:egress.allowFromBlockLabel", { target })}
+            onClick={() =>
+              setAllowBlock({
+                target,
+                ports: row.original.port > 0 ? String(row.original.port) : undefined,
+              })
+            }
+          >
+            <PlusIcon data-icon="inline-start" />
+            {t("config:egress.allowFromBlock")}
+          </Button>
+        );
+      },
+    },
   ];
   return (
-    <DataTable
-      columns={columns}
-      data={query.data?.items}
-      isPending={query.isPending}
-      error={query.error}
-      onRetry={() => void query.refetch()}
-      getRowId={(b) => b.id}
-      pagination={pagination}
-      toolbar={
-        <div className="flex flex-wrap gap-2">
-          <Input
-            className="w-56 font-mono"
-            placeholder={t("config:egress.searchInstance")}
-            aria-label={t("config:egress.searchInstance")}
-            value={search.instance ?? ""}
-            onChange={(e) => set({ instance: e.target.value || undefined, cursor: undefined })}
-          />
-          <InputGroup className="w-56">
-            <InputGroupInput
-              placeholder={t("config:egress.searchHost")}
-              aria-label={t("config:egress.searchHost")}
-              value={search.host ?? ""}
-              onChange={(e) => set({ host: e.target.value || undefined, cursor: undefined })}
+    <>
+      <DataTable
+        columns={columns}
+        data={query.data?.items}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(b) => b.id}
+        pagination={pagination}
+        toolbar={
+          <div className="flex flex-wrap gap-2">
+            <Input
+              className="w-56 font-mono"
+              placeholder={t("config:egress.searchInstance")}
+              aria-label={t("config:egress.searchInstance")}
+              value={search.instance ?? ""}
+              onChange={(e) => set({ instance: e.target.value || undefined, cursor: undefined })}
             />
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-          </InputGroup>
-          <Input
-            className="w-52"
-            type="datetime-local"
-            aria-label={t("config:egress.since")}
-            value={search.since ?? ""}
-            onChange={(e) => set({ since: e.target.value || undefined, cursor: undefined })}
-          />
-          <Input
-            className="w-52"
-            type="datetime-local"
-            aria-label={t("config:egress.until")}
-            value={search.until ?? ""}
-            onChange={(e) => set({ until: e.target.value || undefined, cursor: undefined })}
-          />
-        </div>
-      }
-      empty={{
-        icon: ShieldCheckIcon,
-        title: t("config:egress.noBlocks"),
-        description: t("config:egress.noBlocksDescription"),
-      }}
-    />
+            <InputGroup className="w-56">
+              <InputGroupInput
+                placeholder={t("config:egress.searchHost")}
+                aria-label={t("config:egress.searchHost")}
+                value={search.host ?? ""}
+                onChange={(e) => set({ host: e.target.value || undefined, cursor: undefined })}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+            </InputGroup>
+            <Input
+              className="w-52"
+              type="datetime-local"
+              aria-label={t("config:egress.since")}
+              value={search.since ?? ""}
+              onChange={(e) => set({ since: e.target.value || undefined, cursor: undefined })}
+            />
+            <Input
+              className="w-52"
+              type="datetime-local"
+              aria-label={t("config:egress.until")}
+              value={search.until ?? ""}
+              onChange={(e) => set({ until: e.target.value || undefined, cursor: undefined })}
+            />
+          </div>
+        }
+        empty={{
+          icon: ShieldCheckIcon,
+          title: t("config:egress.noBlocks"),
+          description: t("config:egress.noBlocksDescription"),
+        }}
+      />
+      {allowBlock ? (
+        <EgressRuleDialog
+          tenant={tenant}
+          initialTarget={allowBlock.target}
+          initialPorts={allowBlock.ports}
+          onClose={() => setAllowBlock(null)}
+        />
+      ) : null}
+    </>
   );
 }

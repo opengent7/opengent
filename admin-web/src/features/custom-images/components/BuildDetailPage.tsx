@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeftIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { ChevronLeftIcon, RocketIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -21,6 +21,7 @@ import {
 import { BuildLogViewer } from "~/features/custom-images/components/BuildLogViewer";
 import { BuildScanTab } from "~/features/custom-images/components/BuildScanTab";
 import { CancelBuildButton } from "~/features/custom-images/components/CancelBuildButton";
+import { PublishRevisionDialog } from "~/features/custom-images/components/PublishActions";
 import { formatDuration } from "~/features/custom-images/format";
 import {
   BUILD_TABS,
@@ -97,9 +98,15 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
   const { formatDateTime } = useTimeZoneFormats();
   const runtimes = useQuery(buildRuntimesQuery(tenant));
   const image = useQuery(customImageQuery(tenant, b.custom_image_id));
+  const [publishing, setPublishing] = useState(false);
   const canManage = useCanManageImage(
     image.data ?? { scope: b.project_id ? "project" : "tenant", project_id: b.project_id },
   );
+  const canPublishBuild =
+    canManage &&
+    b.status === "succeeded" &&
+    Boolean(image.data) &&
+    (image.data?.published_revision !== b.revision || image.data?.status === "deprecated");
   const runtime = runtimes.data?.find((r) => r.id === b.runtime_version_id)?.version;
   const errorKey = `customImages:buildErrors.${b.error_code}`;
   const rows: { label: string; value: ReactNode }[] = [
@@ -176,8 +183,24 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
           </div>
           <p className="font-mono text-sm text-muted-foreground">{b.id}</p>
         </div>
-        {canManage ? <CancelBuildButton tenant={tenant} build={b} size="default" /> : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {canPublishBuild ? (
+            <Button size="sm" onClick={() => setPublishing(true)}>
+              <RocketIcon data-icon="inline-start" />
+              {t("publish.title", { n: b.revision })}
+            </Button>
+          ) : null}
+          {canManage ? <CancelBuildButton tenant={tenant} build={b} size="default" /> : null}
+        </div>
       </div>
+      {image.data ? (
+        <PublishRevisionDialog
+          tenant={tenant}
+          image={image.data}
+          revision={publishing ? b.revision : null}
+          onClose={() => setPublishing(false)}
+        />
+      ) : null}
       {b.status === "built" ? (
         <Alert>
           <AlertTitle>{t("builtNotice.title")}</AlertTitle>

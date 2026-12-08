@@ -60,6 +60,7 @@ export function K8sCredentialCard({ tenant, targetId }: K8sCredentialCardProps) 
               setReplacing(false);
               void query.refetch();
             }}
+            onCancel={missing ? undefined : () => setReplacing(false)}
           />
         ) : query.isError ? (
           <ErrorAlert error={query.error} />

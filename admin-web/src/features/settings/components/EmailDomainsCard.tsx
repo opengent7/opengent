@@ -15,16 +15,21 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
-import { domainsQuery, useDomainMutations } from "~/features/settings/api";
+import { domainsQuery, ssoQuery, useDomainMutations } from "~/features/settings/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Domain = components["schemas"]["TenantDomain"];
-type EmailDomainsCardProps = { tenantId: string };
+type EmailDomainsCardProps = { tenantId: string; tenantSlug?: string };
 const domainSchema = z.hostname().refine((v) => v.includes("."));
 
-export function EmailDomainsCard({ tenantId }: EmailDomainsCardProps) {
+export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps) {
   const { t } = useTranslation(["settings", "common"]);
   const query = useQuery(domainsQuery(tenantId));
+  const sso = useQuery({
+    ...ssoQuery(tenantSlug ?? ""),
+    enabled: Boolean(tenantSlug),
+  });
+  const ssoDisabled = Boolean(tenantSlug) && sso.isSuccess && !sso.data?.enabled;
   const mutations = useDomainMutations(tenantId);
   const [domain, setDomain] = useState("");
   const [deleting, setDeleting] = useState<Domain | null>(null);
@@ -146,11 +151,19 @@ export function EmailDomainsCard({ tenantId }: EmailDomainsCardProps) {
                   <Switch
                     id={`${row.id}-sso`}
                     checked={row.require_sso}
-                    disabled={row.status !== "verified" || mutations.update.isPending}
+                    disabled={
+                      row.status !== "verified" ||
+                      mutations.update.isPending ||
+                      (!row.require_sso && ssoDisabled)
+                    }
                     onCheckedChange={(checked) => void update(row, { require_sso: checked })}
                   />
                 </Field>
-                <FieldDescription>{t("settings:domains.policyHelp")}</FieldDescription>
+                <FieldDescription>
+                  {ssoDisabled
+                    ? t("settings:domains.ssoDisabledHint")
+                    : t("settings:domains.policyHelp")}
+                </FieldDescription>
               </FieldGroup>
               {feedback?.id === row.id ? (
                 <>

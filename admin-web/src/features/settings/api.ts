@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { queryOptions } from "@tanstack/react-query";
 
 import { api, ApiError } from "~/api/client";
+import { isApiError } from "~/api/errors";
 import { tenantKeys } from "~/features/tenants/api";
 import { downloadFilename, saveDownload } from "~/features/usage/download";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -14,7 +15,21 @@ export const settingsKeys = {
   availablePlans: (tenantId: string) =>
     [...tenantKeys.all(tenantId), "settings", "available-plans"] as const,
   domains: (tenantId: string) => [...tenantKeys.all(tenantId), "settings", "domains"] as const,
+  sso: (tenantSlug: string) => [...tenantKeys.all(tenantSlug), "sso"] as const,
 };
+
+export const ssoQuery = (tenantSlug: string) =>
+  queryOptions({
+    queryKey: settingsKeys.sso(tenantSlug),
+    queryFn: async () => {
+      try {
+        return await api.tenants.getSSO({ path: { tenant: tenantSlug } });
+      } catch (err) {
+        if (isApiError(err) && err.status === 404) return null;
+        throw err;
+      }
+    },
+  });
 
 export const availablePlansQuery = (tenantId: string) =>
   queryOptions({

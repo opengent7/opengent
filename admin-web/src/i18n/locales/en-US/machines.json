@@ -134,6 +134,10 @@
     "uncordonDone": "{name} uncordoned",
     "drainDone": "Draining {name}",
     "removeDone": "{name} removed",
+    "cordonTitle": "Cordon node?",
+    "cordonDescription": "{name} will stop accepting new instances. Existing running instances are unaffected.",
+    "drainTitle": "Drain node?",
+    "drainDescription": "{count, plural, one {# running instance} other {# running instances}} on {name} will be stopped or migrated, and the node will be cordoned.",
     "removeTitle": "Remove node?",
     "removeDescription": "The certificate of {name} is revoked and it can no longer connect. Handle its instances first."
   },

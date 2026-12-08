@@ -20,12 +20,24 @@ import { classifyTarget, parsePorts } from "~/features/config/egress";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
-type EgressRequestDialogProps = { tenant: string; projectId: string; onClose: () => void };
+type EgressRequestDialogProps = {
+  tenant: string;
+  projectId: string;
+  initialTarget?: string;
+  initialPorts?: string;
+  onClose: () => void;
+};
 
-export function EgressRequestDialog({ tenant, projectId, onClose }: EgressRequestDialogProps) {
+export function EgressRequestDialog({
+  tenant,
+  projectId,
+  initialTarget,
+  initialPorts,
+  onClose,
+}: EgressRequestDialogProps) {
   const { t } = useTranslation(["config", "common"]);
-  const [target, setTarget] = useState("");
-  const [portsText, setPortsText] = useState("");
+  const [target, setTarget] = useState(initialTarget ?? "");
+  const [portsText, setPortsText] = useState(initialPorts ?? "");
   const [expires, setExpires] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<unknown>(null);

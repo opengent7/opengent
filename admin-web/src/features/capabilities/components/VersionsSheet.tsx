@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import {
   Sheet,
   SheetContent,
@@ -36,6 +37,7 @@ type VersionsSheetProps = {
   current: number;
   onClose: () => void;
   onReview?: (version: components["schemas"]["AgentPluginVersion"]) => void;
+  onUpload?: () => void;
 };
 
 export function VersionsSheet({
@@ -46,6 +48,7 @@ export function VersionsSheet({
   current,
   onClose,
   onReview,
+  onUpload,
 }: VersionsSheetProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation("capabilities");
@@ -69,7 +72,14 @@ export function VersionsSheet({
           ) : query.isError ? (
             <ErrorAlert error={query.error} />
           ) : query.data.items.length === 0 ? (
-            <p className="text-xs text-muted-foreground">{t("versions.empty")}</p>
+            <div className="flex flex-col items-start gap-2">
+              <p className="text-xs text-muted-foreground">{t("versions.empty")}</p>
+              {onUpload ? (
+                <Button size="sm" variant="outline" onClick={onUpload}>
+                  {t("uploadVersion")}
+                </Button>
+              ) : null}
+            </div>
           ) : (
             (query.data.items as Version[]).map((v) => (
               <div key={v.id} className="flex flex-col gap-1 border-b pb-3 text-xs last:border-b-0">

@@ -333,13 +333,85 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
               </p>
             ) : (
               <ul className="flex flex-col gap-2" aria-label={t("dashboard:alerts.title")}>
-                {alerts.map((a, i) => (
-                  // oxlint-disable-next-line react/no-array-index-key -- 告警由当前数据计算，没有稳定 ID。
-                  <li key={i} className="flex items-start gap-2 text-xs">
-                    <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
-                    <span>{t(`dashboard:alerts.${a.kind}`, { ...a })}</span>
-                  </li>
-                ))}
+                {alerts.map((a, i) => {
+                  const text = t(`dashboard:alerts.${a.kind}`, { ...a });
+                  const targetMatch =
+                    a.kind === "nodeOffline" || a.kind === "capacity"
+                      ? items.find((x) => x.name === a.target)
+                      : undefined;
+                  const content =
+                    a.kind === "nodeOffline" ? (
+                      targetMatch ? (
+                        <Link
+                          to="/t/$tenantSlug/targets/$targetId"
+                          params={{ tenantSlug: tenant, targetId: targetMatch.id }}
+                          className="hover:underline"
+                        >
+                          {text}
+                        </Link>
+                      ) : (
+                        <Link
+                          to="/t/$tenantSlug/nodes"
+                          params={{ tenantSlug: tenant }}
+                          className="hover:underline"
+                        >
+                          {text}
+                        </Link>
+                      )
+                    ) : a.kind === "capacity" ? (
+                      targetMatch ? (
+                        <Link
+                          to="/t/$tenantSlug/targets/$targetId"
+                          params={{ tenantSlug: tenant, targetId: targetMatch.id }}
+                          className="hover:underline"
+                        >
+                          {text}
+                        </Link>
+                      ) : (
+                        <Link
+                          to="/t/$tenantSlug/targets"
+                          params={{ tenantSlug: tenant }}
+                          className="hover:underline"
+                        >
+                          {text}
+                        </Link>
+                      )
+                    ) : a.kind === "failedInstances" ? (
+                      <Link
+                        to="/t/$tenantSlug/instances"
+                        params={{ tenantSlug: tenant }}
+                        search={{ state: ["failed", "unavailable"] }}
+                        className="hover:underline"
+                      >
+                        {text}
+                      </Link>
+                    ) : a.kind === "pendingDeletion" ? (
+                      <Link
+                        to="/t/$tenantSlug/instances"
+                        params={{ tenantSlug: tenant }}
+                        search={{ state: ["delete_pending"] }}
+                        className="hover:underline"
+                      >
+                        {text}
+                      </Link>
+                    ) : (
+                      <Link
+                        to="/t/$tenantSlug/config/egress"
+                        params={{ tenantSlug: tenant }}
+                        search={{ tab: "requests" }}
+                        className="hover:underline"
+                      >
+                        {text}
+                      </Link>
+                    );
+                  return (
+                    // oxlint-disable-next-line react/no-array-index-key -- 告警由当前数据计算，没有稳定 ID。
+                    <li key={i} className="flex items-start gap-2 text-xs">
+                      <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
+                      {content}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </CardContent>

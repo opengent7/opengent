@@ -7,7 +7,6 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
-import { isApiError } from "~/api/errors";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
@@ -17,7 +16,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { tenantKeys } from "~/features/tenants/api";
+import { settingsKeys, ssoQuery } from "~/features/settings/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Tenant = components["schemas"]["Tenant"];
@@ -36,18 +35,8 @@ type SSOFormProps = {
 };
 
 export function SSOCard({ tenant }: SSOCardProps) {
-  const key = [...tenantKeys.all(tenant.slug), "sso"];
-  const query = useQuery({
-    queryKey: key,
-    queryFn: async () => {
-      try {
-        return await api.tenants.getSSO({ path: { tenant: tenant.slug } });
-      } catch (err) {
-        if (isApiError(err) && err.status === 404) return null;
-        throw err;
-      }
-    },
-  });
+  const key = settingsKeys.sso(tenant.slug);
+  const query = useQuery(ssoQuery(tenant.slug));
   if (query.isPending) return <Skeleton className="h-64" />;
   if (query.isError) return <ErrorAlert error={query.error} />;
   return (
@@ -55,9 +44,8 @@ export function SSOCard({ tenant }: SSOCardProps) {
   );
 }
 
-function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
-  const { t } = useTranslation(["settings", "common", "users"]);
-  const [v, setV] = useState<Input_>({
+function initialSSOState(config: components["schemas"]["SSOConfig"] | null): Input_ {
+  return {
     protocol: config?.protocol ?? "oidc",
     issuer: config?.protocol === "oidc" ? config.issuer : "",
     org_id: config?.org_id ?? "",
@@ -68,9 +56,19 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
     role_mappings: config?.role_mappings ?? [],
     default_role: (config?.default_role ?? "member") as Input_["default_role"],
     enabled: config?.enabled ?? false,
-  });
+  };
+}
+
+function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
+  const { t } = useTranslation(["settings", "common", "users"]);
+  const baseline = initialSSOState(config);
+  const [v, setV] = useState<Input_>(baseline);
   const [copied, setCopied] = useState<string | null>(null);
   const [test, setTest] = useState<components["schemas"]["SSOTestResult"] | null>(null);
+  const dirty = JSON.stringify(v) !== JSON.stringify(baseline);
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const callbackUrl = config?.callback_url ?? `${origin}/api/v1/auth/oidc/${tenant.slug}/callback`;
+  const loginUrl = config?.login_url ?? `${origin}/api/v1/auth/oidc/${tenant.slug}/authorize`;
   const oidc = v.protocol === "oidc";
   const issuer = v.issuer ?? "";
   const issuerValid = /^https:\/\/\S+$/.test(issuer);
@@ -126,31 +124,32 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
       </CardHeader>
       <CardContent>
         <FieldGroup>
-          {config ? (
-            <div className="flex flex-col gap-2 rounded-md bg-muted p-3 text-xs">
-              {(
-                [
-                  ["callback", config.callback_url],
-                  ["login", config.login_url],
-                ] as const
-              ).map(([k, url]) => (
-                <div key={k} className="flex items-center gap-2">
-                  <span className="w-24 shrink-0 text-muted-foreground">
-                    {t(`settings:sso.${k}Url`)}
-                  </span>
-                  <code className="flex-1 truncate">{url}</code>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("settings:sso.copy", { what: t(`settings:sso.${k}Url`) })}
-                    onClick={() => copy(url)}
-                  >
-                    {copied === url ? <CheckIcon /> : <CopyIcon />}
-                  </Button>
-                </div>
-              ))}
-            </div>
-          ) : null}
+          <div className="flex flex-col gap-2 rounded-md bg-muted p-3 text-xs">
+            {config ? null : (
+              <p className="text-muted-foreground">{t("settings:sso.setupUrlHelp")}</p>
+            )}
+            {(
+              [
+                ["callback", callbackUrl],
+                ["login", loginUrl],
+              ] as const
+            ).map(([k, url]) => (
+              <div key={k} className="flex items-center gap-2">
+                <span className="w-24 shrink-0 text-muted-foreground">
+                  {t(`settings:sso.${k}Url`)}
+                </span>
+                <code className="flex-1 truncate">{url}</code>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("settings:sso.copy", { what: t(`settings:sso.${k}Url`) })}
+                  onClick={() => copy(url)}
+                >
+                  {copied === url ? <CheckIcon /> : <CopyIcon />}
+                </Button>
+              </div>
+            ))}
+          </div>
           <Field orientation="horizontal">
             <Switch
               id="sso-enabled"
@@ -348,15 +347,22 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
           ) : null}
         </FieldGroup>
       </CardContent>
-      <CardFooter className="justify-between gap-2">
-        <Button
-          variant="outline"
-          disabled={!config || runTest.isPending}
-          onClick={() => runTest.mutate()}
-        >
-          {runTest.isPending ? <Spinner data-icon="inline-start" /> : null}
-          {t("settings:sso.test")}
-        </Button>
+      <CardFooter className="flex-wrap justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            disabled={!config || dirty || runTest.isPending}
+            onClick={() => runTest.mutate()}
+          >
+            {runTest.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("settings:sso.test")}
+          </Button>
+          {config && dirty ? (
+            <span className="text-xs text-muted-foreground">
+              {t("settings:sso.saveBeforeTest")}
+            </span>
+          ) : null}
+        </div>
         <Button disabled={!valid || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}

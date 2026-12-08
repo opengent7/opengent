@@ -121,7 +121,7 @@
     "diagnostics": {
       "trigger": "Inspect",
       "title": "Request failover & routing diagnostics",
-      "description": "Per-attempt upstream timeline, matched policy IDs and content-routing source (D-076 metadata only; no prompts or credentials).",
+      "description": "Per-attempt upstream timeline, matched policy IDs and content-routing source (metadata only; no prompts or credentials).",
       "empty": "No model-gateway attempts recorded for this request (legacy direct path or beyond 30-day retention).",
       "attemptLabel": "Attempt #{no}",
       "continuationTag": "Continuation",

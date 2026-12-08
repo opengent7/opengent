@@ -3,7 +3,7 @@
     "skills": "Skills",
     "mcp": "MCP servers",
     "plugins": "Agent plugins",
-    "marketplace": "Magpie market"
+    "marketplace": "Marketplace"
   },
   "fields": {
     "name": "Name",
@@ -175,10 +175,12 @@
   },
   "plugin": {
     "create": "New plugin",
+    "edit": "Edit {name}",
     "description": "Plugins are tenant-wide only; upload a version and approve it after review before it is delivered.",
     "agent": "Plugin format",
     "modeHelp": "Plugins are optional by default; members turn them on.",
     "created": "Plugin created — upload a version",
+    "updated": "Plugin updated",
     "unpublished": "Unpublished",
     "empty": "No agent plugins yet",
     "emptyDescription": "Plugins are installed into Claude Code or Codex on instances, like installing from a marketplace."
@@ -249,7 +251,7 @@
     "ownMcp": "Project MCP servers"
   },
   "marketplace": {
-    "description": "Offline-bundled Magpie catalog for one-click import of MCP servers, Agent Skills, and Claude Code plugins into this tenant.",
+    "description": "Offline-bundled community catalog for one-click import of MCP servers, Agent Skills, and Claude Code plugins into this tenant.",
     "searchPlaceholder": "Search name, description, or repository…",
     "allCategories": "All categories",
     "totalCount": "{total} items",
@@ -260,6 +262,7 @@
     },
     "installed": "Installed",
     "install": "Install",
+    "reinstall": "Install again",
     "emptyTitle": "No matching marketplace items",
     "emptyDescription": "Try switching category or clearing the search query.",
     "stars": "{count} stars",

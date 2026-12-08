@@ -23,32 +23,40 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Plugin = components["schemas"]["AgentPlugin"];
 type PluginDialogProps = {
   tenant: string;
+  initial?: Plugin | null;
   onClose: () => void;
-  onCreated: (plugin: Plugin) => void;
+  onCreated?: (plugin: Plugin) => void;
 };
 
-export function PluginDialog({ tenant, onClose, onCreated }: PluginDialogProps) {
+export function PluginDialog({ tenant, initial, onClose, onCreated }: PluginDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [agent, setAgent] = useState<"claude-code" | "codex">("claude-code");
+  const [name, setName] = useState(initial?.name ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [agent, setAgent] = useState<"claude-code" | "codex">(initial?.agent ?? "claude-code");
   const [mode, setMode] = useState<"default" | "optional">("optional");
   const [error, setError] = useState<unknown>(null);
   const valid = CAPABILITY_NAME_RE.test(name) && description.length <= CAPABILITY_DESCRIPTION_MAX;
   const save = useApiMutation({
-    mutationFn: () => api.agentPlugins.create({ body: { name, description, agent, mode } }),
+    mutationFn: () =>
+      initial
+        ? api.agentPlugins.update({ path: { plugin: initial.id }, body: { description } })
+        : api.agentPlugins.create({ body: { name, description, agent, mode } }),
     invalidate: [capKeys.all(tenant)],
-    success: t("capabilities:plugin.created"),
+    success: initial ? t("capabilities:plugin.updated") : t("capabilities:plugin.created"),
     onSuccess: (p) => {
       onClose();
-      onCreated(p);
+      if (!initial) onCreated?.(p);
     },
   });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{t("capabilities:plugin.create")}</DialogTitle>
+          <DialogTitle>
+            {initial
+              ? t("capabilities:plugin.edit", { name: initial.name })
+              : t("capabilities:plugin.create")}
+          </DialogTitle>
         </DialogHeader>
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}
@@ -57,6 +65,7 @@ export function PluginDialog({ tenant, onClose, onCreated }: PluginDialogProps) 
             <Input
               id="plugin-name"
               className="font-mono"
+              disabled={Boolean(initial)}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -73,35 +82,43 @@ export function PluginDialog({ tenant, onClose, onCreated }: PluginDialogProps) 
               onChange={(e) => setDescription(e.target.value)}
             />
           </Field>
-          <Field>
-            <FieldLabel>{t("capabilities:plugin.agent")}</FieldLabel>
-            <ToggleGroup
-              variant="outline"
-              size="sm"
-              aria-label={t("capabilities:plugin.agent")}
-              value={[agent]}
-              onValueChange={(v) => v[0] && setAgent(v[0] as "claude-code" | "codex")}
-            >
-              <ToggleGroupItem value="claude-code">
-                {t("capabilities:agents.claude-code")}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="codex">{t("capabilities:agents.codex")}</ToggleGroupItem>
-            </ToggleGroup>
-          </Field>
-          <Field>
-            <FieldLabel>{t("capabilities:fields.mode")}</FieldLabel>
-            <ToggleGroup
-              variant="outline"
-              size="sm"
-              aria-label={t("capabilities:fields.mode")}
-              value={[mode]}
-              onValueChange={(v) => v[0] && setMode(v[0] as "default" | "optional")}
-            >
-              <ToggleGroupItem value="optional">{t("capabilities:modes.optional")}</ToggleGroupItem>
-              <ToggleGroupItem value="default">{t("capabilities:modes.default")}</ToggleGroupItem>
-            </ToggleGroup>
-            <FieldDescription>{t("capabilities:plugin.modeHelp")}</FieldDescription>
-          </Field>
+          {initial ? null : (
+            <>
+              <Field>
+                <FieldLabel>{t("capabilities:plugin.agent")}</FieldLabel>
+                <ToggleGroup
+                  variant="outline"
+                  size="sm"
+                  aria-label={t("capabilities:plugin.agent")}
+                  value={[agent]}
+                  onValueChange={(v) => v[0] && setAgent(v[0] as "claude-code" | "codex")}
+                >
+                  <ToggleGroupItem value="claude-code">
+                    {t("capabilities:agents.claude-code")}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="codex">{t("capabilities:agents.codex")}</ToggleGroupItem>
+                </ToggleGroup>
+              </Field>
+              <Field>
+                <FieldLabel>{t("capabilities:fields.mode")}</FieldLabel>
+                <ToggleGroup
+                  variant="outline"
+                  size="sm"
+                  aria-label={t("capabilities:fields.mode")}
+                  value={[mode]}
+                  onValueChange={(v) => v[0] && setMode(v[0] as "default" | "optional")}
+                >
+                  <ToggleGroupItem value="optional">
+                    {t("capabilities:modes.optional")}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="default">
+                    {t("capabilities:modes.default")}
+                  </ToggleGroupItem>
+                </ToggleGroup>
+                <FieldDescription>{t("capabilities:plugin.modeHelp")}</FieldDescription>
+              </Field>
+            </>
+          )}
         </FieldGroup>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
@@ -115,7 +132,7 @@ export function PluginDialog({ tenant, onClose, onCreated }: PluginDialogProps) 
             }}
           >
             {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("common:actions.create")}
+            {initial ? t("common:actions.save") : t("common:actions.create")}
           </Button>
         </DialogFooter>
       </DialogContent>

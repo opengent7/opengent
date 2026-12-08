@@ -49,7 +49,10 @@ export function NodesTable({
   toolbar,
 }: NodesTableProps) {
   const { t } = useTranslation(["machines", "common"]);
-  const [removing, setRemoving] = useState<Node | null>(null);
+  const [confirming, setConfirming] = useState<{
+    node: Node;
+    action: "cordon" | "drain" | "remove";
+  } | null>(null);
   const op = useApiMutation({
     mutationFn: (v: { node: Node; action: "cordon" | "uncordon" | "drain" | "remove" }) => {
       const path = { target: v.node.target?.id ?? targetId!, node: v.node.id };
@@ -220,19 +223,22 @@ export function NodesTable({
                     {t("machines:nodeActions.uncordon")}
                   </DropdownMenuItem>
                 ) : (
-                  <DropdownMenuItem onClick={() => op.mutate({ node: n, action: "cordon" })}>
+                  <DropdownMenuItem onClick={() => setConfirming({ node: n, action: "cordon" })}>
                     {t("machines:nodeActions.cordon")}
                   </DropdownMenuItem>
                 )}
                 {n.draining ? null : (
-                  <DropdownMenuItem onClick={() => op.mutate({ node: n, action: "drain" })}>
+                  <DropdownMenuItem onClick={() => setConfirming({ node: n, action: "drain" })}>
                     {t("machines:nodeActions.drain")}
                   </DropdownMenuItem>
                 )}
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
-                <DropdownMenuItem variant="destructive" onClick={() => setRemoving(n)}>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => setConfirming({ node: n, action: "remove" })}
+                >
                   {t("machines:nodeActions.remove")}
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -257,16 +263,31 @@ export function NodesTable({
         empty={{ icon: CpuIcon, ...empty }}
       />
       <ConfirmDialog
-        open={removing !== null}
-        onOpenChange={(o) => !o && setRemoving(null)}
-        title={t("machines:nodeActions.removeTitle")}
-        description={t("machines:nodeActions.removeDescription", {
-          name: removing?.hostname || removing?.id || "",
-        })}
-        confirmLabel={t("machines:nodeActions.remove")}
-        destructive
+        open={confirming !== null}
+        onOpenChange={(o) => !o && setConfirming(null)}
+        title={
+          confirming
+            ? t(`machines:nodeActions.${confirming.action}Title`)
+            : t("machines:nodeActions.removeTitle")
+        }
+        description={
+          confirming
+            ? t(`machines:nodeActions.${confirming.action}Description`, {
+                name: confirming.node.hostname || confirming.node.id,
+                count: confirming.node.running_instances,
+              })
+            : ""
+        }
+        confirmLabel={
+          confirming
+            ? t(`machines:nodeActions.${confirming.action}`)
+            : t("machines:nodeActions.remove")
+        }
+        destructive={confirming?.action !== "cordon"}
         onConfirm={async () => {
-          if (removing) await op.mutateAsync({ node: removing, action: "remove" });
+          if (confirming) {
+            await op.mutateAsync({ node: confirming.node, action: confirming.action });
+          }
         }}
       />
     </>

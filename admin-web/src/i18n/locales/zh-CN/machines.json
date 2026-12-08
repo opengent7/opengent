@@ -134,6 +134,10 @@
     "uncordonDone": "{name} 已解除封锁",
     "drainDone": "{name} 正在排空",
     "removeDone": "{name} 已移除",
+    "cordonTitle": "封锁节点？",
+    "cordonDescription": "{name} 将不再接收新实例调度，已有运行中的实例不受影响。",
+    "drainTitle": "排空节点？",
+    "drainDescription": "{name} 上当前正在运行的 {count} 个实例将被停止或迁移，节点同时进入封锁状态。",
     "removeTitle": "移除节点？",
     "removeDescription": "{name} 的证书将失效，不能再连上平台。节点上的实例需要先处理。"
   },

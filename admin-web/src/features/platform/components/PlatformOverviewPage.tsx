@@ -158,37 +158,81 @@ export function PlatformOverviewPage() {
   const suspendedList = suspendedTenants.data?.items ?? [];
   const suspendedTotal = counts?.tenants_suspended ?? suspendedTenants.data?.total ?? 0;
   const alertsReady = Boolean(overview.data && runtimes.data && suspendedTenants.data);
-  const alerts: string[] = [];
+  type PlatformAlertItem = {
+    key: string;
+    label: string;
+    link?:
+      | { to: "/platform/runtimes" }
+      | { to: "/platform/tenants" }
+      | { to: "/platform/signup-requests" }
+      | { to: "/platform/pool" }
+      | { to: "/platform/image-build"; search: { tab: "queue" } };
+  };
+  const alerts: PlatformAlertItem[] = [];
   if (alertsReady) {
-    if (!def) alerts.push(t("platform:overview.noDefaultRuntime"));
+    if (!def) {
+      alerts.push({
+        key: "no-default-runtime",
+        label: t("platform:overview.noDefaultRuntime"),
+        link: { to: "/platform/runtimes" },
+      });
+    }
     if (blockedRuntimes > 0) {
-      alerts.push(t("platform:overview.blockedRuntimes", { count: blockedRuntimes }));
+      alerts.push({
+        key: "blocked-runtimes",
+        label: t("platform:overview.blockedRuntimes", { count: blockedRuntimes }),
+        link: { to: "/platform/runtimes" },
+      });
     }
     for (const x of suspendedList) {
-      alerts.push(t("platform:overview.suspended", { name: x.name }));
+      alerts.push({
+        key: `suspended-${x.id}`,
+        label: t("platform:overview.suspended", { name: x.name }),
+        link: { to: "/platform/tenants" },
+      });
     }
     const moreSuspended = suspendedTotal - suspendedList.length;
     if (moreSuspended > 0) {
-      alerts.push(t("platform:overview.moreSuspended", { count: moreSuspended }));
+      alerts.push({
+        key: "more-suspended",
+        label: t("platform:overview.moreSuspended", { count: moreSuspended }),
+        link: { to: "/platform/tenants" },
+      });
     }
     if ((counts?.signup_requests_pending ?? 0) > 0) {
-      alerts.push(
-        t("platform:overview.pendingSignups", { count: counts?.signup_requests_pending ?? 0 }),
-      );
+      alerts.push({
+        key: "pending-signups",
+        label: t("platform:overview.pendingSignups", {
+          count: counts?.signup_requests_pending ?? 0,
+        }),
+        link: { to: "/platform/signup-requests" },
+      });
     }
     if (systemStatus?.status === "degraded") {
-      alerts.push(t("platform:overview.degradedComponents"));
+      alerts.push({
+        key: "degraded-components",
+        label: t("platform:overview.degradedComponents"),
+      });
     }
     if (abnormalTargets > 0) {
-      alerts.push(t("platform:overview.abnormalTargets", { count: abnormalTargets }));
+      alerts.push({
+        key: "abnormal-targets",
+        label: t("platform:overview.abnormalTargets", { count: abnormalTargets }),
+        link: { to: "/platform/pool" },
+      });
     }
     if (failedCount > 0) {
-      alerts.push(t("platform:overview.failedInstances", { count: failedCount }));
+      alerts.push({
+        key: "failed-instances",
+        label: t("platform:overview.failedInstances", { count: failedCount }),
+      });
     }
     if ((imageBuilds?.failed_24h ?? 0) > 0) {
-      alerts.push(
-        t("platform:overview.failedImageBuilds", { count: imageBuilds?.failed_24h ?? 0 }),
-      );
+      alerts.push({
+        key: "failed-image-builds",
+        label: t("platform:overview.failedImageBuilds", { count: imageBuilds?.failed_24h ?? 0 }),
+        link: { to: "/platform/image-build", search: { tab: "queue" } },
+      });
     }
   }
 
@@ -349,9 +393,15 @@ export function PlatformOverviewPage() {
             ) : (
               <ul className="flex flex-col gap-2" aria-label={t("platform:overview.alerts")}>
                 {alerts.map((a) => (
-                  <li key={a} className="flex items-start gap-2 text-xs">
+                  <li key={a.key} className="flex items-start gap-2 text-xs">
                     <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
-                    <span>{a}</span>
+                    {a.link ? (
+                      <Link {...a.link} className="hover:underline">
+                        {a.label}
+                      </Link>
+                    ) : (
+                      <span>{a.label}</span>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -457,7 +507,13 @@ export function PlatformOverviewPage() {
                   >
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <div className="flex items-center gap-2">
-                        <span className="truncate font-medium">{item.name}</span>
+                        <Link
+                          to="/t/$tenantSlug"
+                          params={{ tenantSlug: item.slug }}
+                          className="truncate font-medium hover:underline"
+                        >
+                          {item.name}
+                        </Link>
                         <span className="truncate font-mono text-xs text-muted-foreground">
                           {item.slug}
                         </span>

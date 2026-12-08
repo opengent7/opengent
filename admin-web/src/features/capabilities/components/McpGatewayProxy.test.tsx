@@ -430,6 +430,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await screen.findByText("jira");
     const row = screen.getByRole("row", { name: /jira/ });
     await user.click(within(row).getByRole("button", { name: /jira 的操作|Actions for jira/ }));
+    expect(screen.queryByRole("menuitem", { name: /代理审计|Proxy audit/ })).toBeNull();
     await user.click(await screen.findByRole("menuitem", { name: /测试连通性|Test connection/ }));
     await waitFor(() => expect(testSpy).toHaveBeenCalledTimes(1));
     expect(toastSpy).toHaveBeenCalledWith(

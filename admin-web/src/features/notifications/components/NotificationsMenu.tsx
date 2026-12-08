@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BellIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { BellIcon, ChevronRightIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -9,15 +11,22 @@ import { Empty, EmptyDescription, EmptyHeader } from "~/components/ui/empty";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Skeleton } from "~/components/ui/skeleton";
-import { meKeys } from "~/features/auth/api";
+import { meKeys, meQuery } from "~/features/auth/api";
 import { notificationsQuery } from "~/features/notifications/api";
-import { cn } from "~/lib/utils";
+import { resolveNotificationLink } from "~/features/notifications/resolveNotificationLink";
+import { useCurrentTenant } from "~/features/shell/context";
 import { formatRelative } from "~/lib/format";
+import { cn } from "~/lib/utils";
 
 export function NotificationsMenu() {
   const { t } = useTranslation("shell");
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const currentTenant = useCurrentTenant();
+  const me = useQuery(meQuery());
   const query = useQuery(notificationsQuery());
+  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const invalidate = () => queryClient.invalidateQueries({ queryKey: meKeys.notifications() });
   const markRead = useMutation({
     mutationFn: (id: string) => api.me.markNotificationRead({ path: { notification: id } }),
@@ -28,9 +37,12 @@ export function NotificationsMenu() {
     onSuccess: invalidate,
   });
   const unread = query.data?.unread_count ?? 0;
+  const resolveSlug = (tenantId: string) =>
+    me.data?.tenants.find((x) => x.id === tenantId)?.slug ??
+    (currentTenant?.id === tenantId ? currentTenant.slug : undefined);
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
           <Button
@@ -79,31 +91,59 @@ export function NotificationsMenu() {
         ) : (
           <ScrollArea className="max-h-96">
             <ul className="flex flex-col">
-              {query.data.items.map((n) => (
-                <li key={n.id}>
-                  <button
-                    type="button"
-                    className={cn(
-                      "flex w-full flex-col gap-0.5 border-b px-3 py-2 text-left last:border-b-0 hover:bg-muted",
-                      !n.read_at && "bg-muted/50",
-                    )}
-                    onClick={() => {
-                      if (!n.read_at) markRead.mutate(n.id);
-                    }}
-                  >
-                    <span className="flex items-center gap-2 text-xs font-medium">
-                      {!n.read_at ? (
-                        <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
-                      ) : null}
-                      <span className="flex-1 truncate">{n.title}</span>
-                      <span className="shrink-0 font-normal text-muted-foreground">
-                        {formatRelative(n.created_at)}
+              {query.data.items.map((n) => {
+                const dest = resolveNotificationLink(n, resolveSlug);
+                const isExpanded = expanded.has(n.id);
+                return (
+                  <li key={n.id}>
+                    <button
+                      type="button"
+                      className={cn(
+                        "flex w-full flex-col gap-0.5 border-b px-3 py-2 text-left last:border-b-0 hover:bg-muted",
+                        !n.read_at && "bg-muted/50",
+                      )}
+                      onClick={() => {
+                        if (!n.read_at) markRead.mutate(n.id);
+                        if (dest) {
+                          setOpen(false);
+                          void navigate(dest);
+                          return;
+                        }
+                        setExpanded((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(n.id)) next.delete(n.id);
+                          else next.add(n.id);
+                          return next;
+                        });
+                      }}
+                    >
+                      <span className="flex items-center gap-2 text-xs font-medium">
+                        {!n.read_at ? (
+                          <span className="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
+                        ) : null}
+                        <span className="flex-1 truncate">{n.title}</span>
+                        <span className="shrink-0 font-normal text-muted-foreground">
+                          {formatRelative(n.created_at)}
+                        </span>
+                        {dest ? (
+                          <ChevronRightIcon
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                            aria-hidden
+                          />
+                        ) : null}
                       </span>
-                    </span>
-                    <span className="line-clamp-2 text-xs text-muted-foreground">{n.body}</span>
-                  </button>
-                </li>
-              ))}
+                      <span
+                        className={cn(
+                          "text-xs text-muted-foreground",
+                          !isExpanded && "line-clamp-2",
+                        )}
+                      >
+                        {n.body}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </ScrollArea>
         )}

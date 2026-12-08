@@ -3,7 +3,7 @@
     "skills": "Skill",
     "mcp": "MCP Server",
     "plugins": "Agent 插件",
-    "marketplace": "Magpie 市场"
+    "marketplace": "能力市场"
   },
   "fields": {
     "name": "名称",
@@ -175,10 +175,12 @@
   },
   "plugin": {
     "create": "新建插件",
+    "edit": "修改 {name}",
     "description": "插件只有租户公用一级；上传版本并审查确认后才会下发。",
     "agent": "插件格式",
     "modeHelp": "插件默认可选，由成员主动开启。",
     "created": "插件已创建，请上传版本",
+    "updated": "插件已更新",
     "unpublished": "未发布",
     "empty": "还没有 Agent 插件",
     "emptyDescription": "插件安装到实例中的 Claude Code 或 Codex，效果等同于插件市场安装。"
@@ -249,7 +251,7 @@
     "ownMcp": "项目自用 MCP Server"
   },
   "marketplace": {
-    "description": "离线内置 Magpie 社区目录，支持一键导入 MCP Server、Agent Skill 与 Claude Code 插件到当前租户能力库。",
+    "description": "离线内置社区能力目录，支持一键导入 MCP Server、Agent Skill 与 Claude Code 插件到当前租户能力库。",
     "searchPlaceholder": "搜索名称、描述或仓库…",
     "allCategories": "全部分类",
     "totalCount": "共 {total} 项",
@@ -260,6 +262,7 @@
     },
     "installed": "已安装",
     "install": "安装",
+    "reinstall": "再次安装",
     "emptyTitle": "没有匹配的市场条目",
     "emptyDescription": "尝试切换分类或清空搜索词。",
     "stars": "{count} 星",

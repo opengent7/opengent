@@ -12,6 +12,7 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { can, isTenantAdmin } from "~/features/access/permissions";
+import { useCan } from "~/features/access/useCan";
 import { InstanceBreakGlassCard } from "~/features/breakGlass/components/InstanceBreakGlassCard";
 import {
   InstanceImage,
@@ -53,7 +54,11 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const runtimes = useQuery(instanceRuntimesQuery(currentTenant?.id ?? tenant));
   const imageName = useImageNames(tenant, query.data ? involvesCustomImage(query.data) : false);
 
-  const back = (
+  const canViewInstances = useCan("instances.view");
+  const loadedProject = query.data
+    ? projects.data?.find((p) => p.id === query.data.project_id)
+    : undefined;
+  const back = canViewInstances ? (
     <Button
       variant="link"
       className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
@@ -62,6 +67,32 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
     >
       <ChevronLeftIcon data-icon="inline-start" />
       {t("nav:items.instances")}
+    </Button>
+  ) : query.data?.project_id ? (
+    <Button
+      variant="link"
+      className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
+      nativeButton={false}
+      render={
+        <Link
+          to="/t/$tenantSlug/projects/$projectId"
+          params={{ tenantSlug: tenant, projectId: query.data.project_id }}
+          search={{ tab: "compute" }}
+        />
+      }
+    >
+      <ChevronLeftIcon data-icon="inline-start" />
+      {loadedProject?.name ?? t("nav:items.projects")}
+    </Button>
+  ) : (
+    <Button
+      variant="link"
+      className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
+      nativeButton={false}
+      render={<Link to="/t/$tenantSlug/projects" params={{ tenantSlug: tenant }} />}
+    >
+      <ChevronLeftIcon data-icon="inline-start" />
+      {t("nav:items.projects")}
     </Button>
   );
   if (query.isPending) {

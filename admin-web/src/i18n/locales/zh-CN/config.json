@@ -158,7 +158,7 @@
   "providers": {
     "tab": "单连接供应商（兼容）",
     "gatewayDefaultBanner": {
-      "title": "当前租户默认使用内置模型网关（Magpie）",
+      "title": "当前租户默认使用内置模型网关",
       "description": "实例中的 Agent 统一经模型网关使用已发布的路由组（支持同协议添加多个供应商、多账户池、故障切换与跨协议转换）。此处单连接供应商仅在租户安全策略显式关闭“实例经模型网关使用模型”时生效。",
       "goGateway": "前往模型网关",
       "goRouteGroups": "查看模型路由组"
@@ -368,6 +368,9 @@
       "resolve_failed": "解析失败"
     },
     "projectRules": "适用于本项目的规则",
+    "projectAllowHelp": "项目管理员仅可添加拒绝规则或细化租户已放行的目标；如需放行租户白名单之外的地址，请使用“申请放行”。",
+    "allowFromBlock": "加入白名单",
+    "allowFromBlockLabel": "将 {target} 加入白名单",
     "request": "申请放行",
     "requestHelp": "申请租户白名单之外的地址；需要租户管理员审批后才生效。",
     "requested": "申请已提交",

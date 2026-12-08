@@ -22,9 +22,15 @@ type SandboxCredentialFormProps = {
   tenant: string;
   targetId: string;
   onSaved?: (c: Credential) => void;
+  onCancel?: () => void;
 };
 
-export function SandboxCredentialForm({ tenant, targetId, onSaved }: SandboxCredentialFormProps) {
+export function SandboxCredentialForm({
+  tenant,
+  targetId,
+  onSaved,
+  onCancel,
+}: SandboxCredentialFormProps) {
   const { t } = useTranslation(["machines", "common"]);
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<unknown>(null);
@@ -68,17 +74,23 @@ export function SandboxCredentialForm({ tenant, targetId, onSaved }: SandboxCred
       ) : error ? (
         <ErrorAlert error={error} />
       ) : null}
-      <Button
-        className="self-start"
-        disabled={apiKey.trim() === "" || save.isPending}
-        onClick={() => {
-          setError(null);
-          save.mutate(undefined, { onError: setError });
-        }}
-      >
-        {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-        {t("machines:sandbox.saveAndCheck")}
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button
+          disabled={apiKey.trim() === "" || save.isPending}
+          onClick={() => {
+            setError(null);
+            save.mutate(undefined, { onError: setError });
+          }}
+        >
+          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("machines:sandbox.saveAndCheck")}
+        </Button>
+        {onCancel ? (
+          <Button type="button" variant="outline" disabled={save.isPending} onClick={onCancel}>
+            {t("common:actions.cancel")}
+          </Button>
+        ) : null}
+      </div>
       {result ? <SandboxCheckResult check={result.check} /> : null}
     </FieldGroup>
   );

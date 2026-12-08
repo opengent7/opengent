@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronLeftIcon, PlayIcon } from "lucide-react";
+import { ChevronLeftIcon, PlayIcon, RocketIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,10 +12,18 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { type CustomImage, customImageKeys, customImageQuery } from "~/features/custom-images/api";
+import {
+  buildsQuery,
+  type CustomImage,
+  customImageKeys,
+  customImageQuery,
+} from "~/features/custom-images/api";
 import { BuildImageDialog } from "~/features/custom-images/components/BuildImageDialog";
 import { BuildsTab } from "~/features/custom-images/components/BuildsTab";
-import { DeprecateImageButton } from "~/features/custom-images/components/PublishActions";
+import {
+  DeprecateImageButton,
+  PublishRevisionDialog,
+} from "~/features/custom-images/components/PublishActions";
 import { ImageInstancesTab } from "~/features/custom-images/components/ImageInstancesTab";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import { ImageSettingsCard } from "~/features/custom-images/components/ImageSettingsCard";
@@ -166,8 +174,18 @@ function ImageHeader({ tenant, image, canManage, onBuild }: ImageHeaderProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const navigate = useNavigate();
   const projects = useQuery(tenantProjectsQuery(tenant));
+  const builds = useQuery({ ...buildsQuery(tenant, image.id), enabled: canManage });
   const [deleting, setDeleting] = useState(false);
+  const [publishing, setPublishing] = useState<number | null>(null);
   const [deleteError, setDeleteError] = useState<unknown>(null);
+  const latestSucceededRevision = (builds.data?.items ?? [])
+    .filter((b) => b.status === "succeeded")
+    .reduce<number | null>((max, b) => (max === null || b.revision > max ? b.revision : max), null);
+  const readyToPublishRevision =
+    latestSucceededRevision !== null &&
+    (image.published_revision !== latestSucceededRevision || image.status === "deprecated")
+      ? latestSucceededRevision
+      : null;
   const projectName =
     projects.data?.find((p) => p.id === image.project_id)?.name ?? image.project_id ?? "";
   const remove = useApiMutation({
@@ -218,12 +236,28 @@ function ImageHeader({ tenant, image, canManage, onBuild }: ImageHeaderProps) {
           >
             {t("common:actions.delete")}
           </Button>
-          <Button size="sm" onClick={onBuild}>
+          <Button
+            size="sm"
+            variant={readyToPublishRevision ? "outline" : "default"}
+            onClick={onBuild}
+          >
             <PlayIcon data-icon="inline-start" />
             {t("customImages:build.action")}
           </Button>
+          {readyToPublishRevision !== null ? (
+            <Button size="sm" onClick={() => setPublishing(readyToPublishRevision)}>
+              <RocketIcon data-icon="inline-start" />
+              {t("customImages:publish.title", { n: readyToPublishRevision })}
+            </Button>
+          ) : null}
         </div>
       ) : null}
+      <PublishRevisionDialog
+        tenant={tenant}
+        image={image}
+        revision={publishing}
+        onClose={() => setPublishing(null)}
+      />
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}

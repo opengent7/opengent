@@ -110,7 +110,7 @@ function renderPage(opts: {
 describe("config/ProvidersPage legacy notices", () => {
   it("shows the default Magpie gateway banner with navigation links when gateway is on", async () => {
     renderPage({});
-    expect(await screen.findByText("当前租户默认使用内置模型网关（Magpie）")).toBeVisible();
+    expect(await screen.findByText("当前租户默认使用内置模型网关")).toBeVisible();
     expect(screen.getByRole("button", { name: "前往模型网关" })).toHaveAttribute(
       "href",
       "/t/acme/config/model-gateway",

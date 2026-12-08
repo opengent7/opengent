@@ -205,6 +205,11 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
           name={history.name}
           current={history.current_version}
           onClose={() => setHistory(null)}
+          onUpload={() => {
+            const target = history;
+            setHistory(null);
+            setUploading(target);
+          }}
         />
       ) : null}
     </>
@@ -379,7 +384,7 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
                     },
                   ]
                 : []),
-              ...(isRemote && canSeeAudit
+              ...(isGateway && canSeeAudit
                 ? [
                     {
                       key: "audit",
@@ -454,9 +459,10 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
 export function PluginsTable({ tenant }: PluginsTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery(pluginsQuery(tenant));
-  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Plugin | "new" | null>(null);
   const [uploading, setUploading] = useState<Plugin | null>(null);
   const [history, setHistory] = useState<Plugin | null>(null);
+  const [egress, setEgress] = useState<Plugin | null>(null);
   const [review, setReview] = useState<{ plugin: Plugin; version: PluginVersion } | null>(null);
   const columns: ColumnDef<Plugin>[] = [
     {
@@ -474,9 +480,24 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
       header: t("capabilities:fields.version"),
       cell: ({ row }) =>
         row.original.current_version > 0 ? (
-          <span className="tabular-nums">v{row.original.current_version}</span>
+          <button
+            type="button"
+            className="tabular-nums hover:underline"
+            onClick={() => setHistory(row.original)}
+          >
+            v{row.original.current_version}
+          </button>
         ) : (
-          <Badge variant="outline">{t("capabilities:plugin.unpublished")}</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">{t("capabilities:plugin.unpublished")}</Badge>
+            <button
+              type="button"
+              className="text-xs font-medium text-primary hover:underline"
+              onClick={() => setHistory(row.original)}
+            >
+              {t("capabilities:versions.review")}
+            </button>
+          </div>
         ),
     },
     {
@@ -523,6 +544,20 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
               label: t("capabilities:versions.open"),
               onSelect: () => setHistory(row.original),
             },
+            ...(row.original.current_version > 0
+              ? [
+                  {
+                    key: "egress",
+                    label: t("capabilities:egress.open"),
+                    onSelect: () => setEgress(row.original),
+                  },
+                ]
+              : []),
+            {
+              key: "edit",
+              label: t("common:actions.edit"),
+              onSelect: () => setEditing(row.original),
+            },
           ]}
         />
       ),
@@ -538,7 +573,7 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
         onRetry={() => void query.refetch()}
         getRowId={(p) => p.id}
         toolbar={
-          <Button size="sm" onClick={() => setCreating(true)}>
+          <Button size="sm" onClick={() => setEditing("new")}>
             <PlusIcon data-icon="inline-start" />
             {t("capabilities:plugin.create")}
           </Button>
@@ -549,10 +584,11 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
           description: t("capabilities:plugin.emptyDescription"),
         }}
       />
-      {creating ? (
+      {editing ? (
         <PluginDialog
           tenant={tenant}
-          onClose={() => setCreating(false)}
+          initial={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
           onCreated={(p) => setUploading(p)}
         />
       ) : null}
@@ -579,6 +615,20 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
             setHistory(null);
             setReview({ plugin: history, version: v });
           }}
+          onUpload={() => {
+            const target = history;
+            setHistory(null);
+            setUploading(target);
+          }}
+        />
+      ) : null}
+      {egress ? (
+        <EgressConfirmDialog
+          tenant={tenant}
+          kind="plugin"
+          id={egress.id}
+          name={egress.name}
+          onClose={() => setEgress(null)}
         />
       ) : null}
       {review ? (

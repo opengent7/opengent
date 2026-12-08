@@ -18,6 +18,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { useCan } from "~/features/access/useCan";
 import { configKeys } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { classifyTarget, looksPrivate, parsePorts } from "~/features/config/egress";
@@ -30,15 +31,24 @@ const TENANT = "__tenant__";
 type EgressRuleDialogProps = {
   tenant: string;
   projectId?: string;
+  initialTarget?: string;
+  initialPorts?: string;
   onClose: () => void;
 };
 
-export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialogProps) {
+export function EgressRuleDialog({
+  tenant,
+  projectId,
+  initialTarget,
+  initialPorts,
+  onClose,
+}: EgressRuleDialogProps) {
   const { t } = useTranslation(["config", "common"]);
+  const canManageTenantEgress = useCan("config.view");
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [scope, setScope] = useState(projectId ?? TENANT);
-  const [target, setTarget] = useState("");
-  const [portsText, setPortsText] = useState("");
+  const [target, setTarget] = useState(initialTarget ?? "");
+  const [portsText, setPortsText] = useState(initialPorts ?? "");
   const [action, setAction] = useState<"allow" | "deny">("allow");
   const [expires, setExpires] = useState("");
   const [description, setDescription] = useState("");
@@ -101,6 +111,9 @@ export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialo
               <ToggleGroupItem value="allow">{t("config:egress.actions.allow")}</ToggleGroupItem>
               <ToggleGroupItem value="deny">{t("config:egress.actions.deny")}</ToggleGroupItem>
             </ToggleGroup>
+            {projectId && !canManageTenantEgress && action === "allow" ? (
+              <FieldDescription>{t("config:egress.projectAllowHelp")}</FieldDescription>
+            ) : null}
           </Field>
           <Field data-invalid={target !== "" && kind === null}>
             <FieldLabel htmlFor="egress-target">{t("config:egress.fields.target")}</FieldLabel>

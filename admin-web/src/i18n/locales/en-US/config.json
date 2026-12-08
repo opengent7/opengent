@@ -158,7 +158,7 @@
   "providers": {
     "tab": "Single-connection providers (legacy)",
     "gatewayDefaultBanner": {
-      "title": "This tenant uses the built-in model gateway (Magpie) by default",
+      "title": "This tenant uses the built-in model gateway by default",
       "description": "Agents in instances use published route groups through the model gateway (supporting multiple providers per protocol, multi-account pools, failover and cross-protocol translation). Legacy single-connection providers here only take effect when \"Instances use the model gateway\" is explicitly turned off in Security policy.",
       "goGateway": "Go to model gateway",
       "goRouteGroups": "View route groups"
@@ -368,6 +368,9 @@
       "resolve_failed": "Resolution failed"
     },
     "projectRules": "Rules that apply to this project",
+    "projectAllowHelp": "Project admins can add deny rules or narrow destinations already allowed by the tenant; use Request access for destinations outside the tenant allowlist.",
+    "allowFromBlock": "Allowlist",
+    "allowFromBlockLabel": "Add {target} to allowlist",
     "request": "Request access",
     "requestHelp": "Request an address outside the tenant allowlist; it takes effect after a tenant admin approves.",
     "requested": "Request submitted",

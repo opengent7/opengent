@@ -67,7 +67,7 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
           </TabsContent>
           <TabsContent value="sso" className="flex flex-col gap-6 pt-4">
             <SSOCard key={query.data.id} tenant={query.data} />
-            <EmailDomainsCard tenantId={query.data.id} />
+            <EmailDomainsCard tenantId={query.data.id} tenantSlug={query.data.slug} />
           </TabsContent>
           <TabsContent value="security" className="pt-4">
             <SecurityCard

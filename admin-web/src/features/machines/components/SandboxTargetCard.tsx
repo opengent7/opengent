@@ -213,6 +213,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             tenant={tenant}
             targetId={target.id}
             onSaved={() => setReplacing(false)}
+            onCancel={missing ? undefined : () => setReplacing(false)}
           />
         ) : (
           <>

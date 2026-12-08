@@ -97,4 +97,45 @@ describe("CapabilityMarketplaceTab", () => {
       },
     });
   });
+
+  it("shows reinstall label for installed items and switches to plugins tab when a plugin is imported for review", async () => {
+    const onOpenTab = vi.fn();
+    listMarketplace.mockResolvedValueOnce({
+      items: [
+        {
+          id: "plugin:acme/review-bot",
+          kind: "plugin",
+          suggested_name: "review-bot",
+          title: "Review Bot",
+          description: "Automated review plugin",
+          category: "workflow",
+          installed: true,
+        },
+      ],
+      categories: ["workflow"],
+      total: 1,
+      counts: { mcp: 0, skill: 0, plugin: 1 },
+    });
+    installMarketplaceItem.mockResolvedValueOnce({
+      kind: "plugin",
+      resource_id: "plg_01",
+      name: "review-bot",
+      status: "pending_review",
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <CapabilityMarketplaceTab tenant="acme" onOpenTab={onOpenTab} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Review Bot")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^再次安装$|^Install again$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /确认安装|^Install$/ }));
+
+    await waitFor(() => expect(onOpenTab).toHaveBeenCalledWith("plugins"));
+  });
 });

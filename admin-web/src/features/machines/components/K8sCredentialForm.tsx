@@ -211,9 +211,10 @@ type K8sCredentialFormProps = {
   tenant: string;
   targetId: string;
   onSaved?: (c: Credential) => void;
+  onCancel?: () => void;
 };
 
-export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFormProps) {
+export function K8sCredentialForm({ tenant, targetId, onSaved, onCancel }: K8sCredentialFormProps) {
   const { t } = useTranslation(["machines", "common"]);
   const rbac = useQuery({
     queryKey: [...machineKeys.target(tenant, targetId), "k8s-rbac"],
@@ -259,17 +260,23 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
       ) : error ? (
         <ErrorAlert error={error} />
       ) : null}
-      <Button
-        className="self-start"
-        disabled={!valid || save.isPending}
-        onClick={() => {
-          setError(null);
-          save.mutate(undefined, { onError: setError });
-        }}
-      >
-        {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-        {t("machines:k8sApi.saveAndCheck")}
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button
+          disabled={!valid || save.isPending}
+          onClick={() => {
+            setError(null);
+            save.mutate(undefined, { onError: setError });
+          }}
+        >
+          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("machines:k8sApi.saveAndCheck")}
+        </Button>
+        {onCancel ? (
+          <Button type="button" variant="outline" disabled={save.isPending} onClick={onCancel}>
+            {t("common:actions.cancel")}
+          </Button>
+        ) : null}
+      </div>
       {result ? <K8sCheckResult check={result.check} /> : null}
     </FieldGroup>
   );

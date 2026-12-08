@@ -29,12 +29,19 @@ export function ProjectEgressTab({ tenant, project }: ProjectEgressTabProps) {
         <EgressRulesTable tenant={tenant} projectId={project.id} />
       </section>
       <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold">{t("egress.tabs.requests")}</h2>
-          <Button size="sm" variant="outline" onClick={() => setRequesting(true)}>
-            <SendIcon data-icon="inline-start" />
-            {t("egress.request")}
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-base font-semibold">{t("egress.tabs.requests")}</h2>
+            {admin ? null : (
+              <p className="text-xs text-muted-foreground">{t("egress.requestHelp")}</p>
+            )}
+          </div>
+          {admin ? null : (
+            <Button size="sm" variant="outline" onClick={() => setRequesting(true)}>
+              <SendIcon data-icon="inline-start" />
+              {t("egress.request")}
+            </Button>
+          )}
         </div>
         <EgressRequestsTable
           tenant={tenant}

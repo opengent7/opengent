@@ -40,7 +40,10 @@ export function CapabilitiesPage({ tenant, tab }: CapabilitiesPageProps) {
           <PluginsTable tenant={tenant} />
         </TabsContent>
         <TabsContent value="marketplace" className="pt-4">
-          <CapabilityMarketplaceTab tenant={tenant} />
+          <CapabilityMarketplaceTab
+            tenant={tenant}
+            onOpenTab={(next) => void navigate({ search: { tab: next }, replace: true })}
+          />
         </TabsContent>
       </Tabs>
     </div>
