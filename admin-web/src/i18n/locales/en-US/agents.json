@@ -79,5 +79,54 @@
       "effectiveOn": "In use: fall back to a compatible version.",
       "effectiveOff": "In use: the CLI in the image, with a warning."
     }
+  },
+  "providers": {
+    "title": "AI Providers & Model Policy",
+    "description": "Control enabled gateway and ACP providers, model gateway protocols, and default models for this tenant's instances. Built-in providers (such as Claude Code and Codex) can also be disabled; changes apply when instances next start or sync.",
+    "empty": "No provider policies available yet.",
+    "saved": "Provider policy saved. Takes effect when instances next start or sync.",
+    "preinstalled": "Preinstalled",
+    "enabled": "Enabled",
+    "enableAria": "Enable {name}",
+    "gatewayAvailable": "Gateway ready",
+    "gatewayUnavailable": "Missing route group",
+    "unavailableWarning": "This tenant has no published model route group supporting the {protocol} protocol, so this provider cannot serve requests even when enabled. Configure and publish a matching route group first.",
+    "manageRouteGroups": "Manage model route groups",
+    "allDisabledTitle": "All AI providers are disabled",
+    "allDisabledDescription": "Members can still access the terminal, files, and IDE in their instances, while AI chat will show a disabled notice until at least one gateway or ACP provider is enabled.",
+    "protocol": "Gateway protocol",
+    "protocolAria": "{name} gateway protocol",
+    "protocolAuto": "Auto (default: {protocol})",
+    "effectiveProtocol": "Effective: {protocol}",
+    "protocols": {
+      "anthropic": "Anthropic (anthropic)",
+      "responses": "Responses (responses)",
+      "chat": "Chat Completions (chat)"
+    },
+    "defaultModel": "Default model",
+    "defaultModelAria": "{name} default model",
+    "defaultModelSelectAria": "{name} default model selection",
+    "defaultModelAuto": "Follow default",
+    "defaultModelCustom": "Custom model slug…",
+    "defaultModelPlaceholder": "Leave empty for default, or enter model slug",
+    "saveDefaultModel": "Save",
+    "saveDefaultModelAria": "Save {name} default model",
+    "clearDefaultModel": "Clear",
+    "clearDefaultModelAria": "Clear {name} default model",
+    "nonGateway": {
+      "title": "Non-gateway / account-only drivers",
+      "description": "These drivers do not support model gateway mode and remain read-only/disabled until the future personal login policy (D-129) is available.",
+      "expand": "Show non-gateway drivers",
+      "collapse": "Collapse",
+      "statusReadOnly": "Gateway mode not supported (requires D-129 personal login policy)",
+      "categories": {
+        "hybrid": "Hybrid",
+        "account_only": "Account-only"
+      }
+    }
+  },
+  "catalogSection": {
+    "title": "Agent catalog & version pinning",
+    "description": "Pin published versions for vetted ACP agents (such as Qwen Code), or inspect legacy built-in agent channels and package mount policies."
   }
 }

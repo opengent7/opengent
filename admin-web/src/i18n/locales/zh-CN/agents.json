@@ -79,5 +79,54 @@
       "effectiveOn": "当前：回退到兼容的版本。",
       "effectiveOff": "当前：使用镜像中的 CLI 并告警。"
     }
+  },
+  "providers": {
+    "title": "AI Provider 与模型策略",
+    "description": "控制本租户实例中启用的网关与 ACP Provider、模型网关协议与默认模型。内置 Provider（如 Claude Code、Codex）也可按需关闭；变更在实例下次启动或同步时生效。",
+    "empty": "还没有可用的 Provider 策略。",
+    "saved": "Provider 策略已保存，实例下次启动或同步时生效",
+    "preinstalled": "镜像预装",
+    "enabled": "启用",
+    "enableAria": "启用 {name}",
+    "gatewayAvailable": "路由组就绪",
+    "gatewayUnavailable": "缺少路由组",
+    "unavailableWarning": "租户还没有支持 {protocol} 协议的已发布模型路由组，当前 Provider 即使已启用也无法在实例中完成推理。请先在模型路由组中配置并发布对应路由组。",
+    "manageRouteGroups": "前往模型路由组",
+    "allDisabledTitle": "所有 AI Provider 均已禁用",
+    "allDisabledDescription": "成员仍可正常访问实例的终端、文件与 IDE，但 AI 对话面板会显示已禁用提示，直到至少启用一个网关或 ACP Provider。",
+    "protocol": "网关协议",
+    "protocolAria": "{name} 网关协议",
+    "protocolAuto": "自动（默认：{protocol}）",
+    "effectiveProtocol": "当前生效：{protocol}",
+    "protocols": {
+      "anthropic": "Anthropic (anthropic)",
+      "responses": "Responses (responses)",
+      "chat": "Chat Completions (chat)"
+    },
+    "defaultModel": "默认模型",
+    "defaultModelAria": "{name} 默认模型",
+    "defaultModelSelectAria": "{name} 默认模型选择",
+    "defaultModelAuto": "跟随默认",
+    "defaultModelCustom": "自定义模型 slug…",
+    "defaultModelPlaceholder": "留空跟随默认，或输入模型 slug",
+    "saveDefaultModel": "保存",
+    "saveDefaultModelAria": "保存 {name} 默认模型",
+    "clearDefaultModel": "清除",
+    "clearDefaultModelAria": "清除 {name} 默认模型",
+    "nonGateway": {
+      "title": "非网关 / 个人账号驱动",
+      "description": "以下驱动不支持模型网关模式，当前保持只读禁用；需等待后续个人订阅登录策略（D-129）开放后按租户策略启用。",
+      "expand": "展开非网关驱动",
+      "collapse": "收起",
+      "statusReadOnly": "不支持网关模式（需 D-129 个人登录策略）",
+      "categories": {
+        "hybrid": "混合模式",
+        "account_only": "仅个人账号"
+      }
+    }
+  },
+  "catalogSection": {
+    "title": "Agent 目录与版本固定",
+    "description": "固定已审核 ACP Agent（如 Qwen Code）的发行版本，或查看旧版内置 Agent 通道与制品挂载策略。"
   }
 }

@@ -15,6 +15,16 @@ export const tenantAgentsQuery = (tenant: string) =>
     queryFn: () => api.agents.listTenant(),
   });
 
+export const tenantProviderKeys = {
+  all: (tenant: string) => [...tenantKeys.all(tenant), "tenant-providers"] as const,
+};
+
+export const tenantProvidersQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: tenantProviderKeys.all(tenant),
+    queryFn: () => api.providers.listTenant(),
+  });
+
 export const agentPackagePolicyKey = (tenant: string) =>
   [...tenantKeys.all(tenant), "agent-package-policy"] as const;
 

@@ -2,14 +2,22 @@ import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { AgentsPage } from "~/features/agents/components/AgentsPage";
 import { i18n } from "~/i18n";
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children, to }: { children?: ReactNode; to?: string }) => (
+    <a href={to ?? "/"}>{children}</a>
+  ),
+}));
+
 type Agent = components["schemas"]["AgentDefinition"];
 type TenantAgent = components["schemas"]["TenantAgent"];
+type TenantProvider = components["schemas"]["TenantProvider"];
 type Version = components["schemas"]["AgentVersion"];
 
 const CLAUDE: Agent = {
@@ -56,7 +64,48 @@ const QWEN_VERSION: Version = {
   created_at: "2026-10-20T08:00:00Z",
 };
 
-function mockApi(qwen: Partial<TenantAgent>) {
+const DEFAULT_PROVIDERS: TenantProvider[] = [
+  {
+    driver: "claudeAgent",
+    agent_key: "claude-code",
+    display_name: "Claude Code",
+    category: "gateway",
+    preinstalled_by_default: true,
+    default_enabled: true,
+    enabled: true,
+    configured: false,
+    supported_protocols: ["anthropic"],
+    default_protocol: "anthropic",
+    effective_protocol: "anthropic",
+    available_protocols: ["anthropic"],
+    provider_available: true,
+    supports_personal_login: true,
+    personal_login_allowed: false,
+    lock_fields: [],
+  },
+  {
+    driver: "codex",
+    agent_key: "codex",
+    display_name: "Codex",
+    category: "gateway",
+    preinstalled_by_default: true,
+    default_enabled: true,
+    enabled: true,
+    configured: false,
+    supported_protocols: ["responses"],
+    default_protocol: "responses",
+    effective_protocol: "responses",
+    available_protocols: ["responses"],
+    provider_available: true,
+    supports_personal_login: true,
+    personal_login_allowed: false,
+    lock_fields: [],
+  },
+];
+
+function mockApi(qwen: Partial<TenantAgent>, providers: TenantProvider[] = DEFAULT_PROVIDERS) {
+  vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: providers });
+  vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
   vi.spyOn(api.agents, "list").mockResolvedValue({ items: [CLAUDE, QWEN] });
   vi.spyOn(api.agents, "getTenantPackagePolicy").mockResolvedValue({
     cli_source: "inherit",
@@ -114,6 +163,7 @@ afterEach(() => {
 describe("AgentsPage (tenant)", () => {
   it("shows the enable switch only for ACP agents and enables one", async () => {
     mockApi({});
+    const listProviders = vi.spyOn(api.providers, "listTenant");
     const update = vi.spyOn(api.agents, "updateTenant").mockResolvedValue({
       agent_key: "qwen-code",
       kind: "acp",
@@ -130,11 +180,37 @@ describe("AgentsPage (tenant)", () => {
     expect(toggle).not.toBeChecked();
     expect(screen.getByText("@qwen-code/qwen-code@0.5.0")).toBeVisible();
 
+    const callsBefore = listProviders.mock.calls.length;
     await userEvent.click(toggle);
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
         path: { agent: "qwen-code" },
         body: { enabled: true },
+      }),
+    );
+    await waitFor(() => expect(listProviders.mock.calls.length).toBeGreaterThan(callsBefore));
+  });
+
+  it("renders the unified Providers & Model Policy section above agent catalog cards", async () => {
+    mockApi({});
+    const updateProvider = vi.spyOn(api.providers, "updateTenant").mockResolvedValue({
+      ...DEFAULT_PROVIDERS[1]!,
+      enabled: false,
+      configured: true,
+    });
+    setup();
+
+    expect(await screen.findByRole("heading", { name: i18n.t("nav:items.agents") })).toBeVisible();
+    const codexSwitch = await screen.findByRole("switch", {
+      name: i18n.t("agents:providers.enableAria", { name: "Codex" }),
+    });
+    expect(codexSwitch).toBeChecked();
+
+    await userEvent.click(codexSwitch);
+    await waitFor(() =>
+      expect(updateProvider).toHaveBeenCalledWith({
+        path: { driver: "codex" },
+        body: { enabled: false },
       }),
     );
   });

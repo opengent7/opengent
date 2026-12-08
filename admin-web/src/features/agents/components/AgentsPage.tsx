@@ -19,8 +19,10 @@ import {
   agentsQuery,
   tenantAgentKeys,
   tenantAgentsQuery,
+  tenantProviderKeys,
 } from "~/features/agents/api";
 import { AgentPackagePolicyCard } from "~/features/agents/components/AgentPackagePolicyCard";
+import { TenantProvidersSection } from "~/features/agents/components/TenantProvidersSection";
 import { describePackages, pinnableVersions, tenantAgentHint } from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -62,29 +64,38 @@ export function AgentsPage({ tenant }: AgentsPageProps) {
   );
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.agents")} />
-      <AgentPackagePolicyCard tenant={tenant} />
-      {settings.isError ? <ErrorAlert error={settings.error} /> : null}
-      {agents.isPending ? (
-        <Skeleton className="h-48" />
-      ) : agents.isError ? (
-        <ErrorAlert error={agents.error} />
-      ) : list.length === 0 ? (
-        <p className="text-xs text-muted-foreground">{t("agents:empty")}</p>
-      ) : (
-        list.map((a, i) => (
-          <AgentCard
-            key={a.key}
-            tenant={tenant}
-            agent={a}
-            setting={byKey.get(a.key)}
-            settingPending={settings.isPending}
-            versions={versions[i]?.data?.items as Version[] | undefined}
-            pending={versions[i]?.isPending ?? true}
-            error={versions[i]?.error}
-          />
-        ))
-      )}
+      <PageHeader title={t("nav:items.agents")} description={t("nav:descriptions.agents")} />
+      <TenantProvidersSection tenant={tenant} />
+      <section className="flex flex-col gap-4" aria-labelledby="agent-catalog-section-heading">
+        <div className="flex flex-col gap-1">
+          <h2 id="agent-catalog-section-heading" className="text-lg font-semibold tracking-tight">
+            {t("agents:catalogSection.title")}
+          </h2>
+          <p className="text-sm text-muted-foreground">{t("agents:catalogSection.description")}</p>
+        </div>
+        <AgentPackagePolicyCard tenant={tenant} />
+        {settings.isError ? <ErrorAlert error={settings.error} /> : null}
+        {agents.isPending ? (
+          <Skeleton className="h-48" />
+        ) : agents.isError ? (
+          <ErrorAlert error={agents.error} />
+        ) : list.length === 0 ? (
+          <p className="text-xs text-muted-foreground">{t("agents:empty")}</p>
+        ) : (
+          list.map((a, i) => (
+            <AgentCard
+              key={a.key}
+              tenant={tenant}
+              agent={a}
+              setting={byKey.get(a.key)}
+              settingPending={settings.isPending}
+              versions={versions[i]?.data?.items as Version[] | undefined}
+              pending={versions[i]?.isPending ?? true}
+              error={versions[i]?.error}
+            />
+          ))
+        )}
+      </section>
     </div>
   );
 }
@@ -227,7 +238,7 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
   const update = useApiMutation({
     mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
       api.agents.updateTenant({ path: { agent: agent.key }, body }),
-    invalidate: [tenantAgentKeys.all(tenant)],
+    invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
     success: t("tenant.saved"),
   });
   const options = [
@@ -270,7 +281,7 @@ function BuiltinAgentControls({ tenant, agent, setting, versions }: TenantAgentC
   const update = useApiMutation({
     mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
       api.agents.updateTenant({ path: { agent: agent.key }, body }),
-    invalidate: [tenantAgentKeys.all(tenant)],
+    invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
     success: t("tenant.saved"),
   });
   const channel = setting.channel ?? "stable";
