@@ -5,35 +5,43 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { can } from "~/features/access/permissions";
-import { useCurrentAccess, useCurrentTenant } from "~/features/shell/context";
-import { isNavTabActive, sectionTabs, TENANT_NAV, visibleNav } from "~/features/shell/nav";
+import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/features/shell/context";
+import {
+  isNavTabActive,
+  PLATFORM_NAV,
+  sectionTabs,
+  TENANT_NAV,
+  visibleNav,
+} from "~/features/shell/nav";
 import { tenantQuery } from "~/features/tenants/api";
 import { cn } from "~/lib/utils";
 
 export function SectionTabs() {
   const { t } = useTranslation(["nav", "shell"]);
   const access = useCurrentAccess();
+  const platform = useIsPlatformArea();
   const currentTenant = useCurrentTenant();
   const tenantDetail = useQuery({
     ...tenantQuery(access?.tenant.slug ?? ""),
-    enabled: Boolean(access),
+    enabled: Boolean(access) && !platform,
     initialData: currentTenant ?? undefined,
   });
   const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
   const { pathname } = useLocation();
   const navRef = useRef<HTMLElement>(null);
   const [fade, setFade] = useState({ start: false, end: false });
-  const tabs = access
-    ? sectionTabs(
-        visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }),
-        { tenantSlug: access.tenant.slug },
-        pathname,
-      )
-    : [];
-
-  const activeKey = access
-    ? tabs.find((tab) => isNavTabActive(tab, { tenantSlug: access.tenant.slug }, pathname))?.key
-    : undefined;
+  const tenantTabs =
+    !platform && access
+      ? sectionTabs(
+          visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }),
+          { tenantSlug: access.tenant.slug },
+          pathname,
+        )
+      : [];
+  const platformTabs = platform ? sectionTabs(PLATFORM_NAV, {}, pathname) : [];
+  const tabs = platform ? platformTabs : tenantTabs;
+  const params = platform ? {} : { tenantSlug: access?.tenant.slug };
+  const activeKey = tabs.find((tab) => isNavTabActive(tab, params, pathname))?.key;
 
   useEffect(() => {
     const el = navRef.current;
@@ -60,8 +68,7 @@ export function SectionTabs() {
     };
   }, [activeKey, tabs.length]);
 
-  if (!access || tabs.length === 0) return null;
-  const params = { tenantSlug: access.tenant.slug };
+  if ((!platform && !access) || tabs.length === 0) return null;
   const scrollBy = (delta: number) => navRef.current?.scrollBy({ left: delta, behavior: "smooth" });
   return (
     <div className="relative -mb-2 flex min-w-0 items-center">
@@ -83,19 +90,31 @@ export function SectionTabs() {
       >
         {tabs.map((tab) => {
           const active = isNavTabActive(tab, params, pathname);
-          return (
+          const linkClass = cn(
+            "-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 pt-1 pb-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            active
+              ? "border-foreground font-medium text-foreground"
+              : "border-transparent text-muted-foreground hover:text-foreground",
+          );
+          return platform ? (
             <Link
               key={tab.key}
               data-tab-key={tab.key}
-              to={tab.to}
-              params={params}
+              to={tab.to as (typeof platformTabs)[number]["to"]}
               aria-current={active ? "page" : undefined}
-              className={cn(
-                "-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 pt-1 pb-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                active
-                  ? "border-foreground font-medium text-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground",
-              )}
+              className={linkClass}
+            >
+              <tab.icon className="size-4" />
+              {t(`nav:items.${tab.key}` as never)}
+            </Link>
+          ) : (
+            <Link
+              key={tab.key}
+              data-tab-key={tab.key}
+              to={tab.to as (typeof tenantTabs)[number]["to"]}
+              params={{ tenantSlug: access!.tenant.slug }}
+              aria-current={active ? "page" : undefined}
+              className={linkClass}
             >
               <tab.icon className="size-4" />
               {t(`nav:items.${tab.key}` as never)}

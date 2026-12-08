@@ -172,7 +172,7 @@ export function GatewayHealthOverviewPage({ tenant }: { tenant: string }) {
   );
 }
 
-function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
+export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
   const [autoRefresh, setAutoRefresh] = useState(true);

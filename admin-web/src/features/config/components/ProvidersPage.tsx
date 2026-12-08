@@ -25,12 +25,15 @@ import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Provider = components["schemas"]["ModelProvider"];
-export type ProvidersTab = "providers" | "secrets";
-type ProvidersPageProps = { tenant: string; tab: ProvidersTab };
+type ProvidersPageProps = { tenant: string };
 type ProvidersTableProps = { tenant: string };
 
 export function ProvidersPage({ tenant }: ProvidersPageProps) {
   const { t } = useTranslation(["config", "nav"]);
+  const tenantDetail = useQuery(tenantQuery(tenant));
+  const providers = useQuery(providersQuery(tenant));
+  const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
+  const showAutoTest = !gatewayEnabled || (providers.data?.items.length ?? 0) > 0;
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -49,7 +52,7 @@ export function ProvidersPage({ tenant }: ProvidersPageProps) {
         }
       />
       <ProvidersTable tenant={tenant} />
-      <ProviderAutoTestCard tenant={tenant} />
+      {showAutoTest ? <ProviderAutoTestCard tenant={tenant} /> : null}
     </div>
   );
 }

@@ -82,7 +82,7 @@ export function CommandMenu() {
     : [];
 
   const pages = platform
-    ? PLATFORM_NAV.flatMap((g) => g.items).map((item) => ({
+    ? navLeaves(PLATFORM_NAV).map((item) => ({
         key: item.key,
         icon: item.icon,
         go: () => navigate({ to: item.to }),

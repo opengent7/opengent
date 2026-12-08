@@ -1508,6 +1508,17 @@
       "runtime": "网关运行与生效方式",
       "keys": "模型 API Key（虚拟 Key）"
     },
+    "piiEnabled": "已启用",
+    "piiDisabled": "未启用",
+    "piiManage": "配置脱敏规则",
+    "routeViews": {
+      "groups": "路由组列表",
+      "health": "实时健康与冷却"
+    },
+    "policyTabs": {
+      "rules": "策略规则",
+      "pii": "PII 脱敏"
+    },
     "legacyHint": "更多租户级安全策略或关闭网关后的兼容模式供应商：",
     "openLegacy": "兼容模式供应商",
     "openSecurity": "完整安全策略"

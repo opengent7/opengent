@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  ArrowRightIcon,
   CheckIcon,
   ChevronDownIcon,
   FlaskConicalIcon,
@@ -31,6 +32,7 @@ import { Input } from "~/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { toast } from "~/components/ui/toast";
 import {
   ADVANCED_ROUTE_STRATEGIES,
@@ -45,6 +47,7 @@ import {
 import { AutoGroupsAndDefaultsCard } from "~/features/model-gateway/components/AutoGroupsAndDefaultsCard";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import {
+  GatewayHealthOverviewBody,
   summarizeGroupHealth,
   type SummaryStatus,
 } from "~/features/model-gateway/components/GatewayHealthOverviewPage";
@@ -54,25 +57,75 @@ import { PolicySimulatorSheet } from "~/features/model-gateway/components/Policy
 import { RouteGroupEditorSheet } from "~/features/model-gateway/components/RouteGroupEditorSheet";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
+import { ROUTE_GROUPS_VIEWS, type RouteGroupsView } from "~/features/model-gateway/search";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { cn } from "~/lib/utils";
 
-type RouteGroupsPageProps = { tenant: string; cursor?: string };
+type RouteGroupsPageProps = {
+  tenant: string;
+  cursor?: string;
+  view?: RouteGroupsView;
+  onViewChange?: (view: RouteGroupsView) => void;
+};
 
-export function RouteGroupsPage({ tenant, cursor }: RouteGroupsPageProps) {
-  const { t } = useTranslation("nav");
+export function RouteGroupsPage({ tenant, cursor, view, onViewChange }: RouteGroupsPageProps) {
+  const { t } = useTranslation(["modelGateway", "nav"]);
+  const [localView, setLocalView] = useState<RouteGroupsView>("groups");
+  const activeView = view ?? localView;
+  const setView = (next: RouteGroupsView) => {
+    setLocalView(next);
+    onViewChange?.(next);
+  };
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        title={t("items.routeGroups")}
-        actions={<GatewaySettingsButton tenant={tenant} focusSection="protection" />}
+        title={t("nav:items.routeGroups")}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {activeView === "health" ? (
+              <Button
+                variant="outline"
+                size="sm"
+                nativeButton={false}
+                render={
+                  <Link
+                    to="/t/$tenantSlug/usage"
+                    params={{ tenantSlug: tenant }}
+                    search={{ view: "llm", llm_view: "requests" }}
+                  />
+                }
+              >
+                {t("modelGateway:healthOverview.openRequests")}
+                <ArrowRightIcon data-icon="inline-end" />
+              </Button>
+            ) : null}
+            <GatewaySettingsButton
+              tenant={tenant}
+              focusSection={activeView === "health" ? "runtime" : "protection"}
+            />
+          </div>
+        }
       />
       <ModelGatewayGate>
         <GatewayDisabledNotice tenant={tenant} />
-        <RouteGroupsBoard tenant={tenant} cursor={cursor} />
+        <Tabs value={activeView} onValueChange={(v) => setView(v as RouteGroupsView)}>
+          <TabsList variant="line">
+            {ROUTE_GROUPS_VIEWS.map((x) => (
+              <TabsTrigger key={x} value={x}>
+                {t(`modelGateway:gatewaySettings.routeViews.${x}`)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value="groups" className="pt-4">
+            <RouteGroupsBoard tenant={tenant} cursor={cursor} />
+          </TabsContent>
+          <TabsContent value="health" className="pt-4">
+            <GatewayHealthOverviewBody tenant={tenant} />
+          </TabsContent>
+        </Tabs>
       </ModelGatewayGate>
     </div>
   );

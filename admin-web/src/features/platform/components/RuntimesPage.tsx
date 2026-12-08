@@ -48,6 +48,7 @@ import {
 } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
 import { platformKeys, runtimesQuery, systemSettingsQuery } from "~/features/platform/api";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
@@ -61,6 +62,7 @@ import {
   runtimeFeatureKey,
   type RuntimeFeature,
 } from "~/features/platform/runtimeFeatures";
+import { RUNTIME_TABS, type RuntimeTab } from "~/features/platform/search";
 import { isVerificationGateError } from "~/features/platform/verification";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -118,9 +120,20 @@ function parseOfflineManifest(raw: string): { ok: true; value?: RuntimeManifest 
   }
 }
 
-export function RuntimesPage() {
+type RuntimesPageProps = {
+  tab?: RuntimeTab;
+  onTabChange?: (tab: RuntimeTab) => void;
+};
+
+export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "common"]);
+  const [localTab, setLocalTab] = useState<RuntimeTab>("versions");
+  const activeTab = tab ?? localTab;
+  const setTab = (next: RuntimeTab) => {
+    setLocalTab(next);
+    onTabChange?.(next);
+  };
   const query = useQuery(runtimesQuery());
   const [adding, setAdding] = useState(false);
   const [blocking, setBlocking] = useState<Runtime | null>(null);
@@ -393,22 +406,37 @@ export function RuntimesPage() {
           </Button>
         }
       />
-      <DataTable
-        columns={columns}
-        data={query.data?.items}
-        isPending={query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        getRowId={(r) => r.id}
-        empty={{
-          icon: PackageIcon,
-          title: t("platform:runtimes.empty"),
-          description: t("platform:runtimes.emptyDescription"),
-        }}
-      />
-      <RuntimeRegistrationSettingsCard />
-      <RuntimeVerificationSection />
-      <RuntimeRolloutsSection versions={query.data?.items ?? []} />
+      <Tabs value={activeTab} onValueChange={(v) => setTab(v as RuntimeTab)}>
+        <TabsList variant="line">
+          {RUNTIME_TABS.map((x) => (
+            <TabsTrigger key={x} value={x}>
+              {t(`platform:runtimes.tabs.${x}`)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="versions" className="pt-4">
+          <DataTable
+            columns={columns}
+            data={query.data?.items}
+            isPending={query.isPending}
+            error={query.error}
+            onRetry={() => void query.refetch()}
+            getRowId={(r) => r.id}
+            empty={{
+              icon: PackageIcon,
+              title: t("platform:runtimes.empty"),
+              description: t("platform:runtimes.emptyDescription"),
+            }}
+          />
+        </TabsContent>
+        <TabsContent value="rollouts" className="pt-4">
+          <RuntimeRolloutsSection versions={query.data?.items ?? []} />
+        </TabsContent>
+        <TabsContent value="policy" className="flex flex-col gap-6 pt-4">
+          <RuntimeRegistrationSettingsCard />
+          <RuntimeVerificationSection />
+        </TabsContent>
+      </Tabs>
       {adding ? <AddRuntimeDialog onClose={() => setAdding(false)} /> : null}
       {reports ? (
         <RuntimeVerificationsDialog version={reports.version} onClose={() => setReports(null)} />

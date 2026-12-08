@@ -23,5 +23,5 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-providers
 });
 
 function ProvidersRoute() {
-  return <ProvidersPage tenant={Route.useParams().tenantSlug} tab={Route.useSearch().tab} />;
+  return <ProvidersPage tenant={Route.useParams().tenantSlug} />;
 }

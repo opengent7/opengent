@@ -10,6 +10,7 @@
     "organization": "组织与权限",
     "records": "记录与统计",
     "environment": "运行与环境",
+    "governance": "组织与治理",
     "tenantSystem": "系统设置"
   },
   "items": {
@@ -44,7 +45,7 @@
     "modelGateway": "供应商",
     "routeGroups": "路由组",
     "modelGatewayHealth": "实时诊断",
-    "modelGatewayPolicies": "策略规则",
+    "modelGatewayPolicies": "策略与防护",
     "modelGatewayPii": "PII 脱敏",
     "modelGatewayPlugins": "模型网关插件",
     "platformModelGatewayPlugins": "模型网关插件",
@@ -53,7 +54,13 @@
     "modelVirtualKeys": "接入与密钥",
     "secrets": "密钥",
     "machines": "机器",
-    "models": "模型"
+    "models": "模型",
+    "instanceTemplates": "镜像与模板",
+    "access": "成员与访问",
+    "consumption": "用量与配额",
+    "tenantManagement": "租户与审批",
+    "platformDirectory": "全平台目录",
+    "platformCapacity": "套餐与资源池"
   },
   "descriptions": {
     "usage": "资源用量报表与 CSV 导出。",

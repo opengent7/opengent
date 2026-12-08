@@ -84,7 +84,7 @@ function renderPage(opts: {
   const page = createRoute({
     getParentRoute: () => root,
     path: "/t/$tenantSlug/config/model-providers",
-    component: () => <ProvidersPage tenant="acme" tab="providers" />,
+    component: () => <ProvidersPage tenant="acme" />,
   });
   const gateway = createRoute({
     getParentRoute: () => root,

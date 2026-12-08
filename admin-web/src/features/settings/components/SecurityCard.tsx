@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -92,6 +93,11 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     isApiError(error, "INVALID_STATE") && Array.isArray(error.details.model_provider_ids)
       ? (error.details.model_provider_ids as string[])
       : null;
+  const hasNonDefaultAdvanced =
+    !(tenant.security_policy.instance_model_gateway ?? true) ||
+    !(tenant.security_policy.allow_direct_model_keys ?? true) ||
+    Boolean(tenant.security_policy.hide_tenant_egress_rules) ||
+    Boolean(tenant.security_policy.targets_require_project_membership);
   return (
     <Card>
       <CardHeader>
@@ -150,19 +156,6 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               <HelpTip content={t("settings:security.memberCapabilitiesHelp")} />
             </div>
           </Field>
-          <Field orientation="horizontal">
-            <Switch
-              id="allow-direct-model-keys"
-              checked={p.allow_direct_model_keys ?? true}
-              onCheckedChange={(c) => setP({ ...p, allow_direct_model_keys: c })}
-            />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="allow-direct-model-keys">
-                {t("settings:security.directModelKeys")}
-              </FieldLabel>
-              <HelpTip content={t("settings:security.directModelKeysHelp")} />
-            </div>
-          </Field>
           <Field>
             <FieldLabel>{t("settings:security.breakGlassApproval")}</FieldLabel>
             <OptionSelect
@@ -212,7 +205,27 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
             value={p.sandbox_upgrade_apply}
             onChange={(next) => setP({ ...p, sandbox_upgrade_apply: next })}
           />
-          <VisibilitySwitchesFields value={visibility} onChange={setVisibility} />
+          <AdvancedSection
+            title={t("settings:security.advancedTitle")}
+            description={t("settings:security.advancedDescription")}
+            defaultOpen={hasNonDefaultAdvanced}
+            testId="security-advanced-section"
+          >
+            <VisibilitySwitchesFields value={visibility} onChange={setVisibility} />
+            <Field orientation="horizontal">
+              <Switch
+                id="allow-direct-model-keys"
+                checked={p.allow_direct_model_keys ?? true}
+                onCheckedChange={(c) => setP({ ...p, allow_direct_model_keys: c })}
+              />
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="allow-direct-model-keys">
+                  {t("settings:security.directModelKeys")}
+                </FieldLabel>
+                <HelpTip content={t("settings:security.directModelKeysHelp")} />
+              </div>
+            </Field>
+          </AdvancedSection>
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end">

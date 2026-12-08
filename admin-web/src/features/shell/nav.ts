@@ -1,11 +1,10 @@
 import {
-  ActivityIcon,
-  ChartNoAxesCombinedIcon,
   BlocksIcon,
   BotIcon,
   BotMessageSquareIcon,
   Building2Icon,
   CableIcon,
+  ChartNoAxesCombinedIcon,
   ContainerIcon,
   CpuIcon,
   FolderKanbanIcon,
@@ -24,7 +23,6 @@ import {
   ServerIcon,
   SettingsIcon,
   ShieldCheckIcon,
-  ShieldEllipsisIcon,
   ShieldHalfIcon,
   SlidersHorizontalIcon,
   TimerResetIcon,
@@ -140,24 +138,14 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
             to: "/t/$tenantSlug/config/route-groups",
             icon: RouteIcon,
             action: "model_gateway.manage",
+            extraPaths: ["/t/$tenantSlug/config/model-gateway-health"],
           },
           {
             key: "modelGatewayPolicies",
             to: "/t/$tenantSlug/config/model-gateway-policies",
             icon: ShieldCheckIcon,
             action: "model_gateway_policy.read",
-          },
-          {
-            key: "modelGatewayPii",
-            to: "/t/$tenantSlug/config/model-gateway-pii",
-            icon: ShieldEllipsisIcon,
-            action: "model_gateway.manage",
-          },
-          {
-            key: "modelGatewayHealth",
-            to: "/t/$tenantSlug/config/model-gateway-health",
-            icon: ActivityIcon,
-            action: "model_gateway.manage",
+            extraPaths: ["/t/$tenantSlug/config/model-gateway-pii"],
           },
           {
             key: "modelVirtualKeys",
@@ -179,18 +167,6 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         to: "/t/$tenantSlug/config/secrets",
         icon: KeyRoundIcon,
         action: "config.view",
-      },
-    ],
-  },
-  {
-    key: "organization",
-    items: [
-      { key: "users", to: "/t/$tenantSlug/users", icon: UsersIcon, action: "users.view" },
-      {
-        key: "serviceAccounts",
-        to: "/t/$tenantSlug/service-accounts",
-        icon: BotMessageSquareIcon,
-        action: "service_accounts.view",
       },
     ],
   },
@@ -218,22 +194,29 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         ],
       },
       {
-        key: "customImages",
+        key: "instanceTemplates",
         to: "/t/$tenantSlug/config/custom-images",
         icon: ContainerIcon,
-        action: "custom_images.view",
-      },
-      {
-        key: "instanceClasses",
-        to: "/t/$tenantSlug/config/instance-classes",
-        icon: SlidersHorizontalIcon,
-        action: "config.view",
-      },
-      {
-        key: "lifecycle",
-        to: "/t/$tenantSlug/config/lifecycle",
-        icon: TimerResetIcon,
-        action: "config.view",
+        children: [
+          {
+            key: "customImages",
+            to: "/t/$tenantSlug/config/custom-images",
+            icon: ContainerIcon,
+            action: "custom_images.view",
+          },
+          {
+            key: "instanceClasses",
+            to: "/t/$tenantSlug/config/instance-classes",
+            icon: SlidersHorizontalIcon,
+            action: "config.view",
+          },
+          {
+            key: "lifecycle",
+            to: "/t/$tenantSlug/config/lifecycle",
+            icon: TimerResetIcon,
+            action: "config.view",
+          },
+        ],
       },
       {
         key: "egress",
@@ -244,26 +227,42 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
     ],
   },
   {
-    key: "records",
+    key: "governance",
     items: [
       {
-        key: "usage",
+        key: "access",
+        to: "/t/$tenantSlug/users",
+        icon: UsersIcon,
+        children: [
+          { key: "users", to: "/t/$tenantSlug/users", icon: UsersIcon, action: "users.view" },
+          {
+            key: "serviceAccounts",
+            to: "/t/$tenantSlug/service-accounts",
+            icon: BotMessageSquareIcon,
+            action: "service_accounts.view",
+          },
+        ],
+      },
+      {
+        key: "consumption",
         to: "/t/$tenantSlug/usage",
         icon: ChartNoAxesCombinedIcon,
-        action: "usage.view",
+        children: [
+          {
+            key: "usage",
+            to: "/t/$tenantSlug/usage",
+            icon: ChartNoAxesCombinedIcon,
+            action: "usage.view",
+          },
+          {
+            key: "quotas",
+            to: "/t/$tenantSlug/config/quotas",
+            icon: WalletCardsIcon,
+            action: "config.view",
+          },
+        ],
       },
       { key: "audit", to: "/t/$tenantSlug/audit", icon: ScrollTextIcon, action: "audit.view" },
-    ],
-  },
-  {
-    key: "tenantSystem",
-    items: [
-      {
-        key: "quotas",
-        to: "/t/$tenantSlug/config/quotas",
-        icon: WalletCardsIcon,
-        action: "config.view",
-      },
       {
         key: "settings",
         to: "/t/$tenantSlug/settings",
@@ -357,37 +356,53 @@ export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
   {
     key: "tenancy",
     items: [
-      { key: "tenants", to: "/platform/tenants", icon: Building2Icon },
-      { key: "allProjects", to: "/platform/projects", icon: FolderKanbanIcon },
-      { key: "allUsers", to: "/platform/users", icon: UsersIcon },
-      { key: "signupRequests", to: "/platform/signup-requests", icon: UserPlusIcon },
-    ],
-  },
-  {
-    key: "capacity",
-    items: [
-      { key: "plans", to: "/platform/plans", icon: WalletCardsIcon },
-      { key: "pool", to: "/platform/pool", icon: ServerCogIcon },
+      {
+        key: "tenantManagement",
+        to: "/platform/tenants",
+        icon: Building2Icon,
+        children: [
+          { key: "tenants", to: "/platform/tenants", icon: Building2Icon },
+          { key: "signupRequests", to: "/platform/signup-requests", icon: UserPlusIcon },
+        ],
+      },
+      {
+        key: "platformDirectory",
+        to: "/platform/projects",
+        icon: FolderKanbanIcon,
+        children: [
+          { key: "allProjects", to: "/platform/projects", icon: FolderKanbanIcon },
+          { key: "allUsers", to: "/platform/users", icon: UsersIcon },
+        ],
+      },
     ],
   },
   {
     key: "runtime",
     items: [
+      {
+        key: "platformCapacity",
+        to: "/platform/plans",
+        icon: WalletCardsIcon,
+        children: [
+          { key: "plans", to: "/platform/plans", icon: WalletCardsIcon },
+          { key: "pool", to: "/platform/pool", icon: ServerCogIcon },
+        ],
+      },
       { key: "agentCatalog", to: "/platform/agents", icon: BotIcon },
       { key: "runtimes", to: "/platform/runtimes", icon: PackageIcon },
       { key: "imageBuild", to: "/platform/image-build", icon: HammerIcon },
-      {
-        key: "platformModelGatewayPlugins",
-        to: "/platform/model-gateway-plugins",
-        icon: PlugIcon,
-      },
     ],
   },
   {
     key: "system",
     items: [
       { key: "platformAudit", to: "/platform/audit", icon: ShieldHalfIcon },
-      { key: "systemSettings", to: "/platform/settings", icon: SettingsIcon },
+      {
+        key: "systemSettings",
+        to: "/platform/settings",
+        icon: SettingsIcon,
+        extraPaths: ["/platform/model-gateway-plugins"],
+      },
     ],
   },
 ];

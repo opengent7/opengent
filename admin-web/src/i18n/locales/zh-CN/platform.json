@@ -268,6 +268,11 @@
     }
   },
   "runtimes": {
+    "tabs": {
+      "versions": "版本列表",
+      "rollouts": "灰度发布",
+      "policy": "注册与校验策略"
+    },
     "add": "添加版本",
     "addDescription": "登记一个已构建的 Runtime 镜像，新版本处于测试状态",
     "added": "Runtime {version} 已添加",
@@ -391,9 +396,12 @@
     "tabs": {
       "general": "基础与品牌",
       "security": "安全与策略",
+      "gateway": "模型网关",
       "sandbox": "沙箱与中继",
       "desktop": "桌面端发布"
     },
+    "sandboxAdvancedTitle": "高级环境变量设置",
+    "sandboxAdvancedDescription": "控制租户实例可绑定的少数受控启动环境变量。",
     "domains": "访问域名",
     "domainsDescription": "由部署配置决定，这里只读",
     "publicUrl": "控制台地址",

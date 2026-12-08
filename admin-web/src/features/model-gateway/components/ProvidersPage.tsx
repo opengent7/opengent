@@ -26,9 +26,19 @@ import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderK
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
 
-type ProvidersPageProps = { tenant: string; cursor?: string };
+type ProvidersPageProps = {
+  tenant: string;
+  cursor?: string;
+  pluginsOpen?: boolean;
+  onPluginsOpenChange?: (open: boolean) => void;
+};
 
-export function ProvidersPage({ tenant, cursor }: ProvidersPageProps) {
+export function ProvidersPage({
+  tenant,
+  cursor,
+  pluginsOpen,
+  onPluginsOpenChange,
+}: ProvidersPageProps) {
   const { t } = useTranslation("nav");
   const [externalRequest, setExternalRequest] = useState<{
     pluginKey: ExternalPluginKey;
@@ -43,6 +53,8 @@ export function ProvidersPage({ tenant, cursor }: ProvidersPageProps) {
           <div className="flex flex-wrap items-center gap-2">
             <PluginsDrawerButton
               tenant={tenant}
+              open={pluginsOpen}
+              onOpenChange={onPluginsOpenChange}
               onAddConnector={(pluginKey) => setExternalRequest({ pluginKey, nonce: Date.now() })}
             />
             <GatewaySettingsButton tenant={tenant} focusSection="runtime" />

@@ -21,6 +21,7 @@ import {
 } from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -39,21 +40,34 @@ import {
 } from "~/features/model-gateway/api";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
+import { PIIMaskingSection } from "~/features/model-gateway/components/PIIMaskingPage";
 import { PolicyDialog } from "~/features/model-gateway/components/PolicyDialog";
 import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
+import { POLICIES_TABS, type PoliciesTab } from "~/features/model-gateway/search";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 
-type PoliciesPageProps = { tenant: string; cursor?: string };
+type PoliciesPageProps = {
+  tenant: string;
+  cursor?: string;
+  tab?: PoliciesTab;
+  onTabChange?: (tab: PoliciesTab) => void;
+};
 
-export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
+export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageProps) {
   const { t } = useTranslation(["modelGateway", "nav", "common"]);
   const canRead = useCan("model_gateway_policy.read");
   const canManage = useCan("model_gateway.manage");
   const navigate = useNavigate();
   const setCursor = (c: string | undefined) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, cursor: c }), replace: true });
+  const [localTab, setLocalTab] = useState<PoliciesTab>("rules");
+  const activeTab: PoliciesTab = canManage ? (tab ?? localTab) : "rules";
+  const setTab = (next: PoliciesTab) => {
+    setLocalTab(next);
+    onTabChange?.(next);
+  };
 
   const [editing, setEditing] = useState<GatewayPolicy | "new" | null>(null);
   const [deleting, setDeleting] = useState<GatewayPolicy | null>(null);
@@ -106,6 +120,139 @@ export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
   const providers = providersQuery.data ?? [];
   const routeGroups = routeGroupsQuery.data ?? [];
 
+  const rulesContent = query.isPending ? (
+    <div className="flex flex-col gap-3" aria-busy="true" data-testid="policies-loading">
+      {[0, 1, 2].map((i) => (
+        <Skeleton key={i} className="h-14" />
+      ))}
+    </div>
+  ) : query.isError ? (
+    <ErrorAlert error={query.error} />
+  ) : query.data.items.length === 0 ? (
+    <Empty>
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <ShieldCheckIcon />
+        </EmptyMedia>
+        <EmptyTitle>{t("modelGateway:policies.empty.title")}</EmptyTitle>
+        <EmptyDescription>{t("modelGateway:policies.empty.description")}</EmptyDescription>
+      </EmptyHeader>
+      {canManage ? (
+        <EmptyContent>
+          <Button onClick={() => setEditing("new")}>
+            <PlusIcon className="mr-1.5 size-4" />
+            {t("modelGateway:policies.actions.create")}
+          </Button>
+        </EmptyContent>
+      ) : null}
+    </Empty>
+  ) : (
+    <div className="flex flex-col gap-4">
+      <div className="rounded-lg border border-border bg-card">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-20">{t("modelGateway:policies.table.priority")}</TableHead>
+              <TableHead>{t("modelGateway:policies.table.name")}</TableHead>
+              <TableHead className="w-36">{t("modelGateway:policies.table.mode")}</TableHead>
+              <TableHead>{t("modelGateway:policies.table.conditions")}</TableHead>
+              <TableHead>{t("modelGateway:policies.table.actions")}</TableHead>
+              <TableHead className="w-20">{t("modelGateway:policies.table.enabled")}</TableHead>
+              {canManage ? (
+                <TableHead className="w-28 text-right">
+                  {t("modelGateway:policies.table.ops")}
+                </TableHead>
+              ) : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {query.data.items.map((p) => (
+              <TableRow key={p.id}>
+                <TableCell className="font-mono text-xs tabular-nums">
+                  <Badge variant="outline">
+                    {t("modelGateway:policies.table.priorityBadge", { priority: p.priority })}
+                  </Badge>
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-medium text-foreground">{p.name}</span>
+                    {p.description ? (
+                      <span className="text-xs text-muted-foreground">{p.description}</span>
+                    ) : null}
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <Badge variant={p.mode === "enforce" ? "default" : "secondary"}>
+                    {t(`modelGateway:policies.modes.${p.mode}`)}
+                  </Badge>
+                </TableCell>
+                <TableCell>
+                  <ConditionPills policy={p} />
+                </TableCell>
+                <TableCell>
+                  <ActionPills policy={p} />
+                </TableCell>
+                <TableCell>
+                  <Switch
+                    checked={p.enabled}
+                    disabled={!canManage || toggleMutation.isPending}
+                    aria-label={p.name}
+                    onCheckedChange={(checked) =>
+                      toggleMutation.mutate({ id: p.id, enabled: checked })
+                    }
+                  />
+                </TableCell>
+                {canManage ? (
+                  <TableCell className="text-right">
+                    <div className="flex items-center justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("modelGateway:policies.actions.edit")}
+                        onClick={() => setEditing(p)}
+                      >
+                        <PencilIcon className="size-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("modelGateway:policies.actions.delete")}
+                        onClick={() => setDeleting(p)}
+                      >
+                        <Trash2Icon className="size-4 text-destructive" />
+                      </Button>
+                    </div>
+                  </TableCell>
+                ) : null}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+
+      {pagination.hasPrev || pagination.hasNext ? (
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!pagination.hasPrev || query.isFetching}
+            onClick={pagination.onPrev}
+          >
+            {t("common:table.prev")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!pagination.hasNext || query.isFetching}
+            onClick={pagination.onNext}
+          >
+            {t("common:table.next")}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -114,15 +261,19 @@ export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {canManage ? <GatewaySettingsButton tenant={tenant} focusSection="protection" /> : null}
-            <Button variant="outline" onClick={() => setSimOpen(true)}>
-              <FlaskConicalIcon className="mr-1.5 size-4" />
-              {t("modelGateway:policies.actions.simulate")}
-            </Button>
-            {canManage ? (
-              <Button onClick={() => setEditing("new")}>
-                <PlusIcon className="mr-1.5 size-4" />
-                {t("modelGateway:policies.actions.create")}
-              </Button>
+            {activeTab === "rules" ? (
+              <>
+                <Button variant="outline" onClick={() => setSimOpen(true)}>
+                  <FlaskConicalIcon className="mr-1.5 size-4" />
+                  {t("modelGateway:policies.actions.simulate")}
+                </Button>
+                {canManage ? (
+                  <Button onClick={() => setEditing("new")}>
+                    <PlusIcon className="mr-1.5 size-4" />
+                    {t("modelGateway:policies.actions.create")}
+                  </Button>
+                ) : null}
+              </>
             ) : null}
           </div>
         }
@@ -136,139 +287,24 @@ export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
         </Alert>
       ) : null}
 
-      {query.isPending ? (
-        <div className="flex flex-col gap-3" aria-busy="true" data-testid="policies-loading">
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="h-14" />
-          ))}
-        </div>
-      ) : query.isError ? (
-        <ErrorAlert error={query.error} />
-      ) : query.data.items.length === 0 ? (
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ShieldCheckIcon />
-            </EmptyMedia>
-            <EmptyTitle>{t("modelGateway:policies.empty.title")}</EmptyTitle>
-            <EmptyDescription>{t("modelGateway:policies.empty.description")}</EmptyDescription>
-          </EmptyHeader>
-          {canManage ? (
-            <EmptyContent>
-              <Button onClick={() => setEditing("new")}>
-                <PlusIcon className="mr-1.5 size-4" />
-                {t("modelGateway:policies.actions.create")}
-              </Button>
-            </EmptyContent>
-          ) : null}
-        </Empty>
+      {canManage ? (
+        <Tabs value={activeTab} onValueChange={(v) => setTab(v as PoliciesTab)}>
+          <TabsList variant="line">
+            {POLICIES_TABS.map((x) => (
+              <TabsTrigger key={x} value={x}>
+                {t(`modelGateway:gatewaySettings.policyTabs.${x}`)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value="rules" className="pt-4">
+            {rulesContent}
+          </TabsContent>
+          <TabsContent value="pii" className="pt-4">
+            <PIIMaskingSection tenant={tenant} />
+          </TabsContent>
+        </Tabs>
       ) : (
-        <div className="flex flex-col gap-4">
-          <div className="rounded-lg border border-border bg-card">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-20">
-                    {t("modelGateway:policies.table.priority")}
-                  </TableHead>
-                  <TableHead>{t("modelGateway:policies.table.name")}</TableHead>
-                  <TableHead className="w-36">{t("modelGateway:policies.table.mode")}</TableHead>
-                  <TableHead>{t("modelGateway:policies.table.conditions")}</TableHead>
-                  <TableHead>{t("modelGateway:policies.table.actions")}</TableHead>
-                  <TableHead className="w-20">{t("modelGateway:policies.table.enabled")}</TableHead>
-                  {canManage ? (
-                    <TableHead className="w-28 text-right">
-                      {t("modelGateway:policies.table.ops")}
-                    </TableHead>
-                  ) : null}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {query.data.items.map((p) => (
-                  <TableRow key={p.id}>
-                    <TableCell className="font-mono text-xs tabular-nums">
-                      <Badge variant="outline">
-                        {t("modelGateway:policies.table.priorityBadge", { priority: p.priority })}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-medium text-foreground">{p.name}</span>
-                        {p.description ? (
-                          <span className="text-xs text-muted-foreground">{p.description}</span>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={p.mode === "enforce" ? "default" : "secondary"}>
-                        {t(`modelGateway:policies.modes.${p.mode}`)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <ConditionPills policy={p} />
-                    </TableCell>
-                    <TableCell>
-                      <ActionPills policy={p} />
-                    </TableCell>
-                    <TableCell>
-                      <Switch
-                        checked={p.enabled}
-                        disabled={!canManage || toggleMutation.isPending}
-                        aria-label={p.name}
-                        onCheckedChange={(checked) =>
-                          toggleMutation.mutate({ id: p.id, enabled: checked })
-                        }
-                      />
-                    </TableCell>
-                    {canManage ? (
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("modelGateway:policies.actions.edit")}
-                            onClick={() => setEditing(p)}
-                          >
-                            <PencilIcon className="size-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("modelGateway:policies.actions.delete")}
-                            onClick={() => setDeleting(p)}
-                          >
-                            <Trash2Icon className="size-4 text-destructive" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    ) : null}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          {pagination.hasPrev || pagination.hasNext ? (
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!pagination.hasPrev || query.isFetching}
-                onClick={pagination.onPrev}
-              >
-                {t("common:table.prev")}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!pagination.hasNext || query.isFetching}
-                onClick={pagination.onNext}
-              >
-                {t("common:table.next")}
-              </Button>
-            </div>
-          ) : null}
-        </div>
+        rulesContent
       )}
 
       {editing ? (

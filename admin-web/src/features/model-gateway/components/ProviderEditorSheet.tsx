@@ -1,23 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  BoxIcon,
-  CheckCircle2Icon,
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  CircleIcon,
-  CopyIcon,
-  ExternalLinkIcon,
-  KeyRoundIcon,
-  PencilIcon,
-  PlusIcon,
-  RefreshCwIcon,
-  SearchIcon,
-  SparklesIcon,
-  Trash2Icon,
-  XCircleIcon,
-  XIcon,
-} from "lucide-react";
+import { BoxIcon, CopyIcon, ExternalLinkIcon, SparklesIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -25,9 +7,7 @@ import { api } from "~/api/client";
 import { errorRequestId } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "~/components/ui/sheet";
@@ -39,7 +19,6 @@ import {
   allCatalogEntriesQuery,
   allGatewayAccountsQuery,
   API_KEY_RE,
-  AUTH_HEADERS,
   BACKEND_MODEL_RE,
   type CatalogEntry,
   type DetectProtocolsResponse,
@@ -56,16 +35,23 @@ import {
   type UpstreamModel,
   validGatewayURL,
 } from "~/features/model-gateway/api";
-import {
-  type EffortRounding,
-  EffortRoundingField,
-} from "~/features/model-gateway/components/EffortRoundingField";
+import { type EffortRounding } from "~/features/model-gateway/components/EffortRoundingField";
 import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
 import {
   ExternalConnectorEditor,
   type ExternalPluginKey,
 } from "~/features/model-gateway/components/ExternalConnectorEditor";
+import {
+  ProviderAccountsSection,
+  type ProviderDraftAccount as DraftAccount,
+} from "~/features/model-gateway/components/ProviderAccountsSection";
+import { ProviderAdvancedSection } from "~/features/model-gateway/components/ProviderAdvancedSection";
+import {
+  ProviderModelsSection,
+  type ProviderDraftModel as DraftModel,
+} from "~/features/model-gateway/components/ProviderModelsSection";
 import { ProviderPresetPicker } from "~/features/model-gateway/components/ProviderPresetPicker";
+import { ProviderProbeResultsPanel } from "~/features/model-gateway/components/ProviderProbeResultsPanel";
 import {
   autoPublishRouteGroupsForProvider,
   type AutoPublishModelTarget,
@@ -73,7 +59,6 @@ import {
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import {
   displayHost,
-  formatContextTokens,
   groupByModelFamily,
   latestPerFamily,
   legacyBaseToVersionedUrl,
@@ -99,27 +84,8 @@ import {
   transitionProtocolUrl,
   transitionSelectPreset,
 } from "~/features/model-gateway/providerDraft";
-import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { cn } from "~/lib/utils";
-
-type DraftAccount = {
-  tempId: string;
-  label: string;
-  apiKey: string;
-  maxConcurrency: string;
-  maxRpm: string;
-};
-
-type DraftModel = {
-  id: string;
-  displayName?: string;
-  contextTokens?: number;
-  protocols: Protocol[];
-  selected: boolean;
-  existingEntry?: CatalogEntry;
-};
 
 export type ProviderEditorDuplicate = {
   name: string;
@@ -149,7 +115,6 @@ type ProviderEditorSheetProps = {
   onRequestDuplicate?: (template: ProviderEditorDuplicate) => void;
 };
 
-const FAMILY_PREVIEW_LIMIT = 12;
 const MAX_BULK_KEYS = 50;
 
 function initialBaseApi(p: GatewayProvider | null): Protocol {
@@ -178,12 +143,6 @@ function initialProtocolUrls(p: GatewayProvider | null, baseApi: Protocol) {
 function defaultPlaceholderForProtocol(proto: Protocol): string {
   if (proto === "anthropic") return "https://api.anthropic.com";
   return "https://api.openai.com/v1";
-}
-
-function protoShortTag(p: Protocol): string {
-  if (p === "chat") return "C";
-  if (p === "responses") return "R";
-  return "A";
 }
 
 type DiscoveredDraftModel = UpstreamModel & {
@@ -1896,7 +1855,7 @@ function NativeProviderEditor({
                   resetBlurKeyGuard();
                   setName(e.target.value);
                 }}
-                placeholder="OpenAI / Anthropic / TokenRhythm"
+                placeholder="OpenAI / Anthropic / DeepSeek"
               />
             </div>
 
@@ -1993,1159 +1952,263 @@ function NativeProviderEditor({
                 ) : null}
 
                 {probeResult ? (
-                  <div
-                    data-testid="protocol-probe-results"
-                    className="flex flex-col gap-2 rounded-lg border bg-muted/25 p-3"
-                  >
-                    <div className="flex flex-col gap-1.5">
-                      {probeResult.results.map((r) => (
-                        <div
-                          key={r.protocol}
-                          className="flex flex-wrap items-center justify-between gap-2 text-xs"
-                        >
-                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
-                            <span className="w-20 shrink-0 font-medium text-muted-foreground">
-                              {r.protocol === "chat"
-                                ? "OpenAI"
-                                : r.protocol === "responses"
-                                  ? "Responses"
-                                  : "Anthropic"}
-                            </span>
-                            <span className="truncate font-mono text-foreground">
-                              {r.suggested_base_url || r.base_url || "—"}
-                            </span>
-                            {r.model ? (
-                              <span
-                                className="truncate font-mono text-muted-foreground"
-                                title={r.model}
-                              >
-                                {r.model}
-                              </span>
-                            ) : null}
-                          </div>
-                          {r.ok ? (
-                            <Badge
-                              variant="outline"
-                              className="border-success/30 bg-success/10 text-success-foreground"
-                            >
-                              <CheckIcon className="mr-1 size-3" />
-                              {t("modelGateway:providerEditor.latencyMs", {
-                                ms: r.latency_ms ?? 0,
-                              })}
-                            </Badge>
-                          ) : (
-                            <Badge
-                              variant="outline"
-                              className="border-destructive/40 bg-destructive/10 text-destructive"
-                            >
-                              <XCircleIcon className="mr-1 size-3" />
-                              {[
-                                r.status_code ? String(r.status_code) : null,
-                                r.error_class
-                                  ? t(
-                                      `modelGateway:connectionTest.classes.${r.error_class}` as never,
-                                      { defaultValue: r.error_class },
-                                    )
-                                  : null,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </Badge>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-
-                    {probeResult.model_matrix && probeResult.model_matrix.length > 0 ? (
-                      <div className="mt-1 border-t pt-2">
-                        <p className="mb-1.5 text-xs font-medium text-muted-foreground">
-                          {t("modelGateway:providerEditor.probeMatrixTitle")}
-                        </p>
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-xs">
-                            <thead>
-                              <tr className="text-left text-muted-foreground">
-                                <th className="py-1 pr-2 font-normal">
-                                  {t("modelGateway:providerEditor.modelsTitle")}
-                                </th>
-                                <th className="px-2 py-1 text-center font-normal">
-                                  {t("modelGateway:providerEditor.protocolTabs.chat")}
-                                </th>
-                                <th className="px-2 py-1 text-center font-normal">
-                                  {t("modelGateway:providerEditor.protocolTabs.responses")}
-                                </th>
-                                <th className="px-2 py-1 text-center font-normal">
-                                  {t("modelGateway:providerEditor.protocolTabs.anthropic")}
-                                </th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y">
-                              {probeResult.model_matrix.map((row) => (
-                                <tr key={row.model}>
-                                  <td className="py-1 pr-2 font-mono">{row.model}</td>
-                                  {PROTOCOLS.map((proto) => {
-                                    const cell = row.results.find((x) => x.protocol === proto);
-                                    return (
-                                      <td key={proto} className="px-2 py-1 text-center">
-                                        {cell?.ok ? (
-                                          <span className="text-success">
-                                            ✓ {cell.latency_ms ?? 0}ms
-                                          </span>
-                                        ) : (
-                                          <span className="text-destructive/80">
-                                            × {cell?.status_code ?? ""}
-                                          </span>
-                                        )}
-                                      </td>
-                                    );
-                                  })}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    ) : null}
-
-                    {probeResult.results.some((r) => r.ok) ? (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          disabled={probeStale}
-                          onClick={handleUseDetected}
-                        >
-                          {t("modelGateway:providerEditor.useDetected")}
-                        </Button>
-                        {probeStale ? (
-                          <span className="text-xs text-muted-foreground">
-                            {t("modelGateway:providerEditor.probeStaleNotice")}
-                          </span>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
-              <Label className="text-muted-foreground sm:pt-2">
-                {t("modelGateway:providerEditor.accountsTitle")}
-              </Label>
-              <div className="flex flex-col gap-1.5">
-                <div className="divide-y rounded-lg border bg-muted/15">
-                  {editing ? (
-                    <>
-                      {(accountsQuery.data ?? []).map((acc) => {
-                        const active = acc.status === "active";
-                        const hasLimits =
-                          acc.limits.max_concurrency != null || acc.limits.max_rpm != null;
-                        return (
-                          <div key={acc.id} className="flex flex-col gap-2 px-3 py-2.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex min-w-0 items-center gap-2">
-                                <button
-                                  type="button"
-                                  className="text-muted-foreground transition-colors hover:text-foreground"
-                                  title={
-                                    active
-                                      ? t("modelGateway:providerEditor.accountActive")
-                                      : t("modelGateway:providerEditor.accountDisabled")
-                                  }
-                                  onClick={() => toggleAccountStatus.mutate(acc)}
-                                >
-                                  {active ? (
-                                    <CheckCircle2Icon className="size-4 text-success" />
-                                  ) : (
-                                    <CircleIcon className="size-4" />
-                                  )}
-                                </button>
-                                <span className="font-mono text-xs font-medium">
-                                  ••••{acc.credential_last4}
-                                </span>
-                                <span className="truncate text-xs text-muted-foreground">
-                                  {acc.account_label}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                                  onClick={() => {
-                                    if (editingLimitsId === acc.id) {
-                                      setEditingLimitsId(null);
-                                    } else {
-                                      setEditingLimitsId(acc.id);
-                                      setEditLabelValue(acc.account_label);
-                                      setEditConcValue(
-                                        acc.limits.max_concurrency != null
-                                          ? String(acc.limits.max_concurrency)
-                                          : "",
-                                      );
-                                      setEditRpmValue(
-                                        acc.limits.max_rpm != null
-                                          ? String(acc.limits.max_rpm)
-                                          : "",
-                                      );
-                                    }
-                                  }}
-                                >
-                                  {hasLimits
-                                    ? t("modelGateway:accounts.limitsSummary", {
-                                        concurrency:
-                                          acc.limits.max_concurrency === 0
-                                            ? t("modelGateway:accounts.limitUnlimited")
-                                            : (acc.limits.max_concurrency ??
-                                              t("modelGateway:accounts.limitDefault")),
-                                        rpm:
-                                          acc.limits.max_rpm === 0
-                                            ? t("modelGateway:accounts.limitUnlimited")
-                                            : (acc.limits.max_rpm ??
-                                              t("modelGateway:accounts.limitDefault")),
-                                      })
-                                    : t("modelGateway:providerEditor.limitsUnlimited")}
-                                </button>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                <Badge
-                                  variant={active ? "secondary" : "outline"}
-                                  className="text-[11px]"
-                                >
-                                  {active
-                                    ? t("modelGateway:providerEditor.accountActive")
-                                    : t("modelGateway:providerEditor.accountDisabled")}
-                                </Badge>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label={t("modelGateway:accounts.rotate")}
-                                  onClick={() => {
-                                    setRotatingAccountId(
-                                      rotatingAccountId === acc.id ? null : acc.id,
-                                    );
-                                    setRotateKeyValue("");
-                                  }}
-                                >
-                                  <PencilIcon className="size-3.5" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label={t("common:actions.delete")}
-                                  onClick={() => {
-                                    setDeleteAccountError(null);
-                                    setDeletingAccount(acc);
-                                  }}
-                                >
-                                  <Trash2Icon className="size-3.5 text-muted-foreground hover:text-destructive" />
-                                </Button>
-                              </div>
-                            </div>
-
-                            {rotatingAccountId === acc.id ? (
-                              <div className="flex items-center gap-2 pl-6">
-                                <Input
-                                  type="password"
-                                  autoComplete="off"
-                                  className="h-8 flex-1 font-mono text-xs"
-                                  placeholder={t("modelGateway:currentKey", {
-                                    last4: acc.credential_last4,
-                                  })}
-                                  value={rotateKeyValue}
-                                  onChange={(e) => setRotateKeyValue(e.target.value)}
-                                />
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  disabled={!rotateKeyValue.trim() || rotateAccountKey.isPending}
-                                  onClick={() =>
-                                    rotateAccountKey.mutate({
-                                      accountId: acc.id,
-                                      apiKey: rotateKeyValue.trim(),
-                                    })
-                                  }
-                                >
-                                  {t("common:actions.save")}
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => setRotatingAccountId(null)}
-                                >
-                                  <XIcon className="size-3.5" />
-                                </Button>
-                              </div>
-                            ) : null}
-
-                            {editingLimitsId === acc.id ? (
-                              <div className="flex flex-wrap items-center gap-2 pl-6">
-                                <Input
-                                  className="h-8 w-36 text-xs"
-                                  aria-label={t("modelGateway:accounts.fields.label")}
-                                  placeholder={t("modelGateway:accounts.fields.label")}
-                                  value={editLabelValue}
-                                  onChange={(e) => setEditLabelValue(e.target.value)}
-                                />
-                                <Input
-                                  type="number"
-                                  min={0}
-                                  max={MAX_ACCOUNT_CONCURRENCY}
-                                  className="h-8 w-32 text-xs"
-                                  placeholder={t("modelGateway:accounts.fields.maxConcurrency")}
-                                  value={editConcValue}
-                                  onChange={(e) => setEditConcValue(e.target.value)}
-                                />
-                                <Input
-                                  type="number"
-                                  min={0}
-                                  max={MAX_ACCOUNT_RPM}
-                                  className="h-8 w-32 text-xs"
-                                  placeholder={t("modelGateway:accounts.fields.maxRpm")}
-                                  value={editRpmValue}
-                                  onChange={(e) => setEditRpmValue(e.target.value)}
-                                />
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  disabled={saveAccountLimits.isPending}
-                                  onClick={() =>
-                                    saveAccountLimits.mutate({
-                                      accountId: acc.id,
-                                      label: editLabelValue,
-                                      conc: editConcValue,
-                                      rpm: editRpmValue,
-                                    })
-                                  }
-                                >
-                                  {t("common:actions.save")}
-                                </Button>
-                              </div>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-
-                      {addingAccount ? (
-                        <div className="flex flex-col gap-2 px-3 py-2.5">
-                          <div className="flex flex-wrap gap-2">
-                            <Input
-                              className="h-8 w-36 text-xs"
-                              placeholder={t("modelGateway:providerEditor.keyLabelPlaceholder")}
-                              value={newAccLabel}
-                              onChange={(e) => setNewAccLabel(e.target.value)}
-                            />
-                            <Input
-                              type="password"
-                              autoComplete="off"
-                              className="h-8 min-w-48 flex-1 font-mono text-xs"
-                              placeholder={t("modelGateway:providerEditor.keyInputPlaceholder")}
-                              value={newAccKey}
-                              onChange={(e) => setNewAccKey(e.target.value)}
-                              onPaste={(e) => {
-                                const pasted = e.clipboardData.getData("text");
-                                if (!/[\r\n]/.test(pasted)) return;
-                                e.preventDefault();
-                                const start = e.currentTarget.selectionStart ?? newAccKey.length;
-                                const end = e.currentTarget.selectionEnd ?? newAccKey.length;
-                                const combined =
-                                  newAccKey.slice(0, start) + pasted + newAccKey.slice(end);
-                                setNewAccKey(parseBulkApiKeys(combined).join(","));
-                              }}
-                            />
-                          </div>
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <Input
-                                type="number"
-                                min={0}
-                                max={1000}
-                                className="h-7 w-28 text-xs"
-                                placeholder={t("modelGateway:accounts.fields.maxConcurrency")}
-                                value={newAccConc}
-                                onChange={(e) => setNewAccConc(e.target.value)}
-                              />
-                              <Input
-                                type="number"
-                                min={0}
-                                max={10000}
-                                className="h-7 w-28 text-xs"
-                                placeholder={t("modelGateway:accounts.fields.maxRpm")}
-                                value={newAccRpm}
-                                onChange={(e) => setNewAccRpm(e.target.value)}
-                              />
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                disabled={addExistingAccount.isPending || saveMutation.isPending}
-                                onClick={() => {
-                                  pendingKeyAttemptsRef.current.clear();
-                                  batchPrefixedKeysRef.current.clear();
-                                  knownOccupiedLabelsRef.current.clear();
-                                  setNewAccLabel("");
-                                  setNewAccKey("");
-                                  setNewAccConc("");
-                                  setNewAccRpm("");
-                                  setAddingAccount(false);
-                                }}
-                              >
-                                {t("common:actions.cancel")}
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                disabled={
-                                  !newAccKey.trim() ||
-                                  addExistingAccount.isPending ||
-                                  saveMutation.isPending
-                                }
-                                onClick={() => {
-                                  if (saveMutation.isPending || addExistingAccount.isPending) {
-                                    return;
-                                  }
-                                  addExistingAccount.mutate();
-                                }}
-                              >
-                                {addExistingAccount.isPending ? (
-                                  <Spinner data-icon="inline-start" />
-                                ) : null}
-                                {t("modelGateway:providerEditor.add")}
-                              </Button>
-                            </div>
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={saveMutation.isPending}
-                          className="flex w-full items-center gap-2 px-3 py-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-                          onClick={() => setAddingAccount(true)}
-                        >
-                          <PlusIcon className="size-3.5" />
-                          <span>{t("modelGateway:providerEditor.addAnotherKey")}</span>
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      {draftAccounts.map((acc, idx) => (
-                        <div key={acc.tempId} className="flex flex-col gap-1.5 px-3 py-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <KeyRoundIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                            <Input
-                              className="h-8 w-28 text-xs"
-                              aria-label={`${t("modelGateway:accounts.fields.label")} ${idx + 1}`}
-                              placeholder={`Key ${idx + 1}`}
-                              value={acc.label}
-                              onChange={(e) =>
-                                setDraftAccounts((prev) =>
-                                  prev.map((a) =>
-                                    a.tempId === acc.tempId ? { ...a, label: e.target.value } : a,
-                                  ),
-                                )
-                              }
-                            />
-                            <Input
-                              type="password"
-                              autoComplete="off"
-                              className="h-8 min-w-44 flex-1 font-mono text-xs"
-                              aria-label={`${t("modelGateway:accounts.fields.apiKey")} ${idx + 1}`}
-                              placeholder={t("modelGateway:providerEditor.keyInputPlaceholder")}
-                              value={acc.apiKey}
-                              onChange={(e) => handleDraftKeyChange(acc.tempId, e.target.value)}
-                              onPaste={(e) => {
-                                const pasted = e.clipboardData.getData("text");
-                                if (!/[\r\n]/.test(pasted)) return;
-                                e.preventDefault();
-                                const start = e.currentTarget.selectionStart ?? acc.apiKey.length;
-                                const end = e.currentTarget.selectionEnd ?? acc.apiKey.length;
-                                const combined =
-                                  acc.apiKey.slice(0, start) + pasted + acc.apiKey.slice(end);
-                                const parsed = parseBulkApiKeys(combined);
-                                handleDraftKeyChange(
-                                  acc.tempId,
-                                  parsed.length > 1 ? combined : (parsed[0] ?? ""),
-                                );
-                              }}
-                            />
-                            {draftAccounts.length > 1 ? (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={t("common:actions.delete")}
-                                onClick={() =>
-                                  setDraftAccounts((prev) =>
-                                    prev.filter((a) => a.tempId !== acc.tempId),
-                                  )
-                                }
-                              >
-                                <XIcon className="size-3.5" />
-                              </Button>
-                            ) : null}
-                          </div>
-                          {showCreateLimits ? (
-                            <div className="flex flex-wrap items-center gap-2 pl-5">
-                              <Input
-                                type="number"
-                                min={0}
-                                max={MAX_ACCOUNT_CONCURRENCY}
-                                className="h-7 w-32 text-xs"
-                                aria-label={`${t("modelGateway:accounts.fields.maxConcurrency")} ${idx + 1}`}
-                                placeholder={t("modelGateway:accounts.fields.maxConcurrency")}
-                                value={acc.maxConcurrency}
-                                onChange={(e) =>
-                                  setDraftAccounts((prev) =>
-                                    prev.map((a) =>
-                                      a.tempId === acc.tempId
-                                        ? { ...a, maxConcurrency: e.target.value }
-                                        : a,
-                                    ),
-                                  )
-                                }
-                              />
-                              <Input
-                                type="number"
-                                min={0}
-                                max={MAX_ACCOUNT_RPM}
-                                className="h-7 w-32 text-xs"
-                                aria-label={`${t("modelGateway:accounts.fields.maxRpm")} ${idx + 1}`}
-                                placeholder={t("modelGateway:accounts.fields.maxRpm")}
-                                value={acc.maxRpm}
-                                onChange={(e) =>
-                                  setDraftAccounts((prev) =>
-                                    prev.map((a) =>
-                                      a.tempId === acc.tempId
-                                        ? { ...a, maxRpm: e.target.value }
-                                        : a,
-                                    ),
-                                  )
-                                }
-                              />
-                            </div>
-                          ) : null}
-                        </div>
-                      ))}
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                          onClick={() =>
-                            setDraftAccounts((prev) => {
-                              const used = new Set(
-                                prev.map((a) => a.label.trim().toLowerCase()).filter(Boolean),
-                              );
-                              let seq = prev.length + 1;
-                              let label = `Key ${seq}`;
-                              while (used.has(label.toLowerCase())) {
-                                seq += 1;
-                                label = `Key ${seq}`;
-                              }
-                              return [
-                                ...prev,
-                                {
-                                  tempId: `k_${Date.now()}`,
-                                  label,
-                                  apiKey: "",
-                                  maxConcurrency: "",
-                                  maxRpm: "",
-                                },
-                              ];
-                            })
-                          }
-                        >
-                          <PlusIcon className="size-3.5" />
-                          <span>{t("modelGateway:providerEditor.addAnotherKey")}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="text-xs text-muted-foreground transition-colors hover:text-foreground"
-                          onClick={() => setShowCreateLimits((v) => !v)}
-                        >
-                          {showCreateLimits
-                            ? t("modelGateway:providerEditor.hideDraftLimits")
-                            : t("modelGateway:providerEditor.showDraftLimits")}
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {t("modelGateway:providerEditor.keyWriteOnlyNote")}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
-              <Label className="text-muted-foreground sm:pt-2">
-                {t("modelGateway:providerEditor.modelsTitle")}
-              </Label>
-              <div className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <ToggleGroup
-                    value={[modelTab]}
-                    onValueChange={(vals) => {
-                      const next = vals[0] as "all" | "selected" | "latest" | undefined;
-                      if (next) setModelTab(next);
-                    }}
-                    variant="outline"
-                    size="sm"
-                    spacing={1}
-                  >
-                    <ToggleGroupItem value="all">
-                      {t("modelGateway:providerEditor.modelTabs.all")}
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="selected">
-                      {t("modelGateway:providerEditor.modelTabs.selected")}
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="latest">
-                      {t("modelGateway:providerEditor.modelTabs.latest")}
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                  {selectedModels.length > 0 ? (
-                    <Badge variant="secondary" className="tabular-nums">
-                      {t("modelGateway:providerEditor.modelSelectedCount", {
-                        count: selectedModels.length,
-                      })}
-                    </Badge>
-                  ) : null}
-                </div>
-
-                {mergedModels.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative min-w-44 flex-1">
-                      <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                      <Input
-                        className="h-8 pl-8 text-xs"
-                        value={modelFilter}
-                        onChange={(e) => setModelFilter(e.target.value)}
-                        placeholder={t("modelGateway:providerEditor.filterModelsPlaceholder", {
-                          count: mergedModels.length,
-                        })}
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setSelectedOverrides((prev) => {
-                          const next = { ...prev };
-                          for (const m of filteredModels) next[m.id] = true;
-                          return next;
-                        });
-                      }}
-                    >
-                      {t("modelGateway:providerEditor.selectAll")}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setSelectedOverrides((prev) => {
-                          const next = { ...prev };
-                          for (const m of filteredModels) next[m.id] = false;
-                          return next;
-                        });
-                      }}
-                    >
-                      {t("modelGateway:providerEditor.selectNone")}
-                    </Button>
-                  </div>
-                ) : null}
-
-                {editing && catalogQuery.isError ? (
-                  <div className="flex flex-col gap-2">
-                    <ErrorAlert error={catalogQuery.error} />
-                    <div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={catalogQuery.isFetching}
-                        onClick={() => void catalogQuery.refetch()}
-                      >
-                        {catalogQuery.isFetching ? (
-                          <Spinner data-icon="inline-start" />
-                        ) : (
-                          <RefreshCwIcon data-icon="inline-start" />
-                        )}
-                        {t("common:actions.retry")}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-
-                {fetchError ? (
-                  <ErrorAlert
-                    error={fetchError}
-                    message={gatewayErrorMessage(fetchError, "upstreamModels")}
+                  <ProviderProbeResultsPanel
+                    probeResult={probeResult}
+                    probeStale={probeStale}
+                    onUseDetected={handleUseDetected}
                   />
                 ) : null}
-
-                {familyGroups.length > 0 ? (
-                  <div className="flex flex-col gap-3 rounded-lg border bg-muted/15 p-3">
-                    {familyGroups.map((group) => {
-                      const expanded = expandedFamilies[group.family] ?? false;
-                      const visibleItems = expanded
-                        ? group.items
-                        : group.items.slice(0, FAMILY_PREVIEW_LIMIT);
-                      const hiddenCount = group.items.length - visibleItems.length;
-                      return (
-                        <div key={group.family} className="flex flex-col gap-1.5">
-                          <span className="text-xs font-medium text-muted-foreground">
-                            {group.family === "other"
-                              ? t("modelGateway:providerEditor.otherFamily")
-                              : group.family}
-                          </span>
-                          <div className="flex flex-wrap gap-1.5">
-                            {visibleItems.map((m) => {
-                              const ctx = formatContextTokens(m.contextTokens);
-                              const price = m.existingEntry?.price;
-                              return (
-                                <div
-                                  key={m.id}
-                                  className={cn(
-                                    "inline-flex items-center rounded-full border text-xs transition-colors",
-                                    m.selected
-                                      ? "border-primary/60 bg-primary/10 font-medium text-foreground"
-                                      : "border-border bg-background/70 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
-                                  )}
-                                >
-                                  <button
-                                    type="button"
-                                    aria-pressed={m.selected}
-                                    onClick={() =>
-                                      setSelectedOverrides((prev) => ({
-                                        ...prev,
-                                        [m.id]: !m.selected,
-                                      }))
-                                    }
-                                    className="inline-flex items-center gap-1.5 px-2.5 py-1"
-                                  >
-                                    {m.selected ? (
-                                      <CheckIcon className="size-3 text-primary" />
-                                    ) : null}
-                                    <span className="font-mono">{m.id}</span>
-                                    {ctx ? (
-                                      <span className="rounded bg-muted px-1 text-[10px] font-normal text-muted-foreground tabular-nums">
-                                        {ctx}
-                                      </span>
-                                    ) : null}
-                                    {price ? (
-                                      <span className="rounded bg-muted px-1 text-[10px] font-normal text-muted-foreground tabular-nums">
-                                        ${price.input_per_mtok}/${price.output_per_mtok}
-                                      </span>
-                                    ) : null}
-                                    {m.protocols.length > 1 ||
-                                    protocolOverrides[m.id] ||
-                                    m.protocols[0] !== baseApi ? (
-                                      <span className="text-[10px] text-muted-foreground">
-                                        {m.protocols.map(protoShortTag).join("/")}
-                                      </span>
-                                    ) : null}
-                                  </button>
-                                  {editing && m.existingEntry ? (
-                                    <button
-                                      type="button"
-                                      aria-label={t("modelGateway:providerEditor.editModelMeta")}
-                                      title={t("modelGateway:providerEditor.editModelDetails", {
-                                        model: m.id,
-                                      })}
-                                      onClick={() => setEditingCatalogEntry(m.existingEntry!)}
-                                      className="mr-1 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                                    >
-                                      <PencilIcon className="size-3" />
-                                    </button>
-                                  ) : null}
-                                </div>
-                              );
-                            })}
-                            {hiddenCount > 0 ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedFamilies((prev) => ({
-                                    ...prev,
-                                    [group.family]: true,
-                                  }))
-                                }
-                                className="inline-flex items-center rounded-full border border-dashed px-2.5 py-1 text-xs text-muted-foreground hover:border-foreground/40 hover:text-foreground"
-                              >
-                                {t("modelGateway:providerEditor.showMore", { count: hiddenCount })}
-                              </button>
-                            ) : expanded && group.items.length > FAMILY_PREVIEW_LIMIT ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedFamilies((prev) => ({
-                                    ...prev,
-                                    [group.family]: false,
-                                  }))
-                                }
-                                className="inline-flex items-center rounded-full border border-dashed px-2.5 py-1 text-xs text-muted-foreground hover:border-foreground/40 hover:text-foreground"
-                              >
-                                {t("modelGateway:providerEditor.showLess")}
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
-                    {t("modelGateway:providerEditor.noModelsHint")}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    className="h-8 min-w-44 flex-1 font-mono text-xs"
-                    value={manualModelInput}
-                    aria-invalid={Boolean(manualModelError)}
-                    onChange={(e) => {
-                      setManualModelInput(e.target.value);
-                      if (manualModelError) setManualModelError(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleAddManualModel();
-                      }
-                    }}
-                    placeholder={t("modelGateway:providerEditor.addModelPlaceholder")}
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!manualModelInput.trim()}
-                    onClick={handleAddManualModel}
-                  >
-                    {t("modelGateway:providerEditor.addModelButton")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={fetchModelsMutation.isPending || !fetchModels}
-                    onClick={(e) => {
-                      if (consumeKeyClearGuard(e.currentTarget)) return;
-                      setFetchError(null);
-                      const target = resolveProbeTarget(
-                        baseApi,
-                        currentDraftUrls(),
-                        officialUpstreamForDefaults,
-                      );
-                      fetchModelsMutation.mutate({
-                        epoch: contextEpochRef.current,
-                        protocol: target.protocol,
-                        baseUrl: target.usedOfficialFallback && editing ? "" : target.baseUrl,
-                        effectiveBaseUrl: target.baseUrl,
-                        modelsUrl: modelsUrl.trim(),
-                      });
-                    }}
-                  >
-                    {fetchModelsMutation.isPending ? (
-                      <Spinner data-icon="inline-start" />
-                    ) : (
-                      <RefreshCwIcon data-icon="inline-start" />
-                    )}
-                    {fetchModelsMutation.isPending
-                      ? t("modelGateway:providerEditor.fetchingModels")
-                      : discoveredModels.length > 0
-                        ? t("modelGateway:providerEditor.refetchModels")
-                        : t("modelGateway:providerEditor.fetchModels")}
-                  </Button>
-                  {discoveredModels.length > 0 ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setDiscoveredModels([])}
-                    >
-                      {t("modelGateway:providerEditor.clearModels")}
-                    </Button>
-                  ) : null}
-                </div>
-
-                <div className="flex flex-col gap-1.5 pt-1">
-                  <label className="inline-flex w-fit cursor-pointer items-center gap-2 text-xs">
-                    <Checkbox
-                      checked={fetchModels}
-                      onCheckedChange={(v) => {
-                        invalidateAsyncProbes();
-                        setFetchModels(Boolean(v));
-                      }}
-                    />
-                    <span>{t("modelGateway:providerEditor.fetchModelsToggle")}</span>
-                  </label>
-                  {!fetchModels ? (
-                    <p className="text-xs text-muted-foreground">
-                      {t("modelGateway:providerEditor.fetchModelsDisabledHint")}
-                    </p>
-                  ) : null}
-                  <p className="text-xs text-muted-foreground">
-                    {t("modelGateway:providerEditor.routeGroupOnlyHint")}
-                  </p>
-                  {manualModelError ? (
-                    <p role="alert" className="text-xs text-destructive">
-                      {manualModelError}
-                    </p>
-                  ) : null}
-                  {!editing ? (
-                    autoGroupsEnabled ? (
-                      <p className="mt-1 rounded-md border bg-muted/20 px-2.5 py-1.5 text-xs text-muted-foreground">
-                        {t("modelGateway:providerEditor.autoGroupsManagedHint")}
-                      </p>
-                    ) : (
-                      <label className="mt-1 inline-flex w-fit cursor-pointer items-center gap-2 rounded-md border bg-muted/20 px-2.5 py-1.5 text-xs">
-                        <Checkbox
-                          checked={autoPublishRoutes}
-                          onCheckedChange={(v) => setAutoPublishRoutes(Boolean(v))}
-                        />
-                        <span>{t("modelGateway:providerEditor.autoPublishRoutesLabel")}</span>
-                      </label>
-                    )
-                  ) : null}
-                </div>
-
-                <div className="border-t pt-2">
-                  <button
-                    type="button"
-                    className="flex items-center gap-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                    onClick={() => setShowAdvanced((v) => !v)}
-                  >
-                    <span>{t("modelGateway:providerEditor.advanced")}</span>
-                    {showAdvanced ? (
-                      <ChevronDownIcon className="size-3.5" />
-                    ) : (
-                      <ChevronRightIcon className="size-3.5" />
-                    )}
-                  </button>
-                  {showAdvanced ? (
-                    <div className="mt-3 flex flex-col gap-4 rounded-lg border bg-muted/15 p-3.5">
-                      <div className="flex flex-col gap-1.5">
-                        <Label className="text-xs">{t("modelGateway:authHeader.label")}</Label>
-                        <ToggleGroup
-                          value={[authHeader]}
-                          onValueChange={(vals) => {
-                            if (vals[0] !== undefined && vals[0] !== authHeader) {
-                              invalidateAsyncProbes();
-                              setAuthHeader(vals[0] as ProviderAuthHeader);
-                            }
-                          }}
-                          variant="outline"
-                          size="sm"
-                          spacing={1}
-                          className="flex-wrap"
-                        >
-                          {AUTH_HEADERS.map((ah) => (
-                            <ToggleGroupItem key={ah || "default"} value={ah}>
-                              {t(`modelGateway:authHeader.${ah || "default"}` as never)}
-                            </ToggleGroupItem>
-                          ))}
-                        </ToggleGroup>
-                        <p className="text-xs text-muted-foreground">
-                          {t("modelGateway:authHeader.hint")}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-col gap-1.5">
-                        <Label className="text-xs">
-                          {t("modelGateway:providers.fields.projects")}
-                        </Label>
-                        <ProjectScopePicker
-                          tenant={tenant}
-                          idPrefix="mgw-editor-project"
-                          label={t("modelGateway:providers.fields.projects")}
-                          value={allowedProjectIds}
-                          onChange={setAllowedProjectIds}
-                          onValidChange={setScopeValid}
-                        />
-                      </div>
-
-                      <EffortRoundingField value={effortRounding} onChange={setEffortRounding} />
-
-                      <div className="flex flex-col gap-3 border-t pt-3">
-                        <div className="flex flex-col gap-1.5">
-                          <Label htmlFor="mgw-ed-price-rate" className="text-xs">
-                            {t("modelGateway:providerEditor.priceRateLabel")}
-                          </Label>
-                          <Input
-                            id="mgw-ed-price-rate"
-                            type="number"
-                            step="0.05"
-                            min={0}
-                            max={100}
-                            className="h-8 w-36 tabular-nums"
-                            value={priceRateInput}
-                            disabled={countFree}
-                            onChange={(e) => setPriceRateInput(e.target.value)}
-                          />
-                          <p className="text-xs text-muted-foreground">
-                            {t("modelGateway:providerEditor.priceRateHint")}
-                          </p>
-                        </div>
-                        <div className="flex flex-col gap-1">
-                          <div className="flex items-center gap-2">
-                            <Switch
-                              id="mgw-ed-count-free"
-                              checked={countFree}
-                              onCheckedChange={setCountFree}
-                            />
-                            <Label htmlFor="mgw-ed-count-free" className="text-xs font-normal">
-                              {t("modelGateway:providerEditor.countFreeLabel")}
-                            </Label>
-                          </div>
-                          <p className="pl-10 text-xs text-muted-foreground">
-                            {t("modelGateway:providerEditor.countFreeHint")}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-col gap-2.5 border-t pt-3">
-                        <div className="flex items-center gap-2">
-                          <Switch
-                            id="mgw-ed-sync"
-                            checked={modelSync}
-                            onCheckedChange={setModelSync}
-                          />
-                          <Label htmlFor="mgw-ed-sync" className="text-xs font-normal">
-                            {t("modelGateway:modelSync.periodic")}
-                          </Label>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Switch
-                            id="mgw-ed-autodisable"
-                            checked={autoDisableMissing}
-                            onCheckedChange={setAutoDisableMissing}
-                          />
-                          <Label htmlFor="mgw-ed-autodisable" className="text-xs font-normal">
-                            {t("modelGateway:modelSync.autoDisable")}
-                          </Label>
-                        </div>
-                        {autoDisableMissing ? (
-                          <div className="flex flex-col gap-2 pl-6">
-                            <div className="flex items-center gap-2">
-                              <Switch
-                                id="mgw-ed-empty"
-                                checked={disableOnEmptyList}
-                                onCheckedChange={setDisableOnEmptyList}
-                              />
-                              <Label htmlFor="mgw-ed-empty" className="text-xs font-normal">
-                                {t("modelGateway:modelSync.disableOnEmpty")}
-                              </Label>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <Switch
-                                id="mgw-ed-mail"
-                                checked={notifyEmail}
-                                onCheckedChange={setNotifyEmail}
-                              />
-                              <Label htmlFor="mgw-ed-mail" className="text-xs font-normal">
-                                {t("modelGateway:modelSync.notifyEmail")}
-                              </Label>
-                            </div>
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-
-                <div className="border-t pt-2">
-                  <button
-                    type="button"
-                    className="flex items-center gap-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                    onClick={() => setShowMoreEndpoints((v) => !v)}
-                  >
-                    <span>{t("modelGateway:providerEditor.moreEndpoints")}</span>
-                    {showMoreEndpoints ? (
-                      <ChevronDownIcon className="size-3.5" />
-                    ) : (
-                      <ChevronRightIcon className="size-3.5" />
-                    )}
-                  </button>
-                  {showMoreEndpoints ? (
-                    <div className="mt-2.5 flex flex-col gap-2.5">
-                      {otherProtocols.map((proto) => {
-                        const labelKey =
-                          proto === "chat"
-                            ? "chatUrlLabel"
-                            : proto === "responses"
-                              ? "responsesUrlLabel"
-                              : "anthropicUrlLabel";
-                        const val =
-                          proto === "chat"
-                            ? chatBaseUrl
-                            : proto === "responses"
-                              ? responsesBaseUrl
-                              : anthropicBaseUrl;
-                        const inputId = `mgw-ed-url-${proto}`;
-                        return (
-                          <div
-                            key={proto}
-                            className="grid grid-cols-1 gap-1.5 sm:grid-cols-[120px_1fr] sm:items-center sm:gap-3"
-                          >
-                            <Label htmlFor={inputId} className="text-xs text-muted-foreground">
-                              {t(`modelGateway:providerEditor.${labelKey}`)}
-                            </Label>
-                            <Input
-                              id={inputId}
-                              className="h-8 font-mono text-xs"
-                              placeholder={defaultPlaceholderForProtocol(proto)}
-                              value={val}
-                              onChange={(e) => setProtocolUrl(proto, e.target.value)}
-                              onBlur={handleUrlInputBlur}
-                            />
-                          </div>
-                        );
-                      })}
-                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[120px_1fr] sm:items-center sm:gap-3">
-                        <Label
-                          htmlFor="mgw-ed-url-models"
-                          className="text-xs text-muted-foreground"
-                        >
-                          {t("modelGateway:providerEditor.modelsUrlLabel")}
-                        </Label>
-                        <Input
-                          id="mgw-ed-url-models"
-                          className="h-8 font-mono text-xs"
-                          placeholder="https://.../v1/models"
-                          value={modelsUrl}
-                          onChange={(e) => {
-                            const nextVal = e.target.value;
-                            resetBlurKeyGuard();
-                            const res = transitionModelsUrl(currentDraftState(), nextVal);
-                            invalidateAsyncProbes(res.state.contextEpoch);
-                            keyBindingRef.current = res.state.keyBinding;
-                            if (res.clearedKeys) clearDraftKeysUi();
-                            if (selectedPresetId) {
-                              setSelectedPresetId(null);
-                              setSelectedRegionId(null);
-                            }
-                            if (res.state.upstreamProvider !== presetUpstreamProvider) {
-                              setPresetUpstreamProvider(res.state.upstreamProvider);
-                            }
-                            reconcileModelsForUrls(res.state.urls, { clearPresets: res.wasPreset });
-                            setModelsUrl(nextVal);
-                          }}
-                          onBlur={handleUrlInputBlur}
-                        />
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
               </div>
             </div>
+
+            <ProviderAccountsSection
+              editing={editing}
+              savePending={saveMutation.isPending}
+              existingAccounts={accountsQuery.data ?? []}
+              rotatingAccountId={rotatingAccountId}
+              rotateKeyValue={rotateKeyValue}
+              rotatePending={rotateAccountKey.isPending}
+              onToggleAccountStatus={(acc) => toggleAccountStatus.mutate(acc)}
+              onToggleRotate={(acc) => {
+                setRotatingAccountId(rotatingAccountId === acc.id ? null : acc.id);
+                setRotateKeyValue("");
+              }}
+              onRotateKeyValueChange={setRotateKeyValue}
+              onSaveRotateKey={(accountId, apiKey) =>
+                rotateAccountKey.mutate({ accountId, apiKey })
+              }
+              onCancelRotate={() => setRotatingAccountId(null)}
+              editingLimitsId={editingLimitsId}
+              editLabelValue={editLabelValue}
+              editConcValue={editConcValue}
+              editRpmValue={editRpmValue}
+              saveLimitsPending={saveAccountLimits.isPending}
+              onToggleEditLimits={(acc) => {
+                if (editingLimitsId === acc.id) {
+                  setEditingLimitsId(null);
+                } else {
+                  setEditingLimitsId(acc.id);
+                  setEditLabelValue(acc.account_label);
+                  setEditConcValue(
+                    acc.limits.max_concurrency != null ? String(acc.limits.max_concurrency) : "",
+                  );
+                  setEditRpmValue(acc.limits.max_rpm != null ? String(acc.limits.max_rpm) : "");
+                }
+              }}
+              onEditLabelValueChange={setEditLabelValue}
+              onEditConcValueChange={setEditConcValue}
+              onEditRpmValueChange={setEditRpmValue}
+              onSaveLimits={(v) => saveAccountLimits.mutate(v)}
+              onRequestDeleteAccount={(acc) => {
+                setDeleteAccountError(null);
+                setDeletingAccount(acc);
+              }}
+              addingAccount={addingAccount}
+              onStartAddAccount={() => setAddingAccount(true)}
+              newAccLabel={newAccLabel}
+              newAccKey={newAccKey}
+              newAccConc={newAccConc}
+              newAccRpm={newAccRpm}
+              addAccountPending={addExistingAccount.isPending}
+              onNewAccLabelChange={setNewAccLabel}
+              onNewAccKeyChange={setNewAccKey}
+              onNewAccConcChange={setNewAccConc}
+              onNewAccRpmChange={setNewAccRpm}
+              onCancelAddAccount={() => {
+                pendingKeyAttemptsRef.current.clear();
+                batchPrefixedKeysRef.current.clear();
+                knownOccupiedLabelsRef.current.clear();
+                setNewAccLabel("");
+                setNewAccKey("");
+                setNewAccConc("");
+                setNewAccRpm("");
+                setAddingAccount(false);
+              }}
+              onSubmitAddAccount={() => {
+                if (saveMutation.isPending || addExistingAccount.isPending) {
+                  return;
+                }
+                addExistingAccount.mutate();
+              }}
+              draftAccounts={draftAccounts}
+              showCreateLimits={showCreateLimits}
+              onToggleCreateLimits={() => setShowCreateLimits((v) => !v)}
+              onDraftLabelChange={(tempId, val) =>
+                setDraftAccounts((prev) =>
+                  prev.map((a) => (a.tempId === tempId ? { ...a, label: val } : a)),
+                )
+              }
+              onDraftKeyChange={handleDraftKeyChange}
+              onDraftConcChange={(tempId, val) =>
+                setDraftAccounts((prev) =>
+                  prev.map((a) => (a.tempId === tempId ? { ...a, maxConcurrency: val } : a)),
+                )
+              }
+              onDraftRpmChange={(tempId, val) =>
+                setDraftAccounts((prev) =>
+                  prev.map((a) => (a.tempId === tempId ? { ...a, maxRpm: val } : a)),
+                )
+              }
+              onRemoveDraftAccount={(tempId) =>
+                setDraftAccounts((prev) => prev.filter((a) => a.tempId !== tempId))
+              }
+              onAddDraftAccount={() =>
+                setDraftAccounts((prev) => {
+                  const used = new Set(
+                    prev.map((a) => a.label.trim().toLowerCase()).filter(Boolean),
+                  );
+                  let seq = prev.length + 1;
+                  let label = `Key ${seq}`;
+                  while (used.has(label.toLowerCase())) {
+                    seq += 1;
+                    label = `Key ${seq}`;
+                  }
+                  return [
+                    ...prev,
+                    {
+                      tempId: `k_${Date.now()}`,
+                      label,
+                      apiKey: "",
+                      maxConcurrency: "",
+                      maxRpm: "",
+                    },
+                  ];
+                })
+              }
+            />
+
+            <ProviderModelsSection
+              editing={editing}
+              baseApi={baseApi}
+              modelTab={modelTab}
+              onModelTabChange={setModelTab}
+              modelFilter={modelFilter}
+              onModelFilterChange={setModelFilter}
+              mergedModels={mergedModels}
+              selectedCount={selectedModels.length}
+              familyGroups={familyGroups}
+              expandedFamilies={expandedFamilies}
+              onToggleFamilyExpanded={(family, expanded) =>
+                setExpandedFamilies((prev) => ({
+                  ...prev,
+                  [family]: expanded,
+                }))
+              }
+              protocolOverrides={protocolOverrides}
+              onToggleModelSelected={(id, nextSelected) =>
+                setSelectedOverrides((prev) => ({
+                  ...prev,
+                  [id]: nextSelected,
+                }))
+              }
+              onSelectAllFiltered={() => {
+                setSelectedOverrides((prev) => {
+                  const next = { ...prev };
+                  for (const m of filteredModels) next[m.id] = true;
+                  return next;
+                });
+              }}
+              onSelectNoneFiltered={() => {
+                setSelectedOverrides((prev) => {
+                  const next = { ...prev };
+                  for (const m of filteredModels) next[m.id] = false;
+                  return next;
+                });
+              }}
+              onEditCatalogEntry={setEditingCatalogEntry}
+              catalogError={catalogQuery.isError ? catalogQuery.error : null}
+              catalogFetching={catalogQuery.isFetching}
+              onRetryCatalog={() => void catalogQuery.refetch()}
+              fetchError={fetchError}
+              manualModelInput={manualModelInput}
+              manualModelError={manualModelError}
+              onManualModelInputChange={(val) => {
+                setManualModelInput(val);
+                if (manualModelError) setManualModelError(null);
+              }}
+              onAddManualModel={handleAddManualModel}
+              fetchModels={fetchModels}
+              onFetchModelsToggle={(next) => {
+                invalidateAsyncProbes();
+                setFetchModels(next);
+              }}
+              fetchModelsPending={fetchModelsMutation.isPending}
+              discoveredCount={discoveredModels.length}
+              onFetchModelsClick={(e) => {
+                if (consumeKeyClearGuard(e.currentTarget)) return;
+                setFetchError(null);
+                const target = resolveProbeTarget(
+                  baseApi,
+                  currentDraftUrls(),
+                  officialUpstreamForDefaults,
+                );
+                fetchModelsMutation.mutate({
+                  epoch: contextEpochRef.current,
+                  protocol: target.protocol,
+                  baseUrl: target.usedOfficialFallback && editing ? "" : target.baseUrl,
+                  effectiveBaseUrl: target.baseUrl,
+                  modelsUrl: modelsUrl.trim(),
+                });
+              }}
+              onClearDiscovered={() => setDiscoveredModels([])}
+              autoGroupsEnabled={autoGroupsEnabled}
+              autoPublishRoutes={autoPublishRoutes}
+              onAutoPublishRoutesChange={setAutoPublishRoutes}
+            >
+              <ProviderAdvancedSection
+                tenant={tenant}
+                showAdvanced={showAdvanced}
+                onToggleAdvanced={() => setShowAdvanced((v) => !v)}
+                authHeader={authHeader}
+                onAuthHeaderChange={(next) => {
+                  invalidateAsyncProbes();
+                  setAuthHeader(next);
+                }}
+                allowedProjectIds={allowedProjectIds}
+                onAllowedProjectIdsChange={setAllowedProjectIds}
+                onScopeValidChange={setScopeValid}
+                effortRounding={effortRounding}
+                onEffortRoundingChange={setEffortRounding}
+                priceRateInput={priceRateInput}
+                onPriceRateInputChange={setPriceRateInput}
+                countFree={countFree}
+                onCountFreeChange={setCountFree}
+                modelSync={modelSync}
+                onModelSyncChange={setModelSync}
+                autoDisableMissing={autoDisableMissing}
+                onAutoDisableMissingChange={setAutoDisableMissing}
+                disableOnEmptyList={disableOnEmptyList}
+                onDisableOnEmptyListChange={setDisableOnEmptyList}
+                notifyEmail={notifyEmail}
+                onNotifyEmailChange={setNotifyEmail}
+                showMoreEndpoints={showMoreEndpoints}
+                onToggleMoreEndpoints={() => setShowMoreEndpoints((v) => !v)}
+                otherProtocols={otherProtocols}
+                chatBaseUrl={chatBaseUrl}
+                responsesBaseUrl={responsesBaseUrl}
+                anthropicBaseUrl={anthropicBaseUrl}
+                onProtocolUrlChange={setProtocolUrl}
+                modelsUrl={modelsUrl}
+                onModelsUrlChange={(nextVal) => {
+                  resetBlurKeyGuard();
+                  const res = transitionModelsUrl(currentDraftState(), nextVal);
+                  invalidateAsyncProbes(res.state.contextEpoch);
+                  keyBindingRef.current = res.state.keyBinding;
+                  if (res.clearedKeys) clearDraftKeysUi();
+                  if (selectedPresetId) {
+                    setSelectedPresetId(null);
+                    setSelectedRegionId(null);
+                  }
+                  if (res.state.upstreamProvider !== presetUpstreamProvider) {
+                    setPresetUpstreamProvider(res.state.upstreamProvider);
+                  }
+                  reconcileModelsForUrls(res.state.urls, { clearPresets: res.wasPreset });
+                  setModelsUrl(nextVal);
+                }}
+                onUrlBlur={handleUrlInputBlur}
+                defaultPlaceholderForProtocol={defaultPlaceholderForProtocol}
+              />
+            </ProviderModelsSection>
           </div>
         </div>
 

@@ -33,42 +33,52 @@ import {
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 export function ModelGatewayPluginsPage() {
-  const { t } = useTranslation(["nav", "modelGateway"]);
-  const query = useQuery(platformGatewayPluginsQuery());
+  const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.platformModelGatewayPlugins")} />
-      {query.isPending ? (
-        <div className="flex flex-col gap-4" aria-busy="true" data-testid="plugins-loading">
-          {[0, 1].map((i) => (
-            <Skeleton key={i} className="h-48" />
-          ))}
-        </div>
-      ) : query.isError ? (
-        <ErrorAlert error={query.error} />
-      ) : query.data.items.length === 0 ? (
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <BlocksIcon />
-            </EmptyMedia>
-            <EmptyTitle>{t("modelGateway:pluginCatalog.empty.title")}</EmptyTitle>
-            <EmptyDescription>{t("modelGateway:pluginCatalog.empty.description")}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <div className="flex flex-col gap-4">
-          {[...query.data.items]
-            .sort(
-              (a, b) =>
-                Number(a.manifest.plugin_kind !== "native") -
-                Number(b.manifest.plugin_kind !== "native"),
-            )
-            .map((p) => (
-              <PlatformPluginCard key={p.id} plugin={p} />
-            ))}
-        </div>
-      )}
+      <PageHeader title={t("items.platformModelGatewayPlugins")} />
+      <PlatformModelGatewayPluginsSection />
+    </div>
+  );
+}
+
+export function PlatformModelGatewayPluginsSection() {
+  const { t } = useTranslation("modelGateway");
+  const query = useQuery(platformGatewayPluginsQuery());
+  if (query.isPending) {
+    return (
+      <div className="flex flex-col gap-4" aria-busy="true" data-testid="plugins-loading">
+        {[0, 1].map((i) => (
+          <Skeleton key={i} className="h-48" />
+        ))}
+      </div>
+    );
+  }
+  if (query.isError) return <ErrorAlert error={query.error} />;
+  if (query.data.items.length === 0) {
+    return (
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <BlocksIcon />
+          </EmptyMedia>
+          <EmptyTitle>{t("pluginCatalog.empty.title")}</EmptyTitle>
+          <EmptyDescription>{t("pluginCatalog.empty.description")}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-4">
+      {[...query.data.items]
+        .sort(
+          (a, b) =>
+            Number(a.manifest.plugin_kind !== "native") -
+            Number(b.manifest.plugin_kind !== "native"),
+        )
+        .map((p) => (
+          <PlatformPluginCard key={p.id} plugin={p} />
+        ))}
     </div>
   );
 }

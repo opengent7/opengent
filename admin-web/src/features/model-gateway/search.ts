@@ -11,3 +11,9 @@ export type ProviderTab = (typeof PROVIDER_TABS)[number];
 
 export const ROUTE_GROUP_TABS = ["members", "health", "projects", "revisions"] as const;
 export type RouteGroupTab = (typeof ROUTE_GROUP_TABS)[number];
+
+export const ROUTE_GROUPS_VIEWS = ["groups", "health"] as const;
+export type RouteGroupsView = (typeof ROUTE_GROUPS_VIEWS)[number];
+
+export const POLICIES_TABS = ["rules", "pii"] as const;
+export type PoliciesTab = (typeof POLICIES_TABS)[number];

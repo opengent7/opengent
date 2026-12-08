@@ -81,31 +81,36 @@ function sameForm(a: NormalizedPiiForm, b: NormalizedPiiForm): boolean {
 
 export function PIIMaskingPage({ tenant }: { tenant: string }) {
   const { t } = useTranslation(["modelGateway", "common"]);
-  const detail = useQuery(tenantQuery(tenant));
-
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("modelGateway:piiPage.title")}
         description={t("modelGateway:piiPage.description")}
       />
-      {detail.isError ? (
-        <ErrorAlert error={detail.error} />
-      ) : detail.data ? (
-        <PIIMaskingEditor
-          key={JSON.stringify({
-            on: detail.data.security_policy.model_gateway_pii_masking ?? false,
-            cfg: detail.data.security_policy.model_gateway_pii_config ?? {},
-          })}
-          tenant={tenant}
-          policy={detail.data.security_policy}
-        />
-      ) : (
-        <div className="flex items-center justify-center py-12">
-          <Spinner />
-        </div>
-      )}
+      <PIIMaskingSection tenant={tenant} />
     </div>
+  );
+}
+
+export function PIIMaskingSection({ tenant }: { tenant: string }) {
+  const detail = useQuery(tenantQuery(tenant));
+  if (detail.isError) return <ErrorAlert error={detail.error} />;
+  if (!detail.data) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <Spinner />
+      </div>
+    );
+  }
+  return (
+    <PIIMaskingEditor
+      key={JSON.stringify({
+        on: detail.data.security_policy.model_gateway_pii_masking ?? false,
+        cfg: detail.data.security_policy.model_gateway_pii_config ?? {},
+      })}
+      tenant={tenant}
+      policy={detail.data.security_policy}
+    />
   );
 }
 

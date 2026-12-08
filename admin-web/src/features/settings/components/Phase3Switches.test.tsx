@@ -42,16 +42,16 @@ it("keeps Phase 3 model gateway opt-in switches off by default and saves them (D
   );
 
   const cont = screen.getByRole("switch", { name: "跨协议流中断有界续写" });
-  const pii = screen.getByRole("switch", { name: "纯内存规则 PII 脱敏回填" });
   const routing = screen.getByRole("switch", { name: "内容路由与决策模型" });
 
   expect(cont).not.toBeChecked();
-  expect(pii).not.toBeChecked();
   expect(routing).not.toBeChecked();
+  // PII masking toggle is single-sourced under Policies > PII masking (only status summary shown here).
+  expect(screen.queryByRole("switch", { name: "纯内存规则 PII 脱敏回填" })).toBeNull();
+  expect(screen.getByText("纯内存规则 PII 脱敏回填")).toBeVisible();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 
   await user.click(cont);
-  await user.click(pii);
   await user.click(routing);
   await user.click(screen.getByRole("button", { name: "保存" }));
 
@@ -60,7 +60,6 @@ it("keeps Phase 3 model gateway opt-in switches off by default and saves them (D
       path: { tenant: "acme" },
       body: expect.objectContaining({
         model_gateway_stream_continuation: true,
-        model_gateway_pii_masking: true,
         model_gateway_content_routing: true,
       }),
     }),

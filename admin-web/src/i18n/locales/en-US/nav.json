@@ -10,6 +10,7 @@
     "organization": "Organization & access",
     "records": "Records & analytics",
     "environment": "Runtime & environment",
+    "governance": "Organization & governance",
     "tenantSystem": "System settings"
   },
   "items": {
@@ -44,7 +45,7 @@
     "modelGateway": "Providers",
     "routeGroups": "Route groups",
     "modelGatewayHealth": "Live diagnostics",
-    "modelGatewayPolicies": "Policy rules",
+    "modelGatewayPolicies": "Policies & guardrails",
     "modelGatewayPii": "PII masking",
     "modelGatewayPlugins": "Model gateway plugins",
     "platformModelGatewayPlugins": "Model gateway plugins",
@@ -53,7 +54,13 @@
     "modelVirtualKeys": "Connect & keys",
     "secrets": "Secrets",
     "machines": "Machines",
-    "models": "Models"
+    "models": "Models",
+    "instanceTemplates": "Images & templates",
+    "access": "Members & access",
+    "consumption": "Usage & quotas",
+    "tenantManagement": "Tenants & signups",
+    "platformDirectory": "Directory",
+    "platformCapacity": "Plans & pool"
   },
   "descriptions": {
     "usage": "Resource usage reports and CSV export.",

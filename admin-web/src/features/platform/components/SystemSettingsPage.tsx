@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -18,6 +19,7 @@ import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
 import { platformKeys, systemSettingsQuery } from "~/features/platform/api";
 import { InstanceLogSettingsCard } from "~/features/platform/components/InstanceLogSettingsCard";
+import { PlatformModelGatewayPluginsSection } from "~/features/platform/components/ModelGatewayPluginsPage";
 import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
 import { PlatformProviderPolicyCard } from "~/features/platform/components/PlatformProviderPolicyCard";
 import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
@@ -75,14 +77,33 @@ export function SystemSettingsPage({ tab, onTabChange }: SystemSettingsPageProps
         </TabsContent>
         <TabsContent value="security" className="flex flex-col gap-6 pt-4">
           <PlatformProviderPolicyCard />
-          <ModelGatewaySettingsCard />
           <InstanceLogSettingsCard />
+        </TabsContent>
+        <TabsContent value="gateway" className="flex flex-col gap-6 pt-4">
+          <ModelGatewaySettingsCard />
+          <section className="flex flex-col gap-3">
+            <div className="flex flex-col gap-0.5">
+              <h2 className="text-base font-semibold">
+                {t("nav:items.platformModelGatewayPlugins")}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {t("nav:descriptions.platformModelGatewayPlugins")}
+              </p>
+            </div>
+            <PlatformModelGatewayPluginsSection />
+          </section>
         </TabsContent>
         <TabsContent value="sandbox" className="flex flex-col gap-6 pt-4">
           <RelaySettingsSection />
           <SandboxDriverSettingsCard />
           <SandboxInstanceSettingsCard />
-          <SecretEnvSettingsCard />
+          <AdvancedSection
+            title={t("platform:system.sandboxAdvancedTitle")}
+            description={t("platform:system.sandboxAdvancedDescription")}
+            testId="platform-sandbox-advanced"
+          >
+            <SecretEnvSettingsCard />
+          </AdvancedSection>
         </TabsContent>
         <TabsContent value="desktop" className="flex flex-col gap-6 pt-4">
           <DesktopReleasesSection />

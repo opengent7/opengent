@@ -4,6 +4,7 @@ import {
   isNavActive,
   isNavItemActive,
   navLeaves,
+  PLATFORM_NAV,
   sectionTabs,
   TENANT_NAV,
   tenantSection,
@@ -42,9 +43,10 @@ describe("isNavActive", () => {
 });
 
 describe("service account navigation", () => {
-  it("places service accounts beside users with tenant admin permission", () => {
-    const group = TENANT_NAV.find((entry) => entry.items.some((item) => item.key === "users"));
-    expect(group?.items.find((item) => item.key === "serviceAccounts")).toMatchObject({
+  it("groups service accounts alongside users under the access section with tenant admin permission", () => {
+    const access = TENANT_NAV.flatMap((g) => g.items).find((item) => item.key === "access");
+    expect(access?.children?.map((c) => c.key)).toEqual(["users", "serviceAccounts"]);
+    expect(access?.children?.find((item) => item.key === "serviceAccounts")).toMatchObject({
       to: "/t/$tenantSlug/service-accounts",
       action: "service_accounts.view",
     });
@@ -67,8 +69,6 @@ describe("merged navigation entries", () => {
       "modelGateway",
       "routeGroups",
       "modelGatewayPolicies",
-      "modelGatewayPii",
-      "modelGatewayHealth",
       "modelVirtualKeys",
     ]);
 
@@ -97,15 +97,43 @@ describe("merged navigation entries", () => {
 
   it("hides a merged entry when no child is permitted", () => {
     const items = visibleNav(TENANT_NAV, (a) => a === "usage.view").flatMap((g) => g.items);
-    expect(items.map((i) => i.key)).toEqual(["usage"]);
+    expect(items.map((i) => i.key)).toEqual(["consumption"]);
+    expect(items[0]?.to).toBe("/t/$tenantSlug/usage");
+    expect(items[0]?.children?.map((c) => c.key)).toEqual(["usage"]);
   });
 
   it("keeps every child page reachable from the command palette", () => {
     const keys = navLeaves(TENANT_NAV).map((i) => i.key);
     expect(keys).toEqual(
-      expect.arrayContaining(["targets", "nodes", "routeGroups", "secrets", "modelGatewayHealth"]),
+      expect.arrayContaining([
+        "targets",
+        "nodes",
+        "customImages",
+        "instanceClasses",
+        "lifecycle",
+        "users",
+        "serviceAccounts",
+        "usage",
+        "quotas",
+        "routeGroups",
+        "secrets",
+      ]),
     );
     expect(keys).not.toContain("machines");
+    expect(keys).not.toContain("instanceTemplates");
+
+    const platformKeys = navLeaves(PLATFORM_NAV).map((i) => i.key);
+    expect(platformKeys).toEqual(
+      expect.arrayContaining([
+        "tenants",
+        "signupRequests",
+        "allProjects",
+        "allUsers",
+        "plans",
+        "pool",
+      ]),
+    );
+    expect(platformKeys).not.toContain("tenantManagement");
   });
 
   it("highlights the merged entry on any child page, including details", () => {
@@ -131,19 +159,36 @@ describe("merged navigation entries", () => {
       "nodes",
     ]);
     expect(sectionTabs(nav, params, "/t/acme/targets/tgt_1")).toEqual([]);
-    expect(sectionTabs(nav, params, "/t/acme/quotas")).toEqual([]);
+    expect(sectionTabs(nav, params, "/t/acme/config/custom-images").map((t) => t.key)).toEqual([
+      "customImages",
+      "instanceClasses",
+      "lifecycle",
+    ]);
+    expect(sectionTabs(nav, params, "/t/acme/users").map((t) => t.key)).toEqual([
+      "users",
+      "serviceAccounts",
+    ]);
+    expect(sectionTabs(nav, params, "/t/acme/usage").map((t) => t.key)).toEqual([
+      "usage",
+      "quotas",
+    ]);
+    expect(sectionTabs(PLATFORM_NAV, {}, "/platform/tenants").map((t) => t.key)).toEqual([
+      "tenants",
+      "signupRequests",
+    ]);
+    expect(sectionTabs(PLATFORM_NAV, {}, "/platform/projects").map((t) => t.key)).toEqual([
+      "allProjects",
+      "allUsers",
+    ]);
+    expect(sectionTabs(PLATFORM_NAV, {}, "/platform/plans").map((t) => t.key)).toEqual([
+      "plans",
+      "pool",
+    ]);
     expect(
       sectionTabs(visibleNav(TENANT_NAV, modelGatewayOnly), params, "/t/acme/config/route-groups"),
-    ).toHaveLength(5);
+    ).toHaveLength(3);
     expect(
       sectionTabs(nav, params, "/t/acme/config/model-gateway-policies").map((t) => t.key),
-    ).toEqual([
-      "modelGateway",
-      "routeGroups",
-      "modelGatewayPolicies",
-      "modelGatewayPii",
-      "modelGatewayHealth",
-      "modelVirtualKeys",
-    ]);
+    ).toEqual(["modelGateway", "routeGroups", "modelGatewayPolicies", "modelVirtualKeys"]);
   });
 });

@@ -1508,6 +1508,17 @@
       "runtime": "Runtime & rollout behavior",
       "keys": "Model API keys (virtual keys)"
     },
+    "piiEnabled": "Enabled",
+    "piiDisabled": "Disabled",
+    "piiManage": "Configure PII rules",
+    "routeViews": {
+      "groups": "Route groups",
+      "health": "Live health & cooldowns"
+    },
+    "policyTabs": {
+      "rules": "Policy rules",
+      "pii": "PII masking"
+    },
     "legacyHint": "Full tenant security policy or legacy single-connection providers:",
     "openLegacy": "Legacy providers",
     "openSecurity": "All security settings"

@@ -16,11 +16,23 @@ import { PluginList } from "~/features/model-gateway/components/PluginsPage";
 type PluginsDrawerButtonProps = {
   tenant: string;
   onAddConnector?: (pluginKey: ExternalPluginKey) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
-export function PluginsDrawerButton({ tenant, onAddConnector }: PluginsDrawerButtonProps) {
+export function PluginsDrawerButton({
+  tenant,
+  onAddConnector,
+  open: controlledOpen,
+  onOpenChange,
+}: PluginsDrawerButtonProps) {
   const { t } = useTranslation(["modelGateway", "nav"]);
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
 
   return (
     <>

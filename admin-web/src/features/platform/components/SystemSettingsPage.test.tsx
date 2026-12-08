@@ -35,18 +35,12 @@ describe("SystemSettingsPage", () => {
     expect(onTabChange).toHaveBeenCalledWith("security");
   });
 
-  it("renders D-129 provider policy, model gateway, and log redaction in the security tab", async () => {
+  it("renders provider policy and log redaction in the security tab", async () => {
     vi.spyOn(api.platform, "getProviderPolicy").mockResolvedValue({
       allow_personal_provider_login: false,
       allowed_personal_login_drivers: [],
     });
     vi.spyOn(api.providers, "listDefinitions").mockResolvedValue({ items: [] });
-    vi.spyOn(api.platform, "getModelGatewaySettings").mockResolvedValue({
-      new_tenant_allow_model_virtual_keys: false,
-      personal_tokens_manage_model_keys: false,
-      audit_virtual_key_requests: false,
-      effort_rounding: "up",
-    });
     vi.spyOn(api.platform, "getInstanceLogSettings").mockResolvedValue({
       redact_secrets: false,
     });
@@ -54,9 +48,23 @@ describe("SystemSettingsPage", () => {
     renderWithQueryClient(<SystemSettingsPage tab="security" onTabChange={() => {}} />);
 
     expect(await screen.findByTestId("platform-provider-policy-card")).toBeVisible();
-    expect(await screen.findByTestId("model-gateway-settings")).toBeVisible();
     expect(
       await screen.findByText(i18n.t("visibilitySwitches:instanceLogs.description")),
     ).toBeVisible();
+  });
+
+  it("unifies model gateway settings and plugins in the gateway tab", async () => {
+    vi.spyOn(api.platform, "getModelGatewaySettings").mockResolvedValue({
+      new_tenant_allow_model_virtual_keys: false,
+      personal_tokens_manage_model_keys: false,
+      audit_virtual_key_requests: false,
+      effort_rounding: "up",
+    });
+    vi.spyOn(api.modelGatewayPlugins, "listPlatform").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(<SystemSettingsPage tab="gateway" onTabChange={() => {}} />);
+
+    expect(await screen.findByTestId("model-gateway-settings")).toBeVisible();
+    expect(await screen.findByText(i18n.t("modelGateway:pluginCatalog.empty.title"))).toBeVisible();
   });
 });

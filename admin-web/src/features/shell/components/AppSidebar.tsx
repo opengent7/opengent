@@ -22,13 +22,7 @@ import {
 import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { publicBrandingQuery } from "~/features/auth/api";
 import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/features/shell/context";
-import {
-  isNavActive,
-  isNavItemActive,
-  PLATFORM_NAV,
-  TENANT_NAV,
-  visibleNav,
-} from "~/features/shell/nav";
+import { isNavItemActive, PLATFORM_NAV, TENANT_NAV, visibleNav } from "~/features/shell/nav";
 import { useShellStore } from "~/features/shell/store";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 
@@ -133,7 +127,8 @@ function TenantNav({ access }: TenantNavProps) {
           <SidebarGroupContent>
             <SidebarMenu>
               {items.map((item) => {
-                const label = t(`nav:items.${item.key}` as never);
+                const labelKey = item.children?.length === 1 ? item.children[0]!.key : item.key;
+                const label = t(`nav:items.${labelKey}` as never);
                 return (
                   <SidebarMenuItem key={item.key}>
                     <SidebarMenuButton
@@ -190,7 +185,7 @@ function PlatformNav() {
               <SidebarMenuItem key={item.key}>
                 <SidebarMenuButton
                   tooltip={label}
-                  isActive={isNavActive(item.to, {}, pathname)}
+                  isActive={isNavItemActive(item, {}, pathname)}
                   render={<Link to={item.to} />}
                 >
                   <item.icon />

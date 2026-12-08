@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRightIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -103,6 +103,7 @@ export function GatewaySettingsDrawer({
   onOpenChange,
   focusSection,
 }: GatewaySettingsDrawerProps) {
+  const navigate = useNavigate();
   const detail = useQuery({ ...tenantQuery(tenant), enabled: open });
   if (!open) return null;
   return (
@@ -115,6 +116,14 @@ export function GatewaySettingsDrawer({
             policy={detail.data.security_policy}
             focusSection={focusSection}
             onClose={() => onOpenChange(false)}
+            onOpenPii={() => {
+              onOpenChange(false);
+              void navigate({
+                to: "/t/$tenantSlug/config/model-gateway-policies",
+                params: { tenantSlug: tenant },
+                search: { tab: "pii" },
+              });
+            }}
           />
         ) : detail.isError ? (
           <div className="p-6">
@@ -135,11 +144,13 @@ export function GatewaySettingsForm({
   policy,
   focusSection,
   onClose,
+  onOpenPii,
 }: {
   tenant: string;
   policy: Policy;
   focusSection?: GatewaySettingsSection;
   onClose: () => void;
+  onOpenPii?: () => void;
 }) {
   const { t } = useTranslation(["modelGateway", "settings", "gatewaySwitches", "common"]);
   const baseDefaults = withSwitchDefaults(policy);
@@ -156,7 +167,6 @@ export function GatewaySettingsForm({
     record_backend_cost: policy.record_backend_cost ?? false,
     model_gateway_loop_guard: policy.model_gateway_loop_guard ?? false,
     model_gateway_stream_continuation: policy.model_gateway_stream_continuation ?? false,
-    model_gateway_pii_masking: policy.model_gateway_pii_masking ?? false,
     model_gateway_content_routing: policy.model_gateway_content_routing ?? false,
   });
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
@@ -176,7 +186,6 @@ export function GatewaySettingsForm({
     p.record_backend_cost !== (policy.record_backend_cost ?? false) ||
     p.model_gateway_loop_guard !== (policy.model_gateway_loop_guard ?? false) ||
     p.model_gateway_stream_continuation !== (policy.model_gateway_stream_continuation ?? false) ||
-    p.model_gateway_pii_masking !== (policy.model_gateway_pii_masking ?? false) ||
     p.model_gateway_content_routing !== (policy.model_gateway_content_routing ?? false) ||
     p.model_gateway_unrouted_keys !== baseDefaults.model_gateway_unrouted_keys;
 
@@ -193,7 +202,6 @@ export function GatewaySettingsForm({
         record_backend_cost: p.record_backend_cost,
         model_gateway_loop_guard: p.model_gateway_loop_guard,
         model_gateway_stream_continuation: p.model_gateway_stream_continuation,
-        model_gateway_pii_masking: p.model_gateway_pii_masking,
         model_gateway_content_routing: p.model_gateway_content_routing,
         ...(p.model_gateway_unrouted_keys !== baseDefaults.model_gateway_unrouted_keys
           ? { model_gateway_unrouted_keys: p.model_gateway_unrouted_keys }
@@ -240,19 +248,23 @@ export function GatewaySettingsForm({
                 <HelpTip content={t("gatewaySwitches:contentRouting.help")} />
               </div>
             </Field>
-            <Field orientation="horizontal">
-              <Switch
-                id="gw-set-pii-masking"
-                checked={p.model_gateway_pii_masking ?? false}
-                onCheckedChange={(c) => setP({ ...p, model_gateway_pii_masking: c })}
-              />
-              <div className="flex items-center gap-1.5">
-                <FieldLabel htmlFor="gw-set-pii-masking">
-                  {t("gatewaySwitches:piiMasking.label")}
-                </FieldLabel>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium">{t("gatewaySwitches:piiMasking.label")}</span>
+                <Badge variant={policy.model_gateway_pii_masking ? "secondary" : "outline"}>
+                  {policy.model_gateway_pii_masking
+                    ? t("modelGateway:gatewaySettings.piiEnabled")
+                    : t("modelGateway:gatewaySettings.piiDisabled")}
+                </Badge>
                 <HelpTip content={t("gatewaySwitches:piiMasking.help")} />
               </div>
-            </Field>
+              {onOpenPii ? (
+                <Button type="button" variant="ghost" size="sm" onClick={onOpenPii}>
+                  {t("modelGateway:gatewaySettings.piiManage")}
+                  <ArrowRightIcon data-icon="inline-end" />
+                </Button>
+              ) : null}
+            </div>
             <Field orientation="horizontal">
               <Switch
                 id="gw-set-loop-guard"
